@@ -361,6 +361,7 @@ ExecStart=${NVME_ROOT}/bin/psionic-qwen4-serve \
   --zdr
 Restart=on-failure
 RestartSec=5
+LimitCORE=0
 LimitNOFILE=65536
 
 [Install]

@@ -4,7 +4,7 @@
 **Node:** `oa-conf-h100-us-1` (`us-central1-a`, GCP `a3-highgpu-1g`, 7-day non-preemptible `FLEX_START`, `~$5.23/hr`)  
 **Silicon & TEE:** 26 vCPUs, 234 GiB RAM, **Intel TDX** (`/dev/tdx_guest`, 8,000-byte DCAP Quote v4) + **1× NVIDIA H100 SXM5 80 GB HBM3** (`580.196.07` Secure-Boot signed open driver, `CC status: ON`, `CC Environment: PRODUCTION`, `ready`)  
 **Engine & Model:** Zero-Python `psionic-qwen4-serve` (`OpenAgentsInc/psionic@27a9f57`, Coax `0.53.0`, CUDA `12.8.93`, prebuilt `sm_90`-only `qwen4-kernels-cuda.ptxb`), `Qwen4-35B-A3B-Q4_K_M` (3 shards, `ggml-org`) + `mtp-Qwen4-35B-A3B-Q4_0.gguf` (`--draft-k 2`), `--ctx-size 32768`, **`--zdr`** (GPU KV/activation zeroing), bound strictly to `127.0.0.1:8093`  
-**Companion Runbook:** [confidential-h100-tdx-psionic-runbook.md](../googlecloud/confidential-h100-tdx-psionic-runbook.md)
+**Companion Runbook:** [confidential-h100-tdx-psionic-runbook.md](../googlecloud/confidential-h100-tdx-psionic-runbook.md) · [06 · Zero Data Retention (ZDR)](../encryption/06-zero-data-retention-zdr.md)
 
 ---
 
