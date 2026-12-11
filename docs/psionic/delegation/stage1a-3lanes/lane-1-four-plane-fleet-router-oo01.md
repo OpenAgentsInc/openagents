@@ -1,6 +1,6 @@
-# Stage 1A · Lane 1 Delegation Brief — Unified 4-Plane `oa-fleet-router` v2 (`OO-01` / `openagents#14647`)
+# Stage 1A · Lane 1 Delegation Brief — Unified 4-Plane `oa-fleet-router` v2 (`OO-01` / `openagents#14658`)
 
-You are **Lane S1A-L1** of the 3-lane **Stage 1A ("One Organism" Phase 1)** push. Your mission is to ship **`OO-01`** (expanding and closing [`OpenAgentsInc/openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647)): upgrade `oa-fleet-router` and its `#authority` Coax policy from 3 centralized cloud tiers (`tee_gpu`, `tpu_us`, `tpu_asia`) to **all 4 native OpenAgents compute planes** (`PLANE_0_OWNED`, `PLANE_1_CLOUD_TEE`, `PLANE_2_CLOUD_TPU`, `PLANE_3_PYLON_SWARM` — strictly zero external third-party `Mesh-LLM` integration), wire `MeshService.ts` (`oa_live_...` keys, `minTier`, Pylon inventory, `SignedCacheAffinity` hints) into live routing, and wire `/api/v1/inference` & `/api/mesh/v1/chat/completions` onto the unified router.
+You are **Lane S1A-L1** of the 3-lane **Stage 1A ("One Organism" Phase 1)** push. Your mission is to ship **`OO-01`** ([`OpenAgentsInc/openagents#14658`](https://github.com/OpenAgentsInc/openagents/issues/14658), extending [`openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647) under Master Epic [`openagents#14665`](https://github.com/OpenAgentsInc/openagents/issues/14665)): upgrade `oa-fleet-router` and its `#authority` Coax policy from 3 centralized cloud tiers (`tee_gpu`, `tpu_us`, `tpu_asia`) to **all 4 native OpenAgents compute planes** (`PLANE_0_OWNED`, `PLANE_1_CLOUD_TEE`, `PLANE_2_CLOUD_TPU`, `PLANE_3_PYLON_SWARM` — strictly zero external third-party `Mesh-LLM` integration), wire `MeshService.ts` (`oa_live_...` keys, `minTier`, Pylon inventory, `SignedCacheAffinity` hints) into live routing, and wire `/api/v1/inference` & `/api/mesh/v1/chat/completions` onto the unified router.
 
 ---
 
@@ -40,7 +40,7 @@ Read these canonical files in your worktree first:
 - `docs/psionic/2026-12-11-distributed-inference-training-mesh-tassadar-audit.md` (`Part V §5.1`)
 - `runtime/gateway/fleet-router-policy.coax` and `runtime/local/pylon-route-policy.coax`
 - `apps/web/src/server/lib/oaFleetRouter.ts`, `apps/web/src/server/lib/inferenceUpstreamDispatch.ts`, and `apps/web/src/server/MeshService.ts`
-- `gh issue view 14647 -R OpenAgentsInc/openagents`
+- `gh issue view 14658 -R OpenAgentsInc/openagents` and `gh issue view 14647 -R OpenAgentsInc/openagents`
 
 ### Step 1: Upgrade `#authority` `runtime/gateway/fleet-router-policy.coax` to All 4 Native Compute Planes
 Extend `fleet-router-policy.coax` (keeping existing exports backwards-compatible or cleanly versioned, with `#test` + `#forall` + `0` surviving mutants) to govern all **4 native OpenAgents planes** (strictly zero external `Mesh-LLM` planes):
@@ -79,5 +79,5 @@ Ensure **`0` surviving mutants** (mark any mathematically unreachable tautology 
 ### Step 4: Rebase, Push, Update Issue & Clean Up
 1. `git fetch origin main && git rebase origin/main` inside `/Users/christopherdavid/work/oa-s1a-lane1-router`.
 2. Re-verify `prepush --replay HEAD` (`./vendor/coax/coax/web/tool.sh prepush --replay HEAD`), inspect `git show --stat`, commit with `Co-Authored-By:` and `Agent: antigravity`, and push directly to `origin/main` (`git push origin HEAD:main`).
-3. Post full verification & mutation receipts on `OpenAgentsInc/openagents#14647` and close `#14647` (checking off `IE-13` in `#14654` & `#14655`).
+3. Post full verification & mutation receipts on `OpenAgentsInc/openagents#14658` and **close `#14658`** (check off `OO-01` in Master Epic `#14665`, and post a brief cross-reference comment on `#14647` leaving `#14647` open until Wave 1 Lane 1 releases the TPUs for the live `1.6x` surge benchmark).
 4. Remove `/Users/christopherdavid/work/oa-s1a-lane1-router` and `/tmp/oa-s1a-lane1`.

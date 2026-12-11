@@ -1,9 +1,10 @@
 # The "One Organism" Master Roadmap: Unified Execution Order, Parallelism DAG & Complete Issue Specifications (`OO-01`–`OO-22`)
 
 **Date:** 2026-12-11  
-**Status:** Canonical Unified Execution Plan & Ready-to-Delegate Issue Specifications  
+**Status:** Canonical Unified Execution Plan & Tracked GitHub Issue Specifications  
+**Master Program Tracking Epic:** [`OpenAgentsInc/openagents#14665`](https://github.com/OpenAgentsInc/openagents/issues/14665) *(paired with Round-2 Inference Epic [`openagents#14655`](https://github.com/OpenAgentsInc/openagents/issues/14655))*  
 **Supersedes / Unifies:** Sequences all remaining items from [Round-2 Inference Engineering (`IE-01..IE-20`)](./2026-12-11-inference-engineering-psionic-strategy.md), [Hybrid Cloud & Swarm Audit (`DM-01..DM-11`)](./2026-12-11-distributed-inference-training-mesh-tassadar-audit.md), Surgical LoRA (`psionic#1211`, `#1212`), and Sarah Local/Cloud Voice (`openagents#14635`, `#14637`, `#14639`, `#14649`) into **one single dependency-ordered, collision-free program** (100% native OpenAgents `@coax/p2p` + `OACI` + `NIP-PYLON` stack; zero direct external `Mesh-LLM` integration).  
-**Stage 1A Delegation Pack (Ready to Launch Now):** [`docs/psionic/delegation/stage1a-3lanes/README.md`](./delegation/stage1a-3lanes/README.md) (`OO-01`, `OO-02`, `OO-03`)  
+**Stage 1A Delegation Pack (Ready to Launch Now):** [`docs/psionic/delegation/stage1a-3lanes/README.md`](./delegation/stage1a-3lanes/README.md) ([`#14658`](https://github.com/OpenAgentsInc/openagents/issues/14658), [`#14659`](https://github.com/OpenAgentsInc/openagents/issues/14659), [`#14660`](https://github.com/OpenAgentsInc/openagents/issues/14660))  
 **Baselines:** `OpenAgentsInc/openagents` `origin/main` @ `1000b566b3` · `OpenAgentsInc/psionic` `origin/main` @ `be1b7d06`
 
 > [!IMPORTANT]
@@ -100,33 +101,34 @@ flowchart TD
 |---:|---|---|---|---|---|---|---|
 | **`#0A`** | **Stage 0** *(Active Now)* | W1-L1 | `psionic` + `oa` | `psionic#1238`, `#1211`, `#1212` | Cloud TPU `--think-budget`, ITL prefill, disconnect abort & `v15_L11_24` `7/7` champion | None *(running in `35ba13b3`)* | `qwen4-tpu-*`, `lib/tpu/*`, `oa-serve-us/asia` |
 | **`#0B`** | **Stage 0** *(Active Now)* | W1-L3 | `psionic` | `psionic#1230` (`IE-05`) | RTX PRO 6000 (`sm_120`) Tier 0–1 unlocks (`L2 dvocab` + `188`-SM MoE `dp4a`) | None *(running in `99a5e500`)* | `qwen4-cuda.c`, `qwen4/kernels.coax`, `oa-conf-g4-lane3` |
-| **`OO-01`** | **Stage 1A** *(Start NOW)* | S1A-L1 | `openagents` | `openagents#14647` *(expand `IE-13` + `DM-01`)* | Unified 4-Plane `oa-fleet-router` v2 (`OWNED`, `CLOUD_TEE`, `CLOUD_TPU`, `PYLON_SWARM`) & live cutover | Shipped `550ba1bda5` + `#14555` | `runtime/gateway/fleet-router-policy.coax`, `oaFleetRouter.ts`, `MeshService.ts`, `inferenceRoutes.ts` |
-| **`OO-02`** | **Stage 1A** *(Start NOW)* | S1A-L2 | `openagents` | **`[NEW oa]`** (`DM-02`) | Upgrade `oaciClient.ts` to `OACI PQ2` (`0x0301`) & wire `PQ3` 3-hop PQ-Sphinx `/openagents/infer/1` blind swarm dispatch | Shipped `psionic#1213`–`#1215` | `packages/agent/src/q/oaciClient.ts`, `e2ee-v3-oaci.ts`, `oaciSwarmDispatch.ts`, `apps/daemon/host-p2p.coax` |
-| **`OO-03`** | **Stage 1A** *(Start NOW)* | S1A-L3 | `openagents` | **`[NEW oa]`** (`DM-03`) | Multi-mesh shared Pylon in `host-infer.coax` (`LOCAL > TRUSTED > MESH` + `< 5 ms` preemption + `QW4PMMAP`) & `QSplit` E2E | Shipped `#1213`, `IE-02`, `IE-04` | `apps/daemon/host-infer.coax`, `remoteQwen4Client.ts`, `seams.ts`, `desktopHostSwarmSync.ts` |
-| **`OO-04`** | **Stage 1B** *(Post-S0 Hour 1)* | S1-L4 | `psionic` | `psionic#1228` *(expand `IE-03` + `#1216` root)* | Pre-merged `v15_L11_24` flagship checkpoint, canonical `#1216` tensor-manifest root & CUDA-Graph `SGMV` multi-LoRA | `#0A`, `#0B` | `qwen4-cuda.c`, `psionic-manifest.c`, `oa-conf-h100-us-1` |
-| **`OO-05`** | **Stage 1B** *(Post-S0 Hour 1)* | S1-L5 | `psionic` + `oa` | `psionic#1237` (`IE-17`) + closes `oa#14646` (`IE-06`) | Cloud TPU `G1/G2` (`377 GiB`/`1.4 TiB`) salted prefix pool, dynamic per-slot LoRA bank & unified TPU `/metrics` | `#0A` | `qwen4-tpu-serve.cc`, `lib/tpu/qwen4-serve-graph.coax`, `oa-serve-us/asia` |
-| **`OO-06`** | **Stage 1B** *(Post-S0 Day 2)* | S1-L6 | `psionic` | **`[NEW psionic]`** (`DM-06`) | In-engine Tassadar `exec-vm-v1` exact-core decode loop (`<exec_call>` zero-round-trip + `Ch 234` receipt spans) | `#0A`, `#0B` | `psionic/lib/peer/executor-audit.coax`, `qwen4-serve.c`, `qwen4-tpu-serve.cc` *(post-`OO-05`)* |
-| **`OO-07`** | **Stage 2** *(Weeks 2–3)* | S2-L1 | `psionic` + `oa` | **`[NEW oa/psionic]`** (`DM-05a`) | Live `IR7` top-128 Proof-of-Inference, BEP 52 VRF weight-row openings, blind canaries & `NIP-XP` (`3193`/`3194`) loop | `OO-01`..`OO-04` | `psionic/lib/mesh/pylon-audit.coax`, `SwarmXpRewardsService.ts`, `swarmXp.impl.ts` |
-| **`OO-08`** | **Stage 2** *(Weeks 2–3)* | S2-L2 | `psionic` | `psionic#1231` (`IE-07` + `FP8` `IR7` calib) | Hopper `sm_90` native `FP8 (E4M3)` `wgmma` + TMA grouped-MoE, FlashAttention-3 & `FP8` `IR7` audit profile | `OO-04` | `qwen4-cuda-fp8-sm90.cu`, `qwen4-cuda.c` (`sm_90` dispatch), `oa-conf-h100-us-1` |
-| **`OO-09`** | **Stage 2** *(Weeks 2–3)* | S2-L3 | `psionic` | `psionic#1232` (`IE-08` + `NVFP4` `IR7` calib) | Blackwell `sm_120`/`sm_100` native `NVFP4` + `MXFP8` + PDL, FlashAttention-4 & `NVFP4` `IR7` audit profile | `OO-04` | `qwen4-cuda-nvfp4-sm120.cu`, ephemeral `g4-standard-48` + consumer `RTX 5090` |
-| **`OO-10`** | **Stage 2** *(Week 3)* | S2-L4 | `openagents` | `openagents#14648` (`IE-14` live cutover) | Multi-zone active-active Confidential GPU fleet (`us-central1` + `us-south1` + `eu`), `< 45s` GCS mirrors & Day-5.5 Canary | `OO-01`, `OO-04` *(adopts `FP8`/`NVFP4` post-`OO-08/09`)* | `scripts/gcp-confidential-gpu/`, live GCP Confidential MIG/Flex fleet |
-| **`OO-11`** | **Stage 2** *(Weeks 2–3)* | S2-L5 | `psionic` + `oa` | **`[NEW psionic/oa]`** (`DM-04`) | Physics-gated multi-node serving: `Mode S2` low-RTT (`< 15–80 ms`) `>= 70B` stage/expert splits & `Mode S3` WAN `mesh-moa` | `OO-01`, `OO-02` | `psionic/lib/ergo/stage-run.coax`, `psionic/lib/route.coax`, `oaFleetRouter.ts` |
-| **`OO-12`** | **Stage 3** *(Weeks 3–5)* | S3-L1 | `psionic` | `psionic#1235` (`IE-11` + `<exec_call>` skip) | Zero-model N-gram + workspace AST drafter & deterministic `<tool_call>` + `<exec_call>` scaffolding skip | `OO-06` | `psionic/lib/qwen4/ngram-ast-draft.coax`, `qwen4-serve.c` |
-| **`OO-13`** | **Stage 3** *(Weeks 3–5)* | S3-L2 | `psionic` | `psionic#1234` (`IE-10` + `IR7` verifier hook) | Batch-adaptive speculation `K(C, accept_rate)` & multi-slot (`C=2..4`) CUDA MTP with `IR7` verifier-logit binding | `OO-08`, `OO-09` | `qwen4-cuda.c`, `batch-scheduler.c`, `pylon-audit.coax` |
-| **`OO-14`** | **Stage 3** *(Weeks 3–5)* | S3-L3 | `psionic` | `psionic#1239` (`IE-19`) | Cloud TPU batch-adaptive `blk.40` MTP (`K=2..3`) + N-gram / `<tool_call>` speculation at `B <= 4` | `OO-05`, `OO-06` | `lib/tpu/qwen4-serve-graph.coax`, `qwen4-tpu-serve.cc`, `oa-serve-us/asia` |
-| **`OO-15`** | **Stage 3** *(Weeks 3–5)* | S3-L4 | `openagents` + `psionic` | **`[NEW oa/psionic]`** (`DM-07`) | Pylon W4 Verified Rollout, Cowork/Docker Sandbox & Tassadar `Ch 234` Trace Factory (`tw_admit_shard` → GCS/BEP 52) | `OO-03`, `OO-06`, `OO-07`, `OO-11` | `apps/cli/pylon-executor.coax`, `psionic/lib/pylon/executor-selfcheck.coax`, `training-window.coax` |
-| **`OO-16`** | **Stage 3–4** *(Weeks 4–6)* | S3-L5 | `psionic` + `oa` | **`[NEW psionic/oa]`** (`DM-08` + `DM-09`, closes `#1212`) | End-to-end Hybrid W5 DiLoCo Swarm Worker (`86.28 MiB` LoRA / `<exec_call>` router) + `oa-serve-asia` `80`-site Null-Space & `Ch 274` Quarantine | `OO-04`, `OO-05`, `OO-15` | `psionic/lib/peer/{train-verify,quarantine-opt}.coax`, `apps/cli/pylon.coax`, `BehavioralSurgeryMarketplaceService.ts` |
-| **`OO-17`** | **Stage 3–4** *(Weeks 4–6)* | S3-L6 | `openagents` + `psionic` | **`[NEW oa]`** (`DM-10`) | Live Dual-Ledger Settlement: v1.0 UI Convex USD Credits + Headless Breez Spark / Lightning N-Leg Conservation (`c93b2e1d`) | `OO-01`, `OO-07` | `apps/cli/pylon-settle.coax`, `runtime/pay/`, `MeshService.ts`, `CreditLedgerService.ts` |
-| **`OO-18`** | **Stage 4** *(Weeks 5–7)* | S4-L1 | `openagents` + `psionic` | `openagents#14637`, `#14635`, `#14639` | Sarah Voice Dataset & `CSM-1B` Behavioral Surgery (`zerosft-voice-prosody-ipo-nullspace-v1` + residual persona vectors) | Shipped `#14638` + `#0A` `family-registry.coax` | `psionic/lib/csm/`, `packages/voice/`, `docs/research/sarah/` |
-| **`OO-19`** | **Stage 4** *(Weeks 5–7)* | S4-L2 | `openagents` | `openagents#14649` (`IE-15`) | Co-located GCP WebSocket Voice cluster (`< 200 ms` STT, `< 150 ms` `FP8` Orpheus/Kokoro/CSM, `15 ms` SNAC) & VLM prefix cache | `OO-01`, `OO-18` *(optional)* | `apps/web/src/server/routes/`, GCP `L4` / `MIG` voice pool |
-| **`OO-20`** | **Stage 4** *(Weeks 6–8)* | S4-L3 | `psionic` | `psionic#1236` (`IE-12`) | `DFlash2 B=8` parallel block drafter with warp-ballot `T=1..8` MoE expert dedup & `EAGLE-3` head-to-head | `OO-12`, `OO-13` | `qwen4-cuda.c`, `psionic/lib/qwen4/` |
-| **`OO-21`** | **Stage 4** *(Weeks 6–8)* | S4-L4 | `psionic` | `psionic#1240` (`IE-20`) | V2 single-process zero-flip TPU daemon (`0.0s` `SERVE <-> TRAIN` & DiLoCo outer-step interleaving on `v6e-8` & `tpu7x`) | `OO-05`, `OO-14`, `OO-16` | `psionic/platform/qwen4-tpu-daemon.cc`, `lib/tpu/`, `oa-serve-asia` |
-| **`OO-22`** | **Stage 4** *(Weeks 7–8)* | S4-L5 | `openagents` | **`[NEW oa]`** (`DM-11`) | Unified Cloud+Swarm Weekly TCO & `Standby` Pylon demand-wakeup controller (`IE-16` v2) | `OO-01`, `OO-10`, `OO-16`, `OO-17` | `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/` |
+| **`OO-01`** | **Stage 1A** *(Start NOW)* | S1A-L1 | `openagents` | [`oa#14658`](https://github.com/OpenAgentsInc/openagents/issues/14658) *(+ `oa#14647`)* | Unified 4-Plane `oa-fleet-router` v2 (`OWNED`, `CLOUD_TEE`, `CLOUD_TPU`, `PYLON_SWARM`) & `MeshService` integration | Shipped `550ba1bda5` + `#14555` | `runtime/gateway/fleet-router-policy.coax`, `oaFleetRouter.ts`, `MeshService.ts`, `inferenceRoutes.ts` |
+| **`OO-02`** | **Stage 1A** *(Start NOW)* | S1A-L2 | `openagents` | [`oa#14659`](https://github.com/OpenAgentsInc/openagents/issues/14659) (`DM-02`) | Upgrade `oaciClient.ts` to `OACI PQ2` (`0x0301`) & wire `PQ3` 3-hop PQ-Sphinx `/openagents/infer/1` blind swarm dispatch | Shipped `psionic#1213`–`#1215` | `packages/agent/src/q/oaciClient.ts`, `e2ee-v3-oaci.ts`, `oaciSwarmDispatch.ts`, `apps/daemon/host-p2p.coax` |
+| **`OO-03`** | **Stage 1A** *(Start NOW)* | S1A-L3 | `openagents` | [`oa#14660`](https://github.com/OpenAgentsInc/openagents/issues/14660) (`DM-03`) | Multi-mesh shared Pylon in `host-infer.coax` (`LOCAL > TRUSTED > MESH` + `< 5 ms` preemption + `QW4PMMAP`) & `QSplit` E2E | Shipped `#1213`, `IE-02`, `IE-04` | `apps/daemon/host-infer.coax`, `remoteQwen4Client.ts`, `seams.ts`, `desktopHostSwarmSync.ts` |
+| **`OO-04`** | **Stage 1B** *(Post-S0 Hour 1)* | S1-L4 | `psionic` | [`psionic#1228`](https://github.com/OpenAgentsInc/psionic/issues/1228) *(+ `#1216` root)* | Pre-merged `v15_L11_24` flagship checkpoint, canonical `#1216` tensor-manifest root & CUDA-Graph `SGMV` multi-LoRA | `#0A`, `#0B` | `qwen4-cuda.c`, `psionic-manifest.c`, `oa-conf-h100-us-1` |
+| **`OO-05`** | **Stage 1B** *(Post-S0 Hour 1)* | S1-L5 | `psionic` + `oa` | [`psionic#1237`](https://github.com/OpenAgentsInc/psionic/issues/1237) + [`oa#14646`](https://github.com/OpenAgentsInc/openagents/issues/14646) | Cloud TPU `G1/G2` (`377 GiB`/`1.4 TiB`) salted prefix pool, dynamic per-slot LoRA bank & unified TPU `/metrics` | `#0A` | `qwen4-tpu-serve.cc`, `lib/tpu/qwen4-serve-graph.coax`, `oa-serve-us/asia` |
+| **`OO-06`** | **Stage 1B** *(Post-S0 Day 2)* | S1-L6 | `psionic` | [`psionic#1241`](https://github.com/OpenAgentsInc/psionic/issues/1241) (`DM-06`) | In-engine Tassadar `exec-vm-v1` exact-core decode loop (`<exec_call>` zero-round-trip + `Ch 234` receipt spans) | `#0A`, `#0B` | `psionic/lib/peer/executor-audit.coax`, `qwen4-serve.c`, `qwen4-tpu-serve.cc` *(post-`OO-05`)* |
+| **`OO-07`** | **Stage 2** *(Weeks 2–3)* | S2-L1 | `psionic` + `oa` | [`oa#14661`](https://github.com/OpenAgentsInc/openagents/issues/14661) (`DM-05a`) | Live `IR7` top-128 Proof-of-Inference, BEP 52 VRF weight-row openings, blind canaries & `NIP-XP` (`3193`/`3194`) loop | `OO-01`..`OO-04` | `psionic/lib/mesh/pylon-audit.coax`, `SwarmXpRewardsService.ts`, `swarmXp.impl.ts` |
+| **`OO-08`** | **Stage 2** *(Weeks 2–3)* | S2-L2 | `psionic` | [`psionic#1231`](https://github.com/OpenAgentsInc/psionic/issues/1231) (`IE-07` + `FP8` `IR7`) | Hopper `sm_90` native `FP8 (E4M3)` `wgmma` + TMA grouped-MoE, FlashAttention-3 & `FP8` `IR7` audit profile | `OO-04` | `qwen4-cuda-fp8-sm90.cu`, `qwen4-cuda.c` (`sm_90` dispatch), `oa-conf-h100-us-1` |
+| **`OO-09`** | **Stage 2** *(Weeks 2–3)* | S2-L3 | `psionic` | [`psionic#1232`](https://github.com/OpenAgentsInc/psionic/issues/1232) (`IE-08` + `NVFP4` `IR7`) | Blackwell `sm_120`/`sm_100` native `NVFP4` + `MXFP8` + PDL, FlashAttention-4 & `NVFP4` `IR7` audit profile | `OO-04` | `qwen4-cuda-nvfp4-sm120.cu`, ephemeral `g4-standard-48` + consumer `RTX 5090` |
+| **`OO-10`** | **Stage 2** *(Week 3)* | S2-L4 | `openagents` | [`oa#14648`](https://github.com/OpenAgentsInc/openagents/issues/14648) + [`oa#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647) | Multi-zone active-active Confidential GPU fleet (`us-central1` + `us-south1` + `eu`), `< 45s` GCS mirrors & Day-5.5 Canary | `OO-01`, `OO-04` *(adopts `FP8`/`NVFP4` post-`OO-08/09`)* | `scripts/gcp-confidential-gpu/`, live GCP Confidential MIG/Flex fleet |
+| **`OO-11`** | **Stage 2** *(Weeks 2–3)* | S2-L5 | `psionic` + `oa` | [`psionic#1242`](https://github.com/OpenAgentsInc/psionic/issues/1242) (`DM-04`) | Physics-gated multi-node serving: `Mode S2` low-RTT (`< 15–80 ms`) `>= 70B` stage/expert splits & `Mode S3` WAN `mesh-moa` | `OO-01`, `OO-02` | `psionic/lib/ergo/stage-run.coax`, `psionic/lib/route.coax`, `oaFleetRouter.ts` |
+| **`OO-12`** | **Stage 3** *(Weeks 3–5)* | S3-L1 | `psionic` | [`psionic#1235`](https://github.com/OpenAgentsInc/psionic/issues/1235) (`IE-11` + `<exec_call>`) | Zero-model N-gram + workspace AST drafter & deterministic `<tool_call>` + `<exec_call>` scaffolding skip | `OO-06` | `psionic/lib/qwen4/ngram-ast-draft.coax`, `qwen4-serve.c` |
+| **`OO-13`** | **Stage 3** *(Weeks 3–5)* | S3-L2 | `psionic` | [`psionic#1234`](https://github.com/OpenAgentsInc/psionic/issues/1234) (`IE-10` + `IR7` hook) | Batch-adaptive speculation `K(C, accept_rate)` & multi-slot (`C=2..4`) CUDA MTP with `IR7` verifier-logit binding | `OO-08`, `OO-09` | `qwen4-cuda.c`, `batch-scheduler.c`, `pylon-audit.coax` |
+| **`OO-14`** | **Stage 3** *(Weeks 3–5)* | S3-L3 | `psionic` | [`psionic#1239`](https://github.com/OpenAgentsInc/psionic/issues/1239) (`IE-19`) | Cloud TPU batch-adaptive `blk.40` MTP (`K=2..3`) + N-gram / `<tool_call>` speculation at `B <= 4` | `OO-05`, `OO-06` | `lib/tpu/qwen4-serve-graph.coax`, `qwen4-tpu-serve.cc`, `oa-serve-us/asia` |
+| **`OO-15`** | **Stage 3** *(Weeks 3–5)* | S3-L4 | `openagents` + `psionic` | [`oa#14662`](https://github.com/OpenAgentsInc/openagents/issues/14662) (`DM-07`) | Pylon W4 Verified Rollout, Cowork/Docker Sandbox & Tassadar `Ch 234` Trace Factory (`tw_admit_shard` → GCS/BEP 52) | `OO-03`, `OO-06`, `OO-07`, `OO-11` | `apps/cli/pylon-executor.coax`, `psionic/lib/pylon/executor-selfcheck.coax`, `training-window.coax` |
+| **`OO-16`** | **Stage 3–4** *(Weeks 4–6)* | S3-L5 | `psionic` + `oa` | [`psionic#1243`](https://github.com/OpenAgentsInc/psionic/issues/1243) *(closes `#1212`)* | End-to-end Hybrid W5 DiLoCo Swarm Worker (`86.28 MiB` LoRA / `<exec_call>` router) + `oa-serve-asia` `80`-site Null-Space & `Ch 274` Quarantine | `OO-04`, `OO-05`, `OO-15` | `psionic/lib/peer/{train-verify,quarantine-opt}.coax`, `apps/cli/pylon.coax`, `BehavioralSurgeryMarketplaceService.ts` |
+| **`OO-17`** | **Stage 3–4** *(Weeks 4–6)* | S3-L6 | `openagents` + `psionic` | [`oa#14663`](https://github.com/OpenAgentsInc/openagents/issues/14663) (`DM-10`) | Live Dual-Ledger Settlement: v1.0 UI Convex USD Credits + Headless Breez Spark / Lightning N-Leg Conservation (`c93b2e1d`) | `OO-01`, `OO-07` | `apps/cli/pylon-settle.coax`, `runtime/pay/`, `MeshService.ts`, `CreditLedgerService.ts` |
+| **`OO-18`** | **Stage 4** *(Weeks 5–7)* | S4-L1 | `openagents` + `psionic` | [`oa#14637`](https://github.com/OpenAgentsInc/openagents/issues/14637), `#14635`, `#14639` | Sarah Voice Dataset & `CSM-1B` Behavioral Surgery (`zerosft-voice-prosody-ipo-nullspace-v1` + residual persona vectors) | Shipped `#14638` + `#0A` `family-registry.coax` | `psionic/lib/csm/`, `packages/voice/`, `docs/research/sarah/` |
+| **`OO-19`** | **Stage 4** *(Weeks 5–7)* | S4-L2 | `openagents` | [`oa#14649`](https://github.com/OpenAgentsInc/openagents/issues/14649) (`IE-15`) | Co-located GCP WebSocket Voice cluster (`< 200 ms` STT, `< 150 ms` `FP8` Orpheus/Kokoro/CSM, `15 ms` SNAC) & VLM prefix cache | `OO-01`, `OO-18` *(optional)* | `apps/web/src/server/routes/`, GCP `L4` / `MIG` voice pool |
+| **`OO-20`** | **Stage 4** *(Weeks 6–8)* | S4-L3 | `psionic` | [`psionic#1236`](https://github.com/OpenAgentsInc/psionic/issues/1236) (`IE-12`) | `DFlash2 B=8` parallel block drafter with warp-ballot `T=1..8` MoE expert dedup & `EAGLE-3` head-to-head | `OO-12`, `OO-13` | `qwen4-cuda.c`, `psionic/lib/qwen4/` |
+| **`OO-21`** | **Stage 4** *(Weeks 6–8)* | S4-L4 | `psionic` | [`psionic#1240`](https://github.com/OpenAgentsInc/psionic/issues/1240) (`IE-20`) | V2 single-process zero-flip TPU daemon (`0.0s` `SERVE <-> TRAIN` & DiLoCo outer-step interleaving on `v6e-8` & `tpu7x`) | `OO-05`, `OO-14`, `OO-16` | `psionic/platform/qwen4-tpu-daemon.cc`, `lib/tpu/`, `oa-serve-asia` |
+| **`OO-22`** | **Stage 4** *(Weeks 7–8)* | S4-L5 | `openagents` | [`oa#14664`](https://github.com/OpenAgentsInc/openagents/issues/14664) (`DM-11`) | Unified Cloud+Swarm Weekly TCO & `Standby` Pylon demand-wakeup controller (`IE-16` v2) | `OO-01`, `OO-10`, `OO-16`, `OO-17` | `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/` |
 
-> **100% Open-Issue Accounting Check (`25/25` Open Issues Covered):**
-> - **`openagents` (`12` open):** Program/Wave Epics `#14655`, `#14651`–`#14654` track the overall milestones; `#14647` → `OO-01`; `#14646` → `OO-05`; `#14648` → `OO-10`; `#14637`, `#14635`, `#14639` → `OO-18`; `#14649` → `OO-19`.
-> - **`psionic` (`13` open):** `#1238`, `#1211`, `#1212` → `#0A` (+ `OO-16` closes `#1212`); `#1230` → `#0B`; `#1228` → `OO-04`; `#1237` → `OO-05`; `#1231` → `OO-08`; `#1232` → `OO-09`; `#1235` → `OO-12`; `#1234` → `OO-13`; `#1239` → `OO-14`; `#1236` → `OO-20`; `#1240` → `OO-21`.
-> - **New "One Organism" Issues to Open (`9` crisp issues covering `DM-01..DM-11` without duplicating existing `IE-*` issues):** `OO-02`, `OO-03`, `OO-06`, `OO-07`, `OO-11`, `OO-15`, `OO-16`, `OO-17`, and `OO-22` (`OO-01` expands `#14647`, `OO-04` expands `#1228`).
+> **100% Tracked GitHub Issue Accounting (`36` Open Issues Across Both Repos — Zero Orphans):**
+> - **Master & Wave Epics (`6`):** [`openagents#14665`](https://github.com/OpenAgentsInc/openagents/issues/14665) (One Organism Master Epic), `#14655` (Round-2 Inference Master), `#14651`–`#14654` (Waves 1–4).
+> - **Prior Open `openagents` Issues (`7`):** `#14647` → `OO-01`/`OO-10`; `#14646` → `OO-05`; `#14648` → `OO-10`; `#14637`, `#14635`, `#14639` → `OO-18`; `#14649` → `OO-19`.
+> - **Prior Open `psionic` Issues (`13`):** `#1238`, `#1211`, `#1212` → `#0A` (+ `OO-16` closes `#1212`); `#1230` → `#0B`; `#1228` → `OO-04`; `#1237` → `OO-05`; `#1231` → `OO-08`; `#1232` → `OO-09`; `#1235` → `OO-12`; `#1234` → `OO-13`; `#1239` → `OO-14`; `#1236` → `OO-20`; `#1240` → `OO-21`.
+> - **Newly Minted One Organism Leaf Issues (`10`):** `openagents#14658` (`OO-01`), `#14659` (`OO-02`), `#14660` (`OO-03`), `psionic#1241` (`OO-06`), `openagents#14661` (`OO-07`), `psionic#1242` (`OO-11`), `openagents#14662` (`OO-15`), `psionic#1243` (`OO-16`), `openagents#14663` (`OO-17`), and `openagents#14664` (`OO-22`).
 
 ---
 
@@ -146,7 +148,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ### Stage 1 — The "One Organism" Spine *(1A Starts Immediately; 1B Starts Hour Stage 0 Merges)*
 
 #### `OO-01` · `[Stage 1A · Lane S1A-L1]` Unified 4-Plane `oa-fleet-router` v2 & Live Multi-Region Cutover
-- **Repo & Issue:** `OpenAgentsInc/openagents` — Expand & close [`openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647) (`IE-13` + `DM-01`) · **Delegation Brief:** [`lane-1-four-plane-fleet-router-oo01.md`](./delegation/stage1a-3lanes/lane-1-four-plane-fleet-router-oo01.md)
+- **Repo & Issue:** `OpenAgentsInc/openagents` — [`openagents#14658`](https://github.com/OpenAgentsInc/openagents/issues/14658) *(extends [`openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647))* · **Delegation Brief:** [`lane-1-four-plane-fleet-router-oo01.md`](./delegation/stage1a-3lanes/lane-1-four-plane-fleet-router-oo01.md)
 - **Timing & Dependencies:** **Start Immediately** (depends only on shipped `550ba1bda5` + `#14555`; **0% overlap** with `#0A`/`#0B`) · **Unblocks:** `OO-07`, `OO-10`, `OO-11`, `OO-17`, `OO-22`
 - **Exclusive Scope:** `runtime/gateway/fleet-router-policy.coax`, `apps/web/src/server/lib/oaFleetRouter.ts`, `apps/web/src/server/lib/inferenceUpstreamDispatch.ts`, `apps/web/src/server/MeshService.ts`, `apps/web/src/server/routes/inferenceRoutes.ts`
 - **Blurb / Specification:**
@@ -161,7 +163,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-02` · `[Stage 1A · Lane S1A-L2]` `OACI PQ2` (`0x0301`) Upgrade & `OACI PQ3` 3-Hop PQ-Sphinx Blind Swarm Dispatch
-- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-02][Swarm] Upgrade oaciClient to OACI PQ2 (0x0301 + PQ receipts) & wire PQ3 3-hop PQ-Sphinx /openagents/infer/1 streaming`) · **Delegation Brief:** [`lane-2-oaci-pq-swarm-dispatch-oo02.md`](./delegation/stage1a-3lanes/lane-2-oaci-pq-swarm-dispatch-oo02.md)
+- **Repo & Issue:** `OpenAgentsInc/openagents` — [`openagents#14659`](https://github.com/OpenAgentsInc/openagents/issues/14659) · **Delegation Brief:** [`lane-2-oaci-pq-swarm-dispatch-oo02.md`](./delegation/stage1a-3lanes/lane-2-oaci-pq-swarm-dispatch-oo02.md)
 - **Timing & Dependencies:** **Start Immediately** (depends on shipped `psionic#1213`–`#1215` `oaci*.coax` + existing `packages/agent/src/q/oaciClient.ts`) · **Unblocks:** `OO-07`, `OO-11`, `OO-17`
 - **Exclusive Scope:** `packages/agent/src/q/oaciClient.ts`, `packages/shared/src/e2ee-v3-oaci.ts`, `packages/shared/src/e2ee-v3.ts`, `apps/web/src/server/lib/oaciSwarmDispatch.ts`, `apps/daemon/host-p2p.coax`
 - **Blurb / Specification:**
@@ -174,7 +176,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-03` · `[Stage 1A · Lane S1A-L3]` Multi-Mesh Shared Pylon in `host-infer.coax`, `QSplit` E2E & `< 5 ms` Owner-First Preemption
-- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-03][Split/Pylon] Extend host-infer.coax to multi-mesh Earn Mode Mode-S1 Pylon with <5ms owner preemption & live QSplit qualification`) · **Delegation Brief:** [`lane-3-host-infer-qsplit-pylon-oo03.md`](./delegation/stage1a-3lanes/lane-3-host-infer-qsplit-pylon-oo03.md)
+- **Repo & Issue:** `OpenAgentsInc/openagents` — [`openagents#14660`](https://github.com/OpenAgentsInc/openagents/issues/14660) · **Delegation Brief:** [`lane-3-host-infer-qsplit-pylon-oo03.md`](./delegation/stage1a-3lanes/lane-3-host-infer-qsplit-pylon-oo03.md)
 - **Timing & Dependencies:** **Start Immediately** (depends on shipped `apps/daemon/host-infer.coax` `#14390`, `psionic#1213`, `openagents#14645` `IE-02`, `psionic#1229` `IE-04`) · **Unblocks:** `OO-07`, `OO-15`, `OO-16`
 - **Exclusive Scope:** `apps/daemon/host-infer.coax`, `apps/daemon/host.coax`, `runtime/agent/q_split_routing.coax`, `packages/agent/src/q/remoteQwen4Client.ts`, `packages/agent/src/q/remoteExecutionWorld.ts`, `packages/agent/src/q/seams.ts`, `packages/agent/src/agentQProviderPlugin.ts`, `apps/desktop/src/main/psionic/desktopHostSwarmSync.ts`, `apps/desktop/src/main/psionic/qwen4-server-args.ts`
 - **Blurb / Specification:**
@@ -214,7 +216,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-06` · `[Stage 1B · Lane S1-L6]` In-Engine Tassadar `exec-vm-v1` Exact-Core Decode Loop (`<exec_call>` Zero-Round-Trip)
-- **Repo & Issue:** `OpenAgentsInc/psionic` — **`[NEW ISSUE]`** (`[OO-06][Tassadar] Embed deterministic exec-vm-v1 <exec_call> loop & Ch 234 receipt digests inside psionic-qwen4-serve / tpu-serve`)
+- **Repo & Issue:** `OpenAgentsInc/psionic` — [`psionic#1241`](https://github.com/OpenAgentsInc/psionic/issues/1241)
 - **Timing & Dependencies:** **After `#0A` + `#0B` (and sequenced cleanly with `OO-04`/`OO-05` serve hooks)** *(Law 3 Prerequisite!)* · **Unblocks:** `OO-12`, `OO-15`, `OO-16`
 - **Exclusive Scope:** `psionic/lib/peer/executor-audit.coax`, `psionic/platform/qwen4-exec-hook.h`, `qwen4-serve.c`, `qwen4-tpu-serve.cc`
 - **Blurb / Specification:**
@@ -230,7 +232,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ### Stage 2 — Tensor Core Roofline + Verified Public Mesh & Multi-Zone Fleet *(5 Parallel Lanes)*
 
 #### `OO-07` · `[Stage 2 · Lane S2-L1]` Live `IR7` Proof-of-Inference, BEP 52 VRF Row Openings, Blind Canaries & `NIP-XP` (`3193`/`3194`)
-- **Repo & Issue:** `OpenAgentsInc/openagents` + `psionic` — **`[NEW ISSUE]`** (`[OO-07][Swarm/XP] Wire IR7 top-128 audits, BEP 52 VRF weight-row openings & blind canaries to NIP-XP 3193/3194`)
+- **Repo & Issue:** `OpenAgentsInc/openagents` + `psionic` — [`openagents#14661`](https://github.com/OpenAgentsInc/openagents/issues/14661)
 - **Timing & Dependencies:** Depends on `OO-01`..`OO-04` (runs 100% in parallel with `OO-08` & `OO-09`!) · **Unblocks:** `OO-15`, `OO-17`
 - **Exclusive Scope:** `psionic/lib/mesh/pylon-audit.coax`, `apps/web/src/server/SwarmXpRewardsService.ts`, `apps/web/confect/swarmXp.impl.ts`
 - **Blurb / Specification:**
@@ -284,7 +286,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-11` · `[Stage 2 · Lane S2-L5]` Physics-Gated Multi-Node Topologies: Low-RTT `>= 70B` Splits (`Mode S2`) & High-RTT WAN `mesh-moa` (`Mode S3`)
-- **Repo & Issue:** `OpenAgentsInc/psionic` + `openagents` — **`[NEW ISSUE]`** (`[OO-11][Mesh] Ship physics-gated Mode S2 (<15–80ms RTT) hybrid stage/expert splits & Mode S3 (>=80ms WAN) mesh-moa fan-out`)
+- **Repo & Issue:** `OpenAgentsInc/psionic` + `openagents` — [`psionic#1242`](https://github.com/OpenAgentsInc/psionic/issues/1242)
 - **Timing & Dependencies:** Depends on `OO-01` + `OO-02` · **Unblocks:** `OO-15`, `OO-17`
 - **Exclusive Scope:** `psionic/lib/ergo/stage-run.coax`, `psionic/lib/route.coax`, `apps/web/src/server/lib/oaFleetRouter.ts`
 - **Blurb / Specification:**
@@ -339,7 +341,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-15` · `[Stage 3 · Lane S3-L4]` Pylon W4 Verified Rollout, Sandbox & Tassadar `Ch 234` Trace Factory
-- **Repo & Issue:** `OpenAgentsInc/openagents` + `psionic` — **`[NEW ISSUE]`** (`[OO-15][Tassadar/Swarm] Ship Pylon W4 sandboxed RLVR rollout & Ch 234 exact-trace factory feeding verified shards`)
+- **Repo & Issue:** `OpenAgentsInc/openagents` + `psionic` — [`openagents#14662`](https://github.com/OpenAgentsInc/openagents/issues/14662)
 - **Timing & Dependencies:** Depends on `OO-03`, `OO-06`, `OO-07`, `OO-11` *(100% parallel to Wave 3 speculation `OO-12..14`!)* · **Unblocks:** `OO-16`
 - **Exclusive Scope:** `apps/cli/pylon-executor.coax`, `psionic/lib/pylon/executor-selfcheck.coax`, `psionic/lib/peer/training-window.coax`, `apps/web/src/server/rsiShiftStages.ts`
 - **Blurb / Specification:**
@@ -352,7 +354,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-16` · `[Stage 3–4 · Lane S3-L5]` End-to-End Hybrid W5 DiLoCo Swarm + `oa-serve-asia` `80`-Site Null-Space & `Ch 274` Quarantine Loop
-- **Repo & Issue:** `OpenAgentsInc/psionic` + `openagents` — **`[NEW ISSUE]`** (`[OO-16][DiLoCo/TPU] Connect Pylon W5 86MB adapter workers to oa-serve-asia Ch 273 Byzantine + 80-site Null-Space + Ch 274 Quarantine anchor`), closing [`psionic#1212`](https://github.com/OpenAgentsInc/psionic/issues/1212)
+- **Repo & Issue:** `OpenAgentsInc/psionic` + `openagents` — [`psionic#1243`](https://github.com/OpenAgentsInc/psionic/issues/1243) *(closing [`psionic#1212`](https://github.com/OpenAgentsInc/psionic/issues/1212))*
 - **Timing & Dependencies:** Depends on `OO-04`, `OO-05`, `OO-15` *(runs on existing V1 `< 35s` `oa-tpu-mode-supervisor` — Law 6!)* · **Unblocks:** `OO-21`, `OO-22`
 - **Exclusive Scope:** `psionic/lib/peer/{train-verify,quarantine-opt}.coax`, `psionic/lib/post-train/nullspace.coax`, `apps/cli/pylon.coax`, `apps/web/src/server/BehavioralSurgeryMarketplaceService.ts`
 - **Blurb / Specification:**
@@ -365,7 +367,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-17` · `[Stage 3–4 · Lane S3-L6]` Live Dual-Ledger Settlement: v1.0 UI Convex USD Credits + Headless Breez Spark / Lightning N-Leg Conservation
-- **Repo & Issue:** `OpenAgentsInc/openagents` + `psionic` — **`[NEW ISSUE]`** (`[OO-17][Pay/Swarm] Wire dual-ledger swarm settlement: Convex USD credits (v1 UI) & headless Spark N-leg msat conservation`)
+- **Repo & Issue:** `OpenAgentsInc/openagents` + `psionic` — [`openagents#14663`](https://github.com/OpenAgentsInc/openagents/issues/14663)
 - **Timing & Dependencies:** Depends on `OO-01` + `OO-07` · **Unblocks:** `OO-22`
 - **Exclusive Scope:** `apps/cli/pylon-settle.coax`, `runtime/pay/`, `apps/web/src/server/MeshService.ts`, `apps/web/src/server/CreditLedgerService.ts`
 - **Blurb / Specification:**
@@ -432,7 +434,7 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 ---
 
 #### `OO-22` · `[Stage 4 · Lane S4-L5]` Unified Cloud + Swarm Weekly TCO & `Standby` Pylon Demand-Wakeup Controller (`IE-16` v2)
-- **Repo & Issue:** `OpenAgentsInc/openagents` — **`[NEW ISSUE]`** (`[OO-22][TCO/Swarm] Extend IE-16 Weekly TCO & Standby Pylon wakeup controller across Cloud TPUs, Confidential GPUs & Pylon Swarm`)
+- **Repo & Issue:** `OpenAgentsInc/openagents` — [`openagents#14664`](https://github.com/OpenAgentsInc/openagents/issues/14664)
 - **Timing & Dependencies:** Depends on `OO-01`, `OO-10`, `OO-16`, `OO-17`
 - **Exclusive Scope:** `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/`, `docs/psionic/tco-dashboard-spec.md`
 - **Blurb / Specification:**

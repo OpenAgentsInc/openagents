@@ -1,7 +1,7 @@
-# Stage 1A · Lane 3 Delegation Brief — Multi-Mesh Shared Pylon (`host-infer.coax`), `< 5 ms` Owner Preemption & Live `QSplit` E2E (`OO-03`)
+# Stage 1A · Lane 3 Delegation Brief — Multi-Mesh Shared Pylon (`host-infer.coax`), `< 5 ms` Owner Preemption & Live `QSplit` E2E (`OO-03` / `openagents#14660`)
 
-You are **Lane S1A-L3** of the 3-lane **Stage 1A ("One Organism" Phase 1)** push. Your mission is to ship **`OO-03`**:
-1. Open the tracking GitHub issue in `OpenAgentsInc/openagents`: `[OO-03][Split/Pylon] Extend host-infer.coax to multi-mesh Earn Mode Mode-S1 Pylon with <5ms owner preemption & live QSplit qualification`.
+You are **Lane S1A-L3** of the 3-lane **Stage 1A ("One Organism" Phase 1)** push. Your mission is to ship **`OO-03`** ([`OpenAgentsInc/openagents#14660`](https://github.com/OpenAgentsInc/openagents/issues/14660), under Master Epic [`openagents#14665`](https://github.com/OpenAgentsInc/openagents/issues/14665)):
+1. Read `gh issue view 14660 -R OpenAgentsInc/openagents` in full (do **NOT** open a duplicate issue!).
 2. Upgrade `apps/daemon/host-infer.coax` (`#14390`) from single-scope same-owner Tailscale serving to **single-model multi-mesh shared serving**: one resident loopback `psionic-qwen4-serve` instance simultaneously serves `LOCAL` (this computer), `TRUSTED` (`@private` Tailscale `HA_INFER` / team allowlist), and `MESH` (public `Earn Mode` `Mode S1: remote_whole_request` `/v1/oaci/*`), enforcing `psionic#1213`'s `LOCAL > TRUSTED > MESH` KV reservation, `IE-02`'s (`2254454cf9`) `68 MiB` `QW4PMMAP` `Snapshot A` boot prewarm, and `IE-04`'s (`psionic@be1b7d06`) **`< 5 ms` mid-step `MESH` preemption** the instant the human owner submits a `LOCAL`/`TRUSTED` turn.
 3. Complete end-to-end **`QSplitSessionBinding` (`QLlmRoute ⊥ QExecutionWorld`)** wiring and live Metal 4 qualification across `seams.ts`, `agentQProviderPlugin.ts`, `remoteQwen4Client.ts`, `remoteExecutionWorld.ts`, and `desktopHostSwarmSync.ts`.
 
@@ -43,8 +43,8 @@ Read these canonical files first:
 - `packages/agent/src/q/{remoteQwen4Client,remoteExecutionWorld,seams}.ts` and `apps/desktop/src/main/psionic/{qwen4-server-args,desktopHostSwarmSync}.ts`
 - Inspect `psionic@fc71ba49` (`#1213` Request Tiers CLI/header flags in `qwen4-serve.c`) and `psionic@be1b7d06` (`#1229` `IE-04` adaptive ITL + `< 5 ms` abort in `qwen4-serve.c`).
 
-### Step 1: Open `[OO-03]` Issue & Upgrade `host-infer.coax` + `qwen4-server-args.ts` for Owner-First Multi-Mesh Serving
-1. Open `[OO-03]` on `OpenAgentsInc/openagents` via `timeout 30 gh issue create`.
+### Step 1: Upgrade `host-infer.coax` + `qwen4-server-args.ts` for Owner-First Multi-Mesh Serving
+1. Read `timeout 30 gh issue view 14660 -R OpenAgentsInc/openagents` to confirm all acceptance checkboxes.
 2. Wire `psionic#1213` (`fc71ba49`), `IE-02` (`2254454cf9`), and `IE-04` (`be1b7d06`) end-to-end through `qwen4-server-args.ts` and `apps/daemon/host-infer.coax`:
    - Pass `--local-kv-reserve-pct 35` (configurable in `HiConfig`, default `35%`) and `--prefix-snapshot-load` (`QW4PMMAP` `Snapshot A` from `~/.openagents/cache/psionic/prefix-*.bin` when present) whenever `host-infer.coax` or Desktop spawns `psionic-qwen4-serve`.
    - **Non-Spoofable Tier & Scope Stamping in `host-infer.coax`:** Strip any client-supplied tier/scope headers and stamp authoritative upstream headers onto loopback `127.0.0.1:<upstream_port>` requests:
@@ -67,6 +67,6 @@ Read these canonical files first:
    - Mid-flight, fire a `Q-Remote-Brain` (`TRUSTED`/`LOCAL` tier) Agent Q turn through `host-infer:19302` that executes a real local `read` + `shell` tool call in a temp git repo.
    - Verify and record exact measured metrics: `LOCAL` KV evictions == `0`, `MESH` preemption/throttle latency, warm `LOCAL`/`TRUSTED` Turn-1 TTFT (`< 120 ms` with `QW4PMMAP`), Turn-2 tool-loop prefix cache hit `>= 95%`, and mid-stream `/v1/infer/cancel` abort `< 20 ms`.
 
-### Step 4: Rebase, Push, Close `[OO-03]` & Clean Up
+### Step 4: Rebase, Push, Close `#14660` & Clean Up
 1. Confirm `ps aux | grep 19301` shows **zero** lingering `psionic-qwen4-serve` processes.
-2. `git fetch origin main && git rebase origin/main`, run `./vendor/coax/coax/web/tool.sh prepush --replay HEAD`, verify `git show --stat`, commit with `Co-Authored-By:` and `Agent: antigravity`, push directly to `origin/main`, close `[OO-03]` with measured Metal 4 + `QSplit` receipts, and remove `/Users/christopherdavid/work/oa-s1a-lane3-pylon` + `/tmp/oa-s1a-lane3`.
+2. `git fetch origin main && git rebase origin/main`, run `./vendor/coax/coax/web/tool.sh prepush --replay HEAD`, verify `git show --stat`, commit with `Co-Authored-By:` and `Agent: antigravity`, push directly to `origin/main`, close `OpenAgentsInc/openagents#14660` (`OO-03`) with measured Metal 4 + `QSplit` receipts (and check off `OO-03` in Master Epic `#14665`), and remove `/Users/christopherdavid/work/oa-s1a-lane3-pylon` + `/tmp/oa-s1a-lane3`.

@@ -1,7 +1,7 @@
-# Stage 1A · Lane 2 Delegation Brief — `OACI PQ2` (`0x0301`) Upgrade & `OACI PQ3` 3-Hop PQ-Sphinx Blind Swarm Dispatch (`OO-02`)
+# Stage 1A · Lane 2 Delegation Brief — `OACI PQ2` (`0x0301`) Upgrade & `OACI PQ3` 3-Hop PQ-Sphinx Blind Swarm Dispatch (`OO-02` / `openagents#14659`)
 
-You are **Lane S1A-L2** of the 3-lane **Stage 1A ("One Organism" Phase 1)** push. Your mission is to ship **`OO-02`**:
-1. Open the tracking GitHub issue in `OpenAgentsInc/openagents`: `[OO-02][Swarm] Upgrade oaciClient to OACI PQ2 (0x0301 + PQ receipts) & wire PQ3 3-hop PQ-Sphinx /openagents/infer/1 streaming`.
+You are **Lane S1A-L2** of the 3-lane **Stage 1A ("One Organism" Phase 1)** push. Your mission is to ship **`OO-02`** ([`OpenAgentsInc/openagents#14659`](https://github.com/OpenAgentsInc/openagents/issues/14659), under Master Epic [`openagents#14665`](https://github.com/OpenAgentsInc/openagents/issues/14665)):
+1. Read `gh issue view 14659 -R OpenAgentsInc/openagents` in full (do **NOT** open a duplicate issue!).
 2. Upgrade `packages/agent/src/q/oaciClient.ts` & `packages/shared/src/e2ee-v3-oaci.ts` from `OACI v1`-only (`0x0201`/`0x0202` + `P-256`) to full **`OACI PQ2`** parity with `psionic#1214` (`152bedc6`: orthogonal suite `0x0301` `X25519 + ML-KEM-1024 + HQC-256`, `OACI_FLAG_HASH_SENDER_SIG`, `OACI_FLAG_PACED_STREAM`, and PQ `blind_usage` receipt signatures `SLH-DSA`, `SHRINCS`, `P-256 + ML-DSA-87`).
 3. Add standalone `apps/web/src/server/lib/oaciSwarmDispatch.ts` for server/gateway → `PLANE_3_PYLON_SWARM` OACI-sealed SSE streaming.
 4. Wire **`OACI PQ3` (`psionic#1215`, `b2f6ae85`)** 3-hop PQ-Sphinx metadata-blind onion routing + Single-Use Reply Blocks (`SURB`) + decoy chaff cells over `/openagents/infer/1` in `apps/daemon/host-p2p.coax` forwarding to loopback `127.0.0.1` `/v1/oaci/chat/completions`.
@@ -39,8 +39,8 @@ Four sibling agents are running concurrently on this Mac and GCP project. Stay s
 
 Inspect the exact shipped `psionic` wire contracts first (`git -C /Users/christopherdavid/work/psionic show 152bedc6` and `git -C /Users/christopherdavid/work/psionic show b2f6ae85`, plus `vendor/psionic/psionic/lib/{oaci,oaci-kem,oaci-sign,oaci-blind-route}.coax` or `/Users/christopherdavid/work/psionic/psionic/lib/oaci*.coax`), alongside `packages/agent/src/q/oaciClient.ts` and `apps/daemon/host-p2p.coax`.
 
-### Step 1: Open `[OO-02]` GitHub Issue & Upgrade `oaciClient.ts` + `e2ee-v3-oaci.ts` to `OACI PQ2` (`#1214`)
-1. Open the tracking issue via `timeout 30 gh issue create -R OpenAgentsInc/openagents` using the `OO-02` specification from `docs/psionic/2026-12-11-one-organism-unified-roadmap.md`.
+### Step 1: Upgrade `oaciClient.ts` + `e2ee-v3-oaci.ts` to `OACI PQ2` (`#1214`)
+1. Read `timeout 30 gh issue view 14659 -R OpenAgentsInc/openagents` to confirm all acceptance checkboxes.
 2. Match `psionic/lib/oaci.coax`, `oaci-kem.coax`, and `oaci-sign.coax` (`152bedc6`) byte-for-byte in `packages/shared/src/e2ee-v3-oaci.ts` & `packages/agent/src/q/oaciClient.ts`:
    - Add `OACI_SUITE_ORTHOGONAL_XCP = 0x0301` (`X25519 + ML-KEM-1024 + HQC-256` + optional `HW_PSK` / `OOB_PSK` key derivation matching `oaci_derive_session_keys_ortho`), plus flags `OACI_FLAG_HASH_SENDER_SIG (0x0008)`, `OACI_FLAG_OOB_PSK (0x0010)`, and `OACI_FLAG_PACED_STREAM (0x0020)`.
    - Enforce `OaciCryptoPolicy` client-side pre-seal floor (`requireOrthogonalPq`, `bannedFamilyMask`, `requirePqReceipt`).
@@ -65,4 +65,4 @@ Inspect the exact shipped `psionic` wire contracts first (`git -C /Users/christo
    - Decoy cells (`0x02`) are emitted on wire and cleanly discarded at client;
    - `relay_1` never learns `exit_pylon`'s identity and `exit_pylon` never learns `client`'s endpoint ID;
    - Any 1-bit tamper on ciphertext, chunk sequence, or PQ receipt fails closed immediately.
-3. `git fetch origin main && git rebase origin/main`, run `./vendor/coax/coax/web/tool.sh prepush --replay HEAD`, verify `git show --stat`, commit with `Co-Authored-By:` and `Agent: antigravity`, push to `origin/main`, close `[OO-02]` with full receipts, and remove `/Users/christopherdavid/work/oa-s1a-lane2-oaci` + `/tmp/oa-s1a-lane2`.
+3. `git fetch origin main && git rebase origin/main`, run `./vendor/coax/coax/web/tool.sh prepush --replay HEAD`, verify `git show --stat`, commit with `Co-Authored-By:` and `Agent: antigravity`, push to `origin/main`, close `OpenAgentsInc/openagents#14659` (`OO-02`) with full receipts (and check off `OO-02` in Master Epic `#14665`), and remove `/Users/christopherdavid/work/oa-s1a-lane2-oaci` + `/tmp/oa-s1a-lane2`.
