@@ -504,7 +504,7 @@ export class ChessSceneController {
 
         live.handle.setPosition(x, y, z)
         if (live.haloHandle) {
-          live.haloHandle.setPosition(x, y + 1.56 + Math.sin(this.animClock * 3.0) * 0.06, z)
+          live.haloHandle.setPosition(x, y + 1.78 + Math.sin(this.animClock * 3.0) * 0.06, z)
         }
 
         if (rawT >= 1) {
@@ -514,7 +514,7 @@ export class ChessSceneController {
         }
       } else if (live.haloHandle) {
         const [wx, wy, wz] = squareToWorld(live.square)
-        live.haloHandle.setPosition(wx, wy + 1.56 + Math.sin(this.animClock * 3.0) * 0.06, wz)
+        live.haloHandle.setPosition(wx, wy + 1.78 + Math.sin(this.animClock * 3.0) * 0.06, wz)
         live.haloHandle.setRotation(
           Math.PI * 0.5,
           this.animClock * 1.6,
@@ -726,7 +726,7 @@ export class ChessSceneController {
             existing.anim = undefined
             existing.handle.setPosition(targetPos[0], targetPos[1], targetPos[2])
             if (existing.haloHandle) {
-              existing.haloHandle.setPosition(targetPos[0], targetPos[1] + 1.56, targetPos[2])
+              existing.haloHandle.setPosition(targetPos[0], targetPos[1] + 1.78, targetPos[2])
             }
           }
         }
@@ -825,7 +825,7 @@ export class ChessSceneController {
         world
           .spawnScoped({
             transform: {
-              position: [pos[0], pos[1] + 1.56, pos[2]],
+              position: [pos[0], pos[1] + 1.78, pos[2]],
               rotation: [Math.PI * 0.5, 0, 0]
             },
             mesh: { geometryHandleId: haloGeo.id, shaderHandleId: shader.id, tint: [1, 1, 1, 1] }
