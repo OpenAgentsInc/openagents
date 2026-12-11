@@ -588,6 +588,34 @@ importers:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
 
+  apps/world-chess:
+    dependencies:
+      '@openagentsinc/effect-3d':
+        specifier: workspace:*
+        version: link:../../packages/effect-3d
+      '@openagentsinc/worlds':
+        specifier: workspace:*
+        version: link:../../packages/worlds
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0
+    devDependencies:
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.19.4
+      typescript:
+        specifier: 'catalog:'
+        version: 5.9.3
+      vite:
+        specifier: npm:@voidzero-dev/vite-plus-core@8.4.2000
+        version: '@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3)'
+      vite-plus:
+        specifier: 'catalog:'
+        version: 1.10.0(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/ui@5.1.2)(esbuild@0.28.2)(happy-dom@21.0.4)(jiti@2.7.0)(typescript@5.9.3)
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.0)(@types/node@24.19.4)(@vitest/browser-preview@5.1.2)(@vitest/ui@5.1.2)(@voidzero-dev/vite-plus-core@8.4.2000(@types/node@24.19.4)(esbuild@0.28.2)(jiti@2.7.0)(typescript@5.9.3))(happy-dom@21.0.4)
+
   packages/agent:
     dependencies:
       '@anthropic-ai/claude-agent-sdk':

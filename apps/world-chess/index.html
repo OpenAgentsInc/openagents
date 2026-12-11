@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#000000" />
+    <title>World Chess — GameBuilder Effect-3D</title>
+    <link rel="stylesheet" href="/src/styles.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="viewport"></canvas>
+
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand-glyph">✦</span>
+          <div class="brand-text">
+            <span class="brand-title">World Chess</span>
+            <span class="brand-sub">GameBuilder · Effect-3D</span>
+          </div>
+        </div>
+
+        <div class="segmented" role="tablist" aria-label="Game Mode">
+          <button id="mode-full" class="seg-btn active" role="tab" aria-selected="true">
+            Full Game
+          </button>
+          <button id="mode-demo" class="seg-btn" role="tab" aria-selected="false">
+            10-Step Demo
+          </button>
+        </div>
+
+        <div class="topbar-right">
+          <div class="cam-strip" aria-label="Camera Views">
+            <button class="cam-btn active" data-cam="white" title="White View (1)">White</button>
+            <button class="cam-btn" data-cam="black" title="Black View (2)">Black</button>
+            <button class="cam-btn" data-cam="overhead" title="Tactical Top (3)">Top</button>
+            <button class="cam-btn" data-cam="hero" title="Monarch Orbit (4)">Orbit</button>
+          </div>
+          <div id="telemetry-pill" class="telemetry-pill">Initializing 3D…</div>
+        </div>
+      </header>
+
+      <aside class="inspector">
+        <!-- Monarch Rules Pill -->
+        <section class="card monarch-card">
+          <div class="card-row">
+            <span class="monarch-badge">✦ Monarch</span>
+            <span class="muted">Queen + Knight · Royal</span>
+          </div>
+          <p class="rule-copy">
+            March your <strong>King</strong> to the opponent's back rank to replace it with the
+            <strong>Monarch</strong> — combining full Queen rays and Knight leaps.
+          </p>
+          <div class="legend">
+            <span class="leg"><i class="dot dot-cyan"></i>Queen Ray</span>
+            <span class="leg"><i class="dot dot-amber"></i>Knight Leap</span>
+            <span class="leg"><i class="dot dot-gold"></i>Ascension</span>
+            <span class="leg"><i class="dot dot-red"></i>Capture</span>
+          </div>
+        </section>
+
+        <!-- Full Game Panel -->
+        <section id="panel-full" class="panel-stack">
+          <div class="card">
+            <div class="status-header">
+              <div id="game-status-text" class="status-title">White to move</div>
+              <div id="ascension-badges" class="badge-row"></div>
+            </div>
+
+            <div class="control-group">
+              <label class="ctrl-label">Play Mode</label>
+              <div class="segmented compact">
+                <button id="play-ai" class="seg-btn active">vs AI</button>
+                <button id="play-local" class="seg-btn">2-Player</button>
+                <button id="play-sim" class="seg-btn">AI Sim</button>
+              </div>
+            </div>
+
+            <div class="control-group">
+              <label class="ctrl-label">Board Preset</label>
+              <div class="segmented compact">
+                <button id="preset-standard" class="seg-btn active">Standard</button>
+                <button id="preset-march" class="seg-btn">King March</button>
+                <button id="preset-duel" class="seg-btn">Monarch Duel</button>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button id="btn-undo" class="action-btn">Undo</button>
+              <button id="btn-reset" class="action-btn">Reset</button>
+              <button id="btn-sim-toggle" class="action-btn accent hidden">Pause Sim</button>
+            </div>
+
+            <label class="toggle-row">
+              <input id="toggle-reach-full" type="checkbox" />
+              <span>Show Monarch Queen + Knight Reach</span>
+            </label>
+          </div>
+
+          <div class="card history-card">
+            <div class="card-row">
+              <span class="ctrl-label">Move Log</span>
+              <span id="move-count" class="muted">0 moves</span>
+            </div>
+            <div id="move-history" class="move-history"></div>
+          </div>
+        </section>
+
+        <!-- 10-Step Demo Panel -->
+        <section id="panel-demo" class="panel-stack hidden">
+          <div class="card">
+            <div class="card-row">
+              <span id="demo-step-counter" class="ctrl-label">Step 0 / 10</span>
+              <span id="demo-step-tag" class="step-tag">Setup</span>
+            </div>
+
+            <div id="demo-dots" class="demo-dots" aria-label="Demo Steps"></div>
+
+            <div class="demo-narrative">
+              <div class="demo-title-row">
+                <h2 id="demo-title" class="demo-title">Ready to Ascend</h2>
+                <span id="demo-san" class="demo-san"></span>
+              </div>
+              <p id="demo-caption" class="demo-caption"></p>
+            </div>
+
+            <div class="btn-row">
+              <button id="demo-prev" class="action-btn">◀ Prev</button>
+              <button id="demo-play" class="action-btn accent">Play</button>
+              <button id="demo-next" class="action-btn">Next ▶</button>
+            </div>
+
+            <div class="btn-row">
+              <button id="demo-restart" class="action-btn">Restart</button>
+              <button id="demo-play-from-here" class="action-btn">Play from Here</button>
+            </div>
+
+            <label class="toggle-row">
+              <input id="toggle-reach-demo" type="checkbox" checked />
+              <span>Show Monarch Queen + Knight Reach</span>
+            </label>
+          </div>
+        </section>
+      </aside>
+
+      <div class="hint-bar">
+        Click piece &amp; square to move · Drag to orbit · Scroll to zoom · Keys 1–4 camera · ← / → demo steps
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

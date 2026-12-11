@@ -2,6 +2,7 @@ packages:
   - 'apps/web'
   - 'apps/desktop'
   - 'apps/gamebuilder'
+  - 'apps/world-chess'
   - 'packages/*'
   - 'apps/web/examples/mcp/*'
 

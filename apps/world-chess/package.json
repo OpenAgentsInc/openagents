@@ -1,0 +1,26 @@
+{
+  "name": "@openagentsinc/world-chess",
+  "version": "0.1.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "description": "OpenAgents GameBuilder World Chess — standalone Effect-3D chess sandbox featuring the Ascended Monarch (Queen + Knight King promotion).",
+  "scripts": {
+    "check": "tsc --noEmit -p tsconfig.json",
+    "dev": "vp dev --config vite.config.ts --port 5180",
+    "build": "vp build --config vite.config.ts",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@openagentsinc/effect-3d": "workspace:*",
+    "@openagentsinc/worlds": "workspace:*",
+    "effect": "catalog:effect"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "typescript": "catalog:",
+    "vite": "catalog:",
+    "vite-plus": "catalog:",
+    "vitest": "catalog:"
+  }
+}
