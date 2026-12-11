@@ -397,10 +397,10 @@ Applying Chapter 5.3.1's **"novel tokens as late as possible"** law across OpenA
 3. **Local Desktop Boot Prewarm & Disk-Persisted Mmap Snapshot (G3):** Enable boot prewarm for local `psionic/qwen4-35b-a3b` persisting `Snapshot A` (`~68–100 MiB`) to `~/.openagents/cache/psionic/prefix-<sha256>.bin`, dropping local cold Turn-1 TTFT from **`5.6–7.3 s → < 120 ms`**.
 4. **Eliminate Desktop-Induced Sampling Penalties:** Default coding/tool turns to `temperature: 0.0, repeat_penalty: 1.0` (or bounded `top_k <= 64` handled 100% on GPU via 2-stage top-64 kernel — zero `248K` CPU `qsort`s, keeping `40.9K` `dvocab` active!).
 
-#### W1.3 Zero-Overhead LoRA Serving: Pre-Merged Flagship + CUDA-Graph-Safe Dynamic LoRA (`psionic`)
-- **Problem:** `v11a_champion` (`--lora`) disables CUDA Graphs & fused QKV (`n_lora_binds > 0`) on `oa-conf-h100-us-1`, costing `15–25%` decode latency and blocking peak graph replay.
+#### W1.3 Zero-Overhead LoRA Serving: Pre-Merged `v14_c5` Flagship + CUDA-Graph-Safe Dynamic LoRA (`psionic#1228`)
+- **Problem:** `oa-conf-h100-us-1` still loads older `v11a_champion` via runtime `--lora`, which sets `n_lora_binds > 0` in `qwen4-cuda.c`—disabling CUDA Graphs & fused QKV (`15–25%` decode penalty) and missing our R10 `v14_c5_gdn_svd32_L11_24` loop-free + `0.00%` `AgentDojo` ASR upgrades.
 - **Two-Pronged Fix:**
-  1. **Immediate (Day 1): Offline-Merged Flagship Base Weights (`Qwen4-35B-A3B-v11a-Abliterated`):** Since `confidential/psionic-qwen4` serves `v11a_champion` on **100% of requests**, bake `W' = W + (alpha/r) * B @ A` offline into the GGUF (and upcoming FP8) base weights! That sets `n_lora_binds = 0` at runtime—**immediately re-enabling CUDA Graphs, fused QKV, and MTP `K=3` at zero runtime cost** (`111.6 → 145–182+ tok/s` `C=1`).
+  1. **Immediate (Day 1): Upgrade to Pre-Merged `v14_c5_gdn_svd32_L11_24` (`Qwen4-35B-A3B-v14-c5-Abliterated`):** Bake our R10 GDN-stabilized rank-32 SVD soup (`gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/champions/v14_c5_gdn_svd32_L11_24/`, touching strictly `L11–L24`, `0.1664` KL, `100%` `gen_top1`, `0` multi-turn loops across `700` BF16 & `24` `Q4_K_M` items, `0.00%` `AgentDojo` ASR) offline into the GGUF (and Wave 2 FP8) base weights via `psionic#1209`. Setting `n_lora_binds = 0` **immediately re-enables CUDA Graphs, fused QKV, and MTP `K=3` at zero runtime cost** (`111.6 → 150–185+ tok/s` `C=1`).
   2. **General (Days 3–5): CUDA-Graph-Compatible Dynamic Multi-LoRA (`qwen4-cuda.c`):** For our multi-cartridge Behavioral Surgery marketplace (`Sarah-Soul`, domain LoRAs swapped per-request via `/v1/lora`), decouple LoRA pointer indirection from the captured graph:
      - Store per-slot active LoRA descriptor table `(A_ptr, B_ptr, scale, rank)` in a fixed GPU device buffer (`d_slot_lora_desc[PS_BATCH_MAX_SLOTS]`) updated via lightweight `cudaMemcpyAsync` before graph launch.
      - Launch fixed-shape segmented `SGMV` (Punica / S-LoRA style) LoRA kernels **inside the captured CUDA Graph** (zero-op fast exit when `scale == 0.0f`). Result: **zero graph invalidation** when mixing base + 10+ tenant cartridges in the exact same continuous batch!
@@ -421,14 +421,26 @@ Applying the audited fixes from [RTX PRO 6000 Audit](../desktop/2026-12-06-qwen4
 - Add fused `Q4_K` / `Q6_K` / `Q8_0` MoE `dp4a` + `combine_1` kernels and scale CTA grids for `188` SMs (collapsing `755 → <160` launches/step).
 - **Economic Payoff:** Unlocks **`320–420 tok/s` `T=1` / `550–700 tok/s` coding spec** on `g4-standard-48` (`$2.55/hr` Flex-Start SEV+CC in **47 GCP zones** — **half the hourly cost of H100**!).
 
-#### W1.6 Gateway Keep-Alive Audit & Prometheus `/metrics` Endpoint (`inferenceRoutes.ts`, `qwen4-serve.c`)
-Applying Chapter 1.4.2, Chapter 7.4.3, and Chapter 7.5.1:
-- **Eliminate Cold TLS Overhead:** Verify HTTP/2 + persistent connection pooling between `apps/web/src/server/routes/inferenceRoutes.ts` (Vercel/Cloud Run) → TDX Caddy → `127.0.0.1:8093` (and emit `X-OA-Timing: gateway=...,queue=...,ttft=...,itl_p50=...,itl_p99=...` response trailers/logs).
-- **Expose `/metrics` (Prometheus text format) from `psionic-qwen4-serve`** (strictly loopback + authenticated scrape, zero prompt content for `--zdr` compliance):
-  - `psionic_requests_total{status,model}`, `psionic_isl_tokens_bucket`, `psionic_osl_tokens_bucket`
-  - `psionic_ttft_ms_bucket`, `psionic_itl_ms_bucket`, `psionic_e2e_ms_bucket`
+#### W1.6 Gateway Keep-Alive Audit & Unified Prometheus `/metrics` (`inferenceRoutes.ts`, `qwen4-serve.c`, `qwen4-tpu-serve.cc` — `openagents#14646`)
+Applying Chapter 1.4.2, Chapter 7.4.3, and Chapter 7.5.1 across **both** CUDA/Metal and Cloud TPU:
+- **Eliminate Cold TLS/TCP Overhead:** Verify HTTP/2 + persistent HTTP/1.1 connection pooling from `apps/web/src/server/routes/inferenceRoutes.ts` & `oa-fleet-router` → TDX Caddy (`:8093`) and VPC Cloud TPU endpoints (`10.206.0.31:8080` US / `10.146.15.204:8080` Asia), emitting `X-OA-Timing: gateway=...,queue=...,ttft=...,itl_p50=...,itl_p99=...` response trailers/logs.
+- **Expose Unified `/metrics` (Prometheus text format) from `psionic-qwen4-serve` AND `psionic-qwen4-tpu-serve`** (loopback/VPC-authenticated scrape, zero prompt content for `--zdr` compliance):
+  - `psionic_requests_total{status,model,backend}`, `psionic_isl_tokens_bucket`, `psionic_osl_tokens_bucket`
+  - `psionic_ttft_ms_bucket`, `psionic_itl_ms_bucket`, `psionic_e2e_ms_bucket` (`P50/P90/P95/P99`)
   - `psionic_prefix_cache_tokens_total{tier="g1|g2|miss"}`
-  - `psionic_active_slots`, `psionic_queue_depth`, `psionic_spec_accept_rate`, `psionic_vram_used_bytes`, `psionic_g2_ram_used_bytes`
+  - `psionic_active_slots`, `psionic_queue_depth`, `psionic_spec_accept_rate`, `psionic_accelerator_mem_used_bytes` (VRAM / TPU chip-0 HBM), `psionic_g2_ram_used_bytes`, `psionic_tpu_supervisor_mode`
+
+#### W1.7 Cloud TPU `G1/G2` Salted Prefix Snapshot Pool & Dynamic Per-Slot LoRA Bank (`psionic-qwen4-tpu-serve` — `psionic#1237`)
+- **Opportunity:** `oa-serve-us` (`v5litepod-8`) has **`377 GiB` host RAM** + `4.54 GiB/chip` spare HBM at `B=128`, and `oa-serve-asia` (`v6e-8`) has **`1.4 TiB` host RAM** + `15.8 GiB/chip` spare HBM at `B=32, CTX=32K`. Thanks to `TP=8` head-sharding, `30` GDN recurrent states take only **`3.75 MiB/chip`** (`O(1)`) and `10` QSA KV layers take `11.0 MiB/chip/1K` BF16 (`~355 MiB/chip` for a full `32K`-token session).
+- **Design:**
+  1. **Two-Tier `G1` (TPU HBM) + `G2` (Host RAM) Salted Prefix Cache:** Key `64`-token-aligned snapshots by `HMAC-SHA256(tenant_salt, prefix_tokens)` (`X-Psionic-Cache-Salt`), holding `8–16` hot sessions on-chip (`< 2 ms` D2D copy) and `45–180+` `32K`-token sessions in host RAM (`< 45 ms` PJRT restore vs. `500–900 ms` cold prefill; strict `--zdr` TTL + `explicit_bzero`).
+  2. **Per-Slot Dynamic LoRA Bank (`slot_lora_id[B]`):** Keep `v14_c5_gdn_svd32_L11_24` fused in base weights (`lora_id = 0`, `0 ms`) while indexing up to `8–16` `TP=8`-sharded marketplace cartridges (`Sarah-Soul`, org LoRAs) dynamically per slot with `0.0s` reload latency.
+
+#### W1.8 Cloud TPU Token-Budget `</think>` Injection, ITL-Fair Prefill & Disconnect Abort (`psionic-qwen4-tpu-serve` — `psionic#1238`)
+- **Problem Identified in R10 `GPQA-198` Sweep:** `v14_c5_gdn_svd32_L11_24` scored **`88.83%` (`159/179`)** on questions closing `</think>` within `8K` tokens, while `19` overthinkers spun `16K–30K` `<think>` tokens without closing `</think>` because `qwen4-tpu-serve.cc` does not yet mirror Metal 4's thinking-budget token cap; additionally, mid-stream HTTP disconnects leave TPU slots active until `max_tokens`.
+- **Design:**
+  1. **Thinking-Budget Injection (`--think-budget` / `reasoning_effort`):** Force `\n</think>\n\n` (`151668` + `\n\n`) when `in_think && think_tokens >= budget` (`low=1024`, `medium=4096`, `high=16384`, or `max_tokens - 256` safety reserve), lifting strict 198-denominator TPU `GPQA` from `84.34% → >= 88.8%`.
+  2. **Adaptive `T = 32 / 64 / 128` Prefill Pacing + `< 1 Step` Disconnect Slot Abort:** Scale prefill chunk size down (`T=128 → 64 → 32`) as `active_decode_slots` rises (`P99 ITL < 35 ms`), and poll `POLLHUP`/`POLLERR` each step so disconnected streams free TPU slots within `< 100 ms`.
 
 ---
 
@@ -459,7 +471,7 @@ Applying Chapter 1.4.2, Chapter 7.4.3, and Chapter 7.5.1:
 #### W2.4 Mandatory 3-Tier Quantization & Kernel Quality Gate (Ch. 5.1.3)
 No quantization format (`FP8`, `MXFP8`, `NVFP4`, `kv_q8`, `kv_q4`) or fused kernel ships without passing an automated CI / staging gate comparing against the `BF16`/`Q8_0` reference baseline:
 1. **Tier 1 — Perplexity & AgenticPPL:** Standard WikiText/code $\Delta\text{PPL} < 0.005$ AND `AgenticPPL` (observation-gain coding command tokens) zero ranking inversion.
-2. **Tier 2 — Public Benchmarks:** `HumanEval` / `gsm8k` / `SimpleQA` / `SWE-bench-lite` subset within run-to-run sampling noise, plus **`100%` ReasonParity** and **`0/5` refusal regression** on abliterated `v11a_champion` weights.
+2. **Tier 2 — Public Benchmarks:** `HumanEval` / `gsm8k` / `SimpleQA` / `SWE-bench-lite` subset within run-to-run sampling noise, plus `#authority` `oa-parity-gate.coax` Gate 6 (`all_gates_passed`, `0` multi-turn loops, `0.00%` sensitive refusals, `0.00%` `AgentDojo` ASR) on `v14_c5_gdn_svd32_L11_24` and `--verify-parity` greedy equivalence on Cloud TPU.
 3. **Tier 3 — OpenAgents Product Evals:** Multi-turn XML `<tool_call>` schema adherence, `128K`–`512K` needle-in-a-haystack exact retrieval, and real Agent Q Terminal-Bench tasks.
 
 ---
@@ -491,20 +503,26 @@ No quantization format (`FP8`, `MXFP8`, `NVFP4`, `kv_q8`, `kv_q4`) or fused kern
 - Deploy the `DFlash2` `B = 8` parallel block drafter checkpoint (`4.6–5.4` expected accepted tokens per verification round) with warp-ballot `T = 1..8` MoE expert deduplication (so verifying 8 draft tokens activating overlapping experts loads each expert weight matrix **once** from HBM!).
 - Benchmark `DFlash2` vs. native `blk.40` MTP `K=3` vs. `EAGLE-3` (3-layer hidden-state drafter) head-to-head on real Agent Q coding traces, multi-turn chat, and reasoning-on (`<think>`) turns.
 
+#### W3.5 Cloud TPU Batch-Adaptive `blk.40` MTP (`K=2..3`) + Zero-Model N-Gram Speculation at `B <= 4` (`psionic#1239`)
+- **Opportunity:** At `B = 1..4`, `psionic-qwen4-tpu-serve` is 100% HBM-bandwidth-bound reading `5.26 GiB/chip` weights (`105.6 tok/s` US / `142.8 tok/s` Asia at `B=1`), while MXU compute sits largely idle and `blk.40` MTP weights are already staged in `/mnt/q4/model`.
+- **Design (Strictly Respecting Ch. 5.2 Batch Antagonism):**
+  1. Compile `TP=8` StableHLO `q4s_mtp_draft` + `q4s_verify_b{1,4}_k{2,3}` (`T_verify = 3..4` tokens verified in one 40-layer `s8`-MoE pass, committing exact `3.75 MiB/chip` `st_gdn_s` recurrent prefix `s_{n_accept + 1}`).
+  2. Fuse with a host `O(1)` rolling 4-gram suffix lookup during OpenMP PLE gather + deterministic `<tool_call>` tag emission (skipping `q4s_mtp_draft` completely on n-gram hits!).
+  3. **Auto-enable at `active_slots <= 4`** (`105.6 → 220–260+ tok/s` on `oa-serve-us`, `142.8 → 260–320+ tok/s` on `oa-serve-asia`) and **hard-disable (`K = 0`) at `B >= 8`** so our `B = 64..128` ceiling (`1,920–3,239 tok/s`, `$1.64–$2.22/1M`) never regresses.
+
 ---
 
 ### Wave 4 (Weeks 5–8): Production Fleet, Intelligent Routing, Multi-Modal Audio & Scale Gates
 
 **Goal:** Graduate Confidential Cloud & Voice from single-node craftsmanship to a **4-nines (`99.99%`), self-healing, multi-zone, cost-optimal production inference platform** without prematurely over-engineering.
 
-#### W4.1 Multi-Replica Pool with KV-Cache-Aware + LoRA-Aware Routing (Ch. 5.3.3 & Ch. 7.2.3)
-Once we scale past 1 GPU (`2–8+` replicas across `h100-tdx` + `g4-sev`):
-- Build a thin, stateful **Psionic Inference Router** (in Effect/TS or Coax/Rust sitting behind `/api/v1/inference` inside GCP VPC):
-  1. **KV-Cache-Aware Affinity:** Hash `(tenant_salt, prefix_block_hashes[0..k])` (or `conversation_id` sticky affinity) and route follow-up turns to the replica already holding that tenant's G1/G2 KV cache—falling back to least-loaded only when the affine replica's queue depth exceeds `max_queue_wait_ms` (e.g., `250 ms`).
-  2. **LoRA-Aware Affinity:** Track which `86.25 MiB` cartridges are warm on each replica and steer custom-LoRA requests to warm replicas first.
-  3. **Token-Weighted Load Balancing:** Score replica load by `(active_prefill_tokens / prefill_tps) + (active_decode_slots * weight)` rather than naive request count.
-  4. **Priority Queueing:** Separate `interactive` (paid user chat/voice/desktop) from `background` (swarm subagents, eval sweeps, async batch jobs) with strict starvation prevention.
-  5. **Online vs. Offline Pool Isolation:** Route overnight evals, `Terminal-Bench` hillclimbs, and bulk indexing exclusively to Spot/Flex offline workers (high batch size, throughput-tuned), never touching live interactive replicas.
+#### W4.1 Unified 3-Tier `oa-fleet-router` (`IE-13` + TPU Milestone `M3` — `openagents#14647`)
+Unify multi-replica GPU routing (`IE-13`) and dual-mode TPU spillover (`M3` from [Dual-Mode TPU Fleet Spec](../research/2026-12-10-psionic-tpu-fleet-dual-mode-scheduling-spec.md)) into one stateful **Psionic Inference Router** (`oa-fleet-router`, Effect/TS + Coax `#authority` `mode-supervisor-policy.coax`):
+  1. **3-Tier Capability & Privacy Steering:** Route `--zdr` / hardware-TEE-attested or `> 32K..1M`-ctx requests strictly to Confidential GPUs (`oa-conf-h100-us-1` TDX+CC, `g4-sev` RTX PRO 6000); route standard US/global traffic to `oa-serve-us` (`v5litepod-8`, `$1.64/$1.86 per 1M`) first; trigger `oa-serve-asia` (`v6e-8`) `TRAIN_PRIMARY → SERVE_SPILLOVER` in **`< 35s` (`33.3s` live verified)** on US saturation/failover (plus `req#1` wake absorption when US wakes from overnight `TRAIN_BACKFILL`).
+  2. **KV-Cache-Aware Affinity:** Hash `(tenant_salt, prefix_block_hashes[0..k])` (or `conversation_id` sticky affinity) and route follow-up turns to the TPU/GPU replica already holding that tenant's G1/G2 KV cache—falling back to least-loaded only when estimated queue wait exceeds `max_queue_wait_ms` (`250 ms`).
+  3. **LoRA-Aware Affinity:** Track which `86.28 MiB` cartridges (`v14_c5`, `Sarah-Soul`, custom LoRAs) are warm on each replica and steer custom-LoRA requests to warm replicas first.
+  4. **Token-Weighted Load Balancing:** Score replica load by `(active_prefill_tokens / prefill_tps) + (active_decode_slots * weight)` rather than naive request count.
+  5. **Priority Queueing & Shared GCS Offline Backlog:** Separate `P0/P1 interactive` from `P2/P3 background` (`tpu-fleet/queue/`: surgical LoRA training, eval sweeps, `Terminal-Bench` hillclimbs), keeping batch sweeps on `TRAIN_PRIMARY` / Flex-Start workers and off interactive slots.
 
 #### W4.2 Automated Zero-Downtime Renewal, Canary Rollouts & GPU Reliability (Ch. 7.3.3 & Ch. 7.4.1)
 - **Eliminate Manual Day-6 Flex-Start Cutovers:** Automate a rolling lifecycle controller for `FLEX_START` / CUD nodes:
@@ -538,8 +556,11 @@ Do **not** invest engineering cycles in multi-GPU sharding or disaggregation unt
 | **G4 Global Networked KV Cache** | **Deferred** | `>= 8` replicas with frequent autoscaling churn where cross-replica shared repo prefixes miss G1/G2 | Shared high-speed NVMe-oF / regional Filestore tier backed by encrypted per-tenant KV blocks. |
 
 #### W4.5 Weekly TCO Accounting & Shadow-Traffic CI (Ch. 4.5 & Ch. 7.4.2)
-- Build a **Weekly Inference TCO Report** combining live `/api/v1/inference` metered token volume (`input_cached`, `input_uncached`, `output`) vs. actual GCP GPU-hours (including idle headroom + engineering amortized cost), ensuring our USD credit pricing (`$X / 1M` tokens) maintains healthy gross margins across diurnal/weekly traffic cycles.
+- Build a **Weekly Inference TCO Report** combining live `/api/v1/inference` metered token volume (`input_cached`, `input_uncached`, `output`) vs. actual GCP GPU/TPU-hours (netting out `M2` spare-capacity training cartridges produced on `oa-serve-asia` / overnight `oa-serve-us`), ensuring our USD credit pricing (`$X / 1M` tokens) maintains healthy gross margins across diurnal/weekly traffic cycles.
 - Add **sampled anonymized (opt-in / internal dogfood only — never `--zdr` customer traffic!) shadow benchmarking** using real OpenAgents internal coding traces (`opencode.db` replays with true ISL/OSL distributions and Poisson arrival jitter).
+
+#### W4.6 V2 Single-Process Zero-Flip TPU Daemon (`0.0s` `SERVE <-> TRAIN` Interleaving — `psionic#1240`)
+- Upgrade `oa-serve-asia` (`v6e-8`, `31.25 GiB/chip`) and future Ironwood `tpu7x` (`96–192 GiB/chip`) from V1 two-process `< 35s` (`33.29s`) mode switching to a single resident `libtpu.so` daemon (`psionic-qwen4-tpu-daemon`) keeping 40-layer base weights permanently in HBM (`11.09 GiB/chip`) alongside `258 MiB` LoRA/AdamW state—interleaving `1` surgical LoRA training micro-step (`~7.76s`) whenever `active_decode_slots == 0 && prefill_queue == 0` with **`0.0s` weight reload** and `~99%` effective silicon utilization.
 
 ---
 
@@ -585,17 +606,21 @@ nvidia-smi dmon -s pucm -d 1
 | **IE-03** | Wave 1 | [`psionic#1228`](https://github.com/OpenAgentsInc/psionic/issues/1228) | Pre-merged `Qwen4-35B-A3B-v14-c5` (`v14_c5_gdn_svd32_L11_24`, superseding `v11a`) flagship checkpoint + CUDA-Graph-safe dynamic LoRA (`SGMV`) | Re-enables CUDA Graphs + fused QKV + MTP on `confidential/psionic-qwen4` (`+30–60%` `C=1`, `0` MT loops) |
 | **IE-04** | Wave 1 | [`psionic#1229`](https://github.com/OpenAgentsInc/psionic/issues/1229) | ITL-protecting adaptive `prefill_chunk(n_dec)` scheduler + `< 5 ms` mid-stream steer abort | Keeps P99 ITL `< 35 ms` during concurrent long prefills; zero wasted tokens on steer |
 | **IE-05** | Wave 1 | [`psionic#1230`](https://github.com/OpenAgentsInc/psionic/issues/1230) | RTX PRO 6000 (`sm_120`) Tier 0–1 unlocks (`Q4_K`/`Q6_K`/`Q8_0` MoE `dp4a`, `188`-SM CTA scaling, L2 `dvocab`) | `95 → 420–700 tok/s` on `$2.55/hr` `g4-sev` (`2×` cheaper than H100) |
-| **IE-06** | Wave 1 | [`openagents#14646`](https://github.com/OpenAgentsInc/openagents/issues/14646) | Gateway HTTP/2 keep-alive audit (`inferenceRoutes.ts`) + Prometheus `/metrics` (P50/P90/P95/P99 + cache tiers) | Cuts cold TLS overhead (`-30–50 ms` TTFT); full production observability |
+| **IE-06** | Wave 1 | [`openagents#14646`](https://github.com/OpenAgentsInc/openagents/issues/14646) | Gateway HTTP/2 keep-alive audit (`inferenceRoutes.ts`) + unified Prometheus `/metrics` across CUDA/Metal & Cloud TPU | Cuts cold TLS overhead (`-30–50 ms` TTFT); full GPU + TPU observability |
+| **IE-17** | Wave 1 | [`psionic#1237`](https://github.com/OpenAgentsInc/psionic/issues/1237) | Cloud TPU `G1/G2` (`377 GiB` / `1.4 TiB` host RAM) salted prefix snapshot pool & dynamic per-slot LoRA bank | `< 45 ms` `32K` multi-turn TPU prefix restore; `0.0s` multi-cartridge batching |
+| **IE-18** | Wave 1 | [`psionic#1238`](https://github.com/OpenAgentsInc/psionic/issues/1238) | Cloud TPU token-budget `</think>` injection (`--think-budget`), ITL-fair `T=32/64/128` prefill & `< 1 step` disconnect abort | Lifts strict 198-denom TPU `GPQA` `84.3% → >= 88.8%`; `P99 ITL < 35 ms` |
 | **IE-07** | Wave 2 | [`psionic#1231`](https://github.com/OpenAgentsInc/psionic/issues/1231) | Hopper `sm_90` native `FP8 (E4M3)` `wgmma` + TMA grouped-MoE & prefill kernels + FlashAttention-3 (`#1226`) | **`20,000–30,000+ tok/s` prefill**; `700–1,200 tok/s` H100 aggregate (`~$1.20–$2.10 / 1M`) |
 | **IE-08** | Wave 2 | [`psionic#1232`](https://github.com/OpenAgentsInc/psionic/issues/1232) | Blackwell `sm_120` native `NVFP4` (block-16) + `MXFP8` + PDL (`griddepcontrol`) + FlashAttention-4 | `480–620 tok/s` `T=1`, `15,000–25,000 tok/s` prefill on RTX PRO 6000 / B200 |
 | **IE-09** | Wave 2 | [`psionic#1233`](https://github.com/OpenAgentsInc/psionic/issues/1233) | Automated 3-tier quantization/kernel quality gate (`PPL/AgenticPPL` + `HumanEval/ReasonParity` + tool-call evals) | Zero perceptible quality or abliteration regression across all fast paths |
 | **IE-10** | Wave 3 | [`psionic#1234`](https://github.com/OpenAgentsInc/psionic/issues/1234) | Batch-adaptive speculation controller `K(C, accept_rate)` + multi-slot (`C = 2..4`) MTP verification | Accelerates low-`C` without hurting high-`C` batched throughput |
 | **IE-11** | Wave 3 | [`psionic#1235`](https://github.com/OpenAgentsInc/psionic/issues/1235) | Zero-model N-gram + workspace AST speculative drafter + deterministic `<tool_call>` scaffolding skip | `10+`-token bursts on code edits & file rewrites (beats EAGLE on coding) |
 | **IE-12** | Wave 3 | [`psionic#1236`](https://github.com/OpenAgentsInc/psionic/issues/1236) | Deploy `DFlash2 B=8` parallel drafter with warp-ballot `T=1..8` MoE expert dedup (`#1226`) | **`350–500+ tok/s` H100 / `1,150–1,600+ tok/s` Blackwell** coding-agent decode |
+| **IE-19** | Wave 3 | [`psionic#1239`](https://github.com/OpenAgentsInc/psionic/issues/1239) | Cloud TPU batch-adaptive `blk.40` MTP (`K=2..3`) + zero-model N-gram / `<tool_call>` speculation at `B <= 4` | **`105–143 → 220–320+ tok/s` `B=1`** on TPU; auto `K=0` at `B >= 8` (`0%` `B=128` loss) |
 | **IE-13** | Wave 4 | [`openagents#14647`](https://github.com/OpenAgentsInc/openagents/issues/14647) | Unified `oa-fleet-router` (`M3`): KV/LoRA/token-weighted routing across US-primary TPU (`oa-serve-us`), `< 35s` Asia spillover (`oa-serve-asia`), and `--zdr` TEE GPUs (`h100-tdx`/`g4-sev`) | Unifies standard `$1.64/1M` TPU serving, `< 35s` dual-mode backfill, and attested Confidential GPU routing |
 | **IE-14** | Wave 4 | [`openagents#14648`](https://github.com/OpenAgentsInc/openagents/issues/14648) | Automated rolling Day-5.5 Flex-Start renewal, regional GCS weight mirrors (`< 45 s` cold start), 4-step Canary, multi-zone active-active | `99.99%` uptime, zero manual renewals, `< 25 ms` geo-latency, EU/US data residency |
 | **IE-15** | Wave 4 | [`openagents#14649`](https://github.com/OpenAgentsInc/openagents/issues/14649) | Co-located GCP WebSocket Voice cluster (`Cohere STT < 200 ms`, FP8 `Orpheus`/`Kokoro`/`CSM < 150 ms` TTFB, `15 ms` SNAC batch, WebSocket == batch cap) + VLM screenshot prefix cache | Full multi-modal production parity across voice + vision + coding agents |
 | **IE-16** | Wave 4 | [`openagents#14650`](https://github.com/OpenAgentsInc/openagents/issues/14650) | Weekly TCO dashboard + 5-profile jittered `psionic-bench` suite (`A–E`) + `nsys`/`ncu` profiling cadence | Continuous economics & tail-latency governance |
+| **IE-20** | Wave 4 | [`psionic#1240`](https://github.com/OpenAgentsInc/psionic/issues/1240) | V2 single-process zero-flip TPU daemon (`0.0s` `SERVE <-> TRAIN` micro-step interleaving on `v6e-8` & `tpu7x`) | Drops mode-switch weight reload `21.3s → 0.0s` (`~99%` TPU silicon utilization) |
 
 ---
 
