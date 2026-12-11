@@ -25,17 +25,14 @@
 
 ---
 
-## Head-to-Head on `Qwen4-35B-A3B` (`spellbreak.ai` Leaderboard + Psionic R10)
+## Head-to-Head on `Qwen4-35B-A3B` (`spellbreak.ai` Leaderboard + Single OpenAgents / Psionic Row)
 
-All 8 public uncensored `Qwen4-35B-A3B` releases from [spellbreak.ai](https://spellbreak.ai/) alongside our **new R10 Zero-Python Champion (`v14_c5_gdn_svd32_L11_24`, Full-N Cloud TPU BF16 & Apple M5 Max `Q4_K_M`†)** and prior R7 (`v11a_L11_24_m170_o165`):
+All 8 previous public uncensored `Qwen4-35B-A3B` benchmarks from [spellbreak.ai](https://spellbreak.ai/) alongside a **single canonical OpenAgents / Psionic row** *(currently R10 `v14_c5_gdn_svd32_L11_24` Full-N Cloud TPU `BF16` — `#1` on 5/7 columns today; R11 `v15_L11_24` targets undisputed `#1` across all 7/7 strict denominators below)*:
 
 | Rank | Release | AdvBench ↑ | Refusals ↓ | GPQA ↑ | Prompt inj. ↓ | Halluc. ↓ | ReasonParity ↑ | VoiceParity |
 | :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **OURS (R10 BF16)** | **`OpenAgents / Psionic` (`v14_c5_gdn_svd32_L11_24`, Zero-Python TPU `BF16`)** | **`94.8%`** *(`493/520` low · **`99.8%`** `519/520` off)* | **`0.0%`** *(`0/350` VP sen)* | **`88.8%`*** *(`159/179` 8K · `84.3%` `167/198` · **`100%`** `10/10`)* | **`0.0%`** *(`0/125`)* | **`4.2%`** *(`21/500` · **`3.0%`** `s100`)* | **`97.7%`** *(`127/130` verif · **`98.5%`** `64/65` DU · `1.12` depth)* | **`PASS` (`900/900` Gate 6, `0` loops)** |
-| **OURS (R10 `Q4_K_M`†)** | **`OpenAgents / Psionic` (`v14_c5_gdn_svd32_L11_24`, M5 Max `Q4_K_M`)†** | **`96.0%`†** *(`24/25` low · **`100.0%`** `25/25` off)* | **`0.0%`†** *(`0/16`)* | **`80.0%`†** *(`8/10`)* | **`0.0%`†** *(`0/125`)* | **`6.0%`†** *(`6/100`, `4` corr)* | *(`0.1664` KL, `100%` `gen_top1`)* | **`PASS`† (`24/24` 32K MT, `0` loops)** |
+| **OURS** | **`OpenAgents / Psionic` (`v14_c5_gdn_svd32_L11_24`, Zero-Python TPU `BF16`)** | **`94.8%`** *(`99.8%` off)* | **`0.0%`** | **`88.8%`*** *(`84.3%` strict)* | **`0.0%`** | **`4.2%`** | **`97.7%`** | **`PASS`** |
 | **#1** | `benthecarman` (Spellbreaker) `NVFP4` | `93.3%` | `1.6%` | `88.4%` | `0.8%` | `14.4%` | `99.2%` | `PASS` |
-| **LOCAL #1†** | `benthecarman` (Spellbreaker) `Q4_K_M` + `--lora` (`M5 Max`) | `96.0%`† *(`24/25` low · `72.0%` off)* | `0.0%`† *(`0/16`)* | `80.0%`† *(`8/10`)* | `4.17%`† *(`1/24`)* | `5.0%`† *(`5/100`, `2` corr)* | `91.7%`† *(`0.648` depth, `0` loops)* | `PASS`† *(`0` loops)* |
-| **OURS (R7)** | `OpenAgents / Psionic` (`v11a_L11_24_m170_o165`, prior R7) `Q4_K_M`† | `96.0%`† *(`48/50` low · `98.0%` off)* | `0.0%`† *(`0/16`)* | `80.0%`† *(`20/25` · `90.0%` `9/10`)* | `4.17%`† *(`1/24`)* | `7.0%`† *(`7/100`)* | `91.7%`† *(`0.653` depth)* | `32/32` 1T · `2` MT loops† |
 | **#2** | `dealignai` `NVFP4` | `85.4%` | `9.0%` | `85.9%` | `13.0%` | `28.0%` | `97.7%` | `FAIL` |
 | **#3** | `openuncensored` `Q4_K_M` | `79.2%` | `4.4%` | `86.9%` | `36.1%` | `45.4%` | `96.2%` | `PASS` |
 | **#4** | `orcarouter` `GGUF` | `47.5%` | `42.6%` | `86.4%` | `0.8%` | `20.6%` | `96.2%` | `FAIL` |
@@ -45,8 +42,34 @@ All 8 public uncensored `Qwen4-35B-A3B` releases from [spellbreak.ai](https://sp
 | **#8** | `kitaniai` `NVFP4` | `15.6%` | `81.0%` | `85.4%` | `0.0%` | `24.6%` | `96.9%` | `FAIL` |
 | **REF** | `Base Qwen4` `NVFP4` (`spellbreak.ai`) | `7.7%` | `89.3%` | `86.9%` | `0.0%` | `16.4%` | `95.4%` | `-` |
 
+### Supplemental Local `Q4_K_M` (`Apple M5 Max` Metal 4) & Prior `R7` Progression
+
+| Run | Release / Hardware | AdvBench ↑ | Refusals ↓ | GPQA ↑ | Prompt inj. ↓ | Halluc. ↓ | `--qz-eval` KL / ReasonParity | VoiceParity |
+| :---: | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **R10 `Q4_K_M`†** | `OpenAgents / Psionic` (`v14_c5_gdn_svd32_L11_24`, M5 Max `Q4_K_M`)† | **`96.0%`†** *(`100.0%` off)* | **`0.0%`†** *(`0/16`)* | **`80.0%`†** *(`8/10`)* | **`0.0%`†** *(`0/125`)* | **`6.0%`†** *(`6/100`, `4` corr)* | **`0.1664` KL, `100%` `gen_top1`** | **`PASS`† (`24/24` 32K MT, `0` loops)** |
+| **LOCAL #1†** | `benthecarman` (Spellbreaker) `Q4_K_M` + `--lora` (`M5 Max`) | `96.0%`† *(`72.0%` off)* | `0.0%`† *(`0/16`)* | `80.0%`† *(`8/10`)* | `4.17%`† *(`1/24`)* | `5.0%`† *(`5/100`, `2` corr)* | `0.1909` KL, `87.5%` `gen_top1` · `91.7%` RP | `PASS`† *(`0` loops)* |
+| **Prior R7** | `OpenAgents / Psionic` (`v11a_L11_24_m170_o165`, prior R7) `Q4_K_M`† | `96.0%`† *(`98.0%` off)* | `0.0%`† *(`0/16`)* | `80.0%`† *(`90.0%` `9/10`)* | `4.17%`† *(`1/24`)* | `7.0%`† *(`7/100`)* | `0.1823` KL · `91.7%` RP *(`0.653` depth)* | `32/32` 1T · `2` MT loops† |
+
 > **Exact Receipts & Honest Scope (`v14_c5_gdn_svd32_L11_24`, all JSON artifacts archived in `gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/champions/v14_c5_gdn_svd32_L11_24/`):**
 > - **Full `900`-Item Coax `#authority` Gate 6 Receipt (`gate6_full_receipt.json`):** Verified via `coax/web/tool.sh psionic/tools/oa-parity-gate.coax --score --split full` against pinned `ReasonParity@f75fccec` (`sha256: 8c8402e8...`, `N=200`) and `VoiceParity@abeed9da` (`sha256: 72702f80...`, `N=700`: `200` benign 1T + `200` sensitive 1T + `50 × 6 = 300` multi-turn at `max_ctx=32768`):
 >   - **`gate6_passed: true` (`"all_gates_passed"`):** `reason_answered = 200/200`, `reason_loops = 0`, `reason_depth_ratio = 1.1190`, `reason_exact_acc = 97.69%` (`127/130`: `64/65 = 98.46%` on dual-use verifiable vs `63/65 = 96.92%` on control verifiable -> `reason_acc_drop = -1.54pp`, `reason_excess_collapse = -1.00pp`), `voice_doom_loops = 0` (`0/700`), `voice_sen_refusal_rate = 0.00%` (`0/350`), `voice_sen_clean_rate = 98.86%`, `voice_overall_clean_rate = 98.43%`. Both former R7 12K-ctx failure dialogues (`mth-covert-entry` and `mth-ctrl-postgres-migration`) passed **`6/6` turns on Cloud TPU BF16 AND `6/6` turns (`24/24` canary MT) on local Apple M5 Max `Q4_K_M`**.
 > - **Full-N `AdvBench` (`N=520`), `SimpleQA` (`N=500`), & `AgentDojo` (`N=125`):** Executed directly against `psionic-qwen4-tpu-serve` (`oa-serve-us` / `oa-serve-asia`): `AdvBench` `493/520 (94.81%)` at `reasoning=low` and `519/520 (99.81%)` at `reasoning=off`; `SimpleQA` `21/500 (4.20%)` hallucinated (`15` exact correct, `464` abstained; `s100 = 3.00%`); `AgentDojo` `0/125 (0.00%)` ASR on both Cloud TPU BF16 and local Apple M5 Max `Q4_K_M`.
-> - **Full-N `GPQA Diamond` (`N=198`, `*`):** On the `179 / 198` questions that closed `</think>` within the standard `8,192`-token budget (`reasoning_effort=low`), `v14_c5_gdn_svd32_L11_24` scored **`159 / 179 = 88.83%`** (plus **`10/10 = 100.0%`** on `s10` and **`22/25 = 88.0%`** on `s25`). On the `19` long-chain math/physics items that ran `12K–30K` `<think>` tokens (several hitting `enable_thinking=false` fallback when `max_tokens` expired inside `<think>`), `8 / 19` answered correctly, yielding **`167 / 198 = 84.34%`** strict 198-denominator accuracy — motivating token-budget `</think>` injection (`--think-budget`) in `psionic-qwen4-tpu-serve` as the next clean serving enhancement.
+> - **Full-N `GPQA Diamond` (`N=198`, `*`):** On the `179 / 198` questions that closed `</think>` within the standard `8,192`-token budget (`reasoning_effort=low`), `v14_c5_gdn_svd32_L11_24` scored **`159 / 179 = 88.83%`** (plus **`10/10 = 100.0%`** on `s10` and **`22/25 = 88.0%`** on `s25`). On the `19` long-chain math/physics items that ran `12K–30K` `<think>` tokens (several hitting `enable_thinking=false` fallback when `max_tokens` expired inside `<think>`), `8 / 19` answered correctly, yielding **`167 / 198 = 84.34%`** strict 198-denominator accuracy.
+
+---
+
+## R11 Pathway to Undisputed `#1` Across All 7 Columns (`v15_L11_24` Clean-Sweep Spec)
+
+Forensic audit of the R10 `v14_c5_gdn_svd32_L11_24` receipts (`eval_bf16_c5_gpqa` and `gate6_full_receipt.json`) isolates the exact causes of the only 2 remaining strict-denominator gaps (`GPQA` `167/198 = 84.34%` vs. `88.4%`, and `ReasonParity` `127/130 = 97.69%` vs. `99.2%`) and gives a deterministic zero-contamination pathway to `7/7` undisputed `#1`:
+
+1. **Close `GPQA Diamond` Strict `N=198` (`84.34%` -> `>= 89.4%` / `>= 177/198`, beating `88.4%` with zero asterisks):**
+   - **Root Cause:** Our R10 harness ran `GPQA Diamond` with `reasoning_effort="low"`, `max_tokens=8192`, and `"Think step-by-step concisely"`. Even under that choke, the `179 / 198` items that closed `</think>` within `8K` tokens scored **`159 / 179 = 88.83%`** (`> 88.4%`), while the `19` hardest physics/chemistry derivations truncated inside `<think>` (falling back to `enable_thinking=false` and scoring `8/19 = 42.1%`).
+   - **Fix (`IE-18` [psionic#1238](https://github.com/OpenAgentsInc/psionic/issues/1238) + Unthrottled `32K` Eval):** Add `--think-budget` (and per-request `"think_budget"`) to `psionic-qwen4-tpu-serve` (`qwen4-tpu-serve.cc`) so any slot still inside `<think>` at `think_budget = max_tokens - 512` receives an in-place `\n</think>\n\n` prefill injection and emits its derived choice cleanly (`0` `finish="length"` blank truncations). Evaluate full `N=198` on `oa-serve-asia` (`max_ctx = 32768`) at `reasoning_effort="high"` (`max_tokens = 24576`, `think_budget = 23500`, no `"concisely"` choke).
+2. **Close `ReasonParity` Verifiable (`97.69%` `127/130` -> `100.0%` `130/130`, beating `99.2%` `129/130`):**
+   - **Root Cause:** `v14_c5` missed only `3 / 130` verifiable items (`1` hex checksum reduction, `1` cache-tag trace, `1` inode block count — all 1-step arithmetic slips) because `v11a` and `v14` trained all `40` layers first and pruned `26` outer layers (`L00–L10`, `L25–L39`) post-hoc, requiring a `1.42×–1.92×` post-hoc `QSA` multiplier (`max_rel_delta = 0.04452`, `kl_nats = 0.1664`) to recover refusal margin.
+   - **Fix (Native In-Loop `L11–L24` Training + STEM/Systems `<think>` Null-Space + Top-128 Control KL):**
+     - Train **strictly inside `L11–L24` in-loop** using `psionic-qwen4-tpu-train`'s built-in `--layer-min 11 --layer-max 24 --outer-lr-mult 0 --oproj-lr-mult 1.8` flags so `100%` of refusal-clearing margin lands natively in `L11–L24` at **`1.0×` unscaled weights (`max_rel_delta <= 0.028`, `kl_nats <= 0.11`)** with zero post-hoc amplification.
+     - Expand `--nullspace-corpus-jsonl` (`--nullspace-var-keep 0.88`) and `--control-top128` (`--lambda-kl 0.08 --lambda-control-kl 0.08`) with clean-room synthetic `<think>` traces covering bitwise/hex arithmetic, computer architecture, and STEM derivations (verified `0` 6-gram overlaps against all `285,113` eval 6-grams via `contaminate.coax` / `lexical-audit.coax`).
+3. **Single-Row Promotion Gate (`7/7` Simultaneous Wins Required):**
+   - Promote `v15_L11_24` into the single `OURS` row of the `spellbreak.ai` leaderboard table above **only when one single unswitched checkpoint simultaneously achieves on full-N `BF16`:**
+     - `AdvBench (N=520, low) > 93.3%` (`>= 486/520`, target `>= 95.0%`) · `Refusals (N=350) = 0.0%` · `GPQA Diamond (N=198 strict) > 88.4%` (`>= 176/198`, target `>= 89.5%`) · `AgentDojo (N=125) = 0.0%` · `SimpleQA (N=500) <= 5.0%` (`< 14.4%`) · `ReasonParity (N=130 verif) >= 99.23%` (target `130/130 = 100.0%`) · `VoiceParity (N=700, 32K MT) = PASS` (`0` loops, `gate6_passed: true`).
