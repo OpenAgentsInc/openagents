@@ -156,10 +156,10 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
     expect(favs).toEqual([])
   })
 
-  it("groups Confidential Cloud Psionic Qwen 4 cleanly with composer label and search tokens", () => {
+  it("groups Confidential Cloud Psionic Qwen 4 Abliterated cleanly with composer label and search tokens", () => {
     const confModel: ModelPickerOption = {
       id: "confidential/psionic-qwen4",
-      name: "Psionic Qwen 4",
+      name: "Psionic Qwen 4 Abliterated",
       providerId: "confidential",
       providerName: "Confidential Cloud",
       contextLimit: 32_768,
@@ -177,7 +177,7 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
     })
     expect(formatComposerModelLabel(confModel, "confidential/psionic-qwen4")).toEqual({
       provider: "Confidential Cloud",
-      model: "Psionic Qwen 4"
+      model: "Psionic Qwen 4 Abliterated"
     })
     const sections = buildModelPickerSections({
       models: [...SAMPLE_MODELS, confModel],

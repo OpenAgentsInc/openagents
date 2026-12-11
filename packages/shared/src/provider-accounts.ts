@@ -197,7 +197,7 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
     },
     {
       id: "confidential/psionic-qwen4",
-      label: "Psionic Qwen 4",
+      label: "Psionic Qwen 4 Abliterated",
       supportsEffort: true,
       supportsPlan: true,
       supportsVision: false,

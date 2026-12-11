@@ -30,7 +30,7 @@ export const ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
 export const QWEN4_VISION_REQUIRED_TOOLTIP =
   "Install the Qwen4 Vision Encoder companion (0.90 GB) in Local Models settings to attach images."
 export const CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP =
-  "Psionic Qwen 4 is text-only."
+  "Psionic Qwen 4 Abliterated is text-only."
 export const CONFIDENTIAL_QWEN4_MODEL_ID = "confidential/psionic-qwen4"
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
@@ -222,7 +222,7 @@ export const formatAppModelDisplayName = (rawModel: string | undefined): string 
   const clean = rawModel?.trim() ?? ""
   if (clean.length === 0) return undefined
   if (isAgentQModel(clean)) return "Agent Q"
-  if (isConfidentialCloudModel(clean)) return "Psionic Qwen 4"
+  if (isConfidentialCloudModel(clean)) return "Psionic Qwen 4 Abliterated"
   if (isSubqModel(clean)) return "SubQ Savant"
   if (isFireworksModel(clean)) {
     const lowerFw = clean.toLowerCase()
@@ -899,7 +899,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
     if (isConfidentialCloudModel(m.id)) {
       return {
         id: m.id,
-        name: m.name || "Psionic Qwen 4",
+        name: m.name || "Psionic Qwen 4 Abliterated",
         providerId: "confidential",
         providerName: "Confidential Cloud",
         contextLimit: m.contextLimit ?? 32_768,
@@ -919,6 +919,9 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
           "psionic",
           "qwen",
           "qwen4",
+          "abliterated",
+          "uncensored",
+          "v11a",
           "35b",
           "tdx",
           "h100",

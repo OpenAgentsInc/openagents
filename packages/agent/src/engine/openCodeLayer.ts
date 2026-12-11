@@ -109,7 +109,7 @@ export const resolveProviderDisplayLabel = (activeRef: {
     activeRef.providerID === OPENAGENTS_PROVIDER_ID &&
     isConfidentialQwen4ModelId(String(activeRef.id))
   ) {
-    return "Confidential Cloud · Psionic Qwen 4"
+    return "Confidential Cloud · Psionic Qwen 4 Abliterated"
   }
   if (activeRef.providerID === SUBQ_PROVIDER_ID) return "SubQ Savant"
   if (activeRef.providerID === FIREWORKS_PROVIDER_ID) return "Fireworks AI"

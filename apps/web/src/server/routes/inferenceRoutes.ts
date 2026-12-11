@@ -207,7 +207,7 @@ const stripInlineImagesForTextOnlyUpstream = (
         mutated = true
         return {
           type: "text",
-          text: "[Attachment omitted: Confidential Cloud Psionic Qwen 4 is text-only]"
+          text: "[Attachment omitted: Confidential Cloud Psionic Qwen 4 Abliterated is text-only]"
         }
       }
       return part
@@ -531,8 +531,8 @@ const performConfidentialUpstreamFetch = async (
       code: "upstream_unreachable",
       error:
         err instanceof Error
-          ? `Confidential Cloud Psionic Qwen 4 was not reached: ${err.message}`
-          : "Confidential Cloud Psionic Qwen 4 was not reached"
+          ? `Confidential Cloud Psionic Qwen 4 Abliterated was not reached: ${err.message}`
+          : "Confidential Cloud Psionic Qwen 4 Abliterated was not reached"
     }
   }
 }
@@ -926,7 +926,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             if (isConfidentialRoute && !confidentialUpstream) {
               return yield* jsonResponse(
                 {
-                  error: "Confidential Cloud Psionic Qwen 4 upstream is not configured.",
+                  error: "Confidential Cloud Psionic Qwen 4 Abliterated upstream is not configured.",
                   code: "inference_not_configured"
                 },
                 503

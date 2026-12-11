@@ -2743,7 +2743,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     }
   })
 
-  it("wires Confidential Cloud Psionic Qwen 4 into Desktop models list, requires OpenAgents login, and marks text-only", () => {
+  it("wires Confidential Cloud Psionic Qwen 4 Abliterated into Desktop models list, requires OpenAgents login, and marks text-only", () => {
     expect(CONFIDENTIAL_QWEN4_MODEL_OPTION_ID).toBe("confidential/psionic-qwen4")
     expect(isConfidentialQwen4ModelSelection(CONFIDENTIAL_QWEN4_MODEL_OPTION_ID)).toBe(true)
     expect(isLocalModelSelection(CONFIDENTIAL_QWEN4_MODEL_OPTION_ID)).toBe(false)
@@ -2753,7 +2753,7 @@ process.on("SIGTERM", () => srv.close(() => process.exit(0)));
     const models = buildDesktopModelsList(null)
     const confOpt = models.find((m) => m.id === CONFIDENTIAL_QWEN4_MODEL_OPTION_ID)
     expect(confOpt).toBeDefined()
-    expect(confOpt?.name).toBe("Psionic Qwen 4")
+    expect(confOpt?.name).toBe("Psionic Qwen 4 Abliterated")
     expect(confOpt?.contextLimit).toBe(32_768)
     expect(confOpt?.outputLimit).toBe(8_192)
     expect(confOpt?.local).not.toBe(true)

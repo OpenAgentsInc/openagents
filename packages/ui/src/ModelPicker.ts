@@ -314,7 +314,7 @@ const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => 
     ...(isLocal
       ? ["local", "psionic", "offline", "free", "$0", "$0.00", "on-device"]
       : isConfidential
-        ? ["confidential", "cloud", "psionic", "qwen", "qwen4", "tdx", "h100", "tee", "zdr"]
+        ? ["confidential", "cloud", "psionic", "qwen", "qwen4", "abliterated", "uncensored", "tdx", "h100", "tee", "zdr"]
         : isFireworks
           ? ["fireworks", "byok", "ultrafast", "deepseek"]
           : ["cloud", "openagents"]),

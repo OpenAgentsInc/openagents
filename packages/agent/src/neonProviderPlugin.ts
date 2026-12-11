@@ -250,7 +250,7 @@ export const OPENAGENTS_NEON_MODELS: ReadonlyArray<NeonProviderModelSpec> = [
   },
   {
     id: CONFIDENTIAL_QWEN4_MODEL_ID,
-    name: "Psionic Qwen 4",
+    name: "Psionic Qwen 4 Abliterated",
     contextLimit: 32_768,
     outputLimit: 8_192,
     inputModalities: ["text"]
