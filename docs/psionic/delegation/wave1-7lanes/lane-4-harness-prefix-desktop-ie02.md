@@ -1,6 +1,6 @@
 # Lane 4 Delegation Brief — Harness Prefix Stability & Desktop Local Snapshot A `mmap` Prewarm (`IE-02`)
 
-> **Copy-paste everything below this line into a fresh Antigravity chat.**
+> **STATUS: ALREADY ACTIVE in conversation `6fbea517-80bd-4435-88ab-573187a41c97`** (`../oa-lane4-harness`). **Do NOT start a duplicate Lane 4 chat.** Only use the prompt below if restarting Lane 4 after `6fbea517` ends.
 
 ---
 
