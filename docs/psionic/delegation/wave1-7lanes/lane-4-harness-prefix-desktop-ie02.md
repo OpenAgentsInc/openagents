@@ -1,6 +1,6 @@
 # Lane 4 Delegation Brief — Harness Prefix Stability & Desktop Local Snapshot A `mmap` Prewarm (`IE-02`)
 
-> **STATUS: ALREADY ACTIVE in conversation `6fbea517-80bd-4435-88ab-573187a41c97`** (`../oa-lane4-harness`). **Do NOT start a duplicate Lane 4 chat.** Only use the prompt below if restarting Lane 4 after `6fbea517` ends.
+> **STATUS: COMPLETED & SHIPPED (`2254454cf9` on `OpenAgentsInc/openagents` `main`, `openagents#14645` closed) in conversation `6fbea517-80bd-4435-88ab-573187a41c97`.** Delivered 100% byte-identical `Snapshot A + B` tool/schema/prompt canonicalization (`0` invalidations across 10-turn multi-tool + MCP sessions), `confidential/psionic-qwen4` `reasoning_content` replay + `X-Psionic-Cache-Salt` parity, greedy GPU `dvocab` sampling defaults, and Desktop `68.14 MiB` `QW4PMMAP` Snapshot A `--prefix-snapshot-load` `mmap` boot prewarm (`97 ms` Cold Launch-2 Turn-1 TTFT, `98.88%` Turn-1 & `98.32%` Turns 2–5 prefix cache hit on Apple M5 Max Metal 4). **Do NOT start a duplicate Lane 4 chat.**
 
 ---
 
