@@ -556,17 +556,19 @@ export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "SettingsDiagnostics" ||
   route._tag === "SettingsCatchAll"
 
+export const isTeamDocsRoute = (route: AppRoute): boolean =>
+  route._tag === "TeamDocs" || route._tag === "TeamDoc"
+
 export const isLegacyRetiredWorkspaceRoute = (route: AppRoute): boolean =>
   route._tag === "Projects" ||
   route._tag === "ProjectWorkspace" ||
   route._tag === "Inbox" ||
   route._tag === "Teams" ||
-  route._tag === "TeamDocs" ||
-  route._tag === "TeamDoc" ||
   route._tag === "Environments"
 
 export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isChatRoute(route) ||
+  isTeamDocsRoute(route) ||
   isSettingsRoute(route) ||
   isLegacyRetiredWorkspaceRoute(route)
 
@@ -981,18 +983,25 @@ export const resolveDesiredTeamId = (
 
 export const computeTeamSwitchReset = (
   model: Pick<AppModel, "activeTeamId" | "sessionId" | "route">,
-  nextTeamId: string | null
+  nextTeamId: string | null,
+  currentDisplayedTeamId?: string | null | undefined
 ): {
   readonly patch: Partial<AppModel>
   readonly nextRoute: AppRoute | null
 } => {
-  if (nextTeamId === model.activeTeamId) {
+  const effectiveCurrent =
+    currentDisplayedTeamId !== undefined ? currentDisplayedTeamId : model.activeTeamId
+  if (nextTeamId === model.activeTeamId && nextTeamId === effectiveCurrent) {
     return { patch: {}, nextRoute: null }
   }
   const nextSessionId = mintFreshSessionId()
-  const nextRoute: AppRoute | null = isChatWorkspaceRoute(model.route)
-    ? AppRoute.Conversation({ params: { id: nextSessionId } })
-    : null
+  const nextRoute: AppRoute | null = isTeamDocsRoute(model.route)
+    ? nextTeamId !== null
+      ? AppRoute.TeamDocs({ params: { teamId: nextTeamId } })
+      : AppRoute.Conversation({ params: { id: nextSessionId } })
+    : isChatWorkspaceRoute(model.route)
+      ? AppRoute.Conversation({ params: { id: nextSessionId } })
+      : null
   return {
     patch: {
       sessionId: nextSessionId,

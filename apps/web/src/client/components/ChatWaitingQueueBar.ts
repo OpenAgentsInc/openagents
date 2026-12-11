@@ -125,6 +125,8 @@ const invokeWaitingAction = (args: {
     errorFallback: `Action ${args.action} failed`
   })
 
+const QUEUE_CONFLICT_NOTICE = "Queue conflict (409) — refreshed."
+
 const isRevisionConflictError = (err: HttpJsonError): boolean =>
   err.status === 409 ||
   err.code === "revision_conflict" ||
@@ -161,7 +163,7 @@ const LoadWaitingQueueCommand = Command.make(
             sessionId,
             ok: false,
             payload: null,
-            notice: err.status === 404 ? null : err.message
+            notice: err.status === 400 || err.status === 404 ? null : err.message
           })
         )
       )
@@ -207,9 +209,7 @@ const EnqueueWaitingItemCommand = Command.make(
             ok: false,
             conflict: isRevisionConflictError(err),
             payload: null,
-            notice: isRevisionConflictError(err)
-              ? "Queue revision conflict (409) — refreshed to latest revision."
-              : err.message
+            notice: isRevisionConflictError(err) ? QUEUE_CONFLICT_NOTICE : err.message
           })
         )
       )
@@ -257,9 +257,7 @@ const MoveWaitingItemCommand = Command.make(
             ok: false,
             conflict: isRevisionConflictError(err),
             payload: null,
-            notice: isRevisionConflictError(err)
-              ? "Queue revision conflict (409) — refreshed to latest revision."
-              : err.message
+            notice: isRevisionConflictError(err) ? QUEUE_CONFLICT_NOTICE : err.message
           })
         )
       )
@@ -303,9 +301,7 @@ const RemoveWaitingItemCommand = Command.make(
             ok: false,
             conflict: isRevisionConflictError(err),
             payload: null,
-            notice: isRevisionConflictError(err)
-              ? "Queue revision conflict (409) — refreshed to latest revision."
-              : err.message
+            notice: isRevisionConflictError(err) ? QUEUE_CONFLICT_NOTICE : err.message
           })
         )
       )

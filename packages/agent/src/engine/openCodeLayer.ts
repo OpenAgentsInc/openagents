@@ -19,10 +19,8 @@ import {
   createRsiOpenCodePlugin
 } from "../mcp/rsiOpenCodePlugin.ts"
 import {
-  AGENT_Q_MODEL_ID,
   AGENT_Q_PROVIDER_ID,
-  createAgentQProviderPlugin,
-  isAgentQModelId
+  createAgentQProviderPlugin
 } from "../agentQProviderPlugin.ts"
 import {
   createNeonProviderPlugin,
@@ -33,30 +31,21 @@ import {
   createPsionicProviderPlugin,
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
-  DEFAULT_PSIONIC_MODEL_ID,
   isPsionicErgoLocalModelId,
   isPsionicErgoModelId,
   isPsionicQwen4ModelId,
-  PSIONIC_ERGO_LOCAL_MODEL_ID,
-  PSIONIC_ERGO_MODEL_ID,
   PSIONIC_PROVIDER_ID,
-  PSIONIC_QWEN4_MODEL_ID,
   resolvePsionicQwen4ContextLimit,
   type PsionicProviderPluginOptions,
   type PsionicTurnTelemetry
 } from "../psionicProviderPlugin.ts"
 import {
   createSubqProviderPlugin,
-  isSubqModelId,
-  resolveSubqModelId,
   SUBQ_PROVIDER_ID
 } from "../subqProviderPlugin.ts"
 import {
   createFireworksProviderPlugin,
-  FIREWORKS_DEEPSEEK_V4P1_FLASH_ULTRAFAST_MODEL_ID,
-  FIREWORKS_PROVIDER_ID,
-  isFireworksDeepSeekUltrafastModelId,
-  isFireworksModelId
+  FIREWORKS_PROVIDER_ID
 } from "../fireworksProviderPlugin.ts"
 import {
   DEFAULT_PSIONIC_CONTEXT_TOKENS,

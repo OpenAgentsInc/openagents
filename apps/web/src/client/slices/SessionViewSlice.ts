@@ -12,6 +12,7 @@ import {
 } from "../components/rsiSidebarBridge.ts"
 import { RsiCardActionClient } from "../services/RsiCardActionClient.ts"
 import { CallMcpAppToolCommand, CreateConversationCommand, FocusComposerCommand, OpenExternalLinkCommand, PersistWorkspaceContextCommand, PrefillComposerCommand, RespondMcpElicitationCommand, StartTurnCommand, SteerCommand } from "../commands/SessionCommands.ts"
+import { TeamDocsPage } from "../pages/TeamDocsPage.ts"
 import { copyTextToClipboard } from "../services/WebIdeBridge.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
 import { triggerMobileHaptic } from "../services/MobileBridge.ts"
@@ -833,6 +834,8 @@ const AssignLocationCmd = Command.make(
 
 export interface WorkspaceHeaderViewContext {
   readonly teamContextReady: boolean
+  readonly teamDocs?: { readonly teamId: string; readonly docId: string | null } | null | undefined
+  readonly teamDocTitle?: string | undefined
   readonly headerProject: ProjectRecord | null
   readonly sessionTitle: string
   readonly isEmptyChat: boolean
@@ -844,23 +847,46 @@ export interface WorkspaceHeaderViewContext {
 
 /** The place named in the header. A thread shows its own title. */
 const workspaceHeaderTitle = (ctx: WorkspaceHeaderViewContext): string =>
-  ctx.isEmptyChat && ctx.headerProject !== null
-    ? ctx.headerProject.name
-    : ctx.sessionTitle.length > 0
-      ? ctx.sessionTitle
-      : (ctx.headerProject?.name ?? "OpenAgents")
+  ctx.teamDocs != null
+    ? ctx.teamDocs.docId === null
+      ? "Docs"
+      : ctx.teamDocTitle && ctx.teamDocTitle.length > 0
+        ? ctx.teamDocTitle
+        : "Untitled"
+    : ctx.isEmptyChat && ctx.headerProject !== null
+      ? ctx.headerProject.name
+      : ctx.sessionTitle.length > 0
+        ? ctx.sessionTitle
+        : (ctx.headerProject?.name ?? "OpenAgents")
 
 /** Every header action except the leading control lives in this one menu. */
 export const buildWorkspaceHeaderMenu = (
   model: AppModel,
   ctx: WorkspaceHeaderViewContext
 ): ReadonlyArray<MenuActionItem> => {
+  const onTeamDoc = ctx.teamDocs != null && ctx.teamDocs.docId !== null
   // Thread tools that need room. A phone doesn't show them.
-  const hasThread = !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
+  const hasThread =
+    ctx.teamDocs == null && !model.isMobile && !ctx.isEmptyChat && !ctx.isLoadingConversation
   const sidebarVisible = model.sidebarOpen && !model.isMobile
   return [
     ...(!sidebarVisible
       ? [{ value: "new", label: "New chat", icon: "square-pen" as const, testId: "header-new-chat-btn" }]
+      : []),
+    ...(onTeamDoc
+      ? [
+          { value: "docs", label: "Docs", icon: "file-text" as const, testId: "header-team-docs" },
+          { value: "doc-share", label: "Share", icon: "users" as const, testId: "header-doc-share" },
+          { value: "doc-copy-link", label: "Copy link", icon: "copy" as const, testId: "header-doc-copy-link" },
+          {
+            value: "doc-archive",
+            label: "Archive",
+            icon: "archive" as const,
+            danger: true,
+            separatorBefore: true,
+            testId: "header-doc-archive"
+          }
+        ]
       : []),
     ...(!ctx.isDesktop &&
     !model.isMobile &&
@@ -894,6 +920,26 @@ const workspaceHeaderMenuTarget = (
   switch (value) {
     case "new":
       return AppMessage.StartedNewConversation({})
+    case "docs":
+      return ctx.teamDocs != null
+        ? AppMessage.OpenedTeamDocs({ teamId: ctx.teamDocs.teamId, docId: null })
+        : undefined
+    case "doc-share":
+      return AppMessage.SetTeamDocShare({ open: true })
+    case "doc-copy-link":
+      return ctx.teamDocs != null && ctx.teamDocs.docId !== null
+        ? AppMessage.RequestedCopyTeamDocLink({
+            teamId: ctx.teamDocs.teamId,
+            docId: ctx.teamDocs.docId
+          })
+        : undefined
+    case "doc-archive":
+      return ctx.teamDocs != null && ctx.teamDocs.docId !== null
+        ? AppMessage.RequestedArchiveTeamDoc({
+            teamId: ctx.teamDocs.teamId,
+            docId: ctx.teamDocs.docId
+          })
+        : undefined
     case "github":
       return AppMessage.RequestedOpenPath({
         url:
@@ -924,12 +970,13 @@ export const renderWorkspaceHeader = (
   const title = workspaceHeaderTitle(ctx)
   // An empty chat with no project has nothing to name, so the header shows no words.
   const titleHidden =
-    !ctx.teamContextReady || (ctx.sessionTitle.length === 0 && ctx.headerProject === null)
+    ctx.teamDocs == null &&
+    (!ctx.teamContextReady || (ctx.sessionTitle.length === 0 && ctx.headerProject === null))
   return renderChatAppShellHeader(h, {
     attrs: {
       "data-slot": "workspace-header",
       "data-mobile": model.isMobile ? "true" : undefined,
-      "data-quiet": ctx.isEmptyChat ? "true" : undefined,
+      "data-quiet": ctx.teamDocs == null && ctx.isEmptyChat ? "true" : undefined,
       "aria-busy": !ctx.teamContextReady ? "true" : undefined
     },
     sidebarOpen: model.sidebarOpen,
@@ -950,5 +997,43 @@ export const renderWorkspaceHeader = (
     onPickMenu: (value) => workspaceHeaderMenuTarget(model, ctx, value)
   })
 }
+
+export const CopyTeamDocLinkCmd = Command.make(
+  "openagents/CopyTeamDocLink",
+  { args: { teamId: Schema.String, docId: Schema.String }, mode: "switch" },
+  ({ teamId, docId }) =>
+    Effect.promise(async () => {
+      const origin = typeof window !== "undefined" ? window.location.origin : ""
+      const copied = await copyTextToClipboard(
+        `${origin}/teams/${encodeURIComponent(teamId)}/docs/${encodeURIComponent(docId)}`
+      )
+      return AppMessage.SettledSessionUtility({
+        ok: copied,
+        message: copied ? "Copied." : "Copy failed."
+      })
+    })
+)
+
+export const renderTeamDocsWorkspaceParts = (
+  h: AppViewH,
+  model: AppModel,
+  teamDocs: { readonly teamId: string; readonly docId: string | null }
+) => ({
+  center: TeamDocsPage(h, {
+    key: `team-docs-${teamDocs.teamId}`,
+    props: {
+      teamId: teamDocs.teamId,
+      docId: teamDocs.docId,
+      shareOpen: model.teamDocShareOpen
+    },
+    onEmit: {
+      OpenedDoc: ({ docId }) => AppMessage.OpenedTeamDocs({ teamId: teamDocs.teamId, docId }),
+      ChangedHeader: ({ title, sync }) => AppMessage.ChangedTeamDocHeader({ title, sync }),
+      ClosedShare: () => AppMessage.SetTeamDocShare({ open: false })
+    }
+  }),
+  rightPanel: null,
+  rightPaneMode: "closed" as const
+})
 
 export { type DesktopHostSelectSummary }

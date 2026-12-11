@@ -291,8 +291,7 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
       hasExistingThread,
       sessionTeamId,
       sessionProjectId,
-      detectedDocId,
-      detectedDocTeamId
+      detectedDocId
     }
   ) => {
     const isCurrent = sessionId === $.model.sessionId
@@ -340,10 +339,7 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
       if (nextModel.lastAutoOpenedDocKey !== autoKey) {
         nextModel = {
           ...nextModel,
-          lastAutoOpenedDocKey: autoKey,
-          ...(detectedDocTeamId && !nextModel.activeTeamId
-            ? { activeTeamId: detectedDocTeamId }
-            : {})
+          lastAutoOpenedDocKey: autoKey
         }
       }
     }

@@ -2,6 +2,7 @@ import { Command, Component, Mount, Router, Subscription } from "effect/ui"
 import { HtmlSubscription } from "effect/ui/html"
 import { Effect, Queue, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
+import { UpdateTeamDocCommand } from "./queries/TeamDocsQueries.ts"
 import { formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
 import {
   buildPromptHistoryEntries,
@@ -101,7 +102,9 @@ import {
 import { renderActiveSessionChatMain } from "./slices/SessionChatViewSlice.ts"
 import {
   AttachSidebarResize,
+  CopyTeamDocLinkCmd,
   offlineOutboxSubscription,
+  renderTeamDocsWorkspaceParts,
   renderWorkspaceHeader,
   sessionViewUpdateHandlers,
   type WorkspaceHeaderViewContext
@@ -378,12 +381,8 @@ const resolveProjectChatSessionId = (
   return { sessionId: mintFreshSessionId(), minted: true }
 }
 
-const legacyRoutePrefillHint = (route: AppRoute): string | null => {
-  if (isSettingsRoute(route)) return "/settings"
-  if (route._tag === "TeamDoc") return `/docs open ${route.params.docId}`
-  if (route._tag === "TeamDocs") return "/docs"
-  return null
-}
+const legacyRoutePrefillHint = (route: AppRoute): string | null =>
+  isSettingsRoute(route) ? "/settings" : null
 
 const legacyRouteAnnouncement = (route: AppRoute): string | null => {
   switch (route._tag) {
@@ -786,30 +785,23 @@ export const App = AppSpec.make({
       )
     },
     OpenedTeamDocs: ($, { teamId, docId }) => {
-      const minted = !($.model.sessionId && $.model.sessionId !== "demo")
-      const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
-      const target = AppRoute.Conversation({ params: { id: nextSessionId } })
+      const target = docId !== null ? AppRoute.TeamDoc({ params: { teamId, docId } }) : AppRoute.TeamDocs({ params: { teamId } })
       return $.evolve({
-        sessionId: nextSessionId,
-        ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
-        activeTeamId: teamId,
-        teamDocTitle: "",
-        teamDocSync: "idle",
-        teamDocShareOpen: false,
-        activeExternalSession: null,
-        ...($.model.isMobile ? { sidebarOpen: false } : {})
-      }).run(
-        Command.map(Router.push(AppRoute, target), () => Component.noop),
-        PrefillComposerCommand.make({ text: docId ? `/docs open ${docId}` : "/docs" })
-      )
+        route: target, activeTeamId: teamId, teamDocTitle: "", teamDocSync: "idle", teamDocShareOpen: false,
+        activeExternalSession: null, ...($.model.isMobile ? { sidebarOpen: false } : {})
+      }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
     },
     ChangedTeamDocHeader: ($, { title, sync }) =>
-      title === $.model.teamDocTitle && sync === $.model.teamDocSync
-        ? $.model
-        : $.evolve({ teamDocTitle: title, teamDocSync: sync }),
+      title === $.model.teamDocTitle && sync === $.model.teamDocSync ? $.model : $.evolve({ teamDocTitle: title, teamDocSync: sync }),
     SetTeamDocShare: ($, { open }) => $.evolve({ teamDocShareOpen: open }),
-    RequestedCopyTeamDocLink: ($) => $.model,
-    RequestedArchiveTeamDoc: ($) => $.model,
+    RequestedCopyTeamDocLink: ($, { teamId, docId }) => $.run(CopyTeamDocLinkCmd.make({ teamId, docId })),
+    RequestedArchiveTeamDoc: ($, { teamId, docId }) => {
+      const target = AppRoute.TeamDocs({ params: { teamId } })
+      return $.evolve({ route: target, teamDocTitle: "", teamDocSync: "idle", teamDocShareOpen: false }).run(
+        Command.map(UpdateTeamDocCommand.make({ teamId, docId, archived: true }), () => Component.noop),
+        Command.map(Router.push(AppRoute, target), () => Component.noop)
+      )
+    },
     OpenedProjects: ($) => {
       const minted = !($.model.sessionId && $.model.sessionId !== "demo")
       const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
@@ -1138,30 +1130,24 @@ export const App = AppSpec.make({
     },
     SelectedTeam: ($, { teamId }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
-      const { patch, nextRoute } = computeTeamSwitchReset($.model, teamId)
+      const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+      const { patch, nextRoute } = computeTeamSwitchReset($.model, teamId, resolveDesiredTeamId($.model, snap))
       const evolved = $.evolve({
-        activeTeamId: teamId,
-        activeProjectId: null,
-        activeEnvId: null,
-        ...patch,
-        invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar", "balance"])
+        activeTeamId: teamId, activeProjectId: null, activeEnvId: null, ...patch,
+        invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar", "balance", "environments"])
       })
       const persistCmd = PersistWorkspaceContextCommand.make({
-        activeTeamId: teamId,
-        activeProjectId: null,
-        activeEnvId: null,
-        accountId: auth?.accountId ?? auth?.email ?? null
+        activeTeamId: teamId, activeProjectId: null, activeEnvId: null, accountId: auth?.accountId ?? auth?.email ?? null
       })
       return nextRoute !== null
         ? evolved.run(persistCmd, Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
         : evolved.run(persistCmd)
     },
     RefreshedTeams: ($, { selectTeamId }) => {
-      if (selectTeamId === undefined) {
-        return $.evolve({ invalidations: invalidateQueryDomains($.model.invalidations, ["teams"]) })
-      }
+      if (selectTeamId === undefined) return $.evolve({ invalidations: invalidateQueryDomains($.model.invalidations, ["teams"]) })
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
-      const { patch, nextRoute } = computeTeamSwitchReset($.model, selectTeamId)
+      const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
+      const { patch, nextRoute } = computeTeamSwitchReset($.model, selectTeamId, resolveDesiredTeamId($.model, snap))
       const evolved = $.evolve({
         activeTeamId: selectTeamId,
         activeProjectId: null,
@@ -1731,6 +1717,12 @@ export const App = AppSpec.make({
       accountId: authStatus?.accountId ?? null
     }
 
+    const teamDocs =
+      model.route._tag === "TeamDoc"
+        ? { teamId: model.route.params.teamId, docId: model.route.params.docId }
+        : model.route._tag === "TeamDocs"
+          ? { teamId: model.route.params.teamId, docId: null }
+          : null
     const headerCtx: WorkspaceHeaderViewContext = {
       teamContextReady:
         isBrowserHydrated(model.invalidations) &&
@@ -1738,16 +1730,13 @@ export const App = AppSpec.make({
         !AsyncResult.isWaiting(teamsResult) &&
         ((AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed !== false) || AsyncResult.isFailure(projectsResult)) &&
         !AsyncResult.isWaiting(projectsResult) &&
-        (model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
-      headerProject,
-      sessionTitle,
-      isEmptyChat,
-      isLoadingConversation,
-      isDesktop,
-      authStatus,
-      fullChatCopyText
+        (teamDocs !== null || model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
+      teamDocs, teamDocTitle: model.teamDocTitle, headerProject, sessionTitle, isEmptyChat, isLoadingConversation, isDesktop, authStatus, fullChatCopyText
     }
-    const chatParts = renderActiveSessionChatMain(h, model, chatCtx)
+    const docsParts =
+      teamDocs !== null ? renderTeamDocsWorkspaceParts(h, model, teamDocs) : null
+    const chatParts =
+      teamDocs === null ? renderActiveSessionChatMain(h, model, chatCtx) : null
 
     return renderChatAppShellFrame(h, {
       platform: "web",
@@ -1755,7 +1744,7 @@ export const App = AppSpec.make({
       sidebarOpen: model.sidebarOpen,
       focusMode: model.activityLogMode === "zen",
       hydrated: isBrowserHydrated(model.invalidations),
-      rightPaneMode: chatParts.rightPaneMode,
+      rightPaneMode: docsParts ? docsParts.rightPaneMode : chatParts!.rightPaneMode,
       header: renderWorkspaceHeader(h, model, headerCtx),
       sidebar: Sidebar(h, {
         key: "workspace-sidebar",
@@ -1812,6 +1801,7 @@ export const App = AppSpec.make({
           ToggledSearch: ({ open }) => AppMessage.ToggledSidebarSearch({ open }),
           RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
           RequestedOpenMesh: () => AppMessage.OpenedMesh({}),
+          RequestedOpenTeamDocs: ({ teamId }) => AppMessage.OpenedTeamDocs({ teamId, docId: null }),
           RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
           RequestedOpenPrivacy: () => AppMessage.OpenedRecoveryModal(),
           RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
@@ -1834,8 +1824,10 @@ export const App = AppSpec.make({
               AttachSidebarResize({}).pipe(Mount.map(() => AppMessage.ClosedSidebar()))
             )
         : null,
-      center: chatParts.center,
-      rightPanel: chatParts.rightPanel,
+      center: h.div
+        .class("contents")
+        .children(docsParts ? docsParts.center : null, chatParts ? chatParts.center : null),
+      rightPanel: docsParts ? docsParts.rightPanel : chatParts!.rightPanel,
       recoveryModal: {
         key: "account-recovery-modal",
         open: model.recoveryModalOpen,

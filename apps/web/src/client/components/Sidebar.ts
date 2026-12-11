@@ -148,6 +148,7 @@ export const SidebarMessage = UiSchema.TaggedEnum({
   PickedTeamContext: { value: Schema.String },
   ClickedLoadMoreOlder: {},
   ClickedMesh: {},
+  ClickedDocs: { teamId: Schema.String },
   PickedAccountMenuAction: { action: AccountMenuAction },
   ClickedReloadForWebUpdate: {}
 })
@@ -161,6 +162,7 @@ export const SidebarEmit = UiSchema.TaggedEnum({
   PerformedUndoableAction: { toast: ThreadUndoToastState },
   RequestedDesktopSignIn: {},
   RequestedOpenMesh: {},
+  RequestedOpenTeamDocs: { teamId: Schema.String },
   RequestedOpenSettings: {},
   RequestedOpenPrivacy: {},
   RequestedOpenCredits: {},
@@ -386,6 +388,7 @@ export const Sidebar = Html.component({
     ClickedLoadMoreOlder: ($) =>
       $.evolve({ olderRevealed: $.model.olderRevealed + OLDER_CHATS_PAGE_SIZE }),
     ClickedMesh: ($) => $.emit(SidebarEmit.RequestedOpenMesh()),
+    ClickedDocs: ($, { teamId }) => $.emit(SidebarEmit.RequestedOpenTeamDocs({ teamId })),
     PickedAccountMenuAction: ($, { action }) => {
       switch (action) {
         case "billing":
@@ -649,6 +652,8 @@ export const Sidebar = Html.component({
       h.props.authChecked === true &&
       (h.props.workosEnabled === true || h.props.signedIn === true)
 
+    const docsTeamId = activeTeamId ?? teams[0]?.id ?? null
+
     return KitSidebar(h, {
       label: "Threads",
       testId: "workspace-sidebar",
@@ -669,7 +674,20 @@ export const Sidebar = Html.component({
           current: h.props.activeRouteTag === "Mesh" || h.props.activeRouteTag === "MeshTab",
           onSelect: SidebarMessage.ClickedMesh(),
           testId: "sidebar-mesh-nav"
-        }
+        },
+        ...(docsTeamId !== null
+          ? [
+              {
+                key: "docs",
+                label: "Docs",
+                icon: "file-text" as const,
+                current:
+                  h.props.activeRouteTag === "TeamDocs" || h.props.activeRouteTag === "TeamDoc",
+                onSelect: SidebarMessage.ClickedDocs({ teamId: docsTeamId }),
+                testId: "sidebar-docs-nav"
+              }
+            ]
+          : [])
       ],
       top: showSearch
         ? Input(h, {

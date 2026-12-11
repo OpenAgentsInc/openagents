@@ -481,12 +481,11 @@ export const renderActiveSessionChatMain = (
                 ? (() => {
                     const substrateProjectId =
                       (effectiveProject?.id ?? snapshot?.projectId ?? "").trim()
+                    const cleanAccountId = (ctx.accountId ?? "").trim()
                     const substrateScope: "account" | "team" | "project" =
                       substrateProjectId.length > 0 ? "project" : "account"
                     const substrateScopeId =
-                      substrateProjectId.length > 0
-                        ? substrateProjectId
-                        : (ctx.accountId ?? "").trim() || "acct_local_dev"
+                      substrateProjectId.length > 0 ? substrateProjectId : cleanAccountId
                     return h.div.key("chat-waiting-queue-wrap").class("mx-auto w-full max-w-3xl px-3").children(
                       h.div.class("mb-1.5 flex items-center justify-end").children(
                         Button(h, {
@@ -498,15 +497,17 @@ export const renderActiveSessionChatMain = (
                           children: "Approvals"
                         })
                       ),
-                      ChatWaitingQueueBar(h, {
-                        key: `waiting-queue-${model.sessionId}`,
-                        props: {
-                          sessionId: model.sessionId,
-                          scope: substrateScope,
-                          scopeId: substrateScopeId,
-                          streaming: running
-                        }
-                      })
+                      substrateScopeId.length > 0
+                        ? ChatWaitingQueueBar(h, {
+                            key: `waiting-queue-${model.sessionId}`,
+                            props: {
+                              sessionId: model.sessionId,
+                              scope: substrateScope,
+                              scopeId: substrateScopeId,
+                              streaming: running
+                            }
+                          })
+                        : null
                     )
                   })()
                 : null,
