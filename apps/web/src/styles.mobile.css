@@ -1,5 +1,7 @@
+@import "@ui-sdk/core/layer.css";
 @import "@openagentsinc/ui/styles/layers.css";
 @import "tailwindcss";
+@import "@ui-sdk/core/web.css" layer(components);
 @source "../../../packages/ui/src";
 @source "./";
 @import "@openagentsinc/ui/styles/mobile.css";

@@ -86,3 +86,7 @@ Topics: quick-start, project-setup, tsconfig, basics, services-and-layers, data-
 
 Never guess at Effect patterns - check the guide first.
 <!-- effect-solutions:end -->
+
+## ui-sdk
+
+Before using `ui-sdk`, follow the `ui-sdk` skill if it's installed, and read `node_modules/@ui-sdk/web/docs/llms.txt` (in `apps/web/` or `packages/ui/`). To build a new component, also search `node_modules/@ui-sdk/web/docs/core.md` by heading, and read `rendering.md` next to it.
