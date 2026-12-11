@@ -168,11 +168,11 @@ export const renderEarlyPublicOrAuthRoute = (
     return publicRouteView
   }
 
-  if (model.route._tag === "Experimental") {
+  if (model.route._tag === "ExperimentalMock") {
     return ThemeProvider(h, {
       theme: "dark",
       className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(ExperimentalChatPage(h, { key: "experimental-chat-page" }))
+    }).children(ExperimentalChatPage(h, { key: "experimental-mock-chat-page" }))
   }
 
   if (model.route._tag === "Login") {

@@ -53,6 +53,9 @@ import {
   PrefillComposerCommand,
   ResetCloudSyncCommand
 } from "./commands/SessionCommands.ts"
+import { DEFAULT_EXPERIMENTAL_MODEL_OPTIONS } from "@openagentsinc/ui/experimental"
+import { ThemeProvider } from "@openagentsinc/ui/tokens"
+import { ExperimentalLiveChatContainer } from "./components/ExperimentalLiveChatContainer.ts"
 import { Sidebar } from "./components/Sidebar.ts"
 import { HOME_RELEASE_VERSION } from "./pages/HomePage.ts"
 import { PickLocalFolderCommand } from "./queries/DesktopQueries.ts"
@@ -83,6 +86,7 @@ import {
   isBrowserHydrated,
   isChatRoute,
   isChatWorkspaceRoute,
+  isExperimentalRoute,
   isLegacyRetiredWorkspaceRoute,
   isSettingsRoute,
   isTeamContextResolved,
@@ -566,7 +570,9 @@ export const App = AppSpec.make({
         nextSessionId = resolved.sessionId
         mintedFresh = resolved.minted
       } else if (
-        ($.model.route._tag === "ChatIndex" || redirectedFromRetired) &&
+        ($.model.route._tag === "ChatIndex" ||
+          $.model.route._tag === "Experimental" ||
+          redirectedFromRetired) &&
         (!$.model.sessionId || $.model.sessionId === "demo")
       ) {
         nextSessionId = mintFreshSessionId()
@@ -654,7 +660,12 @@ export const App = AppSpec.make({
       return mintedFresh
         ? withTheme.run(
             Command.map(
-              Router.push(AppRoute, AppRoute.Conversation({ params: { id: nextSessionId } })),
+              Router.push(
+                AppRoute,
+                $.model.route._tag === "Experimental"
+                  ? AppRoute.ExperimentalConversation({ params: { id: nextSessionId } })
+                  : AppRoute.Conversation({ params: { id: nextSessionId } })
+              ),
               () => Component.noop
             )
           )
@@ -1284,7 +1295,12 @@ export const App = AppSpec.make({
           invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
         }).run(
           Command.map(
-            Router.push(AppRoute, AppRoute.Conversation({ params: { id: result.id } })),
+            Router.push(
+              AppRoute,
+              isExperimentalRoute($.model.route)
+                ? AppRoute.ExperimentalConversation({ params: { id: result.id } })
+                : AppRoute.Conversation({ params: { id: result.id } })
+            ),
             () => Component.noop
           ),
           FocusComposerCommand.make()
@@ -1715,6 +1731,83 @@ export const App = AppSpec.make({
       sessionContextPct,
       signedIn: authSignedIn,
       accountId: authStatus?.accountId ?? null
+    }
+
+    if (isExperimentalRoute(model.route)) {
+      const modelOptions = DEFAULT_EXPERIMENTAL_MODEL_OPTIONS.some(
+        (opt) => opt.value === model.model
+      )
+        ? [...DEFAULT_EXPERIMENTAL_MODEL_OPTIONS]
+        : [
+            { value: model.model, label: modelShortLabel || model.model },
+            ...DEFAULT_EXPERIMENTAL_MODEL_OPTIONS
+          ]
+      const expMode: "build" | "plan" | "ask" =
+        model.executionMode === "plan"
+          ? "plan"
+          : model.executionMode === "ask"
+            ? "ask"
+            : "build"
+      const visibleError =
+        (snapshot?.lastError && model.dismissedWorkerError !== snapshot.lastError
+          ? snapshot.lastError
+          : null) ??
+        (streamError && model.dismissedStreamError !== streamError ? streamError : null)
+
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+      }).children(
+        ExperimentalLiveChatContainer(h, {
+          key: "experimental-live-chat-container",
+          props: {
+            sessionId: model.sessionId,
+            sessionTitle: sessionTitle || "Experimental",
+            envName: effectiveEnvName,
+            environmentId: activeEnv.id,
+            teamId: effectiveTeamId,
+            projectId: effectiveProject?.id ?? null,
+            repos: [...effectiveEnvRepos],
+            setupCommand: activeEnv.setupCommand,
+            messages: [...displayMessages],
+            baseMessageCount: baseMessages.length,
+            activeTurn: snapshot?.activeTurn ?? 1,
+            running,
+            phaseLabel: activePhase ?? null,
+            lastError: visibleError,
+            modelId: model.model,
+            modelOptions,
+            mode: expMode,
+            effort: model.effort,
+            gated: model.gated,
+            providerAccountId: model.providerAccountId,
+            harness: model.harness,
+            runtimeId: activeRuntimeId,
+            runtimeKind: activeRuntimeRecord?.kind ?? null,
+            runtimeLabel: activeRuntimeRecord?.label ?? null,
+            pendingPermit: snapshot?.pendingPermit ?? null
+          },
+          onEmit: {
+            SubmittedTask: ({ task, messageCount }) =>
+              AppMessage.SubmittedComposerTask({ task, messageCount }),
+            SubmittedSteer: ({ steer, messageCount }) =>
+              AppMessage.SubmittedComposerSteer({ steer, messageCount }),
+            ChangedModel: ({ modelId }) =>
+              AppMessage.SelectedModel({
+                model: modelId,
+                hasMessages: baseMessages.length > 0
+              }),
+            ChangedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),
+            ChangedEffort: ({ effort }) => AppMessage.SelectedEffort({ effort }),
+            RequestedNewChat: () =>
+              AppMessage.ExecutedSlashCommand({
+                command: "clear",
+                args: "",
+                messageCount: baseMessages.length
+              })
+          }
+        })
+      )
     }
 
     const teamDocs =
