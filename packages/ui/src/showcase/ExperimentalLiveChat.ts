@@ -540,6 +540,8 @@ export const ExperimentalLiveChat = Html.component({
     const props = h.props
     const canSend = model.draft.trim().length > 0
     const isEmpty = props.messages.length === 0 && props.pendingPromptText === null
+    const selectedModelLabel =
+      props.modelOptions.find((opt) => opt.value === props.modelId)?.label ?? props.modelId
 
     return h.div
       .attr("data-experimental-chat", "true")
@@ -678,7 +680,7 @@ export const ExperimentalLiveChat = Html.component({
                           .attr("type", "button")
                           .attr("aria-label", "Model")
                           .children(
-                            UiSelectValue(h),
+                            UiSelectValue(h).children(selectedModelLabel),
                             Icon(h, { name: "chevron-down", size: 14 })
                           )
                       ),

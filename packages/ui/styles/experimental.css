@@ -1,4 +1,24 @@
 @layer experimental {
+  [data-experimental-chat] ui-select-content:not([popover]),
+  [data-experimental-chat] ui-tooltip-content:not([popover]) {
+    display: none;
+  }
+
+  [data-experimental-chat] ui-segmented-control-indicator:not([data-visible]) {
+    opacity: 0;
+  }
+
+  [data-experimental-chat] ui-button:not(:defined),
+  [data-experimental-chat] ui-toggle:not(:defined),
+  [data-experimental-chat] ui-select-trigger:not(:defined),
+  [data-experimental-chat] ui-collapsible-trigger:not(:defined),
+  [data-experimental-chat] ui-accordion-trigger:not(:defined),
+  [data-experimental-chat] ui-tabs-tab:not(:defined),
+  [data-experimental-chat] ui-toolbar-button:not(:defined),
+  [data-experimental-chat] ui-tooltip-trigger:not(:defined) {
+    display: contents;
+  }
+
   [data-experimental-chat] {
     color-scheme: dark;
     --ui-background: var(--oa-surface-1);

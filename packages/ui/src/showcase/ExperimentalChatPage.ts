@@ -847,7 +847,7 @@ export const ExperimentalChatPage = Html.component({
                           .attr("type", "button")
                           .attr("aria-label", "Model")
                           .children(
-                            UiSelectValue(h),
+                            UiSelectValue(h).children(modelLabelFor(model.modelId)),
                             Icon(h, { name: "chevron-down", size: 14 })
                           )
                       ),
