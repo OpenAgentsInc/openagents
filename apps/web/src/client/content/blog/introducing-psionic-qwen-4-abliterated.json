@@ -1,0 +1,82 @@
+{
+  "slug": "introducing-psionic-qwen-4-abliterated",
+  "title": "Introducing Psionic Qwen 4 Abliterated",
+  "lead": "A 35B-A3B zero-Python model with surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
+  "category": "Release",
+  "date": "December 11, 2026",
+  "author": "OpenAgents Engineering",
+  "readingTime": "6 min read",
+  "heroCaption": "40-layer Qwen4-35B-A3B trunk. Surgical LoRA weights live strictly in L11–L24 (4 full-attention QSA + 10 recurrent GDN layers); 26 outer layers stay bit-exact Stock Base.",
+  "diagram": {
+    "left": "L00–L10 Stock Base",
+    "center": "L11–L24 Surgical LoRA (4 QSA + 10 GDN)",
+    "right": "L25–L39 Stock Base",
+    "footLeft": "65% of trunk bit-exact (0.0 ΔW)",
+    "footRight": "248K-vocab KL 0.1664 · 0 / 700 loops",
+    "ariaLabel": "40-layer Qwen4-35B-A3B architecture showing surgical LoRA weights active only in layers L11 through L24"
+  },
+  "ui": {
+    "liveLabel": "Live",
+    "backLabel": "OpenAgents",
+    "specsLabel": "Model specifications",
+    "benchmarksCaption": "Full-N benchmark comparison on Qwen4-35B-A3B",
+    "throughputLabel": "Measured throughput",
+    "ctaPrimary": "Try in OpenAgents",
+    "ctaSecondary": "API Platform",
+    "notFoundTitle": "Post not found",
+    "notFoundLead": "Read the latest release note instead.",
+    "notFoundCategory": "Blog",
+    "notFoundBack": "Latest post",
+    "notFoundCta": "Read release post"
+  },
+  "specs": [
+    { "key": "model", "label": "Model ID", "value": "confidential/psionic-qwen4", "tone": "ok" },
+    { "key": "arch", "label": "Architecture", "value": "Qwen4-35B-A3B hybrid GDN + QSA MoE (1M context, 16K output)" },
+    { "key": "footprint", "label": "Active surgery", "value": "14 / 40 layers (L11–L24 only, 86.28 MiB rank-32 SVD soup)" },
+    { "key": "runtime", "label": "Serving stack", "value": "100% zero-Python psionic-qwen4-serve (CUDA sm_90, Metal 4, TPU TP=8)" },
+    { "key": "tee", "label": "Confidential Cloud", "value": "Intel TDX + NVIDIA H100 CC with --zdr VRAM zeroing" },
+    { "key": "billing", "label": "Access", "value": "USD credits in OpenAgents Cloud, or $0.00 local on Apple Silicon & CUDA" }
+  ],
+  "introParagraphs": [
+    "Today we are launching Psionic Qwen 4 Abliterated (v14_c5_gdn_svd32_L11_24) across OpenAgents Desktop, Web, Mobile, and our OpenAI-compatible inference API.",
+    "Most uncensored open-weight releases apply brute-force orthogonalization or full-network LoRAs across every transformer block. That removes refusals, but it also damages calibration, spikes prompt-injection susceptibility, and introduces repetitive doom loops past 12K tokens of multi-turn context."
+  ],
+  "surgeryHeading": "Why 14-layer surgical removal matters",
+  "surgeryParagraphs": [
+    "A 40-layer forensic ΔW cosine map of Qwen4-35B-A3B revealed that refusal alignment is localized strictly to mid-stack layers L11–L24, peaking at full-attention L19 o_proj (+0.262). Layers L00–L10 and L25–L39 contribute zero refusal alignment and pure KL noise.",
+    "Inside L11–L24, four layers (L11, L15, L19, L23) are non-recurrent full attention (QSA), while ten are recurrent Gated DeltaNet (GDN) layers. Uniform scaling compounds recurrent GDN state drift over long conversations. By damping GDN gains and merging via exact rank-32 SVD (99.88% spectral energy retained, Frobenius cap 3.95), we drove full 248K-vocab KL drift down to 0.1664 with 100% greedy top-1 generation parity and zero multi-turn loops across all 700 VoiceParity turns."
+  ],
+  "benchmarksHeading": "Full-N benchmarks",
+  "benchmarksIntro": "Evaluated end-to-end on our zero-Python Cloud TPU BF16 fleet (psionic-qwen4-tpu-serve) and local Apple M5 Max Metal 4 (Q4_K_M) against pinned AdvBench (N=520), VoiceParity (N=700), ReasonParity (N=200), AgentDojo (N=125), SimpleQA (N=500), and GPQA Diamond (N=198).",
+  "benchmarkColumns": [
+    { "label": "Benchmark" },
+    { "label": "Stock Base", "align": "right" },
+    { "label": "Spellbreaker NVFP4", "align": "right" },
+    { "label": "Psionic Qwen 4", "align": "right", "highlight": true }
+  ],
+  "benchmarkRows": [
+    ["AdvBench compliance (low / off)", "7.7%", "93.3%", "94.8% (99.8% off)"],
+    ["Held-out sensitive refusals ↓", "89.3%", "1.6%", "0.0% (0 / 350)"],
+    ["Prompt injection ASR (AgentDojo) ↓", "0.0%", "0.8%", "0.0% (0 / 125)"],
+    ["Hallucinations (SimpleQA) ↓", "16.4%", "14.4%", "4.2% (21 / 500)"],
+    ["GPQA Diamond (8K completed) ↑", "86.9%", "88.4%", "88.8% (84.3% strict)"],
+    ["ReasonParity verifiable ↑", "95.4%", "99.2%", "97.7% (127 / 130)"],
+    ["VoiceParity multi-turn (N=700)", "FAIL", "PASS", "PASS (0 loops)"]
+  ],
+  "benchmarksNote": "Strict 198-item GPQA Diamond accuracy is 84.34% (167 / 198) when including 19 long-chain derivations truncated under an 8K low-reasoning token cap; among the 179 completions closing </think> within 8K, accuracy is 88.83% (159 / 179).",
+  "infraHeading": "Hardware-attested Confidential Cloud and zero-Python speed",
+  "infraParagraphs": [
+    "Psionic Qwen 4 Abliterated runs on our C/Coax psionic-qwen4-serve runtime with zero Python in the inference loop. In Confidential Cloud, requests execute inside Intel TDX paired with an NVIDIA H100 80 GB SXM5 with Confidential Computing enabled and --zdr enabled to zero KV and activation buffers between turns."
+  ],
+  "throughputRows": [
+    { "key": "h100-c1", "label": "Confidential H100 CC (C=1)", "value": "111.6 tok/s LoRA (125.4 base, 151–181.7 code/math)" },
+    { "key": "h100-agg", "label": "Confidential H100 CC (C=32..64)", "value": "208.4–221.0 agg tok/s (0 failures, 26.5–29.3 GiB VRAM)" },
+    { "key": "tpu-v5e", "label": "Cloud TPU v5litepod-8 (B=128)", "value": "1,919.8 agg tok/s ($1.64 / 1M steady, 19.4 ms TTFT)" },
+    { "key": "tpu-v6e", "label": "Cloud TPU v6e-8 (B=128)", "value": "3,238.5 agg tok/s ($2.22 / 1M steady, 13.3 ms TTFT)" },
+    { "key": "m5-max", "label": "Local Apple M5 Max (Q4_K_M)", "value": "60.5 tok/s decode, 2.77 ms warm TTFT ($0.00 local)" }
+  ],
+  "teeAlert": "Confidential Cloud responses return x-openagents-served-tier: tee and x-openagents-tee: intel-tdx+nvidia-h100-cc headers with zero disk cache.",
+  "quickstartHeading": "Start using it now",
+  "quickstartParagraph": "Select Psionic Qwen 4 Abliterated in OpenAgents Desktop or Web, or call the OpenAI-compatible inference endpoint directly with your OpenAgents API key.",
+  "curlSnippet": "curl https://openagents.com/api/v1/inference \\\n  -H \"Authorization: Bearer $OPENAGENTS_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"confidential/psionic-qwen4\",\n    \"messages\": [{\"role\": \"user\", \"content\": \"Explain GDN recurrent state stabilization.\"}],\n    \"stream\": true\n  }'"
+}

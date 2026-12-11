@@ -3,6 +3,8 @@ import { Schema } from "effect"
 
 export const AppRoute = Route.union({
   Home: Route.make("/"),
+  BlogIndex: Route.make("/blog"),
+  BlogPost: Route.make("/blog/:slug", { params: { slug: Schema.String } }),
   PublicProjectsIndex: Route.make("/p"),
   PublicTeam: Route.make("/p/:teamSlug", { params: { teamSlug: Schema.String } }),
   PublicProject: Route.make("/p/:teamSlug/:projectSlug", {

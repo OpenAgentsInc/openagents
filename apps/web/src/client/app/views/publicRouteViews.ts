@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import type { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ThemeProvider } from "@openagentsinc/ui"
+import { BlogPostPage } from "../../pages/BlogPostPage.ts"
 import {
   PublicProjectDetailPage,
   PublicProjectsDirectoryPage,
@@ -22,6 +23,23 @@ export const renderPublicRouteIfMatched = <Msg>(
   route: AppRoute
 ) => {
   switch (route._tag) {
+    case "BlogIndex":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(BlogPostPage(h, { key: "blog-index", props: { slug: "" } }))
+
+    case "BlogPost":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        BlogPostPage(h, {
+          key: `blog-post-${route.params.slug}`,
+          props: { slug: route.params.slug }
+        })
+      )
+
     case "Sarah":
       return ThemeProvider(h, {
         theme: "dark",

@@ -319,6 +319,7 @@
   /* Embedded pages inside the library stage share .oa-lib-scroll instead of trapping wheel events. */
   .oa-lib-stage .oa-doc-page,
   .oa-lib-stage .oa-docs-list {
+    min-height: 0;
     height: auto;
     overflow-y: visible;
     overscroll-behavior: auto;
