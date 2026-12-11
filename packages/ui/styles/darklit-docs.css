@@ -18,7 +18,7 @@
     min-height: 0;
     overflow-x: hidden;
     overflow-y: auto;
-    overscroll-behavior: none;
+    overscroll-behavior-x: none;
     background: var(--oa-void);
     font-family: var(--font-sans);
   }
@@ -418,7 +418,7 @@
     min-height: 0;
     padding: 8px 16px 48px;
     overflow-y: auto;
-    overscroll-behavior: none;
+    overscroll-behavior-x: none;
     font-family: var(--font-sans);
   }
   /* 688px: the doc column's 672px of text plus the rows' 8px inset each side, so a

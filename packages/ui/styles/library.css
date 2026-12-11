@@ -316,6 +316,13 @@
     display: block;
     padding: 0;
   }
+  /* Embedded pages inside the library stage share .oa-lib-scroll instead of trapping wheel events. */
+  .oa-lib-stage .oa-doc-page,
+  .oa-lib-stage .oa-docs-list {
+    height: auto;
+    overflow-y: visible;
+    overscroll-behavior: auto;
+  }
   .oa-lib-stage[data-ground="surface-0"] {
     background: var(--_surface-0);
   }

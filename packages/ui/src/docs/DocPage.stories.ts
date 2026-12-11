@@ -1,6 +1,6 @@
 import { control, defineStories } from "../library/story.ts"
 import { DocEditor } from "./DocEditor.ts"
-import { docFixtureImages, docFixtureLong, docFixtureShort } from "./docFixtures.ts"
+import { docFixtureImages, docFixtureLongBody, docFixtureShortBody } from "./docFixtures.ts"
 import { DocPage } from "./DocViews.ts"
 
 export default defineStories({
@@ -25,7 +25,7 @@ export default defineStories({
         testId: "story-doc-page",
         editor: DocEditor(h, {
           key: `${ctx.key}-${args.content}`,
-          docJson: args.content === "long" ? docFixtureLong : docFixtureShort,
+          docJson: args.content === "long" ? docFixtureLongBody : docFixtureShortBody,
           version: 0,
           canWrite: args.canWrite,
           images: docFixtureImages,
