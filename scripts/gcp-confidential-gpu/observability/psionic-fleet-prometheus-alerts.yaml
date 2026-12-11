@@ -1,0 +1,48 @@
+groups:
+  - name: psionic_inference_fleet_slo
+    interval: 15s
+    rules:
+      - alert: PsionicHighP99Ttft
+        expr: histogram_quantile(0.99, sum by (le, backend) (rate(psionic_ttft_ms_bucket[5m]))) > 3000
+        for: 2m
+        labels:
+          severity: warning
+          service: psionic-inference
+        annotations:
+          summary: "Psionic P99 TTFT > 3000 ms on {{ $labels.backend }}"
+          description: "P99 TTFT exceeded 3.0s for 2m on {{ $labels.backend }} (check uncached >32K prefills or US->Asia spillover)."
+
+      - alert: PsionicHighP99Itl
+        expr: histogram_quantile(0.99, sum by (le, backend) (rate(psionic_itl_ms_bucket[5m]))) > 50
+        for: 2m
+        labels:
+          severity: critical
+          service: psionic-inference
+        annotations:
+          summary: "Psionic P99 ITL > 50 ms on {{ $labels.backend }}"
+          description: "Streaming inter-token latency breached 50 ms P99 SLA (trigger canary rollback if ramping)."
+
+      - alert: PsionicElevated5xxRate
+        expr: |
+          (
+            sum by (backend) (rate(psionic_requests_total{status=~"5.."}[5m]))
+            /
+            clamp_min(sum by (backend) (rate(psionic_requests_total[5m])), 0.001)
+          ) > 0.01
+        for: 1m
+        labels:
+          severity: critical
+          service: psionic-inference
+        annotations:
+          summary: "Psionic HTTP 5xx rate > 1% on {{ $labels.backend }}"
+          description: "5xx error ratio exceeded 1% over 1m on {{ $labels.backend }}."
+
+      - alert: PsionicBatchSlotsSaturated
+        expr: psionic_max_slots > 0 and psionic_active_slots >= psionic_max_slots
+        for: 1m
+        labels:
+          severity: warning
+          service: psionic-inference
+        annotations:
+          summary: "All batch slots saturated on {{ $labels.backend }}"
+          description: "active_slots == max_slots on {{ $labels.backend }} for >= 1m; verify oa-fleet-router spillover or replica scale-out."

@@ -34,6 +34,8 @@ PREFIX_VRAM_GB="24"
 PREFIX_RAM_GB="128"
 PREFIX_TTL_SEC="1800"
 LORA_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/runs/full40-surgical-v9/v13_native_tight/step_090"
+GCS_MIRROR_BUCKET=""
+GCS_MIRROR_PREFIX="${GCS_MIRROR_BUCKET_PREFIX:-openagentsgemini-psionic-mirror}"
 ENABLE_LORA_ON_START="0"
 SKIP_BUILD="0"
 DRY_RUN="0"
@@ -65,6 +67,7 @@ Bootstrap options:
   --prefix-ram-gb N         G2 pinned host-RAM prefix pool budget in GiB (default: 128)
   --prefix-ttl-sec N        Idle prefix TTL in seconds under --zdr (default: 1800)
   --lora-gcs-dir URI        GCS folder for optional surgical LoRA staging (or "none")
+  --gcs-mirror-bucket URI   Regional GCS mirror bucket (default: auto gs://<prefix>-<region>)
   --enable-lora             Pass --lora to psionic-qwen4-serve on boot (default: stage only)
   --skip-build              Reuse existing /mnt/nvme/bin/psionic-qwen4-serve + .ptxb
   --dry-run                 Print resolved plan without modifying the VM
@@ -93,6 +96,7 @@ while [[ $# -gt 0 ]]; do
     --prefix-ttl-sec)    PREFIX_TTL_SEC="$2"; shift 2 ;;
     --draft-k)           DRAFT_K="$2"; shift 2 ;;
     --lora-gcs-dir)   LORA_GCS_DIR="$2"; shift 2 ;;
+    --gcs-mirror-bucket) GCS_MIRROR_BUCKET="$2"; shift 2 ;;
     --enable-lora)    ENABLE_LORA_ON_START="1"; shift ;;
     --skip-build)     SKIP_BUILD="1"; shift ;;
     --dry-run)        DRY_RUN="1"; shift ;;
@@ -134,6 +138,11 @@ if [[ "$MODE" == "remote" ]]; then
     --prefix-ttl-sec "$PREFIX_TTL_SEC"
     --lora-gcs-dir "$LORA_GCS_DIR"
   )
+  if [[ -z "$GCS_MIRROR_BUCKET" && -n "$ZONE" ]]; then
+    inferred_region="${ZONE%-*}"
+    GCS_MIRROR_BUCKET="gs://${GCS_MIRROR_PREFIX}-${inferred_region}"
+  fi
+  [[ -n "$GCS_MIRROR_BUCKET" ]] && remote_args+=(--gcs-mirror-bucket "$GCS_MIRROR_BUCKET")
   [[ "$ENABLE_LORA_ON_START" == "1" ]] && remote_args+=(--enable-lora)
   [[ "$SKIP_BUILD" == "1" ]] && remote_args+=(--skip-build)
   [[ "$DRY_RUN" == "1" ]] && remote_args+=(--dry-run)
@@ -273,23 +282,49 @@ fi
 
 echo "=== [7/8] Stage Qwen4-35B-A3B (${MODEL_VARIANT}) + MTP + optional surgical LoRA ==="
 MODEL_DIR="${NVME_ROOT}/models/qwen4-35b-a3b"
+if [[ -z "$GCS_MIRROR_BUCKET" ]]; then
+  meta_zone="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/zone 2>/dev/null || true)"
+  meta_zone="${meta_zone##*/}"
+  if [[ -n "$meta_zone" ]]; then
+    GCS_MIRROR_BUCKET="gs://${GCS_MIRROR_PREFIX}-${meta_zone%-*}"
+  fi
+fi
+
 if [[ "$MODEL_VARIANT" == "q4km" ]]; then
   PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
-  (
-    curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" &
-    curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" &
-    curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" &
-    curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
-    wait
-  )
 else
   PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
-  (
-    curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" &
-    curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" &
-    curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
-    wait
-  )
+fi
+
+staged_from_gcs="0"
+if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage stat "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/SHA256SUMS" >/dev/null 2>&1; then
+  echo "[bootstrap] Pulling ${MODEL_VARIANT} shards from same-region GCS mirror ${GCS_MIRROR_BUCKET} (> 2-3 GB/s)..."
+  if gcloud storage cp "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/*" "${MODEL_DIR}/" &&
+     (cd "$MODEL_DIR" && sha256sum -c SHA256SUMS); then
+    staged_from_gcs="1"
+    echo "[bootstrap] Verified SHA-256 checksums for regional GCS model mirror."
+  else
+    echo "[bootstrap] WARNING: Regional GCS mirror incomplete or checksum mismatch; falling back to Hugging Face." >&2
+  fi
+fi
+
+if [[ "$staged_from_gcs" != "1" ]]; then
+  if [[ "$MODEL_VARIANT" == "q4km" ]]; then
+    (
+      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" &
+      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" &
+      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" &
+      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
+      wait
+    )
+  else
+    (
+      curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" &
+      curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" &
+      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
+      wait
+    )
+  fi
 fi
 
 LORA_ARG=""
@@ -302,6 +337,25 @@ if [[ -n "$LORA_GCS_DIR" && "$LORA_GCS_DIR" != "none" ]]; then
 fi
 
 echo "=== [8/8] Build zero-Python psionic-qwen4-serve (sm_${CUDA_ARCH} .ptxb) & start systemd unit ==="
+if [[ "$SKIP_BUILD" != "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
+  bin_mirror_prefix="${GCS_MIRROR_BUCKET}/bin/sm_${CUDA_ARCH}/${PSIONIC_REF}"
+  if ! gcloud storage stat "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1 && [[ "$PSIONIC_REF" == "main" ]]; then
+    bin_mirror_prefix="${GCS_MIRROR_BUCKET}/bin/sm_${CUDA_ARCH}/latest"
+  fi
+  if gcloud storage stat "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+    echo "[bootstrap] Pulling prebuilt sm_${CUDA_ARCH} Psionic binary + .ptxb from ${bin_mirror_prefix}..."
+    mkdir -p /tmp/oa-prebuilt-bin
+    if gcloud storage cp "${bin_mirror_prefix}/*" /tmp/oa-prebuilt-bin/ --quiet &&
+       (cd /tmp/oa-prebuilt-bin && sha256sum -c SHA256SUMS) &&
+       tar -xzf "/tmp/oa-prebuilt-bin/psionic-qwen4-sm_${CUDA_ARCH}.tar.gz" -C "${NVME_ROOT}/bin"; then
+      chmod +x "${NVME_ROOT}/bin/psionic-qwen4-serve"
+      SKIP_BUILD="1"
+      echo "[bootstrap] Installed verified prebuilt sm_${CUDA_ARCH} Psionic + .ptxb (< 45s cold-start path)."
+    fi
+    rm -rf /tmp/oa-prebuilt-bin
+  fi
+fi
+
 if [[ "$SKIP_BUILD" != "1" ]]; then
   if [[ ! -d "${NVME_ROOT}/src/psionic/.git" ]]; then
     git clone --depth 1 --branch "$PSIONIC_REF" "$PSIONIC_REPO" "${NVME_ROOT}/src/psionic"
@@ -432,6 +486,10 @@ echo "[bootstrap] Waiting for http://127.0.0.1:${SERVE_PORT}/health ..."
 for _ in $(seq 1 45); do
   if curl -fsS "http://127.0.0.1:${SERVE_PORT}/health"; then
     echo ""
+    echo "[bootstrap] Pre-warming static system-prompt G1 VRAM prefix cache..."
+    curl -fsS -X POST "http://127.0.0.1:${SERVE_PORT}/v1/chat/completions" \
+      -H "Content-Type: application/json" \
+      -d '{"model":"qwen4-35b-a3b","max_tokens":1,"temperature":0,"cache_prompt":true,"messages":[{"role":"system","content":"You are OpenAgents, a fast, precise software engineering agent."}]}' >/dev/null || true
     echo "[bootstrap] READY: Confidential Psionic endpoint is live on 127.0.0.1:${SERVE_PORT}."
     exit 0
   fi

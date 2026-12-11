@@ -1,8 +1,16 @@
 import crypto from "node:crypto"
+import http from "node:http"
+import http2 from "node:http2"
 import { Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { afterEach, describe, expect, it, vi } from "vitest"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
+import {
+  createPooledUpstreamClient,
+  resetSharedUpstreamClientForTests,
+  type InferenceSplitTiming,
+  type PooledUpstreamClient
+} from "../server/lib/upstreamPool.ts"
 import {
   isPrincipalAuthorizedForInference,
   makeInferenceRoutes,
@@ -76,6 +84,7 @@ const makeWorkOsBearer = (accountId = "wos_user_01TEST") =>
 
 afterEach(() => {
   resetInferenceTokenCacheForTests()
+  resetSharedUpstreamClientForTests()
 })
 
 describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
@@ -912,6 +921,231 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(forwardedMessages[0]?.content[1]?.text).toContain("text-only")
     } finally {
       await dispose()
+    }
+  })
+
+  it("reuses a single persistent HTTP/1.1 keep-alive TCP socket across 10 sequential requests on port 18501, emits split X-OA-Timing without PII, and prevents X-Psionic-Cache-Salt spoofing", async () => {
+    let tcpConnections = 0
+    const receivedSalts: Array<string> = []
+    const receivedConnectionHeaders: Array<string> = []
+
+    const mockUpstream = http.createServer((req, res) => {
+      receivedSalts.push(String(req.headers["x-psionic-cache-salt"] ?? ""))
+      receivedConnectionHeaders.push(String(req.headers["connection"] ?? ""))
+      const chunks: Array<Buffer> = []
+      req.on("data", (c: Buffer) => chunks.push(c))
+      req.on("end", () => {
+        const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
+        if (parsed["stream"] === true) {
+          res.writeHead(200, {
+            "content-type": "text/event-stream; charset=utf-8",
+            "x-psionic-queue-wait-ms": "1.4",
+            connection: "keep-alive"
+          })
+          res.write(
+            `data: ${JSON.stringify({
+              id: "cmpl-ka",
+              choices: [{ index: 0, delta: { content: "Tok1 " }, finish_reason: null }]
+            })}\n\n`
+          )
+          res.write(
+            `data: ${JSON.stringify({
+              id: "cmpl-ka",
+              choices: [{ index: 0, delta: { content: "Tok2" }, finish_reason: null }]
+            })}\n\n`
+          )
+          res.write(
+            `data: ${JSON.stringify({
+              id: "cmpl-ka",
+              choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+              usage: {
+                prompt_tokens: 512,
+                completion_tokens: 2,
+                prompt_tokens_details: { cached_tokens: 448 }
+              }
+            })}\n\n`
+          )
+          res.end("data: [DONE]\n\n")
+        } else {
+          res.writeHead(200, {
+            "content-type": "application/json",
+            "x-psionic-queue-wait-ms": "0.8",
+            connection: "keep-alive"
+          })
+          res.end(
+            JSON.stringify({
+              id: "cmpl-json",
+              choices: [{ index: 0, message: { role: "assistant", content: "Warm socket." }, finish_reason: "stop" }],
+              usage: {
+                prompt_tokens: 256,
+                completion_tokens: 3,
+                prompt_tokens_details: { cached_tokens: 192 }
+              }
+            })
+          )
+        }
+      })
+    })
+    mockUpstream.on("connection", () => {
+      tcpConnections += 1
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      mockUpstream.once("error", reject)
+      mockUpstream.listen(18501, "127.0.0.1", () => resolve())
+    })
+
+    const pooledClient: PooledUpstreamClient = createPooledUpstreamClient({
+      keepAliveMsecs: 60_000,
+      maxSockets: 16
+    })
+    const timingSamples: Array<InferenceSplitTiming> = []
+
+    const authLayer = Layer.succeed(
+      Auth,
+      Auth.make({
+        mode: "required",
+        sessionSecret: SECRET,
+        apiTokens: new Map(),
+        defaultDevAccount: "dev_local"
+      })
+    )
+    const router = Layer.mergeAll(
+      makeInferenceRoutes({
+        env: {
+          OA_CONFIDENTIAL_QWEN4_URL: "http://127.0.0.1:18501",
+          OA_CONFIDENTIAL_QWEN4_TOKEN: "oa_conf_pool_tok",
+          OA_PSIONIC_SALT_SECRET: "unit-test-hmac-secret"
+        },
+        pooledClient,
+        onTimingSample: (sample) => timingSamples.push(sample)
+      }),
+      HttpServer.layerServices
+    ).pipe(Layer.provide(authLayer))
+    const { handler, dispose } = HttpRouter.toWebHandler(router)
+
+    try {
+      const secretPromptMarker = "SUPER_SECRET_ZDR_PROMPT_NEVER_LOG_ME_99182"
+      for (let i = 0; i < 10; i++) {
+        const isStream = i % 2 === 0
+        const tenantId = i === 9 ? "wos_user_SECOND_TENANT" : "wos_user_FIRST_TENANT"
+        const res = await handler(
+          new Request("https://openagents.test/api/v1/inference", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: makeWorkOsBearer(tenantId),
+              // Attempted cross-tenant salt spoof — gateway MUST overwrite with HMAC salt:
+              "x-psionic-cache-salt": "spoofed_attacker_salt_0000"
+            },
+            body: JSON.stringify({
+              model: "confidential/psionic-qwen4",
+              stream: isStream,
+              messages: [{ role: "user", content: `${secretPromptMarker} turn=${i}` }]
+            })
+          })
+        )
+        expect(res.status).toBe(200)
+        const bodyText = await res.text()
+        const timingHeader = res.headers.get("x-oa-timing") ?? ""
+        expect(timingHeader).toContain("gateway=")
+        expect(timingHeader).toContain("upstream_connect=")
+        expect(timingHeader).toContain("queue_wait=")
+        expect(timingHeader).toContain("ttft=")
+        expect(timingHeader).toContain("itl_p50=")
+        expect(timingHeader).toContain("itl_p99=")
+        expect(timingHeader).toContain("backend=oa-conf-h100-us-1")
+        expect(timingHeader).not.toContain(secretPromptMarker)
+        expect(timingHeader).not.toContain(tenantId)
+
+        if (i === 0) {
+          expect(res.headers.get("x-oa-upstream-socket-reused")).toBe("0")
+        } else {
+          expect(res.headers.get("x-oa-upstream-socket-reused")).toBe("1")
+        }
+
+        if (isStream) {
+          expect(bodyText).toContain(": oa-timing gateway=")
+          expect(bodyText).toContain("cached_tokens=448")
+        }
+      }
+
+      // Exactly 1 TCP connection opened across all 10 sequential requests!
+      expect(tcpConnections).toBe(1)
+      const stats = pooledClient.getStats()
+      expect(stats.totalRequests).toBe(10)
+      expect(stats.reusedSocketRequests).toBe(9)
+      expect(receivedConnectionHeaders.every((h) => h.toLowerCase().includes("keep-alive"))).toBe(true)
+
+      // Steady-state warm socket upstream_connect_ms < 5 ms on requests 2..10
+      expect(timingSamples).toHaveLength(10)
+      for (let i = 1; i < 10; i++) {
+        expect(timingSamples[i]?.socketReused).toBe(true)
+        expect(timingSamples[i]?.upstreamConnectMs ?? 999).toBeLessThan(5)
+      }
+      expect(timingSamples[0]?.queueWaitMs).toBeCloseTo(1.4, 1)
+      expect(timingSamples[1]?.queueWaitMs).toBeCloseTo(0.8, 1)
+
+      // Spoofed salt was rejected; tenant 1 (reqs 0..8) got identical 64-hex HMAC salt,
+      // and tenant 2 (req 9) got a distinct 64-hex HMAC salt!
+      expect(receivedSalts[0]).toMatch(/^[a-f0-9]{64}$/)
+      expect(receivedSalts[0]).not.toBe("spoofed_attacker_salt_0000")
+      for (let i = 1; i < 9; i++) {
+        expect(receivedSalts[i]).toBe(receivedSalts[0])
+      }
+      expect(receivedSalts[9]).toMatch(/^[a-f0-9]{64}$/)
+      expect(receivedSalts[9]).not.toBe(receivedSalts[0])
+    } finally {
+      await dispose()
+      pooledClient.close()
+      await new Promise<void>((resolve) => mockUpstream.close(() => resolve()))
+    }
+  })
+
+  it("multiplexes sequential requests over a single persistent HTTP/2 session on port 18502", async () => {
+    let h2Sessions = 0
+    const h2Server = http2.createServer((req, res) => {
+      req.on("data", () => {})
+      req.on("end", () => {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify({
+            id: "cmpl-h2",
+            choices: [{ index: 0, message: { role: "assistant", content: "H2 multiplexed" }, finish_reason: "stop" }],
+            usage: { prompt_tokens: 64, completion_tokens: 2 }
+          })
+        )
+      })
+    })
+    h2Server.on("session", () => {
+      h2Sessions += 1
+    })
+
+    await new Promise<void>((resolve, reject) => {
+      h2Server.once("error", reject)
+      h2Server.listen(18502, "127.0.0.1", () => resolve())
+    })
+
+    const pooledClient = createPooledUpstreamClient({
+      http2Origins: new Set(["http://127.0.0.1:18502"])
+    })
+    try {
+      for (let i = 0; i < 5; i++) {
+        const res = await pooledClient.fetch("http://127.0.0.1:18502/v1/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ model: "qwen4-35b-a3b", messages: [{ role: "user", content: "hi" }] })
+        })
+        expect(res.status).toBe(200)
+        const json = (await res.json()) as Record<string, unknown>
+        expect(json["id"]).toBe("cmpl-h2")
+      }
+      expect(h2Sessions).toBe(1)
+      expect(pooledClient.getStats().totalRequests).toBe(5)
+      expect(pooledClient.getStats().reusedSocketRequests).toBe(4)
+    } finally {
+      pooledClient.close()
+      await new Promise<void>((resolve) => h2Server.close(() => resolve()))
     }
   })
 })

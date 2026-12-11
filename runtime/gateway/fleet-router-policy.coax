@@ -1,0 +1,162 @@
+// #authority Unified Psionic Fleet Router Admission, Tier Isolation & Spillover Policy (IE-13 / M3)
+//
+// Governs 3-tier routing across Confidential GPUs (Intel TDX H100 / AMD SEV PRO 6000),
+// US Primary Cloud TPU (oa-serve-us v5litepod-8), and Asia Dual-Mode Spillover Cloud TPU
+// (oa-serve-asia v6e-8):
+//   1. Hard Privacy & Context Boundary: --zdr / TEE-required turns and > 32,768-token prompts
+//      NEVER admit onto non-TEE Cloud TPU slices.
+//   2. Interactive Slot Protection: P2/P3 offline training & eval jobs never admit onto
+//      interactive serving replicas.
+//   3. Dual-Mode TPU Spillover & 10m Calm Hysteresis: flips Asia TRAIN_PRIMARY -> SERVE_SPILLOVER
+//      on US health failure (>= 2 probes), backfill wake, >= 85% slot load, queue overflow, or
+//      >= 60s sustained high load, and drains back to TRAIN_PRIMARY only after >= 600s calm.
+//   4. Sticky KV-Prefix Affinity & Token-Weighted Scoring: keeps multi-turn chats on warm G1
+//      replicas unless sticky wait exceeds best replica wait by > max_affinity_wait_ms (250 ms).
+
+#authority;
+
+FR_TIER_TEE_GPU :: 1;
+FR_TIER_TPU_US :: 2;
+FR_TIER_TPU_ASIA :: 3;
+
+FR_TPU_MAX_CTX :: 32768;
+FR_GPU_MAX_CTX :: 1048576;
+
+FR_PRIO_P0_INTERACTIVE :: 0;
+FR_PRIO_P1_SPILLOVER :: 1;
+FR_PRIO_P2_TRAIN :: 2;
+FR_PRIO_P3_EVAL :: 3;
+
+FR_ASIA_TRAIN_PRIMARY :: 0;
+FR_ASIA_WAKING_SPILLOVER :: 1;
+FR_ASIA_SERVE_SPILLOVER :: 2;
+
+FR_LORA_COLD_PENALTY_MS :: 2150;
+
+#test "TEE and >32K prompts never admit onto non-TEE TPU tiers, and P2/P3 batch jobs never enter interactive slots" {
+  #assert fr_node_admits(FR_TIER_TEE_GPU, true, true, 0, FR_PRIO_P0_INTERACTIVE);
+  #assert fr_node_admits(FR_TIER_TEE_GPU, true, true, FR_GPU_MAX_CTX, FR_PRIO_P1_SPILLOVER);
+  #assert !fr_node_admits(FR_TIER_TEE_GPU, true, true, FR_GPU_MAX_CTX + 1, FR_PRIO_P0_INTERACTIVE);
+  #assert !fr_node_admits(FR_TIER_TEE_GPU, false, true, 1024, FR_PRIO_P0_INTERACTIVE);
+  #assert !fr_node_admits(FR_TIER_TEE_GPU, true, false, -1, FR_PRIO_P0_INTERACTIVE);
+
+  #assert fr_node_admits(FR_TIER_TPU_US, true, false, 0, FR_PRIO_P0_INTERACTIVE);
+  #assert fr_node_admits(FR_TIER_TPU_US, true, false, FR_TPU_MAX_CTX, FR_PRIO_P1_SPILLOVER);
+  #assert fr_node_admits(FR_TIER_TPU_ASIA, true, false, FR_TPU_MAX_CTX, FR_PRIO_P0_INTERACTIVE);
+  #assert !fr_node_admits(FR_TIER_TPU_US, true, false, FR_TPU_MAX_CTX + 1, FR_PRIO_P0_INTERACTIVE);
+  #assert !fr_node_admits(FR_TIER_TPU_ASIA, true, false, FR_TPU_MAX_CTX + 1, FR_PRIO_P0_INTERACTIVE);
+  #assert !fr_node_admits(FR_TIER_TPU_US, true, true, 512, FR_PRIO_P0_INTERACTIVE);
+  #assert !fr_node_admits(FR_TIER_TPU_ASIA, true, true, 512, FR_PRIO_P0_INTERACTIVE);
+
+  #assert !fr_node_admits(FR_TIER_TPU_US, true, false, 512, FR_PRIO_P2_TRAIN);
+  #assert !fr_node_admits(FR_TIER_TPU_US, true, false, 512, FR_PRIO_P3_EVAL);
+  #assert !fr_node_admits(FR_TIER_TEE_GPU, true, false, 512, -1);
+  #assert !fr_node_admits(0, true, false, 512, FR_PRIO_P0_INTERACTIVE);
+  #assert !fr_node_admits(4, true, false, 512, FR_PRIO_P0_INTERACTIVE);
+}
+
+#forall "TEE and >32K prompts exhaustively never enter non-TEE TPU tiers across all tiers, health, and priorities" tier: 0..<5, healthy: bool, req_tee: bool, prio: -1..<4 {
+  for ctx: [6] int . [-1, 0, 512, FR_TPU_MAX_CTX, FR_TPU_MAX_CTX + 1, FR_GPU_MAX_CTX + 1] {
+    admitted := fr_node_admits(tier, healthy, req_tee, ctx, prio);
+    if (tier == FR_TIER_TPU_US || tier == FR_TIER_TPU_ASIA) && (req_tee || ctx > FR_TPU_MAX_CTX) {
+      #assert !admitted;
+    }
+    if !healthy || ctx < 0 || prio < FR_PRIO_P0_INTERACTIVE || prio > FR_PRIO_P1_SPILLOVER {
+      #assert !admitted;
+    }
+    if tier < FR_TIER_TEE_GPU || tier > FR_TIER_TPU_ASIA || ctx > FR_GPU_MAX_CTX {
+      #assert !admitted;
+    }
+  }
+}
+
+fr_node_admits :: (node_tier: int, healthy: bool, require_tee: bool, estimated_ctx: int, priority: int) -> bool #export_c #effects(all) {
+  if !healthy || estimated_ctx < 0 { return false; }
+  if priority < FR_PRIO_P0_INTERACTIVE || priority > FR_PRIO_P1_SPILLOVER { return false; }
+  if node_tier == FR_TIER_TEE_GPU { return estimated_ctx <= FR_GPU_MAX_CTX; }
+  if node_tier == FR_TIER_TPU_US || node_tier == FR_TIER_TPU_ASIA {
+    return !require_tee && estimated_ctx <= FR_TPU_MAX_CTX;
+  }
+  return false;
+}
+
+#test "Asia spillover triggers on exact failure, backfill-wake, 85% load, queue depth, and 60s sustained thresholds" {
+  #assert !fr_asia_should_spillover(true, 1, false, 84, 8, 8, 59);
+  #assert fr_asia_should_spillover(false, 0, false, 10, 0, 8, 0);
+  #assert fr_asia_should_spillover(true, 2, false, 10, 0, 8, 0);
+  #assert fr_asia_should_spillover(true, 0, true, 10, 0, 8, 0);
+  #assert fr_asia_should_spillover(true, 0, false, 85, 0, 8, 0);
+  #assert fr_asia_should_spillover(true, 0, false, 50, 9, 8, 0);
+  #assert fr_asia_should_spillover(true, 0, false, 50, 2, 1, 0);
+  #assert !fr_asia_should_spillover(true, 0, false, 50, 1, 1, 0);
+  #assert !fr_asia_should_spillover(true, 0, false, 50, 9, 0, 0);
+  #assert !fr_asia_should_spillover(true, 0, false, 50, 9, -1, 0);
+  #assert fr_asia_should_spillover(true, 0, false, 75, 0, 8, 60);
+}
+
+fr_asia_should_spillover :: (us_healthy: bool, us_consec_failures: int, us_waking_backfill: bool, us_load_pct: int, us_queue_depth: int, queue_threshold: int, us_sustained_high_sec: int) -> bool #export_c #effects(all) {
+  if !us_healthy || us_consec_failures >= 2 || us_waking_backfill { return true; }
+  if us_load_pct >= 85 || us_sustained_high_sec >= 60 { return true; }
+  return queue_threshold > 0 && us_queue_depth > queue_threshold;
+}
+
+#test "Asia mode state machine enforces <35s wake transition and 600s calm hysteresis drain" {
+  #assert fr_asia_next_mode(FR_ASIA_TRAIN_PRIMARY, false, false, 0, 20, 100) == FR_ASIA_TRAIN_PRIMARY;
+  #assert fr_asia_next_mode(FR_ASIA_TRAIN_PRIMARY, true, false, 900, 10, 50) == FR_ASIA_WAKING_SPILLOVER;
+  #assert fr_asia_next_mode(FR_ASIA_TRAIN_PRIMARY, true, true, 900, 10, 50) == FR_ASIA_SERVE_SPILLOVER;
+  #assert fr_asia_next_mode(FR_ASIA_SERVE_SPILLOVER, false, true, 599, 40, 349) == FR_ASIA_SERVE_SPILLOVER;
+  #assert fr_asia_next_mode(FR_ASIA_SERVE_SPILLOVER, false, true, 600, 41, 349) == FR_ASIA_SERVE_SPILLOVER;
+  #assert fr_asia_next_mode(FR_ASIA_SERVE_SPILLOVER, false, true, 600, 40, 350) == FR_ASIA_SERVE_SPILLOVER;
+  #assert fr_asia_next_mode(FR_ASIA_SERVE_SPILLOVER, false, true, 600, 40, 349) == FR_ASIA_TRAIN_PRIMARY;
+  #assert fr_asia_next_mode(FR_ASIA_WAKING_SPILLOVER, false, false, 120, 30, 200) == FR_ASIA_WAKING_SPILLOVER;
+  #assert fr_asia_next_mode(FR_ASIA_WAKING_SPILLOVER, false, true, 120, 30, 200) == FR_ASIA_SERVE_SPILLOVER;
+  #assert fr_asia_next_mode(FR_ASIA_WAKING_SPILLOVER, false, false, 600, 40, 349) == FR_ASIA_TRAIN_PRIMARY;
+}
+
+fr_asia_next_mode :: (cur_mode: int, spillover_needed: bool, asia_serve_ready: bool, calm_sec: int, us_load_pct: int, us_p95_ttft_ms: int) -> int #export_c #effects(all) {
+  if spillover_needed {
+    return ifx asia_serve_ready then FR_ASIA_SERVE_SPILLOVER else FR_ASIA_WAKING_SPILLOVER;
+  }
+  if cur_mode == FR_ASIA_TRAIN_PRIMARY { return FR_ASIA_TRAIN_PRIMARY; }
+  if calm_sec >= 600 && us_load_pct <= 40 && us_p95_ttft_ms < 350 {
+    return FR_ASIA_TRAIN_PRIMARY;
+  }
+  return ifx asia_serve_ready then FR_ASIA_SERVE_SPILLOVER else FR_ASIA_WAKING_SPILLOVER;
+}
+
+#test "token-weighted replica wait score accounts for prefill TPS, decode slots, queue depth, and cold LoRA" {
+  #assert fr_replica_wait_ms(3000, 3000, 4, 15, 2, 25, false, false) == 1000 + 60 + 50;
+  #assert fr_replica_wait_ms(3000, 3000, 4, 15, 2, 25, true, true) == 1110;
+  #assert fr_replica_wait_ms(3000, 3000, 4, 15, 2, 25, true, false) == 1110 + FR_LORA_COLD_PENALTY_MS;
+  #assert fr_replica_wait_ms(10, 1, 0, 15, 0, 25, false, true) == 10000;
+  #assert fr_replica_wait_ms(2000, 0, 0, 15, 0, 25, false, true) == 2000;
+  #assert fr_replica_wait_ms(2000, -10, 0, 15, 0, 25, false, true) == 2000;
+  #assert fr_replica_wait_ms(-500, 1000, -2, 15, -3, 25, false, false) == 0;
+  #assert fr_replica_wait_ms(0, 1000, 2, -5, 3, -10, false, false) == 0;
+}
+
+// At v==0 either branch evaluates to 0, so the strictness of `<` vs `<=` is unobservable.
+fr_nonneg :: (v: int) -> int #effects(all) { return ifx v < 0 then 0 else v; } // mutant: equivalent
+
+fr_replica_wait_ms :: (inflight_prefill_tok: int, prefill_tps: int, active_decode_slots: int, decode_weight_ms: int, queue_depth: int, queue_weight_ms: int, needs_lora: bool, lora_warm: bool) -> int #export_c #effects(all) {
+  tok := fr_nonneg(inflight_prefill_tok);
+  tps := ifx prefill_tps > 0 then prefill_tps else 1000;
+  dec := fr_nonneg(active_decode_slots) * fr_nonneg(decode_weight_ms);
+  q := fr_nonneg(queue_depth) * fr_nonneg(queue_weight_ms);
+  lora := ifx needs_lora && !lora_warm then FR_LORA_COLD_PENALTY_MS else 0;
+  return (tok * 1000) / tps + dec + q + lora;
+}
+
+#test "sticky KV-prefix affinity holds warm G1 replica within 250ms wait budget and sheds above 95% load" {
+  #assert fr_prefer_sticky(true, 94, 350, 100, 250);
+  #assert !fr_prefer_sticky(true, 94, 351, 100, 250);
+  #assert !fr_prefer_sticky(true, 95, 100, 100, 250);
+  #assert !fr_prefer_sticky(false, 20, 50, 100, 250);
+  #assert fr_prefer_sticky(true, 0, 80, 100, 0);
+  #assert !fr_prefer_sticky(true, 0, 101, 100, 0);
+}
+
+fr_prefer_sticky :: (sticky_eligible: bool, sticky_load_pct: int, sticky_wait_ms: int, best_wait_ms: int, max_affinity_wait_ms: int) -> bool #export_c #effects(all) {
+  if !sticky_eligible || sticky_load_pct >= 95 { return false; }
+  return sticky_wait_ms - best_wait_ms <= max_affinity_wait_ms;
+}

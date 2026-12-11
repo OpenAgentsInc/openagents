@@ -10,9 +10,39 @@
  * Provider credentials stay strictly server-side (`OA_VERTEX_SERVICE_ACCOUNT_JSON` or
  * `GOOGLE_APPLICATION_CREDENTIALS`) and are never exposed to clients.
  */
-import crypto from "node:crypto"
-import fs from "node:fs"
+import { performance } from "node:perf_hooks"
 import { Data, Duration, Effect, Fiber, Queue, Stream } from "effect"
+import {
+  extractUsageFromJsonBody,
+  hasSseTokenDelta,
+  isFlushableTrailingSseLine,
+  isTerminalSseDataPayload,
+  performPsionicFleetFetch,
+  performUpstreamFetch,
+  resetInferenceTokenCacheForTests,
+  resolveConfidentialQwen4Upstream,
+  resolveInferenceUpstreamUrls,
+  type ParsedInferenceUsage
+} from "../lib/inferenceUpstreamDispatch.ts"
+import {
+  buildFleetBackendsFromEnv,
+  computePrefixAffinityKey,
+  deriveTenantCacheSalt,
+  estimateChatPromptTokens,
+  OaFleetRouter,
+  type FleetRequestPriority,
+  type InflightTurnLease
+} from "../lib/oaFleetRouter.ts"
+import {
+  computePercentileMs,
+  formatOaTimingHeader,
+  formatOaTimingSseComment,
+  getSharedUpstreamClient,
+  getUpstreamTransportTelemetry,
+  parseUpstreamQueueWaitHeaderMs,
+  type InferenceSplitTiming,
+  type PooledUpstreamClient
+} from "../lib/upstreamPool.ts"
 
 class InferenceGatewayError extends Data.TaggedError("InferenceGatewayError")<{
   readonly message: string
@@ -57,14 +87,26 @@ import {
 export { INFERENCE_ROUTE_SPECS }
 
 export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "confidential/psionic-qwen4" as const
+export const PSIONIC_QWEN4_FLEET_MODEL_ID = "psionic-qwen4" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
 
 export const isConfidentialPsionicModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
   return (
     clean === CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID ||
-    clean === "confidential/psionic-qwen4-35b-a3b" ||
-    clean === "psionic-qwen4"
+    clean === "confidential/psionic-qwen4-35b-a3b"
+  )
+}
+
+export const isPsionicFleetModel = (model: string): boolean => {
+  const clean = model.trim().toLowerCase()
+  return (
+    isConfidentialPsionicModel(clean) ||
+    clean === PSIONIC_QWEN4_FLEET_MODEL_ID ||
+    clean === "openagents/psionic-qwen4" ||
+    clean === "cloud/psionic-qwen4" ||
+    clean === "psionic/qwen4-35b-a3b" ||
+    clean === "qwen4-35b-a3b"
   )
 }
 
@@ -85,32 +127,17 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "gemini-3.8-flash": "google/gemini-3.8-flash",
   "confidential/psionic-qwen4": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   "confidential/psionic-qwen4-35b-a3b": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
-  "psionic-qwen4": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID
+  "psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "openagents/psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "cloud/psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "psionic/qwen4-35b-a3b": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "qwen4-35b-a3b": PSIONIC_QWEN4_FLEET_MODEL_ID
 }
 
-const VERTEX_TOKEN_TTL_MS = 45 * 60 * 1000
-const DEFAULT_TOKEN_URI = "https://oauth2.googleapis.com/token"
-const CLOUD_PLATFORM_SCOPE = "https://www.googleapis.com/auth/cloud-platform"
-
-interface VertexServiceAccount {
-  readonly client_email: string
-  readonly private_key: string
-  readonly project_id?: string | undefined
-  readonly token_uri?: string | undefined
-}
-
-interface CachedVertexToken {
-  readonly cacheKey: string
-  readonly accessToken: string
-  readonly expiresAtMs: number
-}
-
-let cachedVertexToken: CachedVertexToken | null = null
-let inFlightTokenPromise: Promise<string> | null = null
-
-export const resetInferenceTokenCacheForTests = (): void => {
-  cachedVertexToken = null
-  inFlightTokenPromise = null
+export {
+  resetInferenceTokenCacheForTests,
+  resolveConfidentialQwen4Upstream,
+  resolveInferenceUpstreamUrls
 }
 
 const jsonResponse = (
@@ -180,7 +207,7 @@ export const isPrincipalAuthorizedForInference = (
   return false
 }
 
-export type InferenceUpstreamTarget = "vertex" | "confidential_psionic"
+export type InferenceUpstreamTarget = "vertex" | "confidential_psionic" | "psionic_fleet"
 
 export interface NormalizedInferenceRequest {
   readonly upstreamBody: Record<string, unknown>
@@ -188,6 +215,9 @@ export interface NormalizedInferenceRequest {
   readonly stream: boolean
   readonly effectiveMinTier: MeshPrivacyTier
   readonly upstreamTarget: InferenceUpstreamTarget
+  readonly requireZdr: boolean
+  readonly requestedLoraId?: string | undefined
+  readonly requestedPriority?: FleetRequestPriority | undefined
 }
 
 const stripInlineImagesForTextOnlyUpstream = (
@@ -266,7 +296,34 @@ export const normalizeInferenceRequestBody = (
       error: "this route does not serve that model"
     }
   }
-  const isConfidentialPsionic = isConfidentialPsionicModel(upstreamModel)
+  const isStrictConfidentialPsionic = isConfidentialPsionicModel(upstreamModel)
+  const isAnyPsionic = isPsionicFleetModel(upstreamModel)
+  const extraBodyRec =
+    typeof rec["extra_body"] === "object" &&
+    rec["extra_body"] !== null &&
+    !Array.isArray(rec["extra_body"])
+      ? (rec["extra_body"] as Record<string, unknown>)
+      : null
+  const requireZdr =
+    isStrictConfidentialPsionic ||
+    rec["zdr"] === true ||
+    extraBodyRec?.["zdr"] === true
+  const requestedLoraId =
+    typeof rec["lora_id"] === "string" && rec["lora_id"].trim().length > 0
+      ? rec["lora_id"].trim()
+      : typeof extraBodyRec?.["lora_id"] === "string" &&
+          (extraBodyRec["lora_id"] as string).trim().length > 0
+        ? (extraBodyRec["lora_id"] as string).trim()
+        : undefined
+  const rawPriority =
+    typeof extraBodyRec?.["priority"] === "string" ? extraBodyRec["priority"].trim() : ""
+  const requestedPriority: FleetRequestPriority | undefined =
+    rawPriority === "P0_interactive_paid" ||
+    rawPriority === "P1_interactive_spillover" ||
+    rawPriority === "P2_surgical_lora_train" ||
+    rawPriority === "P3_offline_eval_rsi"
+      ? rawPriority
+      : undefined
   const stream = rec["stream"] === true
   const rawCap =
     typeof rec["max_tokens"] === "number" && Number.isFinite(rec["max_tokens"])
@@ -275,23 +332,31 @@ export const normalizeInferenceRequestBody = (
           Number.isFinite(rec["max_completion_tokens"])
         ? rec["max_completion_tokens"]
         : 8192
-  const maxAllowedTokens = isConfidentialPsionic ? 16384 : 65536
+  const maxAllowedTokens = isAnyPsionic ? 16384 : 65536
   const maxTokens = Math.max(1, Math.min(maxAllowedTokens, Math.trunc(rawCap)))
 
   const upstreamBody: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(rec)) {
-    if (key === "store" || key === "max_completion_tokens" || key === "user") continue
-    if (isConfidentialPsionic && key === "extra_body") continue
+    if (
+      key === "store" ||
+      key === "max_completion_tokens" ||
+      key === "user" ||
+      key === "zdr" ||
+      key === "prompt_tokens_hint"
+    ) {
+      continue
+    }
+    if (isAnyPsionic && key === "extra_body") continue
     upstreamBody[key] = value
   }
-  upstreamBody["model"] = isConfidentialPsionic
+  upstreamBody["model"] = isAnyPsionic
     ? CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL
     : upstreamModel
   upstreamBody["max_tokens"] = maxTokens
-  if (isConfidentialPsionic && upstreamBody["cache_prompt"] === undefined) {
+  if (isAnyPsionic && upstreamBody["cache_prompt"] === undefined) {
     upstreamBody["cache_prompt"] = true
   }
-  if (isConfidentialPsionic && Array.isArray(upstreamBody["messages"])) {
+  if (isAnyPsionic && Array.isArray(upstreamBody["messages"])) {
     upstreamBody["messages"] = stripInlineImagesForTextOnlyUpstream(upstreamBody["messages"])
   }
   if (Array.isArray(upstreamBody["tools"]) && upstreamBody["tools"].length > 1) {
@@ -310,7 +375,7 @@ export const normalizeInferenceRequestBody = (
       toolNameOf(a).localeCompare(toolNameOf(b))
     )
   }
-  if (!isConfidentialPsionic) {
+  if (!isAnyPsionic) {
     applyVertexThinkingConfig(upstreamBody, rec)
   }
   if (stream) {
@@ -332,337 +397,15 @@ export const normalizeInferenceRequestBody = (
       model: upstreamModel,
       stream,
       effectiveMinTier: parsedTier.value.effectiveMinTier,
-      upstreamTarget: isConfidentialPsionic ? "confidential_psionic" : "vertex"
+      upstreamTarget: isStrictConfidentialPsionic
+        ? "confidential_psionic"
+        : isAnyPsionic
+          ? "psionic_fleet"
+          : "vertex",
+      requireZdr,
+      ...(requestedLoraId !== undefined ? { requestedLoraId } : {}),
+      ...(requestedPriority !== undefined ? { requestedPriority } : {})
     }
-  }
-}
-
-const parseServiceAccountJson = (raw: string): VertexServiceAccount | null => {
-  const trimmed = raw.trim()
-  if (trimmed.length === 0) return null
-  const candidates = trimmed.startsWith("{")
-    ? [trimmed]
-    : [Buffer.from(trimmed, "base64").toString("utf8").trim(), trimmed]
-  for (const candidate of candidates) {
-    if (!candidate.startsWith("{")) continue
-    try {
-      const parsed = JSON.parse(candidate) as Record<string, unknown>
-      const clientEmail =
-        typeof parsed["client_email"] === "string" ? parsed["client_email"].trim() : ""
-      const privateKey =
-        typeof parsed["private_key"] === "string" ? parsed["private_key"].trim() : ""
-      if (!clientEmail || !privateKey) continue
-      const projectId =
-        typeof parsed["project_id"] === "string" && parsed["project_id"].trim().length > 0
-          ? parsed["project_id"].trim()
-          : undefined
-      const tokenUri =
-        typeof parsed["token_uri"] === "string" && parsed["token_uri"].trim().length > 0
-          ? parsed["token_uri"].trim()
-          : undefined
-      return {
-        client_email: clientEmail,
-        private_key: privateKey,
-        ...(projectId !== undefined ? { project_id: projectId } : {}),
-        ...(tokenUri !== undefined ? { token_uri: tokenUri } : {})
-      }
-    } catch {
-      continue
-    }
-  }
-  return null
-}
-
-const loadVertexServiceAccount = (
-  env: Readonly<Record<string, string | undefined>>
-): VertexServiceAccount | null => {
-  const inlineRaw = env["OA_VERTEX_SERVICE_ACCOUNT_JSON"]
-  if (inlineRaw && inlineRaw.trim().length > 0) {
-    const parsed = parseServiceAccountJson(inlineRaw)
-    if (parsed) return parsed
-  }
-  const keyPath = (env["GOOGLE_APPLICATION_CREDENTIALS"] ?? "").trim()
-  if (keyPath.length > 0) {
-    try {
-      const content = fs.readFileSync(keyPath, "utf8")
-      const parsed = parseServiceAccountJson(content)
-      if (parsed) return parsed
-    } catch {
-      // ignore missing/unreadable credential path
-    }
-  }
-  return null
-}
-
-const signServiceAccountJwt = (sa: VertexServiceAccount, nowSec: number): string => {
-  const tokenUri = sa.token_uri ?? DEFAULT_TOKEN_URI
-  const header = Buffer.from(JSON.stringify({ alg: "RS256", typ: "JWT" })).toString("base64url")
-  const payload = Buffer.from(
-    JSON.stringify({
-      iss: sa.client_email,
-      scope: CLOUD_PLATFORM_SCOPE,
-      aud: tokenUri,
-      iat: nowSec,
-      exp: nowSec + 3600
-    })
-  ).toString("base64url")
-  const unsigned = `${header}.${payload}`
-  const signature = crypto
-    .sign("RSA-SHA256", Buffer.from(unsigned), sa.private_key)
-    .toString("base64url")
-  return `${unsigned}.${signature}`
-}
-
-const mintVertexAccessToken = async (
-  env: Readonly<Record<string, string | undefined>>,
-  fetchImpl: typeof fetch,
-  forceRefresh: boolean
-): Promise<{ readonly token: string; readonly fromServiceAccount: boolean } | null> => {
-  const staticToken = (env["OA_INFERENCE_TOKEN"] ?? "").trim()
-  if (staticToken.length > 0) {
-    return { token: staticToken, fromServiceAccount: false }
-  }
-  const sa = loadVertexServiceAccount(env)
-  if (!sa) return null
-
-  const cacheKey = `${sa.client_email}:${sa.project_id ?? ""}`
-  const nowMs = Date.now()
-  if (
-    !forceRefresh &&
-    cachedVertexToken !== null &&
-    cachedVertexToken.cacheKey === cacheKey &&
-    cachedVertexToken.expiresAtMs > nowMs
-  ) {
-    return { token: cachedVertexToken.accessToken, fromServiceAccount: true }
-  }
-
-  if (!forceRefresh && inFlightTokenPromise !== null) {
-    const token = await inFlightTokenPromise
-    return { token, fromServiceAccount: true }
-  }
-
-  const doMint = async (): Promise<string> => {
-    const assertion = signServiceAccountJwt(sa, Math.floor(Date.now() / 1000))
-    const tokenUri = sa.token_uri ?? DEFAULT_TOKEN_URI
-    const res = await fetchImpl(tokenUri, {
-      method: "POST",
-      headers: { "content-type": "application/x-www-form-urlencoded" },
-      body: new URLSearchParams({
-        grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
-        assertion
-      })
-    })
-    if (!res.ok) {
-      const detail = (await res.text().catch(() => "")).slice(0, 240)
-      throw new Error(`Vertex OAuth token exchange failed (HTTP ${res.status}): ${detail}`)
-    }
-    const data = (await res.json()) as Record<string, unknown>
-    const accessToken = typeof data["access_token"] === "string" ? data["access_token"].trim() : ""
-    if (accessToken.length === 0) {
-      throw new Error("Vertex OAuth token exchange returned an empty access_token.")
-    }
-    cachedVertexToken = {
-      cacheKey,
-      accessToken,
-      expiresAtMs: Date.now() + VERTEX_TOKEN_TTL_MS
-    }
-    return accessToken
-  }
-
-  const promise = doMint()
-  inFlightTokenPromise = promise
-  try {
-    const token = await promise
-    return { token, fromServiceAccount: true }
-  } finally {
-    if (inFlightTokenPromise === promise) {
-      inFlightTokenPromise = null
-    }
-  }
-}
-
-export const resolveConfidentialQwen4Upstream = (
-  env: Readonly<Record<string, string | undefined>>
-): { readonly url: string; readonly token: string } | null => {
-  const rawUrl = (env["OA_CONFIDENTIAL_QWEN4_URL"] ?? "").trim()
-  if (rawUrl.length === 0) return null
-  const stripped = rawUrl.replace(/\/+$/, "")
-  const url = stripped.endsWith("/chat/completions")
-    ? stripped
-    : stripped.endsWith("/v1")
-      ? `${stripped}/chat/completions`
-      : `${stripped}/v1/chat/completions`
-  const token = (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
-  return { url, token }
-}
-
-const performConfidentialUpstreamFetch = async (
-  upstream: { readonly url: string; readonly token: string },
-  bodyText: string,
-  fetchImpl: typeof fetch,
-  signal: AbortSignal,
-  cacheSalt?: string | undefined
-): Promise<
-  | { readonly ok: true; readonly response: Response }
-  | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string }
-> => {
-  try {
-    const headers: Record<string, string> = {
-      "content-type": "application/json"
-    }
-    if (upstream.token.length > 0) {
-      headers["authorization"] = `Bearer ${upstream.token}`
-    }
-    if (cacheSalt && cacheSalt.length > 0) {
-      headers["x-psionic-cache-salt"] = cacheSalt
-    }
-    const res = await fetchImpl(upstream.url, {
-      method: "POST",
-      headers,
-      body: bodyText,
-      signal
-    })
-    return { ok: true, response: res }
-  } catch (err) {
-    if (signal.aborted) {
-      return {
-        ok: false,
-        status: 499,
-        code: "client_closed",
-        error: "Inference request cancelled."
-      }
-    }
-    return {
-      ok: false,
-      status: 502,
-      code: "upstream_unreachable",
-      error:
-        err instanceof Error
-          ? `Confidential Cloud Psionic Qwen 4 Abliterated was not reached: ${err.message}`
-          : "Confidential Cloud Psionic Qwen 4 Abliterated was not reached"
-    }
-  }
-}
-
-export const resolveInferenceUpstreamUrls = (
-  env: Readonly<Record<string, string | undefined>>
-): ReadonlyArray<string> => {
-  const configured = (env["OA_INFERENCE_URL"] ?? "").trim()
-  const fallback = (env["OA_INFERENCE_FALLBACK_URL"] ?? "").trim()
-  if (configured.length > 0) {
-    return fallback.length > 0 ? [configured, fallback] : [configured]
-  }
-  const sa = loadVertexServiceAccount(env)
-  const project = (
-    env["OA_VERTEX_PROJECT"] ??
-    env["GOOGLE_CLOUD_PROJECT"] ??
-    sa?.project_id ??
-    ""
-  ).trim()
-  if (project.length === 0) return []
-  const encodedProject = encodeURIComponent(project)
-  return [
-    `https://aiplatform.us.rep.googleapis.com/v1/projects/${encodedProject}/locations/us/endpoints/openapi/chat/completions`,
-    `https://aiplatform.googleapis.com/v1/projects/${encodedProject}/locations/global/endpoints/openapi/chat/completions`
-  ]
-}
-
-const shouldFallbackToNextEndpoint = (status: number): boolean =>
-  status === 429 || status === 500 || status === 502 || status === 503 || status === 504
-
-const performUpstreamFetch = async (
-  urls: ReadonlyArray<string>,
-  bodyText: string,
-  env: Readonly<Record<string, string | undefined>>,
-  fetchImpl: typeof fetch,
-  signal: AbortSignal
-): Promise<
-  | { readonly ok: true; readonly response: Response }
-  | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string }
-> => {
-  const initialAuth = await mintVertexAccessToken(env, fetchImpl, false)
-  if (!initialAuth) {
-    return {
-      ok: false,
-      status: 503,
-      code: "inference_not_configured",
-      error: "Hosted inference credentials are not configured on this control plane."
-    }
-  }
-  let token = initialAuth.token
-  const canRefresh = initialAuth.fromServiceAccount
-  let refreshedOnce = false
-  let lastResponse: Response | null = null
-
-  for (let i = 0; i < urls.length; i++) {
-    const url = urls[i]!
-    const hasNext = i + 1 < urls.length
-    try {
-      let res = await fetchImpl(url, {
-        method: "POST",
-        headers: {
-          authorization: `Bearer ${token}`,
-          "content-type": "application/json"
-        },
-        body: bodyText,
-        signal
-      })
-
-      if (res.status === 401 && canRefresh && !refreshedOnce) {
-        refreshedOnce = true
-        await res.body?.cancel().catch(() => undefined)
-        const refreshed = await mintVertexAccessToken(env, fetchImpl, true)
-        if (refreshed) {
-          token = refreshed.token
-          res = await fetchImpl(url, {
-            method: "POST",
-            headers: {
-              authorization: `Bearer ${token}`,
-              "content-type": "application/json"
-            },
-            body: bodyText,
-            signal
-          })
-        }
-      }
-
-      if (hasNext && shouldFallbackToNextEndpoint(res.status)) {
-        await res.body?.cancel().catch(() => undefined)
-        lastResponse = res
-        continue
-      }
-      return { ok: true, response: res }
-    } catch (err) {
-      if (signal.aborted) {
-        return {
-          ok: false,
-          status: 499,
-          code: "client_closed",
-          error: "Inference request cancelled."
-        }
-      }
-      if (!hasNext) {
-        return {
-          ok: false,
-          status: 502,
-          code: "upstream_unreachable",
-          error:
-            err instanceof Error
-              ? `the model was not reached: ${err.message}`
-              : "the model was not reached"
-        }
-      }
-    }
-  }
-
-  if (lastResponse) {
-    return { ok: true, response: lastResponse }
-  }
-  return {
-    ok: false,
-    status: 502,
-    code: "upstream_unreachable",
-    error: "the model was not reached"
   }
 }
 
@@ -681,94 +424,14 @@ export const STREAM_INTERRUPTED_ERROR_MESSAGE =
 export interface InferenceRoutesOptions {
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly pooledClient?: PooledUpstreamClient | undefined
+  readonly fleetRouter?: OaFleetRouter | undefined
+  readonly enableFleetHealthPolling?: boolean | undefined
+  readonly fleetHealthPollIntervalMs?: number | undefined
+  readonly onTimingSample?: ((sample: InferenceSplitTiming) => void) | undefined
   readonly maxDecodedBytes?: number | undefined
   readonly sseKeepaliveIntervalMs?: number | undefined
   readonly servedTier?: MeshPrivacyTier | undefined
-}
-
-interface ParsedInferenceUsage {
-  readonly inputTokens: number
-  readonly outputTokens: number
-  readonly cachedInputTokens: number
-}
-
-const parseUsageObject = (raw: unknown): ParsedInferenceUsage | null => {
-  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
-  const rec = raw as Record<string, unknown>
-  const inputTokens =
-    typeof rec["prompt_tokens"] === "number" && Number.isFinite(rec["prompt_tokens"])
-      ? Math.max(0, Math.trunc(rec["prompt_tokens"]))
-      : typeof rec["input_tokens"] === "number" && Number.isFinite(rec["input_tokens"])
-        ? Math.max(0, Math.trunc(rec["input_tokens"]))
-        : 0
-  const outputTokens =
-    typeof rec["completion_tokens"] === "number" && Number.isFinite(rec["completion_tokens"])
-      ? Math.max(0, Math.trunc(rec["completion_tokens"]))
-      : typeof rec["output_tokens"] === "number" && Number.isFinite(rec["output_tokens"])
-        ? Math.max(0, Math.trunc(rec["output_tokens"]))
-        : 0
-  const details =
-    typeof rec["prompt_tokens_details"] === "object" &&
-    rec["prompt_tokens_details"] !== null &&
-    !Array.isArray(rec["prompt_tokens_details"])
-      ? (rec["prompt_tokens_details"] as Record<string, unknown>)
-      : null
-  const cachedInputTokens =
-    details && typeof details["cached_tokens"] === "number" && Number.isFinite(details["cached_tokens"])
-      ? Math.max(0, Math.trunc(details["cached_tokens"]))
-      : 0
-  if (inputTokens === 0 && outputTokens === 0) return null
-  return { inputTokens, outputTokens, cachedInputTokens }
-}
-
-const extractUsageFromJsonBody = (bodyText: string): ParsedInferenceUsage | null => {
-  try {
-    const parsed = JSON.parse(bodyText) as Record<string, unknown>
-    return parseUsageObject(parsed["usage"])
-  } catch {
-    return null
-  }
-}
-
-const isTerminalSseDataPayload = (payload: string): boolean => {
-  if (payload === "[DONE]") return true
-  if (!payload.startsWith("{")) return false
-  if (!payload.includes("finish_reason") && !payload.includes('"error"')) return false
-  try {
-    const parsed = JSON.parse(payload) as Record<string, unknown>
-    if (typeof parsed["error"] === "object" && parsed["error"] !== null) {
-      return true
-    }
-    const choices = parsed["choices"]
-    if (Array.isArray(choices)) {
-      for (const choice of choices) {
-        if (typeof choice === "object" && choice !== null) {
-          const reason = (choice as Record<string, unknown>)["finish_reason"]
-          if (typeof reason === "string" && reason.trim().length > 0) {
-            return true
-          }
-        }
-      }
-    }
-  } catch {
-    return false
-  }
-  return false
-}
-
-const isFlushableTrailingSseLine = (rawLine: string): boolean => {
-  const trimmed = rawLine.trim()
-  if (trimmed.length === 0 || trimmed.startsWith(":")) return true
-  if (!trimmed.startsWith("data:")) return false
-  const payload = trimmed.slice(5).trim()
-  if (payload === "[DONE]") return true
-  if (!payload.startsWith("{")) return false
-  try {
-    JSON.parse(payload)
-    return true
-  } catch {
-    return false
-  }
 }
 
 export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
@@ -780,7 +443,13 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
       const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
       const env = options?.env ?? process.env
-      const fetchImpl = options?.fetchImpl ?? globalThis.fetch
+      const pooledClient = options?.pooledClient ?? getSharedUpstreamClient(env)
+      const fetchImpl = options?.fetchImpl ?? pooledClient.fetch
+      const fleetRouter =
+        options?.fleetRouter ?? new OaFleetRouter({ backends: buildFleetBackendsFromEnv(env) })
+      if (options?.enableFleetHealthPolling === true && fleetRouter.getBackends().length > 0) {
+        yield* fleetRouter.startHealthPollFiber(fetchImpl, options.fleetHealthPollIntervalMs)
+      }
       const maxDecodedBytes = options?.maxDecodedBytes ?? MAX_INFERENCE_DECODED_BYTES
       const rawKeepaliveEnv = Number(env["OA_INFERENCE_SSE_KEEPALIVE_MS"])
       const sseKeepaliveIntervalMs =
@@ -808,6 +477,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
       const handleChatCompletions = (req: HttpServerRequest.HttpServerRequest) =>
           Effect.gen(function*() {
+            const gatewayStartMs = performance.now()
             const expectedUrl = buildExpectedRequestUrl(req)
             const principal = yield* auth.resolveHeaders(req.headers, req.method, expectedUrl)
             if (!isPrincipalAuthorizedForInference(principal, env)) {
@@ -899,6 +569,20 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             const rawMinTierHeader = req.headers["x-openagents-min-tier"]
             const headerMinTier =
               typeof rawMinTierHeader === "string" ? rawMinTierHeader.trim() : undefined
+            const rawZdrHeader = req.headers["x-openagents-zdr"]
+            const headerZdr =
+              typeof rawZdrHeader === "string" &&
+              (rawZdrHeader.trim() === "1" || rawZdrHeader.trim().toLowerCase() === "true")
+            const rawConversationHeader =
+              req.headers["x-openagents-conversation-id"] ?? req.headers["x-session-id"]
+            const conversationHint =
+              typeof rawConversationHeader === "string" ? rawConversationHeader.trim() : undefined
+            const rawZoneHeader = req.headers["x-openagents-preferred-zone"]
+            const preferredZone =
+              typeof rawZoneHeader === "string" && rawZoneHeader.trim().length > 0
+                ? rawZoneHeader.trim()
+                : undefined
+
             const normalized = normalizeInferenceRequestBody(parsedJson, {
               headerMinTier,
               keyMinTier: principal.meshApiKeyMinTier
@@ -909,37 +593,77 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 normalized.status
               )
             }
-            const isConfidentialRoute =
+
+            const isStrictConfidential =
               normalized.value.upstreamTarget === "confidential_psionic"
-            const effectiveServedTier: MeshPrivacyTier = isConfidentialRoute
-              ? "tee"
-              : servedTier
-            if (!meshPrivacyTierSatisfies(effectiveServedTier, normalized.value.effectiveMinTier)) {
+            const isPsionicRoute =
+              isStrictConfidential || normalized.value.upstreamTarget === "psionic_fleet"
+            const requireTee = isStrictConfidential || normalized.value.requireZdr || headerZdr
+
+            if (!isPsionicRoute) {
+              if (!meshPrivacyTierSatisfies(servedTier, normalized.value.effectiveMinTier)) {
+                return yield* jsonResponse(
+                  {
+                    error: `Requested minimum privacy tier "${normalized.value.effectiveMinTier}" exceeds this endpoint's served tier "${servedTier}".`,
+                    code: "min_tier_unsatisfied",
+                    requiredTier: normalized.value.effectiveMinTier,
+                    availableTier: servedTier
+                  },
+                  422
+                )
+              }
+            }
+
+            const psionicCacheSalt = isPsionicRoute
+              ? deriveTenantCacheSalt(
+                  principal.accountId,
+                  env["OA_PSIONIC_SALT_SECRET"] ?? "oa-conf-cache-v1"
+                )
+              : ""
+            const estimatedPromptTokens = isPsionicRoute
+              ? estimateChatPromptTokens(
+                  parsedJson && typeof parsedJson === "object" && !Array.isArray(parsedJson)
+                    ? (parsedJson as Record<string, unknown>)
+                    : normalized.value.upstreamBody
+                )
+              : 0
+
+            const fleetPlan = isPsionicRoute
+              ? fleetRouter.selectRoutePlan({
+                  requireTee,
+                  effectiveMinTier: normalized.value.effectiveMinTier,
+                  estimatedPromptTokens,
+                  affinityKey: computePrefixAffinityKey({
+                    tenantSalt: psionicCacheSalt,
+                    body: normalized.value.upstreamBody,
+                    conversationHint
+                  }),
+                  requestedLoraId: normalized.value.requestedLoraId,
+                  priority: normalized.value.requestedPriority,
+                  preferredZone
+                })
+              : null
+
+            if (isPsionicRoute && fleetPlan && !fleetPlan.ok) {
+              const status =
+                fleetPlan.errorCode === "priority_rejected"
+                  ? 429
+                  : fleetPlan.errorCode === "context_exceeded"
+                    ? 400
+                    : 503
               return yield* jsonResponse(
                 {
-                  error: `Requested minimum privacy tier "${normalized.value.effectiveMinTier}" exceeds this endpoint's served tier "${effectiveServedTier}".`,
-                  code: "min_tier_unsatisfied",
-                  requiredTier: normalized.value.effectiveMinTier,
-                  availableTier: effectiveServedTier
+                  error:
+                    fleetPlan.errorMessage ??
+                    "Confidential Cloud Psionic Qwen 4 Abliterated upstream is not configured.",
+                  code: fleetPlan.errorCode ?? "inference_not_configured"
                 },
-                422
+                status
               )
             }
 
-            const confidentialUpstream = isConfidentialRoute
-              ? resolveConfidentialQwen4Upstream(env)
-              : null
-            const upstreamUrls = isConfidentialRoute ? [] : resolveInferenceUpstreamUrls(env)
-            if (isConfidentialRoute && !confidentialUpstream) {
-              return yield* jsonResponse(
-                {
-                  error: "Confidential Cloud Psionic Qwen 4 Abliterated upstream is not configured.",
-                  code: "inference_not_configured"
-                },
-                503
-              )
-            }
-            if (!isConfidentialRoute && upstreamUrls.length === 0) {
+            const upstreamUrls = isPsionicRoute ? [] : resolveInferenceUpstreamUrls(env)
+            if (!isPsionicRoute && upstreamUrls.length === 0) {
               return yield* jsonResponse(
                 {
                   error: "Hosted inference upstream project is not configured.",
@@ -951,49 +675,89 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
             const controller = new AbortController()
             const upstreamBodyText = JSON.stringify(normalized.value.upstreamBody)
-            const confidentialCacheSalt = isConfidentialRoute
-              ? crypto
-                  .createHash("sha256")
-                  .update(`oa-conf-cache-v1:${principal.accountId}`)
-                  .digest("hex")
-              : undefined
-            let outcome = yield* Effect.tryPromise({
-              try: () =>
-                isConfidentialRoute && confidentialUpstream
-                  ? performConfidentialUpstreamFetch(
-                      confidentialUpstream,
-                      upstreamBodyText,
-                      fetchImpl,
-                      controller.signal,
-                      confidentialCacheSalt
-                    )
-                  : performUpstreamFetch(
-                      upstreamUrls,
-                      upstreamBodyText,
-                      env,
-                      fetchImpl,
-                      controller.signal
-                    ),
-              catch: (err) =>
-                new InferenceGatewayError({
-                  message: err instanceof Error ? err.message : "Inference upstream failed."
-                })
-            })
+            const dispatchStartMs = performance.now()
+            const gatewayMs = Math.max(0, dispatchStartMs - gatewayStartMs)
 
-            if (!outcome.ok) {
+            let activeLease: InflightTurnLease | null = null
+            let effectiveServedTier: MeshPrivacyTier = servedTier
+            let teeHeaderValue: string | null = null
+            let chosenBackendId = "vertex-primary"
+            let upstream: Response
+
+            if (isPsionicRoute && fleetPlan) {
+              const psionicOutcome = yield* Effect.tryPromise({
+                try: () =>
+                  performPsionicFleetFetch({
+                    fleetRouter,
+                    candidates: fleetPlan.candidates,
+                    estimatedPromptTokens,
+                    bodyText: upstreamBodyText,
+                    fetchImpl,
+                    signal: controller.signal,
+                    cacheSalt: psionicCacheSalt
+                  }),
+                catch: (err) =>
+                  new InferenceGatewayError({
+                    message: err instanceof Error ? err.message : "Inference upstream failed."
+                  })
+              })
+              if (!psionicOutcome.ok) {
+                controller.abort()
+                return yield* jsonResponse(
+                  { error: psionicOutcome.error, code: psionicOutcome.code },
+                  psionicOutcome.status
+                )
+              }
+              upstream = psionicOutcome.response
+              activeLease = psionicOutcome.lease
+              effectiveServedTier = psionicOutcome.candidate.servedTier
+              teeHeaderValue = psionicOutcome.candidate.teeHeaderValue
+              chosenBackendId = psionicOutcome.candidate.backend.id
+            } else {
+              const vertexOutcome = yield* Effect.tryPromise({
+                try: () =>
+                  performUpstreamFetch(
+                    upstreamUrls,
+                    upstreamBodyText,
+                    env,
+                    fetchImpl,
+                    controller.signal
+                  ),
+                catch: (err) =>
+                  new InferenceGatewayError({
+                    message: err instanceof Error ? err.message : "Inference upstream failed."
+                  })
+              })
+              if (!vertexOutcome.ok) {
+                controller.abort()
+                return yield* jsonResponse(
+                  { error: vertexOutcome.error, code: vertexOutcome.code },
+                  vertexOutcome.status
+                )
+              }
+              upstream = vertexOutcome.response
+              chosenBackendId = vertexOutcome.backendId
+            }
+
+            if (!meshPrivacyTierSatisfies(effectiveServedTier, normalized.value.effectiveMinTier)) {
+              activeLease?.release({ ok: false, status: 422 })
               controller.abort()
               return yield* jsonResponse(
-                { error: outcome.error, code: outcome.code },
-                outcome.status
+                {
+                  error: `Requested minimum privacy tier "${normalized.value.effectiveMinTier}" exceeds this endpoint's served tier "${effectiveServedTier}".`,
+                  code: "min_tier_unsatisfied",
+                  requiredTier: normalized.value.effectiveMinTier,
+                  availableTier: effectiveServedTier
+                },
+                422
               )
             }
 
-            let upstream = outcome.response
             // Reactive self-healing: if Vertex AI still rejects an attachment as malformed/corrupted
             // (e.g. corrupt JPEG entropy stream or unsupported color profile that passed container checks),
             // strip inline media from the conversation and retry once transparently so the turn recovers.
             if (
-              !isConfidentialRoute &&
+              !isPsionicRoute &&
               upstream.status === 400 &&
               Array.isArray(normalized.value.upstreamBody["messages"])
             ) {
@@ -1039,6 +803,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                     )
                   }
                   upstream = retryOutcome.response
+                  chosenBackendId = retryOutcome.backendId
                 } else {
                   upstream = new Response(errText, {
                     status: upstream.status,
@@ -1054,6 +819,15 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 })
               }
             }
+
+            const transportTelemetry = getUpstreamTransportTelemetry(upstream)
+            const headersArrivedMs = Math.max(0, performance.now() - dispatchStartMs)
+            const upstreamConnectMs = transportTelemetry
+              ? transportTelemetry.upstreamConnectMs
+              : headersArrivedMs
+            const socketReused = transportTelemetry?.socketReused ?? false
+            const queueWaitMs = parseUpstreamQueueWaitHeaderMs(upstream.headers)
+
             const upstreamContentType =
               upstream.headers.get("content-type") ??
               (normalized.value.stream ? "text/event-stream; charset=utf-8" : "application/json")
@@ -1089,6 +863,16 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               const reader = upstream.body.getReader()
               const decoder = new TextDecoder()
               const encoder = new TextEncoder()
+              const initialTimingHeader = formatOaTimingHeader({
+                gatewayMs,
+                upstreamConnectMs,
+                queueWaitMs,
+                ttftMs: headersArrivedMs,
+                itlP50Ms: 0,
+                itlP99Ms: 0,
+                backendId: chosenBackendId
+              })
+
               const bytesStream = Stream.callback<Uint8Array>((queue) =>
                 Effect.gen(function*() {
                   let active = true
@@ -1098,6 +882,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                   let sseCarry = ""
                   let latestUsage: ParsedInferenceUsage | null = null
                   let deducted = false
+                  let firstTokenAtMs: number | null = null
+                  let prevTokenAtMs: number | null = null
+                  let streamedTokenChunks = 0
+                  const itlSamplesMs: Array<number> = []
                   const keepaliveBytes = encoder.encode(": keepalive\n\n")
 
                   const flushDeductionEffect: Effect.Effect<void> = Effect.suspend(() => {
@@ -1119,8 +907,18 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                         if (!sawTerminalChunk && isTerminalSseDataPayload(payload)) {
                           sawTerminalChunk = true
                         }
+                        if (payload && payload !== "[DONE]" && hasSseTokenDelta(payload)) {
+                          const nowTokenMs = performance.now()
+                          streamedTokenChunks += 1
+                          if (firstTokenAtMs === null) {
+                            firstTokenAtMs = nowTokenMs
+                            activeLease?.markFirstToken()
+                          } else if (prevTokenAtMs !== null) {
+                            itlSamplesMs.push(Math.max(0, nowTokenMs - prevTokenAtMs))
+                          }
+                          prevTokenAtMs = nowTokenMs
+                        }
                         if (
-                          meterCredits &&
                           payload &&
                           payload !== "[DONE]" &&
                           payload.includes("usage")
@@ -1129,7 +927,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                           if (found) latestUsage = found
                         }
                       }
-                      const rewritten = isConfidentialRoute
+                      const rewritten = isPsionicRoute
                         ? rawLine
                         : rewriteVertexThoughtSseLine(rawLine, {
                             modelId: normalized.value.model
@@ -1162,6 +960,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                       active = false
                       queueClosed = true
                       waitingForUpstream = false
+                      activeLease?.release({ ok: sawTerminalChunk, status: upstream.status })
                       if (keepaliveFiber !== null) {
                         yield* Fiber.interrupt(keepaliveFiber)
                       }
@@ -1219,20 +1018,45 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                           if (keepaliveFiber !== null) {
                             yield* Fiber.interrupt(keepaliveFiber)
                           }
-                          if (
-                            active &&
-                            !controller.signal.aborted &&
-                            !sawTerminalChunk &&
-                            !queueClosed
-                          ) {
-                            const errFrame = `\ndata: ${JSON.stringify({
-                              error: {
-                                message: STREAM_INTERRUPTED_ERROR_MESSAGE,
-                                type: "server_error",
-                                code: STREAM_INTERRUPTED_ERROR_CODE
-                              }
-                            })}\n\n`
-                            yield* Queue.offer(queue, encoder.encode(errFrame)).pipe(Effect.ignore)
+                          const streamDoneMs = performance.now()
+                          const ttftMs =
+                            firstTokenAtMs !== null
+                              ? Math.max(0, firstTokenAtMs - dispatchStartMs)
+                              : headersArrivedMs
+                          const itlP50Ms = computePercentileMs(itlSamplesMs, 50)
+                          const itlP99Ms = computePercentileMs(itlSamplesMs, 99)
+                          const finalTiming: InferenceSplitTiming = {
+                            gatewayMs,
+                            upstreamConnectMs,
+                            queueWaitMs,
+                            ttftMs,
+                            itlP50Ms,
+                            itlP99Ms,
+                            e2eMs: Math.max(0, streamDoneMs - gatewayStartMs),
+                            cachedTokens: latestUsage?.cachedInputTokens ?? 0,
+                            promptTokens: latestUsage?.inputTokens ?? estimatedPromptTokens,
+                            completionTokens: latestUsage?.outputTokens ?? streamedTokenChunks,
+                            backendId: chosenBackendId,
+                            socketReused
+                          }
+                          activeLease?.release({ ok: sawTerminalChunk, status: upstream.status })
+                          options?.onTimingSample?.(finalTiming)
+                          if (active && !controller.signal.aborted && !queueClosed) {
+                            if (!sawTerminalChunk) {
+                              const errFrame = `\ndata: ${JSON.stringify({
+                                error: {
+                                  message: STREAM_INTERRUPTED_ERROR_MESSAGE,
+                                  type: "server_error",
+                                  code: STREAM_INTERRUPTED_ERROR_CODE
+                                }
+                              })}\n\n`
+                              yield* Queue.offer(queue, encoder.encode(errFrame)).pipe(Effect.ignore)
+                            } else {
+                              const timingComment = formatOaTimingSseComment(finalTiming)
+                              yield* Queue.offer(queue, encoder.encode(timingComment)).pipe(
+                                Effect.ignore
+                              )
+                            }
                           }
                           queueClosed = true
                           yield* flushDeductionEffect
@@ -1252,9 +1076,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                   "x-content-type-options": "nosniff",
                   "x-openagents-min-tier": normalized.value.effectiveMinTier,
                   "x-openagents-served-tier": effectiveServedTier,
-                  ...(isConfidentialRoute
-                    ? { "x-openagents-tee": "intel-tdx+nvidia-h100-cc" }
-                    : {})
+                  "x-oa-backend": chosenBackendId,
+                  "x-oa-upstream-socket-reused": socketReused ? "1" : "0",
+                  "x-oa-timing": initialTimingHeader,
+                  ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {})
                 }
               })
             }
@@ -1264,39 +1089,58 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               catch: () =>
                 new InferenceGatewayError({ message: "Failed reading upstream inference response." })
             })
+            const jsonDoneMs = performance.now()
+            activeLease?.release({ ok: upstream.ok, status: upstream.status })
             const bodyText =
-              upstream.ok && !isConfidentialRoute
+              upstream.ok && !isPsionicRoute
                 ? rewriteVertexThoughtJsonPayload(rawBodyText, {
                     modelId: normalized.value.model
                   })
                 : rawBodyText
-            if (upstream.ok && meterCredits) {
-              const usage = extractUsageFromJsonBody(bodyText)
-              if (usage) {
-                const costMicros = computeInferenceCostMicros({
-                  model: normalized.value.model,
-                  inputTokens: usage.inputTokens,
-                  outputTokens: usage.outputTokens,
-                  cachedInputTokens: usage.cachedInputTokens
-                })
-                if (costMicros > 0) {
-                  yield* creditLedger
-                    .deduct({
-                      accountId: billingAccountId,
-                      ...(billingTeamId
-                        ? { teamId: billingTeamId, actorAccountId: principal.accountId }
-                        : {}),
-                      amountMicros: costMicros,
-                      reason: `inference:${normalized.value.model}`,
-                      model: normalized.value.model,
-                      inputTokens: usage.inputTokens,
-                      outputTokens: usage.outputTokens,
-                      cachedTokens: usage.cachedInputTokens
-                    })
-                    .pipe(Effect.ignore)
-                }
+            const parsedJsonUsage = upstream.ok ? extractUsageFromJsonBody(bodyText) : null
+            if (upstream.ok && meterCredits && parsedJsonUsage) {
+              const costMicros = computeInferenceCostMicros({
+                model: normalized.value.model,
+                inputTokens: parsedJsonUsage.inputTokens,
+                outputTokens: parsedJsonUsage.outputTokens,
+                cachedInputTokens: parsedJsonUsage.cachedInputTokens
+              })
+              if (costMicros > 0) {
+                yield* creditLedger
+                  .deduct({
+                    accountId: billingAccountId,
+                    ...(billingTeamId
+                      ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                      : {}),
+                    amountMicros: costMicros,
+                    reason: `inference:${normalized.value.model}`,
+                    model: normalized.value.model,
+                    inputTokens: parsedJsonUsage.inputTokens,
+                    outputTokens: parsedJsonUsage.outputTokens,
+                    cachedTokens: parsedJsonUsage.cachedInputTokens
+                  })
+                  .pipe(Effect.ignore)
               }
             }
+
+            const nonStreamTtftMs = Math.max(0, jsonDoneMs - dispatchStartMs)
+            const nonStreamTiming: InferenceSplitTiming = {
+              gatewayMs,
+              upstreamConnectMs,
+              queueWaitMs,
+              ttftMs: nonStreamTtftMs,
+              itlP50Ms: 0,
+              itlP99Ms: 0,
+              e2eMs: Math.max(0, jsonDoneMs - gatewayStartMs),
+              cachedTokens: parsedJsonUsage?.cachedInputTokens ?? 0,
+              promptTokens: parsedJsonUsage?.inputTokens ?? estimatedPromptTokens,
+              completionTokens: parsedJsonUsage?.outputTokens ?? 0,
+              backendId: chosenBackendId,
+              socketReused
+            }
+            options?.onTimingSample?.(nonStreamTiming)
+            const nonStreamTimingHeader = formatOaTimingHeader(nonStreamTiming)
+
             return HttpServerResponse.text(bodyText, {
               status: upstream.status,
               contentType: upstreamContentType,
@@ -1305,9 +1149,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 "x-content-type-options": "nosniff",
                 "x-openagents-min-tier": normalized.value.effectiveMinTier,
                 "x-openagents-served-tier": effectiveServedTier,
-                ...(isConfidentialRoute
-                  ? { "x-openagents-tee": "intel-tdx+nvidia-h100-cc" }
-                  : {})
+                "x-oa-backend": chosenBackendId,
+                "x-oa-upstream-socket-reused": socketReused ? "1" : "0",
+                "x-oa-timing": nonStreamTimingHeader,
+                ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {})
               }
             })
           }).pipe(

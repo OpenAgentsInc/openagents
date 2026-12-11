@@ -1,0 +1,190 @@
+#!/usr/bin/env bash
+# Stage and synchronize regional GCS artifact mirrors for < 45s Confidential GPU cold starts (IE-14).
+#
+# Mirrors pinned Qwen4-35B-A3B GGUF shards, MTP weights, surgical LoRAs, and precompiled
+# sm_90 / sm_120 psionic-qwen4-serve + qwen4-kernels-cuda.ptxb bundles across regional
+# datacenter-adjacent GCS buckets (us-central1, us-south1, us-east5, europe-west4) with
+# SHA256SUMS verification so bootstrap.sh pulls at > 2-3 GB/s without Hugging Face egress.
+#
+# Usage:
+#   scripts/gcp-confidential-gpu/sync-gcs-mirrors.sh --dry-run
+#   scripts/gcp-confidential-gpu/sync-gcs-mirrors.sh --regions "us-central1 us-south1" --model-variant q4km
+#   scripts/gcp-confidential-gpu/sync-gcs-mirrors.sh --stage-local-binaries /mnt/nvme/bin --arch sm_90 --psionic-sha 1762e106
+set -euo pipefail
+
+PROJECT="${GCP_PROJECT:-openagentsgemini}"
+BUCKET_PREFIX="${GCS_MIRROR_BUCKET_PREFIX:-openagentsgemini-psionic-mirror}"
+REGIONS="us-central1 us-south1 us-east5 europe-west4"
+MODEL_VARIANT="q4km" # q4km | iq2xs | all
+SOURCE_LORA_GCS="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/runs/full40-surgical-v9/v13_native_tight/step_090"
+STAGE_BIN_DIR=""
+STAGE_ARCH="sm_90"
+PSIONIC_SHA="latest"
+WORK_DIR="${TMPDIR:-/tmp}/oa-gcs-mirror-stage"
+DRY_RUN="0"
+
+usage() {
+  cat <<'EOF'
+Usage: scripts/gcp-confidential-gpu/sync-gcs-mirrors.sh [options]
+
+Options:
+  --project PROJECT                GCP project ID (default: openagentsgemini)
+  --bucket-prefix PREFIX           Regional bucket prefix -> gs://<PREFIX>-<region>
+                                   (default: openagentsgemini-psionic-mirror)
+  --regions "r1 r2 ..."            Space-separated GCP regions
+                                   (default: "us-central1 us-south1 us-east5 europe-west4")
+  --model-variant VARIANT          q4km (default) | iq2xs | all
+  --source-lora-gcs URI            Source surgical LoRA GCS path (or "none")
+  --stage-local-binaries DIR       Upload prebuilt psionic-qwen4-serve + qwen4-kernels-cuda.ptxb from DIR
+  --arch ARCH                      CUDA arch tag for staged binary bundle: sm_90 | sm_120 (default: sm_90)
+  --psionic-sha SHA                Git commit tag for staged binary bundle (default: latest)
+  --work-dir DIR                   Scratch staging dir when pulling initial seed from Hugging Face
+  --dry-run                        Print gcloud storage commands without executing network writes
+  -h, --help                       Show this help
+EOF
+}
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --project)              PROJECT="$2"; shift 2 ;;
+    --bucket-prefix)        BUCKET_PREFIX="$2"; shift 2 ;;
+    --regions)              REGIONS="$2"; shift 2 ;;
+    --model-variant)        MODEL_VARIANT="$2"; shift 2 ;;
+    --source-lora-gcs)      SOURCE_LORA_GCS="$2"; shift 2 ;;
+    --stage-local-binaries) STAGE_BIN_DIR="$2"; shift 2 ;;
+    --arch)                 STAGE_ARCH="$2"; shift 2 ;;
+    --psionic-sha)          PSIONIC_SHA="$2"; shift 2 ;;
+    --work-dir)             WORK_DIR="$2"; shift 2 ;;
+    --dry-run)              DRY_RUN="1"; shift ;;
+    -h|--help)              usage; exit 0 ;;
+    *)                      echo "Unknown flag: $1" >&2; usage >&2; exit 2 ;;
+  esac
+done
+
+case "$MODEL_VARIANT" in
+  q4km|iq2xs|all) ;;
+  *) echo "ERROR: --model-variant must be q4km, iq2xs, or all (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+esac
+
+case "$STAGE_ARCH" in
+  sm_90|sm_120) ;;
+  *) echo "ERROR: --arch must be sm_90 or sm_120 (got: $STAGE_ARCH)" >&2; exit 2 ;;
+esac
+
+run_cmd() {
+  if [[ "$DRY_RUN" == "1" ]]; then
+    printf '  DRY-RUN:'
+    printf ' %q' "$@"
+    printf '\n'
+  else
+    "$@"
+  fi
+}
+
+read -r -a REGION_ARR <<<"$REGIONS"
+if [[ "${#REGION_ARR[@]}" -eq 0 ]]; then
+  echo "ERROR: --regions must specify at least one GCP region" >&2
+  exit 2
+fi
+
+SEED_REGION="${REGION_ARR[0]}"
+SEED_BUCKET="gs://${BUCKET_PREFIX}-${SEED_REGION}"
+
+echo "[mirror] Ensuring regional buckets exist (uniform bucket-level access, public-access-prevention)..."
+for region in "${REGION_ARR[@]}"; do
+  bucket="gs://${BUCKET_PREFIX}-${region}"
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "  DRY-RUN: ensure ${bucket} in ${region} (project=${PROJECT})"
+  else
+    if ! gcloud storage buckets describe "$bucket" --project="$PROJECT" >/dev/null 2>&1; then
+      gcloud storage buckets create "$bucket" \
+        --project="$PROJECT" \
+        --location="$region" \
+        --uniform-bucket-level-access \
+        --public-access-prevention
+    fi
+  fi
+done
+
+stage_variant_to_seed() {
+  local variant="$1"
+  local dest_prefix="${SEED_BUCKET}/models/qwen4-35b-a3b/${variant}"
+  local urls=()
+  if [[ "$variant" == "q4km" ]]; then
+    urls=(
+      "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
+      "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf"
+      "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf"
+      "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf"
+    )
+  else
+    urls=(
+      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
+      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf"
+      "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf"
+    )
+  fi
+
+  echo "[mirror] Checking seed model shards (${variant}) in ${dest_prefix}..."
+  if [[ "$DRY_RUN" == "1" ]]; then
+    for u in "${urls[@]}"; do
+      fname="$(basename "$u")"
+      echo "  DRY-RUN: seed ${u} -> ${dest_prefix}/${fname} (+ SHA256SUMS)"
+    done
+    return 0
+  fi
+
+  if gcloud storage stat "${dest_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+    echo "[mirror] Seed ${dest_prefix}/SHA256SUMS already present; skipping Hugging Face pull."
+    return 0
+  fi
+
+  mkdir -p "${WORK_DIR}/${variant}"
+  : > "${WORK_DIR}/${variant}/SHA256SUMS"
+  for u in "${urls[@]}"; do
+    fname="$(basename "$u")"
+    curl -fSL -C - "$u" -o "${WORK_DIR}/${variant}/${fname}"
+    (cd "${WORK_DIR}/${variant}" && shasum -a 256 "$fname" >> SHA256SUMS)
+  done
+  gcloud storage cp "${WORK_DIR}/${variant}/*" "${dest_prefix}/"
+}
+
+if [[ "$MODEL_VARIANT" == "all" ]]; then
+  stage_variant_to_seed "q4km"
+  stage_variant_to_seed "iq2xs"
+else
+  stage_variant_to_seed "$MODEL_VARIANT"
+fi
+
+if [[ -n "$SOURCE_LORA_GCS" && "$SOURCE_LORA_GCS" != "none" ]]; then
+  echo "[mirror] Syncing surgical LoRA into ${SEED_BUCKET}/models/lora/active/..."
+  run_cmd gcloud storage rsync --recursive "$SOURCE_LORA_GCS" "${SEED_BUCKET}/models/lora/active"
+fi
+
+if [[ -n "$STAGE_BIN_DIR" ]]; then
+  echo "[mirror] Staging prebuilt ${STAGE_ARCH} Psionic runtime + .ptxb bundle (${PSIONIC_SHA})..."
+  if [[ "$DRY_RUN" == "1" ]]; then
+    echo "  DRY-RUN: tar + sha256 ${STAGE_BIN_DIR}/{psionic-qwen4-serve,qwen4-kernels-cuda.ptxb} -> ${SEED_BUCKET}/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
+  else
+    [[ -x "${STAGE_BIN_DIR}/psionic-qwen4-serve" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/psionic-qwen4-serve" >&2; exit 1; }
+    [[ -f "${STAGE_BIN_DIR}/qwen4-kernels-cuda.ptxb" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/qwen4-kernels-cuda.ptxb" >&2; exit 1; }
+    mkdir -p "${WORK_DIR}/bin-stage"
+    tar -czf "${WORK_DIR}/bin-stage/psionic-qwen4-${STAGE_ARCH}.tar.gz" \
+      -C "$STAGE_BIN_DIR" psionic-qwen4-serve qwen4-kernels-cuda.ptxb
+    (cd "${WORK_DIR}/bin-stage" && shasum -a 256 "psionic-qwen4-${STAGE_ARCH}.tar.gz" > SHA256SUMS)
+    gcloud storage cp "${WORK_DIR}/bin-stage/*" "${SEED_BUCKET}/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
+    if [[ "$PSIONIC_SHA" != "latest" ]]; then
+      gcloud storage cp "${WORK_DIR}/bin-stage/*" "${SEED_BUCKET}/bin/${STAGE_ARCH}/latest/"
+    fi
+  fi
+fi
+
+if [[ "${#REGION_ARR[@]}" -gt 1 ]]; then
+  for region in "${REGION_ARR[@]:1}"; do
+    target_bucket="gs://${BUCKET_PREFIX}-${region}"
+    echo "[mirror] Replicating ${SEED_BUCKET} -> ${target_bucket} (${region})..."
+    run_cmd gcloud storage rsync --recursive "$SEED_BUCKET" "$target_bucket"
+  done
+fi
+
+echo "[mirror] Regional GCS mirror sync complete across: ${REGIONS}."

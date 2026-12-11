@@ -1,0 +1,102 @@
+{
+  "annotations": { "list": [] },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 1,
+  "title": "Psionic Unified Inference Fleet (CUDA H100/PRO 6000 + Cloud TPU + Gateway)",
+  "uid": "oa-psionic-fleet-ie06",
+  "version": 1,
+  "schemaVersion": 39,
+  "tags": ["openagents", "psionic", "inference", "ie-06", "zdr-safe"],
+  "templating": {
+    "list": [
+      {
+        "name": "backend",
+        "type": "query",
+        "query": "label_values(psionic_requests_total, backend)",
+        "includeAll": true,
+        "multi": true
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "1. Request Volume & HTTP Status (2xx / 4xx / 5xx)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 0 },
+      "targets": [
+        {
+          "expr": "sum by (status, backend) (rate(psionic_requests_total{backend=~\"$backend\"}[1m]))",
+          "legendFormat": "{{backend}} HTTP {{status}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "2. TTFT Percentiles (P50 / P90 / P95 / P99 ms)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 0 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le, backend) (rate(psionic_ttft_ms_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} P50" },
+        { "expr": "histogram_quantile(0.90, sum by (le, backend) (rate(psionic_ttft_ms_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} P90" },
+        { "expr": "histogram_quantile(0.95, sum by (le, backend) (rate(psionic_ttft_ms_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} P95" },
+        { "expr": "histogram_quantile(0.99, sum by (le, backend) (rate(psionic_ttft_ms_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} P99" }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "3. Inter-Token Latency ITL (P50 / P95 / P99 ms)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 0 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le, backend) (rate(psionic_itl_ms_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} ITL P50" },
+        { "expr": "histogram_quantile(0.95, sum by (le, backend) (rate(psionic_itl_ms_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} ITL P95" },
+        { "expr": "histogram_quantile(0.99, sum by (le, backend) (rate(psionic_itl_ms_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} ITL P99" }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "4. ISL & OSL Token Distributions (P50 / P95)",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 8 },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le, backend) (rate(psionic_isl_tokens_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} ISL P50" },
+        { "expr": "histogram_quantile(0.95, sum by (le, backend) (rate(psionic_isl_tokens_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} ISL P95" },
+        { "expr": "histogram_quantile(0.95, sum by (le, backend) (rate(psionic_osl_tokens_bucket{backend=~\"$backend\"}[5m])))", "legendFormat": "{{backend}} OSL P95" }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "5. Active Batch Slots, Queue Depth & Speculation Accept Rate",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 8 },
+      "targets": [
+        { "expr": "psionic_active_slots{backend=~\"$backend\"}", "legendFormat": "{{backend}} active_slots" },
+        { "expr": "psionic_queue_depth{backend=~\"$backend\"}", "legendFormat": "{{backend}} queue_depth" },
+        { "expr": "psionic_spec_accept_rate{backend=~\"$backend\"} * 100", "legendFormat": "{{backend}} spec_accept_%" }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "6. Accelerator VRAM/HBM, G2 Host RAM & G1/G2 Prefix Cache Hits",
+      "type": "timeseries",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 8 },
+      "targets": [
+        { "expr": "psionic_accelerator_mem_used_bytes{backend=~\"$backend\"} / 1073741824", "legendFormat": "{{backend}} VRAM/HBM GiB" },
+        { "expr": "psionic_g2_ram_used_bytes{backend=~\"$backend\"} / 1073741824", "legendFormat": "{{backend}} G2 RAM GiB" },
+        { "expr": "sum by (tier, backend) (rate(psionic_prefix_cache_tokens_total{backend=~\"$backend\"}[5m]))", "legendFormat": "{{backend}} cache {{tier}} tok/s" }
+      ]
+    },
+    {
+      "id": 7,
+      "title": "7. Dual-Mode Cloud TPU Supervisor State & Flips",
+      "type": "timeseries",
+      "gridPos": { "h": 6, "w": 24, "x": 0, "y": 16 },
+      "targets": [
+        { "expr": "psionic_tpu_supervisor_mode", "legendFormat": "{{instance}} state={{state}}" },
+        { "expr": "increase(psionic_tpu_mode_flips_total[1h])", "legendFormat": "{{instance}} flips/1h" }
+      ]
+    }
+  ]
+}

@@ -5,8 +5,12 @@
 **Companion Docs:** [2026-12-10-provisioning-and-hosting-master-plan.md](./2026-12-10-provisioning-and-hosting-master-plan.md) · [2026-12-10-confidential-h100-concurrency-benchmark.md](../psionic/2026-12-10-confidential-h100-concurrency-benchmark.md) *(live `C=1..64` scaling & tok/s report)* · [06 · Zero Data Retention (ZDR)](../encryption/06-zero-data-retention-zdr.md) · [RFC-002-confidential-inference.md](../encryption/RFC-002-confidential-inference.md) · [CLOUD_GPU_TUNNEL_SPEC.md](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)  
 **Automation Scripts:**
 - [`scripts/gcp-confidential-gpu/provision.sh`](../../scripts/gcp-confidential-gpu/provision.sh) — Multi-zone sequential Confidential GPU provisioning + guest TEE verification
-- [`scripts/gcp-confidential-gpu/bootstrap.sh`](../../scripts/gcp-confidential-gpu/bootstrap.sh) — Idempotent Secure-Boot NVIDIA CC driver, NVMe RAID0, ConfigFS-TSM hardware quote, CUDA 12.8, Psionic `sm_90`/`sm_120` `.ptxb` build, model staging, and `systemd` setup
+- [`scripts/gcp-confidential-gpu/bootstrap.sh`](../../scripts/gcp-confidential-gpu/bootstrap.sh) — Idempotent Secure-Boot NVIDIA CC driver, NVMe RAID0, ConfigFS-TSM hardware quote, regional GCS mirror fast-pull (`< 45s` cold start), CUDA 12.8, Psionic `sm_90`/`sm_120` `.ptxb` build, static `G1` VRAM prewarm, and `systemd` setup
 - [`scripts/gcp-confidential-gpu/verify.sh`](../../scripts/gcp-confidential-gpu/verify.sh) — End-to-end attestation, CC state, loopback isolation, `/health`, and 3-turn streaming tok/s verification
+- [`scripts/gcp-confidential-gpu/sync-gcs-mirrors.sh`](../../scripts/gcp-confidential-gpu/sync-gcs-mirrors.sh) — Regional GCS weight, LoRA, & precompiled `.ptxb` mirror sync (`us-central1`, `us-south1`, `us-east5`, `europe-west4`) with `SHA256SUMS` verification (`IE-14`)
+- [`scripts/gcp-confidential-gpu/renew.sh`](../../scripts/gcp-confidential-gpu/renew.sh) — Automated Day-5.5 (`132h`) zero-downtime `FLEX_START` replacement + Xid/ECC health controller (`IE-14`)
+- [`scripts/gcp-confidential-gpu/canary-deploy.sh`](../../scripts/gcp-confidential-gpu/canary-deploy.sh) — Automated 4-step Canary rollout (`5% → 25% → 50% → 100%`) with SLO gate & `< 60s` automatic rollback (`IE-14`)
+- [`scripts/gcp-confidential-gpu/observability/`](../../scripts/gcp-confidential-gpu/observability/) — Unified `--zdr`-safe Grafana dashboard JSON & Prometheus alert rules (`IE-06`)
 
 ---
 
@@ -119,18 +123,40 @@ Every step below is automated inside [`provision.sh`](../../scripts/gcp-confiden
 
 ---
 
-## 4. Rolling 7-Day Renewal & Clean Teardown
+## 4. Automated Day-5.5 Renewal, Regional GCS Mirrors, 4-Step Canary & `oa-fleet-router` (`IE-13` / `IE-14`)
 
 Because `FLEX_START` has a hard 7-day (`604800s`) hypervisor termination limit (`instanceTerminationAction: DELETE`):
 
-1. **Zero-Downtime Renewal (Day 6, ~12–24h before expiry):**
+1. **Sync Regional GCS Weight & `.ptxb` Mirrors (`< 45 s` Cold Start):**
    ```bash
-   scripts/gcp-confidential-gpu/provision.sh --profile h100-tdx --name oa-conf-h100-us-2 --bootstrap
-   scripts/gcp-confidential-gpu/verify.sh --name oa-conf-h100-us-2 --zone <winning-zone>
-   # Cut traffic / tunnel invite over to oa-conf-h100-us-2, then delete the old node:
-   gcloud compute instances delete oa-conf-h100-us-1 --zone=us-central1-a --project=openagentsgemini --quiet
+   scripts/gcp-confidential-gpu/sync-gcs-mirrors.sh \
+     --regions "us-central1 us-south1 us-east5 europe-west4" \
+     --model-variant q4km
    ```
-2. **Immediate Early Teardown:**
+   `bootstrap.sh` automatically detects the VM's region (`gs://openagentsgemini-psionic-mirror-<region>`), pulls verified shards + precompiled `sm_90`/`sm_120` `.ptxb` tarballs at `> 2–3 GB/s` with `sha256sum -c`, and pre-warms the static system-prompt `G1` VRAM slot before serving traffic.
+
+2. **Automated Zero-Downtime Day-5.5 (`132h`) Renewal & Xid Health Controller:**
+   ```bash
+   # Check age + Xid/ECC/loopback health (exits 0 if healthy, 10 if renewal needed):
+   scripts/gcp-confidential-gpu/renew.sh --name oa-conf-h100-us-1 --zone us-central1-a --check-only
+
+   # Execute full zero-downtime replacement (provision -> bootstrap -> verify -> 4-step canary -> 60s SSE drain -> delete):
+   scripts/gcp-confidential-gpu/renew.sh \
+     --name oa-conf-h100-us-1 \
+     --zone us-central1-a \
+     --stable-url https://34-46-111-79.sslip.io \
+     --canary-url-template "https://{DASH_IP}.sslip.io"
+   ```
+
+3. **4-Step Canary Rollout (`5% → 25% → 50% → 100%`) & Active-Active Multi-Zone `oa-fleet-router`:**
+   ```bash
+   scripts/gcp-confidential-gpu/canary-deploy.sh \
+     --stable-id oa-conf-h100-us-1 --stable-url https://34-46-111-79.sslip.io \
+     --canary-id oa-conf-g4-us-1 --canary-url https://34-174-0-10.sslip.io --canary-zone us-south1-a --canary-profile g4-sev
+   ```
+   `apps/web/src/server/routes/inferenceRoutes.ts` (`oa-fleet-router`, `IE-13`) consumes `OA_CONFIDENTIAL_QWEN4_URLS`, `OA_TPU_US_URL`, and `OA_TPU_ASIA_URL` with persistent HTTP/1.1 & HTTP/2 keep-alive pooling (`X-OA-Timing`), routing `--zdr` / `@tier:tee` / `> 32K` strictly to Confidential GPUs (with `HMAC-SHA256` sticky `G1` KV-prefix affinity) and standard `<= 32K` turns to `oa-serve-us` (`$1.64/1M`) with automatic `< 35s` `oa-serve-asia` spillover.
+
+4. **Immediate Early Teardown:**
    ```bash
    gcloud compute instances delete oa-conf-h100-us-1 --zone=us-central1-a --project=openagentsgemini --quiet
    ```
