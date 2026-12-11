@@ -3,7 +3,7 @@
 **Date:** 2026-12-10  
 **Project:** `openagentsgemini` (Project Number: `157437760789`)  
 **Budget Guard:** `< $1,500/mo` standing ceiling until funded/scaled (`openagents cloud budget`)  
-**Consolidates:** [2026-11-11-capacity-update.md](./2026-11-11-capacity-update.md), [docs/research/2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md](../research/2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md), and [docs/research/sarah/06-gcp-hosting-and-training-plan.md](../research/sarah/06-gcp-hosting-and-training-plan.md).
+**Consolidates:** [2026-11-11-capacity-update.md](./2026-11-11-capacity-update.md), [confidential-h100-tdx-psionic-runbook.md](./confidential-h100-tdx-psionic-runbook.md) *(live 7-day Confidential H100 TDX+CC runbook & scripts)*, [docs/research/2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md](../research/2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md), and [docs/research/sarah/06-gcp-hosting-and-training-plan.md](../research/sarah/06-gcp-hosting-and-training-plan.md).
 
 ---
 
