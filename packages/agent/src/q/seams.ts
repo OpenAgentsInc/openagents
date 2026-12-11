@@ -9,9 +9,17 @@
  */
 import { execFile } from "node:child_process"
 import fs from "node:fs/promises"
+import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { Context, Effect, Layer } from "effect"
+import type {
+  QExecutionTarget,
+  QInferenceTarget,
+  QSecretEgressPolicy,
+  QSplitFailoverPolicy,
+  QSplitSessionBinding
+} from "@openagentsinc/shared/agent-q-routing.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -21,6 +29,18 @@ export interface QSubprocessResult {
   readonly stderr: string
   readonly durationMs: number
   readonly timedOut: boolean
+}
+
+export interface QStepZeroProbeSnapshot {
+  readonly os: string
+  readonly arch: string
+  readonly shell: string
+  readonly cwd: string
+  readonly gitBranch: string
+  readonly gitHead: string
+  readonly gitDirtyCount: number
+  readonly topLevelEntries: ReadonlyArray<string>
+  readonly toolchains: ReadonlyArray<string>
 }
 
 export interface QExecutionWorldApi {
@@ -33,6 +53,7 @@ export interface QExecutionWorldApi {
     | "oa-vmm"
     | "cloud-boat"
   readonly rootCwd: string
+  readonly probeStepZero?: (() => Promise<QStepZeroProbeSnapshot>) | undefined
   readonly fs: {
     readonly readText: (relOrAbsPath: string) => Promise<string>
     readonly writeText: (relOrAbsPath: string, content: string) => Promise<void>
@@ -259,6 +280,321 @@ export const makeLocalHostExecutionWorld = (rootCwd: string): QExecutionWorldApi
 
 export const LocalHostExecutionWorldLayer = (rootCwd: string): Layer.Layer<QExecutionWorld> =>
   Layer.succeed(QExecutionWorld, makeLocalHostExecutionWorld(rootCwd))
+
+/**
+ * Runs a fast `StepZeroProbe` against any `QExecutionWorldApi` (`world.remote-host` single-RTT RPC
+ * when `probeStepZero` is wired, or bounded local `git`/directory probe on `world.local-host`).
+ */
+export const runStepZeroProbeOnExecutionWorld = async (
+  world: QExecutionWorldApi
+): Promise<QStepZeroProbeSnapshot> => {
+  if (typeof world.probeStepZero === "function") {
+    return await world.probeStepZero()
+  }
+  const topRaw = await world.fs.listDir(".").catch(() => [] as ReadonlyArray<string>)
+  const topLevelEntries = [...topRaw].sort().slice(0, 64)
+  const branchRes = await world.subprocess
+    .exec("git", ["rev-parse", "--abbrev-ref", "HEAD"], { timeoutMs: 3_000 })
+    .catch(() => ({ exitCode: 1, stdout: "", stderr: "", durationMs: 0, timedOut: false }))
+  const headRes = await world.subprocess
+    .exec("git", ["rev-parse", "--short=12", "HEAD"], { timeoutMs: 3_000 })
+    .catch(() => ({ exitCode: 1, stdout: "", stderr: "", durationMs: 0, timedOut: false }))
+  const dirtyRes = await world.subprocess
+    .exec("git", ["status", "--porcelain"], { timeoutMs: 3_000 })
+    .catch(() => ({ exitCode: 1, stdout: "", stderr: "", durationMs: 0, timedOut: false }))
+  const gitDirtyCount =
+    dirtyRes.exitCode === 0
+      ? dirtyRes.stdout
+          .split("\n")
+          .map((l) => l.trim())
+          .filter((l) => l.length > 0).length
+      : 0
+  return {
+    os: process.platform,
+    arch: process.arch,
+    shell: process.env["SHELL"] || "/bin/sh",
+    cwd: world.rootCwd,
+    gitBranch: branchRes.exitCode === 0 ? branchRes.stdout.trim() : "",
+    gitHead: headRes.exitCode === 0 ? headRes.stdout.trim() : "",
+    gitDirtyCount,
+    topLevelEntries,
+    toolchains: [os.release()]
+  }
+}
+
+const xmlEscapeAttr = (val: string): string =>
+  val
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+
+/**
+ * Formats an append-only `<context_delta kind="execution_host_changed">` block so mid-session
+ * execution-host switches (`local <-> remote`) preserve 100% byte-identical `Snapshot A + B`
+ * prefixes on earlier turns while informing Qwen4 of the new execution workspace.
+ */
+export const formatExecutionHostChangedDelta = (input: {
+  readonly previousTarget: QExecutionTarget
+  readonly nextTarget: QExecutionTarget
+  readonly probe: QStepZeroProbeSnapshot
+}): string => {
+  const fromHost =
+    input.previousTarget.kind === "local" ? "local" : input.previousTarget.hostId
+  const toHost = input.nextTarget.kind === "local" ? "local" : input.nextTarget.hostId
+  const toLabel =
+    input.nextTarget.kind === "local" ? "This Computer" : input.nextTarget.hostLabel
+  const entries = input.probe.topLevelEntries.slice(0, 24).join(", ")
+  return [
+    `<context_delta kind="execution_host_changed" from_host="${xmlEscapeAttr(fromHost)}" to_host="${xmlEscapeAttr(toHost)}" host_label="${xmlEscapeAttr(toLabel)}" cwd="${xmlEscapeAttr(input.probe.cwd)}" os="${xmlEscapeAttr(input.probe.os)}" arch="${xmlEscapeAttr(input.probe.arch)}" git_branch="${xmlEscapeAttr(input.probe.gitBranch)}" git_head="${xmlEscapeAttr(input.probe.gitHead)}" git_dirty="${input.probe.gitDirtyCount}">`,
+    `Execution target switched to ${toLabel} (${input.probe.os}/${input.probe.arch}) at ${input.probe.cwd}.`,
+    ...(entries.length > 0 ? [`Top-level entries: ${entries}`] : []),
+    `</context_delta>`
+  ].join("\n")
+}
+
+export type QSplitCanonicalMode =
+  | "local_unified"
+  | "q_remote_brain"
+  | "q_remote_hands"
+  | "q_dual_remote"
+
+export const classifyQSplitMode = (binding: {
+  readonly inference: QInferenceTarget
+  readonly execution: QExecutionTarget
+}): QSplitCanonicalMode => {
+  const infRemote = binding.inference.kind === "connected_host"
+  const execRemote = binding.execution.kind === "connected_host"
+  if (infRemote && !execRemote) return "q_remote_brain"
+  if (!infRemote && execRemote) return "q_remote_hands"
+  if (infRemote && execRemote) return "q_dual_remote"
+  return "local_unified"
+}
+
+export interface QSplitSessionBindingFactories<TRoute = unknown> {
+  readonly createExecutionWorld: (target: QExecutionTarget) => Promise<{
+    readonly world: QExecutionWorldApi
+    readonly close?: (() => void) | undefined
+  }> | {
+    readonly world: QExecutionWorldApi
+    readonly close?: (() => void) | undefined
+  }
+  readonly resolveInferenceRoute?:
+    | ((binding: QSplitSessionBinding) => Promise<TRoute | null | undefined>)
+    | undefined
+  readonly onWorkspaceContextClear?: ((conversationId: string) => void) | undefined
+}
+
+interface ManagedSplitSessionState {
+  binding: QSplitSessionBinding
+  world: QExecutionWorldApi
+  closeWorld?: (() => void) | undefined
+  lastProbe: QStepZeroProbeSnapshot | null
+  pendingContextDeltas: Array<string>
+}
+
+/**
+ * Orthogonal `QSplitSessionBinding` coordinator (`QLlmRoute ⊥ QExecutionWorld`, `OO-03`):
+ *   - `Q-Remote-Brain`: `(QLlmRoute = remote_tailnet | remote_relay | cloud_e2ee_tunnel, QExecutionWorld = world.local-host)`
+ *   - `Q-Remote-Hands`: `(QLlmRoute = local_loopback | remote_tailnet, QExecutionWorld = world.remote-host)`
+ *   - Switching `execution` host runs `StepZeroProbe`, clears `/v1/workspace-context`, and queues
+ *     `<context_delta kind="execution_host_changed">` without mutating `Snapshot A + B` history.
+ *   - Switching `inference` host updates `QLlmRoute` while preserving transcript + `QExecutionWorld`.
+ */
+export class QSplitSessionBindingManager<TRoute = unknown> {
+  private readonly sessions = new Map<string, ManagedSplitSessionState>()
+  private readonly factories: QSplitSessionBindingFactories<TRoute>
+
+  constructor(factories: QSplitSessionBindingFactories<TRoute>) {
+    this.factories = factories
+  }
+
+  async bindSession(input: {
+    readonly conversationId: string
+    readonly inference: QInferenceTarget
+    readonly execution: QExecutionTarget
+    readonly failoverPolicy?: QSplitFailoverPolicy | undefined
+    readonly secretEgressPolicy?: QSecretEgressPolicy | undefined
+    readonly nowMs?: number | undefined
+  }): Promise<{
+    readonly binding: QSplitSessionBinding
+    readonly mode: QSplitCanonicalMode
+    readonly world: QExecutionWorldApi
+    readonly probe: QStepZeroProbeSnapshot
+  }> {
+    const existing = this.sessions.get(input.conversationId)
+    if (existing?.closeWorld) {
+      existing.closeWorld()
+    }
+    const binding: QSplitSessionBinding = {
+      version: 1,
+      conversationId: input.conversationId,
+      inference: input.inference,
+      execution: input.execution,
+      failoverPolicy: input.failoverPolicy ?? "ask",
+      secretEgressPolicy:
+        input.secretEgressPolicy ??
+        (input.inference.kind === "connected_host" ? "scrub_secrets" : "raw_owner_only"),
+      updatedAtMs: input.nowMs ?? Date.now()
+    }
+    const created = await this.factories.createExecutionWorld(binding.execution)
+    const probe = await runStepZeroProbeOnExecutionWorld(created.world)
+    this.sessions.set(input.conversationId, {
+      binding,
+      world: created.world,
+      closeWorld: created.close,
+      lastProbe: probe,
+      pendingContextDeltas: []
+    })
+    return {
+      binding,
+      mode: classifyQSplitMode(binding),
+      world: created.world,
+      probe
+    }
+  }
+
+  getBinding(conversationId: string): QSplitSessionBinding | undefined {
+    return this.sessions.get(conversationId)?.binding
+  }
+
+  getExecutionWorld(conversationId: string): QExecutionWorldApi | undefined {
+    return this.sessions.get(conversationId)?.world
+  }
+
+  getLastStepZeroProbe(conversationId: string): QStepZeroProbeSnapshot | null {
+    return this.sessions.get(conversationId)?.lastProbe ?? null
+  }
+
+  async resolveRoute(conversationId: string | undefined): Promise<TRoute | null | undefined> {
+    if (!conversationId || !this.factories.resolveInferenceRoute) return null
+    const st = this.sessions.get(conversationId)
+    if (!st) return null
+    return await this.factories.resolveInferenceRoute(st.binding)
+  }
+
+  async switchInferenceTarget(
+    conversationId: string,
+    nextInference: QInferenceTarget,
+    opts?: {
+      readonly secretEgressPolicy?: QSecretEgressPolicy | undefined
+      readonly failoverPolicy?: QSplitFailoverPolicy | undefined
+      readonly nowMs?: number | undefined
+    }
+  ): Promise<QSplitSessionBinding> {
+    const st = this.sessions.get(conversationId)
+    if (!st) {
+      throw new Error(`Unknown QSplit session binding: ${conversationId}`)
+    }
+    const updated: QSplitSessionBinding = {
+      ...st.binding,
+      inference: nextInference,
+      failoverPolicy: opts?.failoverPolicy ?? st.binding.failoverPolicy,
+      secretEgressPolicy:
+        opts?.secretEgressPolicy ??
+        (nextInference.kind === "connected_host" ? "scrub_secrets" : st.binding.secretEgressPolicy),
+      updatedAtMs: opts?.nowMs ?? Date.now()
+    }
+    st.binding = updated
+    // Clear remote workspace-context cache so the newly selected inference host receives a fresh snapshot
+    this.factories.onWorkspaceContextClear?.(conversationId)
+    return updated
+  }
+
+  async switchExecutionTarget(
+    conversationId: string,
+    nextExecution: QExecutionTarget,
+    nowMs = Date.now()
+  ): Promise<{
+    readonly binding: QSplitSessionBinding
+    readonly world: QExecutionWorldApi
+    readonly probe: QStepZeroProbeSnapshot
+    readonly contextDelta: string
+  }> {
+    const st = this.sessions.get(conversationId)
+    if (!st) {
+      throw new Error(`Unknown QSplit session binding: ${conversationId}`)
+    }
+    const previousTarget = st.binding.execution
+    if (st.closeWorld) {
+      st.closeWorld()
+    }
+    const created = await this.factories.createExecutionWorld(nextExecution)
+    const probe = await runStepZeroProbeOnExecutionWorld(created.world)
+    const contextDelta = formatExecutionHostChangedDelta({
+      previousTarget,
+      nextTarget: nextExecution,
+      probe
+    })
+    const updated: QSplitSessionBinding = {
+      ...st.binding,
+      execution: nextExecution,
+      updatedAtMs: nowMs
+    }
+    st.binding = updated
+    st.world = created.world
+    st.closeWorld = created.close
+    st.lastProbe = probe
+    st.pendingContextDeltas.push(contextDelta)
+    this.factories.onWorkspaceContextClear?.(conversationId)
+    return {
+      binding: updated,
+      world: created.world,
+      probe,
+      contextDelta
+    }
+  }
+
+  consumePendingContextDelta(conversationId: string | undefined): string | null {
+    if (!conversationId) return null
+    const st = this.sessions.get(conversationId)
+    if (!st || st.pendingContextDeltas.length === 0) return null
+    const merged = st.pendingContextDeltas.join("\n")
+    st.pendingContextDeltas.length = 0
+    return merged
+  }
+
+  disposeSession(conversationId: string): void {
+    const st = this.sessions.get(conversationId)
+    if (!st) return
+    st.closeWorld?.()
+    this.sessions.delete(conversationId)
+  }
+
+  disposeAll(): void {
+    for (const st of this.sessions.values()) {
+      st.closeWorld?.()
+    }
+    this.sessions.clear()
+  }
+}
+
+export interface QSplitBindingSeamApi {
+  readonly getBinding: () => QSplitSessionBinding
+  readonly getMode: () => QSplitCanonicalMode
+}
+
+export class QSplitBindingSeam extends Context.Service<QSplitBindingSeam, QSplitBindingSeamApi>()(
+  "@openagentsinc/agent/q/QSplitBindingSeam"
+) {}
+
+/**
+ * Composes an orthogonal `(QLlmRoute ⊥ QExecutionWorld ⊥ QSplitBindingSeam)` Effect v4 Layer
+ * for any `QSplitSessionBinding` (`Q-Remote-Brain`, `Q-Remote-Hands`, or unified local).
+ */
+export const makeQSplitSessionLayer = (input: {
+  readonly binding: QSplitSessionBinding
+  readonly llmRoute: QLlmRouteApi
+  readonly executionWorld: QExecutionWorldApi
+}): Layer.Layer<QLlmRoute | QExecutionWorld | QSplitBindingSeam> =>
+  Layer.mergeAll(
+    Layer.succeed(QLlmRoute, input.llmRoute),
+    Layer.succeed(QExecutionWorld, input.executionWorld),
+    Layer.succeed(QSplitBindingSeam, {
+      getBinding: () => input.binding,
+      getMode: () => classifyQSplitMode(input.binding)
+    })
+  )
 
 /**
  * Helper demonstrating safe optional seam lookup (`Option<QCompactionEngineApi>`),

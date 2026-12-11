@@ -749,10 +749,15 @@ hs_serve :: (args: [] Args) -> int {
     for hk: 0..<16 { if !hi_tick(h, hi_b[..], tailnet_srv[..], fl_b[..], st_b[..], statebuf[..]) { break; } handled_local = true; }
     // Warm phone agent facts once on the first idle tick so a phone's first DescribeEnvironment answers immediately.
     if !handled_local && !h[0].phone[0].known { _ = ph_facts(h); }
-    // while a worker run is going its lines reach Coder within a few tens of milliseconds
-    busy_ms := ifx dr_active(h) > 0 || fl_b[0].draining then 20 else ifx fl_b[0].enabled then 80 else 250;
+    // while a worker run or inference gateway stream is active, tick in 0-2 ms so SSE chunks,
+    // `/v1/infer/cancel` (<20 ms), and `<5 ms` MESH preemption never stall on idle sleeps (`OO-03`).
+    infer_busy := hi_has_live_clients(hi_b[..]);
+    infer_listening := hi_b[0].listener >= 0 || hi_b[0].local_listener >= 0;
+    busy_ms := ifx handled_local then 0 else ifx infer_busy then 1 else ifx infer_listening then 2 else ifx dr_active(h) > 0 || fl_b[0].draining then 20 else ifx fl_b[0].enabled then 80 else 250;
     if no_relay {
-      _ = cxproc_sleep_ms(ifx busy_ms < 50 then busy_ms else 50);
+      if busy_ms > 0 {
+        _ = cxproc_sleep_ms(ifx busy_ms < 50 then busy_ms else 50);
+      }
       continue;
     }
     now_ms := cxsock_now_ms();

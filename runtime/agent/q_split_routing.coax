@@ -575,3 +575,219 @@ q_split_decide_failover :: (
   #assert q_split_admit_cloud_inference_target_mode(QS_MODE_LOCAL, QS_EGRESS_LOCAL_BYO, QS_TARGET_E2EE_TUNNEL, true, true, true, false, true, false, true) == QS_DECISION_ALLOW;
   #assert q_split_admit_cloud_inference_target_mode(QS_MODE_PRO, QS_EGRESS_PRO_CLOUD, QS_TARGET_DIRECT_HTTPS_PINNED, true, true, true, false, false, true, true) == QS_DECISION_ALLOW;
 }
+
+// ---------------------------------------------------------------------------
+// 5. Multi-Mesh Shared Pylon (`OO-03`): Request Tiers, Cleartext Wall & `< 5 ms` Owner Preemption
+// ---------------------------------------------------------------------------
+
+// Request tier hierarchy matching `psionic#1213` (`LOCAL > TRUSTED > MESH`)
+QS_TIER_DENY    :: -1;
+QS_TIER_MESH    :: 0; // Public Earn Mode Mode-S1 (`/v1/oaci/*` ONLY)
+QS_TIER_TRUSTED :: 1; // Same-owner Tailscale `HA_INFER` / `@private` team allowlist
+QS_TIER_LOCAL   :: 2; // Owner loopback turn (`127.0.0.1`)
+
+QS_DEFAULT_LOCAL_KV_RESERVE_PCT :: 35;
+QS_MAX_LOCAL_KV_RESERVE_PCT     :: 90;
+
+// Route classes at `host-infer.coax`
+QS_PYLON_ROUTE_OTHER     :: 0;
+QS_PYLON_ROUTE_CLEARTEXT :: 1; // `/v1/chat/completions`, `/v1/prefix-prewarm`, `/v1/workspace-context`, `/v1/infer/*`
+QS_PYLON_ROUTE_OACI      :: 2; // `/v1/oaci/keys`, `/v1/oaci/chat/completions`
+
+// Multi-mesh admission & preemption verdicts
+QS_PYLON_ADMIT_ALLOW        :: 0;
+QS_PYLON_ADMIT_PREEMPT_MESH :: 1; // Owner/Trusted arrived with 0 free slots while MESH active -> abort MESH `< 5 ms`
+QS_PYLON_ADMIT_QUEUE_OWNER  :: 2; // Owner/Trusted arrived with 0 free slots and 0 MESH active -> FIFO owner queue
+QS_PYLON_REFUSE_FORBIDDEN   :: 3; // Invalid peer/grant or MESH attempting cleartext `/v1/chat/completions`
+QS_PYLON_REFUSE_PAUSED      :: 4; // `503 pylon_paused`
+QS_PYLON_REFUSE_ON_BATTERY  :: 5; // `503 pylon_on_battery`
+QS_PYLON_REFUSE_OWNER_BUSY  :: 6; // `503 pylon_owner_busy`
+
+// Clamps configurable `local_kv_reserve_pct` into `[0, 90]`, defaulting negative (unset) values to `35%`.
+q_split_clamp_local_kv_reserve_pct :: (raw_pct: int) -> int #effects() {
+  if raw_pct < 0 {
+    return QS_DEFAULT_LOCAL_KV_RESERVE_PCT;
+  }
+  if raw_pct > QS_MAX_LOCAL_KV_RESERVE_PCT { // mutant: equivalent // raw_pct == 90 returns 90 in both branches
+    return QS_MAX_LOCAL_KV_RESERVE_PCT;
+  }
+  return raw_pct;
+}
+
+// Classifies an incoming `host-infer.coax` request into its non-spoofable upstream request tier:
+//   - Authenticated `HA_INFER` owner loopback -> `QS_TIER_LOCAL`
+//   - Authenticated `HA_INFER` Tailscale / `@private` allowlist -> `QS_TIER_TRUSTED`
+//   - Unauthenticated peer when `pylon_earn_enabled` -> `QS_TIER_MESH` ONLY on `QS_PYLON_ROUTE_OACI`
+//     (plain cleartext `/v1/chat/completions` is unconditionally refused fail-closed for `MESH` peers!).
+q_split_classify_pylon_peer_tier :: (
+  is_owner_loopback: bool,
+  is_admitted_tailnet_or_allowlist: bool,
+  has_valid_infer_grant: bool,
+  pylon_earn_enabled: bool,
+  route_class: int
+) -> int #effects() {
+  if route_class < QS_PYLON_ROUTE_CLEARTEXT || route_class > QS_PYLON_ROUTE_OACI {
+    return QS_TIER_DENY;
+  }
+  if has_valid_infer_grant {
+    if is_owner_loopback {
+      return QS_TIER_LOCAL;
+    }
+    if is_admitted_tailnet_or_allowlist {
+      return QS_TIER_TRUSTED;
+    }
+    return QS_TIER_DENY;
+  }
+  if pylon_earn_enabled && route_class == QS_PYLON_ROUTE_OACI {
+    return QS_TIER_MESH;
+  }
+  return QS_TIER_DENY;
+}
+
+// Owner-First Multi-Mesh Admission & `< 5 ms` Preemption Gate:
+//   - `MESH` turns require `QS_PYLON_ROUTE_OACI`, unpaused Pylon, AC power (when `only_on_ac`),
+//     `0` active/queued `LOCAL`/`TRUSTED` turns, and `free_slots > 0` (else `503 pylon_owner_busy`).
+//   - `LOCAL` & `TRUSTED` turns ignore `paused`/`only_on_ac` (owner always served), admit immediately
+//     when `free_slots > 0`, trigger immediate `< 5 ms` `MESH` preemption when `free_slots <= 0 && active_mesh > 0`,
+//     and enter the FIFO owner queue when `free_slots <= 0 && active_mesh <= 0`.
+q_split_admit_pylon_turn :: (
+  req_tier: int,
+  route_class: int,
+  free_slots: int,
+  active_owner_or_trusted: int,
+  queued_owner_or_trusted: int,
+  active_mesh: int,
+  paused: bool,
+  only_on_ac: bool,
+  on_ac_power: bool
+) -> int #effects() {
+  if req_tier < QS_TIER_MESH || req_tier > QS_TIER_LOCAL {
+    return QS_PYLON_REFUSE_FORBIDDEN;
+  }
+  if route_class < QS_PYLON_ROUTE_CLEARTEXT || route_class > QS_PYLON_ROUTE_OACI {
+    return QS_PYLON_REFUSE_FORBIDDEN;
+  }
+  if req_tier == QS_TIER_MESH {
+    if route_class != QS_PYLON_ROUTE_OACI {
+      return QS_PYLON_REFUSE_FORBIDDEN;
+    }
+    if paused {
+      return QS_PYLON_REFUSE_PAUSED;
+    }
+    if only_on_ac && !on_ac_power {
+      return QS_PYLON_REFUSE_ON_BATTERY;
+    }
+    if active_owner_or_trusted > 0 || queued_owner_or_trusted > 0 || free_slots <= 0 {
+      return QS_PYLON_REFUSE_OWNER_BUSY;
+    }
+    return QS_PYLON_ADMIT_ALLOW;
+  }
+  if free_slots > 0 {
+    return QS_PYLON_ADMIT_ALLOW;
+  }
+  if active_mesh > 0 {
+    return QS_PYLON_ADMIT_PREEMPT_MESH;
+  }
+  return QS_PYLON_ADMIT_QUEUE_OWNER;
+}
+
+// Live tick guard: determines whether in-flight/queued `MESH` streams must yield immediately
+// because Pylon was paused, AC power was unplugged under `only_on_ac`, or an owner/trusted turn is waiting.
+q_split_should_evict_active_mesh :: (
+  paused: bool,
+  only_on_ac: bool,
+  on_ac_power: bool,
+  owner_waiting_for_slot: bool
+) -> bool #effects() {
+  if paused || owner_waiting_for_slot {
+    return true;
+  }
+  return only_on_ac && !on_ac_power;
+}
+
+#test "q_split_clamp_local_kv_reserve_pct defaults unset to 35% and clamps [0, 90]" {
+  #assert q_split_clamp_local_kv_reserve_pct(-1) == 35;
+  #assert q_split_clamp_local_kv_reserve_pct(-100) == 35;
+  #assert q_split_clamp_local_kv_reserve_pct(0) == 0;
+  #assert q_split_clamp_local_kv_reserve_pct(35) == 35;
+  #assert q_split_clamp_local_kv_reserve_pct(90) == 90;
+  #assert q_split_clamp_local_kv_reserve_pct(91) == 90;
+  #assert q_split_clamp_local_kv_reserve_pct(100) == 90;
+}
+
+#test "q_split_classify_pylon_peer_tier enforces non-spoofable LOCAL > TRUSTED > MESH and refuses MESH cleartext" {
+  // Invalid route classes fail closed
+  #assert q_split_classify_pylon_peer_tier(true, true, true, true, QS_PYLON_ROUTE_OTHER) == QS_TIER_DENY;
+  #assert q_split_classify_pylon_peer_tier(true, true, true, true, -1) == QS_TIER_DENY;
+  #assert q_split_classify_pylon_peer_tier(true, true, true, true, 3) == QS_TIER_DENY;
+
+  // Owner loopback with valid grant -> LOCAL on both cleartext & OACI
+  #assert q_split_classify_pylon_peer_tier(true, false, true, false, QS_PYLON_ROUTE_CLEARTEXT) == QS_TIER_LOCAL;
+  #assert q_split_classify_pylon_peer_tier(true, true, true, true, QS_PYLON_ROUTE_OACI) == QS_TIER_LOCAL;
+
+  // Tailscale / allowlist peer with valid grant (not loopback) -> TRUSTED
+  #assert q_split_classify_pylon_peer_tier(false, true, true, false, QS_PYLON_ROUTE_CLEARTEXT) == QS_TIER_TRUSTED;
+  #assert q_split_classify_pylon_peer_tier(false, true, true, true, QS_PYLON_ROUTE_OACI) == QS_TIER_TRUSTED;
+
+  // Grant from neither loopback nor admitted tailnet/allowlist -> DENY
+  #assert q_split_classify_pylon_peer_tier(false, false, true, true, QS_PYLON_ROUTE_CLEARTEXT) == QS_TIER_DENY;
+  #assert q_split_classify_pylon_peer_tier(false, false, true, true, QS_PYLON_ROUTE_OACI) == QS_TIER_DENY;
+
+  // Public MESH without grant: ONLY admitted on OACI when pylon_earn_enabled is true; cleartext ALWAYS refused!
+  #assert q_split_classify_pylon_peer_tier(false, false, false, true, QS_PYLON_ROUTE_OACI) == QS_TIER_MESH;
+  #assert q_split_classify_pylon_peer_tier(false, false, false, true, QS_PYLON_ROUTE_CLEARTEXT) == QS_TIER_DENY;
+  #assert q_split_classify_pylon_peer_tier(false, false, false, false, QS_PYLON_ROUTE_OACI) == QS_TIER_DENY;
+  #assert q_split_classify_pylon_peer_tier(true, true, false, true, QS_PYLON_ROUTE_CLEARTEXT) == QS_TIER_DENY;
+}
+
+#test "q_split_admit_pylon_turn enforces owner-first preemption, AC/pause guards, and MESH OACI wall" {
+  // Invalid tier or route fails closed
+  #assert q_split_admit_pylon_turn(QS_TIER_DENY, QS_PYLON_ROUTE_OACI, 1, 0, 0, 0, false, false, true) == QS_PYLON_REFUSE_FORBIDDEN;
+  #assert q_split_admit_pylon_turn(3, QS_PYLON_ROUTE_OACI, 1, 0, 0, 0, false, false, true) == QS_PYLON_REFUSE_FORBIDDEN;
+  #assert q_split_admit_pylon_turn(QS_TIER_LOCAL, QS_PYLON_ROUTE_OTHER, 1, 0, 0, 0, false, false, true) == QS_PYLON_REFUSE_FORBIDDEN;
+  #assert q_split_admit_pylon_turn(QS_TIER_LOCAL, 3, 1, 0, 0, 0, false, false, true) == QS_PYLON_REFUSE_FORBIDDEN;
+
+  // MESH cleartext always forbidden even when idle
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_CLEARTEXT, 4, 0, 0, 0, false, false, true) == QS_PYLON_REFUSE_FORBIDDEN;
+
+  // MESH guards: paused -> PAUSED, battery under only_on_ac -> ON_BATTERY, owner active/queued or 0 slots -> OWNER_BUSY
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, 2, 0, 0, 0, true, false, true) == QS_PYLON_REFUSE_PAUSED;
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, 2, 0, 0, 0, false, true, false) == QS_PYLON_REFUSE_ON_BATTERY;
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, 2, 0, 0, 0, false, false, false) == QS_PYLON_ADMIT_ALLOW;
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, 2, 1, 0, 0, false, true, true) == QS_PYLON_REFUSE_OWNER_BUSY;
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, 2, 0, 1, 0, false, true, true) == QS_PYLON_REFUSE_OWNER_BUSY;
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, 0, 0, 0, 1, false, true, true) == QS_PYLON_REFUSE_OWNER_BUSY;
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, -1, 0, 0, 0, false, true, true) == QS_PYLON_REFUSE_OWNER_BUSY;
+  #assert q_split_admit_pylon_turn(QS_TIER_MESH, QS_PYLON_ROUTE_OACI, 1, 0, 0, 0, false, true, true) == QS_PYLON_ADMIT_ALLOW;
+
+  // LOCAL and TRUSTED bypass pause/battery, preempt MESH when free_slots <= 0 && active_mesh > 0, and queue when owner holds slot
+  #assert q_split_admit_pylon_turn(QS_TIER_LOCAL, QS_PYLON_ROUTE_CLEARTEXT, 1, 0, 0, 2, true, true, false) == QS_PYLON_ADMIT_ALLOW;
+  #assert q_split_admit_pylon_turn(QS_TIER_TRUSTED, QS_PYLON_ROUTE_CLEARTEXT, 1, 0, 0, 0, true, true, false) == QS_PYLON_ADMIT_ALLOW;
+  #assert q_split_admit_pylon_turn(QS_TIER_LOCAL, QS_PYLON_ROUTE_CLEARTEXT, 0, 0, 0, 4, true, true, false) == QS_PYLON_ADMIT_PREEMPT_MESH;
+  #assert q_split_admit_pylon_turn(QS_TIER_TRUSTED, QS_PYLON_ROUTE_CLEARTEXT, -1, 0, 0, 1, false, false, true) == QS_PYLON_ADMIT_PREEMPT_MESH;
+  #assert q_split_admit_pylon_turn(QS_TIER_LOCAL, QS_PYLON_ROUTE_CLEARTEXT, 0, 1, 0, 0, false, false, true) == QS_PYLON_ADMIT_QUEUE_OWNER;
+  #assert q_split_admit_pylon_turn(QS_TIER_TRUSTED, QS_PYLON_ROUTE_OACI, 0, 1, 0, -1, false, false, true) == QS_PYLON_ADMIT_QUEUE_OWNER;
+
+  // Live eviction helper
+  #assert q_split_should_evict_active_mesh(false, false, false, false) == false;
+  #assert q_split_should_evict_active_mesh(false, true, true, false) == false;
+  #assert q_split_should_evict_active_mesh(true, false, true, false) == true;
+  #assert q_split_should_evict_active_mesh(false, false, true, true) == true;
+  #assert q_split_should_evict_active_mesh(false, true, false, false) == true;
+}
+
+#forall "multi-mesh pylon never admits cleartext MESH and never blocks LOCAL/TRUSTED on battery or pause" tier: -1..<4, rc: 0..<4, fs: -1..<3, ao: 0..<2, am: 0..<3, p: bool, ac: bool {
+  v := q_split_admit_pylon_turn(tier, rc, fs, ao, 0, am, p, true, ac);
+  if tier == QS_TIER_MESH && rc != QS_PYLON_ROUTE_OACI {
+    #assert v == QS_PYLON_REFUSE_FORBIDDEN;
+  }
+  if tier == QS_TIER_MESH && v == QS_PYLON_ADMIT_ALLOW {
+    #assert rc == QS_PYLON_ROUTE_OACI && !p && ac && ao == 0 && fs > 0;
+  }
+  if (tier == QS_TIER_LOCAL || tier == QS_TIER_TRUSTED) && (rc == QS_PYLON_ROUTE_CLEARTEXT || rc == QS_PYLON_ROUTE_OACI) {
+    #assert v == QS_PYLON_ADMIT_ALLOW || v == QS_PYLON_ADMIT_PREEMPT_MESH || v == QS_PYLON_ADMIT_QUEUE_OWNER;
+    if fs <= 0 && am > 0 {
+      #assert v == QS_PYLON_ADMIT_PREEMPT_MESH;
+    }
+  }
+}

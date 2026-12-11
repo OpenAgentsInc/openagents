@@ -13,19 +13,25 @@
 //   - Desktop-owned `~/.openagents/run/qwen4-serve.{pid,port}` reuse + headless Linux CUDA
 //     supervision + configurable idle VRAM unload + drain rejection (`503 draining`).
 #load "@coax/crypto/hmac.coax";
+#load "@coax/encoding/base64.coax";
+#load "../../runtime/crypto/pqc_envelope_v3.coax";
+#load "@psionic/oaci-kem.coax";
+#load "@psionic/oaci-sign.coax";
 #load "../../runtime/agent/q_split_routing.coax";
 
 HI_DEFAULT_PORT          :: 47110;
 HI_DEFAULT_UPSTREAM_PORT :: 8093;
-HI_MAX_CLIENTS           :: 8;
-HI_MAX_QUEUE             :: 8;
-HI_REPLAY_RING           :: 64;
+HI_MAX_CLIENTS           :: 16;
+HI_MAX_QUEUE             :: 12;
+HI_REPLAY_RING           :: 128;
 HI_WORKSPACE_CTX_CAP     :: 65536;
 HI_CLOCK_SKEW_MS         :: 60000;
+HI_OACI_CLOCK_SKEW_MS    :: 300000;
 HI_KEEPALIVE_MS          :: 5000;
 HI_REQ_BUF               :: 262144;
 HI_HDR_BUF               :: 8192;
 HI_STREAM_CHUNK          :: 16384;
+HI_OACI_LINE_BUF         :: 16384;
 
 HI_CSTATE_IDLE    :: 0;
 HI_CSTATE_READREQ :: 1;
@@ -36,10 +42,15 @@ HiConfig :: struct {
   enabled: bool;
   tailnet_only: bool;
   https_serve: bool;
+  pylon_earn_enabled: bool;
+  pylon_paused: bool;
+  only_on_ac: bool;
   port: int;
   upstream_port: int;
   idle_unload_min: int;
   max_queue: int;
+  max_slots: int;
+  local_kv_reserve_pct: int;
   model_variant: [96] u8; nmodel_variant: int;
 }
 
@@ -58,9 +69,12 @@ HiClient :: struct {
   device: [64] u8; ndevice: int;
   grant_epoch: int;
   session_key: [96] u8; nsession_key: int;
+  req_tier: int;
+  scope_id: [80] u8; nscope_id: int;
   method: [16] u8; nmethod: int;
   path: [256] u8; npath: int;
   is_chat: bool;
+  is_oaci: bool;
   hdr_end: int;
   content_len: int;
   buf: [HI_REQ_BUF] u8; blen: int;
@@ -68,6 +82,17 @@ HiClient :: struct {
   sse_hdr_sent: bool;
   up_hdr_skipped: bool;
   up_hdr_buf: [2048] u8; nup_hdr: int;
+  oaci_k_resp: [32] u8;
+  oaci_nonce_prefix: [16] u8;
+  oaci_aad_sha: [32] u8;
+  oaci_pad_bucket: int;
+  oaci_chunk_k: u64;
+  oaci_prompt_toks: u64;
+  oaci_comp_toks: u64;
+  oaci_cached_toks: u64;
+  oaci_finish_code: int;
+  oaci_frames_sha: [112] u8;
+  oaci_sse_line: [HI_OACI_LINE_BUF] u8; noaci_sse_line: int;
   last_activity_ms: int;
   last_keepalive_ms: int;
   last_grant_check_ms: int;
@@ -77,11 +102,15 @@ HiClient :: struct {
 HiGateway :: struct {
   cfg: [1] HiConfig;
   listener: int;
+  local_listener: int;
   bound_port: int;
   bind_ip: [64] u8; nbind_ip: int;
+  owner_scope: [64] u8; nowner_scope: int;
   test_loopback: bool;
   loopback_proxy_mode: bool;
   zdr_mode: bool;
+  simulated_ac_set: bool;
+  simulated_ac_power: bool;
   claim_token: [128] u8; nclaim_token: int;
   claim_token_burned: bool;
   upstream_port_active: int;
@@ -91,6 +120,8 @@ HiGateway :: struct {
   last_turn_end_ms: int;
   next_queue_seq: int;
   active_slot: int;
+  mesh_preempted_total: int;
+  last_mesh_preempt_us: int;
   state_label: [32] u8; nstate_label: int;
   backend: [16] u8; nbackend: int;
   gpu_name: [128] u8; ngpu_name: int;
@@ -101,6 +132,15 @@ HiGateway :: struct {
   vision_ready: bool;
   tps_x10: int;
   last_probe_ms: int;
+  last_ac_probe_ms: int;
+  cached_on_ac: bool;
+  oaci_ready: bool;
+  oaci_kem_pub: [OACI_KEM768_PUB_BYTES] u8;
+  oaci_kem_dk: [OACI_KEM768_DK_BYTES] u8;
+  oaci_sig_sk: [32] u8;
+  oaci_sig_pk: [65] u8;
+  oaci_mmr: [32] u8;
+  oaci_mmr_hex: [64] u8;
   cached_props: [16384] u8; ncached_props: int;
   replay: [HI_REPLAY_RING] HiReplayEntry;
   replay_head: int;
@@ -112,10 +152,15 @@ hi_cfg_default :: (cfg: [] HiConfig) {
   cfg[0].enabled = false;
   cfg[0].tailnet_only = true;
   cfg[0].https_serve = false;
+  cfg[0].pylon_earn_enabled = false;
+  cfg[0].pylon_paused = false;
+  cfg[0].only_on_ac = true;
   cfg[0].port = HI_DEFAULT_PORT;
   cfg[0].upstream_port = HI_DEFAULT_UPSTREAM_PORT;
   cfg[0].idle_unload_min = 30;
-  cfg[0].max_queue = HI_MAX_QUEUE;
+  cfg[0].max_queue = 8;
+  cfg[0].max_slots = 1;
+  cfg[0].local_kv_reserve_pct = QS_DEFAULT_LOCAL_KV_RESERVE_PCT;
   cfg[0].nmodel_variant = hs_set(cfg[0].model_variant[..], "qwen4-35b-a3b-q4km");
 }
 
@@ -129,10 +174,15 @@ hi_cfg_write :: (cfg: [] HiConfig, out: [] u8) -> int {
   jo_key(o[..], "enabled"); jo_bool(o[..], cfg[0].enabled);
   jo_key(o[..], "tailnet_only"); jo_bool(o[..], cfg[0].tailnet_only);
   jo_key(o[..], "https_serve"); jo_bool(o[..], cfg[0].https_serve);
+  jo_key(o[..], "pylon_earn_enabled"); jo_bool(o[..], cfg[0].pylon_earn_enabled);
+  jo_key(o[..], "pylon_paused"); jo_bool(o[..], cfg[0].pylon_paused);
+  jo_key(o[..], "only_on_ac"); jo_bool(o[..], cfg[0].only_on_ac);
   jo_key(o[..], "port"); jo_int(o[..], cfg[0].port);
   jo_key(o[..], "upstream_port"); jo_int(o[..], cfg[0].upstream_port);
   jo_key(o[..], "idle_unload_min"); jo_int(o[..], cfg[0].idle_unload_min);
   jo_key(o[..], "max_queue"); jo_int(o[..], cfg[0].max_queue);
+  jo_key(o[..], "max_slots"); jo_int(o[..], cfg[0].max_slots);
+  jo_key(o[..], "local_kv_reserve_pct"); jo_int(o[..], q_split_clamp_local_kv_reserve_pct(cfg[0].local_kv_reserve_pct));
   jo_key(o[..], "model_variant"); jo_str(o[..], cast(string) cfg[0].model_variant[0..<cfg[0].nmodel_variant]);
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
@@ -147,6 +197,9 @@ hi_cfg_read :: (text: string, cfg: [] HiConfig) -> bool {
   if jv_kind(d, jv_get(d, 0, "enabled")) == JV_TRUE { cfg[0].enabled = true; }
   if jv_kind(d, jv_get(d, 0, "tailnet_only")) == JV_FALSE { cfg[0].tailnet_only = false; }
   if jv_kind(d, jv_get(d, 0, "https_serve")) == JV_TRUE { cfg[0].https_serve = true; }
+  if jv_kind(d, jv_get(d, 0, "pylon_earn_enabled")) == JV_TRUE { cfg[0].pylon_earn_enabled = true; }
+  if jv_kind(d, jv_get(d, 0, "pylon_paused")) == JV_TRUE { cfg[0].pylon_paused = true; }
+  if jv_kind(d, jv_get(d, 0, "only_on_ac")) == JV_FALSE { cfg[0].only_on_ac = false; }
   p := hs_jint(d, 0, "port");
   if p >= 1 && p <= 65535 { cfg[0].port = p; }
   up := hs_jint(d, 0, "upstream_port");
@@ -155,6 +208,12 @@ hi_cfg_read :: (text: string, cfg: [] HiConfig) -> bool {
   if iu >= 0 && iu <= 1440 { cfg[0].idle_unload_min = iu; }
   mq := hs_jint(d, 0, "max_queue");
   if mq >= 1 && mq <= HI_MAX_QUEUE { cfg[0].max_queue = mq; }
+  ms := hs_jint(d, 0, "max_slots");
+  if ms >= 1 && ms <= 8 { cfg[0].max_slots = ms; }
+  kv_node := jv_get(d, 0, "local_kv_reserve_pct");
+  if kv_node >= 0 && jv_kind(d, kv_node) == JV_NUMBER {
+    cfg[0].local_kv_reserve_pct = q_split_clamp_local_kv_reserve_pct(jv_int(d, kv_node, QS_DEFAULT_LOCAL_KV_RESERVE_PCT));
+  }
   vb: [96] u8; vn := hs_jstr(d, 0, "model_variant", vb[..]);
   if vn > 0 { cfg[0].nmodel_variant = hs_set(cfg[0].model_variant[..], cast(string) vb[0..<vn]); }
   return true;
@@ -390,14 +449,83 @@ hi_close_client :: (gw: [] HiGateway, idx: int) #effects(all) {
     gw[0].active_slot = -1;
     gw[0].last_turn_end_ms = cxsock_now_ms();
   }
+  wipe(gw[0].clients[idx].oaci_k_resp[..]);
+  wipe(gw[0].clients[idx].oaci_nonce_prefix[..]);
+  wipe(gw[0].clients[idx].oaci_sse_line[..]);
   gw[0].clients[idx].state = HI_CSTATE_IDLE;
   gw[0].clients[idx].blen = 0;
   gw[0].clients[idx].nreq_id = 0;
+  gw[0].clients[idx].nsession_key = 0;
+  gw[0].clients[idx].req_tier = QS_TIER_LOCAL;
+  gw[0].clients[idx].nscope_id = 0;
   gw[0].clients[idx].is_chat = false;
+  gw[0].clients[idx].is_oaci = false;
+  gw[0].clients[idx].noaci_sse_line = 0;
+  gw[0].clients[idx].oaci_chunk_k = 0;
   gw[0].clients[idx].up_resp_started = false;
   gw[0].clients[idx].sse_hdr_sent = false;
   gw[0].clients[idx].up_hdr_skipped = false;
   gw[0].clients[idx].nup_hdr = 0;
+}
+
+hi_has_live_clients :: (gw: [] HiGateway) -> bool {
+  for i: 0..<HI_MAX_CLIENTS {
+    if gw[0].clients[i].state != HI_CSTATE_IDLE { return true; }
+  }
+  return false;
+}
+
+hi_tier_name :: (tier: int) -> string {
+  if tier == QS_TIER_LOCAL { return "local"; }
+  if tier == QS_TIER_TRUSTED { return "trusted"; }
+  return "mesh";
+}
+
+// Counts active + queued requests by tier (`LOCAL`, `TRUSTED`, `MESH`).
+hi_count_tier :: (gw: [] HiGateway, want_tier: int) -> int {
+  cnt := 0;
+  for i: 0..<HI_MAX_CLIENTS {
+    st := gw[0].clients[i].state;
+    if (st == HI_CSTATE_PROXY || st == HI_CSTATE_QUEUED) && gw[0].clients[i].req_tier == want_tier {
+      cnt += 1;
+    }
+  }
+  return cnt;
+}
+
+hi_active_owner_or_trusted :: (gw: [] HiGateway) -> int {
+  cnt := 0;
+  for i: 0..<HI_MAX_CLIENTS {
+    if gw[0].clients[i].state == HI_CSTATE_PROXY &&
+       (gw[0].clients[i].req_tier == QS_TIER_LOCAL || gw[0].clients[i].req_tier == QS_TIER_TRUSTED) {
+      cnt += 1;
+    }
+  }
+  return cnt;
+}
+
+hi_queued_owner_or_trusted :: (gw: [] HiGateway) -> int {
+  cnt := 0;
+  for i: 0..<HI_MAX_CLIENTS {
+    if gw[0].clients[i].state == HI_CSTATE_QUEUED &&
+       (gw[0].clients[i].req_tier == QS_TIER_LOCAL || gw[0].clients[i].req_tier == QS_TIER_TRUSTED) {
+      cnt += 1;
+    }
+  }
+  return cnt;
+}
+
+hi_active_or_queued_mesh :: (gw: [] HiGateway) -> int {
+  return hi_count_tier(gw, QS_TIER_MESH);
+}
+
+hi_free_slots :: (gw: [] HiGateway) -> int {
+  max_s := ifx gw[0].cfg[0].max_slots >= 1 then gw[0].cfg[0].max_slots else 1;
+  busy := 0;
+  for i: 0..<HI_MAX_CLIENTS {
+    if gw[0].clients[i].state == HI_CSTATE_PROXY && gw[0].clients[i].is_chat { busy += 1; }
+  }
+  return ifx max_s > busy then max_s - busy else 0;
 }
 
 hi_queue_depth :: (gw: [] HiGateway) -> int {
@@ -412,15 +540,58 @@ hi_has_active_or_queued :: (gw: [] HiGateway) -> bool {
   return gw[0].active_slot >= 0 || hi_queue_depth(gw) > 0;
 }
 
-// Picks the lowest queue_seq waiting client (strict FIFO), or -1 if none queued.
+// Picks the highest-priority (`LOCAL > TRUSTED > MESH`) then lowest `queue_seq` waiting client.
 hi_next_queued_slot :: (gw: [] HiGateway) -> int {
   best := -1;
   for i: 0..<HI_MAX_CLIENTS {
     if gw[0].clients[i].state == HI_CSTATE_QUEUED {
-      if best < 0 || gw[0].clients[i].queue_seq < gw[0].clients[best].queue_seq { best = i; }
+      if best < 0 ||
+         gw[0].clients[i].req_tier > gw[0].clients[best].req_tier ||
+         (gw[0].clients[i].req_tier == gw[0].clients[best].req_tier && gw[0].clients[i].queue_seq < gw[0].clients[best].queue_seq) {
+        best = i;
+      }
     }
   }
   return best;
+}
+
+// Immediately aborts/yields all active & queued `MESH` streams in `< 5 ms` (`IE-04` `POLLHUP`)
+// so an incoming `LOCAL`/`TRUSTED` turn or AC/pause guard reclaims GPU compute within 1 decode step.
+hi_preempt_mesh_streams :: (gw: [] HiGateway, reason: string) -> int #effects(all) {
+  t0_us := cxproc_wall_us();
+  evicted := 0;
+  for i: 0..<HI_MAX_CLIENTS {
+    st := gw[0].clients[i].state;
+    if (st == HI_CSTATE_PROXY || st == HI_CSTATE_QUEUED) && gw[0].clients[i].req_tier == QS_TIER_MESH {
+      // 1. Close loopback upstream socket FIRST so `psionic-qwen4-serve`'s `< 5 ms` `q4_sock_disconnected` fires immediately!
+      if gw[0].clients[i].upstream >= 0 {
+        _ = cxsock_close(gw[0].clients[i].upstream);
+        gw[0].clients[i].upstream = -1;
+      }
+      if gw[0].clients[i].conn >= 0 {
+        rid := cast(string) gw[0].clients[i].req_id[0..<gw[0].clients[i].nreq_id];
+        if gw[0].clients[i].sse_hdr_sent {
+          eb: [384] u8; en := 0;
+          en = hs_cat(eb[..], en, "data: {\"type\":\"blind_refusal\",\"blind_refusal\":{\"request_id\":\"");
+          en = hs_cat(eb[..], en, rid);
+          en = hs_cat(eb[..], en, "\",\"reason\":\"");
+          en = hs_cat(eb[..], en, reason);
+          en = hs_cat(eb[..], en, "\"}}\n\n");
+          hi_write_all(gw[0].clients[i].conn, cast(string) eb[0..<en]);
+        } else {
+          hi_send_err(gw[0].clients[i].conn, 503, "Service Unavailable", reason, "Preempted by local machine owner.");
+        }
+      }
+      hi_close_client(gw, i);
+      evicted += 1;
+    }
+  }
+  if evicted > 0 {
+    gw[0].mesh_preempted_total += evicted;
+    elapsed_us := cxproc_wall_us() - t0_us;
+    gw[0].last_mesh_preempt_us = ifx elapsed_us >= 1 then elapsed_us else 1;
+  }
+  return evicted;
 }
 
 // Cancels an active or queued request by X-OA-Request-Id (closing loopback upstream immediately).
@@ -515,12 +686,22 @@ hi_probe_loopback_health :: (gw: [] HiGateway, port: int) -> bool #effects(all) 
 }
 
 // Fetches and caches redacted loopback `/props` JSON so `/v1/infer/props` stays lock-free
-// even while `psionic-qwen4-serve` holds its inference mutex (`engine_busy: true`, #14410).
+// even while `psionic-qwen4-serve` holds its inference mutex (`engine_busy: true`, #14410),
+// and syncs OACI `model_merkle_root` from upstream `weights_sha256` when present (`OO-03`).
 hi_cache_redacted_props :: (gw: [] HiGateway, raw_json: string) -> bool {
   if raw_json.count < 2 || raw_json[0] != '{' { return false; }
   red_n := hi_redact_props_paths(raw_json, gw[0].cached_props[..]);
   if red_n < 2 { return false; }
   gw[0].ncached_props = red_n;
+  nodes: [256] JvNode; dv: [1] Jv;
+  if jv_parse(dv[..], raw_json, nodes[..]) && jv_kind(dv[0], 0) == JV_OBJECT {
+    wb: [64] u8; wn := hs_jstr(dv[0], 0, "weights_sha256", wb[..]);
+    mmr_tmp: [32] u8;
+    if wn == 64 && hb_unhex(cast(string) wb[0..<64], mmr_tmp[..]) {
+      for k: 0..<32 { gw[0].oaci_mmr[k] = mmr_tmp[k]; }
+      for k: 0..<64 { gw[0].oaci_mmr_hex[k] = hi_ascii_lower(wb[k]); }
+    }
+  }
   return true;
 }
 
@@ -601,10 +782,14 @@ hi_probe_gpu_once :: (gw: [] HiGateway) #effects(all) {
 
 hi_refresh_status :: (gw: [] HiGateway) #effects(all) {
   hi_probe_gpu_once(gw);
-  // 1. Check Desktop-owned warm sidecar first (prevent duplicate GPU load)
+  // 1. If an explicit non-default `--infer-upstream-port` was configured, probe it first
+  if gw[0].cfg[0].upstream_port != HI_DEFAULT_UPSTREAM_PORT && hi_probe_loopback_health(gw, gw[0].cfg[0].upstream_port) {
+    return;
+  }
+  // 2. Reuse Desktop-owned warm sidecar when using default upstream port (prevent duplicate GPU load)
   dport := hi_detect_desktop_qwen4_port();
   if dport > 0 && hi_probe_loopback_health(gw, dport) { return; }
-  // 2. Check configured upstream loopback port
+  // 3. Check configured upstream loopback port
   if hi_probe_loopback_health(gw, gw[0].cfg[0].upstream_port) { return; }
   if gw[0].owned_pid > 0 && cxproc_pid_alive(gw[0].owned_pid) != 0 {
     gw[0].nstate_label = hs_set(gw[0].state_label[..], "starting");
@@ -620,16 +805,304 @@ hi_stop_owned_child :: (gw: [] HiGateway) #effects(all) {
     gw[0].owned_pid = 0;
   }
   if gw[0].owned_child >= 0 {
+    _ = proc_kill(gw[0].owned_child, PROC_SIGTERM);
     _ = proc_release(gw[0].owned_child);
     gw[0].owned_child = -1;
   }
   gw[0].nstate_label = hs_set(gw[0].state_label[..], "idle_unloaded");
 }
 
-// Writes `openagents.host.infer-gateway.v1` JSON payload for GET /v1/infer/info.
-hi_write_info_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, out: [] u8) -> int {
+hi_has_valid_snapshot_magic :: (head: string) -> bool {
+  if head.count < 8 { return false; }
+  m8 := head[0..<8];
+  if m8 == "QW4PMMAP" || m8 == "Q4DSKSNP" { return true; }
+  return hs_prefix(m8, "PSENC");
+}
+
+// Validates that a candidate `Snapshot A` file (`prefix-<sha>.bin` or `prefix-latest.q4p`)
+// carries a recognized Psionic mmap/snapshot magic (`QW4PMMAP`, `Q4DSKSNP`, or `PSENC`).
+hi_is_valid_snapshot_bin :: (path: string) -> bool #effects(all) {
+  if path.count == 0 || !fs_exists(path) { return false; }
+  head: [16] u8; n := fs_read(path, head[..]);
+  return hi_has_valid_snapshot_magic(cast(string) head[0..<n]);
+}
+
+// Discovers a verified `QW4PMMAP` `Snapshot A` file inside `cache_dir` (`~/.openagents/cache/psionic`)
+// via `snapshot-a-index.json` or `prefix-latest.q4p`. Returns written path length (`0` if absent).
+hi_find_snapshot_a_path :: (cache_dir: string, out: [] u8) -> int #effects(all) {
+  if cache_dir.count == 0 || !fs_exists(cache_dir) { return 0; }
+  idx_p: [1400] u8; in_len := hs_cat(idx_p[..], 0, cache_dir); in_len = hs_cat(idx_p[..], in_len, "/snapshot-a-index.json");
+  if fs_exists(cast(string) idx_p[0..<in_len]) {
+    raw: [16384] u8; rn := fs_read(cast(string) idx_p[0..<in_len], raw[..]);
+    if rn > 10 {
+      nodes: [512] JvNode; dv: [1] Jv;
+      if jv_parse(dv[..], cast(string) raw[0..<rn], nodes[..]) && jv_kind(dv[0], 0) == JV_OBJECT {
+        ents := jv_get(dv[0], 0, "entries");
+        if ents >= 0 && jv_kind(dv[0], ents) == JV_OBJECT {
+          k := dv[0].nodes[ents].first;
+          best_ms := -1;
+          best_fn: [128] u8; nbest := 0;
+          while k != -1 {
+            fnb: [128] u8; fnn := hs_jstr(dv[0], k, "snapshotFileName", fnb[..]);
+            ums := hs_jint(dv[0], k, "updatedAtMs");
+            if fnn > 0 && ums >= best_ms {
+              cand_p: [1400] u8; cn := hs_cat(cand_p[..], 0, cache_dir); cn = hs_cat(cand_p[..], cn, "/");
+              cn = hs_cat(cand_p[..], cn, hi_basename_of(cast(string) fnb[0..<fnn]));
+              if hi_is_valid_snapshot_bin(cast(string) cand_p[0..<cn]) {
+                best_ms = ums;
+                nbest = hs_set(best_fn[..], hi_basename_of(cast(string) fnb[0..<fnn]));
+              }
+            }
+            k = dv[0].nodes[k].next;
+          }
+          if nbest > 0 {
+            on := hs_cat(out, 0, cache_dir); on = hs_cat(out, on, "/");
+            on = hs_cat(out, on, cast(string) best_fn[0..<nbest]);
+            return on;
+          }
+        }
+      }
+    }
+  }
+  lat_p: [1400] u8; ln := hs_cat(lat_p[..], 0, cache_dir); ln = hs_cat(lat_p[..], ln, "/prefix-latest.q4p");
+  if hi_is_valid_snapshot_bin(cast(string) lat_p[0..<ln]) {
+    return hs_set(out, cast(string) lat_p[0..<ln]);
+  }
+  return 0;
+}
+
+// Builds deterministic `psionic-qwen4-serve` CLI arguments enforcing:
+//   - `--host 127.0.0.1 --port <upstream_port>`
+//   - `--local-kv-reserve-percent <pct>` (default `35%`, `psionic#1213`)
+//   - `--prefix-snapshot-load <QW4PMMAP>` when present (`IE-02`), else `--auto-prefix-cache`
+hi_build_sidecar_argv :: (
+  cfg: [] HiConfig,
+  bin_path: string,
+  model_path: string,
+  kernels_path: string,
+  snapshot_load_path: string,
+  port_str: [] u8,
+  slots_str: [] u8,
+  reserve_str: [] u8,
+  argv_out: [] string
+) -> int {
+  if argv_out.count < 20 { return 0; }
+  reserve_pct := q_split_clamp_local_kv_reserve_pct(cfg[0].local_kv_reserve_pct);
+  max_slots := ifx cfg[0].max_slots >= 1 && cfg[0].max_slots <= 8 then cfg[0].max_slots else 1;
+  port_s := hs_itoa(cfg[0].upstream_port, port_str);
+  slots_s := hs_itoa(max_slots, slots_str);
+  res_s := hs_itoa(reserve_pct, reserve_str);
+
+  n := 0;
+  argv_out[n] = bin_path; n += 1;
+  argv_out[n] = "--model"; n += 1;
+  argv_out[n] = model_path; n += 1;
+  if kernels_path.count > 0 {
+    argv_out[n] = "--kernels"; n += 1;
+    argv_out[n] = kernels_path; n += 1;
+  }
+  argv_out[n] = "--host"; n += 1;
+  argv_out[n] = "127.0.0.1"; n += 1;
+  argv_out[n] = "--port"; n += 1;
+  argv_out[n] = port_s; n += 1;
+  argv_out[n] = "--max-slots"; n += 1;
+  argv_out[n] = slots_s; n += 1;
+  argv_out[n] = "--prefix-slots"; n += 1;
+  argv_out[n] = "4"; n += 1;
+  argv_out[n] = "--local-kv-reserve-percent"; n += 1;
+  argv_out[n] = res_s; n += 1;
+  if snapshot_load_path.count > 0 {
+    argv_out[n] = "--prefix-snapshot-load"; n += 1;
+    argv_out[n] = snapshot_load_path; n += 1;
+  } else {
+    argv_out[n] = "--auto-prefix-cache"; n += 1;
+  }
+  return n;
+}
+
+hi_spawn_owned_sidecar :: (gw: [] HiGateway) -> bool #effects(all) {
+  if gw[0].owned_child >= 0 { return true; }
+  hb: [1024] u8; home := hs_home(hb[..]);
+  if home.count == 0 { return false; }
+
+  bin_b: [1200] u8; bin_env := proc_getenv("OA_PSIONIC_QWEN4_BIN", bin_b[..]);
+  bin_p: [1200] u8; bn := 0;
+  if bin_env.count > 0 {
+    bn = hs_set(bin_p[..], bin_env);
+  } else {
+    bn = hs_cat(bin_p[..], 0, home); bn = hs_cat(bin_p[..], bn, "/.openagents/bin/psionic-qwen4-serve");
+  }
+  bin_s := cast(string) bin_p[0..<bn];
+  if !fs_exists(bin_s) { return false; }
+
+  mod_b: [1200] u8; mod_env := proc_getenv("OA_PSIONIC_QWEN4_MODEL", mod_b[..]);
+  mod_p: [1200] u8; mn := 0;
+  if mod_env.count > 0 {
+    mn = hs_set(mod_p[..], mod_env);
+  } else {
+    mn = hs_cat(mod_p[..], 0, home); mn = hs_cat(mod_p[..], mn, "/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf");
+  }
+  mod_s := cast(string) mod_p[0..<mn];
+  if !fs_exists(mod_s) { return false; }
+
+  kern_b: [1200] u8; kern_env := proc_getenv("OA_PSIONIC_QWEN4_KERNELS", kern_b[..]);
+  kern_p: [1200] u8; kn := 0;
+  if kern_env.count > 0 {
+    kn = hs_set(kern_p[..], kern_env);
+  } else {
+    c1: [1200] u8; c1n := hs_cat(c1[..], 0, home); c1n = hs_cat(c1[..], c1n, "/.openagents/bin/qwen4-kernels.metal");
+    c2: [1200] u8; c2n := hs_cat(c2[..], 0, home); c2n = hs_cat(c2[..], c2n, "/.openagents/bin/qwen4-kernels-cuda.ptxb");
+    if fs_exists(cast(string) c1[0..<c1n]) { kn = hs_set(kern_p[..], cast(string) c1[0..<c1n]); }
+    else if fs_exists(cast(string) c2[0..<c2n]) { kn = hs_set(kern_p[..], cast(string) c2[0..<c2n]); }
+  }
+  kern_s := cast(string) kern_p[0..<kn];
+
+  cache_p: [1200] u8; cpn := hs_cat(cache_p[..], 0, home); cpn = hs_cat(cache_p[..], cpn, "/.openagents/cache/psionic");
+  snap_p: [1400] u8; sn := hi_find_snapshot_a_path(cast(string) cache_p[0..<cpn], snap_p[..]);
+  snap_s := cast(string) snap_p[0..<sn];
+
+  ps_b: [24] u8; sl_b: [24] u8; rs_b: [24] u8; argv: [24] string;
+  argc := hi_build_sidecar_argv(gw[0].cfg[..], bin_s, mod_s, kern_s, snap_s, ps_b[..], sl_b[..], rs_b[..], argv[..]);
+  if argc <= 0 { return false; }
+
+  ch := proc_new();
+  if ch < 0 { return false; }
+  ok := true;
+  for a: 0..<argc {
+    if !proc_arg(ch, argv[a]) { ok = false; break; }
+  }
+  _ = cxproc_quiet(ch);
+  if !ok || proc_start(ch) != 0 {
+    _ = proc_release(ch);
+    return false;
+  }
+  gw[0].owned_child = ch;
+  gw[0].nstate_label = hs_set(gw[0].state_label[..], "starting");
+  return true;
+}
+
+// Probes whether the host is currently running on AC wall power (`only_on_ac` Pylon guard).
+hi_is_on_ac_power :: (gw: [] HiGateway) -> bool #effects(all) {
+  if gw[0].simulated_ac_set { return gw[0].simulated_ac_power; }
+  now_ms := cxsock_now_ms();
+  if gw[0].last_ac_probe_ms > 0 && now_ms - gw[0].last_ac_probe_ms < 10000 {
+    return gw[0].cached_on_ac;
+  }
+  gw[0].last_ac_probe_ms = now_ms;
+  if fs_exists("/sys/class/power_supply/AC/online") {
+    ab: [16] u8; an := fs_read("/sys/class/power_supply/AC/online", ab[..]);
+    gw[0].cached_on_ac = !(an > 0 && ab[0] == '0');
+    return gw[0].cached_on_ac;
+  }
+  av := [3] string.["pmset", "-g", "batt"];
+  ob: [512] u8; eb: [128] u8;
+  r := proc_run(av[..], 800, ob[..], eb[..]);
+  if r.started == 0 && r.status == 0 && r.out_n > 0 {
+    out_s := cast(string) ob[0..<r.out_n];
+    // On macOS laptops unplugged from AC, pmset reports "Battery Power"
+    is_batt := false;
+    pat := "Battery Power";
+    if out_s.count >= pat.count {
+      for i: 0..<out_s.count - pat.count + 1 {
+        if out_s[i..<i + pat.count] == pat { is_batt = true; break; }
+      }
+    }
+    gw[0].cached_on_ac = !is_batt;
+    return gw[0].cached_on_ac;
+  }
+  gw[0].cached_on_ac = true;
+  return true;
+}
+
+// Computes non-spoofable `tailnet-<owner_hash>` scope identifier (16-hex SHA-256 prefix, zero raw PII).
+hi_derive_owner_scope :: (h: [] HsHost, tailnet_srv: [] HtTailnetServer, out: [] u8) -> int {
+  pre: [256] u8; n := hs_cat(pre[..], 0, "oa-tailnet-scope:v1:");
+  if tailnet_srv[0].has_owner && tailnet_srv[0].nowner_login > 0 {
+    n = hs_cat(pre[..], n, cast(string) tailnet_srv[0].owner_login[0..<tailnet_srv[0].nowner_login]);
+  } else if tailnet_srv[0].has_owner && tailnet_srv[0].owner_user > 0 {
+    ub: [32] u8; n = hs_cat(pre[..], n, hs_itoa(tailnet_srv[0].owner_user, ub[..]));
+  } else {
+    n = hs_cat(pre[..], n, cast(string) h[0].xhex[..]);
+  }
+  st: [112] u8; dig: [32] u8; hex64: [64] u8;
+  if sha256_init(st[..]) != SHA_OK { return hs_set(out, "tailnet-owner"); }
+  if sha256_update_checked(st[..], pre[0..<n], false) != SHA_OK { return hs_set(out, "tailnet-owner"); }
+  if sha256_final_checked(st[..], dig[..], false) != SHA_OK { return hs_set(out, "tailnet-owner"); }
+  if !hb_hex(dig[..], hex64[..]) { return hs_set(out, "tailnet-owner"); }
+  on := hs_cat(out, 0, "tailnet-");
+  on = hs_cat(out, on, cast(string) hex64[0..<16]);
+  return on;
+}
+
+// Initializes OACI Tier-1 (`0x0201` ML-KEM-768 + X25519 + XChaCha20-Poly1305) & P-256 receipt signing keys.
+hi_init_oaci :: (h: [] HsHost, gw: [] HiGateway) -> bool #effects(all) {
+  seed96: [96] u8; sig_seed: [32] u8;
+  defer { wipe(seed96[..]); wipe(sig_seed[..]); }
+  if cxrand_draw(seed96[0..<32], 32) != 0 ||
+     cxrand_draw(seed96[32..<64], 32) != 0 ||
+     cxrand_draw(seed96[64..<96], 32) != 0 {
+    return false;
+  }
+  if !oa3e_kem768_keygen(seed96[..], gw[0].oaci_kem_pub[..], gw[0].oaci_kem_dk[..]) { return false; }
+
+  // Derive deterministic valid P-256 signing scalar from host secret + random salt
+  salt: [32] u8;
+  if cxrand_draw(salt[..], 32) != 0 { return false; }
+  for attempt: 0..<16 {
+    st: [112] u8;
+    _ = sha256_init(st[..]);
+    _ = sha256_update_checked(st[..], h[0].secret[..], false);
+    _ = sha256_update_checked(st[..], salt[..], false);
+    ab: [1] u8; ab[0] = cast(u8) attempt;
+    _ = sha256_update_checked(st[..], ab[..], false);
+    _ = sha256_final_checked(st[..], sig_seed[..], false);
+    if oa3e_p256_public_from_secret(sig_seed[..], gw[0].oaci_sig_pk[..]) {
+      for k: 0..<32 { gw[0].oaci_sig_sk[k] = sig_seed[k]; }
+      break;
+    }
+  }
+  // Default model_merkle_root to SHA-256 of active model variant until `/props` `weights_sha256` syncs
+  mst: [112] u8;
+  _ = sha256_init(mst[..]);
+  _ = sha256_update_checked(mst[..], gw[0].cfg[0].model_variant[0..<gw[0].cfg[0].nmodel_variant], false);
+  _ = sha256_final_checked(mst[..], gw[0].oaci_mmr[..], false);
+  _ = hb_hex(gw[0].oaci_mmr[..], gw[0].oaci_mmr_hex[..]);
+  gw[0].oaci_ready = true;
+  return true;
+}
+
+hi_write_oaci_keys_json :: (gw: [] HiGateway, out: [] u8) -> int {
+  if !gw[0].oaci_ready { return -1; }
+  kem_b64: [2048] u8; sig_b64: [128] u8;
+  kr := base64_encode_checked(cast(string) gw[0].oaci_kem_pub[..], kem_b64[..], false);
+  sr := base64_encode_checked(cast(string) gw[0].oaci_sig_pk[..], sig_b64[..], false);
+  if kr.error != NC_OK || sr.error != NC_OK { return -1; }
+  kem_s := cast(string) kem_b64[0..<kr.written];
+  sig_s := cast(string) sig_b64[0..<sr.written];
+  o: [1] Jo; jo_start(o[..], out);
+  jo_obj(o[..]);
+  jo_key(o[..], "v"); jo_str(o[..], "openagents.oaci.v1");
+  jo_key(o[..], "at_level"); jo_str(o[..], "open");
+  jo_key(o[..], "suite_id"); jo_int(o[..], 513);
+  jo_key(o[..], "mode"); jo_str(o[..], "remote_whole_request");
+  jo_key(o[..], "oa3e_kem_pub_b64"); jo_str(o[..], kem_s);
+  jo_key(o[..], "kem_pub_b64"); jo_str(o[..], kem_s);
+  jo_key(o[..], "receipt_sig_pub_b64"); jo_str(o[..], sig_s);
+  jo_key(o[..], "sig_pub_b64"); jo_str(o[..], sig_s);
+  jo_key(o[..], "model_merkle_root"); jo_str(o[..], cast(string) gw[0].oaci_mmr_hex[..]);
+  jo_key(o[..], "lora_sha256"); jo_null(o[..]);
+  jo_key(o[..], "local_kv_reserve_pct"); jo_int(o[..], q_split_clamp_local_kv_reserve_pct(gw[0].cfg[0].local_kv_reserve_pct));
+  jo_end(o[..]);
+  return ifx o[0].bad then -1 else o[0].n;
+}
+
+// Writes `openagents.host.infer-gateway.v1` JSON payload for GET /v1/infer/info (including Mode-S1 Pylon telemetry).
+hi_write_info_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, out: [] u8) -> int #effects(all) {
   o: [1] Jo; jo_start(o[..], out);
   now_ms := cxproc_wall_us() / 1000;
+  on_ac := hi_is_on_ac_power(gw);
+  state_s := ifx fl[0].draining then "draining" else ifx gw[0].nstate_label > 0 then cast(string) gw[0].state_label[0..<gw[0].nstate_label] else "stopped";
+  oaci_live := gw[0].oaci_ready && gw[0].cfg[0].pylon_earn_enabled && !gw[0].cfg[0].pylon_paused && (!gw[0].cfg[0].only_on_ac || on_ac) && (state_s == "ready" || state_s == "busy");
   jo_obj(o[..]);
   jo_key(o[..], "schema"); jo_str(o[..], QS_SCHEMA_INFER_GATEWAY);
   jo_key(o[..], "protocolVersion"); jo_int(o[..], 1);
@@ -637,7 +1110,6 @@ hi_write_info_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, out: [] u8
   lbl := ifx fl[0].nlabel > 0 then cast(string) fl[0].label[0..<fl[0].nlabel] else "openagents-host";
   jo_key(o[..], "label"); jo_str(o[..], lbl);
   jo_key(o[..], "enabled"); jo_bool(o[..], gw[0].cfg[0].enabled);
-  state_s := ifx fl[0].draining then "draining" else ifx gw[0].nstate_label > 0 then cast(string) gw[0].state_label[0..<gw[0].nstate_label] else "stopped";
   jo_key(o[..], "state"); jo_str(o[..], state_s);
   back_s := ifx gw[0].nbackend > 0 then cast(string) gw[0].backend[0..<gw[0].nbackend] else "none";
   jo_key(o[..], "backend"); jo_str(o[..], back_s);
@@ -651,6 +1123,19 @@ hi_write_info_json :: (h: [] HsHost, gw: [] HiGateway, fl: [] FlHost, out: [] u8
   }
   jo_key(o[..], "activeModelId"); jo_str(o[..], "qwen4-35b-a3b");
   jo_key(o[..], "queueDepth"); jo_int(o[..], hi_queue_depth(gw));
+  jo_key(o[..], "localKvReservePct"); jo_int(o[..], q_split_clamp_local_kv_reserve_pct(gw[0].cfg[0].local_kv_reserve_pct));
+  jo_key(o[..], "oaciReady"); jo_bool(o[..], oaci_live);
+  jo_key(o[..], "pylonEarnEnabled"); jo_bool(o[..], gw[0].cfg[0].pylon_earn_enabled);
+  jo_key(o[..], "pylonPaused"); jo_bool(o[..], gw[0].cfg[0].pylon_paused);
+  jo_key(o[..], "onlyOnAc"); jo_bool(o[..], gw[0].cfg[0].only_on_ac);
+  jo_key(o[..], "onAcPower"); jo_bool(o[..], on_ac);
+  jo_key(o[..], "meshPreemptedTotal"); jo_int(o[..], gw[0].mesh_preempted_total);
+  jo_key(o[..], "lastMeshPreemptUs"); jo_int(o[..], gw[0].last_mesh_preempt_us);
+  jo_key(o[..], "activeTierCounts"); jo_obj(o[..]);
+  jo_key(o[..], "local"); jo_int(o[..], hi_count_tier(gw, QS_TIER_LOCAL));
+  jo_key(o[..], "trusted"); jo_int(o[..], hi_count_tier(gw, QS_TIER_TRUSTED));
+  jo_key(o[..], "mesh"); jo_int(o[..], hi_count_tier(gw, QS_TIER_MESH));
+  jo_end(o[..]);
   jo_key(o[..], "models"); jo_arr(o[..]);
   jo_obj(o[..]);
   jo_key(o[..], "id"); jo_str(o[..], "qwen4-35b-a3b");
@@ -734,7 +1219,49 @@ hi_verify_signed_request :: (
   return "";
 }
 
-// Opens loopback upstream connection and forwards the HTTP request with X-OA-Session-Key / X-OA-Request-Id.
+// Builds the authoritative upstream HTTP request header block for loopback `127.0.0.1:<port>`,
+// stripping all client-supplied headers and stamping non-spoofable `X-Psionic-Request-Tier`,
+// `X-Psionic-Membership-Scope`, `X-Mesh-Request-Tier`, and `X-Psionic-Cache-Salt` (`OO-03`).
+hi_format_upstream_headers :: (
+  method: string,
+  upstream_path: string,
+  port: int,
+  body_len: int,
+  req_tier: int,
+  scope_id: string,
+  session_key: string,
+  req_id: string,
+  out: [] u8
+) -> int {
+  tb: [32] u8;
+  tier_s := hi_tier_name(req_tier);
+  eff_scope := ifx scope_id.count > 0 then scope_id else ifx req_tier == QS_TIER_LOCAL then "local-owner" else ifx req_tier == QS_TIER_TRUSTED then "tailnet-owner" else "public-pylon-mesh";
+  n := 0;
+  n = hs_cat(out, n, method); n = hs_cat(out, n, " "); n = hs_cat(out, n, upstream_path);
+  n = hs_cat(out, n, " HTTP/1.1\r\nHost: 127.0.0.1:"); n = hs_cat(out, n, hs_itoa(port, tb[..]));
+  n = hs_cat(out, n, "\r\nContent-Type: application/json\r\nContent-Length: "); n = hs_cat(out, n, hs_itoa(body_len, tb[..]));
+  n = hs_cat(out, n, "\r\nX-Psionic-Request-Tier: "); n = hs_cat(out, n, tier_s);
+  n = hs_cat(out, n, "\r\nX-Psionic-Membership-Scope: "); n = hs_cat(out, n, eff_scope);
+  n = hs_cat(out, n, "\r\nX-Mesh-Request-Tier: "); n = hs_cat(out, n, tier_s);
+  if req_tier != QS_TIER_LOCAL {
+    n = hs_cat(out, n, "\r\nX-Psionic-Cache-Salt: "); n = hs_cat(out, n, eff_scope);
+    if session_key.count > 0 {
+      n = hs_cat(out, n, ":"); n = hs_cat(out, n, session_key);
+    } else if req_id.count > 0 {
+      n = hs_cat(out, n, ":"); n = hs_cat(out, n, req_id);
+    }
+  }
+  if session_key.count > 0 {
+    n = hs_cat(out, n, "\r\nX-OA-Session-Key: "); n = hs_cat(out, n, session_key);
+  }
+  if req_id.count > 0 {
+    n = hs_cat(out, n, "\r\nX-OA-Request-Id: "); n = hs_cat(out, n, req_id);
+  }
+  n = hs_cat(out, n, "\r\nConnection: close\r\n\r\n");
+  return n;
+}
+
+// Opens loopback upstream connection and forwards the HTTP request with non-spoofable tier/scope headers.
 hi_begin_proxy :: (gw: [] HiGateway, idx: int, upstream_path: string) -> bool #effects(all) {
   port := ifx gw[0].upstream_port_active > 0 then gw[0].upstream_port_active else gw[0].cfg[0].upstream_port;
   uh := hi_upstream_host(gw);
@@ -746,18 +1273,12 @@ hi_begin_proxy :: (gw: [] HiGateway, idx: int, upstream_path: string) -> bool #e
   body_start := cl[0].hdr_end;
   body_len := ifx cl[0].blen > body_start then cl[0].blen - body_start else 0;
   method := cast(string) cl[0].method[0..<cl[0].nmethod];
+  scope_s := cast(string) cl[0].scope_id[0..<cl[0].nscope_id];
+  sess_s := cast(string) cl[0].session_key[0..<cl[0].nsession_key];
+  req_s := cast(string) cl[0].req_id[0..<cl[0].nreq_id];
 
-  hb: [2048] u8; tb: [32] u8; n := 0;
-  n = hs_cat(hb[..], n, method); n = hs_cat(hb[..], n, " "); n = hs_cat(hb[..], n, upstream_path);
-  n = hs_cat(hb[..], n, " HTTP/1.1\r\nHost: 127.0.0.1:"); n = hs_cat(hb[..], n, hs_itoa(port, tb[..]));
-  n = hs_cat(hb[..], n, "\r\nContent-Type: application/json\r\nContent-Length: "); n = hs_cat(hb[..], n, hs_itoa(body_len, tb[..]));
-  if cl[0].nsession_key > 0 {
-    n = hs_cat(hb[..], n, "\r\nX-OA-Session-Key: "); n = hs_cat(hb[..], n, cast(string) cl[0].session_key[0..<cl[0].nsession_key]);
-  }
-  if cl[0].nreq_id > 0 {
-    n = hs_cat(hb[..], n, "\r\nX-OA-Request-Id: "); n = hs_cat(hb[..], n, cast(string) cl[0].req_id[0..<cl[0].nreq_id]);
-  }
-  n = hs_cat(hb[..], n, "\r\nConnection: close\r\n\r\n");
+  hb: [2560] u8;
+  n := hi_format_upstream_headers(method, upstream_path, port, body_len, cl[0].req_tier, scope_s, sess_s, req_s, hb[..]);
   hi_write_all(up, cast(string) hb[0..<n]);
   if body_len > 0 {
     hi_write_all(up, cast(string) cl[0].buf[body_start..<body_start + body_len]);
@@ -767,13 +1288,411 @@ hi_begin_proxy :: (gw: [] HiGateway, idx: int, upstream_path: string) -> bool #e
   cl[0].upstream = up;
   cl[0].state = HI_CSTATE_PROXY;
   cl[0].up_resp_started = false;
-  cl[0].up_hdr_skipped = !cl[0].sse_hdr_sent;
+  cl[0].up_hdr_skipped = ifx cl[0].is_oaci then false else !cl[0].sse_hdr_sent;
   cl[0].nup_hdr = 0;
   cl[0].last_activity_ms = now_ms;
   cl[0].last_keepalive_ms = now_ms;
   cl[0].last_grant_check_ms = now_ms;
   if cl[0].is_chat { gw[0].active_slot = idx; }
   return true;
+}
+
+// ---------------------------------------------------------------------------
+// OACI Tier-1 Mode-S1 Pylon Unseal & Streaming SSE Chunk Sealer (`OO-03`)
+// ---------------------------------------------------------------------------
+
+hi_send_oaci_refusal :: (conn: int, status: int, code: string, req_id: string) #effects(all) {
+  bb: [512] u8; o: [1] Jo; jo_start(o[..], bb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "v"); jo_str(o[..], "openagents.oaci.v1");
+  jo_key(o[..], "type"); jo_str(o[..], "blind_refusal");
+  jo_key(o[..], "code"); jo_str(o[..], code);
+  jo_key(o[..], "blind_refusal"); jo_obj(o[..]);
+  if req_id.count > 0 { jo_key(o[..], "request_id"); jo_str(o[..], req_id); }
+  jo_key(o[..], "code"); jo_str(o[..], code);
+  jo_key(o[..], "reason"); jo_str(o[..], code);
+  jo_end(o[..]);
+  jo_end(o[..]);
+  st_txt := ifx status == 503 then "Service Unavailable" else ifx status == 403 then "Forbidden" else "Bad Request";
+  hi_send_json(conn, status, st_txt, cast(string) bb[0..<o[0].n]);
+}
+
+// Opens either an `oa3e_envelope_b64` (`e2ee-v3-oaci.ts` / `pqc_envelope_v3.coax` Tier-1 `0x0201`)
+// or an `oa3e_box_b64` (`oaci_open_request_tier1`), verifies `routing_aad` + `_oaci_bind`, rewrites
+// `cl[0].buf` into a clean loopback `/v1/chat/completions` streaming request, and wipes all plaintext!
+// Returns "" on success, else an OACI refusal code (`"bad_envelope"`, `"posture_insufficient"`, `"content_unsupported"`, `"replay"`).
+hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: int, out_status: [] int) -> string #effects(all) {
+  out_status[0] = 400;
+  if !gw[0].oaci_ready {
+    out_status[0] = 503;
+    return "posture_insufficient";
+  }
+  nodes: [512] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], body, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
+    return "bad_envelope";
+  }
+  d := dv[0];
+  aad_n := jv_get(d, 0, "routing_aad");
+  if aad_n < 0 || jv_kind(d, aad_n) != JV_OBJECT {
+    return "bad_envelope";
+  }
+
+  vb: [40] u8; vn := hs_jstr(d, aad_n, "v", vb[..]);
+  if cast(string) vb[0..<vn] != "openagents.oaci.v1" { return "bad_envelope"; }
+
+  rid_b: [96] u8; rid_n := hs_jstr(d, aad_n, "request_id", rid_b[..]);
+  if rid_n <= 0 || rid_n > 64 { return "bad_envelope"; }
+  req_id := cast(string) rid_b[0..<rid_n];
+
+  mt_b: [32] u8; mt_n := hs_jstr(d, aad_n, "min_tier", mt_b[..]);
+  if cast(string) mt_b[0..<mt_n] != "open" {
+    out_status[0] = 503;
+    return "posture_insufficient";
+  }
+
+  mmr_b: [64] u8; mmr_n := hs_jstr(d, aad_n, "model_merkle_root", mmr_b[..]);
+  mmr_req: [32] u8;
+  if mmr_n != 64 || !hb_unhex(cast(string) mmr_b[0..<64], mmr_req[..]) { return "bad_envelope"; }
+  if cb_ct_equal(mmr_req[..], gw[0].oaci_mmr[..]) != CB_MAX64 {
+    out_status[0] = 503;
+    return "model_mismatch";
+  }
+
+  issued_ms := hs_jint(d, aad_n, "issued_at_ms");
+  expires_ms := hs_jint(d, aad_n, "expires_at_ms");
+  if issued_ms <= 0 || expires_ms <= issued_ms || now_ms > expires_ms + 5000 || issued_ms - now_ms > HI_OACI_CLOCK_SKEW_MS {
+    return "bad_envelope";
+  }
+
+  bucket := hs_jint(d, aad_n, "pad_bucket_bytes");
+  if bucket <= 0 { bucket = 256; }
+  if bucket != 256 && bucket != 1024 { return "bad_envelope"; }
+
+  max_toks := hs_jint(d, aad_n, "max_tokens");
+  if max_toks <= 0 { max_toks = 64; }
+  if max_toks > 1024 { max_toks = 1024; }
+
+  if !hi_replay_admit(gw, req_id, now_ms) {
+    return "replay";
+  }
+
+  // Extract canonical AAD bytes (`routing_aad_jcs` string, `routing_aad_raw_b64`, or raw JSON slice)
+  aad_buf: [8192] u8; aad_len := 0;
+  jcs_node := jv_get(d, 0, "routing_aad_jcs");
+  raw_b64_node := jv_get(d, 0, "routing_aad_raw_b64");
+  if jcs_node >= 0 && jv_kind(d, jcs_node) == JV_STRING {
+    jn := jv_str(d, jcs_node, aad_buf[..]);
+    if jn <= 0 { return "bad_envelope"; }
+    aad_len = jn;
+  } else if raw_b64_node >= 0 && jv_kind(d, raw_b64_node) == JV_STRING {
+    rb64: [8192] u8; rbn := jv_str(d, raw_b64_node, rb64[..]);
+    if rbn <= 0 { return "bad_envelope"; }
+    dr := base64_decode_checked(cast(string) rb64[0..<rbn], aad_buf[..], false);
+    if dr.error != NC_OK { return "bad_envelope"; }
+    aad_len = dr.written;
+  } else {
+    raw_aad := jv_raw(d, aad_n);
+    if raw_aad.count <= 0 || raw_aad.count > aad_buf.count { return "bad_envelope"; }
+    aad_len = hs_set(aad_buf[..], raw_aad);
+  }
+
+  cl := gw[0].clients[idx..<idx + 1];
+  ast: [112] u8;
+  _ = sha256_init(ast[..]);
+  _ = sha256_update_checked(ast[..], aad_buf[0..<aad_len], false);
+  _ = sha256_final_checked(ast[..], cl[0].oaci_aad_sha[..], false);
+
+  env_b64: [65536] u8; env_bin: [49152] u8; plain: [32768] u8;
+  plain_len := -1;
+  defer { wipe(env_bin[..]); wipe(plain[..]); }
+
+  env_node := jv_get(d, 0, "oa3e_envelope_b64");
+  box_node := jv_get(d, 0, "oa3e_box_b64");
+  if env_node >= 0 && jv_kind(d, env_node) == JV_STRING {
+    en := jv_str(d, env_node, env_b64[..]);
+    if en <= 0 { return "bad_envelope"; }
+    ed := base64_decode_checked(cast(string) env_b64[0..<en], env_bin[..], false);
+    if ed.error != NC_OK || ed.written <= 1247 { return "bad_envelope"; }
+    eh := oa3e_decode_header(env_bin[0..<39]);
+    if !eh.ok || eh.suite_id != OA3E_SUITE_MLKEM768_XCP || eh.n_recipients != 1 || (eh.flags & OA3E_FLAG_HW_PSK) != 0 {
+      return "bad_envelope";
+    }
+    want_kid: [8] u8;
+    _ = oa3e_recipient_kid(gw[0].oaci_kem_pub[..], want_kid[..]);
+    if cb_ct_equal(want_kid[..], env_bin[39..<47]) != CB_MAX64 { return "bad_envelope"; }
+
+    x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; ss_master: [32] u8; hh: [32] u8; empty: [1] u8;
+    defer { wipe(x_ss[..]); wipe(pq_ss[..]); wipe(ss_master[..]); }
+    if !x25519_ecdh(gw[0].oaci_kem_dk[0..<32], env_bin[47..<79], x_ss[..]) { return "bad_envelope"; }
+    if !mlkem768_decaps_internal(gw[0].oaci_kem_dk[32..<OACI_KEM768_DK_BYTES], env_bin[79..<1167], pq_ss[..]) { return "bad_envelope"; }
+    _ = oa3e_oaci_transcript_hash(env_bin[0..<39], aad_buf[0..<aad_len], gw[0].oaci_kem_pub[..], empty[0..<0], env_bin[47..<79], env_bin[79..<1167], empty[0..<0], th[..]);
+    if !oa3e_oaci_combine_master(th[..], pq_ss[..], x_ss[..], empty[0..<0], false, ss_master[..]) { return "bad_envelope"; }
+    subk := oa3e_oaci_derive_subkeys(ss_master[..]);
+    if !subk.ok { return "bad_envelope"; }
+    _ = oa3e_header_hash(env_bin[0..<39], env_bin[39..<1215], hh[..]);
+    if !oa3e_verify_commit_tag(subk.k_commit[..], hh[..], env_bin[1215..<1247]) { return "bad_envelope"; }
+    plain_len = oa3e_open_stream(eh, subk.k_req[..], hh[..], aad_buf[0..<aad_len], env_bin[1247..<ed.written], plain[..]);
+    if plain_len < 0 { return "bad_envelope"; }
+    for k: 0..<32 { cl[0].oaci_k_resp[k] = subk.k_resp[k]; }
+    for k: 0..<16 { cl[0].oaci_nonce_prefix[k] = subk.n_resp_prefix[k]; }
+  } else if box_node >= 0 && jv_kind(d, box_node) == JV_STRING {
+    bn := jv_str(d, box_node, env_b64[..]);
+    if bn <= 0 { return "bad_envelope"; }
+    bd := base64_decode_checked(cast(string) env_b64[0..<bn], env_bin[..], false);
+    if bd.error != NC_OK { return "bad_envelope"; }
+    okeys: [1] OaciSessionKeys;
+    defer { wipe(okeys[0].k_req[..]); wipe(okeys[0].k_commit[..]); }
+    plain_len = oaci_open_request_tier1(gw[0].oaci_kem_dk[..], aad_buf[0..<aad_len], env_bin[0..<bd.written], plain[..], okeys[..]);
+    if plain_len < 0 || !okeys[0].ok { return "bad_envelope"; }
+    for k: 0..<32 { cl[0].oaci_k_resp[k] = okeys[0].k_resp[k]; }
+    for k: 0..<16 { cl[0].oaci_nonce_prefix[k] = okeys[0].n_resp_prefix[k]; }
+  } else {
+    return "bad_envelope";
+  }
+
+  // Post-decrypt oracle-collapsed validation (`content_unsupported` on any inner mismatch)
+  pnodes: [1024] JvNode; pdv: [1] Jv;
+  if !jv_parse(pdv[..], cast(string) plain[0..<plain_len], pnodes[..]) || jv_kind(pdv[0], 0) != JV_OBJECT {
+    return "content_unsupported";
+  }
+  pd := pdv[0];
+  bnode := jv_get(pd, 0, "_oaci_bind");
+  mnode := jv_get(pd, 0, "messages");
+  if bnode < 0 || jv_kind(pd, bnode) != JV_OBJECT || mnode < 0 || jv_kind(pd, mnode) != JV_ARRAY {
+    return "content_unsupported";
+  }
+  brid: [96] u8; brid_n := hs_jstr(pd, bnode, "request_id", brid[..]);
+  bmmr: [64] u8; bmmr_n := hs_jstr(pd, bnode, "model_merkle_root", bmmr[..]);
+  bmax := hs_jint(pd, bnode, "max_tokens");
+  bmmr_bytes: [32] u8;
+  if cast(string) brid[0..<brid_n] != req_id || bmmr_n != 64 || !hb_unhex(cast(string) bmmr[0..<64], bmmr_bytes[..]) {
+    return "content_unsupported";
+  }
+  if cb_ct_equal(bmmr_bytes[..], gw[0].oaci_mmr[..]) != CB_MAX64 || bmax != max_toks {
+    return "content_unsupported";
+  }
+
+  raw_msgs := jv_raw(pd, mnode);
+  if raw_msgs.count < 2 || raw_msgs.count > 28000 {
+    return "content_unsupported";
+  }
+
+  // Rewrite `cl[0].buf` into a clean loopback `/v1/chat/completions` streaming request (`cache_prompt: false`, `enable_thinking: false`)
+  up_body: [32768] u8; uo: [1] Jo; jo_start(uo[..], up_body[..]);
+  jo_obj(uo[..]);
+  jo_key(uo[..], "model"); jo_str(uo[..], "qwen4-35b-a3b");
+  jo_key(uo[..], "stream"); jo_bool(uo[..], true);
+  jo_key(uo[..], "stream_options"); jo_obj(uo[..]); jo_key(uo[..], "include_usage"); jo_bool(uo[..], true); jo_end(uo[..]);
+  jo_key(uo[..], "cache_prompt"); jo_bool(uo[..], false);
+  jo_key(uo[..], "enable_thinking"); jo_bool(uo[..], false);
+  jo_key(uo[..], "temperature"); jo_raw(uo[..], "0.0");
+  jo_key(uo[..], "max_tokens"); jo_int(uo[..], max_toks);
+  jo_key(uo[..], "messages"); jo_raw(uo[..], raw_msgs);
+  jo_end(uo[..]);
+  if uo[0].bad || uo[0].n <= 0 {
+    wipe(up_body[..]);
+    return "content_unsupported";
+  }
+
+  // Replace `cl[0].buf` body in-place (`hdr_end = 0`, `blen = uo[0].n`) so `hi_begin_proxy` streams it cleanly
+  wipe(cl[0].buf[0..<cl[0].blen]);
+  for k: 0..<uo[0].n { cl[0].buf[k] = up_body[k]; }
+  wipe(up_body[..]);
+  cl[0].hdr_end = 0;
+  cl[0].blen = uo[0].n;
+  cl[0].content_len = uo[0].n;
+  cl[0].nmethod = hs_set(cl[0].method[..], "POST");
+  cl[0].nreq_id = hs_set(cl[0].req_id[..], req_id);
+  cl[0].is_chat = true;
+  cl[0].is_oaci = true;
+  cl[0].oaci_pad_bucket = bucket;
+  cl[0].oaci_chunk_k = 0;
+  cl[0].oaci_prompt_toks = 0;
+  cl[0].oaci_comp_toks = 0;
+  cl[0].oaci_cached_toks = 0;
+  cl[0].oaci_finish_code = 0;
+  cl[0].noaci_sse_line = 0;
+  _ = sha256_init(cl[0].oaci_frames_sha[..]);
+  return "";
+}
+
+// Seals and writes one padded OACI chunk (`is_final == false` -> `"chunk"`, `is_final == true` -> `"encrypted_usage"`)
+// onto the client's SSE stream, updating `oaci_frames_sha` or `out_sealed_usage_sha`.
+hi_oaci_emit_sealed_frame :: (
+  cl: [] HiClient,
+  pt: [] u8,
+  chunk_k: u64,
+  is_final: bool,
+  out_usage_sha32: [] u8
+) -> bool #effects(all) {
+  padded: [4096] u8;
+  ct_out: [4128] u8;
+  raw_frame: [4160] u8;
+  frame_b64: [6000] u8;
+  defer { wipe(padded[..]); }
+  bucket_u32 := cast(u32) cl[0].oaci_pad_bucket;
+  plen := oa3e_oaci_pad_chunk(pt, bucket_u32, padded[..]);
+  if plen <= 0 { return false; }
+  rid_slice := cl[0].req_id[0..<cl[0].nreq_id];
+  if !oa3e_oaci_seal_resp_chunk(cl[0].oaci_k_resp[..], cl[0].oaci_nonce_prefix[..], rid_slice, chunk_k, is_final, padded[0..<plen], ct_out[..]) {
+    return false;
+  }
+  ct_len := plen + OA3E_AEAD_TAG_BYTES;
+  for i: 0..<16 { raw_frame[i] = cl[0].oaci_nonce_prefix[i]; }
+  _ = cb_store_be64(raw_frame[..], 16, chunk_k);
+  for i: 0..<ct_len { raw_frame[24 + i] = ct_out[i]; }
+  raw_len := 24 + ct_len;
+
+  if is_final {
+    ust: [112] u8;
+    _ = sha256_init(ust[..]);
+    _ = sha256_update_checked(ust[..], raw_frame[0..<raw_len], false);
+    _ = sha256_final_checked(ust[..], out_usage_sha32[0..<32], false);
+  } else {
+    _ = sha256_update_checked(cl[0].oaci_frames_sha[..], raw_frame[0..<raw_len], false);
+  }
+
+  br := base64_encode_checked(cast(string) raw_frame[0..<raw_len], frame_b64[..], false);
+  if br.error != NC_OK { return false; }
+
+  ev_b: [6400] u8; o: [1] Jo; jo_start(o[..], ev_b[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "type"); jo_str(o[..], ifx is_final then "encrypted_usage" else "chunk");
+  jo_key(o[..], "k"); jo_int(o[..], cast(int) chunk_k);
+  if is_final { jo_key(o[..], "is_final"); jo_bool(o[..], true); }
+  jo_key(o[..], "frame_b64"); jo_str(o[..], cast(string) frame_b64[0..<br.written]);
+  jo_end(o[..]);
+  if o[0].bad { return false; }
+
+  hi_write_all(cl[0].conn, "data: ");
+  hi_write_all(cl[0].conn, cast(string) ev_b[0..<o[0].n]);
+  hi_write_all(cl[0].conn, "\n\n");
+  return true;
+}
+
+hi_oaci_emit_terminal_receipt :: (gw: [] HiGateway, cl: [] HiClient) #effects(all) {
+  fin_str := ifx cl[0].oaci_finish_code == 1 then "length" else "stop";
+  prompt_t := ifx cl[0].oaci_prompt_toks > 0 then cl[0].oaci_prompt_toks else cast(u64) 1;
+  comp_t := cl[0].oaci_comp_toks;
+  cached_t := cl[0].oaci_cached_toks;
+
+  ub: [256] u8; uo: [1] Jo; jo_start(uo[..], ub[..]);
+  jo_obj(uo[..]);
+  jo_key(uo[..], "finish_reason"); jo_str(uo[..], fin_str);
+  jo_key(uo[..], "prompt_tokens"); jo_int(uo[..], cast(int) prompt_t);
+  jo_key(uo[..], "completion_tokens"); jo_int(uo[..], cast(int) comp_t);
+  jo_key(uo[..], "cached_tokens"); jo_int(uo[..], cast(int) cached_t);
+  jo_end(uo[..]);
+
+  sealed_usage_sha: [32] u8;
+  if !hi_oaci_emit_sealed_frame(cl, ub[0..<uo[0].n], cl[0].oaci_chunk_k, true, sealed_usage_sha[..]) {
+    return;
+  }
+
+  frames_sha: [32] u8;
+  _ = sha256_final_checked(cl[0].oaci_frames_sha[..], frames_sha[..], false);
+
+  now_ms := cast(u64) (cxproc_wall_us() / 1000);
+  aad_hex: [64] u8; fr_hex: [64] u8; su_hex: [64] u8;
+  _ = hb_hex(cl[0].oaci_aad_sha[..], aad_hex[..]);
+  _ = hb_hex(frames_sha[..], fr_hex[..]);
+  _ = hb_hex(sealed_usage_sha[..], su_hex[..]);
+
+  // Serialize `receipt` with keys in exact RFC 8785 JCS UTF-16 lexicographic order so
+  // `oaciClient.ts` `buildOaciUsageSigningTranscript` ("openagents.oaci.usage.v1" || be64(len) || jcs)
+  // verifies byte-for-byte with P-256 ECDSA (`p256_sign`).
+  rec_b: [1536] u8; rec_o: [1] Jo; jo_start(rec_o[..], rec_b[..]);
+  jo_obj(rec_o[..]);
+  jo_key(rec_o[..], "at_level"); jo_str(rec_o[..], "open");
+  jo_key(rec_o[..], "cached_tokens"); jo_int(rec_o[..], cast(int) cached_t);
+  jo_key(rec_o[..], "chunk_count"); jo_int(rec_o[..], cast(int) cl[0].oaci_chunk_k);
+  jo_key(rec_o[..], "completion_tokens"); jo_int(rec_o[..], cast(int) comp_t);
+  jo_key(rec_o[..], "finish_reason"); jo_str(rec_o[..], fin_str);
+  jo_key(rec_o[..], "frames_sha256"); jo_str(rec_o[..], cast(string) fr_hex[..]);
+  jo_key(rec_o[..], "issued_at_ms"); jo_int(rec_o[..], cast(int) now_ms);
+  jo_key(rec_o[..], "logit_commit_sha256"); jo_null(rec_o[..]);
+  jo_key(rec_o[..], "lora_sha256"); jo_null(rec_o[..]);
+  jo_key(rec_o[..], "model_merkle_root"); jo_str(rec_o[..], cast(string) gw[0].oaci_mmr_hex[..]);
+  jo_key(rec_o[..], "prompt_tokens"); jo_int(rec_o[..], cast(int) prompt_t);
+  jo_key(rec_o[..], "request_id"); jo_str(rec_o[..], cast(string) cl[0].req_id[0..<cl[0].nreq_id]);
+  jo_key(rec_o[..], "routing_aad_sha256"); jo_str(rec_o[..], cast(string) aad_hex[..]);
+  jo_key(rec_o[..], "sealed_usage_sha256"); jo_str(rec_o[..], cast(string) su_hex[..]);
+  jo_end(rec_o[..]);
+  if rec_o[0].bad { return; }
+  jcs_slice := rec_b[0..<rec_o[0].n];
+
+  dom := "openagents.oaci.usage.v1";
+  dom_b: [24] u8; for i: 0..<24 { dom_b[i] = dom[i]; }
+  len_be: [8] u8; _ = cb_store_be64(len_be[..], 0, cast(u64) jcs_slice.count);
+  tst: [112] u8; tdig: [32] u8;
+  _ = sha256_init(tst[..]);
+  _ = sha256_update_checked(tst[..], dom_b[..], false);
+  _ = sha256_update_checked(tst[..], len_be[..], false);
+  _ = sha256_update_checked(tst[..], jcs_slice, false);
+  _ = sha256_final_checked(tst[..], tdig[..], false);
+
+  sig64: [64] u8; sig_b64: [128] u8;
+  sig_ok := p256_sign(gw[0].oaci_sig_sk[..], tdig[..], sig64[..]);
+  sr := base64_encode_checked(cast(string) sig64[..], sig_b64[..], false);
+
+  rb: [2048] u8; ro: [1] Jo; jo_start(ro[..], rb[..]);
+  jo_obj(ro[..]);
+  jo_key(ro[..], "type"); jo_str(ro[..], "blind_usage");
+  jo_key(ro[..], "receipt"); jo_raw(ro[..], cast(string) jcs_slice);
+  if sig_ok && sr.error == NC_OK {
+    jo_key(ro[..], "signature_b64"); jo_str(ro[..], cast(string) sig_b64[0..<sr.written]);
+  }
+  jo_end(ro[..]);
+
+  hi_write_all(cl[0].conn, "data: ");
+  hi_write_all(cl[0].conn, cast(string) rb[0..<ro[0].n]);
+  hi_write_all(cl[0].conn, "\n\ndata: [DONE]\n\n");
+}
+
+hi_oaci_handle_upstream_sse_line :: (cl: [] HiClient, line: string) -> bool #effects(all) {
+  trimmed := dc_trim(line);
+  if trimmed.count == 0 || trimmed[0] == ':' || !hs_prefix(trimmed, "data:") { return false; }
+  payload := dc_trim(trimmed[5..<trimmed.count]);
+  if payload == "[DONE]" { return true; }
+  nodes: [256] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], payload, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT { return false; }
+  d := dv[0];
+  unode := jv_get(d, 0, "usage");
+  if unode >= 0 && jv_kind(d, unode) == JV_OBJECT {
+    pt := jv_int(d, jv_get(d, unode, "prompt_tokens"), -1);
+    ct := jv_int(d, jv_get(d, unode, "completion_tokens"), -1);
+    ht := jv_int(d, jv_get(d, unode, "cached_tokens"), -1);
+    if pt >= 0 { cl[0].oaci_prompt_toks = cast(u64) pt; }
+    if ct >= 0 { cl[0].oaci_comp_toks = cast(u64) ct; }
+    if ht >= 0 { cl[0].oaci_cached_toks = cast(u64) ht; }
+    ptd := jv_get(d, unode, "prompt_tokens_details");
+    if ptd >= 0 && jv_kind(d, ptd) == JV_OBJECT {
+      cht := jv_int(d, jv_get(d, ptd, "cached_tokens"), -1);
+      if cht >= 0 { cl[0].oaci_cached_toks = cast(u64) cht; }
+    }
+  }
+  chnode := jv_get(d, 0, "choices");
+  if chnode >= 0 && jv_kind(d, chnode) == JV_ARRAY {
+    c0 := d.nodes[chnode].first;
+    if c0 >= 0 && jv_kind(d, c0) == JV_OBJECT {
+      frb: [32] u8; frn := hs_jstr(d, c0, "finish_reason", frb[..]);
+      if cast(string) frb[0..<frn] == "length" { cl[0].oaci_finish_code = 1; }
+      del := jv_get(d, c0, "delta");
+      if del >= 0 && jv_kind(d, del) == JV_OBJECT {
+        cb: [2048] u8;
+        cn := jv_str(d, jv_get(d, del, "content"), cb[..]);
+        if cn > 0 {
+          dummy: [32] u8;
+          if hi_oaci_emit_sealed_frame(cl, cb[0..<cn], cl[0].oaci_chunk_k, false, dummy[..]) {
+            cl[0].oaci_chunk_k += 1;
+            cl[0].oaci_comp_toks += 1;
+          }
+          wipe(cb[..]);
+        }
+      }
+    }
+  }
+  return false;
 }
 
 // Validates and immediately burns Transport B's one-time 256-bit claim token.
@@ -804,8 +1723,10 @@ hi_read_claim_token_stdin :: (out: [] u8) -> int #effects(all) {
 hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, args: [] Args) #effects(all) {
   gw[0] = HiGateway.{};
   gw[0].listener = -1;
+  gw[0].local_listener = -1;
   gw[0].owned_child = -1;
   gw[0].active_slot = -1;
+  gw[0].cached_on_ac = true;
   for i: 0..<HI_MAX_CLIENTS {
     gw[0].clients[i].conn = -1;
     gw[0].clients[i].upstream = -1;
@@ -814,6 +1735,23 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
   gw[0].test_loopback = args_has(args, "--infer-test-loopback");
   gw[0].loopback_proxy_mode = args_has(args, "--infer-bind-loopback");
   gw[0].zdr_mode = args_has(args, "--zdr") || args_has(args, "--infer-zdr");
+  if args_has(args, "--pylon-earn") || args_has(args, "--earn-mode-s1") {
+    gw[0].cfg[0].pylon_earn_enabled = true;
+    gw[0].cfg[0].enabled = true;
+  }
+  if args_has(args, "--pylon-paused") { gw[0].cfg[0].pylon_paused = true; }
+  if args_has(args, "--only-on-ac") { gw[0].cfg[0].only_on_ac = true; }
+  if args_has(args, "--allow-on-battery") { gw[0].cfg[0].only_on_ac = false; }
+  kv_arg := args_value(args, "--local-kv-reserve-pct", "");
+  if kv_arg.count == 0 { kv_arg = args_value(args, "--local-kv-reserve-percent", ""); }
+  if kv_arg.count > 0 {
+    gw[0].cfg[0].local_kv_reserve_pct = q_split_clamp_local_kv_reserve_pct(hs_atoi(kv_arg));
+  }
+  ms_arg := args_value(args, "--max-slots", "");
+  if ms_arg.count > 0 {
+    ms_v := hs_atoi(ms_arg);
+    if ms_v >= 1 && ms_v <= 8 { gw[0].cfg[0].max_slots = ms_v; }
+  }
   if args_has(args, "--infer-enable") || gw[0].test_loopback || gw[0].loopback_proxy_mode { gw[0].cfg[0].enabled = true; }
   port_arg := args_value(args, "--infer-port", "");
   if port_arg.count > 0 {
@@ -869,6 +1807,15 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
   gw[0].listener = fd;
   gw[0].bound_port = cxsock_port(fd);
   gw[0].nbind_ip = hs_set(gw[0].bind_ip[..], bind_ip);
+  if bind_ip != "127.0.0.1" && gw[0].bound_port > 0 {
+    // Also listen on loopback 127.0.0.1:<bound_port> (never 0.0.0.0) so local owner (`LOCAL`)
+    // and local `host-p2p` OACI forwards (`MESH`) share the single resident engine cleanly.
+    for lc: "127.0.0.1" { _ = cxsock_host_push(cast(int) lc); }
+    lfd := cxsock_listen_ip(gw[0].bound_port);
+    if lfd >= 0 { gw[0].local_listener = lfd; }
+  }
+  gw[0].nowner_scope = hi_derive_owner_scope(h, tailnet_srv, gw[0].owner_scope[..]);
+  _ = hi_init_oaci(h, gw);
   uh_arg := args_value(args, "--infer-upstream-host", "");
   if uh_arg == "127.0.0.1" || (uh_arg.count > 0 && uh_arg == bind_ip) {
     gw[0].nupstream_host = hs_set(gw[0].upstream_host[..], uh_arg);
@@ -892,6 +1839,12 @@ hi_close :: (gw: [] HiGateway) #effects(all) {
     _ = cxsock_close(gw[0].listener);
     gw[0].listener = -1;
   }
+  if gw[0].local_listener >= 0 {
+    _ = cxsock_close(gw[0].local_listener);
+    gw[0].local_listener = -1;
+  }
+  wipe(gw[0].oaci_kem_dk[..]);
+  wipe(gw[0].oaci_sig_sk[..]);
   hi_stop_owned_child(gw);
 }
 
@@ -917,31 +1870,58 @@ hi_handle_request :: (
   method := cast(string) cl[0].method[0..<cl[0].nmethod];
   path := cast(string) cl[0].path[0..<cl[0].npath];
   peer_ip := cast(string) cl[0].peer_ip[0..<cl[0].npeer_ip];
+  is_oaci_route := (method == "GET" && path == "/v1/oaci/keys") || (method == "POST" && path == "/v1/oaci/chat/completions");
+  route_class := ifx is_oaci_route then QS_PYLON_ROUTE_OACI else QS_PYLON_ROUTE_CLEARTEXT;
 
-  // Layer 1 admission: same-owner untagged Tailscale peer (or loopback in explicit proxy/test mode)
+  // Layer 1 socket admission:
+  //   - Owner loopback (`127.0.0.1` on `local_listener` or `test_loopback`)
+  //   - Transport B loopback reverse-proxy (`loopback_proxy_mode`)
+  //   - Same-owner Tailscale (`ht_srv_admit_peer`)
+  //   - Public Mode-S1 Pylon OACI (`/v1/oaci/*` ONLY when `pylon_earn_enabled && !loopback_proxy_mode`)
   ref := "";
+  peer_is_admitted_private := false;
   if gw[0].loopback_proxy_mode {
     if peer_ip != "127.0.0.1" { ref = "loopback_proxy_only"; }
-  } else if !(gw[0].test_loopback && peer_ip == "127.0.0.1") {
-    ref = ht_srv_admit_peer(tailnet_srv, peer_ip);
+    else { peer_is_admitted_private = true; }
+  } else if peer_ip == "127.0.0.1" && (gw[0].test_loopback || gw[0].local_listener >= 0) {
+    peer_is_admitted_private = true;
+  } else {
+    tref := ht_srv_admit_peer(tailnet_srv, peer_ip);
+    if tref.count == 0 {
+      peer_is_admitted_private = true;
+    } else if gw[0].cfg[0].pylon_earn_enabled && is_oaci_route {
+      peer_is_admitted_private = false;
+    } else if gw[0].cfg[0].pylon_earn_enabled && path == "/v1/chat/completions" {
+      ref = "mesh_cleartext_refused";
+    } else {
+      ref = tref;
+    }
   }
   if ref.count > 0 {
-    hi_send_err(c, 403, "Forbidden", ref, "Peer not admitted on owner Tailnet.");
+    hi_send_err(c, 403, "Forbidden", ref, "Peer not admitted for requested inference route.");
     hi_close_client(gw, idx); return;
   }
 
-  // Fast capability probe (authenticated by Layer 1 same-owner Tailnet check)
+  // Fast capability probe (restricted to admitted owner loopback / Tailnet peers)
   if method == "GET" && path == "/v1/infer/info" {
-    now_ms := cxsock_now_ms();
-    if now_ms - gw[0].last_probe_ms > 5000 { gw[0].last_probe_ms = now_ms; hi_refresh_status(gw); }
+    if !peer_is_admitted_private {
+      hi_send_err(c, 403, "Forbidden", "forbidden", "Gateway telemetry requires private owner or Tailnet admission.");
+      hi_close_client(gw, idx); return;
+    }
+    now_info_ms := cxsock_now_ms();
+    if now_info_ms - gw[0].last_probe_ms > 5000 { gw[0].last_probe_ms = now_info_ms; hi_refresh_status(gw); }
     ib: [4096] u8; in_len := hi_write_info_json(h, gw, fl, ib[..]);
     if in_len > 0 { hi_send_json(c, 200, "OK", cast(string) ib[0..<in_len]); }
     else { hi_send_err(c, 500, "Internal Server Error", "encode_error", "Failed to serialize info."); }
     hi_close_client(gw, idx); return;
   }
 
-  // Same-owner Tailscale or Transport B one-time claim token `infer_only` grant bootstrap (issues HA_INFER only; zero fs/shell rights!)
+  // Same-owner Tailscale / loopback or Transport B one-time claim token `infer_only` grant bootstrap (issues HA_INFER only; zero fs/shell rights!)
   if method == "POST" && path == "/v1/infer/grant" {
+    if !peer_is_admitted_private {
+      hi_send_err(c, 403, "Forbidden", "forbidden", "Grant bootstrap requires owner loopback or Tailnet admission.");
+      hi_close_client(gw, idx); return;
+    }
     if gw[0].loopback_proxy_mode {
       ct_b: [128] u8;
       ct_hdr := hi_http_header(hdrs, "X-OA-Claim-Token", ct_b[..]);
@@ -957,11 +1937,21 @@ hi_handle_request :: (
       hi_close_client(gw, idx); return;
     }
     d := dv[0];
-    dev_b: [64] u8; lbl_b: [80] u8;
+    dev_b: [64] u8; lbl_b: [80] u8; scp_b: [32] u8;
     dn := hs_jstr(d, 0, "device", dev_b[..]);
     ln := hs_jstr(d, 0, "label", lbl_b[..]);
+    sn := hs_jstr(d, 0, "scope", scp_b[..]);
     device := cast(string) dev_b[0..<dn];
-    label := ifx ln > 0 then cast(string) lbl_b[0..<ln] else "Tailscale Peer";
+    raw_lbl := ifx ln > 0 then cast(string) lbl_b[0..<ln] else "Tailscale Peer";
+    want_tailnet_tier := cast(string) scp_b[0..<sn] == "tailnet" || hs_prefix(raw_lbl, "tailnet:");
+    eff_lbl_b: [80] u8; eln := 0;
+    if want_tailnet_tier && !hs_prefix(raw_lbl, "tailnet:") {
+      eln = hs_cat(eff_lbl_b[..], 0, "tailnet:");
+      eln = hs_cat(eff_lbl_b[..], eln, raw_lbl);
+    } else {
+      eln = hs_set(eff_lbl_b[..], raw_lbl);
+    }
+    label := cast(string) eff_lbl_b[0..<eln];
     if !hs_hex64(device) {
       hi_send_err(c, 400, "Bad Request", "malformed", "Invalid 64-hex device pubkey.");
       hi_close_client(gw, idx); return;
@@ -970,8 +1960,11 @@ hi_handle_request :: (
     now_s := hs_now();
     gi := -1;
     for i: 0..<st[0].ng {
-      g := st[0].grants[i]; gd := g.device;
-      if !g.revoked && g.infer_only && cast(string) gd[..] == device && hs_current(st, i, now_s) { gi = i; break; }
+      g := st[0].grants[i]; gd := g.device; gl := cast(string) g.label[0..<g.nlabel];
+      g_is_tail := hs_prefix(gl, "tailnet:");
+      if !g.revoked && g.infer_only && cast(string) gd[..] == device && g_is_tail == want_tailnet_tier && hs_current(st, i, now_s) {
+        gi = i; break;
+      }
     }
     if gi < 0 {
       gb: [64] u8; gid := hs_random_hex(32, gb[..]);
@@ -996,6 +1989,7 @@ hi_handle_request :: (
     jo_key(o[..], "grantId"); jo_str(o[..], gid_s);
     jo_key(o[..], "epoch"); jo_int(o[..], grec.epoch);
     jo_key(o[..], "expiresAtMs"); jo_int(o[..], grec.expires * 1000);
+    jo_key(o[..], "tier"); jo_str(o[..], ifx want_tailnet_tier || peer_ip != "127.0.0.1" || gw[0].loopback_proxy_mode then "trusted" else "local");
     jo_key(o[..], "rights"); jo_arr(o[..]); jo_str(o[..], "infer"); jo_end(o[..]);
     jo_key(o[..], "grantSecretHex"); jo_str(o[..], cast(string) sec_hex[..]);
     jo_end(o[..]);
@@ -1003,20 +1997,206 @@ hi_handle_request :: (
     hi_close_client(gw, idx); return;
   }
 
-  // Layer 2 admission: signed NIP-HOST HA_INFER grant + ±60s timestamp + replay ring + HMAC-SHA256
   now_ms := cxproc_wall_us() / 1000;
-  ng := [1] int.[0]; nd := [1] int.[0]; ep := [1] int.[0]; nr := [1] int.[0];
-  auth_err := hi_verify_signed_request(
-    h, gw, st, statebuf, method, path, hdrs, body, now_ms,
-    cl[0].grant_id[..], ng[..], cl[0].device[..], nd[..], ep[..], cl[0].req_id[..], nr[..]
-  );
-  if auth_err.count > 0 {
-    hi_send_err(c, 403, "Forbidden", auth_err, "Signed NIP-HOST infer grant verification failed.");
+
+  // OACI key-discovery route (`GET /v1/oaci/keys`) — available publicly when Mode-S1 Pylon Earn Mode is enabled,
+  // or to signed `HA_INFER` peers when private-only.
+  if method == "GET" && path == "/v1/oaci/keys" {
+    if !gw[0].cfg[0].pylon_earn_enabled {
+      ng_k := [1] int.[0]; nd_k := [1] int.[0]; ep_k := [1] int.[0]; nr_k := [1] int.[0];
+      ga: [64] u8; da: [64] u8; ra: [96] u8;
+      aerr := hi_verify_signed_request(h, gw, st, statebuf, method, path, hdrs, body, now_ms, ga[..], ng_k[..], da[..], nd_k[..], ep_k[..], ra[..], nr_k[..]);
+      if aerr.count > 0 {
+        hi_send_err(c, 403, "Forbidden", "pylon_disabled", "Mode-S1 Pylon Earn Mode is disabled.");
+        hi_close_client(gw, idx); return;
+      }
+    }
+    kb: [4096] u8; kn := hi_write_oaci_keys_json(gw, kb[..]);
+    if kn > 0 { hi_send_json(c, 200, "OK", cast(string) kb[0..<kn]); }
+    else { hi_send_err(c, 503, "Service Unavailable", "oaci_not_ready", "OACI Tier-1 key bundle unavailable."); }
     hi_close_client(gw, idx); return;
   }
-  cl[0].ngrant_id = ng[0]; cl[0].ndevice = nd[0]; cl[0].grant_epoch = ep[0]; cl[0].nreq_id = nr[0];
-  sk_b: [96] u8; sk := hi_http_header(hdrs, "X-OA-Session-Key", sk_b[..]);
-  cl[0].nsession_key = hs_set(cl[0].session_key[..], sk);
+
+  // Layer 2 multi-mesh peer tier classification (`LOCAL > TRUSTED > MESH`) via `#authority` `q_split_classify_pylon_peer_tier`.
+  // Any client-supplied `X-Psionic-*` or `X-Mesh-*` headers are ignored here and stripped on upstream forwarding.
+  sig_probe_b: [128] u8;
+  sig_probe := hi_http_header(hdrs, "X-OA-Signature", sig_probe_b[..]);
+  if sig_probe.count > 0 {
+    if !peer_is_admitted_private {
+      hi_send_err(c, 403, "Forbidden", "forbidden", "Signed HA_INFER grants are restricted to owner loopback or Tailnet.");
+      hi_close_client(gw, idx); return;
+    }
+    ng := [1] int.[0]; nd := [1] int.[0]; ep := [1] int.[0]; nr := [1] int.[0];
+    auth_err := hi_verify_signed_request(
+      h, gw, st, statebuf, method, path, hdrs, body, now_ms,
+      cl[0].grant_id[..], ng[..], cl[0].device[..], nd[..], ep[..], cl[0].req_id[..], nr[..]
+    );
+    if auth_err.count > 0 {
+      hi_send_err(c, 403, "Forbidden", auth_err, "Signed NIP-HOST infer grant verification failed.");
+      hi_close_client(gw, idx); return;
+    }
+    cl[0].ngrant_id = ng[0]; cl[0].ndevice = nd[0]; cl[0].grant_epoch = ep[0]; cl[0].nreq_id = nr[0];
+    sk_b: [96] u8; sk := hi_http_header(hdrs, "X-OA-Session-Key", sk_b[..]);
+    cl[0].nsession_key = hs_set(cl[0].session_key[..], sk);
+
+    grant_forces_trusted := false;
+    gid_lookup := cast(string) cl[0].grant_id[0..<cl[0].ngrant_id];
+    for gi: 0..<st[0].ng {
+      gg := st[0].grants[gi];
+      if cast(string) gg.grant[..] == gid_lookup {
+        if hs_prefix(cast(string) gg.label[0..<gg.nlabel], "tailnet:") { grant_forces_trusted = true; }
+        break;
+      }
+    }
+    is_owner_loopback := peer_ip == "127.0.0.1" && !gw[0].loopback_proxy_mode && !grant_forces_trusted;
+    is_admitted_tailnet := !is_owner_loopback;
+    tier := q_split_classify_pylon_peer_tier(is_owner_loopback, is_admitted_tailnet, true, gw[0].cfg[0].pylon_earn_enabled, route_class);
+    if tier == QS_TIER_DENY {
+      hi_send_err(c, 403, "Forbidden", "forbidden", "Peer tier denied by routing authority.");
+      hi_close_client(gw, idx); return;
+    }
+    cl[0].req_tier = tier;
+    if tier == QS_TIER_LOCAL {
+      cl[0].nscope_id = hs_set(cl[0].scope_id[..], "local-owner");
+    } else {
+      os_s := ifx gw[0].nowner_scope > 0 then cast(string) gw[0].owner_scope[0..<gw[0].nowner_scope] else "tailnet-owner";
+      cl[0].nscope_id = hs_set(cl[0].scope_id[..], os_s);
+    }
+  } else {
+    // Unsigned request: fail-closed UNLESS Mode-S1 Pylon Earn Mode admits `/v1/oaci/chat/completions` as `MESH`!
+    tier := q_split_classify_pylon_peer_tier(false, false, false, gw[0].cfg[0].pylon_earn_enabled, route_class);
+    if tier != QS_TIER_MESH {
+      err_code := ifx gw[0].cfg[0].pylon_earn_enabled && path == "/v1/chat/completions" then "mesh_cleartext_refused" else "missing_right";
+      err_msg := ifx err_code == "mesh_cleartext_refused"
+        then "Plain cleartext /v1/chat/completions is forbidden for mesh peers; use OACI /v1/oaci/chat/completions."
+        else "Signed NIP-HOST infer grant verification failed.";
+      hi_send_err(c, 403, "Forbidden", err_code, err_msg);
+      hi_close_client(gw, idx); return;
+    }
+    cl[0].req_tier = QS_TIER_MESH;
+    cl[0].nscope_id = hs_set(cl[0].scope_id[..], "public-pylon-mesh");
+    cl[0].nsession_key = 0;
+  }
+
+  // Handle `POST /v1/oaci/chat/completions` (`MESH` public Mode-S1 Pylon OR `LOCAL`/`TRUSTED` blind inference)
+  if method == "POST" && path == "/v1/oaci/chat/completions" {
+    if fl[0].draining {
+      hi_send_oaci_refusal(c, 503, "draining", "");
+      hi_close_client(gw, idx); return;
+    }
+    act_ot := hi_active_owner_or_trusted(gw);
+    q_ot := hi_queued_owner_or_trusted(gw);
+    act_m := hi_active_or_queued_mesh(gw);
+    free_s := hi_free_slots(gw);
+    on_ac := hi_is_on_ac_power(gw);
+
+    if cl[0].req_tier == QS_TIER_MESH {
+      // Allow up to `max_queue` concurrent `MESH` OACI requests to pipeline ONLY while owner/trusted is completely idle (`act_ot == 0 && q_ot == 0`).
+      eff_free := ifx free_s > 0 then free_s else ifx act_ot == 0 && q_ot == 0 && hi_queue_depth(gw) < gw[0].cfg[0].max_queue then 1 else 0;
+      verdict := q_split_admit_pylon_turn(
+        QS_TIER_MESH, QS_PYLON_ROUTE_OACI, eff_free, act_ot, q_ot, act_m,
+        gw[0].cfg[0].pylon_paused, gw[0].cfg[0].only_on_ac, on_ac
+      );
+      if verdict != QS_PYLON_ADMIT_ALLOW {
+        rcode := "pylon_owner_busy";
+        rstat := 503;
+        if verdict == QS_PYLON_REFUSE_PAUSED { rcode = "pylon_paused"; }
+        else if verdict == QS_PYLON_REFUSE_ON_BATTERY { rcode = "pylon_on_battery"; }
+        else if verdict == QS_PYLON_REFUSE_FORBIDDEN { rcode = "forbidden"; rstat = 403; }
+        hi_send_oaci_refusal(c, rstat, rcode, "");
+        hi_close_client(gw, idx); return;
+      }
+    } else if free_s == 0 && act_m > 0 {
+      _ = hi_preempt_mesh_streams(gw, "pylon_owner_preempted");
+      free_s = hi_free_slots(gw);
+    }
+
+    oaci_st := [1] int.[400];
+    oaci_err := hi_oaci_prepare_request(gw, idx, body, now_ms, oaci_st[..]);
+    if oaci_err.count > 0 {
+      hi_send_oaci_refusal(c, oaci_st[0], oaci_err, "");
+      hi_close_client(gw, idx); return;
+    }
+
+    hi_write_all(c, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: close\r\nX-OA-Gateway: openagents-host-infer/1\r\n\r\n");
+    cl[0].sse_hdr_sent = true;
+
+    if hi_free_slots(gw) == 0 {
+      qd := hi_queue_depth(gw);
+      if qd >= gw[0].cfg[0].max_queue {
+        rid_q := cast(string) cl[0].req_id[0..<cl[0].nreq_id];
+        hi_write_all(c, "data: {\"type\":\"blind_refusal\",\"blind_refusal\":{\"request_id\":\"");
+        hi_write_all(c, rid_q);
+        hi_write_all(c, "\",\"reason\":\"queue_full\"}}\n\n");
+        hi_close_client(gw, idx); return;
+      }
+      gw[0].next_queue_seq += 1;
+      cl[0].queue_seq = gw[0].next_queue_seq;
+      cl[0].state = HI_CSTATE_QUEUED;
+      cl[0].up_hdr_skipped = false;
+      hi_write_all(c, ": oaci-queued\n\n");
+      return;
+    }
+
+    if !hi_begin_proxy(gw, idx, "/v1/chat/completions") {
+      rid_u := cast(string) cl[0].req_id[0..<cl[0].nreq_id];
+      hi_write_all(c, "data: {\"type\":\"blind_refusal\",\"blind_refusal\":{\"request_id\":\"");
+      hi_write_all(c, rid_u);
+      hi_write_all(c, "\",\"reason\":\"upstream_offline\"}}\n\n");
+      hi_close_client(gw, idx);
+    }
+    return;
+  }
+
+  // Strictly block `MESH` tier from reaching any management or cleartext route below (defense in depth)
+  if cl[0].req_tier < QS_TIER_TRUSTED {
+    hi_send_err(c, 403, "Forbidden", "forbidden", "Management and cleartext routes require LOCAL or TRUSTED tier.");
+    hi_close_client(gw, idx); return;
+  }
+
+  // POST /v1/infer/pylon — authenticated live Mode-S1 Pylon policy & AC/pause control (`OO-03`)
+  if method == "POST" && path == "/v1/infer/pylon" {
+    nodes: [256] JvNode; dv: [1] Jv;
+    if jv_parse(dv[..], body, nodes[..]) && jv_kind(dv[0], 0) == JV_OBJECT {
+      d := dv[0];
+      ee_n := jv_get(d, 0, "earnEnabled");
+      if ee_n >= 0 && (jv_kind(d, ee_n) == JV_TRUE || jv_kind(d, ee_n) == JV_FALSE) {
+        gw[0].cfg[0].pylon_earn_enabled = jv_kind(d, ee_n) == JV_TRUE;
+      }
+      pa_n := jv_get(d, 0, "paused");
+      if pa_n >= 0 && (jv_kind(d, pa_n) == JV_TRUE || jv_kind(d, pa_n) == JV_FALSE) {
+        gw[0].cfg[0].pylon_paused = jv_kind(d, pa_n) == JV_TRUE;
+      }
+      ac_n := jv_get(d, 0, "onlyOnAc");
+      if ac_n >= 0 && (jv_kind(d, ac_n) == JV_TRUE || jv_kind(d, ac_n) == JV_FALSE) {
+        gw[0].cfg[0].only_on_ac = jv_kind(d, ac_n) == JV_TRUE;
+      }
+      sim_n := jv_get(d, 0, "simulatedAcPower");
+      if sim_n >= 0 {
+        if jv_kind(d, sim_n) == JV_NULL {
+          gw[0].simulated_ac_set = false;
+        } else if jv_kind(d, sim_n) == JV_TRUE || jv_kind(d, sim_n) == JV_FALSE {
+          gw[0].simulated_ac_set = true;
+          gw[0].simulated_ac_power = jv_kind(d, sim_n) == JV_TRUE;
+        }
+      }
+      kv_n := jv_get(d, 0, "localKvReservePct");
+      if kv_n >= 0 && jv_kind(d, kv_n) == JV_NUMBER {
+        gw[0].cfg[0].local_kv_reserve_pct = q_split_clamp_local_kv_reserve_pct(jv_int(d, kv_n, QS_DEFAULT_LOCAL_KV_RESERVE_PCT));
+      }
+      if !gw[0].test_loopback { _ = hi_cfg_save(gw[0].cfg[..]); }
+    }
+    on_ac_now := hi_is_on_ac_power(gw);
+    if !gw[0].cfg[0].pylon_earn_enabled ||
+       q_split_should_evict_active_mesh(gw[0].cfg[0].pylon_paused, gw[0].cfg[0].only_on_ac, on_ac_now, hi_queued_owner_or_trusted(gw) > 0) {
+      ev_reason := ifx gw[0].cfg[0].pylon_paused then "pylon_paused" else ifx !on_ac_now && gw[0].cfg[0].only_on_ac then "pylon_on_battery" else "pylon_disabled";
+      _ = hi_preempt_mesh_streams(gw, ev_reason);
+    }
+    ib_p: [4096] u8; in_p := hi_write_info_json(h, gw, fl, ib_p[..]);
+    if in_p > 0 { hi_send_json(c, 200, "OK", cast(string) ib_p[0..<in_p]); }
+    else { hi_send_err(c, 500, "Internal Server Error", "encode_error", "Failed to serialize info."); }
+    hi_close_client(gw, idx); return;
+  }
 
   // POST /v1/infer/cancel — immediate remote decode abort
   if method == "POST" && path == "/v1/infer/cancel" {
@@ -1039,6 +2219,9 @@ hi_handle_request :: (
     if jv_parse(dv[..], body, nodes[..]) && jv_kind(dv[0], 0) == JV_OBJECT {
       force = jv_kind(dv[0], jv_get(dv[0], 0, "force")) == JV_TRUE;
     }
+    if hi_active_or_queued_mesh(gw) > 0 {
+      _ = hi_preempt_mesh_streams(gw, "pylon_owner_preempted");
+    }
     if hi_has_active_or_queued(gw) && !force {
       hi_send_err(c, 409, "Conflict", "gpu_busy", "Active inference turn in progress.");
       hi_close_client(gw, idx); return;
@@ -1048,7 +2231,7 @@ hi_handle_request :: (
     hi_close_client(gw, idx); return;
   }
 
-  // POST /v1/infer/ensure — verify/wake loopback psionic-qwen4-serve
+  // POST /v1/infer/ensure — verify/wake loopback psionic-qwen4-serve (with `--local-kv-reserve-percent 35` & `Snapshot A`)
   if method == "POST" && path == "/v1/infer/ensure" {
     if fl[0].draining {
       hi_send_err(c, 503, "Service Unavailable", "draining", "Inference host is draining for maintenance.");
@@ -1056,7 +2239,13 @@ hi_handle_request :: (
     }
     hi_refresh_status(gw);
     st_s := cast(string) gw[0].state_label[0..<gw[0].nstate_label];
-    if st_s == "ready" || st_s == "busy" {
+    if st_s != "ready" && st_s != "busy" {
+      if hi_spawn_owned_sidecar(gw) {
+        hi_refresh_status(gw);
+        st_s = cast(string) gw[0].state_label[0..<gw[0].nstate_label];
+      }
+    }
+    if st_s == "ready" || st_s == "busy" || st_s == "starting" {
       ib: [4096] u8; in_len := hi_write_info_json(h, gw, fl, ib[..]);
       hi_send_json(c, 200, "OK", cast(string) ib[0..<in_len]);
     } else {
@@ -1110,8 +2299,11 @@ hi_handle_request :: (
     return;
   }
 
-  // POST /v1/prefix-prewarm — yield immediately when GPU holds an active/queued turn
+  // POST /v1/prefix-prewarm — preempt MESH if needed; yield only when an owner/trusted turn holds the GPU
   if method == "POST" && path == "/v1/prefix-prewarm" {
+    if hi_active_or_queued_mesh(gw) > 0 {
+      _ = hi_preempt_mesh_streams(gw, "pylon_owner_preempted");
+    }
     if hi_has_active_or_queued(gw) {
       hi_send_err(c, 409, "Conflict", "gpu_busy", "GPU slot busy with active inference turn.");
       hi_close_client(gw, idx); return;
@@ -1126,6 +2318,9 @@ hi_handle_request :: (
 
   // POST /v1/infer/qualify — proxy to /qualify
   if method == "POST" && path == "/v1/infer/qualify" {
+    if hi_active_or_queued_mesh(gw) > 0 {
+      _ = hi_preempt_mesh_streams(gw, "pylon_owner_preempted");
+    }
     cl[0].is_chat = false;
     if !hi_begin_proxy(gw, idx, "/qualify") {
       hi_send_err(c, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
@@ -1134,14 +2329,28 @@ hi_handle_request :: (
     return;
   }
 
-  // POST /v1/chat/completions — FIFO GPU slot scheduler + zero-buffering SSE proxy
+  // POST /v1/chat/completions — priority GPU slot scheduler (`LOCAL > TRUSTED > MESH` with `< 5 ms` MESH preemption)
   if method == "POST" && path == "/v1/chat/completions" {
     if fl[0].draining {
       hi_send_err(c, 503, "Service Unavailable", "draining", "Inference host is draining.");
       hi_close_client(gw, idx); return;
     }
     cl[0].is_chat = true;
-    if gw[0].active_slot >= 0 {
+    verdict := q_split_admit_pylon_turn(
+      cl[0].req_tier,
+      QS_PYLON_ROUTE_CLEARTEXT,
+      hi_free_slots(gw),
+      hi_active_owner_or_trusted(gw),
+      hi_queued_owner_or_trusted(gw),
+      hi_active_or_queued_mesh(gw),
+      gw[0].cfg[0].pylon_paused,
+      gw[0].cfg[0].only_on_ac,
+      hi_is_on_ac_power(gw)
+    );
+    if verdict == QS_PYLON_ADMIT_PREEMPT_MESH || hi_active_or_queued_mesh(gw) > 0 {
+      _ = hi_preempt_mesh_streams(gw, "pylon_owner_preempted");
+    }
+    if hi_free_slots(gw) == 0 {
       qd := hi_queue_depth(gw);
       if qd >= gw[0].cfg[0].max_queue {
         hi_send_err(c, 429, "Too Many Requests", "queue_full", "Inference GPU queue is full.");
@@ -1170,6 +2379,38 @@ hi_handle_request :: (
   hi_close_client(gw, idx);
 }
 
+hi_accept_listener :: (gw: [] HiGateway, lfd: int, now_ms: int) -> bool #effects(all) {
+  if lfd < 0 { return false; }
+  nc := cxsock_accept(lfd, 0);
+  if nc < 0 { return false; }
+  placed := false;
+  for i: 0..<HI_MAX_CLIENTS {
+    if gw[0].clients[i].state == HI_CSTATE_IDLE {
+      gw[0].clients[i].state = HI_CSTATE_READREQ;
+      gw[0].clients[i].conn = nc;
+      gw[0].clients[i].upstream = -1;
+      gw[0].clients[i].blen = 0;
+      gw[0].clients[i].hdr_end = -1;
+      gw[0].clients[i].content_len = 0;
+      gw[0].clients[i].is_chat = false;
+      gw[0].clients[i].is_oaci = false;
+      gw[0].clients[i].noaci_sse_line = 0;
+      gw[0].clients[i].last_activity_ms = now_ms;
+      plen := cxsock_peer_ip(nc);
+      if plen > gw[0].clients[i].peer_ip.count { plen = gw[0].clients[i].peer_ip.count; }
+      for k: 0..<plen { gw[0].clients[i].peer_ip[k] = cast(u8) cxsock_peer_byte(nc, k); }
+      gw[0].clients[i].npeer_ip = plen;
+      placed = true;
+      break;
+    }
+  }
+  if !placed {
+    hi_send_err(nc, 503, "Service Unavailable", "busy", "Max inference connections reached.");
+    _ = cxsock_close(nc);
+  }
+  return true;
+}
+
 // Per-tick non-blocking driver wired into `hs_serve`.
 hi_tick :: (
   h: [] HsHost,
@@ -1179,45 +2420,42 @@ hi_tick :: (
   st: [] HsState,
   statebuf: [] u8
 ) -> bool #effects(all) {
-  if gw[0].listener < 0 { return false; }
+  if gw[0].listener < 0 && gw[0].local_listener < 0 { return false; }
   did := false;
   now_ms := cxsock_now_ms();
 
-  // 1. Accept incoming Tailscale connections
-  nc := cxsock_accept(gw[0].listener, 0);
-  if nc >= 0 {
-    did = true;
-    placed := false;
-    for i: 0..<HI_MAX_CLIENTS {
-      if gw[0].clients[i].state == HI_CSTATE_IDLE {
-        gw[0].clients[i].state = HI_CSTATE_READREQ;
-        gw[0].clients[i].conn = nc;
-        gw[0].clients[i].upstream = -1;
-        gw[0].clients[i].blen = 0;
-        gw[0].clients[i].hdr_end = -1;
-        gw[0].clients[i].content_len = 0;
-        gw[0].clients[i].last_activity_ms = now_ms;
-        plen := cxsock_peer_ip(nc);
-        if plen > gw[0].clients[i].peer_ip.count { plen = gw[0].clients[i].peer_ip.count; }
-        for k: 0..<plen { gw[0].clients[i].peer_ip[k] = cast(u8) cxsock_peer_byte(nc, k); }
-        gw[0].clients[i].npeer_ip = plen;
-        placed = true;
-        break;
-      }
-    }
-    if !placed {
-      hi_send_err(nc, 503, "Service Unavailable", "busy", "Max inference connections reached.");
-      _ = cxsock_close(nc);
+  // 1. Accept incoming Tailscale + loopback owner/mesh connections
+  if hi_accept_listener(gw, gw[0].listener, now_ms) { did = true; }
+  if hi_accept_listener(gw, gw[0].local_listener, now_ms) { did = true; }
+
+  // 1b. Enforce live AC-power / pause / owner-queue eviction on active MESH streams
+  if hi_active_or_queued_mesh(gw) > 0 {
+    on_ac := hi_is_on_ac_power(gw);
+    if q_split_should_evict_active_mesh(
+      gw[0].cfg[0].pylon_paused,
+      gw[0].cfg[0].only_on_ac,
+      on_ac,
+      hi_queued_owner_or_trusted(gw) > 0
+    ) {
+      ev_r := ifx gw[0].cfg[0].pylon_paused then "pylon_paused" else ifx !on_ac && gw[0].cfg[0].only_on_ac then "pylon_on_battery" else "pylon_owner_preempted";
+      if hi_preempt_mesh_streams(gw, ev_r) > 0 { did = true; }
     }
   }
 
-  // 2. Promote next FIFO queued chat turn once active GPU slot clears
-  if gw[0].active_slot < 0 {
+  // 2. Promote next priority queued chat turn (`LOCAL > TRUSTED > MESH`) once GPU slot is free
+  if hi_free_slots(gw) > 0 {
     nxt := hi_next_queued_slot(gw);
     if nxt >= 0 {
       did = true;
       if !hi_begin_proxy(gw, nxt, "/v1/chat/completions") {
-        hi_send_err(gw[0].clients[nxt].conn, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
+        if gw[0].clients[nxt].is_oaci {
+          rid_n := cast(string) gw[0].clients[nxt].req_id[0..<gw[0].clients[nxt].nreq_id];
+          hi_write_all(gw[0].clients[nxt].conn, "data: {\"type\":\"blind_refusal\",\"blind_refusal\":{\"request_id\":\"");
+          hi_write_all(gw[0].clients[nxt].conn, rid_n);
+          hi_write_all(gw[0].clients[nxt].conn, "\",\"reason\":\"upstream_offline\"}}\n\n");
+        } else {
+          hi_send_err(gw[0].clients[nxt].conn, 503, "Service Unavailable", "upstream_offline", "psionic-qwen4-serve unreachable.");
+        }
         hi_close_client(gw, nxt);
       }
     }
@@ -1264,8 +2502,8 @@ hi_tick :: (
 
     if cst == HI_CSTATE_PROXY {
       up := gw[0].clients[i].upstream;
-      // Live revocation check every <= 150 ms so revoked devices abort immediately
-      if now_ms - gw[0].clients[i].last_grant_check_ms >= 150 {
+      // Live revocation check every <= 150 ms for NIP-HOST grant-authenticated clients
+      if gw[0].clients[i].req_tier >= QS_TIER_TRUSTED && now_ms - gw[0].clients[i].last_grant_check_ms >= 150 {
         gw[0].clients[i].last_grant_check_ms = now_ms;
         hs_load(st, statebuf);
         gid := cast(string) gw[0].clients[i].grant_id[0..<gw[0].clients[i].ngrant_id];
@@ -1281,14 +2519,63 @@ hi_tick :: (
         hi_close_client(gw, i);
         continue;
       }
-      // Forward upstream SSE / response chunks with zero buffering (stripping duplicate upstream HTTP headers if oa_queue SSE headers were already sent)
+      // Forward upstream SSE / response chunks
       ug := cxsock_read(up, 0);
       if ug > 0 {
         did = true;
         gw[0].clients[i].up_resp_started = true;
         gw[0].clients[i].last_activity_ms = now_ms;
         gw[0].clients[i].last_keepalive_ms = now_ms;
-        if gw[0].clients[i].up_hdr_skipped {
+        if gw[0].clients[i].is_oaci {
+          closed_oaci := false;
+          for b: 0..<ug {
+            ch := cast(u8) cxsock_byte(up, b);
+            if !gw[0].clients[i].up_hdr_skipped {
+              if gw[0].clients[i].nup_hdr < gw[0].clients[i].up_hdr_buf.count {
+                gw[0].clients[i].up_hdr_buf[gw[0].clients[i].nup_hdr] = ch;
+                gw[0].clients[i].nup_hdr += 1;
+                hn := gw[0].clients[i].nup_hdr;
+                if hn >= 4 &&
+                   gw[0].clients[i].up_hdr_buf[hn - 4] == '\r' &&
+                   gw[0].clients[i].up_hdr_buf[hn - 3] == '\n' &&
+                   gw[0].clients[i].up_hdr_buf[hn - 2] == '\r' &&
+                   gw[0].clients[i].up_hdr_buf[hn - 1] == '\n' {
+                  gw[0].clients[i].up_hdr_skipped = true;
+                  hdr_line := cast(string) gw[0].clients[i].up_hdr_buf[0..<hn];
+                  if !hs_prefix(hdr_line, "HTTP/1.1 200") && !hs_prefix(hdr_line, "HTTP/1.0 200") {
+                    rid_e := cast(string) gw[0].clients[i].req_id[0..<gw[0].clients[i].nreq_id];
+                    hi_write_all(c, "data: {\"type\":\"blind_refusal\",\"blind_refusal\":{\"request_id\":\"");
+                    hi_write_all(c, rid_e);
+                    hi_write_all(c, "\",\"reason\":\"upstream_busy\"}}\n\n");
+                    gw[0].clients[i].is_oaci = false;
+                    hi_close_client(gw, i);
+                    closed_oaci = true;
+                    break;
+                  }
+                }
+              } else {
+                gw[0].clients[i].up_hdr_skipped = true;
+              }
+            } else if ch == '\n' {
+              ln_len := gw[0].clients[i].noaci_sse_line;
+              gw[0].clients[i].noaci_sse_line = 0;
+              if ln_len > 0 {
+                line_s := cast(string) gw[0].clients[i].oaci_sse_line[0..<ln_len];
+                if hi_oaci_handle_upstream_sse_line(gw[0].clients[i..<i + 1], line_s) {
+                  hi_oaci_emit_terminal_receipt(gw, gw[0].clients[i..<i + 1]);
+                  gw[0].clients[i].is_oaci = false;
+                  hi_close_client(gw, i);
+                  closed_oaci = true;
+                  break;
+                }
+              }
+            } else if ch != '\r' && gw[0].clients[i].noaci_sse_line < HI_OACI_LINE_BUF {
+              gw[0].clients[i].oaci_sse_line[gw[0].clients[i].noaci_sse_line] = ch;
+              gw[0].clients[i].noaci_sse_line += 1;
+            }
+          }
+          if closed_oaci { continue; }
+        } else if gw[0].clients[i].up_hdr_skipped {
           for b: 0..<ug { _ = cxsock_write(c, cxsock_byte(up, b)); }
           _ = cxsock_flush(c, 2000);
         } else {
@@ -1316,9 +2603,18 @@ hi_tick :: (
         }
       } else if ug != -2 {
         // Upstream EOF / close
+        if gw[0].clients[i].is_oaci && gw[0].clients[i].up_hdr_skipped {
+          if gw[0].clients[i].noaci_sse_line > 0 {
+            ln_rem := gw[0].clients[i].noaci_sse_line;
+            gw[0].clients[i].noaci_sse_line = 0;
+            _ = hi_oaci_handle_upstream_sse_line(gw[0].clients[i..<i + 1], cast(string) gw[0].clients[i].oaci_sse_line[0..<ln_rem]);
+          }
+          hi_oaci_emit_terminal_receipt(gw, gw[0].clients[i..<i + 1]);
+          gw[0].clients[i].is_oaci = false;
+        }
         hi_close_client(gw, i);
       } else if gw[0].clients[i].is_chat && gw[0].clients[i].up_resp_started && now_ms - gw[0].clients[i].last_keepalive_ms >= HI_KEEPALIVE_MS {
-        // Emit SSE keepalive comment during long prefill pauses
+        // Emit SSE keepalive comment during long prefill pauses (`:` comment is safe for both OpenAI SSE and OACI SSE)
         gw[0].clients[i].last_keepalive_ms = now_ms;
         hi_write_all(c, ": oa-keepalive\n\n");
       }
@@ -1335,7 +2631,7 @@ hi_tick :: (
   return did;
 }
 
-// CLI subcommand handler: `openagents-host infer enable|disable|status|pull|qualify|unload`
+// CLI subcommand handler: `openagents-host infer enable|disable|pause|resume|status|pull|qualify|unload`
 hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   cfg: [1] HiConfig;
   _ = hi_cfg_load(cfg[..]);
@@ -1348,6 +2644,13 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
     cfg[0].enabled = true;
     cfg[0].tailnet_only = !args_has(args, "--allow-non-tailnet");
     if args_has(args, "--https") { cfg[0].https_serve = true; }
+    if args_has(args, "--pylon-earn") || args_has(args, "--earn-mode-s1") { cfg[0].pylon_earn_enabled = true; }
+    if args_has(args, "--disable-pylon-earn") { cfg[0].pylon_earn_enabled = false; }
+    if args_has(args, "--only-on-ac") { cfg[0].only_on_ac = true; }
+    if args_has(args, "--allow-on-battery") { cfg[0].only_on_ac = false; }
+    kv_s := args_value(args, "--local-kv-reserve-pct", "");
+    if kv_s.count == 0 { kv_s = args_value(args, "--local-kv-reserve-percent", ""); }
+    if kv_s.count > 0 { cfg[0].local_kv_reserve_pct = q_split_clamp_local_kv_reserve_pct(hs_atoi(kv_s)); }
     p_s := args_value(args, "--port", "");
     if p_s.count > 0 { p := hs_atoi(p_s); if p >= 1 && p <= 65535 { cfg[0].port = p; } }
     up_s := args_value(args, "--upstream-port", "");
@@ -1355,7 +2658,21 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
     iu_s := args_value(args, "--idle-unload-min", "");
     if iu_s.count > 0 { iu := hs_atoi(iu_s); if iu >= 0 && iu <= 1440 { cfg[0].idle_unload_min = iu; } }
     if !hi_cfg_save(cfg[..]) { tool_errln("openagents-host infer: failed to write infer.json"); return 1; }
-    hs_outln("Inference gateway enabled (Tailscale-only). Restart or run `openagents-host serve --tailnet-listen` to bind.");
+    hs_outln("Inference gateway enabled. Restart or run `openagents-host serve --tailnet-listen` to bind.");
+    return 0;
+  }
+
+  if sub == "pause" {
+    cfg[0].pylon_paused = true;
+    if !hi_cfg_save(cfg[..]) { tool_errln("openagents-host infer: failed to write infer.json"); return 1; }
+    hs_outln("Mode-S1 Pylon Earn Mode paused (LOCAL and TRUSTED traffic unaffected).");
+    return 0;
+  }
+
+  if sub == "resume" {
+    cfg[0].pylon_paused = false;
+    if !hi_cfg_save(cfg[..]) { tool_errln("openagents-host infer: failed to write infer.json"); return 1; }
+    hs_outln("Mode-S1 Pylon Earn Mode resumed.");
     return 0;
   }
 
@@ -1369,7 +2686,8 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   if sub == "status" || sub == "" {
     h: [1] HsHost;
     _ = hs_key(h[0].secret[..], h[0].x[..], h[0].xhex[..]);
-    gw: [1] HiGateway; gw[0].cfg[0] = cfg[0]; gw[0].owned_child = -1; gw[0].active_slot = -1;
+    gw: [1] HiGateway; gw[0].cfg[0] = cfg[0]; gw[0].owned_child = -1; gw[0].active_slot = -1; gw[0].cached_on_ac = true;
+    _ = hi_init_oaci(h[..], gw[..]);
     ts: [1] HtTailnetServer; ht_srv_load_owner(ts[..]);
     if ts[0].nowner_ip > 0 { gw[0].nbind_ip = hs_set(gw[0].bind_ip[..], cast(string) ts[0].owner_ip[0..<ts[0].nowner_ip]); }
     fl: [1] FlHost;
@@ -1416,15 +2734,18 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   return 2;
 }
 
-#test "host infer: config round-trip, HMAC signing, replay dedupe, props redaction, and FIFO slot queue" {
-  // 1. Config JSON round-trip
+#test "host infer: config round-trip, HMAC signing, replay dedupe, props redaction, and priority slot queue" {
+  // 1. Config JSON round-trip (including Mode-S1 Pylon fields & 35% local KV reserve)
   c1: [1] HiConfig; hi_cfg_default(c1[..]);
+  #assert c1[0].local_kv_reserve_pct == 35 && c1[0].only_on_ac && !c1[0].pylon_earn_enabled;
   c1[0].enabled = true; c1[0].port = 47112; c1[0].idle_unload_min = 15;
+  c1[0].pylon_earn_enabled = true; c1[0].pylon_paused = true; c1[0].only_on_ac = false; c1[0].local_kv_reserve_pct = 45;
   cb: [1024] u8; cn := hi_cfg_write(c1[..], cb[..]);
   #assert cn > 10;
   c2: [1] HiConfig;
   #assert hi_cfg_read(cast(string) cb[0..<cn], c2[..]);
   #assert c2[0].enabled && c2[0].tailnet_only && c2[0].port == 47112 && c2[0].idle_unload_min == 15;
+  #assert c2[0].pylon_earn_enabled && c2[0].pylon_paused && !c2[0].only_on_ac && c2[0].local_kv_reserve_pct == 45;
 
   // 2. Grant secret derivation & HMAC-SHA256 verification (valid vs tampered)
   hsec: [32] u8; for i: 0..<32 { hsec[i] = cast(u8) (i + 1); }
@@ -1444,30 +2765,44 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   #assert hi_replay_admit(gw[..], "req-002", 120000);
   #assert hi_replay_admit(gw[..], "req-001", 200000);
 
-  // 4. Props path redaction strips absolute Linux/macOS host paths to basenames & caches lock-free snapshot
-  pr_in := "{\"model_path\":\"/home/christopherdavid/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
+  // 4. Props path redaction + OACI model_merkle_root sync from weights_sha256
+  pr_in := "{\"model_path\":\"/home/christopherdavid/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf\",\"weights_sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"ok\":true}";
   pr_out: [512] u8; pr_n := hi_redact_props_paths(pr_in, pr_out[..]);
-  #assert cast(string) pr_out[0..<pr_n] == "{\"model_path\":\"Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
+  #assert cast(string) pr_out[0..<pr_n] == "{\"model_path\":\"Qwen4-35B-A3B-Q4_K_M.gguf\",\"weights_sha256\":\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\",\"ok\":true}";
   #assert !hi_cache_redacted_props(gw[..], "not-json");
   #assert hi_cache_redacted_props(gw[..], pr_in);
-  #assert cast(string) gw[0].cached_props[0..<gw[0].ncached_props] == "{\"model_path\":\"Qwen4-35B-A3B-Q4_K_M.gguf\",\"ok\":true}";
+  #assert cast(string) gw[0].oaci_mmr_hex[..] == "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   gw[0].ctx_tokens = 262144; gw[0].mtp_ready = true;
   fb_p: [512] u8; fb_n := hi_write_fallback_props_json(gw[..], fb_p[..]);
   #assert fb_n > 20;
 
-  // 5. HTTP header + request line parsing
+  // 5. HTTP header + request line parsing + non-spoofable upstream tier/scope header formatting
   raw_hdr := "POST /v1/chat/completions?foo=1 HTTP/1.1\r\nHost: 100.74.238.61:47110\r\nx-oa-session-key: abc123\r\n\r\n";
   mb: [16] u8; pb: [128] u8; nm := [1] int.[0]; np := [1] int.[0];
   #assert hi_parse_req_line(raw_hdr, mb[..], nm[..], pb[..], np[..]);
   #assert cast(string) mb[0..<nm[0]] == "POST" && cast(string) pb[0..<np[0]] == "/v1/chat/completions";
   skb: [64] u8; #assert hi_http_header(raw_hdr, "X-OA-Session-Key", skb[..]) == "abc123";
+  uhb: [1024] u8;
+  uhn := hi_format_upstream_headers("POST", "/v1/chat/completions", 19301, 42, QS_TIER_TRUSTED, "tailnet-deadbeefcafebabe", "sess-1", "req-9", uhb[..]);
+  uhs := cast(string) uhb[0..<uhn];
+  #assert uhn > 80 && hs_prefix(uhs, "POST /v1/chat/completions HTTP/1.1\r\n");
 
-  // 6. FIFO slot scheduler order
-  gw[0].clients[2].state = HI_CSTATE_QUEUED; gw[0].clients[2].queue_seq = 10;
-  gw[0].clients[4].state = HI_CSTATE_QUEUED; gw[0].clients[4].queue_seq = 5;
-  #assert hi_queue_depth(gw[..]) == 2 && hi_has_active_or_queued(gw[..]) && hi_next_queued_slot(gw[..]) == 4;
+  // 6. Priority slot scheduler order (`LOCAL > TRUSTED > MESH`, FIFO within tier)
+  gw[0].clients[1].state = HI_CSTATE_QUEUED; gw[0].clients[1].req_tier = QS_TIER_MESH; gw[0].clients[1].queue_seq = 1;
+  gw[0].clients[2].state = HI_CSTATE_QUEUED; gw[0].clients[2].req_tier = QS_TIER_TRUSTED; gw[0].clients[2].queue_seq = 10;
+  gw[0].clients[4].state = HI_CSTATE_QUEUED; gw[0].clients[4].req_tier = QS_TIER_TRUSTED; gw[0].clients[4].queue_seq = 5;
+  #assert hi_queue_depth(gw[..]) == 3 && hi_has_active_or_queued(gw[..]) && hi_next_queued_slot(gw[..]) == 4;
+  gw[0].clients[3].state = HI_CSTATE_QUEUED; gw[0].clients[3].req_tier = QS_TIER_LOCAL; gw[0].clients[3].queue_seq = 99;
+  #assert hi_next_queued_slot(gw[..]) == 3;
+  #assert hi_has_valid_snapshot_magic("QW4PMMAP0001") && hi_has_valid_snapshot_magic("Q4DSKSNP0001") && !hi_has_valid_snapshot_magic("NOTMAGIC");
 
-  // 7. Transport B one-time claim token admission & immediate burn (#14411)
+  // 7. Sidecar CLI builder passes `--local-kv-reserve-percent 35` + `--prefix-snapshot-load`
+  sc_cfg: [1] HiConfig; hi_cfg_default(sc_cfg[..]); sc_cfg[0].upstream_port = 19301;
+  ps_b: [24] u8; sl_b: [24] u8; rs_b: [24] u8; av: [24] string;
+  ac := hi_build_sidecar_argv(sc_cfg[..], "/bin/psionic-qwen4-serve", "/m/qwen4.gguf", "/m/qwen4.metal", "/c/prefix-a.bin", ps_b[..], sl_b[..], rs_b[..], av[..]);
+  #assert ac == 17 && av[13] == "--local-kv-reserve-percent" && av[14] == "35" && av[15] == "--prefix-snapshot-load" && av[16] == "/c/prefix-a.bin";
+
+  // 8. Transport B one-time claim token admission & immediate burn (#14411)
   gw[0].loopback_proxy_mode = true;
   tok := "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
   gw[0].nclaim_token = hs_set(gw[0].claim_token[..], tok);

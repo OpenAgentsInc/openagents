@@ -24,6 +24,7 @@ import {
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { QExecutionWorldApi, QSubprocessResult } from "./seams.ts"
+import { QExecutionWorld } from "./seams.ts"
 
 const worldRuntime = ManagedRuntime.make(Layer.empty)
 
@@ -1075,6 +1076,7 @@ export const makeRemoteHostExecutionWorld = (
     worldId: `remote-host:${options.grant?.hostId ?? options.hostIp}`,
     isolationKind: "remote-host",
     rootCwd,
+    probeStepZero: () => client.stepZeroProbe(rootCwd),
     fs: {
       readText: async (relOrAbsPath) => {
         const res = await client.fsRead(relOrAbsPath, { cwd: rootCwd, offset: 1, limit: 10_000 })
@@ -1151,3 +1153,14 @@ export const makeRemoteHostExecutionWorld = (
     close: () => client.close()
   }
 }
+
+export const RemoteHostExecutionWorldLayer = (
+  options: RemoteHostTailnetRpcClientOptions
+): Layer.Layer<QExecutionWorld> =>
+  Layer.effect(
+    QExecutionWorld,
+    Effect.acquireRelease(
+      Effect.sync(() => makeRemoteHostExecutionWorld(options)),
+      (bundle) => Effect.sync(() => bundle.close())
+    ).pipe(Effect.map((bundle) => bundle.world))
+  )

@@ -183,6 +183,14 @@ export interface BuildQwen4ServerSpawnArgsOptions {
   readonly surgicalLoraPath?: string | null | undefined;
   /** Optional verified `~/.openagents/cache/psionic/prefix-<sha256>.bin` path passed via `--prefix-snapshot-load` (#14645). */
   readonly prefixSnapshotLoadPath?: string | null | undefined;
+  /** Optional prefix cache directory (`~/.openagents/cache/psionic`) scanned for newest valid `QW4PMMAP` `prefix-*.bin` when `prefixSnapshotLoadPath` is omitted (`OO-03`). */
+  readonly prefixCacheDir?: string | null | undefined;
+  /** Owner-first `LOCAL` KV reserve percentage (`psionic#1213`, default `35`, clamped `[0, 90]`). */
+  readonly localKvReservePct?: number | undefined;
+  /** Optional `IE-04` adaptive ITL target in ms (`--itl-target-ms`, `psionic@be1b7d06`). */
+  readonly itlTargetMs?: number | undefined;
+  /** Optional `IE-04` adaptive prefill minimum chunk tokens (`--prefill-chunk-min`, `psionic@be1b7d06`). */
+  readonly prefillChunkMin?: number | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
 }
 
@@ -285,12 +293,60 @@ export function verifyQwen4SurgicalLora(
   };
 }
 
+export const DEFAULT_QWEN4_LOCAL_KV_RESERVE_PCT = 35;
+
 export interface Qwen4ServerSpawnArgsResult {
   readonly serverArgs: string[];
   readonly maxSlots: number;
   readonly prefixSlots: number;
+  readonly localKvReservePct: number;
   readonly autoPrefixCache: boolean;
   readonly prefixSnapshotLoadPath: string | null;
+}
+
+export function clampQwen4LocalKvReservePct(rawPct: number | null | undefined): number {
+  if (typeof rawPct !== "number" || !Number.isFinite(rawPct) || rawPct < 0) {
+    return DEFAULT_QWEN4_LOCAL_KV_RESERVE_PCT;
+  }
+  return Math.min(90, Math.max(0, Math.round(rawPct)));
+}
+
+/**
+ * Discovers the newest valid `QW4PMMAP` (`prefix-<sha256>.bin` or `prefix-latest.q4p`) `Snapshot A`
+ * prewarm file inside `prefixCacheDir` (`~/.openagents/cache/psionic`) when no explicit path was set.
+ */
+export function discoverLatestQwen4SnapshotBinFile(
+  prefixCacheDir: string | null | undefined,
+): string | null {
+  const cleanDir = prefixCacheDir?.trim() ?? "";
+  if (!cleanDir) return null;
+  try {
+    if (!fs.existsSync(cleanDir)) return null;
+    let bestPath: string | null = null;
+    let bestMtimeMs = -1;
+    for (const entry of fs.readdirSync(cleanDir)) {
+      if (!/^prefix-[0-9a-f]{64}\.bin$/i.test(entry)) continue;
+      const fullPath = path.join(cleanDir, entry);
+      if (!isValidQwen4SnapshotBinFile(fullPath)) continue;
+      try {
+        const st = fs.statSync(fullPath);
+        if (st.mtimeMs > bestMtimeMs) {
+          bestMtimeMs = st.mtimeMs;
+          bestPath = fullPath;
+        }
+      } catch {
+        // Ignore racing cache file deletions.
+      }
+    }
+    if (bestPath) return bestPath;
+    const fallbackLatest = path.join(cleanDir, QWEN4_LATEST_Q4P_FILENAME);
+    if (isValidQwen4SnapshotBinFile(fallbackLatest)) {
+      return fallbackLatest;
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 function parseBoundedEnvInt(
@@ -333,6 +389,27 @@ export function buildQwen4LocalServerSpawnArgs(
     parseBoundedEnvInt(env["OA_PSIONIC_QWEN4_PREFIX_SLOTS"], 1, 16) ??
     4;
 
+  const localKvReservePct =
+    opts.localKvReservePct !== undefined
+      ? clampQwen4LocalKvReservePct(opts.localKvReservePct)
+      : (parseBoundedEnvInt(env["OA_PSIONIC_QWEN4_LOCAL_KV_RESERVE_PCT"], 0, 90) ??
+          parseBoundedEnvInt(env["PSIONIC_LOCAL_KV_RESERVE_PCT"], 0, 90) ??
+          DEFAULT_QWEN4_LOCAL_KV_RESERVE_PCT);
+
+  const itlTargetMs =
+    (typeof opts.itlTargetMs === "number" && Number.isFinite(opts.itlTargetMs) && opts.itlTargetMs > 0
+      ? Math.min(500, Math.max(5, Math.round(opts.itlTargetMs)))
+      : undefined) ??
+    parseBoundedEnvInt(env["OA_PSIONIC_QWEN4_ITL_TARGET_MS"], 5, 500);
+
+  const prefillChunkMin =
+    (typeof opts.prefillChunkMin === "number" &&
+    Number.isFinite(opts.prefillChunkMin) &&
+    opts.prefillChunkMin >= 32
+      ? Math.min(4096, Math.max(32, Math.round(opts.prefillChunkMin)))
+      : undefined) ??
+    parseBoundedEnvInt(env["OA_PSIONIC_QWEN4_PREFILL_CHUNK_MIN"], 32, 4096);
+
   const autoPrefixRaw = env["OA_PSIONIC_QWEN4_AUTO_PREFIX_CACHE"]?.trim().toLowerCase();
   const autoPrefixCache = autoPrefixRaw !== "0" && autoPrefixRaw !== "false";
 
@@ -361,13 +438,28 @@ export function buildQwen4LocalServerSpawnArgs(
     String(maxSlots),
     "--prefix-slots",
     String(prefixSlots),
+    "--local-kv-reserve-percent",
+    String(localKvReservePct),
   ];
-  const cleanSnapshotLoadPath =
+  if (itlTargetMs !== undefined) {
+    serverArgs.push("--itl-target-ms", String(itlTargetMs));
+  }
+  if (prefillChunkMin !== undefined) {
+    serverArgs.push("--prefill-chunk-min", String(prefillChunkMin));
+  }
+  const explicitSnapshotPath =
     autoPrefixCache &&
     typeof opts.prefixSnapshotLoadPath === "string" &&
     opts.prefixSnapshotLoadPath.trim().length > 0
       ? opts.prefixSnapshotLoadPath.trim()
       : null;
+  const discoveredSnapshotPath =
+    autoPrefixCache && !explicitSnapshotPath
+      ? discoverLatestQwen4SnapshotBinFile(
+          opts.prefixCacheDir ?? env["QWEN4_PREFIX_CACHE_DIR"] ?? null,
+        )
+      : null;
+  const cleanSnapshotLoadPath = explicitSnapshotPath ?? discoveredSnapshotPath;
   if (cleanSnapshotLoadPath) {
     // Pass `--prefix-snapshot-load` WITHOUT `--auto-prefix-cache` so `psionic-qwen4-serve`
     // mmaps `Snapshot A` in <15ms at startup and keeps `Snapshot A/B` in `--prefix-slots` RAM/VRAM
@@ -405,6 +497,7 @@ export function buildQwen4LocalServerSpawnArgs(
     serverArgs,
     maxSlots,
     prefixSlots,
+    localKvReservePct,
     autoPrefixCache,
     prefixSnapshotLoadPath: cleanSnapshotLoadPath,
   };

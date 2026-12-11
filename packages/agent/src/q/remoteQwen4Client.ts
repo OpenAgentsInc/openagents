@@ -22,6 +22,11 @@ import type {
   QSplitFailoverPolicy
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import { resolvePsionicQwen4Endpoint } from "../providers/qwen4WorkspaceContext.ts"
+import {
+  normalizeAgentQQwen4RequestBody,
+  prewarmAgentQSystemPrefix
+} from "../agentQProviderPlugin.ts"
+import { QLlmRoute, type QLlmRouteApi } from "./seams.ts"
 import type { RemoteTunnelHostTelemetry } from "./remoteTunnelAttestation.ts"
 import {
   RemoteTunnelTransport,
@@ -506,16 +511,22 @@ export class RemoteQwen4Client {
     try {
       const ep = resolvePsionicQwen4Endpoint(baseUrl, { allowRemote: true })
       this.grantsByBaseUrl.delete(ep.origin)
+      this.grantsByBaseUrl.delete(`${ep.origin}#tailnet`)
       this.persistCachedGrants()
     } catch (err) { recordNonFatalError("remoteQwen4Client", err) }
   }
 
   async ensureInferGrant(
     rawBaseUrl: string,
-    opts?: { readonly forceRenew?: boolean | undefined; readonly timeoutMs?: number | undefined }
+    opts?: {
+      readonly forceRenew?: boolean | undefined
+      readonly timeoutMs?: number | undefined
+      readonly scope?: "local" | "tailnet" | undefined
+    }
   ): Promise<CachedRemoteInferGrant> {
     const ep = resolvePsionicQwen4Endpoint(rawBaseUrl, { allowRemote: true })
-    const cached = this.grantsByBaseUrl.get(ep.origin)
+    const cacheKey = opts?.scope === "tailnet" ? `${ep.origin}#tailnet` : ep.origin
+    const cached = this.grantsByBaseUrl.get(cacheKey)
     if (!opts?.forceRenew && cached && cached.expiresAtMs > Date.now() + 60_000) {
       return cached
     }
@@ -524,7 +535,8 @@ export class RemoteQwen4Client {
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         device: this.devicePubkey,
-        label: this.deviceLabel
+        label: this.deviceLabel,
+        ...(opts?.scope ? { scope: opts.scope } : {})
       }),
       signal: AbortSignal.timeout(opts?.timeoutMs ?? 5_000)
     })
@@ -554,7 +566,7 @@ export class RemoteQwen4Client {
       grantSecretHex: data["grantSecretHex"],
       devicePubkey: this.devicePubkey
     }
-    this.grantsByBaseUrl.set(ep.origin, grant)
+    this.grantsByBaseUrl.set(cacheKey, grant)
     this.persistCachedGrants()
     return grant
   }
@@ -570,11 +582,12 @@ export class RemoteQwen4Client {
       readonly signal?: AbortSignal | undefined
       readonly timeoutMs?: number | undefined
       readonly retryOnStaleEpoch?: boolean | undefined
+      readonly scope?: "local" | "tailnet" | undefined
     }
   ): Promise<{ readonly response: Response; readonly requestId: string; readonly grant: CachedRemoteInferGrant }> {
     const ep = resolvePsionicQwen4Endpoint(rawBaseUrl, { allowRemote: true })
     const attempt = async (forceRenew: boolean) => {
-      const grant = await this.ensureInferGrant(ep.origin, { forceRenew })
+      const grant = await this.ensureInferGrant(ep.origin, { forceRenew, scope: opts?.scope })
       const signed = signRemoteInferRequestHeaders({
         hostId: grant.hostId,
         grantId: grant.grantId,
@@ -718,6 +731,43 @@ export class RemoteQwen4Client {
     return (await response.json()) as Record<string, unknown>
   }
 
+  async fetchInferInfo(rawBaseUrl: string, timeoutMs = 5_000): Promise<Record<string, unknown>> {
+    const ep = resolvePsionicQwen4Endpoint(rawBaseUrl, { allowRemote: true })
+    const res = await this.fetchFn(`${ep.origin}/v1/infer/info`, {
+      method: "GET",
+      signal: AbortSignal.timeout(timeoutMs)
+    })
+    if (!res.ok) {
+      throw new Error(`Remote /v1/infer/info failed (HTTP ${res.status})`)
+    }
+    return (await res.json()) as Record<string, unknown>
+  }
+
+  async controlRemotePylon(
+    rawBaseUrl: string,
+    patch: {
+      readonly earnEnabled?: boolean | undefined
+      readonly paused?: boolean | undefined
+      readonly onlyOnAc?: boolean | undefined
+      readonly simulatedAcPower?: boolean | null | undefined
+      readonly localKvReservePct?: number | undefined
+    },
+    timeoutMs = 5_000
+  ): Promise<Record<string, unknown>> {
+    const { response } = await this.signedFetch(
+      rawBaseUrl,
+      "POST",
+      "/v1/infer/pylon",
+      JSON.stringify(patch),
+      { timeoutMs }
+    )
+    if (!response.ok) {
+      const txt = await response.text().catch(() => "")
+      throw new Error(`Remote /v1/infer/pylon failed (HTTP ${response.status}): ${txt.slice(0, 160)}`)
+    }
+    return (await response.json()) as Record<string, unknown>
+  }
+
   /**
    * Builds a `ResolvedAgentQInferenceRoute` for `agentQProviderPlugin.ts` targeting a
    * remote Tailscale `openagents-host` inference gateway.
@@ -728,6 +778,7 @@ export class RemoteQwen4Client {
     readonly sessionId: string
     readonly executionHostId: string
     readonly executionCwd: string
+    readonly tierScope?: "local" | "tailnet" | undefined
     readonly backend?: "cuda" | "metal" | "unknown" | undefined
     readonly gpuName?: string | undefined
     readonly contextLimit?: number | undefined
@@ -738,7 +789,7 @@ export class RemoteQwen4Client {
     readonly failoverPolicy?: QSplitFailoverPolicy | undefined
   }) {
     const ep = resolvePsionicQwen4Endpoint(input.baseUrl, { allowRemote: true })
-    const grant = await this.ensureInferGrant(ep.origin)
+    const grant = await this.ensureInferGrant(ep.origin, { scope: input.tierScope })
     const sessionCacheKey = computeRemoteSessionCacheKey({
       deviceId: this.devicePubkey,
       sessionId: input.sessionId,
@@ -750,7 +801,7 @@ export class RemoteQwen4Client {
       hostId: grant.hostId,
       hostLabel: input.hostLabel,
       baseUrl: ep.origin,
-      cancelUrl: ep.cancelUrl,
+      cancelUrl: `${ep.origin}/v1/infer/cancel`,
       sessionCacheKey,
       contextLimit: input.contextLimit ?? 262_144,
       visionReady: input.visionReady === true,
@@ -1173,3 +1224,117 @@ export class RemoteQwen4Client {
     }
   }
 }
+
+/**
+ * Adapts a `RemoteQwen4Client` target into a concrete Effect v4 `QLlmRouteApi` (`OO-03`),
+ * preserving `IE-02` `Snapshot A + B` prefix canonicalization and `< 20 ms` `AbortSignal` cancel.
+ */
+export const makeRemoteQwen4LlmRoute = (input: {
+  readonly client: RemoteQwen4Client
+  readonly baseUrl: string
+  readonly executionHostId: string
+  readonly executionCwd: string
+  readonly tierScope?: "local" | "tailnet" | undefined
+}): QLlmRouteApi => {
+  const ep = resolvePsionicQwen4Endpoint(input.baseUrl, { allowRemote: true })
+  return {
+    routeId: `route.remote-qwen4:${ep.origin}`,
+    isLocalZeroCost: true,
+    prewarmPrefix: async (systemMessages) => {
+      const grant = await input.client.ensureInferGrant(ep.origin, { scope: input.tierScope })
+      return await prewarmAgentQSystemPrefix(
+        ep.origin,
+        systemMessages,
+        undefined,
+        "low",
+        undefined,
+        {
+          allowRemote: true,
+          signRequest: (req) =>
+            signRemoteInferRequestHeaders({
+              hostId: grant.hostId,
+              grantId: grant.grantId,
+              grantEpoch: grant.epoch,
+              devicePubkey: grant.devicePubkey,
+              grantSecretHex: grant.grantSecretHex,
+              method: req.method,
+              path: req.path,
+              body: req.body
+            })
+        }
+      )
+    },
+    complete: async (req) => {
+      const sessionCacheKey = computeRemoteSessionCacheKey({
+        deviceId: input.client.getDevicePubkey(),
+        sessionId: req.sessionId,
+        executionHostId: input.executionHostId,
+        cwd: input.executionCwd
+      })
+      const normalized = normalizeAgentQQwen4RequestBody({
+        messages: [...req.messages],
+        ...(req.tools ? { tools: [...req.tools] } : {}),
+        stream: false
+      })
+      normalized["stream"] = false
+      const reqId = `oa-llm-${Date.now()}-${Math.random().toString(16).slice(2, 10)}`
+      const onAbort = () => {
+        void input.client.cancelRemoteRequest(ep.origin, reqId)
+      }
+      req.signal?.addEventListener("abort", onAbort, { once: true })
+      try {
+        const { response } = await input.client.signedFetch(
+          ep.origin,
+          "POST",
+          "/v1/chat/completions",
+          JSON.stringify(normalized),
+          {
+            requestId: reqId,
+            sessionCacheKey,
+            signal: req.signal,
+            scope: input.tierScope
+          }
+        )
+        if (!response.ok) {
+          const txt = await response.text().catch(() => "")
+          throw new Error(`Remote Qwen4 complete failed (HTTP ${response.status}): ${txt.slice(0, 160)}`)
+        }
+        const json = (await response.json()) as Record<string, unknown>
+        const choices = Array.isArray(json["choices"]) ? (json["choices"] as Array<Record<string, unknown>>) : []
+        const msg =
+          typeof choices[0]?.["message"] === "object" && choices[0]?.["message"] !== null
+            ? (choices[0]["message"] as Record<string, unknown>)
+            : {}
+        const usage =
+          typeof json["usage"] === "object" && json["usage"] !== null
+            ? (json["usage"] as Record<string, unknown>)
+            : {}
+        const ptd =
+          typeof usage["prompt_tokens_details"] === "object" && usage["prompt_tokens_details"] !== null
+            ? (usage["prompt_tokens_details"] as Record<string, unknown>)
+            : {}
+        return {
+          content: typeof msg["content"] === "string" ? msg["content"] : "",
+          ...(typeof msg["reasoning_content"] === "string"
+            ? { reasoningContent: msg["reasoning_content"] }
+            : {}),
+          promptTokens: typeof usage["prompt_tokens"] === "number" ? usage["prompt_tokens"] : 0,
+          completionTokens:
+            typeof usage["completion_tokens"] === "number" ? usage["completion_tokens"] : 0,
+          cachedTokens:
+            typeof ptd["cached_tokens"] === "number"
+              ? ptd["cached_tokens"]
+              : typeof usage["cached_tokens"] === "number"
+                ? usage["cached_tokens"]
+                : 0
+        }
+      } finally {
+        req.signal?.removeEventListener("abort", onAbort)
+      }
+    }
+  }
+}
+
+export const RemoteQwen4LlmRouteLayer = (
+  input: Parameters<typeof makeRemoteQwen4LlmRoute>[0]
+): Layer.Layer<QLlmRoute> => Layer.succeed(QLlmRoute, makeRemoteQwen4LlmRoute(input))

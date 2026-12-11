@@ -167,6 +167,19 @@ export interface AgentQProviderPluginOptions {
   readonly registerWorkspaceContextClearer?:
     | ((clearer: (sessionId: string) => void) => void)
     | undefined
+  /** Consumes any queued `<context_delta kind="execution_host_changed">` block on mid-session execution-host switch (`OO-03`). */
+  readonly consumeExecutionContextDelta?:
+    | ((sessionId: string | undefined) => string | null | undefined)
+    | undefined
+  /** Emits measured `< 20 ms` remote `/v1/infer/cancel` latency receipts on `steer` / stream abort (`OO-03`). */
+  readonly onRemoteCancelReceipt?:
+    | ((receipt: {
+        readonly sessionId?: string | undefined
+        readonly requestId: string
+        readonly cancelled: boolean
+        readonly latencyMs: number
+      }) => void)
+    | undefined
 }
 
 export const isAgentQModelId = (rawModelId: string | undefined | null): boolean => {
@@ -377,11 +390,13 @@ export const prewarmAgentQSystemPrefix = async (
   }
   const canonicalTools =
     Array.isArray(tools) && tools.length > 0 ? canonicalizeOpenAiToolsForPrefix(tools) : []
+  const normalizedSystem = normalizeQwen4MessagesForPrefix(systemMessages)
   const body = JSON.stringify({
     model: PSIONIC_QWEN4_MODEL_ID,
     reasoning_effort: reasoningEffort,
-    system_only: true,
-    messages: systemMessages,
+    ...(reasoningEffort === "off" ? { enable_thinking: false } : {}),
+    system_only: false,
+    messages: normalizedSystem.changed ? normalizedSystem.messages : systemMessages,
     ...(canonicalTools.length > 0 ? { tools: canonicalTools } : {})
   })
   const extraHeaders = remoteOpts?.signRequest
@@ -733,15 +748,52 @@ export const createAgentQProviderPlugin = (
 
                 let effectiveParsedBody = parsedBody
                 if (
+                  !isAuxiliary &&
+                  sid &&
+                  options.consumeExecutionContextDelta &&
+                  Array.isArray(effectiveParsedBody["messages"])
+                ) {
+                  const delta = options.consumeExecutionContextDelta(sid)
+                  if (typeof delta === "string" && delta.trim().length > 0) {
+                    const msgsCopy = [...(effectiveParsedBody["messages"] as Array<unknown>)]
+                    let appendedToTailUser = false
+                    for (let mi = msgsCopy.length - 1; mi >= 0; mi--) {
+                      const cand = msgsCopy[mi]
+                      if (
+                        typeof cand === "object" &&
+                        cand !== null &&
+                        (cand as Record<string, unknown>)["role"] === "user"
+                      ) {
+                        const rec = cand as Record<string, unknown>
+                        if (typeof rec["content"] === "string") {
+                          msgsCopy[mi] = { ...rec, content: `${delta}\n\n${rec["content"]}` }
+                          appendedToTailUser = true
+                        } else if (Array.isArray(rec["content"])) {
+                          msgsCopy[mi] = {
+                            ...rec,
+                            content: [{ type: "text", text: delta }, ...rec["content"]]
+                          }
+                          appendedToTailUser = true
+                        }
+                        break
+                      }
+                    }
+                    if (!appendedToTailUser) {
+                      msgsCopy.push({ role: "user", content: delta })
+                    }
+                    effectiveParsedBody = { ...effectiveParsedBody, messages: msgsCopy }
+                  }
+                }
+                if (
                   isRemoteRoute &&
                   (isExternalCloudRoute ||
                     (resolvedRoute?.secretEgressPolicy ?? "scrub_secrets") === "scrub_secrets") &&
-                  Array.isArray(parsedBody["messages"])
+                  Array.isArray(effectiveParsedBody["messages"])
                 ) {
-                  const scrubRes = scrubSplitMessages(parsedBody["messages"] as Array<unknown>)
+                  const scrubRes = scrubSplitMessages(effectiveParsedBody["messages"] as Array<unknown>)
                   scrubbedSecretsCount = scrubRes.redactedCount
                   if (scrubRes.redactedCount > 0) {
-                    effectiveParsedBody = { ...parsedBody, messages: scrubRes.messages }
+                    effectiveParsedBody = { ...effectiveParsedBody, messages: scrubRes.messages }
                   }
                 }
                 capturedEffectiveBody = effectiveParsedBody
@@ -871,9 +923,25 @@ export const createAgentQProviderPlugin = (
                 ? AbortSignal.any([event.request.signal, reqAbort.signal])
                 : reqAbort.signal
 
+              let cancelTriggered = false
               const triggerRemoteCancel = () => {
+                if (cancelTriggered) return
+                cancelTriggered = true
                 if (isRemoteRoute && remoteRequestId && resolvedRoute?.cancelRequest) {
-                  void resolvedRoute.cancelRequest(remoteRequestId).catch(() => undefined)
+                  const rid = remoteRequestId
+                  const cancelT0 = performance.now()
+                  void resolvedRoute
+                    .cancelRequest(rid)
+                    .then((cancelled) => {
+                      const latencyMs = Math.round((performance.now() - cancelT0) * 100) / 100
+                      options.onRemoteCancelReceipt?.({
+                        ...(sid ? { sessionId: sid } : {}),
+                        requestId: rid,
+                        cancelled,
+                        latencyMs
+                      })
+                    })
+                    .catch(() => undefined)
                 }
               }
 

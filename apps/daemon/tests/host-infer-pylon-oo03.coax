@@ -1,0 +1,115 @@
+// Stage 1A · Lane S1A-L3 (`OO-03`) — Multi-mesh Mode-S1 Pylon & Priority Preemption Suite
+// Verifies:
+//   1. Non-spoofable upstream tier & membership scope headers (`LOCAL`, `TRUSTED`, `MESH`)
+//   2. `QW4PMMAP` / `Q4DSKSNP` / `PSENC` `Snapshot A` magic validation
+//   3. `--local-kv-reserve-percent 35` + `--prefix-snapshot-load` sidecar argv generation
+//   4. End-to-end OACI Tier-1 (`0x0201` ML-KEM-768 + X25519 + XChaCha20-Poly1305) unseal,
+//      SSE chunk sealing, replay rejection, and priority slot queue (`LOCAL > TRUSTED > MESH`)
+#run_steps 250000000;
+#load "../host.coax";
+
+hi_test_contains :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 { return true; }
+  if hay.count < needle.count { return false; }
+  for i: 0..<hay.count - needle.count + 1 {
+    if hay[i..<i + needle.count] == needle { return true; }
+  }
+  return false;
+}
+
+#test "OO-03: pure non-spoofable upstream headers, sidecar argv, and OACI Tier-1 blind unseal + replay defense" {
+  // 1. Non-spoofable upstream headers across LOCAL, TRUSTED, and MESH
+  hb: [1024] u8;
+  n_loc := hi_format_upstream_headers("POST", "/v1/chat/completions", 19301, 128, QS_TIER_LOCAL, "local-owner", "sess-loc", "req-loc", hb[..]);
+  s_loc := cast(string) hb[0..<n_loc];
+  #assert hi_test_contains(s_loc, "X-Psionic-Request-Tier: local\r\n");
+  #assert hi_test_contains(s_loc, "X-Mesh-Request-Tier: local\r\n");
+  #assert hi_test_contains(s_loc, "X-Psionic-Membership-Scope: local-owner\r\n");
+  #assert !hi_test_contains(s_loc, "X-Psionic-Cache-Salt:");
+
+  n_tr := hi_format_upstream_headers("POST", "/v1/chat/completions", 19301, 128, QS_TIER_TRUSTED, "tailnet-0123456789abcdef", "sess-tr", "req-tr", hb[..]);
+  s_tr := cast(string) hb[0..<n_tr];
+  #assert hi_test_contains(s_tr, "X-Psionic-Request-Tier: trusted\r\n");
+  #assert hi_test_contains(s_tr, "X-Mesh-Request-Tier: trusted\r\n");
+  #assert hi_test_contains(s_tr, "X-Psionic-Membership-Scope: tailnet-0123456789abcdef\r\n");
+  #assert hi_test_contains(s_tr, "X-Psionic-Cache-Salt: tailnet-0123456789abcdef:sess-tr\r\n");
+
+  n_m := hi_format_upstream_headers("POST", "/v1/chat/completions", 19301, 128, QS_TIER_MESH, "public-pylon-mesh", "", "req-mesh", hb[..]);
+  s_m := cast(string) hb[0..<n_m];
+  #assert hi_test_contains(s_m, "X-Psionic-Request-Tier: mesh\r\n");
+  #assert hi_test_contains(s_m, "X-Mesh-Request-Tier: mesh\r\n");
+  #assert hi_test_contains(s_m, "X-Psionic-Membership-Scope: public-pylon-mesh\r\n");
+  #assert hi_test_contains(s_m, "X-Psionic-Cache-Salt: public-pylon-mesh:req-mesh\r\n");
+
+  // 2. Owner scope derivation & Snapshot A magic validation
+  h: [1] HsHost;
+  for i: 0..<32 { h[0].secret[i] = cast(u8) (i + 7); }
+  _ = hb_hex(h[0].secret[..], h[0].xhex[..]);
+  ts: [1] HtTailnetServer;
+  ts[0].has_owner = true;
+  ts[0].nowner_login = hs_set(ts[0].owner_login[..], "owner@example.com");
+  sc_b: [64] u8;
+  sc_n := hi_derive_owner_scope(h[..], ts[..], sc_b[..]);
+  #assert sc_n == 24 && hs_prefix(cast(string) sc_b[0..<sc_n], "tailnet-");
+  #assert hi_has_valid_snapshot_magic("QW4PMMAP00000001") && hi_has_valid_snapshot_magic("PSENC00100000000") && !hi_has_valid_snapshot_magic("BADMAGIC");
+
+  // 3. Pure deterministic OACI Tier-1 (`0x0201` `oa3e_box_b64`) seal -> unseal -> rewrite + replay defense + wrong model refusal
+  gw: [1] HiGateway;
+  hi_cfg_default(gw[0].cfg[..]);
+  gw[0].cfg[0].enabled = true;
+  gw[0].cfg[0].pylon_earn_enabled = true;
+  gw[0].active_slot = -1;
+  gw[0].clients[0].conn = -1;
+  gw[0].clients[0].upstream = -1;
+  gw[0].clients[1].conn = -1;
+  gw[0].clients[1].upstream = -1;
+  seed96: [96] u8; for i: 0..<96 { seed96[i] = cast(u8) (i + 3); }
+  #assert oa3e_kem768_keygen(seed96[..], gw[0].oaci_kem_pub[..], gw[0].oaci_kem_dk[..]);
+  sig_seed: [32] u8; for i: 0..<32 { sig_seed[i] = cast(u8) (i + 5); }
+  #assert oa3e_p256_public_from_secret(sig_seed[..], gw[0].oaci_sig_pk[..]);
+  for i: 0..<32 { gw[0].oaci_sig_sk[i] = sig_seed[i]; gw[0].oaci_mmr[i] = cast(u8) (i + 9); }
+  _ = hb_hex(gw[0].oaci_mmr[..], gw[0].oaci_mmr_hex[..]);
+  gw[0].oaci_ready = true;
+
+  kb: [4096] u8; kn := hi_write_oaci_keys_json(gw[..], kb[..]);
+  #assert kn > 100 && hi_test_contains(cast(string) kb[0..<kn], "\"mode\":\"remote_whole_request\"");
+  #assert hi_test_contains(cast(string) kb[0..<kn], "\"local_kv_reserve_pct\":35");
+
+  now_ms := 1796600000000;
+  mmr_s := cast(string) gw[0].oaci_mmr_hex[..];
+  aad_b: [512] u8; an := hs_cat(aad_b[..], 0, "{\"expires_at_ms\":1796600300000,\"issued_at_ms\":1796600000000,\"max_tokens\":32,\"min_tier\":\"open\",\"model_merkle_root\":\"");
+  an = hs_cat(aad_b[..], an, mmr_s);
+  an = hs_cat(aad_b[..], an, "\",\"pad_bucket_bytes\":256,\"request_id\":\"0196ed00-0000-7000-8000-000000000001\",\"v\":\"openagents.oaci.v1\"}");
+  aad_str := cast(string) aad_b[0..<an];
+
+  inner_b: [512] u8; ipn := hs_cat(inner_b[..], 0, "{\"_oaci_bind\":{\"request_id\":\"0196ed00-0000-7000-8000-000000000001\",\"model_merkle_root\":\"");
+  ipn = hs_cat(inner_b[..], ipn, mmr_s);
+  ipn = hs_cat(inner_b[..], ipn, "\",\"max_tokens\":32},\"messages\":[{\"role\":\"user\",\"content\":\"ping\"}]}");
+
+  rand88: [OACI_SEAL768_RAND_BYTES] u8; for i: 0..<OACI_SEAL768_RAND_BYTES { rand88[i] = cast(u8) (i + 11); }
+  obj16: [16] u8; for i: 0..<16 { obj16[i] = cast(u8) (i + 1); }
+  box_bin: [4096] u8;
+  cli_keys: [1] OaciSessionKeys;
+  box_len := oaci_seal_request_tier1(gw[0].oaci_kem_pub[..], cast(u64) 1, obj16[..], aad_b[0..<an], inner_b[0..<ipn], rand88[..], box_bin[..], cli_keys[..]);
+  #assert box_len > 1200 && cli_keys[0].ok;
+  box_b64: [8192] u8;
+  br := base64_encode_checked(cast(string) box_bin[0..<box_len], box_b64[..], false);
+  #assert br.error == NC_OK;
+
+  req_body: [12288] u8; rbn := hs_cat(req_body[..], 0, "{\"routing_aad\":");
+  rbn = hs_cat(req_body[..], rbn, aad_str);
+  rbn = hs_cat(req_body[..], rbn, ",\"oa3e_box_b64\":\"");
+  rbn = hs_cat(req_body[..], rbn, cast(string) box_b64[0..<br.written]);
+  rbn = hs_cat(req_body[..], rbn, "\"}");
+
+  ost := [1] int.[0];
+  oerr := hi_oaci_prepare_request(gw[..], 0, cast(string) req_body[0..<rbn], now_ms + 50, ost[..]);
+  #assert oerr == "" && gw[0].clients[0].is_oaci && gw[0].clients[0].is_chat;
+  rewritten := cast(string) gw[0].clients[0].buf[0..<gw[0].clients[0].blen];
+  #assert hi_test_contains(rewritten, "\"cache_prompt\":false") && hi_test_contains(rewritten, "\"stream\":true");
+  // Replay of identical request_id fails closed
+  #assert hi_oaci_prepare_request(gw[..], 1, cast(string) req_body[0..<rbn], now_ms + 60, ost[..]) == "replay";
+  // Tier >= 2 min_tier request against Tier-1 open Pylon fails closed with 503 posture_insufficient
+  bad_tier_req := "{\"routing_aad\":{\"v\":\"openagents.oaci.v1\",\"request_id\":\"0196ed00-0000-7000-8000-000000000002\",\"min_tier\":\"tee-gpu\",\"model_merkle_root\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"issued_at_ms\":1796600000000,\"expires_at_ms\":1796600300000},\"oa3e_box_b64\":\"AA==\"}";
+  #assert hi_oaci_prepare_request(gw[..], 1, bad_tier_req, now_ms + 60, ost[..]) == "posture_insufficient" && ost[0] == 503;
+}

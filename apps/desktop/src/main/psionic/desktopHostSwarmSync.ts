@@ -8,6 +8,11 @@ import {
   sanitizeDesktopHostSwarmHash,
   sanitizeDesktopHostSwarmId,
   sanitizeDesktopHostSwarmSummary,
+  type DesktopHostInferenceBackend,
+  type DesktopHostInferenceModelSummary,
+  type DesktopHostInferenceState,
+  type DesktopHostInferenceSummary,
+  type DesktopHostPresence,
   type DesktopHostSwarmEdition,
   type DesktopHostSwarmSourceMix,
   type DesktopHostSwarmSummary,
@@ -22,9 +27,214 @@ import type {
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 
 export const SWARM_SUMMARY_FILENAME = "swarm-summary.json" as const
+export const DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT = 35 as const
 const DEFAULT_DEBOUNCE_MS = 3_000
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000
 const REQUEST_TIMEOUT_MS = 10_000
+
+export interface DesktopHostActiveTierCounts {
+  readonly local: number
+  readonly trusted: number
+  readonly mesh: number
+}
+
+export interface DesktopHostPylonReadiness {
+  readonly earnEnabled: boolean
+  readonly paused: boolean
+  readonly onlyOnAc: boolean
+  readonly onAcPower: boolean
+  readonly localKvReservePct: number
+  readonly oaciReady: boolean
+  readonly activeTierCounts: DesktopHostActiveTierCounts
+  readonly ctxTokens: number
+  readonly measuredTokPerSec?: number | undefined
+}
+
+export interface DesktopHostGatewayPylonTelemetry {
+  readonly earnEnabled?: boolean | undefined
+  readonly paused?: boolean | undefined
+  readonly onlyOnAc?: boolean | undefined
+  readonly onAcPower?: boolean | undefined
+  readonly localKvReservePct?: number | undefined
+  readonly oaciReady?: boolean | undefined
+  readonly queueDepth?: number | undefined
+  readonly activeTierCounts?: Partial<DesktopHostActiveTierCounts> | undefined
+  readonly measuredTokPerSec?: number | undefined
+}
+
+const clampReservePct = (raw: unknown): number => {
+  const n = typeof raw === "number" ? raw : Number(raw)
+  if (!Number.isFinite(n)) return DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT
+  return Math.max(10, Math.min(80, Math.round(n)))
+}
+
+const clampTierCount = (raw: unknown): number => {
+  const n = typeof raw === "number" ? raw : Number(raw)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : 0
+}
+
+export function projectDesktopHostPylonReadiness(
+  snapshot: LocalModelSnapshot,
+  gateway?: DesktopHostGatewayPylonTelemetry
+): DesktopHostPylonReadiness {
+  const earnEnabled = Boolean(gateway?.earnEnabled)
+  const paused = Boolean(gateway?.paused)
+  const onlyOnAc = gateway?.onlyOnAc ?? true
+  const onAcPower = gateway?.onAcPower ?? !(snapshot.swarmSeeding?.pausedOnBattery ?? false)
+  const serverRunning = snapshot.server.state === "ready"
+  const ctxTokens = Math.max(
+    4_096,
+    Math.floor(
+      snapshot.server.ctx ?? snapshot.effectiveContextTokens ?? snapshot.contextTokens ?? 32_768
+    )
+  )
+  const telemetryTps = snapshot.telemetry?.decodeTokPerSec
+  const rawTps = gateway?.measuredTokPerSec ?? telemetryTps
+  const measuredTokPerSec =
+    typeof rawTps === "number" && Number.isFinite(rawTps) && rawTps > 0
+      ? Math.round(rawTps * 10) / 10
+      : undefined
+  const activeTierCounts: DesktopHostActiveTierCounts = {
+    local: clampTierCount(gateway?.activeTierCounts?.local),
+    trusted: clampTierCount(gateway?.activeTierCounts?.trusted),
+    mesh: clampTierCount(gateway?.activeTierCounts?.mesh)
+  }
+  const oaciReady =
+    gateway?.oaciReady !== undefined
+      ? Boolean(gateway.oaciReady)
+      : serverRunning && earnEnabled && !paused && (!onlyOnAc || onAcPower)
+  return {
+    earnEnabled,
+    paused,
+    onlyOnAc,
+    onAcPower,
+    localKvReservePct: clampReservePct(gateway?.localKvReservePct),
+    oaciReady,
+    activeTierCounts,
+    ctxTokens,
+    ...(measuredTokPerSec !== undefined ? { measuredTokPerSec } : {})
+  }
+}
+
+export function projectLocalModelToDesktopInferenceSummary(
+  snapshot: LocalModelSnapshot,
+  gateway?: DesktopHostGatewayPylonTelemetry,
+  nowMs = Date.now()
+): DesktopHostInferenceSummary {
+  const hw = snapshot.hardware
+  const backend: DesktopHostInferenceBackend =
+    hw.backend === "metal" || hw.backend === "cuda" ? hw.backend : "none"
+  const pylon = projectDesktopHostPylonReadiness(snapshot, gateway)
+  const totalActive =
+    pylon.activeTierCounts.local + pylon.activeTierCounts.trusted + pylon.activeTierCounts.mesh
+  let state: DesktopHostInferenceState = "stopped"
+  if (snapshot.server.state === "starting") {
+    state = "starting"
+  } else if (snapshot.server.state === "failed") {
+    state = "error"
+  } else if (snapshot.server.state === "ready") {
+    state = totalActive > 0 ? "busy" : "ready"
+  }
+
+  const readyVariants = snapshot.variants.filter((v) => v.installed || v.state === "ready")
+  const models: Array<DesktopHostInferenceModelSummary> = readyVariants.map((v) => ({
+    id: "qwen4-35b-a3b",
+    variantId: sanitizeDesktopHostSwarmBasename(v.id, "qwen4-35b-a3b-q4km").slice(0, 96),
+    displayName: v.name.slice(0, 96),
+    ...(v.quantization ? { quantization: v.quantization.slice(0, 32) } : {}),
+    contextTokens: pylon.ctxTokens,
+    mtpReady: Boolean(snapshot.dspark.active || snapshot.server.dsparkActive),
+    visionReady: false,
+    ...(pylon.measuredTokPerSec !== undefined
+      ? { measuredTokPerSec: pylon.measuredTokPerSec }
+      : {})
+  }))
+
+  const cleanGpuName = hw.deviceName
+    ? sanitizeDesktopHostSwarmBasename(hw.deviceName, "").slice(0, 96)
+    : ""
+
+  return {
+    enabled: hw.supported && models.length > 0,
+    state,
+    backend,
+    ...(cleanGpuName ? { gpuName: cleanGpuName } : {}),
+    ...(hw.gpuVramTotalGB > 0 ? { vramTotalGb: Math.round(hw.gpuVramTotalGB * 10) / 10 } : {}),
+    ...(snapshot.activeVariantId ? { activeModelId: "qwen4-35b-a3b" } : {}),
+    queueDepth: Math.max(0, Math.floor(gateway?.queueDepth ?? 0)),
+    models,
+    updatedAtMs: Math.max(0, Math.floor(nowMs))
+  }
+}
+
+export function deriveDesktopHostCapabilities(
+  snapshot: LocalModelSnapshot,
+  pylon: DesktopHostPylonReadiness
+): Array<string> {
+  const caps = ["local_swarm"]
+  const hasReadyVariant = snapshot.variants.some((v) => v.installed || v.state === "ready")
+  if (snapshot.hardware.supported && (hasReadyVariant || snapshot.server.state === "ready")) {
+    caps.push("local_infer")
+  }
+  if (pylon.oaciReady) {
+    caps.push("pylon_oaci_s1")
+  }
+  return caps
+}
+
+export function projectLocalModelToDesktopHostPresence(input: {
+  readonly snapshot: LocalModelSnapshot
+  readonly accountId: string
+  readonly daemonVersion: string
+  readonly hostId?: string | undefined
+  readonly hostLabel?: string | undefined
+  readonly hostname?: string | undefined
+  readonly platform?: string | undefined
+  readonly arch?: string | undefined
+  readonly gatewayTelemetry?: DesktopHostGatewayPylonTelemetry | undefined
+  readonly nowMs?: number | undefined
+}): DesktopHostPresence & { readonly pylon: DesktopHostPylonReadiness } {
+  const nowMs = Math.max(0, Math.floor(input.nowMs ?? Date.now()))
+  const ident = deriveDesktopHostIdentity({
+    hostname: input.hostname,
+    platform: input.platform,
+    arch: input.arch,
+    deviceName: input.snapshot.hardware.deviceName
+  })
+  const swarmSummary = projectLocalModelToDesktopSwarmSummary(input.snapshot, nowMs)
+  const pylon = projectDesktopHostPylonReadiness(input.snapshot, input.gatewayTelemetry)
+  const inference = projectLocalModelToDesktopInferenceSummary(
+    input.snapshot,
+    input.gatewayTelemetry,
+    nowMs
+  )
+  const capabilities = deriveDesktopHostCapabilities(input.snapshot, pylon)
+  const diskFreeGb =
+    input.snapshot.hardware.freeDiskBytes > 0
+      ? Math.round((input.snapshot.hardware.freeDiskBytes / 1_073_741_824) * 10) / 10
+      : undefined
+  return {
+    id: input.hostId ?? ident.hostId,
+    accountId: input.accountId,
+    label: input.hostLabel ?? ident.hostLabel,
+    hostname: input.hostname ?? ident.cleanHostname,
+    platform: input.platform ?? process.platform,
+    arch: input.arch ?? process.arch,
+    generation: 1,
+    epoch: 1,
+    workspaceRoots: [],
+    capabilities,
+    online: true,
+    lastSeenMs: nowMs,
+    updatedAtMs: nowMs,
+    activeGrants: [],
+    daemonVersion: input.daemonVersion.trim().slice(0, 64),
+    ...(diskFreeGb !== undefined ? { diskFreeGb } : {}),
+    swarmSummary,
+    inference,
+    pylon
+  }
+}
 
 const deriveRowSourceMix = (row: SwarmTorrentRowSnapshot): DesktopHostSwarmSourceMix => {
   const lan = row.lanBytes || 0
@@ -250,6 +460,7 @@ export interface DesktopHostSwarmSyncOptions {
   readonly getSnapshot: () => LocalModelSnapshot
   readonly isLocalOnlyMode: () => boolean
   readonly getAppVersion: () => string
+  readonly getGatewayTelemetry?: (() => DesktopHostGatewayPylonTelemetry | undefined) | undefined
   readonly summaryFileDir?: (() => string | null) | undefined
   readonly enabled?: boolean | undefined
   readonly hostId?: string | undefined
@@ -348,6 +559,21 @@ export class DesktopHostSwarmSync {
     }
   }
 
+  getHostPresence(nowMs = Date.now()): DesktopHostPresence & { readonly pylon: DesktopHostPylonReadiness } {
+    return projectLocalModelToDesktopHostPresence({
+      snapshot: this.opts.getSnapshot(),
+      accountId: this.opts.authManager.currentSession?.accountId ?? "local",
+      daemonVersion: this.opts.getAppVersion(),
+      hostId: this.opts.hostId,
+      hostLabel: this.opts.hostLabel,
+      hostname: this.opts.hostname,
+      platform: this.opts.platform,
+      arch: this.opts.arch,
+      gatewayTelemetry: this.opts.getGatewayTelemetry?.(),
+      nowMs
+    })
+  }
+
   private ensurePeriodicTimer(): void {
     if (this.heartbeatTimer !== null || this.disposed) return
     this.heartbeatTimer = setInterval(() => {
@@ -400,9 +626,14 @@ export class DesktopHostSwarmSync {
       const arch = this.opts.arch ?? process.arch
       const daemonVersion = this.opts.getAppVersion().trim().slice(0, 64)
 
+      const gwTelemetry = this.opts.getGatewayTelemetry?.()
+      const pylon = projectDesktopHostPylonReadiness(snap, gwTelemetry)
+      const capabilities = deriveDesktopHostCapabilities(snap, pylon)
+
       const hbOutcome = await this.callConvexMutation("desktop:heartbeatHost", {
         hostId,
         daemonVersion,
+        capabilities,
         swarmSummary: summary
       })
       if (hbOutcome === "not_found") {
@@ -413,7 +644,7 @@ export class DesktopHostSwarmSync {
           platform,
           arch,
           workspaceRoots: [],
-          capabilities: ["local_swarm"],
+          capabilities,
           daemonVersion,
           swarmSummary: summary
         })
