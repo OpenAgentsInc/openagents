@@ -23,7 +23,8 @@ import {
   PSIONIC_PROVIDER_ID,
   PSIONIC_QWEN4_MODEL_ID,
   resolvePsionicQwen4ChatCompletionsUrl,
-  type PsionicProviderPluginOptions
+  type PsionicProviderPluginOptions,
+  type PsionicTurnStatusUpdate
 } from "../psionicProviderPlugin.ts"
 import {
   SUBQ_PROVIDER_ID,
@@ -349,6 +350,36 @@ export function bootEffect(
     const scope = yield* Scope.make()
     ctx.hostScope = scope
 
+    const emitScopedTurnStatus = (
+      status: PsionicTurnStatusUpdate,
+      notifyPsionicHook: boolean
+    ): void => {
+      let conversationId: string | undefined
+      if (status.sessionId) {
+        const mapped = ctx.sessionToConv.get(status.sessionId)
+        if (mapped) {
+          conversationId = mapped
+        } else if (status.sessionId === ctx.activeSessionId && ctx.activeConversationId) {
+          conversationId = ctx.activeConversationId
+        } else {
+          // Never bleed a background/unmapped session's prefill progress onto the active chat.
+          return
+        }
+      } else {
+        conversationId = ctx.activeConversationId || undefined
+      }
+      ctx.emit({
+        kind: "turn_status",
+        phase: status.phase,
+        ...(status.detail !== undefined ? { detail: status.detail } : {}),
+        ...(status.sessionId !== undefined ? { sessionId: status.sessionId } : {}),
+        ...(conversationId ? { conversationId } : {})
+      })
+      if (notifyPsionicHook) {
+        ctx.options.psionic?.onTurnStatus?.(status)
+      }
+    }
+
     const psionicOptions: PsionicProviderPluginOptions | undefined = ctx.options.psionic
       ? {
           ...ctx.options.psionic,
@@ -368,17 +399,7 @@ export function bootEffect(
             ctx.options.psionic?.onTelemetry?.(telemetry)
           },
           onTurnStatus: (status) => {
-            const conversationId = status.sessionId
-              ? (ctx.sessionToConv.get(status.sessionId) ?? ctx.activeConversationId)
-              : ctx.activeConversationId
-            ctx.emit({
-              kind: "turn_status",
-              phase: status.phase,
-              ...(status.detail !== undefined ? { detail: status.detail } : {}),
-              ...(status.sessionId !== undefined ? { sessionId: status.sessionId } : {}),
-              ...(conversationId ? { conversationId } : {})
-            })
-            ctx.options.psionic?.onTurnStatus?.(status)
+            emitScopedTurnStatus(status, true)
           }
         }
       : undefined
@@ -412,6 +433,9 @@ export function bootEffect(
         ctx.recordHttpTurnTelemetry(telemetry)
         ctx.options.onNeonTelemetry?.(telemetry)
       },
+      onNeonTurnStatus: (status) => {
+        emitScopedTurnStatus(status, false)
+      },
       onStreamLoopAborted: () => {
         ctx.harnessDiagnostics.streamLoopsAborted += 1
       },
@@ -433,9 +457,17 @@ export function bootEffect(
         if (info.sessionId) {
           ctx.authLostSessions.add(info.sessionId)
         }
-        const conversationId = info.sessionId
-          ? (ctx.sessionToConv.get(info.sessionId) ?? ctx.activeConversationId)
-          : ctx.activeConversationId
+        let conversationId: string | undefined
+        if (info.sessionId) {
+          const mapped = ctx.sessionToConv.get(info.sessionId)
+          if (mapped) {
+            conversationId = mapped
+          } else if (info.sessionId === ctx.activeSessionId && ctx.activeConversationId) {
+            conversationId = ctx.activeConversationId
+          }
+        } else {
+          conversationId = ctx.activeConversationId || undefined
+        }
         ctx.emit({
           kind: "auth_lost",
           status: info.status,

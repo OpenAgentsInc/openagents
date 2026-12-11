@@ -215,7 +215,6 @@ function ensureRuntime(): DesktopRuntime {
     cwd: c.persistedCwd.cwd,
     apiOrigin: authManager.apiOrigin,
     requireAuth: true,
-    enforceAgentQOnly: true,
     resolveAgentQUnavailableFallback: async (input) =>
       resolveDesktopAgentQFallback(
         {

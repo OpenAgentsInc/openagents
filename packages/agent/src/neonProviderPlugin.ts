@@ -32,6 +32,12 @@ import {
   wrapProviderResponseForTelemetry as wrapPsionicResponseForTelemetry,
   type ProviderTurnTelemetry as PsionicTurnTelemetry
 } from "./providers/openAiCompatiblePlugin.ts"
+import {
+  extractQwen4ToolParamTypes,
+  wrapPsionicQwen4ResponseForToolCalls,
+  type PsionicQwen4SseStatus,
+  type Qwen4ToolParamSchemaMap
+} from "./providers/qwen4XmlToolCalls.ts"
 
 export const OPENAGENTS_PROVIDER_ID = "openagents"
 export const DEFAULT_NEON_MODEL_ID = "google/gemini-4-neon"
@@ -292,6 +298,10 @@ export interface NeonProviderPluginOptions {
   readonly includeDefaultSystemNotice?: boolean | undefined
   /** Optional per-request HTTP TTFT/decode telemetry listener for message footers & diagnostics. */
   readonly onTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+  /** Optional live SSE `: oa-status` progress callback (e.g. Confidential Cloud Psionic Qwen 4 prefill status). */
+  readonly onTurnStatus?:
+    | ((status: PsionicQwen4SseStatus & { readonly sessionId?: string | undefined }) => void)
+    | undefined
   /** Compress outbound `/api/v1/inference` JSON payloads `>= minCompressBytes` with Zstd level 3 (default: true). */
   readonly enableRequestCompression?: boolean | undefined
   /** Minimum UTF-8 payload byte threshold before applying Zstd compression (default: 32 KiB). */
@@ -435,6 +445,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             readonly modelId?: string | undefined
             readonly thinkingLevel?: string | undefined
             readonly sessionId?: string | undefined
+            readonly toolParamTypes?: Qwen4ToolParamSchemaMap | undefined
             readonly abortController: AbortController
             requestRawBytes?: number | undefined
             requestWireBytes?: number | undefined
@@ -515,6 +526,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
 
               let requestedModelId: string | undefined
               let resolvedThinkingLevel: string | undefined
+              let qwen4ToolParamTypes: Qwen4ToolParamSchemaMap | undefined
               // Always sanitize malformed/truncated inline media AND filter/replay lineage-tagged
               // Gemini `thought_signature`s pre-flight across BOTH direct Vertex AI (Cloud Sandbox)
               // and /api/v1/inference (Desktop/Mobile/Web) (#14253).
@@ -525,6 +537,9 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     const bodyObj = parsed as Record<string, unknown>
                     if (typeof bodyObj["model"] === "string" && bodyObj["model"].trim().length > 0) {
                       requestedModelId = bodyObj["model"].trim()
+                    }
+                    if (isConfidentialQwen4ModelId(requestedModelId)) {
+                      qwen4ToolParamTypes = extractQwen4ToolParamTypes(bodyObj["tools"])
                     }
                     resolvedThinkingLevel =
                       mapReasoningEffortToVertexLevel(bodyObj["reasoning_effort"]) ?? "MEDIUM"
@@ -660,6 +675,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                 ...(requestedModelId ? { modelId: requestedModelId } : {}),
                 ...(resolvedThinkingLevel ? { thinkingLevel: resolvedThinkingLevel } : {}),
                 ...(event.sessionID ? { sessionId: event.sessionID } : {}),
+                ...(qwen4ToolParamTypes ? { toolParamTypes: qwen4ToolParamTypes } : {}),
                 ...(requestRawBytes !== undefined ? { requestRawBytes } : {}),
                 ...(requestWireBytes !== undefined ? { requestWireBytes } : {}),
                 ...(requestEncoding !== undefined ? { requestEncoding } : {}),
@@ -1022,7 +1038,31 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     { once: true }
                   )
                 }
-                let transformed: ReadableStream<Uint8Array> = sourceStream.pipeThrough(
+                let baseSseStream: ReadableStream<Uint8Array> = sourceStream
+                if (isConfidentialQwen4ModelId(timingMeta?.modelId)) {
+                  const qwen4Wrapped = wrapPsionicQwen4ResponseForToolCalls(
+                    new Response(sourceStream, {
+                      status: event.response.status,
+                      statusText: event.response.statusText,
+                      headers: event.response.headers
+                    }),
+                    {
+                      toolParamTypes: timingMeta?.toolParamTypes,
+                      onStatus: options.onTurnStatus
+                        ? (status) => {
+                            options.onTurnStatus?.({
+                              ...(timingMeta?.sessionId ? { sessionId: timingMeta.sessionId } : {}),
+                              ...status
+                            })
+                          }
+                        : undefined
+                    }
+                  )
+                  if (qwen4Wrapped.body) {
+                    baseSseStream = qwen4Wrapped.body
+                  }
+                }
+                let transformed: ReadableStream<Uint8Array> = baseSseStream.pipeThrough(
                   createVertexThoughtSseTransformStream(rewriteOpts)
                 )
                 if (options.enableStreamLoopGuard !== false) {

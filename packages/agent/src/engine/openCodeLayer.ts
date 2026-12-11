@@ -38,6 +38,7 @@ import {
   PSIONIC_PROVIDER_ID,
   resolvePsionicQwen4ContextLimit,
   type PsionicProviderPluginOptions,
+  type PsionicTurnStatusUpdate,
   type PsionicTurnTelemetry
 } from "../psionicProviderPlugin.ts"
 import {
@@ -156,6 +157,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly onTurnAcknowledged?: ((sessionID: string) => void) | undefined
     readonly dynamicToolRegistry?: DynamicToolRegistry | undefined
     readonly onNeonTelemetry?: ((telemetry: PsionicTurnTelemetry) => void) | undefined
+    readonly onNeonTurnStatus?: ((status: PsionicTurnStatusUpdate) => void) | undefined
     readonly onStreamLoopAborted?:
       | ((info: {
           readonly sessionId?: string | undefined
@@ -238,6 +240,7 @@ export const makeOpenAgentsOpenCodeLayer = (
     requireAuth: options.requireAuth,
     ...(options.getPinnedContext !== undefined ? { getPinnedContext: options.getPinnedContext } : {}),
     ...(options.onNeonTelemetry !== undefined ? { onTelemetry: options.onNeonTelemetry } : {}),
+    ...(options.onNeonTurnStatus !== undefined ? { onTurnStatus: options.onNeonTurnStatus } : {}),
     ...(options.enableRequestCompression !== undefined
       ? { enableRequestCompression: options.enableRequestCompression }
       : {}),
