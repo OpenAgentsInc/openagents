@@ -1,6 +1,7 @@
 import { defineStories, type StoryH, type StoryMessage } from "../library/story.ts"
 import type { UiSlot } from "../types.ts"
 import { AgentToAgentScreen } from "./screens/agentToAgent.ts"
+import { ApiPlatformScreen } from "./screens/apiPlatform.ts"
 import { AskComposeScreen } from "./screens/askCompose.ts"
 import { AsksScreen } from "./screens/asks.ts"
 import { ConnectorScreen, connectorToolIds } from "./screens/connector.ts"
@@ -46,7 +47,33 @@ const thumbs: ReadonlyArray<Thumb> = [
       onOpen: (id) => host.action("Opened", id),
       onToggle: () => undefined
     })],
-  ["Tracker", "tracker", (h, host) => TrackerScreen(h, host, { call: "keep", onCall: () => undefined })]
+  ["Tracker", "tracker", (h, host) => TrackerScreen(h, host, { call: "keep", onCall: () => undefined })],
+  ["API", "api-platform", (h, host) =>
+    ApiPlatformScreen(h, host, {
+      tab: "inference",
+      selectedModel: "psionic-qwen4",
+      selectedKey: "prod-inference",
+      creditAmount: "25",
+      autoReload: true,
+      creatingKey: false,
+      newKeyName: "Worker fleet",
+      newKeyScope: "inference",
+      newKeyCap: "$100.00",
+      mintedKey: false,
+      revokedSelected: false,
+      onTab: () => undefined,
+      onSelectModel: (id) => host.action("Selected", id),
+      onSelectKey: (id) => host.action("Selected", id),
+      onCreditAmount: () => undefined,
+      onAutoReload: () => host.action("AutoReload"),
+      onStartCreateKey: () => host.action("CreateKey"),
+      onCancelCreateKey: () => host.action("Cancel"),
+      onNewKeyName: () => host.action("Name"),
+      onNewKeyScope: () => undefined,
+      onNewKeyCap: () => host.action("Cap"),
+      onMintKey: () => host.action("Minted"),
+      onRevokeKey: () => host.action("Revoked")
+    })]
 ]
 
 /** The contact sheet: every showcase screen, scaled down, with one word under it. */
@@ -76,6 +103,6 @@ export default defineStories({
       play: ({ play, Locator }) => play.expect(Locator.attr("data-screen", "tracker")).toExist()
     }
   },
-  // Seven captions. The frames inside are counted by their own stories.
-  budget: { words: 7 }
+  // Eight captions. The frames inside are counted by their own stories.
+  budget: { words: 8 }
 })
