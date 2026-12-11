@@ -158,9 +158,11 @@ export {
 export * from "./q/index.ts"
 export {
   buildOpenAgentsSystemNotice,
+  CONFIDENTIAL_QWEN4_MODEL_ID,
   createNeonProviderPlugin,
   DEFAULT_NEON_MODEL_ID,
   encodeOutboundInferencePayload,
+  isConfidentialQwen4ModelId,
   MAX_INFERENCE_COMPRESS_RATIO,
   MIN_INFERENCE_COMPRESS_BYTES,
   OPENAGENTS_NEON_MODELS,
@@ -919,12 +921,14 @@ export {
 } from "./providers/openCodeAuth.ts"
 export {
   buildDesktopModelsList,
+  CONFIDENTIAL_QWEN4_MODEL_OPTION_ID,
   ERGO_API_KEY_SECRET_NAME,
   ERGO_LOCAL_MODEL_OPTION_ID,
   ERGO_MODEL_OPTION_ID,
   FIREWORKS_API_KEY_SECRET_NAME,
   FIREWORKS_MODEL_OPTION_ID,
   isAgentQModelSelection,
+  isConfidentialQwen4ModelSelection,
   isErgoLocalModelSelection,
   isErgoModelSelection,
   isFireworksModelSelection,

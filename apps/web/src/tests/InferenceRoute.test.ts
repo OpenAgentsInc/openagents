@@ -776,4 +776,138 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       await dispose()
     }
   })
+
+  it("routes confidential/psionic-qwen4 to Confidential Cloud Psionic upstream with Intel TDX+CC headers, bearer token, text-only media stripping, and USD credit metering", async () => {
+    const capturedCalls: Array<{
+      readonly url: string
+      readonly auth: string | null
+      readonly body: Record<string, unknown>
+    }> = []
+
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      const headers = new Headers(init?.headers)
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      capturedCalls.push({
+        url,
+        auth: headers.get("authorization"),
+        body
+      })
+      const enc = new TextEncoder()
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(
+            enc.encode(
+              `data: ${JSON.stringify({
+                id: "chatcmpl-conf-1",
+                object: "chat.completion.chunk",
+                model: "qwen4-35b-a3b",
+                choices: [{ index: 0, delta: { role: "assistant", content: "TDX verified." }, finish_reason: null }]
+              })}\n\n`
+            )
+          )
+          controller.enqueue(
+            enc.encode(
+              `data: ${JSON.stringify({
+                id: "chatcmpl-conf-1",
+                object: "chat.completion.chunk",
+                model: "qwen4-35b-a3b",
+                choices: [{ index: 0, delta: {}, finish_reason: "stop" }],
+                usage: {
+                  prompt_tokens: 1_000,
+                  completion_tokens: 500,
+                  prompt_tokens_details: { cached_tokens: 200 }
+                }
+              })}\n\n`
+            )
+          )
+          controller.enqueue(enc.encode("data: [DONE]\n\n"))
+          controller.close()
+        }
+      })
+      return new Response(stream, {
+        status: 200,
+        headers: { "content-type": "text/event-stream; charset=utf-8" }
+      })
+    }
+
+    // 1. Fail-closed 503 when OA_CONFIDENTIAL_QWEN4_URL is unset
+    const unconfigured = makeTestHandler({
+      env: {},
+      fetchImpl: fetchMock
+    })
+    try {
+      const res503 = await unconfigured.handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer()
+          },
+          body: JSON.stringify({
+            model: "confidential/psionic-qwen4",
+            stream: true,
+            messages: [{ role: "user", content: "ping" }]
+          })
+        })
+      )
+      expect(res503.status).toBe(503)
+      const body503 = (await res503.json()) as Record<string, unknown>
+      expect(body503["code"]).toBe("inference_not_configured")
+    } finally {
+      await unconfigured.dispose()
+    }
+
+    // 2. Live Confidential Cloud dispatch with @tier:tee satisfied + credit metering
+    const { handler, dispose } = makeTestHandler({
+      env: {
+        OA_CONFIDENTIAL_QWEN4_URL: "https://34-46-111-79.sslip.io",
+        OA_CONFIDENTIAL_QWEN4_TOKEN: "oa_conf_test_secret"
+      },
+      fetchImpl: fetchMock
+    })
+    try {
+      const res = await handler(
+        new Request("https://openagents.test/api/v1/inference", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: makeWorkOsBearer(),
+            "x-openagents-min-tier": "tee"
+          },
+          body: JSON.stringify({
+            model: "confidential/psionic-qwen4@tier:tee",
+            stream: true,
+            max_tokens: 32_768,
+            extra_body: { google: { thinking_config: { thinking_level: "HIGH" } } },
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: "Check enclave" },
+                  { type: "image_url", image_url: { url: "data:image/png;base64,AAAA" } }
+                ]
+              }
+            ]
+          })
+        })
+      )
+      expect(res.status).toBe(200)
+      expect(res.headers.get("x-openagents-served-tier")).toBe("tee")
+      expect(res.headers.get("x-openagents-tee")).toBe("intel-tdx+nvidia-h100-cc")
+      const sseText = await res.text()
+      expect(sseText).toContain("TDX verified.")
+      expect(capturedCalls).toHaveLength(1)
+      expect(capturedCalls[0]?.url).toBe("https://34-46-111-79.sslip.io/v1/chat/completions")
+      expect(capturedCalls[0]?.auth).toBe("Bearer oa_conf_test_secret")
+      expect(capturedCalls[0]?.body["model"]).toBe("qwen4-35b-a3b")
+      expect(capturedCalls[0]?.body["max_tokens"]).toBe(16_384)
+      expect(capturedCalls[0]?.body["extra_body"]).toBeUndefined()
+      const forwardedMessages = capturedCalls[0]?.body["messages"] as Array<{ content: Array<{ type: string; text?: string }> }>
+      expect(forwardedMessages[0]?.content[1]?.type).toBe("text")
+      expect(forwardedMessages[0]?.content[1]?.text).toContain("text-only")
+    } finally {
+      await dispose()
+    }
+  })
 })

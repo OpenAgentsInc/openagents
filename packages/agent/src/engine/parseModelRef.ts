@@ -11,7 +11,9 @@ import {
   isFireworksModelId
 } from "../fireworksProviderPlugin.ts"
 import {
+  CONFIDENTIAL_QWEN4_MODEL_ID,
   DEFAULT_NEON_MODEL_ID,
+  isConfidentialQwen4ModelId,
   OPENAGENTS_PROVIDER_ID
 } from "../neonProviderPlugin.ts"
 import {
@@ -39,6 +41,12 @@ export const parseModelRef = (
     return Model.Ref.make({
       providerID: Provider.ID.make(AGENT_Q_PROVIDER_ID),
       id: Model.ID.make(AGENT_Q_MODEL_ID)
+    })
+  }
+  if (isConfidentialQwen4ModelId(lower)) {
+    return Model.Ref.make({
+      providerID: Provider.ID.make(OPENAGENTS_PROVIDER_ID),
+      id: Model.ID.make(CONFIDENTIAL_QWEN4_MODEL_ID)
     })
   }
   if (isSubqModelId(lower)) {

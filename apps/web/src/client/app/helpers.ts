@@ -29,12 +29,25 @@ export const ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP =
   "Ergo E32 Maya-S is text-only."
 export const QWEN4_VISION_REQUIRED_TOOLTIP =
   "Install the Qwen4 Vision Encoder companion (0.90 GB) in Local Models settings to attach images."
+export const CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP =
+  "Psionic Qwen 4 is text-only."
+export const CONFIDENTIAL_QWEN4_MODEL_ID = "confidential/psionic-qwen4"
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
 export const DEFAULT_ERGO_URL_PLACEHOLDER = "http://127.0.0.1:8091/v1"
 export const FIREWORKS_DEEPSEEK_MODEL_ID = "fireworks/deepseek-v4p1-flash-1017-ultrafast"
 export const APP_MSG_STATS_STORAGE_KEY = "oa.bare.msgStats.v1"
+
+export const isConfidentialCloudModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === CONFIDENTIAL_QWEN4_MODEL_ID ||
+    lower === "confidential/psionic-qwen4-35b-a3b" ||
+    lower === "psionic-qwen4" ||
+    lower.startsWith("confidential/")
+  )
+}
 
 export const isSubqModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
@@ -181,6 +194,9 @@ export const isAppModelTextOnly = (
   if (isAgentQModel(modelId)) {
     return lm != null && Boolean(lm.qwen4?.installed) && !isQwen4VisionReady(lm)
   }
+  if (isConfidentialCloudModel(modelId)) {
+    return true
+  }
   return (
     isLocalPsionicModel(modelId) ||
     isPsionicErgoModel(modelId) ||
@@ -189,7 +205,9 @@ export const isAppModelTextOnly = (
 }
 
 export const psionicTextOnlyTooltip = (modelId: string): string =>
-  isPsionicQwen4Model(modelId) || isAgentQModel(modelId)
+  isConfidentialCloudModel(modelId)
+    ? CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP
+    : isPsionicQwen4Model(modelId) || isAgentQModel(modelId)
     ? QWEN4_VISION_REQUIRED_TOOLTIP
     : isPsionicErgoLocalModel(modelId)
       ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
@@ -204,6 +222,7 @@ export const formatAppModelDisplayName = (rawModel: string | undefined): string 
   const clean = rawModel?.trim() ?? ""
   if (clean.length === 0) return undefined
   if (isAgentQModel(clean)) return "Agent Q"
+  if (isConfidentialCloudModel(clean)) return "Psionic Qwen 4"
   if (isSubqModel(clean)) return "SubQ Savant"
   if (isFireworksModel(clean)) {
     const lowerFw = clean.toLowerCase()
@@ -284,7 +303,9 @@ export const formatAppMessageMetricsText = (msg: AppMessage): string | undefined
   const rawModel = stats?.model || msg.model
   const modelLabel = formatAppModelDisplayName(rawModel)
   const providerLabel =
-    rawModel && isSubqModel(rawModel)
+    rawModel && isConfidentialCloudModel(rawModel)
+      ? "Confidential Cloud"
+      : rawModel && isSubqModel(rawModel)
       ? "SubQ"
       : rawModel && isFireworksModel(rawModel)
         ? "Fireworks"
@@ -872,6 +893,38 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         supportsTools: true,
         supportsReasoning: true,
         searchTokens: ["ergo", "amazon", "1.1t", "psionic", "dspark", "moe", "a100", "tpu"]
+      }
+    }
+
+    if (isConfidentialCloudModel(m.id)) {
+      return {
+        id: m.id,
+        name: m.name || "Psionic Qwen 4",
+        providerId: "confidential",
+        providerName: "Confidential Cloud",
+        contextLimit: m.contextLimit ?? 32_768,
+        outputLimit: m.outputLimit ?? 8_192,
+        local: false,
+        ready: true,
+        supported: true,
+        statusBadge: "TDX · H100",
+        statusTone: "success",
+        detailNote: "Intel TDX + H100 CC · ZDR",
+        supportsImages: false,
+        supportsTools: true,
+        supportsReasoning: true,
+        searchTokens: [
+          "confidential",
+          "cloud",
+          "psionic",
+          "qwen",
+          "qwen4",
+          "35b",
+          "tdx",
+          "h100",
+          "tee",
+          "zdr"
+        ]
       }
     }
 

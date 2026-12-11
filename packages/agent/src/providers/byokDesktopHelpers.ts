@@ -37,7 +37,11 @@ import {
   isFireworksModelId,
   resolveFireworksModelsUrl
 } from "../fireworksProviderPlugin.ts"
-import { OPENAGENTS_NEON_MODELS } from "../neonProviderPlugin.ts"
+import {
+  CONFIDENTIAL_QWEN4_MODEL_ID,
+  isConfidentialQwen4ModelId,
+  OPENAGENTS_NEON_MODELS
+} from "../neonProviderPlugin.ts"
 import {
   DEFAULT_ERGO_CONTEXT_TOKENS,
   DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
@@ -67,6 +71,7 @@ import {
 import { readOpenCodeFireworksApiKey } from "./openCodeAuth.ts"
 
 export { AGENT_Q_MODEL_OPTION_ID }
+export const CONFIDENTIAL_QWEN4_MODEL_OPTION_ID = CONFIDENTIAL_QWEN4_MODEL_ID
 export const LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${DEFAULT_PSIONIC_MODEL_ID}`
 export const ERGO_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}`
 export const ERGO_LOCAL_MODEL_OPTION_ID = `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_LOCAL_MODEL_ID}`
@@ -173,6 +178,11 @@ export function isFireworksModelSelection(modelId: string): boolean {
   return ref.providerID === FIREWORKS_PROVIDER_ID || isFireworksModelId(modelId)
 }
 
+export function isConfidentialQwen4ModelSelection(modelId: string): boolean {
+  const ref = parseModelRef(modelId)
+  return isConfidentialQwen4ModelId(modelId) || isConfidentialQwen4ModelId(String(ref.id))
+}
+
 export function isTextOnlyModelSelection(
   modelId: string,
   opts?: { readonly qwen4VisionReady?: boolean | undefined }
@@ -181,6 +191,7 @@ export function isTextOnlyModelSelection(
     return opts?.qwen4VisionReady === false
   }
   return (
+    isConfidentialQwen4ModelSelection(modelId) ||
     isLocalModelSelection(modelId) ||
     isErgoModelSelection(modelId) ||
     isErgoLocalModelSelection(modelId)

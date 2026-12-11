@@ -155,4 +155,48 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
     favs = toggleFavoriteModelId(favs, "psionic/inkling-2-mini")
     expect(favs).toEqual([])
   })
+
+  it("groups Confidential Cloud Psionic Qwen 4 cleanly with composer label and search tokens", () => {
+    const confModel: ModelPickerOption = {
+      id: "confidential/psionic-qwen4",
+      name: "Psionic Qwen 4",
+      providerId: "confidential",
+      providerName: "Confidential Cloud",
+      contextLimit: 32_768,
+      outputLimit: 8_192,
+      local: false,
+      ready: true,
+      statusBadge: "TDX · H100",
+      statusTone: "success",
+      detailNote: "Intel TDX + H100 CC · ZDR"
+    }
+    expect(inferModelProvider({ id: "confidential/psionic-qwen4" })).toEqual({
+      id: "confidential",
+      name: "Confidential Cloud",
+      chipLabel: "Confidential Cloud"
+    })
+    expect(formatComposerModelLabel(confModel, "confidential/psionic-qwen4")).toEqual({
+      provider: "Confidential Cloud",
+      model: "Psionic Qwen 4"
+    })
+    const sections = buildModelPickerSections({
+      models: [...SAMPLE_MODELS, confModel],
+      favorites: [],
+      recent: [],
+      query: ""
+    })
+    expect(sections.map((s) => s.title)).toEqual([
+      "OpenAgents Cloud",
+      "Confidential Cloud",
+      "Local · Psionic"
+    ])
+    const tdxSearch = buildModelPickerSections({
+      models: [...SAMPLE_MODELS, confModel],
+      favorites: [],
+      recent: [],
+      query: "tdx"
+    })
+    expect(tdxSearch.map((s) => s.title)).toEqual(["Confidential Cloud"])
+    expect(tdxSearch[0]?.items.map((m) => m.id)).toEqual(["confidential/psionic-qwen4"])
+  })
 })

@@ -9,7 +9,8 @@ import {
   formatLocalBytes,
   formatLocalEta,
   formatLocalSpeed,
-  formatServerEngineLabel
+  formatServerEngineLabel,
+  isConfidentialCloudModel
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import type { AppModel } from "../schemas.ts"
@@ -61,7 +62,9 @@ export const renderComposerProviderSetupBanner = (
       testId: "app-local-cloud-auth-banner",
       ring: { state: "semantic", tone: "warn" },
       title: `${selectedCloudName} needs login`,
-      detail: "Runs on OpenAgents Cloud",
+      detail: isConfidentialCloudModel(model.selectedModel)
+        ? "Confidential Cloud"
+        : "OpenAgents Cloud",
       action: bannerButton(h, "app-local-cloud-signin-btn", "Log in", AppMsg.RequestedSignInFromLocalOnly()),
       more: MoreMenu(h, {
         key: "app-local-cloud-more",

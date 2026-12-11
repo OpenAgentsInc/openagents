@@ -114,6 +114,13 @@ export const inferModelProvider = (
       chipLabel: "Agent Q"
     }
   }
+  if (lower.startsWith("confidential/") || option.providerId === "confidential") {
+    return {
+      id: "confidential",
+      name: option.providerName ?? "Confidential Cloud",
+      chipLabel: "Confidential Cloud"
+    }
+  }
   const isLocal = option.local === true || lower.startsWith("psionic/")
   if (isLocal) {
     return {
@@ -279,15 +286,17 @@ export const formatContextCompact = (contextLimit: number | undefined): string =
 const providerRank = (providerId: string): number => {
   if (providerId === "agent-q") return -1
   if (providerId === "google" || providerId === "openagents") return 0
-  if (providerId === "fireworks") return 1
-  if (providerId === "psionic") return 2
-  return 3
+  if (providerId === "confidential") return 1
+  if (providerId === "fireworks") return 2
+  if (providerId === "psionic") return 3
+  return 4
 }
 
 const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => {
   const provider = inferModelProvider(option)
   const isLocal = option.local === true || provider.id === "psionic"
   const isFireworks = provider.id === "fireworks"
+  const isConfidential = provider.id === "confidential"
   const verifiedPill = formatVerifiedModelPill(option)
   return [
     option.name,
@@ -304,9 +313,11 @@ const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => 
     ...(option.contentionWarningText ? [option.contentionWarningText, "contention"] : []),
     ...(isLocal
       ? ["local", "psionic", "offline", "free", "$0", "$0.00", "on-device"]
-      : isFireworks
-        ? ["fireworks", "byok", "ultrafast", "deepseek"]
-        : ["cloud", "openagents"]),
+      : isConfidential
+        ? ["confidential", "cloud", "psionic", "qwen", "qwen4", "tdx", "h100", "tee", "zdr"]
+        : isFireworks
+          ? ["fireworks", "byok", "ultrafast", "deepseek"]
+          : ["cloud", "openagents"]),
     ...(option.searchTokens ?? [])
   ]
 }

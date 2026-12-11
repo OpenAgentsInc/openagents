@@ -198,11 +198,23 @@ const isUnsupportedRequestCompressionError = (status: number, errText: string): 
   )
 }
 
+export const CONFIDENTIAL_QWEN4_MODEL_ID = "confidential/psionic-qwen4" as const
+
+export const isConfidentialQwen4ModelId = (rawModelId: string | undefined | null): boolean => {
+  const clean = (rawModelId ?? "").trim().toLowerCase()
+  return (
+    clean === CONFIDENTIAL_QWEN4_MODEL_ID ||
+    clean === "confidential/psionic-qwen4-35b-a3b" ||
+    clean === "psionic-qwen4"
+  )
+}
+
 export interface NeonProviderModelSpec {
   readonly id: string
   readonly name: string
   readonly contextLimit: number
   readonly outputLimit: number
+  readonly inputModalities?: ReadonlyArray<"text" | "image" | "pdf"> | undefined
 }
 
 export const OPENAGENTS_NEON_MODELS: ReadonlyArray<NeonProviderModelSpec> = [
@@ -235,6 +247,13 @@ export const OPENAGENTS_NEON_MODELS: ReadonlyArray<NeonProviderModelSpec> = [
     name: "Gemini 3.8 Flash",
     contextLimit: 1_000_000,
     outputLimit: 65_536
+  },
+  {
+    id: CONFIDENTIAL_QWEN4_MODEL_ID,
+    name: "Psionic Qwen 4",
+    contextLimit: 32_768,
+    outputLimit: 8_192,
+    inputModalities: ["text"]
   }
 ]
 
@@ -358,7 +377,7 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
             capabilities: {
               ...base.capabilities,
               tools: true,
-              input: ["text", "image", "pdf"] as const,
+              input: spec.inputModalities ?? (["text", "image", "pdf"] as const),
               output: ["text"] as const
             },
             limit: {

@@ -136,6 +136,16 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 2_000_000,
     cachedInputPerMillion: 125_000,
   },
+  "confidential/psionic-qwen4": {
+    inputPerMillion: 500_000,
+    outputPerMillion: 2_000_000,
+    cachedInputPerMillion: 125_000,
+  },
+  "psionic-qwen4": {
+    inputPerMillion: 500_000,
+    outputPerMillion: 2_000_000,
+    cachedInputPerMillion: 125_000,
+  },
 };
 
 export interface CloudTurnUsageSample {

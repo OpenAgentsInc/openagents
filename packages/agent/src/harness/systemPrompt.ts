@@ -316,6 +316,13 @@ export const resolveHarnessModelIdentity = (
     return `${cleanModel} (Fireworks AI)`
   }
   if (
+    cleanModel.toLowerCase() === "confidential/psionic-qwen4" ||
+    cleanModel.toLowerCase() === "confidential/psionic-qwen4-35b-a3b" ||
+    cleanModel.toLowerCase() === "psionic-qwen4"
+  ) {
+    return "Psionic Qwen 4 (Confidential Cloud · Intel TDX + H100 CC)"
+  }
+  if (
     providerID === "openagents" ||
     cleanModel.length === 0 ||
     cleanModel.toLowerCase().includes("gemini")

@@ -56,6 +56,18 @@ import {
 
 export { INFERENCE_ROUTE_SPECS }
 
+export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "confidential/psionic-qwen4" as const
+export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
+
+export const isConfidentialPsionicModel = (model: string): boolean => {
+  const clean = model.trim().toLowerCase()
+  return (
+    clean === CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID ||
+    clean === "confidential/psionic-qwen4-35b-a3b" ||
+    clean === "psionic-qwen4"
+  )
+}
+
 export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   openagents: "google/gemini-4-neon",
   "openagents/cloud": "google/gemini-4-neon",
@@ -70,7 +82,10 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "google/gemini-4-argon": "google/gemini-4-argon",
   "gemini-4-argon": "google/gemini-4-argon",
   "google/gemini-3.8-flash": "google/gemini-3.8-flash",
-  "gemini-3.8-flash": "google/gemini-3.8-flash"
+  "gemini-3.8-flash": "google/gemini-3.8-flash",
+  "confidential/psionic-qwen4": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
+  "confidential/psionic-qwen4-35b-a3b": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
+  "psionic-qwen4": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID
 }
 
 const VERTEX_TOKEN_TTL_MS = 45 * 60 * 1000
@@ -165,12 +180,40 @@ export const isPrincipalAuthorizedForInference = (
   return false
 }
 
+export type InferenceUpstreamTarget = "vertex" | "confidential_psionic"
+
 export interface NormalizedInferenceRequest {
   readonly upstreamBody: Record<string, unknown>
   readonly model: string
   readonly stream: boolean
   readonly effectiveMinTier: MeshPrivacyTier
+  readonly upstreamTarget: InferenceUpstreamTarget
 }
+
+const stripInlineImagesForTextOnlyUpstream = (
+  messages: ReadonlyArray<unknown>
+): ReadonlyArray<unknown> =>
+  messages.map((msg) => {
+    if (typeof msg !== "object" || msg === null || Array.isArray(msg)) return msg
+    const rec = msg as Record<string, unknown>
+    const content = rec["content"]
+    if (!Array.isArray(content)) return msg
+    let mutated = false
+    const nextContent = content.map((part) => {
+      if (typeof part !== "object" || part === null || Array.isArray(part)) return part
+      const partRec = part as Record<string, unknown>
+      const partType = typeof partRec["type"] === "string" ? partRec["type"].trim().toLowerCase() : ""
+      if (partType === "image_url" || partType === "input_image" || partType === "file") {
+        mutated = true
+        return {
+          type: "text",
+          text: "[Attachment omitted: Confidential Cloud Psionic Qwen 4 is text-only]"
+        }
+      }
+      return part
+    })
+    return mutated ? { ...rec, content: nextContent } : msg
+  })
 
 export const normalizeInferenceRequestBody = (
   raw: unknown,
@@ -223,6 +266,7 @@ export const normalizeInferenceRequestBody = (
       error: "this route does not serve that model"
     }
   }
+  const isConfidentialPsionic = isConfidentialPsionicModel(upstreamModel)
   const stream = rec["stream"] === true
   const rawCap =
     typeof rec["max_tokens"] === "number" && Number.isFinite(rec["max_tokens"])
@@ -231,15 +275,22 @@ export const normalizeInferenceRequestBody = (
           Number.isFinite(rec["max_completion_tokens"])
         ? rec["max_completion_tokens"]
         : 8192
-  const maxTokens = Math.max(1, Math.min(65536, Math.trunc(rawCap)))
+  const maxAllowedTokens = isConfidentialPsionic ? 16384 : 65536
+  const maxTokens = Math.max(1, Math.min(maxAllowedTokens, Math.trunc(rawCap)))
 
   const upstreamBody: Record<string, unknown> = {}
   for (const [key, value] of Object.entries(rec)) {
     if (key === "store" || key === "max_completion_tokens" || key === "user") continue
+    if (isConfidentialPsionic && key === "extra_body") continue
     upstreamBody[key] = value
   }
-  upstreamBody["model"] = upstreamModel
+  upstreamBody["model"] = isConfidentialPsionic
+    ? CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL
+    : upstreamModel
   upstreamBody["max_tokens"] = maxTokens
+  if (isConfidentialPsionic && Array.isArray(upstreamBody["messages"])) {
+    upstreamBody["messages"] = stripInlineImagesForTextOnlyUpstream(upstreamBody["messages"])
+  }
   if (Array.isArray(upstreamBody["tools"]) && upstreamBody["tools"].length > 1) {
     const rawTools = upstreamBody["tools"] as ReadonlyArray<unknown>
     const toolNameOf = (item: unknown): string => {
@@ -256,7 +307,9 @@ export const normalizeInferenceRequestBody = (
       toolNameOf(a).localeCompare(toolNameOf(b))
     )
   }
-  applyVertexThinkingConfig(upstreamBody, rec)
+  if (!isConfidentialPsionic) {
+    applyVertexThinkingConfig(upstreamBody, rec)
+  }
   if (stream) {
     const existingOpts =
       typeof rec["stream_options"] === "object" &&
@@ -275,7 +328,8 @@ export const normalizeInferenceRequestBody = (
       upstreamBody,
       model: upstreamModel,
       stream,
-      effectiveMinTier: parsedTier.value.effectiveMinTier
+      effectiveMinTier: parsedTier.value.effectiveMinTier,
+      upstreamTarget: isConfidentialPsionic ? "confidential_psionic" : "vertex"
     }
   }
 }
@@ -420,6 +474,65 @@ const mintVertexAccessToken = async (
   } finally {
     if (inFlightTokenPromise === promise) {
       inFlightTokenPromise = null
+    }
+  }
+}
+
+export const resolveConfidentialQwen4Upstream = (
+  env: Readonly<Record<string, string | undefined>>
+): { readonly url: string; readonly token: string } | null => {
+  const rawUrl = (env["OA_CONFIDENTIAL_QWEN4_URL"] ?? "").trim()
+  if (rawUrl.length === 0) return null
+  const stripped = rawUrl.replace(/\/+$/, "")
+  const url = stripped.endsWith("/chat/completions")
+    ? stripped
+    : stripped.endsWith("/v1")
+      ? `${stripped}/chat/completions`
+      : `${stripped}/v1/chat/completions`
+  const token = (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
+  return { url, token }
+}
+
+const performConfidentialUpstreamFetch = async (
+  upstream: { readonly url: string; readonly token: string },
+  bodyText: string,
+  fetchImpl: typeof fetch,
+  signal: AbortSignal
+): Promise<
+  | { readonly ok: true; readonly response: Response }
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string }
+> => {
+  try {
+    const headers: Record<string, string> = {
+      "content-type": "application/json"
+    }
+    if (upstream.token.length > 0) {
+      headers["authorization"] = `Bearer ${upstream.token}`
+    }
+    const res = await fetchImpl(upstream.url, {
+      method: "POST",
+      headers,
+      body: bodyText,
+      signal
+    })
+    return { ok: true, response: res }
+  } catch (err) {
+    if (signal.aborted) {
+      return {
+        ok: false,
+        status: 499,
+        code: "client_closed",
+        error: "Inference request cancelled."
+      }
+    }
+    return {
+      ok: false,
+      status: 502,
+      code: "upstream_unreachable",
+      error:
+        err instanceof Error
+          ? `Confidential Cloud Psionic Qwen 4 was not reached: ${err.message}`
+          : "Confidential Cloud Psionic Qwen 4 was not reached"
     }
   }
 }
@@ -789,20 +902,37 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 normalized.status
               )
             }
-            if (!meshPrivacyTierSatisfies(servedTier, normalized.value.effectiveMinTier)) {
+            const isConfidentialRoute =
+              normalized.value.upstreamTarget === "confidential_psionic"
+            const effectiveServedTier: MeshPrivacyTier = isConfidentialRoute
+              ? "tee"
+              : servedTier
+            if (!meshPrivacyTierSatisfies(effectiveServedTier, normalized.value.effectiveMinTier)) {
               return yield* jsonResponse(
                 {
-                  error: `Requested minimum privacy tier "${normalized.value.effectiveMinTier}" exceeds this endpoint's served tier "${servedTier}".`,
+                  error: `Requested minimum privacy tier "${normalized.value.effectiveMinTier}" exceeds this endpoint's served tier "${effectiveServedTier}".`,
                   code: "min_tier_unsatisfied",
                   requiredTier: normalized.value.effectiveMinTier,
-                  availableTier: servedTier
+                  availableTier: effectiveServedTier
                 },
                 422
               )
             }
 
-            const upstreamUrls = resolveInferenceUpstreamUrls(env)
-            if (upstreamUrls.length === 0) {
+            const confidentialUpstream = isConfidentialRoute
+              ? resolveConfidentialQwen4Upstream(env)
+              : null
+            const upstreamUrls = isConfidentialRoute ? [] : resolveInferenceUpstreamUrls(env)
+            if (isConfidentialRoute && !confidentialUpstream) {
+              return yield* jsonResponse(
+                {
+                  error: "Confidential Cloud Psionic Qwen 4 upstream is not configured.",
+                  code: "inference_not_configured"
+                },
+                503
+              )
+            }
+            if (!isConfidentialRoute && upstreamUrls.length === 0) {
               return yield* jsonResponse(
                 {
                   error: "Hosted inference upstream project is not configured.",
@@ -816,7 +946,20 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             const upstreamBodyText = JSON.stringify(normalized.value.upstreamBody)
             let outcome = yield* Effect.tryPromise({
               try: () =>
-                performUpstreamFetch(upstreamUrls, upstreamBodyText, env, fetchImpl, controller.signal),
+                isConfidentialRoute && confidentialUpstream
+                  ? performConfidentialUpstreamFetch(
+                      confidentialUpstream,
+                      upstreamBodyText,
+                      fetchImpl,
+                      controller.signal
+                    )
+                  : performUpstreamFetch(
+                      upstreamUrls,
+                      upstreamBodyText,
+                      env,
+                      fetchImpl,
+                      controller.signal
+                    ),
               catch: (err) =>
                 new InferenceGatewayError({
                   message: err instanceof Error ? err.message : "Inference upstream failed."
@@ -835,7 +978,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             // Reactive self-healing: if Vertex AI still rejects an attachment as malformed/corrupted
             // (e.g. corrupt JPEG entropy stream or unsupported color profile that passed container checks),
             // strip inline media from the conversation and retry once transparently so the turn recovers.
-            if (upstream.status === 400 && Array.isArray(normalized.value.upstreamBody["messages"])) {
+            if (
+              !isConfidentialRoute &&
+              upstream.status === 400 &&
+              Array.isArray(normalized.value.upstreamBody["messages"])
+            ) {
               const errText = yield* Effect.tryPromise({
                 try: () => upstream.text(),
                 catch: () =>
@@ -968,9 +1115,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                           if (found) latestUsage = found
                         }
                       }
-                      const rewritten = rewriteVertexThoughtSseLine(rawLine, {
-                        modelId: normalized.value.model
-                      })
+                      const rewritten = isConfidentialRoute
+                        ? rawLine
+                        : rewriteVertexThoughtSseLine(rawLine, {
+                            modelId: normalized.value.model
+                          })
                       const isTrailingFinalLine = flushTail && i === lines.length - 1
                       out += isTrailingFinalLine ? rewritten : `${rewritten}\n`
                     }
@@ -1088,7 +1237,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                   "x-accel-buffering": "no",
                   "x-content-type-options": "nosniff",
                   "x-openagents-min-tier": normalized.value.effectiveMinTier,
-                  "x-openagents-served-tier": servedTier
+                  "x-openagents-served-tier": effectiveServedTier,
+                  ...(isConfidentialRoute
+                    ? { "x-openagents-tee": "intel-tdx+nvidia-h100-cc" }
+                    : {})
                 }
               })
             }
@@ -1098,11 +1250,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               catch: () =>
                 new InferenceGatewayError({ message: "Failed reading upstream inference response." })
             })
-            const bodyText = upstream.ok
-              ? rewriteVertexThoughtJsonPayload(rawBodyText, {
-                  modelId: normalized.value.model
-                })
-              : rawBodyText
+            const bodyText =
+              upstream.ok && !isConfidentialRoute
+                ? rewriteVertexThoughtJsonPayload(rawBodyText, {
+                    modelId: normalized.value.model
+                  })
+                : rawBodyText
             if (upstream.ok && meterCredits) {
               const usage = extractUsageFromJsonBody(bodyText)
               if (usage) {
@@ -1137,7 +1290,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 "cache-control": "no-store, private",
                 "x-content-type-options": "nosniff",
                 "x-openagents-min-tier": normalized.value.effectiveMinTier,
-                "x-openagents-served-tier": servedTier
+                "x-openagents-served-tier": effectiveServedTier,
+                ...(isConfidentialRoute
+                  ? { "x-openagents-tee": "intel-tdx+nvidia-h100-cc" }
+                  : {})
               }
             })
           }).pipe(

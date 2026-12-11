@@ -25,6 +25,7 @@ import {
 import {
   createNeonProviderPlugin,
   DEFAULT_NEON_MODEL_ID,
+  isConfidentialQwen4ModelId,
   OPENAGENTS_PROVIDER_ID
 } from "../neonProviderPlugin.ts"
 import {
@@ -104,6 +105,12 @@ export const resolveProviderDisplayLabel = (activeRef: {
   readonly id: string
 }): string => {
   if (activeRef.providerID === AGENT_Q_PROVIDER_ID) return "Agent Q"
+  if (
+    activeRef.providerID === OPENAGENTS_PROVIDER_ID &&
+    isConfidentialQwen4ModelId(String(activeRef.id))
+  ) {
+    return "Confidential Cloud · Psionic Qwen 4"
+  }
   if (activeRef.providerID === SUBQ_PROVIDER_ID) return "SubQ Savant"
   if (activeRef.providerID === FIREWORKS_PROVIDER_ID) return "Fireworks AI"
   if (activeRef.providerID === PSIONIC_PROVIDER_ID) {

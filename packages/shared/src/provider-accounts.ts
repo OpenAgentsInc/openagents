@@ -196,6 +196,14 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       contextWindow: 1_000_000
     },
     {
+      id: "confidential/psionic-qwen4",
+      label: "Psionic Qwen 4",
+      supportsEffort: true,
+      supportsPlan: true,
+      supportsVision: false,
+      contextWindow: 32_768
+    },
+    {
       id: "anthropic/claude-opus-5-5",
       label: "Claude Opus 5.5",
       supportsEffort: true,

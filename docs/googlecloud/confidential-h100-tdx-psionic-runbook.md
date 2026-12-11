@@ -111,10 +111,11 @@ Every step below is automated inside [`provision.sh`](../../scripts/gcp-confiden
      2. `psionic/platform/qwen4-gguf.c`: permits metadata-only shard 0 (`n_tensors == 0` when `i == 0 && g->n_shards > 1`) required by `ggml-org/Qwen4-35B-A3B-GGUF` 3-shard `Q4_K_M` / `Q8_0` splits.
    - **Known issue (`psionic@27a9f57`):** Passing `--lora` with attention/GDN-only safetensors cartridges (`v13_native_tight`) currently triggers `q4_moe_up_gate: CUDA error 700` on CUDA; `bootstrap.sh` stages the LoRA to `/mnt/nvme/models/lora/active/` and keeps `--lora` opt-in (`--enable-lora`) until that upstream CUDA LoRA fix lands.
 
-6. **Loopback Isolation, `--zdr`, and Encrypted Tunnel Exposure:**
+6. **Loopback Isolation, `--zdr`, and TLS/Tunnel Exposure:**
    - `psionic-qwen4-conf.service` binds **strictly to `127.0.0.1:8093`** with **`--zdr`** (zero data retention + `ps_zero_slot_kv_and_act` GPU KV/activation zeroing on slot release).
    - Never open port `8093` on GCE firewalls. Expose the endpoint only through:
-     - **Encrypted E2EE tunnel with hardware TDX quote binding:** `openagents-host infer-share --upstream http://127.0.0.1:8093 --attestation-kind tdx --attestation-quote-file /mnt/nvme/attestation/tdx_quote.bin` (see [CLOUD_GPU_TUNNEL_SPEC.md](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)), or
+     - **OpenAgents Cloud Confidential Gateway (live on `oa-conf-h100-us-1`):** Zero-log Caddy automatic HTTPS terminating **inside Intel TDX** (`https://34-46-111-79.sslip.io`, firewall tag `oa-conf-gpu-https`, `header_up Host 127.0.0.1:8093`, `log { output discard }`, fail-closed `401` bearer gate backed by GCP Secret Manager `oa-confidential-qwen4-token`), wired to `openagents.com` `/api/v1/inference` via `OA_CONFIDENTIAL_QWEN4_URL` + `OA_CONFIDENTIAL_QWEN4_TOKEN` for Desktop/Web/CLI model **`confidential/psionic-qwen4`** (**Confidential Cloud · Psionic Qwen 4**), OR
+     - **Encrypted E2EE tunnel with hardware TDX quote binding:** `openagents-host infer-share --upstream http://127.0.0.1:8093 --attestation-kind tdx --attestation-quote-file /mnt/nvme/attestation/tdx_quote.bin` (see [CLOUD_GPU_TUNNEL_SPEC.md](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)), OR
      - **SSH local port forward** for owner/operator testing: `gcloud compute ssh oa-conf-h100-us-1 --zone=us-central1-a -- -L 8093:127.0.0.1:8093 -N`.
 
 ---

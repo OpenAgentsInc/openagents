@@ -335,7 +335,7 @@ describe("@openagentsinc/agent PDF reading, read_pdf tool & Neon multimodal capa
   })
 
   it("advertises native pdf input capability on OpenAgents Neon models and enforces read_pdf role/TCC policies", async () => {
-    const addedModels: Array<{ readonly capabilities?: { readonly input?: ReadonlyArray<string> } }> = []
+    const addedModels: Array<{ readonly id?: string; readonly capabilities?: { readonly input?: ReadonlyArray<string> } }> = []
     const plugin = createNeonProviderPlugin({
       getApiOrigin: () => "https://openagents.com",
       getAuthHeader: () => "Bearer test",
@@ -343,7 +343,13 @@ describe("@openagentsinc/agent PDF reading, read_pdf tool & Neon multimodal capa
     })
     const fakeCtx = {
       provider: {
-        transform: (fn: (editor: { add: (entry: { models: Array<{ capabilities?: { input?: ReadonlyArray<string> } }> }) => void }) => void) =>
+        transform: (
+          fn: (editor: {
+            add: (entry: {
+              models: Array<{ id?: string; capabilities?: { input?: ReadonlyArray<string> } }>
+            }) => void
+          }) => void
+        ) =>
           Effect.sync(() => {
             fn({
               add: (entry) => {
@@ -365,11 +371,16 @@ describe("@openagentsinc/agent PDF reading, read_pdf tool & Neon multimodal capa
 
     await Effect.runPromise(Effect.scoped(plugin.effect(fakeCtx)))
     expect(addedModels.length).toBeGreaterThan(0)
-    for (const model of addedModels) {
+    const geminiModels = addedModels.filter((m) => String(m.id ?? "").startsWith("google/"))
+    expect(geminiModels.length).toBeGreaterThan(0)
+    for (const model of geminiModels) {
       expect(model.capabilities?.input).toContain("pdf")
       expect(model.capabilities?.input).toContain("image")
       expect(model.capabilities?.input).toContain("text")
     }
+    const confModel = addedModels.find((m) => String(m.id ?? "") === "confidential/psionic-qwen4")
+    expect(confModel).toBeDefined()
+    expect(confModel?.capabilities?.input).toContain("text")
 
     expect(isToolAllowedForSpecialistRole("explore", READ_PDF_TOOL_NAME).allowed).toBe(true)
     expect(isToolAllowedForSpecialistRole("verify", READ_PDF_TOOL_NAME).allowed).toBe(true)
