@@ -109,6 +109,7 @@ Every step below is automated inside [`provision.sh`](../../scripts/gcp-confiden
    - **Upstream Psionic patches applied automatically by `bootstrap.sh` (as of `psionic@27a9f57`):**
      1. `psionic/platform/qwen4-cuda.c` (`ps_zero_slot_kv_and_act`): replaces `hp->head_dim` with `hp->key_length`.
      2. `psionic/platform/qwen4-gguf.c`: permits metadata-only shard 0 (`n_tensors == 0` when `i == 0 && g->n_shards > 1`) required by `ggml-org/Qwen4-35B-A3B-GGUF` 3-shard `Q4_K_M` / `Q8_0` splits.
+     3. `psionic/platform/qwen4-cuda.c` (`Q4CudaLoraBind.target_off`): matches LoRA bindings by byte offset within `Qwen4Session` so cloned batch slots (`--max-slots > 1`) apply loaded LoRA adapters instead of comparing `&primary->layers[il]` pointers against `&slot->layers[il]`. Verified live on `oa-conf-h100-us-1` (`v11a_champion`, `--max-slots 8`, `C=2` concurrent reasoning-on + reasoning-off): `0/5` refusals vs `3/3` refusals before the fix.
    - **Known issue (`psionic@27a9f57`):** Passing `--lora` with attention/GDN-only safetensors cartridges (`v13_native_tight`) currently triggers `q4_moe_up_gate: CUDA error 700` on CUDA; `bootstrap.sh` stages the LoRA to `/mnt/nvme/models/lora/active/` and keeps `--lora` opt-in (`--enable-lora`) until that upstream CUDA LoRA fix lands.
 
 6. **Loopback Isolation, `--zdr`, and TLS/Tunnel Exposure:**

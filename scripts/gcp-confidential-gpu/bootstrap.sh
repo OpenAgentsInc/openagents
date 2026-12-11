@@ -326,6 +326,36 @@ new = "if (g->shards[i].n_tensors == 0 && !(i == 0 && g->n_shards > 1)) {"
 if old in s:
     open(p, "w").write(s.replace(old, new, 1))
 PY
+  # (3) Q4CudaLoraBind: match LoRA targets by struct byte offset (target_off) so
+  #     cloned batch slots (--max-slots > 1) actually apply loaded LoRA adapters
+  #     instead of comparing &primary->layers[il] against &slot->layers[il].
+  python3 - <<'PY'
+p = "psionic/platform/qwen4-cuda.c"
+s = open(p).read()
+if "size_t             target_off;" not in s and "const Q4GpuTensor *target;" in s:
+    s = s.replace(
+        "    const Q4GpuTensor *target;\n",
+        "    const Q4GpuTensor *target;\n    size_t             target_off;\n",
+        1,
+    )
+    s = s.replace(
+        "if (binds[i].target == w && binds[i].ndims == 2) return &binds[i];",
+        "if ((binds[i].target == w || (size_t)((const char *)w - (const char *)s) == binds[i].target_off) && binds[i].ndims == 2) return &binds[i];",
+    )
+    s = s.replace(
+        "if (binds[i].target == W && binds[i].ndims == 2) {",
+        "if ((binds[i].target == W || (size_t)((const char *)W - (const char *)s) == binds[i].target_off) && binds[i].ndims == 2) {",
+    )
+    s = s.replace(
+        "if (binds[i].target == w && binds[i].ndims == 3) return &binds[i];",
+        "if ((binds[i].target == w || (size_t)((const char *)w - (const char *)s) == binds[i].target_off) && binds[i].ndims == 3) return &binds[i];",
+    )
+    s = s.replace(
+        "binds[out_idx].target = tgt;",
+        "binds[out_idx].target = tgt;\n        binds[out_idx].target_off = (size_t)((const char *)tgt - (const char *)s);",
+    )
+    open(p, "w").write(s)
+PY
 
   COAX="$(pwd)/vendor/coax/coax/bin/coax" \
     PTX_BUNDLE=1 \
