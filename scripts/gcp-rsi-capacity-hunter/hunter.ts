@@ -15,11 +15,14 @@
 import { execFileSync } from "node:child_process"
 import {
   CAPACITY_PROFILES,
+  DEFAULT_FLEET_QUEUE_PREFIX,
   DEFAULT_GCS_BUCKET,
   DEFAULT_HUNTER_PREFIX,
   buildStartupScript,
   findProfile,
+  isTpuQueuedResourceProfile,
   type CapacityProfile,
+  type CapacityResourceKind,
   type QueuedRsiJob
 } from "./profiles.ts"
 
@@ -29,6 +32,7 @@ export interface PendingFlexOp {
   readonly runId: string
   readonly profileId: string
   readonly zone: string
+  readonly resourceKind?: CapacityResourceKind
   readonly submittedAtIso: string
   readonly estMaxCostUsd: number
   readonly jobId?: string
@@ -41,6 +45,7 @@ export interface ActiveGrabRecord {
   readonly runId: string
   readonly profileId: string
   readonly zone: string
+  readonly resourceKind?: CapacityResourceKind
   readonly machineType: string
   readonly grabbedAtIso: string
   readonly estMaxCostUsd: number
@@ -305,9 +310,9 @@ export function buildFlexStartInstanceBody(opts: {
         autoDelete: true,
         type: "PERSISTENT",
         initializeParams: {
-          sourceImage: profile.sourceImage,
-          diskSizeGb: String(profile.bootDiskSizeGb),
-          diskType: `zones/${profile.zone}/diskTypes/${profile.bootDiskType}`
+          sourceImage: profile.sourceImage ?? "",
+          diskSizeGb: String(profile.bootDiskSizeGb ?? 250),
+          diskType: `zones/${profile.zone}/diskTypes/${profile.bootDiskType ?? "pd-balanced"}`
         }
       }
     ],
@@ -334,6 +339,85 @@ export function buildFlexStartInstanceBody(opts: {
   }
 }
 
+export function buildTpuQueuedResourceBody(opts: {
+  readonly project: string
+  readonly vmName: string
+  readonly qrId: string
+  readonly runId: string
+  readonly profile: CapacityProfile
+  readonly serviceAccountEmail: string
+  readonly bucket: string
+  readonly prefix: string
+  readonly job?: QueuedRsiJob
+}): Record<string, unknown> {
+  const { project, vmName, qrId, runId, profile, serviceAccountEmail, bucket, prefix, job } = opts
+  const maxRunSec = Math.min(job?.maxRunSeconds ?? profile.maxRunSeconds, 21_600)
+  const jobWithQrEnv: QueuedRsiJob = {
+    jobId: job?.jobId ?? "",
+    loopId: job?.loopId ?? profile.rsiLoopId,
+    title: job?.title ?? profile.displayName,
+    preferredProfiles: job?.preferredProfiles ?? [profile.id],
+    ...(job?.startupScriptUrl ? { startupScriptUrl: job.startupScriptUrl } : {}),
+    ...(job?.maxRunSeconds ? { maxRunSeconds: job.maxRunSeconds } : {}),
+    ...(job?.notifyEmail ? { notifyEmail: job.notifyEmail } : {}),
+    extraEnv: {
+      ...(job?.extraEnv ?? {}),
+      OA_RSI_QR_ID: qrId
+    }
+  }
+  const startupScript = buildStartupScript({
+    profile: { ...profile, maxRunSeconds: maxRunSec },
+    runId,
+    bucket,
+    prefix,
+    job: jobWithQrEnv
+  })
+  const sanitizeLabel = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "-")
+      .slice(0, 60)
+
+  return {
+    provisioningModel: "FLEX_START",
+    runDuration: {
+      maxRunDuration: `${maxRunSec}s`
+    },
+    queueingPolicy: {
+      validUntilDuration: `${profile.requestValidForSeconds}s`
+    },
+    tpu: {
+      nodeSpec: [
+        {
+          parent: `projects/${project}/locations/${profile.zone}`,
+          nodeId: vmName,
+          node: {
+            acceleratorType: profile.tpuAcceleratorType ?? profile.machineType,
+            runtimeVersion: profile.tpuRuntimeVersion ?? "v2-alpha-tpuv6e",
+            networkConfig: {
+              network: `projects/${project}/global/networks/default`,
+              enableExternalIps: true
+            },
+            serviceAccount: {
+              email: serviceAccountEmail,
+              scope: ["https://www.googleapis.com/auth/cloud-platform"]
+            },
+            metadata: {
+              "startup-script": startupScript
+            },
+            labels: {
+              "managed-by": "oa-rsi-capacity-hunter",
+              "rsi-profile": sanitizeLabel(profile.id),
+              "rsi-loop": sanitizeLabel(job?.loopId ?? profile.rsiLoopId),
+              "rsi-run-id": sanitizeLabel(runId)
+            }
+          }
+        }
+      ]
+    }
+  }
+}
+
 export function buildGrabNotificationEmail(opts: {
   readonly project: string
   readonly grab: ActiveGrabRecord
@@ -342,8 +426,13 @@ export function buildGrabNotificationEmail(opts: {
   readonly maxMonthlyUsd: number
 }): { readonly subject: string; readonly text: string; readonly html: string } {
   const { project, grab, profile, state, maxMonthlyUsd } = opts
-  const sshCmd = `gcloud compute ssh ${grab.vmName} --zone=${grab.zone} --project=${project}`
-  const deleteCmd = `gcloud compute instances delete ${grab.vmName} --zone=${grab.zone} --project=${project} --quiet`
+  const isTpuQr = isTpuQueuedResourceProfile(profile) || grab.resourceKind === "tpu_queued_resource"
+  const sshCmd = isTpuQr
+    ? `gcloud compute tpus tpu-vm ssh ${grab.vmName} --zone=${grab.zone} --project=${project}`
+    : `gcloud compute ssh ${grab.vmName} --zone=${grab.zone} --project=${project}`
+  const deleteCmd = isTpuQr
+    ? `gcloud alpha compute tpus queued-resources delete ${grab.vmName} --zone=${grab.zone} --project=${project} --force --async --quiet`
+    : `gcloud compute instances delete ${grab.vmName} --zone=${grab.zone} --project=${project} --quiet`
   const workload = grab.jobTitle
     ? `${grab.jobTitle} (job ${grab.jobId}, loop ${grab.loopId})`
     : `${profile.rsiObjective} (loop ${grab.loopId})`
@@ -456,21 +545,25 @@ async function gcsListQueuedJobs(
   bucket: string,
   prefix: string
 ): Promise<Array<{ readonly objectName: string; readonly job: QueuedRsiJob }>> {
-  const queuePrefix = `${prefix}/queue/`
-  const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o?prefix=${encodeURIComponent(queuePrefix)}`
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
-  if (!res.ok) return []
-  const json = (await res.json()) as { items?: Array<{ name: string }> }
-  const items = (json.items ?? []).filter((it) => it.name.endsWith(".json"))
+  const prefixes = [`${prefix}/queue/`, `${DEFAULT_FLEET_QUEUE_PREFIX}/`]
   const jobs: Array<{ readonly objectName: string; readonly job: QueuedRsiJob }> = []
-  for (const it of items) {
-    try {
-      const parsed = await gcsReadJson<QueuedRsiJob>(token, bucket, it.name)
-      if (parsed && parsed.jobId && Array.isArray(parsed.preferredProfiles)) {
-        jobs.push({ objectName: it.name, job: parsed })
+  const seenIds = new Set<string>()
+  for (const queuePrefix of prefixes) {
+    const url = `https://storage.googleapis.com/storage/v1/b/${encodeURIComponent(bucket)}/o?prefix=${encodeURIComponent(queuePrefix)}`
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) continue
+    const json = (await res.json()) as { items?: Array<{ name: string }> }
+    const items = (json.items ?? []).filter((it) => it.name.endsWith(".json"))
+    for (const it of items) {
+      try {
+        const parsed = await gcsReadJson<QueuedRsiJob>(token, bucket, it.name)
+        if (parsed && parsed.jobId && Array.isArray(parsed.preferredProfiles) && !seenIds.has(parsed.jobId)) {
+          seenIds.add(parsed.jobId)
+          jobs.push({ objectName: it.name, job: parsed })
+        }
+      } catch {
+        // Skip malformed queue item
       }
-    } catch {
-      // Skip malformed queue item
     }
   }
   return jobs
@@ -535,6 +628,62 @@ async function deleteInstance(
   vmName: string
 ): Promise<void> {
   const url = `https://compute.googleapis.com/compute/beta/projects/${project}/zones/${zone}/instances/${encodeURIComponent(vmName)}`
+  await fetch(url, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } })
+}
+
+interface TpuQrSummary {
+  readonly qrId: string
+  readonly nodeId: string
+  readonly zone: string
+  readonly state: string
+}
+
+async function listHunterTpuQueuedResources(
+  token: string,
+  project: string,
+  zones: ReadonlyArray<string>
+): Promise<Array<TpuQrSummary>> {
+  const uniqueZones = [...new Set(zones)]
+  const found: Array<TpuQrSummary> = []
+  for (const zone of uniqueZones) {
+    const url = `https://tpu.googleapis.com/v2alpha1/projects/${project}/locations/${zone}/queuedResources`
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } })
+    if (!res.ok) continue
+    const json = (await res.json()) as {
+      queuedResources?: Array<{
+        name?: string
+        state?: { state?: string }
+        tpu?: {
+          nodeSpec?: Array<{
+            nodeId?: string
+            node?: { labels?: Record<string, string> }
+          }>
+        }
+      }>
+    }
+    for (const qr of json.queuedResources ?? []) {
+      const spec = qr.tpu?.nodeSpec?.[0]
+      if (spec?.node?.labels?.["managed-by"] !== "oa-rsi-capacity-hunter") continue
+      const qrId = (qr.name ?? "").split("/").pop() ?? ""
+      if (!qrId) continue
+      found.push({
+        qrId,
+        nodeId: spec.nodeId ?? qrId,
+        zone,
+        state: qr.state?.state ?? "STATE_UNSPECIFIED"
+      })
+    }
+  }
+  return found
+}
+
+async function deleteTpuQueuedResource(
+  token: string,
+  project: string,
+  zone: string,
+  qrId: string
+): Promise<void> {
+  const url = `https://tpu.googleapis.com/v2alpha1/projects/${project}/locations/${zone}/queuedResources/${encodeURIComponent(qrId)}?force=true`
   await fetch(url, { method: "DELETE", headers: { Authorization: `Bearer ${token}` } })
 }
 
@@ -661,17 +810,31 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
     (await gcsReadJson<HunterState>(token, config.bucket, statePath)) ?? makeInitialState(now)
   let state = rolloverMonthIfNeeded(loadedState, now)
 
-  const allZones = CAPACITY_PROFILES.map((p) => p.zone)
-  const liveVms = await listHunterVms(token, config.project, allZones)
+  const gceZones = CAPACITY_PROFILES.filter((p) => !isTpuQueuedResourceProfile(p)).map((p) => p.zone)
+  const tpuQrZones = CAPACITY_PROFILES.filter((p) => isTpuQueuedResourceProfile(p)).map((p) => p.zone)
+  const liveVms = await listHunterVms(token, config.project, gceZones)
+  const liveQrs = await listHunterTpuQueuedResources(token, config.project, tpuQrZones)
 
-  // 1. Reap any TERMINATED hunter tombstones cleanly.
+  // 1. Reap any TERMINATED hunter GCE tombstones or FAILED/SUSPENDED TPU QueuedResources cleanly.
   for (const vm of liveVms.filter((v) => v.status === "TERMINATED" || v.status === "STOPPED")) {
     console.log(`[oa-rsi-capacity-hunter] Reaping terminated VM ${vm.name} (${vm.zone})`)
     if (!config.dryRun) {
       await deleteInstance(token, config.project, vm.zone, vm.name)
     }
   }
-  const runningVms = liveVms.filter((v) => v.status !== "TERMINATED" && v.status !== "STOPPED")
+  for (const qr of liveQrs.filter((q) => q.state === "FAILED" || q.state === "SUSPENDED")) {
+    console.log(`[oa-rsi-capacity-hunter] Reaping ${qr.state} TPU QueuedResource ${qr.qrId} (${qr.zone})`)
+    if (!config.dryRun) {
+      await deleteTpuQueuedResource(token, config.project, qr.zone, qr.qrId)
+    }
+  }
+  const runningVms = [
+    ...liveVms.filter((v) => v.status !== "TERMINATED" && v.status !== "STOPPED"),
+    ...liveQrs
+      .filter((q) => q.state === "ACTIVE" || q.state === "PROVISIONING")
+      .map((q) => ({ name: q.nodeId, zone: q.zone, status: q.state }))
+  ]
+  const qrById = new Map(liveQrs.map((q) => [q.qrId, q]))
 
   // 2. Reconcile pending Flex-Start operations from previous ticks.
   const stillPending: Array<PendingFlexOp> = []
@@ -682,7 +845,21 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
   let totalGrabs = state.totalGrabs
 
   for (const op of state.pendingOps) {
-    const opStatus = await getZoneOperation(token, config.project, op.zone, op.opName)
+    let opStatus: { status: string; errorCode: string | null; errorMessage: string | null }
+    if (op.resourceKind === "tpu_queued_resource") {
+      const qr = qrById.get(op.opName)
+      if (!qr) {
+        opStatus = { status: "DONE", errorCode: "QR_NOT_FOUND_OR_EXPIRED", errorMessage: "QueuedResource expired or deleted" }
+      } else if (qr.state === "ACTIVE") {
+        opStatus = { status: "DONE", errorCode: null, errorMessage: null }
+      } else if (qr.state === "FAILED" || qr.state === "SUSPENDED") {
+        opStatus = { status: "DONE", errorCode: `TPU_QR_${qr.state}`, errorMessage: `QueuedResource entered ${qr.state}` }
+      } else {
+        opStatus = { status: qr.state, errorCode: null, errorMessage: null }
+      }
+    } else {
+      opStatus = await getZoneOperation(token, config.project, op.zone, op.opName)
+    }
     if (opStatus.status !== "DONE") {
       stillPending.push(op)
       console.log(
@@ -705,6 +882,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
       runId: op.runId,
       profileId: op.profileId,
       zone: op.zone,
+      resourceKind: op.resourceKind ?? "gce_instance",
       machineType: profile.machineType,
       grabbedAtIso: now.toISOString(),
       estMaxCostUsd: op.estMaxCostUsd,
@@ -809,25 +987,40 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
   for (const cand of candidates) {
     const runId = `${cand.profile.id.slice(0, 12)}-${now.toISOString().replace(/[-:T.Z]/g, "").slice(0, 14)}`
     const vmName = `oa-rsi-${cand.profile.id.slice(0, 10)}-${now.getTime().toString(36)}`.slice(0, 62)
-    const body = buildFlexStartInstanceBody({
-      project: config.project,
-      vmName,
-      runId,
-      profile: cand.profile,
-      serviceAccountEmail: config.serviceAccountEmail,
-      bucket: config.bucket,
-      prefix: config.prefix,
-      job: cand.job
-    })
+    const isTpuQr = isTpuQueuedResourceProfile(cand.profile)
+    const body = isTpuQr
+      ? buildTpuQueuedResourceBody({
+          project: config.project,
+          vmName,
+          qrId: vmName,
+          runId,
+          profile: cand.profile,
+          serviceAccountEmail: config.serviceAccountEmail,
+          bucket: config.bucket,
+          prefix: config.prefix,
+          job: cand.job
+        })
+      : buildFlexStartInstanceBody({
+          project: config.project,
+          vmName,
+          runId,
+          profile: cand.profile,
+          serviceAccountEmail: config.serviceAccountEmail,
+          bucket: config.bucket,
+          prefix: config.prefix,
+          job: cand.job
+        })
 
     if (config.dryRun) {
       console.log(
-        `[oa-rsi-capacity-hunter] [DRY-RUN] Would request FLEX_START ${cand.profile.machineType} (${cand.profile.zone}) as ${vmName} for ${cand.reason}`
+        `[oa-rsi-capacity-hunter] [DRY-RUN] Would request FLEX_START (${isTpuQr ? "tpu.v2alpha1.queuedResources" : "compute.beta.instances"}) ${cand.profile.machineType} (${cand.profile.zone}) as ${vmName} for ${cand.reason}`
       )
       break
     }
 
-    const createUrl = `https://compute.googleapis.com/compute/beta/projects/${config.project}/zones/${cand.profile.zone}/instances`
+    const createUrl = isTpuQr
+      ? `https://tpu.googleapis.com/v2alpha1/projects/${config.project}/locations/${cand.profile.zone}/queuedResources?queuedResourceId=${encodeURIComponent(vmName)}`
+      : `https://compute.googleapis.com/compute/beta/projects/${config.project}/zones/${cand.profile.zone}/instances`
     const res = await fetch(createUrl, {
       method: "POST",
       headers: {
@@ -848,6 +1041,35 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
         `[oa-rsi-capacity-hunter] Immediate reject for ${cand.profile.id} (${cand.profile.zone}): HTTP ${res.status} ${resJson.error?.message ?? ""}`
       )
       continue
+    }
+
+    if (isTpuQr) {
+      if (cand.job) {
+        const matchQueue = queuedItems.find((q) => q.job.jobId === cand.job?.jobId)
+        if (matchQueue) await gcsDeleteObject(token, config.bucket, matchQueue.objectName)
+      }
+      const pendingQr: PendingFlexOp = {
+        opName: vmName,
+        vmName,
+        runId,
+        profileId: cand.profile.id,
+        zone: cand.profile.zone,
+        resourceKind: "tpu_queued_resource",
+        submittedAtIso: now.toISOString(),
+        estMaxCostUsd: cand.profile.estMaxCostUsd,
+        ...(cand.job?.jobId ? { jobId: cand.job.jobId } : {}),
+        ...(cand.job?.title ? { jobTitle: cand.job.title } : {}),
+        loopId: cand.job?.loopId ?? cand.profile.rsiLoopId
+      }
+      state = {
+        ...state,
+        pendingOps: [...state.pendingOps, pendingQr],
+        stockoutCountsByProfile
+      }
+      console.log(
+        `[oa-rsi-capacity-hunter] Queued Cloud TPU v2alpha1 FLEX_START (${cand.profile.requestValidForSeconds}s window): qr=${vmName} profile=${cand.profile.id}`
+      )
+      break
     }
 
     // Brief 6s check: if it immediately stocks out, fall through to next profile; if grabbed or queued, stop!

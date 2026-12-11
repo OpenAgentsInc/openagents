@@ -3,12 +3,13 @@ import test from "node:test"
 import {
   buildFlexStartInstanceBody,
   buildGrabNotificationEmail,
+  buildTpuQueuedResourceBody,
   evaluateProfileGuard,
   makeInitialState,
   rolloverMonthIfNeeded,
   selectCandidates
 } from "./hunter.ts"
-import { CAPACITY_PROFILES, findProfile } from "./profiles.ts"
+import { CAPACITY_PROFILES, findProfile, isTpuQueuedResourceProfile } from "./profiles.ts"
 
 test("guard enforces MAX_ACTIVE_VMS across both running VMs and pending Flex-Start ops", () => {
   const now = new Date("2026-12-10T20:00:00Z")
@@ -180,4 +181,57 @@ test("Resend notification email contains VM, zone, loop, SSH command, and GCS ou
   assert.match(email.subject, /Ironwood TPU7x/)
   assert.match(email.text, /gcloud compute ssh oa-rsi-tpu7x-abc --zone=us-central1-c/)
   assert.match(email.html, /rsi-capacity-hunter\/runs\/run-abc/)
+})
+
+test("Cloud TPU v2alpha1 QueuedResource Flex-Start profiles and expanded tpu7x zones match empirical allowlist", () => {
+  const v5p = findProfile("tpu-v5p8-ue5a-flex")!
+  assert.ok(v5p)
+  assert.equal(isTpuQueuedResourceProfile(v5p), true)
+
+  for (const requiredId of [
+    "tpu7x-1t-uc1b-surgery",
+    "tpu7x-1t-ue1b-surgery",
+    "tpu7x-1t-ue5a-surgery",
+    "tpu7x-1t-ew2a-surgery",
+    "tpu-v5p8-ue5a-flex",
+    "tpu-v6e8-uc1a-flex",
+    "tpu-v6e8-ue5a-flex",
+    "tpu-v6e8-ue5b-flex",
+    "tpu-v6e8-ew4a-flex",
+    "tpu-v6e4-uc1a-flex",
+    "tpu-v6e4-ue5b-flex"
+  ]) {
+    assert.ok(findProfile(requiredId), `missing profile ${requiredId}`)
+  }
+
+  // Ensure unsupported TPU Flex-Start zone/type pairs are never registered
+  for (const p of CAPACITY_PROFILES) {
+    if (isTpuQueuedResourceProfile(p) && p.tpuAcceleratorType?.startsWith("v6e")) {
+      assert.ok(!["us-east1-d", "us-central1-b", "us-west1-c"].includes(p.zone))
+    }
+    if (isTpuQueuedResourceProfile(p) && p.tpuAcceleratorType === "v5p-8") {
+      assert.notEqual(p.zone, "europe-west4-b")
+    }
+  }
+
+  const qrBody = buildTpuQueuedResourceBody({
+    project: "openagentsgemini",
+    vmName: "oa-rsi-v5p8-test",
+    qrId: "oa-rsi-v5p8-test",
+    runId: "run-qr-1",
+    profile: v5p,
+    serviceAccountEmail: "oa-mvp-automation@openagentsgemini.iam.gserviceaccount.com",
+    bucket: "openagentsgemini-psionic-ergo-us",
+    prefix: "rsi-capacity-hunter"
+  }) as Record<string, unknown>
+
+  assert.equal(qrBody["provisioningModel"], "FLEX_START")
+  assert.deepEqual(qrBody["runDuration"], { maxRunDuration: `${v5p.maxRunSeconds}s` })
+  assert.deepEqual(qrBody["queueingPolicy"], { validUntilDuration: `${v5p.requestValidForSeconds}s` })
+  const spec = ((qrBody["tpu"] as Record<string, unknown>)?.["nodeSpec"] as Array<Record<string, unknown>>)?.[0]!
+  assert.equal(spec["parent"], "projects/openagentsgemini/locations/us-east5-a")
+  assert.equal(spec["nodeId"], "oa-rsi-v5p8-test")
+  const node = spec["node"] as Record<string, unknown>
+  assert.equal(node["acceleratorType"], "v5p-8")
+  assert.equal(node["runtimeVersion"], "v2-alpha-tpuv5")
 })

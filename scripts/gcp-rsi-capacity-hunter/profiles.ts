@@ -2,22 +2,29 @@
  * OpenAgents GCP DWS Flex-Start Capacity Hunter — Device Profiles & RSI Workloads
  *
  * Maps scarce GCP Flex-Start accelerator profiles directly to OpenAgents RSI-as-a-Service
- * dogfood loops (`docs/rsi/DOGFOODING_CATALOG.md`) and Sarah voice coding continual training:
- *  - D6 (`rsi:behavioral-surgery`): Qwen4-35B-A3B 40-layer null-space surgical LoRA (`tpu7x`)
+ * dogfood loops (`docs/rsi/DOGFOODING_CATALOG.md`), Cloud TPU `v2alpha1` `queuedResources`
+ * Flex-Start slices (`docs/research/2026-12-10-psionic-tpu-fleet-dual-mode-scheduling-spec.md`),
+ * and Sarah voice coding continual training:
+ *  - D6 (`rsi:behavioral-surgery`): Qwen4-35B-A3B 40-layer null-space surgical LoRA (`tpu7x`, `v5p-8`, `v6e-8`)
+ *  - P0/P1 Serve Upgrade: `v6e-4` (`128 GiB` HBM) US serving cost-efficiency slice
  *  - D1 (`rsi:agent-q-tbench`) + D9 (Sarah Voice Coding Agent): RTX PRO 6000 / H100 eval & voice LoRA
  */
 
 export type ProfileTriggerMode = "scarce_autograb" | "queue_only"
+export type CapacityResourceKind = "gce_instance" | "tpu_queued_resource"
 
 export interface CapacityProfile {
   readonly id: string
   readonly displayName: string
   readonly zone: string
+  readonly resourceKind?: CapacityResourceKind
   readonly machineType: string
+  readonly tpuAcceleratorType?: string
+  readonly tpuRuntimeVersion?: string
   readonly acceleratorSummary: string
-  readonly bootDiskSizeGb: number
-  readonly bootDiskType: "hyperdisk-balanced" | "pd-balanced"
-  readonly sourceImage: string
+  readonly bootDiskSizeGb?: number
+  readonly bootDiskType?: "hyperdisk-balanced" | "pd-balanced"
+  readonly sourceImage?: string
   readonly guestAccelerators?: ReadonlyArray<{
     readonly acceleratorType: string
     readonly acceleratorCount: number
@@ -45,20 +52,25 @@ export interface QueuedRsiJob {
 
 export const DEFAULT_GCS_BUCKET = "openagentsgemini-psionic-ergo-us"
 export const DEFAULT_HUNTER_PREFIX = "rsi-capacity-hunter"
+export const DEFAULT_FLEET_QUEUE_PREFIX = "tpu-fleet/queue"
+
+const TPU7X_IMAGE =
+  "projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accel-2404-amd64-tpu-tpu7x"
 
 export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
+  // ---- 1. GCE Ironwood TPU7x Profiles (Empirically Verified Valid Zones) ----
   {
     id: "tpu7x-1t-sarah-surgery",
-    displayName: "Ironwood TPU7x 1-chip (192 GiB HBM3E)",
+    displayName: "Ironwood TPU7x 1-chip (us-central1-c, 192 GiB HBM3E)",
     zone: "us-central1-c",
+    resourceKind: "gce_instance",
     machineType: "tpu7x-standard-1t",
     acceleratorSummary: "1x Ironwood TPU7x (2 PJRT cores, 192 GiB HBM3E)",
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
-    sourceImage:
-      "projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accel-2404-amd64-tpu-tpu7x",
-    maxRunSeconds: 10_800, // 3h hard hypervisor auto-delete
-    requestValidForSeconds: 840, // 14m rolling Flex-Start window (matches 15m scheduler)
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
     estHourlyUsd: 5.0,
     estMaxCostUsd: 15.0,
     rsiLoopId: "D6",
@@ -67,16 +79,92 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     triggerMode: "scarce_autograb"
   },
   {
+    id: "tpu7x-1t-uc1b-surgery",
+    displayName: "Ironwood TPU7x 1-chip (us-central1-b, 192 GiB HBM3E)",
+    zone: "us-central1-b",
+    resourceKind: "gce_instance",
+    machineType: "tpu7x-standard-1t",
+    acceleratorSummary: "1x Ironwood TPU7x (2 PJRT cores, 192 GiB HBM3E)",
+    bootDiskSizeGb: 250,
+    bootDiskType: "hyperdisk-balanced",
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 5.0,
+    estMaxCostUsd: 15.0,
+    rsiLoopId: "D6",
+    rsiObjective:
+      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-central1-b expansion)",
+    triggerMode: "scarce_autograb"
+  },
+  {
+    id: "tpu7x-1t-ue1b-surgery",
+    displayName: "Ironwood TPU7x 1-chip (us-east1-b, 192 GiB HBM3E)",
+    zone: "us-east1-b",
+    resourceKind: "gce_instance",
+    machineType: "tpu7x-standard-1t",
+    acceleratorSummary: "1x Ironwood TPU7x (2 PJRT cores, 192 GiB HBM3E)",
+    bootDiskSizeGb: 250,
+    bootDiskType: "hyperdisk-balanced",
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 5.0,
+    estMaxCostUsd: 15.0,
+    rsiLoopId: "D6",
+    rsiObjective:
+      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-east1-b expansion)",
+    triggerMode: "scarce_autograb"
+  },
+  {
+    id: "tpu7x-1t-ue5a-surgery",
+    displayName: "Ironwood TPU7x 1-chip (us-east5-a, 192 GiB HBM3E)",
+    zone: "us-east5-a",
+    resourceKind: "gce_instance",
+    machineType: "tpu7x-standard-1t",
+    acceleratorSummary: "1x Ironwood TPU7x (2 PJRT cores, 192 GiB HBM3E)",
+    bootDiskSizeGb: 250,
+    bootDiskType: "hyperdisk-balanced",
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 5.0,
+    estMaxCostUsd: 15.0,
+    rsiLoopId: "D6",
+    rsiObjective:
+      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (us-east5-a expansion)",
+    triggerMode: "scarce_autograb"
+  },
+  {
+    id: "tpu7x-1t-ew2a-surgery",
+    displayName: "Ironwood TPU7x 1-chip (europe-west2-a, 192 GiB HBM3E)",
+    zone: "europe-west2-a",
+    resourceKind: "gce_instance",
+    machineType: "tpu7x-standard-1t",
+    acceleratorSummary: "1x Ironwood TPU7x (2 PJRT cores, 192 GiB HBM3E)",
+    bootDiskSizeGb: 250,
+    bootDiskType: "hyperdisk-balanced",
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 5.5,
+    estMaxCostUsd: 16.5,
+    rsiLoopId: "D6",
+    rsiObjective:
+      "Sarah-Soul & org-specific 40-layer Qwen4-35B-A3B Bounded-IPO Surgical LoRA (europe-west2-a expansion)",
+    triggerMode: "scarce_autograb"
+  },
+  {
     id: "tpu7x-4t-sarah-batch",
-    displayName: "Ironwood TPU7x 4-chip (768 GiB HBM3E)",
+    displayName: "Ironwood TPU7x 4-chip (us-central1-c, 768 GiB HBM3E)",
     zone: "us-central1-c",
+    resourceKind: "gce_instance",
     machineType: "tpu7x-standard-4t",
     acceleratorSummary: "4x Ironwood TPU7x (8 PJRT cores, 768 GiB HBM3E)",
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
-    sourceImage:
-      "projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accel-2404-amd64-tpu-tpu7x",
-    maxRunSeconds: 7_200, // 2h hard hypervisor auto-delete
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 7_200,
     requestValidForSeconds: 840,
     estHourlyUsd: 18.0,
     estMaxCostUsd: 36.0,
@@ -86,16 +174,164 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     triggerMode: "scarce_autograb"
   },
   {
+    id: "tpu7x-4t-ue5a-batch",
+    displayName: "Ironwood TPU7x 4-chip (us-east5-a, 768 GiB HBM3E)",
+    zone: "us-east5-a",
+    resourceKind: "gce_instance",
+    machineType: "tpu7x-standard-4t",
+    acceleratorSummary: "4x Ironwood TPU7x (8 PJRT cores, 768 GiB HBM3E)",
+    bootDiskSizeGb: 250,
+    bootDiskType: "hyperdisk-balanced",
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 18.0,
+    estMaxCostUsd: 36.0,
+    rsiLoopId: "D6",
+    rsiObjective:
+      "EP8 long-context (seq_len=1024) Sarah-Soul + Qwen4-35B-A3B multi-cartridge Behavioral Surgery (us-east5-a)",
+    triggerMode: "scarce_autograb"
+  },
+
+  // ---- 2. Cloud TPU v2alpha1 QueuedResource Flex-Start Profiles (Empirically Verified ACCEPTED) ----
+  // NOTE: Excludes unsupported zone/type pairs (v6e in us-east1-d/us-central1-b/us-west1-c; v5p-8 in europe-west4-b).
+  {
+    id: "tpu-v5p8-ue5a-flex",
+    displayName: "Cloud TPU v5p-8 Flex-Start (us-east5-a, 380 GiB HBM)",
+    zone: "us-east5-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v5p-8",
+    tpuAcceleratorType: "v5p-8",
+    tpuRuntimeVersion: "v2-alpha-tpuv5",
+    acceleratorSummary: "4x TPU v5p chips (8 cores, 380 GiB HBM2e, 459 TFLOPS/chip)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 16.8,
+    estMaxCostUsd: 33.6,
+    rsiLoopId: "D6",
+    rsiObjective:
+      "Queue-driven high-HBM (380 GiB) long-context Qwen4-35B-A3B surgical LoRA & cartridge distillation via Cloud TPU v2alpha1 Flex-Start",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e8-uc1a-flex",
+    displayName: "Cloud TPU Trillium v6e-8 Flex-Start (us-central1-a, 256 GiB HBM)",
+    zone: "us-central1-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v6e-8",
+    tpuAcceleratorType: "v6e-8",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "8x Trillium v6e chips (256 GiB HBM, co-located with GCS bucket)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 12.96,
+    estMaxCostUsd: 25.92,
+    rsiLoopId: "D6",
+    rsiObjective:
+      "Co-located us-central1-a Trillium v6e-8 burst surgical LoRA & full-N Spellbreaker BF16 eval runner",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e8-ue5a-flex",
+    displayName: "Cloud TPU Trillium v6e-8 Flex-Start (us-east5-a, 256 GiB HBM)",
+    zone: "us-east5-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v6e-8",
+    tpuAcceleratorType: "v6e-8",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "8x Trillium v6e chips (256 GiB HBM)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 12.96,
+    estMaxCostUsd: 25.92,
+    rsiLoopId: "D6",
+    rsiObjective: "us-east5-a Trillium v6e-8 burst surgical LoRA & eval runner",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e8-ue5b-flex",
+    displayName: "Cloud TPU Trillium v6e-8 Flex-Start (us-east5-b, 256 GiB HBM)",
+    zone: "us-east5-b",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v6e-8",
+    tpuAcceleratorType: "v6e-8",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "8x Trillium v6e chips (256 GiB HBM)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 12.96,
+    estMaxCostUsd: 25.92,
+    rsiLoopId: "D6",
+    rsiObjective: "us-east5-b Trillium v6e-8 burst surgical LoRA & eval runner",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e8-ew4a-flex",
+    displayName: "Cloud TPU Trillium v6e-8 Flex-Start (europe-west4-a, 256 GiB HBM)",
+    zone: "europe-west4-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v6e-8",
+    tpuAcceleratorType: "v6e-8",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "8x Trillium v6e chips (256 GiB HBM)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 14.25,
+    estMaxCostUsd: 28.5,
+    rsiLoopId: "D6",
+    rsiObjective: "europe-west4-a Trillium v6e-8 burst surgical LoRA & EU spillover benchmark",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e4-uc1a-flex",
+    displayName: "Cloud TPU Trillium v6e-4 Flex-Start (us-central1-a, 128 GiB HBM)",
+    zone: "us-central1-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v6e-4",
+    tpuAcceleratorType: "v6e-4",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "4x Trillium v6e chips (128 GiB HBM, 918 TFLOPS/chip)",
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 6.48,
+    estMaxCostUsd: 19.44,
+    rsiLoopId: "P1-serve-bench",
+    rsiObjective:
+      "Right-sized 4-chip Trillium v6e-4 (128 GiB HBM) INT8 MoE Qwen4-35B-A3B serving $/1M benchmark",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e4-ue5b-flex",
+    displayName: "Cloud TPU Trillium v6e-4 Flex-Start (us-east5-b, 128 GiB HBM)",
+    zone: "us-east5-b",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v6e-4",
+    tpuAcceleratorType: "v6e-4",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "4x Trillium v6e chips (128 GiB HBM, 918 TFLOPS/chip)",
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 6.48,
+    estMaxCostUsd: 19.44,
+    rsiLoopId: "P1-serve-bench",
+    rsiObjective:
+      "Right-sized 4-chip Trillium v6e-4 (128 GiB HBM) INT8 MoE Qwen4-35B-A3B serving $/1M benchmark (us-east5-b)",
+    triggerMode: "queue_only"
+  },
+
+  // ---- 3. GPU Profiles (RTX PRO 6000 Blackwell & H100) ----
+  {
     id: "g4-rtx6000-e1d-rsi-bench",
     displayName: "RTX PRO 6000 96 GB (us-east1-d)",
     zone: "us-east1-d",
+    resourceKind: "gce_instance",
     machineType: "g4-standard-48",
     acceleratorSummary: "1x NVIDIA RTX PRO 6000 Blackwell (96 GB GDDR7)",
     bootDiskSizeGb: 250,
     bootDiskType: "hyperdisk-balanced",
     sourceImage:
       "projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accelerator-2404-amd64-with-nvidia-580",
-    maxRunSeconds: 14_400, // 4h hard hypervisor auto-delete
+    maxRunSeconds: 14_400,
     requestValidForSeconds: 840,
     estHourlyUsd: 3.0,
     estMaxCostUsd: 12.0,
@@ -108,9 +344,11 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     id: "g4-rtx6000-c1b-rsi-bench",
     displayName: "RTX PRO 6000 96 GB (us-central1-b)",
     zone: "us-central1-b",
+    resourceKind: "gce_instance",
     machineType: "g4-standard-48",
     acceleratorSummary: "1x NVIDIA RTX PRO 6000 Blackwell (96 GB GDDR7)",
     bootDiskSizeGb: 250,
+    bootDiskType: "pd-balanced",
     sourceImage:
       "projects/deeplearning-platform-release/global/images/family/common-cu128-ubuntu-2204-nvidia-570",
     maxRunSeconds: 14_400,
@@ -126,13 +364,14 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
     id: "h100-1g-voice-rsi",
     displayName: "H100 80 GB (us-central1-a, queue-driven)",
     zone: "us-central1-a",
+    resourceKind: "gce_instance",
     machineType: "a3-highgpu-1g",
     acceleratorSummary: "1x NVIDIA H100 80 GB HBM3",
     bootDiskSizeGb: 250,
     bootDiskType: "pd-balanced",
     sourceImage:
       "projects/ubuntu-os-accelerator-images/global/images/family/ubuntu-accelerator-2404-amd64-with-nvidia-580",
-    maxRunSeconds: 7_200, // 2h hard hypervisor auto-delete
+    maxRunSeconds: 7_200,
     requestValidForSeconds: 300,
     estHourlyUsd: 4.0,
     estMaxCostUsd: 8.0,
@@ -145,6 +384,10 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
 
 export function findProfile(id: string): CapacityProfile | undefined {
   return CAPACITY_PROFILES.find((p) => p.id === id)
+}
+
+export function isTpuQueuedResourceProfile(profile: CapacityProfile): boolean {
+  return profile.resourceKind === "tpu_queued_resource"
 }
 
 export function buildStartupScript(opts: {
@@ -162,7 +405,9 @@ export function buildStartupScript(opts: {
     .map(([k, v]) => `export ${k}=${JSON.stringify(v)}`)
     .join("\n")
 
-  const isTpu = profile.machineType.startsWith("tpu7x-")
+  const isIronwood = profile.machineType.startsWith("tpu7x-")
+  const isTpuQr = isTpuQueuedResourceProfile(profile)
+  const isAnyTpu = isIronwood || isTpuQr
 
   const workloadBody = customScriptUrl
     ? `
@@ -171,9 +416,9 @@ gcloud storage cp ${JSON.stringify(customScriptUrl)} /tmp/oa-rsi-job.sh
 chmod +x /tmp/oa-rsi-job.sh
 bash /tmp/oa-rsi-job.sh 2>&1 | tee /tmp/oa-rsi-run.log
 `
-    : isTpu
+    : isAnyTpu
       ? `
-echo "[hunter] Running staged zero-Python Sarah-Soul Ironwood TPU7x Surgical LoRA (Loop ${profile.rsiLoopId})..."
+echo "[hunter] Running staged zero-Python Psionic TPU Surgical LoRA / Eval (Loop ${profile.rsiLoopId}, ${profile.machineType})..."
 gcloud storage cp gs://${bucket}/qwen4-post-train/sarah-v1/run-sarah-ironwood.sh /tmp/run-sarah-ironwood.sh
 chmod +x /tmp/run-sarah-ironwood.sh
 bash /tmp/run-sarah-ironwood.sh 2>&1 | tee /tmp/oa-rsi-run.log
@@ -186,12 +431,21 @@ gcloud storage ls gs://${bucket}/qwen4-post-train/ | tee -a /tmp/oa-rsi-run.log 
 echo "[hunter] Node ready for live SSH/RSI harness execution until hypervisor maxRunDuration (${profile.maxRunSeconds}s)." | tee -a /tmp/oa-rsi-run.log
 `
 
-  const autoShutdown = isTpu || Boolean(customScriptUrl)
+  const autoShutdown = isIronwood || (!isTpuQr && Boolean(customScriptUrl))
     ? `
-echo "[hunter] Workload finished with status=$RC; shutting down VM cleanly..."
+echo "[hunter] Workload finished with status=$RC; shutting down GCE VM cleanly..."
 sudo shutdown -h now || true
 `
-    : `
+    : isTpuQr
+      ? `
+echo "[hunter] TPU QueuedResource workload finished with status=$RC; deleting QueuedResource cleanly..."
+TOKEN="$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/service-accounts/default/token | sed -n 's/.*"access_token":"\\([^"]*\\)".*/\\1/p')"
+PROJECT_ID="$(curl -sf -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/project/project-id)"
+if [ -n "$TOKEN" ] && [ -n "$PROJECT_ID" ]; then
+  curl -sf -X DELETE -H "Authorization: Bearer $TOKEN" "https://tpu.googleapis.com/v2alpha1/projects/$PROJECT_ID/locations/${profile.zone}/queuedResources/$OA_RSI_QR_ID?force=true" || true
+fi
+`
+      : `
 echo "[hunter] Interactive GPU node stays online until maxRunDuration (${profile.maxRunSeconds}s) auto-delete."
 `
 

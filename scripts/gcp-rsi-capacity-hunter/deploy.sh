@@ -15,14 +15,36 @@ MAX_MONTHLY_USD="${MAX_MONTHLY_USD:-300}"
 MAX_ACTIVE_VMS="${MAX_ACTIVE_VMS:-1}"
 
 echo "[1/3] Building container image ${IMAGE} via Cloud Build..."
-gcloud builds submit "$DIR" \
-  --project="$PROJECT" \
-  --region="$REGION" \
-  --service-account="$BUILD_SA" \
-  --gcs-log-dir="gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/build-logs" \
-  --gcs-source-staging-dir="gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/build-source" \
-  --tag="$IMAGE" \
-  --quiet
+if gcloud builds submit --help 2>&1 | grep -q -- "--service-account"; then
+  gcloud builds submit "$DIR" \
+    --project="$PROJECT" \
+    --region="$REGION" \
+    --service-account="$BUILD_SA" \
+    --gcs-log-dir="gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/build-logs" \
+    --gcs-source-staging-dir="gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/build-source" \
+    --tag="$IMAGE" \
+    --quiet
+else
+  TMP_CB="$(mktemp /tmp/oa-hunter-cb.XXXXXX.yaml)"
+  cat > "$TMP_CB" <<CBEOF
+steps:
+  - name: gcr.io/cloud-builders/docker
+    args: ["build", "-t", "${IMAGE}", "."]
+images:
+  - "${IMAGE}"
+serviceAccount: "${BUILD_SA}"
+logsBucket: "gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/build-logs"
+options:
+  logging: GCS_ONLY
+CBEOF
+  gcloud builds submit "$DIR" \
+    --project="$PROJECT" \
+    --region="$REGION" \
+    --config="$TMP_CB" \
+    --gcs-source-staging-dir="gs://openagentsgemini-psionic-ergo-us/rsi-capacity-hunter/build-source" \
+    --quiet
+  rm -f "$TMP_CB"
+fi
 
 echo "[2/3] Deploying Cloud Run Job ${JOB_NAME} (${REGION})..."
 if gcloud run jobs describe "$JOB_NAME" --project="$PROJECT" --region="$REGION" >/dev/null 2>&1; then

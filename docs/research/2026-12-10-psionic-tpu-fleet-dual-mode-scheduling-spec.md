@@ -1,7 +1,7 @@
 # Psionic Multi-Region TPU Fleet: Dual-Mode Inference & Spare-Capacity Training Spec
 
-**Date:** 2026-12-10  
-**Status:** Design Specification — **M1 LIVE & BENCHMARKED** (Active Fleet: `oa-serve-us` + `oa-serve-asia`, `psionic` `27a9f572`)  
+**Date:** 2026-12-11  
+**Status:** Production Fleet Rollout — **M1 + M2 + M4 LIVE & VERIFIED** (`oa-serve-us` `$1.639 / $1.856 per 1M` + `oa-serve-asia` `$2.223 / $3.302 per 1M` serving `v14_c5_gdn_svd32_L11_24` + `< 35s` M2 Chaos Flip + M4 Cloud Run `oa-rsi-capacity-hunter-bhqhn`)  
 **Project:** `openagentsgemini` (`157437760789`)  
 **Related:**  
 - [`docs/research/2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md`](./2026-12-10-psionic-tpu-v7x-vs-v6e-surgical-lora.md)  
@@ -41,13 +41,13 @@ This specification defines a **dual-mode fleet scheduler** that maximizes **effe
 
 Conventional Python/PyTorch/vLLM stacks require `5–15 minutes` to tear down a training job, re-initialize XLA/JAX, re-download weights, and warm up serving graphs — too slow for reactive spillover. **Zero-Python Psionic (`Coax -> StableHLO -> libtpu.so`) eliminates 95% of that latency by design:**
 
-| Mode-Flip Phase (`TRAIN -> SERVE` or `SERVE -> TRAIN`) | Measured Time (2026-12-10) | Why It's Fast |
+| Mode-Flip Phase (`TRAIN -> SERVE` or `SERVE -> TRAIN`) | Measured Time (2026-12-11 Live Chaos Test) | Why It's Fast |
 | :--- | :---: | :--- |
-| **1. Graceful step-boundary checkpoint flush (`SIGTERM`)** | **`<= 8s`** (`v6e-8`) / **`<= 11s`** (`v5e-8`) | Trainer finishes active step, writes `86.25 MiB` PEFT + AdamW state (`~258 MiB`) to `/mnt/q4` tmpfs + async GCS upload, releases PJRT `libtpu.so`. |
-| **2. Weight staging (`70 GiB` BF16 shards)** | **`0.0s`** | Permanently pinned in RAM disk `/mnt/q4/model` (`tmpfs`); **zero disk or GCS re-reads on flip**. |
-| **3. StableHLO -> XLA PJRT executable load** | **`0.09s`** (measured!) | Pre-compiled serve & train PJRT binaries stay hot in `/mnt/q4/pjrt_cache`. |
-| **4. 40-layer BF16 weight upload to TPU HBM** | **`15s–25s`** (`v5e-8`) / **`21s`** (`v6e-8`) | Measured live (`psionic-qwen4-tpu-serve` total warm startup from `/mnt/q4/pjrt_cache`: **`24.7s`** on `v6e-8`, **`32.0s`** on `v5litepod-8`, cached `.pjrt` load `0.05–0.10s`). |
-| **Total End-to-End Mode Flip (`TRAIN -> SERVE`)** | **`~30–40 seconds`** | Fast enough to absorb real traffic ramps without keeping a second region permanently idle! |
+| **1. Graceful step-boundary checkpoint flush (`SIGTERM` -> `exit 143`)** | **`12.03s` E2E (`1.17s` atomic `resume_state.bin` + PEFT write)** | Trainer finishes active `v6e-8` step (`~7.8s`), atomically writes `resume_state.bin` (`theta_f32`, `adam_m_f32`, `adam_v_f32`, `completed_step`) + `adapter_model.safetensors` to `/mnt/q4`, and invokes `_exit(143)` so the Linux kernel immediately releases `/dev/vfio/*` without `libtpu.so` C++ `atexit` stalls (`0` `SIGKILL`s). |
+| **2. Weight staging (`70 GiB` BF16 shards -> INT8 MoE + TP8)** | **`0.0s` disk** | Permanently pinned in RAM disk `/mnt/q4/model` (`tmpfs`); **zero disk or GCS re-reads on flip**. |
+| **3. StableHLO -> XLA PJRT executable load** | **`0.05–0.09s`** (measured!) | Pre-compiled `T=32/64` prefill & `B=1..128` decode PJRT binaries stay hot in `/mnt/q4/pjrt_cache`. |
+| **4. 40-layer INT8-MoE + TP=8 weight upload to TPU HBM** | **`21.25s`** (`v6e-8`) / **`23.8s`** (`v5e-8`) | Halving MoE experts (`7.50 -> 3.76 GiB/chip` `s8`) + TP=8 sharding GDN/QSA (`11.04 -> 5.26 GiB/chip` total static weights) cut HBM upload bytes by **52%**, bringing full `SERVE_SPILLOVER` `/health 200` boot to **`21.255s`** on `v6e-8`. |
+| **Total End-to-End Mode Flip (`TRAIN_PRIMARY -> SERVE_SPILLOVER`)** | **`33.286 seconds` (`< 35s` SLA!)** | Verified live on `oa-serve-asia` (`v6e-8`): `12.032s` step finish + checkpoint flush (`exit 143`) + `21.255s` `psionic-qwen4-tpu-serve` boot -> `4/4` concurrent HTTP `200 OK` -> `9.15s` cooldown drain -> resumed at exact `completed_step + 1` (`0` lost steps). |
 
 > **V2 Zero-Flip Horizon (`0s` switching on `v6e-8` / `tpu7x`):** Because `v6e-8` uses only `11.09 / 31.25 GiB` HBM/chip for BF16 base weights (leaving `~20 GiB/chip` = `160 GiB` aggregate free — and `tpu7x-4t` leaves `680 GiB` free!), V2 can run **one unified resident `libtpu.so` process** (`psionic-qwen4-tpu-daemon`) that keeps the 40-layer base weights permanently loaded in HBM and interleaves `1` training micro-step whenever the inference request queue is empty (`0s` flip latency, zero weight re-upload!). V1 uses the simpler two-process supervisor (`<= 35s` flip) so serving and training remain fault-isolated today.
 
@@ -121,33 +121,39 @@ Our existing live Cloud Run Job + Cloud Scheduler (`scripts/gcp-rsi-capacity-hun
 
 ---
 
-## 7. Measured Live TPU Serving Benchmarks (`psionic` `27a9f572`, 2026-12-10)
+## 7. Measured Live TPU Serving Benchmarks (R10 INT8-MoE + TP=8 + `B=1..128`, 2026-12-11)
 
-Both live slices run the 100% zero-Python Psionic Cloud TPU inference server (`psionic-qwen4-tpu-serve`, commit `OpenAgentsInc/psionic@27a9f572e7834d18583b1bd2eec8da4c7a9a9c23`) serving `Qwen4-35B-A3B` BF16 fused with champion LoRA **`v11a_L11_24_m170_o165`** (`100/100` pairs, `max_rel_delta = 0.05585`), `38.15 GiB` PLE table kept 100% in host `tmpfs` (`0 B` HBM), and 5 in-place donated HBM state buffers (`+0.0000 GiB` leak across 25 sequential requests on both nodes).
+Both live slices run the upgraded 100% zero-Python Psionic Cloud TPU inference server (`psionic-qwen4-tpu-serve`: `psionic/lib/tpu/qwen4-serve-graph.coax` + `psionic/platform/qwen4-tpu-serve.cc`) with five architectural throughput & memory breakthroughs:
 
-### A. Steady-State Engine Benchmark (`--bench`, 128-tok prefill, 64 decode steps, 8 slots, 4096 ctx)
+1. **Symmetric INT8 (`s8`) MoE Expert Quantization + Per-Row FP32 Scales (`wt[32..33, 42..43]`):** Compresses `w_exp_gu_all` (`[40, 32, 1024, 2048]`) + `w_exp_dn_all` (`[40, 32, 2048, 512]`) from `7.50 GiB/chip` BF16 -> **`3.757 GiB/chip`** (`16/16` exact greedy token-for-token match vs. unquantized BF16 verified via `--verify-parity`).
+2. **TP=8 Head-Sharded GDN (`30` layers) + QSA (`10` layers) Weights & Donated States:** Static HBM weights dropped **`52%`** (`11.04 -> 5.26 GiB/chip`), while per-slot recurrent GDN + KV state at `max_ctx = 4096` dropped **`3.0×`** (`143.1 -> 48.1 MiB/slot`), lifting `oa-serve-us` (`15.75 GiB/chip`) from an `8`-slot ceiling (`12.15 GiB`) to **`64` slots (`8.20 GiB`) and `128` concurrent slots (`11.21 GiB`)** — and enabling **`32` concurrent `16,384`-ctx slots on `oa-serve-asia` in just `10.45 / 31.25 GiB` HBM/chip**! Zero-downtime `POST /v1/lora` TP-sharded hot-reload completes in **`2.15s`**.
+3. **Online-Softmax Tiled KV Scan (`kv_tile = 512`):** Replaces full-context attention materialization with bounded `512`-token VMEM tiles scanning only up to `max(pos_vec) + 1`.
+4. **Overlapped 40× MoE `stablehlo.all_reduce` + Fused `[2*SF, D]` Shared SwiGLU Expert + Adaptive Sparse/Dense 3D MoE (`moe_dense_min_n = 24`):** Overlaps ICI collectives with shared-expert matmuls, uses `stablehlo.if(%any)` expert skipping for `B <= 16`, and switches to branchless 3D batched GEMM at `B >= 32` (`T = 32/64` prefill & high-batch decode).
+5. **Short Prefill Bucket (`T = 32` alongside `T = 64`) + Zero-Malloc OpenMP Host PLE Gather (`B = 1..128`):** Cuts short-prompt prefill latency by **`3.05–3.37×`** (`51.46 -> 16.89 ms` on US, `37.74 -> 11.20 ms` on Asia) and closes the `B = 1` E2E HTTP overhead gap from **`23%` down to `1.4–2.1%`**.
 
-| Metric | `oa-serve-us` (`v5litepod-8`, `$11.33/hr`) | `oa-serve-asia` (`v6e-8`, `$25.92/hr`) |
+### A. Parity & 25-Request Sequential HBM Leak Verification
+- **`--verify-parity` (16-token greedy generation vs. unquantized BF16 `--no-moe-int8 --no-tp-attn` on `oa-serve-us`):** **`16 / 16` exact token match** (`' Paris. The capital of France is not London. Therefore, the capital of France'`, top-5 token IDs `11751, 3750, 1259, 31586, 7201`).
+- **25-Request Sequential HBM Leak Audit:** **`+0.0000 GiB` (`0 B`) leak** on both `oa-serve-us` (`8.2150 -> 8.2150 GiB`) and `oa-serve-asia` (`8.2240 -> 8.2240 GiB`).
+
+### B. Steady-State Engine (`--bench`) & Live End-to-End Concurrent HTTP (`POST /v1/chat/completions`) Benchmarks (`max_ctx = 4096`)
+
+| Metric / Batch Bucket | `oa-serve-us` (`v5litepod-8`, `$11.33/hr`)<br>M1 Baseline -> **R10 Shipped** | `oa-serve-asia` (`v6e-8`, `$25.92/hr`)<br>M1 Baseline -> **R10 Shipped** |
 | :--- | :---: | :---: |
-| **Warm Startup (`/mnt/q4/pjrt_cache`)** | `32.0 s` | **`24.7 s`** |
-| **Prefill 128 tok (cold / warm)** | `52.61 ms` / **`51.46 ms` (`2,488 tok/s`)** | `38.39 ms` / **`37.74 ms` (`3,391 tok/s`)** |
-| **Decode `B = 1`** | `91.5 tok/s` (`10.93 ms/step`, **`$34.40 / 1M`**) | **`126.0 tok/s`** (`7.93 ms/step`, `$57.13 / 1M`) |
-| **Decode `B = 4`** | `282.8 agg tok/s` (`70.7/user`, **`$11.13 / 1M`**) | **`392.6 agg tok/s`** (`98.2/user`, `$18.34 / 1M`) |
-| **Decode `B = 8`** | `518.9 agg tok/s` (`64.9/user`, **`$6.07 / 1M`**) | **`743.9 agg tok/s`** (`93.0/user`, `$9.68 / 1M`) |
-| **Resident HBM / Chip (25-req leak check)** | **`12.154 / 15.748 GiB`** (`+0.0000 GiB`) | **`12.162 / 31.246 GiB`** (`+0.0000 GiB`) |
-
-### B. Live End-to-End Concurrent HTTP Benchmark (`POST /v1/chat/completions`, 96 output tok/req incl. prefill, tokenization, JSON)
-
-| Concurrent Clients | `oa-serve-us` (`v5litepod-8`, `$11.33/hr`) | `oa-serve-asia` (`v6e-8`, `$25.92/hr`) |
-| :--- | :---: | :---: |
-| **`B = 1` HTTP** | `83.2 tok/s`, TTFT `31.9 ms` warm / `65.3 ms` cold (**`$37.85 / 1M`**) | **`121.2 tok/s`**, TTFT **`25.3 ms`** (`$59.39 / 1M`) |
-| **`B = 4` HTTP (`peak_batch = 4`)** | `239.0 agg tok/s`, TTFT `32.0–127.5 ms` (**`$13.17 / 1M`**) | **`340.1 agg tok/s`**, TTFT **`23.0–90.8 ms`** (`$21.17 / 1M`) |
-| **`B = 8` HTTP (`peak_batch = 8`)** | `400.9 agg tok/s`, TTFT `31.9–253.3 ms` (**`$7.85 / 1M`**) | **`579.8 agg tok/s`**, TTFT **`23.0–181.3 ms`** (`$12.42 / 1M`) |
+| **Resident HBM / Chip** | `12.15 GiB` (`8` slots) -> **`8.20 GiB` (`64` slots) / `11.21 GiB` (`128` slots)** | `12.16 GiB` (`8` slots) -> **`8.20 GiB` (`64` slots) / `11.21 GiB` (`128` slots)** |
+| **Short Prefill (`25` tok, `T = 32`)** | `51.46 ms` -> **`16.89 ms` (`3.05×` faster)** | `37.74 ms` -> **`11.20 ms` (`3.37×` faster)** |
+| **Standard Prefill (`128` tok, `T = 64`)** | `51.46 ms` (`2,488/s`) -> **`38.41 ms` (`3,332.6 tok/s`)** | `37.74 ms` (`3,391/s`) -> **`26.16 ms` (`4,893.9 tok/s`)** |
+| **`B = 1` Steady / E2E HTTP** | `91.5` / `83.2` (`$37.85/1M`) -> **`105.6` / `103.4 tok/s`** (`19.4 ms` TTFT, **`$29.81 / 1M`**) | `126.0` / `121.2` (`$59.39/1M`) -> **`142.8` / `140.8 tok/s`** (`13.3 ms` TTFT, **`$50.41 / 1M`**) |
+| **`B = 4` Steady / E2E HTTP** | `282.8` / `239.0` (`$13.17/1M`) -> **`345.7` / `331.0 agg tok/s`** (`64.3 ms` P95 TTFT, **`$9.10 / 1M` steady**) | `392.6` / `340.1` (`$21.17/1M`) -> **`395.5 agg tok/s` HTTP** (`43.0 ms` P95 TTFT, **`$18.21 / 1M` HTTP**) |
+| **`B = 8` Steady / E2E HTTP** | `518.9` / `400.9` (`$7.85/1M`) -> **`551.9` / `420.4 agg tok/s`** (`150.0 ms` P95 TTFT, **`$5.70 / 1M` steady**) | `743.9` / `579.8` (`$12.42/1M`) -> **`652.7 agg tok/s` HTTP** (`100.4 ms` P95 TTFT, **`$11.03 / 1M` HTTP**) |
+| **`B = 16` Steady / E2E HTTP** | *(OOM at M1)* -> **`1,009.1` / `788.3 agg tok/s`** (**`$3.119 / 1M` steady**, `$3.992 / 1M` HTTP) | *(capped at 8)* -> **`1,249.8` / `1,171.9 agg tok/s`** (**`$5.761 / 1M` steady**, `$6.144 / 1M` HTTP) |
+| **`B = 32` Steady / E2E HTTP** | *(OOM at M1)* -> **`1,336.4` / `1,250.5 agg tok/s`** (**`$2.355 / 1M` steady**, **`$2.517 / 1M` HTTP**, `634.9 ms` P95 TTFT) | *(capped at 8)* -> **`1,910.4` / `1,588.3 agg tok/s`** (**`$3.769 / 1M` steady**, `$4.533 / 1M` HTTP, `423.1 ms` P95 TTFT) |
+| **`B = 64` Steady / E2E HTTP** | *(OOM at M1)* -> **`1,566.3` / `1,457.8 agg tok/s`** (**`$2.009 / 1M` steady**, **`$2.159 / 1M` HTTP**) | *(capped at 8)* -> **`2,513.5` / `1,995.1 agg tok/s`** (**`$2.865 / 1M` steady**, **`$3.609 / 1M` HTTP**) |
+| **`B = 128` Steady / E2E HTTP** | *(OOM at M1)* -> **`1,919.8` / `1,696.0 agg tok/s`** (**`$1.639 / 1M` steady**, **`$1.856 / 1M` HTTP — `4.23×` cheaper!**) | *(capped at 8)* -> **`3,238.5` / `2,180.4 agg tok/s`** (**`$2.223 / 1M` steady**, **`$3.302 / 1M` HTTP — `3.76×` cheaper!**) |
 
 **Empirical Fleet Assignment Validation:**
-- **`oa-serve-us` (`v5litepod-8`, `$11.33/hr`) wins on serving cost efficiency by ~37%** (`$6.07/1M` steady-state / `$7.85/1M` full HTTP at `B = 8`), confirming it as the right default `SERVE_PRIMARY`.
-- **`oa-serve-asia` (`v6e-8`, `$25.92/hr`) delivers 1.4× faster single-user decode (`126.0 tok/s`) and leaves `19.08 GiB/chip` free HBM (`152.6 GiB` aggregate)** — ideal for `TRAIN_PRIMARY` by default and ready to scale spillover serving to `B = 16–32` or `max_ctx = 16384`.
-- **Network Security:** Both endpoints bind `0.0.0.0:8080` with external `:8080` firewall closed; access via internal VPC (`10.206.0.31:8080` US / `10.146.15.204:8080` Asia) or IAP SSH tunnel (`gcloud compute tpus tpu-vm ssh oa-serve-us --zone=us-south1-a --project=openagentsgemini -- -L 8080:127.0.0.1:8080`).
+- **`oa-serve-us` (`v5litepod-8`, `$11.33/hr`) now serves `Qwen4-35B-A3B` at `$1.639 / 1M` steady-state and `$1.856 / 1M` full end-to-end HTTP** (`1,919.8` / `1,696.0 agg tok/s` at `B = 128`, or **`$2.009 / $2.159 per 1M` at `B = 64`**) while keeping `4.54 GiB/chip` HBM headroom — smashing the `$2.00–$2.50 / 1M` target!
+- **`oa-serve-asia` (`v6e-8`, `$25.92/hr`) now reaches `3,238.5 agg tok/s` (`$2.223 / 1M` steady) and `2,180.4 agg tok/s` (`$3.302 / 1M` full E2E HTTP)** while also supporting `32` concurrent `16,384`-token long-context slots in `10.45 / 31.25 GiB` HBM/chip — smashing the `$3.00–$4.00 / 1M` target!
+- **Network Security:** Both endpoints bind `0.0.0.0:8080` with external `:8080` firewall closed; access via internal VPC (`10.206.0.31:8080` US / `10.146.15.204:8080` Asia) or SSH port-forward (`-L 8080:127.0.0.1:8080`).
 
 ---
 
@@ -170,6 +176,6 @@ Both live slices run the 100% zero-Python Psionic Cloud TPU inference server (`p
 | Milestone | Scope | Verification Gate |
 | :--- | :--- | :--- |
 | **M1 (DONE — `psionic@27a9f572`)** | Ship zero-Python `psionic-qwen4-tpu-serve` on `oa-serve-asia` (`v6e-8`) & `oa-serve-us` (`v5litepod-8`) serving `Qwen4-35B-A3B` + `v11a_L11_24_m170_o165`, benchmark `B = 1, 4, 8` TTFT, tok/s, and `$/1M` tokens. | **PASSED (2026-12-10):** Live `/health`, `/v1/models`, `/v1/chat/completions` (SSE streaming + `reasoning_effort` + `enable_thinking`), `POST /v1/lora`, `+0.0000 GiB` HBM leak over 25 seq reqs, and full `B = 1, 4, 8` benchmark tables recorded in Section 7. |
-| **M2 (Next)** | Add `SIGTERM` step-boundary checkpoint flush + `--resume-state` to `psionic-qwen4-tpu-train`, plus `oa-tpu-mode-supervisor` (`flock` + `< 35s` mode flip) on both TPUs. | Live chaos test: trigger synthetic load spike on `oa-serve-us` -> verify `oa-serve-asia` checkpoints training cleanly, flips to `SERVE_SPILLOVER` in `< 35s`, serves requests, drains cleanly after cooldown, and resumes training from exact `step + 1` with zero lost steps. |
-| **M3** | Deploy `oa-fleet-router` (thin stateless HTTP proxy with `5s` health/metric polling, Coax `#authority` hysteresis policy, US-first routing, Asia spillover, and `req#1` wake absorption) + unified GCS job queue. | E2E load test (`0 -> 2× US capacity -> 0`) confirming `0` dropped requests, P95 TTFT within SLO, and `>= 90%` combined fleet utilization over 24h. |
-| **M4** | Extend `scripts/gcp-rsi-capacity-hunter/` (`88b836d572`) with Cloud TPU `v2alpha1` `queuedResources` Flex-Start profiles + `B = 16–32` / FP8/INT8 KV-cache scaling in `psionic-qwen4-tpu-serve`. | Measured `>= 2×` increase in concurrent users/dollar (`$/1M` output tokens) on both `v5litepod-8` and `v6e-8`. |
+| **M2 (DONE — `psionic@9b32a83b`, Verified Live 2026-12-11)** | Shipped `#authority;` `psionic/lib/tpu/mode-supervisor-policy.coax` (`103/103` mutants killed, `0` survivors, `480`-case `#forall`) + `oa-tpu-mode-supervisor` (`flock(LOCK_EX\|LOCK_NB)` on `/run/psionic-tpu.lock`, verified second-instance `rc=2` refusal) + `SIGTERM` atomic `resume_state.bin` flush (`_exit(143)`) & `--resume-state` in `psionic-qwen4-tpu-train`. | **PASSED (2026-12-11):** Live chaos test on `oa-serve-asia` (`v6e-8`): US saturation -> Asia flushed active step + `resume_state.bin` (`12.032s`, `exit 143`), booted `SERVE_SPILLOVER` (`21.255s`, **total `33.286s < 35s` SLA**), served `4/4` concurrent HTTP `200 OK`, drained cleanly (`9.15s`), and resumed training at exact `completed_step + 1` (`step 2 -> 3` & `step 6 -> 7`, `0` lost steps). |
+| **M3 (Next)** | Deploy `oa-fleet-router` (thin stateless HTTP proxy with `5s` health/metric polling, Coax `#authority` hysteresis policy, US-first routing, Asia spillover, and `req#1` wake absorption) + unified GCS job queue. | E2E load test (`0 -> 2× US capacity -> 0`) confirming `0` dropped requests, P95 TTFT within SLO, and `>= 90%` combined fleet utilization over 24h. |
+| **M4 (DONE — Live `oa-rsi-capacity-hunter-bhqhn`)** | Extended `scripts/gcp-rsi-capacity-hunter/` with Cloud TPU `v2alpha1` `queuedResources` Flex-Start profiles (`v5p-8` `us-east5-a`, `v6e-8` `us-central1-a`/`us-east5-a`/`us-east5-b`/`europe-west4-a`, `v6e-4` `us-central1-a`/`us-east5-b`), expanded GCE `tpu7x` zones (`us-central1-b`, `us-east1-b`, `us-east5-a`, `europe-west2-a`), unified `tpu-fleet/queue/` depth gating, and shipped `B = 1..128` INT8-MoE + TP=8 serving. | **PASSED (2026-12-11):** `6/6` hunter unit tests passed, Cloud Build `563c5ca8-b986-4521-bb1d-a24e6f595722` deployed to Cloud Run Job `oa-rsi-capacity-hunter` + `oa-rsi-capacity-hunter-15m`, live execution `oa-rsi-capacity-hunter-bhqhn` `SUCCEEDED`, and `$/1M` output tokens dropped **`4.23×`** on US (`$7.85 -> $1.856/1M` HTTP, `$1.639/1M` steady) and **`3.76×`** on Asia (`$12.42 -> $3.302/1M` HTTP, `$2.223/1M` steady). |
