@@ -151,8 +151,11 @@ export const ExecutionRail = <Msg>(
 
   const step = (item: RailStep<Msg>, beforeGap: boolean) => {
     const hasSummary = !typed && item.summary !== undefined && item.summary.trim().length > 0
+    const isCountedBatchTitle = /^\S+\s+\d+\s+\S+$/.test(item.title.trim())
     if (typed) checkWordBudget("ExecutionRail", "type", item.type, 1)
-    else if (!hasSummary) checkWordBudget("ExecutionRail", "title", item.title, RAIL_TITLE_WORDS)
+    else if (!hasSummary) {
+      checkWordBudget("ExecutionRail", "title", item.title, isCountedBatchTitle ? 3 : RAIL_TITLE_WORDS)
+    }
     const expandable = item.expanded !== undefined || item.details !== undefined
     const expanded = item.expanded === true && item.details !== undefined
     const detailsId = `${prefix}-details-${item.id}`

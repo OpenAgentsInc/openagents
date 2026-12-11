@@ -309,7 +309,7 @@ describe("SidebarAccountMenu escape-hatch popover (#14575)", () => {
     expect(html).toContain('data-testid="sidebar-account-menu-trigger"')
     expect(html).toContain("$18.50")
     expect(html).toContain('data-testid="account-menu-item-settings"')
-    expect(html).toContain("Open Settings in chat")
+    expect(html).toContain("Settings")
     expect(html).toContain('data-testid="account-menu-item-billing"')
     expect(html).toContain("Account &amp; Billing")
     expect(html).toContain('data-testid="account-menu-item-privacy"')

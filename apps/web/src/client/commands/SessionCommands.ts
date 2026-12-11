@@ -76,6 +76,7 @@ import {
   SourceControlCommandsNoop
 } from "./SourceControlCommands.ts"
 import { dispatchComposerPrefill } from "@openagentsinc/ui/composer/prosemirror"
+import { applyComposerDomPrefill } from "./composerPrefillDom.ts"
 import { TeamDocsNoop } from "../queries/TeamDocsQueries.ts"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 
@@ -118,22 +119,10 @@ export const PrefillComposerCommand = Command.make(
         const handled =
           !isRetry || !append ? dispatchComposerPrefill(text, Boolean(append)) : false
         if (typeof document === "undefined") return
-        const el = document.querySelector<HTMLTextAreaElement>(
+        const el = document.querySelector<HTMLElement>(
           "[data-testid=\"composer-input\"], [data-testid=\"coordinator-composer-input\"]"
         )
-        if (!el) return
-        el.focus()
-        if (!handled) {
-          const nextValue =
-            append && el.value.trim().length > 0
-              ? `${el.value.replace(/\s+$/, "")} ${text.trim()}`
-              : text
-          el.value = nextValue
-          el.dispatchEvent(new Event("input", { bubbles: true }))
-          el.setSelectionRange(nextValue.length, nextValue.length)
-        } else {
-          el.setSelectionRange(el.value.length, el.value.length)
-        }
+        applyComposerDomPrefill(el, text, Boolean(append), handled)
       }
       applyNow(false)
       if (typeof document !== "undefined") {

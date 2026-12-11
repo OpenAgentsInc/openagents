@@ -937,7 +937,7 @@ export const SidebarAccountMenu = Html.component({
     }> = [
       {
         value: "settings",
-        label: "Open Settings in chat",
+        label: "Settings",
         icon: "sliders"
       },
       {

@@ -6,7 +6,7 @@
 |---|---|---|---|
 | Account trigger | `sidebar-account-menu-trigger` | Opens or closes compact 5-item account escape-hatch popover | Sidebar footer row |
 | Workspace switcher | `account-menu-workspace-*` | Switches active team or Personal (optional) | Top of Account popup (when teams exist) |
-| Open Settings in chat | `account-menu-item-settings` | Opens active chat with `/settings` prefilled | Account popup |
+| Settings | `account-menu-item-settings` | Opens active chat with `/settings` prefilled | Account popup |
 | Account & Billing | `account-menu-item-billing` | Shows USD credits balance and opens `/settings` in chat | Account popup |
 | Recovery Key / Privacy | `account-menu-item-privacy` | Opens the Recovery Key & Privacy modal | Account popup |
 | Version / Update | `account-menu-item-version` | Checks/applies update or opens `/settings` in chat | Account popup |

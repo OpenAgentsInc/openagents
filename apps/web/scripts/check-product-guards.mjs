@@ -194,5 +194,29 @@ export async function auditProductReliabilityGuards(webRoot, monorepoRoot) {
     }
   }
 
+  // 9. ProseMirror composer prefill safety + concise "Settings" sidebar account menu label
+  const sessionCmdsPath = path.join(webRoot, "src/client/commands/SessionCommands.ts")
+  const sessionCmdsSrc = await readTextIfExists(sessionCmdsPath)
+  if (sessionCmdsSrc && !/\bapplyComposerDomPrefill\b/.test(sessionCmdsSrc)) {
+    violations.push(
+      "apps/web/src/client/commands/SessionCommands.ts: PrefillComposerCommand must delegate to applyComposerDomPrefill so ProseMirror contenteditable composers never throw TypeError: setSelectionRange is not a function"
+    )
+  }
+  const prefillDomPath = path.join(webRoot, "src/client/commands/composerPrefillDom.ts")
+  const prefillDomSrc = await readTextIfExists(prefillDomPath)
+  if (!prefillDomSrc || !/\bisTextInputControl\b/.test(prefillDomSrc)) {
+    violations.push(
+      "apps/web/src/client/commands/composerPrefillDom.ts: must guard setSelectionRange behind isTextInputControl"
+    )
+  }
+
+  const sidebarUiPath = path.join(monorepoRoot, "packages/ui/src/Sidebar.ts")
+  const sidebarUiSrc = await readTextIfExists(sidebarUiPath)
+  if (sidebarUiSrc && /Open Settings in chat/.test(sidebarUiSrc)) {
+    violations.push(
+      'packages/ui/src/Sidebar.ts: use concise "Settings" label instead of "Open Settings in chat"'
+    )
+  }
+
   return violations
 }
