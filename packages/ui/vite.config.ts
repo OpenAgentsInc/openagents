@@ -24,7 +24,8 @@ export default {
         workbench: path.resolve(here, "src/workbench/index.ts"),
         "desktop-kit": path.resolve(here, "src/desktop-kit/index.ts"),
         voice: path.resolve(here, "src/voice/index.ts"),
-        showcase: path.resolve(here, "src/showcase/index.ts")
+        showcase: path.resolve(here, "src/showcase/index.ts"),
+        experimental: path.resolve(here, "src/experimental/index.ts")
       },
       formats: ["es"]
     },
@@ -34,6 +35,7 @@ export default {
         id.startsWith("effect/") ||
         id === "@floating-ui/dom" ||
         id.startsWith("@openagentsinc/") ||
+        id.startsWith("@ui-sdk/") ||
         id.startsWith("prosemirror-") ||
         id.startsWith("node:")
     }

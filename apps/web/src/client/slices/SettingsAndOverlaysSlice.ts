@@ -20,6 +20,7 @@ import {
   UiShowcase,
   UiSidebarShowcase
 } from "@openagentsinc/ui/showcase"
+import { ExperimentalChatPage } from "@openagentsinc/ui/experimental"
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
@@ -165,6 +166,13 @@ export const renderEarlyPublicOrAuthRoute = (
   const publicRouteView = renderPublicRouteIfMatched(h, model.route)
   if (publicRouteView !== null) {
     return publicRouteView
+  }
+
+  if (model.route._tag === "Experimental") {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(ExperimentalChatPage(h, { key: "experimental-chat-page" }))
   }
 
   if (model.route._tag === "Login") {
