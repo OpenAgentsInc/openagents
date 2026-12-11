@@ -1,6 +1,6 @@
 # Lane 2 Delegation Brief — CUDA/Metal Adaptive ITL Scheduler, `< 5 ms` Steer Abort (`IE-04`) & Psionic `/metrics` (`IE-06` Part 1)
 
-> **Copy-paste everything below this line into a fresh Antigravity chat.**
+> **STATUS: ALREADY ACTIVE in conversation `0f0000a1-043a-4f11-8abe-7e45d9fd6865`** (`../psionic-lane2-sched`). **Do NOT start a duplicate Lane 2 chat.** Only use the prompt below if restarting Lane 2 after `0f0000a1` ends.
 
 ---
 
