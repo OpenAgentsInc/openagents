@@ -1,4 +1,5 @@
 export * from "./types/ids.ts"
+export type { LocalQwen4PrewarmPayload } from "./engine/bootAndPrewarm.ts"
 export {
   evaluateGoalContinuation,
   type GoalContinuationDecision,
@@ -341,7 +342,21 @@ export {
   buildRoleProvenanceCompactionPrompt,
   buildVerifySubagentSystemPrompt,
   buildWorkerWorktreeNotice,
+  canonicalizeJsonForPrefix,
+  canonicalizeJsonSchemaForPrefix,
+  canonicalizeOpenAiToolsForPrefix,
   canonicalizeToolCallInput,
+  compactDynamicToolSchemaForLookup,
+  computeQwen4SnapshotASha256,
+  deriveStableSessionCacheSalt,
+  formatInitialSessionContextBlock,
+  MAX_DYNAMIC_NAMESPACE_LOOKUP_BYTES,
+  normalizeQwen4MessagesForPrefix,
+  prependInitialSessionContextToFirstMessage,
+  QWEN4_MMAP_MAGIC,
+  QWEN4_SNAPSHOT_A_SCHEMA_VERSION,
+  type CanonicalOpenAiFunctionTool,
+  type Qwen4SnapshotAKeyInput,
   captureCacheStableGitSnapshot,
   captureShellMutationSnapshot,
   checkBroadOrTccScan,

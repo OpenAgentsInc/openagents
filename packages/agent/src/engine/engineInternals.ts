@@ -199,6 +199,17 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly remoteExecutionByConv: Map<string, RemoteHostExecutionWorldBinding>
   readonly splitBindingByConv: Map<string, QSplitSessionBinding>
   clearAgentQWorkspaceContext: ((sessionId: string) => void) | null
+  localQwenPrewarmBuilder:
+    | ((input: {
+        readonly providerID: string
+        readonly modelID?: string | undefined
+        readonly cwd?: string | undefined
+        readonly contextTokens?: number | undefined
+      }) => Promise<{
+        readonly systemPrompt: string
+        readonly tools: ReadonlyArray<import("../harness/prefixStability.ts").CanonicalOpenAiFunctionTool>
+      }>)
+    | null
   readonly suppressEndedSessions: Set<string>
   readonly heldEndedBySession: Map<
     string,
@@ -314,6 +325,7 @@ export const createOpenAgentsEngineContext = (
     remoteExecutionByConv: new Map<string, RemoteHostExecutionWorldBinding>(),
     splitBindingByConv: new Map<string, QSplitSessionBinding>(),
     clearAgentQWorkspaceContext: null,
+    localQwenPrewarmBuilder: null,
     suppressEndedSessions: new Set<string>(),
     heldEndedBySession: new Map(),
     eventListeners: new Set<(event: OpenAgentsEngineEvent) => void>(),

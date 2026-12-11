@@ -181,6 +181,8 @@ export interface BuildQwen4ServerSpawnArgsOptions {
   readonly loraPath?: string | null | undefined;
   /** Verified `behavioral-surgery-v1` attention-only `--lora` path (takes precedence over raw `loraPath`). */
   readonly surgicalLoraPath?: string | null | undefined;
+  /** Optional verified `~/.openagents/cache/psionic/prefix-<sha256>.bin` path passed via `--prefix-snapshot-load` (#14645). */
+  readonly prefixSnapshotLoadPath?: string | null | undefined;
   readonly env?: NodeJS.ProcessEnv | undefined;
 }
 
@@ -288,6 +290,7 @@ export interface Qwen4ServerSpawnArgsResult {
   readonly maxSlots: number;
   readonly prefixSlots: number;
   readonly autoPrefixCache: boolean;
+  readonly prefixSnapshotLoadPath: string | null;
 }
 
 function parseBoundedEnvInt(
@@ -359,7 +362,18 @@ export function buildQwen4LocalServerSpawnArgs(
     "--prefix-slots",
     String(prefixSlots),
   ];
-  if (autoPrefixCache) {
+  const cleanSnapshotLoadPath =
+    autoPrefixCache &&
+    typeof opts.prefixSnapshotLoadPath === "string" &&
+    opts.prefixSnapshotLoadPath.trim().length > 0
+      ? opts.prefixSnapshotLoadPath.trim()
+      : null;
+  if (cleanSnapshotLoadPath) {
+    // Pass `--prefix-snapshot-load` WITHOUT `--auto-prefix-cache` so `psionic-qwen4-serve`
+    // mmaps `Snapshot A` in <15ms at startup and keeps `Snapshot A/B` in `--prefix-slots` RAM/VRAM
+    // without synchronously dumping 2x ~70 MiB `.q4p` files before Token 1 on every chat turn (#14645).
+    serverArgs.push("--prefix-snapshot-load", cleanSnapshotLoadPath);
+  } else if (autoPrefixCache) {
     serverArgs.push("--auto-prefix-cache");
   }
   if (opts.useMtpCompanion && opts.mtpPath) {
@@ -392,9 +406,297 @@ export function buildQwen4LocalServerSpawnArgs(
     maxSlots,
     prefixSlots,
     autoPrefixCache,
+    prefixSnapshotLoadPath: cleanSnapshotLoadPath,
   };
 }
 
 export function describeCompanionSkipLog(modelPath: string, mtpPath: string | null): string {
   return `${path.basename(modelPath)} already embeds a NextN MTP block; skipping companion ${path.basename(mtpPath ?? "")}`;
+}
+
+const QWEN4_SNAPSHOT_BIN_MIN_BYTES = 64;
+const QWEN4_SNAPSHOT_INDEX_FILENAME = "snapshot-a-index.json";
+const QWEN4_LATEST_Q4P_FILENAME = "prefix-latest.q4p";
+const DEFAULT_MAX_RETAINED_SNAPSHOT_BINS = 6;
+
+export interface Qwen4SnapshotAIndexEntry {
+  readonly snapshotSha256: string;
+  readonly snapshotFileName: string;
+  readonly updatedAtMs: number;
+  readonly byteLength: number;
+  readonly reasoningEffort: string;
+  readonly toolCount: number;
+}
+
+interface Qwen4SnapshotAIndexFile {
+  readonly version: 1;
+  readonly entries: Record<string, Qwen4SnapshotAIndexEntry>;
+}
+
+/**
+ * Validates that a persisted Qwen4 prefix snapshot file (`prefix-<sha256>.bin` or `prefix-latest.q4p`)
+ * exists on disk, is at least 64 bytes, and carries a recognized Psionic `mmap` / disk snapshot magic
+ * (`QW4PMMAP`, `Q4DSKSNP`, or `PSENC`).
+ */
+export function isValidQwen4SnapshotBinFile(filePath: string | null | undefined): boolean {
+  if (!filePath || filePath.trim().length === 0) return false;
+  let fd: number | null = null;
+  try {
+    const st = fs.statSync(filePath);
+    if (!st.isFile() || st.size < QWEN4_SNAPSHOT_BIN_MIN_BYTES) return false;
+    fd = fs.openSync(filePath, "r");
+    const head = Buffer.allocUnsafe(8);
+    const read = fs.readSync(fd, head, 0, 8, 0);
+    if (read < 6) return false;
+    const magic8 = head.toString("ascii", 0, 8);
+    if (magic8 === "QW4PMMAP" || magic8 === "Q4DSKSNP") return true;
+    if (head.subarray(0, 5).toString("ascii") === "PSENC") return true;
+    return false;
+  } catch {
+    return false;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+}
+
+/**
+ * Computes a fast `< 1 ms` deterministic model identity key from a GGUF checkpoint's
+ * `(basename, byteSize, mtimeNs/mtimeMs, first-64KiB SHA-256)` without hashing 22 GB synchronously on boot.
+ */
+export function buildQwen4ModelIdentityKeySync(modelPath: string | null | undefined): string {
+  const clean = modelPath?.trim() ?? "";
+  if (!clean) return "none";
+  let fd: number | null = null;
+  try {
+    const st = fs.statSync(clean);
+    if (!st.isFile() || st.size <= 0) return `missing:${path.basename(clean)}`;
+    fd = fs.openSync(clean, "r");
+    const scanLen = Math.min(GGUF_HEADER_SCAN_BYTES, st.size);
+    const buf = Buffer.allocUnsafe(scanLen);
+    const bytesRead = fs.readSync(fd, buf, 0, scanLen, 0);
+    const headerSha = crypto
+      .createHash("sha256")
+      .update(buf.subarray(0, Math.max(0, bytesRead)))
+      .digest("hex");
+    return `${path.basename(clean)}:${st.size}:${Math.trunc(st.mtimeMs)}:${headerSha}`;
+  } catch {
+    return `unreadable:${path.basename(clean)}`;
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close errors.
+      }
+    }
+  }
+}
+
+export interface Qwen4SnapshotAConfigKeyInput {
+  readonly modelIdentityKey: string;
+  readonly backend: string;
+  readonly mtpActive: boolean;
+  readonly mmprojActive: boolean;
+  readonly loraIdentityKey?: string | null | undefined;
+  readonly chatTemplateIdentityKey?: string | null | undefined;
+  readonly cwd?: string | null | undefined;
+}
+
+export function computeQwen4SnapshotAConfigKey(input: Qwen4SnapshotAConfigKeyInput): string {
+  const payload = JSON.stringify({
+    v: 1,
+    modelIdentityKey: input.modelIdentityKey,
+    backend: input.backend,
+    mtpActive: input.mtpActive,
+    mmprojActive: input.mmprojActive,
+    loraIdentityKey: input.loraIdentityKey ?? "",
+    chatTemplateIdentityKey: input.chatTemplateIdentityKey ?? "",
+    cwd: input.cwd ?? "",
+  });
+  return crypto.createHash("sha256").update(payload, "utf8").digest("hex");
+}
+
+export function resolveQwen4SnapshotABinPath(
+  prefixCacheDir: string,
+  snapshotSha256: string,
+): string {
+  const cleanSha = snapshotSha256.trim().toLowerCase().replace(/[^0-9a-f]/g, "");
+  return path.join(prefixCacheDir, `prefix-${cleanSha}.bin`);
+}
+
+function readSnapshotAIndexObject(prefixCacheDir: string): Qwen4SnapshotAIndexFile {
+  const indexPath = path.join(prefixCacheDir, QWEN4_SNAPSHOT_INDEX_FILENAME);
+  try {
+    const raw = fs.readFileSync(indexPath, "utf8");
+    const parsed = JSON.parse(raw) as Partial<Qwen4SnapshotAIndexFile>;
+    if (
+      parsed &&
+      parsed.version === 1 &&
+      typeof parsed.entries === "object" &&
+      parsed.entries !== null &&
+      !Array.isArray(parsed.entries)
+    ) {
+      return {
+        version: 1,
+        entries: { ...(parsed.entries as Record<string, Qwen4SnapshotAIndexEntry>) },
+      };
+    }
+  } catch {
+    // Missing or unreadable index falls back to empty.
+  }
+  return { version: 1, entries: {} };
+}
+
+export function readQwen4SnapshotALoadPathFromIndex(
+  prefixCacheDir: string,
+  configKey: string,
+  expectedSnapshotSha256?: string | null | undefined,
+): { readonly snapshotPath: string; readonly snapshotSha256: string } | null {
+  if (expectedSnapshotSha256 && /^[0-9a-f]{64}$/i.test(expectedSnapshotSha256.trim())) {
+    const sha = expectedSnapshotSha256.trim().toLowerCase();
+    const directPath = resolveQwen4SnapshotABinPath(prefixCacheDir, sha);
+    if (isValidQwen4SnapshotBinFile(directPath)) {
+      return { snapshotPath: directPath, snapshotSha256: sha };
+    }
+    return null;
+  }
+  const idx = readSnapshotAIndexObject(prefixCacheDir);
+  const entry = idx.entries[configKey];
+  if (!entry || typeof entry.snapshotFileName !== "string" || !entry.snapshotSha256) {
+    return null;
+  }
+  const candidatePath = path.join(prefixCacheDir, path.basename(entry.snapshotFileName));
+  if (!isValidQwen4SnapshotBinFile(candidatePath)) {
+    return null;
+  }
+  return {
+    snapshotPath: candidatePath,
+    snapshotSha256: entry.snapshotSha256,
+  };
+}
+
+export function promoteLatestQ4pToSnapshotABin(input: {
+  readonly prefixCacheDir: string;
+  readonly configKey: string;
+  readonly snapshotSha256: string;
+  readonly reasoningEffort: string;
+  readonly toolCount: number;
+  readonly maxRetainedBins?: number | undefined;
+}): {
+  readonly promoted: boolean;
+  readonly snapshotPath: string | null;
+  readonly byteLength: number;
+} {
+  const cleanSha = input.snapshotSha256.trim().toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(cleanSha)) {
+    return { promoted: false, snapshotPath: null, byteLength: 0 };
+  }
+  try {
+    fs.mkdirSync(input.prefixCacheDir, { recursive: true });
+  } catch {
+    return { promoted: false, snapshotPath: null, byteLength: 0 };
+  }
+
+  const latestQ4pPath = path.join(input.prefixCacheDir, QWEN4_LATEST_Q4P_FILENAME);
+  const targetBinPath = resolveQwen4SnapshotABinPath(input.prefixCacheDir, cleanSha);
+  const targetFileName = path.basename(targetBinPath);
+
+  let promotedValid = false;
+  if (isValidQwen4SnapshotBinFile(latestQ4pPath)) {
+    const tmpPath = `${targetBinPath}.tmp-${process.pid}-${Date.now()}`;
+    try {
+      fs.copyFileSync(latestQ4pPath, tmpPath);
+      fs.renameSync(tmpPath, targetBinPath);
+      promotedValid = isValidQwen4SnapshotBinFile(targetBinPath);
+    } catch {
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        // Ignore cleanup errors.
+      }
+    }
+  } else if (isValidQwen4SnapshotBinFile(targetBinPath)) {
+    promotedValid = true;
+  }
+
+  if (!promotedValid) {
+    return { promoted: false, snapshotPath: null, byteLength: 0 };
+  }
+
+  let byteLength = 0;
+  try {
+    byteLength = fs.statSync(targetBinPath).size;
+  } catch {
+    return { promoted: false, snapshotPath: null, byteLength: 0 };
+  }
+
+  const nowMs = Date.now();
+  const prevIdx = readSnapshotAIndexObject(input.prefixCacheDir);
+  const nextEntries: Record<string, Qwen4SnapshotAIndexEntry> = {
+    ...prevIdx.entries,
+    [input.configKey]: {
+      snapshotSha256: cleanSha,
+      snapshotFileName: targetFileName,
+      updatedAtMs: nowMs,
+      byteLength,
+      reasoningEffort: input.reasoningEffort,
+      toolCount: input.toolCount,
+    },
+  };
+
+  // Prune stale index entries & bounded LRU `.bin` files on disk so cache dir never grows unboundedly.
+  const maxRetained = Math.max(1, Math.min(24, input.maxRetainedBins ?? DEFAULT_MAX_RETAINED_SNAPSHOT_BINS));
+  const sortedConfigKeys = Object.keys(nextEntries).sort(
+    (a, b) => (nextEntries[b]?.updatedAtMs ?? 0) - (nextEntries[a]?.updatedAtMs ?? 0),
+  );
+  const keepFileNames = new Set<string>([targetFileName]);
+  const prunedEntries: Record<string, Qwen4SnapshotAIndexEntry> = {};
+  for (const k of sortedConfigKeys) {
+    const item = nextEntries[k]!;
+    if (keepFileNames.size < maxRetained || keepFileNames.has(item.snapshotFileName)) {
+      keepFileNames.add(item.snapshotFileName);
+      prunedEntries[k] = item;
+    }
+  }
+
+  const indexPath = path.join(input.prefixCacheDir, QWEN4_SNAPSHOT_INDEX_FILENAME);
+  const tmpIndexPath = `${indexPath}.tmp-${process.pid}-${Date.now()}`;
+  try {
+    fs.writeFileSync(
+      tmpIndexPath,
+      `${JSON.stringify({ version: 1, entries: prunedEntries }, null, 2)}\n`,
+      "utf8",
+    );
+    fs.renameSync(tmpIndexPath, indexPath);
+  } catch {
+    try {
+      fs.rmSync(tmpIndexPath, { force: true });
+    } catch {
+      // Ignore cleanup errors.
+    }
+  }
+
+  try {
+    for (const file of fs.readdirSync(input.prefixCacheDir)) {
+      if (/^prefix-[0-9a-f]{64}\.bin$/i.test(file) && !keepFileNames.has(file)) {
+        fs.rmSync(path.join(input.prefixCacheDir, file), { force: true });
+      } else if (/^prefix-.*\.q4p$/i.test(file)) {
+        fs.rmSync(path.join(input.prefixCacheDir, file), { force: true });
+      }
+    }
+  } catch {
+    // Ignore best-effort cache prune errors.
+  }
+
+  return {
+    promoted: true,
+    snapshotPath: targetBinPath,
+    byteLength,
+  };
 }

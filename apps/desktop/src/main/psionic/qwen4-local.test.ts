@@ -1366,4 +1366,214 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
+
+  it("persists Snapshot A as prefix-<sha256>.bin on Launch 1, mmaps via --prefix-snapshot-load on cold Launch 2, and invalidates cleanly on tool/model change (#14645)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-qwen4-snapshot-a-mmap-"))
+    try {
+      const homeDir = path.join(tmp, "home")
+      const qwenModelDir = path.join(homeDir, ".openagents", "models", "qwen4-35b-a3b")
+      fs.mkdirSync(qwenModelDir, { recursive: true })
+      const qwenModelPath = path.join(qwenModelDir, "qwen4-35b-a3b-q4_k_m.gguf")
+      fs.writeFileSync(qwenModelPath, "GGUF-model-v1-bytes", "utf8")
+
+      const qwenBinPath = path.join(tmp, "psionic-qwen4-serve")
+      const qwenKernelsPath = path.join(tmp, "qwen4-kernels.metal")
+      fs.writeFileSync(qwenBinPath, "#!/bin/sh\nexit 0\n", { mode: 0o755 })
+      fs.writeFileSync(qwenKernelsPath, "// metal kernels\n", "utf8")
+
+      const argLog = path.join(tmp, "snapshot-spawn-args.jsonl")
+      const prewarmLog = path.join(tmp, "snapshot-prewarm-reqs.jsonl")
+      const mockSidecar = path.join(tmp, "mock-snapshot-a-sidecar.cjs")
+      fs.writeFileSync(
+        mockSidecar,
+        [
+          'const fs = require("node:fs");',
+          'const path = require("node:path");',
+          'const http = require("node:http");',
+          "const args = process.argv.slice(2);",
+          `fs.appendFileSync(${JSON.stringify(argLog)}, JSON.stringify(args) + "\\n");`,
+          'const port = Number(args[args.indexOf("--port") + 1]);',
+          'const cacheDir = process.env.QWEN4_PREFIX_CACHE_DIR;',
+          "const server = http.createServer((req, res) => {",
+          '  if (req.url === "/health") {',
+          '    res.writeHead(200, { "content-type": "application/json" });',
+          '    res.end(JSON.stringify({ status: "ok", backend: "psionic-metal", max_ctx: 262144, model: "qwen4-35b-a3b", mtp_ready: true }));',
+          "    return;",
+          "  }",
+          '  if (req.url === "/v1/prefix/prewarm") {',
+          "    const chunks = [];",
+          '    req.on("data", (c) => chunks.push(c));',
+          '    req.on("end", () => {',
+          '      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));',
+          `      fs.appendFileSync(${JSON.stringify(prewarmLog)}, JSON.stringify(body) + "\\n");`,
+          "      if (cacheDir) {",
+          "        fs.mkdirSync(cacheDir, { recursive: true });",
+          "        const snapBuf = Buffer.alloc(128, 0x41);",
+          '        snapBuf.write("QW4PMMAP", 0, 8, "ascii");',
+          '        fs.writeFileSync(path.join(cacheDir, "prefix-latest.q4p"), snapBuf);',
+          "      }",
+          '      res.writeHead(200, { "content-type": "application/json" });',
+          '      res.end(JSON.stringify({ ok: true, prewarmed_tokens: 2840 }));',
+          "    });",
+          "    return;",
+          "  }",
+          "  res.writeHead(404); res.end();",
+          "});",
+          'server.listen(port, "127.0.0.1");',
+          'process.on("SIGTERM", () => { server.close(() => process.exit(0)); });'
+        ].join("\n"),
+        "utf8"
+      )
+
+      let currentTools: Array<Record<string, unknown>> = [
+        {
+          type: "function",
+          function: {
+            name: "read",
+            description: "Read file v1",
+            parameters: {
+              type: "object",
+              properties: { path: { type: "string" } },
+              required: ["path"]
+            }
+          }
+        }
+      ]
+
+      const makeSup = async () =>
+        new Qwen4LocalSupervisor({
+          homeDir,
+          repoRoot: null,
+          platform: "darwin",
+          arch: "arm64",
+          defaultPort: await findFreeLocalPort(),
+          healthPollMs: 25,
+          bootTimeoutMs: 4_000,
+          stopTimeoutMs: 1_500,
+          getPrewarmCwd: () => "/tmp/oa-ws",
+          getPrewarmPayload: () => ({
+            systemPrompt: "Static coding system prompt v1",
+            tools: currentTools,
+            reasoningEffort: "medium"
+          }),
+          env: {
+            ...process.env,
+            OA_PSIONIC_QWEN4_BIN: qwenBinPath,
+            OA_PSIONIC_QWEN4_KERNELS: qwenKernelsPath
+          },
+          spawnCommand: { command: process.execPath, prefixArgs: [mockSidecar] }
+        })
+
+      // Launch 1: Cold start with empty cache -> spawns without `--prefix-snapshot-load`,
+      // runs `/v1/prefix/prewarm` (`system_only: true`), and promotes `prefix-<sha256>.bin`!
+      const sup1 = await makeSup()
+      let sha1 = ""
+      let binPath1 = ""
+      try {
+        await sup1.prewarm()
+        await sup1.waitForPrewarmIdle()
+
+        const spawns1 = fs
+          .readFileSync(argLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as string[])
+        expect(spawns1).toHaveLength(1)
+        expect(spawns1[0]).not.toContain("--prefix-snapshot-load")
+
+        const prewarms1 = fs
+          .readFileSync(prewarmLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as Record<string, unknown>)
+        expect(prewarms1).toHaveLength(1)
+        expect(prewarms1[0]!["system_only"]).toBe(true)
+        expect(prewarms1[0]!["reasoning_effort"]).toBe("high")
+        expect(Array.isArray(prewarms1[0]!["tools"])).toBe(true)
+
+        sha1 = sup1.getLastSnapshotASha256() ?? ""
+        binPath1 = sup1.getLastLoadedSnapshotAPath() ?? ""
+        expect(sha1).toMatch(/^[0-9a-f]{64}$/)
+        expect(path.basename(binPath1)).toBe(`prefix-${sha1}.bin`)
+        expect(fs.existsSync(binPath1)).toBe(true)
+
+        // Simulate multi-turn chat overwriting `prefix-latest.q4p` with non-system turns —
+        // `prefix-<sha256>.bin` remains untouched on disk for Launch 2!
+        const cacheDir = sup1.getPrefixCacheDir()
+        fs.writeFileSync(path.join(cacheDir, "prefix-latest.q4p"), "corrupted-or-overwritten", "utf8")
+      } finally {
+        await sup1.dispose()
+      }
+
+      // Launch 2: Cold supervisor boot -> passes `--prefix-snapshot-load .../prefix-<sha256>.bin`
+      // and skips redundant HTTP `/v1/prefix/prewarm`!
+      const sup2 = await makeSup()
+      try {
+        await sup2.prewarm()
+        await sup2.waitForPrewarmIdle()
+
+        const spawns2 = fs
+          .readFileSync(argLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as string[])
+        expect(spawns2).toHaveLength(2)
+        const loadIdx = spawns2[1]!.indexOf("--prefix-snapshot-load")
+        expect(loadIdx).toBeGreaterThan(0)
+        expect(spawns2[1]![loadIdx + 1]).toBe(binPath1)
+        expect(spawns2[1]).not.toContain("--auto-prefix-cache")
+
+        // Zero redundant HTTP prewarm calls on Launch 2!
+        const prewarms2 = fs
+          .readFileSync(prewarmLog, "utf8")
+          .trim()
+          .split("\n")
+          .filter(Boolean)
+        expect(prewarms2).toHaveLength(1)
+      } finally {
+        await sup2.dispose()
+      }
+
+      // Launch 3: Tool schema changes -> old `binPath1` is NOT loaded at boot (`--prefix-snapshot-load` omitted)
+      // and new `prefix-<sha2>.bin` is materialized!
+      currentTools = [
+        {
+          type: "function",
+          function: {
+            name: "read",
+            description: "Read file v2 with extra offset parameter",
+            parameters: {
+              type: "object",
+              properties: {
+                path: { type: "string" },
+                offset: { type: "integer" }
+              },
+              required: ["path"]
+            }
+          }
+        }
+      ]
+      const sup3 = await makeSup()
+      try {
+        await sup3.prewarm()
+        await sup3.waitForPrewarmIdle()
+
+        const spawns3 = fs
+          .readFileSync(argLog, "utf8")
+          .trim()
+          .split("\n")
+          .map((l) => JSON.parse(l) as string[])
+        expect(spawns3).toHaveLength(3)
+        expect(spawns3[2]).not.toContain("--prefix-snapshot-load")
+
+        const sha3 = sup3.getLastSnapshotASha256() ?? ""
+        expect(sha3).toMatch(/^[0-9a-f]{64}$/)
+        expect(sha3).not.toBe(sha1)
+      } finally {
+        await sup3.dispose()
+      }
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
 })

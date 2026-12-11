@@ -1,6 +1,7 @@
 import { OpenCode } from "@opencode/sdk/effect"
 import { Context, Deferred, Duration, Effect, Exit, Layer, Scope, Stream } from "effect"
 import { AgentEngineBootError } from "./agentRuntimeErrors.ts"
+import { canonicalDir } from "./sessionContextParsers.ts"
 import {
   AGENT_Q_MODEL_ID,
   AGENT_Q_PROVIDER_ID
@@ -14,9 +15,9 @@ import {
   resolveInferenceEndpointUrl
 } from "../neonProviderPlugin.ts"
 import {
-  buildCompactLocalCodingSystemPrompt,
-  resolveHarnessModelIdentity
+  type CanonicalOpenAiFunctionTool
 } from "../oaHarnessCore.ts"
+import { buildStaticLocalQwenSystemPrompt } from "../plugin/promptAndContextHooks.ts"
 import {
   isPsionicQwen4ModelId,
   mapPsionicQwen4ReasoningEffort,
@@ -41,6 +42,69 @@ import { syncManagedMcpServers } from "./sessionOperations.ts"
 
 const activeQwen4PrewarmByCtx = new WeakMap<OpenAgentsEngineContext, AbortController>()
 
+export interface LocalQwen4PrewarmPayload {
+  readonly providerID: string
+  readonly modelID: string
+  readonly reasoningEffort: string
+  readonly systemPrompt: string
+  readonly tools: ReadonlyArray<CanonicalOpenAiFunctionTool>
+}
+
+export async function buildLocalQwen4PrewarmPayload(
+  ctx: OpenAgentsEngineContext,
+  opts?: {
+    readonly providerID?: string | undefined
+    readonly cwd?: string | undefined
+    readonly contextTokens?: number | undefined
+  }
+): Promise<LocalQwen4PrewarmPayload> {
+  const active = ctx.resolveActiveProviderAndContext(ctx.activeSessionId ?? undefined)
+  const providerID =
+    opts?.providerID ??
+    (active.providerID === AGENT_Q_PROVIDER_ID ? AGENT_Q_PROVIDER_ID : PSIONIC_PROVIDER_ID)
+  const isAgentQ = providerID === AGENT_Q_PROVIDER_ID
+  const modelID = isAgentQ ? AGENT_Q_MODEL_ID : PSIONIC_QWEN4_MODEL_ID
+  const cwd = canonicalDir(opts?.cwd?.trim() || ctx.cwd)
+  const contextTokens = opts?.contextTokens ?? active.contextTokens
+  const reasoningEffort = isAgentQ
+    ? (ctx.options.agentQ?.getReasoningEffort?.() ?? "low")
+    : mapPsionicQwen4ReasoningEffort(ctx.options.psionic?.getReasoningEffort?.() ?? "medium")
+
+  if (!ctx.localQwenPrewarmBuilder && ctx.bootPromise) {
+    await ctx.bootPromise.catch(() => null)
+  }
+  if (ctx.localQwenPrewarmBuilder) {
+    try {
+      const built = await ctx.localQwenPrewarmBuilder({
+        providerID,
+        modelID,
+        cwd,
+        contextTokens
+      })
+      return {
+        providerID,
+        modelID,
+        reasoningEffort,
+        systemPrompt: built.systemPrompt,
+        tools: built.tools
+      }
+    } catch {
+      // Fall back to static prompt below if OpenCode context closed mid-query.
+    }
+  }
+  return {
+    providerID,
+    modelID,
+    reasoningEffort,
+    systemPrompt: buildStaticLocalQwenSystemPrompt({
+      cwd,
+      providerID,
+      modelID,
+      contextTokens
+    }),
+    tools: []
+  }
+}
 function abortActiveQwen4Prewarm(ctx: OpenAgentsEngineContext): void {
   const controller = activeQwen4PrewarmByCtx.get(ctx)
   if (controller) {
@@ -116,21 +180,19 @@ async function prewarmLocalQwen4Prefix(
   }
 
   const fetchFn = ctx.options.prewarmFetchImpl ?? globalThis.fetch
-  const timeoutMs = Math.max(250, Math.min(15_000, Math.floor(opts?.timeoutMs ?? 8_000)))
+  const timeoutMs = Math.max(250, Math.min(60_000, Math.floor(opts?.timeoutMs ?? 30_000)))
   const prewarmController = new AbortController()
   activeQwen4PrewarmByCtx.set(ctx, prewarmController)
 
   const isAgentQ = opts?.providerId === AGENT_Q_PROVIDER_ID
-  const systemPrompt = buildCompactLocalCodingSystemPrompt({
+  const prewarmPayload = await buildLocalQwen4PrewarmPayload(ctx, {
+    providerID: isAgentQ ? AGENT_Q_PROVIDER_ID : PSIONIC_PROVIDER_ID,
     cwd: ctx.cwd,
-    modelIdentity: isAgentQ
-      ? resolveHarnessModelIdentity(AGENT_Q_PROVIDER_ID, AGENT_Q_MODEL_ID)
-      : resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
     contextTokens
   })
-  const reasoningEffort = mapPsionicQwen4ReasoningEffort(
-    ctx.options.psionic?.getReasoningEffort?.() ?? "medium"
-  )
+  const systemPrompt = prewarmPayload.systemPrompt
+  const reasoningEffort = prewarmPayload.reasoningEffort
+  const prewarmTools = prewarmPayload.tools
 
   const run = (async (): Promise<InferencePrewarmResult> => {
     try {
@@ -145,7 +207,9 @@ async function prewarmLocalQwen4Prefix(
         body: JSON.stringify({
           model: PSIONIC_QWEN4_MODEL_ID,
           reasoning_effort: reasoningEffort,
-          messages: [{ role: "system", content: systemPrompt }]
+          system_only: true,
+          messages: [{ role: "system", content: systemPrompt }],
+          ...(prewarmTools.length > 0 ? { tools: prewarmTools } : {})
         }),
         signal
       })
@@ -180,12 +244,14 @@ async function prewarmLocalQwen4Prefix(
               { role: "system", content: systemPrompt },
               { role: "user", content: "Ready." }
             ],
+            ...(prewarmTools.length > 0 ? { tools: prewarmTools } : {}),
             max_tokens: 1,
             temperature: 0,
             repeat_penalty: 1.0,
             presence_penalty: 0,
             frequency_penalty: 0,
-            reasoning_effort: "off",
+            reasoning_effort: reasoningEffort,
+            cache_prompt: true,
             stream: true
           }),
           signal: fallbackSignal
@@ -550,6 +616,9 @@ export function bootEffect(
       },
       registerWorkspaceContextClearer: (clearer) => {
         ctx.clearAgentQWorkspaceContext = clearer
+      },
+      registerLocalQwenPrewarmBuilder: (builder) => {
+        ctx.localQwenPrewarmBuilder = builder
       }
     })
 

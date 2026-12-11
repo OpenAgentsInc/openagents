@@ -11,6 +11,8 @@ import {
   PSIONIC_QWEN4_MODEL_ID,
   SidecarSpawnError,
   buildCompactLocalCodingSystemPrompt,
+  canonicalizeOpenAiToolsForPrefix,
+  computeQwen4SnapshotASha256,
   isProcessAlive,
   resolveHarnessModelIdentity,
 } from "@openagentsinc/agent";
@@ -50,8 +52,14 @@ import {
 } from "./qwen4-local-rpc.ts";
 import {
   buildQwen4LocalServerSpawnArgs,
+  buildQwen4ModelIdentityKeySync,
+  computeFileSha256HexSync,
+  computeQwen4SnapshotAConfigKey,
   describeCompanionSkipLog,
   doesGgufEmbedNextNMtpBlock,
+  isValidQwen4SnapshotBinFile,
+  promoteLatestQ4pToSnapshotABin,
+  readQwen4SnapshotALoadPathFromIndex,
   verifyQwen4SurgicalLora,
   type Qwen4SurgicalLoraVerificationInput,
   type Qwen4SurgicalLoraVerificationResult,
@@ -60,8 +68,11 @@ import type { SurgeryScorecardDisplaySummary } from "@openagentsinc/shared/behav
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export {
+  buildQwen4ModelIdentityKeySync,
+  computeQwen4SnapshotAConfigKey,
   doesGgufEmbedNextNMtpBlock,
   formatQwen4StartupFailure,
+  isValidQwen4SnapshotBinFile,
   parseQwen4LocalHealthPayload,
   parseQwen4StartupStatusLine,
   verifyQwen4SurgicalLora,
@@ -106,6 +117,12 @@ export interface Qwen4LocalPathOptions {
   readonly allowDevWorktreeFallback?: boolean | undefined;
 }
 
+export interface Qwen4PrewarmPayload {
+  readonly systemPrompt: string;
+  readonly tools?: readonly unknown[] | undefined;
+  readonly reasoningEffort?: PsionicReasoningEffortInput | string | undefined;
+}
+
 export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly logInfo?: ((msg: string) => void) | undefined;
   readonly logWarn?: ((msg: string) => void) | undefined;
@@ -126,6 +143,14 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly isTurnActive?: (() => boolean) | undefined;
   /** Optional Working Directory resolver used to render the static Qwen4 system prompt during idle prewarm. */
   readonly getPrewarmCwd?: (() => string) | undefined;
+  /** Optional exact Turn-1 `{ systemPrompt, tools, reasoningEffort }` builder for Snapshot A byte-identity (#14645). */
+  readonly getPrewarmPayload?:
+    | (() =>
+        | Promise<Qwen4PrewarmPayload | null | undefined>
+        | Qwen4PrewarmPayload
+        | null
+        | undefined)
+    | undefined;
   /** Whether `prewarm()` should background-warm the Qwen4 system prefix after `/health` passes (default `true`). */
   readonly autoPrewarmPrefix?: boolean | undefined;
   readonly getChatTemplateFile?: (() => string | null | undefined) | undefined;
@@ -153,6 +178,8 @@ export interface Qwen4LocalServerSnapshot {
   readonly chatTemplateFile?: string | null | undefined;
   readonly activeLoraPath?: string | null | undefined;
   readonly activeSurgicalScorecard?: SurgeryScorecardDisplaySummary | null | undefined;
+  readonly loadedSnapshotAPath?: string | null | undefined;
+  readonly snapshotASha256?: string | null | undefined;
   readonly startupPhase?: string | null | undefined;
   readonly startupDetail?: string | null | undefined;
   readonly error: string | null;
@@ -530,12 +557,30 @@ export class Qwen4LocalSupervisor {
   private runtimeLoraOverride: string | null | undefined = undefined;
   private runtimeSurgicalScorecardOverride: SurgeryScorecardDisplaySummary | null | undefined =
     undefined;
+  private prewarmPayloadProvider: Qwen4LocalSupervisorOptions["getPrewarmPayload"];
+  private turnActivePredicate: (() => boolean) | undefined;
+  private prewarmCwdResolver: (() => string) | undefined;
+  private lastLoadedSnapshotAPath: string | null = null;
+  private lastSnapshotASha256: string | null = null;
+  private lastSpawnConfigContext: {
+    readonly prefixCacheDir: string;
+    readonly configKey: string;
+    readonly modelIdentityKey: string;
+    readonly backend: string;
+    readonly mtpActive: boolean;
+    readonly mmprojActive: boolean;
+    readonly loraKey: string;
+    readonly chatTemplateKey: string;
+  } | null = null;
   private readonly defaultPort: number;
   private readonly opts: Qwen4LocalSupervisorOptions;
   private readonly httpSupervisor: HttpSidecarSupervisor<Qwen4HealthPayload>;
 
   constructor(opts: Qwen4LocalSupervisorOptions = {}) {
     this.opts = opts;
+    this.prewarmPayloadProvider = opts.getPrewarmPayload;
+    this.turnActivePredicate = opts.isTurnActive;
+    this.prewarmCwdResolver = opts.getPrewarmCwd;
     this.defaultPort = opts.defaultPort ?? DEFAULT_QWEN4_LOCAL_PORT;
     const useRunFiles = opts.homeDir !== undefined || !opts.spawnCommand;
     const homeDir = opts.homeDir ?? os.homedir();
@@ -651,6 +696,42 @@ export class Qwen4LocalSupervisor {
     return resolveQwen4PrefixCacheDir(homeDir, this.opts.env);
   }
 
+  setPrewarmPayloadProvider(
+    provider: Qwen4LocalSupervisorOptions["getPrewarmPayload"],
+  ): void {
+    this.prewarmPayloadProvider = provider;
+  }
+
+  setTurnActivePredicate(predicate: (() => boolean) | undefined): void {
+    this.turnActivePredicate = predicate;
+  }
+
+  setPrewarmCwdResolver(resolver: (() => string) | undefined): void {
+    this.prewarmCwdResolver = resolver;
+  }
+
+  getLastLoadedSnapshotAPath(): string | null {
+    return this.lastLoadedSnapshotAPath;
+  }
+
+  getLastSnapshotASha256(): string | null {
+    return this.lastSnapshotASha256;
+  }
+
+  private isTurnCurrentlyActive(): boolean {
+    return (this.turnActivePredicate ?? this.opts.isTurnActive)?.() === true;
+  }
+
+  private resolvePrewarmCwd(): string {
+    const raw = (this.prewarmCwdResolver ?? this.opts.getPrewarmCwd)?.() ?? process.cwd();
+    const resolved = path.resolve(raw);
+    try {
+      return fs.realpathSync(resolved);
+    } catch {
+      return resolved;
+    }
+  }
+
   abortActivePrewarm(): void {
     const ctrl = this.activePrewarmController;
     if (ctrl) {
@@ -669,10 +750,11 @@ export class Qwen4LocalSupervisor {
     readonly systemPrompt?: string | undefined;
     readonly tools?: readonly unknown[] | undefined;
     readonly reasoningEffort?: PsionicReasoningEffortInput | undefined;
+    readonly force?: boolean | undefined;
     readonly signal?: AbortSignal | undefined;
     readonly timeoutMs?: number | undefined;
   }): Promise<boolean> {
-    if (this.opts.isTurnActive?.() === true) {
+    if (this.isTurnCurrentlyActive()) {
       return false;
     }
     const baseUrl = this.activeBaseUrl;
@@ -689,22 +771,77 @@ export class Qwen4LocalSupervisor {
     const onExternalAbort = () => controller.abort(opts?.signal?.reason);
     opts?.signal?.addEventListener("abort", onExternalAbort, { once: true });
 
-    const fetchFn = this.opts.fetchFn ?? globalThis.fetch;
-    const timeoutMs = Math.max(200, Math.min(15_000, Math.floor(opts?.timeoutMs ?? 6_000)));
-    const rootUrl = baseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
-    const prewarmUrl = `${rootUrl}/v1/prefix/prewarm`;
-    const chatUrl = `${rootUrl}/v1/chat/completions`;
-    const systemPrompt =
-      opts?.systemPrompt ??
-      buildCompactLocalCodingSystemPrompt({
-        cwd: this.opts.getPrewarmCwd?.() ?? process.cwd(),
-        modelIdentity: resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
-        contextTokens: this.getEffectiveContextTokens(),
-      });
-
     let task: Promise<boolean> | null = null;
     task = (async (): Promise<boolean> => {
       try {
+        let providerPayload: Qwen4PrewarmPayload | null | undefined = null;
+        if (
+          (opts?.systemPrompt === undefined || opts?.tools === undefined) &&
+          this.prewarmPayloadProvider
+        ) {
+          try {
+            providerPayload = await this.prewarmPayloadProvider();
+          } catch (err) {
+            recordNonFatalError("qwen4-local", err, "resolve-prewarm-payload");
+          }
+        }
+        if (
+          this.isTurnCurrentlyActive() ||
+          controller.signal.aborted ||
+          opts?.signal?.aborted ||
+          !this.activeBaseUrl
+        ) {
+          return false;
+        }
+
+        const systemPrompt =
+          opts?.systemPrompt ??
+          providerPayload?.systemPrompt ??
+          buildCompactLocalCodingSystemPrompt({
+            cwd: this.resolvePrewarmCwd(),
+            modelIdentity: resolveHarnessModelIdentity(PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_MODEL_ID),
+            contextTokens: this.getEffectiveContextTokens(),
+          });
+        const rawTools = opts?.tools ?? providerPayload?.tools;
+        const canonicalTools =
+          rawTools !== undefined ? canonicalizeOpenAiToolsForPrefix(rawTools) : [];
+        const rawEffort = opts?.reasoningEffort ?? providerPayload?.reasoningEffort;
+        const effectiveEffort =
+          rawEffort !== undefined ? mapPsionicQwen4ReasoningEffort(rawEffort) : undefined;
+
+        const spawnCtx = this.lastSpawnConfigContext;
+        const snapshotSha256 = spawnCtx
+          ? computeQwen4SnapshotASha256({
+              modelIdentityKey: spawnCtx.modelIdentityKey,
+              backend: spawnCtx.backend,
+              mtpActive: spawnCtx.mtpActive,
+              mmprojActive: spawnCtx.mmprojActive,
+              loraKey: spawnCtx.loraKey,
+              chatTemplateSha256: spawnCtx.chatTemplateKey,
+              reasoningEffort: effectiveEffort ?? "high",
+              systemPrompt,
+              tools: canonicalTools,
+            })
+          : null;
+
+        // Fast-path: when `--prefix-snapshot-load` already mmap-restored this exact `Snapshot A`
+        // at `psionic-qwen4-serve` boot, skip redundant HTTP prefill unless `force: true`.
+        if (
+          opts?.force !== true &&
+          snapshotSha256 !== null &&
+          this.lastSnapshotASha256 === snapshotSha256 &&
+          this.lastLoadedSnapshotAPath !== null &&
+          isValidQwen4SnapshotBinFile(this.lastLoadedSnapshotAPath)
+        ) {
+          return true;
+        }
+
+        const fetchFn = this.opts.fetchFn ?? globalThis.fetch;
+        const timeoutMs = Math.max(200, Math.min(60_000, Math.floor(opts?.timeoutMs ?? 30_000)));
+        const rootUrl = baseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+        const prewarmUrl = `${rootUrl}/v1/prefix/prewarm`;
+        const chatUrl = `${rootUrl}/v1/chat/completions`;
+
         const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(timeoutMs)]);
         const resp = await fetchFn(prewarmUrl, {
           method: "POST",
@@ -714,22 +851,37 @@ export class Qwen4LocalSupervisor {
           },
           body: JSON.stringify({
             model: PSIONIC_QWEN4_MODEL_ID,
-            ...(opts?.reasoningEffort !== undefined
-              ? { reasoning_effort: mapPsionicQwen4ReasoningEffort(opts.reasoningEffort) }
-              : {}),
+            system_only: true,
+            ...(effectiveEffort !== undefined ? { reasoning_effort: effectiveEffort } : {}),
             messages: [{ role: "system", content: systemPrompt }],
-            ...(opts?.tools ? { tools: opts.tools } : {}),
+            ...(canonicalTools.length > 0 ? { tools: canonicalTools } : {}),
           }),
           signal,
         });
         await resp.body?.cancel().catch((err) => { recordNonFatalError("qwen4-local", err); });
         if (resp.ok) {
+          if (spawnCtx && snapshotSha256 && !controller.signal.aborted) {
+            const promoted = promoteLatestQ4pToSnapshotABin({
+              prefixCacheDir: spawnCtx.prefixCacheDir,
+              configKey: spawnCtx.configKey,
+              snapshotSha256,
+              reasoningEffort: effectiveEffort ?? "high",
+              toolCount: canonicalTools.length,
+            });
+            if (promoted.promoted && promoted.snapshotPath) {
+              this.lastSnapshotASha256 = snapshotSha256;
+              this.lastLoadedSnapshotAPath = promoted.snapshotPath;
+              this.opts.logInfo?.(
+                `Persisted Qwen4 Snapshot A mmap cache (${Math.round(promoted.byteLength / (1024 * 1024))} MiB): ${path.basename(promoted.snapshotPath)}`,
+              );
+            }
+          }
           return true;
         }
         if (
           (resp.status === 404 || resp.status === 405 || resp.status === 501) &&
           !controller.signal.aborted &&
-          this.opts.isTurnActive?.() !== true &&
+          !this.isTurnCurrentlyActive() &&
           this.activeBaseUrl !== null
         ) {
           const fallbackSignal = AbortSignal.any([
@@ -748,13 +900,13 @@ export class Qwen4LocalSupervisor {
                 { role: "system", content: systemPrompt },
                 { role: "user", content: "Ready." },
               ],
-              ...(opts?.tools ? { tools: opts.tools } : {}),
+              ...(canonicalTools.length > 0 ? { tools: canonicalTools } : {}),
               max_tokens: 1,
               temperature: 0,
               repeat_penalty: 1.0,
               presence_penalty: 0,
               frequency_penalty: 0,
-              reasoning_effort: "off",
+              reasoning_effort: effectiveEffort ?? "off",
               stream: true,
             }),
             signal: fallbackSignal,
@@ -813,7 +965,7 @@ export class Qwen4LocalSupervisor {
     }
     return this.ensureServerBaseUrl({ preservePrewarm: true })
       .then((baseUrl) => {
-        if (this.opts.autoPrewarmPrefix !== false && this.opts.isTurnActive?.() !== true) {
+        if (this.opts.autoPrewarmPrefix !== false && !this.isTurnCurrentlyActive()) {
           void this.prewarmPrefixSnapshot().catch((err) => { recordNonFatalError("qwen4-local", err); return false });
         }
         return baseUrl;
@@ -859,6 +1011,8 @@ export class Qwen4LocalSupervisor {
       chatTemplateFile: this.lastSpawnedChatTemplateFile,
       activeLoraPath: this.lastSpawnedLoraPath,
       activeSurgicalScorecard: this.activeSurgicalScorecard,
+      loadedSnapshotAPath: this.lastLoadedSnapshotAPath,
+      snapshotASha256: this.lastSnapshotASha256,
       startupPhase: this.starting ? this.startupPhase : null,
       startupDetail: this.starting ? this.startupDetail : null,
       error: this.lastError,
@@ -1072,6 +1226,25 @@ export class Qwen4LocalSupervisor {
       | ReadonlyArray<unknown>;
     this.runtimeLoraOverride = loraPath;
     this.lastSpawnedLoraPath = loraPath;
+    this.lastLoadedSnapshotAPath = null;
+    this.lastSnapshotASha256 = null;
+    if (this.lastSpawnConfigContext) {
+      const nextLoraKey = loraPath ? (computeFileSha256HexSync(loraPath) ?? loraPath) : "";
+      const nextConfigKey = computeQwen4SnapshotAConfigKey({
+        modelIdentityKey: this.lastSpawnConfigContext.modelIdentityKey,
+        backend: this.lastSpawnConfigContext.backend,
+        mtpActive: this.lastSpawnConfigContext.mtpActive,
+        mmprojActive: this.lastSpawnConfigContext.mmprojActive,
+        loraIdentityKey: nextLoraKey,
+        chatTemplateIdentityKey: this.lastSpawnConfigContext.chatTemplateKey,
+        cwd: this.resolvePrewarmCwd(),
+      });
+      this.lastSpawnConfigContext = {
+        ...this.lastSpawnConfigContext,
+        loraKey: nextLoraKey,
+        configKey: nextConfigKey,
+      };
+    }
     if (loraPath === null) {
       this.runtimeSurgicalScorecardOverride = null;
       this.activeSurgicalScorecard = null;
@@ -1270,7 +1443,67 @@ export class Qwen4LocalSupervisor {
       }
     }
 
-    const { serverArgs, maxSlots } = buildQwen4LocalServerSpawnArgs({
+    const modelIdentityKey = resolved.modelPath
+      ? buildQwen4ModelIdentityKeySync(resolved.modelPath)
+      : `spawn:${command}`;
+    const loraKey = effectiveLoraPath
+      ? (computeFileSha256HexSync(effectiveLoraPath) ?? effectiveLoraPath)
+      : "";
+    const chatTemplateKey = effectiveChatTemplateFile
+      ? (computeFileSha256HexSync(effectiveChatTemplateFile) ?? effectiveChatTemplateFile)
+      : "";
+    const mtpActiveForKey = Boolean(useMtp || (mtpEnabled && modelEmbedsMtp));
+    const prewarmCwd = this.resolvePrewarmCwd();
+    const configKey = computeQwen4SnapshotAConfigKey({
+      modelIdentityKey,
+      backend: resolved.backend,
+      mtpActive: mtpActiveForKey,
+      mmprojActive: useMmproj,
+      loraIdentityKey: loraKey,
+      chatTemplateIdentityKey: chatTemplateKey,
+      cwd: prewarmCwd,
+    });
+
+    let expectedBootSnapshotSha: string | null = null;
+    if (this.prewarmPayloadProvider) {
+      try {
+        const maybePayload = await Promise.race([
+          Promise.resolve(this.prewarmPayloadProvider()),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 250)),
+        ]);
+        if (maybePayload && typeof maybePayload.systemPrompt === "string") {
+          const canonTools =
+            maybePayload.tools !== undefined
+              ? canonicalizeOpenAiToolsForPrefix(maybePayload.tools)
+              : [];
+          const bootEffort =
+            maybePayload.reasoningEffort !== undefined
+              ? mapPsionicQwen4ReasoningEffort(maybePayload.reasoningEffort)
+              : "high";
+          expectedBootSnapshotSha = computeQwen4SnapshotASha256({
+            modelIdentityKey,
+            backend: resolved.backend,
+            mtpActive: mtpActiveForKey,
+            mmprojActive: useMmproj,
+            loraKey,
+            chatTemplateSha256: chatTemplateKey,
+            reasoningEffort: bootEffort,
+            systemPrompt: maybePayload.systemPrompt,
+            tools: canonTools,
+          });
+        }
+      } catch (err) {
+        recordNonFatalError("qwen4-local", err, "boot-snapshot-sha");
+      }
+    }
+
+    const cachedSnapshotA = readQwen4SnapshotALoadPathFromIndex(
+      prefixCacheDir,
+      configKey,
+      expectedBootSnapshotSha,
+    );
+
+    const { serverArgs, maxSlots, prefixSnapshotLoadPath } = buildQwen4LocalServerSpawnArgs({
       modelPath: resolved.modelPath ?? "",
       kernelsPath: resolved.kernelsPath ?? "",
       port,
@@ -1286,12 +1519,22 @@ export class Qwen4LocalSupervisor {
       chatTemplateFile: effectiveChatTemplateFile,
       loraPath: effectiveLoraPath,
       surgicalLoraPath: verifiedSurgicalLoraPath,
+      prefixSnapshotLoadPath: cachedSnapshotA?.snapshotPath ?? null,
       env,
     });
+    if (prefixSnapshotLoadPath) {
+      this.opts.logInfo?.(
+        `Loading Qwen4 Snapshot A mmap cache at boot: ${path.basename(prefixSnapshotLoadPath)}`,
+      );
+    }
     const spawnEnv: NodeJS.ProcessEnv = {
       ...env,
-      QWEN4_PREFIX_CACHE_DIR: prefixCacheDir,
-      ...(Option.isSome(envCfg.cacheDir) ? {} : { QWEN4_CACHE_DIR: prefixCacheDir }),
+      ...(prefixSnapshotLoadPath
+        ? {}
+        : {
+            QWEN4_PREFIX_CACHE_DIR: prefixCacheDir,
+            ...(Option.isSome(envCfg.cacheDir) ? {} : { QWEN4_CACHE_DIR: prefixCacheDir }),
+          }),
       ...(Option.isSome(envCfg.repackCacheDir) ? {} : { QWEN4_REPACK_CACHE_DIR: prefixCacheDir }),
       ...(Option.isSome(envCfg.psionicMaxSlots) ? {} : { PSIONIC_MAX_SLOTS: String(maxSlots) }),
     };
@@ -1339,6 +1582,18 @@ export class Qwen4LocalSupervisor {
       this.lastSpawnedWithMmproj = useMmproj;
       this.lastSpawnedChatTemplateFile = effectiveChatTemplateFile;
       this.lastSpawnedLoraPath = effectiveLoraPath;
+      this.lastLoadedSnapshotAPath = prefixSnapshotLoadPath;
+      this.lastSnapshotASha256 = prefixSnapshotLoadPath ? (cachedSnapshotA?.snapshotSha256 ?? null) : null;
+      this.lastSpawnConfigContext = {
+        prefixCacheDir,
+        configKey,
+        modelIdentityKey,
+        backend: resolved.backend,
+        mtpActive: mtpActiveForKey,
+        mmprojActive: useMmproj,
+        loraKey,
+        chatTemplateKey,
+      };
       this.activeSurgicalScorecard =
         effectiveLoraPath !== null
           ? (this.runtimeSurgicalScorecardOverride !== undefined
@@ -1395,6 +1650,9 @@ export class Qwen4LocalSupervisor {
     this.lastSpawnedWithMmproj = false;
     this.lastSpawnedChatTemplateFile = null;
     this.lastSpawnedLoraPath = null;
+    this.lastLoadedSnapshotAPath = null;
+    this.lastSnapshotASha256 = null;
+    this.lastSpawnConfigContext = null;
     this.activeSurgicalScorecard = null;
     this.runtimeLoraOverride = undefined;
     this.runtimeSurgicalScorecardOverride = undefined;

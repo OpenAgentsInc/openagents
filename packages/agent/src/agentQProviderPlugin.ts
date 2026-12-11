@@ -47,6 +47,10 @@ import {
   type Qwen4ToolParamSchemaMap
 } from "./providers/qwen4XmlToolCalls.ts"
 import { detectReasoningRepeatSeverity } from "./harness/loopBreaker.ts"
+import {
+  canonicalizeOpenAiToolsForPrefix,
+  normalizeQwen4MessagesForPrefix
+} from "./harness/prefixStability.ts"
 import { PSIONIC_QWEN4_MODEL_ID, type PsionicTurnStatusUpdate } from "./psionicProviderPlugin.ts"
 import {
   DEFAULT_OPENAGENTS_MODULES_DIR,
@@ -213,6 +217,7 @@ const extractLastUserText = (parsedBody: Record<string, unknown> | null): string
 
 export const buildAgentQPingPongReply = (userText: string): string => {
   const clean = userText
+    .replace(/<session_context>[\s\S]*?<\/session_context>/g, "")
     .replace(/<step_zero_briefing>[\s\S]*?<\/step_zero_briefing>/g, "")
     .replace(/<context_delta>[\s\S]*?<\/context_delta>/g, "")
     .trim()
@@ -370,11 +375,14 @@ export const prewarmAgentQSystemPrefix = async (
   } catch {
     return false
   }
+  const canonicalTools =
+    Array.isArray(tools) && tools.length > 0 ? canonicalizeOpenAiToolsForPrefix(tools) : []
   const body = JSON.stringify({
     model: PSIONIC_QWEN4_MODEL_ID,
     reasoning_effort: reasoningEffort,
+    system_only: true,
     messages: systemMessages,
-    ...(Array.isArray(tools) && tools.length > 0 ? { tools } : {})
+    ...(canonicalTools.length > 0 ? { tools: canonicalTools } : {})
   })
   const extraHeaders = remoteOpts?.signRequest
     ? remoteOpts.signRequest({ method: "POST", path: "/v1/prefix-prewarm", body }).headers
@@ -426,16 +434,12 @@ export const normalizeAgentQQwen4RequestBody = (
         ? 1
         : 0
 
+  delete next["repetition_penalty"]
   if (repeatLevel >= 2) {
     next["temperature"] = 0.6
-    next["repeat_penalty"] = 1.12
+    next["repeat_penalty"] = 1.0
     next["presence_penalty"] = 0.8
     next["frequency_penalty"] = 0.3
-  } else if (repeatLevel === 1) {
-    next["temperature"] = 0.35
-    next["repeat_penalty"] = 1.08
-    next["presence_penalty"] = 0.4
-    next["frequency_penalty"] = 0.15
   } else {
     next["temperature"] = 0.0
     next["repeat_penalty"] = 1.0
@@ -446,6 +450,16 @@ export const normalizeAgentQQwen4RequestBody = (
   next["top_k"] = 40
   next["cache_prompt"] = true
   next["preserve_thinking"] = true
+
+  if (Array.isArray(next["tools"]) && next["tools"].length > 0) {
+    next["tools"] = canonicalizeOpenAiToolsForPrefix(next["tools"])
+  }
+  if (Array.isArray(next["messages"])) {
+    const prefixNorm = normalizeQwen4MessagesForPrefix(next["messages"])
+    if (prefixNorm.changed) {
+      next["messages"] = prefixNorm.messages
+    }
+  }
 
   // Step down reasoning_effort to "off" at repeat severity >= 2 so Qwen4 cannot re-enter a
   // memorized verbatim `<think>` clone loop (#14487).
@@ -733,6 +747,7 @@ export const createAgentQProviderPlugin = (
                 capturedEffectiveBody = effectiveParsedBody
 
                 if (
+                  isRemoteRoute &&
                   options.enablePrefixPrewarm !== false &&
                   Array.isArray(effectiveParsedBody["messages"])
                 ) {

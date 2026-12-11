@@ -11,7 +11,9 @@ import { Effect, Option, Redacted } from "effect"
 import { loadPsionicProviderEnvConfigEffect } from "./agentEnvConfig.ts"
 import { stripForeignGoogleThoughtSignatures } from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
+  canonicalizeOpenAiToolsForPrefix,
   detectReasoningRepeatSeverity,
+  normalizeQwen4MessagesForPrefix,
   PSIONIC_REPEAT_BUMP_FREQUENCY_PENALTY,
   PSIONIC_REPEAT_BUMP_PRESENCE_PENALTY,
   PSIONIC_REPEAT_BUMP_TEMPERATURE,
@@ -622,6 +624,7 @@ export const normalizePsionicQwen4RequestBody = (
         ? 1
         : 0
 
+  delete next["repetition_penalty"]
   if (deterministic) {
     next["temperature"] = 0
     next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
@@ -643,14 +646,10 @@ export const normalizePsionicQwen4RequestBody = (
         ? next["frequency_penalty"]
         : 0
     next["frequency_penalty"] = Math.max(curFreq, PSIONIC_REPEAT_HARD_BUMP_FREQUENCY_PENALTY)
-    if (next["repeat_penalty"] === undefined) {
-      next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
-    }
+    next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
   } else if (!hasExplicitPositiveTemp) {
     next["temperature"] = DEFAULT_QWEN4_TEMPERATURE
-    if (next["repeat_penalty"] === undefined) {
-      next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
-    }
+    next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
     if (next["presence_penalty"] === undefined) {
       next["presence_penalty"] = 0
     }
@@ -658,15 +657,17 @@ export const normalizePsionicQwen4RequestBody = (
       next["frequency_penalty"] = 0
     }
   } else {
-    if (next["repeat_penalty"] === undefined) {
-      next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
-    }
+    next["repeat_penalty"] = DEFAULT_QWEN4_REPEAT_PENALTY
     if (next["presence_penalty"] === undefined) {
       next["presence_penalty"] = 0
     }
     if (next["frequency_penalty"] === undefined) {
       next["frequency_penalty"] = 0
     }
+  }
+
+  if (typeof next["cache_prompt"] !== "boolean") {
+    next["cache_prompt"] = true
   }
 
   if (next["top_p"] === undefined) {
@@ -698,6 +699,10 @@ export const normalizePsionicQwen4RequestBody = (
     next["preserve_thinking"] = true
   }
 
+  if (Array.isArray(next["tools"]) && next["tools"].length > 0) {
+    next["tools"] = canonicalizeOpenAiToolsForPrefix(next["tools"])
+  }
+
   if (Array.isArray(next["messages"])) {
     const visionReady = options?.visionReady === true
     const sanitized = sanitizeUnsupportedMediaInMessages(
@@ -716,6 +721,11 @@ export const normalizePsionicQwen4RequestBody = (
         curMessages = rewritten.messages
         curChanged = true
       }
+    }
+    const prefixNorm = normalizeQwen4MessagesForPrefix(curMessages)
+    if (prefixNorm.changed) {
+      curMessages = prefixNorm.messages
+      curChanged = true
     }
     if (curChanged) {
       next["messages"] = curMessages

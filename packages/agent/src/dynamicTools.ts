@@ -11,6 +11,10 @@
  */
 import type { Tool } from "@opencode/plugin/effect"
 import { Schema } from "effect"
+import {
+  compactDynamicToolSchemaForLookup,
+  MAX_DYNAMIC_NAMESPACE_LOOKUP_BYTES
+} from "./harness/prefixStability.ts"
 
 export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools"
 export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool"
@@ -584,7 +588,8 @@ export class DynamicToolRegistry {
       return `No dynamic tool "${toolName}" found${ns ? ` in namespace "${ns}"` : ""}. Available namespaces: ${availableNs.join(", ") || "(none)"}.`
     }
 
-    // Mode 1: `{ namespace }` -> full schemas & descriptions for all tools in one namespace
+    // Mode 1: `{ namespace }` -> schemas & descriptions for all tools in one namespace,
+    // compacted when needed so large namespaces (e.g. `openagents`) stay <= 8 KiB instead of 25.5 KB (#14645).
     if (ns.length > 0 && !pattern) {
       const nsTools = allEntries.filter((e) => e.namespace === ns)
       if (nsTools.length === 0) {
@@ -592,21 +597,54 @@ export class DynamicToolRegistry {
         return `Unknown or empty dynamic namespace "${ns}". Available namespaces: ${availableNs.join(", ") || "(none)"}.`
       }
       const nsBatchHint = buildBatchHintForNs(ns)
-      return JSON.stringify(
-        {
-          mode: "namespace",
-          namespace: ns,
-          count: nsTools.length,
-          ...(nsBatchHint ? { batchOrchestrationHint: nsBatchHint } : {}),
-          tools: nsTools.map((t) => ({
+      const fullPayload = {
+        mode: "namespace",
+        namespace: ns,
+        count: nsTools.length,
+        ...(nsBatchHint ? { batchOrchestrationHint: nsBatchHint } : {}),
+        tools: nsTools.map((t) => ({
+          toolName: t.toolName,
+          description: t.description,
+          parameters: compactDynamicToolSchemaForLookup(t.inputSchema)
+        }))
+      }
+      const prettyRendered = JSON.stringify(fullPayload, null, 2)
+      if (Buffer.byteLength(prettyRendered, "utf8") <= MAX_DYNAMIC_NAMESPACE_LOOKUP_BYTES) {
+        return prettyRendered
+      }
+      const compactPayload = {
+        mode: "namespace",
+        namespace: ns,
+        count: nsTools.length,
+        ...(nsBatchHint ? { batchOrchestrationHint: nsBatchHint } : {}),
+        tools: nsTools.map((t) => ({
+          toolName: t.toolName,
+          description: truncateDynamicDescription(t.description, 160),
+          parameters: compactDynamicToolSchemaForLookup(t.inputSchema, 64)
+        }))
+      }
+      const compactRendered = JSON.stringify(compactPayload)
+      if (Buffer.byteLength(compactRendered, "utf8") <= MAX_DYNAMIC_NAMESPACE_LOOKUP_BYTES) {
+        return compactRendered
+      }
+      return JSON.stringify({
+        mode: "namespace",
+        namespace: ns,
+        count: nsTools.length,
+        note: "Schemas compacted to stay within prompt cache budget; call get_dynamic_tools({ namespace, toolName }) for any single tool's full schema.",
+        tools: nsTools.map((t) => {
+          const params = extractRequiredAndOptionalParams(t.inputSchema)
+          return {
             toolName: t.toolName,
-            description: t.description,
-            parameters: t.inputSchema
-          }))
-        },
-        null,
-        2
-      )
+            description: truncateDynamicDescription(t.description, 120),
+            parameters: {
+              type: "object",
+              required: params.required,
+              optional: params.optional
+            }
+          }
+        })
+      })
     }
 
     // Modes 3 & 4: regex search (`{ pattern }` global or `{ namespace, pattern }` scoped) with truncated descriptions
@@ -763,6 +801,15 @@ export class DynamicToolRegistry {
       requestApproval,
       approvalReason
     }
+  }
+
+  isExternalTargetId(rawToolName: string): boolean {
+    const clean = rawToolName.trim()
+    if (!clean) return false
+    for (const entry of this.externalEntries.values()) {
+      if (entry.targetId === clean) return true
+    }
+    return false
   }
 
   /**

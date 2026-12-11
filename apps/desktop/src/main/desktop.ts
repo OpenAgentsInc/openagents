@@ -306,6 +306,7 @@ function ensureRuntime(): DesktopRuntime {
       getQwen4StartupStatus: () => qwen4Local.getStartupStatus(),
       isQwen4MtpActive: () => qwen4Local.isMtpActive(),
       isQwen4VisionReady: () => qwen4Local.isVisionReady(),
+      onBeforeQwen4Request: () => qwen4Local.abortActivePrewarm(),
       onQwen4StreamProgress: (progress) => {
         qwen4TelemetryHub.recordStreamProgress(progress)
       },
@@ -425,6 +426,11 @@ function ensureRuntime(): DesktopRuntime {
         await sidecarMutex.ensureQwen4ServerBaseUrl().catch((err) => {
           recordNonFatalError("desktop/main", err, "qwen4-prewarm")
         })
+        if (!engine.getDiagnostics().turnActive) {
+          await qwen4Local.prewarmPrefixSnapshot().catch((err) => {
+            recordNonFatalError("desktop/main", err, "qwen4-snapshot-a-prewarm")
+          })
+        }
       }
     },
     onEvent: createDesktopEngineEventHandler({
@@ -435,6 +441,21 @@ function ensureRuntime(): DesktopRuntime {
     })
   })
   engineRef = engine
+  qwen4Local.setTurnActivePredicate(() => engine.getDiagnostics().turnActive)
+  qwen4Local.setPrewarmCwdResolver(() => rt?.activeCwd ?? c.persistedCwd.cwd)
+  qwen4Local.setPrewarmPayloadProvider(async () => {
+    const selected = c.getCurrentPrefs().selectedModel
+    const providerID = isAgentQModelSelection(selected) ? "agent-q" : "psionic"
+    const payload = await engine.buildLocalQwen4PrewarmPayload({
+      providerID,
+      cwd: rt?.activeCwd ?? c.persistedCwd.cwd
+    })
+    return {
+      systemPrompt: payload.systemPrompt,
+      tools: payload.tools,
+      reasoningEffort: payload.reasoningEffort
+    }
+  })
   qwen4Local.onStartupStatusChange((status) => {
     if (!status) return
     const diag = engine.getDiagnostics()

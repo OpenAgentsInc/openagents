@@ -194,6 +194,19 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly registerWorkspaceContextClearer?:
       | ((clearer: (sessionId: string) => void) => void)
       | undefined
+    readonly registerLocalQwenPrewarmBuilder?:
+      | ((
+          builder: (input: {
+            readonly providerID: string
+            readonly modelID?: string | undefined
+            readonly cwd?: string | undefined
+            readonly contextTokens?: number | undefined
+          }) => Promise<{
+            readonly systemPrompt: string
+            readonly tools: ReadonlyArray<import("../harness/prefixStability.ts").CanonicalOpenAiFunctionTool>
+          }>
+        ) => void)
+      | undefined
     readonly getSovereignDelegateOrchestrator?:
       | (() => import("../q/delegates/sovereignDelegates.ts").QSovereignDelegateOrchestrator | null | undefined)
       | undefined
@@ -331,6 +344,9 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.getEnabledExternalDelegates !== undefined
       ? { getEnabledExternalDelegates: options.getEnabledExternalDelegates }
+      : {}),
+    ...(options.registerLocalQwenPrewarmBuilder !== undefined
+      ? { registerLocalQwenPrewarmBuilder: options.registerLocalQwenPrewarmBuilder }
       : {}),
     resolveConversationId: options.resolveConversationId
   })

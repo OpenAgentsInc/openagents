@@ -230,12 +230,12 @@ export const computeProviderTurnTelemetry = (input: {
   const rawElapsed = Math.max(0, input.endPerfMs - input.startPerfMs)
   const elapsedMs = Math.max(1, Math.round(rawElapsed))
   const prefillMs =
-    input.firstTokenPerfMs !== null
-      ? Math.max(0, Math.round(input.firstTokenPerfMs - input.startPerfMs))
-      : sm?.ttftMs !== undefined
+    sm?.prefillMs !== undefined && sm.prefillMs > 0
+      ? Math.round(sm.prefillMs)
+      : sm?.ttftMs !== undefined && sm.ttftMs > 0
         ? Math.round(sm.ttftMs)
-        : sm?.prefillMs !== undefined
-          ? Math.round(sm.prefillMs)
+        : input.firstTokenPerfMs !== null
+          ? Math.max(0, Math.round(input.firstTokenPerfMs - input.startPerfMs))
           : 0
   const rawDecode =
     input.firstTokenPerfMs !== null

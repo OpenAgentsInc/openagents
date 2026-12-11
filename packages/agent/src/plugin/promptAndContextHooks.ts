@@ -39,12 +39,14 @@ import {
   estimateTextTokens,
   extractSessionDateFromTexts,
   extractUserSecurityConstraints,
+  formatInitialSessionContextBlock,
   formatLongReasoningReminderBlock,
   formatStreamTruncationRecoveryReminder,
   isForkChildSession,
   isGoalModePrompt,
   isPatchEditingModel,
   isTruncatedStreamError,
+  prependInitialSessionContextToFirstMessage,
   resolveAgentCapabilityProfile,
   resolveHarnessModelIdentity,
   resolveSessionTieredModelRoute,
@@ -92,6 +94,105 @@ import {
   type HarnessPluginRuntime,
   resolveActiveTimezone,
 } from "./pluginTypes.ts"
+
+export const selectLocalQwenStaticToolNames = (
+  allToolNames: ReadonlyArray<string>,
+  opts: {
+    readonly hasShellInTools: boolean
+    readonly usePatchTool: boolean
+    readonly roleLower: string
+    readonly isAgentQ: boolean
+    readonly contextTokens: number
+    readonly dynamicToolsEnabled: boolean
+    readonly includeDelegateAgentTool: boolean
+    readonly isExternalTargetId?: ((name: string) => boolean) | undefined
+  }
+): ReadonlyArray<string> => {
+  const out: Array<string> = []
+  for (const name of [...allToolNames].sort()) {
+    if (name.startsWith("__oa_container_")) continue
+    if (name.startsWith("lsp_")) continue
+    if (opts.isExternalTargetId?.(name) === true) continue
+    if (name === "bash" && opts.hasShellInTools) continue
+    if (opts.usePatchTool && (name === "edit" || name === "write")) continue
+    if (!opts.usePatchTool && name === "patch") continue
+    if (opts.roleLower === "worker" && (name === "question" || name === "subagent")) continue
+    if (!opts.isAgentQ && name === Q_LEDGER_TOOL_NAME) continue
+    if (name === DELEGATE_AGENT_TOOL_NAME) {
+      if (opts.includeDelegateAgentTool) {
+        out.push(name)
+      }
+      continue
+    }
+    if (
+      opts.isAgentQ &&
+      opts.contextTokens >= 65_536 &&
+      opts.dynamicToolsEnabled &&
+      (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME)
+    ) {
+      out.push(name)
+      continue
+    }
+    if (
+      name === ACK_NOTIFICATION_TOOL_NAME ||
+      name === GET_DYNAMIC_TOOLS_NAME ||
+      name === CALL_DYNAMIC_TOOL_NAME ||
+      name === SEARCH_CONVERSATIONS_TOOL_NAME ||
+      name === WORKSPACE_MAP_TOOL_NAME ||
+      name === PROGRAMMATIC_BATCH_TOOL_NAME ||
+      name === "generate_image" ||
+      name === "generate_video" ||
+      name === "execute" ||
+      name === "subagent" ||
+      name === "skill"
+    ) {
+      continue
+    }
+    if (opts.contextTokens <= 16_384 && name.startsWith("memory_")) continue
+    if (
+      opts.contextTokens <= 8_192 &&
+      (name === "question" || name === "webfetch" || name === "websearch")
+    ) {
+      continue
+    }
+    out.push(name)
+  }
+  return out
+}
+
+export const buildStaticLocalQwenSystemPrompt = (opts: {
+  readonly cwd: string
+  readonly providerID: string
+  readonly modelID?: string | undefined
+  readonly contextTokens: number
+  readonly multiRepoDiscovery?: boolean | undefined
+  readonly workspaceIndex?: boolean | undefined
+  readonly indexDir?: string | undefined
+  readonly precomputedLandmarkSection?: string | null | undefined
+  readonly precomputedMultiRepoSection?: string | null | undefined
+}): string => {
+  const includeWorkspaceDumps = opts.contextTokens > 16_384
+  const landmarkSection = includeWorkspaceDumps
+    ? (opts.precomputedLandmarkSection ??
+      (opts.workspaceIndex !== false
+        ? captureCacheStableWorkspaceLandmarks(
+            opts.cwd,
+            opts.indexDir ? { indexRootDir: opts.indexDir } : undefined
+          )
+        : ""))
+    : ""
+  const multiRepoSection = includeWorkspaceDumps
+    ? (opts.precomputedMultiRepoSection ??
+      (opts.multiRepoDiscovery !== false ? discoverMultiRepoWorkspaceSection(opts.cwd) : ""))
+    : ""
+  return buildCompactLocalCodingSystemPrompt({
+    cwd: opts.cwd,
+    modelIdentity: resolveHarnessModelIdentity(opts.providerID, opts.modelID),
+    contextTokens: opts.contextTokens,
+    landmarkSection,
+    multiRepoSection
+  })
+}
 
 export const registerHarnessPromptAndContextHooks = (
   rt: HarnessPluginRuntime,
@@ -497,7 +598,7 @@ export const registerHarnessPromptAndContextHooks = (
               if (includeWorkspaceDumps && cfg.multiRepoDiscovery && st.staticMultiRepoSection === null) {
                 st.staticMultiRepoSection = discoverMultiRepoWorkspaceSection(st.cwd)
               }
-              if (includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
+              if (!isLocalQwen && includeWorkspaceDumps && cfg.gitSnapshot && st.staticGitSnapshotSection === null) {
                 st.staticGitSnapshotSection = captureCacheStableGitSnapshot(st.cwd)
               }
               if (includeWorkspaceDumps && cfg.workspaceIndex && st.staticLandmarkSection === null) {
@@ -591,11 +692,7 @@ export const registerHarnessPromptAndContextHooks = (
                       modelIdentity,
                       contextTokens: active.contextTokens,
                       landmarkSection: includeWorkspaceDumps ? (st.staticLandmarkSection ?? "") : "",
-                      multiRepoSection: includeWorkspaceDumps ? (st.staticMultiRepoSection ?? "") : "",
-                      gitSnapshotSection: includeWorkspaceDumps ? (st.staticGitSnapshotSection ?? "") : "",
-                      pinnedContext: currentPinnedContext,
-                      activeMemorySection,
-                      terminalsDir: includeWorkspaceDumps ? sessionTerminalsDir : ""
+                      multiRepoSection: includeWorkspaceDumps ? (st.staticMultiRepoSection ?? "") : ""
                     })
                   : buildHillclimbedCodingSystemPrompt({
                       cwd: st.cwd,
@@ -611,18 +708,29 @@ export const registerHarnessPromptAndContextHooks = (
                       dynamicCatalogSection: currentDynamicCatalog,
                       cloudSandbox: process.env["OA_CLOUD_SANDBOX"] === "1",
                       multiRepoSection: st.staticMultiRepoSection ?? "",
-                      gitSnapshotSection: st.staticGitSnapshotSection ?? "",
                       landmarkSection: st.staticLandmarkSection ?? "",
                       pinnedContext: currentPinnedContext,
                       activeMemorySection,
-                      terminalsDir: sessionTerminalsDir,
                       ...(mountedStores
                         ? {
-                            sessionStoreDir: mountedStores.sessionStoreFilesDir,
                             personalStoreDir: mountedStores.personalStoreFilesDir
                           }
                         : {})
                     })
+                const frozenInitialSessionContextBlock = isScoutRole
+                  ? ""
+                  : isLocalQwen
+                    ? formatInitialSessionContextBlock({
+                        pinnedContext: currentPinnedContext,
+                        activeMemorySection
+                      })
+                    : formatInitialSessionContextBlock({
+                        gitSnapshotSection: st.staticGitSnapshotSection ?? "",
+                        terminalsDir: sessionTerminalsDir,
+                        ...(mountedStores
+                          ? { sessionStoreDir: mountedStores.sessionStoreFilesDir }
+                          : {})
+                      })
                 const frozenSysPrompt =
                   !cfg.prefixFreeze && currentTimezone
                     ? `${baseSysPrompt}\n\nTimezone: ${currentTimezone}`
@@ -631,7 +739,8 @@ export const registerHarnessPromptAndContextHooks = (
                   providerId: active.providerID,
                   contextTier,
                   customSysPrompt: frozenSysPrompt,
-                  includeDelegateAgentTool: activeExternalDelegates.length > 0
+                  includeDelegateAgentTool: activeExternalDelegates.length > 0,
+                  frozenInitialSessionContextBlock
                 }
                 st.lastEmittedContextState = {
                   activeMemory: activeMemorySection,
@@ -727,55 +836,34 @@ export const registerHarnessPromptAndContextHooks = (
                   type: "text",
                   text: st.frozenPrefixBaseline.customSysPrompt
                 })
-                // Prune Code Mode / subagent / skill schemas that rely on omitted default docs or
-                // concurrent GPU sessions, keeping all direct coding tools intact in sorted order.
+                // Prune Code Mode / subagent / skill / external MCP schemas and freeze the Turn-1
+                // static tool set so mid-session MCP/connector reloads never mutate `event.tools` (#14645).
                 const hasShellInTools = Object.prototype.hasOwnProperty.call(event.tools, "shell")
+                const frozenAllow = cfg.prefixFreeze ? st.frozenPrefixBaseline?.frozenToolNames : undefined
+                const allowedNames = frozenAllow
+                  ? [...frozenAllow].sort()
+                  : selectLocalQwenStaticToolNames(Object.keys(event.tools), {
+                      hasShellInTools,
+                      usePatchTool,
+                      roleLower,
+                      isAgentQ,
+                      contextTokens: active.contextTokens,
+                      dynamicToolsEnabled: cfg.dynamicTools,
+                      includeDelegateAgentTool:
+                        st.frozenPrefixBaseline?.includeDelegateAgentTool === true,
+                      isExternalTargetId: (n) => dynamicRegistry.isExternalTargetId(n)
+                    })
                 const filteredTools: typeof event.tools = {}
-                for (const name of Object.keys(event.tools).sort()) {
-                  if (name.startsWith("__oa_container_")) continue
-                  if (name === "bash" && hasShellInTools) continue
-                  if (usePatchTool && (name === "edit" || name === "write")) continue
-                  if (!usePatchTool && name === "patch") continue
-                  if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
-                  if (!isAgentQ && name === Q_LEDGER_TOOL_NAME) continue
-                  if (name === DELEGATE_AGENT_TOOL_NAME) {
-                    if (st.frozenPrefixBaseline?.includeDelegateAgentTool === true) {
-                      filteredTools[name] = event.tools[name]!
-                    }
-                    continue
-                  }
-                  // Expose Tier-2 zero-idle-token dynamic gateway (`get_dynamic_tools` + `call_dynamic_tool`)
-                  // on 262K Agent Q while keeping <= 32K micro-Psionic profiles stripped (#14405).
-                  if (
-                    isAgentQ &&
-                    active.contextTokens >= 65_536 &&
-                    cfg.dynamicTools &&
-                    (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME)
-                  ) {
+                for (const name of allowedNames) {
+                  if (Object.prototype.hasOwnProperty.call(event.tools, name)) {
                     filteredTools[name] = event.tools[name]!
-                    continue
                   }
-                  if (
-                    name === ACK_NOTIFICATION_TOOL_NAME ||
-                    name === GET_DYNAMIC_TOOLS_NAME ||
-                    name === CALL_DYNAMIC_TOOL_NAME ||
-                    name === SEARCH_CONVERSATIONS_TOOL_NAME ||
-                    name === WORKSPACE_MAP_TOOL_NAME ||
-                    name === PROGRAMMATIC_BATCH_TOOL_NAME ||
-                    name === "execute" ||
-                    name === "subagent" ||
-                    name === "skill"
-                  ) {
-                    continue
+                }
+                if (cfg.prefixFreeze && st.frozenPrefixBaseline && !st.frozenPrefixBaseline.frozenToolNames) {
+                  st.frozenPrefixBaseline = {
+                    ...st.frozenPrefixBaseline,
+                    frozenToolNames: new Set(Object.keys(filteredTools))
                   }
-                  if (active.contextTokens <= 16_384 && name.startsWith("memory_")) continue
-                  if (
-                    active.contextTokens <= 8_192 &&
-                    (name === "question" || name === "webfetch" || name === "websearch")
-                  ) {
-                    continue
-                  }
-                  filteredTools[name] = event.tools[name]!
                 }
                 event.tools = filteredTools
               } else if (!appliedSameModelCacheExactFork) {
@@ -789,29 +877,48 @@ export const registerHarnessPromptAndContextHooks = (
                   (active.providerID === OPENAGENTS_PROVIDER_ID ||
                     modelRefId.toLowerCase().includes("gemini"))
                 const hasShellInTools = Object.prototype.hasOwnProperty.call(event.tools, "shell")
-                // Canonicalize tool declaration ordering across steps/turns and keep Tier 1 static core
-                // <= 5,000 tokens when dynamic tool partitioning is enabled (#14252, #14261).
+                // Canonicalize tool declaration ordering across steps/turns and freeze Turn-1 static
+                // core so mid-session connector refreshes never mutate `event.tools` (#14252, #14645).
+                const frozenCloudAllow = cfg.prefixFreeze
+                  ? st.frozenPrefixBaseline?.frozenToolNames
+                  : undefined
                 const sortedTools: typeof event.tools = {}
-                for (const name of Object.keys(event.tools).sort()) {
-                  if (name.startsWith("__oa_container_")) continue
-                  if (name === "bash" && hasShellInTools) continue
-                  if (usePatchTool && (name === "edit" || name === "write")) continue
-                  if (!usePatchTool && name === "patch") continue
-                  if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
-                  if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
-                  if (name === Q_LEDGER_TOOL_NAME) continue
-                  if (name === DELEGATE_AGENT_TOOL_NAME) {
-                    if (st.frozenPrefixBaseline?.includeDelegateAgentTool === true) {
+                if (frozenCloudAllow) {
+                  for (const name of [...frozenCloudAllow].sort()) {
+                    if (Object.prototype.hasOwnProperty.call(event.tools, name)) {
                       sortedTools[name] = event.tools[name]!
                     }
-                    continue
                   }
-                  if (cfg.dynamicTools) {
-                    if (!TIER1_STATIC_CORE_TOOLS.has(name)) continue
-                  } else if (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME) {
-                    continue
+                } else {
+                  for (const name of Object.keys(event.tools).sort()) {
+                    if (name.startsWith("__oa_container_")) continue
+                    if (name.startsWith("lsp_")) continue
+                    if (dynamicRegistry.isExternalTargetId(name)) continue
+                    if (name === "bash" && hasShellInTools) continue
+                    if (usePatchTool && (name === "edit" || name === "write")) continue
+                    if (!usePatchTool && name === "patch") continue
+                    if (roleLower === "worker" && (name === "question" || name === "subagent")) continue
+                    if (name === ACK_NOTIFICATION_TOOL_NAME && !includeAckTool) continue
+                    if (name === Q_LEDGER_TOOL_NAME) continue
+                    if (name === DELEGATE_AGENT_TOOL_NAME) {
+                      if (st.frozenPrefixBaseline?.includeDelegateAgentTool === true) {
+                        sortedTools[name] = event.tools[name]!
+                      }
+                      continue
+                    }
+                    if (cfg.dynamicTools) {
+                      if (!TIER1_STATIC_CORE_TOOLS.has(name)) continue
+                    } else if (name === GET_DYNAMIC_TOOLS_NAME || name === CALL_DYNAMIC_TOOL_NAME) {
+                      continue
+                    }
+                    sortedTools[name] = event.tools[name]!
                   }
-                  sortedTools[name] = event.tools[name]!
+                  if (cfg.prefixFreeze && st.frozenPrefixBaseline) {
+                    st.frozenPrefixBaseline = {
+                      ...st.frozenPrefixBaseline,
+                      frozenToolNames: new Set(Object.keys(sortedTools))
+                    }
+                  }
                 }
                 event.tools = sortedTools
               }
@@ -846,6 +953,20 @@ export const registerHarnessPromptAndContextHooks = (
                   st.compactionEpoch += 1
                   st.lastPrefixFingerprint = null
                 }
+              }
+
+              // Prepend session-frozen `<session_context>` (git snapshot + session paths, relocated out of
+              // `event.system` so cross-session `Snapshot A` mmap hits 100%, #14645) prior to `<step_zero_briefing>`.
+              if (
+                !isScoutRole &&
+                st.activeSpeculativeCutover === null &&
+                st.frozenPrefixBaseline?.frozenInitialSessionContextBlock &&
+                event.messages.length > 0
+              ) {
+                event.messages[0] = prependInitialSessionContextToFirstMessage(
+                  event.messages[0]!,
+                  st.frozenPrefixBaseline.frozenInitialSessionContextBlock
+                )
               }
 
               // Freeze Epoch-0 `<step_zero_briefing>` onto `event.messages[0]` across every step

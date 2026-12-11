@@ -122,6 +122,20 @@ export interface OaWorkerHarnessPluginOptions {
   readonly getEnabledExternalDelegates?:
     | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
     | undefined
+  /** Optional registration hook exposing the exact Turn-1 static `Snapshot A` `{ systemPrompt, tools }` builder (#14645). */
+  readonly registerLocalQwenPrewarmBuilder?:
+    | ((
+        builder: (input: {
+          readonly providerID: string
+          readonly modelID?: string | undefined
+          readonly cwd?: string | undefined
+          readonly contextTokens?: number | undefined
+        }) => Promise<{
+          readonly systemPrompt: string
+          readonly tools: ReadonlyArray<import("../harness/prefixStability.ts").CanonicalOpenAiFunctionTool>
+        }>
+      ) => void)
+    | undefined
 }
 
 export interface InFlightShellCallSpec {
@@ -188,6 +202,8 @@ export interface SessionHarnessState {
     readonly contextTier: string
     readonly customSysPrompt: string
     readonly includeDelegateAgentTool?: boolean | undefined
+    readonly frozenToolNames?: ReadonlySet<string> | undefined
+    readonly frozenInitialSessionContextBlock?: string | undefined
   } | null
   lastEmittedContextState: ContextDeltaSnapshot | null
   lastEmittedDelegatesKey: string | null

@@ -25,8 +25,11 @@ import {
   rewriteVertexThoughtJsonPayload
 } from "@openagentsinc/shared/vertex-thoughts.ts"
 import {
+  canonicalizeOpenAiToolsForPrefix,
   createStreamLoopGuardTransformStream,
-  isTransientNeonError
+  deriveStableSessionCacheSalt,
+  isTransientNeonError,
+  normalizeQwen4MessagesForPrefix
 } from "./oaHarnessCore.ts"
 import {
   wrapProviderResponseForTelemetry as wrapPsionicResponseForTelemetry,
@@ -380,16 +383,26 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
         const providerID = Provider.ID.make(OPENAGENTS_PROVIDER_ID)
         const models = OPENAGENTS_NEON_MODELS.map((spec) => {
           const base = Model.Info.default(providerID, Model.ID.make(spec.id))
+          const isConfQwen4 = isConfidentialQwen4ModelId(spec.id)
           return {
             ...base,
             name: spec.name,
             enabled: true,
             capabilities: {
               ...base.capabilities,
+              ...(isConfQwen4 ? { reasoning: true, temperature: true } : {}),
               tools: true,
               input: spec.inputModalities ?? (["text", "image", "pdf"] as const),
               output: ["text"] as const
             },
+            ...(isConfQwen4
+              ? {
+                  compatibility: {
+                    reasoningField: "reasoning_content" as const,
+                    supportsEffortUpdates: true
+                  }
+                }
+              : {}),
             limit: {
               context: spec.contextLimit,
               output: spec.outputLimit
@@ -538,12 +551,64 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     if (typeof bodyObj["model"] === "string" && bodyObj["model"].trim().length > 0) {
                       requestedModelId = bodyObj["model"].trim()
                     }
-                    if (isConfidentialQwen4ModelId(requestedModelId)) {
+                    const isConfQwen4 = isConfidentialQwen4ModelId(requestedModelId)
+                    if (isConfQwen4) {
                       qwen4ToolParamTypes = extractQwen4ToolParamTypes(bodyObj["tools"])
+                      if (event.sessionID && !headers.has("x-psionic-cache-salt")) {
+                        const salt = deriveStableSessionCacheSalt(
+                          String(event.sessionID),
+                          billingTeamId
+                        )
+                        if (salt.length > 0) {
+                          headers.set("x-psionic-cache-salt", salt)
+                        }
+                      }
                     }
                     resolvedThinkingLevel =
                       mapReasoningEffortToVertexLevel(bodyObj["reasoning_effort"]) ?? "MEDIUM"
                     let changed = false
+                    if (isConfQwen4) {
+                      if (typeof bodyObj["preserve_thinking"] !== "boolean") {
+                        bodyObj["preserve_thinking"] = true
+                        changed = true
+                      }
+                      if (typeof bodyObj["cache_prompt"] !== "boolean") {
+                        bodyObj["cache_prompt"] = true
+                        changed = true
+                      }
+                      const rawTemp = bodyObj["temperature"]
+                      const hasExplicitPositiveTemp =
+                        typeof rawTemp === "number" && Number.isFinite(rawTemp) && rawTemp > 0
+                      if (!hasExplicitPositiveTemp && bodyObj["temperature"] !== 0) {
+                        bodyObj["temperature"] = 0
+                        changed = true
+                      }
+                      if (bodyObj["repeat_penalty"] !== 1.0) {
+                        bodyObj["repeat_penalty"] = 1.0
+                        changed = true
+                      }
+                      if ("repetition_penalty" in bodyObj) {
+                        delete bodyObj["repetition_penalty"]
+                        changed = true
+                      }
+                      if (bodyObj["presence_penalty"] === undefined) {
+                        bodyObj["presence_penalty"] = 0
+                        changed = true
+                      }
+                      if (bodyObj["frequency_penalty"] === undefined) {
+                        bodyObj["frequency_penalty"] = 0
+                        changed = true
+                      }
+                      const rawTopK = bodyObj["top_k"]
+                      const boundedTopK =
+                        typeof rawTopK === "number" && Number.isFinite(rawTopK) && rawTopK >= 1
+                          ? Math.min(40, Math.floor(rawTopK))
+                          : 40
+                      if (bodyObj["top_k"] !== boundedTopK) {
+                        bodyObj["top_k"] = boundedTopK
+                        changed = true
+                      }
+                    }
                     if (isDirectVertexInferenceUrl(targetUrl)) {
                       applyVertexThinkingConfig(bodyObj, bodyObj)
                       if (bodyObj["stream"] === true) {
@@ -564,38 +629,30 @@ export const createNeonProviderPlugin = (options: NeonProviderPluginOptions): Pl
                     } else if (Array.isArray(bodyObj["messages"])) {
                       const sigFiltered = filterReplayedThoughtSignatures(bodyObj["messages"], {
                         targetModelId: requestedModelId,
-                        allowGoogleSignatures: options.preserveThoughtSignatures !== false
+                        allowGoogleSignatures:
+                          !isConfQwen4 && options.preserveThoughtSignatures !== false
                       })
                       const sanitized = sanitizeMultimodalMessages(sigFiltered.messages)
-                      if (sigFiltered.mutated || sanitized.mutated) {
-                        bodyObj["messages"] = sanitized.messages
+                      let nextMsgs = sanitized.messages
+                      let msgsMutated = sigFiltered.mutated || sanitized.mutated
+                      if (isConfQwen4) {
+                        const qwenNorm = normalizeQwen4MessagesForPrefix(nextMsgs)
+                        if (qwenNorm.changed) {
+                          nextMsgs = qwenNorm.messages as typeof nextMsgs
+                          msgsMutated = true
+                        }
+                      }
+                      if (msgsMutated) {
+                        bodyObj["messages"] = nextMsgs
                         changed = true
                       }
                     }
-                    if (Array.isArray(bodyObj["tools"]) && bodyObj["tools"].length > 1) {
-                      const rawTools = bodyObj["tools"] as ReadonlyArray<unknown>
-                      const toolNameOf = (item: unknown): string => {
-                        if (typeof item !== "object" || item === null || Array.isArray(item)) return ""
-                        const rec = item as Record<string, unknown>
-                        const fn = rec["function"]
-                        if (typeof fn === "object" && fn !== null && !Array.isArray(fn)) {
-                          const fnName = (fn as Record<string, unknown>)["name"]
-                          if (typeof fnName === "string") return fnName
-                        }
-                        return typeof rec["name"] === "string" ? rec["name"] : ""
-                      }
-                      const sortedTools = [...rawTools].sort((a, b) =>
-                        toolNameOf(a).localeCompare(toolNameOf(b))
-                      )
-                      let orderChanged = false
-                      for (let i = 0; i < rawTools.length; i += 1) {
-                        if (rawTools[i] !== sortedTools[i]) {
-                          orderChanged = true
-                          break
-                        }
-                      }
-                      if (orderChanged) {
-                        bodyObj["tools"] = sortedTools
+                    if (Array.isArray(bodyObj["tools"]) && bodyObj["tools"].length > 0) {
+                      const canonicalTools = canonicalizeOpenAiToolsForPrefix(bodyObj["tools"])
+                      const prevJson = JSON.stringify(bodyObj["tools"])
+                      const nextJson = JSON.stringify(canonicalTools)
+                      if (prevJson !== nextJson) {
+                        bodyObj["tools"] = canonicalTools
                         changed = true
                       }
                     }

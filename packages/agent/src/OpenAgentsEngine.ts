@@ -85,7 +85,9 @@ import {
 import { canonicalDir } from "./engine/sessionContextParsers.ts"
 import {
   bootEffect as bootEffectFn,
-  prewarmInferenceConnection as prewarmInferenceConnectionFn
+  buildLocalQwen4PrewarmPayload as buildLocalQwen4PrewarmPayloadFn,
+  prewarmInferenceConnection as prewarmInferenceConnectionFn,
+  type LocalQwen4PrewarmPayload
 } from "./engine/bootAndPrewarm.ts"
 import {
   close as closeFn,
@@ -1350,6 +1352,17 @@ export class OpenAgentsEngine {
     readonly timeoutMs?: number
   }): Promise<InferencePrewarmResult> {
     return prewarmInferenceConnectionFn(this.ctx, opts)
+  }
+
+  async buildLocalQwen4PrewarmPayload(opts?: {
+    readonly providerID?: string | undefined
+    readonly cwd?: string | undefined
+    readonly contextTokens?: number | undefined
+  }): Promise<LocalQwen4PrewarmPayload> {
+    if (!this.ctx.opencode && !this.ctx.closed) {
+      await this.start().catch(() => null)
+    }
+    return buildLocalQwen4PrewarmPayloadFn(this.ctx, opts)
   }
 
   async replyPermission(

@@ -16,18 +16,20 @@ import {
   resolveSessionStoreRoot
 } from "./agentStores.ts"
 import { resolveOpenAgentsProjectsRoot } from "./conversationSearch.ts"
-import { DynamicToolRegistry } from "./dynamicTools.ts"
+import { DynamicToolRegistry, extractToolInputJsonSchema } from "./dynamicTools.ts"
 import {
   buildLspDynamicNamespaceRegistration,
   LspWorkspaceManager
 } from "./lspNamespace.ts"
 import {
+  canonicalizeOpenAiToolsForPrefix,
   collectGitDirtyPaths,
   createEmptyHarnessDiagnostics,
   DEFAULT_PSIONIC_CONTEXT_TOKENS,
   FileOperationLockManager,
   hashFileOnDisk,
   isAllowedExtraPrefix,
+  isPatchEditingModel,
   resolveOaWorkerHarnessConfig,
   type ParentForkSnapshot
 } from "./oaHarnessCore.ts"
@@ -66,7 +68,11 @@ import {
   resolveToolPath,
   type SessionHarnessState
 } from "./plugin/pluginTypes.ts"
-import { registerHarnessPromptAndContextHooks } from "./plugin/promptAndContextHooks.ts"
+import {
+  buildStaticLocalQwenSystemPrompt,
+  registerHarnessPromptAndContextHooks,
+  selectLocalQwenStaticToolNames
+} from "./plugin/promptAndContextHooks.ts"
 import { registerHarnessToolHooks } from "./plugin/toolHooks.ts"
 import { registerHarnessToolsAndAgents } from "./plugin/toolRegistration.ts"
 
@@ -695,6 +701,71 @@ export const createOaWorkerHarnessPlugin = (
         yield* registerHarnessToolHooks(rt, ctx)
         yield* registerHarnessPromptAndContextHooks(rt, ctx)
         yield* registerHarnessCompactionAndIdleHooks(rt, ctx)
+
+        options.registerLocalQwenPrewarmBuilder?.(async (input) => {
+          const providerID = input.providerID.trim() || PSIONIC_PROVIDER_ID
+          const isAgentQ = providerID === AGENT_Q_PROVIDER_ID
+          const modelID = input.modelID?.trim() || (isAgentQ ? "agent-q" : "qwen4-35b-a3b")
+          const rawCwd = input.cwd?.trim() || options.getCwd()
+          let cwd = path.resolve(rawCwd)
+          try {
+            cwd = fs.realpathSync(cwd)
+          } catch {
+            // Keep resolved path when target directory does not exist yet.
+          }
+          const contextTokens =
+            typeof input.contextTokens === "number" && Number.isFinite(input.contextTokens) && input.contextTokens >= 4096
+              ? Math.floor(input.contextTokens)
+              : isAgentQ
+                ? AGENT_Q_CONTEXT_TOKENS
+                : DEFAULT_PSIONIC_CONTEXT_TOKENS
+          const liveTools = await Effect.runPromise(ctx.tool.list())
+          if (cfg.dynamicTools) {
+            dynamicRegistry.syncOpenCodeTools(liveTools, {
+              suppressOpenCodeSessionSearch: cfg.conversationSearch,
+              allowProgrammaticBatchTool: cfg.programmaticBatchTool
+            })
+          }
+          const byName = new Map<string, (typeof liveTools)[number]>()
+          for (const t of liveTools) {
+            if ((t.options?.namespace?.trim() ?? "") === "" && t.options?.codemode === false) {
+              byName.set(t.name, t)
+            }
+          }
+          const activeDelegates = (options.getEnabledExternalDelegates?.() ?? []).slice().sort()
+          const selectedNames = selectLocalQwenStaticToolNames([...byName.keys()], {
+            hasShellInTools: byName.has("shell"),
+            usePatchTool: isPatchEditingModel(modelID),
+            roleLower: "build",
+            isAgentQ,
+            contextTokens,
+            dynamicToolsEnabled: cfg.dynamicTools,
+            includeDelegateAgentTool: activeDelegates.length > 0,
+            isExternalTargetId: (n) => dynamicRegistry.isExternalTargetId(n)
+          })
+          const rawOpenAiTools = selectedNames
+            .map((name) => byName.get(name))
+            .filter((t): t is NonNullable<typeof t> => t !== undefined)
+            .map((t) => ({
+              type: "function" as const,
+              function: {
+                name: t.name,
+                description: t.description ?? "",
+                parameters: extractToolInputJsonSchema(t.input)
+              }
+            }))
+          const tools = canonicalizeOpenAiToolsForPrefix(rawOpenAiTools)
+          const systemPrompt = buildStaticLocalQwenSystemPrompt({
+            cwd,
+            providerID,
+            modelID,
+            contextTokens,
+            multiRepoDiscovery: cfg.multiRepoDiscovery,
+            workspaceIndex: cfg.workspaceIndex,
+            indexDir: options.indexDir
+          })
+          return { systemPrompt, tools }
+        })
       })
   })
 }
