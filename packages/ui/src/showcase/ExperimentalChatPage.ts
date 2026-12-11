@@ -2,7 +2,7 @@ import { toast } from "@ui-sdk/web"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
-import { Icon } from "../Icon.ts"
+import { Icon, type IconName } from "../Icon.ts"
 import {
   UiAccordion,
   UiAccordionHeader,
@@ -31,7 +31,6 @@ import {
   UiToggle,
   UiToolbar,
   UiToolbarButton,
-  UiToolbarSeparator,
   UiTooltip,
   UiTooltipContent,
   UiTooltipTrigger
@@ -42,6 +41,7 @@ const ToolStatus = Schema.Literals(["running", "done", "error"])
 const ToolCallRecord = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  verb: Schema.String,
   target: Schema.String,
   status: ToolStatus,
   durationMs: Schema.Number,
@@ -136,7 +136,7 @@ const INITIAL_TURNS: ReadonlyArray<TurnRecord> = [
   {
     id: "turn-1",
     role: "user",
-    text: "Rebuild chat input and tool calls with ui-sdk.",
+    text: "Rebuild the chat input box, message turns, and expandable tool calls with ui-sdk.",
     codeSnippet: null,
     timestamp: "10:14 PM",
     reasoning: null,
@@ -149,7 +149,7 @@ const INITIAL_TURNS: ReadonlyArray<TurnRecord> = [
   {
     id: "turn-2",
     role: "assistant",
-    text: "Built on @ui-sdk/web custom elements and Darklit tokens.",
+    text: "Rebuilt the chat surface with @ui-sdk/web primitives and Effect UI. Keyboard navigation, popups, and ARIA states come from @ui-sdk/core while every surface uses the Darklit token ladder.",
     codeSnippet: {
       filename: "packages/ui/src/experimental/uiSdkElements.ts",
       code: `export const UiTextarea = Html.customElement({
@@ -160,14 +160,15 @@ const INITIAL_TURNS: ReadonlyArray<TurnRecord> = [
     },
     timestamp: "10:14 PM",
     reasoning: {
-      durationLabel: "Thought 1.8s",
-      body: "Map Darklit tokens to --ui-*. Bind ui-sdk custom elements.",
+      durationLabel: "Thought for 1.8s",
+      body: "1. Map Darklit tokens to --ui-* custom properties.\n2. Bind ui-textarea, ui-select, ui-collapsible, ui-accordion, ui-tabs, and ui-toolbar with Html.customElement.\n3. Keep tool output and parameters behind quiet pill tabs.",
       open: false
     },
     tools: [
       {
         id: "tool-1",
         name: "read_file",
+        verb: "Read",
         target: "apps/web/src/styles.css",
         status: "done",
         durationMs: 42,
@@ -178,16 +179,18 @@ const INITIAL_TURNS: ReadonlyArray<TurnRecord> = [
       {
         id: "tool-2",
         name: "edit_file",
-        target: "packages/ui/src/experimental/ExperimentalChatPage.ts",
+        verb: "Edited",
+        target: "packages/ui/src/showcase/ExperimentalChatPage.ts",
         status: "done",
         durationMs: 118,
-        inputJson: '{\n  "path": "packages/ui/src/experimental/ExperimentalChatPage.ts",\n  "change": "Add composer, message, and tool accordion"\n}',
+        inputJson: '{\n  "path": "packages/ui/src/showcase/ExperimentalChatPage.ts",\n  "change": "Add composer, message, and tool accordion"\n}',
         output: "+ <ui-textarea auto-resize>\n+ <ui-accordion multiple>\n+ <ui-tabs value=\"output\">",
         activeTab: "output"
       },
       {
         id: "tool-3",
         name: "run_command",
+        verb: "Ran",
         target: "pnpm --dir apps/web build",
         status: "done",
         durationMs: 684,
@@ -217,6 +220,23 @@ const makeInitialModel = (): ExperimentalModel => ({
 
 const modelLabelFor = (id: string): string =>
   MODEL_OPTIONS.find((item) => item.value === id)?.label ?? id
+
+const toolIconFor = (name: string): IconName => {
+  if (name === "run_command") return "terminal"
+  if (name === "search_web") return "search"
+  return "code"
+}
+
+const toolStatusLabel = (status: typeof ToolStatus.Type): string => {
+  if (status === "running") return "Running"
+  if (status === "error") return "Stopped"
+  return "Done"
+}
+
+const basenameOf = (filePath: string): string => {
+  const parts = filePath.split("/")
+  return parts[parts.length - 1] ?? filePath
+}
 
 const CopyTextCommand = Command.make(
   "ui/ExperimentalChat/CopyText",
@@ -258,7 +278,7 @@ const submitDraft = (model: ExperimentalModel) => {
     role: "user",
     text: prompt,
     codeSnippet: null,
-    timestamp: "Just now",
+    timestamp: "Now",
     reasoning: null,
     tools: [],
     openToolIds: [],
@@ -269,7 +289,8 @@ const submitDraft = (model: ExperimentalModel) => {
 
   const pendingTool: ToolCallRecord = {
     id: `tool-${assistantTurnId}-1`,
-    name: model.webSearch ? "search_web" : "inspect_workspace",
+    name: model.webSearch ? "search_web" : "read_file",
+    verb: model.webSearch ? "Searched" : "Inspected",
     target: model.contextFiles[0] ?? "packages/ui/src/experimental/",
     status: "running",
     durationMs: 0,
@@ -290,7 +311,7 @@ const submitDraft = (model: ExperimentalModel) => {
   const assistantTurn: TurnRecord = {
     id: assistantTurnId,
     role: "assistant",
-    text: "Running...",
+    text: "Working on it...",
     codeSnippet: null,
     timestamp: "Now",
     reasoning: model.thinking
@@ -331,8 +352,7 @@ const renderToolGroup = (h: Html.H<typeof ExperimentalMessage.Type>, turn: TurnR
       .children(
         ...turn.tools.map((tool) => {
           const isOpen = turn.openToolIds.includes(tool.id)
-          const durationLabel =
-            tool.status === "running" ? "running" : `${tool.durationMs}ms`
+          const durationLabel = tool.status === "running" ? "..." : `${tool.durationMs}ms`
           return UiAccordionItem(h)
             .key(tool.id)
             .attr("value", tool.id)
@@ -346,14 +366,21 @@ const renderToolGroup = (h: Html.H<typeof ExperimentalMessage.Type>, turn: TurnR
                       .children(
                         h.span.class("oa-exp-tool-summary").children(
                           h.span
-                            .class("oa-exp-tool-dot")
-                            .attr("data-status", tool.status)
-                            .attr("aria-hidden", "true"),
-                          h.code.class("oa-exp-tool-name").children(tool.name),
-                          h.span.class("oa-exp-tool-target").children(tool.target)
+                            .class("oa-exp-tool-icon")
+                            .attr("aria-hidden", "true")
+                            .children(Icon(h, { name: toolIconFor(tool.name), size: 14 })),
+                          h.span.class("oa-exp-tool-verb").children(tool.verb),
+                          h.code.class("oa-exp-tool-target").children(tool.target)
                         ),
                         h.span.class("oa-exp-tool-meta").children(
-                          h.span.children(durationLabel)
+                          h.span.class("oa-exp-tool-status").children(
+                            h.span
+                              .class("oa-exp-tool-dot")
+                              .attr("data-status", tool.status)
+                              .attr("aria-hidden", "true"),
+                            h.span.children(toolStatusLabel(tool.status))
+                          ),
+                          h.span.class("oa-exp-tool-duration").children(durationLabel)
                         )
                       )
                   )
@@ -384,28 +411,30 @@ const renderToolGroup = (h: Html.H<typeof ExperimentalMessage.Type>, turn: TurnR
                               .children(h.button.attr("type", "button").children("Output")),
                             UiTabsTab(h)
                               .attr("value", "input")
-                              .children(h.button.attr("type", "button").children("Input"))
+                              .children(h.button.attr("type", "button").children("Parameters"))
                           ),
-                        UiButton(h)
-                          .on("action", () =>
-                            ExperimentalMessage.CopiedText({
-                              label: tool.activeTab === "output" ? "tool output" : "tool input",
-                              text: tool.activeTab === "output" ? tool.output : tool.inputJson
-                            })
-                          )
-                          .children(
-                            h.button
-                              .attr("type", "button")
-                              .attr("aria-label", `Copy ${tool.name} ${tool.activeTab}`)
-                              .children(Icon(h, { name: "copy", size: 14 }))
-                          )
+                        h.span.class("oa-exp-icon-btn").children(
+                          UiButton(h)
+                            .on("action", () =>
+                              ExperimentalMessage.CopiedText({
+                                label: tool.activeTab === "output" ? "tool output" : "tool input",
+                                text: tool.activeTab === "output" ? tool.output : tool.inputJson
+                              })
+                            )
+                            .children(
+                              h.button
+                                .attr("type", "button")
+                                .attr("aria-label", `Copy ${tool.name} ${tool.activeTab}`)
+                                .children(Icon(h, { name: "copy", size: 14 }))
+                            )
+                        )
                       ),
                       UiTabsPanel(h)
                         .attr("value", "output")
-                        .children(h.pre.class("oa-exp-code-pre").children(tool.output)),
+                        .children(h.pre.class("oa-exp-tool-pre").children(tool.output)),
                       UiTabsPanel(h)
                         .attr("value", "input")
-                        .children(h.pre.class("oa-exp-code-pre").children(tool.inputJson))
+                        .children(h.pre.class("oa-exp-tool-pre").children(tool.inputJson))
                     )
                 )
             )
@@ -424,20 +453,22 @@ const renderTurn = (h: Html.H<typeof ExperimentalMessage.Type>, turn: TurnRecord
         h.div.class("oa-exp-user-bubble").children(turn.text),
         h.div.class("oa-exp-user-meta").children(
           h.span.children(turn.timestamp),
-          UiTooltip(h).children(
-            UiTooltipTrigger(h).children(
-              UiButton(h)
-                .on("action", () =>
-                  ExperimentalMessage.CopiedText({ label: "prompt", text: turn.text })
-                )
-                .children(
-                  h.button
-                    .attr("type", "button")
-                    .attr("aria-label", "Copy user message")
-                    .children(Icon(h, { name: "copy", size: 14 }))
-                )
-            ),
-            UiTooltipContent(h).children("Copy message")
+          h.span.class("oa-exp-icon-btn").children(
+            UiTooltip(h).children(
+              UiTooltipTrigger(h).children(
+                UiButton(h)
+                  .on("action", () =>
+                    ExperimentalMessage.CopiedText({ label: "prompt", text: turn.text })
+                  )
+                  .children(
+                    h.button
+                      .attr("type", "button")
+                      .attr("aria-label", "Copy user message")
+                      .children(Icon(h, { name: "copy", size: 14 }))
+                  )
+              ),
+              UiTooltipContent(h).children("Copy")
+            )
           )
         )
       )
@@ -461,6 +492,7 @@ const renderTurn = (h: Html.H<typeof ExperimentalMessage.Type>, turn: TurnRecord
                   .attr("type", "button")
                   .attr("aria-expanded", `${turn.reasoning.open}`)
                   .children(
+                    Icon(h, { name: "brain", size: 14 }),
                     h.span.children(turn.reasoning.durationLabel),
                     Icon(h, { name: "chevron-down", size: 14 })
                   )
@@ -476,86 +508,98 @@ const renderTurn = (h: Html.H<typeof ExperimentalMessage.Type>, turn: TurnRecord
         turn.codeSnippet
           ? h.div.class("oa-exp-code-card").children(
               h.div.class("oa-exp-code-header").children(
-                h.span.children(turn.codeSnippet.filename),
-                UiButton(h)
-                  .on("action", () =>
-                    ExperimentalMessage.CopiedText({
-                      label: "code",
-                      text: turn.codeSnippet?.code ?? ""
-                    })
-                  )
-                  .children(
-                    h.button
-                      .attr("type", "button")
-                      .attr("aria-label", "Copy code snippet")
-                      .children(Icon(h, { name: "copy", size: 14 }))
-                  )
+                h.span.class("oa-exp-code-filename").children(
+                  Icon(h, { name: "code", size: 14 }),
+                  h.code.children(turn.codeSnippet.filename)
+                ),
+                h.span.class("oa-exp-icon-btn").children(
+                  UiButton(h)
+                    .on("action", () =>
+                      ExperimentalMessage.CopiedText({
+                        label: "code",
+                        text: turn.codeSnippet?.code ?? ""
+                      })
+                    )
+                    .children(
+                      h.button
+                        .attr("type", "button")
+                        .attr("aria-label", "Copy code snippet")
+                        .children(Icon(h, { name: "copy", size: 14 }))
+                    )
+                )
               ),
               h.pre.class("oa-exp-code-pre").children(turn.codeSnippet.code)
             )
           : null
       ),
       h.div.class("oa-exp-turn-footer").children(
-        h.span.class("oa-exp-turn-stats").children(
-          [turn.model, turn.stats].filter((part): part is string => Boolean(part)).join(" · ")
-        ),
         UiToolbar(h)
           .attr("aria-label", "Message actions")
           .children(
             UiToolbarButton(h).children(
-              UiButton(h)
-                .on("action", () =>
-                  ExperimentalMessage.CopiedText({ label: "response", text: turn.text })
-                )
-                .children(
-                  h.button
-                    .attr("type", "button")
-                    .attr("aria-label", "Copy response")
-                    .children(Icon(h, { name: "copy", size: 14 }))
-                )
+              h.span.class("oa-exp-icon-btn").children(
+                UiButton(h)
+                  .on("action", () =>
+                    ExperimentalMessage.CopiedText({ label: "response", text: turn.text })
+                  )
+                  .children(
+                    h.button
+                      .attr("type", "button")
+                      .attr("aria-label", "Copy response")
+                      .children(Icon(h, { name: "copy", size: 14 }))
+                  )
+              )
             ),
             UiToolbarButton(h).children(
-              UiButton(h)
-                .on("action", () => ExperimentalMessage.RetriedTurn({ turnId: turn.id }))
+              h.span.class("oa-exp-icon-btn").children(
+                UiButton(h)
+                  .on("action", () => ExperimentalMessage.RetriedTurn({ turnId: turn.id }))
+                  .children(
+                    h.button
+                      .attr("type", "button")
+                      .attr("aria-label", "Retry response")
+                      .children(Icon(h, { name: "refresh", size: 14 }))
+                  )
+              )
+            ),
+            h.span.class("oa-exp-icon-btn").children(
+              UiToggle(h)
+                .pressed(turn.feedback === "up")
+                .on("pressedchange", ({ value }) =>
+                  ExperimentalMessage.SetFeedback({
+                    turnId: turn.id,
+                    kind: "up",
+                    pressed: value
+                  })
+                )
                 .children(
                   h.button
                     .attr("type", "button")
-                    .attr("aria-label", "Retry response")
-                    .children(Icon(h, { name: "refresh", size: 14 }))
+                    .attr("aria-label", "Good response")
+                    .children(Icon(h, { name: "check", size: 14 }))
                 )
             ),
-            UiToolbarSeparator(h),
-            UiToggle(h)
-              .pressed(turn.feedback === "up")
-              .on("pressedchange", ({ value }) =>
-                ExperimentalMessage.SetFeedback({
-                  turnId: turn.id,
-                  kind: "up",
-                  pressed: value
-                })
-              )
-              .children(
-                h.button
-                  .attr("type", "button")
-                  .attr("aria-label", "Good response")
-                  .children(Icon(h, { name: "check", size: 14 }))
-              ),
-            UiToggle(h)
-              .pressed(turn.feedback === "down")
-              .on("pressedchange", ({ value }) =>
-                ExperimentalMessage.SetFeedback({
-                  turnId: turn.id,
-                  kind: "down",
-                  pressed: value
-                })
-              )
-              .children(
-                h.button
-                  .attr("type", "button")
-                  .attr("aria-label", "Poor response")
-                  .children(Icon(h, { name: "x", size: 14 }))
-              )
-          )
+            h.span.class("oa-exp-icon-btn").children(
+              UiToggle(h)
+                .pressed(turn.feedback === "down")
+                .on("pressedchange", ({ value }) =>
+                  ExperimentalMessage.SetFeedback({
+                    turnId: turn.id,
+                    kind: "down",
+                    pressed: value
+                  })
+                )
+                .children(
+                  h.button
+                    .attr("type", "button")
+                    .attr("aria-label", "Poor response")
+                    .children(Icon(h, { name: "x", size: 14 }))
+                )
+            )
+          ),
+        h.span.class("oa-exp-turn-stats").children(
+          [turn.model, turn.stats].filter((part): part is string => Boolean(part)).join(" · ")
+        )
       )
     )
 }
@@ -614,9 +658,9 @@ export const ExperimentalChatPage = Html.component({
             ? turn
             : {
                 ...turn,
-                text: `${modelLabelFor($.model.modelId)} (${$.model.mode})`,
+                text: `Completed in ${$.model.mode} mode with ${modelLabelFor($.model.modelId)}.`,
                 reasoning: turn.reasoning
-                  ? { ...turn.reasoning, durationLabel: "Thought 0.7s" }
+                  ? { ...turn.reasoning, durationLabel: "Thought for 0.7s" }
                   : null,
                 stats: "132.0 tok/s · 190ms TTFT",
                 tools: turn.tools.map((tool) => ({
@@ -715,9 +759,11 @@ export const ExperimentalChatPage = Html.component({
                 UiSegmentedControlItem(h).attr("value", "plan").children("Plan"),
                 UiSegmentedControlItem(h).attr("value", "ask").children("Ask")
               ),
-            UiButton(h)
-              .on("action", () => ExperimentalMessage.ResetThread())
-              .children(h.button.attr("type", "button").children("Reset"))
+            h.span.class("oa-exp-ghost-btn").children(
+              UiButton(h)
+                .on("action", () => ExperimentalMessage.ResetThread())
+                .children(h.button.attr("type", "button").children("Reset"))
+            )
           )
         ),
         h.main
@@ -730,28 +776,27 @@ export const ExperimentalChatPage = Html.component({
           ),
         h.footer.class("oa-exp-composer-dock").children(
           h.div.class("oa-exp-composer-card").children(
-            h.div.class("oa-exp-chips").children(
-              ...model.contextFiles.map((file) =>
-                h.span
-                  .key(file)
-                  .class("oa-exp-chip")
-                  .children(
-                    h.span.children(file),
-                    UiButton(h)
-                      .on("action", () => ExperimentalMessage.RemovedContextFile({ path: file }))
+            model.contextFiles.length > 0
+              ? h.div.class("oa-exp-chips").children(
+                  ...model.contextFiles.map((file) =>
+                    h.span
+                      .key(file)
+                      .class("oa-exp-chip")
                       .children(
-                        h.button
-                          .attr("type", "button")
-                          .attr("aria-label", `Remove ${file}`)
-                          .children(Icon(h, { name: "x", size: 14 }))
+                        Icon(h, { name: "paperclip", size: 14 }),
+                        h.span.children(basenameOf(file)),
+                        UiButton(h)
+                          .on("action", () => ExperimentalMessage.RemovedContextFile({ path: file }))
+                          .children(
+                            h.button
+                              .attr("type", "button")
+                              .attr("aria-label", `Remove ${file}`)
+                              .children(Icon(h, { name: "x", size: 14 }))
+                          )
                       )
                   )
-              ),
-              UiButton(h)
-                .disabled(!hasMoreFiles)
-                .on("action", () => ExperimentalMessage.AddedContextFile())
-                .children(h.button.attr("type", "button").children("+ Context"))
-            ),
+                )
+              : null,
             h.div.class("oa-exp-composer-input").children(
               UiTextarea(h)
                 .autoResize(true)
@@ -761,7 +806,7 @@ export const ExperimentalChatPage = Html.component({
                   h.textarea
                     .attr("aria-label", "Message")
                     .attr("rows", "2")
-                    .attr("placeholder", "Message OpenAgents...")
+                    .attr("placeholder", "Ask anything...")
                     .value(model.draft)
                     .on("input", ({ value }) => ExperimentalMessage.UpdatedDraft({ value }))
                     .on(
@@ -780,6 +825,17 @@ export const ExperimentalChatPage = Html.component({
               UiToolbar(h)
                 .attr("aria-label", "Composer controls")
                 .children(
+                  h.span.class("oa-exp-icon-btn").children(
+                    UiButton(h)
+                      .disabled(!hasMoreFiles)
+                      .on("action", () => ExperimentalMessage.AddedContextFile())
+                      .children(
+                        h.button
+                          .attr("type", "button")
+                          .attr("aria-label", "Attach context file")
+                          .children(Icon(h, { name: "plus", size: 16 }))
+                      )
+                  ),
                   UiSelect(h)
                     .value(model.modelId)
                     .on("valuechange", ({ value }) =>
@@ -809,29 +865,46 @@ export const ExperimentalChatPage = Html.component({
                         )
                       )
                     ),
-                  UiToolbarSeparator(h),
                   UiToggle(h)
                     .pressed(model.thinking)
                     .on("pressedchange", ({ value }) =>
                       ExperimentalMessage.ToggledThinking({ pressed: value })
                     )
-                    .children(h.button.attr("type", "button").children("Think")),
+                    .children(
+                      h.button
+                        .attr("type", "button")
+                        .children(Icon(h, { name: "sparkles", size: 14 }), "Think")
+                    ),
                   UiToggle(h)
                     .pressed(model.webSearch)
                     .on("pressedchange", ({ value }) =>
                       ExperimentalMessage.ToggledWebSearch({ pressed: value })
                     )
-                    .children(h.button.attr("type", "button").children("Search"))
+                    .children(
+                      h.button
+                        .attr("type", "button")
+                        .children(Icon(h, { name: "search", size: 14 }), "Search")
+                    )
                 ),
               h.div.class("oa-exp-send-btn").children(
                 isStreaming
                   ? UiButton(h)
                       .on("action", () => ExperimentalMessage.StoppedStream())
-                      .children(h.button.attr("type", "button").children("Stop"))
+                      .children(
+                        h.button
+                          .attr("type", "button")
+                          .attr("aria-label", "Stop generating")
+                          .children(Icon(h, { name: "stop", size: 14 }))
+                      )
                   : UiButton(h)
                       .disabled(!canSend)
                       .on("action", () => ExperimentalMessage.SubmittedPrompt())
-                      .children(h.button.attr("type", "button").children("Send"))
+                      .children(
+                        h.button
+                          .attr("type", "button")
+                          .attr("aria-label", "Send message")
+                          .children(Icon(h, { name: "arrow-up", size: 16 }))
+                      )
               )
             )
           )
