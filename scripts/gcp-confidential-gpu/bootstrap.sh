@@ -26,8 +26,9 @@ DRIVER_BRANCH="580"
 CUDA_MAJOR_MINOR="12-8"
 SERVE_PORT="8093"
 CTX_SIZE="32768"
+MAX_SLOTS="8"
 DRAFT_K="2"
-PREFIX_SLOTS="4"
+PREFIX_SLOTS="8"
 LORA_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/runs/full40-surgical-v9/v13_native_tight/step_090"
 ENABLE_LORA_ON_START="0"
 SKIP_BUILD="0"
@@ -52,6 +53,7 @@ Bootstrap options:
   --driver-branch VER       Ubuntu signed open driver branch (default: 580)
   --port PORT               Loopback listen port (default: 8093, always bound to 127.0.0.1)
   --ctx-size N              Context window (default: 32768)
+  --max-slots N             Active concurrent batch slots 1..8 (default: 8)
   --draft-k N               MTP draft tokens (default: 2)
   --lora-gcs-dir URI        GCS folder for optional surgical LoRA staging (or "none")
   --enable-lora             Pass --lora to psionic-qwen4-serve on boot (default: stage only)
@@ -74,6 +76,7 @@ while [[ $# -gt 0 ]]; do
     --driver-branch)  DRIVER_BRANCH="$2"; shift 2 ;;
     --port)           SERVE_PORT="$2"; shift 2 ;;
     --ctx-size)       CTX_SIZE="$2"; shift 2 ;;
+    --max-slots)      MAX_SLOTS="$2"; PREFIX_SLOTS="$2"; shift 2 ;;
     --draft-k)        DRAFT_K="$2"; shift 2 ;;
     --lora-gcs-dir)   LORA_GCS_DIR="$2"; shift 2 ;;
     --enable-lora)    ENABLE_LORA_ON_START="1"; shift ;;
@@ -108,6 +111,7 @@ if [[ "$MODE" == "remote" ]]; then
     --driver-branch "$DRIVER_BRANCH"
     --port "$SERVE_PORT"
     --ctx-size "$CTX_SIZE"
+    --max-slots "$MAX_SLOTS"
     --draft-k "$DRAFT_K"
     --lora-gcs-dir "$LORA_GCS_DIR"
   )
@@ -351,6 +355,7 @@ ExecStart=${NVME_ROOT}/bin/psionic-qwen4-serve \
   --host 127.0.0.1 \
   --port ${SERVE_PORT} \
   --ctx-size ${CTX_SIZE} \
+  --max-slots ${MAX_SLOTS} \
   --draft-k ${DRAFT_K} \
   --prefix-slots ${PREFIX_SLOTS} \
   --zdr

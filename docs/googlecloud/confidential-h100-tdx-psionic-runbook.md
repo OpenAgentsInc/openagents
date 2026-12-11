@@ -2,7 +2,7 @@
 
 **Last Verified Live:** `2026-12-10` on `oa-conf-h100-us-1` (`us-central1-a`, `a3-highgpu-1g`, Intel TDX + NVIDIA H100 80GB HBM3)  
 **GCP Project:** `openagentsgemini` (`157437760789`)  
-**Companion Docs:** [2026-12-10-provisioning-and-hosting-master-plan.md](./2026-12-10-provisioning-and-hosting-master-plan.md) · [RFC-002-confidential-inference.md](../encryption/RFC-002-confidential-inference.md) · [CLOUD_GPU_TUNNEL_SPEC.md](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)  
+**Companion Docs:** [2026-12-10-provisioning-and-hosting-master-plan.md](./2026-12-10-provisioning-and-hosting-master-plan.md) · [2026-12-10-confidential-h100-concurrency-benchmark.md](../psionic/2026-12-10-confidential-h100-concurrency-benchmark.md) *(live `C=1..64` scaling & tok/s report)* · [RFC-002-confidential-inference.md](../encryption/RFC-002-confidential-inference.md) · [CLOUD_GPU_TUNNEL_SPEC.md](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)  
 **Automation Scripts:**
 - [`scripts/gcp-confidential-gpu/provision.sh`](../../scripts/gcp-confidential-gpu/provision.sh) — Multi-zone sequential Confidential GPU provisioning + guest TEE verification
 - [`scripts/gcp-confidential-gpu/bootstrap.sh`](../../scripts/gcp-confidential-gpu/bootstrap.sh) — Idempotent Secure-Boot NVIDIA CC driver, NVMe RAID0, ConfigFS-TSM hardware quote, CUDA 12.8, Psionic `sm_90`/`sm_120` `.ptxb` build, model staging, and `systemd` setup
