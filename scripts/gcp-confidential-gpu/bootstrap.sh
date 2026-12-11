@@ -25,7 +25,7 @@ PSIONIC_REF="main"
 DRIVER_BRANCH="580"
 CUDA_MAJOR_MINOR="12-8"
 SERVE_PORT="8093"
-CTX_SIZE="32768"
+CTX_SIZE="1048576"
 MAX_SLOTS="8"
 DRAFT_K="2"
 PREFIX_SLOTS="8"
@@ -52,7 +52,7 @@ Bootstrap options:
   --psionic-ref REF         Git branch/tag/commit for OpenAgentsInc/psionic (default: main)
   --driver-branch VER       Ubuntu signed open driver branch (default: 580)
   --port PORT               Loopback listen port (default: 8093, always bound to 127.0.0.1)
-  --ctx-size N              Context window (default: 32768)
+  --ctx-size N              Context window (default: 1048576)
   --max-slots N             Active concurrent batch slots 1..8 (default: 8)
   --draft-k N               MTP draft tokens (default: 2)
   --lora-gcs-dir URI        GCS folder for optional surgical LoRA staging (or "none")

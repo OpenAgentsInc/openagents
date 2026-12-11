@@ -162,14 +162,15 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
       name: "Psionic Qwen 4 Abliterated",
       providerId: "confidential",
       providerName: "Confidential Cloud",
-      contextLimit: 32_768,
-      outputLimit: 8_192,
+      contextLimit: 1_048_576,
+      outputLimit: 16_384,
       local: false,
       ready: true,
       statusBadge: "TDX · H100",
       statusTone: "success",
       detailNote: "Intel TDX + H100 CC · ZDR"
     }
+    expect(formatContextCompact(confModel.contextLimit)).toBe("1M")
     expect(inferModelProvider({ id: "confidential/psionic-qwen4" })).toEqual({
       id: "confidential",
       name: "Confidential Cloud",

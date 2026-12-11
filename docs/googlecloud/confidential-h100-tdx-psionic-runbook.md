@@ -151,8 +151,8 @@ Because `FLEX_START` has a hard 7-day (`604800s`) hypervisor termination limit (
 - **Runtime & Storage:**
   - `OpenAgentsInc/psionic@27a9f57` + `OpenAgentsInc/coax` `0.53.0` + CUDA `12.8.93`
   - `qwen4-kernels-cuda.ptxb` (`64 MB`, `sm_90`-only): loaded in **`95.6 ms`** (13 s cold start)
-  - Model: `Qwen4-35B-A3B-Q4_K_M` (3 shards, `ggml-org`) + `mtp-Qwen4-35B-A3B-Q4_0.gguf` (`K=2`), `32,768` ctx, `4` batch/prefix slots, **`--zdr`**
-  - Memory: `23,600 MiB / 81,559 MiB` VRAM (`22,016 MB` allocated, `57.9 GiB` free VRAM) · `10,987 MB` host PLE · `750 GiB` NVMe RAID0 at `/mnt/nvme`
+  - Model: `Qwen4-35B-A3B-Q4_K_M` (3 shards, `ggml-org`) + `mtp-Qwen4-35B-A3B-Q4_0.gguf` (`K=2`) + `--lora /mnt/nvme/models/lora/v11a_champion/adapter_model.safetensors`, **`1,048,576` (`1M`) ctx** (elastic `32,768`-token `kv_q8` pages on 10 QSA + 1 MTP attention layers, O(1) recurrent state on 30 GDN layers), `8` batch/prefix slots, **`--zdr`**
+  - Memory: `22,886 MiB / 81,559 MiB` VRAM idle (`20,691 MB` allocated, `57.7 GiB` free VRAM; `24,348 MiB` after live `49,464`-token needle-in-a-haystack verification crossing the `32K → 64K` elastic KV page boundary with exact needle retrieval) · `10,987 MB` host PLE · `750 GiB` NVMe RAID0 at `/mnt/nvme`
   - Socket: `LISTEN 127.0.0.1:8093` (loopback only)
 
 ### Live `/v1/chat/completions` Streaming Benchmarks (Inside TDX + H100 CC)

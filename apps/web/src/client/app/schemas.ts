@@ -1295,7 +1295,7 @@ export const DEFAULT_APP_MODELS: ReadonlyArray<AppModelOption> = [
   { id: "google/gemini-4-neon", name: "Gemini 4 Neon", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-carbon", name: "Gemini 4 Carbon", contextLimit: 1_000_000, outputLimit: 65_536 },
   { id: "google/gemini-4-hydrogen", name: "Gemini 4 Hydrogen", contextLimit: 1_000_000, outputLimit: 65_536 },
-  { id: "confidential/psionic-qwen4", name: "Psionic Qwen 4 Abliterated", contextLimit: 32_768, outputLimit: 8_192 }
+  { id: "confidential/psionic-qwen4", name: "Psionic Qwen 4 Abliterated", contextLimit: 1_048_576, outputLimit: 16_384 }
 ]
 
 export const AppLoginPendingAction = Schema.Literals([

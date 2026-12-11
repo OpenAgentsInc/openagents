@@ -201,7 +201,7 @@ export const DEFAULT_PROVIDER_MODELS: Readonly<
       supportsEffort: true,
       supportsPlan: true,
       supportsVision: false,
-      contextWindow: 32_768
+      contextWindow: 1_048_576
     },
     {
       id: "anthropic/claude-opus-5-5",
