@@ -2693,7 +2693,8 @@ hp2p_cmd_p2p :: (args: [] Args, sub: string) -> int #effects(all) {
   if sub == "sign-manifest" { return hp2p_cmd_sign_manifest(args); }
   if sub == "routes"        { return hp2p_cmd_routes(args); }
   if sub == "sync-model"    { return hp2p_cmd_sync_model(args); }
-  tool_errln("usage: openagents-host p2p recv-blob|send-blob|sync-refs|psionic-mesh|serve|call|sign-record|sign-manifest|routes|sync-model ...");
+  if sub == "infer-blind"   { return hp2p_cmd_infer_blind(args); }
+  tool_errln("usage: openagents-host p2p recv-blob|send-blob|sync-refs|psionic-mesh|serve|call|sign-record|sign-manifest|routes|sync-model|infer-blind ...");
   return 2;
 }
 
@@ -4154,6 +4155,1782 @@ hp2p_cmd_sync_model :: (args: [] Args) -> int #effects(all) {
     );
   }
   return 0;
+}
+
+// ---- OACI PQ3 3-Hop PQ-Sphinx Metadata-Blind Swarm Bridge (/openagents/infer/1, #14656) ----
+
+HP2P_IB_KIND_ROUTE :: "infer_blind_route";
+HP2P_IB_KIND_AUDIT :: "infer_blind_audit";
+
+HP2P_IB_MAX_SURBS        :: 48;
+HP2P_IB_SURBS_PER_CELL   :: 6;
+HP2P_IB_EXTRA_SURB_CELLS :: 7; // 6 + 7 * 6 == 48 single-use SURBs per turn
+HP2P_IB_HEAD_CHUNK       :: 400;
+HP2P_IB_CONT_CHUNK       :: 1800;
+HP2P_IB_RET_CHUNK        :: 1780;
+HP2P_IB_REQ_CAP          :: 131072;
+HP2P_IB_HTTP_CAP         :: 163840;
+
+HP2P_IB_SR_FLAG_END     :: cast(u8) 0x01;
+HP2P_IB_SR_FLAG_RECEIPT :: cast(u8) 0x02;
+
+Hp2pIbAudit :: struct {
+  role: [16] u8; nrole: int;
+  my_pk_hex: [64] u8;
+  my_hop_id_hex: [16] u8; nhop_id: int;
+  prev_pk_hex: [64] u8; nprev_pk: int;
+  next_pk_hex: [64] u8; nnext_pk: int;
+  obs_ports: [16] int; nobs_ports: int;
+  obs_next_hops: [16][16] u8; nobs_next_hops: int;
+  fwd_cells: int;
+  fwd_decoys: int;
+  ret_cells: int;
+  surb_data_sent: int;
+  surb_decoy_sent: int;
+  surb_receipt_sent: int;
+  surb_data_opened: int;
+  surb_decoy_discarded: int;
+  surb_receipt_opened: int;
+  replay_rejected: int;
+  tampered_rejected: int;
+  requests_completed: int;
+}
+
+Hp2pIbRouteConfig :: struct {
+  ok: bool;
+  entry_ip4: [4] u8;
+  entry_port: int;
+  entry_peer_pk: [32] u8;
+  entry_peer_pk_hex: [64] u8;
+  sess_secret: [32] u8;
+  fwd: PqSphinxRoute;
+  ret: PqSphinxRoute;
+  first_ret_hop_id: [8] u8;
+}
+
+Hp2pIbAssembly :: struct {
+  active: bool;
+  req_tag: [8] u8;
+  oaci_flags: u16;
+  pace_ms: u16;
+  surbs: [HP2P_IB_MAX_SURBS] PqSphinxSurb;
+  nsurbs: int;
+  want_surb_batches: int;
+  got_surb_batches: int;
+  surb_batch_seen: [16] bool;
+  want_cont_frags: int;
+  got_cont_frags: int;
+  cont_frag_seen: [128] bool;
+  total_body_len: int;
+  head_len: int;
+  body: [HP2P_IB_REQ_CAP] u8;
+}
+
+hp2p_ib_eq8 :: (a: [] const u8, b: [] const u8) -> bool #effects(all) {
+  if a.count != 8 || b.count != 8 { return false; }
+  d: u8 = 0;
+  for i: 0..<8 { d |= a[i] ^ b[i]; }
+  return d == 0;
+}
+
+hp2p_ib_derive_anon_slot8 :: (return_token32: [] const u8, out_slot8: [] u8) -> bool #effects(all) {
+  if return_token32.count != 32 || out_slot8.count < 8 { return false; }
+  ctx_s := "oa.oaci.blind.return_slot.v1";
+  ctx: [28] u8;
+  tmp32: [32] u8;
+  defer { secure_zero(tmp32[..]); }
+  for i: 0..<28 { ctx[i] = ctx_s[i]; }
+  if !oaci_blake3_derive_key(ctx[..], return_token32, tmp32[..]) { return false; }
+  for i: 0..<8 { out_slot8[i] = tmp32[i]; }
+  return true;
+}
+
+hp2p_ib_derive_cell_seed :: (base32: [] const u8, idx: u32, out_seed32: [] u8) -> bool #effects(all) {
+  if base32.count != 32 || out_seed32.count != 32 { return false; }
+  ctx_s := "oa.oaci.blind.cell_seed.v1";
+  ctx: [26] u8;
+  ikm: [36] u8;
+  defer { secure_zero(ikm[..]); }
+  for i: 0..<26 { ctx[i] = ctx_s[i]; }
+  for i: 0..<32 { ikm[i] = base32[i]; }
+  _ = cb_store_be32(ikm[..], 32, idx);
+  return oaci_blake3_derive_key(ctx[..], ikm[..], out_seed32);
+}
+
+hp2p_ib_audit_record_port :: (a: [] Hp2pIbAudit, port: int) #effects(all) {
+  if a.count < 1 || port <= 0 { return; }
+  for i: 0..<a[0].nobs_ports {
+    if a[0].obs_ports[i] == port { return; }
+  }
+  if a[0].nobs_ports < 16 {
+    a[0].obs_ports[a[0].nobs_ports] = port;
+    a[0].nobs_ports += 1;
+  }
+}
+
+hp2p_ib_audit_record_hop :: (a: [] Hp2pIbAudit, hop8: [] const u8) #effects(all) {
+  if a.count < 1 || hop8.count < 8 { return; }
+  raw8: [8] u8;
+  hex16: [16] u8;
+  for i: 0..<8 { raw8[i] = hop8[i]; }
+  if p2p_hex_encode(raw8[..], hex16[..]) != 16 { return; }
+  for i: 0..<a[0].nobs_next_hops {
+    same := true;
+    for j: 0..<16 {
+      if a[0].obs_next_hops[i][j] != hex16[j] { same = false; break; }
+    }
+    if same { return; }
+  }
+  if a[0].nobs_next_hops < 16 {
+    idx := a[0].nobs_next_hops;
+    for j: 0..<16 { a[0].obs_next_hops[idx][j] = hex16[j]; }
+    a[0].nobs_next_hops += 1;
+  }
+}
+
+hp2p_ib_write_audit_json :: (a: [] Hp2pIbAudit, audit_file: string) #effects(all) {
+  if a.count < 1 || audit_file.count == 0 { return; }
+  jb: [4096] u8; o: [1] Jo; jo_start(o[..], jb[..]);
+  jo_obj(o[..]);
+  jo_key(o[..], "kind"); jo_str(o[..], HP2P_IB_KIND_AUDIT);
+  jo_key(o[..], "version"); jo_int(o[..], 1);
+  jo_key(o[..], "role"); jo_str(o[..], cast(string) a[0].role[0..<a[0].nrole]);
+  jo_key(o[..], "alpn"); jo_str(o[..], P2P_ALPN_STR_INFER);
+  jo_key(o[..], "myEndpointIdHex"); jo_str(o[..], cast(string) a[0].my_pk_hex[..]);
+  jo_key(o[..], "myHopIdHex"); jo_str(o[..], cast(string) a[0].my_hop_id_hex[0..<a[0].nhop_id]);
+  jo_key(o[..], "knownPrevPeerPkHex"); jo_str(o[..], cast(string) a[0].prev_pk_hex[0..<a[0].nprev_pk]);
+  jo_key(o[..], "knownNextPeerPkHex"); jo_str(o[..], cast(string) a[0].next_pk_hex[0..<a[0].nnext_pk]);
+  jo_key(o[..], "observedUdpPeerPorts"); jo_arr(o[..]);
+  for i: 0..<a[0].nobs_ports { jo_int(o[..], a[0].obs_ports[i]); }
+  jo_end(o[..]);
+  jo_key(o[..], "observedNextHopIdsHex"); jo_arr(o[..]);
+  for i: 0..<a[0].nobs_next_hops { jo_str(o[..], cast(string) a[0].obs_next_hops[i][..]); }
+  jo_end(o[..]);
+  jo_key(o[..], "fwdCellsProcessed"); jo_int(o[..], a[0].fwd_cells);
+  jo_key(o[..], "fwdDecoyCellsDiscarded"); jo_int(o[..], a[0].fwd_decoys);
+  jo_key(o[..], "retCellsProcessed"); jo_int(o[..], a[0].ret_cells);
+  jo_key(o[..], "surbDataCellsSent"); jo_int(o[..], a[0].surb_data_sent);
+  jo_key(o[..], "surbDecoyCellsSent"); jo_int(o[..], a[0].surb_decoy_sent);
+  jo_key(o[..], "surbReceiptCellsSent"); jo_int(o[..], a[0].surb_receipt_sent);
+  jo_key(o[..], "surbDataCellsOpened"); jo_int(o[..], a[0].surb_data_opened);
+  jo_key(o[..], "surbDecoyCellsDiscarded"); jo_int(o[..], a[0].surb_decoy_discarded);
+  jo_key(o[..], "surbReceiptCellsOpened"); jo_int(o[..], a[0].surb_receipt_opened);
+  jo_key(o[..], "replayRejected"); jo_int(o[..], a[0].replay_rejected);
+  jo_key(o[..], "tamperedCellsRejected"); jo_int(o[..], a[0].tampered_rejected);
+  jo_key(o[..], "requestsCompleted"); jo_int(o[..], a[0].requests_completed);
+  jo_end(o[..]);
+  if !o[0].bad {
+    _ = fs_replace_durable(audit_file, cast(string) jb[0..<o[0].n]);
+  }
+}
+
+hp2p_ib_parse_route_json :: (raw: string, out: [] Hp2pIbRouteConfig) -> bool #effects(all) {
+  if out.count < 1 || raw.count < 2 { return false; }
+  out[0] = Hp2pIbRouteConfig.{};
+  nodes: [256] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], raw, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT { return false; }
+  d := dv[0];
+  sb: [64] u8;
+  sn := jv_str(d, jv_get(d, 0, "kind"), sb[..]);
+  if sn <= 0 || cast(string) sb[0..<sn] != HP2P_IB_KIND_ROUTE { return false; }
+
+  ea_b: [64] u8;
+  ea_n := jv_str(d, jv_get(d, 0, "entryAddr"), ea_b[..]);
+  if ea_n <= 0 { return false; }
+  eh_b: [64] u8; eh_n: [1] int;
+  ep_port := htun_parse_host_port(cast(string) ea_b[0..<ea_n], eh_b[..], eh_n[..]);
+  if ep_port <= 0 || !htun_parse_ipv4(cast(string) eh_b[0..<eh_n[0]], out[0].entry_ip4[..]) { return false; }
+  out[0].entry_port = ep_port;
+
+  epk_b: [64] u8;
+  epk_n := jv_str(d, jv_get(d, 0, "entryPeerPkHex"), epk_b[..]);
+  if epk_n != 64 || !hp2p_hex_decode_exact(cast(string) epk_b[..], out[0].entry_peer_pk[..], 32) { return false; }
+  for i: 0..<64 { out[0].entry_peer_pk_hex[i] = epk_b[i]; }
+
+  ss_b: [64] u8;
+  ss_n := jv_str(d, jv_get(d, 0, "sessionSecretHex"), ss_b[..]);
+  if ss_n == 64 {
+    if !hp2p_hex_decode_exact(cast(string) ss_b[..], out[0].sess_secret[..], 32) { return false; }
+  } else {
+    if cxrand_draw(out[0].sess_secret[..], 32) != 0 { return false; }
+  }
+
+  farr := jv_get(d, 0, "forwardHops");
+  rarr := jv_get(d, 0, "returnHops");
+  if farr < 0 || jv_kind(d, farr) != JV_ARRAY || rarr < 0 || jv_kind(d, rarr) != JV_ARRAY { return false; }
+  flen := jv_len(d, farr);
+  rlen := jv_len(d, rarr);
+  if flen < 1 || flen > PQ_SPHINX_MAX_HOPS || rlen < 1 || rlen > PQ_SPHINX_MAX_HOPS { return false; }
+
+  f_ids: [PQ_SPHINX_MAX_HOPS][8] u8;
+  out[0].fwd.hop_count = flen;
+  for i: 0..<flen {
+    item_n := jv_at(d, farr, i);
+    if item_n < 0 || jv_kind(d, item_n) != JV_OBJECT { return false; }
+    id_b: [16] u8; sec_b: [64] u8;
+    if jv_str(d, jv_get(d, item_n, "hopIdHex"), id_b[..]) != 16 { return false; }
+    if jv_str(d, jv_get(d, item_n, "hopSecretHex"), sec_b[..]) != 64 { return false; }
+    if !hp2p_hex_decode_exact(cast(string) id_b[..], f_ids[i][..], 8) { return false; }
+    if !hp2p_hex_decode_exact(cast(string) sec_b[..], out[0].fwd.hop_secrets[i * 32 ..< i * 32 + 32], 32) { return false; }
+    ep := jv_int(d, jv_get(d, item_n, "epoch"), 1);
+    if ep < 0 { return false; }
+    out[0].fwd.hop_epochs[i] = cast(u64) ep;
+  }
+  for i: 0..<flen {
+    if i + 1 < flen {
+      for j: 0..<8 { out[0].fwd.next_hop_ids[i * 8 + j] = f_ids[i + 1][j]; }
+    }
+  }
+
+  r_ids: [PQ_SPHINX_MAX_HOPS][8] u8;
+  out[0].ret.hop_count = rlen;
+  for i: 0..<rlen {
+    item_n := jv_at(d, rarr, i);
+    if item_n < 0 || jv_kind(d, item_n) != JV_OBJECT { return false; }
+    id_b: [16] u8; sec_b: [64] u8;
+    if jv_str(d, jv_get(d, item_n, "hopIdHex"), id_b[..]) != 16 { return false; }
+    if jv_str(d, jv_get(d, item_n, "hopSecretHex"), sec_b[..]) != 64 { return false; }
+    if !hp2p_hex_decode_exact(cast(string) id_b[..], r_ids[i][..], 8) { return false; }
+    if !hp2p_hex_decode_exact(cast(string) sec_b[..], out[0].ret.hop_secrets[i * 32 ..< i * 32 + 32], 32) { return false; }
+    ep := jv_int(d, jv_get(d, item_n, "epoch"), 1);
+    if ep < 0 { return false; }
+    out[0].ret.hop_epochs[i] = cast(u64) ep;
+  }
+  for j: 0..<8 { out[0].first_ret_hop_id[j] = r_ids[0][j]; }
+  for i: 0..<rlen {
+    if i + 1 < rlen {
+      for j: 0..<8 { out[0].ret.next_hop_ids[i * 8 + j] = r_ids[i + 1][j]; }
+    }
+  }
+  out[0].ok = true;
+  return true;
+}
+
+// Peels one PQ-Sphinx hop at a blinded mix relay.
+// Returns:
+//   1 -> forward `cell_out` onto `next_link`
+//   2 -> return `cell_out` onto `prev_link`
+//  <0 -> rejected (bad MAC, replay, or unknown next_hop_id)
+hp2p_ib_relay_process_cell :: (
+  hop_secret32: [] const u8,
+  replay_cache: [] PqSphinxReplayCache,
+  has_prev_hop_id: bool,
+  prev_hop_id8: [] const u8,
+  next_hop_id8: [] const u8,
+  from_prev: bool,
+  tamper_fwd_idx: int,
+  tamper_ret_idx: int,
+  cell_in: [] const u8,
+  cell_out: [] u8,
+  audit: [] Hp2pIbAudit
+) -> int #effects(all) {
+  dummy_pay: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  ur := pq_sphinx_unwrap_hop(hop_secret32, cell_in, cell_out, dummy_pay[..]);
+  if ur.status != PQ_SPHINX_OK {
+    if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+    return -1;
+  }
+  if pq_sphinx_admit_replay(replay_cache, ur.replay_tag[..]) != PQ_SPHINX_OK {
+    if audit.count >= 1 { audit[0].replay_rejected += 1; }
+    return -2;
+  }
+  hp2p_ib_audit_record_hop(audit, ur.next_hop_id[..]);
+
+  if ur.hop_flags == PQ_SPHINX_HOP_RELAY {
+    if from_prev && hp2p_ib_eq8(ur.next_hop_id[..], next_hop_id8) {
+      idx := ifx audit.count >= 1 then audit[0].fwd_cells else 0;
+      if audit.count >= 1 { audit[0].fwd_cells += 1; }
+      if tamper_fwd_idx >= 0 && idx == tamper_fwd_idx && cell_out.count >= 512 {
+        cell_out[500] ^= 0x01;
+      }
+      return 1;
+    }
+    if !from_prev && has_prev_hop_id && hp2p_ib_eq8(ur.next_hop_id[..], prev_hop_id8) {
+      idx := ifx audit.count >= 1 then audit[0].ret_cells else 0;
+      if audit.count >= 1 { audit[0].ret_cells += 1; }
+      if tamper_ret_idx >= 0 && idx == tamper_ret_idx && cell_out.count >= 512 {
+        cell_out[500] ^= 0x01;
+      }
+      return 2;
+    }
+  } else if ur.hop_flags == PQ_SPHINX_HOP_SURB_FINAL && !from_prev && !has_prev_hop_id {
+    idx := ifx audit.count >= 1 then audit[0].ret_cells else 0;
+    if audit.count >= 1 { audit[0].ret_cells += 1; }
+    if tamper_ret_idx >= 0 && idx == tamper_ret_idx && cell_out.count >= 512 {
+      cell_out[500] ^= 0x01;
+    }
+    return 2;
+  }
+
+  if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+  return -3;
+}
+
+// Peels the final PQ-Sphinx hop at the Exit Pylon, discarding authenticated forward DECOY
+// cells and reassembling multi-cell blinded OACI request + anonymous SURBs.
+// Returns:
+//   0 -> cell processed (decoy discarded or fragment stored, waiting for more cells)
+//   1 -> full OACI request + SURBs assembled in `asm[0]`
+//  <0 -> rejected (bad AEAD/MAC, replay, or malformed blinded payload)
+hp2p_ib_exit_ingest_cell :: (
+  hop_secret32: [] const u8,
+  replay_cache: [] PqSphinxReplayCache,
+  prev_hop_id8: [] const u8,
+  cell_in: [] const u8,
+  asm: [] Hp2pIbAssembly,
+  audit: [] Hp2pIbAudit
+) -> int #effects(all) {
+  cell_tmp: [PQ_SPHINX_CELL_2048] u8;
+  pay: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  defer { secure_zero(pay[..]); }
+  ur := pq_sphinx_unwrap_hop(hop_secret32, cell_in, cell_tmp[..], pay[..]);
+  if ur.status != PQ_SPHINX_OK || ur.hop_flags != PQ_SPHINX_HOP_FINAL {
+    if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+    return -1;
+  }
+  if pq_sphinx_admit_replay(replay_cache, ur.replay_tag[..]) != PQ_SPHINX_OK {
+    if audit.count >= 1 { audit[0].replay_rejected += 1; }
+    return -2;
+  }
+  if audit.count >= 1 { audit[0].fwd_cells += 1; }
+  if ur.cell_type == CELL_TYPE_DECOY {
+    if ur.payload_len != 0 {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -3;
+    }
+    if audit.count >= 1 { audit[0].fwd_decoys += 1; }
+    return 0;
+  }
+  if ur.cell_type != CELL_TYPE_DATA || ur.payload_len < 12 || asm.count < 1 {
+    if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+    return -4;
+  }
+
+  // Case 1: Initial OACI blind request cell (`oaci_blind_decode_request`, magic "OB")
+  if pay[0] == OACI_BLIND_REQ_MAGIC0 && pay[1] == OACI_BLIND_REQ_MAGIC1 {
+    init_surbs: [OACI_BLIND_MAX_SURBS] PqSphinxSurb;
+    init_req: [512] u8;
+    dec := oaci_blind_decode_request(pay[0..<ur.payload_len], init_surbs[..], init_req[..]);
+    if !dec.ok || dec.req_len < 18 || init_req[0] != 'O' || init_req[1] != 'F' {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -5;
+    }
+    cont_cnt := (cast(int) init_req[10] << 8) | cast(int) init_req[11];
+    surb_batches := (cast(int) init_req[12] << 8) | cast(int) init_req[13];
+    tot_len := cast(int) p2p_blob_be32_get(init_req[..], 14);
+    head_len := dec.req_len - 18;
+    if cont_cnt < 0 || cont_cnt > 128 || surb_batches < 0 || surb_batches > 16 ||
+       tot_len <= 0 || tot_len > HP2P_IB_REQ_CAP || head_len < 0 || head_len > tot_len {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -6;
+    }
+    if cont_cnt == 0 && head_len != tot_len {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -6;
+    }
+    for s: 0..<dec.surb_count {
+      if !hp2p_ib_eq8(init_surbs[s].first_hop_id[..], prev_hop_id8) {
+        if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+        return -7;
+      }
+      hp2p_ib_audit_record_hop(audit, init_surbs[s].first_hop_id[..]);
+    }
+    asm[0] = Hp2pIbAssembly.{};
+    asm[0].active = true;
+    for i: 0..<8 { asm[0].req_tag[i] = init_req[2 + i]; }
+    asm[0].oaci_flags = dec.oaci_flags;
+    asm[0].pace_ms = dec.pace_interval_ms;
+    asm[0].nsurbs = dec.surb_count;
+    for s: 0..<dec.surb_count { asm[0].surbs[s] = init_surbs[s]; }
+    asm[0].want_surb_batches = surb_batches;
+    asm[0].want_cont_frags = cont_cnt;
+    asm[0].total_body_len = tot_len;
+    asm[0].head_len = head_len;
+    for i: 0..<head_len { asm[0].body[i] = init_req[18 + i]; }
+    if asm[0].got_surb_batches == asm[0].want_surb_batches && asm[0].got_cont_frags == asm[0].want_cont_frags {
+      return 1;
+    }
+    return 0;
+  }
+
+  // Case 2: Extra SURB batch cell ("OS" || req_tag8 || batch_idx(1) || count(1) || count * 226B)
+  if pay[0] == 'O' && pay[1] == 'S' {
+    if !asm[0].active || !hp2p_ib_eq8(pay[2..<10], asm[0].req_tag[..]) {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -8;
+    }
+    bidx := cast(int) pay[10];
+    scnt := cast(int) pay[11];
+    if bidx < 0 || bidx >= asm[0].want_surb_batches || asm[0].surb_batch_seen[bidx] ||
+       scnt < 1 || scnt > HP2P_IB_SURBS_PER_CELL ||
+       ur.payload_len != 12 + scnt * PQ_SPHINX_SURB_WIRE_LEN ||
+       asm[0].nsurbs + scnt > HP2P_IB_MAX_SURBS {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -9;
+    }
+    pos := 12;
+    for s: 0..<scnt {
+      idx := asm[0].nsurbs + s;
+      if !pq_sphinx_surb_decode(pay[pos ..< pos + PQ_SPHINX_SURB_WIRE_LEN], asm[0].surbs[idx ..< idx + 1]) {
+        if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+        return -10;
+      }
+      if !hp2p_ib_eq8(asm[0].surbs[idx].first_hop_id[..], prev_hop_id8) {
+        if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+        return -11;
+      }
+      hp2p_ib_audit_record_hop(audit, asm[0].surbs[idx].first_hop_id[..]);
+      pos += PQ_SPHINX_SURB_WIRE_LEN;
+    }
+    asm[0].surb_batch_seen[bidx] = true;
+    asm[0].nsurbs += scnt;
+    asm[0].got_surb_batches += 1;
+    if asm[0].got_surb_batches == asm[0].want_surb_batches && asm[0].got_cont_frags == asm[0].want_cont_frags {
+      return 1;
+    }
+    return 0;
+  }
+
+  // Case 3: Request body continuation cell ("OC" || req_tag8 || be16(frag_idx) || be16(frag_len) || bytes)
+  if pay[0] == 'O' && pay[1] == 'C' {
+    if !asm[0].active || ur.payload_len < 14 || !hp2p_ib_eq8(pay[2..<10], asm[0].req_tag[..]) {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -12;
+    }
+    fidx := (cast(int) pay[10] << 8) | cast(int) pay[11];
+    flen := (cast(int) pay[12] << 8) | cast(int) pay[13];
+    dst_off := asm[0].head_len + fidx * HP2P_IB_CONT_CHUNK;
+    if fidx < 0 || fidx >= asm[0].want_cont_frags || asm[0].cont_frag_seen[fidx] ||
+       flen <= 0 || flen > HP2P_IB_CONT_CHUNK || ur.payload_len != 14 + flen ||
+       dst_off + flen > asm[0].total_body_len {
+      if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+      return -13;
+    }
+    for i: 0..<flen { asm[0].body[dst_off + i] = pay[14 + i]; }
+    asm[0].cont_frag_seen[fidx] = true;
+    asm[0].got_cont_frags += 1;
+    if asm[0].got_surb_batches == asm[0].want_surb_batches && asm[0].got_cont_frags == asm[0].want_cont_frags {
+      return 1;
+    }
+    return 0;
+  }
+
+  if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+  return -14;
+}
+
+hp2p_ib_exit_pack_surb_decoy :: (
+  asm: [] Hp2pIbAssembly,
+  surb_cursor: [] int,
+  out_cell2k: [] u8,
+  audit: [] Hp2pIbAudit
+) -> bool #effects(all) {
+  if asm.count < 1 || surb_cursor.count < 1 || surb_cursor[0] >= asm[0].nsurbs { return false; }
+  empty: [1] u8;
+  idx := surb_cursor[0];
+  if pq_sphinx_reply_with_surb(asm[0].surbs[idx], CELL_TYPE_DECOY, empty[0..<0], out_cell2k) != PQ_SPHINX_OK {
+    return false;
+  }
+  surb_cursor[0] = idx + 1;
+  if audit.count >= 1 { audit[0].surb_decoy_sent += 1; }
+  return true;
+}
+
+hp2p_ib_exit_pack_surb_slice :: (
+  asm: [] Hp2pIbAssembly,
+  surb_cursor: [] int,
+  http_status: int,
+  seq_idx: int,
+  is_end: bool,
+  is_receipt: bool,
+  slice: [] const u8,
+  out_cell2k: [] u8,
+  audit: [] Hp2pIbAudit
+) -> bool #effects(all) {
+  if asm.count < 1 || surb_cursor.count < 1 || surb_cursor[0] >= asm[0].nsurbs || slice.count > HP2P_IB_RET_CHUNK {
+    return false;
+  }
+  pay: [8 + HP2P_IB_RET_CHUNK] u8;
+  pay[0] = 'S';
+  pay[1] = 'R';
+  pay[2] = cast,trunc(u8) (http_status >> 8);
+  pay[3] = cast,trunc(u8) http_status;
+  pay[4] = cast,trunc(u8) (seq_idx >> 8);
+  pay[5] = cast,trunc(u8) seq_idx;
+  fl: u8 = 0;
+  if is_end { fl |= HP2P_IB_SR_FLAG_END; }
+  if is_receipt { fl |= HP2P_IB_SR_FLAG_RECEIPT; }
+  pay[6] = fl;
+  pay[7] = 0;
+  for i: 0..<slice.count { pay[8 + i] = slice[i]; }
+  ctype := ifx is_receipt then CELL_TYPE_RECEIPT else CELL_TYPE_DATA;
+  idx := surb_cursor[0];
+  if pq_sphinx_reply_with_surb(asm[0].surbs[idx], ctype, pay[0 ..< 8 + slice.count], out_cell2k) != PQ_SPHINX_OK {
+    return false;
+  }
+  surb_cursor[0] = idx + 1;
+  if audit.count >= 1 {
+    if is_receipt { audit[0].surb_receipt_sent += 1; }
+    else { audit[0].surb_data_sent += 1; }
+  }
+  return true;
+}
+
+// Opens an incoming single-use SURB cell at the client, wiping the matched SURB secret immediately.
+// Returns payload length (>= 0) on success, or -1 on AEAD/replay/tamper failure.
+hp2p_ib_client_open_surb_cell :: (
+  ssecs: [] PqSphinxSurbSecret,
+  used: [] bool,
+  nsurbs: int,
+  hint_cursor: [] int,
+  cell_in: [] const u8,
+  out_ctype: [] u8,
+  out_pay: [] u8,
+  audit: [] Hp2pIbAudit
+) -> int #effects(all) {
+  if ssecs.count < nsurbs || used.count < nsurbs || out_ctype.count < 1 { return -1; }
+  start := ifx hint_cursor.count >= 1 && hint_cursor[0] >= 0 && hint_cursor[0] < nsurbs then hint_cursor[0] else 0;
+  for step: 0..<nsurbs {
+    s := (start + step) % nsurbs;
+    if used[s] { continue; }
+    sr := pq_sphinx_open_surb_reply(ssecs[s], cell_in, out_pay);
+    if sr.status == PQ_SPHINX_OK {
+      used[s] = true;
+      pq_sphinx_surb_secret_wipe(ssecs[s ..< s + 1]);
+      if hint_cursor.count >= 1 { hint_cursor[0] = (s + 1) % nsurbs; }
+      out_ctype[0] = sr.cell_type;
+      if audit.count >= 1 {
+        if sr.cell_type == CELL_TYPE_DECOY { audit[0].surb_decoy_discarded += 1; }
+        else if sr.cell_type == CELL_TYPE_RECEIPT { audit[0].surb_receipt_opened += 1; }
+        else { audit[0].surb_data_opened += 1; }
+      }
+      return sr.payload_len;
+    }
+  }
+  if audit.count >= 1 { audit[0].tampered_rejected += 1; }
+  return -1;
+}
+
+hp2p_ib_ascii_lower :: (c: u8) -> u8 {
+  return ifx c >= 'A' && c <= 'Z' then c + 32 else c;
+}
+
+hp2p_ib_find_hdr_end :: (buf: [] const u8) -> int {
+  if buf.count < 4 { return -1; }
+  for i: 0..<(buf.count - 3) {
+    if buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n' {
+      return i + 4;
+    }
+  }
+  return -1;
+}
+
+hp2p_ib_contains_sub :: (hay: [] const u8, needle: string) -> bool {
+  if needle.count <= 0 || hay.count < needle.count { return false; }
+  lim := hay.count - needle.count + 1;
+  for i: 0..<lim {
+    ok := true;
+    for j: 0..<needle.count {
+      if hay[i + j] != needle[j] { ok = false; break; }
+    }
+    if ok { return true; }
+  }
+  return false;
+}
+
+hp2p_ib_contains_sub_ci :: (hay: [] const u8, needle_lc: string) -> bool {
+  if needle_lc.count <= 0 || hay.count < needle_lc.count { return false; }
+  lim := hay.count - needle_lc.count + 1;
+  for i: 0..<lim {
+    ok := true;
+    for j: 0..<needle_lc.count {
+      if hp2p_ib_ascii_lower(hay[i + j]) != needle_lc[j] { ok = false; break; }
+    }
+    if ok { return true; }
+  }
+  return false;
+}
+
+hp2p_ib_parse_content_length :: (hdr: [] const u8) -> int {
+  pat := "\ncontent-length:";
+  if hdr.count < pat.count { return -1; }
+  lim := hdr.count - pat.count + 1;
+  for i: 0..<lim {
+    ok := true;
+    for j: 0..<pat.count {
+      if hp2p_ib_ascii_lower(hdr[i + j]) != pat[j] { ok = false; break; }
+    }
+    if ok {
+      p := i + pat.count;
+      while p < hdr.count && (hdr[p] == ' ' || hdr[p] == '\t') { p += 1; }
+      val := 0;
+      dig := 0;
+      while p < hdr.count && hdr[p] >= '0' && hdr[p] <= '9' {
+        val = val * 10 + cast(int) (hdr[p] - '0');
+        dig += 1;
+        p += 1;
+      }
+      return ifx dig > 0 then val else -1;
+    }
+  }
+  return -1;
+}
+
+hp2p_ib_parse_http_status :: (hdr: [] const u8) -> int {
+  sp := -1;
+  for i: 0..<hdr.count {
+    if hdr[i] == ' ' { sp = i; break; }
+    if hdr[i] == '\r' || hdr[i] == '\n' { break; }
+  }
+  if sp > 0 && sp + 4 <= hdr.count {
+    b3: [3] u8;
+    for j: 0..<3 { b3[j] = hdr[sp + 1 + j]; }
+    st := hs_atoi(cast(string) b3[..]);
+    if st >= 100 && st <= 599 { return st; }
+  }
+  return 502;
+}
+
+hp2p_ib_tcp_write_all :: (h: int, data: [] const u8, timeout_ms: int) -> bool #effects(all) {
+  if h < 0 { return false; }
+  off := 0;
+  while off < data.count {
+    end := off + 32768;
+    if end > data.count { end = data.count; }
+    for i: off..<end {
+      if cxsock_write(h, cast(int) data[i]) < 0 { return false; }
+    }
+    if cxsock_flush(h, timeout_ms) < 0 { return false; }
+    off = end;
+  }
+  return true;
+}
+
+hp2p_ib_tcp_write_http_chunk :: (h: int, data: [] const u8, timeout_ms: int) -> bool #effects(all) {
+  if data.count <= 0 { return true; }
+  hex_chars := "0123456789abcdef";
+  tmp: [16] u8;
+  k := 0;
+  v := data.count;
+  while true {
+    tmp[k] = hex_chars[v & 15];
+    k += 1;
+    v = v >> 4;
+    if v == 0 { break; }
+  }
+  hdr: [20] u8;
+  for i: 0..<k { hdr[i] = tmp[k - 1 - i]; }
+  hdr[k] = '\r';
+  hdr[k + 1] = '\n';
+  if !hp2p_ib_tcp_write_all(h, hdr[0 ..< k + 2], timeout_ms) { return false; }
+  if !hp2p_ib_tcp_write_all(h, data, timeout_ms) { return false; }
+  crlf := [2] u8.['\r', '\n'];
+  return hp2p_ib_tcp_write_all(h, crlf[..], timeout_ms);
+}
+
+hp2p_ib_utp_all_acked :: (c: [] P2pUtpCarrier) -> bool #effects(all) {
+  if c.count < 1 { return true; }
+  for i: 0..<BT_UTP_WIN {
+    if c[0].utp[0].tx_valid[i] { return false; }
+  }
+  return true;
+}
+
+hp2p_ib_pump_udp :: (
+  udp_fd: int,
+  has_prev: bool,
+  prev_link: [] PpLiveLink,
+  prev_tx: [] u8,
+  prev_rx: [] u8,
+  has_prev_ep: [] bool,
+  prev_ep: [] UdpEndpoint,
+  has_next: bool,
+  next_link: [] PpLiveLink,
+  next_tx: [] u8,
+  next_rx: [] u8,
+  next_ep: UdpEndpoint,
+  audit: [] Hp2pIbAudit
+) #effects(all) {
+  pkt_rx: [2048] u8;
+  pkt_tx: [2048] u8;
+  now_us := cxsock_now_ms() * 1000;
+  for _: 0..<64 {
+    rv := udp_recv_ep(udp_fd, pkt_rx[..]);
+    if rv.status != 0 || rv.bytes <= 0 { break; }
+    hp2p_ib_audit_record_port(audit, rv.from.port);
+    if has_next && rv.from.port == next_ep.port {
+      _ = p2p_utp_on_udp(next_link[0].carrier[..], next_rx, now_us, pkt_rx[0..<rv.bytes]);
+    } else if has_prev {
+      if has_prev_ep.count >= 1 { has_prev_ep[0] = true; }
+      if prev_ep.count >= 1 { prev_ep[0] = rv.from; }
+      _ = p2p_utp_on_udp(prev_link[0].carrier[..], prev_rx, now_us, pkt_rx[0..<rv.bytes]);
+    }
+  }
+  if has_next {
+    for _: 0..<32 {
+      pn := bt_utp_poll_send(next_link[0].carrier[0].utp[..], next_tx, now_us, pkt_tx[..]);
+      if pn <= 0 { break; }
+      _ = udp_send_ep(udp_fd, next_ep, pkt_tx[0..<pn]);
+    }
+  }
+  if has_prev && has_prev_ep.count >= 1 && has_prev_ep[0] && prev_ep.count >= 1 {
+    for _: 0..<32 {
+      pn2 := bt_utp_poll_send(prev_link[0].carrier[0].utp[..], prev_tx, now_us, pkt_tx[..]);
+      if pn2 <= 0 { break; }
+      _ = udp_send_ep(udp_fd, prev_ep[0], pkt_tx[0..<pn2]);
+    }
+  }
+}
+
+hp2p_ib_find_sse_boundary :: (buf: [] const u8, from: int, to: int) -> int {
+  if to - from < 2 { return -1; }
+  for i: from..<(to - 1) {
+    if buf[i] == '\n' && buf[i + 1] == '\n' { return i + 2; }
+    if i + 3 < to && buf[i] == '\r' && buf[i + 1] == '\n' && buf[i + 2] == '\r' && buf[i + 3] == '\n' {
+      return i + 4;
+    }
+  }
+  return -1;
+}
+
+hp2p_ib_emit_block_slices :: (
+  udp_fd: int,
+  prev_link: [] PpLiveLink,
+  prev_tx: [] u8,
+  prev_rx: [] u8,
+  has_prev_ep: [] bool,
+  prev_ep: [] UdpEndpoint,
+  asm: [] Hp2pIbAssembly,
+  surb_cursor: [] int,
+  http_status: int,
+  sr_seq: [] int,
+  is_final_block: bool,
+  block: [] const u8,
+  audit: [] Hp2pIbAudit
+) -> bool #effects(all) {
+  is_rcpt := hp2p_ib_contains_sub(block, "\"blind_usage\"") || hp2p_ib_contains_sub(block, "event: blind_usage");
+  cell2k: [PQ_SPHINX_CELL_2048] u8;
+  empty_next: [1] PpLiveLink;
+  empty_ring: [1] u8;
+  dummy_ep := udp_ep4(127, 0, 0, 1, 0);
+
+  if block.count == 0 {
+    if !hp2p_ib_exit_pack_surb_slice(asm, surb_cursor, http_status, sr_seq[0], is_final_block, is_rcpt, block, cell2k[..], audit) {
+      return false;
+    }
+    sr_seq[0] += 1;
+    while pp_live_send_sphinx_cell_utp(prev_link, prev_tx, cell2k[..]) <= 0 {
+      hp2p_ib_pump_udp(udp_fd, true, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep, false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep, audit);
+      _ = cxproc_sleep_ms(1);
+    }
+    hp2p_ib_pump_udp(udp_fd, true, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep, false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep, audit);
+    return true;
+  }
+
+  off := 0;
+  while off < block.count {
+    end := off + HP2P_IB_RET_CHUNK;
+    if end > block.count { end = block.count; }
+    last_slice := is_final_block && (end == block.count);
+    if !hp2p_ib_exit_pack_surb_slice(asm, surb_cursor, http_status, sr_seq[0], last_slice, is_rcpt, block[off..<end], cell2k[..], audit) {
+      return false;
+    }
+    sr_seq[0] += 1;
+    while pp_live_send_sphinx_cell_utp(prev_link, prev_tx, cell2k[..]) <= 0 {
+      hp2p_ib_pump_udp(udp_fd, true, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep, false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep, audit);
+      _ = cxproc_sleep_ms(1);
+    }
+    hp2p_ib_pump_udp(udp_fd, true, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep, false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep, audit);
+    off = end;
+  }
+  return true;
+}
+
+hp2p_ib_exit_serve_upstream :: (
+  udp_fd: int,
+  upstream_port: int,
+  prev_link: [] PpLiveLink,
+  prev_tx: [] u8,
+  prev_rx: [] u8,
+  has_prev_ep: [] bool,
+  prev_ep: [] UdpEndpoint,
+  asm: [] Hp2pIbAssembly,
+  audit: [] Hp2pIbAudit
+) -> bool #effects(all) {
+  surb_cur: [1] int;
+  sr_seq: [1] int;
+  cell2k: [PQ_SPHINX_CELL_2048] u8;
+  empty_next: [1] PpLiveLink;
+  empty_ring: [1] u8;
+  dummy_ep := udp_ep4(127, 0, 0, 1, 0);
+
+  pace_pol := oaci_blind_make_pace_policy(cast(u64) asm[0].pace_ms, true);
+  now_ms := cast(u64) cxsock_now_ms();
+  next_due_ms := now_ms;
+
+  // Emit initial #authority-scheduled cover decoy cell when OACI_FLAG_PACED_STREAM is set
+  if (asm[0].oaci_flags & OACI_FLAG_PACED_STREAM) != 0 {
+    pr := oaci_blind_pace_step(asm[0].oaci_flags, pace_pol, now_ms, next_due_ms, 0, 0);
+    if pr.action == PQ_SPHINX_PACE_SEND_DECOY {
+      if hp2p_ib_exit_pack_surb_decoy(asm, surb_cur[..], cell2k[..], audit) {
+        _ = pp_live_send_sphinx_cell_utp(prev_link, prev_tx, cell2k[..]);
+        hp2p_ib_pump_udp(udp_fd, true, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep, false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep, audit);
+      }
+      next_due_ms = now_ms + pr.next_delay_ms;
+    }
+  }
+
+  for c: "127.0.0.1" { _ = cxsock_host_push(cast(int) c); }
+  up_fd := cxsock_connect(upstream_port, 2000);
+  if up_fd < 0 {
+    err_json := "{\"error\":\"upstream_unreachable\"}";
+    err_b: [32] u8;
+    for i: 0..<err_json.count { err_b[i] = err_json[i]; }
+    return hp2p_ib_emit_block_slices(
+      udp_fd, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep,
+      asm, surb_cur[..], 502, sr_seq[..], true, err_b[0..<err_json.count], audit
+    );
+  }
+  defer { _ = cxsock_close(up_fd); }
+
+  // Strictly loopback HTTP/1.0 POST with ZERO client-linkable headers!
+  hb: [512] u8; dg: [24] u8; hn := 0;
+  hn = hs_cat(hb[..], hn, "POST /v1/oaci/chat/completions HTTP/1.0\r\nHost: 127.0.0.1:");
+  hn = hs_cat(hb[..], hn, hs_itoa(upstream_port, dg[..]));
+  hn = hs_cat(hb[..], hn, "\r\nContent-Type: application/json\r\nAccept: text/event-stream, application/json\r\nX-OACI-Version: oaci-v1\r\nContent-Length: ");
+  hn = hs_cat(hb[..], hn, hs_itoa(asm[0].total_body_len, dg[..]));
+  hn = hs_cat(hb[..], hn, "\r\nConnection: close\r\n\r\n");
+  if !hp2p_ib_tcp_write_all(up_fd, hb[0..<hn], 2000) ||
+     !hp2p_ib_tcp_write_all(up_fd, asm[0].body[0..<asm[0].total_body_len], 4000) {
+    return false;
+  }
+
+  rx_buf: [HP2P_IB_HTTP_CAP] u8;
+  rx_len := 0;
+  hdr_done := false;
+  body_off := 0;
+  emit_cur := 0;
+  http_status := 200;
+  up_eof := false;
+  dl_ms := cxsock_now_ms() + 10000;
+
+  while !up_eof && cxsock_now_ms() < dl_ms {
+    hp2p_ib_pump_udp(udp_fd, true, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep, false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep, audit);
+
+    cur_ms := cast(u64) cxsock_now_ms();
+    if (asm[0].oaci_flags & OACI_FLAG_PACED_STREAM) != 0 && cur_ms >= next_due_ms && surb_cur[0] + 10 < asm[0].nsurbs {
+      pr2 := oaci_blind_pace_step(asm[0].oaci_flags, pace_pol, cur_ms, next_due_ms, 0, cur_ms);
+      if pr2.action == PQ_SPHINX_PACE_SEND_DECOY {
+        if hp2p_ib_exit_pack_surb_decoy(asm, surb_cur[..], cell2k[..], audit) {
+          _ = pp_live_send_sphinx_cell_utp(prev_link, prev_tx, cell2k[..]);
+          hp2p_ib_pump_udp(udp_fd, true, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep, false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep, audit);
+        }
+        next_due_ms = cur_ms + pr2.next_delay_ms;
+      }
+    }
+
+    rn := cxsock_read(up_fd, 2);
+    if rn == CXSOCK_EOF || rn == CXSOCK_ERROR {
+      up_eof = true;
+    } else if rn > 0 {
+      for i: 0..<rn {
+        if rx_len < HP2P_IB_HTTP_CAP {
+          rx_buf[rx_len] = cast,trunc(u8) cxsock_byte(up_fd, i);
+          rx_len += 1;
+        }
+      }
+      if !hdr_done {
+        he := hp2p_ib_find_hdr_end(rx_buf[0..<rx_len]);
+        if he > 0 {
+          hdr_done = true;
+          body_off = he;
+          emit_cur = he;
+          http_status = hp2p_ib_parse_http_status(rx_buf[0..<he]);
+        }
+      }
+      // Stream SSE blocks immediately with 1-byte lookahead so final block carries FLAG_END!
+      if hdr_done && http_status == 200 {
+        while true {
+          bnd := hp2p_ib_find_sse_boundary(rx_buf[..], emit_cur, rx_len);
+          if bnd < 0 || bnd >= rx_len { break; }
+          if !hp2p_ib_emit_block_slices(
+            udp_fd, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep,
+            asm, surb_cur[..], 200, sr_seq[..], false, rx_buf[emit_cur..<bnd], audit
+          ) {
+            return false;
+          }
+          emit_cur = bnd;
+        }
+      }
+    }
+  }
+
+  if !hdr_done { return false; }
+  // Flush remaining SSE blocks (or full non-200 response body) at EOF, setting FLAG_END on the final block!
+  if http_status == 200 {
+    while true {
+      bnd := hp2p_ib_find_sse_boundary(rx_buf[..], emit_cur, rx_len);
+      if bnd < 0 || bnd >= rx_len { break; }
+      if !hp2p_ib_emit_block_slices(
+        udp_fd, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep,
+        asm, surb_cur[..], 200, sr_seq[..], false, rx_buf[emit_cur..<bnd], audit
+      ) {
+        return false;
+      }
+      emit_cur = bnd;
+    }
+  }
+  return hp2p_ib_emit_block_slices(
+    udp_fd, prev_link, prev_tx, prev_rx, has_prev_ep, prev_ep,
+    asm, surb_cur[..], http_status, sr_seq[..], true, rx_buf[emit_cur..<rx_len], audit
+  );
+}
+
+hp2p_cmd_infer_blind :: (args: [] Args) -> int #effects(all) {
+  role := args_value(args, "--role", "");
+  seed_hex := args_value(args, "--key-seed-hex", "");
+  addr_file := args_value(args, "--addr-file", "");
+  audit_file := args_value(args, "--audit-file", "");
+  timeout_s := hs_atoi(args_value(args, "--timeout-s", "30"));
+  if timeout_s < 1 { timeout_s = 30; }
+  max_reqs := hs_atoi(args_value(args, "--max-requests", "0"));
+  tamper_fwd := hs_atoi(args_value(args, "--tamper-fwd-cell", "-1"));
+  tamper_ret := hs_atoi(args_value(args, "--tamper-ret-cell", "-1"));
+
+  sk64: [64] u8; ed_pk32: [32] u8; ed_pk_hex: [64] u8;
+  defer { secure_zero(sk64[..]); }
+  if !hp2p_load_or_gen_ed25519(seed_hex, sk64[..], ed_pk32[..], ed_pk_hex[..]) {
+    tool_errln("p2p infer-blind: keygen failed");
+    return 1;
+  }
+  pp_sk32: [32] u8; pp_pk32: [32] u8; pp_pk_hex: [64] u8;
+  defer { secure_zero(pp_sk32[..]); }
+  for i: 0..<32 { pp_sk32[i] = sk64[i]; }
+  if !pp_public(pp_sk32[..], pp_pk32[..]) || p2p_hex_encode(pp_pk32[..], pp_pk_hex[..]) != 64 {
+    tool_errln("p2p infer-blind: PpLiveLink keygen failed");
+    return 1;
+  }
+
+  if role == "derive-key" {
+    kb: [256] u8; ko: [1] Jo; jo_start(ko[..], kb[..]);
+    jo_obj(ko[..]);
+    jo_key(ko[..], "ppPkHex"); jo_str(ko[..], cast(string) pp_pk_hex[..]);
+    jo_end(ko[..]);
+    hs_outln(cast(string) kb[0..<ko[0].n]);
+    return 0;
+  }
+
+  audit: [1] Hp2pIbAudit;
+  audit[0].nrole = hs_set(audit[0].role[..], role);
+  for i: 0..<64 { audit[0].my_pk_hex[i] = pp_pk_hex[i]; }
+
+  listen_port := hs_atoi(args_value(args, "--listen-port", "0"));
+  if listen_port < 0 || listen_port > 65535 { listen_port = 0; }
+
+  // ---------------- Role 1: Blinded Mix Relay (`relay_1` / `relay_2`) ----------------
+  if role == "relay" {
+    hop_sec_hex := args_value(args, "--hop-secret-hex", "");
+    hop_id_hex := args_value(args, "--hop-id-hex", "");
+    prev_pk_hex_s := args_value(args, "--prev-peer-pk-hex", "");
+    next_pk_hex_s := args_value(args, "--next-peer-pk-hex", "");
+    prev_hop_hex := args_value(args, "--prev-hop-id-hex", "");
+    next_hop_hex := args_value(args, "--next-hop-id-hex", "");
+    next_addr_s := args_value(args, "--next-addr", "");
+
+    hop_sec32: [32] u8;
+    defer { secure_zero(hop_sec32[..]); }
+    my_hop_id8: [8] u8; prev_pk32: [32] u8; next_pk32: [32] u8;
+    prev_hop8: [8] u8; next_hop8: [8] u8;
+    has_prev_hop := prev_hop_hex.count == 16;
+
+    if !hp2p_hex_decode_exact(hop_sec_hex, hop_sec32[..], 32) ||
+       !hp2p_hex_decode_exact(hop_id_hex, my_hop_id8[..], 8) ||
+       !hp2p_hex_decode_exact(prev_pk_hex_s, prev_pk32[..], 32) ||
+       !hp2p_hex_decode_exact(next_pk_hex_s, next_pk32[..], 32) ||
+       !hp2p_hex_decode_exact(next_hop_hex, next_hop8[..], 8) {
+      tool_errln("p2p infer-blind relay: invalid hex key or hop ID");
+      return 2;
+    }
+    if has_prev_hop && !hp2p_hex_decode_exact(prev_hop_hex, prev_hop8[..], 8) {
+      tool_errln("p2p infer-blind relay: invalid --prev-hop-id-hex");
+      return 2;
+    }
+    nh_b: [64] u8; nh_n: [1] int; next_ip4: [4] u8;
+    next_port := htun_parse_host_port(next_addr_s, nh_b[..], nh_n[..]);
+    if next_port <= 0 || !htun_parse_ipv4(cast(string) nh_b[0..<nh_n[0]], next_ip4[..]) {
+      tool_errln("p2p infer-blind relay: invalid --next-addr");
+      return 2;
+    }
+    next_ep := udp_ep4(next_ip4[0], next_ip4[1], next_ip4[2], next_ip4[3], next_port);
+
+    audit[0].nhop_id = hs_set(audit[0].my_hop_id_hex[..], hop_id_hex);
+    audit[0].nprev_pk = hs_set(audit[0].prev_pk_hex[..], prev_pk_hex_s);
+    audit[0].nnext_pk = hs_set(audit[0].next_pk_hex[..], next_pk_hex_s);
+
+    udp_fd := cxudp2_bind(CXSOCK_IPV4, listen_port, 1);
+    if udp_fd < 0 { tool_errln("p2p infer-blind relay: UDP bind failed"); return 1; }
+    defer { _ = cxudp2_close(udp_fd); }
+    bound_port := cxudp2_port(udp_fd);
+
+    if addr_file.count > 0 {
+      ab: [512] u8; ao: [1] Jo; jo_start(ao[..], ab[..]);
+      jo_obj(ao[..]);
+      jo_key(ao[..], "role"); jo_str(ao[..], "relay");
+      jo_key(ao[..], "udpPort"); jo_int(ao[..], bound_port);
+      jo_key(ao[..], "ppPkHex"); jo_str(ao[..], cast(string) pp_pk_hex[..]);
+      jo_end(ao[..]);
+      _ = fs_replace_durable(addr_file, cast(string) ab[0..<ao[0].n]);
+    }
+    hp2p_ib_write_audit_json(audit[..], audit_file);
+
+    now_us := cxsock_now_ms() * 1000;
+    prev_link: [1] PpLiveLink; next_link: [1] PpLiveLink;
+    prev_tx: [P2P_UTP_RING_LEN] u8; prev_rx: [P2P_UTP_RING_LEN] u8;
+    next_tx: [P2P_UTP_RING_LEN] u8; next_rx: [P2P_UTP_RING_LEN] u8;
+    if !pp_live_init(prev_link[..], pp_sk32[..], prev_pk32[..], P2P_ALPN_INFER, 11000 + (bound_port & 1023), now_us) ||
+       !pp_live_init(next_link[..], pp_sk32[..], next_pk32[..], P2P_ALPN_INFER, 12000 + (bound_port & 1023), now_us) {
+      return 1;
+    }
+
+    syn_pkt: [128] u8;
+    sn := bt_utp_start_connect(next_link[0].carrier[0].utp[..], now_us, syn_pkt[..]);
+    if sn > 0 { _ = udp_send_ep(udp_fd, next_ep, syn_pkt[0..<sn]); }
+
+    has_prev_ep: [1] bool;
+    prev_ep: [1] UdpEndpoint;
+    rcache: [1] PqSphinxReplayCache;
+    cell_in: [PQ_SPHINX_CELL_2048] u8;
+    cell_out: [PQ_SPHINX_CELL_2048] u8;
+    deadline_ms := cxsock_now_ms() + timeout_s * 1000;
+    _ = cxterm_watch();
+
+    while cxterm_stopped() == 0 && cxsock_now_ms() < deadline_ms {
+      hp2p_ib_pump_udp(
+        udp_fd,
+        true, prev_link[..], prev_tx[..], prev_rx[..], has_prev_ep[..], prev_ep[..],
+        true, next_link[..], next_tx[..], next_rx[..], next_ep,
+        audit[..]
+      );
+      moved := false;
+      if next_link[0].carrier[0].utp[0].state == BT_UTP_CONNECTED {
+        for _: 0..<16 {
+          cn := pp_live_recv_sphinx_cell_utp(prev_link[..], cell_in[..]);
+          if cn != PQ_SPHINX_CELL_2048 { break; }
+          moved = true;
+          dir := hp2p_ib_relay_process_cell(
+            hop_sec32[..], rcache[..], has_prev_hop, prev_hop8[..], next_hop8[..],
+            true, tamper_fwd, tamper_ret, cell_in[..], cell_out[..], audit[..]
+          );
+          if dir == 1 { _ = pp_live_send_sphinx_cell_utp(next_link[..], next_tx[..], cell_out[..]); }
+          else if dir == 2 { _ = pp_live_send_sphinx_cell_utp(prev_link[..], prev_tx[..], cell_out[..]); }
+          hp2p_ib_write_audit_json(audit[..], audit_file);
+        }
+      }
+      if prev_link[0].carrier[0].utp[0].state == BT_UTP_CONNECTED && has_prev_ep[0] {
+        for _: 0..<16 {
+          cn2 := pp_live_recv_sphinx_cell_utp(next_link[..], cell_in[..]);
+          if cn2 != PQ_SPHINX_CELL_2048 { break; }
+          moved = true;
+          dir2 := hp2p_ib_relay_process_cell(
+            hop_sec32[..], rcache[..], has_prev_hop, prev_hop8[..], next_hop8[..],
+            false, tamper_fwd, tamper_ret, cell_in[..], cell_out[..], audit[..]
+          );
+          if dir2 == 2 { _ = pp_live_send_sphinx_cell_utp(prev_link[..], prev_tx[..], cell_out[..]); }
+          else if dir2 == 1 { _ = pp_live_send_sphinx_cell_utp(next_link[..], next_tx[..], cell_out[..]); }
+          hp2p_ib_write_audit_json(audit[..], audit_file);
+        }
+      }
+      if moved {
+        hp2p_ib_pump_udp(
+          udp_fd,
+          true, prev_link[..], prev_tx[..], prev_rx[..], has_prev_ep[..], prev_ep[..],
+          true, next_link[..], next_tx[..], next_rx[..], next_ep,
+          audit[..]
+        );
+      } else {
+        _ = cxproc_sleep_ms(1);
+      }
+    }
+    hp2p_ib_write_audit_json(audit[..], audit_file);
+    return 0;
+  }
+
+  // ---------------- Role 2: Exit Pylon (`exit_pylon` -> 127.0.0.1:<upstream_port>) ----------------
+  if role == "exit" {
+    hop_sec_hex := args_value(args, "--hop-secret-hex", "");
+    hop_id_hex := args_value(args, "--hop-id-hex", "");
+    prev_pk_hex_s := args_value(args, "--prev-peer-pk-hex", "");
+    prev_hop_hex := args_value(args, "--prev-hop-id-hex", "");
+    upstream_port := hs_atoi(args_value(args, "--upstream-port", "8093"));
+
+    hop_sec32: [32] u8;
+    defer { secure_zero(hop_sec32[..]); }
+    my_hop_id8: [8] u8; prev_pk32: [32] u8; prev_hop8: [8] u8;
+    if upstream_port <= 0 || upstream_port > 65535 ||
+       !hp2p_hex_decode_exact(hop_sec_hex, hop_sec32[..], 32) ||
+       !hp2p_hex_decode_exact(hop_id_hex, my_hop_id8[..], 8) ||
+       !hp2p_hex_decode_exact(prev_pk_hex_s, prev_pk32[..], 32) ||
+       !hp2p_hex_decode_exact(prev_hop_hex, prev_hop8[..], 8) {
+      tool_errln("p2p infer-blind exit: invalid arguments");
+      return 2;
+    }
+    audit[0].nhop_id = hs_set(audit[0].my_hop_id_hex[..], hop_id_hex);
+    audit[0].nprev_pk = hs_set(audit[0].prev_pk_hex[..], prev_pk_hex_s);
+
+    udp_fd := cxudp2_bind(CXSOCK_IPV4, listen_port, 1);
+    if udp_fd < 0 { tool_errln("p2p infer-blind exit: UDP bind failed"); return 1; }
+    defer { _ = cxudp2_close(udp_fd); }
+    bound_port := cxudp2_port(udp_fd);
+
+    if addr_file.count > 0 {
+      ab: [512] u8; ao: [1] Jo; jo_start(ao[..], ab[..]);
+      jo_obj(ao[..]);
+      jo_key(ao[..], "role"); jo_str(ao[..], "exit");
+      jo_key(ao[..], "udpPort"); jo_int(ao[..], bound_port);
+      jo_key(ao[..], "ppPkHex"); jo_str(ao[..], cast(string) pp_pk_hex[..]);
+      jo_end(ao[..]);
+      _ = fs_replace_durable(addr_file, cast(string) ab[0..<ao[0].n]);
+    }
+    hp2p_ib_write_audit_json(audit[..], audit_file);
+
+    now_us := cxsock_now_ms() * 1000;
+    prev_link: [1] PpLiveLink; empty_next: [1] PpLiveLink;
+    prev_tx: [P2P_UTP_RING_LEN] u8; prev_rx: [P2P_UTP_RING_LEN] u8;
+    empty_ring: [1] u8;
+    dummy_ep := udp_ep4(127, 0, 0, 1, 0);
+    if !pp_live_init(prev_link[..], pp_sk32[..], prev_pk32[..], P2P_ALPN_INFER, 13000 + (bound_port & 1023), now_us) {
+      return 1;
+    }
+
+    has_prev_ep: [1] bool;
+    prev_ep: [1] UdpEndpoint;
+    rcache: [1] PqSphinxReplayCache;
+    asm: [1] Hp2pIbAssembly;
+    cell_in: [PQ_SPHINX_CELL_2048] u8;
+    deadline_ms := cxsock_now_ms() + timeout_s * 1000;
+    _ = cxterm_watch();
+
+    while cxterm_stopped() == 0 && cxsock_now_ms() < deadline_ms {
+      hp2p_ib_pump_udp(
+        udp_fd,
+        true, prev_link[..], prev_tx[..], prev_rx[..], has_prev_ep[..], prev_ep[..],
+        false, empty_next[..], empty_ring[..], empty_ring[..], dummy_ep,
+        audit[..]
+      );
+      moved := false;
+      for _: 0..<16 {
+        cn := pp_live_recv_sphinx_cell_utp(prev_link[..], cell_in[..]);
+        if cn != PQ_SPHINX_CELL_2048 { break; }
+        moved = true;
+        st := hp2p_ib_exit_ingest_cell(hop_sec32[..], rcache[..], prev_hop8[..], cell_in[..], asm[..], audit[..]);
+        hp2p_ib_write_audit_json(audit[..], audit_file);
+        if st == 1 {
+          _ = hp2p_ib_exit_serve_upstream(
+            udp_fd, upstream_port, prev_link[..], prev_tx[..], prev_rx[..],
+            has_prev_ep[..], prev_ep[..], asm[..], audit[..]
+          );
+          secure_zero(asm[0].body[..]);
+          asm[0].active = false;
+          audit[0].requests_completed += 1;
+          hp2p_ib_write_audit_json(audit[..], audit_file);
+        }
+      }
+      if max_reqs > 0 && audit[0].requests_completed >= max_reqs && hp2p_ib_utp_all_acked(prev_link[0].carrier[..]) {
+        break;
+      }
+      if !moved { _ = cxproc_sleep_ms(1); }
+    }
+    hp2p_ib_write_audit_json(audit[..], audit_file);
+    return 0;
+  }
+
+  // ---------------- Role 3: Client Ingress Bridge (`oaciClient.ts` @blind) ----------------
+  if role == "client" {
+    route_file := args_value(args, "--route-file", "");
+    http_port := hs_atoi(args_value(args, "--http-port", "0"));
+    req_timeout_ms := hs_atoi(args_value(args, "--req-timeout-ms", "8000"));
+    if req_timeout_ms < 200 { req_timeout_ms = 8000; }
+
+    rbuf: [8192] u8;
+    rn := fs_read(route_file, rbuf[..]);
+    rcfg: [1] Hp2pIbRouteConfig;
+    if rn <= 0 || !hp2p_ib_parse_route_json(cast(string) rbuf[0..<rn], rcfg[..]) {
+      tool_errln("p2p infer-blind client: invalid --route-file");
+      return 2;
+    }
+    defer {
+      secure_zero(rcfg[0].sess_secret[..]);
+      secure_zero(rcfg[0].fwd.hop_secrets[..]);
+      secure_zero(rcfg[0].ret.hop_secrets[..]);
+    }
+    audit[0].nnext_pk = hs_set(audit[0].next_pk_hex[..], cast(string) rcfg[0].entry_peer_pk_hex[..]);
+
+    udp_fd := cxudp2_bind(CXSOCK_IPV4, listen_port, 1);
+    if udp_fd < 0 { tool_errln("p2p infer-blind client: UDP bind failed"); return 1; }
+    defer { _ = cxudp2_close(udp_fd); }
+    bound_udp := cxudp2_port(udp_fd);
+
+    http_listen := cxsock_listen(http_port);
+    if http_listen < 0 { tool_errln("p2p infer-blind client: HTTP listen failed"); return 1; }
+    defer { _ = cxsock_close(http_listen); }
+    bound_http := cxsock_port(http_listen);
+
+    if addr_file.count > 0 {
+      ab: [512] u8; ao: [1] Jo; jo_start(ao[..], ab[..]);
+      jo_obj(ao[..]);
+      jo_key(ao[..], "role"); jo_str(ao[..], "client");
+      jo_key(ao[..], "udpPort"); jo_int(ao[..], bound_udp);
+      jo_key(ao[..], "httpPort"); jo_int(ao[..], bound_http);
+      jo_key(ao[..], "ppPkHex"); jo_str(ao[..], cast(string) pp_pk_hex[..]);
+      jo_end(ao[..]);
+      _ = fs_replace_durable(addr_file, cast(string) ab[0..<ao[0].n]);
+    }
+    hp2p_ib_write_audit_json(audit[..], audit_file);
+
+    entry_ep := udp_ep4(rcfg[0].entry_ip4[0], rcfg[0].entry_ip4[1], rcfg[0].entry_ip4[2], rcfg[0].entry_ip4[3], rcfg[0].entry_port);
+    now_us := cxsock_now_ms() * 1000;
+    next_link: [1] PpLiveLink; empty_prev: [1] PpLiveLink;
+    next_tx: [P2P_UTP_RING_LEN] u8; next_rx: [P2P_UTP_RING_LEN] u8;
+    empty_ring: [1] u8;
+    has_prev_ep: [1] bool; prev_ep: [1] UdpEndpoint;
+    if !pp_live_init(next_link[..], pp_sk32[..], rcfg[0].entry_peer_pk[..], P2P_ALPN_INFER, 14000 + (bound_udp & 1023), now_us) {
+      return 1;
+    }
+    syn_pkt: [128] u8;
+    sn := bt_utp_start_connect(next_link[0].carrier[0].utp[..], now_us, syn_pkt[..]);
+    if sn > 0 { _ = udp_send_ep(udp_fd, entry_ep, syn_pkt[0..<sn]); }
+
+    turn_counter: u64 = 0;
+    deadline_ms := cxsock_now_ms() + timeout_s * 1000;
+    _ = cxterm_watch();
+
+    while cxterm_stopped() == 0 && cxsock_now_ms() < deadline_ms {
+      hp2p_ib_pump_udp(
+        udp_fd,
+        false, empty_prev[..], empty_ring[..], empty_ring[..], has_prev_ep[..], prev_ep[..],
+        true, next_link[..], next_tx[..], next_rx[..], entry_ep,
+        audit[..]
+      );
+      cli_fd := cxsock_accept(http_listen, 2);
+      if cli_fd < 0 { continue; }
+
+      // Read local loopback HTTP request headers + body while keeping UDP uTP alive
+      req_raw: [HP2P_IB_HTTP_CAP] u8;
+      req_n := 0;
+      hdr_end := -1;
+      want_body := 0;
+      rd_dl := cxsock_now_ms() + 3000;
+      while cxsock_now_ms() < rd_dl {
+        hp2p_ib_pump_udp(
+          udp_fd,
+          false, empty_prev[..], empty_ring[..], empty_ring[..], has_prev_ep[..], prev_ep[..],
+          true, next_link[..], next_tx[..], next_rx[..], entry_ep,
+          audit[..]
+        );
+        rn2 := cxsock_read(cli_fd, 2);
+        if rn2 == CXSOCK_EOF || rn2 == CXSOCK_ERROR { break; }
+        if rn2 > 0 {
+          for i: 0..<rn2 {
+            if req_n < HP2P_IB_HTTP_CAP {
+              req_raw[req_n] = cast,trunc(u8) cxsock_byte(cli_fd, i);
+              req_n += 1;
+            }
+          }
+          if hdr_end < 0 {
+            hdr_end = hp2p_ib_find_hdr_end(req_raw[0..<req_n]);
+            if hdr_end > 0 {
+              cl := hp2p_ib_parse_content_length(req_raw[0..<hdr_end]);
+              want_body = ifx cl > 0 then cl else 0;
+            }
+          }
+          if hdr_end > 0 && req_n >= hdr_end + want_body { break; }
+        }
+      }
+
+      if hdr_end < 0 {
+        _ = cxsock_close(cli_fd);
+        continue;
+      }
+
+      // Fast loopback readiness probe (`GET /health`)
+      if req_n >= 11 && cast(string) req_raw[0..<11] == "GET /health" {
+        utp_ok := next_link[0].carrier[0].utp[0].state == BT_UTP_CONNECTED;
+        jb_h: [128] u8; oh: [1] Jo; jo_start(oh[..], jb_h[..]);
+        jo_obj(oh[..]);
+        jo_key(oh[..], "ok"); jo_bool(oh[..], true);
+        jo_key(oh[..], "utpConnected"); jo_bool(oh[..], utp_ok);
+        jo_end(oh[..]);
+        hb_h: [256] u8; dg_h: [24] u8; nh := 0;
+        nh = hs_cat(hb_h[..], nh, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: ");
+        nh = hs_cat(hb_h[..], nh, hs_itoa(oh[0].n, dg_h[..]));
+        nh = hs_cat(hb_h[..], nh, "\r\nConnection: close\r\n\r\n");
+        _ = hp2p_ib_tcp_write_all(cli_fd, hb_h[0..<nh], 1000);
+        _ = hp2p_ib_tcp_write_all(cli_fd, jb_h[0..<oh[0].n], 1000);
+        _ = cxsock_close(cli_fd);
+        continue;
+      }
+
+      // Wait up to 3s for entry uTP link if still shaking hands
+      hs_dl := cxsock_now_ms() + 3000;
+      while next_link[0].carrier[0].utp[0].state != BT_UTP_CONNECTED && cxsock_now_ms() < hs_dl {
+        hp2p_ib_pump_udp(
+          udp_fd,
+          false, empty_prev[..], empty_ring[..], empty_ring[..], has_prev_ep[..], prev_ep[..],
+          true, next_link[..], next_tx[..], next_rx[..], entry_ep,
+          audit[..]
+        );
+        _ = cxproc_sleep_ms(1);
+      }
+      if next_link[0].carrier[0].utp[0].state != BT_UTP_CONNECTED {
+        e503 := "HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"error\":\"entry_hop_not_ready\"}";
+        eb: [160] u8; for i: 0..<e503.count { eb[i] = e503[i]; }
+        _ = hp2p_ib_tcp_write_all(cli_fd, eb[0..<e503.count], 1000);
+        _ = cxsock_close(cli_fd);
+        continue;
+      }
+
+      // Parse incoming @blind JSON payload & strip local-only `return_token_hex` / `pace_interval_ms`
+      body_s := cast(string) req_raw[hdr_end ..< hdr_end + want_body];
+      jnodes: [512] JvNode; jdv: [1] Jv;
+      aad_n := -1; jcs_n := -1; env_n := -1;
+      if jv_parse(jdv[..], body_s, jnodes[..]) && jv_kind(jdv[0], 0) == JV_OBJECT {
+        aad_n = jv_get(jdv[0], 0, "routing_aad");
+        jcs_n = jv_get(jdv[0], 0, "routing_aad_jcs");
+        env_n = jv_get(jdv[0], 0, "oa3e_envelope_b64");
+      }
+      jcs_b: [4096] u8;
+      env_b: [98304] u8;
+      jcs_len := ifx jcs_n >= 0 then jv_str(jdv[0], jcs_n, jcs_b[..]) else -1;
+      env_len := ifx env_n >= 0 then jv_str(jdv[0], env_n, env_b[..]) else -1;
+      if aad_n < 0 || jcs_len <= 0 || env_len <= 0 {
+        e400 := "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: 31\r\nConnection: close\r\n\r\n{\"error\":\"invalid_blind_input\"}";
+        eb4: [160] u8; for i: 0..<e400.count { eb4[i] = e400[i]; }
+        _ = hp2p_ib_tcp_write_all(cli_fd, eb4[0..<e400.count], 1000);
+        _ = cxsock_close(cli_fd);
+        continue;
+      }
+
+      rtok32: [32] u8;
+      rtok_hex_b: [64] u8;
+      rtok_hex_n := jv_str(jdv[0], jv_get(jdv[0], 0, "return_token_hex"), rtok_hex_b[..]);
+      if rtok_hex_n != 64 || !hp2p_hex_decode_exact(cast(string) rtok_hex_b[..], rtok32[..], 32) {
+        _ = oaci_blind_derive_return_token(rcfg[0].sess_secret[..], 1, turn_counter, rtok32[..]);
+      }
+      turn_counter += 1;
+      pace_i := jv_int(jdv[0], jv_get(jdv[0], 0, "pace_interval_ms"), 50);
+      if pace_i < 10 { pace_i = 10; }
+      if pace_i > 500 { pace_i = 500; }
+
+      clean_body: [HP2P_IB_REQ_CAP] u8;
+      co: [1] Jo; jo_start(co[..], clean_body[..]);
+      jo_obj(co[..]);
+      jo_key(co[..], "routing_aad"); jo_raw(co[..], jv_raw(jdv[0], aad_n));
+      jo_key(co[..], "routing_aad_jcs"); jo_str(co[..], cast(string) jcs_b[0..<jcs_len]);
+      jo_key(co[..], "oa3e_envelope_b64"); jo_str(co[..], cast(string) env_b[0..<env_len]);
+      jo_end(co[..]);
+      clean_len := co[0].n;
+
+      // Set fresh unlinkable anonymous 8-byte return slot on the final return hop (`relay_1 -> client`)
+      anon_slot8: [8] u8;
+      _ = hp2p_ib_derive_anon_slot8(rtok32[..], anon_slot8[..]);
+      ret_route := rcfg[0].ret;
+      last_r := ret_route.hop_count - 1;
+      for j: 0..<8 { ret_route.next_hop_ids[last_r * 8 + j] = anon_slot8[j]; }
+
+      surbs: [HP2P_IB_MAX_SURBS] PqSphinxSurb;
+      ssecs: [HP2P_IB_MAX_SURBS] PqSphinxSurbSecret;
+      sused: [HP2P_IB_MAX_SURBS] bool;
+      for s: 0..<HP2P_IB_MAX_SURBS {
+        sseed: [32] u8;
+        _ = oaci_blind_derive_surb_seed(rtok32[..], cast(u32) s, sseed[..]);
+        _ = pq_sphinx_build_surb(
+          ret_route, rcfg[0].first_ret_hop_id[..], PQ_SPHINX_CELL_2048,
+          sseed[..], surbs[s ..< s + 1], ssecs[s ..< s + 1]
+        );
+        secure_zero(sseed[..]);
+      }
+      secure_zero(rtok32[..]);
+
+      // Drain any stale cells before starting this turn
+      stale_c: [PQ_SPHINX_CELL_2048] u8;
+      while pp_live_recv_sphinx_cell_utp(next_link[..], stale_c[..]) == PQ_SPHINX_CELL_2048 {}
+
+      req_seed_base: [32] u8;
+      req_tag8: [8] u8;
+      _ = cxrand_draw(req_seed_base[..], 32);
+      _ = cxrand_draw(req_tag8[..], 8);
+      seed_idx: u32 = 0;
+      cseed: [32] u8;
+      cell2k: [PQ_SPHINX_CELL_2048] u8;
+      fwd_sent := 0;
+
+      // 1. Emit 1 authenticated forward cover decoy cell (`CELL_TYPE_DECOY = 0x02`)
+      _ = hp2p_ib_derive_cell_seed(req_seed_base[..], seed_idx, cseed[..]); seed_idx += 1;
+      if oaci_blind_wrap_forward_decoy(rcfg[0].fwd, PQ_SPHINX_CELL_2048, cseed[..], cell2k[..]) == PQ_SPHINX_OK {
+        _ = pp_live_send_sphinx_cell_utp(next_link[..], next_tx[..], cell2k[..]);
+        audit[0].fwd_cells += 1;
+        fwd_sent += 1;
+      }
+
+      // 2. Emit Cell 0 via `#authority oaci_blind_wrap_request` ("OF" + 6 SURBs + first <= 400 B)
+      head_take := ifx clean_len > HP2P_IB_HEAD_CHUNK then HP2P_IB_HEAD_CHUNK else clean_len;
+      rem_bytes := clean_len - head_take;
+      cont_cnt := (rem_bytes + HP2P_IB_CONT_CHUNK - 1) / HP2P_IB_CONT_CHUNK;
+
+      of_pay: [18 + HP2P_IB_HEAD_CHUNK] u8;
+      of_pay[0] = 'O'; of_pay[1] = 'F';
+      for i: 0..<8 { of_pay[2 + i] = req_tag8[i]; }
+      of_pay[10] = cast,trunc(u8) (cont_cnt >> 8);
+      of_pay[11] = cast,trunc(u8) cont_cnt;
+      of_pay[12] = 0;
+      of_pay[13] = cast,trunc(u8) HP2P_IB_EXTRA_SURB_CELLS;
+      p2p_blob_be32_put(of_pay[..], 14, cast(u32) clean_len);
+      for i: 0..<head_take { of_pay[18 + i] = clean_body[i]; }
+
+      _ = hp2p_ib_derive_cell_seed(req_seed_base[..], seed_idx, cseed[..]); seed_idx += 1;
+      if oaci_blind_wrap_request(
+        rcfg[0].fwd, PQ_SPHINX_CELL_2048, cseed[..], OACI_FLAG_PACED_STREAM,
+        cast(u16) pace_i, surbs[0..<6], 6, of_pay[0 ..< 18 + head_take], cell2k[..]
+      ) == PQ_SPHINX_OK {
+        if tamper_fwd >= 0 && fwd_sent == tamper_fwd { cell2k[500] ^= 0x01; }
+        _ = pp_live_send_sphinx_cell_utp(next_link[..], next_tx[..], cell2k[..]);
+        audit[0].fwd_cells += 1;
+        fwd_sent += 1;
+      }
+
+      // 3. Emit 7 extra SURB refill cells ("OS", 6 SURBs each -> 48 total)
+      for bidx: 0..<HP2P_IB_EXTRA_SURB_CELLS {
+        os_pay: [12 + HP2P_IB_SURBS_PER_CELL * PQ_SPHINX_SURB_WIRE_LEN] u8;
+        os_pay[0] = 'O'; os_pay[1] = 'S';
+        for i: 0..<8 { os_pay[2 + i] = req_tag8[i]; }
+        os_pay[10] = cast,trunc(u8) bidx;
+        os_pay[11] = cast,trunc(u8) HP2P_IB_SURBS_PER_CELL;
+        sbase := 6 + bidx * HP2P_IB_SURBS_PER_CELL;
+        for s: 0..<HP2P_IB_SURBS_PER_CELL {
+          _ = pq_sphinx_surb_encode(surbs[sbase + s], os_pay[12 + s * PQ_SPHINX_SURB_WIRE_LEN ..< 12 + (s + 1) * PQ_SPHINX_SURB_WIRE_LEN]);
+        }
+        _ = hp2p_ib_derive_cell_seed(req_seed_base[..], seed_idx, cseed[..]); seed_idx += 1;
+        if pq_sphinx_wrap(rcfg[0].fwd, PQ_SPHINX_CELL_2048, cseed[..], CELL_TYPE_DATA, os_pay[..], cell2k[..]) == PQ_SPHINX_OK {
+          if tamper_fwd >= 0 && fwd_sent == tamper_fwd { cell2k[500] ^= 0x01; }
+          while pp_live_send_sphinx_cell_utp(next_link[..], next_tx[..], cell2k[..]) <= 0 {
+            hp2p_ib_pump_udp(
+              udp_fd,
+              false, empty_prev[..], empty_ring[..], empty_ring[..], has_prev_ep[..], prev_ep[..],
+              true, next_link[..], next_tx[..], next_rx[..], entry_ep,
+              audit[..]
+            );
+            _ = cxproc_sleep_ms(1);
+          }
+          audit[0].fwd_cells += 1;
+          fwd_sent += 1;
+        }
+      }
+
+      // 4. Emit request body continuation cells ("OC")
+      for fidx: 0..<cont_cnt {
+        src_off := head_take + fidx * HP2P_IB_CONT_CHUNK;
+        ftake := clean_len - src_off;
+        if ftake > HP2P_IB_CONT_CHUNK { ftake = HP2P_IB_CONT_CHUNK; }
+        oc_pay: [14 + HP2P_IB_CONT_CHUNK] u8;
+        oc_pay[0] = 'O'; oc_pay[1] = 'C';
+        for i: 0..<8 { oc_pay[2 + i] = req_tag8[i]; }
+        oc_pay[10] = cast,trunc(u8) (fidx >> 8);
+        oc_pay[11] = cast,trunc(u8) fidx;
+        oc_pay[12] = cast,trunc(u8) (ftake >> 8);
+        oc_pay[13] = cast,trunc(u8) ftake;
+        for i: 0..<ftake { oc_pay[14 + i] = clean_body[src_off + i]; }
+        _ = hp2p_ib_derive_cell_seed(req_seed_base[..], seed_idx, cseed[..]); seed_idx += 1;
+        if pq_sphinx_wrap(rcfg[0].fwd, PQ_SPHINX_CELL_2048, cseed[..], CELL_TYPE_DATA, oc_pay[0 ..< 14 + ftake], cell2k[..]) == PQ_SPHINX_OK {
+          if tamper_fwd >= 0 && fwd_sent == tamper_fwd { cell2k[500] ^= 0x01; }
+          while pp_live_send_sphinx_cell_utp(next_link[..], next_tx[..], cell2k[..]) <= 0 {
+            hp2p_ib_pump_udp(
+              udp_fd,
+              false, empty_prev[..], empty_ring[..], empty_ring[..], has_prev_ep[..], prev_ep[..],
+              true, next_link[..], next_tx[..], next_rx[..], entry_ep,
+              audit[..]
+            );
+            _ = cxproc_sleep_ms(1);
+          }
+          audit[0].fwd_cells += 1;
+          fwd_sent += 1;
+        }
+      }
+      secure_zero(clean_body[..]);
+      secure_zero(req_seed_base[..]);
+      secure_zero(cseed[..]);
+
+      // 5. Pump UDP & open single-use SURB reply cells, streaming chunked SSE to local caller!
+      hint_cur: [1] int;
+      headers_sent := false;
+      stream_status := 200;
+      pending_decoys := 0;
+      expected_sr_seq := 0;
+      err_body: [16384] u8;
+      err_len := 0;
+      turn_done := false;
+      turn_failed := false;
+      turn_dl := cxsock_now_ms() + req_timeout_ms;
+
+      decoy_sse := "data: {\"type\":\"decoy\",\"cell_type\":2,\"surb_authenticated\":true}\n\n";
+      decoy_b: [64] u8;
+      for i: 0..<decoy_sse.count { decoy_b[i] = decoy_sse[i]; }
+
+      while !turn_done && !turn_failed && cxsock_now_ms() < turn_dl {
+        hp2p_ib_pump_udp(
+          udp_fd,
+          false, empty_prev[..], empty_ring[..], empty_ring[..], has_prev_ep[..], prev_ep[..],
+          true, next_link[..], next_tx[..], next_rx[..], entry_ep,
+          audit[..]
+        );
+        got_any := false;
+        for _: 0..<16 {
+          rn_c := pp_live_recv_sphinx_cell_utp(next_link[..], cell2k[..]);
+          if rn_c != PQ_SPHINX_CELL_2048 { break; }
+          got_any = true;
+          audit[0].ret_cells += 1;
+          ctype_o: [1] u8;
+          spay: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+          plen := hp2p_ib_client_open_surb_cell(
+            ssecs[..], sused[..], HP2P_IB_MAX_SURBS, hint_cur[..],
+            cell2k[..], ctype_o[..], spay[..], audit[..]
+          );
+          if plen < 0 {
+            turn_failed = true;
+            break;
+          }
+          if ctype_o[0] == CELL_TYPE_DECOY {
+            if plen != 0 {
+              audit[0].tampered_rejected += 1;
+              turn_failed = true;
+              break;
+            }
+            if headers_sent && stream_status == 200 {
+              if !hp2p_ib_tcp_write_http_chunk(cli_fd, decoy_b[..], 1000) {
+                turn_failed = true;
+                break;
+              }
+            } else {
+              pending_decoys += 1;
+            }
+            continue;
+          }
+
+          if plen < 8 || spay[0] != 'S' || spay[1] != 'R' {
+            audit[0].tampered_rejected += 1;
+            turn_failed = true;
+            break;
+          }
+          st_code := (cast(int) spay[2] << 8) | cast(int) spay[3];
+          seq_no := (cast(int) spay[4] << 8) | cast(int) spay[5];
+          fl_b := spay[6];
+          want_rcpt := (fl_b & HP2P_IB_SR_FLAG_RECEIPT) != 0;
+          if seq_no != expected_sr_seq || (want_rcpt != (ctype_o[0] == CELL_TYPE_RECEIPT)) {
+            audit[0].tampered_rejected += 1;
+            turn_failed = true;
+            break;
+          }
+          expected_sr_seq += 1;
+
+          if !headers_sent {
+            headers_sent = true;
+            stream_status = st_code;
+            if st_code == 200 {
+              h200 := "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-cache\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n";
+              h200_b: [160] u8;
+              for i: 0..<h200.count { h200_b[i] = h200[i]; }
+              if !hp2p_ib_tcp_write_all(cli_fd, h200_b[0..<h200.count], 1000) {
+                turn_failed = true;
+                break;
+              }
+              for di: 0..<pending_decoys {
+                if !hp2p_ib_tcp_write_http_chunk(cli_fd, decoy_b[..], 1000) {
+                  turn_failed = true;
+                  break;
+                }
+              }
+              pending_decoys = 0;
+            }
+          }
+
+          if turn_failed { break; }
+          if stream_status == 200 {
+            if plen > 8 {
+              if !hp2p_ib_tcp_write_http_chunk(cli_fd, spay[8..<plen], 2000) {
+                turn_failed = true;
+                break;
+              }
+            }
+          } else {
+            for i: 8..<plen {
+              if err_len < err_body.count {
+                err_body[err_len] = spay[i];
+                err_len += 1;
+              }
+            }
+          }
+
+          if (fl_b & HP2P_IB_SR_FLAG_END) != 0 {
+            if stream_status == 200 {
+              end_chk := [5] u8.['0', '\r', '\n', '\r', '\n'];
+              _ = hp2p_ib_tcp_write_all(cli_fd, end_chk[..], 1000);
+            } else {
+              eh_b: [256] u8; dg_e: [24] u8; en := 0;
+              en = hs_cat(eh_b[..], en, "HTTP/1.1 ");
+              en = hs_cat(eh_b[..], en, hs_itoa(stream_status, dg_e[..]));
+              en = hs_cat(eh_b[..], en, " Error\r\nContent-Type: application/json\r\nContent-Length: ");
+              en = hs_cat(eh_b[..], en, hs_itoa(err_len, dg_e[..]));
+              en = hs_cat(eh_b[..], en, "\r\nConnection: close\r\n\r\n");
+              _ = hp2p_ib_tcp_write_all(cli_fd, eh_b[0..<en], 1000);
+              if err_len > 0 { _ = hp2p_ib_tcp_write_all(cli_fd, err_body[0..<err_len], 1000); }
+            }
+            audit[0].requests_completed += 1;
+            turn_done = true;
+            break;
+          }
+        }
+        if !got_any && !turn_done && !turn_failed { _ = cxproc_sleep_ms(1); }
+      }
+
+      if !turn_done && !headers_sent {
+        e502 := "HTTP/1.1 502 Bad Gateway\r\nContent-Type: application/json\r\nContent-Length: 43\r\nConnection: close\r\n\r\n{\"error\":\"blind_route_timeout_or_tampered\"}";
+        eb5: [160] u8;
+        for i: 0..<e502.count { eb5[i] = e502[i]; }
+        _ = hp2p_ib_tcp_write_all(cli_fd, eb5[0..<e502.count], 1000);
+      }
+      pq_sphinx_surb_secret_wipe(ssecs[..]);
+      _ = cxsock_close(cli_fd);
+      hp2p_ib_write_audit_json(audit[..], audit_file);
+      if max_reqs > 0 && audit[0].requests_completed >= max_reqs { break; }
+    }
+    hp2p_ib_write_audit_json(audit[..], audit_file);
+    return 0;
+  }
+
+  tool_errln("usage: openagents-host p2p infer-blind --role relay|exit|client|derive-key ...");
+  return 2;
+}
+
+#test "host-p2p: OACI PQ3 3-hop PQ-Sphinx infer-blind relay, exit assembly, SURB decoy/receipt, and tamper fail-closed" #steps 300000000 {
+  // Build deterministic 3-hop forward route (r1 -> r2 -> exit) and 2-hop return SURB route (r2 -> r1 -> client)
+  r1_id := [8] u8.[0x11, 0x01, 0, 0, 0, 0, 0, 1];
+  r2_id := [8] u8.[0x22, 0x02, 0, 0, 0, 0, 0, 2];
+  ex_id := [8] u8.[0x33, 0x03, 0, 0, 0, 0, 0, 3];
+
+  r1_sec: [32] u8; r2_sec: [32] u8; ex_sec: [32] u8; sess_sec: [32] u8;
+  for i: 0..<32 {
+    r1_sec[i] = cast(u8) (0x10 + i);
+    r2_sec[i] = cast(u8) (0x30 + i);
+    ex_sec[i] = cast(u8) (0x50 + i);
+    sess_sec[i] = cast(u8) (0x70 + i);
+  }
+
+  fwd: PqSphinxRoute; fwd.hop_count = 3;
+  fwd.hop_epochs[0] = 101; fwd.hop_epochs[1] = 102; fwd.hop_epochs[2] = 103;
+  for i: 0..<32 {
+    fwd.hop_secrets[i] = r1_sec[i];
+    fwd.hop_secrets[32 + i] = r2_sec[i];
+    fwd.hop_secrets[64 + i] = ex_sec[i];
+  }
+  for i: 0..<8 {
+    fwd.next_hop_ids[i] = r2_id[i];
+    fwd.next_hop_ids[8 + i] = ex_id[i];
+  }
+
+  rtok: [32] u8; anon_slot: [8] u8;
+  #assert oaci_blind_derive_return_token(sess_sec[..], 1, 0, rtok[..]);
+  #assert hp2p_ib_derive_anon_slot8(rtok[..], anon_slot[..]);
+
+  ret: PqSphinxRoute; ret.hop_count = 2;
+  ret.hop_epochs[0] = 201; ret.hop_epochs[1] = 202;
+  for i: 0..<32 {
+    ret.hop_secrets[i] = r2_sec[i];
+    ret.hop_secrets[32 + i] = r1_sec[i];
+  }
+  for i: 0..<8 {
+    ret.next_hop_ids[i] = r1_id[i];
+    ret.next_hop_ids[8 + i] = anon_slot[i];
+  }
+
+  surbs: [6] PqSphinxSurb; ssecs: [6] PqSphinxSurbSecret; sused: [6] bool;
+  for s: 0..<6 {
+    ss: [32] u8;
+    #assert oaci_blind_derive_surb_seed(rtok[..], cast(u32) s, ss[..]);
+    #assert pq_sphinx_build_surb(ret, r2_id[..], PQ_SPHINX_CELL_2048, ss[..], surbs[s ..< s + 1], ssecs[s ..< s + 1]) == PQ_SPHINX_OK;
+  }
+
+  r1_cache: [1] PqSphinxReplayCache; r2_cache: [1] PqSphinxReplayCache; ex_cache: [1] PqSphinxReplayCache;
+  r1_aud: [1] Hp2pIbAudit; r2_aud: [1] Hp2pIbAudit; ex_aud: [1] Hp2pIbAudit; cli_aud: [1] Hp2pIbAudit;
+  asm: [1] Hp2pIbAssembly;
+  empty8: [8] u8;
+  c0: [PQ_SPHINX_CELL_2048] u8; c1: [PQ_SPHINX_CELL_2048] u8; c2: [PQ_SPHINX_CELL_2048] u8;
+
+  // 1. Forward decoy cell traverses client -> r1 -> r2 -> exit and is cleanly discarded
+  seed_d: [32] u8; #assert hp2p_ib_derive_cell_seed(sess_sec[..], 0, seed_d[..]);
+  #assert oaci_blind_wrap_forward_decoy(fwd, PQ_SPHINX_CELL_2048, seed_d[..], c0[..]) == PQ_SPHINX_OK;
+  #assert hp2p_ib_relay_process_cell(r1_sec[..], r1_cache[..], false, empty8[..], r2_id[..], true, -1, -1, c0[..], c1[..], r1_aud[..]) == 1;
+  // Replay of same cell at r1 fails closed!
+  #assert hp2p_ib_relay_process_cell(r1_sec[..], r1_cache[..], false, empty8[..], r2_id[..], true, -1, -1, c0[..], c2[..], r1_aud[..]) == -2;
+  #assert r1_aud[0].replay_rejected == 1;
+  #assert hp2p_ib_relay_process_cell(r2_sec[..], r2_cache[..], true, r1_id[..], ex_id[..], true, -1, -1, c1[..], c2[..], r2_aud[..]) == 1;
+  #assert hp2p_ib_exit_ingest_cell(ex_sec[..], ex_cache[..], r2_id[..], c2[..], asm[..], ex_aud[..]) == 0;
+  #assert ex_aud[0].fwd_decoys == 1;
+
+  // 2. Multi-cell blinded OACI request ("OF" + 1 "OC" continuation) -> exit reassembles exact 600 B body
+  full_req: [600] u8;
+  for i: 0..<600 { full_req[i] = cast,trunc(u8) ((i * 3 + 17) & 255); }
+  rtag := [8] u8.[1, 2, 3, 4, 5, 6, 7, 8];
+  of_pay: [18 + 400] u8;
+  of_pay[0] = 'O'; of_pay[1] = 'F';
+  for i: 0..<8 { of_pay[2 + i] = rtag[i]; }
+  of_pay[11] = 1; // 1 continuation cell, 0 extra surb cells
+  p2p_blob_be32_put(of_pay[..], 14, 600);
+  for i: 0..<400 { of_pay[18 + i] = full_req[i]; }
+
+  seed1: [32] u8; #assert hp2p_ib_derive_cell_seed(sess_sec[..], 1, seed1[..]);
+  #assert oaci_blind_wrap_request(fwd, PQ_SPHINX_CELL_2048, seed1[..], OACI_FLAG_PACED_STREAM, 50, surbs[..], 6, of_pay[..], c0[..]) == PQ_SPHINX_OK;
+  #assert hp2p_ib_relay_process_cell(r1_sec[..], r1_cache[..], false, empty8[..], r2_id[..], true, -1, -1, c0[..], c1[..], r1_aud[..]) == 1;
+  #assert hp2p_ib_relay_process_cell(r2_sec[..], r2_cache[..], true, r1_id[..], ex_id[..], true, -1, -1, c1[..], c2[..], r2_aud[..]) == 1;
+  #assert hp2p_ib_exit_ingest_cell(ex_sec[..], ex_cache[..], r2_id[..], c2[..], asm[..], ex_aud[..]) == 0;
+
+  oc_pay: [14 + 200] u8;
+  oc_pay[0] = 'O'; oc_pay[1] = 'C';
+  for i: 0..<8 { oc_pay[2 + i] = rtag[i]; }
+  oc_pay[12] = 0; oc_pay[13] = 200;
+  for i: 0..<200 { oc_pay[14 + i] = full_req[400 + i]; }
+  seed2: [32] u8; #assert hp2p_ib_derive_cell_seed(sess_sec[..], 2, seed2[..]);
+  #assert pq_sphinx_wrap(fwd, PQ_SPHINX_CELL_2048, seed2[..], CELL_TYPE_DATA, oc_pay[..], c0[..]) == PQ_SPHINX_OK;
+  #assert hp2p_ib_relay_process_cell(r1_sec[..], r1_cache[..], false, empty8[..], r2_id[..], true, -1, -1, c0[..], c1[..], r1_aud[..]) == 1;
+  #assert hp2p_ib_relay_process_cell(r2_sec[..], r2_cache[..], true, r1_id[..], ex_id[..], true, -1, -1, c1[..], c2[..], r2_aud[..]) == 1;
+  // Verify 1-bit forward tamper at exit fails closed BEFORE valid cell arrives
+  c2_bad := c2; c2_bad[500] ^= 0x01;
+  #assert hp2p_ib_exit_ingest_cell(ex_sec[..], ex_cache[..], r2_id[..], c2_bad[..], asm[..], ex_aud[..]) == -1;
+  #assert ex_aud[0].tampered_rejected == 1;
+  // Valid continuation completes assembly
+  #assert hp2p_ib_exit_ingest_cell(ex_sec[..], ex_cache[..], r2_id[..], c2[..], asm[..], ex_aud[..]) == 1;
+  #assert asm[0].total_body_len == 600 && asm[0].nsurbs == 6;
+  for i: 0..<600 { #assert asm[0].body[i] == full_req[i]; }
+
+  // 3. Return SURBs: 1 DECOY + 1 DATA + 1 RECEIPT traverse exit -> r2 -> r1 -> client
+  scur: [1] int; hcur: [1] int; ctype_o: [1] u8; spay: [PQ_SPHINX_MAX_PAYLOAD_2048] u8;
+  #assert hp2p_ib_exit_pack_surb_decoy(asm[..], scur[..], c0[..], ex_aud[..]);
+  #assert hp2p_ib_relay_process_cell(r2_sec[..], r2_cache[..], true, r1_id[..], ex_id[..], false, -1, -1, c0[..], c1[..], r2_aud[..]) == 2;
+  #assert hp2p_ib_relay_process_cell(r1_sec[..], r1_cache[..], false, empty8[..], r2_id[..], false, -1, -1, c1[..], c2[..], r1_aud[..]) == 2;
+  #assert hp2p_ib_client_open_surb_cell(ssecs[..], sused[..], 6, hcur[..], c2[..], ctype_o[..], spay[..], cli_aud[..]) == 0;
+  #assert ctype_o[0] == CELL_TYPE_DECOY && cli_aud[0].surb_decoy_discarded == 1;
+
+  rcpt_sse := "data: {\"type\":\"blind_usage\"}\n\n";
+  rcpt_b: [30] u8; for i: 0..<rcpt_sse.count { rcpt_b[i] = rcpt_sse[i]; }
+  #assert hp2p_ib_exit_pack_surb_slice(asm[..], scur[..], 200, 0, true, true, rcpt_b[..], c0[..], ex_aud[..]);
+  #assert hp2p_ib_relay_process_cell(r2_sec[..], r2_cache[..], true, r1_id[..], ex_id[..], false, -1, -1, c0[..], c1[..], r2_aud[..]) == 2;
+  #assert hp2p_ib_relay_process_cell(r1_sec[..], r1_cache[..], false, empty8[..], r2_id[..], false, -1, -1, c1[..], c2[..], r1_aud[..]) == 2;
+  // 1-bit return SURB tamper fails closed at client!
+  c2_rtam := c2; c2_rtam[500] ^= 0x01;
+  #assert hp2p_ib_client_open_surb_cell(ssecs[..], sused[..], 6, hcur[..], c2_rtam[..], ctype_o[..], spay[..], cli_aud[..]) == -1;
+  #assert cli_aud[0].tampered_rejected == 1;
+  // Valid return SURB opens RECEIPT cleanly and single-use replay is rejected!
+  plen := hp2p_ib_client_open_surb_cell(ssecs[..], sused[..], 6, hcur[..], c2[..], ctype_o[..], spay[..], cli_aud[..]);
+  #assert plen == 8 + rcpt_sse.count && ctype_o[0] == CELL_TYPE_RECEIPT && cli_aud[0].surb_receipt_opened == 1;
+  #assert hp2p_ib_client_open_surb_cell(ssecs[..], sused[..], 6, hcur[..], c2[..], ctype_o[..], spay[..], cli_aud[..]) == -1;
 }
 
 #test "host-p2p: bilateral TransferPermit verification, HELLO/ACCEPT auth, and encrypted chunk codec" #steps 200000000 {
