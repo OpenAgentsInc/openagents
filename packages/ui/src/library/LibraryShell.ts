@@ -15,6 +15,7 @@ import { Effect, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Button } from "../Button.ts"
+import { Icon } from "../Icon.ts"
 import { OpenAgentsMark } from "../icons/brand-marks.ts"
 import { RingGlyph } from "../RingGlyph.ts"
 import { LibraryCanvas, libraryFrameAttribute } from "./Canvas.ts"
@@ -47,8 +48,13 @@ const GroundValue = Schema.Literals(grounds)
 const LibraryShellModel = Schema.Struct({
   /** `auto` until the browser reports its width: open on a wide screen, closed on a narrow one. */
   nav: Schema.Literals(["auto", "open", "closed"]),
-  /** The group the person opened by hand, and the story that was showing when they did. */
-  openGroup: Schema.NullOr(Schema.Struct({ slug: Schema.String, at: Schema.String })),
+  /** Per-group expanded overrides toggled by the person for the current active group context. */
+  groupToggles: Schema.NullOr(
+    Schema.Struct({
+      activeGroup: Schema.String,
+      open: Schema.Record(Schema.String, Schema.Boolean)
+    })
+  ),
   viewport: ViewportValue,
   ground: GroundValue,
   reducedMotion: Schema.Boolean,
@@ -69,7 +75,7 @@ export const LibraryShellMessage = UiSchema.TaggedEnum({
   ToggledNav: {},
   /** Sent once in the browser: what the URL and the window ask for. */
   Mounted: { viewport: Schema.NullOr(ViewportValue), narrow: Schema.Boolean },
-  OpenedGroup: { slug: Schema.String, at: Schema.String },
+  ToggledGroup: { slug: Schema.String, activeGroup: Schema.String },
   PickedViewport: { viewport: ViewportValue },
   PickedGround: { ground: GroundValue },
   ToggledReducedMotion: {},
@@ -166,7 +172,7 @@ export const LibraryShell = Html.component({
 }).make({
   init: () => ({
     nav: "auto" as "auto" | "open" | "closed",
-    openGroup: null,
+    groupToggles: null,
     viewport: 1440 as Viewport,
     ground: "void" as Ground,
     reducedMotion: false,
@@ -200,7 +206,19 @@ export const LibraryShell = Html.component({
         nav: $.model.nav === "auto" ? (narrow ? "closed" : "open") : $.model.nav,
         viewport: viewport ?? $.model.viewport
       }),
-    OpenedGroup: ($, { slug, at }) => $.evolve({ openGroup: { slug, at } }),
+    ToggledGroup: ($, { slug, activeGroup }) => {
+      const base =
+        $.model.groupToggles !== null && $.model.groupToggles.activeGroup === activeGroup
+          ? $.model.groupToggles.open
+          : {}
+      const wasOpen = base[slug] ?? (slug === activeGroup)
+      return $.evolve({
+        groupToggles: {
+          activeGroup,
+          open: { ...base, [slug]: !wasOpen }
+        }
+      })
+    },
     PickedViewport: ($, { viewport }) => $.evolve({ viewport }),
     PickedGround: ($, { ground }) => $.evolve({ ground }),
     ToggledReducedMotion: ($) => $.evolve({ reducedMotion: !$.model.reducedMotion }),
@@ -231,9 +249,10 @@ export const LibraryShell = Html.component({
     const id = storyKey(file, story)
     const edits = model.edits[id]
     const args: StoryArgs = { ...story.args, ...edits }
-    const openGroup = model.openGroup !== null && model.openGroup.at === id
-      ? model.openGroup.slug
-      : file.groupSlug
+    const groupOpenMap =
+      model.groupToggles !== null && model.groupToggles.activeGroup === file.groupSlug
+        ? model.groupToggles.open
+        : {}
     const measured = model.words !== null && model.words.key === measureKey(id, args, model.viewport)
       ? model.words.count
       : undefined
@@ -241,15 +260,33 @@ export const LibraryShell = Html.component({
 
     const tree = h.ul.class("oa-lib-tree").attrs({ role: "tree", "aria-label": "Components" }).children(
       storyTree.map((entry) => {
-        const expanded = entry.slug === openGroup
+        const expanded = groupOpenMap[entry.slug] ?? (entry.slug === file.groupSlug)
         return h.li
           .key(entry.slug)
           .attrs({ role: "treeitem", "aria-expanded": expanded ? "true" : "false" })
           .children(
             h.button
-              .attrs({ type: "button", "data-testid": `library-group-${entry.slug}` })
-              .on("click", LibraryShellMessage.OpenedGroup({ slug: entry.slug, at: id }))
-              .children(entry.group),
+              .class("oa-lib-group-toggle")
+              .attrs({
+                type: "button",
+                "aria-expanded": expanded ? "true" : "false",
+                "data-testid": `library-group-${entry.slug}`
+              })
+              .on(
+                "click",
+                LibraryShellMessage.ToggledGroup({
+                  slug: entry.slug,
+                  activeGroup: file.groupSlug
+                })
+              )
+              .children(
+                Icon(h, {
+                  name: "chevron-right",
+                  size: 14,
+                  className: "oa-lib-group-chevron"
+                }),
+                h.span(entry.group)
+              ),
             expanded
               ? h.ul.attrs({ role: "group" }).children(
                 entry.files.map((item) => {

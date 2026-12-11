@@ -131,6 +131,19 @@
   .oa-lib-tree [aria-expanded="true"] > a {
     color: var(--_ink-primary);
   }
+  .oa-lib-group-toggle {
+    gap: 6px;
+    font-weight: 500;
+  }
+  .oa-lib-group-chevron {
+    flex: none;
+    color: var(--_ink-muted);
+    transition: transform var(--_fast) var(--_ease), color var(--_fast) var(--_ease);
+  }
+  .oa-lib-group-toggle[aria-expanded="true"] .oa-lib-group-chevron {
+    transform: rotate(90deg);
+    color: var(--_ink-body);
+  }
 
   /* Centre: the bar and the canvas. */
   .oa-lib-main {

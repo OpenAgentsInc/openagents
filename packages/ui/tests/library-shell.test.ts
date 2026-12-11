@@ -94,4 +94,35 @@ describe("component library: shell (#14429)", () => {
       })
     )
   })
+
+  it("collapses and expands left sidebar group headings independently", async () => {
+    await run(
+      Effect.gen(function*() {
+        const play = yield* HtmlPlay.make(LibraryShell, badge)
+        const primitivesToggle = Locator.testId("library-group-primitives")
+        const patternsToggle = Locator.testId("library-group-patterns")
+
+        // Active group starts expanded; sibling groups start collapsed.
+        yield* play.expect(primitivesToggle).toHaveAttribute("aria-expanded", "true")
+        yield* play.expect(Locator.testId("library-nav-badge")).toExist()
+        yield* play.expect(patternsToggle).toHaveAttribute("aria-expanded", "false")
+
+        // Clicking an expanded heading collapses it and hides its items.
+        yield* play.click(primitivesToggle)
+        yield* play.expect(primitivesToggle).toHaveAttribute("aria-expanded", "false")
+        yield* play.expect(Locator.testId("library-nav-badge")).toBeAbsent()
+
+        // Clicking another heading expands it independently.
+        yield* play.click(patternsToggle)
+        yield* play.expect(patternsToggle).toHaveAttribute("aria-expanded", "true")
+        yield* play.expect(primitivesToggle).toHaveAttribute("aria-expanded", "false")
+
+        // Re-expanding the first heading keeps both open at once.
+        yield* play.click(primitivesToggle)
+        yield* play.expect(primitivesToggle).toHaveAttribute("aria-expanded", "true")
+        yield* play.expect(patternsToggle).toHaveAttribute("aria-expanded", "true")
+        yield* play.expect(Locator.testId("library-nav-badge")).toExist()
+      })
+    )
+  })
 })
