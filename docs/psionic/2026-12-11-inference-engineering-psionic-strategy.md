@@ -1,0 +1,594 @@
+# Psionic & OpenAgents Inference Engineering Strategy (Round 2 Master Spec)
+
+**Date:** 2026-12-11  
+**Status:** Master Engineering Strategy & Execution Specification  
+**Primary Source Material:** Philip Kiely, *Inference Engineering* (Baseten Books, January 2026, 259 pp., Ch. 0–7 + Appendices A–B)  
+**Audited Baselines:**
+- `OpenAgentsInc/openagents` `origin/main` (`21e7045bc4`, including `9949f84373` per-tenant salted cache + batched prefix-cache fixes)
+- `OpenAgentsInc/psionic` `main` (`b01c6499`, `#1222`–`#1225` CUDA `sm_90` occupancy, multi-slot CUDA Graphs, 32-slot serve, `Q8S` dense repacking)
+- Live Confidential Cloud node `oa-conf-h100-us-1` (`a3-highgpu-1g`, Intel TDX + NVIDIA H100 80 GB HBM3 CC `ON`, `Qwen4-35B-A3B-Q4_K_M` + `mtp-Q4_0` + `v11a_champion` LoRA, `1M` ctx, `--max-slots 32`, `--zdr`)
+- Benchmarked Blackwell target `g4-standard-48` (`NVIDIA RTX PRO 6000 Blackwell 96 GB`, `sm_120`) & Local Apple Silicon (`M5 Max 128 GB`) / Consumer CUDA (`RTX 4080`/`5090`)
+
+**Companion Documents:**
+- [Confidential H100 (`TDX + CC`) Concurrency Benchmark](./2026-12-10-confidential-h100-concurrency-benchmark.md)
+- [Qwen4-35B-A3B Local Acceleration Spec](../desktop/2026-12-04-qwen4-psionic-acceleration-spec.md)
+- [RTX PRO 6000 Blackwell Audit & Optimization Plan](../desktop/2026-12-06-qwen4-rtx-pro-6000-audit-and-optimization-plan.md)
+- [Confidential H100 TDX + Psionic Runbook](../googlecloud/confidential-h100-tdx-psionic-runbook.md)
+- [GCP Provisioning & Hosting Master Plan (Audio + Custom Models)](../googlecloud/2026-12-10-provisioning-and-hosting-master-plan.md)
+
+---
+
+## 0. Executive Summary & Strategic Thesis
+
+OpenAgents has crossed the first major threshold in inference engineering: our zero-Python **Psionic** runtime now serves `Qwen4-35B-A3B` (with `1,048,576` context, multi-slot batching up to `32` concurrent streams, surgical Behavioral Surgery LoRAs, hardware-attested Intel TDX + NVIDIA H100 Confidential Compute, and multi-engine real-time voice audio) end-to-end across Desktop, Web, and Confidential Cloud.
+
+However, measuring our live fleet against the first-principles physics and production playbook in Philip Kiely's *Inference Engineering* reveals that we are still leaving **3×–10× performance and cost efficiency on the table**:
+
+1. **Prefill Compute Utilization Is ~6–15% of Silicon Roofline:** Our H100 80 GB CC node prefills at `~1,270–3,900 tok/s` (`2,226 ms` cold TTFT on a `2.3K`-token prompt; `20.4 s` at `C=8`) against a `> 20,000–30,000 tok/s` Hopper FP8/BF16 Tensor Core roofline. On RTX PRO 6000 (`sm_120`), prefill is `2,954–3,922 tok/s` (`~10–15%` of Blackwell compute).
+2. **Decode Memory-Bandwidth Utilization Is ~18–35% of Roofline:** Measured H100 CC HBM3 bandwidth is `2,977.3 GB/s` (full native speed inside NVIDIA CC), yet base `C=1` decode runs at `125.4 tok/s` (`111.6 tok/s` with `v11a_champion` LoRA), and peak `C=32..64` aggregate output plateaus at `208–221 tok/s` drawing only `292 W / 700 W` (`$6.57 / 1M` output tokens at `$5.23/hr` Flex-Start). On RTX PRO 6000 (`1,461 GB/s` sustained), default `Q4_K_M`/`Q8_0` decode runs at `95–101 tok/s` (`~18%` of bandwidth).
+3. **Long-Context & Multi-Turn Cache Cliffs Remain:** We just fixed 5 compounding batched prefix-cache bugs (`0% → 98.1%` cache hit on tool steps, `13.1 → 86.9 tok/s` under `C=2` load), **but** `Q4_SNAP_KV_MAX_TOK` is still hardcoded at `32,768` tokens, host-RAM (`G2`) and NVMe (`G3`) prefix tiering do not yet exist for cloud multi-tenant serving, and client-side context mutations (such as mid-session `get_dynamic_tools` schema dumps) can silently break prefix cache continuity.
+4. **Dynamic LoRA Currently Breaks CUDA Graph Capture & Fused QKV:** Whenever `n_lora_binds > 0` (`v11a_champion`), `qwen4-cuda.c` disables CUDA Graphs and fused QKV paths, imposing an avoidable `15–25%` decode penalty on our flagship confidential model.
+5. **Production Infrastructure Is Still Single-Node:** `oa-conf-h100-us-1` is a single 7-day-capped `FLEX_START` VM with manual Day-6 renewal, no multi-replica KV/LoRA-aware router, no Prometheus/Grafana P50/P90/P99 latency observability, and no automated shadow-traffic regression harness.
+
+### The Two Core Laws of Inference Engineering (Applied to Psionic)
+
+Every decision in this strategy derives from two overarching laws distilled from *Inference Engineering*:
+
+1. **The Constraint Law (Ch. 1 & Ch. 5):** *"The more constraints you can introduce into your inference system, the better performance you will achieve."* General-purpose serving engines (vLLM, SGLang) must support hundreds of arbitrary architectures in Python. OpenAgents controls the **vertical stack**—our exact models (`Qwen4-35B-A3B`, `Inkling 2`, `Cohere Transcribe`, `Kokoro-82M`, `Orpheus-3B`, `CSM-1B`), our exact agent harness (`packages/agent/`), our exact surgical LoRA layout (`86.25 MiB` orthogonal cartridges), our exact `1M`-context hybrid GDN+QSA memory geometry, and our own zero-Python C/Coax/PTX runtime. Every constraint we lock across client + gateway + engine converts directly into lower P99 latency and lower `$/1M` tokens.
+2. **The Scale-Unlocks-Techniques Law (Ch. 0, Ch. 4, Ch. 5, Ch. 7):** Optimization techniques have strict volume and model-size thresholds. Prematurely adopting `xPyD` disaggregation or multi-node `TP/EP` below `100M–1B tok/day` or `<100B` models wastes GPUs and engineering time. Conversely, mastering **single-node roofline saturation + prefix caching + dynamic batch-aware speculation + LoRA graph capture + KV-aware multi-replica routing** first yields `5×–10×` gains immediately and sets up clean scale triggers later.
+
+### Round-2 Target Envelope (Empirical Today vs. Target End of Round 2)
+
+| Hardware / Workload | Metric | Verified Today (`2026-12-11`) | Wave 1 (Days 1–5) | Wave 2–3 (Weeks 2–5) | Wave 4 (Weeks 5–8) |
+|---|---|---:|---:|---:|---:|
+| **Confidential H100 80 GB CC** (`Qwen4-35B-A3B` + Abliterated `v11a`) | `C=1` Perceived Decode (`tok/s`) | `111.6` *(LoRA)* / `125.4` *(base)* | **`150–185`** *(merged / LoRA-graph)* | **`220–320`** *(FP8 + adaptive MTP/N-gram)* | **`350–500+`** *(DFlash2 `B=8`)* |
+| **Confidential H100 80 GB CC** | Cold Prefill Throughput (`tok/s`) | `~1,270–3,900` | `~4,500–6,000` | **`20,000–30,000+`** *(Hopper `wgmma` FP8 + TMA)* | **`25,000–35,000+`** |
+| **Confidential H100 80 GB CC** | Warm Multi-Turn Cache Ceiling | `32K` (`98.1%` hit `<32K`, `0%` `>32K`) | **`262K` (`G1+G2` host RAM pool)** | **`512K–1M` (`G1+G2+G3` NVMe)** | **Multi-replica KV-aware routed** |
+| **Confidential H100 80 GB CC** | Peak Aggregate Output (`C=16..32`) | `208–221 tok/s` (`$6.57 / 1M`) | `300–400 tok/s` (`~$3.80 / 1M`) | **`700–1,200 tok/s` (`~$1.20–$2.10 / 1M`)** | **Multi-zone auto-scaled pool** |
+| **Confidential RTX PRO 6000 96 GB** (`g4-sev`, `$2.55/hr`) | `C=1` Decode / Coding Spec (`tok/s`) | `95–101` / `110–112` (`Q4_K_M`/`Q8_0`) | **`320–420` / `550–700`** | **`480–620` / `850–1,050`** *(NVFP4 + PDL)* | **`520–640` / `1,150–1,600+`** *(DFlash2)* |
+| **Local Desktop (`M5 Max` / `RTX 5090`)** | Cold Turn-1 TTFT / Coding Spec | `5.6–7.3 s` / `62–125 tok/s` | **`< 120 ms`** *(mmap warm)* / **`180–460 tok/s`** | **`300–980 tok/s`** *(N-gram + AST + `kv_q8`)* | **Unified local+cloud router** |
+| **Voice Stack (`Cohere STT` + `Kokoro`/`Orpheus`/`CSM`)** | Live STT / TTS TTFB (P95) | `~195–264 ms` *(dev M5 Max)* | Co-located GCP L4/G4 WebSocket | **`< 180 ms` STT / `< 150 ms` TTS** (FP8 + `15 ms` SNAC batch) | **Independent MIG/L4 autoscaling** |
+
+---
+
+## Part I — Complete Lessons, Principles & Tips from *Inference Engineering* (Ch. 0–7)
+
+This section systematically steps through all 259 pages of Philip Kiely's *Inference Engineering* (Baseten Books, 2026) and captures every actionable lesson, mathematical model, hardware rule, software pattern, and production anti-pattern—mapped directly to OpenAgents and Psionic.
+
+---
+
+### Chapter 0 & Chapter 1: The Three-Layer Stack, Prerequisites, Evals & Metrics
+
+#### 1.1 The Three Layers of Production Inference
+Kiely frames complete inference engineering as three tightly coupled layers—no single layer is sufficient alone:
+- **Runtime Layer:** Optimizing a single model on a single GPU (or intra-node GPU group): kernels, fusion, batching, KV caching, quantization, speculation, parallelism, disaggregation.
+- **Infrastructure Layer:** Scaling beyond one replica: autoscaling, fast cold starts, token/KV/LoRA-aware routing, queueing, multi-region/multi-cloud bin packing, hardware failure recovery, zero-downtime canary deploys.
+- **Tooling Layer:** Developer experience at the middle ground between an opaque black box and raw bare metal—repeatable builds, profiling, benchmarking, observability, and cost attribution.
+
+#### 1.2 Shared vs. Dedicated Inference Decision Gate
+Switch from shared pay-per-token APIs to dedicated GPU deployments only when driven by at least one of three triggers:
+1. **Scale:** Volume is high enough that GPU-hours beat per-million-token pricing.
+2. **Specialization:** Custom/fine-tuned/abliterated models (`v11a_champion`, `Sarah-Soul`, `Inkling 2`), strict privacy/TEE guarantees (Intel TDX + NVIDIA CC + `--zdr`), or tight latency/uptime SLAs (`4 nines` vs. `2 nines` on public frontier APIs).
+3. **Orchestration:** Multi-model pipelines (ASR → LLM → TTS, or multi-agent swarms) where co-location eliminates inter-provider network hops.
+
+#### 1.3 Workload Specialization Rules
+- **Online vs. Offline Split:** Online interactive requests (chat, coding agent, live voice) optimize for **latency** (low TTFT, high perceived TPS, tight P99). Offline batch workloads (evals, document indexing, corpus prep, overnight RLVR sweeps) optimize for **throughput** (large batch sizes, lowest `$/1M` tokens). **Never mix online and offline workloads on the same replica pool or batch configuration**—separate deployments even when serving the exact same model weights.
+- **Consumer vs. B2B Posture:** Consumer apps have bursty/viral traffic and prioritize marginal cost and elastic scale; B2B / mission-critical revenue-path products require predictable P99 latency, `>= 99.99%` availability, data sovereignty (regional residency), and strict compliance (`SOC 2 Type II`, `HIPAA`, zero retention).
+- **Vertical App Advantage:** Because OpenAgents is an AI-native coding + voice agent platform (not a generic random-prompt API), we know our exact request shapes (multi-turn tool loops, shared system prompts, long code files, XML `<tool_call>` grammars, real-time voice streams) and should aggressively exploit those constraints.
+
+#### 1.4 Model Selection, Evals, Fine-Tuning & Distillation
+- **Model size is the #1 performance lever:** All else equal, fewer active parameters always wins on latency and cost. Finding—or fine-tuning—the smallest model that clears your product quality bar beats any runtime hack.
+- **Evals are a mandatory prerequisite before optimization:**
+  - *Goodhart's Law:* Public leaderboards (MMLU, SWE-bench) are gamed and saturated. Use them only to shortlist models.
+  - Build **product-specific evals** targeting your hardest real failures, inspect raw outputs manually ("look at your data"), and lock a **pre-optimization quality baseline** before changing quantization, attention, or speculation.
+- **Fine-Tuning vs. Distillation:** Fine-tuning adapts weights to a domain (e.g., Text-to-SQL or our Behavioral Surgery `86.25 MiB` LoRAs) and achieves massive real-world ROI by letting small/mid models beat giant generalist models. Distillation transfers teacher probability distributions (including teacher biases) and sees far less real-world production use except when labs release official small distills (e.g., DeepSeek-R1 distills).
+
+#### 1.5 Metric Rigor (Stop Using Ambiguous Averages)
+- **Split the metrics precisely:**
+  - **TTFT (Time to First Token):** Driven by compute-bound prefill + queueing + network overhead. Makes chat feel snappy.
+  - **Perceived TPS (per-user decode rate)** vs. **Total TPS (system aggregate throughput)** vs. **ITL (Inter-Token Latency):** `ITL = 1000 / Perceived_TPS` (`10 ms ITL = 100 tok/s`).
+  - **Total Response Time for Agent Tool Calls:** Individual tokens in a JSON/XML tool call are useless until the entire call finishes; optimize total turn completion time (`TTFT + OSL × ITL`) for agentic steps!
+- **Always report percentiles (`P50`, `P90`, `P95`, `P99`), never just mean:** LLM latency is heavily right-skewed. If 1 in 10 turns hangs for 30 seconds, users lose trust even if median latency is 200 ms.
+- **Always separate On-GPU Inference Time from End-to-End Time:** If GPU time is fast (`300 ms`) while end-to-end time is slow (`1,400 ms`), stop writing CUDA kernels and fix queueing, gateway hops, TLS handshakes, or client parsing.
+
+> **Psionic & OpenAgents Takeaway (Ch. 0–1):** Our `confidential/psionic-qwen4` deployment hits all three dedicated-inference triggers (custom `v11a_champion` surgery, TDX+CC privacy, multi-step agent orchestration). Next round must enforce hard **P50/P90/P95/P99** SLO tracking split into `gateway_ms`, `queue_ms`, `prefill_ms`, and `decode_itl_ms`, split interactive user traffic from overnight eval/swarm batch traffic, and gate every kernel/quant PR on both product evals (`AgenticPPL`, tool-call schema validity, ReasonParity) and latency percentiles.
+
+---
+
+### Chapter 2: Model Mechanics, Roofline Physics & Attention Optimization
+
+#### 2.1 Why Prefill and Decode Are Fundamentally Different Workloads
+- **Tokenization efficiency directly affects end-to-end speed:** Fewer tokens per string means fewer decode passes. Chat template correctness (roles, `<think>`, tool tags) and **structured output via logit biasing** (rather than prompt begging) are mandatory runtime responsibilities.
+- **Prefill (Compute-Bound):** Processes the entire input sequence in parallel. Weights are loaded **once** from HBM and multiplied against a large matrix of input tokens (high arithmetic intensity → hits the horizontal **FLOPS ceiling**). Determines **TTFT**.
+- **Decode (Memory-Bandwidth-Bound):** Generates one token per forward pass via vector-matrix multiplication (`GEMV`). Entire active weights (+ KV cache) are streamed from HBM for every single token at low batch size (low arithmetic intensity → hits the diagonal **memory bandwidth ceiling**). Determines **TPS / ITL**.
+- **Batching shifts decode rightward on the roofline:** Processing `B` requests simultaneously amortizes each weight read across `B` tokens, raising arithmetic intensity until decode eventually approaches the compute ridge point.
+
+#### 2.2 The Roofline Model & Exact Ops:Byte Math
+$$\text{Ops:Byte Ratio (Hardware)} = \frac{\text{Peak Dense Tensor Core FLOPS}}{\text{Peak HBM Bandwidth (bytes/s)}}$$
+
+$$\text{Arithmetic Intensity (Kernel)} = \frac{\text{Total FLOPs Executed}}{\text{Total Bytes Read + Written to HBM}}$$
+
+- **H100 SXM Reference (Book Ch. 2.4.1 & Ch. 3.2.1):**
+  - `FP16` dense: `989 TFLOPS / 3.35 TB/s = 295 ops/byte`.
+  - `FP8` dense: `1,979 TFLOPS / 3.35 TB/s = 591 ops/byte`.
+- **Standard Unfused Attention Proof (Book Ch. 2.4.2):** For `N = 4096`, `d = 128`, `FP16`, materializing intermediate `S = QK^T` (`32 MiB`) and `P = softmax(S)` (`32 MiB`) back and forth to HBM yields an arithmetic intensity of **`62 ops/byte << 295`**, proving why naive attention starves Tensor Cores and why IO-aware fusion (FlashAttention) is transformative.
+- **Critical Physics Law:** *If a kernel is memory-bandwidth-bound, no compute optimization helps—you must shrink bytes moved (quantization, fusion, KV compression, sparsity) or amortize reads (batching, speculation). If a kernel is compute-bound, you must move to faster Tensor Core precision (`FP8`/`NVFP4`), higher MMA occupancy, or skip redundant compute (prefix caching).*
+
+#### 2.3 Mixture of Experts (MoE) Production Reality
+- In single-request local inference (`C=1`), an MoE model like `Qwen4-35B-A3B` (`3B` active out of `35B` total) is extraordinarily fast because only `k` experts touch HBM per token.
+- **Production Batching Trap (Ch. 2.2.4):** Under concurrent production batching, different tokens route to different experts, so **almost all `35B` parameters become active simultaneously per step**. This directly explains why our H100 `C=1 → C=32` scaling slowed down per user (`125 → 8.4 tok/s`) until batched MoE GEMM and Expert Parallelism / expert grouping are used!
+
+#### 2.4 Optimizing Attention: Implementation vs. Architecture
+1. **Lossless Implementation Improvements** (keep exact $O(N^2)$ math, eliminate HBM round-trips & fragmentation):
+   - **FlashAttention 3 (Hopper)** & **FlashAttention 4 (Blackwell):** Hardware-specific tiled SRAM execution using async TMA/data movement; eliminates materializing `S`/`P` to HBM. Massive win for compute-bound prefill and long context.
+   - **PagedAttention:** Fixed-size KV blocks via lookup tables; eliminates contiguous allocation fragmentation and enables zero-copy prefix sharing.
+2. **Sub-Quadratic Algorithmic / Architectural Variants:**
+   - **Sliding Window Attention** ($O(Nw)$), **Gated / Linear Attention**, **Compressed Attention**, **Multi-Latent Attention (MLA)**, and **Hybrid SSM / State-Space Models** (Mamba / Nemotron 3 / **Qwen 4 Gated DeltaNet**).
+   - **Why Qwen 4 Is Architecturally Advantaged for Psionic:** `Qwen4-35B-A3B` has **30 Gated DeltaNet (GDN) linear-recurrence layers** (`O(1)` fixed state regardless of sequence length — only `30 MiB` in `BF16`!) and only **10 full QSA attention layers + 1 MTP layer**. That is why Psionic already runs **`1,048,576`-token context** on a single 80 GB H100 with `55 GiB` VRAM to spare! Our job is to make those 10 QSA layers + 40 MoE FFNs fly at hardware roofline.
+
+---
+
+### Chapter 3: Hardware, Memory Hierarchy, Interconnects & Local vs. Cloud
+
+#### 3.1 GPU Compute & Memory Mental Model
+- **Three Compute Units per SM:** CUDA Cores (scalars), **Tensor Cores** (Matrix Multiply-Accumulate `D = A × B + C` — the only FLOPS metric that matters for LLM inference), and SFUs (transcendentals like `exp` in softmax).
+- **Never read 2:4 Sparse FLOPS on spec sheets:** Production LLM inference is dense by default; always halve sparse marketing numbers to get true dense FLOPS.
+- **Precision Scaling:** Halving precision (`FP16 → FP8 → FP4`) roughly doubles Tensor Core FLOPS AND halves memory traffic.
+- **On-Chip SRAM vs. Off-Chip HBM:**
+  - `L0` (instruction cache per Tensor Core), `L1` / Shared Memory (`256 KB/SM` on H100), `L2` global SRAM (`50 MB` on H100, `128 MB` on RTX PRO 6000 Blackwell).
+  - **VRAM Sizing Rule (Ch. 3.1.2):** Provision GPU VRAM for **model weights + at least 50% headroom** for KV cache (more for long context or high batch sizes).
+
+#### 3.2 Datacenter GPU Comparison & Selection Rules
+
+| GPU | Arch | Dense FP8 Compute | VRAM | HBM Bandwidth | Interconnect | Strategic Verdict from Book |
+|---|---|---:|---:|---:|---|---|
+| **L4** | Ada Lovelace | `242 TFLOPS` | `24 GB` | `300 GB/s` | PCIe (no NVLink) | Cheap workhorse for tiny models (embeddings, STT, Kokoro/TTS, CV). |
+| **L40** | Ada Lovelace | `362 TFLOPS` | `48 GB` | `864 GB/s` | PCIe (no NVLink) | **Avoid for LLM inference:** fractional H100 MIG delivers higher compute & bandwidth for the same memory footprint. |
+| **H100 SXM** | Hopper (`sm_90`) | `1,979 TFLOPS` | `80 GB` HBM3 | `3.35 TB/s` | `900 GB/s` NVLink | Mature FP8 + TMA + FA3 ecosystem; our live Confidential TDX+CC node today. |
+| **H200 SXM** | Hopper (`sm_90`) | `1,979 TFLOPS` | `141 GB` HBM3e | `4.8 TB/s` | `900 GB/s` NVLink | `+43%` decode bandwidth & `+76%` VRAM over H100 — direct decode TPS & KV upgrade. |
+| **RTX PRO 6000** | Blackwell (`sm_120`) | Blackwell FP8/FP4 | `96 GB` GDDR7 | `1.6 TB/s` (`1.46` meas.) | PCIe Gen5 | Best single-GPU `tok/s/$` (`$2.55/hr` Flex-Start SEV+CC, 47 GCP zones, `128 MB` L2!). |
+| **B200 / B300** | Blackwell (`sm_100`) | `~5 PFLOPS` | `192 / 288 GB` | `Up to 8 TB/s` | `1,800 GB/s` NVLink | New datacenter gold standard: native `NVFP4`/`MXFP4`/`MXFP8` + FA4. |
+| **Rubin (2026+)** | Rubin | Next-gen | HBM4 | Next-gen | NVLink + **CPX** | Dedicated **CPX** chip specifically built for compute-bound prefill; paired with **Vera CPU**. |
+
+- **SXM vs. PCIe matters:** Always check instance specs—SXM modules have higher power limits, higher bandwidth, and NVLink/NVSwitch; PCIe cards cannot run efficient multi-GPU TP.
+- **Grace / Vera Superchips (`GH200`, `GB200`, `NVL72`):** `900 GB/s` NVLink Chip-to-Chip (C2C) between host ARM CPU RAM and GPU HBM makes **G2 host-RAM KV offloading and dynamic LoRA swapping** nearly an order of magnitude faster than PCIe.
+- **Multi-Instance GPU (MIG):** H100/H200/B200 carve into up to **7 compute slices / 8 memory slices** (e.g., 132 H100 SMs → 7 even slices). Use MIG for small 1B–3B models (`Whisper`/`Cohere STT`, `Orpheus-3B`, `CSM-1B`, embeddings) rather than wasting a full H100 or buying an L40.
+- **Interconnect Bandwidth Ladder:** Always respect topology ratios:
+  $$\text{HBM (3.35–8 TB/s)} \gg \text{NVLink (900–1,800 GB/s)} \gg \text{InfiniBand (400 Gb/s = 50 GB/s)} > \text{Ethernet (100 Gb/s = 12.5 GB/s)}$$
+
+#### 3.3 Local + Cloud Hybrid Architecture (Ch. 3.5)
+- Local inference wins on **zero network latency**, **offline independence**, **absolute privacy**, and **zero developer marginal cost**, but loses on **raw hardware speed**, **thermals**, **battery**, and **fragmented devices**.
+- Apple Silicon (`M3 Ultra`: `512 GB` unified @ `819 GB/s`) trades peak bandwidth for huge memory capacity, while discrete NVIDIA (`RTX 5090`: `32 GB` @ `1,792 GB/s`) trades capacity for raw decode speed. MoE architectures are a massive tailwind for single-user desktop inference.
+- **Book Conclusion:** *"The future of inference isn't local or cloud, it's both working together."* Small/fast local tasks run on-device (Apple Silicon / local GPU + mobile Core ML / AI Edge for dictation/TTS/quick edits), while heavy long-context or frontier tasks burst seamlessly to cloud GPUs—matching OpenAgents Desktop's exact Local + Confidential Cloud architecture!
+
+---
+
+### Chapter 4: Software Stack, Kernels, Engines, Benchmarking & Profiling
+
+#### 4.1 CUDA Kernels, CUDA Graphs & Kernel Fusion
+- **CUDA Graphs:** Capture repeated decode kernel sequences into a DAG to eliminate CPU launch overhead. *(Critical Psionic note: whenever dynamic LoRA or dynamic control flow breaks CUDA Graph capture, CPU dispatch overhead immediately drags down decode TPS!)*
+- **Kernel Building Blocks:** Do not reinvent everything from raw PTX where standard templates win—study and borrow primitives from **cuBLAS**, **CUTLASS**, **CuTe** (tiled tensor abstractions), **FlashInfer** (attention + fused sampling), and **DeepGEMM** (clean Hopper FP8 GEMM kernels).
+- **Architecture-Specific Kernel Selection:** Kernels encode exact SM counts, shared memory, warp sizes, and Tensor Core shapes (`sm_89` vs. `sm_90` vs. `sm_100`/`sm_120`). A kernel tuned for Ada (`sm_89`) underutilizes Hopper (`sm_90`) and Blackwell (`sm_120`)—which we proved empirically on both `oa-conf-h100-us-1` (`#1223`) and `RTX PRO 6000` (`OA_LB` register bloat).
+- **Kernel Fusion (Ch. 4.1.3):** Every unfused intermediate write/read between sequential ops (e.g., `matmul + bias + SiLU`, `RMSNorm + quantize`, `QKV projection + RoPE`) wastes precious HBM bandwidth during memory-bound decode. Collapse kernel launch counts aggressively (`755 → <160` launches/step).
+
+#### 4.2 File Formats & Engine Positioning
+- **`safetensors`** (zero-code-execution, memory-mapped fast loading) dominates cloud serving; **`GGUF`** dynamic quants dominate local/edge.
+- **Engine Tradeoffs:** `vLLM` (broadest hardware/model/omni support), `SGLang` (deep MoE + multi-node + customizability), `TensorRT-LLM V1` (PyTorch-native, fastest NVIDIA handwritten kernels + NVFP4 + in-flight batching), `NVIDIA Dynamo` (large-scale distributed KV routing, dynamic `xPyD` disaggregation, multi-node EP — *do NOT deploy Dynamo until traffic justifies disaggregation & KV-aware multi-node routing!*).
+- **Where Psionic Fits:** Psionic is our **zero-Python, single-binary Coax/C/PTX/Metal inference engine**. We deliberately avoid Python/PyTorch container bloat (`94 ms` `.ptxb` load vs. multi-minute TRT/torch.compile cold starts), share one engine across local macOS/Windows/Linux Desktop and Confidential Cloud TDX/SEV GPUs, and natively integrate orthogonal Behavioral Surgery LoRAs and `--zdr` memory zeroing. To rival `TensorRT-LLM V1` on datacenter GPUs, Psionic must systematically adopt the exact algorithmic winners from TRT-LLM / FlashInfer / DeepGEMM / SGLang (FP8/NVFP4 Tensor Core GEMMs, fused FlashAttention-3/4, CUDA Graph replay under LoRA, paged KV + multi-tier prefix offloading, adaptive speculation).
+
+#### 4.3 Benchmarking & Profiling Discipline (Ch. 4.5)
+- **Gold Standard:** **Shadow live production traffic** onto candidate builds so ISL/OSL, prompt text, cache hits, and speculation acceptance rates match reality.
+- **Realistic Synthetic Traffic Requirements:** Match all 4 dimensions: (1) true ISL/OSL distributions (including long-context 32K–256K outliers!), (2) concurrency + **arrival jitter** (never uniform lockstep bursts only), (3) realistic prompt text (random garbage tokens give fake 0% cache hits and fake speculation acceptance!), (4) exact production `temperature`, `top_p`, and `reasoning_effort`.
+- **Dual-Purpose Eval Datasets:** Running real eval prompts (SWE-bench, HumanEval, gsm8k, Agent Q traces) simultaneously benchmarks realistic speed AND spot-checks output quality.
+- **Scientific Discipline:** Lock a baseline first. **Change ONE variable at a time**, test individually AND in combination (because optimizations can fight each other—e.g., speculation vs. large batch sizes), and average across multiple runs.
+- **Benchmarking tells you *how fast*; Profiling tells you *why*:**
+  - **NVIDIA Nsight Systems (`nsys`):** System-wide CPU/GPU timeline, kernel launch gaps, stream concurrency, PCIe/NVLink stalls.
+  - **NVIDIA Nsight Compute (`ncu`):** Per-kernel roofline placement, achieved DRAM bandwidth %, Tensor Core utilization %, occupancy, register count, and local-memory spills.
+
+---
+
+### Chapter 5: The Five Core Runtime Techniques & How They Interact
+
+#### 5.1 Quantization (Ch. 5.1)
+- **Dual Benefit:** Cutting precision from `16-bit → 8-bit` gives `2×` Tensor Core FLOPS for prefill AND `2×` effective memory bandwidth for decode (`~30–50%` net real-world LLM speedup per step down), PLUS frees VRAM for larger KV caches, higher concurrency, and faster cold-start weight loading.
+- **Dynamic Range & Granularity:**
+  - Floating-point (`FP8 E4M3`, `BF16`, `FP4`) preserves outlier values far better than `INT8`/`INT4`. **Book Rule:** *For quality-sensitive production datacenter inference, prefer floating-point formats (`FP8`, `MXFP8`, `NVFP4`) over integer formats (`INT8`/`INT4`). Reserve dynamic GGUF integer quants for constrained local/edge devices.*
+  - **Microscaling Formats (Blackwell):** `MXFP8` / `MXFP4` compute a scale factor per **32** elements; **`NVFP4`** computes a scale factor per **16** elements + a secondary `FP32` global scale, applied directly inside Blackwell Tensor Cores.
+- **Sensitivity Ladder (Least → Most Sensitive):**
+  1. **Linear layer weights** (least sensitive — safest to quantize aggressively, though keep embedding & LM output head / first & last layers higher precision).
+  2. **Activations** (moderately low sensitivity; leave nonlinear activation functions unquantized).
+  3. **KV Cache** (moderate sensitivity — errors compound across tokens, but `FP8`/`kv_q8` unlocks massive prefix cache + long-context + disaggregation wins).
+  4. **Attention / Softmax** (highest sensitivity — keep softmax in `FP32`/`FP16`).
+- **Mandatory 3-Tier Quality Gate (Standard = Zero Perceptible Loss):** Always compare against unquantized baseline on (1) **Perplexity**, (2) **Standard Benchmarks** (MMLU/SWE-bench), and (3) **Custom Product Evals** until delta is indistinguishable from run-to-run sampling noise.
+
+#### 5.2 Speculative Decoding (Ch. 5.2)
+- **Mechanics:** Converts idle decode compute (at low/medium batch sizes) into `N + 1` output tokens per target-model weight read. **Improves TPS/ITL only — never TTFT.**
+- **Three Governing Levers:** (1) draft token generation cost, (2) draft sequence length `K` (keep short & high-acceptance because rejection of token `j` invalidates `j+1..K`), and (3) acceptance rate (drops sharply with higher **temperature** and varies by domain).
+- **Critical Production Rule:** **Dynamically disable speculative decoding at high batch sizes** when compute saturates and verification steals cycles from batched decode!
+- **Algorithm Comparison:**
+  - **Draft-Target** (separate small model `<= 1/10` target size): easy setup, highest overhead (extra weights/KV/prefill + CPU round-trips).
+  - **Medusa** (grafted extra heads): obsolete in production, limited depth/acceptance.
+  - **EAGLE / EAGLE-3** (purpose-built `<1B` speculator taking early/middle/late hidden states inside the same forward pass): go-to general algorithm (up to `~8` draft tokens, no CPU round-trips). *Note: Qwen 4's native `blk.40` MTP head + DFlash2 (`B=8`) is structurally in this exact family!*
+  - **N-gram Speculation & Lookahead Decoding:** **Zero draft model!** Builds an n-gram dictionary during prefill and proposes `10+`-token continuations whenever output overlaps input. **Easily outperforms EAGLE on code editing, refactoring, and structured tool calls!**
+
+#### 5.3 Caching & Long Context (Ch. 5.3)
+- **Strict Prefix Rule:** Prefix caching stops at the **very first non-matching token** because autoregressive attention causes every subsequent token's K/V to change.
+  - **Context Engineering Law:** *Place all static content (system prompt, tool definitions, repo context, shared documents) at the absolute start of the prompt, and push all novel/volatile tokens (timestamps, dynamic state, user query, newly injected tools) to the very end.*
+  - For non-prefix RAG chunks, evaluate selective-recomputation tools like `CacheBlend` / `LMCache`.
+- **4-Tier KV Storage Hierarchy (NVIDIA Dynamo KVBM Model):**
+
+| Tier | Medium | Bandwidth | Capacity | Role in Psionic |
+|---|---|---|---|---|
+| **G1** | GPU VRAM (HBM3 / GDDR7) | `1.5–8 TB/s` | `10s–100s GB` | Hot active slots + most-recent prefix pages |
+| **G2** | Host CPU RAM (pinned / Grace C2C) | `10s–900 GB/s` | `100s GB–TB` | Warm multi-turn tenant sessions (234 GB on `a3-highgpu-1g`!) |
+| **G3** | Local NVMe SSD (RAID0) | `5–10 GB/s` | `1–4 TB` | Cold multi-hour session / repo prefix snapshots (`750 GB–1.5 TB` local NVMe!) |
+| **G4** | Networked SSD / Object Store | `GB/s` | `10s TB` | Global cross-replica KV pool surviving node cycling / autoscaling |
+
+- **Cache-Aware Routing:** Once serving `>= 2` replicas, route follow-up turns of the same conversation / codebase to the replica holding its warm G1/G2 KV cache (rather than blind round-robin).
+- **Long-Context Triad:** Combine **FlashAttention** (memory-efficient attention compute) + **PagedAttention** (zero-fragmentation KV blocks) + **Chunked Prefill** (interleave long prefill chunks with decode steps so a 50K prompt never freezes active users' decode streams).
+
+#### 5.4 Model Parallelism (Ch. 5.4)
+- **VRAM Sizing Rule:** Allocate `>= 80%` of remaining VRAM after weights to KV cache; round up to the next GPU count (`1, 2, 4, 8`) with generous headroom.
+- **Topology-Aware Selection:**
+  - **Tensor Parallelism (TP):** Default within a single NVLink/NVSwitch node (`<= 8` GPUs); minimizes per-user latency (best TPS) via layer-wise all-reduce. **Do not span TP across InfiniBand multi-node.**
+  - **Expert Parallelism (EP):** Shards MoE experts across GPUs (e.g., `EP8` puts 16 of 128 experts per GPU); maximizes total system throughput with lower communication overhead, scales well across multi-node InfiniBand.
+  - **Hybrid TP + EP:** Best of both worlds on large MoE models—use **TP for attention** and **EP for sparse MoE layers**.
+  - **Pipeline Parallelism (PP):** Avoid unless forced by multi-node dense models (`TP8PP2`), due to pipeline bubbles and poor latency.
+  - **Rule of Thumb:** Do not use multi-node parallelism unless weights + KV physically exceed one node; otherwise spend extra GPUs on **horizontal replicas** or **disaggregation**.
+
+#### 5.5 Prefill/Decode Disaggregation (Ch. 5.5)
+- **Mechanism:** Split compute-bound Prefill workers (`xP`) and memory-bound Decode workers (`yD`) with independent TP/quant/scaling, transferring KV over fast interconnects (e.g., NIXL with layout-transpose kernels).
+- **Conditional Disaggregation (Always Prefer Over Unconditional):** Route requests to a Decode engine first; if the prompt is short or already prefix-cached, execute locally; only offload long uncached prefills to Prefill workers.
+- **Hard Adoption Gate (Ch. 5.5.2 — Do NOT Violate):** Only deploy disaggregation when **ALL THREE** hold:
+  1. Traffic volume reaches **`100M–1B` tokens/day**;
+  2. Model size is **`>= 100B` parameters**;
+  3. Workload is **prefill-heavy** (long uncached input sequences, e.g., IDE codebase context).
+  *(Below these thresholds, chunked prefill + prefix caching + horizontal replicas is simpler, faster, and far cheaper!)*
+- **Watch New Bottlenecks:** Prefill queue depth (dynamically adjust `xPyD` ratio & local-prefill threshold) and Decode KV memory pressure (relieve via KV quantization + G2 offloading).
+
+#### 5.6 Technique Symbiosis & Conflict Matrix (Synthesized from Ch. 5)
+
+| Pair of Techniques | Interaction | Practical Engineering Rule |
+|---|---|---|
+| **KV Quantization + Prefix Caching / Disaggregation** | **Strong Symbiosis** | `kv_q8` / `FP8` KV cuts G1/G2/G3 storage and transfer bytes `2×–4×`, dramatically raising cache hit rate and disaggregation throughput. |
+| **Weight Quantization + Cold Starts** | **Strong Symbiosis** | Half the weight size halves disk/network load time during replica spin-up. |
+| **Chunked Prefill + Continuous Batching** | **Strong Symbiosis** | Prevents long uncached prefills from starving active decode ITL; keep chunk size tunable under load. |
+| **Speculative Decoding + Large Batch Size** | **Antagonism** | High concurrency saturates compute, making draft verification a net slowdown. **Must auto-disable speculation above batch threshold `C_spec_max`.** |
+| **Dynamic LoRA + CUDA Graphs** | **Antagonism (if naive)** | Rebinding pointers per request breaks static CUDA Graph capture. Solve via offline weight merge (hot flagship LoRAs) OR fixed-shape indirect-pointer LoRA buffers (Punica/S-LoRA style). |
+| **High Temperature + Speculative Decoding** | **Antagonism** | Flatter logit distributions reduce draft token acceptance rate; keep coding/tool turns at `temp = 0.0` (or low temp). |
+
+---
+
+### Chapter 6: Multimodal & Voice Inference Engineering
+
+Every non-LLM modality in OpenAgents maps directly to Chapter 6's playbooks:
+
+1. **Vision Language Models (VLMs — Ch. 6.1):**
+   - Each high-resolution image adds **`~1,000` visual tokens** (4s of 24 fps video = `~100K` tokens without downsampling).
+   - **Optimization levers:** Resolution/FPS downsampling for multi-image/screen streams, **prefix-caching image KV tokens** across multi-turn chats referencing the same screenshot/document, KV quantization, and EAGLE speculation.
+   - **Specialization rule:** Dedicated small OCR/PDF extractors beat giant omni-VLMs on both speed and accuracy for text-heavy documents.
+2. **Embedding Models (Ch. 6.2):**
+   - Separate high-throughput backfill pipelines from low-latency online search lookups.
+   - Prefer LLM-backbone embeddings (`<= 8B`) with **Matryoshka representations** (variable output dimensionality to shrink vector DB storage/lookup time).
+   - Quantize weights to **FP8** and validate **`>= 99%` cosine similarity** against FP16 baseline. Scale horizontally (`1` GPU per replica, large dynamic batches, durable request queue; skip prefix caching & TP).
+3. **ASR Models (Whisper / Cohere Transcribe — Ch. 6.3):**
+   - Decoder dominates runtime (`<= 1.55B` params → ideal for **H100 MIG** or **L4**).
+   - **Live Dictation Target:** **`< 200 ms`** single-chunk round-trip (human reaction time). Biggest unlock is **WebSocket bidirectional streaming + VAD segmentation** at the API layer, keeping chunks sequential on one GPU so the prior transcript acts as prefix context.
+   - **Long-File Batch Target:** `1000× RTF` (1 hr audio in `< 4 s`) via dedicated VAD silence-splitting → parallel multi-GPU/MIG chunk transcription → timestamp stitching. Automatically detect hallucination loops via **compression ratio & WPM thresholds** → retry failed chunks at higher temperature or smaller sub-chunks.
+   - **Diarization** (e.g., `pyannote`) is a classic ML pipeline (segmentation + embedding + clustering) that takes **`>= 2×` longer than ASR**; compile with `torch.compile` and scale independently.
+4. **TTS Models (Orpheus-3B, Kokoro-82M, CSM-1B — Ch. 6.4):**
+   - Modern TTS models (`Orpheus-3B`) are LLM backbones with expanded audio token vocabularies + a neural audio codec decoder (`SNAC`). Small size makes **H100 MIG / L4** ideal; **FP8 weights + KV** are safe on TTS LLM backbones.
+   - **Metrics:** Optimize **TTFB / Time-to-First-Sentence** (`< 150 ms` achievable on H100).
+   - **Critical TPS Insight:** Real-time speech only requires **`80–100 tok/s` per stream**—generating faster than real time adds zero user benefit! **Convert all spare GPU speed into maximum concurrent real-time streams** to crush per-user cost.
+   - **Audio Decoder Bottleneck:** Compile the `SNAC` / waveform decoder and run **dynamic batching with a short `15 ms` timeout** (in-flight batching does not apply to the decoder).
+   - **WebSocket Capacity Lock:** Benchmark exact max concurrent real-time streams per replica and **set active WebSocket limit == tested batch size** so utilization stays high without audio jitter. Beware quality degradation past ~30s single-pass inputs.
+   - **Cascading Voice Pipelines (`VAD → ASR → LLM → TTS`)** still outperform monolithic closed speech-to-speech models on quality and unit economics today—keep all components in the **same cluster**!
+5. **Image & Video Generation (Ch. 6.5–6.6 — Future OpenAgents Media Pipelines):**
+   - Compute-bound iterative denoising (~30–50 steps; 2× passes/step with CFG).
+   - **Key Optimizations:** FlashAttention 3/4, fused RMSNorm, FP8 GEMM (`DeepGEMM`/`CuTe`), **CFG early-cutoff trick** (disable prompt guidance on last 20/50 steps → `-20%` passes with minimal quality loss), few-step distilled models (`<= 8` steps) for real-time UX, timestep/transformer hidden-state caching (`30–40%` video speedup), **selective MXFP8 attention (`SageAttention`)** keeping early steps + first/last layers in FP16, and **Context Parallelism (Ring Attention)** across 8× Blackwell GPUs for video.
+
+---
+
+### Chapter 7: Production Infrastructure, Reliability, Economics & Client Code
+
+#### 7.1 Containerization & Cold Starts (Ch. 7.1 & 7.2.2)
+- Pack thin containers with **strictly pinned dependency versions** (CUDA, driver, engine, system packages).
+- Break cold start into 4 independently optimized stages:
+  1. **GPU procurement** (negotiate boot times or maintain a small warm pool).
+  2. **Image pull** (keep lean; never bake 20–500 GB model weights inside Docker images!).
+  3. **Model weight loading** (never pull cold from Hugging Face egress in production—cache weights physically inside the same datacenter / local NVMe / high-speed regional storage for multi-GB/s load).
+  4. **Engine startup / compilation** (cache compiled engines/PTX bundles matched to exact GPU arch + CUDA version—Psionic's prebuilt `64 MB` `.ptxb` loads in **`94 ms`**, a huge competitive advantage!).
+
+#### 7.2 Autoscaling, Batch Sizing, Routing & Queueing (Ch. 7.2)
+- **Dual-Signal Autoscaling:** Combine **proactive traffic signals** (request/token queue depth) with **lagging GPU utilization signals** (compute + KV VRAM occupancy, because 2 huge uncached 100K prompts can saturate a GPU while request count looks tiny!).
+- **5 Core Autoscaling Knobs:** `min_replicas`, `max_replicas`, `autoscaling_window`, `scale_down_delay`, and **`concurrency_target == replica max_batch_size`**.
+- **Scale-to-Zero Warning:** Only use for dev, scheduled business-hours apps, or offline daily batch. Never rely on scale-to-zero for latency-sensitive apps with sparse unpredictable traffic.
+- **Intelligent Multi-Layer Routing:** Never load-balance LLMs by raw request count (`1` 10K-token prompt ≠ `1` 100-token prompt). Route using:
+  1. **Token-weighted active load** (prefill + decode tokens in flight);
+  2. **KV-cache-aware routing** (affinity to replicas holding matching prefix hashes);
+  3. **LoRA-aware routing** (affinity to replicas with target LoRA hot in VRAM/G2);
+  4. **Priority queues** (paid/interactive users ahead of free/background swarm jobs), with immediate queue draining onto newly-ready replicas.
+- **Independent Component Scaling, Co-Located Cluster (Ch. 7.2.5):** Scale each model in a compound pipeline (`VAD`, `STT`, `LLM`, `TTS`) independently on right-sized GPUs (`L4`/MIG vs. `H100`/`G4`), **but keep them inside the same cluster/region** (`10 ms` intra-cluster vs. `50 ms` cross-cluster × 5 hops eats `20%` of a 1-second voice SLA!).
+
+#### 7.3 Multi-Cloud Capacity, Reliability & Security (Ch. 7.3)
+- **Control Plane vs. Autonomous Workload Planes:** Central control plane handles deployments and global scaling; regional workload planes serve traffic and autoscale locally so a control-plane outage never drops live inference.
+- **Blended Procurement:** Baseline **Reserved/CUD** capacity + **On-Demand** + **Spot/Flex** for burst/offline capacity.
+- **Geo-Aware Load Balancing:** Rule of thumb: **`~5 ms` per time zone** (`15 ms` one-way NYC ↔ SF). Place inference near users AND satisfy data residency laws (US vs. EU/CA).
+- **Hardware Failure Is Guaranteed (Ch. 7.3.3):** Meta's Llama 3 fleet (`16,000` GPUs × `54` days) recorded `419` unexpected interruptions = **`~1 failure per 50,000 GPU-hours`** (a single 8-GPU node runs `70,080` GPU-hours/year!). Treat GPU health as a **node-level concern**: run automated health probes, proactively cordon/drain failing nodes, and run **active-active** (or hot active-passive) across zones/providers.
+- **Security & Compliance:** Protect three assets—**user data**, **model weights**, and **compute infrastructure**. The single strongest privacy win is **zero data retention** (never log/store prompts or outputs), reinforced by TLS, workload isolation, encryption, and hardware TEEs (Intel TDX + AMD SEV + NVIDIA CC).
+
+#### 7.4 Testing, Zero-Downtime Rollouts, Cost Accounting & Observability (Ch. 7.4)
+- **Zero-Downtime Deploys → Use Canary, Not Blue-Green:** Blue-Green requires `2×` GPU capacity during cutover. Use **4-step Canary rollouts** (bring up pre-warmed canary with enough min-replicas to avoid cold-start latency spikes → route small % traffic → verify P99/error metrics → ramp to 100% while old pool scales down).
+- **Cost Estimation (Ch. 7.4.2):** Never judge dedicated cost from an idealized 100%-utilization benchmark! Compare **total weekly spend** (`API_cost = Σ(in_tok × p_in + out_tok × p_out)` vs. `Dedicated_cost = Σ(GPU_hours × rate) + engineering_TCO`) over at least a **7-day diurnal/weekly traffic cycle**.
+- **7 Mandatory Observability Metrics (Integrated with Grafana/Datadog/Sentry/PagerDuty):**
+  1. Request volume (RPS & tokens/sec)
+  2. ISL & OSL histograms
+  3. HTTP `2xx` / `4xx` / `5xx` rates
+  4. `P50` / `P90` / `P95` / `P99` for TTFT, perceived TPS/ITL, and E2E latency
+  5. Active replicas + starting/warming replicas
+  6. CPU, host RAM, GPU SM %, GPU VRAM %, GPU power/temp
+  7. Queue depth & queue wait time
+
+#### 7.5 Client Code Overhead (Ch. 7.5 — Frequently Ignored!)
+- **TLS & Connection Reuse:** A cold TLS handshake costs tens of milliseconds—**`>= 10%` of a `300 ms` P95 SLA** before the GPU does a single FLOP! Always enforce HTTP/2 or persistent HTTP/1.1 keep-alive connection pooling across client → gateway → upstream GPU proxy.
+- **Asynchronous Webhooks for Offline Jobs:** Never hold synchronous HTTP connections open for multi-minute bulk jobs; acknowledge immediately and deliver results via webhook + durable queue.
+- **Protocol Fit:** HTTP SSE for LLM token streaming; **WebSockets** for low-latency bidirectional unstructured streams (live voice audio); **gRPC** for schema-validated service-to-service pipelines.
+
+---
+
+## Part II — Brutally Honest Gap Audit: Psionic & OpenAgents Today
+
+Evaluating our live stack (`2026-12-11`) against every pillar of *Inference Engineering*:
+
+| Pillar | Current Score | Live Measured Reality (`2026-12-11`) | Exact Root-Cause Bottleneck / Gap |
+|---|---:|---|---|
+| **1. Prefill Compute Utilization** | `1.5 / 5` | H100 CC: `~1,270–3,900 tok/s` (`2.2 s` cold TTFT @ 2.3K, `20.4 s` @ `C=8`). RTX PRO 6000: `2,954–3,922 tok/s`. | No native Hopper `sm_90` FP8 `wgmma`+TMA or Blackwell `sm_120` NVFP4 Tensor Core GEMM kernels; scalar/dequant fallback on `Q4_K_M` MoE & trunk. |
+| **2. Decode Bandwidth Utilization** | `2.0 / 5` | H100 CC: `111.6–125.4 tok/s` `C=1`, `208–221 tok/s` `C=32..64` (`292 / 700 W`, `~25–35%` HBM3). PRO 6000: `95–101 tok/s` `Q4_K_M`/`Q8_0` (`~18%` DRAM). | `Q4_K_M` misses `Q4_S4` trunk repack & fused MoE `dp4a` (`56/80` expert projs hit scalar FP32 fallback on PRO 6000); `188`-SM CTA starvation on Blackwell; `755` launches/step. |
+| **3. Prefix Caching & Long Context** | `3.5 / 5` | **`98.1%` hit (`317.8 ms` TTFT)** on `<32K` tool loops; `86.3%` hit @ `17K`; `1M` ctx elastic KV works! | **Cliff at `32,768` tokens** (`Q4_SNAP_KV_MAX_TOK = 32768` skips snapshot save above 32K); no G2 pinned host-RAM pool or G3 NVMe KV tier on cloud servers; client `get_dynamic_tools` & volatile prompt prefixes still threaten cache stability. |
+| **4. LoRA Serving & Graph Replay** | `2.5 / 5` | `Q4CudaLoraBind.target_off` fixed (`0/5` refusals across all slots); `86.25 MiB` cartridges hot-swap in `< 1 ms`. | `n_lora_binds > 0` **disables CUDA Graphs & fused QKV** (`111.6` vs. `125.4+ tok/s` and loses graph replay across slots); no offline weight-merged flagship checkpoint yet. |
+| **5. Speculative Decoding** | `3.0 / 5` | Native `blk.40` MTP `K=3` delivers **`145–182 tok/s`** `C=1` on H100 code/math (`avg_accept = 1.97–2.65`). | Disabled for `n_dec >= 2`; no batch-adaptive `K(C)` controller; no zero-cost **N-gram / workspace AST drafter** for code edits; **DFlash2 `B=8`** not yet deployed (`#1226`). |
+| **6. Batching & ITL Fairness** | `3.0 / 5` | `32` active slots, 8-stream CUDA Graph fork-join, `prefill_chunk = 512`, `C=2` decode recovered `13.1 → 86.9 tok/s`. | No dynamic ITL-guardrail scheduler shrinking `prefill_chunk` under concurrent decode pressure; no online vs. offline traffic separation. |
+| **7. Quantization & Quality Gates** | `2.5 / 5` | `Q4_K_M` + `kv_q8` + `BF16` GDN state live; `AgenticPPL` & `ReasonParity` research exists. | Production datacenter still uses `Q4_K_M` GGUF instead of hardware-native `FP8` (Hopper) / `NVFP4` (Blackwell); no automated 3-tier CI quality gate (`PPL + Bench + Product Eval`) on every quant/kernel PR. |
+| **8. Multimodal & Voice Serving** | `3.0 / 5` | `Cohere STT`, `Kokoro-82M`, `Orpheus-3B`, `CSM-1B` all verified live at `0%` WER on M5 Max (`195–264 ms`). | Not yet deployed on co-located GCP L4/G4/MIG production WebSocket cluster with `15 ms` SNAC dynamic batching, WebSocket concurrency locks, or VLM screenshot prefix caching. |
+| **9. Fleet, Routing, Reliability & Obs** | `1.5 / 5` | Single `oa-conf-h100-us-1` 7-day `FLEX_START` VM behind zero-log Caddy + `/api/v1/inference` with per-tenant `X-Psionic-Cache-Salt`. | Single point of failure; manual Day-6 renewal; no KV/LoRA-aware multi-replica router; no Prometheus/Grafana P50/P90/P99 dashboard; no shadow traffic replay; unverified keep-alive connection pooling from Vercel/gateway → Caddy → `8093`. |
+
+---
+
+## Part III — Round-2 Inference Engineering Strategy (4 Waves, 6 Workstreams)
+
+Everything below is ordered strictly by **engineering ROI per day**, respecting both the **Constraint Law** and the **Scale-Unlocks-Techniques Law**.
+
+---
+
+### Wave 1 (Days 1–5): Immediate High-ROI Unlocks (Zero Architecture Rewrite)
+
+**Goal:** Eliminate every remaining self-inflicted cliff on `oa-conf-h100-us-1`, `g4-standard-48`, and OpenAgents Desktop/Gateway—driving **2×–4× gains in under a week** before writing a single new FP8/NVFP4 assembly kernel.
+
+#### W1.1 Eliminate the 32K Prefix Cache Cliff + Build G2 Host-RAM Prefix Pool (`psionic`)
+- **Problem:** `Q4_SNAP_KV_MAX_TOK` in `psionic/platform/qwen4-cuda.c` is `32,768`. Any coding-agent session that crosses 32K tokens silently stops saving snapshots and falls back to `0%` cache hit (`50s+` TTFT). Meanwhile, `oa-conf-h100-us-1` has **`234 GiB` host RAM** (`~200 GiB` free!) and `g4-standard-48` has **`180 GiB` host RAM**.
+- **Design (Ch. 5.3.2 G1 → G2 Tiering):**
+  1. Raise `Q4_SNAP_KV_MAX_TOK` from `32,768 → 262,144` (configurable via `--prefix-max-tokens`). Remember Qwen 4's hybrid geometry makes this absurdly cheap:
+     - `30` GDN layers = **`30 MiB` constant** (`O(1)` regardless of context length!).
+     - `10` QSA + `1` MTP layers in `kv_q8` = **`26 MiB / 1K tokens`**.
+     - A **`64K`-token** prefix snapshot is only **`~1.70 GiB`**; a **`128K`-token** snapshot is **`~3.36 GiB`**; a **`256K`-token** snapshot is **`~6.69 GiB`**.
+  2. Replace the small fixed `--prefix-slots 4..8` LRU with a **two-tier G1 (VRAM) + G2 (pinned host RAM `cudaHostAlloc`) Prefix Block Manager**:
+     - Keep the hottest `8–16` snapshots (up to configurable VRAM ceiling, e.g., `24 GiB` of our `55 GiB` free HBM3) directly in **G1 VRAM** (`< 1 ms` D2D restore).
+     - Evict warm snapshots into **G2 pinned host RAM** (e.g., `128 GiB` budget → holds **~75 full 64K-token tenant sessions** or **~400 10K-token sessions**!). Over PCIe Gen5 (`~25–50 GB/s`, encrypted CC DMA), restoring a `32K` (`860 MiB`) snapshot takes **`< 40 ms`** vs. **`30+ seconds`** of re-prefill (**750× faster**!).
+     - Preserve cryptographic per-tenant `salt_id` isolation (`X-Psionic-Cache-Salt`) and `--zdr` TTL/memory-zeroing on eviction (e.g., idle TTL `15–30 min` + immediate `explicit_bzero` on eviction/shutdown).
+- **Acceptance Criteria:** 64K-token and 128K-token multi-turn follow-ups on `oa-conf-h100-us-1` achieve `>= 90%` cache hit and `< 2.0 s` TTFT; G2 promotion verified under `C=16` concurrent distinct tenants with zero cross-tenant leakage.
+
+#### W1.2 Context Engineering Audit Across OpenAgents Agent Harness (`packages/agent/`)
+Applying Chapter 5.3.1's **"novel tokens as late as possible"** law across OpenAgents Desktop & Web:
+1. **Freeze Prefix Stability:** Audit prompt construction in `packages/agent/` so that:
+   - System prompt + static tool schemas + repo instructions stay **byte-identical** at byte 0 across the entire conversation.
+   - No volatile timestamps, git SHAs, ephemeral task counters, or random IDs are injected into the system prompt or earlier turns.
+   - Dynamic tools (`get_dynamic_tools`) are **never** spliced into an earlier message or tool-list header; append newly discovered tool outputs strictly at the tail of the message history (and cap/summarize giant `25.5 KB` schema dumps unless requested!).
+2. **Preserve Exact Chat Template Framing (`chat-encode.coax`):** Ensure `<think>\n...\n</think>\n\n` and XML `<tool_call>` formatting match generated tokens 1-for-1 so `Snapshot B` hits `100%` on every multi-step tool loop (zero 1–3 token tail divergence).
+3. **Local Desktop Boot Prewarm & Disk-Persisted Mmap Snapshot (G3):** Enable boot prewarm for local `psionic/qwen4-35b-a3b` persisting `Snapshot A` (`~68–100 MiB`) to `~/.openagents/cache/psionic/prefix-<sha256>.bin`, dropping local cold Turn-1 TTFT from **`5.6–7.3 s → < 120 ms`**.
+4. **Eliminate Desktop-Induced Sampling Penalties:** Default coding/tool turns to `temperature: 0.0, repeat_penalty: 1.0` (or bounded `top_k <= 64` handled 100% on GPU via 2-stage top-64 kernel — zero `248K` CPU `qsort`s, keeping `40.9K` `dvocab` active!).
+
+#### W1.3 Zero-Overhead LoRA Serving: Pre-Merged Flagship + CUDA-Graph-Safe Dynamic LoRA (`psionic`)
+- **Problem:** `v11a_champion` (`--lora`) disables CUDA Graphs & fused QKV (`n_lora_binds > 0`) on `oa-conf-h100-us-1`, costing `15–25%` decode latency and blocking peak graph replay.
+- **Two-Pronged Fix:**
+  1. **Immediate (Day 1): Offline-Merged Flagship Base Weights (`Qwen4-35B-A3B-v11a-Abliterated`):** Since `confidential/psionic-qwen4` serves `v11a_champion` on **100% of requests**, bake `W' = W + (alpha/r) * B @ A` offline into the GGUF (and upcoming FP8) base weights! That sets `n_lora_binds = 0` at runtime—**immediately re-enabling CUDA Graphs, fused QKV, and MTP `K=3` at zero runtime cost** (`111.6 → 145–182+ tok/s` `C=1`).
+  2. **General (Days 3–5): CUDA-Graph-Compatible Dynamic Multi-LoRA (`qwen4-cuda.c`):** For our multi-cartridge Behavioral Surgery marketplace (`Sarah-Soul`, domain LoRAs swapped per-request via `/v1/lora`), decouple LoRA pointer indirection from the captured graph:
+     - Store per-slot active LoRA descriptor table `(A_ptr, B_ptr, scale, rank)` in a fixed GPU device buffer (`d_slot_lora_desc[PS_BATCH_MAX_SLOTS]`) updated via lightweight `cudaMemcpyAsync` before graph launch.
+     - Launch fixed-shape segmented `SGMV` (Punica / S-LoRA style) LoRA kernels **inside the captured CUDA Graph** (zero-op fast exit when `scale == 0.0f`). Result: **zero graph invalidation** when mixing base + 10+ tenant cartridges in the exact same continuous batch!
+
+#### W1.4 ITL-Protecting Adaptive Chunked Prefill Scheduler (`batch-scheduler.c`, `qwen4-serve.c`)
+- **Problem:** Under concurrent load, an uncached 30K-token prompt running `prefill_chunk = 512` back-to-back can still stretch active decode streams' inter-token latency (ITL).
+- **Design:**
+  1. Enforce a strict **token budget per batch step** (`active_decode_tokens + prefill_chunk <= max_step_tokens`).
+  2. **Adaptive Chunk Sizing by Decode Concurrency:**
+     - `n_decode == 0`: `prefill_chunk = 1024` (maximum TTFT speed when no user is streaming).
+     - `1 <= n_decode <= 3`: `prefill_chunk = 512` (balanced).
+     - `n_decode >= 4`: `prefill_chunk = 128..256` (strictly protects P99 ITL `< 35 ms` across active streaming users!).
+  3. **Interruptible Steer Abort (`< 5 ms`):** Poll client socket EOF / `send_sse_event() < 0` on every decode step so cancelled/steered turns stop burning GPU cycles within 1 step while retaining their valid prefix in KV cache.
+
+#### W1.5 RTX PRO 6000 (`sm_120`) Tier 0–1 Unlocks (`OpenAgentsInc/psionic`)
+Applying the audited fixes from [RTX PRO 6000 Audit](../desktop/2026-12-06-qwen4-rtx-pro-6000-audit-and-optimization-plan.md):
+- Remove the `<= 17 GiB` VRAM & `has_sub4b_experts` guards so `Q4_K_M`/`Q8_0` get `Q4_S4`/`Q8S` trunk repacking AND `46 MB` `Q4_S4` `dvocab` resident in the PRO 6000's **`128 MB` L2 cache** (`~3 TB/s` effective).
+- Add fused `Q4_K` / `Q6_K` / `Q8_0` MoE `dp4a` + `combine_1` kernels and scale CTA grids for `188` SMs (collapsing `755 → <160` launches/step).
+- **Economic Payoff:** Unlocks **`320–420 tok/s` `T=1` / `550–700 tok/s` coding spec** on `g4-standard-48` (`$2.55/hr` Flex-Start SEV+CC in **47 GCP zones** — **half the hourly cost of H100**!).
+
+#### W1.6 Gateway Keep-Alive Audit & Prometheus `/metrics` Endpoint (`inferenceRoutes.ts`, `qwen4-serve.c`)
+Applying Chapter 1.4.2, Chapter 7.4.3, and Chapter 7.5.1:
+- **Eliminate Cold TLS Overhead:** Verify HTTP/2 + persistent connection pooling between `apps/web/src/server/routes/inferenceRoutes.ts` (Vercel/Cloud Run) → TDX Caddy → `127.0.0.1:8093` (and emit `X-OA-Timing: gateway=...,queue=...,ttft=...,itl_p50=...,itl_p99=...` response trailers/logs).
+- **Expose `/metrics` (Prometheus text format) from `psionic-qwen4-serve`** (strictly loopback + authenticated scrape, zero prompt content for `--zdr` compliance):
+  - `psionic_requests_total{status,model}`, `psionic_isl_tokens_bucket`, `psionic_osl_tokens_bucket`
+  - `psionic_ttft_ms_bucket`, `psionic_itl_ms_bucket`, `psionic_e2e_ms_bucket`
+  - `psionic_prefix_cache_tokens_total{tier="g1|g2|miss"}`
+  - `psionic_active_slots`, `psionic_queue_depth`, `psionic_spec_accept_rate`, `psionic_vram_used_bytes`, `psionic_g2_ram_used_bytes`
+
+---
+
+### Wave 2 (Weeks 2–3): Hopper `FP8` + Blackwell `NVFP4` Tensor Core Kernels & Quality Gates (`#1225`)
+
+**Goal:** Move datacenter Psionic off scalar-dequantized `Q4_K_M` GGUF onto hardware-native **floating-point Tensor Core formats** (Chapter 5.1's #1 datacenter recommendation), lifting prefill **`5×–10×`** (`→ 20,000–30,000+ tok/s`) and aggregate H100 output **`4×–5×`** (`→ 700–1,200 tok/s`, cutting cost from **`$6.57 → ~$1.20–$2.10 / 1M` tokens**).
+
+#### W2.1 Hopper `sm_90` Native FP8 (`E4M3`) `wgmma` + TMA Kernels (H100 / H200)
+- **Why FP8 on Hopper (Ch. 3.2.1 & Ch. 5.1.1):** H100 delivers **`1,979 TFLOPS`** dense FP8 (`2×` FP16) and half the memory traffic. Floating-point `E4M3` preserves outlier dynamic range far better than integer `INT8`/`Q4_K` and is the production datacenter sweet spot.
+- **Selective Precision Layout (Ch. 5.1.2 Sensitivity Ladder):**
+  - **FP8 `E4M3` (blockwise/channelwise scaled, DeepGEMM/CUTLASS-style `wgmma` + async `TMA` loads):** All MoE routed experts (`gate`, `up`, `down`), shared experts, and dense `QKV`/`O`/GDN projections (`>95%` of FLOPs and weights).
+  - **BF16 / FP16:** Token embeddings, `LMHead` (`output.weight`), MoE router gate logits, and layer norms.
+  - **FP32 Accumulation / Exact Softmax:** All attention softmax, RoPE rotations, and intra-step GDN recurrent register evolution (`BF16` persistent GDN state).
+  - **KV Cache:** `FP8 E4M3` (or existing validated `kv_q8` group-32) on the 10 QSA + 1 MTP layers.
+- **Batched Grouped-GEMM for MoE (Ch. 2.2.4):** When `C >= 4` tokens hit multiple experts simultaneously, sort/bucket `(token, expert_id)` pairs into contiguous expert tiles and execute a single **persistent grouped FP8 `wgmma` kernel** (`DeepGEMM` pattern) instead of launching per-token scalar loops. This unlocks `> 20,000 tok/s` prefill and `700–1,200 tok/s` aggregate decode on one H100!
+
+#### W2.2 Blackwell `sm_120` / `sm_100` Native `NVFP4` + `MXFP8` + PDL (RTX PRO 6000 / B200)
+- **Why `NVFP4` on Blackwell (Ch. 3.2.3 & Ch. 5.1.1):** Block-16 `FP4 (E2M1)` with `FP8` block scale + `FP32` global tensor scale gives `4×` memory compression over `FP16` with hardware scale application directly inside Blackwell Tensor Cores—solving the dynamic-range cliff of 4-bit integers.
+- **Target Layout on `g4-standard-48` (96 GB) & `B200` (192 GB):**
+  - Routed MoE experts in **`NVFP4`** (`~17 GB` total weights instead of `~35 GB` FP8 → cuts `B_step` in half and leaves `> 70 GB` VRAM free on PRO 6000!).
+  - Dense trunk (`GDN`/`QSA`/`shexp`) in **`MXFP8`** (block-32 microscaling) or `NVFP4` (gated by the 3-tier quality harness).
+  - Enable Blackwell **Programmatic Dependent Launch (PDL / `griddepcontrol`)** to overlap tail epilogues of layer `L` with prologue loads of layer `L+1`, and pin `dvocab` + hot GDN state into the PRO 6000's `128 MB` L2 persisting window.
+- **Expected Result:** `480–620 tok/s` `T=1` decode and `15,000–25,000 tok/s` prefill on RTX PRO 6000.
+
+#### W2.3 FlashAttention-3 (Hopper) / FlashAttention-4 (Blackwell) & Paged KV Kernel Upgrade
+- Upgrade the 10 QSA attention layers' prefill & long-context decode kernels to full **async-tiled FlashAttention-3** (Hopper TMA + warp-group specialization) and **FlashAttention-4** (Blackwell async pipeline) operating natively over **paged `kv_q8` / `FP8` KV blocks** (eliminating any remaining `S`/`P` HBM materialization and supporting `1M` context without linear TTFT blowup).
+
+#### W2.4 Mandatory 3-Tier Quantization & Kernel Quality Gate (Ch. 5.1.3)
+No quantization format (`FP8`, `MXFP8`, `NVFP4`, `kv_q8`, `kv_q4`) or fused kernel ships without passing an automated CI / staging gate comparing against the `BF16`/`Q8_0` reference baseline:
+1. **Tier 1 — Perplexity & AgenticPPL:** Standard WikiText/code $\Delta\text{PPL} < 0.005$ AND `AgenticPPL` (observation-gain coding command tokens) zero ranking inversion.
+2. **Tier 2 — Public Benchmarks:** `HumanEval` / `gsm8k` / `SimpleQA` / `SWE-bench-lite` subset within run-to-run sampling noise, plus **`100%` ReasonParity** and **`0/5` refusal regression** on abliterated `v11a_champion` weights.
+3. **Tier 3 — OpenAgents Product Evals:** Multi-turn XML `<tool_call>` schema adherence, `128K`–`512K` needle-in-a-haystack exact retrieval, and real Agent Q Terminal-Bench tasks.
+
+---
+
+### Wave 3 (Weeks 3–5): Next-Gen Speculative Decoding & Coding-Agent Acceleration (`#1226`)
+
+**Goal:** Push single-user and low-concurrency (`C = 1..4`) perceived decode speed past **`350–500+ tok/s` on H100** and **`1,150–1,600+ tok/s` on Blackwell**—specifically exploiting OpenAgents' dominant workload: **coding agents and structured tool use**.
+
+#### W3.1 Batch-Adaptive Speculation Controller (Ch. 5.2 Antagonism Rule)
+- **Rule from Book:** Speculative decoding wins when compute is idle (low batch sizes) and *hurts* when compute saturates (large batch sizes).
+- **Controller Policy (`qwen4-serve.c` / `qwen4-cuda.c`):**
+  - Measure real-time active decode batch size `C_dec` and exponentially weighted moving average acceptance rate $\bar{\alpha}$:
+    - `C_dec == 1`: full speculation (`K = 3..5` MTP or `B = 8` DFlash2 + N-gram).
+    - `2 <= C_dec <= 4`: moderate speculation (`K = 2` multi-slot MTP verification, provided $\bar{\alpha} \ge 0.55$).
+    - `C_dec >= 6` (or `temperature >= 0.8` with $\bar{\alpha} < 0.35$): **automatically set `K = 0`** (pure batched decode, zero wasted verification FLOPs!).
+  - Replace hardcoded RTX 4080 `SpecCtrl` constants (`mtp_b_step_1 = 2740.0f`, `base_seconds = 0.0058`) with hardware-calibrated cost curves measured on boot (`< 200 ms` self-calibration).
+
+#### W3.2 Multi-Slot (`C = 2..4`) MTP Verification
+- Extend `q4_batch_worker_step()` so `qwen4_step_mtp()` runs not only at `n_dec == 1`, but also at `n_dec = 2..4` inside captured multi-slot CUDA Graphs—delivering `1.6×–2.2×` perceived TPS uplift even when 2–4 user chats or parallel swarm agents run concurrently on the same GPU.
+
+#### W3.3 Zero-Model N-Gram + Workspace AST Speculative Drafter (Ch. 5.2.4 + Phase 5)
+- **Why This Is Huge for OpenAgents (Ch. 5.2.4):** Kiely highlights that on **code editing, code revision, and structured outputs where output closely overlaps input**, N-gram speculation proposes **`10+`-token draft sequences** with zero draft-model memory/compute cost and **beats EAGLE/MTP outright**.
+- **Implementation:**
+  1. During prefill, build an `O(1)` rolling 3-gram / 4-gram suffix hash table from the prompt tokens AND (from OpenAgents Desktop / Agent harness) active workspace `read`/`edit` file spans.
+  2. During decode, probe the n-gram table on every step (`< 5 µs` CPU/GPU lookup); when a high-confidence match exists (`len >= 4`), submit up to `K = 8..12` N-gram draft tokens directly to the target verifier (fusing seamlessly with MTP fallback when no n-gram matches).
+  3. Add **deterministic XML `<tool_call>` scaffolding skip** (`<tool_call>\n<function=`, `</parameter>\n</function>\n</tool_call>`): when grammar-constrained logit bias forces deterministic tokens, verify/emit `12–22` scaffolding tokens in a single pass!
+
+#### W3.4 DFlash2 (`B = 8`) Parallel Drafter & EAGLE-3 Evaluation (`#1226`)
+- Deploy the `DFlash2` `B = 8` parallel block drafter checkpoint (`4.6–5.4` expected accepted tokens per verification round) with warp-ballot `T = 1..8` MoE expert deduplication (so verifying 8 draft tokens activating overlapping experts loads each expert weight matrix **once** from HBM!).
+- Benchmark `DFlash2` vs. native `blk.40` MTP `K=3` vs. `EAGLE-3` (3-layer hidden-state drafter) head-to-head on real Agent Q coding traces, multi-turn chat, and reasoning-on (`<think>`) turns.
+
+---
+
+### Wave 4 (Weeks 5–8): Production Fleet, Intelligent Routing, Multi-Modal Audio & Scale Gates
+
+**Goal:** Graduate Confidential Cloud & Voice from single-node craftsmanship to a **4-nines (`99.99%`), self-healing, multi-zone, cost-optimal production inference platform** without prematurely over-engineering.
+
+#### W4.1 Multi-Replica Pool with KV-Cache-Aware + LoRA-Aware Routing (Ch. 5.3.3 & Ch. 7.2.3)
+Once we scale past 1 GPU (`2–8+` replicas across `h100-tdx` + `g4-sev`):
+- Build a thin, stateful **Psionic Inference Router** (in Effect/TS or Coax/Rust sitting behind `/api/v1/inference` inside GCP VPC):
+  1. **KV-Cache-Aware Affinity:** Hash `(tenant_salt, prefix_block_hashes[0..k])` (or `conversation_id` sticky affinity) and route follow-up turns to the replica already holding that tenant's G1/G2 KV cache—falling back to least-loaded only when the affine replica's queue depth exceeds `max_queue_wait_ms` (e.g., `250 ms`).
+  2. **LoRA-Aware Affinity:** Track which `86.25 MiB` cartridges are warm on each replica and steer custom-LoRA requests to warm replicas first.
+  3. **Token-Weighted Load Balancing:** Score replica load by `(active_prefill_tokens / prefill_tps) + (active_decode_slots * weight)` rather than naive request count.
+  4. **Priority Queueing:** Separate `interactive` (paid user chat/voice/desktop) from `background` (swarm subagents, eval sweeps, async batch jobs) with strict starvation prevention.
+  5. **Online vs. Offline Pool Isolation:** Route overnight evals, `Terminal-Bench` hillclimbs, and bulk indexing exclusively to Spot/Flex offline workers (high batch size, throughput-tuned), never touching live interactive replicas.
+
+#### W4.2 Automated Zero-Downtime Renewal, Canary Rollouts & GPU Reliability (Ch. 7.3.3 & Ch. 7.4.1)
+- **Eliminate Manual Day-6 Flex-Start Cutovers:** Automate a rolling lifecycle controller for `FLEX_START` / CUD nodes:
+  - At Day 5.5 (or on GPU health degradation: Xid error, ECC uncorrectable error, `nvidia-smi` hang, or P99 spike), provision replacement node (`provision.sh` + `bootstrap.sh`), verify hardware TDX/SEV quote + `/health` + 3-turn streaming (`verify.sh`), warm static system-prompt prefix cache, shift traffic via **4-step Canary (`5% → 25% → 50% → 100%`)**, drain in-flight SSE streams gracefully (`60 s` grace), and delete the old node.
+- **Plan for `1 Failure / 50,000 GPU-Hours` (Ch. 7.3.3):** Run active-active across at least **2 zones** (e.g., `us-central1-a` Iowa + `us-south1-a` Dallas / `us-east5-a` Ohio, and `europe-west4-c` for EU data residency & `< 25 ms` geo-latency — remembering Kiely's `~5 ms / time zone` rule!).
+- **Fast Cold Starts (`< 45 s` target — Ch. 7.2.2):**
+  - Never pull `22 GB` GGUF/FP8 shards from Hugging Face during autoscaling! Mirror pinned model weights + precompiled `sm_90`/`sm_120` `.ptxb` bundles in regional GCS buckets (`us-central1`, `us-south1`, `europe-west4`) with parallel `gcloud storage` / local NVMe RAID0 caching (`> 3 GB/s` load).
+  - Pin exact CUDA toolkit, NVIDIA CC signed driver package, Coax version, and Psionic git SHA in immutable boot recipes (`bootstrap.sh`).
+
+#### W4.3 Production Multi-Modal Voice & VLM Serving Architecture (Ch. 6 & Ch. 7.2.5)
+Unify our already-verified zero-Python audio engines into a **co-located, independently scaled** production cluster (same GCP region/VPC as the LLM brain to avoid `50 ms` cross-cluster hop penalties!):
+1. **Ear (`psionic-transcribe-serve`, Cohere Transcribe 2 Nano Q8_0):**
+   - Deploy on **L4 (`24 GB`)** or **H100 MIG (`1g.10gb` / `2g.20gb`)** behind a **WebSocket streaming** endpoint with VAD chunking + sequential chunk prefixing; target **`< 200 ms` P95 single-chunk latency**.
+   - For long audio files (meetings/podcasts), run parallel multi-chunk batch workers with **compression-ratio + WPM hallucination detection** (auto-retry with higher temp or smaller re-chunking).
+2. **Mouth (`Kokoro-82M`, `Orpheus-3B`, `psionic-csm-serve`):**
+   - Quantize `Orpheus-3B` LLM backbone weights + KV cache to **FP8** (`Ch. 6.4`), compile the `SNAC 24 kHz` audio decoder with **`15 ms` dynamic batching**, and serve over **WebSockets**.
+   - **Real-Time Concurrency Lock:** Benchmark maximum concurrent real-time (`>= 90 tok/s` per stream) sessions per L4 / MIG slice, and **hard-cap active WebSockets per replica to that exact number**, autoscaling horizontally above it so every caller gets `< 150–250 ms` TTFB with zero audio underruns.
+3. **VLM / Desktop Screenshots (Ch. 6.1):**
+   - Downsample multi-frame / non-OCR screen captures to token-budgeted resolutions (`~256–512` visual tokens vs. `1,000+`), **prefix-cache repeated screenshots** across multi-turn UI debugging chats, and route dense PDF/OCR extraction to dedicated lightweight OCR rather than burning 35B LLM context.
+4. **Embeddings (Ch. 6.2):**
+   - Deploy separate low-latency (live agent memory/RAG) and high-throughput (repo indexing backfill) endpoints on L4/MIG with **FP8 + Matryoshka dims**, validated at **`>= 99%` cosine similarity**.
+
+#### W4.4 Explicit Scale Gates for Multi-GPU Parallelism (`TP`/`EP`) & `xPyD` Disaggregation (Ch. 5.4 & 5.5)
+Do **not** invest engineering cycles in multi-GPU sharding or disaggregation until a concrete trigger fires:
+
+| Technique | Current Status | Explicit Trigger to Activate | Architecture When Triggered |
+|---|---|---|---|
+| **Single-GPU Horizontal Replicas + KV/LoRA Routing** | **Active Now (Wave 4)** | `>= 2` GPUs serving `Qwen4-35B-A3B` | `N` independent `1× H100` or `1× RTX PRO 6000` replicas; zero NVLink/InfiniBand overhead. |
+| **Intra-Node `TP2` / `TP4` / `TP8`** | **Deferred** | Deploying a **`>= 70B–671B` model** (e.g., future `Qwen4-235B+` / `DeepSeek`-class) OR `C=1` latency SLO exceeds single-GPU memory bandwidth | NVLink SXM node (`a3-highgpu-8g` / `B200`); `TP` for attention + `EP` for MoE layers. Never run `TP` over PCIe or InfiniBand! |
+| **Conditional `xPyD` Disaggregation** | **Deferred** | **ALL 3 hold:** (1) `> 100M` tokens/day sustained, (2) model `>= 100B` params (or persistent P99 TTFT > `2s` on `> 32K` uncached prefills even after FP8 `wgmma`), (3) prefill-dominated workload | Decode engines handle cached/short prompts locally; offload long uncached prefills to dedicated FP8 Prefill workers over NVLink/RDMA/NIXL; tune `xPyD` ratio dynamically via queue depth. |
+| **G4 Global Networked KV Cache** | **Deferred** | `>= 8` replicas with frequent autoscaling churn where cross-replica shared repo prefixes miss G1/G2 | Shared high-speed NVMe-oF / regional Filestore tier backed by encrypted per-tenant KV blocks. |
+
+#### W4.5 Weekly TCO Accounting & Shadow-Traffic CI (Ch. 4.5 & Ch. 7.4.2)
+- Build a **Weekly Inference TCO Report** combining live `/api/v1/inference` metered token volume (`input_cached`, `input_uncached`, `output`) vs. actual GCP GPU-hours (including idle headroom + engineering amortized cost), ensuring our USD credit pricing (`$X / 1M` tokens) maintains healthy gross margins across diurnal/weekly traffic cycles.
+- Add **sampled anonymized (opt-in / internal dogfood only — never `--zdr` customer traffic!) shadow benchmarking** using real OpenAgents internal coding traces (`opencode.db` replays with true ISL/OSL distributions and Poisson arrival jitter).
+
+---
+
+## Part IV — Benchmarking, Profiling & Verification Playbook
+
+Every optimization PR in Round 2 MUST follow this exact scientific protocol (distilled from *Inference Engineering* Ch. 1.4, Ch. 4.5, and Ch. 5.1.3):
+
+### 1. Single-Variable Experiment Discipline
+1. **Lock Baseline Receipt:** Record exact git SHAs (`psionic`, `coax`, `openagents`), GPU SKU + driver + CC mode, model shard SHA, CLI flags, `P50/P90/P95/P99` TTFT, perceived TPS/ITL, aggregate TPS, cache hit rate, VRAM, and peak power (`W`).
+2. **Change ONE Variable at a Time:** Isolate kernel, quantization, batch chunk size, speculation depth, or router policy individually—then test in combination to catch antagonistic interactions (e.g., speculation vs. batch size `C >= 8`).
+3. **Never Benchmark Only Short Clean Prompts:** Every benchmark suite MUST run all **5 workload profiles**:
+   - **Profile A (Short Interactive):** `ISL = 256`, `OSL = 256`, `C = 1, 4, 8, 16, 32`, Poisson jitter.
+   - **Profile B (Multi-Step Coding Agent Tool Loop):** 10-turn growing session (`3K → 28K` tokens) with real `<think>` + XML `<tool_call>` + `<tool_response>` payloads, verifying `>= 90%` cache hit and flat `O(delta)` TTFT.
+   - **Profile C (Long-Context Stress):** `ISL = 64K` and `128K` cold + warm follow-up + exact needle retrieval (testing G1/G2 prefix pool & elastic `1M` KV).
+   - **Profile D (Mixed Interference `C=2..8`):** Concurrent streaming decode chats while a `32K` uncached prefill arrives—verifying **P99 ITL stays `< 35 ms`**.
+   - **Profile E (Multi-LoRA Hot Swap):** Concurrent requests interleaving base + `v11a_champion` + secondary surgical cartridge—verifying zero refusals, zero cross-slot contamination, and zero CUDA Graph stalls.
+
+### 2. Kernel & System Profiling Commands (H100 & RTX PRO 6000)
+```bash
+# 1. System-wide timeline (find CPU launch gaps, stream bubbles, PCIe/CC DMA stalls):
+nsys profile --trace=cuda,nvtx,osrt --cuda-graph-trace=node -o /mnt/nvme/profiles/psionic-step \
+  /mnt/nvme/bin/psionic-qwen4-serve ...
+
+# 2. Per-kernel roofline, achieved HBM BW %, Tensor Core %, occupancy, register spills:
+ncu --set roofline --kernel-name-base demangled \
+  --kernel-name "regex:q4_moe|q4_dp4a|q4_qsa|q4_gdn|wgmma" \
+  -o /mnt/nvme/profiles/psionic-ncu \
+  /mnt/nvme/bin/psionic-qwen4-cli --model ... --n-predict 32
+
+# 3. Verify live H100 CC HBM3 + power + VRAM utilization under load:
+nvidia-smi dmon -s pucm -d 1
+```
+
+### 3. Execution Tracker (Ready for GitHub Issues Across `psionic` & `openagents`)
+
+| ID | Wave | Repo | Deliverable | Target Impact |
+|---|---|---|---|---|
+| **IE-01** | Wave 1 | `psionic` | Raise `Q4_SNAP_KV_MAX_TOK` to `262,144` + G1/G2 pinned host-RAM prefix pool with salted `--zdr` TTL zeroing | Eliminates 32K cache cliff (`>90%` hit up to 256K ctx; `<40 ms` G2 restore) |
+| **IE-02** | Wave 1 | `openagents` | Agent harness prefix-stability audit (`packages/agent/`) + local Desktop boot prewarm `Snapshot A` mmap | `100%` turn-to-turn cache preservation; local cold Turn-1 TTFT `< 120 ms` |
+| **IE-03** | Wave 1 | `psionic` | Pre-merged `Qwen4-35B-A3B-v11a` flagship checkpoint + CUDA-Graph-safe indirect-pointer dynamic LoRA (`SGMV`) | Re-enables CUDA Graphs + fused QKV + MTP on `confidential/psionic-qwen4` (`+30–60%` `C=1`) |
+| **IE-04** | Wave 1 | `psionic` | ITL-protecting adaptive `prefill_chunk(n_dec)` scheduler + `< 5 ms` mid-stream steer abort | Keeps P99 ITL `< 35 ms` during concurrent long prefills; zero wasted tokens on steer |
+| **IE-05** | Wave 1 | `psionic` | RTX PRO 6000 (`sm_120`) Tier 0–1 unlocks (`Q4_K`/`Q6_K`/`Q8_0` MoE `dp4a`, `188`-SM CTA scaling, L2 `dvocab`) | `95 → 420–700 tok/s` on `$2.55/hr` `g4-sev` (`2×` cheaper than H100) |
+| **IE-06** | Wave 1 | `openagents` + `psionic` | Gateway HTTP/2 keep-alive audit (`inferenceRoutes.ts`) + Prometheus `/metrics` (P50/P90/P95/P99 + cache tiers) | Cuts cold TLS overhead (`-30–50 ms` TTFT); full production observability |
+| **IE-07** | Wave 2 | `psionic` | Hopper `sm_90` native `FP8 (E4M3)` `wgmma` + TMA grouped-MoE & prefill kernels + FlashAttention-3 (`#1225`) | **`20,000–30,000+ tok/s` prefill**; `700–1,200 tok/s` H100 aggregate (`~$1.20–$2.10 / 1M`) |
+| **IE-08** | Wave 2 | `psionic` | Blackwell `sm_120` native `NVFP4` (block-16) + `MXFP8` + PDL (`griddepcontrol`) + FlashAttention-4 | `480–620 tok/s` `T=1`, `15,000–25,000 tok/s` prefill on RTX PRO 6000 / B200 |
+| **IE-09** | Wave 2 | `openagents` + `psionic` | Automated 3-tier quantization/kernel quality gate (`PPL/AgenticPPL` + `HumanEval/ReasonParity` + tool-call evals) | Zero perceptible quality or abliteration regression across all fast paths |
+| **IE-10** | Wave 3 | `psionic` | Batch-adaptive speculation controller `K(C, accept_rate)` + multi-slot (`C = 2..4`) MTP verification | Accelerates low-`C` without hurting high-`C` batched throughput |
+| **IE-11** | Wave 3 | `psionic` + `openagents` | Zero-model N-gram + workspace AST speculative drafter + deterministic `<tool_call>` scaffolding skip | `10+`-token bursts on code edits & file rewrites (beats EAGLE on coding) |
+| **IE-12** | Wave 3 | `psionic` | Deploy `DFlash2 B=8` parallel drafter with warp-ballot `T=1..8` MoE expert dedup (`#1226`) | **`350–500+ tok/s` H100 / `1,150–1,600+ tok/s` Blackwell** coding-agent decode |
+| **IE-13** | Wave 4 | `openagents` | Multi-replica KV-cache-aware + LoRA-aware + token-weighted router + priority queue + offline pool split | Scales seamlessly across `N` GPUs with high cache affinity & strict online SLOs |
+| **IE-14** | Wave 4 | `openagents` | Automated rolling Day-5.5 Flex-Start renewal, regional GCS weight mirrors (`< 45 s` cold start), 4-step Canary, multi-zone active-active | `99.99%` uptime, zero manual renewals, `< 25 ms` geo-latency, EU/US data residency |
+| **IE-15** | Wave 4 | `openagents` + `psionic` | Co-located GCP WebSocket Voice cluster (`Cohere STT < 200 ms`, FP8 `Orpheus`/`Kokoro`/`CSM < 150 ms` TTFB, `15 ms` SNAC batch, WebSocket == batch cap) + VLM screenshot prefix cache | Full multi-modal production parity across voice + vision + coding agents |
+| **IE-16** | Wave 4 | `openagents` | Weekly TCO dashboard + 5-profile jittered `psionic-bench` suite (`A–E`) + `nsys`/`ncu` profiling cadence | Continuous economics & tail-latency governance |
+
+---
+
+## Appendix: Key Reference Papers & Tools Highlighted in *Inference Engineering* Relevant to Psionic
+
+- **Attention & Memory:** FlashAttention 1–4 (Dao et al., 2022–2025), PagedAttention (Kwon et al., SOSP 2023), Ring Attention (Lin et al., 2023), SageAttention (Zhang et al., 2024), CacheBlend (Yao et al., EuroSys 2024), LMCache, NVIDIA Dynamo KVBM.
+- **Kernels & Low-Precision:** CUTLASS / CuTe (NVIDIA), DeepGEMM (DeepSeek-AI, Hopper FP8), FlashInfer (Ye et al., 2025), AWQ / SmoothQuant / GPTQ / ModelOpt, Blackwell `NVFP4` & `MXFP8` microscaling.
+- **Speculation:** Speculative Decoding (Leviathan et al., ICML 2022), Medusa (Cai et al., 2024), EAGLE / EAGLE-2 / EAGLE-3 (Li et al., 2024–2025), Lookahead Decoding (Fu et al., 2024), SpecVLM (Huang et al., 2025).
+- **Distributed Serving & Reliability:** *Beyond the Buzz: A Pragmatic Take on Inference Disaggregation* (Mitra et al., 2025), *The Llama 3 Herd of Models* (Grattafiori et al., 2024 — `1 / 50,000` GPU-hour failure rate), NVIDIA Dynamo, *AI Systems Performance Engineering* (Fregly, 2025), *Evals for AI Engineers* (Shankar & Husain, 2026).
