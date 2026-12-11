@@ -288,6 +288,9 @@ export const normalizeInferenceRequestBody = (
     ? CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL
     : upstreamModel
   upstreamBody["max_tokens"] = maxTokens
+  if (isConfidentialPsionic && upstreamBody["cache_prompt"] === undefined) {
+    upstreamBody["cache_prompt"] = true
+  }
   if (isConfidentialPsionic && Array.isArray(upstreamBody["messages"])) {
     upstreamBody["messages"] = stripInlineImagesForTextOnlyUpstream(upstreamBody["messages"])
   }
@@ -497,7 +500,8 @@ const performConfidentialUpstreamFetch = async (
   upstream: { readonly url: string; readonly token: string },
   bodyText: string,
   fetchImpl: typeof fetch,
-  signal: AbortSignal
+  signal: AbortSignal,
+  cacheSalt?: string | undefined
 ): Promise<
   | { readonly ok: true; readonly response: Response }
   | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string }
@@ -508,6 +512,9 @@ const performConfidentialUpstreamFetch = async (
     }
     if (upstream.token.length > 0) {
       headers["authorization"] = `Bearer ${upstream.token}`
+    }
+    if (cacheSalt && cacheSalt.length > 0) {
+      headers["x-psionic-cache-salt"] = cacheSalt
     }
     const res = await fetchImpl(upstream.url, {
       method: "POST",
@@ -944,6 +951,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
             const controller = new AbortController()
             const upstreamBodyText = JSON.stringify(normalized.value.upstreamBody)
+            const confidentialCacheSalt = isConfidentialRoute
+              ? crypto
+                  .createHash("sha256")
+                  .update(`oa-conf-cache-v1:${principal.accountId}`)
+                  .digest("hex")
+              : undefined
             let outcome = yield* Effect.tryPromise({
               try: () =>
                 isConfidentialRoute && confidentialUpstream
@@ -951,7 +964,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                       confidentialUpstream,
                       upstreamBodyText,
                       fetchImpl,
-                      controller.signal
+                      controller.signal,
+                      confidentialCacheSalt
                     )
                   : performUpstreamFetch(
                       upstreamUrls,

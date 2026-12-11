@@ -781,6 +781,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
     const capturedCalls: Array<{
       readonly url: string
       readonly auth: string | null
+      readonly cacheSalt: string | null
       readonly body: Record<string, unknown>
     }> = []
 
@@ -791,6 +792,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       capturedCalls.push({
         url,
         auth: headers.get("authorization"),
+        cacheSalt: headers.get("x-psionic-cache-salt"),
         body
       })
       const enc = new TextEncoder()
@@ -900,7 +902,9 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(capturedCalls).toHaveLength(1)
       expect(capturedCalls[0]?.url).toBe("https://34-46-111-79.sslip.io/v1/chat/completions")
       expect(capturedCalls[0]?.auth).toBe("Bearer oa_conf_test_secret")
+      expect(capturedCalls[0]?.cacheSalt).toMatch(/^[a-f0-9]{64}$/)
       expect(capturedCalls[0]?.body["model"]).toBe("qwen4-35b-a3b")
+      expect(capturedCalls[0]?.body["cache_prompt"]).toBe(true)
       expect(capturedCalls[0]?.body["max_tokens"]).toBe(16_384)
       expect(capturedCalls[0]?.body["extra_body"]).toBeUndefined()
       const forwardedMessages = capturedCalls[0]?.body["messages"] as Array<{ content: Array<{ type: string; text?: string }> }>
