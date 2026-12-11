@@ -1,6 +1,6 @@
 # Lane 6 Delegation Brief — Automated 3-Tier Quality Gate (`IE-09`) & 5-Profile `psionic-bench` + TCO Dashboard (`IE-16`)
 
-> **Copy-paste everything below this line into a fresh Antigravity chat.**
+> **STATUS: ALREADY ACTIVE in conversation `4de23635-1678-4f0d-898b-732d403503f3`** (`../psionic-lane6-gate`, `../oa-lane6-bench`). **Do NOT start a duplicate Lane 6 chat.** Only use the prompt below if restarting Lane 6 after `4de23635` ends.
 
 ---
 
