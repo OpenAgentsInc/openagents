@@ -1,0 +1,127 @@
+{
+  "report_kind": "weekly-inference-tco-report",
+  "version": 1,
+  "generated_at": "2026-12-11T14:09:35.298Z",
+  "window_days": 7,
+  "totals": {
+    "net_weekly_inference_spend_usd": 3616.64,
+    "weekly_credits_billed_usd": 4680,
+    "gross_margin_pct": 22.72,
+    "weekly_input_uncached_tokens": 410000000,
+    "weekly_input_cached_tokens": 1850000000,
+    "weekly_output_tokens": 295000000
+  },
+  "leaderboard": [
+    {
+      "node_id": "oa-serve-us",
+      "hardware_sku": "tpu-v5litepod-8",
+      "label": "Cloud TPU v5litepod-8 (oa-serve-us, TP=8, 128GiB HBM)",
+      "tee": false,
+      "hourly_usd": 11.33,
+      "sustained_output_tps": 1920,
+      "sustained_prefill_tps": 18500,
+      "weekly_utilization_pct": 58,
+      "gross_weekly_spend_usd": 1903.44,
+      "m2_training_offset_usd": 340,
+      "net_weekly_inference_spend_usd": 1563.44,
+      "ceiling_usd_per_1m": {
+        "input_uncached": 0.1701,
+        "input_cached": 0.0262,
+        "output": 1.6392
+      },
+      "effective_7d_usd_per_1m": {
+        "input_uncached": 0.2409,
+        "input_cached": 0.0371,
+        "output": 2.3213
+      },
+      "sla": {
+        "ttft_p95_ms": 420,
+        "itl_p99_ms": 19.4,
+        "ttft_pass": true,
+        "itl_pass": true,
+        "overall_pass": true
+      }
+    },
+    {
+      "node_id": "oa-serve-asia",
+      "hardware_sku": "tpu-v6e-8",
+      "label": "Cloud TPU v6e-8 Trillium (oa-serve-asia, TP=8, 256GiB HBM)",
+      "tee": false,
+      "hourly_usd": 25.92,
+      "sustained_output_tps": 3239,
+      "sustained_prefill_tps": 34000,
+      "weekly_utilization_pct": 25,
+      "gross_weekly_spend_usd": 4354.56,
+      "m2_training_offset_usd": 3180,
+      "net_weekly_inference_spend_usd": 1174.56,
+      "ceiling_usd_per_1m": {
+        "input_uncached": 0.2118,
+        "input_cached": 0.06,
+        "output": 2.2229
+      },
+      "effective_7d_usd_per_1m": {
+        "input_uncached": 0.2285,
+        "input_cached": 0.0647,
+        "output": 2.3983
+      },
+      "sla": {
+        "ttft_p95_ms": 310,
+        "itl_p99_ms": 14.2,
+        "ttft_pass": true,
+        "itl_pass": true,
+        "overall_pass": true
+      }
+    },
+    {
+      "node_id": "oa-conf-h100-us-1",
+      "hardware_sku": "h100-sxm-80gb-cc",
+      "label": "Confidential H100 SXM5 80GB (a3-highgpu-1g Flex TDX+CC)",
+      "tee": true,
+      "hourly_usd": 5.23,
+      "sustained_output_tps": 221,
+      "sustained_prefill_tps": 1273,
+      "weekly_utilization_pct": 46,
+      "gross_weekly_spend_usd": 878.64,
+      "m2_training_offset_usd": 0,
+      "net_weekly_inference_spend_usd": 878.64,
+      "ceiling_usd_per_1m": {
+        "input_uncached": 1.1412,
+        "input_cached": 0.0121,
+        "output": 6.5737
+      },
+      "effective_7d_usd_per_1m": {
+        "input_uncached": 2.4809,
+        "input_cached": 0.0263,
+        "output": 14.2906
+      },
+      "sla": {
+        "ttft_p95_ms": 1710,
+        "itl_p99_ms": 28.5,
+        "ttft_pass": true,
+        "itl_pass": true,
+        "overall_pass": true
+      }
+    }
+  ],
+  "scale_gates": {
+    "daily_tokens": 52142857,
+    "daily_tokens_vs_100m_pct": 52.14,
+    "gpu_tp_ep": {
+      "triggered": false,
+      "status": "DEFERRED (1x GPU horizontal replicas optimal for 35B-A3B)"
+    },
+    "xpyd_disaggregation": {
+      "triggered": false,
+      "conditions": {
+        "gt_100m_daily_tokens": false,
+        "ge_100b_or_32k_ttft_gt_2s": false,
+        "prefill_dominated": true
+      },
+      "status": "DEFERRED (keep unified P+D replicas)"
+    },
+    "g4_networked_kv": {
+      "triggered": false,
+      "status": "DEFERRED (sticky G1/G2 routing sufficient)"
+    }
+  }
+}
