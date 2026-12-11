@@ -1,6 +1,6 @@
 # Lane 1 Delegation Brief — Cloud TPU `IE-18` (`--think-budget` + ITL Pacing + Abort) & `v15_L11_24` `7/7` Spellbreaker Clean Sweep
 
-> **Copy-paste everything below this line into a fresh Antigravity chat.**
+> **STATUS: ALREADY ACTIVE in conversation `35ba13b3-bfda-418f-bbb1-d3c8107f6bac`** (`../psionic-r11` & `../oa-r11`). **Do NOT start a duplicate Lane 1 chat.** Only use the prompt below if restarting Lane 1 after `35ba13b3` ends.
 
 ---
 
