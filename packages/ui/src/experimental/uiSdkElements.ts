@@ -1,6 +1,8 @@
 import "@ui-sdk/web/accordion"
 import "@ui-sdk/web/button"
 import "@ui-sdk/web/collapsible"
+import "@ui-sdk/web/input"
+import "@ui-sdk/web/menu"
 import "@ui-sdk/web/overlays"
 import "@ui-sdk/web/segmented-control"
 import "@ui-sdk/web/select"
@@ -149,3 +151,25 @@ export const UiTooltipTrigger = Html.customElement({ tag: "ui-tooltip-trigger" }
 export const UiTooltipContent = Html.customElement({ tag: "ui-tooltip-content" })
 
 export const UiOverlayHost = Html.customElement({ tag: "ui-overlay-host" })
+
+export const UiInput = Html.customElement({
+  tag: "ui-input",
+  properties: {
+    value: Schema.String,
+    disabled: Schema.Boolean
+  },
+  events: {
+    valuechange: Schema.Struct({ value: Schema.String })
+  }
+})
+
+export const UiMenu = Html.customElement({
+  tag: "ui-menu",
+  events: {
+    action: Schema.Struct({ value: Schema.String })
+  }
+})
+export const UiMenuTrigger = Html.customElement({ tag: "ui-menu-trigger" })
+export const UiMenuContent = Html.customElement({ tag: "ui-menu-content" })
+export const UiMenuItem = Html.customElement({ tag: "ui-menu-item" })
+export const UiMenuSeparator = Html.customElement({ tag: "ui-menu-separator" })

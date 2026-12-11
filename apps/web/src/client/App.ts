@@ -1270,7 +1270,12 @@ export const App = AppSpec.make({
         invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
       }).run(
         Command.map(
-          Router.push(AppRoute, AppRoute.Conversation({ params: { id } })),
+          Router.push(
+            AppRoute,
+            isExperimentalRoute($.model.route)
+              ? AppRoute.ExperimentalConversation({ params: { id } })
+              : AppRoute.Conversation({ params: { id } })
+          ),
           () => Component.noop
         ),
         ...($.model.isMobile || archived ? [] : [FocusComposerCommand.make()])
@@ -1769,6 +1774,20 @@ export const App = AppSpec.make({
           : null) ??
         (streamError && model.dismissedStreamError !== streamError ? streamError : null)
 
+      const sidebarConvs =
+        AsyncResult.isSuccess(mentionConvsRes) &&
+        Array.isArray(mentionConvsRes.value?.conversations)
+          ? mentionConvsRes.value.conversations.map((conv) => ({
+              id: conv.id,
+              title: conv.title || `Chat ${conv.id.slice(0, 8)}`,
+              ...(conv.workspace ? { workspace: conv.workspace } : {})
+            }))
+          : []
+      const hasCurrentConv = sidebarConvs.some((c) => c.id === model.sessionId)
+      const conversations = hasCurrentConv
+        ? sidebarConvs
+        : [{ id: model.sessionId, title: sessionTitle }, ...sidebarConvs]
+
       return ThemeProvider(h, {
         theme: "dark",
         className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
@@ -1777,14 +1796,19 @@ export const App = AppSpec.make({
           key: "experimental-live-chat-container",
           props: {
             sessionId: model.sessionId,
-            sessionTitle: sessionTitle || "Experimental",
+            sessionTitle,
             envName: effectiveEnvName,
             environmentId: activeEnv.id,
             teamId: effectiveTeamId,
             projectId: effectiveProject?.id ?? null,
             repos: [...effectiveEnvRepos],
             setupCommand: activeEnv.setupCommand,
+            sidebarOpen: model.sidebarOpen,
+            conversations,
             messages: [...displayMessages],
+            todos: [...(snapshot?.todos ?? [])],
+            mentionFiles: mentionFiles.map((f) => f.path),
+            promptHistory: promptHistory.map((p) => p.prompt),
             baseMessageCount: baseMessages.length,
             activeTurn: snapshot?.activeTurn ?? 1,
             running,
@@ -1795,16 +1819,26 @@ export const App = AppSpec.make({
             mode: expMode,
             effort: model.effort,
             gated: model.gated,
+            contextPct: sessionContextPct,
             providerAccountId: model.providerAccountId,
             harness: model.harness,
             runtimeId: activeRuntimeId,
             runtimeKind: activeRuntimeRecord?.kind ?? null,
             runtimeLabel: activeRuntimeRecord?.label ?? null,
-            pendingPermit: snapshot?.pendingPermit ?? null
+            pendingPermit: snapshot?.pendingPermit ?? null,
+            creditsBadge: creditsBadge ?? null,
+            userLabel: authStatus?.label || authStatus?.email || "",
+            signedIn: authSignedIn,
+            fullChatCopyText,
+            showZeroCreditsBanner
           },
           onEmit: {
-            SubmittedTask: ({ task, messageCount }) =>
-              AppMessage.SubmittedComposerTask({ task, messageCount }),
+            SubmittedTask: ({ task, contextChips, messageCount }) =>
+              AppMessage.SubmittedComposerTask({
+                task,
+                ...(contextChips !== undefined ? { contextChips } : {}),
+                messageCount
+              }),
             SubmittedSteer: ({ steer, messageCount }) =>
               AppMessage.SubmittedComposerSteer({ steer, messageCount }),
             ChangedModel: ({
@@ -1826,13 +1860,27 @@ export const App = AppSpec.make({
               }),
             ChangedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),
             ChangedEffort: ({ effort }) => AppMessage.SelectedEffort({ effort }),
+            ToggledGated: () => AppMessage.ToggledGated(),
+            ToggledSidebar: () => AppMessage.ToggledSidebar(),
+            SelectedConversation: ({ id }) => AppMessage.SelectedConversation({ id }),
             RequestedNewChat: () =>
               AppMessage.ExecutedSlashCommand({
                 command: "clear",
                 args: "",
                 messageCount: baseMessages.length
-              })
+              }),
+            RequestedOpenEnvironments: () =>
+              platform.local.localFilesystem && activeEnv.id === "local_mac"
+                ? AppMessage.RequestedPickFolder()
+                : AppMessage.OpenedEnvironments(),
+            RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+            RequestedSignOut: () => AppMessage.RequestedSignOut()
           }
+        }),
+        renderWorkspaceOverlays(h, model, {
+          onChatScreen: true,
+          running,
+          snapshot
         })
       )
     }

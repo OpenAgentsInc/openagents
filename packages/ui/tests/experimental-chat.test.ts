@@ -30,6 +30,11 @@ describe("ExperimentalChatPage (@ui-sdk/web)", () => {
         sessionId: "sess-1",
         sessionTitle: "Fix build",
         envName: "openagents",
+        sidebarOpen: true,
+        conversations: [
+          { id: "sess-1", title: "Fix build", workspace: "openagents" },
+          { id: "sess-2", title: "Refactor router" }
+        ],
         messages: [
           {
             id: "m-1",
@@ -46,7 +51,7 @@ describe("ExperimentalChatPage (@ui-sdk/web)", () => {
             role: "assistant",
             turn: 1,
             thinking: "Checking vitest output",
-            text: "All tests pass.\n```ts\nexport const ok = true\n```",
+            text: "All **tests** pass.\n```ts\nexport const ok = true\n```",
             tools: [
               {
                 id: "t-1",
@@ -63,6 +68,12 @@ describe("ExperimentalChatPage (@ui-sdk/web)", () => {
             streaming: false
           }
         ],
+        todos: [
+          { id: "td-1", content: "Run unit tests", status: "completed" },
+          { id: "td-2", content: "Deploy build", status: "in_progress" }
+        ],
+        mentionFiles: ["apps/web/src/styles.css"],
+        promptHistory: ["Run the tests"],
         pendingPromptText: null,
         running: false,
         phaseLabel: null,
@@ -79,6 +90,8 @@ describe("ExperimentalChatPage (@ui-sdk/web)", () => {
         ],
         mode: "build",
         thinking: true,
+        gated: false,
+        contextPct: 14,
         pendingPermit: {
           ticket: 7,
           kind: "permit",
@@ -86,14 +99,24 @@ describe("ExperimentalChatPage (@ui-sdk/web)", () => {
           title: "Run command",
           command: "rm -rf dist",
           options: []
-        }
+        },
+        creditsBadge: "$10.00",
+        userLabel: "chris@openagents.com",
+        signedIn: true,
+        fullChatCopyText: "User: Run the tests",
+        showZeroCreditsBanner: false
       })
     )
     expect(html).toContain("Fix build")
+    expect(html).toContain("Refactor router")
     expect(html).toContain("Run the tests")
     expect(html).toContain("Checking vitest output")
     expect(html).toContain("pnpm test")
+    expect(html).toContain("<strong>tests</strong>")
     expect(html).toContain("export const ok = true")
+    expect(html).toContain("Tasks (1/2)")
+    expect(html).toContain("$10.00")
+    expect(html).toContain("14% ctx")
     expect(html).toContain("Approve")
     expect(html).toContain("Deny")
   })
