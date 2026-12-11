@@ -198,15 +198,26 @@ export class ChessSceneController {
   }
 
   async init(): Promise<GpuBackendKind> {
-    // Size canvas to crisp native Retina resolution BEFORE WebGPU/Canvas2D init
+    // Size canvas to crisp Retina resolution (capped at 2048px longest edge so HDR + bloom
+    // targets stay well within GPU texture & VRAM limits even on ultra-wide 5K displays).
     const rect = this.canvas.getBoundingClientRect()
     const dpr = Math.min(2, window.devicePixelRatio || 1)
-    this.canvas.width = Math.max(640, Math.round((rect.width || window.innerWidth) * dpr))
-    this.canvas.height = Math.max(400, Math.round((rect.height || window.innerHeight) * dpr))
+    const rawW = Math.max(640, Math.round((rect.width || window.innerWidth) * dpr))
+    const rawH = Math.max(400, Math.round((rect.height || window.innerHeight) * dpr))
+    const maxEdge = 2048
+    const scale = Math.min(1, maxEdge / Math.max(rawW, rawH))
+    const initW = Math.max(320, Math.round(rawW * scale))
+    const initH = Math.max(240, Math.round(rawH * scale))
+    this.canvas.width = initW
+    this.canvas.height = initH
 
     const appLayer = Layer.mergeAll(
       World.layer({ maxEntities: 512, clearColor: [0.02, 0.024, 0.036, 1.0] }),
-      BrowserCanvasLayer(this.canvas as unknown as BrowserCanvasLike),
+      BrowserCanvasLayer(this.canvas as unknown as BrowserCanvasLike, {
+        width: initW,
+        height: initH,
+        vramBudgetBytes: 256 * 1024 * 1024
+      }),
       WebAudioLayer()
     )
 
@@ -467,16 +478,6 @@ export class ChessSceneController {
   private onFrame(dt: number): void {
     const safeDt = Math.min(0.05, Math.max(0.001, dt))
     this.animClock += safeDt
-
-    // Sync canvas physical pixels with CSS layout size
-    const rect = this.canvas.getBoundingClientRect()
-    const dpr = Math.min(2, window.devicePixelRatio || 1)
-    const targetW = Math.max(1, Math.round(rect.width * dpr))
-    const targetH = Math.max(1, Math.round(rect.height * dpr))
-    if (this.canvas.width !== targetW || this.canvas.height !== targetH) {
-      this.canvas.width = targetW
-      this.canvas.height = targetH
-    }
 
     if (this.cameraRig) {
       stepCameraRig(this.cameraRig, safeDt)
