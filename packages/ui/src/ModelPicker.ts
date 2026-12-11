@@ -245,7 +245,7 @@ export const formatComposerModelLabel = (
     if (slashIdx > 0 && slashIdx + 1 < trimmed.length) {
       const provider = inferModelProvider({ id: trimmed })
       const modelPart = trimmed.slice(slashIdx + 1)
-      if (provider.id === "google" || provider.id === "openagents") {
+      if (provider.id === "google" || provider.id === "openagents" || provider.id === "confidential") {
         return { model: modelPart }
       }
       return { provider: provider.chipLabel, model: modelPart }
@@ -257,7 +257,8 @@ export const formatComposerModelLabel = (
   if (
     (provider.id === "agent-q" && cleaned.toLowerCase() === "agent q") ||
     provider.id === "google" ||
-    provider.id === "openagents"
+    provider.id === "openagents" ||
+    provider.id === "confidential"
   ) {
     return { model: cleaned }
   }
@@ -522,7 +523,7 @@ const badgeColorForTone = (
 
 const providerIconName = (option: ModelPickerOption): IconName => {
   const provider = inferModelProvider(option)
-  if (provider.id === "agent-q") return "openagents"
+  if (provider.id === "agent-q" || provider.id === "confidential") return "openagents"
   return option.local === true || provider.id === "psionic" ? "laptop" : "sparkles"
 }
 

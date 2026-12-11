@@ -176,7 +176,6 @@ describe("ModelPicker helpers (OpenCode-adapted)", () => {
       chipLabel: "Confidential Cloud"
     })
     expect(formatComposerModelLabel(confModel, "confidential/psionic-qwen4")).toEqual({
-      provider: "Confidential Cloud",
       model: "Psionic Qwen 4 Abliterated"
     })
     const sections = buildModelPickerSections({
