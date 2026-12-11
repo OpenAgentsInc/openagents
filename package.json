@@ -9,6 +9,7 @@
   },
   "scripts": {
     "dev:web": "pnpm --dir apps/web dev",
+    "dev:web:devtools": "EFFECT_UI_DEVTOOLS=1 pnpm --dir apps/web dev",
     "dev:desktop": "pnpm --dir apps/desktop dev",
     "dev:gamebuilder": "pnpm --dir apps/gamebuilder dev:web",
     "build:packages": "pnpm --dir packages/ui build && pnpm --dir packages/effect-acp build && pnpm --dir packages/effect-3d build && pnpm --dir packages/voice build",
@@ -17,6 +18,7 @@
     "build:desktop": "pnpm build:packages && pnpm --dir apps/desktop build",
     "build:gamebuilder": "pnpm --dir packages/effect-3d build && pnpm --dir apps/gamebuilder build",
     "check:packages": "pnpm --dir packages/shared check && pnpm --dir packages/ui check && pnpm --dir packages/agent check && pnpm --dir packages/effect-acp check && pnpm --dir packages/effect-3d check && pnpm --dir packages/worlds check && pnpm --dir packages/voice check && pnpm --dir packages/wallet check",
+    "check:tsrs:packages": "for p in packages/shared packages/ui packages/effect-acp packages/effect-3d packages/worlds packages/voice packages/wallet; do pnpm exec effect-tsgo tsrs --noEmit -p \"$p/tsconfig.json\" || exit 1; done",
     "check:gamebuilder": "pnpm --dir apps/gamebuilder check",
     "check": "pnpm check:packages && pnpm --dir apps/web check && pnpm --dir apps/desktop typecheck && pnpm check:gamebuilder && pnpm effect:diagnostics",
     "test:packages": "pnpm --dir packages/shared test && pnpm --dir packages/ui test && pnpm --dir packages/agent test && pnpm --dir packages/effect-acp test && pnpm --dir packages/effect-3d test && pnpm --dir packages/worlds test && pnpm --dir packages/voice test && pnpm --dir packages/wallet test && pnpm test:scripts",
@@ -25,8 +27,9 @@
     "test:tear:dst": "vitest run --config vitest.tear.config.ts",
     "fmt": "vp fmt --check",
     "fmt:fix": "vp fmt",
-    "lint": "vp lint",
-    "lint:fix": "vp lint --fix",
+    "lint": "effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint --quiet packages apps/desktop/src apps/gamebuilder/src apps/web/src",
+    "lint:all": "effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint packages apps/desktop/src apps/gamebuilder/src apps/web/src",
+    "lint:fix": "effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint --fix packages apps/desktop/src apps/gamebuilder/src apps/web/src",
     "doctest": "vitest run --config vitest.docs.ts",
     "effect:diagnostics:packages": "for p in packages/shared packages/ui packages/agent packages/effect-acp packages/effect-3d packages/worlds packages/voice packages/wallet; do pnpm exec effect-language-service diagnostics --project \"$p/tsconfig.json\" --severity warning,error || exit 1; done",
     "effect:diagnostics:web": "for cfg in apps/web/tsconfig.sandbox.json apps/web/tsconfig.server.json apps/web/tsconfig.client.json; do NODE_OPTIONS=--max-old-space-size=6144 pnpm exec effect-language-service diagnostics --project \"$cfg\" --severity warning,error || exit 1; done",
@@ -39,12 +42,14 @@
     "design:lint": "node scripts/design-lint.mjs",
     "design:lint:check": "node scripts/design-lint.mjs --baseline docs/audits/design-lint-baseline.json && node scripts/css-audit.mjs --check",
     "test:scripts": "node --test scripts/tests/wordiness-audit.test.mjs scripts/tests/design-lint.test.mjs scripts/tests/css-audit.test.mjs",
-    "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm check:packages && pnpm effect:diagnostics && pnpm test:packages && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
+    "verify": "pnpm audit:wordiness:check && pnpm design:lint:check && pnpm lint && pnpm check:packages && pnpm effect:diagnostics && pnpm test:packages && pnpm test:tear && pnpm --dir apps/web verify && pnpm --dir apps/desktop typecheck && pnpm --dir apps/desktop test"
   },
   "devDependencies": {
     "@anomaly/tear": "catalog:",
+    "@cloudflare/oxlint-config": "catalog:",
     "@effect/doctest": "catalog:effect",
     "@effect/language-service": "catalog:effect",
+    "@effect/tsgo": "catalog:effect",
     "@types/node": "catalog:",
     "effect": "catalog:effect",
     "typescript": "catalog:",

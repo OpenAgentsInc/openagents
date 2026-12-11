@@ -22,6 +22,7 @@
   },
   "scripts": {
     "dev": "vp dev",
+    "dev:devtools": "EFFECT_UI_DEVTOOLS=1 vp dev",
     "shots": "node --experimental-strip-types scripts/shots.mjs",
     "devtools": "effect-ui-devtools --dispatch",
     "mcp:stdio": "node --experimental-strip-types scripts/run-mcp-stdio.mjs",

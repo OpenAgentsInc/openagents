@@ -87,6 +87,9 @@ Topics: quick-start, project-setup, tsconfig, basics, services-and-layers, data-
 Never guess at Effect patterns - check the guide first.
 <!-- effect-solutions:end -->
 
+- **Repo-local Effect v4 skill & Traits:** Read [.agents/skills/effect/SKILL.md](.agents/skills/effect/SKILL.md) (pinned from `kitlangton/skills` in `skills-lock.json`) and curated Effect / Effect UI coding traits in `.agents/traits/` ([docs/effect/traits.md](docs/effect/traits.md)).
+- **Fast Effect lint, Rust `tsrs` typecheck & DevTools MCP:** Run `pnpm lint` (`@effect/tsgo` Effect LSP rules + `@cloudflare/oxlint-config` + vendored `scripts/oxlint/anti-slop-effect/` on `vite-plus`/`tsrs`), `pnpm check:tsrs:packages` for sub-second `tsrs` checks, and `pnpm dev:web:devtools` to inspect/dispatch live Effect UI state via the MCP server configured in `.mcp.json` (`http://127.0.0.1:4774/mcp`).
+
 ## ui-sdk
 
 Before using `ui-sdk`, follow the `ui-sdk` skill if it's installed, and read `node_modules/@ui-sdk/web/docs/llms.txt` (in `apps/web/` or `packages/ui/`). To build a new component, also search `node_modules/@ui-sdk/web/docs/core.md` by heading, and read `rendering.md` next to it.

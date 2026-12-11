@@ -37,8 +37,10 @@ if [[ "$list_only" -eq 1 ]]; then
   if command -v pnpm >/dev/null 2>&1; then
     echo "pnpm audit:wordiness:check"
     echo "pnpm design:lint:check"
+    echo "pnpm lint"
     echo "pnpm check"
     echo "pnpm test:packages"
+    echo "pnpm test:tear"
     echo "pnpm --dir apps/desktop test"
   fi
   exit 0
@@ -63,8 +65,10 @@ run_gate "books" scripts/check-books.sh --check
 if command -v pnpm >/dev/null 2>&1; then
   run_gate "wordiness-audit" pnpm audit:wordiness:check
   run_gate "design-lint" pnpm design:lint:check
+  run_gate "pnpm-lint" pnpm lint
   run_gate "pnpm-check" pnpm check
   run_gate "pnpm-test-packages" pnpm test:packages
+  run_gate "pnpm-test-tear" pnpm test:tear
   run_gate "desktop-test" pnpm --dir apps/desktop test
 fi
 

@@ -23,7 +23,10 @@
         "namespaceImportPackages": ["effect", "@effect/*"],
         "includeSuggestionsInTsc": false,
         "ignoreEffectWarningsInTscExitCode": false,
-        "ignoreEffectErrorsInTscExitCode": false
+        "ignoreEffectErrorsInTscExitCode": false,
+        "diagnosticSeverity": {
+          "unstableApiUsage": "off"
+        }
       }
     ]
   }

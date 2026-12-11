@@ -1,5 +1,12 @@
 {
   "skills": {
+    "effect": {
+      "commit": "71195e36024ebd2e66c5beac946e81eafd5abc43",
+      "computedHash": "4857783bc3d9683cd8e9a6b09b227fc4495153dd13bbf104641439118436bf83",
+      "skillPath": "skills/effect/SKILL.md",
+      "source": "kitlangton/skills",
+      "sourceType": "github"
+    },
     "ui-sdk": {
       "commit": "123792385d262fed6243714fc47d47025ed40097",
       "computedHash": "5538091cb01d665527d95b848318c7653bce8dcbda85875660f8fe1286ca4c27",

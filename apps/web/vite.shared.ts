@@ -43,9 +43,13 @@ export const resolveBuildDefines = (
     .trim()
     .toLowerCase()
   const isDevBuild = command === "serve" || rawChannel === "dev" || rawChannel === "local"
+  const effectUiDevToolsEnabled =
+    command === "serve" &&
+    (process.env["EFFECT_UI_DEVTOOLS"] === "1" || process.env["VITE_EFFECT_UI_DEVTOOLS"] === "1")
   return {
     "import.meta.env.VITE_OA_BUILD_VERSION": JSON.stringify(version),
     "import.meta.env.VITE_OA_BUILD_COMMIT": JSON.stringify(commit),
-    "import.meta.env.VITE_OA_IS_DEV_BUILD": JSON.stringify(isDevBuild ? "true" : "false")
+    "import.meta.env.VITE_OA_IS_DEV_BUILD": JSON.stringify(isDevBuild ? "true" : "false"),
+    "import.meta.env.VITE_EFFECT_UI_DEVTOOLS": JSON.stringify(effectUiDevToolsEnabled ? "1" : "0")
   }
 }
