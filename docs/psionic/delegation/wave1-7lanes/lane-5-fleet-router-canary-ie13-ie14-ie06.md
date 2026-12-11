@@ -1,6 +1,6 @@
 # Lane 5 Delegation Brief — Unified Fleet Router v0 (`IE-13`), Gateway Keep-Alive/Timing (`IE-06` Part 2) & Self-Healing GPU Fleet (`IE-14`)
 
-> **STATUS: ALREADY ACTIVE in conversation `9f3aa259-9ba5-4e89-83b0-525e6194cc69`** (`../oa-lane5-fleet`). **Do NOT start a duplicate Lane 5 chat.** Only use the prompt below if restarting Lane 5 after `9f3aa259` ends.
+> **STATUS: COMPLETED & SHIPPED on `origin/main` (`550ba1bda5`) in conversation `9f3aa259-9ba5-4e89-83b0-525e6194cc69`.** **Do NOT re-run Lane 5.**
 
 ---
 
