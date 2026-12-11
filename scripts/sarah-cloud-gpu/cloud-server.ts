@@ -682,6 +682,15 @@ const server = createServer(async (req, res) => {
         sttLatencyMs = Date.now() - sttStart
       }
 
+      if (body["sttOnly"] === true) {
+        writeJson(res, 200, {
+          ok: true,
+          userText,
+          sttLatencyMs
+        })
+        return
+      }
+
       if (!userText) {
         writeJson(res, 200, { ok: true, userText: "", reply: "", actions: [], audioWavBase64: null })
         return

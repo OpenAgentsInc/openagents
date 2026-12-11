@@ -3,14 +3,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import {
-  Alert,
-  Button,
-  Icon,
-  PresenceOrbButton,
-  Select,
-  type PresenceOrbState
-} from "@openagentsinc/ui"
+import { Alert, Button, Icon, Select } from "@openagentsinc/ui"
 import { LiveVoiceTranscript, VoiceControlDock } from "@openagentsinc/ui/voice"
 import {
   BrowserAudioInput,
@@ -18,10 +11,20 @@ import {
 } from "@openagentsinc/voice"
 
 const DEFAULT_PRESET = "kokoro:af_sarah*0.60+af_kore*0.40"
+const WAVEFORM_BAR_COUNT = 32
 
 // Minimal 44-byte silent PCM WAV used synchronously inside click gestures to unlock browser audio playback.
 const SILENT_WAV_DATA_URI =
   "data:audio/wav;base64,UklGRigAAABXQVZFZm10IBIAAAABAAEARKwAAIhYAQACABAAAABkYXRhAgAAAAEA"
+
+const IDLE_WAVEFORM_BARS: ReadonlyArray<number> = Array.from(
+  { length: WAVEFORM_BAR_COUNT },
+  (_, i) => {
+    const center = (WAVEFORM_BAR_COUNT - 1) / 2
+    const dist = Math.abs(i - center) / center
+    return Number((0.08 + (1 - dist * dist) * 0.1).toFixed(3))
+  }
+)
 
 const VoiceOption = Schema.Struct({
   value: Schema.String,
@@ -46,7 +49,7 @@ const SarahPrivateModel = Schema.Struct({
   connecting: Schema.Boolean,
   muted: Schema.Boolean,
   activity: Schema.Literals(["idle", "listening", "thinking", "speaking"]),
-  inputLevel: Schema.Number,
+  waveformBars: Schema.Array(Schema.Number),
   recordedChunksCount: Schema.Number,
   draft: Schema.String,
   error: Schema.NullOr(Schema.String),
@@ -58,7 +61,7 @@ const SarahPrivateMsg = UiSchema.TaggedEnum({
   Patched: { patch: Schema.Record(Schema.String, Schema.Unknown) },
   DraftChanged: { value: Schema.String },
   PresetChanged: { value: Schema.String },
-  OrbPressed: {},
+  WaveformPressed: {},
   ConnectVoice: {},
   DisconnectVoice: {},
   ToggledMute: {},
@@ -77,13 +80,57 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin)
 }
 
-function base64ToBlobUrl(wavB64: string): string {
-  const bin = atob(wavB64)
+function decodeBase64Bytes(b64: string): Uint8Array {
+  const bin = atob(b64)
   const bytes = new Uint8Array(bin.length)
   for (let i = 0; i < bin.length; i++) {
     bytes[i] = bin.charCodeAt(i)
   }
-  return URL.createObjectURL(new Blob([bytes], { type: "audio/wav" }))
+  return bytes
+}
+
+/**
+ * Extracts a 50ms-bucketed normalized RMS envelope `[0, 1]` directly from a
+ * 16-bit mono PCM WAV buffer so the speaking waveform follows Sarah's exact
+ * voice amplitude with zero AudioContext routing interference.
+ */
+function extractWavEnvelope(wavBytes: Uint8Array, bucketMs = 50): {
+  readonly buckets: Array<number>
+  readonly bucketMs: number
+} {
+  if (wavBytes.length <= 44) return { buckets: [], bucketMs }
+  const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength)
+  const sampleRate = view.getUint32(24, true) || 24_000
+  const dataBytes = wavBytes.length - 44
+  const totalSamples = Math.floor(dataBytes / 2)
+  const samplesPerBucket = Math.max(120, Math.round((sampleRate * bucketMs) / 1000))
+  const buckets: Array<number> = []
+  for (let off = 0; off < totalSamples; off += samplesPerBucket) {
+    const end = Math.min(totalSamples, off + samplesPerBucket)
+    let sumSq = 0
+    for (let i = off; i < end; i++) {
+      const s = view.getInt16(44 + i * 2, true) / 32768
+      sumSq += s * s
+    }
+    const rms = Math.sqrt(sumSq / Math.max(1, end - off))
+    const boosted = Math.max(0.08, Math.min(1, Math.pow(rms * 4.4, 0.72)))
+    buckets.push(Number(boosted.toFixed(3)))
+  }
+  return { buckets, bucketMs }
+}
+
+function buildSymmetricWave(history: ReadonlyArray<number>): Array<number> {
+  const half = Math.floor(WAVEFORM_BAR_COUNT / 2)
+  const out = new Array<number>(WAVEFORM_BAR_COUNT)
+  for (let i = 0; i < half; i++) {
+    // Center bars show newest audio, tapering smoothly toward the edges
+    const sample = history[history.length - 1 - i] ?? 0.08
+    const taper = 1 - (i / half) * 0.35
+    const v = Number(Math.max(0.08, Math.min(1, sample * taper)).toFixed(3))
+    out[half - 1 - i] = v
+    out[half + i] = v
+  }
+  return out
 }
 
 class SarahPrivateController {
@@ -103,9 +150,15 @@ class SarahPrivateController {
   private readonly preRoll: Array<string> = []
   private speechChunks: Array<string> = []
   private manualChunks: Array<string> = []
+  private micHistory: Array<number> = new Array<number>(16).fill(0.08)
   private turns: Array<PrivateTurnItem> = []
   private seq = 0
   private lastLevelEmitMs = 0
+  private animRafId: number | null = null
+  private lastAnimFrameMs = 0
+  private animPhase = 0
+  private speakEnvelope: Array<number> = []
+  private speakBucketMs = 50
 
   subscribe(fn: (patch: Partial<SarahPrivateModel>) => void): () => void {
     this.listeners.add(fn)
@@ -116,6 +169,68 @@ class SarahPrivateController {
 
   private emit(patch: Partial<SarahPrivateModel>): void {
     for (const fn of this.listeners) fn(patch)
+  }
+
+  private clearAnimTimer(): void {
+    if (this.animRafId !== null && typeof window !== "undefined") {
+      window.cancelAnimationFrame(this.animRafId)
+      this.animRafId = null
+    }
+  }
+
+  private startThinkingWave(): void {
+    this.clearAnimTimer()
+    if (typeof window === "undefined") return
+    this.animPhase = 0
+    this.lastAnimFrameMs = 0
+    const tick = (ts: number) => {
+      if (!this.busy) {
+        this.animRafId = null
+        return
+      }
+      if (ts - this.lastAnimFrameMs >= 75) {
+        this.lastAnimFrameMs = ts
+        this.animPhase += 0.38
+        const bars = Array.from({ length: WAVEFORM_BAR_COUNT }, (_, i) => {
+          const center = (WAVEFORM_BAR_COUNT - 1) / 2
+          const dist = Math.abs(i - center) / center
+          const envelope = 1 - dist * dist * 0.65
+          const ripple = 0.5 + 0.5 * Math.sin(this.animPhase - i * 0.42)
+          return Number((0.1 + envelope * ripple * 0.42).toFixed(3))
+        })
+        this.emit({ waveformBars: bars })
+      }
+      this.animRafId = window.requestAnimationFrame(tick)
+    }
+    this.animRafId = window.requestAnimationFrame(tick)
+  }
+
+  private startSpeakingWave(): void {
+    this.clearAnimTimer()
+    if (typeof window === "undefined") return
+    this.lastAnimFrameMs = 0
+    const tick = (ts: number) => {
+      if (!this.speaking || !this.audioEl) {
+        this.animRafId = null
+        return
+      }
+      if (ts - this.lastAnimFrameMs >= 50) {
+        this.lastAnimFrameMs = ts
+        const idx = Math.floor((this.audioEl.currentTime * 1000) / this.speakBucketMs)
+        const half = Math.floor(WAVEFORM_BAR_COUNT / 2)
+        const bars = new Array<number>(WAVEFORM_BAR_COUNT)
+        for (let i = 0; i < half; i++) {
+          const amp = this.speakEnvelope[Math.max(0, idx - i)] ?? 0.08
+          const taper = 1 - (i / half) * 0.3
+          const v = Number(Math.max(0.08, Math.min(1, amp * taper)).toFixed(3))
+          bars[half - 1 - i] = v
+          bars[half + i] = v
+        }
+        this.emit({ waveformBars: bars })
+      }
+      this.animRafId = window.requestAnimationFrame(tick)
+    }
+    this.animRafId = window.requestAnimationFrame(tick)
   }
 
   /**
@@ -130,13 +245,21 @@ class SarahPrivateController {
         el.preload = "auto"
         el.onended = () => {
           this.speaking = false
+          this.clearAnimTimer()
           this.revokeAudioUrl()
-          this.emit({ activity: this.live ? "listening" : "idle" })
+          this.emit({
+            activity: this.live ? "listening" : "idle",
+            waveformBars: [...IDLE_WAVEFORM_BARS]
+          })
         }
         el.onerror = () => {
           this.speaking = false
+          this.clearAnimTimer()
           this.revokeAudioUrl()
-          this.emit({ activity: this.live ? "listening" : "idle" })
+          this.emit({
+            activity: this.live ? "listening" : "idle",
+            waveformBars: [...IDLE_WAVEFORM_BARS]
+          })
         }
         this.audioEl = el
       }
@@ -201,14 +324,7 @@ class SarahPrivateController {
     this.emit({ voicePreset: value })
   }
 
-  /**
-   * Clicking the big Presence Orb:
-   * - If idle: starts microphone listening immediately.
-   * - If speaking: interrupts Sarah and listens again.
-   * - If listening with recorded speech: immediately sends recorded audio to Sarah.
-   * - If listening with no speech yet: stops listening cleanly.
-   */
-  async handleOrbPress(): Promise<void> {
+  async handleWaveformPress(): Promise<void> {
     this.unlockAudio()
     if (this.speaking) {
       this.interrupt()
@@ -237,10 +353,13 @@ class SarahPrivateController {
     try {
       await input.start({
         onLevel: (level) => {
+          if (this.muted || this.busy || this.speaking) return
           const now = Date.now()
-          if (now - this.lastLevelEmitMs >= 75) {
+          if (now - this.lastLevelEmitMs >= 55) {
             this.lastLevelEmitMs = now
-            this.emit({ inputLevel: this.muted || this.busy || this.speaking ? 0 : level })
+            this.micHistory.push(Math.max(0.08, Math.min(1, level * 1.15)))
+            if (this.micHistory.length > 16) this.micHistory.shift()
+            this.emit({ waveformBars: buildSymmetricWave(this.micHistory) })
           }
         },
         onChunk: (pcm16B64, level) => this.handleMicChunk(pcm16B64, level)
@@ -254,12 +373,13 @@ class SarahPrivateController {
       this.preRoll.length = 0
       this.speechChunks = []
       this.manualChunks = []
+      this.micHistory = new Array<number>(16).fill(0.08)
       this.emit({
         connecting: false,
         live: true,
         muted: false,
         activity: "listening",
-        inputLevel: 0,
+        waveformBars: [...IDLE_WAVEFORM_BARS],
         recordedChunksCount: 0,
         error: null
       })
@@ -272,7 +392,7 @@ class SarahPrivateController {
         connecting: false,
         live: false,
         activity: "idle",
-        inputLevel: 0,
+        waveformBars: [...IDLE_WAVEFORM_BARS],
         error: err instanceof Error ? err.message : String(err)
       })
     }
@@ -298,20 +418,21 @@ class SarahPrivateController {
     this.input = null
 
     if (pending.length > 0 && !this.busy) {
-      this.emit({ live: false, connecting: false, muted: false, inputLevel: 0, recordedChunksCount: 0 })
+      this.emit({ live: false, connecting: false, muted: false, recordedChunksCount: 0 })
       const { wavBytes } = encodePcm16ChunksToWavBytes(pending, 16_000)
-      void this.runTurn({ audioWavBase64: bytesToBase64(wavBytes) })
+      void this.runAudioTurn(bytesToBase64(wavBytes))
       return
     }
 
     this.stopAudioPlayback()
     this.busy = false
+    this.clearAnimTimer()
     this.emit({
       live: false,
       connecting: false,
       muted: false,
       activity: "idle",
-      inputLevel: 0,
+      waveformBars: [...IDLE_WAVEFORM_BARS],
       recordedChunksCount: 0
     })
   }
@@ -319,11 +440,16 @@ class SarahPrivateController {
   toggleMute(): void {
     this.muted = !this.muted
     this.input?.setMuted(this.muted)
-    this.emit(this.muted ? { muted: true, inputLevel: 0 } : { muted: false })
+    this.emit(
+      this.muted
+        ? { muted: true, waveformBars: [...IDLE_WAVEFORM_BARS] }
+        : { muted: false }
+    )
   }
 
   private stopAudioPlayback(): void {
     this.speaking = false
+    this.clearAnimTimer()
     if (this.audioEl) {
       this.audioEl.pause()
       this.audioEl.currentTime = 0
@@ -338,7 +464,11 @@ class SarahPrivateController {
     this.silentChunks = 0
     this.speechChunks = []
     this.manualChunks = []
-    this.emit({ activity: this.live ? "listening" : "idle", recordedChunksCount: 0 })
+    this.emit({
+      activity: this.live ? "listening" : "idle",
+      waveformBars: [...IDLE_WAVEFORM_BARS],
+      recordedChunksCount: 0
+    })
   }
 
   async reset(): Promise<void> {
@@ -357,24 +487,14 @@ class SarahPrivateController {
     this.speechChunks = []
     this.manualChunks = []
     this.preRoll.length = 0
-    this.emit({ recordedChunksCount: 0, inputLevel: 0 })
+    this.emit({ recordedChunksCount: 0 })
     if (copy.length < 3) return
     const { wavBytes } = encodePcm16ChunksToWavBytes(copy, 16_000)
-    void this.runTurn({ audioWavBase64: bytesToBase64(wavBytes) })
+    void this.runAudioTurn(bytesToBase64(wavBytes))
   }
 
-  /**
-   * `BrowserAudioInput` delivers perceptually boosted RMS in `[0, 1]` via
-   * `Math.pow(rawRms * 3.8, 0.72)` where quiet room noise is ~0.03-0.07
-   * and normal speech is ~0.18-0.75. We track an adaptive noise floor for
-   * hands-free VAD AND retain `manualChunks` so tapping the orb or End
-   * immediately sends recorded audio without ever discarding speech.
-   */
   private handleMicChunk(pcm16B64: string, level: number): void {
-    if (!this.live || this.muted || this.busy) return
-
-    // Avoid self-echo while Sarah is speaking; user can tap orb or Interrupt to cut in.
-    if (this.speaking) return
+    if (!this.live || this.muted || this.busy || this.speaking) return
 
     this.manualChunks.push(pcm16B64)
     if (this.manualChunks.length > 300) {
@@ -406,74 +526,143 @@ class SarahPrivateController {
       this.emit({ recordedChunksCount: this.speechChunks.length })
     }
 
-    // Auto-send after ~1.1s of pause or 20s max utterance
     if (this.silentChunks >= 11 || this.speechChunks.length >= 200) {
       this.flushAndSend(this.speechChunks)
     }
   }
 
-  async runTurn(payload: { readonly audioWavBase64?: string; readonly text?: string }): Promise<void> {
+  private appendTurn(role: "user" | "assistant", text: string, seq: number): void {
+    const clean = text.trim()
+    if (!clean) return
+    const now = Date.now()
+    this.turns = [
+      ...this.turns,
+      {
+        id: `${role === "user" ? "u" : "a"}_${now}_${seq}`,
+        role,
+        text: clean,
+        final: true,
+        timestampMs: now
+      }
+    ].slice(-40)
+    this.emit({ turns: this.turns })
+  }
+
+  /**
+   * Two-stage voice turn:
+   * 1. Fast CUDA Whisper STT (`sttOnly: true`, ~50-150ms) -> immediately displays the user's
+   *    spoken transcription in the transcript before Brain + TTS even start.
+   * 2. Brain + 256d Tactical Sarah TTS (`text: userText`) -> displays reply & plays WAV.
+   */
+  async runAudioTurn(audioWavBase64: string): Promise<void> {
     this.unlockAudio()
     const seq = ++this.seq
     this.busy = true
-    this.emit({ activity: "thinking", inputLevel: 0, error: null })
+    this.emit({ activity: "thinking", error: null })
+    this.startThinkingWave()
+    try {
+      const sttRes = await defaultApiHttpBoundary.fetch("/api/sarah-private/turn", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ audioWavBase64, sttOnly: true })
+      })
+      const sttJson = (await sttRes.json()) as {
+        ok?: boolean
+        error?: string
+        userText?: string
+      }
+      if (seq !== this.seq) return
+      if (!sttRes.ok || !sttJson.ok) {
+        this.busy = false
+        this.clearAnimTimer()
+        this.emit({
+          activity: this.live ? "listening" : "idle",
+          waveformBars: [...IDLE_WAVEFORM_BARS],
+          error: sttJson.error ?? `HTTP ${sttRes.status}`
+        })
+        return
+      }
+      const userText = (sttJson.userText ?? "").trim()
+      if (!userText) {
+        this.busy = false
+        this.clearAnimTimer()
+        this.emit({
+          activity: this.live ? "listening" : "idle",
+          waveformBars: [...IDLE_WAVEFORM_BARS]
+        })
+        return
+      }
+      // Show user transcription IMMEDIATELY before running Brain + TTS
+      this.appendTurn("user", userText, seq)
+      await this.completeTextTurn(userText, seq)
+    } catch (err) {
+      recordNonFatalError("sarah-private-stt", err)
+      this.busy = false
+      this.clearAnimTimer()
+      this.emit({
+        activity: this.live ? "listening" : "idle",
+        waveformBars: [...IDLE_WAVEFORM_BARS],
+        error: err instanceof Error ? err.message : String(err)
+      })
+    }
+  }
+
+  async runTextTurn(text: string): Promise<void> {
+    const clean = text.trim()
+    if (!clean) return
+    this.unlockAudio()
+    const seq = ++this.seq
+    this.busy = true
+    this.appendTurn("user", clean, seq)
+    this.emit({ activity: "thinking", error: null })
+    this.startThinkingWave()
+    await this.completeTextTurn(clean, seq)
+  }
+
+  private async completeTextTurn(text: string, seq: number): Promise<void> {
     try {
       const res = await defaultApiHttpBoundary.fetch("/api/sarah-private/turn", {
         method: "POST",
         headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ ...payload, voicePreset: this.preset })
+        body: JSON.stringify({ text, voicePreset: this.preset })
       })
       const json = (await res.json()) as {
         ok?: boolean
         error?: string
-        userText?: string
         reply?: string
         audioWavBase64?: string | null
-        ttfaMs?: number
       }
       if (seq !== this.seq) return
       if (!res.ok || !json.ok) {
         this.busy = false
+        this.clearAnimTimer()
         this.emit({
           activity: this.live ? "listening" : "idle",
+          waveformBars: [...IDLE_WAVEFORM_BARS],
           error: json.error ?? `HTTP ${res.status}`
         })
         return
       }
-      const now = Date.now()
-      const next = [...this.turns]
-      if (json.userText) {
-        next.push({
-          id: `u_${now}_${seq}`,
-          role: "user",
-          text: json.userText,
-          final: true,
-          timestampMs: now
-        })
-      }
-      if (json.reply) {
-        next.push({
-          id: `a_${now}_${seq}`,
-          role: "assistant",
-          text: json.reply,
-          final: true,
-          timestampMs: now + 1
-        })
-      }
-      this.turns = next.slice(-40)
       this.busy = false
-      this.emit({ turns: this.turns })
-
+      this.clearAnimTimer()
+      if (json.reply) {
+        this.appendTurn("assistant", json.reply, seq)
+      }
       if (json.audioWavBase64 && typeof window !== "undefined") {
         await this.playWavBase64(json.audioWavBase64)
       } else {
-        this.emit({ activity: this.live ? "listening" : "idle" })
+        this.emit({
+          activity: this.live ? "listening" : "idle",
+          waveformBars: [...IDLE_WAVEFORM_BARS]
+        })
       }
     } catch (err) {
       recordNonFatalError("sarah-private-turn", err)
       this.busy = false
+      this.clearAnimTimer()
       this.emit({
         activity: this.live ? "listening" : "idle",
+        waveformBars: [...IDLE_WAVEFORM_BARS],
         error: err instanceof Error ? err.message : String(err)
       })
     }
@@ -482,27 +671,37 @@ class SarahPrivateController {
   private async playWavBase64(wavB64: string): Promise<void> {
     try {
       this.stopAudioPlayback()
-      const url = base64ToBlobUrl(wavB64)
+      const wavBytes = decodeBase64Bytes(wavB64)
+      const env = extractWavEnvelope(wavBytes, 50)
+      this.speakEnvelope = env.buckets
+      this.speakBucketMs = env.bucketMs
+      const url = URL.createObjectURL(new Blob([new Uint8Array(wavBytes)], { type: "audio/wav" }))
       this.activeAudioUrl = url
       if (!this.audioEl) {
         this.unlockAudio()
       }
       const el = this.audioEl
       if (!el) {
-        this.emit({ activity: this.live ? "listening" : "idle" })
+        this.emit({
+          activity: this.live ? "listening" : "idle",
+          waveformBars: [...IDLE_WAVEFORM_BARS]
+        })
         return
       }
       this.speaking = true
       this.emit({ activity: "speaking" })
+      this.startSpeakingWave()
       el.src = url
       el.currentTime = 0
       await el.play()
     } catch (err) {
       recordNonFatalError("sarah-private-play", err)
       this.speaking = false
+      this.clearAnimTimer()
       this.revokeAudioUrl()
       this.emit({
         activity: this.live ? "listening" : "idle",
+        waveformBars: [...IDLE_WAVEFORM_BARS],
         error: err instanceof Error ? err.message : String(err)
       })
     }
@@ -525,7 +724,7 @@ const makeSarahPrivateSubscription = () =>
             const tag = (ev.target as HTMLElement | null)?.tagName?.toLowerCase()
             if (tag === "input" || tag === "textarea" || tag === "select") return
             ev.preventDefault()
-            void privateController.handleOrbPress()
+            void privateController.handleWaveformPress()
           }
           window.addEventListener("keydown", onKeyDown)
           void privateController.boot()
@@ -557,7 +756,7 @@ export const SarahPrivatePage = Html.component({
     connecting: false,
     muted: false,
     activity: "idle" as const,
-    inputLevel: 0,
+    waveformBars: [...IDLE_WAVEFORM_BARS],
     recordedChunksCount: 0,
     draft: "",
     error: null,
@@ -571,8 +770,8 @@ export const SarahPrivatePage = Html.component({
       privateController.setPreset(value)
       return $.evolve({ voicePreset: value })
     },
-    OrbPressed: ($) => {
-      void privateController.handleOrbPress()
+    WaveformPressed: ($) => {
+      void privateController.handleWaveformPress()
       return $.model
     },
     ConnectVoice: ($) => {
@@ -598,7 +797,7 @@ export const SarahPrivatePage = Html.component({
     SubmittedText: ($) => {
       const text = $.model.draft.trim()
       if (!text) return $.model
-      void privateController.runTurn({ text })
+      void privateController.runTextTurn(text)
       return $.evolve({ draft: "" })
     },
     SignedInGoogle: ($) => {
@@ -647,7 +846,12 @@ export const SarahPrivatePage = Html.component({
         )
     }
 
-    const orbState: PresenceOrbState = model.muted ? "muted" : model.activity
+    const barColor =
+      model.muted
+        ? "var(--oa-text-tertiary, currentColor)"
+        : model.activity === "speaking" || model.activity === "listening"
+          ? "var(--oa-text-primary, currentColor)"
+          : "var(--oa-text-secondary, currentColor)"
 
     return h.main
       .class("oa-sarah-chat-only")
@@ -697,21 +901,44 @@ export const SarahPrivatePage = Html.component({
           h.div
             .style({
               display: "flex",
-              flexDirection: "column",
               alignItems: "center",
               justifyContent: "center",
-              padding: "12px 0"
+              padding: "14px 0"
             })
             .children(
-              PresenceOrbButton(h, {
-                state: orbState,
-                level: model.inputLevel,
-                size: 168,
-                press: {
-                  onPress: SarahPrivateMsg.OrbPressed(),
-                  label: "Sarah",
-                  testId: "sarah-private-orb-btn"
-                }
+              Button(h, {
+                variant: "ghost",
+                color: "secondary",
+                attrs: {
+                  "data-testid": "sarah-private-waveform-btn",
+                  "data-state": model.muted ? "muted" : model.activity,
+                  "aria-label": "Sarah"
+                },
+                onClick: SarahPrivateMsg.WaveformPressed(),
+                children: h.div
+                  .style({
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    gap: "4px",
+                    height: "64px",
+                    padding: "0 12px"
+                  })
+                  .children(
+                    ...model.waveformBars.map((bar, idx) =>
+                      h.span
+                        .key(`wf_${idx}`)
+                        .style({
+                          display: "block",
+                          width: "3px",
+                          height: `${Math.round(Math.max(4, Math.min(58, bar * 58)))}px`,
+                          borderRadius: "9999px",
+                          background: barColor,
+                          opacity: model.activity === "idle" && !model.live ? "0.35" : "0.95",
+                          transition: "height 70ms linear, opacity 120ms ease"
+                        })
+                    )
+                  )
               })
             ),
           LiveVoiceTranscript(h, {
