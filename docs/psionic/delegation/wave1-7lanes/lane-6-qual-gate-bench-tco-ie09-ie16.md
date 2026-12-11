@@ -1,6 +1,6 @@
 # Lane 6 Delegation Brief — Automated 3-Tier Quality Gate (`IE-09`) & 5-Profile `psionic-bench` + TCO Dashboard (`IE-16`)
 
-> **STATUS: ALREADY ACTIVE in conversation `4de23635-1678-4f0d-898b-732d403503f3`** (`../psionic-lane6-gate`, `../oa-lane6-bench`). **Do NOT start a duplicate Lane 6 chat.** Only use the prompt below if restarting Lane 6 after `4de23635` ends.
+> **STATUS: COMPLETED & SHIPPED on `origin/main` (`OpenAgentsInc/psionic@22489e95`, `OpenAgentsInc/openagents@499e7e3f21`) in conversation `4de23635-1678-4f0d-898b-732d403503f3`.** **Do NOT re-run Lane 6.**
 
 ---
 
