@@ -34,7 +34,8 @@ Every row below is an actual `gcloud` API call executed on `openagentsgemini` on
 
 | Target Machine / Topology | Zone | Provisioning API & Model | Live Outcome (2026-12-10) | Receipt / Exact GCP Error |
 | :--- | :--- | :--- | :--- | :--- |
-| **`v6e-8`** (`8` chips, `250 GiB` HBM) | `asia-northeast1-b` | `gcloud compute tpus tpu-vm create --spot` | **`READY` in `~90s` (3/3 runs today)** | `oa-q4-r6-tpu`, `oa-q4-r7-tpu`, `oa-q4-r8-tpu` — all trained & deleted cleanly (`exit 0`) |
+| **`v6e-8`** (`8` chips, `250 GiB` HBM) | `asia-northeast1-b` | `gcloud compute tpus tpu-vm create --spot` | **`READY` in `~90s` (3/3 morning runs; evening stockout across 5 zones)** | `oa-q4-r6-tpu`, `oa-q4-r7-tpu`, `oa-q4-r8-tpu` — all trained & deleted cleanly (`exit 0`) |
+| **`v5p-8`** (`4` Megacore devices, `383 GiB` HBM2E) | `us-east5-a` | `gcloud compute tpus tpu-vm create --spot` (`v2-alpha-tpuv5`) | **`READY` in `~90s` (immediate evening fallback!)** | `oa-q4-r9b-tpu` — auto-adapted to `4` PJRT devices (`0` code changes!), trained cleanly (`19.38s` compile, `16s` upload, `18.71/95.74 GiB` HBM, `13.28 s/step`) |
 | **`tpu7x-standard-4t`** (`4` chips / `8` PJRT cores / `768 GiB` HBM3E) | `us-central1-c` | `gcloud beta compute instances create --provisioning-model=FLEX_START` (`request-valid-for=35m`) | **Quota OK -> `PENDING` 30m -> timed out** | `oa-q4-tpu7x-bench`: `Did not create the following resources within 1800s`; deleted cleanly |
 | **`tpu7x-standard-4t`** (`4` chips, parallel sibling test) | `us-central1-c` | `gcloud beta compute instances create --provisioning-model=FLEX_START` (`request-valid-for=15m`) | **Quota OK -> `PENDING` 15m -> stockout** | `sarah-ironwood-4t` (`op ...-ce8a7611`): `ZONE_RESOURCE_POOL_EXHAUSTED_WITH_DETAILS` |
 | **`tpu7x-standard-1t`** (`1` chip / `2` PJRT cores / `192 GiB` HBM3E) | `us-central1-c` | `gcloud beta compute instances create --provisioning-model=FLEX_START --async` (`request-valid-for=25m`) | **Quota OK -> `PENDING` 26m (`1674s`) -> no grant** | `oa-q4-tpu7x-1t` (`op ...-0acb3f99`): remained `PENDING` entire window; deleted cleanly |
@@ -71,18 +72,18 @@ Exact observed timings from our live zero-Python `v12_r8_mid11_24_a` and `v12_r8
 
 Because our `Qwen4-35B-A3B` surgical LoRA trainer is **strictly HBM-bandwidth and host-orchestration bound at `B = 1` per pass (`seq_len = 512`)** and **HBM-capacity bound at `seq_len >= 1024`**, here is how the hardware architectures compare for our exact workload:
 
-| Dimension | Trillium `v6e-8` (Measured Today) | Ironwood `tpu7x-standard-1t` (1 Chip) | Ironwood `tpu7x-standard-4t` (4 Chips) |
-| :--- | :--- | :--- | :--- |
-| **PJRT Addressable Devices (`exec_devs`)** | `8` (`1` core/chip × `8` chips) | `2` (`2` TensorCores/chip × `1` chip) | `8` (`2` TensorCores/chip × `4` chips) |
-| **Total HBM & Per-Device HBM** | `250 GiB` (`31.25 GiB` / core) | **`192 GiB` HBM3E (`96 GiB` / core)** | **`768 GiB` HBM3E (`96 GiB` / core)** |
-| **Host vCPU / RAM** | `180 vCPU` / `~720 GiB` | `56 vCPU` / `240 GiB` | `224 vCPU` / `960 GiB` |
-| **Sharding in `psionic-qwen4-tpu-train`** | `EL = 32` experts, `VL = 31,040` vocab | `EL = 128` experts, `VL = 124,160` vocab (`0` code changes!) | `EL = 32` experts, `VL = 31,040` vocab (exact `v6e-8` mirror!) |
-| **Estimated Resident Weight HBM / Core** | `11.09 / 31.25 GiB` (**measured**) | `~35–40 / 96 GiB` (fits full 40-layer BF16 on **1 chip!**) | `~11 / 96 GiB` (`85 GiB` free / core!) |
-| **GCS Bucket Locality (`openagentsgemini-psionic-ergo-us`)** | Cross-region (`us` -> `asia-northeast1-b`, ~2–3 min for 70 GB) | **Same-region US (`us-central1-c`)** — intra-US multi-GB/s | **Same-region US (`us-central1-c`)** — intra-US multi-GB/s |
-| **Long-Context Surgical Training (`seq_len = 1024..4096`)** | **Tight / OOM-prone** (`31.25 GiB` HBM ceiling) | **Supported** (`96 GiB` HBM3E/core) | **Trivial** (`96 GiB` HBM3E/core, `768 GiB` total) |
-| **FP8 Native Surgery / Batched Prefill** | BF16 MXU | Native FP8 + BF16 + `7.37 TB/s` HBM3E/chip | Native FP8 + BF16 + `29.5 TB/s` HBM3E aggregate |
-| **Interactive Availability Today (2026-12-10)** | **Immediate (`~90s`, 100% success)** | **Stocked out (`PENDING >26m` Flex-Start; `SPOT` stockout)** | **Stocked out (`PENDING >30m` Flex-Start; `SPOT` stockout)** |
-| **Live Measured Step Time (`seq_len = 512`)** | **`7.76 s/step` (`931s` / 120 steps)** | *Blocked by `us-central1-c` capacity stockout* | *Blocked by `us-central1-c` capacity stockout* |
+| Dimension | Trillium `v6e-8` (Measured Today) | TPU v5p `v5p-8` (Measured Today!) | Ironwood `tpu7x-standard-1t` (1 Chip) | Ironwood `tpu7x-standard-4t` (4 Chips) |
+| :--- | :--- | :--- | :--- | :--- |
+| **PJRT Addressable Devices (`exec_devs`)** | `8` (`1` core/chip × `8` chips) | `4` Megacore devices (`TPU v5`) | `2` (`2` TensorCores/chip × `1` chip) | `8` (`2` TensorCores/chip × `4` chips) |
+| **Total HBM & Per-Device HBM** | `250 GiB` (`31.25 GiB` / core) | **`383 GiB` (`95.74 GiB` / device)** | **`192 GiB` HBM3E (`96 GiB` / core)** | **`768 GiB` HBM3E (`96 GiB` / core)** |
+| **Sharding in `psionic-qwen4-tpu-train`** | `EL = 32` experts, `VL = 31,040` vocab | `EL = 64` experts, `VL = 62,080` vocab (**auto-adapted, `0` code changes!**) | `EL = 128` experts, `VL = 124,160` vocab (`0` code changes!) | `EL = 32` experts, `VL = 31,040` vocab (exact `v6e-8` mirror!) |
+| **Cold 8-Module StableHLO Compile** | **`27.97s`** (measured) | **`19.38s`** (**31% faster**, measured!) | *Blocked by capacity* | *Blocked by capacity* |
+| **40-Layer BF16 Upload (`70 GiB`)** | **`26s`** cold / `21s` warm (measured) | **`16s`** (**38% faster**, measured!) | *Blocked by capacity* | *Blocked by capacity* |
+| **Resident HBM / Device (`seq_len = 512`)** | **`11.09 / 31.25 GiB`** (`35.5%`, measured) | **`18.71 / 95.74 GiB`** (`19.5%`, **`77 GiB` free**, measured!) | `~35–40 / 96 GiB` (fits full 40-layer BF16 on **1 chip!**) | `~11 / 96 GiB` (`85 GiB` free / core!) |
+| **GCS Bucket Locality (`openagentsgemini-psionic-ergo-us`)** | Cross-region (`us` -> `asia-northeast1-b`, ~2–3 min) | **Same-continent US (`us-east5-a`)** — `< 45s` download | **Same-region US (`us-central1-c`)** | **Same-region US (`us-central1-c`)** |
+| **Long-Context Surgical Training (`seq_len = 1024..4096`)** | Tight / OOM-prone (`31.25 GiB` ceiling) | **Supported** (`95.74 GiB` / device!) | **Supported** (`96 GiB` HBM3E/core) | **Trivial** (`96 GiB` HBM3E/core, `768 GiB` total) |
+| **Live Measured Step Time (`seq_len = 512`)** | **`7.76 s/step`** (`931s` / 120 steps, `8` devices) | **`13.28 s/step`** (`1,593s` / 120 steps, `4` devices) | *Blocked by `us-central1-c` capacity stockout* | *Blocked by `us-central1-c` capacity stockout* |
+| **Interactive Availability Today (2026-12-10)** | **Immediate morning (`~90s`), tight evening** | **Immediate evening fallback (`~90s`)** | **Stocked out (`PENDING >26m`; `SPOT` stockout)** | **Stocked out (`PENDING >30m`; `SPOT` stockout)** |
 
 ### Three Key Engineering Takeaways
 1. **For fast interactive abliteration / surgical-LoRA hillclimbing (`seq_len = 512`, 15-min turnaround):** **Keep using Trillium `v6e-8` Spot (`asia-northeast1-b`) right now.** A 15-minute run that starts in `90s` beats a faster chip that sits `PENDING` for `> 30m` or hits `ZONE_RESOURCE_POOL_EXHAUSTED`.
