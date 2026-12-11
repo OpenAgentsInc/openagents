@@ -68,7 +68,15 @@ describe("ExperimentalChatPage (@ui-sdk/web)", () => {
         phaseLabel: null,
         lastError: null,
         modelId: "agent-q/agent-q",
-        modelOptions: [{ value: "agent-q/agent-q", label: "Agent Q" }],
+        modelOptions: [
+          {
+            value: "agent-q/agent-q::openagents-managed::",
+            modelId: "agent-q/agent-q",
+            label: "Agent Q",
+            provider: "OpenAgents",
+            badge: "Default"
+          }
+        ],
         mode: "build",
         thinking: true,
         pendingPermit: {

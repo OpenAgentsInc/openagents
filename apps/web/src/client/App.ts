@@ -53,7 +53,7 @@ import {
   PrefillComposerCommand,
   ResetCloudSyncCommand
 } from "./commands/SessionCommands.ts"
-import { DEFAULT_EXPERIMENTAL_MODEL_OPTIONS } from "@openagentsinc/ui/experimental"
+import { buildComposerModelOptions } from "@openagentsinc/ui/composer"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ExperimentalLiveChatContainer } from "./components/ExperimentalLiveChatContainer.ts"
 import { Sidebar } from "./components/Sidebar.ts"
@@ -1734,14 +1734,29 @@ export const App = AppSpec.make({
     }
 
     if (isExperimentalRoute(model.route)) {
-      const modelOptions = DEFAULT_EXPERIMENTAL_MODEL_OPTIONS.some(
-        (opt) => opt.value === model.model
-      )
-        ? [...DEFAULT_EXPERIMENTAL_MODEL_OPTIONS]
-        : [
-            { value: model.model, label: modelShortLabel || model.model },
-            ...DEFAULT_EXPERIMENTAL_MODEL_OPTIONS
-          ]
+      const realComposerModels = buildComposerModelOptions(providerAccounts, composerRuntimes)
+      const modelOptions = realComposerModels.map((m) => ({
+        value: `${m.id}::${m.providerAccountId ?? ""}::${m.runtimeId ?? ""}`,
+        modelId: m.id,
+        label: m.label,
+        provider: m.provider,
+        ...(m.badge !== undefined ? { badge: m.badge } : {}),
+        ...(m.disabled !== undefined ? { disabled: m.disabled } : {}),
+        ...(m.providerAccountId !== undefined ? { providerAccountId: m.providerAccountId } : {}),
+        ...(m.harness !== undefined ? { harness: m.harness } : {}),
+        ...(m.runtimeId !== undefined ? { runtimeId: m.runtimeId } : {}),
+        ...(m.runtimeKind !== undefined ? { runtimeKind: m.runtimeKind } : {}),
+        ...(m.runtimeLabel !== undefined ? { runtimeLabel: m.runtimeLabel } : {})
+      }))
+      const selectedModelKey =
+        modelOptions.find(
+          (opt) =>
+            opt.modelId === model.model &&
+            (opt.providerAccountId ?? null) === (model.providerAccountId ?? opt.providerAccountId ?? null) &&
+            (opt.runtimeId ?? null) === (activeRuntimeId ?? opt.runtimeId ?? null)
+        )?.value ??
+        modelOptions.find((opt) => opt.modelId === model.model)?.value ??
+        model.model
       const expMode: "build" | "plan" | "ask" =
         model.executionMode === "plan"
           ? "plan"
@@ -1775,7 +1790,7 @@ export const App = AppSpec.make({
             running,
             phaseLabel: activePhase ?? null,
             lastError: visibleError,
-            modelId: model.model,
+            modelId: selectedModelKey,
             modelOptions,
             mode: expMode,
             effort: model.effort,
@@ -1792,9 +1807,21 @@ export const App = AppSpec.make({
               AppMessage.SubmittedComposerTask({ task, messageCount }),
             SubmittedSteer: ({ steer, messageCount }) =>
               AppMessage.SubmittedComposerSteer({ steer, messageCount }),
-            ChangedModel: ({ modelId }) =>
+            ChangedModel: ({
+              modelId,
+              providerAccountId,
+              harness,
+              runtimeId,
+              runtimeKind,
+              runtimeLabel
+            }) =>
               AppMessage.SelectedModel({
                 model: modelId,
+                ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+                ...(harness !== undefined ? { harness } : {}),
+                ...(runtimeId !== undefined ? { runtimeId } : {}),
+                ...(runtimeKind !== undefined ? { runtimeKind } : {}),
+                ...(runtimeLabel !== undefined ? { runtimeLabel } : {}),
                 hasMessages: baseMessages.length > 0
               }),
             ChangedMode: ({ mode }) => AppMessage.SelectedMode({ mode }),

@@ -62,6 +62,8 @@ export const UiSelectLabel = Html.customElement({ tag: "ui-select-label" })
 export const UiSelectTrigger = Html.customElement({ tag: "ui-select-trigger" })
 export const UiSelectValue = Html.customElement({ tag: "ui-select-value" })
 export const UiSelectContent = Html.customElement({ tag: "ui-select-content" })
+export const UiSelectGroup = Html.customElement({ tag: "ui-select-group" })
+export const UiSelectGroupLabel = Html.customElement({ tag: "ui-select-group-label" })
 export const UiSelectItem = Html.customElement({ tag: "ui-select-item" })
 export const UiSelectItemIndicator = Html.customElement({ tag: "ui-select-item-indicator" })
 

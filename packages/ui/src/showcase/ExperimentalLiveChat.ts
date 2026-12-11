@@ -2,6 +2,8 @@ import { toast } from "@ui-sdk/web"
 import { Command, Component, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Schema } from "effect"
+import { AgentRuntimeKind } from "@openagentsinc/shared/agent-runtimes.ts"
+import { ProviderHarnessSchema } from "@openagentsinc/shared/provider-adapter.ts"
 import { ChatMessage, PendingPermit } from "@openagentsinc/shared/wire.ts"
 import { formatTurnInfoText } from "../ai/Message.ts"
 import { Icon, type IconName } from "../Icon.ts"
@@ -21,6 +23,8 @@ import {
   UiSegmentedControlItem,
   UiSelect,
   UiSelectContent,
+  UiSelectGroup,
+  UiSelectGroupLabel,
   UiSelectItem,
   UiSelectItemIndicator,
   UiSelectTrigger,
@@ -40,17 +44,18 @@ import {
 
 export const ExperimentalModelOption = Schema.Struct({
   value: Schema.String,
-  label: Schema.String
+  modelId: Schema.String,
+  label: Schema.String,
+  provider: Schema.String,
+  badge: Schema.optional(Schema.String),
+  disabled: Schema.optional(Schema.Boolean),
+  providerAccountId: Schema.optional(Schema.String),
+  harness: Schema.optional(ProviderHarnessSchema),
+  runtimeId: Schema.optional(Schema.String),
+  runtimeKind: Schema.optional(AgentRuntimeKind),
+  runtimeLabel: Schema.optional(Schema.String)
 })
 export type ExperimentalModelOption = typeof ExperimentalModelOption.Type
-
-export const DEFAULT_EXPERIMENTAL_MODEL_OPTIONS: ReadonlyArray<ExperimentalModelOption> = [
-  { value: "agent-q/agent-q", label: "Agent Q" },
-  { value: "anthropic/claude-opus-4-6", label: "Claude Opus 4.6" },
-  { value: "anthropic/claude-sonnet-4-6", label: "Claude Sonnet 4.6" },
-  { value: "openai/gpt-5.4", label: "GPT-5.4" },
-  { value: "google/gemini-3-pro", label: "Gemini 3 Pro" }
-]
 
 export const ExperimentalLiveChatProps = Schema.Struct({
   sessionId: Schema.String,
@@ -72,7 +77,14 @@ export type ExperimentalLiveChatProps = typeof ExperimentalLiveChatProps.Type
 export const ExperimentalLiveChatEvents = UiSchema.TaggedEnum({
   SubmittedPrompt: { text: Schema.String },
   StoppedRun: {},
-  ChangedModel: { modelId: Schema.String },
+  ChangedModel: {
+    modelId: Schema.String,
+    providerAccountId: Schema.optional(Schema.String),
+    harness: Schema.optional(ProviderHarnessSchema),
+    runtimeId: Schema.optional(Schema.String),
+    runtimeKind: Schema.optional(AgentRuntimeKind),
+    runtimeLabel: Schema.optional(Schema.String)
+  },
   ChangedMode: { mode: Schema.Literals(["build", "plan", "ask"]) },
   ToggledThinking: { pressed: Schema.Boolean },
   RequestedNewChat: {},
@@ -505,8 +517,23 @@ export const ExperimentalLiveChat = Html.component({
       return $.evolve({ draft: "" }).emit(ExperimentalLiveChatEvents.SubmittedPrompt({ text }))
     },
     ClickedStop: ($) => $.emit(ExperimentalLiveChatEvents.StoppedRun()),
-    SelectedModel: ($, { modelId }) =>
-      $.emit(ExperimentalLiveChatEvents.ChangedModel({ modelId })),
+    SelectedModel: ($, { modelId }) => {
+      const picked = $.props.modelOptions.find(
+        (opt) => opt.value === modelId || opt.modelId === modelId
+      )
+      return $.emit(
+        ExperimentalLiveChatEvents.ChangedModel({
+          modelId: picked?.modelId ?? modelId,
+          ...(picked?.providerAccountId !== undefined
+            ? { providerAccountId: picked.providerAccountId }
+            : {}),
+          ...(picked?.harness !== undefined ? { harness: picked.harness } : {}),
+          ...(picked?.runtimeId !== undefined ? { runtimeId: picked.runtimeId } : {}),
+          ...(picked?.runtimeKind !== undefined ? { runtimeKind: picked.runtimeKind } : {}),
+          ...(picked?.runtimeLabel !== undefined ? { runtimeLabel: picked.runtimeLabel } : {})
+        })
+      )
+    },
     SelectedMode: ($, { mode }) => $.emit(ExperimentalLiveChatEvents.ChangedMode({ mode })),
     ToggledThinking: ($, { pressed }) =>
       $.emit(ExperimentalLiveChatEvents.ToggledThinking({ pressed })),
@@ -540,8 +567,23 @@ export const ExperimentalLiveChat = Html.component({
     const props = h.props
     const canSend = model.draft.trim().length > 0
     const isEmpty = props.messages.length === 0 && props.pendingPromptText === null
-    const selectedModelLabel =
-      props.modelOptions.find((opt) => opt.value === props.modelId)?.label ?? props.modelId
+    const selectedOption =
+      props.modelOptions.find((opt) => opt.value === props.modelId) ??
+      props.modelOptions.find((opt) => opt.modelId === props.modelId)
+    const selectedModelValue = selectedOption?.value ?? props.modelId
+    const selectedModelLabel = selectedOption?.label ?? props.modelId
+    const groupedProviders: Array<{
+      readonly provider: string
+      readonly items: Array<ExperimentalModelOption>
+    }> = []
+    for (const opt of props.modelOptions) {
+      const existing = groupedProviders.find((g) => g.provider === opt.provider)
+      if (existing) {
+        existing.items.push(opt)
+      } else {
+        groupedProviders.push({ provider: opt.provider, items: [opt] })
+      }
+    }
 
     return h.div
       .attr("data-experimental-chat", "true")
@@ -670,7 +712,7 @@ export const ExperimentalLiveChat = Html.component({
                 .attr("aria-label", "Composer controls")
                 .children(
                   UiSelect(h)
-                    .value(props.modelId)
+                    .value(selectedModelValue)
                     .on("valuechange", ({ value }) =>
                       value ? LiveChatMessage.SelectedModel({ modelId: value }) : undefined
                     )
@@ -685,14 +727,27 @@ export const ExperimentalLiveChat = Html.component({
                           )
                       ),
                       UiSelectContent(h).children(
-                        ...props.modelOptions.map((opt) =>
-                          UiSelectItem(h)
-                            .key(opt.value)
-                            .attr("value", opt.value)
+                        ...groupedProviders.map((group) =>
+                          UiSelectGroup(h)
+                            .key(group.provider)
                             .children(
-                              opt.label,
-                              UiSelectItemIndicator(h).children(
-                                Icon(h, { name: "check", size: 14 })
+                              UiSelectGroupLabel(h).children(group.provider),
+                              ...group.items.map((opt) =>
+                                UiSelectItem(h)
+                                  .key(opt.value)
+                                  .attr("value", opt.value)
+                                  .attr("disabled", opt.disabled ? "" : undefined)
+                                  .children(
+                                    h.span.class("oa-exp-model-item").children(
+                                      h.span.children(opt.label),
+                                      opt.badge
+                                        ? h.span.class("oa-exp-model-badge").children(opt.badge)
+                                        : null
+                                    ),
+                                    UiSelectItemIndicator(h).children(
+                                      Icon(h, { name: "check", size: 14 })
+                                    )
+                                  )
                               )
                             )
                         )

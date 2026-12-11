@@ -727,4 +727,15 @@
     font-size: var(--text-micro);
     font-weight: 500;
   }
+
+  .oa-exp-model-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+
+  .oa-exp-model-badge {
+    font-size: var(--text-micro);
+    color: var(--oa-ink-muted);
+  }
 }

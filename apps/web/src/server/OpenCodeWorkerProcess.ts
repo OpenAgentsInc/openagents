@@ -124,6 +124,28 @@ export const mapEngineEventToWorkerEvent = (ev: OpenAgentsEngineEvent): WorkerEv
   }
 }
 
+const resolveAgentQBaseUrl = (
+  extraEnv?: Readonly<Record<string, string | undefined>>
+): string => {
+  const env = (key: string): string =>
+    (extraEnv?.[key] ?? process.env[key] ?? "").trim()
+  const raw = env("OPENAGENTS_AGENT_Q_BASE_URL") || env("OA_QWEN4_BASE_URL") || "http://127.0.0.1:8093/v1"
+  return raw.replace(/\/+$/, "")
+}
+
+const probeLocalQwen4Endpoint = async (baseUrl: string): Promise<boolean> => {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), 1200)
+  try {
+    const res = await fetch(`${baseUrl}/models`, { method: "GET", signal: ctrl.signal })
+    return res.ok
+  } catch {
+    return false
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const spawnOpenCodeWorker = (
   opts: SpawnOpenCodeWorkerOptions
 ): Effect.Effect<OaWorkerHandle, WorkerProcessError, Scope.Scope> =>
@@ -141,6 +163,20 @@ export const spawnOpenCodeWorker = (
         )
     })
 
+    const requestedAgentQMode = (
+      opts.extraEnv?.["OPENAGENTS_AGENT_Q_MODE"] ??
+      process.env["OPENAGENTS_AGENT_Q_MODE"] ??
+      ""
+    )
+      .trim()
+      .toLowerCase()
+    const candidateQwen4Url = resolveAgentQBaseUrl(opts.extraEnv)
+    const qwen4Reachable =
+      requestedAgentQMode === "scaffold"
+        ? false
+        : yield* Effect.promise(() => probeLocalQwen4Endpoint(candidateQwen4Url))
+    const useQwen4 = requestedAgentQMode === "psionic-qwen4" || qwen4Reachable
+
     const engine = new OpenAgentsEngine({
       cwd: opts.cwd,
       apiOrigin,
@@ -149,6 +185,15 @@ export const spawnOpenCodeWorker = (
       configDir: cfgDir,
       requireAuth: authHeader !== null,
       initialAuthHeader: authHeader,
+      ...(useQwen4
+        ? {
+            agentQ: {
+              mode: "psionic-qwen4" as const,
+              ensureQwen4ServerBaseUrl: async () => candidateQwen4Url,
+              enableClassEStream: true
+            }
+          }
+        : {}),
       onEvent: (ev) => {
         const mapped = mapEngineEventToWorkerEvent(ev)
         if (mapped) opts.onEvent(mapped)

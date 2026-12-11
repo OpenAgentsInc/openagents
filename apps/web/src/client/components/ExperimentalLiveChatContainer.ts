@@ -49,7 +49,14 @@ export type ExperimentalLiveChatContainerProps = typeof ExperimentalLiveChatCont
 export const ExperimentalLiveChatContainerEvents = UiSchema.TaggedEnum({
   SubmittedTask: { task: Schema.String, messageCount: Schema.Number },
   SubmittedSteer: { steer: Schema.String, messageCount: Schema.Number },
-  ChangedModel: { modelId: Schema.String },
+  ChangedModel: {
+    modelId: Schema.String,
+    providerAccountId: Schema.optional(Schema.String),
+    harness: Schema.optional(ProviderHarnessSchema),
+    runtimeId: Schema.optional(Schema.String),
+    runtimeKind: Schema.optional(AgentRuntimeKind),
+    runtimeLabel: Schema.optional(Schema.String)
+  },
   ChangedMode: { mode: Schema.Literals(["build", "plan", "ask"]) },
   ChangedEffort: { effort: Schema.String },
   RequestedNewChat: {}
@@ -63,7 +70,14 @@ const ContainerMessage = UiSchema.TaggedEnum({
   SubmittedPrompt: { text: Schema.String },
   StoppedRun: {},
   ResolvedPermit: { ticket: Schema.Number, answer: Schema.Boolean },
-  ChangedModel: { modelId: Schema.String },
+  ChangedModel: {
+    modelId: Schema.String,
+    providerAccountId: Schema.optional(Schema.String),
+    harness: Schema.optional(ProviderHarnessSchema),
+    runtimeId: Schema.optional(Schema.String),
+    runtimeKind: Schema.optional(AgentRuntimeKind),
+    runtimeLabel: Schema.optional(Schema.String)
+  },
   ChangedMode: { mode: Schema.Literals(["build", "plan", "ask"]) },
   ToggledThinking: { pressed: Schema.Boolean },
   RequestedNewChat: {},
@@ -113,7 +127,10 @@ export const ExperimentalLiveChatContainer = Html.component({
             StartTurnCommand.make({
               sessionId: $.props.sessionId,
               task: trimmed,
-              model: $.props.modelId,
+              model:
+                $.props.modelOptions.find(
+                  (opt) => opt.value === $.props.modelId || opt.modelId === $.props.modelId
+                )?.modelId ?? $.props.modelId,
               effort: $.props.effort,
               gated: $.props.gated,
               mode: $.props.mode,
@@ -154,8 +171,8 @@ export const ExperimentalLiveChatContainer = Html.component({
           (ack) => ContainerMessage.SettledCommand({ ack })
         )
       ),
-    ChangedModel: ($, { modelId }) =>
-      $.emit(ExperimentalLiveChatContainerEvents.ChangedModel({ modelId })),
+    ChangedModel: ($, payload) =>
+      $.emit(ExperimentalLiveChatContainerEvents.ChangedModel(payload)),
     ChangedMode: ($, { mode }) =>
       $.emit(ExperimentalLiveChatContainerEvents.ChangedMode({ mode })),
     ToggledThinking: ($, { pressed }) =>
@@ -194,7 +211,7 @@ export const ExperimentalLiveChatContainer = Html.component({
       onEmit: {
         SubmittedPrompt: ({ text }) => ContainerMessage.SubmittedPrompt({ text }),
         StoppedRun: () => ContainerMessage.StoppedRun(),
-        ChangedModel: ({ modelId }) => ContainerMessage.ChangedModel({ modelId }),
+        ChangedModel: (payload) => ContainerMessage.ChangedModel(payload),
         ChangedMode: ({ mode }) => ContainerMessage.ChangedMode({ mode }),
         ToggledThinking: ({ pressed }) => ContainerMessage.ToggledThinking({ pressed }),
         RequestedNewChat: () => ContainerMessage.RequestedNewChat(),
