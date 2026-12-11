@@ -1,10 +1,10 @@
 /**
  * Read-only editorial article layout derived from `DocPage` (`@openagentsinc/ui/docs`).
  *
- * Shares the 720px Darklit reading column, typography ladder, figure chrome and
- * hairline rules with `DocPage`, adding a quiet metadata header (back link,
- * category ring, date, author, reading time), lead paragraph, hero figure slot,
- * editorial data table, and optional site header/footer slots.
+ * Uses a spacious 3-column reading grid (quiet left back-link rail, centered
+ * 640px editorial column, empty right breathing room) with a minimal top bar
+ * (date + optional Share action), display title, optional hero visual, airy
+ * prose/bullets, and hairline data tables.
  */
 import type { Html } from "effect/ui/html"
 import { Icon } from "../Icon.ts"
@@ -21,6 +21,9 @@ export interface BlogPageOptions<Msg, R = never> {
   readonly readingTime?: string | undefined
   readonly backHref?: string | undefined
   readonly backLabel?: string | undefined
+  readonly onShare?: Msg | undefined
+  readonly shareLabel?: string | undefined
+  readonly shared?: boolean | undefined
   readonly header?: UiSlot<Msg, R> | undefined
   readonly hero?: UiSlot<Msg, R> | undefined
   readonly footer?: UiSlot<Msg, R> | undefined
@@ -48,38 +51,64 @@ export const BlogPage = <Msg, R = never>(h: Html.H<Msg>, options: BlogPageOption
     metaItems.push(h.span.class("oa-blog-meta-item").children(options.readingTime))
   }
 
+  const shareButton =
+    options.onShare !== undefined
+      ? h.button
+          .class("oa-blog-share")
+          .attrs({
+            type: "button",
+            "data-shared": options.shared === true ? "true" : undefined,
+            "data-testid": "blog-share-button"
+          })
+          .on("click", options.onShare)
+          .children(
+            Icon(h, { name: options.shared === true ? "check" : "copy", size: 14 }),
+            options.shareLabel !== undefined ? h.span(options.shareLabel) : null
+          )
+      : null
+
+  const hasMetaBar = metaItems.length > 0 || shareButton !== null
+
   return h.div
     .class("oa-doc-page oa-blog-page")
     .attrs({ "data-testid": options.testId ?? "blog-page" })
     .children(
       options.header !== undefined ? options.header : null,
-      h.article.class("oa-doc-column oa-blog-column").children(
-        options.backHref !== undefined
-          ? h.a
-              .class("oa-blog-back")
-              .attrs({ href: options.backHref, "data-testid": "blog-back-link" })
-              .children(
-                Icon(h, { name: "chevron-left", size: 14 }),
-                h.span(options.backLabel ?? "Back")
-              )
-          : null,
-        h.header.class("oa-blog-header").children(
-          metaItems.length > 0
-            ? h.div.class("oa-blog-meta").attrs({ "data-testid": "blog-meta" }).children(...metaItems)
-            : null,
-          h.h1
-            .class("oa-doc-title oa-blog-title")
-            .attrs({ "data-testid": "blog-title" })
-            .children(options.title),
-          options.lead !== undefined && options.lead.length > 0
-            ? h.p.class("oa-blog-lead").attrs({ "data-testid": "blog-lead" }).children(options.lead)
+      h.div.class("oa-blog-shell").children(
+        h.aside.class("oa-blog-rail").children(
+          options.backHref !== undefined
+            ? h.a
+                .class("oa-blog-back")
+                .attrs({ href: options.backHref, "data-testid": "blog-back-link" })
+                .children(
+                  Icon(h, { name: "chevron-left", size: 14 }),
+                  h.span(options.backLabel ?? "Blog")
+                )
             : null
         ),
-        options.hero !== undefined ? h.div.class("oa-blog-hero").children(options.hero) : null,
-        h.div
-          .class("oa-doc-content oa-blog-content")
-          .attrs({ "data-static": "true", "data-testid": "blog-content" })
-          .children(options.children)
+        h.article.class("oa-blog-column").children(
+          h.header.class("oa-blog-header").children(
+            hasMetaBar
+              ? h.div.class("oa-blog-meta-bar").children(
+                  h.div.class("oa-blog-meta").attrs({ "data-testid": "blog-meta" }).children(...metaItems),
+                  shareButton
+                )
+              : null,
+            h.h1
+              .class("oa-doc-title oa-blog-title")
+              .attrs({ "data-testid": "blog-title" })
+              .children(options.title),
+            options.lead !== undefined && options.lead.length > 0
+              ? h.p.class("oa-blog-lead").attrs({ "data-testid": "blog-lead" }).children(options.lead)
+              : null
+          ),
+          options.hero !== undefined ? h.div.class("oa-blog-hero").children(options.hero) : null,
+          h.div
+            .class("oa-doc-content oa-blog-content")
+            .attrs({ "data-static": "true", "data-testid": "blog-content" })
+            .children(options.children)
+        ),
+        h.div.class("oa-blog-spacer").attrs({ "aria-hidden": "true" })
       ),
       options.footer !== undefined ? options.footer : null
     )
@@ -116,7 +145,7 @@ export interface BlogTableOptions {
   readonly testId?: string | undefined
 }
 
-/** Flat Darklit data table for benchmarks and model specifications. */
+/** Airy hairline data table for editorial benchmarks and specifications. */
 export const BlogTable = <Msg>(h: Html.H<Msg>, options: BlogTableOptions) =>
   h.div
     .class("oa-blog-table-wrap")

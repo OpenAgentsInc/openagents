@@ -1,6 +1,5 @@
-import { Html } from "effect/ui/html"
 import { Schema } from "effect"
-import { Alert, CodeBlock, Row, RowList } from "@openagentsinc/ui"
+import { Html } from "effect/ui/html"
 import { BlogFigure, BlogPage, BlogTable } from "@openagentsinc/ui/docs"
 import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import psionicQwen4Post from "../content/blog/introducing-psionic-qwen-4-abliterated.json" with { type: "json" }
@@ -10,6 +9,14 @@ export const BlogPostPageProps = Schema.Struct({
 })
 export type BlogPostPageProps = typeof BlogPostPageProps.Type
 
+const BlogPostPageModel = Schema.Struct({
+  shared: Schema.Boolean
+})
+
+const BlogPostPageMsg = Schema.TaggedUnion({
+  ShareClicked: {}
+})
+
 const PSIONIC_QWEN4_SLUG = "introducing-psionic-qwen-4-abliterated"
 
 const renderLayerSurgeryDiagram = <Msg>(h: Html.H<Msg>) => {
@@ -17,30 +24,25 @@ const renderLayerSurgeryDiagram = <Msg>(h: Html.H<Msg>) => {
   const layers = Array.from({ length: 40 }, (_, index) => {
     const active = index >= 11 && index <= 24
     const qsa = index === 11 || index === 15 || index === 19 || index === 23
-    const x = 16 + index * 17
-    const y = qsa ? 14 : active ? 28 : 48
-    const height = qsa ? 96 : active ? 82 : 62
+    const x = 10 + index * 14
+    const y = qsa ? 12 : active ? 36 : 92
+    const height = qsa ? 136 : active ? 112 : 56
     return { index, active, qsa, x, y, height }
   })
 
-  return h.div.class("flex flex-col gap-3 p-5").children(
-    h.div.class("flex flex-wrap items-center justify-between gap-2 text-xs").children(
-      h.span.class("text-tertiary").children(diagram.left),
-      h.span.class("font-medium text-primary").children(diagram.center),
-      h.span.class("text-tertiary").children(diagram.right)
-    ),
+  return h.div.class("oa-blog-diagram").children(
     h.svg
       .attrs({
-        viewBox: "0 0 704 124",
+        viewBox: "0 0 572 156",
         role: "img",
         "aria-label": diagram.ariaLabel
       })
       .children(
         h.line.attrs({
-          x1: "16",
-          y1: "116",
-          x2: "688",
-          y2: "116",
+          x1: "10",
+          y1: "152",
+          x2: "562",
+          y2: "152",
           stroke: "var(--oa-hairline)",
           "stroke-width": "1"
         }),
@@ -48,22 +50,21 @@ const renderLayerSurgeryDiagram = <Msg>(h: Html.H<Msg>) => {
           h.rect.key(String(layer.index)).attrs({
             x: String(layer.x),
             y: String(layer.y),
-            width: "11",
+            width: "8",
             height: String(layer.height),
             rx: "2",
             fill: layer.qsa
               ? "var(--oa-ink-primary)"
               : layer.active
                 ? "var(--oa-ink-body)"
-                : "var(--oa-surface-3)",
-            stroke: layer.active ? "var(--oa-hairline-strong)" : "var(--oa-hairline)",
-            "stroke-width": "1"
+                : "var(--oa-surface-3)"
           })
         )
       ),
-    h.div.class("flex flex-wrap items-center justify-between gap-2 text-xs text-tertiary").children(
-      h.span(diagram.footLeft),
-      h.span(diagram.footRight)
+    h.div.class("oa-blog-diagram-legend").children(
+      h.span(diagram.left),
+      h.span.class("oa-blog-diagram-legend-active").children(diagram.center),
+      h.span(diagram.right)
     )
   )
 }
@@ -71,12 +72,19 @@ const renderLayerSurgeryDiagram = <Msg>(h: Html.H<Msg>) => {
 export const BlogPostPage = Html.component({
   name: "BlogPostPage",
   props: BlogPostPageProps,
-  model: Schema.Struct({}),
-  message: Schema.Never
+  model: BlogPostPageModel,
+  message: BlogPostPageMsg
 }).make({
-  init: () => ({}),
-  update: {},
-  view: (h) => {
+  init: () => ({ shared: false }),
+  update: {
+    ShareClicked: ($) => {
+      if (typeof window !== "undefined" && typeof navigator !== "undefined" && navigator.clipboard) {
+        void navigator.clipboard.writeText(window.location.href).catch(() => undefined)
+      }
+      return $.evolve({ shared: true })
+    }
+  },
+  view: (h, model) => {
     const slug = h.props.slug
     const path = slug.length > 0 ? `/blog/${slug}` : "/blog"
     const post = psionicQwen4Post
@@ -85,22 +93,16 @@ export const BlogPostPage = Html.component({
     if (slug.length > 0 && slug !== PSIONIC_QWEN4_SLUG) {
       return BlogPage(h, {
         title: ui.notFoundTitle,
-        lead: ui.notFoundLead,
-        category: ui.notFoundCategory,
         backHref: `/blog/${PSIONIC_QWEN4_SLUG}`,
         backLabel: ui.notFoundBack,
         header: SiteHeader(h, path),
         footer: SiteFooter(h, path),
         testId: "blog-not-found",
         children: [
-          h.div.class("oa-blog-actions").children(
-            h.a
-              .class("oa-blog-link-btn")
-              .attrs({
-                href: `/blog/${PSIONIC_QWEN4_SLUG}`,
-                "data-primary": "true"
-              })
-              .children(ui.notFoundCta)
+          h.p.children(
+            ui.notFoundBody,
+            " ",
+            h.a.attrs({ href: `/blog/${PSIONIC_QWEN4_SLUG}` }).children(ui.notFoundCta)
           )
         ]
       })
@@ -108,45 +110,34 @@ export const BlogPostPage = Html.component({
 
     return BlogPage(h, {
       title: post.title,
-      lead: post.lead,
-      category: post.category,
-      ring: { state: "semantic", tone: "ok", label: ui.liveLabel },
       date: post.date,
-      author: post.author,
-      readingTime: post.readingTime,
       backHref: "/",
       backLabel: ui.backLabel,
+      onShare: { _tag: "ShareClicked" as const },
+      shareLabel: model.shared ? ui.copiedLabel : ui.shareLabel,
+      shared: model.shared,
       header: SiteHeader(h, path),
       footer: SiteFooter(h, path),
       testId: "blog-psionic-qwen4",
       hero: BlogFigure(h, {
-        caption: post.heroCaption,
         testId: "blog-layer-diagram",
         children: renderLayerSurgeryDiagram(h)
       }),
       children: [
-        ...post.introParagraphs.map((para, idx) => h.p.key(`intro-${idx}`).children(para)),
-
-        RowList(h, {
-          label: ui.specsLabel,
-          testId: "blog-model-specs",
-          children: post.specs.map((spec) =>
-            Row(h, {
-              key: spec.key,
-              ...(spec.tone === "ok"
-                ? { ring: { state: "semantic", tone: "ok", label: ui.liveLabel } }
-                : {}),
-              pair: { primary: spec.label, muted: spec.value },
-              size: "settings"
-            })
+        h.p.children(
+          post.leadIn.before,
+          h.a.attrs({ href: post.leadIn.linkHref }).children(post.leadIn.linkText),
+          post.leadIn.after
+        ),
+        h.p(post.secondParagraph),
+        h.ul.children(
+          ...post.bullets.map((item, idx) =>
+            h.li
+              .key(String(idx))
+              .children(h.strong(`${item.lead} `), item.body)
           )
-        }),
-
-        h.h2(post.surgeryHeading),
-        ...post.surgeryParagraphs.map((para, idx) => h.p.key(`surgery-${idx}`).children(para)),
-
+        ),
         h.h2(post.benchmarksHeading),
-        h.p(post.benchmarksIntro),
         BlogTable(h, {
           caption: ui.benchmarksCaption,
           testId: "blog-benchmarks-table",
@@ -157,52 +148,16 @@ export const BlogPostPage = Html.component({
           })),
           rows: post.benchmarkRows
         }),
-        h.p.class("oa-blog-figure-caption").children(post.benchmarksNote),
-
-        h.h2(post.infraHeading),
-        ...post.infraParagraphs.map((para, idx) => h.p.key(`infra-${idx}`).children(para)),
-        RowList(h, {
-          label: ui.throughputLabel,
-          testId: "blog-throughput-rows",
-          children: post.throughputRows.map((row) =>
-            Row(h, {
-              key: row.key,
-              pair: { primary: row.label, muted: row.value },
-              size: "settings"
-            })
-          )
-        }),
-        Alert(h, {
-          color: "info",
-          title: post.teeAlert,
-          attrs: { "data-testid": "blog-tee-alert" }
-        }),
-
-        h.h2(post.quickstartHeading),
-        h.p(post.quickstartParagraph),
-        CodeBlock(h, {
-          code: post.curlSnippet,
-          language: "bash",
-          keyPrefix: "blog-psionic-qwen4-curl",
-          testId: "blog-curl-snippet"
-        }),
-
-        h.div.class("oa-blog-actions").children(
-          h.a
-            .class("oa-blog-link-btn")
-            .attrs({
-              href: "/chat",
-              "data-primary": "true",
-              "data-testid": "blog-cta-chat"
-            })
-            .children(ui.ctaPrimary),
-          h.a
-            .class("oa-blog-link-btn")
-            .attrs({
-              href: "/library/screens/api-platform",
-              "data-testid": "blog-cta-api"
-            })
-            .children(ui.ctaSecondary)
+        h.p.children(
+          post.closing.before,
+          h.a.attrs({ href: post.closing.firstLinkHref, "data-testid": "blog-cta-chat" }).children(
+            post.closing.firstLinkText
+          ),
+          post.closing.middle,
+          h.a.attrs({ href: post.closing.secondLinkHref, "data-testid": "blog-cta-api" }).children(
+            post.closing.secondLinkText
+          ),
+          post.closing.after
         )
       ]
     })
