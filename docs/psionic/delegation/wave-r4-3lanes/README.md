@@ -1,0 +1,13 @@
+# Wave R4 — 3-Lane Zero-Collision Delegation Pack (`IE-10`+`IE-11`, `IE-19`, `OO-15`)
+
+Launch **Wave R4** once **Wave R3** merges to `origin/main`. Completing Wave R4 closes **Wave 3 Epic [`openagents#14653`](https://github.com/OpenAgentsInc/openagents/issues/14653)** (GPU + Cloud TPU Coding-Agent Speculation) and ships the **Tassadar `W4` Verified Pylon Rollout & Ch 234 Trace Factory (`OO-15`)** feeding Wave R5's DiLoCo swarm.
+
+---
+
+## 3-Way Concurrent Isolation Matrix (`R4-L1`..`R4-L3`)
+
+| Lane | Delegation Brief | Issues Closed | Git Worktree(s) | Exclusive File Write Scope | Cloud / Local Hardware Lock | Loopback Ports & Scratch |
+|---|---|---|---|---|---|---|
+| **Lane R4-L1** | [`./lane-1-gpu-speculation-kc-mtp-ast-ie10-ie11.md`](./lane-1-gpu-speculation-kc-mtp-ast-ie10-ie11.md) | **`IE-10`** · [`psionic#1234`](https://github.com/OpenAgentsInc/psionic/issues/1234) + **`IE-11`** · [`psionic#1235`](https://github.com/OpenAgentsInc/psionic/issues/1235) | `../psionic-r4-lane1-gpuspec` | **Sole `qwen4-serve.c` / `qwen4-cuda.c` / `psionic/check.sh` writer** (`psionic/lib/{spec-control,speculation-gate,draft-length}.coax`, `psionic/lib/qwen4/{mtp,tool-parse,ngram-ast-draft}.coax`, `psionic/platform/{qwen4-serve.c,qwen4-cuda.c,psionic-dflash2.*}`, `psionic/tests/gpu_spec_controller_test.c`) | **Sole owner of `oa-conf-h100-us-1` (`sm_90`) + `g4-standard-48` (`sm_120`)** | **`19431–19440`**, `/tmp/oa-r4-lane1` |
+| **Lane R4-L2** | [`./lane-2-tpu-mtp-ngram-speculation-ie19.md`](./lane-2-tpu-mtp-ngram-speculation-ie19.md) | **`IE-19`** · [`psionic#1239`](https://github.com/OpenAgentsInc/psionic/issues/1239) *(+ closes Wave 3 Epic `#14653`!)* | `../psionic-r4-lane2-tpuspec` | **Sole `qwen4-tpu-serve.cc` / `qwen4-serve-graph.coax` writer** (`psionic/lib/tpu/{qwen4-serve-graph,qwen4-serve-policy}.coax`, `psionic/platform/qwen4-tpu-serve.cc`, `psionic/tests/qwen4_tpu_mtp_test.cc`) *(0 `check.sh` edits)* | **Sole owner of `oa-serve-us` (`v5litepod-8`)** | **`19531–19540`**, `/tmp/oa-r4-lane2` |
+| **Lane R4-L3** | [`./lane-3-tassadar-w4-rollout-factory-oo15.md`](./lane-3-tassadar-w4-rollout-factory-oo15.md) | **`OO-15`** · [`openagents#14662`](https://github.com/OpenAgentsInc/openagents/issues/14662) | `../psionic-r4-lane3-tw` + `../oa-r4-lane3-oo15` | `psionic/lib/peer/training-window.coax`, `psionic/lib/trace-distill-policy.coax` *(0 `check.sh` edits)*; `runtime/agent/tassadar-rollout-policy.coax`, `apps/daemon/{host-rollout,host}.coax`, `apps/web/src/server/lib/tassadarTraceFactory{,.test}.ts`, `apps/web/src/server/MeshService.ts` | Loopback + Docker/Cowork sandbox (`0` Cloud GPU/TPU contention) | **`19631–19640`**, `/tmp/oa-r4-lane3` |

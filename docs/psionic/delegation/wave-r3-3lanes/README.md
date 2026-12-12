@@ -1,0 +1,13 @@
+# Wave R3 — 3-Lane Zero-Collision Delegation Pack (`OO-06`, `IE-08`, `IE-12`)
+
+Launch **Wave R3** once **Wave R2** finishes and merges to `origin/main`. Completing Wave R3 ships in-engine Tassadar `<exec_call>` decode execution (`OO-06`), closes **Wave 2 Epic [`openagents#14652`](https://github.com/OpenAgentsInc/openagents/issues/14652)** via Blackwell `sm_120` native `NVFP4`/`MXFP8`/FA4 (`IE-08`), and builds the standalone `DFlash2` `B=8` block drafter (`IE-12`) with zero shared-file contention across all 3 lanes.
+
+---
+
+## 3-Way Concurrent Isolation Matrix (`R3-L1`..`R3-L3`)
+
+| Lane | Delegation Brief | Issues Closed | Git Worktree | Exclusive File Write Scope (`psionic` ONLY) | Cloud / Local Hardware Lock | Loopback Ports & Scratch |
+|---|---|---|---|---|---|---|
+| **Lane R3-L1** | [`./lane-1-tassadar-exec-vm-decode-oo06.md`](./lane-1-tassadar-exec-vm-decode-oo06.md) | **`OO-06`** · [`psionic#1241`](https://github.com/OpenAgentsInc/psionic/issues/1241) | `../psionic-r3-lane1-execvm` | **Sole `qwen4-serve.c` / `qwen4-tpu-serve.cc` / `psionic/check.sh` writer** (`psionic/lib/{exec-vm,exec-vm-core,exec-vm-sched,exec-call-decode-policy}.coax`, `psionic/platform/{qwen4-serve.c,qwen4-tpu-serve.cc}`, `psionic/tests/exec_call_decode_test.c`) | **Sole owner of `oa-serve-us` (`v5litepod-8`)** + local Metal `:19421` | **`19421–19430`**, `/tmp/oa-r3-lane1` |
+| **Lane R3-L2** | [`./lane-2-blackwell-nvfp4-mxfp8-fa4-ie08.md`](./lane-2-blackwell-nvfp4-mxfp8-fa4-ie08.md) | **`IE-08`** · [`psionic#1232`](https://github.com/OpenAgentsInc/psionic/issues/1232) *(+ closes Wave 2 Epic `#14652`!)* | `../psionic-r3-lane2-sm120` | **Sole `qwen4-cuda.c` / `inkling-cuda.c` writer** (`psionic/lib/qwen4/{kernels-sm120-nvfp4,kernels-cuda}.coax`, `psionic/lib/mxfp4.coax`, `psionic/platform/{qwen4-cuda.c,qwen4-cuda-build.sh,inkling-cuda.c,inkling-cuda-build.sh}`, `psionic/tests/sm120_nvfp4_fa4_test.c`) *(0 `qwen4-serve.c` or `check.sh` edits)* | **Sole owner of RTX PRO 6000 Blackwell (`g4-standard-48` `sm_120`)** | **`19521–19530`**, `/tmp/oa-r3-lane2` |
+| **Lane R3-L3** | [`./lane-3-dflash2-block-drafter-ie12.md`](./lane-3-dflash2-block-drafter-ie12.md) | **`IE-12`** · [`psionic#1236`](https://github.com/OpenAgentsInc/psionic/issues/1236) | `../psionic-r3-lane3-dflash2` | `psionic/lib/qwen4/dflash.coax` *(already in `check.sh`)*, standalone `psionic/platform/{psionic-dflash2.h,psionic-dflash2.c,dflash2-bench.c,dflash2-cuda-build.sh}`, `psionic/docs/serving/dflash2-vs-eagle3-h2h.md` *(**0** edits to `qwen4-cuda.c`, `qwen4-serve.c`, or `check.sh`!)* | **Sole owner of `oa-conf-h100-us-1` (`sm_90`)** | **`19621–19630`**, `/tmp/oa-r3-lane3` |
