@@ -91,25 +91,25 @@
         {
           "key": "workspace",
           "eyebrow": "Workspace",
-          "title": "Local Agent Q or cloud",
+          "title": "Local or cloud sandboxes",
           "summary": "Run locally at $0 compute or burst to parallel cloud sandboxes with live diffs.",
           "media": {
             "kind": "feed",
             "items": [
               {
-                "label": "Agent Q · Local",
+                "label": "Local sandbox",
                 "detail": "macOS Micro-VM and Linux seccomp",
                 "meta": "$0 compute",
                 "ring": { "state": "semantic", "tone": "ok" }
               },
               {
-                "label": "Cloud Sandboxes",
+                "label": "Cloud sandboxes",
                 "detail": "Parallel repos, tests, and live diffs",
                 "meta": "streaming",
                 "ring": { "state": "semantic", "tone": "ok" }
               },
               {
-                "label": "Action Review",
+                "label": "Action review",
                 "detail": "Policy checks before every external write",
                 "meta": "enforced",
                 "ring": { "state": "semantic", "tone": "info" }

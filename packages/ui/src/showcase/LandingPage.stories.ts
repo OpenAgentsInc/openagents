@@ -64,14 +64,14 @@ const BENTOS = [
       {
         key: "workspace",
         eyebrow: "Workspace",
-        title: "Local Agent Q or cloud",
+        title: "Local or cloud sandboxes",
         summary: "Run locally at $0 compute or burst to parallel cloud sandboxes with live diffs.",
         media: {
           kind: "feed" as const,
           items: [
-            { label: "Agent Q · Local", detail: "macOS Micro-VM and Linux seccomp", meta: "$0 compute", ring: { state: "semantic" as const, tone: "ok" as const } },
-            { label: "Cloud Sandboxes", detail: "Parallel repos, tests, and live diffs", meta: "streaming", ring: { state: "semantic" as const, tone: "ok" as const } },
-            { label: "Action Review", detail: "Policy checks before every external write", meta: "enforced", ring: { state: "semantic" as const, tone: "info" as const } }
+            { label: "Local sandbox", detail: "macOS Micro-VM and Linux seccomp", meta: "$0 compute", ring: { state: "semantic" as const, tone: "ok" as const } },
+            { label: "Cloud sandboxes", detail: "Parallel repos, tests, and live diffs", meta: "streaming", ring: { state: "semantic" as const, tone: "ok" as const } },
+            { label: "Action review", detail: "Policy checks before every external write", meta: "enforced", ring: { state: "semantic" as const, tone: "info" as const } }
           ]
         }
       }

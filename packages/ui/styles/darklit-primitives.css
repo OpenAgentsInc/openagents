@@ -4338,13 +4338,15 @@
   }
   @container oa-footer (min-width: 680px) {
     .oa-footer-columns {
-      grid-template-columns: minmax(max-content, 1.15fr) repeat(3, minmax(0, 1fr));
+      display: flex;
+      justify-content: space-between;
+      gap: 32px;
     }
   }
   @container oa-footer (min-width: 940px) {
     .oa-footer-main {
-      grid-template-columns: minmax(200px, 0.85fr) minmax(0, 2.35fr);
-      gap: 44px;
+      grid-template-columns: minmax(220px, 280px) minmax(0, 1fr);
+      gap: 64px;
     }
   }
   @container oa-footer (max-width: 640px) {
