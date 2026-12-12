@@ -72,7 +72,7 @@ export const SITE_FOOTER_COLUMNS: ReadonlyArray<SiteFooterColumnSpec> = [
       { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
       { label: "Terms", href: "/terms" },
       { label: "Privacy", href: "/privacy" },
-      { label: "Support", href: "mailto:support@openagents.com" }
+      { label: "Contact", href: "/contact" }
     ]
   }
 ]

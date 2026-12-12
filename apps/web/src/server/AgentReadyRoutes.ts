@@ -19,6 +19,11 @@ import {
 } from "./AgentOnboardingDocs.ts"
 import { buildImportMd } from "./agentImportSkillDoc.ts"
 import {
+  checkContactRateLimit,
+  persistContactSubmission,
+  validateContactSubmission
+} from "./contactPage.ts"
+import {
   API_VERSION,
   buildA2aAgentCard,
   buildAgentSkillMd,
@@ -627,19 +632,86 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
       buildAgentSkillMd
     )
 
-    // `/contact` and `/contact.md` have no page. They go to the home page.
-    for (const path of ["/contact", "/contact.md"] as const) {
-      yield* addDeclaredRoute(
-        router,
-        { method: "GET", path, authScope: "public", summary: `Redirects ${path} to the home page` },
-        Effect.succeed(
-          HttpServerResponse.empty({
-            status: 302,
-            headers: { location: "/", "cache-control": "public, max-age=300" }
-          })
+    // Public contact form submission (`POST /api/contact`).
+    yield* addDeclaredRoute(
+      router,
+      {
+        method: "POST",
+        path: "/api/contact",
+        authScope: "public",
+        summary: "Submit a public contact inquiry from /contact"
+      },
+      Effect.gen(function*() {
+        const req = yield* HttpServerRequest.HttpServerRequest
+        const clientIp = extractRateLimitClientKey(req.headers)
+        if (!checkContactRateLimit(clientIp)) {
+          return HttpServerResponse.jsonUnsafe(
+            { ok: false, error: "Too many submissions. Please try again later." },
+            { status: 429, headers: { "cache-control": "no-store" } }
+          )
+        }
+        const contentType = String(req.headers["content-type"] ?? "").toLowerCase()
+        const rawText = yield* req.text.pipe(Effect.catch(() => Effect.succeed("")))
+        let payload: Record<string, unknown> = {}
+        if (contentType.includes("application/x-www-form-urlencoded")) {
+          const params = new URLSearchParams(rawText)
+          payload = Object.fromEntries(params.entries())
+        } else {
+          try {
+            const parsed = JSON.parse(rawText)
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              payload = parsed as Record<string, unknown>
+            }
+          } catch {
+            return HttpServerResponse.jsonUnsafe(
+              { ok: false, error: "Invalid JSON payload." },
+              { status: 400, headers: { "cache-control": "no-store" } }
+            )
+          }
+        }
+        const validated = validateContactSubmission(payload)
+        if (!validated.ok) {
+          return HttpServerResponse.jsonUnsafe(
+            { ok: false, error: validated.error },
+            { status: 400, headers: { "cache-control": "no-store" } }
+          )
+        }
+        const receipt = yield* Effect.tryPromise({
+          try: () => persistContactSubmission(validated.data, clientIp),
+          catch: (err) => new Error(err instanceof Error ? err.message : String(err))
+        }).pipe(
+          Effect.catch((err) =>
+            Effect.logError("contact submission persistence failed", err).pipe(
+              Effect.as(null)
+            )
+          )
         )
-      )
-    }
+        if (receipt === null) {
+          return HttpServerResponse.jsonUnsafe(
+            { ok: false, error: "Could not save your message. Please try again." },
+            { status: 500, headers: { "cache-control": "no-store" } }
+          )
+        }
+        yield* Effect.logInfo("contact inquiry received", {
+          id: receipt.id,
+          topic: validated.data.topic
+        })
+        const acceptsJson = String(req.headers["accept"] ?? "").toLowerCase().includes("application/json")
+        if (!acceptsJson && contentType.includes("application/x-www-form-urlencoded")) {
+          return HttpServerResponse.empty({
+            status: 303,
+            headers: {
+              location: `/contact?sent=1&id=${encodeURIComponent(receipt.id)}`,
+              "cache-control": "no-store"
+            }
+          })
+        }
+        return HttpServerResponse.jsonUnsafe(
+          { ok: true, id: receipt.id, receivedAt: receipt.receivedAt },
+          { status: 201, headers: { "cache-control": "no-store" } }
+        )
+      })
+    )
 
     // 5. Public content pages (HTML + Accept: text/markdown negotiation + *.md mirrors)
     for (const page of PUBLIC_PAGES) {

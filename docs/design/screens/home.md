@@ -26,4 +26,4 @@
 | GitHub link | `landing-footer-github` | Opens OpenAgents GitHub in new tab | Footer Company column |
 | Terms link | `landing-footer-terms` | Navigates to `/terms` | Footer Company column |
 | Privacy link | `landing-footer-privacy` | Navigates to `/privacy` | Footer Company column |
-| Support link | `landing-footer-support` | Opens support email link | Footer Company column |
+| Contact link | `landing-footer-contact` | Navigates to `/contact` | Footer Company column |

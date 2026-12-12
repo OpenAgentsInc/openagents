@@ -46,7 +46,7 @@ describe("PricingTierCard, PricingTierGrid, PricingComparisonTable, PricingFaq &
             price: "USD credits",
             cadence: "pay as you go",
             cta: { label: "Get started", onPress: { _tag: "Noop" } },
-            secondaryLink: { prefix: "or", label: "contact sales", href: "mailto:enterprise@openagents.com" },
+            secondaryLink: { prefix: "or", label: "contact sales", href: "/contact" },
             features: ["Cloud sandboxes", "Slack agent"]
           }),
           PricingTierCard(h, {
@@ -54,7 +54,7 @@ describe("PricingTierCard, PricingTierGrid, PricingComparisonTable, PricingFaq &
             summary: "Dedicated fleet and SSO.",
             price: "Custom",
             cadence: "annual",
-            cta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" },
+            cta: { label: "Contact sales", href: "/contact" },
             features: ["ZDR & CMEK", "Operators"]
           })
         ]
@@ -78,7 +78,7 @@ describe("PricingTierCard, PricingTierGrid, PricingComparisonTable, PricingFaq &
         footerCtas: [
           { label: "Download", href: "/download" },
           { label: "Get started", href: "/chat", featured: true },
-          { label: "Contact sales", href: "mailto:enterprise@openagents.com" }
+          { label: "Contact sales", href: "/contact" }
         ]
       }),
       PricingFaq(h, {
@@ -89,7 +89,7 @@ describe("PricingTierCard, PricingTierGrid, PricingComparisonTable, PricingFaq &
         headline: "Built for autonomous work.",
         secondLine: "Available today.",
         primaryCta: { label: "Get started", href: "/chat" },
-        secondaryCta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" }
+        secondaryCta: { label: "Contact sales", href: "/contact" }
       })
     ])
 

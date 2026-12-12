@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { buildImportMd } from "./agentImportSkillDoc.ts"
 import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
 import { DOCS_NAV_GROUPS, DOCS_PAGES } from "./docsPages.ts"
+import { buildContactMarkdown } from "./contactPage.ts"
 import { buildPricingMarkdown } from "./pricingPage.ts"
 import { escapeHtml, renderPublicPageHtml } from "./PublicPageHtml.ts"
 
@@ -16,14 +17,14 @@ export interface PublicPageEntry {
   readonly mdPath: string
   readonly title: string
   readonly description: string
-  readonly schemaType: "WebPage" | "TechArticle" | "WebAPI" | "Offer"
+  readonly schemaType: "WebPage" | "TechArticle" | "WebAPI" | "Offer" | "ContactPage"
   readonly keywords: ReadonlyArray<string>
   /**
    * `article` (default) is reading content. `statements` draws the page's
    * `- **Thing** value` list as two-tone lines on a spline from the mark.
    * `docs` renders the collapsible left documentation sidebar beside the article.
    */
-  readonly layout?: "article" | "statements" | "docs" | "pricing" | undefined
+  readonly layout?: "article" | "statements" | "docs" | "pricing" | "contact" | undefined
   readonly bodyMarkdown: (origin: string) => string
 }
 
@@ -116,6 +117,16 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
     bodyMarkdown: () => buildPricingMarkdown()
   },
   {
+    path: "/contact",
+    mdPath: "/contact.md",
+    title: "Contact OpenAgents",
+    description: "Contact the OpenAgents team for Pro credits, Enterprise fleets, or inquiries.",
+    schemaType: "ContactPage",
+    keywords: ["contact", "enterprise", "credits", "sales", "inquiry", "austin"],
+    layout: "contact",
+    bodyMarkdown: (origin) => buildContactMarkdown(clean(origin))
+  },
+  {
     path: "/privacy",
     mdPath: "/privacy.md",
     title: "OpenAgents Privacy Policy",
@@ -145,11 +156,11 @@ OpenAgents, Inc. ("OpenAgents", "we", "us") respects your privacy and minimizes 
 
 ## Retention and deletion
 
-You may delete conversations, memory facts, connected repositories, or your entire account at any time. To request a full export or permanent deletion of your account data, email [support@openagents.com](mailto:support@openagents.com).
+You may delete conversations, memory facts, connected repositories, or your entire account at any time. To request a full export or permanent deletion of your account data, submit a request via our [Contact form](${o}/contact).
 
 ## Contact
 
-Privacy questions may be sent to [support@openagents.com](mailto:support@openagents.com) or [security@openagents.com](mailto:security@openagents.com). See also our [Terms of Service](${o}/terms).`
+Privacy questions may be sent through our [Contact form](${o}/contact?topic=security). See also our [Terms of Service](${o}/terms).`
     }
   },
   {
@@ -190,7 +201,7 @@ You retain all rights, title, and interest in your repositories, prompts, genera
 
 ## 6. Contact
 
-Questions regarding these Terms may be directed to [support@openagents.com](mailto:support@openagents.com). Review our [Privacy Policy](${o}/privacy) for details on how we handle data.`
+Questions regarding these Terms may be directed through our [Contact form](${o}/contact). Review our [Privacy Policy](${o}/privacy) for details on how we handle data.`
     }
   }
 ]
@@ -1097,8 +1108,8 @@ export const buildOpenApiSpec = (origin: string) => {
         `Programmatic REST API for OpenAgents (${o}). Conversation, sync, inference, and trace operations use URL path versioning (/api/v1/) alongside the API-Version response header (${API_VERSION}). Deprecated operations remain live for at least 90 days and emit RFC 8594 Deprecation and Sunset headers. All errors conform to RFC 9457 Problem Details (application/problem+json).`,
       termsOfService: `${o}/terms`,
       contact: {
-        name: "OpenAgents Support",
-        email: "support@openagents.com"
+        name: "OpenAgents",
+        url: `${o}/contact`
       },
       license: {
         name: "Apache-2.0",

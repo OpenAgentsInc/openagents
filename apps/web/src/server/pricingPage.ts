@@ -65,7 +65,7 @@ export const PRICING_CLOSING_CTA = {
   primaryLabel: "Get started",
   primaryHref: "/chat",
   secondaryLabel: "Contact sales",
-  secondaryHref: "mailto:enterprise@openagents.com?subject=OpenAgents%20Enterprise"
+  secondaryHref: "/contact?topic=enterprise"
 } as const
 
 export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
@@ -98,7 +98,7 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
     ctaHref: "/chat",
     secondaryLink: {
       label: "or contact sales",
-      href: "mailto:enterprise@openagents.com?subject=OpenAgents%20Pro"
+      href: "/contact?topic=pro"
     },
     features: [
       "Everything in Free / Local",
@@ -118,7 +118,7 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
     price: "Custom",
     cadence: "annual contract",
     ctaLabel: "Contact sales",
-    ctaHref: "mailto:enterprise@openagents.com?subject=OpenAgents%20Enterprise",
+    ctaHref: "/contact?topic=enterprise",
     features: [
       "Everything in Pro",
       "Company-Aligned Operators with dedicated role email & Promise Ledger",
@@ -406,7 +406,7 @@ export const PRICING_FAQS: ReadonlyArray<PricingFaqItem> = [
   {
     question: "How do we start an Enterprise deployment?",
     answer:
-      "Email enterprise@openagents.com with your team size, preferred deployment mode (Cloud, Hybrid, or Self-Hosted ZDR), and security requirements."
+      "Submit the contact form at /contact with your team size, preferred deployment mode (Cloud, Hybrid, or Self-Hosted ZDR), and security requirements."
   }
 ] as const
 
@@ -641,7 +641,7 @@ export const renderPricingMainHtml = (): string => {
     `<section class="oa-pricing-faq-section" aria-label="Frequently asked questions">` +
     `<div class="oa-pricing-section-head">` +
     `<h2 class="oa-pricing-section-title">Frequently asked questions</h2>` +
-    `<p class="oa-pricing-section-sub">Questions about credits, Slack teams, or self-hosted deployments? Email <a href="mailto:support@openagents.com">support@openagents.com</a>.</p>` +
+    `<p class="oa-pricing-section-sub">Questions about credits, Slack teams, or self-hosted deployments? <a href="/contact">Contact us</a>.</p>` +
     `</div>` +
     `<dl class="oa-pricing-faq-grid">${faqHtml}</dl>` +
     `</section>` +

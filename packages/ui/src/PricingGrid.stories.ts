@@ -58,7 +58,7 @@ export default defineStories({
         cadence: "usage",
         tone: args.tone,
         cta: { label: "Get started", onPress: ctx.action("PickedPro") },
-        secondaryLink: { prefix: "or", label: "contact sales", href: "mailto:enterprise@openagents.com" },
+        secondaryLink: { prefix: "or", label: "contact sales", href: "/contact" },
         features: ["Cloud sandboxes", "Slack agent"]
       }),
       PricingTierCard(h, {
@@ -68,7 +68,7 @@ export default defineStories({
         price: "Custom",
         cadence: "annual",
         tone: args.tone,
-        cta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" },
+        cta: { label: "Contact sales", href: "/contact" },
         features: ["SSO & ZDR", "Operators"]
       }),
       PricingTierCard(h, {
@@ -78,7 +78,7 @@ export default defineStories({
         price: "Custom",
         cadence: "fleet",
         tone: args.tone,
-        cta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" },
+        cta: { label: "Contact sales", href: "/contact" },
         features: ["CMEK keys", "LoRA"]
       })
     ]
@@ -138,9 +138,9 @@ export default defineStories({
               label: "Get started",
               href: "/chat",
               featured: true,
-              secondaryLink: { prefix: "or", label: "contact sales", href: "mailto:enterprise@openagents.com" }
+              secondaryLink: { prefix: "or", label: "contact sales", href: "/contact" }
             },
-            { label: "Contact sales", href: "mailto:enterprise@openagents.com" }
+            { label: "Contact sales", href: "/contact" }
           ]
         }),
       budget: { words: 45 },
@@ -167,7 +167,7 @@ export default defineStories({
           headline: "Built for autonomous work.",
           secondLine: "Available today.",
           primaryCta: { label: "Get started", href: "/chat" },
-          secondaryCta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" },
+          secondaryCta: { label: "Contact sales", href: "/contact" },
           testId: "pricing-closing"
         }),
       budget: { words: 12 },

@@ -11,6 +11,7 @@ import type { View } from "effect/ui"
 import { Advanced } from "./Advanced.ts"
 import { BentoCard } from "./BentoCard.ts"
 import { BentoGrid } from "./BentoGrid.ts"
+import { ContactDirectory, ContactForm, ContactSection } from "./ContactSection.ts"
 import {
   PricingClosingCta,
   PricingComparisonTable,
@@ -68,3 +69,6 @@ export const v: "ok" = ok(
     columns: [{ heading: "Platform", links: [{ label: "Playground", href: "/playground", requiresAuth: true }] }]
   })
 )
+export const w: "ok" = ok(ContactForm(h, { showCompany: true }))
+export const x: "ok" = ok(ContactSection(h, { heading: "Contact", form: {} }))
+export const y: "ok" = ok(ContactDirectory(h, { heading: "Channels", items: [{ title: "GitHub", detail: "Issues" }] }))

@@ -134,7 +134,7 @@
         { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true },
         { "label": "Terms", "href": "/terms", "native": true },
         { "label": "Privacy", "href": "/privacy", "native": true },
-        { "label": "Support", "href": "mailto:support@openagents.com", "native": true }
+        { "label": "Contact", "href": "/contact", "native": true }
       ]
     }
   ],

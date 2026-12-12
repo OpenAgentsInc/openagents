@@ -13,6 +13,7 @@ import {
 } from "@openagentsinc/shared/site-chrome.ts"
 import { markSvg, strokeForPx } from "@openagentsinc/ui/icons"
 import type { DocsNavGroup } from "./docsPages.ts"
+import { CONTACT_PAGE_CSS, CONTACT_PAGE_SCRIPT, renderContactMainHtml } from "./contactPage.ts"
 import { PRICING_PAGE_CSS, renderPricingMainHtml } from "./pricingPage.ts"
 
 /**
@@ -30,7 +31,7 @@ export interface PublicPageHtmlInput {
   readonly title: string
   readonly description: string
   readonly schemaType: string
-  readonly layout?: "article" | "statements" | "docs" | "pricing" | undefined
+  readonly layout?: "article" | "statements" | "docs" | "pricing" | "contact" | undefined
   readonly docsNav?: ReadonlyArray<DocsNavGroup> | undefined
   readonly bodyMarkdown: string
   readonly origin: string
@@ -356,6 +357,7 @@ const PAGE_CSS = `
         main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link, .oa-docs-copy-btn, .oa-codeblock-copy { transition: none; }
       }
 ${PRICING_PAGE_CSS}
+${CONTACT_PAGE_CSS}
 ${SITE_CHROME_CSS}
 ${DARKLIT_SYNTAX_CSS}
       /* Inter Variable, the same file the app bundles, served from public/fonts. */
@@ -434,9 +436,11 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   const mainHtml =
     layout === "pricing"
       ? renderPricingMainHtml()
-      : layout === "docs" && page.docsNav && page.docsNav.length > 0
-        ? renderDocsLayout(page.path, page.mdPath, bodyHtml, page.docsNav)
-        : `<main>${bodyHtml}${actions}</main>`
+      : layout === "contact"
+        ? renderContactMainHtml()
+        : layout === "docs" && page.docsNav && page.docsNav.length > 0
+          ? renderDocsLayout(page.path, page.mdPath, bodyHtml, page.docsNav)
+          : `<main>${bodyHtml}${actions}</main>`
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",
     "@type": page.schemaType === "Offer" ? "WebPage" : page.schemaType,
@@ -447,8 +451,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
     publisher: {
       "@type": "Organization",
       name: "OpenAgents, Inc.",
-      url: `${o}/`,
-      email: "support@openagents.com"
+      url: `${o}/`
     }
   })
   const headerMark = markSvg({
@@ -458,6 +461,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
 
   const hasCopyScript = layout === "docs" || bodyHtml.includes('class="oa-codeblock-copy"')
   const copyScriptHtml = hasCopyScript ? `\n    ${PUBLIC_COPY_SCRIPT}` : ""
+  const contactScriptHtml = layout === "contact" ? `\n    ${CONTACT_PAGE_SCRIPT}` : ""
 
   return `<!doctype html>
 <html lang="en" data-theme="dark" data-color-theme="darklit">
@@ -489,7 +493,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   <body data-layout="${layout}">
     ${siteHeaderHtml(page.path, headerMark)}
     ${mainHtml}
-    ${siteFooterHtml(page.path, headerMark)}${copyScriptHtml}
+    ${siteFooterHtml(page.path, headerMark)}${copyScriptHtml}${contactScriptHtml}
   </body>
 </html>
 `
