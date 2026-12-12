@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { resolveStory, storyFiles } from "../src/library/registry.ts"
+import { SidebarTeamSwitcher } from "../src/Sidebar.ts"
 import { WorkspaceDashboard } from "../src/WorkspaceDashboard.ts"
 import { renderView } from "./darklit-helpers.ts"
 
@@ -94,12 +95,22 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
           { id: "github", label: "Connect GitHub repo", icon: "git-branch", href: "/api/auth/github/connect" },
           { id: "local", label: "Run locally", icon: "laptop", href: "/download" }
         ],
+        teamSwitcher: SidebarTeamSwitcher(h, {
+          key: "test-team",
+          teams: [{ id: "team_oa", label: "OpenAgents" }],
+          activeTeamId: null,
+          onPickTeam: () => undefined as never,
+          onAction: () => undefined as never,
+          testId: "dashboard-team-switcher"
+        }),
         composerDraft: "",
         composerPlaceholder: "What are you trying to accomplish?"
       })
     )
     expect(html).toContain("dashboard-welcome-stage")
     expect(html).toContain("dashboard-quick-actions")
+    expect(html).toContain("dashboard-team-switcher")
+    expect(html).toContain("Personal")
     expect(html).toContain("Connect GitHub repo")
     expect(html).toContain("What are you trying to accomplish?")
     expect(html).not.toContain("Welcome,")

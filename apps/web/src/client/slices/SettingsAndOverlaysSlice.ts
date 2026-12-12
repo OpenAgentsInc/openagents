@@ -210,12 +210,18 @@ export const renderEarlyPublicOrAuthRoute = (
         DashboardPage(h, {
           key: "home-dashboard-page",
           props: {
+            signedIn: true,
+            activeTeamId: model.activeTeamId,
             ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
             ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
             githubConnected: opts.authStatus.githubConnected
           },
           onEmit: {
-            SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt })
+            SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
+            SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
+            OpenedTeams: () => AppMessage.OpenedTeams(),
+            OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+            RequestedSignOut: () => AppMessage.RequestedSignOut()
           }
         })
       )
@@ -239,6 +245,8 @@ export const renderEarlyPublicOrAuthRoute = (
       DashboardPage(h, {
         key: "dashboard-page",
         props: {
+          signedIn: opts.authStatus?.signedIn === true,
+          activeTeamId: model.activeTeamId,
           userName:
             opts.authStatus !== null && opts.authStatus.signedIn && opts.authStatus.label.length > 0
               ? opts.authStatus.label
@@ -249,7 +257,11 @@ export const renderEarlyPublicOrAuthRoute = (
           githubConnected: opts.authStatus?.githubConnected === true
         },
         onEmit: {
-          SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt })
+          SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
+          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
+          OpenedTeams: () => AppMessage.OpenedTeams(),
+          OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+          RequestedSignOut: () => AppMessage.RequestedSignOut()
         }
       })
     )

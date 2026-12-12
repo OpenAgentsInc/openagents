@@ -1,11 +1,15 @@
 import { Schema } from "effect"
-import { Html } from "effect/ui/html"
+import { AsyncResult } from "effect/reactivity"
 import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
 import {
   type DashboardQuickAction,
+  type SidebarTeamAction,
+  SidebarTeamSwitcher,
   WorkspaceDashboard
 } from "@openagentsinc/ui"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { TeamsQuery } from "../queries/WorkspaceQueries.ts"
 
 const DASHBOARD_MODELS = [
   {
@@ -58,6 +62,8 @@ const buildQuickActions = (githubConnected: boolean): ReadonlyArray<DashboardQui
 ]
 
 export const DashboardPageProps = Schema.Struct({
+  signedIn: Schema.optional(Schema.Boolean),
+  activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
   userName: Schema.optional(Schema.String),
   userEmail: Schema.optional(Schema.String),
   creditsLabel: Schema.optional(Schema.String),
@@ -66,18 +72,26 @@ export const DashboardPageProps = Schema.Struct({
 
 const DashboardModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
-  activeNav: Schema.Literals(["home", "projects"])
+  activeNav: Schema.Literals(["home", "projects"]),
+  localTeamId: Schema.NullOr(Schema.String),
+  localTeamTouched: Schema.Boolean
 })
 
 const DashboardMessage = UiSchema.TaggedEnum({
   Noop: {},
   ToggledSidebar: {},
   SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
+  PickedTeam: { teamId: Schema.NullOr(Schema.String) },
+  PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
   SubmittedPrompt: { prompt: Schema.String }
 })
 
 const DashboardEmit = UiSchema.TaggedEnum({
-  SubmittedPrompt: { prompt: Schema.String }
+  SubmittedPrompt: { prompt: Schema.String },
+  SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
+  OpenedTeams: {},
+  OpenedSettings: {},
+  RequestedSignOut: {}
 })
 
 export const DashboardPage = Html.component({
@@ -85,16 +99,33 @@ export const DashboardPage = Html.component({
   props: DashboardPageProps,
   model: DashboardModel,
   message: DashboardMessage,
-  events: DashboardEmit
+  events: DashboardEmit,
+  queries: {
+    teams: {
+      query: TeamsQuery,
+      args: ({ props }) => (props.signedIn === true ? { refresh: 0 } : undefined)
+    }
+  }
 }).make({
-  init: () => ({
+  init: ({ props }) => ({
     sidebarOpen: true,
-    activeNav: "home" as const
+    activeNav: "home" as const,
+    localTeamId: props.activeTeamId ?? null,
+    localTeamTouched: false
   }),
   update: {
     Noop: ($) => $.model,
     ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
     SelectedNav: ($, { nav }) => $.evolve({ activeNav: nav }),
+    PickedTeam: ($, { teamId }) =>
+      $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
+        DashboardEmit.SelectedTeam({ teamId })
+      ),
+    PickedTeamAction: ($, { action }) => {
+      if (action === "teams") return $.emit(DashboardEmit.OpenedTeams())
+      if (action === "settings") return $.emit(DashboardEmit.OpenedSettings())
+      return $.emit(DashboardEmit.RequestedSignOut())
+    },
     SubmittedPrompt: ($, { prompt }) => {
       const trimmed = prompt.trim()
       if (trimmed.length === 0) return $.model
@@ -105,6 +136,22 @@ export const DashboardPage = Html.component({
     const props = h.props
     const firstName = firstNameFromLabel(props.userName)
     const quickActions = buildQuickActions(props.githubConnected === true)
+    const teamsResult = h.queries.teams
+    const teams = AsyncResult.isSuccess(teamsResult)
+      ? teamsResult.value.teams.map((t) => ({ id: t.id, label: t.name }))
+      : []
+    const activeTeamId = model.localTeamTouched
+      ? model.localTeamId
+      : (props.activeTeamId ?? null)
+
+    const teamSwitcher = SidebarTeamSwitcher(h, {
+      key: "dashboard-team-switcher",
+      teams,
+      activeTeamId,
+      onPickTeam: (teamId) => DashboardMessage.PickedTeam({ teamId }),
+      onAction: (action: SidebarTeamAction) => DashboardMessage.PickedTeamAction({ action }),
+      testId: "dashboard-team-switcher"
+    })
 
     const composer = OAComposer(h, {
       key: "dashboard-prosemirror-composer",
@@ -161,6 +208,7 @@ export const DashboardPage = Html.component({
       projects: [],
       creditsLabel: props.creditsLabel ?? "$0.00",
       quickActions,
+      teamSwitcher,
       composer,
       standalone: true,
       testId: "dashboard-page",

@@ -1,5 +1,6 @@
 import { control, defineStories } from "./library/story.ts"
 import { OAComposer } from "./ai/OAComposer.ts"
+import { SidebarTeamSwitcher } from "./Sidebar.ts"
 import {
   type DashboardProjectItem,
   type DashboardQueueItem,
@@ -9,6 +10,11 @@ import {
 
 const STORY_MODELS = [
   { id: "psionic/qwen-4", label: "Psionic Qwen 4", provider: "OpenAgents", providerIcon: "sparkles" as const }
+]
+
+const STORY_TEAMS = [
+  { id: "team_openagents", label: "OpenAgents" },
+  { id: "team_psionic", label: "Psionic Labs" }
 ]
 
 const WELCOME_QUICK_ACTIONS: ReadonlyArray<DashboardQuickAction> = [
@@ -246,6 +252,14 @@ export default defineStories({
         projects,
         creditsLabel: isWelcome || isNew ? "$0.00" : "$24.50",
         ...(isWelcome ? { quickActions: WELCOME_QUICK_ACTIONS } : {}),
+        teamSwitcher: SidebarTeamSwitcher(h, {
+          key: `${ctx.key}/${args.variant}/team`,
+          teams: STORY_TEAMS,
+          activeTeamId: isWelcome || isNew ? null : "team_openagents",
+          onPickTeam: (teamId) => ctx.action("Team", teamId ?? "personal"),
+          onAction: (action) => ctx.action("TeamAction", action),
+          testId: "dashboard-team-switcher"
+        }),
         emptyCard: {
           title: "All clear",
           body: "No approvals, questions, or PRs waiting on you right now.",

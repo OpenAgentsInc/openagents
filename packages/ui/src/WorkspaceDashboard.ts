@@ -97,6 +97,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly activeProjects?: ReadonlyArray<DashboardProjectItem> | undefined
   readonly creditsLabel?: string | undefined
   readonly quickActions?: ReadonlyArray<DashboardQuickAction> | undefined
+  readonly teamSwitcher?: UiSlot<Msg> | undefined
   readonly emptyCard?: DashboardEmptyCardOptions<Msg> | undefined
   readonly emptyProjectsLabel?: string | undefined
   readonly emptyProjectsDetail?: string | undefined
@@ -304,14 +305,19 @@ export const WorkspaceDashboard = <Msg>(
         })
         .children(
             h.div.class("oa-dash-sidebar-top").children(
-              h.a.class("oa-dash-brand").attrs({ href: "/", "data-testid": "dashboard-brand" }).children(
-                OpenAgentsMark(h, {
-                  variant: "glyph",
-                  size: 18,
-                  stroke: strokeForPx(1.75, 18)
-                }),
-                h.span.class("oa-dash-brand-name").children("OpenAgents")
-              ),
+              options.teamSwitcher !== undefined
+                ? h.div.class("oa-dash-team-slot").children(options.teamSwitcher)
+                : h.a
+                    .class("oa-dash-brand")
+                    .attrs({ href: "/", "data-testid": "dashboard-brand" })
+                    .children(
+                      OpenAgentsMark(h, {
+                        variant: "glyph",
+                        size: 18,
+                        stroke: strokeForPx(1.75, 18)
+                      }),
+                      h.span.class("oa-dash-brand-name").children("OpenAgents")
+                    ),
               h.div.class("oa-dash-sidebar-top-actions").children(
                 Button(h, {
                   variant: "ghost",
