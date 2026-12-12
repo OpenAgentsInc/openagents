@@ -270,6 +270,7 @@ export default defineStories({
         },
         composer,
         onToggleSidebar: ctx.set("sidebarOpen", !args.sidebarOpen),
+        onOpenCommandPalette: ctx.action("CommandPalette", "open"),
         onSelectItem: (id) => ctx.action(`Selected:${id}`),
         onResolveItem: (id, outcome) => ctx.action(`Resolved:${id}:${outcome}`),
         onTriggerQuickAction: (action) => ctx.action(`QuickAction:${action.id}`)

@@ -63,6 +63,7 @@ const buildQuickActions = (githubConnected: boolean): ReadonlyArray<DashboardQui
 
 export const DashboardPageProps = Schema.Struct({
   signedIn: Schema.optional(Schema.Boolean),
+  sidebarOpen: Schema.optional(Schema.Boolean),
   activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
   userName: Schema.optional(Schema.String),
   userEmail: Schema.optional(Schema.String),
@@ -80,6 +81,7 @@ const DashboardModel = Schema.Struct({
 const DashboardMessage = UiSchema.TaggedEnum({
   Noop: {},
   ToggledSidebar: {},
+  OpenedCommandPalette: {},
   SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
   PickedTeam: { teamId: Schema.NullOr(Schema.String) },
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
@@ -87,6 +89,8 @@ const DashboardMessage = UiSchema.TaggedEnum({
 })
 
 const DashboardEmit = UiSchema.TaggedEnum({
+  ToggledSidebar: {},
+  OpenedCommandPalette: {},
   SubmittedPrompt: { prompt: Schema.String },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   OpenedTeams: {},
@@ -108,14 +112,16 @@ export const DashboardPage = Html.component({
   }
 }).make({
   init: ({ props }) => ({
-    sidebarOpen: true,
+    sidebarOpen: props.sidebarOpen ?? true,
     activeNav: "home" as const,
     localTeamId: props.activeTeamId ?? null,
     localTeamTouched: false
   }),
   update: {
     Noop: ($) => $.model,
-    ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
+    ToggledSidebar: ($) =>
+      $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(DashboardEmit.ToggledSidebar()),
+    OpenedCommandPalette: ($) => $.emit(DashboardEmit.OpenedCommandPalette()),
     SelectedNav: ($, { nav }) => $.evolve({ activeNav: nav }),
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
@@ -202,7 +208,7 @@ export const DashboardPage = Html.component({
       greetingName: firstName,
       summaryLead: "Let's get started.",
       summaryCountLine: "",
-      sidebarOpen: model.sidebarOpen,
+      sidebarOpen: props.sidebarOpen ?? model.sidebarOpen,
       activeNav: model.activeNav,
       queueItems: [],
       projects: [],
@@ -213,6 +219,7 @@ export const DashboardPage = Html.component({
       standalone: true,
       testId: "dashboard-page",
       onToggleSidebar: DashboardMessage.ToggledSidebar(),
+      onOpenCommandPalette: DashboardMessage.OpenedCommandPalette(),
       onSelectNav: (nav) => DashboardMessage.SelectedNav({ nav }),
       onTriggerQuickAction: (action) =>
         DashboardMessage.SubmittedPrompt({ prompt: action.prompt ?? action.label })

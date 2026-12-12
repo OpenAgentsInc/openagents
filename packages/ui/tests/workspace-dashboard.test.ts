@@ -110,6 +110,7 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
     expect(html).toContain("dashboard-welcome-stage")
     expect(html).toContain("dashboard-quick-actions")
     expect(html).toContain("dashboard-team-switcher")
+    expect(html).toContain("dashboard-search-trigger")
     expect(html).toContain("Personal")
     expect(html).toContain("Connect GitHub repo")
     expect(html).toContain("What are you trying to accomplish?")

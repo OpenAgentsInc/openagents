@@ -108,6 +108,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly standalone?: boolean | undefined
   readonly testId?: string | undefined
   readonly onToggleSidebar?: Msg | undefined
+  readonly onOpenCommandPalette?: Msg | undefined
   readonly onSelectNav?: ((nav: WorkspaceDashboardNavId) => Msg) | undefined
   readonly onSelectItem?: ((id: string) => Msg) | undefined
   readonly onResolveItem?: ((id: string, outcome: string) => Msg) | undefined
@@ -319,6 +320,21 @@ export const WorkspaceDashboard = <Msg>(
                       h.span.class("oa-dash-brand-name").children("OpenAgents")
                     ),
               h.div.class("oa-dash-sidebar-top-actions").children(
+                Button(h, {
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "xs",
+                  className: "oa-dash-icon-btn",
+                  attrs: {
+                    "aria-label": "Search commands (⌘K)",
+                    title: "Search commands (⌘K)",
+                    "data-testid": "dashboard-search-trigger"
+                  },
+                  ...(options.onOpenCommandPalette !== undefined
+                    ? { onClick: options.onOpenCommandPalette }
+                    : {}),
+                  children: Icon(h, { name: "search", size: 16 })
+                }),
                 Button(h, {
                   variant: "ghost",
                   color: "secondary",

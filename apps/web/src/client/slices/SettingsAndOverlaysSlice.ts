@@ -214,19 +214,24 @@ export const renderEarlyPublicOrAuthRoute = (
           key: "home-dashboard-page",
           props: {
             signedIn: true,
+            sidebarOpen: model.sidebarOpen,
             activeTeamId: model.activeTeamId,
             ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
             ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
             githubConnected: opts.authStatus.githubConnected
           },
           onEmit: {
+            ToggledSidebar: () => AppMessage.ToggledSidebar(),
+            OpenedCommandPalette: () =>
+              AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
             SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
             SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
             OpenedTeams: () => AppMessage.OpenedTeams(),
             OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
             RequestedSignOut: () => AppMessage.RequestedSignOut()
           }
-        })
+        }),
+        renderCommandPaletteOverlay(h, model, { onChatScreen: false })
       )
     }
     return ThemeProvider(h, {
@@ -249,6 +254,7 @@ export const renderEarlyPublicOrAuthRoute = (
         key: "dashboard-page",
         props: {
           signedIn: opts.authStatus?.signedIn === true,
+          sidebarOpen: model.sidebarOpen,
           activeTeamId: model.activeTeamId,
           userName:
             opts.authStatus !== null && opts.authStatus.signedIn && opts.authStatus.label.length > 0
@@ -260,13 +266,17 @@ export const renderEarlyPublicOrAuthRoute = (
           githubConnected: opts.authStatus?.githubConnected === true
         },
         onEmit: {
+          ToggledSidebar: () => AppMessage.ToggledSidebar(),
+          OpenedCommandPalette: () =>
+            AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
           SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
           SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
           OpenedTeams: () => AppMessage.OpenedTeams(),
           OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
           RequestedSignOut: () => AppMessage.RequestedSignOut()
         }
-      })
+      }),
+      renderCommandPaletteOverlay(h, model, { onChatScreen: false })
     )
   }
 
@@ -569,15 +579,12 @@ export const renderUiShowcaseOrNotFoundView = (
   )
 }
 
-export const renderWorkspaceOverlays = (
+export const renderCommandPaletteOverlay = (
   h: AppViewH,
   model: AppModel,
-  opts: {
-    readonly onChatScreen: boolean
-    readonly running: boolean
-    readonly snapshot: SessionSnapshot | null
-  }
+  opts: { readonly onChatScreen: boolean }
 ) => {
+  if (!model.paletteOpen) return null
   const paletteGroups: ReadonlyArray<CommandGroup> = [
     { id: "actions", heading: "Actions" }
   ]
@@ -590,15 +597,15 @@ export const renderWorkspaceOverlays = (
       shortcut: "⌘N",
       keywords: ["create", "thread", "conversation"]
     },
-    {
-      value: "action:sidebar-search",
-      label: "Search threads",
-      group: "actions",
-      icon: "search",
-      keywords: ["filter", "sidebar", "find"]
-    },
     ...(opts.onChatScreen
       ? [
+          {
+            value: "action:sidebar-search",
+            label: "Search threads",
+            group: "actions",
+            icon: "search" as const,
+            keywords: ["filter", "sidebar", "find"]
+          },
           {
             value: "action:find-in-thread",
             label: "Find in thread",
@@ -608,7 +615,15 @@ export const renderWorkspaceOverlays = (
             keywords: ["search", "messages"]
           }
         ]
-      : []),
+      : [
+          {
+            value: "action:teams",
+            label: "Manage teams",
+            group: "actions",
+            icon: "users" as const,
+            keywords: ["team", "organization", "members"]
+          }
+        ]),
     {
       value: "action:toggle-sidebar",
       label: model.sidebarOpen ? "Hide sidebar" : "Show sidebar",
@@ -627,44 +642,59 @@ export const renderWorkspaceOverlays = (
     }
   ]
 
+  return CommandDialog(h, {
+    key: "workspace-command-palette",
+    open: model.paletteOpen,
+    onClose: AppMessage.ClosedCommandPalette(),
+    items: paletteItems,
+    groups: paletteGroups,
+    query: model.paletteQuery,
+    value: model.paletteActiveValue,
+    label: "Command menu",
+    placeholder: "Search commands",
+    shortcutHint: "⌘K",
+    testId: "command-palette",
+    onQueryChange: (query) => AppMessage.UpdatedCommandPaletteQuery({ query }),
+    onValueChange: (value) => AppMessage.ChangedCommandPaletteActive({ value }),
+    onSelect: (item) => {
+      if (item.value === "action:new-chat") {
+        return AppMessage.StartedNewConversation({})
+      }
+      if (item.value === "action:sidebar-search") {
+        return AppMessage.FocusedSidebarSearch()
+      }
+      if (item.value === "action:find-in-thread") {
+        return AppMessage.DispatchedKeybindingCommand({ command: "chat.find" })
+      }
+      if (item.value === "action:teams") {
+        return AppMessage.OpenedTeams()
+      }
+      if (item.value === "action:toggle-sidebar") {
+        return AppMessage.ToggledSidebar()
+      }
+      if (item.value === "action:settings") {
+        return AppMessage.OpenedSettings({ section: "general" })
+      }
+      return AppMessage.ClosedCommandPalette()
+    }
+  })
+}
+
+export const renderWorkspaceOverlays = (
+  h: AppViewH,
+  model: AppModel,
+  opts: {
+    readonly onChatScreen: boolean
+    readonly running: boolean
+    readonly snapshot: SessionSnapshot | null
+  }
+) => {
+  const paletteOverlay = renderCommandPaletteOverlay(h, model, {
+    onChatScreen: opts.onChatScreen
+  })
+
   return [
-    ...(model.paletteOpen
-      ? [
-          CommandDialog(h, {
-            key: "workspace-command-palette",
-            open: model.paletteOpen,
-            onClose: AppMessage.ClosedCommandPalette(),
-            items: paletteItems,
-            groups: paletteGroups,
-            query: model.paletteQuery,
-            value: model.paletteActiveValue,
-            label: "Command menu",
-            placeholder: "Search commands",
-            shortcutHint: "⌘K",
-            testId: "command-palette",
-            onQueryChange: (query) => AppMessage.UpdatedCommandPaletteQuery({ query }),
-            onValueChange: (value) => AppMessage.ChangedCommandPaletteActive({ value }),
-            onSelect: (item) => {
-              if (item.value === "action:new-chat") {
-                return AppMessage.StartedNewConversation({})
-              }
-              if (item.value === "action:sidebar-search") {
-                return AppMessage.FocusedSidebarSearch()
-              }
-              if (item.value === "action:find-in-thread") {
-                return AppMessage.DispatchedKeybindingCommand({ command: "chat.find" })
-              }
-              if (item.value === "action:toggle-sidebar") {
-                return AppMessage.ToggledSidebar()
-              }
-              if (item.value === "action:settings") {
-                return AppMessage.OpenedSettings({ section: "general" })
-              }
-              return AppMessage.ClosedCommandPalette()
-            }
-          })
-        ]
-      : []),
+    ...(paletteOverlay !== null ? [paletteOverlay] : []),
     UndoToast(h, {
       key: "thread-undo-toast",
       props: {
