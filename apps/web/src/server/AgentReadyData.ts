@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { buildImportMd } from "./agentImportSkillDoc.ts"
 import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
 import { DOCS_NAV_GROUPS, DOCS_PAGES } from "./docsPages.ts"
+import { buildPricingMarkdown } from "./pricingPage.ts"
 import { escapeHtml, renderPublicPageHtml } from "./PublicPageHtml.ts"
 
 export const CANONICAL_ORIGIN = "https://openagents.com"
@@ -22,7 +23,7 @@ export interface PublicPageEntry {
    * `- **Thing** value` list as two-tone lines on a spline from the mark.
    * `docs` renders the collapsible left documentation sidebar beside the article.
    */
-  readonly layout?: "article" | "statements" | "docs" | undefined
+  readonly layout?: "article" | "statements" | "docs" | "pricing" | undefined
   readonly bodyMarkdown: (origin: string) => string
 }
 
@@ -93,17 +94,26 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
     path: "/pricing",
     mdPath: "/pricing.md",
     title: "OpenAgents Pricing",
-    description: "Local is $0 Apache-2.0; Pro is pay-as-you-go USD credits for cloud sync and sandboxes.",
+    description:
+      "Free / Local ($0 Apache-2.0), Pro USD credits, and Enterprise self-hosted fleets.",
     schemaType: "Offer",
-    keywords: ["pricing", "plans", "local", "pro", "enterprise", "free", "credits", "usd", "cost", "byok", "open source", "team"],
-    layout: "statements",
-    bodyMarkdown: () => `# Pricing
-
-- **Local** $0, Apache-2.0, offline on your hardware
-- **Pro** pay-as-you-go USD credits, cloud sync, sandboxes and audio
-- **Enterprise** dedicated teams, SSO, audit trails and SLAs
-- **Usage** tokens and USD cost for every Pro turn
-- **Budgets** daily project limits in USD`
+    keywords: [
+      "pricing",
+      "plans",
+      "local",
+      "pro",
+      "enterprise",
+      "free",
+      "credits",
+      "usd",
+      "cost",
+      "byok",
+      "open source",
+      "team",
+      "slack"
+    ],
+    layout: "pricing",
+    bodyMarkdown: () => buildPricingMarkdown()
   },
   {
     path: "/privacy",

@@ -13,6 +13,7 @@ import {
 } from "@openagentsinc/shared/site-chrome.ts"
 import { markSvg, strokeForPx } from "@openagentsinc/ui/icons"
 import type { DocsNavGroup } from "./docsPages.ts"
+import { PRICING_PAGE_CSS, renderPricingMainHtml } from "./pricingPage.ts"
 
 /**
  * The server page template for docs, pricing and legal pages
@@ -29,7 +30,7 @@ export interface PublicPageHtmlInput {
   readonly title: string
   readonly description: string
   readonly schemaType: string
-  readonly layout?: "article" | "statements" | "docs" | undefined
+  readonly layout?: "article" | "statements" | "docs" | "pricing" | undefined
   readonly docsNav?: ReadonlyArray<DocsNavGroup> | undefined
   readonly bodyMarkdown: string
   readonly origin: string
@@ -214,13 +215,16 @@ const TOKENS_CSS = [
   `--oa-surface-0:${DARKLIT.surface0}`,
   `--oa-surface-1:${DARKLIT.surface1}`,
   `--oa-surface-2:${DARKLIT.surface2}`,
+  `--oa-surface-3:${DARKLIT.surface3}`,
   `--oa-hairline-subtle:${DARKLIT.hairlineSubtle}`,
   `--oa-hairline:${DARKLIT.hairline}`,
   `--oa-hairline-strong:${DARKLIT.hairlineStrong}`,
   `--oa-ink-primary:${DARKLIT.inkPrimary}`,
   `--oa-ink-body:${DARKLIT.inkBody}`,
   `--oa-ink-muted:${DARKLIT.inkMuted}`,
+  `--oa-ink-faint:${DARKLIT.inkFaint}`,
   `--oa-ink-inverse:${DARKLIT.inkInverse}`,
+  `--oa-sem-ok:${DARKLIT.semOk}`,
   `--oa-syn-keyword:${DARKLIT.synKeyword}`,
   `--oa-syn-string:${DARKLIT.synString}`,
   `--oa-syn-number:${DARKLIT.synNumber}`,
@@ -234,6 +238,7 @@ const TOKENS_CSS = [
   `--font-mono:${DARKLIT.fontMono}`,
   `--oa-radius-control:${DARKLIT.radiusControl}`,
   `--oa-radius-card:${DARKLIT.radiusCard}`,
+  `--oa-radius-composer:18px`,
   `--oa-radius-full:9999px`,
   `--oa-ease:cubic-bezier(0.22, 1, 0.36, 1)`,
   `--oa-dur-fast:140ms`
@@ -350,6 +355,7 @@ const PAGE_CSS = `
       @media (prefers-reduced-motion: reduce) {
         main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link, .oa-docs-copy-btn, .oa-codeblock-copy { transition: none; }
       }
+${PRICING_PAGE_CSS}
 ${SITE_CHROME_CSS}
 ${DARKLIT_SYNTAX_CSS}
       /* Inter Variable, the same file the app bundles, served from public/fonts. */
@@ -426,9 +432,11 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
       ? `\n<div class="actions"><a class="primary" href="/download">Download</a><a href="/chat">Open in browser</a></div>`
       : ""
   const mainHtml =
-    layout === "docs" && page.docsNav && page.docsNav.length > 0
-      ? renderDocsLayout(page.path, page.mdPath, bodyHtml, page.docsNav)
-      : `<main>${bodyHtml}${actions}</main>`
+    layout === "pricing"
+      ? renderPricingMainHtml()
+      : layout === "docs" && page.docsNav && page.docsNav.length > 0
+        ? renderDocsLayout(page.path, page.mdPath, bodyHtml, page.docsNav)
+        : `<main>${bodyHtml}${actions}</main>`
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",
     "@type": page.schemaType === "Offer" ? "WebPage" : page.schemaType,
