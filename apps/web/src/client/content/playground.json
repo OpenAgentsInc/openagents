@@ -1,0 +1,210 @@
+{
+  "orgLabel": "Personal workspace",
+  "title": "Playground",
+  "ephemeralNote": "Chats are not stored.",
+  "emptyHeading": "Test OpenAgents models.",
+  "composerPlaceholder": "Start typing...",
+  "footerNote": "Interactive UI preview · Responses are simulated locally without spending credits.",
+  "defaultSystemPrompt": "You are a helpful AI assistant running on OpenAgents.\n\n<guidelines>\n- Give direct, concise, technically accurate answers.\n- Show runnable code examples when helpful.\n</guidelines>",
+  "navItems": [
+    { "label": "Home", "href": "/", "icon": "home" },
+    { "label": "Models", "href": "/models", "icon": "layers" },
+    { "label": "Playground", "href": "/playground", "icon": "terminal", "active": true },
+    { "label": "API Keys", "href": "/docs/api-keys", "icon": "key", "native": true },
+    { "label": "Projects", "href": "/projects", "icon": "folder" },
+    { "label": "Chat", "href": "/chat", "icon": "message-square" }
+  ],
+  "bottomLinks": [
+    { "label": "Docs", "href": "/docs", "icon": "file-text", "native": true },
+    { "label": "Download", "href": "/download", "icon": "download" }
+  ],
+  "starters": [
+    { "label": "Audit SQL injection", "icon": "shield", "prompt": "Audit a parameterized vs string-interpolated PostgreSQL query for SQL injection." },
+    { "label": "Show me clean code", "icon": "code", "prompt": "Write a TypeScript exponential backoff helper with jitter and AbortSignal support." },
+    { "label": "Explain Intel TDX", "icon": "cpu", "prompt": "How do Intel TDX and NVIDIA H100 CC protect prompts during Confidential Cloud inference?" },
+    { "label": "Compare MoE routing", "icon": "brain", "prompt": "Explain why a 35B-A3B Mixture-of-Experts model decodes faster than a dense 35B model." },
+    { "label": "Find the flaw in a proof", "icon": "sparkles", "prompt": "Find the subtle bug in a classic proof that 1 = 2 using algebraic cancellation." }
+  ],
+  "models": [
+    {
+      "id": "confidential/psionic-qwen4",
+      "name": "Psionic Qwen 4 Abliterated",
+      "source": "base",
+      "provider": "OpenAgents Confidential Cloud",
+      "subtitle": "OpenAgents · 1M · Intel TDX + H100 CC",
+      "context": "1M",
+      "price": "$0.35 / $1.20",
+      "inputs": "Text · Image",
+      "speed": "111.6 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "psionic-qwen4",
+      "name": "Psionic Qwen 4 (TPU Fleet)",
+      "source": "base",
+      "provider": "OpenAgents Cloud TPU",
+      "subtitle": "OpenAgents · 1M · 3,238 tok/s",
+      "context": "1M",
+      "price": "$0.25 / $0.90",
+      "inputs": "Text · Image",
+      "speed": "3,238 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "psionic/qwen4-35b-a3b",
+      "name": "Psionic Qwen 4 Local",
+      "source": "base",
+      "provider": "Local Metal / CUDA",
+      "subtitle": "Local · 256K · $0.00",
+      "context": "256K",
+      "price": "$0.00 local",
+      "inputs": "Text · Image",
+      "speed": "60.5 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "inkling-2-mini",
+      "name": "Inkling 2 Mini",
+      "source": "base",
+      "provider": "Local 26.4B MoE",
+      "subtitle": "Local · 128K · $0.00",
+      "context": "128K",
+      "price": "$0.00 local",
+      "inputs": "Text",
+      "speed": "84.0 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "openagents",
+      "name": "OpenAgents Cloud (Auto)",
+      "source": "base",
+      "provider": "OpenAgents Router",
+      "subtitle": "Managed · 1M · Auto",
+      "context": "1M",
+      "price": "Standard",
+      "inputs": "Text · Image",
+      "speed": "142 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "google/gemini-4-neon",
+      "name": "Gemini 4 Neon",
+      "source": "base",
+      "provider": "Google · Hosted",
+      "subtitle": "Hosted · 1M · Flagship",
+      "context": "1M",
+      "price": "Standard",
+      "inputs": "Text · Image",
+      "speed": "142 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "google/gemini-4-carbon",
+      "name": "Gemini 4 Carbon",
+      "source": "base",
+      "provider": "Google · Hosted",
+      "subtitle": "Hosted · 1M · Balanced",
+      "context": "1M",
+      "price": "Standard",
+      "inputs": "Text · Image",
+      "speed": "188 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "google/gemini-4-hydrogen",
+      "name": "Gemini 4 Hydrogen",
+      "source": "base",
+      "provider": "Google · Hosted",
+      "subtitle": "Hosted · 1M · Fast",
+      "context": "1M",
+      "price": "Low",
+      "inputs": "Text · Image",
+      "speed": "240 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "google/gemini-4-argon",
+      "name": "Gemini 4 Argon",
+      "source": "base",
+      "provider": "Google · Hosted",
+      "subtitle": "Hosted · 1M · Lightweight",
+      "context": "1M",
+      "price": "Low",
+      "inputs": "Text · Image",
+      "speed": "295 tok/s",
+      "supportsReasoning": false
+    },
+    {
+      "id": "google/gemini-3.8-flash",
+      "name": "Gemini 3.8 Flash",
+      "source": "base",
+      "provider": "Google · Hosted",
+      "subtitle": "Hosted · 1M · Ultra-fast",
+      "context": "1M",
+      "price": "Low",
+      "inputs": "Text · Image",
+      "speed": "320 tok/s",
+      "supportsReasoning": false
+    },
+    {
+      "id": "qwen4-35b-a3b-q4km",
+      "name": "Qwen4 35B-A3B (Q4_K_M)",
+      "source": "checkpoint",
+      "provider": "Psionic GGUF Checkpoint",
+      "subtitle": "32.9 GB · 256K kv_q8",
+      "context": "256K",
+      "price": "$0.00 local",
+      "inputs": "Text · Image",
+      "speed": "60.5 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "qwen4-35b-a3b-iq2xs",
+      "name": "Qwen4 35B-A3B (UD-IQ2_XS)",
+      "source": "checkpoint",
+      "provider": "Psionic GGUF Checkpoint",
+      "subtitle": "13.0 GB · Compact 2-bit",
+      "context": "256K",
+      "price": "$0.00 local",
+      "inputs": "Text",
+      "speed": "74.2 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "inkling-2-mini-uncensored-lora",
+      "name": "Inkling 2 Mini + Uncensored LoRA",
+      "source": "checkpoint",
+      "provider": "LoRA Overlay (+44 MB)",
+      "subtitle": "IQ4_NL + LoRA · 128K",
+      "context": "128K",
+      "price": "$0.00 local",
+      "inputs": "Text",
+      "speed": "82.4 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "inkling-2-mini-uncensored-maple",
+      "name": "Inkling 2 Mini + Maple Attention",
+      "source": "checkpoint",
+      "provider": "Maple Overlay (+2.3 GB)",
+      "subtitle": "IQ4_NL + Maple · 128K",
+      "context": "128K",
+      "price": "$0.00 local",
+      "inputs": "Text",
+      "speed": "79.8 tok/s",
+      "supportsReasoning": true
+    },
+    {
+      "id": "parakeet-tdt-0.6b-v3",
+      "name": "Parakeet TDT 0.6B v3",
+      "source": "checkpoint",
+      "provider": "On-device Voice STT",
+      "subtitle": "2.5 GB · Streaming audio",
+      "context": "Stream",
+      "price": "$0.00 local",
+      "inputs": "Audio",
+      "speed": "Real-time",
+      "supportsReasoning": false
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import { DownloadPage } from "../../pages/DownloadPage.ts"
 import { LanderPage } from "../../pages/LanderPage.ts"
 import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
 import { ModelsPage } from "../../pages/ModelsPage.ts"
+import { PlaygroundPage } from "../../pages/PlaygroundPage.ts"
 import {
   PublicProjectDetailPage,
   PublicProjectsDirectoryPage,
@@ -50,6 +51,12 @@ export const renderPublicRouteIfMatched = <Msg>(
           props: { slug: route.params.slug }
         })
       )
+
+    case "Playground":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(PlaygroundPage(h, { key: "playground", props: {} }))
 
     case "Download":
       return ThemeProvider(h, {

@@ -2,6 +2,7 @@
   "title": "Models",
   "subtitle": "Open-weight Psionic models, hardware-attested Confidential Cloud, and unified API routing.",
   "metaLinks": [
+    { "label": "Playground", "href": "/playground" },
     { "label": "Quickstart", "href": "/docs/quickstart", "native": true },
     { "label": "Confidential Cloud", "href": "/docs/models/confidential-cloud", "native": true },
     { "label": "REST API v1", "href": "/docs/api", "native": true },

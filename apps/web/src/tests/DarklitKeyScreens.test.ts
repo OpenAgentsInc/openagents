@@ -34,6 +34,7 @@ const CLIENT_KEY_ROUTES = [
   "/",
   "/models",
   "/models/psionic-qwen-4",
+  "/playground",
   "/download",
   "/changelog",
   "/login",
@@ -52,8 +53,8 @@ const CLIENT_KEY_ROUTES = [
 ] as const
 
 describe("Darklit key screens contract (#14436 Phase 9.4)", () => {
-  it("covers all 24 key screens across public SSR and client shell routes", () => {
-    assert.strictEqual(PUBLIC_KEY_PATHS.length + CLIENT_KEY_ROUTES.length, 24)
+  it("covers all 25 key screens across public SSR and client shell routes", () => {
+    assert.strictEqual(PUBLIC_KEY_PATHS.length + CLIENT_KEY_ROUTES.length, 25)
   })
 
   for (const pagePath of PUBLIC_KEY_PATHS) {

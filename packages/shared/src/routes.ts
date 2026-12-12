@@ -6,6 +6,7 @@ export const AppRoute = Route.union({
   Lander: Route.make("/lander"),
   Models: Route.make("/models"),
   ModelDetail: Route.make("/models/:slug", { params: { slug: Schema.String } }),
+  Playground: Route.make("/playground"),
   Download: Route.make("/download"),
   Changelog: Route.make("/changelog"),
   BlogIndex: Route.make("/blog"),

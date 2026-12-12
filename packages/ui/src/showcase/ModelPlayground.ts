@@ -1,0 +1,743 @@
+import { Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html } from "effect/ui/html"
+import { CodeBlock } from "../CodeBlock.ts"
+import { Icon, type IconName } from "../Icon.ts"
+import { OpenAgentsMark } from "../icons/brand-marks.ts"
+import { strokeForPx } from "../icons/openagents-mark.ts"
+import { SegmentedControl } from "../SegmentedControl.ts"
+import { Switch } from "../Switch.ts"
+
+export const PlaygroundModelSchema = Schema.Struct({
+  id: Schema.String,
+  name: Schema.String,
+  source: Schema.Literals(["base", "checkpoint"]),
+  provider: Schema.String,
+  subtitle: Schema.String,
+  context: Schema.String,
+  price: Schema.String,
+  inputs: Schema.String,
+  speed: Schema.String,
+  supportsReasoning: Schema.Boolean
+})
+export type PlaygroundModelSpec = typeof PlaygroundModelSchema.Type
+
+export const PlaygroundNavItemSchema = Schema.Struct({
+  label: Schema.String,
+  href: Schema.String,
+  icon: Schema.String,
+  active: Schema.optional(Schema.Boolean),
+  native: Schema.optional(Schema.Boolean)
+})
+
+export const PlaygroundStarterSchema = Schema.Struct({
+  label: Schema.String,
+  icon: Schema.String,
+  prompt: Schema.String
+})
+
+export const PlaygroundPropsSchema = Schema.Struct({
+  orgLabel: Schema.String,
+  title: Schema.String,
+  ephemeralNote: Schema.String,
+  emptyHeading: Schema.String,
+  composerPlaceholder: Schema.String,
+  footerNote: Schema.String,
+  defaultSystemPrompt: Schema.String,
+  navItems: Schema.Array(PlaygroundNavItemSchema),
+  bottomLinks: Schema.Array(PlaygroundNavItemSchema),
+  starters: Schema.Array(PlaygroundStarterSchema),
+  models: Schema.Array(PlaygroundModelSchema)
+})
+export type PlaygroundProps = typeof PlaygroundPropsSchema.Type
+
+const PlaygroundTurnSchema = Schema.Struct({
+  id: Schema.String,
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  modelId: Schema.optional(Schema.String),
+  speed: Schema.optional(Schema.String),
+  reasoningLabel: Schema.optional(Schema.String),
+  thinking: Schema.optional(Schema.String)
+})
+
+const REASONING_LEVELS = [
+  { label: "None", effort: "none", numeric: "0.0" },
+  { label: "Min", effort: "minimal", numeric: "0.2" },
+  { label: "Low", effort: "low", numeric: "0.4" },
+  { label: "Medium", effort: "medium", numeric: "0.6" },
+  { label: "High", effort: "high", numeric: "0.9" },
+  { label: "Max", effort: "max", numeric: "1.0" }
+] as const
+
+const MAX_TOKEN_LEVELS = [
+  { label: "1K", value: 1024 },
+  { label: "4K", value: 4096 },
+  { label: "16K", value: 16384 },
+  { label: "64K", value: 65536 },
+  { label: "Auto", value: null }
+] as const
+
+const PlaygroundStateSchema = Schema.Struct({
+  leftOpen: Schema.Boolean,
+  rightOpen: Schema.Boolean,
+  sourceTab: Schema.Literals(["base", "checkpoint"]),
+  selectedModelId: Schema.String,
+  modelMenuOpen: Schema.Boolean,
+  reasoningLevel: Schema.Number,
+  maxTokensLevel: Schema.Number,
+  webSearch: Schema.Boolean,
+  systemPrompt: Schema.String,
+  draft: Schema.String,
+  viewCodeOpen: Schema.Boolean,
+  codeLang: Schema.Literals(["ts", "py", "curl"]),
+  messages: Schema.Array(PlaygroundTurnSchema)
+})
+
+const PlaygroundMessage = UiSchema.TaggedEnum({
+  ToggleLeft: {},
+  ToggleRight: {},
+  ToggleModelMenu: {},
+  CloseModelMenu: {},
+  SetSourceTab: { tab: Schema.Literals(["base", "checkpoint"]) },
+  SelectModel: { id: Schema.String },
+  SetReasoning: { level: Schema.Number },
+  SetMaxTokens: { level: Schema.Number },
+  SetWebSearch: { enabled: Schema.Boolean },
+  SetSystemPrompt: { value: Schema.String },
+  SetDraft: { value: Schema.String },
+  SendPrompt: { text: Schema.String },
+  ClearChat: {},
+  ToggleViewCode: {},
+  SetCodeLang: { lang: Schema.Literals(["ts", "py", "curl"]) }
+})
+
+const buildMockReply = (
+  prompt: string,
+  modelSpec: PlaygroundModelSpec,
+  reasoningIdx: number,
+  webSearch: boolean
+): { readonly text: string; readonly thinking?: string | undefined } => {
+  const reasoning = REASONING_LEVELS[reasoningIdx] ?? REASONING_LEVELS[4]!
+  const lower = prompt.toLowerCase()
+  let body: string
+  if (lower.includes("sql") || lower.includes("injection")) {
+    body =
+      "Always bind user input as query parameters ($1, $2) instead of interpolating strings into SQL. Parameterized statements separate the SQL grammar from data values so quotes, semicolons, and UNION clauses cannot alter the query plan."
+  } else if (lower.includes("backoff") || lower.includes("typescript") || lower.includes("code")) {
+    body =
+      "Use full jitter (`Math.random() * Math.min(capMs, baseMs * 2 ** attempt)`) paired with an `AbortSignal` listener on the delay timer so cancelled requests release immediately without leaking handles."
+  } else if (lower.includes("tdx") || lower.includes("confidential") || lower.includes("attestation")) {
+    body =
+      "Intel TDX isolates guest CPU memory in an encrypted Trust Domain, while NVIDIA H100 Confidential Computing encrypts GPU HBM over bounce-buffered PCIe. Every enclave quote binds the hardware measurement (`mrtd`) to the server's ephemeral TLS key, and KV-cache pages are zeroed after each request."
+  } else if (lower.includes("moe") || lower.includes("35b")) {
+    body =
+      "Decode latency is memory-bandwidth bound. A 35B-A3B Mixture-of-Experts model only reads ~3B active parameters per token step instead of all 35B, giving near-10x lower per-token memory traffic while retaining the capacity of 256 routed experts."
+  } else if (lower.includes("proof") || lower.includes("1 = 2")) {
+    body =
+      "The flaw is hidden division by zero: when you set `a = b`, the factor `(a - b)` equals `0`, so canceling `(a - b)` from both sides of `(a + b)(a - b) = b(a - b)` is invalid."
+  } else {
+    body = `Simulated response from ${modelSpec.name} (${modelSpec.id}) at ${modelSpec.speed}. Context window: ${modelSpec.context}, web search: ${webSearch ? "enabled" : "off"}. Connect an API key to stream live completions.`
+  }
+
+  const thinking =
+    modelSpec.supportsReasoning && reasoningIdx > 0
+      ? `Evaluated prompt on ${modelSpec.id} with reasoning_effort="${reasoning.effort}"${webSearch ? " and live web search enabled" : ""}. Synthesizing concise technical answer.`
+      : undefined
+
+  return thinking !== undefined ? { text: body, thinking } : { text: body }
+}
+
+const buildCodeSnippet = (
+  lang: "ts" | "py" | "curl",
+  modelId: string,
+  systemPrompt: string,
+  reasoningIdx: number,
+  maxTokensIdx: number,
+  webSearch: boolean,
+  lastUserText: string
+): { readonly language: string; readonly code: string } => {
+  const reasoning = REASONING_LEVELS[reasoningIdx] ?? REASONING_LEVELS[4]!
+  const maxTok = MAX_TOKEN_LEVELS[maxTokensIdx] ?? MAX_TOKEN_LEVELS[4]!
+  const userMsg = lastUserText.trim().length > 0 ? lastUserText.trim() : "Hello from OpenAgents Playground."
+  const sysTrim = systemPrompt.trim()
+
+  if (lang === "py") {
+    const lines = [
+      `from openai import OpenAI`,
+      `import os`,
+      ``,
+      `client = OpenAI(`,
+      `    base_url="https://openagents.com/api/v1",`,
+      `    api_key=os.environ["OPENAGENTS_API_KEY"],`,
+      `)`,
+      ``,
+      `response = client.chat.completions.create(`,
+      `    model=${JSON.stringify(modelId)},`,
+      `    reasoning_effort=${JSON.stringify(reasoning.effort)},`,
+      ...(maxTok.value !== null ? [`    max_tokens=${maxTok.value},`] : []),
+      ...(webSearch ? [`    extra_body={"web_search": True},`] : []),
+      `    messages=[`,
+      ...(sysTrim.length > 0 ? [`        {"role": "system", "content": ${JSON.stringify(sysTrim)}},`] : []),
+      `        {"role": "user", "content": ${JSON.stringify(userMsg)}},`,
+      `    ],`,
+      `)`,
+      `print(response.choices[0].message.content)`
+    ]
+    return { language: "python", code: lines.join("\n") }
+  }
+
+  if (lang === "curl") {
+    const payload: Record<string, unknown> = {
+      model: modelId,
+      reasoning_effort: reasoning.effort,
+      ...(maxTok.value !== null ? { max_tokens: maxTok.value } : {}),
+      ...(webSearch ? { web_search: true } : {}),
+      messages: [
+        ...(sysTrim.length > 0 ? [{ role: "system", content: sysTrim }] : []),
+        { role: "user", content: userMsg }
+      ]
+    }
+    return {
+      language: "bash",
+      code: [
+        `curl -sS https://openagents.com/api/v1/chat/completions \\`,
+        `  -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\`,
+        `  -H "Content-Type: application/json" \\`,
+        `  -d '${JSON.stringify(payload, null, 2)}'`
+      ].join("\n")
+    }
+  }
+
+  const lines = [
+    `import OpenAI from "openai"`,
+    ``,
+    `const client = new OpenAI({`,
+    `  baseURL: "https://openagents.com/api/v1",`,
+    `  apiKey: process.env.OPENAGENTS_API_KEY`,
+    `})`,
+    ``,
+    `const response = await client.chat.completions.create({`,
+    `  model: ${JSON.stringify(modelId)},`,
+    `  reasoning_effort: ${JSON.stringify(reasoning.effort)},`,
+    ...(maxTok.value !== null ? [`  max_tokens: ${maxTok.value},`] : []),
+    ...(webSearch ? [`  web_search: true,`] : []),
+    `  messages: [`,
+    ...(sysTrim.length > 0 ? [`    { role: "system", content: ${JSON.stringify(sysTrim)} },`] : []),
+    `    { role: "user", content: ${JSON.stringify(userMsg)} }`,
+    `  ]`,
+    `})`,
+    ``,
+    `console.log(response.choices[0]?.message.content)`
+  ]
+  return { language: "typescript", code: lines.join("\n") }
+}
+
+/**
+ * Interactive 3-pane Darklit model playground (UI mock) with collapsible left
+ * console nav, ephemeral chat stage + starter chips, live View Code overlay,
+ * and right model/parameter inspector.
+ */
+export const ModelPlayground = Html.component({
+  name: "ModelPlayground",
+  props: PlaygroundPropsSchema,
+  model: PlaygroundStateSchema,
+  message: PlaygroundMessage
+}).make({
+  init: ($) => ({
+    leftOpen: true,
+    rightOpen: true,
+    sourceTab: "base" as const,
+    selectedModelId: $.props.models[0]?.id ?? "confidential/psionic-qwen4",
+    modelMenuOpen: false,
+    reasoningLevel: 4,
+    maxTokensLevel: 4,
+    webSearch: false,
+    systemPrompt: $.props.defaultSystemPrompt,
+    draft: "",
+    viewCodeOpen: false,
+    codeLang: "ts" as const,
+    messages: []
+  }),
+  update: {
+    ToggleLeft: ($) => $.evolve({ leftOpen: !$.model.leftOpen }),
+    ToggleRight: ($) => $.evolve({ rightOpen: !$.model.rightOpen }),
+    ToggleModelMenu: ($) => $.evolve({ modelMenuOpen: !$.model.modelMenuOpen }),
+    CloseModelMenu: ($) => $.evolve({ modelMenuOpen: false }),
+    SetSourceTab: ($, { tab }) => {
+      const first = $.props.models.find((m) => m.source === tab)
+      return $.evolve({
+        sourceTab: tab,
+        selectedModelId: first?.id ?? $.model.selectedModelId,
+        modelMenuOpen: false
+      })
+    },
+    SelectModel: ($, { id }) =>
+      $.evolve({
+        selectedModelId: id,
+        modelMenuOpen: false
+      }),
+    SetReasoning: ($, { level }) =>
+      $.evolve({
+        reasoningLevel: Math.max(0, Math.min(REASONING_LEVELS.length - 1, Math.round(level)))
+      }),
+    SetMaxTokens: ($, { level }) =>
+      $.evolve({
+        maxTokensLevel: Math.max(0, Math.min(MAX_TOKEN_LEVELS.length - 1, Math.round(level)))
+      }),
+    SetWebSearch: ($, { enabled }) => $.evolve({ webSearch: enabled }),
+    SetSystemPrompt: ($, { value }) => $.evolve({ systemPrompt: value }),
+    SetDraft: ($, { value }) => $.evolve({ draft: value }),
+    SendPrompt: ($, { text }) => {
+      const clean = text.trim()
+      if (clean.length === 0) return $.model
+      const activeModel =
+        $.props.models.find((m) => m.id === $.model.selectedModelId) ?? $.props.models[0]!
+      const reasoning = REASONING_LEVELS[$.model.reasoningLevel] ?? REASONING_LEVELS[4]!
+      const reply = buildMockReply(clean, activeModel, $.model.reasoningLevel, $.model.webSearch)
+      const seq = $.model.messages.length
+      return $.evolve({
+        draft: "",
+        modelMenuOpen: false,
+        messages: [
+          ...$.model.messages,
+          { id: `u-${seq}`, role: "user" as const, text: clean },
+          {
+            id: `a-${seq + 1}`,
+            role: "assistant" as const,
+            text: reply.text,
+            modelId: activeModel.id,
+            speed: activeModel.speed,
+            reasoningLabel: activeModel.supportsReasoning ? reasoning.label : undefined,
+            thinking: reply.thinking
+          }
+        ]
+      })
+    },
+    ClearChat: ($) => $.evolve({ messages: [], draft: "" }),
+    ToggleViewCode: ($) => $.evolve({ viewCodeOpen: !$.model.viewCodeOpen }),
+    SetCodeLang: ($, { lang }) => $.evolve({ codeLang: lang })
+  },
+  view: (h, model) => {
+    const props = h.props
+    const visibleModels = props.models.filter((m) => m.source === model.sourceTab)
+    const activeModel =
+      props.models.find((m) => m.id === model.selectedModelId) ?? visibleModels[0] ?? props.models[0]!
+    const reasoning = REASONING_LEVELS[model.reasoningLevel] ?? REASONING_LEVELS[4]!
+    const maxTok = MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? MAX_TOKEN_LEVELS[4]!
+    const lastUser = [...model.messages].reverse().find((m) => m.role === "user")?.text ?? model.draft
+    const snippet = buildCodeSnippet(
+      model.codeLang,
+      activeModel.id,
+      model.systemPrompt,
+      model.reasoningLevel,
+      model.maxTokensLevel,
+      model.webSearch,
+      lastUser
+    )
+
+    return h.div
+      .class("oa-pg-shell")
+      .attrs({
+        "data-testid": "model-playground",
+        "data-left-open": model.leftOpen ? "true" : "false",
+        "data-right-open": model.rightOpen ? "true" : "false"
+      })
+      .children(
+        model.leftOpen
+          ? h.aside.class("oa-pg-left").attrs({ "aria-label": "Console navigation" }).children(
+              h.a.class("oa-pg-org").attrs({ href: "/" }).children(
+                OpenAgentsMark(h, {
+                  variant: "glyph",
+                  size: 18,
+                  stroke: strokeForPx(1.75, 18),
+                  className: "oa-pg-org-mark"
+                }),
+                h.span.class("oa-pg-org-label").children(props.orgLabel)
+              ),
+              h.nav.class("oa-pg-nav").attrs({ "aria-label": "Workspace" }).children(
+                ...props.navItems.map((item) =>
+                  h.a
+                    .key(item.label)
+                    .class("oa-pg-nav-item")
+                    .attrs({
+                      href: item.href,
+                      "aria-current": item.active === true ? "page" : undefined,
+                      "data-native-nav": item.native === true ? "true" : undefined
+                    })
+                    .children(
+                      Icon(h, { name: item.icon as IconName, size: 14 }),
+                      h.span(item.label)
+                    )
+                )
+              ),
+              h.div.class("oa-pg-left-foot").children(
+                ...props.bottomLinks.map((item) =>
+                  h.a
+                    .key(item.label)
+                    .class("oa-pg-nav-item")
+                    .attrs({
+                      href: item.href,
+                      "data-native-nav": item.native === true ? "true" : undefined
+                    })
+                    .children(
+                      Icon(h, { name: item.icon as IconName, size: 14 }),
+                      h.span(item.label)
+                    )
+                )
+              )
+            )
+          : null,
+
+        h.div.class("oa-pg-center").children(
+          h.header.class("oa-pg-topbar").children(
+            h.div.class("oa-pg-topbar-left").children(
+              h.button
+                .class("oa-pg-icon-btn")
+                .attrs({
+                  type: "button",
+                  "aria-label": "Toggle sidebar",
+                  "data-testid": "pg-toggle-left"
+                })
+                .on("click", PlaygroundMessage.ToggleLeft())
+                .children(Icon(h, { name: "panel-left", size: 16 })),
+              h.span.class("oa-pg-topbar-title").children(props.title),
+              h.span.class("oa-pg-topbar-note").children(props.ephemeralNote)
+            ),
+            h.div.class("oa-pg-topbar-right").children(
+              model.messages.length > 0
+                ? h.button
+                    .class("oa-pg-top-btn")
+                    .attrs({ type: "button", "data-testid": "pg-clear" })
+                    .on("click", PlaygroundMessage.ClearChat())
+                    .children(
+                      Icon(h, { name: "rotate-ccw", size: 14 }),
+                      h.span("Clear")
+                    )
+                : null,
+              h.button
+                .class("oa-pg-top-btn")
+                .attrs({
+                  type: "button",
+                  "data-active": model.viewCodeOpen ? "true" : undefined,
+                  "data-testid": "pg-view-code"
+                })
+                .on("click", PlaygroundMessage.ToggleViewCode())
+                .children(
+                  Icon(h, { name: "code", size: 14 }),
+                  h.span("View code")
+                ),
+              h.button
+                .class("oa-pg-icon-btn")
+                .attrs({
+                  type: "button",
+                  "aria-label": "Toggle inspector",
+                  "data-testid": "pg-toggle-right"
+                })
+                .on("click", PlaygroundMessage.ToggleRight())
+                .children(Icon(h, { name: "panel-right", size: 16 }))
+            )
+          ),
+
+          model.viewCodeOpen
+            ? h.div.class("oa-pg-code-panel").attrs({ "data-testid": "pg-code-panel" }).children(
+                h.div.class("oa-pg-code-head").children(
+                  SegmentedControl(h, {
+                    key: "pg-code-lang",
+                    value: model.codeLang,
+                    size: "sm",
+                    ariaLabel: "Code language",
+                    testId: "pg-code-lang",
+                    options: [
+                      { value: "ts", label: "TypeScript" },
+                      { value: "py", label: "Python" },
+                      { value: "curl", label: "cURL" }
+                    ],
+                    onChange: (value) =>
+                      PlaygroundMessage.SetCodeLang({
+                        lang: value as "ts" | "py" | "curl"
+                      })
+                  }),
+                  h.button
+                    .class("oa-pg-icon-btn")
+                    .attrs({ type: "button", "aria-label": "Close code" })
+                    .on("click", PlaygroundMessage.ToggleViewCode())
+                    .children(Icon(h, { name: "x", size: 14 }))
+                ),
+                CodeBlock(h, {
+                  code: snippet.code,
+                  language: snippet.language,
+                  keyPrefix: `pg-snippet-${model.codeLang}`,
+                  showCopyButton: true
+                })
+              )
+            : null,
+
+          h.div.class("oa-pg-stage").children(
+            model.messages.length === 0
+              ? h.div.class("oa-pg-empty").children(
+                  h.h1.class("oa-pg-empty-title").children(props.emptyHeading),
+                  h.div.class("oa-pg-starters").children(
+                    ...props.starters.map((starter) =>
+                      h.button
+                        .key(starter.label)
+                        .class("oa-pg-starter-chip")
+                        .attrs({ type: "button", "data-testid": `pg-starter-${starter.label}` })
+                        .on("click", PlaygroundMessage.SendPrompt({ text: starter.prompt }))
+                        .children(
+                          Icon(h, { name: starter.icon as IconName, size: 14 }),
+                          h.span(starter.label)
+                        )
+                    )
+                  )
+                )
+              : h.div.class("oa-pg-transcript").attrs({ "data-testid": "pg-transcript" }).children(
+                  ...model.messages.map((turn) =>
+                    h.div
+                      .key(turn.id)
+                      .class("oa-pg-turn")
+                      .attrs({ "data-role": turn.role })
+                      .children(
+                        turn.role === "assistant"
+                          ? h.div.class("oa-pg-turn-meta").children(
+                              h.span.class("oa-pg-turn-model").children(turn.modelId ?? activeModel.id),
+                              turn.speed !== undefined
+                                ? h.span.class("oa-pg-turn-stat").children(turn.speed)
+                                : null,
+                              turn.reasoningLabel !== undefined
+                                ? h.span.class("oa-pg-turn-stat").children(`Reasoning: ${turn.reasoningLabel}`)
+                                : null
+                            )
+                          : null,
+                        turn.thinking !== undefined
+                          ? h.details.class("oa-pg-thinking").children(
+                              h.summary.class("oa-pg-thinking-toggle").children("Reasoning trace"),
+                              h.p.class("oa-pg-thinking-body").children(turn.thinking)
+                            )
+                          : null,
+                        h.div.class("oa-pg-turn-text").children(turn.text)
+                      )
+                  )
+                )
+          ),
+
+          h.div.class("oa-pg-composer-wrap").children(
+            h.div.class("oa-pg-composer").children(
+              h.input
+                .class("oa-pg-composer-input")
+                .attrs({
+                  type: "text",
+                  placeholder: props.composerPlaceholder,
+                  "aria-label": props.composerPlaceholder,
+                  "data-testid": "pg-composer-input"
+                })
+                .value(model.draft)
+                .on("input", ({ value }) => PlaygroundMessage.SetDraft({ value }))
+                .on(
+                  "keydown",
+                  ({ key, composing }) => {
+                    if (composing) return undefined
+                    if (key === "Enter") {
+                      return PlaygroundMessage.SendPrompt({ text: model.draft })
+                    }
+                    return undefined
+                  },
+                  { preventDefault: true }
+                ),
+              h.button
+                .class("oa-pg-send-btn")
+                .attrs({
+                  type: "button",
+                  "aria-label": "Send prompt",
+                  "data-testid": "pg-send-btn"
+                })
+                .prop("disabled", model.draft.trim().length === 0)
+                .on("click", PlaygroundMessage.SendPrompt({ text: model.draft }))
+                .children(Icon(h, { name: "arrow-up", size: 14 }))
+            ),
+            h.p.class("oa-pg-footer-note").children(props.footerNote)
+          )
+        ),
+
+        model.rightOpen
+          ? h.aside.class("oa-pg-right").attrs({ "aria-label": "Model parameters" }).children(
+              h.div.class("oa-pg-right-section").children(
+                SegmentedControl(h, {
+                  key: "pg-source-tab",
+                  value: model.sourceTab,
+                  size: "sm",
+                  block: true,
+                  ariaLabel: "Model source",
+                  testId: "pg-source-tab",
+                  options: [
+                    { value: "base", label: "Base model" },
+                    { value: "checkpoint", label: "Checkpoint" }
+                  ],
+                  onChange: (value) =>
+                    PlaygroundMessage.SetSourceTab({ tab: value as "base" | "checkpoint" })
+                }),
+                h.div.class("oa-pg-picker-wrap").children(
+                  h.button
+                    .class("oa-pg-picker-trigger")
+                    .attrs({
+                      type: "button",
+                      "aria-expanded": model.modelMenuOpen ? "true" : "false",
+                      "data-testid": "pg-model-trigger"
+                    })
+                    .on("click", PlaygroundMessage.ToggleModelMenu())
+                    .children(
+                      h.span.class("oa-pg-picker-lead").children(
+                        Icon(h, { name: "cpu", size: 14 }),
+                        h.span.class("oa-pg-picker-name").children(activeModel.name)
+                      ),
+                      Icon(h, { name: "chevron-down", size: 14 })
+                    ),
+                  model.modelMenuOpen
+                    ? h.div
+                        .class("oa-pg-picker-menu")
+                        .attrs({ role: "listbox", "data-testid": "pg-model-menu" })
+                        .children(
+                          ...visibleModels.map((opt) => {
+                            const selected = opt.id === activeModel.id
+                            return h.button
+                              .key(opt.id)
+                              .class("oa-pg-picker-option")
+                              .attrs({
+                                type: "button",
+                                role: "option",
+                                "aria-selected": selected ? "true" : "false",
+                                "data-selected": selected ? "true" : undefined,
+                                "data-testid": `pg-model-opt-${opt.id}`
+                              })
+                              .on("click", PlaygroundMessage.SelectModel({ id: opt.id }))
+                              .children(
+                                h.div.class("oa-pg-picker-option-text").children(
+                                  h.span.class("oa-pg-picker-option-name").children(opt.name),
+                                  h.span.class("oa-pg-picker-option-sub").children(opt.subtitle)
+                                ),
+                                selected ? h.span.class("oa-pg-picker-dot") : null
+                              )
+                          })
+                        )
+                    : null
+                ),
+                h.dl.class("oa-pg-meta-grid").children(
+                  h.div.class("oa-pg-meta-row").children(
+                    h.dt.class("oa-pg-meta-key").children("Context"),
+                    h.dd.class("oa-pg-meta-val").children(activeModel.context)
+                  ),
+                  h.div.class("oa-pg-meta-row").children(
+                    h.dt.class("oa-pg-meta-key").children("Price"),
+                    h.dd.class("oa-pg-meta-val").children(activeModel.price)
+                  ),
+                  h.div.class("oa-pg-meta-row").children(
+                    h.dt.class("oa-pg-meta-key").children("Inputs"),
+                    h.dd.class("oa-pg-meta-val").children(activeModel.inputs)
+                  ),
+                  h.div.class("oa-pg-meta-row").children(
+                    h.dt.class("oa-pg-meta-key").children("Speed"),
+                    h.dd.class("oa-pg-meta-val").children(activeModel.speed)
+                  ),
+                  h.div.class("oa-pg-meta-row").children(
+                    h.dt.class("oa-pg-meta-key").children("Provider"),
+                    h.dd.class("oa-pg-meta-val").children(activeModel.provider)
+                  )
+                )
+              ),
+
+              h.div.class("oa-pg-right-section").children(
+                h.div.class("oa-pg-param-block").children(
+                  h.div.class("oa-pg-param-head").children(
+                    h.span.class("oa-pg-param-title").children("Reasoning effort"),
+                    h.span.class("oa-pg-param-val").children(reasoning.numeric)
+                  ),
+                  h.input
+                    .class("oa-pg-range")
+                    .attrs({
+                      type: "range",
+                      min: "0",
+                      max: String(REASONING_LEVELS.length - 1),
+                      step: "1",
+                      "aria-label": "Reasoning effort",
+                      "data-testid": "pg-reasoning-slider"
+                    })
+                    .value(String(model.reasoningLevel))
+                    .on("input", ({ value }) =>
+                      PlaygroundMessage.SetReasoning({ level: Number(value) })
+                    ),
+                  h.div.class("oa-pg-ticks").children(
+                    ...REASONING_LEVELS.map((lvl, idx) =>
+                      h.button
+                        .key(lvl.label)
+                        .class("oa-pg-tick")
+                        .attrs({
+                          type: "button",
+                          "data-active": idx === model.reasoningLevel ? "true" : undefined
+                        })
+                        .on("click", PlaygroundMessage.SetReasoning({ level: idx }))
+                        .children(lvl.label)
+                    )
+                  )
+                ),
+
+                h.div.class("oa-pg-param-block").children(
+                  h.div.class("oa-pg-param-head").children(
+                    h.span.class("oa-pg-param-title").children("Max tokens"),
+                    h.span.class("oa-pg-param-val").children(maxTok.label)
+                  ),
+                  h.input
+                    .class("oa-pg-range")
+                    .attrs({
+                      type: "range",
+                      min: "0",
+                      max: String(MAX_TOKEN_LEVELS.length - 1),
+                      step: "1",
+                      "aria-label": "Max tokens",
+                      "data-testid": "pg-max-tokens-slider"
+                    })
+                    .value(String(model.maxTokensLevel))
+                    .on("input", ({ value }) =>
+                      PlaygroundMessage.SetMaxTokens({ level: Number(value) })
+                    ),
+                  h.div.class("oa-pg-ticks-ends").children(
+                    h.span("Shorter"),
+                    h.span("Auto")
+                  )
+                )
+              ),
+
+              h.div.class("oa-pg-right-section oa-pg-switch-row").children(
+                h.div.class("oa-pg-switch-copy").children(
+                  h.span.class("oa-pg-param-title").children("Web search"),
+                  h.span.class("oa-pg-param-sub").children("Search the web while responding.")
+                ),
+                Switch(h, {
+                  checked: model.webSearch,
+                  ariaLabel: "Web search",
+                  testId: "pg-web-search",
+                  onCheckedChange: (enabled) => PlaygroundMessage.SetWebSearch({ enabled })
+                })
+              ),
+
+              h.div.class("oa-pg-right-section oa-pg-sys-section").children(
+                h.div.class("oa-pg-param-head").children(
+                  h.span.class("oa-pg-param-title").children("System prompt"),
+                  h.span.class("oa-pg-param-val").children(`${model.systemPrompt.length} chars`)
+                ),
+                h.textarea
+                  .class("oa-pg-sys-textarea")
+                  .attrs({
+                    rows: "8",
+                    "aria-label": "System prompt",
+                    "data-testid": "pg-system-prompt"
+                  })
+                  .value(model.systemPrompt)
+                  .on("input", ({ value }) =>
+                    PlaygroundMessage.SetSystemPrompt({ value })
+                  )
+              )
+            )
+          : null
+      )
+  }
+})
