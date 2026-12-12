@@ -448,10 +448,12 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
 
-      // Cmd+K opens the left sidebar search input directly (no Command Palette overlay)
+      // Cmd+K opens the CommandDialog palette (#14674) and toggles closed cleanly
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("sidebar-search")).toExist()
+      yield* play.expect(Locator.testId("command-palette")).toExist()
+      yield* play.press("k", { meta: true })
+      yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
     }).pipe(
       Effect.provide(

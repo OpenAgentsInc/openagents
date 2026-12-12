@@ -1,3 +1,4 @@
+import { focusCommandInput } from "@openagentsinc/ui"
 import { Command, Component, Router } from "effect/ui"
 import { isBrowserReservedTabShortcut } from "./browserTabShortcuts.ts"
 import { Effect, Schema } from "effect"
@@ -108,7 +109,7 @@ export const matchAppDocumentKeydown = (
     ...domCtx,
     threadOpen: isChatWorkspaceRoute(model.route),
     rightPanelOpen: model.threadRightSidebarOpen,
-    paletteOpen: false,
+    paletteOpen: model.paletteOpen,
     modalOpen: false,
     findBarOpen: model.findOpen,
     zenMode: model.activityLogMode === "zen",
@@ -484,8 +485,26 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
   FocusedSidebarSearch: ($) =>
     $.evolve({
       sidebarOpen: true,
-      sidebarSearchOpen: true
+      sidebarSearchOpen: true,
+      paletteOpen: false,
+      paletteQuery: "",
+      paletteActiveValue: null
     }).run(FocusSidebarSearchCmd.make()),
+  ClosedCommandPalette: ($) =>
+    $.model.paletteOpen
+      ? $.evolve({
+          paletteOpen: false,
+          paletteQuery: "",
+          paletteActiveValue: null
+        })
+      : $.model,
+  UpdatedCommandPaletteQuery: ($, { query }) =>
+    $.evolve({
+      paletteQuery: query,
+      paletteActiveValue: null
+    }),
+  ChangedCommandPaletteActive: ($, { value }) =>
+    $.evolve({ paletteActiveValue: value }),
   StartedNewConversation: ($, { projectId }) => {
     const nextProjectId = projectId !== undefined ? projectId : $.model.activeProjectId
     const platform = AsyncResult.isSuccess($.queries.platform)
@@ -493,6 +512,9 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       : PlatformCapabilities.detect()
     if (platform.local.nativeDesktopBridge) {
       return $.evolve({
+        paletteOpen: false,
+        paletteQuery: "",
+        paletteActiveValue: null,
         ...(projectId !== undefined ? { activeProjectId: nextProjectId } : {})
       }).run(
         Command.map(
@@ -508,6 +530,9 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
     return $.evolve({
       sessionId: nextId,
       unsavedDraftSessionId: nextId,
+      paletteOpen: false,
+      paletteQuery: "",
+      paletteActiveValue: null,
       ...(projectId !== undefined ? { activeProjectId: nextProjectId } : {}),
       mruThreadIds: recordMruThread($.model.mruThreadIds, nextId),
       activeExternalSession: null,
@@ -700,13 +725,22 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
   },
   DispatchedKeybindingCommand: ($, { command }) => {
     switch (command) {
-      case "commandPalette.toggle":
+      case "commandPalette.toggle": {
+        const nextOpen = !$.model.paletteOpen
+        if (nextOpen) focusCommandInput("command-palette")
         return $.evolve({
-          sidebarOpen: true,
-          sidebarSearchOpen: true
-        }).run(FocusSidebarSearchCmd.make())
+          paletteOpen: nextOpen,
+          paletteQuery: "",
+          paletteActiveValue: null
+        })
+      }
       case "sidebar.toggle":
-        return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
+        return $.evolve({
+          sidebarOpen: !$.model.sidebarOpen,
+          paletteOpen: false,
+          paletteQuery: "",
+          paletteActiveValue: null
+        })
       case "rightPanel.toggle":
         return $.model
       case "chat.new": {
@@ -730,6 +764,9 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       case "chat.find":
         return $.evolve({
           findOpen: true,
+          paletteOpen: false,
+          paletteQuery: "",
+          paletteActiveValue: null,
           announcerPolite: "Opened find in thread."
         }).run(FocusFindInputCmd.make())
       case "thread.fork":

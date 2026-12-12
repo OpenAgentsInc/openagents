@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html"
+import { Command, filterAndSortCommandItems } from "../Command.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import type { UiSlot } from "../types.ts"
 import { DesktopButton } from "./DesktopPrimitives.ts"
@@ -119,101 +120,67 @@ export const DesktopCommandPalette = <Msg>(
   h: Html.H<Msg>,
   options: DesktopCommandPaletteOptions<Msg>
 ) => {
-  const q = options.query.trim().toLowerCase()
-  const filtered =
-    q.length === 0
-      ? options.items
-      : options.items.filter(
-          (item) =>
-            item.label.toLowerCase().includes(q) ||
-            item.group.toLowerCase().includes(q) ||
-            (item.subtitle?.toLowerCase().includes(q) ?? false)
-        )
-  const clampedIndex = filtered.length === 0 ? 0 : Math.min(options.selectedIndex, filtered.length - 1)
-  const groups: ReadonlyArray<DesktopCommandItem["group"]> = ["Actions", "Threads", "Outline"]
+  const byId = new Map<string, DesktopCommandItem>()
+  const commandItems = options.items.map((item) => {
+    byId.set(item.id, item)
+    return {
+      value: item.id,
+      label: item.label,
+      group: item.group,
+      detail: item.subtitle,
+      shortcut: item.shortcut,
+      icon: item.icon,
+      keywords: [item.group],
+      testId: `dk-palette-item-${item.id}`
+    }
+  })
 
-  return h.div.class("dk-float-panel flex flex-col").attrs({ "data-testid": "dk-command-palette" }).children(
-    h.div
-      .class("flex items-center gap-2.5 border-b px-3.5 py-2.5")
-      .attrs({ style: "border-color: var(--dk-border-line-muted)" })
-      .children(
-        Icon(h, { name: "search", size: 16 }),
-        primitiveInput(h)
-          .class("dk-input-bare text-sm")
-          .attrs({
-            type: "text",
-            placeholder: "Search commands or threads…",
-            "aria-label": "Command palette search",
-            "data-testid": "dk-palette-input"
-          })
-          .value(options.query)
-          .on("input", ({ value }) => options.onQueryChange(value))
-          .on("keydown", (evt) => {
-            if (filtered.length === 0) return undefined
-            if (evt.key === "ArrowDown") {
-              return options.onMoveSelection((clampedIndex + 1) % filtered.length)
-            }
-            if (evt.key === "ArrowUp") {
-              return options.onMoveSelection((clampedIndex - 1 + filtered.length) % filtered.length)
-            }
-            if (evt.key === "Enter") {
-              const target = filtered[clampedIndex]
-              return target !== undefined ? options.onSelect(target) : undefined
-            }
-            return undefined
-          }),
-        h.span.class("dk-kbd").children("⌘K")
-      ),
-    h.div.class("dk-palette-list").attrs({ role: "listbox", "data-testid": "dk-palette-list" }).children(
-      filtered.length === 0
-        ? h.div.key("palette-empty").class("px-3 py-6 text-center text-xs opacity-65").children(
-            `No matching commands for "${options.query}"`
-          )
-        : groups.flatMap((group) => {
-            const groupItems = filtered.filter((item) => item.group === group)
-            if (groupItems.length === 0) return []
-            return [
-              h.div.key(`pg-${group}`).class("dk-palette-group").children(group),
-              ...groupItems.map((item) => {
-                const flatIdx = filtered.indexOf(item)
-                return primitiveButton(h)
-                  .key(`pi-${item.id}`)
-                  .class("dk-palette-row dk-focus-ring")
-                  .attrs({
-                    type: "button",
-                    role: "option",
-                    "aria-selected": flatIdx === clampedIndex ? "true" : "false",
-                    "data-selected": flatIdx === clampedIndex ? "true" : "false",
-                    "data-testid": `dk-palette-item-${item.id}`
-                  })
-                  .on("click", () => options.onSelect(item))
-                  .children(
-                    h.span.class("inline-flex items-center gap-2 min-w-0").children(
-                      Icon(h, { name: item.icon, size: 14 }),
-                      h.span.class("truncate font-medium").children(item.label),
-                      item.subtitle !== undefined
-                        ? h.span.class("truncate text-xs opacity-60").children(item.subtitle)
-                        : null
-                    ),
-                    item.shortcut !== undefined
-                      ? h.span.key(`sc-${item.id}`).class("dk-kbd shrink-0").children(item.shortcut)
-                      : null
-                  )
-              })
-            ]
-          })
-    ),
-    options.lastTriggered !== undefined && options.lastTriggered !== null
-      ? h.div
-          .key("palette-last")
-          .class("border-t px-3.5 py-2 text-xs opacity-75")
-          .attrs({
-            style: "border-color: var(--dk-border-line-muted)",
-            "data-testid": "dk-palette-last"
-          })
-          .children(`Executed: ${options.lastTriggered}`)
-      : null
-  )
+  const commandGroups = [
+    { id: "Actions", heading: "Actions" },
+    { id: "Threads", heading: "Threads" },
+    { id: "Outline", heading: "Outline" }
+  ]
+
+  const filtered = filterAndSortCommandItems({
+    items: commandItems,
+    groups: commandGroups,
+    query: options.query
+  })
+  const clampedIndex =
+    filtered.items.length === 0
+      ? 0
+      : Math.max(0, Math.min(options.selectedIndex, filtered.items.length - 1))
+  const activeValue = filtered.items[clampedIndex]?.item.value ?? null
+
+  return h.div
+    .class("dk-float-panel flex flex-col")
+    .attrs({ "data-testid": "dk-command-palette" })
+    .children(
+      Command(h, {
+        items: commandItems,
+        groups: commandGroups,
+        query: options.query,
+        value: activeValue,
+        label: "Command palette",
+        placeholder: "Search commands or threads",
+        emptyText: `No matching commands for "${options.query}"`,
+        shortcutHint: "⌘K",
+        testId: "dk-palette",
+        onQueryChange: options.onQueryChange,
+        onValueChange: (value) => {
+          const nextIdx = filtered.items.findIndex((entry) => entry.item.value === value)
+          return nextIdx >= 0 ? options.onMoveSelection(nextIdx) : undefined
+        },
+        onSelect: (selected) => {
+          const raw = byId.get(selected.value)
+          return raw !== undefined ? options.onSelect(raw) : undefined
+        },
+        footer:
+          options.lastTriggered !== undefined && options.lastTriggered !== null
+            ? h.span.attrs({ "data-testid": "dk-palette-last" }).children(`Executed: ${options.lastTriggered}`)
+            : null
+      })
+    )
 }
 
 /* ============================================================================

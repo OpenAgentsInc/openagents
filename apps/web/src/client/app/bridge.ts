@@ -151,6 +151,7 @@ export const pendingRpcs = new Map<string, (result: unknown) => void>()
 export const eventListeners = new Set<(event: AppWorkerEvent, at: number) => void>()
 export const sidebarToggleListeners = new Set<() => void>()
 export const sidebarSearchListeners = new Set<() => void>()
+export const commandPaletteListeners = new Set<() => void>()
 export const newChatListeners = new Set<() => void>()
 export const modelPickerListeners = new Set<() => void>()
 export const openSettingsListeners = new Set<() => void>()
@@ -485,6 +486,12 @@ export const dispatchAppToggleSidebar = (): void => {
 
 export const dispatchAppFocusSidebarSearch = (): void => {
   for (const listener of sidebarSearchListeners) {
+    listener()
+  }
+}
+
+export const dispatchAppToggleCommandPalette = (): void => {
+  for (const listener of commandPaletteListeners) {
     listener()
   }
 }

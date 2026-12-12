@@ -39,6 +39,7 @@ import {
   psionicTextOnlyTooltip,
   upsertConversationChronological
 } from "../helpers.ts"
+import { CLOSED_COMMAND_PALETTE_STATE } from "../commandPaletteSchemas.ts"
 import { dispatchComposerAttachments } from "@openagentsinc/ui/composer"
 import {
   clearAppStreamDeltaBuffer,
@@ -842,6 +843,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
           queueMicrotask(() => focusAppInput(true))
           return $.evolve({
             settingsOpen: false,
+            ...CLOSED_COMMAND_PALETTE_STATE,
             activeView: "chat" as const,
             ...(closeAfter ? { sidebarOpen: false } : {})
           })
@@ -851,6 +853,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         queueMicrotask(() => focusAppInput(true))
         return $.evolve({
           settingsOpen: false,
+          ...CLOSED_COMMAND_PALETTE_STATE,
           activeView: "chat" as const,
           conversationLoadGen: nextGen,
           ...(closeAfter ? { sidebarOpen: false } : {})
@@ -875,6 +878,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         })
         const next = $.evolve({
           settingsOpen: false,
+          ...CLOSED_COMMAND_PALETTE_STATE,
           activeView: "chat" as const,
           conversationId: targetId,
           sessionModelExplicitlyChanged: false,
@@ -933,6 +937,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         queueMicrotask(() => focusAppInput(true))
         return $.evolve({
           settingsOpen: false,
+          ...CLOSED_COMMAND_PALETTE_STATE,
           activeView: "chat" as const,
           conversationId: targetId,
           sessionModelExplicitlyChanged: false,
@@ -974,6 +979,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       }
       return $.evolve({
         settingsOpen: false,
+        ...CLOSED_COMMAND_PALETTE_STATE,
         activeView: "chat" as const,
         conversationId: targetId,
         sessionModelExplicitlyChanged: false,
@@ -1113,6 +1119,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       dispatchComposerAttachments([], { replace: true })
       return $.evolve({
         settingsOpen: false,
+        ...CLOSED_COMMAND_PALETTE_STATE,
         activeView: "chat" as const,
         conversationId: "",
         activeTurnId: "",
@@ -1176,7 +1183,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
 
     ToggledSidebar: ($) => {
       if (!isAppInteractiveAuth($.model.authState)) return $.model
-      return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
+      return $.evolve({ sidebarOpen: !$.model.sidebarOpen, ...CLOSED_COMMAND_PALETTE_STATE })
     },
 
     ClosedSidebar: ($) =>
@@ -1197,7 +1204,8 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       return $.evolve({
         sidebarOpen: true,
         sidebarSearchOpen: true,
-        focusMode: false
+        focusMode: false,
+        ...CLOSED_COMMAND_PALETTE_STATE
       }).run(focusAppSidebarSearchCmd.make())
     },
 
@@ -1269,15 +1277,8 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
     ToggledFocusMode: ($) => {
       if (!isAppInteractiveAuth($.model.authState)) return $.model
       return $.model.focusMode
-        ? $.evolve({
-            focusMode: false,
-            sidebarOpen: $.model.preFocusSidebarOpen
-          })
-        : $.evolve({
-            focusMode: true,
-            preFocusSidebarOpen: $.model.sidebarOpen,
-            sidebarOpen: false
-          })
+        ? $.evolve({ focusMode: false, sidebarOpen: $.model.preFocusSidebarOpen, ...CLOSED_COMMAND_PALETTE_STATE })
+        : $.evolve({ focusMode: true, preFocusSidebarOpen: $.model.sidebarOpen, sidebarOpen: false, ...CLOSED_COMMAND_PALETTE_STATE })
     },
 
     ToggledRecentGroup: ($) => $.evolve({ recentCollapsed: !$.model.recentCollapsed }),

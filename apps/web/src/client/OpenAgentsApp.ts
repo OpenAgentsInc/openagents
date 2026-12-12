@@ -45,6 +45,7 @@ import {
 import { AppMsg } from "./app/msg.ts"
 import {
   dispatchAppFocusSidebarSearch,
+  dispatchAppToggleCommandPalette,
   dispatchAppLiveAccountProfile,
   dispatchAppLiveCachedRepos,
   dispatchAppLiveConversations,
@@ -115,6 +116,7 @@ import {
 } from "./app/subscriptions.ts"
 import { makeAppEnvironmentsPresenceSubscription } from "./app/environmentsPresenceSubscription.ts"
 import { authAndConversationHandlers } from "./app/update/authAndConversationHandlers.ts"
+import { commandPaletteHandlers } from "./app/update/commandPaletteHandlers.ts"
 import { environmentsHandlers } from "./app/update/environmentsHandlers.ts"
 import { workerCreditsAndProviderHandlers } from "./app/update/workerCreditsAndProviderHandlers.ts"
 import { voiceAndTeamsHandlers } from "./app/update/voiceAndTeamsHandlers.ts"
@@ -163,6 +165,7 @@ export {
   AppWorkerEvent,
   CheckAppUpdate,
   dispatchAppFocusSidebarSearch,
+  dispatchAppToggleCommandPalette,
   dispatchAppLiveAccountProfile,
   dispatchAppLiveCachedRepos,
   dispatchAppLiveConversations,
@@ -253,6 +256,10 @@ export const OpenAgentsApp = Html.component({
       sidebarOpen: defaultSidebarOpen(),
       sidebarSearchOpen: false,
       sidebarSearchQuery: "",
+      commandPaletteOpen: false,
+      commandPaletteQuery: "",
+      commandPaletteActiveValue: null,
+      commandPalettePage: null,
       expandedProjectIds: [],
       renamingConversationId: null,
       renameConversationDraft: "",
@@ -434,6 +441,7 @@ export const OpenAgentsApp = Html.component({
   },
   update: {
     ...authAndConversationHandlers,
+    ...commandPaletteHandlers,
     ...environmentsHandlers,
     ...workerCreditsAndProviderHandlers,
     ...voiceAndTeamsHandlers,

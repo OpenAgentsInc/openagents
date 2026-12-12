@@ -98,7 +98,6 @@ import {
   sessionIdFromRoute
 } from "./slices/AppTypes.ts"
 import {
-  FocusSidebarSearchCmd,
   keybindingAndMruUpdateHandlers,
   matchAppDocumentKeydown,
   overridesRecordToArray
@@ -733,7 +732,10 @@ export const App = AppSpec.make({
     },
     ToggledSidebar: ($) =>
       $.evolve({
-        sidebarOpen: !$.model.sidebarOpen
+        sidebarOpen: !$.model.sidebarOpen,
+        paletteOpen: false,
+        paletteQuery: "",
+        paletteActiveValue: null
       }),
     ClosedSidebar: ($) => $.evolve({ sidebarOpen: false }),
     OpenedChat: ($) => {
@@ -904,9 +906,11 @@ export const App = AppSpec.make({
         case "toggle-sidebar":
           return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
         case "toggle-palette":
-          return $.evolve({ sidebarOpen: true, sidebarSearchOpen: true }).run(
-            FocusSidebarSearchCmd.make()
-          )
+          return $.evolve({
+            paletteOpen: !$.model.paletteOpen,
+            paletteQuery: "",
+            paletteActiveValue: null
+          })
         case "open-login":
           return $.run(
             Command.map(Router.push(AppRoute, AppRoute.Login()), () => Component.noop)

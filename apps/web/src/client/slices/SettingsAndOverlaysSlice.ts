@@ -1,4 +1,4 @@
-import { RingGlyph } from "@openagentsinc/ui"
+import { CommandDialog, type CommandGroup, type CommandItem, RingGlyph } from "@openagentsinc/ui"
 import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
 import { Command, Component, Router, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -127,6 +127,9 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
     const target = AppRoute.Conversation({ params: { id: nextSessionId } })
     return $.evolve({
       sessionId: nextSessionId,
+      paletteOpen: false,
+      paletteQuery: "",
+      paletteActiveValue: null,
       ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
       invalidations: invalidateQueryDomains($.model.invalidations, ["balance"]),
       activeExternalSession: null,
@@ -575,7 +578,93 @@ export const renderWorkspaceOverlays = (
     readonly snapshot: SessionSnapshot | null
   }
 ) => {
+  const paletteGroups: ReadonlyArray<CommandGroup> = [
+    { id: "actions", heading: "Actions" }
+  ]
+  const paletteItems: ReadonlyArray<CommandItem> = [
+    {
+      value: "action:new-chat",
+      label: "New chat",
+      group: "actions",
+      icon: "plus",
+      shortcut: "⌘N",
+      keywords: ["create", "thread", "conversation"]
+    },
+    {
+      value: "action:sidebar-search",
+      label: "Search threads",
+      group: "actions",
+      icon: "search",
+      keywords: ["filter", "sidebar", "find"]
+    },
+    ...(opts.onChatScreen
+      ? [
+          {
+            value: "action:find-in-thread",
+            label: "Find in thread",
+            group: "actions",
+            icon: "search" as const,
+            shortcut: "⌘F",
+            keywords: ["search", "messages"]
+          }
+        ]
+      : []),
+    {
+      value: "action:toggle-sidebar",
+      label: model.sidebarOpen ? "Hide sidebar" : "Show sidebar",
+      group: "actions",
+      icon: "panel-left",
+      shortcut: "⌘B",
+      keywords: ["sidebar", "navigation"]
+    },
+    {
+      value: "action:settings",
+      label: "Settings",
+      group: "actions",
+      icon: "settings",
+      shortcut: "⌘,",
+      keywords: ["preferences", "account", "credits"]
+    }
+  ]
+
   return [
+    ...(model.paletteOpen
+      ? [
+          CommandDialog(h, {
+            key: "workspace-command-palette",
+            open: model.paletteOpen,
+            onClose: AppMessage.ClosedCommandPalette(),
+            items: paletteItems,
+            groups: paletteGroups,
+            query: model.paletteQuery,
+            value: model.paletteActiveValue,
+            label: "Command menu",
+            placeholder: "Search commands",
+            shortcutHint: "⌘K",
+            testId: "command-palette",
+            onQueryChange: (query) => AppMessage.UpdatedCommandPaletteQuery({ query }),
+            onValueChange: (value) => AppMessage.ChangedCommandPaletteActive({ value }),
+            onSelect: (item) => {
+              if (item.value === "action:new-chat") {
+                return AppMessage.StartedNewConversation({})
+              }
+              if (item.value === "action:sidebar-search") {
+                return AppMessage.FocusedSidebarSearch()
+              }
+              if (item.value === "action:find-in-thread") {
+                return AppMessage.DispatchedKeybindingCommand({ command: "chat.find" })
+              }
+              if (item.value === "action:toggle-sidebar") {
+                return AppMessage.ToggledSidebar()
+              }
+              if (item.value === "action:settings") {
+                return AppMessage.OpenedSettings({ section: "general" })
+              }
+              return AppMessage.ClosedCommandPalette()
+            }
+          })
+        ]
+      : []),
     UndoToast(h, {
       key: "thread-undo-toast",
       props: {

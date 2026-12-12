@@ -313,11 +313,14 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
         yield* play.expect(Locator.text("Main Thread")).toExist()
 
-        // 2. Cmd+K opens left sidebar search directly (no Command Palette overlay)
+        // 2. Cmd+K opens the CommandDialog palette (#14674); choosing Search threads focuses sidebar search
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("30 millis")
-        yield* play.expect(Locator.testId("sidebar-search")).toExist()
+        yield* play.expect(Locator.testId("command-palette")).toExist()
+        yield* play.click(Locator.testId("command-palette-item-action-sidebar-search"))
+        yield* TestClock.adjust("30 millis")
         yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
+        yield* play.expect(Locator.testId("sidebar-search")).toExist()
 
         // 3. Clicking New Session from Sidebar opens a fresh client-side draft UUID without saving an empty DB row
         yield* play.click(Locator.testId("sidebar-new-chat"))

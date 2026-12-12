@@ -222,10 +222,12 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* play.expect(Locator.testId("timeline-minimap")).toBeAbsent()
       yield* play.expect(Locator.testId("thread-activity-announcer")).toExist()
 
-      // Cmd+K focuses left sidebar search directly (Command Palette removed in #14572)
+      // Cmd+K opens the CommandDialog palette (#14674) and toggles closed cleanly
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("sidebar-search")).toExist()
+      yield* play.expect(Locator.testId("command-palette")).toExist()
+      yield* play.press("k", { meta: true })
+      yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
 
       // Find in Thread via mod+f

@@ -174,12 +174,15 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         yield* play.expect(Locator.testId("rail-ui-sidebar-link")).toBeAbsent()
         yield* play.expect(Locator.testId("nav-ui-link")).toBeAbsent()
 
-        // Cmd+K focuses left sidebar search directly; no Command Palette overlay exists
+        // Cmd+K opens the Darklit CommandDialog palette (#14674) without exposing internal showcase items
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("sidebar-search")).toExist()
-        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
+        yield* play.expect(Locator.testId("command-palette")).toExist()
+        yield* play.expect(Locator.testId("command-palette-input")).toExist()
         yield* play.expect(Locator.testId("palette-item-open-ui")).toBeAbsent()
+        yield* play.press("k", { meta: true })
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
       }).pipe(Effect.provide(chatLayer))
 
       for (const path of ["/ui", "/ui/sidebar", "/ui/composer", "/ui/desktop-kit"] as const) {
@@ -245,9 +248,11 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
 
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("sidebar-search")).toExist()
-        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
+        yield* play.expect(Locator.testId("command-palette")).toExist()
         yield* play.expect(Locator.testId("palette-item-open-ui")).toBeAbsent()
+        yield* play.press("k", { meta: true })
+        yield* TestClock.adjust("20 millis")
+        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
       }).pipe(Effect.provide(chatLayer))
 
       const uiLayer = Layer.mergeAll(

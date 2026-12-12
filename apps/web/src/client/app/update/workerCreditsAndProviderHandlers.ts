@@ -389,6 +389,10 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const tr = $.evolve({
         settingsOpen: true,
         modelPickerOpen: false,
+        commandPaletteOpen: false,
+        commandPaletteQuery: "",
+        commandPaletteActiveValue: null,
+        commandPalettePage: null,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
@@ -403,6 +407,10 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const tr = $.evolve({
         settingsOpen: true,
         modelPickerOpen: false,
+        commandPaletteOpen: false,
+        commandPaletteQuery: "",
+        commandPaletteActiveValue: null,
+        commandPalettePage: null,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
@@ -456,6 +464,10 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const tr = $.evolve({
         settingsOpen: true,
         modelPickerOpen: false,
+        commandPaletteOpen: false,
+        commandPaletteQuery: "",
+        commandPaletteActiveValue: null,
+        commandPalettePage: null,
         ...(closeAfter ? { sidebarOpen: false } : {})
       })
       return cmds.length > 0 ? tr.run(...cmds) : tr
@@ -556,13 +568,17 @@ export const workerCreditsAndProviderHandlers = defineAppUpdateHandlers({
       const nextRecent = pushRecentModelId($.model.recentModels, next)
       writeStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY, nextRecent)
       const selectingTextOnly = isAppModelTextOnly(next, $.model.localModel)
-      if ($.model.modelPickerOpen && !$.model.settingsOpen) {
+      if (($.model.modelPickerOpen || $.model.commandPaletteOpen) && !$.model.settingsOpen) {
         queueMicrotask(() => focusAppInput(true))
       }
       return $.evolve({
         selectedModel: next,
         sessionModelExplicitlyChanged: true,
         modelPickerOpen: false,
+        commandPaletteOpen: false,
+        commandPaletteQuery: "",
+        commandPaletteActiveValue: null,
+        commandPalettePage: null,
         recentModels: [...nextRecent],
         localModelHighlight: false,
         attachmentError: null,

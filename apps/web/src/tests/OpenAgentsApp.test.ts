@@ -5047,9 +5047,16 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
         yield* play.expect(Locator.testId("app-header-menu")).toBeAbsent()
         yield* play.expect(Locator.testId("app-nav-mark")).toBeAbsent()
         yield* play.expect(Locator.testId("app-nav-tree")).toBeAbsent()
-        // Cmd+K opens sidebar and focuses inline search input directly
+        // Cmd+K opens the CommandDialog palette (#14674); selecting "Search threads" focuses sidebar search
         window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))
         yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-command-palette")).toExist()
+        yield* play.expect(Locator.testId("app-command-palette-input")).toExist()
+        yield* play.type(Locator.testId("app-command-palette-input"), "search threads")
+        yield* TestHost.settle
+        yield* play.keydown(Locator.testId("app-command-palette-input"), "Enter")
+        yield* TestHost.settle
+        yield* play.expect(Locator.testId("app-command-palette")).toBeAbsent()
         yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
         yield* play.expect(Locator.testId("app-sidebar-search")).toExist()
         yield* play.expect(Locator.testId("app-header-menu")).toExist()

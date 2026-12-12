@@ -42,6 +42,7 @@ import {
   psionicTextOnlyTooltip
 } from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
+import { renderAppCommandPalette } from "./commandPaletteView.ts"
 import { renderAppHeader } from "./headerView.ts"
 import { renderAppSettingsDialog } from "./settingsDialogView.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
@@ -1099,6 +1100,7 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
         onClose: AppMsg.ClosedRecoveryModal()
       },
       overlays: [
+        ...(model.commandPaletteOpen ? [renderAppCommandPalette(h, model)] : []),
         ...(model.settingsOpen ? [renderAppSettingsDialog(h, model)] : []),
         ...(model.toastNotice !== null
           ? [

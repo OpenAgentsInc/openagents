@@ -96,6 +96,7 @@ import {
   requestNativeUpdateState,
   RIGHT_PANE_DEFAULT_WIDTH_PX,
   sidebarSearchListeners,
+  commandPaletteListeners,
   sidebarToggleListeners
 } from "./bridge.ts"
 import { parseAppModelOptionsArray } from "./commands.ts"
@@ -109,28 +110,18 @@ export const bareWorkerEventsSubscription = Subscription.make(
         const listener = (event: AppWorkerEvent, at: number) => {
           Queue.offerUnsafe(queue, AppMsg.WorkerEvent({ event, at }))
         }
-        const onToggleSidebar = () => {
-          Queue.offerUnsafe(queue, AppMsg.ToggledSidebar())
-        }
-        const onFocusSidebarSearch = () => {
-          Queue.offerUnsafe(queue, AppMsg.FocusedSidebarSearch())
-        }
-        const onNewChat = () => {
-          Queue.offerUnsafe(queue, AppMsg.StartedNewConversation())
-        }
-        const onOpenModelPicker = () => {
-          Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
-        }
-        const onOpenSettings = () => {
-          Queue.offerUnsafe(queue, AppMsg.RequestedOpenSettings())
-        }
-        const onOpenEnvironments = () => {
-          Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
-        }
+        const onToggleSidebar = () => Queue.offerUnsafe(queue, AppMsg.ToggledSidebar())
+        const onFocusSidebarSearch = () => Queue.offerUnsafe(queue, AppMsg.FocusedSidebarSearch())
+        const onToggleCommandPalette = () => Queue.offerUnsafe(queue, AppMsg.ToggledCommandPalette())
+        const onNewChat = () => Queue.offerUnsafe(queue, AppMsg.StartedNewConversation())
+        const onOpenModelPicker = () => Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
+        const onOpenSettings = () => Queue.offerUnsafe(queue, AppMsg.RequestedOpenSettings())
+        const onOpenEnvironments = () => Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
         const onWindowKeyDown = (ev: KeyboardEvent) => {
+          if (ev.defaultPrevented || ev.isComposing) return
           if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "k") {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.FocusedSidebarSearch())
+            Queue.offerUnsafe(queue, AppMsg.ToggledCommandPalette())
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
             ev.preventDefault()
             Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
@@ -270,6 +261,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
         sidebarSearchListeners.add(onFocusSidebarSearch)
+        commandPaletteListeners.add(onToggleCommandPalette)
         newChatListeners.add(onNewChat)
         modelPickerListeners.add(onOpenModelPicker)
         openSettingsListeners.add(onOpenSettings)
@@ -361,6 +353,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           listener,
           onToggleSidebar,
           onFocusSidebarSearch,
+          onToggleCommandPalette,
           onNewChat,
           onOpenModelPicker,
           onOpenSettings,
@@ -384,6 +377,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
         listener,
         onToggleSidebar,
         onFocusSidebarSearch,
+        onToggleCommandPalette,
         onNewChat,
         onOpenModelPicker,
         onOpenSettings,
@@ -406,6 +400,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           eventListeners.delete(listener)
           sidebarToggleListeners.delete(onToggleSidebar)
           sidebarSearchListeners.delete(onFocusSidebarSearch)
+          commandPaletteListeners.delete(onToggleCommandPalette)
           newChatListeners.delete(onNewChat)
           modelPickerListeners.delete(onOpenModelPicker)
           openSettingsListeners.delete(onOpenSettings)

@@ -29,6 +29,7 @@ import {
   Qwen4InferenceTelemetryFrame,
   Qwen4ViewerAccent
 } from "@openagentsinc/shared/qwen4-inference-telemetry.ts"
+import { COMMAND_PALETTE_MODEL_SCHEMA_FIELDS } from "./commandPaletteSchemas.ts"
 import { SURGERY_STUDIO_MODEL_SCHEMA_FIELDS } from "./surgeryStudioSchemas.ts"
 
 export * from "./localModelSchemas.ts"
@@ -1360,6 +1361,7 @@ export const AppModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   sidebarSearchOpen: Schema.Boolean,
   sidebarSearchQuery: Schema.String,
+  ...COMMAND_PALETTE_MODEL_SCHEMA_FIELDS,
   expandedProjectIds: Schema.Array(Schema.String),
   renamingConversationId: Schema.NullOr(Schema.String),
   renameConversationDraft: Schema.String,
@@ -1485,16 +1487,12 @@ export const AppModel = Schema.Struct({
 })
 export type AppModel = typeof AppModel.Type
 
-export const parseTBenchTaskOptionsArray = (
-  raw: unknown
-): ReadonlyArray<ComposerTBenchTaskOption> => {
+export const parseTBenchTaskOptionsArray = (raw: unknown): ReadonlyArray<ComposerTBenchTaskOption> => {
   if (!Array.isArray(raw)) return []
   const out: Array<ComposerTBenchTaskOption> = []
   for (const item of raw) {
     const decoded = Schema.decodeUnknownOption(ComposerTBenchTaskOption)(item)
-    if (decoded._tag === "Some") {
-      out.push(decoded.value)
-    }
+    if (decoded._tag === "Some") out.push(decoded.value)
   }
   return out
 }
