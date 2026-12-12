@@ -29,6 +29,8 @@ CANARY_ZONE="us-central1-a"
 CANARY_PROFILE="h100-tdx"
 
 AUTH_TOKEN="${OA_CONFIDENTIAL_QWEN4_TOKEN:-}"
+TOKEN_SECRET=""
+GCP_PROJECT_ID="${GCP_PROJECT:-openagentsgemini}"
 STEPS_CSV="5,25,50,100"
 STEP_DURATION_SEC="30"
 PROBE_INTERVAL_SEC="5"
@@ -56,6 +58,8 @@ Options:
   --canary-zone ZONE           Canary GCE zone (default: us-central1-a)
   --canary-profile PROFILE     h100-tdx | g4-sev (default: h100-tdx)
   --token TOKEN                Bearer token for /health & /metrics (or $OA_CONFIDENTIAL_QWEN4_TOKEN)
+  --token-secret NAME          Fetch bearer token from GCP Secret Manager secret NAME (never logged)
+  --project PROJECT            GCP project ID for --token-secret (default: openagentsgemini)
   --steps CSV                  Comma-separated canary weights (default: 5,25,50,100)
   --step-duration-sec SEC      Observation window per step (default: 30)
   --probe-interval-sec SEC     Health/metrics poll interval inside each step (default: 5)
@@ -81,6 +85,8 @@ while [[ $# -gt 0 ]]; do
     --canary-zone)        CANARY_ZONE="$2"; shift 2 ;;
     --canary-profile)     CANARY_PROFILE="$2"; shift 2 ;;
     --token)              AUTH_TOKEN="$2"; shift 2 ;;
+    --token-secret)       TOKEN_SECRET="$2"; shift 2 ;;
+    --project)            GCP_PROJECT_ID="$2"; shift 2 ;;
     --steps)              STEPS_CSV="$2"; shift 2 ;;
     --step-duration-sec)  STEP_DURATION_SEC="$2"; shift 2 ;;
     --probe-interval-sec) PROBE_INTERVAL_SEC="$2"; shift 2 ;;
@@ -99,6 +105,10 @@ done
 if [[ -z "$STABLE_URL" || -z "$CANARY_URL" ]]; then
   echo "ERROR: --stable-url and --canary-url are required" >&2
   exit 2
+fi
+
+if [[ "$DRY_RUN" != "1" && -z "$AUTH_TOKEN" && -n "$TOKEN_SECRET" ]]; then
+  AUTH_TOKEN="$(gcloud secrets versions access latest --secret="${TOKEN_SECRET}" --project="${GCP_PROJECT_ID}")"
 fi
 
 STABLE_URL="${STABLE_URL%/}"
@@ -174,6 +184,8 @@ def parse_node_telemetry(base_url):
         "err_5xx_pct": 0.0,
         "itl_p99_ms": 0.0,
         "ttft_p99_ms": 0.0,
+        "active_slots": 0,
+        "graph_launches": 0,
     }
     try:
         hj = json.loads(h_body)
@@ -186,30 +198,83 @@ def parse_node_telemetry(base_url):
             info["itl_p99_ms"] = float(hj["itl_p99_ms"])
         if "ttft_p99_ms" in hj:
             info["ttft_p99_ms"] = float(hj["ttft_p99_ms"])
+        if "active_slots" in hj:
+            info["active_slots"] = int(hj["active_slots"])
+        if "cuda_graph_launches_total" in hj:
+            info["graph_launches"] = int(hj["cuda_graph_launches_total"])
     except Exception:
         pass
 
-    # Also scrape optional Prometheus /metrics if exposed (IE-06):
+    def hist_p99(buckets):
+        if not buckets:
+            return None
+        # buckets: dict of le_float_or_inf -> cumulative count
+        total = buckets.get(float("inf"), 0.0)
+        if total <= 0.0:
+            return 0.0
+        target = 0.99 * total
+        finite = sorted((k, v) for k, v in buckets.items() if k != float("inf"))
+        prev_le = 0.0
+        prev_c = 0.0
+        for le, c in finite:
+            if c >= target:
+                if c <= prev_c:
+                    return le
+                frac = (target - prev_c) / (c - prev_c)
+                return prev_le + frac * (le - prev_le)
+            prev_le = le
+            prev_c = c
+        return finite[-1][0] if finite else 0.0
+
+    # Also scrape Prometheus /metrics (IE-06): supports both scalar gauges and histogram buckets
     try:
         m_status, m_body = fetch_text(f"{base_url}/metrics")
         if m_status == 200:
             tot = 0.0
             err5 = 0.0
+            itl_buckets = {}
+            ttft_buckets = {}
+            le_re = re.compile(r'le="([^"]+)"')
             for line in m_body.splitlines():
                 line = line.strip()
                 if not line or line.startswith("#"):
                     continue
+                parts = line.split()
+                if len(parts) < 2:
+                    continue
+                val = float(parts[-1])
                 if line.startswith("psionic_requests_total"):
-                    val = float(line.split()[-1])
                     tot += val
                     if 'status="5' in line or 'status="500"' in line or 'status="502"' in line or 'status="503"' in line:
                         err5 += val
                 elif line.startswith("psionic_itl_p99_ms"):
-                    info["itl_p99_ms"] = float(line.split()[-1])
+                    info["itl_p99_ms"] = val
                 elif line.startswith("psionic_ttft_p99_ms"):
-                    info["ttft_p99_ms"] = float(line.split()[-1])
+                    info["ttft_p99_ms"] = val
+                elif line.startswith("psionic_itl_ms_bucket"):
+                    m = le_re.search(line)
+                    if m:
+                        le = float("inf") if m.group(1) == "+Inf" else float(m.group(1))
+                        itl_buckets[le] = itl_buckets.get(le, 0.0) + val
+                elif line.startswith("psionic_ttft_ms_bucket"):
+                    m = le_re.search(line)
+                    if m:
+                        le = float("inf") if m.group(1) == "+Inf" else float(m.group(1))
+                        ttft_buckets[le] = ttft_buckets.get(le, 0.0) + val
+                elif line.startswith("psionic_active_slots "):
+                    info["active_slots"] = int(val)
+                elif line.startswith("psionic_cuda_graph_launches_total "):
+                    info["graph_launches"] = int(val)
             if tot > 0:
                 info["err_5xx_pct"] = (err5 * 100.0) / tot
+            if info["itl_p99_ms"] == 0.0 and itl_buckets:
+                p99 = hist_p99(itl_buckets)
+                if p99 is not None:
+                    info["itl_p99_ms"] = p99
+            if info["ttft_p99_ms"] == 0.0 and ttft_buckets:
+                p99 = hist_p99(ttft_buckets)
+                if p99 is not None:
+                    info["ttft_p99_ms"] = p99
     except Exception:
         pass
 
@@ -237,7 +302,7 @@ if stable.get("ok") and stable.get("itl_p99_ms", 0.0) > 5.0:
         sys.exit(3)
 
 print(
-    f"OK: canary 5xx={canary['err_5xx_pct']:.2f}% itl_p99={canary['itl_p99_ms']:.1f}ms ttft_p99={canary['ttft_p99_ms']:.1f}ms"
+    f"OK: canary 5xx={canary['err_5xx_pct']:.2f}% itl_p99={canary['itl_p99_ms']:.1f}ms ttft_p99={canary['ttft_p99_ms']:.1f}ms active_slots={canary['active_slots']} graph_launches={canary['graph_launches']}"
 )
 PY
 }

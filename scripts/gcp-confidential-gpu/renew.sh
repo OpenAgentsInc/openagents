@@ -21,12 +21,18 @@ CURRENT_NAME=""
 CURRENT_ZONE=""
 NEXT_NAME=""
 PROFILE="h100-tdx"
+MODEL_VARIANT="q4km-v15"
+ZONES_OVERRIDE=""
 PORT="8093"
 RENEW_AT_HOURS="132" # Day 5.5 of 168h (7-day) FLEX_START cap
 DRAIN_GRACE_SEC="60"
 STABLE_URL=""
 CANARY_URL_TEMPLATE=""
 APPLY_CMD=""
+STEP_DURATION_SEC="30"
+ENABLE_HTTPS="0"
+TOKEN_SECRET="oa-confidential-qwen4-token"
+KEEP_OLD="0"
 FORCE="0"
 CHECK_ONLY="0"
 DRY_RUN="0"
@@ -43,13 +49,19 @@ Options:
   --next-name NAME             Replacement instance name (default: increments trailing -N -> -(N+1))
   --project PROJECT            GCP project ID (default: openagentsgemini)
   --profile PROFILE            h100-tdx | g4-sev | auto (default: h100-tdx)
+  --model-variant VARIANT      q4km-v15 (default) | q4km | iq2xs
+  --zones "z1 z2 ..."          Optional zone override passed to provision.sh
   --port PORT                  Loopback Psionic port (default: 8093)
   --renew-at-hours HOURS       Age threshold in hours to trigger renewal (default: 132 = Day 5.5)
   --drain-grace-sec SEC        Max grace wait for active_slots==0 before deleting old VM (default: 60)
   --stable-url URL             Public/VPC URL of current node for 4-step canary cutover
-  --canary-url-template TPL    Optional URL template where {IP} is replaced by new VM external IP
+  --canary-url-template TPL    Optional URL template where {IP} / {DASH_IP} is replaced by new VM external IP
                                (e.g. "https://{DASH_IP}.sslip.io")
+  --step-duration-sec SEC      Observation window per canary step (default: 30)
+  --enable-https               Configure zero-log Caddy HTTPS on the replacement VM via bootstrap.sh
+  --token-secret NAME          Secret Manager secret for Caddy + canary-deploy.sh auth (default: oa-confidential-qwen4-token)
   --apply-cmd CMD              Optional hook passed to canary-deploy.sh to update gateway env
+  --keep-old                   Skip deleting retiring VM after drain (default: delete cleanly)
   --force                      Trigger renewal immediately regardless of age
   --check-only                 Evaluate node age + health and exit 0 (healthy/young) or 10 (needs renewal)
   --dry-run                    Print planned renewal/cutover/drain/delete steps without executing
@@ -64,12 +76,18 @@ while [[ $# -gt 0 ]]; do
     --next-name)            NEXT_NAME="$2"; shift 2 ;;
     --project)              PROJECT="$2"; shift 2 ;;
     --profile)              PROFILE="$2"; shift 2 ;;
+    --model-variant)        MODEL_VARIANT="$2"; shift 2 ;;
+    --zones)                ZONES_OVERRIDE="$2"; shift 2 ;;
     --port)                 PORT="$2"; shift 2 ;;
     --renew-at-hours)       RENEW_AT_HOURS="$2"; shift 2 ;;
     --drain-grace-sec)      DRAIN_GRACE_SEC="$2"; shift 2 ;;
     --stable-url)           STABLE_URL="$2"; shift 2 ;;
     --canary-url-template)  CANARY_URL_TEMPLATE="$2"; shift 2 ;;
+    --step-duration-sec)    STEP_DURATION_SEC="$2"; shift 2 ;;
+    --enable-https)         ENABLE_HTTPS="1"; shift ;;
+    --token-secret)         TOKEN_SECRET="$2"; shift 2 ;;
     --apply-cmd)            APPLY_CMD="$2"; shift 2 ;;
+    --keep-old)             KEEP_OLD="1"; shift ;;
     --force)                FORCE="1"; shift ;;
     --check-only)           CHECK_ONLY="1"; shift ;;
     --dry-run)              DRY_RUN="1"; shift ;;
@@ -167,11 +185,23 @@ if [[ "$NEEDS_RENEWAL" == "0" ]]; then
 fi
 
 echo "[renew] Starting zero-downtime replacement (${REASON}): ${CURRENT_NAME} -> ${NEXT_NAME}..."
-"${SCRIPT_DIR}/provision.sh" \
-  --profile "$PROFILE" \
-  --name "$NEXT_NAME" \
-  --project "$PROJECT" \
+prov_args=(
+  --profile "$PROFILE"
+  --model-variant "$MODEL_VARIANT"
+  --name "$NEXT_NAME"
+  --project "$PROJECT"
   --bootstrap
+)
+[[ -n "$ZONES_OVERRIDE" ]] && prov_args+=(--zones "$ZONES_OVERRIDE")
+bootstrap_pass=()
+if [[ "$ENABLE_HTTPS" == "1" ]]; then
+  bootstrap_pass+=(--enable-https --https-token-secret "$TOKEN_SECRET")
+fi
+if [[ "${#bootstrap_pass[@]}" -gt 0 ]]; then
+  "${SCRIPT_DIR}/provision.sh" "${prov_args[@]}" -- "${bootstrap_pass[@]}"
+else
+  "${SCRIPT_DIR}/provision.sh" "${prov_args[@]}"
+fi
 
 NEW_ZONE="$(gcloud compute instances list \
   --project="$PROJECT" \
@@ -206,7 +236,10 @@ if [[ -n "$STABLE_URL" && -n "$CANARY_URL_TEMPLATE" && -n "$NEW_IP" ]]; then
     --canary-id "$NEXT_NAME"
     --canary-url "$CANARY_URL"
     --canary-zone "$NEW_ZONE"
+    --step-duration-sec "$STEP_DURATION_SEC"
+    --project "$PROJECT"
   )
+  [[ -n "$TOKEN_SECRET" ]] && canary_args+=(--token-secret "$TOKEN_SECRET")
   [[ -n "$APPLY_CMD" ]] && canary_args+=(--apply-cmd "$APPLY_CMD")
   "${SCRIPT_DIR}/canary-deploy.sh" "${canary_args[@]}"
 else
@@ -232,10 +265,14 @@ for _ in $(seq 1 $((DRAIN_GRACE_SEC / 3 + 1))); do
 done
 [[ "$drained" == "1" ]] && echo "[renew] ${CURRENT_NAME} drained cleanly (0 active slots)."
 
-echo "[renew] Deleting retired instance ${CURRENT_NAME} (${CURRENT_ZONE})..."
-gcloud compute instances delete "$CURRENT_NAME" \
-  --project="$PROJECT" \
-  --zone="$CURRENT_ZONE" \
-  --quiet
+if [[ "$KEEP_OLD" == "1" ]]; then
+  echo "[renew] --keep-old set; leaving retired instance ${CURRENT_NAME} (${CURRENT_ZONE}) running."
+else
+  echo "[renew] Deleting retired instance ${CURRENT_NAME} (${CURRENT_ZONE})..."
+  gcloud compute instances delete "$CURRENT_NAME" \
+    --project="$PROJECT" \
+    --zone="$CURRENT_ZONE" \
+    --quiet
+fi
 
 echo "[renew] COMPLETE: ${NEXT_NAME} (${NEW_ZONE}) is now serving production traffic."

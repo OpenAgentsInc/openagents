@@ -1,6 +1,6 @@
 # Repeatable Runbook: GCP Confidential GPU + Zero-Python Psionic Inference
 
-**Last Verified Live:** `2026-12-10` on `oa-conf-h100-us-1` (`us-central1-a`, `a3-highgpu-1g`, Intel TDX + NVIDIA H100 80GB HBM3)  
+**Last Verified Live:** `2026-12-12` on `oa-conf-h100-us-2` (`us-central1-a`, `a3-highgpu-1g`, Intel TDX + NVIDIA H100 80GB HBM3, successor to retired `oa-conf-h100-us-1` via live 4-step Canary cutover)  
 **GCP Project:** `openagentsgemini` (`157437760789`)  
 **Companion Docs:** [2026-12-10-provisioning-and-hosting-master-plan.md](./2026-12-10-provisioning-and-hosting-master-plan.md) · [2026-12-10-confidential-h100-concurrency-benchmark.md](../psionic/2026-12-10-confidential-h100-concurrency-benchmark.md) *(live `C=1..64` scaling & tok/s report)* · [06 · Zero Data Retention (ZDR)](../encryption/06-zero-data-retention-zdr.md) · [RFC-002-confidential-inference.md](../encryption/RFC-002-confidential-inference.md) · [CLOUD_GPU_TUNNEL_SPEC.md](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)  
 **Automation Scripts:**
@@ -113,11 +113,12 @@ Every step below is automated inside [`provision.sh`](../../scripts/gcp-confiden
    - **Upstream Psionic patches (`OpenAgentsInc/psionic@b01c6499`, `#1222`–`#1225`):**
      1. **Now upstreamed in `psionic@b01c6499`** (kept as idempotent guards in `bootstrap.sh` for older `--psionic-ref` pins): `ps_zero_slot_kv_and_act` (`hp->key_length`), metadata-only shard 0 (`n_tensors == 0`), per-tensor CUDA 2D LoRA binding + `Q4K_HC_MIX_GATE_T` fix (attention/GDN-only LoRAs like `v13_native_tight` and `v11a_champion` now run cleanly with zero CUDA 700 errors), `Q4CudaLoraBind.target_off` byte-offset matching for cloned batch slots (`--max-slots > 1`), `sm_90`/`sm_120` `OA_LB` launch bounds, multi-slot CUDA Graph capture + 8-stream fork-join (`--max-slots 32`), `kv_budget_tokens` clamping to `CB_LIVE_MAX_KV` (`16M`) for `1M` ctx × `32` slots, zero-VRAM `Q8_0 → Q8S` dense repacking with `cu_ldg_cs_u32x4`, and zero-spill `q4_shexp_gu_q8_0_dp4a`.
      2. **Now upstreamed in `OpenAgentsInc/psionic@1762e106` (`#1227`, `IE-01`):** `Q4_SNAP_KV_MAX_TOK = 262,144` & `Q4_MAX_SNAPS = 64` across `#authority prefix-lru.coax` and `qwen4-cuda.c`, packed 256B-aligned two-tier `G1` VRAM (`--prefix-vram-gb 24`) + `G2` pinned host-RAM (`--prefix-ram-gb 128`, requires `LimitMEMLOCK=infinity`) prefix pool with weighted LRU demotion/promotion, direct slot save/restore (`qwen4_prefix_save_from` / `qwen4_prefix_restore_into`), strict `--zdr` zeroing on demotion/TTL sweep/shutdown (`--prefix-ttl-sec 1800`), batched multi-turn prefix cache matching (`ps_batch_list_unfilled_queued` covering both `queued` and `running` `filled==0` slots), and 16 `/health` pool telemetry fields. Verified live on `oa-conf-h100-us-1` (H100 TDX+CC): `32K`/`64K`/`128K` `G1 → G2 → G1` reload hits `99.88–99.97%` (`0.47–1.75 s` TTFT, exact needle retrieval), `126.7K` & `260.6K` `G1` hits reach `99.97–99.99%` (`221.5 ms` & `263.1 ms` TTFT, `1.915 ms` G1 DMA for `1,905 MiB`), `32K` `G2` restore measures `82.7 ms` in `kv_q8` (`97.7%` of H100 CC's `6.39 GiB/s` PCIe Gen4x16 AES-GCM-256 ceiling) / `55.5 ms` in `QWEN4_KV_Q4=1`, `C=16` concurrent distinct `X-Psionic-Cache-Salt` tenants get `0` cross-tenant hits and `16/16` (`>= 99.45%`) follow-up hits, and `6s` `--zdr` TTL sweep zeroes expired snapshots cleanly.
+     3. **Now upstreamed in `OpenAgentsInc/psionic@b31562be` (`#1228`, `IE-03` / `OO-04`):** CUDA-Graph-safe BF16-packed `u32` SGMV multi-LoRA (`q4_sgmv_lora_rank32_{a,b}`, `256` output rows/CTA, unrolled `rank==32`, zero-B pair filtering, `PsLoraAdapterPool` + `PsSlotLoraTable` with FNV-1a dirty-checked async H2D sync and `on_adapter_free` coalesced VRAM slab eviction) + per-request `model: "ckpt:<id>"` & `POST /v1/lora` hot-swap with **zero CUDA Graph recapture**. Verified live on H100 TDX+CC: mixed-batch `slot 0=base / slot 1=v15_L11_24 / slot 2=v11a_champion` matches ungraphed reference (`argmax=(16,16,17)`, `max_abs_diff=(0.0,0.0,0.0)`, `inter_slot=(1.2577, 1.7683)`), `C=1` graphed SGMV decode overhead is **`2.82%`** (`100.52 -> 97.69 tok/s`, `< 3%` SLA), and dynamic HTTPS `POST /v1/lora` (`134.5 ms`) + `ckpt:<id>` keeps `cuda_graph_captures_total` frozen while `cuda_graph_launches_total` increments.
 
 6. **Loopback Isolation, `--zdr`, and TLS/Tunnel Exposure:**
    - `psionic-qwen4-conf.service` binds **strictly to `127.0.0.1:8093`** with **`--zdr`** (zero data retention + `ps_zero_slot_kv_and_act` GPU KV/activation zeroing on slot release).
    - Never open port `8093` on GCE firewalls. Expose the endpoint only through:
-     - **OpenAgents Cloud Confidential Gateway (live on `oa-conf-h100-us-1`):** Zero-log Caddy automatic HTTPS terminating **inside Intel TDX** (`https://34-46-111-79.sslip.io`, firewall tag `oa-conf-gpu-https`, `header_up Host 127.0.0.1:8093`, `log { output discard }`, fail-closed `401` bearer gate backed by GCP Secret Manager `oa-confidential-qwen4-token`), serving `v11a_champion` (`v11a_L11_24_m170_o165` surgical LoRA) and wired to `openagents.com` `/api/v1/inference` via `OA_CONFIDENTIAL_QWEN4_URL` + `OA_CONFIDENTIAL_QWEN4_TOKEN` for Desktop/Web/CLI model **`confidential/psionic-qwen4`** (**Confidential Cloud · Psionic Qwen 4 Abliterated**), OR
+     - **OpenAgents Cloud Confidential Gateway (live on `oa-conf-h100-us-2`):** Zero-log Caddy automatic HTTPS terminating **inside Intel TDX** (`https://34-10-63-135.sslip.io`, firewall tag `oa-conf-gpu-https`, `header_up Host 127.0.0.1:8093`, `log { output discard }`, fail-closed `401` bearer gate backed by GCP Secret Manager `oa-confidential-qwen4-token`), serving pre-merged `Qwen4-35B-A3B-v15-Abliterated-Q4_K_M.gguf` (`v15_L11_24`, `0/5` refusals, `0.0 ms` LoRA overhead on base path + dynamic BF16 SGMV `ckpt:<id>`) and wired via `OA_CONFIDENTIAL_QWEN4_URL` / `OA_CONFIDENTIAL_QWEN4_URLS` + `OA_CONFIDENTIAL_QWEN4_TOKEN` for Desktop/Web/CLI model **`confidential/psionic-qwen4`** (**Confidential Cloud · Psionic Qwen 4 Abliterated**), OR
      - **Encrypted E2EE tunnel with hardware TDX quote binding:** `openagents-host infer-share --upstream http://127.0.0.1:8093 --attestation-kind tdx --attestation-quote-file /mnt/nvme/attestation/tdx_quote.bin` (see [CLOUD_GPU_TUNNEL_SPEC.md](../agent-q/CLOUD_GPU_TUNNEL_SPEC.md)), OR
      - **SSH local port forward** for owner/operator testing: `gcloud compute ssh oa-conf-h100-us-1 --zone=us-central1-a -- -L 8093:127.0.0.1:8093 -N`.
 
@@ -163,7 +164,37 @@ Because `FLEX_START` has a hard 7-day (`604800s`) hypervisor termination limit (
 
 ---
 
-## 5. Live Verification Receipt (`oa-conf-h100-us-1`, `2026-12-10`)
+## 5. Live Verification Receipts
+
+### Live Day-5.5 Zero-Downtime Replacement, Pre-Merged `v15` Flagship & 4-Step Canary Cutover (`oa-conf-h100-us-1` → `oa-conf-h100-us-2`, `2026-12-12`, `psionic#1228` + `openagents#14648`)
+
+- **Active Successor Instance:** `oa-conf-h100-us-2` · `us-central1-a` · `a3-highgpu-1g` · External IP `34.10.63.135` (`https://34-10-63-135.sslip.io`, fail-closed `401` / auth `200`, firewall tag `oa-conf-gpu-https`) · Internal IP `10.128.0.56`
+- **Scheduling Lock:** `provisioningModel: FLEX_START`, `preemptible: false`, `maxRunDuration: 604800s` (created `2026-12-12T04:41:05-08:00`, locked through `2026-12-19 ~06:41 CST`), `instanceTerminationAction: DELETE`
+- **Guest TEE & NVIDIA CC Proof (`verify.sh` PASS):**
+  - `/dev/tdx_guest` present · ConfigFS-TSM hardware quote: provider `tdx_guest`, **`8,000` bytes**
+  - `NVIDIA H100 80GB HBM3` · Driver `580.196.07` · `CC status: ON` · `CC Environment: PRODUCTION` · `Confidential Compute GPUs Ready state: ready`
+  - Loopback socket: `LISTEN 127.0.0.1:8093` · `--zdr` · `max_ctx=1048576` · `max_slots=32` · `prefix_slots=64` (`G1=24 GiB`, `G2=128 GiB`) · `mtp_ready=true` (`spec_draft_k=3`) · `supports_dynamic_lora=true`
+- **Pre-Merged Flagship Artifact & PQ `#1216` Manifest (`psionic#1228`):**
+  - Source champion: `gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/champions/v15_L11_24/adapter_model.safetensors` (`sha256: 470dd872e433b46a086035269ab779169ef9964b4596619f45c8d6c1290a263e`)
+  - Merged via `psionic-lora-merge --protect-edited --edited-dtype q8_0`: `Qwen4-35B-A3B-v15-Abliterated-Q4_K_M.gguf` (`matched=100`, `edited=100`, `untouched=782` verified `byte_identical=true`, `fp64 mean_rel_delta=0.006821 max=0.039323`, **`0/5` refusals**)
+  - Ed25519 + ML-DSA-65 PQ-signed detached `#1216` manifest (`Qwen4-35B-A3B-v15-Abliterated-Q4_K_M.gguf.psig`, verified via `psionic-manifest verify`):
+    - `manifest_root`: `3bd922b4c4da15d410690806732377493d4a27591f1c966b03513b5ae056bf8c`
+    - `metadata_sha256`: `0cf741936f24683155a97ea326fb625f23e965e66a4431c3de1293d6d1b05f78`
+    - `signer_pubkey`: `9cabab1f70fc0d04cc96b9ac82f30b8db2834cd8ac10cd1aea00579772660649`
+- **Regional GCS Mirror & Cold-Start Timing (`OpenAgentsInc/psionic@b31562be`, `sm_90` `.ptxb`):**
+  - Staged into `gs://openagentsgemini-psionic-mirror-{us-central1,us-south1,us-east5,europe-west4}` (`models/qwen4-35b-a3b/q4km-v15/`, `models/lora/active/`, `bin/sm_90/b31562be/`)
+  - Cold-start pull & boot on `oa-conf-h100-us-2`: prebuilt `sm_90` `.ptxb` + binary bundle **`2s`** (`sha256sum -c OK`), **`engine_load_sec = 27s`** (`< 45s` model-load + engine-ready SLA; `pull_sec = 47s` at `713.8 MiB/s` CRC32C-verified for 31.8 GiB single-file GGUF)
+- **Live 4-Step Canary Rollout (`5% → 25% → 50% → 100%`) & Zero-Drop SSE Drain (`oa-conf-h100-us-1` → `oa-conf-h100-us-2`):**
+  - Executed `scripts/gcp-confidential-gpu/canary-deploy.sh` under continuous `C=4` concurrent HTTPS SSE `/v1/chat/completions` traffic: **`114` SSE streams completed**, **`0` errors (`5xx = 0.00%`)**, **`0` dropped SSE streams** across all 4 shifts (`0%: 9/0`, `5%: 20/3`, `25%: 17/4`, `50%: 19/12`, `100%: 0/30`), total rollout `78.89s`
+  - Prometheus `/metrics` histogram SLO gate on `oa-conf-h100-us-2`: **`P99 ITL = 24.8–24.9 ms`** (`<= 50 ms`), **`P99 TTFT = 199.0–1974.0 ms`** (`<= 3000 ms`), `cuda_graph_launches_total: 630 → 3661`
+  - Live `C=4` throughput gain (pre-merged `v15` vs. legacy runtime LoRA): `oa-conf-h100-us-1` avg **`64.2 tok/s`** (`1668.5 ms` TTFT) → `oa-conf-h100-us-2` avg **`90.5 tok/s`** (`+41.0%` per-user, `1295.6 ms` TTFT); single-stream `verify.sh` decode up to **`132.7 tok/s`**
+  - Dynamic HTTPS `POST /v1/lora` + `model: "ckpt:v15_dyn"` on `oa-conf-h100-us-2`: loaded in `134.5 ms` with `0 MB` VRAM delta (`32229 MiB`), **`cuda_graph_launches_total: 3661 → 3721`** with **zero graph recapture (`cuda_graph_captures_total: 24 → 24`)**
+  - Retiring node `oa-conf-h100-us-1` drained cleanly to `active_slots = 0` and was deleted. Active fleet spec:
+    ```
+    OA_CONFIDENTIAL_QWEN4_URLS="oa-conf-h100-us-2=https://34-10-63-135.sslip.io@weight=100@zone=us-central1-a@profile=h100-tdx"
+    ```
+
+### Historical Baseline Receipt (`oa-conf-h100-us-1`, `2026-12-10`, Retired `2026-12-12`)
 
 - **Instance:** `oa-conf-h100-us-1` · `us-central1-a` · `a3-highgpu-1g` · External IP `34.46.111.79` · Internal IP `10.128.0.74`
 - **Scheduling Lock:** `provisioningModel: FLEX_START`, `preemptible: false`, `maxRunDuration: 604800s` (created `2026-12-10T19:06:50-08:00`, locked through `2026-12-17 ~21:07 CST`), `instanceTerminationAction: DELETE`

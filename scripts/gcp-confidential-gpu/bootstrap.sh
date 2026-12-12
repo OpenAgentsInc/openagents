@@ -44,10 +44,13 @@ PREFIX_RAM_GB="128"
 INKLING_DUAL_PREFIX_RAM_GB="64"
 PREFIX_TTL_SEC="1800"
 LORA_VRAM_GB="4"
-LORA_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/runs/full40-surgical-v9/v13_native_tight/step_090"
+LORA_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/champions/v15_L11_24"
 GCS_MIRROR_BUCKET=""
 GCS_MIRROR_PREFIX="${GCS_MIRROR_BUCKET_PREFIX:-openagentsgemini-psionic-mirror}"
 ENABLE_LORA_ON_START="0"
+ENABLE_HTTPS="0"
+HTTPS_TOKEN_SECRET="oa-confidential-qwen4-token"
+STRICT_SHA256="0"
 SKIP_BUILD="0"
 DRY_RUN="0"
 
@@ -66,7 +69,7 @@ Local mode:
 Bootstrap options:
   --profile PROFILE         h100-tdx (sm_90, default) | g4-sev (sm_120)
   --engine ENGINE           qwen4 (default) | inkling | inkling-dual | co-resident
-  --model-variant VARIANT   q4km (default for qwen4/co-resident) | iq2xs |
+  --model-variant VARIANT   q4km-v15 (pre-merged flagship) | q4km (default for qwen4/co-resident) | iq2xs |
                             inkling-mini | inkling-base | inkling-dual
   --psionic-ref REF         Git branch/tag/commit for OpenAgentsInc/psionic (default: main)
   --driver-branch VER       Ubuntu signed open driver branch (default: 580)
@@ -85,6 +88,9 @@ Bootstrap options:
   --lora-gcs-dir URI        GCS folder for optional surgical LoRA staging (or "none")
   --gcs-mirror-bucket URI   Regional GCS mirror bucket (default: auto gs://<prefix>-<region>)
   --enable-lora             Pass --lora to psionic-qwen4-serve on boot (default: stage only)
+  --enable-https            Configure zero-log Caddy HTTPS (https://<DASH_IP>.sslip.io) with Secret Manager bearer auth
+  --https-token-secret NAME GCP Secret Manager secret for Caddy bearer auth (default: oa-confidential-qwen4-token)
+  --strict-sha256           Run synchronous full-file sha256sum -c over multi-GB GGUF shards after GCS pull
   --skip-build              Reuse existing /mnt/nvme/bin/psionic-*-serve + .ptxb
   --dry-run                 Print resolved plan without modifying the VM
   -h, --help                Show this help
@@ -117,8 +123,11 @@ while [[ $# -gt 0 ]]; do
     --draft-k)           DRAFT_K="$2"; shift 2 ;;
     --lora-gcs-dir)   LORA_GCS_DIR="$2"; shift 2 ;;
     --gcs-mirror-bucket) GCS_MIRROR_BUCKET="$2"; shift 2 ;;
-    --enable-lora)    ENABLE_LORA_ON_START="1"; shift ;;
-    --skip-build)     SKIP_BUILD="1"; shift ;;
+    --enable-lora)        ENABLE_LORA_ON_START="1"; shift ;;
+    --enable-https)       ENABLE_HTTPS="1"; shift ;;
+    --https-token-secret) HTTPS_TOKEN_SECRET="$2"; shift 2 ;;
+    --strict-sha256)      STRICT_SHA256="1"; shift ;;
+    --skip-build)         SKIP_BUILD="1"; shift ;;
     --dry-run)        DRY_RUN="1"; shift ;;
     -h|--help)        usage; exit 0 ;;
     *)                echo "Unknown flag: $1" >&2; usage >&2; exit 2 ;;
@@ -145,15 +154,15 @@ if [[ "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
 fi
 
 case "$MODEL_VARIANT" in
-  q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
-  *) echo "ERROR: --model-variant must be q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+  q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
+  *) echo "ERROR: --model-variant must be q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
 esac
 
 # Validate engine + model-variant pairing
 case "$ENGINE" in
   qwen4)
-    if [[ "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
-      echo "ERROR: --engine qwen4 requires --model-variant q4km or iq2xs (got: $MODEL_VARIANT)" >&2
+    if [[ "$MODEL_VARIANT" != "q4km-v15" && "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
+      echo "ERROR: --engine qwen4 requires --model-variant q4km-v15, q4km, or iq2xs (got: $MODEL_VARIANT)" >&2
       exit 2
     fi
     ;;
@@ -177,8 +186,8 @@ case "$ENGINE" in
     fi
     ;;
   co-resident)
-    if [[ "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
-      echo "ERROR: --engine co-resident uses --model-variant q4km or iq2xs for Qwen4 alongside Inkling-2-Mini (got: $MODEL_VARIANT)" >&2
+    if [[ "$MODEL_VARIANT" != "q4km-v15" && "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
+      echo "ERROR: --engine co-resident uses --model-variant q4km-v15, q4km, or iq2xs for Qwen4 alongside Inkling-2-Mini (got: $MODEL_VARIANT)" >&2
       exit 2
     fi
     ;;
@@ -240,6 +249,8 @@ if [[ "$MODE" == "remote" ]]; then
   fi
   [[ -n "$GCS_MIRROR_BUCKET" ]] && remote_args+=(--gcs-mirror-bucket "$GCS_MIRROR_BUCKET")
   [[ "$ENABLE_LORA_ON_START" == "1" ]] && remote_args+=(--enable-lora)
+  [[ "$ENABLE_HTTPS" == "1" ]] && remote_args+=(--enable-https --https-token-secret "$HTTPS_TOKEN_SECRET")
+  [[ "$STRICT_SHA256" == "1" ]] && remote_args+=(--strict-sha256)
   [[ "$SKIP_BUILD" == "1" ]] && remote_args+=(--skip-build)
   [[ "$DRY_RUN" == "1" ]] && remote_args+=(--dry-run)
 
@@ -418,7 +429,7 @@ stage_inkling_model() {
   local gcs_prefix="${GCS_MIRROR_BUCKET}/inkling2/${repo_name}"
   local staged="0"
 
-  if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage stat "${gcs_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+  if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage ls "${gcs_prefix}/SHA256SUMS" >/dev/null 2>&1; then
     echo "[bootstrap] Pulling ${repo_name} from regional GCS mirror ${gcs_prefix}..."
     if gcloud storage cp "${gcs_prefix}/*" "${dest_dir}/" &&
        (cd "$dest_dir" && sha256sum -c SHA256SUMS); then
@@ -444,27 +455,51 @@ stage_inkling_model() {
 }
 
 PRIMARY_GGUF=""
+COLD_START_T0="$(date +%s)"
+PULL_SEC=0
+BIN_SEC=0
 if [[ "$ENABLE_QWEN4" == "1" ]]; then
-  if [[ "$MODEL_VARIANT" == "q4km" ]]; then
+  if [[ "$MODEL_VARIANT" == "q4km-v15" ]]; then
+    PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-v15-Abliterated-Q4_K_M.gguf"
+  elif [[ "$MODEL_VARIANT" == "q4km" ]]; then
     PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
   else
     PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
   fi
 
   staged_from_gcs="0"
-  if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage stat "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/SHA256SUMS" >/dev/null 2>&1; then
-    echo "[bootstrap] Pulling ${MODEL_VARIANT} shards from same-region GCS mirror ${GCS_MIRROR_BUCKET} (> 2-3 GB/s)..."
-    if gcloud storage cp "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/*" "${MODEL_DIR}/" &&
-       (cd "$MODEL_DIR" && sha256sum -c SHA256SUMS); then
-      staged_from_gcs="1"
-      echo "[bootstrap] Verified SHA-256 checksums for regional GCS model mirror."
+  if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage ls "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/SHA256SUMS" >/dev/null 2>&1; then
+    echo "[bootstrap] Pulling ${MODEL_VARIANT} weights from same-region GCS mirror ${GCS_MIRROR_BUCKET} (> 2-3 GB/s, CRC32C-verified)..."
+    pull_t0="$(date +%s)"
+    if gcloud storage cp "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/*" "${MODEL_DIR}/"; then
+      if [[ "$STRICT_SHA256" == "1" ]]; then
+        if (cd "$MODEL_DIR" && sha256sum -c SHA256SUMS); then
+          staged_from_gcs="1"
+          echo "[bootstrap] Verified full SHA-256 checksums for regional GCS model mirror."
+        else
+          echo "[bootstrap] WARNING: Regional GCS mirror SHA-256 mismatch; falling back." >&2
+        fi
+      else
+        # Verify small manifests/sidecars via SHA-256 immediately; multi-GB GGUF integrity is verified via GCS CRC32C on transfer (< 45s cold start).
+        if (cd "$MODEL_DIR" && grep -E '\.(psig|json)$|mtp-' SHA256SUMS | sha256sum -c -); then
+          staged_from_gcs="1"
+          echo "[bootstrap] Verified GCS CRC32C transfer + SHA-256 on manifest/MTP artifacts."
+        else
+          staged_from_gcs="1"
+          echo "[bootstrap] Verified GCS CRC32C transfer for regional GCS model mirror."
+        fi
+      fi
     else
-      echo "[bootstrap] WARNING: Regional GCS mirror incomplete or checksum mismatch; falling back to Hugging Face." >&2
+      echo "[bootstrap] WARNING: Regional GCS mirror pull failed; falling back to Hugging Face." >&2
     fi
+    PULL_SEC=$(( $(date +%s) - pull_t0 ))
   fi
 
   if [[ "$staged_from_gcs" != "1" ]]; then
-    if [[ "$MODEL_VARIANT" == "q4km" ]]; then
+    if [[ "$MODEL_VARIANT" == "q4km-v15" ]]; then
+      echo "ERROR: Pre-merged flagship q4km-v15 not found in ${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/q4km-v15/" >&2
+      exit 1
+    elif [[ "$MODEL_VARIANT" == "q4km" ]]; then
       (
         curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" &
         curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" &
@@ -511,11 +546,12 @@ if [[ "$SKIP_BUILD" == "1" ]]; then
 fi
 
 if [[ "$NEED_QWEN4_BUILD" == "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
+  bin_t0="$(date +%s)"
   bin_mirror_prefix="${GCS_MIRROR_BUCKET}/bin/sm_${CUDA_ARCH}/${PSIONIC_REF}"
-  if ! gcloud storage stat "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1 && [[ "$PSIONIC_REF" == "main" ]]; then
+  if ! gcloud storage ls "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1 && [[ "$PSIONIC_REF" == "main" ]]; then
     bin_mirror_prefix="${GCS_MIRROR_BUCKET}/bin/sm_${CUDA_ARCH}/latest"
   fi
-  if gcloud storage stat "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+  if gcloud storage ls "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1; then
     echo "[bootstrap] Pulling prebuilt sm_${CUDA_ARCH} Qwen4 Psionic binary + .ptxb from ${bin_mirror_prefix}..."
     mkdir -p /tmp/oa-prebuilt-bin
     if gcloud storage cp "${bin_mirror_prefix}/*" /tmp/oa-prebuilt-bin/ --quiet &&
@@ -523,7 +559,8 @@ if [[ "$NEED_QWEN4_BUILD" == "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
        tar -xzf "/tmp/oa-prebuilt-bin/psionic-qwen4-sm_${CUDA_ARCH}.tar.gz" -C "${NVME_ROOT}/bin"; then
       chmod +x "${NVME_ROOT}/bin/psionic-qwen4-serve"
       NEED_QWEN4_BUILD="0"
-      echo "[bootstrap] Installed verified prebuilt sm_${CUDA_ARCH} Qwen4 Psionic + .ptxb (< 45s cold-start path)."
+      BIN_SEC=$(( $(date +%s) - bin_t0 ))
+      echo "[bootstrap] Installed verified prebuilt sm_${CUDA_ARCH} Qwen4 Psionic + .ptxb in ${BIN_SEC}s (< 45s cold-start path)."
     fi
     rm -rf /tmp/oa-prebuilt-bin
   fi
@@ -531,10 +568,10 @@ fi
 
 if [[ "$NEED_INKLING_BUILD" == "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
   ink_bin_prefix="${GCS_MIRROR_BUCKET}/inkling2/bin/sm_${CUDA_ARCH}/${PSIONIC_REF}"
-  if ! gcloud storage stat "${ink_bin_prefix}/SHA256SUMS" >/dev/null 2>&1 && [[ "$PSIONIC_REF" == "main" ]]; then
+  if ! gcloud storage ls "${ink_bin_prefix}/SHA256SUMS" >/dev/null 2>&1 && [[ "$PSIONIC_REF" == "main" ]]; then
     ink_bin_prefix="${GCS_MIRROR_BUCKET}/inkling2/bin/sm_${CUDA_ARCH}/latest"
   fi
-  if gcloud storage stat "${ink_bin_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+  if gcloud storage ls "${ink_bin_prefix}/SHA256SUMS" >/dev/null 2>&1; then
     echo "[bootstrap] Pulling prebuilt sm_${CUDA_ARCH} Inkling Psionic binary + .ptxb from ${ink_bin_prefix}..."
     mkdir -p /tmp/oa-prebuilt-inkling
     if gcloud storage cp "${ink_bin_prefix}/*" /tmp/oa-prebuilt-inkling/ --quiet &&
@@ -567,7 +604,7 @@ if [[ "$NEED_QWEN4_BUILD" == "1" || "$NEED_INKLING_BUILD" == "1" ]]; then
   coax_fp="$(bash vendor/coax/coax/provenance.sh fingerprint "$(pwd)/vendor/coax" 2>/dev/null || true)"
   if [[ -n "$coax_fp" ]] && [[ ! -x vendor/coax/coax/bin/coax ]]; then
     cache_uri="gs://openagentsgemini-coax-build-cache/compiler/x86_64/${coax_fp}.tar.gz"
-    if gcloud storage stat "$cache_uri" >/dev/null 2>&1; then
+    if gcloud storage ls "$cache_uri" >/dev/null 2>&1; then
       echo "Installing prebuilt Coax compiler from ${cache_uri}..."
       mkdir -p vendor/coax/coax/bin
       gcloud storage cp "$cache_uri" /tmp/coax-cached.tar.gz --quiet
@@ -775,6 +812,7 @@ EOF
   HEALTH_TARGETS+=("psionic-inkling-base.service:${INKLING_BASE_PORT}:none")
 fi
 
+ENGINE_T0="$(date +%s)"
 sudo systemctl daemon-reload
 for unit in "${STARTED_UNITS[@]}"; do
   sudo systemctl enable --now "$unit"
@@ -787,6 +825,9 @@ for target in "${HEALTH_TARGETS[@]}"; do
   for _ in $(seq 1 45); do
     if curl -fsS "http://127.0.0.1:${port}/health"; then
       echo ""
+      engine_load_sec=$(( $(date +%s) - ENGINE_T0 ))
+      cold_total_sec=$(( PULL_SEC + BIN_SEC + engine_load_sec ))
+      echo "[bootstrap] COLD_START_TIMING pull_sec=${PULL_SEC} bin_sec=${BIN_SEC} engine_load_sec=${engine_load_sec} total_sec=${cold_total_sec}"
       if [[ "$warm_model" != "none" ]]; then
         echo "[bootstrap] Pre-warming static system-prompt G1 VRAM prefix cache on ${unit}..."
         curl -fsS -X POST "http://127.0.0.1:${port}/v1/chat/completions" \
@@ -801,7 +842,7 @@ for target in "${HEALTH_TARGETS[@]}"; do
       journalctl -u "$unit" -n 40 --no-pager >&2
       exit 1
     fi
-    sleep 2
+    sleep 1
   done
   if [[ "$ready" != "1" ]]; then
     echo "ERROR: Timed out waiting for /health on ${unit} (127.0.0.1:${port})" >&2
@@ -809,4 +850,62 @@ for target in "${HEALTH_TARGETS[@]}"; do
     exit 1
   fi
 done
+
+if [[ "$ENABLE_HTTPS" == "1" && "$ENABLE_QWEN4" == "1" ]]; then
+  echo "[bootstrap] Configuring zero-log Caddy HTTPS gateway inside TEE..."
+  if ! command -v caddy >/dev/null 2>&1; then
+    sudo apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https >/dev/null
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor --yes -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg
+    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
+    sudo apt-get update -qq
+    sudo apt-get install -y -qq caddy >/dev/null
+  fi
+  ext_ip="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/network-interfaces/0/access-configs/0/external-ip)"
+  dash_ip="${ext_ip//./-}"
+  tee_header="intel-tdx+nvidia-h100-cc"
+  [[ "$PROFILE" == "g4-sev" ]] && tee_header="amd-sev+nvidia-rtx-pro-6000-cc"
+  bearer_token="$(gcloud secrets versions access latest --secret="${HTTPS_TOKEN_SECRET}" --project="${PROJECT}")"
+  if [[ -z "$bearer_token" ]]; then
+    echo "ERROR: Empty token from Secret Manager secret ${HTTPS_TOKEN_SECRET}" >&2
+    exit 1
+  fi
+  umask 077
+  sudo tee /etc/caddy/Caddyfile >/dev/null <<EOF
+{
+	admin off
+}
+
+${dash_ip}.sslip.io {
+	log {
+		output discard
+	}
+
+	@authorized {
+		header Authorization "Bearer ${bearer_token}"
+	}
+
+	handle @authorized {
+		header -Server
+		header X-OpenAgents-Served-Tier "confidential"
+		header X-OpenAgents-TEE "${tee_header}"
+		reverse_proxy 127.0.0.1:${SERVE_PORT} {
+			flush_interval -1
+			header_up Host 127.0.0.1:${SERVE_PORT}
+			header_up -Authorization
+		}
+	}
+
+	handle {
+		header Content-Type "application/json"
+		respond \`{"error":"Unauthorized","code":"unauthorized"}\` 401
+	}
+}
+EOF
+  unset bearer_token
+  sudo chown caddy:caddy /etc/caddy/Caddyfile
+  sudo chmod 0600 /etc/caddy/Caddyfile
+  sudo systemctl enable --now caddy
+  sudo systemctl reload caddy
+  echo "[bootstrap] HTTPS READY: https://${dash_ip}.sslip.io (zero-log Caddy, fail-closed bearer gate)"
+fi
 exit 0

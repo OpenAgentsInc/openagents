@@ -44,8 +44,8 @@ esac
 
 if [[ -n "$MODEL_VARIANT" ]]; then
   case "$MODEL_VARIANT" in
-    q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
-    *) echo "ERROR: --model-variant must be q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+    q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
+    *) echo "ERROR: --model-variant must be q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
   esac
 fi
 

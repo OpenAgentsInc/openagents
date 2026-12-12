@@ -19,6 +19,7 @@ PROVISIONING_MODEL="FLEX_START"
 MAX_RUN_DURATION="604800s"
 REQUEST_VALID_FOR="90s"
 BOOT_DISK_SIZE="200GB"
+NETWORK_TAGS="oa-conf-gpu-https"
 IMAGE_FAMILY="ubuntu-2404-lts-amd64"
 IMAGE_PROJECT="ubuntu-os-cloud"
 DRY_RUN="0"
@@ -37,8 +38,9 @@ Options:
                                  g4-sev   : g4-standard-48 (AMD SEV + 1x RTX PRO 6000 96GB)
                                  auto     : tries US h100-tdx zones, then US g4-sev zones
   --engine ENGINE              qwen4 (default) | inkling | inkling-dual | co-resident
-  --model-variant VARIANT      q4km | iq2xs | inkling-mini | inkling-base | inkling-dual
+  --model-variant VARIANT      q4km-v15 | q4km | iq2xs | inkling-mini | inkling-base | inkling-dual
   --zones "z1 z2 ..."          Space-separated zone list override
+  --tags TAGS                  Comma-separated GCE firewall tags (default: oa-conf-gpu-https; "none" to omit)
   --provisioning-model MODEL   FLEX_START | SPOT (default: FLEX_START)
   --max-run-duration DUR       VM lifetime cap (default: 604800s = 7 days; FLEX_START max 7d)
   --request-valid-for DUR      FLEX_START queue wait per zone (90s..7200s, default: 90s)
@@ -57,6 +59,7 @@ while [[ $# -gt 0 ]]; do
     --engine)             ENGINE="$2"; shift 2 ;;
     --model-variant)      MODEL_VARIANT="$2"; shift 2 ;;
     --zones)              ZONES_OVERRIDE="$2"; shift 2 ;;
+    --tags)               NETWORK_TAGS="$2"; shift 2 ;;
     --provisioning-model) PROVISIONING_MODEL="$2"; shift 2 ;;
     --max-run-duration)   MAX_RUN_DURATION="$2"; shift 2 ;;
     --request-valid-for)  REQUEST_VALID_FOR="$2"; shift 2 ;;
@@ -81,8 +84,8 @@ esac
 
 if [[ -n "$MODEL_VARIANT" ]]; then
   case "$MODEL_VARIANT" in
-    q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
-    *) echo "ERROR: --model-variant must be q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+    q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
+    *) echo "ERROR: --model-variant must be q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
   esac
 fi
 
@@ -154,6 +157,10 @@ for entry in "${CANDIDATES[@]}"; do
     --scopes=cloud-platform
     --labels="purpose=confidential-inference,owner=openagents,profile=${cand_profile},engine=${ENGINE}"
   )
+
+  if [[ -n "$NETWORK_TAGS" && "$NETWORK_TAGS" != "none" ]]; then
+    cmd+=(--tags="$NETWORK_TAGS")
+  fi
 
   if [[ "$PROVISIONING_MODEL" == "FLEX_START" ]]; then
     cmd+=(--request-valid-for-duration="$REQUEST_VALID_FOR")
