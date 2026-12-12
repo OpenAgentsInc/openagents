@@ -4,6 +4,8 @@
   "subhead": "OpenAgents builds open models, fast inference, and coding agents.",
   "navLinks": [
     { "label": "Models", "href": "/models" },
+    { "label": "Playground", "href": "/playground" },
+    { "label": "Swarm", "href": "/swarm" },
     { "label": "Docs", "href": "/docs", "native": true },
     { "label": "Pricing", "href": "/pricing", "native": true },
     { "label": "Download", "href": "/download" }

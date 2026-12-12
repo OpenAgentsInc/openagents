@@ -1,9 +1,12 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
-import { ExternalLink, Icon } from "@openagentsinc/ui"
+import { ExternalLink, Icon, RingGlyph } from "@openagentsinc/ui"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 import modelsContent from "../content/models.json" with { type: "json" }
+
+const shortBtmh = (btmh: string): string =>
+  btmh.length > 26 ? `${btmh.slice(0, 22)}...${btmh.slice(-4)}` : btmh
 
 interface ModelMetaLink {
   readonly label: string
@@ -80,8 +83,25 @@ export const ModelsPage = Html.component({
                         h.span.class("oa-models-row-cat").children(entry.category)
                       ),
                       h.p.class("oa-models-row-desc").children(entry.tagline),
-                      h.div.class("oa-models-row-id").children(
-                        h.code.class("oa-models-code-pill").children(entry.primaryId)
+                      h.div.class("oa-models-row-id flex flex-wrap items-center gap-2").children(
+                        h.code.class("oa-models-code-pill").children(entry.primaryId),
+                        "swarm" in entry && entry.swarm !== undefined
+                          ? h.span
+                              .class("inline-flex items-center gap-1.5 text-[12px] text-[var(--oa-ink-muted)]")
+                              .attrs({
+                                title: entry.swarm.btmh,
+                                "data-testid": `model-row-bep52-${entry.slug}`
+                              })
+                              .children(
+                                RingGlyph(h, {
+                                  state: "semantic",
+                                  tone: "ok",
+                                  size: 10,
+                                  decorative: true
+                                }),
+                                h.code.class("oa-models-code-pill").children(shortBtmh(entry.swarm.btmh))
+                              )
+                          : null
                       )
                     ),
                     h.div.class("oa-models-row-meta").children(

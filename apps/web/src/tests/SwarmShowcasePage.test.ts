@@ -1,0 +1,202 @@
+// @vitest-environment happy-dom
+import { assert, describe, it } from "@effect/vitest"
+import { Effect } from "effect"
+import { HtmlPlay } from "effect/ui/html/testing"
+import { Locator, TestHost } from "effect/ui/testing"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { SITE_LOGIN_LINK, SITE_NAV_LINKS } from "@openagentsinc/shared/site-chrome.ts"
+import landerContent from "../client/content/lander.json" with { type: "json" }
+import modelsContent from "../client/content/models.json" with { type: "json" }
+import swarmContent from "../client/content/swarm.json" with { type: "json" }
+import { findModelBySlug, ModelDetailPage } from "../client/pages/ModelDetailPage.ts"
+import {
+  filterSwarmCatalogEntries,
+  SwarmShowcasePage
+} from "../client/pages/SwarmShowcasePage.ts"
+
+const FORBIDDEN_V1_CRYPTO_RE = /\b(sats?|msat|bitcoin|btc|lightning|wallet)\b/i
+
+describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 52", () => {
+  it("keeps SITE_NAV_LINKS and lander.json 100% unified with Playground and Swarm", () => {
+    const expected = [
+      { label: "Models", href: "/models" },
+      { label: "Playground", href: "/playground" },
+      { label: "Swarm", href: "/swarm" },
+      { label: "Docs", href: "/docs" },
+      { label: "Pricing", href: "/pricing" },
+      { label: "Download", href: "/download" }
+    ]
+    assert.deepStrictEqual(
+      SITE_NAV_LINKS.map((l) => ({ label: l.label, href: l.href })),
+      expected
+    )
+    assert.deepStrictEqual(
+      landerContent.navLinks.map((l) => ({ label: l.label, href: l.href })),
+      expected
+    )
+    assert.strictEqual(SITE_LOGIN_LINK.label, "Log in")
+    assert.strictEqual(landerContent.loginLabel, "Log in")
+
+    const swarmRoute = AppRoute.Swarm()
+    assert.strictEqual(swarmRoute._tag, "Swarm")
+  })
+
+  it("enforces v1.0 USD-only copy (zero sats/Bitcoin/Lightning/Wallet) across lander, models, and swarm content", () => {
+    for (const [name, payload] of [
+      ["lander.json", landerContent],
+      ["models.json", modelsContent],
+      ["swarm.json", swarmContent]
+    ] as const) {
+      const serialized = JSON.stringify(payload)
+      assert.notMatch(
+        serialized,
+        FORBIDDEN_V1_CRYPTO_RE,
+        `${name} must not contain retired crypto/wallet terms in v1.0 UI`
+      )
+      assert.notMatch(serialized, /\bSign[ -][Ii]n\b/, `${name} must use "Log in", never "Sign in"`)
+    }
+  })
+
+  it("resolves open-weight model slugs including qwen4-35b-a3b alias and verified BEP 52 metadata", () => {
+    for (const slug of ["qwen4-35b-a3b", "psionic-qwen-4", "inkling-2-mini", "inkling-2-mini-base"]) {
+      const entry = findModelBySlug(slug)
+      assert.isNotNull(entry, `Expected model entry for slug "${slug}"`)
+      assert.isTrue(
+        entry !== null && "swarm" in entry && entry.swarm !== undefined,
+        `Expected BEP 52 swarm metadata on "${slug}"`
+      )
+      if (entry !== null && "swarm" in entry && entry.swarm !== undefined) {
+        assert.isTrue(entry.swarm.btmh.startsWith("urn:btmh:1220"))
+        assert.isTrue(entry.swarm.playgroundHref.startsWith("/playground?model="))
+        assert.isTrue(entry.swarm.seedHref.startsWith("openagents://swarm/seed?btmh="))
+      }
+    }
+  })
+
+  it("filters BEP 52 catalog entries by category and btmh substring", () => {
+    const all = swarmContent.catalog.entries
+    assert.strictEqual(filterSwarmCatalogEntries(all, "all", "").length, 5)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "Reasoning", "").length, 1)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "Coding", "").length, 2)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "Adapters", "").length, 2)
+    const byBtmh = filterSwarmCatalogEntries(all, "all", "1220a70bc880")
+    assert.strictEqual(byBtmh.length, 1)
+    assert.strictEqual(byBtmh[0]?.id, "qwen4-35b-a3b")
+  })
+
+  it.effect(
+    "renders /swarm dual-graph toggle (SplineGraph <-> PirateFaceSwarmPyramid), 4-card BentoGrid, and live filterable BEP 52 catalog",
+    () =>
+      Effect.gen(function*() {
+        const originalFetch = globalThis.fetch
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          const url = String(input)
+          if (url.includes("/api/mesh/overview")) {
+            return new Response(
+              JSON.stringify({
+                authenticated: false,
+                onlineNodes: 18,
+                hostedPylons: 4,
+                seededModels: 5
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          if (url.includes("/api/mesh/pirateface/by-sha256")) {
+            return new Response(JSON.stringify({ seeders: 14 }), {
+              status: 200,
+              headers: { "content-type": "application/json" }
+            })
+          }
+          return new Response("{}", { status: 404 })
+        }) as typeof fetch
+
+        try {
+          const play = yield* HtmlPlay.make(SwarmShowcasePage, {})
+          yield* TestHost.settle
+
+          yield* play.expect(Locator.testId("swarm-showcase-page")).toExist()
+          yield* play.expect(Locator.testId("landing-nav-playground")).toExist()
+          yield* play.expect(Locator.testId("landing-nav-swarm")).toExist()
+          yield* play.expect(Locator.testId("swarm-planes-graph-wrap")).toExist()
+          yield* play.expect(Locator.testId("swarm-bento-grid")).toExist()
+          yield* play.expect(Locator.testId("swarm-bento-planes")).toExist()
+          yield* play.expect(Locator.testId("swarm-bento-bep52")).toExist()
+          yield* play.expect(Locator.testId("swarm-bento-earn")).toExist()
+          yield* play.expect(Locator.testId("swarm-bento-forge")).toExist()
+          yield* play.expect(Locator.testId("swarm-catalog-row-qwen4-35b-a3b")).toExist()
+
+          yield* play
+            .expect(Locator.testId("swarm-seeders-qwen4-35b-a3b"))
+            .toHaveText(/14 seeders/)
+          yield* play
+            .expect(Locator.testId("swarm-summary-strip"))
+            .toHaveText(/18 online/)
+          const pageText = play.root.text()
+          assert.notMatch(pageText, FORBIDDEN_V1_CRYPTO_RE)
+
+          // Click a compute plane node to open InspectorCard
+          yield* play.click(Locator.testId("swarm-planes-graph-node-plane-3"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("swarm-plane-inspector")).toExist()
+          yield* play
+            .expect(Locator.testId("swarm-plane-inspector"))
+            .toHaveText(/18 nodes online/)
+
+          // Toggle to PirateFace weights pyramid mode
+          yield* play.click(Locator.testId("swarm-graph-toggle-pirateface"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("swarm-pirateface-graph-wrap")).toExist()
+          yield* play.expect(Locator.testId("swarm-pirateface-pyramid")).toExist()
+
+          // Filter catalog by Reasoning category
+          yield* play.click(Locator.testId("swarm-catalog-category-Reasoning"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("swarm-catalog-row-qwen4-35b-a3b")).toExist()
+          yield* play.expect(Locator.testId("swarm-catalog-row-inkling-2-mini")).toBeAbsent()
+
+          // Search for non-existent weight shows empty state & clear button restores rows
+          yield* play.type(Locator.testId("swarm-catalog-search"), "nonexistent-weight")
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("swarm-catalog-empty")).toExist()
+          yield* play.click(Locator.testId("swarm-catalog-clear-btn"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("swarm-catalog-row-inkling-2-mini")).toExist()
+        } finally {
+          globalThis.fetch = originalFetch
+        }
+      }).pipe(Effect.provide(TestHost.layer()))
+  )
+
+  it.effect(
+    "renders PirateFace BEP 52 verification strip on /models/qwen4-35b-a3b with graceful offline fallback",
+    () =>
+      Effect.gen(function*() {
+        const originalFetch = globalThis.fetch
+        globalThis.fetch = (async () => new Response("{}", { status: 404 })) as typeof fetch
+
+        try {
+          const play = yield* HtmlPlay.make(ModelDetailPage, { slug: "qwen4-35b-a3b" })
+          yield* TestHost.settle
+
+          yield* play.expect(Locator.testId("model-detail-psionic-qwen-4")).toExist()
+          yield* play.expect(Locator.testId("model-pirateface-strip")).toExist()
+          yield* play.expect(Locator.testId("model-bep52-btmh")).toExist()
+          yield* play.expect(Locator.testId("model-copy-btmh")).toExist()
+          yield* play.expect(Locator.testId("model-swarm-playground-cta")).toExist()
+          yield* play.expect(Locator.testId("model-swarm-seed-cta")).toExist()
+          yield* play
+            .expect(Locator.testId("model-swarm-seeders"))
+            .toHaveText(/BEP 52 Merkle verified/)
+          yield* play
+            .expect(Locator.testId("model-bep52-btmh"))
+            .toHaveText(/urn:btmh:1220a70bc880/)
+
+          const pageText = play.root.text()
+          assert.notMatch(pageText, FORBIDDEN_V1_CRYPTO_RE)
+        } finally {
+          globalThis.fetch = originalFetch
+        }
+      }).pipe(Effect.provide(TestHost.layer()))
+  )
+})

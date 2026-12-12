@@ -1,6 +1,7 @@
-import { Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
+import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { CodeBlock, ExternalLink, Icon } from "@openagentsinc/ui"
+import { CodeBlock, CopyButton, ExternalLink, Icon, RingGlyph } from "@openagentsinc/ui"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 import modelsContent from "../content/models.json" with { type: "json" }
@@ -15,8 +16,99 @@ interface ModelAction {
   readonly external?: boolean | undefined
 }
 
-const findModel = (slug: string): ModelEntry | null =>
-  modelsContent.models.find((m) => m.slug === slug) ?? null
+interface ModelSwarmMetadata {
+  readonly btmh: string
+  readonly piecesRoot: string
+  readonly sha256: string
+  readonly fileName: string
+  readonly sizeLabel: string
+  readonly playgroundHref: string
+  readonly seedHref: string
+}
+
+const getSwarmMetadata = (entry: ModelEntry): ModelSwarmMetadata | null =>
+  "swarm" in entry && entry.swarm !== undefined ? entry.swarm : null
+
+export const findModelBySlug = (slug: string): ModelEntry | null => {
+  const normalized = slug.trim().toLowerCase()
+  for (const model of modelsContent.models) {
+    if (model.slug.toLowerCase() === normalized) return model
+    if ("aliases" in model && Array.isArray(model.aliases)) {
+      if (model.aliases.some((alias) => alias.toLowerCase() === normalized)) {
+        return model
+      }
+    }
+  }
+  return null
+}
+
+const shortBtmh = (btmh: string): string =>
+  btmh.length > 34 ? `${btmh.slice(0, 26)}...${btmh.slice(-6)}` : btmh
+
+const parseLiveSeederCount = (payload: unknown): {
+  readonly seeders: number | null
+  readonly btmh: string | null
+} => {
+  if (typeof payload !== "object" || payload === null) {
+    return { seeders: null, btmh: null }
+  }
+  const rec = payload as Record<string, unknown>
+  const directSeeders =
+    typeof rec["seeders"] === "number" && Number.isFinite(rec["seeders"])
+      ? Math.max(0, Math.floor(rec["seeders"]))
+      : null
+  const directBtmh =
+    typeof rec["btmh"] === "string" && rec["btmh"].trim().length > 0
+      ? rec["btmh"].trim()
+      : null
+  if (directSeeders !== null || directBtmh !== null) {
+    return { seeders: directSeeders, btmh: directBtmh }
+  }
+  const nested =
+    (typeof rec["file"] === "object" && rec["file"] !== null
+      ? (rec["file"] as Record<string, unknown>)
+      : null) ??
+    (Array.isArray(rec["rows"]) &&
+    rec["rows"].length > 0 &&
+    typeof rec["rows"][0] === "object" &&
+    rec["rows"][0] !== null
+      ? (rec["rows"][0] as Record<string, unknown>)
+      : null)
+  if (nested === null) {
+    return { seeders: null, btmh: null }
+  }
+  const nestedSeeders =
+    typeof nested["seeders"] === "number" && Number.isFinite(nested["seeders"])
+      ? Math.max(0, Math.floor(nested["seeders"]))
+      : null
+  const nestedBtmh =
+    typeof nested["btmh"] === "string" && nested["btmh"].trim().length > 0
+      ? nested["btmh"].trim()
+      : null
+  return { seeders: nestedSeeders, btmh: nestedBtmh }
+}
+
+const fetchLiveSeederStats = (sha256: string) =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      if (typeof fetch !== "function") {
+        return { seeders: null as number | null, btmh: null as string | null }
+      }
+      const res = await fetch(
+        `/api/mesh/pirateface/by-sha256?sha256=${encodeURIComponent(sha256)}`,
+        {
+          headers: { accept: "application/json" },
+          signal
+        }
+      )
+      if (!res.ok) {
+        return { seeders: null as number | null, btmh: null as string | null }
+      }
+      const body: unknown = await res.json()
+      return parseLiveSeederCount(body)
+    },
+    catch: () => ({ seeders: null as number | null, btmh: null as string | null })
+  }).pipe(Effect.orElseSucceed(() => ({ seeders: null as number | null, btmh: null as string | null })))
 
 const renderAction = <Msg>(h: Html.H<Msg>, action: ModelAction) => {
   const cls = action.primary === true ? "oa-landing-btn-primary" : "oa-landing-btn-secondary"
@@ -38,19 +130,70 @@ const renderAction = <Msg>(h: Html.H<Msg>, action: ModelAction) => {
     .children(action.label)
 }
 
+const ModelDetailModelSchema = Schema.Struct({
+  hydratedSha256: Schema.NullOr(Schema.String),
+  liveSeeders: Schema.NullOr(Schema.Number),
+  liveBtmh: Schema.NullOr(Schema.String)
+})
+
+const ModelDetailMessage = UiSchema.TaggedEnum({
+  LoadedSwarmStats: {
+    sha256: Schema.String,
+    seeders: Schema.NullOr(Schema.Number),
+    btmh: Schema.NullOr(Schema.String)
+  }
+})
+
+const formatSeederStatus = (seeders: number | null): string => {
+  if (seeders === null) return modelsContent.ui.swarmVerifiedFallback
+  if (seeders === 1) return "1 live seeder"
+  return `${seeders.toLocaleString("en-US")} live seeders`
+}
+
 export const ModelDetailPage = Html.component({
   name: "ModelDetailPage",
   props: Schema.Struct({
     slug: Schema.String
   }),
-  model: Schema.Struct({}),
-  message: Schema.Never
+  model: ModelDetailModelSchema,
+  message: ModelDetailMessage
 }).make({
-  init: () => ({}),
-  update: {},
-  view: (h) => {
+  init: () => ({
+    hydratedSha256: null,
+    liveSeeders: null,
+    liveBtmh: null
+  }),
+  subscriptions: ({ model, props }) => {
+    if (typeof window === "undefined") return []
+    const entry = findModelBySlug(props.slug)
+    const swarm = entry !== null ? getSwarmMetadata(entry) : null
+    if (swarm === null || model.hydratedSha256 === swarm.sha256) return []
+    return [
+      Subscription.make(
+        `model-detail/pirateface:${swarm.sha256}`,
+        Stream.fromEffect(fetchLiveSeederStats(swarm.sha256)).pipe(
+          Stream.map((stats) =>
+            ModelDetailMessage.LoadedSwarmStats({
+              sha256: swarm.sha256,
+              seeders: stats.seeders,
+              btmh: stats.btmh
+            })
+          )
+        )
+      )
+    ]
+  },
+  update: {
+    LoadedSwarmStats: ($, { sha256, seeders, btmh }) =>
+      $.evolve({
+        hydratedSha256: sha256,
+        liveSeeders: seeders,
+        liveBtmh: btmh
+      })
+  },
+  view: (h, model) => {
     const props = h.props
-    const entry = findModel(props.slug)
+    const entry = findModelBySlug(props.slug)
     const header = LandingHeader(h, {
       brandName: landerContent.brandName,
       navLinks: landerContent.navLinks,
@@ -94,6 +237,13 @@ export const ModelDetailPage = Html.component({
     }
 
     const benchmarks = "benchmarks" in entry ? entry.benchmarks : null
+    const swarm = getSwarmMetadata(entry)
+    const resolvedBtmh =
+      swarm !== null && model.hydratedSha256 === swarm.sha256 && model.liveBtmh !== null
+        ? model.liveBtmh
+        : (swarm?.btmh ?? null)
+    const resolvedSeeders =
+      swarm !== null && model.hydratedSha256 === swarm.sha256 ? model.liveSeeders : null
 
     return h.div
       .class("oa-landing-page")
@@ -115,6 +265,117 @@ export const ModelDetailPage = Html.component({
                 ...entry.actions.map((action) => renderAction(h, action))
               )
             ),
+            swarm !== null && resolvedBtmh !== null
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ "data-testid": "model-pirateface-strip" })
+                  .children(
+                    h.div.class("flex flex-wrap items-center justify-between gap-3 mb-5").children(
+                      h.div.class("inline-flex items-center gap-2").children(
+                        RingGlyph(h, {
+                          state: "semantic",
+                          tone: "ok",
+                          size: 10,
+                          label: "Verified"
+                        }),
+                        h.h2
+                          .class("oa-models-section-heading m-0")
+                          .children(modelsContent.ui.swarmHeading)
+                      ),
+                      h.a
+                        .class("oa-dl-meta-link")
+                        .attrs({ href: "/swarm", "data-testid": "model-swarm-link" })
+                        .children("Open swarm")
+                    ),
+                    h.dl.class("oa-models-spec-list").children(
+                      h.div.key("bep52-root").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.swarmRootLabel),
+                        h.dd
+                          .class("oa-models-spec-value flex flex-wrap items-center gap-2")
+                          .children(
+                            h.code
+                              .class("oa-models-code-pill")
+                              .attrs({
+                                title: resolvedBtmh,
+                                "data-testid": "model-bep52-btmh"
+                              })
+                              .children(shortBtmh(resolvedBtmh)),
+                            CopyButton(h, {
+                              key: `copy-btmh-${entry.slug}`,
+                              props: {
+                                copyValue: resolvedBtmh,
+                                label: modelsContent.ui.swarmCopyLabel,
+                                copiedLabel: modelsContent.ui.swarmCopiedLabel,
+                                size: "sm",
+                                variant: "outline",
+                                ariaLabel: "Copy BEP 52 root",
+                                testId: "model-copy-btmh"
+                              }
+                            })
+                          )
+                      ),
+                      h.div.key("swarm-status").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.swarmStatusLabel),
+                        h.dd
+                          .class("oa-models-spec-value inline-flex items-center gap-2")
+                          .attrs({ "data-testid": "model-swarm-seeders" })
+                          .children(
+                            RingGlyph(h, {
+                              state:
+                                resolvedSeeders !== null && resolvedSeeders > 0
+                                  ? "semantic"
+                                  : "idle",
+                              tone: "ok",
+                              size: 10,
+                              decorative: true
+                            }),
+                            h.span(formatSeederStatus(resolvedSeeders))
+                          )
+                      ),
+                      h.div.key("swarm-artifact").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.swarmArtifactLabel),
+                        h.dd
+                          .class("oa-models-spec-value flex flex-wrap items-center gap-2")
+                          .children(
+                            h.code.class("oa-models-code-pill").children(swarm.fileName),
+                            h.span
+                              .class("text-[13px] text-[var(--oa-ink-muted)]")
+                              .children(swarm.sizeLabel)
+                          )
+                      )
+                    ),
+                    h.div.class("oa-models-actions").children(
+                      h.a
+                        .class("oa-landing-btn-secondary")
+                        .attrs({
+                          href: swarm.playgroundHref,
+                          "data-testid": "model-swarm-playground-cta"
+                        })
+                        .children(modelsContent.ui.tryPlaygroundLabel),
+                      h.a
+                        .class("oa-landing-btn-secondary")
+                        .attrs({
+                          href: swarm.seedHref,
+                          "data-native-nav": "true",
+                          "data-testid": "model-swarm-seed-cta"
+                        })
+                        .children(modelsContent.ui.seedDesktopLabel),
+                      h.a
+                        .class("oa-dl-meta-link")
+                        .attrs({
+                          href: "/download",
+                          "data-testid": "model-swarm-download-link"
+                        })
+                        .children(modelsContent.ui.downloadDesktopLabel)
+                    )
+                  )
+              : null,
             h.section.class("oa-models-section").children(
               h.h2.class("oa-models-section-heading").children(modelsContent.ui.specsHeading),
               h.dl.class("oa-models-spec-list").children(
@@ -132,7 +393,9 @@ export const ModelDetailPage = Html.component({
             ),
             benchmarks !== null
               ? h.section.class("oa-models-section").children(
-                  h.h2.class("oa-models-section-heading").children(modelsContent.ui.benchmarksHeading),
+                  h.h2
+                    .class("oa-models-section-heading")
+                    .children(modelsContent.ui.benchmarksHeading),
                   h.div.class("oa-models-table-wrap").children(
                     h.table.class("oa-models-table").children(
                       h.thead.children(
@@ -187,9 +450,7 @@ export const ModelDetailPage = Html.component({
                 h.table.class("oa-models-table").children(
                   h.thead.children(
                     h.tr.children(
-                      ...entry.variants.columns.map((col) =>
-                        h.th.key(col).children(col)
-                      )
+                      ...entry.variants.columns.map((col) => h.th.key(col).children(col))
                     )
                   ),
                   h.tbody.children(

@@ -3,6 +3,7 @@
   "subtitle": "Open-weight Psionic models, hardware-attested Confidential Cloud, and unified API routing.",
   "metaLinks": [
     { "label": "Playground", "href": "/playground" },
+    { "label": "Swarm", "href": "/swarm" },
     { "label": "Quickstart", "href": "/docs/quickstart", "native": true },
     { "label": "Confidential Cloud", "href": "/docs/models/confidential-cloud", "native": true },
     { "label": "REST API v1", "href": "/docs/api", "native": true },
@@ -16,6 +17,16 @@
     "usageHeading": "Quick usage",
     "variantsHeading": "Deployments and variants",
     "deploymentsHeading": "Deployment modes",
+    "swarmHeading": "PirateFace swarm",
+    "swarmRootLabel": "BEP 52 root",
+    "swarmStatusLabel": "Swarm status",
+    "swarmArtifactLabel": "Verified artifact",
+    "swarmCopyLabel": "Copy btmh",
+    "swarmCopiedLabel": "Copied",
+    "swarmVerifiedFallback": "BEP 52 Merkle verified",
+    "tryPlaygroundLabel": "Try in Playground",
+    "seedDesktopLabel": "Seed in Desktop",
+    "downloadDesktopLabel": "Download Desktop",
     "notFoundTitle": "Model not found",
     "notFoundBody": "Browse the current OpenAgents model catalog.",
     "notFoundCta": "All models"
@@ -37,18 +48,29 @@
   "models": [
     {
       "slug": "psionic-qwen-4",
+      "aliases": ["qwen4-35b-a3b"],
       "name": "Psionic Qwen 4 Abliterated",
       "category": "Reasoning · Open weights",
       "primaryId": "confidential/psionic-qwen4",
       "tagline": "35B-A3B open-weight MoE with surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
       "summary": "Psionic Qwen 4 isolates refusal alignment strictly to middle layers L11–L24 while leaving the 26 outer layers bit-exact, preserving tool schema discipline, 0.0% prompt-injection ASR, and zero multi-turn drift.",
+      "swarm": {
+        "btmh": "urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
+        "piecesRoot": "4ed7fffbcfad2109049cc95793d623f4616a538e3900d0d7421fc8d84ab7f3ac",
+        "sha256": "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+        "fileName": "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+        "sizeLabel": "24.5 GB · 2 shards",
+        "playgroundHref": "/playground?model=confidential%2Fpsionic-qwen4",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
+      },
       "highlights": [
         { "label": "Context", "value": "1M tokens" },
         { "label": "Throughput", "value": "111.6 tok/s H100 CC" },
         { "label": "Architecture", "value": "35B-A3B MoE" }
       ],
       "actions": [
-        { "label": "Try in Chat", "href": "/chat", "primary": true },
+        { "label": "Try in Playground", "href": "/playground?model=confidential%2Fpsionic-qwen4", "primary": true },
+        { "label": "Try in Chat", "href": "/chat" },
         { "label": "Model docs", "href": "/docs/models/psionic-qwen-4", "native": true },
         { "label": "Release post", "href": "/blog/introducing-psionic-qwen-4-abliterated" }
       ],
@@ -100,13 +122,23 @@
       "primaryId": "inkling-2-mini",
       "tagline": "26.4B MoE / 3.4B active 3x looped coding model tuned for fast, zero-auth local execution on 12 GB–32 GB Macs and 8 GB CUDA GPUs.",
       "summary": "Inkling 2 Mini powers local Agent Q out of the box inside OpenAgents Desktop with automatic hardware-matched quantization, optional DSpark MTP speculative drafting (+640 MB), and uncensored LoRA or Maple Attention overlays.",
+      "swarm": {
+        "btmh": "urn:btmh:1220d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727",
+        "piecesRoot": "df73a7d7d3d31c69e89d164170d70f5b92bf5a716b81ffe3b6480e48d0daade5",
+        "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+        "fileName": "Inkling-2-Mini-IQ4_NL.gguf",
+        "sizeLabel": "17.6 GB · IQ4_NL",
+        "playgroundHref": "/playground?model=inkling-2-mini-64k",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727&name=Inkling-2-Mini"
+      },
       "highlights": [
         { "label": "Active params", "value": "3.4B / 26.4B MoE" },
         { "label": "Hardware", "value": "12 GB Mac / 8 GB CUDA" },
         { "label": "Local cost", "value": "$0.00 offline" }
       ],
       "actions": [
-        { "label": "Download Desktop", "href": "/download", "primary": true },
+        { "label": "Try in Playground", "href": "/playground?model=inkling-2-mini-64k", "primary": true },
+        { "label": "Download Desktop", "href": "/download" },
         { "label": "Desktop & CLI docs", "href": "/docs/desktop", "native": true },
         { "label": "Weights on Hugging Face", "href": "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF", "external": true }
       ],
@@ -131,6 +163,52 @@
           ["inkling-2-mini-uncensored-iq2m", "AD-IQ2_M", "8.7 GB", "12 GB Mac / 8 GB CUDA"],
           ["inkling-2-mini-uncensored-lora", "IQ4_NL + LoRA", "+44 MB", "Overlay on base IQ4_NL"],
           ["inkling-2-mini-uncensored-maple", "IQ4_NL + Maple", "+2.3 GB", "Attention overlay on base IQ4_NL"]
+        ]
+      }
+    },
+    {
+      "slug": "inkling-2-mini-base",
+      "name": "Inkling 2 Mini Base",
+      "category": "Completions · Open weights",
+      "primaryId": "inkling-2-mini-base",
+      "tagline": "Raw 512K base-model completions with token logprobs, stop sequences, and BEP 52 verified weights for research and LoRA forging.",
+      "summary": "Inkling 2 Mini Base exposes the un-chat-formatted 26.4B MoE / 3.4B active 3x looped checkpoint on /v1/completions and local Metal/CUDA runtimes for fill-in-the-middle, logprob inspection, and Surgical LoRA training.",
+      "swarm": {
+        "btmh": "urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351",
+        "piecesRoot": "b34af5ca1dbd7d1da80f43b1d8daa84752dbc22d3edc538ceb35b4d3034b25a9",
+        "sha256": "36e99f1f56ca33cb356f19d7e3822938f65af1cde978ad13170238928d4c955f",
+        "fileName": "Inkling-2-Mini-Uncensored-AD-Q4_K.gguf",
+        "sizeLabel": "16.5 GB · AD-Q4_K",
+        "playgroundHref": "/playground?model=inkling-2-mini-base",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351&name=Inkling-2-Mini-Base"
+      },
+      "highlights": [
+        { "label": "Context", "value": "512K tokens" },
+        { "label": "Throughput", "value": "190 tok/s" },
+        { "label": "Endpoint", "value": "/v1/completions" }
+      ],
+      "actions": [
+        { "label": "Try in Playground", "href": "/playground?model=inkling-2-mini-base", "primary": true },
+        { "label": "Download Desktop", "href": "/download" },
+        { "label": "Explore Swarm", "href": "/swarm" }
+      ],
+      "specs": [
+        { "label": "API model ID", "value": "inkling-2-mini-base", "mono": true },
+        { "label": "Endpoint", "value": "POST https://openagents.com/api/v1/completions", "mono": true },
+        { "label": "Architecture", "value": "26.4B MoE / 3.4B active, 3x looped base checkpoint" },
+        { "label": "Context window", "value": "512,000 tokens with top-5 token logprobs" },
+        { "label": "Distribution", "value": "SHA-256 verified GGUF + BEP 52 BitTorrent v2 swarm" }
+      ],
+      "usage": {
+        "language": "sh",
+        "code": "curl -sS https://openagents.com/api/v1/completions \\\n  -H \"Authorization: Bearer $OPENAGENTS_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"inkling-2-mini-base\",\n    \"prompt\": \"fn verify_merkle_root(\",\n    \"max_tokens\": 128,\n    \"logprobs\": 5\n  }'"
+      },
+      "variants": {
+        "columns": ["Variant", "Mode", "Size", "Notes"],
+        "rows": [
+          ["inkling-2-mini-base", "Hosted /v1/completions", "512K context", "Token logprobs and custom stop sequences"],
+          ["inkling-2-mini-uncensored-q4k", "Local AD-Q4_K", "16.5 GB", "BEP 52 Merkle-verified GGUF"],
+          ["inkling-2-mini-uncensored-lora", "Surgical LoRA overlay", "+44 MB", "Hot-swappable SGMV adapter"]
         ]
       }
     },

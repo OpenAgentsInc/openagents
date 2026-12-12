@@ -1,0 +1,341 @@
+{
+  "title": "Global open model swarm",
+  "subtitle": "Four compute planes and BitTorrent v2 open weights, metered in USD credits.",
+  "primaryCta": { "label": "Start earning", "href": "/mesh/earn" },
+  "secondaryCta": { "label": "Open Playground", "href": "/playground" },
+  "downloadCta": { "label": "Download Desktop", "href": "/download" },
+  "stage": {
+    "modes": [
+      { "value": "planes", "label": "Compute planes" },
+      { "value": "pirateface", "label": "PirateFace weights" }
+    ],
+    "liveLabel": "Live telemetry",
+    "baselineLabel": "Pinned topology",
+    "planesAriaLabel": "Four compute planes",
+    "modeAriaLabel": "Swarm graph mode",
+    "selectHint": "Select a node to inspect routing and hardware posture."
+  },
+  "planes": [
+    {
+      "id": "hub",
+      "label": "OpenAgents",
+      "ring": "current",
+      "inspector": {
+        "name": "OpenAgents Router",
+        "bullets": [
+          "Four compute planes",
+          "Automatic privacy floor",
+          "BEP 52 open weights",
+          "USD credits only"
+        ],
+        "summary": "Fastest verified plane per turn.",
+        "actionLabel": "Open Playground",
+        "actionHref": "/playground"
+      }
+    },
+    {
+      "id": "plane-0",
+      "label": "Plane 0 Local",
+      "ring": "ok",
+      "group": "local",
+      "inspector": {
+        "name": "Plane 0 Local",
+        "bullets": [
+          "Paired Macs and GPUs",
+          "$0.00 local execution",
+          "Under 5 ms preemption",
+          "Zero cloud upload"
+        ],
+        "summary": "Runs directly on your hardware.",
+        "actionLabel": "Download Desktop",
+        "actionHref": "/download"
+      }
+    },
+    {
+      "id": "plane-1",
+      "label": "Plane 1 TEE",
+      "ring": "working",
+      "group": "confidential",
+      "inspector": {
+        "name": "Plane 1 TEE",
+        "bullets": [
+          "Intel TDX enclaves",
+          "NVIDIA H100 CC",
+          "Per-request VRAM zeroing",
+          "Zero data retention"
+        ],
+        "summary": "Hardware-attested TDX and H100 CC.",
+        "actionLabel": "Open Playground",
+        "actionHref": "/playground?model=confidential%2Fpsionic-qwen4"
+      }
+    },
+    {
+      "id": "plane-2",
+      "label": "Plane 2 TPU",
+      "ring": "ok",
+      "group": "cloud",
+      "inspector": {
+        "name": "Cloud TPU Fleet",
+        "bullets": [
+          "Up to 3,238 tok/s",
+          "1M token context",
+          "One API key",
+          "Prepaid USD credits"
+        ],
+        "summary": "High-throughput 1M context fleet.",
+        "actionLabel": "Open Playground",
+        "actionHref": "/playground?model=psionic-qwen4"
+      }
+    },
+    {
+      "id": "plane-3",
+      "label": "Plane 3 Pylon",
+      "ring": "info",
+      "group": "community",
+      "inspector": {
+        "name": "Community Pylons",
+        "bullets": [
+          "Blind OACI dispatch",
+          "Five NIP-XP classes",
+          "Owner-first Earn Mode",
+          "USD credit payouts"
+        ],
+        "summary": "Community GPUs with local priority.",
+        "actionLabel": "Start earning",
+        "actionHref": "/mesh/earn"
+      }
+    }
+  ],
+  "planeFeedPreview": [
+    { "label": "Plane 0", "detail": "Paired devices", "meta": "$0.00", "state": "ok" },
+    { "label": "Plane 1", "detail": "TDX + H100 CC", "meta": "111.6 tok/s", "state": "working" },
+    { "label": "Plane 2", "detail": "Cloud TPU v6e-8", "meta": "3,238 tok/s", "state": "ok" },
+    { "label": "Plane 3", "detail": "Community Pylons", "meta": "OACI blind", "state": "info" }
+  ],
+  "bento": {
+    "eyebrow": "Architecture",
+    "heading": "One open swarm across every plane",
+    "cards": {
+      "planes": {
+        "eyebrow": "Compute routing",
+        "title": "Four compute planes",
+        "metricValue": "3,238 tok/s",
+        "metricDelta": "TPU peak",
+        "summary": "Route from local hardware to TDX GPU enclaves, Cloud TPUs, or blind community Pylons.",
+        "actionLabel": "Open Playground",
+        "actionHref": "/playground"
+      },
+      "bep52": {
+        "eyebrow": "BitTorrent v2",
+        "title": "PirateFace BEP 52",
+        "metricValue": "16 KiB",
+        "metricDelta": "Merkle",
+        "summary": "Every weight block is Merkle-verified and seeded back automatically with zero extra copies.",
+        "actionLabel": "Browse weights",
+        "actionHref": "#swarm-catalog"
+      },
+      "earn": {
+        "eyebrow": "Supply",
+        "title": "Owner-first Earn Mode",
+        "metricValue": "< 5 ms",
+        "metricDelta": "preemption",
+        "summary": "Your local work always wins. Earn NIP-XP across five classes and USD credit payouts.",
+        "actionLabel": "Start earning",
+        "actionHref": "/mesh/earn"
+      },
+      "forge": {
+        "eyebrow": "Adapters",
+        "title": "Surgical LoRA Forge",
+        "metricValue": "86 MiB",
+        "metricDelta": "0.0 ms swap",
+        "summary": "Null-space adapters hot-swap via SGMV and seed across PirateFace with creator USD royalties.",
+        "actionLabel": "View models",
+        "actionHref": "/models"
+      }
+    }
+  },
+  "baselinePyramid": {
+    "version": 1,
+    "generatedAt": "2026-12-12T00:00:00.000Z",
+    "hours": 24,
+    "totals": { "models": 5, "peers": 6420, "categories": 5 },
+    "groups": [
+      { "id": "tracker", "kind": "tracker", "label": "PirateFace", "x": 140, "y": 0, "color": "var(--oa-sem-warn)" },
+      { "id": "b:0", "kind": "dht-band", "label": "DHT far", "x": -140, "y": 0, "color": "var(--oa-sem-info)" },
+      { "id": "b:1", "kind": "dht-band", "label": "DHT closest", "x": -140, "y": 170, "color": "var(--oa-sem-info)" },
+      { "id": "s:downloading", "kind": "peer-state", "label": "Downloading", "x": -105, "y": 340, "color": "var(--oa-ink-body)" },
+      { "id": "s:seeder", "kind": "peer-state", "label": "Seeding", "x": 105, "y": 340, "color": "var(--oa-sem-ok)" },
+      {
+        "id": "c:Reasoning",
+        "kind": "category",
+        "label": "Reasoning",
+        "x": -160,
+        "y": 485,
+        "color": "var(--oa-ink-primary)",
+        "details": {
+          "lines": ["Psionic Qwen 4 35B-A3B BEP 52 swarm"],
+          "topModels": ["Qwen4-35B-A3B"]
+        }
+      },
+      {
+        "id": "c:Coding",
+        "kind": "category",
+        "label": "Coding",
+        "x": -80,
+        "y": 485,
+        "color": "var(--oa-ink-primary)",
+        "details": {
+          "lines": ["Inkling 2 Mini and Base local coding weights"],
+          "topModels": ["Inkling-2-Mini", "Inkling-2-Mini-Base"]
+        }
+      },
+      {
+        "id": "c:Vision",
+        "kind": "category",
+        "label": "Vision",
+        "x": 0,
+        "y": 485,
+        "color": "var(--oa-ink-primary)",
+        "details": {
+          "lines": ["Multimodal projectors and BF16 vision encoders"],
+          "topModels": ["mmproj-Qwen4-35B-A3B"]
+        }
+      },
+      {
+        "id": "c:Voice",
+        "kind": "category",
+        "label": "Voice",
+        "x": 80,
+        "y": 485,
+        "color": "var(--oa-ink-primary)",
+        "details": {
+          "lines": ["On-device speech models with zero cloud upload"],
+          "topModels": ["Parakeet-TDT-0.6B-v3"]
+        }
+      },
+      {
+        "id": "c:Surgical LoRAs",
+        "kind": "category",
+        "label": "Surgical LoRAs",
+        "x": 160,
+        "y": 485,
+        "color": "var(--oa-ink-primary)",
+        "details": {
+          "lines": ["Null-space SGMV adapters and MTP speculative heads"],
+          "topModels": ["Inkling-2-Mini-Uncensored-LoRA", "DSpark-MTP"]
+        }
+      }
+    ],
+    "flows": [
+      { "from": "tracker", "to": "s:seeder", "kind": "tracker", "count": 2180, "color": "var(--oa-sem-warn)" },
+      { "from": "tracker", "to": "s:downloading", "kind": "tracker", "count": 460, "color": "var(--oa-sem-warn)" },
+      { "from": "b:0", "to": "b:1", "kind": "dht", "count": 14800, "color": "var(--oa-sem-info)" },
+      { "from": "b:1", "to": "s:seeder", "kind": "dht", "count": 1920, "color": "var(--oa-sem-info)" },
+      { "from": "b:1", "to": "s:downloading", "kind": "dht", "count": 340, "color": "var(--oa-sem-info)" },
+      { "from": "s:seeder", "to": "c:Reasoning", "kind": "swarm", "count": 1420, "color": "var(--oa-sem-ok)" },
+      { "from": "s:downloading", "to": "c:Reasoning", "kind": "swarm", "count": 280, "color": "var(--oa-ink-body)" },
+      { "from": "s:seeder", "to": "c:Coding", "kind": "swarm", "count": 1240, "color": "var(--oa-sem-ok)" },
+      { "from": "s:downloading", "to": "c:Coding", "kind": "swarm", "count": 220, "color": "var(--oa-ink-body)" },
+      { "from": "s:seeder", "to": "c:Vision", "kind": "swarm", "count": 480, "color": "var(--oa-sem-ok)" },
+      { "from": "s:seeder", "to": "c:Voice", "kind": "swarm", "count": 510, "color": "var(--oa-sem-ok)" },
+      { "from": "s:seeder", "to": "c:Surgical LoRAs", "kind": "swarm", "count": 890, "color": "var(--oa-sem-ok)" },
+      { "from": "s:downloading", "to": "c:Surgical LoRAs", "kind": "swarm", "count": 150, "color": "var(--oa-ink-body)" }
+    ],
+    "legend": [
+      { "color": "var(--oa-sem-warn)", "label": "Tracker" },
+      { "color": "var(--oa-sem-info)", "label": "DHT bands" },
+      { "color": "var(--oa-sem-ok)", "label": "Seeding" },
+      { "color": "var(--oa-ink-body)", "label": "Downloading" },
+      { "color": "var(--oa-ink-primary)", "label": "Model categories" }
+    ]
+  },
+  "catalog": {
+    "heading": "Open-weight BEP 52 catalog",
+    "searchPlaceholder": "Filter models or btmh",
+    "emptyMessage": "No matching weights",
+    "clearFilterLabel": "Clear filter",
+    "copyLabel": "Copy btmh",
+    "copiedLabel": "Copied",
+    "tryPlaygroundLabel": "Try in Playground",
+    "seedDesktopLabel": "Seed in Desktop",
+    "verifiedFallback": "BEP 52 verified",
+    "categories": [
+      { "value": "all", "label": "All" },
+      { "value": "Reasoning", "label": "Reasoning" },
+      { "value": "Coding", "label": "Coding" },
+      { "value": "Adapters", "label": "Adapters" }
+    ],
+    "entries": [
+      {
+        "id": "qwen4-35b-a3b",
+        "name": "Psionic Qwen 4 Abliterated",
+        "category": "Reasoning",
+        "summary": "35B-A3B MoE with L11-L24 surgical alignment and 1M context.",
+        "fileName": "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+        "sizeLabel": "24.5 GB",
+        "quantLabel": "UD-IQ2_XS",
+        "btmh": "urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
+        "sha256": "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+        "modelHref": "/models/qwen4-35b-a3b",
+        "playgroundHref": "/playground?model=confidential%2Fpsionic-qwen4",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
+      },
+      {
+        "id": "inkling-2-mini",
+        "name": "Inkling 2 Mini",
+        "category": "Coding",
+        "summary": "26.4B MoE / 3.4B active 3x looped local coding model.",
+        "fileName": "Inkling-2-Mini-IQ4_NL.gguf",
+        "sizeLabel": "17.6 GB",
+        "quantLabel": "IQ4_NL",
+        "btmh": "urn:btmh:1220d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727",
+        "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+        "modelHref": "/models/inkling-2-mini",
+        "playgroundHref": "/playground?model=inkling-2-mini-64k",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727&name=Inkling-2-Mini"
+      },
+      {
+        "id": "inkling-2-mini-base",
+        "name": "Inkling 2 Mini Base",
+        "category": "Coding",
+        "summary": "512K base completions checkpoint with token logprobs and LoRA support.",
+        "fileName": "Inkling-2-Mini-Uncensored-AD-Q4_K.gguf",
+        "sizeLabel": "16.5 GB",
+        "quantLabel": "AD-Q4_K",
+        "btmh": "urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351",
+        "sha256": "36e99f1f56ca33cb356f19d7e3822938f65af1cde978ad13170238928d4c955f",
+        "modelHref": "/models/inkling-2-mini-base",
+        "playgroundHref": "/playground?model=inkling-2-mini-base",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351&name=Inkling-2-Mini-Base"
+      },
+      {
+        "id": "inkling-2-mini-uncensored-lora",
+        "name": "Inkling 2 Mini Surgical LoRA",
+        "category": "Adapters",
+        "summary": "Compact null-space LoRA overlay hot-swapped in 0.0 ms via SGMV.",
+        "fileName": "Inkling-2-Mini-Uncensored-LoRA.gguf",
+        "sizeLabel": "44 MB",
+        "quantLabel": "LoRA",
+        "btmh": "urn:btmh:1220b8d92ba54506a467f8f6aef7d5dfe8666397bb1c5de214ad1dc21cb783274c2a",
+        "sha256": "42914b85c874e7fe249e93f0ac6e8abf08dc0bdf32aa1ec46c72714e64808f12",
+        "modelHref": "/models/inkling-2-mini",
+        "playgroundHref": "/playground?model=inkling-2-mini-uncensored-lora",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220b8d92ba54506a467f8f6aef7d5dfe8666397bb1c5de214ad1dc21cb783274c2a&name=Inkling-2-Mini-LoRA"
+      },
+      {
+        "id": "dspark-mtp",
+        "name": "DSpark Speculative Drafter",
+        "category": "Adapters",
+        "summary": "Optional MTP speculative draft head accelerating Inkling 2 Mini decoding.",
+        "fileName": "mtp.safetensors",
+        "sizeLabel": "636 MB",
+        "quantLabel": "MTP",
+        "btmh": "urn:btmh:122070d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b",
+        "sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+        "modelHref": "/models/inkling-2-mini",
+        "playgroundHref": "/playground?model=inkling-2-mini-64k",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:122070d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b&name=DSpark-MTP"
+      }
+    ]
+  }
+}

@@ -23,6 +23,8 @@ export interface SiteLink {
 
 export const SITE_NAV_LINKS: ReadonlyArray<SiteLink> = [
   { label: "Models", href: "/models", client: true },
+  { label: "Playground", href: "/playground", client: true },
+  { label: "Swarm", href: "/swarm", client: true },
   { label: "Docs", href: "/docs" },
   { label: "Pricing", href: "/pricing" },
   { label: "Download", href: "/download", client: true }

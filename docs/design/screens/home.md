@@ -6,6 +6,8 @@
 |---|---|---|---|
 | Brand home link | `landing-brand` | Navigates to `/` | Top header left |
 | Models link | `landing-nav-models` | Opens `/models` model catalog | Top header nav |
+| Playground link | `landing-nav-playground` | Opens `/playground` model playground | Top header nav |
+| Swarm link | `landing-nav-swarm` | Opens `/swarm` public swarm showcase | Top header nav |
 | Docs link | `landing-nav-docs` | Navigates to `/docs` | Top header nav |
 | Pricing link | `landing-nav-pricing` | Navigates to `/pricing` | Top header nav |
 | Download link | `landing-nav-download` | Navigates to `/download` | Top header nav |
