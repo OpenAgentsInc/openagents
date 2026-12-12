@@ -349,6 +349,9 @@
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
   }
+  .oa-landing-page[data-standalone="true"] {
+    min-height: 100dvh;
+  }
   .oa-landing-container {
     box-sizing: border-box;
     width: 100%;
@@ -689,8 +692,22 @@
     .oa-landing-spline-svg {
       display: none;
     }
+    .oa-landing-statements {
+      width: 100%;
+      gap: 10px;
+    }
     .oa-landing-statements > li {
-      min-height: 36px;
+      min-height: 0;
+    }
+    .oa-landing-statements .oa-inline-pair {
+      flex-wrap: wrap;
+      white-space: normal;
+      overflow: visible;
+    }
+    .oa-landing-statements .oa-inline-pair-muted {
+      white-space: normal;
+      overflow: visible;
+      text-overflow: clip;
     }
   }
 }
