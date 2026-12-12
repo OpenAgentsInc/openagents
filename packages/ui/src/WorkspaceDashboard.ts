@@ -4,6 +4,7 @@ import { Icon, type IconName } from "./Icon.ts"
 import { OpenAgentsMark, strokeForPx } from "./icons/index.ts"
 import { Input } from "./Input.ts"
 import { RingGlyph } from "./RingGlyph.ts"
+import type { UiSlot } from "./types.ts"
 
 /**
  * Reusable Darklit v2 Workspace Home Dashboard primitives:
@@ -14,7 +15,7 @@ import { RingGlyph } from "./RingGlyph.ts"
  *     command approvals, questions, decisions, and PR reviews.
  */
 
-export type WorkspaceDashboardNavId = "home" | "projects" | "pulse" | "skills"
+export type WorkspaceDashboardNavId = "home" | "projects" | "skills"
 export type WorkspaceDashboardLayout = "briefing" | "welcome"
 export type DashboardCardKind = "setup" | "command" | "question" | "decision" | "pr"
 
@@ -99,9 +100,9 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly emptyCard?: DashboardEmptyCardOptions<Msg> | undefined
   readonly emptyProjectsLabel?: string | undefined
   readonly emptyProjectsDetail?: string | undefined
-  readonly composerDraft: string
+  readonly composer?: UiSlot<Msg> | undefined
+  readonly composerDraft?: string | undefined
   readonly composerPlaceholder?: string | undefined
-  readonly composerMode: "local" | "cloud"
   readonly lastPrompt?: string | null | undefined
   readonly standalone?: boolean | undefined
   readonly testId?: string | undefined
@@ -112,7 +113,6 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly onReopenItem?: ((id: string) => Msg) | undefined
   readonly onTriggerQuickAction?: ((action: DashboardQuickAction) => Msg) | undefined
   readonly onChangeDraft?: ((value: string) => Msg) | undefined
-  readonly onSelectMode?: ((mode: "local" | "cloud") => Msg) | undefined
   readonly onSubmitDraft?: Msg | undefined
 }
 
@@ -123,7 +123,6 @@ const NAV_ITEMS: ReadonlyArray<{
 }> = [
   { id: "home", label: "Home", icon: "home" },
   { id: "projects", label: "Projects", icon: "layers" },
-  { id: "pulse", label: "Pulse", icon: "activity" },
   { id: "skills", label: "Skills", icon: "code" }
 ]
 
@@ -433,23 +432,13 @@ export const WorkspaceDashboard = <Msg>(
                     )
               ),
 
-              h.section.class("oa-dash-section").children(
-                h.div.class("oa-dash-section-head").children(
-                  h.span.class("oa-dash-section-title").children("Projects")
-                ),
-                options.projects.length === 0
-                  ? h.div.class("oa-dash-sidebar-empty-box").children(
-                      h.p.class("oa-dash-sidebar-empty").children("No projects yet."),
-                      ButtonLink(h, {
-                        href: "/api/auth/github/connect",
-                        variant: "ghost",
-                        color: "secondary",
-                        size: "xs",
-                        className: "oa-dash-sidebar-empty-cta",
-                        children: [Icon(h, { name: "plus", size: 14 }), h.span("Connect repository")]
-                      })
-                    )
-                  : h.div.class("oa-dash-project-groups").children(
+              options.projects.length === 0
+                ? null
+                : h.section.class("oa-dash-section").children(
+                    h.div.class("oa-dash-section-head").children(
+                      h.span.class("oa-dash-section-title").children("Projects")
+                    ),
+                    h.div.class("oa-dash-project-groups").children(
                       teamProjects.length > 0
                         ? h.span.class("oa-dash-group-label").children("Team")
                         : null,
@@ -465,7 +454,7 @@ export const WorkspaceDashboard = <Msg>(
                             .children(...personalProjects.map(renderProjectRow))
                         : null
                     )
-              )
+                  )
             ),
 
             h.div.class("oa-dash-sidebar-footer").children(
@@ -477,13 +466,9 @@ export const WorkspaceDashboard = <Msg>(
                 className: "oa-dash-footer-link",
                 children: [Icon(h, { name: "settings", size: 14 }), h.span("Settings")]
               }),
-              h.div.class("oa-dash-footer-icons").children(
-                options.creditsLabel !== undefined
-                  ? h.span.class("oa-dash-footer-credits").children(options.creditsLabel)
-                  : null,
-                Icon(h, { name: "monitor", size: 14 }),
-                Icon(h, { name: "terminal", size: 14 })
-              )
+              options.creditsLabel !== undefined
+                ? h.span.class("oa-dash-footer-credits").children(options.creditsLabel)
+                : null
             )
           )
         : null,
@@ -756,85 +741,65 @@ export const WorkspaceDashboard = <Msg>(
                   )
                 )
             : null,
-          h.div
-            .class(
-              options.layout === "welcome"
-                ? "oa-dash-composer oa-dash-composer-wide"
-                : "oa-dash-composer"
-            )
-            .attrs({ "data-testid": "dashboard-composer" })
-            .children(
-            Input(h, {
-              value: options.composerDraft,
-              placeholder: options.composerPlaceholder ?? "Ask OpenAgents anything…",
-              variant: "soft",
-              size: "md",
-              className: "oa-dash-composer-input",
-              ariaLabel: options.composerPlaceholder ?? "Ask OpenAgents anything",
-              testId: "dashboard-composer-input",
-              ...(options.onChangeDraft !== undefined
-                ? { onInput: options.onChangeDraft }
-                : {}),
-              ...(options.onSubmitDraft !== undefined
-                ? {
-                    onKeyDown: (evt) =>
-                      evt.key === "Enter" && !evt.composing ? options.onSubmitDraft : undefined
-                  }
-                : {})
-            }),
-            h.div.class("oa-dash-composer-bar").children(
-              Button(h, {
-                variant: "ghost",
-                color: "secondary",
-                size: "xs",
-                className: "oa-dash-icon-btn",
-                attrs: { "aria-label": "Attach context" },
-                children: Icon(h, { name: "plus", size: 16 })
-              }),
-              h.div.class("oa-dash-composer-right").children(
-                h.div.class("oa-dash-mode-switch").children(
-                  Button(h, {
-                    variant: "ghost",
-                    color: "secondary",
-                    size: "xs",
-                    className:
-                      options.composerMode === "local"
-                        ? "oa-dash-mode-btn oa-dash-mode-btn-active"
-                        : "oa-dash-mode-btn",
-                    ...(options.onSelectMode !== undefined
-                      ? { onClick: options.onSelectMode("local") }
+          options.composer !== undefined
+            ? h.div
+                .class("oa-dash-composer-slot")
+                .attrs({ "data-testid": "dashboard-composer" })
+                .children(options.composer)
+            : h.div
+                .class(
+                  options.layout === "welcome"
+                    ? "oa-dash-composer oa-dash-composer-wide"
+                    : "oa-dash-composer"
+                )
+                .attrs({ "data-testid": "dashboard-composer" })
+                .children(
+                  Input(h, {
+                    value: options.composerDraft ?? "",
+                    placeholder: options.composerPlaceholder ?? "Ask OpenAgents anything…",
+                    variant: "soft",
+                    size: "md",
+                    className: "oa-dash-composer-input",
+                    ariaLabel: options.composerPlaceholder ?? "Ask OpenAgents anything",
+                    testId: "dashboard-composer-input",
+                    ...(options.onChangeDraft !== undefined
+                      ? { onInput: options.onChangeDraft }
                       : {}),
-                    children: "Local"
+                    ...(options.onSubmitDraft !== undefined
+                      ? {
+                          onKeyDown: (evt) =>
+                            evt.key === "Enter" && !evt.composing ? options.onSubmitDraft : undefined
+                        }
+                      : {})
                   }),
-                  Button(h, {
-                    variant: "ghost",
-                    color: "secondary",
-                    size: "xs",
-                    className:
-                      options.composerMode === "cloud"
-                        ? "oa-dash-mode-btn oa-dash-mode-btn-active"
-                        : "oa-dash-mode-btn",
-                    ...(options.onSelectMode !== undefined
-                      ? { onClick: options.onSelectMode("cloud") }
-                      : {}),
-                    children: "Cloud"
-                  })
-                ),
-                Button(h, {
-                  variant: "solid",
-                  color: "primary",
-                  size: "xs",
-                  className: "oa-dash-send-btn",
-                  disabled: options.composerDraft.trim().length === 0,
-                  attrs: { "aria-label": "Send prompt", "data-testid": "dashboard-composer-send" },
-                  ...(options.onSubmitDraft !== undefined
-                    ? { onClick: options.onSubmitDraft }
-                    : {}),
-                  children: Icon(h, { name: "arrow-up", size: 14 })
-                })
-              )
-            )
-          )
+                  h.div.class("oa-dash-composer-bar").children(
+                    Button(h, {
+                      variant: "ghost",
+                      color: "secondary",
+                      size: "xs",
+                      className: "oa-dash-icon-btn",
+                      attrs: { "aria-label": "Attach context" },
+                      children: Icon(h, { name: "plus", size: 16 })
+                    }),
+                    h.div.class("oa-dash-composer-right").children(
+                      Button(h, {
+                        variant: "solid",
+                        color: "primary",
+                        size: "xs",
+                        className: "oa-dash-send-btn",
+                        disabled: (options.composerDraft ?? "").trim().length === 0,
+                        attrs: {
+                          "aria-label": "Send prompt",
+                          "data-testid": "dashboard-composer-send"
+                        },
+                        ...(options.onSubmitDraft !== undefined
+                          ? { onClick: options.onSubmitDraft }
+                          : {}),
+                        children: Icon(h, { name: "arrow-up", size: 14 })
+                      })
+                    )
+                  )
+                )
         )
       )
     )

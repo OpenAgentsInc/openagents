@@ -1,7 +1,10 @@
 /// <reference types="effect/ui/html/HtmlServerViteDocument" />
+import { HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
-import { Effect, Layer, Stream } from "effect"
-import { HttpServer } from "effect/http"
+import { Router } from "effect/ui"
+import { Context, Effect, Layer, Scope, Stream } from "effect"
+import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
+import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import { document } from "virtual:effect/ui/document"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
@@ -55,7 +58,7 @@ import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { ApiRoutes } from "./apiRoutes.ts"
 import { AtifPrivacyService } from "./AtifPrivacyService.ts"
-import { Auth } from "./Auth.ts"
+import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
 import { AutonomousOrchestrator } from "./AutonomousOrchestrator.ts"
 import { AutonomousSubstrateService } from "./AutonomousSubstrateService.ts"
 import { BehavioralSurgeryMarketplaceService } from "./BehavioralSurgeryMarketplaceService.ts"
@@ -840,10 +843,78 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     PlatformCapabilitiesQuery.layerSsr
   )
 
+  const HomeSsrRoute = HttpRouter.use((router) =>
+    Effect.gen(function*() {
+      const auth = yield* Auth
+      const workos = yield* WorkOSService
+      const syncTokensOpt = yield* Effect.serviceOption(SyncTokenService)
+      const githubStoreOpt = yield* Effect.serviceOption(GitHubConnectionStore)
+      const baseServices = Context.omit(Scope.Scope)(yield* Effect.context<any>())
+      const renderHome = HtmlServer.renderToHtml(App, Router.props(AppRoute))
+
+      yield* router.add("GET", "/", (request) =>
+        Effect.gen(function*() {
+          const resolvedPrincipal = yield* auth.resolveHeaders(request.headers, "GET").pipe(
+            Effect.map((principal) => {
+              if (
+                principal.authMethod !== "dev_local" &&
+                syncTokensOpt._tag === "Some" &&
+                syncTokensOpt.value.isSessionRevoked(resolvePrincipalSessionId(principal))
+              ) {
+                return null
+              }
+              return principal
+            }),
+            Effect.orElseSucceed(() => null)
+          )
+          const isSignedIn =
+            resolvedPrincipal !== null && resolvedPrincipal.authMethod !== "dev_local"
+          const githubConn =
+            isSignedIn && githubStoreOpt._tag === "Some"
+              ? yield* githubStoreOpt.value
+                  .get(resolvedPrincipal.accountId)
+                  .pipe(Effect.orElseSucceed(() => null))
+              : null
+
+          const authStatusForRequest = {
+            checked: true,
+            authenticated: isSignedIn,
+            signedIn: isSignedIn,
+            isAdmin: isSignedIn ? isAdminEmail(resolvedPrincipal.email ?? null) : false,
+            authRequired: auth.mode === "required",
+            workosEnabled: workos.enabled,
+            ...(isSignedIn ? { accountId: resolvedPrincipal.accountId } : {}),
+            label: isSignedIn ? resolvedPrincipal.label : "",
+            email: isSignedIn ? (resolvedPrincipal.email ?? null) : null,
+            githubConnected: githubConn !== null,
+            githubNeedsReauth: false,
+            githubLogin: githubConn?.login ?? null,
+            githubScopes: [...(githubConn?.scopes ?? [])]
+          }
+
+          const rendered = yield* renderHome.pipe(
+            Effect.provide(Router.static({ routes: AppRoute, url: request.url })),
+            Effect.provide(AuthStatusQuery.toLayer(() => Effect.succeed(authStatusForRequest))),
+            Effect.provideContext(baseServices)
+          )
+
+          return HttpServerResponse.text(document(rendered), {
+            status: 200,
+            contentType: "text/html",
+            headers: isSignedIn
+              ? { "cache-control": "no-store", vary: "Cookie" }
+              : { vary: "Cookie" }
+          })
+        })
+      )
+    })
+  ).pipe(Layer.provide([SessionStream.layerSsr, WorkspaceQueriesServer, SessionCommandsNoop]))
+
   return Layer.mergeAll(
     DevSeedFixtureLayer,
     AgentReadyRoutes,
     ChatAuthGuard,
+    HomeSsrRoute,
     ApiRoutes,
     AuthWorkosRoutes,
     GithubAuthRoutes,

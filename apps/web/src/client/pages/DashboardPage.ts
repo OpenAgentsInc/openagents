@@ -5,21 +5,22 @@ import {
   type DashboardQuickAction,
   WorkspaceDashboard
 } from "@openagentsinc/ui"
+import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 
-const firstNameFromLabel = (label: string | undefined, email: string | undefined): string => {
+const DASHBOARD_MODELS = [
+  {
+    id: "psionic/qwen-4",
+    label: "Psionic Qwen 4",
+    provider: "OpenAgents",
+    providerIcon: "sparkles" as const
+  }
+]
+
+const firstNameFromLabel = (label: string | undefined): string => {
   const cleaned = (label ?? "").trim()
-  if (cleaned.length > 0 && !cleaned.includes("@")) {
-    const first = cleaned.split(/\s+/)[0]
-    if (first && first.length > 0) return first
-  }
-  const mail = (email ?? "").trim()
-  if (mail.length > 0 && mail.includes("@")) {
-    const local = mail.split("@")[0] ?? ""
-    if (local.length > 0) {
-      return local.charAt(0).toUpperCase() + local.slice(1)
-    }
-  }
-  return ""
+  if (cleaned.length === 0 || cleaned.includes("@")) return ""
+  const first = cleaned.split(/\s+/)[0]
+  return first && first.length > 0 ? first : ""
 }
 
 const buildQuickActions = (githubConnected: boolean): ReadonlyArray<DashboardQuickAction> => [
@@ -65,18 +66,14 @@ export const DashboardPageProps = Schema.Struct({
 
 const DashboardModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
-  activeNav: Schema.Literals(["home", "projects", "pulse", "skills"]),
-  composerDraft: Schema.String,
-  composerMode: Schema.Literals(["local", "cloud"])
+  activeNav: Schema.Literals(["home", "projects", "skills"])
 })
 
 const DashboardMessage = UiSchema.TaggedEnum({
+  Noop: {},
   ToggledSidebar: {},
-  SelectedNav: { nav: Schema.Literals(["home", "projects", "pulse", "skills"]) },
-  TriggeredQuickAction: { prompt: Schema.String },
-  ChangedDraft: { value: Schema.String },
-  SelectedMode: { mode: Schema.Literals(["local", "cloud"]) },
-  SubmittedDraft: {}
+  SelectedNav: { nav: Schema.Literals(["home", "projects", "skills"]) },
+  SubmittedPrompt: { prompt: Schema.String }
 })
 
 const DashboardEmit = UiSchema.TaggedEnum({
@@ -92,31 +89,68 @@ export const DashboardPage = Html.component({
 }).make({
   init: () => ({
     sidebarOpen: true,
-    activeNav: "home" as const,
-    composerDraft: "",
-    composerMode: "cloud" as const
+    activeNav: "home" as const
   }),
   update: {
+    Noop: ($) => $.model,
     ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
     SelectedNav: ($, { nav }) => $.evolve({ activeNav: nav }),
-    TriggeredQuickAction: ($, { prompt }) =>
-      $.evolve({ composerDraft: prompt }).emit(DashboardEmit.SubmittedPrompt({ prompt })),
-    ChangedDraft: ($, { value }) => $.evolve({ composerDraft: value }),
-    SelectedMode: ($, { mode }) => $.evolve({ composerMode: mode }),
-    SubmittedDraft: ($) => {
-      const trimmed = $.model.composerDraft.trim()
+    SubmittedPrompt: ($, { prompt }) => {
+      const trimmed = prompt.trim()
       if (trimmed.length === 0) return $.model
-      return $.evolve({ composerDraft: "" }).emit(DashboardEmit.SubmittedPrompt({ prompt: trimmed }))
+      return $.emit(DashboardEmit.SubmittedPrompt({ prompt: trimmed }))
     }
   },
   view: (h, model) => {
     const props = h.props
-    const firstName = firstNameFromLabel(props.userName, props.userEmail)
+    const firstName = firstNameFromLabel(props.userName)
     const quickActions = buildQuickActions(props.githubConnected === true)
+
+    const composer = OAComposer(h, {
+      key: "dashboard-prosemirror-composer",
+      props: {
+        editorEngine: "prosemirror",
+        models: DASHBOARD_MODELS,
+        model: "psionic/qwen-4",
+        showModeSwitcher: false,
+        openagentsMode: "cloud",
+        controlSize: "sm",
+        showContextStrip: false,
+        allowMultiModel: false,
+        autoFocus: true,
+        placeholder: "What are you trying to accomplish?",
+        ariaLabel: "What are you trying to accomplish?",
+        textareaTestId: "dashboard-composer-input",
+        sendTestId: "dashboard-composer-send",
+        testId: "dashboard-oa-composer"
+      },
+      onEmit: {
+        Submitted: ({ prompt }) => DashboardMessage.SubmittedPrompt({ prompt }),
+        SubmittedMultiModel: () => DashboardMessage.Noop(),
+        RequestedTargetHandoff: () => DashboardMessage.Noop(),
+        ChangedDraft: () => DashboardMessage.Noop(),
+        Stopped: () => DashboardMessage.Noop(),
+        ChangedModel: () => DashboardMessage.Noop(),
+        ChangedEffort: () => DashboardMessage.Noop(),
+        ChangedRuntimeMode: () => DashboardMessage.Noop(),
+        ChangedOpenAgentsMode: () => DashboardMessage.Noop(),
+        ChangedDispatchMode: () => DashboardMessage.Noop(),
+        RequestedSendQueuedNow: () => DashboardMessage.Noop(),
+        RequestedRemoveQueued: () => DashboardMessage.Noop(),
+        SavedQueuedEdit: () => DashboardMessage.Noop(),
+        ExecutedSlashCommand: () => DashboardMessage.Noop(),
+        UpdatedStashEntries: () => DashboardMessage.Noop(),
+        RequestedOpenEnvironments: () => DashboardMessage.Noop(),
+        RequestedIngestUrl: () => DashboardMessage.Noop(),
+        ToggledDictation: () => DashboardMessage.Noop(),
+        ToggledLiveVoice: () => DashboardMessage.Noop(),
+        StoppedVoice: () => DashboardMessage.Noop()
+      }
+    })
 
     return WorkspaceDashboard(h, {
       layout: "welcome",
-      greetingLead: firstName.length > 0 ? "Welcome," : "Welcome",
+      greetingLead: "Welcome",
       greetingName: firstName,
       summaryLead: "Let's get set up.",
       summaryCountLine: "What are you trying to accomplish?",
@@ -126,18 +160,13 @@ export const DashboardPage = Html.component({
       projects: [],
       creditsLabel: props.creditsLabel ?? "$0.00",
       quickActions,
-      composerDraft: model.composerDraft,
-      composerPlaceholder: "What are you trying to accomplish?",
-      composerMode: model.composerMode,
+      composer,
       standalone: true,
       testId: "dashboard-page",
       onToggleSidebar: DashboardMessage.ToggledSidebar(),
       onSelectNav: (nav) => DashboardMessage.SelectedNav({ nav }),
       onTriggerQuickAction: (action) =>
-        DashboardMessage.TriggeredQuickAction({ prompt: action.prompt ?? action.label }),
-      onChangeDraft: (value) => DashboardMessage.ChangedDraft({ value }),
-      onSelectMode: (mode) => DashboardMessage.SelectedMode({ mode }),
-      onSubmitDraft: DashboardMessage.SubmittedDraft()
+        DashboardMessage.SubmittedPrompt({ prompt: action.prompt ?? action.label })
     })
   }
 })

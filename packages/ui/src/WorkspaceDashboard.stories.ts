@@ -1,10 +1,15 @@
 import { control, defineStories } from "./library/story.ts"
+import { OAComposer } from "./ai/OAComposer.ts"
 import {
   type DashboardProjectItem,
   type DashboardQueueItem,
   type DashboardQuickAction,
   WorkspaceDashboard
 } from "./WorkspaceDashboard.ts"
+
+const STORY_MODELS = [
+  { id: "psionic/qwen-4", label: "Psionic Qwen 4", provider: "OpenAgents", providerIcon: "sparkles" as const }
+]
 
 const WELCOME_QUICK_ACTIONS: ReadonlyArray<DashboardQuickAction> = [
   { id: "github", label: "Connect GitHub repo", icon: "git-branch", href: "/api/auth/github/connect" },
@@ -165,8 +170,7 @@ export default defineStories({
   layout: "fill",
   args: {
     variant: control.select(["welcome", "new-member", "all-clear", "active-queue"], "welcome"),
-    sidebarOpen: control.boolean(true),
-    composerMode: control.select(["local", "cloud"], "cloud")
+    sidebarOpen: control.boolean(true)
   },
   render: (h, args, ctx) => {
     const isWelcome = args.variant === "welcome"
@@ -175,10 +179,50 @@ export default defineStories({
     const items = isWelcome ? [] : isNew ? NEW_MEMBER_ITEMS : isClear ? [] : ACTIVE_QUEUE_ITEMS
     const projects = isWelcome || isNew ? [] : isClear ? ALL_CLEAR_PROJECTS : ACTIVE_PROJECTS
 
+    const composer = OAComposer(h, {
+      key: `${ctx.key}/${args.variant}/composer`,
+      props: {
+        editorEngine: "prosemirror",
+        models: STORY_MODELS,
+        model: "psionic/qwen-4",
+        showModeSwitcher: false,
+        openagentsMode: "cloud",
+        controlSize: "sm",
+        showContextStrip: false,
+        allowMultiModel: false,
+        placeholder: isWelcome
+          ? "What are you trying to accomplish?"
+          : "Ask OpenAgents anything…",
+        testId: "dashboard-oa-composer"
+      },
+      onEmit: {
+        Submitted: ({ prompt }) => ctx.action("Submitted", prompt),
+        SubmittedMultiModel: () => undefined,
+        RequestedTargetHandoff: () => undefined,
+        ChangedDraft: () => undefined,
+        Stopped: () => undefined,
+        ChangedModel: () => undefined,
+        ChangedEffort: () => undefined,
+        ChangedRuntimeMode: () => undefined,
+        ChangedOpenAgentsMode: () => undefined,
+        ChangedDispatchMode: () => undefined,
+        RequestedSendQueuedNow: () => undefined,
+        RequestedRemoveQueued: () => undefined,
+        SavedQueuedEdit: () => undefined,
+        ExecutedSlashCommand: () => undefined,
+        UpdatedStashEntries: () => undefined,
+        RequestedOpenEnvironments: () => undefined,
+        RequestedIngestUrl: () => undefined,
+        ToggledDictation: () => undefined,
+        ToggledLiveVoice: () => undefined,
+        StoppedVoice: () => undefined
+      }
+    })
+
     return h.div.attrs({ "data-words": "skip" }).children(
       WorkspaceDashboard(h, {
         layout: isWelcome ? "welcome" : "briefing",
-        greetingLead: isWelcome || isNew ? "Welcome," : "Good afternoon,",
+        greetingLead: isWelcome || isNew ? "Welcome" : "Good afternoon,",
         greetingName: "Chris",
         summaryLead: isWelcome
           ? "Let's get set up."
@@ -209,13 +253,8 @@ export default defineStories({
           secondaryLabel: "Connect repository",
           secondaryHref: "/api/auth/github/connect"
         },
-        composerDraft: "",
-        composerPlaceholder: isWelcome
-          ? "What are you trying to accomplish?"
-          : "Ask OpenAgents anything…",
-        composerMode: args.composerMode,
+        composer,
         onToggleSidebar: ctx.set("sidebarOpen", !args.sidebarOpen),
-        onSelectMode: (mode) => ctx.set("composerMode", mode),
         onSelectItem: (id) => ctx.action(`Selected:${id}`),
         onResolveItem: (id, outcome) => ctx.action(`Resolved:${id}:${outcome}`),
         onTriggerQuickAction: (action) => ctx.action(`QuickAction:${action.id}`)

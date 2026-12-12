@@ -185,36 +185,41 @@ export const renderEarlyPublicOrAuthRoute = (
     readonly authStatus: AuthStatusResult | null
   }
 ) => {
-  const isSignedInWebHome =
-    model.route._tag === "Home" &&
-    !opts.isDesktop &&
-    !opts.isMobileNative &&
-    opts.authStatus !== null &&
-    opts.authStatus.checked &&
-    opts.authStatus.signedIn
+  const isWebHome = model.route._tag === "Home" && !opts.isDesktop && !opts.isMobileNative
 
-  if (isSignedInWebHome) {
-    return ThemeProvider(h, {
-      theme: "dark",
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(
-      DashboardPage(h, {
-        key: "home-dashboard-page",
-        props: {
-          ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
-          ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
-          githubConnected: opts.authStatus.githubConnected
-        },
-        onEmit: {
-          SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt })
-        }
-      })
-    )
-  }
-
-  const showCountdownHome =
-    model.route._tag === "Home" && !opts.isDesktop && !opts.isMobileNative
-  if (showCountdownHome) {
+  if (isWebHome) {
+    if (opts.authStatus === null || !opts.authStatus.checked) {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "fixed inset-0 flex h-dvh w-full items-center justify-center bg-surface"
+      }).children(
+        h.div
+          .attrs({
+            role: "status",
+            "aria-label": "Loading workspace",
+            "data-testid": "home-auth-loading"
+          })
+          .children(RingGlyph(h, { state: "working", size: 14 }))
+      )
+    }
+    if (opts.authStatus.signedIn) {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+      }).children(
+        DashboardPage(h, {
+          key: "home-dashboard-page",
+          props: {
+            ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
+            ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
+            githubConnected: opts.authStatus.githubConnected
+          },
+          onEmit: {
+            SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt })
+          }
+        })
+      )
+    }
     return ThemeProvider(h, {
       theme: "dark",
       className: "min-h-screen bg-surface"

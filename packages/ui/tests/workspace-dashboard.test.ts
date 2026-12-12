@@ -19,7 +19,7 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
   it("renders the Day-0 new-member state cleanly on SSR", async () => {
     const html = await renderView((h) =>
       WorkspaceDashboard(h, {
-        greetingLead: "Welcome,",
+        greetingLead: "Welcome",
         greetingName: "Chris",
         summaryLead: "Your workspace is empty and ready.",
         summaryCountLine: "Three quick steps to get your first agent running.",
@@ -42,12 +42,12 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
         ],
         projects: [],
         creditsLabel: "$0.00",
-        composerDraft: "",
-        composerMode: "cloud"
+        composerDraft: ""
       })
     )
     expect(html).toContain("Connect a GitHub repository")
-    expect(html).toContain("No projects yet.")
+    expect(html).not.toContain("Pulse")
+    expect(html).not.toContain("No projects yet.")
     expect(html).toContain("No projects connected yet")
     expect(html).toContain("$0.00")
   })
@@ -69,8 +69,7 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
           primaryLabel: "Start a chat",
           primaryHref: "/chat"
         },
-        composerDraft: "",
-        composerMode: "local"
+        composerDraft: ""
       })
     )
     expect(html).toContain("Nothing waiting on you.")
@@ -82,7 +81,7 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
     const html = await renderView((h) =>
       WorkspaceDashboard(h, {
         layout: "welcome",
-        greetingLead: "Welcome,",
+        greetingLead: "Welcome",
         greetingName: "Chris",
         summaryLead: "Let's get set up.",
         summaryCountLine: "What are you trying to accomplish?",
@@ -96,13 +95,15 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
           { id: "local", label: "Run locally", icon: "laptop", href: "/download" }
         ],
         composerDraft: "",
-        composerPlaceholder: "What are you trying to accomplish?",
-        composerMode: "cloud"
+        composerPlaceholder: "What are you trying to accomplish?"
       })
     )
     expect(html).toContain("dashboard-welcome-stage")
     expect(html).toContain("dashboard-quick-actions")
     expect(html).toContain("Connect GitHub repo")
     expect(html).toContain("What are you trying to accomplish?")
+    expect(html).not.toContain("Welcome,")
+    expect(html).not.toContain("Pulse")
+    expect(html).not.toContain("No projects yet.")
   })
 })
