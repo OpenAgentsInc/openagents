@@ -31,6 +31,7 @@ describe("BentoCard & BentoGrid", () => {
       expect.arrayContaining([
         "three-column",
         "two-row-asymmetric",
+        "three-row-asymmetric",
         "two-row-three-col",
         "spotlight",
         "feature-split",

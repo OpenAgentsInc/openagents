@@ -1,15 +1,20 @@
 import type { Html } from "effect/ui/html"
 import {
   BentoCard,
+  BentoCodeWindow,
+  BentoDeviceFrame,
   BentoFeedPreview,
   BentoMetricSpark,
   BentoNodeCluster,
+  type BentoCodeWindowTab,
+  type BentoDeviceRow,
   type BentoFeedItem,
   type BentoNodeItem
 } from "../BentoCard.ts"
-import { BentoGrid } from "../BentoGrid.ts"
+import { BentoGrid, type BentoGridPreset } from "../BentoGrid.ts"
 import { ExternalLink } from "../ExternalLink.ts"
 import { Icon, type IconName } from "../Icon.ts"
+import type { RingGlyphOptions } from "../RingGlyph.ts"
 import { SiteFooter, type SiteFooterColumn } from "../SiteFooter.ts"
 import { OpenAgentsMark, strokeForPx } from "../icons/index.ts"
 
@@ -45,6 +50,18 @@ export type LandingBentoMedia =
       readonly nodes: ReadonlyArray<BentoNodeItem>
     }
   | {
+      readonly kind: "code"
+      readonly tabs: ReadonlyArray<BentoCodeWindowTab>
+      readonly lines: ReadonlyArray<string>
+    }
+  | {
+      readonly kind: "device"
+      readonly header: string
+      readonly ring?: RingGlyphOptions | undefined
+      readonly rows: ReadonlyArray<BentoDeviceRow>
+      readonly footerLabel?: string | undefined
+    }
+  | {
       readonly kind: "bars"
       readonly points: ReadonlyArray<number>
       readonly labels?: ReadonlyArray<string> | undefined
@@ -60,6 +77,7 @@ export interface LandingBentoCard {
 }
 
 export interface LandingBentoSection {
+  readonly preset?: BentoGridPreset | undefined
   readonly eyebrow?: string | undefined
   readonly heading?: string | undefined
   readonly cards: ReadonlyArray<LandingBentoCard>
@@ -302,7 +320,9 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
               .attrs({ "data-testid": "landing-bento" })
               .children(
                 BentoGrid(h, {
-                  preset: "two-row-asymmetric",
+                  preset:
+                    options.bento.preset ??
+                    (options.bento.cards.length === 6 ? "three-row-asymmetric" : "two-row-asymmetric"),
                   maxWidth: "full",
                   eyebrow: options.bento.eyebrow,
                   heading: options.bento.heading,
@@ -323,12 +343,24 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
                                 centerIcon: card.media.centerIcon,
                                 nodes: card.media.nodes
                               })
-                            : BentoMetricSpark(h, {
-                                points: card.media.points,
-                                kind: "bars",
-                                tone: card.media.tone ?? "ok",
-                                labels: card.media.labels
-                              })
+                            : card.media.kind === "code"
+                              ? BentoCodeWindow(h, {
+                                  tabs: card.media.tabs,
+                                  lines: card.media.lines
+                                })
+                              : card.media.kind === "device"
+                                ? BentoDeviceFrame(h, {
+                                    header: card.media.header,
+                                    ring: card.media.ring,
+                                    rows: card.media.rows,
+                                    footerLabel: card.media.footerLabel
+                                  })
+                                : BentoMetricSpark(h, {
+                                    points: card.media.points,
+                                    kind: "bars",
+                                    tone: card.media.tone ?? "ok",
+                                    labels: card.media.labels
+                                  })
                     })
                   )
                 })

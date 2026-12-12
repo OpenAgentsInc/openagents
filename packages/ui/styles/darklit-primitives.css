@@ -2669,6 +2669,7 @@
     .oa-bento-grid[data-preset="quad"],
     .oa-bento-grid[data-preset="dense-metrics"],
     .oa-bento-grid[data-preset="two-row-asymmetric"],
+    .oa-bento-grid[data-preset="three-row-asymmetric"],
     .oa-bento-grid[data-preset="two-row-three-col"],
     .oa-bento-grid[data-preset="feature-split"],
     .oa-bento-grid[data-preset="custom"] {
@@ -2730,6 +2731,33 @@
     }
     .oa-bento-grid[data-preset="two-row-asymmetric"] > .oa-bento-card:nth-child(4) {
       grid-column: span 4;
+      border-bottom-right-radius: var(--_radius-composer);
+    }
+
+    /* Preset 2b: Three row alternating asymmetric (4+2 / 2+4 / 4+2 on a 6-column track) */
+    .oa-bento-grid[data-preset="three-row-asymmetric"] {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    .oa-bento-grid[data-preset="three-row-asymmetric"] > .oa-bento-card:nth-child(1) {
+      grid-column: span 4;
+      border-top-left-radius: var(--_radius-composer);
+    }
+    .oa-bento-grid[data-preset="three-row-asymmetric"] > .oa-bento-card:nth-child(2) {
+      grid-column: span 2;
+      border-top-right-radius: var(--_radius-composer);
+    }
+    .oa-bento-grid[data-preset="three-row-asymmetric"] > .oa-bento-card:nth-child(3) {
+      grid-column: span 2;
+    }
+    .oa-bento-grid[data-preset="three-row-asymmetric"] > .oa-bento-card:nth-child(4) {
+      grid-column: span 4;
+    }
+    .oa-bento-grid[data-preset="three-row-asymmetric"] > .oa-bento-card:nth-child(5) {
+      grid-column: span 4;
+      border-bottom-left-radius: var(--_radius-composer);
+    }
+    .oa-bento-grid[data-preset="three-row-asymmetric"] > .oa-bento-card:nth-child(6) {
+      grid-column: span 2;
       border-bottom-right-radius: var(--_radius-composer);
     }
 
@@ -3237,6 +3265,13 @@
   }
   .oa-bento-card-media[data-position="bottom"] .oa-bento-device {
     margin-bottom: -20px;
+  }
+  .oa-bento-card-media[data-position="top"] .oa-bento-device {
+    margin-bottom: -16px;
+    min-height: 184px;
+  }
+  .oa-bento-card-media[data-position="top"] .oa-bento-device-bezel {
+    min-height: 184px;
   }
   .oa-bento-device-notch {
     width: 48px;

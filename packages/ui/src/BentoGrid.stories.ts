@@ -45,6 +45,7 @@ export default defineStories({
       [
         "three-column",
         "two-row-asymmetric",
+        "three-row-asymmetric",
         "two-row-three-col",
         "feature-split",
         "spotlight",
@@ -63,6 +64,96 @@ export default defineStories({
     const header = args.showHeader
       ? { eyebrow: "Ship faster", heading: "Built for autonomous work", align: args.align }
       : {}
+
+    if (args.preset === "three-row-asymmetric") {
+      return BentoGrid(h, {
+        preset: "three-row-asymmetric",
+        gap: args.gap,
+        ...header,
+        testId: "bento-grid",
+        children: [
+          BentoCard(h, {
+            key: "projects",
+            eyebrow: "Projects",
+            title: "Shared workspaces",
+            summary: "Repos, memory, canvases.",
+            tone: args.tone,
+            mediaPosition: "top",
+            media: BentoFeedPreview(h, {
+              items: [
+                { label: "Work graph", detail: "Specs and PRs", meta: "active", ring: { state: "semantic", tone: "ok" } },
+                { label: "Memory", detail: "Scoped RAG", meta: "indexed", ring: { state: "semantic", tone: "ok" } }
+              ]
+            })
+          }),
+          BentoCard(h, {
+            key: "teams",
+            eyebrow: "Teams",
+            title: "Slack agents",
+            summary: "Shared vaults, approvals.",
+            tone: args.tone,
+            mediaPosition: "top",
+            media: BentoNodeCluster(h, {
+              centerIcon: "users",
+              nodes: [
+                { label: "Slack", icon: "message-square" },
+                { label: "Vault", icon: "lock" }
+              ]
+            })
+          }),
+          BentoCard(h, {
+            key: "clients",
+            eyebrow: "Clients",
+            title: "Every device",
+            summary: "Approve on phone.",
+            tone: args.tone,
+            mediaPosition: "top",
+            media: BentoDeviceFrame(h, {
+              header: "prj_core",
+              rows: [{ label: "Checks", value: "42/42", ring: { state: "semantic", tone: "ok" } }]
+            })
+          }),
+          BentoCard(h, {
+            key: "workspace",
+            eyebrow: "Workspace",
+            title: "Cloud sandboxes",
+            summary: "Isolated parallel runs.",
+            tone: args.tone,
+            mediaPosition: "top",
+            media: BentoCodeWindow(h, {
+              tabs: [{ name: "workspace.ts", active: true }],
+              lines: ["await project.sessions.spawn({ env: \"cloud-sandbox\" })"]
+            })
+          }),
+          BentoCard(h, {
+            key: "models",
+            eyebrow: "Models",
+            title: "Open weights",
+            summary: "Local or cloud.",
+            tone: args.tone,
+            mediaPosition: "top",
+            media: BentoFeedPreview(h, {
+              items: [{ label: "Psionic Qwen 4", detail: "1M context", meta: "live", ring: { state: "semantic", tone: "ok" } }]
+            })
+          }),
+          BentoCard(h, {
+            key: "security",
+            eyebrow: "Security",
+            title: "Zero retention",
+            summary: "Confidential GPUs.",
+            tone: args.tone,
+            mediaPosition: "top",
+            media: BentoNodeCluster(h, {
+              centerIcon: "shield",
+              nodes: [
+                { label: "Local", icon: "laptop" },
+                { label: "Cloud", icon: "cloud" }
+              ]
+            })
+          })
+        ]
+      })
+    }
 
     if (args.preset === "two-row-asymmetric") {
       return BentoGrid(h, {
@@ -455,6 +546,10 @@ export default defineStories({
     TwoRowAsymmetric: {
       args: { preset: "two-row-asymmetric", align: "start" },
       play: ({ play, Locator }) => play.expect(Locator.text("Push to deploy")).toExist()
+    },
+    ThreeRowAsymmetric: {
+      args: { preset: "three-row-asymmetric", align: "start" },
+      play: ({ play, Locator }) => play.expect(Locator.text("Shared workspaces")).toExist()
     },
     TwoRowThreeCol: {
       args: { preset: "two-row-three-col", align: "start" },

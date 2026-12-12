@@ -14,6 +14,7 @@ import { checkWordBudget } from "./WordBudget.ts"
 export type BentoGridPreset =
   | "three-column"
   | "two-row-asymmetric"
+  | "three-row-asymmetric"
   | "two-row-three-col"
   | "feature-split"
   | "spotlight"

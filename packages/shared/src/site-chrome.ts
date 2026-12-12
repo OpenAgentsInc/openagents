@@ -84,7 +84,7 @@ export const SITE_FOOTER_LINKS: ReadonlyArray<SiteLink> = [
 ]
 
 export const SITE_NAME = "OpenAgents"
-export const SITE_MISSION = "Open frontier models, fast inference, and autonomous coding agents."
+export const SITE_MISSION = "Shared agent workspaces, multiplayer team projects, and open frontier models."
 export const SITE_COPYRIGHT = "© 2026 OpenAgents, Inc."
 export const SITE_BOTTOM_NOTE = "Made in Austin, Texas"
 
