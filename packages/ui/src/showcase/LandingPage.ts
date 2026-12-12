@@ -77,6 +77,7 @@ export interface LandingBentoCard {
 }
 
 export interface LandingBentoSection {
+  readonly id?: string | undefined
   readonly preset?: BentoGridPreset | undefined
   readonly eyebrow?: string | undefined
   readonly heading?: string | undefined
@@ -98,6 +99,7 @@ export interface LandingPageOptions<Msg> {
   readonly announcement?: LandingAnnouncement | undefined
   readonly releasePill?: LandingReleasePill | undefined
   readonly bento?: LandingBentoSection | undefined
+  readonly bentos?: ReadonlyArray<LandingBentoSection> | undefined
   readonly footerCopy: string
   readonly footerMission?: string | undefined
   readonly footerBottomNote?: string | undefined
@@ -314,58 +316,76 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             )
           )
         ),
-        options.bento !== undefined && options.bento.cards.length > 0
-          ? h.div
-              .class("oa-landing-container oa-landing-bento-band")
-              .attrs({ "data-testid": "landing-bento" })
-              .children(
-                BentoGrid(h, {
-                  preset:
-                    options.bento.preset ??
-                    (options.bento.cards.length === 6 ? "three-row-asymmetric" : "two-row-asymmetric"),
-                  maxWidth: "full",
-                  eyebrow: options.bento.eyebrow,
-                  heading: options.bento.heading,
-                  align: "start",
-                  testId: "landing-bento-grid",
-                  children: options.bento.cards.map((card) =>
-                    BentoCard(h, {
-                      key: card.key,
-                      eyebrow: card.eyebrow,
-                      title: card.title,
-                      summary: card.summary,
-                      mediaPosition: "top",
-                      media:
-                        card.media.kind === "feed"
-                          ? BentoFeedPreview(h, { items: card.media.items })
-                          : card.media.kind === "cluster"
-                            ? BentoNodeCluster(h, {
-                                centerIcon: card.media.centerIcon,
-                                nodes: card.media.nodes
-                              })
-                            : card.media.kind === "code"
-                              ? BentoCodeWindow(h, {
-                                  tabs: card.media.tabs,
-                                  lines: card.media.lines
-                                })
-                              : card.media.kind === "device"
-                                ? BentoDeviceFrame(h, {
-                                    header: card.media.header,
-                                    ring: card.media.ring,
-                                    rows: card.media.rows,
-                                    footerLabel: card.media.footerLabel
-                                  })
-                                : BentoMetricSpark(h, {
-                                    points: card.media.points,
-                                    kind: "bars",
-                                    tone: card.media.tone ?? "ok",
-                                    labels: card.media.labels
-                                  })
-                    })
-                  )
+        ...(() => {
+          const sections: ReadonlyArray<LandingBentoSection> =
+            options.bentos !== undefined && options.bentos.length > 0
+              ? options.bentos
+              : options.bento !== undefined
+                ? [options.bento]
+                : []
+          return sections
+            .filter((section) => section.cards.length > 0)
+            .map((section, index) => {
+              const sectionKey = section.id ?? slugify(section.eyebrow ?? `bento-${index}`)
+              return h.div
+                .key(sectionKey)
+                .class("oa-landing-container oa-landing-bento-band")
+                .attrs({
+                  "data-testid":
+                    sections.length === 1 ? "landing-bento" : `landing-bento-${sectionKey}`
                 })
-              )
-          : null
+                .children(
+                  BentoGrid(h, {
+                    preset:
+                      section.preset ??
+                      (section.cards.length === 6 ? "three-row-asymmetric" : "two-row-asymmetric"),
+                    maxWidth: "full",
+                    eyebrow: section.eyebrow,
+                    heading: section.heading,
+                    align: "start",
+                    testId:
+                      sections.length === 1
+                        ? "landing-bento-grid"
+                        : `landing-bento-grid-${sectionKey}`,
+                    children: section.cards.map((card) =>
+                      BentoCard(h, {
+                        key: card.key,
+                        eyebrow: card.eyebrow,
+                        title: card.title,
+                        summary: card.summary,
+                        mediaPosition: "top",
+                        media:
+                          card.media.kind === "feed"
+                            ? BentoFeedPreview(h, { items: card.media.items })
+                            : card.media.kind === "cluster"
+                              ? BentoNodeCluster(h, {
+                                  centerIcon: card.media.centerIcon,
+                                  nodes: card.media.nodes
+                                })
+                              : card.media.kind === "code"
+                                ? BentoCodeWindow(h, {
+                                    tabs: card.media.tabs,
+                                    lines: card.media.lines
+                                  })
+                                : card.media.kind === "device"
+                                  ? BentoDeviceFrame(h, {
+                                      header: card.media.header,
+                                      ring: card.media.ring,
+                                      rows: card.media.rows,
+                                      footerLabel: card.media.footerLabel
+                                    })
+                                  : BentoMetricSpark(h, {
+                                      points: card.media.points,
+                                      kind: "bars",
+                                      tone: card.media.tone ?? "ok",
+                                      labels: card.media.labels
+                                    })
+                      })
+                    )
+                  })
+                )
+            })
+        })()
       ),
       LandingFooter(h, {
         brandName: options.brandName,

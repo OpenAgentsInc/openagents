@@ -1,7 +1,7 @@
 {
   "brandName": "OpenAgents",
   "headline": "Open frontier intelligence",
-  "subhead": "An agent workspace for shared projects, teams, and open models.",
+  "subhead": "Open models, agent workspaces, and developer infrastructure.",
   "navLinks": [
     { "label": "Docs", "href": "/docs", "native": true },
     { "label": "Pricing", "href": "/pricing", "native": true },
@@ -19,144 +19,200 @@
     "label": "Introducing Psionic Qwen 4 Abliterated",
     "href": "/blog/introducing-psionic-qwen-4-abliterated"
   },
-  "bento": {
-    "preset": "three-row-asymmetric",
-    "eyebrow": "Platform",
-    "heading": "One workspace for agents, projects, and teams",
-    "cards": [
-      {
-        "key": "projects",
-        "eyebrow": "Projects",
-        "title": "Shared agent workspaces",
-        "summary": "Group repos, scoped memory, work graphs, and live canvases in one project.",
-        "media": {
-          "kind": "feed",
-          "items": [
-            {
-              "label": "Work graph",
-              "detail": "Specs, milestones, and linked PRs",
-              "meta": "active",
-              "ring": { "state": "semantic", "tone": "ok" }
-            },
-            {
-              "label": "Scoped memory",
-              "detail": "Hybrid RAG across repos and docs",
-              "meta": "indexed",
-              "ring": { "state": "semantic", "tone": "ok" }
-            },
-            {
-              "label": "Live canvases",
-              "detail": "Interactive MCP Apps and approvals",
-              "meta": "rev 14",
-              "ring": { "state": "semantic", "tone": "info" }
-            }
-          ]
+  "bentos": [
+    {
+      "id": "product",
+      "preset": "two-row-asymmetric",
+      "eyebrow": "Product",
+      "heading": "One workspace for agents, projects, and teams",
+      "cards": [
+        {
+          "key": "projects",
+          "eyebrow": "Projects",
+          "title": "Shared agent workspaces",
+          "summary": "Group repos, scoped memory, work graphs, and live canvases in one project.",
+          "media": {
+            "kind": "feed",
+            "items": [
+              {
+                "label": "Work graph",
+                "detail": "Specs, milestones, and linked PRs",
+                "meta": "active",
+                "ring": { "state": "semantic", "tone": "ok" }
+              },
+              {
+                "label": "Scoped memory",
+                "detail": "Hybrid RAG across repos and docs",
+                "meta": "indexed",
+                "ring": { "state": "semantic", "tone": "ok" }
+              },
+              {
+                "label": "Live canvases",
+                "detail": "Interactive MCP Apps and approvals",
+                "meta": "rev 14",
+                "ring": { "state": "semantic", "tone": "info" }
+              }
+            ]
+          }
+        },
+        {
+          "key": "teams",
+          "eyebrow": "Teams",
+          "title": "Multiplayer with Slack",
+          "summary": "Mention @OpenAgents in Slack with shared credits, vaults, and role approvals.",
+          "media": {
+            "kind": "cluster",
+            "centerIcon": "users",
+            "nodes": [
+              { "label": "Slack", "icon": "message-square" },
+              { "label": "Vaults", "icon": "lock" },
+              { "label": "Approvals", "icon": "check-circle" },
+              { "label": "Roles", "ring": { "state": "semantic", "tone": "ok" } }
+            ]
+          }
+        },
+        {
+          "key": "clients",
+          "eyebrow": "Clients",
+          "title": "Desktop, web, mobile",
+          "summary": "Start a thread on desktop and approve diffs or questions on phone.",
+          "media": {
+            "kind": "device",
+            "header": "prj_core · review",
+            "ring": { "state": "working" },
+            "rows": [
+              { "label": "Tests passing", "value": "42/42", "ring": { "state": "semantic", "tone": "ok" } },
+              { "label": "Action review", "value": "approve", "ring": { "state": "semantic", "tone": "info" } },
+              { "label": "Live sync", "value": "desktop", "ring": { "state": "semantic", "tone": "ok" } }
+            ],
+            "footerLabel": "Approve pull request..."
+          }
+        },
+        {
+          "key": "workspace",
+          "eyebrow": "Workspace",
+          "title": "Local Agent Q or cloud",
+          "summary": "Run locally at $0 compute or burst to parallel cloud sandboxes with live diffs.",
+          "media": {
+            "kind": "feed",
+            "items": [
+              {
+                "label": "Agent Q · Local",
+                "detail": "macOS Micro-VM and Linux seccomp",
+                "meta": "$0 compute",
+                "ring": { "state": "semantic", "tone": "ok" }
+              },
+              {
+                "label": "Cloud Sandboxes",
+                "detail": "Parallel repos, tests, and live diffs",
+                "meta": "streaming",
+                "ring": { "state": "semantic", "tone": "ok" }
+              },
+              {
+                "label": "Action Review",
+                "detail": "Policy checks before every external write",
+                "meta": "enforced",
+                "ring": { "state": "semantic", "tone": "info" }
+              }
+            ]
+          }
         }
-      },
-      {
-        "key": "teams",
-        "eyebrow": "Teams",
-        "title": "Multiplayer with Slack",
-        "summary": "Mention @OpenAgents in Slack with shared credits, vaults, and role approvals.",
-        "media": {
-          "kind": "cluster",
-          "centerIcon": "users",
-          "nodes": [
-            { "label": "Slack", "icon": "message-square" },
-            { "label": "Vaults", "icon": "lock" },
-            { "label": "Approvals", "icon": "check-circle" },
-            { "label": "Roles", "ring": { "state": "semantic", "tone": "ok" } }
-          ]
+      ]
+    },
+    {
+      "id": "platform",
+      "preset": "two-row-asymmetric",
+      "eyebrow": "Platform",
+      "heading": "Models, sandboxes, and managed agents API",
+      "cards": [
+        {
+          "key": "api",
+          "eyebrow": "API",
+          "title": "Full /v1 agents API",
+          "summary": "Drop-in Messages, Managed Agents, Sessions, Vaults, and MCP Apps over one endpoint.",
+          "media": {
+            "kind": "code",
+            "tabs": [
+              { "name": "session.ts", "active": true },
+              { "name": "v1/sessions" },
+              { "name": "vaults" }
+            ],
+            "lines": [
+              "const session = await openagents.v1.sessions.create({",
+              "  agent: \"agent_coder_v1\",",
+              "  environment: \"env_cloud_sandbox\",",
+              "  vault: \"vlt_team_deploy\",",
+              "  approval: \"action_review\"",
+              "})"
+            ]
+          }
+        },
+        {
+          "key": "security",
+          "eyebrow": "Security",
+          "title": "Zero-secret proxy",
+          "summary": "Server-side encrypted vaults, confidential cloud GPUs, and zero retention by default.",
+          "media": {
+            "kind": "cluster",
+            "centerIcon": "shield",
+            "nodes": [
+              { "label": "Vaults", "icon": "key" },
+              { "label": "Proxy", "icon": "shield" },
+              { "label": "Cloud", "icon": "cloud" },
+              { "label": "ZDR", "ring": { "state": "semantic", "tone": "ok" } }
+            ]
+          }
+        },
+        {
+          "key": "extensible",
+          "eyebrow": "Extensible",
+          "title": "MCP, SDKs, and webhooks",
+          "summary": "Connect remote MCP servers, TypeScript and Python SDKs, and signed webhooks.",
+          "media": {
+            "kind": "cluster",
+            "centerIcon": "code",
+            "nodes": [
+              { "label": "MCP", "icon": "terminal" },
+              { "label": "SDK", "icon": "code" },
+              { "label": "Webhooks", "icon": "zap" },
+              { "label": "OAuth", "icon": "lock" }
+            ]
+          }
+        },
+        {
+          "key": "models",
+          "eyebrow": "Models",
+          "title": "Open frontier weights",
+          "summary": "Serve Psionic Qwen 4 with 1M context on confidential GPUs or your own hardware.",
+          "media": {
+            "kind": "feed",
+            "items": [
+              {
+                "label": "Psionic Qwen 4",
+                "detail": "1M context, open weights",
+                "meta": "live",
+                "ring": { "state": "semantic", "tone": "ok" }
+              },
+              {
+                "label": "Qwen 4 Abliterated",
+                "detail": "14-layer surgical removal",
+                "meta": "ready",
+                "ring": { "state": "semantic", "tone": "ok" }
+              },
+              {
+                "label": "Local runtime",
+                "detail": "Apple Silicon and CUDA",
+                "meta": "offline",
+                "ring": { "state": "semantic", "tone": "info" }
+              }
+            ]
+          }
         }
-      },
-      {
-        "key": "clients",
-        "eyebrow": "Clients",
-        "title": "Desktop, web, mobile",
-        "summary": "Start a thread on desktop and approve diffs or questions on phone.",
-        "media": {
-          "kind": "device",
-          "header": "prj_core · review",
-          "ring": { "state": "working" },
-          "rows": [
-            { "label": "Tests passing", "value": "42/42", "ring": { "state": "semantic", "tone": "ok" } },
-            { "label": "Action review", "value": "approve", "ring": { "state": "semantic", "tone": "info" } },
-            { "label": "Live sync", "value": "desktop", "ring": { "state": "semantic", "tone": "ok" } }
-          ],
-          "footerLabel": "Approve pull request..."
-        }
-      },
-      {
-        "key": "workspace",
-        "eyebrow": "Agent workspace",
-        "title": "Code, verify, ship",
-        "summary": "Run Agent Q locally or spawn parallel cloud sandboxes with live diffs and checks.",
-        "media": {
-          "kind": "code",
-          "tabs": [
-            { "name": "workspace.ts", "active": true },
-            { "name": "sandbox.diff" },
-            { "name": "checks" }
-          ],
-          "lines": [
-            "const project = await openagents.projects.get(\"prj_core\")",
-            "const session = await project.sessions.spawn({",
-            "  env: \"cloud-sandbox\",",
-            "  vault: \"vlt_team_deploy\",",
-            "  review: \"action_approval\"",
-            "})"
-          ]
-        }
-      },
-      {
-        "key": "models",
-        "eyebrow": "Models",
-        "title": "Open frontier weights",
-        "summary": "Run Psionic Qwen 4 with 1M context in confidential cloud or locally.",
-        "media": {
-          "kind": "feed",
-          "items": [
-            {
-              "label": "Psionic Qwen 4",
-              "detail": "1M context, open weights",
-              "meta": "live",
-              "ring": { "state": "semantic", "tone": "ok" }
-            },
-            {
-              "label": "Qwen 4 Abliterated",
-              "detail": "14-layer surgical removal",
-              "meta": "ready",
-              "ring": { "state": "semantic", "tone": "ok" }
-            },
-            {
-              "label": "Local runtime",
-              "detail": "Apple Silicon and CUDA",
-              "meta": "offline",
-              "ring": { "state": "semantic", "tone": "info" }
-            }
-          ]
-        }
-      },
-      {
-        "key": "security",
-        "eyebrow": "Security",
-        "title": "Private by default",
-        "summary": "Zero-secret vaults, confidential cloud GPUs, and local hardware with zero retention.",
-        "media": {
-          "kind": "cluster",
-          "centerIcon": "shield",
-          "nodes": [
-            { "label": "Local", "icon": "laptop" },
-            { "label": "Cloud", "icon": "cloud" },
-            { "label": "Keys", "icon": "key" },
-            { "label": "Scoped", "ring": { "state": "semantic", "tone": "ok" } }
-          ]
-        }
-      }
-    ]
-  },
+      ]
+    }
+  ],
   "footerCopy": "© 2026 OpenAgents, Inc.",
-  "footerMission": "Shared agent workspaces, multiplayer team projects, and open frontier models.",
+  "footerMission": "Open models, agent workspaces, and developer infrastructure.",
   "footerBottomNote": "Made in Austin, Texas",
   "footerColumns": [
     {

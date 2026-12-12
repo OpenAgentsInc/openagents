@@ -101,7 +101,7 @@ export const HomePage = Html.component({
   view: (h) =>
     LandingPage(h, {
       ...landerContent,
-      bento: landerContent.bento as LandingBentoSection,
+      bentos: landerContent.bentos as ReadonlyArray<LandingBentoSection>,
       standalone: true,
       testId: "launch-homepage"
     })
