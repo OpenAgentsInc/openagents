@@ -22,7 +22,13 @@ import { ActionInvokeService } from "../server/ActionInvokeService.ts"
 import { BehavioralSurgeryMarketplaceService } from "../server/BehavioralSurgeryMarketplaceService.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
-import { MeshService } from "../server/MeshService.ts"
+import { MeshRolloutRoutes, MeshService } from "../server/MeshService.ts"
+import {
+  computeCh234ExecSpanDigestHex,
+  type TassadarRolloutLease,
+  type TassadarRolloutSubmitResult
+} from "../server/lib/tassadarTraceFactory.ts"
+import { generateNostrKeypair } from "@openagentsinc/shared/nip-schnorr.ts"
 import { makeInferenceRoutes, resetInferenceTokenCacheForTests } from "../server/routes/inferenceRoutes.ts"
 import { MeshRoutes } from "../server/routes/meshRoutes.ts"
 import { SwarmXpRewardsService } from "../server/SwarmXpRewardsService.ts"
@@ -127,7 +133,12 @@ const makeMeshHarness = (opts?: {
       ...(opts?.servedTier !== undefined ? { servedTier: opts.servedTier } : {})
     })
 
-    const appLayer = Layer.mergeAll(MeshRoutes, inferenceRoutes, HttpServer.layerServices).pipe(
+    const appLayer = Layer.mergeAll(
+      MeshRoutes,
+      MeshRolloutRoutes,
+      inferenceRoutes,
+      HttpServer.layerServices
+    ).pipe(
       Layer.provide(
         Layer.mergeAll(
           authLayer,
@@ -1402,6 +1413,150 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(search.source).toBe("fallback")
           expect(search.results.some((r) => r.id.includes("inkling"))).toBe(true)
           assertUsdOnlyPayload(search)
+        } finally {
+          yield* Effect.promise(() => harness.dispose())
+        }
+      })
+  )
+
+  it.effect(
+    "serves POST /api/mesh/v1/rollouts/lease and /api/mesh/v1/rollouts/submit with USD-only payloads and fail-closed strike gating (OO-15)",
+    () =>
+      Effect.gen(function*() {
+        const harness = yield* makeMeshHarness()
+        const workerAcct = "acct_mesh_rollout_worker"
+        const buyerAcct = "acct_mesh_rollout_buyer"
+        const validatorAcct = "acct_mesh_rollout_validator"
+        const workerBearer = makeBearerForAccount(workerAcct)
+        const workerKp = generateNostrKeypair()
+        const validatorKp = generateNostrKeypair()
+        const mmr = "a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a"
+        const coreSha = "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"
+
+        try {
+          yield* harness.creditLedger.grantCredits!({
+            accountId: buyerAcct,
+            grantId: "grant_mesh_rollout_buyer",
+            amountMicros: 5_000_000,
+            expiresAtMs: 4_000_000_000_000,
+            reason: "rollout_pool"
+          })
+
+          // 1. Unauthenticated fails closed 401
+          const unauthRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/lease", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({})
+              })
+            )
+          )
+          expect(unauthRes.status).toBe(401)
+
+          // 2. Lease a G=4 W4 rollout batch
+          const leaseRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/lease", {
+                method: "POST",
+                headers: {
+                  authorization: workerBearer,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  workerDeviceId: "mac-pylon-mesh-route-1",
+                  workerPubkey: workerKp.pubkeyHex,
+                  parentModelMerkleRoot: mmr,
+                  groupSize: 4,
+                  oracleKind: "vitest",
+                  programHash: "11".repeat(32),
+                  promptHash: "22".repeat(32)
+                })
+              })
+            )
+          )
+          expect(leaseRes.status).toBe(201)
+          const lease = (yield* Effect.promise(() => leaseRes.json())) as TassadarRolloutLease
+          assertUsdOnlyPayload(lease)
+
+          const mkItem = (idx: number, passed: boolean, tokens: number) => {
+            const callP = `mesh-route-call-${idx}`
+            const outP = passed ? `ok-${idx}` : `err-${idx}`
+            return {
+              rolloutId: `mr-${idx}`,
+              passed,
+              verifierExitCode: passed ? 0 : 1,
+              oracleKind: "vitest",
+              tokenCount: tokens,
+              ir7: {
+                commitSha256: `${idx}`.repeat(64),
+                topK: 128,
+                verifiedTokens: tokens
+              },
+              execSpans: [
+                {
+                  callIndex: 0,
+                  moduleName: "exec-vm-v1",
+                  coreModuleSha256: coreSha,
+                  callPayload: callP,
+                  replayOutput: outP,
+                  claimedDigestSha256: computeCh234ExecSpanDigestHex(coreSha, callP, outP)!
+                }
+              ],
+              spans: [
+                { kind: "prompt", text: "Implement exact parser check", tokenCount: 10, lossMask: 0 },
+                { kind: "model", text: `Applying deterministic fix ${idx}`, tokenCount: 40, lossMask: 1 },
+                { kind: "exec_result", text: `<exec_result>${outP}</exec_result>`, tokenCount: 8, lossMask: 0 }
+              ]
+            }
+          }
+
+          // 3. Submit honest G=4 (2 pass / 2 fail) -> 201 ADMIT + USD-only response
+          const submitRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/submit", {
+                method: "POST",
+                headers: {
+                  authorization: workerBearer,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  leaseId: lease.leaseId,
+                  buyerAccountId: buyerAcct,
+                  workerDeviceId: "mac-pylon-mesh-route-1",
+                  workerPubkey: workerKp.pubkeyHex,
+                  validatorAccountId: validatorAcct,
+                  validatorDeviceId: "validator-mesh-route-2",
+                  validatorPubkey: validatorKp.pubkeyHex,
+                  parentModelMerkleRoot: mmr,
+                  sandbox: {
+                    networkIsolated: true,
+                    readonlyRootfs: true,
+                    pidsLimit: 64,
+                    memoryMb: 2048,
+                    timeoutS: 120,
+                    cpuMillicores: 2000,
+                    secretsMounted: false
+                  },
+                  rollouts: [
+                    mkItem(0, true, 160),
+                    mkItem(1, false, 140),
+                    mkItem(2, true, 110),
+                    mkItem(3, false, 150)
+                  ]
+                })
+              })
+            )
+          )
+          expect(submitRes.status).toBe(201)
+          const submitted = (yield* Effect.promise(() =>
+            submitRes.json()
+          )) as TassadarRolloutSubmitResult
+          expect(submitted.ok).toBe(true)
+          expect(submitted.verdict).toBe("ADMIT")
+          expect(submitted.bestPositiveRolloutId).toBe("mr-2")
+          expect(submitted.manifest?.readyForDilocoOO16).toBe(true)
+          assertUsdOnlyPayload(submitted)
         } finally {
           yield* Effect.promise(() => harness.dispose())
         }

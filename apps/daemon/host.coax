@@ -69,6 +69,7 @@
 #load "host-update.coax";
 #load "host-fleet.coax";
 #load "host-infer.coax";
+#load "host-rollout.coax";
 #load "infer-tunnel-relay.coax";
 #load "host-tunnel.coax";
 #load "host-p2p.coax";
@@ -739,6 +740,9 @@ hs_serve :: (args: [] Args) -> int {
   hi_b: [1] HiGateway;
   hi_start(h, hi_b[..], tailnet_srv[..], args);
   defer { hi_close(hi_b[..]); }
+  hr_b: [1] HrRunner;
+  hr_init(hr_b[..]);
+  defer { _ = hr_preempt_all(hr_b[..]); }
   while end_at == 0 || hs_now() < end_at {
     es_tick(h);pa_tick(h);xt_tick(h);xo_tick(h);dr_tick(h);ph_tick(h);sc_tick(h);
     if !h[0].local_mode { fl_tick(h, fl_b[..]); }
@@ -747,6 +751,7 @@ hs_serve :: (args: [] Args) -> int {
     for lk: 0..<8 { if !es_local_tick(h,local_listener,w_b[..],st_b[..],statebuf[..],file[..],out[..]) { break; } handled_local = true; }
     for tk: 0..<8 { if !ht_srv_tick(h, tailnet_srv[..], w_b[..], st_b[..], statebuf[..], file[..], out[..]) { break; } handled_local = true; }
     for hk: 0..<16 { if !hi_tick(h, hi_b[..], tailnet_srv[..], fl_b[..], st_b[..], statebuf[..]) { break; } handled_local = true; }
+    if hr_tick(hr_b[..], hi_b[..]) { handled_local = true; }
     // Warm phone agent facts once on the first idle tick so a phone's first DescribeEnvironment answers immediately.
     if !handled_local && !h[0].phone[0].known { _ = ph_facts(h); }
     // while a worker run or inference gateway stream is active, tick in 0-2 ms so SSE chunks,
@@ -982,6 +987,7 @@ tool_main :: () -> int #export_c #effects(all) {
   if verb == "version" { vb: [64] u8; hs_outln(up_daemon_version(vb[..])); return 0; }
   if verb == "fleet-status" { return fl_cmd_status(); }
   if verb == "infer" { return hi_cmd_infer(args, arg); }
+  if verb == "rollout" { return hr_cmd_rollout(args, arg); }
   if verb == "infer-relay" || verb == "p2p-relay" { return ir_cmd_relay(args); }
   if verb == "p2p" { return hp2p_cmd_p2p(args, arg); }
   if verb == "release-sign" { return up_cmd_release_sign(args); }

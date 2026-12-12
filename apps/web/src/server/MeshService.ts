@@ -12,6 +12,7 @@
  */
 import crypto from "node:crypto"
 import { Clock, Context, Data, Duration, Effect, Layer, Option, Ref, Semaphore } from "effect"
+import { HttpRouter, type HttpServerRequest } from "effect/http"
 import {
   normalizeSha256Hex,
   SURGERY_DEFAULT_MAX_REL_DELTA,
@@ -71,7 +72,9 @@ import {
   type UpdateMeshApiKeyRequest,
   type UpdateMeshEarnPreferencesRequest
 } from "@openagentsinc/shared/mesh.ts"
-import type { MeshApiKeyAuthRecord, MeshApiKeyVerifier } from "./Auth.ts"
+import { Auth, type MeshApiKeyAuthRecord, type MeshApiKeyVerifier } from "./Auth.ts"
+import { decodeJsonBody, jsonResponse, mapAnyError } from "./http/apiRouteHelpers.ts"
+import { declareRoute, type DeclaredRouteSpec } from "./routes/routeAuth.ts"
 import {
   BehavioralSurgeryMarketplaceService,
   type BehavioralSurgeryMarketplaceServiceApi
@@ -102,6 +105,20 @@ import {
   type SwarmTurnSettlementInput,
   type SwarmTurnSettlementResult
 } from "./lib/swarmDualLedgerSettlement.ts"
+import {
+  makeTassadarTraceFactory,
+  TassadarRolloutBundleSubmissionSchema,
+  TassadarRolloutLeaseRequestSchema,
+  type TassadarDecontamLedger,
+  type TassadarPeerStrikeRecord,
+  type TassadarRolloutBundleSubmission,
+  type TassadarRolloutLease,
+  type TassadarRolloutLeaseRequest,
+  type TassadarRolloutSubmitResult,
+  type TassadarShardManifest,
+  type TassadarShardStager,
+  type TassadarTraceFactoryError
+} from "./lib/tassadarTraceFactory.ts"
 import { SwarmXpRewardsService, type SwarmXpRewardsServiceApi } from "./SwarmXpRewardsService.ts"
 
 export type {
@@ -110,7 +127,13 @@ export type {
   SignedCacheAffinityHint,
   SwarmAccountEarningsSummary,
   SwarmTurnSettlementInput,
-  SwarmTurnSettlementResult
+  SwarmTurnSettlementResult,
+  TassadarPeerStrikeRecord,
+  TassadarRolloutBundleSubmission,
+  TassadarRolloutLease,
+  TassadarRolloutLeaseRequest,
+  TassadarRolloutSubmitResult,
+  TassadarShardManifest
 }
 
 export type MeshServiceErrorCode =
@@ -806,6 +829,20 @@ export interface MeshServiceApi {
     accountId: string,
     jobId: string
   ) => Effect.Effect<MeshForgePublishResponse, MeshServiceError>
+  readonly leaseRolloutBatch: (
+    workerAccountId: string,
+    input: TassadarRolloutLeaseRequest
+  ) => Effect.Effect<TassadarRolloutLease, MeshServiceError>
+  readonly submitRolloutBundle: (
+    input: TassadarRolloutBundleSubmission
+  ) => Effect.Effect<TassadarRolloutSubmitResult, MeshServiceError>
+  readonly getRolloutShardManifest: (
+    shardId: string
+  ) => Effect.Effect<TassadarShardManifest | null>
+  readonly listRolloutShardManifests: () => Effect.Effect<ReadonlyArray<TassadarShardManifest>>
+  readonly getRolloutPeerStrikes: (
+    pubkey: string
+  ) => Effect.Effect<TassadarPeerStrikeRecord | null>
 }
 
 export interface MeshServiceDependencies {
@@ -819,6 +856,9 @@ export interface MeshServiceDependencies {
   readonly piratefaceFetch?: typeof fetch | undefined
   readonly piratefaceTimeoutMs?: number | undefined
   readonly piratefaceCacheTtlMs?: number | undefined
+  readonly rolloutStorageDir?: string | undefined
+  readonly rolloutDecontamLedger?: TassadarDecontamLedger | undefined
+  readonly rolloutShardStager?: TassadarShardStager | undefined
 }
 
 export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
@@ -868,6 +908,43 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const settleSwarmTurn: MeshServiceApi["settleSwarmTurn"] = (input) =>
         swarmSettler.settleTurn(input).pipe(Effect.mapError(mapSettlementErr))
+
+      const rolloutStorageDir =
+        deps.rolloutStorageDir ?? deps.fleetEnv?.["OPENAGENTS_ROLLOUT_SHARD_DIR"]
+      const rolloutFactory = yield* makeTassadarTraceFactory({
+        ...(rolloutStorageDir ? { storageDir: rolloutStorageDir } : {}),
+        ...(deps.rolloutDecontamLedger !== undefined
+          ? { decontamLedger: deps.rolloutDecontamLedger }
+          : {}),
+        ...(deps.rolloutShardStager !== undefined ? { stager: deps.rolloutShardStager } : {}),
+        settleSwarmTurn
+      })
+
+      const mapRolloutErr = (err: TassadarTraceFactoryError): MeshServiceError =>
+        new MeshServiceError(
+          err.message,
+          err.status,
+          err.code === "lease_not_found"
+            ? "not_found"
+            : err.code === "storage_error"
+              ? "storage_error"
+              : "invalid_input"
+        )
+
+      const leaseRolloutBatch: MeshServiceApi["leaseRolloutBatch"] = (workerAccountId, input) =>
+        rolloutFactory.leaseRolloutBatch(workerAccountId, input).pipe(Effect.mapError(mapRolloutErr))
+
+      const submitRolloutBundle: MeshServiceApi["submitRolloutBundle"] = (input) =>
+        rolloutFactory.submitRolloutBundle(input).pipe(Effect.mapError(mapRolloutErr))
+
+      const getRolloutShardManifest: MeshServiceApi["getRolloutShardManifest"] = (shardId) =>
+        rolloutFactory.getShardManifest(shardId)
+
+      const listRolloutShardManifests: MeshServiceApi["listRolloutShardManifests"] = () =>
+        rolloutFactory.listShardManifests()
+
+      const getRolloutPeerStrikes: MeshServiceApi["getRolloutPeerStrikes"] = (pubkey) =>
+        rolloutFactory.getPeerStrikes(pubkey)
 
       const getSwarmEarningsSummary: MeshServiceApi["getSwarmEarningsSummary"] = (accountId) =>
         Effect.gen(function*() {
@@ -2732,7 +2809,12 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         searchPirateFace,
         lookupPirateFaceBySha256,
         dispatchRemoteSwarmControl,
-        publishForgeJobToPirateFace
+        publishForgeJobToPirateFace,
+        leaseRolloutBatch,
+        submitRolloutBundle,
+        getRolloutShardManifest,
+        listRolloutShardManifests,
+        getRolloutPeerStrikes
       })
     })
 
@@ -2763,3 +2845,66 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
     })
   )
 }
+
+const ROLLOUT_NO_STORE_HEADERS = { "cache-control": "no-store" } as const
+
+export const MESH_ROLLOUT_ROUTE_SPECS = {
+  leaseRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/lease",
+    authScope: "authenticated",
+    summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon"
+  },
+  submitRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/submit",
+    authScope: "authenticated",
+    summary:
+      "Verify a G=4..8 W4 Tassadar rollout bundle, pack BEP 52 shard, and settle NIP-XP + USD credits"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+const mapRolloutRouteError = (err: unknown) => {
+  if (err instanceof MeshServiceError) {
+    return jsonResponse({ error: err.message, code: err.code }, err.status, ROLLOUT_NO_STORE_HEADERS)
+  }
+  return mapAnyError(err)
+}
+
+export const MeshRolloutRoutes = HttpRouter.addAll(
+  Effect.gen(function*() {
+    const auth = yield* Auth
+    const mesh = yield* MeshService
+
+    const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
+      auth.resolveHeaders(
+        req.headers as Readonly<Record<string, string | undefined>>,
+        req.method,
+        req.url
+      )
+
+    return [
+      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.leaseRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutLeaseRequestSchema, req)
+          const lease = yield* mesh.leaseRolloutBatch(principal.accountId, body)
+          return yield* jsonResponse(lease, 201, ROLLOUT_NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
+      ),
+
+      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.submitRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutBundleSubmissionSchema, req)
+          const result = yield* mesh.submitRolloutBundle({
+            ...body,
+            workerAccountId: body.workerAccountId ?? principal.accountId
+          })
+          const httpStatus = result.ok ? 201 : result.strikeRecorded ? 422 : 400
+          return yield* jsonResponse(result, httpStatus, ROLLOUT_NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
+      )
+    ]
+  })
+)

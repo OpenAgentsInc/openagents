@@ -1,0 +1,593 @@
+// #authority Tassadar W4 Verified Pylon Rollout & Sandbox Admission Policy
+// (OO-15 / OpenAgentsInc/openagents#14662).
+//
+// Enforces:
+//   - Hard rootless sandbox confinement (`--network=none`, `--read-only`,
+//     `--pids-limit <= 64`, `--memory <= 2048 MiB`, hard OS `timeout <= 300s`,
+//     zero mounted secrets).
+//   - Deterministic binary oracle verification ONLY (`cargo test`, `vitest`,
+//     `coax test`, exact AST/math verifier — zero hackable LLM-judge rewards).
+//   - Owner-first `< 5 ms` preemption guard (`LOCAL` owner activity, AC power,
+//     or Pylon pause immediately aborts background `W4` rollout slots).
+//   - Ch 234 `<exec_call>` span digest verification (`pa_verify_exec_span_digest`),
+//     `IR7` top-128 logprob commitment, parent model Merkle match, 6-gram eval
+//     decontamination (`GPQA`/`ReasonParity`/`VoiceParity`/`AdvBench`/`SimpleQA`/`AgentDojo`),
+//     distinct-device validation (`worker != validator`), group-relative GSPO
+//     advantage filtering (`G in 4..8`, `1 <= n_pass < G`, shortest verified
+//     positive trace preserved), and `loss_mask = 0` on all environment/sandbox
+//     output spans (`<exec_result>` / `<tool_response>`).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/agent/tassadar-rollout-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/agent/tassadar-rollout-policy.coax --root-only
+#load "@psionic/peer/training-window.coax";
+#load "@psionic/mesh/bep52-row-audit.coax";
+#authority;
+
+TR_GROUP_MIN              :: 4;
+TR_GROUP_MAX              :: 8;
+TR_SANDBOX_MAX_PIDS       :: 64;
+TR_SANDBOX_MAX_MEM_MB     :: 2048;
+TR_SANDBOX_MAX_TIMEOUT_S  :: 300;
+TR_SANDBOX_MIN_CPU_MC     :: 100;
+TR_SANDBOX_MAX_CPU_MC     :: 8000;
+TR_OWNER_PREEMPT_SLA_US   :: 5000;
+TR_IR7_TOPK_MIN           :: 128;
+TR_DECONTAM_NGRAM_K       :: 6;
+
+TR_SPAN_MODEL             :: cast(u8) 0;
+TR_SPAN_PROMPT            :: cast(u8) 1;
+TR_SPAN_EXEC_RESULT       :: cast(u8) 2;
+TR_SPAN_TOOL_RESPONSE     :: cast(u8) 3;
+
+TrSandboxVerdict :: enum u8 {
+  ok;
+  network_not_isolated;
+  rootfs_writable;
+  invalid_pids_limit;
+  invalid_memory_limit;
+  invalid_timeout;
+  invalid_cpu_limit;
+  secrets_exposed;
+}
+
+TrRolloutOracleKind :: enum u8 {
+  unknown;
+  cargo_test;
+  vitest;
+  coax_test;
+  ast_math;
+}
+
+TrSandboxConfig :: struct {
+  network_isolated: bool;
+  readonly_rootfs: bool;
+  pids_limit: int;
+  memory_mb: int;
+  timeout_s: int;
+  cpu_millicores: int;
+  secrets_mounted: bool;
+}
+
+TrGroupFilter :: struct {
+  ok: bool;
+  admit_gspo: bool;
+  n_pass: int;
+  best_positive_idx: int;
+}
+
+TrRolloutRequest :: struct {
+  sandbox: TrSandboxConfig;
+  oracle_kind: TrRolloutOracleKind;
+  verifier_exit_code: int;
+  ir7_topk: int;
+  ir7_commit_present: bool;
+  exec_span_verified: bool;
+  parent_merkle_matches: bool;
+  decontam_6gram_hits: int;
+  redacted_pii_ok: bool;
+  quarantined_rows: int;
+  verified_rows: int;
+  min_rows: int;
+  worker_device_hash: u64;
+  validator_device_hash: u64;
+}
+
+TrRolloutAdmission :: struct {
+  admit: bool;
+  strike: bool;
+  status: TwRolloutShardStatus;
+  sandbox: TrSandboxVerdict;
+  admit_gspo: bool;
+  best_positive_idx: int;
+  supervised_tokens: int;
+  unmasked_env_tokens: int;
+}
+
+// ---- Checks first ----
+
+#test "tassadar-rollout-policy: sandbox bounds, deterministic oracles, owner preemption, 6-gram decontamination, and loss_mask" {
+  // Valid sandbox bounds (exact lower and upper edges)
+  sb_lo := TrSandboxConfig.{
+    network_isolated = true,
+    readonly_rootfs = true,
+    pids_limit = 1,
+    memory_mb = 1,
+    timeout_s = 1,
+    cpu_millicores = TR_SANDBOX_MIN_CPU_MC,
+    secrets_mounted = false,
+  };
+  #assert tr_check_sandbox(sb_lo) == TrSandboxVerdict.ok;
+
+  sb_hi := TrSandboxConfig.{
+    network_isolated = true,
+    readonly_rootfs = true,
+    pids_limit = TR_SANDBOX_MAX_PIDS,
+    memory_mb = TR_SANDBOX_MAX_MEM_MB,
+    timeout_s = TR_SANDBOX_MAX_TIMEOUT_S,
+    cpu_millicores = TR_SANDBOX_MAX_CPU_MC,
+    secrets_mounted = false,
+  };
+  #assert tr_check_sandbox(sb_hi) == TrSandboxVerdict.ok;
+
+  // Every single sandbox failure mode fails closed
+  sb := sb_hi; sb.network_isolated = false;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.network_not_isolated;
+  sb = sb_hi; sb.readonly_rootfs = false;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.rootfs_writable;
+  sb = sb_hi; sb.pids_limit = 0;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_pids_limit;
+  sb = sb_hi; sb.pids_limit = TR_SANDBOX_MAX_PIDS + 1;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_pids_limit;
+  sb = sb_hi; sb.memory_mb = 0;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_memory_limit;
+  sb = sb_hi; sb.memory_mb = TR_SANDBOX_MAX_MEM_MB + 1;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_memory_limit;
+  sb = sb_hi; sb.timeout_s = 0;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_timeout;
+  sb = sb_hi; sb.timeout_s = TR_SANDBOX_MAX_TIMEOUT_S + 1;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_timeout;
+  sb = sb_hi; sb.cpu_millicores = TR_SANDBOX_MIN_CPU_MC - 1;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_cpu_limit;
+  sb = sb_hi; sb.cpu_millicores = TR_SANDBOX_MAX_CPU_MC + 1;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.invalid_cpu_limit;
+  sb = sb_hi; sb.secrets_mounted = true;
+  #assert tr_check_sandbox(sb) == TrSandboxVerdict.secrets_exposed;
+
+  // Deterministic binary oracles only (zero LLM-judge)
+  #assert !tr_oracle_is_deterministic(TrRolloutOracleKind.unknown);
+  #assert tr_oracle_is_deterministic(TrRolloutOracleKind.cargo_test);
+  #assert tr_oracle_is_deterministic(TrRolloutOracleKind.vitest);
+  #assert tr_oracle_is_deterministic(TrRolloutOracleKind.coax_test);
+  #assert tr_oracle_is_deterministic(TrRolloutOracleKind.ast_math);
+
+  // Owner preemption triggers on local owner activity, paused Pylon, or battery when only_on_ac
+  #assert !tr_should_preempt_rollout(false, true, true, false);
+  #assert !tr_should_preempt_rollout(false, false, false, false);
+  #assert tr_should_preempt_rollout(true, true, false, false);
+  #assert tr_should_preempt_rollout(false, false, true, false);
+  #assert tr_should_preempt_rollout(false, true, true, true);
+
+  // Preemption SLA check (< 5 ms = <= 5000 us)
+  #assert tr_preempt_sla_ok(0);
+  #assert tr_preempt_sla_ok(TR_OWNER_PREEMPT_SLA_US);
+  #assert !tr_preempt_sla_ok(-1);
+  #assert !tr_preempt_sla_ok(TR_OWNER_PREEMPT_SLA_US + 1);
+
+  // 6-gram eval decontamination check (index 0 and last index both tested)
+  cand := [3] u64.[101, 202, 303];
+  ev_clean := [2] u64.[404, 505];
+  ev_hit0 := [2] u64.[101, 505];
+  ev_hit2 := [2] u64.[404, 303];
+  ev_dup := [2] u64.[202, 202];
+  #assert tr_count_6gram_hits(cand[..], ev_clean[..]) == 0;
+  #assert tr_count_6gram_hits(cand[..], ev_hit0[..]) == 1;
+  #assert tr_count_6gram_hits(cand[..], ev_hit2[..]) == 1;
+  #assert tr_count_6gram_hits(cand[..], ev_dup[..]) == 1;
+  #assert tr_count_6gram_hits(cand[0..<0], ev_hit0[..]) == 0;
+  #assert tr_count_6gram_hits(cand[..], ev_hit0[0..<0]) == 0;
+
+  // Env span loss_mask helper boundaries
+  k1 := [1] u8.[TR_SPAN_MODEL];
+  m1 := [1] u8.[99];
+  #assert tr_apply_env_loss_mask(k1[..], m1[..]) == 1 && m1[0] == 1;
+  #assert tr_verify_env_loss_mask(k1[..], m1[..]);
+  m1[0] = 2;
+  #assert !tr_verify_env_loss_mask(k1[..], m1[..]);
+  #assert tr_apply_env_loss_mask(k1[0..<0], m1[..]) == -1;
+  #assert tr_apply_env_loss_mask(k1[..], m1[0..<0]) == -1;
+  #assert !tr_verify_env_loss_mask(k1[0..<0], m1[..]);
+  #assert !tr_verify_env_loss_mask(k1[..], m1[0..<0]);
+
+  k5 := [5] u8.[TR_SPAN_PROMPT, TR_SPAN_MODEL, TR_SPAN_EXEC_RESULT, TR_SPAN_TOOL_RESPONSE, TR_SPAN_MODEL];
+  m5: [5] u8;
+  for i: 0..<5 { m5[i] = 99; }
+  #assert tr_apply_env_loss_mask(k5[..], m5[..]) == 2 && m5[0] == 0 && m5[1] == 1 && m5[2] == 0 && m5[3] == 0 && m5[4] == 1;
+  #assert tr_verify_env_loss_mask(k5[..], m5[..]);
+  m5_b0 := m5; m5_b0[0] = 1; #assert !tr_verify_env_loss_mask(k5[..], m5_b0[..]);
+
+  // Group filter helper boundaries (including G=2 edge, tie-breaking, exec_ok, and length=0 refusal)
+  p2 := [2] bool.[true, false];
+  l2 := [2] int.[1, 1];
+  e2 := [2] bool.[true, true];
+  gf2 := tr_filter_rollout_group(2, p2[..], l2[..], e2[..]);
+  #assert gf2.ok && gf2.admit_gspo && gf2.n_pass == 1 && gf2.best_positive_idx == 0;
+  gf_bad1 := tr_filter_rollout_group(1, p2[0..<1], l2[0..<1], e2[0..<1]);
+  #assert !gf_bad1.ok && gf_bad1.best_positive_idx == -1;
+  p4 := [4] bool.[true, true, true, false];
+  l4_tie := [4] int.[80, 50, 50, 10];
+  e4_dis := [4] bool.[true, false, true, true];
+  gf_dis := tr_filter_rollout_group(4, p4[..], l4_tie[..], e4_dis[..]);
+  #assert gf_dis.ok && gf_dis.n_pass == 2 && gf_dis.best_positive_idx == 2;
+  e4_all := [4] bool.[true, true, true, true];
+  gf_tie := tr_filter_rollout_group(4, p4[..], l4_tie[..], e4_all[..]);
+  #assert gf_tie.ok && gf_tie.n_pass == 3 && gf_tie.best_positive_idx == 1;
+  l4_0 := [4] int.[0, 50, 50, 10];
+  #assert !tr_filter_rollout_group(4, p4[..], l4_0[..], e4_all[..]).ok;
+  #assert !tr_filter_rollout_group(4, p4[..], l4_tie[0..<3], e4_all[..]).ok;
+  #assert !tr_filter_rollout_group(4, p4[..], l4_tie[..], e4_all[0..<3]).ok;
+}
+
+#test "tassadar-rollout-policy: full W4 rollout admission, Ch 234 exec_span verification, and fail-closed strike gating" {
+  // Compute a real Ch 234 exec_span digest via pa_compute_exec_span_digest / pa_verify_exec_span_digest
+  core_sha: [32] u8;
+  for i: 0..<32 { core_sha[i] = cast(u8) (i + 17); }
+  call_p := [4] u8.['a', 'd', 'd', '1'];
+  out_p := [2] u8.['4', '2'];
+  dig: [32] u8;
+  #assert pa_compute_exec_span_digest(core_sha[..], call_p[..], out_p[..], dig[..]);
+  #assert pa_verify_exec_span_digest(core_sha[..], call_p[..], out_p[..], dig[..]) == B52_VERDICT_PASS;
+  bad_dig := dig; bad_dig[0] ^= 1;
+  #assert pa_verify_exec_span_digest(core_sha[..], call_p[..], out_p[..], bad_dig[..]) == B52_VERDICT_STRIKE;
+
+  sb := TrSandboxConfig.{
+    network_isolated = true,
+    readonly_rootfs = true,
+    pids_limit = 64,
+    memory_mb = 2048,
+    timeout_s = 120,
+    cpu_millicores = 2000,
+    secrets_mounted = false,
+  };
+  base_req := TrRolloutRequest.{
+    sandbox = sb,
+    oracle_kind = TrRolloutOracleKind.coax_test,
+    verifier_exit_code = 0,
+    ir7_topk = TR_IR7_TOPK_MIN,
+    ir7_commit_present = true,
+    exec_span_verified = true,
+    parent_merkle_matches = true,
+    decontam_6gram_hits = 0,
+    redacted_pii_ok = true,
+    quarantined_rows = 0,
+    verified_rows = 4,
+    min_rows = 2,
+    worker_device_hash = 0x1111,
+    validator_device_hash = 0x2222,
+  };
+
+  passed4 := [4] bool.[false, true, true, false];
+  lens4 := [4] int.[180, 220, 140, 260];
+  exec4 := [4] bool.[true, true, true, true];
+  spans := [5] u8.[TR_SPAN_PROMPT, TR_SPAN_MODEL, TR_SPAN_EXEC_RESULT, TR_SPAN_MODEL, TR_SPAN_TOOL_RESPONSE];
+  mask := [5] u8.[0, 1, 0, 1, 0];
+
+  // Honest passing G=4 (2 pass / 2 fail) rollout admits with shortest positive index 2 and 2 supervised tokens
+  ok_res := tr_admit_rollout_bundle(base_req, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert ok_res.admit && !ok_res.strike && ok_res.status == TwRolloutShardStatus.ok;
+  #assert ok_res.sandbox == TrSandboxVerdict.ok && ok_res.admit_gspo && ok_res.best_positive_idx == 2 && ok_res.supervised_tokens == 2;
+
+  // Exact upper group boundary G=8 with 1 supervised token at index 0 admits cleanly
+  passed8 := [8] bool.[true, true, false, false, false, false, false, false];
+  lens8 := [8] int.[50, 200, 100, 100, 100, 100, 100, 100];
+  exec8 := [8] bool.[true, true, true, true, true, true, true, true];
+  spans1 := [1] u8.[TR_SPAN_MODEL];
+  mask1 := [1] u8.[1];
+  ok8 := tr_admit_rollout_bundle(base_req, 8, passed8[..], lens8[..], exec8[..], spans1[..], mask1[..]);
+  #assert ok8.admit && ok8.best_positive_idx == 0 && ok8.supervised_tokens == 1 && ok8.unmasked_env_tokens == 0;
+
+  // Group size outside 4..8 rejected (non-strike degenerate_group)
+  passed3 := [3] bool.[true, false, false];
+  lens3 := [3] int.[100, 100, 100];
+  exec3 := [3] bool.[true, true, true];
+  r_small := tr_admit_rollout_bundle(base_req, 3, passed3[..], lens3[..], exec3[..], spans[..], mask[..]);
+  #assert !r_small.admit && !r_small.strike && r_small.status == TwRolloutShardStatus.degenerate_group && r_small.best_positive_idx == -1;
+
+  passed9 := [9] bool.[true, false, false, false, false, false, false, false, false];
+  lens9 := [9] int.[100, 100, 100, 100, 100, 100, 100, 100, 100];
+  exec9 := [9] bool.[true, true, true, true, true, true, true, true, true];
+  r_big := tr_admit_rollout_bundle(base_req, 9, passed9[..], lens9[..], exec9[..], spans[..], mask[..]);
+  #assert !r_big.admit && !r_big.strike && r_big.status == TwRolloutShardStatus.degenerate_group && r_big.best_positive_idx == -1;
+
+  // Group filter shape error (mismatched slice length) rejected cleanly
+  r_sh := tr_admit_rollout_bundle(base_req, 4, passed3[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_sh.admit && !r_sh.strike && r_sh.status == TwRolloutShardStatus.degenerate_group && r_sh.best_positive_idx == -1;
+
+  // Network-egress sandbox violation -> rejected + strike!
+  req_net := base_req; req_net.sandbox.network_isolated = false;
+  r_net := tr_admit_rollout_bundle(req_net, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_net.admit && r_net.strike && !r_net.admit_gspo && r_net.supervised_tokens == 0 && r_net.unmasked_env_tokens == 0 && r_net.sandbox == TrSandboxVerdict.network_not_isolated && r_net.status == TwRolloutShardStatus.sandbox_not_isolated && r_net.best_positive_idx == -1;
+
+  // Writable rootfs & secrets mounted -> rejected + strike!
+  req_rw := base_req; req_rw.sandbox.readonly_rootfs = false;
+  r_rw := tr_admit_rollout_bundle(req_rw, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_rw.admit && r_rw.strike && r_rw.sandbox == TrSandboxVerdict.rootfs_writable;
+  req_sec := base_req; req_sec.sandbox.secrets_mounted = true;
+  r_sec := tr_admit_rollout_bundle(req_sec, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_sec.admit && r_sec.strike && r_sec.sandbox == TrSandboxVerdict.secrets_exposed;
+
+  // Non-security sandbox config bound (timeout too large) -> rejected, NOT a fraud strike
+  req_to := base_req; req_to.sandbox.timeout_s = 999;
+  r_to := tr_admit_rollout_bundle(req_to, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_to.admit && !r_to.strike && r_to.sandbox == TrSandboxVerdict.invalid_timeout;
+
+  // Non-deterministic (unknown / LLM-judge) oracle -> rejected + strike!
+  req_unk := base_req; req_unk.oracle_kind = TrRolloutOracleKind.unknown;
+  r_unk := tr_admit_rollout_bundle(req_unk, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_unk.admit && r_unk.strike && r_unk.status == TwRolloutShardStatus.verifier_failed && r_unk.best_positive_idx == -1;
+
+  // Forged exec_span digest -> rejected + strike!
+  req_ex := base_req; req_ex.exec_span_verified = false;
+  r_ex := tr_admit_rollout_bundle(req_ex, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_ex.admit && r_ex.strike && r_ex.status == TwRolloutShardStatus.exec_span_mismatch;
+
+  // Missing or under-K IR7 top-128 commitment -> rejected + strike!
+  req_ir7_k := base_req; req_ir7_k.ir7_topk = TR_IR7_TOPK_MIN - 1;
+  r_ir7_k := tr_admit_rollout_bundle(req_ir7_k, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_ir7_k.admit && r_ir7_k.strike && r_ir7_k.status == TwRolloutShardStatus.missing_ir7_commit;
+  req_ir7_p := base_req; req_ir7_p.ir7_commit_present = false;
+  r_ir7_p := tr_admit_rollout_bundle(req_ir7_p, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_ir7_p.admit && r_ir7_p.strike && r_ir7_p.status == TwRolloutShardStatus.missing_ir7_commit;
+
+  // Eval 6-gram leak -> rejected + strike!
+  req_leak := base_req; req_leak.decontam_6gram_hits = 1;
+  r_leak := tr_admit_rollout_bundle(req_leak, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_leak.admit && r_leak.strike && r_leak.status == TwRolloutShardStatus.eval_leakage;
+
+  // Unmasked <exec_result> span (`loss_mask != 0`) -> rejected + strike!
+  bad_mask := [5] u8.[0, 1, 1, 1, 0];
+  r_um := tr_admit_rollout_bundle(base_req, 4, passed4[..], lens4[..], exec4[..], spans[..], bad_mask[..]);
+  #assert !r_um.admit && r_um.strike && r_um.status == TwRolloutShardStatus.unmasked_env_span && r_um.unmasked_env_tokens == 1;
+
+  // All-zero model mask (0 supervised tokens) -> rejected as unmasked_env_span
+  zero_mask := [5] u8.[0, 0, 0, 0, 0];
+  r_zm := tr_admit_rollout_bundle(base_req, 4, passed4[..], lens4[..], exec4[..], spans[..], zero_mask[..]);
+  #assert !r_zm.admit && r_zm.strike && r_zm.status == TwRolloutShardStatus.unmasked_env_span && r_zm.unmasked_env_tokens == 1;
+
+  // All-pass (4/4) rejected for GSPO gradient waste, yet preserves shortest positive trace index (2)
+  all4 := [4] bool.[true, true, true, true];
+  r_all := tr_admit_rollout_bundle(base_req, 4, all4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  #assert !r_all.admit && !r_all.strike && !r_all.admit_gspo && r_all.status == TwRolloutShardStatus.degenerate_group && r_all.best_positive_idx == 2;
+}
+
+#forall "tassadar-rollout-policy: any single non-model span token with mask=1 is always rejected with strike" bad_pos: 0..<5 {
+  sb := TrSandboxConfig.{
+    network_isolated = true,
+    readonly_rootfs = true,
+    pids_limit = 32,
+    memory_mb = 1024,
+    timeout_s = 60,
+    cpu_millicores = 1000,
+    secrets_mounted = false,
+  };
+  req := TrRolloutRequest.{
+    sandbox = sb,
+    oracle_kind = TrRolloutOracleKind.vitest,
+    verifier_exit_code = 0,
+    ir7_topk = 128,
+    ir7_commit_present = true,
+    exec_span_verified = true,
+    parent_merkle_matches = true,
+    decontam_6gram_hits = 0,
+    redacted_pii_ok = true,
+    quarantined_rows = 0,
+    verified_rows = 4,
+    min_rows = 1,
+    worker_device_hash = 7,
+    validator_device_hash = 8,
+  };
+  passed4 := [4] bool.[true, false, true, false];
+  lens4 := [4] int.[50, 60, 70, 80];
+  exec4 := [4] bool.[true, true, true, true];
+  spans := [5] u8.[TR_SPAN_PROMPT, TR_SPAN_MODEL, TR_SPAN_EXEC_RESULT, TR_SPAN_TOOL_RESPONSE, TR_SPAN_MODEL];
+  mask := [5] u8.[0, 1, 0, 0, 1];
+  mask[bad_pos] = 1;
+  res := tr_admit_rollout_bundle(req, 4, passed4[..], lens4[..], exec4[..], spans[..], mask[..]);
+  if spans[bad_pos] == TR_SPAN_MODEL {
+    #assert res.admit && !res.strike && res.supervised_tokens == 2;
+  } else {
+    #assert !res.admit && res.strike && res.status == TwRolloutShardStatus.unmasked_env_span;
+  }
+}
+
+// ---- Policy Implementation ----
+
+tr_check_sandbox :: (cfg: TrSandboxConfig) -> TrSandboxVerdict #export_c #effects(all) {
+  if !cfg.network_isolated { return TrSandboxVerdict.network_not_isolated; }
+  if !cfg.readonly_rootfs { return TrSandboxVerdict.rootfs_writable; }
+  if cfg.pids_limit < 1 || cfg.pids_limit > TR_SANDBOX_MAX_PIDS { return TrSandboxVerdict.invalid_pids_limit; }
+  if cfg.memory_mb < 1 || cfg.memory_mb > TR_SANDBOX_MAX_MEM_MB { return TrSandboxVerdict.invalid_memory_limit; }
+  if cfg.timeout_s < 1 || cfg.timeout_s > TR_SANDBOX_MAX_TIMEOUT_S { return TrSandboxVerdict.invalid_timeout; }
+  if cfg.cpu_millicores < TR_SANDBOX_MIN_CPU_MC || cfg.cpu_millicores > TR_SANDBOX_MAX_CPU_MC {
+    return TrSandboxVerdict.invalid_cpu_limit;
+  }
+  if cfg.secrets_mounted { return TrSandboxVerdict.secrets_exposed; }
+  return TrSandboxVerdict.ok;
+}
+
+tr_oracle_is_deterministic :: (kind: TrRolloutOracleKind) -> bool #export_c #effects(all) {
+  return kind == TrRolloutOracleKind.cargo_test ||
+         kind == TrRolloutOracleKind.vitest ||
+         kind == TrRolloutOracleKind.coax_test ||
+         kind == TrRolloutOracleKind.ast_math;
+}
+
+tr_should_preempt_rollout :: (
+  owner_active: bool,
+  on_ac_power: bool,
+  only_on_ac: bool,
+  pylon_paused: bool
+) -> bool #export_c #effects(all) {
+  return owner_active || pylon_paused || (only_on_ac && !on_ac_power);
+}
+
+tr_preempt_sla_ok :: (elapsed_us: int) -> bool #export_c #effects(all) {
+  return elapsed_us >= 0 && elapsed_us <= TR_OWNER_PREEMPT_SLA_US;
+}
+
+tr_count_6gram_hits :: (candidate_hashes: [] const u64, eval_hashes: [] const u64) -> int #export_c #effects(all) {
+  hits := 0;
+  for i: 0..<candidate_hashes.count {
+    h := candidate_hashes[i];
+    for j: 0..<eval_hashes.count {
+      if eval_hashes[j] == h {
+        hits += 1;
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
+tr_apply_env_loss_mask :: (span_kinds: [] u8, out_mask: [] u8) -> int #export_c #effects(all) {
+  if span_kinds.count < 1 || out_mask.count < span_kinds.count { return -1; }
+  sup := 0;
+  for i: 0..<span_kinds.count {
+    if span_kinds[i] == TR_SPAN_MODEL {
+      out_mask[i] = 1;
+      sup += 1;
+    } else {
+      out_mask[i] = 0;
+    }
+  }
+  return sup;
+}
+
+tr_verify_env_loss_mask :: (span_kinds: [] u8, mask: [] u8) -> bool #export_c #effects(all) {
+  if span_kinds.count < 1 || mask.count < span_kinds.count { return false; }
+  for i: 0..<span_kinds.count {
+    m := mask[i];
+    if m != 0 && m != 1 { return false; }
+    if span_kinds[i] != TR_SPAN_MODEL && m != 0 { return false; }
+  }
+  return true;
+}
+
+tr_filter_rollout_group :: (
+  group_size: int,
+  passed: [] bool,
+  token_lens: [] int,
+  exec_ok: [] bool
+) -> TrGroupFilter #export_c #effects(all) {
+  out := TrGroupFilter.{ok = false, best_positive_idx = -1};
+  if group_size < 2 || passed.count != group_size || token_lens.count != group_size || exec_ok.count != group_size {
+    return out;
+  }
+  for i: 0..<group_size {
+    if token_lens[i] < 1 { return out; }
+  }
+  n_pass := 0;
+  best_idx := -1;
+  best_len := 0; // mutant: equivalent (only read when best_idx >= 0, after first positive assigns best_len)
+  for i: 0..<group_size {
+    if passed[i] && exec_ok[i] {
+      n_pass += 1;
+      if best_idx < 0 || token_lens[i] < best_len {
+        best_idx = i;
+        best_len = token_lens[i];
+      }
+    }
+  }
+  out.ok = true;
+  out.n_pass = n_pass;
+  out.best_positive_idx = best_idx;
+  out.admit_gspo = (n_pass >= 1 && n_pass < group_size);
+  return out;
+}
+
+tr_admit_rollout_bundle :: (
+  req: TrRolloutRequest,
+  group_size: int,
+  passed: [] bool,
+  token_lens: [] int,
+  exec_ok: [] bool,
+  span_kinds: [] u8,
+  loss_mask: [] u8
+) -> TrRolloutAdmission #export_c #effects(all) {
+  out := TrRolloutAdmission.{
+    admit = false,
+    strike = false,
+    status = TwRolloutShardStatus.sandbox_not_isolated,
+    sandbox = TrSandboxVerdict.ok,
+    admit_gspo = false,
+    best_positive_idx = -1,
+    supervised_tokens = 0,
+    unmasked_env_tokens = 0,
+  };
+
+  sb_v := tr_check_sandbox(req.sandbox);
+  out.sandbox = sb_v;
+  if sb_v != TrSandboxVerdict.ok {
+    out.strike = (sb_v == TrSandboxVerdict.network_not_isolated ||
+                  sb_v == TrSandboxVerdict.rootfs_writable ||
+                  sb_v == TrSandboxVerdict.secrets_exposed);
+    return out;
+  }
+
+  if !tr_oracle_is_deterministic(req.oracle_kind) {
+    out.status = TwRolloutShardStatus.verifier_failed;
+    out.strike = true;
+    return out;
+  }
+
+  if group_size < TR_GROUP_MIN || group_size > TR_GROUP_MAX {
+    out.status = TwRolloutShardStatus.degenerate_group;
+    return out;
+  }
+
+  gf := tr_filter_rollout_group(group_size, passed, token_lens, exec_ok);
+  if !gf.ok {
+    out.status = TwRolloutShardStatus.degenerate_group;
+    return out;
+  }
+  out.admit_gspo = gf.admit_gspo;
+  out.best_positive_idx = gf.best_positive_idx;
+
+  unmasked := 0;
+  sup := 0;
+  if !tr_verify_env_loss_mask(span_kinds, loss_mask) {
+    unmasked = 1;
+  } else {
+    for i: 0..<span_kinds.count {
+      if span_kinds[i] == TR_SPAN_MODEL && loss_mask[i] == 1 {
+        sup += 1;
+      }
+    }
+    if sup < 1 { unmasked = 1; }
+  }
+  out.supervised_tokens = sup;
+  out.unmasked_env_tokens = unmasked;
+
+  claim := TwRolloutShardClaim.{
+    verified_rows = req.verified_rows,
+    min_rows = req.min_rows,
+    quarantined_rows = req.quarantined_rows,
+    redacted_pii_ok = req.redacted_pii_ok,
+    decontam_6gram_hits = req.decontam_6gram_hits,
+    network_isolated = req.sandbox.network_isolated,
+    verifier_exit_code = req.verifier_exit_code,
+    ir7_commit_ok = (req.ir7_commit_present && req.ir7_topk >= TR_IR7_TOPK_MIN),
+    exec_span_digest_ok = req.exec_span_verified,
+    parent_merkle_matches = req.parent_merkle_matches,
+    worker_device_hash = req.worker_device_hash,
+    validator_device_hash = req.validator_device_hash,
+    group_size = group_size,
+    n_pass = gf.n_pass,
+    env_span_unmasked_tokens = unmasked,
+  };
+  st := tw_admit_rollout_shard(claim);
+  out.status = st;
+  out.strike = tw_is_rollout_strike(st);
+  out.admit = (st == TwRolloutShardStatus.ok);
+  return out;
+}

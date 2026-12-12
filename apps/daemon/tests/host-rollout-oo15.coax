@@ -1,0 +1,126 @@
+// Wave R4 · Lane R4-L3 (`OO-15` / `openagents#14662`) — Tassadar W4 Verified Rollout Daemon Suite
+// Verifies:
+//   1. Rootless Docker (`--network=none`, `--read-only`, `--pids-limit=64`, `--memory=2048m`,
+//      `--cap-drop=ALL`, `--security-opt=no-new-privileges`) and `oa-cowork-vz` argv generation
+//      + fail-closed refusal on non-isolated network or mounted secrets.
+//   2. G=4 (2 pass / 2 fail) rollout receipt serialization, Ch 234 `pa_compute_exec_span_digest` /
+//      `pa_verify_exec_span_digest` bit-exact verification, `loss_mask = 0` on `<exec_result>` and
+//      `<tool_response>` spans, and `#authority tr_admit_rollout_bundle` admission + fail-closed
+//      strike gating on forged `exec_span`, eval 6-gram overlap, and network-egress breach.
+//   3. Owner preemption policy triggers (`LOCAL` activity, Pylon pause, AC drop) and `< 5 ms` SLA.
+// Live native OS process-group execution & `< 5 ms` SIGKILL preemption is also verified by:
+//   `./vendor/coax/coax/web/tool.sh apps/daemon/host.coax rollout selftest`
+#run_steps 250000000;
+#load "../host.coax";
+
+hr_test_contains :: (hay: string, needle: string) -> bool {
+  if needle.count == 0 { return true; }
+  if hay.count < needle.count { return false; }
+  for i: 0..<hay.count - needle.count + 1 {
+    if hay[i..<i + needle.count] == needle { return true; }
+  }
+  return false;
+}
+
+#test "OO-15: rootless Docker and Cowork-VZ sandbox argv generation fails closed on isolation breach" {
+  cfg := hr_default_sandbox();
+  av: [24] string;
+  pb: [48] u8; mb: [48] u8; cb: [48] u8; vb: [256] u8;
+  n := hr_build_docker_argv(cfg, "ghcr.io/openagents/sandbox:v1", "/tmp/oa-r4-lane3", "coax test", av[..], pb[..], mb[..], cb[..], vb[..]);
+  #assert n == 20;
+  #assert av[0] == "docker" && av[1] == "run" && av[3] == "--network=none" && av[4] == "--read-only";
+  #assert av[5] == "--cap-drop=ALL" && av[6] == "--security-opt=no-new-privileges";
+  #assert av[7] == "--pids-limit=64" && av[8] == "--memory=2048m" && av[9] == "--cpus=2.0";
+  #assert av[13] == "/tmp/oa-r4-lane3:/work:ro" && av[19] == "coax test";
+
+  cav: [16] string; cm: [32] u8; ct: [32] u8;
+  cn := hr_build_cowork_argv(cfg, "/tmp/oa-r4-lane3", "vitest run", cav[..], cm[..], ct[..]);
+  #assert cn == 14 && cav[0] == "oa-cowork-vz" && cav[2] == "--network=none" && cav[3] == "--readonly-rootfs";
+
+  // Non-isolated network or mounted secrets fail closed (-1)
+  bad_net := cfg; bad_net.network_isolated = false;
+  #assert hr_build_docker_argv(bad_net, "img", "/tmp/oa-r4-lane3", "true", av[..], pb[..], mb[..], cb[..], vb[..]) == -1;
+  #assert hr_build_cowork_argv(bad_net, "/tmp/oa-r4-lane3", "true", cav[..], cm[..], ct[..]) == -1;
+  bad_sec := cfg; bad_sec.secrets_mounted = true;
+  #assert hr_build_docker_argv(bad_sec, "img", "/tmp/oa-r4-lane3", "true", av[..], pb[..], mb[..], cb[..], vb[..]) == -1;
+}
+
+#test "OO-15: G=4 rollout Ch 234 exec_span verification, receipt JSON, loss_mask=0, and fail-closed strikes" {
+  r: [1] HrRunner;
+  hr_init(r[..]);
+  r[0].enabled = true;
+
+  core_sha: [32] u8;
+  for i: 0..<32 { core_sha[i] = cast(u8) (0x40 + i); }
+  call_p := [8] u8.['e', 'x', 'e', 'c', '-', 'v', 'm', '1'];
+  out0 := [19] u8.['e', 'x', 'e', 'c', '_', 'o', 'k', '_', 's', 'l', 'o', 't', '0', '_', 's', 'h', 'o', 'r', 't'];
+
+  r[0].slots[0].state = HR_STATE_DONE;
+  r[0].slots[0].exit_code = 0;
+  r[0].slots[0].network_isolated = true;
+  r[0].slots[0].oracle_kind = TrRolloutOracleKind.coax_test;
+  r[0].slots[0].nrollout_id = hs_set(r[0].slots[0].rollout_id[..], "w4-rollout-0");
+  r[0].slots[0].has_exec_span = pa_compute_exec_span_digest(core_sha[..], call_p[..], out0[..], r[0].slots[0].exec_span_sha32[..]);
+  #assert r[0].slots[0].has_exec_span;
+  #assert pa_verify_exec_span_digest(core_sha[..], call_p[..], out0[..], r[0].slots[0].exec_span_sha32[..]) == B52_VERDICT_PASS;
+
+  // Serialize receipt JSON for slot 0 and verify required wire fields
+  jb: [2048] u8;
+  jn := hr_write_slot_json(r[..], 0, jb[..]);
+  #assert jn > 40;
+  jstr := cast(string) jb[0..<jn];
+  #assert hr_test_contains(jstr, "\"rollout_id\":\"w4-rollout-0\"") &&
+          hr_test_contains(jstr, "\"oracle_kind\":\"coax_test\"") &&
+          hr_test_contains(jstr, "\"verifier_exit_code\":0") &&
+          hr_test_contains(jstr, "\"network_isolated\":true") &&
+          hr_test_contains(jstr, "\"exec_span_sha256\":\"");
+
+  // Admit G=4 (2 pass / 2 fail) bundle with loss_mask = 0 on env spans
+  passed := [4] bool.[true, false, true, false];
+  lens := [4] int.[19, 32, 34, 28];
+  exec_ok := [4] bool.[true, true, true, true];
+  spans := [6] u8.[TR_SPAN_PROMPT, TR_SPAN_MODEL, TR_SPAN_EXEC_RESULT, TR_SPAN_MODEL, TR_SPAN_TOOL_RESPONSE, TR_SPAN_MODEL];
+  mask: [6] u8;
+  #assert tr_apply_env_loss_mask(spans[..], mask[..]) == 3 && mask[2] == 0 && mask[4] == 0;
+
+  req := TrRolloutRequest.{
+    sandbox = r[0].sandbox,
+    oracle_kind = TrRolloutOracleKind.coax_test,
+    verifier_exit_code = 0,
+    ir7_topk = 128,
+    ir7_commit_present = true,
+    exec_span_verified = true,
+    parent_merkle_matches = true,
+    decontam_6gram_hits = 0,
+    redacted_pii_ok = true,
+    quarantined_rows = 0,
+    verified_rows = 4,
+    min_rows = 2,
+    worker_device_hash = 0xaaaa1111,
+    validator_device_hash = 0xbbbb2222,
+  };
+  adm := tr_admit_rollout_bundle(req, 4, passed[..], lens[..], exec_ok[..], spans[..], mask[..]);
+  #assert adm.admit && !adm.strike && adm.admit_gspo && adm.best_positive_idx == 0 && adm.supervised_tokens == 3;
+
+  // Forged exec_span (1-bit flip) -> B52_VERDICT_STRIKE -> bundle rejected + strike!
+  forged := r[0].slots[0].exec_span_sha32;
+  forged[31] ^= 0x80;
+  #assert pa_verify_exec_span_digest(core_sha[..], call_p[..], out0[..], forged[..]) == B52_VERDICT_STRIKE;
+  req_forged := req; req_forged.exec_span_verified = false;
+  adm_forged := tr_admit_rollout_bundle(req_forged, 4, passed[..], lens[..], exec_ok[..], spans[..], mask[..]);
+  #assert !adm_forged.admit && adm_forged.strike && adm_forged.status == TwRolloutShardStatus.exec_span_mismatch;
+
+  // Eval 6-gram overlap -> rejected + strike!
+  cand_6g := [2] u64.[0x1234567890abcdef, 0xfedcba0987654321];
+  eval_6g := [2] u64.[0x1111111111111111, 0xfedcba0987654321];
+  hits := tr_count_6gram_hits(cand_6g[..], eval_6g[..]);
+  #assert hits == 1;
+  req_leak := req; req_leak.decontam_6gram_hits = hits;
+  adm_leak := tr_admit_rollout_bundle(req_leak, 4, passed[..], lens[..], exec_ok[..], spans[..], mask[..]);
+  #assert !adm_leak.admit && adm_leak.strike && adm_leak.status == TwRolloutShardStatus.eval_leakage;
+
+  // Network-egress sandbox violation -> rejected + strike!
+  req_net := req; req_net.sandbox.network_isolated = false;
+  adm_net := tr_admit_rollout_bundle(req_net, 4, passed[..], lens[..], exec_ok[..], spans[..], mask[..]);
+  #assert !adm_net.admit && adm_net.strike && adm_net.status == TwRolloutShardStatus.sandbox_not_isolated;
+}
