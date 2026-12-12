@@ -240,7 +240,7 @@ export interface OpenAgentsServerOverrides {
  * via `overrides` at `entry.server.ts`.
  */
 export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides = {}) => {
-  const workosLayer = overrides.workosLayer ?? WorkOSService.layerDisabled
+  const workosLayer = overrides.workosLayer ?? WorkOSService.layerFromEnv
   const teamEmailLayer = overrides.teamEmailLayer ?? TeamEmailService.layerFromEnv
   const authProviderLayer =
     overrides.authProviderLayer ?? AuthProviderService.layerFromWorkOS.pipe(Layer.provide(workosLayer))

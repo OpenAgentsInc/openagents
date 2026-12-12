@@ -218,4 +218,200 @@ export class WorkOSService extends Context.Service<WorkOSService, WorkOSServiceA
     })
 
   static readonly layerDisabled = Layer.sync(WorkOSService, () => WorkOSService.makeDisabled())
+
+  /**
+   * Zero-dependency HTTP WorkOS AuthKit & Magic Auth client enabled when
+   * `WORKOS_API_KEY` and `WORKOS_CLIENT_ID` (or `OA_WORKOS_*`) are configured.
+   * Falls back cleanly to `makeDisabled()` when unset or `OA_WORKOS_ENABLED=0`.
+   */
+  static readonly makeFromEnv = (
+    env: Readonly<Record<string, string | undefined>> = process.env
+  ): WorkOSServiceApi => {
+    const workosFlag = (env["OA_WORKOS_ENABLED"] ?? "").trim().toLowerCase()
+    if (workosFlag === "0" || workosFlag === "false") {
+      return WorkOSService.makeDisabled()
+    }
+    const apiKey = (env["WORKOS_API_KEY"] ?? env["OA_WORKOS_API_KEY"] ?? "").trim()
+    const clientId = (env["WORKOS_CLIENT_ID"] ?? env["OA_WORKOS_CLIENT_ID"] ?? "").trim()
+    if (apiKey.length === 0 || clientId.length === 0) {
+      return WorkOSService.makeDisabled()
+    }
+    const origin = (env["WORKOS_API_ORIGIN"] ?? "https://api.workos.com").trim().replace(/\/+$/, "")
+
+    const postWorkosJson = async (
+      endpoint: string,
+      payload: Record<string, unknown>,
+      fallbackMessage: string
+    ): Promise<Record<string, unknown>> => {
+      const res = await fetch(`${origin}${endpoint}`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json"
+        },
+        body: JSON.stringify(payload)
+      })
+      const text = await res.text()
+      let body: Record<string, unknown> = {}
+      try {
+        const parsed = JSON.parse(text)
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          body = parsed as Record<string, unknown>
+        }
+      } catch {
+        // non-JSON response handled below
+      }
+      if (!res.ok) {
+        const errMsg =
+          typeof body["message"] === "string" && body["message"].trim().length > 0
+            ? body["message"].trim()
+            : typeof body["error_description"] === "string" && body["error_description"].trim().length > 0
+              ? body["error_description"].trim()
+              : fallbackMessage
+        const errCode =
+          typeof body["code"] === "string" && body["code"].trim().length > 0
+            ? body["code"].trim()
+            : typeof body["error"] === "string" && body["error"].trim().length > 0
+              ? body["error"].trim()
+              : "workos_error"
+        throw new WorkOSError(errMsg, res.status >= 400 && res.status < 600 ? res.status : 502, errCode)
+      }
+      return body
+    }
+
+    const toUserProfile = (body: Record<string, unknown>): WorkOSUserProfile => {
+      const user = (body["user"] ?? {}) as Record<string, unknown>
+      const id = typeof user["id"] === "string" ? user["id"] : ""
+      const email = typeof user["email"] === "string" ? user["email"] : ""
+      if (!id || !email) {
+        throw new WorkOSError("WorkOS returned an incomplete user profile.", 502, "workos_invalid_response")
+      }
+      return {
+        id,
+        email,
+        firstName: typeof user["first_name"] === "string" ? user["first_name"] : null,
+        lastName: typeof user["last_name"] === "string" ? user["last_name"] : null,
+        profilePictureUrl: typeof user["profile_picture_url"] === "string" ? user["profile_picture_url"] : null,
+        organizationId: typeof body["organization_id"] === "string" ? body["organization_id"] : null
+      }
+    }
+
+    const disabled = WorkOSService.makeDisabled()
+    return WorkOSService.of({
+      ...disabled,
+      enabled: true,
+      clientId,
+      getAuthKitUrl: ({ redirectUri, state, provider, screenHint, loginHint }) =>
+        Effect.try({
+          try: () => {
+            const url = new URL(`${origin}/user_management/authorize`)
+            url.searchParams.set("client_id", clientId)
+            url.searchParams.set("provider", provider ?? "authkit")
+            url.searchParams.set("redirect_uri", redirectUri)
+            url.searchParams.set("response_type", "code")
+            url.searchParams.set("state", state)
+            if (screenHint) url.searchParams.set("screen_hint", screenHint)
+            if (loginHint) url.searchParams.set("login_hint", loginHint)
+            return url.toString()
+          },
+          catch: (err) =>
+            err instanceof WorkOSError
+              ? err
+              : new WorkOSError("Failed to build WorkOS authorization URL.", 502, "workos_error")
+        }),
+      authenticateWithCode: ({ code, codeVerifier, ipAddress, userAgent }) =>
+        Effect.tryPromise({
+          try: async () => {
+            const body = await postWorkosJson(
+              "/user_management/authenticate",
+              {
+                grant_type: "authorization_code",
+                client_id: clientId,
+                client_secret: apiKey,
+                code,
+                ...(codeVerifier ? { code_verifier: codeVerifier } : {}),
+                ...(ipAddress ? { ip_address: ipAddress } : {}),
+                ...(userAgent ? { user_agent: userAgent } : {})
+              },
+              "WorkOS AuthKit code exchange failed."
+            )
+            return toUserProfile(body)
+          },
+          catch: (err) =>
+            err instanceof WorkOSError
+              ? err
+              : new WorkOSError("WorkOS AuthKit code exchange failed.", 502, "workos_error")
+        }),
+      startMagicAuth: ({ email }) =>
+        Effect.tryPromise({
+          try: async () => {
+            const body = await postWorkosJson(
+              "/user_management/magic_auth",
+              { email },
+              "The email didn't send. Try again."
+            )
+            const id = typeof body["id"] === "string" ? body["id"] : ""
+            const outEmail = typeof body["email"] === "string" ? body["email"] : email
+            return { id, email: outEmail }
+          },
+          catch: (err) =>
+            err instanceof WorkOSError
+              ? err
+              : new WorkOSError("The email didn't send. Try again.", 502, "workos_error")
+        }),
+      verifyMagicAuth: ({ email, code, ipAddress, userAgent }) =>
+        Effect.tryPromise({
+          try: async () => {
+            const body = await postWorkosJson(
+              "/user_management/authenticate",
+              {
+                grant_type: "urn:workos:oauth:grant-type:magic-auth:code",
+                client_id: clientId,
+                client_secret: apiKey,
+                email,
+                code,
+                ...(ipAddress ? { ip_address: ipAddress } : {}),
+                ...(userAgent ? { user_agent: userAgent } : {})
+              },
+              "That code didn't work. Check it and try again."
+            )
+            return toUserProfile(body)
+          },
+          catch: (err) =>
+            err instanceof WorkOSError
+              ? err
+              : new WorkOSError("That code didn't work. Check it and try again.", 502, "workos_error")
+        }),
+      findUserByEmail: (email) =>
+        Effect.tryPromise({
+          try: async () => {
+            const url = new URL(`${origin}/user_management/users`)
+            url.searchParams.set("email", email)
+            url.searchParams.set("limit", "1")
+            const res = await fetch(url.toString(), {
+              headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" }
+            })
+            if (!res.ok) return null
+            const body = (await res.json()) as { readonly data?: ReadonlyArray<Record<string, unknown>> }
+            const first = Array.isArray(body.data) ? body.data[0] : undefined
+            if (!first || typeof first["id"] !== "string" || typeof first["email"] !== "string") {
+              return null
+            }
+            return {
+              id: first["id"],
+              email: first["email"],
+              firstName: typeof first["first_name"] === "string" ? first["first_name"] : null,
+              lastName: typeof first["last_name"] === "string" ? first["last_name"] : null,
+              profilePictureUrl:
+                typeof first["profile_picture_url"] === "string" ? first["profile_picture_url"] : null,
+              organizationId: null
+            }
+          },
+          catch: () => new WorkOSError("Failed to look up WorkOS user.", 502, "workos_error")
+        })
+    })
+  }
+
+  static readonly layerFromEnv = Layer.sync(WorkOSService, () => WorkOSService.makeFromEnv())
 }
