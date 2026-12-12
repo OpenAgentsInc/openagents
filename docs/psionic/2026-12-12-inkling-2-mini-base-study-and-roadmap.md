@@ -6,6 +6,7 @@
 **Comparison Baseline:** [`thinkingmachines/Inkling-2-Mini`](https://huggingface.co/thinkingmachines/Inkling-2-Mini) (`5703cc202c340ac1bfcaa761345d5fd4cfc1d21c`)  
 **Repository Baselines Audited:** `OpenAgentsInc/openagents` `origin/main` (`2776e3d743`) · `vendor/psionic` submodule (`9b32a83bd5`, `OpenAgentsInc/psionic` `main` @ `96585bea6b`)  
 **Related Specifications:**
+- [Unified Zero-Python Psionic Serving (`Qwen4` + `Inkling`) & Hosted Playground Spec](./2026-12-12-unified-psionic-inkling-qwen-serving-and-playground-spec.md)
 - [Electron Psionic Inkling 2 Mini Spec](../desktop/2026-11-30-electron-psionic-inkling-2-mini-spec.md)
 - [Inkling 2 Mini 32K Loop Audit](../audits/2026-12-01-inkling-2-mini-loop-audit.md)
 - [The "One Organism" Master Roadmap (`OO-01`–`OO-22`)](./2026-12-11-one-organism-unified-roadmap.md)
