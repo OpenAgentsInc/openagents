@@ -27,7 +27,11 @@ import { Auth, signNativeAccessToken } from "../server/Auth.ts"
 import { type ConvexAdminClientApi, ConvexAdminError } from "../server/ConvexAdminClient.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { SwarmXpRoutes } from "../server/routes/swarmXpRoutes.ts"
-import { SwarmXpRewardsService } from "../server/SwarmXpRewardsService.ts"
+import {
+  createBlindCanaryCorpus,
+  PYLON_STRIKE_COOLDOWN_MS,
+  SwarmXpRewardsService
+} from "../server/SwarmXpRewardsService.ts"
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = path.resolve(__dirname, "../../../..")
@@ -561,6 +565,145 @@ describe("Slice 2 (#14555): Unified NIP-XP Pylon XP (pylon-serve, pylon-split-st
           expect(haltedClaimRes.status).toBe(403)
           const haltedJson = (yield* Effect.promise(() => haltedClaimRes.json())) as { code: string }
           expect(haltedJson.code).toBe("promo_claims_halted")
+
+          // 5. OACI blind_usage + PA_VERDICT_PASS via HTTP /api/xp/pylon/award (maps "tee" -> 3.0x tee-gpu) & blind canary >= 2 checker adjudication via /api/xp/pylon/revoke
+          const oaciProviderId = createNewSeederIdentity()
+          const oaciAcct = "acct_pylon_oaci_01"
+          const oaciToken = signNativeAccessToken(
+            { accountId: oaciAcct, kind: "person", label: "OACI Pylon", email: "oaci@openagents.test" },
+            TEST_SECRET
+          )
+          const oaciHeaders = { authorization: `Bearer ${oaciToken}`, "content-type": "application/json" }
+          const linkOaciRes = yield* Effect.promise(() =>
+            callRoute(
+              new Request("https://openagents.test/api/xp/swarm/link", {
+                method: "POST",
+                headers: oaciHeaders,
+                body: JSON.stringify({
+                  linkEvent: createSignedSeederLinkEvent({
+                    seederPrivateKeyHex: oaciProviderId.privateKeyHex,
+                    accountId: oaciAcct,
+                    nowSec
+                  })
+                })
+              })
+            )
+          )
+          expect(linkOaciRes.status).toBe(200)
+
+          const oaciVerdict = buildPylonVerdictEvent(
+            checkerId.privateKeyHex,
+            {
+              v: 1,
+              type: "pylon-verdict",
+              verdict_id: "verd-oaci-tee-01",
+              receipt_id: "req-oaci-tee-01",
+              provider_pubkey: oaciProviderId.pubkeyHex,
+              verdict: "PA_VERDICT_PASS",
+              at_level: "tee-gpu",
+              ir7_commit_sha256: "55".repeat(32)
+            },
+            nowSec + 120
+          )
+          const oaciAwardRes = yield* Effect.promise(() =>
+            callRoute(
+              new Request("https://openagents.test/api/xp/pylon/award", {
+                method: "POST",
+                headers: oaciHeaders,
+                body: JSON.stringify({
+                  rule: "pylon-serve",
+                  oaciBlindUsage: {
+                    requestId: "req-oaci-tee-01",
+                    pylonPubkey: oaciProviderId.pubkeyHex,
+                    atLevel: "tee",
+                    modelMerkleRoot: "66".repeat(32),
+                    promptTokens: 64,
+                    completionTokens: 16,
+                    finishReason: "stop",
+                    framesSha256: "77".repeat(32),
+                    baseXp: 40
+                  },
+                  verdictEvent: oaciVerdict
+                })
+              })
+            )
+          )
+          expect(oaciAwardRes.status).toBe(200)
+          const oaciAwardJson = (yield* Effect.promise(() => oaciAwardRes.json())) as {
+            xpAwarded: number
+            atLevel: string
+          }
+          expect(oaciAwardJson.atLevel).toBe("tee-gpu")
+          expect(oaciAwardJson.xpAwarded).toBe(120) // 40 * 3.0x
+
+          const corpus = createBlindCanaryCorpus({
+            epochId: "canary-http-w50",
+            epochSecret: "http-canary-secret-0123456789abcdef",
+            prompts: ["Return exact SHA-256 of 'openagents'."]
+          })
+          yield* swarmXpService.registerBlindCanaryEpoch({
+            epochId: corpus.epochId,
+            promptDigests: corpus.promptDigests,
+            nowMs
+          })
+          const canaryStrike1 = buildPylonVerdictEvent(
+            checkerId.privateKeyHex,
+            {
+              v: 1,
+              type: "pylon-verdict",
+              verdict_id: "verd-http-canary-1",
+              receipt_id: "req-oaci-tee-01",
+              provider_pubkey: oaciProviderId.pubkeyHex,
+              verdict: "PA_VERDICT_STRIKE",
+              at_level: "tee-gpu",
+              ir7_commit_sha256: "88".repeat(32)
+            },
+            nowSec + 130
+          )
+          const canaryStrike2 = buildPylonVerdictEvent(
+            corroboratorId.privateKeyHex,
+            {
+              v: 1,
+              type: "pylon-verdict",
+              verdict_id: "verd-http-canary-2",
+              receipt_id: "req-oaci-tee-01",
+              provider_pubkey: oaciProviderId.pubkeyHex,
+              verdict: "PA_VERDICT_STRIKE",
+              at_level: "tee-gpu",
+              ir7_commit_sha256: "88".repeat(32)
+            },
+            nowSec + 131
+          )
+          const canaryHttpRes = yield* Effect.promise(() =>
+            callRoute(
+              new Request("https://openagents.test/api/xp/pylon/revoke", {
+                method: "POST",
+                headers: checkerHeaders,
+                body: JSON.stringify({
+                  strikeVerdictEvent: canaryStrike1,
+                  corroboratorVerdictEvents: [canaryStrike2],
+                  canaryEpochId: corpus.epochId,
+                  canaryPromptDigest: corpus.promptDigests[0]!,
+                  canaryAtLevel: "tee-gpu",
+                  canaryProviderPubkey: oaciProviderId.pubkeyHex,
+                  canaryReceiptId: "req-oaci-tee-01"
+                })
+              })
+            )
+          )
+          expect(canaryHttpRes.status).toBe(200)
+          const canaryHttpJson = (yield* Effect.promise(() => canaryHttpRes.json())) as {
+            outcome: string
+            verdict: string
+            strikeRecorded: boolean
+            cooldownUntilMs: number
+            revokedAwardIds: ReadonlyArray<string>
+          }
+          expect(canaryHttpJson.outcome).toBe("contradicted")
+          expect(canaryHttpJson.verdict).toBe("PA_VERDICT_STRIKE")
+          expect(canaryHttpJson.strikeRecorded).toBe(true)
+          expect(canaryHttpJson.cooldownUntilMs).toBe(nowMs + PYLON_STRIKE_COOLDOWN_MS)
+          expect(canaryHttpJson.revokedAwardIds).toHaveLength(1)
         } finally {
           yield* Effect.promise(() => webHandler.dispose())
         }

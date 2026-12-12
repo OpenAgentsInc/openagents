@@ -65,13 +65,33 @@ export class OaciSwarmDispatchError extends Data.TaggedError("OaciSwarmDispatchE
 export interface OaciSwarmBackendTarget {
   readonly id: string
   readonly chatCompletionsUrl: string
+  readonly oaciKeysUrl?: string | undefined
   readonly token?: string | undefined
+}
+
+export type OaciEndpointPath = "/v1/chat/completions" | "/v1/completions"
+
+/**
+ * ZDR-safe post-turn audit metadata emitted after terminal OACI stream & PQ receipt verification.
+ * Strictly zero prompt or completion text is ever included or logged.
+ */
+export interface SwarmAuditEnvelope {
+  readonly requestId: string
+  readonly backendId: string
+  readonly endpointPath: OaciEndpointPath
+  readonly pylonPubkey: string
+  readonly atLevel: OaciAtLevel
+  readonly modelMerkleRoot: string
+  readonly loraSha256: string | null
+  readonly blindUsageReceipt: OaciBlindUsageReceipt
+  readonly logitCommitSha256: string | null
 }
 
 export interface OaciSwarmCandidate {
   readonly backend?: OaciSwarmBackendTarget | undefined
   readonly id?: string | undefined
   readonly url?: string | undefined
+  readonly oaciKeysUrl?: string | undefined
   readonly token?: string | undefined
   readonly expectedModelMerkleRoot?: string | undefined
   readonly expectedLoraSha256?: string | null | undefined
@@ -130,6 +150,7 @@ export const createOaciPylonKeysCache = (maxEntries: number = OACI_KEYS_DEFAULT_
 export interface OaciSwarmDispatchInput {
   readonly candidate: OaciSwarmCandidate
   readonly bodyText: string | Readonly<Record<string, unknown>>
+  readonly endpointPath?: OaciEndpointPath | undefined
   readonly requestedMinTier?: OaciAtLevel | undefined
   readonly zdrRequired?: boolean | undefined
   readonly expectedModelMerkleRoot?: string | undefined
@@ -142,6 +163,7 @@ export interface OaciSwarmDispatchInput {
   readonly blindRoute?: OaciBlindRouteConfig | undefined
   readonly padBucketBytes?: number | undefined
   readonly allowUnquotedOpenTier?: boolean | undefined
+  readonly onSwarmTurnCompleted?: ((envelope: SwarmAuditEnvelope) => void | Promise<void>) | undefined
   readonly signal?: AbortSignal | undefined
   readonly fetchImpl?: typeof globalThis.fetch | undefined
   readonly provider?: Oa3eCryptoProvider | undefined
@@ -156,6 +178,7 @@ export interface OaciSwarmDispatcherConfig {
   readonly admittedReleaseIds?: ReadonlyArray<string> | undefined
   readonly allowedMeasurements?: ReadonlyArray<string> | undefined
   readonly allowUnquotedOpenTier?: boolean | undefined
+  readonly onSwarmTurnCompleted?: ((envelope: SwarmAuditEnvelope) => void | Promise<void>) | undefined
   readonly fetchImpl?: typeof globalThis.fetch | undefined
   readonly provider?: Oa3eCryptoProvider | undefined
   readonly nowMs?: (() => number) | undefined
@@ -170,20 +193,32 @@ export interface OaciSwarmDispatcher {
 const constantTimeHexEqual = (a: string, b: string): boolean =>
   a.length === b.length && constantTimeEqual(utf8Encode(a.toLowerCase()), utf8Encode(b.toLowerCase()))
 
-const deriveOaciUrls = (rawUrl: string): { readonly keysUrl: string; readonly chatUrl: string } => {
+const deriveOaciUrls = (
+  rawUrl: string,
+  explicitKeysUrl?: string,
+  endpointPath: OaciEndpointPath = "/v1/chat/completions"
+): { readonly keysUrl: string; readonly chatUrl: string } => {
   const parsed = new URL(rawUrl)
   const cleanPath = parsed.pathname.replace(/\/+$/, "")
   const basePath = cleanPath
     .replace(/\/v1\/oaci\/chat\/completions$/, "")
+    .replace(/\/v1\/oaci\/completions$/, "")
     .replace(/\/v1\/chat\/completions$/, "")
+    .replace(/\/v1\/completions$/, "")
     .replace(/\/chat\/completions$/, "")
+    .replace(/\/completions$/, "")
     .replace(/\/v1\/oaci\/keys$/, "")
     .replace(/\/v1$/, "")
   const prefix = `${parsed.origin}${basePath}`
-  return {
-    keysUrl: `${prefix}/v1/oaci/keys`,
-    chatUrl: `${prefix}/v1/oaci/chat/completions`
-  }
+  const keysUrl =
+    explicitKeysUrl && explicitKeysUrl.trim().length > 0
+      ? new URL(explicitKeysUrl.trim()).toString()
+      : `${prefix}/v1/oaci/keys`
+  const chatUrl =
+    endpointPath === "/v1/completions"
+      ? `${prefix}/v1/oaci/completions`
+      : `${prefix}/v1/oaci/chat/completions`
+  return { keysUrl, chatUrl }
 }
 
 const decodeFieldBytes = (obj: Record<string, unknown>, b64Key: string, hexKey: string): Uint8Array | undefined => {
@@ -537,8 +572,11 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
     }
 
     const rawUrl = input.candidate.backend?.chatCompletionsUrl ?? input.candidate.url ?? ""
+    const explicitKeysUrl = input.candidate.backend?.oaciKeysUrl ?? input.candidate.oaciKeysUrl
+    const endpointPath: OaciEndpointPath = input.endpointPath ?? "/v1/chat/completions"
     const backendId = input.candidate.backend?.id ?? input.candidate.id ?? "pylon-swarm"
     const authToken = input.candidate.backend?.token ?? input.candidate.token ?? ""
+    const onSwarmTurnCompleted = input.onSwarmTurnCompleted ?? config.onSwarmTurnCompleted
     if (rawUrl.trim().length === 0) {
       return buildJsonErrorResponse(502, "invalid_candidate_url", "Missing Pylon candidate URL")
     }
@@ -575,7 +613,7 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
 
     let urls: { readonly keysUrl: string; readonly chatUrl: string }
     try {
-      urls = deriveOaciUrls(rawUrl)
+      urls = deriveOaciUrls(rawUrl, explicitKeysUrl, endpointPath)
     } catch {
       return buildJsonErrorResponse(502, "invalid_candidate_url", "Invalid Pylon candidate URL")
     }
@@ -742,13 +780,51 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
       return buildJsonErrorResponse(upstreamRes.status, `pylon_http_${upstreamRes.status}`, `OACI Pylon rejected request (HTTP ${upstreamRes.status})`, timingHeader)
     }
 
-    const completionId = `chatcmpl-${sealed.routingAad.request_id}`
+    const completionId =
+      endpointPath === "/v1/completions"
+        ? `cmpl-${sealed.routingAad.request_id}`
+        : `chatcmpl-${sealed.routingAad.request_id}`
     const createdSec = Math.floor(sealed.routingAad.issued_at_ms / 1000)
+
+    const notifyTurnCompleted = async (
+      blindUsage: OaciBlindUsageReceipt,
+      logitCommitSha256: string | null
+    ): Promise<void> => {
+      if (!onSwarmTurnCompleted) return
+      const envelope: SwarmAuditEnvelope = {
+        requestId: sealed.routingAad.request_id,
+        backendId,
+        endpointPath,
+        pylonPubkey: cachedKeys.endpointIdentityPkHex,
+        atLevel: endpoint.verifiedAtLevel,
+        modelMerkleRoot: endpoint.modelMerkleRoot,
+        loraSha256: endpoint.loraSha256,
+        blindUsageReceipt: blindUsage,
+        logitCommitSha256
+      }
+      try {
+        await onSwarmTurnCompleted(envelope)
+      } catch (err) {
+        recordNonFatalError("oaciSwarmDispatch.onSwarmTurnCompleted", err)
+      }
+    }
+
+    const extractHex64Field = (obj: Record<string, unknown>, keys: ReadonlyArray<string>): string | null => {
+      for (const k of keys) {
+        const raw = obj[k]
+        if (typeof raw === "string") {
+          const norm = raw.trim().toLowerCase()
+          if (HEX64_RE.test(norm)) return norm
+        }
+      }
+      return null
+    }
 
     const consumeAndProcess = async (onDelta?: (deltaText: string) => void): Promise<{
       readonly fullText: string
       readonly encryptedUsage: OaciEncryptedUsagePayload
       readonly blindUsage: OaciBlindUsageReceipt
+      readonly logitCommitSha256: string | null
     }> => {
       const framesHasher = new Sha256()
       const textParts: Array<string> = []
@@ -756,12 +832,18 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
       let encryptedUsage: OaciEncryptedUsagePayload | null = null
       let computedSealedUsageSha256: string | null = null
       let blindUsage: OaciBlindUsageReceipt | null = null
+      let logitCommitSha256: string | null = null
       let sigB64: string | undefined
       let sigAlgRaw: unknown
       let receiptFrameB64: string | undefined
 
       for await (const event of parseOaciStreamEvents(upstreamRes)) {
         const evType = typeof event["type"] === "string" ? event["type"] : ""
+        if (evType === "ir7_commit") {
+          const extracted = extractHex64Field(event, ["logit_commit_sha256", "ir7_commit_sha256", "root_sha256"])
+          if (extracted !== null) logitCommitSha256 = extracted
+          continue
+        }
         if (evType === "decoy" || event["cell_type"] === OACI_CELL_TYPE_DECOY) {
           if (typeof event["frame_b64"] === "string" && event["frame_b64"].length > 0) {
             const decoyIdx = typeof event["pace_idx"] === "number" ? event["pace_idx"] : typeof event["k"] === "number" ? event["k"] : expectedK
@@ -793,6 +875,10 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
             ? (resolved["receipt"] as Record<string, unknown>)
             : resolved
           blindUsage = rec as unknown as OaciBlindUsageReceipt
+          const commitFromReceipt =
+            extractHex64Field(rec, ["logit_commit_sha256", "ir7_commit_sha256"]) ??
+            extractHex64Field(resolved, ["logit_commit_sha256", "ir7_commit_sha256"])
+          if (commitFromReceipt !== null) logitCommitSha256 = commitFromReceipt
           sigB64 = typeof resolved["signature_b64"] === "string"
             ? resolved["signature_b64"]
             : typeof rec["signature_b64"] === "string"
@@ -858,27 +944,48 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
         cryptoPolicy: mergedPolicy
       })
 
-      return { fullText: textParts.join(""), encryptedUsage: encryptedUsage!, blindUsage: blindUsage! }
+      return {
+        fullText: textParts.join(""),
+        encryptedUsage: encryptedUsage!,
+        blindUsage: blindUsage!,
+        logitCommitSha256
+      }
     }
 
     if (!wantsStream) {
       try {
-        const { fullText, encryptedUsage } = await consumeAndProcess()
+        const { fullText, encryptedUsage, blindUsage, logitCommitSha256 } = await consumeAndProcess()
+        await notifyTurnCompleted(blindUsage, logitCommitSha256)
         const totalTokens = encryptedUsage.prompt_tokens + encryptedUsage.completion_tokens
+        const responseBody =
+          endpointPath === "/v1/completions"
+            ? {
+                id: completionId,
+                object: "text_completion",
+                created: createdSec,
+                model: modelName,
+                choices: [{ index: 0, text: fullText, logprobs: null, finish_reason: encryptedUsage.finish_reason }],
+                usage: {
+                  prompt_tokens: encryptedUsage.prompt_tokens,
+                  completion_tokens: encryptedUsage.completion_tokens,
+                  total_tokens: totalTokens
+                }
+              }
+            : {
+                id: completionId,
+                object: "chat.completion",
+                created: createdSec,
+                model: modelName,
+                choices: [{ index: 0, message: { role: "assistant", content: fullText }, finish_reason: encryptedUsage.finish_reason }],
+                usage: {
+                  prompt_tokens: encryptedUsage.prompt_tokens,
+                  completion_tokens: encryptedUsage.completion_tokens,
+                  total_tokens: totalTokens,
+                  prompt_tokens_details: { cached_tokens: encryptedUsage.cached_tokens }
+                }
+              }
         return new Response(
-          JSON.stringify({
-            id: completionId,
-            object: "chat.completion",
-            created: createdSec,
-            model: modelName,
-            choices: [{ index: 0, message: { role: "assistant", content: fullText }, finish_reason: encryptedUsage.finish_reason }],
-            usage: {
-              prompt_tokens: encryptedUsage.prompt_tokens,
-              completion_tokens: encryptedUsage.completion_tokens,
-              total_tokens: totalTokens,
-              prompt_tokens_details: { cached_tokens: encryptedUsage.cached_tokens }
-            }
-          }),
+          JSON.stringify(responseBody),
           {
             status: 200,
             headers: {
@@ -900,34 +1007,61 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
       async start(controller) {
         let emittedRole = false
         try {
-          const { encryptedUsage } = await consumeAndProcess((deltaText) => {
-            const deltaPayload: Record<string, unknown> = emittedRole
-              ? { content: deltaText }
-              : { role: "assistant", content: deltaText }
-            emittedRole = true
-            const sseFrame = {
-              id: completionId,
-              object: "chat.completion.chunk",
-              created: createdSec,
-              model: modelName,
-              choices: [{ index: 0, delta: deltaPayload, finish_reason: null }]
-            }
+          const { encryptedUsage, blindUsage, logitCommitSha256 } = await consumeAndProcess((deltaText) => {
+            const sseFrame =
+              endpointPath === "/v1/completions"
+                ? {
+                    id: completionId,
+                    object: "text_completion",
+                    created: createdSec,
+                    model: modelName,
+                    choices: [{ index: 0, text: deltaText, logprobs: null, finish_reason: null }]
+                  }
+                : (() => {
+                    const deltaPayload: Record<string, unknown> = emittedRole
+                      ? { content: deltaText }
+                      : { role: "assistant", content: deltaText }
+                    emittedRole = true
+                    return {
+                      id: completionId,
+                      object: "chat.completion.chunk",
+                      created: createdSec,
+                      model: modelName,
+                      choices: [{ index: 0, delta: deltaPayload, finish_reason: null }]
+                    }
+                  })()
             controller.enqueue(utf8Encode(`data: ${JSON.stringify(sseFrame)}\n\n`))
           })
 
-          const finalFrame = {
-            id: completionId,
-            object: "chat.completion.chunk",
-            created: createdSec,
-            model: modelName,
-            choices: [{ index: 0, delta: {}, finish_reason: encryptedUsage.finish_reason }],
-            usage: {
-              prompt_tokens: encryptedUsage.prompt_tokens,
-              completion_tokens: encryptedUsage.completion_tokens,
-              total_tokens: encryptedUsage.prompt_tokens + encryptedUsage.completion_tokens,
-              prompt_tokens_details: { cached_tokens: encryptedUsage.cached_tokens }
-            }
-          }
+          await notifyTurnCompleted(blindUsage, logitCommitSha256)
+
+          const finalFrame =
+            endpointPath === "/v1/completions"
+              ? {
+                  id: completionId,
+                  object: "text_completion",
+                  created: createdSec,
+                  model: modelName,
+                  choices: [{ index: 0, text: "", logprobs: null, finish_reason: encryptedUsage.finish_reason }],
+                  usage: {
+                    prompt_tokens: encryptedUsage.prompt_tokens,
+                    completion_tokens: encryptedUsage.completion_tokens,
+                    total_tokens: encryptedUsage.prompt_tokens + encryptedUsage.completion_tokens
+                  }
+                }
+              : {
+                  id: completionId,
+                  object: "chat.completion.chunk",
+                  created: createdSec,
+                  model: modelName,
+                  choices: [{ index: 0, delta: {}, finish_reason: encryptedUsage.finish_reason }],
+                  usage: {
+                    prompt_tokens: encryptedUsage.prompt_tokens,
+                    completion_tokens: encryptedUsage.completion_tokens,
+                    total_tokens: encryptedUsage.prompt_tokens + encryptedUsage.completion_tokens,
+                    prompt_tokens_details: { cached_tokens: encryptedUsage.cached_tokens }
+                  }
+                }
           controller.enqueue(utf8Encode(`data: ${JSON.stringify(finalFrame)}\n\ndata: [DONE]\n\n`))
           controller.close()
         } catch (err) {

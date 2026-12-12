@@ -1,6 +1,6 @@
-// Firm reason: 6 (Server Effect Service implementing NIP-XP swarm-seed verification, active BEP 52 Merkle challenges, signed 1985/3193/3194 events, and ACID Pro USD credit settlement #14534 #14536)
+// Firm reason: 6 (Server Effect Service implementing NIP-XP swarm-seed verification, active BEP 52 Merkle challenges, blind canary adjudication, 7-day strike cooldowns, signed 1985/3193/3194 events, and ACID Pro USD credit settlement #14534 #14536 #14661)
 import crypto from "node:crypto"
-import { Context, Data, Effect, Layer } from "effect"
+import { Clock, Context, Data, Effect, Layer } from "effect"
 import {
   base64ToBytes,
   BEP52_BLOCK_BYTES,
@@ -38,17 +38,32 @@ import {
 } from "@openagentsinc/shared/swarm-xp.ts"
 import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import {
+  BLIND_CANARY_MIN_STRIKE_CHECKERS,
+  canonicalizeCanaryPrompt,
+  computeBlindCanaryDigestHex,
+  createBlindCanaryCorpus,
   createPylonXpHandlers,
+  normalizeOaciAtLevelToPylonAtLevel,
+  PYLON_STRIKE_COOLDOWN_DAYS,
+  PYLON_STRIKE_COOLDOWN_MS,
+  type AdjudicateBlindCanaryInput,
+  type AdjudicateBlindCanaryResult,
+  type BlindCanaryEpochPublicView,
   type ConvexIdentityLinkDoc,
   type ConvexRewardEpochDoc,
   type ConvexVerifiedAwardDoc,
+  type OaciBlindUsageEvidence,
+  type PeerStrikeCooldownRecord,
   type PylonStrikeRevokeInput,
   type PylonStrikeRevokeResult,
   type PylonXpAwardInput,
   type PylonXpAwardResult,
   type RecordVerifiedAwardConvexResult,
+  type RegisterBlindCanaryEpochInput,
   type ReserveEpochBudgetConvexResult,
+  type RetireBlindCanaryEpochInput,
   type RevokeVerifiedAwardConvexResult,
+  type StoredBlindCanaryEpoch,
   type StoredPylonAwardRecord,
   type UpsertIdentityLinkConvexResult
 } from "./PylonXpRewardsHelper.ts"
@@ -142,11 +157,36 @@ export interface SwarmXpRevokeResult {
   readonly clawedBackMicros: number
 }
 
+export {
+  BLIND_CANARY_MIN_STRIKE_CHECKERS,
+  canonicalizeCanaryPrompt,
+  computeBlindCanaryDigestHex,
+  createBlindCanaryCorpus,
+  normalizeOaciAtLevelToPylonAtLevel,
+  PYLON_STRIKE_COOLDOWN_DAYS,
+  PYLON_STRIKE_COOLDOWN_MS
+}
+
+export interface PylonRouterReputationSnapshot {
+  readonly pylonPubkey: string
+  readonly pylonXp: number
+  readonly pylonXpLevel: number
+  readonly strikes: number
+  readonly cooldownUntilMs: number | null
+}
+
 export type {
+  AdjudicateBlindCanaryInput,
+  AdjudicateBlindCanaryResult,
+  BlindCanaryEpochPublicView,
+  OaciBlindUsageEvidence,
+  PeerStrikeCooldownRecord,
   PylonStrikeRevokeInput,
   PylonStrikeRevokeResult,
   PylonXpAwardInput,
-  PylonXpAwardResult
+  PylonXpAwardResult,
+  RegisterBlindCanaryEpochInput,
+  RetireBlindCanaryEpochInput
 }
 
 interface LinkedSeederRecord {
@@ -286,6 +326,30 @@ export interface SwarmXpRewardsServiceApi {
   readonly revokePylonStrike: (
     input: PylonStrikeRevokeInput
   ) => Effect.Effect<PylonStrikeRevokeResult, SwarmXpError>
+  readonly getActivePeerStrikeCooldown: (
+    providerPubkey: string,
+    nowMs?: number
+  ) => Effect.Effect<PeerStrikeCooldownRecord | null>
+  readonly getPeerStrikeCount: (
+    providerPubkey: string,
+    nowMs?: number
+  ) => Effect.Effect<number>
+  readonly getPylonRouterReputation: (
+    providerPubkey: string,
+    nowMs?: number
+  ) => Effect.Effect<PylonRouterReputationSnapshot, SwarmXpError>
+  readonly registerBlindCanaryEpoch: (
+    input: RegisterBlindCanaryEpochInput
+  ) => Effect.Effect<BlindCanaryEpochPublicView, SwarmXpError>
+  readonly getBlindCanaryEpoch: (
+    epochId: string
+  ) => Effect.Effect<BlindCanaryEpochPublicView | null>
+  readonly retireBlindCanaryEpoch: (
+    input: RetireBlindCanaryEpochInput
+  ) => Effect.Effect<BlindCanaryEpochPublicView, SwarmXpError>
+  readonly adjudicateBlindCanary: (
+    input: AdjudicateBlindCanaryInput
+  ) => Effect.Effect<AdjudicateBlindCanaryResult, SwarmXpError>
   readonly getAccountStatus: (
     accountId: string,
     nowMs?: number
@@ -330,7 +394,12 @@ export class SwarmXpRewardsService extends Context.Service<
     const defaultMinPasses = options.defaultMinPasses ?? 12
     const defaultMinDistinctDays = options.defaultMinDistinctDays ?? 4
     const defaultMinSpacingSec = options.defaultMinSpacingSec ?? 1_200
-    const nowFn = options.now ?? (() => Date.now())
+    const resolveNowMs = (explicitNowMs?: number): Effect.Effect<number> =>
+      explicitNowMs !== undefined
+        ? Effect.succeed(explicitNowMs)
+        : options.now !== undefined
+          ? Effect.sync(options.now)
+          : Clock.currentTimeMillis
     const convexAdmin = options.convexAdmin
     const persistenceMode: "convex" | "memory" = convexAdmin ? "convex" : "memory"
 
@@ -356,6 +425,8 @@ export class SwarmXpRewardsService extends Context.Service<
     const pylonAwardsByUniquenessKey = new Map<string, StoredPylonAwardRecord>()
     const revokedPylonAwardIds = new Set<string>()
     const promoHaltedAccounts = new Set<string>()
+    const peerStrikeCooldowns = new Map<string, PeerStrikeCooldownRecord>()
+    const blindCanaryEpochs = new Map<string, StoredBlindCanaryEpoch>()
     const buyerFundedPayoutsByGrantId = new Map<
       string,
       { readonly accountId: string; readonly amountMicros: number; readonly receiptId: string }
@@ -849,11 +920,13 @@ export class SwarmXpRewardsService extends Context.Service<
       })
 
     const registerQuest: SwarmXpRewardsServiceApi["registerQuest"] = (cfg, nowMsInput) =>
-      Effect.sync(() => {
+      Effect.gen(function*() {
         if (!HEX_64_RE.test(cfg.btmh) || !HEX_64_RE.test(cfg.piecesRoot)) {
-          throw new SwarmXpError("Invalid btmh or piecesRoot (must be 64 lowercase hex).", 400, "invalid_input")
+          return yield* Effect.fail(
+            new SwarmXpError("Invalid btmh or piecesRoot (must be 64 lowercase hex).", 400, "invalid_input")
+          )
         }
-        const nowMs = nowMsInput ?? nowFn()
+        const nowMs = yield* resolveNowMs(nowMsInput)
         const epoch = cfg.epoch ?? formatUtcIsoWeekEpoch(nowMs)
         const nowSec = Math.floor(nowMs / 1000)
         const opensAt = nowSec - 86_400
@@ -900,7 +973,7 @@ export class SwarmXpRewardsService extends Context.Service<
 
     const linkSeederKey: SwarmXpRewardsServiceApi["linkSeederKey"] = (input) =>
       Effect.gen(function*() {
-        const nowMs = input.nowMs ?? nowFn()
+        const nowMs = yield* resolveNowMs(input.nowMs)
         const ev = input.linkEvent
         if (ev.kind !== SWARM_XP_KINDS.keyLink || !verifyNostrEvent(ev).ok) {
           return yield* Effect.fail(
@@ -990,7 +1063,7 @@ export class SwarmXpRewardsService extends Context.Service<
 
     const createChallenge: SwarmXpRewardsServiceApi["createChallenge"] = (input) =>
       Effect.gen(function*() {
-        const nowMs = input.nowMs ?? nowFn()
+        const nowMs = yield* resolveNowMs(input.nowMs)
         const epoch = ensureDefaultQuestsForEpoch(nowMs)
         if (convexAdmin && !linksByPubkey.has(input.seederPubkey)) {
           yield* hydrateIdentityLinksFromConvex(input.accountId)
@@ -1049,7 +1122,7 @@ export class SwarmXpRewardsService extends Context.Service<
 
     const submitChallengeProof: SwarmXpRewardsServiceApi["submitChallengeProof"] = (input) =>
       Effect.gen(function*() {
-        const nowMs = input.nowMs ?? nowFn()
+        const nowMs = yield* resolveNowMs(input.nowMs)
         const ch = pendingChallenges.get(input.challengeId)
         if (!ch || ch.accountId !== input.accountId || ch.consumed) {
           return yield* Effect.fail(
@@ -1229,7 +1302,7 @@ export class SwarmXpRewardsService extends Context.Service<
 
     const claimRewards: SwarmXpRewardsServiceApi["claimRewards"] = (input) =>
       Effect.gen(function*() {
-        const nowMs = input.nowMs ?? nowFn()
+        const nowMs = yield* resolveNowMs(input.nowMs)
         if (!creditLedger.grantCredits) {
           return yield* Effect.fail(
             new SwarmXpError("CreditLedgerService does not support promotional grants in this deployment.", 503, "credits_unavailable")
@@ -1338,7 +1411,7 @@ export class SwarmXpRewardsService extends Context.Service<
 
     const revokeAward: SwarmXpRewardsServiceApi["revokeAward"] = (input) =>
       Effect.gen(function*() {
-        const nowMs = input.nowMs ?? nowFn()
+        const nowMs = yield* resolveNowMs(input.nowMs)
         const target = awards.find((a) => a.id === input.awardEventId)
         if (!target && !convexAdmin) {
           return yield* Effect.fail(new SwarmXpError("Award event ID not found.", 404, "award_not_found"))
@@ -1400,11 +1473,19 @@ export class SwarmXpRewardsService extends Context.Service<
         }
       })
 
-    const { recordPylonAward, revokePylonStrike } = createPylonXpHandlers<SwarmXpError>({
+    const {
+      recordPylonAward,
+      revokePylonStrike,
+      getActivePeerStrikeCooldown,
+      registerBlindCanaryEpoch,
+      getBlindCanaryEpoch,
+      retireBlindCanaryEpoch,
+      adjudicateBlindCanary
+    } = createPylonXpHandlers<SwarmXpError>({
       refPriv,
       refereePubkey,
       checkerPubkey,
-      nowFn,
+      resolveNowMs,
       creditLedger,
       convexAdmin,
       linksByPubkey,
@@ -1413,6 +1494,8 @@ export class SwarmXpRewardsService extends Context.Service<
       revokedPylonAwardIds,
       revocations,
       promoHaltedAccounts,
+      peerStrikeCooldowns,
+      blindCanaryEpochs,
       buyerFundedPayoutsByGrantId,
       grantsById,
       hydrateIdentityLinksFromConvex,
@@ -1421,8 +1504,42 @@ export class SwarmXpRewardsService extends Context.Service<
       makeError: (message, status, code) => new SwarmXpError(message, status, code as SwarmXpErrorCode)
     })
 
+    const getPeerStrikeCount: SwarmXpRewardsServiceApi["getPeerStrikeCount"] = (
+      providerPubkey,
+      nowMsInput
+    ) =>
+      getActivePeerStrikeCooldown(providerPubkey, nowMsInput).pipe(
+        Effect.map((rec) => rec?.strikes ?? 0)
+      )
+
+    const getPylonRouterReputation: SwarmXpRewardsServiceApi["getPylonRouterReputation"] = (
+      providerPubkey,
+      nowMsInput
+    ) =>
+      Effect.gen(function*() {
+        const nowMs = yield* resolveNowMs(nowMsInput)
+        const cooldown = yield* getActivePeerStrikeCooldown(providerPubkey, nowMs)
+        let pylonXp = 0
+        for (const rec of pylonAwardsById.values()) {
+          if (rec.awardeePubkey === providerPubkey && !revokedPylonAwardIds.has(rec.awardEventId)) {
+            pylonXp += rec.xp
+          }
+        }
+        const levelInfo = computeTrainerLevel(pylonXp)
+        return {
+          pylonPubkey: providerPubkey,
+          pylonXp,
+          pylonXpLevel: levelInfo.level,
+          strikes: cooldown?.strikes ?? 0,
+          cooldownUntilMs: cooldown?.cooldownUntilMs ?? null
+        }
+      })
+
     const getAccountStatus: SwarmXpRewardsServiceApi["getAccountStatus"] = (accountId, nowMsInput) =>
-      buildStatusSnapshot(accountId, nowMsInput ?? nowFn())
+      Effect.gen(function*() {
+        const nowMs = yield* resolveNowMs(nowMsInput)
+        return yield* buildStatusSnapshot(accountId, nowMs)
+      })
 
     return {
       persistenceMode,
@@ -1436,6 +1553,13 @@ export class SwarmXpRewardsService extends Context.Service<
       revokeAward,
       recordPylonAward,
       revokePylonStrike,
+      getActivePeerStrikeCooldown,
+      getPeerStrikeCount,
+      getPylonRouterReputation,
+      registerBlindCanaryEpoch,
+      getBlindCanaryEpoch,
+      retireBlindCanaryEpoch,
+      adjudicateBlindCanary,
       getAccountStatus
     }
   }

@@ -1,5 +1,7 @@
-// Firm reason: 6 (Focused server helper for verified NIP-XP Pylon XP awards pylon-serve / pylon-split-stage / pylon-check, buyer-funded USD payout isolation, and PA_VERDICT_STRIKE kind 3194 revocations #14555)
+// Firm reason: 6 (Focused server helper for verified NIP-XP Pylon XP awards pylon-serve / pylon-split-stage / pylon-check, HMAC blind canary adjudication, 7-day strike cooldowns, buyer-funded USD payout isolation, and PA_VERDICT_STRIKE kind 3194 revocations #14555 #14661)
+import crypto from "node:crypto"
 import { Effect } from "effect"
+import type { OaciAtLevel } from "@openagentsinc/agent"
 import type { SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import {
   buildPylonXpAwardEvent,
@@ -11,6 +13,8 @@ import {
   parseAndVerifyPylonReceiptEvent,
   parseAndVerifyPylonVerdictEvent,
   PYLON_XP_DEFAULT_BASE_CHECK,
+  PYLON_XP_DEFAULT_BASE_SERVE,
+  PYLON_XP_DEFAULT_BASE_SPLIT_STAGE,
   type PylonAtLevel,
   type PylonPooledProductId,
   type PylonXpRule
@@ -24,6 +28,51 @@ import {
 } from "@openagentsinc/shared/swarm-xp.ts"
 import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "./CreditLedgerService.ts"
+
+export const PYLON_STRIKE_COOLDOWN_DAYS = 7 as const
+export const PYLON_STRIKE_COOLDOWN_MS = PYLON_STRIKE_COOLDOWN_DAYS * 86_400_000
+export const BLIND_CANARY_MIN_STRIKE_CHECKERS = 2 as const
+
+const HEX_64_RE = /^[0-9a-f]{64}$/
+const SAFE_EPOCH_ID_RE = /^[A-Za-z0-9._:/-]{3,96}$/
+
+/** Maps OACI `AtLevel` (including `"tee"`) onto canonical `PylonAtLevel` for RFC-002 multipliers (`1.0x`..`3.0x`). */
+export function normalizeOaciAtLevelToPylonAtLevel(level: OaciAtLevel | PylonAtLevel): PylonAtLevel {
+  return level === "tee" ? "tee-gpu" : level
+}
+
+/** Canonicalizes a canary prompt before keyed HMAC-SHA256 digesting for deterministic retirement replay. */
+export function canonicalizeCanaryPrompt(prompt: string): string {
+  return prompt.replace(/\r\n/g, "\n").trim()
+}
+
+/** Computes the active-epoch `HMAC-SHA256(epochSecret, canonicalPrompt)` hex digest. */
+export function computeBlindCanaryDigestHex(epochSecret: string, prompt: string): string {
+  return crypto
+    .createHmac("sha256", epochSecret)
+    .update(canonicalizeCanaryPrompt(prompt), "utf8")
+    .digest("hex")
+}
+
+/** Builds an active-epoch blind canary digest corpus (never leaks plaintext prompts or secret). */
+export function createBlindCanaryCorpus(input: {
+  readonly epochId: string
+  readonly epochSecret: string
+  readonly prompts: ReadonlyArray<string>
+}): {
+  readonly epochId: string
+  readonly promptDigests: ReadonlyArray<string>
+} {
+  return {
+    epochId: input.epochId,
+    promptDigests: input.prompts.map((p) => computeBlindCanaryDigestHex(input.epochSecret, p))
+  }
+}
+
+const constantTimeHex64Equal = (a: string, b: string): boolean => {
+  if (a.length !== 64 || b.length !== 64) return false
+  return crypto.timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"))
+}
 
 export interface ConvexIdentityLinkDoc {
   readonly accountId: string
@@ -92,10 +141,26 @@ export interface ReserveEpochBudgetConvexResult {
   readonly remainingMicros: number
 }
 
+export interface OaciBlindUsageEvidence {
+  readonly requestId: string
+  readonly pylonPubkey: string
+  readonly atLevel: OaciAtLevel | PylonAtLevel
+  readonly modelMerkleRoot: string
+  readonly loraSha256?: string | null | undefined
+  readonly promptTokens: number
+  readonly completionTokens: number
+  readonly finishReason: string
+  readonly framesSha256: string
+  readonly baseXp?: number | undefined
+  readonly productId?: PylonPooledProductId | undefined
+  readonly stageIndex?: number | undefined
+}
+
 export interface PylonXpAwardInput {
   readonly accountId: string
   readonly rule: PylonXpRule
   readonly receiptEvent?: SignedNostrEvent | undefined
+  readonly oaciBlindUsage?: OaciBlindUsageEvidence | undefined
   readonly verdictEvent: SignedNostrEvent
   readonly corroboratorEvent?: SignedNostrEvent | undefined
   readonly nowMs?: number | undefined
@@ -116,6 +181,7 @@ export interface PylonStrikeRevokeInput {
   readonly strikeVerdictEvent: SignedNostrEvent
   readonly awardEventId?: string | undefined
   readonly reason?: string | undefined
+  readonly allowNoPriorAward?: boolean | undefined
   readonly nowMs?: number | undefined
 }
 
@@ -126,6 +192,85 @@ export interface PylonStrikeRevokeResult {
   readonly clawedBackMicros: number
   readonly promoClaimsHalted: boolean
   readonly affectedAccountId: string | null
+  readonly activeStrikes: number
+  readonly cooldownUntilMs: number
+}
+
+export interface PeerStrikeCooldownRecord {
+  readonly providerPubkey: string
+  readonly strikes: number
+  readonly lastStrikeAtMs: number
+  readonly cooldownUntilMs: number
+  readonly lastReason: string
+  readonly lastVerdictId: string
+}
+
+export interface StoredBlindCanaryEpoch {
+  readonly epochId: string
+  status: "active" | "retired"
+  readonly createdAtMs: number
+  retiredAtMs: number | null
+  readonly promptDigests: ReadonlyArray<string>
+  readonly promptDigestSet: ReadonlySet<string>
+  epochSecret: string | null
+  prompts: ReadonlyArray<string> | null
+}
+
+export type BlindCanaryEpochPublicView =
+  | {
+      readonly epochId: string
+      readonly status: "active"
+      readonly createdAtMs: number
+      readonly promptDigests: ReadonlyArray<string>
+    }
+  | {
+      readonly epochId: string
+      readonly status: "retired"
+      readonly createdAtMs: number
+      readonly retiredAtMs: number
+      readonly promptDigests: ReadonlyArray<string>
+      readonly epochSecret: string
+      readonly prompts: ReadonlyArray<string>
+    }
+
+export interface RegisterBlindCanaryEpochInput {
+  readonly epochId: string
+  readonly promptDigests: ReadonlyArray<string>
+  readonly nowMs?: number | undefined
+}
+
+export interface RetireBlindCanaryEpochInput {
+  readonly epochId: string
+  readonly epochSecret: string
+  readonly prompts: ReadonlyArray<string>
+  readonly nowMs?: number | undefined
+}
+
+export interface AdjudicateBlindCanaryInput {
+  readonly epochId: string
+  readonly promptDigest: string
+  readonly providerPubkey: string
+  readonly receiptId: string
+  readonly atLevel: PylonAtLevel
+  readonly checkerVerdictEvents: ReadonlyArray<SignedNostrEvent>
+  readonly reason?: string | undefined
+  readonly nowMs?: number | undefined
+}
+
+export interface AdjudicateBlindCanaryResult {
+  readonly ok: true
+  readonly epochId: string
+  readonly promptDigest: string
+  readonly providerPubkey: string
+  readonly outcome: "passed" | "pending_corroboration" | "contradicted"
+  readonly verdict: "PA_VERDICT_PASS" | "PA_VERDICT_PENDING" | "PA_VERDICT_STRIKE"
+  readonly distinctPassCheckers: ReadonlyArray<string>
+  readonly distinctStrikeCheckers: ReadonlyArray<string>
+  readonly strikeRecorded: boolean
+  readonly activeStrikes: number
+  readonly cooldownUntilMs: number | null
+  readonly revokedAwardIds: ReadonlyArray<string>
+  readonly revocationEvents: ReadonlyArray<SignedNostrEvent>
 }
 
 export interface StoredPylonAwardRecord {
@@ -148,7 +293,7 @@ export interface PylonXpHelperContext<E> {
   readonly refPriv: string
   readonly refereePubkey: string
   readonly checkerPubkey: string
-  readonly nowFn: () => number
+  readonly resolveNowMs: (explicitNowMs?: number) => Effect.Effect<number>
   readonly creditLedger: CreditLedgerServiceApi
   readonly convexAdmin: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
   readonly linksByPubkey: Map<string, { readonly accountId: string }>
@@ -157,6 +302,8 @@ export interface PylonXpHelperContext<E> {
   readonly revokedPylonAwardIds: Set<string>
   readonly revocations: Array<SignedNostrEvent>
   readonly promoHaltedAccounts: Set<string>
+  readonly peerStrikeCooldowns: Map<string, PeerStrikeCooldownRecord>
+  readonly blindCanaryEpochs: Map<string, StoredBlindCanaryEpoch>
   readonly buyerFundedPayoutsByGrantId: Map<
     string,
     { readonly accountId: string; readonly amountMicros: number; readonly receiptId: string }
@@ -179,10 +326,75 @@ export interface PylonXpHelperContext<E> {
 export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
   readonly recordPylonAward: (input: PylonXpAwardInput) => Effect.Effect<PylonXpAwardResult, E>
   readonly revokePylonStrike: (input: PylonStrikeRevokeInput) => Effect.Effect<PylonStrikeRevokeResult, E>
+  readonly getActivePeerStrikeCooldown: (
+    providerPubkey: string,
+    nowMs?: number
+  ) => Effect.Effect<PeerStrikeCooldownRecord | null>
+  readonly registerBlindCanaryEpoch: (
+    input: RegisterBlindCanaryEpochInput
+  ) => Effect.Effect<BlindCanaryEpochPublicView, E>
+  readonly getBlindCanaryEpoch: (
+    epochId: string
+  ) => Effect.Effect<BlindCanaryEpochPublicView | null>
+  readonly retireBlindCanaryEpoch: (
+    input: RetireBlindCanaryEpochInput
+  ) => Effect.Effect<BlindCanaryEpochPublicView, E>
+  readonly adjudicateBlindCanary: (
+    input: AdjudicateBlindCanaryInput
+  ) => Effect.Effect<AdjudicateBlindCanaryResult, E>
 } {
+  const recordPeerStrike = (
+    providerPubkey: string,
+    nowMs: number,
+    reason: string,
+    verdictId: string
+  ): PeerStrikeCooldownRecord => {
+    const prev = ctx.peerStrikeCooldowns.get(providerPubkey)
+    const activePrevStrikes = prev && prev.cooldownUntilMs > nowMs ? prev.strikes : 0
+    const next: PeerStrikeCooldownRecord = {
+      providerPubkey,
+      strikes: activePrevStrikes + 1,
+      lastStrikeAtMs: nowMs,
+      cooldownUntilMs: nowMs + PYLON_STRIKE_COOLDOWN_MS,
+      lastReason: reason,
+      lastVerdictId: verdictId
+    }
+    ctx.peerStrikeCooldowns.set(providerPubkey, next)
+    return next
+  }
+
+  const getActivePeerStrikeCooldown = (
+    providerPubkey: string,
+    nowMsInput?: number
+  ): Effect.Effect<PeerStrikeCooldownRecord | null> =>
+    Effect.gen(function*() {
+      const nowMs = yield* ctx.resolveNowMs(nowMsInput)
+      const rec = ctx.peerStrikeCooldowns.get(providerPubkey)
+      if (!rec || rec.cooldownUntilMs <= nowMs) return null
+      return rec
+    })
+
+  const projectCanaryEpoch = (rec: StoredBlindCanaryEpoch): BlindCanaryEpochPublicView =>
+    rec.status === "retired" && rec.retiredAtMs !== null && rec.epochSecret !== null && rec.prompts !== null
+      ? {
+          epochId: rec.epochId,
+          status: "retired",
+          createdAtMs: rec.createdAtMs,
+          retiredAtMs: rec.retiredAtMs,
+          promptDigests: rec.promptDigests,
+          epochSecret: rec.epochSecret,
+          prompts: rec.prompts
+        }
+      : {
+          epochId: rec.epochId,
+          status: "active",
+          createdAtMs: rec.createdAtMs,
+          promptDigests: rec.promptDigests
+        }
+
   const recordPylonAward = (input: PylonXpAwardInput): Effect.Effect<PylonXpAwardResult, E> =>
     Effect.gen(function*() {
-      const nowMs = input.nowMs ?? ctx.nowFn()
+      const nowMs = yield* ctx.resolveNowMs(input.nowMs)
       const nowSec = Math.floor(nowMs / 1000)
       const epoch = formatUtcIsoWeekEpoch(nowMs)
 
@@ -366,38 +578,125 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         }
       }
 
-      if (!input.receiptEvent) {
+      if (!input.receiptEvent && !input.oaciBlindUsage) {
         return yield* Effect.fail(
           ctx.makeError(
-            "Buyer-signed kind 3201 receiptEvent is required for Pylon serve/split-stage awards.",
+            "Buyer-signed kind 3201 receiptEvent or verified OACI blind_usage receipt is required for Pylon serve/split-stage awards.",
             400,
             "invalid_input"
           )
         )
       }
-      const parsedReceipt = parseAndVerifyPylonReceiptEvent(input.receiptEvent)
-      if (!parsedReceipt.ok) {
-        const errCode =
-          parsedReceipt.reason === "invalid_signature"
-            ? "invalid_signature"
-            : parsedReceipt.reason === "self_report_forbidden"
-              ? "self_report_forbidden"
-              : "invalid_input"
-        return yield* Effect.fail(
-          ctx.makeError(`Invalid Pylon receipt event (${parsedReceipt.reason}).`, 400, errCode)
-        )
-      }
-      const receiptBody = parsedReceipt.body
 
       if (verdictBody.verdict !== "PA_VERDICT_PASS") {
         return yield* Effect.fail(
           ctx.makeError("Cannot award Pylon XP for a PA_VERDICT_STRIKE verdict.", 400, "strike_verdict_rejected")
         )
       }
+
+      let receiptId: string
+      let providerPubkey: string
+      let atLevel: PylonAtLevel
+      let productId: PylonPooledProductId
+      let stageIndex: number
+      let baseXp: number
+      let modelLabel: string
+      let buyerAccountId: string | undefined
+      let buyerSpendMicros: number | undefined
+      const awardEvidence: Array<{ readonly id: string; readonly pubkey: string; readonly kind: number }> = []
+
+      if (input.receiptEvent) {
+        const parsedReceipt = parseAndVerifyPylonReceiptEvent(input.receiptEvent)
+        if (!parsedReceipt.ok) {
+          const errCode =
+            parsedReceipt.reason === "invalid_signature"
+              ? "invalid_signature"
+              : parsedReceipt.reason === "self_report_forbidden"
+                ? "self_report_forbidden"
+                : "invalid_input"
+          return yield* Effect.fail(
+            ctx.makeError(`Invalid Pylon receipt event (${parsedReceipt.reason}).`, 400, errCode)
+          )
+        }
+        const receiptBody = parsedReceipt.body
+        receiptId = receiptBody.receipt_id
+        providerPubkey = receiptBody.provider_pubkey
+        atLevel = receiptBody.at_level
+        productId = receiptBody.product_id
+        stageIndex = receiptBody.stage_index
+        baseXp = receiptBody.base_xp
+        modelLabel = receiptBody.model
+        buyerAccountId = receiptBody.buyer_account_id
+        buyerSpendMicros = receiptBody.buyer_spend_micros
+        awardEvidence.push(
+          { id: input.receiptEvent.id, pubkey: input.receiptEvent.pubkey, kind: input.receiptEvent.kind },
+          { id: input.verdictEvent.id, pubkey: input.verdictEvent.pubkey, kind: input.verdictEvent.kind }
+        )
+      } else {
+        const bu = input.oaciBlindUsage!
+        const normalizedAtLevel = normalizeOaciAtLevelToPylonAtLevel(bu.atLevel)
+        if (
+          bu.requestId.trim().length < 4 ||
+          !HEX_64_RE.test(bu.pylonPubkey) ||
+          !HEX_64_RE.test(bu.modelMerkleRoot) ||
+          !HEX_64_RE.test(bu.framesSha256) ||
+          !Number.isInteger(bu.promptTokens) ||
+          bu.promptTokens < 0 ||
+          !Number.isInteger(bu.completionTokens) ||
+          bu.completionTokens < 1
+        ) {
+          return yield* Effect.fail(
+            ctx.makeError("Malformed OACI blind_usage receipt evidence.", 400, "invalid_input")
+          )
+        }
+        receiptId = bu.requestId
+        providerPubkey = bu.pylonPubkey
+        atLevel = normalizedAtLevel
+        productId =
+          bu.productId ??
+          (input.rule === "pylon-split-stage"
+            ? "psionic.cluster.inference.pooled.dense_split"
+            : "psionic.cluster.inference.pooled.remote_whole_request")
+        stageIndex = bu.stageIndex ?? (input.rule === "pylon-split-stage" ? 1 : 0)
+        const rawBase =
+          bu.baseXp ??
+          verdictBody.base_xp ??
+          (input.rule === "pylon-split-stage" ? PYLON_XP_DEFAULT_BASE_SPLIT_STAGE : PYLON_XP_DEFAULT_BASE_SERVE)
+        if (!Number.isInteger(rawBase) || rawBase < 1 || rawBase > SWARM_XP_MAX_AWARD_XP) {
+          return yield* Effect.fail(ctx.makeError("Invalid OACI baseXp.", 400, "invalid_input"))
+        }
+        baseXp = rawBase
+        modelLabel = `oaci:${bu.modelMerkleRoot.slice(0, 12)}`
+        awardEvidence.push({
+          id: input.verdictEvent.id,
+          pubkey: input.verdictEvent.pubkey,
+          kind: input.verdictEvent.kind
+        })
+        if (input.corroboratorEvent) {
+          const parsedCorr = parseAndVerifyPylonVerdictEvent(input.corroboratorEvent)
+          if (
+            !parsedCorr.ok ||
+            input.corroboratorEvent.pubkey === input.verdictEvent.pubkey ||
+            input.corroboratorEvent.pubkey === providerPubkey ||
+            parsedCorr.body.receipt_id !== receiptId ||
+            parsedCorr.body.verdict !== "PA_VERDICT_PASS"
+          ) {
+            return yield* Effect.fail(
+              ctx.makeError("Invalid corroborator verdict for OACI award.", 400, "uncorroborated_verdict")
+            )
+          }
+          awardEvidence.push({
+            id: input.corroboratorEvent.id,
+            pubkey: input.corroboratorEvent.pubkey,
+            kind: input.corroboratorEvent.kind
+          })
+        }
+      }
+
       if (
-        verdictBody.receipt_id !== receiptBody.receipt_id ||
-        verdictBody.provider_pubkey !== receiptBody.provider_pubkey ||
-        verdictBody.at_level !== receiptBody.at_level
+        verdictBody.receipt_id !== receiptId ||
+        verdictBody.provider_pubkey !== providerPubkey ||
+        verdictBody.at_level !== atLevel
       ) {
         return yield* Effect.fail(
           ctx.makeError(
@@ -408,7 +707,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         )
       }
       if (input.rule === "pylon-split-stage") {
-        if (receiptBody.stage_index < 1 || !isPylonSplitProductId(receiptBody.product_id)) {
+        if (stageIndex < 1 || !isPylonSplitProductId(productId)) {
           return yield* Effect.fail(
             ctx.makeError(
               "pylon-split-stage requires stage_index >= 1 and dense_split or sparse_expert product_id.",
@@ -417,7 +716,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
             )
           )
         }
-      } else if (receiptBody.stage_index !== 0) {
+      } else if (stageIndex !== 0) {
         return yield* Effect.fail(
           ctx.makeError(
             "pylon-serve applies to stage_index 0; use pylon-split-stage for downstream stages.",
@@ -427,7 +726,6 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         )
       }
 
-      const providerPubkey = receiptBody.provider_pubkey
       const link = ctx.linksByPubkey.get(providerPubkey)
       if (!link || link.accountId !== input.accountId) {
         return yield* Effect.fail(
@@ -437,8 +735,8 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
 
       const ukey =
         input.rule === "pylon-split-stage"
-          ? derivePylonSplitStageUniquenessKey(receiptBody.receipt_id, receiptBody.stage_index, providerPubkey)
-          : derivePylonServeUniquenessKey(receiptBody.receipt_id, providerPubkey)
+          ? derivePylonSplitStageUniquenessKey(receiptId, stageIndex, providerPubkey)
+          : derivePylonServeUniquenessKey(receiptId, providerPubkey)
 
       const existingLocal = ctx.pylonAwardsByUniquenessKey.get(ukey)
       if (existingLocal) {
@@ -447,7 +745,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
           ok: true,
           alreadyRecorded: true,
           rule: input.rule,
-          atLevel: receiptBody.at_level,
+          atLevel,
           xpAwarded: 0,
           buyerPayoutMicros: 0,
           awardEvent: existingLocal.awardEvent,
@@ -455,7 +753,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         }
       }
 
-      const xp = computePylonTierMultipliedXp(receiptBody.base_xp, receiptBody.at_level)
+      const xp = computePylonTierMultipliedXp(baseXp, atLevel)
       const awardEvent = buildPylonXpAwardEvent(
         ctx.refPriv,
         {
@@ -465,15 +763,12 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
           xp_class: "pylon",
           rule: input.rule,
           key: ukey,
-          receipt_id: receiptBody.receipt_id,
+          receipt_id: receiptId,
           verdict_id: verdictBody.verdict_id,
-          at_level: receiptBody.at_level,
-          product_id: receiptBody.product_id,
+          at_level: atLevel,
+          product_id: productId,
           accepted_at: nowSec,
-          evidence: [
-            { id: input.receiptEvent.id, pubkey: input.receiptEvent.pubkey, kind: input.receiptEvent.kind },
-            { id: input.verdictEvent.id, pubkey: input.verdictEvent.pubkey, kind: input.verdictEvent.kind }
-          ],
+          evidence: awardEvidence,
           awardees: [
             {
               role: input.rule === "pylon-split-stage" ? "split-stage" : "provider",
@@ -485,18 +780,14 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         nowSec
       )
 
-      if (
-        receiptBody.buyer_account_id &&
-        receiptBody.buyer_spend_micros !== undefined &&
-        receiptBody.buyer_spend_micros > 0
-      ) {
+      if (buyerAccountId && buyerSpendMicros !== undefined && buyerSpendMicros > 0) {
         if (!ctx.creditLedger.grantCredits) {
           return yield* Effect.fail(
             ctx.makeError("CreditLedgerService unavailable for buyer-funded payout.", 503, "credits_unavailable")
           )
         }
-        const buyerSummary = yield* ctx.creditLedger.getAccountSummary(receiptBody.buyer_account_id, nowMs)
-        if (buyerSummary.balanceUsdMicros < receiptBody.buyer_spend_micros) {
+        const buyerSummary = yield* ctx.creditLedger.getAccountSummary(buyerAccountId, nowMs)
+        if (buyerSummary.balanceUsdMicros < buyerSpendMicros) {
           return yield* Effect.fail(
             ctx.makeError(
               "Buyer USD credit balance insufficient for metered Pylon settlement.",
@@ -526,10 +817,10 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
               awardEventJson: JSON.stringify(awardEvent),
               xpClass: "pylon",
               rule: input.rule,
-              atLevel: receiptBody.at_level,
-              receiptId: receiptBody.receipt_id,
+              atLevel,
+              receiptId,
               verdictId: verdictBody.verdict_id,
-              productId: receiptBody.product_id,
+              productId,
               createdAtMs: nowMs
             }
           )
@@ -540,7 +831,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
             ok: true,
             alreadyRecorded: true,
             rule: input.rule,
-            atLevel: receiptBody.at_level,
+            atLevel,
             xpAwarded: 0,
             buyerPayoutMicros: 0,
             awardEvent: null,
@@ -551,20 +842,20 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
 
       let buyerPayoutMicros = 0
       if (
-        receiptBody.buyer_account_id &&
-        receiptBody.buyer_spend_micros !== undefined &&
-        receiptBody.buyer_spend_micros > 0 &&
+        buyerAccountId &&
+        buyerSpendMicros !== undefined &&
+        buyerSpendMicros > 0 &&
         ctx.creditLedger.grantCredits
       ) {
-        const payoutGrantId = `pylon_buyer_payout:${receiptBody.receipt_id}:${receiptBody.stage_index}`
+        const payoutGrantId = `pylon_buyer_payout:${receiptId}:${stageIndex}`
         if (!ctx.buyerFundedPayoutsByGrantId.has(payoutGrantId)) {
           const dedRes = yield* ctx.creditLedger.deduct({
-            accountId: receiptBody.buyer_account_id,
-            amountMicros: receiptBody.buyer_spend_micros,
-            reason: `pylon_inference_spend:${receiptBody.receipt_id}:${receiptBody.stage_index}`,
+            accountId: buyerAccountId,
+            amountMicros: buyerSpendMicros,
+            reason: `pylon_inference_spend:${receiptId}:${stageIndex}`,
             nowMs
           })
-          if (dedRes.deductedMicros < receiptBody.buyer_spend_micros) {
+          if (dedRes.deductedMicros < buyerSpendMicros) {
             return yield* Effect.fail(
               ctx.makeError("Buyer USD credit deduction failed.", 402, "insufficient_buyer_balance")
             )
@@ -572,18 +863,18 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
           const grantRes = yield* ctx.creditLedger.grantCredits({
             accountId: input.accountId,
             grantId: payoutGrantId,
-            amountMicros: receiptBody.buyer_spend_micros,
+            amountMicros: buyerSpendMicros,
             expiresAtMs: nowMs + 3650 * 86_400_000,
             grantType: "pylon_buyer_payout",
-            reason: `Metered Pylon Inference Settlement (${receiptBody.model})`,
+            reason: `Metered Pylon Inference Settlement (${modelLabel})`,
             nowMs
           })
           if (grantRes.ok && !grantRes.alreadyGranted) {
-            buyerPayoutMicros = receiptBody.buyer_spend_micros
+            buyerPayoutMicros = buyerSpendMicros
             ctx.buyerFundedPayoutsByGrantId.set(payoutGrantId, {
               accountId: input.accountId,
               amountMicros: buyerPayoutMicros,
-              receiptId: receiptBody.receipt_id
+              receiptId
             })
           }
         }
@@ -595,10 +886,10 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         accountId: input.accountId,
         awardeePubkey: providerPubkey,
         rule: input.rule,
-        atLevel: receiptBody.at_level,
-        receiptId: receiptBody.receipt_id,
+        atLevel,
+        receiptId,
         verdictId: verdictBody.verdict_id,
-        productId: receiptBody.product_id,
+        productId,
         epoch,
         xp,
         acceptedAtSec: nowSec,
@@ -611,7 +902,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         ok: true,
         alreadyRecorded: false,
         rule: input.rule,
-        atLevel: receiptBody.at_level,
+        atLevel,
         xpAwarded: xp,
         buyerPayoutMicros,
         awardEvent,
@@ -621,7 +912,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
 
   const revokePylonStrike = (input: PylonStrikeRevokeInput): Effect.Effect<PylonStrikeRevokeResult, E> =>
     Effect.gen(function*() {
-      const nowMs = input.nowMs ?? ctx.nowFn()
+      const nowMs = yield* ctx.resolveNowMs(input.nowMs)
       const nowSec = Math.floor(nowMs / 1000)
 
       const parsedStrike = parseAndVerifyPylonVerdictEvent(input.strikeVerdictEvent)
@@ -677,11 +968,13 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         if (batchRev.accountId) affectedAccountId = batchRev.accountId
       }
 
-      if (targetAwardIds.size === 0) {
+      if (targetAwardIds.size === 0 && !input.allowNoPriorAward) {
         return yield* Effect.fail(
           ctx.makeError("No verified Pylon award found matching strike receipt or awardEventId.", 404, "award_not_found")
         )
       }
+
+      const cooldownRec = recordPeerStrike(strikeBody.provider_pubkey, nowMs, reason, strikeBody.verdict_id)
 
       let clawedBackMicros = 0
       for (const awardId of targetAwardIds) {
@@ -747,9 +1040,246 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         revocationEvents,
         clawedBackMicros,
         promoClaimsHalted: affectedAccountId !== null,
-        affectedAccountId
+        affectedAccountId,
+        activeStrikes: cooldownRec.strikes,
+        cooldownUntilMs: cooldownRec.cooldownUntilMs
       }
     })
 
-  return { recordPylonAward, revokePylonStrike }
+  const registerBlindCanaryEpoch = (
+    input: RegisterBlindCanaryEpochInput
+  ): Effect.Effect<BlindCanaryEpochPublicView, E> =>
+    Effect.gen(function*() {
+      const nowMs = yield* ctx.resolveNowMs(input.nowMs)
+      const epochId = input.epochId.trim()
+      if (!SAFE_EPOCH_ID_RE.test(epochId)) {
+        return yield* Effect.fail(ctx.makeError("Invalid blind canary epochId.", 400, "invalid_input"))
+      }
+      if (ctx.blindCanaryEpochs.has(epochId)) {
+        return yield* Effect.fail(
+          ctx.makeError(`Blind canary epoch "${epochId}" already registered.`, 409, "invalid_input")
+        )
+      }
+      if (input.promptDigests.length === 0 || input.promptDigests.length > 4096) {
+        return yield* Effect.fail(
+          ctx.makeError("Blind canary epoch requires 1..4096 HMAC-SHA256 prompt digests.", 400, "invalid_input")
+        )
+      }
+      const normDigests: Array<string> = []
+      const seen = new Set<string>()
+      for (const raw of input.promptDigests) {
+        const d = raw.trim().toLowerCase()
+        if (!HEX_64_RE.test(d) || seen.has(d)) {
+          return yield* Effect.fail(
+            ctx.makeError("Blind canary promptDigests must be unique 64-hex HMAC-SHA256 digests.", 400, "invalid_input")
+          )
+        }
+        seen.add(d)
+        normDigests.push(d)
+      }
+      const stored: StoredBlindCanaryEpoch = {
+        epochId,
+        status: "active",
+        createdAtMs: nowMs,
+        retiredAtMs: null,
+        promptDigests: normDigests,
+        promptDigestSet: seen,
+        epochSecret: null,
+        prompts: null
+      }
+      ctx.blindCanaryEpochs.set(epochId, stored)
+      return projectCanaryEpoch(stored)
+    })
+
+  const getBlindCanaryEpoch = (epochId: string): Effect.Effect<BlindCanaryEpochPublicView | null> =>
+    Effect.sync(() => {
+      const found = ctx.blindCanaryEpochs.get(epochId.trim())
+      return found ? projectCanaryEpoch(found) : null
+    })
+
+  const retireBlindCanaryEpoch = (
+    input: RetireBlindCanaryEpochInput
+  ): Effect.Effect<BlindCanaryEpochPublicView, E> =>
+    Effect.gen(function*() {
+      const nowMs = yield* ctx.resolveNowMs(input.nowMs)
+      const epochId = input.epochId.trim()
+      const stored = ctx.blindCanaryEpochs.get(epochId)
+      if (!stored) {
+        return yield* Effect.fail(ctx.makeError(`Blind canary epoch "${epochId}" not found.`, 404, "quest_not_found"))
+      }
+      if (stored.status === "retired") {
+        return projectCanaryEpoch(stored)
+      }
+      if (input.epochSecret.length < 16) {
+        return yield* Effect.fail(
+          ctx.makeError("Blind canary epochSecret must be at least 16 characters.", 400, "invalid_input")
+        )
+      }
+      if (input.prompts.length !== stored.promptDigests.length) {
+        return yield* Effect.fail(
+          ctx.makeError(
+            "Revealed blind canary prompt count does not match registered digest count.",
+            400,
+            "proof_verification_failed"
+          )
+        )
+      }
+      const canonicalPrompts: Array<string> = []
+      for (let i = 0; i < input.prompts.length; i++) {
+        const canonical = canonicalizeCanaryPrompt(input.prompts[i]!)
+        const expectedDigest = stored.promptDigests[i]!
+        const gotDigest = computeBlindCanaryDigestHex(input.epochSecret, canonical)
+        if (!constantTimeHex64Equal(gotDigest, expectedDigest)) {
+          return yield* Effect.fail(
+            ctx.makeError(
+              `Revealed blind canary prompt[${i}] HMAC-SHA256 digest mismatch.`,
+              400,
+              "proof_verification_failed"
+            )
+          )
+        }
+        canonicalPrompts.push(canonical)
+      }
+      stored.status = "retired"
+      stored.retiredAtMs = nowMs
+      stored.epochSecret = input.epochSecret
+      stored.prompts = canonicalPrompts
+      return projectCanaryEpoch(stored)
+    })
+
+  const adjudicateBlindCanary = (
+    input: AdjudicateBlindCanaryInput
+  ): Effect.Effect<AdjudicateBlindCanaryResult, E> =>
+    Effect.gen(function*() {
+      const nowMs = yield* ctx.resolveNowMs(input.nowMs)
+      const epochId = input.epochId.trim()
+      const promptDigest = input.promptDigest.trim().toLowerCase()
+      const stored = ctx.blindCanaryEpochs.get(epochId)
+      if (!stored || stored.status !== "active") {
+        return yield* Effect.fail(
+          ctx.makeError(`Active blind canary epoch "${epochId}" not found.`, 404, "quest_not_found")
+        )
+      }
+      if (!HEX_64_RE.test(promptDigest) || !stored.promptDigestSet.has(promptDigest)) {
+        return yield* Effect.fail(
+          ctx.makeError("Unknown blind canary promptDigest for this active epoch.", 400, "proof_verification_failed")
+        )
+      }
+      if (!HEX_64_RE.test(input.providerPubkey) || input.checkerVerdictEvents.length === 0) {
+        return yield* Effect.fail(
+          ctx.makeError("Valid providerPubkey and >= 1 signed checker verdict event required.", 400, "invalid_input")
+        )
+      }
+
+      const passCheckers = new Set<string>()
+      const strikeCheckers = new Set<string>()
+      let primaryStrikeEvent: SignedNostrEvent | null = null
+
+      for (const ev of input.checkerVerdictEvents) {
+        const parsed = parseAndVerifyPylonVerdictEvent(ev)
+        if (!parsed.ok) {
+          return yield* Effect.fail(
+            ctx.makeError(
+              `Invalid blind canary checker verdict event (${parsed.reason}).`,
+              400,
+              parsed.reason === "invalid_signature"
+                ? "invalid_signature"
+                : parsed.reason === "self_check_forbidden"
+                  ? "self_report_forbidden"
+                  : "invalid_input"
+            )
+          )
+        }
+        if (
+          parsed.body.provider_pubkey !== input.providerPubkey ||
+          parsed.body.receipt_id !== input.receiptId ||
+          parsed.body.at_level !== input.atLevel
+        ) {
+          return yield* Effect.fail(
+            ctx.makeError(
+              "Blind canary checker verdict does not match target providerPubkey, receiptId, or atLevel.",
+              400,
+              "invalid_input"
+            )
+          )
+        }
+        if (parsed.body.verdict === "PA_VERDICT_STRIKE") {
+          strikeCheckers.add(ev.pubkey)
+          if (primaryStrikeEvent === null) primaryStrikeEvent = ev
+        } else {
+          passCheckers.add(ev.pubkey)
+        }
+      }
+
+      if (strikeCheckers.size >= BLIND_CANARY_MIN_STRIKE_CHECKERS && primaryStrikeEvent !== null) {
+        const strikeReason =
+          input.reason?.trim() || `blind_canary_contradicted:${epochId}:${promptDigest.slice(0, 12)}`
+        const rev = yield* revokePylonStrike({
+          strikeVerdictEvent: primaryStrikeEvent,
+          reason: strikeReason,
+          allowNoPriorAward: true,
+          nowMs
+        })
+        return {
+          ok: true,
+          epochId,
+          promptDigest,
+          providerPubkey: input.providerPubkey,
+          outcome: "contradicted",
+          verdict: "PA_VERDICT_STRIKE",
+          distinctPassCheckers: Array.from(passCheckers),
+          distinctStrikeCheckers: Array.from(strikeCheckers),
+          strikeRecorded: true,
+          activeStrikes: rev.activeStrikes,
+          cooldownUntilMs: rev.cooldownUntilMs,
+          revokedAwardIds: rev.revokedAwardIds,
+          revocationEvents: rev.revocationEvents
+        }
+      }
+
+      const activeCooldown = yield* getActivePeerStrikeCooldown(input.providerPubkey, nowMs)
+      if (strikeCheckers.size > 0) {
+        return {
+          ok: true,
+          epochId,
+          promptDigest,
+          providerPubkey: input.providerPubkey,
+          outcome: "pending_corroboration",
+          verdict: "PA_VERDICT_PENDING",
+          distinctPassCheckers: Array.from(passCheckers),
+          distinctStrikeCheckers: Array.from(strikeCheckers),
+          strikeRecorded: false,
+          activeStrikes: activeCooldown?.strikes ?? 0,
+          cooldownUntilMs: activeCooldown?.cooldownUntilMs ?? null,
+          revokedAwardIds: [],
+          revocationEvents: []
+        }
+      }
+
+      return {
+        ok: true,
+        epochId,
+        promptDigest,
+        providerPubkey: input.providerPubkey,
+        outcome: "passed",
+        verdict: "PA_VERDICT_PASS",
+        distinctPassCheckers: Array.from(passCheckers),
+        distinctStrikeCheckers: [],
+        strikeRecorded: false,
+        activeStrikes: activeCooldown?.strikes ?? 0,
+        cooldownUntilMs: activeCooldown?.cooldownUntilMs ?? null,
+        revokedAwardIds: [],
+        revocationEvents: []
+      }
+    })
+
+  return {
+    recordPylonAward,
+    revokePylonStrike,
+    getActivePeerStrikeCooldown,
+    registerBlindCanaryEpoch,
+    getBlindCanaryEpoch,
+    retireBlindCanaryEpoch,
+    adjudicateBlindCanary
+  }
 }

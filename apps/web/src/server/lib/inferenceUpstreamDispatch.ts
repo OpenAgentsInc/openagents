@@ -7,9 +7,19 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import { performance } from "node:perf_hooks"
 import { Data } from "effect"
+import type { OaciAtLevel } from "@openagentsinc/agent"
 import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"
 import { parseDesktopHostTelemetry } from "@openagentsinc/shared/desktop-host-telemetry.ts"
+import type { Oa3eCryptoProvider, OaciCryptoPolicy } from "@openagentsinc/shared/e2ee-v3.ts"
 import { resolveStrongerMeshPrivacyTier, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
+import {
+  dispatchOaciSwarmCompletion,
+  type OaciEndpointPath,
+  type OaciSwarmDispatcher,
+  type SwarmAuditEnvelope
+} from "./oaciSwarmDispatch.ts"
+
+export type { SwarmAuditEnvelope }
 
 export const FLEET_TPU_MAX_CTX_TOKENS = 32_768
 export const FLEET_TPU_EXTENDED_MAX_CTX_TOKENS = 65_536
@@ -106,8 +116,11 @@ export interface FleetOwnedNodeCandidate {
 
 export interface FleetPylonSwarmCandidate {
   readonly pylonId: string
+  readonly pylonPubkey?: string | undefined
   readonly label?: string | undefined
   readonly endpointUrl: string
+  readonly oaciKeysUrl?: string | undefined
+  readonly oaciEnabled?: boolean | undefined
   readonly token?: string | undefined
   readonly region: string
   readonly healthy: boolean
@@ -121,6 +134,7 @@ export interface FleetPylonSwarmCandidate {
   readonly rttMs?: number | undefined
   readonly estimatedTtftMs: number
   readonly modelMerkleRoot: string
+  readonly loraSha256?: string | null | undefined
   readonly warmLoras?: ReadonlyArray<string> | undefined
   readonly modelFamily?: FleetModelFamily | undefined
   readonly supportsCompletions?: boolean | undefined
@@ -143,6 +157,8 @@ export interface FleetBackendConfig {
   readonly supportsDynamicLora?: boolean | undefined
   readonly warmLoras?: ReadonlyArray<string> | undefined
   readonly chatCompletionsUrl: string
+  readonly oaciKeysUrl?: string | undefined
+  readonly oaciEnabled?: boolean | undefined
   readonly healthUrl: string
   readonly metricsUrl: string
   readonly token: string
@@ -1089,12 +1105,31 @@ export interface SwarmCandidateRequestInit {
   readonly signal: AbortSignal
   readonly cacheSalt: string
   readonly fetchImpl: typeof fetch
+  readonly endpointPath?: OaciEndpointPath | undefined
+  readonly onSwarmTurnCompleted?: ((envelope: SwarmAuditEnvelope) => void | Promise<void>) | undefined
 }
 
 export type DispatchSwarmCandidateFn = (
   candidate: SelectedFleetCandidate,
   reqInit: SwarmCandidateRequestInit
 ) => Promise<Response>
+
+const meshTierToOaciAtLevel = (tier: MeshPrivacyTier): OaciAtLevel => {
+  if (tier === "tee") return "tee"
+  if (tier === "bare-metal") return "measured-bare-metal"
+  if (tier === "hardened-os") return "hardened-os"
+  return "open"
+}
+
+const resolveCandidateOaciKeysUrl = (candidate: SelectedFleetCandidate): string | undefined =>
+  candidate.backend.oaciKeysUrl ?? candidate.backend.pylonMeta?.oaciKeysUrl
+
+const isOaciSwarmCandidateEnabled = (candidate: SelectedFleetCandidate): boolean =>
+  candidate.plane === 3 &&
+  (resolveCandidateOaciKeysUrl(candidate) !== undefined ||
+    candidate.backend.oaciEnabled === true ||
+    candidate.backend.pylonMeta?.oaciEnabled === true ||
+    candidate.backend.chatCompletionsUrl.includes("/v1/oaci/"))
 
 export interface PsionicFleetFetchSuccess {
   readonly ok: true
@@ -1115,9 +1150,19 @@ export const performPsionicFleetFetch = async (input: {
   readonly fetchImpl: typeof fetch
   readonly signal: AbortSignal
   readonly cacheSalt: string
-  readonly endpointPath?: "/v1/chat/completions" | "/v1/completions" | undefined
+  readonly endpointPath?: OaciEndpointPath | undefined
   readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly dispatchSwarmCandidate?: DispatchSwarmCandidateFn | undefined
+  readonly onSwarmTurnCompleted?: ((envelope: SwarmAuditEnvelope) => void | Promise<void>) | undefined
+  readonly oaciDispatcher?: OaciSwarmDispatcher | undefined
+  readonly oaciRequestedMinTier?: OaciAtLevel | undefined
+  readonly oaciZdrRequired?: boolean | undefined
+  readonly oaciCryptoPolicy?: OaciCryptoPolicy | undefined
+  readonly oaciAdmittedReleaseIds?: ReadonlyArray<string> | undefined
+  readonly oaciAllowedMeasurements?: ReadonlyArray<string> | undefined
+  readonly oaciAllowUnquotedOpenTier?: boolean | undefined
+  readonly oaciProvider?: Oa3eCryptoProvider | undefined
+  readonly oaciNowMs?: (() => number) | undefined
 }): Promise<PsionicFleetFetchResult> => {
   let lastErrorResp: {
     readonly response: Response
@@ -1125,7 +1170,7 @@ export const performPsionicFleetFetch = async (input: {
     readonly lease: InflightTurnLease
   } | null = null
 
-  const endpointPath = input.endpointPath ?? "/v1/chat/completions"
+  const endpointPath: OaciEndpointPath = input.endpointPath ?? "/v1/chat/completions"
 
   for (let i = 0; i < input.candidates.length; i++) {
     const candidate = input.candidates[i]!
@@ -1151,6 +1196,7 @@ export const performPsionicFleetFetch = async (input: {
           ? deriveBaseOriginEndpoint(candidate.backend.chatCompletionsUrl, "/v1/completions")
           : candidate.backend.chatCompletionsUrl
 
+      const oaciKeysUrl = resolveCandidateOaciKeysUrl(candidate)
       const res =
         candidate.plane === 3 && input.dispatchSwarmCandidate !== undefined
           ? await input.dispatchSwarmCandidate(candidate, {
@@ -1160,14 +1206,60 @@ export const performPsionicFleetFetch = async (input: {
               bodyText: input.bodyText,
               signal: input.signal,
               cacheSalt: input.cacheSalt,
-              fetchImpl: input.fetchImpl
+              fetchImpl: input.fetchImpl,
+              endpointPath,
+              onSwarmTurnCompleted: input.onSwarmTurnCompleted
             })
-          : await input.fetchImpl(targetUrl, {
-              method: "POST",
-              headers,
-              body: input.bodyText,
-              signal: input.signal
-            })
+          : isOaciSwarmCandidateEnabled(candidate)
+            ? await dispatchOaciSwarmCompletion(
+                {
+                  candidate: {
+                    backend: {
+                      id: candidate.backend.id,
+                      chatCompletionsUrl: targetUrl,
+                      ...(oaciKeysUrl !== undefined ? { oaciKeysUrl } : {}),
+                      token: candidate.backend.token
+                    },
+                    ...(candidate.backend.pylonMeta?.modelMerkleRoot
+                      ? { expectedModelMerkleRoot: candidate.backend.pylonMeta.modelMerkleRoot }
+                      : {}),
+                    ...(candidate.backend.pylonMeta?.loraSha256 !== undefined
+                      ? { expectedLoraSha256: candidate.backend.pylonMeta.loraSha256 }
+                      : {})
+                  },
+                  bodyText: input.bodyText,
+                  endpointPath,
+                  requestedMinTier:
+                    input.oaciRequestedMinTier ?? meshTierToOaciAtLevel(candidate.servedTier),
+                  zdrRequired: input.oaciZdrRequired ?? candidate.servedTier === "tee",
+                  ...(input.oaciCryptoPolicy !== undefined
+                    ? { cryptoPolicy: input.oaciCryptoPolicy }
+                    : {}),
+                  ...(input.oaciAdmittedReleaseIds !== undefined
+                    ? { admittedReleaseIds: input.oaciAdmittedReleaseIds }
+                    : {}),
+                  ...(input.oaciAllowedMeasurements !== undefined
+                    ? { allowedMeasurements: input.oaciAllowedMeasurements }
+                    : {}),
+                  ...(input.oaciAllowUnquotedOpenTier !== undefined
+                    ? { allowUnquotedOpenTier: input.oaciAllowUnquotedOpenTier }
+                    : {}),
+                  ...(input.onSwarmTurnCompleted !== undefined
+                    ? { onSwarmTurnCompleted: input.onSwarmTurnCompleted }
+                    : {}),
+                  signal: input.signal,
+                  fetchImpl: input.fetchImpl,
+                  ...(input.oaciProvider !== undefined ? { provider: input.oaciProvider } : {}),
+                  ...(input.oaciNowMs !== undefined ? { nowMs: input.oaciNowMs } : {})
+                },
+                input.oaciDispatcher
+              )
+            : await input.fetchImpl(targetUrl, {
+                method: "POST",
+                headers,
+                body: input.bodyText,
+                signal: input.signal
+              })
 
       if (hasNext && shouldFallbackToNextEndpoint(res.status)) {
         await cancelResponseBodySafely(res)
