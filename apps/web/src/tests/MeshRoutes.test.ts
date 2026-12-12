@@ -11,6 +11,10 @@ import type {
   MeshForgeJob,
   MeshForgeJobListResponse,
   MeshOverview,
+  MeshPirateFaceBySha256Response,
+  MeshPirateFacePyramidResponse,
+  MeshPirateFaceSearchResponse,
+  MeshRemoteSwarmControlResponse,
   MeshTopology
 } from "@openagentsinc/shared/mesh.ts"
 import { Auth, signNativeAccessToken } from "../server/Auth.ts"
@@ -67,6 +71,10 @@ const makeMeshHarness = (opts?: {
   readonly authMode?: "required" | "dev"
   readonly servedTier?: "auto" | "private" | "hardened-os" | "bare-metal" | "tee"
   readonly fetchImpl?: typeof fetch
+  readonly fleetEnv?: Readonly<Record<string, string | undefined>>
+  readonly piratefaceFetch?: typeof fetch
+  readonly piratefaceTimeoutMs?: number
+  readonly piratefaceCacheTtlMs?: number
 }) =>
   Effect.gen(function*() {
     resetInferenceTokenCacheForTests()
@@ -83,7 +91,15 @@ const makeMeshHarness = (opts?: {
         creditLedger,
         swarmXp,
         desktopHostHub,
-        surgeryMarketplace
+        surgeryMarketplace,
+        ...(opts?.fleetEnv !== undefined ? { fleetEnv: opts.fleetEnv } : {}),
+        ...(opts?.piratefaceFetch !== undefined ? { piratefaceFetch: opts.piratefaceFetch } : {}),
+        ...(opts?.piratefaceTimeoutMs !== undefined
+          ? { piratefaceTimeoutMs: opts.piratefaceTimeoutMs }
+          : {}),
+        ...(opts?.piratefaceCacheTtlMs !== undefined
+          ? { piratefaceCacheTtlMs: opts.piratefaceCacheTtlMs }
+          : {})
       })
     }).pipe(Effect.provide(surgeryLayer))
     const meshLayer = Layer.succeed(MeshService, meshService)
@@ -1046,6 +1062,346 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(autEarn.balanceFormatted).toBe("$0.30")
           expect(autEarn.classes.find((c) => c.id === "wizard")?.metric).toBe("$0.30 royalties")
           assertUsdOnlyPayload(autEarn)
+        } finally {
+          yield* Effect.promise(() => harness.dispose())
+        }
+      })
+  )
+
+  it.effect(
+    "serves passkey-free 60s-SWR PirateFace proxy (/pyramid, /search, /by-sha256) with passkey/IP redaction, timeout fallback, and 4-Plane PI-08 topology (SWUI-01 / #14667)",
+    () =>
+      Effect.gen(function*() {
+        let pyramidHits = 0
+        let searchHits = 0
+        let shaHits = 0
+        const testSha = "1111111111111111111111111111111111111111111111111111111111111111"
+        const testRoot = "2222222222222222222222222222222222222222222222222222222222222222"
+
+        const mockPirateFaceFetch = (async (input: RequestInfo | URL) => {
+          const url = typeof input === "string" ? input : input.toString()
+          if (url.includes("/api/swarm/categories")) {
+            pyramidHits += 1
+            return new Response(
+              JSON.stringify([
+                {
+                  name: "Reasoning 192.168.1.44:6881",
+                  seeders: 42,
+                  downloaders: 9,
+                  topModels: ["OpenAgentsInc/Qwen4-35B-A3B-v15-GGUF"],
+                  trackers: [
+                    "http://tracker.pirateface.co:6970/SECRET_PASSKEY_999/announce",
+                    "udp://tracker.pirateface.co:6969/announce"
+                  ]
+                },
+                {
+                  name: "Coding",
+                  seeders: 27,
+                  downloaders: 5,
+                  topModels: ["OpenAgentsInc/Inkling-2-Mini-GGUF"]
+                }
+              ]),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          if (url.includes("/api/torrents")) {
+            searchHits += 1
+            return new Response(
+              JSON.stringify([
+                {
+                  id: "qwen4-live",
+                  repoId: "OpenAgentsInc/Qwen4-35B-A3B-v15-GGUF",
+                  name: "Qwen4-35B-A3B v15_L11_24 (peer 10.0.0.8:51413)",
+                  category: "reasoning",
+                  piecesRoot: testRoot,
+                  length: 36_007_915_136,
+                  seeders: 31,
+                  leechers: 6,
+                  quants: [{ quant: "Q4_K_M" }],
+                  magnet: `magnet:?xt=urn:btmh:1220${testRoot}&dn=Qwen4&tr=http://tracker.pirateface.co:6970/TOPSECRET_TOKEN/announce&tr=https://tracker.pirateface.co:6969/announce?passkey=LEAKME`
+                }
+              ]),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          if (url.includes("/api/files/by-sha256")) {
+            shaHits += 1
+            return new Response(
+              JSON.stringify({
+                [testSha]: [
+                  {
+                    repoId: "OpenAgentsInc/Qwen4-35B-A3B-v15-GGUF",
+                    path: "qwen4-35b-a3b-v15-q4_k_m.gguf",
+                    length: 36_007_915_136,
+                    root: testRoot,
+                    seeders: 31,
+                    psigVerified: true
+                  }
+                ]
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response("not found", { status: 404 })
+        }) as typeof fetch
+
+        const harness = yield* makeMeshHarness({
+          piratefaceFetch: mockPirateFaceFetch,
+          piratefaceTimeoutMs: 1_500,
+          piratefaceCacheTtlMs: 60_000
+        })
+        const acct = "acct_swui01_user"
+        const bearer = makeBearerForAccount(acct)
+
+        try {
+          // 1. GET /api/mesh/pirateface/pyramid (public) -> live, redacted, and SWR-cached
+          const pyr1Res = yield* Effect.promise(() =>
+            harness.callRoute(new Request("http://localhost/api/mesh/pirateface/pyramid"))
+          )
+          expect(pyr1Res.status).toBe(200)
+          expect(pyr1Res.headers.get("cache-control")).toContain("max-age=60")
+          const pyr1 = (yield* Effect.promise(() =>
+            pyr1Res.json()
+          )) as MeshPirateFacePyramidResponse
+          expect(pyr1.source).toBe("live")
+          expect(pyr1.cached).toBe(false)
+          expect(pyr1.totals.peers).toBe(83)
+          expect(pyr1.totals.categories).toBe(2)
+          const pyr1Serialized = JSON.stringify(pyr1)
+          expect(pyr1Serialized).not.toContain("SECRET_PASSKEY_999")
+          expect(pyr1Serialized).not.toContain("192.168.1.44")
+          expect(pyr1.trackers).toContain("http://tracker.pirateface.co:6970/<redacted>/announce")
+          assertUsdOnlyPayload(pyr1)
+
+          // Second call hits 60s SWR cache (0 extra upstream calls!)
+          const pyr2Res = yield* Effect.promise(() =>
+            harness.callRoute(new Request("http://localhost/api/mesh/pirateface/pyramid"))
+          )
+          const pyr2 = (yield* Effect.promise(() =>
+            pyr2Res.json()
+          )) as MeshPirateFacePyramidResponse
+          expect(pyr2.cached).toBe(true)
+          expect(pyramidHits).toBe(1)
+
+          // 2. GET /api/mesh/pirateface/search -> passkey + IP redacted, btmh + psigVerified present
+          const searchRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/pirateface/search?q=qwen4&category=reasoning")
+            )
+          )
+          expect(searchRes.status).toBe(200)
+          const searchBody = (yield* Effect.promise(() =>
+            searchRes.json()
+          )) as MeshPirateFaceSearchResponse
+          expect(searchBody.source).toBe("live")
+          expect(searchBody.results.length).toBe(1)
+          const first = searchBody.results[0]!
+          expect(first.btmh).toBe(`urn:btmh:1220${testRoot}`)
+          expect(first.psigVerified).toBe(true)
+          expect(first.manifestKind).toBe("psionic-tensor-manifest-v1")
+          expect(first.magnet).not.toContain("TOPSECRET_TOKEN")
+          expect(first.magnet).not.toContain("LEAKME")
+          expect(first.name).not.toContain("10.0.0.8")
+          assertUsdOnlyPayload(searchBody)
+          expect(searchHits).toBe(1)
+
+          // 3. POST /api/mesh/pirateface/by-sha256 -> resolves valid hash, rejects > 32 & bad hex
+          const tooManyRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/pirateface/by-sha256", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                  hashes: Array.from({ length: 33 }, (_, i) =>
+                    `${i.toString(16).padStart(2, "0")}${"a".repeat(62)}`
+                  )
+                })
+              })
+            )
+          )
+          expect(tooManyRes.status).toBe(400)
+
+          const badHexRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/pirateface/by-sha256", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ hashes: ["not-a-sha256"] })
+              })
+            )
+          )
+          expect(badHexRes.status).toBe(400)
+
+          const shaRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/pirateface/by-sha256", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ hashes: [testSha] })
+              })
+            )
+          )
+          expect(shaRes.status).toBe(200)
+          const shaBody = (yield* Effect.promise(() =>
+            shaRes.json()
+          )) as MeshPirateFaceBySha256Response
+          expect(shaBody.source).toBe("live")
+          expect(shaBody.results[testSha]?.[0]?.btmh).toBe(`urn:btmh:1220${testRoot}`)
+          expect(shaBody.results[testSha]?.[0]?.seeders).toBe(31)
+          expect(shaHits).toBe(1)
+          assertUsdOnlyPayload(shaBody)
+
+          // GET /api/mesh/pirateface/by-sha256?sha256=... alias (used by /swarm and /models/:slug)
+          const shaGetRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request(`http://localhost/api/mesh/pirateface/by-sha256?sha256=${testSha}`)
+            )
+          )
+          expect(shaGetRes.status).toBe(200)
+          const shaGetBody = (yield* Effect.promise(() => shaGetRes.json())) as {
+            readonly seeders: number
+            readonly btmh: string | null
+          }
+          expect(shaGetBody.seeders).toBe(31)
+          expect(shaGetBody.btmh).toBe(`urn:btmh:1220${testRoot}`)
+          assertUsdOnlyPayload(shaGetBody)
+
+          // 4. Verify 4-Plane topology projection + PI-08 models + remote Desktop swarm control
+          yield* harness.desktopHostHub.registerHost(acct, {
+            hostId: "host-swui01-mac",
+            label: "MacBook Pro M5",
+            hostname: "mbp-m5.local",
+            platform: "darwin",
+            arch: "arm64",
+            workspaceRoots: ["/Users/dev/work"],
+            capabilities: ["pylon", "swarm"]
+          })
+          yield* harness.meshService.upsertSwarmPylon({
+            pylonId: "pylon-community-01",
+            label: "Community Pylon 01",
+            endpointUrl: "http://127.0.0.1:19839/v1/chat/completions",
+            region: "us-west",
+            atLevel: 2,
+            zdrCapable: true,
+            healthy: true,
+            strikes: 0,
+            pylonXpLevel: 4,
+            productMask: 1,
+            estimatedTtftMs: 240,
+            modelMerkleRoot: testRoot,
+            activeSlots: 1,
+            maxSlots: 8,
+            maxCtxTokens: 65_536
+          })
+
+          const overviewRes = yield* Effect.promise(() =>
+            harness.callRoute(new Request("http://localhost/api/mesh/overview"))
+          )
+          expect(overviewRes.status).toBe(200)
+          const overview = (yield* Effect.promise(() => overviewRes.json())) as MeshOverview
+          const modelIds = overview.supportedModels.map((m) => m.id)
+          expect(modelIds).toContain("confidential/psionic-qwen4")
+          expect(modelIds).toContain("psionic-qwen4")
+          expect(modelIds).toContain("inkling-2-mini-64k")
+          expect(modelIds).toContain("inkling-2-mini-1m")
+          expect(modelIds).toContain("inkling-2-mini-base")
+          expect(modelIds).toContain("mesh-moa")
+          assertUsdOnlyPayload(overview)
+
+          const topoRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/topology", {
+                headers: { authorization: bearer }
+              })
+            )
+          )
+          expect(topoRes.status).toBe(200)
+          const topo = (yield* Effect.promise(() => topoRes.json())) as MeshTopology
+          expect(topo.nodes.some((n) => n.plane === 0 && n.id === "host:host-swui01-mac")).toBe(true)
+          expect(topo.nodes.some((n) => n.plane === 1 && n.id === "pylon:oa-conf-h100-us-1")).toBe(true)
+          expect(topo.nodes.some((n) => n.plane === 1 && n.id === "pylon:oa-conf-g4-us-1")).toBe(true)
+          expect(topo.nodes.some((n) => n.plane === 2 && n.id === "pylon:oa-serve-us")).toBe(true)
+          expect(topo.nodes.some((n) => n.plane === 2 && n.id === "pylon:oa-serve-asia")).toBe(true)
+          expect(topo.nodes.some((n) => n.plane === 3 && n.id === "pylon:pylon-community-01")).toBe(true)
+          assertUsdOnlyPayload(topo)
+
+          // 5. Remote Seed / Pause / Resume over DesktopHostHub
+          const unauthCtrl = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/swarm/control", {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({ hostId: "host-swui01-mac", op: "seed", btmh: testRoot })
+              })
+            )
+          )
+          expect(unauthCtrl.status).toBe(401)
+
+          const seedCtrlRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/swarm/control", {
+                method: "POST",
+                headers: { authorization: bearer, "content-type": "application/json" },
+                body: JSON.stringify({
+                  hostId: "host-swui01-mac",
+                  op: "seed",
+                  btmh: testRoot,
+                  name: "Qwen4-35B-A3B v15"
+                })
+              })
+            )
+          )
+          expect(seedCtrlRes.status).toBe(200)
+          const seedCtrl = (yield* Effect.promise(() =>
+            seedCtrlRes.json()
+          )) as MeshRemoteSwarmControlResponse
+          expect(seedCtrl.ok).toBe(true)
+          expect(seedCtrl.hostId).toBe("host-swui01-mac")
+          expect(seedCtrl.op).toBe("seed")
+          expect(seedCtrl.btmh).toBe(`urn:btmh:1220${testRoot}`)
+          assertUsdOnlyPayload(seedCtrl)
+        } finally {
+          yield* Effect.promise(() => harness.dispose())
+        }
+      })
+  )
+
+  it.effect(
+    "returns deterministic offline fallback snapshots when upstream pirateface.co times out (SWUI-01 / #14667)",
+    () =>
+      Effect.gen(function*() {
+        const hangingFetch = ((_input: RequestInfo | URL, init?: RequestInit) =>
+          new Promise<Response>((_resolve, reject) => {
+            init?.signal?.addEventListener("abort", () => reject(new Error("aborted")))
+          })) as typeof fetch
+
+        const harness = yield* makeMeshHarness({
+          piratefaceFetch: hangingFetch,
+          piratefaceTimeoutMs: 120
+        })
+        try {
+          const pyrRes = yield* Effect.promise(() =>
+            harness.callRoute(new Request("http://localhost/api/mesh/pirateface/pyramid"))
+          )
+          expect(pyrRes.status).toBe(200)
+          const pyr = (yield* Effect.promise(() =>
+            pyrRes.json()
+          )) as MeshPirateFacePyramidResponse
+          expect(pyr.source).toBe("fallback")
+          expect(pyr.totals.categories).toBeGreaterThanOrEqual(4)
+          expect(pyr.groups.length).toBeGreaterThan(7)
+          assertUsdOnlyPayload(pyr)
+
+          const searchRes = yield* Effect.promise(() =>
+            harness.callRoute(new Request("http://localhost/api/mesh/pirateface/search?q=inkling"))
+          )
+          expect(searchRes.status).toBe(200)
+          const search = (yield* Effect.promise(() =>
+            searchRes.json()
+          )) as MeshPirateFaceSearchResponse
+          expect(search.source).toBe("fallback")
+          expect(search.results.some((r) => r.id.includes("inkling"))).toBe(true)
+          assertUsdOnlyPayload(search)
         } finally {
           yield* Effect.promise(() => harness.dispose())
         }

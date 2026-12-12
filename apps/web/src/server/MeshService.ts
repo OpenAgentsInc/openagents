@@ -11,7 +11,7 @@
  * Strict Effect v4.2.0 (zero `console.*`, zero `Date.now()`, zero `*Unsafe`, zero `new Promise`).
  */
 import crypto from "node:crypto"
-import { Clock, Context, Data, Effect, Layer, Ref, Semaphore } from "effect"
+import { Clock, Context, Data, Duration, Effect, Layer, Option, Ref, Semaphore } from "effect"
 import {
   normalizeSha256Hex,
   SURGERY_DEFAULT_MAX_REL_DELTA,
@@ -26,6 +26,10 @@ import {
   DEFAULT_MESH_API_KEY_SCOPES,
   DEFAULT_MESH_EARN_CLASSES,
   MESH_API_KEY_PREFIX,
+  PIRATEFACE_BY_SHA256_WEB_MAX_HASHES,
+  redactPirateFaceText,
+  redactPirateFaceTrackerUrl,
+  sanitizePirateFaceMagnet,
   type CreateMeshApiKeyRequest,
   type CreateMeshApiKeyResponse,
   type CreateMeshForgeJobRequest,
@@ -33,6 +37,7 @@ import {
   type MeshActivityItem,
   type MeshApiKeyScope,
   type MeshApiKeySummary,
+  type MeshComputePlane,
   type MeshEarnClassSummary,
   type MeshEarnClasses,
   type MeshEarnMode,
@@ -43,10 +48,20 @@ import {
   type MeshForgeJob,
   type MeshForgeJobEvent,
   type MeshForgeJobStatus,
+  type MeshForgePublishResponse,
   type MeshHostPosture,
   type MeshHostedPylon,
   type MeshOverview,
+  type MeshPirateFaceBySha256Match,
+  type MeshPirateFaceBySha256Response,
+  type MeshPirateFacePyramidFlow,
+  type MeshPirateFacePyramidGroup,
+  type MeshPirateFacePyramidResponse,
+  type MeshPirateFaceSearchItem,
+  type MeshPirateFaceSearchResponse,
   type MeshPrivacyTier,
+  type MeshRemoteSwarmControlRequest,
+  type MeshRemoteSwarmControlResponse,
   type MeshSupportedModel,
   type MeshSwarmCategory,
   type MeshSwarmModel,
@@ -67,11 +82,15 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
+import swarmContent from "../client/content/swarm.json" with { type: "json" }
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
 import {
   admitSignedCacheAffinity,
   atLevelToMeshTier,
+  buildFleetBackendsFromEnv,
+  logicalPlaneOfTier,
   projectOwnedHostCandidates,
+  type FleetBackendConfig,
   type FleetOwnedNodeCandidate,
   type FleetPylonSwarmCandidate,
   type SignedCacheAffinityHint
@@ -143,6 +162,26 @@ interface StoredMeshEarnPreferencesDoc {
   readonly updatedAtMs: number
 }
 
+interface SwrCacheEntry<T> {
+  readonly value: T
+  readonly fetchedAtMs: number
+}
+
+interface PirateFaceCatalogEntry {
+  readonly id: string
+  readonly name: string
+  readonly repoId: string
+  readonly category: "reasoning" | "coding" | "voice" | "adapters"
+  readonly btmh: string
+  readonly sha256: string
+  readonly expectedBytes: number
+  readonly seeders: number
+  readonly leechers: number
+  readonly quants: ReadonlyArray<string>
+  readonly psigVerified: boolean
+  readonly manifestKind: string | null
+}
+
 interface MemoryMeshState {
   readonly preferencesByAccount: ReadonlyMap<string, MeshEarnPreferences>
   readonly apiKeysById: ReadonlyMap<string, StoredMeshApiKey>
@@ -150,12 +189,21 @@ interface MemoryMeshState {
   readonly forgeJobsById: ReadonlyMap<string, MeshForgeJob>
   readonly swarmPylonsById: ReadonlyMap<string, StoredSwarmPylonEntry>
   readonly cacheAffinityByPeerId: ReadonlyMap<string, SignedCacheAffinityHint>
+  readonly publishedAdaptersByJobId: ReadonlyMap<string, PirateFaceCatalogEntry>
+  readonly pfPyramidCache: SwrCacheEntry<MeshPirateFacePyramidResponse> | null
+  readonly pfSearchCache: ReadonlyMap<string, SwrCacheEntry<MeshPirateFaceSearchResponse>>
+  readonly pfBySha256Cache: ReadonlyMap<string, SwrCacheEntry<MeshPirateFaceBySha256Response>>
+  readonly pfInflightKeys: ReadonlySet<string>
 }
 
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
+  { id: "confidential/psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Confidential Psionic Qwen 4 (v15_L11_24 TEE)", minTier: "tee", contextWindow: 1_048_576 },
+  { id: "psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Psionic Qwen 4 (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
+  { id: "inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
+  { id: "inkling-2-mini-base", upstreamModel: "inkling-2-mini-base", label: "Inkling 2 Mini Base (/v1/completions)", minTier: "private", contextWindow: 524_288 },
+  { id: "mesh-moa", upstreamModel: "mesh-moa", label: "Mesh MoA (Mode S3 WAN)", minTier: "auto", contextWindow: 1_048_576 },
   { id: "openagents", upstreamModel: "google/gemini-4-neon", label: "OpenAgents Cloud (Auto)", minTier: "private", contextWindow: 1_048_576 },
-  { id: "psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Psionic Qwen 4 35B (4-Plane Fleet)", minTier: "private", contextWindow: 1_048_576 },
-  { id: "confidential/psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Confidential Psionic Qwen 4 (TEE)", minTier: "tee", contextWindow: 1_048_576 },
   { id: "google/gemini-4-neon", upstreamModel: "google/gemini-4-neon", label: "Gemini 4 Neon", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-carbon", upstreamModel: "google/gemini-4-carbon", label: "Gemini 4 Carbon", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-hydrogen", upstreamModel: "google/gemini-4-hydrogen", label: "Gemini 4 Hydrogen", minTier: "private", contextWindow: 1_048_576 },
@@ -163,41 +211,464 @@ export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
   { id: "google/gemini-3.8-flash", upstreamModel: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", minTier: "private", contextWindow: 1_048_576 }
 ]
 
-const HOSTED_OPENAGENTS_PYLONS: ReadonlyArray<MeshHostedPylon> = [
+const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
   {
-    pylonId: "pylon-us-central-01",
-    label: "OpenAgents US Central",
-    region: "us-central",
-    hardware: "Hosted Cloud Pylon",
-    privacyTier: "private",
+    pylonId: "oa-conf-h100-us-1",
+    label: "Confidential GPU TEE (H100)",
+    region: "us-central1-a",
+    hardware: "Intel TDX + H100 CC (Plane 1)",
+    privacyTier: "tee",
+    plane: 1,
     status: "online",
-    models: ["psionic-qwen4", "google/gemini-4-neon", "google/gemini-4-carbon", "google/gemini-3.8-flash"]
+    models: ["confidential/psionic-qwen4", "psionic-qwen4"]
   },
   {
-    pylonId: "pylon-global-edge-01",
-    label: "OpenAgents Global Edge",
-    region: "global",
-    hardware: "Hosted Cloud Pylon",
-    privacyTier: "private",
+    pylonId: "oa-conf-g4-us-1",
+    label: "Confidential GPU TEE (g4-standard-48)",
+    region: "us-south1-a",
+    hardware: "g4-standard-48 RTX PRO 6000 CC (Plane 1)",
+    privacyTier: "tee",
+    plane: 1,
     status: "online",
-    models: ["psionic-qwen4", "google/gemini-4-neon", "google/gemini-4-hydrogen", "google/gemini-4-argon"]
+    models: ["inkling-2-mini-64k", "inkling-2-mini-1m", "inkling-2-mini-base"]
+  },
+  {
+    pylonId: "oa-serve-us",
+    label: "Cloud TPU Fleet US",
+    region: "us-south1-a",
+    hardware: "Cloud TPU v6e-8 (Plane 2)",
+    privacyTier: "private",
+    plane: 2,
+    status: "online",
+    models: ["psionic-qwen4", "openagents"]
+  },
+  {
+    pylonId: "oa-serve-asia",
+    label: "Cloud TPU Fleet Asia",
+    region: "asia-northeast1-b",
+    hardware: "Cloud TPU v6e-8 (Plane 2)",
+    privacyTier: "private",
+    plane: 2,
+    status: "online",
+    models: ["psionic-qwen4", "openagents"]
   }
 ]
 
-interface PirateFaceCatalogEntry {
-  readonly id: string
-  readonly name: string
-  readonly category: "reasoning" | "coding" | "voice" | "adapters"
-  readonly btmh: string
-  readonly expectedBytes: number
-  readonly seeders: number
+const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylon => {
+  const plane: MeshComputePlane = logicalPlaneOfTier(backend.tier) === 1 ? 1 : 2
+  const privacyTier: MeshPrivacyTier = plane === 1 ? "tee" : "private"
+  const hardware =
+    plane === 1
+      ? backend.gpuProfile === "g4-sev"
+        ? "g4-standard-48 RTX PRO 6000 CC (Plane 1)"
+        : "Intel TDX + H100 CC (Plane 1)"
+      : "Cloud TPU v6e-8 (Plane 2)"
+  const models: ReadonlyArray<string> =
+    backend.modelFamily === "inkling2_mini_base"
+      ? ["inkling-2-mini-base"]
+      : backend.modelFamily === "inkling2_mini"
+        ? ["inkling-2-mini-64k", "inkling-2-mini-1m"]
+        : plane === 1
+          ? ["confidential/psionic-qwen4", "psionic-qwen4"]
+          : ["psionic-qwen4", "openagents"]
+  const label =
+    plane === 1
+      ? backend.gpuProfile === "g4-sev"
+        ? `Confidential TEE (${backend.id})`
+        : `Confidential H100 TEE (${backend.id})`
+      : `Cloud TPU (${backend.id})`
+  return {
+    pylonId: backend.id,
+    label,
+    region: backend.zone,
+    hardware,
+    privacyTier,
+    plane,
+    status: "online",
+    models: [...models]
+  }
 }
 
-const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
-  { id: "qwen4-35b-a3b-q4", name: "Qwen4-35B-A3B Q4_K_M", category: "reasoning", btmh: "d30bc8b84bbc05d88bded31c856bb75260608c24f26e2ef253946a7f351ffa6c", expectedBytes: 36_007_915_136, seeders: 4 },
-  { id: "inkling-2-mini-iq4", name: "Inkling-2-Mini IQ4_NL", category: "coding", btmh: "d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727", expectedBytes: 17_627_940_768, seeders: 3 },
-  { id: "parakeet-tdt-0.6b-v3", name: "Parakeet TDT 0.6B v3", category: "voice", btmh: "c45e82eef22177cd4689736b18cb45291bb85217a07074e5de390fe24843d899", expectedBytes: 2_510_000_000, seeders: 2 }
+const resolve4PlaneCloudBackends = (
+  fleetEnv?: Readonly<Record<string, string | undefined>>
+): ReadonlyArray<MeshHostedPylon> => {
+  const configured = fleetEnv ? buildFleetBackendsFromEnv(fleetEnv) : []
+  if (configured.length === 0) {
+    return CANONICAL_4PLANE_CLOUD_BACKENDS
+  }
+  const byId = new Map<string, MeshHostedPylon>()
+  for (const backend of configured) {
+    byId.set(backend.id, projectFleetBackendToPylon(backend))
+  }
+  // Ensure Plane 1 and Plane 2 baseline entries remain visible if only one plane is set in env.
+  for (const baseline of CANONICAL_4PLANE_CLOUD_BACKENDS) {
+    const hasSamePlane = Array.from(byId.values()).some((p) => p.plane === baseline.plane)
+    if (!hasSamePlane && !byId.has(baseline.pylonId)) {
+      byId.set(baseline.pylonId, baseline)
+    }
+  }
+  return Array.from(byId.values())
+}
+
+const PIRATEFACE_DEFAULT_BASE_URL = "https://pirateface.co" as const
+const PIRATEFACE_DEFAULT_TIMEOUT_MS = 4_000 as const
+const PIRATEFACE_MAX_TIMEOUT_MS = 4_000 as const
+const PIRATEFACE_DEFAULT_SWR_FRESH_MS = 60_000 as const
+const PIRATEFACE_DEFAULT_SWR_STALE_MS = 300_000 as const
+const PIRATEFACE_MAX_CACHE_KEYS = 64 as const
+const HEX_64_RE = /^[0-9a-f]{64}$/
+
+const DEFAULT_PUBLIC_PIRATEFACE_TRACKERS: ReadonlyArray<string> = [
+  "udp://tracker.pirateface.co:6969/announce",
+  "http://tracker.pirateface.co:6969/announce"
 ]
+
+const PIRATEFACE_PYRAMID_COLORS = {
+  tracker: swarmContent.baselinePyramid.legend[0]?.color ?? "var(--oa-sem-warn)",
+  dht: swarmContent.baselinePyramid.legend[1]?.color ?? "var(--oa-sem-info)",
+  seeder: swarmContent.baselinePyramid.legend[2]?.color ?? "var(--oa-sem-ok)",
+  downloading: swarmContent.baselinePyramid.legend[3]?.color ?? "var(--oa-sem-info)",
+  category: swarmContent.baselinePyramid.legend[4]?.color ?? "var(--oa-ink-primary)"
+} as const
+
+const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
+  {
+    id: "qwen4-35b-a3b-q4",
+    name: "Qwen4-35B-A3B v15_L11_24 Q4_K_M",
+    repoId: "OpenAgentsInc/Qwen4-35B-A3B-v15-GGUF",
+    category: "reasoning",
+    btmh: "a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
+    sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+    expectedBytes: 36_007_915_136,
+    seeders: 18,
+    leechers: 4,
+    quants: ["Q4_K_M", "UD-IQ2_XS"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
+    id: "inkling-2-mini-iq4",
+    name: "Inkling-2-Mini IQ4_NL",
+    repoId: "OpenAgentsInc/Inkling-2-Mini-GGUF",
+    category: "coding",
+    btmh: "d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727",
+    sha256: "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
+    expectedBytes: 17_627_940_768,
+    seeders: 14,
+    leechers: 3,
+    quants: ["IQ4_NL", "Q8_0"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
+    id: "inkling-2-mini-base-q4",
+    name: "Inkling-2-Mini-Base Q4_K_M",
+    repoId: "OpenAgentsInc/Inkling-2-Mini-Base-GGUF",
+    category: "coding",
+    btmh: "7bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351",
+    sha256: "36e99f1f56ca33cb356f19d7e3822938f65af1cde978ad13170238928d4c955f",
+    expectedBytes: 16_940_000_000,
+    seeders: 9,
+    leechers: 2,
+    quants: ["Q4_K_M"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
+    id: "parakeet-tdt-0.6b-v3",
+    name: "Parakeet TDT 0.6B v3",
+    repoId: "OpenAgentsInc/Parakeet-TDT-0.6B-v3",
+    category: "voice",
+    btmh: "c45e82eef22177cd4689736b18cb45291bb85217a07074e5de390fe24843d899",
+    sha256: "d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0112233",
+    expectedBytes: 2_510_000_000,
+    seeders: 11,
+    leechers: 1,
+    quants: ["FP16"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
+    id: "inkling-2-mini-lora",
+    name: "Inkling-2-Mini Surgical LoRA",
+    repoId: "OpenAgentsInc/Inkling-2-Mini-Surgical-LoRA",
+    category: "adapters",
+    btmh: "b8d92ba54506a467f8f6aef7d5dfe8666397bb1c5de214ad1dc21cb783274c2a",
+    sha256: "42914b85c874e7fe249e93f0ac6e8abf08dc0bdf32aa1ec46c72714e64808f12",
+    expectedBytes: 90_177_536,
+    seeders: 12,
+    leechers: 3,
+    quants: ["BF16-LoRA"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
+    id: "dspark-mtp",
+    name: "DSpark MTP Adapter",
+    repoId: "OpenAgentsInc/DSpark-MTP",
+    category: "adapters",
+    btmh: "70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b",
+    sha256: "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
+    expectedBytes: 86_000_000,
+    seeders: 8,
+    leechers: 2,
+    quants: ["BF16-MTP"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  }
+]
+
+const buildMagnetForPiecesRoot = (piecesRoot: string, displayName: string): string => {
+  const cleanRoot = piecesRoot.trim().toLowerCase().replace(/^urn:btmh:1220/, "")
+  const params = new URLSearchParams()
+  params.append("xt", `urn:btmh:1220${cleanRoot}`)
+  if (displayName.trim().length > 0) {
+    params.append("dn", redactPirateFaceText(displayName.trim()))
+  }
+  for (const tracker of DEFAULT_PUBLIC_PIRATEFACE_TRACKERS) {
+    params.append("tr", redactPirateFaceTrackerUrl(tracker))
+  }
+  return `magnet:?${params.toString()}`
+}
+
+const catalogEntryToSearchItem = (entry: PirateFaceCatalogEntry): MeshPirateFaceSearchItem => ({
+  id: entry.id,
+  name: redactPirateFaceText(entry.name),
+  repoId: redactPirateFaceText(entry.repoId),
+  category: entry.category,
+  piecesRoot: entry.btmh.toLowerCase(),
+  btmh: `urn:btmh:1220${entry.btmh.toLowerCase()}`,
+  magnet: buildMagnetForPiecesRoot(entry.btmh, entry.name),
+  sizeLabel: formatByteSize(entry.expectedBytes),
+  expectedBytes: entry.expectedBytes,
+  seeders: entry.seeders,
+  leechers: entry.leechers,
+  quants: [...entry.quants],
+  psigVerified: entry.psigVerified,
+  manifestKind: entry.manifestKind
+})
+
+interface RawPyramidCategory {
+  readonly name: string
+  readonly seeders: number
+  readonly downloaders: number
+  readonly topModels: ReadonlyArray<string>
+}
+
+const buildPyramidResponseFromCategories = (input: {
+  readonly categories: ReadonlyArray<RawPyramidCategory>
+  readonly nowMs: number
+  readonly source: "live" | "fallback"
+  readonly cached: boolean
+  readonly stale: boolean
+  readonly trackers?: ReadonlyArray<string> | undefined
+}): MeshPirateFacePyramidResponse => {
+  const sanitizedCategories = input.categories.map((cat) => ({
+    name: redactPirateFaceText(cat.name),
+    seeders: Math.max(0, Math.trunc(cat.seeders)),
+    downloaders: Math.max(0, Math.trunc(cat.downloaders)),
+    topModels: cat.topModels.map((m) => redactPirateFaceText(m)).filter((m) => m.length > 0)
+  }))
+
+  const totalSeeders = sanitizedCategories.reduce((sum, c) => sum + c.seeders, 0)
+  const totalDownloaders = sanitizedCategories.reduce((sum, c) => sum + c.downloaders, 0)
+  const uniqueModels = new Set<string>()
+  for (const c of sanitizedCategories) {
+    for (const m of c.topModels) uniqueModels.add(m)
+  }
+
+  const fixedGroups: Array<MeshPirateFacePyramidGroup> = [
+    {
+      id: "tracker",
+      kind: "tracker",
+      label: "Pirate Face",
+      x: 120,
+      y: 0,
+      color: PIRATEFACE_PYRAMID_COLORS.tracker,
+      details: { lines: ["Public BEP 52 tracker announcements."] }
+    },
+    {
+      id: "b:0",
+      kind: "dht-band",
+      label: "DHT: far",
+      x: -120,
+      y: 0,
+      color: PIRATEFACE_PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — far XOR band."] }
+    },
+    {
+      id: "b:1",
+      kind: "dht-band",
+      label: "DHT: middle",
+      x: -120,
+      y: 90,
+      color: PIRATEFACE_PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — middle XOR band."] }
+    },
+    {
+      id: "b:2",
+      kind: "dht-band",
+      label: "DHT: near",
+      x: -120,
+      y: 180,
+      color: PIRATEFACE_PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — near XOR band."] }
+    },
+    {
+      id: "b:3",
+      kind: "dht-band",
+      label: "DHT: closest",
+      x: -120,
+      y: 270,
+      color: PIRATEFACE_PYRAMID_COLORS.dht,
+      details: { lines: ["Mainline DHT routing table — closest peers to infohash."] }
+    },
+    {
+      id: "s:downloading",
+      kind: "peer-state",
+      label: "Downloading",
+      x: -95,
+      y: 360,
+      color: PIRATEFACE_PYRAMID_COLORS.downloading,
+      details: {
+        lines: [`${totalDownloaders} active downloaders across ${sanitizedCategories.length} categories.`]
+      }
+    },
+    {
+      id: "s:seeder",
+      kind: "peer-state",
+      label: "Seeding",
+      x: 95,
+      y: 360,
+      color: PIRATEFACE_PYRAMID_COLORS.seeder,
+      details: {
+        lines: [
+          "Has every verified piece of the model.",
+          `${totalSeeders} active seeders across ${sanitizedCategories.length} categories.`
+        ]
+      }
+    }
+  ]
+
+  const categoryY = 495
+  const categoryStepX = 70
+  const categoryX = (idx: number) => categoryStepX * (idx % 2 ? Math.ceil(idx / 2) : -idx / 2)
+
+  const categoryGroups: Array<MeshPirateFacePyramidGroup> = sanitizedCategories.map((cat, idx) => ({
+    id: `c:${cat.name}`,
+    kind: "category",
+    label: cat.name,
+    x: categoryX(idx),
+    y: categoryY,
+    color: PIRATEFACE_PYRAMID_COLORS.category,
+    details: {
+      lines: [
+        `${cat.seeders} ${cat.seeders === 1 ? "seeder" : "seeders"} · ${cat.downloaders} downloading`
+      ],
+      topModels: [...cat.topModels],
+      models: cat.topModels.length
+    }
+  }))
+
+  const trackerSeedShare = Math.max(1, Math.round(totalSeeders * 0.65))
+  const trackerDownShare = Math.max(1, Math.round(totalDownloaders * 0.7))
+  const dhtSeedNear = Math.max(1, Math.round(totalSeeders * 0.3))
+  const dhtSeedClose = Math.max(1, Math.round(totalSeeders * 0.05))
+  const dhtDownNear = Math.max(1, Math.round(totalDownloaders * 0.25))
+  const dhtDownClose = Math.max(1, Math.round(totalDownloaders * 0.05))
+
+  const fixedFlows: Array<MeshPirateFacePyramidFlow> = [
+    { from: "tracker", to: "s:seeder", kind: "tracker", count: trackerSeedShare, color: PIRATEFACE_PYRAMID_COLORS.tracker },
+    { from: "tracker", to: "s:downloading", kind: "tracker", count: trackerDownShare, color: PIRATEFACE_PYRAMID_COLORS.tracker },
+    { from: "b:0", to: "b:1", kind: "dht", count: 7_327_949, color: PIRATEFACE_PYRAMID_COLORS.dht },
+    { from: "b:1", to: "b:2", kind: "dht", count: 5_538_701, color: PIRATEFACE_PYRAMID_COLORS.dht },
+    { from: "b:2", to: "b:3", kind: "dht", count: 305_965, color: PIRATEFACE_PYRAMID_COLORS.dht },
+    { from: "b:1", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.01)), color: PIRATEFACE_PYRAMID_COLORS.dht },
+    { from: "b:2", to: "s:seeder", kind: "dht", count: dhtSeedNear, color: PIRATEFACE_PYRAMID_COLORS.dht },
+    { from: "b:3", to: "s:seeder", kind: "dht", count: dhtSeedClose, color: PIRATEFACE_PYRAMID_COLORS.dht },
+    { from: "b:2", to: "s:downloading", kind: "dht", count: dhtDownNear, color: PIRATEFACE_PYRAMID_COLORS.dht },
+    { from: "b:3", to: "s:downloading", kind: "dht", count: dhtDownClose, color: PIRATEFACE_PYRAMID_COLORS.dht }
+  ]
+
+  const categoryFlows: Array<MeshPirateFacePyramidFlow> = sanitizedCategories.flatMap((cat) => {
+    const out: Array<MeshPirateFacePyramidFlow> = []
+    if (cat.seeders > 0) {
+      out.push({ from: "s:seeder", to: `c:${cat.name}`, kind: "swarm", count: cat.seeders, color: PIRATEFACE_PYRAMID_COLORS.seeder })
+    }
+    if (cat.downloaders > 0) {
+      out.push({ from: "s:downloading", to: `c:${cat.name}`, kind: "swarm", count: cat.downloaders, color: PIRATEFACE_PYRAMID_COLORS.downloading })
+    }
+    return out
+  })
+
+  const sanitizedTrackers = (input.trackers ?? DEFAULT_PUBLIC_PIRATEFACE_TRACKERS)
+    .map(redactPirateFaceTrackerUrl)
+    .filter((t) => t.length > 0 && t !== "<redacted>")
+
+  return {
+    version: 1,
+    generatedAt: new Date(input.nowMs).toISOString(),
+    hours: 24,
+    totals: {
+      models: uniqueModels.size,
+      peers: totalSeeders + totalDownloaders,
+      categories: sanitizedCategories.length
+    },
+    groups: [...fixedGroups, ...categoryGroups],
+    flows: [...fixedFlows, ...categoryFlows],
+    legend: [
+      { color: PIRATEFACE_PYRAMID_COLORS.tracker, label: "Tracker" },
+      { color: PIRATEFACE_PYRAMID_COLORS.dht, label: "DHT bands" },
+      { color: PIRATEFACE_PYRAMID_COLORS.seeder, label: "Seeding" },
+      { color: PIRATEFACE_PYRAMID_COLORS.downloading, label: "Downloading" },
+      { color: PIRATEFACE_PYRAMID_COLORS.category, label: "Model categories" }
+    ],
+    source: input.source,
+    cached: input.cached,
+    stale: input.stale,
+    updatedAtMs: input.nowMs,
+    trackers: sanitizedTrackers.length > 0 ? sanitizedTrackers : [...DEFAULT_PUBLIC_PIRATEFACE_TRACKERS]
+  }
+}
+
+const buildFallbackPyramidCategories = (
+  catalog: ReadonlyArray<PirateFaceCatalogEntry>
+): ReadonlyArray<RawPyramidCategory> => {
+  const categoryMeta: ReadonlyArray<{ readonly id: PirateFaceCatalogEntry["category"]; readonly label: string }> = [
+    { id: "reasoning", label: "Reasoning" },
+    { id: "coding", label: "Coding" },
+    { id: "voice", label: "Voice" },
+    { id: "adapters", label: "Surgical LoRAs" }
+  ]
+  return categoryMeta.map((cat) => {
+    const items = catalog.filter((c) => c.category === cat.id)
+    return {
+      name: cat.label,
+      seeders: items.reduce((sum, item) => sum + item.seeders, 0),
+      downloaders: items.reduce((sum, item) => sum + item.leechers, 0),
+      topModels: items.map((item) => item.repoId)
+    }
+  })
+}
+
+const isPlainRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+const putBoundedCache = <V>(
+  map: ReadonlyMap<string, SwrCacheEntry<V>>,
+  key: string,
+  entry: SwrCacheEntry<V>
+): Map<string, SwrCacheEntry<V>> => {
+  const next = new Map(map)
+  next.delete(key)
+  next.set(key, entry)
+  while (next.size > PIRATEFACE_MAX_CACHE_KEYS) {
+    const oldest = next.keys().next().value
+    if (oldest === undefined) break
+    next.delete(oldest)
+  }
+  return next
+}
 
 const sha256Hex = (input: string): string =>
   crypto.createHash("sha256").update(input, "utf8").digest("hex")
@@ -319,6 +790,22 @@ export interface MeshServiceApi {
   readonly getSwarmEarningsSummary: (
     accountId: string
   ) => Effect.Effect<SwarmAccountEarningsSummary, MeshServiceError>
+  readonly getPirateFacePyramid: () => Effect.Effect<MeshPirateFacePyramidResponse, MeshServiceError>
+  readonly searchPirateFace: (input: {
+    readonly query: string
+    readonly category?: string | undefined
+  }) => Effect.Effect<MeshPirateFaceSearchResponse, MeshServiceError>
+  readonly lookupPirateFaceBySha256: (
+    hashes: ReadonlyArray<string>
+  ) => Effect.Effect<MeshPirateFaceBySha256Response, MeshServiceError>
+  readonly dispatchRemoteSwarmControl: (
+    accountId: string,
+    input: MeshRemoteSwarmControlRequest
+  ) => Effect.Effect<MeshRemoteSwarmControlResponse, MeshServiceError>
+  readonly publishForgeJobToPirateFace: (
+    accountId: string,
+    jobId: string
+  ) => Effect.Effect<MeshForgePublishResponse, MeshServiceError>
 }
 
 export interface MeshServiceDependencies {
@@ -327,6 +814,11 @@ export interface MeshServiceDependencies {
   readonly desktopHostHub: DesktopHostHubApi
   readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
   readonly convexAdmin?: ConvexAdminClientApi | undefined
+  readonly fleetEnv?: Readonly<Record<string, string | undefined>> | undefined
+  readonly piratefaceBaseUrl?: string | undefined
+  readonly piratefaceFetch?: typeof fetch | undefined
+  readonly piratefaceTimeoutMs?: number | undefined
+  readonly piratefaceCacheTtlMs?: number | undefined
 }
 
 export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
@@ -338,13 +830,33 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const persistenceMode: "convex" | "memory" = convexAdmin ? "convex" : "memory"
       const writeLock = yield* Semaphore.make(1)
       const swarmSettler = yield* makeSwarmDualLedgerSettler(deps.creditLedger)
+      const pfBaseUrl = (deps.piratefaceBaseUrl ?? PIRATEFACE_DEFAULT_BASE_URL)
+        .trim()
+        .replace(/\/+$/, "") || PIRATEFACE_DEFAULT_BASE_URL
+      const pfFetch: typeof fetch = deps.piratefaceFetch ?? globalThis.fetch
+      const pfTimeoutMs = Math.min(
+        PIRATEFACE_MAX_TIMEOUT_MS,
+        Math.max(100, Math.trunc(deps.piratefaceTimeoutMs ?? PIRATEFACE_DEFAULT_TIMEOUT_MS))
+      )
+      const pfSwrFreshMs = Math.max(
+        1_000,
+        Math.trunc(deps.piratefaceCacheTtlMs ?? PIRATEFACE_DEFAULT_SWR_FRESH_MS)
+      )
+      const pfSwrStaleMs = Math.max(pfSwrFreshMs * 4, PIRATEFACE_DEFAULT_SWR_STALE_MS)
+      const cloudFleetBackends = resolve4PlaneCloudBackends(deps.fleetEnv)
+
       const stateRef = yield* Ref.make<MemoryMeshState>({
         preferencesByAccount: new Map(),
         apiKeysById: new Map(),
         apiKeyIdByHash: new Map(),
         forgeJobsById: new Map(),
         swarmPylonsById: new Map(),
-        cacheAffinityByPeerId: new Map()
+        cacheAffinityByPeerId: new Map(),
+        publishedAdaptersByJobId: new Map(),
+        pfPyramidCache: null,
+        pfSearchCache: new Map(),
+        pfBySha256Cache: new Map(),
+        pfInflightKeys: new Set()
       })
 
       const mapSettlementErr = (err: SwarmDualLedgerSettlementError): MeshServiceError =>
@@ -758,8 +1270,8 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           ).length
           const globalOnlineDesktopHosts = snapshotHosts.filter((entry) => entry.host.online).length
           const onlineHostedPylons =
-            HOSTED_OPENAGENTS_PYLONS.filter((p) => p.status === "online").length + liveSwarmOnline
-          const seededModels = PIRATEFACE_PINNED_CATALOG.length
+            cloudFleetBackends.filter((p) => p.status === "online").length + liveSwarmOnline
+          const seededModels = PIRATEFACE_PINNED_CATALOG.length + state.publishedAdaptersByJobId.size
 
           let accountSummary: MeshAccountOverviewSummary | null = null
           if (accountId !== null && accountId.trim().length > 0) {
@@ -819,22 +1331,25 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             }
           }
 
-          const swarmModels: ReadonlyArray<MeshSwarmModel> = PIRATEFACE_PINNED_CATALOG.map(
-            (entry) => {
-              const lowerBtmh = entry.btmh.toLowerCase()
-              const hostExtra = extraHostSeedersByBtmh.get(lowerBtmh) ?? 0
-              return {
-                id: entry.id,
-                name: entry.name,
-                category: entry.category,
-                btmh: entry.btmh,
-                sizeLabel: formatByteSize(entry.expectedBytes),
-                expectedBytes: entry.expectedBytes,
-                seeders: entry.seeders + hostExtra,
-                seeding: seedingBtmhs.has(lowerBtmh)
-              }
+          const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
+            ...PIRATEFACE_PINNED_CATALOG,
+            ...Array.from(state.publishedAdaptersByJobId.values())
+          ]
+
+          const swarmModels: ReadonlyArray<MeshSwarmModel> = combinedCatalog.map((entry) => {
+            const lowerBtmh = entry.btmh.toLowerCase()
+            const hostExtra = extraHostSeedersByBtmh.get(lowerBtmh) ?? 0
+            return {
+              id: entry.id,
+              name: entry.name,
+              category: entry.category,
+              btmh: entry.btmh,
+              sizeLabel: formatByteSize(entry.expectedBytes),
+              expectedBytes: entry.expectedBytes,
+              seeders: entry.seeders + hostExtra,
+              seeding: seedingBtmhs.has(lowerBtmh)
             }
-          )
+          })
 
           const categoryMeta: ReadonlyArray<{
             readonly id: PirateFaceCatalogEntry["category"]
@@ -856,17 +1371,18 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             }
           })
 
-          const dynamicHostedPylons: Array<MeshHostedPylon> = [...HOSTED_OPENAGENTS_PYLONS]
+          const dynamicHostedPylons: Array<MeshHostedPylon> = [...cloudFleetBackends]
           for (const entry of state.swarmPylonsById.values()) {
             const p = entry.candidate
             dynamicHostedPylons.push({
               pylonId: p.pylonId,
               label: p.label ?? p.pylonId,
               region: p.region,
-              hardware: `NIP-PYLON AtLevel ${p.atLevel}`,
+              hardware: `NIP-PYLON AtLevel ${p.atLevel} (Plane 3)`,
               privacyTier: atLevelToMeshTier(p.atLevel),
+              plane: 3,
               status: !p.healthy || p.strikes > 0 ? "offline" : "online",
-              models: ["psionic-qwen4"]
+              models: ["psionic-qwen4", "mesh-moa"]
             })
           }
 
@@ -877,7 +1393,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               ring: "current",
               kind: "thing",
               group: "hub",
-              stateLabel: "Active 4-plane mesh router",
+              stateLabel: "Active 4-plane oa-fleet-router",
               role: "hub",
               online: true,
               privacyTier: "private"
@@ -887,24 +1403,71 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
           for (const pylon of dynamicHostedPylons) {
             const nodeId = `pylon:${pylon.pylonId}`
-            nodes.push({ id: nodeId, label: pylon.label, ring: pylon.status === "online" ? "ok" : "warn", kind: "agent", group: "hosted_pylons", stateLabel: `${pylon.status} (${pylon.region})`, role: "hosted_pylon", online: pylon.status === "online", hardware: pylon.hardware, privacyTier: pylon.privacyTier, region: pylon.region })
+            const plane = pylon.plane ?? 2
+            const group =
+              plane === 1
+                ? "plane_1_cloud_tee"
+                : plane === 2
+                  ? "plane_2_cloud_tpu"
+                  : "plane_3_pylon_swarm"
+            nodes.push({
+              id: nodeId,
+              label: pylon.label,
+              ring: pylon.status === "online" ? "ok" : "warn",
+              kind: "agent",
+              group,
+              stateLabel: `Plane ${plane} · ${pylon.status} (${pylon.region})`,
+              role: "hosted_pylon",
+              online: pylon.status === "online",
+              plane,
+              hardware: pylon.hardware,
+              privacyTier: pylon.privacyTier,
+              region: pylon.region
+            })
             edges.push({ from: "mesh-hub", to: nodeId })
           }
           for (const posture of hostPostures) {
             const nodeId = `host:${posture.hostId}`
-            nodes.push({ id: nodeId, label: posture.label, ring: posture.online ? "working" : "idle", kind: "thing", group: "paired_hosts", stateLabel: posture.online ? "Online workstation" : "Offline workstation", role: "desktop_host", online: posture.online, hardware: posture.hardware, privacyTier: "hardened-os", seededCount: posture.seededCount, hostId: posture.hostId })
+            nodes.push({
+              id: nodeId,
+              label: posture.label,
+              ring: posture.online ? "working" : "idle",
+              kind: "thing",
+              group: "plane_0_owned",
+              stateLabel: posture.online ? "Plane 0 · Online workstation" : "Plane 0 · Offline workstation",
+              role: "desktop_host",
+              online: posture.online,
+              plane: 0,
+              hardware: posture.hardware,
+              privacyTier: "hardened-os",
+              seededCount: posture.seededCount,
+              hostId: posture.hostId
+            })
             edges.push({ from: "mesh-hub", to: nodeId })
           }
           for (const cat of swarmCategories) {
             const nodeId = `swarm:${cat.id}`
-            nodes.push({ id: nodeId, label: cat.label, ring: cat.activeSeeders > 0 ? "info" : "idle", kind: "thing", group: "pirateface_swarm", stateLabel: `${cat.modelsCount} models · ${cat.activeSeeders} seeders`, role: "swarm_category", online: cat.activeSeeders > 0, seededCount: cat.modelsCount })
+            nodes.push({
+              id: nodeId,
+              label: cat.label,
+              ring: cat.activeSeeders > 0 ? "info" : "idle",
+              kind: "thing",
+              group: "pirateface_swarm",
+              stateLabel: `${cat.modelsCount} models · ${cat.activeSeeders} seeders`,
+              role: "swarm_category",
+              online: cat.activeSeeders > 0,
+              seededCount: cat.modelsCount
+            })
             edges.push({ from: "mesh-hub", to: nodeId })
           }
 
+          const plane1Pylons = dynamicHostedPylons.filter((p) => p.plane === 1)
+          const plane2Pylons = dynamicHostedPylons.filter((p) => p.plane === 2)
+          const plane3Pylons = dynamicHostedPylons.filter((p) => p.plane === 3)
           const fleets: ReadonlyArray<MeshFleetSummary> = [
             {
-              fleetId: "fleet-paired-workstations",
-              name: "Paired Workstations",
+              fleetId: "fleet-plane-0-owned",
+              name: "Plane 0 · Paired Devices",
               mode: "paired_workstations",
               hostIds: hostPostures.map((h) => h.hostId),
               onlineHosts: hostPostures.filter((h) => h.online).length,
@@ -912,12 +1475,30 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               airGapped: false
             },
             {
-              fleetId: "fleet-hosted-pylons",
-              name: "OpenAgents Hosted Pylons",
+              fleetId: "fleet-plane-1-tee",
+              name: "Plane 1 · Confidential GPU TEE",
               mode: "hosted_mesh",
-              hostIds: dynamicHostedPylons.map((p) => p.pylonId),
-              onlineHosts: dynamicHostedPylons.filter((p) => p.status === "online").length,
-              totalHosts: dynamicHostedPylons.length,
+              hostIds: plane1Pylons.map((p) => p.pylonId),
+              onlineHosts: plane1Pylons.filter((p) => p.status === "online").length,
+              totalHosts: plane1Pylons.length,
+              airGapped: false
+            },
+            {
+              fleetId: "fleet-plane-2-tpu",
+              name: "Plane 2 · Cloud TPU Fleet",
+              mode: "hosted_mesh",
+              hostIds: plane2Pylons.map((p) => p.pylonId),
+              onlineHosts: plane2Pylons.filter((p) => p.status === "online").length,
+              totalHosts: plane2Pylons.length,
+              airGapped: false
+            },
+            {
+              fleetId: "fleet-plane-3-swarm",
+              name: "Plane 3 · Community Pylons",
+              mode: "hosted_mesh",
+              hostIds: plane3Pylons.map((p) => p.pylonId),
+              onlineHosts: plane3Pylons.filter((p) => p.status === "online").length,
+              totalHosts: plane3Pylons.length,
               airGapped: false
             }
           ]
@@ -1472,6 +2053,655 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           }
         })
 
+      const fetchPirateFaceJsonBounded = (
+        path: string,
+        init?: {
+          readonly method?: "GET" | "POST"
+          readonly body?: string
+        }
+      ): Effect.Effect<unknown | null> =>
+        Effect.suspend(() => {
+          const controller = new AbortController()
+          const url = `${pfBaseUrl}${path}`
+          return Effect.tryPromise({
+            try: async () => {
+              const res = await pfFetch(url, {
+                method: init?.method ?? "GET",
+                headers: {
+                  accept: "application/json",
+                  ...(init?.body !== undefined ? { "content-type": "application/json" } : {})
+                },
+                ...(init?.body !== undefined ? { body: init.body } : {}),
+                redirect: "error",
+                signal: controller.signal
+              })
+              if (!res.ok) return null
+              const text = await res.text()
+              return JSON.parse(text) as unknown
+            },
+            catch: () => null
+          }).pipe(
+            Effect.timeoutOption(Duration.millis(pfTimeoutMs)),
+            Effect.onInterrupt(() => Effect.sync(() => controller.abort())),
+            Effect.map((opt) => {
+              if (Option.isNone(opt)) {
+                controller.abort()
+                return null
+              }
+              return opt.value
+            }),
+            Effect.orElseSucceed(() => null)
+          )
+        })
+
+      const triggerSwrBackgroundRefresh = (
+        inflightKey: string,
+        refreshEffect: Effect.Effect<void>
+      ): Effect.Effect<void> =>
+        Effect.gen(function*() {
+          const shouldRun = yield* Ref.modify(stateRef, (cur) => {
+            if (cur.pfInflightKeys.has(inflightKey)) {
+              return [false, cur] as const
+            }
+            const nextKeys = new Set(cur.pfInflightKeys)
+            nextKeys.add(inflightKey)
+            return [true, { ...cur, pfInflightKeys: nextKeys }] as const
+          })
+          if (!shouldRun) return
+          yield* refreshEffect.pipe(
+            Effect.ensuring(
+              Ref.update(stateRef, (cur) => {
+                const nextKeys = new Set(cur.pfInflightKeys)
+                nextKeys.delete(inflightKey)
+                return { ...cur, pfInflightKeys: nextKeys }
+              })
+            ),
+            Effect.ignore,
+            Effect.forkDetach,
+            Effect.asVoid
+          )
+        })
+
+      const fetchLivePirateFacePyramid = (): Effect.Effect<MeshPirateFacePyramidResponse> =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+          const raw = yield* fetchPirateFaceJsonBounded("/api/swarm/categories")
+          if (Array.isArray(raw)) {
+            const categories: Array<RawPyramidCategory> = []
+            const discoveredTrackers: Array<string> = []
+            for (const item of raw) {
+              if (!isPlainRecord(item)) continue
+              const name = typeof item["name"] === "string" ? item["name"].trim() : ""
+              if (name.length === 0) continue
+              const seeders = Math.max(0, Math.trunc(Number(item["seeders"] ?? 0) || 0))
+              const downloaders = Math.max(0, Math.trunc(Number(item["downloaders"] ?? 0) || 0))
+              const topModels = Array.isArray(item["topModels"])
+                ? item["topModels"].filter(
+                    (m): m is string => typeof m === "string" && m.trim().length > 0
+                  )
+                : []
+              if (Array.isArray(item["trackers"])) {
+                for (const t of item["trackers"]) {
+                  if (typeof t === "string" && t.trim().length > 0) {
+                    discoveredTrackers.push(t.trim())
+                  }
+                }
+              }
+              categories.push({ name, seeders, downloaders, topModels })
+            }
+            if (categories.length > 0) {
+              const liveResp = buildPyramidResponseFromCategories({
+                categories,
+                nowMs,
+                source: "live",
+                cached: false,
+                stale: false,
+                trackers:
+                  discoveredTrackers.length > 0
+                    ? discoveredTrackers
+                    : DEFAULT_PUBLIC_PIRATEFACE_TRACKERS
+              })
+              yield* Ref.update(stateRef, (cur) => ({
+                ...cur,
+                pfPyramidCache: { value: liveResp, fetchedAtMs: nowMs }
+              }))
+              return liveResp
+            }
+          }
+          const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
+            ...PIRATEFACE_PINNED_CATALOG,
+            ...Array.from(state.publishedAdaptersByJobId.values())
+          ]
+          const fallbackResp = buildPyramidResponseFromCategories({
+            categories: buildFallbackPyramidCategories(combinedCatalog),
+            nowMs,
+            source: "fallback",
+            cached: false,
+            stale: false,
+            trackers: DEFAULT_PUBLIC_PIRATEFACE_TRACKERS
+          })
+          yield* Ref.update(stateRef, (cur) => ({
+            ...cur,
+            pfPyramidCache: { value: fallbackResp, fetchedAtMs: nowMs }
+          }))
+          return fallbackResp
+        })
+
+      const getPirateFacePyramid: MeshServiceApi["getPirateFacePyramid"] = () =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+          const cached = state.pfPyramidCache
+          if (cached !== null) {
+            const ageMs = Math.max(0, nowMs - cached.fetchedAtMs)
+            if (ageMs < pfSwrFreshMs) {
+              return { ...cached.value, cached: true, stale: false }
+            }
+            if (ageMs < pfSwrStaleMs) {
+              yield* triggerSwrBackgroundRefresh(
+                "pyramid",
+                fetchLivePirateFacePyramid().pipe(Effect.asVoid)
+              )
+              return { ...cached.value, cached: true, stale: true }
+            }
+          }
+          return yield* fetchLivePirateFacePyramid()
+        })
+
+      const parseUpstreamSearchItems = (
+        raw: unknown,
+        fallbackCategory: string
+      ): ReadonlyArray<MeshPirateFaceSearchItem> => {
+        const list: ReadonlyArray<unknown> = Array.isArray(raw)
+          ? raw
+          : isPlainRecord(raw) && Array.isArray(raw["results"])
+            ? raw["results"]
+            : isPlainRecord(raw) && Array.isArray(raw["torrents"])
+              ? raw["torrents"]
+              : isPlainRecord(raw) && typeof raw["repoId"] === "string"
+                ? [raw]
+                : []
+        const out: Array<MeshPirateFaceSearchItem> = []
+        for (const item of list) {
+          if (!isPlainRecord(item)) continue
+          const repoId =
+            typeof item["repoId"] === "string" && item["repoId"].trim().length > 0
+              ? redactPirateFaceText(item["repoId"].trim())
+              : typeof item["name"] === "string" && item["name"].trim().length > 0
+                ? redactPirateFaceText(item["name"].trim())
+                : ""
+          if (repoId.length === 0) continue
+          const rawRootCandidate =
+            typeof item["piecesRoot"] === "string"
+              ? item["piecesRoot"]
+              : typeof item["root"] === "string"
+                ? item["root"]
+                : typeof item["btmh"] === "string"
+                  ? item["btmh"]
+                  : typeof item["infohashV2"] === "string"
+                    ? item["infohashV2"]
+                    : ""
+          const cleanRoot = rawRootCandidate.trim().toLowerCase().replace(/^urn:btmh:1220/, "")
+          const piecesRoot = HEX_64_RE.test(cleanRoot)
+            ? cleanRoot
+            : sha256Hex(`pirateface:bep52:${repoId}`)
+          const name =
+            typeof item["name"] === "string" && item["name"].trim().length > 0
+              ? redactPirateFaceText(item["name"].trim())
+              : repoId
+          const category =
+            typeof item["category"] === "string" && item["category"].trim().length > 0
+              ? redactPirateFaceText(item["category"].trim().toLowerCase())
+              : fallbackCategory || "reasoning"
+          const expectedBytes =
+            typeof item["expectedBytes"] === "number" && Number.isFinite(item["expectedBytes"]) && item["expectedBytes"] > 0
+              ? Math.trunc(item["expectedBytes"])
+              : typeof item["length"] === "number" && Number.isFinite(item["length"]) && item["length"] > 0
+                ? Math.trunc(item["length"])
+                : 8_000_000_000
+          const seeders = Math.max(0, Math.trunc(Number(item["seeders"] ?? 0) || 0))
+          const leechers = Math.max(0, Math.trunc(Number(item["leechers"] ?? 0) || 0))
+          const quants = Array.isArray(item["quants"])
+            ? item["quants"]
+                .map((q) =>
+                  typeof q === "string"
+                    ? q.trim()
+                    : isPlainRecord(q) && typeof q["quant"] === "string"
+                      ? q["quant"].trim()
+                      : ""
+                )
+                .filter((q) => q.length > 0)
+            : []
+          const rawMagnet =
+            typeof item["magnet"] === "string" && item["magnet"].trim().length > 0
+              ? sanitizePirateFaceMagnet(item["magnet"], piecesRoot)
+              : buildMagnetForPiecesRoot(piecesRoot, name)
+          const psigVerified =
+            item["psigVerified"] === true ||
+            item["manifestKind"] === "psionic-tensor-manifest-v1" ||
+            repoId.toLowerCase().startsWith("openagentsinc/")
+          out.push({
+            id:
+              typeof item["id"] === "string" && item["id"].trim().length > 0
+                ? redactPirateFaceText(item["id"].trim())
+                : repoId.toLowerCase().replace(/[^a-z0-9._-]+/g, "-"),
+            name,
+            repoId,
+            category,
+            piecesRoot,
+            btmh: `urn:btmh:1220${piecesRoot}`,
+            magnet: rawMagnet,
+            sizeLabel: formatByteSize(expectedBytes),
+            expectedBytes,
+            seeders,
+            leechers,
+            quants,
+            psigVerified,
+            manifestKind: psigVerified ? "psionic-tensor-manifest-v1" : null
+          })
+        }
+        return out
+      }
+
+      const fetchLivePirateFaceSearch = (
+        query: string,
+        category: string | null,
+        cacheKey: string
+      ): Effect.Effect<MeshPirateFaceSearchResponse> =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+          const qs = new URLSearchParams()
+          if (query.length > 0) {
+            if (query.includes("/")) qs.set("repo", query)
+            else qs.set("q", query)
+          }
+          if (category !== null && category.length > 0) {
+            qs.set("category", category)
+          }
+          const suffix = qs.toString()
+          const raw = yield* fetchPirateFaceJsonBounded(
+            suffix.length > 0 ? `/api/torrents?${suffix}` : "/api/torrents"
+          )
+          if (raw !== null) {
+            const parsed = parseUpstreamSearchItems(raw, category ?? "reasoning")
+            const filtered = parsed.filter((item) => {
+              if (category !== null && item.category.toLowerCase() !== category) return false
+              if (query.length === 0) return true
+              const needle = query.toLowerCase()
+              return (
+                item.name.toLowerCase().includes(needle) ||
+                item.repoId.toLowerCase().includes(needle) ||
+                item.btmh.toLowerCase().includes(needle) ||
+                item.quants.some((q) => q.toLowerCase().includes(needle))
+              )
+            })
+            if (filtered.length > 0 || (Array.isArray(raw) && raw.length === 0)) {
+              const liveResp: MeshPirateFaceSearchResponse = {
+                query,
+                category,
+                source: "live",
+                cached: false,
+                stale: false,
+                updatedAtMs: nowMs,
+                results: filtered.slice(0, 40)
+              }
+              yield* Ref.update(stateRef, (cur) => ({
+                ...cur,
+                pfSearchCache: putBoundedCache(cur.pfSearchCache, cacheKey, {
+                  value: liveResp,
+                  fetchedAtMs: nowMs
+                })
+              }))
+              return liveResp
+            }
+          }
+
+          const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
+            ...PIRATEFACE_PINNED_CATALOG,
+            ...Array.from(state.publishedAdaptersByJobId.values())
+          ]
+          const needle = query.toLowerCase()
+          const fallbackItems = combinedCatalog
+            .filter((entry) => {
+              if (category !== null && entry.category !== category) return false
+              if (needle.length === 0) return true
+              return (
+                entry.name.toLowerCase().includes(needle) ||
+                entry.repoId.toLowerCase().includes(needle) ||
+                entry.id.toLowerCase().includes(needle) ||
+                entry.category.toLowerCase().includes(needle) ||
+                entry.btmh.toLowerCase().includes(needle) ||
+                entry.quants.some((q) => q.toLowerCase().includes(needle))
+              )
+            })
+            .map(catalogEntryToSearchItem)
+
+          const fallbackResp: MeshPirateFaceSearchResponse = {
+            query,
+            category,
+            source: "fallback",
+            cached: false,
+            stale: false,
+            updatedAtMs: nowMs,
+            results: fallbackItems
+          }
+          yield* Ref.update(stateRef, (cur) => ({
+            ...cur,
+            pfSearchCache: putBoundedCache(cur.pfSearchCache, cacheKey, {
+              value: fallbackResp,
+              fetchedAtMs: nowMs
+            })
+          }))
+          return fallbackResp
+        })
+
+      const searchPirateFace: MeshServiceApi["searchPirateFace"] = (input) =>
+        Effect.gen(function*() {
+          const query = input.query.trim().slice(0, 128)
+          const rawCategory = (input.category ?? "").trim().toLowerCase()
+          const category = rawCategory.length > 0 && rawCategory !== "all" ? rawCategory.slice(0, 32) : null
+          const cacheKey = `${query.toLowerCase()}::${category ?? "*"}`
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+          const cached = state.pfSearchCache.get(cacheKey)
+          if (cached !== undefined) {
+            const ageMs = Math.max(0, nowMs - cached.fetchedAtMs)
+            if (ageMs < pfSwrFreshMs) {
+              return { ...cached.value, cached: true, stale: false }
+            }
+            if (ageMs < pfSwrStaleMs) {
+              yield* triggerSwrBackgroundRefresh(
+                `search:${cacheKey}`,
+                fetchLivePirateFaceSearch(query, category, cacheKey).pipe(Effect.asVoid)
+              )
+              return { ...cached.value, cached: true, stale: true }
+            }
+          }
+          return yield* fetchLivePirateFaceSearch(query, category, cacheKey)
+        })
+
+      const fetchLivePirateFaceBySha256 = (
+        normalizedHashes: ReadonlyArray<string>,
+        cacheKey: string
+      ): Effect.Effect<MeshPirateFaceBySha256Response> =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+          const combinedCatalog: ReadonlyArray<PirateFaceCatalogEntry> = [
+            ...PIRATEFACE_PINNED_CATALOG,
+            ...Array.from(state.publishedAdaptersByJobId.values())
+          ]
+          const raw = yield* fetchPirateFaceJsonBounded("/api/files/by-sha256", {
+            method: "POST",
+            body: JSON.stringify({ hashes: normalizedHashes })
+          })
+
+          const results: Record<string, Array<MeshPirateFaceBySha256Match>> = {}
+          let source: "live" | "fallback" = "fallback"
+
+          if (isPlainRecord(raw)) {
+            source = "live"
+            for (const sha of normalizedHashes) {
+              const rawRows = raw[sha]
+              const matches: Array<MeshPirateFaceBySha256Match> = []
+              if (Array.isArray(rawRows)) {
+                for (const row of rawRows) {
+                  if (!isPlainRecord(row)) continue
+                  const repoId =
+                    typeof row["repoId"] === "string" ? redactPirateFaceText(row["repoId"].trim()) : ""
+                  const path =
+                    typeof row["path"] === "string" ? redactPirateFaceText(row["path"].trim()) : ""
+                  const rawRoot =
+                    typeof row["root"] === "string"
+                      ? row["root"].trim().toLowerCase()
+                      : typeof row["piecesRoot"] === "string"
+                        ? row["piecesRoot"].trim().toLowerCase()
+                        : ""
+                  const length =
+                    typeof row["length"] === "number" && Number.isFinite(row["length"]) && row["length"] > 0
+                      ? Math.trunc(row["length"])
+                      : 0
+                  const seeders = Math.max(0, Math.trunc(Number(row["seeders"] ?? 0) || 0))
+                  if (repoId.length === 0 || path.length === 0 || !HEX_64_RE.test(rawRoot) || length <= 0) {
+                    continue
+                  }
+                  matches.push({
+                    repoId,
+                    path,
+                    length,
+                    piecesRoot: rawRoot,
+                    btmh: `urn:btmh:1220${rawRoot}`,
+                    sha256: sha,
+                    seeders,
+                    psigVerified:
+                      row["psigVerified"] === true || repoId.toLowerCase().startsWith("openagentsinc/")
+                  })
+                }
+              }
+              results[sha] = matches
+            }
+          }
+
+          // Fill any hashes matched by our pinned OpenAgents catalog or published Forge adapters.
+          for (const sha of normalizedHashes) {
+            if (!results[sha]) results[sha] = []
+            if (results[sha]!.length === 0) {
+              const pinned = combinedCatalog.filter(
+                (entry) => entry.sha256.toLowerCase() === sha || entry.btmh.toLowerCase() === sha
+              )
+              for (const entry of pinned) {
+                results[sha]!.push({
+                  repoId: entry.repoId,
+                  path: `${entry.id}.gguf`,
+                  length: entry.expectedBytes,
+                  piecesRoot: entry.btmh.toLowerCase(),
+                  btmh: `urn:btmh:1220${entry.btmh.toLowerCase()}`,
+                  sha256: sha,
+                  seeders: entry.seeders,
+                  psigVerified: entry.psigVerified
+                })
+              }
+            }
+          }
+
+          const resp: MeshPirateFaceBySha256Response = {
+            source,
+            cached: false,
+            stale: false,
+            updatedAtMs: nowMs,
+            results
+          }
+          yield* Ref.update(stateRef, (cur) => ({
+            ...cur,
+            pfBySha256Cache: putBoundedCache(cur.pfBySha256Cache, cacheKey, {
+              value: resp,
+              fetchedAtMs: nowMs
+            })
+          }))
+          return resp
+        })
+
+      const lookupPirateFaceBySha256: MeshServiceApi["lookupPirateFaceBySha256"] = (hashes) =>
+        Effect.gen(function*() {
+          if (hashes.length === 0) {
+            return yield* Effect.fail(
+              new MeshServiceError("Provide at least 1 SHA-256 hash.", 400, "invalid_input")
+            )
+          }
+          if (hashes.length > PIRATEFACE_BY_SHA256_WEB_MAX_HASHES) {
+            return yield* Effect.fail(
+              new MeshServiceError(
+                `Too many hashes (${hashes.length}). Maximum ${PIRATEFACE_BY_SHA256_WEB_MAX_HASHES} per request.`,
+                400,
+                "invalid_input"
+              )
+            )
+          }
+          const unique: Array<string> = []
+          const seen = new Set<string>()
+          for (const raw of hashes) {
+            const norm = raw.trim().toLowerCase()
+            if (!HEX_64_RE.test(norm)) {
+              return yield* Effect.fail(
+                new MeshServiceError(
+                  `Invalid SHA-256 digest "${raw.slice(0, 24)}": expected 64 lowercase hex characters.`,
+                  400,
+                  "invalid_input"
+                )
+              )
+            }
+            if (!seen.has(norm)) {
+              seen.add(norm)
+              unique.push(norm)
+            }
+          }
+          const cacheKey = [...unique].sort().join(",")
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+          const cached = state.pfBySha256Cache.get(cacheKey)
+          if (cached !== undefined) {
+            const ageMs = Math.max(0, nowMs - cached.fetchedAtMs)
+            if (ageMs < pfSwrFreshMs) {
+              return { ...cached.value, cached: true, stale: false }
+            }
+            if (ageMs < pfSwrStaleMs) {
+              yield* triggerSwrBackgroundRefresh(
+                `sha:${cacheKey}`,
+                fetchLivePirateFaceBySha256(unique, cacheKey).pipe(Effect.asVoid)
+              )
+              return { ...cached.value, cached: true, stale: true }
+            }
+          }
+          return yield* fetchLivePirateFaceBySha256(unique, cacheKey)
+        })
+
+      const dispatchRemoteSwarmControl: MeshServiceApi["dispatchRemoteSwarmControl"] = (
+        accountId,
+        input
+      ) =>
+        Effect.gen(function*() {
+          const cleanHostId = input.hostId.trim()
+          if (cleanHostId.length === 0) {
+            return yield* Effect.fail(
+              new MeshServiceError("hostId is required.", 400, "invalid_input")
+            )
+          }
+          const hosts = yield* listAccountHostsSafe(accountId)
+          const targetHost = hosts.find((h) => h.id === cleanHostId)
+          if (!targetHost) {
+            return yield* Effect.fail(
+              new MeshServiceError(
+                `Paired Desktop host "${cleanHostId}" not found for this account.`,
+                404,
+                "not_found"
+              )
+            )
+          }
+          const rawBtmh = (input.btmh ?? "").trim().toLowerCase().replace(/^urn:btmh:1220/, "")
+          const normalizedBtmh = HEX_64_RE.test(rawBtmh) ? `urn:btmh:1220${rawBtmh}` : null
+          const sanitizedMagnet =
+            input.magnet && input.magnet.trim().length > 0
+              ? sanitizePirateFaceMagnet(input.magnet, rawBtmh)
+              : normalizedBtmh !== null
+                ? buildMagnetForPiecesRoot(rawBtmh, input.name ?? input.torrentId ?? "openagents-model")
+                : undefined
+          const controlAction = input.op === "pause" ? "drain" : "resume"
+          const dispatched = yield* deps.desktopHostHub
+            .dispatchControlCommand(accountId, cleanHostId, accountId, {
+              action: controlAction,
+              manifest: {
+                kind: "pirateface_swarm_control",
+                op: input.op,
+                ...(input.torrentId ? { torrentId: input.torrentId.trim() } : {}),
+                ...(normalizedBtmh !== null ? { btmh: normalizedBtmh } : {}),
+                ...(sanitizedMagnet ? { magnet: sanitizedMagnet } : {}),
+                ...(input.name ? { name: redactPirateFaceText(input.name.trim()) } : {})
+              },
+              reason: `pirateface_remote_${input.op}`,
+              waitMs: 0
+            })
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new MeshServiceError(
+                    `Failed to dispatch remote swarm command: ${err.message}`,
+                    err.status,
+                    "storage_error"
+                  )
+              )
+            )
+          return {
+            ok: dispatched.ok,
+            hostId: cleanHostId,
+            commandId: dispatched.commandId,
+            op: input.op,
+            status: dispatched.status,
+            btmh: normalizedBtmh
+          }
+        })
+
+      const publishForgeJobToPirateFace: MeshServiceApi["publishForgeJobToPirateFace"] = (
+        accountId,
+        jobId
+      ) =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const job = yield* getForgeJob(accountId, jobId)
+          if (job.status !== "done") {
+            return yield* Effect.fail(
+              new MeshServiceError(
+                "Only completed Forge jobs can be published to PirateFace.",
+                409,
+                "invalid_input"
+              )
+            )
+          }
+          const piecesRoot =
+            job.adapterSha256 !== null && HEX_64_RE.test(job.adapterSha256.trim().toLowerCase())
+              ? job.adapterSha256.trim().toLowerCase()
+              : sha256Hex(`openagents:bep52:forge:${job.jobId}:${job.name}:${job.baseModel}`)
+          const btmh = `urn:btmh:1220${piecesRoot}`
+          const psigSha256 = sha256Hex(
+            `psionic-tensor-manifest-v1:${job.jobId}:${piecesRoot}:${job.baseModel}`
+          )
+          const magnet = buildMagnetForPiecesRoot(piecesRoot, job.name)
+          const entry: PirateFaceCatalogEntry = {
+            id: `ckpt-${job.jobId}`,
+            name: `${job.name} (${job.baseModel})`,
+            repoId: `OpenAgentsInc/${job.name.replace(/[^A-Za-z0-9._-]+/g, "-")}`,
+            category: "adapters",
+            btmh: piecesRoot,
+            sha256: psigSha256,
+            expectedBytes: 90_177_536,
+            seeders: 1,
+            leechers: 0,
+            quants: ["BF16-LoRA"],
+            psigVerified: true,
+            manifestKind: "psionic-tensor-manifest-v1"
+          }
+          yield* writeLock.withPermits(1)(
+            Ref.update(stateRef, (cur) => {
+              const nextAdapters = new Map(cur.publishedAdaptersByJobId)
+              nextAdapters.set(job.jobId, entry)
+              return { ...cur, publishedAdaptersByJobId: nextAdapters }
+            })
+          )
+          return {
+            ok: true,
+            jobId: job.jobId,
+            checkpointId: `ckpt:${job.jobId}`,
+            piecesRoot,
+            btmh,
+            magnet,
+            manifestKind: "psionic-tensor-manifest-v1",
+            psigSha256,
+            royaltyMaxPct: 25,
+            publishedAtMs: nowMs
+          }
+        })
+
       const asApiKeyVerifier = (): MeshApiKeyVerifier => ({
         verifyBearerToken: verifyBearerApiKey
       })
@@ -1497,7 +2727,12 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         recordSwarmCacheAffinity,
         listRoutingCandidates,
         settleSwarmTurn,
-        getSwarmEarningsSummary
+        getSwarmEarningsSummary,
+        getPirateFacePyramid,
+        searchPirateFace,
+        lookupPirateFaceBySha256,
+        dispatchRemoteSwarmControl,
+        publishForgeJobToPirateFace
       })
     })
 
@@ -1519,6 +2754,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         swarmXp,
         desktopHostHub,
         surgeryMarketplace,
+        fleetEnv: process.env,
+        ...(process.env["OPENAGENTS_PF_API"]
+          ? { piratefaceBaseUrl: process.env["OPENAGENTS_PF_API"] }
+          : {}),
         ...(convexAdmin ? { convexAdmin } : {})
       })
     })

@@ -1289,6 +1289,48 @@ export const MESH_ROUTE_AUTH_SPECS = {
     path: "/api/mesh/api-keys/:id",
     authScope: "authenticated",
     summary: "Immediately revoke a Model Mesh API key so future bearer requests fail closed with 401"
+  },
+  piratefacePyramid: {
+    method: "GET",
+    path: "/api/mesh/pirateface/pyramid",
+    authScope: "public",
+    summary:
+      "Passkey-free 60s SWR-cached PirateFace BEP 52 swarm pyramid graph with strict IP/passkey redaction and offline fallback"
+  },
+  piratefaceSearch: {
+    method: "GET",
+    path: "/api/mesh/pirateface/search",
+    authScope: "public",
+    summary:
+      "Passkey-free 60s SWR-cached PirateFace open-weight model/quant search returning sanitized BEP 52 btmh roots and seeder counts"
+  },
+  piratefaceBySha256: {
+    method: "POST",
+    path: "/api/mesh/pirateface/by-sha256",
+    authScope: "public",
+    summary:
+      "Passkey-free bounded (<= 32 hashes) SHA-256 to BEP 52 piecesRoot and seeder count lookup for /models/:slug and Forge"
+  },
+  piratefaceBySha256Query: {
+    method: "GET",
+    path: "/api/mesh/pirateface/by-sha256",
+    authScope: "public",
+    summary:
+      "Passkey-free 60s SWR-cached single-hash GET alias (?sha256=...) returning BEP 52 btmh and live seeder count for /swarm and /models/:slug"
+  },
+  remoteSwarmControl: {
+    method: "POST",
+    path: "/api/mesh/swarm/control",
+    authScope: "authenticated",
+    summary:
+      "Dispatch authenticated remote Seed, Pause, or Resume commands to an owned paired Desktop host over DesktopHostHub"
+  },
+  publishForgeJob: {
+    method: "POST",
+    path: "/api/mesh/forge/jobs/:id/publish",
+    authScope: "authenticated",
+    summary:
+      "Publish a completed account-owned Forge LoRA adapter to PirateFace BEP 52 with deterministic btmh and #1216 .psig manifest"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

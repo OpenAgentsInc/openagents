@@ -15,6 +15,8 @@ import {
   CreateMeshApiKeyRequestSchema,
   CreateMeshForgeJobRequestSchema,
   MESH_FORGE_JOB_STATUSES,
+  MeshPirateFaceBySha256RequestSchema,
+  MeshRemoteSwarmControlRequestSchema,
   UpdateMeshApiKeyRequestSchema,
   UpdateMeshEarnPreferencesRequestSchema,
   type MeshForgeJobStatus
@@ -31,6 +33,9 @@ import {
 export { MESH_ROUTE_SPECS }
 
 const NO_STORE_HEADERS = { "cache-control": "no-store" } as const
+const PIRATEFACE_SWR_HEADERS = {
+  "cache-control": "public, max-age=60, stale-while-revalidate=240"
+} as const
 
 const mapMeshError = (err: unknown) => {
   if (err instanceof MeshServiceError) {
@@ -174,6 +179,71 @@ export const MeshRoutes = HttpRouter.addAll(
           const keyId = yield* readRequiredParam("id")
           const revoked = yield* mesh.revokeApiKey(principal.accountId, keyId)
           return yield* jsonResponse(revoked, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.piratefacePyramid, () =>
+        Effect.gen(function*() {
+          const pyramid = yield* mesh.getPirateFacePyramid()
+          return yield* jsonResponse(pyramid, 200, PIRATEFACE_SWR_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.piratefaceSearch, (req) =>
+        Effect.gen(function*() {
+          const url = new URL(req.url, "http://localhost")
+          const query = url.searchParams.get("q") ?? ""
+          const category = url.searchParams.get("category") ?? undefined
+          const results = yield* mesh.searchPirateFace({ query, category })
+          return yield* jsonResponse(results, 200, PIRATEFACE_SWR_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.piratefaceBySha256, (req) =>
+        Effect.gen(function*() {
+          const body = yield* decodeJsonBody(MeshPirateFaceBySha256RequestSchema, req)
+          const resolved = yield* mesh.lookupPirateFaceBySha256(body.hashes)
+          return yield* jsonResponse(resolved, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.piratefaceBySha256Query, (req) =>
+        Effect.gen(function*() {
+          const url = new URL(req.url, "http://localhost")
+          const rawSha = (url.searchParams.get("sha256") ?? "").trim().toLowerCase()
+          const resolved = yield* mesh.lookupPirateFaceBySha256(rawSha.length > 0 ? [rawSha] : [])
+          const rows = resolved.results[rawSha] ?? []
+          const first = rows[0] ?? null
+          return yield* jsonResponse(
+            {
+              ...resolved,
+              sha256: rawSha,
+              seeders: first?.seeders ?? 0,
+              btmh: first?.btmh ?? null,
+              piecesRoot: first?.piecesRoot ?? null,
+              rows
+            },
+            200,
+            PIRATEFACE_SWR_HEADERS
+          )
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.remoteSwarmControl, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(MeshRemoteSwarmControlRequestSchema, req)
+          const dispatched = yield* mesh.dispatchRemoteSwarmControl(principal.accountId, body)
+          return yield* jsonResponse(dispatched, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.publishForgeJob, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const jobId = yield* readRequiredParam("id")
+          const published = yield* mesh.publishForgeJobToPirateFace(principal.accountId, jobId)
+          return yield* jsonResponse(published, 200, NO_STORE_HEADERS)
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       )
     ]
