@@ -24,6 +24,7 @@ import { ExperimentalChatPage } from "@openagentsinc/ui/experimental"
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
+import { DashboardPage } from "../pages/DashboardPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
 import { MeshPage } from "../pages/MeshPage.ts"
@@ -196,6 +197,13 @@ export const renderEarlyPublicOrAuthRoute = (
   const publicRouteView = renderPublicRouteIfMatched(h, model.route)
   if (publicRouteView !== null) {
     return publicRouteView
+  }
+
+  if (model.route._tag === "Dashboard") {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(DashboardPage(h, { key: "dashboard-page", props: {} }))
   }
 
   if (model.route._tag === "ExperimentalMock") {
