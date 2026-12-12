@@ -6,6 +6,33 @@
  * Tokens only. The type steps carry their literal value as a fallback.
  * ========================================================================== */
 
+/* Full-viewport wrapper for the split/card AuthScreen on /login. */
+.lw-auth-root {
+  position: fixed;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: none;
+}
+
+.lw-auth-root > .oa-site-header {
+  max-width: none;
+  border-bottom: 1px solid var(--oa-hairline-subtle);
+}
+
+.lw-auth-root .oa-btn-inner {
+  justify-content: center;
+  gap: 8px;
+}
+
+.lw-auth-root .si-mark {
+  display: block;
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--oa-ink-primary);
+}
+
 /* The one fixed container. The page never scrolls or bounces. */
 .lw-page {
   position: fixed;
@@ -214,42 +241,9 @@
   white-space: nowrap;
 }
 
-/* The legal line. */
-.lw-foot {
-  position: fixed;
-  right: 0;
-  bottom: 20px;
-  left: 0;
-  padding: 0 24px;
-  color: var(--oa-ink-muted);
-  font-size: var(--text-micro, 0.75rem);
-  line-height: 16px;
-  text-align: center;
-}
-
-.lw-foot a {
-  color: var(--oa-ink-body);
-  text-decoration: underline;
-  text-decoration-color: var(--oa-hairline-strong);
-  text-decoration-thickness: 1px;
-  text-underline-offset: 3px;
-  transition: color var(--oa-dur-fast) var(--oa-ease);
-}
-
-.lw-foot a:hover,
-.lw-foot a:focus-visible {
-  color: var(--oa-ink-primary);
-}
-
 .lw-local-only-wrap {
   display: flex;
   justify-content: center;
   margin-top: 8px;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lw-foot a {
-    transition: none;
-  }
 }
 }

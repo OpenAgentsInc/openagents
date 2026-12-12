@@ -8,13 +8,12 @@
 | Docs link | `site-link-docs` | Navigates to `/docs` | Top header nav |
 | Pricing link | `site-link-pricing` | Navigates to `/pricing` | Top header nav |
 | Download link | `site-link-download` | Navigates to `/download` | Top header nav |
-| Continue with Google | `login-oauth-google` | Starts Google OAuth login | Auth card top |
-| Continue with Apple | `login-oauth-apple` | Starts Apple OAuth login | Auth card second button |
-| Email address | `login-email-input` | Enters email for 6-digit login code | Auth card form |
-| Log in | `login-submit-email` | Sends 6-digit login code | Auth card primary CTA |
-| Use Nostr | `login-nostr-nip98-link` | Logs in with NIP-98 Nostr key | Below primary CTA |
-| Terms of Service | `login-terms-link` | Opens `/terms` | Footer line |
-| Privacy Policy | `login-privacy-link` | Opens `/privacy` | Footer line |
+| Email address | `login-email-input` | Enters email for 6-digit login code | Auth form |
+| Log in | `login-submit-email` | Sends 6-digit login code | Auth form primary CTA |
+| Continue with Google | `login-oauth-google` | Starts Google OAuth login | Provider row left |
+| Continue with Apple | `login-oauth-apple` | Starts Apple OAuth login | Provider row right |
+| Terms of Service | `login-terms-link` | Opens `/terms` | Auth legal line |
+| Privacy Policy | `login-privacy-link` | Opens `/privacy` | Auth legal line |
 
 ## Findings
 

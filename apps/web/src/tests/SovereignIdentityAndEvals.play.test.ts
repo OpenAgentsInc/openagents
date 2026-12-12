@@ -14,10 +14,6 @@ import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import {
-  NostrSignInAck,
-  SignInWithNostrCommand
-} from "../client/queries/SovereignIdentityQueries.ts"
-import {
   AccountBalancesQuery,
   AuthStatusQuery,
   WorkspaceQueriesSsr
@@ -832,41 +828,26 @@ describe("Quiet Web-First UI: Settings General & LoginPage NIP-98 Link", () => {
   )
 
   it.effect(
-    "renders the quiet optional Use Nostr link on /login alongside WorkOS",
+    "renders WorkOS email and Google/Apple OAuth on /login without the retired Use Nostr link",
     () =>
       Effect.gen(function*() {
-        let nostrClicked = 0
         const playLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: "/login" }),
           TestHost.layer(),
           SessionCommandsNoop,
           SessionStream.layerSsr,
-          WorkspaceQueriesSsr,
-          SignInWithNostrCommand.toLayer(() => {
-            nostrClicked += 1
-            return Effect.succeed(
-              NostrSignInAck.Failed({
-                message: "No NIP-07 Nostr signer extension detected."
-              })
-            )
-          })
+          WorkspaceQueriesSsr
         )
 
         yield* Effect.gen(function*() {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          yield* play.expect(Locator.text("Continue with Google")).toExist()
-          yield* play.expect(Locator.text("Continue with Apple")).toExist()
-          yield* play.expect(Locator.testId("login-nostr-nip98-link")).toExist()
-          yield* play
-            .expect(Locator.testId("login-nostr-nip98-link"))
-            .toHaveText("Use Nostr")
-
-          yield* play.click(Locator.testId("login-nostr-nip98-link"))
-          yield* TestClock.adjust("50 millis")
-          expect(nostrClicked).toBe(1)
-          yield* play.expect(Locator.testId("login-error")).toExist()
+          yield* play.expect(Locator.testId("login-email-input")).toExist()
+          yield* play.expect(Locator.testId("login-submit-email")).toExist()
+          yield* play.expect(Locator.testId("login-oauth-google")).toExist()
+          yield* play.expect(Locator.testId("login-oauth-apple")).toExist()
+          yield* play.expect(Locator.testId("login-nostr-nip98-link")).toBeAbsent()
         }).pipe(Effect.provide(playLayer))
       })
   )

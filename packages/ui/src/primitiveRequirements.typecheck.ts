@@ -9,6 +9,7 @@
 import type { Html } from "effect/ui/html"
 import type { View } from "effect/ui"
 import { Advanced } from "./Advanced.ts"
+import { AuthProviderDivider, AuthScreen, AuthShowcasePanel } from "./AuthScreen.ts"
 import { BentoCard } from "./BentoCard.ts"
 import { BentoGrid } from "./BentoGrid.ts"
 import { ContactDirectory, ContactForm, ContactSection } from "./ContactSection.ts"
@@ -72,3 +73,10 @@ export const v: "ok" = ok(
 export const w: "ok" = ok(ContactForm(h, { showCompany: true }))
 export const x: "ok" = ok(ContactSection(h, { heading: "Contact", form: {} }))
 export const y: "ok" = ok(ContactDirectory(h, { heading: "Channels", items: [{ title: "GitHub", detail: "Issues" }] }))
+export const z: "ok" = ok(
+  AuthScreen(h, {
+    heading: "Log in",
+    body: AuthProviderDivider(h),
+    aside: AuthShowcasePanel(h, { nodes: [{ label: "Local" }], statusRows: [{ label: "Psionic", meta: "ready", tone: "ok" }] })
+  })
+)
