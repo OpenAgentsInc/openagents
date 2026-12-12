@@ -15,6 +15,7 @@ import { MeshService } from "../MeshService.ts"
 import { SwarmXpRewardsService } from "../SwarmXpRewardsService.ts"
 import { makeInferenceRoutes } from "../routes/inferenceRoutes.ts"
 import {
+  admitModeS2SplitTopology,
   admitSignedCacheAffinity,
   buildFleetBackendsFromEnv,
   computePrefixAffinityKey,
@@ -25,8 +26,12 @@ import {
   OaFleetRouter,
   parseFleetModelSelector,
   parsePsionicHealthPayload,
+  planModeS2SplitRoute,
+  PYLON_PROD_DENSE_SPLIT,
   PYLON_PROD_MASK_DENSE_SPLIT,
   PYLON_PROD_MASK_REMOTE_WHOLE,
+  PYLON_PROD_MASK_SPARSE_EXPERT,
+  PYLON_PROD_SPARSE_EXPERT,
   shouldAsiaSpillover,
   shouldTpuOverflowToSwarm,
   swarmPeerAdmitsTurn,
@@ -1216,4 +1221,428 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
     expect(qwenPlan.ok).toBe(true)
     expect(qwenPlan.candidates.map((c) => c.backend.id)).toEqual(["oa-conf-h100-us-1"])
   })
+
+  it("enforces Mode S2 physics-gated splits (<15ms P0, <80ms batch, >=70B, uniform AtLevel) and refuses 150ms WAN dense_split fail-closed (OO-11)", () => {
+    const makeStagePeer = (
+      id: string,
+      opts: { readonly rttMs: number; readonly atLevel: 1 | 2 | 3 | 4; readonly mask?: number }
+    ) => ({
+      pylonId: id,
+      endpointUrl: `http://127.0.0.1:19506/${id}/v1/chat/completions`,
+      region: "lan-rack-1",
+      healthy: true,
+      atLevel: opts.atLevel,
+      zdrCapable: opts.atLevel === 4,
+      pylonXpLevel: 4,
+      strikes: 0,
+      maxCtxTokens: 65_536,
+      productMask: opts.mask ?? PYLON_PROD_MASK_DENSE_SPLIT,
+      swarmMode: "S2_split" as const,
+      rttMs: opts.rttMs,
+      estimatedTtftMs: opts.rttMs + 80,
+      modelMerkleRoot: CANONICAL_MERKLE_ROOT
+    })
+
+    // 1. WAN 150ms dense_split MUST refuse fail-closed for P0 and P1/P2 (use Mode S3 mesh-moa!)
+    const wanPlanP0 = planModeS2SplitRoute({
+      candidates: [
+        makeStagePeer("wan-s0", { rttMs: 150, atLevel: 3 }),
+        makeStagePeer("wan-s1", { rttMs: 150, atLevel: 3 })
+      ],
+      priority: "P0_interactive_paid",
+      reqIsPrivate: false,
+      reqRequireZdr: false,
+      reqMinAtLevel: 3,
+      estimatedPromptTokens: 2_048,
+      modelParamsB: 70,
+      expectedModelMerkleRoot: CANONICAL_MERKLE_ROOT
+    })
+    expect(wanPlanP0.ok).toBe(false)
+    expect(wanPlanP0.verdict).toBe("refuse_high_rtt_use_moa")
+
+    // 2. Metro 25ms refuses P0 (<15ms required) but admits P1/P2 batch (<80ms)
+    const metroPeers = [
+      makeStagePeer("metro-s0", { rttMs: 25, atLevel: 3, mask: PYLON_PROD_MASK_SPARSE_EXPERT }),
+      makeStagePeer("metro-s1", { rttMs: 25, atLevel: 3, mask: PYLON_PROD_MASK_SPARSE_EXPERT })
+    ]
+    const metroP0 = planModeS2SplitRoute({
+      candidates: metroPeers,
+      priority: "P0_interactive_paid",
+      reqIsPrivate: false,
+      reqRequireZdr: false,
+      reqMinAtLevel: 3,
+      estimatedPromptTokens: 2_048,
+      modelParamsB: 70,
+      expectedModelMerkleRoot: CANONICAL_MERKLE_ROOT
+    })
+    expect(metroP0.ok).toBe(false)
+    expect(metroP0.verdict).toBe("refuse_p0_rtt_exceeded")
+
+    const metroBatch = planModeS2SplitRoute({
+      candidates: metroPeers,
+      priority: "P2_surgical_lora_train",
+      reqIsPrivate: false,
+      reqRequireZdr: false,
+      reqMinAtLevel: 3,
+      estimatedPromptTokens: 2_048,
+      modelParamsB: 70,
+      expectedModelMerkleRoot: CANONICAL_MERKLE_ROOT
+    })
+    expect(metroBatch.ok).toBe(true)
+    expect(metroBatch.productId).toBe(PYLON_PROD_SPARSE_EXPERT)
+    expect(metroBatch.stages.map((s) => [s.layerStart, s.layerEnd])).toEqual([
+      [0, 32],
+      [32, 64]
+    ])
+
+    // 3. LAN 6ms 2-stage split admits ONLY when ALL stages satisfy minTier (0 mid-pipeline downgrade!)
+    const lanUniform = planModeS2SplitRoute({
+      candidates: [
+        makeStagePeer("lan-s0", { rttMs: 6, atLevel: 3 }),
+        makeStagePeer("lan-s1", { rttMs: 6, atLevel: 4 })
+      ],
+      priority: "P0_interactive_paid",
+      reqIsPrivate: false,
+      reqRequireZdr: false,
+      reqMinAtLevel: 3,
+      estimatedPromptTokens: 2_048,
+      modelParamsB: 70,
+      expectedModelMerkleRoot: CANONICAL_MERKLE_ROOT
+    })
+    expect(lanUniform.ok).toBe(true)
+    expect(lanUniform.productId).toBe(PYLON_PROD_DENSE_SPLIT)
+    expect(lanUniform.maxHopRttMs).toBe(6)
+
+    const lanDowngrade = planModeS2SplitRoute({
+      candidates: [
+        makeStagePeer("lan-s0", { rttMs: 6, atLevel: 4 }),
+        makeStagePeer("lan-s1-weak", { rttMs: 6, atLevel: 2 })
+      ],
+      priority: "P0_interactive_paid",
+      reqIsPrivate: false,
+      reqRequireZdr: false,
+      reqMinAtLevel: 3,
+      estimatedPromptTokens: 2_048,
+      modelParamsB: 70,
+      expectedModelMerkleRoot: CANONICAL_MERKLE_ROOT
+    })
+    expect(lanDowngrade.ok).toBe(false)
+    expect(lanDowngrade.verdict).toBe("refuse_tier_downgrade")
+
+    // 4. Direct topology physics check: <70B fitting in 1 node refuses split
+    expect(
+      admitModeS2SplitTopology({
+        priority: "P0_interactive_paid",
+        modelParamsB: 35,
+        vramRequiredBytes: 20_000_000_000,
+        singleNodeVramBytes: 24_000_000_000,
+        totalLayers: 32,
+        maxHopRttMs: 5,
+        reqIsPrivate: false,
+        reqRequireZdr: false,
+        reqMinAtLevel: 1,
+        stages: [
+          {
+            layerStart: 0,
+            layerEnd: 16,
+            verified: true,
+            privateAllowlisted: true,
+            atLevel: 3,
+            zdrCapable: false,
+            ready: true
+          },
+          {
+            layerStart: 16,
+            layerEnd: 32,
+            verified: true,
+            privateAllowlisted: true,
+            atLevel: 3,
+            zdrCapable: false,
+            ready: true
+          }
+        ]
+      })
+    ).toBe("refuse_fits_single_node")
+  })
+
+  it(
+    "routes live loopback HTTP/SSE Mode S2 @split refusal/admission and Mode S3 model:'mesh-moa' 3-Pylon WAN fan-out + consensus/reducer arbitration on ports 19506-19509",
+    async () => {
+      // Dedicated Lane R1-L2 ports 19506-19509
+      const wanPylon1 = await startMockPsionicNode({ id: "moa-wan-p1", port: 19506, maxSlots: 16 })
+      const wanPylon2 = await startMockPsionicNode({ id: "moa-wan-p2", port: 19507, maxSlots: 16 })
+      const wanPylon3 = await startMockPsionicNode({ id: "moa-wan-p3", port: 19508, maxSlots: 16 })
+      const tpuReducer = await startMockPsionicNode({ id: "oa-serve-us-moa", port: 19509, maxSlots: 64 })
+
+      const pooled = createPooledUpstreamClient({ keepAliveMsecs: 30_000 })
+      const env = {
+        OA_TPU_US_URL: tpuReducer.url,
+        OA_TPU_TOKEN: "tpu_tok",
+        OA_PSIONIC_MODEL_MERKLE_ROOT: CANONICAL_MERKLE_ROOT
+      }
+      const fleetRouter = new OaFleetRouter({
+        backends: buildFleetBackendsFromEnv(env),
+        expectedModelMerkleRoot: CANONICAL_MERKLE_ROOT
+      })
+
+      const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
+      const swarmXp = SwarmXpRewardsService.make(creditLedger)
+      const desktopHostHub = DesktopHostHub.makeMemory()
+      const surgeryLayer = BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
+        Layer.provideMerge(ActionInvokeService.layerMemory)
+      )
+      const meshService = await Effect.runPromise(
+        Effect.gen(function*() {
+          const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
+          return yield* MeshService.makeEffect({
+            creditLedger,
+            swarmXp,
+            desktopHostHub,
+            surgeryMarketplace
+          })
+        }).pipe(Effect.provide(surgeryLayer))
+      )
+
+      const authLayer = Layer.succeed(
+        Auth,
+        Auth.make({
+          mode: "required",
+          sessionSecret: SECRET,
+          apiTokens: new Map(),
+          defaultDevAccount: "dev_local",
+          meshApiKeyVerifier: meshService.asApiKeyVerifier()
+        })
+      )
+
+      // Custom fetch wrapper to inject realistic 150ms WAN RTT & configurable candidate replies
+      let forceConsensus = true
+      const customFetch: typeof fetch = async (input, init) => {
+        const urlStr = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+        if (urlStr.includes(":19506") || urlStr.includes(":19507") || urlStr.includes(":19508")) {
+          await new Promise<void>((resolve) => setTimeout(resolve, 150))
+          const res = await pooled.fetch(input, init)
+          const raw = (await res.json()) as Record<string, unknown>
+          const choices = raw["choices"] as Array<Record<string, unknown>>
+          const msg = choices[0]!["message"] as Record<string, unknown>
+          if (forceConsensus) {
+            msg["content"] = urlStr.includes(":19507") ? "minority answer 99" : "consensus answer 42"
+          } else {
+            msg["content"] = urlStr.includes(":19506")
+              ? "branch alpha"
+              : urlStr.includes(":19507")
+                ? "branch beta"
+                : "branch gamma"
+          }
+          return new Response(JSON.stringify(raw), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        return pooled.fetch(input, init)
+      }
+
+      const routerLayer = Layer.mergeAll(
+        makeInferenceRoutes({
+          env,
+          fetchImpl: customFetch,
+          fleetRouter,
+          moaHedgeDelayMs: 250
+        }),
+        HttpServer.layerServices
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            authLayer,
+            Layer.succeed(MeshService, meshService),
+            Layer.succeed(CreditLedgerService, creditLedger),
+            Layer.succeed(DesktopHostHub, desktopHostHub)
+          )
+        )
+      )
+      const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
+
+      try {
+        await Effect.runPromise(
+          Effect.gen(function*() {
+            yield* creditLedger.grantCredits!({
+              accountId: "wos_moa_user",
+              grantId: "grant_moa",
+              amountMicros: 25_000_000,
+              expiresAtMs: Date.now() + 86_400_000 * 30,
+              reason: "test_seed"
+            })
+            // 3 independent 150ms-RTT WAN Mode S1 Pylons for Mode S3 mesh-moa
+            for (const [id, node, xp] of [
+              ["moa-wan-p1", wanPylon1, 2],
+              ["moa-wan-p2", wanPylon2, 6],
+              ["moa-wan-p3", wanPylon3, 4]
+            ] as const) {
+              yield* meshService.upsertSwarmPylon({
+                pylonId: id,
+                endpointUrl: node.url,
+                region: "wan-global",
+                healthy: true,
+                atLevel: 2,
+                zdrCapable: false,
+                pylonXpLevel: xp,
+                strikes: 0,
+                maxCtxTokens: 65_536,
+                productMask: PYLON_PROD_MASK_REMOTE_WHOLE,
+                swarmMode: "S1_whole",
+                rttMs: 150,
+                estimatedTtftMs: 250,
+                modelMerkleRoot: CANONICAL_MERKLE_ROOT
+              })
+            }
+            // 2 WAN 150ms-RTT Mode S2 split peers (MUST refuse P0 @split fail-closed!)
+            for (const [id, node] of [
+              ["split-wan-s0", wanPylon1],
+              ["split-wan-s1", wanPylon2]
+            ] as const) {
+              yield* meshService.upsertSwarmPylon({
+                pylonId: id,
+                endpointUrl: `${node.url}/split-wan/v1/chat/completions`,
+                region: "wan-global",
+                healthy: true,
+                atLevel: 3,
+                zdrCapable: false,
+                pylonXpLevel: 5,
+                strikes: 0,
+                maxCtxTokens: 65_536,
+                productMask: PYLON_PROD_MASK_DENSE_SPLIT,
+                swarmMode: "S2_split",
+                rttMs: 150,
+                estimatedTtftMs: 600,
+                modelMerkleRoot: CANONICAL_MERKLE_ROOT
+              })
+            }
+          })
+        )
+
+        // A. WAN 150ms @split refuses P0 interactive fail-closed with 422 split_rtt_refused
+        const wanSplitRes = await handler(
+          new Request("https://openagents.test/api/mesh/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: makeWorkOsBearer("wos_moa_user")
+            },
+            body: JSON.stringify({
+              model: "psionic-qwen4@split",
+              messages: [{ role: "user", content: "Attempt WAN dense_split on P0" }]
+            })
+          })
+        )
+        expect(wanSplitRes.status).toBe(422)
+        const wanSplitJson = (await wanSplitRes.json()) as { readonly code: string }
+        expect(wanSplitJson.code).toBe("split_rtt_refused")
+
+        // B. Mode S3 model: "mesh-moa" fans out in parallel across 3x 150ms WAN Pylons and short-circuits 2-of-3 consensus (0 reducer calls!)
+        forceConsensus = true
+        const t0 = performance.now()
+        const consensusRes = await handler(
+          new Request("https://openagents.test/api/mesh/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: makeWorkOsBearer("wos_moa_user")
+            },
+            body: JSON.stringify({
+              model: "mesh-moa",
+              messages: [{ role: "user", content: "Compute 6*7 over WAN swarm" }]
+            })
+          })
+        )
+        const consensusWallMs = performance.now() - t0
+        expect(consensusRes.status).toBe(200)
+        expect(consensusRes.headers.get("x-oa-plane")).toBe("3")
+        expect(consensusRes.headers.get("x-oa-moa-arbiter")).toBe("consensus")
+        expect(consensusRes.headers.get("x-oa-timing")).toContain(
+          "mode=mesh-moa,fanout=3,arbiter=consensus"
+        )
+        const consensusJson = (await consensusRes.json()) as {
+          readonly choices: ReadonlyArray<{ readonly message: { readonly content: string } }>
+          readonly mesh_moa: { readonly arbiter: string; readonly fanout: number }
+        }
+        expect(consensusJson.choices[0]?.message.content).toBe("consensus answer 42")
+        expect(consensusJson.mesh_moa.arbiter).toBe("consensus")
+        expect(consensusJson.mesh_moa.fanout).toBe(3)
+        expect(tpuReducer.requestsHandled).toBe(0)
+        expect(consensusWallMs).toBeLessThan(380)
+
+        // C. 3-way conflict on SSE stream -> escalates to Cloud TPU reducer with X-OA-Timing (mode=mesh-moa,fanout=3,arbiter=reducer)
+        forceConsensus = false
+        const conflictSseRes = await handler(
+          new Request("https://openagents.test/api/mesh/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: makeWorkOsBearer("wos_moa_user")
+            },
+            body: JSON.stringify({
+              model: "psionic-qwen4@moa",
+              stream: true,
+              messages: [{ role: "user", content: "Debate and synthesize" }]
+            })
+          })
+        )
+        expect(conflictSseRes.status).toBe(200)
+        expect(conflictSseRes.headers.get("x-oa-moa-arbiter")).toBe("reducer")
+        expect(conflictSseRes.headers.get("x-oa-timing")).toContain(
+          "mode=mesh-moa,fanout=3,arbiter=reducer"
+        )
+        const sseText = await conflictSseRes.text()
+        expect(sseText).toContain("served-by:oa-serve-us-moa")
+        expect(sseText).toContain("mode=mesh-moa,fanout=3,arbiter=reducer")
+        expect(sseText).toContain("data: [DONE]")
+        expect(tpuReducer.requestsHandled).toBe(1)
+
+        // D. Register 2 LAN 6ms-RTT AtLevel>=3 split peers -> @split@tier:measured-bare-metal admits!
+        await Effect.runPromise(
+          Effect.gen(function*() {
+            for (const [id, node] of [
+              ["split-lan-s0", wanPylon1],
+              ["split-lan-s1", wanPylon2]
+            ] as const) {
+              yield* meshService.upsertSwarmPylon({
+                pylonId: id,
+                endpointUrl: `${node.url}/split-lan/v1/chat/completions`,
+                region: "lan-rack-1",
+                healthy: true,
+                atLevel: 3,
+                zdrCapable: false,
+                pylonXpLevel: 5,
+                strikes: 0,
+                maxCtxTokens: 65_536,
+                productMask: PYLON_PROD_MASK_DENSE_SPLIT,
+                swarmMode: "S2_split",
+                rttMs: 6,
+                estimatedTtftMs: 90,
+                modelMerkleRoot: CANONICAL_MERKLE_ROOT
+              })
+            }
+          })
+        )
+        const lanSplitRes = await handler(
+          new Request("https://openagents.test/api/mesh/v1/chat/completions", {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: makeWorkOsBearer("wos_moa_user")
+            },
+            body: JSON.stringify({
+              model: "psionic-qwen4@split@tier:measured-bare-metal",
+              messages: [{ role: "user", content: "Run low-RTT LAN dense_split" }]
+            })
+          })
+        )
+        expect(lanSplitRes.status).toBe(200)
+        expect(lanSplitRes.headers.get("x-oa-backend")).toBe("split-lan-s0")
+        expect(lanSplitRes.headers.get("x-openagents-served-tier")).toBe("bare-metal")
+      } finally {
+        await dispose()
+      }
+    },
+    20_000
+  )
 })

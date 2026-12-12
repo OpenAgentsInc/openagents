@@ -112,6 +112,50 @@ export const US_SUSTAINED_HIGH_LOAD_SEC = 60
 export const FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT = 80
 export const FLEET_P0_SWARM_MIN_XP_LEVEL = 2
 export const FLEET_P0_SWARM_MAX_TTFT_MS = 600
+export const HSM_STAGES_MIN = 2
+export const HSM_STAGES_MAX = 8
+export const HSM_P0_MAX_RTT_MS = 15
+export const HSM_BATCH_MAX_RTT_MS = 80
+export const HSM_MIN_SPLIT_PARAMS_B = 70
+export const PYLON_PROD_DENSE_SPLIT = "psionic.cluster.inference.pooled.dense_split" as const
+export const PYLON_PROD_SPARSE_EXPERT = "psionic.cluster.inference.pooled.sparse_expert" as const
+
+export type ModeS2SplitProduct = typeof PYLON_PROD_DENSE_SPLIT | typeof PYLON_PROD_SPARSE_EXPERT
+
+export type ModeS2SplitAdmitVerdict =
+  | "ok"
+  | "refuse_bad_input"
+  | "refuse_bad_stages"
+  | "refuse_bad_layers"
+  | "refuse_fits_single_node"
+  | "refuse_high_rtt_use_moa"
+  | "refuse_p0_rtt_exceeded"
+  | "refuse_unverified_stage"
+  | "refuse_private_scope"
+  | "refuse_tier_downgrade"
+  | "refuse_stage_not_ready"
+  | "refuse_priority"
+
+export interface ModeS2SplitStageAssignment {
+  readonly stageIndex: number
+  readonly pylonId: string
+  readonly endpointUrl: string
+  readonly layerStart: number
+  readonly layerEnd: number
+  readonly atLevel: FleetAtLevel
+  readonly rttMs: number
+}
+
+export interface ModeS2SplitPlan {
+  readonly ok: boolean
+  readonly verdict: ModeS2SplitAdmitVerdict
+  readonly productId: ModeS2SplitProduct
+  readonly topologyGen: number
+  readonly maxHopRttMs: number
+  readonly totalLayers: number
+  readonly stages: ReadonlyArray<ModeS2SplitStageAssignment>
+  readonly reason: string
+}
 
 export type FleetAdmitVerdict =
   | "ok"
@@ -163,6 +207,11 @@ export interface FleetRouterSelectInput {
   readonly requestedLoraId?: string | undefined
   readonly priority?: FleetRequestPriority | undefined
   readonly preferredZone?: string | undefined
+  readonly modelParamsB?: number | undefined
+  readonly totalLayers?: number | undefined
+  readonly vramRequiredBytes?: number | undefined
+  readonly singleNodeVramBytes?: number | undefined
+  readonly preferredSplitProduct?: ModeS2SplitProduct | undefined
   readonly ownedNodes?: ReadonlyArray<FleetOwnedNodeCandidate> | undefined
   readonly swarmPylons?: ReadonlyArray<FleetPylonSwarmCandidate> | undefined
 }
@@ -174,10 +223,12 @@ export type FleetRouteErrorCode =
   | "private_host_unavailable"
   | "private_scope_refused"
   | "min_tier_unsatisfied"
+  | "split_rtt_refused"
 
 export interface FleetRoutePlan {
   readonly ok: boolean
   readonly candidates: ReadonlyArray<SelectedFleetCandidate>
+  readonly splitPlan?: ModeS2SplitPlan | undefined
   readonly asiaMode: AsiaSupervisorMode
   readonly spilloverActive: boolean
   readonly swarmOverflowActive?: boolean | undefined
@@ -325,6 +376,255 @@ export const inferSwarmModeOfCandidate = (peer: FleetPylonSwarmCandidate): Fleet
     return "S2_split"
   }
   return "S1_whole"
+}
+
+/**
+ * Pure `#authority` mirror of `hsm_admit_split_topology`
+ * (`psionic/lib/mesh/hybrid-split-moa.coax`, `OO-11` / `psionic#1242`).
+ */
+export const admitModeS2SplitTopology = (input: {
+  readonly priority: FleetRequestPriority
+  readonly modelParamsB: number
+  readonly vramRequiredBytes?: number | undefined
+  readonly singleNodeVramBytes?: number | undefined
+  readonly explicitSplitRequested?: boolean | undefined
+  readonly totalLayers: number
+  readonly maxHopRttMs: number
+  readonly reqIsPrivate: boolean
+  readonly reqRequireZdr: boolean
+  readonly reqMinAtLevel: FleetAtLevel
+  readonly stages: ReadonlyArray<{
+    readonly layerStart: number
+    readonly layerEnd: number
+    readonly verified: boolean
+    readonly privateAllowlisted: boolean
+    readonly atLevel: number
+    readonly zdrCapable: boolean
+    readonly ready: boolean
+  }>
+}): ModeS2SplitAdmitVerdict => {
+  if (
+    input.priority !== "P0_interactive_paid" &&
+    input.priority !== "P1_interactive_spillover" &&
+    input.priority !== "P2_surgical_lora_train"
+  ) {
+    return "refuse_priority"
+  }
+  if (!Number.isFinite(input.maxHopRttMs) || input.maxHopRttMs < 0) return "refuse_bad_input"
+  if (input.reqMinAtLevel < 1 || input.reqMinAtLevel > 4) return "refuse_bad_input"
+
+  const nStages = input.stages.length
+  if (nStages < HSM_STAGES_MIN || nStages > HSM_STAGES_MAX) return "refuse_bad_stages"
+  if (input.totalLayers < nStages || input.totalLayers > 128) return "refuse_bad_layers"
+
+  const exceedsSingleVram =
+    input.vramRequiredBytes !== undefined &&
+    input.singleNodeVramBytes !== undefined &&
+    input.vramRequiredBytes > input.singleNodeVramBytes
+  if (
+    input.explicitSplitRequested !== true &&
+    input.modelParamsB < HSM_MIN_SPLIT_PARAMS_B &&
+    !exceedsSingleVram
+  ) {
+    return "refuse_fits_single_node"
+  }
+
+  if (input.maxHopRttMs >= HSM_BATCH_MAX_RTT_MS) return "refuse_high_rtt_use_moa"
+  if (input.priority === "P0_interactive_paid" && input.maxHopRttMs >= HSM_P0_MAX_RTT_MS) {
+    return "refuse_p0_rtt_exceeded"
+  }
+
+  let expectedStart = 0
+  for (const st of input.stages) {
+    if (st.layerStart !== expectedStart || st.layerEnd <= st.layerStart) {
+      return "refuse_bad_layers"
+    }
+    expectedStart = st.layerEnd
+  }
+  if (expectedStart !== input.totalLayers) return "refuse_bad_layers"
+
+  const effectiveMinAt: number = input.reqRequireZdr ? 4 : input.reqMinAtLevel
+  for (const st of input.stages) {
+    if (!st.verified) return "refuse_unverified_stage"
+    if (input.reqIsPrivate && !st.privateAllowlisted) return "refuse_private_scope"
+    if (st.atLevel < effectiveMinAt || st.atLevel > 4) return "refuse_tier_downgrade"
+    if (input.reqRequireZdr && !st.zdrCapable) return "refuse_tier_downgrade"
+    if (!st.ready) return "refuse_stage_not_ready"
+  }
+  return "ok"
+}
+
+export const planModeS2SplitRoute = (input: {
+  readonly candidates: ReadonlyArray<FleetPylonSwarmCandidate>
+  readonly priority: FleetRequestPriority
+  readonly reqIsPrivate: boolean
+  readonly reqRequireZdr: boolean
+  readonly reqMinAtLevel: FleetAtLevel
+  readonly estimatedPromptTokens: number
+  readonly expectedModelMerkleRoot?: string | undefined
+  readonly modelParamsB?: number | undefined
+  readonly vramRequiredBytes?: number | undefined
+  readonly singleNodeVramBytes?: number | undefined
+  readonly totalLayers?: number | undefined
+  readonly explicitSplitRequested?: boolean | undefined
+  readonly preferredProduct?: ModeS2SplitProduct | undefined
+  readonly topologyGen?: number | undefined
+}): ModeS2SplitPlan => {
+  const totalLayers = Math.max(HSM_STAGES_MIN, Math.min(128, Math.trunc(input.totalLayers ?? 64)))
+  const modelParamsB = input.modelParamsB ?? HSM_MIN_SPLIT_PARAMS_B
+  const topologyGen = Math.max(1, Math.trunc(input.topologyGen ?? 1))
+  const wantProduct: ModeS2SplitProduct = input.preferredProduct ?? PYLON_PROD_DENSE_SPLIT
+  const wantMask =
+    wantProduct === PYLON_PROD_SPARSE_EXPERT
+      ? PYLON_PROD_MASK_SPARSE_EXPERT
+      : PYLON_PROD_MASK_DENSE_SPLIT
+
+  const healthySplitPeers = input.candidates.filter((p) => {
+    if (!p.healthy || p.strikes !== 0) return false
+    if (input.estimatedPromptTokens > p.maxCtxTokens) return false
+    if (
+      input.expectedModelMerkleRoot !== undefined &&
+      input.expectedModelMerkleRoot.length > 0 &&
+      p.modelMerkleRoot !== input.expectedModelMerkleRoot
+    ) {
+      return false
+    }
+    const hasSplitProduct =
+      (p.productMask & wantMask) !== 0 ||
+      (p.productMask & (PYLON_PROD_MASK_DENSE_SPLIT | PYLON_PROD_MASK_SPARSE_EXPERT)) !== 0 ||
+      p.swarmMode === "S2_split"
+    return hasSplitProduct
+  })
+
+  if (healthySplitPeers.length < HSM_STAGES_MIN) {
+    return {
+      ok: false,
+      verdict: "refuse_bad_stages",
+      productId: wantProduct,
+      topologyGen,
+      maxHopRttMs: 0,
+      totalLayers,
+      stages: [],
+      reason: `Mode S2 split requires at least ${HSM_STAGES_MIN} healthy split-capable Pylons (found ${healthySplitPeers.length}).`
+    }
+  }
+
+  const effectiveMinAt = input.reqRequireZdr ? 4 : input.reqMinAtLevel
+  const tierQualified = healthySplitPeers.filter(
+    (p) => p.atLevel >= effectiveMinAt && (!input.reqRequireZdr || p.zdrCapable)
+  )
+  if (tierQualified.length < HSM_STAGES_MIN) {
+    return {
+      ok: false,
+      verdict: "refuse_tier_downgrade",
+      productId: wantProduct,
+      topologyGen,
+      maxHopRttMs: 0,
+      totalLayers,
+      stages: [],
+      reason: `Uniform AtLevel >= ${effectiveMinAt} failed across Mode S2 split stages (only ${tierQualified.length} of ${healthySplitPeers.length} Pylons qualify).`
+    }
+  }
+
+  // Sort by lowest inter-stage RTT first (unknown RTT treated as 999 ms fail-closed!), then highest XP
+  const sorted = [...tierQualified].sort((a, b) => {
+    const rttA = a.rttMs ?? 999
+    const rttB = b.rttMs ?? 999
+    if (rttA !== rttB) return rttA - rttB
+    return b.pylonXpLevel - a.pylonXpLevel
+  })
+
+  const rttLimit =
+    input.priority === "P0_interactive_paid" ? HSM_P0_MAX_RTT_MS : HSM_BATCH_MAX_RTT_MS
+  const lowRttPeers = sorted.filter((p) => (p.rttMs ?? 999) < rttLimit)
+  const chosenPeers =
+    lowRttPeers.length >= HSM_STAGES_MIN
+      ? lowRttPeers.slice(0, Math.min(HSM_STAGES_MAX, lowRttPeers.length))
+      : sorted.slice(0, HSM_STAGES_MIN)
+
+  const maxHopRttMs = chosenPeers.reduce((acc, p) => Math.max(acc, p.rttMs ?? 999), 0)
+  const nStages = chosenPeers.length
+  const baseLayers = Math.floor(totalLayers / nStages)
+  const remainder = totalLayers % nStages
+  let cursor = 0
+  const stages: Array<ModeS2SplitStageAssignment> = chosenPeers.map((p, idx) => {
+    const span = baseLayers + (idx < remainder ? 1 : 0)
+    const layerStart = cursor
+    const layerEnd = cursor + span
+    cursor = layerEnd
+    return {
+      stageIndex: idx,
+      pylonId: p.pylonId,
+      endpointUrl: p.endpointUrl,
+      layerStart,
+      layerEnd,
+      atLevel: p.atLevel,
+      rttMs: p.rttMs ?? 999
+    }
+  })
+
+  const resolvedProduct: ModeS2SplitProduct = chosenPeers.every(
+    (p) => (p.productMask & PYLON_PROD_MASK_SPARSE_EXPERT) !== 0
+  )
+    ? input.preferredProduct === PYLON_PROD_DENSE_SPLIT
+      ? PYLON_PROD_DENSE_SPLIT
+      : PYLON_PROD_SPARSE_EXPERT
+    : PYLON_PROD_DENSE_SPLIT
+
+  const verdict = admitModeS2SplitTopology({
+    priority: input.priority,
+    modelParamsB,
+    vramRequiredBytes: input.vramRequiredBytes,
+    singleNodeVramBytes: input.singleNodeVramBytes,
+    explicitSplitRequested: input.explicitSplitRequested,
+    totalLayers,
+    maxHopRttMs,
+    reqIsPrivate: input.reqIsPrivate,
+    reqRequireZdr: input.reqRequireZdr,
+    reqMinAtLevel: input.reqMinAtLevel,
+    stages: stages.map((st, idx) => {
+      const peer = chosenPeers[idx]!
+      return {
+        layerStart: st.layerStart,
+        layerEnd: st.layerEnd,
+        verified: peer.healthy && peer.strikes === 0,
+        privateAllowlisted: !input.reqIsPrivate,
+        atLevel: peer.atLevel,
+        zdrCapable: peer.zdrCapable,
+        ready: peer.healthy
+      }
+    })
+  })
+
+  if (verdict !== "ok") {
+    const reason =
+      verdict === "refuse_high_rtt_use_moa"
+        ? `Mode S2 split refused fail-closed: max inter-stage hop RTT ${maxHopRttMs}ms >= ${HSM_BATCH_MAX_RTT_MS}ms WAN ceiling (use Mode S3 model: "mesh-moa").`
+        : verdict === "refuse_p0_rtt_exceeded"
+          ? `Mode S2 P0 interactive split refused fail-closed: max inter-stage hop RTT ${maxHopRttMs}ms >= ${HSM_P0_MAX_RTT_MS}ms interactive ceiling.`
+          : `Mode S2 split refused fail-closed (${verdict}).`
+    return {
+      ok: false,
+      verdict,
+      productId: resolvedProduct,
+      topologyGen,
+      maxHopRttMs,
+      totalLayers,
+      stages: [],
+      reason
+    }
+  }
+
+  return {
+    ok: true,
+    verdict: "ok",
+    productId: resolvedProduct,
+    topologyGen,
+    maxHopRttMs,
+    totalLayers,
+    stages,
+    reason: `Admitted ${nStages}-stage ${resolvedProduct} (maxHopRttMs=${maxHopRttMs}ms, uniform AtLevel>=${effectiveMinAt}).`
+  }
 }
 
 export const shouldAsiaSpillover = (input: {
@@ -1055,14 +1355,20 @@ export class OaFleetRouter {
           return false
         }
         const peerMode = inferSwarmModeOfCandidate(meta)
-        if (explicitMode !== null && peerMode !== explicitMode) return false
+        if (explicitMode === "S3_moa") {
+          // Mode S3 fans out concurrently across independent Mode S1 (whole-request) Pylons;
+          // high WAN RTT (>= 80ms) is explicitly welcome because there are 0 per-token WAN hops.
+          if (peerMode === "S2_split") return false
+        } else if (explicitMode !== null && peerMode !== explicitMode) {
+          return false
+        }
         const merkleOk =
           expectedMerkle === undefined ||
           expectedMerkle.length === 0 ||
           meta.modelMerkleRoot === expectedMerkle
         return (
           swarmPeerAdmitsTurn({
-            swarmMode: peerMode,
+            swarmMode: explicitMode === "S3_moa" ? "S3_moa" : peerMode,
             explicitModeRequested: explicitMode !== null,
             isTpuOverflow,
             priority,
@@ -1111,7 +1417,74 @@ export class OaFleetRouter {
         }) === "ok"
     )
 
-    // 2. Explicit Swarm Mode (`@split`, `@moa`, `mesh-moa`) -> PLANE_3_PYLON_SWARM only.
+    // 2. Mode S2 Hybrid Stage/Expert Split (`@split` or `>= 70B` model exceeding single node)
+    const wantsModeS2Split =
+      explicitMode === "S2_split" ||
+      ((input.modelParamsB ?? 0) >= HSM_MIN_SPLIT_PARAMS_B &&
+        explicitMode === null &&
+        (input.swarmPylons?.length ?? 0) >= HSM_STAGES_MIN)
+    if (wantsModeS2Split) {
+      const splitPlan = planModeS2SplitRoute({
+        candidates: input.swarmPylons ?? [],
+        priority,
+        reqIsPrivate: isPrivate,
+        reqRequireZdr,
+        reqMinAtLevel,
+        estimatedPromptTokens: input.estimatedPromptTokens,
+        expectedModelMerkleRoot: expectedMerkle,
+        modelParamsB: input.modelParamsB,
+        vramRequiredBytes: input.vramRequiredBytes,
+        singleNodeVramBytes: input.singleNodeVramBytes,
+        totalLayers: input.totalLayers,
+        explicitSplitRequested: explicitMode === "S2_split",
+        preferredProduct: input.preferredSplitProduct
+      })
+      if (!splitPlan.ok) {
+        const isRttRefusal =
+          splitPlan.verdict === "refuse_high_rtt_use_moa" ||
+          splitPlan.verdict === "refuse_p0_rtt_exceeded"
+        return {
+          ok: false,
+          candidates: [],
+          splitPlan,
+          asiaMode: this.asiaMode,
+          spilloverActive: false,
+          errorCode: isRttRefusal ? "split_rtt_refused" : "min_tier_unsatisfied",
+          errorStatus: 422,
+          errorMessage: splitPlan.reason
+        }
+      }
+      const byId = new Map(swarmConfigs.map((cfg) => [cfg.id, cfg]))
+      const stageConfigs = splitPlan.stages
+        .map((st) => byId.get(st.pylonId))
+        .filter((cfg): cfg is FleetBackendConfig => cfg !== undefined)
+      const stageCandidates: Array<SelectedFleetCandidate> = stageConfigs.map((cfg, idx) => {
+        const st = this.states.get(cfg.id) ?? makeFreshState(cfg.maxSlots)
+        const { servedTier, teeHeaderValue } = this.resolveServedTierAndHeader(
+          cfg,
+          input.effectiveMinTier
+        )
+        return {
+          plane: 3,
+          backend: cfg,
+          servedTier,
+          teeHeaderValue,
+          tokenLoadRatio: this.computeTokenLoadRatio(cfg, st),
+          estimatedWaitMs: this.computeWaitMs(cfg, st, input.requestedLoraId),
+          stickyHit: idx === 0,
+          routeReason: "pylon_explicit_mode"
+        }
+      })
+      return {
+        ok: true,
+        candidates: stageCandidates,
+        splitPlan,
+        asiaMode: this.asiaMode,
+        spilloverActive: false
+      }
+    }
+
+    // 2b. Explicit Mode S3 (`@moa`, `mesh-moa`) -> PLANE_3_PYLON_SWARM independent Mode S1 Pylons.
     if (explicitMode !== null) {
       const directModeSwarm = filterSwarmPool(false)
       if (directModeSwarm.length > 0) {

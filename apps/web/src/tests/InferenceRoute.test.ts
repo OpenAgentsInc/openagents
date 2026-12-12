@@ -1201,4 +1201,32 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       await dispose()
     }
   })
+
+  it("normalizes mesh-moa, @moa, @split, moa_fanout, and model_params_b selectors for Mode S2/S3 routing (OO-11)", () => {
+    const moa = normalizeInferenceRequestBody({
+      model: "mesh-moa",
+      moa_fanout: 4,
+      messages: [{ role: "user", content: "consensus query" }]
+    })
+    expect(moa.ok).toBe(true)
+    if (moa.ok) {
+      expect(moa.value.explicitSwarmMode).toBe("S3_moa")
+      expect(moa.value.moaFanout).toBe(4)
+      expect(moa.value.upstreamTarget).toBe("psionic_fleet")
+      expect(moa.value.upstreamBody["moa_fanout"]).toBeUndefined()
+    }
+
+    const split70 = normalizeInferenceRequestBody({
+      model: "psionic-qwen4@split@tier:measured-bare-metal",
+      extra_body: { model_params_b: 70 },
+      messages: [{ role: "user", content: "split query" }]
+    })
+    expect(split70.ok).toBe(true)
+    if (split70.ok) {
+      expect(split70.value.explicitSwarmMode).toBe("S2_split")
+      expect(split70.value.modelParamsB).toBe(70)
+      expect(split70.value.minAtLevel).toBe(3)
+      expect(split70.value.upstreamTarget).toBe("psionic_fleet")
+    }
+  })
 })

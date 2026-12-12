@@ -60,6 +60,13 @@ import {
   type ParsedInferenceUsage
 } from "../lib/inferenceUpstreamDispatch.ts"
 import {
+  buildMoaCompletionJsonPayload,
+  buildMoaSseByteStream,
+  executeMeshMoaTurnEffect,
+  formatMoaOaTimingHeader,
+  type MoaExecVerifierFn
+} from "../lib/meshMoaCoordinator.ts"
+import {
   buildFleetBackendsFromEnv,
   computePrefixAffinityKey,
   deriveTenantCacheSalt,
@@ -361,6 +368,8 @@ export interface NormalizedInferenceRequest {
   readonly requireZdr: boolean
   readonly requestedLoraId?: string | undefined
   readonly requestedPriority?: FleetRequestPriority | undefined
+  readonly moaFanout?: number | undefined
+  readonly modelParamsB?: number | undefined
 }
 
 export interface NormalizedCompletionsRequest {
@@ -382,6 +391,8 @@ export interface NormalizedCompletionsRequest {
   readonly requireZdr: boolean
   readonly requestedLoraId?: string | undefined
   readonly requestedPriority?: FleetRequestPriority | undefined
+  readonly moaFanout?: number | undefined
+  readonly modelParamsB?: number | undefined
 }
 
 const stripInlineImagesForTextOnlyUpstream = (
@@ -676,6 +687,19 @@ export const normalizeInferenceRequestBody = (
     rawPriority === "P3_offline_eval_rsi"
       ? rawPriority
       : undefined
+  const rawMoaFanout = extraBodyRec?.["moa_fanout"] ?? rec["moa_fanout"]
+  const moaFanout =
+    typeof rawMoaFanout === "number" && Number.isFinite(rawMoaFanout) && rawMoaFanout >= 2
+      ? Math.trunc(rawMoaFanout)
+      : undefined
+  const rawModelParamsB = extraBodyRec?.["model_params_b"] ?? rec["model_params_b"]
+  const inferredParamsMatch = requestedModel.match(/(?:^|[-_/])(\d{2,4})b(?:$|[-_/])/i)
+  const modelParamsB =
+    typeof rawModelParamsB === "number" && Number.isFinite(rawModelParamsB) && rawModelParamsB > 0
+      ? Math.trunc(rawModelParamsB)
+      : inferredParamsMatch?.[1] !== undefined
+        ? Number.parseInt(inferredParamsMatch[1], 10)
+        : undefined
   const stream = rec["stream"] === true
   const rawCap =
     typeof rec["max_tokens"] === "number" && Number.isFinite(rec["max_tokens"])
@@ -697,7 +721,9 @@ export const normalizeInferenceRequestBody = (
       key === "zdr" ||
       key === "prompt_tokens_hint" ||
       key === "web_search" ||
-      key === "web_search_query"
+      key === "web_search_query" ||
+      key === "moa_fanout" ||
+      key === "model_params_b"
     ) {
       continue
     }
@@ -777,7 +803,9 @@ export const normalizeInferenceRequestBody = (
           : "vertex",
       requireZdr,
       ...(requestedLoraId !== undefined ? { requestedLoraId } : {}),
-      ...(requestedPriority !== undefined ? { requestedPriority } : {})
+      ...(requestedPriority !== undefined ? { requestedPriority } : {}),
+      ...(moaFanout !== undefined ? { moaFanout } : {}),
+      ...(modelParamsB !== undefined ? { modelParamsB } : {})
     }
   }
 }
@@ -984,6 +1012,8 @@ export interface InferenceRoutesOptions {
   readonly freeTierRateLimiter?: FreeTierRateLimiter | undefined
   readonly freeTierMaxRequestsPerMinute?: number | undefined
   readonly dispatchSwarmCandidate?: DispatchSwarmCandidateFn | undefined
+  readonly moaExecVerifier?: MoaExecVerifierFn | undefined
+  readonly moaHedgeDelayMs?: number | undefined
   readonly enableFleetHealthPolling?: boolean | undefined
   readonly fleetHealthPollIntervalMs?: number | undefined
   readonly onTimingSample?: ((sample: InferenceSplitTiming) => void) | undefined
@@ -1416,32 +1446,32 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             )
           }
 
-          const fleetPlan = isPsionicRoute
-            ? fleetRouter.selectRoutePlan({
-                requireTee,
-                requireZdr,
-                isPrivate: effectiveIsPrivate,
-                preferOwned: effectivePreferOwned,
-                targetPrivateHostId,
-                accountId: principal.accountId,
-                effectiveMinTier: normalized.value.effectiveMinTier,
-                minAtLevel: normalized.value.minAtLevel,
-                explicitSwarmMode: normalized.value.explicitSwarmMode,
-                expectedModelMerkleRoot: env["OA_PSIONIC_MODEL_MERKLE_ROOT"],
-                estimatedPromptTokens,
-                affinityKey: computePrefixAffinityKey({
-                  tenantSalt: psionicCacheSalt,
-                  body: upstreamBodyForDispatch,
-                  conversationHint
-                }),
-                modelFamily: normalized.value.modelFamily,
-                requestedLoraId: normalized.value.requestedLoraId,
-                priority: normalized.value.requestedPriority,
-                preferredZone,
-                ownedNodes: dynamicOwnedNodes,
-                swarmPylons: dynamicSwarmPylons
-              })
-            : null
+          const fleetSelectInput = {
+            requireTee,
+            requireZdr,
+            isPrivate: effectiveIsPrivate,
+            preferOwned: effectivePreferOwned,
+            targetPrivateHostId,
+            accountId: principal.accountId,
+            effectiveMinTier: normalized.value.effectiveMinTier,
+            minAtLevel: normalized.value.minAtLevel,
+            explicitSwarmMode: normalized.value.explicitSwarmMode,
+            expectedModelMerkleRoot: env["OA_PSIONIC_MODEL_MERKLE_ROOT"],
+            estimatedPromptTokens,
+            affinityKey: computePrefixAffinityKey({
+              tenantSalt: psionicCacheSalt,
+              body: upstreamBodyForDispatch,
+              conversationHint
+            }),
+            modelFamily: normalized.value.modelFamily,
+            requestedLoraId: normalized.value.requestedLoraId,
+            priority: normalized.value.requestedPriority,
+            preferredZone,
+            modelParamsB: normalized.value.modelParamsB,
+            ownedNodes: dynamicOwnedNodes,
+            swarmPylons: dynamicSwarmPylons
+          }
+          const fleetPlan = isPsionicRoute ? fleetRouter.selectRoutePlan(fleetSelectInput) : null
 
           if (isPsionicRoute && fleetPlan && !fleetPlan.ok) {
             const status =
@@ -1476,6 +1506,155 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           const upstreamBodyText = JSON.stringify(upstreamBodyForDispatch)
           const dispatchStartMs = performance.now()
           const gatewayMs = Math.max(0, dispatchStartMs - gatewayStartMs)
+
+          // Mode S3 (`model: "mesh-moa"` / `@moa`): parallel whole-request fan-out across
+          // independent Mode S1 Pylons (0 per-token WAN stalls) + deterministic arbiter / hedged reducer.
+          if (isPsionicRoute && fleetPlan && normalized.value.explicitSwarmMode === "S3_moa") {
+            const reducerPlan = fleetRouter.selectRoutePlan({
+              ...fleetSelectInput,
+              explicitSwarmMode: null
+            })
+            const topXpPylons = [...fleetPlan.candidates].sort(
+              (a, b) =>
+                (b.backend.pylonMeta?.pylonXpLevel ?? 0) -
+                (a.backend.pylonMeta?.pylonXpLevel ?? 0)
+            )
+            const reducerSeen = new Set<string>()
+            const reducerCandidates = [
+              ...(reducerPlan.ok ? reducerPlan.candidates : []),
+              ...topXpPylons
+            ].filter((c) => {
+              if (reducerSeen.has(c.backend.id)) return false
+              reducerSeen.add(c.backend.id)
+              return true
+            })
+
+            const moaOutcome = yield* executeMeshMoaTurnEffect({
+              fanoutCandidates: fleetPlan.candidates,
+              reducerCandidates,
+              upstreamBody: upstreamBodyForDispatch,
+              modelId: normalized.value.rawBaseModel || normalized.value.model,
+              stream: normalized.value.stream,
+              fanoutCount: normalized.value.moaFanout,
+              hedgeDelayMs: options?.moaHedgeDelayMs,
+              fetchImpl,
+              signal: controller.signal,
+              cacheSalt: psionicCacheSalt,
+              ...(isPlaygroundZdr ? { extraHeaders: { "x-oa-playground-zdr": "1" } } : {}),
+              dispatchSwarmCandidate: options?.dispatchSwarmCandidate,
+              execVerifier: options?.moaExecVerifier
+            }).pipe(Effect.result)
+
+            if (moaOutcome._tag === "Failure") {
+              controller.abort()
+              return yield* jsonResponse(
+                { error: moaOutcome.failure.message, code: moaOutcome.failure.code },
+                moaOutcome.failure.status
+              )
+            }
+
+            const moaRes = moaOutcome.success
+            if (!meshPrivacyTierSatisfies(moaRes.servedTier, normalized.value.effectiveMinTier)) {
+              controller.abort()
+              return yield* jsonResponse(
+                {
+                  error: `Requested minimum privacy tier "${normalized.value.effectiveMinTier}" exceeds mesh-moa served tier "${moaRes.servedTier}".`,
+                  code: "min_tier_unsatisfied",
+                  requiredTier: normalized.value.effectiveMinTier,
+                  availableTier: moaRes.servedTier
+                },
+                422
+              )
+            }
+
+            if (meterCredits && !isFreeTier && creditLedger && moaRes.usage) {
+              const costMicros = computeInferenceCostMicros({
+                model: normalized.value.model,
+                inputTokens: moaRes.usage.inputTokens,
+                outputTokens: moaRes.usage.outputTokens,
+                cachedInputTokens: moaRes.usage.cachedInputTokens
+              })
+              if (costMicros > 0) {
+                yield* creditLedger
+                  .deduct({
+                    accountId: billingAccountId,
+                    ...(billingTeamId
+                      ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                      : {}),
+                    amountMicros: costMicros,
+                    reason: `inference:${normalized.value.model}`,
+                    model: normalized.value.model,
+                    inputTokens: moaRes.usage.inputTokens,
+                    outputTokens: moaRes.usage.outputTokens,
+                    cachedTokens: moaRes.usage.cachedInputTokens
+                  })
+                  .pipe(Effect.ignore)
+              }
+            }
+
+            const completionId = `chatcmpl-moa-${crypto.randomUUID().slice(0, 12)}`
+            const baseTiming = injectPlaneIntoOaTiming(
+              formatOaTimingHeader({
+                gatewayMs,
+                upstreamConnectMs: moaRes.elapsedMs,
+                queueWaitMs: 0,
+                ttftMs: moaRes.elapsedMs,
+                itlP50Ms: 0,
+                itlP99Ms: 0,
+                backendId: moaRes.winnerBackendId
+              }),
+              3
+            )
+            const moaTimingHeader = formatMoaOaTimingHeader({
+              baseTimingHeader: baseTiming,
+              fanoutCount: moaRes.fanoutCount,
+              arbiter: moaRes.arbiter
+            })
+            const moaHeaders: Record<string, string> = {
+              "cache-control": "no-store, private",
+              "x-content-type-options": "nosniff",
+              "x-openagents-min-tier": normalized.value.effectiveMinTier,
+              "x-openagents-served-tier": moaRes.servedTier,
+              "x-oa-backend": moaRes.winnerBackendId,
+              "x-oa-fleet-backend": moaRes.winnerBackendId,
+              "x-oa-plane": "3",
+              "x-oa-timing": moaTimingHeader,
+              "x-oa-moa-arbiter": moaRes.arbiter,
+              "x-oa-moa-fanout": String(moaRes.fanoutCount),
+              ...(moaRes.teeHeaderValue !== null
+                ? { "x-openagents-tee": moaRes.teeHeaderValue }
+                : {})
+            }
+
+            if (normalized.value.stream) {
+              return HttpServerResponse.stream(
+                buildMoaSseByteStream({
+                  result: moaRes,
+                  completionId,
+                  timingHeader: moaTimingHeader
+                }),
+                {
+                  status: 200,
+                  headers: {
+                    ...moaHeaders,
+                    "content-type": "text/event-stream; charset=utf-8",
+                    "x-accel-buffering": "no"
+                  }
+                }
+              )
+            }
+
+            return HttpServerResponse.text(
+              JSON.stringify(buildMoaCompletionJsonPayload(moaRes, completionId)),
+              {
+                status: 200,
+                headers: {
+                  ...moaHeaders,
+                  "content-type": "application/json; charset=utf-8"
+                }
+              }
+            )
+          }
 
           let activeLease: InflightTurnLease | null = null
           let effectiveServedTier: MeshPrivacyTier = servedTier
