@@ -82,6 +82,28 @@
               </div>
             </div>
 
+            <div id="ai-rating-group" class="control-group">
+              <div class="card-row">
+                <label for="ai-elo-slider" class="ctrl-label">AI Rating</label>
+                <span id="ai-elo-badge" class="elo-badge elo-casual">1200 · Club Player</span>
+              </div>
+              <input
+                id="ai-elo-slider"
+                class="elo-slider"
+                type="range"
+                min="200"
+                max="2400"
+                step="100"
+                value="1200"
+                aria-label="AI Opponent Rating"
+              />
+              <div class="slider-scale">
+                <span>200 · Dumb</span>
+                <span>1200 · Club</span>
+                <span>2400 · Max</span>
+              </div>
+            </div>
+
             <div class="control-group">
               <label class="ctrl-label">Board Preset</label>
               <div class="segmented compact">

@@ -16,7 +16,7 @@ import {
   type ChessMove,
   type ChessState
 } from "./chess/engine.ts"
-import { chooseAiMove } from "./chess/ai.ts"
+import { DEFAULT_AI_ELO, chooseAiMove, getAiTierInfo } from "./chess/ai.ts"
 import { getCompiledDemo } from "./chess/demo.ts"
 import { ChessSceneController } from "./scene/ChessScene.ts"
 import { Board2DController } from "./ui/Board2D.ts"
@@ -56,6 +56,9 @@ const main = async (): Promise<void> => {
   const btnPlayAi = byId<HTMLButtonElement>("play-ai")
   const btnPlayLocal = byId<HTMLButtonElement>("play-local")
   const btnPlaySim = byId<HTMLButtonElement>("play-sim")
+  const aiRatingGroup = byId<HTMLDivElement>("ai-rating-group")
+  const aiEloSlider = byId<HTMLInputElement>("ai-elo-slider")
+  const aiEloBadge = byId<HTMLSpanElement>("ai-elo-badge")
   const btnPresetStandard = byId<HTMLButtonElement>("preset-standard")
   const btnPresetMarch = byId<HTMLButtonElement>("preset-march")
   const btnPresetDuel = byId<HTMLButtonElement>("preset-duel")
@@ -86,6 +89,7 @@ const main = async (): Promise<void> => {
   let playMode: PlayMode = "ai"
   let preset: BoardPreset = "standard"
   let viewDim: ViewDimension = "3d"
+  let aiElo = DEFAULT_AI_ELO
 
   // Full game state stack (for Undo)
   let gameStack: ChessState[] = [createStandardChessState()]
@@ -212,6 +216,7 @@ const main = async (): Promise<void> => {
     btnUndo.disabled = gameStack.length <= 1
     btnSimToggle.classList.toggle("hidden", playMode !== "sim")
     btnSimToggle.textContent = simRunning ? "Pause Sim" : "Resume Sim"
+    aiRatingGroup.classList.toggle("hidden", playMode === "local")
 
     // Move history
     moveCountEl.textContent = `${st.history.length} ${st.history.length === 1 ? "move" : "moves"}`
@@ -253,7 +258,7 @@ const main = async (): Promise<void> => {
     aiTimer = window.setTimeout(() => {
       aiTimer = null
       const latest = currentGameState()
-      const move = chooseAiMove(latest, playMode === "sim" ? 2 : 2)
+      const move = chooseAiMove(latest, { elo: aiElo })
       if (!move) return
       executeFullGameMove(move)
     }, playMode === "sim" ? 560 : 320)
@@ -436,6 +441,19 @@ const main = async (): Promise<void> => {
 
   btnModeFull.addEventListener("click", () => setAppMode("full"))
   btnModeDemo.addEventListener("click", () => setAppMode("demo"))
+
+  const updateAiEloUi = (elo: number): void => {
+    aiElo = elo
+    const tier = getAiTierInfo(elo)
+    aiEloBadge.textContent = `${elo} · ${tier.label}`
+    aiEloBadge.className = `elo-badge elo-${tier.tone}`
+  }
+
+  aiEloSlider.addEventListener("input", () => {
+    const val = Number.parseInt(aiEloSlider.value, 10)
+    if (Number.isFinite(val)) updateAiEloUi(val)
+  })
+  updateAiEloUi(aiElo)
 
   btnPlayAi.addEventListener("click", () => setPlayMode("ai"))
   btnPlayLocal.addEventListener("click", () => setPlayMode("local"))

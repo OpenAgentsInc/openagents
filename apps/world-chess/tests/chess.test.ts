@@ -9,7 +9,7 @@ import {
   getLegalReach,
   parseSquare
 } from "../src/chess/engine.ts"
-import { chooseAiMove } from "../src/chess/ai.ts"
+import { chooseAiMove, getAiTierInfo } from "../src/chess/ai.ts"
 import { getCompiledDemo } from "../src/chess/demo.ts"
 
 describe("World Chess — Monarch Ascension Rules", () => {
@@ -116,9 +116,21 @@ describe("World Chess — Monarch Ascension Rules", () => {
       ],
       "white"
     )
-    const aiMove = chooseAiMove(state, 2)
+    const aiMove = chooseAiMove(state, { elo: 2400 })
     expect(aiMove).not.toBeNull()
     expect(aiMove!.ascendsKing).toBe(true)
     expect(getLegalMovesForSquare(state, aiMove!.from).some((m) => m.to === aiMove!.to)).toBe(true)
+  })
+
+  it("supports AI rating slider from 200 ELO (Chaos Beginner) to 2400 ELO (Grandmaster)", () => {
+    const state = createStandardChessState()
+    expect(getAiTierInfo(200).label).toBe("Chaos Beginner")
+    expect(getAiTierInfo(1200).label).toBe("Club Player")
+    expect(getAiTierInfo(2400).label).toBe("Grandmaster")
+
+    const dumbMove = chooseAiMove(state, { elo: 200 })
+    const gmMove = chooseAiMove(state, { elo: 2400 })
+    expect(dumbMove).not.toBeNull()
+    expect(gmMove).not.toBeNull()
   })
 })

@@ -329,6 +329,53 @@ body,
   color: var(--muted);
 }
 
+.elo-badge {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--surface-border);
+}
+
+.elo-dumb {
+  color: #9ae6b4;
+  background: rgba(72, 187, 120, 0.14);
+  border-color: rgba(72, 187, 120, 0.35);
+}
+
+.elo-casual {
+  color: var(--cyan);
+  background: rgba(56, 224, 255, 0.14);
+  border-color: rgba(56, 224, 255, 0.35);
+}
+
+.elo-strong {
+  color: var(--amber);
+  background: rgba(249, 182, 44, 0.14);
+  border-color: rgba(249, 182, 44, 0.38);
+}
+
+.elo-max {
+  color: var(--gold);
+  background: rgba(255, 223, 82, 0.18);
+  border-color: rgba(255, 223, 82, 0.5);
+}
+
+.elo-slider {
+  width: 100%;
+  accent-color: var(--cyan);
+  cursor: pointer;
+  height: 5px;
+  margin: 2px 0;
+}
+
+.slider-scale {
+  display: flex;
+  justify-content: space-between;
+  font-size: 10px;
+  color: var(--muted);
+}
+
 .btn-row {
   display: flex;
   gap: 6px;
