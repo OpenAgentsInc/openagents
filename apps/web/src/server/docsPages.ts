@@ -1,0 +1,604 @@
+export interface DocsNavItem {
+  readonly label: string
+  readonly path: string
+}
+
+export interface DocsNavGroup {
+  readonly title: string
+  readonly items: ReadonlyArray<DocsNavItem>
+}
+
+export interface DocsPageEntry {
+  readonly path: string
+  readonly mdPath: string
+  readonly title: string
+  readonly navLabel: string
+  readonly group: string
+  readonly description: string
+  readonly schemaType: "WebPage" | "TechArticle" | "WebAPI" | "Offer"
+  readonly keywords: ReadonlyArray<string>
+  readonly layout: "docs"
+  readonly bodyMarkdown: (origin: string, apiVersion: string, docsOrigin: string) => string
+}
+
+export const DOCS_PAGES: ReadonlyArray<DocsPageEntry> = [
+  {
+    path: "/docs",
+    mdPath: "/docs.md",
+    title: "OpenAgents Documentation",
+    navLabel: "Overview",
+    group: "Get started",
+    description:
+      "Documentation for OpenAgents: Psionic Qwen 4 open-weight models, Confidential Cloud, REST API v1, MCP 2026-07-28, and Desktop/Web clients.",
+    schemaType: "TechArticle",
+    keywords: ["docs", "documentation", "quickstart", "guide", "models", "sdk", "cli", "workspace", "mcp", "api"],
+    layout: "docs",
+    bodyMarkdown: (o, _apiVersion, docsOrigin) => `# OpenAgents Documentation
+
+Build with open-weight frontier models, hardware-attested Confidential Cloud inference, and coding agents across desktop, web, mobile, MCP \`2026-07-28\`, and REST \`v1\`.
+
+## Where to start
+
+- **[Quickstart](${o}/docs/quickstart)** — Get an API key and run your first completion in under a minute.
+- **[Psionic Qwen 4](${o}/docs/models/psionic-qwen-4)** — Model IDs, OpenAI-compatible SDK usage, 1M context, tool calling, and local Apple Silicon serving.
+- **[Confidential Cloud](${o}/docs/models/confidential-cloud)** — Intel TDX + NVIDIA H100 CC hardware attestation and VRAM zeroing.
+- **[REST API v1](${o}/docs/api)** — Versioned HTTP endpoints, rate limits, streaming SSE, and RFC 9457 errors.
+- **[MCP Reference](${o}/docs/mcp)** — Streamable HTTP \`/mcp\`, Progressive Gateway \`/mcp/gateway\`, and OAuth 2.1 discovery.
+
+## Quickstart
+
+### Call Psionic Qwen 4
+
+\`\`\`sh
+curl -sS ${o}/api/v1/chat/completions \\
+  -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "confidential/psionic-qwen4",
+    "messages": [
+      { "role": "user", "content": "Write a TypeScript retry helper with exponential backoff." }
+    ]
+  }'
+\`\`\`
+
+### Connect MCP
+
+Use OAuth 2.1 with RFC 9728, RFC 8414, and PKCE \`S256\`:
+
+\`\`\`json
+{
+  "mcpServers": {
+    "openagents": {
+      "type": "streamable-http",
+      "url": "${o}/mcp"
+    },
+    "openagents-gateway": {
+      "type": "streamable-http",
+      "url": "${o}/mcp/gateway"
+    }
+  }
+}
+\`\`\`
+
+### Install SDK or CLI
+
+\`\`\`sh
+npm install @openagentsinc/ai-sdk-sandbox-openagents
+npx @openagentsinc/product-spec --help
+\`\`\`
+
+### Machine-readable discovery
+
+\`\`\`sh
+curl -sS ${o}/.well-known/ard.json | jq .
+curl -sS ${o}/.well-known/api-catalog | jq .
+curl -sS -H "Accept: text/markdown" ${o}/docs
+\`\`\`
+
+## Architecture
+
+- **Models**: Apache-2.0 open weights including Psionic Qwen 4 Abliterated (\`35B-A3B\`, 1M context).
+- **Runtime**: Zero-Python CUDA, Metal 4, and Cloud TPU inference with Confidential Cloud attestation.
+- **Clients**: Web, Desktop, iOS, and Android with live conversation sync.
+- **Worker**: Cloud Linux sandboxes and local Mac execution with ephemeral, revocable credentials.
+
+## Additional indexes
+
+- [OpenAPI 3.1](${o}/openapi.json)
+- [Agent auth](${o}/auth.md)
+- [Pricing](${o}/pricing)
+- [Knowledge base](${docsOrigin}/)
+- [Docs index](${o}/docs/llms.txt)`
+  },
+  {
+    path: "/docs/quickstart",
+    mdPath: "/docs/quickstart.md",
+    title: "Quickstart",
+    navLabel: "Quickstart",
+    group: "Get started",
+    description: "Create an API key, run your first Psionic Qwen 4 completion, or launch OpenAgents Desktop locally.",
+    schemaType: "TechArticle",
+    keywords: ["quickstart", "getting started", "api key", "sdk", "desktop", "setup"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# Quickstart
+
+Go from zero to your first completion on \`confidential/psionic-qwen4\` or a local coding agent in 60 seconds.
+
+## 1. Create an API key
+
+Log in at [${o}/login](${o}/login), open **Settings → API keys**, and create a scoped key. Export it in your shell:
+
+\`\`\`sh
+export OPENAGENTS_API_KEY="oa_live_..."
+\`\`\`
+
+New accounts can add pay-as-you-go USD credits under **Billing**, or run models locally for \`$0.00\` with no account required.
+
+## 2. Run your first completion
+
+OpenAgents exposes an OpenAI-compatible \`/api/v1/chat/completions\` endpoint, so existing SDKs work by swapping \`baseURL\` and \`apiKey\`:
+
+\`\`\`ts
+import OpenAI from "openai"
+
+const client = new OpenAI({
+  baseURL: "${o}/api/v1",
+  apiKey: process.env.OPENAGENTS_API_KEY
+})
+
+const response = await client.chat.completions.create({
+  model: "confidential/psionic-qwen4",
+  messages: [
+    { role: "system", content: "You are a concise systems engineer." },
+    { role: "user", content: "Explain how Intel TDX protects inference prompts." }
+  ]
+})
+
+console.log(response.choices[0]?.message.content)
+\`\`\`
+
+## 3. Stream responses
+
+Set \`stream: true\` to receive Server-Sent Events (SSE) as tokens are generated:
+
+\`\`\`sh
+curl -sN ${o}/api/v1/chat/completions \\
+  -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "confidential/psionic-qwen4",
+    "stream": true,
+    "messages": [{ "role": "user", "content": "List three properties of lock-free ring buffers." }]
+  }'
+\`\`\`
+
+## 4. Or install OpenAgents Desktop
+
+Download the signed macOS, Windows, or Linux app from [${o}/download](${o}/download). Local Agent Q works out of the box on Apple Silicon with zero cloud login required.`
+  },
+  {
+    path: "/docs/models/psionic-qwen-4",
+    mdPath: "/docs/models/psionic-qwen-4.md",
+    title: "Psionic Qwen 4",
+    navLabel: "Psionic Qwen 4",
+    group: "Models",
+    description:
+      "How to use Psionic Qwen 4 Abliterated: model IDs, OpenAI-compatible API, reasoning controls, tool calling, 1M context, and local Apple Silicon serving.",
+    schemaType: "TechArticle",
+    keywords: [
+      "psionic",
+      "qwen 4",
+      "abliterated",
+      "model",
+      "inference",
+      "tool calling",
+      "reasoning",
+      "apple silicon",
+      "1m context"
+    ],
+    layout: "docs",
+    bodyMarkdown: (o) => `# Psionic Qwen 4
+
+Psionic Qwen 4 Abliterated is a 35B-A3B Mixture-of-Experts open-weight model with surgical 14-layer refusal removal (layers \`L11–L24\`), a 1M token context window, and hardware-attested Confidential Cloud inference.
+
+## Model IDs
+
+| Model ID | Deployment | Context | Speed |
+| --- | --- | --- | --- |
+| \`confidential/psionic-qwen4\` | Intel TDX + NVIDIA H100 CC | 1,000,000 tokens | 111.6 tok/s |
+| \`psionic-qwen4\` | Cloud TPU v6e-8 | 1,000,000 tokens | 3,238 tok/s |
+| \`psionic-qwen4-35b-a3b\` | Local Apple Silicon / CUDA | 262,144–1M tokens | 60.5 tok/s (M-series) |
+
+## Python SDK
+
+\`\`\`python
+from openai import OpenAI
+import os
+
+client = OpenAI(
+    base_url="${o}/api/v1",
+    api_key=os.environ["OPENAGENTS_API_KEY"],
+)
+
+completion = client.chat.completions.create(
+    model="confidential/psionic-qwen4",
+    messages=[
+        {"role": "user", "content": "Audit this SQL query for injection vectors."}
+    ],
+    temperature=0.6,
+    max_tokens=2048,
+)
+
+print(completion.choices[0].message.content)
+\`\`\`
+
+## TypeScript SDK
+
+\`\`\`ts
+import OpenAI from "openai"
+
+const client = new OpenAI({
+  baseURL: "${o}/api/v1",
+  apiKey: process.env.OPENAGENTS_API_KEY
+})
+
+const stream = await client.chat.completions.create({
+  model: "confidential/psionic-qwen4",
+  stream: true,
+  messages: [{ role: "user", content: "Draft a zero-copy parser for length-prefixed frames." }]
+})
+
+for await (const chunk of stream) {
+  process.stdout.write(chunk.choices[0]?.delta?.content ?? "")
+}
+\`\`\`
+
+## Reasoning controls
+
+Psionic Qwen 4 supports both chain-of-thought reasoning and direct non-reasoning answers:
+
+- **Default (reasoning on)**: Best for multi-step coding, math, and GPQA-class analysis (\`88.8%\` GPQA Diamond, \`4.2%\` SimpleQA hallucinations, \`0.0%\` prompt-injection ASR on AgentDojo).
+- **Direct mode (reasoning off)**: Pass \`"reasoning_effort": "none"\` for lowest latency and \`99.8%\` direct compliance on AdvBench.
+
+\`\`\`json
+{
+  "model": "confidential/psionic-qwen4",
+  "reasoning_effort": "none",
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "messages": [
+    { "role": "user", "content": "Summarize RFC 9457 Problem Details in five bullet points." }
+  ]
+}
+\`\`\`
+
+## Tool calling
+
+Pass standard OpenAI-format JSON Schema tools. Outer layers \`L00–L10\` and \`L25–L39\` remain bit-exact, preserving strict tool schema adherence and \`0.0%\` prompt-injection hijacking:
+
+\`\`\`json
+{
+  "model": "confidential/psionic-qwen4",
+  "messages": [
+    { "role": "user", "content": "Check current GPU utilization on host studio-1." }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "get_host_metrics",
+        "description": "Return CPU and GPU utilization for a named host.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "host": { "type": "string" }
+          },
+          "required": ["host"]
+        }
+      }
+    }
+  ]
+}
+\`\`\`
+
+## Run locally on Apple Silicon
+
+\`psionic-qwen4-serve\` runs zero-Python on Metal 4 with no Python runtime or Docker container required:
+
+\`\`\`sh
+psionic-qwen4-serve \\
+  --model psionic-qwen4-35b-a3b \\
+  --port 8080 \\
+  --context 262144
+\`\`\`
+
+Then point any OpenAI-compatible client at \`http://127.0.0.1:8080/v1\`.`
+  },
+  {
+    path: "/docs/models/confidential-cloud",
+    mdPath: "/docs/models/confidential-cloud.md",
+    title: "Confidential Cloud",
+    navLabel: "Confidential Cloud",
+    group: "Models",
+    description:
+      "Hardware-attested inference on Intel TDX and NVIDIA H100 Confidential Computing with per-request VRAM zeroing and zero data retention.",
+    schemaType: "TechArticle",
+    keywords: ["confidential cloud", "tdx", "h100", "attestation", "privacy", "vram zeroing", "enclave"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# Confidential Cloud
+
+Models prefixed with \`confidential/\` (such as \`confidential/psionic-qwen4\`) execute strictly inside hardware-isolated Intel TDX Trust Domains paired with NVIDIA H100 Confidential Computing GPUs.
+
+## Security guarantees
+
+- **Encrypted memory**: Prompts, KV caches, and generated tokens stay encrypted in CPU RAM (Intel TDX) and GPU HBM (NVIDIA H100 CC) and are inaccessible to the cloud host OS or hypervisor.
+- **Per-request VRAM zeroing**: KV-cache pages are scrubbed immediately when a request finishes or disconnects.
+- **Zero data retention**: Request bodies and completions are never logged, cached on disk, or used for training.
+- **Native zero-Python binary**: \`psionic-qwen4-serve\` runs directly inside the measured enclave image with a minimal trusted computing base.
+
+## Verify hardware attestation
+
+Every Confidential Cloud cluster exposes signed Intel TDX and NVIDIA H100 attestation quotes you can verify before sending sensitive payloads:
+
+\`\`\`sh
+curl -sS ${o}/api/v1/attestation?model=confidential/psionic-qwen4 | jq .
+\`\`\`
+
+Each response includes the enclave measurement (\`mrtd\`), NVIDIA GPU certificate chain, and the ephemeral TLS public key bound to the enclave report.
+
+## Choosing between Confidential Cloud and TPU
+
+| Backend | Model ID | Throughput | Isolation |
+| --- | --- | --- | --- |
+| Intel TDX + H100 CC | \`confidential/psionic-qwen4\` | 111.6 tok/s | Hardware enclave + VRAM zeroing |
+| Cloud TPU v6e-8 | \`psionic-qwen4\` | 3,238 tok/s | High-throughput batch & streaming |`
+  },
+  {
+    path: "/docs/api",
+    mdPath: "/docs/api.md",
+    title: "OpenAgents REST API v1",
+    navLabel: "REST API v1",
+    group: "Platform",
+    description:
+      "REST API v1 reference: versioning, RFC 9457 errors, IETF rate limits, pagination, and OpenAPI 3.1.",
+    schemaType: "WebAPI",
+    keywords: ["api", "rest", "openapi", "versioning", "rate limits", "errors", "problem+json", "v1"],
+    layout: "docs",
+    bodyMarkdown: (o, apiVersion) => `# OpenAgents REST API v1
+
+Programmatic access to model inference, conversations, sync, traces (\`/api/v1/*\`), projects, teams, environments, hosts, and memory.
+
+- OpenAPI 3.1: [\`/openapi.json\`](${o}/openapi.json)
+- API Catalog: [\`/.well-known/api-catalog\`](${o}/.well-known/api-catalog)
+- Auth guide: [\`/auth.md\`](${o}/auth.md)
+
+## Versioning
+
+- Versioned under \`/api/v1/\` with \`API-Version: ${apiVersion}\`.
+- Breaking changes bump the major prefix; deprecated routes stay live 90 days (RFC 8594).
+
+## Authentication
+
+Pass a Bearer token from OAuth 2.1 or an API key:
+
+\`\`\`sh
+curl -sS ${o}/api/v1/conversations \\
+  -H "Authorization: Bearer $OPENAGENTS_TOKEN"
+\`\`\`
+
+Protected routes return \`401\` with \`WWW-Authenticate\` and \`application/problem+json\`.
+
+## Rate limits
+
+Responses carry IETF \`RateLimit\` headers:
+
+\`\`\`http
+RateLimit-Policy: "default";q=120;w=60
+RateLimit: "default";r=119;t=60
+RateLimit-Limit: 120
+RateLimit-Remaining: 119
+RateLimit-Reset: 60
+\`\`\`
+
+- \`POST /api/auth/workos/magic/verify\`: 10 / 600s per IP; 5 / 600s and 15 / 3600s per email
+- \`POST /api/auth/workos/magic/start\`: 5 / 600s per IP and email
+- \`/api/auth/*\`: 20 / 60s per IP
+- \`/ask\`: 60 / 60s per IP
+- \`/api/*\`: 120 / 60s per IP
+
+Exceeding a bucket returns \`429\` with \`Retry-After\`.
+
+## Errors (RFC 9457)
+
+\`\`\`json
+{
+  "type": "${o}/docs/api#errors",
+  "title": "API route not found",
+  "status": 404,
+  "code": "api_route_not_found",
+  "detail": "The requested OpenAgents API route does not exist.",
+  "instance": "${o}/api/v1/unknown",
+  "resolution": "Inspect ${o}/openapi.json or ${o}/.well-known/api-catalog.",
+  "documentation_url": "${o}/docs/api"
+}
+\`\`\`
+
+## Pagination and streaming
+
+- **Pagination**: \`limit\` and \`after_event_id\` cursors.
+- **Idempotency**: Client event IDs deduplicate retries.
+- **Streaming**: SSE at \`GET /api/v1/conversations/{id}/stream\`.`
+  },
+  {
+    path: "/docs/mcp",
+    mdPath: "/docs/mcp.md",
+    title: "OpenAgents MCP Reference",
+    navLabel: "MCP Reference",
+    group: "Platform",
+    description:
+      "Streamable HTTP MCP 2026-07-28, Progressive Gateway, and OAuth 2.1 discovery.",
+    schemaType: "TechArticle",
+    keywords: ["mcp", "model context protocol", "oauth", "scopes", "gateway", "tools", "streamable http"],
+    layout: "docs",
+    bodyMarkdown: (o, _apiVersion, docsOrigin) => `# OpenAgents MCP Reference
+
+Streamable HTTP MCP \`2026-07-28\` endpoints on \`${o}\` and public docs MCP on \`${docsOrigin}/mcp\`.
+
+## Endpoints
+
+- **Control Plane** — \`POST ${o}/mcp\` (OAuth 2.1) — [${o}/mcp/server-card](${o}/mcp/server-card)
+- **Gateway** — \`POST ${o}/mcp/gateway\` (OAuth 2.1) — [${o}/mcp/gateway/server-card](${o}/mcp/gateway/server-card)
+- **Docs** — \`POST ${docsOrigin}/mcp\` (Public) — [${docsOrigin}/.well-known/mcp/server-card.json](${docsOrigin}/.well-known/mcp/server-card.json)
+
+## OAuth 2.1 discovery
+
+Unauthenticated calls return \`401\` with \`WWW-Authenticate\` pointing to RFC 9728 metadata:
+
+\`\`\`sh
+curl -i -X POST ${o}/mcp \\
+  -H "Content-Type: application/json" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"agent","version":"1.0"}}}'
+\`\`\`
+
+- Protected Resource (RFC 9728): [\`/.well-known/oauth-protected-resource/mcp\`](${o}/.well-known/oauth-protected-resource/mcp)
+- Authorization Server (RFC 8414): [\`/.well-known/oauth-authorization-server\`](${o}/.well-known/oauth-authorization-server)
+- Client Metadata: [\`/.well-known/oauth-client.json\`](${o}/.well-known/oauth-client.json)
+- Auth guide: [\`/auth.md\`](${o}/auth.md)
+
+## Scopes
+
+- \`mcp:read\` — Read chats, projects, hosts, memory, connector schemas.
+- \`mcp:write\` — Send messages, manage projects, edit memory, run connector tools.
+- \`mcp:desktop\` — Run \`desktop_exec\` and revoke workstation grants.
+
+## Tools
+
+### Control Plane
+
+\`POST ${o}/mcp\` — typed tools for conversations, desktop hosts, projects, memory ledger, connectors, and \`io.modelcontextprotocol/tasks\`.
+
+### Progressive Gateway
+
+\`POST ${o}/mcp/gateway\` — exposes \`skills\`, \`search\`, \`describe\`, \`call\`, and \`execute\` across mounted connectors.
+
+## Example
+
+\`\`\`sh
+curl -sS -X POST ${o}/mcp \\
+  -H "Authorization: Bearer $OPENAGENTS_TOKEN" \\
+  -H "Content-Type: application/json" \\
+  -H "MCP-Protocol-Version: 2026-07-28" \\
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+\`\`\``
+  },
+  {
+    path: "/docs/api-keys",
+    mdPath: "/docs/api-keys.md",
+    title: "API Keys & Credits",
+    navLabel: "API Keys & Credits",
+    group: "Platform",
+    description:
+      "Create and revoke scoped API keys, configure USD credit balances, and enforce per-project spending budgets.",
+    schemaType: "TechArticle",
+    keywords: ["api keys", "credits", "billing", "usd", "budgets", "scopes", "revoke"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# API Keys & Credits
+
+Manage scoped credentials and pay-as-you-go USD credits for hosted inference, cloud sandboxes, and team workspaces.
+
+## Key scopes
+
+Create separate keys for local development, CI pipelines, and production services so each key can be rotated independently:
+
+- **Inference only** — Access to \`/api/v1/chat/completions\` and \`/api/v1/models\` with zero access to workspace files or desktop hosts.
+- **Workspace read/write** — Conversations, projects, memory ledger, and cloud sandboxes.
+- **Admin** — Key creation, team membership, and daily project budget caps.
+
+## USD credit metering
+
+Hosted inference and cloud sandboxes draw from your prepaid USD credit balance. Every completion response includes exact token counts and USD spend so you can reconcile usage per model and tag.
+
+- Set optional daily USD caps per project or per key to prevent runaway loops.
+- Top up credits any time from [${o}/settings](${o}/settings) or review plan tiers on [${o}/pricing](${o}/pricing).
+
+## Revoking a key
+
+Revoking a key takes effect immediately across all edge regions and returns \`401\` with an RFC 9457 Problem Details payload on subsequent calls.`
+  },
+  {
+    path: "/docs/desktop",
+    mdPath: "/docs/desktop.md",
+    title: "Desktop & CLI",
+    navLabel: "Desktop & CLI",
+    group: "Clients",
+    description:
+      "Install OpenAgents Desktop on macOS, Windows, or Linux, run local Agent Q for $0, and inspect hosts with the oa-desktop CLI.",
+    schemaType: "TechArticle",
+    keywords: ["desktop", "cli", "macos", "windows", "linux", "agent q", "local", "oa-desktop"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# Desktop & CLI
+
+OpenAgents Desktop brings local coding agents, live workspace sync, and zero-Python Apple Silicon inference to macOS, Windows, and Linux.
+
+## Install Desktop
+
+Download the latest signed release from [${o}/download](${o}/download):
+
+- **macOS (Apple Silicon)**: Notarized \`.dmg\` or \`.zip\` (macOS 14+).
+- **Windows (x64 & ARM64)**: Signed \`.exe\` installer (Windows 10+).
+- **Linux (x64 & ARM64)**: \`AppImage\` and \`.deb\` packages.
+
+See [${o}/changelog](${o}/changelog) for release notes and SHA256 checksums.
+
+## Local Agent Q ($0.00)
+
+OpenAgents Desktop runs local Agent Q coding turns directly against your folders with zero account or API key required. When you want cloud sync or hosted models, log in and pair your machine in one click.
+
+## CLI diagnostics
+
+Use the \`oa-desktop\` CLI to verify local setup, list paired workstations, and inspect sessions:
+
+\`\`\`sh
+oa-desktop doctor --json
+oa-desktop hosts
+oa-desktop chats
+\`\`\``
+  },
+  {
+    path: "/docs/sandboxes",
+    mdPath: "/docs/sandboxes.md",
+    title: "Sandboxes & Projects",
+    navLabel: "Sandboxes & Projects",
+    group: "Clients",
+    description:
+      "Cloud Linux sandboxes with ephemeral credentials, multi-repo Projects, shared memory, and live cross-device sync.",
+    schemaType: "TechArticle",
+    keywords: ["sandboxes", "projects", "sync", "memory", "linux", "mobile", "ios", "android"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# Sandboxes & Projects
+
+Run agents against isolated cloud Linux sandboxes or your local workstation while keeping every thread synced across Desktop, Web, iOS, and Android.
+
+## Cloud sandboxes
+
+Each sandbox boots a clean Linux environment with ephemeral, revocable credentials for your repositories and connectors. Files, diffs, and terminal output stream live to every connected client.
+
+## Multi-repo Projects
+
+Group related repositories, environment secrets, and team memory under one Project:
+
+- **Shared memory ledger** — Persist architectural decisions and runbooks across conversations.
+- **Routines** — Schedule recurring checks, benchmark sweeps, or issue triage.
+- **Cross-device handoff** — Start a coding turn from Desktop, review the diff on iOS or Android, and continue in [${o}/chat](${o}/chat).`
+  }
+]
+
+export const DOCS_NAV_GROUPS: ReadonlyArray<DocsNavGroup> = (() => {
+  const byGroup = new Map<string, Array<DocsNavItem>>()
+  for (const page of DOCS_PAGES) {
+    const items = byGroup.get(page.group) ?? []
+    items.push({ label: page.navLabel, path: page.path })
+    byGroup.set(page.group, items)
+  }
+  return Array.from(byGroup.entries()).map(([title, items]) => ({ title, items }))
+})()

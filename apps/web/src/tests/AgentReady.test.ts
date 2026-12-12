@@ -433,8 +433,14 @@ describe("AgentReady v2.0 surfaces", () => {
     try {
       for (const path of [
         "/docs",
+        "/docs/quickstart",
+        "/docs/models/psionic-qwen-4",
+        "/docs/models/confidential-cloud",
         "/docs/mcp",
         "/docs/api",
+        "/docs/api-keys",
+        "/docs/desktop",
+        "/docs/sandboxes",
         "/pricing",
         "/privacy",
         "/terms"
@@ -448,6 +454,9 @@ describe("AgentReady v2.0 surfaces", () => {
         assert.isAtLeast(html.length, 500)
         assert.include(html, "<main>")
         assert.include(html, "<h1")
+        if (path === "/docs" || path.startsWith("/docs/")) {
+          assert.include(html, 'class="oa-docs-sidebar"')
+        }
 
         const mdRes = await handler(
           new Request(`https://openagents.com${path}`, { headers: { Accept: "text/markdown" } })

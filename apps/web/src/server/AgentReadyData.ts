@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { buildImportMd } from "./agentImportSkillDoc.ts"
 import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
+import { DOCS_NAV_GROUPS, DOCS_PAGES } from "./docsPages.ts"
 import { escapeHtml, renderPublicPageHtml } from "./PublicPageHtml.ts"
 
 export const CANONICAL_ORIGIN = "https://openagents.com"
@@ -19,8 +20,9 @@ export interface PublicPageEntry {
   /**
    * `article` (default) is reading content. `statements` draws the page's
    * `- **Thing** value` list as two-tone lines on a spline from the mark.
+   * `docs` renders the collapsible left documentation sidebar beside the article.
    */
-  readonly layout?: "article" | "statements" | undefined
+  readonly layout?: "article" | "statements" | "docs" | undefined
   readonly bodyMarkdown: (origin: string) => string
 }
 
@@ -75,212 +77,18 @@ ${HOME_FEATURES.map((feature) => `- **${feature.thing}** ${feature.value}`).join
 }
 
 export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
-  {
-    path: "/docs",
-    mdPath: "/docs.md",
-    title: "OpenAgents Documentation",
-    description:
-      "Documentation for OpenAgents: cloud workspace, MCP 2026-07-28, REST API v1, desktop hosts, and CLI.",
-    schemaType: "TechArticle",
-    keywords: ["docs", "documentation", "quickstart", "guide", "sdk", "cli", "workspace", "mcp", "api"],
-    bodyMarkdown: (origin) => {
-      const o = clean(origin)
-      return `# OpenAgents Documentation
-
-One workspace across web, mobile, and desktop — Linux sandboxes, local Mac, MCP \`2026-07-28\`, and REST \`v1\`.
-
-## Quickstart
-
-### Discover
-
-\`\`\`sh
-curl -sS ${o}/.well-known/ard.json | jq .
-curl -sS ${o}/.well-known/api-catalog | jq .
-curl -sS -H "Accept: text/markdown" ${o}/docs
-\`\`\`
-
-### Connect MCP
-
-Use OAuth 2.1 with RFC 9728, RFC 8414, and PKCE \`S256\`:
-
-\`\`\`json
-{
-  "mcpServers": {
-    "openagents": {
-      "type": "streamable-http",
-      "url": "${o}/mcp"
-    },
-    "openagents-gateway": {
-      "type": "streamable-http",
-      "url": "${o}/mcp/gateway"
-    }
-  }
-}
-\`\`\`
-
-### Install SDK or CLI
-
-\`\`\`sh
-npm install @openagentsinc/ai-sdk-sandbox-openagents
-npx @openagentsinc/product-spec --help
-\`\`\`
-
-## Architecture
-
-- **Clients**: Web, Desktop, iOS, Android with live conversation sync.
-- **Worker**: Sandboxed execution with ephemeral credentials.
-- **Projects**: Multi-repo threads, coordinator routing, routines, connectors, memory ledger.
-- **Desktop host**: Scoped, revocable commands on your machine.
-
-## Guides
-
-- [MCP Reference](${o}/docs/mcp)
-- [REST API v1](${o}/docs/api)
-- [OpenAPI 3.1](${o}/openapi.json)
-- [Agent auth](${o}/auth.md)
-- [Pricing](${o}/pricing)
-- [Knowledge base](${DOCS_ORIGIN}/)
-- [Docs index](${o}/docs/llms.txt)`
-    }
-  },
-  {
-    path: "/docs/mcp",
-    mdPath: "/docs/mcp.md",
-    title: "OpenAgents MCP Reference",
-    description:
-      "Streamable HTTP MCP 2026-07-28, Progressive Gateway, and OAuth 2.1 discovery.",
-    schemaType: "TechArticle",
-    keywords: ["mcp", "model context protocol", "oauth", "scopes", "gateway", "tools", "streamable http"],
-    bodyMarkdown: (origin) => {
-      const o = clean(origin)
-      return `# OpenAgents MCP Reference
-
-Streamable HTTP MCP \`2026-07-28\` endpoints on \`${o}\` and public docs MCP on \`${DOCS_ORIGIN}/mcp\`.
-
-## Endpoints
-
-- **Control Plane** — \`POST ${o}/mcp\` (OAuth 2.1) — [${o}/mcp/server-card](${o}/mcp/server-card)
-- **Gateway** — \`POST ${o}/mcp/gateway\` (OAuth 2.1) — [${o}/mcp/gateway/server-card](${o}/mcp/gateway/server-card)
-- **Docs** — \`POST ${DOCS_ORIGIN}/mcp\` (Public) — [${DOCS_ORIGIN}/.well-known/mcp/server-card.json](${DOCS_ORIGIN}/.well-known/mcp/server-card.json)
-
-## OAuth 2.1 discovery
-
-Unauthenticated calls return \`401\` with \`WWW-Authenticate\` pointing to RFC 9728 metadata:
-
-\`\`\`sh
-curl -i -X POST ${o}/mcp \\
-  -H "Content-Type: application/json" \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","capabilities":{},"clientInfo":{"name":"agent","version":"1.0"}}}'
-\`\`\`
-
-- Protected Resource (RFC 9728): [\`/.well-known/oauth-protected-resource/mcp\`](${o}/.well-known/oauth-protected-resource/mcp)
-- Authorization Server (RFC 8414): [\`/.well-known/oauth-authorization-server\`](${o}/.well-known/oauth-authorization-server)
-- Client Metadata: [\`/.well-known/oauth-client.json\`](${o}/.well-known/oauth-client.json)
-- Auth guide: [\`/auth.md\`](${o}/auth.md)
-
-## Scopes
-
-- \`mcp:read\` — Read chats, projects, hosts, memory, connector schemas.
-- \`mcp:write\` — Send messages, manage projects, edit memory, run connector tools.
-- \`mcp:desktop\` — Run \`desktop_exec\` and revoke workstation grants.
-
-## Tools
-
-### Control Plane
-
-\`POST ${o}/mcp\` — typed tools for conversations, desktop hosts, projects, memory ledger, connectors, and \`io.modelcontextprotocol/tasks\`.
-
-### Progressive Gateway
-
-\`POST ${o}/mcp/gateway\` — exposes \`skills\`, \`search\`, \`describe\`, \`call\`, and \`execute\` across mounted connectors.
-
-## Example
-
-\`\`\`sh
-curl -sS -X POST ${o}/mcp \\
-  -H "Authorization: Bearer $OPENAGENTS_TOKEN" \\
-  -H "Content-Type: application/json" \\
-  -H "MCP-Protocol-Version: 2026-07-28" \\
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
-\`\`\``
-    }
-  },
-  {
-    path: "/docs/api",
-    mdPath: "/docs/api.md",
-    title: "OpenAgents REST API v1",
-    description:
-      "REST API v1 reference: versioning, RFC 9457 errors, IETF rate limits, pagination, and OpenAPI 3.1.",
-    schemaType: "WebAPI",
-    keywords: ["api", "rest", "openapi", "versioning", "rate limits", "errors", "problem+json", "v1"],
-    bodyMarkdown: (origin) => {
-      const o = clean(origin)
-      return `# OpenAgents REST API v1
-
-Programmatic access to conversations, sync, inference, traces (\`/api/v1/*\`), projects, teams, environments, hosts, and memory.
-
-- OpenAPI 3.1: [\`/openapi.json\`](${o}/openapi.json)
-- API Catalog: [\`/.well-known/api-catalog\`](${o}/.well-known/api-catalog)
-- Auth guide: [\`/auth.md\`](${o}/auth.md)
-
-## Versioning
-
-- Versioned under \`/api/v1/\` with \`API-Version: ${API_VERSION}\`.
-- Breaking changes bump the major prefix; deprecated routes stay live 90 days (RFC 8594).
-
-## Authentication
-
-Pass a Bearer token from OAuth 2.1 or your session:
-
-\`\`\`sh
-curl -sS ${o}/api/v1/conversations \\
-  -H "Authorization: Bearer $OPENAGENTS_TOKEN"
-\`\`\`
-
-Protected routes return \`401\` with \`WWW-Authenticate\` and \`application/problem+json\`.
-
-## Rate limits
-
-Responses carry IETF \`RateLimit\` headers:
-
-\`\`\`http
-RateLimit-Policy: "default";q=120;w=60
-RateLimit: "default";r=119;t=60
-RateLimit-Limit: 120
-RateLimit-Remaining: 119
-RateLimit-Reset: 60
-\`\`\`
-
-- \`POST /api/auth/workos/magic/verify\`: 10 / 600s per IP; 5 / 600s and 15 / 3600s per email
-- \`POST /api/auth/workos/magic/start\`: 5 / 600s per IP and email
-- \`/api/auth/*\`: 20 / 60s per IP
-- \`/ask\`: 60 / 60s per IP
-- \`/api/*\`: 120 / 60s per IP
-
-Exceeding a bucket returns \`429\` with \`Retry-After\`.
-
-## Errors (RFC 9457)
-
-\`\`\`json
-{
-  "type": "${o}/docs/api#errors",
-  "title": "API route not found",
-  "status": 404,
-  "code": "api_route_not_found",
-  "detail": "The requested OpenAgents API route does not exist.",
-  "instance": "${o}/api/v1/unknown",
-  "resolution": "Inspect ${o}/openapi.json or ${o}/.well-known/api-catalog.",
-  "documentation_url": "${o}/docs/api"
-}
-\`\`\`
-
-## Pagination and streaming
-
-- **Pagination**: \`limit\` and \`after_event_id\` cursors.
-- **Idempotency**: Client event IDs deduplicate retries.
-- **Streaming**: SSE at \`GET /api/v1/conversations/{id}/stream\`.`
-    }
-  },
+  ...DOCS_PAGES.map(
+    (doc): PublicPageEntry => ({
+      path: doc.path,
+      mdPath: doc.mdPath,
+      title: doc.title,
+      description: doc.description,
+      schemaType: doc.schemaType,
+      keywords: doc.keywords,
+      layout: doc.layout,
+      bodyMarkdown: (origin) => doc.bodyMarkdown(clean(origin), API_VERSION, DOCS_ORIGIN)
+    })
+  ),
   {
     path: "/pricing",
     mdPath: "/pricing.md",
@@ -401,6 +209,7 @@ export const buildPublicPageHtml = (page: PublicPageEntry, origin: string): stri
     description: page.description,
     schemaType: page.schemaType,
     layout: page.layout,
+    docsNav: page.layout === "docs" ? DOCS_NAV_GROUPS : undefined,
     bodyMarkdown: page.bodyMarkdown(o),
     origin: o,
     dateModified: LAST_UPDATED
@@ -455,9 +264,7 @@ export const buildSitemapXml = (origin: string): string => {
   const o = clean(origin)
   const urls = [
     { loc: `${o}/`, priority: "1.0" },
-    { loc: `${o}/docs`, priority: "0.9" },
-    { loc: `${o}/docs/mcp`, priority: "0.9" },
-    { loc: `${o}/docs/api`, priority: "0.9" },
+    ...DOCS_PAGES.map((doc) => ({ loc: `${o}${doc.path}`, priority: "0.9" })),
     { loc: `${o}/pricing`, priority: "0.8" },
     { loc: `${o}/privacy`, priority: "0.5" },
     { loc: `${o}/terms`, priority: "0.5" },
@@ -539,8 +346,14 @@ export const buildDocsLlmsTxt = (origin: string): string => {
 ## Guides
 
 - [Documentation Overview](${o}/docs.md) — Quickstart, architecture, and SDK install
+- [Quickstart](${o}/docs/quickstart.md) — API keys, first completion, and streaming SSE
+- [Psionic Qwen 4](${o}/docs/models/psionic-qwen-4.md) — Model IDs, SDK examples, reasoning controls, tool calling, and local Apple Silicon serving
+- [Confidential Cloud](${o}/docs/models/confidential-cloud.md) — Intel TDX + NVIDIA H100 CC attestation and VRAM zeroing
 - [MCP 2026-07-28 Reference](${o}/docs/mcp.md) — Streamable HTTP \`/mcp\`, Progressive Gateway \`/mcp/gateway\`, OAuth 2.1 scopes
 - [Control Plane REST API Reference](${o}/docs/api.md) — \`/api/v1/\` versioning, deprecation, rate limits, RFC 9457 errors
+- [API Keys & Credits](${o}/docs/api-keys.md) — Scoped keys, USD credit metering, and daily budgets
+- [Desktop & CLI](${o}/docs/desktop.md) — macOS/Windows/Linux installers, local Agent Q, and \`oa-desktop\` CLI
+- [Sandboxes & Projects](${o}/docs/sandboxes.md) — Cloud Linux sandboxes, multi-repo Projects, and live sync
 - [Agent Authentication Walkthrough](${o}/auth.md) — RFC 9728, RFC 8414, \`agent_auth\`, Bearer tokens, revocation
 - [Pricing & USD Credits](${o}/pricing.md) — Open-source BYOK and cloud credit metering
 

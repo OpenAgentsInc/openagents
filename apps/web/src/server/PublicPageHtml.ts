@@ -7,6 +7,7 @@ import {
   siteHeaderHtml
 } from "@openagentsinc/shared/site-chrome.ts"
 import { markSvg, strokeForPx } from "@openagentsinc/ui/icons"
+import type { DocsNavGroup } from "./docsPages.ts"
 
 /**
  * The server page template for docs, pricing and legal pages
@@ -23,7 +24,8 @@ export interface PublicPageHtmlInput {
   readonly title: string
   readonly description: string
   readonly schemaType: string
-  readonly layout?: "article" | "statements" | undefined
+  readonly layout?: "article" | "statements" | "docs" | undefined
+  readonly docsNav?: ReadonlyArray<DocsNavGroup> | undefined
   readonly bodyMarkdown: string
   readonly origin: string
   readonly dateModified: string
@@ -259,6 +261,41 @@ const PAGE_CSS = `
       .actions a:hover { border-color: var(--oa-hairline-strong); }
       .actions a.primary { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
 
+      /* Documentation layout: 232px collapsible /library-style sidebar + editorial column. */
+      .oa-docs-shell { flex: 1 0 auto; display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 56px; width: 100%; max-width: 1080px; margin: 0 auto; padding: 28px 40px 80px; }
+      .oa-docs-sidebar { position: sticky; top: 24px; align-self: start; width: 232px; max-height: calc(100vh - 96px); overflow-y: auto; padding-right: 8px; font-size: 13px; line-height: 18px; }
+      .oa-docs-group { margin: 0 0 6px; }
+      .oa-docs-group-toggle { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border-radius: var(--oa-radius-control); color: var(--oa-ink-body); font-weight: 500; list-style: none; cursor: pointer; user-select: none; transition: color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-docs-group-toggle::-webkit-details-marker { display: none; }
+      .oa-docs-group-toggle:hover { background: var(--oa-surface-1); color: var(--oa-ink-primary); }
+      .oa-docs-group[data-active="true"] > .oa-docs-group-toggle { color: var(--oa-ink-primary); }
+      .oa-docs-group-chevron { flex: none; color: var(--oa-ink-muted); transition: transform var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-docs-group[open] > .oa-docs-group-toggle .oa-docs-group-chevron { transform: rotate(90deg); color: var(--oa-ink-body); }
+      .oa-docs-group-list { margin: 2px 0 8px 13px; padding: 0 0 2px 12px; border-left: 1px solid var(--oa-hairline); list-style: none; }
+      .oa-docs-group-list li { margin: 0; }
+      .oa-docs-nav-link { display: flex; align-items: center; min-height: 28px; padding: 0 8px; border-radius: var(--oa-radius-control); color: var(--oa-ink-muted); text-decoration: none; transition: color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-docs-nav-link:hover { background: var(--oa-surface-1); color: var(--oa-ink-body); }
+      .oa-docs-nav-link[aria-current="page"] { background: var(--oa-surface-1); color: var(--oa-ink-primary); font-weight: 500; }
+      body[data-layout="docs"] main { flex: none; width: 100%; min-width: 0; max-width: 720px; margin: 0; padding: 2px 0 0; }
+      .oa-docs-kicker { margin: 0 0 8px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
+      body[data-layout="docs"] h1 { margin: 0 0 14px; font-size: 30px; line-height: 36px; letter-spacing: -0.028em; }
+      body[data-layout="docs"] h2 { margin: 40px 0 14px; padding-top: 24px; border-top: 1px solid var(--oa-hairline-subtle); font-size: 18px; line-height: 24px; letter-spacing: -0.02em; }
+      body[data-layout="docs"] h3 { margin: 24px 0 8px; font-size: 15px; line-height: 22px; }
+      body[data-layout="docs"] main > p:first-of-type { font-size: 15px; line-height: 24px; }
+      body[data-layout="docs"] pre { padding: 14px 18px; margin: 0 0 20px; }
+      .oa-docs-pager { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--oa-hairline-subtle); }
+      .oa-docs-pager-link { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); text-decoration: none; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-docs-pager-link:hover { border-color: var(--oa-hairline-strong); background: var(--oa-surface-0); }
+      .oa-docs-pager-link[data-dir="next"] { grid-column: 2; text-align: right; }
+      .oa-docs-pager-dir { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; }
+      .oa-docs-pager-title { color: var(--oa-ink-primary); font-size: 14px; line-height: 20px; font-weight: 500; }
+
+      @media (max-width: 840px) {
+        .oa-docs-shell { grid-template-columns: 1fr; gap: 28px; padding: 16px 24px 56px; }
+        .oa-docs-sidebar { position: static; width: 100%; max-height: none; padding: 0 0 16px; border-bottom: 1px solid var(--oa-hairline-subtle); }
+        .oa-docs-pager { grid-template-columns: 1fr; }
+        .oa-docs-pager-link[data-dir="next"] { grid-column: auto; text-align: left; }
+      }
       @media (max-width: 720px) {
         main { padding: 24px 24px 48px; }
         body[data-layout="statements"] main { align-items: stretch; padding-top: 32px; }
@@ -268,12 +305,58 @@ const PAGE_CSS = `
         .statements li { flex-wrap: wrap; padding: 11px 0; border-bottom: 1px solid var(--oa-hairline-subtle); }
       }
       @media (prefers-reduced-motion: reduce) {
-        main a, .actions a { transition: none; }
+        main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link { transition: none; }
       }
 ${SITE_CHROME_CSS}
       /* Inter Variable, the same file the app bundles, served from public/fonts. */
       @font-face { font-family: "Inter Variable"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/inter-latin-wght-normal.woff2) format("woff2-variations"); }
     `
+
+const DOCS_CHEVRON_SVG =
+  `<svg class="oa-docs-group-chevron" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>`
+
+const renderDocsLayout = (
+  currentPath: string,
+  bodyHtml: string,
+  groups: ReadonlyArray<DocsNavGroup>
+): string => {
+  const flatItems = groups.flatMap((g) => g.items.map((item) => ({ ...item, group: g.title })))
+  const currentIdx = flatItems.findIndex((item) => item.path === currentPath)
+  const activeGroup = currentIdx >= 0 ? flatItems[currentIdx]!.group : groups[0]?.title
+  const prev = currentIdx > 0 ? flatItems[currentIdx - 1] : undefined
+  const next = currentIdx >= 0 && currentIdx + 1 < flatItems.length ? flatItems[currentIdx + 1] : undefined
+
+  const sidebarHtml = groups
+    .map((group) => {
+      const isActiveGroup = group.items.some((item) => item.path === currentPath)
+      const itemsHtml = group.items
+        .map((item) => {
+          const current = item.path === currentPath ? ` aria-current="page"` : ""
+          return `<li><a class="oa-docs-nav-link" href="${escapeHtml(item.path)}"${current}>${escapeHtml(item.label)}</a></li>`
+        })
+        .join("")
+      return (
+        `<details class="oa-docs-group" open${isActiveGroup ? ` data-active="true"` : ""}>` +
+        `<summary class="oa-docs-group-toggle">${DOCS_CHEVRON_SVG}<span>${escapeHtml(group.title)}</span></summary>` +
+        `<ul class="oa-docs-group-list">${itemsHtml}</ul>` +
+        `</details>`
+      )
+    })
+    .join("")
+
+  const kickerHtml = activeGroup ? `<div class="oa-docs-kicker">${escapeHtml(activeGroup)}</div>\n` : ""
+  const pagerLinks = [
+    prev
+      ? `<a class="oa-docs-pager-link" data-dir="prev" href="${escapeHtml(prev.path)}"><span class="oa-docs-pager-dir">Previous</span><span class="oa-docs-pager-title">${escapeHtml(prev.label)}</span></a>`
+      : "",
+    next
+      ? `<a class="oa-docs-pager-link" data-dir="next" href="${escapeHtml(next.path)}"><span class="oa-docs-pager-dir">Next</span><span class="oa-docs-pager-title">${escapeHtml(next.label)}</span></a>`
+      : ""
+  ].join("")
+  const pagerHtml = pagerLinks ? `\n<nav class="oa-docs-pager" aria-label="Pagination">${pagerLinks}</nav>` : ""
+
+  return `<div class="oa-docs-shell"><aside class="oa-docs-sidebar" aria-label="Documentation">${sidebarHtml}</aside><main>${kickerHtml}${bodyHtml}${pagerHtml}</main></div>`
+}
 
 export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   const o = page.origin
@@ -284,6 +367,10 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
     layout === "statements"
       ? `\n<div class="actions"><a class="primary" href="/download">Download</a><a href="/chat">Open in browser</a></div>`
       : ""
+  const mainHtml =
+    layout === "docs" && page.docsNav && page.docsNav.length > 0
+      ? renderDocsLayout(page.path, bodyHtml, page.docsNav)
+      : `<main>${bodyHtml}${actions}</main>`
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",
     "@type": page.schemaType === "Offer" ? "WebPage" : page.schemaType,
@@ -332,7 +419,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   </head>
   <body data-layout="${layout}">
     ${siteHeaderHtml(page.path, headerMark)}
-    <main>${bodyHtml}${actions}</main>
+    ${mainHtml}
     ${siteFooterHtml(page.path)}
   </body>
 </html>
