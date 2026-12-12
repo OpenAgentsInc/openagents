@@ -82,7 +82,7 @@ export const BlogPage = <Msg, R = never>(h: Html.H<Msg>, options: BlogPageOption
                 .attrs({ href: options.backHref, "data-testid": "blog-back-link" })
                 .children(
                   Icon(h, { name: "chevron-left", size: 14 }),
-                  h.span(options.backLabel ?? "Blog")
+                  h.span(options.backLabel ?? "Home")
                 )
             : null
         ),

@@ -3,13 +3,13 @@
   "title": "Psionic Qwen 4 Abliterated",
   "date": "December 11, 2026",
   "ui": {
-    "backLabel": "Blog",
+    "backLabel": "Home",
     "shareLabel": "Share",
     "copiedLabel": "Copied",
     "benchmarksCaption": "Full-N benchmark comparison on Qwen4-35B-A3B",
     "notFoundTitle": "Post not found",
     "notFoundBody": "Read the latest release note instead.",
-    "notFoundBack": "Blog",
+    "notFoundBack": "Home",
     "notFoundCta": "Psionic Qwen 4 Abliterated"
   },
   "diagram": {

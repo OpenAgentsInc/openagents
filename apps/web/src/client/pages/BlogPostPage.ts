@@ -113,7 +113,7 @@ export const BlogPostPage = Html.component({
     if (slug.length > 0 && slug !== PSIONIC_QWEN4_SLUG) {
       return BlogPage(h, {
         title: ui.notFoundTitle,
-        backHref: `/blog/${PSIONIC_QWEN4_SLUG}`,
+        backHref: "/",
         backLabel: ui.notFoundBack,
         header,
         footer,

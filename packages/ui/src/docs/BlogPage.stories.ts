@@ -20,7 +20,7 @@ export default defineStories({
         title: args.title,
         date: "December 11, 2026",
         backHref: args.showBack ? "/" : undefined,
-        backLabel: "Blog",
+        backLabel: "Home",
         onShare: ctx.action("Shared"),
         shareLabel: args.shared ? "Copied" : "Share",
         shared: args.shared,
