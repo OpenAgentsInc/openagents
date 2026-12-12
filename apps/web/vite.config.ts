@@ -17,7 +17,7 @@ export default defineConfig(({ command, mode }) => {
   if (command === "serve") {
     const localEnv = loadEnv(mode, process.cwd(), "OA_")
     for (const [key, value] of Object.entries(localEnv)) {
-      if ((process.env[key] === undefined || process.env[key] === "") && value.length > 0) {
+      if (value.length > 0) {
         process.env[key] = value
       }
     }
