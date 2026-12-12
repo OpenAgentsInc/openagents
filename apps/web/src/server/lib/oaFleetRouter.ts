@@ -14,15 +14,18 @@ import {
   atLevelToMeshTier,
   buildFleetBackendsFromEnv,
   computePrefixAffinityKey,
+  DEFAULT_FLEET_MODEL_FAMILY,
   deriveBaseOriginEndpoint,
   deriveTenantCacheSalt,
   estimateChatPromptTokens,
   FLEET_GPU_MAX_CTX_TOKENS,
+  FLEET_INKLING_BASE_MAX_CTX_TOKENS,
   FLEET_TPU_EXTENDED_MAX_CTX_TOKENS,
   FLEET_TPU_MAX_CTX_TOKENS,
   logicalPlaneOfTier,
   meshTierToAtLevel,
   normalizeChatCompletionsUrl,
+  parseFleetModelFamily,
   parseFleetModelSelector,
   parseFleetReplicaSpecs,
   parsePsionicHealthPayload,
@@ -40,6 +43,7 @@ import {
   type FleetBackendTier,
   type FleetComputePlane,
   type FleetGpuProfile,
+  type FleetModelFamily,
   type FleetOwnedNodeCandidate,
   type FleetPylonSwarmCandidate,
   type FleetRequestPriority,
@@ -58,13 +62,16 @@ export {
   atLevelToMeshTier,
   buildFleetBackendsFromEnv,
   computePrefixAffinityKey,
+  DEFAULT_FLEET_MODEL_FAMILY,
   deriveTenantCacheSalt,
   estimateChatPromptTokens,
   FLEET_GPU_MAX_CTX_TOKENS,
+  FLEET_INKLING_BASE_MAX_CTX_TOKENS,
   FLEET_TPU_EXTENDED_MAX_CTX_TOKENS,
   FLEET_TPU_MAX_CTX_TOKENS,
   logicalPlaneOfTier,
   meshTierToAtLevel,
+  parseFleetModelFamily,
   parseFleetModelSelector,
   parseFleetReplicaSpecs,
   parsePsionicHealthPayload,
@@ -82,6 +89,7 @@ export {
   type FleetBackendTier,
   type FleetComputePlane,
   type FleetGpuProfile,
+  type FleetModelFamily,
   type FleetOwnedNodeCandidate,
   type FleetPylonSwarmCandidate,
   type FleetRequestPriority,
@@ -127,6 +135,10 @@ export interface FleetBackendRuntimeState {
   wakingFromBackfill: boolean
   asiaServeReady: boolean
   warmLoras: Set<string>
+  modelFamily?: FleetModelFamily | undefined
+  supportsCompletions?: boolean | undefined
+  supportsVision?: boolean | undefined
+  supportsDynamicLora?: boolean | undefined
   inflightPrefillTokens: number
   inflightDecodeSlots: number
   lastHealthCheckMs: number
@@ -145,6 +157,9 @@ export interface FleetRouterSelectInput {
   readonly expectedModelMerkleRoot?: string | undefined
   readonly estimatedPromptTokens: number
   readonly affinityKey: string
+  readonly modelFamily?: FleetModelFamily | undefined
+  readonly requireCompletions?: boolean | undefined
+  readonly requireDynamicLora?: boolean | undefined
   readonly requestedLoraId?: string | undefined
   readonly priority?: FleetRequestPriority | undefined
   readonly preferredZone?: string | undefined
@@ -432,7 +447,15 @@ export class OaFleetRouter {
     this.tpuMaxCtxTokens = resolveEffectiveTpuMaxCtx(options.tpuMaxCtxTokens)
     this.defaultModelMerkleRoot = options.expectedModelMerkleRoot
     this.nowMs = options.nowMs ?? (() => performance.timeOrigin + performance.now())
-    for (const b of this.backends) this.states.set(b.id, makeFreshState(b.maxSlots))
+    for (const b of this.backends) {
+      const st = makeFreshState(b.maxSlots)
+      if (b.warmLoras && b.warmLoras.length > 0) st.warmLoras = new Set(b.warmLoras)
+      if (b.modelFamily !== undefined) st.modelFamily = b.modelFamily
+      if (b.supportsCompletions !== undefined) st.supportsCompletions = b.supportsCompletions
+      if (b.supportsVision !== undefined) st.supportsVision = b.supportsVision
+      if (b.supportsDynamicLora !== undefined) st.supportsDynamicLora = b.supportsDynamicLora
+      this.states.set(b.id, st)
+    }
   }
 
   getBackends(): ReadonlyArray<FleetBackendConfig> {
@@ -539,7 +562,35 @@ export class OaFleetRouter {
     if (snapshot.wakingFromBackfill !== undefined) st.wakingFromBackfill = snapshot.wakingFromBackfill
     if (snapshot.asiaServeReady !== undefined) st.asiaServeReady = snapshot.asiaServeReady
     if (snapshot.warmLoras !== undefined) st.warmLoras = new Set(snapshot.warmLoras)
+    if (snapshot.modelFamily !== undefined) st.modelFamily = snapshot.modelFamily
+    if (snapshot.supportsCompletions !== undefined) {
+      st.supportsCompletions = snapshot.supportsCompletions
+    }
+    if (snapshot.supportsVision !== undefined) st.supportsVision = snapshot.supportsVision
+    if (snapshot.supportsDynamicLora !== undefined) {
+      st.supportsDynamicLora = snapshot.supportsDynamicLora
+    }
     this.recomputeSupervisorState(elapsedTickSec)
+  }
+
+  private backendMatchesCapabilities(
+    backend: FleetBackendConfig,
+    input: FleetRouterSelectInput
+  ): boolean {
+    const st = this.states.get(backend.id)
+    if (input.modelFamily !== undefined) {
+      const backendFamily = st?.modelFamily ?? backend.modelFamily ?? DEFAULT_FLEET_MODEL_FAMILY
+      if (backendFamily !== input.modelFamily) return false
+    }
+    if (input.requireCompletions === true) {
+      const supportsComp = st?.supportsCompletions ?? backend.supportsCompletions ?? true
+      if (!supportsComp) return false
+    }
+    if (input.requireDynamicLora === true) {
+      const supportsLora = st?.supportsDynamicLora ?? backend.supportsDynamicLora ?? true
+      if (!supportsLora) return false
+    }
+    return true
   }
 
   private recomputeSupervisorState(explicitDeltaSec?: number): void {
@@ -628,6 +679,11 @@ export class OaFleetRouter {
     const activePool = pool.filter((b) => b.canaryWeight > 0)
     if (activePool.length === 0) return []
 
+    const requestedLoraClean =
+      typeof input.requestedLoraId === "string" && input.requestedLoraId.trim().length > 0
+        ? input.requestedLoraId.trim()
+        : null
+
     const scored = activePool.map((backend) => {
       const st = this.states.get(backend.id) ?? makeFreshState(backend.maxSlots)
       const waitMs = this.computeWaitMs(backend, st, input.requestedLoraId)
@@ -635,6 +691,7 @@ export class OaFleetRouter {
       const effectiveWaitMs = waitMs + zonePenaltyMs
       const loadPct = this.computeLoadPct(backend, st)
       const tokenLoadRatio = this.computeTokenLoadRatio(backend, st)
+      const loraWarm = requestedLoraClean !== null ? st.warmLoras.has(requestedLoraClean) : false
       const signedHint = backend.pylonMeta?.signedCacheAffinity
       const hasSignedCacheHit =
         signedHint !== undefined &&
@@ -655,6 +712,7 @@ export class OaFleetRouter {
         tokenLoadRatio,
         rendezvousScore,
         hasSignedCacheHit,
+        loraWarm,
         servedTier,
         teeHeaderValue
       }
@@ -696,7 +754,11 @@ export class OaFleetRouter {
     let stickyUsed = false
     let primaryReason: FleetRouteReason = baseReason
 
-    if (hasDistinctWeights) {
+    const warmLoraCandidates =
+      requestedLoraClean !== null ? scored.filter((s) => s.loraWarm) : []
+    const stickySearchPool = warmLoraCandidates.length > 0 ? warmLoraCandidates : scored
+
+    if (hasDistinctWeights && warmLoraCandidates.length === 0) {
       const totalWeight = scored.reduce((acc, s) => acc + s.backend.canaryWeight, 0)
       const bucket = hashToUint32(`canary:${input.affinityKey}`) % Math.max(1, totalWeight)
       let cursor = 0
@@ -723,7 +785,9 @@ export class OaFleetRouter {
           weightedTarget.backend.tier === "tee_gpu" ? "tee_canary_weighted" : baseReason
       }
     } else {
-      const stickyCandidate = [...scored].sort((a, b) => b.rendezvousScore - a.rendezvousScore)[0]!
+      const stickyCandidate = [...stickySearchPool].sort(
+        (a, b) => b.rendezvousScore - a.rendezvousScore
+      )[0]!
       if (
         preferStickyReplica({
           stickyEligible: true,
@@ -794,6 +858,14 @@ export class OaFleetRouter {
       const cfg: FleetBackendConfig = {
         id: node.id,
         tier: "owned",
+        ...(node.modelFamily !== undefined ? { modelFamily: node.modelFamily } : {}),
+        ...(node.supportsCompletions !== undefined
+          ? { supportsCompletions: node.supportsCompletions }
+          : {}),
+        ...(node.supportsVision !== undefined ? { supportsVision: node.supportsVision } : {}),
+        ...(node.supportsDynamicLora !== undefined
+          ? { supportsDynamicLora: node.supportsDynamicLora }
+          : {}),
         chatCompletionsUrl: chatUrl,
         healthUrl: deriveBaseOriginEndpoint(chatUrl, "/health"),
         metricsUrl: deriveBaseOriginEndpoint(chatUrl, "/metrics"),
@@ -828,6 +900,14 @@ export class OaFleetRouter {
       const cfg: FleetBackendConfig = {
         id: p.pylonId,
         tier: "pylon_swarm",
+        ...(p.modelFamily !== undefined ? { modelFamily: p.modelFamily } : {}),
+        ...(p.supportsCompletions !== undefined
+          ? { supportsCompletions: p.supportsCompletions }
+          : {}),
+        ...(p.supportsVision !== undefined ? { supportsVision: p.supportsVision } : {}),
+        ...(p.supportsDynamicLora !== undefined
+          ? { supportsDynamicLora: p.supportsDynamicLora }
+          : {}),
         chatCompletionsUrl: chatUrl,
         healthUrl: deriveBaseOriginEndpoint(chatUrl, "/health"),
         metricsUrl: deriveBaseOriginEndpoint(chatUrl, "/metrics"),
@@ -910,6 +990,7 @@ export class OaFleetRouter {
     const ownedMaterialized = this.materializeOwnedConfigs(input.ownedNodes, input.targetPrivateHostId)
     const admittedOwned = ownedMaterialized.eligible.filter(
       (b) =>
+        this.backendMatchesCapabilities(b, input) &&
         fleetPlaneAdmitsV2({
           nodeTier: "owned",
           healthy: this.states.get(b.id)!.healthy,
@@ -949,7 +1030,9 @@ export class OaFleetRouter {
           )
     }
 
-    const swarmConfigs = this.materializeSwarmConfigs(input.swarmPylons)
+    const swarmConfigs = this.materializeSwarmConfigs(input.swarmPylons).filter((b) =>
+      this.backendMatchesCapabilities(b, input)
+    )
     const filterSwarmPool = (isTpuOverflow: boolean): ReadonlyArray<FleetBackendConfig> =>
       swarmConfigs.filter((b) => {
         const meta = b.pylonMeta!
@@ -1011,6 +1094,7 @@ export class OaFleetRouter {
     const eligibleTee = this.backends.filter(
       (b) =>
         b.tier === "tee_gpu" &&
+        this.backendMatchesCapabilities(b, input) &&
         fleetPlaneAdmitsV2({
           nodeTier: "tee_gpu",
           healthy: this.states.get(b.id)!.healthy,
@@ -1085,7 +1169,11 @@ export class OaFleetRouter {
         }
       }
       const fallbackTee = this.backends.filter(
-        (b) => b.tier === "tee_gpu" && b.canaryWeight > 0 && priority !== "P2_surgical_lora_train"
+        (b) =>
+          b.tier === "tee_gpu" &&
+          this.backendMatchesCapabilities(b, input) &&
+          b.canaryWeight > 0 &&
+          priority !== "P2_surgical_lora_train"
       )
       if (fallbackTee.length > 0) {
         return {
@@ -1096,12 +1184,19 @@ export class OaFleetRouter {
         }
       }
       const hasNonQualifyingPeers =
-        this.backends.some((b) => b.tier === "tpu_us" || b.tier === "tpu_asia") ||
-        swarmConfigs.length > 0
+        this.backends.some(
+          (b) =>
+            this.backendMatchesCapabilities(b, input) &&
+            (b.tier === "tpu_us" || b.tier === "tpu_asia")
+        ) || swarmConfigs.length > 0
+      const familyLabel =
+        input.modelFamily && input.modelFamily !== "qwen4"
+          ? `Psionic "${input.modelFamily}"`
+          : "Confidential Cloud Psionic Qwen 4 Abliterated"
       return this.failPlan(
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
         hasNonQualifyingPeers ? 422 : 503,
-        "Confidential Cloud Psionic Qwen 4 Abliterated or AtLevel=4 TEE Pylon is required."
+        `${familyLabel} or AtLevel=4 TEE Pylon is required.`
       )
     }
 
@@ -1110,6 +1205,7 @@ export class OaFleetRouter {
       const st = this.states.get(b.id)!
       return (
         b.tier === "tpu_us" &&
+        this.backendMatchesCapabilities(b, input) &&
         !st.wakingFromBackfill &&
         fleetPlaneAdmitsV2({
           nodeTier: "tpu_us",
@@ -1131,6 +1227,7 @@ export class OaFleetRouter {
       const st = this.states.get(b.id)!
       return (
         b.tier === "tpu_asia" &&
+        this.backendMatchesCapabilities(b, input) &&
         st.asiaServeReady &&
         fleetPlaneAdmitsV2({
           nodeTier: "tpu_asia",
@@ -1149,7 +1246,9 @@ export class OaFleetRouter {
       )
     })
 
-    const usConfigured = this.backends.filter((b) => b.tier === "tpu_us")
+    const usConfigured = this.backends.filter(
+      (b) => b.tier === "tpu_us" && this.backendMatchesCapabilities(b, input)
+    )
     let usSaturatedOrDown = usConfigured.length === 0 || eligibleUs.length === 0
     let maxUsLoadPct = 0
     if (eligibleUs.length > 0) {
@@ -1216,7 +1315,9 @@ export class OaFleetRouter {
       )
     }
 
-    const anyConfigured = this.backends.filter((b) => b.canaryWeight > 0)
+    const anyConfigured = this.backends.filter(
+      (b) => b.canaryWeight > 0 && this.backendMatchesCapabilities(b, input)
+    )
     if (anyConfigured.length > 0) {
       return {
         ok: true,
@@ -1229,7 +1330,9 @@ export class OaFleetRouter {
     return this.failPlan(
       "inference_not_configured",
       503,
-      "Psionic fleet upstreams are not configured on this control plane."
+      input.modelFamily && input.modelFamily !== "qwen4"
+        ? `No Psionic fleet upstreams are configured for model family "${input.modelFamily}".`
+        : "Psionic fleet upstreams are not configured on this control plane."
     )
   }
 

@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # Idempotent bootstrapper for a Google Cloud Confidential GPU VM running
-# zero-Python Psionic (`psionic-qwen4-serve` + CUDA `.ptxb` + `--zdr`).
+# zero-Python Psionic (`psionic-qwen4-serve` / `psionic-inkling-serve` + CUDA `.ptxb` + `--zdr`).
 #
 # Supports:
 #   --profile h100-tdx : a3-highgpu-1g  (Intel TDX + H100 80GB, sm_90)
 #   --profile g4-sev   : g4-standard-48 (AMD SEV   + RTX PRO 6000 96GB, sm_120)
+#   --engine qwen4 | inkling | inkling-dual | co-resident
 #
 # Can be invoked from your Mac/CI (pushes and runs over `gcloud compute ssh`)
 # or directly on the VM with `--local`.
@@ -12,6 +13,7 @@
 # Usage:
 #   scripts/gcp-confidential-gpu/bootstrap.sh --name oa-conf-h100-us-1 --zone us-central1-a
 #   scripts/gcp-confidential-gpu/bootstrap.sh --local --profile h100-tdx --model-variant q4km
+#   scripts/gcp-confidential-gpu/bootstrap.sh --local --profile g4-sev --engine inkling-dual
 set -euo pipefail
 
 MODE="remote"
@@ -19,20 +21,29 @@ PROJECT="${GCP_PROJECT:-openagentsgemini}"
 INSTANCE_NAME=""
 ZONE=""
 PROFILE="h100-tdx"
-MODEL_VARIANT="q4km" # q4km | iq2xs
+ENGINE="qwen4"       # qwen4 | inkling | inkling-dual | co-resident
+MODEL_VARIANT=""     # q4km | iq2xs | inkling-mini | inkling-base | inkling-dual
+MODEL_VARIANT_EXPLICIT="0"
 PSIONIC_REPO="https://github.com/OpenAgentsInc/psionic.git"
 PSIONIC_REF="main"
 DRIVER_BRANCH="580"
 CUDA_MAJOR_MINOR="12-8"
 SERVE_PORT="8093"
+SERVE_PORT_EXPLICIT="0"
+INKLING_MINI_PORT="8094"
+INKLING_BASE_PORT="8095"
 CTX_SIZE="1048576"
+INKLING_BASE_CTX_SIZE="524288"
 MAX_SLOTS="32"
 DRAFT_K="3"
 PREFIX_SLOTS="64"
 PREFIX_MAX_TOKENS="262144"
 PREFIX_VRAM_GB="24"
+INKLING_BASE_PREFIX_VRAM_GB="18"
 PREFIX_RAM_GB="128"
+INKLING_DUAL_PREFIX_RAM_GB="64"
 PREFIX_TTL_SEC="1800"
+LORA_VRAM_GB="4"
 LORA_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/runs/full40-surgical-v9/v13_native_tight/step_090"
 GCS_MIRROR_BUCKET=""
 GCS_MIRROR_PREFIX="${GCS_MIRROR_BUCKET_PREFIX:-openagentsgemini-psionic-mirror}"
@@ -54,22 +65,27 @@ Local mode:
 
 Bootstrap options:
   --profile PROFILE         h100-tdx (sm_90, default) | g4-sev (sm_120)
-  --model-variant VARIANT   q4km (default, ggml-org 3-shard) | iq2xs (unsloth 2-shard)
+  --engine ENGINE           qwen4 (default) | inkling | inkling-dual | co-resident
+  --model-variant VARIANT   q4km (default for qwen4/co-resident) | iq2xs |
+                            inkling-mini | inkling-base | inkling-dual
   --psionic-ref REF         Git branch/tag/commit for OpenAgentsInc/psionic (default: main)
   --driver-branch VER       Ubuntu signed open driver branch (default: 580)
-  --port PORT               Loopback listen port (default: 8093, always bound to 127.0.0.1)
-  --ctx-size N              Context window (default: 1048576)
+  --port PORT               Loopback listen port for primary service (default: 8093 qwen4 / 8094 inkling-mini / 8095 inkling-base)
+  --inkling-mini-port PORT  Loopback listen port for psionic-inkling-mini.service (default: 8094)
+  --inkling-base-port PORT  Loopback listen port for psionic-inkling-base.service (default: 8095)
+  --ctx-size N              Context window for Qwen4 / Inkling-2-Mini (default: 1048576)
   --max-slots N             Active concurrent batch slots 1..32 (default: 32)
   --draft-k N               MTP draft tokens (default: 3)
   --prefix-slots N          Prefix cache slots 1..64 (default: 64)
   --prefix-max-tokens N     Max cached prefix length in tokens (default: 262144)
   --prefix-vram-gb N        G1 VRAM prefix pool budget in GiB (default: 24)
-  --prefix-ram-gb N         G2 pinned host-RAM prefix pool budget in GiB (default: 128)
+  --prefix-ram-gb N         G2 pinned host-RAM prefix pool budget in GiB (default: 128; 64 per service in inkling-dual)
   --prefix-ttl-sec N        Idle prefix TTL in seconds under --zdr (default: 1800)
+  --lora-vram-gb N          Dynamic Multi-LoRA VRAM pool budget in GiB for Inkling (default: 4)
   --lora-gcs-dir URI        GCS folder for optional surgical LoRA staging (or "none")
   --gcs-mirror-bucket URI   Regional GCS mirror bucket (default: auto gs://<prefix>-<region>)
   --enable-lora             Pass --lora to psionic-qwen4-serve on boot (default: stage only)
-  --skip-build              Reuse existing /mnt/nvme/bin/psionic-qwen4-serve + .ptxb
+  --skip-build              Reuse existing /mnt/nvme/bin/psionic-*-serve + .ptxb
   --dry-run                 Print resolved plan without modifying the VM
   -h, --help                Show this help
 EOF
@@ -83,10 +99,13 @@ while [[ $# -gt 0 ]]; do
     --zone)           ZONE="$2"; shift 2 ;;
     --project)        PROJECT="$2"; shift 2 ;;
     --profile)        PROFILE="$2"; shift 2 ;;
-    --model-variant)  MODEL_VARIANT="$2"; shift 2 ;;
+    --engine)         ENGINE="$2"; shift 2 ;;
+    --model-variant)  MODEL_VARIANT="$2"; MODEL_VARIANT_EXPLICIT="1"; shift 2 ;;
     --psionic-ref)    PSIONIC_REF="$2"; shift 2 ;;
     --driver-branch)  DRIVER_BRANCH="$2"; shift 2 ;;
-    --port)           SERVE_PORT="$2"; shift 2 ;;
+    --port)           SERVE_PORT="$2"; SERVE_PORT_EXPLICIT="1"; shift 2 ;;
+    --inkling-mini-port) INKLING_MINI_PORT="$2"; shift 2 ;;
+    --inkling-base-port) INKLING_BASE_PORT="$2"; shift 2 ;;
     --ctx-size)       CTX_SIZE="$2"; shift 2 ;;
     --max-slots)      MAX_SLOTS="$2"; shift 2 ;;
     --prefix-slots)      PREFIX_SLOTS="$2"; shift 2 ;;
@@ -94,6 +113,7 @@ while [[ $# -gt 0 ]]; do
     --prefix-vram-gb)    PREFIX_VRAM_GB="$2"; shift 2 ;;
     --prefix-ram-gb)     PREFIX_RAM_GB="$2"; shift 2 ;;
     --prefix-ttl-sec)    PREFIX_TTL_SEC="$2"; shift 2 ;;
+    --lora-vram-gb)      LORA_VRAM_GB="$2"; shift 2 ;;
     --draft-k)           DRAFT_K="$2"; shift 2 ;;
     --lora-gcs-dir)   LORA_GCS_DIR="$2"; shift 2 ;;
     --gcs-mirror-bucket) GCS_MIRROR_BUCKET="$2"; shift 2 ;;
@@ -111,9 +131,81 @@ case "$PROFILE" in
   *)        echo "ERROR: --profile must be h100-tdx or g4-sev (got: $PROFILE)" >&2; exit 2 ;;
 esac
 
+case "$ENGINE" in
+  qwen4|inkling|inkling-dual|co-resident) ;;
+  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, or co-resident (got: $ENGINE)" >&2; exit 2 ;;
+esac
+
+if [[ "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
+  case "$ENGINE" in
+    qwen4|co-resident) MODEL_VARIANT="q4km" ;;
+    inkling)           MODEL_VARIANT="inkling-mini" ;;
+    inkling-dual)      MODEL_VARIANT="inkling-dual" ;;
+  esac
+fi
+
 case "$MODEL_VARIANT" in
-  q4km|iq2xs) ;;
-  *)          echo "ERROR: --model-variant must be q4km or iq2xs (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+  q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
+  *) echo "ERROR: --model-variant must be q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+esac
+
+# Validate engine + model-variant pairing
+case "$ENGINE" in
+  qwen4)
+    if [[ "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
+      echo "ERROR: --engine qwen4 requires --model-variant q4km or iq2xs (got: $MODEL_VARIANT)" >&2
+      exit 2
+    fi
+    ;;
+  inkling)
+    if [[ "$MODEL_VARIANT" != "inkling-mini" && "$MODEL_VARIANT" != "inkling-base" ]]; then
+      echo "ERROR: --engine inkling requires --model-variant inkling-mini or inkling-base (got: $MODEL_VARIANT)" >&2
+      exit 2
+    fi
+    if [[ "$SERVE_PORT_EXPLICIT" == "1" ]]; then
+      if [[ "$MODEL_VARIANT" == "inkling-mini" ]]; then
+        INKLING_MINI_PORT="$SERVE_PORT"
+      else
+        INKLING_BASE_PORT="$SERVE_PORT"
+      fi
+    fi
+    ;;
+  inkling-dual)
+    if [[ "$MODEL_VARIANT" != "inkling-dual" ]]; then
+      echo "ERROR: --engine inkling-dual requires --model-variant inkling-dual (got: $MODEL_VARIANT)" >&2
+      exit 2
+    fi
+    ;;
+  co-resident)
+    if [[ "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
+      echo "ERROR: --engine co-resident uses --model-variant q4km or iq2xs for Qwen4 alongside Inkling-2-Mini (got: $MODEL_VARIANT)" >&2
+      exit 2
+    fi
+    ;;
+esac
+
+ENABLE_QWEN4="0"
+ENABLE_INKLING_MINI="0"
+ENABLE_INKLING_BASE="0"
+case "$ENGINE" in
+  qwen4)
+    ENABLE_QWEN4="1"
+    ;;
+  inkling)
+    if [[ "$MODEL_VARIANT" == "inkling-mini" ]]; then
+      ENABLE_INKLING_MINI="1"
+    else
+      ENABLE_INKLING_BASE="1"
+    fi
+    ;;
+  inkling-dual)
+    ENABLE_INKLING_MINI="1"
+    ENABLE_INKLING_BASE="1"
+    ;;
+  co-resident)
+    ENABLE_QWEN4="1"
+    ENABLE_INKLING_MINI="1"
+    ;;
 esac
 
 if [[ "$MODE" == "remote" ]]; then
@@ -124,10 +216,13 @@ if [[ "$MODE" == "remote" ]]; then
   remote_args=(
     --local
     --profile "$PROFILE"
+    --engine "$ENGINE"
     --model-variant "$MODEL_VARIANT"
     --psionic-ref "$PSIONIC_REF"
     --driver-branch "$DRIVER_BRANCH"
     --port "$SERVE_PORT"
+    --inkling-mini-port "$INKLING_MINI_PORT"
+    --inkling-base-port "$INKLING_BASE_PORT"
     --ctx-size "$CTX_SIZE"
     --max-slots "$MAX_SLOTS"
     --draft-k "$DRAFT_K"
@@ -136,6 +231,7 @@ if [[ "$MODE" == "remote" ]]; then
     --prefix-vram-gb "$PREFIX_VRAM_GB"
     --prefix-ram-gb "$PREFIX_RAM_GB"
     --prefix-ttl-sec "$PREFIX_TTL_SEC"
+    --lora-vram-gb "$LORA_VRAM_GB"
     --lora-gcs-dir "$LORA_GCS_DIR"
   )
   if [[ -z "$GCS_MIRROR_BUCKET" && -n "$ZONE" ]]; then
@@ -168,7 +264,23 @@ fi
 # Local execution on the Confidential GPU VM (Ubuntu 24.04 LTS)
 # ---------------------------------------------------------------------------
 if [[ "$DRY_RUN" == "1" ]]; then
-  echo "[bootstrap:local] DRY-RUN profile=${PROFILE} arch=sm_${CUDA_ARCH} variant=${MODEL_VARIANT} port=127.0.0.1:${SERVE_PORT}"
+  dry_mirror="${GCS_MIRROR_BUCKET:-gs://${GCS_MIRROR_PREFIX}-<region>}"
+  echo "[bootstrap:local] DRY-RUN profile=${PROFILE} arch=sm_${CUDA_ARCH} engine=${ENGINE} variant=${MODEL_VARIANT} mirror=${dry_mirror}"
+  if [[ "$ENABLE_QWEN4" == "1" ]]; then
+    echo "  service: psionic-qwen4-conf.service -> 127.0.0.1:${SERVE_PORT} (ctx=${CTX_SIZE}, max_slots=${MAX_SLOTS}, prefix_vram_gb=${PREFIX_VRAM_GB}, prefix_ram_gb=${PREFIX_RAM_GB}, --zdr)"
+  fi
+  if [[ "$ENABLE_INKLING_MINI" == "1" ]]; then
+    mini_ram_gb="$PREFIX_RAM_GB"
+    [[ "$ENGINE" == "inkling-dual" ]] && mini_ram_gb="$INKLING_DUAL_PREFIX_RAM_GB"
+    echo "  service: psionic-inkling-mini.service -> 127.0.0.1:${INKLING_MINI_PORT} (ctx=${CTX_SIZE}, max_slots=${MAX_SLOTS}, prefix_vram_gb=${PREFIX_VRAM_GB}, prefix_ram_gb=${mini_ram_gb}, lora_vram_gb=${LORA_VRAM_GB}, --zdr)"
+    echo "    gcs: ${dry_mirror}/inkling2/Inkling-2-Mini/ (model-00001-of-00001.safetensors + mtp.safetensors + tokenizer.json + .ptxb)"
+  fi
+  if [[ "$ENABLE_INKLING_BASE" == "1" ]]; then
+    base_ram_gb="$PREFIX_RAM_GB"
+    [[ "$ENGINE" == "inkling-dual" ]] && base_ram_gb="$INKLING_DUAL_PREFIX_RAM_GB"
+    echo "  service: psionic-inkling-base.service -> 127.0.0.1:${INKLING_BASE_PORT} (ctx=${INKLING_BASE_CTX_SIZE}, max_slots=${MAX_SLOTS}, prefix_vram_gb=${INKLING_BASE_PREFIX_VRAM_GB}, prefix_ram_gb=${base_ram_gb}, lora_vram_gb=${LORA_VRAM_GB}, --base-model --zdr)"
+    echo "    gcs: ${dry_mirror}/inkling2/Inkling-2-Mini-Base/ (model-00001-of-00001.safetensors + tokenizer.json + .ptxb)"
+  fi
   exit 0
 fi
 
@@ -214,7 +326,14 @@ if ! mountpoint -q "$NVME_ROOT"; then
     sudo mkdir -p "$NVME_ROOT"
   fi
 fi
-sudo mkdir -p "${NVME_ROOT}/models/qwen4-35b-a3b" "${NVME_ROOT}/models/lora" "${NVME_ROOT}/bin" "${NVME_ROOT}/src" "${NVME_ROOT}/attestation"
+sudo mkdir -p \
+  "${NVME_ROOT}/models/qwen4-35b-a3b" \
+  "${NVME_ROOT}/models/inkling2/Inkling-2-Mini" \
+  "${NVME_ROOT}/models/inkling2/Inkling-2-Mini-Base" \
+  "${NVME_ROOT}/models/lora" \
+  "${NVME_ROOT}/bin" \
+  "${NVME_ROOT}/src" \
+  "${NVME_ROOT}/attestation"
 sudo chown -R "${USER}:${USER}" "$NVME_ROOT"
 
 echo "=== [4/8] Configure persistent NVIDIA CC Ready State (nvidia-cc-ready.service) ==="
@@ -280,8 +399,10 @@ else
   echo "NOTE: /sys/kernel/config/tsm/report not available on this kernel/platform."
 fi
 
-echo "=== [7/8] Stage Qwen4-35B-A3B (${MODEL_VARIANT}) + MTP + optional surgical LoRA ==="
+echo "=== [7/8] Stage model weights (engine=${ENGINE}, variant=${MODEL_VARIANT}) + optional surgical LoRA ==="
 MODEL_DIR="${NVME_ROOT}/models/qwen4-35b-a3b"
+INKLING_MINI_DIR="${NVME_ROOT}/models/inkling2/Inkling-2-Mini"
+INKLING_BASE_DIR="${NVME_ROOT}/models/inkling2/Inkling-2-Mini-Base"
 if [[ -z "$GCS_MIRROR_BUCKET" ]]; then
   meta_zone="$(curl -fsS -H 'Metadata-Flavor: Google' http://metadata.google.internal/computeMetadata/v1/instance/zone 2>/dev/null || true)"
   meta_zone="${meta_zone##*/}"
@@ -290,45 +411,87 @@ if [[ -z "$GCS_MIRROR_BUCKET" ]]; then
   fi
 fi
 
-if [[ "$MODEL_VARIANT" == "q4km" ]]; then
-  PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
-else
-  PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
-fi
+stage_inkling_model() {
+  local repo_name="$1"   # Inkling-2-Mini | Inkling-2-Mini-Base
+  local dest_dir="$2"
+  local include_mtp="$3" # 1 | 0
+  local gcs_prefix="${GCS_MIRROR_BUCKET}/inkling2/${repo_name}"
+  local staged="0"
 
-staged_from_gcs="0"
-if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage stat "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/SHA256SUMS" >/dev/null 2>&1; then
-  echo "[bootstrap] Pulling ${MODEL_VARIANT} shards from same-region GCS mirror ${GCS_MIRROR_BUCKET} (> 2-3 GB/s)..."
-  if gcloud storage cp "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/*" "${MODEL_DIR}/" &&
-     (cd "$MODEL_DIR" && sha256sum -c SHA256SUMS); then
-    staged_from_gcs="1"
-    echo "[bootstrap] Verified SHA-256 checksums for regional GCS model mirror."
-  else
-    echo "[bootstrap] WARNING: Regional GCS mirror incomplete or checksum mismatch; falling back to Hugging Face." >&2
+  if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage stat "${gcs_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+    echo "[bootstrap] Pulling ${repo_name} from regional GCS mirror ${gcs_prefix}..."
+    if gcloud storage cp "${gcs_prefix}/*" "${dest_dir}/" &&
+       (cd "$dest_dir" && sha256sum -c SHA256SUMS); then
+      staged="1"
+      echo "[bootstrap] Verified SHA-256 checksums for ${repo_name} regional GCS mirror."
+    else
+      echo "[bootstrap] WARNING: Regional GCS mirror incomplete for ${repo_name}; falling back to Hugging Face." >&2
+    fi
   fi
-fi
 
-if [[ "$staged_from_gcs" != "1" ]]; then
+  if [[ "$staged" != "1" ]]; then
+    local hf_base="https://huggingface.co/thinkingmachines/${repo_name}/resolve/main"
+    (
+      curl -fSL -C - "${hf_base}/model-00001-of-00001.safetensors" -o "${dest_dir}/model-00001-of-00001.safetensors" &
+      curl -fSL -C - "${hf_base}/tokenizer.json" -o "${dest_dir}/tokenizer.json" &
+      curl -fSL -C - "${hf_base}/config.json" -o "${dest_dir}/config.json" &
+      if [[ "$include_mtp" == "1" ]]; then
+        curl -fSL -C - "${hf_base}/mtp.safetensors" -o "${dest_dir}/mtp.safetensors" &
+      fi
+      wait
+    )
+  fi
+}
+
+PRIMARY_GGUF=""
+if [[ "$ENABLE_QWEN4" == "1" ]]; then
   if [[ "$MODEL_VARIANT" == "q4km" ]]; then
-    (
-      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" &
-      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" &
-      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" &
-      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
-      wait
-    )
+    PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
   else
-    (
-      curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" &
-      curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" &
-      curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
-      wait
-    )
+    PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
   fi
+
+  staged_from_gcs="0"
+  if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage stat "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/SHA256SUMS" >/dev/null 2>&1; then
+    echo "[bootstrap] Pulling ${MODEL_VARIANT} shards from same-region GCS mirror ${GCS_MIRROR_BUCKET} (> 2-3 GB/s)..."
+    if gcloud storage cp "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/*" "${MODEL_DIR}/" &&
+       (cd "$MODEL_DIR" && sha256sum -c SHA256SUMS); then
+      staged_from_gcs="1"
+      echo "[bootstrap] Verified SHA-256 checksums for regional GCS model mirror."
+    else
+      echo "[bootstrap] WARNING: Regional GCS mirror incomplete or checksum mismatch; falling back to Hugging Face." >&2
+    fi
+  fi
+
+  if [[ "$staged_from_gcs" != "1" ]]; then
+    if [[ "$MODEL_VARIANT" == "q4km" ]]; then
+      (
+        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" &
+        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" &
+        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" &
+        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
+        wait
+      )
+    else
+      (
+        curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" &
+        curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" &
+        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
+        wait
+      )
+    fi
+  fi
+fi
+
+if [[ "$ENABLE_INKLING_MINI" == "1" ]]; then
+  stage_inkling_model "Inkling-2-Mini" "$INKLING_MINI_DIR" "1"
+fi
+if [[ "$ENABLE_INKLING_BASE" == "1" ]]; then
+  stage_inkling_model "Inkling-2-Mini-Base" "$INKLING_BASE_DIR" "0"
 fi
 
 LORA_ARG=""
-if [[ -n "$LORA_GCS_DIR" && "$LORA_GCS_DIR" != "none" ]]; then
+if [[ "$ENABLE_QWEN4" == "1" && -n "$LORA_GCS_DIR" && "$LORA_GCS_DIR" != "none" ]]; then
   mkdir -p "${NVME_ROOT}/models/lora/active"
   gcloud storage cp "${LORA_GCS_DIR}/*" "${NVME_ROOT}/models/lora/active/"
   if [[ "$ENABLE_LORA_ON_START" == "1" ]]; then
@@ -336,27 +499,56 @@ if [[ -n "$LORA_GCS_DIR" && "$LORA_GCS_DIR" != "none" ]]; then
   fi
 fi
 
-echo "=== [8/8] Build zero-Python psionic-qwen4-serve (sm_${CUDA_ARCH} .ptxb) & start systemd unit ==="
-if [[ "$SKIP_BUILD" != "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
+echo "=== [8/8] Build/install zero-Python Psionic runtime (engine=${ENGINE}, sm_${CUDA_ARCH} .ptxb) & start systemd unit(s) ==="
+NEED_QWEN4_BUILD="$ENABLE_QWEN4"
+NEED_INKLING_BUILD="0"
+if [[ "$ENABLE_INKLING_MINI" == "1" || "$ENABLE_INKLING_BASE" == "1" ]]; then
+  NEED_INKLING_BUILD="1"
+fi
+if [[ "$SKIP_BUILD" == "1" ]]; then
+  NEED_QWEN4_BUILD="0"
+  NEED_INKLING_BUILD="0"
+fi
+
+if [[ "$NEED_QWEN4_BUILD" == "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
   bin_mirror_prefix="${GCS_MIRROR_BUCKET}/bin/sm_${CUDA_ARCH}/${PSIONIC_REF}"
   if ! gcloud storage stat "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1 && [[ "$PSIONIC_REF" == "main" ]]; then
     bin_mirror_prefix="${GCS_MIRROR_BUCKET}/bin/sm_${CUDA_ARCH}/latest"
   fi
   if gcloud storage stat "${bin_mirror_prefix}/SHA256SUMS" >/dev/null 2>&1; then
-    echo "[bootstrap] Pulling prebuilt sm_${CUDA_ARCH} Psionic binary + .ptxb from ${bin_mirror_prefix}..."
+    echo "[bootstrap] Pulling prebuilt sm_${CUDA_ARCH} Qwen4 Psionic binary + .ptxb from ${bin_mirror_prefix}..."
     mkdir -p /tmp/oa-prebuilt-bin
     if gcloud storage cp "${bin_mirror_prefix}/*" /tmp/oa-prebuilt-bin/ --quiet &&
        (cd /tmp/oa-prebuilt-bin && sha256sum -c SHA256SUMS) &&
        tar -xzf "/tmp/oa-prebuilt-bin/psionic-qwen4-sm_${CUDA_ARCH}.tar.gz" -C "${NVME_ROOT}/bin"; then
       chmod +x "${NVME_ROOT}/bin/psionic-qwen4-serve"
-      SKIP_BUILD="1"
-      echo "[bootstrap] Installed verified prebuilt sm_${CUDA_ARCH} Psionic + .ptxb (< 45s cold-start path)."
+      NEED_QWEN4_BUILD="0"
+      echo "[bootstrap] Installed verified prebuilt sm_${CUDA_ARCH} Qwen4 Psionic + .ptxb (< 45s cold-start path)."
     fi
     rm -rf /tmp/oa-prebuilt-bin
   fi
 fi
 
-if [[ "$SKIP_BUILD" != "1" ]]; then
+if [[ "$NEED_INKLING_BUILD" == "1" && -n "$GCS_MIRROR_BUCKET" ]]; then
+  ink_bin_prefix="${GCS_MIRROR_BUCKET}/inkling2/bin/sm_${CUDA_ARCH}/${PSIONIC_REF}"
+  if ! gcloud storage stat "${ink_bin_prefix}/SHA256SUMS" >/dev/null 2>&1 && [[ "$PSIONIC_REF" == "main" ]]; then
+    ink_bin_prefix="${GCS_MIRROR_BUCKET}/inkling2/bin/sm_${CUDA_ARCH}/latest"
+  fi
+  if gcloud storage stat "${ink_bin_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+    echo "[bootstrap] Pulling prebuilt sm_${CUDA_ARCH} Inkling Psionic binary + .ptxb from ${ink_bin_prefix}..."
+    mkdir -p /tmp/oa-prebuilt-inkling
+    if gcloud storage cp "${ink_bin_prefix}/*" /tmp/oa-prebuilt-inkling/ --quiet &&
+       (cd /tmp/oa-prebuilt-inkling && sha256sum -c SHA256SUMS) &&
+       tar -xzf "/tmp/oa-prebuilt-inkling/psionic-inkling-sm_${CUDA_ARCH}.tar.gz" -C "${NVME_ROOT}/bin"; then
+      chmod +x "${NVME_ROOT}/bin/psionic-inkling-serve"
+      NEED_INKLING_BUILD="0"
+      echo "[bootstrap] Installed verified prebuilt sm_${CUDA_ARCH} Inkling Psionic + .ptxb (< 45s cold-start path)."
+    fi
+    rm -rf /tmp/oa-prebuilt-inkling
+  fi
+fi
+
+if [[ "$NEED_QWEN4_BUILD" == "1" || "$NEED_INKLING_BUILD" == "1" ]]; then
   if [[ ! -d "${NVME_ROOT}/src/psionic/.git" ]]; then
     git clone --depth 1 --branch "$PSIONIC_REF" "$PSIONIC_REPO" "${NVME_ROOT}/src/psionic"
   else
@@ -387,12 +579,13 @@ if [[ "$SKIP_BUILD" != "1" ]]; then
     COAX_MUTATION=0 bash vendor/coax/coax/build.sh
   fi
 
-  # Guardrail patches (1)-(3) are now upstreamed in OpenAgentsInc/psionic@b01c6499
-  # (#1222-#1225); kept idempotent below for older --psionic-ref pins.
-  # (1) ps_zero_slot_kv_and_act: Qwen4GGUFHParams uses key_length (not head_dim).
-  sed -i 's/hp->head_dim/hp->key_length/g' psionic/platform/qwen4-cuda.c
-  # (2) ggml-org 3-shard Q4_K_M/Q8_0 splits carry a metadata-only shard 0 (0 tensors).
-  python3 - <<'PY'
+  if [[ "$NEED_QWEN4_BUILD" == "1" ]]; then
+    # Guardrail patches (1)-(3) are now upstreamed in OpenAgentsInc/psionic@b01c6499
+    # (#1222-#1225); kept idempotent below for older --psionic-ref pins.
+    # (1) ps_zero_slot_kv_and_act: Qwen4GGUFHParams uses key_length (not head_dim).
+    sed -i 's/hp->head_dim/hp->key_length/g' psionic/platform/qwen4-cuda.c
+    # (2) ggml-org 3-shard Q4_K_M/Q8_0 splits carry a metadata-only shard 0 (0 tensors).
+    python3 - <<'PY'
 p = "psionic/platform/qwen4-gguf.c"
 s = open(p).read()
 old = "if (g->shards[i].n_tensors == 0) {"
@@ -400,10 +593,10 @@ new = "if (g->shards[i].n_tensors == 0 && !(i == 0 && g->n_shards > 1)) {"
 if old in s:
     open(p, "w").write(s.replace(old, new, 1))
 PY
-  # (3) Q4CudaLoraBind: match LoRA targets by struct byte offset (target_off) so
-  #     cloned batch slots (--max-slots > 1) actually apply loaded LoRA adapters
-  #     instead of comparing &primary->layers[il] against &slot->layers[il].
-  python3 - <<'PY'
+    # (3) Q4CudaLoraBind: match LoRA targets by struct byte offset (target_off) so
+    #     cloned batch slots (--max-slots > 1) actually apply loaded LoRA adapters
+    #     instead of comparing &primary->layers[il] against &slot->layers[il].
+    python3 - <<'PY'
 p = "psionic/platform/qwen4-cuda.c"
 s = open(p).read()
 if "size_t             target_off;" not in s and "const Q4GpuTensor *target;" in s:
@@ -430,17 +623,27 @@ if "size_t             target_off;" not in s and "const Q4GpuTensor *target;" in
     )
     open(p, "w").write(s)
 PY
-  # Batched multi-turn prefix cache matching + 256K G1 VRAM / G2 pinned host-RAM pool
-  # with salted --zdr TTL zeroing are now upstreamed in OpenAgentsInc/psionic@1762e106 (#1227).
+    COAX="$(pwd)/vendor/coax/coax/bin/coax" \
+      PTX_BUNDLE=1 \
+      CUBIN_ARCHES="${CUDA_ARCH}" \
+      PTX_ARCHES="${CUDA_ARCH}" \
+      bash psionic/platform/qwen4-cuda-build.sh "${NVME_ROOT}/bin"
+  fi
 
-  COAX="$(pwd)/vendor/coax/coax/bin/coax" \
-    PTX_BUNDLE=1 \
-    CUBIN_ARCHES="${CUDA_ARCH}" \
-    PTX_ARCHES="${CUDA_ARCH}" \
-    bash psionic/platform/qwen4-cuda-build.sh "${NVME_ROOT}/bin"
+  if [[ "$NEED_INKLING_BUILD" == "1" ]]; then
+    COAX="$(pwd)/vendor/coax/coax/bin/coax" \
+      PTX_BUNDLE=1 \
+      CUBIN_ARCHES="${CUDA_ARCH}" \
+      PTX_ARCHES="${CUDA_ARCH}" \
+      bash psionic/platform/inkling-cuda-build.sh "${NVME_ROOT}/bin"
+  fi
 fi
 
-sudo tee /etc/systemd/system/psionic-qwen4-conf.service >/dev/null <<EOF
+STARTED_UNITS=()
+HEALTH_TARGETS=() # "<unit>:<port>:<warm_model_or_none>"
+
+if [[ "$ENABLE_QWEN4" == "1" ]]; then
+  sudo tee /etc/systemd/system/psionic-qwen4-conf.service >/dev/null <<EOF
 [Unit]
 Description=OpenAgents Confidential Psionic Qwen4-35B-A3B Inference Server (${PROFILE})
 After=network-online.target nvidia-cc-ready.service
@@ -478,28 +681,132 @@ LimitMEMLOCK=infinity
 [Install]
 WantedBy=multi-user.target
 EOF
+  STARTED_UNITS+=("psionic-qwen4-conf.service")
+  HEALTH_TARGETS+=("psionic-qwen4-conf.service:${SERVE_PORT}:qwen4-35b-a3b")
+fi
+
+if [[ "$ENABLE_INKLING_MINI" == "1" ]]; then
+  mini_prefix_ram_gb="$PREFIX_RAM_GB"
+  [[ "$ENGINE" == "inkling-dual" || "$ENGINE" == "co-resident" ]] && mini_prefix_ram_gb="$INKLING_DUAL_PREFIX_RAM_GB"
+  mini_mtp_arg=""
+  if [[ -f "${INKLING_MINI_DIR}/mtp.safetensors" ]]; then
+    mini_mtp_arg="--mtp ${INKLING_MINI_DIR}/mtp.safetensors"
+  fi
+  sudo tee /etc/systemd/system/psionic-inkling-mini.service >/dev/null <<EOF
+[Unit]
+Description=OpenAgents Confidential Psionic Inkling-2-Mini Inference Server (${PROFILE})
+After=network-online.target nvidia-cc-ready.service
+Wants=nvidia-cc-ready.service
+
+[Service]
+Type=simple
+User=${USER}
+Environment="PATH=${CUDA_DIR}/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="LD_LIBRARY_PATH=${CUDA_DIR}/lib64:/usr/local/cuda/lib64"
+ExecStart=${NVME_ROOT}/bin/psionic-inkling-serve \
+  --model ${INKLING_MINI_DIR}/model-00001-of-00001.safetensors \
+  --kernels ${NVME_ROOT}/bin/inkling-kernels-cuda.ptxb \
+  --tokenizer ${INKLING_MINI_DIR}/tokenizer.json \
+  ${mini_mtp_arg} \
+  --host 127.0.0.1 \
+  --port ${INKLING_MINI_PORT} \
+  --ctx-size ${CTX_SIZE} \
+  --max-slots ${MAX_SLOTS} \
+  --prefix-slots ${PREFIX_SLOTS} \
+  --prefix-max-tokens ${PREFIX_MAX_TOKENS} \
+  --prefix-vram-gb ${PREFIX_VRAM_GB} \
+  --prefix-ram-gb ${mini_prefix_ram_gb} \
+  --prefix-ttl-sec ${PREFIX_TTL_SEC} \
+  --lora-vram-gb ${LORA_VRAM_GB} \
+  --zdr
+Restart=on-failure
+RestartSec=5
+LimitCORE=0
+LimitNOFILE=65536
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  STARTED_UNITS+=("psionic-inkling-mini.service")
+  HEALTH_TARGETS+=("psionic-inkling-mini.service:${INKLING_MINI_PORT}:inkling-2-mini")
+fi
+
+if [[ "$ENABLE_INKLING_BASE" == "1" ]]; then
+  base_prefix_ram_gb="$PREFIX_RAM_GB"
+  [[ "$ENGINE" == "inkling-dual" ]] && base_prefix_ram_gb="$INKLING_DUAL_PREFIX_RAM_GB"
+  sudo tee /etc/systemd/system/psionic-inkling-base.service >/dev/null <<EOF
+[Unit]
+Description=OpenAgents Confidential Psionic Inkling-2-Mini-Base Inference Server (${PROFILE})
+After=network-online.target nvidia-cc-ready.service
+Wants=nvidia-cc-ready.service
+
+[Service]
+Type=simple
+User=${USER}
+Environment="PATH=${CUDA_DIR}/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+Environment="LD_LIBRARY_PATH=${CUDA_DIR}/lib64:/usr/local/cuda/lib64"
+ExecStart=${NVME_ROOT}/bin/psionic-inkling-serve \
+  --model ${INKLING_BASE_DIR}/model-00001-of-00001.safetensors \
+  --kernels ${NVME_ROOT}/bin/inkling-kernels-cuda.ptxb \
+  --tokenizer ${INKLING_BASE_DIR}/tokenizer.json \
+  --host 127.0.0.1 \
+  --port ${INKLING_BASE_PORT} \
+  --ctx-size ${INKLING_BASE_CTX_SIZE} \
+  --max-slots ${MAX_SLOTS} \
+  --prefix-slots ${PREFIX_SLOTS} \
+  --prefix-max-tokens ${PREFIX_MAX_TOKENS} \
+  --prefix-vram-gb ${INKLING_BASE_PREFIX_VRAM_GB} \
+  --prefix-ram-gb ${base_prefix_ram_gb} \
+  --prefix-ttl-sec ${PREFIX_TTL_SEC} \
+  --lora-vram-gb ${LORA_VRAM_GB} \
+  --base-model \
+  --zdr
+Restart=on-failure
+RestartSec=5
+LimitCORE=0
+LimitNOFILE=65536
+LimitMEMLOCK=infinity
+
+[Install]
+WantedBy=multi-user.target
+EOF
+  STARTED_UNITS+=("psionic-inkling-base.service")
+  HEALTH_TARGETS+=("psionic-inkling-base.service:${INKLING_BASE_PORT}:none")
+fi
 
 sudo systemctl daemon-reload
-sudo systemctl enable --now psionic-qwen4-conf.service
-
-echo "[bootstrap] Waiting for http://127.0.0.1:${SERVE_PORT}/health ..."
-for _ in $(seq 1 45); do
-  if curl -fsS "http://127.0.0.1:${SERVE_PORT}/health"; then
-    echo ""
-    echo "[bootstrap] Pre-warming static system-prompt G1 VRAM prefix cache..."
-    curl -fsS -X POST "http://127.0.0.1:${SERVE_PORT}/v1/chat/completions" \
-      -H "Content-Type: application/json" \
-      -d '{"model":"qwen4-35b-a3b","max_tokens":1,"temperature":0,"cache_prompt":true,"messages":[{"role":"system","content":"You are OpenAgents, a fast, precise software engineering agent."}]}' >/dev/null || true
-    echo "[bootstrap] READY: Confidential Psionic endpoint is live on 127.0.0.1:${SERVE_PORT}."
-    exit 0
-  fi
-  if ! systemctl is-active --quiet psionic-qwen4-conf.service; then
-    journalctl -u psionic-qwen4-conf.service -n 40 --no-pager >&2
-    exit 1
-  fi
-  sleep 2
+for unit in "${STARTED_UNITS[@]}"; do
+  sudo systemctl enable --now "$unit"
 done
 
-echo "ERROR: Timed out waiting for /health on 127.0.0.1:${SERVE_PORT}" >&2
-journalctl -u psionic-qwen4-conf.service -n 40 --no-pager >&2
-exit 1
+for target in "${HEALTH_TARGETS[@]}"; do
+  IFS=':' read -r unit port warm_model <<<"$target"
+  echo "[bootstrap] Waiting for ${unit} at http://127.0.0.1:${port}/health ..."
+  ready="0"
+  for _ in $(seq 1 45); do
+    if curl -fsS "http://127.0.0.1:${port}/health"; then
+      echo ""
+      if [[ "$warm_model" != "none" ]]; then
+        echo "[bootstrap] Pre-warming static system-prompt G1 VRAM prefix cache on ${unit}..."
+        curl -fsS -X POST "http://127.0.0.1:${port}/v1/chat/completions" \
+          -H "Content-Type: application/json" \
+          -d "{\"model\":\"${warm_model}\",\"max_tokens\":1,\"temperature\":0,\"cache_prompt\":true,\"messages\":[{\"role\":\"system\",\"content\":\"You are OpenAgents, a fast, precise software engineering agent.\"}]}" >/dev/null || true
+      fi
+      echo "[bootstrap] READY: ${unit} is live on 127.0.0.1:${port}."
+      ready="1"
+      break
+    fi
+    if ! systemctl is-active --quiet "$unit"; then
+      journalctl -u "$unit" -n 40 --no-pager >&2
+      exit 1
+    fi
+    sleep 2
+  done
+  if [[ "$ready" != "1" ]]; then
+    echo "ERROR: Timed out waiting for /health on ${unit} (127.0.0.1:${port})" >&2
+    journalctl -u "$unit" -n 40 --no-pager >&2
+    exit 1
+  fi
+done
+exit 0

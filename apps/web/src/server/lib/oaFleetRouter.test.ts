@@ -24,6 +24,7 @@ import {
   nextAsiaSupervisorMode,
   OaFleetRouter,
   parseFleetModelSelector,
+  parsePsionicHealthPayload,
   PYLON_PROD_MASK_DENSE_SPLIT,
   PYLON_PROD_MASK_REMOTE_WHOLE,
   shouldAsiaSpillover,
@@ -1104,4 +1105,115 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
     },
     30_000
   )
+
+  it("generalizes buildFleetBackendsFromEnv, /health warm_loras parsing, modelFamily isolation, warm-LoRA sticky affinity, and requireCompletions filtering (PI-06 / PI-07)", () => {
+    const backends = buildFleetBackendsFromEnv({
+      OA_CONFIDENTIAL_QWEN4_URL: "http://127.0.0.1:8093",
+      PSIONIC_INKLING_MINI_URL: "http://127.0.0.1:8094",
+      PSIONIC_INKLING_BASE_URL: "http://127.0.0.1:8095",
+      PSIONIC_INKLING_FLEET_REPLICAS:
+        "inkling-mini-2=http://127.0.0.1:8096@family=inkling2_mini@zone=us-central1-a@completions=1@vision=1,inkling-no-comp=http://127.0.0.1:8097@family=inkling2_mini@completions=0"
+    })
+    expect(backends.map((b) => [b.id, b.modelFamily, b.supportsCompletions, b.supportsVision])).toEqual([
+      ["oa-conf-h100-us-1", "qwen4", true, false],
+      ["oa-inkling-mini-g4-1", "inkling2_mini", true, true],
+      ["oa-inkling-base-g4-1", "inkling2_mini_base", true, false],
+      ["inkling-mini-2", "inkling2_mini", true, true],
+      ["inkling-no-comp", "inkling2_mini", false, true]
+    ])
+
+    const parsedHealth = parsePsionicHealthPayload(
+      200,
+      JSON.stringify({
+        status: "ok",
+        model_family: "inkling2_mini",
+        supports_completions: true,
+        supports_vision: true,
+        supports_dynamic_lora: true,
+        active_slots: 2,
+        max_slots: 32,
+        warm_loras: ["ckpt:inkling2-agent-q-preview", "ckpt:inkling2-sarah-soul"]
+      })
+    )
+    expect(parsedHealth.healthy).toBe(true)
+    expect(parsedHealth.modelFamily).toBe("inkling2_mini")
+    expect(parsedHealth.supportsCompletions).toBe(true)
+    expect(parsedHealth.supportsVision).toBe(true)
+    expect(parsedHealth.supportsDynamicLora).toBe(true)
+    expect(parsedHealth.warmLoras).toEqual([
+      "ckpt:inkling2-agent-q-preview",
+      "ckpt:inkling2-sarah-soul"
+    ])
+
+    const router = new OaFleetRouter({ backends })
+    // Mark replica 2 as having the requested LoRA warm in VRAM while replica 1 is cold.
+    router.applyHealthSnapshot("inkling-mini-2", {
+      healthy: true,
+      activeSlots: 3,
+      maxSlots: 32,
+      warmLoras: ["ckpt:inkling2-agent-q-preview"]
+    })
+    router.applyHealthSnapshot("oa-inkling-mini-g4-1", {
+      healthy: true,
+      activeSlots: 0,
+      maxSlots: 32,
+      warmLoras: []
+    })
+
+    // 1. Model-family isolation: inkling2_mini_base strictly selects base backend only
+    const basePlan = router.selectRoutePlan({
+      requireTee: true,
+      requireZdr: true,
+      effectiveMinTier: "tee",
+      estimatedPromptTokens: 2_048,
+      affinityKey: "base-prompt-1",
+      modelFamily: "inkling2_mini_base",
+      requireCompletions: true
+    })
+    expect(basePlan.ok).toBe(true)
+    expect(basePlan.candidates.map((c) => c.backend.id)).toEqual(["oa-inkling-base-g4-1"])
+
+    // 2. Warm-LoRA sticky affinity: across 16 distinct affinity keys, ALWAYS picks warm replica first!
+    for (let i = 0; i < 16; i++) {
+      const loraPlan = router.selectRoutePlan({
+        requireTee: true,
+        requireZdr: true,
+        effectiveMinTier: "tee",
+        estimatedPromptTokens: 1_024,
+        affinityKey: `conv-lora-${i}`,
+        modelFamily: "inkling2_mini",
+        requestedLoraId: "ckpt:inkling2-agent-q-preview"
+      })
+      expect(loraPlan.ok).toBe(true)
+      expect(loraPlan.candidates[0]?.backend.id).toBe("inkling-mini-2")
+      expect(loraPlan.candidates.every((c) => c.backend.modelFamily === "inkling2_mini")).toBe(true)
+    }
+
+    // 3. requireCompletions filters out backends with supportsCompletions === false
+    const compPlan = router.selectRoutePlan({
+      requireTee: true,
+      requireZdr: true,
+      effectiveMinTier: "tee",
+      estimatedPromptTokens: 512,
+      affinityKey: "comp-filter-check",
+      modelFamily: "inkling2_mini",
+      requireCompletions: true
+    })
+    expect(compPlan.ok).toBe(true)
+    expect(compPlan.candidates.map((c) => c.backend.id)).not.toContain("inkling-no-comp")
+    expect(compPlan.candidates.map((c) => c.backend.id)).toContain("oa-inkling-mini-g4-1")
+    expect(compPlan.candidates.map((c) => c.backend.id)).toContain("inkling-mini-2")
+
+    // 4. Qwen4 remains strictly isolated from Inkling replicas
+    const qwenPlan = router.selectRoutePlan({
+      requireTee: true,
+      requireZdr: true,
+      effectiveMinTier: "tee",
+      estimatedPromptTokens: 512,
+      affinityKey: "qwen-check",
+      modelFamily: "qwen4"
+    })
+    expect(qwenPlan.ok).toBe(true)
+    expect(qwenPlan.candidates.map((c) => c.backend.id)).toEqual(["oa-conf-h100-us-1"])
+  })
 })

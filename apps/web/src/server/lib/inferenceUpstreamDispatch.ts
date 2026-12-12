@@ -14,6 +14,7 @@ import { resolveStrongerMeshPrivacyTier, type MeshPrivacyTier } from "@openagent
 export const FLEET_TPU_MAX_CTX_TOKENS = 32_768
 export const FLEET_TPU_EXTENDED_MAX_CTX_TOKENS = 65_536
 export const FLEET_GPU_MAX_CTX_TOKENS = 1_048_576
+export const FLEET_INKLING_BASE_MAX_CTX_TOKENS = 524_288
 export const PYLON_GOSSIP_MAX_TTL_MS = 300_000
 export const PYLON_GOSSIP_MAX_SKEW_MS = 30_000
 export const PYLON_PROD_MASK_REMOTE_WHOLE = 1
@@ -26,7 +27,32 @@ export type FleetAtLevel = 1 | 2 | 3 | 4
 export type FleetSwarmMode = "S1_whole" | "S2_split" | "S3_moa"
 export type FleetBackendTier = "owned" | "tee_gpu" | "tpu_us" | "tpu_asia" | "pylon_swarm"
 export type FleetGpuProfile = "h100-tdx" | "g4-sev"
+export type FleetModelFamily = "qwen4" | "inkling2_mini" | "inkling2_mini_base"
+export const DEFAULT_FLEET_MODEL_FAMILY: FleetModelFamily = "qwen4"
 export type AsiaSupervisorMode = "TRAIN_PRIMARY" | "WAKING_SPILLOVER" | "SERVE_SPILLOVER"
+
+export const parseFleetModelFamily = (raw: unknown): FleetModelFamily | undefined => {
+  if (typeof raw !== "string") return undefined
+  const norm = raw.trim().toLowerCase()
+  if (norm === "qwen4" || norm === "qwen4_35b" || norm === "qwen4-35b-a3b") return "qwen4"
+  if (
+    norm === "inkling2_mini" ||
+    norm === "inkling-2-mini" ||
+    norm === "inkling2-mini" ||
+    norm === "inkling_mini"
+  ) {
+    return "inkling2_mini"
+  }
+  if (
+    norm === "inkling2_mini_base" ||
+    norm === "inkling-2-mini-base" ||
+    norm === "inkling2-mini-base" ||
+    norm === "inkling_base"
+  ) {
+    return "inkling2_mini_base"
+  }
+  return undefined
+}
 
 export type FleetRequestPriority =
   | "P0_interactive_paid"
@@ -72,6 +98,10 @@ export interface FleetOwnedNodeCandidate {
   readonly queueDepth?: number | undefined
   readonly prefillTps?: number | undefined
   readonly warmLoras?: ReadonlyArray<string> | undefined
+  readonly modelFamily?: FleetModelFamily | undefined
+  readonly supportsCompletions?: boolean | undefined
+  readonly supportsVision?: boolean | undefined
+  readonly supportsDynamicLora?: boolean | undefined
 }
 
 export interface FleetPylonSwarmCandidate {
@@ -92,6 +122,10 @@ export interface FleetPylonSwarmCandidate {
   readonly estimatedTtftMs: number
   readonly modelMerkleRoot: string
   readonly warmLoras?: ReadonlyArray<string> | undefined
+  readonly modelFamily?: FleetModelFamily | undefined
+  readonly supportsCompletions?: boolean | undefined
+  readonly supportsVision?: boolean | undefined
+  readonly supportsDynamicLora?: boolean | undefined
   readonly signedCacheAffinity?: SignedCacheAffinityHint | undefined
   readonly activeSlots?: number | undefined
   readonly maxSlots?: number | undefined
@@ -103,6 +137,11 @@ export interface FleetPylonSwarmCandidate {
 export interface FleetBackendConfig {
   readonly id: string
   readonly tier: FleetBackendTier
+  readonly modelFamily?: FleetModelFamily | undefined
+  readonly supportsCompletions?: boolean | undefined
+  readonly supportsVision?: boolean | undefined
+  readonly supportsDynamicLora?: boolean | undefined
+  readonly warmLoras?: ReadonlyArray<string> | undefined
   readonly chatCompletionsUrl: string
   readonly healthUrl: string
   readonly metricsUrl: string
@@ -505,6 +544,10 @@ export const parseFleetReplicaSpecs = (input: {
   readonly defaultPrefillTps: number
   readonly defaultMaxCtxTokens?: number | undefined
   readonly defaultGpuProfile?: FleetGpuProfile | undefined
+  readonly defaultModelFamily?: FleetModelFamily | undefined
+  readonly defaultSupportsCompletions?: boolean | undefined
+  readonly defaultSupportsVision?: boolean | undefined
+  readonly defaultSupportsDynamicLora?: boolean | undefined
 }): ReadonlyArray<FleetBackendConfig> => {
   const rawCombined =
     input.rawList && input.rawList.trim().length > 0
@@ -536,6 +579,10 @@ export const parseFleetReplicaSpecs = (input: {
     let prefillTps = input.defaultPrefillTps
     let token = input.defaultToken
     let gpuProfile = input.defaultGpuProfile
+    let modelFamily: FleetModelFamily = input.defaultModelFamily ?? DEFAULT_FLEET_MODEL_FAMILY
+    let supportsCompletions = input.defaultSupportsCompletions ?? true
+    let supportsVision = input.defaultSupportsVision ?? (modelFamily === "inkling2_mini")
+    let supportsDynamicLora = input.defaultSupportsDynamicLora ?? true
 
     for (let s = 1; s < segments.length; s++) {
       const seg = (segments[s] ?? "").trim()
@@ -558,12 +605,34 @@ export const parseFleetReplicaSpecs = (input: {
         if (Number.isFinite(n) && n >= 1) prefillTps = Math.trunc(n)
       } else if (k === "token" && v.length > 0) token = v
       else if (k === "profile" && (v === "h100-tdx" || v === "g4-sev")) gpuProfile = v
+      else if (k === "family" || k === "model_family") {
+        const parsedFam = parseFleetModelFamily(v)
+        if (parsedFam !== undefined) {
+          modelFamily = parsedFam
+          if (parsedFam === "inkling2_mini_base") {
+            supportsVision = false
+            if (maxCtxTokens === undefined) maxCtxTokens = FLEET_INKLING_BASE_MAX_CTX_TOKENS
+          } else if (parsedFam === "inkling2_mini") {
+            supportsVision = true
+          }
+        }
+      } else if (k === "completions") {
+        supportsCompletions = v === "1" || v.toLowerCase() === "true"
+      } else if (k === "vision") {
+        supportsVision = v === "1" || v.toLowerCase() === "true"
+      } else if (k === "lora" || k === "dynamic_lora") {
+        supportsDynamicLora = v === "1" || v.toLowerCase() === "true"
+      }
     }
 
     const chatCompletionsUrl = normalizeChatCompletionsUrl(baseUrl)
     specs.push({
       id,
       tier: input.tier,
+      modelFamily,
+      supportsCompletions,
+      supportsVision,
+      supportsDynamicLora,
       chatCompletionsUrl,
       healthUrl: deriveBaseOriginEndpoint(chatCompletionsUrl, "/health"),
       metricsUrl: deriveBaseOriginEndpoint(chatCompletionsUrl, "/metrics"),
@@ -585,6 +654,11 @@ export const buildFleetBackendsFromEnv = (
   env: Readonly<Record<string, string | undefined>>
 ): ReadonlyArray<FleetBackendConfig> => {
   const confToken = (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
+  const inklingToken = (
+    env["PSIONIC_INKLING_TOKEN"] ??
+    env["OA_CONFIDENTIAL_INKLING_TOKEN"] ??
+    confToken
+  ).trim()
   const tpuUsToken = (env["OA_TPU_US_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuAsiaToken = (env["OA_TPU_ASIA_TOKEN"] ?? env["OA_TPU_TOKEN"] ?? "").trim()
   const tpuMaxCtxRaw = Number(env["OA_TPU_MAX_CTX_TOKENS"])
@@ -602,7 +676,58 @@ export const buildFleetBackendsFromEnv = (
       defaultMaxSlots: 32,
       defaultMaxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
       defaultPrefillTps: 2_800,
-      defaultGpuProfile: "h100-tdx"
+      defaultGpuProfile: "h100-tdx",
+      defaultModelFamily: "qwen4",
+      defaultSupportsCompletions: true,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: true
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["PSIONIC_INKLING_MINI_URLS"] ?? env["OA_INKLING_MINI_URLS"],
+      fallbackSingleUrl: env["PSIONIC_INKLING_MINI_URL"] ?? env["OA_INKLING_MINI_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-inkling-mini-g4-1",
+      defaultToken: inklingToken,
+      defaultZone: "us-south1-a",
+      defaultMaxSlots: 32,
+      defaultMaxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
+      defaultPrefillTps: 3_200,
+      defaultGpuProfile: "g4-sev",
+      defaultModelFamily: "inkling2_mini",
+      defaultSupportsCompletions: true,
+      defaultSupportsVision: true,
+      defaultSupportsDynamicLora: true
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["PSIONIC_INKLING_BASE_URLS"] ?? env["OA_INKLING_BASE_URLS"],
+      fallbackSingleUrl: env["PSIONIC_INKLING_BASE_URL"] ?? env["OA_INKLING_BASE_URL"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-inkling-base-g4-1",
+      defaultToken: inklingToken,
+      defaultZone: "us-south1-a",
+      defaultMaxSlots: 32,
+      defaultMaxCtxTokens: FLEET_INKLING_BASE_MAX_CTX_TOKENS,
+      defaultPrefillTps: 3_200,
+      defaultGpuProfile: "g4-sev",
+      defaultModelFamily: "inkling2_mini_base",
+      defaultSupportsCompletions: true,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: true
+    }),
+    ...parseFleetReplicaSpecs({
+      rawList: env["PSIONIC_INKLING_FLEET_REPLICAS"],
+      tier: "tee_gpu",
+      defaultIdPrefix: "oa-inkling-replica",
+      defaultToken: inklingToken,
+      defaultZone: "us-south1-a",
+      defaultMaxSlots: 32,
+      defaultMaxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
+      defaultPrefillTps: 3_200,
+      defaultGpuProfile: "g4-sev",
+      defaultModelFamily: "inkling2_mini",
+      defaultSupportsCompletions: true,
+      defaultSupportsVision: true,
+      defaultSupportsDynamicLora: true
     }),
     ...parseFleetReplicaSpecs({
       rawList: env["OA_TPU_US_URLS"],
@@ -613,7 +738,11 @@ export const buildFleetBackendsFromEnv = (
       defaultZone: "us-south1-a",
       defaultMaxSlots: 128,
       defaultMaxCtxTokens: tpuMaxCtx,
-      defaultPrefillTps: 3_333
+      defaultPrefillTps: 3_333,
+      defaultModelFamily: "qwen4",
+      defaultSupportsCompletions: true,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: true
     }),
     ...parseFleetReplicaSpecs({
       rawList: env["OA_TPU_ASIA_URLS"],
@@ -624,7 +753,11 @@ export const buildFleetBackendsFromEnv = (
       defaultZone: "asia-northeast1-b",
       defaultMaxSlots: 64,
       defaultMaxCtxTokens: tpuMaxCtx,
-      defaultPrefillTps: 4_894
+      defaultPrefillTps: 4_894,
+      defaultModelFamily: "qwen4",
+      defaultSupportsCompletions: true,
+      defaultSupportsVision: false,
+      defaultSupportsDynamicLora: true
     })
   ]
 }
@@ -638,6 +771,10 @@ export interface ParsedBackendHealthSnapshot {
   readonly wakingFromBackfill?: boolean | undefined
   readonly asiaServeReady?: boolean | undefined
   readonly warmLoras?: ReadonlyArray<string> | undefined
+  readonly modelFamily?: FleetModelFamily | undefined
+  readonly supportsCompletions?: boolean | undefined
+  readonly supportsVision?: boolean | undefined
+  readonly supportsDynamicLora?: boolean | undefined
 }
 
 const parsePromMetricFirstNumber = (text: string, metricName: string): number | undefined => {
@@ -696,6 +833,25 @@ export const parsePsionicHealthPayload = (
         : typeof json["active_lora"] === "string" && json["active_lora"].trim().length > 0
           ? [json["active_lora"].trim()]
           : undefined
+      const modelFamily = parseFleetModelFamily(json["model_family"])
+      const supportsCompletions =
+        typeof json["supports_completions"] === "boolean"
+          ? json["supports_completions"]
+          : typeof json["supports_completions"] === "number"
+            ? json["supports_completions"] !== 0
+            : undefined
+      const supportsVision =
+        typeof json["supports_vision"] === "boolean"
+          ? json["supports_vision"]
+          : typeof json["supports_vision"] === "number"
+            ? json["supports_vision"] !== 0
+            : undefined
+      const supportsDynamicLora =
+        typeof json["supports_dynamic_lora"] === "boolean"
+          ? json["supports_dynamic_lora"]
+          : typeof json["supports_dynamic_lora"] === "number"
+            ? json["supports_dynamic_lora"] !== 0
+            : undefined
       return {
         healthy,
         ...(activeSlots !== undefined ? { activeSlots } : {}),
@@ -704,7 +860,11 @@ export const parsePsionicHealthPayload = (
         ...(p95TtftMs !== undefined ? { p95TtftMs } : {}),
         wakingFromBackfill: waking,
         asiaServeReady,
-        ...(warmLoras !== undefined ? { warmLoras } : {})
+        ...(warmLoras !== undefined ? { warmLoras } : {}),
+        ...(modelFamily !== undefined ? { modelFamily } : {}),
+        ...(supportsCompletions !== undefined ? { supportsCompletions } : {}),
+        ...(supportsVision !== undefined ? { supportsVision } : {}),
+        ...(supportsDynamicLora !== undefined ? { supportsDynamicLora } : {})
       }
     } catch {
       return { healthy: true }
@@ -955,6 +1115,8 @@ export const performPsionicFleetFetch = async (input: {
   readonly fetchImpl: typeof fetch
   readonly signal: AbortSignal
   readonly cacheSalt: string
+  readonly endpointPath?: "/v1/chat/completions" | "/v1/completions" | undefined
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly dispatchSwarmCandidate?: DispatchSwarmCandidateFn | undefined
 }): Promise<PsionicFleetFetchResult> => {
   let lastErrorResp: {
@@ -962,6 +1124,8 @@ export const performPsionicFleetFetch = async (input: {
     readonly candidate: SelectedFleetCandidate
     readonly lease: InflightTurnLease
   } | null = null
+
+  const endpointPath = input.endpointPath ?? "/v1/chat/completions"
 
   for (let i = 0; i < input.candidates.length; i++) {
     const candidate = input.candidates[i]!
@@ -972,18 +1136,25 @@ export const performPsionicFleetFetch = async (input: {
     )
 
     try {
-      const headers: Record<string, string> = { "content-type": "application/json" }
+      const headers: Record<string, string> = {
+        "content-type": "application/json",
+        ...(input.extraHeaders ?? {})
+      }
       if (candidate.backend.token.length > 0) {
         headers["authorization"] = `Bearer ${candidate.backend.token}`
       }
       if (input.cacheSalt.length > 0) {
         headers["x-psionic-cache-salt"] = input.cacheSalt
       }
+      const targetUrl =
+        endpointPath === "/v1/completions"
+          ? deriveBaseOriginEndpoint(candidate.backend.chatCompletionsUrl, "/v1/completions")
+          : candidate.backend.chatCompletionsUrl
 
       const res =
         candidate.plane === 3 && input.dispatchSwarmCandidate !== undefined
           ? await input.dispatchSwarmCandidate(candidate, {
-              url: candidate.backend.chatCompletionsUrl,
+              url: targetUrl,
               method: "POST",
               headers,
               bodyText: input.bodyText,
@@ -991,7 +1162,7 @@ export const performPsionicFleetFetch = async (input: {
               cacheSalt: input.cacheSalt,
               fetchImpl: input.fetchImpl
             })
-          : await input.fetchImpl(candidate.backend.chatCompletionsUrl, {
+          : await input.fetchImpl(targetUrl, {
               method: "POST",
               headers,
               body: input.bodyText,
@@ -1252,7 +1423,9 @@ export const hasSseTokenDelta = (payload: string): boolean => {
     if (!Array.isArray(choices) || choices.length === 0) return false
     const first = choices[0]
     if (typeof first !== "object" || first === null || Array.isArray(first)) return false
-    const delta = (first as Record<string, unknown>)["delta"]
+    const firstRec = first as Record<string, unknown>
+    if (typeof firstRec["text"] === "string" && firstRec["text"].length > 0) return true
+    const delta = firstRec["delta"]
     if (typeof delta !== "object" || delta === null || Array.isArray(delta)) return false
     const d = delta as Record<string, unknown>
     if (typeof d["content"] === "string" && d["content"].length > 0) return true

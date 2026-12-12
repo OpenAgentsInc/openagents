@@ -1,0 +1,675 @@
+/**
+ * Playground Checkpoint Registry (`ckpt:<id>`), Inkling / Multi-Model Catalog,
+ * Free-Tier Rate Limiter (`inkling-2-mini-64k`), and Exa `web_search` Gateway Helper
+ * (`PI-07` — Unified Psionic Inkling & Qwen Serving Specification).
+ *
+ * Zero un-deployed Convex schema drift: stock OpenAgents checkpoints + org-scoped
+ * runtime registrations + optional live projection from `CompanyAlignmentLoraService`
+ * and `BehavioralSurgeryMarketplaceService`.
+ */
+import crypto from "node:crypto"
+import { EXA_DEFAULT_BASE_URL } from "@openagentsinc/shared/web-reader.ts"
+import {
+  FLEET_GPU_MAX_CTX_TOKENS,
+  FLEET_INKLING_BASE_MAX_CTX_TOKENS,
+  type FleetModelFamily
+} from "./inferenceUpstreamDispatch.ts"
+
+export const INKLING_2_MINI_64K_MODEL_ID = "inkling-2-mini-64k" as const
+export const INKLING_2_MINI_MODEL_ID = "inkling-2-mini" as const
+export const INKLING_2_MINI_BASE_MODEL_ID = "inkling-2-mini-base" as const
+
+export const INKLING_64K_MAX_CTX_TOKENS = 65_536
+export const INKLING_64K_MAX_OUTPUT_TOKENS = 8_192
+export const DEFAULT_FREE_TIER_MAX_REQUESTS_PER_WINDOW = 30
+export const DEFAULT_FREE_TIER_WINDOW_MS = 60_000
+export const EXA_SEARCH_TIMEOUT_MS = 12_000
+
+export type PlaygroundCheckpointMode = "chat" | "completions"
+export type PlaygroundCheckpointQuarantineStatus = "verified" | "quarantined" | "pending"
+
+export interface PlaygroundCheckpointRecord {
+  readonly id: string
+  readonly orgId: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly baseModel: string
+  readonly modelFamily: FleetModelFamily
+  readonly mode: PlaygroundCheckpointMode
+  readonly rank: number
+  readonly gcsUri: string
+  readonly sha256: string
+  readonly manifestSig?: string | undefined
+  readonly quarantineStatus: PlaygroundCheckpointQuarantineStatus
+  readonly source: "stock" | "org_registered" | "company_alignment" | "surgery_marketplace"
+  readonly createdAt: number
+}
+
+export interface RegisterPlaygroundCheckpointInput {
+  readonly id?: string | undefined
+  readonly name: string
+  readonly description?: string | undefined
+  readonly baseModel: string
+  readonly mode?: PlaygroundCheckpointMode | undefined
+  readonly rank?: number | undefined
+  readonly gcsUri: string
+  readonly sha256: string
+  readonly manifestSig?: string | undefined
+  readonly quarantineStatus?: PlaygroundCheckpointQuarantineStatus | undefined
+}
+
+export type RegisterCheckpointResult =
+  | { readonly ok: true; readonly checkpoint: PlaygroundCheckpointRecord }
+  | { readonly ok: false; readonly status: number; readonly code: string; readonly error: string }
+
+export const STOCK_PLAYGROUND_CHECKPOINTS: ReadonlyArray<PlaygroundCheckpointRecord> = [
+  {
+    id: "ckpt:qwen4-v15-abliterated",
+    orgId: "stock",
+    name: "Qwen4-35B-A3B v15 Abliterated",
+    description: "Surgical multi-turn coding & tool-use LoRA verified on Confidential H100/G4.",
+    baseModel: "psionic-qwen4",
+    modelFamily: "qwen4",
+    mode: "chat",
+    rank: 32,
+    gcsUri: "gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/v15-abliterated/adapter_model.safetensors",
+    sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    quarantineStatus: "verified",
+    source: "stock",
+    createdAt: 1796860800000
+  },
+  {
+    id: "ckpt:inkling2-agent-q-preview",
+    orgId: "stock",
+    name: "Inkling-2-Mini Agent Q Preview",
+    description: "Agentic software engineering LoRA trained on Inkling-2-Mini via Cloud TPU RLVR.",
+    baseModel: INKLING_2_MINI_MODEL_ID,
+    modelFamily: "inkling2_mini",
+    mode: "chat",
+    rank: 32,
+    gcsUri: "gs://openagentsgemini-psionic-mirror-us-central1/inkling2/checkpoints/agent-q-preview/adapter_model.safetensors",
+    sha256: "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
+    quarantineStatus: "verified",
+    source: "stock",
+    createdAt: 1796947200000
+  },
+  {
+    id: "ckpt:inkling2-sarah-soul",
+    orgId: "stock",
+    name: "Inkling-2-Mini Sarah Soul",
+    description: "OpenAgents persona and review voice adapter on Inkling-2-Mini.",
+    baseModel: INKLING_2_MINI_MODEL_ID,
+    modelFamily: "inkling2_mini",
+    mode: "chat",
+    rank: 16,
+    gcsUri: "gs://openagentsgemini-psionic-mirror-us-central1/inkling2/checkpoints/sarah-soul/adapter_model.safetensors",
+    sha256: "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
+    quarantineStatus: "verified",
+    source: "stock",
+    createdAt: 1797033600000
+  },
+  {
+    id: "ckpt:inkling2-base-coax-sft",
+    orgId: "stock",
+    name: "Inkling-2-Mini-Base Coax Completion",
+    description: "Raw code-completion adapter tuned for Coax and systems C11 continuation.",
+    baseModel: INKLING_2_MINI_BASE_MODEL_ID,
+    modelFamily: "inkling2_mini_base",
+    mode: "completions",
+    rank: 32,
+    gcsUri: "gs://openagentsgemini-psionic-mirror-us-central1/inkling2/checkpoints/base-coax-sft/adapter_model.safetensors",
+    sha256: "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
+    quarantineStatus: "verified",
+    source: "stock",
+    createdAt: 1797033600000
+  }
+]
+
+export const normalizeCheckpointId = (raw: string): string => {
+  const trimmed = raw.trim()
+  if (trimmed.toLowerCase().startsWith("ckpt:")) {
+    return `ckpt:${trimmed.slice(5).trim()}`
+  }
+  return `ckpt:${trimmed}`
+}
+
+export const resolveBaseModelFamily = (
+  baseModel: string
+): {
+  readonly canonicalBaseModel: string
+  readonly modelFamily: FleetModelFamily
+  readonly defaultMode: PlaygroundCheckpointMode
+  readonly maxCtxTokens: number
+  readonly upstreamModel: string
+  readonly supportsVision: boolean
+} | null => {
+  const clean = baseModel.trim().toLowerCase()
+  if (
+    clean === INKLING_2_MINI_MODEL_ID ||
+    clean === "inkling-2-mini-1m" ||
+    clean === INKLING_2_MINI_64K_MODEL_ID ||
+    clean === "psionic/inkling-2-mini" ||
+    clean === "openagents/inkling-2-mini"
+  ) {
+    return {
+      canonicalBaseModel: INKLING_2_MINI_MODEL_ID,
+      modelFamily: "inkling2_mini",
+      defaultMode: "chat",
+      maxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
+      upstreamModel: INKLING_2_MINI_MODEL_ID,
+      supportsVision: true
+    }
+  }
+  if (
+    clean === INKLING_2_MINI_BASE_MODEL_ID ||
+    clean === "psionic/inkling-2-mini-base" ||
+    clean === "openagents/inkling-2-mini-base"
+  ) {
+    return {
+      canonicalBaseModel: INKLING_2_MINI_BASE_MODEL_ID,
+      modelFamily: "inkling2_mini_base",
+      defaultMode: "completions",
+      maxCtxTokens: FLEET_INKLING_BASE_MAX_CTX_TOKENS,
+      upstreamModel: INKLING_2_MINI_BASE_MODEL_ID,
+      supportsVision: false
+    }
+  }
+  if (
+    clean === "psionic-qwen4" ||
+    clean === "confidential/psionic-qwen4" ||
+    clean === "qwen4-35b-a3b" ||
+    clean === "qwen4" ||
+    clean === "psionic/qwen4-35b-a3b"
+  ) {
+    return {
+      canonicalBaseModel: "psionic-qwen4",
+      modelFamily: "qwen4",
+      defaultMode: "chat",
+      maxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
+      upstreamModel: "qwen4-35b-a3b",
+      supportsVision: false
+    }
+  }
+  return null
+}
+
+const slugifyCheckpointName = (name: string): string => {
+  const base = name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 48)
+  const suffix = crypto.randomBytes(3).toString("hex")
+  return base.length > 0 ? `${base}-${suffix}` : `adapter-${suffix}`
+}
+
+export class PlaygroundCheckpointRegistry {
+  private readonly stockById = new Map<string, PlaygroundCheckpointRecord>()
+  private readonly orgCheckpoints = new Map<string, Map<string, PlaygroundCheckpointRecord>>()
+
+  constructor(initialStock: ReadonlyArray<PlaygroundCheckpointRecord> = STOCK_PLAYGROUND_CHECKPOINTS) {
+    for (const ckpt of initialStock) {
+      this.stockById.set(ckpt.id.toLowerCase(), ckpt)
+    }
+  }
+
+  listForOrg(
+    orgId: string,
+    opts?: {
+      readonly baseModel?: string | undefined
+      readonly mode?: PlaygroundCheckpointMode | undefined
+      readonly extraCheckpoints?: ReadonlyArray<PlaygroundCheckpointRecord> | undefined
+    }
+  ): ReadonlyArray<PlaygroundCheckpointRecord> {
+    const cleanOrg = orgId.trim()
+    const merged = new Map<string, PlaygroundCheckpointRecord>()
+    for (const ckpt of this.stockById.values()) {
+      merged.set(ckpt.id.toLowerCase(), ckpt)
+    }
+    if (opts?.extraCheckpoints) {
+      for (const ckpt of opts.extraCheckpoints) {
+        if (ckpt.orgId === "stock" || ckpt.orgId === cleanOrg) {
+          merged.set(ckpt.id.toLowerCase(), ckpt)
+        }
+      }
+    }
+    const orgMap = cleanOrg.length > 0 ? this.orgCheckpoints.get(cleanOrg) : undefined
+    if (orgMap) {
+      for (const ckpt of orgMap.values()) {
+        merged.set(ckpt.id.toLowerCase(), ckpt)
+      }
+    }
+
+    const baseFilter = opts?.baseModel?.trim().toLowerCase()
+    const modeFilter = opts?.mode
+    const out: Array<PlaygroundCheckpointRecord> = []
+    for (const ckpt of merged.values()) {
+      if (baseFilter && baseFilter.length > 0 && ckpt.baseModel.toLowerCase() !== baseFilter) {
+        continue
+      }
+      if (modeFilter && ckpt.mode !== modeFilter) {
+        continue
+      }
+      out.push(ckpt)
+    }
+    return out.sort((a, b) => b.createdAt - a.createdAt || a.id.localeCompare(b.id))
+  }
+
+  resolveForOrg(
+    checkpointId: string,
+    orgId: string,
+    extraCheckpoints?: ReadonlyArray<PlaygroundCheckpointRecord>
+  ): PlaygroundCheckpointRecord | null {
+    const normId = normalizeCheckpointId(checkpointId).toLowerCase()
+    const cleanOrg = orgId.trim()
+    if (cleanOrg.length > 0) {
+      const orgFound = this.orgCheckpoints.get(cleanOrg)?.get(normId)
+      if (orgFound) return orgFound
+    }
+    if (extraCheckpoints) {
+      const extraFound = extraCheckpoints.find(
+        (c) => c.id.toLowerCase() === normId && (c.orgId === "stock" || c.orgId === cleanOrg)
+      )
+      if (extraFound) return extraFound
+    }
+    return this.stockById.get(normId) ?? null
+  }
+
+  registerForOrg(
+    orgId: string,
+    input: RegisterPlaygroundCheckpointInput,
+    nowMs: number = Date.now()
+  ): RegisterCheckpointResult {
+    const cleanOrg = orgId.trim()
+    if (cleanOrg.length === 0) {
+      return {
+        ok: false,
+        status: 403,
+        code: "invalid_org",
+        error: "An authenticated organization or account is required to register checkpoints."
+      }
+    }
+    const name = typeof input.name === "string" ? input.name.trim() : ""
+    if (name.length < 2 || name.length > 120) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_checkpoint",
+        error: "Checkpoint name must be between 2 and 120 characters."
+      }
+    }
+    const baseSpec = resolveBaseModelFamily(input.baseModel ?? "")
+    if (!baseSpec) {
+      return {
+        ok: false,
+        status: 400,
+        code: "unsupported_base_model",
+        error: `Unsupported checkpoint baseModel "${String(input.baseModel ?? "")}". Expected inkling-2-mini, inkling-2-mini-base, or psionic-qwen4.`
+      }
+    }
+    const gcsUri = typeof input.gcsUri === "string" ? input.gcsUri.trim() : ""
+    if (!gcsUri.startsWith("gs://") || gcsUri.length < 8 || /\s/.test(gcsUri)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_gcs_uri",
+        error: "Checkpoint gcsUri must be a valid gs:// URI with no whitespace."
+      }
+    }
+    const sha256 = typeof input.sha256 === "string" ? input.sha256.trim().toLowerCase() : ""
+    if (!/^[0-9a-f]{64}$/.test(sha256)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_sha256",
+        error: "Checkpoint sha256 must be a 64-character lowercase hex digest."
+      }
+    }
+    const mode: PlaygroundCheckpointMode =
+      input.mode === "chat" || input.mode === "completions" ? input.mode : baseSpec.defaultMode
+    const rank =
+      typeof input.rank === "number" && Number.isFinite(input.rank) && input.rank >= 1 && input.rank <= 256
+        ? Math.trunc(input.rank)
+        : 32
+    const rawId =
+      typeof input.id === "string" && input.id.trim().length > 0
+        ? normalizeCheckpointId(input.id)
+        : `ckpt:${slugifyCheckpointName(name)}`
+    if (!/^ckpt:[a-zA-Z0-9][a-zA-Z0-9._:-]{1,95}$/.test(rawId)) {
+      return {
+        ok: false,
+        status: 400,
+        code: "invalid_checkpoint_id",
+        error: "Checkpoint id must match ckpt:<alphanumeric-slug>."
+      }
+    }
+    if (this.stockById.has(rawId.toLowerCase())) {
+      return {
+        ok: false,
+        status: 409,
+        code: "checkpoint_id_reserved",
+        error: `Checkpoint id "${rawId}" conflicts with a stock OpenAgents checkpoint.`
+      }
+    }
+    const quarantineStatus: PlaygroundCheckpointQuarantineStatus =
+      input.quarantineStatus === "verified" ||
+      input.quarantineStatus === "quarantined" ||
+      input.quarantineStatus === "pending"
+        ? input.quarantineStatus
+        : "verified"
+    const description =
+      typeof input.description === "string" && input.description.trim().length > 0
+        ? input.description.trim().slice(0, 400)
+        : undefined
+    const manifestSig =
+      typeof input.manifestSig === "string" && input.manifestSig.trim().length > 0
+        ? input.manifestSig.trim()
+        : undefined
+
+    const record: PlaygroundCheckpointRecord = {
+      id: rawId,
+      orgId: cleanOrg,
+      name,
+      ...(description !== undefined ? { description } : {}),
+      baseModel: baseSpec.canonicalBaseModel,
+      modelFamily: baseSpec.modelFamily,
+      mode,
+      rank,
+      gcsUri,
+      sha256,
+      ...(manifestSig !== undefined ? { manifestSig } : {}),
+      quarantineStatus,
+      source: "org_registered",
+      createdAt: nowMs
+    }
+
+    let orgMap = this.orgCheckpoints.get(cleanOrg)
+    if (!orgMap) {
+      orgMap = new Map<string, PlaygroundCheckpointRecord>()
+      this.orgCheckpoints.set(cleanOrg, orgMap)
+    }
+    orgMap.set(record.id.toLowerCase(), record)
+    return { ok: true, checkpoint: record }
+  }
+}
+
+export interface FreeTierRateLimitVerdict {
+  readonly allowed: boolean
+  readonly limit: number
+  readonly remaining: number
+  readonly retryAfterSec: number
+}
+
+export class FreeTierRateLimiter {
+  private readonly buckets = new Map<string, Array<number>>()
+  private readonly maxRequests: number
+  private readonly windowMs: number
+
+  constructor(opts?: {
+    readonly maxRequests?: number | undefined
+    readonly windowMs?: number | undefined
+  }) {
+    this.maxRequests = Math.max(
+      1,
+      Math.trunc(opts?.maxRequests ?? DEFAULT_FREE_TIER_MAX_REQUESTS_PER_WINDOW)
+    )
+    this.windowMs = Math.max(1_000, Math.trunc(opts?.windowMs ?? DEFAULT_FREE_TIER_WINDOW_MS))
+  }
+
+  checkAndConsume(key: string, nowMs: number = Date.now()): FreeTierRateLimitVerdict {
+    const cleanKey = key.trim() || "anonymous"
+    const cutoff = nowMs - this.windowMs
+    const prev = this.buckets.get(cleanKey) ?? []
+    const active = prev.filter((ts) => ts > cutoff)
+    if (active.length >= this.maxRequests) {
+      const oldest = active[0] ?? nowMs
+      const retryAfterSec = Math.max(1, Math.ceil((oldest + this.windowMs - nowMs) / 1_000))
+      this.buckets.set(cleanKey, active)
+      return {
+        allowed: false,
+        limit: this.maxRequests,
+        remaining: 0,
+        retryAfterSec
+      }
+    }
+    active.push(nowMs)
+    this.buckets.set(cleanKey, active)
+    return {
+      allowed: true,
+      limit: this.maxRequests,
+      remaining: Math.max(0, this.maxRequests - active.length),
+      retryAfterSec: 0
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Exa `web_search` Gateway Loop Helper
+// ---------------------------------------------------------------------------
+
+export interface PlaygroundWebSearchCitation {
+  readonly index: number
+  readonly title: string
+  readonly url: string
+  readonly publishedDate?: string | undefined
+  readonly snippet: string
+}
+
+export interface PlaygroundWebSearchOutcome {
+  readonly status: "active" | "unconfigured" | "error" | "skipped"
+  readonly query: string
+  readonly results: ReadonlyArray<PlaygroundWebSearchCitation>
+  readonly note?: string | undefined
+}
+
+export const hasWebSearchEnabled = (rawBody: Readonly<Record<string, unknown>>): boolean => {
+  if (rawBody["web_search"] === true) return true
+  const tools = rawBody["tools"]
+  if (Array.isArray(tools)) {
+    for (const item of tools) {
+      if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+        const rec = item as Record<string, unknown>
+        const typeStr = typeof rec["type"] === "string" ? rec["type"].trim().toLowerCase() : ""
+        if (typeStr === "web_search" || typeStr === "web_search_preview") return true
+      }
+    }
+  }
+  return false
+}
+
+export const extractLatestUserQuery = (
+  rawBody: Readonly<Record<string, unknown>>
+): string => {
+  if (typeof rawBody["web_search_query"] === "string" && rawBody["web_search_query"].trim().length > 0) {
+    return rawBody["web_search_query"].trim().slice(0, 500)
+  }
+  const messages = rawBody["messages"]
+  if (!Array.isArray(messages)) return ""
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const msg = messages[i]
+    if (typeof msg !== "object" || msg === null || Array.isArray(msg)) continue
+    const rec = msg as Record<string, unknown>
+    if (rec["role"] !== "user") continue
+    const content = rec["content"]
+    if (typeof content === "string" && content.trim().length > 0) {
+      return content.trim().slice(0, 500)
+    }
+    if (Array.isArray(content)) {
+      const parts: Array<string> = []
+      for (const part of content) {
+        if (typeof part === "object" && part !== null && !Array.isArray(part)) {
+          const text = (part as Record<string, unknown>)["text"]
+          if (typeof text === "string" && text.trim().length > 0) parts.push(text.trim())
+        }
+      }
+      const joined = parts.join(" ").trim()
+      if (joined.length > 0) return joined.slice(0, 500)
+    }
+  }
+  return ""
+}
+
+export const executePlaygroundWebSearch = async (input: {
+  readonly query: string
+  readonly env: Readonly<Record<string, string | undefined>>
+  readonly fetchImpl: typeof fetch
+  readonly signal?: AbortSignal | undefined
+  readonly numResults?: number | undefined
+}): Promise<PlaygroundWebSearchOutcome> => {
+  const query = input.query.trim()
+  if (query.length === 0) {
+    return {
+      status: "skipped",
+      query: "",
+      results: [],
+      note: "No user query found for web_search."
+    }
+  }
+  const exaApiKey = (input.env["EXA_API_KEY"] ?? "").trim()
+  if (exaApiKey.length === 0) {
+    return {
+      status: "unconfigured",
+      query,
+      results: [],
+      note: "Web search is not configured in this environment (EXA_API_KEY is unset). Answer from model knowledge and mention that live web search is unavailable."
+    }
+  }
+  const exaBaseUrl = (input.env["EXA_BASE_URL"] ?? EXA_DEFAULT_BASE_URL)
+    .trim()
+    .replace(/\/+$/, "")
+  const numResults = Math.max(1, Math.min(8, Math.trunc(input.numResults ?? 5)))
+
+  const timeoutController = new AbortController()
+  const timer = setTimeout(() => timeoutController.abort(), EXA_SEARCH_TIMEOUT_MS)
+  const onParentAbort = () => timeoutController.abort()
+  input.signal?.addEventListener("abort", onParentAbort, { once: true })
+
+  try {
+    const res = await input.fetchImpl(`${exaBaseUrl}/search`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-api-key": exaApiKey
+      },
+      body: JSON.stringify({
+        query,
+        numResults,
+        type: "auto",
+        contents: { highlights: { dynamic: true } }
+      }),
+      signal: timeoutController.signal
+    })
+    if (!res.ok) {
+      return {
+        status: "error",
+        query,
+        results: [],
+        note: `Live web search returned HTTP ${res.status}; answer from model knowledge if possible.`
+      }
+    }
+    const json = (await res.json()) as Record<string, unknown>
+    const rawResults = Array.isArray(json["results"]) ? json["results"] : []
+    const citations: Array<PlaygroundWebSearchCitation> = []
+    for (const item of rawResults) {
+      if (typeof item !== "object" || item === null || Array.isArray(item)) continue
+      const rec = item as Record<string, unknown>
+      const url = typeof rec["url"] === "string" ? rec["url"].trim() : ""
+      if (url.length === 0) continue
+      const title =
+        typeof rec["title"] === "string" && rec["title"].trim().length > 0
+          ? rec["title"].trim()
+          : url
+      const publishedDate =
+        typeof rec["publishedDate"] === "string" && rec["publishedDate"].trim().length > 0
+          ? rec["publishedDate"].trim()
+          : undefined
+      let snippet = ""
+      if (Array.isArray(rec["highlights"])) {
+        snippet = rec["highlights"]
+          .filter((h): h is string => typeof h === "string" && h.trim().length > 0)
+          .join(" ")
+          .trim()
+      } else if (typeof rec["text"] === "string") {
+        snippet = rec["text"].trim()
+      } else if (typeof rec["summary"] === "string") {
+        snippet = rec["summary"].trim()
+      }
+      citations.push({
+        index: citations.length + 1,
+        title: title.slice(0, 180),
+        url,
+        ...(publishedDate !== undefined ? { publishedDate } : {}),
+        snippet: snippet.slice(0, 600)
+      })
+    }
+    return {
+      status: "active",
+      query,
+      results: citations
+    }
+  } catch {
+    return {
+      status: "error",
+      query,
+      results: [],
+      note: "Live web search timed out or was unreachable; answer from model knowledge."
+    }
+  } finally {
+    clearTimeout(timer)
+    input.signal?.removeEventListener("abort", onParentAbort)
+  }
+}
+
+export const injectWebSearchContextIntoMessages = (
+  messages: ReadonlyArray<unknown>,
+  outcome: PlaygroundWebSearchOutcome
+): ReadonlyArray<unknown> => {
+  if (outcome.status === "skipped") return messages
+  let contextBlock = ""
+  if (outcome.status === "active" && outcome.results.length > 0) {
+    const lines = outcome.results.map((r) => {
+      const dateTag = r.publishedDate ? ` (${r.publishedDate})` : ""
+      return `[${r.index}] ${r.title}${dateTag} — ${r.url}\n${r.snippet}`
+    })
+    contextBlock = [
+      `[Live Web Search Results for: "${outcome.query}"]`,
+      "Use these fresh sources when answering and cite them inline as [1], [2], etc.:",
+      ...lines
+    ].join("\n")
+  } else if (outcome.note) {
+    contextBlock = `[Web Search Status] ${outcome.note}`
+  }
+  if (contextBlock.length === 0) return messages
+
+  const next = [...messages]
+  const first = next[0]
+  if (
+    typeof first === "object" &&
+    first !== null &&
+    !Array.isArray(first) &&
+    (first as Record<string, unknown>)["role"] === "system" &&
+    typeof (first as Record<string, unknown>)["content"] === "string"
+  ) {
+    const sysRec = first as Record<string, unknown>
+    next[0] = {
+      ...sysRec,
+      content: `${String(sysRec["content"])}\n\n${contextBlock}`
+    }
+    return next
+  }
+  return [{ role: "system", content: contextBlock }, ...next]
+}
+
+export const formatWebSearchSseComment = (outcome: PlaygroundWebSearchOutcome): string =>
+  `: oa-web-search ${JSON.stringify({
+    status: outcome.status,
+    query: outcome.query,
+    citations: outcome.results.map((r) => ({
+      index: r.index,
+      title: r.title,
+      url: r.url,
+      ...(r.publishedDate !== undefined ? { publishedDate: r.publishedDate } : {})
+    })),
+    ...(outcome.note !== undefined ? { note: outcome.note } : {})
+  })}\n\n`

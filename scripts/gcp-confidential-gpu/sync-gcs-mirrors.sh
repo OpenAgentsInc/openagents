@@ -15,7 +15,10 @@ set -euo pipefail
 PROJECT="${GCP_PROJECT:-openagentsgemini}"
 BUCKET_PREFIX="${GCS_MIRROR_BUCKET_PREFIX:-openagentsgemini-psionic-mirror}"
 REGIONS="us-central1 us-south1 us-east5 europe-west4"
-MODEL_VARIANT="q4km" # q4km | iq2xs | all
+ENGINE="qwen4" # qwen4 | inkling | inkling-dual | co-resident | all
+ENGINE_EXPLICIT="0"
+MODEL_VARIANT="q4km" # q4km | iq2xs | inkling-mini | inkling-base | inkling-dual | all
+MODEL_VARIANT_EXPLICIT="0"
 SOURCE_LORA_GCS="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/runs/full40-surgical-v9/v13_native_tight/step_090"
 STAGE_BIN_DIR=""
 STAGE_ARCH="sm_90"
@@ -33,9 +36,10 @@ Options:
                                    (default: openagentsgemini-psionic-mirror)
   --regions "r1 r2 ..."            Space-separated GCP regions
                                    (default: "us-central1 us-south1 us-east5 europe-west4")
-  --model-variant VARIANT          q4km (default) | iq2xs | all
+  --engine ENGINE                  qwen4 (default) | inkling | inkling-dual | co-resident | all
+  --model-variant VARIANT          q4km (default) | iq2xs | inkling-mini | inkling-base | inkling-dual | all
   --source-lora-gcs URI            Source surgical LoRA GCS path (or "none")
-  --stage-local-binaries DIR       Upload prebuilt psionic-qwen4-serve + qwen4-kernels-cuda.ptxb from DIR
+  --stage-local-binaries DIR       Upload prebuilt psionic-*-serve + *-kernels-cuda.ptxb from DIR
   --arch ARCH                      CUDA arch tag for staged binary bundle: sm_90 | sm_120 (default: sm_90)
   --psionic-sha SHA                Git commit tag for staged binary bundle (default: latest)
   --work-dir DIR                   Scratch staging dir when pulling initial seed from Hugging Face
@@ -49,7 +53,8 @@ while [[ $# -gt 0 ]]; do
     --project)              PROJECT="$2"; shift 2 ;;
     --bucket-prefix)        BUCKET_PREFIX="$2"; shift 2 ;;
     --regions)              REGIONS="$2"; shift 2 ;;
-    --model-variant)        MODEL_VARIANT="$2"; shift 2 ;;
+    --engine)               ENGINE="$2"; ENGINE_EXPLICIT="1"; shift 2 ;;
+    --model-variant)        MODEL_VARIANT="$2"; MODEL_VARIANT_EXPLICIT="1"; shift 2 ;;
     --source-lora-gcs)      SOURCE_LORA_GCS="$2"; shift 2 ;;
     --stage-local-binaries) STAGE_BIN_DIR="$2"; shift 2 ;;
     --arch)                 STAGE_ARCH="$2"; shift 2 ;;
@@ -61,10 +66,33 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
-case "$MODEL_VARIANT" in
-  q4km|iq2xs|all) ;;
-  *) echo "ERROR: --model-variant must be q4km, iq2xs, or all (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+case "$ENGINE" in
+  qwen4|inkling|inkling-dual|co-resident|all) ;;
+  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, co-resident, or all (got: $ENGINE)" >&2; exit 2 ;;
 esac
+
+if [[ "$ENGINE_EXPLICIT" == "1" && "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
+  case "$ENGINE" in
+    qwen4)        MODEL_VARIANT="q4km" ;;
+    inkling)      MODEL_VARIANT="inkling-mini" ;;
+    inkling-dual) MODEL_VARIANT="inkling-dual" ;;
+    co-resident)  MODEL_VARIANT="all" ;;
+    all)          MODEL_VARIANT="all" ;;
+  esac
+fi
+
+case "$MODEL_VARIANT" in
+  q4km|iq2xs|inkling-mini|inkling-base|inkling-dual|all) ;;
+  *) echo "ERROR: --model-variant must be q4km, iq2xs, inkling-mini, inkling-base, inkling-dual, or all (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+esac
+
+if [[ "$ENGINE_EXPLICIT" != "1" ]]; then
+  case "$MODEL_VARIANT" in
+    inkling-mini|inkling-base) ENGINE="inkling" ;;
+    inkling-dual)              ENGINE="inkling-dual" ;;
+    all)                       ENGINE="all" ;;
+  esac
+fi
 
 case "$STAGE_ARCH" in
   sm_90|sm_120) ;;
@@ -149,12 +177,68 @@ stage_variant_to_seed() {
   gcloud storage cp "${WORK_DIR}/${variant}/*" "${dest_prefix}/"
 }
 
-if [[ "$MODEL_VARIANT" == "all" ]]; then
-  stage_variant_to_seed "q4km"
-  stage_variant_to_seed "iq2xs"
-else
-  stage_variant_to_seed "$MODEL_VARIANT"
-fi
+stage_inkling_to_seed() {
+  local repo_name="$1"   # Inkling-2-Mini | Inkling-2-Mini-Base
+  local include_mtp="$2" # 1 | 0
+  local dest_prefix="${SEED_BUCKET}/inkling2/${repo_name}"
+  local hf_base="https://huggingface.co/thinkingmachines/${repo_name}/resolve/main"
+  local urls=(
+    "${hf_base}/model-00001-of-00001.safetensors"
+    "${hf_base}/tokenizer.json"
+    "${hf_base}/config.json"
+  )
+  if [[ "$include_mtp" == "1" ]]; then
+    urls+=("${hf_base}/mtp.safetensors")
+  fi
+
+  echo "[mirror] Checking Inkling seed artifacts (${repo_name}) in ${dest_prefix}..."
+  if [[ "$DRY_RUN" == "1" ]]; then
+    for u in "${urls[@]}"; do
+      fname="$(basename "$u")"
+      echo "  DRY-RUN: seed ${u} -> ${dest_prefix}/${fname} (+ SHA256SUMS)"
+    done
+    return 0
+  fi
+
+  if gcloud storage stat "${dest_prefix}/SHA256SUMS" >/dev/null 2>&1; then
+    echo "[mirror] Seed ${dest_prefix}/SHA256SUMS already present; skipping Hugging Face pull."
+    return 0
+  fi
+
+  mkdir -p "${WORK_DIR}/inkling2/${repo_name}"
+  : > "${WORK_DIR}/inkling2/${repo_name}/SHA256SUMS"
+  for u in "${urls[@]}"; do
+    fname="$(basename "$u")"
+    curl -fSL -C - "$u" -o "${WORK_DIR}/inkling2/${repo_name}/${fname}"
+    (cd "${WORK_DIR}/inkling2/${repo_name}" && shasum -a 256 "$fname" >> SHA256SUMS)
+  done
+  gcloud storage cp "${WORK_DIR}/inkling2/${repo_name}/*" "${dest_prefix}/"
+}
+
+case "$MODEL_VARIANT" in
+  all)
+    stage_variant_to_seed "q4km"
+    stage_variant_to_seed "iq2xs"
+    stage_inkling_to_seed "Inkling-2-Mini" "1"
+    stage_inkling_to_seed "Inkling-2-Mini-Base" "0"
+    ;;
+  q4km|iq2xs)
+    stage_variant_to_seed "$MODEL_VARIANT"
+    if [[ "$ENGINE" == "co-resident" ]]; then
+      stage_inkling_to_seed "Inkling-2-Mini" "1"
+    fi
+    ;;
+  inkling-mini)
+    stage_inkling_to_seed "Inkling-2-Mini" "1"
+    ;;
+  inkling-base)
+    stage_inkling_to_seed "Inkling-2-Mini-Base" "0"
+    ;;
+  inkling-dual)
+    stage_inkling_to_seed "Inkling-2-Mini" "1"
+    stage_inkling_to_seed "Inkling-2-Mini-Base" "0"
+    ;;
+esac
 
 if [[ -n "$SOURCE_LORA_GCS" && "$SOURCE_LORA_GCS" != "none" ]]; then
   echo "[mirror] Syncing surgical LoRA into ${SEED_BUCKET}/models/lora/active/..."
@@ -162,19 +246,47 @@ if [[ -n "$SOURCE_LORA_GCS" && "$SOURCE_LORA_GCS" != "none" ]]; then
 fi
 
 if [[ -n "$STAGE_BIN_DIR" ]]; then
-  echo "[mirror] Staging prebuilt ${STAGE_ARCH} Psionic runtime + .ptxb bundle (${PSIONIC_SHA})..."
-  if [[ "$DRY_RUN" == "1" ]]; then
-    echo "  DRY-RUN: tar + sha256 ${STAGE_BIN_DIR}/{psionic-qwen4-serve,qwen4-kernels-cuda.ptxb} -> ${SEED_BUCKET}/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
-  else
-    [[ -x "${STAGE_BIN_DIR}/psionic-qwen4-serve" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/psionic-qwen4-serve" >&2; exit 1; }
-    [[ -f "${STAGE_BIN_DIR}/qwen4-kernels-cuda.ptxb" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/qwen4-kernels-cuda.ptxb" >&2; exit 1; }
-    mkdir -p "${WORK_DIR}/bin-stage"
-    tar -czf "${WORK_DIR}/bin-stage/psionic-qwen4-${STAGE_ARCH}.tar.gz" \
-      -C "$STAGE_BIN_DIR" psionic-qwen4-serve qwen4-kernels-cuda.ptxb
-    (cd "${WORK_DIR}/bin-stage" && shasum -a 256 "psionic-qwen4-${STAGE_ARCH}.tar.gz" > SHA256SUMS)
-    gcloud storage cp "${WORK_DIR}/bin-stage/*" "${SEED_BUCKET}/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
-    if [[ "$PSIONIC_SHA" != "latest" ]]; then
-      gcloud storage cp "${WORK_DIR}/bin-stage/*" "${SEED_BUCKET}/bin/${STAGE_ARCH}/latest/"
+  stage_qwen4_bin="0"
+  stage_inkling_bin="0"
+  case "$ENGINE" in
+    qwen4)               stage_qwen4_bin="1" ;;
+    inkling|inkling-dual) stage_inkling_bin="1" ;;
+    co-resident|all)     stage_qwen4_bin="1"; stage_inkling_bin="1" ;;
+  esac
+
+  if [[ "$stage_qwen4_bin" == "1" ]]; then
+    echo "[mirror] Staging prebuilt ${STAGE_ARCH} Qwen4 Psionic runtime + .ptxb bundle (${PSIONIC_SHA})..."
+    if [[ "$DRY_RUN" == "1" ]]; then
+      echo "  DRY-RUN: tar + sha256 ${STAGE_BIN_DIR}/{psionic-qwen4-serve,qwen4-kernels-cuda.ptxb} -> ${SEED_BUCKET}/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
+    else
+      [[ -x "${STAGE_BIN_DIR}/psionic-qwen4-serve" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/psionic-qwen4-serve" >&2; exit 1; }
+      [[ -f "${STAGE_BIN_DIR}/qwen4-kernels-cuda.ptxb" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/qwen4-kernels-cuda.ptxb" >&2; exit 1; }
+      mkdir -p "${WORK_DIR}/bin-stage"
+      tar -czf "${WORK_DIR}/bin-stage/psionic-qwen4-${STAGE_ARCH}.tar.gz" \
+        -C "$STAGE_BIN_DIR" psionic-qwen4-serve qwen4-kernels-cuda.ptxb
+      (cd "${WORK_DIR}/bin-stage" && shasum -a 256 "psionic-qwen4-${STAGE_ARCH}.tar.gz" > SHA256SUMS)
+      gcloud storage cp "${WORK_DIR}/bin-stage/*" "${SEED_BUCKET}/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
+      if [[ "$PSIONIC_SHA" != "latest" ]]; then
+        gcloud storage cp "${WORK_DIR}/bin-stage/*" "${SEED_BUCKET}/bin/${STAGE_ARCH}/latest/"
+      fi
+    fi
+  fi
+
+  if [[ "$stage_inkling_bin" == "1" ]]; then
+    echo "[mirror] Staging prebuilt ${STAGE_ARCH} Inkling Psionic runtime + .ptxb bundle (${PSIONIC_SHA})..."
+    if [[ "$DRY_RUN" == "1" ]]; then
+      echo "  DRY-RUN: tar + sha256 ${STAGE_BIN_DIR}/{psionic-inkling-serve,inkling-kernels-cuda.ptxb} -> ${SEED_BUCKET}/inkling2/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
+    else
+      [[ -x "${STAGE_BIN_DIR}/psionic-inkling-serve" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/psionic-inkling-serve" >&2; exit 1; }
+      [[ -f "${STAGE_BIN_DIR}/inkling-kernels-cuda.ptxb" ]] || { echo "ERROR: missing ${STAGE_BIN_DIR}/inkling-kernels-cuda.ptxb" >&2; exit 1; }
+      mkdir -p "${WORK_DIR}/inkling-bin-stage"
+      tar -czf "${WORK_DIR}/inkling-bin-stage/psionic-inkling-${STAGE_ARCH}.tar.gz" \
+        -C "$STAGE_BIN_DIR" psionic-inkling-serve inkling-kernels-cuda.ptxb
+      (cd "${WORK_DIR}/inkling-bin-stage" && shasum -a 256 "psionic-inkling-${STAGE_ARCH}.tar.gz" > SHA256SUMS)
+      gcloud storage cp "${WORK_DIR}/inkling-bin-stage/*" "${SEED_BUCKET}/inkling2/bin/${STAGE_ARCH}/${PSIONIC_SHA}/"
+      if [[ "$PSIONIC_SHA" != "latest" ]]; then
+        gcloud storage cp "${WORK_DIR}/inkling-bin-stage/*" "${SEED_BUCKET}/inkling2/bin/${STAGE_ARCH}/latest/"
+      fi
     fi
   fi
 fi

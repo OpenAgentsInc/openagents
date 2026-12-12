@@ -11,6 +11,8 @@ set -euo pipefail
 
 PROJECT="${GCP_PROJECT:-openagentsgemini}"
 PROFILE="h100-tdx"
+ENGINE="qwen4" # qwen4 | inkling | inkling-dual | co-resident
+MODEL_VARIANT=""
 INSTANCE_NAME=""
 ZONES_OVERRIDE=""
 PROVISIONING_MODEL="FLEX_START"
@@ -34,6 +36,8 @@ Options:
                                  h100-tdx : a3-highgpu-1g  (Intel TDX + 1x H100 80GB)
                                  g4-sev   : g4-standard-48 (AMD SEV + 1x RTX PRO 6000 96GB)
                                  auto     : tries US h100-tdx zones, then US g4-sev zones
+  --engine ENGINE              qwen4 (default) | inkling | inkling-dual | co-resident
+  --model-variant VARIANT      q4km | iq2xs | inkling-mini | inkling-base | inkling-dual
   --zones "z1 z2 ..."          Space-separated zone list override
   --provisioning-model MODEL   FLEX_START | SPOT (default: FLEX_START)
   --max-run-duration DUR       VM lifetime cap (default: 604800s = 7 days; FLEX_START max 7d)
@@ -50,6 +54,8 @@ while [[ $# -gt 0 ]]; do
     --name)               INSTANCE_NAME="$2"; shift 2 ;;
     --project)            PROJECT="$2"; shift 2 ;;
     --profile)            PROFILE="$2"; shift 2 ;;
+    --engine)             ENGINE="$2"; shift 2 ;;
+    --model-variant)      MODEL_VARIANT="$2"; shift 2 ;;
     --zones)              ZONES_OVERRIDE="$2"; shift 2 ;;
     --provisioning-model) PROVISIONING_MODEL="$2"; shift 2 ;;
     --max-run-duration)   MAX_RUN_DURATION="$2"; shift 2 ;;
@@ -66,6 +72,18 @@ done
 if [[ "$PROVISIONING_MODEL" != "FLEX_START" && "$PROVISIONING_MODEL" != "SPOT" ]]; then
   echo "ERROR: --provisioning-model must be FLEX_START or SPOT (got: $PROVISIONING_MODEL)" >&2
   exit 2
+fi
+
+case "$ENGINE" in
+  qwen4|inkling|inkling-dual|co-resident) ;;
+  *) echo "ERROR: --engine must be qwen4, inkling, inkling-dual, or co-resident (got: $ENGINE)" >&2; exit 2 ;;
+esac
+
+if [[ -n "$MODEL_VARIANT" ]]; then
+  case "$MODEL_VARIANT" in
+    q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
+    *) echo "ERROR: --model-variant must be q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+  esac
 fi
 
 if [[ -z "$INSTANCE_NAME" ]]; then
@@ -134,7 +152,7 @@ for entry in "${CANDIDATES[@]}"; do
     --image-project="$IMAGE_PROJECT"
     --shielded-secure-boot
     --scopes=cloud-platform
-    --labels="purpose=confidential-inference,owner=openagents,profile=${cand_profile}"
+    --labels="purpose=confidential-inference,owner=openagents,profile=${cand_profile},engine=${ENGINE}"
   )
 
   if [[ "$PROVISIONING_MODEL" == "FLEX_START" ]]; then
@@ -198,10 +216,19 @@ fi
 
 if [[ "$RUN_BOOTSTRAP" == "1" ]]; then
   script_dir="$(cd "$(dirname "$0")" && pwd)"
-  exec "${script_dir}/bootstrap.sh" \
-    --name "$INSTANCE_NAME" \
-    --zone "$WINNING_ZONE" \
-    --project "$PROJECT" \
-    --profile "$WINNING_PROFILE" \
-    "${BOOTSTRAP_EXTRA_ARGS[@]}"
+  bootstrap_cmd=(
+    "${script_dir}/bootstrap.sh"
+    --name "$INSTANCE_NAME"
+    --zone "$WINNING_ZONE"
+    --project "$PROJECT"
+    --profile "$WINNING_PROFILE"
+    --engine "$ENGINE"
+  )
+  if [[ -n "$MODEL_VARIANT" ]]; then
+    bootstrap_cmd+=(--model-variant "$MODEL_VARIANT")
+  fi
+  if [[ "${#BOOTSTRAP_EXTRA_ARGS[@]}" -gt 0 ]]; then
+    bootstrap_cmd+=("${BOOTSTRAP_EXTRA_ARGS[@]}")
+  fi
+  exec "${bootstrap_cmd[@]}"
 fi
