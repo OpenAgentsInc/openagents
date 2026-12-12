@@ -5,6 +5,8 @@
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
 | Back to chat | `mesh-back-chat` | Returns to Chat workspace (optional) | Top-left of Mesh header |
+| Toggle sidebar | `pg-toggle-left` | Collapses or expands PlatformConsoleShell left rail (optional) | Console top bar |
+| Close panel backdrop | `console-drawer-backdrop` | Closes mobile left rail drawer overlay (optional) | Mobile drawer overlay |
 | Mesh navigation tabs | `mesh-workspace-nav*` | Switches between Earn, Network, Playground, Forge, API, and Credits (optional) | Mesh header bar |
 | Dismiss notice | `mesh-notice-dismiss` | Dismisses status alert banner (optional) | Above active Mesh tab |
 
@@ -12,7 +14,21 @@
 
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
-| Log in | `mesh-login-cta` | Navigates to `/login?next=/mesh` | Overview header right |
+| Log in | `mesh-login-cta` | Navigates to `/login?next=/mesh` (optional) | Overview header right |
+| Brand home | `landing-brand` | Returns to OpenAgents home (optional) | Public top navigation |
+| Public top nav links | `landing-nav-*` | Navigates to Models, Playground, Swarm, Docs, Pricing, Download (optional) | Public top navigation |
+| Public showcase Log in | `landing-login` | Opens `/login` from unauthenticated `/mesh` `SwarmShowcasePage` (optional) | Public top navigation |
+| Hero CTAs | `swarm-cta-*` | Opens Earn, Playground, or Desktop Download (optional) | Swarm showcase hero |
+| Graph mode toggle | `swarm-graph-toggle-*` | Switches between Compute planes and PirateFace weights (optional) | Swarm graph stage |
+| Compute plane nodes | `swarm-planes-graph-node-*` | Selects Plane 0..3 or hub node inspector (optional) | Compute planes graph |
+| Bento card actions | `swarm-bento-*-cta` | Opens Playground, weights section, Earn, or Models (optional) | Bento mosaic |
+| Catalog category filter | `swarm-catalog-category-*` | Filters BEP 52 catalog by category (optional) | Catalog toolbar |
+| Catalog search | `swarm-catalog-search` | Filters BEP 52 catalog by name or btmh (optional) | Catalog toolbar |
+| Catalog model link | `swarm-catalog-model-*` | Opens model detail page (optional) | Catalog row |
+| Copy BEP 52 root | `swarm-copy-btmh-*` | Copies verified BEP 52 root hash (optional) | Catalog row |
+| Try in Playground | `swarm-try-playground-*` | Opens model in `/playground` (optional) | Catalog row |
+| Seed in Desktop | `swarm-seed-desktop-*` | Launches Desktop BEP 52 seeder deep-link (optional) | Catalog row |
+| Public footer links | `landing-footer-*` | Opens Terms, Privacy, or GitHub (optional) | Public footer |
 
 ### Earn tab
 
@@ -36,6 +52,13 @@
 | Dismiss pairing code | `mesh-pairing-code-dismiss` | Dismisses pairing code banner (optional) | Pairing code banner |
 | Install Desktop | `mesh-install-desktop-link` | Opens Desktop download link when seeding from web (optional) | Swarm sub-view |
 | Seed model toggle | `mesh-swarm-seed-*` | Starts or pauses local Desktop seeder for a model (optional) | Swarm model row |
+| PirateFace catalog search | `pf-search-input` | Filters live PirateFace BEP 52 catalog (optional) | PirateFace sub-view |
+| PirateFace search submit | `pf-search-submit` | Queries `/api/mesh/pirateface/search` (optional) | PirateFace sub-view |
+| Pair device (global swarm) | `swarm-pair-device-btn` | Generates 6-digit pairing code from PirateFace view (optional) | PirateFace header |
+| Copy magnet (btmh) | `swarm-copy-magnet-*` | Copies sanitized BEP 52 magnet URI (optional) | PirateFace catalog row |
+| Remote seed on Desktop | `swarm-remote-seed-*` | Dispatches remote Seed command via DesktopHostHub (optional) | PirateFace catalog row |
+| Remote pause on Desktop | `swarm-remote-pause-*` | Dispatches remote Pause command via DesktopHostHub (optional) | Paired host transfer row |
+| Remote resume on Desktop | `swarm-remote-resume-*` | Dispatches remote Resume command via DesktopHostHub (optional) | Paired host transfer row |
 
 ### Playground tab
 
@@ -60,7 +83,9 @@
 | Training mode | `mesh-forge-new-mode*` | Picks Surgical LoRA or JSONL Fine-Tune (optional) | New job form |
 | Queue job | `mesh-forge-queue` | Submits new Forge job (optional) | New job form |
 | Select job | `mesh-forge-job-*` | Opens job inspector and stage rail (optional) | Forge job list |
-| Test in Playground | `mesh-forge-test` | Jumps to Playground with job's model preselected (optional) | Forge job inspector |
+| Test in Playground | `mesh-forge-test` | Deep-links into `/playground?model=ckpt:<id>` for completed jobs (optional) | Forge job inspector |
+| Publish to PirateFace | `mesh-forge-publish` | Publishes completed LoRA BEP 52 `btmh` + `#1216` `.psig` manifest (optional) | Forge job inspector |
+| Copy published magnet | `mesh-forge-copy-magnet` | Copies published adapter BEP 52 magnet URI (optional) | Forge published receipt |
 
 ### API tab
 

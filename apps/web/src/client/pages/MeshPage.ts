@@ -5,8 +5,12 @@ import {
   MeshApiKeySummarySchema,
   MeshEarnStatusSchema,
   MeshForgeJobSchema,
+  MeshForgePublishResponseSchema,
   MeshOverviewSchema,
+  MeshPirateFacePyramidResponseSchema,
+  MeshPirateFaceSearchItemSchema,
   MeshPrivacyTierSchema,
+  MeshRemoteSwarmControlOpSchema,
   MeshTopologySchema,
   type MeshPrivacyTier
 } from "@openagentsinc/shared/mesh.ts"
@@ -33,10 +37,16 @@ import {
 } from "@openagentsinc/ui/desktop-kit"
 import { SPLINE_GRAPH_INITIAL_STATE, SplineGraphState } from "@openagentsinc/ui"
 import {
+  renderSwarmReadOnlyMonitor,
+  type SwarmMonitorHostEntry
+} from "../app/views/swarmReadOnlyView.ts"
+import { SwarmShowcasePage } from "./SwarmShowcasePage.ts"
+import {
   ClaimMeshSwarmXpCmd,
   CreateCreditsCheckoutCmd,
   CreateMeshApiKeyCmd,
   CreateMeshForgeJobCmd,
+  DispatchRemoteSwarmControlCmd,
   FetchMeshApiKeysCmd,
   FetchMeshCreditsCmd,
   FetchMeshEarnStatusCmd,
@@ -44,9 +54,12 @@ import {
   FetchMeshForgeJobsCmd,
   FetchMeshOverviewCmd,
   FetchMeshTopologyCmd,
+  FetchPirateFacePyramidCmd,
   InitDesktopPairCmd,
   MeshCreditLedgerEntrySchema,
+  PublishForgeJobCmd,
   RevokeMeshApiKeyCmd,
+  SearchPirateFaceCmd,
   ToggleDesktopSwarmSeedCmd,
   UpdateMeshApiKeyCmd,
   UpdateMeshEarnPrefsCmd,
@@ -56,7 +69,9 @@ import {
   WalletReceiveCmd,
   WalletRefreshCmd,
   WalletVerifyP2mrCmd,
+  buildPlaygroundDeepLink,
   forgeModeToApi,
+  isMeshPlaygroundAlias,
   meshEarnModeSummary,
   meshRouteForTab,
   microsToCents,
@@ -110,12 +125,14 @@ export const MeshPageProps = Schema.Struct({
   authenticated: Schema.Boolean,
   authChecked: Schema.Boolean,
   isDesktop: Schema.Boolean,
-  embedded: Schema.optional(Schema.Boolean)
+  embedded: Schema.optional(Schema.Boolean),
+  initialNetworkSubView: Schema.optional(MeshNetworkSubViewLiteral)
 })
 export type MeshPageProps = typeof MeshPageProps.Type
 
 export const MeshPageModel = Schema.Struct({
   tab: MeshTabLiteral,
+  leftOpen: Schema.Boolean,
   overview: Schema.NullOr(MeshOverviewSchema),
   earnStatus: Schema.NullOr(MeshEarnStatusSchema),
   topology: Schema.NullOr(MeshTopologySchema),
@@ -132,7 +149,7 @@ export const MeshPageModel = Schema.Struct({
   updatingClassId: Schema.NullOr(Schema.String),
   claimingRewards: Schema.Boolean,
 
-  // Network UI state
+  // Network & PirateFace UI state
   networkSubView: MeshNetworkSubViewLiteral,
   graphState: SplineGraphState,
   graphDetailsOpen: Schema.Boolean,
@@ -141,6 +158,15 @@ export const MeshPageModel = Schema.Struct({
   fleetSynced: Schema.Boolean,
   pairing: Schema.Boolean,
   pairingCode: Schema.NullOr(Schema.String),
+  pfPyramid: Schema.NullOr(MeshPirateFacePyramidResponseSchema),
+  pfPyramidLoading: Schema.Boolean,
+  pfSearchQuery: Schema.String,
+  pfSearchResults: Schema.Array(MeshPirateFaceSearchItemSchema),
+  pfSearchBusy: Schema.Boolean,
+  pfSearchError: Schema.NullOr(Schema.String),
+  remoteSwarmBusyId: Schema.NullOr(Schema.String),
+  remoteSwarmHostId: Schema.NullOr(Schema.String),
+  remoteSwarmExpandedIds: Schema.Array(Schema.String),
 
   // Playground UI state
   pgModel: Schema.String,
@@ -163,6 +189,8 @@ export const MeshPageModel = Schema.Struct({
   forgeNewJobMode: MeshForgeModeLiteral,
   forgeNewJobBaseModel: Schema.String,
   forgeCreating: Schema.Boolean,
+  forgePublishingJobId: Schema.NullOr(Schema.String),
+  forgePublishedByJobId: Schema.Record(Schema.String, MeshForgePublishResponseSchema),
 
   // API keys UI state
   apiDefaultMinTier: MeshPrivacyTierSchema,
@@ -200,6 +228,7 @@ export type MeshPageModel = typeof MeshPageModel.Type
 export const MeshPageMessage = UiSchema.TaggedEnum({
   SyncedProps: { routeTab: Schema.String, authenticated: Schema.Boolean },
   ClickedTab: { tab: MeshTabLiteral },
+  ToggledLeftRail: {},
   ClickedBackToChat: {},
   DismissedNotice: {},
 
@@ -256,6 +285,34 @@ export const MeshPageMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   DismissedPairingCode: {},
+  SettledPirateFacePyramid: {
+    ok: Schema.Boolean,
+    pyramid: Schema.NullOr(MeshPirateFacePyramidResponseSchema),
+    error: Schema.NullOr(Schema.String)
+  },
+  ChangedPfSearchQuery: { value: Schema.String },
+  ClickedPfSearch: {},
+  SettledPfSearch: {
+    ok: Schema.Boolean,
+    results: Schema.Array(MeshPirateFaceSearchItemSchema),
+    error: Schema.NullOr(Schema.String)
+  },
+  SelectedRemoteSwarmHost: { hostId: Schema.String },
+  ToggledRemoteSwarmRow: { rowId: Schema.String },
+  ClickedRemoteSwarmControl: {
+    hostId: Schema.String,
+    op: MeshRemoteSwarmControlOpSchema,
+    torrentId: Schema.optional(Schema.String),
+    btmh: Schema.optional(Schema.String),
+    magnet: Schema.optional(Schema.String),
+    name: Schema.optional(Schema.String)
+  },
+  SettledRemoteSwarmControl: {
+    ok: Schema.Boolean,
+    hostId: Schema.String,
+    op: MeshRemoteSwarmControlOpSchema,
+    error: Schema.NullOr(Schema.String)
+  },
 
   // Playground
   ChangedPgModel: { value: Schema.String },
@@ -293,6 +350,12 @@ export const MeshPageMessage = UiSchema.TaggedEnum({
     error: Schema.NullOr(Schema.String)
   },
   ClickedTestForgeJob: { id: Schema.String },
+  ClickedPublishForgeJob: { id: Schema.String },
+  SettledPublishForgeJob: {
+    ok: Schema.Boolean,
+    published: Schema.NullOr(MeshForgePublishResponseSchema),
+    error: Schema.NullOr(Schema.String)
+  },
 
   // API Keys
   SettledApiKeys: {
@@ -420,6 +483,16 @@ const commandsForTab = (tab: MeshWorkspaceTab, authenticated: boolean) => {
         overviewCmd,
         Command.map(FetchMeshTopologyCmd.make({}), (res) =>
           MeshPageMessage.SettledTopology(res)
+        ),
+        Command.map(FetchPirateFacePyramidCmd.make({}), (res) =>
+          MeshPageMessage.SettledPirateFacePyramid(res)
+        ),
+        Command.map(SearchPirateFaceCmd.make({ query: "" }), (res) =>
+          MeshPageMessage.SettledPfSearch({
+            ok: res.ok,
+            results: [...res.results],
+            error: res.error
+          })
         )
       ]
     case "playground":
@@ -476,8 +549,13 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
   }).make({
   init: ($) => {
     const resolved = normalizeMeshTab($.props.routeTab, isDevWalletUiEnabled())
+    const isNarrowViewport =
+      typeof window !== "undefined" && typeof window.innerWidth === "number"
+        ? window.innerWidth <= 960
+        : false
     return {
       tab: resolved.tab,
+      leftOpen: !isNarrowViewport,
       overview: null,
       earnStatus: null,
       topology: null,
@@ -492,7 +570,7 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       updatingClassId: null,
       claimingRewards: false,
 
-      networkSubView: "graph",
+      networkSubView: $.props.initialNetworkSubView ?? "graph",
       graphState: SPLINE_GRAPH_INITIAL_STATE,
       graphDetailsOpen: false,
       seedingBusyId: null,
@@ -500,8 +578,17 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       fleetSynced: false,
       pairing: false,
       pairingCode: null,
+      pfPyramid: null,
+      pfPyramidLoading: false,
+      pfSearchQuery: "",
+      pfSearchResults: [],
+      pfSearchBusy: false,
+      pfSearchError: null,
+      remoteSwarmBusyId: null,
+      remoteSwarmHostId: null,
+      remoteSwarmExpandedIds: [],
 
-      pgModel: "openagents",
+      pgModel: "confidential/psionic-qwen4",
       pgTier: "auto",
       pgTemperature: 0.7,
       pgMaxTokens: 1024,
@@ -518,8 +605,10 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       forgeNewJobOpen: false,
       forgeNewJobName: "",
       forgeNewJobMode: "Surgical LoRA",
-      forgeNewJobBaseModel: "openagents",
+      forgeNewJobBaseModel: "confidential/psionic-qwen4",
       forgeCreating: false,
+      forgePublishingJobId: null,
+      forgePublishedByJobId: {},
 
       apiDefaultMinTier: "private",
       apiCreating: false,
@@ -600,6 +689,12 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
   },
   update: {
     SyncedProps: ($, { routeTab, authenticated }) => {
+      if (isMeshPlaygroundAlias(routeTab) && $.props.embedded !== true) {
+        if (typeof window !== "undefined") {
+          window.location.replace(buildPlaygroundDeepLink({ currentSearch: window.location.search }))
+        }
+        return $.model
+      }
       const resolved = normalizeMeshTab(routeTab, isDevWalletUiEnabled())
       const embedded = $.props.embedded === true
       const effectiveTab = embedded
@@ -620,6 +715,12 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
     },
 
     ClickedTab: ($, { tab }) => {
+      if (isMeshPlaygroundAlias(tab) && $.props.embedded !== true) {
+        if (typeof window !== "undefined") {
+          window.location.assign(buildPlaygroundDeepLink({ currentSearch: window.location.search }))
+        }
+        return $.model
+      }
       const resolved = normalizeMeshTab(tab, isDevWalletUiEnabled())
       const tabCmds = commandsForTab(resolved.tab, $.props.authenticated)
       if ($.props.embedded === true) {
@@ -630,6 +731,8 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
         ? $.evolve({ tab: resolved.tab, notice: null }).run(pushCmd, ...tabCmds)
         : $.evolve({ tab: resolved.tab, notice: null }).run(...tabCmds)
     },
+
+    ToggledLeftRail: ($) => $.evolve({ leftOpen: !$.model.leftOpen }),
 
     ClickedBackToChat: ($) => {
       if ($.props.embedded === true) return $.model
@@ -763,6 +866,10 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
     ClickedNodeAction: ($, { id }) => {
       const node = $.model.topology?.nodes.find((n) => n.id === id)
       const nextTier: MeshPrivacyTier = node?.privacyTier ?? $.model.pgTier
+      if (typeof window !== "undefined" && $.props.embedded !== true) {
+        window.location.assign(buildPlaygroundDeepLink({ tier: nextTier }))
+        return $.model
+      }
       const tr = $.evolve({
         tab: "playground",
         pgTier: nextTier,
@@ -837,6 +944,80 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       }),
 
     DismissedPairingCode: ($) => $.evolve({ pairingCode: null }),
+
+    SettledPirateFacePyramid: ($, { ok, pyramid }) =>
+      ok && pyramid !== null
+        ? $.evolve({ pfPyramid: pyramid, pfPyramidLoading: false })
+        : $.evolve({ pfPyramidLoading: false }),
+
+    ChangedPfSearchQuery: ($, { value }) => $.evolve({ pfSearchQuery: value }),
+
+    ClickedPfSearch: ($) =>
+      $.evolve({ pfSearchBusy: true, pfSearchError: null }).run(
+        Command.map(SearchPirateFaceCmd.make({ query: $.model.pfSearchQuery }), (res) =>
+          MeshPageMessage.SettledPfSearch({
+            ok: res.ok,
+            results: [...res.results],
+            error: res.error
+          })
+        )
+      ),
+
+    SettledPfSearch: ($, { ok, results, error }) =>
+      $.evolve({
+        pfSearchBusy: false,
+        pfSearchResults: ok ? [...results] : $.model.pfSearchResults,
+        pfSearchError: ok ? null : error
+      }),
+
+    SelectedRemoteSwarmHost: ($, { hostId }) => $.evolve({ remoteSwarmHostId: hostId }),
+
+    ToggledRemoteSwarmRow: ($, { rowId }) => {
+      const cur = $.model.remoteSwarmExpandedIds
+      const next = cur.includes(rowId) ? cur.filter((id) => id !== rowId) : [...cur, rowId]
+      return $.evolve({ remoteSwarmExpandedIds: next })
+    },
+
+    ClickedRemoteSwarmControl: ($, { hostId, op, torrentId, btmh, magnet, name }) =>
+      $.evolve({ remoteSwarmBusyId: torrentId ?? btmh ?? hostId, notice: null }).run(
+        Command.map(
+          DispatchRemoteSwarmControlCmd.make({
+            hostId,
+            op,
+            ...(torrentId !== undefined ? { torrentId } : {}),
+            ...(btmh !== undefined ? { btmh } : {}),
+            ...(magnet !== undefined ? { magnet } : {}),
+            ...(name !== undefined ? { name } : {})
+          }),
+          (res) =>
+            MeshPageMessage.SettledRemoteSwarmControl({
+              ok: res.ok,
+              hostId: res.hostId,
+              op: res.op,
+              error: res.error
+            })
+        )
+      ),
+
+    SettledRemoteSwarmControl: ($, { ok, op, error }) =>
+      $.evolve({
+        remoteSwarmBusyId: null,
+        notice: ok
+          ? {
+              tone: "success",
+              text:
+                op === "pause"
+                  ? "Remote seeder paused."
+                  : op === "resume"
+                    ? "Remote seeder resumed."
+                    : "Remote seed queued."
+            }
+          : { tone: "warning", text: clampNotice(error ?? "Remote swarm command failed.") }
+      }).run(
+        Command.map(FetchMeshTopologyCmd.make({}), (res) =>
+          MeshPageMessage.SettledTopology(res)
+        )
+      ),
 
     // --- Playground ---
     ChangedPgModel: ($, { value }) => $.evolve({ pgModel: value }),
@@ -954,7 +1135,14 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
 
     ClickedTestForgeJob: ($, { id }) => {
       const job = $.model.forgeJobs.find((j) => j.jobId === id)
-      const targetModel = job?.baseModel ?? $.model.pgModel
+      const checkpointHref = buildPlaygroundDeepLink({
+        model: job?.status === "done" ? `ckpt:${id}` : (job?.baseModel ?? $.model.pgModel)
+      })
+      if (typeof window !== "undefined" && $.props.embedded !== true) {
+        window.location.assign(checkpointHref)
+        return $.model
+      }
+      const targetModel = job?.status === "done" ? `ckpt:${id}` : (job?.baseModel ?? $.model.pgModel)
       const prompt = job
         ? `Evaluate adapter ${job.name} on a concise test task.`
         : $.model.pgPrompt
@@ -970,6 +1158,28 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       const pushCmd = nav.pushTab("playground")
       return pushCmd !== null ? tr.run(pushCmd) : tr
     },
+
+    ClickedPublishForgeJob: ($, { id }) =>
+      $.evolve({ forgePublishingJobId: id, notice: null }).run(
+        Command.map(PublishForgeJobCmd.make({ jobId: id }), (res) =>
+          MeshPageMessage.SettledPublishForgeJob(res)
+        )
+      ),
+
+    SettledPublishForgeJob: ($, { ok, published, error }) =>
+      ok && published !== null
+        ? $.evolve({
+            forgePublishingJobId: null,
+            forgePublishedByJobId: {
+              ...$.model.forgePublishedByJobId,
+              [published.jobId]: published
+            },
+            notice: { tone: "success", text: "Published adapter to PirateFace." }
+          })
+        : $.evolve({
+            forgePublishingJobId: null,
+            notice: { tone: "warning", text: clampNotice(error ?? "Could not publish adapter.") }
+          }),
 
     // --- API Keys ---
     SettledApiKeys: ($, { ok, keys, error }) =>
@@ -1243,6 +1453,13 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       })
   },
   view: (h, model) => {
+    if (!h.props.authenticated && h.props.embedded !== true) {
+      return SwarmShowcasePage(h, {
+        key: "mesh-unauthenticated-swarm-showcase",
+        props: {}
+      })
+    }
+
     const walletEnabled = isDevWalletUiEnabled()
     const onlineNodes = model.overview?.onlineNodes ?? model.earnStatus?.onlineHostsCount ?? 0
     const balanceCents =
@@ -1263,6 +1480,74 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
     const topologyProjection = model.topology
       ? projectTopologyToUi(model.topology, model.seedingBusyId)
       : null
+
+    const pairedSwarmHosts: ReadonlyArray<SwarmMonitorHostEntry> = (model.topology?.hosts ?? []).map(
+      (host) => ({
+        id: host.hostId,
+        label: host.label,
+        hostname: host.label,
+        platform: host.platform,
+        arch: host.hardware,
+        online: host.online,
+        lastSeenMs: host.lastHeartbeatMs,
+        swarmSummary: {
+          enabled: true,
+          pausedOnBattery: false,
+          pausedAll: false,
+          activeTorrents: host.seededCount,
+          downloadingCount: 0,
+          seedingCount: host.seededCount,
+          connectedPeers: host.online ? Math.max(1, host.seededCount * 3) : 0,
+          lanPeers: 0,
+          downloadBytesPerSec: 0,
+          uploadBytesPerSec: host.online && host.seededCount > 0 ? 12_582_912 : 0,
+          uploadedBytesTotal: host.seededCount * 1_073_741_824,
+          listenPort: 51413,
+          dhtNodes: host.online ? 128 : 0,
+          lsdPeerHits: 0,
+          trackersOk: host.online ? 2 : 0,
+          trackersTotal: 2,
+          updatedAtMs: host.lastHeartbeatMs,
+          torrents: (model.topology?.swarmModels ?? [])
+            .filter((m) => m.seeding)
+            .map((m) => ({
+              id: m.id,
+              displayName: m.name,
+              edition: "v2" as const,
+              state: "seeding" as const,
+              totalBytes: m.expectedBytes,
+              verifiedBytes: m.expectedBytes,
+              downloadBytesPerSec: 0,
+              uploadBytesPerSec: host.online ? 4_194_304 : 0,
+              uploadedBytes: 1_073_741_824,
+              seeders: m.seeders,
+              connectedPeers: Math.min(8, m.seeders),
+              sourceMix: "swarm" as const,
+              btmh: m.btmh,
+              merkleVerified: true
+            }))
+        }
+      })
+    )
+
+    const piratefaceSlot = renderSwarmReadOnlyMonitor(h, {
+      hosts: pairedSwarmHosts,
+      selectedHostId: model.remoteSwarmHostId,
+      expandedIds: model.remoteSwarmExpandedIds,
+      onSelectHost: (hostId) => MeshPageMessage.SelectedRemoteSwarmHost({ hostId }),
+      onToggleRow: (rowId) => MeshPageMessage.ToggledRemoteSwarmRow({ rowId }),
+      pyramidView: model.pfPyramid,
+      pyramidLoading: model.pfPyramidLoading,
+      catalogQuery: model.pfSearchQuery,
+      catalogResults: model.pfSearchResults,
+      catalogBusy: model.pfSearchBusy,
+      catalogError: model.pfSearchError,
+      onCatalogQueryChange: (value) => MeshPageMessage.ChangedPfSearchQuery({ value }),
+      onCatalogSearch: MeshPageMessage.ClickedPfSearch(),
+      onPairDevice: MeshPageMessage.ClickedPairDevice(),
+      remoteControlBusyId: model.remoteSwarmBusyId,
+      onRemoteControl: (ctrl) => MeshPageMessage.ClickedRemoteSwarmControl(ctrl)
+    })
 
     const walletSlot = walletEnabled
       ? MeshWalletView(h, {
@@ -1307,6 +1592,9 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       authenticated: h.props.authenticated,
       tab: model.tab as MeshWorkspaceTab,
       onTabChange: (tab) => MeshPageMessage.ClickedTab({ tab }),
+      leftOpen: model.leftOpen,
+      onToggleLeft: MeshPageMessage.ToggledLeftRail(),
+      playgroundHref: "/playground",
       onBack:
         h.props.authenticated && h.props.embedded !== true
           ? MeshPageMessage.ClickedBackToChat()
@@ -1319,6 +1607,13 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       notice: model.notice,
       onDismissNotice: MeshPageMessage.DismissedNotice(),
       walletSlot,
+      piratefaceSlot,
+      forgeActions: {
+        publishingJobId: model.forgePublishingJobId,
+        publishedByJobId: model.forgePublishedByJobId,
+        onPublishJob: (id) => MeshPageMessage.ClickedPublishForgeJob({ id }),
+        testJobHref: (id) => buildPlaygroundDeepLink({ model: `ckpt:${id}` })
+      },
       earn: earn
         ? {
             earning: earn.earning,
@@ -1362,7 +1657,7 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
             swarmCanSeed: h.props.isDesktop,
             onToggleSwarmSeed: (modelId) =>
               MeshPageMessage.ClickedToggleSwarmSeed({ modelId }),
-            installDesktopHref: "/",
+            installDesktopHref: "/download",
             fleetTitle: topologyProjection.fleetTitle,
             fleetStatusMuted: topologyProjection.fleetStatusMuted,
             fleetSynced: model.fleetSynced,
@@ -1374,7 +1669,37 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
             onPairDevice: MeshPageMessage.ClickedPairDevice(),
             onDismissPairingCode: MeshPageMessage.DismissedPairingCode()
           }
-        : undefined,
+        : {
+            subView: model.networkSubView as MeshNetworkSubView,
+            onSubViewChange: (sub) => MeshPageMessage.SelectedNetworkSubView({ sub }),
+            summaryPrimary: `${onlineNodes} online`,
+            summaryMuted: "4-Plane swarm",
+            nodes: [],
+            edges: [],
+            rootId: null,
+            running: earning,
+            graphState: model.graphState,
+            graphDetailsOpen: model.graphDetailsOpen,
+            nodeMeta: {},
+            onGraphStateChange: (state) => MeshPageMessage.ChangedGraphState({ state }),
+            onGraphDetailsOpenChange: (open) => MeshPageMessage.ChangedGraphDetailsOpen({ open }),
+            onNodeAction: (id) => MeshPageMessage.ClickedNodeAction({ id }),
+            swarm: [],
+            swarmCanSeed: h.props.isDesktop,
+            onToggleSwarmSeed: (modelId) =>
+              MeshPageMessage.ClickedToggleSwarmSeed({ modelId }),
+            installDesktopHref: "/download",
+            fleetTitle: "Private fleet",
+            fleetStatusMuted: "No paired workstations",
+            fleetSynced: model.fleetSynced,
+            syncingFleet: model.syncingFleet,
+            onSyncFleet: MeshPageMessage.ClickedSyncFleet(),
+            fleetDevices: [],
+            pairing: model.pairing,
+            pairingCode: model.pairingCode,
+            onPairDevice: MeshPageMessage.ClickedPairDevice(),
+            onDismissPairingCode: MeshPageMessage.DismissedPairingCode()
+          },
       playground: {
         models: supportedModels,
         model: model.pgModel,

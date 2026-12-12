@@ -758,7 +758,10 @@ export const SwarmShowcasePage = Html.component({
                               h.div.class("oa-models-row-head").children(
                                 h.a
                                   .class("oa-models-row-name no-underline hover:underline")
-                                  .attrs({ href: entry.modelHref })
+                                  .attrs({
+                                    href: entry.modelHref,
+                                    "data-testid": `swarm-catalog-model-${entry.id}`
+                                  })
                                   .children(entry.name),
                                 h.span
                                   .class("oa-models-row-cat")
@@ -823,6 +826,7 @@ export const SwarmShowcasePage = Html.component({
                                   .class("oa-landing-btn-secondary")
                                   .attrs({
                                     href: entry.playgroundHref,
+                                    "aria-label": `Try ${entry.name} in Playground`,
                                     "data-testid": `swarm-try-playground-${entry.id}`
                                   })
                                   .children(swarmContent.catalog.tryPlaygroundLabel),
@@ -831,6 +835,7 @@ export const SwarmShowcasePage = Html.component({
                                   .attrs({
                                     href: entry.seedHref,
                                     "data-native-nav": "true",
+                                    "aria-label": `Seed ${entry.name} in Desktop`,
                                     "data-testid": `swarm-seed-desktop-${entry.id}`
                                   })
                                   .children(swarmContent.catalog.seedDesktopLabel)

@@ -34,6 +34,8 @@ import {
 } from "../client/OpenAgentsApp.ts"
 import { MeshPage } from "../client/pages/MeshPage.ts"
 import {
+  buildPlaygroundDeepLink,
+  isMeshPlaygroundAlias,
   isMeshRoute,
   meshRequestSchemaJsonEffect,
   meshRouteForTab,
@@ -42,6 +44,9 @@ import {
   shouldUseNativeCloudApi,
   streamPlaygroundCompletion
 } from "../client/slices/MeshSlice.ts"
+import { MeshWorkspaceView } from "@openagentsinc/ui/desktop-kit"
+import { Html } from "effect/ui/html"
+import { UiSchema } from "effect/ui"
 import { makeScreenTestLayer } from "./helpers/screenTestLayer.ts"
 
 const makeOpenAgentsAppTestLayer = () =>
@@ -122,7 +127,7 @@ describe("MeshWorkspaceClient: routes, tab gating, and MeshPage rendering (#1462
     assert.isTrue(fromRoute.redirectedFromWallet)
   })
 
-  it.live("renders unauthenticated /mesh overview with Log in CTA and zero crypto strings", () =>
+  it.live("renders unauthenticated /mesh via SwarmShowcasePage with Log in CTA and zero crypto strings (SWUI-05)", () =>
     Effect.gen(function* () {
       setDevWalletUiForTests(false)
       try {
@@ -132,14 +137,108 @@ describe("MeshWorkspaceClient: routes, tab gating, and MeshPage rendering (#1462
           authChecked: true,
           isDesktop: false
         })
-        assert.include(rendered.html, "mesh-unauthenticated-overview")
-        assert.include(rendered.html, "mesh-login-cta")
-        assert.include(rendered.html, "/login?next=/mesh")
+        assert.include(rendered.html, "swarm-showcase-page")
+        assert.include(rendered.html, "landing-login")
+        assert.include(rendered.html, "Log in")
         assert.isFalse(FORBIDDEN_V1_CRYPTO_RE.test(rendered.html))
       } finally {
         setDevWalletUiForTests(null)
       }
     }).pipe(Effect.provide(makeScreenTestLayer({ url: "/mesh", signedIn: false })))
+  )
+
+  it("builds canonical /playground redirects preserving ?model= and ?tier= for /mesh/playground and Forge checkpoints (SWUI-05)", () => {
+    assert.isTrue(isMeshPlaygroundAlias("playground"))
+    assert.isTrue(isMeshPlaygroundAlias("Playground"))
+    assert.isFalse(isMeshPlaygroundAlias("earn"))
+    assert.strictEqual(
+      buildPlaygroundDeepLink({ currentSearch: "?model=psionic-qwen4&tier=tee&extra=ignored" }),
+      "/playground?model=psionic-qwen4&tier=tee"
+    )
+    assert.strictEqual(
+      buildPlaygroundDeepLink({ model: "ckpt:forge_abc123" }),
+      "/playground?model=ckpt%3Aforge_abc123"
+    )
+  })
+
+  it.live("renders authenticated /mesh/network PirateFace lens (zero 'No desktops' dead end) and completed Forge Test + Publish actions (SWUI-05)", () =>
+    Effect.gen(function* () {
+      setDevWalletUiForTests(false)
+      try {
+        const netRendered = yield* HtmlServer.renderToHtml(MeshPage, {
+          routeTab: "network",
+          authenticated: true,
+          authChecked: true,
+          isDesktop: false,
+          initialNetworkSubView: "swarm"
+        })
+        assert.notInclude(netRendered.html, "No desktops")
+        assert.include(netRendered.html, "swarm-readonly-pyramid")
+        assert.include(netRendered.html, "swarm-readonly-search-sheet")
+        assert.isFalse(FORBIDDEN_V1_CRYPTO_RE.test(netRendered.html))
+
+        const ForgeMsg = UiSchema.TaggedEnum({ Noop: {} })
+        const ForgeDoneHarness = Html.component({
+          name: "ForgeDoneHarness",
+          props: Schema.Struct({}),
+          model: Schema.Struct({}),
+          message: ForgeMsg
+        }).make({
+          init: () => ({}),
+          update: { Noop: ($) => $.model },
+          view: (h) =>
+            MeshWorkspaceView(h, {
+              authenticated: true,
+              tab: "forge",
+              onlineNodes: 4,
+              balanceCents: 1500,
+              earning: true,
+              forge: {
+                filter: "all",
+                jobs: [
+                  {
+                    id: "forge_done_01",
+                    name: "qwen4-v15-coder",
+                    baseModel: "confidential/psionic-qwen4",
+                    mode: "Surgical LoRA",
+                    status: "done",
+                    tokens: "120k",
+                    epochs: 3,
+                    created: "2m",
+                    manifest: "qwen4-v15-coder.surgery.json"
+                  }
+                ],
+                selectedJobId: "forge_done_01",
+                newJobOpen: false,
+                newJobName: "",
+                newJobMode: "Surgical LoRA"
+              },
+              forgeActions: {
+                testJobHref: (id) => buildPlaygroundDeepLink({ model: `ckpt:${id}` }),
+                onPublishJob: () => ForgeMsg.Noop(),
+                publishedByJobId: {
+                  forge_done_01: {
+                    btmh: "urn:btmh:1220" + "a".repeat(64),
+                    magnet: "magnet:?xt=urn:btmh:1220" + "a".repeat(64),
+                    manifestKind: "psionic-tensor-manifest-v1",
+                    psigSha256: "b".repeat(64),
+                    royaltyMaxPct: 25
+                  }
+                }
+              }
+            })
+        })
+        const forgeRendered = yield* HtmlServer.renderToHtml(ForgeDoneHarness, {})
+        assert.include(forgeRendered.html, "mesh-forge-test")
+        assert.include(forgeRendered.html, "/playground?model=ckpt%3Aforge_done_01")
+        assert.include(forgeRendered.html, "mesh-forge-publish")
+        assert.include(forgeRendered.html, "mesh-forge-published-receipt")
+        assert.include(forgeRendered.html, "psionic-tensor-manifest-v1")
+        assert.isFalse(FORBIDDEN_V1_CRYPTO_RE.test(forgeRendered.html))
+      } finally {
+        setDevWalletUiForTests(null)
+      }
+    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/mesh/network", signedIn: true })))
   )
 
   it.live("hides Wallet tab in v1.0 default mode and mounts MeshWalletView when OA_DEV_WALLET is enabled", () =>

@@ -10,6 +10,7 @@ import {
   Switch
 } from "../primitives/index.ts"
 import { SplineGraph, SplineGraphInspector } from "../SplineGraph.ts"
+import type { UiSlot } from "../types.ts"
 import { SettingsSection } from "../workbench/SettingsSection.ts"
 import {
   clampBullets,
@@ -260,7 +261,8 @@ export const renderEarnView = <Msg>(
 
 export const renderNetworkView = <Msg>(
   h: Html.H<Msg>,
-  options: MeshWorkspaceViewOptions<Msg>
+  options: MeshWorkspaceViewOptions<Msg>,
+  extras?: { readonly piratefaceSlot?: UiSlot<Msg> | undefined }
 ) => {
   const network = options.network
   if (network === undefined) {
@@ -284,8 +286,8 @@ export const renderNetworkView = <Msg>(
           ariaLabel: "Network view",
           testId: "mesh-network-subview",
           options: [
-            { value: "graph", label: "Graph" },
-            { value: "swarm", label: "Swarm" },
+            { value: "graph", label: "Topology" },
+            { value: "swarm", label: "PirateFace" },
             { value: "fleets", label: "Fleets" }
           ],
           onChange: (value) => network.onSubViewChange?.(value as MeshNetworkSubView)
@@ -370,7 +372,8 @@ export const renderNetworkView = <Msg>(
             )
         : network.subView === "swarm"
           ? h.div.class("oa-mc-column oa-mc-column--compact").children(
-              network.swarmCanSeed === false
+              extras?.piratefaceSlot ?? null,
+              extras?.piratefaceSlot === undefined && network.swarmCanSeed === false
                 ? h.div
                     .class("oa-mc-section-head")
                     .attrs({ "data-testid": "mesh-swarm-desktop-cta" })

@@ -10,15 +10,25 @@ import {
   MeshEarnStatusSchema,
   MeshForgeJobListResponseSchema,
   MeshForgeJobSchema,
+  MeshForgePublishResponseSchema,
   MeshOverviewSchema,
+  MeshPirateFacePyramidResponseSchema,
+  MeshPirateFaceSearchResponseSchema,
   MeshPrivacyTierSchema,
+  MeshRemoteSwarmControlOpSchema,
+  MeshRemoteSwarmControlResponseSchema,
   MeshTopologySchema,
   type MeshApiKeySummary,
   type MeshEarnStatus,
   type MeshForgeJob,
   type MeshForgeJobMode,
+  type MeshForgePublishResponse,
   type MeshOverview,
+  type MeshPirateFacePyramidResponse,
+  type MeshPirateFaceSearchItem,
+  type MeshPirateFaceSearchResponse,
   type MeshPrivacyTier,
+  type MeshRemoteSwarmControlResponse,
   type MeshTopology,
   type MeshWorkloadClass
 } from "@openagentsinc/shared/mesh.ts"
@@ -105,6 +115,24 @@ export const meshTabFromRoute = (
     return normalizeMeshTab(route.params.tab, walletAllowed)
   }
   return { tab: "earn", redirectedFromWallet: false }
+}
+
+export const isMeshPlaygroundAlias = (rawTab: string | null | undefined): boolean =>
+  (rawTab ?? "").trim().toLowerCase() === "playground"
+
+export const buildPlaygroundDeepLink = (opts?: {
+  readonly model?: string | null | undefined
+  readonly tier?: string | null | undefined
+  readonly currentSearch?: string | undefined
+}): string => {
+  const params = new URLSearchParams(opts?.currentSearch ?? "")
+  const next = new URLSearchParams()
+  const model = (opts?.model ?? params.get("model") ?? "").trim()
+  const tier = (opts?.tier ?? params.get("tier") ?? "").trim()
+  if (model.length > 0) next.set("model", model)
+  if (tier.length > 0) next.set("tier", tier)
+  const qs = next.toString()
+  return qs.length > 0 ? `/playground?${qs}` : "/playground"
 }
 
 export const meshRouteForTab = (tab: MeshWorkspaceTab): AppRoute =>
@@ -1466,6 +1494,147 @@ export const WalletVerifyP2mrCmd = Command.make(
           )
         )
     })
+)
+
+export const FetchPirateFacePyramidCmd = Command.make(
+  "mesh/FetchPirateFacePyramid",
+  {},
+  () =>
+    meshRequestSchemaJsonEffect(
+      "GET",
+      "/api/mesh/pirateface/pyramid",
+      MeshPirateFacePyramidResponseSchema,
+      { errorFallback: "Could not load PirateFace swarm pyramid" }
+    ).pipe(
+      Effect.map((pyramid) => ({
+        ok: true as const,
+        pyramid: pyramid as MeshPirateFacePyramidResponse,
+        error: null as string | null
+      })),
+      Effect.catch((err) =>
+        Effect.succeed({
+          ok: false as const,
+          pyramid: null as MeshPirateFacePyramidResponse | null,
+          error: err.message
+        })
+      )
+    )
+)
+
+export const SearchPirateFaceCmd = Command.make(
+  "mesh/SearchPirateFace",
+  {
+    args: {
+      query: Schema.String,
+      category: Schema.optional(Schema.String)
+    }
+  },
+  ({ query, category }) => {
+    const qs = new URLSearchParams()
+    if (query.trim().length > 0) qs.set("q", query.trim())
+    if (category && category.trim().length > 0) qs.set("category", category.trim())
+    const suffix = qs.toString()
+    const path =
+      suffix.length > 0 ? `/api/mesh/pirateface/search?${suffix}` : "/api/mesh/pirateface/search"
+    return meshRequestSchemaJsonEffect("GET", path, MeshPirateFaceSearchResponseSchema, {
+      errorFallback: "Could not search PirateFace catalog"
+    }).pipe(
+      Effect.map((res: MeshPirateFaceSearchResponse) => ({
+        ok: true as const,
+        results: res.results as ReadonlyArray<MeshPirateFaceSearchItem>,
+        source: res.source,
+        error: null as string | null
+      })),
+      Effect.catch((err) =>
+        Effect.succeed({
+          ok: false as const,
+          results: [] as ReadonlyArray<MeshPirateFaceSearchItem>,
+          source: "fallback" as const,
+          error: err.message
+        })
+      )
+    )
+  }
+)
+
+export const DispatchRemoteSwarmControlCmd = Command.make(
+  "mesh/DispatchRemoteSwarmControl",
+  {
+    args: {
+      hostId: Schema.String,
+      op: MeshRemoteSwarmControlOpSchema,
+      torrentId: Schema.optional(Schema.String),
+      btmh: Schema.optional(Schema.String),
+      magnet: Schema.optional(Schema.String),
+      name: Schema.optional(Schema.String)
+    }
+  },
+  ({ hostId, op, torrentId, btmh, magnet, name }) =>
+    meshRequestSchemaJsonEffect(
+      "POST",
+      "/api/mesh/swarm/control",
+      MeshRemoteSwarmControlResponseSchema,
+      {
+        body: {
+          hostId,
+          op,
+          ...(torrentId !== undefined ? { torrentId } : {}),
+          ...(btmh !== undefined ? { btmh } : {}),
+          ...(magnet !== undefined ? { magnet } : {}),
+          ...(name !== undefined ? { name } : {})
+        },
+        errorFallback: "Could not send remote swarm command"
+      }
+    ).pipe(
+      Effect.map((res: MeshRemoteSwarmControlResponse) => ({
+        ok: res.ok,
+        hostId: res.hostId,
+        op: res.op,
+        commandId: res.commandId,
+        error: null as string | null
+      })),
+      Effect.catch((err) =>
+        Effect.succeed({
+          ok: false as const,
+          hostId,
+          op,
+          commandId: null as string | null,
+          error: err.message
+        })
+      )
+    )
+)
+
+export const PublishForgeJobCmd = Command.make(
+  "mesh/PublishForgeJob",
+  {
+    args: {
+      jobId: Schema.String
+    }
+  },
+  ({ jobId }) =>
+    meshRequestSchemaJsonEffect(
+      "POST",
+      `/api/mesh/forge/jobs/${encodeURIComponent(jobId)}/publish`,
+      MeshForgePublishResponseSchema,
+      {
+        body: {},
+        errorFallback: "Could not publish adapter to PirateFace"
+      }
+    ).pipe(
+      Effect.map((published: MeshForgePublishResponse) => ({
+        ok: true as const,
+        published,
+        error: null as string | null
+      })),
+      Effect.catch((err) =>
+        Effect.succeed({
+          ok: false as const,
+          published: null as MeshForgePublishResponse | null,
+          error: err.message
+        })
+      )
+    )
 )
 
 export { formatMeshUsd }

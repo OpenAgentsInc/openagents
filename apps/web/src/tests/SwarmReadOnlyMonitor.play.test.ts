@@ -1,10 +1,16 @@
 // @vitest-environment happy-dom
 // Firm reason: 6 (HtmlPlay verification suite for Mobile & Web Read-Only Swarm Monitor, host switcher pill, staleness badge, expandable Merkle details, and zero-clutter/zero-secret invariants #14372).
+import { Html, HtmlServer } from "effect/ui/html"
 import { HtmlPlay } from "effect/ui/html/testing"
+import { UiSchema } from "effect/ui"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Effect, Layer, Schema } from "effect"
 import { TestClock } from "effect/testing"
+import {
+  renderSwarmReadOnlyMonitor,
+  type SwarmMonitorHostEntry
+} from "../client/app/views/swarmReadOnlyView.ts"
 import {
   ApplyAppUpdate,
   AppMsg,
@@ -434,5 +440,134 @@ describe("Mobile & Web Read-Only Swarm Monitor (#14372)", () => {
         }
       })
       )
+  )
+
+  it.effect(
+    "eliminates 'No desktops' dead end with live PirateFaceSwarmPyramid + catalog search and wires multi-shard grouping + remote Seed/Pause/Resume controls (SWUI-05 / #14671)",
+    () =>
+      Effect.gen(function* () {
+        const HarnessMsg = UiSchema.TaggedEnum({ Noop: {} })
+        const UnpairedHarness = Html.component({
+          name: "UnpairedSwarmHarness",
+          props: Schema.Struct({}),
+          model: Schema.Struct({}),
+          message: HarnessMsg
+        }).make({
+          init: () => ({}),
+          update: { Noop: ($) => $.model },
+          view: (h) =>
+            renderSwarmReadOnlyMonitor(h, {
+              hosts: [],
+              selectedHostId: null,
+              expandedIds: [],
+              nowMs: 1_700_000_000_000,
+              onSelectHost: () => HarnessMsg.Noop(),
+              onToggleRow: () => HarnessMsg.Noop(),
+              catalogQuery: "qwen",
+              onCatalogQueryChange: () => HarnessMsg.Noop(),
+              onCatalogSearch: HarnessMsg.Noop(),
+              onPairDevice: HarnessMsg.Noop()
+            })
+        })
+        const unpairedHtml = (yield* HtmlServer.renderToHtml(UnpairedHarness, {})).html
+        assert.notInclude(unpairedHtml, "No desktops")
+        assert.include(unpairedHtml, "swarm-global-pirateface")
+        assert.include(unpairedHtml, "swarm-readonly-pyramid")
+        assert.include(unpairedHtml, "swarm-readonly-search-sheet")
+        assert.include(unpairedHtml, "swarm-pair-device-btn")
+        assert.include(unpairedHtml, "swarm-copy-magnet-qwen4-35b-a3b-q4")
+        assert.notMatch(unpairedHtml, /\b(?:sats|Bitcoin|Lightning|Wallet)\b/i)
+
+        const btmhShard1 = "c1".repeat(32)
+        const btmhShard2 = "c2".repeat(32)
+        const pairedHost: SwarmMonitorHostEntry = {
+          id: "host_mbp_m5",
+          label: "MacBook Pro M5",
+          hostname: "mbp-m5.local",
+          platform: "darwin",
+          arch: "arm64",
+          online: true,
+          lastSeenMs: 1_700_000_000_000,
+          swarmSummary: {
+            enabled: true,
+            pausedOnBattery: false,
+            pausedAll: false,
+            activeTorrents: 2,
+            downloadingCount: 1,
+            seedingCount: 1,
+            connectedPeers: 14,
+            lanPeers: 2,
+            downloadBytesPerSec: 44_000_000,
+            uploadBytesPerSec: 12_000_000,
+            uploadedBytesTotal: 5_000_000_000,
+            listenPort: 51413,
+            dhtNodes: 150,
+            lsdPeerHits: 2,
+            trackersOk: 2,
+            trackersTotal: 2,
+            updatedAtMs: 1_700_000_000_000,
+            torrents: [
+              {
+                id: btmhShard1,
+                displayName: "Qwen4-35B-Q4-00001-of-00002.gguf",
+                edition: "v2",
+                state: "seeding",
+                totalBytes: 18_000_000_000,
+                verifiedBytes: 18_000_000_000,
+                downloadBytesPerSec: 0,
+                uploadBytesPerSec: 12_000_000,
+                uploadedBytes: 3_000_000_000,
+                seeders: 18,
+                connectedPeers: 7,
+                sourceMix: "swarm",
+                btmh: btmhShard1,
+                merkleVerified: true
+              },
+              {
+                id: btmhShard2,
+                displayName: "Qwen4-35B-Q4-00002-of-00002.gguf",
+                edition: "v2",
+                state: "paused",
+                totalBytes: 18_000_000_000,
+                verifiedBytes: 9_000_000_000,
+                downloadBytesPerSec: 0,
+                uploadBytesPerSec: 0,
+                uploadedBytes: 0,
+                seeders: 18,
+                connectedPeers: 0,
+                sourceMix: "swarm",
+                btmh: btmhShard2,
+                merkleVerified: false
+              }
+            ]
+          }
+        }
+        const PairedHarness = Html.component({
+          name: "PairedSwarmHarness",
+          props: Schema.Struct({}),
+          model: Schema.Struct({}),
+          message: HarnessMsg
+        }).make({
+          init: () => ({}),
+          update: { Noop: ($) => $.model },
+          view: (h) =>
+            renderSwarmReadOnlyMonitor(h, {
+              hosts: [pairedHost],
+              selectedHostId: "host_mbp_m5",
+              expandedIds: ["bundle:qwen4-35b-q4:2:gguf"],
+              nowMs: 1_700_000_000_000,
+              onSelectHost: () => HarnessMsg.Noop(),
+              onToggleRow: () => HarnessMsg.Noop(),
+              onRemoteControl: () => HarnessMsg.Noop()
+            })
+        })
+        const pairedHtml = (yield* HtmlServer.renderToHtml(PairedHarness, {})).html
+        assert.include(pairedHtml, "swarm-readonly-sparkline")
+        assert.include(pairedHtml, "swarm-readonly-bundle-qwen4-35b-q4:2:gguf")
+        assert.include(pairedHtml, `swarm-remote-pause-${btmhShard1}`)
+        assert.include(pairedHtml, `swarm-remote-resume-${btmhShard2}`)
+        assert.include(pairedHtml, "swarm-remote-seed-qwen4-35b-a3b-q4")
+        assert.notMatch(pairedHtml, /\b(?:sats|Bitcoin|Lightning|Wallet)\b/i)
+      })
   )
 })

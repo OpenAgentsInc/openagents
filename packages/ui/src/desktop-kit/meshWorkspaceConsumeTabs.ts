@@ -2,6 +2,7 @@ import type { Html } from "effect/ui/html"
 import { ExecutionRail } from "../ExecutionRail.ts"
 import {
   Button,
+  ButtonLink,
   CodeBlock,
   CopyButton,
   InlinePair,
@@ -209,9 +210,25 @@ export const renderPlaygroundView = <Msg>(
     )
 }
 
+export interface MeshForgePublishedReceipt {
+  readonly btmh: string
+  readonly magnet: string
+  readonly manifestKind: string
+  readonly psigSha256: string
+  readonly royaltyMaxPct: number
+}
+
+export interface MeshForgeActionExtras<Msg> {
+  readonly publishingJobId?: string | null | undefined
+  readonly publishedByJobId?: Readonly<Record<string, MeshForgePublishedReceipt>> | undefined
+  readonly onPublishJob?: ((id: string) => Msg) | undefined
+  readonly testJobHref?: ((id: string) => string) | undefined
+}
+
 export const renderForgeView = <Msg>(
   h: Html.H<Msg>,
-  options: MeshWorkspaceViewOptions<Msg>
+  options: MeshWorkspaceViewOptions<Msg>,
+  extras?: MeshForgeActionExtras<Msg>
 ) => {
   const forge = options.forge
   if (forge === undefined) {
@@ -364,17 +381,83 @@ export const renderForgeView = <Msg>(
                         separator: "·",
                         size: "body"
                       }),
-                      forge.onTestJob !== undefined
-                        ? Button(h, {
-                            size: "xs",
-                            variant: "ghost",
-                            color: "secondary",
-                            onClick: forge.onTestJob(selected.id),
-                            attrs: { "data-testid": "mesh-forge-test" },
-                            children: "Test"
-                          })
-                        : null
+                      h.div.class("oa-mc-actions oa-mc-actions--tight").children(
+                        selected.status === "done" && extras?.testJobHref !== undefined
+                          ? ButtonLink(h, {
+                              href: extras.testJobHref(selected.id),
+                              size: "xs",
+                              variant: "solid",
+                              color: "primary",
+                              attrs: { "data-testid": "mesh-forge-test" },
+                              children: "Test in Playground"
+                            })
+                          : forge.onTestJob !== undefined
+                            ? Button(h, {
+                                size: "xs",
+                                variant: selected.status === "done" ? "solid" : "ghost",
+                                color: selected.status === "done" ? "primary" : "secondary",
+                                onClick: forge.onTestJob(selected.id),
+                                attrs: { "data-testid": "mesh-forge-test" },
+                                children:
+                                  selected.status === "done" ? "Test in Playground" : "Test"
+                              })
+                            : null,
+                        selected.status === "done" && extras?.onPublishJob !== undefined
+                          ? Button(h, {
+                              size: "xs",
+                              variant: "outline",
+                              color: "secondary",
+                              loading: extras.publishingJobId === selected.id,
+                              onClick: extras.onPublishJob(selected.id),
+                              attrs: { "data-testid": "mesh-forge-publish" },
+                              children:
+                                extras.publishedByJobId?.[selected.id] !== undefined
+                                  ? "Published"
+                                  : "Publish to PirateFace"
+                            })
+                          : null
+                      )
                     ),
+                    extras?.publishedByJobId?.[selected.id] !== undefined
+                      ? (() => {
+                          const pub = extras.publishedByJobId![selected.id]!
+                          return h.div
+                            .class("oa-mc-secret-banner")
+                            .attrs({ "data-testid": "mesh-forge-published-receipt" })
+                            .children(
+                              h.div.class("oa-mc-secret-head").children(
+                                h.div.class("oa-mc-row-lead oa-mc-row-lead--sm").children(
+                                  RingGlyph(h, {
+                                    state: "semantic",
+                                    tone: "ok",
+                                    size: 10,
+                                    decorative: true
+                                  }),
+                                  InlinePair(h, {
+                                    primary: "PirateFace BEP 52",
+                                    muted: `Up to ${pub.royaltyMaxPct}% USD`,
+                                    separator: "·"
+                                  })
+                                ),
+                                CopyButton(h, {
+                                  key: `forge-copy-magnet-${selected.id}`,
+                                  props: {
+                                    copyValue: pub.magnet,
+                                    label: "Copy magnet",
+                                    copiedLabel: "Copied",
+                                    size: "xs",
+                                    variant: "outline",
+                                    color: "secondary",
+                                    testId: "mesh-forge-copy-magnet"
+                                  }
+                                })
+                              ),
+                              h.code
+                                .class("oa-mc-secret-code")
+                                .children(`${pub.btmh.slice(0, 32)}… (${pub.manifestKind})`)
+                            )
+                        })()
+                      : null,
                     h.div.class("oa-mc-forge-meta").children(
                       ...[
                         ["Mode", selected.mode],

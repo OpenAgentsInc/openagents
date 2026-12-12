@@ -17,6 +17,7 @@ import { isMobileHost } from "../../services/MobileBridge.ts"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, LoadingIndicator, MarkdownView } from "@openagentsinc/ui/primitives"
+import { PlatformConsoleShell } from "@openagentsinc/ui/showcase"
 import { renderChatAppShellFrame } from "../../shell/ChatAppShell.ts"
 import { ChatWaitingQueueBar } from "../../components/ChatWaitingQueueBar.ts"
 import { GovernanceApprovalsDrawer } from "../../components/GovernanceApprovalsDrawer.ts"
@@ -320,34 +321,69 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
             : ("closed" as const)
 
     const centerNode =
-      model.activeView === "swarm"
-        ? h.main
-            .key("app-swarm-shell")
-            .class("oa-app-shell")
-            .attrs({ "data-active-view": "swarm" })
-            .children(
-              isElectronLocalModelHost()
-                ? renderSwarmClientPane(h, model)
-                : renderSwarmReadOnlyPane(h, model)
-            )
-        : model.activeView === "mesh"
+      model.activeView === "swarm" || model.activeView === "mesh"
+        ? model.activeView === "swarm" && isElectronLocalModelHost()
           ? h.main
+              .key("app-swarm-shell")
+              .class("oa-app-shell")
+              .attrs({ "data-active-view": "swarm", "data-testid": "app-swarm-shell" })
+              .children(renderSwarmClientPane(h, model))
+          : h.main
               .key("app-mesh-shell")
               .class("oa-app-shell")
-              .attrs({ "data-active-view": "mesh", "data-testid": "app-mesh-shell" })
+              .attrs({
+                "data-active-view": model.activeView,
+                "data-testid": "app-mesh-shell"
+              })
               .children(
-                EmbeddedMeshPage(h, {
-                  key: "app-mesh-page",
-                  props: {
-                    routeTab: "earn",
-                    authenticated: model.authState === "signed_in",
-                    authChecked: true,
-                    isDesktop: isElectronLocalModelHost(),
-                    embedded: true
-                  }
-                })
+                model.activeView === "swarm"
+                  ? PlatformConsoleShell(h, {
+                      testId: "mesh-workspace",
+                      className: "oa-mc-console-shell",
+                      orgLabel: "Model Mesh",
+                      orgHref: "/",
+                      title: "Swarm",
+                      leftOpen: !isMobileHost(),
+                      mobileNavMode: "inline",
+                      navSections: [
+                        {
+                          key: "consume",
+                          label: "Consume",
+                          items: [
+                            { key: "playground", label: "Playground", icon: "terminal", href: "/playground" },
+                            { key: "forge", label: "Forge", icon: "sliders", href: "/mesh/forge" },
+                            { key: "api", label: "API Keys", icon: "key", href: "/mesh/api" },
+                            { key: "credits", label: "Credits", icon: "credit-card", href: "/mesh/credits" }
+                          ]
+                        },
+                        {
+                          key: "supply",
+                          label: "Supply",
+                          items: [
+                            { key: "network", label: "Swarm", icon: "rings", active: true, href: "/mesh/network" },
+                            { key: "earn", label: "Earn", icon: "activity", href: "/mesh/earn" }
+                          ]
+                        }
+                      ],
+                      bottomLinks: [
+                        { key: "chat", label: "Chat", icon: "message-square", href: "/chat" },
+                        { key: "models", label: "Models", icon: "layers", href: "/models" },
+                        { key: "docs", label: "Docs", icon: "file-text", href: "/docs", native: true }
+                      ],
+                      main: renderSwarmReadOnlyPane(h, model)
+                    })
+                  : EmbeddedMeshPage(h, {
+                      key: "app-mesh-page",
+                      props: {
+                        routeTab: "earn",
+                        authenticated: model.authState === "signed_in",
+                        authChecked: true,
+                        isDesktop: isElectronLocalModelHost(),
+                        embedded: true
+                      }
+                    })
               )
-          : h.main
+        : h.main
             .key("app-shell")
             .class("oa-app-shell")
             .attrs({ "data-has-messages": hasMessages ? "true" : "false" })

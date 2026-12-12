@@ -1,1 +1,57 @@
-[]
+[
+  {
+    "screen": "mesh-authenticated",
+    "pair": ["console-drawer-backdrop", "pg-toggle-left"],
+    "reason": "PlatformConsoleShell renders a mobile scrim backdrop alongside the top-bar toggle button to close the left navigation rail."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-nav-models", "swarm-bento-forge-cta"],
+    "reason": "Editorial SwarmShowcasePage header links to /models while the Surgical LoRA Forge bento card links to /models in context."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-nav-playground", "swarm-cta-playground"],
+    "reason": "Editorial SwarmShowcasePage header links to /playground while the hero includes a direct Open Playground CTA."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-nav-playground", "swarm-bento-planes-cta"],
+    "reason": "Editorial SwarmShowcasePage header links to /playground while the Four compute planes bento card links to /playground."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-cta-playground", "swarm-bento-planes-cta"],
+    "reason": "Hero CTA and Four compute planes bento card both navigate to canonical /playground from different sections."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["landing-nav-download", "swarm-cta-download"],
+    "reason": "Editorial SwarmShowcasePage header links to /download while the hero includes a Download Desktop CTA."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-cta-earn", "swarm-bento-earn-cta"],
+    "reason": "Hero CTA and Owner-first Earn Mode bento card both navigate to /mesh/earn from different page sections."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-catalog-model-inkling-2-mini", "swarm-catalog-model-inkling-2-mini-uncensored-lora"],
+    "reason": "Base Inkling 2 Mini and its Surgical LoRA adapter both link to the /models/inkling-2-mini family page."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-catalog-model-inkling-2-mini", "swarm-catalog-model-dspark-mtp"],
+    "reason": "Base Inkling 2 Mini and the DSpark speculative drafter both link to the /models/inkling-2-mini family page."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-catalog-model-inkling-2-mini-uncensored-lora", "swarm-catalog-model-dspark-mtp"],
+    "reason": "Inkling 2 Mini Surgical LoRA and DSpark speculative drafter both link to the /models/inkling-2-mini family page."
+  },
+  {
+    "screen": "mesh-logged-out",
+    "pair": ["swarm-try-playground-inkling-2-mini", "swarm-try-playground-dspark-mtp"],
+    "reason": "Inkling 2 Mini and DSpark drafter catalog rows both open /playground?model=inkling-2-mini-64k."
+  }
+]

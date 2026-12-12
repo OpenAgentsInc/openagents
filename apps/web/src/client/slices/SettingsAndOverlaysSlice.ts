@@ -27,6 +27,8 @@ import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
 import { MeshPage } from "../pages/MeshPage.ts"
+import { SwarmShowcasePage } from "../pages/SwarmShowcasePage.ts"
+import { buildPlaygroundDeepLink, isMeshPlaygroundAlias } from "./MeshSlice.ts"
 import { renderPublicRouteIfMatched } from "../app/views/publicRouteViews.ts"
 import { PrefillComposerCommand } from "../commands/SessionCommands.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
@@ -87,6 +89,34 @@ export const RedirectToLogin = Html.component({
       .class("lw-page")
       .attrs({ "data-testid": "auth-redirect-screen" })
       .children(h.p.class("lw-sub").children("Redirecting to log in…"))
+})
+
+export const RedirectToPlayground = Html.component({
+  name: "RedirectToPlayground",
+  props: Schema.Struct({ targetHref: Schema.String }),
+  model: Schema.Struct({}),
+  message: Schema.Never
+}).make({
+  init: () => ({}),
+  subscriptions: ({ props }) => [
+    Subscription.make(
+      `openagents/RedirectToPlayground:${props.targetHref}`,
+      Stream.callback<never>(() =>
+        Effect.sync(() => {
+          if (typeof window !== "undefined") {
+            const target = buildPlaygroundDeepLink({ currentSearch: window.location.search })
+            window.location.replace(target)
+          }
+        })
+      )
+    )
+  ],
+  update: ($) => $.model,
+  view: (h) =>
+    h.main
+      .class("lw-page")
+      .attrs({ "data-testid": "mesh-playground-redirect" })
+      .children(h.p.class("lw-sub").children("Opening Playground…"))
 })
 
 export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
@@ -241,9 +271,34 @@ export const renderEarlyPublicOrAuthRoute = (
 
   if (isMeshRoute(model.route)) {
     const rawTab = model.route._tag === "MeshTab" ? model.route.params.tab : "earn"
+    if (isMeshPlaygroundAlias(rawTab)) {
+      const targetHref = buildPlaygroundDeepLink({
+        currentSearch: typeof window !== "undefined" ? window.location.search : ""
+      })
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        RedirectToPlayground(h, {
+          key: `mesh-playground-redirect:${targetHref}`,
+          props: { targetHref }
+        })
+      )
+    }
     const authChecked = opts.authStatus?.checked === true
     const authenticated =
       authChecked && Boolean(opts.authStatus?.authenticated || opts.authStatus?.signedIn)
+    if (!authenticated) {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        SwarmShowcasePage(h, {
+          key: "mesh-unauthenticated-swarm-showcase",
+          props: {}
+        })
+      )
+    }
     return ThemeProvider(h, {
       theme: "dark",
       className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"

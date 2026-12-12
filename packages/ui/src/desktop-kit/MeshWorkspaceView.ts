@@ -15,13 +15,16 @@ import {
   renderApiView,
   renderCreditsView,
   renderForgeView,
-  renderPlaygroundView
+  renderPlaygroundView,
+  type MeshForgeActionExtras,
+  type MeshForgePublishedReceipt
 } from "./meshWorkspaceConsumeTabs.ts"
 import {
   renderEarnView,
   renderNetworkView,
   renderUnauthenticatedOverview
 } from "./meshWorkspaceSupplyTabs.ts"
+import type { UiSlot } from "../types.ts"
 import {
   formatMeshUsd,
   normalizeNotice,
@@ -30,6 +33,12 @@ import {
 } from "./meshWorkspaceTypes.ts"
 
 export * from "./meshWorkspaceTypes.ts"
+export type { MeshForgeActionExtras, MeshForgePublishedReceipt }
+
+export interface MeshWorkspaceViewExtensions<Msg> {
+  readonly piratefaceSlot?: UiSlot<Msg> | undefined
+  readonly forgeActions?: MeshForgeActionExtras<Msg> | undefined
+}
 
 const tabTitle = <Msg>(
   tab: MeshWorkspaceTab,
@@ -63,7 +72,7 @@ const tabTitle = <Msg>(
  */
 export const MeshWorkspaceView = <Msg>(
   h: Html.H<Msg>,
-  options: MeshWorkspaceViewOptions<Msg>
+  options: MeshWorkspaceViewOptions<Msg> & MeshWorkspaceViewExtensions<Msg>
 ) => {
   const hasWalletSlot = options.walletSlot !== undefined && options.walletSlot !== null
   const activeTab: MeshWorkspaceTab =
@@ -272,11 +281,11 @@ export const MeshWorkspaceView = <Msg>(
     activeTab === "earn"
       ? renderEarnView(h, options)
       : activeTab === "network"
-        ? renderNetworkView(h, options)
+        ? renderNetworkView(h, options, { piratefaceSlot: options.piratefaceSlot })
         : activeTab === "playground"
           ? renderPlaygroundView(h, options)
           : activeTab === "forge"
-            ? renderForgeView(h, options)
+            ? renderForgeView(h, options, options.forgeActions)
             : activeTab === "api"
               ? renderApiView(h, options)
               : activeTab === "wallet" && hasWalletSlot
