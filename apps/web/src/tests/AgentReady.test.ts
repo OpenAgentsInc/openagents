@@ -441,6 +441,8 @@ describe("AgentReady v2.0 surfaces", () => {
         "/docs/api-keys",
         "/docs/desktop",
         "/docs/sandboxes",
+        "/docs/agents",
+        "/docs/agents/agents-md",
         "/pricing",
         "/privacy",
         "/terms"

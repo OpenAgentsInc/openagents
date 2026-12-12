@@ -590,6 +590,147 @@ Group related repositories, environment secrets, and team memory under one Proje
 - **Shared memory ledger** — Persist architectural decisions and runbooks across conversations.
 - **Routines** — Schedule recurring checks, benchmark sweeps, or issue triage.
 - **Cross-device handoff** — Start a coding turn from Desktop, review the diff on iOS or Android, and continue in [${o}/chat](${o}/chat).`
+  },
+  {
+    path: "/docs/agents",
+    mdPath: "/docs/agents.md",
+    title: "For agents",
+    navLabel: "Using these docs",
+    group: "For agents",
+    description:
+      "How AI agents can programmatically consume OpenAgents documentation as Markdown and interact with OpenAgents via MCP, REST API v1, NLWeb /ask, and WebMCP.",
+    schemaType: "TechArticle",
+    keywords: [
+      "agents",
+      "markdown",
+      "llms.txt",
+      "agents.md",
+      "ard",
+      "openapi",
+      "mcp",
+      "nlweb",
+      "webmcp",
+      "content negotiation"
+    ],
+    layout: "docs",
+    bodyMarkdown: (o) => `# For agents
+
+Every page on OpenAgents is built for programmatic consumption. Skip HTML scraping and read clean Markdown, discovery catalogs, OpenAPI schemas, or live MCP tools directly.
+
+## Consume any doc as Markdown
+
+Every documentation and public page has a direct \`.md\` mirror and supports HTTP content negotiation via \`Accept: text/markdown\`:
+
+\`\`\`sh
+# Direct .md mirror (exact Markdown + YAML frontmatter)
+curl -sS ${o}/docs/models/psionic-qwen-4.md
+curl -sS ${o}/docs/sandboxes.md
+
+# Or negotiate Markdown on any canonical URL
+curl -sS -H "Accept: text/markdown" ${o}/docs/api
+\`\`\`
+
+Responses include \`Vary: Accept\` and RFC 8288 \`Link\` headers pointing to \`rel="canonical"\`, \`rel="alternate"\` (\`text/markdown\`), \`rel="describedby"\` (\`/AGENTS.md\`), and \`rel="service-desc"\` (\`/openapi.json\`).
+
+## Indexes and discovery catalogs
+
+| Endpoint | Purpose |
+| --- | --- |
+| [\`/AGENTS.md\`](${o}/AGENTS.md) | Canonical Detect → Act → Verify agent setup & steering router |
+| [\`/llms.txt\`](${o}/llms.txt) | Site-wide LLM index of docs, APIs, and agent protocols |
+| [\`/docs/llms.txt\`](${o}/docs/llms.txt) | Focused index of all documentation \`.md\` URLs |
+| [\`/api/llms.txt\`](${o}/api/llms.txt) | Focused index for \`/api/v1/*\` and OpenAPI 3.1 |
+| [\`/openapi.json\`](${o}/openapi.json) | OpenAPI 3.1 specification with operationIds and ProblemDetails schemas |
+| [\`/.well-known/ard.json\`](${o}/.well-known/ard.json) | Agent-Ready Discovery (ARD v0.91) catalog |
+| [\`/.well-known/ai-catalog.json\`](${o}/.well-known/ai-catalog.json) | Machine-readable AI service & capability catalog |
+| [\`/.well-known/api-catalog\`](${o}/.well-known/api-catalog) | RFC 9727 API Catalog linkset |
+| [\`/.well-known/agent-card.json\`](${o}/.well-known/agent-card.json) | A2A Agent Card for agent-to-agent discovery |
+| [\`/.well-known/agent-skills/index.json\`](${o}/.well-known/agent-skills/index.json) | SHA-256 verified Agent Skills index |
+| [\`/feeds/pages.jsonl\`](${o}/feeds/pages.jsonl) | Streaming JSONL feed of all public pages |
+
+## Interact programmatically
+
+### 1. Streamable HTTP MCP (\`2026-07-28\`)
+
+Connect directly to the Control Plane (\`POST ${o}/mcp\`) or Progressive Gateway (\`POST ${o}/mcp/gateway\`). Inspect capabilities first via the unauthenticated server cards:
+
+\`\`\`sh
+curl -sS ${o}/mcp/server-card | jq .
+curl -sS ${o}/mcp/gateway/server-card | jq .
+\`\`\`
+
+See the [MCP Reference](${o}/docs/mcp) for OAuth 2.1 discovery and scopes (\`mcp:read\`, \`mcp:write\`, \`mcp:desktop\`).
+
+### 2. REST API v1
+
+Use [\`/openapi.json\`](${o}/openapi.json) and the [REST API v1](${o}/docs/api) guide for inference (\`/api/v1/chat/completions\`), conversations, projects, hosts, and memory. All endpoints emit \`API-Version\`, IETF \`RateLimit\` headers, and RFC 9457 \`application/problem+json\` error objects with actionable \`resolution\` hints.
+
+### 3. NLWeb Q&A (\`POST /ask\`)
+
+Query OpenAgents documentation in natural language via NLWeb v0.55 (supports JSON or SSE streaming):
+
+\`\`\`sh
+curl -sS -X POST ${o}/ask \\
+  -H "Content-Type: application/json" \\
+  -d '{"query":"How do I call confidential/psionic-qwen4 with reasoning disabled?"}' | jq .
+\`\`\`
+
+### 4. Browser WebMCP
+
+When browsing \`${o}\` inside a WebMCP-capable browser, OpenAgents registers structured tools on \`document.modelContext\` (such as \`openagents_navigate\`) so browser agents can act without brittle DOM scraping.
+
+## Agent authentication
+
+Start at [\`/auth.md\`](${o}/auth.md) for the complete OAuth 2.1 + PKCE \`S256\` and Bearer token walkthrough, or discover endpoints automatically from:
+
+- [\`/.well-known/oauth-protected-resource\`](${o}/.well-known/oauth-protected-resource) (RFC 9728)
+- [\`/.well-known/oauth-authorization-server\`](${o}/.well-known/oauth-authorization-server) (RFC 8414)
+- [\`/.well-known/oauth-client.json\`](${o}/.well-known/oauth-client.json)`
+  },
+  {
+    path: "/docs/agents/agents-md",
+    mdPath: "/docs/agents/agents-md.md",
+    title: "AGENTS.md & playbooks",
+    navLabel: "AGENTS.md & playbooks",
+    group: "For agents",
+    description:
+      "How to load OpenAgents /AGENTS.md and modular /agents/*.md playbooks for local Agent Q, GPU tunnels, delegation, MCP, Slack, Cloud, and RSI.",
+    schemaType: "TechArticle",
+    keywords: ["agents.md", "playbooks", "local-q", "gpu-tunnels", "delegation", "rsi", "slack", "cloud"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# AGENTS.md & playbooks
+
+OpenAgents publishes a compact, machine-executable [\`/AGENTS.md\`](${o}/AGENTS.md) router at the site root (also aliased at [\`/agents.md\`](${o}/agents.md)) paired with seven focused playbooks under \`/agents/*.md\`.
+
+## Bootstrap an agent session
+
+Fetch \`/AGENTS.md\` first to detect the local environment and branch only into the playbook you need—keeping context usage minimal:
+
+\`\`\`sh
+curl -sS ${o}/AGENTS.md
+\`\`\`
+
+Every playbook returns \`text/markdown; charset=utf-8\` with a \`Link: <${o}/AGENTS.md>; rel="up"\` header back to the root router.
+
+## Available playbooks
+
+| Playbook | Scope |
+| --- | --- |
+| [\`/agents/local-q.md\`](${o}/agents/local-q.md) | Zero-auth \`$0.00\` local Agent Q setup on Apple Silicon and workstations |
+| [\`/agents/gpu-tunnels.md\`](${o}/agents/gpu-tunnels.md) | Split and zero-Tailscale E2EE Cloud GPU inference tunnels |
+| [\`/agents/delegation.md\`](${o}/agents/delegation.md) | Isolated worktree delegation and diff verification |
+| [\`/agents/mcp-and-handoff.md\`](${o}/agents/mcp-and-handoff.md) | Streamable HTTP MCP \`2026-07-28\`, Progressive Gateway, and session handoffs |
+| [\`/agents/slack.md\`](${o}/agents/slack.md) | Team Slack coding agent routing and permissions |
+| [\`/agents/cloud.md\`](${o}/agents/cloud.md) | Hosted Control Plane, cloud Linux sandboxes, and Projects v2 |
+| [\`/agents/rsi.md\`](${o}/agents/rsi.md) | Recursive Self-Improvement loops, calibration, and experiment ledgers |
+
+## Verify local tooling from an agent
+
+If the user has OpenAgents Desktop or CLI installed locally, start with the read-only JSON health probe before mutating state:
+
+\`\`\`sh
+oa-desktop doctor --json
+\`\`\``
   }
 ]
 

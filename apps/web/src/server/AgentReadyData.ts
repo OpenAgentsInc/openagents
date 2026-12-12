@@ -354,6 +354,8 @@ export const buildDocsLlmsTxt = (origin: string): string => {
 - [API Keys & Credits](${o}/docs/api-keys.md) — Scoped keys, USD credit metering, and daily budgets
 - [Desktop & CLI](${o}/docs/desktop.md) — macOS/Windows/Linux installers, local Agent Q, and \`oa-desktop\` CLI
 - [Sandboxes & Projects](${o}/docs/sandboxes.md) — Cloud Linux sandboxes, multi-repo Projects, and live sync
+- [For agents](${o}/docs/agents.md) — Programmatic Markdown mirrors, \`llms.txt\`, discovery catalogs, MCP, REST, NLWeb \`/ask\`, and WebMCP
+- [AGENTS.md & playbooks](${o}/docs/agents/agents-md.md) — Canonical \`/AGENTS.md\` router and all seven \`/agents/*.md\` playbooks
 - [Agent Authentication Walkthrough](${o}/auth.md) — RFC 9728, RFC 8414, \`agent_auth\`, Bearer tokens, revocation
 - [Pricing & USD Credits](${o}/pricing.md) — Open-source BYOK and cloud credit metering
 
