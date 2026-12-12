@@ -5703,8 +5703,8 @@
     visibility: visible;
     pointer-events: auto;
     transition:
-      opacity var(--_dur-fast) var(--_ease) var(--_dur-base),
-      visibility 0s linear var(--_dur-base);
+      opacity calc(var(--_dur-fast) * 0.6) var(--_ease) var(--_dur-fast),
+      visibility 0s linear var(--_dur-fast);
   }
   .oa-dash-canvas {
     box-sizing: border-box;
