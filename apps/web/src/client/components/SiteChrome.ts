@@ -9,6 +9,7 @@ import {
   SITE_NAV_LINKS,
   type SiteLink
 } from "@openagentsinc/shared/site-chrome.ts"
+import { ExternalLink } from "@openagentsinc/ui"
 import { OpenAgentsMark, strokeForPx } from "@openagentsinc/ui/icons"
 
 /**
@@ -27,14 +28,23 @@ const siteLink = <Msg>(h: Html.H<Msg>, link: SiteLink, path: string) => {
       .attrs({ "aria-current": "page", "data-testid": testId })
       .children(link.label)
   }
+  if (link.external) {
+    return ExternalLink(h, {
+      href: link.href,
+      className: "oa-site-link",
+      attrs: {
+        "aria-current": current ? "page" : undefined,
+        "data-testid": testId
+      },
+      children: link.label
+    })
+  }
   return h.a
     .class("oa-site-link")
     .attrs({
       href: link.href,
-      target: link.external ? "_blank" : undefined,
-      rel: link.external ? "noopener noreferrer" : undefined,
       "aria-current": current ? "page" : undefined,
-      "data-native-nav": link.external || link.client ? undefined : "true",
+      "data-native-nav": link.client ? undefined : "true",
       "data-testid": testId
     })
     .children(link.label)

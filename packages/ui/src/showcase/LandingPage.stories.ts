@@ -4,8 +4,7 @@ import { LandingPage } from "./LandingPage.ts"
 const NAV_LINKS = [
   { label: "Models", href: "/blog/introducing-psionic-qwen-4-abliterated" },
   { label: "Docs", href: "/docs" },
-  { label: "Pricing", href: "/pricing" },
-  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true }
+  { label: "Pricing", href: "/pricing" }
 ] as const
 
 const STATEMENTS = [
@@ -15,6 +14,7 @@ const STATEMENTS = [
 ] as const
 
 const FOOTER_LINKS = [
+  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
   { label: "About", href: "/about" },
   { label: "Privacy", href: "/privacy" },
   { label: "Terms", href: "/terms" }

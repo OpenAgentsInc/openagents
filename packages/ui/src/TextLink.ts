@@ -35,6 +35,6 @@ export const TextLink = <Msg, C extends UiChild<Msg>>(
 
   return el.children(
     options.children,
-    isExternal ? Icon(h, { name: "external-link", size: 14 }) : null
+    isExternal ? Icon(h, { name: "arrow-up-right", size: 14, className: "oa-external-link-icon" }) : null
   )
 }

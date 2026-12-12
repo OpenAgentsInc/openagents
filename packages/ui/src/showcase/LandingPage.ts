@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html"
+import { ExternalLink } from "../ExternalLink.ts"
 import { Icon } from "../Icon.ts"
 import { InlinePair } from "../InlinePair.ts"
 import { OpenAgentsMark, strokeForPx } from "../icons/index.ts"
@@ -63,11 +64,8 @@ const statementSplinePath = (index: number, count: number): string => {
   return `M0 ${mid}C${bend} ${mid} ${bend} ${y} ${SPLINE_WIDTH} ${y}`
 }
 
-const linkAttrs = (link: LandingLink) => ({
-  href: link.href,
-  target: link.external === true ? "_blank" : undefined,
-  rel: link.external === true ? "noopener noreferrer" : undefined
-})
+const isExternalLink = (link: LandingLink): boolean =>
+  link.external === true || /^https?:\/\//.test(link.href)
 
 /**
  * Edge-to-edge Darklit landing page pairing a Linear-inspired editorial hero
@@ -80,6 +78,20 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
 
   const bindClick = <E extends ReturnType<typeof h.a.class>>(el: E, actionName: string) =>
     onAction !== undefined ? el.on("click", onAction(actionName)) : el
+
+  const renderNavLink = (link: LandingLink, actionName: string) =>
+    isExternalLink(link)
+      ? ExternalLink(h, {
+          key: link.label,
+          href: link.href,
+          className: "oa-landing-nav-link",
+          onClick: onAction !== undefined ? onAction(actionName) : undefined,
+          children: link.label
+        })
+      : bindClick(
+          h.a.key(link.label).class("oa-landing-nav-link").attrs({ href: link.href }),
+          actionName
+        ).children(link.label)
 
   return h.div
     .class("oa-landing-page")
@@ -121,12 +133,7 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
               .class("oa-landing-nav")
               .attrs({ "aria-label": options.navAriaLabel })
               .children(
-                ...options.navLinks.map((link) =>
-                  bindClick(
-                    h.a.key(link.label).class("oa-landing-nav-link").attrs(linkAttrs(link)),
-                    `Nav:${link.label}`
-                  ).children(link.label)
-                )
+                ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`))
               ),
             options.navCtaLabel !== undefined && options.navCtaHref !== undefined
               ? h.span.class("oa-landing-nav-divider").attrs({ "aria-hidden": "true" })
@@ -234,12 +241,7 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             .class("oa-landing-footer-nav")
             .attrs({ "aria-label": options.footerAriaLabel })
             .children(
-              ...options.footerLinks.map((link) =>
-                bindClick(
-                  h.a.key(link.label).class("oa-landing-nav-link").attrs(linkAttrs(link)),
-                  `Footer:${link.label}`
-                ).children(link.label)
-              )
+              ...options.footerLinks.map((link) => renderNavLink(link, `Footer:${link.label}`))
             )
         )
       )

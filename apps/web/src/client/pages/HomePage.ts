@@ -1,7 +1,7 @@
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
-import { InlinePair } from "@openagentsinc/ui"
+import { ExternalLink, InlinePair } from "@openagentsinc/ui"
 import { renderMessageRow } from "@openagentsinc/ui/ai"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import type { ActivityItem, ChatMessage } from "@openagentsinc/shared/wire.ts"
@@ -263,16 +263,21 @@ const navLink = <Msg>(
   href: string,
   options?: { readonly external?: boolean; readonly native?: boolean; readonly testId?: string }
 ) =>
-  h.a
-    .attrs({
-      href,
-      "data-native-nav": options?.native ? "true" : undefined,
-      target: options?.external ? "_blank" : undefined,
-      rel: options?.external ? "noopener noreferrer" : undefined,
-      "data-testid": options?.testId
-    })
-    .class("oa-lp-link")
-    .children(label)
+  options?.external
+    ? ExternalLink(h, {
+        href,
+        className: "oa-lp-link",
+        attrs: { "data-testid": options.testId },
+        children: label
+      })
+    : h.a
+        .attrs({
+          href,
+          "data-native-nav": options?.native ? "true" : undefined,
+          "data-testid": options?.testId
+        })
+        .class("oa-lp-link")
+        .children(label)
 
 // The example session beside the hero. It is built from the app's own thread
 // and composer components, fed one scripted session a step at a time, and

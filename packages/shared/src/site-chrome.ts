@@ -25,11 +25,11 @@ export const SITE_NAV_LINKS: ReadonlyArray<SiteLink> = [
   { label: "Projects", href: "/p", client: true },
   { label: "Docs", href: "/docs" },
   { label: "Pricing", href: "/pricing" },
-  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
   { label: "Log in", href: "/login" }
 ]
 
 export const SITE_FOOTER_LINKS: ReadonlyArray<SiteLink> = [
+  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
   { label: "About", href: "/about" },
   { label: "Privacy", href: "/privacy" },
   { label: "Terms", href: "/terms" }
@@ -51,7 +51,9 @@ export const SITE_CHROME_CSS = `
 .oa-site-footer { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; letter-spacing: 0; }
 .oa-site-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; margin: 0; padding: 0; }
 .oa-site-link, .oa-site-brand { display: inline-flex; align-items: center; min-height: 36px; margin: 0; padding: 0; text-decoration: none; transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1); }
-.oa-site-link { color: var(--oa-ink-body); font: inherit; }
+.oa-site-link { gap: 3px; color: var(--oa-ink-body); font: inherit; }
+.oa-site-link-ext { display: block; flex: none; opacity: 0.72; transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms cubic-bezier(0.22, 1, 0.36, 1); }
+.oa-site-link:hover .oa-site-link-ext, .oa-site-link:focus-visible .oa-site-link-ext { opacity: 1; transform: translate(1px, -1px); }
 .oa-site-footer .oa-site-link { color: var(--oa-ink-muted); }
 .oa-site-link:hover, .oa-site-link:focus-visible, .oa-site-link[aria-current="page"] { color: var(--oa-ink-primary); }
 .oa-site-brand { gap: 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
@@ -68,11 +70,14 @@ export const SITE_CHROME_CSS = `
 const escapeAttr = (value: string): string =>
   value.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;")
 
+const EXTERNAL_ARROW_SVG =
+  `<svg class="oa-site-link-ext" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17L17 7"/><path d="M7 7h10v10"/></svg>`
+
 const linkHtml = (link: SiteLink, path: string): string =>
   `<a class="oa-site-link" href="${escapeAttr(link.href)}"` +
   (link.external ? ` target="_blank" rel="noopener noreferrer"` : "") +
   (isCurrentSiteLink(link.href, path) ? ` aria-current="page"` : "") +
-  `>${link.label}</a>`
+  `><span>${link.label}</span>${link.external ? EXTERNAL_ARROW_SVG : ""}</a>`
 
 /** The header as a string. `markSvg` is the 16 px glyph from the kit's mark module. */
 export const siteHeaderHtml = (path: string, markSvg: string): string =>

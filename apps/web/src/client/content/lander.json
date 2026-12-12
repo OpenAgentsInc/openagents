@@ -5,8 +5,7 @@
   "navLinks": [
     { "label": "Models", "href": "/blog/introducing-psionic-qwen-4-abliterated" },
     { "label": "Docs", "href": "/docs" },
-    { "label": "Pricing", "href": "/pricing" },
-    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true }
+    { "label": "Pricing", "href": "/pricing" }
   ],
   "loginLabel": "Log in",
   "loginHref": "/login",
@@ -26,6 +25,7 @@
   ],
   "footerCopy": "© 2026 OpenAgents, Inc.",
   "footerLinks": [
+    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true },
     { "label": "About", "href": "/about" },
     { "label": "Privacy", "href": "/privacy" },
     { "label": "Terms", "href": "/terms" }
