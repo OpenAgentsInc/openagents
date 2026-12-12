@@ -3,6 +3,7 @@
 You are **Lane R2-L1** of the 4-lane **Wave R2** push. Your mission is to finish **100% of Wave 1** by completing and closing:
 1. **`IE-17` / `OO-05` ([`OpenAgentsInc/psionic#1237`](https://github.com/OpenAgentsInc/psionic/issues/1237)):** Add a 2-tier `G1` (on-chip TPU HBM ring) + `G2` (`377 GiB` / `1.4 TiB` host RAM LRU) HMAC-salted prefix snapshot pool (`< 2 ms` G1 restore, `< 45 ms` G2 restore on `16K–32K` coding follow-ups, `--zdr` TTL + `explicit_bzero`) AND a zero-reload `TP=8`-sharded per-slot dynamic LoRA cartridge bank (`slot_lora_id: tensor<Bxi32>`, `K_max = 8..16`) in `qwen4-tpu-serve.cc` + `qwen4-serve-graph.coax`.
 2. **`IE-06` Remaining Checkbox ([`OpenAgentsInc/openagents#14646`](https://github.com/OpenAgentsInc/openagents/issues/14646)):** Expose Prometheus 0.0.4 `GET /metrics` on `psionic-qwen4-tpu-serve` (`:8080`) + `tpu-mode-supervisor.cc` matching `qwen4-serve.c` (`be1b7d06`), plus ship the repeatable Grafana JSON dashboard + alert rules (`docs/googlecloud/grafana-psionic-inference-dashboard.json`).
+3. **`OO-06` Cloud TPU Hook ([`OpenAgentsInc/psionic#1241`](https://github.com/OpenAgentsInc/psionic/issues/1241)):** Include `R3-L1`'s shipped `psionic/platform/psionic-exec-call.{h,c}` inside `qwen4-tpu-serve.cc` (`exec_vm: true` / `--enable-exec-vm` per-slot `SLOT_EXEC_WAIT` pause/resume + `exec_spans[]` receipt output), verify cross-platform `span_sha256` parity on `oa-serve-us`, and close `psionic#1241`!
 
 ---
 
@@ -44,4 +45,4 @@ Read `timeout 30 gh issue view 1237 -R OpenAgentsInc/psionic`, `timeout 30 gh is
    - `C=16` distinct `X-Psionic-Cache-Salt` tenants have `0` cross-tenant hits;
    - Concurrent mixed-cartridge batch (`3` distinct `slot_lora_id`s) matches standalone fused greedy tokens with `0.0s` reload stall;
    - `GET /metrics` validates cleanly with all 7 Ch. 7.4.3 signals.
-2. Bump `vendor/psionic` & push `/Users/christopherdavid/work/oa-r2-lane1-metrics` to `origin/main` (`prepush --replay HEAD`), close **`psionic#1237`**, **`openagents#14646`**, AND **Wave 1 Epic `openagents#14651`** (assuming `R1-L4` closed `psionic#1228`; verify all 7 Wave 1 items are `[x]`), and remove temporary worktrees + `/tmp/oa-r2-lane1`.
+2. Bump `vendor/psionic` & push `/Users/christopherdavid/work/oa-r2-lane1-metrics` to `origin/main` (`prepush --replay HEAD`), close **`psionic#1237`**, **`psionic#1241`** (once `psionic-exec-call.h` TPU parity is verified!), **`openagents#14646`**, AND **Wave 1 Epic `openagents#14651`** (all 7 Wave 1 items `[x]`), and remove temporary worktrees + `/tmp/oa-r2-lane1`.
