@@ -4,15 +4,16 @@
 
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
-| Brand home link | `site-brand-home` | Navigates to `/` | Top header left |
-| Projects link | `site-link-projects` | Navigates to public `/p` | Top header nav |
-| Docs link | `site-link-docs` | Navigates to `/docs` | Top header nav |
-| Pricing link | `site-link-pricing` | Navigates to `/pricing` | Top header nav |
-| Log in link | `site-link-log-in` | Navigates to `/login` | Top header nav right |
-| Primary download | `home-download-primary` | Downloads macOS build | Hero CTA left |
-| Open in browser | `home-open-web` | Opens `/chat` in browser | Hero CTA right |
-| Other platforms | `home-other-platforms-toggle` | Expands platform download list | Below hero CTAs |
-| GitHub link | `site-link-github` | Opens OpenAgents GitHub in new tab | Page footer |
-| About link | `site-link-about` | Navigates to `/about` | Page footer |
-| Privacy link | `site-link-privacy` | Navigates to `/privacy` | Page footer |
-| Terms link | `site-link-terms` | Navigates to `/terms` | Page footer |
+| Brand home link | `landing-brand` | Navigates to `/` | Top header left |
+| Models link | `landing-nav-models` | Opens `/blog` model release overview | Top header nav |
+| Docs link | `landing-nav-docs` | Navigates to `/docs` | Top header nav |
+| Pricing link | `landing-nav-pricing` | Navigates to `/pricing` | Top header nav |
+| Log in button | `landing-login` | Navigates to `/login` | Top header nav right |
+| Release pill | `landing-release-pill` | Opens Psionic Qwen 4 announcement | Above hero headline |
+| Get started CTA | `landing-cta-primary` | Opens `/chat` workspace | Hero CTA left |
+| API CTA | `landing-cta-secondary` | Opens `/docs/api` reference | Hero CTA right |
+| Featured blog card | `landing-blog-card-0` | Opens `/blog/introducing-psionic-qwen-4-abliterated` | Blog section |
+| About link | `landing-footer-about` | Navigates to `/about` | Page footer |
+| Terms link | `landing-footer-terms` | Navigates to `/terms` | Page footer |
+| Privacy link | `landing-footer-privacy` | Navigates to `/privacy` | Page footer |
+| GitHub link | `landing-footer-github` | Opens OpenAgents GitHub in new tab | Page footer right |

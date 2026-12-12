@@ -3,16 +3,17 @@
   "headline": "Open frontier intelligence",
   "subhead": "OpenAgents builds open models, fast inference, and coding agents.",
   "navLinks": [
-    { "label": "Models", "href": "/blog/introducing-psionic-qwen-4-abliterated" },
-    { "label": "Docs", "href": "/docs" },
-    { "label": "Pricing", "href": "/pricing" }
+    { "label": "Models", "href": "/blog" },
+    { "label": "Docs", "href": "/docs", "native": true },
+    { "label": "Pricing", "href": "/pricing", "native": true }
   ],
   "loginLabel": "Log in",
   "loginHref": "/login",
   "primaryCtaLabel": "Get started",
   "primaryCtaHref": "/chat",
   "secondaryCtaLabel": "API",
-  "secondaryCtaHref": "/library/screens/api-platform",
+  "secondaryCtaHref": "/docs/api",
+  "secondaryCtaNative": true,
   "releasePill": {
     "tag": "New",
     "label": "Psionic Qwen 4",
@@ -30,9 +31,9 @@
   ],
   "footerCopy": "© 2026 OpenAgents, Inc.",
   "footerLinks": [
-    { "label": "About", "href": "/about" },
-    { "label": "Terms", "href": "/terms" },
-    { "label": "Privacy", "href": "/privacy" },
+    { "label": "About", "href": "/about", "native": true },
+    { "label": "Terms", "href": "/terms", "native": true },
+    { "label": "Privacy", "href": "/privacy", "native": true },
     { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true }
   ],
   "navAriaLabel": "Primary",

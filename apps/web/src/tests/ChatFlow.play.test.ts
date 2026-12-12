@@ -6,7 +6,6 @@ import { afterEach, assert, beforeEach, describe, it } from "@effect/vitest"
 import { Effect, Layer, PubSub, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
-import { HOME_FEATURES } from "@openagentsinc/shared/home-copy.ts"
 import {
   ApproveCommand,
   CommandAck,
@@ -267,7 +266,7 @@ describe("ChatFlow Play & SSR", () => {
       assert.include(result.adopted, "/App/Composer[composer-demo]")
     }))
 
-  it.effect("renders the home page on / via SSR with one download row, two-tone features, and no forced login", () =>
+  it.effect("renders the home page on / via SSR with frontier hero, featured blog card, and no forced login", () =>
     Effect.gen(function*() {
       const ssrLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/" }),
@@ -279,13 +278,11 @@ describe("ChatFlow Play & SSR", () => {
       const result = yield* ssr(App, Router.props(AppRoute)).pipe(
         Effect.provide(ssrLayer)
       )
-      assert.isTrue(result.html.includes("One coding agent. Every device."))
-      assert.isTrue(result.html.includes("/download/latest/openagents-desktop-mac-arm64.dmg"))
-      assert.isTrue(result.html.includes("Download for macOS"))
-      assert.isTrue(result.html.includes("Other platforms"))
-      for (const feature of HOME_FEATURES) {
-        assert.isTrue(result.html.includes(feature.thing), feature.thing)
-      }
+      assert.isTrue(result.html.includes("Open frontier intelligence"))
+      assert.isTrue(result.html.includes("OpenAgents builds open models, fast inference, and coding agents."))
+      assert.isTrue(result.html.includes("Get started"))
+      assert.isTrue(result.html.includes("Introducing Psionic Qwen 4 Abliterated"))
+      assert.isTrue(result.html.includes("/blog/introducing-psionic-qwen-4-abliterated"))
       // No links to routes this app does not serve, and no stale screenshots.
       assert.isFalse(result.html.includes('href="/download"'))
       assert.isFalse(result.html.includes('href="/changelog"'))

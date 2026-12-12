@@ -1,1 +1,7 @@
-[]
+[
+  {
+    "screen": "home",
+    "pair": ["landing-release-pill", "landing-blog-card-0"],
+    "reason": "Hero release pill and featured Blog card intentionally link to the flagship Psionic Qwen 4 post."
+  }
+]

@@ -7,6 +7,8 @@ export interface LandingLink {
   readonly label: string
   readonly href: string
   readonly external?: boolean | undefined
+  readonly native?: boolean | undefined
+  readonly testId?: string | undefined
 }
 
 export interface LandingBlogPost {
@@ -40,6 +42,7 @@ export interface LandingPageOptions<Msg> {
   readonly primaryCtaHref: string
   readonly secondaryCtaLabel: string
   readonly secondaryCtaHref: string
+  readonly secondaryCtaNative?: boolean | undefined
   readonly announcement?: LandingAnnouncement | undefined
   readonly releasePill?: LandingReleasePill | undefined
   readonly blogSectionLabel?: string | undefined
@@ -55,12 +58,15 @@ export interface LandingPageOptions<Msg> {
   readonly onAction?: ((name: string) => Msg) | undefined
 }
 
+const slugify = (label: string): string =>
+  label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")
+
 const isExternalLink = (link: LandingLink): boolean =>
   link.external === true || /^https?:\/\//.test(link.href)
 
 /**
- * Edge-to-edge Darklit landing page with a centered-brand header, left-aligned
- * editorial hero, blog card section, and quiet footer.
+ * Edge-to-edge Darklit landing page with a left-brand right-nav header,
+ * left-aligned editorial hero, blog card section, and quiet footer.
  */
 export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg>) => {
   const blogPosts = options.blogPosts ?? []
@@ -69,19 +75,29 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
   const bindClick = <E extends ReturnType<typeof h.a.class>>(el: E, actionName: string) =>
     onAction !== undefined ? el.on("click", onAction(actionName)) : el
 
-  const renderNavLink = (link: LandingLink, actionName: string) =>
-    isExternalLink(link)
+  const renderNavLink = (link: LandingLink, actionName: string, testIdPrefix: string) => {
+    const testId = link.testId ?? `${testIdPrefix}-${slugify(link.label)}`
+    return isExternalLink(link)
       ? ExternalLink(h, {
           key: link.label,
           href: link.href,
           className: "oa-landing-nav-link",
+          attrs: { "data-testid": testId },
           onClick: onAction !== undefined ? onAction(actionName) : undefined,
           children: link.label
         })
       : bindClick(
-          h.a.key(link.label).class("oa-landing-nav-link").attrs({ href: link.href }),
+          h.a
+            .key(link.label)
+            .class("oa-landing-nav-link")
+            .attrs({
+              href: link.href,
+              "data-native-nav": link.native === true ? "true" : undefined,
+              "data-testid": testId
+            }),
           actionName
         ).children(link.label)
+  }
 
   return h.div
     .class("oa-landing-page")
@@ -123,13 +139,17 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
               .class("oa-landing-nav")
               .attrs({ "aria-label": options.navAriaLabel })
               .children(
-                ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`))
+                ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`, "landing-nav"))
               ),
             h.div.class("oa-landing-auth").children(
               bindClick(
                 h.a
                   .class("oa-landing-login-btn")
-                  .attrs({ href: options.loginHref, "data-testid": "landing-login" }),
+                  .attrs({
+                    href: options.loginHref,
+                    "data-native-nav": "true",
+                    "data-testid": "landing-login"
+                  }),
                 "ClickedLogin"
               ).children(options.loginLabel)
             )
@@ -170,7 +190,11 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
               bindClick(
                 h.a
                   .class("oa-landing-btn-secondary")
-                  .attrs({ href: options.secondaryCtaHref, "data-testid": "landing-cta-secondary" }),
+                  .attrs({
+                    href: options.secondaryCtaHref,
+                    "data-native-nav": options.secondaryCtaNative === true ? "true" : undefined,
+                    "data-testid": "landing-cta-secondary"
+                  }),
                 "ClickedHeroSecondary"
               ).children(options.secondaryCtaLabel)
             )
@@ -215,7 +239,7 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             .class("oa-landing-footer-nav")
             .attrs({ "aria-label": options.footerAriaLabel })
             .children(
-              ...options.footerLinks.map((link) => renderNavLink(link, `Footer:${link.label}`))
+              ...options.footerLinks.map((link) => renderNavLink(link, `Footer:${link.label}`, "landing-footer"))
             )
         )
       )
