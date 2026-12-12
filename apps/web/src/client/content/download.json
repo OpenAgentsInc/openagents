@@ -1,133 +1,124 @@
 {
   "version": "v1.0.0-rc16",
-  "title": "Download OpenAgents",
-  "metaLinks": [
-    { "label": "Changelog", "href": "/changelog" },
-    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc16", "external": true },
-    { "label": "SHA256SUMS", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/SHA256SUMS", "external": true },
-    { "label": "Manifest", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/release-manifest.json", "external": true },
-    { "label": "Web", "href": "/chat" }
-  ],
-  "platforms": [
+  "title": "Download",
+  "lead": "OpenAgents is available as a desktop app, mobile client, CLI, or web workspace.",
+  "sections": [
     {
-      "id": "macos",
-      "name": "macOS",
-      "requirement": "macOS 14+",
-      "targets": [
+      "id": "desktop",
+      "heading": "Desktop",
+      "intro": "Download the latest signed OpenAgents Desktop build for your platform.",
+      "items": [
         {
-          "name": "Apple Silicon",
-          "arch": "arm64",
-          "note": "M1–M5",
-          "primary": {
-            "label": "Download DMG",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/openagents-desktop-mac-arm64.dmg",
-            "download": "openagents-desktop-mac-arm64.dmg",
-            "meta": "255.2 MB · Notarized"
-          },
-          "secondary": {
-            "label": "ZIP",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/openagents-desktop-mac-arm64.zip",
-            "download": "openagents-desktop-mac-arm64.zip",
-            "meta": "245.9 MB"
-          }
+          "label": "macOS",
+          "links": [
+            {
+              "label": "Apple Silicon (.dmg)",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/openagents-desktop-mac-arm64.dmg",
+              "download": "openagents-desktop-mac-arm64.dmg"
+            },
+            {
+              "label": "Apple Silicon (.zip)",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/openagents-desktop-mac-arm64.zip",
+              "download": "openagents-desktop-mac-arm64.zip"
+            }
+          ],
+          "note": "macOS 14+ · Notarized · Intel coming soon"
         },
         {
-          "name": "Intel",
-          "arch": "x64",
-          "comingSoon": "Coming soon"
-        }
-      ]
-    },
-    {
-      "id": "windows",
-      "name": "Windows",
-      "requirement": "Windows 10+",
-      "targets": [
-        {
-          "name": "x64",
-          "note": "Intel / AMD",
-          "primary": {
-            "label": "Download .exe",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-win-x64.exe",
-            "download": "openagents-desktop-win-x64.exe",
-            "meta": "209.2 MB"
-          }
+          "label": "Windows",
+          "links": [
+            {
+              "label": "x64 (.exe)",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-win-x64.exe",
+              "download": "openagents-desktop-win-x64.exe"
+            },
+            {
+              "label": "ARM64 (.exe)",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-win-arm64.exe",
+              "download": "openagents-desktop-win-arm64.exe"
+            }
+          ],
+          "note": "Windows 10+"
         },
         {
-          "name": "ARM64",
-          "note": "Snapdragon",
-          "primary": {
-            "label": "Download .exe",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-win-arm64.exe",
-            "download": "openagents-desktop-win-arm64.exe",
-            "meta": "203.5 MB"
-          }
-        }
-      ]
-    },
-    {
-      "id": "linux",
-      "name": "Linux",
-      "targets": [
-        {
-          "name": "x64",
-          "arch": "x86_64",
-          "primary": {
-            "label": "Download AppImage",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-x86_64.AppImage",
-            "download": "openagents-desktop-linux-x86_64.AppImage",
-            "meta": "242.4 MB"
-          },
-          "secondary": {
-            "label": ".deb",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-amd64.deb",
-            "download": "openagents-desktop-linux-amd64.deb",
-            "meta": "195.0 MB"
-          }
+          "label": "Linux (AppImage)",
+          "links": [
+            {
+              "label": "x64",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-x86_64.AppImage",
+              "download": "openagents-desktop-linux-x86_64.AppImage"
+            },
+            {
+              "label": "ARM64",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-arm64.AppImage",
+              "download": "openagents-desktop-linux-arm64.AppImage"
+            }
+          ]
         },
         {
-          "name": "ARM64",
-          "arch": "aarch64",
-          "primary": {
-            "label": "Download AppImage",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-arm64.AppImage",
-            "download": "openagents-desktop-linux-arm64.AppImage",
-            "meta": "243.7 MB"
-          },
-          "secondary": {
-            "label": ".deb",
-            "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-arm64.deb",
-            "download": "openagents-desktop-linux-arm64.deb",
-            "meta": "190.1 MB"
-          }
+          "label": "Linux (.deb)",
+          "links": [
+            {
+              "label": "x64",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-amd64.deb",
+              "download": "openagents-desktop-linux-amd64.deb"
+            },
+            {
+              "label": "ARM64",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc15/openagents-desktop-linux-arm64.deb",
+              "download": "openagents-desktop-linux-arm64.deb"
+            }
+          ]
         }
       ]
     },
     {
       "id": "mobile",
-      "name": "Mobile",
-      "targets": [
+      "heading": "Mobile",
+      "intro": "Stay synced with desktop and cloud sessions from your phone.",
+      "items": [
         {
-          "name": "iOS",
-          "note": "iOS 18+",
-          "primary": {
-            "label": "TestFlight",
-            "href": "https://testflight.openagents.com",
-            "external": true,
-            "meta": "Build 1466"
-          }
+          "label": "iOS",
+          "links": [
+            {
+              "label": "TestFlight (Build 1466)",
+              "href": "https://testflight.openagents.com",
+              "external": true
+            }
+          ],
+          "note": "iOS 18+"
         },
         {
-          "name": "Android",
-          "note": "Android 8+",
-          "primary": {
-            "label": "Download APK",
-            "href": "https://github.com/OpenAgentsInc/openagents/releases/download/v1.0.0-rc15/openagents-android-v1.0.0-rc15.apk",
-            "download": "openagents-android-v1.0.0-rc15.apk",
-            "meta": "4.1 MB"
-          }
+          "label": "Android",
+          "links": [
+            {
+              "label": "APK (4.1 MB)",
+              "href": "https://github.com/OpenAgentsInc/openagents/releases/download/v1.0.0-rc15/openagents-android-v1.0.0-rc15.apk",
+              "download": "openagents-android-v1.0.0-rc15.apk"
+            }
+          ],
+          "note": "Android 8+"
         }
       ]
     }
+  ],
+  "web": {
+    "heading": "Web",
+    "before": "Run OpenAgents directly in your browser with no install required: ",
+    "linkLabel": "Open in browser",
+    "linkHref": "/chat",
+    "after": "."
+  },
+  "cli": {
+    "heading": "CLI & SDK",
+    "intro": "Install the OpenAgents sandbox SDK or verify your local desktop host from the terminal:",
+    "language": "bash",
+    "code": "npm install @openagentsinc/ai-sdk-sandbox-openagents\noa-desktop doctor --json"
+  },
+  "metaLinks": [
+    { "label": "Changelog", "href": "/changelog" },
+    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc16", "external": true },
+    { "label": "SHA256SUMS", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/SHA256SUMS", "external": true },
+    { "label": "Manifest", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/release-manifest.json", "external": true }
   ]
 }

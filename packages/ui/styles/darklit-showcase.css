@@ -760,129 +760,68 @@
   .oa-dl-meta-link:hover {
     color: var(--oa-ink-primary);
   }
-  .oa-dl-platforms {
-    display: flex;
-    flex-direction: column;
+  .oa-dl-editorial {
+    max-width: 720px;
   }
-  .oa-dl-row {
-    display: grid;
-    grid-template-columns: minmax(160px, 240px) minmax(0, 1fr);
-    gap: 24px 40px;
-    padding: 36px 0;
+  .oa-dl-lead {
+    margin: 14px 0 0;
+    color: var(--oa-ink-body);
+    font-size: 16px;
+    line-height: 24px;
+    letter-spacing: -0.01em;
+  }
+  .oa-dl-section {
+    padding: 28px 0 4px;
     border-top: 1px solid var(--oa-hairline-subtle);
   }
-  .oa-dl-platform-label {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
+  .oa-dl-section + .oa-dl-section {
+    margin-top: 24px;
   }
-  .oa-dl-platform-name {
-    margin: 0;
+  .oa-dl-section-heading {
+    margin: 0 0 10px;
     color: var(--oa-ink-primary);
-    font-size: 17px;
+    font-size: 16px;
     font-weight: 500;
     line-height: 22px;
     letter-spacing: -0.015em;
   }
-  .oa-dl-platform-req {
-    margin: 0;
-    color: var(--oa-ink-muted);
-    font-size: var(--text-ui);
-    line-height: 18px;
-  }
-  .oa-dl-targets {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 28px 40px;
-  }
-  .oa-dl-arch {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    min-width: 0;
-  }
-  .oa-dl-arch-head {
-    display: flex;
-    align-items: baseline;
-    gap: 8px;
-  }
-  .oa-dl-arch-title {
-    margin: 0;
-    color: var(--oa-ink-primary);
+  .oa-dl-section-intro {
+    margin: 0 0 14px;
+    color: var(--oa-ink-body);
     font-size: 14px;
-    font-weight: 500;
-    line-height: 20px;
+    line-height: 22px;
   }
-  .oa-dl-arch-code {
-    color: var(--oa-ink-muted);
-    font-size: var(--text-micro);
-    line-height: 16px;
-  }
-  .oa-dl-arch-note {
+  .oa-dl-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
     margin: 0;
+    padding-left: 18px;
     color: var(--oa-ink-muted);
-    font-size: var(--text-ui);
-    line-height: 18px;
+    font-size: 14px;
+    line-height: 22px;
   }
-  .oa-dl-soon {
-    margin: 12px 0 0;
-    color: var(--oa-ink-muted);
-    font-size: var(--text-ui);
-    line-height: 18px;
+  .oa-dl-list-item {
+    color: var(--oa-ink-body);
   }
-  .oa-dl-actions {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 14px;
-    margin-top: 14px;
-  }
-  .oa-dl-primary-wrap,
-  .oa-dl-secondary-wrap {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 6px;
-  }
-  .oa-dl-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    gap: 6px;
-    height: 36px;
-    padding: 0 16px;
-    border-radius: var(--oa-radius-control);
-    background: var(--oa-ink-primary);
-    color: var(--oa-ink-inverse);
-    font-size: var(--text-ui);
-    font-weight: 500;
-    line-height: 18px;
-    text-decoration: none;
-    white-space: nowrap;
-    transition: opacity var(--oa-dur-fast) var(--oa-ease);
-  }
-  .oa-dl-btn:hover {
-    opacity: 0.9;
-  }
-  .oa-dl-secondary-link {
-    display: inline-flex;
-    align-items: center;
-    gap: 5px;
+  .oa-dl-item-label {
     color: var(--oa-ink-primary);
-    font-size: var(--text-ui);
     font-weight: 500;
-    line-height: 18px;
-    text-decoration: none;
-    transition: opacity var(--oa-dur-fast) var(--oa-ease);
   }
-  .oa-dl-secondary-link:hover {
-    opacity: 0.8;
+  .oa-dl-text-link {
+    color: var(--oa-ink-primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+    text-decoration-thickness: 1px;
+    text-decoration-color: var(--oa-hairline-strong);
+    transition: text-decoration-color var(--oa-dur-fast) var(--oa-ease);
   }
-  .oa-dl-size {
+  .oa-dl-text-link:hover {
+    text-decoration-color: var(--oa-ink-primary);
+  }
+  .oa-dl-sep,
+  .oa-dl-item-note {
     color: var(--oa-ink-muted);
-    font-size: var(--text-micro);
-    line-height: 16px;
-    font-variant-numeric: tabular-nums;
   }
   .oa-cl-list {
     display: flex;
@@ -1225,7 +1164,6 @@
       font-size: 32px;
       line-height: 38px;
     }
-    .oa-dl-row,
     .oa-cl-entry,
     .oa-models-row,
     .oa-models-deploy-grid,
@@ -1233,12 +1171,10 @@
       grid-template-columns: 1fr;
       gap: 16px;
     }
-    .oa-dl-row,
     .oa-cl-entry,
     .oa-models-row {
       padding: 28px 0;
     }
-    .oa-dl-targets,
     .oa-models-stats {
       grid-template-columns: 1fr;
       gap: 16px;

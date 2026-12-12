@@ -1,32 +1,28 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
-import { ExternalLink, Icon } from "@openagentsinc/ui"
+import { CodeBlock, ExternalLink } from "@openagentsinc/ui"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import downloadContent from "../content/download.json" with { type: "json" }
 import landerContent from "../content/lander.json" with { type: "json" }
 
-interface DownloadArtifact {
+interface DownloadLink {
   readonly label: string
   readonly href: string
   readonly download?: string | undefined
   readonly external?: boolean | undefined
-  readonly meta: string
 }
 
-interface DownloadTarget {
-  readonly name: string
-  readonly arch?: string | undefined
+interface DownloadItem {
+  readonly label: string
+  readonly links: ReadonlyArray<DownloadLink>
   readonly note?: string | undefined
-  readonly comingSoon?: string | undefined
-  readonly primary?: DownloadArtifact | undefined
-  readonly secondary?: DownloadArtifact | undefined
 }
 
-interface DownloadPlatform {
+interface DownloadSection {
   readonly id: string
-  readonly name: string
-  readonly requirement?: string | undefined
-  readonly targets: ReadonlyArray<DownloadTarget>
+  readonly heading: string
+  readonly intro: string
+  readonly items: ReadonlyArray<DownloadItem>
 }
 
 interface DownloadMetaLink {
@@ -34,6 +30,24 @@ interface DownloadMetaLink {
   readonly href: string
   readonly external?: boolean | undefined
 }
+
+const renderInlineLink = <Msg>(h: Html.H<Msg>, link: DownloadLink) =>
+  link.external === true
+    ? ExternalLink(h, {
+        key: link.label,
+        href: link.href,
+        className: "oa-dl-text-link",
+        children: link.label
+      })
+    : h.a
+        .key(link.label)
+        .class("oa-dl-text-link")
+        .attrs({
+          href: link.href,
+          download: link.download,
+          "data-native-nav": "true"
+        })
+        .children(link.label)
 
 const renderMetaLink = <Msg>(h: Html.H<Msg>, link: DownloadMetaLink) =>
   link.external === true
@@ -49,54 +63,6 @@ const renderMetaLink = <Msg>(h: Html.H<Msg>, link: DownloadMetaLink) =>
         .attrs({ href: link.href })
         .children(link.label)
 
-const renderTarget = <Msg>(h: Html.H<Msg>, target: DownloadTarget) =>
-  h.div.key(target.name).class("oa-dl-arch").children(
-    h.div.class("oa-dl-arch-head").children(
-      h.h3.class("oa-dl-arch-title").children(target.name),
-      target.arch !== undefined ? h.span.class("oa-dl-arch-code").children(target.arch) : null
-    ),
-    target.note !== undefined ? h.p.class("oa-dl-arch-note").children(target.note) : null,
-    target.comingSoon !== undefined
-      ? h.p.class("oa-dl-soon").children(target.comingSoon)
-      : h.div.class("oa-dl-actions").children(
-          target.primary !== undefined
-            ? h.div.class("oa-dl-primary-wrap").children(
-                target.primary.external === true
-                  ? ExternalLink(h, {
-                      href: target.primary.href,
-                      className: "oa-dl-btn",
-                      children: target.primary.label
-                    })
-                  : h.a
-                      .class("oa-dl-btn")
-                      .attrs({
-                        href: target.primary.href,
-                        download: target.primary.download,
-                        "data-native-nav": "true"
-                      })
-                      .children(target.primary.label),
-                h.span.class("oa-dl-size").children(target.primary.meta)
-              )
-            : null,
-          target.secondary !== undefined
-            ? h.div.class("oa-dl-secondary-wrap").children(
-                h.a
-                  .class("oa-dl-secondary-link")
-                  .attrs({
-                    href: target.secondary.href,
-                    download: target.secondary.download,
-                    "data-native-nav": "true"
-                  })
-                  .children(
-                    h.span(target.secondary.label),
-                    Icon(h, { name: "download", size: 14 })
-                  ),
-                h.span.class("oa-dl-size").children(target.secondary.meta)
-              )
-            : null
-        )
-  )
-
 export const DownloadPage = Html.component({
   name: "DownloadPage",
   props: Schema.Struct({}),
@@ -106,7 +72,7 @@ export const DownloadPage = Html.component({
   init: () => ({}),
   update: {},
   view: (h) => {
-    const platforms = downloadContent.platforms as ReadonlyArray<DownloadPlatform>
+    const sections = downloadContent.sections as ReadonlyArray<DownloadSection>
     const metaLinks = downloadContent.metaLinks as ReadonlyArray<DownloadMetaLink>
 
     return h.div
@@ -122,33 +88,69 @@ export const DownloadPage = Html.component({
           currentPath: "/download"
         }),
         h.main.class("oa-dl-main").children(
-          h.section.class("oa-landing-container oa-dl-hero").children(
-            h.span.class("oa-dl-version").children(downloadContent.version),
-            h.h1.class("oa-dl-title").attrs({ "data-testid": "download-title" }).children(downloadContent.title),
-            h.div.class("oa-dl-meta-row").children(
-              ...metaLinks.map((link) => renderMetaLink(h, link))
-            )
-          ),
-          h.div.class("oa-landing-container oa-dl-platforms").children(
-            ...platforms.map((platform) =>
-              h.section
-                .key(platform.id)
-                .class("oa-dl-row")
-                .attrs({ "aria-labelledby": `dl-platform-${platform.id}` })
-                .children(
-                  h.div.class("oa-dl-platform-label").children(
-                    h.h2
-                      .class("oa-dl-platform-name")
-                      .attrs({ id: `dl-platform-${platform.id}` })
-                      .children(platform.name),
-                    platform.requirement !== undefined
-                      ? h.p.class("oa-dl-platform-req").children(platform.requirement)
-                      : null
-                  ),
-                  h.div.class("oa-dl-targets").children(
-                    ...platform.targets.map((target) => renderTarget(h, target))
-                  )
+          h.div.class("oa-landing-container").children(
+            h.div.class("oa-dl-editorial").children(
+              h.section.class("oa-dl-hero").children(
+                h.span.class("oa-dl-version").children(downloadContent.version),
+                h.h1
+                  .class("oa-dl-title")
+                  .attrs({ "data-testid": "download-title" })
+                  .children(downloadContent.title),
+                h.p.class("oa-dl-lead").children(downloadContent.lead),
+                h.div.class("oa-dl-meta-row").children(
+                  ...metaLinks.map((link) => renderMetaLink(h, link))
                 )
+              ),
+              ...sections.map((section) =>
+                h.section
+                  .key(section.id)
+                  .class("oa-dl-section")
+                  .attrs({ "aria-labelledby": `dl-${section.id}` })
+                  .children(
+                    h.h2
+                      .class("oa-dl-section-heading")
+                      .attrs({ id: `dl-${section.id}` })
+                      .children(section.heading),
+                    h.p.class("oa-dl-section-intro").children(section.intro),
+                    h.ul.class("oa-dl-list").children(
+                      ...section.items.map((item) => {
+                        const nodes = item.links.flatMap((link, idx) =>
+                          idx === 0
+                            ? [renderInlineLink(h, link)]
+                            : [h.span.key(`sep-${idx}`).class("oa-dl-sep").children(" · "), renderInlineLink(h, link)]
+                        )
+                        return h.li.key(item.label).class("oa-dl-list-item").children(
+                          h.strong.class("oa-dl-item-label").children(`${item.label}: `),
+                          ...nodes,
+                          item.note !== undefined
+                            ? h.span.class("oa-dl-item-note").children(` — ${item.note}`)
+                            : null
+                        )
+                      })
+                    )
+                  )
+              ),
+              h.section.class("oa-dl-section").children(
+                h.h2.class("oa-dl-section-heading").children(downloadContent.cli.heading),
+                h.p.class("oa-dl-section-intro").children(downloadContent.cli.intro),
+                CodeBlock(h, {
+                  code: downloadContent.cli.code,
+                  language: downloadContent.cli.language,
+                  keyPrefix: "download-cli",
+                  showCopyButton: true
+                })
+              ),
+              h.section.class("oa-dl-section").children(
+                h.h2.class("oa-dl-section-heading").children(downloadContent.web.heading),
+                h.p.class("oa-dl-section-intro").children(
+                  downloadContent.web.before,
+                  h.a
+                    .class("oa-dl-text-link")
+                    .attrs({ href: downloadContent.web.linkHref })
+                    .children(downloadContent.web.linkLabel),
+                  downloadContent.web.after
+                )
+              )
             )
           )
         ),
