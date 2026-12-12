@@ -277,7 +277,15 @@ const PAGE_CSS = `
       .oa-docs-nav-link:hover { background: var(--oa-surface-1); color: var(--oa-ink-body); }
       .oa-docs-nav-link[aria-current="page"] { background: var(--oa-surface-1); color: var(--oa-ink-primary); font-weight: 500; }
       body[data-layout="docs"] main { flex: none; width: 100%; min-width: 0; max-width: 720px; margin: 0; padding: 2px 0 0; }
-      .oa-docs-kicker { margin: 0 0 8px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
+      .oa-docs-top { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0 0 10px; }
+      .oa-docs-kicker { margin: 0; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
+      .oa-docs-copy-btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); background: var(--oa-surface-0); color: var(--oa-ink-body); font-family: inherit; font-size: 12px; line-height: 16px; font-weight: 500; cursor: pointer; white-space: nowrap; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-docs-copy-btn:hover, .oa-docs-copy-btn:focus-visible { border-color: var(--oa-hairline-strong); background: var(--oa-surface-1); color: var(--oa-ink-primary); }
+      .oa-docs-copy-btn[data-copied="true"] { border-color: var(--oa-hairline-strong); color: var(--oa-ink-primary); }
+      .oa-docs-copy-icon, .oa-docs-check-icon { display: block; flex: none; }
+      .oa-docs-check-icon { display: none; }
+      .oa-docs-copy-btn[data-copied="true"] .oa-docs-copy-icon { display: none; }
+      .oa-docs-copy-btn[data-copied="true"] .oa-docs-check-icon { display: block; }
       body[data-layout="docs"] h1 { margin: 0 0 14px; font-size: 30px; line-height: 36px; letter-spacing: -0.028em; }
       body[data-layout="docs"] h2 { margin: 40px 0 14px; padding-top: 24px; border-top: 1px solid var(--oa-hairline-subtle); font-size: 18px; line-height: 24px; letter-spacing: -0.02em; }
       body[data-layout="docs"] h3 { margin: 24px 0 8px; font-size: 15px; line-height: 22px; }
@@ -305,7 +313,7 @@ const PAGE_CSS = `
         .statements li { flex-wrap: wrap; padding: 11px 0; border-bottom: 1px solid var(--oa-hairline-subtle); }
       }
       @media (prefers-reduced-motion: reduce) {
-        main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link { transition: none; }
+        main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link, .oa-docs-copy-btn { transition: none; }
       }
 ${SITE_CHROME_CSS}
       /* Inter Variable, the same file the app bundles, served from public/fonts. */
@@ -315,8 +323,18 @@ ${SITE_CHROME_CSS}
 const DOCS_CHEVRON_SVG =
   `<svg class="oa-docs-group-chevron" viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4.5 2.5L8 6L4.5 9.5"/></svg>`
 
+const DOCS_COPY_SVG =
+  `<svg class="oa-docs-copy-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>`
+
+const DOCS_CHECK_SVG =
+  `<svg class="oa-docs-check-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>`
+
+const DOCS_COPY_SCRIPT =
+  `<script>(function(){var btn=document.querySelector(".oa-docs-copy-btn");if(!btn)return;var label=btn.querySelector(".oa-docs-copy-label");var timer;function done(){btn.setAttribute("data-copied","true");if(label)label.textContent="Copied";clearTimeout(timer);timer=setTimeout(function(){btn.removeAttribute("data-copied");if(label)label.textContent="Copy markdown"},1800)}function fallback(text){var ta=document.createElement("textarea");ta.value=text;ta.setAttribute("readonly","");ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");done()}finally{document.body.removeChild(ta)}}btn.addEventListener("click",function(){var url=btn.getAttribute("data-copy-md");if(!url)return;var p=fetch(url,{headers:{Accept:"text/markdown"}}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text()});if(navigator.clipboard&&typeof ClipboardItem!=="undefined"){navigator.clipboard.write([new ClipboardItem({"text/plain":p.then(function(t){return new Blob([t],{type:"text/plain"})})})]).then(done).catch(function(){p.then(function(t){return navigator.clipboard.writeText(t).then(done).catch(function(){fallback(t)})})})}else{p.then(function(t){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done).catch(function(){fallback(t)})}else{fallback(t)}})}})})();</script>`
+
 const renderDocsLayout = (
   currentPath: string,
+  mdPath: string,
   bodyHtml: string,
   groups: ReadonlyArray<DocsNavGroup>
 ): string => {
@@ -344,7 +362,11 @@ const renderDocsLayout = (
     })
     .join("")
 
-  const kickerHtml = activeGroup ? `<div class="oa-docs-kicker">${escapeHtml(activeGroup)}</div>\n` : ""
+  const topRowHtml =
+    `<div class="oa-docs-top">` +
+    (activeGroup ? `<div class="oa-docs-kicker">${escapeHtml(activeGroup)}</div>` : `<div></div>`) +
+    `<button type="button" class="oa-docs-copy-btn" data-copy-md="${escapeHtml(mdPath)}" aria-label="Copy markdown">${DOCS_COPY_SVG}${DOCS_CHECK_SVG}<span class="oa-docs-copy-label">Copy markdown</span></button>` +
+    `</div>\n`
   const pagerLinks = [
     prev
       ? `<a class="oa-docs-pager-link" data-dir="prev" href="${escapeHtml(prev.path)}"><span class="oa-docs-pager-dir">Previous</span><span class="oa-docs-pager-title">${escapeHtml(prev.label)}</span></a>`
@@ -355,7 +377,7 @@ const renderDocsLayout = (
   ].join("")
   const pagerHtml = pagerLinks ? `\n<nav class="oa-docs-pager" aria-label="Pagination">${pagerLinks}</nav>` : ""
 
-  return `<div class="oa-docs-shell"><aside class="oa-docs-sidebar" aria-label="Documentation">${sidebarHtml}</aside><main>${kickerHtml}${bodyHtml}${pagerHtml}</main></div>`
+  return `<div class="oa-docs-shell"><aside class="oa-docs-sidebar" aria-label="Documentation">${sidebarHtml}</aside><main>${topRowHtml}${bodyHtml}${pagerHtml}</main></div>${DOCS_COPY_SCRIPT}`
 }
 
 export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
@@ -369,7 +391,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
       : ""
   const mainHtml =
     layout === "docs" && page.docsNav && page.docsNav.length > 0
-      ? renderDocsLayout(page.path, bodyHtml, page.docsNav)
+      ? renderDocsLayout(page.path, page.mdPath, bodyHtml, page.docsNav)
       : `<main>${bodyHtml}${actions}</main>`
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",

@@ -456,6 +456,8 @@ describe("AgentReady v2.0 surfaces", () => {
         assert.include(html, "<h1")
         if (path === "/docs" || path.startsWith("/docs/")) {
           assert.include(html, 'class="oa-docs-sidebar"')
+          assert.include(html, `data-copy-md="${path}.md"`)
+          assert.include(html, "Copy markdown")
         }
 
         const mdRes = await handler(
@@ -468,6 +470,12 @@ describe("AgentReady v2.0 surfaces", () => {
         assert.isTrue(md.startsWith("---\n"))
         // Short pages are the goal: pricing is a few two-tone lines.
         assert.isAtLeast(md.length, 300)
+
+        const dotMdRes = await handler(new Request(`https://openagents.com${path}.md`))
+        assert.strictEqual(dotMdRes.status, 200)
+        assert.include(dotMdRes.headers.get("content-type") ?? "", "text/markdown")
+        const dotMd = await dotMdRes.text()
+        assert.strictEqual(dotMd, md)
       }
     } finally {
       await dispose()
