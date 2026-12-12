@@ -1,0 +1,106 @@
+{
+  "title": "Changelog",
+  "subtitle": "Release candidates across desktop, mobile, and web.",
+  "downloadLabel": "Download",
+  "releasesLabel": "GitHub Releases",
+  "releasesHref": "https://github.com/OpenAgentsInc/openagents/releases",
+  "viewReleaseLabel": "View release",
+  "releases": [
+    {
+      "tag": "v1.0.0-rc16",
+      "date": "Dec 10, 2026",
+      "title": "Org Credits & Local Sarah",
+      "summary": "Automatic organization credit billing and team propagation, seamless local and cloud toggling, native Settings dialog, 3-shard Qwen4 35B-A3B downloads with stall failover, zero-Python local Psionic Sarah voice on desktop and iOS, and deterministic Tear testing.",
+      "targets": "macOS arm64 · iOS TestFlight 1466 · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc16"
+    },
+    {
+      "tag": "v1.0.0-rc15",
+      "date": "Dec 9, 2026",
+      "title": "Model Mesh & Air-Gapped Fanout",
+      "summary": "Live Model Mesh across web, desktop, iOS, and Android, OpenAI-compatible inference API with oa_live_ keys, air-gapped LAN tensor-delta fanout, Behavioral Surgery 3D Studio, default Earn Mode, and post-quantum RFC-003 Sovereign Rooms.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1465 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc15"
+    },
+    {
+      "tag": "v1.0.0-rc14",
+      "date": "Dec 8, 2026",
+      "title": "Live Swarm & MCP Tools",
+      "summary": "Real internet peer connections behind residential NAT via Mainline DHT, uTP, PEX, holepunch, and NAT-PMP/UPnP; 9 Swarm tools in Desktop MCP and chat; interactive Swarm Pyramid; unified 4-primitive chat shell; and Recursive Self-Improvement as a Service.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1464 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc14"
+    },
+    {
+      "tag": "v1.0.0-rc13",
+      "date": "Dec 8, 2026",
+      "title": "Linux Swarm, Effect v4, Encryption",
+      "summary": "Out-of-the-box Linux openagents-swarm bundling, Hugging Face fallback fixes, Effect v4 architecture hardening, post-quantum E2EE and team chat ACLs, connectors, attention inbox, and Agent Q reliability upgrades.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1463 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc13"
+    },
+    {
+      "tag": "v1.0.0-rc12",
+      "date": "Dec 7, 2026",
+      "title": "Team Docs, Encryption, Redesign",
+      "summary": "Live collaborative Team Docs with docked panel, local device and cloud KMS encryption, unified Darklit UI redesign, two-track Local/Pro architecture, Cohere Transcribe 2 dictation, and native mobile QR pairing.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1462 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc12"
+    },
+    {
+      "tag": "v1.0.0-rc11",
+      "date": "Dec 6, 2026",
+      "title": "Terminal-Bench & Agent Q",
+      "summary": "Live Terminal-Bench container practice, run-name autocomplete and portable Harbor auto-sync, full Agent Q symbolic runtime and programmatic SDK, and team invite emails.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1461 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc11"
+    },
+    {
+      "tag": "v1.0.0-rc10",
+      "date": "Dec 5, 2026",
+      "title": "NAT Seeding & Multi-File Swarms",
+      "summary": "Real WAN model seeding behind residential NAT without port forwarding, multi-file hybrid model repository swarms, and binary torrent fixes.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1460 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc10"
+    },
+    {
+      "tag": "v1.0.0-rc9",
+      "date": "Dec 5, 2026",
+      "title": "Model Torrents & Faster Qwen 4",
+      "summary": "BitTorrent v1+v2 (BEP 52) model swarm and mobile/web monitor, 2.85x faster Qwen4-35B-A3B on CUDA and Metal 4, and post-quantum custody.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1459 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc9"
+    },
+    {
+      "tag": "v1.0.0-rc8",
+      "date": "Dec 4, 2026",
+      "title": "Local Qwen 4",
+      "summary": "Local Qwen4-35B-A3B on Apple Metal 4 and NVIDIA CUDA, live mid-stream steering, upgraded 3D inference visualizer, and Antigravity ACP host control.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1458 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc8"
+    },
+    {
+      "tag": "v1.0.0-rc7",
+      "date": "Dec 3, 2026",
+      "title": "Post-Quantum Hardening",
+      "summary": "End-to-end NIST post-quantum cryptography (FIPS 202/203/204/205), first-class PDFs, scoped Drive connectors, Psionic Metal 4, and unified workspace.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1457 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc7"
+    },
+    {
+      "tag": "v1.0.0-rc6",
+      "date": "Dec 1, 2026",
+      "title": "Local-Only Mode & Isolation",
+      "summary": "Local-only login skip, centered local model setup guide, build version footer, and sandbox tenant isolation.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1454 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc6"
+    },
+    {
+      "tag": "v1.0.0-rc5",
+      "date": "Dec 1, 2026",
+      "title": "Auto-Refresh & Account Sync",
+      "summary": "Desktop auto-refresh, clean turn lifecycle, local/cloud isolation, and account sync.",
+      "targets": "macOS arm64 · Windows x64/arm64 · Linux x64/arm64 · iOS 1453 · Android · Web",
+      "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc5"
+    }
+  ]
+}

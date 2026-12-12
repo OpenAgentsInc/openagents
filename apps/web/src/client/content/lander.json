@@ -5,7 +5,8 @@
   "navLinks": [
     { "label": "Models", "href": "/blog" },
     { "label": "Docs", "href": "/docs", "native": true },
-    { "label": "Pricing", "href": "/pricing", "native": true }
+    { "label": "Pricing", "href": "/pricing", "native": true },
+    { "label": "Download", "href": "/download" }
   ],
   "loginLabel": "Log in",
   "loginHref": "/login",

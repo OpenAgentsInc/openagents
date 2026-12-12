@@ -4,7 +4,8 @@ import { LandingPage } from "./LandingPage.ts"
 const NAV_LINKS = [
   { label: "Models", href: "/blog" },
   { label: "Docs", href: "/docs", native: true },
-  { label: "Pricing", href: "/pricing", native: true }
+  { label: "Pricing", href: "/pricing", native: true },
+  { label: "Download", href: "/download" }
 ] as const
 
 const STATEMENTS = [
@@ -23,7 +24,7 @@ const FOOTER_LINKS = [
 export default defineStories({
   group: "Screens",
   title: "LandingPage",
-  covers: ["LandingPage"],
+  covers: ["LandingPage", "LandingHeader", "LandingFooter"],
   status: "draft",
   tokens: ["--oa-void", "--oa-surface-0", "--oa-surface-1", "--oa-ink-primary", "--oa-ink-body", "--oa-ink-muted"],
   layout: "fill",

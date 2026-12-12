@@ -1,7 +1,8 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
 import { BlogFigure, BlogPage, BlogTable } from "@openagentsinc/ui/docs"
-import { SiteFooter, SiteHeader } from "../components/SiteChrome.ts"
+import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
+import landerContent from "../content/lander.json" with { type: "json" }
 import psionicQwen4Post from "../content/blog/introducing-psionic-qwen-4-abliterated.json" with { type: "json" }
 
 export const BlogPostPageProps = Schema.Struct({
@@ -90,13 +91,27 @@ export const BlogPostPage = Html.component({
     const post = psionicQwen4Post
     const { ui } = post
 
+    const header = LandingHeader(h, {
+      brandName: landerContent.brandName,
+      navLinks: landerContent.navLinks,
+      loginLabel: landerContent.loginLabel,
+      loginHref: landerContent.loginHref,
+      navAriaLabel: landerContent.navAriaLabel,
+      currentPath: path
+    })
+    const footer = LandingFooter(h, {
+      footerCopy: landerContent.footerCopy,
+      footerLinks: landerContent.footerLinks,
+      footerAriaLabel: landerContent.footerAriaLabel
+    })
+
     if (slug.length > 0 && slug !== PSIONIC_QWEN4_SLUG) {
       return BlogPage(h, {
         title: ui.notFoundTitle,
         backHref: `/blog/${PSIONIC_QWEN4_SLUG}`,
         backLabel: ui.notFoundBack,
-        header: SiteHeader(h, path),
-        footer: SiteFooter(h, path),
+        header,
+        footer,
         testId: "blog-not-found",
         children: [
           h.p.children(
@@ -116,8 +131,8 @@ export const BlogPostPage = Html.component({
       onShare: { _tag: "ShareClicked" as const },
       shareLabel: model.shared ? ui.copiedLabel : ui.shareLabel,
       shared: model.shared,
-      header: SiteHeader(h, path),
-      footer: SiteFooter(h, path),
+      header,
+      footer,
       testId: "blog-psionic-qwen4",
       hero: BlogFigure(h, {
         testId: "blog-layer-diagram",

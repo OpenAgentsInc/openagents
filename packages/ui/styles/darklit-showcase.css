@@ -451,7 +451,8 @@
     white-space: nowrap;
     transition: color var(--oa-dur-fast) var(--oa-ease);
   }
-  .oa-landing-nav-link:hover {
+  .oa-landing-nav-link:hover,
+  .oa-landing-nav-link[aria-current="page"] {
     color: var(--oa-ink-primary);
   }
   .oa-landing-login-btn {
@@ -706,6 +707,264 @@
       white-space: normal;
       overflow: visible;
       text-overflow: clip;
+    }
+  }
+
+  /* =============================================
+    Download & Changelog pages (shared 1080px header/footer)
+  ============================================= */
+  .oa-dl-main {
+    flex: 1 0 auto;
+    padding-bottom: 96px;
+  }
+  .oa-dl-hero {
+    padding-top: 64px;
+    padding-bottom: 44px;
+  }
+  .oa-dl-version {
+    display: inline-block;
+    margin-bottom: 12px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-dl-title {
+    margin: 0;
+    color: var(--oa-ink-primary);
+    font-size: 40px;
+    font-weight: 500;
+    line-height: 46px;
+    letter-spacing: -0.03em;
+  }
+  .oa-cl-subtitle {
+    margin: 12px 0 0;
+    color: var(--oa-ink-muted);
+    font-size: 16px;
+    line-height: 24px;
+  }
+  .oa-dl-meta-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px 22px;
+    margin-top: 20px;
+  }
+  .oa-dl-meta-link {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    text-decoration: none;
+    transition: color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-dl-meta-link:hover {
+    color: var(--oa-ink-primary);
+  }
+  .oa-dl-platforms {
+    display: flex;
+    flex-direction: column;
+  }
+  .oa-dl-row {
+    display: grid;
+    grid-template-columns: minmax(160px, 240px) minmax(0, 1fr);
+    gap: 24px 40px;
+    padding: 36px 0;
+    border-top: 1px solid var(--oa-hairline-subtle);
+  }
+  .oa-dl-platform-label {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .oa-dl-platform-name {
+    margin: 0;
+    color: var(--oa-ink-primary);
+    font-size: 17px;
+    font-weight: 500;
+    line-height: 22px;
+    letter-spacing: -0.015em;
+  }
+  .oa-dl-platform-req {
+    margin: 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  .oa-dl-targets {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px 40px;
+  }
+  .oa-dl-arch {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+  }
+  .oa-dl-arch-head {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .oa-dl-arch-title {
+    margin: 0;
+    color: var(--oa-ink-primary);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+  }
+  .oa-dl-arch-code {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+  .oa-dl-arch-note {
+    margin: 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  .oa-dl-soon {
+    margin: 12px 0 0;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  .oa-dl-actions {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 14px;
+    margin-top: 14px;
+  }
+  .oa-dl-primary-wrap,
+  .oa-dl-secondary-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+  }
+  .oa-dl-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 16px;
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-ink-primary);
+    color: var(--oa-ink-inverse);
+    font-size: var(--text-ui);
+    font-weight: 500;
+    line-height: 18px;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-dl-btn:hover {
+    opacity: 0.9;
+  }
+  .oa-dl-secondary-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    color: var(--oa-ink-primary);
+    font-size: var(--text-ui);
+    font-weight: 500;
+    line-height: 18px;
+    text-decoration: none;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-dl-secondary-link:hover {
+    opacity: 0.8;
+  }
+  .oa-dl-size {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-cl-list {
+    display: flex;
+    flex-direction: column;
+  }
+  .oa-cl-entry {
+    display: grid;
+    grid-template-columns: minmax(160px, 220px) minmax(0, 680px);
+    gap: 20px 40px;
+    padding: 36px 0;
+    border-top: 1px solid var(--oa-hairline-subtle);
+  }
+  .oa-cl-rail {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 3px;
+  }
+  .oa-cl-tag {
+    color: var(--oa-ink-primary);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-cl-date {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-cl-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .oa-cl-entry-title {
+    margin: 0;
+    color: var(--oa-ink-primary);
+    font-size: 19px;
+    font-weight: 500;
+    line-height: 26px;
+    letter-spacing: -0.02em;
+  }
+  .oa-cl-summary {
+    margin: 0;
+    color: var(--oa-ink-body);
+    font-size: 15px;
+    line-height: 24px;
+  }
+  .oa-cl-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 16px;
+    margin-top: 4px;
+  }
+  .oa-cl-targets {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+  @container (max-width: 840px) {
+    .oa-dl-hero {
+      padding-top: 44px;
+      padding-bottom: 32px;
+    }
+    .oa-dl-title {
+      font-size: 32px;
+      line-height: 38px;
+    }
+    .oa-dl-row,
+    .oa-cl-entry {
+      grid-template-columns: 1fr;
+      gap: 20px;
+      padding: 28px 0;
+    }
+    .oa-dl-targets {
+      grid-template-columns: 1fr;
+      gap: 24px;
     }
   }
 }

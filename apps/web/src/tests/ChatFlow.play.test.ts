@@ -283,9 +283,7 @@ describe("ChatFlow Play & SSR", () => {
       assert.isTrue(result.html.includes("Get started"))
       assert.isTrue(result.html.includes("Introducing Psionic Qwen 4 Abliterated"))
       assert.isTrue(result.html.includes("/blog/introducing-psionic-qwen-4-abliterated"))
-      // No links to routes this app does not serve, and no stale screenshots.
-      assert.isFalse(result.html.includes('href="/download"'))
-      assert.isFalse(result.html.includes('href="/changelog"'))
+      // No stale screenshots.
       assert.isFalse(result.html.includes("/landing/"))
       // The whole page stays inside its 180-word budget.
       const words = result.html

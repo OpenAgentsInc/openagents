@@ -71,6 +71,110 @@ const slugify = (label: string): string =>
 const isExternalLink = (link: LandingLink): boolean =>
   link.external === true || /^https?:\/\//.test(link.href)
 
+export interface LandingHeaderOptions<Msg> {
+  readonly brandName: string
+  readonly navLinks: ReadonlyArray<LandingLink>
+  readonly loginLabel: string
+  readonly loginHref: string
+  readonly navAriaLabel: string
+  readonly currentPath?: string | undefined
+  readonly onAction?: ((name: string) => Msg) | undefined
+}
+
+export interface LandingFooterOptions<Msg> {
+  readonly footerCopy: string
+  readonly footerLinks: ReadonlyArray<LandingLink>
+  readonly footerAriaLabel: string
+  readonly onAction?: ((name: string) => Msg) | undefined
+}
+
+const renderChromeLink = <Msg>(
+  h: Html.H<Msg>,
+  link: LandingLink,
+  actionName: string,
+  testIdPrefix: string,
+  currentPath: string | undefined,
+  onAction: ((name: string) => Msg) | undefined
+) => {
+  const testId = link.testId ?? `${testIdPrefix}-${slugify(link.label)}`
+  const isCurrent = currentPath !== undefined && link.href === currentPath
+  if (isExternalLink(link)) {
+    return ExternalLink(h, {
+      key: link.label,
+      href: link.href,
+      className: "oa-landing-nav-link",
+      attrs: { "data-testid": testId },
+      onClick: onAction !== undefined ? onAction(actionName) : undefined,
+      children: link.label
+    })
+  }
+  const el = h.a
+    .key(link.label)
+    .class("oa-landing-nav-link")
+    .attrs({
+      href: link.href,
+      "aria-current": isCurrent ? "page" : undefined,
+      "data-native-nav": link.native === true ? "true" : undefined,
+      "data-testid": testId
+    })
+  return (onAction !== undefined ? el.on("click", onAction(actionName)) : el).children(link.label)
+}
+
+/** Shared public top header matching `/` (`1080px` container, 20px mark, pill Log in button). */
+export const LandingHeader = <Msg>(h: Html.H<Msg>, options: LandingHeaderOptions<Msg>) => {
+  const onAction = options.onAction
+  const brand = h.a.class("oa-landing-brand").attrs({ href: "/", "data-testid": "landing-brand" })
+  const login = h.a.class("oa-landing-login-btn").attrs({
+    href: options.loginHref,
+    "data-native-nav": "true",
+    "data-testid": "landing-login"
+  })
+  return h.header.class("oa-landing-header").children(
+    h.div.class("oa-landing-container oa-landing-header-inner").children(
+      (onAction !== undefined ? brand.on("click", onAction("ClickedBrand")) : brand).children(
+        OpenAgentsMark(h, {
+          variant: "glyph",
+          size: 20,
+          stroke: strokeForPx(1.75, 20),
+          className: "oa-landing-mark"
+        }),
+        h.span(options.brandName)
+      ),
+      h.div.class("oa-landing-nav-group").children(
+        h.nav
+          .class("oa-landing-nav")
+          .attrs({ "aria-label": options.navAriaLabel })
+          .children(
+            ...options.navLinks.map((link) =>
+              renderChromeLink(h, link, `Nav:${link.label}`, "landing-nav", options.currentPath, onAction)
+            )
+          ),
+        h.div.class("oa-landing-auth").children(
+          (onAction !== undefined ? login.on("click", onAction("ClickedLogin")) : login).children(
+            options.loginLabel
+          )
+        )
+      )
+    )
+  )
+}
+
+/** Shared public footer matching `/` (`1080px` container, copyright left, links + ExternalLink right). */
+export const LandingFooter = <Msg>(h: Html.H<Msg>, options: LandingFooterOptions<Msg>) =>
+  h.footer.class("oa-landing-footer").children(
+    h.div.class("oa-landing-container oa-landing-footer-inner").children(
+      h.span.class("oa-landing-footer-copy").children(options.footerCopy),
+      h.nav
+        .class("oa-landing-footer-nav")
+        .attrs({ "aria-label": options.footerAriaLabel })
+        .children(
+          ...options.footerLinks.map((link) =>
+            renderChromeLink(h, link, `Footer:${link.label}`, "landing-footer", undefined, options.onAction)
+          )
+        )
+    )
+  )
+
 /**
  * Edge-to-edge Darklit landing page with a left-brand right-nav header,
  * left-aligned editorial hero, OpenAgents Bezier spline fan, and quiet footer.
@@ -82,30 +186,6 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
 
   const bindClick = <E extends ReturnType<typeof h.a.class>>(el: E, actionName: string) =>
     onAction !== undefined ? el.on("click", onAction(actionName)) : el
-
-  const renderNavLink = (link: LandingLink, actionName: string, testIdPrefix: string) => {
-    const testId = link.testId ?? `${testIdPrefix}-${slugify(link.label)}`
-    return isExternalLink(link)
-      ? ExternalLink(h, {
-          key: link.label,
-          href: link.href,
-          className: "oa-landing-nav-link",
-          attrs: { "data-testid": testId },
-          onClick: onAction !== undefined ? onAction(actionName) : undefined,
-          children: link.label
-        })
-      : bindClick(
-          h.a
-            .key(link.label)
-            .class("oa-landing-nav-link")
-            .attrs({
-              href: link.href,
-              "data-native-nav": link.native === true ? "true" : undefined,
-              "data-testid": testId
-            }),
-          actionName
-        ).children(link.label)
-  }
 
   return h.div
     .class("oa-landing-page")
@@ -128,42 +208,14 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             )
           )
         : null,
-      h.header.class("oa-landing-header").children(
-        h.div.class("oa-landing-container oa-landing-header-inner").children(
-          bindClick(
-            h.a.class("oa-landing-brand").attrs({ href: "/", "data-testid": "landing-brand" }),
-            "ClickedBrand"
-          ).children(
-            OpenAgentsMark(h, {
-              variant: "glyph",
-              size: 20,
-              stroke: strokeForPx(1.75, 20),
-              className: "oa-landing-mark"
-            }),
-            h.span(options.brandName)
-          ),
-          h.div.class("oa-landing-nav-group").children(
-            h.nav
-              .class("oa-landing-nav")
-              .attrs({ "aria-label": options.navAriaLabel })
-              .children(
-                ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`, "landing-nav"))
-              ),
-            h.div.class("oa-landing-auth").children(
-              bindClick(
-                h.a
-                  .class("oa-landing-login-btn")
-                  .attrs({
-                    href: options.loginHref,
-                    "data-native-nav": "true",
-                    "data-testid": "landing-login"
-                  }),
-                "ClickedLogin"
-              ).children(options.loginLabel)
-            )
-          )
-        )
-      ),
+      LandingHeader(h, {
+        brandName: options.brandName,
+        navLinks: options.navLinks,
+        loginLabel: options.loginLabel,
+        loginHref: options.loginHref,
+        navAriaLabel: options.navAriaLabel,
+        onAction
+      }),
       h.main.class("oa-landing-main").children(
         h.section.class("oa-landing-container oa-landing-hero").children(
           options.releasePill !== undefined
@@ -245,16 +297,11 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
               )
           : null
       ),
-      h.footer.class("oa-landing-footer").children(
-        h.div.class("oa-landing-container oa-landing-footer-inner").children(
-          h.span.class("oa-landing-footer-copy").children(options.footerCopy),
-          h.nav
-            .class("oa-landing-footer-nav")
-            .attrs({ "aria-label": options.footerAriaLabel })
-            .children(
-              ...options.footerLinks.map((link) => renderNavLink(link, `Footer:${link.label}`, "landing-footer"))
-            )
-        )
-      )
+      LandingFooter(h, {
+        footerCopy: options.footerCopy,
+        footerLinks: options.footerLinks,
+        footerAriaLabel: options.footerAriaLabel,
+        onAction
+      })
     )
 }

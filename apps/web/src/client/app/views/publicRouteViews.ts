@@ -2,6 +2,8 @@ import type { Html } from "effect/ui/html"
 import type { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ThemeProvider } from "@openagentsinc/ui"
 import { BlogPostPage } from "../../pages/BlogPostPage.ts"
+import { ChangelogPage } from "../../pages/ChangelogPage.ts"
+import { DownloadPage } from "../../pages/DownloadPage.ts"
 import { LanderPage } from "../../pages/LanderPage.ts"
 import {
   PublicProjectDetailPage,
@@ -29,6 +31,18 @@ export const renderPublicRouteIfMatched = <Msg>(
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(LanderPage(h, { key: "lander", props: {} }))
+
+    case "Download":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(DownloadPage(h, { key: "download", props: {} }))
+
+    case "Changelog":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(ChangelogPage(h, { key: "changelog", props: {} }))
 
     case "BlogIndex":
       return ThemeProvider(h, {
