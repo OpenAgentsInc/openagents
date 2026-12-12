@@ -144,8 +144,23 @@ Every managed USD credit balance change across OpenAgents Web & Cloud (`apps/web
   resulting balances, timestamps, and conversation/turn IDs.
 - **Monotonic settlement high-water mark:** Sandbox retries and runner completions
   settle monotonically so retries never double-count or drop partial turn costs.
+- **Swarm N-leg USD-micro conservation & verdict gating (`openagents.pay.usd-credit.v1`, #14663):**
+  `runtime/pay/usd-credit-policy.coax` (`#authority`, 0 surviving mutants) mirrors
+  `openagents.pooled.split-settle.v1` in pure integer USD micros (`total_buyer_debit_micros ==
+  sum(stage_worker_micros[0..k-1]) + coordinator_micros + validator_micros + lora_author_micros
+  + platform_fee_micros`, deterministic dust to `stage_0`, `lora_royalty_bps <= 2500`,
+  at-most-once per `(receipt_id, leg, stage_idx)`). On `PA_VERDICT_STRIKE`, worker, coordinator,
+  author, and platform legs are withheld/refunded to the buyer while the honest `VALIDATOR` leg
+  is still paid. `apps/web/src/server/lib/swarmDualLedgerSettlement.ts` enforces this contract
+  over `CreditLedgerService` and `MeshService` with zero crypto identifiers in v1 UI payloads.
+- **Ch 273 `K = 3` DiLoCo survival bonus & deterministic epoch dust ledger (`runtime/pay/payout-policy.coax`, #14663):**
+  `po_decide_diloco_survival` (`#authority`, 0 surviving mutants) holds delayed survival bonuses
+  for `K < 3` consecutive canonical promotions, forfeits on any rollback (`rollbacks_since_window > 0`),
+  and releases under rolling UTC caps at `K >= 3` with `0` rollbacks; `po_accrue_epoch_payout`
+  accrues sub-sat msat dust into whole-sat Spark/Lightning payouts while preserving exact
+  conservation `paid + held == earned`.
 
-Checks: `pnpm --dir apps/web exec vitest run src/tests/BillingConservation.test.ts src/tests/StarterCredits.test.ts src/tests/OpenCodeWorkerCli.test.ts`.
+Checks: `pnpm --dir apps/web exec vitest run src/tests/BillingConservation.test.ts src/tests/StarterCredits.test.ts src/tests/OpenCodeWorkerCli.test.ts src/server/lib/swarmDualLedgerSettlement.test.ts src/tests/MeshRoutes.test.ts`, `./vendor/coax/coax/bin/coax mutate runtime/pay/usd-credit-policy.coax --changed origin/main --library --root-only --native`, and `./vendor/coax/coax/bin/coax mutate runtime/pay/payout-policy.coax --changed origin/main --library --root-only --native`.
 
 ## Post-quantum v2 wallet backups refuse classical Nostr slots and emergency Spark sweeps require `bc1z` P2MR
 

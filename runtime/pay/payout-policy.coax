@@ -374,3 +374,250 @@ PO_T_ZERO :: "0000000000000000000000000000000000000000000000000000000000000000";
   #assert !po_read_json(bad_comx, out[..], arena[..]);
   #assert !po_read_json("[1,2,3,4,5,6,7,8,9,0]", out[..], arena[..]);
 }
+
+// ---- Ch 273 K = 3 DiLoCo Survival Bonus & Deterministic Epoch Dust Ledger (`OO-17`, #14663) ----
+
+PO_DILOCO_SURVIVAL_K :: 3;
+PO_MAX_SURVIVAL_MSAT :: ES_MAX_MSAT;
+
+PoSurvivalStatus :: enum u8 {
+  release_bonus;
+  hold_pending_promotions;
+  forfeit_rollback;
+  already_paid;
+  hold_cap;
+  bad_input;
+}
+
+PoSurvivalRequest :: struct {
+  window_id: string;
+  payee_pubkey: string;
+  consecutive_promotions: int;
+  rollbacks_since_window: int;
+  bonus_msat: int;
+  utc_day: int;
+  already_paid: bool;
+}
+
+PoSurvivalDecision :: struct {
+  status: PoSurvivalStatus;
+  release_sat: int;
+  release_msat: int;
+  held_msat: int;
+  forfeited_msat: int;
+  promotions_remaining: int;
+}
+
+PoEpochStep :: struct {
+  ok: bool;
+  earned_after_msat: int;
+  paid_after_msat: int;
+  held_after_msat: int;
+  send_sat: int;
+  send_msat: int;
+}
+
+// Decides whether a Ch 273 DiLoCo window's delayed survival bonus may release:
+// - Requires K = 3 consecutive canonical promotions with 0 rollbacks since the window.
+// - Any rollback since the window forfeits the survival bonus (deterring slow-poisoning).
+// - K < 3 holds the full bonus until K = 3 is reached.
+// - Enforces at-most-once idempotency (`already_paid`), owner arming, and rolling UTC caps.
+// - Exact conservation: release_msat + held_msat + forfeited_msat == bonus_msat (except already_paid/bad_input).
+po_decide_diloco_survival :: (
+  req: PoSurvivalRequest,
+  es_pol: EsPolicy,
+  es_st: EsPeriodState
+) -> PoSurvivalDecision #export_c #effects(all) {
+  if req.window_id.count < 1 || req.window_id.count > 64 || !x402_is_hex64(req.payee_pubkey) {
+    return PoSurvivalDecision.{status = PoSurvivalStatus.bad_input};
+  }
+  if req.bonus_msat < 1 || req.bonus_msat > PO_MAX_SURVIVAL_MSAT || req.consecutive_promotions < 0 || req.rollbacks_since_window < 0 || req.utc_day < 1 {
+    return PoSurvivalDecision.{status = PoSurvivalStatus.bad_input};
+  }
+  if req.already_paid {
+    return PoSurvivalDecision.{status = PoSurvivalStatus.already_paid};
+  }
+  if req.rollbacks_since_window > 0 {
+    return PoSurvivalDecision.{status = PoSurvivalStatus.forfeit_rollback, forfeited_msat = req.bonus_msat};
+  }
+  if req.consecutive_promotions < PO_DILOCO_SURVIVAL_K {
+    return PoSurvivalDecision.{
+      status = PoSurvivalStatus.hold_pending_promotions,
+      held_msat = req.bonus_msat,
+      promotions_remaining = PO_DILOCO_SURVIVAL_K - req.consecutive_promotions
+    };
+  }
+  cap_sat := (req.bonus_msat + PO_MSAT_PER_SAT - 1) / PO_MSAT_PER_SAT;
+  es_req := EsPayoutRequest.{
+    leg = ES_LEG_WORKER, // mutant: equivalent — es_admit_payout applies identical arming and cap checks to WORKER (1) and VALIDATOR (2)
+    verdict = ES_VERDICT_TRAINING_ACCEPTED, // mutant: equivalent — es_admit_payout admits both EXACT_REPLAY (1) and TRAINING_ACCEPTED (2)
+    amount_sat = cap_sat,
+    utc_day = req.utc_day,
+    already_paid_leg = false
+  };
+  if es_admit_payout(es_pol, es_st, es_req) != ES_RELEASE {
+    return PoSurvivalDecision.{status = PoSurvivalStatus.hold_cap, held_msat = req.bonus_msat};
+  }
+  whole_sat := req.bonus_msat / PO_MSAT_PER_SAT;
+  rem := req.bonus_msat % PO_MSAT_PER_SAT;
+  return PoSurvivalDecision.{
+    status = PoSurvivalStatus.release_bonus,
+    release_sat = whole_sat,
+    release_msat = whole_sat * PO_MSAT_PER_SAT,
+    held_msat = rem,
+    forfeited_msat = 0,
+    promotions_remaining = 0
+  };
+}
+
+// Deterministic epoch sub-sat msat dust accrual & whole-sat payout step.
+// Preserves exact conservation `paid_after_msat + held_after_msat == earned_after_msat`
+// whether the bridge settles whole sats now (`bridge_settled == true`) or accrues all owed
+// msat (including sub-sat dust < 1000 msat) into `held_after_msat`.
+po_accrue_epoch_payout :: (
+  earned_before_msat: int,
+  paid_before_msat: int,
+  held_before_msat: int,
+  delta_earned_msat: int,
+  bridge_settled: bool
+) -> PoEpochStep #export_c #effects(all) {
+  bad := PoEpochStep.{ok = false};
+  if !po_check_conservation(earned_before_msat, paid_before_msat, held_before_msat) { return bad; }
+  if delta_earned_msat < 0 || delta_earned_msat > PO_MAX_SURVIVAL_MSAT - earned_before_msat { return bad; }
+  earned_after := earned_before_msat + delta_earned_msat;
+  owed := held_before_msat + delta_earned_msat;
+  whole_sat := owed / PO_MSAT_PER_SAT;
+  rem := owed % PO_MSAT_PER_SAT;
+  if bridge_settled && whole_sat > 0 { // mutant: equivalent — when whole_sat == 0, send_msat == 0 and rem == owed matches fallback branch
+    send_msat := whole_sat * PO_MSAT_PER_SAT;
+    return PoEpochStep.{
+      ok = true,
+      earned_after_msat = earned_after,
+      paid_after_msat = paid_before_msat + send_msat,
+      held_after_msat = rem,
+      send_sat = whole_sat,
+      send_msat = send_msat
+    };
+  }
+  return PoEpochStep.{
+    ok = true,
+    earned_after_msat = earned_after,
+    paid_after_msat = paid_before_msat,
+    held_after_msat = owed,
+    send_sat = 0,
+    send_msat = 0
+  };
+}
+
+#forall "Ch 273 K=3 survival bonus & epoch dust accrual conserve exact msat (#14663)" k: 0..<5, rb: 0..<2, bonus_i: 0..<4 #steps 100000000 {
+  bonuses := [4] int.[1, 999, 1000, 12345];
+  bonus := bonuses[bonus_i];
+  pol := EsPolicy.{owner_armed = true, per_payout_cap_sat = 1000, per_pubkey_daily_cap_sat = 5000, global_daily_cap_sat = 20000};
+  st := EsPeriodState.{utc_day = 20780};
+  req := PoSurvivalRequest.{
+    window_id = "w-forall",
+    payee_pubkey = PO_T_AUT,
+    consecutive_promotions = k,
+    rollbacks_since_window = rb,
+    bonus_msat = bonus,
+    utc_day = 20780,
+    already_paid = false
+  };
+  dec := po_decide_diloco_survival(req, pol, st);
+  #assert dec.release_msat + dec.held_msat + dec.forfeited_msat == bonus;
+  if rb > 0 {
+    #assert dec.status == PoSurvivalStatus.forfeit_rollback && dec.forfeited_msat == bonus;
+  } else if k < PO_DILOCO_SURVIVAL_K {
+    #assert dec.status == PoSurvivalStatus.hold_pending_promotions && dec.held_msat == bonus && dec.promotions_remaining == PO_DILOCO_SURVIVAL_K - k;
+  } else {
+    #assert dec.status == PoSurvivalStatus.release_bonus && dec.release_sat == bonus / 1000 && dec.held_msat == bonus % 1000;
+  }
+  ep := po_accrue_epoch_payout(500, 0, 500, bonus, true);
+  #assert ep.ok && po_check_conservation(ep.earned_after_msat, ep.paid_after_msat, ep.held_after_msat);
+}
+
+#test "Ch 273 K=3 DiLoCo survival bonus & deterministic epoch dust accrual (#14663)" {
+  pol := EsPolicy.{owner_armed = true, per_payout_cap_sat = 100, per_pubkey_daily_cap_sat = 500, global_daily_cap_sat = 1000};
+  st := EsPeriodState.{utc_day = 20780, global_spent_sat = 0, pubkey_spent_sat = 0};
+  base := PoSurvivalRequest.{
+    window_id = "diloco-win-001",
+    payee_pubkey = PO_T_AUT,
+    consecutive_promotions = 2,
+    rollbacks_since_window = 0,
+    bonus_msat = 15500,
+    utc_day = 20780,
+    already_paid = false
+  };
+
+  // K = 0, 1, 2 hold survival bonus with exact remaining promotions count
+  d0 := base; d0.consecutive_promotions = 0;
+  r0 := po_decide_diloco_survival(d0, pol, st);
+  #assert r0.status == PoSurvivalStatus.hold_pending_promotions && r0.held_msat == 15500 && r0.promotions_remaining == 3;
+  r2 := po_decide_diloco_survival(base, pol, st);
+  #assert r2.status == PoSurvivalStatus.hold_pending_promotions && r2.held_msat == 15500 && r2.promotions_remaining == 1 && r2.release_msat == 0;
+
+  // K = 3 with 0 rollbacks releases 15 sats (15000 msat) and keeps 500 msat dust
+  d3 := base; d3.consecutive_promotions = 3;
+  r3 := po_decide_diloco_survival(d3, pol, st);
+  #assert r3.status == PoSurvivalStatus.release_bonus && r3.release_sat == 15 && r3.release_msat == 15000 && r3.held_msat == 500 && r3.forfeited_msat == 0 && r3.promotions_remaining == 0;
+
+  // Exact ceiling cap check: 100000 msat = 100 sat (admitted), 100001 msat = 101 sat (held by cap!)
+  cap_ok := d3; cap_ok.bonus_msat = 100000;
+  #assert po_decide_diloco_survival(cap_ok, pol, st).status == PoSurvivalStatus.release_bonus;
+  cap_hi := d3; cap_hi.bonus_msat = 100001;
+  r_cap := po_decide_diloco_survival(cap_hi, pol, st);
+  #assert r_cap.status == PoSurvivalStatus.hold_cap && r_cap.held_msat == 100001;
+  unarmed := pol; unarmed.owner_armed = false;
+  #assert po_decide_diloco_survival(d3, unarmed, st).status == PoSurvivalStatus.hold_cap;
+
+  // Any rollback forfeits the survival bonus even at K >= 3
+  rb := d3; rb.rollbacks_since_window = 1;
+  r_rb := po_decide_diloco_survival(rb, pol, st);
+  #assert r_rb.status == PoSurvivalStatus.forfeit_rollback && r_rb.forfeited_msat == 15500 && r_rb.release_msat == 0 && r_rb.held_msat == 0;
+
+  // Already paid is idempotent
+  dup := d3; dup.already_paid = true;
+  r_dup := po_decide_diloco_survival(dup, pol, st);
+  #assert r_dup.status == PoSurvivalStatus.already_paid && r_dup.release_msat == 0 && r_dup.held_msat == 0 && r_dup.forfeited_msat == 0;
+
+  // Exact lower/upper input bounds
+  id65: [65] u8; for i: 0..<65 { id65[i] = 'w'; }
+  min_ok := PoSurvivalRequest.{window_id = "w", payee_pubkey = PO_T_AUT, consecutive_promotions = 3, rollbacks_since_window = 0, bonus_msat = 1, utc_day = 1};
+  r_min := po_decide_diloco_survival(min_ok, pol, EsPeriodState.{utc_day = 1});
+  #assert r_min.status == PoSurvivalStatus.release_bonus && r_min.release_sat == 0 && r_min.release_msat == 0 && r_min.held_msat == 1;
+  max_ok := min_ok; max_ok.window_id = cast(string) id65[0..<64]; max_ok.bonus_msat = PO_MAX_SURVIVAL_MSAT;
+  unb := EsPolicy.{owner_armed = true};
+  #assert po_decide_diloco_survival(max_ok, unb, EsPeriodState.{utc_day = 1}).status == PoSurvivalStatus.release_bonus;
+
+  // Bad inputs fail closed
+  bi := d3; bi.window_id = ""; #assert po_decide_diloco_survival(bi, pol, st).status == PoSurvivalStatus.bad_input;
+  bi = d3; bi.window_id = cast(string) id65[..]; #assert po_decide_diloco_survival(bi, pol, st).status == PoSurvivalStatus.bad_input;
+  bi = d3; bi.payee_pubkey = "bad"; #assert po_decide_diloco_survival(bi, pol, st).status == PoSurvivalStatus.bad_input;
+  bi = d3; bi.bonus_msat = 0; #assert po_decide_diloco_survival(bi, pol, st).status == PoSurvivalStatus.bad_input;
+  bi = d3; bi.bonus_msat = PO_MAX_SURVIVAL_MSAT + 1; #assert po_decide_diloco_survival(bi, unb, st).status == PoSurvivalStatus.bad_input;
+  bi = d3; bi.consecutive_promotions = -1; #assert po_decide_diloco_survival(bi, pol, st).status == PoSurvivalStatus.bad_input;
+  bi = d3; bi.rollbacks_since_window = -1; #assert po_decide_diloco_survival(bi, pol, st).status == PoSurvivalStatus.bad_input;
+  bi = d3; bi.utc_day = 0; #assert po_decide_diloco_survival(bi, pol, st).status == PoSurvivalStatus.bad_input;
+
+  // Epoch dust accrual: two 600-msat legs accrue -> 1st holds 600 msat, 2nd pays 1 sat (1000 msat) & holds 200 msat!
+  e1 := po_accrue_epoch_payout(0, 0, 0, 600, true);
+  #assert e1.ok && e1.earned_after_msat == 600 && e1.paid_after_msat == 0 && e1.held_after_msat == 600 && e1.send_sat == 0 && e1.send_msat == 0;
+  e2 := po_accrue_epoch_payout(e1.earned_after_msat, e1.paid_after_msat, e1.held_after_msat, 600, true);
+  #assert e2.ok && e2.earned_after_msat == 1200 && e2.paid_after_msat == 1000 && e2.held_after_msat == 200 && e2.send_sat == 1 && e2.send_msat == 1000;
+  #assert po_check_conservation(e2.earned_after_msat, e2.paid_after_msat, e2.held_after_msat);
+  // Dry-run / unsettled bridge holds all owed msat without falsely incrementing paid
+  e_dry := po_accrue_epoch_payout(1200, 1000, 200, 2800, false);
+  #assert e_dry.ok && e_dry.earned_after_msat == 4000 && e_dry.paid_after_msat == 1000 && e_dry.held_after_msat == 3000 && e_dry.send_sat == 0;
+  // Exact 1000-msat boundary pays 1 sat with 0 dust (kills 1000 -> 1001)
+  e_1k := po_accrue_epoch_payout(0, 0, 0, 1000, true);
+  #assert e_1k.ok && e_1k.earned_after_msat == 1000 && e_1k.paid_after_msat == 1000 && e_1k.held_after_msat == 0 && e_1k.send_sat == 1 && e_1k.send_msat == 1000;
+  // Exact zero delta and overflow boundary
+  e_zero := po_accrue_epoch_payout(0, 0, 0, 0, true);
+  #assert e_zero.ok && e_zero.earned_after_msat == 0 && e_zero.paid_after_msat == 0 && e_zero.held_after_msat == 0;
+  e_max := po_accrue_epoch_payout(0, 0, 0, PO_MAX_SURVIVAL_MSAT, false);
+  #assert e_max.ok && e_max.held_after_msat == PO_MAX_SURVIVAL_MSAT;
+  // Bad conservation, negative delta, or overflow refused
+  #assert !po_accrue_epoch_payout(100, 50, 49, 10, true).ok;
+  #assert !po_accrue_epoch_payout(100, 50, 50, -1, true).ok;
+  #assert !po_accrue_epoch_payout(100, 50, 50, PO_MAX_SURVIVAL_MSAT - 99, false).ok;
+}

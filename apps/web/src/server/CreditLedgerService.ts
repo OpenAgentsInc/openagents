@@ -66,6 +66,7 @@ export interface ClaimGitHubStarterResult {
 export interface DeductCreditsResult {
   readonly ok: boolean
   readonly deductedMicros: number
+  readonly alreadyDeducted?: boolean | undefined
   readonly balanceUsdMicros: number
   readonly nearestExpiryMs: number | null
 }
@@ -167,6 +168,7 @@ export interface CreditLedgerServiceApi {
     readonly model?: string | undefined
     readonly conversationId?: string | undefined
     readonly turnId?: string | undefined
+    readonly idempotencyKey?: string | undefined
     readonly stopReason?: string | undefined
     readonly inputTokens?: number | undefined
     readonly outputTokens?: number | undefined
@@ -281,6 +283,7 @@ export class CreditLedgerService extends Context.Service<
     const grantByGithubUserId = new Map<string, RawCreditGrantRecord>()
     const balanceByAccount = new Map<string, RawAccountBalanceRecord>()
     const ledgerByAccount = new Map<string, Array<CreditLedgerEntrySnapshot>>()
+    const deductedByIdempotencyKey = new Map<string, number>()
     let ledgerSeq = 0
     const appendLedgerEntry = (entry: Omit<CreditLedgerEntrySnapshot, "entryId"> & { readonly entryId?: string | undefined }) => {
       if (entry.amountMicros <= 0) return
@@ -653,6 +656,7 @@ export class CreditLedgerService extends Context.Service<
         amountMicros,
         cachedTokens,
         conversationId,
+        idempotencyKey,
         inputTokens,
         model,
         nowMs,
@@ -667,6 +671,18 @@ export class CreditLedgerService extends Context.Service<
           const now = nowMs ?? Date.now()
           const resolvedTeamId = (teamId ?? "").trim() || (parseTeamCreditAccountId(accountId) ?? "")
           const billingAccountId = resolveBillingAccountId(accountId, resolvedTeamId || undefined)
+          const cleanIdem = (idempotencyKey ?? "").trim()
+          const idemMapKey = cleanIdem.length > 0 ? `${billingAccountId}:${cleanIdem}` : ""
+          if (idemMapKey.length > 0 && deductedByIdempotencyKey.has(idemMapKey)) {
+            const status = computeSummary(billingAccountId, now)
+            return {
+              ok: true,
+              deductedMicros: 0,
+              alreadyDeducted: true,
+              balanceUsdMicros: status.balanceUsdMicros,
+              nearestExpiryMs: status.nearestExpiryMs
+            }
+          }
           const cleanActorId =
             actorAccountId?.trim() ||
             (resolvedTeamId.length > 0 && parseTeamCreditAccountId(accountId) === null
@@ -705,6 +721,9 @@ export class CreditLedgerService extends Context.Service<
 
           const status = syncBalance(billingAccountId, now)
           if (deducted > 0) {
+            if (idemMapKey.length > 0) {
+              deductedByIdempotencyKey.set(idemMapKey, deducted)
+            }
             const safeInt = (v: number | undefined): number =>
               typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
             appendLedgerEntry({
@@ -719,7 +738,12 @@ export class CreditLedgerService extends Context.Service<
               model: model && model.trim().length > 0 ? model.trim() : null,
               conversationId:
                 conversationId && conversationId.trim().length > 0 ? conversationId.trim() : null,
-              turnId: turnId && turnId.trim().length > 0 ? turnId.trim() : null,
+              turnId:
+                turnId && turnId.trim().length > 0
+                  ? turnId.trim()
+                  : cleanIdem.length > 0
+                    ? cleanIdem
+                    : null,
               grantId: null,
               stopReason: stopReason && stopReason.trim().length > 0 ? stopReason.trim() : null,
               inputTokens: safeInt(inputTokens),
@@ -732,6 +756,7 @@ export class CreditLedgerService extends Context.Service<
           return {
             ok: true,
             deductedMicros: deducted,
+            alreadyDeducted: false,
             balanceUsdMicros: status.balanceUsdMicros,
             nearestExpiryMs: status.nearestExpiryMs
           }
@@ -961,6 +986,7 @@ export class CreditLedgerService extends Context.Service<
         amountMicros,
         cachedTokens,
         conversationId,
+        idempotencyKey,
         inputTokens,
         model,
         nowMs,
@@ -970,8 +996,9 @@ export class CreditLedgerService extends Context.Service<
         stopReason,
         teamId,
         turnId
-      }) =>
-        convex
+      }) => {
+        const effectiveTurnId = turnId ?? idempotencyKey
+        return convex
           .mutation<DeductCreditsResult>("accounts:deductCreditsInternal", {
             accountId,
             amountMicros: Math.max(0, Math.trunc(amountMicros)),
@@ -981,7 +1008,7 @@ export class CreditLedgerService extends Context.Service<
             ...(nowMs !== undefined ? { nowMs } : {}),
             ...(model !== undefined ? { model } : {}),
             ...(conversationId !== undefined ? { conversationId } : {}),
-            ...(turnId !== undefined ? { turnId } : {}),
+            ...(effectiveTurnId !== undefined ? { turnId: effectiveTurnId } : {}),
             ...(stopReason !== undefined ? { stopReason } : {}),
             ...(inputTokens !== undefined ? { inputTokens: Math.max(0, Math.trunc(inputTokens)) } : {}),
             ...(outputTokens !== undefined ? { outputTokens: Math.max(0, Math.trunc(outputTokens)) } : {}),
@@ -997,7 +1024,8 @@ export class CreditLedgerService extends Context.Service<
               balanceUsdMicros: 0,
               nearestExpiryMs: null
             }))
-          ),
+          )
+      },
 
       listLedgerEntries: (accountId, listOpts) =>
         convex

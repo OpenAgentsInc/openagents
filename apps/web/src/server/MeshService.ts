@@ -76,9 +76,23 @@ import {
   type FleetPylonSwarmCandidate,
   type SignedCacheAffinityHint
 } from "./lib/oaFleetRouter.ts"
+import {
+  makeSwarmDualLedgerSettler,
+  type SwarmAccountEarningsSummary,
+  type SwarmDualLedgerSettlementError,
+  type SwarmTurnSettlementInput,
+  type SwarmTurnSettlementResult
+} from "./lib/swarmDualLedgerSettlement.ts"
 import { SwarmXpRewardsService, type SwarmXpRewardsServiceApi } from "./SwarmXpRewardsService.ts"
 
-export type { FleetOwnedNodeCandidate, FleetPylonSwarmCandidate, SignedCacheAffinityHint }
+export type {
+  FleetOwnedNodeCandidate,
+  FleetPylonSwarmCandidate,
+  SignedCacheAffinityHint,
+  SwarmAccountEarningsSummary,
+  SwarmTurnSettlementInput,
+  SwarmTurnSettlementResult
+}
 
 export type MeshServiceErrorCode =
   | "invalid_input"
@@ -299,6 +313,12 @@ export interface MeshServiceApi {
     accountId: string | null,
     opts?: { readonly targetPrivateHostId?: string | undefined }
   ) => Effect.Effect<MeshRoutingCandidatesSnapshot>
+  readonly settleSwarmTurn: (
+    input: SwarmTurnSettlementInput
+  ) => Effect.Effect<SwarmTurnSettlementResult, MeshServiceError>
+  readonly getSwarmEarningsSummary: (
+    accountId: string
+  ) => Effect.Effect<SwarmAccountEarningsSummary, MeshServiceError>
 }
 
 export interface MeshServiceDependencies {
@@ -317,6 +337,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const convexAdmin = deps.convexAdmin
       const persistenceMode: "convex" | "memory" = convexAdmin ? "convex" : "memory"
       const writeLock = yield* Semaphore.make(1)
+      const swarmSettler = yield* makeSwarmDualLedgerSettler(deps.creditLedger)
       const stateRef = yield* Ref.make<MemoryMeshState>({
         preferencesByAccount: new Map(),
         apiKeysById: new Map(),
@@ -325,6 +346,27 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         swarmPylonsById: new Map(),
         cacheAffinityByPeerId: new Map()
       })
+
+      const mapSettlementErr = (err: SwarmDualLedgerSettlementError): MeshServiceError =>
+        new MeshServiceError(
+          err.message,
+          err.status,
+          err.code === "ledger_unavailable" ? "storage_error" : "invalid_input"
+        )
+
+      const settleSwarmTurn: MeshServiceApi["settleSwarmTurn"] = (input) =>
+        swarmSettler.settleTurn(input).pipe(Effect.mapError(mapSettlementErr))
+
+      const getSwarmEarningsSummary: MeshServiceApi["getSwarmEarningsSummary"] = (accountId) =>
+        Effect.gen(function*() {
+          const clean = accountId.trim()
+          if (clean.length === 0) {
+            return yield* Effect.fail(
+              new MeshServiceError("accountId is required.", 400, "invalid_input")
+            )
+          }
+          return yield* swarmSettler.getAccountEarningsSummary(clean)
+        })
 
       const mapStorageErr =
         (op: string) =>
@@ -598,7 +640,8 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const getEarnStatus: MeshServiceApi["getEarnStatus"] = (accountId) =>
         Effect.gen(function*() {
-          const [preferences, xpStatus, creditSummary, ledgerPage, hosts, forgeJobs] =
+          const nowMs = yield* Clock.currentTimeMillis
+          const [preferences, xpStatus, creditSummary, ledgerPage, hosts, forgeJobs, swarmEarnings] =
             yield* Effect.all([
               getEarnPreferences(accountId),
               deps.swarmXp.getAccountStatus(accountId).pipe(
@@ -611,10 +654,11 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                     )
                 )
               ),
-              deps.creditLedger.getAccountSummary(accountId),
+              deps.creditLedger.getAccountSummary(accountId, nowMs),
               deps.creditLedger.listLedgerEntries(accountId, { limit: 25 }),
               listAccountHostsSafe(accountId),
-              listForgeJobs(accountId)
+              listForgeJobs(accountId),
+              swarmSettler.getAccountEarningsSummary(accountId)
             ])
 
           const hostPostures = hosts.map(toHostPosture)
@@ -624,11 +668,28 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           const pylonXp = xpStatus.pylonXp ?? 0
           const wizardCount = forgeJobs.length
 
+          const pylonMetric =
+            swarmEarnings.workerEarnedMicros > 0
+              ? `${swarmEarnings.workerEarnedFormatted} earned`
+              : onlineHostsCount > 0
+                ? `${onlineHostsCount} online host${onlineHostsCount === 1 ? "" : "s"}`
+                : `${xpStatus.pylonAwardsCount ?? 0} verified receipts`
+          const wizardMetric =
+            swarmEarnings.loraAuthorEarnedMicros > 0
+              ? `${swarmEarnings.loraAuthorEarnedFormatted} royalties`
+              : `${wizardCount} Forge job${wizardCount === 1 ? "" : "s"}`
+          const rogueMetric =
+            swarmEarnings.validatorEarnedMicros > 0
+              ? `${swarmEarnings.validatorEarnedFormatted} audits`
+              : preferences.classes.rogue
+                ? "Sandboxed audit active"
+                : "Opt-in paused"
+
           const classes: ReadonlyArray<MeshEarnClassSummary> = [
             { id: "pirate", label: "Pirate", level: Math.max(1, Math.floor(pirateXp / 250) + 1), xp: pirateXp, metric: totalSeededCount > 0 ? `${totalSeededCount} models seeded` : `${xpStatus.quests.length} quests tracked`, enabled: preferences.classes.pirate },
-            { id: "pylon", label: "Pylon", level: Math.max(1, Math.floor(pylonXp / 250) + 1), xp: pylonXp, metric: onlineHostsCount > 0 ? `${onlineHostsCount} online host${onlineHostsCount === 1 ? "" : "s"}` : `${xpStatus.pylonAwardsCount ?? 0} verified receipts`, enabled: preferences.classes.pylon },
-            { id: "wizard", label: "Wizard", level: Math.max(1, Math.floor(wizardCount / 2) + 1), xp: wizardCount * 100, metric: `${wizardCount} Forge job${wizardCount === 1 ? "" : "s"}`, enabled: preferences.classes.wizard },
-            { id: "rogue", label: "Rogue", level: 1, xp: 0, metric: preferences.classes.rogue ? "Sandboxed audit active" : "Opt-in paused", enabled: preferences.classes.rogue },
+            { id: "pylon", label: "Pylon", level: Math.max(1, Math.floor(pylonXp / 250) + 1), xp: pylonXp, metric: pylonMetric, enabled: preferences.classes.pylon },
+            { id: "wizard", label: "Wizard", level: Math.max(1, Math.floor(wizardCount / 2) + 1), xp: wizardCount * 100, metric: wizardMetric, enabled: preferences.classes.wizard },
+            { id: "rogue", label: "Rogue", level: 1, xp: 0, metric: rogueMetric, enabled: preferences.classes.rogue },
             { id: "builder", label: "Builder", level: 1, xp: 0, metric: "Reproducible builds", enabled: preferences.classes.builder }
           ]
 
@@ -638,7 +699,20 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           }
           for (const entry of ledgerPage.entries) {
             const isCredit = entry.deltaMicros >= 0
-            activity.push({ id: `ledger:${entry.entryId}`, kind: isCredit ? "credit_grant" : "credit_debit", title: isCredit ? "Credit added" : `Inference metered (${entry.model ?? "mesh"})`, summary: entry.reason, atMs: entry.createdAtMs, state: "done", amountCents: Math.round(entry.deltaMicros / 10_000), xpDelta: null, receipt: entry.entryId })
+            const title = isCredit
+              ? entry.reason.startsWith("swarm_worker_")
+                ? "Swarm operator payout"
+                : entry.reason.startsWith("swarm_validator_")
+                  ? "Swarm validator payout"
+                  : entry.reason.startsWith("swarm_lora_author_")
+                    ? "LoRA author royalty"
+                    : entry.reason.startsWith("swarm_coordinator_")
+                      ? "Swarm coordinator payout"
+                      : "Credit added"
+              : entry.reason.startsWith("swarm_")
+                ? `Swarm inference (${entry.model ?? "mesh"})`
+                : `Inference metered (${entry.model ?? "mesh"})`
+            activity.push({ id: `ledger:${entry.entryId}`, kind: isCredit ? "credit_grant" : "credit_debit", title, summary: entry.reason, atMs: entry.createdAtMs, state: "done", amountCents: Math.round(entry.deltaMicros / 10_000), xpDelta: null, receipt: entry.entryId })
           }
           for (const job of forgeJobs.slice(0, 10)) {
             const jobState = job.status === "done" ? "done" : job.status === "failed" ? "failed" : job.status === "running" ? "running" : "waiting"
@@ -1421,7 +1495,9 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         upsertSwarmPylon,
         removeSwarmPylon,
         recordSwarmCacheAffinity,
-        listRoutingCandidates
+        listRoutingCandidates,
+        settleSwarmTurn,
+        getSwarmEarningsSummary
       })
     })
 

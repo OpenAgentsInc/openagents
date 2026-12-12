@@ -1,6 +1,6 @@
 import http from "node:http"
 import { describe, expect, it } from "@effect/vitest"
-import { Effect, Layer } from "effect"
+import { Clock, Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import type {
   CreateMeshApiKeyResponse,
@@ -915,6 +915,139 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           yield* Effect.promise(
             () => new Promise<void>((resolve) => pylonSrv.close(() => resolve()))
           )
+        }
+      })
+  )
+
+  it.live(
+    "settles 4-leg PLANE_3_PYLON_SWARM turns + strike withholding via MeshService and surfaces strictly USD-only earnings on /api/mesh/earn/status (OO-17 / #14663)",
+    () =>
+      Effect.gen(function*() {
+        const nowMs = yield* Clock.currentTimeMillis
+        const harness = yield* makeMeshHarness()
+        const buyer = "acct_swarm_buyer"
+        const stage0Op = "acct_swarm_stage0"
+        const stage1Op = "acct_swarm_stage1"
+        const validator = "acct_swarm_validator"
+        const author = "acct_swarm_author"
+        const bearerOp0 = makeBearerForAccount(stage0Op)
+        const bearerVal = makeBearerForAccount(validator)
+        const bearerAuthor = makeBearerForAccount(author)
+        try {
+          yield* harness.creditLedger.grantCredits!({
+            accountId: buyer,
+            grantId: "grant_swarm_buyer_01",
+            amountMicros: 20_000_000, // $20.00
+            expiresAtMs: nowMs + 86_400_000 * 30,
+            reason: "swarm_buyer_funding",
+            nowMs
+          })
+
+          // 1. Settle a 4-leg verified PASS turn (stage_0 + stage_1 + validator + lora_author)
+          const passOut = yield* harness.meshService.settleSwarmTurn({
+            receiptId: "rcpt_mesh_4leg_pass",
+            buyerAccountId: buyer,
+            model: "psionic-qwen4",
+            stages: [
+              { stageIdx: 0, operatorAccountId: stage0Op, weightBytes: 600, kvBytes: 200 },
+              { stageIdx: 1, operatorAccountId: stage1Op, weightBytes: 300, kvBytes: 180 }
+            ],
+            validatorAccountId: validator,
+            validatorBps: 500,
+            loraAuthorAccountId: author,
+            loraRoyaltyBps: 1_500,
+            platformFeeBps: 0,
+            promptTokens: 4_000,
+            cachedTokens: 1_000,
+            completionTokens: 1_000,
+            totalBuyerDebitMicros: 2_000_000, // $2.00
+            verdict: "pass"
+          })
+          expect(passOut.ok).toBe(true)
+          expect(passOut.plan.conserved).toBe(true)
+          expect(passOut.buyerDebitedMicros).toBe(2_000_000)
+          expect(passOut.totalCreditedMicros).toBe(2_000_000)
+          assertUsdOnlyPayload(passOut)
+
+          // 2. Settle a STRIKE turn -> worker + author withheld, honest validator paid $0.25 (250_000 micros)
+          const strikeOut = yield* harness.meshService.settleSwarmTurn({
+            receiptId: "rcpt_mesh_4leg_strike",
+            buyerAccountId: buyer,
+            model: "psionic-qwen4",
+            stages: [
+              { stageIdx: 0, operatorAccountId: stage0Op, weightBytes: 500, kvBytes: 0 },
+              { stageIdx: 1, operatorAccountId: stage1Op, weightBytes: 500, kvBytes: 0 }
+            ],
+            validatorAccountId: validator,
+            validatorBps: 500,
+            loraAuthorAccountId: author,
+            loraRoyaltyBps: 1_000,
+            platformFeeBps: 1_000,
+            promptTokens: 5_000,
+            cachedTokens: 0,
+            completionTokens: 1_000,
+            totalBuyerDebitMicros: 5_000_000, // $5.00 nominal -> $0.25 validator, $4.75 refunded
+            verdict: "strike"
+          })
+          expect(strikeOut.ok).toBe(true)
+          expect(strikeOut.buyerDebitedMicros).toBe(250_000)
+          expect(strikeOut.totalCreditedMicros).toBe(250_000)
+          expect(strikeOut.totalWithheldMicros).toBe(4_750_000)
+          assertUsdOnlyPayload(strikeOut)
+
+          // 3. Verify USD-only earnings summaries via MeshService
+          const op0Summary = yield* harness.meshService.getSwarmEarningsSummary(stage0Op)
+          expect(op0Summary.workerEarnedFormatted).toBe("$1.00")
+          expect(op0Summary.strikeWithheldCount).toBe(1)
+          assertUsdOnlyPayload(op0Summary)
+
+          const valSummary = yield* harness.meshService.getSwarmEarningsSummary(validator)
+          expect(valSummary.validatorEarnedMicros).toBe(350_000) // $0.10 + $0.25 = $0.35
+          expect(valSummary.validatorEarnedFormatted).toBe("$0.35")
+          assertUsdOnlyPayload(valSummary)
+
+          // 4. Verify live HTTP GET /api/mesh/earn/status for operator, validator, and LoRA author (zero crypto leaks!)
+          const op0EarnRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/earn/status", {
+                headers: { authorization: bearerOp0 }
+              })
+            )
+          )
+          expect(op0EarnRes.status).toBe(200)
+          const op0Earn = (yield* Effect.promise(() => op0EarnRes.json())) as MeshEarnStatus
+          expect(op0Earn.balanceFormatted).toBe("$1.00")
+          expect(op0Earn.classes.find((c) => c.id === "pylon")?.metric).toBe("$1.00 earned")
+          expect(op0Earn.activity.some((item) => item.title === "Swarm operator payout")).toBe(true)
+          assertUsdOnlyPayload(op0Earn)
+
+          const valEarnRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/earn/status", {
+                headers: { authorization: bearerVal }
+              })
+            )
+          )
+          expect(valEarnRes.status).toBe(200)
+          const valEarn = (yield* Effect.promise(() => valEarnRes.json())) as MeshEarnStatus
+          expect(valEarn.balanceFormatted).toBe("$0.35")
+          expect(valEarn.classes.find((c) => c.id === "rogue")?.metric).toBe("$0.35 audits")
+          assertUsdOnlyPayload(valEarn)
+
+          const autEarnRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/earn/status", {
+                headers: { authorization: bearerAuthor }
+              })
+            )
+          )
+          expect(autEarnRes.status).toBe(200)
+          const autEarn = (yield* Effect.promise(() => autEarnRes.json())) as MeshEarnStatus
+          expect(autEarn.balanceFormatted).toBe("$0.30")
+          expect(autEarn.classes.find((c) => c.id === "wizard")?.metric).toBe("$0.30 royalties")
+          assertUsdOnlyPayload(autEarn)
+        } finally {
+          yield* Effect.promise(() => harness.dispose())
         }
       })
   )

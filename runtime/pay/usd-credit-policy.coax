@@ -20,7 +20,8 @@ USD_KIND_SANDBOX    :: 1;
 USD_KIND_AUDIO      :: 2;
 USD_KIND_VOICE_LIVE :: 3;
 USD_KIND_SLACK      :: 4;
-USD_KIND_MAX        :: 4;
+USD_KIND_SWARM      :: 5;
+USD_KIND_MAX        :: 5;
 
 USD_ADMIT_ALLOW              :: 0;
 USD_ADMIT_ZERO_LOCAL         :: 1;
@@ -159,4 +160,495 @@ usd_audio_cost_micros :: (duration_ms: int, rate_usd_micros_per_min: int) -> int
   #assert usd_audio_cost_micros(60000, 6000) == 6000;
   #assert usd_audio_cost_micros(1, 6000) == 1;
   #assert usd_audio_cost_micros(60001, 6000) == 6001;
+}
+
+// ---- N-Leg Swarm USD-Micro Conservation & Verdict Gating (`OO-17`, #14663) ----
+//
+// Mirrors `psionic@c93b2e1d`'s `openagents.pooled.split-settle.v1` strictly in
+// pure integer USD micros (zero Bitcoin/msat coupling):
+//   total_buyer_debit_micros ==
+//     sum(stage_worker_micros[0..<n_stages])
+//     + coordinator_micros + validator_micros + lora_author_micros + platform_fee_micros
+// Deterministic integer remainder dust is assigned to stage_0.
+// Verdict gating:
+//   - PASS / SKIPPED: releases all legs.
+//   - STRIKE: withholds/refunds worker, coordinator, lora_author, and platform legs
+//     while STILL releasing the honest VALIDATOR leg that caught the fraud.
+//   - FAILED: withholds/refunds all legs.
+
+USD_SWARM_SPLIT_SCHEMA     :: USD_CREDIT_SCHEMA;
+USD_MAX_STAGES             :: 8;
+USD_MAX_MICROS             :: 2_100_000_000_000_000;
+USD_MAX_LOAD_SUM           :: 4_000_000_000_000_000_000;
+USD_MAX_AUTHOR_ROYALTY_BPS :: 2500;
+USD_BPS_DENOM              :: 10000;
+
+USD_LEG_WORKER      :: 1;
+USD_LEG_VALIDATOR   :: 2;
+USD_LEG_AUTHOR      :: 3;
+USD_LEG_COORDINATOR :: 4;
+USD_LEG_PLATFORM    :: 5;
+
+USD_VERDICT_PASS    :: 1;
+USD_VERDICT_SKIPPED :: 2;
+USD_VERDICT_STRIKE  :: 3;
+USD_VERDICT_FAILED  :: 4;
+
+USD_SPLIT_RELEASE          :: 0;
+USD_SPLIT_WITHHOLD_REFUND  :: 1;
+USD_SPLIT_REFUSE_DUPLICATE :: 2;
+USD_SPLIT_REFUSE_BAD_INPUT :: 3;
+
+UsdSwarmSplitSpec :: struct {
+  total_buyer_debit_micros: int;
+  n_stages: int;
+  stage_weight_bytes: [USD_MAX_STAGES] int;
+  stage_kv_bytes: [USD_MAX_STAGES] int;
+  coordinator_micros: int;
+  validator_micros: int;
+  lora_author_micros: int;
+  platform_fee_micros: int;
+  max_royalty_bps: int;
+}
+
+UsdSwarmSplitPlan :: struct {
+  code: int;
+  n_stages: int;
+  stage_worker_micros: [USD_MAX_STAGES] int;
+  coordinator_micros: int;
+  validator_micros: int;
+  lora_author_micros: int;
+  platform_fee_micros: int;
+  remainder_dust_micros: int;
+  total_buyer_debit_micros: int;
+}
+
+UsdSwarmLegDecision :: struct {
+  code: int;
+  pay_micros: int;
+  refund_to_buyer_micros: int;
+}
+
+UsdSwarmSettleSummary :: struct {
+  code: int;
+  plan: UsdSwarmSplitPlan;
+  effective_buyer_debit_micros: int;
+  buyer_refund_micros: int;
+  total_paid_micros: int;
+  worker_paid_micros: int;
+  coordinator_paid_micros: int;
+  validator_paid_micros: int;
+  lora_author_paid_micros: int;
+  platform_paid_micros: int;
+}
+
+// Exact overflow-safe integer floor((a * b) / d) for 0 <= a <= USD_MAX_MICROS (< 2^51)
+// and 0 <= b <= d <= USD_MAX_LOAD_SUM (< INT64_MAX/2).
+usd_mul_div_floor :: (a: int, b: int, d: int) -> int #effects(traps) {
+  q := 0;
+  rem := 0;
+  for step: 0..<51 {
+    bit := 50 - step;
+    q = q * 2;
+    rem = rem * 2;
+    if rem >= d { rem -= d; q += 1; }
+    if ((a >> bit) & 1) != 0 {
+      rem += b;
+      if rem >= d { rem -= d; q += 1; }
+    }
+  }
+  return q;
+}
+
+// Computes an N-leg USD-micro swarm split with exact integer conservation and
+// deterministic remainder dust assigned to stage_0.
+usd_compute_swarm_split :: (spec: UsdSwarmSplitSpec) -> UsdSwarmSplitPlan #export_c #effects(traps) {
+  bad := UsdSwarmSplitPlan.{code = USD_SPLIT_REFUSE_BAD_INPUT};
+  if spec.total_buyer_debit_micros <= 0 || spec.total_buyer_debit_micros > USD_MAX_MICROS { return bad; } // mutant: equivalent — total_buyer_debit_micros == 0 also rejected by coordinator_micros >= total_buyer_debit_micros
+  if spec.n_stages < 1 || spec.n_stages > USD_MAX_STAGES { return bad; }
+  if spec.coordinator_micros < 0 || spec.validator_micros < 0 || spec.lora_author_micros < 0 || spec.platform_fee_micros < 0 {
+    return bad;
+  }
+  if spec.max_royalty_bps < 0 || spec.max_royalty_bps > USD_MAX_AUTHOR_ROYALTY_BPS { return bad; }
+
+  max_author := usd_mul_div_floor(spec.total_buyer_debit_micros, spec.max_royalty_bps, USD_BPS_DENOM);
+  if spec.lora_author_micros > max_author { return bad; }
+
+  if spec.coordinator_micros >= spec.total_buyer_debit_micros { return bad; } // mutant: equivalent — equality leaves rem == 0 caught by validator_micros >= rem
+  rem := spec.total_buyer_debit_micros - spec.coordinator_micros;
+  if spec.validator_micros >= rem { return bad; } // mutant: equivalent — equality leaves rem == 0 caught by lora_author_micros >= rem
+  rem -= spec.validator_micros;
+  if spec.lora_author_micros >= rem { return bad; } // mutant: equivalent — equality leaves rem == 0 caught by platform_fee_micros >= rem
+  rem -= spec.lora_author_micros;
+  if spec.platform_fee_micros >= rem { return bad; }
+  worker_pool := rem - spec.platform_fee_micros;
+
+  loads: [USD_MAX_STAGES] int;
+  total_load := 0;
+  for i: 0..<spec.n_stages {
+    w := spec.stage_weight_bytes[i];
+    kv := spec.stage_kv_bytes[i];
+    room := USD_MAX_LOAD_SUM - total_load;
+    if w < 0 || kv < 0 || w > room || kv > room - w { return bad; }
+    load := w + kv;
+    if load <= 0 { return bad; }
+    loads[i] = load;
+    total_load += load;
+  }
+
+  out := UsdSwarmSplitPlan.{
+    code = USD_SPLIT_RELEASE,
+    n_stages = spec.n_stages,
+    coordinator_micros = spec.coordinator_micros,
+    validator_micros = spec.validator_micros,
+    lora_author_micros = spec.lora_author_micros,
+    platform_fee_micros = spec.platform_fee_micros,
+    total_buyer_debit_micros = spec.total_buyer_debit_micros
+  };
+  allocated := 0;
+  for i: 0..<spec.n_stages {
+    share := usd_mul_div_floor(worker_pool, loads[i], total_load);
+    out.stage_worker_micros[i] = share;
+    allocated += share;
+  }
+  dust := worker_pool - allocated;
+  out.stage_worker_micros[0] += dust;
+  out.remainder_dust_micros = dust;
+  return out;
+}
+
+// Verifies exact integer conservation of a USD-micro swarm split plan:
+// sum(stage_worker_micros[0..<n_stages]) + coordinator + validator + lora_author + platform == total_buyer_debit_micros.
+usd_swarm_split_conserves :: (plan: UsdSwarmSplitPlan) -> bool #export_c #effects(traps) {
+  if plan.code != USD_SPLIT_RELEASE { return false; }
+  if plan.n_stages < 1 || plan.n_stages > USD_MAX_STAGES { return false; }
+  if plan.total_buyer_debit_micros <= 0 || plan.total_buyer_debit_micros > USD_MAX_MICROS { return false; }
+  if plan.coordinator_micros < 0 || plan.validator_micros < 0 || plan.lora_author_micros < 0 || plan.platform_fee_micros < 0 || plan.remainder_dust_micros < 0 {
+    return false;
+  }
+  rem := plan.total_buyer_debit_micros;
+  if plan.coordinator_micros > rem { return false; }
+  rem -= plan.coordinator_micros;
+  if plan.validator_micros > rem { return false; }
+  rem -= plan.validator_micros;
+  if plan.lora_author_micros > rem { return false; }
+  rem -= plan.lora_author_micros;
+  if plan.platform_fee_micros > rem { return false; }
+  rem -= plan.platform_fee_micros;
+  for i: 0..<plan.n_stages {
+    v := plan.stage_worker_micros[i];
+    if v < 0 || v > rem { return false; }
+    rem -= v;
+  }
+  return rem == 0;
+}
+
+// Verdict-gated admission for a single USD-micro swarm leg keyed by (receipt_id, leg, stage_idx).
+// Enforces at-most-once idempotency and STRIKE withholding (withholds worker/coordinator/author/platform
+// back to buyer while STILL paying the honest VALIDATOR leg that caught the fraud).
+usd_admit_swarm_leg :: (
+  leg: int,
+  stage_idx: int,
+  verdict: int,
+  amount_micros: int,
+  already_settled_leg: bool
+) -> UsdSwarmLegDecision #export_c #effects(traps) {
+  bad := UsdSwarmLegDecision.{code = USD_SPLIT_REFUSE_BAD_INPUT};
+  if leg == USD_LEG_WORKER {
+    if stage_idx < 0 || stage_idx >= USD_MAX_STAGES { return bad; }
+  } else if leg == USD_LEG_VALIDATOR || leg == USD_LEG_AUTHOR || leg == USD_LEG_COORDINATOR || leg == USD_LEG_PLATFORM {
+    if stage_idx != 0 { return bad; }
+  } else {
+    return bad;
+  }
+  if amount_micros <= 0 || amount_micros > USD_MAX_MICROS { return bad; }
+  if already_settled_leg { return UsdSwarmLegDecision.{code = USD_SPLIT_REFUSE_DUPLICATE}; }
+  if verdict == USD_VERDICT_PASS || verdict == USD_VERDICT_SKIPPED {
+    return UsdSwarmLegDecision.{code = USD_SPLIT_RELEASE, pay_micros = amount_micros, refund_to_buyer_micros = 0};
+  }
+  if verdict == USD_VERDICT_STRIKE {
+    if leg == USD_LEG_VALIDATOR {
+      return UsdSwarmLegDecision.{code = USD_SPLIT_RELEASE, pay_micros = amount_micros, refund_to_buyer_micros = 0};
+    }
+    return UsdSwarmLegDecision.{code = USD_SPLIT_WITHHOLD_REFUND, pay_micros = 0, refund_to_buyer_micros = amount_micros};
+  }
+  if verdict == USD_VERDICT_FAILED {
+    return UsdSwarmLegDecision.{code = USD_SPLIT_WITHHOLD_REFUND, pay_micros = 0, refund_to_buyer_micros = amount_micros};
+  }
+  return bad;
+}
+
+// Evaluates a full USD-micro swarm split against a verified audit verdict, guaranteeing:
+//   total_paid_micros + buyer_refund_micros == total_buyer_debit_micros
+//   effective_buyer_debit_micros == total_paid_micros
+usd_settle_swarm_verdict :: (spec: UsdSwarmSplitSpec, verdict: int) -> UsdSwarmSettleSummary #export_c #effects(traps) {
+  bad := UsdSwarmSettleSummary.{code = USD_SPLIT_REFUSE_BAD_INPUT};
+  if verdict != USD_VERDICT_PASS && verdict != USD_VERDICT_SKIPPED && verdict != USD_VERDICT_STRIKE && verdict != USD_VERDICT_FAILED {
+    return bad;
+  }
+  plan := usd_compute_swarm_split(spec);
+  if plan.code != USD_SPLIT_RELEASE { return bad; }
+  out := UsdSwarmSettleSummary.{code = USD_SPLIT_RELEASE, plan = plan};
+
+  for i: 0..<plan.n_stages {
+    amt := plan.stage_worker_micros[i];
+    if amt > 0 { // mutant: equivalent — amt == 0 returns 0 pay and 0 refund from usd_admit_swarm_leg
+      d := usd_admit_swarm_leg(USD_LEG_WORKER, i, verdict, amt, false);
+      out.worker_paid_micros += d.pay_micros;
+      out.total_paid_micros += d.pay_micros;
+      out.buyer_refund_micros += d.refund_to_buyer_micros;
+    }
+  }
+  if plan.coordinator_micros > 0 { // mutant: equivalent — 0 micros returns 0 pay and 0 refund from usd_admit_swarm_leg
+    d := usd_admit_swarm_leg(USD_LEG_COORDINATOR, 0, verdict, plan.coordinator_micros, false); // mutant: equivalent — coordinator, author, and platform share identical verdict gating at stage_idx == 0
+    out.coordinator_paid_micros = d.pay_micros;
+    out.total_paid_micros += d.pay_micros;
+    out.buyer_refund_micros += d.refund_to_buyer_micros;
+  }
+  if plan.validator_micros > 0 { // mutant: equivalent — 0 micros returns 0 pay and 0 refund from usd_admit_swarm_leg
+    d := usd_admit_swarm_leg(USD_LEG_VALIDATOR, 0, verdict, plan.validator_micros, false);
+    out.validator_paid_micros = d.pay_micros;
+    out.total_paid_micros += d.pay_micros;
+    out.buyer_refund_micros += d.refund_to_buyer_micros;
+  }
+  if plan.lora_author_micros > 0 { // mutant: equivalent — 0 micros returns 0 pay and 0 refund from usd_admit_swarm_leg
+    d := usd_admit_swarm_leg(USD_LEG_AUTHOR, 0, verdict, plan.lora_author_micros, false); // mutant: equivalent — coordinator, author, and platform share identical verdict gating at stage_idx == 0
+    out.lora_author_paid_micros = d.pay_micros;
+    out.total_paid_micros += d.pay_micros;
+    out.buyer_refund_micros += d.refund_to_buyer_micros;
+  }
+  if plan.platform_fee_micros > 0 { // mutant: equivalent — 0 micros returns 0 pay and 0 refund from usd_admit_swarm_leg
+    d := usd_admit_swarm_leg(USD_LEG_PLATFORM, 0, verdict, plan.platform_fee_micros, false);
+    out.platform_paid_micros = d.pay_micros;
+    out.total_paid_micros += d.pay_micros;
+    out.buyer_refund_micros += d.refund_to_buyer_micros;
+  }
+  out.effective_buyer_debit_micros = out.total_paid_micros;
+  return out;
+}
+
+#forall "USD-micro N-leg swarm split conserves exactly across 1..8 stages, bills, skews & verdicts (#14663)" n_st: 1..<9, bill_i: 0..<5, skew: 0..<4, v_i: 0..<4 #steps 200000000 {
+  bills := [5] int.[10, 997, 10000, 123457, 1000000];
+  verdicts := [4] int.[USD_VERDICT_PASS, USD_VERDICT_SKIPPED, USD_VERDICT_STRIKE, USD_VERDICT_FAILED];
+  bill := bills[bill_i];
+  verdict := verdicts[v_i];
+  spec := UsdSwarmSplitSpec.{
+    total_buyer_debit_micros = bill,
+    n_stages = n_st,
+    coordinator_micros = bill / 25,
+    validator_micros = bill / 20,
+    lora_author_micros = bill / 10,
+    platform_fee_micros = bill / 10,
+    max_royalty_bps = 1000
+  };
+  for i: 0..<n_st {
+    spec.stage_weight_bytes[i] = (i + 1) * (skew + 1) * 1024;
+    spec.stage_kv_bytes[i] = (n_st - i) * 513 + skew * 7;
+  }
+  s := usd_settle_swarm_verdict(spec, verdict);
+  #assert s.code == USD_SPLIT_RELEASE && usd_swarm_split_conserves(s.plan);
+  #assert s.plan.remainder_dust_micros >= 0 && s.plan.remainder_dust_micros < n_st;
+  #assert s.total_paid_micros + s.buyer_refund_micros == bill;
+  #assert s.effective_buyer_debit_micros == s.total_paid_micros;
+  #assert s.worker_paid_micros + s.coordinator_paid_micros + s.validator_paid_micros + s.lora_author_paid_micros + s.platform_paid_micros == s.total_paid_micros;
+  if verdict == USD_VERDICT_STRIKE {
+    #assert s.worker_paid_micros == 0 && s.coordinator_paid_micros == 0 && s.lora_author_paid_micros == 0 && s.platform_paid_micros == 0;
+    #assert s.validator_paid_micros == s.plan.validator_micros;
+  }
+  if verdict == USD_VERDICT_FAILED {
+    #assert s.total_paid_micros == 0 && s.buyer_refund_micros == bill;
+  }
+}
+
+#test "USD-micro N-leg swarm split: dust to stage_0, overflow-safe bounds, verdict gating & idempotency (#14663)" {
+  #assert usd_credit_admit(USD_MODE_PRO, USD_KIND_SWARM, 1000, 1000, 0, 0) == USD_ADMIT_ALLOW;
+
+  // Exact 3-stage split: total = 100000 micros ($0.10)
+  // coord = 5000, validator = 5000, author = 5000 (500 bps), platform = 10000, worker_pool = 75000
+  // loads: stage0 = 300+200 = 500, stage1 = 200+100 = 300, stage2 = 100+100 = 200 -> total_load = 1000
+  // shares: stage0 = 37500, stage1 = 22500, stage2 = 15000, dust = 0
+  s3 := UsdSwarmSplitSpec.{
+    total_buyer_debit_micros = 100000,
+    n_stages = 3,
+    coordinator_micros = 5000,
+    validator_micros = 5000,
+    lora_author_micros = 5000,
+    platform_fee_micros = 10000,
+    max_royalty_bps = 500
+  };
+  s3.stage_weight_bytes[0] = 300; s3.stage_kv_bytes[0] = 200;
+  s3.stage_weight_bytes[1] = 200; s3.stage_kv_bytes[1] = 100;
+  s3.stage_weight_bytes[2] = 100; s3.stage_kv_bytes[2] = 100;
+
+  p3 := usd_compute_swarm_split(s3);
+  #assert p3.code == USD_SPLIT_RELEASE && usd_swarm_split_conserves(p3);
+  #assert p3.stage_worker_micros[0] == 37500 && p3.stage_worker_micros[1] == 22500 && p3.stage_worker_micros[2] == 15000;
+  #assert p3.coordinator_micros == 5000 && p3.validator_micros == 5000 && p3.lora_author_micros == 5000 && p3.platform_fee_micros == 10000;
+  #assert p3.remainder_dust_micros == 0 && p3.total_buyer_debit_micros == 100000;
+
+  // Non-divisible dust goes deterministically to stage_0 (100 / 3 -> 34, 33, 33)
+  s_dust := UsdSwarmSplitSpec.{total_buyer_debit_micros = 100, n_stages = 3};
+  s_dust.stage_weight_bytes[0] = 1; s_dust.stage_weight_bytes[1] = 1; s_dust.stage_weight_bytes[2] = 1;
+  p_dust := usd_compute_swarm_split(s_dust);
+  #assert p_dust.code == USD_SPLIT_RELEASE && usd_swarm_split_conserves(p_dust);
+  #assert p_dust.stage_worker_micros[0] == 34 && p_dust.stage_worker_micros[1] == 33 && p_dust.stage_worker_micros[2] == 33;
+  #assert p_dust.remainder_dust_micros == 1;
+
+  // Top-of-range USD_MAX_MICROS & USD_MAX_LOAD_SUM without overflow
+  #assert usd_mul_div_floor(USD_MAX_MICROS, 2500, 10000) == USD_MAX_MICROS / 4;
+  #assert usd_mul_div_floor(USD_MAX_MICROS, USD_MAX_LOAD_SUM, USD_MAX_LOAD_SUM) == USD_MAX_MICROS;
+  #assert usd_mul_div_floor(USD_MAX_MICROS, USD_MAX_LOAD_SUM / 2, USD_MAX_LOAD_SUM) == USD_MAX_MICROS / 2;
+  #assert usd_mul_div_floor(0, 5, 10) == 0 && usd_mul_div_floor(10, 0, 10) == 0 && usd_mul_div_floor(7, 3, 4) == 5;
+
+  s_max := UsdSwarmSplitSpec.{
+    total_buyer_debit_micros = USD_MAX_MICROS,
+    n_stages = 2,
+    coordinator_micros = 1,
+    validator_micros = 1,
+    lora_author_micros = USD_MAX_MICROS / 4,
+    platform_fee_micros = 1,
+    max_royalty_bps = USD_MAX_AUTHOR_ROYALTY_BPS
+  };
+  s_max.stage_weight_bytes[0] = USD_MAX_LOAD_SUM / 2;
+  s_max.stage_kv_bytes[1] = USD_MAX_LOAD_SUM / 2;
+  p_max := usd_compute_swarm_split(s_max);
+  #assert p_max.code == USD_SPLIT_RELEASE && usd_swarm_split_conserves(p_max);
+
+  // Royalty cap boundaries (500 bps, 2500 bps, +1 refused)
+  s_roy := s3; s_roy.lora_author_micros = 5001;
+  #assert usd_compute_swarm_split(s_roy).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  s_roy2 := s3; s_roy2.max_royalty_bps = USD_MAX_AUTHOR_ROYALTY_BPS; s_roy2.lora_author_micros = 25000;
+  #assert usd_compute_swarm_split(s_roy2).code == USD_SPLIT_RELEASE;
+  s_roy2.lora_author_micros = 25001;
+  #assert usd_compute_swarm_split(s_roy2).code == USD_SPLIT_REFUSE_BAD_INPUT;
+
+  // All bad-input boundaries on usd_compute_swarm_split
+  b := s3; b.total_buyer_debit_micros = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.total_buyer_debit_micros = USD_MAX_MICROS + 1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.n_stages = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b_over8 := UsdSwarmSplitSpec.{total_buyer_debit_micros = 8000, n_stages = USD_MAX_STAGES + 1};
+  for i: 0..<USD_MAX_STAGES { b_over8.stage_weight_bytes[i] = 100; }
+  #assert usd_compute_swarm_split(b_over8).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.coordinator_micros = -1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.validator_micros = -1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.lora_author_micros = -1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.platform_fee_micros = -1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.max_royalty_bps = -1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.max_royalty_bps = USD_MAX_AUTHOR_ROYALTY_BPS + 1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.coordinator_micros = 100001; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.coordinator_micros = 100000; b.validator_micros = 0; b.lora_author_micros = 0; b.platform_fee_micros = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.coordinator_micros = 99999; b.validator_micros = 0; b.lora_author_micros = 0; b.platform_fee_micros = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_RELEASE;
+  b = s3; b.coordinator_micros = 50000; b.validator_micros = 50000; b.lora_author_micros = 0; b.platform_fee_micros = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.coordinator_micros = 50000; b.validator_micros = 49999; b.lora_author_micros = 0; b.platform_fee_micros = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_RELEASE;
+  b = s3; b.coordinator_micros = 50000; b.validator_micros = 45000; b.lora_author_micros = 5000; b.platform_fee_micros = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.coordinator_micros = 50000; b.validator_micros = 44999; b.lora_author_micros = 5000; b.platform_fee_micros = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_RELEASE;
+  b = s3; b.coordinator_micros = 40000; b.validator_micros = 40000; b.lora_author_micros = 5000; b.platform_fee_micros = 15000; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.coordinator_micros = 40000; b.validator_micros = 40000; b.lora_author_micros = 5000; b.platform_fee_micros = 14999; #assert usd_compute_swarm_split(b).code == USD_SPLIT_RELEASE;
+  b = s3; b.stage_weight_bytes[1] = -1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.stage_kv_bytes[1] = -1; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  b = s3; b.stage_weight_bytes[2] = 0; b.stage_kv_bytes[2] = 0; #assert usd_compute_swarm_split(b).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  s_wmax := UsdSwarmSplitSpec.{total_buyer_debit_micros = 10, n_stages = 1}; s_wmax.stage_weight_bytes[0] = USD_MAX_LOAD_SUM;
+  #assert usd_compute_swarm_split(s_wmax).code == USD_SPLIT_RELEASE;
+  s_wmax.stage_weight_bytes[0] = USD_MAX_LOAD_SUM + 1;
+  #assert usd_compute_swarm_split(s_wmax).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  s_kvmax := UsdSwarmSplitSpec.{total_buyer_debit_micros = 10, n_stages = 1}; s_kvmax.stage_weight_bytes[0] = 1; s_kvmax.stage_kv_bytes[0] = USD_MAX_LOAD_SUM - 1;
+  #assert usd_compute_swarm_split(s_kvmax).code == USD_SPLIT_RELEASE;
+  s_kvmax.stage_kv_bytes[0] = USD_MAX_LOAD_SUM;
+  #assert usd_compute_swarm_split(s_kvmax).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  s_totmax := UsdSwarmSplitSpec.{total_buyer_debit_micros = 10, n_stages = 2}; s_totmax.stage_weight_bytes[0] = USD_MAX_LOAD_SUM; s_totmax.stage_weight_bytes[1] = 1;
+  #assert usd_compute_swarm_split(s_totmax).code == USD_SPLIT_REFUSE_BAD_INPUT;
+
+  // usd_swarm_split_conserves rejects tampered plans on every field & accepts exact bounds
+  bad_p := p3; bad_p.code = USD_SPLIT_REFUSE_BAD_INPUT; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.n_stages = 0; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.n_stages = USD_MAX_STAGES + 1; #assert !usd_swarm_split_conserves(bad_p);
+  #assert !usd_swarm_split_conserves(UsdSwarmSplitPlan.{code = USD_SPLIT_RELEASE, n_stages = 1, total_buyer_debit_micros = 0});
+  hi_p := UsdSwarmSplitPlan.{code = USD_SPLIT_RELEASE, n_stages = 1, total_buyer_debit_micros = USD_MAX_MICROS + 1}; hi_p.stage_worker_micros[0] = USD_MAX_MICROS + 1;
+  #assert !usd_swarm_split_conserves(hi_p);
+  #assert usd_swarm_split_conserves(UsdSwarmSplitPlan.{code = USD_SPLIT_RELEASE, n_stages = 1, coordinator_micros = 100, total_buyer_debit_micros = 100});
+  #assert usd_swarm_split_conserves(UsdSwarmSplitPlan.{code = USD_SPLIT_RELEASE, n_stages = 1, validator_micros = 100, total_buyer_debit_micros = 100});
+  #assert usd_swarm_split_conserves(UsdSwarmSplitPlan.{code = USD_SPLIT_RELEASE, n_stages = 1, lora_author_micros = 100, total_buyer_debit_micros = 100});
+  #assert usd_swarm_split_conserves(UsdSwarmSplitPlan.{code = USD_SPLIT_RELEASE, n_stages = 1, platform_fee_micros = 100, total_buyer_debit_micros = 100});
+  bad_p = p3; bad_p.coordinator_micros = -1; bad_p.stage_worker_micros[0] += 5001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.validator_micros = -1; bad_p.stage_worker_micros[0] += 5001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.lora_author_micros = -1; bad_p.stage_worker_micros[0] += 5001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.platform_fee_micros = -1; bad_p.stage_worker_micros[0] += 10001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.remainder_dust_micros = -1; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.coordinator_micros = 100001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.validator_micros = 95001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.lora_author_micros = 90001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.platform_fee_micros = 85001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.stage_worker_micros[0] = -1; bad_p.stage_worker_micros[1] += 37501; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.stage_worker_micros[1] = 75001; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.stage_worker_micros[0] += 1; #assert !usd_swarm_split_conserves(bad_p);
+  bad_p = p3; bad_p.stage_worker_micros[0] -= 1; #assert !usd_swarm_split_conserves(bad_p);
+  s1 := UsdSwarmSplitSpec.{total_buyer_debit_micros = 1, n_stages = 1}; s1.stage_weight_bytes[0] = 1;
+  #assert usd_swarm_split_conserves(usd_compute_swarm_split(s1));
+  s8 := UsdSwarmSplitSpec.{total_buyer_debit_micros = 8000, n_stages = USD_MAX_STAGES};
+  for i: 0..<USD_MAX_STAGES { s8.stage_weight_bytes[i] = 100; }
+  #assert usd_swarm_split_conserves(usd_compute_swarm_split(s8));
+
+  // Verdict gating & at-most-once idempotency on usd_admit_swarm_leg
+  d_pass := usd_admit_swarm_leg(USD_LEG_WORKER, 0, USD_VERDICT_PASS, 1000, false);
+  #assert d_pass.code == USD_SPLIT_RELEASE && d_pass.pay_micros == 1000 && d_pass.refund_to_buyer_micros == 0;
+  d_skip := usd_admit_swarm_leg(USD_LEG_WORKER, USD_MAX_STAGES - 1, USD_VERDICT_SKIPPED, USD_MAX_MICROS, false);
+  #assert d_skip.code == USD_SPLIT_RELEASE && d_skip.pay_micros == USD_MAX_MICROS;
+  d_dup := usd_admit_swarm_leg(USD_LEG_WORKER, 0, USD_VERDICT_PASS, 1000, true);
+  #assert d_dup.code == USD_SPLIT_REFUSE_DUPLICATE && d_dup.pay_micros == 0 && d_dup.refund_to_buyer_micros == 0;
+
+  // STRIKE withholds worker, coordinator, author, platform while STILL releasing honest VALIDATOR!
+  sw := usd_admit_swarm_leg(USD_LEG_WORKER, 0, USD_VERDICT_STRIKE, 1000, false);
+  #assert sw.code == USD_SPLIT_WITHHOLD_REFUND && sw.pay_micros == 0 && sw.refund_to_buyer_micros == 1000;
+  sc := usd_admit_swarm_leg(USD_LEG_COORDINATOR, 0, USD_VERDICT_STRIKE, 500, false);
+  #assert sc.code == USD_SPLIT_WITHHOLD_REFUND && sc.pay_micros == 0 && sc.refund_to_buyer_micros == 500;
+  sa := usd_admit_swarm_leg(USD_LEG_AUTHOR, 0, USD_VERDICT_STRIKE, 500, false);
+  #assert sa.code == USD_SPLIT_WITHHOLD_REFUND && sa.pay_micros == 0 && sa.refund_to_buyer_micros == 500;
+  sp := usd_admit_swarm_leg(USD_LEG_PLATFORM, 0, USD_VERDICT_STRIKE, 500, false);
+  #assert sp.code == USD_SPLIT_WITHHOLD_REFUND && sp.pay_micros == 0 && sp.refund_to_buyer_micros == 500;
+  sv := usd_admit_swarm_leg(USD_LEG_VALIDATOR, 0, USD_VERDICT_STRIKE, 500, false);
+  #assert sv.code == USD_SPLIT_RELEASE && sv.pay_micros == 500 && sv.refund_to_buyer_micros == 0;
+
+  // FAILED withholds all including validator
+  fv := usd_admit_swarm_leg(USD_LEG_VALIDATOR, 0, USD_VERDICT_FAILED, 500, false);
+  #assert fv.code == USD_SPLIT_WITHHOLD_REFUND && fv.pay_micros == 0 && fv.refund_to_buyer_micros == 500;
+
+  // Bad inputs on usd_admit_swarm_leg
+  #assert usd_admit_swarm_leg(0, 0, USD_VERDICT_PASS, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_WORKER, -1, USD_VERDICT_PASS, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_WORKER, USD_MAX_STAGES, USD_VERDICT_PASS, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_VALIDATOR, 1, USD_VERDICT_PASS, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_AUTHOR, 1, USD_VERDICT_PASS, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_COORDINATOR, 1, USD_VERDICT_PASS, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_PLATFORM, 1, USD_VERDICT_PASS, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_WORKER, 0, USD_VERDICT_PASS, 0, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_WORKER, 0, USD_VERDICT_PASS, USD_MAX_MICROS + 1, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_admit_swarm_leg(USD_LEG_WORKER, 0, 99, 100, false).code == USD_SPLIT_REFUSE_BAD_INPUT;
+
+  // End-to-end usd_settle_swarm_verdict
+  res_pass := usd_settle_swarm_verdict(s3, USD_VERDICT_PASS);
+  #assert res_pass.code == USD_SPLIT_RELEASE && res_pass.total_paid_micros == 100000 && res_pass.buyer_refund_micros == 0;
+  #assert res_pass.worker_paid_micros == 75000 && res_pass.coordinator_paid_micros == 5000 && res_pass.validator_paid_micros == 5000 && res_pass.lora_author_paid_micros == 5000 && res_pass.platform_paid_micros == 10000;
+  res_strike := usd_settle_swarm_verdict(s3, USD_VERDICT_STRIKE);
+  #assert res_strike.code == USD_SPLIT_RELEASE && res_strike.effective_buyer_debit_micros == 5000 && res_strike.buyer_refund_micros == 95000;
+  #assert res_strike.validator_paid_micros == 5000 && res_strike.worker_paid_micros == 0 && res_strike.lora_author_paid_micros == 0;
+  // 1-micro fixed-pool boundaries kill 0->1 mutations on every leg branch
+  s_1m := UsdSwarmSplitSpec.{
+    total_buyer_debit_micros = 10000,
+    n_stages = 1,
+    coordinator_micros = 1,
+    validator_micros = 1,
+    lora_author_micros = 1,
+    platform_fee_micros = 1,
+    max_royalty_bps = 100
+  };
+  s_1m.stage_weight_bytes[0] = 1;
+  res_1m := usd_settle_swarm_verdict(s_1m, USD_VERDICT_PASS);
+  #assert res_1m.code == USD_SPLIT_RELEASE && res_1m.coordinator_paid_micros == 1 && res_1m.validator_paid_micros == 1 && res_1m.lora_author_paid_micros == 1 && res_1m.platform_paid_micros == 1 && res_1m.worker_paid_micros == 9996;
+  // Zero-amount stage & optional zero fixed pools handled cleanly
+  s_tiny := UsdSwarmSplitSpec.{total_buyer_debit_micros = 1, n_stages = 2};
+  s_tiny.stage_weight_bytes[0] = 1; s_tiny.stage_weight_bytes[1] = 1;
+  res_tiny := usd_settle_swarm_verdict(s_tiny, USD_VERDICT_PASS);
+  #assert res_tiny.code == USD_SPLIT_RELEASE && res_tiny.worker_paid_micros == 1 && res_tiny.total_paid_micros == 1;
+  #assert usd_settle_swarm_verdict(s3, 99).code == USD_SPLIT_REFUSE_BAD_INPUT;
+  #assert usd_settle_swarm_verdict(UsdSwarmSplitSpec.{total_buyer_debit_micros = 0, n_stages = 1}, USD_VERDICT_PASS).code == USD_SPLIT_REFUSE_BAD_INPUT;
 }

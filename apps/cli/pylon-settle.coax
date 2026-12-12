@@ -10,6 +10,7 @@
 #load "@psionic/peer/pay.coax";
 #load "@psionic/peer/author-royalty-wire.coax";
 #load "@psionic/peer/settled-feed.coax";
+#load "../../runtime/pay/payout-policy.coax";
 
 PS_MAX_LEDGER_BYTES :: 262144;
 PS_MAX_EVENTS :: 32;
@@ -474,6 +475,225 @@ ps_leg_tag :: (leg: int) -> string {
   return "unknown";
 }
 
+ps_buyer_code_str :: (code: int) -> string {
+  if code == ES_BUYER_ADMIT_WARM { return "warm"; }
+  if code == ES_BUYER_ADMIT_DEPOSIT { return "deposit"; }
+  if code == ES_BUYER_REQUIRE_DEPOSIT { return "require_deposit"; }
+  if code == ES_BUYER_REFUSE_CREDIT { return "refuse_credit"; }
+  return "bad_input";
+}
+
+ps_survival_status_str :: (st: PoSurvivalStatus) -> string {
+  if st == PoSurvivalStatus.release_bonus { return "release_bonus"; }
+  if st == PoSurvivalStatus.hold_pending_promotions { return "hold_pending_promotions"; }
+  if st == PoSurvivalStatus.forfeit_rollback { return "forfeit_rollback"; }
+  if st == PoSurvivalStatus.already_paid { return "already_paid"; }
+  if st == PoSurvivalStatus.hold_cap { return "hold_cap"; }
+  return "bad_input";
+}
+
+// Deterministic per-payee epoch sub-sat msat dust ledger (`paid + held == earned`, #14663).
+PsEpochRow :: struct {
+  payee: Kept(8);
+  earned_msat: int;
+  paid_msat: int;
+  held_msat: int;
+}
+
+PsEpochLedger :: struct {
+  n: int;
+  rows: [VP_EXEC_MAX_KEYS] PsEpochRow;
+}
+
+ps_epoch_find :: (el: PsEpochLedger, payee_pk: string) -> int {
+  k := kept64(payee_pk);
+  for i: 0..<el.n {
+    if kept_same(el.rows[i].payee, k) { return i; }
+  }
+  return -1;
+}
+
+ps_load_epoch_ledger :: (path: string, out: [] PsEpochLedger) -> bool {
+  out[0] = PsEpochLedger.{};
+  if fs_kind(path) != FS_FILE { return true; }
+  raw: [PS_MAX_LEDGER_BYTES] u8;
+  rn := fs_read(path, raw[..]);
+  if rn < 0 { return false; }
+  if rn == 0 { return true; }
+  i := 0;
+  while i < rn {
+    start := i;
+    while i < rn && raw[i] != '\n' { i += 1; }
+    end := i;
+    if i < rn && raw[i] == '\n' { i += 1; }
+    if end == start { continue; }
+    line := cast(string) raw[start..<end];
+    d: [1] Jv; nodes: [32] JvNode;
+    if !jv_parse(d[..], line, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return false; }
+    v := d[0];
+    pk_b: [128] u8; pk := wallet_json_field(line, "payee_pubkey", pk_b[..]);
+    earned := jv_int(v, jv_get(v, 0, "earned_msat"), -1);
+    paid := jv_int(v, jv_get(v, 0, "paid_msat"), -1);
+    held := jv_int(v, jv_get(v, 0, "held_msat"), -1);
+    if !exw_hex(pk, 64) || !po_check_conservation(earned, paid, held) { return false; }
+    idx := ps_epoch_find(out[0], pk);
+    if idx < 0 {
+      if out[0].n >= VP_EXEC_MAX_KEYS { return false; }
+      idx = out[0].n;
+      out[0].n += 1;
+    }
+    out[0].rows[idx] = PsEpochRow.{payee = kept64(pk), earned_msat = earned, paid_msat = paid, held_msat = held};
+  }
+  return true;
+}
+
+ps_save_epoch_ledger :: (path: string, el: PsEpochLedger) -> bool {
+  buf: [PS_MAX_LEDGER_BYTES] u8;
+  pos := 0;
+  for i: 0..<el.n {
+    r := el.rows[i];
+    if !po_check_conservation(r.earned_msat, r.paid_msat, r.held_msat) { return false; }
+    pk_b: [64] u8;
+    if kept_bytes(r.payee, pk_b[..]) != 64 { return false; }
+    lbuf: [512] u8; o: [1] Jo; jo_start(o[..], lbuf[..]); jo_obj(o[..]);
+    jo_key(o[..], "earned_msat"); jo_int(o[..], r.earned_msat);
+    jo_key(o[..], "held_msat"); jo_int(o[..], r.held_msat);
+    jo_key(o[..], "paid_msat"); jo_int(o[..], r.paid_msat);
+    jo_key(o[..], "payee_pubkey"); jo_str(o[..], cast(string) pk_b[..]);
+    jo_end(o[..]);
+    line := jo_text(o[..]);
+    if pos + line.count + 1 > buf.count { return false; }
+    for j: 0..<line.count { buf[pos + j] = line[j]; }
+    buf[pos + line.count] = '\n';
+    pos += line.count + 1;
+  }
+  return fs_replace_durable(path, cast(string) buf[0..<pos]);
+}
+
+ps_survival_already_paid :: (path: string, window_id: string, out_paid: [] bool) -> bool {
+  out_paid[0] = false;
+  if fs_kind(path) != FS_FILE { return true; }
+  raw: [PS_MAX_LEDGER_BYTES] u8;
+  rn := fs_read(path, raw[..]);
+  if rn < 0 { return false; }
+  if rn == 0 { return true; }
+  i := 0;
+  while i < rn {
+    start := i;
+    while i < rn && raw[i] != '\n' { i += 1; }
+    end := i;
+    if i < rn && raw[i] == '\n' { i += 1; }
+    if end == start { continue; }
+    line := cast(string) raw[start..<end];
+    d: [1] Jv; nodes: [32] JvNode;
+    if !jv_parse(d[..], line, nodes[..]) || jv_kind(d[0], 0) != JV_OBJECT { return false; }
+    wid_b: [128] u8; wid := wallet_json_field(line, "window_id", wid_b[..]);
+    st_b: [64] u8; st := wallet_json_field(line, "status", st_b[..]);
+    if wid == window_id && st == "release_bonus" { out_paid[0] = true; }
+  }
+  return true;
+}
+
+ps_append_survival_record :: (
+  path: string,
+  window_id: string,
+  payee_pk: string,
+  promotions: int,
+  rollbacks: int,
+  bonus_msat: int,
+  released_msat: int,
+  held_msat: int,
+  forfeited_msat: int,
+  status_s: string,
+  network: string,
+  period_id: string,
+  real_moved: bool,
+  settled_at: int,
+  commitment: string
+) -> bool {
+  buf: [2048] u8; o: [1] Jo; jo_start(o[..], buf[..]); jo_obj(o[..]);
+  jo_key(o[..], "bonus_msat"); jo_int(o[..], bonus_msat);
+  jo_key(o[..], "consecutive_promotions"); jo_int(o[..], promotions);
+  jo_key(o[..], "forfeited_msat"); jo_int(o[..], forfeited_msat);
+  jo_key(o[..], "held_msat"); jo_int(o[..], held_msat);
+  jo_key(o[..], "network"); jo_str(o[..], network);
+  jo_key(o[..], "payee_pubkey"); jo_str(o[..], payee_pk);
+  jo_key(o[..], "period_id"); jo_str(o[..], period_id);
+  jo_key(o[..], "real_bitcoin_moved"); jo_bool(o[..], real_moved);
+  jo_key(o[..], "released_msat"); jo_int(o[..], released_msat);
+  jo_key(o[..], "rollbacks_since_window"); jo_int(o[..], rollbacks);
+  jo_key(o[..], "settled_at"); jo_int(o[..], settled_at);
+  jo_key(o[..], "settlement_commitment"); jo_str(o[..], commitment);
+  jo_key(o[..], "status"); jo_str(o[..], status_s);
+  jo_key(o[..], "window_id"); jo_str(o[..], window_id);
+  jo_end(o[..]);
+  line := jo_text(o[..]);
+  if sf_has_secret(line) { return false; }
+  return ps_append_jsonl(path, line);
+}
+
+// Verify signed kind 30210 ExecutionTraceReceipt & kind 30211 ReplayVerdict on a live Nostr relay
+// for `--verify-relay` pooled settlement (#14663).
+ps_verify_relay_pair :: (
+  relay_url: string,
+  secret: [] u8,
+  receipt_id: string,
+  verdict_id: string,
+  expected_verdict: string,
+  deadline: int
+) -> bool {
+  c: [1] CliRelay;
+  if !cr_open(c[..], relay_url, secret) { cr_close(c[..]); return false; }
+
+  // 1. Fetch & verify signed kind 30210 receipt matching receipt_id
+  if !cr_req(c[..], "{\"kinds\":[30210],\"#t\":[\"oa:executor-receipt:v1\"]}") { cr_close(c[..]); return false; }
+  found_rcpt := false;
+  wrk_pk: [64] u8;
+  wrk_dev: [128] u8;
+  wrk_dev_n := 0;
+  while true {
+    s := cr_next(c[..], deadline);
+    if s == CR_EOSE { cr_req_end(c[..]); break; }
+    if s != CR_EVENT { cr_close(c[..]); return false; }
+    scratch: [NE_MAX_OUTPUT] u8; buf: [NE_MAX_OUTPUT] u8;
+    v := ev_of(cr_event(c[..]), scratch[..], buf[..]);
+    if v.ok && v.kind == PE_KIND_RECEIPT && cast(string) v.id[..] == receipt_id {
+      for j: 0..<64 { wrk_pk[j] = v.author[j]; }
+      dn := pe_json_str(v.content, "device_ref", wrk_dev[..]);
+      if dn > 0 { wrk_dev_n = dn; found_rcpt = true; }
+    }
+  }
+  if !found_rcpt { cr_close(c[..]); return false; }
+
+  // 2. Fetch & verify signed kind 30211 verdict matching verdict_id -> receipt_id + verdict string
+  if !cr_req(c[..], "{\"kinds\":[30211],\"#t\":[\"oa:replay-verdict:v1\"]}") { cr_close(c[..]); return false; }
+  found_vd := false;
+  while true {
+    s := cr_next(c[..], deadline);
+    if s == CR_EOSE { cr_req_end(c[..]); break; }
+    if s != CR_EVENT { cr_close(c[..]); return false; }
+    scratch: [NE_MAX_OUTPUT] u8; buf: [NE_MAX_OUTPUT] u8;
+    v := ev_of(cr_event(c[..]), scratch[..], buf[..]);
+    if v.ok && v.kind == PE_KIND_VERDICT && cast(string) v.id[..] == verdict_id {
+      rid_b: [128] u8; rid_n := pe_json_str(v.content, "receipt_id", rid_b[..]);
+      vst_b: [64] u8; vst_n := pe_json_str(v.content, "verdict", vst_b[..]);
+      vdev_b: [128] u8; vdev_n := pe_json_str(v.content, "device_ref", vdev_b[..]);
+      if rid_n == 64 && cast(string) rid_b[0..<64] == receipt_id && vst_n > 0 && cast(string) vst_b[0..<vst_n] == expected_verdict && vdev_n > 0 {
+        w_pk_s := cast(string) wrk_pk[..];
+        w_dev_s := cast(string) wrk_dev[0..<wrk_dev_n];
+        v_pk_s := cast(string) v.author[..];
+        v_dev_s := cast(string) vdev_b[0..<vdev_n];
+        if ea_check_pairing(pe_id_hash(w_pk_s), pe_id_hash(w_pk_s), pe_id_hash(w_dev_s),
+                            pe_id_hash(v_pk_s), pe_id_hash(v_pk_s), pe_id_hash(v_dev_s), true) == EaStatus.ok {
+          found_vd = true;
+        }
+      }
+    }
+  }
+  cr_close(c[..]);
+  return found_vd;
+}
+
 ps_replay_pooled_ledger :: (
   path: string,
   period_id: string,
@@ -577,6 +797,8 @@ ps_append_pooled_record :: (
 pylon_settle_pooled_main :: (
   a: [] Args,
   r: [] Rep,
+  profile: string,
+  relay_url: string,
   network: string,
   bridge: string,
   ldir: string,
@@ -598,55 +820,37 @@ pylon_settle_pooled_main :: (
     return fail(r, EXIT_USAGE, "--verdict must be EXACT_REPLAY, TRAINING_ACCEPTED, PA_VERDICT_PASS, PA_VERDICT_STRIKE, FAILED, or UNVERIFIED");
   }
 
+  // Optional live Nostr relay cryptographic verification of kind 30210 receipt + 30211 verdict
+  verify_relay := args_has(a, "--verify-relay");
+  relay_verified := false;
+  if verify_relay {
+    k: [1] Key;
+    has_key := load_key(profile, k[..]);
+    if !has_key {
+      // Deterministic read-only fallback key for unauthenticated REQ verification
+      for i: 0..<32 { k[0].secret[i] = cast(u8) (i + 1); }
+    }
+    deadline := deadline_flag(a, "20");
+    relay_verified = ps_verify_relay_pair(relay_url, k[0].secret[..], receipt_id, verdict_id, verdict_s, deadline);
+    wipe(k[0].secret[..]);
+    if !relay_verified {
+      return fail(r, EXIT_FAIL, "failed to verify signed 30210 receipt and 30211 verdict on relay");
+    }
+  }
+
   total_bill_msat := cli_parse_u64(args_value(a, "--total-bill-msat", "0"));
   coord_msat := cli_parse_u64(args_value(a, "--coord-msat", "0"));
   validator_msat := cli_parse_u64(args_value(a, "--validator-msat", "0"));
   author_msat := cli_parse_u64(args_value(a, "--author-msat", "0"));
   max_royalty_bps := cli_parse_u64(args_value(a, "--max-royalty-bps", "500"));
-  if total_bill_msat <= 0 || coord_msat < 0 || validator_msat < 0 || author_msat < 0 || max_royalty_bps < 0 || max_royalty_bps > ES_MAX_AUTHOR_ROYALTY_BPS {
-    return fail(r, EXIT_USAGE, "invalid msat amounts or --max-royalty-bps for pooled split settlement");
+  survival_bonus_msat := cli_parse_u64(args_value(a, "--survival-bonus-msat", "0"));
+  survival_promotions := cli_parse_u64(args_value(a, "--survival-promotions", "0"));
+  survival_rollbacks := cli_parse_u64(args_value(a, "--survival-rollbacks", "0"));
+  if total_bill_msat < 0 || coord_msat < 0 || validator_msat < 0 || author_msat < 0 || max_royalty_bps < 0 || max_royalty_bps > ES_MAX_AUTHOR_ROYALTY_BPS || survival_bonus_msat < 0 || survival_promotions < 0 || survival_rollbacks < 0 {
+    return fail(r, EXIT_USAGE, "invalid msat amounts, --max-royalty-bps, or survival flags for pooled split settlement");
   }
-
-  w_parts: [ES_MAX_STAGES] string;
-  pk_parts: [ES_MAX_STAGES] string;
-  dest_parts: [ES_MAX_STAGES] string;
-  n_w := ps_split_csv(args_value(a, "--stage-weights", ""), w_parts[..]);
-  n_pk := ps_split_csv(args_value(a, "--stage-pubkeys", ""), pk_parts[..]);
-  n_dest := ps_split_csv(args_value(a, "--stage-dests", ""), dest_parts[..]);
-  if n_w < 1 || n_w > ES_MAX_STAGES || n_pk != n_w || (n_dest != 0 && n_dest != n_w) {
-    return fail(r, EXIT_USAGE, "--stage-weights and --stage-pubkeys must have matching 1..8 comma-separated entries");
-  }
-
-  spec := EsSplitSpec.{
-    total_bill_msat = total_bill_msat,
-    n_stages = n_w,
-    coordinator_ingress_msat = coord_msat,
-    validator_pool_msat = validator_msat,
-    lora_author_royalty_msat = author_msat,
-    max_royalty_bps = max_royalty_bps
-  };
-  payees := VpPooledPayees.{
-    coordinator_pubkey = args_value(a, "--coord-pubkey", ""),
-    validator_pubkey = args_value(a, "--validator-pubkey", ""),
-    author_pubkey = args_value(a, "--author-pubkey", "")
-  };
-  for i: 0..<n_w {
-    wv := cli_parse_u64(w_parts[i]);
-    if wv <= 0 { return fail(r, EXIT_USAGE, "each --stage-weights entry must be a positive integer"); }
-    spec.stage_weight_bytes[i] = wv;
-    payees.stage_pubkeys[i] = pk_parts[i];
-  }
-
-  standing := EsBuyerStanding.{
-    settled_receipts = cli_parse_u64(args_value(a, "--buyer-settled", "3")),
-    unpaid_invoices = cli_parse_u64(args_value(a, "--buyer-unpaid", "0")),
-    unpaid_strikes = cli_parse_u64(args_value(a, "--buyer-strikes", "0")),
-    has_verified_identity = args_has(a, "--buyer-verified")
-  };
-  adm_dep := cli_parse_u64(args_value(a, "--admission-deposit-msat", "5000"));
-  att_dep := cli_parse_u64(args_value(a, "--attached-deposit-msat", "0"));
-  if standing.settled_receipts < 0 || standing.unpaid_invoices < 0 || standing.unpaid_strikes < 0 || adm_dep < 0 || att_dep < 0 {
-    return fail(r, EXIT_USAGE, "invalid buyer standing or deposit flags");
+  if total_bill_msat == 0 && survival_bonus_msat == 0 {
+    return fail(r, EXIT_USAGE, "provide positive --total-bill-msat or positive --survival-bonus-msat");
   }
 
   // Verify live Desktop Wallet RPC status upfront when using --wallet-bridge desktop-rpc
@@ -658,6 +862,13 @@ pylon_settle_pooled_main :: (
     }
   }
 
+  epath_b: [1024] u8;
+  epath := fs_join(ldir, "epoch-dust.jsonl", epath_b[..]);
+  epoch_box: [1] PsEpochLedger;
+  if !ps_load_epoch_ledger(epath, epoch_box[..]) {
+    return fail(r, EXIT_FAIL, "failed to load or verify conservation of persisted epoch-dust.jsonl");
+  }
+
   ppath_b: [1024] u8;
   ppath := fs_join(ldir, "pooled-settlements.jsonl", ppath_b[..]);
   ledger_box: [1] VpExecLedger;
@@ -665,21 +876,7 @@ pylon_settle_pooled_main :: (
   if !ps_replay_pooled_ledger(ppath, period_id, utc_day, ledger_box[..]) {
     return fail(r, EXIT_FAIL, "failed to load or verify persisted pooled-settlements.jsonl");
   }
-  prev_n_legs := ledger_box[0].n_legs;
-
-  split_out := vp_exec_admit_pooled_split(
-    ledger_box[0], vp_pol, receipt_id, verdict_id, spec, payees,
-    standing, adm_dep, total_bill_msat, att_dep,
-    es_verdict, utc_day, period_id, network
-  );
-  if split_out.code != ES_RELEASE || !es_split_conserves(split_out.plan) {
-    return fail(r, EXIT_FAIL, "pooled N-leg split refused by #authority policy or buyer standing");
-  }
-  ledger := split_out.ledger;
-
-  coord_dest := args_value(a, "--coord-dest", "");
-  val_dest := args_value(a, "--validator-dest", "");
-  auth_dest := args_value(a, "--author-dest", "");
+  ledger := ledger_box[0];
 
   quotes_verified := 0;
   settled_real_legs := 0;
@@ -687,53 +884,258 @@ pylon_settle_pooled_main :: (
   last_bridge_status: [64] u8;
   last_bridge_n := 0;
 
-  // Execute wallet bridge for every newly released leg in deterministic order
-  for i: prev_n_legs..<ledger.n_legs {
-    row := ledger.legs[i];
-    if row.state != VpExecState.released { continue; }
-    if row.amount_msat % 1000 != 0 { continue; } // Spark rail requires whole sats without rounding
-    amt_sat := row.amount_msat / 1000;
+  default_surv_pk := "";
+  default_surv_dest := "";
+  has_split := total_bill_msat > 0;
+  split_out: VpPooledSplitOut;
 
-    dest := "";
-    if row.leg == ES_LEG_WORKER && row.stage_idx < n_dest { dest = dest_parts[row.stage_idx]; }
-    else if row.leg == ES_LEG_COORDINATOR { dest = coord_dest; }
-    else if row.leg == ES_LEG_VALIDATOR { dest = val_dest; }
-    else if row.leg == ES_LEG_AUTHOR { dest = auth_dest; }
+  if has_split {
+    w_parts: [ES_MAX_STAGES] string;
+    kv_parts: [ES_MAX_STAGES] string;
+    pk_parts: [ES_MAX_STAGES] string;
+    dest_parts: [ES_MAX_STAGES] string;
+    n_w := ps_split_csv(args_value(a, "--stage-weights", ""), w_parts[..]);
+    n_kv := ps_split_csv(args_value(a, "--stage-kv-bytes", ""), kv_parts[..]);
+    n_pk := ps_split_csv(args_value(a, "--stage-pubkeys", ""), pk_parts[..]);
+    n_dest := ps_split_csv(args_value(a, "--stage-dests", ""), dest_parts[..]);
+    if n_w < 1 || n_w > ES_MAX_STAGES || n_pk != n_w || (n_kv != 0 && n_kv != n_w) || (n_dest != 0 && n_dest != n_w) {
+      return fail(r, EXIT_USAGE, "--stage-weights and --stage-pubkeys must have matching 1..8 comma-separated entries (optional --stage-kv-bytes and --stage-dests must match length)");
+    }
 
-    ik_b: [96] u8;
-    ikn := copy(receipt_id, ik_b[..]);
-    ikn += copy("-", ik_b[ikn..<96]);
-    ikn += copy(ps_leg_tag(row.leg), ik_b[ikn..<96]);
-    ikn += copy("-", ik_b[ikn..<96]);
-    st_nb: [16] u8;
-    ikn += copy(int_text(row.stage_idx, st_nb[..]), ik_b[ikn..<96]);
-    idem_key := cast(string) ik_b[0..<ikn];
+    spec := EsSplitSpec.{
+      total_bill_msat = total_bill_msat,
+      n_stages = n_w,
+      coordinator_ingress_msat = coord_msat,
+      validator_pool_msat = validator_msat,
+      lora_author_royalty_msat = author_msat,
+      max_royalty_bps = max_royalty_bps
+    };
+    payees := VpPooledPayees.{
+      coordinator_pubkey = args_value(a, "--coord-pubkey", ""),
+      validator_pubkey = args_value(a, "--validator-pubkey", ""),
+      author_pubkey = args_value(a, "--author-pubkey", "")
+    };
+    for i: 0..<n_w {
+      wv := cli_parse_u64(w_parts[i]);
+      kvv := ifx n_kv == n_w then cli_parse_u64(kv_parts[i]) else 0;
+      if wv < 0 || kvv < 0 || wv + kvv <= 0 {
+        return fail(r, EXIT_USAGE, "each stage must have non-negative weight & kv bytes with positive sum");
+      }
+      spec.stage_weight_bytes[i] = wv;
+      spec.stage_kv_bytes[i] = kvv;
+      payees.stage_pubkeys[i] = pk_parts[i];
+    }
+    default_surv_pk = pk_parts[0];
+    if n_dest > 0 { default_surv_dest = dest_parts[0]; }
 
-    rem := ifx global_daily_cap > ledger.global_spent_sat then global_daily_cap - ledger.global_spent_sat + amt_sat else amt_sat;
-    bo: [1] PsBridgeOut;
-    ps_execute_bridge(bridge, network, dest, amt_sat, idem_key, rem, spark_dir, mainnet_armed, bo[..]);
-    if bo[0].quote_verified { quotes_verified += 1; }
-    last_bridge_n = copy(cast(string) bo[0].status[0..<bo[0].status_n], last_bridge_status[..]);
+    standing := EsBuyerStanding.{
+      settled_receipts = cli_parse_u64(args_value(a, "--buyer-settled", "3")),
+      unpaid_invoices = cli_parse_u64(args_value(a, "--buyer-unpaid", "0")),
+      unpaid_strikes = cli_parse_u64(args_value(a, "--buyer-strikes", "0")),
+      has_verified_identity = args_has(a, "--buyer-verified")
+    };
+    adm_dep := cli_parse_u64(args_value(a, "--admission-deposit-msat", "5000"));
+    att_dep := cli_parse_u64(args_value(a, "--attached-deposit-msat", "0"));
+    if standing.settled_receipts < 0 || standing.unpaid_invoices < 0 || standing.unpaid_strikes < 0 || adm_dep < 0 || att_dep < 0 {
+      return fail(r, EXIT_USAGE, "invalid buyer standing or deposit flags");
+    }
 
-    commit_s := ifx bo[0].has_commitment then cast(string) bo[0].commitment[..] else "";
-    sr := vp_exec_record_pooled_settlement(
-      ledger, vp_pol, receipt_id, row.leg, row.stage_idx,
-      bo[0].real_bitcoin_moved, bo[0].settled_at, commit_s, period_id
+    prev_n_legs := ledger.n_legs;
+    split_out = vp_exec_admit_pooled_split(
+      ledger, vp_pol, receipt_id, verdict_id, spec, payees,
+      standing, adm_dep, total_bill_msat, att_dep,
+      es_verdict, utc_day, period_id, network
     );
-    if sr.code == ES_RELEASE {
-      ledger = sr.ledger;
+    if split_out.code != ES_RELEASE || !es_split_conserves(split_out.plan) {
+      if split_out.buyer_code == ES_BUYER_REQUIRE_DEPOSIT {
+        return fail(r, EXIT_FAIL, "cold buyer refused: NIP-X402 upfront admission deposit required");
+      }
+      if split_out.buyer_code == ES_BUYER_REFUSE_CREDIT {
+        return fail(r, EXIT_FAIL, "buyer refused: unpaid invoice limit exceeded (>= 3 unpaid)");
+      }
+      return fail(r, EXIT_FAIL, "pooled N-leg split refused by #authority policy or buyer standing");
+    }
+    ledger = split_out.ledger;
+
+    coord_dest := args_value(a, "--coord-dest", "");
+    val_dest := args_value(a, "--validator-dest", "");
+    auth_dest := args_value(a, "--author-dest", "");
+
+    // Execute wallet bridge for every newly released leg with deterministic epoch dust accrual (`paid + held == earned`)
+    for i: prev_n_legs..<ledger.n_legs {
+      row := ledger.legs[i];
+      if row.state != VpExecState.released { continue; }
+
       pk_b: [64] u8;
       pkn := kept_bytes(row.payee, pk_b[..]);
       pk_s := ifx pkn == 64 then cast(string) pk_b[0..<64] else "";
-      _ = ps_append_pooled_record(
-        ppath, receipt_id, verdict_id, pk_s, row.leg, row.stage_idx, row.amount_msat,
-        network, period_id, bo[0].real_bitcoin_moved, bo[0].settled_at, commit_s
+
+      eidx := ps_epoch_find(epoch_box[0], pk_s);
+      earned_b := ifx eidx >= 0 then epoch_box[0].rows[eidx].earned_msat else 0;
+      paid_b := ifx eidx >= 0 then epoch_box[0].rows[eidx].paid_msat else 0;
+      held_b := ifx eidx >= 0 then epoch_box[0].rows[eidx].held_msat else 0;
+      owed := held_b + row.amount_msat;
+      amt_sat := owed / 1000;
+
+      dest := "";
+      if row.leg == ES_LEG_WORKER && row.stage_idx < n_dest { dest = dest_parts[row.stage_idx]; }
+      else if row.leg == ES_LEG_COORDINATOR { dest = coord_dest; }
+      else if row.leg == ES_LEG_VALIDATOR { dest = val_dest; }
+      else if row.leg == ES_LEG_AUTHOR { dest = auth_dest; }
+
+      ik_b: [96] u8;
+      ikn := copy(receipt_id, ik_b[..]);
+      ikn += copy("-", ik_b[ikn..<96]);
+      ikn += copy(ps_leg_tag(row.leg), ik_b[ikn..<96]);
+      ikn += copy("-", ik_b[ikn..<96]);
+      st_nb: [16] u8;
+      ikn += copy(int_text(row.stage_idx, st_nb[..]), ik_b[ikn..<96]);
+      idem_key := cast(string) ik_b[0..<ikn];
+
+      bo: [1] PsBridgeOut;
+      if amt_sat >= 1 {
+        rem := ifx global_daily_cap > ledger.global_spent_sat then global_daily_cap - ledger.global_spent_sat + amt_sat else amt_sat;
+        ps_execute_bridge(bridge, network, dest, amt_sat, idem_key, rem, spark_dir, mainnet_armed, bo[..]);
+        if bo[0].quote_verified { quotes_verified += 1; }
+      } else {
+        ps_set_status(bo[..], "accrued_subsat_dust");
+      }
+      last_bridge_n = copy(cast(string) bo[0].status[0..<bo[0].status_n], last_bridge_status[..]);
+
+      ep_step := po_accrue_epoch_payout(earned_b, paid_b, held_b, row.amount_msat, bo[0].real_bitcoin_moved);
+      if !ep_step.ok || !po_check_conservation(ep_step.earned_after_msat, ep_step.paid_after_msat, ep_step.held_after_msat) {
+        return fail(r, EXIT_FAIL, "epoch dust conservation invariant violated");
+      }
+      if eidx < 0 && epoch_box[0].n < VP_EXEC_MAX_KEYS {
+        eidx = epoch_box[0].n;
+        epoch_box[0].n += 1;
+      }
+      if eidx >= 0 {
+        epoch_box[0].rows[eidx] = PsEpochRow.{
+          payee = row.payee,
+          earned_msat = ep_step.earned_after_msat,
+          paid_msat = ep_step.paid_after_msat,
+          held_msat = ep_step.held_after_msat
+        };
+      }
+
+      commit_s := ifx bo[0].has_commitment then cast(string) bo[0].commitment[..] else "";
+      sr := vp_exec_record_pooled_settlement(
+        ledger, vp_pol, receipt_id, row.leg, row.stage_idx,
+        bo[0].real_bitcoin_moved, bo[0].settled_at, commit_s, period_id
       );
-      if bo[0].real_bitcoin_moved {
-        settled_real_legs += 1;
-        settled_real_msat += row.amount_msat;
+      if sr.code == ES_RELEASE {
+        ledger = sr.ledger;
+        _ = ps_append_pooled_record(
+          ppath, receipt_id, verdict_id, pk_s, row.leg, row.stage_idx, row.amount_msat,
+          network, period_id, bo[0].real_bitcoin_moved, bo[0].settled_at, commit_s
+        );
+        if bo[0].real_bitcoin_moved {
+          settled_real_legs += 1;
+          settled_real_msat += ep_step.send_msat;
+        }
       }
     }
+  }
+
+  // Optional Ch 273 K = 3 DiLoCo promotion survival bonus leg (`runtime/pay/payout-policy.coax`, #14663)
+  surv_dec := PoSurvivalDecision.{status = PoSurvivalStatus.bad_input};
+  surv_real_moved := false;
+  if survival_bonus_msat > 0 {
+    surv_pk := args_value(a, "--survival-payee-pubkey", default_surv_pk);
+    surv_dest := args_value(a, "--survival-dest", default_surv_dest);
+    if !exw_hex(surv_pk, 64) {
+      return fail(r, EXIT_USAGE, "--survival-bonus-msat > 0 requires valid 64-hex --survival-payee-pubkey (or --stage-pubkeys)");
+    }
+    spath_b: [1024] u8;
+    spath := fs_join(ldir, "survival-bonuses.jsonl", spath_b[..]);
+    already_paid: [1] bool;
+    if !ps_survival_already_paid(spath, receipt_id, already_paid[..]) {
+      return fail(r, EXIT_FAIL, "failed to load persisted survival-bonuses.jsonl");
+    }
+    eff_es := vp_pol.es;
+    if network == "bitcoin" && !mainnet_armed { eff_es.owner_armed = false; }
+    es_st := EsPeriodState.{
+      utc_day = ledger.utc_day,
+      global_spent_sat = ledger.global_spent_sat,
+      pubkey_spent_sat = vp_exec_pubkey_spent(ledger, surv_pk)
+    };
+    sreq := PoSurvivalRequest.{
+      window_id = receipt_id,
+      payee_pubkey = surv_pk,
+      consecutive_promotions = survival_promotions,
+      rollbacks_since_window = survival_rollbacks,
+      bonus_msat = survival_bonus_msat,
+      utc_day = utc_day,
+      already_paid = already_paid[0]
+    };
+    surv_dec = po_decide_diloco_survival(sreq, eff_es, es_st);
+    if surv_dec.status == PoSurvivalStatus.bad_input {
+      return fail(r, EXIT_FAIL, "Ch 273 DiLoCo survival bonus request refused by #authority policy");
+    }
+    if surv_dec.status == PoSurvivalStatus.release_bonus {
+      eidx := ps_epoch_find(epoch_box[0], surv_pk);
+      earned_b := ifx eidx >= 0 then epoch_box[0].rows[eidx].earned_msat else 0;
+      paid_b := ifx eidx >= 0 then epoch_box[0].rows[eidx].paid_msat else 0;
+      held_b := ifx eidx >= 0 then epoch_box[0].rows[eidx].held_msat else 0;
+      owed := held_b + survival_bonus_msat;
+      amt_sat := owed / 1000;
+
+      ik_s: [96] u8;
+      ikn := copy(receipt_id, ik_s[..]);
+      ikn += copy("-survival-0", ik_s[ikn..<96]);
+      bo_s: [1] PsBridgeOut;
+      if amt_sat >= 1 {
+        rem_s := ifx global_daily_cap > ledger.global_spent_sat then global_daily_cap - ledger.global_spent_sat else amt_sat;
+        ps_execute_bridge(bridge, network, surv_dest, amt_sat, cast(string) ik_s[0..<ikn], rem_s, spark_dir, mainnet_armed, bo_s[..]);
+        if bo_s[0].quote_verified { quotes_verified += 1; }
+      } else {
+        ps_set_status(bo_s[..], "accrued_subsat_dust");
+      }
+      last_bridge_n = copy(cast(string) bo_s[0].status[0..<bo_s[0].status_n], last_bridge_status[..]);
+
+      ep_s := po_accrue_epoch_payout(earned_b, paid_b, held_b, survival_bonus_msat, bo_s[0].real_bitcoin_moved);
+      if !ep_s.ok || !po_check_conservation(ep_s.earned_after_msat, ep_s.paid_after_msat, ep_s.held_after_msat) {
+        return fail(r, EXIT_FAIL, "epoch dust conservation violated on survival bonus");
+      }
+      if eidx < 0 && epoch_box[0].n < VP_EXEC_MAX_KEYS {
+        eidx = epoch_box[0].n;
+        epoch_box[0].n += 1;
+      }
+      if eidx >= 0 {
+        epoch_box[0].rows[eidx] = PsEpochRow.{
+          payee = kept64(surv_pk),
+          earned_msat = ep_s.earned_after_msat,
+          paid_msat = ep_s.paid_after_msat,
+          held_msat = ep_s.held_after_msat
+        };
+      }
+      commit_s := ifx bo_s[0].has_commitment then cast(string) bo_s[0].commitment[..] else "";
+      _ = ps_append_survival_record(
+        spath, receipt_id, surv_pk, survival_promotions, survival_rollbacks,
+        survival_bonus_msat, ep_s.send_msat, ep_s.held_after_msat, 0,
+        ps_survival_status_str(surv_dec.status), network, period_id,
+        bo_s[0].real_bitcoin_moved, bo_s[0].settled_at, commit_s
+      );
+      if bo_s[0].real_bitcoin_moved {
+        surv_real_moved = true;
+        settled_real_legs += 1;
+        settled_real_msat += ep_s.send_msat;
+      }
+    }
+  }
+
+  if !ps_save_epoch_ledger(epath, epoch_box[0]) {
+    return fail(r, EXIT_FAIL, "failed to persist epoch-dust.jsonl");
+  }
+
+  epoch_earned := 0;
+  epoch_paid := 0;
+  epoch_held := 0;
+  for i: 0..<epoch_box[0].n {
+    epoch_earned += epoch_box[0].rows[i].earned_msat;
+    epoch_paid += epoch_box[0].rows[i].paid_msat;
+    epoch_held += epoch_box[0].rows[i].held_msat;
   }
 
   rep_str(r, "schema", ES_POOLED_SPLIT_SCHEMA);
@@ -742,22 +1144,48 @@ pylon_settle_pooled_main :: (
   rep_str(r, "bridge", bridge);
   rep_str(r, "receipt_id", receipt_id);
   rep_str(r, "verdict", verdict_s);
-  rep_bool(r, "conserved", es_split_conserves(split_out.plan));
-  rep_int(r, "n_stages", split_out.plan.n_stages);
-  rep_int(r, "total_bill_msat", split_out.plan.total_msat);
-  rep_int(r, "remainder_dust_msat", split_out.plan.remainder_dust_msat);
-  rep_int(r, "stage_0_msat", split_out.plan.stage_worker_msat[0]);
-  if split_out.plan.n_stages > 1 { rep_int(r, "stage_1_msat", split_out.plan.stage_worker_msat[1]); }
-  if split_out.plan.n_stages > 2 { rep_int(r, "stage_2_msat", split_out.plan.stage_worker_msat[2]); }
-  rep_int(r, "coordinator_msat", split_out.plan.coordinator_ingress_msat);
-  rep_int(r, "validator_msat", split_out.plan.validator_pool_msat);
-  rep_int(r, "author_msat", split_out.plan.lora_author_royalty_msat);
-  rep_int(r, "released_legs", split_out.released_legs);
-  rep_int(r, "withheld_legs", split_out.withheld_legs);
-  rep_int(r, "held_legs", split_out.held_legs);
-  rep_int(r, "duplicate_legs", split_out.duplicate_legs);
-  rep_int(r, "released_msat", split_out.released_msat);
-  rep_int(r, "withheld_msat", split_out.withheld_msat);
+  rep_bool(r, "relay_verified", relay_verified);
+  if has_split {
+    rep_str(r, "buyer_standing", ps_buyer_code_str(split_out.buyer_code));
+    rep_int(r, "required_deposit_msat", split_out.required_deposit_msat);
+    rep_bool(r, "conserved", es_split_conserves(split_out.plan));
+    rep_int(r, "n_stages", split_out.plan.n_stages);
+    rep_int(r, "total_bill_msat", split_out.plan.total_msat);
+    rep_int(r, "remainder_dust_msat", split_out.plan.remainder_dust_msat);
+    rep_int(r, "stage_0_msat", split_out.plan.stage_worker_msat[0]);
+    if split_out.plan.n_stages > 1 { rep_int(r, "stage_1_msat", split_out.plan.stage_worker_msat[1]); }
+    if split_out.plan.n_stages > 2 { rep_int(r, "stage_2_msat", split_out.plan.stage_worker_msat[2]); }
+    if split_out.plan.n_stages > 3 { rep_int(r, "stage_3_msat", split_out.plan.stage_worker_msat[3]); }
+    if split_out.plan.n_stages > 4 { rep_int(r, "stage_4_msat", split_out.plan.stage_worker_msat[4]); }
+    if split_out.plan.n_stages > 5 { rep_int(r, "stage_5_msat", split_out.plan.stage_worker_msat[5]); }
+    if split_out.plan.n_stages > 6 { rep_int(r, "stage_6_msat", split_out.plan.stage_worker_msat[6]); }
+    if split_out.plan.n_stages > 7 { rep_int(r, "stage_7_msat", split_out.plan.stage_worker_msat[7]); }
+    rep_int(r, "coordinator_msat", split_out.plan.coordinator_ingress_msat);
+    rep_int(r, "validator_msat", split_out.plan.validator_pool_msat);
+    rep_int(r, "author_msat", split_out.plan.lora_author_royalty_msat);
+    rep_int(r, "released_legs", split_out.released_legs);
+    rep_int(r, "withheld_legs", split_out.withheld_legs);
+    rep_int(r, "held_legs", split_out.held_legs);
+    rep_int(r, "duplicate_legs", split_out.duplicate_legs);
+    rep_int(r, "released_msat", split_out.released_msat);
+    rep_int(r, "withheld_msat", split_out.withheld_msat);
+  }
+  if survival_bonus_msat > 0 {
+    rep_str(r, "survival_status", ps_survival_status_str(surv_dec.status));
+    rep_int(r, "survival_k_required", PO_DILOCO_SURVIVAL_K);
+    rep_int(r, "survival_promotions", survival_promotions);
+    rep_int(r, "survival_rollbacks", survival_rollbacks);
+    rep_int(r, "survival_promotions_remaining", surv_dec.promotions_remaining);
+    rep_int(r, "survival_bonus_msat", survival_bonus_msat);
+    rep_int(r, "survival_released_msat", surv_dec.release_msat);
+    rep_int(r, "survival_held_msat", surv_dec.held_msat);
+    rep_int(r, "survival_forfeited_msat", surv_dec.forfeited_msat);
+    rep_bool(r, "survival_real_bitcoin_moved", surv_real_moved);
+  }
+  rep_int(r, "epoch_earned_msat", epoch_earned);
+  rep_int(r, "epoch_paid_msat", epoch_paid);
+  rep_int(r, "epoch_held_msat", epoch_held);
+  rep_bool(r, "epoch_conserved", po_check_conservation(epoch_earned, epoch_paid, epoch_held));
   rep_int(r, "quotes_verified", quotes_verified);
   rep_int(r, "settled_real_legs", settled_real_legs);
   rep_int(r, "settled_real_msat", settled_real_msat);
@@ -839,10 +1267,10 @@ pylon_settle_main :: (a: [] Args, r: [] Rep, profile: string) -> int {
   pol_digest := ps_policy_digest(es_pol, mainnet_armed, network, pdig_b[..]);
   vp_pol := VpExecPolicy.{es = es_pol, mainnet_armed = mainnet_armed, owner_policy_digest = pol_digest};
 
-  // N-leg pooled pipeline settlement mode (`--receipt-id` + `--total-bill-msat` + `--stage-weights`)
+  // N-leg pooled pipeline settlement mode (`--receipt-id` + `--total-bill-msat` / `--survival-bonus-msat`)
   if args_value(a, "--receipt-id", "") != "" {
     return pylon_settle_pooled_main(
-      a, r, network, bridge, ldir, vp_pol, utc_day, period_id,
+      a, r, profile, url, network, bridge, ldir, vp_pol, utc_day, period_id,
       global_daily_cap, spark_dir, mainnet_armed
     );
   }
