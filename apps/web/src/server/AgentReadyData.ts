@@ -14,7 +14,7 @@ export interface PublicPageEntry {
   readonly mdPath: string
   readonly title: string
   readonly description: string
-  readonly schemaType: "WebPage" | "TechArticle" | "AboutPage" | "WebAPI" | "Offer"
+  readonly schemaType: "WebPage" | "TechArticle" | "WebAPI" | "Offer"
   readonly keywords: ReadonlyArray<string>
   /**
    * `article` (default) is reading content. `statements` draws the page's
@@ -70,7 +70,7 @@ ${HOME_FEATURES.map((feature) => `- **${feature.thing}** ${feature.value}`).join
 
 ## Company
 
-[About](${o}/about), [Privacy](${o}/privacy), [Terms](${o}/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)`
+[Privacy](${o}/privacy), [Terms](${o}/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)`
   )
 }
 
@@ -298,22 +298,6 @@ Exceeding a bucket returns \`429\` with \`Retry-After\`.
 - **Budgets** daily project limits in USD`
   },
   {
-    path: "/about",
-    mdPath: "/about.md",
-    title: "About OpenAgents",
-    description: "OpenAgents, Inc. builds one open-source agent workspace for web, mobile and desktop.",
-    schemaType: "AboutPage",
-    keywords: ["about", "company", "openagents", "team", "mission", "open source", "austin"],
-    layout: "statements",
-    bodyMarkdown: () => `# About
-
-- **OpenAgents** one agent workspace for web, mobile and desktop
-- **Mission** coding agents that follow you across cloud sandboxes and your machines
-- **Open source** Apache-2.0 at [OpenAgentsInc/openagents](https://github.com/OpenAgentsInc/openagents)
-- **Company** OpenAgents, Inc., Austin, Texas
-- **Support** [support@openagents.com](mailto:support@openagents.com)`
-  },
-  {
     path: "/privacy",
     mdPath: "/privacy.md",
     title: "OpenAgents Privacy Policy",
@@ -475,7 +459,6 @@ export const buildSitemapXml = (origin: string): string => {
     { loc: `${o}/docs/mcp`, priority: "0.9" },
     { loc: `${o}/docs/api`, priority: "0.9" },
     { loc: `${o}/pricing`, priority: "0.8" },
-    { loc: `${o}/about`, priority: "0.7" },
     { loc: `${o}/privacy`, priority: "0.5" },
     { loc: `${o}/terms`, priority: "0.5" },
     { loc: `${o}/AGENTS.md`, priority: "1.0" },
@@ -524,7 +507,7 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 - [MCP 2026-07-28 Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Control Plane MCP, Progressive Gateway, OAuth 2.1
 - [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v1/\`, RFC 9457 errors, rate limits
 - [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — \$0 open-source Local track and pay-as-you-go Pro USD credits
-- [About](${o}/about) · [Privacy](${o}/privacy) · [Terms](${o}/terms)
+- [Privacy](${o}/privacy) · [Terms](${o}/terms)
 
 ## Modular documentation indexes
 

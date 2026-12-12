@@ -25,4 +25,4 @@ One coding agent. Every device. A coding workspace for desktop, web, iOS and And
 
 ## Company
 
-[About](https://openagents.com/about), [Privacy](https://openagents.com/privacy), [Terms](https://openagents.com/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)
+[Privacy](https://openagents.com/privacy), [Terms](https://openagents.com/terms), [GitHub](https://github.com/OpenAgentsInc/openagents)

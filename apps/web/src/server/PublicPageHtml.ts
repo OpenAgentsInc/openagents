@@ -9,7 +9,7 @@ import {
 import { markSvg, strokeForPx } from "@openagentsinc/ui/icons"
 
 /**
- * The server page template for docs, pricing, about and legal pages
+ * The server page template for docs, pricing and legal pages
  * (docs/design/DESIGN-SYSTEM.md §1, §2 and §5.6).
  *
  * Every colour comes from `DARKLIT`, the same values the app's token file

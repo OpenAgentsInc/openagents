@@ -1,5 +1,5 @@
 /**
- * The header and footer of every public page: home, pricing, about, docs,
+ * The header and footer of every public page: home, pricing, docs,
  * legal, login, projects and 404.
  *
  * This module is the one source. Server pages write `siteHeaderHtml` and
@@ -29,7 +29,6 @@ export const SITE_NAV_LINKS: ReadonlyArray<SiteLink> = [
 ]
 
 export const SITE_FOOTER_LINKS: ReadonlyArray<SiteLink> = [
-  { label: "About", href: "/about" },
   { label: "Terms", href: "/terms" },
   { label: "Privacy", href: "/privacy" },
   { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true }

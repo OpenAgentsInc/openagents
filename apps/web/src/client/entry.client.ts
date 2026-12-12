@@ -62,7 +62,6 @@ const installNativeServerRouteGuard = () => {
             url.pathname.startsWith("/docs/") ||
             url.pathname === "/pricing" ||
             url.pathname === "/pricing.md" ||
-            url.pathname === "/about" ||
             url.pathname === "/contact" ||
             url.pathname === "/privacy" ||
             url.pathname === "/terms" ||

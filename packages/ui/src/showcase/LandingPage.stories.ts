@@ -15,7 +15,6 @@ const STATEMENTS = [
 ] as const
 
 const FOOTER_LINKS = [
-  { label: "About", href: "/about", native: true },
   { label: "Terms", href: "/terms", native: true },
   { label: "Privacy", href: "/privacy", native: true },
   { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true }

@@ -13,7 +13,6 @@
 | Blog pill | `landing-release-pill` | Opens `/blog/introducing-psionic-qwen-4-abliterated` | Above hero headline |
 | Get started CTA | `landing-cta-primary` | Opens `/chat` workspace | Hero CTA left |
 | API CTA | `landing-cta-secondary` | Opens `/docs/api` reference | Hero CTA right |
-| About link | `landing-footer-about` | Navigates to `/about` | Page footer |
 | Terms link | `landing-footer-terms` | Navigates to `/terms` | Page footer |
 | Privacy link | `landing-footer-privacy` | Navigates to `/privacy` | Page footer |
 | GitHub link | `landing-footer-github` | Opens OpenAgents GitHub in new tab | Page footer right |

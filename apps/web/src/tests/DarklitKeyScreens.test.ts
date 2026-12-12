@@ -26,13 +26,14 @@ const PUBLIC_KEY_PATHS = [
   "/docs/mcp",
   "/docs/api",
   "/pricing",
-  "/about",
   "/privacy",
   "/terms"
 ] as const
 
 const CLIENT_KEY_ROUTES = [
   "/",
+  "/download",
+  "/changelog",
   "/login",
   "/chat",
   "/settings",
@@ -48,9 +49,9 @@ const CLIENT_KEY_ROUTES = [
   "/library/foundations/ring"
 ] as const
 
-describe("Darklit 21 key screens contract (#14436 Phase 9.4)", () => {
-  it("covers all 21 key screens across public SSR and client shell routes", () => {
-    assert.strictEqual(PUBLIC_KEY_PATHS.length + CLIENT_KEY_ROUTES.length, 21)
+describe("Darklit key screens contract (#14436 Phase 9.4)", () => {
+  it("covers all 22 key screens across public SSR and client shell routes", () => {
+    assert.strictEqual(PUBLIC_KEY_PATHS.length + CLIENT_KEY_ROUTES.length, 22)
   })
 
   for (const pagePath of PUBLIC_KEY_PATHS) {
