@@ -117,8 +117,7 @@ import {
   renderEarlyPublicOrAuthRoute,
   renderUiShowcaseOrNotFoundView,
   renderWorkspaceOverlays,
-  settingsAndOverlaysUpdateHandlers,
-  webUpdateWatcherSubscription
+  settingsAndOverlaysUpdateHandlers
 } from "./slices/SettingsAndOverlaysSlice.ts"
 import {
   voiceEventsSubscription,
@@ -412,7 +411,6 @@ export const App = AppSpec.make({
     mobileBridgeEventsSubscription,
     offlineOutboxSubscription,
     voiceEventsSubscription,
-    webUpdateWatcherSubscription,
     HtmlSubscription.onDocument(
       "keydown",
       (ev) => matchAppDocumentKeydown(model, ev),
@@ -1943,19 +1941,11 @@ export const App = AppSpec.make({
           creditsBadge,
           appVersion:
             formatAppVersionLabel({ version: platform.appVersion }) ??
-            (model.webUpdate !== null
-              ? formatAppVersionLabel({
-                  version: model.webUpdate.currentVersion,
-                  channel: model.webUpdate.channel,
-                  commit: model.webUpdate.currentCommit
-                })
-              : null) ??
             resolveWebFallbackAppVersion(),
           usageSummary,
           creditsMicros: effectiveCreditsMicros,
           creditsLoaded: creditsBalanceLoaded,
-          isDesktop,
-          webUpdate: model.webUpdate
+          isDesktop
         },
         onEmit: {
           SelectedConversation: ({ id }) =>

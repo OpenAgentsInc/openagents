@@ -29,8 +29,7 @@ import {
   SidebarAccountMenu,
   SidebarProfileRow,
   type SidebarProjectFolder,
-  type SidebarThread,
-  SidebarUpdateBanner
+  type SidebarThread
 } from "@openagentsinc/ui/workbench"
 import {
   CommandAck,
@@ -666,17 +665,9 @@ export const Sidebar = Html.component({
         label: "Search chats",
         testId: "sidebar-search-toggle"
       },
-      nav: [
-        {
-          key: "mesh",
-          label: "Mesh",
-          icon: "circle",
-          current: h.props.activeRouteTag === "Mesh" || h.props.activeRouteTag === "MeshTab",
-          onSelect: SidebarMessage.ClickedMesh(),
-          testId: "sidebar-mesh-nav"
-        },
-        ...(docsTeamId !== null
-          ? [
+      ...(docsTeamId !== null
+        ? {
+            nav: [
               {
                 key: "docs",
                 label: "Docs",
@@ -687,8 +678,8 @@ export const Sidebar = Html.component({
                 testId: "sidebar-docs-nav"
               }
             ]
-          : [])
-      ],
+          }
+        : {}),
       top: showSearch
         ? Input(h, {
             value: model.search,
@@ -711,20 +702,6 @@ export const Sidebar = Html.component({
       ...(recentPart.remainingOlder > 0
         ? { more: { onSelect: SidebarMessage.ClickedLoadMoreOlder(), testId: "sidebar-load-more-btn" } }
         : {}),
-      notice:
-        h.props.webUpdate?.status === "available"
-          ? SidebarUpdateBanner(h, {
-              status: h.props.webUpdate.status,
-              channel: h.props.webUpdate.channel,
-              latestVersion: h.props.webUpdate.latestVersion,
-              latestCommit: h.props.webUpdate.latestCommit,
-              autoApplyMode: "reload",
-              variant: "sidebar",
-              testId: "web-update-banner",
-              actionTestId: "web-update-reload",
-              onApply: SidebarMessage.ClickedReloadForWebUpdate()
-            })
-          : undefined,
       profile: !authReady
         ? null
         : h.props.signedIn
@@ -737,7 +714,7 @@ export const Sidebar = Html.component({
                 creditsBadge: formattedCredits,
                 creditsTestId: "sidebar-credits-amount",
                 appVersion: h.props.appVersion ?? null,
-                updateAvailable: h.props.webUpdate?.status === "available",
+                updateAvailable: false,
                 ...(teams.length > 0
                   ? {
                       workspaces: teams.map((t) => ({ id: t.id, label: t.name })),
