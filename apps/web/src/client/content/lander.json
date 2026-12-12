@@ -18,10 +18,15 @@
     "label": "Psionic Qwen 4",
     "href": "/blog/introducing-psionic-qwen-4-abliterated"
   },
-  "statements": [
-    { "primary": "Models", "muted": "open weights, 1M context" },
-    { "primary": "Inference", "muted": "private cloud or local" },
-    { "primary": "Agents", "muted": "desktop, web, and API" }
+  "blogSectionLabel": "Blog",
+  "blogReadLabel": "Read",
+  "blogPosts": [
+    {
+      "title": "Introducing Psionic Qwen 4 Abliterated",
+      "preview": "Surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
+      "date": "December 11, 2026",
+      "href": "/blog/introducing-psionic-qwen-4-abliterated"
+    }
   ],
   "footerCopy": "© 2026 OpenAgents, Inc.",
   "footerLinks": [
@@ -31,6 +36,6 @@
     { "label": "Terms", "href": "/terms" }
   ],
   "navAriaLabel": "Primary",
-  "capabilitiesAriaLabel": "Capabilities",
+  "blogAriaLabel": "Blog",
   "footerAriaLabel": "Footer"
 }

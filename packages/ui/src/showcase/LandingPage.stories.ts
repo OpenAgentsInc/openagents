@@ -7,10 +7,14 @@ const NAV_LINKS = [
   { label: "Pricing", href: "/pricing" }
 ] as const
 
-const STATEMENTS = [
-  { primary: "Models", muted: "open weights, 1M context" },
-  { primary: "Inference", muted: "private cloud or local" },
-  { primary: "Agents", muted: "desktop, web, and API" }
+const BLOG_POSTS = [
+  {
+    title: "Introducing Psionic Qwen 4 Abliterated",
+    preview:
+      "Surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
+    date: "December 11, 2026",
+    href: "/blog/introducing-psionic-qwen-4-abliterated"
+  }
 ] as const
 
 const FOOTER_LINKS = [
@@ -30,7 +34,7 @@ export default defineStories({
   args: {
     headline: control.text("Open frontier intelligence"),
     subhead: control.text("OpenAgents builds open models, fast inference, and coding agents."),
-    showSpline: control.boolean(true),
+    showBlog: control.boolean(true),
     showAnnouncement: control.boolean(false)
   },
   render: (h, args, ctx) =>
@@ -59,11 +63,13 @@ export default defineStories({
           label: "Psionic Qwen 4",
           href: "/blog/introducing-psionic-qwen-4-abliterated"
         },
-        statements: args.showSpline ? STATEMENTS : [],
+        blogSectionLabel: "Blog",
+        blogReadLabel: "Read",
+        blogPosts: args.showBlog ? BLOG_POSTS : [],
         footerCopy: "© 2026 OpenAgents, Inc.",
         footerLinks: FOOTER_LINKS,
         navAriaLabel: "Primary",
-        capabilitiesAriaLabel: "Capabilities",
+        blogAriaLabel: "Blog",
         footerAriaLabel: "Footer",
         onAction: (name) => ctx.action(name)
       })
@@ -75,7 +81,7 @@ export default defineStories({
     WithAnnouncement: {
       args: {
         showAnnouncement: true,
-        showSpline: true
+        showBlog: true
       }
     }
   },

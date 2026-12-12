@@ -1,7 +1,6 @@
 import type { Html } from "effect/ui/html"
 import { ExternalLink } from "../ExternalLink.ts"
 import { Icon } from "../Icon.ts"
-import { InlinePair } from "../InlinePair.ts"
 import { OpenAgentsMark, strokeForPx } from "../icons/index.ts"
 
 export interface LandingLink {
@@ -10,9 +9,11 @@ export interface LandingLink {
   readonly external?: boolean | undefined
 }
 
-export interface LandingStatement {
-  readonly primary: string
-  readonly muted: string
+export interface LandingBlogPost {
+  readonly title: string
+  readonly preview: string
+  readonly date: string
+  readonly href: string
 }
 
 export interface LandingAnnouncement {
@@ -35,45 +36,34 @@ export interface LandingPageOptions<Msg> {
   readonly navLinks: ReadonlyArray<LandingLink>
   readonly loginLabel: string
   readonly loginHref: string
-  readonly navCtaLabel?: string | undefined
-  readonly navCtaHref?: string | undefined
   readonly primaryCtaLabel: string
   readonly primaryCtaHref: string
   readonly secondaryCtaLabel: string
   readonly secondaryCtaHref: string
   readonly announcement?: LandingAnnouncement | undefined
   readonly releasePill?: LandingReleasePill | undefined
-  readonly statements?: ReadonlyArray<LandingStatement> | undefined
+  readonly blogSectionLabel?: string | undefined
+  readonly blogReadLabel?: string | undefined
+  readonly blogPosts?: ReadonlyArray<LandingBlogPost> | undefined
   readonly footerCopy: string
   readonly footerLinks: ReadonlyArray<LandingLink>
   readonly navAriaLabel: string
-  readonly capabilitiesAriaLabel: string
+  readonly blogAriaLabel: string
   readonly footerAriaLabel: string
   readonly standalone?: boolean | undefined
   readonly testId?: string | undefined
   readonly onAction?: ((name: string) => Msg) | undefined
 }
 
-const SPLINE_ROW = 44
-const SPLINE_WIDTH = 168
-
-const statementSplinePath = (index: number, count: number): string => {
-  const mid = (count * SPLINE_ROW) / 2
-  const y = index * SPLINE_ROW + SPLINE_ROW / 2
-  const bend = SPLINE_WIDTH / 2
-  return `M0 ${mid}C${bend} ${mid} ${bend} ${y} ${SPLINE_WIDTH} ${y}`
-}
-
 const isExternalLink = (link: LandingLink): boolean =>
   link.external === true || /^https?:\/\//.test(link.href)
 
 /**
- * Edge-to-edge Darklit landing page pairing a Linear-inspired editorial hero
- * with the OpenAgents Bezier spline capability fan.
+ * Edge-to-edge Darklit landing page with a centered-brand header, left-aligned
+ * editorial hero, blog card section, and quiet footer.
  */
 export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg>) => {
-  const statements = options.statements ?? []
-  const splineHeight = statements.length * SPLINE_ROW
+  const blogPosts = options.blogPosts ?? []
   const onAction = options.onAction
 
   const bindClick = <E extends ReturnType<typeof h.a.class>>(el: E, actionName: string) =>
@@ -116,6 +106,12 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
         : null,
       h.header.class("oa-landing-header").children(
         h.div.class("oa-landing-container oa-landing-header-inner").children(
+          h.nav
+            .class("oa-landing-nav")
+            .attrs({ "aria-label": options.navAriaLabel })
+            .children(
+              ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`))
+            ),
           bindClick(
             h.a.class("oa-landing-brand").attrs({ href: "/", "data-testid": "landing-brand" }),
             "ClickedBrand"
@@ -128,32 +124,13 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             }),
             h.span(options.brandName)
           ),
-          h.div.class("oa-landing-nav-group").children(
-            h.nav
-              .class("oa-landing-nav")
-              .attrs({ "aria-label": options.navAriaLabel })
-              .children(
-                ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`))
-              ),
-            options.navCtaLabel !== undefined && options.navCtaHref !== undefined
-              ? h.span.class("oa-landing-nav-divider").attrs({ "aria-hidden": "true" })
-              : null,
-            h.div.class("oa-landing-auth").children(
-              bindClick(
-                h.a
-                  .class("oa-landing-nav-link")
-                  .attrs({ href: options.loginHref, "data-testid": "landing-login" }),
-                "ClickedLogin"
-              ).children(options.loginLabel),
-              options.navCtaLabel !== undefined && options.navCtaHref !== undefined
-                ? bindClick(
-                    h.a
-                      .class("oa-landing-nav-cta")
-                      .attrs({ href: options.navCtaHref, "data-testid": "landing-nav-cta" }),
-                    "ClickedGetStarted"
-                  ).children(options.navCtaLabel)
-                : null
-            )
+          h.div.class("oa-landing-auth").children(
+            bindClick(
+              h.a
+                .class("oa-landing-login-btn")
+                .attrs({ href: options.loginHref, "data-testid": "landing-login" }),
+              "ClickedLogin"
+            ).children(options.loginLabel)
           )
         )
       ),
@@ -197,37 +174,32 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             )
           )
         ),
-        statements.length > 0
+        blogPosts.length > 0
           ? h.section
-              .class("oa-landing-container oa-landing-spline-band")
-              .attrs({ "aria-label": options.capabilitiesAriaLabel, "data-testid": "landing-capabilities" })
+              .class("oa-landing-container oa-landing-blog-band")
+              .attrs({ "aria-label": options.blogAriaLabel, "data-testid": "landing-blog-section" })
               .children(
-                h.div.class("oa-landing-features").children(
-                  h.div.class("oa-landing-spline").attrs({ "aria-hidden": "true" }).children(
-                    h.div.class("oa-landing-tile").children(
-                      OpenAgentsMark(h, { variant: "tile", size: 64, className: "oa-landing-tile-svg" })
-                    ),
-                    h.svg
-                      .class("oa-landing-spline-svg")
-                      .attrs({
-                        viewBox: `0 0 ${SPLINE_WIDTH} ${splineHeight}`,
-                        width: String(SPLINE_WIDTH),
-                        height: String(splineHeight),
-                        fill: "none"
-                      })
-                      .children(
-                        ...statements.map((_, index) =>
-                          h.path.key(String(index)).attrs({
-                            d: statementSplinePath(index, statements.length)
-                          })
+                options.blogSectionLabel !== undefined && options.blogSectionLabel.length > 0
+                  ? h.h2.class("oa-landing-blog-heading").children(options.blogSectionLabel)
+                  : null,
+                h.div.class("oa-landing-blog-grid").children(
+                  ...blogPosts.map((post, idx) =>
+                    bindClick(
+                      h.a
+                        .key(post.href)
+                        .class("oa-landing-blog-card")
+                        .attrs({ href: post.href, "data-testid": `landing-blog-card-${idx}` }),
+                      `Blog:${post.href}`
+                    ).children(
+                      h.div.class("oa-landing-blog-meta").children(
+                        h.time.class("oa-landing-blog-date").children(post.date),
+                        h.span.class("oa-landing-blog-read").children(
+                          options.blogReadLabel !== undefined ? h.span(options.blogReadLabel) : null,
+                          Icon(h, { name: "arrow-right", size: 14 })
                         )
-                      )
-                  ),
-                  h.ul.class("oa-landing-statements").children(
-                    ...statements.map((item) =>
-                      h.li.key(item.primary).children(
-                        InlinePair(h, { primary: item.primary, muted: item.muted, size: "body" })
-                      )
+                      ),
+                      h.h3.class("oa-landing-blog-title").children(post.title),
+                      h.p.class("oa-landing-blog-preview").children(post.preview)
                     )
                   )
                 )
