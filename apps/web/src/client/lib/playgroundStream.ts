@@ -194,11 +194,20 @@ export const streamLivePlaygroundCompletion = (
         Queue.endUnsafe(queue)
       }
 
+      const isVertexModel =
+        params.model.startsWith("google/") ||
+        params.model === "openagents" ||
+        params.model === "openagents/cloud"
       const body: Record<string, unknown> = {
         model: params.model,
         messages: params.messages,
         stream: true,
+        store: false,
+        zdr: true,
         stream_options: { include_usage: true }
+      }
+      if (!isVertexModel) {
+        body["cache_prompt"] = false
       }
       if (params.reasoningEffort !== undefined) {
         body["reasoning_effort"] = params.reasoningEffort
@@ -207,7 +216,7 @@ export const streamLivePlaygroundCompletion = (
         body["max_tokens"] = params.maxTokens
       }
       if (params.webSearch === true) {
-        body["extra_body"] = { web_search: true }
+        body["web_search"] = true
       }
 
       void (async () => {
@@ -217,7 +226,9 @@ export const streamLivePlaygroundCompletion = (
             credentials: "same-origin",
             headers: {
               "content-type": "application/json",
-              accept: "text/event-stream, application/json"
+              accept: "text/event-stream, application/json",
+              "x-oa-playground-zdr": "1",
+              "x-openagents-zdr": "1"
             },
             body: JSON.stringify(body),
             signal: controller.signal

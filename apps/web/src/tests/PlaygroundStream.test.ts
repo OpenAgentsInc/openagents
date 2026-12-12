@@ -38,8 +38,10 @@ describe("playgroundStream", () => {
     ]
 
     let capturedBody: Record<string, unknown> | null = null
+    let capturedHeaders: Record<string, string> = {}
     const mockFetch: typeof fetch = async (_input, init) => {
       capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      capturedHeaders = (init?.headers ?? {}) as Record<string, string>
       const body = new ReadableStream<Uint8Array>({
         start(controller) {
           for (const chunk of sseChunks) {
@@ -54,7 +56,8 @@ describe("playgroundStream", () => {
           "content-type": "text/event-stream; charset=utf-8",
           "x-oa-backend": "oa-conf-h100-us-1",
           "x-openagents-tee": "tdx+h100-cc",
-          "x-openagents-served-tier": "tee"
+          "x-openagents-served-tier": "tee",
+          "x-oa-playground-zdr": "1"
         }
       })
     }
@@ -74,11 +77,16 @@ describe("playgroundStream", () => {
       )
     )
 
+    expect(capturedHeaders["x-oa-playground-zdr"]).toBe("1")
+    expect(capturedHeaders["x-openagents-zdr"]).toBe("1")
     expect(capturedBody).toMatchObject({
       model: "confidential/psionic-qwen4",
       reasoning_effort: "high",
       max_tokens: 4096,
-      stream: true
+      stream: true,
+      store: false,
+      zdr: true,
+      cache_prompt: false
     })
 
     const arr = Array.from(events) as ReadonlyArray<LivePlaygroundStreamEvent>
