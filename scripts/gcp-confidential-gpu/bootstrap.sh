@@ -441,16 +441,17 @@ stage_inkling_model() {
   fi
 
   if [[ "$staged" != "1" ]]; then
-    local hf_base="https://huggingface.co/thinkingmachines/${repo_name}/resolve/main"
-    (
-      curl -fSL -C - "${hf_base}/model-00001-of-00001.safetensors" -o "${dest_dir}/model-00001-of-00001.safetensors" &
-      curl -fSL -C - "${hf_base}/tokenizer.json" -o "${dest_dir}/tokenizer.json" &
-      curl -fSL -C - "${hf_base}/config.json" -o "${dest_dir}/config.json" &
-      if [[ "$include_mtp" == "1" ]]; then
-        curl -fSL -C - "${hf_base}/mtp.safetensors" -o "${dest_dir}/mtp.safetensors" &
-      fi
-      wait
-    )
+    if [[ "$repo_name" == "Inkling-2-Mini" ]]; then
+      (
+        curl -fSL -C - "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf" -o "${dest_dir}/Inkling-2-Mini-IQ4_NL.gguf" &
+        if [[ "$include_mtp" == "1" ]]; then
+          curl -fSL -C - "https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/main/mtp.safetensors" -o "${dest_dir}/mtp.safetensors" &
+        fi
+        wait
+      )
+    else
+      curl -fSL -C - "https://huggingface.co/AtomicChat/Inkling-2-Mini-Base-GGUF/resolve/main/Inkling-2-Mini-Base-AD-Q4_K.gguf" -o "${dest_dir}/Inkling-2-Mini-Base-AD-Q4_K.gguf"
+    fi
   fi
 }
 
@@ -725,9 +726,9 @@ fi
 if [[ "$ENABLE_INKLING_MINI" == "1" ]]; then
   mini_prefix_ram_gb="$PREFIX_RAM_GB"
   [[ "$ENGINE" == "inkling-dual" || "$ENGINE" == "co-resident" ]] && mini_prefix_ram_gb="$INKLING_DUAL_PREFIX_RAM_GB"
-  mini_mtp_arg=""
+  mini_mtp_env=""
   if [[ -f "${INKLING_MINI_DIR}/mtp.safetensors" ]]; then
-    mini_mtp_arg="--mtp ${INKLING_MINI_DIR}/mtp.safetensors"
+    mini_mtp_env="Environment=\"INK_MTP_PATH=${INKLING_MINI_DIR}/mtp.safetensors\""
   fi
   sudo tee /etc/systemd/system/psionic-inkling-mini.service >/dev/null <<EOF
 [Unit]
@@ -740,21 +741,20 @@ Type=simple
 User=${USER}
 Environment="PATH=${CUDA_DIR}/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="LD_LIBRARY_PATH=${CUDA_DIR}/lib64:/usr/local/cuda/lib64"
+${mini_mtp_env}
 ExecStart=${NVME_ROOT}/bin/psionic-inkling-serve \
-  --model ${INKLING_MINI_DIR}/model-00001-of-00001.safetensors \
+  --model ${INKLING_MINI_DIR}/Inkling-2-Mini-IQ4_NL.gguf \
   --kernels ${NVME_ROOT}/bin/inkling-kernels-cuda.ptxb \
-  --tokenizer ${INKLING_MINI_DIR}/tokenizer.json \
-  ${mini_mtp_arg} \
+  --model-id inkling-2-mini \
+  --model-family inkling2_mini \
   --host 127.0.0.1 \
   --port ${INKLING_MINI_PORT} \
   --ctx-size ${CTX_SIZE} \
   --max-slots ${MAX_SLOTS} \
   --prefix-slots ${PREFIX_SLOTS} \
-  --prefix-max-tokens ${PREFIX_MAX_TOKENS} \
   --prefix-vram-gb ${PREFIX_VRAM_GB} \
   --prefix-ram-gb ${mini_prefix_ram_gb} \
   --prefix-ttl-sec ${PREFIX_TTL_SEC} \
-  --lora-vram-gb ${LORA_VRAM_GB} \
   --zdr
 Restart=on-failure
 RestartSec=5
@@ -784,19 +784,18 @@ User=${USER}
 Environment="PATH=${CUDA_DIR}/bin:/usr/local/cuda/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 Environment="LD_LIBRARY_PATH=${CUDA_DIR}/lib64:/usr/local/cuda/lib64"
 ExecStart=${NVME_ROOT}/bin/psionic-inkling-serve \
-  --model ${INKLING_BASE_DIR}/model-00001-of-00001.safetensors \
+  --model ${INKLING_BASE_DIR}/Inkling-2-Mini-Base-AD-Q4_K.gguf \
   --kernels ${NVME_ROOT}/bin/inkling-kernels-cuda.ptxb \
-  --tokenizer ${INKLING_BASE_DIR}/tokenizer.json \
+  --model-id inkling-2-mini-base \
+  --model-family inkling2_mini_base \
   --host 127.0.0.1 \
   --port ${INKLING_BASE_PORT} \
   --ctx-size ${INKLING_BASE_CTX_SIZE} \
   --max-slots ${MAX_SLOTS} \
   --prefix-slots ${PREFIX_SLOTS} \
-  --prefix-max-tokens ${PREFIX_MAX_TOKENS} \
   --prefix-vram-gb ${INKLING_BASE_PREFIX_VRAM_GB} \
   --prefix-ram-gb ${base_prefix_ram_gb} \
   --prefix-ttl-sec ${PREFIX_TTL_SEC} \
-  --lora-vram-gb ${LORA_VRAM_GB} \
   --base-model \
   --zdr
 Restart=on-failure

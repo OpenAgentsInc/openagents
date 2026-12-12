@@ -250,14 +250,14 @@ stage_inkling_to_seed() {
   local repo_name="$1"   # Inkling-2-Mini | Inkling-2-Mini-Base
   local include_mtp="$2" # 1 | 0
   local dest_prefix="${SEED_BUCKET}/inkling2/${repo_name}"
-  local hf_base="https://huggingface.co/thinkingmachines/${repo_name}/resolve/main"
-  local urls=(
-    "${hf_base}/model-00001-of-00001.safetensors"
-    "${hf_base}/tokenizer.json"
-    "${hf_base}/config.json"
-  )
-  if [[ "$include_mtp" == "1" ]]; then
-    urls+=("${hf_base}/mtp.safetensors")
+  local urls=()
+  if [[ "$repo_name" == "Inkling-2-Mini" ]]; then
+    urls+=("https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF/resolve/main/Inkling-2-Mini-IQ4_NL.gguf")
+    if [[ "$include_mtp" == "1" ]]; then
+      urls+=("https://huggingface.co/thinkingmachines/Inkling-2-Mini/resolve/main/mtp.safetensors")
+    fi
+  else
+    urls+=("https://huggingface.co/AtomicChat/Inkling-2-Mini-Base-GGUF/resolve/main/Inkling-2-Mini-Base-AD-Q4_K.gguf")
   fi
 
   echo "[mirror] Checking Inkling seed artifacts (${repo_name}) in ${dest_prefix}..."

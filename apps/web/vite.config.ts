@@ -17,7 +17,10 @@ const SSR_NATIVE_EXTERNALS = [
 
 export default defineConfig(({ command, mode }) => {
   if (command === "serve") {
-    const localEnv = loadEnv(mode, process.cwd(), "OA_")
+    const localEnv = {
+      ...loadEnv(mode, process.cwd(), "OA_"),
+      ...loadEnv(mode, process.cwd(), "PSIONIC_")
+    }
     for (const [key, value] of Object.entries(localEnv)) {
       if ((process.env[key] === undefined || process.env[key] === "") && value.length > 0) {
         process.env[key] = value
@@ -31,7 +34,7 @@ export default defineConfig(({ command, mode }) => {
         const eq = line.indexOf("=")
         if (eq <= 0) continue
         const key = line.slice(0, eq).trim()
-        if (!key.startsWith("OA_")) continue
+        if (!key.startsWith("OA_") && !key.startsWith("PSIONIC_")) continue
         let value = line.slice(eq + 1).trim()
         if (
           (value.startsWith("\"") && value.endsWith("\"")) ||

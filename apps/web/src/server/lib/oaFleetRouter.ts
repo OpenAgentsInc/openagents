@@ -1563,13 +1563,25 @@ export class OaFleetRouter {
             (b.tier === "tpu_us" || b.tier === "tpu_asia")
         ) || swarmConfigs.length > 0
       const familyLabel =
-        input.modelFamily && input.modelFamily !== "qwen4"
-          ? `Psionic "${input.modelFamily}"`
-          : "Confidential Cloud Psionic Qwen 4 Abliterated"
+        input.modelFamily === "inkling2_mini_base"
+          ? "Inkling 2 Mini Base"
+          : input.modelFamily === "inkling2_mini"
+            ? "Inkling 2 Mini"
+            : input.modelFamily && input.modelFamily !== "qwen4"
+              ? `Psionic "${input.modelFamily}"`
+              : "Confidential Cloud Psionic Qwen 4 Abliterated"
+      const missingBackendHint =
+        input.modelFamily === "inkling2_mini_base"
+          ? `${familyLabel} backend is not configured (set OA_INKLING_BASE_URL to a running psionic-inkling-serve --base-model endpoint).`
+          : input.modelFamily === "inkling2_mini"
+            ? `${familyLabel} backend is not configured (set OA_INKLING_MINI_URL to a running psionic-inkling-serve endpoint).`
+            : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
       return this.failPlan(
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
         hasNonQualifyingPeers ? 422 : 503,
-        `${familyLabel} or AtLevel=4 TEE Pylon is required.`
+        hasNonQualifyingPeers
+          ? `${familyLabel} or AtLevel=4 TEE Pylon is required.`
+          : missingBackendHint
       )
     }
 
