@@ -226,14 +226,14 @@ export default defineStories({
         greetingLead: isWelcome || isNew ? "Welcome" : "Good afternoon,",
         greetingName: "Chris",
         summaryLead: isWelcome
-          ? "Let's get set up."
+          ? "Let's get started."
           : isNew
             ? "Your workspace is empty and ready."
             : isClear
               ? "Checked across your projects and machines."
               : "Checked across your projects, PRs, and machines.",
         summaryCountLine: isWelcome
-          ? "What are you trying to accomplish?"
+          ? ""
           : isNew
             ? "Three quick steps to get your first agent running."
             : isClear

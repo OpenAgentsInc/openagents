@@ -5477,14 +5477,18 @@
   }
   .oa-dash-welcome-title {
     margin: 0;
+    color: var(--_ink-primary);
     font-size: 36px;
     font-weight: 500;
     line-height: 42px;
     letter-spacing: -0.03em;
   }
+  .oa-dash-welcome-title .oa-dash-greeting-name {
+    color: var(--_ink-primary);
+  }
   .oa-dash-welcome-sub {
     margin: 0;
-    color: var(--_ink-primary);
+    color: var(--_ink-muted);
     font-size: 15px;
     font-weight: 400;
     line-height: 22px;
