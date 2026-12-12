@@ -59,7 +59,7 @@ export default defineStories({
                 kind: "credits",
                 icon: "gauge",
                 title: "Add credits",
-                detail: "Top up USD credits for cloud runs.",
+                detail: "Top up credits for cloud runs.",
                 actionLabel: "Add credits",
                 href: "/settings/usage"
               }

@@ -120,7 +120,7 @@ export default defineStories({
           subhead: "Direct teams.",
           items: [
             { title: "Enterprise", detail: "Self-hosted fleets.", meta: "Austin, TX" },
-            { title: "Pro credits", detail: "Team spend caps.", meta: "USD credits" },
+            { title: "Pro credits", detail: "Team spend caps.", meta: "Prepaid credits" },
             { title: "Security", detail: "ZDR and CMEK.", meta: "Audit logs" },
             { title: "Open source", detail: "Apache-2.0 repo.", meta: "GitHub" }
           ],

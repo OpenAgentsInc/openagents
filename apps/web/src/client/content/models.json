@@ -38,7 +38,7 @@
     },
     {
       "name": "Cloud TPU & Mesh",
-      "detail": "High-throughput hosted inference up to 3,238 tok/s with one OpenAI-compatible API key and prepaid USD credits."
+      "detail": "High-throughput hosted inference up to 3,238 tok/s with one OpenAI-compatible API key and prepaid credits."
     },
     {
       "name": "Local ($0.00)",
@@ -251,11 +251,11 @@
       "name": "OpenAgents Cloud Models",
       "category": "Cloud · Unified API",
       "primaryId": "openagents",
-      "tagline": "One OpenAI-compatible API key and prepaid USD credit balance routing across frontier Gemini 4 models and Psionic fleets.",
+      "tagline": "One OpenAI-compatible API key and prepaid credit balance routing across frontier Gemini 4 models and Psionic fleets.",
       "summary": "Use the auto-routed openagents model ID or pin a specific hosted Gemini 4 tier with 1M context, live per-turn USD usage accounting, and optional daily project budget caps.",
       "highlights": [
         { "label": "Context", "value": "1M tokens" },
-        { "label": "Billing", "value": "Prepaid USD credits" },
+        { "label": "Billing", "value": "Prepaid credits" },
         { "label": "Interface", "value": "OpenAI-compatible" }
       ],
       "actions": [

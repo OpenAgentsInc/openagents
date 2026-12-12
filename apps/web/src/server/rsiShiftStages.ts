@@ -327,7 +327,7 @@ export const appendCutoffChatTurnOnceEffect = (params: {
       reasonKind: params.cutoffDecision,
       monthlyCapUsdMicros: params.rec.spec.budget.monthlyCapUsdMicros,
       spentUsdMicros: params.spentUsdMicros,
-      totalGainsSummary: `RSI loop paused safely (${params.cutoffDecision}) at ${formatRsiUsdCredits(params.spentUsdMicros)} spend; top up USD credits or raise monthly cap to resume.`
+      totalGainsSummary: `RSI loop paused safely (${params.cutoffDecision}) at ${formatRsiUsdCredits(params.spentUsdMicros)} spend; top up credits or raise monthly cap to resume.`
     })
     return yield* Effect.gen(function* () {
       yield* params.sessionEvents!.ensureConversation(accountId, params.conversationId, {

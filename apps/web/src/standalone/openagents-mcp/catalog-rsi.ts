@@ -17,7 +17,7 @@ export const MCP_RSI_TOOLS: ReadonlyArray<McpToolDescriptor> = [
   {
     name: "rsi_onboard",
     description:
-      "Synthesize a sealed Dev/Confirm/Vault RSI benchmark (T1-T6), verify 403 holdout isolation across 4 non-colluding principals, run Day-Zero Null/CV calibration, and configure a Cloud USD Credit cap (`openagents.rsi_chat.onboard`).",
+      "Synthesize a sealed Dev/Confirm/Vault RSI benchmark (T1-T6), verify 403 holdout isolation across 4 non-colluding principals, run Day-Zero Null/CV calibration, and configure a Cloud credit cap (`openagents.rsi_chat.onboard`).",
     inputSchema: {
       type: "object",
       properties: {
@@ -31,11 +31,11 @@ export const MCP_RSI_TOOLS: ReadonlyArray<McpToolDescriptor> = [
         },
         monthly_cap_usd: {
           type: "number",
-          description: "Optional monthly Cloud USD Credit cap in dollars (e.g. 25 for $25.00)."
+          description: "Optional monthly Cloud credit cap in dollars (e.g. 25 for $25.00)."
         },
         monthly_cap_usd_micros: {
           type: "number",
-          description: "Optional monthly Cloud USD Credit cap in USD micros (e.g. 25000000 for $25.00)."
+          description: "Optional monthly Cloud credit cap in USD micros (e.g. 25000000 for $25.00)."
         },
         workspace_dir: { type: "string", description: "Optional workspace directory for local/hybrid shifts." },
         conversation_id: { type: "string", description: "Optional linked conversation ID." },
@@ -68,14 +68,14 @@ export const MCP_RSI_TOOLS: ReadonlyArray<McpToolDescriptor> = [
   {
     name: "rsi_start",
     description:
-      "Apply an optional monthly Cloud USD Credit cap and start a calibrated RSI loop's autonomous RRULE shift schedule (`openagents.rsi_chat.start`).",
+      "Apply an optional monthly Cloud credit cap and start a calibrated RSI loop's autonomous RRULE shift schedule (`openagents.rsi_chat.start`).",
     inputSchema: {
       type: "object",
       required: ["loop_id"],
       properties: {
         loop_id: { type: "string", description: "RSI loop ID or slug." },
-        monthly_cap_usd: { type: "number", description: "Optional monthly Cloud USD Credit cap in dollars." },
-        monthly_cap_usd_micros: { type: "number", description: "Optional monthly Cloud USD Credit cap in USD micros." },
+        monthly_cap_usd: { type: "number", description: "Optional monthly Cloud credit cap in dollars." },
+        monthly_cap_usd_micros: { type: "number", description: "Optional monthly Cloud credit cap in USD micros." },
         rrule: { type: "string", description: "Optional RRULE schedule override." },
         conversation_id: { type: "string" },
         scope: { type: "string", enum: ["account", "project", "team"] },
@@ -135,7 +135,7 @@ export const MCP_RSI_TOOLS: ReadonlyArray<McpToolDescriptor> = [
   {
     name: "rsi_status",
     description:
-      "Query live RSI loop Baseline -> Champion trajectory, Cloud USD Credit spend vs monthly cap, cutoff status, and verified promotion receipts (`openagents.rsi_chat.status`).",
+      "Query live RSI loop Baseline -> Champion trajectory, Cloud credit spend vs monthly cap, cutoff status, and verified promotion receipts (`openagents.rsi_chat.status`).",
     inputSchema: {
       type: "object",
       properties: {
@@ -198,7 +198,7 @@ export const MCP_RSI_TOOLS: ReadonlyArray<McpToolDescriptor> = [
   {
     name: "rsi_resume",
     description:
-      "Resume a paused RSI loop and return updated Cloud USD Credit telemetry (`openagents.rsi_chat.resume`).",
+      "Resume a paused RSI loop and return updated Cloud credit telemetry (`openagents.rsi_chat.resume`).",
     inputSchema: {
       type: "object",
       required: ["loop_id"],
@@ -230,14 +230,14 @@ export const MCP_RSI_TOOLS: ReadonlyArray<McpToolDescriptor> = [
   {
     name: "rsi_set_cap",
     description:
-      "Update an RSI loop's monthly Cloud USD Credit cap (`$XX.XX`) and optional reserve floor, auto-resuming if paused on monthly cutoff (`openagents.rsi_chat.set_cap`).",
+      "Update an RSI loop's monthly Cloud credit cap (`$XX.XX`) and optional reserve floor, auto-resuming if paused on monthly cutoff (`openagents.rsi_chat.set_cap`).",
     inputSchema: {
       type: "object",
       required: ["loop_id"],
       properties: {
         loop_id: { type: "string", description: "RSI loop ID or slug." },
-        monthly_cap_usd: { type: "number", description: "Monthly Cloud USD Credit cap in dollars (e.g. 50 for $50.00)." },
-        monthly_cap_usd_micros: { type: "number", description: "Monthly Cloud USD Credit cap in USD micros (e.g. 50000000)." },
+        monthly_cap_usd: { type: "number", description: "Monthly Cloud credit cap in dollars (e.g. 50 for $50.00)." },
+        monthly_cap_usd_micros: { type: "number", description: "Monthly Cloud credit cap in USD micros (e.g. 50000000)." },
         reserve_floor_usd_micros: { type: "number", description: "Optional account reserve floor in USD micros." },
         auto_resume: { type: "boolean", description: "Auto-resume when paused on monthly cutoff (default true)." },
         scope: { type: "string", enum: ["account", "project", "team"] },

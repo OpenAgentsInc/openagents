@@ -946,7 +946,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         supportsImages: true,
         supportsTools: true,
         supportsReasoning: true,
-        detailNote: "OpenAgents Cloud · USD credits"
+        detailNote: "OpenAgents Cloud · Credits"
       }
     }
 

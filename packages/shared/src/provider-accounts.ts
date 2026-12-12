@@ -353,7 +353,7 @@ export const makeManagedProviderAccount = (
   authKind: "managed_credits",
   backend: "first_party",
   executionScope: "cloud_and_local",
-  identitySummary: "OpenAgents USD Credits (zero-setup default)",
+  identitySummary: "OpenAgents Credits (zero-setup default)",
   availableModels: [...DEFAULT_PROVIDER_MODELS.openagents],
   status: "connected",
   updatedMs

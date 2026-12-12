@@ -400,7 +400,7 @@ export const renderSurgeryStudioPane = (
           h.div.class("oa-surgery-arm-strip").children(
             InlinePair(h, {
               primary: "Commission run",
-              muted: "USD credits · Gate 1–6 verified"
+              muted: "Credits · Gate 1–6 verified"
             }),
             Button(h, {
               size: "xs",

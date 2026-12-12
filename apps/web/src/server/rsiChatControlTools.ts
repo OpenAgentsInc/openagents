@@ -203,7 +203,7 @@ export const buildRsiChatControlToolSpecs = (
       name: "openagents.rsi_chat.onboard",
       version: 1,
       description:
-        "Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload (USD credits only).",
+        "Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload.",
       effect: "create",
       idempotency: "idempotency_key",
       inputSchema: objSchema([], {
@@ -534,7 +534,7 @@ export const buildRsiChatControlToolSpecs = (
       name: "openagents.rsi_chat.set_cap",
       version: 1,
       description:
-        "Update an RSI loop's monthly Cloud USD Credit cap via `openagents.guard.configure_cutoff` (auto-resuming if paused on monthly cap) and return updated status.",
+        "Update an RSI loop's monthly Cloud credit cap via `openagents.guard.configure_cutoff` (auto-resuming if paused on monthly cap) and return updated status.",
       effect: "manage",
       idempotency: "idempotency_key",
       inputSchema: objSchema(["loopId", "monthlyCapUsdMicros"], {
@@ -572,7 +572,7 @@ export const buildRsiChatControlToolSpecs = (
       name: "openagents.rsi_chat.status",
       version: 1,
       description:
-        "Query live RSI loop trajectory, USD credit spend vs monthly cap, and latest verified Champion promotion receipt (emitting `_card: 'rsi_promotion'` when a promotion exists).",
+        "Query live RSI loop trajectory, credit spend vs monthly cap, and latest verified Champion promotion receipt (emitting `_card: 'rsi_promotion'` when a promotion exists).",
       effect: "read",
       idempotency: "no_side_effects",
       inputSchema: objSchema(["loopId"], { loopId: { type: "string" } }),
@@ -697,7 +697,7 @@ export const buildRsiChatControlToolSpecs = (
       name: "openagents.rsi.guard.configure_cutoff",
       version: 1,
       description:
-        "Configure monthly Cloud USD Credit cap & reserve floor for an RSI loop by `loop_id` (auto-resuming when `paused_cutoff` and `auto_resume` is enabled).",
+        "Configure monthly Cloud credit cap & reserve floor for an RSI loop by `loop_id` (auto-resuming when `paused_cutoff` and `auto_resume` is enabled).",
       effect: "manage",
       idempotency: "idempotency_key",
       inputSchema: objSchema(["loop_id", "monthly_cap_usd_micros"], {

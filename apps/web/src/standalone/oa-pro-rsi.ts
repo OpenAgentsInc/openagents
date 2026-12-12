@@ -55,10 +55,10 @@ const printRsiUsage = (write: (s: string) => void) =>
       "  calibrate   Run Day-Zero Null/Oracle/CV calibration (--loop <id|slug> [--json])",
       "  start       Arm autonomous shift schedule (--loop <id|slug> [--cap-usd <dollars>] [--json])",
       "  run-shift   Execute one bounded 5-stage RSI shift (--loop <id|slug> [--workspace <dir>] [--json])",
-      "  status      Query RSI loop trajectory & Cloud USD Credit spend ([--loop <id|slug>] [--json])",
+      "  status      Query RSI loop trajectory & Cloud credit spend ([--loop <id|slug>] [--json])",
       "  pause       Pause autonomous RSI shifts (--loop <id|slug> [--json])",
       "  resume      Resume paused RSI shifts (--loop <id|slug> [--json])",
-      "  cap         Update monthly Cloud USD Credit cap (--loop <id|slug> --usd <dollars> [--json])",
+      "  cap         Update monthly Cloud credit cap (--loop <id|slug> --usd <dollars> [--json])",
       "  scorecard   Render auditable Markdown or JSON scorecard ([--loop <id|slug>] [--json])",
       ""
     ].join("\n")
@@ -82,7 +82,7 @@ const renderScorecardMarkdown = (card: Readonly<Record<string, unknown>>): strin
     `- **Slug:** \`${asString(card["slug"], "—")}\``,
     `- **Status:** \`${asString(card["status"], "ready")}\` (cutoff: \`${asString(card["cutoffDecision"], "ok")}\`)`,
     `- **Trajectory:** Baseline **${asString(card["baselineFormatted"], "—")}** -> Champion **${asString(card["championFormatted"], "—")}** (Net Gain: **${asString(card["netGainFormatted"], "+0.00%")}**)`,
-    `- **Cloud USD Credits:** **${asString(card["periodSpendUsd"], "$0.00")}** / **${asString(card["monthlyCapUsd"], "$25.00")}** (Reserve floor: **${asString(card["reserveFloorUsd"], "$5.00")}**)`,
+    `- **Cloud Credits:** **${asString(card["periodSpendUsd"], "$0.00")}** / **${asString(card["monthlyCapUsd"], "$25.00")}** (Reserve floor: **${asString(card["reserveFloorUsd"], "$5.00")}**)`,
     `- **Experiments:** ${String(card["experimentsCount"] ?? 0)} total · **Promotions:** ${String(card["promotionsCount"] ?? promos.length)}`,
     ""
   ]

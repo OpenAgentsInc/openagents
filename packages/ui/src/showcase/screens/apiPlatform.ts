@@ -358,7 +358,7 @@ export const ApiPlatformScreen = (
         ScreenLabel(h, "Balance"),
         h.div.class("oa-screen-balance").attrs({ "data-testid": "api-credit-balance" }).children(
           h.span.class("oa-screen-balance-value").children("$42.50"),
-          ScreenMeta(h, "USD credits")
+          ScreenMeta(h, "Credits")
         ),
         RowList(h, {
           label: "Credit summary",

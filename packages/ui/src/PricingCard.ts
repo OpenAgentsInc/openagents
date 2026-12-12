@@ -40,7 +40,7 @@ export interface PricingTierCardOptions<Msg> {
   readonly featured?: boolean | undefined
   /** Concise tier summary. At most 16 words. */
   readonly summary: string
-  /** Tabular price display, e.g. `$0`, `USD credits`, `Custom`. */
+  /** Tabular price display, e.g. `$0`, `Credits`, `Custom`. */
   readonly price: string
   /** Optional billing cadence beside price, e.g. `forever`, `pay as you go`. */
   readonly cadence?: string | undefined

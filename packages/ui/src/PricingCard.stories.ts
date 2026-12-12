@@ -24,8 +24,8 @@ export default defineStories({
   args: {
     name: control.text("Pro"),
     badge: control.text("Most popular"),
-    summary: control.text("Pay-as-you-go USD credits for cloud sandboxes."),
-    price: control.text("USD credits"),
+    summary: control.text("Pay-as-you-go credits for cloud sandboxes."),
+    price: control.text("Credits"),
     cadence: control.text("pay as you go"),
     ctaLabel: control.text("Get started"),
     featured: control.boolean(true),
@@ -57,7 +57,7 @@ export default defineStories({
           "Zero per-seat tax",
           "Ephemeral cloud sandboxes",
           "Multiplayer Slack agent",
-          "Monthly USD spend caps"
+          "Monthly spend caps"
         ],
         testId: "pricing-card"
       })

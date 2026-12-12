@@ -282,7 +282,7 @@ const buildPlaneInspector = (
           `${overview.onlineNodes} nodes online`,
           `${overview.hostedPylons} hosted Pylons`,
           "Under 5 ms preemption",
-          "USD credit payouts"
+          "Credit payouts"
         ]
       : [
           baseBullets[0] ?? "",
@@ -450,7 +450,7 @@ export const SwarmShowcasePage = Html.component({
                     muted: "BEP 52 Merkle"
                   }),
                   InlinePair(h, {
-                    primary: "USD credits",
+                    primary: "Credits",
                     muted: "NIP-XP rewards"
                   })
                 )

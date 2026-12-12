@@ -254,7 +254,7 @@ const parseRsiCapArguments = (
 export const resolveRsiSlashPrompt = (rawArgs: string): string => {
   const args = rawArgs.trim()
   if (args.length === 0) {
-    return "Start guided OpenAgents RSI onboarding for this project: inspect attached repos or context, propose a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration, and present a Cloud USD Credit cap card ($5.00 reserve floor)."
+    return "Start guided OpenAgents RSI onboarding for this project: inspect attached repos or context, propose a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration, and present a Cloud credit cap card ($5.00 reserve floor)."
   }
   const tokens = args.split(/\s+/)
   const sub = (tokens[0] ?? "").toLowerCase()
@@ -262,8 +262,8 @@ export const resolveRsiSlashPrompt = (rawArgs: string): string => {
 
   if (sub === "status") {
     return rest.length > 0
-      ? `Check RSI loop status, Confirm trajectory, and Cloud USD Credit spend for \`${rest}\` (\`openagents.rsi.status\`).`
-      : "Check active RSI loop status, Confirm trajectory, and Cloud USD Credit spend for this project (`openagents.rsi.status`)."
+      ? `Check RSI loop status, Confirm trajectory, and Cloud credit spend for \`${rest}\` (\`openagents.rsi.status\`).`
+      : "Check active RSI loop status, Confirm trajectory, and Cloud credit spend for this project (`openagents.rsi.status`)."
   }
   if (sub === "pause") {
     return rest.length > 0
@@ -286,12 +286,12 @@ export const resolveRsiSlashPrompt = (rawArgs: string): string => {
       const targetDesc = parsedCap.loopRef
         ? `RSI loop \`${parsedCap.loopRef}\``
         : "this RSI loop"
-      return `Update the monthly Cloud USD Credit cap for ${targetDesc} to ${parsedCap.capFormatted} (${parsedCap.capUsdMicros} USD-micros, keeping the $5.00 account reserve floor).`
+      return `Update the monthly Cloud credit cap for ${targetDesc} to ${parsedCap.capFormatted} (${parsedCap.capUsdMicros} USD-micros, keeping the $5.00 account reserve floor).`
     }
     return `${RSI_SLASH_USAGE_HINT}.`
   }
 
-  return `Recursively self-improve: ${args}\nSynthesize and seal a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration (Null, Baseline, CV, Confirm 403), and present a Cloud USD Credit cap card ($5.00 reserve floor) before starting.`
+  return `Recursively self-improve: ${args}\nSynthesize and seal a 3-split Dev/Confirm/Vault benchmark, run Day-Zero calibration (Null, Baseline, CV, Confirm 403), and present a Cloud credit cap card ($5.00 reserve floor) before starting.`
 }
 
 export const parseRsiSlashCommand = (

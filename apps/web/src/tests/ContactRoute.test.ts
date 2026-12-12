@@ -178,7 +178,7 @@ describe("Public /contact page & POST /api/contact", () => {
             firstName: "Grace",
             email: "grace@example.com",
             topic: "pro",
-            message: "Checking Pro USD credit spend caps."
+            message: "Checking Pro credit spend caps."
           }).toString()
         })
       )

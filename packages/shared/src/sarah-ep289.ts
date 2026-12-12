@@ -154,13 +154,13 @@ export const SARAH_EP289_KNOWLEDGE_FACTS: ReadonlyArray<SarahEp289KnowledgeFact>
     id: "unified-local-cloud-switch",
     category: "local_vs_cloud",
     title: "Unified OpenAgents: Local (Agent Q) | Cloud (One Router)",
-    badge: "LOCAL $0.00 · CLOUD USD",
+    badge: "LOCAL $0.00 · CLOUD CREDITS",
     summary:
       "You talk to one OpenAgents identity with a single inline `Local | Cloud` execution switch — zero model, harness, or effort pickers upfront.",
     keyFacts: [
       "`OpenAgents · Local` runs Agent Q (`Qwen4-35B-A3B` / `Q-Inkling` / `Olmicro` on Psionic, Fast-Path `R0–R2` `< 15 ms`, Class-E cores) at `$0.00` offline with fail-closed `#authority mode-authority.coax` egress walls.",
       "`OpenAgents · Cloud` runs One Router (`gemini-decision-1 -> elephant-1 -> mammoth-1`) dispatching across Cloud Boat sandboxes, Pro Projects/Memory/Operators, Test-Time Plugins, RSI loops, and enrolled local Pylon hosts.",
-      "All v1.0 Cloud metering and plugin usage payouts use plain USD credits (`$10.00`, `$25.00`) with a protected `$5.00` chat reserve floor."
+      "All v1.0 Cloud metering and plugin usage payouts use prepaid credits (`$10.00`, `$25.00`) with a protected `$5.00` chat reserve floor."
     ],
     routeHref: "/chat",
     keywords: [
@@ -212,7 +212,7 @@ export const SARAH_EP289_KNOWLEDGE_FACTS: ReadonlyArray<SarahEp289KnowledgeFact>
       "When you ask OpenAgents for a capability it doesn't yet have (like 'Turn my meeting notes into Linear tickets'), it drafts a typed plugin and eval suite on the spot, runs sandboxed tests, and promotes verified plugins to the shared registry.",
     keyFacts: [
       "Lifecycle (`NIP-CAP -> NIP-EVAL -> Ch 274 Quarantine -> NIP-EXT`): draft plugin contract + positive/negative rules -> execute isolated zero-host-FS eval grant -> verify `100%` eval pass & zero secret leaks -> register live.",
-      "Once promoted, every OpenAgents surface can invoke the plugin immediately, and creators earn USD credit revenue shares on paid plugin runs.",
+      "Once promoted, every OpenAgents surface can invoke the plugin immediately, and creators earn credit revenue shares on paid plugin runs.",
       "Try it live in the `Plugins (Test-Time)` tab right here on `/sarah`."
     ],
     routeHref: null,
@@ -237,11 +237,11 @@ export const SARAH_EP289_KNOWLEDGE_FACTS: ReadonlyArray<SarahEp289KnowledgeFact>
     title: "Recursive Self-Improvement (RSI) as a Service",
     badge: "LIVE AT /RSI",
     summary:
-      "Define any agent, router, UI, or code benchmark in plain English (`/rsi`, `oa-pro rsi`, SDK, or MCP), cap monthly spend in Cloud USD Credits, and let autonomous background shifts promote only zero-regression winners.",
+      "Define any agent, router, UI, or code benchmark in plain English (`/rsi`, `oa-pro rsi`, SDK, or MCP), cap monthly credit spend, and let autonomous background shifts promote only zero-regression winners.",
     keyFacts: [
       "Seals a 3-way `Train / Val / Confirm` benchmark (`403` holdout firewall) so candidate mutations can never peek at or overfit the final exam.",
       "Dogfood Runs #1–#3 on OpenAgents itself cut UI bloat words by `-92.3%` (`183 -> 14`), lifted One Router & Slack Operator blind Confirm accuracy to `100%`, and calibrated Sarah's Episode 289 launch.",
-      "Enforces 4 automatic USD tripwires, protects your last `$5.00` for normal chat, and auto-resumes when credits are topped up."
+      "Enforces 4 automatic spend tripwires, protects your last `$5.00` for normal chat, and auto-resumes when credits are topped up."
     ],
     routeHref: "/rsi",
     keywords: [
@@ -659,7 +659,7 @@ export function renderSarahEp289BriefMarkdown(options: {
     "",
     `- **Session Reference:** \`${options.prospectRef}\``,
     `- **Generated:** ${ts}`,
-    `- **Active Mode:** ${options.executionMode === "local" ? "OpenAgents · Local (Agent Q · $0.00)" : "OpenAgents · Cloud (One Router · USD Credits)"}`,
+    `- **Active Mode:** ${options.executionMode === "local" ? "OpenAgents · Local (Agent Q · $0.00)" : "OpenAgents · Cloud (One Router · Credits)"}`,
     ""
   ]
   if (options.latestReceipt) {

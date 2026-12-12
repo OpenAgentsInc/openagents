@@ -20,6 +20,6 @@ export const HOME_FEATURES: ReadonlyArray<HomeFeature> = [
   { thing: "Chat", value: "reasoning and tools, streamed live" },
   { thing: "Every device", value: "one session, synced live" },
   { thing: "Local or cloud", value: "your folders or cloud sandboxes" },
-  { thing: "Usage", value: "USD balance and per-model spend" },
+  { thing: "Usage", value: "credit balance and per-model spend" },
   { thing: "Open source", value: "Apache-2.0, on GitHub" }
 ]

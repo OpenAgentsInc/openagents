@@ -132,7 +132,7 @@ Log in at [${o}/login](${o}/login), open **Settings → API keys**, and create a
 export OPENAGENTS_API_KEY="oa_live_..."
 \`\`\`
 
-New accounts can add pay-as-you-go USD credits under **Billing**, or run models locally for \`$0.00\` with no account required.
+New accounts can add pay-as-you-go credits under **Billing**, or run models locally for \`$0.00\` with no account required.
 
 ## 2. Run your first completion
 
@@ -498,13 +498,13 @@ curl -sS -X POST ${o}/mcp \\
     navLabel: "API Keys & Credits",
     group: "Platform",
     description:
-      "Create and revoke scoped API keys, configure USD credit balances, and enforce per-project spending budgets.",
+      "Create and revoke scoped API keys, configure credit balances, and enforce per-project spending budgets.",
     schemaType: "TechArticle",
     keywords: ["api keys", "credits", "billing", "usd", "budgets", "scopes", "revoke"],
     layout: "docs",
     bodyMarkdown: (o) => `# API Keys & Credits
 
-Manage scoped credentials and pay-as-you-go USD credits for hosted inference, cloud sandboxes, and team workspaces.
+Manage scoped credentials and pay-as-you-go credits for hosted inference, cloud sandboxes, and team workspaces.
 
 ## Key scopes
 
@@ -514,9 +514,9 @@ Create separate keys for local development, CI pipelines, and production service
 - **Workspace read/write** — Conversations, projects, memory ledger, and cloud sandboxes.
 - **Admin** — Key creation, team membership, and daily project budget caps.
 
-## USD credit metering
+## Credit metering
 
-Hosted inference and cloud sandboxes draw from your prepaid USD credit balance. Every completion response includes exact token counts and USD spend so you can reconcile usage per model and tag.
+Hosted inference and cloud sandboxes draw from your prepaid credit balance. Every completion response includes exact token counts and spend so you can reconcile usage per model and tag.
 
 - Set optional daily USD caps per project or per key to prevent runaway loops.
 - Top up credits any time from [${o}/settings](${o}/settings) or review plan tiers on [${o}/pricing](${o}/pricing).

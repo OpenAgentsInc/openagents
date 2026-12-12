@@ -392,19 +392,19 @@ Back to router: [\`${o}/AGENTS.md\`](${o}/AGENTS.md)
     path: "/agents/rsi.md",
     title: "Recursive Self-Improvement as a Service (OpenAgents RSI)",
     summary:
-      "Turnkey `/rsi`, `oa-pro rsi`, MCP `rsi_*`, and `@openagentsinc/workspace-sdk` (`sdk.rsi.*` & `sdk.surgery.*`) over sealed `Dev / Confirm / Vault` benchmarks in Cloud USD Credits.",
+      "Turnkey `/rsi`, `oa-pro rsi`, MCP `rsi_*`, and `@openagentsinc/workspace-sdk` (`sdk.rsi.*` & `sdk.surgery.*`) over sealed `Dev / Confirm / Vault` benchmarks in Cloud credits.",
     body: (origin) => {
       const o = cleanOrigin(origin)
       return `# Recursive Self-Improvement as a Service (OpenAgents RSI)
 
-Run calibrated 5-rung autonomous hillclimbing loops across repositories, coding agents, support/ops playbooks, company operators, browser workflows, and sovereign Psionic LoRAs, metered strictly in Cloud USD Credits (\`1 USD = 1_000_000\` USD-micros).
+Run calibrated 5-rung autonomous hillclimbing loops across repositories, coding agents, support/ops playbooks, company operators, browser workflows, and sovereign Psionic LoRAs, metered in Cloud credits (\`1 USD = 1_000_000\` USD-micros).
 
 ## Safety & Spend Rules
-- **USD credits only:** All RSI budgets, cycle estimates, and ledgers use Cloud USD Credits (\`monthly_cap_usd_micros\`) with a protected \`$5.00\` (\`5000000\` USD-micros) account reserve floor kept untouched for interactive chat.
-- **Confirm before paid shifts:** Present the Day-Zero calibration receipt and monthly USD cap before arming \`openagents.rsi.start\` / \`oa-pro rsi start\`.
+- **Prepaid credits:** All RSI budgets, cycle estimates, and ledgers use Cloud credits (\`monthly_cap_usd_micros\`) with a protected \`$5.00\` (\`5000000\` USD-micros) account reserve floor kept untouched for interactive chat.
+- **Confirm before paid shifts:** Present the Day-Zero calibration receipt and monthly credit cap before arming \`openagents.rsi.start\` / \`oa-pro rsi start\`.
 - **Sealed holdouts & zero raw secrets:** Never read \`Confirm\` or \`Vault\` holdout splits from \`proposer\` or \`explorer\` principals (\`403 Forbidden\`), and never inject raw GitHub/API tokens into candidate sandboxes.
 
-## 1. Detect — Check Cloud USD Credits, Tag Spend & Existing Loops
+## 1. Detect — Check Cloud Credits, Tag Spend & Existing Loops
 
 \`\`\`sh
 oa-pro rsi status --json
@@ -450,7 +450,7 @@ Seven first-class MCP tools exposed on \`openagents-mcp\` (\`tools/list\` & \`to
 - \`rsi_run_shift\` — Trigger an immediate bounded 5-rung shift with DSE 6-invariant verification
 - \`rsi_status\` — Inspect champion score, calibration receipt, USD spend, and promoted wins
 - \`rsi_pause\` / \`rsi_resume\` — Pause or resume shifts without losing ledger state
-- \`rsi_set_cap\` — Adjust monthly Cloud USD Credit cap (\`monthly_cap_usd_micros\`)
+- \`rsi_set_cap\` — Adjust monthly Cloud credit cap (\`monthly_cap_usd_micros\`)
 
 ### Surface D — TypeScript & Python \`@openagentsinc/workspace-sdk\` (\`sdk.rsi.*\` & \`sdk.surgery.*\`)
 \`\`\`ts
@@ -533,7 +533,7 @@ Canonical setup and steering manual for coding agents (Antigravity, Claude Code,
 
 ## Safety & Cost Rules (Read First)
 
-1. **Two-Track Local-first (\`$0.00\`, zero auth):** **Local** is the default track — Agent Q (\`agent-q/agent-q\` on \`psionic-qwen4-serve\`), local projects, memory, audio transcripts, and PQ vault run offline with no account and no cloud credits. **Pro** is opt-in, billed in USD credits with consent-gated sync (\`POST /api/sync/promote\`). Never force login or paid cloud actions unless the user asks.
+1. **Two-Track Local-first (\`$0.00\`, zero auth):** **Local** is the default track — Agent Q (\`agent-q/agent-q\` on \`psionic-qwen4-serve\`), local projects, memory, audio transcripts, and PQ vault run offline with no account and no cloud credits. **Pro** is opt-in, billed in prepaid credits with consent-gated sync (\`POST /api/sync/promote\`). Never force login or paid cloud actions unless the user asks.
 2. **Never leak secrets:** Never echo \`bearerToken\` from \`~/.openagents/desktop-control.json\`, \`OA_DESKTOP_TOKEN\`, or \`oat1_\` GPU tunnel invites into chat, logs, or commits. Pass \`oat1_\` invites via \`--infer-invite-stdin\` only.
 3. **Confirm paid spend & browser auth:** Ask before provisioning paid cloud GPU VMs, invoking metered external APIs, or opening interactive OAuth login (\`${o}/login\`).
 4. **Safe \`agy\` probes:** Prefix diagnostic \`agy\` CLI checks with \`SSH_CONNECTION=1\` so macOS \`open\` never hijacks the user's browser.

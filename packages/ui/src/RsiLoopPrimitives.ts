@@ -555,7 +555,7 @@ export const RsiOnboardingCalibrationCard = <Msg = never>(
           h.div
             .attrs({
               role: "group",
-              "aria-label": "Monthly USD credit cap",
+              "aria-label": "Monthly credit cap",
               "data-testid": "rsi-cal-cap-selector"
             })
             .class("flex flex-wrap items-center gap-1.5")
@@ -699,7 +699,7 @@ const formatCutoffReasonText = (
         thresholdUsdMicros ?? DEFAULT_RSI_RESERVE_FLOOR_MICROS
       )} reserve floor reached`
     case "credit_exhausted":
-      return "USD credits exhausted"
+      return "Credits exhausted"
     case "failure_streak":
       return "Paused after verifier errors"
   }
@@ -1338,7 +1338,7 @@ export const RsiChatInfoSection = <Msg = never>(
         h.div
           .attrs({
             role: "progressbar",
-            "aria-label": "Monthly RSI USD credit spend",
+            "aria-label": "Monthly RSI credit spend",
             "aria-valuemin": "0",
             "aria-valuemax": "100",
             "aria-valuenow": String(Math.round(meter.clampedPct)),

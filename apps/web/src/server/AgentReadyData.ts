@@ -96,7 +96,7 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
     mdPath: "/pricing.md",
     title: "OpenAgents Pricing",
     description:
-      "Free / Local ($0 Apache-2.0), Pro USD credits, and Enterprise self-hosted fleets.",
+      "Free / Local ($0 Apache-2.0), Pro credits, and Enterprise self-hosted fleets.",
     schemaType: "Offer",
     keywords: [
       "pricing",
@@ -191,9 +191,9 @@ You are responsible for safeguarding your account credentials, OAuth tokens, API
 
 You agree not to use OpenAgents cloud sandboxes, APIs, or MCP servers to conduct unauthorized intrusion testing, distribute malware, abuse shared compute infrastructure, circumvent rate limits, or violate applicable law.
 
-## 4. USD credits and billing
+## 4. Credits and billing
 
-Hosted cloud usage is billed against USD credit balances in accordance with our published [Pricing](${o}/pricing). OpenAgents may enforce rate limits and credit guardrails to protect service reliability and prevent unintended spend.
+Hosted cloud usage is billed against credit balances in accordance with our published [Pricing](${o}/pricing). OpenAgents may enforce rate limits and credit guardrails to protect service reliability and prevent unintended spend.
 
 ## 5. Ownership of your work
 
@@ -334,7 +334,7 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 - [Documentation](${o}/docs) ([Markdown](${o}/docs.md)) — Quickstart, architecture, CLI/SDK, and guides
 - [MCP 2026-07-28 Reference](${o}/docs/mcp) ([Markdown](${o}/docs/mcp.md)) — Control Plane MCP, Progressive Gateway, OAuth 2.1
 - [Control Plane REST API](${o}/docs/api) ([Markdown](${o}/docs/api.md)) — \`/api/v1/\`, RFC 9457 errors, rate limits
-- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — \$0 open-source Local track and pay-as-you-go Pro USD credits
+- [Pricing](${o}/pricing) ([Markdown](${o}/pricing.md)) — \$0 open-source Local track and pay-as-you-go Pro credits
 - [Privacy](${o}/privacy) · [Terms](${o}/terms)
 
 ## Modular documentation indexes
@@ -372,13 +372,13 @@ export const buildDocsLlmsTxt = (origin: string): string => {
 - [Confidential Cloud](${o}/docs/models/confidential-cloud.md) — Intel TDX + NVIDIA H100 CC attestation and VRAM zeroing
 - [MCP 2026-07-28 Reference](${o}/docs/mcp.md) — Streamable HTTP \`/mcp\`, Progressive Gateway \`/mcp/gateway\`, OAuth 2.1 scopes
 - [Control Plane REST API Reference](${o}/docs/api.md) — \`/api/v1/\` versioning, deprecation, rate limits, RFC 9457 errors
-- [API Keys & Credits](${o}/docs/api-keys.md) — Scoped keys, USD credit metering, and daily budgets
+- [API Keys & Credits](${o}/docs/api-keys.md) — Scoped keys, credit metering, and daily budgets
 - [Desktop & CLI](${o}/docs/desktop.md) — macOS/Windows/Linux installers, local Agent Q, and \`oa-desktop\` CLI
 - [Sandboxes & Projects](${o}/docs/sandboxes.md) — Cloud Linux sandboxes, multi-repo Projects, and live sync
 - [For agents](${o}/docs/agents.md) — Programmatic Markdown mirrors, \`llms.txt\`, discovery catalogs, MCP, REST, NLWeb \`/ask\`, and WebMCP
 - [AGENTS.md & playbooks](${o}/docs/agents/agents-md.md) — Canonical \`/AGENTS.md\` router and all seven \`/agents/*.md\` playbooks
 - [Agent Authentication Walkthrough](${o}/auth.md) — RFC 9728, RFC 8414, \`agent_auth\`, Bearer tokens, revocation
-- [Pricing & USD Credits](${o}/pricing.md) — Open-source BYOK and cloud credit metering
+- [Pricing & Credits](${o}/pricing.md) — Open-source BYOK and cloud credit metering
 
 ## Machine-readable specs
 
@@ -1131,7 +1131,7 @@ export const buildOpenApiSpec = (origin: string) => {
       { name: "Auth", description: "Session inspection, token exchange, refresh, revocation, and logout." },
       { name: "Conversations", description: "Versioned (/api/v1/) conversations, turns, events, and SSE streams." },
       { name: "Workspace", description: "Tenant-authorized workspace tree, file, and diff inspection." },
-      { name: "Usage", description: "Account usage summary and active USD credit status." },
+      { name: "Usage", description: "Account usage summary and active credit status." },
       { name: "Briefings", description: "Daily high-signal briefings and source subscriptions." },
       { name: "Projects", description: "Multi-repo Projects v2 workspaces, teams, and environments." },
       { name: "Desktop", description: "Connected personal workstation hosts and delegated execution." },
@@ -1174,7 +1174,7 @@ export const buildOpenApiSpec = (origin: string) => {
           operationId: "getCurrentAuthSession",
           tags: ["Auth"],
           summary: "Get current authenticated principal",
-          description: "Returns the authenticated account identity, login state, admin flag, auth mode, WorkOS flag, GitHub connection state, and active USD credits summary.",
+          description: "Returns the authenticated account identity, login state, admin flag, auth mode, WorkOS flag, GitHub connection state, and active credits summary.",
           security: [{}, { BearerAuth: [] }],
           responses: {
             "200": {
@@ -1442,12 +1442,12 @@ export const buildOpenApiSpec = (origin: string) => {
         get: {
           operationId: "getUsageSummaryV1",
           tags: ["Usage"],
-          summary: "Get account usage and USD credits summary",
-          description: "Returns daily/monthly token and USD spend metrics, active USD credit balance, nearest credit expiry, plan status, and active run count.",
+          summary: "Get account usage and credits summary",
+          description: "Returns daily/monthly token and spend metrics, active credit balance, nearest credit expiry, plan status, and active run count.",
           security: [{ BearerAuth: [] }],
           responses: {
             "200": {
-              description: "Usage and USD credits summary",
+              description: "Usage and credits summary",
               headers: standardRateHeaders,
               content: {
                 "application/json": {
@@ -1463,12 +1463,12 @@ export const buildOpenApiSpec = (origin: string) => {
         get: {
           operationId: "getCreditsStatus",
           tags: ["Usage"],
-          summary: "Get account USD credit balance and Pro plan status",
-          description: "Returns the authenticated account's active USD credit balance, plan tier, and credit grant status.",
+          summary: "Get account credit balance and Pro plan status",
+          description: "Returns the authenticated account's active credit balance, plan tier, and credit grant status.",
           security: [{ BearerAuth: [] }],
           responses: {
             "200": {
-              description: "Account USD credits status",
+              description: "Account credits status",
               headers: standardRateHeaders,
               content: {
                 "application/json": {
@@ -1484,7 +1484,7 @@ export const buildOpenApiSpec = (origin: string) => {
         get: {
           operationId: "listCreditsLedger",
           tags: ["Usage"],
-          summary: "List append-only account USD credit ledger entries",
+          summary: "List append-only account credit ledger entries",
           description: "Returns paginated credit grants and turn debits recorded atomically alongside account balance updates.",
           security: [{ BearerAuth: [] }],
           parameters: [
@@ -1503,7 +1503,7 @@ export const buildOpenApiSpec = (origin: string) => {
           ],
           responses: {
             "200": {
-              description: "Paginated USD credit ledger entries",
+              description: "Paginated credit ledger entries",
               headers: standardRateHeaders,
               content: {
                 "application/json": {

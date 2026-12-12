@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
 import os from "node:os";
-// src/standalone/env-utils.ts
+// apps/web/src/standalone/env-utils.ts
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var parseJsonSafe = (raw) => {
 	try {
@@ -33,7 +33,7 @@ var parseEnvFile = (filePath) => {
 	} catch {}
 	return out;
 };
-// src/standalone/openagents-mcp/catalog-projects.ts
+// apps/web/src/standalone/openagents-mcp/catalog-projects.ts
 var MCP_PROJECT_TOOLS = [
 	{
 		name: "list_projects",
@@ -1183,7 +1183,7 @@ var MCP_PROJECT_TOOLS = [
 		}
 	}
 ];
-// src/standalone/openagents-mcp/catalog-rsi.ts
+// apps/web/src/standalone/openagents-mcp/catalog-rsi.ts
 var RSI_MCP_TOOL_NAMES = [
 	"rsi_onboard",
 	"rsi_start",
@@ -1196,7 +1196,7 @@ var RSI_MCP_TOOL_NAMES = [
 var MCP_RSI_TOOLS = [
 	{
 		name: "rsi_onboard",
-		description: "Synthesize a sealed Dev/Confirm/Vault RSI benchmark (T1-T6), verify 403 holdout isolation across 4 non-colluding principals, run Day-Zero Null/CV calibration, and configure a Cloud USD Credit cap (`openagents.rsi_chat.onboard`).",
+		description: "Synthesize a sealed Dev/Confirm/Vault RSI benchmark (T1-T6), verify 403 holdout isolation across 4 non-colluding principals, run Day-Zero Null/CV calibration, and configure a Cloud credit cap (`openagents.rsi_chat.onboard`).",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -1218,11 +1218,11 @@ var MCP_RSI_TOOLS = [
 				},
 				monthly_cap_usd: {
 					type: "number",
-					description: "Optional monthly Cloud USD Credit cap in dollars (e.g. 25 for $25.00)."
+					description: "Optional monthly Cloud credit cap in dollars (e.g. 25 for $25.00)."
 				},
 				monthly_cap_usd_micros: {
 					type: "number",
-					description: "Optional monthly Cloud USD Credit cap in USD micros (e.g. 25000000 for $25.00)."
+					description: "Optional monthly Cloud credit cap in USD micros (e.g. 25000000 for $25.00)."
 				},
 				workspace_dir: {
 					type: "string",
@@ -1275,7 +1275,7 @@ var MCP_RSI_TOOLS = [
 	},
 	{
 		name: "rsi_start",
-		description: "Apply an optional monthly Cloud USD Credit cap and start a calibrated RSI loop's autonomous RRULE shift schedule (`openagents.rsi_chat.start`).",
+		description: "Apply an optional monthly Cloud credit cap and start a calibrated RSI loop's autonomous RRULE shift schedule (`openagents.rsi_chat.start`).",
 		inputSchema: {
 			type: "object",
 			required: ["loop_id"],
@@ -1286,11 +1286,11 @@ var MCP_RSI_TOOLS = [
 				},
 				monthly_cap_usd: {
 					type: "number",
-					description: "Optional monthly Cloud USD Credit cap in dollars."
+					description: "Optional monthly Cloud credit cap in dollars."
 				},
 				monthly_cap_usd_micros: {
 					type: "number",
-					description: "Optional monthly Cloud USD Credit cap in USD micros."
+					description: "Optional monthly Cloud credit cap in USD micros."
 				},
 				rrule: {
 					type: "string",
@@ -1382,7 +1382,7 @@ var MCP_RSI_TOOLS = [
 	},
 	{
 		name: "rsi_status",
-		description: "Query live RSI loop Baseline -> Champion trajectory, Cloud USD Credit spend vs monthly cap, cutoff status, and verified promotion receipts (`openagents.rsi_chat.status`).",
+		description: "Query live RSI loop Baseline -> Champion trajectory, Cloud credit spend vs monthly cap, cutoff status, and verified promotion receipts (`openagents.rsi_chat.status`).",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -1467,7 +1467,7 @@ var MCP_RSI_TOOLS = [
 	},
 	{
 		name: "rsi_resume",
-		description: "Resume a paused RSI loop and return updated Cloud USD Credit telemetry (`openagents.rsi_chat.resume`).",
+		description: "Resume a paused RSI loop and return updated Cloud credit telemetry (`openagents.rsi_chat.resume`).",
 		inputSchema: {
 			type: "object",
 			required: ["loop_id"],
@@ -1512,7 +1512,7 @@ var MCP_RSI_TOOLS = [
 	},
 	{
 		name: "rsi_set_cap",
-		description: "Update an RSI loop's monthly Cloud USD Credit cap (`$XX.XX`) and optional reserve floor, auto-resuming if paused on monthly cutoff (`openagents.rsi_chat.set_cap`).",
+		description: "Update an RSI loop's monthly Cloud credit cap (`$XX.XX`) and optional reserve floor, auto-resuming if paused on monthly cutoff (`openagents.rsi_chat.set_cap`).",
 		inputSchema: {
 			type: "object",
 			required: ["loop_id"],
@@ -1523,11 +1523,11 @@ var MCP_RSI_TOOLS = [
 				},
 				monthly_cap_usd: {
 					type: "number",
-					description: "Monthly Cloud USD Credit cap in dollars (e.g. 50 for $50.00)."
+					description: "Monthly Cloud credit cap in dollars (e.g. 50 for $50.00)."
 				},
 				monthly_cap_usd_micros: {
 					type: "number",
-					description: "Monthly Cloud USD Credit cap in USD micros (e.g. 50000000)."
+					description: "Monthly Cloud credit cap in USD micros (e.g. 50000000)."
 				},
 				reserve_floor_usd_micros: {
 					type: "number",
@@ -1574,7 +1574,7 @@ var MCP_RSI_TOOLS = [
 		}
 	}
 ];
-// src/standalone/openagents-mcp/catalog-core.ts
+// apps/web/src/standalone/openagents-mcp/catalog-core.ts
 var LATEST_PROTOCOL_VERSION = "2026-07-28";
 var SUPPORTED_PROTOCOL_VERSIONS = [
 	"2026-07-28",
@@ -2042,7 +2042,7 @@ var MCP_PROMPTS = [
 		}]
 	}
 ];
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
 var pipeArguments = (self, args) => {
 	let ret = self;
 	for (let i = 0; i < args.length; i++) ret = args[i](ret);
@@ -2056,7 +2056,7 @@ var Class$2 = function() {
 	PipeableBase.prototype = Prototype$1;
 	return PipeableBase;
 }();
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
 var dual = function(arity, body) {
 	switch (arity) {
 		case 0:
@@ -2107,7 +2107,7 @@ function memoizeIdempotent(f) {
 		return result;
 	};
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
 var errorSiteKeys = [
 	"line",
 	"column",
@@ -2153,15 +2153,15 @@ var addBackEdge = () => {
 var hashCache = new WeakMap();
 var mix = (h) => {
 	h ^= h >>> 16;
-	h = Math.imul(h, 2246822507);
+	h = Math.imul(h, 0x85ebca6b);
 	h ^= h >>> 13;
-	h = Math.imul(h, 3266489909);
+	h = Math.imul(h, 0xc2b2ae35);
 	return h ^ h >>> 16;
 };
-var combine$1 = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
+var combine$1 = (self, b) => mix(Math.imul(self, 0x9e3779b1) + Math.imul(b, 0x85ebca6b));
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
 var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
 var symbol$1 = "~effect/Hash";
 var hash = (self) => {
 	switch (typeof self) {
@@ -2213,7 +2213,7 @@ var random$1 = (self) => {
 	return h;
 };
 var combine = dual(2, combine$1);
-var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
+var optimize = (n) => n & 0xbfffffff | n >>> 1 & 0x40000000;
 var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
 var float64 = new DataView(new ArrayBuffer(8));
 var number$1 = (n) => {
@@ -2250,7 +2250,7 @@ var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
 var hashSetElement = (element) => combine$1(setSeed, hash(element));
 var randomHashCache = new WeakMap();
 var visitedObjects = new WeakSet();
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
 var symbol = "~effect/Equal";
 function equals$1() {
 	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
@@ -2384,7 +2384,7 @@ var entryHash = (entry) => hash(entry[0]);
 var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
 var isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
 var asEquivalence = () => equals$1;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
 function ownEnumerableKeys(self) {
 	const keys = Object.keys(self);
 	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
@@ -2406,7 +2406,7 @@ function assignProperties(self, source) {
 	}
 	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
 function isString$1(input) {
 	return typeof input === "string";
 }
@@ -2435,7 +2435,7 @@ function isObjectKeyword(input) {
 	return typeof input === "object" && input !== null || isFunction(input);
 }
 var hasProperty = dual(2, hasProperty$1);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
 var symbolRedactable = Symbol.for("~effect/Redactable");
 var isRedactable = (u) => hasProperty(u, symbolRedactable);
 function redact$2(u) {
@@ -2456,7 +2456,7 @@ var emptyContext$1 = {
 		return pipeArguments(this, arguments);
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
 function format$1(input, options) {
 	const space = options?.space ?? 0;
 	const ancestors = new WeakSet();
@@ -2539,7 +2539,7 @@ function safeGet(input, key) {
 		return "[property access threw]";
 	}
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
 var NodeInspectSymbol = Symbol.for("nodejs.util.inspect.custom");
 var toJson = (input) => {
 	try {
@@ -2570,7 +2570,7 @@ var Class$1 = class {
 		return format$1(this.toJSON());
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
 var isStackTraceLimitWritable = () => {
 	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
 	if (desc === void 0) return Object.isExtensible(Error);
@@ -2581,7 +2581,7 @@ var getStackTraceLimit = () => Error.stackTraceLimit;
 var setStackTraceLimit = (value) => {
 	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
 var SingleShotGen = class {
 	constructor(self) {
 		this.value = self;
@@ -2617,7 +2617,7 @@ var pickInternalCall = () => {
 	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
 };
 var internalCall = pickInternalCall();
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
 var EffectTypeId = `~effect/Effect`;
 var ExitTypeId = `~effect/Exit`;
 var effectVariance = {
@@ -2970,12 +2970,12 @@ var done$2 = (value) => {
 	if (value === void 0) return doneVoid;
 	return exitFail(Done(value));
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effectable.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effectable.js
 var Prototype = (options) => makePrimitiveProto({
 	op: options.label,
 	[evaluate]: options.evaluate
 });
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
 var SchedulerKey = "effect/Scheduler";
 var MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
 var PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
@@ -3000,7 +3000,7 @@ var fiberCachedKeys = new Set([
 	MaxOpsBeforeYieldKey,
 	PreventSchedulerYieldKey
 ]);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equivalence.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equivalence.js
 var make$21 = (isEquivalent) => (self, that) => self === that || isEquivalent(self, that);
 var isStrictEquivalent = (x, y) => x === y;
 var strictEqual = () => isStrictEquivalent;
@@ -3018,7 +3018,7 @@ function Array_(item) {
 		return true;
 	});
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
 var TypeId$30 = "~effect/Option";
 var CommonProto$1 = {
 	[TypeId$30]: { _A: (_) => _ },
@@ -3079,7 +3079,7 @@ var SomeImpl = function(value) {
 };
 SomeImpl.prototype = SomeProto;
 var some$1 = (value) => new SomeImpl(value);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
 var TypeId$29 = "~effect/Result";
 var CommonProto = {
 	[TypeId$29]: {
@@ -3144,7 +3144,7 @@ var SuccessImpl = function(success) {
 };
 SuccessImpl.prototype = SuccessProto;
 var succeed$5 = (success) => new SuccessImpl(success);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
 function make$20(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
@@ -3157,7 +3157,7 @@ var Number$4 = make$20((self, that) => {
 });
 var mapInput = dual(2, (self, f) => make$20((b1, b2) => self(f(b1), f(b2))));
 var isGreaterThan$1 = (O) => dual(2, (self, that) => O(self, that) === 1);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
 var none = () => none$1;
 var some = some$1;
 var isNone = isNone$1;
@@ -3166,7 +3166,7 @@ var match$2 = dual(2, (self, { onNone, onSome }) => isNone(self) ? onNone() : on
 var getOrElse = dual(2, (self, onNone) => isNone(self) ? onNone() : self.value);
 var fromNullishOr = (a) => a == null ? none() : some(a);
 var getOrUndefined$1 = getOrElse(constUndefined);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Context.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Context.js
 var ServiceTypeId = "~effect/Context/Service";
 var Service = function() {
 	function KeyClass() {}
@@ -3416,11 +3416,11 @@ var merge$2 = dual(2, (self, that) => {
 	return makeFlat(cacheRoot, map, impl.maxDepth);
 });
 var Reference = Service;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
 var isArrayNonEmpty$1 = (self) => self.length > 0;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/count.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/count.js
 var normalize$1 = (n) => n > 0 ? Math.floor(n) : 0;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Result.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Result.js
 var succeed$4 = succeed$5;
 var fail$7 = fail$8;
 var try_$2 = (evaluate) => {
@@ -3437,9 +3437,9 @@ var try_$2 = (evaluate) => {
 };
 var isFailure = isFailure$1;
 var isSuccess$1 = isSuccess$2;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tuple.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tuple.js
 var makeEquivalence$2 = Tuple$1;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Record.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Record.js
 var has = dual(2, (self, key) => Object.hasOwn(self, key));
 var keys = (self) => Object.keys(self);
 var isSubrecordBy = (equivalence) => dual(2, (self, that) => {
@@ -3450,7 +3450,7 @@ var makeEquivalence$1 = (equivalence) => {
 	const is = isSubrecordBy(equivalence);
 	return (self, that) => is(self, that) && is(that, self);
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Array.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Array.js
 var Array$1 = globalThis.Array;
 var fromIterable$1 = (collection) => Array$1.isArray(collection) ? collection : Array$1.from(collection);
 Array$1.isArray;
@@ -3460,7 +3460,7 @@ var empty$5 = () => [];
 var of = (a) => [a];
 var map$3 = dual(2, (self, f) => self.map(f));
 var makeEquivalence = Array_;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
 var TypeId$27 = "~effect/Duration";
 var bigint0$2 = BigInt(0);
 var bigint1$1 = BigInt(1);
@@ -3537,8 +3537,8 @@ var fromInputUnsafe = (input) => {
 			if (Array.isArray(input)) {
 				if (input.length !== 2 || !input.every(isNumber)) return invalid$1(input);
 				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
-				if (input[0] === -Infinity || input[1] === -Infinity) return negativeInfinity;
-				if (input[0] === Infinity || input[1] === Infinity) return infinity;
+				if (input[0] === -1e400 || input[1] === -1e400) return negativeInfinity;
+				if (input[0] === 1e400 || input[1] === 1e400) return infinity;
 				const nanos = input[0] * 1e9 + input[1];
 				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$18(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
 			}
@@ -3656,16 +3656,16 @@ var make$18 = (input) => {
 };
 var isDuration = (u) => hasProperty(u, TypeId$27);
 var zero$1 = make$18(0);
-var infinity = make$18(Infinity);
-var negativeInfinity = make$18(-Infinity);
+var infinity = make$18(1e400);
+var negativeInfinity = make$18(-1e400);
 var nanos = (nanos) => make$18(nanos);
 var millis = (millis) => make$18(millis);
 var seconds = (seconds) => make$18(seconds * 1e3);
 var toMillis = (self) => match(fromInputUnsafe(self), {
 	onMillis: identity,
 	onNanos: (nanos) => nanosToUnit(nanos, 1e6),
-	onInfinity: () => Infinity,
-	onNegativeInfinity: () => -Infinity
+	onInfinity: () => 1e400,
+	onNegativeInfinity: () => -1e400
 });
 var toNanosUnsafe = (input) => {
 	const self = fromInputUnsafe(input);
@@ -3695,7 +3695,7 @@ var Equivalence$3 = (self, that) => matchPair(self, that, {
 	onInfinity: (self, that) => self.value._tag === that.value._tag
 });
 var equals = dual(2, (self, that) => Equivalence$3(self, that));
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
 var defaultScheduler;
 var getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
 var setMicrotask = (f) => {
@@ -3819,7 +3819,7 @@ var random32 = () => {
 	const d = randomWord();
 	return String.fromCharCode(hexCharCodes[a >>> 28], hexCharCodes[a >>> 24 & 15], hexCharCodes[a >>> 20 & 15], hexCharCodes[a >>> 16 & 15], hexCharCodes[a >>> 12 & 15], hexCharCodes[a >>> 8 & 15], hexCharCodes[a >>> 4 & 15], hexCharCodes[a & 15], hexCharCodes[b >>> 28], hexCharCodes[b >>> 24 & 15], hexCharCodes[b >>> 20 & 15], hexCharCodes[b >>> 16 & 15], hexCharCodes[b >>> 12 & 15], hexCharCodes[b >>> 8 & 15], hexCharCodes[b >>> 4 & 15], hexCharCodes[b & 15], hexCharCodes[c >>> 28], hexCharCodes[c >>> 24 & 15], hexCharCodes[c >>> 20 & 15], hexCharCodes[c >>> 16 & 15], hexCharCodes[c >>> 12 & 15], hexCharCodes[c >>> 8 & 15], hexCharCodes[c >>> 4 & 15], hexCharCodes[c & 15], hexCharCodes[d >>> 28], hexCharCodes[d >>> 24 & 15], hexCharCodes[d >>> 20 & 15], hexCharCodes[d >>> 16 & 15], hexCharCodes[d >>> 12 & 15], hexCharCodes[d >>> 8 & 15], hexCharCodes[d >>> 4 & 15], hexCharCodes[d & 15]);
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tracer.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Tracer.js
 var ParentSpanKey = "effect/Tracer/ParentSpan";
 var ParentSpan = class extends Service()(ParentSpanKey) {};
 var make$17 = (options) => options;
@@ -3892,13 +3892,13 @@ var NativeSpan = class {
 		this.links.push(...links);
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/references.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/references.js
 var CurrentStackFrame = Reference(CurrentStackFrameKey, { defaultValue: constUndefined });
 var TracerEnabled$1 = Reference(TracerEnabledKey, { defaultValue: () => true });
 var TracerTimingEnabled$1 = Reference("effect/References/TracerTimingEnabled", { defaultValue: constTrue });
 var TracerSpanAnnotations = Reference("effect/References/TracerSpanAnnotations", { defaultValue: () => ({}) });
 var TracerSpanLinks = Reference("effect/References/TracerSpanLinks", { defaultValue: () => [] });
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/tracer.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/tracer.js
 var addSpanStackTrace = (options) => {
 	if (options?.captureStackTrace === false) return options;
 	else if (options?.captureStackTrace !== void 0 && typeof options.captureStackTrace !== "boolean") return options;
@@ -3929,7 +3929,7 @@ var makeStackCleaner = (line) => (stack) => {
 	};
 };
 var spanCleaner = makeStackCleaner(3);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
 var Interrupt = class extends ReasonBase {
 	constructor(fiberId, annotations = constEmptyAnnotations) {
 		super("Interrupt", annotations, "Interrupted");
@@ -4330,8 +4330,7 @@ var fail$6 = exitFail;
 var sync$1 = makePrimitive({
 	op: "Sync",
 	[evaluate](fiber) {
-		const thunk = this[args];
-		const value = thunk();
+		const value = (0, this[args])();
 		const cont = fiber.getCont(contA);
 		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
 	}
@@ -4339,8 +4338,7 @@ var sync$1 = makePrimitive({
 var suspend$3 = makePrimitive({
 	op: "Suspend",
 	[evaluate](_fiber) {
-		const thunk = this[args];
-		return thunk();
+		return (0, this[args])();
 	}
 });
 var yieldNow = makePrimitive({
@@ -4567,12 +4565,10 @@ var mapCont = function(value, fiber) {
 	return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)));
 };
 var andThenCont = function(value) {
-	const f = this.payload;
-	return f(value);
+	return (0, this.payload)(value);
 };
 var tapCont = function(value) {
-	const f = this.payload;
-	return new ContImpl(f(value), succeedPayload, value);
+	return new ContImpl((0, this.payload)(value), succeedPayload, value);
 };
 var tapEffectCont = function(value) {
 	return new ContImpl(this.payload, succeedPayload, value);
@@ -4870,7 +4866,7 @@ var onErrorFilter = dual(3, (self, filter, f) => onExit$2(self, (exit) => {
 	return isFailure(result) ? void_$2 : f(result.success, exit.cause);
 }));
 var onInterrupt$1 = dual(2, (self, finalizer) => onErrorFilter(causeFilterInterruptors, finalizer)(self));
-var infiniteTTL = constant(Infinity);
+var infiniteTTL = constant(1e400);
 var makeCachedUnsafe = (self, ttlMillis) => {
 	let expiresAt = 0;
 	let exit;
@@ -4886,7 +4882,7 @@ var makeCachedUnsafe = (self, ttlMillis) => {
 	};
 	return [withFiber$1((fiber) => {
 		if (current !== void 0) return fiber === current.fiber ? fiberJoin(current.fiber) : join(fiber, current);
-		if (exit !== void 0 && (expiresAt === Infinity || fiber.getRef(ClockRef).currentTimeMillisUnsafe() < expiresAt)) return exit;
+		if (exit !== void 0 && (expiresAt === 1e400 || fiber.getRef(ClockRef).currentTimeMillisUnsafe() < expiresAt)) return exit;
 		exit = void 0;
 		const clock = fiber.getRef(ClockRef);
 		const run = {
@@ -4902,7 +4898,7 @@ var makeCachedUnsafe = (self, ttlMillis) => {
 			current = void 0;
 			if (exitHasInterrupts(exit_)) return;
 			const duration = ttlMillis(exit_);
-			expiresAt = duration === Infinity ? Infinity : clock.currentTimeMillisUnsafe() + duration;
+			expiresAt = duration === 1e400 ? 1e400 : clock.currentTimeMillisUnsafe() + duration;
 			exit = exit_;
 		}));
 		return run.fiber._exit ?? joined;
@@ -5457,7 +5453,7 @@ var colors = {
 	bgBrightRed: "101"
 };
 colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
 var isFailReason = isFailReason$1;
 var fromReasons = causeFromReasons;
 var fail$5 = causeFail;
@@ -5467,7 +5463,7 @@ var squash = causeSquash;
 var hasInterrupts = hasInterrupts$1;
 var isDone = isDone$1;
 var done$1 = done$2;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
 var succeed$2 = exitSucceed;
 var failCause$2 = exitFailCause;
 var fail$4 = exitFail;
@@ -5510,17 +5506,17 @@ var doneUnsafe = (self, effect) => {
 	}
 	return true;
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/References.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/References.js
 var TracerEnabled = TracerEnabled$1;
 var TracerTimingEnabled = TracerTimingEnabled$1;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scope.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scope.js
 var makeUnsafe$3 = scopeMakeUnsafe;
 var provide$1 = provideScope;
 var addFinalizerExit = scopeAddFinalizerExit;
 var addFinalizer = scopeAddFinalizer;
 var forkUnsafe = scopeForkUnsafe;
 var close = scopeClose;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Layer.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Layer.js
 var TypeId$25 = "~effect/Layer";
 var MemoMapTypeId = "~effect/Layer/MemoMap";
 var makeMemoMapEntry = (memoMap, layer) => {
@@ -5617,9 +5613,9 @@ var effect = function() {
 };
 var effectImpl = (service, effect) => effectContext(map$2(effect, (value) => make$19(service, value)));
 var effectContext = (effect) => fromBuildMemo((_, scope) => provide$1(effect, scope));
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Clock.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Clock.js
 var Clock = ClockRef;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
 var TypeId$24 = "~effect/DateTime";
 var TimeZoneTypeId = "~effect/DateTime/TimeZone";
 var Proto$7 = {
@@ -5745,7 +5741,7 @@ var formatIsoOffset = (self) => {
 };
 var formatIsoZoned = (self) => self.zone._tag === "Offset" ? formatIsoOffset(self) : `${formatIsoOffset(self)}[${self.zone.id}]`;
 globalThis.String;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pull.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pull.js
 var catchDone = dual(2, (effect, f) => catchCauseFilter(effect, filterDoneLeftover, (l) => f(l)));
 var isDoneCause = (cause) => cause.reasons.some(isDoneFailure);
 var isDoneFailure = (failure) => failure._tag === "Fail" && isDone(failure.error);
@@ -5765,7 +5761,7 @@ var doneExitFromCause = (cause) => {
 	const halt = filterDone(cause);
 	return !isFailure(halt) ? succeed$2(halt.success.value) : failCause$2(halt.failure);
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effect.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Effect.js
 var whileLoop = whileLoop$1;
 var promise = promise$1;
 var tryPromise = tryPromise$1;
@@ -5827,11 +5823,11 @@ var fnUntraced = fnUntraced$1;
 var mapEager = mapEager$1;
 var flatMapEager = flatMapEager$1;
 var fnUntracedEager = fnUntracedEager$1;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Fiber.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Fiber.js
 var await_ = fiberAwait;
 var interrupt = fiberInterrupt;
 var runIn = fiberRunIn;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableList.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableList.js
 var Empty$1 = Symbol.for("effect/MutableList/Empty");
 var make$15 = () => ({
 	head: void 0,
@@ -5902,7 +5898,7 @@ var take$1 = (self) => {
 	} else compactHead(self);
 	return message;
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Queue.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Queue.js
 var TypeId$23 = "~effect/Queue";
 var EnqueueTypeId = "~effect/Queue/Enqueue";
 var DequeueTypeId = "~effect/Queue/Dequeue";
@@ -6118,7 +6114,7 @@ var finalize = (self, exit, deferNotify = false) => {
 	if (deferNotify) self.dispatcher.scheduleTask(notify, 0);
 	else notify();
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
 var TypeId$22 = "~effect/BigDecimal";
 var BigDecimalProto = {
 	[TypeId$22]: TypeId$22,
@@ -6232,7 +6228,7 @@ var alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/
 var codes = new Uint8Array(123).fill(255);
 for (let i = 0; i < 64; i++) codes[alphabet.charCodeAt(i)] = i;
 codes["=".charCodeAt(0)] = 0;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Cookies.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Cookies.js
 var TypeId$21 = "~effect/http/Cookies";
 var CookieTypeId = "~effect/http/Cookies/Cookie";
 var Proto$6 = {
@@ -6380,13 +6376,13 @@ var tryDecodeURIComponent = (str) => {
 		return str;
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/redacted.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/redacted.js
 var redactedRegistry = new WeakMap();
 var value$1 = (self) => {
 	if (redactedRegistry.has(self)) return redactedRegistry.get(self);
 	else throw new Error("Unable to get redacted value" + (self.label ? ` with label: "${self.label}"` : ""));
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redacted.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redacted.js
 var TypeId$20 = "~effect/Redacted";
 var isRedacted = (u) => hasProperty(u, TypeId$20);
 var make$10 = (value, options) => {
@@ -6413,7 +6409,7 @@ var Proto$5 = {
 	}
 };
 var value = value$1;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Headers.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Headers.js
 var TypeId$19 = Symbol.for("~effect/http/Headers");
 var Proto$4 = Object.defineProperties(Object.create(null), {
 	[TypeId$19]: { value: TypeId$19 },
@@ -6508,7 +6504,7 @@ var CurrentRedactedNames$1 = Reference("effect/Headers/CurrentRedactedNames", { 
 	"set-cookie",
 	"x-api-key"
 ] });
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/urlParams.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/urlParams.js
 var unwrap = (value$6) => typeof value$6 === "string" ? value$6 : value(value$6);
 var stripSearchAndHash = (url) => {
 	const queryIndex = url.indexOf("?");
@@ -6519,7 +6515,7 @@ var stripSearchAndHash = (url) => {
 };
 var bodyDecoder = new TextDecoder("utf-8", { ignoreBOM: true });
 var fromBody = (bytes) => new URLSearchParams(bodyDecoder.decode(bytes).replace(/^\?/, "%3F"));
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/UrlParams.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/UrlParams.js
 var TypeId$18 = "~effect/http/UrlParams";
 var isUrlParams = (u) => hasProperty(u, TypeId$18);
 var Proto$3 = {
@@ -6643,7 +6639,7 @@ var CurrentRedactedNames = Reference("effect/http/UrlParams/CurrentRedactedNames
 ] });
 var SENTINELS_ANNOTATION_KEY = "~sentinels";
 var CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
 var missing = Symbol.for("effect/schema/parser/missing");
 var succeed = succeed$2;
 var missingExit = succeed(missing);
@@ -6651,7 +6647,7 @@ var sameExit = Object.assign(succeed(missing), { [missing]: true });
 var isSameExit = (result) => result[missing] === true;
 var toOption = (value) => value === missing ? none() : some(value);
 var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
 var TypeId$17 = "~effect/SchemaIssue/Issue";
 function isIssue(u) {
 	return hasProperty(u, TypeId$17) && u[TypeId$17] === TypeId$17;
@@ -6772,7 +6768,7 @@ function normalizeFilterOutput(ast, out, input, options) {
 	}
 	return makeSingle(out, input, options);
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
 function getSchemaIssue(cause) {
 	let issue;
 	for (const reason of cause.reasons) {
@@ -6786,7 +6782,7 @@ function getSchemaIssueOrThrow(cause, message) {
 	if (issue === void 0) throw new Error(message, { cause });
 	return issue;
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
 var makeGetter = (fields) => Object.assign(Object.create(Prototype$1), fields);
 var passthrough_$1 = makeGetter({ _tag: "Passthrough" });
 function passthrough$1() {
@@ -6823,13 +6819,13 @@ function stringifyJson(options) {
 		catch: () => new InvalidValue({ expected: "a JSON-serializable value" }, input, parseOptions)
 	}));
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/content.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/content.js
 var ContentTypeId = Symbol.for("~effect/Schema/content");
 function setContent(operation, content) {
 	Object.defineProperty(operation, ContentTypeId, { value: content });
 	return operation;
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
 var Middleware = class extends Class$2 {
 	_tag = "Middleware";
 	decode;
@@ -6876,7 +6872,7 @@ function fromJsonString$1(options) {
 		preserveSchema: options?.reviver === void 0 && options?.replacer === void 0
 	}));
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
 function makeGuard(tag) {
 	return (ast) => ast._tag === tag;
 }
@@ -7645,8 +7641,7 @@ function getCandidateIndex(types) {
 	let onlyLiterals = true;
 	const literalOf = [];
 	for (let i = 0; i < types.length; i++) {
-		const a = types[i];
-		const encoded = toCandidate(a);
+		const encoded = toCandidate(types[i]);
 		if (isNever(encoded)) continue;
 		if (isLiteral(encoded) || isUniqueSymbol(encoded)) {
 			literalCandidates ??= new Map();
@@ -8307,7 +8302,7 @@ function getConstructorDescriptor(ast) {
 	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
 	return isFunction(getDescriptor) ? getDescriptor(ast.typeParameters) : void 0;
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/interpreter.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/interpreter.js
 var flatMapTransformation = (result, current, f) => isSameExit(result) ? f(current) : flatMapEager(result, f);
 function compileTransformation(transformation) {
 	const apply = compileTransformationUnsafe(transformation);
@@ -8451,7 +8446,7 @@ function compile(ast, compile, compileField, base, specialize) {
 		});
 	};
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/compilerRegistry.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/compilerRegistry.js
 var invalid = Symbol();
 var cache = new WeakMap();
 var compilerAdaptersEnabled = false;
@@ -8486,7 +8481,7 @@ function resolve(ast) {
 	cache.set(ast, entry);
 	return entry;
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
 function makeEffect(schema) {
 	const ast = schema.ast;
 	let entry;
@@ -8596,7 +8591,7 @@ function makeClassSync(ast, input, options, construct) {
 	}
 }
 var normalCompiler = (ast) => resolve(ast).parser;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
 var TypeId$14 = "~effect/Schema/Schema";
 var RebuildOptions = Symbol();
 var SchemaProto = {
@@ -8650,7 +8645,7 @@ function make$6(ast, options) {
 	self.ast = ast;
 	return self;
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
 var lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
@@ -8660,7 +8655,7 @@ var lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
 ({ ...BaseProto });
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
 var TypeId$11 = TypeId$14;
 var decodeUnknownOption = decodeUnknownOption$1;
 var make$5 = make$6;
@@ -8887,9 +8882,9 @@ var TaggedError = (identifier) => {
 		return Error$1(identifier ?? tagValue)(struct, annotations);
 	};
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Latch.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Latch.js
 var makeUnsafe = makeLatchUnsafe;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableRef.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/MutableRef.js
 var TypeId$10 = "~effect/MutableRef";
 var MutableRefProto = {
 	[TypeId$10]: TypeId$10,
@@ -8906,7 +8901,7 @@ var make$4 = (value) => {
 	ref.current = value;
 	return ref;
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Channel.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Channel.js
 var TypeId$9 = "~effect/Channel";
 var isChannel = (u) => hasProperty(u, TypeId$9);
 var ChannelProto = {
@@ -9020,7 +9015,7 @@ var runFold = dual(3, (self, initial, f) => suspend$2(() => {
 		}
 	}), () => succeed$1(state));
 }));
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stream.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stream.js
 var TypeId$8 = "~effect/Stream";
 var streamVariance = {
 	_R: identity,
@@ -9037,7 +9032,7 @@ Stream.prototype = {
 	}
 };
 var fromChannel$1 = (channel) => new Stream(channel);
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Stream.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Stream.js
 var TypeId$7 = "~effect/Stream";
 var isStream = (u) => hasProperty(u, TypeId$7);
 var fromChannel = fromChannel$1;
@@ -9092,7 +9087,7 @@ var toReadableStreamWith = dual((args) => isStream(args[0]), (self, context, opt
 	}, options?.strategy);
 });
 var toReadableStreamEffect = dual((args) => isStream(args[0]), (self, options) => map(context(), (context) => toReadableStreamWith(self, context, options)));
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ManagedRuntime.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/ManagedRuntime.js
 var TypeId$6 = "~effect/ManagedRuntime";
 var DisposingRuntimes = Reference("effect/ManagedRuntime/DisposingRuntimes", { defaultValue: () => new Set() });
 var make$3 = (layer, options) => {
@@ -9531,7 +9526,7 @@ var redactChatControlSecrets = (value, depth = 0) => {
 };
 decodeUnknownOption(ChatSettingChange);
 decodeUnknownOption(ChatActionCardPayload);
-// ../../packages/shared/src/rsi-service.ts
+// packages/shared/src/rsi-service.ts
 var RSI_SCORE_SCHEMA_ID = "openagents.rsi.score.v1";
 var RSI_CALIBRATION_SCHEMA_ID = "openagents.rsi.calibration.v1";
 var RSI_PROMOTION_RECEIPT_SCHEMA_ID = "openagents.rsi.promotion-receipt.v1";
@@ -9823,7 +9818,7 @@ TaggedError()("RsiLoopError", {
 decodeUnknownOption(RsiScoreOutputV1Json);
 decodeUnknownOption(RsiCalibrationReceiptJson);
 decodeUnknownOption(RsiPromotionReceiptJson);
-// src/standalone/oa-pro-rsi.ts
+// apps/web/src/standalone/oa-pro-rsi.ts
 var TEMPLATE_SHORTHAND_MAP = {
 	t1: "T1_repo_performance",
 	t2: "T2_pr_replay_harbor",
@@ -9836,7 +9831,7 @@ var normalizeRsiTemplateArg = (raw) => {
 	const clean = (raw ?? "").trim();
 	return clean.length > 0 ? TEMPLATE_SHORTHAND_MAP[clean.toLowerCase()] ?? clean : void 0;
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpBody.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpBody.js
 var TypeId$5 = "~effect/http/HttpBody";
 var Proto$2 = class {
 	[TypeId$5];
@@ -9895,7 +9890,7 @@ var text = (body, contentType) => {
 	const bytes = encoder.encode(body);
 	return new Uint8Array$1(bytes, contentType ?? "text/plain", bytes.length, body);
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/clientPath.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/clientPath.js
 var CurrentClientPath = Reference("effect/http/internal/clientPath/CurrentClientPath", { defaultValue: () => void 0 });
 var currentClientPath = () => get(globalThis["~effect/Fiber/currentFiber"]?.context ?? empty$6(), CurrentClientPath);
 var redactClientPath = (url, path) => {
@@ -9908,7 +9903,7 @@ var redactClientPath = (url, path) => {
 	return origin + (pathname === path.sent ? path.redacted : "/REDACTED") + tail;
 };
 var urlTemplate = (url, path) => path?.template !== void 0 && stripSearchAndHash(url).endsWith(path.path) ? path.template : void 0;
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientError.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientError.js
 var TypeId$4 = "~effect/http/HttpClientError";
 var isHttpClientError = (u) => hasProperty(u, TypeId$4);
 var HttpClientError = class extends TaggedError$1("HttpClientError") {
@@ -10051,7 +10046,7 @@ var EmptyBodyError = class extends ReasonError("EmptyBodyError") {
 		return reasonToJSON(this, super.toJSON());
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpMethod.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpMethod.js
 var allShort = [
 	["GET", "get"],
 	["POST", "post"],
@@ -10063,7 +10058,7 @@ var allShort = [
 	["TRACE", "trace"],
 	["QUERY", "query"]
 ];
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/httpBody.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/httpBody.js
 var updateHeaders = (headers, body) => {
 	if (body._tag === "Empty" || body._tag === "FormData") return remove(remove(headers, "content-type"), "content-length");
 	headers = body.contentType === void 0 ? remove(headers, "content-type") : set(headers, "content-type", body.contentType);
@@ -10073,7 +10068,7 @@ var updateContentLength = (headers, body) => {
 	const contentLength = body._tag === "Empty" || body._tag === "FormData" ? void 0 : body.contentLength;
 	return contentLength === void 0 ? remove(headers, "content-length") : set(headers, "content-length", contentLength.toString());
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Url.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/Url.js
 var UrlError = class extends TaggedError$1("UrlError") {};
 var make$2 = (url, params, hash) => try_$2({
 	try: () => {
@@ -10097,7 +10092,7 @@ var baseUrl = () => {
 		}
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientRequest.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientRequest.js
 var TypeId$3 = "~effect/http/HttpClientRequest";
 var isHttpClientRequest = (u) => hasProperty(u, TypeId$3);
 var Proto$1 = {
@@ -10171,7 +10166,7 @@ function toUrl(self) {
 	if (isSuccess$1(r)) return some(r.success);
 	return none();
 }
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpIncomingMessage.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpIncomingMessage.js
 var TypeId$2 = "~effect/http/HttpIncomingMessage";
 var inspect = (self, that) => {
 	return {
@@ -10180,10 +10175,10 @@ var inspect = (self, that) => {
 		remoteAddress: self.remoteAddress
 	};
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/webResponse.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/webResponse.js
 var WebSourceSymbol = "~effect/http/HttpClientResponse/WebSource";
 var getWebSource = (self) => self[WebSourceSymbol]?.();
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientResponse.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClientResponse.js
 var TypeId$1 = "~effect/http/HttpClientResponse";
 var fromWeb = (request, source) => new WebHttpClientResponse(request, source);
 var WebHttpClientResponse = class extends Class$1 {
@@ -10303,7 +10298,7 @@ var WebHttpClientResponse = class extends Class$1 {
 		return pipeArguments(this, arguments);
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpTraceContext.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpTraceContext.js
 var toHeaders = (span) => fromRecordUnsafe({
 	b3: `${span.traceId}-${span.spanId}-${span.sampled ? "1" : "0"}${match$2(span.parent, {
 		onNone: () => "",
@@ -10311,7 +10306,7 @@ var toHeaders = (span) => fromRecordUnsafe({
 	})}`,
 	traceparent: `00-${span.traceId.padStart(32, "0")}-${span.spanId}-${span.sampled ? "01" : "00"}`
 });
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/tracing.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/internal/tracing.js
 var defaultPorts = {
 	"http:": 80,
 	"https:": 443,
@@ -10341,7 +10336,7 @@ var addHeaderAttributes = (span, phase, headers, filter, redactedNames) => {
 		span.attribute(`http.${phase}.header.${name}`, isRedactedName$1(name, redactedNames) ? "<redacted>" : headers[name]);
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClient.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/HttpClient.js
 var TypeId = "~effect/http/HttpClient";
 var HttpClient = Service("effect/HttpClient");
 var transformResponse = dual(2, (self, f) => makeWith((request) => f(self.postprocess(request)), self.preprocess));
@@ -10551,7 +10546,7 @@ var InterruptibleResponse = class {
 		return pipeArguments(this, arguments);
 	}
 };
-// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/FetchHttpClient.js
+// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/http/FetchHttpClient.js
 var Fetch = Reference("effect/http/FetchHttpClient/Fetch", { defaultValue: () => globalThis.fetch });
 var StreamBodyFallback = Reference("effect/http/FetchHttpClient/StreamBodyFallback", { defaultValue: () => "error" });
 var RequestInit = class extends Service()("effect/http/FetchHttpClient/RequestInit") {};
@@ -10573,7 +10568,7 @@ var detectStreamBodySupport = () => {
 		return false;
 	}
 };
-// src/standalone/openagents-mcp/transport.ts
+// apps/web/src/standalone/openagents-mcp/transport.ts
 var mcpHttpRuntime = make$3(layerMergedContext(succeed$1(make((request, url, signal, fiber) => {
 	if (request.headers.upgrade !== void 0) return fail$3(new HttpClientError({ reason: new TransportError({
 		request,
@@ -10910,7 +10905,7 @@ var sleepAbortable = (ms, signal) => new Promise((resolve, reject) => {
 	}, ms);
 	if (signal) signal.addEventListener("abort", onAbort, { once: true });
 });
-// src/standalone/openagents-mcp/dispatch-rsi.ts
+// apps/web/src/standalone/openagents-mcp/dispatch-rsi.ts
 var isRsiMcpToolName = (name) => RSI_MCP_TOOL_NAMES.includes(name);
 var strArg = (args, ...keys) => {
 	for (const k of keys) {
@@ -11041,7 +11036,7 @@ var dispatchRsiMcpTool = async (name, args, cfg, signal) => {
 	if (!res.ok) throw new Error(`${name} failed (${res.status}): ${JSON.stringify(res.body)}`);
 	return redactChatControlSecrets(isRecord(res.body["result"]) ? res.body["result"] : res.body);
 };
-// src/standalone/openagents-mcp/dispatch.ts
+// apps/web/src/standalone/openagents-mcp/dispatch.ts
 var reqStr = (v, label) => {
 	const s = String(v ?? "").trim();
 	if (!s) throw new Error(`${label} is required`);
@@ -11850,7 +11845,7 @@ var handleTaskProxy = async (method, params, cfg, signal) => {
 	if (parsedErr) throw makeRpcError(typeof parsedErr["message"] === "string" ? parsedErr["message"] : "Task error", errCode);
 	return parsed ? parsed["result"] : void 0;
 };
-// src/standalone/openagents-mcp.ts
+// apps/web/src/standalone/openagents-mcp.ts
 var inFlightRequests = new Map();
 var negotiateProtocolVersion = (requested) => {
 	if (typeof requested === "string" && SUPPORTED_PROTOCOL_VERSIONS.includes(requested)) return requested;
@@ -12113,7 +12108,7 @@ if (Boolean(process.argv[1]) && resolveRealPath(process.argv[1]) === resolveReal
 	};
 	readline.createInterface({
 		input: process.stdin,
-		crlfDelay: Infinity
+		crlfDelay: 1e400
 	}).on("line", (line) => {
 		const trimmed = line.trim();
 		if (!trimmed) return;

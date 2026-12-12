@@ -187,7 +187,7 @@ describe("SettingConfirmCard & ActionCard Darklit inline chat cards (#14574)", (
       id: "act_credits",
       kind: "credits",
       title: "Add credits",
-      detail: "Add USD credits for cloud runs.",
+      detail: "Add credits for cloud runs.",
       actionLabel: "Add credits",
       href: "/settings/usage"
     })

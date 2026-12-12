@@ -1,6 +1,6 @@
 {
   "title": "Global open model swarm",
-  "subtitle": "Four compute planes and BitTorrent v2 open weights, metered in USD credits.",
+  "subtitle": "Four compute planes and BitTorrent v2 open weights, metered in credits.",
   "primaryCta": { "label": "Start earning", "href": "/mesh/earn" },
   "secondaryCta": { "label": "Open Playground", "href": "/playground" },
   "downloadCta": { "label": "Download Desktop", "href": "/download" },
@@ -26,7 +26,7 @@
           "Four compute planes",
           "Automatic privacy floor",
           "BEP 52 open weights",
-          "USD credits only"
+          "Credits"
         ],
         "summary": "Fastest verified plane per turn.",
         "actionLabel": "Open Playground",
@@ -80,7 +80,7 @@
           "Up to 3,238 tok/s",
           "1M token context",
           "One API key",
-          "Prepaid USD credits"
+          "Prepaid credits"
         ],
         "summary": "High-throughput 1M context fleet.",
         "actionLabel": "Open Playground",
@@ -98,7 +98,7 @@
           "Blind OACI dispatch",
           "Five NIP-XP classes",
           "Owner-first Earn Mode",
-          "USD credit payouts"
+          "Credit payouts"
         ],
         "summary": "Community GPUs with local priority.",
         "actionLabel": "Start earning",
@@ -139,7 +139,7 @@
         "title": "Owner-first Earn Mode",
         "metricValue": "< 5 ms",
         "metricDelta": "preemption",
-        "summary": "Your local work always wins. Earn NIP-XP across five classes and USD credit payouts.",
+        "summary": "Your local work always wins. Earn NIP-XP across five classes and credit payouts.",
         "actionLabel": "Start earning",
         "actionHref": "/mesh/earn"
       },

@@ -1220,7 +1220,7 @@ export const ExperimentalLiveChat = Html.component({
               props.showZeroCreditsBanner
                 ? h.div
                     .class("oa-exp-error")
-                    .children("Out of USD credits — add credits in Settings or use local Agent Q.")
+                    .children("Out of credits — add credits in Settings or use local Agent Q.")
                 : null,
               props.lastError ? h.div.class("oa-exp-error").children(props.lastError) : null,
               h.div.class("oa-exp-composer-card").children(

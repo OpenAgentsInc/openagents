@@ -16,7 +16,7 @@ const RESEND_TIMEOUT_MS = 8_000
 
 export const CONTACT_TOPICS = [
   { value: "enterprise", label: "Enterprise fleet & ZDR" },
-  { value: "pro", label: "Pro & USD credits" },
+  { value: "pro", label: "Pro & credits" },
   { value: "security", label: "Security & compliance" },
   { value: "general", label: "General inquiry" }
 ] as const
@@ -411,7 +411,7 @@ export const renderContactMainHtml = (): string => {
     `<section class="oa-contact-shell" aria-label="Contact OpenAgents">` +
     `<div class="oa-contact-intro">` +
     `<h1 class="oa-contact-page-title">Contact</h1>` +
-    `<p class="oa-contact-page-sub">Reach the team for Pro USD credits, Enterprise self-hosted fleets, security reviews, or general inquiries.</p>` +
+    `<p class="oa-contact-page-sub">Reach the team for Pro credits, Enterprise self-hosted fleets, security reviews, or general inquiries.</p>` +
     `<dl class="oa-contact-facts">` +
     `<div class="oa-contact-fact"><dt>${GLOBE_SVG}<span>Location</span></dt><dd>Austin, Texas</dd></div>` +
     `<div class="oa-contact-fact"><dt>${CODE_SVG}<span>Open source</span></dt><dd><a href="https://github.com/OpenAgentsInc/openagents" target="_blank" rel="noopener noreferrer">github.com/OpenAgentsInc/openagents</a></dd></div>` +
@@ -450,7 +450,7 @@ export const renderContactMainHtml = (): string => {
 
 export const buildContactMarkdown = (origin: string): string => `# Contact OpenAgents
 
-Reach the OpenAgents team in Austin, Texas for Pro USD credits, Enterprise self-hosted fleets, security reviews, or general inquiries.
+Reach the OpenAgents team in Austin, Texas for Pro credits, Enterprise self-hosted fleets, security reviews, or general inquiries.
 
 ## Submit via web form
 

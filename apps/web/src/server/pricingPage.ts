@@ -6,7 +6,7 @@
  *
  * Three tiers:
  *   1. Free / Local ($0 Apache-2.0 on your own hardware)
- *   2. Pro (Pay-as-you-go USD credits, zero per-seat tax)
+ *   2. Pro (Pay-as-you-go credits, zero per-seat tax)
  *   3. Enterprise (Dedicated infrastructure, compliance & company-aligned operators)
  */
 
@@ -56,7 +56,7 @@ export const PRICING_HERO = {
   eyebrow: "Pricing",
   headline: "Pricing",
   subhead:
-    "Use OpenAgents locally for free. Add prepaid USD credits for cloud sandboxes, multiplayer Slack agents, and team memory."
+    "Use OpenAgents locally for free. Add prepaid credits for cloud sandboxes, multiplayer Slack agents, and team memory."
 } as const
 
 export const PRICING_CLOSING_CTA = {
@@ -91,8 +91,8 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
     name: "Pro",
     badge: "Most popular",
     featured: true,
-    summary: "Pay-as-you-go USD credits for cloud sandboxes, Slack teams, and shared projects.",
-    price: "USD credits",
+    summary: "Pay-as-you-go credits for cloud sandboxes, Slack teams, and shared projects.",
+    price: "Credits",
     cadence: "pay as you go",
     ctaLabel: "Get started",
     ctaHref: "/chat",
@@ -108,7 +108,7 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
       "Shared projects, scoped memory RAG, and live MCP Apps canvases",
       "Zero-Secret Agent Proxy, encrypted Vaults, and Action Review approvals",
       "Full /v1 Messages, Batches & Managed Agents API parity",
-      "Team & per-channel monthly USD spend caps with 75% and 95% alerts"
+      "Team & per-channel monthly spend caps with 75% and 95% alerts"
     ]
   },
   {
@@ -185,7 +185,7 @@ export const PRICING_COMPARISON: ReadonlyArray<PricingComparisonGroup> = [
         enterprise: true
       },
       {
-        feature: "Managed cloud inference (USD credits)",
+        feature: "Managed cloud inference (credits)",
         local: false,
         pro: { label: "Usage-based", check: true, underlined: true },
         enterprise: { label: "Committed volume", check: true }
@@ -356,7 +356,7 @@ export const PRICING_COMPARISON: ReadonlyArray<PricingComparisonGroup> = [
         enterprise: { label: "Custom", check: true }
       },
       {
-        feature: "Team & per-channel monthly USD spend caps",
+        feature: "Team & per-channel monthly spend caps",
         local: false,
         pro: { label: "Hard caps + alerts", check: true },
         enterprise: { label: "Org-wide + chargeback", check: true }
@@ -379,14 +379,14 @@ export const PRICING_COMPARISON: ReadonlyArray<PricingComparisonGroup> = [
 
 export const PRICING_FAQS: ReadonlyArray<PricingFaqItem> = [
   {
-    question: "How do Pro USD credits work?",
+    question: "How do Pro credits work?",
     answer:
-      "Prepay a USD credit balance and pay published model token and cloud sandbox active-second rates. Every turn receipt reports exact token counts and USD spend, and idle cloud sandboxes hibernate automatically so they cost $0."
+      "Prepay a credit balance and pay published model token and cloud sandbox active-second rates. Every turn receipt reports exact token counts and spend, and idle cloud sandboxes hibernate automatically so they cost $0."
   },
   {
     question: "Is there a per-user seat fee for Slack?",
     answer:
-      "No. OpenAgents Pro charges zero per-Slack-user headcount tax. Channel runs draw from your team's shared USD credit balance, and channels bound to self-hosted Agent Q hardware incur $0.00 compute charges."
+      "No. OpenAgents Pro charges zero per-Slack-user headcount tax. Channel runs draw from your team's shared credit balance, and channels bound to self-hosted Agent Q hardware incur $0.00 compute charges."
   },
   {
     question: "What happens when a monthly spend cap is hit?",

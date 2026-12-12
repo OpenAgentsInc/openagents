@@ -11,7 +11,7 @@ Canonical setup and steering manual for coding agents (Antigravity, Claude Code,
 
 ## Safety & Cost Rules (Read First)
 
-1. **Two-Track Local-first (`$0.00`, zero auth):** **Local** is the default track — Agent Q (`agent-q/agent-q` on `psionic-qwen4-serve`), local projects, memory, audio transcripts, and PQ vault run offline with no account and no cloud credits. **Pro** is opt-in, billed in USD credits with consent-gated sync (`POST /api/sync/promote`). Never force login or paid cloud actions unless the user asks.
+1. **Two-Track Local-first (`$0.00`, zero auth):** **Local** is the default track — Agent Q (`agent-q/agent-q` on `psionic-qwen4-serve`), local projects, memory, audio transcripts, and PQ vault run offline with no account and no cloud credits. **Pro** is opt-in, billed in prepaid credits with consent-gated sync (`POST /api/sync/promote`). Never force login or paid cloud actions unless the user asks.
 2. **Never leak secrets:** Never echo `bearerToken` from `~/.openagents/desktop-control.json`, `OA_DESKTOP_TOKEN`, or `oat1_` GPU tunnel invites into chat, logs, or commits. Pass `oat1_` invites via `--infer-invite-stdin` only.
 3. **Confirm paid spend & browser auth:** Ask before provisioning paid cloud GPU VMs, invoking metered external APIs, or opening interactive OAuth login (`https://openagents.com/login`).
 4. **Safe `agy` probes:** Prefix diagnostic `agy` CLI checks with `SSH_CONNECTION=1` so macOS `open` never hijacks the user's browser.
@@ -57,7 +57,7 @@ oa-desktop doctor --json
 | [`/agents/mcp-and-handoff.md`](https://openagents.com/agents/mcp-and-handoff.md) | Zero-Secret MCP Gateway, Local Import & Workspace Handoff | Last-hop `/mcp/up/<serverId>` credential injection, local MCP discovery, `handoff.v1` git bundles, and `Edit from here` rewind. |
 | [`/agents/slack.md`](https://openagents.com/agents/slack.md) | Team Slack Coding Agent Setup & Operations | Generate Slack App manifests, validate skills/personas, bind channels to split GPUs, and run `oa:slack` locally or in prod. |
 | [`/agents/cloud.md`](https://openagents.com/agents/cloud.md) | Optional Cloud Sandboxes, Projects v2 & REST API v1 | Authenticate via OAuth 2.1 (`/auth.md`), run cloud Linux sandboxes, coordinate multi-repo Projects v2, and use `/api/v1/*`. |
-| [`/agents/rsi.md`](https://openagents.com/agents/rsi.md) | Recursive Self-Improvement as a Service (OpenAgents RSI) | Turnkey `/rsi`, `oa-pro rsi`, MCP `rsi_*`, and `@openagentsinc/workspace-sdk` (`sdk.rsi.*` & `sdk.surgery.*`) over sealed `Dev / Confirm / Vault` benchmarks in Cloud USD Credits. |
+| [`/agents/rsi.md`](https://openagents.com/agents/rsi.md) | Recursive Self-Improvement as a Service (OpenAgents RSI) | Turnkey `/rsi`, `oa-pro rsi`, MCP `rsi_*`, and `@openagentsinc/workspace-sdk` (`sdk.rsi.*` & `sdk.surgery.*`) over sealed `Dev / Confirm / Vault` benchmarks in Cloud credits. |
 
 ## 4. Loopback Control Plane (`~/.openagents/desktop-control.json`)
 

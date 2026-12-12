@@ -12,7 +12,7 @@ One coding agent. Every device. A coding workspace for desktop, web, iOS and And
 - **Chat** reasoning and tools, streamed live
 - **Every device** one session, synced live
 - **Local or cloud** your folders or cloud sandboxes
-- **Usage** USD balance and per-model spend
+- **Usage** credit balance and per-model spend
 - **Open source** Apache-2.0, on GitHub
 
 ## For agents

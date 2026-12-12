@@ -152,7 +152,7 @@ export default defineStories({
           title: "FAQ",
           testId: "pricing-faq",
           items: [
-            { question: "How do credits work?", answer: "Prepay USD credits for token and sandbox usage." },
+            { question: "How do credits work?", answer: "Prepay credits for token and sandbox usage." },
             { question: "Any per-seat tax?", answer: "No per-user seat fees on Slack teams." },
             { question: "Are secrets isolated?", answer: "Sandboxes hold zero credentials via Agent Proxy." },
             { question: "Enterprise deployment?", answer: "Self-hosted fleets with ZDR, CMEK, and SSO." }
