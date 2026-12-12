@@ -352,7 +352,7 @@ export const PlaygroundPage = Html.component({
       )
     }
 
-    if (!model.checkpointsLoaded) {
+    if (!model.checkpointsLoaded && model.sourceTab === "checkpoint") {
       subs.push(
         Subscription.make(
           "playground/load-checkpoints",
