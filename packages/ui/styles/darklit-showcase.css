@@ -483,8 +483,8 @@
     justify-content: center;
   }
   .oa-landing-hero {
-    padding-top: 72px;
-    padding-bottom: 56px;
+    padding-top: 104px;
+    padding-bottom: 136px;
   }
   .oa-landing-headline {
     max-width: 720px;
@@ -629,8 +629,8 @@
       display: none;
     }
     .oa-landing-hero {
-      padding-top: 64px;
-      padding-bottom: 52px;
+      padding-top: 72px;
+      padding-bottom: 96px;
     }
     .oa-landing-headline {
       font-size: 40px;
