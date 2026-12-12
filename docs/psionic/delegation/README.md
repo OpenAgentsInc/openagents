@@ -27,6 +27,7 @@ Every wave enforces **strict single-writer file locks** (`qwen4-cuda.c`, `qwen4-
 | **Wave R3** *(After R2)* | [`wave-r3-3lanes/README.md`](./wave-r3-3lanes/README.md) | **3** (`R3-L1..L3`) | `psionic#1241` (`OO-06`), `psionic#1232` (`IE-08`), `psionic#1236` (`IE-12`) | **`openagents#14652`** (*Wave 2*) |
 | **Wave R4** *(After R3)* | [`wave-r4-3lanes/README.md`](./wave-r4-3lanes/README.md) | **3** (`R4-L1..L3`) | `psionic#1234` (`IE-10`), `psionic#1235` (`IE-11`), `psionic#1239` (`IE-19`), `openagents#14662` (`OO-15`) | **`openagents#14653`** (*Wave 3*) |
 | **Wave R5** *(After R4)* | [`wave-r5-3lanes/README.md`](./wave-r5-3lanes/README.md) | **3** (`R5-L1..L3`) | `psionic#1243` (`OO-16`), `psionic#1240` (`IE-20`), `openagents#14664` (`OO-22`/`IE-16 v2`) | **`openagents#14654`** (*Wave 4*), **`openagents#14655`** (*Inference Master*), **`openagents#14665`** (*One Organism*) |
+| **Web UI Track (`SWUI`)** *(Orthogonal)* | [`swui-3lanes/README.md`](./swui-3lanes/README.md) | **3** (`SWUI-L1..L3`) | `openagents#14667`–`#14672` (`SWUI-01..06`: `PlatformConsoleShell`, canonical `/playground` 4-Plane selector, `1080px` `/swarm` showcase, PirateFace proxy & unified Swarm/Forge) | **`openagents#14673`** (*Sleek Swarm, PirateFace & GPUtopia UI*) |
 
 ---
 
@@ -125,4 +126,23 @@ Every wave enforces **strict single-writer file locks** (`qwen4-cuda.c`, `qwen4-
 - **Chat `R5-L3` (`OO-22` / `IE-16 v2` · `openagents#14664` → Closes `#14654`, `#14655`, `#14665`):**
   ```text
   git fetch origin main, read origin/main:docs/psionic/delegation/wave-r5-3lanes/README.md and origin/main:docs/psionic/delegation/wave-r5-3lanes/lane-3-unified-tco-standby-controller-oo22.md in full, and execute Lane R5-L3 end-to-end strictly within its worktree, file-ownership, and port (19641-19650) contract.
+  ```
+
+---
+
+### Sleek Swarm, PirateFace & GPUtopia Web UI Track (`SWUI-L1..L3` · Epic `#14673`)
+
+`SWUI-L1` and `SWUI-L2` have `0%` file overlap with `Waves R1–R5` and with each other; `SWUI-L3` runs once `R1-L1..L3` (`OO-07`, `OO-11`, `OO-17`) and `SWUI-L1` + `SWUI-L2` merge.
+
+- **Chat `SWUI-L1` (`SWUI-02` + `SWUI-03` · `openagents#14668` + `#14669`):**
+  ```text
+  git fetch origin main, read origin/main:docs/psionic/delegation/swui-3lanes/README.md and origin/main:docs/psionic/delegation/swui-3lanes/lane-1-console-shell-and-playground-swui02-03.md in full, and execute Lane SWUI-L1 end-to-end strictly within its worktree, file-ownership, and port (19811-19820) contract.
+  ```
+- **Chat `SWUI-L2` (`SWUI-04` · `openagents#14670`):**
+  ```text
+  git fetch origin main, read origin/main:docs/psionic/delegation/swui-3lanes/README.md and origin/main:docs/psionic/delegation/swui-3lanes/lane-2-public-swarm-showcase-and-models-swui04.md in full, and execute Lane SWUI-L2 end-to-end strictly within its worktree, file-ownership, and port (19821-19830) contract.
+  ```
+- **Chat `SWUI-L3` (`SWUI-01` + `SWUI-05` + `SWUI-06` · `openagents#14667` + `#14671` + `#14672` → Closes `#14673`):**
+  ```text
+  git fetch origin main, read origin/main:docs/psionic/delegation/swui-3lanes/README.md and origin/main:docs/psionic/delegation/swui-3lanes/lane-3-pirateface-proxy-mesh-unify-and-ship-swui01-05-06.md in full, and execute Lane SWUI-L3 end-to-end strictly within its worktree, file-ownership, and port (19831-19840) contract.
   ```
