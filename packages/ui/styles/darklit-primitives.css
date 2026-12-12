@@ -5216,6 +5216,16 @@
     height: 100%;
     border-right: 1px solid var(--_hairline-subtle);
     background: var(--_surface-0);
+    transition:
+      margin-left var(--_dur-base) var(--_ease),
+      visibility 0s linear 0s;
+  }
+  .oa-dash-shell[data-sidebar-open="false"] .oa-dash-sidebar {
+    margin-left: -264px;
+    visibility: hidden;
+    transition:
+      margin-left var(--_dur-base) var(--_ease),
+      visibility 0s linear var(--_dur-base);
   }
   .oa-dash-sidebar-top {
     display: flex;
@@ -6006,6 +6016,8 @@
     .oa-contact-reset,
     .oa-contact-dir-arrow,
     .oa-auth-footer a,
+    .oa-dash-sidebar,
+    .oa-dash-shell[data-sidebar-open="false"] .oa-dash-sidebar,
     .oa-dash-active-row,
     .oa-dash-card,
     .oa-dash-quick-btn {

@@ -296,8 +296,13 @@ export const WorkspaceDashboard = <Msg>(
       "data-testid": options.testId ?? "dashboard-page"
     })
     .children(
-      options.sidebarOpen
-        ? h.aside.class("oa-dash-sidebar").attrs({ "aria-label": "Workspace navigation" }).children(
+      h.aside
+        .class("oa-dash-sidebar")
+        .attrs({
+          "aria-label": "Workspace navigation",
+          "aria-hidden": options.sidebarOpen ? undefined : "true"
+        })
+        .children(
             h.div.class("oa-dash-sidebar-top").children(
               h.a.class("oa-dash-brand").attrs({ href: "/", "data-testid": "dashboard-brand" }).children(
                 OpenAgentsMark(h, {
@@ -313,7 +318,10 @@ export const WorkspaceDashboard = <Msg>(
                   color: "secondary",
                   size: "xs",
                   className: "oa-dash-icon-btn",
-                  attrs: { "aria-label": "Toggle sidebar", "data-testid": "dashboard-sidebar-toggle" },
+                  attrs: {
+                    "aria-label": "Toggle sidebar",
+                    "data-testid": options.sidebarOpen ? "dashboard-sidebar-toggle" : undefined
+                  },
                   ...(options.onToggleSidebar !== undefined
                     ? { onClick: options.onToggleSidebar }
                     : {}),
@@ -444,8 +452,7 @@ export const WorkspaceDashboard = <Msg>(
                 ? h.span.class("oa-dash-footer-credits").children(options.creditsLabel)
                 : null
             )
-          )
-        : null,
+          ),
 
       h.main
         .class(options.layout === "welcome" ? "oa-dash-main oa-dash-main-welcome" : "oa-dash-main")
