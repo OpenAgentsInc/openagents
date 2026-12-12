@@ -217,7 +217,7 @@ const PAGE_CSS = `
       /* Fixed viewport: the page never scrolls or bounces. The body is the one scroll container. */
       ${DARKLIT_FIXED_VIEWPORT_CSS}
       body { margin: 0; display: flex; flex-direction: column; color: var(--oa-ink-body); font-family: var(--font-sans); font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; font-size: 14px; line-height: 22px; letter-spacing: -0.006em; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-      main { flex: 1 0 auto; width: 100%; max-width: 768px; margin: 0 auto; padding: 32px 48px 72px; }
+      main { flex: 1 0 auto; width: 100%; max-width: 768px; margin: 0 auto; padding: 32px 40px 72px; }
       main a { color: var(--oa-ink-primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; text-decoration-color: var(--oa-hairline-strong); transition: text-decoration-color var(--oa-dur-fast) var(--oa-ease); }
       main a:hover { text-decoration-color: var(--oa-ink-primary); }
       h1, h2, h3 { color: var(--oa-ink-primary); font-weight: 500; }
@@ -237,7 +237,7 @@ const PAGE_CSS = `
       td:first-child { color: var(--oa-ink-primary); }
 
       /* Statement pages: a title, then two-tone lines on a spline from the mark. */
-      body[data-layout="statements"] main { display: flex; flex-direction: column; align-items: center; justify-content: center; max-width: 1184px; padding-top: 48px; text-align: center; }
+      body[data-layout="statements"] main { display: flex; flex-direction: column; align-items: center; justify-content: center; max-width: 1080px; padding-top: 48px; text-align: center; }
       body[data-layout="statements"] h1 { margin: 0 0 40px; font-size: 32px; line-height: 38px; letter-spacing: -0.03em; }
       body[data-layout="statements"] main > p { margin: 40px 0 0; color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; }
       .statements { display: flex; align-items: center; justify-content: center; gap: 16px; max-width: 100%; text-align: left; }

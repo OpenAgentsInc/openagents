@@ -47,7 +47,7 @@ export const isCurrentSiteLink = (href: string, path: string): boolean =>
   href === path || (href !== "/" && !href.startsWith("http") && path.startsWith(`${href}/`))
 
 export const SITE_CHROME_CSS = `
-.oa-site-header, .oa-site-footer { box-sizing: border-box; flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; width: 100%; max-width: 1184px; margin: 0 auto; padding: 24px 48px; font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: -0.004em; font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+.oa-site-header, .oa-site-footer { box-sizing: border-box; flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; width: 100%; max-width: 1080px; margin: 0 auto; padding: 24px 40px; font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: -0.004em; font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
 .oa-site-footer { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; letter-spacing: 0; }
 .oa-site-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; margin: 0; padding: 0; }
 .oa-site-link, .oa-site-brand { display: inline-flex; align-items: center; min-height: 36px; margin: 0; padding: 0; text-decoration: none; transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1); }

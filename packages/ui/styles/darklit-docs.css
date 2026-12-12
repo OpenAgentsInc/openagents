@@ -77,9 +77,9 @@
     flex: 1 0 auto;
     box-sizing: border-box;
     width: 100%;
-    max-width: 1184px;
+    max-width: 1080px;
     margin: 0 auto;
-    padding: 80px 48px 144px;
+    padding: 80px 40px 144px;
   }
   .oa-blog-rail {
     padding-top: 1px;
