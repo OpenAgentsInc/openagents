@@ -124,7 +124,7 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly icon: IconName
 }> = [
   { id: "home", label: "Home", icon: "home" },
-  { id: "projects", label: "Projects", icon: "layers" }
+  { id: "projects", label: "Projects", icon: "briefcase" }
 ]
 
 export const DashboardActionCard = <Msg>(
@@ -335,6 +335,15 @@ export const WorkspaceDashboard = <Msg>(
                     : {}),
                   children: Icon(h, { name: "search", size: 16 })
                 }),
+                ButtonLink(h, {
+                  href: "/chat",
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "xs",
+                  className: "oa-dash-icon-btn",
+                  attrs: { "aria-label": "New chat" },
+                  children: Icon(h, { name: "square-pen", size: 16 })
+                }),
                 Button(h, {
                   variant: "ghost",
                   color: "secondary",
@@ -348,15 +357,6 @@ export const WorkspaceDashboard = <Msg>(
                     ? { onClick: options.onToggleSidebar }
                     : {}),
                   children: Icon(h, { name: "panel-left", size: 16 })
-                }),
-                ButtonLink(h, {
-                  href: "/chat",
-                  variant: "ghost",
-                  color: "secondary",
-                  size: "xs",
-                  className: "oa-dash-icon-btn",
-                  attrs: { "aria-label": "New chat" },
-                  children: Icon(h, { name: "square-pen", size: 16 })
                 })
               )
             ),
