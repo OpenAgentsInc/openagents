@@ -1,18 +1,28 @@
-import { Schema } from "effect"
+import { Effect, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { UiSchema } from "effect/ui"
+import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
+  CopyButton,
+  MarkdownView,
+  Reasoning,
+  RingGlyph,
   type SidebarTeamAction,
   SidebarTeamSwitcher,
   WorkspaceDashboard
 } from "@openagentsinc/ui"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import {
+  streamLivePlaygroundCompletion,
+  type PlaygroundChatMessage
+} from "../lib/playgroundStream.ts"
 import { TeamsQuery } from "../queries/WorkspaceQueries.ts"
+
+const PSIONIC_QWEN4_CLOUD_MODEL = "confidential/psionic-qwen4"
 
 const DASHBOARD_MODELS = [
   {
-    id: "psionic/qwen-4",
+    id: PSIONIC_QWEN4_CLOUD_MODEL,
     label: "Psionic Qwen 4",
     provider: "OpenAgents",
     providerIcon: "sparkles" as const
@@ -25,6 +35,57 @@ const firstNameFromLabel = (label: string | undefined): string => {
   const first = cleaned.split(/\s+/)[0]
   return first && first.length > 0 ? first : ""
 }
+
+const formatTtft = (ms: number | undefined): string | undefined => {
+  if (ms === undefined || !Number.isFinite(ms)) return undefined
+  return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s TTFT` : `${Math.round(ms)}ms TTFT`
+}
+
+const DashboardTurnSchema = Schema.Struct({
+  id: Schema.String,
+  role: Schema.Literals(["user", "assistant"]),
+  text: Schema.String,
+  reasoning: Schema.String,
+  streaming: Schema.Boolean,
+  error: Schema.optional(Schema.String),
+  actionLabel: Schema.optional(Schema.String),
+  actionHref: Schema.optional(Schema.String),
+  ttftMs: Schema.optional(Schema.Number),
+  tokensPerSec: Schema.optional(Schema.Number)
+})
+type DashboardTurn = typeof DashboardTurnSchema.Type
+
+const buildOutgoingMessages = (
+  messages: ReadonlyArray<DashboardTurn>,
+  activeAssistantId: string | null
+): ReadonlyArray<PlaygroundChatMessage> => {
+  const out: Array<PlaygroundChatMessage> = []
+  for (const turn of messages) {
+    if (turn.id === activeAssistantId) continue
+    if (turn.text.trim().length === 0) continue
+    out.push({ role: turn.role, content: turn.text })
+  }
+  return out
+}
+
+const ScrollDashboardThreadCommand = Command.make(
+  "dashboard/ScrollThreadBottom",
+  {
+    args: { force: Schema.Boolean },
+    mode: "switch"
+  },
+  ({ force }) =>
+    Effect.sync(() => {
+      if (typeof document === "undefined") return DashboardMessage.Noop()
+      const el = document.querySelector<HTMLElement>('[data-testid="dashboard-main"]')
+      if (el === null) return DashboardMessage.Noop()
+      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+      if (force || distanceFromBottom < 160) {
+        el.scrollTop = el.scrollHeight
+      }
+      return DashboardMessage.Noop()
+    })
+)
 
 export const DashboardPageProps = Schema.Struct({
   signedIn: Schema.optional(Schema.Boolean),
@@ -40,7 +101,11 @@ const DashboardModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   activeNav: Schema.Literals(["home", "projects"]),
   localTeamId: Schema.NullOr(Schema.String),
-  localTeamTouched: Schema.Boolean
+  localTeamTouched: Schema.Boolean,
+  messages: Schema.Array(DashboardTurnSchema),
+  streaming: Schema.Boolean,
+  activeRunId: Schema.Number,
+  activeAssistantId: Schema.NullOr(Schema.String)
 })
 
 const DashboardMessage = UiSchema.TaggedEnum({
@@ -50,7 +115,27 @@ const DashboardMessage = UiSchema.TaggedEnum({
   SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
   PickedTeam: { teamId: Schema.NullOr(Schema.String) },
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
-  SubmittedPrompt: { prompt: Schema.String }
+  SubmittedPrompt: { prompt: Schema.String },
+  StoppedStream: {},
+  StartedNewChat: {},
+  ReceivedDelta: {
+    runId: Schema.Number,
+    content: Schema.optional(Schema.String),
+    reasoning: Schema.optional(Schema.String),
+    ttftMs: Schema.optional(Schema.Number),
+    tokensPerSec: Schema.optional(Schema.Number)
+  },
+  CompletedStream: {
+    runId: Schema.Number,
+    ttftMs: Schema.optional(Schema.Number),
+    tokensPerSec: Schema.optional(Schema.Number)
+  },
+  FailedStream: {
+    runId: Schema.Number,
+    message: Schema.String,
+    actionLabel: Schema.optional(Schema.String),
+    actionHref: Schema.optional(Schema.String)
+  }
 })
 
 const DashboardEmit = UiSchema.TaggedEnum({
@@ -62,6 +147,13 @@ const DashboardEmit = UiSchema.TaggedEnum({
   OpenedSettings: {},
   RequestedSignOut: {}
 })
+
+const updateAssistantTurn = (
+  messages: ReadonlyArray<DashboardTurn>,
+  assistantId: string | null,
+  fn: (turn: DashboardTurn) => DashboardTurn
+): Array<DashboardTurn> =>
+  messages.map((turn) => (turn.id === assistantId ? fn(turn) : turn))
 
 export const DashboardPage = Html.component({
   name: "DashboardPage",
@@ -80,14 +172,78 @@ export const DashboardPage = Html.component({
     sidebarOpen: props.sidebarOpen ?? true,
     activeNav: "home" as const,
     localTeamId: props.activeTeamId ?? null,
-    localTeamTouched: false
+    localTeamTouched: false,
+    messages: [],
+    streaming: false,
+    activeRunId: 0,
+    activeAssistantId: null
   }),
+  subscriptions: ({ model }) => {
+    if (typeof window === "undefined") {
+      return []
+    }
+    if (!model.streaming || model.activeRunId <= 0) {
+      return []
+    }
+    const runId = model.activeRunId
+    const outgoing = buildOutgoingMessages(model.messages, model.activeAssistantId)
+    if (outgoing.length === 0) {
+      return []
+    }
+    return [
+      Subscription.make(
+        `dashboard/psionic-qwen4-stream:${runId}`,
+        streamLivePlaygroundCompletion({
+          model: PSIONIC_QWEN4_CLOUD_MODEL,
+          messages: outgoing,
+          reasoningEffort: "low",
+          endpoint: "/api/v1/chat/completions"
+        }).pipe(
+          Stream.map((ev) => {
+            if (ev._tag === "Delta") {
+              return DashboardMessage.ReceivedDelta({
+                runId,
+                content: ev.content,
+                reasoning: ev.reasoning,
+                ttftMs: ev.ttftMs,
+                tokensPerSec: ev.tokensPerSec
+              })
+            }
+            if (ev._tag === "Done") {
+              return DashboardMessage.CompletedStream({
+                runId,
+                ttftMs: ev.ttftMs,
+                tokensPerSec: ev.tokensPerSec
+              })
+            }
+            if (ev._tag === "Failed") {
+              return DashboardMessage.FailedStream({
+                runId,
+                message: ev.message,
+                actionLabel: ev.actionLabel,
+                actionHref: ev.actionHref
+              })
+            }
+            return DashboardMessage.Noop()
+          })
+        )
+      )
+    ]
+  },
   update: {
     Noop: ($) => $.model,
     ToggledSidebar: ($) =>
       $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(DashboardEmit.ToggledSidebar()),
     OpenedCommandPalette: ($) => $.emit(DashboardEmit.OpenedCommandPalette()),
-    SelectedNav: ($, { nav }) => $.evolve({ activeNav: nav }),
+    SelectedNav: ($, { nav }) =>
+      nav === "home"
+        ? $.evolve({
+            activeNav: nav,
+            messages: [],
+            streaming: false,
+            activeAssistantId: null
+          })
+        : $.evolve({ activeNav: nav }),
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
         DashboardEmit.SelectedTeam({ teamId })
@@ -100,7 +256,97 @@ export const DashboardPage = Html.component({
     SubmittedPrompt: ($, { prompt }) => {
       const trimmed = prompt.trim()
       if (trimmed.length === 0) return $.model
-      return $.emit(DashboardEmit.SubmittedPrompt({ prompt: trimmed }))
+      const nextRunId = $.model.activeRunId + 1
+      const userId = `dash-user-${nextRunId}`
+      const assistantId = `dash-asst-${nextRunId}`
+      const settledPrev = $.model.messages.map((turn) =>
+        turn.streaming ? { ...turn, streaming: false } : turn
+      )
+      const nextMessages: Array<DashboardTurn> = [
+        ...settledPrev,
+        {
+          id: userId,
+          role: "user",
+          text: trimmed,
+          reasoning: "",
+          streaming: false
+        },
+        {
+          id: assistantId,
+          role: "assistant",
+          text: "",
+          reasoning: "",
+          streaming: true
+        }
+      ]
+      return $.evolve({
+        messages: nextMessages,
+        streaming: true,
+        activeRunId: nextRunId,
+        activeAssistantId: assistantId
+      }).run(ScrollDashboardThreadCommand.make({ force: true }))
+    },
+    StoppedStream: ($) => {
+      if (!$.model.streaming) return $.model
+      return $.evolve({
+        streaming: false,
+        activeAssistantId: null,
+        messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
+          ...turn,
+          streaming: false
+        }))
+      })
+    },
+    StartedNewChat: ($) =>
+      $.evolve({
+        activeNav: "home" as const,
+        messages: [],
+        streaming: false,
+        activeAssistantId: null
+      }),
+    ReceivedDelta: ($, msg) => {
+      if (msg.runId !== $.model.activeRunId) return $.model
+      const nextMessages = updateAssistantTurn(
+        $.model.messages,
+        $.model.activeAssistantId,
+        (turn) => ({
+          ...turn,
+          text: msg.content !== undefined ? turn.text + msg.content : turn.text,
+          reasoning: msg.reasoning !== undefined ? turn.reasoning + msg.reasoning : turn.reasoning,
+          ...(msg.ttftMs !== undefined ? { ttftMs: msg.ttftMs } : {}),
+          ...(msg.tokensPerSec !== undefined ? { tokensPerSec: msg.tokensPerSec } : {})
+        })
+      )
+      return $.evolve({ messages: nextMessages }).run(
+        ScrollDashboardThreadCommand.make({ force: false })
+      )
+    },
+    CompletedStream: ($, msg) => {
+      if (msg.runId !== $.model.activeRunId) return $.model
+      return $.evolve({
+        streaming: false,
+        activeAssistantId: null,
+        messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
+          ...turn,
+          streaming: false,
+          ...(msg.ttftMs !== undefined ? { ttftMs: msg.ttftMs } : {}),
+          ...(msg.tokensPerSec !== undefined ? { tokensPerSec: msg.tokensPerSec } : {})
+        }))
+      }).run(ScrollDashboardThreadCommand.make({ force: false }))
+    },
+    FailedStream: ($, msg) => {
+      if (msg.runId !== $.model.activeRunId) return $.model
+      return $.evolve({
+        streaming: false,
+        activeAssistantId: null,
+        messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
+          ...turn,
+          streaming: false,
+          error: msg.message,
+          ...(msg.actionLabel !== undefined ? { actionLabel: msg.actionLabel } : {}),
+          ...(msg.actionHref !== undefined ? { actionHref: msg.actionHref } : {})
+        }))
+      })
     }
   },
   view: (h, model) => {
@@ -123,12 +369,113 @@ export const DashboardPage = Html.component({
       testId: "dashboard-team-switcher"
     })
 
+    const thread =
+      model.messages.length > 0
+        ? h.div
+            .class("oa-dash-thread-list")
+            .attrs({ "data-testid": "dashboard-thread-messages" })
+            .children(
+            ...model.messages.map((turn) => {
+              if (turn.role === "user") {
+                return h.div
+                  .key(turn.id)
+                  .class("oa-dash-msg-user")
+                  .attrs({ "data-testid": "dashboard-msg-user" })
+                  .children(turn.text)
+              }
+              const metaParts: Array<string> = ["Psionic Qwen 4"]
+              if (turn.tokensPerSec !== undefined && Number.isFinite(turn.tokensPerSec)) {
+                metaParts.push(`${turn.tokensPerSec.toFixed(1)} tok/s`)
+              }
+              const ttft = formatTtft(turn.ttftMs)
+              if (ttft !== undefined) {
+                metaParts.push(ttft)
+              }
+              const waitingFirstToken =
+                turn.streaming &&
+                turn.text.length === 0 &&
+                turn.reasoning.length === 0 &&
+                turn.error === undefined
+
+              return h.article
+                .key(turn.id)
+                .class("oa-dash-msg-assistant")
+                .attrs({
+                  "data-testid": "dashboard-msg-assistant",
+                  "data-streaming": turn.streaming ? "true" : "false"
+                })
+                .children(
+                  waitingFirstToken
+                    ? h.div
+                        .class("oa-dash-msg-pending")
+                        .attrs({ "data-testid": "dashboard-msg-pending" })
+                        .children(
+                          RingGlyph(h, { state: "working", size: 10 }),
+                          h.span("Thinking")
+                        )
+                    : null,
+                  turn.reasoning.length > 0
+                    ? Reasoning(h, {
+                        key: `dash-reasoning-${turn.id}`,
+                        props: {
+                          text: turn.reasoning,
+                          streaming: turn.streaming && turn.text.length === 0
+                        }
+                      })
+                    : null,
+                  turn.text.length > 0
+                    ? MarkdownView(h, {
+                        content: turn.text,
+                        streaming: turn.streaming,
+                        copyKey: turn.id,
+                        className: "oa-dash-msg-prose"
+                      })
+                    : null,
+                  turn.error !== undefined
+                    ? h.div
+                        .class("oa-dash-msg-error")
+                        .attrs({ role: "alert", "data-testid": "dashboard-msg-error" })
+                        .children(
+                          RingGlyph(h, { state: "semantic", tone: "alert", size: 10 }),
+                          h.span(turn.error),
+                          turn.actionLabel !== undefined && turn.actionHref !== undefined
+                            ? h.a
+                                .class("oa-dash-msg-error-link")
+                                .attrs({ href: turn.actionHref })
+                                .children(turn.actionLabel)
+                            : null
+                        )
+                    : null,
+                  !turn.streaming && turn.text.length > 0
+                    ? h.div
+                        .class("oa-dash-msg-meta")
+                        .attrs({ "data-testid": "dashboard-msg-meta" })
+                        .children(
+                          h.span(metaParts.join(" · ")),
+                          CopyButton(h, {
+                            key: `dash-copy-${turn.id}`,
+                            props: {
+                              copyValue: turn.text,
+                              size: "xs",
+                              variant: "ghost",
+                              color: "secondary",
+                              ariaLabel: "Copy response"
+                            }
+                          })
+                        )
+                    : null
+                )
+            })
+          )
+        : undefined
+
     const composer = OAComposer(h, {
       key: "dashboard-prosemirror-composer",
       props: {
         editorEngine: "prosemirror",
         models: DASHBOARD_MODELS,
-        model: "psionic/qwen-4",
+        model: PSIONIC_QWEN4_CLOUD_MODEL,
+        running: model.streaming,
         showModeSwitcher: false,
         showVoice: false,
         openagentsMode: "cloud",
@@ -136,7 +483,10 @@ export const DashboardPage = Html.component({
         showContextStrip: false,
         allowMultiModel: false,
         autoFocus: true,
-        placeholder: "What are you trying to accomplish?",
+        placeholder:
+          model.messages.length > 0
+            ? "Reply to Psionic Qwen 4…"
+            : "What are you trying to accomplish?",
         ariaLabel: "What are you trying to accomplish?",
         textareaTestId: "dashboard-composer-input",
         sendTestId: "dashboard-composer-send",
@@ -147,7 +497,7 @@ export const DashboardPage = Html.component({
         SubmittedMultiModel: () => DashboardMessage.Noop(),
         RequestedTargetHandoff: () => DashboardMessage.Noop(),
         ChangedDraft: () => DashboardMessage.Noop(),
-        Stopped: () => DashboardMessage.Noop(),
+        Stopped: () => DashboardMessage.StoppedStream(),
         ChangedModel: () => DashboardMessage.Noop(),
         ChangedEffort: () => DashboardMessage.Noop(),
         ChangedRuntimeMode: () => DashboardMessage.Noop(),
@@ -178,11 +528,13 @@ export const DashboardPage = Html.component({
       projects: [],
       creditsLabel: props.creditsLabel ?? "$0.00",
       teamSwitcher,
+      thread,
       composer,
       standalone: true,
       testId: "dashboard-page",
       onToggleSidebar: DashboardMessage.ToggledSidebar(),
       onOpenCommandPalette: DashboardMessage.OpenedCommandPalette(),
+      onNewChat: DashboardMessage.StartedNewChat(),
       onSelectNav: (nav) => DashboardMessage.SelectedNav({ nav })
     })
   }

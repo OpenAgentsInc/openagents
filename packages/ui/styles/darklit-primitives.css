@@ -5463,6 +5463,85 @@
   .oa-dash-main-welcome {
     justify-content: space-between;
   }
+  .oa-dash-main-thread .oa-dash-composer-dock {
+    padding-top: 12px;
+    background: var(--_void);
+  }
+  .oa-dash-thread-stage {
+    box-sizing: border-box;
+    flex: 1 1 auto;
+    width: 100%;
+    padding: 48px 24px 32px;
+  }
+  .oa-dash-thread-inner {
+    width: 100%;
+    max-width: 640px;
+    margin: 0 auto;
+  }
+  .oa-dash-thread-list {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    width: 100%;
+  }
+  .oa-dash-msg-user {
+    align-self: flex-end;
+    max-width: 82%;
+    padding: 10px 14px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-composer);
+    background: var(--_surface-1);
+    color: var(--_ink-primary);
+    font-size: var(--_text-ui);
+    line-height: 1.55;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .oa-dash-msg-assistant {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: 100%;
+    min-width: 0;
+    color: var(--_ink-primary);
+    font-size: var(--_text-ui);
+    line-height: 1.65;
+  }
+  .oa-dash-msg-pending {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--_ink-muted);
+    font-size: var(--_text-ui);
+  }
+  .oa-dash-msg-prose {
+    color: var(--_ink-primary);
+  }
+  .oa-dash-msg-error {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--_hairline-strong);
+    border-radius: var(--_radius-control);
+    background: var(--_surface-0);
+    color: var(--_ink-body);
+    font-size: var(--_text-micro);
+  }
+  .oa-dash-msg-error-link {
+    color: var(--_ink-primary);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .oa-dash-msg-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    font-variant-numeric: tabular-nums;
+  }
   .oa-dash-welcome-stage {
     display: flex;
     flex: 1 1 auto;

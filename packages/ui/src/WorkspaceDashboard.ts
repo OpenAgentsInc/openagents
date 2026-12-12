@@ -102,6 +102,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly emptyProjectsLabel?: string | undefined
   readonly emptyProjectsDetail?: string | undefined
   readonly composer?: UiSlot<Msg> | undefined
+  readonly thread?: UiSlot<Msg> | undefined
   readonly composerDraft?: string | undefined
   readonly composerPlaceholder?: string | undefined
   readonly lastPrompt?: string | null | undefined
@@ -109,6 +110,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly testId?: string | undefined
   readonly onToggleSidebar?: Msg | undefined
   readonly onOpenCommandPalette?: Msg | undefined
+  readonly onNewChat?: Msg | undefined
   readonly onSelectNav?: ((nav: WorkspaceDashboardNavId) => Msg) | undefined
   readonly onSelectItem?: ((id: string) => Msg) | undefined
   readonly onResolveItem?: ((id: string, outcome: string) => Msg) | undefined
@@ -335,15 +337,29 @@ export const WorkspaceDashboard = <Msg>(
                     : {}),
                   children: Icon(h, { name: "search", size: 16 })
                 }),
-                ButtonLink(h, {
-                  href: "/chat",
-                  variant: "ghost",
-                  color: "secondary",
-                  size: "xs",
-                  className: "oa-dash-icon-btn",
-                  attrs: { "aria-label": "New chat" },
-                  children: Icon(h, { name: "square-pen", size: 16 })
-                }),
+                options.onNewChat !== undefined
+                  ? Button(h, {
+                      variant: "ghost",
+                      color: "secondary",
+                      size: "xs",
+                      className: "oa-dash-icon-btn",
+                      attrs: {
+                        "aria-label": "New chat",
+                        title: "New chat",
+                        "data-testid": "dashboard-new-chat"
+                      },
+                      onClick: options.onNewChat,
+                      children: Icon(h, { name: "square-pen", size: 16 })
+                    })
+                  : ButtonLink(h, {
+                      href: "/chat",
+                      variant: "ghost",
+                      color: "secondary",
+                      size: "xs",
+                      className: "oa-dash-icon-btn",
+                      attrs: { "aria-label": "New chat" },
+                      children: Icon(h, { name: "square-pen", size: 16 })
+                    }),
                 Button(h, {
                   variant: "ghost",
                   color: "secondary",
@@ -477,7 +493,14 @@ export const WorkspaceDashboard = <Msg>(
           ),
 
       h.main
-        .class(options.layout === "welcome" ? "oa-dash-main oa-dash-main-welcome" : "oa-dash-main")
+        .class(
+          options.thread !== undefined
+            ? "oa-dash-main oa-dash-main-welcome oa-dash-main-thread"
+            : options.layout === "welcome"
+              ? "oa-dash-main oa-dash-main-welcome"
+              : "oa-dash-main"
+        )
+        .attrs({ "data-testid": "dashboard-main" })
         .children(
           h.div
             .class("oa-dash-collapsed-trigger")
@@ -499,7 +522,12 @@ export const WorkspaceDashboard = <Msg>(
               })
             ),
 
-        options.layout === "welcome"
+        options.thread !== undefined
+          ? h.section
+              .class("oa-dash-thread-stage")
+              .attrs({ "aria-label": "Conversation", "data-testid": "dashboard-thread-stage" })
+              .children(h.div.class("oa-dash-thread-inner").children(options.thread))
+          : options.layout === "welcome"
           ? h.section
               .class("oa-dash-welcome-stage")
               .attrs({ "aria-label": "Welcome", "data-testid": "dashboard-welcome-stage" })

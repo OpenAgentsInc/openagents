@@ -120,4 +120,30 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
     expect(html).not.toContain("oa-dash-agent-pill")
     expect(html).not.toContain("No projects yet.")
   })
+
+  it("renders the thread stage and new-chat button when an active thread is provided", async () => {
+    const html = await renderView((h) =>
+      WorkspaceDashboard(h, {
+        layout: "welcome",
+        greetingLead: "Welcome",
+        greetingName: "Chris",
+        summaryLead: "Let's get started.",
+        summaryCountLine: "",
+        sidebarOpen: true,
+        activeNav: "home",
+        queueItems: [],
+        projects: [],
+        creditsLabel: "$0.00",
+        onNewChat: undefined as never,
+        thread: h.div
+          .class("oa-dash-thread-list")
+          .children(
+            h.div.class("oa-dash-msg-assistant").children("Streamed reply from Psionic Qwen 4")
+          )
+      })
+    )
+    expect(html).toContain("dashboard-thread-stage")
+    expect(html).toContain("Streamed reply from Psionic Qwen 4")
+    expect(html).not.toContain("dashboard-welcome-stage")
+  })
 })
