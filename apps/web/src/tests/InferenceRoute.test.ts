@@ -1229,4 +1229,139 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(split70.value.upstreamTarget).toBe("psionic_fleet")
     }
   })
+
+  it("serves internal USD-only 4-plane TCO & Standby Pylon wakeup status/evaluate routes fail-closed (OO-22 / #14664)", async () => {
+    const unconfigured = makeTestHandler({
+      env: {},
+      fetchImpl: async () => new Response("{}", { status: 200 })
+    })
+    try {
+      const r503 = await unconfigured.handler(
+        new Request("https://openagents.test/api/internal/inference/tco-wakeup", { method: "GET" })
+      )
+      expect(r503.status).toBe(503)
+    } finally {
+      await unconfigured.dispose()
+    }
+
+    const adminSecret = "oa-tco-internal-secret-987654321"
+    const configured = makeTestHandler({
+      env: {
+        OA_INFERENCE_TCO_ADMIN_SECRET: adminSecret,
+        OA_FLEET_MODEL_MERKLE_ROOT: "merkle-v15-canonical-root"
+      },
+      fetchImpl: async () => new Response("{}", { status: 200 })
+    })
+    try {
+      const r401 = await configured.handler(
+        new Request("https://openagents.test/api/internal/inference/tco-wakeup", {
+          method: "GET",
+          headers: { authorization: "Bearer wrong-secret" }
+        })
+      )
+      expect(r401.status).toBe(401)
+
+      const evalRes = await configured.handler(
+        new Request("https://openagents.test/api/internal/inference/tco-wakeup/evaluate", {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-oa-internal-secret": adminSecret
+          },
+          body: JSON.stringify({
+            verifiedWarmPylons: 3,
+            weeklyCreditsBilledMicros: 5_000_000_000,
+            overrideCloudUtilBps: 7800,
+            overrideCloudQueueDepth: 3,
+            nodes: [
+              {
+                nodeId: "owner-local-1",
+                plane: "PLANE_0_OWNED",
+                activeHours: 168,
+                inputUncachedTokens: 10_000_000,
+                inputCachedG1Tokens: 30_000_000,
+                inputCachedG2Tokens: 5_000_000,
+                outputTokens: 6_000_000,
+                activeSlots: 2,
+                maxSlots: 8,
+                queueDepth: 0,
+                ttftMs: { p50Ms: 90, p90Ms: 130, p95Ms: 170, p99Ms: 220 },
+                itlMs: { p50Ms: 8, p90Ms: 10, p95Ms: 12, p99Ms: 15 }
+              },
+              {
+                nodeId: "oa-serve-asia",
+                plane: "PLANE_2_CLOUD_TPU",
+                hardwareSku: "tpu-v6e-8",
+                activeHours: 168,
+                v2TrainingOffsetMicros: 3_000_000_000,
+                inputUncachedTokens: 120_000_000,
+                inputCachedG1Tokens: 500_000_000,
+                inputCachedG2Tokens: 150_000_000,
+                outputTokens: 100_000_000,
+                activeSlots: 100,
+                maxSlots: 128,
+                queueDepth: 3,
+                ttftMs: { p50Ms: 150, p90Ms: 280, p95Ms: 360, p99Ms: 650 },
+                itlMs: { p50Ms: 10, p90Ms: 15, p95Ms: 19, p99Ms: 24 }
+              },
+              {
+                nodeId: "pylon-swarm-pool",
+                plane: "PLANE_3_PYLON_SWARM",
+                hardwareSku: "pylon-swarm-node",
+                activeHours: 168,
+                grossSpendMicros: 80_000_000,
+                inputUncachedTokens: 30_000_000,
+                inputCachedG1Tokens: 60_000_000,
+                inputCachedG2Tokens: 10_000_000,
+                outputTokens: 60_000_000,
+                activeSlots: 10,
+                maxSlots: 32,
+                queueDepth: 0,
+                ttftMs: { p50Ms: 220, p90Ms: 390, p95Ms: 470, p99Ms: 560 },
+                itlMs: { p50Ms: 11, p90Ms: 16, p95Ms: 20, p99Ms: 26 }
+              }
+            ]
+          })
+        })
+      )
+      expect(evalRes.status).toBe(200)
+      const evalText = await evalRes.text()
+      expect(evalText).not.toMatch(/\b(sats?|bitcoin|lightning|btc|msats?|wallet)\b/i)
+      const evalJson = JSON.parse(evalText) as {
+        currency: string
+        wakeup: { action: string; armed: boolean; latestBeacon: { kind: number; signatureVerified: boolean } | null }
+        burstCapacity: { decision: string; flexStartTriggered: boolean }
+        report: { totals: { unattributedSpendMicros: number } }
+      }
+      expect(evalJson.currency).toBe("USD")
+      expect(evalJson.wakeup.action).toBe("armed_emit")
+      expect(evalJson.wakeup.armed).toBe(true)
+      expect(evalJson.wakeup.latestBeacon?.kind).toBe(31991)
+      expect(evalJson.wakeup.latestBeacon?.signatureVerified).toBe(true)
+      expect(evalJson.burstCapacity.decision).toBe("wake_pylons_first")
+      expect(evalJson.burstCapacity.flexStartTriggered).toBe(false)
+      expect(evalJson.report.totals.unattributedSpendMicros).toBe(0)
+
+      const statusRes = await configured.handler(
+        new Request("https://openagents.test/api/internal/inference/tco-wakeup", {
+          method: "GET",
+          headers: { authorization: `Bearer ${adminSecret}` }
+        })
+      )
+      expect(statusRes.status).toBe(200)
+      const statusText = await statusRes.text()
+      expect(statusText).not.toMatch(/\b(sats?|bitcoin|lightning|btc|msats?|wallet)\b/i)
+      const statusJson = JSON.parse(statusText) as {
+        currency: string
+        wakeup: { armed: boolean; beaconEmitCount: number }
+        report: { totals: { unattributedSpendMicros: number } } | null
+      }
+      expect(statusJson.currency).toBe("USD")
+      expect(statusJson.wakeup.armed).toBe(true)
+      expect(statusJson.wakeup.beaconEmitCount).toBe(1)
+      expect(statusJson.report?.totals.unattributedSpendMicros).toBe(0)
+    } finally {
+      await configured.dispose()
+    }
+  })
 })

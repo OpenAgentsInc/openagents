@@ -12,6 +12,7 @@
 import crypto from "node:crypto"
 import { performance } from "node:perf_hooks"
 import { Data, Duration, Effect, Fiber, Queue, Stream } from "effect"
+import * as Schema from "effect/Schema"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   computeInferenceCostMicros,
@@ -42,6 +43,15 @@ import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { CompanyAlignmentLoraService } from "../CompanyAlignmentLoraService.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
+import {
+  assertUsdOnlyWebPayload,
+  FleetTcoWakeupController,
+  makeFleetTcoWakeupController,
+  TcoPlaneTelemetryInputSchema,
+  type EvaluateTcoWakeupCycleInput,
+  type FleetTcoWakeupControllerApi,
+  type TcoPlaneTelemetryInput
+} from "../lib/fleetTcoWakeupController.ts"
 import {
   extractUsageFromJsonBody,
   FLEET_GPU_MAX_CTX_TOKENS,
@@ -179,6 +189,22 @@ const ROUTE_CHECKPOINTS_OPTIONS = {
   summary: "Prewarm /api/v1/checkpoints endpoint"
 } as const satisfies DeclaredRouteSpec
 
+const ROUTE_INTERNAL_TCO_WAKEUP_STATUS = {
+  method: "GET",
+  path: "/api/internal/inference/tco-wakeup",
+  authScope: "internal_secret",
+  summary:
+    "Read unified 4-plane weekly USD-only TCO summary, recommended tpu_overflow_pct, and Standby Pylon wakeup controller state"
+} as const satisfies DeclaredRouteSpec
+
+const ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE = {
+  method: "POST",
+  path: "/api/internal/inference/tco-wakeup/evaluate",
+  authScope: "internal_secret",
+  summary:
+    "Run a 4-plane weekly TCO & Standby Pylon demand-wakeup evaluation cycle and return USD-only summary and wakeup beacon status"
+} as const satisfies DeclaredRouteSpec
+
 export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ...BASE_INFERENCE_ROUTE_SPECS,
   ROUTE_MESH_CHAT_COMPLETIONS_OPTIONS,
@@ -187,7 +213,9 @@ export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_OPEN_AI_COMPLETIONS,
   ROUTE_CHECKPOINTS_OPTIONS,
   ROUTE_CHECKPOINTS_LIST,
-  ROUTE_CHECKPOINTS_REGISTER
+  ROUTE_CHECKPOINTS_REGISTER,
+  ROUTE_INTERNAL_TCO_WAKEUP_STATUS,
+  ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE
 ]
 
 export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "confidential/psionic-qwen4" as const
@@ -1009,6 +1037,7 @@ export interface InferenceRoutesOptions {
   readonly fetchImpl?: typeof fetch | undefined
   readonly pooledClient?: PooledUpstreamClient | undefined
   readonly fleetRouter?: OaFleetRouter | undefined
+  readonly tcoWakeupController?: FleetTcoWakeupControllerApi | undefined
   readonly checkpointRegistry?: PlaygroundCheckpointRegistry | undefined
   readonly freeTierRateLimiter?: FreeTierRateLimiter | undefined
   readonly freeTierMaxRequestsPerMinute?: number | undefined
@@ -1038,12 +1067,23 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const companyAlignmentOpt = yield* Effect.serviceOption(CompanyAlignmentLoraService)
       const companyAlignment =
         companyAlignmentOpt._tag === "Some" ? companyAlignmentOpt.value : null
+      const tcoWakeupOpt = yield* Effect.serviceOption(FleetTcoWakeupController)
 
       const env = options?.env ?? process.env
       const pooledClient = options?.pooledClient ?? getSharedUpstreamClient(env)
       const fetchImpl = options?.fetchImpl ?? pooledClient.fetch
       const fleetRouter =
         options?.fleetRouter ?? new OaFleetRouter({ backends: buildFleetBackendsFromEnv(env) })
+      const tcoWakeupController: FleetTcoWakeupControllerApi =
+        options?.tcoWakeupController ??
+        (tcoWakeupOpt._tag === "Some"
+          ? tcoWakeupOpt.value
+          : yield* makeFleetTcoWakeupController({
+              modelMerkleRoot:
+                (env["OA_FLEET_MODEL_MERKLE_ROOT"] ?? "").trim() || "psionic-qwen4-v15-canonical",
+              fetchImpl,
+              creditLedger
+            }))
       const checkpointRegistry =
         options?.checkpointRegistry ?? new PlaygroundCheckpointRegistry()
       const rawFreeLimitEnv = Number(env["OA_PLAYGROUND_FREE_TIER_RPM"])
@@ -2820,6 +2860,168 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           })
         )
 
+      const verifyInternalTcoAdminSecret = (
+        req: HttpServerRequest.HttpServerRequest
+      ): "ok" | "unconfigured" | "unauthorized" => {
+        const expected = (
+          env["OA_INFERENCE_TCO_ADMIN_SECRET"] ??
+          env["OA_INTERNAL_ADMIN_SECRET"] ??
+          env["OA_SANDBOX_BRIDGE_TOKEN"] ??
+          ""
+        ).trim()
+        if (expected.length === 0) return "unconfigured"
+        const headerSecret = req.headers["x-oa-internal-secret"]
+        const authHeader = req.headers["authorization"]
+        let provided = typeof headerSecret === "string" ? headerSecret.trim() : ""
+        if (
+          provided.length === 0 &&
+          typeof authHeader === "string" &&
+          authHeader.toLowerCase().startsWith("bearer ")
+        ) {
+          provided = authHeader.slice(7).trim()
+        }
+        if (provided.length === 0) return "unauthorized"
+        const a = Buffer.from(provided, "utf8")
+        const b = Buffer.from(expected, "utf8")
+        return a.length === b.length && crypto.timingSafeEqual(a, b) ? "ok" : "unauthorized"
+      }
+
+      const handleInternalTcoWakeupStatus = (req: HttpServerRequest.HttpServerRequest) =>
+        Effect.gen(function*() {
+          const authCheck = verifyInternalTcoAdminSecret(req)
+          if (authCheck === "unconfigured") {
+            return yield* jsonResponse(
+              {
+                error: "Internal TCO admin secret not configured.",
+                code: "internal_secret_unconfigured"
+              },
+              503
+            )
+          }
+          if (authCheck === "unauthorized") {
+            return yield* jsonResponse(
+              { error: "Unauthorized internal TCO admin request.", code: "unauthorized" },
+              401
+            )
+          }
+          const snapshot = yield* tcoWakeupController.getWebStatusSnapshot()
+          const safeSnapshot = yield* assertUsdOnlyWebPayload(snapshot)
+          return yield* jsonResponse(safeSnapshot, 200)
+        }).pipe(
+          Effect.catch((err) =>
+            jsonResponse(
+              {
+                error: err instanceof Error ? err.message : "Failed to load TCO wakeup status.",
+                code: "tco_wakeup_error"
+              },
+              500
+            )
+          )
+        )
+
+      const handleInternalTcoWakeupEvaluate = (req: HttpServerRequest.HttpServerRequest) =>
+        Effect.gen(function*() {
+          const authCheck = verifyInternalTcoAdminSecret(req)
+          if (authCheck === "unconfigured") {
+            return yield* jsonResponse(
+              {
+                error: "Internal TCO admin secret not configured.",
+                code: "internal_secret_unconfigured"
+              },
+              503
+            )
+          }
+          if (authCheck === "unauthorized") {
+            return yield* jsonResponse(
+              { error: "Unauthorized internal TCO admin request.", code: "unauthorized" },
+              401
+            )
+          }
+          const decodedBody = yield* Effect.tryPromise({
+            try: () =>
+              decodeInferenceRequestBodyStream(
+                Stream.toReadableStream(req.stream),
+                req.headers,
+                maxDecodedBytes
+              ),
+            catch: () => new InferenceGatewayError({ message: "Unable to read request body." })
+          })
+          if (!decodedBody.ok) {
+            return yield* jsonResponse(
+              { error: decodedBody.error, code: decodedBody.code },
+              decodedBody.status
+            )
+          }
+          let parsedJson: Record<string, unknown> = {}
+          if (decodedBody.text.trim().length > 0) {
+            let raw: unknown
+            try {
+              raw = JSON.parse(decodedBody.text)
+            } catch {
+              return yield* jsonResponse({ error: "not JSON", code: "invalid_json" }, 400)
+            }
+            if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+              return yield* jsonResponse(
+                { error: "TCO evaluation requires a JSON object body.", code: "invalid_request" },
+                400
+              )
+            }
+            parsedJson = raw as Record<string, unknown>
+          }
+
+          const rawNodes = parsedJson["nodes"]
+          const nodes: Array<TcoPlaneTelemetryInput> = []
+          if (Array.isArray(rawNodes)) {
+            const decodeNode = Schema.decodeUnknownEffect(TcoPlaneTelemetryInputSchema)
+            for (const entry of rawNodes) {
+              const decodedNode = yield* decodeNode(entry).pipe(
+                Effect.mapError(
+                  () =>
+                    new InferenceGatewayError({
+                      message: "Invalid node telemetry entry in TCO evaluation request."
+                    })
+                )
+              )
+              nodes.push(decodedNode)
+            }
+          }
+
+          const numOpt = (k: string): number | undefined => {
+            const v = parsedJson[k]
+            return typeof v === "number" && Number.isFinite(v) ? v : undefined
+          }
+
+          const evalInput: EvaluateTcoWakeupCycleInput = {
+            nodes,
+            scrapeConfiguredEndpoints: parsedJson["scrapeConfiguredEndpoints"] !== false,
+            verifiedWarmPylons: numOpt("verifiedWarmPylons") ?? 0,
+            weeklyCreditsBilledMicros: numOpt("weeklyCreditsBilledMicros"),
+            overrideCloudUtilBps: numOpt("overrideCloudUtilBps"),
+            overrideCloudQueueDepth: numOpt("overrideCloudQueueDepth"),
+            offeredUsdMicrosPer1M: numOpt("offeredUsdMicrosPer1M")
+          }
+
+          const evaluation = yield* tcoWakeupController.evaluateCycle(evalInput)
+          const safeResponse = yield* assertUsdOnlyWebPayload({
+            currency: "USD" as const,
+            ...evaluation
+          })
+          return yield* jsonResponse(safeResponse, 200)
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof InferenceGatewayError) {
+              return jsonResponse({ error: err.message, code: "invalid_request" }, 400)
+            }
+            return jsonResponse(
+              {
+                error: err instanceof Error ? err.message : "Failed to evaluate TCO wakeup cycle.",
+                code: "tco_wakeup_error"
+              },
+              500
+            )
+          })
+        )
+
       return [
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.prewarmOptions, handlePrewarmOptions),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.openAiChatCompletionsOptions, handlePrewarmOptions),
@@ -2831,7 +3033,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
         declareRoute(ROUTE_MESH_CHAT_COMPLETIONS, handleChatCompletions),
         declareRoute(ROUTE_OPEN_AI_COMPLETIONS, handleCompletions),
         declareRoute(ROUTE_CHECKPOINTS_LIST, handleListCheckpoints),
-        declareRoute(ROUTE_CHECKPOINTS_REGISTER, handleRegisterCheckpoint)
+        declareRoute(ROUTE_CHECKPOINTS_REGISTER, handleRegisterCheckpoint),
+        declareRoute(ROUTE_INTERNAL_TCO_WAKEUP_STATUS, handleInternalTcoWakeupStatus),
+        declareRoute(ROUTE_INTERNAL_TCO_WAKEUP_EVALUATE, handleInternalTcoWakeupEvaluate)
       ]
     })
   )

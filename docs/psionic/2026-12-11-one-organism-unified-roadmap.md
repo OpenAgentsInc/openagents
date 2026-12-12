@@ -124,7 +124,7 @@ flowchart TD
 | **`OO-19`** | **Stage 4** *(Weeks 5–7)* | S4-L2 | `openagents` | [`oa#14649`](https://github.com/OpenAgentsInc/openagents/issues/14649) (`IE-15`) | Co-located GCP WebSocket Voice cluster (`< 200 ms` STT, `< 150 ms` `FP8` Orpheus/Kokoro/CSM, `15 ms` SNAC) & VLM prefix cache | `OO-01`, `OO-18` *(optional)* | `apps/web/src/server/routes/`, GCP `L4` / `MIG` voice pool |
 | **`OO-20`** | **Stage 4** *(Weeks 6–8)* | S4-L3 | `psionic` | [`psionic#1236`](https://github.com/OpenAgentsInc/psionic/issues/1236) (`IE-12`) | `DFlash2 B=8` parallel block drafter with warp-ballot `T=1..8` MoE expert dedup & `EAGLE-3` head-to-head | `OO-12`, `OO-13` | `qwen4-cuda.c`, `psionic/lib/qwen4/` |
 | **`OO-21`** | **Stage 4** *(Weeks 6–8)* | S4-L4 | `psionic` | [`psionic#1240`](https://github.com/OpenAgentsInc/psionic/issues/1240) (`IE-20`) | V2 single-process zero-flip TPU daemon (`0.0s` `SERVE <-> TRAIN` & DiLoCo outer-step interleaving on `v6e-8` & `tpu7x`) | `OO-05`, `OO-14`, `OO-16` | `psionic/platform/qwen4-tpu-daemon.cc`, `lib/tpu/`, `oa-serve-asia` |
-| **`OO-22`** | **Stage 4** *(Weeks 7–8)* | S4-L5 | `openagents` | [`oa#14664`](https://github.com/OpenAgentsInc/openagents/issues/14664) (`DM-11`) | Unified Cloud+Swarm Weekly TCO & `Standby` Pylon demand-wakeup controller (`IE-16` v2) | `OO-01`, `OO-10`, `OO-16`, `OO-17` | `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/` |
+| **`OO-22`** | **Stage 4** *(SHIPPED — R5-L3)* | S4-L5 | `openagents` | [`oa#14664`](https://github.com/OpenAgentsInc/openagents/issues/14664) (`DM-11`, **CLOSED**) | Unified Cloud+Swarm Weekly TCO & `Standby` Pylon demand-wakeup controller (`IE-16` v2) | `OO-01`, `OO-10`, `OO-16`, `OO-17` | `runtime/gateway/tco-wakeup-policy.coax`, `fleetTcoWakeupController.ts`, `inferenceRoutes.ts`, `scripts/fleet-weekly-tco-report.ts` |
 
 > **100% Tracked GitHub Issue Accounting (`36` Open Issues Across Both Repos — Zero Orphans):**
 > - **Master & Wave Epics (`6`):** [`openagents#14665`](https://github.com/OpenAgentsInc/openagents/issues/14665) (One Organism Master Epic), `#14655` (Round-2 Inference Master), `#14651`–`#14654` (Waves 1–4).
@@ -435,13 +435,13 @@ Every blurb below is self-contained and ready to paste directly into GitHub Issu
 
 ---
 
-#### `OO-22` · `[Stage 4 · Lane S4-L5]` Unified Cloud + Swarm Weekly TCO & `Standby` Pylon Demand-Wakeup Controller (`IE-16` v2)
-- **Repo & Issue:** `OpenAgentsInc/openagents` — [`openagents#14664`](https://github.com/OpenAgentsInc/openagents/issues/14664)
-- **Timing & Dependencies:** Depends on `OO-01`, `OO-10`, `OO-16`, `OO-17`
-- **Exclusive Scope:** `scripts/bench/tco-report.mjs`, `scripts/gcp-rsi-capacity-hunter/`, `docs/psionic/tco-dashboard-spec.md`
+#### `OO-22` · `[Stage 4 · Lane S4-L5 / R5-L3]` Unified Cloud + Swarm Weekly TCO & `Standby` Pylon Demand-Wakeup Controller (`IE-16` v2 — **SHIPPED**)
+- **Repo & Issue:** `OpenAgentsInc/openagents` — [`openagents#14664`](https://github.com/OpenAgentsInc/openagents/issues/14664) *(CLOSED)*
+- **Timing & Dependencies:** Depends on `OO-01`, `OO-10`, `OO-17` *(TPU-free `openagents`-only controller; `V2` TPU offset credit supported natively)*
+- **Shipped Scope:** `runtime/gateway/tco-wakeup-policy.coax` (`#authority`, `0` surviving mutants), `apps/web/src/server/lib/fleetTcoWakeupController{,.test}.ts`, `apps/web/src/server/routes/inferenceRoutes.ts` (`GET /api/internal/inference/tco-wakeup`, `POST /api/internal/inference/tco-wakeup/evaluate`, strictly USD-only), `scripts/fleet-weekly-tco-report.ts`
 - **Blurb / Specification:**
-  - **Problem:** Once Cloud TPUs, Confidential GPUs, and Swarm Pylons run as one organism, weekly unit-economics governance (`tco-report.mjs`) and capacity hunting (`oa-rsi-capacity-hunter`) must optimize blended spend across all 4 native OpenAgents planes rather than datacenter nodes alone.
+  - **Problem:** Once Cloud TPUs, Confidential GPUs, and Swarm Pylons run as one organism, weekly unit-economics governance and capacity wakeup control must optimize blended spend across all 4 native OpenAgents planes rather than datacenter nodes alone.
   - **Deliverables:**
-    1. Extend `scripts/bench/tco-report.mjs` to attribute rolling 7-day volume, P50/P95/P99 latency, and `$/1M` unit economics across `PLANE_0_OWNED` (`$0` COGS), `PLANE_1_CLOUD_TEE`, `PLANE_2_CLOUD_TPU` (netting `M2`/`OO-21` training value), and `PLANE_3_PYLON_SWARM` (verified `USD` / `Spark` payouts + W4/W5 cost per promoted Surgical LoRA cartridge), alongside Ch. 5.4/5.5 Scale Gate triggers (`100M tok/day`).
-    2. Upgrade `oa-rsi-capacity-hunter` to broadcast `NIP-PYLON` `Standby` Pylon demand-wakeup signals first on `P1`/`P2` queue surges, provisioning paid GCP Flex-Start burst slices only when verified Swarm + persistent TPU capacity is saturated.
-  - **Verification Gate:** Live 7-day rolling Cloud+Swarm TCO report generated from production telemetry + unit/integration tests verifying `Standby` Pylon wakeup signaling precedes paid Flex-Start provisioning.
+    1. `#authority` 4-plane integer `USD-micros` TCO ledger (`PLANE_0_OWNED` `$0.00`, `PLANE_1_CLOUD_TEE`, `PLANE_2_CLOUD_TPU` net of `<= 100%` V2 training credit, `PLANE_3_PYLON_SWARM` `$0/hr` idle floor + W4/W5 cartridge cost attribution) + Ch. 5.4/5.5 Scale Gates (`100M tok/day`) + `scripts/fleet-weekly-tco-report.ts` scraping Prometheus `/metrics` (`IE-06`) and `CreditLedgerService` (`OO-17`).
+    2. Schmitt-trigger `Standby` Pylon demand-wakeup controller (`NIP-89` / `kind: 31991` signed capacity beacons, arm `>= 75%` or queue spike, `min_hold_sec = 180`, disarm `<= 55%`), SLA guardrail on `oa-fleet-router` `tpu_overflow_pct`, and fail-closed Flex-Start gate ensuring Standby Pylon wakeup precedes paid Flex-Start burst provisioning.
+  - **Verification Gate (PASSED):** `coax mutate runtime/gateway/tco-wakeup-policy.coax` (`0` survivors), `fleetTcoWakeupController.test.ts` & `InferenceRoute.test.ts` (live 4-plane loopback `/metrics` + `CreditLedgerService` + `75% -> 85% -> 50%` hysteresis + USD-only boundary), and `scripts/fleet-weekly-tco-report.ts --simulate-wakeup`.

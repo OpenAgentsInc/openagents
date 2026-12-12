@@ -1,0 +1,488 @@
+// #authority Unified 4-Plane Weekly TCO, SLA Overflow & Standby Pylon Demand-Wakeup Policy
+// (OO-22 / IE-16 v2 — openagents#14664)
+//
+// Enforces exact integer USD-micros unit-economics accounting and hysteresis-damped
+// Standby Pylon wakeup control across all 4 native OpenAgents compute planes:
+//   0. TCO_PLANE_0_OWNED       ($0.00 cloud COGS offloaded to user/team hardware)
+//   1. TCO_PLANE_1_CLOUD_TEE   (Confidential H100 TDX+CC & PRO 6000 SEV+CC hourly spend)
+//   2. TCO_PLANE_2_CLOUD_TPU   (oa-serve-us & oa-serve-asia spend net of <= 100% V2 DiLoCo credit)
+//   3. TCO_PLANE_3_PYLON_SWARM (marginal per-token Dual-Ledger payout with $0/hr idle floor)
+//
+// Invariants:
+//   1. Exact integer USD-micros arithmetic (0 floating-point drift, division-by-zero safe
+//      when goodput_tokens == 0, V2 training offset credit strictly clamped to <= 100% of TPU spend).
+//   2. Schmitt-Trigger Wakeup Hysteresis: arm at cloud_util_bps >= 7500 or queue_depth >= q_high,
+//      hold armed for at least min_hold_sec = 180, and disarm strictly at cloud_util_bps <= 5500
+//      (with queue_depth < q_high) — preventing rapid oscillation / flapping.
+//   3. SLA Guardrail on oa-fleet-router tpu_overflow_pct: never lower centralized reserve below
+//      SLA floor if P99 TTFT > 3000 ms, P99 ITL > 50 ms, or verified_warm_pylons == 0.
+//   4. Standby Pylon Wakeup Before Paid GCP Flex-Start: always wake Standby Pylons first and
+//      hold for min_hold_sec before permitting paid Flex-Start burst provisioning.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/gateway/tco-wakeup-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/gateway/tco-wakeup-policy.coax
+
+#authority;
+
+// Logical 4-plane identifiers (matching fleet-router-policy.coax)
+TCO_PLANE_0_OWNED       :: 0;
+TCO_PLANE_1_CLOUD_TEE   :: 1;
+TCO_PLANE_2_CLOUD_TPU   :: 2;
+TCO_PLANE_3_PYLON_SWARM :: 3;
+
+// Accounting constants (exact integer USD-micros; 1 USD = 1,000,000 micros)
+TCO_ONE_MILLION         :: 1000000;
+TCO_BPS_SCALE           :: 10000;
+TCO_MAX_SPEND_MICROS    :: 1000000000000; // $1,000,000/week upper bound (overflow-safe * 1e6 in i64)
+TCO_VERDICT_INVALID_ARG :: -1;
+TCO_MARGIN_INVALID_ARG  :: -100000;
+
+// Schmitt-Trigger Standby Pylon wakeup thresholds
+TCO_WAKEUP_ARM_UTIL_BPS    :: 7500; // 75.00%
+TCO_WAKEUP_DISARM_UTIL_BPS :: 5500; // 55.00%
+TCO_WAKEUP_MIN_HOLD_SEC    :: 180;
+TCO_WAKEUP_DEFAULT_TTL_SEC :: 300;
+
+// Wakeup controller state / action codes
+TCO_WAKEUP_DISARMED   :: 0;
+TCO_WAKEUP_ARMED_EMIT :: 1;
+TCO_WAKEUP_ARMED_HOLD :: 2;
+
+// SLA guardrail & oa-fleet-router overflow threshold bounds
+TCO_SLA_MAX_TTFT_P99_MS  :: 3000;
+TCO_SLA_MAX_ITL_P99_MS   :: 50;
+TCO_OVERFLOW_PCT_MIN     :: 50;
+TCO_OVERFLOW_PCT_DEFAULT :: 80;
+TCO_OVERFLOW_PCT_MAX     :: 95;
+TCO_OVERFLOW_STEP_PCT    :: 5;
+
+// Burst capacity action codes (Standby Pylons always precede paid Flex-Start)
+TCO_BURST_NONE                 :: 0;
+TCO_BURST_WAKE_PYLONS_FIRST    :: 1;
+TCO_BURST_PROVISION_FLEX_START :: 2;
+
+// Ch. 5.4 / 5.5 Scale Gate thresholds & bitmask flags
+TCO_SCALE_GATE_DAILY_TOKENS    :: 100000000;
+TCO_SCALE_GATE_TP_EP_PARAMS_B  :: 70;
+TCO_SCALE_GATE_XPYD_PARAMS_B   :: 100;
+TCO_SCALE_GATE_XPYD_TTFT_MS    :: 2000;
+TCO_SCALE_GATE_XPYD_PREFILL_BPS :: 6500;
+TCO_SCALE_GATE_G4_MIN_REPLICAS :: 8;
+TCO_SCALE_GATE_G4_MISS_BPS     :: 2000;
+
+TCO_GATE_BIT_GPU_TP_EP      :: 1;
+TCO_GATE_BIT_XPYD_DISAGG    :: 2;
+TCO_GATE_BIT_G4_NETWORK_KV  :: 4;
+
+#test "net plane spend zeroes PLANE_0, clamps V2 TPU training credit to <= 100%, and rejects invalid args" {
+  // Invalid planes & negative values
+  #assert tco_net_plane_spend_micros(-1, 1000, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_net_plane_spend_micros(4, 1000, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, -1, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, 1000, -1) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, TCO_MAX_SPEND_MICROS + 1, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, 1000, TCO_MAX_SPEND_MICROS + 1) == TCO_VERDICT_INVALID_ARG;
+
+  // PLANE_0_OWNED is always $0.00 cloud COGS
+  #assert tco_net_plane_spend_micros(TCO_PLANE_0_OWNED, 0, 0) == 0;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_0_OWNED, 5000000, 1000000) == 0;
+
+  // PLANE_1_CLOUD_TEE and PLANE_3_PYLON_SWARM pass gross spend unmodified (no TPU offset)
+  #assert tco_net_plane_spend_micros(TCO_PLANE_1_CLOUD_TEE, 5230000, 1000000) == 5230000;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_1_CLOUD_TEE, TCO_MAX_SPEND_MICROS, 0) == TCO_MAX_SPEND_MICROS;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_3_PYLON_SWARM, 0, 0) == 0;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_3_PYLON_SWARM, 850000, 200000) == 850000;
+
+  // PLANE_2_CLOUD_TPU subtracts V2 DiLoCo training credit, strictly clamped to <= 100% of gross spend
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, 25920000, 0) == 25920000;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, 25920000, 15000000) == 10920000;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, 25920000, 25920000) == 0;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, 25920000, 40000000) == 0;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, TCO_MAX_SPEND_MICROS, TCO_MAX_SPEND_MICROS) == 0;
+  #assert tco_net_plane_spend_micros(TCO_PLANE_2_CLOUD_TPU, 0, 100) == 0;
+}
+
+#forall "net plane spend is always non-negative and <= gross_spend for valid inputs" plane: 0..<4, gross: 0..<6, offset: 0..<7 {
+  net := tco_net_plane_spend_micros(plane, gross * 1000, offset * 1000);
+  #assert net >= 0;
+  #assert net <= gross * 1000;
+  if plane == TCO_PLANE_0_OWNED {
+    #assert net == 0;
+  }
+  if plane == TCO_PLANE_2_CLOUD_TPU && offset >= gross {
+    #assert net == 0;
+  }
+}
+
+tco_net_plane_spend_micros :: (
+  plane: int,
+  gross_spend_micros: int,
+  training_offset_micros: int
+) -> int #export_c #effects(all) {
+  if plane < TCO_PLANE_0_OWNED || plane > TCO_PLANE_3_PYLON_SWARM {
+    return TCO_VERDICT_INVALID_ARG;
+  }
+  if gross_spend_micros < 0 || training_offset_micros < 0 ||
+     gross_spend_micros > TCO_MAX_SPEND_MICROS || training_offset_micros > TCO_MAX_SPEND_MICROS {
+    return TCO_VERDICT_INVALID_ARG;
+  }
+  if plane == TCO_PLANE_0_OWNED {
+    return 0;
+  }
+  if plane == TCO_PLANE_2_CLOUD_TPU {
+    // At training_offset_micros == gross_spend_micros both branches return 0.
+    if training_offset_micros >= gross_spend_micros { // mutant: equivalent
+      return 0;
+    }
+    return gross_spend_micros - training_offset_micros;
+  }
+  return gross_spend_micros;
+}
+
+#test "effective USD-micros per 1M tokens is exact integer and division-by-zero safe" {
+  #assert tco_effective_usd_micros_per_1m(-1, 1000) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_effective_usd_micros_per_1m(1000, -1) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_effective_usd_micros_per_1m(TCO_MAX_SPEND_MICROS + 1, 1000) == TCO_VERDICT_INVALID_ARG;
+
+  // Division-by-zero safe & zero spend
+  #assert tco_effective_usd_micros_per_1m(0, 0) == 0;
+  #assert tco_effective_usd_micros_per_1m(5230000, 0) == 0;
+  #assert tco_effective_usd_micros_per_1m(0, 1000000) == 0;
+
+  // Exact integer $/1M calculations
+  // 1 micro / 1M tokens = 1 micro/1M (kills net_spend_micros == 0 -> 1 mutant)
+  #assert tco_effective_usd_micros_per_1m(1, 1000000) == 1;
+  // $1.00 / 1M tokens = 1,000,000 micros/1M
+  #assert tco_effective_usd_micros_per_1m(1000000, 1000000) == 1000000;
+  // oa-serve-us: $11.33/hr / (1920 * 3600 = 6,912,000 tok) = 1,639,178 micros/1M ($1.639178/1M)
+  #assert tco_effective_usd_micros_per_1m(11330000, 6912000) == 1639178;
+  // Upper-bound spend still overflow-safe
+  #assert tco_effective_usd_micros_per_1m(TCO_MAX_SPEND_MICROS, 1000000000000) == 1000000;
+}
+
+tco_effective_usd_micros_per_1m :: (
+  net_spend_micros: int,
+  goodput_tokens: int
+) -> int #export_c #effects(all) {
+  if net_spend_micros < 0 || goodput_tokens < 0 || net_spend_micros > TCO_MAX_SPEND_MICROS {
+    return TCO_VERDICT_INVALID_ARG;
+  }
+  if goodput_tokens == 0 || net_spend_micros == 0 {
+    return 0;
+  }
+  return (net_spend_micros * TCO_ONE_MILLION) / goodput_tokens;
+}
+
+#test "gross margin bps handles zero billing, positive margin, breakeven, and negative margin" {
+  #assert tco_gross_margin_bps(-1, 0) == TCO_MARGIN_INVALID_ARG;
+  #assert tco_gross_margin_bps(0, -1) == TCO_MARGIN_INVALID_ARG;
+  #assert tco_gross_margin_bps(TCO_MAX_SPEND_MICROS + 1, 0) == TCO_MARGIN_INVALID_ARG;
+  #assert tco_gross_margin_bps(0, TCO_MAX_SPEND_MICROS + 1) == TCO_MARGIN_INVALID_ARG;
+
+  #assert tco_gross_margin_bps(0, 0) == 0;
+  #assert tco_gross_margin_bps(0, 500000) == -10000;
+  #assert tco_gross_margin_bps(1000000, 1000000) == 0;
+  #assert tco_gross_margin_bps(1000000, 400000) == 6000;
+  #assert tco_gross_margin_bps(1000000, 1500000) == -5000;
+  #assert tco_gross_margin_bps(TCO_MAX_SPEND_MICROS, 0) == 10000;
+  #assert tco_gross_margin_bps(TCO_MAX_SPEND_MICROS, TCO_MAX_SPEND_MICROS) == 0;
+}
+
+tco_gross_margin_bps :: (
+  billed_credits_micros: int,
+  total_net_cogs_micros: int
+) -> int #export_c #effects(all) {
+  if billed_credits_micros < 0 || total_net_cogs_micros < 0 ||
+     billed_credits_micros > TCO_MAX_SPEND_MICROS || total_net_cogs_micros > TCO_MAX_SPEND_MICROS {
+    return TCO_MARGIN_INVALID_ARG;
+  }
+  if billed_credits_micros == 0 {
+    if total_net_cogs_micros == 0 { return 0; }
+    return -TCO_BPS_SCALE;
+  }
+  return ((billed_credits_micros - total_net_cogs_micros) * TCO_BPS_SCALE) / billed_credits_micros;
+}
+
+#test "Schmitt-trigger wakeup arms at >= 75% util or queue spike, holds >= 180s, and disarms strictly at <= 55%" {
+  // Invalid bounds
+  #assert tco_wakeup_step(false, -1, 0, 8, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_wakeup_step(false, 10001, 0, 8, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_wakeup_step(false, 5000, -1, 8, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_wakeup_step(false, 5000, 0, 0, 0) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_wakeup_step(false, 5000, 0, 8, -1) == TCO_VERDICT_INVALID_ARG;
+
+  // Disarmed -> stays disarmed below 7500 bps and queue < q_high
+  #assert tco_wakeup_step(false, 0, 0, 8, 0) == TCO_WAKEUP_DISARMED;
+  #assert tco_wakeup_step(false, 5500, 7, 8, 0) == TCO_WAKEUP_DISARMED;
+  #assert tco_wakeup_step(false, 7499, 7, 8, 0) == TCO_WAKEUP_DISARMED;
+
+  // Disarmed -> arms and emits beacon at >= 7500 bps OR queue >= q_high
+  #assert tco_wakeup_step(false, 7500, 0, 8, 0) == TCO_WAKEUP_ARMED_EMIT;
+  #assert tco_wakeup_step(false, 10000, 0, 8, 0) == TCO_WAKEUP_ARMED_EMIT;
+  #assert tco_wakeup_step(false, 2000, 8, 8, 0) == TCO_WAKEUP_ARMED_EMIT;
+  #assert tco_wakeup_step(false, 0, 1, 1, 0) == TCO_WAKEUP_ARMED_EMIT;
+  #assert tco_wakeup_step(false, 0, 12, 8, 0) == TCO_WAKEUP_ARMED_EMIT;
+
+  // Armed -> MUST hold for elapsed < 180s even if utilization drops to 0%
+  #assert tco_wakeup_step(true, 0, 0, 8, 0) == TCO_WAKEUP_ARMED_HOLD;
+  #assert tco_wakeup_step(true, 5000, 0, 8, 179) == TCO_WAKEUP_ARMED_HOLD;
+  #assert tco_wakeup_step(true, 8500, 10, 8, 179) == TCO_WAKEUP_ARMED_HOLD;
+
+  // Armed at elapsed >= 180s -> disarms strictly at util <= 5500 AND queue < q_high
+  #assert tco_wakeup_step(true, 5500, 7, 8, 180) == TCO_WAKEUP_DISARMED;
+  #assert tco_wakeup_step(true, 0, 0, 8, 240) == TCO_WAKEUP_DISARMED;
+
+  // Armed at elapsed >= 180s -> stays armed in deadband (5501..7499) or when queue >= q_high
+  #assert tco_wakeup_step(true, 5501, 0, 8, 180) == TCO_WAKEUP_ARMED_HOLD;
+  #assert tco_wakeup_step(true, 7499, 7, 8, 300) == TCO_WAKEUP_ARMED_HOLD;
+  #assert tco_wakeup_step(true, 5000, 8, 8, 180) == TCO_WAKEUP_ARMED_EMIT;
+  #assert tco_wakeup_step(true, 7500, 0, 8, 180) == TCO_WAKEUP_ARMED_EMIT;
+}
+
+#forall "Schmitt-trigger never disarms during min_hold_sec or above 5500 bps" armed: bool, u_idx: 0..<6, q_idx: 0..<3, e_idx: 0..<3 {
+  utils := [6] int . [0, 5500, 5501, 7499, 7500, 9000];
+  queues := [3] int . [0, 7, 8];
+  elapseds := [3] int . [0, 179, 180];
+  u := utils[u_idx];
+  q := queues[q_idx];
+  e := elapseds[e_idx];
+  res := tco_wakeup_step(armed, u, q, 8, e);
+  if armed && e < TCO_WAKEUP_MIN_HOLD_SEC {
+    #assert res == TCO_WAKEUP_ARMED_HOLD;
+  }
+  if armed && (u > TCO_WAKEUP_DISARM_UTIL_BPS || q >= 8) {
+    #assert res != TCO_WAKEUP_DISARMED;
+  }
+  if !armed && (u >= TCO_WAKEUP_ARM_UTIL_BPS || q >= 8) {
+    #assert res == TCO_WAKEUP_ARMED_EMIT;
+  }
+}
+
+tco_wakeup_step :: (
+  currently_armed: bool,
+  cloud_util_bps: int,
+  queue_depth: int,
+  queue_high_watermark: int,
+  elapsed_since_armed_sec: int
+) -> int #export_c #effects(all) {
+  if cloud_util_bps < 0 || cloud_util_bps > TCO_BPS_SCALE ||
+     queue_depth < 0 || queue_high_watermark < 1 || elapsed_since_armed_sec < 0 {
+    return TCO_VERDICT_INVALID_ARG;
+  }
+  high_pressure := cloud_util_bps >= TCO_WAKEUP_ARM_UTIL_BPS || queue_depth >= queue_high_watermark;
+  if !currently_armed {
+    if high_pressure { return TCO_WAKEUP_ARMED_EMIT; }
+    return TCO_WAKEUP_DISARMED;
+  }
+  if elapsed_since_armed_sec < TCO_WAKEUP_MIN_HOLD_SEC {
+    return TCO_WAKEUP_ARMED_HOLD;
+  }
+  if cloud_util_bps <= TCO_WAKEUP_DISARM_UTIL_BPS && queue_depth < queue_high_watermark {
+    return TCO_WAKEUP_DISARMED;
+  }
+  if high_pressure {
+    return TCO_WAKEUP_ARMED_EMIT;
+  }
+  return TCO_WAKEUP_ARMED_HOLD;
+}
+
+#test "SLA guardrail protects centralized reserve and cost optimizer shifts tpu_overflow_pct safely" {
+  // Invalid bounds
+  #assert tco_recommend_overflow_pct(49, 2000000, 1000000, 500, 20, 3) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_recommend_overflow_pct(96, 2000000, 1000000, 500, 20, 3) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_recommend_overflow_pct(80, -1, 1000000, 500, 20, 3) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_recommend_overflow_pct(80, 2000000, -1, 500, 20, 3) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_recommend_overflow_pct(80, 2000000, 1000000, -1, 20, 3) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_recommend_overflow_pct(80, 2000000, 1000000, 500, -1, 3) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_recommend_overflow_pct(80, 2000000, 1000000, 500, 20, -1) == TCO_VERDICT_INVALID_ARG;
+
+  // SLA healthy + warm pylons: cheaper swarm lowers threshold by 5% down to 50% floor
+  #assert tco_recommend_overflow_pct(80, 2500000, 1200000, 3000, 50, 1) == 75;
+  #assert tco_recommend_overflow_pct(53, 2500000, 1200000, 1000, 20, 4) == 50;
+  #assert tco_recommend_overflow_pct(50, 2500000, 1200000, 1000, 20, 4) == 50;
+
+  // SLA healthy + cheaper cloud raises threshold by 5% up to 95% ceiling
+  #assert tco_recommend_overflow_pct(80, 1500000, 2500000, 1000, 20, 4) == 85;
+  #assert tco_recommend_overflow_pct(92, 1500000, 2500000, 1000, 20, 4) == 95;
+  #assert tco_recommend_overflow_pct(95, 1500000, 2500000, 1000, 20, 4) == 95;
+
+  // Equal cost holds threshold steady (including exact 0 boundaries)
+  #assert tco_recommend_overflow_pct(80, 2000000, 2000000, 1000, 20, 4) == 80;
+  #assert tco_recommend_overflow_pct(80, 0, 0, 0, 0, 1) == 80;
+
+  // SLA guardrail: TTFT > 3000 ms, ITL > 50 ms, or verified_warm_pylons == 0 NEVER lowers threshold;
+  // restores threshold toward 80% default if below 80%
+  #assert tco_recommend_overflow_pct(80, 2500000, 500000, 3001, 20, 5) == 80;
+  #assert tco_recommend_overflow_pct(80, 2500000, 500000, 1000, 51, 5) == 80;
+  #assert tco_recommend_overflow_pct(80, 2500000, 500000, 1000, 20, 0) == 80;
+  #assert tco_recommend_overflow_pct(85, 2500000, 500000, 3500, 60, 0) == 85;
+  #assert tco_recommend_overflow_pct(70, 2500000, 500000, 3001, 20, 5) == 75;
+  #assert tco_recommend_overflow_pct(78, 2500000, 500000, 1000, 51, 5) == 80;
+  #assert tco_recommend_overflow_pct(65, 2500000, 500000, 1000, 20, 0) == 70;
+}
+
+#forall "SLA breach or zero warm pylons exhaustively never lowers tpu_overflow_pct" cur_idx: 0..<5, ttft_idx: 0..<2, itl_idx: 0..<2, pylons: 0..<2 {
+  curs := [5] int . [50, 65, 78, 80, 95];
+  ttfts := [2] int . [1200, 3001];
+  itls := [2] int . [25, 51];
+  cur := curs[cur_idx];
+  ttft := ttfts[ttft_idx];
+  itl := itls[itl_idx];
+  next := tco_recommend_overflow_pct(cur, 3000000, 1000000, ttft, itl, pylons);
+  #assert next >= TCO_OVERFLOW_PCT_MIN && next <= TCO_OVERFLOW_PCT_MAX;
+  if ttft > TCO_SLA_MAX_TTFT_P99_MS || itl > TCO_SLA_MAX_ITL_P99_MS || pylons == 0 {
+    #assert next >= cur;
+  }
+}
+
+tco_recommend_overflow_pct :: (
+  current_overflow_pct: int,
+  cloud_usd_micros_per_1m: int,
+  swarm_usd_micros_per_1m: int,
+  p99_ttft_ms: int,
+  p99_itl_ms: int,
+  verified_warm_pylons: int
+) -> int #export_c #effects(all) {
+  if current_overflow_pct < TCO_OVERFLOW_PCT_MIN || current_overflow_pct > TCO_OVERFLOW_PCT_MAX ||
+     cloud_usd_micros_per_1m < 0 || swarm_usd_micros_per_1m < 0 ||
+     p99_ttft_ms < 0 || p99_itl_ms < 0 || verified_warm_pylons < 0 {
+    return TCO_VERDICT_INVALID_ARG;
+  }
+  if p99_ttft_ms > TCO_SLA_MAX_TTFT_P99_MS || p99_itl_ms > TCO_SLA_MAX_ITL_P99_MS || verified_warm_pylons == 0 {
+    // At current_overflow_pct == TCO_OVERFLOW_PCT_DEFAULT (80), restored = 85 clamps back to 80.
+    if current_overflow_pct < TCO_OVERFLOW_PCT_DEFAULT { // mutant: equivalent
+      restored := current_overflow_pct + TCO_OVERFLOW_STEP_PCT;
+      // At restored == TCO_OVERFLOW_PCT_DEFAULT both branches return TCO_OVERFLOW_PCT_DEFAULT.
+      if restored > TCO_OVERFLOW_PCT_DEFAULT { return TCO_OVERFLOW_PCT_DEFAULT; } // mutant: equivalent
+      return restored;
+    }
+    return current_overflow_pct;
+  }
+  if swarm_usd_micros_per_1m < cloud_usd_micros_per_1m {
+    lowered := current_overflow_pct - TCO_OVERFLOW_STEP_PCT;
+    // At lowered == TCO_OVERFLOW_PCT_MIN both branches return TCO_OVERFLOW_PCT_MIN.
+    if lowered < TCO_OVERFLOW_PCT_MIN { return TCO_OVERFLOW_PCT_MIN; } // mutant: equivalent
+    return lowered;
+  }
+  if cloud_usd_micros_per_1m < swarm_usd_micros_per_1m {
+    raised := current_overflow_pct + TCO_OVERFLOW_STEP_PCT;
+    // At raised == TCO_OVERFLOW_PCT_MAX both branches return TCO_OVERFLOW_PCT_MAX.
+    if raised > TCO_OVERFLOW_PCT_MAX { return TCO_OVERFLOW_PCT_MAX; } // mutant: equivalent
+    return raised;
+  }
+  return current_overflow_pct;
+}
+
+#test "Standby Pylon wakeup strictly precedes paid GCP Flex-Start burst provisioning" {
+  // Invalid args
+  #assert tco_flex_start_gate(-1, 0, 8000, 0, false) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_flex_start_gate(3, 0, 8000, 0, false) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_EMIT, -1, 8000, 0, false) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_EMIT, 0, -1, 0, false) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_EMIT, 0, 10001, 0, false) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_EMIT, 0, 8000, -1, false) == TCO_VERDICT_INVALID_ARG;
+
+  // Disarmed -> no burst needed (test exact 0 and 10000 boundaries)
+  #assert tco_flex_start_gate(TCO_WAKEUP_DISARMED, 0, 0, 0, false) == TCO_BURST_NONE;
+  #assert tco_flex_start_gate(TCO_WAKEUP_DISARMED, 300, 10000, 0, true) == TCO_BURST_NONE;
+
+  // Armed within hold window (< 180s) -> ALWAYS wake Standby Pylons first (never Flex-Start!)
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_EMIT, 0, 9500, 0, true) == TCO_BURST_WAKE_PYLONS_FIRST;
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_HOLD, 179, 9500, 0, true) == TCO_BURST_WAKE_PYLONS_FIRST;
+
+  // Armed past hold window (>= 180s):
+  // - If Standby Pylons joined and SLA holds -> keep absorbing on Swarm (no Flex-Start)
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_HOLD, 180, 8000, 2, false) == TCO_BURST_WAKE_PYLONS_FIRST;
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_HOLD, 240, 7499, 0, false) == TCO_BURST_WAKE_PYLONS_FIRST;
+  // - If still saturated with 0 warm pylons OR SLA breached -> allow paid Flex-Start
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_EMIT, 180, 7500, 0, false) == TCO_BURST_PROVISION_FLEX_START;
+  #assert tco_flex_start_gate(TCO_WAKEUP_ARMED_HOLD, 180, 6000, 3, true) == TCO_BURST_PROVISION_FLEX_START;
+}
+
+tco_flex_start_gate :: (
+  wakeup_state: int,
+  elapsed_since_wakeup_sec: int,
+  cloud_util_bps: int,
+  verified_warm_pylons: int,
+  sla_breached: bool
+) -> int #export_c #effects(all) {
+  if wakeup_state < TCO_WAKEUP_DISARMED || wakeup_state > TCO_WAKEUP_ARMED_HOLD ||
+     elapsed_since_wakeup_sec < 0 || cloud_util_bps < 0 || cloud_util_bps > TCO_BPS_SCALE ||
+     verified_warm_pylons < 0 {
+    return TCO_VERDICT_INVALID_ARG;
+  }
+  if wakeup_state == TCO_WAKEUP_DISARMED {
+    return TCO_BURST_NONE;
+  }
+  if elapsed_since_wakeup_sec < TCO_WAKEUP_MIN_HOLD_SEC {
+    return TCO_BURST_WAKE_PYLONS_FIRST;
+  }
+  if sla_breached || (cloud_util_bps >= TCO_WAKEUP_ARM_UTIL_BPS && verified_warm_pylons == 0) {
+    return TCO_BURST_PROVISION_FLEX_START;
+  }
+  return TCO_BURST_WAKE_PYLONS_FIRST;
+}
+
+#test "Ch 5.4/5.5 Scale Gates evaluate GPU TP/EP, xPyD disaggregation, and G4 networked KV accurately" {
+  // Invalid bounds
+  #assert tco_scale_gates_mask(-1, 35, 1000, 7000, 2, 500) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_scale_gates_mask(1000, 0, 1000, 7000, 2, 500) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_scale_gates_mask(1000, 35, -1, 7000, 2, 500) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_scale_gates_mask(1000, 35, 1000, -1, 2, 500) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_scale_gates_mask(1000, 35, 1000, 10001, 2, 500) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_scale_gates_mask(1000, 35, 1000, 7000, -1, 500) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_scale_gates_mask(1000, 35, 1000, 7000, 2, -1) == TCO_VERDICT_INVALID_ARG;
+  #assert tco_scale_gates_mask(1000, 35, 1000, 7000, 2, 10001) == TCO_VERDICT_INVALID_ARG;
+
+  // Baseline 35B fleet & exact lower/upper boundaries: all gates deferred (0)
+  #assert tco_scale_gates_mask(0, 1, 0, 0, 0, 0) == 0;
+  #assert tco_scale_gates_mask(52000000, 35, 1850, 10000, 2, 10000) == 0;
+  #assert tco_scale_gates_mask(100000000, 69, 2001, 6500, 7, 1999) == 0;
+
+  // GPU TP/EP gate triggers at >= 70B
+  #assert tco_scale_gates_mask(50000000, 70, 1200, 5000, 2, 500) == TCO_GATE_BIT_GPU_TP_EP;
+
+  // xPyD gate triggers when daily > 100M AND (params >= 100B OR ttft > 2000 ms) AND prefill >= 6500 bps
+  #assert tco_scale_gates_mask(100000001, 35, 2001, 6500, 2, 500) == TCO_GATE_BIT_XPYD_DISAGG;
+  #assert tco_scale_gates_mask(100000001, 35, 2000, 6500, 2, 500) == 0;
+  #assert tco_scale_gates_mask(100000001, 35, 2001, 6499, 2, 500) == 0;
+  #assert tco_scale_gates_mask(100000001, 99, 1500, 7000, 2, 500) == TCO_GATE_BIT_GPU_TP_EP;
+  #assert tco_scale_gates_mask(100000001, 100, 1500, 6500, 2, 500) == TCO_GATE_BIT_GPU_TP_EP + TCO_GATE_BIT_XPYD_DISAGG;
+
+  // G4 networked KV triggers at replicas >= 8 AND miss >= 2000 bps
+  #assert tco_scale_gates_mask(50000000, 35, 1200, 5000, 8, 2000) == TCO_GATE_BIT_G4_NETWORK_KV;
+  #assert tco_scale_gates_mask(50000000, 35, 1200, 5000, 8, 1999) == 0;
+  #assert tco_scale_gates_mask(50000000, 35, 1200, 5000, 7, 2000) == 0;
+
+  // All 3 gates triggered simultaneously
+  #assert tco_scale_gates_mask(150000000, 120, 2500, 7500, 10, 2500) == 7;
+}
+
+tco_scale_gates_mask :: (
+  daily_tokens: int,
+  largest_model_params_b: int,
+  uncached_32k_ttft_p99_ms: int,
+  prefill_share_bps: int,
+  active_gpu_replicas: int,
+  cross_replica_miss_bps: int
+) -> int #export_c #effects(all) {
+  if daily_tokens < 0 || largest_model_params_b < 1 || uncached_32k_ttft_p99_ms < 0 ||
+     prefill_share_bps < 0 || prefill_share_bps > TCO_BPS_SCALE ||
+     active_gpu_replicas < 0 || cross_replica_miss_bps < 0 || cross_replica_miss_bps > TCO_BPS_SCALE {
+    return TCO_VERDICT_INVALID_ARG;
+  }
+  mask := 0;
+  if largest_model_params_b >= TCO_SCALE_GATE_TP_EP_PARAMS_B {
+    mask = mask + TCO_GATE_BIT_GPU_TP_EP;
+  }
+  xpyd_lat_or_size := largest_model_params_b >= TCO_SCALE_GATE_XPYD_PARAMS_B ||
+                      uncached_32k_ttft_p99_ms > TCO_SCALE_GATE_XPYD_TTFT_MS;
+  if daily_tokens > TCO_SCALE_GATE_DAILY_TOKENS && xpyd_lat_or_size && prefill_share_bps >= TCO_SCALE_GATE_XPYD_PREFILL_BPS {
+    mask = mask + TCO_GATE_BIT_XPYD_DISAGG;
+  }
+  if active_gpu_replicas >= TCO_SCALE_GATE_G4_MIN_REPLICAS && cross_replica_miss_bps >= TCO_SCALE_GATE_G4_MISS_BPS {
+    mask = mask + TCO_GATE_BIT_G4_NETWORK_KV;
+  }
+  return mask;
+}
