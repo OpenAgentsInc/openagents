@@ -116,32 +116,28 @@ describe("Legacy standalone page redirects into chat (#14576)", () => {
   })
 
   it.effect(
-    "routes /projects/:id into chat scoped to that project with expanded sidebar folder and project context in ChatInfoSidebar",
+    "routes /projects/:id into chat scoped to that project with expanded sidebar folder and no right info sidebar",
     () =>
       Effect.gen(function* () {
         const root = yield* mountHydrated(
           AppRoute.ProjectWorkspace({ params: { id: SCREEN_TEST_PROJECT.id } })
         )
 
-        // Chat shell is active (no 404, no standalone project page)
+        // Chat shell is active (no 404, no standalone project page, no right info sidebar)
         expect(root.query(Locator.testId("not-found"))).toBeUndefined()
         expect(root.query(Locator.testId("project-overview-pane"))).toBeUndefined()
         expect(root.query(Locator.testId("workspace-sidebar"))).toBeDefined()
-        expect(root.query(Locator.testId("thread-right-sidebar"))).toBeDefined()
+        expect(root.query(Locator.testId("thread-right-sidebar"))).toBeUndefined()
 
-        // Project folder in left sidebar is present and expanded
-        const folder = root.query(Locator.testId(`sidebar-folder-${SCREEN_TEST_PROJECT.id}`))
-        expect(folder).toBeDefined()
-
-        // ChatInfoSidebar shows the scoped project name
+        // Project folder in left sidebar is present, expanded, and names the project
+        const folder = root.get(Locator.testId(`sidebar-folder-${SCREEN_TEST_PROJECT.id}`))
         const textOf = (node: TestHost.TestNode): string =>
           node._tag === "Text"
             ? node.text
             : node._tag === "Element"
               ? node.children.map(textOf).join(" ")
               : ""
-        const rightSidebar = root.get(Locator.testId("thread-right-sidebar"))
-        expect(textOf(rightSidebar)).toContain(SCREEN_TEST_PROJECT.name)
+        expect(textOf(folder)).toContain(SCREEN_TEST_PROJECT.name)
       }).pipe(
         Effect.provide(
           makeScreenTestLayer({ url: `/projects/${SCREEN_TEST_PROJECT.id}` })
@@ -177,7 +173,7 @@ describe("Legacy standalone page redirects into chat (#14576)", () => {
               `${item.url} should render chat workspace`
             ).toBeDefined()
             expect(
-              root.query(Locator.testId("toggle-thread-right-sidebar-btn")),
+              root.query(Locator.testId("toggle-sidebar-btn")),
               `${item.url} should render chat header`
             ).toBeDefined()
           }).pipe(Effect.provide(makeScreenTestLayer({ url: item.url })))

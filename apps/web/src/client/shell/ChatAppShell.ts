@@ -84,9 +84,9 @@ export interface ChatAppShellHeaderOptions<Msg> {
   readonly focus: boolean
   readonly onExitFocus: Msg
   readonly exitFocusTestId: string
-  readonly rightPanelOpen: boolean
-  readonly onToggleRightPanel: Msg
-  readonly rightPanelToggleTestId: string
+  readonly rightPanelOpen?: boolean | undefined
+  readonly onToggleRightPanel?: Msg | undefined
+  readonly rightPanelToggleTestId?: string | undefined
   readonly menuKey: string
   readonly menuTestId: string
   readonly menuItems: ReadonlyArray<MenuActionItem>
@@ -117,14 +117,18 @@ export const renderChatAppShellHeader = <Msg>(
     focus: opts.focus,
     onExitFocus: opts.onExitFocus,
     exitFocusTestId: opts.exitFocusTestId,
-    panelToggle: {
-      open: opts.rightPanelOpen,
-      onToggle: opts.onToggleRightPanel,
-      label: "chat info",
-      icon: "info" as const,
-      title: "Chat info (⌘I)",
-      testId: opts.rightPanelToggleTestId
-    },
+    ...(opts.onToggleRightPanel !== undefined && opts.rightPanelToggleTestId !== undefined
+      ? {
+          panelToggle: {
+            open: opts.rightPanelOpen ?? false,
+            onToggle: opts.onToggleRightPanel,
+            label: "chat info",
+            icon: "info" as const,
+            title: "Chat info (⌘I)",
+            testId: opts.rightPanelToggleTestId
+          }
+        }
+      : {}),
     menu: MoreMenu(h, {
       key: opts.menuKey,
       label: "More",

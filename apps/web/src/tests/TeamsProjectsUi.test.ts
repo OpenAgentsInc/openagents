@@ -300,11 +300,11 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.click(Locator.testId("account-menu-workspace-team_alpha"))
           yield* TestClock.adjust("50 millis")
 
-          // Alpha Tri-Repo env (3 repos) & Alpha Labs' project folder are active
+          // Alpha Labs' project folder is active and right info sidebar stays absent
           yield* play.expect(Locator.testId("back-to-chat-btn")).toBeAbsent()
           yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.text("Alpha Tri-Repo")).toExist()
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
           yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-folder-prj_team_1")).toExist()
           yield* play.click(Locator.testId("sidebar-folder-new-prj_team_1"))
@@ -555,12 +555,10 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. In Personal context: Right sidebar shows Empty Workspace, NEVER Graphene Grotto, and composer has no subbar (#14573)
+          // 1. In Personal context: no right info sidebar, no composer subbar, and no team project folders
           yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
-          yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
-          const personalEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
-          expect(personalEnvText).toContain("Empty Workspace")
-          expect(personalEnvText).not.toContain("Graphene Grotto")
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
+          yield* play.expect(Locator.testId("sidebar-folder-prj_graphene_b")).toBeAbsent()
 
           // 2. Switch to Graphene Grotto team via quiet workspace switcher inside compact Account popover
           yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
@@ -572,26 +570,26 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")
 
-          // Active chat environment automatically switches to Graphene Grotto in right sidebar
-          const teamEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
-          expect(teamEnvText).toContain("Graphene Grotto")
+          // Graphene Grotto team project folder appears in the sidebar
+          yield* play.expect(Locator.testId("sidebar-folder-prj_graphene_b")).toExist()
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
 
-          // 3. Start a new chat in Project B (Graphene API) via sidebar collapsible folder `+` -> environment switches to Graphene API Only
+          // 3. Start a new chat in Project B (Graphene API) via sidebar collapsible folder `+` -> workspace header scopes to Graphene API
           yield* play.click(Locator.testId("sidebar-folder-new-prj_graphene_b"))
           yield* TestClock.adjust("40 millis")
-          const projBEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
-          expect(projBEnvText).toContain("Graphene API Only")
+          const projBHeaderText = textOf(play.root.get(Locator.testId("workspace-header-title")))
+          expect(projBHeaderText).toContain("Graphene API")
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
 
-          // 4. Switch back to Personal via compact Account popover -> clears project/team env and restores Empty Workspace
+          // 4. Switch back to Personal via compact Account popover -> clears team folders and stays without right sidebar
           yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
           yield* TestClock.adjust("30 millis")
           yield* play.click(Locator.testId("account-menu-workspace-personal"))
           yield* TestClock.adjust("50 millis")
           yield* play.click(Locator.testId("sidebar-new-chat"))
           yield* TestClock.adjust("40 millis")
-          const backPersonalEnvText = textOf(play.root.get(Locator.testId("thread-right-sidebar")))
-          expect(backPersonalEnvText).toContain("Empty Workspace")
-          expect(backPersonalEnvText).not.toContain("Graphene Grotto")
+          yield* play.expect(Locator.testId("sidebar-folder-prj_graphene_b")).toBeAbsent()
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
         }).pipe(Effect.provide(testLayer))
       })
   )

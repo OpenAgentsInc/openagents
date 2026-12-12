@@ -422,7 +422,7 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
     }).pipe(Effect.provide(TestHost.layer()))
   )
 
-  it.effect("toggles unified ChatInfoSidebar via header [ⓘ] / ⌘I and omits competing ThreadViewDock", () => {
+  it.effect("permanently omits right info sidebar and competing ThreadViewDock on web chat", () => {
     const handoffCalls: Array<{
       readonly sessionId: string
       readonly target: "cloud" | "desktop"
@@ -437,29 +437,18 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
       })
       yield* TestClock.adjust("80 millis")
 
-      // Competing ThreadViewDock is gone; unified ChatInfoSidebar is the sole right rail.
+      // Right info sidebar, [ⓘ] toggle, and competing ThreadViewDock are permanently absent.
       yield* play.expect(Locator.testId("thread-view-dock")).toBeAbsent()
       yield* play.expect(Locator.testId("thread-view-pane")).toBeAbsent()
-      yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
-
-      // Toggle via header [ⓘ] button
-      yield* play.click(Locator.testId("toggle-thread-right-sidebar-btn"))
-      yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
+      yield* play.expect(Locator.testId("toggle-thread-right-sidebar-btn")).toBeAbsent()
 
-      // Toggle back via ⌘I
+      // ⌘I never resurrects the right sidebar.
       yield* play.press("i", { meta: true })
-      yield* TestClock.adjust("20 millis")
-      yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
-
-      // Zen mode hides the right sidebar.
-      yield* play.press("z", { meta: true, alt: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
 
       // Cmd+K opens the left sidebar search input directly (no Command Palette overlay)
-      yield* play.press("z", { meta: true, alt: true })
-      yield* TestClock.adjust("20 millis")
       yield* play.press("k", { meta: true })
       yield* TestClock.adjust("20 millis")
       yield* play.expect(Locator.testId("sidebar-search")).toExist()

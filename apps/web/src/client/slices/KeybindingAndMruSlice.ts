@@ -708,7 +708,7 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       case "sidebar.toggle":
         return $.evolve({ sidebarOpen: !$.model.sidebarOpen })
       case "rightPanel.toggle":
-        return $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen })
+        return $.model
       case "chat.new": {
         const nextId = mintFreshSessionId()
         return $.evolve({

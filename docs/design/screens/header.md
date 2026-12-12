@@ -5,7 +5,6 @@
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
 | Sidebar toggle | `toggle-sidebar-btn` | Hides or shows the left sidebar | Header left, before title |
-| Chat info toggle | `toggle-thread-right-sidebar-btn` | Hides or shows the unified ChatInfoSidebar (`[ⓘ]` / `⌘I`) | Header right, before `···` |
 | Page actions menu | `workspace-header-menu` | Opens secondary thread actions | Header far right |
 
 ### Header `···` menu open

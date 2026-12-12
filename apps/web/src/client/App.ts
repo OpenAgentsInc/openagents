@@ -477,7 +477,6 @@ export const App = AppSpec.make({
           activeTeamId: nextTeamId,
           activeProjectId: nextProjectId,
           ...(projectId !== null || teamChanged ? { activeEnvId: null } : {}),
-          ...(projectId !== null && !$.model.isMobile ? { threadRightSidebarOpen: true } : {}),
           ...(teamChanged || projectId !== null
             ? {
                 invalidations: invalidateQueryDomains($.model.invalidations, [
@@ -619,11 +618,7 @@ export const App = AppSpec.make({
         isWide: Boolean(isWide),
         sidebarOpen: isMobile ? false : $.model.sidebarOpen,
         projectOverviewOpen: isMobile ? false : $.model.projectOverviewOpen,
-        threadRightSidebarOpen: isMobile
-          ? false
-          : routeProjectId !== null
-            ? true
-            : $.model.threadRightSidebarOpen
+        threadRightSidebarOpen: false
       })
       const withTheme =
         savedTheme !== null
@@ -960,7 +955,6 @@ export const App = AppSpec.make({
         activeEnvId: null,
         projectSettingsOpen: false,
         pendingDeepLinkThreadId: null,
-        ...(!$.model.isMobile ? { threadRightSidebarOpen: true } : {}),
         ...($.model.isMobile ? { sidebarOpen: false } : {}),
         invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar"])
       }).run(
@@ -1001,7 +995,6 @@ export const App = AppSpec.make({
           activeProjectId: parsed.projectId,
           projectSettingsOpen: false,
           pendingDeepLinkThreadId: null,
-          ...(!$.model.isMobile ? { threadRightSidebarOpen: true } : {}),
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
       }
@@ -1027,7 +1020,6 @@ export const App = AppSpec.make({
           mruThreadIds: recordMruThread($.model.mruThreadIds, targetSessionId),
           activeProjectId: parsed.projectId,
           pendingDeepLinkThreadId: null,
-          ...(!$.model.isMobile ? { threadRightSidebarOpen: true } : {}),
           ...($.model.isMobile ? { sidebarOpen: false } : {})
         }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
       }
@@ -1206,7 +1198,6 @@ export const App = AppSpec.make({
         activeEnvId: defaultEnvironmentId ?? null,
         ...(defaultModel ? { model: defaultModel } : {}),
         projectSettingsOpen: false,
-        ...(projectId !== null && !$.model.isMobile ? { threadRightSidebarOpen: true } : {}),
         ...($.model.isMobile ? { sidebarOpen: false } : {}),
         invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
       }).run(

@@ -706,7 +706,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     lastAutoOpenedDocKey: null,
     // Open on desktop by default: two-pane Project Chat + status-grouped Threads/Context/Scheduled.
     projectOverviewOpen: true,
-    threadRightSidebarOpen: true,
+    threadRightSidebarOpen: false,
     approvalsDrawerOpen: false,
     projectSettingsOpen: false,
     activeEnvId: null,

@@ -635,7 +635,7 @@ export const sessionViewUpdateHandlers = defineAppUpdateHandlers({
   RequestedCopyChat: ($, { text }) => $.run(CopyChatTextCmd.make({ text })),
   RequestedOpenPath: ($, { url }) => $.run(AssignLocationCmd.make({ url })),
   ToggledThreadRightSidebar: ($) =>
-    $.evolve({ threadRightSidebarOpen: !$.model.threadRightSidebarOpen }),
+    $.evolve({ threadRightSidebarOpen: false }),
   ToggledApprovalsDrawer: ($) =>
     $.evolve({ approvalsDrawerOpen: !$.model.approvalsDrawerOpen }),
   SelectedRsiPresetCap: ($, { loopId, capMicros }) => {
@@ -988,9 +988,6 @@ export const renderWorkspaceHeader = (
     focus,
     onExitFocus: AppMessage.ToggledZenMode(),
     exitFocusTestId: "workspace-exit-focus-btn",
-    rightPanelOpen: model.threadRightSidebarOpen,
-    onToggleRightPanel: AppMessage.ToggledThreadRightSidebar(),
-    rightPanelToggleTestId: "toggle-thread-right-sidebar-btn",
     menuKey: "workspace-header-menu",
     menuTestId: "workspace-header-menu",
     menuItems: buildWorkspaceHeaderMenu(model, ctx),

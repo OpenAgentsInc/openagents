@@ -19,11 +19,6 @@ import { ApprovalCard } from "../components/ApprovalCard.ts"
 import { ChatWaitingQueueBar } from "../components/ChatWaitingQueueBar.ts"
 import { Composer } from "../components/Composer.ts"
 import { GovernanceApprovalsDrawer } from "../components/GovernanceApprovalsDrawer.ts"
-import {
-  extractMessageOutputItems,
-  ThreadRightSidebar
-} from "../components/ThreadRightSidebar.ts"
-import { deriveConversationRsiLoopSnapshot } from "../components/rsiSidebarBridge.ts"
 import { sanitizeRsiActionHref } from "@openagentsinc/ui/rsi"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { AppMessage, type AppModel, type AppViewH, type DesktopHostSelectSummary } from "./AppTypes.ts"
@@ -684,72 +679,6 @@ export const renderActiveSessionChatMain = (
 
     )
 
-  const showThreadRightSidebar =
-    model.threadRightSidebarOpen &&
-    model.activityLogMode !== "zen"
-  const primaryRepoSlug =
-    effectiveEnvRepos[0]?.slug ??
-    (desktopHost?.folderLabel && desktopHost.folderLabel.trim().length > 0
-      ? desktopHost.folderLabel.trim()
-      : null)
-  const effectiveBranchName =
-    (snapshot?.branchName && snapshot.branchName.trim().length > 0
-      ? snapshot.branchName.trim()
-      : null) ??
-    (desktopHost?.gitBranch && desktopHost.gitBranch.trim().length > 0
-      ? desktopHost.gitBranch.trim()
-      : null) ??
-    (effectiveEnvRepos[0]?.ref && effectiveEnvRepos[0].ref.trim().length > 0
-      ? effectiveEnvRepos[0].ref.trim()
-      : null)
-  const effectiveExecTarget =
-    snapshot?.executionTarget === "desktop" || isDesktop ? ("desktop" as const) : ("cloud" as const)
-  const derivedRsiLoop = deriveConversationRsiLoopSnapshot({
-    messages: displayMessages,
-    overridesByLoopId: model.rsiLoopOverrides,
-    includeClientStore: true
-  })
-  const rightSidebarNode = showThreadRightSidebar
-    ? ThreadRightSidebar(h, {
-        key: `thread-right-sidebar-${model.sessionId}`,
-        props: {
-          sessionId: model.sessionId,
-          signedIn: ctx.signedIn,
-          isEmptyChat,
-          running,
-          ...(snapshot?.status ? { workerStatus: snapshot.status } : {}),
-          executionTarget: effectiveExecTarget,
-          environmentName: effectiveEnvName || "Default",
-          repoSlug: primaryRepoSlug,
-          branchName: effectiveBranchName,
-          contextPct: ctx.sessionContextPct,
-          outputTokens: stats?.outputTokens ?? null,
-          messageCount: displayMessages.length,
-          projectId: effectiveProject?.id ?? snapshot?.projectId ?? null,
-          projectName: effectiveProject?.name ?? headerProject?.name ?? null,
-          modelLabel: modelShortLabel,
-          modeLabel: model.executionMode,
-          isMobile: model.isMobile,
-          messageOutputs: [...extractMessageOutputItems(displayMessages)],
-          ...(derivedRsiLoop !== null ? { rsiLoop: derivedRsiLoop } : {})
-        },
-        onEmit: {
-          RequestedOpenEnvironments: () => AppMessage.OpenedEnvironments(),
-          RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "accounts" }),
-          RequestedOpenProject: ({ projectId }) =>
-            AppMessage.OpenedProjectWorkspace({ projectId }),
-          RequestedOpenExternalUrl: ({ url }) => AppMessage.RequestedMcpAppOpenLink({ url }),
-          RequestedClose: () => AppMessage.ToggledThreadRightSidebar(),
-          RsiLoopMutated: ({ override }) =>
-            AppMessage.SettledRsiCardAction({
-              loopId: override.loopId,
-              ok: true,
-              override
-            })
-        }
-      })
-    : null
-
   const approvalsPaneNode = model.approvalsDrawerOpen
     ? (() => {
         const substrateProjectId = (effectiveProject?.id ?? snapshot?.projectId ?? "").trim()
@@ -779,11 +708,7 @@ export const renderActiveSessionChatMain = (
 
   return {
     center: primaryMain,
-    rightPanel: approvalsPaneNode ?? rightSidebarNode,
-    rightPaneMode: model.approvalsDrawerOpen
-      ? ("approvals" as const)
-      : showThreadRightSidebar
-        ? ("chat_info" as const)
-        : ("closed" as const)
+    rightPanel: approvalsPaneNode,
+    rightPaneMode: model.approvalsDrawerOpen ? ("approvals" as const) : ("closed" as const)
   }
 }

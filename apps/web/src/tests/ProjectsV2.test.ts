@@ -950,7 +950,7 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           yield* play.expect(Locator.testId("project-overview-pane")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
           yield* play.expect(Locator.testId(`sidebar-folder-${bundle.project.id}`)).toExist()
-          yield* play.expect(Locator.testId("thread-right-sidebar")).toExist()
+          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("SPLICEBOTS")
 
           // 2. Sending from standard OAComposer dispatches StartTurnCommand scoped to SPLICEBOTS
