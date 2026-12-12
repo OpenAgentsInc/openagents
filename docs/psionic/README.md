@@ -29,6 +29,7 @@ issues, still name the paths below.
 | Document | Purpose |
 | --- | --- |
 | [Electron Psionic Inkling 2 Mini spec](../desktop/2026-11-30-electron-psionic-inkling-2-mini-spec.md) | Local Inkling 2 Mini sidecar lifecycle, supervision, and Desktop integration. |
+| [`Inkling-2-Mini-Base` technical study & action plan](./2026-12-12-inkling-2-mini-base-study-and-roadmap.md) | Exact 1,244-tensor Base vs. Mini diff, existing Psionic/OpenAgents Inkling inventory & gap analysis, 7 high-leverage opportunities (`ΔW` forensics, `Agent Q-Inkling 26B`, `Sarah-Inkling-26B`, Colleague-Mode base, `varloop` + Soft-MTP, `tpu7x` training, native NVFP4 + ViT), and `IB-01`–`IB-07` roadmap. |
 | [Effect 3D Inference HUD spec](../desktop/2026-11-30-effect-3d-inference-hud-spec.md) | Live 3D inference telemetry visualization in OpenAgents Desktop & Web. |
 | [Qwen4-35B-A3B local acceleration spec](../desktop/2026-12-04-qwen4-psionic-acceleration-spec.md) | Approved 5-phase Qwen4-35B-A3B Desktop, `@openagentsinc/agent`, & Psionic acceleration architecture (`#14357`, `OpenAgentsInc/psionic#1178`, `OpenAgentsInc/coax#4`). |
 | [Confidential H100 (`TDX + CC`) concurrency benchmark](./2026-12-10-confidential-h100-concurrency-benchmark.md) | Live `C = 1..64` concurrency, VRAM-per-slot, 2K-prompt ZDR burst, and `$/1M` token scaling receipt on `oa-conf-h100-us-1` (`a3-highgpu-1g`, Intel TDX + H100 CC `ON`, `psionic-qwen4-serve --zdr`). |
