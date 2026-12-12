@@ -106,12 +106,6 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
         : null,
       h.header.class("oa-landing-header").children(
         h.div.class("oa-landing-container oa-landing-header-inner").children(
-          h.nav
-            .class("oa-landing-nav")
-            .attrs({ "aria-label": options.navAriaLabel })
-            .children(
-              ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`))
-            ),
           bindClick(
             h.a.class("oa-landing-brand").attrs({ href: "/", "data-testid": "landing-brand" }),
             "ClickedBrand"
@@ -124,13 +118,21 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             }),
             h.span(options.brandName)
           ),
-          h.div.class("oa-landing-auth").children(
-            bindClick(
-              h.a
-                .class("oa-landing-login-btn")
-                .attrs({ href: options.loginHref, "data-testid": "landing-login" }),
-              "ClickedLogin"
-            ).children(options.loginLabel)
+          h.div.class("oa-landing-nav-group").children(
+            h.nav
+              .class("oa-landing-nav")
+              .attrs({ "aria-label": options.navAriaLabel })
+              .children(
+                ...options.navLinks.map((link) => renderNavLink(link, `Nav:${link.label}`))
+              ),
+            h.div.class("oa-landing-auth").children(
+              bindClick(
+                h.a
+                  .class("oa-landing-login-btn")
+                  .attrs({ href: options.loginHref, "data-testid": "landing-login" }),
+                "ClickedLogin"
+              ).children(options.loginLabel)
+            )
           )
         )
       ),
