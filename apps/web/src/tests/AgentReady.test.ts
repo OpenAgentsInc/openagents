@@ -460,6 +460,12 @@ describe("AgentReady v2.0 surfaces", () => {
           assert.include(html, 'class="oa-docs-sidebar"')
           assert.include(html, `data-copy-md="${path}.md"`)
           assert.include(html, "Copy markdown")
+          assert.include(html, "--oa-syn-keyword:")
+        }
+        if (path === "/docs/quickstart") {
+          assert.include(html, 'class="oa-syn-keyword"')
+          assert.include(html, 'class="oa-syn-string"')
+          assert.include(html, 'class="oa-syn-variable"')
         }
 
         const mdRes = await handler(

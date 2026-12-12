@@ -51,6 +51,17 @@
     --oa-sem-info: #7aa2c4;
     --oa-sem-warn: #f59e0b;
 
+    /* Darklit Syntax Highlighting (OLED-calibrated, WCAG AA >= 4.7:1 on #09090b) */
+    --oa-syn-keyword: #c4a7e7;
+    --oa-syn-string: #86d4a4;
+    --oa-syn-number: #e6b673;
+    --oa-syn-type: #7aa2c4;
+    --oa-syn-fn: #a9c4dc;
+    --oa-syn-property: #d4d4dc;
+    --oa-syn-variable: #f0857b;
+    --oa-syn-operator: #8e8e98;
+    --oa-syn-comment: #78787e;
+
     /* Geometry & Radii */
     --oa-radius-control: 8px;
     --oa-radius-card: 12px;

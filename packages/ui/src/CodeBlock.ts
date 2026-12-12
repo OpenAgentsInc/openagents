@@ -1,4 +1,5 @@
 import type { Html } from "effect/ui/html"
+import { tokenizeCodeLine } from "@openagentsinc/shared/syntax.ts"
 import { CopyButton } from "./Button.ts"
 import {
   tokenizeCodeLines,
@@ -65,13 +66,26 @@ export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
                     ...tokens.map((tok) =>
                       tok.kind === "plain"
                         ? tok.text
-                        : h.span.class(`oa-code-tok oa-code-tok-${tok.kind}`).children(tok.text)
+                        : h.span
+                            .class(`oa-code-tok oa-code-tok-${tok.kind} oa-syn-${tok.kind === "punctuation" ? "operator" : tok.kind}`)
+                            .children(tok.text)
                     ),
                     lineIdx < all.length - 1 ? "\n" : ""
                   )
               )
             )
-          : h.code(options.code)
+          : h.code.children(
+              ...options.code.split("\n").map((line, lineIdx, all) =>
+                h.span.children(
+                  ...tokenizeCodeLine(line, options.language).map((tok) =>
+                    tok.kind === "plain"
+                      ? tok.text
+                      : h.span.class(`oa-syn-${tok.kind}`).children(tok.text)
+                  ),
+                  lineIdx < all.length - 1 ? "\n" : ""
+                )
+              )
+            )
       )
     )
 }

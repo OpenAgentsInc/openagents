@@ -18,6 +18,9 @@ export type ComposerSyntaxKind =
   | "number"
   | "type"
   | "fn"
+  | "property"
+  | "variable"
+  | "operator"
   | "op"
   | "bash-prefix"
   | "bash-cmd"
@@ -236,8 +239,13 @@ export const syntaxClassForKind = (kind: ComposerSyntaxKind): string => {
       return "oa-syn-type"
     case "fn":
       return "oa-syn-fn"
+    case "property":
+      return "oa-syn-property"
+    case "variable":
+      return "oa-syn-variable"
+    case "operator":
     case "op":
-      return "oa-syn-op"
+      return "oa-syn-operator"
     case "bash-prefix":
       return "oa-bash-prefix"
     case "bash-cmd":

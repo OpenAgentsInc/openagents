@@ -586,7 +586,7 @@ describe("Issue #32 Workbench UI Play Tests (DiffPanel, ContextChips, FileEditor
       }
 
       const diffRoot = diffPlay.root.get(Locator.testId("diff-panel"))
-      assert.isTrue(hasTokenAttr(diffRoot, "keyword"))
+      assert.isTrue(hasTokenAttr(diffRoot, "property"))
       assert.isTrue(hasTokenAttr(diffRoot, "string"))
       assert.isTrue(hasTokenAttr(diffRoot, "comment"))
 

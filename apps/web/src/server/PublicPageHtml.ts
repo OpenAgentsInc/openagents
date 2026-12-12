@@ -1,4 +1,5 @@
 import { DARKLIT, DARKLIT_FIXED_VIEWPORT_CSS } from "@openagentsinc/shared/darklit.ts"
+import { DARKLIT_SYNTAX_CSS, highlightCodeToHtml } from "@openagentsinc/shared/syntax.ts"
 import {
   SITE_CHROME_CSS,
   SITE_MARK_SIZE,
@@ -116,7 +117,7 @@ export const renderMarkdownToHtml = (
       }
       i += 1
       const langAttr = lang.length > 0 ? ` class="language-${lang}"` : ""
-      html.push(`<pre><code${langAttr}>${escapeHtml(codeLines.join("\n"))}</code></pre>`)
+      html.push(`<pre><code${langAttr}>${highlightCodeToHtml(codeLines.join("\n"), lang)}</code></pre>`)
       continue
     }
 
@@ -207,6 +208,15 @@ const TOKENS_CSS = [
   `--oa-ink-body:${DARKLIT.inkBody}`,
   `--oa-ink-muted:${DARKLIT.inkMuted}`,
   `--oa-ink-inverse:${DARKLIT.inkInverse}`,
+  `--oa-syn-keyword:${DARKLIT.synKeyword}`,
+  `--oa-syn-string:${DARKLIT.synString}`,
+  `--oa-syn-number:${DARKLIT.synNumber}`,
+  `--oa-syn-type:${DARKLIT.synType}`,
+  `--oa-syn-fn:${DARKLIT.synFn}`,
+  `--oa-syn-property:${DARKLIT.synProperty}`,
+  `--oa-syn-variable:${DARKLIT.synVariable}`,
+  `--oa-syn-operator:${DARKLIT.synOperator}`,
+  `--oa-syn-comment:${DARKLIT.synComment}`,
   `--font-sans:${DARKLIT.fontSans}`,
   `--font-mono:${DARKLIT.fontMono}`,
   `--oa-radius-control:${DARKLIT.radiusControl}`,
@@ -316,6 +326,7 @@ const PAGE_CSS = `
         main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link, .oa-docs-copy-btn { transition: none; }
       }
 ${SITE_CHROME_CSS}
+${DARKLIT_SYNTAX_CSS}
       /* Inter Variable, the same file the app bundles, served from public/fonts. */
       @font-face { font-family: "Inter Variable"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/fonts/inter-latin-wght-normal.woff2) format("woff2-variations"); }
     `

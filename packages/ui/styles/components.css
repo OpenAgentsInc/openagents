@@ -2966,31 +2966,42 @@
     user-select: none;
   }
 
-  /* Monochrome semantic syntax highlighting (DiffView + FileEditor) */
+  /* Darklit semantic syntax highlighting (CodeBlock, Markdown, DiffView, FileEditor, Composer) */
   .oa-syn-keyword {
-    color: var(--color-text-primary);
-    font-weight: 600;
+    color: var(--oa-syn-keyword);
   }
 
   .oa-syn-type {
-    color: var(--color-text-primary);
-    font-weight: 500;
-    opacity: 0.9;
+    color: var(--oa-syn-type);
+  }
+
+  .oa-syn-fn {
+    color: var(--oa-syn-fn);
   }
 
   .oa-syn-string {
-    color: var(--color-text-secondary);
-    opacity: 0.92;
+    color: var(--oa-syn-string);
   }
 
   .oa-syn-number {
-    color: var(--color-text-primary);
+    color: var(--oa-syn-number);
     font-variant-numeric: tabular-nums;
-    opacity: 0.86;
+  }
+
+  .oa-syn-property {
+    color: var(--oa-syn-property);
+  }
+
+  .oa-syn-variable {
+    color: var(--oa-syn-variable);
+  }
+
+  .oa-syn-operator {
+    color: var(--oa-syn-operator);
   }
 
   .oa-syn-comment {
-    color: var(--color-text-tertiary);
+    color: var(--oa-syn-comment);
     font-style: italic;
   }
 
@@ -3001,7 +3012,9 @@
   }
 
   .oa-diff-line[data-kind="add"] .oa-syn-type,
-  .oa-diff-line[data-kind="del"] .oa-syn-type {
+  .oa-diff-line[data-kind="del"] .oa-syn-type,
+  .oa-diff-line[data-kind="add"] .oa-syn-fn,
+  .oa-diff-line[data-kind="del"] .oa-syn-fn {
     color: inherit;
     font-weight: 500;
     opacity: 0.92;
@@ -3010,15 +3023,24 @@
   .oa-diff-line[data-kind="add"] .oa-syn-string,
   .oa-diff-line[data-kind="del"] .oa-syn-string {
     color: inherit;
-    opacity: 0.82;
+    opacity: 0.85;
   }
 
   .oa-diff-line[data-kind="add"] .oa-syn-number,
-  .oa-diff-line[data-kind="del"] .oa-syn-number {
+  .oa-diff-line[data-kind="del"] .oa-syn-number,
+  .oa-diff-line[data-kind="add"] .oa-syn-property,
+  .oa-diff-line[data-kind="del"] .oa-syn-property,
+  .oa-diff-line[data-kind="add"] .oa-syn-variable,
+  .oa-diff-line[data-kind="del"] .oa-syn-variable {
     color: inherit;
     font-variant-numeric: tabular-nums;
-    font-weight: 500;
     opacity: 0.9;
+  }
+
+  .oa-diff-line[data-kind="add"] .oa-syn-operator,
+  .oa-diff-line[data-kind="del"] .oa-syn-operator {
+    color: inherit;
+    opacity: 0.72;
   }
 
   .oa-diff-line[data-kind="add"] .oa-syn-comment,

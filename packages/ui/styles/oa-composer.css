@@ -1194,32 +1194,28 @@
   white-space: pre-wrap;
 }
 
-/* Live `!` Bash-Mode Monochrome Highlighting */
+/* Live `!` Bash-Mode Darklit Syntax Highlighting */
 
 .oa-bash-prefix {
-  font-weight: 700;
-  color: var(--color-text-primary);
+  font-weight: 600;
+  color: var(--oa-syn-keyword);
 }
 
 .oa-bash-cmd {
-  font-weight: 600;
-  color: var(--color-text-primary);
+  font-weight: 500;
+  color: var(--oa-syn-fn);
 }
 
 .oa-bash-flag {
-  color: var(--color-text-secondary);
+  color: var(--oa-syn-property);
 }
 
 .oa-bash-var {
-  font-weight: 500;
-  text-decoration: underline;
-  text-decoration-style: dotted;
-  text-underline-offset: 2px;
+  color: var(--oa-syn-variable);
 }
 
 .oa-bash-op {
-  font-weight: 600;
-  color: var(--color-text-tertiary);
+  color: var(--oa-syn-operator);
 }
 
 .oa-pm-ultrathink {

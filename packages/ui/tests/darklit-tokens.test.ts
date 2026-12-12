@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { describe, expect, it } from "vitest"
+import { DARKLIT_SYNTAX_CSS, tokenizeCodeLine } from "@openagentsinc/shared/syntax"
 import {
   applyColorTheme,
   applyTheme,
@@ -83,6 +84,15 @@ describe("Darklit tokens", () => {
       ["--oa-sem-alert", DARKLIT_TOKENS.semAlert],
       ["--oa-sem-info", DARKLIT_TOKENS.semInfo],
       ["--oa-sem-warn", DARKLIT_TOKENS.semWarn],
+      ["--oa-syn-keyword", DARKLIT_TOKENS.synKeyword],
+      ["--oa-syn-string", DARKLIT_TOKENS.synString],
+      ["--oa-syn-number", DARKLIT_TOKENS.synNumber],
+      ["--oa-syn-type", DARKLIT_TOKENS.synType],
+      ["--oa-syn-fn", DARKLIT_TOKENS.synFn],
+      ["--oa-syn-property", DARKLIT_TOKENS.synProperty],
+      ["--oa-syn-variable", DARKLIT_TOKENS.synVariable],
+      ["--oa-syn-operator", DARKLIT_TOKENS.synOperator],
+      ["--oa-syn-comment", DARKLIT_TOKENS.synComment],
       ["--oa-ease", DARKLIT_TOKENS.ease],
       ["--oa-dur-fast", `${DARKLIT_TOKENS.durFastMs}ms`],
       ["--oa-dur-base", `${DARKLIT_TOKENS.durBaseMs}ms`],
@@ -117,6 +127,42 @@ describe("Darklit tokens", () => {
     }
     expect(css).not.toMatch(/--font-heading-[a-z0-9]+-weight: var\(--font-weight-semibold\)/)
     expect(readStyle("globals.css")).toContain("outline: 1px solid var(--color-ring);")
+  })
+
+  it("enforces the canonical Darklit --oa-syn-* palette in components.css, oa-composer.css, and shared syntax CSS", () => {
+    const componentsCss = readStyle("components.css")
+    const composerCss = readStyle("oa-composer.css")
+    for (const kind of [
+      "keyword",
+      "string",
+      "number",
+      "type",
+      "fn",
+      "property",
+      "variable",
+      "operator",
+      "comment"
+    ]) {
+      const rule = `color: var(--oa-syn-${kind});`
+      expect(componentsCss, `.oa-syn-${kind} in components.css`).toContain(rule)
+      expect(DARKLIT_SYNTAX_CSS, `.oa-syn-${kind} in DARKLIT_SYNTAX_CSS`).toContain(rule)
+    }
+    expect(composerCss).toContain("color: var(--oa-syn-fn);")
+    expect(composerCss).toContain("color: var(--oa-syn-variable);")
+
+    // Lossless invariant across TS, Python, JSON, Shell, and HTTP
+    const samples: ReadonlyArray<readonly [string, string]> = [
+      ['const client = new OpenAI({ baseURL: "https://openagents.com/api/v1", timeout: 30 }) // init', "ts"],
+      ['curl -sN https://openagents.com/api/v1/chat/completions -H "Authorization: Bearer $OPENAGENTS_API_KEY"', "sh"],
+      ['  "model": "confidential/psionic-qwen4",', "json"],
+      ['RateLimit-Policy: "default";q=120;w=60', "http"],
+      ['from openai import OpenAI # sdk', "python"]
+    ]
+    for (const [line, lang] of samples) {
+      const tokens = tokenizeCodeLine(line, lang)
+      expect(tokens.map((t) => t.text).join(""), lang).toBe(line)
+      expect(tokens.some((t) => t.kind !== "plain"), `${lang} should produce non-plain tokens`).toBe(true)
+    }
   })
 
   it("puts Inter Variable first, with the four alternates on html", () => {

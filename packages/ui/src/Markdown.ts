@@ -1,5 +1,7 @@
+import { Option } from "effect"
 import type { View } from "effect/ui"
 import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
+import { tokenizeCodeLine } from "@openagentsinc/shared/syntax.ts"
 import { CopyButton } from "./Button.ts"
 import { Icon, ICON_SIZES } from "./Icon.ts"
 import { splitMarkdownBlocks } from "./streamingMarkdown.ts"
@@ -475,7 +477,7 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
   // A code block: surface-1, hairline, 12px radius. With `copyKey` it carries a
   // copy action in its top right corner, shown on hover and on focus.
   let codeBlockIndex = 0
-  const renderCodeBlock = (hh: Html.H<Msg>, value: string) => {
+  const renderCodeBlock = (hh: Html.H<Msg>, value: string, language?: string | undefined) => {
     const pre = hh.pre.children(
       hh.code.children(
         ...(hasHighlight
@@ -485,7 +487,16 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
               activeOccurrenceIndex: activeHighlightIndex,
               cursor
             })
-          : [value])
+          : value.split("\n").map((line, lineIdx, all) =>
+              hh.span.children(
+                ...tokenizeCodeLine(line, language).map((tok) =>
+                  tok.kind === "plain"
+                    ? tok.text
+                    : hh.span.class(`oa-syn-${tok.kind}`).children(tok.text)
+                ),
+                lineIdx < all.length - 1 ? "\n" : ""
+              )
+            ))
       )
     )
     if (options.copyKey === undefined) return pre
@@ -523,12 +534,12 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
                 cursor
               })
             ),
-          CodeBlock: (hh, { value }) => renderCodeBlock(hh, value)
+          CodeBlock: (hh, { value, language }) => renderCodeBlock(hh, value, Option.getOrUndefined(language))
         }
       : {
           ...tableViews,
           Text: (hh, { value }) => renderText(hh, value),
-          CodeBlock: (hh, { value }) => renderCodeBlock(hh, value)
+          CodeBlock: (hh, { value, language }) => renderCodeBlock(hh, value, Option.getOrUndefined(language))
         }
   }
 
