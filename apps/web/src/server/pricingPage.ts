@@ -20,18 +20,30 @@ export interface PricingTier {
   readonly cadence: string
   readonly ctaLabel: string
   readonly ctaHref: string
+  readonly secondaryLink?: { readonly label: string; readonly href: string } | undefined
   readonly features: ReadonlyArray<string>
 }
 
+export type PricingCellValue =
+  | boolean
+  | string
+  | {
+      readonly label: string
+      readonly check?: boolean | undefined
+      readonly underlined?: boolean | undefined
+    }
+
 export interface PricingComparisonRow {
   readonly feature: string
-  readonly local: boolean | string
-  readonly pro: boolean | string
-  readonly enterprise: boolean | string
+  readonly hint?: string | undefined
+  readonly local: PricingCellValue
+  readonly pro: PricingCellValue
+  readonly enterprise: PricingCellValue
 }
 
 export interface PricingComparisonGroup {
-  readonly title: string
+  readonly title?: string | undefined
+  readonly link?: { readonly label: string; readonly href: string } | undefined
   readonly rows: ReadonlyArray<PricingComparisonRow>
 }
 
@@ -42,9 +54,18 @@ export interface PricingFaqItem {
 
 export const PRICING_HERO = {
   eyebrow: "Pricing",
-  headline: "Start local. Scale with credits.",
+  headline: "Pricing",
   subhead:
-    "Run open models locally for $0, or add prepaid USD credits for cloud sandboxes, multiplayer Slack agents, and team memory."
+    "Use OpenAgents locally for free. Add prepaid USD credits for cloud sandboxes, multiplayer Slack agents, and team memory."
+} as const
+
+export const PRICING_CLOSING_CTA = {
+  headline: "Built for autonomous work.",
+  secondLine: "Available today.",
+  primaryLabel: "Get started",
+  primaryHref: "/chat",
+  secondaryLabel: "Contact sales",
+  secondaryHref: "mailto:enterprise@openagents.com?subject=OpenAgents%20Enterprise"
 } as const
 
 export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
@@ -75,6 +96,10 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
     cadence: "pay as you go",
     ctaLabel: "Get started",
     ctaHref: "/chat",
+    secondaryLink: {
+      label: "or contact sales",
+      href: "mailto:enterprise@openagents.com?subject=OpenAgents%20Pro"
+    },
     features: [
       "Everything in Free / Local",
       "Zero per-user headcount tax — pay only for model & sandbox usage",
@@ -92,7 +117,7 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
     summary: "Dedicated fleet, Zero Data Retention, SSO/RBAC, and company-aligned operators.",
     price: "Custom",
     cadence: "annual contract",
-    ctaLabel: "Contact us",
+    ctaLabel: "Contact sales",
     ctaHref: "mailto:enterprise@openagents.com?subject=OpenAgents%20Enterprise",
     features: [
       "Everything in Pro",
@@ -109,38 +134,245 @@ export const PRICING_TIERS: ReadonlyArray<PricingTier> = [
 
 export const PRICING_COMPARISON: ReadonlyArray<PricingComparisonGroup> = [
   {
-    title: "Execution & compute",
     rows: [
-      { feature: "Local Psionic & Agent Q ($0 / token)", local: true, pro: true, enterprise: true },
-      { feature: "Ephemeral cloud sandboxes ($0 while idle)", local: false, pro: "Pay as you go", enterprise: "Dedicated" },
-      { feature: "Enrolled self-hosted Mac Studio / GPU fleet", local: "Single host", pro: "Team fleet", enterprise: "Unlimited" },
-      { feature: "Full /v1 Messages & Managed Agents API", local: "Loopback", pro: true, enterprise: "Custom limits" }
+      {
+        feature: "Team members",
+        local: { label: "Unlimited", check: true },
+        pro: { label: "Unlimited", check: true },
+        enterprise: { label: "Unlimited", check: true }
+      },
+      {
+        feature: "Local model inference",
+        local: { label: "$0 / token", check: true },
+        pro: { label: "$0 / token", check: true },
+        enterprise: { label: "$0 / token", check: true }
+      },
+      {
+        feature: "Cloud sandboxes",
+        hint: "Idle cloud Micro-VMs hibernate automatically at $0 while durable output files persist in /v1/files.",
+        local: false,
+        pro: { label: "Usage-based", check: true, underlined: true },
+        enterprise: { label: "Dedicated fleet", check: true }
+      },
+      {
+        feature: "Enrolled Agent Q hosts",
+        local: { label: "Single host", check: true },
+        pro: { label: "Team fleet", check: true },
+        enterprise: { label: "Unlimited", check: true }
+      }
     ]
   },
   {
-    title: "Team & Slack collaboration",
+    title: "Core & execution",
+    link: { label: "API reference", href: "/docs/api" },
     rows: [
-      { feature: "OpenAgents in Slack (@OpenAgents)", local: "Socket Mode", pro: "Unlimited channels", enterprise: "Multi-persona & Connect" },
-      { feature: "Company-Aligned Operators (Role, Mission, Inbox)", local: false, pro: "Optional", enterprise: true },
-      { feature: "Scoped memory ledger & hybrid RAG (ACL-before-rank)", local: "Local", pro: "User, Project & Team", enterprise: "Sovereign + LoRA" },
-      { feature: "Live MCP Apps decision canvases & Work Graph", local: "Local", pro: "Shared & revisioned", enterprise: "Shared & revisioned" }
+      {
+        feature: "Desktop, web, CLI, iOS & Android apps",
+        local: true,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Local Psionic Qwen 4 & Inkling 2",
+        local: true,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Bring your own API keys (BYOK)",
+        local: true,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Managed cloud inference (USD credits)",
+        local: false,
+        pro: { label: "Usage-based", check: true, underlined: true },
+        enterprise: { label: "Committed volume", check: true }
+      },
+      {
+        feature: "Full /v1 Messages, Batches & Managed Agents API",
+        local: { label: "Loopback", check: true },
+        pro: true,
+        enterprise: { label: "Custom limits", check: true }
+      },
+      {
+        feature: "Step-Zero probe battery & Exact Cores",
+        hint: "Self-checking tool calls and verified code execution with full receipts.",
+        local: true,
+        pro: true,
+        enterprise: true
+      }
+    ]
+  },
+  {
+    title: "Slack & multiplayer",
+    rows: [
+      {
+        feature: "OpenAgents in Slack (@OpenAgents)",
+        local: { label: "Socket Mode", check: true },
+        pro: { label: "Unlimited channels", check: true },
+        enterprise: { label: "Multi-workspace", check: true }
+      },
+      {
+        feature: "Zero-mention thread steering (< 5 ms)",
+        hint: "Follow up naturally in an active agent thread without repeating @OpenAgents.",
+        local: true,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Ambient channel triage & thread summaries",
+        local: false,
+        pro: { label: "Usage-based", check: true, underlined: true },
+        enterprise: true
+      },
+      {
+        feature: "Multi-department personas (@Q-Eng, @Q-Data, @Q-Ops)",
+        local: false,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Shared projects, Work Graph & live MCP Apps canvases",
+        local: { label: "Local", check: true },
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Slack Connect external taint isolation",
+        hint: "Forces read-only execution and strips internal Vault tools whenever external guests join a channel.",
+        local: false,
+        pro: false,
+        enterprise: true
+      }
+    ]
+  },
+  {
+    title: "Company-Aligned Operators",
+    link: { label: "Agent docs", href: "/docs/agents" },
+    rows: [
+      {
+        feature: "Role, Mission & First-Month Goals contract",
+        local: false,
+        pro: { label: "Optional", check: true },
+        enterprise: true
+      },
+      {
+        feature: "Dedicated role email inbox & calendar loop",
+        local: false,
+        pro: { label: "Usage-based", check: true, underlined: true },
+        enterprise: true
+      },
+      {
+        feature: "Promise Ledger & proactive deadline nudges",
+        local: false,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Scoped memory ledger & ACL-before-rank hybrid RAG",
+        local: { label: "Local", check: true },
+        pro: { label: "User, Project & Team", check: true },
+        enterprise: { label: "Org-wide sovereign", check: true }
+      },
+      {
+        feature: "Sovereign company-alignment LoRA on Psionic",
+        hint: "Fine-tune lightweight Psionic adapters on your own verified company workflows without data leaving your fleet.",
+        local: false,
+        pro: false,
+        enterprise: true
+      },
+      {
+        feature: "Two-tier ambient room voice",
+        local: false,
+        pro: false,
+        enterprise: true
+      }
     ]
   },
   {
     title: "Security & governance",
+    link: { label: "Sandbox docs", href: "/docs/sandboxes" },
     rows: [
-      { feature: "Zero-Secret Agent Proxy & encrypted Vaults", local: "Keychain", pro: "AES-256-GCM", enterprise: "CMEK & keyring rotation" },
-      { feature: "Pre-execution Action Review & approvals", local: true, pro: true, enterprise: "Custom #authority policy" },
-      { feature: "Workload identity (AWS OIDC, GCP WIF, OAuth 2.1)", local: false, pro: true, enterprise: true },
-      { feature: "WorkOS SSO / SAML, RBAC & compliance JSONL export", local: false, pro: false, enterprise: true }
+      {
+        feature: "Zero-Secret #authority Agent Proxy",
+        hint: "Sandboxes never hold raw credentials on disk or in environment variables.",
+        local: true,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "Write-only encrypted Vaults",
+        local: { label: "Keychain", check: true },
+        pro: { label: "AES-256-GCM", check: true },
+        enterprise: { label: "CMEK & rotation", check: true }
+      },
+      {
+        feature: "Pre-execution Action Review & approvals",
+        local: true,
+        pro: true,
+        enterprise: { label: "Custom #authority", check: true }
+      },
+      {
+        feature: "Workload identity (AWS OIDC, GCP WIF, OAuth 2.1)",
+        local: false,
+        pro: true,
+        enterprise: true
+      },
+      {
+        feature: "SSO & identity",
+        local: false,
+        pro: { label: "WorkOS", check: true },
+        enterprise: { label: "WorkOS + SAML", check: true }
+      },
+      {
+        feature: "RBAC capability gating",
+        local: false,
+        pro: false,
+        enterprise: true
+      },
+      {
+        feature: "Zero Data Retention (ZDR) & HIPAA / PHI mode",
+        local: true,
+        pro: false,
+        enterprise: true
+      },
+      {
+        feature: "Compliance JSONL & ATIF-v1.8 export",
+        local: false,
+        pro: false,
+        enterprise: true
+      }
     ]
   },
   {
     title: "Billing & support",
     rows: [
-      { feature: "Per-seat headcount tax", local: "$0", pro: "$0 (credits only)", enterprise: "Custom" },
-      { feature: "Team & per-channel monthly USD spend caps", local: false, pro: "Hard caps + 75%/95% alerts", enterprise: "Org-wide + chargeback" },
-      { feature: "Support & SLA", local: "Community", pro: "Email", enterprise: "Dedicated SLA" }
+      {
+        feature: "Per-seat headcount tax",
+        local: { label: "$0", check: true },
+        pro: { label: "$0 (credits only)", check: true },
+        enterprise: { label: "Custom", check: true }
+      },
+      {
+        feature: "Team & per-channel monthly USD spend caps",
+        local: false,
+        pro: { label: "Hard caps + alerts", check: true },
+        enterprise: { label: "Org-wide + chargeback", check: true }
+      },
+      {
+        feature: "Priority support & account architect",
+        local: false,
+        pro: false,
+        enterprise: true
+      },
+      {
+        feature: "Custom terms & uptime SLA",
+        local: false,
+        pro: false,
+        enterprise: true
+      }
     ]
   }
 ] as const
@@ -185,76 +417,137 @@ const escapeHtml = (input: string): string =>
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
 
-const CHECK_SVG =
-  `<svg class="oa-pricing-check" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>`
+const CHECK_CIRCLE_SVG =
+  `<svg class="oa-pricing-check" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 12.2l2 2 4-4.2"/></svg>`
 
-const MINUS_SVG =
-  `<svg class="oa-pricing-minus" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/></svg>`
+const CROSS_SVG =
+  `<svg class="oa-pricing-cross" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17 7L7 17"/><path d="M7 7l10 10"/></svg>`
 
-const renderCell = (value: boolean | string, tierName: string): string => {
+const INFO_SVG =
+  `<svg class="oa-pricing-info" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>`
+
+const ARROW_RIGHT_SVG =
+  `<svg class="oa-pricing-group-arrow" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg>`
+
+const renderCell = (value: PricingCellValue, tierName: string): string => {
   if (value === true) {
-    return `${CHECK_SVG}<span class="sr-only">Included in ${escapeHtml(tierName)}</span>`
+    return `<span class="oa-pricing-cell">${CHECK_CIRCLE_SVG}<span class="sr-only">Included in ${escapeHtml(tierName)}</span></span>`
   }
   if (value === false) {
-    return `${MINUS_SVG}<span class="sr-only">Not included in ${escapeHtml(tierName)}</span>`
+    return `<span class="oa-pricing-cell">${CROSS_SVG}<span class="sr-only">Not included in ${escapeHtml(tierName)}</span></span>`
   }
-  return `<span class="oa-pricing-cell-text">${escapeHtml(value)}</span>`
+  if (typeof value === "string") {
+    return `<span class="oa-pricing-cell"><span class="oa-pricing-cell-text">${escapeHtml(value)}</span></span>`
+  }
+  const textClass = value.underlined
+    ? "oa-pricing-cell-text oa-pricing-cell-underlined"
+    : "oa-pricing-cell-text"
+  return (
+    `<span class="oa-pricing-cell">` +
+    (value.check ? CHECK_CIRCLE_SVG : "") +
+    `<span class="${textClass}">${escapeHtml(value.label)}</span>` +
+    `</span>`
+  )
 }
 
 export const PRICING_PAGE_CSS = `
-      body[data-layout="pricing"] main { max-width: 1080px; padding: 56px 40px 96px; }
-      .oa-pricing-hero { max-width: 680px; margin: 0 auto 56px; text-align: center; }
-      .oa-pricing-eyebrow { margin: 0 0 12px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 500; }
-      body[data-layout="pricing"] h1.oa-pricing-title { margin: 0 0 16px; color: var(--oa-ink-primary); font-size: 44px; line-height: 48px; letter-spacing: -0.032em; font-weight: 500; text-wrap: balance; }
-      .oa-pricing-subhead { margin: 0; color: var(--oa-ink-body); font-size: 16px; line-height: 24px; text-wrap: pretty; }
+      body[data-layout="pricing"] main { max-width: 1080px; padding: 64px 40px 104px; }
+      .oa-pricing-hero { max-width: 620px; margin: 0 auto 56px; text-align: center; }
+      body[data-layout="pricing"] h1.oa-pricing-title { margin: 0 0 16px; color: var(--oa-ink-primary); font-size: 52px; line-height: 56px; letter-spacing: -0.036em; font-weight: 500; text-wrap: balance; }
+      .oa-pricing-subhead { margin: 0; color: var(--oa-ink-muted); font-size: 16px; line-height: 24px; text-wrap: pretty; }
 
-      .oa-pricing-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; align-items: stretch; }
-      .oa-pricing-card { display: flex; flex-direction: column; padding: 28px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-composer); background: var(--oa-surface-1); }
-      .oa-pricing-card[data-featured="true"] { border-color: var(--oa-hairline-strong); background: var(--oa-surface-1); }
+      .oa-pricing-tiers { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: stretch; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-composer); overflow: hidden; background: var(--oa-surface-0); }
+      .oa-pricing-card { display: flex; flex-direction: column; padding: 32px 28px 28px; background: var(--oa-surface-0); }
+      .oa-pricing-card + .oa-pricing-card { border-left: 1px solid var(--oa-hairline-subtle); }
+      .oa-pricing-card[data-featured="true"] { background: var(--oa-surface-1); }
       .oa-pricing-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
       .oa-pricing-tier-name { margin: 0; color: var(--oa-ink-primary); font-size: 18px; line-height: 24px; font-weight: 500; letter-spacing: -0.018em; }
       .oa-pricing-badge { display: inline-flex; align-items: center; height: 22px; padding: 0 10px; border: 1px solid var(--oa-hairline-strong); border-radius: var(--oa-radius-full); color: var(--oa-ink-primary); font-size: 12px; line-height: 16px; font-weight: 500; white-space: nowrap; }
-      .oa-pricing-tier-summary { margin: 12px 0 0; color: var(--oa-ink-body); font-size: 13px; line-height: 20px; min-height: 60px; }
-      .oa-pricing-price-row { display: flex; align-items: baseline; gap: 8px; margin: 24px 0 0; font-variant-numeric: tabular-nums; }
+      .oa-pricing-price-row { display: flex; align-items: baseline; gap: 8px; margin: 18px 0 0; font-variant-numeric: tabular-nums; }
       .oa-pricing-price { color: var(--oa-ink-primary); font-size: 32px; line-height: 38px; font-weight: 500; letter-spacing: -0.03em; }
       .oa-pricing-cadence { color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; }
-      .oa-pricing-cta { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 40px; margin: 24px 0 0; padding: 0 16px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); background: var(--oa-surface-2); color: var(--oa-ink-primary); font-size: 13px; line-height: 18px; font-weight: 500; text-decoration: none; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease), opacity var(--oa-dur-fast) var(--oa-ease); }
-      .oa-pricing-cta:hover { border-color: var(--oa-hairline-strong); background: var(--oa-surface-3); text-decoration: none; }
-      .oa-pricing-card[data-featured="true"] .oa-pricing-cta { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
-      .oa-pricing-card[data-featured="true"] .oa-pricing-cta:hover { opacity: 0.9; background: var(--oa-ink-primary); }
-      .oa-pricing-list { display: flex; flex-direction: column; gap: 12px; margin: 28px 0 0; padding: 24px 0 0; border-top: 1px solid var(--oa-hairline-subtle); list-style: none; }
+      .oa-pricing-tier-summary { margin: 12px 0 0; color: var(--oa-ink-muted); font-size: 13px; line-height: 20px; min-height: 60px; }
+      .oa-pricing-list { display: flex; flex-direction: column; gap: 12px; margin: 24px 0 0; padding: 24px 0 0; border-top: 1px solid var(--oa-hairline-subtle); list-style: none; }
       .oa-pricing-list li { display: flex; align-items: flex-start; gap: 10px; margin: 0; color: var(--oa-ink-body); font-size: 13px; line-height: 20px; }
-      .oa-pricing-check { flex: none; margin-top: 2px; color: var(--oa-sem-ok); }
-      .oa-pricing-minus { flex: none; color: var(--oa-ink-faint); }
+      .oa-pricing-card-foot { display: flex; flex-direction: column; align-items: center; gap: 10px; min-height: 92px; margin-top: auto; padding-top: 28px; }
+      .oa-pricing-cta { display: inline-flex; align-items: center; justify-content: center; width: 100%; height: 38px; padding: 0 18px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-2); color: var(--oa-ink-primary); font-size: 13px; line-height: 18px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease), opacity var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-cta:hover, .oa-pricing-cta:focus-visible { border-color: var(--oa-hairline-strong); background: var(--oa-surface-3); text-decoration: none; }
+      .oa-pricing-cta[data-variant="primary"], .oa-pricing-card[data-featured="true"] .oa-pricing-cta { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
+      .oa-pricing-cta[data-variant="primary"]:hover, .oa-pricing-card[data-featured="true"] .oa-pricing-cta:hover { opacity: 0.9; background: var(--oa-ink-primary); }
+      .oa-pricing-cta-sub { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; text-decoration: none; transition: color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-cta-sub:hover, .oa-pricing-cta-sub:focus-visible { color: var(--oa-ink-primary); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: var(--oa-hairline-strong); }
+      .oa-pricing-check { flex: none; margin-top: 2px; color: var(--oa-ink-primary); }
+      .oa-pricing-cross { flex: none; color: var(--oa-ink-faint); }
+      .oa-pricing-info { flex: none; color: var(--oa-ink-faint); transition: color var(--oa-dur-fast) var(--oa-ease); }
 
-      .oa-pricing-section { margin-top: 88px; }
-      .oa-pricing-section-head { margin-bottom: 24px; }
+      /* Linear-inspired borderless void comparison matrix */
+      .oa-pricing-compare-section { margin-top: 88px; }
+      .oa-pricing-compare-wrap { width: 100%; overflow-x: clip; }
+      table.oa-pricing-compare { display: table; width: 100%; min-width: 680px; margin: 0; border-collapse: separate; border-spacing: 0; table-layout: fixed; overflow: visible; font-size: 13px; line-height: 18px; }
+      .oa-pricing-compare thead th { position: sticky; top: 0; z-index: 2; padding: 20px 18px 18px; border-bottom: 1px solid var(--oa-hairline); background: var(--oa-void); color: var(--oa-ink-primary); font-size: 20px; line-height: 26px; letter-spacing: -0.022em; font-weight: 500; text-align: left; vertical-align: middle; }
+      .oa-pricing-compare thead th:first-child { width: 34%; padding-left: 12px; }
+      .oa-pricing-compare tbody tr.oa-pricing-group-row th { padding: 52px 12px 16px; border-bottom: 0; background: transparent; color: var(--oa-ink-primary); font-size: 20px; line-height: 26px; letter-spacing: -0.022em; font-weight: 500; vertical-align: middle; }
+      .oa-pricing-group-head { display: inline-flex; align-items: baseline; gap: 16px; }
+      .oa-pricing-group-link { display: inline-flex; align-items: center; gap: 5px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: -0.004em; text-decoration: none; transition: color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-group-link:hover, .oa-pricing-group-link:focus-visible { color: var(--oa-ink-primary); text-decoration: none; }
+      .oa-pricing-group-arrow { display: block; flex: none; transition: transform var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-group-link:hover .oa-pricing-group-arrow { transform: translateX(2px); }
+
+      .oa-pricing-compare tbody tr.oa-pricing-row td { padding: 13px 18px; border-bottom: 0; color: var(--oa-ink-body); vertical-align: middle; transition: background-color var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-compare tbody tr.oa-pricing-row td:first-child { padding-left: 12px; color: var(--oa-ink-muted); border-radius: var(--oa-radius-control) 0 0 var(--oa-radius-control); }
+      .oa-pricing-compare tbody tr.oa-pricing-row td + td { border-left: 1px solid var(--oa-hairline-subtle); }
+      .oa-pricing-compare tbody tr.oa-pricing-row td:last-child { border-radius: 0 var(--oa-radius-control) var(--oa-radius-control) 0; }
+      .oa-pricing-compare tbody tr.oa-pricing-row:hover td { background: var(--oa-surface-1); }
+      .oa-pricing-compare tbody tr.oa-pricing-row:hover td:first-child { color: var(--oa-ink-primary); }
+      .oa-pricing-compare tbody tr.oa-pricing-row:hover .oa-pricing-info { color: var(--oa-ink-muted); }
+      .oa-pricing-compare tbody tr.oa-pricing-row:first-child td { padding-top: 24px; }
+      .oa-pricing-feature-cell { display: inline-flex; align-items: center; gap: 6px; }
+      .oa-pricing-hint { display: inline-flex; align-items: center; cursor: help; }
+      .oa-pricing-cell { display: inline-flex; align-items: center; gap: 8px; }
+      .oa-pricing-cell .oa-pricing-check { margin-top: 0; }
+      .oa-pricing-cell-text { color: var(--oa-ink-body); font-size: 13px; line-height: 18px; font-variant-numeric: tabular-nums; }
+      .oa-pricing-cell-underlined { text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; text-decoration-color: var(--oa-hairline-strong); }
+
+      .oa-pricing-compare tfoot td { padding: 32px 18px 0; border-bottom: 0; vertical-align: top; }
+      .oa-pricing-compare tfoot td:first-child { padding-left: 12px; }
+      .oa-pricing-foot-action { display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: 176px; }
+
+      /* FAQ band */
+      .oa-pricing-faq-section { margin-top: 104px; padding-top: 64px; border-top: 1px solid var(--oa-hairline-subtle); }
+      .oa-pricing-section-head { margin-bottom: 32px; }
       .oa-pricing-section-title { margin: 0 0 8px; color: var(--oa-ink-primary); font-size: 24px; line-height: 30px; letter-spacing: -0.024em; font-weight: 500; }
       .oa-pricing-section-sub { margin: 0; color: var(--oa-ink-muted); font-size: 14px; line-height: 22px; }
-
-      .oa-pricing-table-wrap { width: 100%; overflow-x: auto; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-card); background: var(--oa-surface-0); }
-      table.oa-pricing-table { display: table; width: 100%; min-width: 640px; margin: 0; border-collapse: collapse; table-layout: fixed; font-size: 13px; line-height: 18px; }
-      .oa-pricing-table th, .oa-pricing-table td { padding: 14px 20px; border-bottom: 1px solid var(--oa-hairline-subtle); text-align: left; vertical-align: middle; }
-      .oa-pricing-table thead th { padding: 18px 20px; border-bottom: 1px solid var(--oa-hairline); color: var(--oa-ink-primary); font-size: 14px; font-weight: 500; background: var(--oa-surface-1); }
-      .oa-pricing-table thead th:first-child { width: 40%; color: var(--oa-ink-muted); font-weight: 400; }
-      .oa-pricing-table tbody tr.oa-pricing-group-row th { padding: 14px 20px; background: var(--oa-void); color: var(--oa-ink-primary); font-size: 13px; font-weight: 500; border-bottom-color: var(--oa-hairline); }
-      .oa-pricing-table tbody td { color: var(--oa-ink-body); }
-      .oa-pricing-table tbody td:first-child { color: var(--oa-ink-primary); }
-      .oa-pricing-table tbody tr:last-child td { border-bottom: 0; }
-      .oa-pricing-cell-text { color: var(--oa-ink-body); font-variant-numeric: tabular-nums; }
-
-      .oa-pricing-faq-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px 48px; margin: 0; padding-top: 28px; border-top: 1px solid var(--oa-hairline-subtle); }
+      .oa-pricing-faq-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 36px 56px; margin: 0; }
       .oa-pricing-faq-item dt { margin: 0 0 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
-      .oa-pricing-faq-item dd { margin: 0; color: var(--oa-ink-body); font-size: 14px; line-height: 22px; }
+      .oa-pricing-faq-item dd { margin: 0; color: var(--oa-ink-muted); font-size: 14px; line-height: 22px; }
+
+      /* Closing editorial CTA band */
+      .oa-pricing-closing { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; margin-top: 112px; padding: 72px 24px 40px; border-top: 1px solid var(--oa-hairline-subtle); text-align: center; }
+      .oa-pricing-closing-title { margin: 0; color: var(--oa-ink-primary); font-size: 48px; line-height: 52px; letter-spacing: -0.036em; font-weight: 500; text-wrap: balance; }
+      .oa-pricing-closing-actions { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 12px; }
+      .oa-pricing-closing-btn { display: inline-flex; align-items: center; justify-content: center; height: 40px; padding: 0 22px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-2); color: var(--oa-ink-primary); font-size: 13px; line-height: 18px; font-weight: 500; text-decoration: none; white-space: nowrap; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease), opacity var(--oa-dur-fast) var(--oa-ease); }
+      .oa-pricing-closing-btn:hover, .oa-pricing-closing-btn:focus-visible { border-color: var(--oa-hairline-strong); background: var(--oa-surface-3); text-decoration: none; }
+      .oa-pricing-closing-btn[data-variant="primary"] { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
+      .oa-pricing-closing-btn[data-variant="primary"]:hover { opacity: 0.9; background: var(--oa-ink-primary); }
+
       .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
 
       @media (max-width: 960px) {
         .oa-pricing-tiers { grid-template-columns: 1fr; max-width: 520px; margin: 0 auto; }
+        .oa-pricing-card + .oa-pricing-card { border-left: 0; border-top: 1px solid var(--oa-hairline-subtle); }
         .oa-pricing-faq-grid { grid-template-columns: 1fr; gap: 28px; }
       }
+      @media (max-width: 820px) {
+        .oa-pricing-compare-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+      }
       @media (max-width: 720px) {
-        body[data-layout="pricing"] main { padding: 36px 24px 72px; }
-        body[data-layout="pricing"] h1.oa-pricing-title { font-size: 32px; line-height: 38px; }
+        body[data-layout="pricing"] main { padding: 40px 24px 72px; }
+        body[data-layout="pricing"] h1.oa-pricing-title { font-size: 36px; line-height: 40px; }
+        .oa-pricing-closing { margin-top: 72px; padding: 56px 12px 24px; }
+        .oa-pricing-closing-title { font-size: 32px; line-height: 36px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        .oa-pricing-cta, .oa-pricing-cta-sub, .oa-pricing-group-link, .oa-pricing-group-arrow, .oa-pricing-compare tbody tr.oa-pricing-row td, .oa-pricing-closing-btn { transition: none; }
       }
 `
 
@@ -263,33 +556,65 @@ export const renderPricingMainHtml = (): string => {
     const badgeHtml =
       tier.badge !== undefined ? `<span class="oa-pricing-badge">${escapeHtml(tier.badge)}</span>` : ""
     const featuresHtml = tier.features
-      .map((item) => `<li>${CHECK_SVG}<span>${escapeHtml(item)}</span></li>`)
+      .map((item) => `<li>${CHECK_CIRCLE_SVG}<span>${escapeHtml(item)}</span></li>`)
       .join("")
+    const secondaryHtml =
+      tier.secondaryLink !== undefined
+        ? `<a class="oa-pricing-cta-sub" href="${escapeHtml(tier.secondaryLink.href)}">${escapeHtml(tier.secondaryLink.label)}</a>`
+        : ""
     return (
       `<article class="oa-pricing-card" data-tier="${tier.id}"${tier.featured ? ' data-featured="true"' : ""}>` +
       `<div class="oa-pricing-card-head"><h2 class="oa-pricing-tier-name">${escapeHtml(tier.name)}</h2>${badgeHtml}</div>` +
-      `<p class="oa-pricing-tier-summary">${escapeHtml(tier.summary)}</p>` +
       `<p class="oa-pricing-price-row"><span class="oa-pricing-price">${escapeHtml(tier.price)}</span><span class="oa-pricing-cadence">${escapeHtml(tier.cadence)}</span></p>` +
-      `<a class="oa-pricing-cta" href="${escapeHtml(tier.ctaHref)}">${escapeHtml(tier.ctaLabel)}</a>` +
+      `<p class="oa-pricing-tier-summary">${escapeHtml(tier.summary)}</p>` +
       `<ul class="oa-pricing-list">${featuresHtml}</ul>` +
+      `<div class="oa-pricing-card-foot">` +
+      `<a class="oa-pricing-cta" href="${escapeHtml(tier.ctaHref)}"${tier.featured ? ' data-variant="primary"' : ""}>${escapeHtml(tier.ctaLabel)}</a>` +
+      secondaryHtml +
+      `</div>` +
       `</article>`
     )
   }).join("")
 
   const tableGroupsHtml = PRICING_COMPARISON.map((group) => {
-    const headerRow = `<tr class="oa-pricing-group-row"><th colspan="4" scope="colgroup">${escapeHtml(group.title)}</th></tr>`
+    const linkHtml =
+      group.link !== undefined
+        ? `<a class="oa-pricing-group-link" href="${escapeHtml(group.link.href)}"><span>${escapeHtml(group.link.label)}</span>${ARROW_RIGHT_SVG}</a>`
+        : ""
+    const headerRow =
+      group.title !== undefined
+        ? `<tr class="oa-pricing-group-row"><th colspan="4" scope="colgroup"><span class="oa-pricing-group-head"><span>${escapeHtml(group.title)}</span>${linkHtml}</span></th></tr>`
+        : ""
     const rowsHtml = group.rows
-      .map(
-        (row) =>
-          `<tr>` +
-          `<td>${escapeHtml(row.feature)}</td>` +
+      .map((row) => {
+        const hintHtml =
+          row.hint !== undefined
+            ? `<span class="oa-pricing-hint" title="${escapeHtml(row.hint)}" aria-label="${escapeHtml(row.hint)}">${INFO_SVG}</span>`
+            : ""
+        return (
+          `<tr class="oa-pricing-row">` +
+          `<td><span class="oa-pricing-feature-cell"><span>${escapeHtml(row.feature)}</span>${hintHtml}</span></td>` +
           `<td>${renderCell(row.local, "Free / Local")}</td>` +
           `<td>${renderCell(row.pro, "Pro")}</td>` +
           `<td>${renderCell(row.enterprise, "Enterprise")}</td>` +
           `</tr>`
-      )
+        )
+      })
       .join("")
     return headerRow + rowsHtml
+  }).join("")
+
+  const footerCtasHtml = PRICING_TIERS.map((tier) => {
+    const secondaryHtml =
+      tier.secondaryLink !== undefined
+        ? `<a class="oa-pricing-cta-sub" href="${escapeHtml(tier.secondaryLink.href)}">${escapeHtml(tier.secondaryLink.label)}</a>`
+        : ""
+    return (
+      `<td><div class="oa-pricing-foot-action">` +
+      `<a class="oa-pricing-cta" href="${escapeHtml(tier.ctaHref)}"${tier.featured ? ' data-variant="primary"' : ""}>${escapeHtml(tier.ctaLabel)}</a>` +
+      secondaryHtml +
+      `</div></td>`
+    )
   }).join("")
 
   const faqHtml = PRICING_FAQS.map(
@@ -300,36 +625,43 @@ export const renderPricingMainHtml = (): string => {
   return (
     `<main>` +
     `<header class="oa-pricing-hero">` +
-    `<p class="oa-pricing-eyebrow">${escapeHtml(PRICING_HERO.eyebrow)}</p>` +
     `<h1 class="oa-pricing-title">${escapeHtml(PRICING_HERO.headline)}</h1>` +
     `<p class="oa-pricing-subhead">${escapeHtml(PRICING_HERO.subhead)}</p>` +
     `</header>` +
     `<section class="oa-pricing-tiers" aria-label="Plans">${cardsHtml}</section>` +
-    `<section class="oa-pricing-section" aria-label="Feature comparison">` +
-    `<div class="oa-pricing-section-head">` +
-    `<h2 class="oa-pricing-section-title">Compare plans</h2>` +
-    `<p class="oa-pricing-section-sub">Same protocol primitives across local hardware, prepaid cloud credits, and dedicated fleets.</p>` +
-    `</div>` +
-    `<div class="oa-pricing-table-wrap">` +
-    `<table class="oa-pricing-table">` +
-    `<thead><tr><th scope="col">Capability</th><th scope="col">Free / Local</th><th scope="col">Pro</th><th scope="col">Enterprise</th></tr></thead>` +
+    `<section class="oa-pricing-compare-section" aria-label="Feature comparison">` +
+    `<div class="oa-pricing-compare-wrap">` +
+    `<table class="oa-pricing-compare">` +
+    `<thead><tr><th scope="col">Features</th><th scope="col">Free / Local</th><th scope="col">Pro</th><th scope="col">Enterprise</th></tr></thead>` +
     `<tbody>${tableGroupsHtml}</tbody>` +
+    `<tfoot><tr><td></td>${footerCtasHtml}</tr></tfoot>` +
     `</table>` +
     `</div>` +
     `</section>` +
-    `<section class="oa-pricing-section" aria-label="Frequently asked questions">` +
+    `<section class="oa-pricing-faq-section" aria-label="Frequently asked questions">` +
     `<div class="oa-pricing-section-head">` +
     `<h2 class="oa-pricing-section-title">Frequently asked questions</h2>` +
     `<p class="oa-pricing-section-sub">Questions about credits, Slack teams, or self-hosted deployments? Email <a href="mailto:support@openagents.com">support@openagents.com</a>.</p>` +
     `</div>` +
     `<dl class="oa-pricing-faq-grid">${faqHtml}</dl>` +
     `</section>` +
+    `<section class="oa-pricing-closing" aria-label="Get started">` +
+    `<h2 class="oa-pricing-closing-title">${escapeHtml(PRICING_CLOSING_CTA.headline)}<br />${escapeHtml(PRICING_CLOSING_CTA.secondLine)}</h2>` +
+    `<div class="oa-pricing-closing-actions">` +
+    `<a class="oa-pricing-closing-btn" data-variant="primary" href="${escapeHtml(PRICING_CLOSING_CTA.primaryHref)}">${escapeHtml(PRICING_CLOSING_CTA.primaryLabel)}</a>` +
+    `<a class="oa-pricing-closing-btn" href="${escapeHtml(PRICING_CLOSING_CTA.secondaryHref)}">${escapeHtml(PRICING_CLOSING_CTA.secondaryLabel)}</a>` +
+    `</div>` +
+    `</section>` +
     `</main>`
   )
 }
 
-const mdCell = (value: boolean | string): string =>
-  value === true ? "Included" : value === false ? "—" : value
+const mdCell = (value: PricingCellValue): string => {
+  if (value === true) return "Included"
+  if (value === false) return "—"
+  if (typeof value === "string") return value
+  return value.label
+}
 
 export const buildPricingMarkdown = (): string => {
   const tiersMd = PRICING_TIERS.map((tier) => {
@@ -338,13 +670,14 @@ export const buildPricingMarkdown = (): string => {
   }).join("\n\n")
 
   const tablesMd = PRICING_COMPARISON.map((group) => {
+    const heading = group.title ?? "Overview"
     const rows = group.rows
       .map((r) => `| ${r.feature} | ${mdCell(r.local)} | ${mdCell(r.pro)} | ${mdCell(r.enterprise)} |`)
       .join("\n")
-    return `### ${group.title}\n\n| Capability | Free / Local | Pro | Enterprise |\n| --- | --- | --- | --- |\n${rows}`
+    return `### ${heading}\n\n| Features | Free / Local | Pro | Enterprise |\n| --- | --- | --- | --- |\n${rows}`
   }).join("\n\n")
 
   const faqMd = PRICING_FAQS.map((q) => `### ${q.question}\n\n${q.answer}`).join("\n\n")
 
-  return `# ${PRICING_HERO.eyebrow}\n\n${PRICING_HERO.headline} ${PRICING_HERO.subhead}\n\n${tiersMd}\n\n## Compare plans\n\n${tablesMd}\n\n## Frequently asked questions\n\n${faqMd}`
+  return `# ${PRICING_HERO.headline}\n\n${PRICING_HERO.subhead}\n\n${tiersMd}\n\n## Features\n\n${tablesMd}\n\n## Frequently asked questions\n\n${faqMd}`
 }

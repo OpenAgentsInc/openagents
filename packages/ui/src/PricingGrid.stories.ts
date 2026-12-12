@@ -1,10 +1,16 @@
-import { PricingComparisonTable, PricingFaq, PricingTierCard, PricingTierGrid } from "./PricingCard.ts"
+import {
+  PricingClosingCta,
+  PricingComparisonTable,
+  PricingFaq,
+  PricingTierCard,
+  PricingTierGrid
+} from "./PricingCard.ts"
 import { control, defineStories } from "./library/story.ts"
 
 export default defineStories({
   group: "Patterns",
   title: "PricingTierGrid",
-  covers: ["PricingTierGrid", "PricingComparisonTable", "PricingFaq"],
+  covers: ["PricingTierGrid", "PricingComparisonTable", "PricingFaq", "PricingClosingCta"],
   status: "stable",
   layout: "fill",
   tokens: [
@@ -15,14 +21,16 @@ export default defineStories({
     "--oa-hairline",
     "--oa-hairline-subtle",
     "--oa-hairline-strong",
-    "--oa-radius-card",
+    "--oa-radius-control",
     "--oa-radius-composer",
+    "--oa-radius-full",
     "--oa-ink-primary",
     "--oa-ink-body",
     "--oa-ink-muted",
-    "--oa-sem-ok"
+    "--oa-ink-faint"
   ],
   args: {
+    variant: control.select(["joined", "cards"], "joined"),
     columns: control.select([2, 3, 4], 3),
     tone: control.select(["surface-1", "surface-0"], "surface-1"),
     align: control.select(["center", "start"], "center"),
@@ -33,7 +41,7 @@ export default defineStories({
       PricingTierCard(h, {
         key: "local",
         name: "Free / Local",
-        summary: "Open source on local hardware.",
+        summary: "Local open source.",
         price: "$0",
         cadence: "forever",
         tone: args.tone,
@@ -45,21 +53,22 @@ export default defineStories({
         name: "Pro",
         badge: "Popular",
         featured: true,
-        summary: "Prepaid USD team credits.",
+        summary: "Prepaid team credits.",
         price: "Credits",
         cadence: "usage",
         tone: args.tone,
         cta: { label: "Get started", onPress: ctx.action("PickedPro") },
+        secondaryLink: { prefix: "or", label: "contact sales", href: "mailto:enterprise@openagents.com" },
         features: ["Cloud sandboxes", "Slack agent"]
       }),
       PricingTierCard(h, {
         key: "enterprise",
         name: "Enterprise",
-        summary: "Dedicated fleet and compliance.",
+        summary: "Dedicated fleet.",
         price: "Custom",
         cadence: "annual",
         tone: args.tone,
-        cta: { label: "Contact us", href: "mailto:enterprise@openagents.com" },
+        cta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" },
         features: ["SSO & ZDR", "Operators"]
       }),
       PricingTierCard(h, {
@@ -69,53 +78,72 @@ export default defineStories({
         price: "Custom",
         cadence: "fleet",
         tone: args.tone,
-        cta: { label: "Contact us", href: "mailto:enterprise@openagents.com" },
+        cta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" },
         features: ["CMEK keys", "LoRA"]
       })
     ]
 
     return PricingTierGrid(h, {
       eyebrow: args.showHeader ? "Pricing" : undefined,
-      heading: args.showHeader ? "Start local. Scale with credits." : undefined,
+      heading: args.showHeader ? "Start local. Scale fast." : undefined,
       align: args.align,
       columns: args.columns,
+      variant: args.variant,
       testId: "pricing-grid",
       children: allCards.slice(0, args.columns)
     })
   },
   stories: {
     ThreeTiers: {
-      args: { columns: 3, align: "center" },
+      args: { variant: "joined", columns: 3, align: "center" },
+      play: ({ play, Locator }) => play.expect(Locator.testId("pricing-grid")).toExist()
+    },
+    SeparatedCards: {
+      args: { variant: "cards", columns: 3, align: "center" },
       play: ({ play, Locator }) => play.expect(Locator.testId("pricing-grid")).toExist()
     },
     TwoTiers: {
-      args: { columns: 2, align: "start" },
+      args: { variant: "joined", columns: 2, align: "start" },
       play: ({ play, Locator }) => play.expect(Locator.text("Free / Local")).toExist()
     },
     ComparisonTable: {
       render: (h) =>
         PricingComparisonTable(h, {
-          title: "Compare plans",
-          tiers: ["Local", "Pro", "Enterprise"],
+          featureHeader: "Features",
+          tiers: ["Free / Local", "Pro", "Enterprise"],
           testId: "pricing-compare",
           groups: [
             {
-              title: "Compute",
               rows: [
                 { feature: "Local Psionic", values: [true, true, true] },
-                { feature: "Cloud sandboxes", values: [false, "Credits", "Dedicated"] }
+                {
+                  feature: "Cloud sandboxes",
+                  hint: "Idle sandboxes cost $0",
+                  values: [false, { included: true, label: "Usage-based", underlined: true }, "Dedicated"]
+                }
               ]
             },
             {
               title: "Security",
+              link: { label: "Full docs", href: "/docs" },
               rows: [
                 { feature: "Encrypted vaults", values: ["Keychain", true, "CMEK"] },
-                { feature: "WorkOS SSO", values: [false, false, true] }
+                { feature: "WorkOS SSO", values: [false, false, "Google + SAML"] }
               ]
             }
+          ],
+          footerCtas: [
+            { label: "Download", href: "/download" },
+            {
+              label: "Get started",
+              href: "/chat",
+              featured: true,
+              secondaryLink: { prefix: "or", label: "contact sales", href: "mailto:enterprise@openagents.com" }
+            },
+            { label: "Contact sales", href: "mailto:enterprise@openagents.com" }
           ]
         }),
-      budget: { words: 32 },
+      budget: { words: 45 },
       play: ({ play, Locator }) => play.expect(Locator.testId("pricing-compare")).toExist()
     },
     Faq: {
@@ -133,8 +161,20 @@ export default defineStories({
       budget: { words: 45 },
       play: ({ play, Locator }) => play.expect(Locator.testId("pricing-faq")).toExist()
     },
+    ClosingCta: {
+      render: (h) =>
+        PricingClosingCta(h, {
+          headline: "Built for autonomous work.",
+          secondLine: "Available today.",
+          primaryCta: { label: "Get started", href: "/chat" },
+          secondaryCta: { label: "Contact sales", href: "mailto:enterprise@openagents.com" },
+          testId: "pricing-closing"
+        }),
+      budget: { words: 12 },
+      play: ({ play, Locator }) => play.expect(Locator.testId("pricing-closing")).toExist()
+    },
     Matrix: {
-      matrix: { tone: "*", align: "*" },
+      matrix: { variant: "*", tone: "*" },
       args: { columns: 2, showHeader: false },
       budget: { words: 35 }
     }

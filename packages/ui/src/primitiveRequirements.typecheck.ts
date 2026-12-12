@@ -11,7 +11,13 @@ import type { View } from "effect/ui"
 import { Advanced } from "./Advanced.ts"
 import { BentoCard } from "./BentoCard.ts"
 import { BentoGrid } from "./BentoGrid.ts"
-import { PricingComparisonTable, PricingFaq, PricingTierCard, PricingTierGrid } from "./PricingCard.ts"
+import {
+  PricingClosingCta,
+  PricingComparisonTable,
+  PricingFaq,
+  PricingTierCard,
+  PricingTierGrid
+} from "./PricingCard.ts"
 import { GlyphTile } from "./GlyphTile.ts"
 import { InlinePair } from "./InlinePair.ts"
 import { PanelHeader } from "./PanelHeader.ts"
@@ -54,3 +60,4 @@ export const s: "ok" = ok(
   PricingComparisonTable(h, { tiers: ["Local", "Pro"], groups: [{ title: "Compute", rows: [{ feature: "Local", values: [true, true] }] }] })
 )
 export const t: "ok" = ok(PricingFaq(h, { items: [{ question: "Credits?", answer: "Prepaid USD." }] }))
+export const u: "ok" = ok(PricingClosingCta(h, { headline: "Built for work.", primaryCta: { label: "Get started" } }))

@@ -16,10 +16,10 @@ export default defineStories({
     "--oa-hairline-strong",
     "--oa-radius-control",
     "--oa-radius-composer",
+    "--oa-radius-full",
     "--oa-ink-primary",
     "--oa-ink-body",
-    "--oa-ink-muted",
-    "--oa-sem-ok"
+    "--oa-ink-muted"
   ],
   args: {
     name: control.text("Pro"),
@@ -46,6 +46,13 @@ export default defineStories({
           onPress: ctx.action("SelectedTier", args.name),
           testId: "pricing-cta"
         },
+        secondaryLink: args.featured
+          ? {
+              prefix: "or",
+              label: "contact sales",
+              href: "#contact-sales"
+            }
+          : undefined,
         features: [
           "Zero per-seat tax",
           "Ephemeral cloud sandboxes",
