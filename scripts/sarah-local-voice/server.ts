@@ -64,6 +64,14 @@ const CLIPS_DIR = path.join(LAB_ROOT, "clips")
 const ADAPTERS_DIR = path.join(LAB_ROOT, "adapters")
 const FEEDBACK_JSONL = path.join(LAB_ROOT, "feedback.jsonl")
 const AB_VOTES_JSONL = path.join(LAB_ROOT, "ab_votes.jsonl")
+const AB_ELO_JSON = path.join(LAB_ROOT, "ab_elo.json")
+const DEFAULT_STEER_BUNDLE = path.join(
+  HOME,
+  ".openagents",
+  "models",
+  "sarah-persona-vectors",
+  "csm-1b-acoustic-vectors.psv1"
+)
 const HARVEST_JSON = path.join(LAB_ROOT, "psionic-harvest.json")
 const SURGERY_ORDER_JSON = path.join(LAB_ROOT, "sarah-surgery-order.json")
 const ANCHORS_CACHE_JSON = path.join(LAB_ROOT, "orpheus-anchors.json")
@@ -215,6 +223,149 @@ interface AbVoteRecord {
 
 let conversationHistory: Array<TurnHistoryItem> = []
 let currentLoraScale = 1.0
+interface AcousticSegmentItem {
+  readonly speaker_id: 0 | 1
+  readonly text: string
+  readonly audio_base64: string
+}
+const MAX_ACOUSTIC_SEGMENTS = 5
+let acousticSegmentRing: Array<AcousticSegmentItem> = []
+let currentPersonaScales: [number, number, number, number] = [0.6, 0.5, 0.5, 0.3]
+let currentAbliterateScale = 0.75
+let steerBundleLoadedUrl: string | null = null
+
+function clampPersonaScale(v: number): number {
+  if (!Number.isFinite(v) || Number.isNaN(v)) return 0
+  return Math.max(-1.5, Math.min(1.5, Math.round(v * 1000) / 1000))
+}
+
+function clampAbliterateScale(v: number): number {
+  if (!Number.isFinite(v) || Number.isNaN(v)) return 0
+  return Math.max(0, Math.min(1.5, Math.round(v * 1000) / 1000))
+}
+
+function computeProsodyPersonaNudge(
+  prosody: ProsodyMetrics | null,
+  wpm: number | null
+): readonly [number, number, number, number] {
+  if (!prosody) return [0, 0, 0, 0]
+  const bound = (x: number) => Math.max(-0.25, Math.min(0.25, Math.round(x * 1000) / 1000))
+  const rate = typeof wpm === "number" && Number.isFinite(wpm) ? wpm : 145
+  const warmth = prosody.rmsDb < -28 ? 0.2 : prosody.rmsDb > -14 ? -0.1 : 0.05
+  const energy = prosody.rmsDb > -16 || rate > 175 ? 0.2 : prosody.rmsDb < -28 || rate < 110 ? -0.18 : 0
+  const conviction = rate > 170 && prosody.f0StdHz > 25 ? 0.15 : 0.05
+  const wit = prosody.rmsDb > -13 ? -0.12 : prosody.f0StdHz >= 14 && prosody.f0StdHz <= 45 ? 0.1 : 0
+  return [bound(wit), bound(warmth), bound(conviction), bound(energy)]
+}
+
+function pushAcousticSegment(speakerId: 0 | 1, text: string, wavBuf: Buffer): void {
+  const clean = text.trim()
+  if (!clean || wavBuf.length < 44) return
+  acousticSegmentRing.push({
+    speaker_id: speakerId,
+    text: clean,
+    audio_base64: wavBuf.toString("base64")
+  })
+  if (acousticSegmentRing.length > MAX_ACOUSTIC_SEGMENTS) {
+    acousticSegmentRing = acousticSegmentRing.slice(-MAX_ACOUSTIC_SEGMENTS)
+  }
+}
+
+function computeAndPersistAbElo(): Array<{
+  readonly label: string
+  readonly elo: number
+  readonly wins: number
+  readonly losses: number
+  readonly ties: number
+  readonly matches: number
+  readonly winRate: number
+}> {
+  const votes = readJsonl<AbVoteRecord>(AB_VOTES_JSONL, 2000)
+  const table = new Map<
+    string,
+    { elo: number; wins: number; losses: number; ties: number; matches: number }
+  >()
+  const ensure = (label: string) => {
+    let row = table.get(label)
+    if (!row) {
+      row = { elo: 1000, wins: 0, losses: 0, ties: 0, matches: 0 }
+      table.set(label, row)
+    }
+    return row
+  }
+  for (const v of votes) {
+    if (v.winner === "both_bad") continue
+    const la = v.takeA?.configLabel || "Take A"
+    const lb = v.takeB?.configLabel || "Take B"
+    const a = ensure(la)
+    const b = ensure(lb)
+    const ea = 1 / (1 + Math.pow(10, (b.elo - a.elo) / 400))
+    const eb = 1 - ea
+    const sa = v.winner === "A" ? 1 : v.winner === "B" ? 0 : 0.5
+    const sb = 1 - sa
+    a.elo += 32 * (sa - ea)
+    b.elo += 32 * (sb - eb)
+    a.matches += 1
+    b.matches += 1
+    if (v.winner === "A") {
+      a.wins += 1
+      b.losses += 1
+    } else if (v.winner === "B") {
+      b.wins += 1
+      a.losses += 1
+    } else {
+      a.ties += 1
+      b.ties += 1
+    }
+  }
+  const standings = [...table.entries()]
+    .map(([label, r]) => ({
+      label,
+      elo: Math.round(r.elo * 10) / 10,
+      wins: r.wins,
+      losses: r.losses,
+      ties: r.ties,
+      matches: r.matches,
+      winRate: r.matches > 0 ? Math.round(((r.wins + 0.5 * r.ties) / r.matches) * 1000) / 1000 : 0
+    }))
+    .sort((x, y) => y.elo - x.elo)
+  try {
+    fs.writeFileSync(
+      AB_ELO_JSON,
+      `${JSON.stringify({ updatedAtIso: new Date().toISOString(), totalVotes: votes.length, targetVotes: 600, standings }, null, 2)}\n`,
+      "utf8"
+    )
+  } catch {
+    // ignore
+  }
+  return standings
+}
+
+async function resolveActiveCsmUrl(): Promise<string | null> {
+  for (const candidate of [PSIONIC_CSM_URL, SPEECH_URL]) {
+    try {
+      const r = await fetch(`${candidate}/health`, { signal: AbortSignal.timeout(800) })
+      if (r.ok) {
+        const j = (await r.json()) as Record<string, unknown>
+        if (j["model"] === "csm-1b" || j["mimi_loaded"] === true) {
+          if (steerBundleLoadedUrl !== candidate && fs.existsSync(DEFAULT_STEER_BUNDLE)) {
+            steerBundleLoadedUrl = candidate
+            void fetch(`${candidate}/v1/steer`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ action: "load_bundle", path: DEFAULT_STEER_BUNDLE }),
+              signal: AbortSignal.timeout(2500)
+            }).catch(() => {})
+          }
+          return candidate
+        }
+      }
+    } catch {
+      // continue
+    }
+  }
+  return null
+}
 
 function loadDefaultSoulPrompt(): string {
   try {
@@ -1268,43 +1419,71 @@ async function synthesizeOfflineWav(opts: {
   voice: string
   rateWpm: number
   preferPsionicCsm: boolean
-  ttsEngine?: "auto" | "kokoro" | "orpheus" | "macos-say"
+  ttsEngine?: "auto" | "csm" | "kokoro" | "orpheus" | "macos-say"
   orpheusTemp?: number
   orpheusRepeatPenalty?: number
   kokoroSpeed?: number
   sentencePauseMs?: number
+  personaScales?: readonly [number, number, number, number]
+  segments?: ReadonlyArray<AcousticSegmentItem>
+  seed?: number
 }): Promise<{
   readonly wavBuf: Buffer
   readonly engine: string
   readonly voice: string
   readonly latencyMs: number
+  readonly ttfaMs?: number
+  readonly rtf?: number
+  readonly evictedSegments?: number
   readonly prosody: ProsodyMetrics
 }> {
   const cleanText = opts.text.replace(/[*_`#]/g, "").trim()
   const t0 = performance.now()
 
-  // 0a. Explicit native Coax/Metal psionic-csm-serve on :8093 (voice starts with "csm:")
-  if (opts.voice.toLowerCase().startsWith("csm:")) {
-    const csmVoice = opts.voice.slice(4).trim() || "conversational_a"
-    try {
-      const csmRes = await fetch(`${PSIONIC_CSM_URL}/v1/speak`, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text: cleanText, voice: csmVoice }),
-        signal: AbortSignal.timeout(45_000)
-      })
-      if (csmRes.ok) {
-        const wavBuf = Buffer.from(await csmRes.arrayBuffer())
-        return {
-          wavBuf,
-          engine: "psionic-csm-metal",
-          voice: `csm:${csmVoice}`,
-          latencyMs: Math.round((performance.now() - t0) * 10) / 10,
-          prosody: analyzeWavProsody(wavBuf)
+  // 0a. Native Coax/Metal psionic-csm-serve (explicit csm: voice, ttsEngine==="csm", or auto when CSM online)
+  const wantCsmExplicit = opts.ttsEngine === "csm" || opts.voice.toLowerCase().startsWith("csm:")
+  if (wantCsmExplicit || (opts.preferPsionicCsm && opts.ttsEngine === "auto")) {
+    const activeCsm = await resolveActiveCsmUrl()
+    if (activeCsm) {
+      const csmVoice = opts.voice.toLowerCase().startsWith("csm:")
+        ? opts.voice.slice(4).trim() || "sarah"
+        : opts.voice.includes(":")
+          ? "sarah"
+          : opts.voice || "sarah"
+      try {
+        const csmPayload: Record<string, unknown> = {
+          text: cleanText,
+          voice: csmVoice,
+          persona_scales: opts.personaScales ?? currentPersonaScales
         }
+        if (opts.segments && opts.segments.length > 0) {
+          csmPayload["segments"] = opts.segments
+        }
+        if (typeof opts.seed === "number" && Number.isFinite(opts.seed)) {
+          csmPayload["seed"] = opts.seed
+        }
+        const csmRes = await fetch(`${activeCsm}/v1/speak`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(csmPayload),
+          signal: AbortSignal.timeout(45_000)
+        })
+        if (csmRes.ok) {
+          const wavBuf = Buffer.from(await csmRes.arrayBuffer())
+          return {
+            wavBuf,
+            engine: "psionic-csm-metal",
+            voice: `csm:${csmVoice}`,
+            latencyMs: Math.round((performance.now() - t0) * 10) / 10,
+            ttfaMs: Number(csmRes.headers.get("x-psionic-ttfa-ms") ?? 0) || undefined,
+            rtf: Number(csmRes.headers.get("x-psionic-rtf") ?? 0) || undefined,
+            evictedSegments: Number(csmRes.headers.get("x-psionic-evicted-segments") ?? 0) || 0,
+            prosody: analyzeWavProsody(wavBuf)
+          }
+        }
+      } catch {
+        // fall through to Kokoro/Orpheus
       }
-    } catch {
-      // fall through to Kokoro/Orpheus
     }
   }
 
@@ -1852,28 +2031,39 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === "GET" && url.pathname === "/api/status") {
-      const [qwen4Health, speechProbe, cohereHealth] = await Promise.all([
+      const [qwen4Health, speechProbe, cohereHealth, activeCsmUrl] = await Promise.all([
         probePsionicQwen4(),
         probeSpeechServer(),
-        probeCohereTranscribe()
+        probeCohereTranscribe(),
+        resolveActiveCsmUrl()
       ])
+      let liveCsmHealth: Record<string, unknown> | null = speechProbe.kind === "psionic-csm" ? speechProbe.health : null
+      if (!liveCsmHealth && activeCsmUrl) {
+        try {
+          const cr = await fetch(`${activeCsmUrl}/health`, { signal: AbortSignal.timeout(1000) })
+          if (cr.ok) liveCsmHealth = (await cr.json()) as Record<string, unknown>
+        } catch {
+          // ignore
+        }
+      }
       const adapters = discoverLoraAdapters()
       const feedback = readJsonl<FeedbackRecord>(FEEDBACK_JSONL, 500)
       const abVotes = readJsonl<AbVoteRecord>(AB_VOTES_JSONL, 500)
+      const abElo = computeAndPersistAbElo()
       sendJson(res, 200, {
         ok: true,
         zeroPython: true,
         costUsd: 0.0,
         qwen4Online: qwen4Health !== null,
         qwen4Health,
-        csmOnline: speechProbe.kind === "psionic-csm",
+        csmOnline: activeCsmUrl !== null || speechProbe.kind === "psionic-csm",
         orpheusOnline: speechProbe.kind === "orpheus-snac",
         kokoroReady: isKokoroInstalled(),
         kokoroVoices: [...KOKORO_VOICES],
         snacReady: speechProbe.snacReady,
-        speechKind: speechProbe.kind,
+        speechKind: activeCsmUrl ? "psionic-csm" : speechProbe.kind,
         orpheusVoices: [...ORPHEUS_VOICES],
-        csmHealth: speechProbe.health,
+        csmHealth: liveCsmHealth,
         cohereOnline: cohereHealth?.["ok"] === true,
         cohereHealth,
         cohereInstalled: fs.existsSync(COHERE_ASR_BIN) && fs.existsSync(COHERE_ASR_MODEL),
@@ -1881,6 +2071,11 @@ const server = http.createServer(async (req, res) => {
         defaultSttBackend: cohereHealth?.["ok"] === true ? "cohere" : "parakeet",
         adapters,
         currentLoraScale,
+        personaScales: currentPersonaScales,
+        abliterateScale: currentAbliterateScale,
+        steerBundleInstalled: fs.existsSync(DEFAULT_STEER_BUNDLE),
+        acousticSegmentsCount: acousticSegmentRing.length,
+        abElo,
         defaultSoulPrompt: loadDefaultSoulPrompt(),
         notesDirective: compileUserNotesDirective(),
         stats: {
@@ -1889,9 +2084,71 @@ const server = http.createServer(async (req, res) => {
           badCount: feedback.filter((f) => f.rating === "bad").length,
           rewriteCount: feedback.filter((f) => f.idealRewrite.trim().length > 0).length,
           abVoteCount: abVotes.length,
-          historyTurns: Math.floor(conversationHistory.length / 2)
+          abTargetVotes: 600,
+          historyTurns: Math.floor(conversationHistory.length / 2),
+          acousticSegments: acousticSegmentRing.length
         }
       })
+      return
+    }
+
+    if (req.method === "POST" && url.pathname === "/api/steer") {
+      const body = await readJsonBody(req)
+      const rawScales = body["personaScales"] ?? body["persona_scales"]
+      if (rawScales !== undefined) {
+        if (!Array.isArray(rawScales) || rawScales.length !== 4) {
+          sendJson(res, 400, { ok: false, error: "personaScales must be a 4-number array in [-1.5, 1.5]" })
+          return
+        }
+        const next: [number, number, number, number] = [0, 0, 0, 0]
+        for (let i = 0; i < 4; i++) {
+          const n = rawScales[i]
+          if (typeof n !== "number" || !Number.isFinite(n) || Number.isNaN(n)) {
+            sendJson(res, 400, { ok: false, error: `non-finite personaScales[${i}] rejected` })
+            return
+          }
+          next[i] = clampPersonaScale(n)
+        }
+        currentPersonaScales = next
+      }
+      const rawAb = body["abliterateScale"] ?? body["abliterate_scale"]
+      if (rawAb !== undefined) {
+        if (typeof rawAb !== "number" || !Number.isFinite(rawAb) || Number.isNaN(rawAb)) {
+          sendJson(res, 400, { ok: false, error: "non-finite abliterateScale rejected" })
+          return
+        }
+        currentAbliterateScale = clampAbliterateScale(rawAb)
+      }
+      const activeCsm = await resolveActiveCsmUrl()
+      let csmResJson: Record<string, unknown> | null = null
+      if (activeCsm) {
+        const sr = await fetch(`${activeCsm}/v1/steer`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            action: "set_scales",
+            persona_scales: currentPersonaScales,
+            abliterate_scale: currentAbliterateScale
+          }),
+          signal: AbortSignal.timeout(3000)
+        })
+        if (sr.ok) csmResJson = (await sr.json()) as Record<string, unknown>
+      }
+      sendJson(res, 200, {
+        ok: true,
+        personaScales: currentPersonaScales,
+        abliterateScale: currentAbliterateScale,
+        csmSynced: csmResJson !== null,
+        elapsedMs: typeof csmResJson?.["elapsed_ms"] === "number" ? csmResJson["elapsed_ms"] : 0.0,
+        activeLayers: [7, 8, 9, 10]
+      })
+      return
+    }
+
+    if (req.method === "GET" && url.pathname === "/api/ab-elo") {
+      const standings = computeAndPersistAbElo()
+      const votes = readJsonl<AbVoteRecord>(AB_VOTES_JSONL, 2000)
+      sendJson(res, 200, { ok: true, totalVotes: votes.length, targetVotes: 600, standings })
       return
     }
 
@@ -2103,7 +2360,8 @@ const server = http.createServer(async (req, res) => {
 
     if (req.method === "POST" && url.pathname === "/api/reset") {
       conversationHistory = []
-      sendJson(res, 200, { ok: true })
+      acousticSegmentRing = []
+      sendJson(res, 200, { ok: true, acousticSegments: 0 })
       return
     }
 
@@ -2113,50 +2371,76 @@ const server = http.createServer(async (req, res) => {
       let userText = typeof body["text"] === "string" ? body["text"].trim() : ""
       let sttRes: SttResult | null = null
       let userProsody: ProsodyMetrics | null = null
+      let userWavBuf: Buffer | null = null
       const sttBackend: "cohere" | "parakeet" = body["sttBackend"] === "parakeet" ? "parakeet" : "cohere"
       const sttMode: "clean" | "verbatim" = body["sttMode"] === "verbatim" ? "verbatim" : "clean"
 
       if (typeof body["audioWavBase64"] === "string" && body["audioWavBase64"].length > 0) {
-        const wavIn = Buffer.from(body["audioWavBase64"], "base64")
-        userProsody = analyzeWavProsody(wavIn)
-        sttRes = await transcribeWav(wavIn, { backend: sttBackend, mode: sttMode, language: "en" })
+        userWavBuf = Buffer.from(body["audioWavBase64"], "base64")
+        userProsody = analyzeWavProsody(userWavBuf)
+        sttRes = await transcribeWav(userWavBuf, { backend: sttBackend, mode: sttMode, language: "en" })
         if (!userText) userText = sttRes.text
       }
       if (!userText) {
         sendJson(res, 400, { ok: false, error: "Provide text or audible microphone WAV." })
         return
       }
+      if (userWavBuf) {
+        pushAcousticSegment(1, userText, userWavBuf)
+      }
 
-      const llm = await psionicQwen4Chat({
-        userText,
-        systemPrompt:
-          typeof body["systemPrompt"] === "string" && body["systemPrompt"].trim()
-            ? body["systemPrompt"]
-            : loadDefaultSoulPrompt(),
-        temperature: typeof body["temperature"] === "number" ? body["temperature"] : 0.45,
-        topP: typeof body["topP"] === "number" ? body["topP"] : 0.9,
-        maxTokens: typeof body["maxTokens"] === "number" ? body["maxTokens"] : 96,
-        reasoningEffort:
-          body["reasoningEffort"] === "low" || body["reasoningEffort"] === "medium"
-            ? body["reasoningEffort"]
-            : "none",
-        includeHistory: body["includeHistory"] !== false,
-        applyNotesLive: body["applyNotesLive"] !== false,
-        userProsody,
-        userWpm: sttRes?.wpm ?? null
-      })
+      const prosodyNudge = computeProsodyPersonaNudge(userProsody, sttRes?.wpm ?? null)
+      const effectivePersonaScales: [number, number, number, number] = [
+        clampPersonaScale(currentPersonaScales[0] + prosodyNudge[0]),
+        clampPersonaScale(currentPersonaScales[1] + prosodyNudge[1]),
+        clampPersonaScale(currentPersonaScales[2] + prosodyNudge[2]),
+        clampPersonaScale(currentPersonaScales[3] + prosodyNudge[3])
+      ]
+
+      let llm: {
+        readonly reply: string
+        readonly ttftMs: number
+        readonly totalMs: number
+        readonly loraId: string | null
+      }
+      try {
+        llm = await psionicQwen4Chat({
+          userText,
+          systemPrompt:
+            typeof body["systemPrompt"] === "string" && body["systemPrompt"].trim()
+              ? body["systemPrompt"]
+              : loadDefaultSoulPrompt(),
+          temperature: typeof body["temperature"] === "number" ? body["temperature"] : 0.45,
+          topP: typeof body["topP"] === "number" ? body["topP"] : 0.9,
+          maxTokens: typeof body["maxTokens"] === "number" ? body["maxTokens"] : 96,
+          reasoningEffort:
+            body["reasoningEffort"] === "low" || body["reasoningEffort"] === "medium"
+              ? body["reasoningEffort"]
+              : "none",
+          includeHistory: body["includeHistory"] !== false,
+          applyNotesLive: body["applyNotesLive"] !== false,
+          userProsody,
+          userWpm: sttRes?.wpm ?? null
+        })
+      } catch {
+        // Direct offline voice-only echo fallback if Qwen4-35B sidecar is not running
+        llm = { reply: userText, ttftMs: 0, totalMs: 0, loraId: null }
+      }
 
       const synth = await synthesizeOfflineWav({
         text: llm.reply || "Got it.",
-        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "kokoro:af_sarah*0.60+af_kore*0.40",
+        voice: typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "csm:sarah",
         rateWpm: typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178,
         preferPsionicCsm: body["preferPsionicCsm"] !== false,
         ttsEngine:
           body["ttsEngine"] === "macos-say" ||
           body["ttsEngine"] === "orpheus" ||
-          body["ttsEngine"] === "kokoro"
+          body["ttsEngine"] === "kokoro" ||
+          body["ttsEngine"] === "csm"
             ? body["ttsEngine"]
             : "auto",
+        personaScales: effectivePersonaScales,
+        segments: body["includeHistory"] !== false ? acousticSegmentRing : [],
         ...(typeof body["orpheusTemp"] === "number" ? { orpheusTemp: body["orpheusTemp"] } : {}),
         ...(typeof body["orpheusRepeatPenalty"] === "number"
           ? { orpheusRepeatPenalty: body["orpheusRepeatPenalty"] }
@@ -2167,6 +2451,8 @@ const server = http.createServer(async (req, res) => {
           : {})
       })
 
+      pushAcousticSegment(0, llm.reply || "Got it.", synth.wavBuf)
+
       const turnId = `turn-${Date.now()}-${crypto.randomBytes(3).toString("hex")}`
       const wavFile = `${turnId}.wav`
       fs.writeFileSync(path.join(CLIPS_DIR, wavFile), synth.wavBuf)
@@ -2174,7 +2460,7 @@ const server = http.createServer(async (req, res) => {
       let sttWer: number | null = null
       if (body["runParakeetCheck"] === true || body["runWerCheck"] === true) {
         try {
-          const rt = await transcribeWav(synth.wavBuf, { backend: sttBackend, mode: "clean", language: "en" })
+          const rt = await transcribeWav(synth.wavBuf, { backend: "parakeet", mode: "clean", language: "en" })
           sttWer = computeWer(llm.reply, rt.text)
         } catch {
           sttWer = null
@@ -2190,11 +2476,17 @@ const server = http.createServer(async (req, res) => {
         reply: llm.reply,
         stt: sttRes,
         userProsody,
+        prosodyNudge,
+        effectivePersonaScales,
+        acousticSegments: acousticSegmentRing.length,
         llm,
         tts: {
           engine: synth.engine,
           voice: synth.voice,
           latencyMs: synth.latencyMs,
+          ttfaMs: synth.ttfaMs ?? null,
+          rtf: synth.rtf ?? null,
+          evictedSegments: synth.evictedSegments ?? 0,
           prosody: synth.prosody
         },
         parakeetWer: sttWer,
@@ -2218,18 +2510,20 @@ const server = http.createServer(async (req, res) => {
         typeof body["systemPrompt"] === "string" && body["systemPrompt"].trim()
           ? body["systemPrompt"]
           : loadDefaultSoulPrompt()
-      const ttsVoice = typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "kokoro:af_sarah*0.60+af_kore*0.40"
+      const ttsVoice = typeof body["ttsVoice"] === "string" ? body["ttsVoice"] : "csm:sarah"
       const ttsRateWpm = typeof body["ttsRateWpm"] === "number" ? body["ttsRateWpm"] : 178
-      const ttsEngine: "auto" | "kokoro" | "orpheus" | "macos-say" =
+      const ttsEngine: "auto" | "csm" | "kokoro" | "orpheus" | "macos-say" =
         body["ttsEngine"] === "macos-say" ||
         body["ttsEngine"] === "orpheus" ||
-        body["ttsEngine"] === "kokoro"
+        body["ttsEngine"] === "kokoro" ||
+        body["ttsEngine"] === "csm"
           ? body["ttsEngine"]
           : "auto"
       const orpheusTemp = typeof body["orpheusTemp"] === "number" ? body["orpheusTemp"] : 0.65
       const orpheusRepeatPenalty =
         typeof body["orpheusRepeatPenalty"] === "number" ? body["orpheusRepeatPenalty"] : 1.1
 
+      const qwenOnline = (await probePsionicQwen4()) !== null
       const adapters = discoverLoraAdapters()
       const chosenLoraPath =
         typeof body["loraPath"] === "string" && body["loraPath"].trim()
@@ -2238,60 +2532,108 @@ const server = http.createServer(async (req, res) => {
       const loraScaleA = typeof body["scaleA"] === "number" ? body["scaleA"] : 0.0
       const loraScaleB = typeof body["scaleB"] === "number" ? body["scaleB"] : 1.0
 
-      const specs = [
-        {
-          label: loraScaleA <= 0.001 ? "Base Qwen4-35B (No LoRA)" : `LoRA scale=${loraScaleA.toFixed(2)}`,
-          useLora: loraScaleA > 0.001 && Boolean(chosenLoraPath),
-          scale: loraScaleA
-        },
-        {
-          label:
-            loraScaleB <= 0.001 || !chosenLoraPath
-              ? "Base Qwen4-35B (Alt temp)"
-              : `${path.basename(chosenLoraPath)} (scale=${loraScaleB.toFixed(2)})`,
-          useLora: loraScaleB > 0.001 && Boolean(chosenLoraPath),
-          scale: loraScaleB
-        }
-      ]
-      // Blind shuffle so owner doesn't know which slot is A vs B until after voting
+      const specs = qwenOnline
+        ? [
+            {
+              label: loraScaleA <= 0.001 ? "Base CSM-1B (Unsteered)" : `LoRA scale=${loraScaleA.toFixed(2)}`,
+              useLora: loraScaleA > 0.001 && Boolean(chosenLoraPath),
+              scale: loraScaleA,
+              personaScales: [0, 0, 0, 0] as readonly [number, number, number, number]
+            },
+            {
+              label:
+                loraScaleB <= 0.001 || !chosenLoraPath
+                  ? "Null-Space Steered CSM-1B"
+                  : `${path.basename(chosenLoraPath)} + Null-Space Steer`,
+              useLora: loraScaleB > 0.001 && Boolean(chosenLoraPath),
+              scale: loraScaleB,
+              personaScales: currentPersonaScales
+            }
+          ]
+        : [
+            {
+              label: "Base CSM-1B (Unsteered)",
+              useLora: false,
+              scale: 0,
+              personaScales: [0, 0, 0, 0] as readonly [number, number, number, number]
+            },
+            {
+              label: "Null-Space Steered CSM-1B",
+              useLora: false,
+              scale: 1,
+              personaScales: currentPersonaScales
+            }
+          ]
+
       const flip = crypto.randomInt(0, 2) === 1
       const ordered = flip ? [specs[1]!, specs[0]!] : [specs[0]!, specs[1]!]
 
       const results = []
       for (let i = 0; i < ordered.length; i++) {
         const sp = ordered[i]!
-        if (sp.useLora) {
-          await psionicSetLora({ action: "load", path: chosenLoraPath, id: path.basename(chosenLoraPath), scale: sp.scale })
-        } else {
-          await psionicSetLora({ action: "unload" })
+        let replyText = prompt
+        let ttftMs = 0
+        let loraId: string | null = null
+        if (qwenOnline) {
+          if (sp.useLora) {
+            await psionicSetLora({ action: "load", path: chosenLoraPath, id: path.basename(chosenLoraPath), scale: sp.scale })
+          } else {
+            await psionicSetLora({ action: "unload" })
+          }
+          const llm = await psionicQwen4Chat({
+            userText: prompt,
+            systemPrompt,
+            temperature: 0.55,
+            topP: 0.9,
+            maxTokens: 96,
+            reasoningEffort: "none",
+            includeHistory: false,
+            applyNotesLive: true
+          })
+          replyText = llm.reply || prompt
+          ttftMs = llm.ttftMs
+          loraId = llm.loraId
         }
-        const llm = await psionicQwen4Chat({
-          userText: prompt,
-          systemPrompt,
-          temperature: 0.55,
-          topP: 0.9,
-          maxTokens: 96,
-          reasoningEffort: "none",
-          includeHistory: false,
-          applyNotesLive: true
-        })
         const synth = await synthesizeOfflineWav({
-          text: llm.reply || "Got it.",
+          text: replyText,
           voice: ttsVoice,
           rateWpm: ttsRateWpm,
           preferPsionicCsm: true,
           ttsEngine,
+          personaScales: sp.personaScales,
+          seed: 500 + i,
           orpheusTemp,
           orpheusRepeatPenalty
         })
         const wavFile = `ab-${Date.now()}-${i}-${crypto.randomBytes(2).toString("hex")}.wav`
         fs.writeFileSync(path.join(CLIPS_DIR, wavFile), synth.wavBuf)
+
+        // psionic-parakeet --gpu WER <= 0.06 hard-negative pre-filter
+        let parakeetWer: number | null = null
+        let parakeetTranscript = ""
+        try {
+          const rt = await transcribeWav(synth.wavBuf, { backend: "parakeet", mode: "clean", language: "en" })
+          parakeetTranscript = rt.text
+          parakeetWer = Math.round(computeWer(replyText, rt.text) * 10000) / 10000
+        } catch {
+          parakeetWer = null
+        }
+        const werPassed = parakeetWer === null ? true : parakeetWer <= 0.06
+
         results.push({
           configLabel: sp.label,
-          loraId: llm.loraId,
+          loraId,
           loraScale: sp.useLora ? sp.scale : 0,
-          reply: llm.reply,
-          ttftMs: llm.ttftMs,
+          personaScales: sp.personaScales,
+          reply: replyText,
+          ttftMs,
+          ttfaMs: synth.ttfaMs ?? null,
+          rtf: synth.rtf ?? null,
+          parakeetWer,
+          parakeetTranscript,
+          werPassed,
+          quarantinedHardNegative: !werPassed,
+          prosody: synth.prosody,
           wavFile,
           audioUrl: `/api/clips/${wavFile}`
         })
@@ -2301,7 +2643,8 @@ const server = http.createServer(async (req, res) => {
         ok: true,
         prompt,
         takeA: results[0],
-        takeB: results[1]
+        takeB: results[1],
+        elo: computeAndPersistAbElo()
       })
       return
     }
@@ -2350,7 +2693,8 @@ const server = http.createServer(async (req, res) => {
         takeB: body["takeB"] as AbVoteRecord["takeB"]
       }
       appendJsonl(AB_VOTES_JSONL, record)
-      sendJson(res, 200, { ok: true, record, notesDirective: compileUserNotesDirective() })
+      const elo = computeAndPersistAbElo()
+      sendJson(res, 200, { ok: true, record, elo, notesDirective: compileUserNotesDirective() })
       return
     }
 

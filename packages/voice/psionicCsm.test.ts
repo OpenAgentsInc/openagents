@@ -2,10 +2,17 @@ import { Effect, Stream } from "effect"
 import { describe, expect, it } from "vitest"
 import { encodePcm16SamplesToWavBytes } from "./src/audio.ts"
 import {
+  PSIONIC_CSM_PROSODY_NUDGE_MAX,
   PSIONIC_CSM_SAMPLE_RATE_HZ,
   PsionicCsmClientService,
   PsionicCsmError,
+  admitPsionicCsmAbliterateScale,
+  admitPsionicCsmPersonaScales,
   clampPsionicCsmLoraScale,
+  clampPsionicCsmPersonaScale,
+  computeBlindAbElo,
+  computeUserProsodyPersonaNudge,
+  evaluateVoiceGatesV1V5,
   makePsionicCsmClient,
   makePsionicCsmClientLayer
 } from "./src/psionicCsm.ts"
@@ -283,6 +290,125 @@ describe("PsionicCsmClient (@openagentsinc/voice/psionic-csm)", () => {
       expect(sq).toContain("PsionicCsmError")
     }
     expect(new PsionicCsmError({ code: "aborted", message: "cancelled" }).code).toBe("aborted")
+  })
+
+  it("enforces [-1.5, +1.5] persona scale admission, NaN/Inf rejection, /v1/steer, /v1/hidden, prosody nudges, Gates V1-V5, and Blind A/B Elo", async () => {
+    expect(clampPsionicCsmPersonaScale(Number.NaN)).toBe(0)
+    expect(clampPsionicCsmPersonaScale(-5)).toBe(-1.5)
+    expect(clampPsionicCsmPersonaScale(5)).toBe(1.5)
+    expect(clampPsionicCsmPersonaScale(0.75)).toBe(0.75)
+
+    const admitted = await Effect.runPromise(admitPsionicCsmPersonaScales([3.0, -2.5, 0.4, -0.8]))
+    expect(admitted).toEqual([1.5, -1.5, 0.4, -0.8])
+
+    const nanExit = await Effect.runPromiseExit(admitPsionicCsmPersonaScales([0, Number.NaN, 0, 0]))
+    expect(nanExit._tag).toBe("Failure")
+    const abInfExit = await Effect.runPromiseExit(admitPsionicCsmAbliterateScale(Number.POSITIVE_INFINITY))
+    expect(abInfExit._tag).toBe("Failure")
+    expect(await Effect.runPromise(admitPsionicCsmAbliterateScale(4.0))).toBe(1.5)
+
+    // Bounded ±0.25 user prosody nudges
+    const quietNudge = computeUserProsodyPersonaNudge({ rmsDb: -34, f0StdHz: 18, wpm: 95, smartTurnProb: 0.92 })
+    for (const n of quietNudge) expect(Math.abs(n)).toBeLessThanOrEqual(PSIONIC_CSM_PROSODY_NUDGE_MAX)
+    expect(quietNudge[1]).toBeGreaterThan(0) // warmer for late-night quiet voice
+    expect(quietNudge[3]).toBeLessThan(0) // calmer energy
+
+    // Voice Gates V1..V5
+    const goodPin = "a".repeat(64)
+    const gatePass = evaluateVoiceGatesV1V5({
+      rank: 32,
+      maxRelDelta: 0.03,
+      sha256Pin: goodPin,
+      ttfaMs: 145,
+      rtf: 0.46,
+      klNats: 0.04,
+      top1Agreement: 0.94,
+      parakeetWer: 0.02,
+      wordLoopTriggers: 0,
+      f0StdHz: 24,
+      pauseVarianceSec: 0.14,
+      rmsDynamicRangeDb: 12.5
+    })
+    expect(gatePass.passed).toBe(true)
+    const gateFailKl = evaluateVoiceGatesV1V5({
+      rank: 32,
+      maxRelDelta: 0.03,
+      sha256Pin: goodPin,
+      ttfaMs: 145,
+      rtf: 0.46,
+      klNats: 0.15,
+      top1Agreement: 0.94,
+      parakeetWer: 0.02,
+      wordLoopTriggers: 0,
+      f0StdHz: 24,
+      pauseVarianceSec: 0.14,
+      rmsDynamicRangeDb: 12.5
+    })
+    expect(gateFailKl.passed).toBe(false)
+    expect(gateFailKl.v3SemanticKl).toBe(false)
+
+    // Blind A/B Elo
+    const elo = computeBlindAbElo([
+      { winner: "B", labelA: "base", labelB: "surgery-v1" },
+      { winner: "B", labelA: "base", labelB: "surgery-v1" },
+      { winner: "tie", labelA: "base", labelB: "surgery-v1" },
+      { winner: "both_bad", labelA: "base", labelB: "surgery-v1" }
+    ])
+    expect(elo[0]?.label).toBe("surgery-v1")
+    expect(elo[0]!.elo).toBeGreaterThan(1020)
+    expect(elo[0]?.matches).toBe(3)
+
+    // Mock /v1/steer + /v1/hidden
+    const vec = new Float32Array([1.25, -0.5, 0.25, 2.0])
+    const vecB64 = Buffer.from(vec.buffer).toString("base64")
+    const client = makePsionicCsmClient({
+      baseUrl: "http://127.0.0.1:19801",
+      fetchImpl: async (url, init) => {
+        const u = String(url)
+        const b = JSON.parse(String(init?.body)) as Record<string, unknown>
+        if (u.endsWith("/v1/steer")) {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              action: b["action"],
+              persona_scales: b["persona_scales"] ?? [0, 0, 0, 0],
+              persona_loaded_mask: 15,
+              abliterate_scale: b["abliterate_scale"] ?? 0.6,
+              abliterate_loaded: true,
+              steering_bundle_id: "sarah-csm1b-v1",
+              active_layers: [7, 8, 9, 10],
+              elapsed_ms: 0.04
+            }),
+            { status: 200 }
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            dim: 4,
+            layers: { "7": vecB64 },
+            top1_token: 3,
+            cb0_logits_f32_base64: vecB64,
+            elapsed_ms: 42.1
+          }),
+          { status: 200 }
+        )
+      }
+    })
+
+    const steerRes = await Effect.runPromise(
+      client.setSteer({ action: "set_scales", personaScales: [2.0, -2.0, 0.5, 0], abliterateScale: 0.8 })
+    )
+    expect(steerRes.personaScales).toEqual([1.5, -1.5, 0.5, 0])
+    expect(steerRes.abliterateScale).toBeCloseTo(0.8, 3)
+
+    const hiddenRes = await Effect.runPromise(
+      client.extractHidden({ text: "Testing hidden capture", voice: "sarah", personaScales: [0.5, 0, 0, 0] })
+    )
+    expect(hiddenRes.ok).toBe(true)
+    expect(hiddenRes.top1Token).toBe(3)
+    expect(Array.from(hiddenRes.layers["7"] ?? [])).toEqual([1.25, -0.5, 0.25, 2.0])
+    expect(Array.from(hiddenRes.cb0Logits ?? [])).toEqual([1.25, -0.5, 0.25, 2.0])
   })
 
   const liveUrl = process.env["PSIONIC_CSM_LIVE_URL"]

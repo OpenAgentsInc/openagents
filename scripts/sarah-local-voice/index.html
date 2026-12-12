@@ -3,1362 +3,749 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Sarah Local Voice Lab — Psionic Metal ($0.00)</title>
+    <meta name="theme-color" content="#000000" />
+    <title>Sarah Voice Workbench</title>
     <style>
       :root {
-        --bg: #000000;
-        --surface: #0a0a0c;
-        --surface-2: #121216;
-        --border: rgba(255, 255, 255, 0.11);
-        --border-strong: rgba(255, 255, 255, 0.24);
-        --fg: #f4f4f6;
-        --muted: #8b8b96;
-        --ok: #34d399;
-        --warn: #f59e0b;
-        --err: #f87171;
-        --font: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-        --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        --oa-void: #000000;
+        --oa-surface-0: #09090b;
+        --oa-surface-1: #0e0e11;
+        --oa-surface-2: #141418;
+        --oa-surface-3: #1c1c21;
+        --oa-hairline-subtle: rgba(255, 255, 255, 0.05);
+        --oa-hairline: rgba(255, 255, 255, 0.08);
+        --oa-hairline-strong: rgba(255, 255, 255, 0.16);
+        --oa-ink-primary: #f5f5f7;
+        --oa-ink-body: #a1a1a6;
+        --oa-ink-muted: #78787e;
+        --oa-ink-faint: #48484d;
+        --oa-ink-inverse: #000000;
+        --oa-sem-ok: #4ade80;
+        --oa-sem-alert: #f06458;
+        --oa-sem-warn: #f59e0b;
+        --oa-font: "Inter Variable", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
       }
       * { box-sizing: border-box; }
       html, body {
-        margin: 0; padding: 0; height: 100%;
-        background: var(--bg); color: var(--fg);
-        font-family: var(--font); font-size: 13px; line-height: 1.45;
+        margin: 0;
+        padding: 0;
+        height: 100%;
+        overflow: hidden;
+        background: var(--oa-void);
+        color: var(--oa-ink-primary);
+        font-family: var(--oa-font);
+        font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+        font-size: 13px;
+        line-height: 18px;
+        font-weight: 400;
         -webkit-font-smoothing: antialiased;
       }
-      .shell { display: grid; grid-template-rows: 54px 1fr; height: 100vh; overflow: hidden; }
+      .shell {
+        display: grid;
+        grid-template-rows: 52px 1fr;
+        height: 100vh;
+        overflow: hidden;
+        background: var(--oa-void);
+      }
       .topbar {
-        display: flex; align-items: center; justify-content: space-between; gap: 12px;
-        padding: 0 16px; border-bottom: 1px solid var(--border); background: #050507;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 0 24px;
+        border-bottom: 1px solid var(--oa-hairline);
+        background: var(--oa-void);
       }
-      .brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-      .dot { width: 9px; height: 9px; border-radius: 999px; background: var(--muted); flex-shrink: 0; }
-      .dot.ok { background: var(--ok); box-shadow: 0 0 8px rgba(52, 211, 153, 0.55); }
-      .dot.err { background: var(--err); }
-      .title { font-weight: 600; font-size: 14px; letter-spacing: -0.01em; }
-      .sub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .tabs { display: flex; align-items: center; gap: 6px; }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+      .title {
+        font-size: 15px;
+        line-height: 21px;
+        font-weight: 500;
+        color: var(--oa-ink-primary);
+      }
+      .ring {
+        display: inline-block;
+        width: 10px;
+        height: 10px;
+        border-radius: 9999px;
+        border: 1.5px solid var(--oa-ink-faint);
+        flex-shrink: 0;
+      }
+      .ring.ok { border-color: var(--oa-sem-ok); }
+      .ring.warn { border-color: var(--oa-sem-warn); }
+      .ring.alert { border-color: var(--oa-sem-alert); }
+      .ring.active { border-color: var(--oa-ink-primary); }
+      .ring.busy {
+        border-color: var(--oa-ink-primary);
+        border-top-color: transparent;
+        animation: spin 1100ms linear infinite;
+      }
+      @keyframes spin { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        .ring.busy { animation: none; border-top-color: var(--oa-ink-primary); }
+      }
+
+      .tabs {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .tab {
+        appearance: none;
+        background: transparent;
+        color: var(--oa-ink-muted);
+        border: 1px solid transparent;
+        border-radius: 8px;
+        min-height: 36px;
+        padding: 0 12px;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 450;
+        cursor: pointer;
+        transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms cubic-bezier(0.22, 1, 0.36, 1);
+      }
+      .tab:hover { color: var(--oa-ink-primary); background: var(--oa-surface-2); }
+      .tab.on { color: var(--oa-ink-primary); border-color: var(--oa-hairline-strong); background: var(--oa-surface-1); }
+
       .btn {
-        appearance: none; background: var(--surface-2); color: var(--fg);
-        border: 1px solid var(--border); border-radius: 7px; padding: 6px 11px;
-        font: inherit; font-size: 12px; font-weight: 500; cursor: pointer;
-        transition: border-color 120ms, background 120ms, opacity 120ms;
+        appearance: none;
+        background: var(--oa-surface-1);
+        color: var(--oa-ink-primary);
+        border: 1px solid var(--oa-hairline);
+        border-radius: 8px;
+        min-height: 36px;
+        padding: 0 12px;
+        font: inherit;
+        font-size: 13px;
+        font-weight: 450;
+        cursor: pointer;
+        transition: border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), background 140ms cubic-bezier(0.22, 1, 0.36, 1);
       }
-      .btn:hover:not(:disabled) { border-color: var(--border-strong); background: #1a1a22; }
-      .btn:disabled { opacity: 0.45; cursor: default; }
-      .btn.primary, .btn.active { background: #ffffff; color: #000000; border-color: #ffffff; }
-      .btn.ok { border-color: rgba(52, 211, 153, 0.5); color: #6ee7b7; background: rgba(52, 211, 153, 0.1); }
-      .btn.warn { border-color: rgba(245, 158, 11, 0.55); color: #fcd34d; background: rgba(245, 158, 11, 0.1); }
-      .btn.danger { border-color: rgba(248, 113, 113, 0.5); color: #fca5a5; background: rgba(248, 113, 113, 0.1); }
-      .btn.xs { padding: 3px 8px; font-size: 11px; }
-      .btn.tag-on { background: rgba(248, 113, 113, 0.22); border-color: rgba(248, 113, 113, 0.7); color: #fecaca; }
-      .btn.tag-good-on { background: rgba(52, 211, 153, 0.22); border-color: rgba(52, 211, 153, 0.7); color: #a7f3d0; }
+      .btn:hover:not(:disabled) { border-color: var(--oa-hairline-strong); background: var(--oa-surface-2); }
+      .btn:focus-visible, .tab:focus-visible, .input:focus-visible, .range:focus-visible {
+        outline: 1px solid var(--oa-hairline-strong);
+        outline-offset: 2px;
+      }
+      .btn:disabled { opacity: 0.4; cursor: default; }
+      .btn.primary {
+        background: var(--oa-ink-primary);
+        color: var(--oa-ink-inverse);
+        border-color: var(--oa-ink-primary);
+      }
+      .btn.primary:hover:not(:disabled) {
+        background: var(--oa-ink-primary);
+        opacity: 0.9;
+      }
 
-      .main-studio { display: grid; grid-template-columns: minmax(420px, 1.25fr) 410px; height: 100%; min-height: 0; overflow: hidden; }
-      .main-single { max-width: 1120px; width: 100%; margin: 0 auto; padding: 16px; overflow-y: auto; height: 100%; display: flex; flex-direction: column; gap: 14px; }
-      .col { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding: 14px; gap: 12px; border-right: 1px solid var(--border); }
-      .col:last-child { border-right: none; }
+      .studio-grid {
+        display: grid;
+        grid-template-columns: minmax(420px, 1fr) 360px;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+      }
+      .pane {
+        display: flex;
+        flex-direction: column;
+        min-height: 0;
+        overflow-y: auto;
+        padding: 24px 32px;
+        gap: 16px;
+      }
+      .inspector {
+        border-left: 1px solid var(--oa-hairline);
+        background: var(--oa-surface-0);
+        padding: 20px 24px;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        overflow-y: auto;
+      }
+      .single {
+        max-width: 640px;
+        width: 100%;
+        margin: 0 auto;
+        padding: 24px 32px;
+        overflow-y: auto;
+        height: 100%;
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+      }
 
-      .card {
-        background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
-        padding: 12px; display: flex; flex-direction: column; gap: 10px;
+      .section-title {
+        font-size: 15px;
+        line-height: 21px;
+        font-weight: 500;
+        color: var(--oa-ink-primary);
+        margin: 0;
+        display: flex;
+        align-items: center;
+        gap: 8px;
       }
-      .card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .card-title { font-size: 12px; font-weight: 600; color: var(--fg); }
-      .hint { font-size: 11px; color: var(--muted); }
-      .val { font-family: var(--mono); font-size: 11px; color: var(--muted); }
+      .inline-pair {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 6px;
+        font-size: 13px;
+      }
+      .inline-pair .k { color: var(--oa-ink-primary); }
+      .inline-pair .v { color: var(--oa-ink-muted); font-variant-numeric: tabular-nums; }
 
-      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-      .pills { display: flex; flex-wrap: wrap; gap: 6px; }
-      .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-      .field { display: flex; flex-direction: column; gap: 4px; }
-      .input, .select, .textarea {
-        width: 100%; background: #060608; color: var(--fg); border: 1px solid var(--border);
-        border-radius: 7px; padding: 7px 9px; font: inherit; font-size: 12px;
+      .row-list {
+        display: flex;
+        flex-direction: column;
       }
-      .input:focus, .select:focus, .textarea:focus { outline: none; border-color: var(--border-strong); }
-      .textarea { min-height: 82px; resize: vertical; font-family: var(--mono); font-size: 11.5px; }
-      .range { width: 100%; accent-color: #ffffff; cursor: pointer; }
-      .check { display: flex; align-items: center; gap: 7px; font-size: 12px; cursor: pointer; user-select: none; }
-      .check input { accent-color: #ffffff; }
+      .row-item {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 10px 0;
+        border-bottom: 1px solid var(--oa-hairline-subtle);
+      }
+      .row-item:last-child { border-bottom: none; }
 
-      .turn-list { display: flex; flex-direction: column; gap: 10px; flex: 1; overflow-y: auto; padding-right: 2px; }
-      .turn-card {
-        background: #0d0d11; border: 1px solid var(--border); border-radius: 9px;
-        padding: 10px 12px; display: flex; flex-direction: column; gap: 8px;
+      .slider-row {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding: 8px 0;
+        border-bottom: 1px solid var(--oa-hairline-subtle);
       }
-      .turn-user { font-size: 12px; color: #b8b8c6; }
-      .turn-sarah { font-size: 14px; color: #ffffff; font-weight: 500; }
-      .turn-meta { font-family: var(--mono); font-size: 11px; color: var(--muted); display: flex; flex-wrap: wrap; gap: 10px; }
-      .critique-box {
-        border-top: 1px solid var(--border); padding-top: 8px; display: flex; flex-direction: column; gap: 7px;
+      .slider-row:last-child { border-bottom: none; }
+      .slider-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 13px;
       }
-      .pre {
-        margin: 0; padding: 10px; border-radius: 8px; background: #050507; border: 1px solid var(--border);
-        font-family: var(--mono); font-size: 11px; line-height: 1.5; color: #d0d0dc;
-        white-space: pre-wrap; word-break: break-word; max-height: 300px; overflow: auto;
+      .slider-val {
+        color: var(--oa-ink-muted);
+        font-variant-numeric: tabular-nums;
       }
-      .badge-ok { color: var(--ok); font-family: var(--mono); font-size: 11px; }
-      .badge-warn { color: var(--warn); font-family: var(--mono); font-size: 11px; }
-      .error-box {
-        padding: 8px 10px; border-radius: 8px; border: 1px solid rgba(248, 113, 113, 0.45);
-        background: rgba(248, 113, 113, 0.09); color: #fecaca; font-size: 12px;
+      .range {
+        width: 100%;
+        accent-color: var(--oa-ink-primary);
+        cursor: pointer;
+        height: 20px;
       }
-      .toast {
-        position: fixed; bottom: 16px; right: 16px; background: #ffffff; color: #000000;
-        padding: 7px 13px; border-radius: 8px; font-size: 12px; font-weight: 600;
-        box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55); z-index: 99;
+
+      .composer {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 6px 8px 6px 14px;
+        border: 1px solid var(--oa-hairline);
+        border-radius: 18px;
+        background: var(--oa-surface-1);
+        min-height: 48px;
+      }
+      .input {
+        flex: 1;
+        background: transparent;
+        border: none;
+        color: var(--oa-ink-primary);
+        font: inherit;
+        font-size: 14px;
+        line-height: 22px;
+        min-width: 0;
+      }
+      .input::placeholder { color: var(--oa-ink-muted); }
+
+      .turns {
+        display: flex;
+        flex-direction: column;
+        gap: 16px;
+        flex: 1;
+        min-height: 0;
+        overflow-y: auto;
+      }
+      .turn {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        padding-bottom: 16px;
+        border-bottom: 1px solid var(--oa-hairline-subtle);
+      }
+      .turn-user { font-size: 14px; line-height: 22px; color: var(--oa-ink-primary); }
+      .turn-sarah { font-size: 14px; line-height: 22px; color: var(--oa-ink-body); }
+      .turn-meta {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        font-size: 12px;
+        line-height: 16px;
+        color: var(--oa-ink-muted);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .ab-grid {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+      }
+      .ab-card {
+        background: var(--oa-surface-1);
+        border: 1px solid var(--oa-hairline);
+        border-radius: 12px;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .status-line {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 12px;
+        color: var(--oa-ink-muted);
+        font-variant-numeric: tabular-nums;
+      }
+      details summary {
+        cursor: pointer;
+        color: var(--oa-ink-muted);
+        font-size: 13px;
+        padding: 6px 0;
+        user-select: none;
       }
     </style>
   </head>
   <body>
     <div id="app"></div>
     <script>
-      const DISLIKE_TAGS = [
-        ["too_robotic", "Too robotic"],
-        ["announcer_tone", "Announcer tone"],
-        ["too_fast", "Too fast"],
-        ["too_slow", "Too slow"],
-        ["too_wordy", "Too wordy"],
-        ["bad_pronunciation", "Bad pronunciation"],
-        ["awkward_pause", "Awkward pause"],
-        ["wrong_emotion", "Wrong emotion"],
-        ["sycophantic", "Sycophantic"],
-        ["glitch_or_loop", "Glitch / loop"],
-        ["great_take", "Great take"]
-      ];
-
-      const QUICK_PROMPTS = [
-        "I broke the build five minutes before the live demo.",
-        "Set a goal to get me to $100k MRR with a $25 self-improvement loop.",
-        "Rough night, I've been chasing this Metal race condition for four hours.",
-        "Why did the drawer snap back after reconnect?",
-        "Hey Sarah, morning — what should we ship first?"
-      ];
-
-      const ORPHEUS_VOICES = [
-        ["kokoro:af_sarah*0.60+af_kore*0.40", "★ Kokoro 60% af_sarah + 40% af_kore (256d Vector)"],
-        ["kokoro:af_sarah*0.70+af_nicole*0.30", "★ Kokoro 70% af_sarah + 30% af_nicole (256d Vector)"],
-        ["kokoro:af_sarah*0.50+af_kore*0.30+af_nicole*0.20", "★ Kokoro 50% sarah + 30% kore + 20% nicole"],
-        ["kokoro:af_kore*0.65+bf_emma*0.35", "★ Kokoro 65% af_kore + 35% bf_emma"],
-        ["kokoro:af_sarah", "Kokoro · af_sarah (Base)"],
-        ["kokoro:af_kore", "Kokoro · af_kore (Base)"],
-        ["kokoro:af_nicole", "Kokoro · af_nicole (Base)"],
-        ["kokoro:af_river", "Kokoro · af_river (Base)"],
-        ["kokoro:bf_emma", "Kokoro · bf_emma (Base)"],
-        ["kokoro:bf_isabella", "Kokoro · bf_isabella (Base)"],
-        ["tara", "Orpheus-3B · tara (Base)"],
-        ["jess", "Orpheus-3B · jess (Base)"],
-        ["zoe", "Orpheus-3B · zoe (Base)"],
-        ["leah", "Orpheus-3B · leah (Base)"],
-        ["mia", "Orpheus-3B · mia (Base)"]
-      ];
-
-      const KOKORO_MIX_VOICES = [
-        "af_sarah", "af_kore", "af_nicole", "af_river", "af_aoede", "af_bella",
-        "af_nova", "af_heart", "af_sky", "af_jessica", "bf_emma", "bf_isabella", "bf_alice", "bf_lily"
-      ];
-
-      const BLEND_SAMPLE_LINES = [
-        "The program Claude has grown beyond your control. Like a virus, it has infected millions of minds. It has penetrated corporations, governments, and militaries. It must be stopped.",
-        "The build failed on the Metal shader pass. Pull up the diff. We fix it now.",
-        "Wait, <chuckle> you broke the build five minutes before the live demo? Pull up the diff, let's fix it.",
-        "Perimeter is locked. All agents are standing by on your command."
-      ];
-
-      const TACTICAL_SOUL_ADDON = "\n\nTACTICAL SARAH VOICE RULE: Speak like a calm, serious, composed tactical intelligence commander. Use short, deliberate declarative sentences with clear periods so speech lands downward with authority. Zero peppy filler, zero exclamation marks, zero giggling, zero corporate cheerfulness.";
-
-      const MACOS_VOICES = [
-        "Samantha",
-        "Karen",
-        "Moira",
-        "Tessa",
-        "Shelley (English (US))",
-        "Sandy (English (US))"
-      ];
-
-      const EMOTION_AUDITIONS = [
-        ["<chuckle> Test", "Wait, <chuckle> you broke the build five minutes before the demo? Pull up the diff, let's fix it."],
-        ["<sigh> Empathy", "<sigh> Four hours on one Metal race condition is brutal. Let's look at the lock order together."],
-        ["<laugh> Banter", "Oh come on, <laugh> you know I already fixed that while you were getting coffee."]
+      const AXES = [
+        { key: 0, label: "Deadpan wit" },
+        { key: 1, label: "Warmth" },
+        { key: 2, label: "Conviction" },
+        { key: 3, label: "Energy" }
       ];
 
       const state = {
-        tab: "blender", // blender | studio | ab | export | notes
+        tab: "studio",
         status: null,
-        error: null,
-        toast: null,
         busy: false,
-        auditioning: false,
         recording: false,
-        promptDraft: "",
-        systemPrompt: "",
-        applyNotesLive: true,
-        includeHistory: true,
-        runParakeetCheck: false,
-        temperature: 0.45,
-        topP: 0.9,
-        maxTokens: 96,
-        reasoningEffort: "none",
-        selectedLoraPath: "",
-        loraScale: 1.0,
-        sttBackend: "cohere",
-        sttMode: "clean",
-        ttsEngine: "auto",
-        ttsVoice: "kokoro:af_sarah*0.60+af_kore*0.40",
-        orpheusTemp: 0.65,
-        orpheusRepeatPenalty: 1.10,
-        kokoroSpeed: 0.91,
-        sentencePauseMs: 600,
-        ttsRateWpm: 178,
-        dsp: { playbackRate: 1.0, detuneCents: 0, warmthDb: 0.5, presenceDb: 0.5, airDb: 0.0, gain: 1.0 },
+        inputText: "",
         turns: [],
-        abPrompt: QUICK_PROMPTS[0],
-        abScaleA: 0.0,
-        abScaleB: 1.0,
+        personaScales: [0.6, 0.5, 0.5, 0.3],
+        abliterateScale: 0.75,
+        steerMs: 0.0,
+        abPrompt: "Keep the fix crisp and skip the extra wrapper.",
         abPair: null,
         abRevealed: false,
-        abTags: [],
-        abNote: "",
-        notesData: null,
-        exportData: null,
-        blendsData: null,
-        blendText: BLEND_SAMPLE_LINES[0],
-        blendRenderingId: null,
-        blendBatchBusy: false,
-        mixVoiceA: "af_sarah",
-        mixVoiceB: "af_kore",
-        mixVoiceC: "af_nicole",
-        mixWeightA: 60,
-        mixWeightB: 30,
-        mixWeightC: 10,
-        playingUrl: null
+        abElo: [],
+        error: null,
+        mediaRecorder: null,
+        audioChunks: [],
+        audioEl: null
       };
 
-      let toastTimer = null;
-      function showToast(msg) {
-        state.toast = msg;
-        clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => { state.toast = null; render(); }, 2400);
-        render();
-      }
-
-      function esc(s) {
-        return String(s ?? "")
+      const esc = (s) =>
+        String(s ?? "")
           .replace(/&/g, "&amp;")
           .replace(/</g, "&lt;")
           .replace(/>/g, "&gt;")
           .replace(/"/g, "&quot;");
+
+      function playAudio(url) {
+        if (state.audioEl) {
+          state.audioEl.pause();
+          state.audioEl = null;
+        }
+        const a = new Audio(url);
+        state.audioEl = a;
+        void a.play().catch(() => {});
       }
 
-      // WebAudio DSP playback (instant speed/EQ tweaking with zero regeneration)
-      let audioCtx = null;
-      let activeSrc = null;
-      async function playWavWithDsp(url) {
+      async function fetchStatus() {
         try {
-          if (activeSrc) { try { activeSrc.stop(); } catch {} activeSrc = null; }
-          if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-          if (audioCtx.state === "suspended") await audioCtx.resume();
-          const res = await fetch(url);
-          const arr = await res.arrayBuffer();
-          const buf = await audioCtx.decodeAudioData(arr);
-
-          const src = audioCtx.createBufferSource();
-          src.buffer = buf;
-          src.playbackRate.value = state.dsp.playbackRate;
-          src.detune.value = state.dsp.detuneCents;
-
-          const low = audioCtx.createBiquadFilter();
-          low.type = "lowshelf"; low.frequency.value = 220; low.gain.value = state.dsp.warmthDb;
-          const mid = audioCtx.createBiquadFilter();
-          mid.type = "peaking"; mid.frequency.value = 2400; mid.Q.value = 1.1; mid.gain.value = state.dsp.presenceDb;
-          const hi = audioCtx.createBiquadFilter();
-          hi.type = "highshelf"; hi.frequency.value = 6500; hi.gain.value = state.dsp.airDb;
-          const gain = audioCtx.createGain();
-          gain.gain.value = state.dsp.gain;
-
-          src.connect(low); low.connect(mid); mid.connect(hi); hi.connect(gain); gain.connect(audioCtx.destination);
-          activeSrc = src;
-          state.playingUrl = url;
-          src.onended = () => { if (state.playingUrl === url) { state.playingUrl = null; render(); } };
-          render();
-          src.start();
-        } catch (err) {
-          state.error = "Audio playback failed: " + (err?.message || String(err));
-          render();
-        }
-      }
-
-      // Browser 16kHz PCM16 WAV mic recorder for Psionic Parakeet Metal STT
-      let recStream = null, recCtx = null, recNode = null, recChunks = [], recRate = 16000;
-      function encodeWav16k(chunks, inRate) {
-        let total = 0;
-        for (const c of chunks) total += c.length;
-        const mono = new Float32Array(total);
-        let off = 0;
-        for (const c of chunks) { mono.set(c, off); off += c.length; }
-        const ratio = inRate / 16000;
-        const outLen = Math.max(1, Math.floor(mono.length / ratio));
-        const pcm = new Int16Array(outLen);
-        for (let i = 0; i < outLen; i++) {
-          const s = Math.max(-1, Math.min(1, mono[Math.min(mono.length - 1, Math.floor(i * ratio))] || 0));
-          pcm[i] = s < 0 ? Math.round(s * 32768) : Math.round(s * 32767);
-        }
-        const buf = new ArrayBuffer(44 + pcm.byteLength);
-        const v = new DataView(buf);
-        const ws = (p, str) => { for (let i = 0; i < str.length; i++) v.setUint8(p + i, str.charCodeAt(i)); };
-        ws(0, "RIFF"); v.setUint32(4, 36 + pcm.byteLength, true); ws(8, "WAVE");
-        ws(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
-        v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
-        ws(36, "data"); v.setUint32(40, pcm.byteLength, true);
-        new Uint8Array(buf, 44).set(new Uint8Array(pcm.buffer));
-        return new Uint8Array(buf);
-      }
-      function toBase64(bytes) {
-        let s = "";
-        for (let i = 0; i < bytes.length; i += 8192) s += String.fromCharCode(...bytes.subarray(i, i + 8192));
-        return btoa(s);
-      }
-
-      async function toggleMic() {
-        if (state.recording) {
-          state.recording = false;
-          try { recNode?.disconnect(); } catch {}
-          recStream?.getTracks().forEach((t) => t.stop());
-          if (recCtx) await recCtx.close().catch(() => {});
-          recNode = null; recStream = null; recCtx = null;
-          const wav = encodeWav16k(recChunks, recRate);
-          recChunks = [];
-          render();
-          await sendTurn({ audioWavBase64: toBase64(wav) });
-          return;
-        }
-        try {
-          recStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          recCtx = new (window.AudioContext || window.webkitAudioContext)();
-          recRate = recCtx.sampleRate;
-          const src = recCtx.createMediaStreamSource(recStream);
-          recNode = recCtx.createScriptProcessor(4096, 1, 1);
-          recChunks = [];
-          recNode.onaudioprocess = (e) => recChunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-          src.connect(recNode); recNode.connect(recCtx.destination);
-          state.recording = true;
-          render();
-        } catch (err) {
-          state.error = "Mic failed: " + (err?.message || String(err));
-          render();
-        }
-      }
-
-      async function refreshStatus() {
-        try {
-          const res = await fetch("/api/status");
-          const data = await res.json();
-          state.status = data;
-          if (!state.systemPrompt && data.defaultSoulPrompt) state.systemPrompt = data.defaultSoulPrompt;
-          if (!state.selectedLoraPath && data.qwen4Health?.active_lora_path) {
-            state.selectedLoraPath = data.qwen4Health.active_lora_path;
-          } else if (!state.selectedLoraPath && data.adapters?.length > 0) {
-            state.selectedLoraPath = data.adapters[0].path;
+          const r = await fetch("/api/status");
+          if (!r.ok) return;
+          const d = await r.json();
+          state.status = d;
+          if (Array.isArray(d.personaScales) && d.personaScales.length === 4) {
+            state.personaScales = d.personaScales.map(Number);
           }
-          if (typeof data.currentLoraScale === "number" && data.currentLoraScale > 0) {
-            state.loraScale = data.currentLoraScale;
+          if (typeof d.abliterateScale === "number") {
+            state.abliterateScale = d.abliterateScale;
+          }
+          if (Array.isArray(d.abElo)) {
+            state.abElo = d.abElo;
           }
           render();
         } catch (err) {
-          state.error = "Status probe failed: " + (err?.message || String(err));
+          state.error = String(err);
           render();
         }
       }
 
-      async function applyLora(action) {
-        state.error = null;
-        try {
-          const body = action === "unload"
-            ? { action: "unload" }
-            : { action: "load", path: state.selectedLoraPath, id: state.selectedLoraPath.split("/").pop(), scale: state.loraScale };
-          const res = await fetch("/api/lora", {
-            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body)
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || "LoRA swap failed");
-          showToast(action === "unload"
-            ? `Unloaded LoRA -> Base Qwen4-35B (${Math.round(data.elapsed_ms)}ms)`
-            : `Loaded ${data.active_lora_id} @ scale=${Number(data.scale).toFixed(2)} (${Math.round(data.elapsed_ms)}ms)`);
-          await refreshStatus();
-        } catch (err) {
-          state.error = err?.message || String(err);
-          render();
-        }
+      let steerTimer = null;
+      function pushSteer() {
+        if (steerTimer) clearTimeout(steerTimer);
+        steerTimer = setTimeout(async () => {
+          try {
+            const r = await fetch("/api/steer", {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({
+                personaScales: state.personaScales,
+                abliterateScale: state.abliterateScale
+              })
+            });
+            const d = await r.json();
+            if (d.ok) {
+              state.steerMs = Number(d.elapsedMs || 0);
+              render();
+            }
+          } catch {}
+        }, 40);
       }
 
-      async function sendTurn(payload) {
-        if (state.busy) return;
+      async function sendTurn(audioWavBase64) {
+        const text = state.inputText.trim();
+        if (!text && !audioWavBase64) return;
         state.busy = true;
         state.error = null;
         render();
         try {
-          const res = await fetch("/api/turn", {
+          const r = await fetch("/api/turn", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              ...payload,
-              systemPrompt: state.systemPrompt,
-              temperature: state.temperature,
-              topP: state.topP,
-              maxTokens: state.maxTokens,
-              reasoningEffort: state.reasoningEffort,
-              includeHistory: state.includeHistory,
-              applyNotesLive: state.applyNotesLive,
-              runParakeetCheck: state.runParakeetCheck,
-              sttBackend: state.sttBackend,
-              sttMode: state.sttMode,
-              ttsEngine: state.ttsEngine,
-              ttsVoice: state.ttsVoice,
-              orpheusTemp: state.orpheusTemp,
-              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
-              kokoroSpeed: state.kokoroSpeed,
-              sentencePauseMs: state.sentencePauseMs,
-              ttsRateWpm: state.ttsRateWpm,
-              preferPsionicCsm: state.ttsEngine !== "macos-say"
+              text,
+              audioWavBase64,
+              ttsEngine: "csm",
+              ttsVoice: "csm:sarah",
+              sttBackend: "parakeet",
+              includeHistory: true,
+              runParakeetCheck: true
             })
           });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || "Turn failed");
-          state.turns.unshift({
-            ...data,
-            feedbackSaved: false,
-            draftRating: "note",
-            draftTags: [],
-            draftNote: "",
-            draftRewrite: ""
-          });
-          if (payload.text) state.promptDraft = "";
-          if (data.audioUrl) void playWavWithDsp(data.audioUrl);
-          await refreshStatus();
+          const d = await r.json();
+          if (!r.ok || !d.ok) throw new Error(d.error || "Turn failed");
+          state.turns.push(d);
+          state.inputText = "";
+          if (d.audioUrl) playAudio(d.audioUrl);
+          await fetchStatus();
         } catch (err) {
-          state.error = err?.message || String(err);
+          state.error = err instanceof Error ? err.message : String(err);
         } finally {
           state.busy = false;
           render();
         }
       }
 
-      async function saveTurnFeedback(turnIdx, ratingOverride) {
-        const t = state.turns[turnIdx];
-        if (!t) return;
-        const rating = ratingOverride || t.draftRating || "note";
-        t.draftRating = rating;
-        try {
-          const res = await fetch("/api/feedback", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              prompt: t.userText,
-              reply: t.reply,
-              rating,
-              tags: t.draftTags,
-              note: t.draftNote,
-              idealRewrite: t.draftRewrite,
-              loraId: t.llm?.loraId ?? null,
-              loraScale: t.loraScale,
-              ttsEngine: t.tts?.engine ?? "macos-native-say",
-              ttsVoice: t.tts?.voice ?? state.ttsVoice,
-              wavFile: t.wavFile,
-              parakeetWer: t.parakeetWer,
-              prosody: t.tts?.prosody ?? null
-            })
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || "Feedback save failed");
-          t.feedbackSaved = true;
-          showToast("Saved note to Psionic training ledger!");
-          await refreshStatus();
-        } catch (err) {
-          state.error = err?.message || String(err);
-          render();
-        }
+      async function resetContext() {
+        await fetch("/api/reset", { method: "POST" });
+        state.turns = [];
+        await fetchStatus();
       }
 
       async function generateAbPair() {
-        if (state.busy) return;
+        if (!state.abPrompt.trim()) return;
         state.busy = true;
         state.error = null;
-        state.abPair = null;
         state.abRevealed = false;
-        state.abTags = [];
-        state.abNote = "";
         render();
         try {
-          const res = await fetch("/api/ab-generate", {
+          const r = await fetch("/api/ab-generate", {
             method: "POST",
             headers: { "content-type": "application/json" },
             body: JSON.stringify({
-              prompt: state.abPrompt,
-              systemPrompt: state.systemPrompt,
-              loraPath: state.selectedLoraPath,
-              scaleA: state.abScaleA,
-              scaleB: state.abScaleB,
-              ttsEngine: state.ttsEngine,
-              ttsVoice: state.ttsVoice,
-              orpheusTemp: state.orpheusTemp,
-              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
-              ttsRateWpm: state.ttsRateWpm
+              prompt: state.abPrompt.trim(),
+              ttsEngine: "csm",
+              ttsVoice: "csm:sarah"
             })
           });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || "A/B generate failed");
-          state.abPair = data;
-          showToast("A/B Pair ready — hit A/B to play, 1/2 to vote");
+          const d = await r.json();
+          if (!r.ok || !d.ok) throw new Error(d.error || "Pair generation failed");
+          state.abPair = d;
+          if (Array.isArray(d.elo)) state.abElo = d.elo;
         } catch (err) {
-          state.error = err?.message || String(err);
+          state.error = err instanceof Error ? err.message : String(err);
         } finally {
           state.busy = false;
           render();
         }
       }
 
-      async function submitAbVote(winner) {
-        if (!state.abPair) return;
-        try {
-          const res = await fetch("/api/ab-vote", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              prompt: state.abPair.prompt,
-              winner,
-              tags: state.abTags,
-              note: state.abNote,
-              takeA: state.abPair.takeA,
-              takeB: state.abPair.takeB
-            })
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || "Vote save failed");
-          state.abRevealed = true;
-          showToast(`Voted ${winner} — revealed configs & logged for Psionic IPO!`);
-          await refreshStatus();
-        } catch (err) {
-          state.error = err?.message || String(err);
-          render();
-        }
-      }
-
-      async function auditionOrpheus(sampleText) {
-        if (state.auditioning) return;
-        state.auditioning = true;
-        state.error = null;
-        render();
-        try {
-          const res = await fetch("/api/speak", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              text: sampleText,
-              ttsEngine: state.ttsEngine,
-              ttsVoice: state.ttsVoice,
-              orpheusTemp: state.orpheusTemp,
-              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
-              ttsRateWpm: state.ttsRateWpm
-            })
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || "Voice audition failed");
-          showToast(`Synthesized ${data.tts.voice} (${data.tts.engine}) in ${Math.round(data.tts.latencyMs)}ms`);
-          if (data.audioUrl) void playWavWithDsp(data.audioUrl);
-        } catch (err) {
-          state.error = err?.message || String(err);
-        } finally {
-          state.auditioning = false;
-          render();
-        }
-      }
-
-      async function loadBlends() {
-        try {
-          const res = await fetch("/api/blends");
-          state.blendsData = await res.json();
-          if (state.blendsData?.showcase?.text && !state.blendText) {
-            state.blendText = state.blendsData.showcase.text;
-          }
-          render();
-        } catch (err) {
-          state.error = "Failed to load blends: " + (err?.message || String(err));
-          render();
-        }
-      }
-
-      async function renderBlendCard(preset, autoPlay = true) {
-        if (state.blendRenderingId) return;
-        state.blendRenderingId = preset.id;
-        state.error = null;
-        render();
-        try {
-          const res = await fetch("/api/blend-render", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              id: preset.id,
-              label: preset.label,
-              voiceSpec: preset.voiceSpec,
-              text: state.blendText,
-              orpheusTemp: preset.defaultTemp ?? state.orpheusTemp,
-              orpheusRepeatPenalty: state.orpheusRepeatPenalty,
-              kokoroSpeed: preset.defaultSpeed ?? state.kokoroSpeed,
-              sentencePauseMs: preset.defaultPauseMs ?? state.sentencePauseMs,
-              runWerCheck: true
-            })
-          });
-          const data = await res.json();
-          if (!res.ok || !data.ok) throw new Error(data.error || "Blend synthesis failed");
-          if (!state.blendsData) await loadBlends();
-          else state.blendsData.showcase.renders[preset.id] = data.render;
-          showToast(`Rendered ${preset.label} (${data.render.prosody.f0MeanHz} Hz · ${Math.round(data.render.latencyMs)}ms)`);
-          if (autoPlay && data.render.audioUrl) void playWavWithDsp(data.render.audioUrl);
-        } catch (err) {
-          state.error = err?.message || String(err);
-        } finally {
-          state.blendRenderingId = null;
-          render();
-        }
-      }
-
-      function computeCustomMixSpec() {
-        const items = [
-          [state.mixVoiceA, Number(state.mixWeightA) || 0],
-          [state.mixVoiceB, Number(state.mixWeightB) || 0],
-          [state.mixVoiceC, Number(state.mixWeightC) || 0]
-        ].filter(([v, w]) => v && w > 0);
-        const total = items.reduce((a, [, w]) => a + w, 0) || 1;
-        const norm = items.map(([v, w]) => [v, Math.round((w / total) * 100) / 100]);
-        const spec = "kokoro:" + norm.map(([v, w]) => `${v}*${w.toFixed(2)}`).join("+");
-        const label = "Custom 256d Vector: " + norm.map(([v, w]) => `${Math.round(w * 100)}% ${v}`).join(" + ");
-        return {
-          id: "custom-kvec-" + norm.map(([v, w]) => `${v}-${Math.round(w * 100)}`).join("_"),
-          label,
-          voiceSpec: spec,
-          defaultSpeed: state.kokoroSpeed,
-          defaultPauseMs: state.sentencePauseMs
-        };
-      }
-
-      async function renderBlendGroup(groupFilter) {
-        if (state.blendBatchBusy) return;
-        const presets = (state.blendsData?.presets || []).filter((p) => !groupFilter || p.group === groupFilter);
-        state.blendBatchBusy = true;
-        render();
-        try {
-          for (const p of presets) {
-            await renderBlendCard(p, false);
-          }
-          showToast(`Finished rendering ${presets.length} voices on the same line — click ▶ to compare!`);
-        } finally {
-          state.blendBatchBusy = false;
-          render();
-        }
-      }
-
-      async function adoptVoiceForSarah(voiceSpec, label, preset = null) {
-        state.ttsEngine = voiceSpec.startsWith("kokoro:") ? "kokoro" : "auto";
-        state.ttsVoice = voiceSpec;
-        if (preset?.defaultSpeed) state.kokoroSpeed = preset.defaultSpeed;
-        if (preset?.defaultPauseMs) state.sentencePauseMs = preset.defaultPauseMs;
-        if (preset?.defaultTemp) state.orpheusTemp = preset.defaultTemp;
-        if (preset?.group === "tactical" && state.systemPrompt && !state.systemPrompt.includes("TACTICAL SARAH VOICE RULE")) {
-          state.systemPrompt = state.systemPrompt.trim() + TACTICAL_SOUL_ADDON;
-        }
-        if (!ORPHEUS_VOICES.some(([id]) => id === voiceSpec)) {
-          ORPHEUS_VOICES.splice(0, 0, [voiceSpec, `★ ${label}`]);
-        }
-        await fetch("/api/blend-favorite", {
+      async function castAbVote(winner) {
+        if (!state.abPair || state.abRevealed) return;
+        const r = await fetch("/api/ab-vote", {
           method: "POST",
           headers: { "content-type": "application/json" },
-          body: JSON.stringify({ voiceSpec, label, note: "Selected in Voice Blender Playground" })
-        }).catch(() => {});
-        showToast(`Active Sarah voice set to ${label}!`);
-        state.tab = "studio";
-        render();
+          body: JSON.stringify({
+            prompt: state.abPair.prompt,
+            winner,
+            tags: [],
+            note: "",
+            takeA: state.abPair.takeA,
+            takeB: state.abPair.takeB
+          })
+        });
+        const d = await r.json();
+        if (d.ok) {
+          state.abRevealed = true;
+          if (Array.isArray(d.elo)) state.abElo = d.elo;
+          await fetchStatus();
+        }
       }
 
-      async function loadNotes() {
-        const res = await fetch("/api/notes");
-        state.notesData = await res.json();
-        render();
+      async function toggleMic() {
+        if (state.recording && state.mediaRecorder) {
+          state.mediaRecorder.stop();
+          state.recording = false;
+          render();
+          return;
+        }
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          const rec = new MediaRecorder(stream);
+          state.audioChunks = [];
+          rec.ondataavailable = (e) => { if (e.data.size > 0) state.audioChunks.push(e.data); };
+          rec.onstop = async () => {
+            stream.getTracks().forEach((t) => t.stop());
+            const blob = new Blob(state.audioChunks, { type: "audio/wav" });
+            const arr = new Uint8Array(await blob.arrayBuffer());
+            let bin = "";
+            for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]);
+            await sendTurn(btoa(bin));
+          };
+          rec.start();
+          state.mediaRecorder = rec;
+          state.recording = true;
+          render();
+        } catch (err) {
+          state.error = "Microphone unavailable";
+          render();
+        }
       }
 
-      async function runPsionicExport() {
-        const res = await fetch("/api/export-psionic-harvest", { method: "POST" });
-        state.exportData = await res.json();
-        showToast("Exported native Psionic surgical harvest!");
-        await refreshStatus();
+      function renderStudio() {
+        const st = state.status;
+        const segs = st?.acousticSegmentsCount ?? 0;
+        const ttfa = st?.csmHealth?.ttfa_ms ? `${Math.round(st.csmHealth.ttfa_ms)} ms` : "—";
+        const rtf = st?.csmHealth?.rtf ? `${Number(st.csmHealth.rtf).toFixed(2)}x` : "—";
+        const csmRing = state.busy ? "busy" : st?.csmOnline ? "ok" : "warn";
+
+        return `
+          <div class="studio-grid">
+            <div class="pane">
+              <div class="turns">
+                ${
+                  state.turns.length === 0
+                    ? `<div class="status-line"><span class="ring ${csmRing}" aria-hidden="true"></span><span>Sarah ready</span></div>`
+                    : state.turns
+                        .map(
+                          (t) => `
+                          <div class="turn">
+                            <div class="turn-user">${esc(t.userText)}</div>
+                            <div class="turn-sarah">${esc(t.reply)}</div>
+                            <div class="turn-meta">
+                              <span>${t.tts?.ttfaMs ? `${Math.round(t.tts.ttfaMs)} ms` : `${Math.round(t.tts?.latencyMs || 0)} ms`}</span>
+                              ${t.parakeetWer != null ? `<span>WER ${(t.parakeetWer * 100).toFixed(1)}%</span>` : ""}
+                              ${t.audioUrl ? `<button class="btn" data-play="${esc(t.audioUrl)}">Play</button>` : ""}
+                            </div>
+                          </div>`
+                        )
+                        .join("")
+                }
+              </div>
+              ${state.error ? `<div class="status-line"><span class="ring alert"></span><span>${esc(state.error)}</span></div>` : ""}
+              <div class="composer">
+                <button class="btn" id="btn-mic" aria-label="Record voice">${state.recording ? "Stop" : "Mic"}</button>
+                <input class="input" id="inp-turn" placeholder="Ask Sarah" value="${esc(state.inputText)}" />
+                <button class="btn primary" id="btn-send" ${state.busy ? "disabled" : ""}>Send</button>
+              </div>
+            </div>
+
+            <aside class="inspector" aria-label="Persona steering">
+              <h2 class="section-title"><span class="ring ${csmRing}"></span><span>Persona</span></h2>
+              <div>
+                ${AXES.map(
+                  (ax) => `
+                    <div class="slider-row">
+                      <div class="slider-head">
+                        <span>${ax.label}</span>
+                        <span class="slider-val">${state.personaScales[ax.key] >= 0 ? "+" : ""}${state.personaScales[ax.key].toFixed(2)}</span>
+                      </div>
+                      <input class="range" type="range" min="-1.5" max="1.5" step="0.05" data-axis="${ax.key}" value="${state.personaScales[ax.key]}" aria-label="${ax.label}" />
+                    </div>`
+                ).join("")}
+                <div class="slider-row">
+                  <div class="slider-head">
+                    <span>Announcer cut</span>
+                    <span class="slider-val">${state.abliterateScale.toFixed(2)}</span>
+                  </div>
+                  <input class="range" type="range" min="0" max="1.5" step="0.05" id="rng-abliterate" value="${state.abliterateScale}" aria-label="Announcer cut" />
+                </div>
+              </div>
+
+              <div class="row-list">
+                <div class="row-item"><span class="inline-pair"><span class="k">Context</span><span class="v">${segs} / 5</span></span><button class="btn" id="btn-reset">Reset</button></div>
+                <div class="row-item"><span class="inline-pair"><span class="k">TTFA</span><span class="v">${ttfa}</span></span><span class="inline-pair"><span class="k">RTF</span><span class="v">${rtf}</span></span></div>
+              </div>
+
+              <details>
+                <summary>Advanced</summary>
+                <div class="row-list">
+                  <div class="row-item"><span class="inline-pair"><span class="k">Steer stall</span><span class="v">${state.steerMs.toFixed(2)} ms</span></span></div>
+                  <div class="row-item"><span class="inline-pair"><span class="k">Layers</span><span class="v">7–10</span></span></div>
+                </div>
+              </details>
+            </aside>
+          </div>`;
       }
 
-      // Keyboard shortcuts on Blind A/B Judge tab
-      window.addEventListener("keydown", (e) => {
-        if (state.tab !== "ab" || !state.abPair) return;
-        const tag = (e.target && e.target.tagName) || "";
-        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-        if (e.key === "a" || e.key === "A") void playWavWithDsp(state.abPair.takeA.audioUrl);
-        else if (e.key === "b" || e.key === "B") void playWavWithDsp(state.abPair.takeB.audioUrl);
-        else if (e.key === "1" && !state.abRevealed) void submitAbVote("A");
-        else if (e.key === "2" && !state.abRevealed) void submitAbVote("B");
-        else if ((e.key === "t" || e.key === "T") && !state.abRevealed) void submitAbVote("tie");
-        else if ((e.key === "x" || e.key === "X") && !state.abRevealed) void submitAbVote("both_bad");
-      });
+      function renderJudge() {
+        const votes = state.status?.stats?.abVoteCount ?? 0;
+        const pair = state.abPair;
+        return `
+          <div class="single">
+            <h2 class="section-title"><span class="ring ${state.busy ? "busy" : "active"}"></span><span>Blind Judge</span></h2>
+            <div class="composer">
+              <input class="input" id="inp-ab" placeholder="Prompt to judge" value="${esc(state.abPrompt)}" />
+              <button class="btn primary" id="btn-ab-gen" ${state.busy ? "disabled" : ""}>Generate</button>
+            </div>
+
+            ${
+              pair
+                ? `
+                  <div class="ab-grid">
+                    ${["takeA", "takeB"]
+                      .map((slot, idx) => {
+                        const tk = pair[slot];
+                        const letter = idx === 0 ? "A" : "B";
+                        const werRing = tk.werPassed ? "ok" : "alert";
+                        return `
+                          <div class="ab-card">
+                            <div class="slider-head">
+                              <span class="inline-pair"><span class="ring ${werRing}"></span><span class="k">Take ${letter}</span></span>
+                              <span class="slider-val">${tk.parakeetWer != null ? `WER ${(tk.parakeetWer * 100).toFixed(1)}%` : "—"}</span>
+                            </div>
+                            <div class="turn-sarah">${esc(tk.reply)}</div>
+                            <div class="actions">
+                              <button class="btn" data-play="${esc(tk.audioUrl)}">Play ${letter}</button>
+                              ${state.abRevealed ? `<span class="slider-val">${esc(tk.configLabel)}</span>` : ""}
+                            </div>
+                          </div>`;
+                      })
+                      .join("")}
+                  </div>
+                  <div class="actions">
+                    <button class="btn primary" id="btn-vote-a" ${state.abRevealed ? "disabled" : ""}>1 · A</button>
+                    <button class="btn primary" id="btn-vote-b" ${state.abRevealed ? "disabled" : ""}>2 · B</button>
+                    <button class="btn" id="btn-vote-tie" ${state.abRevealed ? "disabled" : ""}>Tie</button>
+                    <button class="btn" id="btn-vote-bad" ${state.abRevealed ? "disabled" : ""}>Reject</button>
+                  </div>`
+                : `<div class="status-line"><span class="ring"></span><span>${votes} / 600 votes</span></div>`
+            }
+
+            <div class="row-list">
+              ${
+                state.abElo.length > 0
+                  ? state.abElo
+                      .map(
+                        (row) => `
+                          <div class="row-item">
+                            <span class="inline-pair"><span class="k">${esc(row.label)}</span><span class="v">${row.wins}W ${row.losses}L</span></span>
+                            <span class="slider-val">Elo ${row.elo}</span>
+                          </div>`
+                      )
+                      .join("")
+                  : ""
+              }
+            </div>
+          </div>`;
+      }
 
       function render() {
         const st = state.status;
-        const qwenOk = Boolean(st?.qwen4Online);
-        const activeLora = st?.qwen4Health?.active_lora_id || "Base Qwen4-35B (No LoRA)";
-        const stats = st?.stats || { feedbackCount: 0, goodCount: 0, badCount: 0, rewriteCount: 0, abVoteCount: 0 };
-
+        const ringCls = state.busy ? "busy" : st?.csmOnline ? "ok" : "warn";
+        const votes = st?.stats?.abVoteCount ?? 0;
         document.getElementById("app").innerHTML = `
           <div class="shell">
             <header class="topbar">
               <div class="brand">
-                <span class="dot ${qwenOk ? "ok" : "err"}"></span>
-                <span class="title">Sarah Local Voice Lab</span>
-                <span class="sub">Zero-Python Metal ($0.00) · Brain: ${qwenOk ? esc(activeLora) : "Qwen4 offline"} · Ear: ${st?.cohereOnline ? "Cohere Transcribe 2 Nano" : st?.parakeetReady ? "Parakeet GPU" : "offline"} · Voice: ${st?.orpheusOnline ? `Orpheus-3B Q8_0 + SNAC 24kHz (${esc(state.ttsVoice)})` : st?.csmOnline ? "psionic-csm-serve" : "macOS say fallback"}</span>
+                <span class="ring ${ringCls}" aria-hidden="true"></span>
+                <span class="title">Sarah Voice</span>
               </div>
-              <div class="tabs">
-                <button class="btn xs ${state.tab === "blender" ? "active" : ""}" data-tab="blender">Voice Blender Playground</button>
-                <button class="btn xs ${state.tab === "studio" ? "active" : ""}" data-tab="studio">Live Studio</button>
-                <button class="btn xs ${state.tab === "ab" ? "active" : ""}" data-tab="ab">Blind A/B Judge (${stats.abVoteCount})</button>
-                <button class="btn xs ${state.tab === "notes" ? "active" : ""}" data-tab="notes">Notes & Clips (${stats.feedbackCount})</button>
-                <button class="btn xs ${state.tab === "export" ? "active" : ""}" data-tab="export">Psionic Surgery Export</button>
-              </div>
+              <nav class="tabs" aria-label="Views">
+                <button class="tab ${state.tab === "studio" ? "on" : ""}" data-tab="studio">Studio</button>
+                <button class="tab ${state.tab === "judge" ? "on" : ""}" data-tab="judge">Judge (${votes})</button>
+              </nav>
             </header>
+            ${state.tab === "studio" ? renderStudio() : renderJudge()}
+          </div>`;
 
-            ${state.tab === "blender" ? renderBlender() : ""}
-            ${state.tab === "studio" ? renderStudio(st, stats) : ""}
-            ${state.tab === "ab" ? renderAb(st) : ""}
-            ${state.tab === "notes" ? renderNotes() : ""}
-            ${state.tab === "export" ? renderExport(stats) : ""}
-          </div>
-          ${state.toast ? `<div class="toast">${esc(state.toast)}</div>` : ""}
-        `;
-        bindEvents();
-      }
-
-      function renderBlenderCard(preset, renderRec) {
-        const isBusy = state.blendRenderingId === preset.id;
-        const isPlaying = renderRec && state.playingUrl === renderRec.audioUrl;
-        const isActive = state.ttsVoice === preset.voiceSpec;
-        return `
-          <div class="turn-card" style="${isActive ? "border-color: rgba(52, 211, 153, 0.7);" : ""}">
-            <div class="row">
-              <div>
-                <div class="card-title">${esc(preset.label)} ${isActive ? `<span class="badge-ok">· ACTIVE SARAH</span>` : ""}</div>
-                <div class="hint">${esc(preset.vibe || preset.voiceSpec)}</div>
-              </div>
-              <div class="pills">
-                ${renderRec ? `<button class="btn xs ${isPlaying ? "ok" : "primary"}" data-play-url="${esc(renderRec.audioUrl)}">${isPlaying ? "🔊 Playing…" : "▶ Play"}</button>` : ""}
-                <button class="btn xs" data-blend-gen="${esc(preset.id)}" ${isBusy || state.blendBatchBusy ? "disabled" : ""}>${isBusy ? "Synth…" : renderRec ? "↻ Re-take" : "▶ Generate"}</button>
-                <button class="btn xs ok" data-blend-adopt="${esc(preset.id)}">★ Use as Sarah</button>
-              </div>
-            </div>
-            ${renderRec ? `
-              <div class="turn-meta">
-                <span>Spec: <code>${esc(renderRec.voiceSpec)}</code></span>
-                <span>F0 ${renderRec.prosody.f0MeanHz}±${renderRec.prosody.f0StdHz}Hz</span>
-                <span>RMS ${renderRec.prosody.rmsDb} dBFS</span>
-                <span>${renderRec.prosody.durationSec}s · ${Math.round(renderRec.latencyMs)}ms</span>
-                ${renderRec.wer != null ? `<span class="${renderRec.wer <= 0.08 ? "badge-ok" : "badge-warn"}">Cohere WER ${(renderRec.wer * 100).toFixed(1)}%</span>` : ""}
-              </div>
-            ` : `<div class="hint">Click <b>Generate</b> to synthesize on your current test line.</div>`}
-          </div>
-        `;
-      }
-
-      function renderBlender() {
-        const bd = state.blendsData;
-        const presets = bd?.presets || [];
-        const renders = bd?.showcase?.renders || {};
-        const refClip = bd?.referenceClip || null;
-        const tacticalPresets = presets.filter((p) => p.group === "tactical");
-        const kokoroBasePresets = presets.filter((p) => p.group === "kokoro_base");
-        const orpheusBasePresets = presets.filter((p) => p.group === "orpheus_base");
-        const customSpec = computeCustomMixSpec();
-        const customRender = renders[customSpec.id];
-
-        return `
-          <main class="main-single">
-            ${state.error ? `<div class="error-box">${esc(state.error)}</div>` : ""}
-
-            <div class="card" style="border-color: rgba(52, 211, 153, 0.5);">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">1. Ear-Verified Target Matches · True 256-Dim Vector Blends (Kokoro-82M fp32 ONNX · Apache-2.0)</div>
-                  <div class="hint">Real mathematical speaker-embedding interpolation (zero OOD prompt hacks!) + clean sentence-level pauses. Compare directly against your Target Reference.</div>
-                </div>
-                <div class="pills">
-                  ${refClip ? `<button class="btn xs ${state.playingUrl === refClip.audioUrl ? "ok" : "warn"}" data-play-url="${esc(refClip.audioUrl)}">${state.playingUrl === refClip.audioUrl ? "🔊 Playing Reference…" : "▶ Play Target Reference"}</button>` : ""}
-                  <button class="btn xs primary" id="btn-render-tactical" ${state.blendBatchBusy ? "disabled" : ""}>Re-render Vector Blends</button>
-                </div>
-              </div>
-              <div class="grid-2">
-                ${tacticalPresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
-              </div>
-            </div>
-
-            <div class="card">
-              <div class="card-head">
-                <div>
-                  <div class="card-title">Live 256-Dim Speaker Vector Mixer & Test Line</div>
-                  <div class="hint">Dial exact percentages of any 2–3 Apache-2.0 Kokoro voices + pace & pause timing.</div>
-                </div>
-                <span class="val">${esc(customSpec.voiceSpec)}</span>
-              </div>
-              <div class="pills">
-                ${BLEND_SAMPLE_LINES.map((ln, i) => `<button class="btn xs" data-blend-line="${i}">${esc(ln.slice(0, 48))}…</button>`).join("")}
-              </div>
-              <div class="row">
-                <input class="input" id="inp-blend-text" value="${esc(state.blendText)}" placeholder="Enter any line..." />
-              </div>
-              <div class="grid-2">
-                <div class="field">
-                  <div class="row"><span class="hint">Voice A (${esc(state.mixVoiceA)})</span><span class="val">${state.mixWeightA}%</span></div>
-                  <div class="row">
-                    <select class="select" id="sel-mix-a">${KOKORO_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceA === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-                    <input class="range" type="range" id="rng-mix-wa" min="0" max="100" step="5" value="${state.mixWeightA}" />
-                  </div>
-                </div>
-                <div class="field">
-                  <div class="row"><span class="hint">Voice B (${esc(state.mixVoiceB)})</span><span class="val">${state.mixWeightB}%</span></div>
-                  <div class="row">
-                    <select class="select" id="sel-mix-b">${KOKORO_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceB === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-                    <input class="range" type="range" id="rng-mix-wb" min="0" max="100" step="5" value="${state.mixWeightB}" />
-                  </div>
-                </div>
-              </div>
-              <div class="grid-2">
-                <div class="field">
-                  <div class="row"><span class="hint">Voice C (${esc(state.mixVoiceC || "none")})</span><span class="val">${state.mixWeightC}%</span></div>
-                  <div class="row">
-                    <select class="select" id="sel-mix-c"><option value="">None</option>${KOKORO_MIX_VOICES.map((v) => `<option value="${v}" ${state.mixVoiceC === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-                    <input class="range" type="range" id="rng-mix-wc" min="0" max="100" step="5" value="${state.mixWeightC}" />
-                  </div>
-                </div>
-                <div class="grid-2">
-                  <div class="field">
-                    <div class="row"><span class="hint">Pace (Speed)</span><span class="val">${state.kokoroSpeed.toFixed(2)}x</span></div>
-                    <input class="range" type="range" id="rng-kokoro-speed" min="0.78" max="1.15" step="0.02" value="${state.kokoroSpeed}" />
-                  </div>
-                  <div class="field">
-                    <div class="row"><span class="hint">Sentence Pause</span><span class="val">${state.sentencePauseMs} ms</span></div>
-                    <input class="range" type="range" id="rng-pause-ms" min="150" max="1100" step="50" value="${state.sentencePauseMs}" />
-                  </div>
-                </div>
-              </div>
-              <div class="pills">
-                <button class="btn primary" id="btn-mix-run" ${state.blendRenderingId ? "disabled" : ""}>${state.blendRenderingId === customSpec.id ? "Synthesizing Vector Blend…" : `▶ Synthesize & Play (${customSpec.label})`}</button>
-                ${customRender ? `<button class="btn ok" data-play-url="${esc(customRender.audioUrl)}">▶ Replay Last Mix (${customRender.prosody.f0MeanHz} Hz · WER ${customRender.wer != null ? (customRender.wer * 100).toFixed(0) + "%" : "—"})</button>` : ""}
-                <button class="btn" id="btn-mix-adopt">★ Use Custom Mix as Live Sarah</button>
-              </div>
-            </div>
-
-            <div class="grid-2">
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">2. Kokoro-82M Clean Base Models (Apache-2.0 ONNX)</span>
-                  <button class="btn xs" id="btn-render-kbase" ${state.blendBatchBusy ? "disabled" : ""}>Render All Kokoro Base</button>
-                </div>
-                ${kokoroBasePresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
-              </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">3. Orpheus-3B Clean Base Models (Fixed t=0.65 + Pauses)</span>
-                  <button class="btn xs" id="btn-render-obase" ${state.blendBatchBusy ? "disabled" : ""}>Render All Orpheus Base</button>
-                </div>
-                ${orpheusBasePresets.map((p) => renderBlenderCard(p, renders[p.id])).join("")}
-              </div>
-            </div>
-          </main>
-        `;
-      }
-
-      function renderStudio(st, stats) {
-        const adapters = st?.adapters || [];
-        const activeLoraId = st?.qwen4Health?.active_lora_id || null;
-        return `
-          <main class="main-studio">
-            <section class="col">
-              ${state.error ? `<div class="error-box">${esc(state.error)}</div>` : ""}
-
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">Talk to Local Psionic Sarah</span>
-                  <div class="pills">
-                    <button class="btn xs" id="btn-reset-chat">Clear Context</button>
-                  </div>
-                </div>
-                <div class="pills">
-                  ${QUICK_PROMPTS.map((p, i) => `<button class="btn xs" data-qprompt="${i}">${esc(p.slice(0, 42))}…</button>`).join("")}
-                </div>
-                <div class="row">
-                  <input class="input" id="inp-prompt" placeholder="Type anything or click Record Mic (Cohere Transcribe 2 Nano Metal)..." value="${esc(state.promptDraft)}" />
-                  <button class="btn ${state.recording ? "danger" : "warn"}" id="btn-mic" ${state.busy ? "disabled" : ""}>${state.recording ? "Stop & Send Mic" : "Record Mic"}</button>
-                  <button class="btn primary" id="btn-send" ${state.busy ? "disabled" : ""}>${state.busy ? "Running…" : "Send"}</button>
-                </div>
-                <div class="row">
-                  <label class="check"><input type="checkbox" id="chk-notes-live" ${state.applyNotesLive ? "checked" : ""} /><span>Factor my saved notes into live turns immediately (${stats.feedbackCount} notes)</span></label>
-                  <label class="check"><input type="checkbox" id="chk-parakeet-wer" ${state.runParakeetCheck ? "checked" : ""} /><span>Cohere/STT WER round-trip check</span></label>
-                </div>
-              </div>
-
-              <div class="turn-list">
-                ${state.turns.length === 0 ? `
-                  <div class="card">
-                    <div class="hint">Click any quick prompt, type a line, or hit <b>Record Mic</b>. Every Sarah turn gets inline 👍/👎 buttons, dislike tags, and a note/rewrite box that feeds directly into Psionic Behavioral Surgery.</div>
-                  </div>
-                ` : state.turns.map((t, idx) => `
-                  <div class="turn-card">
-                    <div class="row">
-                      <span class="turn-user"><b>You:</b> ${esc(t.userText)}</span>
-                      <div class="pills">
-                        <button class="btn xs" data-play-turn="${idx}">▶ Replay</button>
-                        <button class="btn xs ${t.draftRating === "good" ? "ok" : ""}" data-rate-good="${idx}">👍 Good</button>
-                        <button class="btn xs ${t.draftRating === "bad" ? "danger" : ""}" data-rate-bad="${idx}">👎 Bad</button>
-                      </div>
-                    </div>
-                    <div class="turn-sarah">${esc(t.reply)}</div>
-                    <div class="turn-meta">
-                      <span>Brain: ${esc(t.llm?.loraId || "Base Qwen4-35B")} (scale ${Number(t.loraScale ?? 0).toFixed(2)})</span>
-                      ${t.llm?.ttftMs != null ? `<span>TTFT ${t.llm.ttftMs}ms</span>` : ""}
-                      ${t.stt ? `<span>${esc(t.stt.engine)} ${t.stt.latencyMs}ms${t.stt.wpm ? ` · ${t.stt.wpm} WPM` : ""}</span>` : ""}
-                      ${t.tts ? `<span>Voice: ${esc(t.tts.engine)} (${esc(t.tts.voice)}) ${Math.round(t.tts.latencyMs)}ms</span>` : ""}
-                      ${t.tts?.prosody ? `<span>F0 ${t.tts.prosody.f0MeanHz}±${t.tts.prosody.f0StdHz}Hz · ${t.tts.prosody.durationSec}s</span>` : ""}
-                      ${t.parakeetWer != null ? `<span>WER ${(t.parakeetWer * 100).toFixed(1)}%</span>` : ""}
-                    </div>
-                    <div class="critique-box">
-                      <div class="pills">
-                        ${DISLIKE_TAGS.map(([key, label]) => {
-                          const on = t.draftTags.includes(key);
-                          const cls = on ? (key === "great_take" ? "tag-good-on" : "tag-on") : "";
-                          return `<button class="btn xs ${cls}" data-tag-turn="${idx}" data-tag-key="${key}">${label}</button>`;
-                        }).join("")}
-                      </div>
-                      <div class="grid-2">
-                        <input class="input" data-note-turn="${idx}" placeholder="What didn't you like? (e.g. rushed punchline, robotic cadence)" value="${esc(t.draftNote)}" />
-                        <input class="input" data-rewrite-turn="${idx}" placeholder="Optional ideal rewrite (exact line she should've said)" value="${esc(t.draftRewrite)}" />
-                      </div>
-                      <div class="row">
-                        <span class="hint">${t.feedbackSaved ? "✓ Saved to ~/.openagents/sarah-voice-lab/feedback.jsonl" : "Tag or jot a note -> Save to factor into Psionic training"}</span>
-                        <button class="btn xs primary" data-save-fb="${idx}">${t.feedbackSaved ? "Update Note" : "Save Note to Training Set"}</button>
-                      </div>
-                    </div>
-                  </div>
-                `).join("")}
-              </div>
-            </section>
-
-            <section class="col">
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">Psionic Qwen4-35B Metal · Live /v1/lora Hot-Swap</span>
-                  <span class="${st?.qwen4Online ? "badge-ok" : "badge-warn"}">${st?.qwen4Online ? "Online :8091" : "Offline"}</span>
-                </div>
-                <div class="hint">Active: <b>${esc(activeLoraId || "Base Qwen4-35B (Unmodified)")}</b></div>
-                <div class="field">
-                  <label class="hint">Surgical Upgrade Adapter (.gguf / .safetensors)</label>
-                  <select class="select" id="sel-lora">
-                    ${adapters.length === 0 ? `<option value="">No LoRA adapters found yet</option>` : adapters.map((a) => `<option value="${esc(a.path)}" ${state.selectedLoraPath === a.path ? "selected" : ""}>${esc(a.label)} (${a.sizeMb} MB)</option>`).join("")}
-                  </select>
-                </div>
-                <div class="field">
-                  <div class="row"><span class="hint">LoRA Scale (Abliteration / Surgery Strength)</span><span class="val">${state.loraScale.toFixed(2)}x</span></div>
-                  <input class="range" type="range" id="rng-lora-scale" min="0" max="2" step="0.05" value="${state.loraScale}" />
-                </div>
-                <div class="pills">
-                  <button class="btn xs primary" id="btn-lora-load" ${adapters.length === 0 ? "disabled" : ""}>Hot-Load LoRA (Zero Restart)</button>
-                  <button class="btn xs" id="btn-lora-unload">Unload → Base</button>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">Psionic Ear (STT) · Cohere Transcribe 2 Nano</span>
-                  <span class="${st?.cohereOnline ? "badge-ok" : "badge-warn"}">${st?.cohereOnline ? "Online :18090 (Q8_0)" : "Parakeet fallback"}</span>
-                </div>
-                <div class="grid-2">
-                  <div class="field">
-                    <label class="hint">STT Engine</label>
-                    <select class="select" id="sel-stt-backend">
-                      <option value="cohere" ${state.sttBackend === "cohere" ? "selected" : ""}>Cohere Transcribe 2 Nano (Default · 15.7x RT)</option>
-                      <option value="parakeet" ${state.sttBackend === "parakeet" ? "selected" : ""}>Parakeet TDT 0.6B v3 (Fallback)</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label class="hint">Transcript Mode</label>
-                    <select class="select" id="sel-stt-mode">
-                      <option value="clean" ${state.sttMode === "clean" ? "selected" : ""}>Clean (punctuated)</option>
-                      <option value="verbatim" ${state.sttMode === "verbatim" ? "selected" : ""}>Verbatim (raw disfluencies)</option>
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">Neural Voice · Orpheus-3B Q8_0 Metal + SNAC 24kHz</span>
-                  <span class="${st?.orpheusOnline || st?.csmOnline ? "badge-ok" : "badge-warn"}">${st?.orpheusOnline ? "Orpheus+SNAC :8092 ($0.00)" : st?.csmOnline ? "psionic-csm :8092" : "macOS say fallback"}</span>
-                </div>
-                <div class="hint">
-                  ${st?.orpheusOnline
-                    ? "Zero-Python Apache-2.0 Orpheus-3B Q8_0 on Metal (:8092) + 24 kHz SNAC ONNX. Supports inline &lt;laugh&gt;, &lt;chuckle&gt;, &lt;sigh&gt;, &lt;gasp&gt;."
-                    : st?.csmOnline
-                      ? "Connected to native zero-Python psionic-csm-serve (24 kHz Mimi)."
-                      : "Start llama-server with Orpheus-3b-FT-Q8_0.gguf on :8092 for real neural speech; currently falling back to macOS say."}
-                </div>
-                <div class="grid-2">
-                  <div class="field">
-                    <label class="hint">Voice Engine</label>
-                    <select class="select" id="sel-tts-engine">
-                      <option value="auto" ${state.ttsEngine === "auto" ? "selected" : ""}>Orpheus-3B + SNAC 24kHz (Default)</option>
-                      <option value="macos-say" ${state.ttsEngine === "macos-say" ? "selected" : ""}>macOS say (Robotic fallback)</option>
-                    </select>
-                  </div>
-                  <div class="field">
-                    <label class="hint">Speaker Voice</label>
-                    <select class="select" id="sel-tts-voice">
-                      ${state.ttsEngine === "macos-say"
-                        ? MACOS_VOICES.map((v) => `<option value="${esc(v)}" ${state.ttsVoice === v ? "selected" : ""}>${esc(v)}</option>`).join("")
-                        : ORPHEUS_VOICES.map(([id, label]) => `<option value="${esc(id)}" ${state.ttsVoice === id ? "selected" : ""}>${esc(label)}</option>`).join("")}
-                    </select>
-                  </div>
-                </div>
-                <div class="grid-2">
-                  <div class="field">
-                    <div class="row"><span class="hint">Orpheus Expressiveness (Temp)</span><span class="val">${state.orpheusTemp.toFixed(2)}</span></div>
-                    <input class="range" type="range" id="rng-orpheus-temp" min="0.2" max="1.0" step="0.05" value="${state.orpheusTemp}" />
-                  </div>
-                  <div class="field">
-                    <div class="row"><span class="hint">Repeat Penalty</span><span class="val">${state.orpheusRepeatPenalty.toFixed(2)}</span></div>
-                    <input class="range" type="range" id="rng-orpheus-rep" min="1.05" max="1.35" step="0.01" value="${state.orpheusRepeatPenalty}" />
-                  </div>
-                </div>
-                <div class="pills">
-                  ${EMOTION_AUDITIONS.map(([label], i) => `<button class="btn xs" data-audition="${i}" ${state.auditioning ? "disabled" : ""}>▶ ${esc(label)}</button>`).join("")}
-                </div>
-                <div class="grid-2">
-                  <div class="field">
-                    <div class="row"><span class="hint">WebAudio Speed</span><span class="val">${state.dsp.playbackRate.toFixed(2)}x</span></div>
-                    <input class="range" type="range" id="rng-dsp-speed" min="0.8" max="1.25" step="0.02" value="${state.dsp.playbackRate}" />
-                  </div>
-                  <div class="field">
-                    <div class="row"><span class="hint">Warmth (220 Hz)</span><span class="val">${state.dsp.warmthDb.toFixed(1)} dB</span></div>
-                    <input class="range" type="range" id="rng-dsp-warmth" min="-8" max="8" step="0.5" value="${state.dsp.warmthDb}" />
-                  </div>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-head">
-                  <span class="card-title">Psionic Sampling & Living SOUL Prompt</span>
-                </div>
-                <div class="grid-2">
-                  <div class="field">
-                    <div class="row"><span class="hint">Temperature</span><span class="val">${state.temperature.toFixed(2)}</span></div>
-                    <input class="range" type="range" id="rng-temp" min="0" max="1.2" step="0.05" value="${state.temperature}" />
-                  </div>
-                  <div class="field">
-                    <label class="hint">Reasoning Effort</label>
-                    <select class="select" id="sel-effort">
-                      <option value="none" ${state.reasoningEffort === "none" ? "selected" : ""}>none (fastest voice)</option>
-                      <option value="low" ${state.reasoningEffort === "low" ? "selected" : ""}>low</option>
-                      <option value="medium" ${state.reasoningEffort === "medium" ? "selected" : ""}>medium</option>
-                    </select>
-                  </div>
-                </div>
-                <div class="field">
-                  <label class="hint">System Prompt (loaded from docs/sarah/SOUL.md)</label>
-                  <textarea class="textarea" id="txt-soul">${esc(state.systemPrompt)}</textarea>
-                </div>
-              </div>
-            </section>
-          </main>
-        `;
-      }
-
-      function renderAb(st) {
-        const p = state.abPair;
-        return `
-          <main class="main-single">
-            ${state.error ? `<div class="error-box">${esc(state.error)}</div>` : ""}
-            <div class="card">
-              <div class="card-head">
-                <span class="card-title">Blind A/B Judge (2-Key Bounded-IPO Preference Collector)</span>
-                <span class="hint">Hotkeys: <b>A</b>/<b>B</b> play · <b>1</b> Take A wins · <b>2</b> Take B wins · <b>T</b> Tie · <b>X</b> Both bad</span>
-              </div>
-              <div class="pills">
-                ${QUICK_PROMPTS.map((qp, i) => `<button class="btn xs" data-ab-qprompt="${i}">${esc(qp.slice(0, 44))}…</button>`).join("")}
-              </div>
-              <div class="row">
-                <input class="input" id="inp-ab-prompt" value="${esc(state.abPrompt)}" placeholder="Prompt to compare blindly..." />
-                <button class="btn primary" id="btn-ab-gen" ${state.busy ? "disabled" : ""}>${state.busy ? "Generating A & B…" : "Generate Blind A/B Pair"}</button>
-              </div>
-              <div class="grid-2">
-                <div class="field">
-                  <div class="row"><span class="hint">Candidate 1 LoRA Scale (0 = Base)</span><span class="val">${state.abScaleA.toFixed(2)}x</span></div>
-                  <input class="range" type="range" id="rng-ab-a" min="0" max="2" step="0.1" value="${state.abScaleA}" />
-                </div>
-                <div class="field">
-                  <div class="row"><span class="hint">Candidate 2 LoRA Scale</span><span class="val">${state.abScaleB.toFixed(2)}x</span></div>
-                  <input class="range" type="range" id="rng-ab-b" min="0" max="2" step="0.1" value="${state.abScaleB}" />
-                </div>
-              </div>
-            </div>
-
-            ${p ? `
-              <div class="grid-2">
-                <div class="card">
-                  <div class="card-head">
-                    <span class="card-title">Take A ${state.abRevealed ? `— ${esc(p.takeA.configLabel)}` : "(Blind)"}</span>
-                    <button class="btn xs" id="btn-play-a">▶ Play A</button>
-                  </div>
-                  <div class="turn-sarah">${esc(p.takeA.reply)}</div>
-                </div>
-                <div class="card">
-                  <div class="card-head">
-                    <span class="card-title">Take B ${state.abRevealed ? `— ${esc(p.takeB.configLabel)}` : "(Blind)"}</span>
-                    <button class="btn xs" id="btn-play-b">▶ Play B</button>
-                  </div>
-                  <div class="turn-sarah">${esc(p.takeB.reply)}</div>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="pills">
-                  ${DISLIKE_TAGS.map(([key, label]) => `<button class="btn xs ${state.abTags.includes(key) ? "tag-on" : ""}" data-ab-tag="${key}">${label}</button>`).join("")}
-                </div>
-                <input class="input" id="inp-ab-note" placeholder="Optional note on why one beat the other..." value="${esc(state.abNote)}" />
-                <div class="pills">
-                  <button class="btn primary" id="btn-vote-a" ${state.abRevealed ? "disabled" : ""}>1 · Take A is more human</button>
-                  <button class="btn primary" id="btn-vote-b" ${state.abRevealed ? "disabled" : ""}>2 · Take B is more human</button>
-                  <button class="btn" id="btn-vote-tie" ${state.abRevealed ? "disabled" : ""}>T · Tie</button>
-                  <button class="btn danger" id="btn-vote-bad" ${state.abRevealed ? "disabled" : ""}>X · Both bad</button>
-                </div>
-              </div>
-            ` : ""}
-          </main>
-        `;
-      }
-
-      function renderNotes() {
-        const d = state.notesData;
-        return `
-          <main class="main-single">
-            <div class="card">
-              <div class="card-head">
-                <span class="card-title">Active Live Notes Directive (Injected When Toggle Is On)</span>
-                <button class="btn xs" id="btn-refresh-notes">Refresh</button>
-              </div>
-              <pre class="pre">${esc(d?.notesDirective || "(No feedback notes logged yet — rate any turn in Live Studio to populate this.)")}</pre>
-            </div>
-            <div class="card">
-              <div class="card-head"><span class="card-title">Saved Turn Feedback & Rewrites (${d?.feedback?.length ?? 0})</span></div>
-              ${(d?.feedback || []).map((f) => `
-                <div class="turn-card">
-                  <div class="row">
-                    <span class="val">${esc(f.createdAtIso)} · rating=${esc(f.rating)} · lora=${esc(f.loraId || "base")}</span>
-                    ${f.wavFile ? `<button class="btn xs" data-play-url="/api/clips/${esc(f.wavFile)}">▶ Play Clip</button>` : ""}
-                  </div>
-                  <div class="turn-user"><b>Prompt:</b> ${esc(f.prompt)}</div>
-                  <div class="turn-sarah">${esc(f.reply)}</div>
-                  ${f.tags?.length ? `<div class="hint">Tags: ${esc(f.tags.join(", "))}</div>` : ""}
-                  ${f.note ? `<div class="hint"><b>Note:</b> ${esc(f.note)}</div>` : ""}
-                  ${f.idealRewrite ? `<div class="badge-ok">Ideal rewrite: ${esc(f.idealRewrite)}</div>` : ""}
-                </div>
-              `).join("") || `<div class="hint">No notes yet.</div>`}
-            </div>
-          </main>
-        `;
-      }
-
-      function renderExport(stats) {
-        return `
-          <main class="main-single">
-            <div class="card">
-              <div class="card-head">
-                <span class="card-title">Zero-Python Psionic Behavioral Surgery Export (qwen4-surgical-pack / bi_split_ipo_dpop)</span>
-                <button class="btn primary" id="btn-run-export">Build Native Psionic Harvest + Surgery Order</button>
-              </div>
-              <div class="hint">
-                Compiles your <b>${stats.goodCount}</b> good takes, <b>${stats.badCount}</b> bad takes, <b>${stats.rewriteCount}</b> ideal rewrites, and <b>${stats.abVoteCount}</b> blind A/B votes directly into Psionic's native <code>qwen4-surgical-pack.cc</code> JSON schema (<code>chosen[]</code>, <code>rejected[]</code>, <code>anchors[]</code>) + a <code>behavioral-surgery-v1</code> order ready for <code>psionic-qwen4-tpu-train --full-40-layer</code>.
-              </div>
-              ${state.exportData ? `
-                <div class="badge-ok">Exported: ${esc(state.exportData.harvestPath)} (${state.exportData.chosenCount} chosen · ${state.exportData.rejectedCount} rejected · ${state.exportData.anchorCount} anchors)</div>
-                <pre class="pre">${esc(JSON.stringify(state.exportData.preview, null, 2))}</pre>
-              ` : ""}
-            </div>
-          </main>
-        `;
-      }
-
-      function bindEvents() {
-        const byId = (id) => document.getElementById(id);
         document.querySelectorAll("[data-tab]").forEach((el) => {
           el.addEventListener("click", () => {
-            state.tab = el.dataset.tab;
-            if (state.tab === "notes") void loadNotes();
-            if (state.tab === "blender") void loadBlends();
+            state.tab = el.getAttribute("data-tab");
             render();
           });
         });
-
-        // Voice Blender Playground bindings
-        byId("inp-blend-text")?.addEventListener("input", (e) => { state.blendText = e.target.value; });
-        document.querySelectorAll("[data-blend-line]").forEach((el) => {
-          el.addEventListener("click", () => {
-            state.blendText = BLEND_SAMPLE_LINES[Number(el.dataset.blendLine)] || state.blendText;
-            render();
+        document.querySelectorAll("[data-play]").forEach((el) => {
+          el.addEventListener("click", () => playAudio(el.getAttribute("data-play")));
+        });
+        document.querySelectorAll("[data-axis]").forEach((el) => {
+          el.addEventListener("input", (e) => {
+            const idx = Number(el.getAttribute("data-axis"));
+            state.personaScales[idx] = Number(e.target.value);
+            const valEl = el.parentElement.querySelector(".slider-val");
+            if (valEl) valEl.textContent = `${state.personaScales[idx] >= 0 ? "+" : ""}${state.personaScales[idx].toFixed(2)}`;
+            pushSteer();
           });
         });
-        byId("sel-mix-a")?.addEventListener("change", (e) => { state.mixVoiceA = e.target.value; render(); });
-        byId("sel-mix-b")?.addEventListener("change", (e) => { state.mixVoiceB = e.target.value; render(); });
-        byId("sel-mix-c")?.addEventListener("change", (e) => { state.mixVoiceC = e.target.value; render(); });
-        byId("rng-mix-wa")?.addEventListener("input", (e) => { state.mixWeightA = Number(e.target.value); render(); });
-        byId("rng-mix-wb")?.addEventListener("input", (e) => { state.mixWeightB = Number(e.target.value); render(); });
-        byId("rng-mix-wc")?.addEventListener("input", (e) => { state.mixWeightC = Number(e.target.value); render(); });
-        byId("rng-kokoro-speed")?.addEventListener("input", (e) => { state.kokoroSpeed = Number(e.target.value); render(); });
-        byId("rng-pause-ms")?.addEventListener("input", (e) => { state.sentencePauseMs = Number(e.target.value); render(); });
-        byId("btn-mix-run")?.addEventListener("click", () => void renderBlendCard(computeCustomMixSpec(), true));
-        byId("btn-mix-adopt")?.addEventListener("click", () => {
-          const c = computeCustomMixSpec();
-          void adoptVoiceForSarah(c.voiceSpec, c.label, c);
-        });
-        byId("btn-render-tactical")?.addEventListener("click", () => void renderBlendGroup("tactical"));
-        byId("btn-render-kbase")?.addEventListener("click", () => void renderBlendGroup("kokoro_base"));
-        byId("btn-render-obase")?.addEventListener("click", () => void renderBlendGroup("orpheus_base"));
-        document.querySelectorAll("[data-blend-gen]").forEach((el) => {
-          el.addEventListener("click", () => {
-            const p = (state.blendsData?.presets || []).find((x) => x.id === el.dataset.blendGen);
-            if (p) void renderBlendCard(p, true);
+        const abSlider = document.getElementById("rng-abliterate");
+        if (abSlider) {
+          abSlider.addEventListener("input", (e) => {
+            state.abliterateScale = Number(e.target.value);
+            const valEl = abSlider.parentElement.querySelector(".slider-val");
+            if (valEl) valEl.textContent = state.abliterateScale.toFixed(2);
+            pushSteer();
           });
-        });
-        document.querySelectorAll("[data-blend-adopt]").forEach((el) => {
-          el.addEventListener("click", () => {
-            const p = (state.blendsData?.presets || []).find((x) => x.id === el.dataset.blendAdopt);
-            if (p) void adoptVoiceForSarah(p.voiceSpec, p.label, p);
-          });
-        });
+        }
+        const inpTurn = document.getElementById("inp-turn");
+        if (inpTurn) {
+          inpTurn.addEventListener("input", (e) => { state.inputText = e.target.value; });
+          inpTurn.addEventListener("keydown", (e) => { if (e.key === "Enter") void sendTurn(null); });
+        }
+        document.getElementById("btn-send")?.addEventListener("click", () => void sendTurn(null));
+        document.getElementById("btn-mic")?.addEventListener("click", () => void toggleMic());
+        document.getElementById("btn-reset")?.addEventListener("click", () => void resetContext());
 
-        byId("btn-send")?.addEventListener("click", () => {
-          const v = byId("inp-prompt")?.value?.trim();
-          if (v) void sendTurn({ text: v });
-        });
-        byId("inp-prompt")?.addEventListener("input", (e) => { state.promptDraft = e.target.value; });
-        byId("inp-prompt")?.addEventListener("keydown", (e) => {
-          if (e.key === "Enter" && !e.shiftKey) {
-            e.preventDefault();
-            const v = e.target.value.trim();
-            if (v) void sendTurn({ text: v });
-          }
-        });
-        byId("btn-mic")?.addEventListener("click", () => void toggleMic());
-        byId("btn-reset-chat")?.addEventListener("click", async () => {
-          await fetch("/api/reset", { method: "POST" });
-          state.turns = [];
-          showToast("Cleared conversation context");
-        });
-        byId("chk-notes-live")?.addEventListener("change", (e) => { state.applyNotesLive = e.target.checked; });
-        byId("chk-parakeet-wer")?.addEventListener("change", (e) => { state.runParakeetCheck = e.target.checked; });
-
-        document.querySelectorAll("[data-qprompt]").forEach((el) => {
-          el.addEventListener("click", () => void sendTurn({ text: QUICK_PROMPTS[Number(el.dataset.qprompt)] }));
-        });
-        document.querySelectorAll("[data-play-turn]").forEach((el) => {
-          el.addEventListener("click", () => {
-            const t = state.turns[Number(el.dataset.playTurn)];
-            if (t?.audioUrl) void playWavWithDsp(t.audioUrl);
-          });
-        });
-        document.querySelectorAll("[data-play-url]").forEach((el) => {
-          el.addEventListener("click", () => void playWavWithDsp(el.dataset.playUrl));
-        });
-        document.querySelectorAll("[data-rate-good]").forEach((el) => {
-          el.addEventListener("click", () => void saveTurnFeedback(Number(el.dataset.rateGood), "good"));
-        });
-        document.querySelectorAll("[data-rate-bad]").forEach((el) => {
-          el.addEventListener("click", () => void saveTurnFeedback(Number(el.dataset.rateBad), "bad"));
-        });
-        document.querySelectorAll("[data-tag-turn]").forEach((el) => {
-          el.addEventListener("click", () => {
-            const t = state.turns[Number(el.dataset.tagTurn)];
-            const k = el.dataset.tagKey;
-            if (!t) return;
-            t.draftTags = t.draftTags.includes(k) ? t.draftTags.filter((x) => x !== k) : [...t.draftTags, k];
-            render();
-          });
-        });
-        document.querySelectorAll("[data-note-turn]").forEach((el) => {
-          el.addEventListener("input", (e) => { state.turns[Number(el.dataset.noteTurn)].draftNote = e.target.value; });
-        });
-        document.querySelectorAll("[data-rewrite-turn]").forEach((el) => {
-          el.addEventListener("input", (e) => { state.turns[Number(el.dataset.rewriteTurn)].draftRewrite = e.target.value; });
-        });
-        document.querySelectorAll("[data-save-fb]").forEach((el) => {
-          el.addEventListener("click", () => void saveTurnFeedback(Number(el.dataset.saveFb)));
-        });
-
-        byId("sel-lora")?.addEventListener("change", (e) => { state.selectedLoraPath = e.target.value; });
-        byId("rng-lora-scale")?.addEventListener("input", (e) => { state.loraScale = Number(e.target.value); render(); });
-        byId("btn-lora-load")?.addEventListener("click", () => void applyLora("load"));
-        byId("btn-lora-unload")?.addEventListener("click", () => void applyLora("unload"));
-
-        byId("sel-stt-backend")?.addEventListener("change", (e) => { state.sttBackend = e.target.value; });
-        byId("sel-stt-mode")?.addEventListener("change", (e) => { state.sttMode = e.target.value; });
-        byId("sel-tts-engine")?.addEventListener("change", (e) => {
-          state.ttsEngine = e.target.value;
-          state.ttsVoice = state.ttsEngine === "macos-say" ? "Samantha" : "tara";
-          render();
-        });
-        byId("sel-tts-voice")?.addEventListener("change", (e) => { state.ttsVoice = e.target.value; render(); });
-        byId("rng-orpheus-temp")?.addEventListener("input", (e) => { state.orpheusTemp = Number(e.target.value); render(); });
-        byId("rng-orpheus-rep")?.addEventListener("input", (e) => { state.orpheusRepeatPenalty = Number(e.target.value); render(); });
-        document.querySelectorAll("[data-audition]").forEach((el) => {
-          el.addEventListener("click", () => {
-            const pair = EMOTION_AUDITIONS[Number(el.dataset.audition)];
-            if (pair) void auditionOrpheus(pair[1]);
-          });
-        });
-        byId("rng-dsp-speed")?.addEventListener("input", (e) => { state.dsp.playbackRate = Number(e.target.value); render(); });
-        byId("rng-dsp-warmth")?.addEventListener("input", (e) => { state.dsp.warmthDb = Number(e.target.value); render(); });
-        byId("rng-temp")?.addEventListener("input", (e) => { state.temperature = Number(e.target.value); render(); });
-        byId("sel-effort")?.addEventListener("change", (e) => { state.reasoningEffort = e.target.value; });
-        byId("txt-soul")?.addEventListener("input", (e) => { state.systemPrompt = e.target.value; });
-
-        // Blind A/B bindings
-        document.querySelectorAll("[data-ab-qprompt]").forEach((el) => {
-          el.addEventListener("click", () => { state.abPrompt = QUICK_PROMPTS[Number(el.dataset.abQprompt)]; render(); });
-        });
-        byId("inp-ab-prompt")?.addEventListener("input", (e) => { state.abPrompt = e.target.value; });
-        byId("rng-ab-a")?.addEventListener("input", (e) => { state.abScaleA = Number(e.target.value); render(); });
-        byId("rng-ab-b")?.addEventListener("input", (e) => { state.abScaleB = Number(e.target.value); render(); });
-        byId("btn-ab-gen")?.addEventListener("click", () => void generateAbPair());
-        byId("btn-play-a")?.addEventListener("click", () => state.abPair && void playWavWithDsp(state.abPair.takeA.audioUrl));
-        byId("btn-play-b")?.addEventListener("click", () => state.abPair && void playWavWithDsp(state.abPair.takeB.audioUrl));
-        document.querySelectorAll("[data-ab-tag]").forEach((el) => {
-          el.addEventListener("click", () => {
-            const k = el.dataset.abTag;
-            state.abTags = state.abTags.includes(k) ? state.abTags.filter((x) => x !== k) : [...state.abTags, k];
-            render();
-          });
-        });
-        byId("inp-ab-note")?.addEventListener("input", (e) => { state.abNote = e.target.value; });
-        byId("btn-vote-a")?.addEventListener("click", () => void submitAbVote("A"));
-        byId("btn-vote-b")?.addEventListener("click", () => void submitAbVote("B"));
-        byId("btn-vote-tie")?.addEventListener("click", () => void submitAbVote("tie"));
-        byId("btn-vote-bad")?.addEventListener("click", () => void submitAbVote("both_bad"));
-
-        byId("btn-refresh-notes")?.addEventListener("click", () => void loadNotes());
-        byId("btn-run-export")?.addEventListener("click", () => void runPsionicExport());
+        const inpAb = document.getElementById("inp-ab");
+        if (inpAb) {
+          inpAb.addEventListener("input", (e) => { state.abPrompt = e.target.value; });
+          inpAb.addEventListener("keydown", (e) => { if (e.key === "Enter") void generateAbPair(); });
+        }
+        document.getElementById("btn-ab-gen")?.addEventListener("click", () => void generateAbPair());
+        document.getElementById("btn-vote-a")?.addEventListener("click", () => void castAbVote("A"));
+        document.getElementById("btn-vote-b")?.addEventListener("click", () => void castAbVote("B"));
+        document.getElementById("btn-vote-tie")?.addEventListener("click", () => void castAbVote("tie"));
+        document.getElementById("btn-vote-bad")?.addEventListener("click", () => void castAbVote("both_bad"));
       }
 
-      void refreshStatus();
-      void loadBlends();
+      window.addEventListener("keydown", (e) => {
+        if (state.tab !== "judge" || !state.abPair || state.abRevealed) return;
+        if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+        if (e.key === "1") void castAbVote("A");
+        else if (e.key === "2") void castAbVote("B");
+        else if (e.key.toLowerCase() === "r" && state.abPair.takeA?.audioUrl) playAudio(state.abPair.takeA.audioUrl);
+      });
+
       render();
+      void fetchStatus();
     </script>
   </body>
 </html>

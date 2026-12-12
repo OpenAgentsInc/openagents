@@ -2,6 +2,13 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Sarah Local Voice: Human Blind A/B Listening Votes & Studio Voice Actress Capture (`#14637`, `#14639`, 2026-12-12)
+
+All engineering deliverables for Sarah's `$0.00` local Psionic Metal voice loop (`#14635`), Speech Null-Space (`var_keep = 0.85`) residual-stream steering + Voice Gates `V1–V5` (`#14637`), and zero-Python dual-track 48 kHz dataset packer CLI (`scripts/sarah-local-voice/pack-studio-dataset.ts`, `#14639`) are shipped and live-verified on Apple M5 Max (`docs/research/sarah/08-lane5-local-voice-surgery-receipt.md`). Two human-only items remain open:
+
+- [ ] **Blind Human Listening Votes (`#14637`, Gate V6):** Launch `psionic-csm-serve` + `node --experimental-strip-types scripts/sarah-local-voice/server.ts` and record `>= 600` blind pairwise human votes (`1` / `2` keys in the **Judge** tab, `300` votes/round across 2 rounds; `psionic-parakeet --gpu` `WER <= 0.06` pre-filter and K=32 Elo tally are active). *(Optional: download `maya-research/maya1` weights into `~/.openagents/models/maya1-3b` if you also want Candidate B added to the local 3-way bake-off alongside `CSM-1B` and `Orpheus-3B`.)*
+- [ ] **Sarah Studio Voice Actress Capture (`#14639`):** Execute a signed commercial voice-rights & consent agreement with a contracted Sarah voice actress and record `5–8` hours of sample-locked dual-track 48 kHz 24-bit unscripted two-person studio WAVs (`Track 0 = Sarah`, `Track 1 = Partner`, noise gate & breath removal OFF), then run `node --experimental-strip-types scripts/sarah-local-voice/pack-studio-dataset.ts --input-dir <STUDIO_WAVS> --out-dir <PACKED_OUT>`.
+
 ## Mobile push delivery credentials (APNs & Firebase Cloud Messaging, `#14438`, 2026-12-07)
 
 - [ ] iOS (`OpenAgentsAppDelegate` + `aps-environment` + `registerForRemoteNotifications`) and Android (`POST_NOTIFICATIONS` + `OpenAgentsMessagingService` + `MobilePushRegistry`) remote push registration are wired in code and degrade safely when credentials are absent. To enable live remote push delivery on TestFlight and Android release builds:
