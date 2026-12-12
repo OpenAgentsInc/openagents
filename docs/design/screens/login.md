@@ -5,9 +5,10 @@
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
 | Brand home link | `site-brand-home` | Navigates to `/` | Top header left |
-| Projects link | `site-link-projects` | Navigates to public `/p` | Top header nav |
+| Models link | `site-link-models` | Opens `/blog` model release overview | Top header nav |
 | Docs link | `site-link-docs` | Navigates to `/docs` | Top header nav |
 | Pricing link | `site-link-pricing` | Navigates to `/pricing` | Top header nav |
+| Download link | `site-link-download` | Navigates to `/download` | Top header nav |
 | Continue with Google | `login-oauth-google` | Starts Google OAuth login | Auth card top |
 | Continue with Apple | `login-oauth-apple` | Starts Apple OAuth login | Auth card second button |
 | Email address | `login-email-input` | Enters email for 6-digit login code | Auth card form |

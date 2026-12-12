@@ -196,6 +196,8 @@ export const renderMarkdownToHtml = (
 const TOKENS_CSS = [
   `--oa-void:${DARKLIT.void}`,
   `--oa-surface-0:${DARKLIT.surface0}`,
+  `--oa-surface-1:${DARKLIT.surface1}`,
+  `--oa-surface-2:${DARKLIT.surface2}`,
   `--oa-hairline-subtle:${DARKLIT.hairlineSubtle}`,
   `--oa-hairline:${DARKLIT.hairline}`,
   `--oa-hairline-strong:${DARKLIT.hairlineStrong}`,
@@ -207,6 +209,7 @@ const TOKENS_CSS = [
   `--font-mono:${DARKLIT.fontMono}`,
   `--oa-radius-control:${DARKLIT.radiusControl}`,
   `--oa-radius-card:${DARKLIT.radiusCard}`,
+  `--oa-radius-full:9999px`,
   `--oa-ease:cubic-bezier(0.22, 1, 0.36, 1)`,
   `--oa-dur-fast:140ms`
 ].join(";")
@@ -279,7 +282,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   const bodyHtml = renderMarkdownToHtml(page.bodyMarkdown, { statements: layout === "statements" })
   const actions =
     layout === "statements"
-      ? `\n<div class="actions"><a class="primary" href="/">Download</a><a href="/chat">Open in browser</a></div>`
+      ? `\n<div class="actions"><a class="primary" href="/download">Download</a><a href="/chat">Open in browser</a></div>`
       : ""
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",

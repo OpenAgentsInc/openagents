@@ -22,11 +22,16 @@ export interface SiteLink {
 }
 
 export const SITE_NAV_LINKS: ReadonlyArray<SiteLink> = [
-  { label: "Projects", href: "/p", client: true },
+  { label: "Models", href: "/blog", client: true },
   { label: "Docs", href: "/docs" },
   { label: "Pricing", href: "/pricing" },
-  { label: "Log in", href: "/login" }
+  { label: "Download", href: "/download", client: true }
 ]
+
+export const SITE_LOGIN_LINK: SiteLink = {
+  label: "Log in",
+  href: "/login"
+}
 
 export const SITE_FOOTER_LINKS: ReadonlyArray<SiteLink> = [
   { label: "Terms", href: "/terms" },
@@ -46,23 +51,28 @@ export const isCurrentSiteLink = (href: string, path: string): boolean =>
   href === path || (href !== "/" && !href.startsWith("http") && path.startsWith(`${href}/`))
 
 export const SITE_CHROME_CSS = `
-.oa-site-header, .oa-site-footer { box-sizing: border-box; flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 24px; width: 100%; max-width: 1080px; margin: 0 auto; padding: 24px 40px; font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: -0.004em; font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
-.oa-site-footer { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; letter-spacing: 0; }
-.oa-site-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 24px; margin: 0; padding: 0; }
-.oa-site-link, .oa-site-brand { display: inline-flex; align-items: center; min-height: 36px; margin: 0; padding: 0; text-decoration: none; transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1); }
-.oa-site-link { gap: 3px; color: var(--oa-ink-body); font: inherit; }
+.oa-site-header, .oa-site-footer { box-sizing: border-box; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; max-width: 1080px; margin: 0 auto; font-family: var(--font-sans); font-size: 13px; line-height: 18px; font-weight: 400; letter-spacing: -0.004em; font-feature-settings: "cv02" 1, "cv03" 1, "cv04" 1, "cv11" 1; -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscale; }
+.oa-site-header { height: 72px; padding: 8px 40px 0; }
+.oa-site-footer { flex-wrap: wrap; gap: 16px 24px; padding: 24px 40px 44px; color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; letter-spacing: 0; }
+.oa-site-nav-group { display: flex; align-items: center; gap: 20px; }
+.oa-site-nav { display: flex; flex-wrap: wrap; align-items: center; gap: 0 22px; margin: 0; padding: 0; }
+.oa-site-footer .oa-site-nav { gap: 16px 22px; }
+.oa-site-link, .oa-site-brand { display: inline-flex; align-items: center; margin: 0; padding: 0; text-decoration: none; white-space: nowrap; transition: color 140ms cubic-bezier(0.22, 1, 0.36, 1); }
+.oa-site-link { gap: 3px; color: var(--oa-ink-muted); font-size: 13px; line-height: 18px; font-weight: 400; }
 .oa-site-link-ext { display: block; flex: none; opacity: 0.72; transition: transform 140ms cubic-bezier(0.22, 1, 0.36, 1), opacity 140ms cubic-bezier(0.22, 1, 0.36, 1); }
 .oa-site-link:hover .oa-site-link-ext, .oa-site-link:focus-visible .oa-site-link-ext { opacity: 1; transform: translate(1px, -1px); }
-.oa-site-footer .oa-site-link { color: var(--oa-ink-muted); }
 .oa-site-link:hover, .oa-site-link:focus-visible, .oa-site-link[aria-current="page"] { color: var(--oa-ink-primary); }
-.oa-site-brand { gap: 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
+.oa-site-login-btn { display: inline-flex; align-items: center; justify-content: center; height: 32px; padding: 0 14px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-full); background: var(--oa-surface-1); color: var(--oa-ink-primary); font-size: 13px; font-weight: 500; line-height: 18px; text-decoration: none; white-space: nowrap; transition: border-color 140ms cubic-bezier(0.22, 1, 0.36, 1), background-color 140ms cubic-bezier(0.22, 1, 0.36, 1); }
+.oa-site-login-btn:hover, .oa-site-login-btn:focus-visible { border-color: var(--oa-hairline-strong); background: var(--oa-surface-2); }
+.oa-site-brand { gap: 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 20px; font-weight: 500; letter-spacing: -0.015em; }
 .oa-site-brand svg { display: block; flex: none; width: ${SITE_MARK_SIZE}px; height: ${SITE_MARK_SIZE}px; }
-@media (max-width: 720px) {
-  .oa-site-header, .oa-site-footer { padding: 16px 24px; }
-  .oa-site-nav { gap: 0 16px; }
+@media (max-width: 840px) {
+  .oa-site-header { padding: 8px 24px 0; }
+  .oa-site-header .oa-site-nav { display: none; }
+  .oa-site-footer { padding: 24px 24px 36px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .oa-site-link, .oa-site-brand { transition: none; }
+  .oa-site-link, .oa-site-brand, .oa-site-login-btn { transition: none; }
 }
 `
 
@@ -78,11 +88,19 @@ const linkHtml = (link: SiteLink, path: string): string =>
   (isCurrentSiteLink(link.href, path) ? ` aria-current="page"` : "") +
   `><span>${link.label}</span>${link.external ? EXTERNAL_ARROW_SVG : ""}</a>`
 
-/** The header as a string. `markSvg` is the 16 px glyph from the kit's mark module. */
+const loginButtonHtml = (path: string): string =>
+  isCurrentSiteLink(SITE_LOGIN_LINK.href, path)
+    ? `<span class="oa-site-login-btn" aria-current="page">${SITE_LOGIN_LINK.label}</span>`
+    : `<a class="oa-site-login-btn" href="${escapeAttr(SITE_LOGIN_LINK.href)}">${SITE_LOGIN_LINK.label}</a>`
+
+/** The header as a string. `markSvg` is the 20 px glyph from the kit's mark module. */
 export const siteHeaderHtml = (path: string, markSvg: string): string =>
   `<header class="oa-site-header">` +
   `<a class="oa-site-brand" href="/" aria-label="${SITE_NAME} home">${markSvg}<span>${SITE_NAME}</span></a>` +
+  `<div class="oa-site-nav-group">` +
   `<nav class="oa-site-nav" aria-label="Primary">${SITE_NAV_LINKS.map((link) => linkHtml(link, path)).join("")}</nav>` +
+  loginButtonHtml(path) +
+  `</div>` +
   `</header>`
 
 export const siteFooterHtml = (path: string): string =>

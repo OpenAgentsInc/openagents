@@ -3,6 +3,7 @@ import {
   isCurrentSiteLink,
   SITE_COPYRIGHT,
   SITE_FOOTER_LINKS,
+  SITE_LOGIN_LINK,
   SITE_MARK_SIZE,
   SITE_MARK_STROKE_PX,
   SITE_NAME,
@@ -50,6 +51,25 @@ const siteLink = <Msg>(h: Html.H<Msg>, link: SiteLink, path: string) => {
     .children(link.label)
 }
 
+const siteLoginButton = <Msg>(h: Html.H<Msg>, path: string) => {
+  const current = isCurrentSiteLink(SITE_LOGIN_LINK.href, path)
+  const testId = "site-link-log-in"
+  if (current) {
+    return h.span
+      .class("oa-site-login-btn")
+      .attrs({ "aria-current": "page", "data-testid": testId })
+      .children(SITE_LOGIN_LINK.label)
+  }
+  return h.a
+    .class("oa-site-login-btn")
+    .attrs({
+      href: SITE_LOGIN_LINK.href,
+      "data-native-nav": "true",
+      "data-testid": testId
+    })
+    .children(SITE_LOGIN_LINK.label)
+}
+
 /** `path` is the page's own path, which marks its navigation item as current. */
 export const SiteHeader = <Msg>(h: Html.H<Msg>, path: string) =>
   h.header.class("oa-site-header").children(
@@ -70,10 +90,13 @@ export const SiteHeader = <Msg>(h: Html.H<Msg>, path: string) =>
         }),
         h.span(SITE_NAME)
       ),
-    h.nav
-      .class("oa-site-nav")
-      .attrs({ "aria-label": "Primary" })
-      .children(...SITE_NAV_LINKS.map((link) => siteLink(h, link, path)))
+    h.div.class("oa-site-nav-group").children(
+      h.nav
+        .class("oa-site-nav")
+        .attrs({ "aria-label": "Primary" })
+        .children(...SITE_NAV_LINKS.map((link) => siteLink(h, link, path))),
+      siteLoginButton(h, path)
+    )
   )
 
 export const SiteFooter = <Msg>(h: Html.H<Msg>, path: string) =>
