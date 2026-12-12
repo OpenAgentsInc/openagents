@@ -132,8 +132,6 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
             // The Attention page is gone. Asks show in their thread.
             url.pathname === "/attention" ||
             url.pathname.startsWith("/attention/") ||
-            url.pathname === "/models" ||
-            url.pathname.startsWith("/models/") ||
             url.pathname === "/pull-requests" ||
             url.pathname.startsWith("/pull-requests/") ||
             url.pathname === "/issues" ||
