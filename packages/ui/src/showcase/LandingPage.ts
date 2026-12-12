@@ -10,7 +10,6 @@ import {
 import { BentoGrid } from "../BentoGrid.ts"
 import { ExternalLink } from "../ExternalLink.ts"
 import { Icon, type IconName } from "../Icon.ts"
-import { InlinePair } from "../InlinePair.ts"
 import { OpenAgentsMark, strokeForPx } from "../icons/index.ts"
 
 export interface LandingLink {
@@ -19,11 +18,6 @@ export interface LandingLink {
   readonly external?: boolean | undefined
   readonly native?: boolean | undefined
   readonly testId?: string | undefined
-}
-
-export interface LandingStatement {
-  readonly primary: string
-  readonly muted: string
 }
 
 export interface LandingAnnouncement {
@@ -84,26 +78,14 @@ export interface LandingPageOptions<Msg> {
   readonly secondaryCtaNative?: boolean | undefined
   readonly announcement?: LandingAnnouncement | undefined
   readonly releasePill?: LandingReleasePill | undefined
-  readonly statements?: ReadonlyArray<LandingStatement> | undefined
   readonly bento?: LandingBentoSection | undefined
   readonly footerCopy: string
   readonly footerLinks: ReadonlyArray<LandingLink>
   readonly navAriaLabel: string
-  readonly capabilitiesAriaLabel: string
   readonly footerAriaLabel: string
   readonly standalone?: boolean | undefined
   readonly testId?: string | undefined
   readonly onAction?: ((name: string) => Msg) | undefined
-}
-
-const SPLINE_ROW = 44
-const SPLINE_WIDTH = 168
-
-const statementSplinePath = (index: number, count: number): string => {
-  const mid = (count * SPLINE_ROW) / 2
-  const y = index * SPLINE_ROW + SPLINE_ROW / 2
-  const bend = SPLINE_WIDTH / 2
-  return `M0 ${mid}C${bend} ${mid} ${bend} ${y} ${SPLINE_WIDTH} ${y}`
 }
 
 const slugify = (label: string): string =>
@@ -221,11 +203,9 @@ export const LandingFooter = <Msg>(h: Html.H<Msg>, options: LandingFooterOptions
 
 /**
  * Edge-to-edge Darklit landing page with a left-brand right-nav header,
- * left-aligned editorial hero, OpenAgents Bezier spline fan, and quiet footer.
+ * left-aligned editorial hero, asymmetric BentoGrid showcase, and quiet footer.
  */
 export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg>) => {
-  const statements = options.statements ?? []
-  const splineHeight = statements.length * SPLINE_ROW
   const onAction = options.onAction
 
   const bindClick = <E extends ReturnType<typeof h.a.class>>(el: E, actionName: string) =>
@@ -304,42 +284,6 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             )
           )
         ),
-        statements.length > 0
-          ? h.section
-              .class("oa-landing-container oa-landing-spline-band")
-              .attrs({ "aria-label": options.capabilitiesAriaLabel, "data-testid": "landing-capabilities" })
-              .children(
-                h.div.class("oa-landing-features").children(
-                  h.div.class("oa-landing-spline").attrs({ "aria-hidden": "true" }).children(
-                    h.div.class("oa-landing-tile").children(
-                      OpenAgentsMark(h, { variant: "tile", size: 64, className: "oa-landing-tile-svg" })
-                    ),
-                    h.svg
-                      .class("oa-landing-spline-svg")
-                      .attrs({
-                        viewBox: `0 0 ${SPLINE_WIDTH} ${splineHeight}`,
-                        width: String(SPLINE_WIDTH),
-                        height: String(splineHeight),
-                        fill: "none"
-                      })
-                      .children(
-                        ...statements.map((_, index) =>
-                          h.path.key(String(index)).attrs({
-                            d: statementSplinePath(index, statements.length)
-                          })
-                        )
-                      )
-                  ),
-                  h.ul.class("oa-landing-statements").children(
-                    ...statements.map((item) =>
-                      h.li.key(item.primary).children(
-                        InlinePair(h, { primary: item.primary, muted: item.muted, size: "body" })
-                      )
-                    )
-                  )
-                )
-              )
-          : null,
         options.bento !== undefined && options.bento.cards.length > 0
           ? h.div
               .class("oa-landing-container oa-landing-bento-band")

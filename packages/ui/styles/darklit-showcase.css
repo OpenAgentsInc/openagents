@@ -483,8 +483,8 @@
     justify-content: center;
   }
   .oa-landing-hero {
-    padding-top: 88px;
-    padding-bottom: 84px;
+    padding-top: 72px;
+    padding-bottom: 56px;
   }
   .oa-landing-headline {
     max-width: 720px;
@@ -590,61 +590,12 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
-  .oa-landing-spline-band {
-    padding-top: 0;
-    padding-bottom: 72px;
-  }
   .oa-landing-bento-band {
     padding-top: 0;
     padding-bottom: 96px;
   }
   .oa-landing-bento-band .oa-bento-section {
     padding: 0;
-  }
-  .oa-landing-features {
-    display: flex;
-    align-items: center;
-    gap: 24px;
-    padding-top: 8px;
-  }
-  .oa-landing-spline {
-    display: flex;
-    align-items: center;
-    flex: none;
-  }
-  .oa-landing-tile {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    width: 60px;
-    height: 60px;
-    flex: none;
-  }
-  .oa-landing-tile-svg {
-    display: block;
-    width: 60px;
-    height: 60px;
-  }
-  .oa-landing-spline-svg {
-    display: block;
-    flex: none;
-  }
-  .oa-landing-spline-svg path {
-    stroke: var(--oa-hairline-strong);
-    stroke-width: 1;
-    fill: none;
-  }
-  .oa-landing-statements {
-    display: flex;
-    flex-direction: column;
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .oa-landing-statements > li {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
   }
   .oa-landing-footer {
     padding-bottom: 8px;
@@ -688,32 +639,6 @@
     .oa-landing-subhead {
       font-size: 17px;
       line-height: 26px;
-    }
-    .oa-landing-features {
-      flex-direction: column;
-      align-items: flex-start;
-      gap: 20px;
-      padding-top: 20px;
-    }
-    .oa-landing-spline-svg {
-      display: none;
-    }
-    .oa-landing-statements {
-      width: 100%;
-      gap: 10px;
-    }
-    .oa-landing-statements > li {
-      min-height: 0;
-    }
-    .oa-landing-statements .oa-inline-pair {
-      flex-wrap: wrap;
-      white-space: normal;
-      overflow: visible;
-    }
-    .oa-landing-statements .oa-inline-pair-muted {
-      white-space: normal;
-      overflow: visible;
-      text-overflow: clip;
     }
   }
 

@@ -8,12 +8,6 @@ const NAV_LINKS = [
   { label: "Download", href: "/download" }
 ] as const
 
-const STATEMENTS = [
-  { primary: "Models", muted: "open weights, 1M context" },
-  { primary: "Inference", muted: "private cloud or local" },
-  { primary: "Agents", muted: "desktop, web, and API" }
-] as const
-
 const BENTO = {
   eyebrow: "Platform",
   heading: "Models, inference, and agents",
@@ -95,7 +89,6 @@ export default defineStories({
   args: {
     headline: control.text("Open frontier intelligence"),
     subhead: control.text("OpenAgents builds open models, fast inference, and coding agents."),
-    showSpline: control.boolean(true),
     showAnnouncement: control.boolean(false)
   },
   render: (h, args, ctx) =>
@@ -125,12 +118,10 @@ export default defineStories({
           label: "Introducing Psionic Qwen 4 Abliterated",
           href: "/blog/introducing-psionic-qwen-4-abliterated"
         },
-        statements: args.showSpline ? STATEMENTS : [],
         bento: BENTO,
         footerCopy: "© 2026 OpenAgents, Inc.",
         footerLinks: FOOTER_LINKS,
         navAriaLabel: "Primary",
-        capabilitiesAriaLabel: "Capabilities",
         footerAriaLabel: "Footer",
         onAction: (name) => ctx.action(name)
       })
@@ -141,8 +132,7 @@ export default defineStories({
     },
     WithAnnouncement: {
       args: {
-        showAnnouncement: true,
-        showSpline: true
+        showAnnouncement: true
       }
     }
   },

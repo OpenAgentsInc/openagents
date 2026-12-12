@@ -22,11 +22,6 @@
     "label": "Introducing Psionic Qwen 4 Abliterated",
     "href": "/blog/introducing-psionic-qwen-4-abliterated"
   },
-  "statements": [
-    { "primary": "Models", "muted": "open weights, 1M context" },
-    { "primary": "Inference", "muted": "private cloud or local" },
-    { "primary": "Agents", "muted": "desktop, web, and API" }
-  ],
   "bento": {
     "eyebrow": "Platform",
     "heading": "Models, inference, and agents",
@@ -113,6 +108,5 @@
     { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true }
   ],
   "navAriaLabel": "Primary",
-  "capabilitiesAriaLabel": "Capabilities",
   "footerAriaLabel": "Footer"
 }
