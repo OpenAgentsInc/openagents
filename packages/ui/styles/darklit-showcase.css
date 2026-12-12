@@ -1472,12 +1472,19 @@
   .oa-pg-thinking-body {
     margin: 6px 0 0;
     color: var(--oa-ink-muted);
+    white-space: pre-wrap;
   }
   .oa-pg-turn-text {
     color: var(--oa-ink-body);
     font-size: 14px;
     line-height: 22px;
     white-space: pre-wrap;
+  }
+  .oa-pg-turn-markdown {
+    min-width: 0;
+    font-size: 14px;
+    line-height: 22px;
+    overflow-wrap: break-word;
   }
   .oa-pg-turn[data-role="user"] .oa-pg-turn-text {
     color: var(--oa-ink-primary);

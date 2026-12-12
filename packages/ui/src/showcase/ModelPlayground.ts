@@ -5,6 +5,7 @@ import { CodeBlock } from "../CodeBlock.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import { OpenAgentsMark } from "../icons/brand-marks.ts"
 import { strokeForPx } from "../icons/openagents-mark.ts"
+import { MarkdownView } from "../Markdown.ts"
 import { SegmentedControl } from "../SegmentedControl.ts"
 import { Switch } from "../Switch.ts"
 
@@ -512,7 +513,16 @@ export const ModelPlaygroundView = <Msg>(
                         : null,
                       showWaiting
                         ? h.div.class("oa-pg-turn-streaming").children("Generating…")
-                        : h.div.class("oa-pg-turn-text").children(turn.text)
+                        : turn.role === "assistant"
+                          ? turn.text.length > 0
+                            ? MarkdownView(h, {
+                                content: turn.text,
+                                className: "oa-pg-turn-markdown",
+                                streaming: turnStreaming,
+                                copyKey: `pg-${turn.id}`
+                              })
+                            : null
+                          : h.div.class("oa-pg-turn-text").children(turn.text)
                     )
                 })
               )
