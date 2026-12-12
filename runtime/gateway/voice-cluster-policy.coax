@@ -1,0 +1,344 @@
+// #authority Co-Located Production WebSocket Voice Cluster Policy (IE-15 — openagents#14649)
+//
+// Enforces Inference Engineering Ch. 6.1-6.4 invariants:
+//   1. Same-Zone Co-Location Law: STT + LLM + TTS must share the exact same GCP zone with
+//      intra-zone RTT <= 2 ms.
+//   2. Atomic 3-Stage Tuple Failover: if any stage breaches health (unhealthy, STT P95 > 200 ms,
+//      TTS TTFB P95 > 150 ms, or 5xx > 1% = 100 bps), the entire 3-stage tuple fails over
+//      atomically to a healthy co-located standby zone (never cross-zone split-brain).
+//   3. 15 ms Dynamic Codec Micro-Batching & WebSocket Concurrency Ceiling: enforces
+//      batch_wait_ms <= 15 ms, max_batch = 8, TTS segment length <= 30 s, and active WebSocket
+//      lock below the empirically verified real-time batch ceiling before scale-out.
+//   4. < 10 ms Full-Duplex Barge-In Cancellation: requires monotonic cancel token propagation
+//      to both LLM and TTS streams within < 10 ms.
+//   5. Long-File ASR Hallucination Guard: detects runaway WPM (> 320) or compression ratio
+//      (> 2.40x) and directs bounded high-temp / re-chunk retries.
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/gateway/voice-cluster-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/gateway/voice-cluster-policy.coax
+
+#authority;
+
+VC_MAX_CROSS_ZONE_RTT_MS       :: 2;
+VC_STT_P95_BUDGET_MS           :: 200;
+VC_TTS_TTFB_P95_BUDGET_MS      :: 150;
+VC_E2E_TURN_BUDGET_MS          :: 700;
+VC_MAX_5XX_BPS                 :: 100; // 1.00%
+VC_BPS_SCALE                   :: 10000;
+VC_TTS_BATCH_WAIT_MAX_MS       :: 15;
+VC_TTS_MAX_BATCH               :: 8;
+VC_TTS_MAX_SEGMENT_MS          :: 30000;
+VC_TTS_MIN_TOK_PER_SEC         :: 90;
+VC_MAX_WS_CEILING              :: 256;
+VC_BARGE_IN_MAX_MS             :: 10;
+VC_HALLUCINATION_MAX_WPM       :: 320;
+VC_HALLUCINATION_MAX_COMP_X100 :: 240;
+VC_ASR_MAX_RETRY_CAP           :: 8;
+
+// Verdict codes
+VC_ADMIT_OK                 :: 0;
+VC_REFUSE_INVALID_ARG       :: 1;
+VC_REFUSE_CROSS_ZONE        :: 2;
+VC_REFUSE_RTT_BUDGET        :: 3;
+VC_REFUSE_UNHEALTHY         :: 4;
+VC_REFUSE_STT_SLA           :: 5;
+VC_REFUSE_TTS_SLA           :: 6;
+VC_REFUSE_ERROR_RATE        :: 7;
+VC_REFUSE_SEGMENT_TOO_LONG  :: 8;
+VC_REFUSE_WS_CEILING        :: 9;
+VC_REFUSE_BATCH_WINDOW      :: 10;
+VC_BARGE_STALE_TOKEN        :: 11;
+VC_BARGE_PARTIAL_CANCEL     :: 12;
+VC_BARGE_BUDGET_BREACH      :: 13;
+
+// Atomic 3-stage tuple selection
+VC_TUPLE_NONE               :: -1;
+VC_TUPLE_PRIMARY            :: 0;
+VC_TUPLE_STANDBY            :: 1;
+
+// Micro-batch flush action (distinct from VC_REFUSE_* codes 1..13)
+VC_BATCH_ACCUMULATE         :: 0;
+VC_BATCH_FLUSH_NOW          :: 100;
+
+// Long-file ASR hallucination action (distinct from VC_REFUSE_* codes 1..13)
+VC_ASR_ACCEPT               :: 0;
+VC_ASR_RETRY_RECHUNK        :: 201;
+VC_ASR_FAIL_HALLUCINATION   :: 202;
+
+#test "same-zone co-location law enforces identical zone IDs and <= 2 ms intra-zone RTT" {
+  #assert vc_colocation_verdict(1, 1, 1, 0, 0) == VC_ADMIT_OK;
+  #assert vc_colocation_verdict(10, 10, 10, 2, 2) == VC_ADMIT_OK;
+  #assert vc_colocation_verdict(1, 1, 1, 1, 2) == VC_ADMIT_OK;
+  #assert vc_colocation_verdict(1, 1, 1, 2, 1) == VC_ADMIT_OK;
+
+  // Invalid zone IDs or negative RTTs
+  #assert vc_colocation_verdict(0, 1, 1, 1, 1) == VC_REFUSE_INVALID_ARG;
+  #assert vc_colocation_verdict(1, 0, 1, 1, 1) == VC_REFUSE_INVALID_ARG;
+  #assert vc_colocation_verdict(1, 1, 0, 1, 1) == VC_REFUSE_INVALID_ARG;
+  #assert vc_colocation_verdict(-1, -1, -1, 1, 1) == VC_REFUSE_INVALID_ARG;
+  #assert vc_colocation_verdict(1, 1, 1, -1, 0) == VC_REFUSE_INVALID_ARG;
+  #assert vc_colocation_verdict(1, 1, 1, 0, -1) == VC_REFUSE_INVALID_ARG;
+
+  // Cross-zone splits refused
+  #assert vc_colocation_verdict(1, 2, 2, 0, 0) == VC_REFUSE_CROSS_ZONE;
+  #assert vc_colocation_verdict(1, 2, 1, 0, 0) == VC_REFUSE_CROSS_ZONE;
+  #assert vc_colocation_verdict(1, 1, 2, 0, 0) == VC_REFUSE_CROSS_ZONE;
+
+  // Intra-zone RTT > 2 ms refused
+  #assert vc_colocation_verdict(1, 1, 1, 3, 0) == VC_REFUSE_RTT_BUDGET;
+  #assert vc_colocation_verdict(1, 1, 1, 0, 3) == VC_REFUSE_RTT_BUDGET;
+  #assert vc_colocation_verdict(1, 1, 1, 3, 3) == VC_REFUSE_RTT_BUDGET;
+}
+
+#forall "cross-zone or >2 ms RTT never admits co-location" z1: 0..<3, z2: 0..<3, z3: 0..<3, r1: -1..<4, r2: -1..<4 {
+  v := vc_colocation_verdict(z1, z2, z3, r1, r2);
+  if z1 <= 0 || z2 <= 0 || z3 <= 0 || r1 < 0 || r2 < 0 {
+    #assert v == VC_REFUSE_INVALID_ARG;
+  } else if z1 != z2 || z2 != z3 {
+    #assert v == VC_REFUSE_CROSS_ZONE;
+  } else if r1 > VC_MAX_CROSS_ZONE_RTT_MS || r2 > VC_MAX_CROSS_ZONE_RTT_MS {
+    #assert v == VC_REFUSE_RTT_BUDGET;
+  } else {
+    #assert v == VC_ADMIT_OK;
+  }
+}
+
+vc_colocation_verdict :: (
+  stt_zone_id: int,
+  llm_zone_id: int,
+  tts_zone_id: int,
+  stt_llm_rtt_ms: int,
+  llm_tts_rtt_ms: int
+) -> int #export_c #effects(all) {
+  if stt_zone_id <= 0 || llm_zone_id <= 0 || tts_zone_id <= 0 || stt_llm_rtt_ms < 0 || llm_tts_rtt_ms < 0 {
+    return VC_REFUSE_INVALID_ARG;
+  }
+  if stt_zone_id != llm_zone_id || llm_zone_id != tts_zone_id {
+    return VC_REFUSE_CROSS_ZONE;
+  }
+  if stt_llm_rtt_ms > VC_MAX_CROSS_ZONE_RTT_MS || llm_tts_rtt_ms > VC_MAX_CROSS_ZONE_RTT_MS {
+    return VC_REFUSE_RTT_BUDGET;
+  }
+  return VC_ADMIT_OK;
+}
+
+#test "stage health gate enforces STT <= 200 ms, TTS TTFB <= 150 ms, and 5xx <= 1%" {
+  #assert vc_stage_health_verdict(true, 0, 0, 0) == VC_ADMIT_OK;
+  #assert vc_stage_health_verdict(true, 200, 150, 100) == VC_ADMIT_OK;
+  #assert vc_stage_health_verdict(true, 180, 120, 50) == VC_ADMIT_OK;
+
+  // Invalid bounds
+  #assert vc_stage_health_verdict(true, -1, 100, 0) == VC_REFUSE_INVALID_ARG;
+  #assert vc_stage_health_verdict(true, 100, -1, 0) == VC_REFUSE_INVALID_ARG;
+  #assert vc_stage_health_verdict(true, 100, 100, -1) == VC_REFUSE_INVALID_ARG;
+  #assert vc_stage_health_verdict(true, 100, 100, 10001) == VC_REFUSE_INVALID_ARG;
+  #assert vc_stage_health_verdict(true, 100, 100, 10000) == VC_REFUSE_ERROR_RATE;
+
+  // Health & SLA breaches
+  #assert vc_stage_health_verdict(false, 10, 10, 0) == VC_REFUSE_UNHEALTHY;
+  #assert vc_stage_health_verdict(true, 201, 150, 100) == VC_REFUSE_STT_SLA;
+  #assert vc_stage_health_verdict(true, 200, 151, 100) == VC_REFUSE_TTS_SLA;
+  #assert vc_stage_health_verdict(true, 200, 150, 101) == VC_REFUSE_ERROR_RATE;
+}
+
+vc_stage_health_verdict :: (
+  healthy: bool,
+  stt_p95_ms: int,
+  tts_ttfb_p95_ms: int,
+  err_5xx_bps: int
+) -> int #export_c #effects(all) {
+  if stt_p95_ms < 0 || tts_ttfb_p95_ms < 0 || err_5xx_bps < 0 || err_5xx_bps > VC_BPS_SCALE {
+    return VC_REFUSE_INVALID_ARG;
+  }
+  if !healthy { return VC_REFUSE_UNHEALTHY; }
+  if stt_p95_ms > VC_STT_P95_BUDGET_MS { return VC_REFUSE_STT_SLA; }
+  if tts_ttfb_p95_ms > VC_TTS_TTFB_P95_BUDGET_MS { return VC_REFUSE_TTS_SLA; }
+  if err_5xx_bps > VC_MAX_5XX_BPS { return VC_REFUSE_ERROR_RATE; }
+  return VC_ADMIT_OK;
+}
+
+#test "atomic 3-stage tuple failover never splits STT/LLM/TTS across zones" {
+  #assert vc_select_atomic_tuple(true, true, true, true, true, true, true, true) == VC_TUPLE_PRIMARY;
+  #assert vc_select_atomic_tuple(true, true, true, true, false, false, false, false) == VC_TUPLE_PRIMARY;
+
+  // Any single primary failure fails over the ENTIRE 3-stage tuple to standby
+  #assert vc_select_atomic_tuple(false, true, true, true, true, true, true, true) == VC_TUPLE_STANDBY;
+  #assert vc_select_atomic_tuple(true, false, true, true, true, true, true, true) == VC_TUPLE_STANDBY;
+  #assert vc_select_atomic_tuple(true, true, false, true, true, true, true, true) == VC_TUPLE_STANDBY;
+  #assert vc_select_atomic_tuple(true, true, true, false, true, true, true, true) == VC_TUPLE_STANDBY;
+
+  // Any standby failure when primary is unhealthy fails closed (VC_TUPLE_NONE)
+  #assert vc_select_atomic_tuple(true, false, true, true, false, true, true, true) == VC_TUPLE_NONE;
+  #assert vc_select_atomic_tuple(true, false, true, true, true, false, true, true) == VC_TUPLE_NONE;
+  #assert vc_select_atomic_tuple(true, false, true, true, true, true, false, true) == VC_TUPLE_NONE;
+  #assert vc_select_atomic_tuple(true, false, true, true, true, true, true, false) == VC_TUPLE_NONE;
+}
+
+#forall "atomic tuple selection exhaustively refuses partial tuples" pc: bool, ps: bool, pl: bool, pt: bool, sc: bool, ss: bool, sl: bool, st: bool {
+  sel := vc_select_atomic_tuple(pc, ps, pl, pt, sc, ss, sl, st);
+  p_ok := pc && ps && pl && pt;
+  s_ok := sc && ss && sl && st;
+  if p_ok {
+    #assert sel == VC_TUPLE_PRIMARY;
+  } else if s_ok {
+    #assert sel == VC_TUPLE_STANDBY;
+  } else {
+    #assert sel == VC_TUPLE_NONE;
+  }
+}
+
+vc_select_atomic_tuple :: (
+  primary_coloc_ok: bool,
+  primary_stt_ok: bool,
+  primary_llm_ok: bool,
+  primary_tts_ok: bool,
+  standby_coloc_ok: bool,
+  standby_stt_ok: bool,
+  standby_llm_ok: bool,
+  standby_tts_ok: bool
+) -> int #export_c #effects(all) {
+  if primary_coloc_ok && primary_stt_ok && primary_llm_ok && primary_tts_ok {
+    return VC_TUPLE_PRIMARY;
+  }
+  if standby_coloc_ok && standby_stt_ok && standby_llm_ok && standby_tts_ok {
+    return VC_TUPLE_STANDBY;
+  }
+  return VC_TUPLE_NONE;
+}
+
+#test "15 ms codec micro-batching enforces <= 15 ms window, max_batch = 8, <= 30 s segment, and WS ceiling lock" {
+  // Batch sizing
+  #assert vc_tts_microbatch_size(-1) == -1;
+  #assert vc_tts_microbatch_size(0) == 0;
+  #assert vc_tts_microbatch_size(1) == 1;
+  #assert vc_tts_microbatch_size(7) == 7;
+  #assert vc_tts_microbatch_size(8) == 8;
+  #assert vc_tts_microbatch_size(9) == 8;
+  #assert vc_tts_microbatch_size(64) == 8;
+
+  // Admission + flush action
+  #assert vc_tts_microbatch_admit(0, 0, 0, 1, 1) == VC_BATCH_ACCUMULATE;
+  #assert vc_tts_microbatch_admit(7, 14, 15, 16, 30000) == VC_BATCH_ACCUMULATE;
+  #assert vc_tts_microbatch_admit(8, 0, 15, 16, 1000) == VC_BATCH_FLUSH_NOW;
+  #assert vc_tts_microbatch_admit(1, 15, 0, 256, 30000) == VC_BATCH_FLUSH_NOW;
+  #assert vc_tts_microbatch_admit(0, 15, 0, 16, 1000) == VC_BATCH_ACCUMULATE;
+
+  // Refusals
+  #assert vc_tts_microbatch_admit(-1, 0, 0, 16, 1000) == VC_REFUSE_INVALID_ARG;
+  #assert vc_tts_microbatch_admit(1, -1, 0, 16, 1000) == VC_REFUSE_INVALID_ARG;
+  #assert vc_tts_microbatch_admit(1, 0, -1, 16, 1000) == VC_REFUSE_INVALID_ARG;
+  #assert vc_tts_microbatch_admit(1, 0, 0, 0, 1000) == VC_REFUSE_INVALID_ARG;
+  #assert vc_tts_microbatch_admit(1, 0, 0, 257, 1000) == VC_REFUSE_INVALID_ARG;
+  #assert vc_tts_microbatch_admit(1, 0, 0, 16, 0) == VC_REFUSE_INVALID_ARG;
+
+  #assert vc_tts_microbatch_admit(1, 0, 0, 16, 30001) == VC_REFUSE_SEGMENT_TOO_LONG;
+  #assert vc_tts_microbatch_admit(1, 0, 16, 16, 1000) == VC_REFUSE_WS_CEILING;
+  #assert vc_tts_microbatch_admit(1, 0, 17, 16, 1000) == VC_REFUSE_WS_CEILING;
+  #assert vc_tts_microbatch_admit(1, 16, 0, 16, 1000) == VC_REFUSE_BATCH_WINDOW;
+}
+
+vc_tts_microbatch_size :: (queued_streams: int) -> int #export_c #effects(all) {
+  if queued_streams < 0 { return -1; }
+  // At queued_streams == VC_TTS_MAX_BATCH both branches return VC_TTS_MAX_BATCH.
+  if queued_streams > VC_TTS_MAX_BATCH { return VC_TTS_MAX_BATCH; } // mutant: equivalent
+  return queued_streams;
+}
+
+vc_tts_microbatch_admit :: (
+  queued_streams: int,
+  batch_wait_ms: int,
+  active_ws: int,
+  ws_ceiling: int,
+  segment_ms: int
+) -> int #export_c #effects(all) {
+  if queued_streams < 0 || batch_wait_ms < 0 || active_ws < 0 ||
+     ws_ceiling < 1 || ws_ceiling > VC_MAX_WS_CEILING || segment_ms < 1 {
+    return VC_REFUSE_INVALID_ARG;
+  }
+  if segment_ms > VC_TTS_MAX_SEGMENT_MS { return VC_REFUSE_SEGMENT_TOO_LONG; }
+  if active_ws >= ws_ceiling { return VC_REFUSE_WS_CEILING; }
+  if batch_wait_ms > VC_TTS_BATCH_WAIT_MAX_MS { return VC_REFUSE_BATCH_WINDOW; }
+  if queued_streams >= VC_TTS_MAX_BATCH || (queued_streams > 0 && batch_wait_ms == VC_TTS_BATCH_WAIT_MAX_MS) {
+    return VC_BATCH_FLUSH_NOW;
+  }
+  return VC_BATCH_ACCUMULATE;
+}
+
+#test "barge-in cancellation requires monotonic token, both LLM+TTS cancelled, and < 10 ms propagation" {
+  #assert vc_barge_in_verdict(1, 1, true, true, 0) == VC_ADMIT_OK;
+  #assert vc_barge_in_verdict(5, 3, true, true, 9) == VC_ADMIT_OK;
+
+  // Invalid bounds
+  #assert vc_barge_in_verdict(0, 1, true, true, 1) == VC_REFUSE_INVALID_ARG;
+  #assert vc_barge_in_verdict(1, 0, true, true, 1) == VC_REFUSE_INVALID_ARG;
+  #assert vc_barge_in_verdict(1, 1, true, true, -1) == VC_REFUSE_INVALID_ARG;
+
+  // Stale cancel token
+  #assert vc_barge_in_verdict(2, 3, true, true, 1) == VC_BARGE_STALE_TOKEN;
+
+  // Partial cancellation (only LLM or only TTS aborted)
+  #assert vc_barge_in_verdict(3, 3, false, true, 1) == VC_BARGE_PARTIAL_CANCEL;
+  #assert vc_barge_in_verdict(3, 3, true, false, 1) == VC_BARGE_PARTIAL_CANCEL;
+
+  // >= 10 ms propagation breaches < 10 ms budget
+  #assert vc_barge_in_verdict(3, 3, true, true, 10) == VC_BARGE_BUDGET_BREACH;
+  #assert vc_barge_in_verdict(3, 3, true, true, 25) == VC_BARGE_BUDGET_BREACH;
+}
+
+vc_barge_in_verdict :: (
+  cancel_token_seq: int,
+  active_turn_seq: int,
+  llm_cancelled: bool,
+  tts_cancelled: bool,
+  propagation_ms: int
+) -> int #export_c #effects(all) {
+  if cancel_token_seq < 1 || active_turn_seq < 1 || propagation_ms < 0 {
+    return VC_REFUSE_INVALID_ARG;
+  }
+  if cancel_token_seq < active_turn_seq { return VC_BARGE_STALE_TOKEN; }
+  if !llm_cancelled || !tts_cancelled { return VC_BARGE_PARTIAL_CANCEL; }
+  if propagation_ms >= VC_BARGE_IN_MAX_MS { return VC_BARGE_BUDGET_BREACH; }
+  return VC_ADMIT_OK;
+}
+
+#test "long-file ASR hallucination guard retries high WPM or compression ratio up to max_attempts" {
+  #assert vc_asr_hallucination_retry(0, 0, 0, 1) == VC_ASR_ACCEPT;
+  #assert vc_asr_hallucination_retry(320, 240, 0, 3) == VC_ASR_ACCEPT;
+  #assert vc_asr_hallucination_retry(320, 240, 2, 3) == VC_ASR_ACCEPT;
+
+  // Hallucination detected with remaining retry budget
+  #assert vc_asr_hallucination_retry(321, 100, 0, 3) == VC_ASR_RETRY_RECHUNK;
+  #assert vc_asr_hallucination_retry(150, 241, 1, 3) == VC_ASR_RETRY_RECHUNK;
+  #assert vc_asr_hallucination_retry(400, 300, 6, 8) == VC_ASR_RETRY_RECHUNK;
+
+  // Retry budget exhausted -> fail closed
+  #assert vc_asr_hallucination_retry(321, 100, 2, 3) == VC_ASR_FAIL_HALLUCINATION;
+  #assert vc_asr_hallucination_retry(150, 241, 0, 1) == VC_ASR_FAIL_HALLUCINATION;
+  #assert vc_asr_hallucination_retry(321, 241, 7, 8) == VC_ASR_FAIL_HALLUCINATION;
+
+  // Invalid bounds
+  #assert vc_asr_hallucination_retry(-1, 100, 0, 3) == VC_REFUSE_INVALID_ARG;
+  #assert vc_asr_hallucination_retry(100, -1, 0, 3) == VC_REFUSE_INVALID_ARG;
+  #assert vc_asr_hallucination_retry(100, 100, -1, 3) == VC_REFUSE_INVALID_ARG;
+  #assert vc_asr_hallucination_retry(100, 100, 0, 0) == VC_REFUSE_INVALID_ARG;
+  #assert vc_asr_hallucination_retry(100, 100, 0, 9) == VC_REFUSE_INVALID_ARG;
+}
+
+vc_asr_hallucination_retry :: (
+  wpm: int,
+  compression_ratio_x100: int,
+  attempt: int,
+  max_attempts: int
+) -> int #export_c #effects(all) {
+  if wpm < 0 || compression_ratio_x100 < 0 || attempt < 0 || max_attempts < 1 || max_attempts > VC_ASR_MAX_RETRY_CAP {
+    return VC_REFUSE_INVALID_ARG;
+  }
+  if wpm <= VC_HALLUCINATION_MAX_WPM && compression_ratio_x100 <= VC_HALLUCINATION_MAX_COMP_X100 {
+    return VC_ASR_ACCEPT;
+  }
+  if attempt + 1 < max_attempts {
+    return VC_ASR_RETRY_RECHUNK;
+  }
+  return VC_ASR_FAIL_HALLUCINATION;
+}

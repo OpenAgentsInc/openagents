@@ -1391,7 +1391,8 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "openagentsHandoffRoutes",
   "meshRoutes",
   "sarahEp289Routes",
-  "sarahPrivateRoutes"
+  "sarahPrivateRoutes",
+  "voiceClusterRoutes"
 ]
 
 /**

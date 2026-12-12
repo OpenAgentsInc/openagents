@@ -82,6 +82,7 @@ import {
   type FleetSwarmMode,
   type InflightTurnLease
 } from "../lib/oaFleetRouter.ts"
+import { makeVlmScreenshotPrefixCache } from "../lib/vlmScreenshotPrefixCache.ts"
 import {
   executePlaygroundWebSearch,
   extractLatestUserQuery,
@@ -1068,6 +1069,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             : DEFAULT_INFERENCE_SSE_KEEPALIVE_MS
       const servedTier: MeshPrivacyTier =
         options?.servedTier ?? parseMeshPrivacyTier(env["OA_INFERENCE_SERVED_TIER"]) ?? "private"
+      const vlmPrefixCache = yield* makeVlmScreenshotPrefixCache()
 
       const resolveCheckpointOrgId = (
         principal: AuthPrincipal,
@@ -1411,6 +1413,25 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               messagesForDispatch,
               webSearchOutcome
             )
+          }
+          if (
+            isPsionicRoute &&
+            normalized.value.supportsVision &&
+            Array.isArray(messagesForDispatch)
+          ) {
+            const saltBytes = new Uint8Array(
+              Buffer.from(psionicCacheSalt || "oa-vlm-default-salt", "utf8").subarray(0, 64)
+            )
+            const vlmRewritten = yield* vlmPrefixCache
+              .rewriteMultimodalMessages({
+                messages: messagesForDispatch,
+                tenantSalt: saltBytes.byteLength >= 8 ? saltBytes : Buffer.from("oa-vlm-default-salt", "utf8"),
+                cachePrompt: normalized.value.upstreamBody["cache_prompt"] !== false && !isPlaygroundZdr
+              })
+              .pipe(Effect.orElseSucceed(() => null))
+            if (vlmRewritten && vlmRewritten.summaries.length > 0) {
+              messagesForDispatch = vlmRewritten.messages
+            }
           }
 
           const dispatchModelName =

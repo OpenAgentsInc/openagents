@@ -153,6 +153,7 @@ import { MeshRoutes } from "./routes/meshRoutes.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { ProAudioRoutes } from "./routes/proAudioRoutes.ts"
+import { VoiceClusterRoutes } from "./routes/voiceClusterRoutes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
 import { OperatorInboxRoutes } from "./routes/operatorInboxRoutes.ts"
@@ -870,6 +871,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MobilePushRoutes,
     StripeCreditsRoutes,
     ProAudioRoutes,
+    VoiceClusterRoutes,
     SyncPromoteRoutes,
     ComposerRoutes,
     HandoffRoutes,
