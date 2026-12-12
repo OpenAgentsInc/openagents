@@ -3,18 +3,15 @@ import { LandingPage } from "./LandingPage.ts"
 
 const NAV_LINKS = [
   { label: "Models", href: "/blog/introducing-psionic-qwen-4-abliterated" },
-  { label: "Platform", href: "/library/screens/api-platform" },
   { label: "Docs", href: "/docs" },
   { label: "Pricing", href: "/pricing" },
   { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true }
 ] as const
 
 const STATEMENTS = [
-  { primary: "Models", muted: "Psionic Qwen 4, surgical alignment, 1M context" },
-  { primary: "Runtime", muted: "zero-Python CUDA, Metal 4, and Cloud TPU" },
-  { primary: "Confidential Cloud", muted: "Intel TDX and NVIDIA H100 CC with VRAM zeroing" },
-  { primary: "Every device", muted: "desktop, web, mobile, and OpenAI-compatible API" },
-  { primary: "Open source", muted: "Apache-2.0 weights and runtimes on GitHub" }
+  { primary: "Models", muted: "open weights, 1M context" },
+  { primary: "Inference", muted: "private cloud or local" },
+  { primary: "Agents", muted: "desktop, web, and API" }
 ] as const
 
 const FOOTER_LINKS = [
@@ -32,11 +29,9 @@ export default defineStories({
   layout: "fill",
   args: {
     headline: control.text("Open frontier intelligence"),
-    subhead: control.text(
-      "OpenAgents builds open-weight models, zero-Python inference runtimes, and autonomous coding systems you can run anywhere."
-    ),
-    showAnnouncement: control.boolean(true),
-    showSpline: control.boolean(true)
+    subhead: control.text("OpenAgents builds open models, fast inference, and coding agents."),
+    showSpline: control.boolean(true),
+    showAnnouncement: control.boolean(false)
   },
   render: (h, args, ctx) =>
     h.div.attrs({ "data-words": "skip" }).children(
@@ -47,11 +42,9 @@ export default defineStories({
         navLinks: NAV_LINKS,
         loginLabel: "Log in",
         loginHref: "/login",
-        navCtaLabel: "Get started",
-        navCtaHref: "/chat",
         primaryCtaLabel: "Get started",
         primaryCtaHref: "/chat",
-        secondaryCtaLabel: "API platform",
+        secondaryCtaLabel: "API",
         secondaryCtaHref: "/library/screens/api-platform",
         announcement: args.showAnnouncement
           ? {
@@ -79,9 +72,9 @@ export default defineStories({
     Default: {
       play: ({ play, Locator }) => play.expect(Locator.testId("landing-headline")).toExist()
     },
-    Minimal: {
+    WithAnnouncement: {
       args: {
-        showAnnouncement: false,
+        showAnnouncement: true,
         showSpline: true
       }
     }

@@ -34,8 +34,8 @@ export interface LandingPageOptions<Msg> {
   readonly navLinks: ReadonlyArray<LandingLink>
   readonly loginLabel: string
   readonly loginHref: string
-  readonly navCtaLabel: string
-  readonly navCtaHref: string
+  readonly navCtaLabel?: string | undefined
+  readonly navCtaHref?: string | undefined
   readonly primaryCtaLabel: string
   readonly primaryCtaHref: string
   readonly secondaryCtaLabel: string
@@ -128,7 +128,9 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
                   ).children(link.label)
                 )
               ),
-            h.span.class("oa-landing-nav-divider").attrs({ "aria-hidden": "true" }),
+            options.navCtaLabel !== undefined && options.navCtaHref !== undefined
+              ? h.span.class("oa-landing-nav-divider").attrs({ "aria-hidden": "true" })
+              : null,
             h.div.class("oa-landing-auth").children(
               bindClick(
                 h.a
@@ -136,12 +138,14 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
                   .attrs({ href: options.loginHref, "data-testid": "landing-login" }),
                 "ClickedLogin"
               ).children(options.loginLabel),
-              bindClick(
-                h.a
-                  .class("oa-landing-nav-cta")
-                  .attrs({ href: options.navCtaHref, "data-testid": "landing-nav-cta" }),
-                "ClickedGetStarted"
-              ).children(options.navCtaLabel)
+              options.navCtaLabel !== undefined && options.navCtaHref !== undefined
+                ? bindClick(
+                    h.a
+                      .class("oa-landing-nav-cta")
+                      .attrs({ href: options.navCtaHref, "data-testid": "landing-nav-cta" }),
+                    "ClickedGetStarted"
+                  ).children(options.navCtaLabel)
+                : null
             )
           )
         )
