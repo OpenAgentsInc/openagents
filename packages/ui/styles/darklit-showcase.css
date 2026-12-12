@@ -598,7 +598,7 @@
   }
   .oa-landing-blog-grid {
     display: grid;
-    grid-template-columns: minmax(0, 640px);
+    grid-template-columns: minmax(0, 420px);
     gap: 16px;
   }
   .oa-landing-blog-card {

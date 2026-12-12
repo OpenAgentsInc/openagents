@@ -18,10 +18,10 @@ const BLOG_POSTS = [
 ] as const
 
 const FOOTER_LINKS = [
-  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
   { label: "About", href: "/about" },
+  { label: "Terms", href: "/terms" },
   { label: "Privacy", href: "/privacy" },
-  { label: "Terms", href: "/terms" }
+  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true }
 ] as const
 
 export default defineStories({

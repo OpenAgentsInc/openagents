@@ -29,10 +29,10 @@ export const SITE_NAV_LINKS: ReadonlyArray<SiteLink> = [
 ]
 
 export const SITE_FOOTER_LINKS: ReadonlyArray<SiteLink> = [
-  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
   { label: "About", href: "/about" },
+  { label: "Terms", href: "/terms" },
   { label: "Privacy", href: "/privacy" },
-  { label: "Terms", href: "/terms" }
+  { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true }
 ]
 
 export const SITE_NAME = "OpenAgents"

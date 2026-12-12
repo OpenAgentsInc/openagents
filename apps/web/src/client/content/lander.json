@@ -30,10 +30,10 @@
   ],
   "footerCopy": "© 2026 OpenAgents, Inc.",
   "footerLinks": [
-    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true },
     { "label": "About", "href": "/about" },
+    { "label": "Terms", "href": "/terms" },
     { "label": "Privacy", "href": "/privacy" },
-    { "label": "Terms", "href": "/terms" }
+    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true }
   ],
   "navAriaLabel": "Primary",
   "blogAriaLabel": "Blog",
