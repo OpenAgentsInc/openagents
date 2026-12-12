@@ -104,6 +104,8 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
     expect(html).toContain("What are you trying to accomplish?")
     expect(html).not.toContain("Welcome,")
     expect(html).not.toContain("Pulse")
+    expect(html).not.toContain("Skills")
+    expect(html).not.toContain("oa-dash-agent-pill")
     expect(html).not.toContain("No projects yet.")
   })
 })

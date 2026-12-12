@@ -477,6 +477,7 @@ export const OAComposerProps = Schema.Struct({
   runtimeMode: Schema.optional(OARuntimeMode),
   openagentsMode: Schema.optional(OpenAgentsModeSchema),
   showModeSwitcher: Schema.optional(Schema.Boolean),
+  showVoice: Schema.optional(Schema.Boolean),
   modeSwitchTestId: Schema.optional(Schema.String),
   dispatchMode: Schema.optional(ComposerDispatchMode),
   queuedTurns: Schema.optional(Schema.Array(QueuedTurnItem)),

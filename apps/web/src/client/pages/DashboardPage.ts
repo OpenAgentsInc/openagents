@@ -66,13 +66,13 @@ export const DashboardPageProps = Schema.Struct({
 
 const DashboardModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
-  activeNav: Schema.Literals(["home", "projects", "skills"])
+  activeNav: Schema.Literals(["home", "projects"])
 })
 
 const DashboardMessage = UiSchema.TaggedEnum({
   Noop: {},
   ToggledSidebar: {},
-  SelectedNav: { nav: Schema.Literals(["home", "projects", "skills"]) },
+  SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
   SubmittedPrompt: { prompt: Schema.String }
 })
 
@@ -113,6 +113,7 @@ export const DashboardPage = Html.component({
         models: DASHBOARD_MODELS,
         model: "psionic/qwen-4",
         showModeSwitcher: false,
+        showVoice: false,
         openagentsMode: "cloud",
         controlSize: "sm",
         showContextStrip: false,

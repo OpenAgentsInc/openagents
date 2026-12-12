@@ -15,7 +15,7 @@ import type { UiSlot } from "./types.ts"
  *     command approvals, questions, decisions, and PR reviews.
  */
 
-export type WorkspaceDashboardNavId = "home" | "projects" | "skills"
+export type WorkspaceDashboardNavId = "home" | "projects"
 export type WorkspaceDashboardLayout = "briefing" | "welcome"
 export type DashboardCardKind = "setup" | "command" | "question" | "decision" | "pr"
 
@@ -122,8 +122,7 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly icon: IconName
 }> = [
   { id: "home", label: "Home", icon: "home" },
-  { id: "projects", label: "Projects", icon: "layers" },
-  { id: "skills", label: "Skills", icon: "code" }
+  { id: "projects", label: "Projects", icon: "layers" }
 ]
 
 export const DashboardActionCard = <Msg>(
@@ -326,35 +325,10 @@ export const WorkspaceDashboard = <Msg>(
                   color: "secondary",
                   size: "xs",
                   className: "oa-dash-icon-btn",
-                  attrs: { "aria-label": "Search chats" },
-                  children: Icon(h, { name: "search", size: 16 })
+                  attrs: { "aria-label": "New chat" },
+                  children: Icon(h, { name: "square-pen", size: 16 })
                 })
               )
-            ),
-
-            h.div.class("oa-dash-agent-row").children(
-              Button(h, {
-                variant: "outline",
-                color: "secondary",
-                size: "sm",
-                className: "oa-dash-agent-pill",
-                ...(options.onSelectNav !== undefined
-                  ? { onClick: options.onSelectNav("home") }
-                  : {}),
-                children: [
-                  RingGlyph(h, { state: "semantic", tone: "ok", size: 10 }),
-                  h.span("OpenAgents")
-                ]
-              }),
-              ButtonLink(h, {
-                href: "/chat",
-                variant: "outline",
-                color: "secondary",
-                size: "sm",
-                className: "oa-dash-new-btn",
-                attrs: { "aria-label": "New chat" },
-                children: Icon(h, { name: "square-pen", size: 14 })
-              })
             ),
 
             h.nav.class("oa-dash-nav").attrs({ "aria-label": "Primary" }).children(

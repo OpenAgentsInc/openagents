@@ -5252,33 +5252,6 @@
   .oa-dash-icon-btn:hover {
     color: var(--_ink-primary);
   }
-  .oa-dash-agent-row {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 12px 12px;
-  }
-  .oa-dash-agent-pill {
-    flex: 1 1 auto;
-    justify-content: center;
-    height: 32px;
-    border-color: var(--_hairline);
-    border-radius: var(--_radius-control);
-    background: var(--_surface-1);
-    color: var(--_ink-primary);
-    font-size: var(--_text-ui);
-    font-weight: 500;
-  }
-  .oa-dash-new-btn {
-    flex: none;
-    width: 32px;
-    height: 32px;
-    padding: 0;
-    border-color: var(--_hairline);
-    border-radius: var(--_radius-control);
-    background: var(--_surface-1);
-    color: var(--_ink-muted);
-  }
   .oa-dash-nav {
     display: flex;
     flex-direction: column;

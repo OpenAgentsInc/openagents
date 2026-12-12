@@ -31,6 +31,7 @@ export interface RenderComposerFooterOpts<Msg> {
   readonly attachMenuOpen?: boolean | undefined
   readonly attachInputId?: string | undefined
   readonly showModeSwitcher?: boolean | undefined
+  readonly showVoice?: boolean | undefined
   readonly openagentsMode?: OpenAgentsMode | undefined
   readonly modeSwitchTestId?: string | undefined
   readonly onChangeOpenAgentsMode?: ((mode: OpenAgentsMode) => Msg) | undefined
@@ -175,6 +176,7 @@ export const renderComposerVoiceButton = <Msg>(
   h: Html.H<Msg>,
   opts: RenderComposerFooterOpts<Msg>
 ) => {
+  if (opts.showVoice === false) return null
   const isDictating = opts.voiceState === "dictating"
   const active =
     isDictating ||

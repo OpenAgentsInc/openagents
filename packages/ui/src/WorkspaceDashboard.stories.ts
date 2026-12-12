@@ -186,6 +186,7 @@ export default defineStories({
         models: STORY_MODELS,
         model: "psionic/qwen-4",
         showModeSwitcher: false,
+        showVoice: false,
         openagentsMode: "cloud",
         controlSize: "sm",
         showContextStrip: false,

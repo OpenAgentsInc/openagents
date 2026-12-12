@@ -1847,6 +1847,7 @@ export const OAComposer = Html.component({
       attachMenuOpen: model.attachMenuOpen,
       attachInputId: `oa-composer-file-input-${handleKey}`,
       showModeSwitcher: props.showModeSwitcher === true,
+      showVoice: props.showVoice !== false,
       openagentsMode: props.openagentsMode ?? model.openagentsModeOverride ?? "local",
       modeSwitchTestId: props.modeSwitchTestId,
       onChangeOpenAgentsMode: (mode) => OAComposerMessage.SelectedOpenAgentsMode({ mode }),
