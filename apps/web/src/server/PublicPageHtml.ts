@@ -1,5 +1,9 @@
 import { DARKLIT, DARKLIT_FIXED_VIEWPORT_CSS } from "@openagentsinc/shared/darklit.ts"
-import { DARKLIT_SYNTAX_CSS, highlightCodeToHtml } from "@openagentsinc/shared/syntax.ts"
+import {
+  DARKLIT_SYNTAX_CSS,
+  formatCodeLanguageLabel,
+  highlightCodeToHtml
+} from "@openagentsinc/shared/syntax.ts"
 import {
   SITE_CHROME_CSS,
   SITE_MARK_SIZE,
@@ -117,7 +121,16 @@ export const renderMarkdownToHtml = (
       }
       i += 1
       const langAttr = lang.length > 0 ? ` class="language-${lang}"` : ""
-      html.push(`<pre><code${langAttr}>${highlightCodeToHtml(codeLines.join("\n"), lang)}</code></pre>`)
+      const langLabel = formatCodeLanguageLabel(lang)
+      const highlighted = highlightCodeToHtml(codeLines.join("\n"), lang)
+      const copyBtn = `<button type="button" class="oa-codeblock-copy" aria-label="Copy code">${DOCS_COPY_SVG}${DOCS_CHECK_SVG}</button>`
+      const chrome =
+        langLabel.length > 0
+          ? `<div class="oa-codeblock-header"><span class="oa-codeblock-lang">${escapeHtml(langLabel)}</span>${copyBtn}</div>`
+          : `<div class="oa-codeblock-copy-floating">${copyBtn}</div>`
+      html.push(
+        `<div class="oa-codeblock">${chrome}<pre class="oa-codeblock-pre"><code${langAttr}>${highlighted}</code></pre></div>`
+      )
       continue
     }
 
@@ -246,6 +259,18 @@ const PAGE_CSS = `
       code { font-family: var(--font-mono); font-size: 12.5px; color: var(--oa-ink-primary); }
       pre { padding: 12px 16px; background: var(--oa-surface-0); border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); overflow-x: auto; }
       pre code { color: var(--oa-ink-body); line-height: 20px; }
+      .oa-codeblock { position: relative; margin: 0 0 20px; overflow: hidden; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); background: var(--oa-surface-0); }
+      .oa-codeblock-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px 6px 14px; border-bottom: 1px solid var(--oa-hairline-subtle); font-family: var(--font-sans); font-size: 12px; line-height: 16px; color: var(--oa-ink-muted); }
+      .oa-codeblock-lang { font-weight: 500; }
+      .oa-codeblock-copy-floating { position: absolute; top: 8px; right: 8px; }
+      .oa-codeblock-copy { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: var(--oa-radius-control); background: transparent; color: var(--oa-ink-muted); cursor: pointer; transition: background-color var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-codeblock-copy:hover, .oa-codeblock-copy:focus-visible { background: var(--oa-surface-1); color: var(--oa-ink-primary); }
+      .oa-codeblock-copy[data-copied="true"] { color: var(--oa-ink-primary); }
+      .oa-codeblock-copy .oa-docs-copy-icon, .oa-codeblock-copy .oa-docs-check-icon { display: block; flex: none; }
+      .oa-codeblock-copy .oa-docs-check-icon { display: none; }
+      .oa-codeblock-copy[data-copied="true"] .oa-docs-copy-icon { display: none; }
+      .oa-codeblock-copy[data-copied="true"] .oa-docs-check-icon { display: block; }
+      .oa-codeblock-pre { margin: 0; padding: 14px 16px; border: 0; border-radius: 0; background: transparent; overflow-x: auto; }
       table { display: block; width: 100%; overflow-x: auto; border-collapse: collapse; font-size: 13px; line-height: 18px; }
       th, td { text-align: left; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--oa-hairline-subtle); vertical-align: top; }
       th { color: var(--oa-ink-muted); font-weight: 400; border-bottom-color: var(--oa-hairline); }
@@ -300,7 +325,7 @@ const PAGE_CSS = `
       body[data-layout="docs"] h2 { margin: 40px 0 14px; padding-top: 24px; border-top: 1px solid var(--oa-hairline-subtle); font-size: 18px; line-height: 24px; letter-spacing: -0.02em; }
       body[data-layout="docs"] h3 { margin: 24px 0 8px; font-size: 15px; line-height: 22px; }
       body[data-layout="docs"] main > p:first-of-type { font-size: 15px; line-height: 24px; }
-      body[data-layout="docs"] pre { padding: 14px 18px; margin: 0 0 20px; }
+      body[data-layout="docs"] .oa-codeblock-pre { padding: 14px 18px; }
       .oa-docs-pager { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 56px; padding-top: 24px; border-top: 1px solid var(--oa-hairline-subtle); }
       .oa-docs-pager-link { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); text-decoration: none; transition: border-color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease); }
       .oa-docs-pager-link:hover { border-color: var(--oa-hairline-strong); background: var(--oa-surface-0); }
@@ -323,7 +348,7 @@ const PAGE_CSS = `
         .statements li { flex-wrap: wrap; padding: 11px 0; border-bottom: 1px solid var(--oa-hairline-subtle); }
       }
       @media (prefers-reduced-motion: reduce) {
-        main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link, .oa-docs-copy-btn { transition: none; }
+        main a, .actions a, .oa-docs-group-toggle, .oa-docs-group-chevron, .oa-docs-nav-link, .oa-docs-pager-link, .oa-docs-copy-btn, .oa-codeblock-copy { transition: none; }
       }
 ${SITE_CHROME_CSS}
 ${DARKLIT_SYNTAX_CSS}
@@ -340,8 +365,8 @@ const DOCS_COPY_SVG =
 const DOCS_CHECK_SVG =
   `<svg class="oa-docs-check-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>`
 
-const DOCS_COPY_SCRIPT =
-  `<script>(function(){var btn=document.querySelector(".oa-docs-copy-btn");if(!btn)return;var label=btn.querySelector(".oa-docs-copy-label");var timer;function done(){btn.setAttribute("data-copied","true");if(label)label.textContent="Copied";clearTimeout(timer);timer=setTimeout(function(){btn.removeAttribute("data-copied");if(label)label.textContent="Copy markdown"},1800)}function fallback(text){var ta=document.createElement("textarea");ta.value=text;ta.setAttribute("readonly","");ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");done()}finally{document.body.removeChild(ta)}}btn.addEventListener("click",function(){var url=btn.getAttribute("data-copy-md");if(!url)return;var p=fetch(url,{headers:{Accept:"text/markdown"}}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text()});if(navigator.clipboard&&typeof ClipboardItem!=="undefined"){navigator.clipboard.write([new ClipboardItem({"text/plain":p.then(function(t){return new Blob([t],{type:"text/plain"})})})]).then(done).catch(function(){p.then(function(t){return navigator.clipboard.writeText(t).then(done).catch(function(){fallback(t)})})})}else{p.then(function(t){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(t).then(done).catch(function(){fallback(t)})}else{fallback(t)}})}})})();</script>`
+const PUBLIC_COPY_SCRIPT =
+  `<script>(function(){function fallback(text,cb){var ta=document.createElement("textarea");ta.value=text;ta.setAttribute("readonly","");ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");cb()}finally{document.body.removeChild(ta)}}function writeText(text,cb){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(cb).catch(function(){fallback(text,cb)})}else{fallback(text,cb)}}var mdBtn=document.querySelector(".oa-docs-copy-btn");if(mdBtn){var mdLabel=mdBtn.querySelector(".oa-docs-copy-label");var mdTimer;function mdDone(){mdBtn.setAttribute("data-copied","true");if(mdLabel)mdLabel.textContent="Copied";clearTimeout(mdTimer);mdTimer=setTimeout(function(){mdBtn.removeAttribute("data-copied");if(mdLabel)mdLabel.textContent="Copy markdown"},1800)}mdBtn.addEventListener("click",function(){var url=mdBtn.getAttribute("data-copy-md");if(!url)return;var p=fetch(url,{headers:{Accept:"text/markdown"}}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text()});if(navigator.clipboard&&typeof ClipboardItem!=="undefined"){navigator.clipboard.write([new ClipboardItem({"text/plain":p.then(function(t){return new Blob([t],{type:"text/plain"})})})]).then(mdDone).catch(function(){p.then(function(t){writeText(t,mdDone)})})}else{p.then(function(t){writeText(t,mdDone)})}})}document.addEventListener("click",function(ev){var target=ev.target&&ev.target.closest?ev.target.closest(".oa-codeblock-copy"):null;if(!target)return;var block=target.closest(".oa-codeblock");var code=block?block.querySelector("pre code"):null;if(!code)return;var text=code.textContent||"";writeText(text,function(){target.setAttribute("data-copied","true");clearTimeout(target._oaTimer);target._oaTimer=setTimeout(function(){target.removeAttribute("data-copied")},1600)})})})();</script>`
 
 const renderDocsLayout = (
   currentPath: string,
@@ -388,7 +413,7 @@ const renderDocsLayout = (
   ].join("")
   const pagerHtml = pagerLinks ? `\n<nav class="oa-docs-pager" aria-label="Pagination">${pagerLinks}</nav>` : ""
 
-  return `<div class="oa-docs-shell"><aside class="oa-docs-sidebar" aria-label="Documentation">${sidebarHtml}</aside><main>${topRowHtml}${bodyHtml}${pagerHtml}</main></div>${DOCS_COPY_SCRIPT}`
+  return `<div class="oa-docs-shell"><aside class="oa-docs-sidebar" aria-label="Documentation">${sidebarHtml}</aside><main>${topRowHtml}${bodyHtml}${pagerHtml}</main></div>`
 }
 
 export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
@@ -423,6 +448,9 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
     stroke: strokeForPx(SITE_MARK_STROKE_PX, SITE_MARK_SIZE)
   }).trim()
 
+  const hasCopyScript = layout === "docs" || bodyHtml.includes('class="oa-codeblock-copy"')
+  const copyScriptHtml = hasCopyScript ? `\n    ${PUBLIC_COPY_SCRIPT}` : ""
+
   return `<!doctype html>
 <html lang="en" data-theme="dark" data-color-theme="darklit">
   <head>
@@ -453,7 +481,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   <body data-layout="${layout}">
     ${siteHeaderHtml(page.path, headerMark)}
     ${mainHtml}
-    ${siteFooterHtml(page.path)}
+    ${siteFooterHtml(page.path)}${copyScriptHtml}
   </body>
 </html>
 `

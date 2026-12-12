@@ -466,6 +466,11 @@ describe("AgentReady v2.0 surfaces", () => {
           assert.include(html, 'class="oa-syn-keyword"')
           assert.include(html, 'class="oa-syn-string"')
           assert.include(html, 'class="oa-syn-variable"')
+          assert.include(html, 'class="oa-codeblock"')
+          assert.include(html, 'class="oa-codeblock-header"')
+          assert.include(html, 'class="oa-codeblock-copy"')
+          assert.include(html, ">typescript<")
+          assert.include(html, ">bash<")
         }
 
         const mdRes = await handler(

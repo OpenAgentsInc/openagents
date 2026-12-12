@@ -679,6 +679,33 @@ export const highlightCodeToHtml = (code: string, languageHint?: string): string
     .join("\n")
 }
 
+/** Normalizes common fence aliases into clean lowercase labels for code block headers. */
+export const formatCodeLanguageLabel = (language?: string): string => {
+  const raw = (language ?? "").trim().toLowerCase()
+  if (raw.length === 0) return ""
+  switch (raw) {
+    case "ts":
+      return "typescript"
+    case "js":
+      return "javascript"
+    case "sh":
+    case "shell":
+      return "bash"
+    case "py":
+      return "python"
+    case "yml":
+      return "yaml"
+    case "rb":
+      return "ruby"
+    case "rs":
+      return "rust"
+    case "md":
+      return "markdown"
+    default:
+      return raw
+  }
+}
+
 /**
  * Canonical Darklit syntax CSS reading strictly from `--oa-syn-*` tokens.
  * Used by both `PublicPageHtml.ts` and mirrored into `packages/ui/styles/components.css`.

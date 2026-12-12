@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html"
-import { tokenizeCodeLine } from "@openagentsinc/shared/syntax.ts"
+import { formatCodeLanguageLabel, tokenizeCodeLine } from "@openagentsinc/shared/syntax.ts"
 import { CopyButton } from "./Button.ts"
 import {
   tokenizeCodeLines,
@@ -18,7 +18,8 @@ export interface CodeBlockOptions {
 
 export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
   const showCopy = options.showCopyButton !== false
-  const hasHeader = Boolean(options.language)
+  const langLabel = formatCodeLanguageLabel(options.language)
+  const hasHeader = langLabel.length > 0
   const copyKey = options.keyPrefix ? `${options.keyPrefix}-copy` : "codeblock-copy"
 
   return h.div
@@ -27,7 +28,7 @@ export const CodeBlock = <Msg>(h: Html.H<Msg>, options: CodeBlockOptions) => {
     .children(
       hasHeader
         ? h.div.class("oa-codeblock-header").children(
-          h.span(options.language ?? ""),
+          h.span(langLabel),
           showCopy
             ? CopyButton(h, {
               key: copyKey,

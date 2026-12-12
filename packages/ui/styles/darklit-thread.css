@@ -891,6 +891,11 @@
   .oa-markdown .oa-md-code > pre {
     margin: 0;
   }
+  .oa-markdown .oa-md-code.oa-codeblock > pre {
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+  }
   .oa-md-code-copy {
     position: absolute;
     top: 6px;

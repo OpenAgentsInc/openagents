@@ -1,7 +1,7 @@
 import { Option } from "effect"
 import type { View } from "effect/ui"
 import { type Html, Markdown, MarkdownParser } from "effect/ui/html"
-import { tokenizeCodeLine } from "@openagentsinc/shared/syntax.ts"
+import { formatCodeLanguageLabel, tokenizeCodeLine } from "@openagentsinc/shared/syntax.ts"
 import { CopyButton } from "./Button.ts"
 import { Icon, ICON_SIZES } from "./Icon.ts"
 import { splitMarkdownBlocks } from "./streamingMarkdown.ts"
@@ -474,10 +474,11 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
     )
   }
 
-  // A code block: surface-1, hairline, 12px radius. With `copyKey` it carries a
-  // copy action in its top right corner, shown on hover and on focus.
+  // A code block: standard Darklit frame with language label top-left and
+  // copy action top-right (matching `CodeBlock` across chat, library, and docs).
   let codeBlockIndex = 0
   const renderCodeBlock = (hh: Html.H<Msg>, value: string, language?: string | undefined) => {
+    const langLabel = formatCodeLanguageLabel(language)
     const pre = hh.pre.children(
       hh.code.children(
         ...(hasHighlight
@@ -499,24 +500,35 @@ export const MarkdownView = <Msg>(h: Html.H<Msg>, options: MarkdownViewOptions) 
             ))
       )
     )
-    if (options.copyKey === undefined) return pre
     const index = codeBlockIndex
-    codeBlockIndex += 1
+    if (options.copyKey !== undefined) codeBlockIndex += 1
+    const copyControl =
+      options.copyKey !== undefined
+        ? CopyButton(hh, {
+            key: `${options.copyKey}-code-${index}`,
+            props: {
+              copyValue: value,
+              size: "2xs",
+              variant: "ghost",
+              color: "secondary",
+              uniform: true,
+              ariaLabel: "Copy code"
+            }
+          })
+        : null
+    if (langLabel.length > 0) {
+      return hh.div.class("oa-md-code oa-codeblock").children(
+        hh.div.class("oa-codeblock-header").children(
+          hh.span(langLabel),
+          copyControl
+        ),
+        pre
+      )
+    }
+    if (copyControl === null) return pre
     return hh.div.class("oa-md-code").children(
       pre,
-      hh.div.class("oa-md-code-copy").children(
-        CopyButton(hh, {
-          key: `${options.copyKey}-code-${index}`,
-          props: {
-            copyValue: value,
-            size: "2xs",
-            variant: "ghost",
-            color: "secondary",
-            uniform: true,
-            ariaLabel: "Copy code"
-          }
-        })
-      )
+      hh.div.class("oa-md-code-copy").children(copyControl)
     )
   }
 
