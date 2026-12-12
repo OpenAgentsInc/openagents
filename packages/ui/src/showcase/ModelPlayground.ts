@@ -1,6 +1,7 @@
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { CopyButton } from "../Button.ts"
 import { CodeBlock } from "../CodeBlock.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import { OpenAgentsMark } from "../icons/brand-marks.ts"
@@ -522,7 +523,30 @@ export const ModelPlaygroundView = <Msg>(
                                 copyKey: `pg-${turn.id}`
                               })
                             : null
-                          : h.div.class("oa-pg-turn-text").children(turn.text)
+                          : h.div.class("oa-pg-user-bubble").children(
+                              h.div.class("oa-pg-turn-text").children(turn.text)
+                            ),
+                      turn.text.length > 0 && !turnStreaming
+                        ? h.div
+                            .class("oa-pg-turn-actions")
+                            .attrs({ "data-testid": `pg-turn-actions-${turn.role}` })
+                            .children(
+                              CopyButton(h, {
+                                key: `pg-copy-${turn.id}`,
+                                props: {
+                                  copyValue: turn.text,
+                                  size: "2xs",
+                                  variant: "ghost",
+                                  color: "secondary",
+                                  uniform: true,
+                                  ariaLabel:
+                                    turn.role === "user"
+                                      ? "Copy user message"
+                                      : "Copy assistant message"
+                                }
+                              })
+                            )
+                        : null
                     )
                 })
               )

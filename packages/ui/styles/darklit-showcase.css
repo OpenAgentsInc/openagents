@@ -1430,7 +1430,11 @@
   }
   .oa-pg-turn[data-role="user"] {
     align-self: flex-end;
+    align-items: flex-end;
     max-width: 82%;
+    gap: 4px;
+  }
+  .oa-pg-user-bubble {
     padding: 10px 14px;
     border: 1px solid var(--oa-hairline);
     border-radius: var(--oa-radius-card);
@@ -1440,6 +1444,17 @@
   .oa-pg-turn[data-role="assistant"] {
     align-self: stretch;
     padding: 4px 0;
+  }
+  .oa-pg-turn-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    opacity: 0.65;
+    transition: opacity var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-pg-turn:hover .oa-pg-turn-actions,
+  .oa-pg-turn:focus-within .oa-pg-turn-actions {
+    opacity: 1;
   }
   .oa-pg-turn-meta {
     display: flex;
