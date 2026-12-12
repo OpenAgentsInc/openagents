@@ -24,6 +24,7 @@ import { PanelHeader } from "./PanelHeader.ts"
 import { PresenceOrb } from "./PresenceOrb.ts"
 import { Row, RowList } from "./Row.ts"
 import { RingGlyph } from "./RingGlyph.ts"
+import { SiteFooter } from "./SiteFooter.ts"
 import { OpenAgentsMark } from "./icons/brand-marks.ts"
 import { LiveVoiceTranscript, VoiceActionRail } from "./voice/VoiceStagePrimitives.ts"
 import { VoicePanel, VoiceStage } from "./voice/VoiceStage.ts"
@@ -61,3 +62,9 @@ export const s: "ok" = ok(
 )
 export const t: "ok" = ok(PricingFaq(h, { items: [{ question: "Credits?", answer: "Prepaid USD." }] }))
 export const u: "ok" = ok(PricingClosingCta(h, { headline: "Built for work.", primaryCta: { label: "Get started" } }))
+export const v: "ok" = ok(
+  SiteFooter(h, {
+    copyright: "© 2026 OpenAgents, Inc.",
+    columns: [{ heading: "Platform", links: [{ label: "Playground", href: "/playground", requiresAuth: true }] }]
+  })
+)

@@ -100,9 +100,14 @@ export const BlogPostPage = Html.component({
       currentPath: path
     })
     const footer = LandingFooter(h, {
+      brandName: landerContent.brandName,
+      footerMission: landerContent.footerMission,
+      footerBottomNote: landerContent.footerBottomNote,
+      footerColumns: landerContent.footerColumns,
       footerCopy: landerContent.footerCopy,
       footerLinks: landerContent.footerLinks,
-      footerAriaLabel: landerContent.footerAriaLabel
+      footerAriaLabel: landerContent.footerAriaLabel,
+      currentPath: path
     })
 
     if (slug.length > 0 && slug !== PSIONIC_QWEN4_SLUG) {

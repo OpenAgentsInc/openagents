@@ -63,9 +63,14 @@ export const ChangelogPage = Html.component({
           )
         ),
         LandingFooter(h, {
+          brandName: landerContent.brandName,
+          footerMission: landerContent.footerMission,
+          footerBottomNote: landerContent.footerBottomNote,
+          footerColumns: landerContent.footerColumns,
           footerCopy: landerContent.footerCopy,
           footerLinks: landerContent.footerLinks,
-          footerAriaLabel: landerContent.footerAriaLabel
+          footerAriaLabel: landerContent.footerAriaLabel,
+          currentPath: "/changelog"
         })
       )
 })

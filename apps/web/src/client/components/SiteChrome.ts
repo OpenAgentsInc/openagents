@@ -1,16 +1,18 @@
 import type { Html } from "effect/ui/html"
 import {
   isCurrentSiteLink,
+  SITE_BOTTOM_NOTE,
   SITE_COPYRIGHT,
-  SITE_FOOTER_LINKS,
+  SITE_FOOTER_COLUMNS,
   SITE_LOGIN_LINK,
   SITE_MARK_SIZE,
   SITE_MARK_STROKE_PX,
+  SITE_MISSION,
   SITE_NAME,
   SITE_NAV_LINKS,
   type SiteLink
 } from "@openagentsinc/shared/site-chrome.ts"
-import { ExternalLink } from "@openagentsinc/ui"
+import { ExternalLink, Icon } from "@openagentsinc/ui"
 import { OpenAgentsMark, strokeForPx } from "@openagentsinc/ui/icons"
 
 /**
@@ -40,15 +42,21 @@ const siteLink = <Msg>(h: Html.H<Msg>, link: SiteLink, path: string) => {
       children: link.label
     })
   }
+  const authIcon = link.requiresAuth
+    ? Icon(h, { name: "log-in", size: 14, className: "oa-site-link-auth-icon" })
+    : null
   return h.a
     .class("oa-site-link")
     .attrs({
       href: link.href,
+      title: link.requiresAuth ? "Log in required" : undefined,
+      "aria-label": link.requiresAuth ? `${link.label} (Log in required)` : undefined,
       "aria-current": current ? "page" : undefined,
       "data-native-nav": link.client ? undefined : "true",
+      "data-requires-auth": link.requiresAuth ? "true" : undefined,
       "data-testid": testId
     })
-    .children(link.label)
+    .children(h.span(link.label), authIcon)
 }
 
 const siteLoginButton = <Msg>(h: Html.H<Msg>, path: string) => {
@@ -101,9 +109,37 @@ export const SiteHeader = <Msg>(h: Html.H<Msg>, path: string) =>
 
 export const SiteFooter = <Msg>(h: Html.H<Msg>, path: string) =>
   h.footer.class("oa-site-footer").children(
-    h.span(SITE_COPYRIGHT),
-    h.nav
-      .class("oa-site-nav")
-      .attrs({ "aria-label": "Footer" })
-      .children(...SITE_FOOTER_LINKS.map((link) => siteLink(h, link, path)))
+    h.div.class("oa-site-footer-inner").children(
+      h.div.class("oa-site-footer-main").children(
+        h.div.class("oa-site-footer-brand-col").children(
+          h.span.class("oa-site-brand").children(
+            OpenAgentsMark(h, {
+              variant: "glyph",
+              size: SITE_MARK_SIZE,
+              stroke: strokeForPx(SITE_MARK_STROKE_PX, SITE_MARK_SIZE),
+              className: "oa-site-mark"
+            }),
+            h.span(SITE_NAME)
+          ),
+          h.p.class("oa-site-footer-mission").children(SITE_MISSION)
+        ),
+        h.nav
+          .class("oa-site-footer-columns")
+          .attrs({ "aria-label": "Footer" })
+          .children(
+            ...SITE_FOOTER_COLUMNS.map((col) =>
+              h.div.key(col.heading).class("oa-site-footer-col").children(
+                h.h3.class("oa-site-footer-heading").children(col.heading),
+                h.ul.class("oa-site-footer-list").children(
+                  ...col.links.map((link) => h.li.key(link.label).children(siteLink(h, link, path)))
+                )
+              )
+            )
+          )
+      ),
+      h.div.class("oa-site-footer-bottom").children(
+        h.span(SITE_COPYRIGHT),
+        h.span(SITE_BOTTOM_NOTE)
+      )
+    )
   )

@@ -6,18 +6,18 @@
   },
   {
     "screen": "mesh-logged-out",
-    "pair": ["landing-nav-models", "swarm-bento-forge-cta"],
-    "reason": "Editorial SwarmShowcasePage header links to /models while the Surgical LoRA Forge bento card links to /models in context."
+    "pair": ["landing-footer-models", "swarm-bento-forge-cta"],
+    "reason": "Editorial SwarmShowcasePage footer links to /models while the Surgical LoRA Forge bento card links to /models in context."
   },
   {
     "screen": "mesh-logged-out",
-    "pair": ["landing-nav-playground", "swarm-cta-playground"],
-    "reason": "Editorial SwarmShowcasePage header links to /playground while the hero includes a direct Open Playground CTA."
+    "pair": ["landing-footer-playground", "swarm-cta-playground"],
+    "reason": "Editorial SwarmShowcasePage footer links to /playground while the hero includes a direct Open Playground CTA."
   },
   {
     "screen": "mesh-logged-out",
-    "pair": ["landing-nav-playground", "swarm-bento-planes-cta"],
-    "reason": "Editorial SwarmShowcasePage header links to /playground while the Four compute planes bento card links to /playground."
+    "pair": ["landing-footer-playground", "swarm-bento-planes-cta"],
+    "reason": "Editorial SwarmShowcasePage footer links to /playground while the Four compute planes bento card links to /playground."
   },
   {
     "screen": "mesh-logged-out",

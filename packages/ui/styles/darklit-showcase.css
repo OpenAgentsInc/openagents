@@ -597,29 +597,6 @@
   .oa-landing-bento-band .oa-bento-section {
     padding: 0;
   }
-  .oa-landing-footer {
-    padding-bottom: 8px;
-  }
-  .oa-landing-footer-inner {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 16px 24px;
-    padding-top: 24px;
-    padding-bottom: 36px;
-  }
-  .oa-landing-footer-copy {
-    color: var(--oa-ink-muted);
-    font-size: var(--text-micro);
-    line-height: 16px;
-  }
-  .oa-landing-footer-nav {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 16px 22px;
-  }
   @container (max-width: 840px) {
     .oa-landing-container {
       padding-left: 24px;

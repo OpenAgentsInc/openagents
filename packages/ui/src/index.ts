@@ -84,6 +84,7 @@ export * from "./NavTree.ts"
 export * from "./BentoCard.ts"
 export * from "./BentoGrid.ts"
 export * from "./PricingCard.ts"
+export * from "./SiteFooter.ts"
 export {
   PlatformConsoleNavItemSchema,
   PlatformConsoleShell,

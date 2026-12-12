@@ -10,6 +10,7 @@ import {
 import { BentoGrid } from "../BentoGrid.ts"
 import { ExternalLink } from "../ExternalLink.ts"
 import { Icon, type IconName } from "../Icon.ts"
+import { SiteFooter, type SiteFooterColumn } from "../SiteFooter.ts"
 import { OpenAgentsMark, strokeForPx } from "../icons/index.ts"
 
 export interface LandingLink {
@@ -80,6 +81,9 @@ export interface LandingPageOptions<Msg> {
   readonly releasePill?: LandingReleasePill | undefined
   readonly bento?: LandingBentoSection | undefined
   readonly footerCopy: string
+  readonly footerMission?: string | undefined
+  readonly footerBottomNote?: string | undefined
+  readonly footerColumns?: ReadonlyArray<SiteFooterColumn> | undefined
   readonly footerLinks: ReadonlyArray<LandingLink>
   readonly navAriaLabel: string
   readonly footerAriaLabel: string
@@ -105,9 +109,14 @@ export interface LandingHeaderOptions<Msg> {
 }
 
 export interface LandingFooterOptions<Msg> {
+  readonly brandName?: string | undefined
+  readonly footerMission?: string | undefined
+  readonly footerBottomNote?: string | undefined
+  readonly footerColumns?: ReadonlyArray<SiteFooterColumn> | undefined
   readonly footerCopy: string
   readonly footerLinks: ReadonlyArray<LandingLink>
   readonly footerAriaLabel: string
+  readonly currentPath?: string | undefined
   readonly onAction?: ((name: string) => Msg) | undefined
 }
 
@@ -185,21 +194,24 @@ export const LandingHeader = <Msg>(h: Html.H<Msg>, options: LandingHeaderOptions
   )
 }
 
-/** Shared public footer matching `/` (`1080px` container, copyright left, links + ExternalLink right). */
+/** Shared public footer rendered via the reusable `SiteFooter` primitive. */
 export const LandingFooter = <Msg>(h: Html.H<Msg>, options: LandingFooterOptions<Msg>) =>
-  h.footer.class("oa-landing-footer").children(
-    h.div.class("oa-landing-container oa-landing-footer-inner").children(
-      h.span.class("oa-landing-footer-copy").children(options.footerCopy),
-      h.nav
-        .class("oa-landing-footer-nav")
-        .attrs({ "aria-label": options.footerAriaLabel })
-        .children(
-          ...options.footerLinks.map((link) =>
-            renderChromeLink(h, link, `Footer:${link.label}`, "landing-footer", undefined, options.onAction)
-          )
-        )
-    )
-  )
+  SiteFooter(h, {
+    variant:
+      options.footerColumns !== undefined && options.footerColumns.length > 0
+        ? "columns"
+        : "compact",
+    brandName: options.brandName ?? "OpenAgents",
+    mission: options.footerMission,
+    columns: options.footerColumns,
+    links: options.footerLinks,
+    copyright: options.footerCopy,
+    bottomNote: options.footerBottomNote,
+    ariaLabel: options.footerAriaLabel,
+    testIdPrefix: "landing-footer",
+    currentPath: options.currentPath,
+    onAction: options.onAction
+  })
 
 /**
  * Edge-to-edge Darklit landing page with a left-brand right-nav header,
@@ -324,6 +336,10 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
           : null
       ),
       LandingFooter(h, {
+        brandName: options.brandName,
+        footerMission: options.footerMission,
+        footerBottomNote: options.footerBottomNote,
+        footerColumns: options.footerColumns,
         footerCopy: options.footerCopy,
         footerLinks: options.footerLinks,
         footerAriaLabel: options.footerAriaLabel,

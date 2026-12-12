@@ -2,7 +2,6 @@ import { control, defineStories } from "../library/story.ts"
 import { LandingPage } from "./LandingPage.ts"
 
 const NAV_LINKS = [
-  { label: "Models", href: "/models" },
   { label: "Docs", href: "/docs", native: true },
   { label: "Pricing", href: "/pricing", native: true },
   { label: "Download", href: "/download" }
@@ -73,6 +72,41 @@ const BENTO = {
   ]
 } as const
 
+const FOOTER_COLUMNS = [
+  {
+    heading: "Platform",
+    links: [
+      { label: "Models", href: "/models" },
+      { label: "Swarm", href: "/swarm" },
+      { label: "Playground", href: "/playground", requiresAuth: true }
+    ]
+  },
+  {
+    heading: "Documentation",
+    links: [
+      { label: "Quickstart", href: "/docs/quickstart", native: true },
+      { label: "Sandboxes", href: "/docs/sandboxes", native: true },
+      { label: "Agents", href: "/docs/agents", native: true }
+    ]
+  },
+  {
+    heading: "Resources",
+    links: [
+      { label: "Blog", href: "/blog" },
+      { label: "Changelog", href: "/changelog" },
+      { label: "Projects", href: "/p" }
+    ]
+  },
+  {
+    heading: "Company",
+    links: [
+      { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
+      { label: "Terms", href: "/terms", native: true },
+      { label: "Privacy", href: "/privacy", native: true }
+    ]
+  }
+] as const
+
 const FOOTER_LINKS = [
   { label: "Terms", href: "/terms", native: true },
   { label: "Privacy", href: "/privacy", native: true },
@@ -120,6 +154,9 @@ export default defineStories({
         },
         bento: BENTO,
         footerCopy: "© 2026 OpenAgents, Inc.",
+        footerMission: "Open frontier models, fast inference, and autonomous coding agents.",
+        footerBottomNote: "Made in Austin, Texas",
+        footerColumns: FOOTER_COLUMNS,
         footerLinks: FOOTER_LINKS,
         navAriaLabel: "Primary",
         footerAriaLabel: "Footer",

@@ -303,7 +303,7 @@ const PAGE_CSS = `
 
       /* Documentation layout: 232px collapsible /library-style sidebar + editorial column. */
       .oa-docs-shell { flex: 1 0 auto; display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 56px; width: 100%; max-width: 1080px; margin: 0 auto; padding: 28px 40px 80px; }
-      .oa-docs-sidebar { position: sticky; top: 24px; align-self: start; width: 232px; max-height: calc(100vh - 96px); overflow-y: auto; padding-right: 8px; font-size: 13px; line-height: 18px; }
+      .oa-docs-sidebar { align-self: start; width: 232px; padding-right: 8px; font-size: 13px; line-height: 18px; }
       .oa-docs-group { margin: 0 0 6px; }
       .oa-docs-group-toggle { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border-radius: var(--oa-radius-control); color: var(--oa-ink-body); font-weight: 500; list-style: none; cursor: pointer; user-select: none; transition: color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease); }
       .oa-docs-group-toggle::-webkit-details-marker { display: none; }
@@ -340,7 +340,7 @@ const PAGE_CSS = `
 
       @media (max-width: 840px) {
         .oa-docs-shell { grid-template-columns: 1fr; gap: 28px; padding: 16px 24px 56px; }
-        .oa-docs-sidebar { position: static; width: 100%; max-height: none; padding: 0 0 16px; border-bottom: 1px solid var(--oa-hairline-subtle); }
+        .oa-docs-sidebar { width: 100%; padding: 0 0 16px; border-bottom: 1px solid var(--oa-hairline-subtle); }
         .oa-docs-pager { grid-template-columns: 1fr; }
         .oa-docs-pager-link[data-dir="next"] { grid-column: auto; text-align: left; }
       }
@@ -489,7 +489,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   <body data-layout="${layout}">
     ${siteHeaderHtml(page.path, headerMark)}
     ${mainHtml}
-    ${siteFooterHtml(page.path)}${copyScriptHtml}
+    ${siteFooterHtml(page.path, headerMark)}${copyScriptHtml}
   </body>
 </html>
 `

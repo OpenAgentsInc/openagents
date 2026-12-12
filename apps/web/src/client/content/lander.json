@@ -3,9 +3,6 @@
   "headline": "Open frontier intelligence",
   "subhead": "OpenAgents builds open models, fast inference, and coding agents.",
   "navLinks": [
-    { "label": "Models", "href": "/models" },
-    { "label": "Playground", "href": "/playground" },
-    { "label": "Swarm", "href": "/swarm" },
     { "label": "Docs", "href": "/docs", "native": true },
     { "label": "Pricing", "href": "/pricing", "native": true },
     { "label": "Download", "href": "/download" }
@@ -102,6 +99,45 @@
     ]
   },
   "footerCopy": "© 2026 OpenAgents, Inc.",
+  "footerMission": "Open frontier models, fast inference, and autonomous coding agents.",
+  "footerBottomNote": "Made in Austin, Texas",
+  "footerColumns": [
+    {
+      "heading": "Platform",
+      "links": [
+        { "label": "Models", "href": "/models" },
+        { "label": "Swarm", "href": "/swarm" },
+        { "label": "Playground", "href": "/playground", "requiresAuth": true }
+      ]
+    },
+    {
+      "heading": "Documentation",
+      "links": [
+        { "label": "Quickstart", "href": "/docs/quickstart", "native": true },
+        { "label": "Sandboxes", "href": "/docs/sandboxes", "native": true },
+        { "label": "Agents", "href": "/docs/agents", "native": true },
+        { "label": "MCP", "href": "/docs/mcp", "native": true }
+      ]
+    },
+    {
+      "heading": "Resources",
+      "links": [
+        { "label": "Blog", "href": "/blog" },
+        { "label": "Changelog", "href": "/changelog" },
+        { "label": "Projects", "href": "/p" },
+        { "label": "Confidential cloud", "href": "/docs/models/confidential-cloud", "native": true }
+      ]
+    },
+    {
+      "heading": "Company",
+      "links": [
+        { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true },
+        { "label": "Terms", "href": "/terms", "native": true },
+        { "label": "Privacy", "href": "/privacy", "native": true },
+        { "label": "Support", "href": "mailto:support@openagents.com", "native": true }
+      ]
+    }
+  ],
   "footerLinks": [
     { "label": "Terms", "href": "/terms", "native": true },
     { "label": "Privacy", "href": "/privacy", "native": true },

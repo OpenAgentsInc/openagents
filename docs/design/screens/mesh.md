@@ -16,7 +16,7 @@
 |---|---|---|---|
 | Log in | `mesh-login-cta` | Navigates to `/login?next=/mesh` (optional) | Overview header right |
 | Brand home | `landing-brand` | Returns to OpenAgents home (optional) | Public top navigation |
-| Public top nav links | `landing-nav-*` | Navigates to Models, Playground, Swarm, Docs, Pricing, Download (optional) | Public top navigation |
+| Public top nav links | `landing-nav-*` | Navigates to Docs, Pricing, Download (optional) | Public top navigation |
 | Public showcase Log in | `landing-login` | Opens `/login` from unauthenticated `/mesh` `SwarmShowcasePage` (optional) | Public top navigation |
 | Hero CTAs | `swarm-cta-*` | Opens Earn, Playground, or Desktop Download (optional) | Swarm showcase hero |
 | Graph mode toggle | `swarm-graph-toggle-*` | Switches between Compute planes and PirateFace weights (optional) | Swarm graph stage |
@@ -28,7 +28,7 @@
 | Copy BEP 52 root | `swarm-copy-btmh-*` | Copies verified BEP 52 root hash (optional) | Catalog row |
 | Try in Playground | `swarm-try-playground-*` | Opens model in `/playground` (optional) | Catalog row |
 | Seed in Desktop | `swarm-seed-desktop-*` | Launches Desktop BEP 52 seeder deep-link (optional) | Catalog row |
-| Public footer links | `landing-footer-*` | Opens Terms, Privacy, or GitHub (optional) | Public footer |
+| Public footer links | `landing-footer-*` | Opens Models, Playground (log in required), Swarm, docs, resources, or legal links (optional) | Public footer |
 
 ### Earn tab
 

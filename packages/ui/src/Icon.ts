@@ -64,6 +64,7 @@ export const IconName = Schema.Literals([
   "home",
   "square-pen",
   "more-horizontal",
+  "log-in",
   "log-out",
   "arrow-down",
   "paperclip",
@@ -382,6 +383,11 @@ const iconPaths: Record<IconName, ReadonlyArray<string>> = {
     "M5 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
     "M12 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0",
     "M19 12m-1 0a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
+  ],
+  "log-in": [
+    "M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2h-4",
+    "M10 17l5 -5l-5 -5",
+    "M15 12H3"
   ],
   "log-out": [
     "M9 21H5a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2h4",

@@ -203,9 +203,14 @@ export const ModelDetailPage = Html.component({
       currentPath: `/models/${props.slug}`
     })
     const footer = LandingFooter(h, {
+      brandName: landerContent.brandName,
+      footerMission: landerContent.footerMission,
+      footerBottomNote: landerContent.footerBottomNote,
+      footerColumns: landerContent.footerColumns,
       footerCopy: landerContent.footerCopy,
       footerLinks: landerContent.footerLinks,
-      footerAriaLabel: landerContent.footerAriaLabel
+      footerAriaLabel: landerContent.footerAriaLabel,
+      currentPath: `/models/${props.slug}`
     })
 
     if (entry === null) {

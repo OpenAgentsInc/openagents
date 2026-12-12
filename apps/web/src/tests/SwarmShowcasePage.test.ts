@@ -4,7 +4,7 @@ import { Effect } from "effect"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
-import { SITE_LOGIN_LINK, SITE_NAV_LINKS } from "@openagentsinc/shared/site-chrome.ts"
+import { SITE_FOOTER_COLUMNS, SITE_LOGIN_LINK, SITE_NAV_LINKS } from "@openagentsinc/shared/site-chrome.ts"
 import landerContent from "../client/content/lander.json" with { type: "json" }
 import modelsContent from "../client/content/models.json" with { type: "json" }
 import swarmContent from "../client/content/swarm.json" with { type: "json" }
@@ -17,22 +17,40 @@ import {
 const FORBIDDEN_V1_CRYPTO_RE = /\b(sats?|msat|bitcoin|btc|lightning|wallet)\b/i
 
 describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 52", () => {
-  it("keeps SITE_NAV_LINKS and lander.json 100% unified with Playground and Swarm", () => {
-    const expected = [
-      { label: "Models", href: "/models" },
-      { label: "Playground", href: "/playground" },
-      { label: "Swarm", href: "/swarm" },
+  it("keeps SITE_NAV_LINKS and SITE_FOOTER_COLUMNS 100% unified with lander.json (Models, auth-gated Playground, and Swarm in footer)", () => {
+    const expectedNav = [
       { label: "Docs", href: "/docs" },
       { label: "Pricing", href: "/pricing" },
       { label: "Download", href: "/download" }
     ]
     assert.deepStrictEqual(
       SITE_NAV_LINKS.map((l) => ({ label: l.label, href: l.href })),
-      expected
+      expectedNav
     )
     assert.deepStrictEqual(
       landerContent.navLinks.map((l) => ({ label: l.label, href: l.href })),
-      expected
+      expectedNav
+    )
+    const expectedPlatform = [
+      { label: "Models", href: "/models", requiresAuth: false },
+      { label: "Swarm", href: "/swarm", requiresAuth: false },
+      { label: "Playground", href: "/playground", requiresAuth: true }
+    ]
+    assert.deepStrictEqual(
+      SITE_FOOTER_COLUMNS[0]?.links.map((l) => ({
+        label: l.label,
+        href: l.href,
+        requiresAuth: Boolean(l.requiresAuth)
+      })),
+      expectedPlatform
+    )
+    assert.deepStrictEqual(
+      landerContent.footerColumns[0]?.links.map((l) => ({
+        label: l.label,
+        href: l.href,
+        requiresAuth: Boolean("requiresAuth" in l && l.requiresAuth)
+      })),
+      expectedPlatform
     )
     assert.strictEqual(SITE_LOGIN_LINK.label, "Log in")
     assert.strictEqual(landerContent.loginLabel, "Log in")
@@ -116,8 +134,8 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
           yield* TestHost.settle
 
           yield* play.expect(Locator.testId("swarm-showcase-page")).toExist()
-          yield* play.expect(Locator.testId("landing-nav-playground")).toExist()
-          yield* play.expect(Locator.testId("landing-nav-swarm")).toExist()
+          yield* play.expect(Locator.testId("landing-footer-playground")).toHaveAttribute("data-requires-auth", "true")
+          yield* play.expect(Locator.testId("landing-footer-swarm")).toExist()
           yield* play.expect(Locator.testId("swarm-planes-graph-wrap")).toExist()
           yield* play.expect(Locator.testId("swarm-bento-grid")).toExist()
           yield* play.expect(Locator.testId("swarm-bento-planes")).toExist()
