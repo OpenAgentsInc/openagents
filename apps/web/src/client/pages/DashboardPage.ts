@@ -3,7 +3,6 @@ import { AsyncResult } from "effect/reactivity"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
-  type DashboardQuickAction,
   type SidebarTeamAction,
   SidebarTeamSwitcher,
   WorkspaceDashboard
@@ -26,40 +25,6 @@ const firstNameFromLabel = (label: string | undefined): string => {
   const first = cleaned.split(/\s+/)[0]
   return first && first.length > 0 ? first : ""
 }
-
-const buildQuickActions = (githubConnected: boolean): ReadonlyArray<DashboardQuickAction> => [
-  githubConnected
-    ? {
-        id: "github",
-        label: "Pick a GitHub repo",
-        icon: "git-branch",
-        prompt: "Help me pick a GitHub repository and create my first project."
-      }
-    : {
-        id: "github",
-        label: "Connect GitHub repo",
-        icon: "git-branch",
-        href: "/api/auth/github/connect?return_to=%2F"
-      },
-  {
-    id: "local",
-    label: "Run locally",
-    icon: "laptop",
-    href: "/download"
-  },
-  {
-    id: "credits",
-    label: "Add credits",
-    icon: "plus",
-    href: "/pricing"
-  },
-  {
-    id: "slack",
-    label: "Connect Slack",
-    icon: "message-square",
-    prompt: "Help me connect Slack so my team can use OpenAgents in channels."
-  }
-]
 
 export const DashboardPageProps = Schema.Struct({
   signedIn: Schema.optional(Schema.Boolean),
@@ -141,7 +106,6 @@ export const DashboardPage = Html.component({
   view: (h, model) => {
     const props = h.props
     const firstName = firstNameFromLabel(props.userName)
-    const quickActions = buildQuickActions(props.githubConnected === true)
     const teamsResult = h.queries.teams
     const teams = AsyncResult.isSuccess(teamsResult)
       ? teamsResult.value.teams.map((t) => ({ id: t.id, label: t.name }))
@@ -213,16 +177,13 @@ export const DashboardPage = Html.component({
       queueItems: [],
       projects: [],
       creditsLabel: props.creditsLabel ?? "$0.00",
-      quickActions,
       teamSwitcher,
       composer,
       standalone: true,
       testId: "dashboard-page",
       onToggleSidebar: DashboardMessage.ToggledSidebar(),
       onOpenCommandPalette: DashboardMessage.OpenedCommandPalette(),
-      onSelectNav: (nav) => DashboardMessage.SelectedNav({ nav }),
-      onTriggerQuickAction: (action) =>
-        DashboardMessage.SubmittedPrompt({ prompt: action.prompt ?? action.label })
+      onSelectNav: (nav) => DashboardMessage.SelectedNav({ nav })
     })
   }
 })

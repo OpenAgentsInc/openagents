@@ -757,6 +757,9 @@ export const App = AppSpec.make({
         sessionId: nextSessionId,
         unsavedDraftSessionId: nextSessionId,
         mruThreadIds: recordMruThread($.model.mruThreadIds, nextSessionId),
+        paletteOpen: false,
+        paletteQuery: "",
+        paletteActiveValue: null,
         activeExternalSession: null,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(

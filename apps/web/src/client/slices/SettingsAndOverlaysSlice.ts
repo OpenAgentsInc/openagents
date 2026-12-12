@@ -231,7 +231,10 @@ export const renderEarlyPublicOrAuthRoute = (
             RequestedSignOut: () => AppMessage.RequestedSignOut()
           }
         }),
-        renderCommandPaletteOverlay(h, model, { onChatScreen: false })
+        renderCommandPaletteOverlay(h, model, {
+          onChatScreen: false,
+          githubConnected: opts.authStatus.githubConnected
+        })
       )
     }
     return ThemeProvider(h, {
@@ -276,7 +279,10 @@ export const renderEarlyPublicOrAuthRoute = (
           RequestedSignOut: () => AppMessage.RequestedSignOut()
         }
       }),
-      renderCommandPaletteOverlay(h, model, { onChatScreen: false })
+      renderCommandPaletteOverlay(h, model, {
+        onChatScreen: false,
+        githubConnected: opts.authStatus?.githubConnected === true
+      })
     )
   }
 
@@ -582,13 +588,52 @@ export const renderUiShowcaseOrNotFoundView = (
 export const renderCommandPaletteOverlay = (
   h: AppViewH,
   model: AppModel,
-  opts: { readonly onChatScreen: boolean }
+  opts: {
+    readonly onChatScreen: boolean
+    readonly githubConnected?: boolean | undefined
+  }
 ) => {
   if (!model.paletteOpen) return null
-  const paletteGroups: ReadonlyArray<CommandGroup> = [
-    { id: "actions", heading: "Actions" }
-  ]
+  const githubConnected = opts.githubConnected === true
+  const paletteGroups: ReadonlyArray<CommandGroup> = opts.onChatScreen
+    ? [{ id: "actions", heading: "Actions" }]
+    : [
+        { id: "setup", heading: "Setup" },
+        { id: "actions", heading: "Actions" }
+      ]
   const paletteItems: ReadonlyArray<CommandItem> = [
+    ...(!opts.onChatScreen
+      ? [
+          {
+            value: "setup:github",
+            label: githubConnected ? "Pick a GitHub repo" : "Connect GitHub repo",
+            group: "setup",
+            icon: "git-branch" as const,
+            keywords: ["github", "repository", "repo", "git", "code"]
+          },
+          {
+            value: "setup:local",
+            label: "Run locally",
+            group: "setup",
+            icon: "laptop" as const,
+            keywords: ["desktop", "local", "download", "mac", "app"]
+          },
+          {
+            value: "setup:credits",
+            label: "Add credits",
+            group: "setup",
+            icon: "plus" as const,
+            keywords: ["billing", "pricing", "credits", "pay"]
+          },
+          {
+            value: "setup:slack",
+            label: "Connect Slack",
+            group: "setup",
+            icon: "message-square" as const,
+            keywords: ["slack", "team", "channels"]
+          }
+        ]
+      : []),
     {
       value: "action:new-chat",
       label: "New chat",
@@ -657,6 +702,24 @@ export const renderCommandPaletteOverlay = (
     onQueryChange: (query) => AppMessage.UpdatedCommandPaletteQuery({ query }),
     onValueChange: (value) => AppMessage.ChangedCommandPaletteActive({ value }),
     onSelect: (item) => {
+      if (item.value === "setup:github") {
+        return githubConnected
+          ? AppMessage.OpenedChatWithPrompt({
+              prompt: "Help me pick a GitHub repository and create my first project."
+            })
+          : AppMessage.RequestedOpenPath({ url: "/api/auth/github/connect?return_to=%2F" })
+      }
+      if (item.value === "setup:local") {
+        return AppMessage.RequestedOpenPath({ url: "/download" })
+      }
+      if (item.value === "setup:credits") {
+        return AppMessage.RequestedOpenPath({ url: "/pricing" })
+      }
+      if (item.value === "setup:slack") {
+        return AppMessage.OpenedChatWithPrompt({
+          prompt: "Help me connect Slack so my team can use OpenAgents in channels."
+        })
+      }
       if (item.value === "action:new-chat") {
         return AppMessage.StartedNewConversation({})
       }
