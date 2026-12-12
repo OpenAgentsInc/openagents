@@ -749,13 +749,18 @@ export const App = AppSpec.make({
       }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
     },
     OpenedChatWithPrompt: ($, { prompt }) => {
-      const target = AppRoute.ChatIndex()
+      const nextSessionId = mintFreshSessionId()
+      const target = AppRoute.Conversation({ params: { id: nextSessionId } })
       return $.evolve({
+        sessionId: nextSessionId,
+        unsavedDraftSessionId: nextSessionId,
+        mruThreadIds: recordMruThread($.model.mruThreadIds, nextSessionId),
         activeExternalSession: null,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(
         Command.map(Router.push(AppRoute, target), () => Component.noop),
-        PrefillComposerCommand.make({ text: prompt })
+        PrefillComposerCommand.make({ text: prompt }),
+        FocusComposerCommand.make()
       )
     },
     OpenedEnvironments: ($) => {

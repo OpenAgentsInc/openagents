@@ -1026,7 +1026,7 @@ export class VerifyMagicAuthCommand extends Command.Service<VerifyMagicAuthComma
         const dest =
           typeof data.next === "string" && data.next.startsWith("/") && !data.next.startsWith("//")
             ? data.next
-            : next || "/chat"
+            : next || "/"
         return MagicVerifyAck.Verified({ next: dest })
       } catch (err) {
         return MagicVerifyAck.Failed({
@@ -1040,7 +1040,7 @@ export class VerifyMagicAuthCommand extends Command.Service<VerifyMagicAuthComma
 
   static readonly layerBrowser = this.toLayer((args) => VerifyMagicAuthCommand.runBrowser(args))
   static readonly layerNoop = this.toLayer(({ next }) =>
-    Effect.succeed(MagicVerifyAck.Verified({ next: next || "/chat" }))
+    Effect.succeed(MagicVerifyAck.Verified({ next: next || "/" }))
   )
 }
 

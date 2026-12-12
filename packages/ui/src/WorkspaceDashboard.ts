@@ -15,7 +15,16 @@ import { RingGlyph } from "./RingGlyph.ts"
  */
 
 export type WorkspaceDashboardNavId = "home" | "projects" | "pulse" | "skills"
+export type WorkspaceDashboardLayout = "briefing" | "welcome"
 export type DashboardCardKind = "setup" | "command" | "question" | "decision" | "pr"
+
+export interface DashboardQuickAction {
+  readonly id: string
+  readonly label: string
+  readonly icon?: IconName | undefined
+  readonly href?: string | undefined
+  readonly prompt?: string | undefined
+}
 
 export interface DashboardActionSpec {
   readonly label: string
@@ -73,6 +82,7 @@ export interface DashboardActionCardOptions<Msg> {
 }
 
 export interface WorkspaceDashboardOptions<Msg> {
+  readonly layout?: WorkspaceDashboardLayout | undefined
   readonly greetingLead: string
   readonly greetingName: string
   readonly summaryLead: string
@@ -85,6 +95,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly projects: ReadonlyArray<DashboardProjectItem>
   readonly activeProjects?: ReadonlyArray<DashboardProjectItem> | undefined
   readonly creditsLabel?: string | undefined
+  readonly quickActions?: ReadonlyArray<DashboardQuickAction> | undefined
   readonly emptyCard?: DashboardEmptyCardOptions<Msg> | undefined
   readonly emptyProjectsLabel?: string | undefined
   readonly emptyProjectsDetail?: string | undefined
@@ -99,6 +110,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly onSelectItem?: ((id: string) => Msg) | undefined
   readonly onResolveItem?: ((id: string, outcome: string) => Msg) | undefined
   readonly onReopenItem?: ((id: string) => Msg) | undefined
+  readonly onTriggerQuickAction?: ((action: DashboardQuickAction) => Msg) | undefined
   readonly onChangeDraft?: ((value: string) => Msg) | undefined
   readonly onSelectMode?: ((mode: "local" | "cloud") => Msg) | undefined
   readonly onSubmitDraft?: Msg | undefined
@@ -367,7 +379,9 @@ export const WorkspaceDashboard = <Msg>(
             ),
 
             h.div.class("oa-dash-scroll").children(
-              h.section.class("oa-dash-section").children(
+              options.layout === "welcome" && options.queueItems.length === 0
+                ? null
+                : h.section.class("oa-dash-section").children(
                 h.div.class("oa-dash-section-head").children(
                   h.span
                     .class(
@@ -474,7 +488,9 @@ export const WorkspaceDashboard = <Msg>(
           )
         : null,
 
-      h.main.class("oa-dash-main").children(
+      h.main
+        .class(options.layout === "welcome" ? "oa-dash-main oa-dash-main-welcome" : "oa-dash-main")
+        .children(
         !options.sidebarOpen
           ? h.div.class("oa-dash-collapsed-trigger").children(
               Button(h, {
@@ -491,7 +507,25 @@ export const WorkspaceDashboard = <Msg>(
             )
           : null,
 
-        h.div.class("oa-dash-canvas").children(
+        options.layout === "welcome"
+          ? h.section
+              .class("oa-dash-welcome-stage")
+              .attrs({ "aria-label": "Welcome", "data-testid": "dashboard-welcome-stage" })
+              .children(
+                h.div.class("oa-dash-welcome-inner").children(
+                  h.h1.class("oa-dash-welcome-title").children(
+                    h.span.class("oa-dash-greeting-lead").children(options.greetingLead),
+                    options.greetingName.trim().length > 0
+                      ? h.span.class("oa-dash-greeting-name").children(` ${options.greetingName}`)
+                      : null
+                  ),
+                  h.p.class("oa-dash-welcome-sub").children(options.summaryLead),
+                  options.summaryCountLine.trim().length > 0
+                    ? h.p.class("oa-dash-welcome-prompt").children(options.summaryCountLine)
+                    : null
+                )
+              )
+          : h.div.class("oa-dash-canvas").children(
           h.section.class("oa-dash-briefing").attrs({ "aria-label": "Briefing" }).children(
             h.header.class("oa-dash-greeting").children(
               h.h1.class("oa-dash-greeting-title").children(
@@ -687,7 +721,49 @@ export const WorkspaceDashboard = <Msg>(
                 h.a.class("oa-dash-toast-link").attrs({ href: "/chat" }).children("Open")
               )
             : null,
-          h.div.class("oa-dash-composer").attrs({ "data-testid": "dashboard-composer" }).children(
+          options.quickActions !== undefined && options.quickActions.length > 0
+            ? h.div
+                .class("oa-dash-quick-actions")
+                .attrs({ "data-testid": "dashboard-quick-actions" })
+                .children(
+                  ...options.quickActions.map((action) =>
+                    action.href !== undefined
+                      ? ButtonLink(h, {
+                          href: action.href,
+                          variant: "outline",
+                          color: "secondary",
+                          size: "xs",
+                          className: "oa-dash-quick-btn",
+                          children: [
+                            action.icon !== undefined ? Icon(h, { name: action.icon, size: 14 }) : null,
+                            h.span(action.label)
+                          ]
+                        }).key(action.id)
+                      : Button(h, {
+                          key: action.id,
+                          variant: "outline",
+                          color: "secondary",
+                          size: "xs",
+                          className: "oa-dash-quick-btn",
+                          ...(options.onTriggerQuickAction !== undefined
+                            ? { onClick: options.onTriggerQuickAction(action) }
+                            : {}),
+                          children: [
+                            action.icon !== undefined ? Icon(h, { name: action.icon, size: 14 }) : null,
+                            h.span(action.label)
+                          ]
+                        })
+                  )
+                )
+            : null,
+          h.div
+            .class(
+              options.layout === "welcome"
+                ? "oa-dash-composer oa-dash-composer-wide"
+                : "oa-dash-composer"
+            )
+            .attrs({ "data-testid": "dashboard-composer" })
+            .children(
             Input(h, {
               value: options.composerDraft,
               placeholder: options.composerPlaceholder ?? "Ask OpenAgents anything…",

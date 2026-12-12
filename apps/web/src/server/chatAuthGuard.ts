@@ -77,8 +77,8 @@ const isRetiredStandaloneRedirectPath = (pathname: string): boolean =>
  * Global HTTP middleware guarding `/`, `/chat`, `/chat/:id`, `/c/:id`, and admin-only `/ui*` routes.
  * 1. When `Auth` runs in `required` mode, `/ui` and `/ui/*` are only registered for
  *    the admin email (`chris@openagents.com`); any other request receives `404 Not Found`.
- * 2. When a signed-in user (non-`dev_local`, non-revoked session) requests `GET` / `HEAD` `/`,
- *    redirects `302 Found` to `/chat` (`Cache-Control: no-store`) before SSR renders the landing page.
+ * 2. Signed-in requests to `/` stay on `/` and render the user's Home Dashboard in the SPA
+ *    (unauthenticated visitors on `/` see the public marketing landing page).
  * 3. When `Auth` runs in `required` mode, any unauthenticated `GET` / `HEAD`
  *    request to a chat page is redirected with `302 Found` straight to
  *    `/login?next=<encoded path>` before SSR renders any HTML.
@@ -144,18 +144,6 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
                 "cache-control": "no-store"
               }
             })
-          }
-          if (url.pathname === "/") {
-            const principal = yield* resolveActivePrincipal(req.headers, "GET")
-            if (principal !== null && principal.authMethod !== "dev_local") {
-              return HttpServerResponse.empty({
-                status: 302,
-                headers: {
-                  location: "/chat",
-                  "cache-control": "no-store"
-                }
-              })
-            }
           }
           if (isProtectedChatPagePath(url.pathname)) {
             const principal = yield* resolveActivePrincipal(req.headers, "GET")

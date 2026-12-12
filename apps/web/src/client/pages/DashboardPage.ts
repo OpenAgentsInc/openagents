@@ -2,152 +2,139 @@ import { Schema } from "effect"
 import { Html } from "effect/ui/html"
 import { UiSchema } from "effect/ui"
 import {
-  type DashboardQueueItem,
+  type DashboardQuickAction,
   WorkspaceDashboard
 } from "@openagentsinc/ui"
 
-const NEW_MEMBER_ITEMS: ReadonlyArray<DashboardQueueItem> = [
+const firstNameFromLabel = (label: string | undefined, email: string | undefined): string => {
+  const cleaned = (label ?? "").trim()
+  if (cleaned.length > 0 && !cleaned.includes("@")) {
+    const first = cleaned.split(/\s+/)[0]
+    if (first && first.length > 0) return first
+  }
+  const mail = (email ?? "").trim()
+  if (mail.length > 0 && mail.includes("@")) {
+    const local = mail.split("@")[0] ?? ""
+    if (local.length > 0) {
+      return local.charAt(0).toUpperCase() + local.slice(1)
+    }
+  }
+  return ""
+}
+
+const buildQuickActions = (githubConnected: boolean): ReadonlyArray<DashboardQuickAction> => [
+  githubConnected
+    ? {
+        id: "github",
+        label: "Pick a GitHub repo",
+        icon: "git-branch",
+        prompt: "Help me pick a GitHub repository and create my first project."
+      }
+    : {
+        id: "github",
+        label: "Connect GitHub repo",
+        icon: "git-branch",
+        href: "/api/auth/github/connect?return_to=%2F"
+      },
   {
-    id: "connect-github",
-    title: "Connect a GitHub repository",
-    project: "Setup",
-    reason: "first project",
-    age: "now",
-    icon: "git-branch",
-    cardKind: "setup",
-    promptLabel: "GitHub",
-    promptBody:
-      "Link a repository so agents can read code, run checks in sandboxes, and open draft PRs.",
-    actions: [
-      { label: "Connect GitHub", href: "/api/auth/github/connect", primary: true },
-      { label: "Start blank chat", href: "/chat" },
-      { label: "Skip" }
-    ]
-  },
-  {
-    id: "setup-compute",
-    title: "Run locally or add credits",
-    project: "Compute",
-    reason: "$0 local",
-    age: "now",
+    id: "local",
+    label: "Run locally",
     icon: "laptop",
-    cardKind: "setup",
-    promptLabel: "Execution",
-    promptBody:
-      "Install OpenAgents Desktop for $0 local models on your machine, or add prepaid credits for cloud sandboxes.",
-    actions: [
-      { label: "Download Desktop", href: "/download", primary: true },
-      { label: "Add credits", href: "/pricing" },
-      { label: "Later" }
-    ]
+    href: "/download"
   },
   {
-    id: "connect-slack",
-    title: "Connect Slack for your team",
-    project: "Team",
-    reason: "optional",
-    age: "now",
+    id: "credits",
+    label: "Add credits",
+    icon: "plus",
+    href: "/pricing"
+  },
+  {
+    id: "slack",
+    label: "Connect Slack",
     icon: "message-square",
-    cardKind: "decision",
-    promptBody:
-      "Add @OpenAgents to Slack channels so teammates can steer threads together with shared credits and approvals.",
-    actions: [
-      { label: "Connect Slack", primary: true },
-      { label: "Not now" }
-    ]
+    prompt: "Help me connect Slack so my team can use OpenAgents in channels."
   }
 ]
+
+export const DashboardPageProps = Schema.Struct({
+  userName: Schema.optional(Schema.String),
+  userEmail: Schema.optional(Schema.String),
+  creditsLabel: Schema.optional(Schema.String),
+  githubConnected: Schema.optional(Schema.Boolean)
+})
 
 const DashboardModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   activeNav: Schema.Literals(["home", "projects", "pulse", "skills"]),
-  selectedItemId: Schema.String,
-  resolved: Schema.Record(Schema.String, Schema.String),
   composerDraft: Schema.String,
-  composerMode: Schema.Literals(["local", "cloud"]),
-  lastPrompt: Schema.NullOr(Schema.String)
+  composerMode: Schema.Literals(["local", "cloud"])
 })
 
 const DashboardMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   SelectedNav: { nav: Schema.Literals(["home", "projects", "pulse", "skills"]) },
-  SelectedItem: { id: Schema.String },
-  ResolvedItem: { id: Schema.String, outcome: Schema.String },
-  ReopenedItem: { id: Schema.String },
+  TriggeredQuickAction: { prompt: Schema.String },
   ChangedDraft: { value: Schema.String },
   SelectedMode: { mode: Schema.Literals(["local", "cloud"]) },
   SubmittedDraft: {}
 })
 
-const countWords = (n: number): string => {
-  const words = ["Zero", "One", "Two", "Three", "Four", "Five"]
-  return words[n] ?? String(n)
-}
+const DashboardEmit = UiSchema.TaggedEnum({
+  SubmittedPrompt: { prompt: Schema.String }
+})
 
 export const DashboardPage = Html.component({
   name: "DashboardPage",
-  props: Schema.Struct({}),
+  props: DashboardPageProps,
   model: DashboardModel,
-  message: DashboardMessage
+  message: DashboardMessage,
+  events: DashboardEmit
 }).make({
   init: () => ({
     sidebarOpen: true,
     activeNav: "home" as const,
-    selectedItemId: "connect-github",
-    resolved: {} as Record<string, string>,
     composerDraft: "",
-    composerMode: "cloud" as const,
-    lastPrompt: null
+    composerMode: "cloud" as const
   }),
   update: {
     ToggledSidebar: ($) => $.evolve({ sidebarOpen: !$.model.sidebarOpen }),
     SelectedNav: ($, { nav }) => $.evolve({ activeNav: nav }),
-    SelectedItem: ($, { id }) => $.evolve({ selectedItemId: id }),
-    ResolvedItem: ($, { id, outcome }) =>
-      $.evolve({
-        resolved: { ...$.model.resolved, [id]: outcome }
-      }),
-    ReopenedItem: ($, { id }) => {
-      const next = { ...$.model.resolved }
-      delete next[id]
-      return $.evolve({ resolved: next })
-    },
+    TriggeredQuickAction: ($, { prompt }) =>
+      $.evolve({ composerDraft: prompt }).emit(DashboardEmit.SubmittedPrompt({ prompt })),
     ChangedDraft: ($, { value }) => $.evolve({ composerDraft: value }),
     SelectedMode: ($, { mode }) => $.evolve({ composerMode: mode }),
     SubmittedDraft: ($) => {
       const trimmed = $.model.composerDraft.trim()
       if (trimmed.length === 0) return $.model
-      return $.evolve({ composerDraft: "", lastPrompt: trimmed })
+      return $.evolve({ composerDraft: "" }).emit(DashboardEmit.SubmittedPrompt({ prompt: trimmed }))
     }
   },
   view: (h, model) => {
-    const remaining = NEW_MEMBER_ITEMS.filter((item) => model.resolved[item.id] === undefined).length
+    const props = h.props
+    const firstName = firstNameFromLabel(props.userName, props.userEmail)
+    const quickActions = buildQuickActions(props.githubConnected === true)
 
     return WorkspaceDashboard(h, {
-      greetingLead: "Welcome,",
-      greetingName: "Chris",
-      summaryLead: "Your workspace is empty and ready.",
-      summaryCountLine:
-        remaining === 0
-          ? "All set. Start a chat whenever you are ready."
-          : `${countWords(remaining)} quick ${remaining === 1 ? "step" : "steps"} to get your first agent running.`,
+      layout: "welcome",
+      greetingLead: firstName.length > 0 ? "Welcome," : "Welcome",
+      greetingName: firstName,
+      summaryLead: "Let's get set up.",
+      summaryCountLine: "What are you trying to accomplish?",
       sidebarOpen: model.sidebarOpen,
       activeNav: model.activeNav,
-      selectedItemId: model.selectedItemId,
-      queueItems: NEW_MEMBER_ITEMS,
-      resolved: model.resolved,
+      queueItems: [],
       projects: [],
-      creditsLabel: "$0.00",
+      creditsLabel: props.creditsLabel ?? "$0.00",
+      quickActions,
       composerDraft: model.composerDraft,
+      composerPlaceholder: "What are you trying to accomplish?",
       composerMode: model.composerMode,
-      lastPrompt: model.lastPrompt,
       standalone: true,
       testId: "dashboard-page",
       onToggleSidebar: DashboardMessage.ToggledSidebar(),
       onSelectNav: (nav) => DashboardMessage.SelectedNav({ nav }),
-      onSelectItem: (id) => DashboardMessage.SelectedItem({ id }),
-      onResolveItem: (id, outcome) => DashboardMessage.ResolvedItem({ id, outcome }),
-      onReopenItem: (id) => DashboardMessage.ReopenedItem({ id }),
+      onTriggerQuickAction: (action) =>
+        DashboardMessage.TriggeredQuickAction({ prompt: action.prompt ?? action.label }),
       onChangeDraft: (value) => DashboardMessage.ChangedDraft({ value }),
       onSelectMode: (mode) => DashboardMessage.SelectedMode({ mode }),
       onSubmitDraft: DashboardMessage.SubmittedDraft()

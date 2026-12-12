@@ -2,8 +2,16 @@ import { control, defineStories } from "./library/story.ts"
 import {
   type DashboardProjectItem,
   type DashboardQueueItem,
+  type DashboardQuickAction,
   WorkspaceDashboard
 } from "./WorkspaceDashboard.ts"
+
+const WELCOME_QUICK_ACTIONS: ReadonlyArray<DashboardQuickAction> = [
+  { id: "github", label: "Connect GitHub repo", icon: "git-branch", href: "/api/auth/github/connect" },
+  { id: "local", label: "Run locally", icon: "laptop", href: "/download" },
+  { id: "credits", label: "Add credits", icon: "plus", href: "/pricing" },
+  { id: "slack", label: "Connect Slack", icon: "message-square", prompt: "Help me connect Slack to my workspace" }
+]
 
 const NEW_MEMBER_ITEMS: ReadonlyArray<DashboardQueueItem> = [
   {
@@ -156,36 +164,43 @@ export default defineStories({
   ],
   layout: "fill",
   args: {
-    variant: control.select(["new-member", "all-clear", "active-queue"], "new-member"),
+    variant: control.select(["welcome", "new-member", "all-clear", "active-queue"], "welcome"),
     sidebarOpen: control.boolean(true),
     composerMode: control.select(["local", "cloud"], "cloud")
   },
   render: (h, args, ctx) => {
+    const isWelcome = args.variant === "welcome"
     const isNew = args.variant === "new-member"
     const isClear = args.variant === "all-clear"
-    const items = isNew ? NEW_MEMBER_ITEMS : isClear ? [] : ACTIVE_QUEUE_ITEMS
-    const projects = isNew ? [] : isClear ? ALL_CLEAR_PROJECTS : ACTIVE_PROJECTS
+    const items = isWelcome ? [] : isNew ? NEW_MEMBER_ITEMS : isClear ? [] : ACTIVE_QUEUE_ITEMS
+    const projects = isWelcome || isNew ? [] : isClear ? ALL_CLEAR_PROJECTS : ACTIVE_PROJECTS
 
     return h.div.attrs({ "data-words": "skip" }).children(
       WorkspaceDashboard(h, {
-        greetingLead: isNew ? "Welcome," : "Good afternoon,",
+        layout: isWelcome ? "welcome" : "briefing",
+        greetingLead: isWelcome || isNew ? "Welcome," : "Good afternoon,",
         greetingName: "Chris",
-        summaryLead: isNew
-          ? "Your workspace is empty and ready."
-          : isClear
-            ? "Checked across your projects and machines."
-            : "Checked across your projects, PRs, and machines.",
-        summaryCountLine: isNew
-          ? "Three quick steps to get your first agent running."
-          : isClear
-            ? "Nothing needs your attention right now."
-            : "Four things are ready for you.",
+        summaryLead: isWelcome
+          ? "Let's get set up."
+          : isNew
+            ? "Your workspace is empty and ready."
+            : isClear
+              ? "Checked across your projects and machines."
+              : "Checked across your projects, PRs, and machines.",
+        summaryCountLine: isWelcome
+          ? "What are you trying to accomplish?"
+          : isNew
+            ? "Three quick steps to get your first agent running."
+            : isClear
+              ? "Nothing needs your attention right now."
+              : "Four things are ready for you.",
         sidebarOpen: args.sidebarOpen,
         activeNav: "home",
         selectedItemId: items[0]?.id,
         queueItems: items,
         projects,
-        creditsLabel: isNew ? "$0.00" : "$24.50",
+        creditsLabel: isWelcome || isNew ? "$0.00" : "$24.50",
+        ...(isWelcome ? { quickActions: WELCOME_QUICK_ACTIONS } : {}),
         emptyCard: {
           title: "All clear",
           body: "No approvals, questions, or PRs waiting on you right now.",
@@ -195,15 +210,24 @@ export default defineStories({
           secondaryHref: "/api/auth/github/connect"
         },
         composerDraft: "",
+        composerPlaceholder: isWelcome
+          ? "What are you trying to accomplish?"
+          : "Ask OpenAgents anything…",
         composerMode: args.composerMode,
         onToggleSidebar: ctx.set("sidebarOpen", !args.sidebarOpen),
         onSelectMode: (mode) => ctx.set("composerMode", mode),
         onSelectItem: (id) => ctx.action(`Selected:${id}`),
-        onResolveItem: (id, outcome) => ctx.action(`Resolved:${id}:${outcome}`)
+        onResolveItem: (id, outcome) => ctx.action(`Resolved:${id}:${outcome}`),
+        onTriggerQuickAction: (action) => ctx.action(`QuickAction:${action.id}`)
       })
     )
   },
   stories: {
+    Welcome: {
+      args: { variant: "welcome", sidebarOpen: true },
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("dashboard-quick-actions")).toExist()
+    },
     NewMember: {
       args: { variant: "new-member", sidebarOpen: true },
       play: ({ play, Locator }) =>
@@ -220,7 +244,7 @@ export default defineStories({
         play.expect(Locator.text("Pricing verification suite")).toExist()
     },
     SidebarCollapsed: {
-      args: { variant: "new-member", sidebarOpen: false },
+      args: { variant: "welcome", sidebarOpen: false },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("dashboard-sidebar-toggle")).toExist()
     }

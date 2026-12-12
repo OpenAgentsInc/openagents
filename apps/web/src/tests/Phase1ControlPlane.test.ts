@@ -1206,23 +1206,20 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
         secret
       )
       const cookie = { cookie: `${SESSION_COOKIE_NAME}=${token}` }
-      // Authenticated visitors on / redirect straight to /chat before SSR renders the landing page.
+      // Authenticated visitors on / stay on / to view their Home Dashboard (no /chat redirect).
       const rAuthedHome = await handler(new Request("https://openagents.test/", { headers: cookie }))
-      assert.strictEqual(rAuthedHome.status, 302)
-      assert.strictEqual(rAuthedHome.headers.get("location"), "/chat")
-      assert.strictEqual(rAuthedHome.headers.get("cache-control"), "no-store")
+      assert.strictEqual(rAuthedHome.status, 200)
+      assert.strictEqual(await rAuthedHome.text(), "home")
 
       const rAuthedHomeHead = await handler(
         new Request("https://openagents.test/", { method: "HEAD", headers: cookie })
       )
-      assert.strictEqual(rAuthedHomeHead.status, 302)
-      assert.strictEqual(rAuthedHomeHead.headers.get("location"), "/chat")
-      assert.strictEqual(rAuthedHomeHead.headers.get("cache-control"), "no-store")
+      assert.strictEqual(rAuthedHomeHead.status, 200)
 
       // Authenticated bare /chat redirects to a fresh per-user UUID (/chat/<uuid>) so accounts
       // never collide on a shared "demo" conversation ID.
       const rAuthedChat = await handler(
-        new Request(`https://openagents.test${rAuthedHome.headers.get("location")}`, {
+        new Request("https://openagents.test/chat", {
           headers: cookie
         })
       )
@@ -1284,9 +1281,8 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
       assert.isTrue(env2Body.environments.some((e) => e.id === DEFAULT_ENV_ID))
 
       const rAuthedHome2 = await handler(new Request("https://openagents.test/", { headers: cookie2 }))
-      assert.strictEqual(rAuthedHome2.status, 302)
-      assert.strictEqual(rAuthedHome2.headers.get("location"), "/chat")
-      assert.strictEqual(rAuthedHome2.headers.get("cache-control"), "no-store")
+      assert.strictEqual(rAuthedHome2.status, 200)
+      assert.strictEqual(await rAuthedHome2.text(), "home")
 
       const rAuthedChat2 = await handler(new Request("https://openagents.test/chat", { headers: cookie2 }))
       assert.strictEqual(rAuthedChat2.status, 302)
@@ -1309,7 +1305,7 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
     }
   })
 
-  it("keeps / accessible in local dev mode without a cookie while redirecting logged-in sessions to /chat", async () => {
+  it("keeps / accessible in local dev mode for both unauthenticated and signed-in sessions", async () => {
     const secret = "dev-home-redirect-test-secret-32b!"
     const StubHome = HttpRouter.addAll([
       HttpRouter.route("GET", "/", () => Effect.succeed(HttpServerResponse.text("home", { status: 200 })))
@@ -1351,9 +1347,8 @@ describe("Phase 1 HTTP Control Plane (Vercel Unattached + v2 Routes)", () => {
           headers: { cookie: `${SESSION_COOKIE_NAME}=${signedToken}` }
         })
       )
-      assert.strictEqual(rDevAuthed.status, 302)
-      assert.strictEqual(rDevAuthed.headers.get("location"), "/chat")
-      assert.strictEqual(rDevAuthed.headers.get("cache-control"), "no-store")
+      assert.strictEqual(rDevAuthed.status, 200)
+      assert.strictEqual(await rDevAuthed.text(), "home")
     } finally {
       await dispose()
     }

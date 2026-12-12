@@ -486,12 +486,12 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             const accessToken = signNativeAccessToken(principalData, auth.sessionSecret)
             const refreshToken = signNativeRefreshToken(principalData, auth.sessionSecret)
             const secure = isSecureCookieRequest(req)
-            let nextPath = sanitizeReturnTo(payload.next)
+            let nextPath = sanitizeReturnTo(payload.next, "/")
             const creditSummary = yield* creditLedger.getAccountSummary(principalData.accountId)
             const creditsClaimRequired = false
             const isClaimTarget = nextPath === "/claim" || nextPath.startsWith("/claim?")
             if (isClaimTarget) {
-              nextPath = "/chat"
+              nextPath = "/"
             }
             const res = yield* jsonResponse(
               {
@@ -810,7 +810,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             // Handle WorkOS Pipes PKCE GitHub connection callback (direct redirect, no interstitial).
             if (connectCode.length > 0 || (pkceCookie && !url.searchParams.get("code"))) {
               const verifiedPkce = pkceCookie ? verifyOAuthState(pkceCookie, auth.sessionSecret) : null
-              const targetNext = sanitizeReturnTo(verifiedPkce?.returnTo, "/chat")
+              const targetNext = sanitizeReturnTo(verifiedPkce?.returnTo, "/")
               const nativeTarget = isAllowedNativeGitHubCallback(verifiedPkce?.nativeRedirectUri)
               if (errMsg || !connectCode || !verifiedPkce) {
                 yield* Effect.logWarning(
@@ -963,11 +963,11 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               },
               auth.sessionSecret
             )
-            let redirectTarget = sanitizeReturnTo(verifiedState.returnTo)
+            let redirectTarget = sanitizeReturnTo(verifiedState.returnTo, "/")
             const isClaimRedirect =
               redirectTarget === "/claim" || redirectTarget.startsWith("/claim?")
             if (isClaimRedirect) {
-              redirectTarget = "/chat"
+              redirectTarget = "/"
             }
             yield* Effect.logInfo(`workos.callback ok userId=${user.id} next=${redirectTarget}`)
             return redirectResponse(redirectTarget, [

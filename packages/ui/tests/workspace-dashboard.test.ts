@@ -11,7 +11,7 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
       expect.arrayContaining(["WorkspaceDashboard", "DashboardActionCard"])
     )
     expect(resolved?.file.stories.map((s) => s.slug)).toEqual(
-      expect.arrayContaining(["new-member", "all-clear", "active-queue", "sidebar-collapsed"])
+      expect.arrayContaining(["welcome", "new-member", "all-clear", "active-queue", "sidebar-collapsed"])
     )
     expect(storyFiles.some((f) => f.id === "screens/workspace-dashboard")).toBe(true)
   })
@@ -76,5 +76,33 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
     expect(html).toContain("Nothing waiting on you.")
     expect(html).toContain("All clear")
     expect(html).toContain("Start a chat")
+  })
+
+  it("renders the Welcome layout with quick-action buttons above the bottom composer", async () => {
+    const html = await renderView((h) =>
+      WorkspaceDashboard(h, {
+        layout: "welcome",
+        greetingLead: "Welcome,",
+        greetingName: "Chris",
+        summaryLead: "Let's get set up.",
+        summaryCountLine: "What are you trying to accomplish?",
+        sidebarOpen: true,
+        activeNav: "home",
+        queueItems: [],
+        projects: [],
+        creditsLabel: "$0.00",
+        quickActions: [
+          { id: "github", label: "Connect GitHub repo", icon: "git-branch", href: "/api/auth/github/connect" },
+          { id: "local", label: "Run locally", icon: "laptop", href: "/download" }
+        ],
+        composerDraft: "",
+        composerPlaceholder: "What are you trying to accomplish?",
+        composerMode: "cloud"
+      })
+    )
+    expect(html).toContain("dashboard-welcome-stage")
+    expect(html).toContain("dashboard-quick-actions")
+    expect(html).toContain("Connect GitHub repo")
+    expect(html).toContain("What are you trying to accomplish?")
   })
 })

@@ -185,6 +185,33 @@ export const renderEarlyPublicOrAuthRoute = (
     readonly authStatus: AuthStatusResult | null
   }
 ) => {
+  const isSignedInWebHome =
+    model.route._tag === "Home" &&
+    !opts.isDesktop &&
+    !opts.isMobileNative &&
+    opts.authStatus !== null &&
+    opts.authStatus.checked &&
+    opts.authStatus.signedIn
+
+  if (isSignedInWebHome) {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(
+      DashboardPage(h, {
+        key: "home-dashboard-page",
+        props: {
+          ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
+          ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
+          githubConnected: opts.authStatus.githubConnected
+        },
+        onEmit: {
+          SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt })
+        }
+      })
+    )
+  }
+
   const showCountdownHome =
     model.route._tag === "Home" && !opts.isDesktop && !opts.isMobileNative
   if (showCountdownHome) {
@@ -203,7 +230,24 @@ export const renderEarlyPublicOrAuthRoute = (
     return ThemeProvider(h, {
       theme: "dark",
       className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(DashboardPage(h, { key: "dashboard-page", props: {} }))
+    }).children(
+      DashboardPage(h, {
+        key: "dashboard-page",
+        props: {
+          userName:
+            opts.authStatus !== null && opts.authStatus.signedIn && opts.authStatus.label.length > 0
+              ? opts.authStatus.label
+              : "Chris",
+          ...(opts.authStatus !== null && opts.authStatus.email !== null
+            ? { userEmail: opts.authStatus.email }
+            : {}),
+          githubConnected: opts.authStatus?.githubConnected === true
+        },
+        onEmit: {
+          SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt })
+        }
+      })
+    )
   }
 
   if (model.route._tag === "ExperimentalMock") {

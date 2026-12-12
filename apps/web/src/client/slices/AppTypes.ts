@@ -836,7 +836,11 @@ export const AppSpec = Html.component({
     auth: {
       query: AuthStatusQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route) || isUiShowcaseRoute(model.route) || isMeshRoute(model.route)
+        model.route._tag === "Home" ||
+        model.route._tag === "Dashboard" ||
+        isChatWorkspaceRoute(model.route) ||
+        isUiShowcaseRoute(model.route) ||
+        isMeshRoute(model.route)
           ? { refresh: invalidationToken(model.invalidations, "auth") }
           : undefined
     },

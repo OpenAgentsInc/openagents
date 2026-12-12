@@ -5493,6 +5493,83 @@
     overflow-y: auto;
     background: var(--_void);
   }
+  .oa-dash-main-welcome {
+    justify-content: space-between;
+  }
+  .oa-dash-welcome-stage {
+    display: flex;
+    flex: 1 1 auto;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding: 48px 24px 24px;
+    box-sizing: border-box;
+  }
+  .oa-dash-welcome-inner {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    max-width: 640px;
+    text-align: center;
+  }
+  .oa-dash-welcome-title {
+    margin: 0;
+    font-size: 36px;
+    font-weight: 500;
+    line-height: 42px;
+    letter-spacing: -0.03em;
+  }
+  .oa-dash-welcome-sub {
+    margin: 0;
+    color: var(--_ink-primary);
+    font-size: 15px;
+    font-weight: 400;
+    line-height: 22px;
+  }
+  .oa-dash-welcome-prompt {
+    margin: 0;
+    color: var(--_ink-muted);
+    font-size: 14px;
+    font-weight: 400;
+    line-height: 20px;
+  }
+  .oa-dash-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    width: 100%;
+    max-width: 640px;
+    pointer-events: auto;
+  }
+  .oa-dash-quick-btn {
+    height: 32px;
+    padding: 0 12px;
+    border-color: var(--_hairline);
+    border-radius: var(--_radius-full);
+    background: var(--_surface-0);
+    color: var(--_ink-body);
+    font-size: var(--_text-micro);
+    font-weight: 500;
+    transition:
+      border-color var(--_dur-fast) var(--_ease),
+      background-color var(--_dur-fast) var(--_ease),
+      color var(--_dur-fast) var(--_ease);
+  }
+  .oa-dash-quick-btn .oa-btn-inner {
+    gap: 6px;
+  }
+  .oa-dash-quick-btn:hover {
+    border-color: var(--_hairline-strong);
+    background: var(--_surface-1);
+    color: var(--_ink-primary);
+  }
+  .oa-dash-composer-wide {
+    max-width: 640px;
+  }
   .oa-dash-collapsed-trigger {
     position: absolute;
     top: 12px;
@@ -5989,7 +6066,8 @@
     .oa-contact-dir-arrow,
     .oa-auth-footer a,
     .oa-dash-active-row,
-    .oa-dash-card {
+    .oa-dash-card,
+    .oa-dash-quick-btn {
       transition: none;
     }
   }

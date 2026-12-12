@@ -131,7 +131,7 @@ const locationQuerySubscription = Subscription.make(
       if (typeof window === "undefined") return
       const params = new URLSearchParams(window.location.search)
       const rawNext = (params.get("next") ?? params.get("return_to") ?? "").trim()
-      const nextPath = rawNext && isSafeNext(rawNext) ? rawNext : "/chat"
+      const nextPath = rawNext && isSafeNext(rawNext) ? rawNext : "/"
       const rawErr = (params.get("error") ?? "").trim()
       const error = rawErr ? mapQueryError(rawErr) : null
       Queue.offerUnsafe(
@@ -162,7 +162,7 @@ export const LoginPage = Html.component({
 }).make({
   init: ({ props }) => {
     const rawNext = (props.initialNextPath ?? "").trim()
-    const nextPath = rawNext.length > 0 && isSafeNext(rawNext) ? rawNext : "/chat"
+    const nextPath = rawNext.length > 0 && isSafeNext(rawNext) ? rawNext : "/"
     const rawErr = (props.initialError ?? "").trim()
     const error = rawErr.length > 0 ? mapQueryError(rawErr) : null
     return {
@@ -512,7 +512,7 @@ export const LoginPage = Html.component({
     const authResult = h.queries.auth
     const authStatus = AsyncResult.isSuccess(authResult) ? authResult.value : null
     const isSignedIn = Boolean(authStatus?.signedIn) && !model.loggedOutLocally
-    const dest = model.nextPath || "/chat"
+    const dest = model.nextPath || "/"
     const encodedDest = encodeURIComponent(dest)
 
     const heading = isSignedIn
