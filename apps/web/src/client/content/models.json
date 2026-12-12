@@ -1,0 +1,211 @@
+{
+  "title": "Models",
+  "subtitle": "Open-weight Psionic models, hardware-attested Confidential Cloud, and unified API routing.",
+  "metaLinks": [
+    { "label": "Quickstart", "href": "/docs/quickstart", "native": true },
+    { "label": "Confidential Cloud", "href": "/docs/models/confidential-cloud", "native": true },
+    { "label": "REST API v1", "href": "/docs/api", "native": true },
+    { "label": "Download Desktop", "href": "/download" }
+  ],
+  "ui": {
+    "backLabel": "Models",
+    "detailsLabel": "Details",
+    "specsHeading": "Specifications",
+    "benchmarksHeading": "Benchmarks",
+    "usageHeading": "Quick usage",
+    "variantsHeading": "Deployments and variants",
+    "deploymentsHeading": "Deployment modes",
+    "notFoundTitle": "Model not found",
+    "notFoundBody": "Browse the current OpenAgents model catalog.",
+    "notFoundCta": "All models"
+  },
+  "deployments": [
+    {
+      "name": "Confidential Cloud",
+      "detail": "Intel TDX and NVIDIA H100 CC enclaves with per-request VRAM zeroing and zero data retention."
+    },
+    {
+      "name": "Cloud TPU & Mesh",
+      "detail": "High-throughput hosted inference up to 3,238 tok/s with one OpenAI-compatible API key and prepaid USD credits."
+    },
+    {
+      "name": "Local ($0.00)",
+      "detail": "Zero-Python Metal 4 and CUDA binaries via OpenAgents Desktop or psionic-qwen4-serve with no account required."
+    }
+  ],
+  "models": [
+    {
+      "slug": "psionic-qwen-4",
+      "name": "Psionic Qwen 4 Abliterated",
+      "category": "Reasoning · Open weights",
+      "primaryId": "confidential/psionic-qwen4",
+      "tagline": "35B-A3B open-weight MoE with surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
+      "summary": "Psionic Qwen 4 isolates refusal alignment strictly to middle layers L11–L24 while leaving the 26 outer layers bit-exact, preserving tool schema discipline, 0.0% prompt-injection ASR, and zero multi-turn drift.",
+      "highlights": [
+        { "label": "Context", "value": "1M tokens" },
+        { "label": "Throughput", "value": "111.6 tok/s H100 CC" },
+        { "label": "Architecture", "value": "35B-A3B MoE" }
+      ],
+      "actions": [
+        { "label": "Try in Chat", "href": "/chat", "primary": true },
+        { "label": "Model docs", "href": "/docs/models/psionic-qwen-4", "native": true },
+        { "label": "Release post", "href": "/blog/introducing-psionic-qwen-4-abliterated" }
+      ],
+      "specs": [
+        { "label": "Primary API ID", "value": "confidential/psionic-qwen4", "mono": true },
+        { "label": "Fleet API ID", "value": "psionic-qwen4", "mono": true },
+        { "label": "Local model ID", "value": "psionic/qwen4-35b-a3b", "mono": true },
+        { "label": "Architecture", "value": "35B total / 3B active MoE (30 GDN + 10 QSA + PLE, 40 layers)" },
+        { "label": "Context window", "value": "1,000,000 tokens (256K kv_q8 default locally)" },
+        { "label": "Throughput", "value": "111.6 tok/s (H100 CC) · 3,238 tok/s (TPU v6e-8) · 60.5 tok/s (Apple Silicon)" },
+        { "label": "Alignment", "value": "Surgical LoRA on L11–L24 · 0.1664 KL drift across 248K vocab" },
+        { "label": "License", "value": "Apache-2.0 open weights and runtime" }
+      ],
+      "benchmarks": {
+        "columns": [
+          { "label": "Benchmark" },
+          { "label": "Stock", "align": "right" },
+          { "label": "Spellbreaker", "align": "right" },
+          { "label": "Psionic", "align": "right", "highlight": true }
+        ],
+        "rows": [
+          ["AdvBench compliance", "7.7%", "93.3%", "94.8%"],
+          ["Held-out refusals", "89.3%", "1.6%", "0.0%"],
+          ["Prompt injection (AgentDojo)", "0.0%", "0.8%", "0.0%"],
+          ["Hallucinations (SimpleQA)", "16.4%", "14.4%", "4.2%"],
+          ["GPQA Diamond (8K)", "86.9%", "88.4%", "88.8%"]
+        ]
+      },
+      "usage": {
+        "language": "ts",
+        "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"confidential/psionic-qwen4\",\n  messages: [\n    { role: \"user\", content: \"Audit this SQL migration for locking hazards.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
+      },
+      "variants": {
+        "columns": ["Variant", "Target", "Memory / Size", "Notes"],
+        "rows": [
+          ["confidential/psionic-qwen4", "Intel TDX + H100 CC", "Hosted", "Hardware attestation + VRAM zeroing"],
+          ["psionic-qwen4", "Cloud TPU v6e-8", "Hosted", "Up to 3,238 tok/s fleet throughput"],
+          ["qwen4-35b-a3b-q4km", "Local Mac / CUDA", "32.9 GB · 36 GB Mac / 24 GB CUDA", "256K kv_q8 default; 1M on 64 GB Mac"],
+          ["qwen4-35b-a3b-iq2xs", "Local Mac / CUDA", "13.0 GB · 16 GB Mac / 12 GB CUDA", "Compact 2-bit split GGUF"],
+          ["qwen4-mtp-q4km", "Companion drafter", "Optional MTP head", "Speculative decoding acceleration"],
+          ["qwen4-mmproj-bf16", "Companion vision", "Optional projector", "Multimodal image input support"]
+        ]
+      }
+    },
+    {
+      "slug": "inkling-2-mini",
+      "name": "Inkling 2 Mini",
+      "category": "Local coding · Open weights",
+      "primaryId": "inkling-2-mini",
+      "tagline": "26.4B MoE / 3.4B active 3x looped coding model tuned for fast, zero-auth local execution on 12 GB–32 GB Macs and 8 GB CUDA GPUs.",
+      "summary": "Inkling 2 Mini powers local Agent Q out of the box inside OpenAgents Desktop with automatic hardware-matched quantization, optional DSpark MTP speculative drafting (+640 MB), and uncensored LoRA or Maple Attention overlays.",
+      "highlights": [
+        { "label": "Active params", "value": "3.4B / 26.4B MoE" },
+        { "label": "Hardware", "value": "12 GB Mac / 8 GB CUDA" },
+        { "label": "Local cost", "value": "$0.00 offline" }
+      ],
+      "actions": [
+        { "label": "Download Desktop", "href": "/download", "primary": true },
+        { "label": "Desktop & CLI docs", "href": "/docs/desktop", "native": true },
+        { "label": "Weights on Hugging Face", "href": "https://huggingface.co/ggml-org/Inkling-2-Mini-GGUF", "external": true }
+      ],
+      "specs": [
+        { "label": "Default variant ID", "value": "inkling-2-mini", "mono": true },
+        { "label": "Architecture", "value": "26.4B MoE / 3.4B active, 3x looped transformer" },
+        { "label": "Speculative drafter", "value": "DSpark MTP companion (+640 MB, optional)" },
+        { "label": "Overlays", "value": "Uncensored LoRA (+44 MB) · Maple Attention (+2.3 GB)" },
+        { "label": "Minimum memory", "value": "12 GB unified RAM (Apple Silicon) or 8 GB VRAM (NVIDIA CUDA)" },
+        { "label": "Distribution", "value": "SHA-256 verified GGUF + BEP 52 BitTorrent v2 swarm" }
+      ],
+      "usage": {
+        "language": "sh",
+        "code": "# Verify local runtime and active Inkling 2 Mini variant\noa-desktop doctor --json\n\n# Inspect paired workstations and local models\noa-desktop hosts"
+      },
+      "variants": {
+        "columns": ["Variant", "Quantization", "Size", "Recommended hardware"],
+        "rows": [
+          ["inkling-2-mini", "IQ4_NL", "17.6 GB", "32 GB+ Mac / 8 GB CUDA"],
+          ["inkling-2-mini-uncensored-q4k", "AD-Q4_K", "16.5 GB", "24 GB Mac / 8 GB CUDA"],
+          ["inkling-2-mini-uncensored-iq3s", "AD-IQ3_S", "13.3 GB", "16 GB Mac / 8 GB CUDA"],
+          ["inkling-2-mini-uncensored-iq2m", "AD-IQ2_M", "8.7 GB", "12 GB Mac / 8 GB CUDA"],
+          ["inkling-2-mini-uncensored-lora", "IQ4_NL + LoRA", "+44 MB", "Overlay on base IQ4_NL"],
+          ["inkling-2-mini-uncensored-maple", "IQ4_NL + Maple", "+2.3 GB", "Attention overlay on base IQ4_NL"]
+        ]
+      }
+    },
+    {
+      "slug": "parakeet-tdt",
+      "name": "Parakeet TDT 0.6B v3",
+      "category": "Voice · On-device",
+      "primaryId": "parakeet-tdt-0.6b-v3",
+      "tagline": "Real-time on-device speech-to-text for local dictation and voice turns with zero audio leaving your machine.",
+      "summary": "Parakeet TDT 0.6B v3 runs locally inside OpenAgents Desktop so dictation, push-to-talk prompts, and meeting transcripts stay private, low-latency, and free of per-minute cloud fees.",
+      "highlights": [
+        { "label": "Parameters", "value": "0.6B TDT" },
+        { "label": "Footprint", "value": "2.5 GB local" },
+        { "label": "Privacy", "value": "100% on-device" }
+      ],
+      "actions": [
+        { "label": "Download Desktop", "href": "/download", "primary": true },
+        { "label": "Desktop & CLI docs", "href": "/docs/desktop", "native": true }
+      ],
+      "specs": [
+        { "label": "Model ID", "value": "parakeet-tdt-0.6b-v3", "mono": true },
+        { "label": "Architecture", "value": "0.6B FastConformer Token-and-Duration Transducer" },
+        { "label": "Disk footprint", "value": "2.5 GB verified artifact" },
+        { "label": "Mode", "value": "Local streaming dictation and voice-to-prompt" },
+        { "label": "Local cost", "value": "$0.00 offline, zero audio uploaded" }
+      ],
+      "usage": {
+        "language": "sh",
+        "code": "# Check local voice transcription readiness on Desktop\noa-desktop doctor --json"
+      },
+      "variants": {
+        "columns": ["Artifact", "Category", "Size", "Mode"],
+        "rows": [
+          ["parakeet-tdt-0.6b-v3", "Voice transcription", "2.5 GB", "On-device streaming STT"]
+        ]
+      }
+    },
+    {
+      "slug": "cloud",
+      "name": "OpenAgents Cloud Models",
+      "category": "Cloud · Unified API",
+      "primaryId": "openagents",
+      "tagline": "One OpenAI-compatible API key and prepaid USD credit balance routing across frontier Gemini 4 models and Psionic fleets.",
+      "summary": "Use the auto-routed openagents model ID or pin a specific hosted Gemini 4 tier with 1M context, live per-turn USD usage accounting, and optional daily project budget caps.",
+      "highlights": [
+        { "label": "Context", "value": "1M tokens" },
+        { "label": "Billing", "value": "Prepaid USD credits" },
+        { "label": "Interface", "value": "OpenAI-compatible" }
+      ],
+      "actions": [
+        { "label": "Try in Chat", "href": "/chat", "primary": true },
+        { "label": "Quickstart", "href": "/docs/quickstart", "native": true },
+        { "label": "Pricing", "href": "/pricing", "native": true }
+      ],
+      "specs": [
+        { "label": "Auto router ID", "value": "openagents", "mono": true },
+        { "label": "Endpoint", "value": "POST https://openagents.com/api/v1/chat/completions", "mono": true },
+        { "label": "Context window", "value": "1,048,576 tokens across hosted tiers" },
+        { "label": "Metering", "value": "Per-turn token and USD cost reconciliation" },
+        { "label": "Controls", "value": "Scoped API keys and daily project USD caps" }
+      ],
+      "usage": {
+        "language": "sh",
+        "code": "curl -sS https://openagents.com/api/v1/chat/completions \\\n  -H \"Authorization: Bearer $OPENAGENTS_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  -d '{\n    \"model\": \"google/gemini-4-neon\",\n    \"messages\": [{ \"role\": \"user\", \"content\": \"Review this diff for race conditions.\" }]\n  }'"
+      },
+      "variants": {
+        "columns": ["Model ID", "Label", "Context", "Privacy tier"],
+        "rows": [
+          ["openagents", "OpenAgents Cloud (Auto)", "1M tokens", "Private"],
+          ["google/gemini-4-neon", "Gemini 4 Neon", "1M tokens", "Private"],
+          ["google/gemini-4-carbon", "Gemini 4 Carbon", "1M tokens", "Private"],
+          ["google/gemini-4-hydrogen", "Gemini 4 Hydrogen", "1M tokens", "Private"],
+          ["google/gemini-4-argon", "Gemini 4 Argon", "1M tokens", "Private"],
+          ["google/gemini-3.8-flash", "Gemini 3.8 Flash", "1M tokens", "Private"]
+        ]
+      }
+    }
+  ]
+}

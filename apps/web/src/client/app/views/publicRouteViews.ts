@@ -5,6 +5,8 @@ import { BlogPostPage } from "../../pages/BlogPostPage.ts"
 import { ChangelogPage } from "../../pages/ChangelogPage.ts"
 import { DownloadPage } from "../../pages/DownloadPage.ts"
 import { LanderPage } from "../../pages/LanderPage.ts"
+import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
+import { ModelsPage } from "../../pages/ModelsPage.ts"
 import {
   PublicProjectDetailPage,
   PublicProjectsDirectoryPage,
@@ -31,6 +33,23 @@ export const renderPublicRouteIfMatched = <Msg>(
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(LanderPage(h, { key: "lander", props: {} }))
+
+    case "Models":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(ModelsPage(h, { key: "models", props: {} }))
+
+    case "ModelDetail":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ModelDetailPage(h, {
+          key: `model-detail-${route.params.slug}`,
+          props: { slug: route.params.slug }
+        })
+      )
 
     case "Download":
       return ThemeProvider(h, {

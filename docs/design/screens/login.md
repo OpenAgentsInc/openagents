@@ -5,7 +5,7 @@
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
 | Brand home link | `site-brand-home` | Navigates to `/` | Top header left |
-| Models link | `site-link-models` | Opens `/blog` model release overview | Top header nav |
+| Models link | `site-link-models` | Opens `/models` model catalog | Top header nav |
 | Docs link | `site-link-docs` | Navigates to `/docs` | Top header nav |
 | Pricing link | `site-link-pricing` | Navigates to `/pricing` | Top header nav |
 | Download link | `site-link-download` | Navigates to `/download` | Top header nav |

@@ -97,7 +97,10 @@ const renderChromeLink = <Msg>(
   onAction: ((name: string) => Msg) | undefined
 ) => {
   const testId = link.testId ?? `${testIdPrefix}-${slugify(link.label)}`
-  const isCurrent = currentPath !== undefined && link.href === currentPath
+  const isCurrent =
+    currentPath !== undefined &&
+    (link.href === currentPath ||
+      (link.href !== "/" && !link.href.startsWith("http") && currentPath.startsWith(`${link.href}/`)))
   if (isExternalLink(link)) {
     return ExternalLink(h, {
       key: link.label,

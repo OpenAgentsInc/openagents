@@ -2,7 +2,7 @@ import { control, defineStories } from "../library/story.ts"
 import { LandingPage } from "./LandingPage.ts"
 
 const NAV_LINKS = [
-  { label: "Models", href: "/blog" },
+  { label: "Models", href: "/models" },
   { label: "Docs", href: "/docs", native: true },
   { label: "Pricing", href: "/pricing", native: true },
   { label: "Download", href: "/download" }

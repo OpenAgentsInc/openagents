@@ -5,7 +5,7 @@
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
 | Brand home link | `landing-brand` | Navigates to `/` | Top header left |
-| Models link | `landing-nav-models` | Opens `/blog` model release overview | Top header nav |
+| Models link | `landing-nav-models` | Opens `/models` model catalog | Top header nav |
 | Docs link | `landing-nav-docs` | Navigates to `/docs` | Top header nav |
 | Pricing link | `landing-nav-pricing` | Navigates to `/pricing` | Top header nav |
 | Download link | `landing-nav-download` | Navigates to `/download` | Top header nav |
