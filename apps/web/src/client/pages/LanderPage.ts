@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
-import { LandingPage } from "@openagentsinc/ui/showcase"
+import { LandingPage, type LandingBentoSection } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 
 export const LanderPage = Html.component({
@@ -14,6 +14,7 @@ export const LanderPage = Html.component({
   view: (h) =>
     LandingPage(h, {
       ...landerContent,
+      bento: landerContent.bento as LandingBentoSection,
       standalone: true,
       testId: "lander-page"
     })

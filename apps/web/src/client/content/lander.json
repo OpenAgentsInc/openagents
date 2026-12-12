@@ -27,6 +27,85 @@
     { "primary": "Inference", "muted": "private cloud or local" },
     { "primary": "Agents", "muted": "desktop, web, and API" }
   ],
+  "bento": {
+    "eyebrow": "Platform",
+    "heading": "Models, inference, and agents",
+    "cards": [
+      {
+        "key": "models",
+        "eyebrow": "Models",
+        "title": "Open frontier weights",
+        "summary": "Run Psionic Qwen 4 with 1M context in cloud or locally.",
+        "media": {
+          "kind": "feed",
+          "items": [
+            {
+              "label": "Psionic Qwen 4",
+              "detail": "1M context, open weights",
+              "meta": "live",
+              "ring": { "state": "semantic", "tone": "ok" }
+            },
+            {
+              "label": "Qwen 4 Abliterated",
+              "detail": "14-layer surgical removal",
+              "meta": "ready",
+              "ring": { "state": "semantic", "tone": "ok" }
+            },
+            {
+              "label": "Local runtime",
+              "detail": "Apple Silicon and CUDA",
+              "meta": "offline",
+              "ring": { "state": "semantic", "tone": "info" }
+            }
+          ]
+        }
+      },
+      {
+        "key": "inference",
+        "eyebrow": "Inference",
+        "title": "Private by default",
+        "summary": "Confidential cloud GPUs or local hardware with zero retention.",
+        "media": {
+          "kind": "cluster",
+          "centerIcon": "shield",
+          "nodes": [
+            { "label": "Local", "icon": "laptop" },
+            { "label": "Cloud", "icon": "cloud" },
+            { "label": "Keys", "icon": "key" },
+            { "label": "Scoped", "ring": { "state": "semantic", "tone": "ok" } }
+          ]
+        }
+      },
+      {
+        "key": "clients",
+        "eyebrow": "Clients",
+        "title": "Desktop, web, mobile",
+        "summary": "Start a thread on desktop and approve diffs on phone.",
+        "media": {
+          "kind": "cluster",
+          "centerIcon": "openagents",
+          "nodes": [
+            { "label": "Desktop", "icon": "monitor" },
+            { "label": "Web", "icon": "globe" },
+            { "label": "iOS", "icon": "smartphone" },
+            { "label": "API", "icon": "code" }
+          ]
+        }
+      },
+      {
+        "key": "agents",
+        "eyebrow": "Agents",
+        "title": "Code, verify, ship",
+        "summary": "Parallel sandboxes run tests, check diffs, and stream every step.",
+        "media": {
+          "kind": "bars",
+          "tone": "ok",
+          "points": [28, 42, 48, 62, 74, 86, 96],
+          "labels": ["p50 12ms", "p95 28ms", "99.98% uptime"]
+        }
+      }
+    ]
+  },
   "footerCopy": "© 2026 OpenAgents, Inc.",
   "footerLinks": [
     { "label": "Terms", "href": "/terms", "native": true },

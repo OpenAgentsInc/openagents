@@ -9,6 +9,8 @@
 import type { Html } from "effect/ui/html"
 import type { View } from "effect/ui"
 import { Advanced } from "./Advanced.ts"
+import { BentoCard } from "./BentoCard.ts"
+import { BentoGrid } from "./BentoGrid.ts"
 import { GlyphTile } from "./GlyphTile.ts"
 import { InlinePair } from "./InlinePair.ts"
 import { PanelHeader } from "./PanelHeader.ts"
@@ -37,3 +39,5 @@ export const k: "ok" = ok(VoiceActionRail(h, { actions: [] }))
 export const l: "ok" = ok(Advanced(h, { open: false, onOpenChange: () => undefined, children: h.div("x") }))
 export const m: "ok" = ok(VoicePanel(h, { onClose: "m", children: [h.div("x"), null] }))
 export const n: "ok" = ok(VoiceStage(h, { state: "idle", voiceTile: { icon: "x", label: "x" }, moreOpen: false, onToggleMore: "m" }))
+export const o: "ok" = ok(BentoCard(h, { title: "x", media: h.div("m") }))
+export const p: "ok" = ok(BentoGrid(h, { children: [BentoCard(h, { title: "x" })] }))

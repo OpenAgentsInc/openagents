@@ -1,7 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { Icon, type IconName } from "./Icon.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 import { checkWordBudget } from "./WordBudget.ts"
 
 /**
@@ -46,7 +46,7 @@ export interface BentoCardAction<Msg> {
   readonly testId?: string | undefined
 }
 
-export interface BentoCardOptions<Msg> {
+export interface BentoCardOptions<Msg, R = never> {
   readonly key?: string | undefined
   /** Card title. At most 4 words. */
   readonly title?: string | undefined
@@ -63,7 +63,7 @@ export interface BentoCardOptions<Msg> {
   /** Optional single subtle action link or button. */
   readonly action?: BentoCardAction<Msg> | undefined
   /** Optional visual preview stage (code window, device frame, sparkline, cluster, feed, image). */
-  readonly media?: UiChild<Msg> | undefined
+  readonly media?: UiSlot<Msg, R> | undefined
   /** Places the media stage above copy, below copy, or full-bleed inside the card. */
   readonly mediaPosition?: BentoMediaPosition | undefined
   /** Copy alignment inside the card header. */
@@ -87,9 +87,9 @@ export interface BentoCardOptions<Msg> {
   /** Makes the whole card navigate to a URL. */
   readonly href?: string | undefined
   /** Optional footer row below content. */
-  readonly footer?: UiChild<Msg> | undefined
+  readonly footer?: UiSlot<Msg, R> | undefined
   /** Optional custom body children below the header. */
-  readonly children?: UiChild<Msg> | undefined
+  readonly children?: UiSlot<Msg, R> | undefined
   readonly className?: string | undefined
   readonly testId?: string | undefined
 }
@@ -99,7 +99,7 @@ export const BENTO_TITLE_WORDS = 4
 export const BENTO_SUMMARY_WORDS = 16
 export const BENTO_ACTION_WORDS = 3
 
-export const BentoCard = <Msg>(h: Html.H<Msg>, options: BentoCardOptions<Msg>) => {
+export const BentoCard = <Msg, R = never>(h: Html.H<Msg>, options: BentoCardOptions<Msg, R>) => {
   checkWordBudget("BentoCard", "eyebrow", options.eyebrow, BENTO_EYEBROW_WORDS)
   checkWordBudget("BentoCard", "title", options.title, BENTO_TITLE_WORDS)
   checkWordBudget("BentoCard", "summary", options.summary, BENTO_SUMMARY_WORDS)
@@ -177,7 +177,7 @@ export const BentoCard = <Msg>(h: Html.H<Msg>, options: BentoCardOptions<Msg>) =
     ? h.div.class("oa-bento-card-media").attrs({ "data-position": mediaPosition }).children(options.media)
     : null
 
-  const contentChildren: Array<UiChild<Msg>> =
+  const contentChildren: Array<UiSlot<Msg, R>> =
     mediaPosition === "top"
       ? [mediaNode, copyNode, options.children ?? null]
       : [copyNode, mediaNode, options.children ?? null]

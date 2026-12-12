@@ -1,6 +1,6 @@
 import { Schema } from "effect"
 import { Html } from "effect/ui/html"
-import { LandingPage } from "@openagentsinc/ui/showcase"
+import { LandingPage, type LandingBentoSection } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 
 // The launch time and countdown feed the page's WebMCP launch tool (services/WebMcp.ts).
@@ -101,6 +101,7 @@ export const HomePage = Html.component({
   view: (h) =>
     LandingPage(h, {
       ...landerContent,
+      bento: landerContent.bento as LandingBentoSection,
       standalone: true,
       testId: "launch-homepage"
     })

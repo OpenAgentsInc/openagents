@@ -1,5 +1,5 @@
 import type { Html } from "effect/ui/html"
-import type { UiChild } from "./types.ts"
+import type { UiSlot } from "./types.ts"
 import { checkWordBudget } from "./WordBudget.ts"
 
 /**
@@ -25,7 +25,7 @@ export type BentoGridGap = "tight" | "default" | "relaxed"
 export type BentoGridAlign = "start" | "center"
 export type BentoGridMaxWidth = "narrow" | "default" | "wide" | "full"
 
-export interface BentoGridOptions<Msg> {
+export interface BentoGridOptions<Msg, R = never> {
   /** Named mosaic layout preset. Defaults to `three-column`. */
   readonly preset?: BentoGridPreset | undefined
   /** Explicit desktop column count when `preset` is `custom`. */
@@ -41,7 +41,7 @@ export interface BentoGridOptions<Msg> {
   /** Maximum container width. Defaults to `default` (1120px). */
   readonly maxWidth?: BentoGridMaxWidth | undefined
   /** `BentoCard` children (or custom tiles). */
-  readonly children: UiChild<Msg> | ReadonlyArray<UiChild<Msg>>
+  readonly children: UiSlot<Msg, R> | ReadonlyArray<UiSlot<Msg, R>>
   readonly className?: string | undefined
   readonly testId?: string | undefined
 }
@@ -49,7 +49,7 @@ export interface BentoGridOptions<Msg> {
 export const BENTO_GRID_EYEBROW_WORDS = 4
 export const BENTO_GRID_HEADING_WORDS = 8
 
-export const BentoGrid = <Msg>(h: Html.H<Msg>, options: BentoGridOptions<Msg>) => {
+export const BentoGrid = <Msg, R = never>(h: Html.H<Msg>, options: BentoGridOptions<Msg, R>) => {
   checkWordBudget("BentoGrid", "eyebrow", options.eyebrow, BENTO_GRID_EYEBROW_WORDS)
   checkWordBudget("BentoGrid", "heading", options.heading, BENTO_GRID_HEADING_WORDS)
 
@@ -57,7 +57,9 @@ export const BentoGrid = <Msg>(h: Html.H<Msg>, options: BentoGridOptions<Msg>) =
   const gap: BentoGridGap = options.gap ?? "default"
   const align: BentoGridAlign = options.align ?? "start"
   const maxWidth: BentoGridMaxWidth = options.maxWidth ?? "default"
-  const items = Array.isArray(options.children) ? options.children : [options.children]
+  const items: ReadonlyArray<UiSlot<Msg, R>> = Array.isArray(options.children)
+    ? (options.children as ReadonlyArray<UiSlot<Msg, R>>)
+    : [options.children as UiSlot<Msg, R>]
   const hasHeader = options.eyebrow !== undefined || options.heading !== undefined
 
   return h.section

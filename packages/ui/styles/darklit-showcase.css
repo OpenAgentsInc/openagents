@@ -592,7 +592,14 @@
   }
   .oa-landing-spline-band {
     padding-top: 0;
-    padding-bottom: 88px;
+    padding-bottom: 72px;
+  }
+  .oa-landing-bento-band {
+    padding-top: 0;
+    padding-bottom: 96px;
+  }
+  .oa-landing-bento-band .oa-bento-section {
+    padding: 0;
   }
   .oa-landing-features {
     display: flex;

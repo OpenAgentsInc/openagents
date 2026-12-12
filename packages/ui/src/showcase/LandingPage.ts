@@ -1,6 +1,15 @@
 import type { Html } from "effect/ui/html"
+import {
+  BentoCard,
+  BentoFeedPreview,
+  BentoMetricSpark,
+  BentoNodeCluster,
+  type BentoFeedItem,
+  type BentoNodeItem
+} from "../BentoCard.ts"
+import { BentoGrid } from "../BentoGrid.ts"
 import { ExternalLink } from "../ExternalLink.ts"
-import { Icon } from "../Icon.ts"
+import { Icon, type IconName } from "../Icon.ts"
 import { InlinePair } from "../InlinePair.ts"
 import { OpenAgentsMark, strokeForPx } from "../icons/index.ts"
 
@@ -30,6 +39,37 @@ export interface LandingReleasePill {
   readonly href: string
 }
 
+export type LandingBentoMedia =
+  | {
+      readonly kind: "feed"
+      readonly items: ReadonlyArray<BentoFeedItem>
+    }
+  | {
+      readonly kind: "cluster"
+      readonly centerIcon?: IconName | undefined
+      readonly nodes: ReadonlyArray<BentoNodeItem>
+    }
+  | {
+      readonly kind: "bars"
+      readonly points: ReadonlyArray<number>
+      readonly labels?: ReadonlyArray<string> | undefined
+      readonly tone?: "ok" | "alert" | "info" | "warn" | undefined
+    }
+
+export interface LandingBentoCard {
+  readonly key: string
+  readonly eyebrow: string
+  readonly title: string
+  readonly summary: string
+  readonly media: LandingBentoMedia
+}
+
+export interface LandingBentoSection {
+  readonly eyebrow?: string | undefined
+  readonly heading?: string | undefined
+  readonly cards: ReadonlyArray<LandingBentoCard>
+}
+
 export interface LandingPageOptions<Msg> {
   readonly brandName: string
   readonly headline: string
@@ -45,6 +85,7 @@ export interface LandingPageOptions<Msg> {
   readonly announcement?: LandingAnnouncement | undefined
   readonly releasePill?: LandingReleasePill | undefined
   readonly statements?: ReadonlyArray<LandingStatement> | undefined
+  readonly bento?: LandingBentoSection | undefined
   readonly footerCopy: string
   readonly footerLinks: ReadonlyArray<LandingLink>
   readonly navAriaLabel: string
@@ -297,6 +338,44 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
                     )
                   )
                 )
+              )
+          : null,
+        options.bento !== undefined && options.bento.cards.length > 0
+          ? h.div
+              .class("oa-landing-container oa-landing-bento-band")
+              .attrs({ "data-testid": "landing-bento" })
+              .children(
+                BentoGrid(h, {
+                  preset: "two-row-asymmetric",
+                  maxWidth: "full",
+                  eyebrow: options.bento.eyebrow,
+                  heading: options.bento.heading,
+                  align: "start",
+                  testId: "landing-bento-grid",
+                  children: options.bento.cards.map((card) =>
+                    BentoCard(h, {
+                      key: card.key,
+                      eyebrow: card.eyebrow,
+                      title: card.title,
+                      summary: card.summary,
+                      mediaPosition: "top",
+                      media:
+                        card.media.kind === "feed"
+                          ? BentoFeedPreview(h, { items: card.media.items })
+                          : card.media.kind === "cluster"
+                            ? BentoNodeCluster(h, {
+                                centerIcon: card.media.centerIcon,
+                                nodes: card.media.nodes
+                              })
+                            : BentoMetricSpark(h, {
+                                points: card.media.points,
+                                kind: "bars",
+                                tone: card.media.tone ?? "ok",
+                                labels: card.media.labels
+                              })
+                    })
+                  )
+                })
               )
           : null
       ),
