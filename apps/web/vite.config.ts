@@ -1,3 +1,5 @@
+import fs from "node:fs"
+import path from "node:path"
 import { DevToolsVite } from "@effect/ui-devtools/node"
 import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite"
 import tailwindcss from "@tailwindcss/vite"
@@ -17,8 +19,29 @@ export default defineConfig(({ command, mode }) => {
   if (command === "serve") {
     const localEnv = loadEnv(mode, process.cwd(), "OA_")
     for (const [key, value] of Object.entries(localEnv)) {
-      if (value.length > 0) {
+      if ((process.env[key] === undefined || process.env[key] === "") && value.length > 0) {
         process.env[key] = value
+      }
+    }
+    const envLocalPath = path.join(process.cwd(), ".env.local")
+    if (fs.existsSync(envLocalPath)) {
+      for (const rawLine of fs.readFileSync(envLocalPath, "utf8").split(/\r?\n/)) {
+        const line = rawLine.trim()
+        if (line.length === 0 || line.startsWith("#")) continue
+        const eq = line.indexOf("=")
+        if (eq <= 0) continue
+        const key = line.slice(0, eq).trim()
+        if (!key.startsWith("OA_")) continue
+        let value = line.slice(eq + 1).trim()
+        if (
+          (value.startsWith("\"") && value.endsWith("\"")) ||
+          (value.startsWith("'") && value.endsWith("'"))
+        ) {
+          value = value.slice(1, -1)
+        }
+        if (value.length > 0) {
+          process.env[key] = value
+        }
       }
     }
   }
