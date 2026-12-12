@@ -11,7 +11,7 @@
 .oa-site-footer .oa-site-link { color: var(--oa-ink-muted); }
 .oa-site-link:hover, .oa-site-link:focus-visible, .oa-site-link[aria-current="page"] { color: var(--oa-ink-primary); }
 .oa-site-brand { gap: 8px; color: var(--oa-ink-primary); font-size: 15px; line-height: 21px; font-weight: 500; letter-spacing: -0.015em; }
-.oa-site-brand svg { display: block; flex: none; width: 16px; height: 16px; }
+.oa-site-brand svg { display: block; flex: none; width: 20px; height: 20px; }
 @media (max-width: 720px) {
   .oa-site-header, .oa-site-footer { padding: 16px 24px; }
   .oa-site-nav { gap: 0 16px; }

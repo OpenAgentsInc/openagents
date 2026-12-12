@@ -15,19 +15,14 @@
   "secondaryCtaHref": "/docs/api",
   "secondaryCtaNative": true,
   "releasePill": {
-    "tag": "New",
-    "label": "Psionic Qwen 4",
+    "tag": "Blog",
+    "label": "Introducing Psionic Qwen 4 Abliterated",
     "href": "/blog/introducing-psionic-qwen-4-abliterated"
   },
-  "blogSectionLabel": "Blog",
-  "blogReadLabel": "Read",
-  "blogPosts": [
-    {
-      "title": "Introducing Psionic Qwen 4 Abliterated",
-      "preview": "Surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
-      "date": "December 11, 2026",
-      "href": "/blog/introducing-psionic-qwen-4-abliterated"
-    }
+  "statements": [
+    { "primary": "Models", "muted": "open weights, 1M context" },
+    { "primary": "Inference", "muted": "private cloud or local" },
+    { "primary": "Agents", "muted": "desktop, web, and API" }
   ],
   "footerCopy": "© 2026 OpenAgents, Inc.",
   "footerLinks": [
@@ -37,6 +32,6 @@
     { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true }
   ],
   "navAriaLabel": "Primary",
-  "blogAriaLabel": "Blog",
+  "capabilitiesAriaLabel": "Capabilities",
   "footerAriaLabel": "Footer"
 }

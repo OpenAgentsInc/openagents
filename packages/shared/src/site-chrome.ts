@@ -38,9 +38,9 @@ export const SITE_FOOTER_LINKS: ReadonlyArray<SiteLink> = [
 export const SITE_NAME = "OpenAgents"
 export const SITE_COPYRIGHT = "© 2026 OpenAgents, Inc."
 
-/** The header mark is the glyph at 16 px, at the icon weight (docs/design/MARK.md §2). */
-export const SITE_MARK_SIZE = 16
-export const SITE_MARK_STROKE_PX = 1.5
+/** The header mark is the glyph at 20 px, at the icon weight (docs/design/MARK.md §2). */
+export const SITE_MARK_SIZE = 20
+export const SITE_MARK_STROKE_PX = 1.75
 
 /** True when `href` is the page at `path`, or the section it belongs to. */
 export const isCurrentSiteLink = (href: string, path: string): boolean =>

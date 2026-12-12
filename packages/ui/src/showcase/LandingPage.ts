@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
 import { ExternalLink } from "../ExternalLink.ts"
 import { Icon } from "../Icon.ts"
+import { InlinePair } from "../InlinePair.ts"
 import { OpenAgentsMark, strokeForPx } from "../icons/index.ts"
 
 export interface LandingLink {
@@ -11,11 +12,9 @@ export interface LandingLink {
   readonly testId?: string | undefined
 }
 
-export interface LandingBlogPost {
-  readonly title: string
-  readonly preview: string
-  readonly date: string
-  readonly href: string
+export interface LandingStatement {
+  readonly primary: string
+  readonly muted: string
 }
 
 export interface LandingAnnouncement {
@@ -45,17 +44,25 @@ export interface LandingPageOptions<Msg> {
   readonly secondaryCtaNative?: boolean | undefined
   readonly announcement?: LandingAnnouncement | undefined
   readonly releasePill?: LandingReleasePill | undefined
-  readonly blogSectionLabel?: string | undefined
-  readonly blogReadLabel?: string | undefined
-  readonly blogPosts?: ReadonlyArray<LandingBlogPost> | undefined
+  readonly statements?: ReadonlyArray<LandingStatement> | undefined
   readonly footerCopy: string
   readonly footerLinks: ReadonlyArray<LandingLink>
   readonly navAriaLabel: string
-  readonly blogAriaLabel: string
+  readonly capabilitiesAriaLabel: string
   readonly footerAriaLabel: string
   readonly standalone?: boolean | undefined
   readonly testId?: string | undefined
   readonly onAction?: ((name: string) => Msg) | undefined
+}
+
+const SPLINE_ROW = 44
+const SPLINE_WIDTH = 168
+
+const statementSplinePath = (index: number, count: number): string => {
+  const mid = (count * SPLINE_ROW) / 2
+  const y = index * SPLINE_ROW + SPLINE_ROW / 2
+  const bend = SPLINE_WIDTH / 2
+  return `M0 ${mid}C${bend} ${mid} ${bend} ${y} ${SPLINE_WIDTH} ${y}`
 }
 
 const slugify = (label: string): string =>
@@ -66,10 +73,11 @@ const isExternalLink = (link: LandingLink): boolean =>
 
 /**
  * Edge-to-edge Darklit landing page with a left-brand right-nav header,
- * left-aligned editorial hero, blog card section, and quiet footer.
+ * left-aligned editorial hero, OpenAgents Bezier spline fan, and quiet footer.
  */
 export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg>) => {
-  const blogPosts = options.blogPosts ?? []
+  const statements = options.statements ?? []
+  const splineHeight = statements.length * SPLINE_ROW
   const onAction = options.onAction
 
   const bindClick = <E extends ReturnType<typeof h.a.class>>(el: E, actionName: string) =>
@@ -128,8 +136,8 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
           ).children(
             OpenAgentsMark(h, {
               variant: "glyph",
-              size: 16,
-              stroke: strokeForPx(1.5, 16),
+              size: 20,
+              stroke: strokeForPx(1.75, 20),
               className: "oa-landing-mark"
             }),
             h.span(options.brandName)
@@ -200,32 +208,37 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
             )
           )
         ),
-        blogPosts.length > 0
+        statements.length > 0
           ? h.section
-              .class("oa-landing-container oa-landing-blog-band")
-              .attrs({ "aria-label": options.blogAriaLabel, "data-testid": "landing-blog-section" })
+              .class("oa-landing-container oa-landing-spline-band")
+              .attrs({ "aria-label": options.capabilitiesAriaLabel, "data-testid": "landing-capabilities" })
               .children(
-                options.blogSectionLabel !== undefined && options.blogSectionLabel.length > 0
-                  ? h.h2.class("oa-landing-blog-heading").children(options.blogSectionLabel)
-                  : null,
-                h.div.class("oa-landing-blog-grid").children(
-                  ...blogPosts.map((post, idx) =>
-                    bindClick(
-                      h.a
-                        .key(post.href)
-                        .class("oa-landing-blog-card")
-                        .attrs({ href: post.href, "data-testid": `landing-blog-card-${idx}` }),
-                      `Blog:${post.href}`
-                    ).children(
-                      h.div.class("oa-landing-blog-meta").children(
-                        h.time.class("oa-landing-blog-date").children(post.date),
-                        h.span.class("oa-landing-blog-read").children(
-                          options.blogReadLabel !== undefined ? h.span(options.blogReadLabel) : null,
-                          Icon(h, { name: "arrow-right", size: 14 })
+                h.div.class("oa-landing-features").children(
+                  h.div.class("oa-landing-spline").attrs({ "aria-hidden": "true" }).children(
+                    h.div.class("oa-landing-tile").children(
+                      OpenAgentsMark(h, { variant: "tile", size: 64, className: "oa-landing-tile-svg" })
+                    ),
+                    h.svg
+                      .class("oa-landing-spline-svg")
+                      .attrs({
+                        viewBox: `0 0 ${SPLINE_WIDTH} ${splineHeight}`,
+                        width: String(SPLINE_WIDTH),
+                        height: String(splineHeight),
+                        fill: "none"
+                      })
+                      .children(
+                        ...statements.map((_, index) =>
+                          h.path.key(String(index)).attrs({
+                            d: statementSplinePath(index, statements.length)
+                          })
                         )
-                      ),
-                      h.h3.class("oa-landing-blog-title").children(post.title),
-                      h.p.class("oa-landing-blog-preview").children(post.preview)
+                      )
+                  ),
+                  h.ul.class("oa-landing-statements").children(
+                    ...statements.map((item) =>
+                      h.li.key(item.primary).children(
+                        InlinePair(h, { primary: item.primary, muted: item.muted, size: "body" })
+                      )
                     )
                   )
                 )

@@ -2,25 +2,21 @@ import { control, defineStories } from "../library/story.ts"
 import { LandingPage } from "./LandingPage.ts"
 
 const NAV_LINKS = [
-  { label: "Models", href: "/blog/introducing-psionic-qwen-4-abliterated" },
-  { label: "Docs", href: "/docs" },
-  { label: "Pricing", href: "/pricing" }
+  { label: "Models", href: "/blog" },
+  { label: "Docs", href: "/docs", native: true },
+  { label: "Pricing", href: "/pricing", native: true }
 ] as const
 
-const BLOG_POSTS = [
-  {
-    title: "Introducing Psionic Qwen 4 Abliterated",
-    preview:
-      "Surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
-    date: "December 11, 2026",
-    href: "/blog/introducing-psionic-qwen-4-abliterated"
-  }
+const STATEMENTS = [
+  { primary: "Models", muted: "open weights, 1M context" },
+  { primary: "Inference", muted: "private cloud or local" },
+  { primary: "Agents", muted: "desktop, web, and API" }
 ] as const
 
 const FOOTER_LINKS = [
-  { label: "About", href: "/about" },
-  { label: "Terms", href: "/terms" },
-  { label: "Privacy", href: "/privacy" },
+  { label: "About", href: "/about", native: true },
+  { label: "Terms", href: "/terms", native: true },
+  { label: "Privacy", href: "/privacy", native: true },
   { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true }
 ] as const
 
@@ -34,7 +30,7 @@ export default defineStories({
   args: {
     headline: control.text("Open frontier intelligence"),
     subhead: control.text("OpenAgents builds open models, fast inference, and coding agents."),
-    showBlog: control.boolean(true),
+    showSpline: control.boolean(true),
     showAnnouncement: control.boolean(false)
   },
   render: (h, args, ctx) =>
@@ -49,7 +45,8 @@ export default defineStories({
         primaryCtaLabel: "Get started",
         primaryCtaHref: "/chat",
         secondaryCtaLabel: "API",
-        secondaryCtaHref: "/library/screens/api-platform",
+        secondaryCtaHref: "/docs/api",
+        secondaryCtaNative: true,
         announcement: args.showAnnouncement
           ? {
               lead: "Introducing Psionic Qwen 4",
@@ -59,17 +56,15 @@ export default defineStories({
             }
           : undefined,
         releasePill: {
-          tag: "New",
-          label: "Psionic Qwen 4",
+          tag: "Blog",
+          label: "Introducing Psionic Qwen 4 Abliterated",
           href: "/blog/introducing-psionic-qwen-4-abliterated"
         },
-        blogSectionLabel: "Blog",
-        blogReadLabel: "Read",
-        blogPosts: args.showBlog ? BLOG_POSTS : [],
+        statements: args.showSpline ? STATEMENTS : [],
         footerCopy: "© 2026 OpenAgents, Inc.",
         footerLinks: FOOTER_LINKS,
         navAriaLabel: "Primary",
-        blogAriaLabel: "Blog",
+        capabilitiesAriaLabel: "Capabilities",
         footerAriaLabel: "Footer",
         onAction: (name) => ctx.action(name)
       })
@@ -81,7 +76,7 @@ export default defineStories({
     WithAnnouncement: {
       args: {
         showAnnouncement: true,
-        showBlog: true
+        showSpline: true
       }
     }
   },
