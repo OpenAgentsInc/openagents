@@ -2,11 +2,17 @@ import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { renderDarklitEmail } from "@openagentsinc/shared/outbound-layout.ts"
 
 /**
  * Canonical OpenAgents Contact page (`/contact`), Markdown mirror (`/contact.md`),
- * and `POST /api/contact` durable JSONL submission handler.
+ * and `POST /api/contact` durable JSONL + Resend notification handler.
  */
+
+const DEFAULT_CONTACT_NOTIFY_EMAIL = "chris@openagents.com"
+const DEFAULT_CONTACT_FROM_EMAIL = "OpenAgents <no-reply@openagents.com>"
+const DEFAULT_RESEND_API_URL = "https://api.resend.com/emails"
+const RESEND_TIMEOUT_MS = 8_000
 
 export const CONTACT_TOPICS = [
   { value: "enterprise", label: "Enterprise fleet & ZDR" },
@@ -37,6 +43,14 @@ export interface ContactSubmissionRecord {
   readonly topic: ContactTopic
   readonly message: string
   readonly ipHash: string
+}
+
+export interface ContactEmailDelivery {
+  readonly delivered: boolean
+  readonly mode: "live" | "dry_run"
+  readonly messageId: string | null
+  readonly to: string
+  readonly error: string | null
 }
 
 export type ContactValidationResult =
@@ -111,15 +125,167 @@ export const resolveContactLogPath = (): string => {
   return path.join(os.homedir(), ".openagents", "web", "contact-inquiries.jsonl")
 }
 
+const sanitizeHeaderLine = (raw: string, maxLen = 180): string =>
+  raw.replace(/[\r\n\t]+/g, " ").replace(/\s+/g, " ").trim().slice(0, maxLen)
+
+const topicLabelFor = (topic: ContactTopic): string =>
+  CONTACT_TOPICS.find((t) => t.value === topic)?.label ?? topic
+
+export const renderContactNotificationEmail = (
+  record: ContactSubmissionRecord,
+  origin?: string | undefined
+): {
+  readonly subject: string
+  readonly text: string
+  readonly html: string
+} => {
+  const fullName = sanitizeHeaderLine(`${record.firstName} ${record.lastName}`, 160) || record.email
+  const company = sanitizeHeaderLine(record.company, 160)
+  const topicLabel = topicLabelFor(record.topic)
+  const subjectSuffix = company.length > 0 ? ` (${company})` : ""
+  const subject = sanitizeHeaderLine(
+    `[OpenAgents Contact · ${topicLabel}] ${fullName}${subjectSuffix}`,
+    200
+  )
+
+  const detailsLines = [
+    `Reference: ${record.id}`,
+    `Topic: ${topicLabel}`,
+    `Name: ${fullName}`,
+    `Email: ${record.email}`,
+    ...(company.length > 0 ? [`Company: ${company}`] : []),
+    `Received: ${record.receivedAt}`
+  ]
+
+  const text = [
+    "New contact form submission from openagents.com/contact",
+    "",
+    ...detailsLines,
+    "",
+    "Message:",
+    record.message
+  ].join("\n")
+
+  const replyHref = `mailto:${encodeURIComponent(record.email)}?subject=${encodeURIComponent(`Re: ${subject}`)}`
+  const html = renderDarklitEmail({
+    origin,
+    preview: subject,
+    meta: `${topicLabel} · ${record.id}`,
+    line: `${fullName}${subjectSuffix} <${record.email}>`,
+    body: detailsLines.join("\n"),
+    quote: record.message,
+    actions: [{ label: `Reply to ${record.firstName}`, href: replyHref, primary: true }],
+    footer: "Submitted via openagents.com/contact"
+  })
+
+  return { subject, text, html }
+}
+
+export const sendContactNotificationEmail = async (
+  record: ContactSubmissionRecord,
+  opts?: {
+    readonly env?: Record<string, string | undefined> | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly origin?: string | undefined
+  }
+): Promise<ContactEmailDelivery> => {
+  const env = opts?.env ?? process.env
+  const fetchImpl = opts?.fetchImpl ?? globalThis.fetch
+  const apiKey = (env["RESEND_API_KEY"] ?? env["OA_RESEND_API_KEY"] ?? "").trim()
+  const to = sanitizeHeaderLine(env["OA_CONTACT_NOTIFY_EMAIL"] ?? DEFAULT_CONTACT_NOTIFY_EMAIL, 254) || DEFAULT_CONTACT_NOTIFY_EMAIL
+  const from =
+    sanitizeHeaderLine(
+      env["OA_CONTACT_FROM_EMAIL"] ?? env["OA_TEAM_FROM_EMAIL"] ?? DEFAULT_CONTACT_FROM_EMAIL,
+      200
+    ) || DEFAULT_CONTACT_FROM_EMAIL
+  const apiUrl = (env["OA_RESEND_API_URL"] ?? DEFAULT_RESEND_API_URL).trim() || DEFAULT_RESEND_API_URL
+
+  if (apiKey.length === 0) {
+    return { delivered: false, mode: "dry_run", messageId: null, to, error: null }
+  }
+
+  const rendered = renderContactNotificationEmail(record, opts?.origin ?? env["OA_PUBLIC_ORIGIN"])
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), RESEND_TIMEOUT_MS)
+  timer.unref?.()
+
+  try {
+    const res = await fetchImpl(apiUrl, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        from,
+        to: [to],
+        reply_to: record.email,
+        subject: rendered.subject,
+        text: rendered.text,
+        html: rendered.html
+      }),
+      signal: controller.signal
+    })
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`
+      try {
+        const errJson = (await res.json()) as Record<string, unknown>
+        const msg = errJson["message"] ?? errJson["error"]
+        if (typeof msg === "string" && msg.trim().length > 0) {
+          detail = sanitizeHeaderLine(msg, 180)
+        }
+      } catch {
+        // ignore non-json error body
+      }
+      return { delivered: false, mode: "live", messageId: null, to, error: detail }
+    }
+    let messageId: string | null = null
+    try {
+      const body = (await res.json()) as Record<string, unknown>
+      if (typeof body["id"] === "string" && body["id"].trim().length > 0) {
+        messageId = body["id"].trim()
+      }
+    } catch {
+      // ignore missing id
+    }
+    return { delivered: true, mode: "live", messageId, to, error: null }
+  } catch (err) {
+    const detail = controller.signal.aborted
+      ? "Resend request timed out"
+      : err instanceof Error
+        ? sanitizeHeaderLine(err.message, 180)
+        : "Resend request failed"
+    return { delivered: false, mode: "live", messageId: null, to, error: detail }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export const persistContactSubmission = async (
   input: ContactSubmissionInput,
-  clientIp: string
-): Promise<{ readonly id: string; readonly receivedAt: string }> => {
+  clientIp: string,
+  opts?: {
+    readonly env?: Record<string, string | undefined> | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly origin?: string | undefined
+  }
+): Promise<{
+  readonly id: string
+  readonly receivedAt: string
+  readonly email: ContactEmailDelivery
+}> => {
   const id = `inq_${crypto.randomBytes(6).toString("hex")}`
   const receivedAt = new Date().toISOString()
+  const notifyTo =
+    sanitizeHeaderLine((opts?.env ?? process.env)["OA_CONTACT_NOTIFY_EMAIL"] ?? DEFAULT_CONTACT_NOTIFY_EMAIL, 254) ||
+    DEFAULT_CONTACT_NOTIFY_EMAIL
 
   if (input.websiteHp.length > 0) {
-    return { id, receivedAt }
+    return {
+      id,
+      receivedAt,
+      email: { delivered: false, mode: "dry_run", messageId: null, to: notifyTo, error: null }
+    }
   }
 
   const ipHash = crypto.createHash("sha256").update(clientIp || "unknown").digest("hex").slice(0, 16)
@@ -139,12 +305,14 @@ export const persistContactSubmission = async (
   await fs.mkdir(path.dirname(logPath), { recursive: true, mode: 0o700 })
   await fs.appendFile(logPath, `${JSON.stringify(record)}\n`, { encoding: "utf8", mode: 0o600 })
 
-  const webhookUrl = process.env.OA_CONTACT_WEBHOOK_URL?.trim()
+  const email = await sendContactNotificationEmail(record, opts)
+
+  const webhookUrl = (opts?.env ?? process.env)["OA_CONTACT_WEBHOOK_URL"]?.trim()
   if (webhookUrl && /^https?:\/\//.test(webhookUrl)) {
     const controller = new AbortController()
     const timer = setTimeout(() => controller.abort(), 4000)
     try {
-      await fetch(webhookUrl, {
+      await (opts?.fetchImpl ?? globalThis.fetch)(webhookUrl, {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(record),
@@ -157,7 +325,7 @@ export const persistContactSubmission = async (
     }
   }
 
-  return { id, receivedAt }
+  return { id, receivedAt, email }
 }
 
 const escapeHtml = (input: string): string =>

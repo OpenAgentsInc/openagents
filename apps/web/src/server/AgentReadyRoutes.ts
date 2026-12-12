@@ -676,8 +676,9 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
             { status: 400, headers: { "cache-control": "no-store" } }
           )
         }
+        const origin = resolveRequestOrigin(req.headers)
         const receipt = yield* Effect.tryPromise({
-          try: () => persistContactSubmission(validated.data, clientIp),
+          try: () => persistContactSubmission(validated.data, clientIp, { origin }),
           catch: (err) => new Error(err instanceof Error ? err.message : String(err))
         }).pipe(
           Effect.catch((err) =>
@@ -692,10 +693,21 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
             { status: 500, headers: { "cache-control": "no-store" } }
           )
         }
-        yield* Effect.logInfo("contact inquiry received", {
-          id: receipt.id,
-          topic: validated.data.topic
-        })
+        if (receipt.email.mode === "live" && !receipt.email.delivered) {
+          yield* Effect.logWarning("contact email notification failed", {
+            id: receipt.id,
+            to: receipt.email.to,
+            error: receipt.email.error
+          })
+        } else {
+          yield* Effect.logInfo("contact inquiry received", {
+            id: receipt.id,
+            topic: validated.data.topic,
+            emailDelivered: receipt.email.delivered,
+            emailMode: receipt.email.mode,
+            emailTo: receipt.email.to
+          })
+        }
         const acceptsJson = String(req.headers["accept"] ?? "").toLowerCase().includes("application/json")
         if (!acceptsJson && contentType.includes("application/x-www-form-urlencoded")) {
           return HttpServerResponse.empty({
@@ -707,7 +719,13 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
           })
         }
         return HttpServerResponse.jsonUnsafe(
-          { ok: true, id: receipt.id, receivedAt: receipt.receivedAt },
+          {
+            ok: true,
+            id: receipt.id,
+            receivedAt: receipt.receivedAt,
+            emailDelivered: receipt.email.delivered,
+            emailMode: receipt.email.mode
+          },
           { status: 201, headers: { "cache-control": "no-store" } }
         )
       })
