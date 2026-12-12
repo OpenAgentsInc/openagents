@@ -1768,11 +1768,6 @@
     font-weight: 500;
     line-height: 18px;
   }
-  .oa-pg-param-sub {
-    color: var(--oa-ink-muted);
-    font-size: var(--text-micro);
-    line-height: 16px;
-  }
   .oa-pg-param-val {
     color: var(--oa-ink-muted);
     font-size: var(--text-micro);
@@ -1845,6 +1840,137 @@
   .oa-pg-sys-textarea:focus {
     border-color: var(--oa-hairline-strong);
     color: var(--oa-ink-primary);
+  }
+  .oa-pg-text-input {
+    width: 100%;
+    height: 36px;
+    padding: 0 10px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-void);
+    color: var(--oa-ink-primary);
+    font-family: inherit;
+    font-size: var(--text-micro);
+    line-height: 16px;
+    outline: none;
+    box-sizing: border-box;
+    transition: border-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-pg-text-input::placeholder {
+    color: var(--oa-ink-muted);
+  }
+  .oa-pg-text-input:focus {
+    border-color: var(--oa-hairline-strong);
+  }
+  .oa-pg-attach-btn {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-full);
+    background: var(--oa-surface-1);
+    color: var(--oa-ink-muted);
+    cursor: pointer;
+    transition: border-color var(--oa-dur-fast) var(--oa-ease), color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-pg-attach-btn:hover {
+    border-color: var(--oa-hairline-strong);
+    background: var(--oa-surface-2);
+    color: var(--oa-ink-primary);
+  }
+  .oa-pg-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+  .oa-pg-attach-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px 4px 4px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-surface-1);
+  }
+  .oa-pg-attach-thumb {
+    width: 24px;
+    height: 24px;
+    object-fit: cover;
+    border-radius: var(--oa-radius-control);
+    display: block;
+  }
+  .oa-pg-attach-name {
+    max-width: 140px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--oa-ink-body);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+  .oa-pg-attach-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: var(--oa-ink-muted);
+    cursor: pointer;
+  }
+  .oa-pg-attach-remove:hover {
+    color: var(--oa-ink-primary);
+  }
+  .oa-pg-turn-attachments {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .oa-pg-turn-attach-img {
+    max-width: 160px;
+    max-height: 120px;
+    object-fit: cover;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
+    display: block;
+  }
+  .oa-pg-logprobs {
+    border-left: 1px solid var(--oa-hairline-strong);
+    padding-left: 12px;
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 18px;
+  }
+  .oa-pg-logprob-tokens {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    margin-top: 6px;
+  }
+  .oa-pg-logprob-chip {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 4px;
+    padding: 2px 6px;
+    border: 1px solid var(--oa-hairline);
+    border-radius: var(--oa-radius-control);
+    background: var(--oa-surface-1);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-pg-logprob-tok {
+    color: var(--oa-ink-primary);
+    white-space: pre;
+  }
+  .oa-pg-logprob-prob {
+    color: var(--oa-ink-muted);
   }
   @media (max-width: 960px) {
     .oa-pg-left,

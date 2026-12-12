@@ -1,8 +1,18 @@
 import { describe, expect, it } from "vitest"
 import { Effect, Stream } from "effect"
 import {
+  buildPlaygroundCodeSnippet,
+  type PlaygroundModelSpec
+} from "@openagentsinc/ui/showcase"
+import {
+  fetchPlaygroundCheckpoints,
+  mapCheckpointRecordToModelSpec,
+  mergePlaygroundCheckpoints,
+  parsePlaygroundCompletionsSseLine,
   parsePlaygroundSseLine,
   streamLivePlaygroundCompletion,
+  streamPlaygroundChat,
+  streamPlaygroundCompletions,
   type LivePlaygroundStreamEvent
 } from "../client/lib/playgroundStream.ts"
 
@@ -28,7 +38,49 @@ describe("playgroundStream", () => {
     })
   })
 
-  it("streams live SSE deltas and Confidential TEE headers from /api/v1/chat/completions", async () => {
+  it("parses /v1/completions SSE text deltas and per-token logprobs (legacy and content shapes)", () => {
+    const legacy = parsePlaygroundCompletionsSseLine(
+      'data: {"id":"cmpl-1","model":"inkling-2-mini-base","choices":[{"index":0,"text":"fn main","logprobs":{"tokens":["fn"," main"],"token_logprobs":[-0.12,-0.05],"top_logprobs":[{"fn":-0.12,"pub":-2.1},{" main":-0.05}]}}]}'
+    )
+    expect(legacy).toEqual({
+      model: "inkling-2-mini-base",
+      content: "fn main",
+      logprobs: [
+        {
+          token: "fn",
+          logprob: -0.12,
+          topLogprobs: [
+            { token: "fn", logprob: -0.12 },
+            { token: "pub", logprob: -2.1 }
+          ]
+        },
+        {
+          token: " main",
+          logprob: -0.05,
+          topLogprobs: [{ token: " main", logprob: -0.05 }]
+        }
+      ]
+    })
+
+    const newer = parsePlaygroundCompletionsSseLine(
+      'data: {"id":"cmpl-2","model":"inkling-2-mini-base","choices":[{"index":0,"text":"()","logprobs":{"content":[{"token":"()","logprob":-0.01,"top_logprobs":[{"token":"()","logprob":-0.01}]}]}}],"usage":{"prompt_tokens":4,"completion_tokens":3}}'
+    )
+    expect(newer).toEqual({
+      model: "inkling-2-mini-base",
+      content: "()",
+      logprobs: [
+        {
+          token: "()",
+          logprob: -0.01,
+          topLogprobs: [{ token: "()", logprob: -0.01 }]
+        }
+      ],
+      promptTokens: 4,
+      completionTokens: 3
+    })
+  })
+
+  it("streams live SSE deltas, web_search, multimodal image_url, and X-OA-Playground-ZDR header from /api/v1/chat/completions", async () => {
     const encoder = new TextEncoder()
     const sseChunks = [
       'data: {"id":"1","model":"qwen4-35b-a3b","choices":[{"index":0,"delta":{"reasoning_content":"Think"}}]}\n\n',
@@ -38,7 +90,7 @@ describe("playgroundStream", () => {
     ]
 
     let capturedBody: Record<string, unknown> | null = null
-    let capturedHeaders: Record<string, string> = {}
+    let capturedHeaders: Record<string, string> | null = null
     const mockFetch: typeof fetch = async (_input, init) => {
       capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
       capturedHeaders = (init?.headers ?? {}) as Record<string, string>
@@ -64,30 +116,42 @@ describe("playgroundStream", () => {
 
     const events = await Effect.runPromise(
       Stream.runCollect(
-        streamLivePlaygroundCompletion({
-          model: "confidential/psionic-qwen4",
+        streamPlaygroundChat({
+          model: "inkling-2-mini-64k",
           reasoningEffort: "high",
           maxTokens: 4096,
+          webSearch: true,
           messages: [
             { role: "system", content: "Be concise." },
-            { role: "user", content: "Say hello." }
+            {
+              role: "user",
+              content: [
+                { type: "text", text: "Describe this screenshot." },
+                { type: "image_url", image_url: { url: "data:image/png;base64,iVBORw0KGgo=" } }
+              ]
+            }
           ],
           fetchImpl: mockFetch
         })
       )
     )
 
-    expect(capturedHeaders["x-oa-playground-zdr"]).toBe("1")
-    expect(capturedHeaders["x-openagents-zdr"]).toBe("1")
-    expect(capturedBody).toMatchObject({
-      model: "confidential/psionic-qwen4",
+    const bodyObj = capturedBody as Record<string, unknown> | null
+    const headersObj = capturedHeaders as Record<string, string> | null
+    expect(headersObj?.["x-oa-playground-zdr"]).toBe("1")
+    expect(headersObj?.["x-openagents-zdr"]).toBe("1")
+    expect(bodyObj).toMatchObject({
+      model: "inkling-2-mini-64k",
       reasoning_effort: "high",
       max_tokens: 4096,
+      web_search: true,
       stream: true,
       store: false,
       zdr: true,
       cache_prompt: false
     })
+    const sentMessages = bodyObj?.["messages"] as ReadonlyArray<{ content: unknown }> | undefined
+    expect(Array.isArray(sentMessages?.[1]?.content)).toBe(true)
 
     const arr = Array.from(events) as ReadonlyArray<LivePlaygroundStreamEvent>
     expect(arr[0]).toEqual({
@@ -115,7 +179,83 @@ describe("playgroundStream", () => {
     }
   })
 
-  it("maps HTTP 401 and 402 responses to structured error events with action links", async () => {
+  it("streams /api/v1/completions SSE deltas, logprobs, sampling params, and X-OA-Playground-ZDR header", async () => {
+    const encoder = new TextEncoder()
+    const sseChunks = [
+      'data: {"id":"cmpl-1","model":"inkling-2-mini-base","choices":[{"index":0,"text":"int main(","logprobs":{"tokens":["int"," main("],"token_logprobs":[-0.08,-0.02]}}]}\n\n',
+      'data: {"id":"cmpl-1","model":"inkling-2-mini-base","choices":[{"index":0,"text":"void) {}"}],"usage":{"prompt_tokens":6,"completion_tokens":5}}\n\n',
+      "data: [DONE]\n\n"
+    ]
+
+    let capturedUrl = ""
+    let capturedBody: Record<string, unknown> | null = null
+    let capturedHeaders: Record<string, string> | null = null
+    const mockFetch: typeof fetch = async (input, init) => {
+      capturedUrl = String(input)
+      capturedBody = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      capturedHeaders = (init?.headers ?? {}) as Record<string, string>
+      const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const chunk of sseChunks) {
+            controller.enqueue(encoder.encode(chunk))
+          }
+          controller.close()
+        }
+      })
+      return new Response(body, {
+        status: 200,
+        headers: {
+          "content-type": "text/event-stream; charset=utf-8",
+          "x-oa-backend": "oa-inkling-base-1"
+        }
+      })
+    }
+
+    const events = await Effect.runPromise(
+      Stream.runCollect(
+        streamPlaygroundCompletions({
+          model: "inkling-2-mini-base",
+          prompt: "// C11 hello world\n",
+          temperature: 0.4,
+          topP: 0.9,
+          maxTokens: 1024,
+          stop: ["\n\n", "EOF"],
+          logprobs: 5,
+          fetchImpl: mockFetch
+        })
+      )
+    )
+
+    expect(capturedUrl).toBe("/api/v1/completions")
+    const cmplHeaders = capturedHeaders as Record<string, string> | null
+    expect(cmplHeaders?.["x-oa-playground-zdr"]).toBe("1")
+    expect(cmplHeaders?.["x-openagents-zdr"]).toBe("1")
+    expect(capturedBody).toMatchObject({
+      model: "inkling-2-mini-base",
+      prompt: "// C11 hello world\n",
+      stream: true,
+      store: false,
+      zdr: true,
+      cache_prompt: false,
+      temperature: 0.4,
+      top_p: 0.9,
+      max_tokens: 1024,
+      stop: ["\n\n", "EOF"],
+      logprobs: 5
+    })
+
+    const arr = Array.from(events) as ReadonlyArray<LivePlaygroundStreamEvent>
+    const deltas = arr.filter(
+      (e): e is Extract<LivePlaygroundStreamEvent, { _tag: "Delta" }> => e._tag === "Delta"
+    )
+    expect(deltas.map((d) => d.content ?? "").join("")).toBe("int main(void) {}")
+    expect(deltas[0]?.logprobs).toEqual([
+      { token: "int", logprob: -0.08 },
+      { token: " main(", logprob: -0.02 }
+    ])
+  })
+
+  it("maps HTTP 401 and 402 (balance_required / credits_exhausted_or_expired) responses to structured error events", async () => {
     const runWithStatus = async (status: number, body: object) => {
       const mockFetch: typeof fetch = async () =>
         new Response(JSON.stringify(body), {
@@ -148,17 +288,183 @@ describe("playgroundStream", () => {
 
     const depleted = await runWithStatus(402, {
       error: "Your OpenAgents credit balance is $0.00.",
-      code: "credits_exhausted_or_expired"
+      code: "balance_required"
     })
     expect(depleted).toEqual([
       {
         _tag: "Failed",
         status: 402,
-        code: "credits_exhausted_or_expired",
+        code: "balance_required",
         message: "Your OpenAgents credit balance is $0.00.",
         actionLabel: "Add credits",
         actionHref: "/settings/billing"
       }
     ])
+  })
+
+  it("fetches, maps, and merges live GET /api/v1/checkpoints while preserving defaults when offline", async () => {
+    const mockFetch: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          orgId: "org_123",
+          checkpoints: [
+            {
+              id: "ckpt:inkling2-agent-q-preview",
+              orgId: "stock",
+              name: "Inkling-2-Mini Agent Q Preview",
+              baseModel: "inkling-2-mini",
+              modelFamily: "inkling2_mini",
+              mode: "chat",
+              rank: 32,
+              quarantineStatus: "verified",
+              source: "stock"
+            },
+            {
+              id: "ckpt:inkling2-base-coax-sft",
+              orgId: "org_123",
+              name: "Coax Base SFT",
+              baseModel: "inkling-2-mini-base",
+              modelFamily: "inkling2_mini_base",
+              mode: "completions",
+              rank: 16,
+              quarantineStatus: "verified",
+              source: "org_registered"
+            },
+            {
+              id: "ckpt:blocked",
+              orgId: "org_123",
+              name: "Quarantined Adapter",
+              baseModel: "inkling-2-mini",
+              mode: "chat",
+              rank: 8,
+              quarantineStatus: "quarantined",
+              source: "org_registered"
+            }
+          ]
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+
+    const live = await Effect.runPromise(fetchPlaygroundCheckpoints({ fetchImpl: mockFetch }))
+    expect(live).toHaveLength(2)
+    expect(live[0]).toMatchObject({
+      id: "ckpt:inkling2-agent-q-preview",
+      source: "checkpoint",
+      mode: "chat",
+      provider: "OpenAgents Checkpoint",
+      subtitle: "inkling-2-mini · r32",
+      supportsReasoning: true
+    })
+    expect(live[1]).toMatchObject({
+      id: "ckpt:inkling2-base-coax-sft",
+      source: "checkpoint",
+      mode: "completions",
+      provider: "Org Checkpoint",
+      context: "512K",
+      supportsReasoning: false
+    })
+
+    const defaults: ReadonlyArray<PlaygroundModelSpec> = [
+      {
+        id: "inkling-2-mini-64k",
+        name: "Inkling 2 Mini",
+        source: "base",
+        mode: "chat",
+        provider: "OpenAgents Cloud",
+        subtitle: "64K · Free",
+        context: "64K",
+        price: "Free",
+        inputs: "Text · Image",
+        speed: "185 tok/s",
+        supportsReasoning: true
+      },
+      {
+        id: "qwen4-35b-a3b-q4km",
+        name: "Qwen4 Local",
+        source: "checkpoint",
+        provider: "Local",
+        subtitle: "32.9 GB",
+        context: "256K",
+        price: "$0.00",
+        inputs: "Text",
+        speed: "60 tok/s",
+        supportsReasoning: true
+      }
+    ]
+
+    const merged = mergePlaygroundCheckpoints(defaults, live)
+    expect(merged.map((m) => m.id)).toEqual([
+      "inkling-2-mini-64k",
+      "ckpt:inkling2-agent-q-preview",
+      "ckpt:inkling2-base-coax-sft",
+      "qwen4-35b-a3b-q4km"
+    ])
+
+    const offline = await Effect.runPromise(
+      fetchPlaygroundCheckpoints({
+        fetchImpl: async () => new Response("Unauthorized", { status: 401 })
+      })
+    )
+    expect(offline).toEqual([])
+    expect(mergePlaygroundCheckpoints(defaults, offline).map((m) => m.id)).toEqual([
+      "inkling-2-mini-64k",
+      "qwen4-35b-a3b-q4km"
+    ])
+
+    const mapped = mapCheckpointRecordToModelSpec({
+      id: "ckpt:custom",
+      name: "Custom",
+      baseModel: "psionic-qwen4",
+      mode: "chat",
+      rank: 64,
+      source: "company_alignment"
+    })
+    expect(mapped.provider).toBe("Company Alignment LoRA")
+  })
+
+  it("generates mode-aware View code snippets for /api/v1/completions and /api/v1/chat/completions with ZDR header", () => {
+    const completionsCurl = buildPlaygroundCodeSnippet({
+      lang: "curl",
+      modelId: "ckpt:inkling2-base-coax-sft",
+      mode: "completions",
+      supportsReasoning: false,
+      systemPrompt: "",
+      reasoningIdx: 4,
+      maxTokensIdx: 1,
+      webSearch: false,
+      temperature: 0.4,
+      topP: 0.9,
+      stopSequences: "\\n\\n, END",
+      logprobsEnabled: true,
+      lastUserText: "fn fib(n: u32) -> u32 {"
+    })
+    expect(completionsCurl.code).toContain("https://openagents.com/api/v1/completions")
+    expect(completionsCurl.code).toContain('X-OA-Playground-ZDR: 1')
+    expect(completionsCurl.code).toContain('"model": "ckpt:inkling2-base-coax-sft"')
+    expect(completionsCurl.code).toContain('"temperature": 0.4')
+    expect(completionsCurl.code).toContain('"top_p": 0.9')
+    expect(completionsCurl.code).toContain('"max_tokens": 4096')
+    expect(completionsCurl.code).toContain('"logprobs": 5')
+
+    const chatTs = buildPlaygroundCodeSnippet({
+      lang: "ts",
+      modelId: "inkling-2-mini-64k",
+      mode: "chat",
+      supportsReasoning: true,
+      systemPrompt: "Be brief.",
+      reasoningIdx: 4,
+      maxTokensIdx: 0,
+      webSearch: true,
+      temperature: 0.7,
+      topP: 0.95,
+      stopSequences: "",
+      logprobsEnabled: false,
+      lastUserText: "Latest news"
+    })
+    expect(chatTs.code).toContain("client.chat.completions.create")
+    expect(chatTs.code).toContain('"X-OA-Playground-ZDR": "1"')
+    expect(chatTs.code).toContain('model: "inkling-2-mini-64k"')
+    expect(chatTs.code).toContain('reasoning_effort: "high"')
+    expect(chatTs.code).toContain("web_search: true")
   })
 })

@@ -1,21 +1,32 @@
-import { Schema, Stream } from "effect"
-import { Subscription, UiSchema } from "effect/ui"
+import { Effect, Schema, Stream } from "effect"
+import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   ModelPlaygroundView,
   PLAYGROUND_MAX_TOKEN_LEVELS,
   PLAYGROUND_REASONING_LEVELS,
+  PlaygroundAttachmentSchema,
   PlaygroundErrorSchema,
+  PlaygroundModelSchema,
+  PlaygroundTokenLogprobSchema,
   PlaygroundTurnSchema,
+  parseStopSequences,
+  type PlaygroundAttachment,
   type PlaygroundProps
 } from "@openagentsinc/ui/showcase"
 import playgroundContent from "../content/playground.json" with { type: "json" }
 import {
-  streamLivePlaygroundCompletion,
+  fetchPlaygroundCheckpoints,
+  mergePlaygroundCheckpoints,
+  streamPlaygroundChat,
+  streamPlaygroundCompletions,
+  type PlaygroundChatContentPart,
   type PlaygroundChatMessage
 } from "../lib/playgroundStream.ts"
 
 const PLAYGROUND_PROPS = playgroundContent as PlaygroundProps
+const MAX_PLAYGROUND_IMAGES = 4
+const MAX_PLAYGROUND_IMAGE_BYTES = 10 * 1024 * 1024
 
 const PlaygroundPageModelSchema = Schema.Struct({
   leftOpen: Schema.Boolean,
@@ -23,10 +34,17 @@ const PlaygroundPageModelSchema = Schema.Struct({
   sourceTab: Schema.Literals(["base", "checkpoint"]),
   selectedModelId: Schema.String,
   modelMenuOpen: Schema.Boolean,
+  liveCheckpoints: Schema.Array(PlaygroundModelSchema),
+  checkpointsLoaded: Schema.Boolean,
   reasoningLevel: Schema.Number,
   maxTokensLevel: Schema.Number,
   webSearch: Schema.Boolean,
   systemPrompt: Schema.String,
+  temperature: Schema.Number,
+  topP: Schema.Number,
+  stopSequences: Schema.String,
+  logprobsEnabled: Schema.Boolean,
+  attachments: Schema.Array(PlaygroundAttachmentSchema),
   draft: Schema.String,
   viewCodeOpen: Schema.Boolean,
   codeLang: Schema.Literals(["ts", "py", "curl"]),
@@ -43,10 +61,21 @@ const PlaygroundPageMessage = UiSchema.TaggedEnum({
   ToggleModelMenu: {},
   SetSourceTab: { tab: Schema.Literals(["base", "checkpoint"]) },
   SelectModel: { id: Schema.String },
+  LoadedCheckpoints: { checkpoints: Schema.Array(PlaygroundModelSchema) },
   SetReasoning: { level: Schema.Number },
   SetMaxTokens: { level: Schema.Number },
   SetWebSearch: { enabled: Schema.Boolean },
   SetSystemPrompt: { value: Schema.String },
+  SetTemperature: { value: Schema.Number },
+  SetTopP: { value: Schema.Number },
+  SetStopSequences: { value: Schema.String },
+  SetLogprobs: { enabled: Schema.Boolean },
+  AttachFiles: { files: Schema.Array(Schema.instanceOf(File)) },
+  LoadedAttachments: {
+    attachments: Schema.Array(PlaygroundAttachmentSchema),
+    error: Schema.optional(Schema.String)
+  },
+  RemoveAttachment: { id: Schema.String },
   SetDraft: { value: Schema.String },
   SendPrompt: { text: Schema.String },
   StopStream: {},
@@ -62,6 +91,7 @@ const PlaygroundPageMessage = UiSchema.TaggedEnum({
     runId: Schema.Number,
     content: Schema.optional(Schema.String),
     reasoning: Schema.optional(Schema.String),
+    logprobs: Schema.optional(Schema.Array(PlaygroundTokenLogprobSchema)),
     ttftMs: Schema.optional(Schema.Number),
     tokensPerSec: Schema.optional(Schema.Number)
   },
@@ -80,6 +110,70 @@ const PlaygroundPageMessage = UiSchema.TaggedEnum({
   }
 })
 
+let attachSeq = 0
+
+const readFileAsDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
+    if (typeof FileReader === "undefined") {
+      reject(new Error("Image reader unavailable."))
+      return
+    }
+    const reader = new FileReader()
+    reader.onload = () => {
+      if (typeof reader.result === "string") resolve(reader.result)
+      else reject(new Error("Could not read image."))
+    }
+    reader.onerror = () => reject(new Error("Could not read image."))
+    reader.readAsDataURL(file)
+  })
+
+const ReadPlaygroundImagesCommand = Command.make(
+  "playground/ReadImages",
+  {
+    args: {
+      files: Schema.Array(Schema.instanceOf(File)),
+      existingCount: Schema.Number
+    },
+    mode: "queue"
+  },
+  ({ files, existingCount }) =>
+    Effect.promise(async () => {
+      const remaining = Math.max(0, MAX_PLAYGROUND_IMAGES - existingCount)
+      const picked = files.slice(0, remaining)
+      const added: Array<PlaygroundAttachment> = []
+      let errorMsg: string | undefined
+      for (const file of picked) {
+        if (!file.type.toLowerCase().startsWith("image/")) {
+          errorMsg = "Only image files are supported."
+          continue
+        }
+        if (file.size > MAX_PLAYGROUND_IMAGE_BYTES) {
+          errorMsg = "Images must be under 10 MB."
+          continue
+        }
+        try {
+          const dataUrl = await readFileAsDataUrl(file)
+          attachSeq += 1
+          added.push({
+            id: `img-${Date.now()}-${attachSeq}`,
+            name: file.name || "image.png",
+            mimeType: file.type || "image/png",
+            dataUrl
+          })
+        } catch (err) {
+          errorMsg = err instanceof Error ? err.message : "Failed to attach image."
+        }
+      }
+      if (files.length > remaining && errorMsg === undefined) {
+        errorMsg = `Up to ${MAX_PLAYGROUND_IMAGES} images per turn.`
+      }
+      return PlaygroundPageMessage.LoadedAttachments({
+        attachments: added,
+        ...(errorMsg !== undefined ? { error: errorMsg } : {})
+      })
+    })
+)
+
 const formatTtft = (ms: number | undefined): string | undefined => {
   if (ms === undefined || !Number.isFinite(ms)) return undefined
   return ms >= 1000 ? `${(ms / 1000).toFixed(2)}s TTFT` : `${Math.round(ms)}ms TTFT`
@@ -97,10 +191,37 @@ const buildOutgoingMessages = (
   }
   for (const turn of messages) {
     if (turn.id === activeAssistantId) continue
-    if (turn.text.trim().length === 0) continue
-    out.push({ role: turn.role, content: turn.text })
+    const hasText = turn.text.trim().length > 0
+    const hasImages = turn.role === "user" && turn.attachments !== undefined && turn.attachments.length > 0
+    if (!hasText && !hasImages) continue
+    if (hasImages && turn.attachments) {
+      const parts: Array<PlaygroundChatContentPart> = []
+      if (hasText) {
+        parts.push({ type: "text", text: turn.text })
+      }
+      for (const att of turn.attachments) {
+        parts.push({ type: "image_url", image_url: { url: att.dataUrl } })
+      }
+      out.push({ role: "user", content: parts })
+    } else {
+      out.push({ role: turn.role, content: turn.text })
+    }
   }
   return out
+}
+
+const buildRawCompletionPrompt = (
+  messages: ReadonlyArray<typeof PlaygroundTurnSchema.Type>,
+  activeAssistantId: string | null
+): string => {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const turn = messages[i]
+    if (!turn || turn.id === activeAssistantId) continue
+    if (turn.role === "user" && turn.text.length > 0) {
+      return turn.text
+    }
+  }
+  return ""
 }
 
 export const PlaygroundPage = Html.component({
@@ -115,10 +236,17 @@ export const PlaygroundPage = Html.component({
     sourceTab: "base" as const,
     selectedModelId: PLAYGROUND_PROPS.models[0]?.id ?? "confidential/psionic-qwen4",
     modelMenuOpen: false,
+    liveCheckpoints: [],
+    checkpointsLoaded: false,
     reasoningLevel: 4,
     maxTokensLevel: 4,
     webSearch: false,
     systemPrompt: PLAYGROUND_PROPS.defaultSystemPrompt,
+    temperature: 0.7,
+    topP: 0.95,
+    stopSequences: "",
+    logprobsEnabled: false,
+    attachments: [],
     draft: "",
     viewCodeOpen: false,
     codeLang: "ts" as const,
@@ -129,75 +257,109 @@ export const PlaygroundPage = Html.component({
     error: null
   }),
   subscriptions: ({ model }) => {
-    if (typeof window === "undefined" || !model.streaming || model.activeRunId <= 0) {
+    if (typeof window === "undefined") {
       return []
     }
-    const runId = model.activeRunId
-    const activeModel =
-      PLAYGROUND_PROPS.models.find((m) => m.id === model.selectedModelId) ??
-      PLAYGROUND_PROPS.models[0]!
-    const reasoning =
-      PLAYGROUND_REASONING_LEVELS[model.reasoningLevel] ?? PLAYGROUND_REASONING_LEVELS[4]!
-    const maxTok =
-      PLAYGROUND_MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? PLAYGROUND_MAX_TOKEN_LEVELS[4]!
-    const outgoing = buildOutgoingMessages(
-      model.systemPrompt,
-      model.messages,
-      model.activeAssistantId
-    )
-    return [
-      Subscription.make(
-        `playground/live-stream:${runId}`,
-        streamLivePlaygroundCompletion({
-          model: activeModel.id,
-          messages: outgoing,
-          reasoningEffort: activeModel.supportsReasoning ? reasoning.effort : undefined,
-          maxTokens: maxTok.value,
-          webSearch: model.webSearch
-        }).pipe(
-          Stream.map((ev) => {
-            if (ev._tag === "Headers") {
-              return PlaygroundPageMessage.ReceivedHeaders({
-                runId,
-                backendId: ev.backendId,
-                tee: ev.tee
-              })
-            }
-            if (ev._tag === "Delta") {
-              return PlaygroundPageMessage.ReceivedDelta({
-                runId,
-                content: ev.content,
-                reasoning: ev.reasoning,
-                ttftMs: ev.ttftMs,
-                tokensPerSec: ev.tokensPerSec
-              })
-            }
-            if (ev._tag === "Done") {
-              return PlaygroundPageMessage.CompletedStream({
-                runId,
-                ttftMs: ev.ttftMs,
-                tokensPerSec: ev.tokensPerSec,
-                backendId: ev.backendId,
-                tee: ev.tee
-              })
-            }
-            return PlaygroundPageMessage.FailedStream({
-              runId,
-              message: ev.message,
-              actionLabel: ev.actionLabel,
-              actionHref: ev.actionHref
-            })
-          })
+    const subs: Array<Subscription.Subscription<typeof PlaygroundPageMessage.Type>> = []
+
+    if (!model.checkpointsLoaded) {
+      subs.push(
+        Subscription.make(
+          "playground/load-checkpoints",
+          Stream.fromEffect(fetchPlaygroundCheckpoints()).pipe(
+            Stream.map((checkpoints) =>
+              PlaygroundPageMessage.LoadedCheckpoints({ checkpoints: [...checkpoints] })
+            )
+          )
         )
       )
-    ]
+    }
+
+    if (model.streaming && model.activeRunId > 0) {
+      const runId = model.activeRunId
+      const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, model.liveCheckpoints)
+      const activeModel =
+        allModels.find((m) => m.id === model.selectedModelId) ?? allModels[0]!
+      const reasoning =
+        PLAYGROUND_REASONING_LEVELS[model.reasoningLevel] ?? PLAYGROUND_REASONING_LEVELS[4]!
+      const maxTok =
+        PLAYGROUND_MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? PLAYGROUND_MAX_TOKEN_LEVELS[4]!
+
+      const eventStream =
+        activeModel.mode === "completions"
+          ? streamPlaygroundCompletions({
+              model: activeModel.id,
+              prompt: buildRawCompletionPrompt(model.messages, model.activeAssistantId),
+              temperature: model.temperature,
+              topP: model.topP,
+              maxTokens: maxTok.value,
+              stop: parseStopSequences(model.stopSequences),
+              logprobs: model.logprobsEnabled ? 5 : undefined
+            })
+          : streamPlaygroundChat({
+              model: activeModel.id,
+              messages: buildOutgoingMessages(
+                model.systemPrompt,
+                model.messages,
+                model.activeAssistantId
+              ),
+              reasoningEffort: activeModel.supportsReasoning ? reasoning.effort : undefined,
+              maxTokens: maxTok.value,
+              webSearch: model.webSearch
+            })
+
+      subs.push(
+        Subscription.make(
+          `playground/live-stream:${runId}`,
+          eventStream.pipe(
+            Stream.map((ev) => {
+              if (ev._tag === "Headers") {
+                return PlaygroundPageMessage.ReceivedHeaders({
+                  runId,
+                  backendId: ev.backendId,
+                  tee: ev.tee
+                })
+              }
+              if (ev._tag === "Delta") {
+                return PlaygroundPageMessage.ReceivedDelta({
+                  runId,
+                  content: ev.content,
+                  reasoning: ev.reasoning,
+                  logprobs: ev.logprobs !== undefined ? [...ev.logprobs] : undefined,
+                  ttftMs: ev.ttftMs,
+                  tokensPerSec: ev.tokensPerSec
+                })
+              }
+              if (ev._tag === "Done") {
+                return PlaygroundPageMessage.CompletedStream({
+                  runId,
+                  ttftMs: ev.ttftMs,
+                  tokensPerSec: ev.tokensPerSec,
+                  backendId: ev.backendId,
+                  tee: ev.tee
+                })
+              }
+              return PlaygroundPageMessage.FailedStream({
+                runId,
+                message: ev.message,
+                actionLabel: ev.actionLabel,
+                actionHref: ev.actionHref
+              })
+            })
+          )
+        )
+      )
+    }
+
+    return subs
   },
   update: {
     ToggleLeft: ($) => $.evolve({ leftOpen: !$.model.leftOpen }),
     ToggleRight: ($) => $.evolve({ rightOpen: !$.model.rightOpen }),
     ToggleModelMenu: ($) => $.evolve({ modelMenuOpen: !$.model.modelMenuOpen }),
     SetSourceTab: ($, { tab }) => {
-      const first = PLAYGROUND_PROPS.models.find((m) => m.source === tab)
+      const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, $.model.liveCheckpoints)
+      const first = allModels.find((m) => m.source === tab)
       return $.evolve({
         sourceTab: tab,
         selectedModelId: first?.id ?? $.model.selectedModelId,
@@ -210,6 +372,11 @@ export const PlaygroundPage = Html.component({
         selectedModelId: id,
         modelMenuOpen: false,
         error: null
+      }),
+    LoadedCheckpoints: ($, { checkpoints }) =>
+      $.evolve({
+        liveCheckpoints: [...checkpoints],
+        checkpointsLoaded: true
       }),
     SetReasoning: ($, { level }) =>
       $.evolve({
@@ -227,13 +394,45 @@ export const PlaygroundPage = Html.component({
       }),
     SetWebSearch: ($, { enabled }) => $.evolve({ webSearch: enabled }),
     SetSystemPrompt: ($, { value }) => $.evolve({ systemPrompt: value }),
+    SetTemperature: ($, { value }) =>
+      $.evolve({
+        temperature: Math.max(0, Math.min(2, Number.isFinite(value) ? value : 0.7))
+      }),
+    SetTopP: ($, { value }) =>
+      $.evolve({
+        topP: Math.max(0.1, Math.min(1, Number.isFinite(value) ? value : 0.95))
+      }),
+    SetStopSequences: ($, { value }) => $.evolve({ stopSequences: value }),
+    SetLogprobs: ($, { enabled }) => $.evolve({ logprobsEnabled: enabled }),
+    AttachFiles: ($, { files }) =>
+      files.length === 0
+        ? $.model
+        : $.evolve({ error: null }).run(
+            ReadPlaygroundImagesCommand.make({
+              files: [...files],
+              existingCount: $.model.attachments.length
+            })
+          ),
+    LoadedAttachments: ($, { attachments, error }) =>
+      $.evolve({
+        attachments: [...$.model.attachments, ...attachments].slice(0, MAX_PLAYGROUND_IMAGES),
+        ...(error !== undefined ? { error: { message: error } } : {})
+      }),
+    RemoveAttachment: ($, { id }) =>
+      $.evolve({
+        attachments: $.model.attachments.filter((att) => att.id !== id)
+      }),
     SetDraft: ($, { value }) => $.evolve({ draft: value }),
     SendPrompt: ($, { text }) => {
       const clean = text.trim()
-      if (clean.length === 0 || $.model.streaming) return $.model
+      const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, $.model.liveCheckpoints)
       const activeModel =
-        PLAYGROUND_PROPS.models.find((m) => m.id === $.model.selectedModelId) ??
-        PLAYGROUND_PROPS.models[0]!
+        allModels.find((m) => m.id === $.model.selectedModelId) ?? allModels[0]!
+      const isCompletionsMode = activeModel.mode === "completions"
+      const stagedAttachments = isCompletionsMode ? [] : [...$.model.attachments]
+      if ((clean.length === 0 && stagedAttachments.length === 0) || $.model.streaming) {
+        return $.model
+      }
       const reasoning =
         PLAYGROUND_REASONING_LEVELS[$.model.reasoningLevel] ?? PLAYGROUND_REASONING_LEVELS[4]!
       const nextRunId = $.model.activeRunId + 1
@@ -241,6 +440,7 @@ export const PlaygroundPage = Html.component({
       const assistantId = `a-${nextRunId}`
       return $.evolve({
         draft: "",
+        attachments: [],
         modelMenuOpen: false,
         streaming: true,
         activeRunId: nextRunId,
@@ -248,13 +448,19 @@ export const PlaygroundPage = Html.component({
         error: null,
         messages: [
           ...$.model.messages,
-          { id: userId, role: "user" as const, text: clean },
+          {
+            id: userId,
+            role: "user" as const,
+            text: clean,
+            ...(stagedAttachments.length > 0 ? { attachments: stagedAttachments } : {})
+          },
           {
             id: assistantId,
             role: "assistant" as const,
             text: "",
             modelId: activeModel.id,
-            reasoningLabel: activeModel.supportsReasoning ? reasoning.label : undefined,
+            reasoningLabel:
+              !isCompletionsMode && activeModel.supportsReasoning ? reasoning.label : undefined,
             streaming: true
           }
         ]
@@ -274,6 +480,7 @@ export const PlaygroundPage = Html.component({
       $.evolve({
         messages: [],
         draft: "",
+        attachments: [],
         streaming: false,
         activeAssistantId: null,
         error: null
@@ -294,7 +501,7 @@ export const PlaygroundPage = Html.component({
         )
       })
     },
-    ReceivedDelta: ($, { runId, content, reasoning, ttftMs, tokensPerSec }) => {
+    ReceivedDelta: ($, { runId, content, reasoning, logprobs, ttftMs, tokensPerSec }) => {
       if (runId !== $.model.activeRunId || $.model.activeAssistantId === null) return $.model
       const ttftLabel = formatTtft(ttftMs)
       return $.evolve({
@@ -307,6 +514,9 @@ export const PlaygroundPage = Html.component({
                   reasoning !== undefined
                     ? `${turn.thinking ?? ""}${reasoning}`
                     : turn.thinking,
+                ...(logprobs !== undefined && logprobs.length > 0
+                  ? { logprobs: [...(turn.logprobs ?? []), ...logprobs] }
+                  : {}),
                 ...(ttftLabel !== undefined ? { ttftLabel } : {}),
                 ...(tokensPerSec !== undefined ? { speed: `${tokensPerSec} tok/s` } : {})
               }
@@ -359,9 +569,13 @@ export const PlaygroundPage = Html.component({
       })
     }
   },
-  view: (h, model) =>
-    ModelPlaygroundView(h, {
-      props: PLAYGROUND_PROPS,
+  view: (h, model) => {
+    const mergedProps: PlaygroundProps = {
+      ...PLAYGROUND_PROPS,
+      models: mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, model.liveCheckpoints)
+    }
+    return ModelPlaygroundView(h, {
+      props: mergedProps,
       state: model,
       handlers: {
         onToggleLeft: () => PlaygroundPageMessage.ToggleLeft(),
@@ -373,6 +587,12 @@ export const PlaygroundPage = Html.component({
         onSetMaxTokens: (level) => PlaygroundPageMessage.SetMaxTokens({ level }),
         onSetWebSearch: (enabled) => PlaygroundPageMessage.SetWebSearch({ enabled }),
         onSetSystemPrompt: (value) => PlaygroundPageMessage.SetSystemPrompt({ value }),
+        onSetTemperature: (value) => PlaygroundPageMessage.SetTemperature({ value }),
+        onSetTopP: (value) => PlaygroundPageMessage.SetTopP({ value }),
+        onSetStopSequences: (value) => PlaygroundPageMessage.SetStopSequences({ value }),
+        onSetLogprobs: (enabled) => PlaygroundPageMessage.SetLogprobs({ enabled }),
+        onAttachFiles: (files) => PlaygroundPageMessage.AttachFiles({ files: [...files] }),
+        onRemoveAttachment: (id) => PlaygroundPageMessage.RemoveAttachment({ id }),
         onSetDraft: (value) => PlaygroundPageMessage.SetDraft({ value }),
         onSendPrompt: (text) => PlaygroundPageMessage.SendPrompt({ text }),
         onStopStream: () => PlaygroundPageMessage.StopStream(),
@@ -381,4 +601,5 @@ export const PlaygroundPage = Html.component({
         onSetCodeLang: (lang) => PlaygroundPageMessage.SetCodeLang({ lang })
       }
     })
+  }
 })
