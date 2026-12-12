@@ -432,14 +432,25 @@ export const AttachProseMirrorEditor = Mount.makeStream(
         }
         scrollCache.attach(view.dom)
 
-        // Prevent bubbling synthetic keydown/input from ProseMirror back to the fallback host handler
-        const stopMountedBubble = (ev: Event) => {
+        // Prevent bubbling synthetic keydown/input from ProseMirror back to the fallback host handler,
+        // while letting unhandled Cmd/Ctrl shortcuts (e.g. Cmd+K, Cmd+B, Cmd+N, Cmd+,) bubble to document.
+        const stopMountedKeyDown = (ev: KeyboardEvent) => {
+          if (ev.target === hostNode) return
+          if ((ev.metaKey || ev.ctrlKey) && !ev.defaultPrevented) {
+            const k = ev.key.toLowerCase()
+            if (k !== "enter" && !(ev.shiftKey && k === "v")) {
+              return
+            }
+          }
+          ev.stopPropagation()
+        }
+        const stopMountedInput = (ev: Event) => {
           if (ev.target !== hostNode) {
             ev.stopPropagation()
           }
         }
-        view.dom.addEventListener("keydown", stopMountedBubble)
-        view.dom.addEventListener("input", stopMountedBubble)
+        view.dom.addEventListener("keydown", stopMountedKeyDown)
+        view.dom.addEventListener("input", stopMountedInput)
 
         // Clicking any non-interactive blank area inside the composer card (including below the text
         // or in the empty footer space) must focus the ProseMirror input rather than blurring or
@@ -653,8 +664,8 @@ export const AttachProseMirrorEditor = Mount.makeStream(
             disposed = true
             unregisterHandle()
             scrollCache.dispose()
-            view.dom.removeEventListener("keydown", stopMountedBubble)
-            view.dom.removeEventListener("input", stopMountedBubble)
+            view.dom.removeEventListener("keydown", stopMountedKeyDown)
+            view.dom.removeEventListener("input", stopMountedInput)
             composerCard?.removeEventListener("mousedown", onComposerCardMouseDown)
             hostNode.removeEventListener("dragenter", onDragEnter)
             hostNode.removeEventListener("dragleave", onDragLeave)
