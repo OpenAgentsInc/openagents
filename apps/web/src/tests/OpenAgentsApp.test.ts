@@ -3623,6 +3623,237 @@ describe("OpenAgentsApp (WorkOS login gate, Convex persistence, Neon chat & tool
   )
 
   it.effect(
+    "cold unauthenticated Desktop boot does not surface Inkling 2 Mini Uncensored or local hardware warnings, showing neutral Log in instead",
+    () =>
+      Effect.gen(function* () {
+        resetAppNativeBridgeForTests()
+        const win = window as unknown as Record<string, unknown>
+        const prevOverride = win["__oaDesktopPostMessage"]
+        const prevIdeBridge = win["__oaIdeBridge"]
+        const prevHostAttr = document.documentElement.getAttribute("data-desktop-host")
+        document.documentElement.setAttribute("data-desktop-host", "electron")
+
+        const testLayer = makeAppTestLayer([])
+        const ideListeners = new Set<(event: unknown) => void>()
+
+        const windowsUnsupportedSnap = {
+          activeVariantId: "inkling-2-mini-uncensored-iq3s",
+          selectedVariantId: "",
+          contextTokens: 0,
+          effectiveContextTokens: 32768,
+          reasoningEffort: "medium",
+          prewarm: true,
+          hfTokenConfigured: false,
+          hardware: {
+            probed: true,
+            supported: false,
+            verdict: "LM_HW_NO_GPU",
+            reason:
+              "Qwen4 35B-A3B (16 GB Fast Trunk-Repack · UD-IQ2_XS, 2 Shards) requires an Apple Silicon Mac (Metal) or an NVIDIA CUDA GPU with at least 16 GB VRAM.",
+            backend: "none",
+            deviceName: "",
+            unifiedMemory: false,
+            systemRamGB: 16,
+            gpuVramTotalGB: 0,
+            appleFamily: 0,
+            smMajor: 0,
+            smMinor: 0,
+            recommendedCtx: 32768,
+            recommendedVariantId: "inkling-2-mini-uncensored-iq3s",
+            freeDiskBytes: 200_000_000_000,
+            binaryAvailable: true,
+            probeError: null
+          },
+          variants: [
+            {
+              id: "inkling-2-mini-uncensored-iq3s",
+              name: "Inkling 2 Mini Uncensored (AD-IQ3_S)",
+              shortLabel: "AD-IQ3_S",
+              architecture: "Inkling 2 Mini",
+              quantization: "AD-IQ3_S",
+              modelFamily: "inkling-2-mini",
+              fileName: "Inkling-2-Mini-Uncensored-AD-IQ3_S.gguf",
+              expectedBytes: 12_000_000_000,
+              minRamGB: 16,
+              minVramGB: 8,
+              isCustom: false,
+              requiresHFToken: false,
+              baseVariantId: null,
+              overlayKind: null,
+              supportedOnHardware: false,
+              hardwareReason: "Requires Apple Silicon or NVIDIA GPU.",
+              state: "not_installed",
+              installed: false,
+              downloadedBytes: 0,
+              verifyPct: 0,
+              error: null
+            },
+            {
+              id: "qwen4-35b-a3b-iq2xs",
+              name: "Qwen4 35B-A3B (UD-IQ2_XS)",
+              shortLabel: "UD-IQ2_XS",
+              architecture: "Qwen4 35B-A3B",
+              quantization: "UD-IQ2_XS",
+              modelFamily: "qwen4-35b-a3b",
+              fileName: "Qwen4-35B-A3B-UD-IQ2_XS.gguf",
+              expectedBytes: 16_000_000_000,
+              minRamGB: 24,
+              minVramGB: 16,
+              isCustom: false,
+              requiresHFToken: false,
+              baseVariantId: null,
+              overlayKind: null,
+              supportedOnHardware: false,
+              hardwareReason:
+                "Qwen4 35B-A3B (16 GB Fast Trunk-Repack · UD-IQ2_XS, 2 Shards) requires an Apple Silicon Mac (Metal) or an NVIDIA CUDA GPU with at least 16 GB VRAM.",
+              state: "not_installed",
+              installed: false,
+              downloadedBytes: 0,
+              verifyPct: 0,
+              error: null
+            }
+          ],
+          qwen4: {
+            activeVariantId: "qwen4-35b-a3b-iq2xs",
+            selectedVariantId: "",
+            recommendedVariantId: "qwen4-35b-a3b-iq2xs",
+            installed: false,
+            supported: false,
+            contextTokens: 0,
+            effectiveContextTokens: 32768,
+            maxAllowedContextTokens: 32768,
+            mtpEnabled: true,
+            visionEnabled: true,
+            server: {
+              state: "idle",
+              engine: null,
+              baseURL: null,
+              pid: null,
+              variantId: null,
+              contextTokens: 32768,
+              mtpActive: false,
+              visionActive: false,
+              error: null
+            }
+          },
+          download: {
+            active: false,
+            variantId: null,
+            phase: "idle",
+            downloadedBytes: 0,
+            totalBytes: 0,
+            pct: 0,
+            bytesPerSec: 0,
+            etaSeconds: null,
+            verifyPct: 0
+          },
+          dspark: {
+            id: "dspark-mtp",
+            name: "Fast Decode (DSpark)",
+            enabled: true,
+            installed: false,
+            active: false,
+            state: "not_installed",
+            fileName: "dspark.gguf",
+            expectedBytes: 635_801_416,
+            downloadedBytes: 0,
+            verifyPct: 0,
+            sha256: "b62bb63e6c",
+            description: "DSpark",
+            error: null
+          },
+          server: {
+            state: "idle",
+            engine: null,
+            baseURL: null,
+            pid: null,
+            variantId: null,
+            contextTokens: 32768,
+            dsparkActive: false,
+            error: null
+          },
+          telemetry: null
+        }
+
+        win["__oaDesktopPostMessage"] = () => {}
+        win["__oaIdeBridge"] = {
+          platform: "electron",
+          invokeIde: async (method: string) => {
+            if (method === "ideGetState") {
+              return {
+                ok: true,
+                platform: "electron",
+                cwd: "C:\\Users\\cyrus",
+                prefs: {
+                  selectedModel: "agent-q/agent-q",
+                  panelOpen: false,
+                  activePanelTab: "review",
+                  panelWidth: 440,
+                  notificationsEnabled: true,
+                  interactiveApprovals: false
+                },
+                models: [
+                  { id: "agent-q/agent-q", name: "Agent Q", contextLimit: 262_144, outputLimit: 32_768, local: true, ready: true }
+                ],
+                localModel: windowsUnsupportedSnap,
+                git: { isGitRepo: false, branch: "", totalAdditions: 0, totalDeletions: 0, files: [] }
+              }
+            }
+            if (method === "localModelGetState") {
+              return { ok: true, snapshot: windowsUnsupportedSnap }
+            }
+            return { ok: true }
+          },
+          onIdeEvent: (listener: (event: unknown) => void) => {
+            ideListeners.add(listener)
+            return () => ideListeners.delete(listener)
+          }
+        }
+
+        yield* Effect.gen(function* () {
+          const play = yield* HtmlPlay.make(OpenAgentsApp, {})
+          // Cold zero-gate Desktop boot into local_only without clicking "Use local".
+          dispatchAppWorkerEvent({ kind: "auth", state: "local_only", label: "Local Mode" })
+          yield* TestHost.settle
+
+          // Must NOT lead with Inkling 2 Mini Uncensored or unprompted local hardware warnings.
+          yield* play.expect(Locator.testId("app-home-local-setup")).toBeAbsent()
+          yield* play.expect(Locator.testId("app-local-download-banner")).toBeAbsent()
+          yield* play.expect(Locator.text("Inkling 2 Mini Uncensored")).toBeAbsent()
+          yield* play.expect(Locator.text("requires an Apple Silicon Mac")).toBeAbsent()
+
+          // Neutral welcome stage offers Log in cleanly.
+          yield* play.expect(Locator.testId("app-home-welcome")).toExist()
+          yield* play.expect(Locator.testId("app-home-login-btn")).toHaveText("Log in")
+
+          // Clicking Log in opens the login gate; clicking Use local explicitly shows Qwen4 (never Inkling Uncensored).
+          yield* play.click(Locator.testId("app-home-login-btn"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("app-login-gate")).toExist()
+
+          yield* play.click(Locator.testId("app-local-only-btn"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("app-home-local-setup")).toExist()
+          yield* play.expect(Locator.testId("app-home-local-title")).toHaveText(/Qwen4 35B-A3B/)
+          yield* play.expect(Locator.text("Inkling 2 Mini Uncensored")).toBeAbsent()
+        }).pipe(
+          Effect.provide(testLayer),
+          Effect.ensuring(
+            Effect.sync(() => {
+              resetAppNativeBridgeForTests()
+              if (prevOverride === undefined) delete win["__oaDesktopPostMessage"]
+              else win["__oaDesktopPostMessage"] = prevOverride
+              if (prevIdeBridge === undefined) delete win["__oaIdeBridge"]
+              else win["__oaIdeBridge"] = prevIdeBridge
+              if (prevHostAttr === null) document.documentElement.removeAttribute("data-desktop-host")
+              else document.documentElement.setAttribute("data-desktop-host", prevHostAttr)
+            })
+          )
+        )
+      })
+  )
+
+  it.effect(
     "renders OpenCode-style composer model picker with search, favorites, /model command, shortcut, and inline local weights download banner",
     () =>
       Effect.gen(function* () {

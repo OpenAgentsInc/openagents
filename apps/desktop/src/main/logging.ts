@@ -1,5 +1,6 @@
 // Firm reason: 6 (Structured rotating desktop logger + Effect Logger layer modeled on OpenCode packages/desktop/src/main/native/logging.ts #14507 #14511).
 import { Cause, Config, ConfigProvider, Context, Effect, Layer, Logger, Option } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -96,6 +97,95 @@ export function getDesktopLogger(): DesktopLogger {
     sharedLogger = new DesktopLogger()
   }
   return sharedLogger
+}
+
+const BROKEN_STDIO_PIPE_CODES = new Set([
+  "EPIPE",
+  "ERR_STREAM_DESTROYED",
+  "EOF",
+  "EINVAL",
+  "EBADF"
+])
+
+export function isBrokenStdioPipeError(err: unknown): boolean {
+  if (typeof err !== "object" || err === null) return false
+  const code = (err as { readonly code?: unknown }).code
+  return typeof code === "string" && BROKEN_STDIO_PIPE_CODES.has(code)
+}
+
+const guardedStdioStreams = new WeakSet<object>()
+
+export interface GuardableWritableStream {
+  on(event: string, listener: (err: unknown) => void): unknown
+  // Method syntax preserves compatibility with Node's overloaded `WriteStream.write` signatures.
+  write(chunk: string | Uint8Array, encodingOrCb?: unknown, cb?: unknown): boolean
+}
+
+function invokeOptionalWriteCallback(args: ReadonlyArray<unknown>): void {
+  const maybeCb = args.length >= 2 ? args[args.length - 1] : undefined
+  if (typeof maybeCb === "function") {
+    try {
+      ;(maybeCb as (err?: Error | null) => void)(null)
+    } catch (err: unknown) {
+      recordNonFatalError("desktop/stdio", err, "dead-pipe-callback")
+    }
+  }
+}
+
+/**
+ * Guards `process.stdout` and `process.stderr` against `EPIPE` / closed-pipe crashes on
+ * detached GUI launches (most notably Windows NSIS "Run OpenAgents" launching Electron
+ * with an inherited pipe whose read end closes immediately when the installer exits).
+ */
+export function installBrokenStdioPipeGuard(
+  streams: ReadonlyArray<GuardableWritableStream | null | undefined> = [
+    process.stdout,
+    process.stderr
+  ]
+): void {
+  for (const stream of streams) {
+    if (!stream || guardedStdioStreams.has(stream)) continue
+    guardedStdioStreams.add(stream)
+
+    let broken = false
+    const originalWrite = stream.write.bind(stream)
+
+    stream.on("error", (err: unknown) => {
+      if (isBrokenStdioPipeError(err)) {
+        broken = true
+        return
+      }
+      getDesktopLogger().warn(
+        "stdio",
+        `Unhandled stdio stream error: ${err instanceof Error ? err.message : String(err)}`
+      )
+    })
+
+    stream.write = (chunk: string | Uint8Array, encodingOrCb?: unknown, cb?: unknown): boolean => {
+      const args: Array<unknown> =
+        cb !== undefined
+          ? [chunk, encodingOrCb, cb]
+          : encodingOrCb !== undefined
+            ? [chunk, encodingOrCb]
+            : [chunk]
+      if (broken) {
+        invokeOptionalWriteCallback(args)
+        return false
+      }
+      try {
+        if (cb !== undefined) return originalWrite(chunk, encodingOrCb, cb)
+        if (encodingOrCb !== undefined) return originalWrite(chunk, encodingOrCb)
+        return originalWrite(chunk)
+      } catch (err: unknown) {
+        if (isBrokenStdioPipeError(err)) {
+          broken = true
+          invokeOptionalWriteCallback(args)
+          return false
+        }
+        throw err
+      }
+    }
+  }
 }
 
 export class DesktopLoggerService extends Context.Service<

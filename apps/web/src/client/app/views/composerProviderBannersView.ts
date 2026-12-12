@@ -210,6 +210,7 @@ export const renderLocalAgentQReadinessBanner = (
     readonly activeModelIsQwen4: boolean
     readonly activeModelIsLocal: boolean
     readonly showLocalOnlyHomeWidget: boolean
+    readonly suppressUnpromptedLocalSetup?: boolean
   }
 ) => {
   if (
@@ -448,7 +449,7 @@ export const renderLocalAgentQReadinessBanner = (
     ? Boolean(lm.qwen4?.installed ?? activeVariant?.installed)
     : Boolean(activeVariant?.installed)
   if (activeVariant && !variantInstalled) {
-    if (opts.showLocalOnlyHomeWidget) return null
+    if (opts.showLocalOnlyHomeWidget || opts.suppressUnpromptedLocalSetup) return null
     const supported = isQwen4Track
       ? Boolean(lm.qwen4?.supported ?? lm.hardware.supported)
       : lm.hardware.supported

@@ -48,7 +48,8 @@ import { setLatestAppVoiceModel } from "../subscriptions.ts"
 import {
   getAppAccountInitials,
   renderLocalOnlyHomeWidget,
-  renderLoginGate
+  renderLoginGate,
+  renderUnauthenticatedHomeStage
 } from "./authAndHomeViews.ts"
 import {
   renderPendingQuestionsStrip,
@@ -260,10 +261,23 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
       activeModelIsAgentQ && model.localModel?.qwen4 !== undefined
         ? Boolean(model.localModel.qwen4.installed)
         : Boolean(localActiveVariant?.installed)
+    const hasActiveLocalDownload =
+      model.localModel !== null &&
+      (model.localModel.download.phase === "downloading" ||
+        model.localModel.download.phase === "verifying" ||
+        model.localModel.download.phase === "paused")
     const showLocalOnlyHomeWidget =
       isElectronLocalModelHost() &&
       isLocalOnly &&
       (activeModelIsLocal || activeModelIsAgentQ) &&
+      (model.localSetupRequested || activeModelIsLocal || hasActiveLocalDownload) &&
+      !hasMessages &&
+      !isLoadingConv &&
+      !localActiveInstalled
+    const showUnauthenticatedHomeStage =
+      isElectronLocalModelHost() &&
+      isLocalOnly &&
+      !showLocalOnlyHomeWidget &&
       !hasMessages &&
       !isLoadingConv &&
       !localActiveInstalled
@@ -625,7 +639,9 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                       )
                   : showLocalOnlyHomeWidget
                     ? renderLocalOnlyHomeWidget(h, model)
-                    : null,
+                    : showUnauthenticatedHomeStage
+                      ? renderUnauthenticatedHomeStage(h)
+                      : null,
               h.div.key("app-composer").class("oa-app-composer-wrap").children(
                 h.div.class("oa-app-composer-col").children(
                   renderPendingQuestionsStrip(h, model, activePendingQuestions),
@@ -976,7 +992,8 @@ export const renderAppAppView = (h: Html.H<AppMsg>, model: AppModel) => {
                             activeModelIsAgentQ,
                             activeModelIsQwen4,
                             activeModelIsLocal,
-                            showLocalOnlyHomeWidget
+                            showLocalOnlyHomeWidget,
+                            suppressUnpromptedLocalSetup: showUnauthenticatedHomeStage
                           })
                         })(),
                         renderActiveSurgicalLoraBanner(h, model, {

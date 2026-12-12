@@ -581,6 +581,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       if (activeVar?.installed || lm?.variants.some((v) => v.installed)) queueMicrotask(() => focusAppInput(true))
       return $.evolve({
         authState: "local_only" as const, authAccountId: "", authEmail: "", authLabel: "Local Mode",
+        localSetupRequested: true,
         loginPendingAction: "none" as const, loginError: null, loginInfo: null, loginCode: "",
         credits: EMPTY_APP_CREDITS, conversationsLoading: false, selectedModel: localModelId,
         availableModels: nextModels, settingsOpen: false, activeView: "chat" as const,
@@ -599,6 +600,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         queueMicrotask(() => focusAppInput(true))
         return $.evolve({
           authState: "signed_in" as const, authAccountId: $.model.hydratedAccountId,
+          localSetupRequested: false,
           ...(switchToCloudModel ? { selectedModel: DEFAULT_CLOUD_MODEL_ID } : {}),
           settingsOpen: false, activeView: "chat" as const, loginPendingAction: "none" as const,
           loginError: null, loginInfo: null
@@ -606,7 +608,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
       }
       queueMicrotask(() => focusLoginField("login-email-input"))
       return $.evolve({
-        authState: "signed_out" as const, settingsOpen: false, activeView: "chat" as const,
+        authState: "signed_out" as const, localSetupRequested: false, settingsOpen: false, activeView: "chat" as const,
         loginScreen: "email" as const, loginCode: "", loginPendingAction: "none" as const,
         loginError: null, loginInfo: null
       })
@@ -622,6 +624,7 @@ export const authAndConversationHandlers = defineAppUpdateHandlers({
         queueMicrotask(() => focusAppInput(true))
         const next = $.evolve({
           authState: "signed_in" as const,
+          localSetupRequested: false,
           authAccountId: accountId,
           authEmail: result.email ?? $.model.authEmail,
           authLabel: result.label ?? $.model.authLabel,

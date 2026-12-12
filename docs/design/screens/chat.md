@@ -36,6 +36,7 @@ Inherits `sidebar.md` and `header.md`.
 
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
+| Log in | `app-home-login-btn` | Opens account log-in screen on unauthenticated Desktop (optional) | Center empty-state stage |
 | Open suggestion | `empty-chat-suggestion-*-open` | Fills and runs suggested prompt | Center empty-state stack |
 | Dismiss suggestion | `empty-chat-suggestion-*-dismiss` | Dismisses suggestion card | Left of suggestion card |
 

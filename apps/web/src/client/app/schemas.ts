@@ -1393,6 +1393,7 @@ export const AppModel = Schema.Struct({
   favoriteModels: Schema.Array(Schema.String),
   recentModels: Schema.Array(Schema.String),
   localModel: Schema.NullOr(AppLocalModelSnapshot),
+  localSetupRequested: Schema.Boolean,
   localModelActionBusy: Schema.Boolean,
   localModelError: Schema.NullOr(Schema.String),
   localModelHighlight: Schema.Boolean,

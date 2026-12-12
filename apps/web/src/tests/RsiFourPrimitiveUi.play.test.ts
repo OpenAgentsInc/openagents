@@ -120,6 +120,7 @@ const makeTestDesktopAppModel = (messages: ReadonlyArray<AppMessage>): AppModel 
   favoriteModels: [],
   recentModels: [],
   localModel: null,
+  localSetupRequested: false,
   localModelActionBusy: false,
   localModelError: null,
   localModelHighlight: false,

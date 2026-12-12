@@ -381,6 +381,7 @@ export const applyWorkerEvent = (
       const nextModel: AppModel = {
         ...model,
         authState: "signed_in",
+        localSetupRequested: false,
         authAccountId: event.accountId,
         authEmail: event.email,
         authLabel: event.label,

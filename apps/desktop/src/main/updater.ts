@@ -6,7 +6,7 @@ import path from "node:path"
 import type { QuitScope } from "@openagentsinc/agent"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
-import { getDesktopLogger } from "./logging.ts"
+import { getDesktopLogger, type DesktopLogger } from "./logging.ts"
 import { isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import {
   bundlePathFromExecutable,
@@ -166,11 +166,51 @@ export function getUpdateSnapshot(): DesktopUpdateSnapshot {
   return currentState
 }
 
+function formatUpdaterLogMessage(message: unknown): string {
+  if (typeof message === "string") return message
+  if (message instanceof Error) return message.message || String(message)
+  try {
+    return JSON.stringify(message)
+  } catch {
+    return String(message)
+  }
+}
+
+/**
+ * Routes `electron-updater` logs into `DesktopLogger`'s rotating file logger instead of
+ * Node's default `console` (which writes to `process.stdout` and throws `EPIPE` on Windows
+ * when launched from NSIS after the installer closes its pipe).
+ */
+export function createAutoUpdaterLogger(
+  logger: Pick<DesktopLogger, "info" | "warn" | "error">
+): {
+  info: (message?: unknown) => void
+  warn: (message?: unknown) => void
+  error: (message?: unknown) => void
+  debug: (message?: unknown) => void
+} {
+  return {
+    info: (message?: unknown) => {
+      logger.info("updater", formatUpdaterLogMessage(message))
+    },
+    warn: (message?: unknown) => {
+      logger.warn("updater", formatUpdaterLogMessage(message))
+    },
+    error: (message?: unknown) => {
+      logger.error("updater", formatUpdaterLogMessage(message))
+    },
+    debug: (message?: unknown) => {
+      logger.info("updater", formatUpdaterLogMessage(message))
+    }
+  }
+}
+
 export function initAutoUpdater(listener?: (snapshot: DesktopUpdateSnapshot) => void): void {
   if (listener) onStateChange = listener
   if (initialized || !app.isPackaged || isSmokeExitEnabled()) return
   initialized = true
 
+  autoUpdater.logger = createAutoUpdaterLogger(getDesktopLogger())
   autoUpdater.autoDownload = true
   autoUpdater.autoInstallOnAppQuit = true
 

@@ -4,7 +4,12 @@ import { Alert, Button, Input, MoreMenu, Select } from "@openagentsinc/ui/primit
 import { AppleMark, GoogleMark, OpenAgentsMark } from "@openagentsinc/ui/icons"
 export { AppleMark, GoogleMark, OpenAgentsMark } from "@openagentsinc/ui/icons"
 import { type AppModel } from "../schemas.ts"
-import { formatLocalBytes, formatLocalHardwareSummary } from "../helpers.ts"
+import {
+  formatLocalBytes,
+  formatLocalHardwareSummary,
+  isAgentQModel,
+  isPsionicQwen4Model
+} from "../helpers.ts"
 import { AppMsg } from "../msg.ts"
 import { isElectronLocalModelHost } from "../bridge.ts"
 
@@ -196,13 +201,55 @@ export const renderLoginGate = (h: Html.H<AppMsg>, model: AppModel) => {
     )
 }
 
+export const renderUnauthenticatedHomeStage = (h: Html.H<AppMsg>) =>
+  h.div
+    .key("app-home-welcome-stage")
+    .class("oa-app-home-stage")
+    .attrs({ "data-testid": "app-home-welcome-stage" })
+    .children(
+      h.section
+        .class("oa-local-setup")
+        .attrs({
+          "aria-label": "Account",
+          "data-testid": "app-home-welcome"
+        })
+        .children(
+          h.div.class("flex justify-center").children(
+            OpenAgentsMark(h, { variant: "glyph", size: 28 })
+          ),
+          Button(h, {
+            color: "primary",
+            variant: "solid",
+            size: "md",
+            block: true,
+            attrs: { "data-testid": "app-home-login-btn" },
+            onClick: AppMsg.RequestedSignInFromLocalOnly(),
+            children: "Log in"
+          })
+        )
+    )
+
 export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) => {
   const lm = model.localModel
   const hw = lm?.hardware ?? null
-  const activeVariant =
+  const useQwen4Track =
+    (isAgentQModel(model.selectedModel) || isPsionicQwen4Model(model.selectedModel)) &&
+    lm?.qwen4 !== undefined
+  const trackVariants =
     lm !== null
+      ? useQwen4Track
+        ? lm.variants.filter((v) => v.modelFamily === "qwen4-35b-a3b")
+        : lm.variants
+      : []
+  const preferredVariantId = useQwen4Track
+    ? (lm?.qwen4?.activeVariantId ?? "")
+    : (lm?.activeVariantId ?? "")
+  const activeVariant =
+    trackVariants.find((v) => v.id === preferredVariantId) ??
+    trackVariants[0] ??
+    (lm !== null
       ? (lm.variants.find((v) => v.id === lm.activeVariantId) ?? lm.variants[0] ?? null)
-      : null
+      : null)
   const dlMatchesActive = lm !== null && activeVariant !== null && lm.download.variantId === activeVariant.id
   const isDownloading =
     activeVariant?.state === "downloading" ||
@@ -277,17 +324,20 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
       ? formatLocalBytes(activeVariant.expectedBytes)
       : null
   const shortName = (name: string) => name.replace(/\s*\([^)]*\)\s*$/, "").trim() || name
-  const variantName = activeVariant !== null ? shortName(activeVariant.name) : "Inkling 2 Mini"
-  const variantItems =
-    lm !== null
-      ? lm.variants.map((v) => ({
-          value: v.id,
-          label:
-            v.expectedBytes > 0
-              ? `${shortName(v.name)} · ${formatLocalBytes(v.expectedBytes)}`
-              : shortName(v.name)
-        }))
-      : []
+  const variantName =
+    activeVariant !== null
+      ? shortName(activeVariant.name)
+      : useQwen4Track
+        ? "Qwen4 35B-A3B"
+        : "Inkling 2 Mini"
+  const selectableVariants = trackVariants.length > 0 ? trackVariants : (lm?.variants ?? [])
+  const variantItems = selectableVariants.map((v) => ({
+    value: v.id,
+    label:
+      v.expectedBytes > 0
+        ? `${shortName(v.name)} · ${formatLocalBytes(v.expectedBytes)}`
+        : shortName(v.name)
+  }))
 
   // The one ring carries the state. A screen reader hears it as a word.
   const ring: RingGlyphOptions =
@@ -412,7 +462,7 @@ export const renderLocalOnlyHomeWidget = (h: Html.H<AppMsg>, model: AppModel) =>
                   Select(h, {
                     key: "app-home-local-variant-select",
                     props: {
-                      value: lm.activeVariantId,
+                      value: activeVariant?.id ?? lm.activeVariantId,
                       items: variantItems,
                       size: "sm",
                       variant: "ghost",

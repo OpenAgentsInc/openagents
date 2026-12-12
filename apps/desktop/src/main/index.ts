@@ -5,7 +5,7 @@ import {
   validateIdeInvokePayload,
   type DesktopInitialState
 } from "../shared/ipc.ts"
-import { getDesktopLogger } from "./logging.ts"
+import { getDesktopLogger, installBrokenStdioPipeGuard } from "./logging.ts"
 import { prewarmLoginShellEnvOffThread } from "./shell-env.ts"
 import { consumeDesktopSmokeEnv, isSmokeExitEnabled } from "./smoke/smokeEnv.ts"
 import { loadPersistedCwdState } from "./state.ts"
@@ -19,6 +19,9 @@ import {
   isTrustedIpcSender,
   registerRendererScheme
 } from "./windows/scheme.ts"
+
+// Guard stdio before any boot logging or dependency console writes (Windows NSIS detached pipes can emit EPIPE).
+installBrokenStdioPipeGuard()
 
 const pendingDeepLinks: Array<string> = []
 let deepLinkHandler: ((url: string) => void) | null = null

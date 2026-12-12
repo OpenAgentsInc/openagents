@@ -283,6 +283,7 @@ export const OpenAgentsApp = Html.component({
       favoriteModels: [...readStoredModelIds(MODEL_PICKER_FAVORITES_STORAGE_KEY)],
       recentModels: [...readStoredModelIds(MODEL_PICKER_RECENT_STORAGE_KEY)],
       localModel: null,
+      localSetupRequested: false,
       localModelActionBusy: false,
       localModelError: null,
       localModelHighlight: false,
