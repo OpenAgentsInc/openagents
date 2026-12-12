@@ -4,7 +4,7 @@
   "ephemeralNote": "Chats are not stored.",
   "emptyHeading": "Test OpenAgents models.",
   "composerPlaceholder": "Start typing...",
-  "footerNote": "Interactive UI preview · Responses are simulated locally without spending credits.",
+  "footerNote": "Responses are AI-generated and may be inaccurate · Zero data retention on Confidential Cloud.",
   "defaultSystemPrompt": "You are a helpful AI assistant running on OpenAgents.\n\n<guidelines>\n- Give direct, concise, technically accurate answers.\n- Show runnable code examples when helpful.\n</guidelines>",
   "navItems": [
     { "label": "Home", "href": "/", "icon": "home" },

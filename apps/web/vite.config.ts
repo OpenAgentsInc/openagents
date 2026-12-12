@@ -1,7 +1,7 @@
 import { DevToolsVite } from "@effect/ui-devtools/node"
 import { plugin as htmlServer } from "effect/ui/html/HtmlServerVite"
 import tailwindcss from "@tailwindcss/vite"
-import { defineConfig } from "vite"
+import { defineConfig, loadEnv } from "vite"
 import { resolveBuildDefines } from "./vite.shared.ts"
 
 const SSR_NATIVE_EXTERNALS = [
@@ -13,8 +13,17 @@ const SSR_NATIVE_EXTERNALS = [
   /\.node$/
 ]
 
-export default defineConfig(({ command, mode }) => ({
-  define: resolveBuildDefines(command, mode),
+export default defineConfig(({ command, mode }) => {
+  if (command === "serve") {
+    const localEnv = loadEnv(mode, process.cwd(), "OA_")
+    for (const [key, value] of Object.entries(localEnv)) {
+      if ((process.env[key] === undefined || process.env[key] === "") && value.length > 0) {
+        process.env[key] = value
+      }
+    }
+  }
+  return {
+    define: resolveBuildDefines(command, mode),
   build: {
     outDir: "dist/client"
   },
@@ -45,4 +54,5 @@ export default defineConfig(({ command, mode }) => ({
       ? [DevToolsVite.plugin({ dispatch: true })]
       : [])
   ]
-}))
+  }
+})

@@ -51,17 +51,29 @@ export const PlaygroundPropsSchema = Schema.Struct({
 })
 export type PlaygroundProps = typeof PlaygroundPropsSchema.Type
 
-const PlaygroundTurnSchema = Schema.Struct({
+export const PlaygroundTurnSchema = Schema.Struct({
   id: Schema.String,
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   modelId: Schema.optional(Schema.String),
   speed: Schema.optional(Schema.String),
+  ttftLabel: Schema.optional(Schema.String),
+  backendId: Schema.optional(Schema.String),
+  tee: Schema.optional(Schema.Boolean),
   reasoningLabel: Schema.optional(Schema.String),
-  thinking: Schema.optional(Schema.String)
+  thinking: Schema.optional(Schema.String),
+  streaming: Schema.optional(Schema.Boolean)
 })
+export type PlaygroundTurn = typeof PlaygroundTurnSchema.Type
 
-const REASONING_LEVELS = [
+export const PlaygroundErrorSchema = Schema.Struct({
+  message: Schema.String,
+  actionLabel: Schema.optional(Schema.String),
+  actionHref: Schema.optional(Schema.String)
+})
+export type PlaygroundErrorBanner = typeof PlaygroundErrorSchema.Type
+
+export const PLAYGROUND_REASONING_LEVELS = [
   { label: "None", effort: "none", numeric: "0.0" },
   { label: "Min", effort: "minimal", numeric: "0.2" },
   { label: "Low", effort: "low", numeric: "0.4" },
@@ -70,13 +82,16 @@ const REASONING_LEVELS = [
   { label: "Max", effort: "max", numeric: "1.0" }
 ] as const
 
-const MAX_TOKEN_LEVELS = [
+export const PLAYGROUND_MAX_TOKEN_LEVELS = [
   { label: "1K", value: 1024 },
   { label: "4K", value: 4096 },
   { label: "16K", value: 16384 },
   { label: "64K", value: 65536 },
   { label: "Auto", value: null }
 ] as const
+
+const REASONING_LEVELS = PLAYGROUND_REASONING_LEVELS
+const MAX_TOKEN_LEVELS = PLAYGROUND_MAX_TOKEN_LEVELS
 
 const PlaygroundStateSchema = Schema.Struct({
   leftOpen: Schema.Boolean,
@@ -233,10 +248,515 @@ const buildCodeSnippet = (
   return { language: "typescript", code: lines.join("\n") }
 }
 
+export interface ModelPlaygroundViewState {
+  readonly leftOpen: boolean
+  readonly rightOpen: boolean
+  readonly sourceTab: "base" | "checkpoint"
+  readonly selectedModelId: string
+  readonly modelMenuOpen: boolean
+  readonly reasoningLevel: number
+  readonly maxTokensLevel: number
+  readonly webSearch: boolean
+  readonly systemPrompt: string
+  readonly draft: string
+  readonly viewCodeOpen: boolean
+  readonly codeLang: "ts" | "py" | "curl"
+  readonly messages: ReadonlyArray<PlaygroundTurn>
+  readonly streaming?: boolean | undefined
+  readonly error?: PlaygroundErrorBanner | null | undefined
+}
+
+export interface ModelPlaygroundViewHandlers<Msg> {
+  readonly onToggleLeft: () => Msg
+  readonly onToggleRight: () => Msg
+  readonly onToggleModelMenu: () => Msg
+  readonly onSetSourceTab: (tab: "base" | "checkpoint") => Msg
+  readonly onSelectModel: (id: string) => Msg
+  readonly onSetReasoning: (level: number) => Msg
+  readonly onSetMaxTokens: (level: number) => Msg
+  readonly onSetWebSearch: (enabled: boolean) => Msg
+  readonly onSetSystemPrompt: (value: string) => Msg
+  readonly onSetDraft: (value: string) => Msg
+  readonly onSendPrompt: (text: string) => Msg
+  readonly onStopStream?: (() => Msg) | undefined
+  readonly onClearChat: () => Msg
+  readonly onToggleViewCode: () => Msg
+  readonly onSetCodeLang: (lang: "ts" | "py" | "curl") => Msg
+}
+
+export const ModelPlaygroundView = <Msg>(
+  h: Html.H<Msg>,
+  options: {
+    readonly props: PlaygroundProps
+    readonly state: ModelPlaygroundViewState
+    readonly handlers: ModelPlaygroundViewHandlers<Msg>
+  }
+) => {
+  const { props, state: model, handlers } = options
+  const isStreaming = model.streaming === true
+  const visibleModels = props.models.filter((m) => m.source === model.sourceTab)
+  const activeModel =
+    props.models.find((m) => m.id === model.selectedModelId) ?? visibleModels[0] ?? props.models[0]!
+  const reasoning = REASONING_LEVELS[model.reasoningLevel] ?? REASONING_LEVELS[4]!
+  const maxTok = MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? MAX_TOKEN_LEVELS[4]!
+  const lastUser = [...model.messages].reverse().find((m) => m.role === "user")?.text ?? model.draft
+  const snippet = buildCodeSnippet(
+    model.codeLang,
+    activeModel.id,
+    model.systemPrompt,
+    model.reasoningLevel,
+    model.maxTokensLevel,
+    model.webSearch,
+    lastUser
+  )
+
+  return h.div
+    .class("oa-pg-shell")
+    .attrs({
+      "data-testid": "model-playground",
+      "data-left-open": model.leftOpen ? "true" : "false",
+      "data-right-open": model.rightOpen ? "true" : "false",
+      "data-streaming": isStreaming ? "true" : "false"
+    })
+    .children(
+      model.leftOpen
+        ? h.aside.class("oa-pg-left").attrs({ "aria-label": "Console navigation" }).children(
+            h.a.class("oa-pg-org").attrs({ href: "/" }).children(
+              OpenAgentsMark(h, {
+                variant: "glyph",
+                size: 18,
+                stroke: strokeForPx(1.75, 18),
+                className: "oa-pg-org-mark"
+              }),
+              h.span.class("oa-pg-org-label").children(props.orgLabel)
+            ),
+            h.nav.class("oa-pg-nav").attrs({ "aria-label": "Workspace" }).children(
+              ...props.navItems.map((item) =>
+                h.a
+                  .key(item.label)
+                  .class("oa-pg-nav-item")
+                  .attrs({
+                    href: item.href,
+                    "aria-current": item.active === true ? "page" : undefined,
+                    "data-native-nav": item.native === true ? "true" : undefined
+                  })
+                  .children(
+                    Icon(h, { name: item.icon as IconName, size: 14 }),
+                    h.span(item.label)
+                  )
+              )
+            ),
+            h.div.class("oa-pg-left-foot").children(
+              ...props.bottomLinks.map((item) =>
+                h.a
+                  .key(item.label)
+                  .class("oa-pg-nav-item")
+                  .attrs({
+                    href: item.href,
+                    "data-native-nav": item.native === true ? "true" : undefined
+                  })
+                  .children(
+                    Icon(h, { name: item.icon as IconName, size: 14 }),
+                    h.span(item.label)
+                  )
+              )
+            )
+          )
+        : null,
+
+      h.div.class("oa-pg-center").children(
+        h.header.class("oa-pg-topbar").children(
+          h.div.class("oa-pg-topbar-left").children(
+            h.button
+              .class("oa-pg-icon-btn")
+              .attrs({
+                type: "button",
+                "aria-label": "Toggle sidebar",
+                "data-testid": "pg-toggle-left"
+              })
+              .on("click", () => handlers.onToggleLeft())
+              .children(Icon(h, { name: "panel-left", size: 16 })),
+            h.span.class("oa-pg-topbar-title").children(props.title),
+            h.span.class("oa-pg-topbar-note").children(props.ephemeralNote)
+          ),
+          h.div.class("oa-pg-topbar-right").children(
+            model.messages.length > 0
+              ? h.button
+                  .class("oa-pg-top-btn")
+                  .attrs({ type: "button", "data-testid": "pg-clear" })
+                  .on("click", () => handlers.onClearChat())
+                  .children(
+                    Icon(h, { name: "rotate-ccw", size: 14 }),
+                    h.span("Clear")
+                  )
+              : null,
+            h.button
+              .class("oa-pg-top-btn")
+              .attrs({
+                type: "button",
+                "data-active": model.viewCodeOpen ? "true" : undefined,
+                "data-testid": "pg-view-code"
+              })
+              .on("click", () => handlers.onToggleViewCode())
+              .children(
+                Icon(h, { name: "code", size: 14 }),
+                h.span("View code")
+              ),
+            h.button
+              .class("oa-pg-icon-btn")
+              .attrs({
+                type: "button",
+                "aria-label": "Toggle inspector",
+                "data-testid": "pg-toggle-right"
+              })
+              .on("click", () => handlers.onToggleRight())
+              .children(Icon(h, { name: "panel-right", size: 16 }))
+          )
+        ),
+
+        model.viewCodeOpen
+          ? h.div.class("oa-pg-code-panel").attrs({ "data-testid": "pg-code-panel" }).children(
+              h.div.class("oa-pg-code-head").children(
+                SegmentedControl(h, {
+                  key: "pg-code-lang",
+                  value: model.codeLang,
+                  size: "sm",
+                  ariaLabel: "Code language",
+                  testId: "pg-code-lang",
+                  options: [
+                    { value: "ts", label: "TypeScript" },
+                    { value: "py", label: "Python" },
+                    { value: "curl", label: "cURL" }
+                  ],
+                  onChange: (value) =>
+                    handlers.onSetCodeLang(value as "ts" | "py" | "curl")
+                }),
+                h.button
+                  .class("oa-pg-icon-btn")
+                  .attrs({ type: "button", "aria-label": "Close code" })
+                  .on("click", () => handlers.onToggleViewCode())
+                  .children(Icon(h, { name: "x", size: 14 }))
+              ),
+              CodeBlock(h, {
+                code: snippet.code,
+                language: snippet.language,
+                keyPrefix: `pg-snippet-${model.codeLang}`,
+                showCopyButton: true
+              })
+            )
+          : null,
+
+        h.div.class("oa-pg-stage").children(
+          model.messages.length === 0
+            ? h.div.class("oa-pg-empty").children(
+                h.h1.class("oa-pg-empty-title").children(props.emptyHeading),
+                h.div.class("oa-pg-starters").children(
+                  ...props.starters.map((starter) =>
+                    h.button
+                      .key(starter.label)
+                      .class("oa-pg-starter-chip")
+                      .attrs({ type: "button", "data-testid": `pg-starter-${starter.label}` })
+                      .prop("disabled", isStreaming)
+                      .on("click", () => handlers.onSendPrompt(starter.prompt))
+                      .children(
+                        Icon(h, { name: starter.icon as IconName, size: 14 }),
+                        h.span(starter.label)
+                      )
+                  )
+                )
+              )
+            : h.div.class("oa-pg-transcript").attrs({ "data-testid": "pg-transcript" }).children(
+                ...model.messages.map((turn) => {
+                  const turnStreaming = turn.streaming === true
+                  const hasThinking = turn.thinking !== undefined && turn.thinking.length > 0
+                  const showWaiting = turnStreaming && turn.text.length === 0 && !hasThinking
+                  return h.div
+                    .key(turn.id)
+                    .class("oa-pg-turn")
+                    .attrs({
+                      "data-role": turn.role,
+                      "data-streaming": turnStreaming ? "true" : undefined
+                    })
+                    .children(
+                      turn.role === "assistant"
+                        ? h.div.class("oa-pg-turn-meta").children(
+                            h.span.class("oa-pg-turn-model").children(turn.modelId ?? activeModel.id),
+                            turn.tee === true
+                              ? h.span.class("oa-pg-turn-tee").children("Confidential TEE")
+                              : null,
+                            turn.ttftLabel !== undefined
+                              ? h.span.class("oa-pg-turn-stat").children(turn.ttftLabel)
+                              : null,
+                            turn.speed !== undefined
+                              ? h.span.class("oa-pg-turn-stat").children(turn.speed)
+                              : null,
+                            turn.reasoningLabel !== undefined
+                              ? h.span.class("oa-pg-turn-stat").children(`Reasoning: ${turn.reasoningLabel}`)
+                              : null
+                          )
+                        : null,
+                      hasThinking
+                        ? h.details
+                            .class("oa-pg-thinking")
+                            .attrs({
+                              open: turnStreaming && turn.text.length === 0 ? "" : undefined
+                            })
+                            .children(
+                              h.summary.class("oa-pg-thinking-toggle").children(
+                                turnStreaming && turn.text.length === 0
+                                  ? "Reasoning…"
+                                  : "Reasoning trace"
+                              ),
+                              h.p.class("oa-pg-thinking-body").children(turn.thinking ?? "")
+                            )
+                        : null,
+                      showWaiting
+                        ? h.div.class("oa-pg-turn-streaming").children("Generating…")
+                        : h.div.class("oa-pg-turn-text").children(turn.text)
+                    )
+                })
+              )
+        ),
+
+        h.div.class("oa-pg-composer-wrap").children(
+          model.error != null
+            ? h.div.class("oa-pg-error-banner").attrs({ role: "alert", "data-testid": "pg-error" }).children(
+                h.span.class("oa-pg-error-text").children(model.error.message),
+                model.error.actionLabel !== undefined && model.error.actionHref !== undefined
+                  ? h.a
+                      .class("oa-pg-error-link")
+                      .attrs({ href: model.error.actionHref })
+                      .children(model.error.actionLabel)
+                  : null
+              )
+            : null,
+          h.div.class("oa-pg-composer").children(
+            h.input
+              .class("oa-pg-composer-input")
+              .attrs({
+                type: "text",
+                placeholder: props.composerPlaceholder,
+                "aria-label": props.composerPlaceholder,
+                "data-testid": "pg-composer-input"
+              })
+              .value(model.draft)
+              .on("input", ({ value }) => handlers.onSetDraft(value))
+              .on(
+                "keydown",
+                ({ key, composing }) => {
+                  if (composing || isStreaming) return undefined
+                  if (key === "Enter" && model.draft.trim().length > 0) {
+                    return handlers.onSendPrompt(model.draft)
+                  }
+                  return undefined
+                },
+                { preventDefault: true }
+              ),
+            isStreaming && handlers.onStopStream !== undefined
+              ? h.button
+                  .class("oa-pg-stop-btn")
+                  .attrs({
+                    type: "button",
+                    "aria-label": "Stop generation",
+                    "data-testid": "pg-stop-btn"
+                  })
+                  .on("click", () => handlers.onStopStream!())
+                  .children(Icon(h, { name: "square", size: 14 }))
+              : h.button
+                  .class("oa-pg-send-btn")
+                  .attrs({
+                    type: "button",
+                    "aria-label": "Send prompt",
+                    "data-testid": "pg-send-btn"
+                  })
+                  .prop("disabled", isStreaming || model.draft.trim().length === 0)
+                  .on("click", () => handlers.onSendPrompt(model.draft))
+                  .children(Icon(h, { name: "arrow-up", size: 14 }))
+          ),
+          h.p.class("oa-pg-footer-note").children(props.footerNote)
+        )
+      ),
+
+      model.rightOpen
+        ? h.aside.class("oa-pg-right").attrs({ "aria-label": "Model parameters" }).children(
+            h.div.class("oa-pg-right-section").children(
+              SegmentedControl(h, {
+                key: "pg-source-tab",
+                value: model.sourceTab,
+                size: "sm",
+                block: true,
+                ariaLabel: "Model source",
+                testId: "pg-source-tab",
+                options: [
+                  { value: "base", label: "Base model" },
+                  { value: "checkpoint", label: "Checkpoint" }
+                ],
+                onChange: (value) =>
+                  handlers.onSetSourceTab(value as "base" | "checkpoint")
+              }),
+              h.div.class("oa-pg-picker-wrap").children(
+                h.button
+                  .class("oa-pg-picker-trigger")
+                  .attrs({
+                    type: "button",
+                    "aria-expanded": model.modelMenuOpen ? "true" : "false",
+                    "data-testid": "pg-model-trigger"
+                  })
+                  .on("click", () => handlers.onToggleModelMenu())
+                  .children(
+                    h.span.class("oa-pg-picker-lead").children(
+                      Icon(h, { name: "cpu", size: 14 }),
+                      h.span.class("oa-pg-picker-name").children(activeModel.name)
+                    ),
+                    Icon(h, { name: "chevron-down", size: 14 })
+                  ),
+                model.modelMenuOpen
+                  ? h.div
+                      .class("oa-pg-picker-menu")
+                      .attrs({ role: "listbox", "data-testid": "pg-model-menu" })
+                      .children(
+                        ...visibleModels.map((opt) => {
+                          const selected = opt.id === activeModel.id
+                          return h.button
+                            .key(opt.id)
+                            .class("oa-pg-picker-option")
+                            .attrs({
+                              type: "button",
+                              role: "option",
+                              "aria-selected": selected ? "true" : "false",
+                              "data-selected": selected ? "true" : undefined,
+                              "data-testid": `pg-model-opt-${opt.id}`
+                            })
+                            .on("click", () => handlers.onSelectModel(opt.id))
+                            .children(
+                              h.div.class("oa-pg-picker-option-text").children(
+                                h.span.class("oa-pg-picker-option-name").children(opt.name),
+                                h.span.class("oa-pg-picker-option-sub").children(opt.subtitle)
+                              ),
+                              selected ? h.span.class("oa-pg-picker-dot") : null
+                            )
+                        })
+                      )
+                  : null
+              ),
+              h.dl.class("oa-pg-meta-grid").children(
+                h.div.class("oa-pg-meta-row").children(
+                  h.dt.class("oa-pg-meta-key").children("Context"),
+                  h.dd.class("oa-pg-meta-val").children(activeModel.context)
+                ),
+                h.div.class("oa-pg-meta-row").children(
+                  h.dt.class("oa-pg-meta-key").children("Price"),
+                  h.dd.class("oa-pg-meta-val").children(activeModel.price)
+                ),
+                h.div.class("oa-pg-meta-row").children(
+                  h.dt.class("oa-pg-meta-key").children("Inputs"),
+                  h.dd.class("oa-pg-meta-val").children(activeModel.inputs)
+                ),
+                h.div.class("oa-pg-meta-row").children(
+                  h.dt.class("oa-pg-meta-key").children("Speed"),
+                  h.dd.class("oa-pg-meta-val").children(activeModel.speed)
+                ),
+                h.div.class("oa-pg-meta-row").children(
+                  h.dt.class("oa-pg-meta-key").children("Provider"),
+                  h.dd.class("oa-pg-meta-val").children(activeModel.provider)
+                )
+              )
+            ),
+
+            h.div.class("oa-pg-right-section").children(
+              h.div.class("oa-pg-param-block").children(
+                h.div.class("oa-pg-param-head").children(
+                  h.span.class("oa-pg-param-title").children("Reasoning effort"),
+                  h.span.class("oa-pg-param-val").children(reasoning.numeric)
+                ),
+                h.input
+                  .class("oa-pg-range")
+                  .attrs({
+                    type: "range",
+                    min: "0",
+                    max: String(REASONING_LEVELS.length - 1),
+                    step: "1",
+                    "aria-label": "Reasoning effort",
+                    "data-testid": "pg-reasoning-slider"
+                  })
+                  .value(String(model.reasoningLevel))
+                  .on("input", ({ value }) => handlers.onSetReasoning(Number(value))),
+                h.div.class("oa-pg-ticks").children(
+                  ...REASONING_LEVELS.map((lvl, idx) =>
+                    h.button
+                      .key(lvl.label)
+                      .class("oa-pg-tick")
+                      .attrs({
+                        type: "button",
+                        "data-active": idx === model.reasoningLevel ? "true" : undefined
+                      })
+                      .on("click", () => handlers.onSetReasoning(idx))
+                      .children(lvl.label)
+                  )
+                )
+              ),
+
+              h.div.class("oa-pg-param-block").children(
+                h.div.class("oa-pg-param-head").children(
+                  h.span.class("oa-pg-param-title").children("Max tokens"),
+                  h.span.class("oa-pg-param-val").children(maxTok.label)
+                ),
+                h.input
+                  .class("oa-pg-range")
+                  .attrs({
+                    type: "range",
+                    min: "0",
+                    max: String(MAX_TOKEN_LEVELS.length - 1),
+                    step: "1",
+                    "aria-label": "Max tokens",
+                    "data-testid": "pg-max-tokens-slider"
+                  })
+                  .value(String(model.maxTokensLevel))
+                  .on("input", ({ value }) => handlers.onSetMaxTokens(Number(value))),
+                h.div.class("oa-pg-ticks-ends").children(
+                  h.span("Shorter"),
+                  h.span("Auto")
+                )
+              )
+            ),
+
+            h.div.class("oa-pg-right-section oa-pg-switch-row").children(
+              h.div.class("oa-pg-switch-copy").children(
+                h.span.class("oa-pg-param-title").children("Web search"),
+                h.span.class("oa-pg-param-sub").children("Search the web while responding.")
+              ),
+              Switch(h, {
+                checked: model.webSearch,
+                ariaLabel: "Web search",
+                testId: "pg-web-search",
+                onCheckedChange: (enabled) => handlers.onSetWebSearch(enabled)
+              })
+            ),
+
+            h.div.class("oa-pg-right-section oa-pg-sys-section").children(
+              h.div.class("oa-pg-param-head").children(
+                h.span.class("oa-pg-param-title").children("System prompt"),
+                h.span.class("oa-pg-param-val").children(`${model.systemPrompt.length} chars`)
+              ),
+              h.textarea
+                .class("oa-pg-sys-textarea")
+                .attrs({
+                  rows: "8",
+                  "aria-label": "System prompt",
+                  "data-testid": "pg-system-prompt"
+                })
+                .value(model.systemPrompt)
+                .on("input", ({ value }) => handlers.onSetSystemPrompt(value))
+            )
+          )
+        : null
+    )
+}
+
 /**
- * Interactive 3-pane Darklit model playground (UI mock) with collapsible left
- * console nav, ephemeral chat stage + starter chips, live View Code overlay,
- * and right model/parameter inspector.
+ * Interactive 3-pane Darklit model playground (self-contained simulated preview
+ * for Component Library stories). Live app routes mount `ModelPlaygroundView`
+ * with a streaming `/api/v1/chat/completions` subscription.
  */
 export const ModelPlayground = Html.component({
   name: "ModelPlayground",
@@ -318,426 +838,25 @@ export const ModelPlayground = Html.component({
     ToggleViewCode: ($) => $.evolve({ viewCodeOpen: !$.model.viewCodeOpen }),
     SetCodeLang: ($, { lang }) => $.evolve({ codeLang: lang })
   },
-  view: (h, model) => {
-    const props = h.props
-    const visibleModels = props.models.filter((m) => m.source === model.sourceTab)
-    const activeModel =
-      props.models.find((m) => m.id === model.selectedModelId) ?? visibleModels[0] ?? props.models[0]!
-    const reasoning = REASONING_LEVELS[model.reasoningLevel] ?? REASONING_LEVELS[4]!
-    const maxTok = MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? MAX_TOKEN_LEVELS[4]!
-    const lastUser = [...model.messages].reverse().find((m) => m.role === "user")?.text ?? model.draft
-    const snippet = buildCodeSnippet(
-      model.codeLang,
-      activeModel.id,
-      model.systemPrompt,
-      model.reasoningLevel,
-      model.maxTokensLevel,
-      model.webSearch,
-      lastUser
-    )
-
-    return h.div
-      .class("oa-pg-shell")
-      .attrs({
-        "data-testid": "model-playground",
-        "data-left-open": model.leftOpen ? "true" : "false",
-        "data-right-open": model.rightOpen ? "true" : "false"
-      })
-      .children(
-        model.leftOpen
-          ? h.aside.class("oa-pg-left").attrs({ "aria-label": "Console navigation" }).children(
-              h.a.class("oa-pg-org").attrs({ href: "/" }).children(
-                OpenAgentsMark(h, {
-                  variant: "glyph",
-                  size: 18,
-                  stroke: strokeForPx(1.75, 18),
-                  className: "oa-pg-org-mark"
-                }),
-                h.span.class("oa-pg-org-label").children(props.orgLabel)
-              ),
-              h.nav.class("oa-pg-nav").attrs({ "aria-label": "Workspace" }).children(
-                ...props.navItems.map((item) =>
-                  h.a
-                    .key(item.label)
-                    .class("oa-pg-nav-item")
-                    .attrs({
-                      href: item.href,
-                      "aria-current": item.active === true ? "page" : undefined,
-                      "data-native-nav": item.native === true ? "true" : undefined
-                    })
-                    .children(
-                      Icon(h, { name: item.icon as IconName, size: 14 }),
-                      h.span(item.label)
-                    )
-                )
-              ),
-              h.div.class("oa-pg-left-foot").children(
-                ...props.bottomLinks.map((item) =>
-                  h.a
-                    .key(item.label)
-                    .class("oa-pg-nav-item")
-                    .attrs({
-                      href: item.href,
-                      "data-native-nav": item.native === true ? "true" : undefined
-                    })
-                    .children(
-                      Icon(h, { name: item.icon as IconName, size: 14 }),
-                      h.span(item.label)
-                    )
-                )
-              )
-            )
-          : null,
-
-        h.div.class("oa-pg-center").children(
-          h.header.class("oa-pg-topbar").children(
-            h.div.class("oa-pg-topbar-left").children(
-              h.button
-                .class("oa-pg-icon-btn")
-                .attrs({
-                  type: "button",
-                  "aria-label": "Toggle sidebar",
-                  "data-testid": "pg-toggle-left"
-                })
-                .on("click", PlaygroundMessage.ToggleLeft())
-                .children(Icon(h, { name: "panel-left", size: 16 })),
-              h.span.class("oa-pg-topbar-title").children(props.title),
-              h.span.class("oa-pg-topbar-note").children(props.ephemeralNote)
-            ),
-            h.div.class("oa-pg-topbar-right").children(
-              model.messages.length > 0
-                ? h.button
-                    .class("oa-pg-top-btn")
-                    .attrs({ type: "button", "data-testid": "pg-clear" })
-                    .on("click", PlaygroundMessage.ClearChat())
-                    .children(
-                      Icon(h, { name: "rotate-ccw", size: 14 }),
-                      h.span("Clear")
-                    )
-                : null,
-              h.button
-                .class("oa-pg-top-btn")
-                .attrs({
-                  type: "button",
-                  "data-active": model.viewCodeOpen ? "true" : undefined,
-                  "data-testid": "pg-view-code"
-                })
-                .on("click", PlaygroundMessage.ToggleViewCode())
-                .children(
-                  Icon(h, { name: "code", size: 14 }),
-                  h.span("View code")
-                ),
-              h.button
-                .class("oa-pg-icon-btn")
-                .attrs({
-                  type: "button",
-                  "aria-label": "Toggle inspector",
-                  "data-testid": "pg-toggle-right"
-                })
-                .on("click", PlaygroundMessage.ToggleRight())
-                .children(Icon(h, { name: "panel-right", size: 16 }))
-            )
-          ),
-
-          model.viewCodeOpen
-            ? h.div.class("oa-pg-code-panel").attrs({ "data-testid": "pg-code-panel" }).children(
-                h.div.class("oa-pg-code-head").children(
-                  SegmentedControl(h, {
-                    key: "pg-code-lang",
-                    value: model.codeLang,
-                    size: "sm",
-                    ariaLabel: "Code language",
-                    testId: "pg-code-lang",
-                    options: [
-                      { value: "ts", label: "TypeScript" },
-                      { value: "py", label: "Python" },
-                      { value: "curl", label: "cURL" }
-                    ],
-                    onChange: (value) =>
-                      PlaygroundMessage.SetCodeLang({
-                        lang: value as "ts" | "py" | "curl"
-                      })
-                  }),
-                  h.button
-                    .class("oa-pg-icon-btn")
-                    .attrs({ type: "button", "aria-label": "Close code" })
-                    .on("click", PlaygroundMessage.ToggleViewCode())
-                    .children(Icon(h, { name: "x", size: 14 }))
-                ),
-                CodeBlock(h, {
-                  code: snippet.code,
-                  language: snippet.language,
-                  keyPrefix: `pg-snippet-${model.codeLang}`,
-                  showCopyButton: true
-                })
-              )
-            : null,
-
-          h.div.class("oa-pg-stage").children(
-            model.messages.length === 0
-              ? h.div.class("oa-pg-empty").children(
-                  h.h1.class("oa-pg-empty-title").children(props.emptyHeading),
-                  h.div.class("oa-pg-starters").children(
-                    ...props.starters.map((starter) =>
-                      h.button
-                        .key(starter.label)
-                        .class("oa-pg-starter-chip")
-                        .attrs({ type: "button", "data-testid": `pg-starter-${starter.label}` })
-                        .on("click", PlaygroundMessage.SendPrompt({ text: starter.prompt }))
-                        .children(
-                          Icon(h, { name: starter.icon as IconName, size: 14 }),
-                          h.span(starter.label)
-                        )
-                    )
-                  )
-                )
-              : h.div.class("oa-pg-transcript").attrs({ "data-testid": "pg-transcript" }).children(
-                  ...model.messages.map((turn) =>
-                    h.div
-                      .key(turn.id)
-                      .class("oa-pg-turn")
-                      .attrs({ "data-role": turn.role })
-                      .children(
-                        turn.role === "assistant"
-                          ? h.div.class("oa-pg-turn-meta").children(
-                              h.span.class("oa-pg-turn-model").children(turn.modelId ?? activeModel.id),
-                              turn.speed !== undefined
-                                ? h.span.class("oa-pg-turn-stat").children(turn.speed)
-                                : null,
-                              turn.reasoningLabel !== undefined
-                                ? h.span.class("oa-pg-turn-stat").children(`Reasoning: ${turn.reasoningLabel}`)
-                                : null
-                            )
-                          : null,
-                        turn.thinking !== undefined
-                          ? h.details.class("oa-pg-thinking").children(
-                              h.summary.class("oa-pg-thinking-toggle").children("Reasoning trace"),
-                              h.p.class("oa-pg-thinking-body").children(turn.thinking)
-                            )
-                          : null,
-                        h.div.class("oa-pg-turn-text").children(turn.text)
-                      )
-                  )
-                )
-          ),
-
-          h.div.class("oa-pg-composer-wrap").children(
-            h.div.class("oa-pg-composer").children(
-              h.input
-                .class("oa-pg-composer-input")
-                .attrs({
-                  type: "text",
-                  placeholder: props.composerPlaceholder,
-                  "aria-label": props.composerPlaceholder,
-                  "data-testid": "pg-composer-input"
-                })
-                .value(model.draft)
-                .on("input", ({ value }) => PlaygroundMessage.SetDraft({ value }))
-                .on(
-                  "keydown",
-                  ({ key, composing }) => {
-                    if (composing) return undefined
-                    if (key === "Enter") {
-                      return PlaygroundMessage.SendPrompt({ text: model.draft })
-                    }
-                    return undefined
-                  },
-                  { preventDefault: true }
-                ),
-              h.button
-                .class("oa-pg-send-btn")
-                .attrs({
-                  type: "button",
-                  "aria-label": "Send prompt",
-                  "data-testid": "pg-send-btn"
-                })
-                .prop("disabled", model.draft.trim().length === 0)
-                .on("click", PlaygroundMessage.SendPrompt({ text: model.draft }))
-                .children(Icon(h, { name: "arrow-up", size: 14 }))
-            ),
-            h.p.class("oa-pg-footer-note").children(props.footerNote)
-          )
-        ),
-
-        model.rightOpen
-          ? h.aside.class("oa-pg-right").attrs({ "aria-label": "Model parameters" }).children(
-              h.div.class("oa-pg-right-section").children(
-                SegmentedControl(h, {
-                  key: "pg-source-tab",
-                  value: model.sourceTab,
-                  size: "sm",
-                  block: true,
-                  ariaLabel: "Model source",
-                  testId: "pg-source-tab",
-                  options: [
-                    { value: "base", label: "Base model" },
-                    { value: "checkpoint", label: "Checkpoint" }
-                  ],
-                  onChange: (value) =>
-                    PlaygroundMessage.SetSourceTab({ tab: value as "base" | "checkpoint" })
-                }),
-                h.div.class("oa-pg-picker-wrap").children(
-                  h.button
-                    .class("oa-pg-picker-trigger")
-                    .attrs({
-                      type: "button",
-                      "aria-expanded": model.modelMenuOpen ? "true" : "false",
-                      "data-testid": "pg-model-trigger"
-                    })
-                    .on("click", PlaygroundMessage.ToggleModelMenu())
-                    .children(
-                      h.span.class("oa-pg-picker-lead").children(
-                        Icon(h, { name: "cpu", size: 14 }),
-                        h.span.class("oa-pg-picker-name").children(activeModel.name)
-                      ),
-                      Icon(h, { name: "chevron-down", size: 14 })
-                    ),
-                  model.modelMenuOpen
-                    ? h.div
-                        .class("oa-pg-picker-menu")
-                        .attrs({ role: "listbox", "data-testid": "pg-model-menu" })
-                        .children(
-                          ...visibleModels.map((opt) => {
-                            const selected = opt.id === activeModel.id
-                            return h.button
-                              .key(opt.id)
-                              .class("oa-pg-picker-option")
-                              .attrs({
-                                type: "button",
-                                role: "option",
-                                "aria-selected": selected ? "true" : "false",
-                                "data-selected": selected ? "true" : undefined,
-                                "data-testid": `pg-model-opt-${opt.id}`
-                              })
-                              .on("click", PlaygroundMessage.SelectModel({ id: opt.id }))
-                              .children(
-                                h.div.class("oa-pg-picker-option-text").children(
-                                  h.span.class("oa-pg-picker-option-name").children(opt.name),
-                                  h.span.class("oa-pg-picker-option-sub").children(opt.subtitle)
-                                ),
-                                selected ? h.span.class("oa-pg-picker-dot") : null
-                              )
-                          })
-                        )
-                    : null
-                ),
-                h.dl.class("oa-pg-meta-grid").children(
-                  h.div.class("oa-pg-meta-row").children(
-                    h.dt.class("oa-pg-meta-key").children("Context"),
-                    h.dd.class("oa-pg-meta-val").children(activeModel.context)
-                  ),
-                  h.div.class("oa-pg-meta-row").children(
-                    h.dt.class("oa-pg-meta-key").children("Price"),
-                    h.dd.class("oa-pg-meta-val").children(activeModel.price)
-                  ),
-                  h.div.class("oa-pg-meta-row").children(
-                    h.dt.class("oa-pg-meta-key").children("Inputs"),
-                    h.dd.class("oa-pg-meta-val").children(activeModel.inputs)
-                  ),
-                  h.div.class("oa-pg-meta-row").children(
-                    h.dt.class("oa-pg-meta-key").children("Speed"),
-                    h.dd.class("oa-pg-meta-val").children(activeModel.speed)
-                  ),
-                  h.div.class("oa-pg-meta-row").children(
-                    h.dt.class("oa-pg-meta-key").children("Provider"),
-                    h.dd.class("oa-pg-meta-val").children(activeModel.provider)
-                  )
-                )
-              ),
-
-              h.div.class("oa-pg-right-section").children(
-                h.div.class("oa-pg-param-block").children(
-                  h.div.class("oa-pg-param-head").children(
-                    h.span.class("oa-pg-param-title").children("Reasoning effort"),
-                    h.span.class("oa-pg-param-val").children(reasoning.numeric)
-                  ),
-                  h.input
-                    .class("oa-pg-range")
-                    .attrs({
-                      type: "range",
-                      min: "0",
-                      max: String(REASONING_LEVELS.length - 1),
-                      step: "1",
-                      "aria-label": "Reasoning effort",
-                      "data-testid": "pg-reasoning-slider"
-                    })
-                    .value(String(model.reasoningLevel))
-                    .on("input", ({ value }) =>
-                      PlaygroundMessage.SetReasoning({ level: Number(value) })
-                    ),
-                  h.div.class("oa-pg-ticks").children(
-                    ...REASONING_LEVELS.map((lvl, idx) =>
-                      h.button
-                        .key(lvl.label)
-                        .class("oa-pg-tick")
-                        .attrs({
-                          type: "button",
-                          "data-active": idx === model.reasoningLevel ? "true" : undefined
-                        })
-                        .on("click", PlaygroundMessage.SetReasoning({ level: idx }))
-                        .children(lvl.label)
-                    )
-                  )
-                ),
-
-                h.div.class("oa-pg-param-block").children(
-                  h.div.class("oa-pg-param-head").children(
-                    h.span.class("oa-pg-param-title").children("Max tokens"),
-                    h.span.class("oa-pg-param-val").children(maxTok.label)
-                  ),
-                  h.input
-                    .class("oa-pg-range")
-                    .attrs({
-                      type: "range",
-                      min: "0",
-                      max: String(MAX_TOKEN_LEVELS.length - 1),
-                      step: "1",
-                      "aria-label": "Max tokens",
-                      "data-testid": "pg-max-tokens-slider"
-                    })
-                    .value(String(model.maxTokensLevel))
-                    .on("input", ({ value }) =>
-                      PlaygroundMessage.SetMaxTokens({ level: Number(value) })
-                    ),
-                  h.div.class("oa-pg-ticks-ends").children(
-                    h.span("Shorter"),
-                    h.span("Auto")
-                  )
-                )
-              ),
-
-              h.div.class("oa-pg-right-section oa-pg-switch-row").children(
-                h.div.class("oa-pg-switch-copy").children(
-                  h.span.class("oa-pg-param-title").children("Web search"),
-                  h.span.class("oa-pg-param-sub").children("Search the web while responding.")
-                ),
-                Switch(h, {
-                  checked: model.webSearch,
-                  ariaLabel: "Web search",
-                  testId: "pg-web-search",
-                  onCheckedChange: (enabled) => PlaygroundMessage.SetWebSearch({ enabled })
-                })
-              ),
-
-              h.div.class("oa-pg-right-section oa-pg-sys-section").children(
-                h.div.class("oa-pg-param-head").children(
-                  h.span.class("oa-pg-param-title").children("System prompt"),
-                  h.span.class("oa-pg-param-val").children(`${model.systemPrompt.length} chars`)
-                ),
-                h.textarea
-                  .class("oa-pg-sys-textarea")
-                  .attrs({
-                    rows: "8",
-                    "aria-label": "System prompt",
-                    "data-testid": "pg-system-prompt"
-                  })
-                  .value(model.systemPrompt)
-                  .on("input", ({ value }) =>
-                    PlaygroundMessage.SetSystemPrompt({ value })
-                  )
-              )
-            )
-          : null
-      )
-  }
+  view: (h, model) =>
+    ModelPlaygroundView(h, {
+      props: h.props,
+      state: model,
+      handlers: {
+        onToggleLeft: () => PlaygroundMessage.ToggleLeft(),
+        onToggleRight: () => PlaygroundMessage.ToggleRight(),
+        onToggleModelMenu: () => PlaygroundMessage.ToggleModelMenu(),
+        onSetSourceTab: (tab) => PlaygroundMessage.SetSourceTab({ tab }),
+        onSelectModel: (id) => PlaygroundMessage.SelectModel({ id }),
+        onSetReasoning: (level) => PlaygroundMessage.SetReasoning({ level }),
+        onSetMaxTokens: (level) => PlaygroundMessage.SetMaxTokens({ level }),
+        onSetWebSearch: (enabled) => PlaygroundMessage.SetWebSearch({ enabled }),
+        onSetSystemPrompt: (value) => PlaygroundMessage.SetSystemPrompt({ value }),
+        onSetDraft: (value) => PlaygroundMessage.SetDraft({ value }),
+        onSendPrompt: (text) => PlaygroundMessage.SendPrompt({ text }),
+        onClearChat: () => PlaygroundMessage.ClearChat(),
+        onToggleViewCode: () => PlaygroundMessage.ToggleViewCode(),
+        onSetCodeLang: (lang) => PlaygroundMessage.SetCodeLang({ lang })
+      }
+    })
 })
