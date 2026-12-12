@@ -49,7 +49,7 @@ describe("darklit-primitives.css follows the system (#14429)", () => {
 
   it("uses only radii on the scale", () => {
     const radii = [...rules.matchAll(/border(?:-[a-z]+)*-radius:\s*([^;]+);/g)].map(([, value]) => value ?? "")
-    const allowed = /^(?:0|var\(--_radius-(?:control|card|full)\)|var\(--_tree-elbow\)|[\d% /]+)$/
+    const allowed = /^(?:0|var\(--_radius-(?:control|card|composer|full)\)|var\(--_tree-elbow\)|[\d% /]+)$/
     expect(radii.filter((value) => !allowed.test(value.trim()))).toEqual([])
   })
 
