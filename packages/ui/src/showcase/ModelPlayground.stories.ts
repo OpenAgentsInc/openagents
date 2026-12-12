@@ -10,14 +10,17 @@ const STORY_PROPS = {
   footerNote: "Interactive UI preview · Responses are simulated locally.",
   defaultSystemPrompt: "You are a concise, technically accurate AI assistant on OpenAgents.",
   navItems: [
-    { label: "Home", href: "/", icon: "home" },
-    { label: "Models", href: "/models", icon: "layers" },
-    { label: "Playground", href: "/playground", icon: "terminal", active: true },
-    { label: "API Keys", href: "/docs/api-keys", icon: "key", native: true }
+    { label: "Playground", href: "/playground", icon: "terminal", active: true, section: "Consume" },
+    { label: "Forge", href: "/mesh/forge", icon: "sparkles", section: "Consume" },
+    { label: "API Keys", href: "/mesh/api", icon: "key", section: "Consume" },
+    { label: "Credits", href: "/mesh/credits", icon: "credit-card", section: "Consume" },
+    { label: "Swarm", href: "/mesh/network", icon: "rings", section: "Supply" },
+    { label: "Earn", href: "/mesh/earn", icon: "activity", section: "Supply" }
   ],
   bottomLinks: [
-    { label: "Docs", href: "/docs", icon: "file-text", native: true },
-    { label: "Download", href: "/download", icon: "download" }
+    { label: "Chat", href: "/chat", icon: "message-square" },
+    { label: "Models", href: "/models", icon: "layers" },
+    { label: "Docs", href: "/docs", icon: "file-text", native: true }
   ],
   starters: [
     { label: "Audit SQL injection", icon: "shield", prompt: "Audit parameterized vs interpolated SQL queries." },

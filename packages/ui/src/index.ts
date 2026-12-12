@@ -83,3 +83,11 @@ export * from "./ShellHeader.ts"
 export * from "./NavTree.ts"
 export * from "./BentoCard.ts"
 export * from "./BentoGrid.ts"
+export {
+  PlatformConsoleNavItemSchema,
+  PlatformConsoleShell,
+  type PlatformConsoleNavItem,
+  type PlatformConsoleNavItemSpec,
+  type PlatformConsoleNavSection,
+  type PlatformConsoleShellOptions
+} from "./showcase/PlatformConsoleShell.ts"

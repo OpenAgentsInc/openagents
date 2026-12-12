@@ -7,16 +7,17 @@
   "footerNote": "Responses are AI-generated and may be inaccurate · Zero data retention on Confidential Cloud.",
   "defaultSystemPrompt": "You are a helpful AI assistant running on OpenAgents.\n\n<guidelines>\n- Give direct, concise, technically accurate answers.\n- Show runnable code examples when helpful.\n</guidelines>",
   "navItems": [
-    { "label": "Home", "href": "/", "icon": "home" },
-    { "label": "Models", "href": "/models", "icon": "layers" },
-    { "label": "Playground", "href": "/playground", "icon": "terminal", "active": true },
-    { "label": "API Keys", "href": "/docs/api-keys", "icon": "key", "native": true },
-    { "label": "Projects", "href": "/projects", "icon": "folder" },
-    { "label": "Chat", "href": "/chat", "icon": "message-square" }
+    { "label": "Playground", "href": "/playground", "icon": "terminal", "active": true, "section": "Consume", "testId": "pg-nav-playground" },
+    { "label": "Forge", "href": "/mesh/forge", "icon": "sparkles", "section": "Consume", "testId": "pg-nav-forge" },
+    { "label": "API Keys", "href": "/mesh/api", "icon": "key", "section": "Consume", "testId": "pg-nav-api-keys" },
+    { "label": "Credits", "href": "/mesh/credits", "icon": "credit-card", "section": "Consume", "testId": "pg-nav-credits" },
+    { "label": "Swarm", "href": "/mesh/network", "icon": "rings", "section": "Supply", "testId": "pg-nav-swarm" },
+    { "label": "Earn", "href": "/mesh/earn", "icon": "activity", "section": "Supply", "testId": "pg-nav-earn" }
   ],
   "bottomLinks": [
-    { "label": "Docs", "href": "/docs", "icon": "file-text", "native": true },
-    { "label": "Download", "href": "/download", "icon": "download" }
+    { "label": "Chat", "href": "/chat", "icon": "message-square" },
+    { "label": "Models", "href": "/models", "icon": "layers" },
+    { "label": "Docs", "href": "/docs", "icon": "file-text", "native": true }
   ],
   "starters": [
     { "label": "Audit SQL injection", "icon": "shield", "prompt": "Audit a parameterized vs string-interpolated PostgreSQL query for SQL injection." },

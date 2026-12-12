@@ -2,19 +2,23 @@ import { describe, expect, it } from "vitest"
 import { Effect, Stream } from "effect"
 import {
   buildPlaygroundCodeSnippet,
+  resolvePlaygroundModelSelector,
   type PlaygroundModelSpec
 } from "@openagentsinc/ui/showcase"
 import {
   fetchPlaygroundCheckpoints,
+  formatPlaygroundPlaneLabel,
   mapCheckpointRecordToModelSpec,
   mergePlaygroundCheckpoints,
   parsePlaygroundCompletionsSseLine,
   parsePlaygroundSseLine,
+  parsePlaygroundTimingHeader,
   streamLivePlaygroundCompletion,
   streamPlaygroundChat,
   streamPlaygroundCompletions,
   type LivePlaygroundStreamEvent
 } from "../client/lib/playgroundStream.ts"
+import { parsePlaygroundUrlQuery } from "../client/pages/PlaygroundPage.ts"
 
 describe("playgroundStream", () => {
   it("parses Psionic Qwen 4 reasoning_content, content, usage, and [DONE] SSE lines", () => {
@@ -157,7 +161,9 @@ describe("playgroundStream", () => {
     expect(arr[0]).toEqual({
       _tag: "Headers",
       backendId: "oa-conf-h100-us-1",
-      tee: true
+      tee: true,
+      planeLabel: "Plane 1 TEE",
+      servedTier: "tee"
     })
     const reasoning = arr
       .filter((e): e is Extract<LivePlaygroundStreamEvent, { _tag: "Delta" }> => e._tag === "Delta")
@@ -466,5 +472,155 @@ describe("playgroundStream", () => {
     expect(chatTs.code).toContain('model: "inkling-2-mini-64k"')
     expect(chatTs.code).toContain('reasoning_effort: "high"')
     expect(chatTs.code).toContain("web_search: true")
+
+    const teeCurl = buildPlaygroundCodeSnippet({
+      lang: "curl",
+      modelId: "psionic-qwen4",
+      plane: "tee",
+      mode: "chat",
+      supportsReasoning: true,
+      systemPrompt: "",
+      reasoningIdx: 4,
+      maxTokensIdx: 4,
+      webSearch: false,
+      temperature: 0.7,
+      topP: 0.95,
+      stopSequences: "",
+      logprobsEnabled: false,
+      lastUserText: "Verify TEE"
+    })
+    expect(teeCurl.code).toContain('"model": "psionic-qwen4@tier:tee"')
+  })
+
+  it("parses X-OA-Timing headers and routes 4-plane selectors (@private, @tier:tee, @tier:tpu, @tier:swarm, @moa)", async () => {
+    expect(resolvePlaygroundModelSelector("psionic-qwen4", "auto")).toBe("psionic-qwen4")
+    expect(resolvePlaygroundModelSelector("psionic-qwen4", "private")).toBe("psionic-qwen4@private")
+    expect(resolvePlaygroundModelSelector("psionic-qwen4", "tee")).toBe("psionic-qwen4@tier:tee")
+    expect(resolvePlaygroundModelSelector("psionic-qwen4", "tpu")).toBe("psionic-qwen4@tier:tpu")
+    expect(resolvePlaygroundModelSelector("psionic-qwen4", "swarm")).toBe("psionic-qwen4@tier:swarm")
+    expect(resolvePlaygroundModelSelector("psionic-qwen4", "moa")).toBe("psionic-qwen4@moa")
+
+    expect(
+      parsePlaygroundTimingHeader("plane=3,backend=pylon-rtx6000-1,suite=0x0301,tier=tee-gpu")
+    ).toEqual({
+      plane: 3,
+      backendId: "pylon-rtx6000-1",
+      tier: "tee-gpu"
+    })
+    expect(
+      formatPlaygroundPlaneLabel({ plane: 0, tee: false })
+    ).toBe("Plane 0 Local")
+    expect(
+      formatPlaygroundPlaneLabel({ plane: 2, tee: false })
+    ).toBe("Plane 2 TPU")
+    expect(
+      formatPlaygroundPlaneLabel({ plane: 3, tee: false, mode: "mesh-moa" })
+    ).toBe("Plane 3 MoA")
+
+    let sentModel = ""
+    let sentMinTier: string | undefined
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      sentModel = String(parsed["model"] ?? "")
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      sentMinTier = headers["x-openagents-min-tier"]
+      return new Response(
+        JSON.stringify({
+          id: "c-plane3",
+          model: "psionic-qwen4",
+          choices: [{ index: 0, message: { role: "assistant", content: "Verified." } }],
+          usage: { prompt_tokens: 4, completion_tokens: 2 }
+        }),
+        {
+          status: 200,
+          headers: {
+            "content-type": "application/json",
+            "x-oa-timing": "plane=3,backend=pylon-attested-at3,mode=mesh-moa",
+            "x-openagents-served-tier": "bare-metal"
+          }
+        }
+      )
+    }
+
+    const moaEvents = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamPlaygroundChat({
+            model: "psionic-qwen4",
+            plane: "moa",
+            messages: [{ role: "user", content: "Consensus check" }],
+            fetchImpl: mockFetch
+          })
+        )
+      )
+    )
+    expect(sentModel).toBe("psionic-qwen4@moa")
+    expect(sentMinTier).toBeUndefined()
+    expect(moaEvents[0]).toEqual({
+      _tag: "Headers",
+      backendId: "pylon-attested-at3",
+      tee: false,
+      plane: 3,
+      planeLabel: "Plane 3 MoA",
+      servedTier: "bare-metal"
+    })
+
+    await Effect.runPromise(
+      Stream.runCollect(
+        streamPlaygroundChat({
+          model: "psionic-qwen4",
+          plane: "tee",
+          messages: [{ role: "user", content: "TEE check" }],
+          fetchImpl: mockFetch
+        })
+      )
+    )
+    expect(sentModel).toBe("psionic-qwen4@tier:tee")
+    expect(sentMinTier).toBe("tee")
+  })
+
+  it("hydrates ?model= and ?tier= URL query parameters for Forge and swarm deep links", () => {
+    const models: ReadonlyArray<PlaygroundModelSpec> = [
+      {
+        id: "confidential/psionic-qwen4",
+        name: "Psionic Qwen 4",
+        source: "base",
+        provider: "OpenAgents",
+        subtitle: "1M",
+        context: "1M",
+        price: "Standard",
+        inputs: "Text",
+        speed: "111 tok/s",
+        supportsReasoning: true
+      },
+      {
+        id: "qwen4-35b-a3b-q4km",
+        name: "Qwen4 Local",
+        source: "checkpoint",
+        provider: "Local",
+        subtitle: "32.9 GB",
+        context: "256K",
+        price: "$0.00",
+        inputs: "Text",
+        speed: "60 tok/s",
+        supportsReasoning: true
+      }
+    ]
+
+    expect(parsePlaygroundUrlQuery("?model=ckpt:abc&tier=tee", models)).toEqual({
+      sourceTab: "checkpoint",
+      selectedModelId: "ckpt:abc",
+      plane: "tee"
+    })
+    expect(parsePlaygroundUrlQuery("?model=qwen4-35b-a3b-q4km&tier=private", models)).toEqual({
+      sourceTab: "checkpoint",
+      selectedModelId: "qwen4-35b-a3b-q4km",
+      plane: "private"
+    })
+    expect(parsePlaygroundUrlQuery("?tier=moa", models)).toEqual({
+      sourceTab: "base",
+      selectedModelId: "confidential/psionic-qwen4",
+      plane: "moa"
+    })
   })
 })

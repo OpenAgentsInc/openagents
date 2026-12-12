@@ -1,5 +1,10 @@
-import { Effect, Queue, Stream } from "effect"
-import type { PlaygroundModelSpec, PlaygroundTokenLogprob } from "@openagentsinc/ui/showcase"
+import { Clock, Effect, Queue, Stream } from "effect"
+import {
+  resolvePlaygroundModelSelector,
+  type PlaygroundModelSpec,
+  type PlaygroundPlane,
+  type PlaygroundTokenLogprob
+} from "@openagentsinc/ui/showcase"
 
 export type PlaygroundChatContentPart =
   | { readonly type: "text"; readonly text: string }
@@ -12,6 +17,7 @@ export interface PlaygroundChatMessage {
 
 export interface LivePlaygroundStreamParams {
   readonly model: string
+  readonly plane?: PlaygroundPlane | undefined
   readonly messages: ReadonlyArray<PlaygroundChatMessage>
   readonly reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "max" | undefined
   readonly maxTokens?: number | null | undefined
@@ -22,6 +28,7 @@ export interface LivePlaygroundStreamParams {
 
 export interface LivePlaygroundCompletionsParams {
   readonly model: string
+  readonly plane?: PlaygroundPlane | undefined
   readonly prompt: string
   readonly temperature?: number | undefined
   readonly topP?: number | undefined
@@ -45,11 +52,21 @@ export interface PlaygroundCheckpointApiRecord {
   readonly source?: string | undefined
 }
 
+export interface ParsedPlaygroundTiming {
+  readonly plane?: number | undefined
+  readonly backendId?: string | undefined
+  readonly tier?: string | undefined
+  readonly mode?: string | undefined
+}
+
 export type LivePlaygroundStreamEvent =
   | {
       readonly _tag: "Headers"
       readonly backendId?: string | undefined
       readonly tee: boolean
+      readonly plane?: number | undefined
+      readonly planeLabel?: string | undefined
+      readonly servedTier?: string | undefined
     }
   | {
       readonly _tag: "Delta"
@@ -67,6 +84,9 @@ export type LivePlaygroundStreamEvent =
       readonly completionTokens?: number | undefined
       readonly backendId?: string | undefined
       readonly tee: boolean
+      readonly plane?: number | undefined
+      readonly planeLabel?: string | undefined
+      readonly servedTier?: string | undefined
     }
   | {
       readonly _tag: "Failed"
@@ -85,6 +105,67 @@ export interface ParsedSseDelta {
   readonly completionTokens?: number | undefined
   readonly promptTokens?: number | undefined
   readonly done?: boolean | undefined
+}
+
+/**
+ * Parses `X-OA-Timing` (`plane=0..3,backend=...,tier=...,mode=...`).
+ */
+export const parsePlaygroundTimingHeader = (
+  raw: string | null | undefined
+): ParsedPlaygroundTiming => {
+  if (typeof raw !== "string" || raw.trim().length === 0) return {}
+  let plane: number | undefined
+  let backendId: string | undefined
+  let tier: string | undefined
+  let mode: string | undefined
+  for (const part of raw.split(/[,;]/)) {
+    const trimmed = part.trim()
+    if (trimmed.length === 0) continue
+    const eq = trimmed.indexOf("=")
+    if (eq <= 0) continue
+    const key = trimmed.slice(0, eq).trim().toLowerCase()
+    const val = trimmed.slice(eq + 1).trim()
+    if (val.length === 0) continue
+    if (key === "plane") {
+      const parsed = Number.parseInt(val, 10)
+      if (Number.isInteger(parsed) && parsed >= 0 && parsed <= 3) {
+        plane = parsed
+      }
+    } else if (key === "backend") {
+      backendId = val
+    } else if (key === "tier") {
+      tier = val
+    } else if (key === "mode") {
+      mode = val
+    }
+  }
+  return {
+    ...(plane !== undefined ? { plane } : {}),
+    ...(backendId !== undefined ? { backendId } : {}),
+    ...(tier !== undefined ? { tier } : {}),
+    ...(mode !== undefined ? { mode } : {})
+  }
+}
+
+export const formatPlaygroundPlaneLabel = (input: {
+  readonly plane?: number | undefined
+  readonly tee: boolean
+  readonly servedTier?: string | undefined
+  readonly mode?: string | undefined
+}): string | undefined => {
+  const modeLower = input.mode?.toLowerCase()
+  if (modeLower === "mesh-moa" || modeLower === "moa") {
+    return "Plane 3 MoA"
+  }
+  if (input.plane === 0) return "Plane 0 Local"
+  if (input.plane === 1) return "Plane 1 TEE"
+  if (input.plane === 2) return "Plane 2 TPU"
+  if (input.plane === 3) return "Plane 3 Pylon"
+  if (input.tee) return "Plane 1 TEE"
+  const tierLower = input.servedTier?.toLowerCase()
+  if (tierLower === "private") return "Plane 0 Local"
+  if (tierLower === "bare-metal" || tierLower === "hardened-os") return "Plane 3 Pylon"
+  return undefined
 }
 
 const parseCompletionLogprobs = (raw: unknown): ReadonlyArray<PlaygroundTokenLogprob> | undefined => {
@@ -285,64 +366,112 @@ const mapHttpError = (
   }
 }
 
+const planeHeaders = (plane?: PlaygroundPlane | undefined): Readonly<Record<string, string>> => {
+  if (plane === "tee") return { "x-openagents-min-tier": "tee" }
+  if (plane === "private") return { "x-openagents-min-tier": "private" }
+  return {}
+}
+
 const runPlaygroundSseRequest = (input: {
   readonly endpoint: string
   readonly body: Record<string, unknown>
+  readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }): Stream.Stream<LivePlaygroundStreamEvent> =>
   Stream.callback<LivePlaygroundStreamEvent>((queue) =>
-    Effect.sync(() => {
+    Effect.gen(function* () {
       const controller = new AbortController()
-      const fetchFn = input.fetchImpl ?? globalThis.fetch
-      const startedAtMs = Date.now()
+      yield* Effect.addFinalizer(() => Effect.sync(() => controller.abort()))
 
-      const offer = (ev: LivePlaygroundStreamEvent) => {
-        if (!controller.signal.aborted) {
-          Queue.offerUnsafe(queue, ev)
-        }
-      }
-      const finish = () => {
-        Queue.endUnsafe(queue)
-      }
+      const offer = (ev: LivePlaygroundStreamEvent) =>
+        controller.signal.aborted ? Effect.void : Effect.asVoid(Queue.offer(queue, ev))
 
-      void (async () => {
-        try {
-          const response = await fetchFn(input.endpoint, {
-            method: "POST",
-            credentials: "same-origin",
-            headers: {
-              "content-type": "application/json",
-              accept: "text/event-stream, application/json",
-              "x-oa-playground-zdr": "1",
-              "x-openagents-zdr": "1"
-            },
-            body: JSON.stringify(input.body),
-            signal: controller.signal
+      yield* Effect.forkScoped(
+        Effect.gen(function* () {
+          const fetchFn = input.fetchImpl ?? globalThis.fetch
+          const startedAtMs = yield* Clock.currentTimeMillis
+
+          const response = yield* Effect.tryPromise({
+            try: () =>
+              fetchFn(input.endpoint, {
+                method: "POST",
+                credentials: "same-origin",
+                headers: {
+                  "content-type": "application/json",
+                  accept: "text/event-stream, application/json",
+                  "x-oa-playground-zdr": "1",
+                  "x-openagents-zdr": "1",
+                  ...(input.extraHeaders ?? {})
+                },
+                body: JSON.stringify(input.body),
+                signal: controller.signal
+              }),
+            catch: (err) =>
+              err instanceof Error ? err.message : "Network error during inference."
           })
 
           if (!response.ok) {
-            const errText = await response.text().catch(() => "")
-            offer(mapHttpError(response.status, errText))
-            finish()
+            const errText = yield* Effect.tryPromise({
+              try: () => response.text(),
+              catch: () => ""
+            }).pipe(Effect.orElseSucceed(() => ""))
+            yield* offer(mapHttpError(response.status, errText))
             return
           }
 
-          const backendId = response.headers.get("x-oa-backend")?.trim() || undefined
+          const timing = parsePlaygroundTimingHeader(response.headers.get("x-oa-timing"))
+          const rawPlaneHeader = response.headers.get("x-oa-plane")?.trim() ?? ""
+          const parsedHeaderPlane =
+            rawPlaneHeader.length > 0 ? Number.parseInt(rawPlaneHeader, 10) : Number.NaN
+          const plane =
+            timing.plane !== undefined
+              ? timing.plane
+              : Number.isInteger(parsedHeaderPlane) &&
+                  parsedHeaderPlane >= 0 &&
+                  parsedHeaderPlane <= 3
+                ? parsedHeaderPlane
+                : undefined
+          const backendId =
+            response.headers.get("x-oa-backend")?.trim() || timing.backendId || undefined
           const teeHeader = response.headers.get("x-openagents-tee")?.trim() || ""
-          const servedTier = response.headers.get("x-openagents-served-tier")?.trim() || ""
-          const tee = teeHeader.length > 0 || servedTier === "tee"
-          offer({ _tag: "Headers", backendId, tee })
+          const servedTier =
+            response.headers.get("x-openagents-served-tier")?.trim() || timing.tier || undefined
+          const tee =
+            teeHeader.length > 0 ||
+            servedTier === "tee" ||
+            servedTier === "tee-gpu" ||
+            plane === 1
+          const planeLabel = formatPlaygroundPlaneLabel({
+            plane,
+            tee,
+            servedTier,
+            mode: timing.mode
+          })
+
+          const headerReceipt = {
+            backendId,
+            tee,
+            ...(plane !== undefined ? { plane } : {}),
+            ...(planeLabel !== undefined ? { planeLabel } : {}),
+            ...(servedTier !== undefined ? { servedTier } : {})
+          }
+          yield* offer({ _tag: "Headers", ...headerReceipt })
 
           const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
           if (contentType.includes("application/json") || response.body === null) {
-            const rawText = await response.text()
+            const rawText = yield* Effect.tryPromise({
+              try: () => response.text(),
+              catch: (err) =>
+                err instanceof Error ? err.message : "Failed to read inference response."
+            })
             const parsed = parsePlaygroundSseLine(`data: ${rawText}`)
-            const elapsedMs = Math.max(1, Date.now() - startedAtMs)
+            const nowMs = yield* Clock.currentTimeMillis
+            const elapsedMs = Math.max(1, nowMs - startedAtMs)
             const totalChars = (parsed?.content?.length ?? 0) + (parsed?.reasoning?.length ?? 0)
             const estTokens = parsed?.completionTokens ?? Math.max(1, Math.ceil(totalChars / 4))
             const tps = Math.max(1, Math.round(estTokens / Math.max(0.05, elapsedMs / 1000)))
             if (parsed && (parsed.content || parsed.reasoning || parsed.logprobs)) {
-              offer({
+              yield* offer({
                 _tag: "Delta",
                 content: parsed.content,
                 reasoning: parsed.reasoning,
@@ -352,15 +481,13 @@ const runPlaygroundSseRequest = (input: {
                 resolvedModel: parsed.model
               })
             }
-            offer({
+            yield* offer({
               _tag: "Done",
               ttftMs: elapsedMs,
               tokensPerSec: tps,
               completionTokens: parsed?.completionTokens,
-              backendId,
-              tee
+              ...headerReceipt
             })
-            finish()
             return
           }
 
@@ -372,50 +499,55 @@ const runPlaygroundSseRequest = (input: {
           let emittedChars = 0
           let usageCompletionTokens: number | undefined
 
-          const handleLine = (line: string) => {
-            const frame = parsePlaygroundSseLine(line)
-            if (!frame || frame.done) return
-            if (frame.completionTokens !== undefined) {
-              usageCompletionTokens = frame.completionTokens
-            }
-            if (
-              frame.content === undefined &&
-              frame.reasoning === undefined &&
-              frame.logprobs === undefined
-            ) {
-              return
-            }
-            const now = Date.now()
-            if (firstTokenMs === undefined) {
-              firstTokenMs = Math.max(1, now - startedAtMs)
-              decodeStartMs = now
-            }
-            emittedChars += (frame.content?.length ?? 0) + (frame.reasoning?.length ?? 0)
-            const decodeSec = Math.max(0.05, (now - (decodeStartMs ?? startedAtMs)) / 1000)
-            const approxTokens = Math.max(
-              usageCompletionTokens ?? 0,
-              Math.ceil(emittedChars / 4)
-            )
-            offer({
-              _tag: "Delta",
-              content: frame.content,
-              reasoning: frame.reasoning,
-              logprobs: frame.logprobs,
-              ttftMs: firstTokenMs,
-              tokensPerSec: Math.max(1, Math.round(approxTokens / decodeSec)),
-              resolvedModel: frame.model
+          const handleLine = (line: string) =>
+            Effect.gen(function* () {
+              const frame = parsePlaygroundSseLine(line)
+              if (!frame || frame.done) return
+              if (frame.completionTokens !== undefined) {
+                usageCompletionTokens = frame.completionTokens
+              }
+              if (
+                frame.content === undefined &&
+                frame.reasoning === undefined &&
+                frame.logprobs === undefined
+              ) {
+                return
+              }
+              const now = yield* Clock.currentTimeMillis
+              if (firstTokenMs === undefined) {
+                firstTokenMs = Math.max(1, now - startedAtMs)
+                decodeStartMs = now
+              }
+              emittedChars += (frame.content?.length ?? 0) + (frame.reasoning?.length ?? 0)
+              const decodeSec = Math.max(0.05, (now - (decodeStartMs ?? startedAtMs)) / 1000)
+              const approxTokens = Math.max(
+                usageCompletionTokens ?? 0,
+                Math.ceil(emittedChars / 4)
+              )
+              yield* offer({
+                _tag: "Delta",
+                content: frame.content,
+                reasoning: frame.reasoning,
+                logprobs: frame.logprobs,
+                ttftMs: firstTokenMs,
+                tokensPerSec: Math.max(1, Math.round(approxTokens / decodeSec)),
+                resolvedModel: frame.model
+              })
             })
-          }
 
           while (!controller.signal.aborted) {
-            const { done, value } = await reader.read()
-            if (done) break
-            buffer += decoder.decode(value, { stream: true })
+            const chunk = yield* Effect.tryPromise({
+              try: () => reader.read(),
+              catch: (err) =>
+                err instanceof Error ? err.message : "Network error while streaming response."
+            })
+            if (chunk.done) break
+            buffer += decoder.decode(chunk.value, { stream: true })
             let nl = buffer.indexOf("\n")
             while (nl !== -1) {
               const line = buffer.slice(0, nl)
               buffer = buffer.slice(nl + 1)
-              handleLine(line)
+              yield* handleLine(line)
               nl = buffer.indexOf("\n")
             }
           }
@@ -423,11 +555,11 @@ const runPlaygroundSseRequest = (input: {
           buffer += decoder.decode()
           if (buffer.trim().length > 0) {
             for (const line of buffer.split("\n")) {
-              handleLine(line)
+              yield* handleLine(line)
             }
           }
 
-          const finalNow = Date.now()
+          const finalNow = yield* Clock.currentTimeMillis
           const totalDecodeSec = Math.max(
             0.05,
             (finalNow - (decodeStartMs ?? startedAtMs)) / 1000
@@ -436,46 +568,38 @@ const runPlaygroundSseRequest = (input: {
             usageCompletionTokens ?? 0,
             Math.ceil(emittedChars / 4)
           )
-          offer({
+          yield* offer({
             _tag: "Done",
             ttftMs: firstTokenMs,
             tokensPerSec:
               finalTokens > 0 ? Math.max(1, Math.round(finalTokens / totalDecodeSec)) : undefined,
             completionTokens: usageCompletionTokens,
-            backendId,
-            tee
+            ...headerReceipt
           })
-          finish()
-        } catch (err) {
-          if (!controller.signal.aborted) {
-            offer({
-              _tag: "Failed",
-              message: err instanceof Error ? err.message : "Network error during inference."
-            })
-          }
-          finish()
-        }
-      })()
-
-      return Effect.sync(() => {
-        controller.abort()
-      })
+        }).pipe(
+          Effect.catch((message: string) =>
+            offer({ _tag: "Failed", message })
+          ),
+          Effect.ensuring(Effect.asVoid(Queue.end(queue)))
+        )
+      )
     })
   )
 
 /**
  * Stream live chat completions from `POST /api/v1/chat/completions` (SSE + JSON fallback),
- * yielding `reasoning_content` and `content` token deltas plus TTFT / tok/s / TEE telemetry.
+ * yielding `reasoning_content` and `content` token deltas plus TTFT / tok/s / plane telemetry.
  */
 export const streamLivePlaygroundCompletion = (
   params: LivePlaygroundStreamParams
 ): Stream.Stream<LivePlaygroundStreamEvent> => {
+  const effectiveModel = resolvePlaygroundModelSelector(params.model, params.plane)
   const isVertexModel =
     params.model.startsWith("google/") ||
     params.model === "openagents" ||
     params.model === "openagents/cloud"
   const body: Record<string, unknown> = {
-    model: params.model,
+    model: effectiveModel,
     messages: params.messages,
     stream: true,
     store: false,
@@ -497,6 +621,7 @@ export const streamLivePlaygroundCompletion = (
   return runPlaygroundSseRequest({
     endpoint: params.endpoint ?? "/api/v1/chat/completions",
     body,
+    extraHeaders: planeHeaders(params.plane),
     fetchImpl: params.fetchImpl
   })
 }
@@ -510,8 +635,9 @@ export const streamPlaygroundChat = streamLivePlaygroundCompletion
 export const streamPlaygroundCompletions = (
   params: LivePlaygroundCompletionsParams
 ): Stream.Stream<LivePlaygroundStreamEvent> => {
+  const effectiveModel = resolvePlaygroundModelSelector(params.model, params.plane)
   const body: Record<string, unknown> = {
-    model: params.model,
+    model: effectiveModel,
     prompt: params.prompt,
     stream: true,
     store: false,
@@ -537,6 +663,7 @@ export const streamPlaygroundCompletions = (
   return runPlaygroundSseRequest({
     endpoint: params.endpoint ?? "/api/v1/completions",
     body,
+    extraHeaders: planeHeaders(params.plane),
     fetchImpl: params.fetchImpl
   })
 }
@@ -600,10 +727,10 @@ export const fetchPlaygroundCheckpoints = (options?: {
   readonly endpoint?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }): Effect.Effect<ReadonlyArray<PlaygroundModelSpec>> =>
-  Effect.promise(async () => {
-    const fetchFn = options?.fetchImpl ?? globalThis.fetch
-    if (typeof fetchFn !== "function") return []
-    try {
+  Effect.tryPromise({
+    try: async () => {
+      const fetchFn = options?.fetchImpl ?? globalThis.fetch
+      if (typeof fetchFn !== "function") return []
       const response = await fetchFn(options?.endpoint ?? "/api/v1/checkpoints", {
         method: "GET",
         credentials: "same-origin",
@@ -637,7 +764,6 @@ export const fetchPlaygroundCheckpoints = (options?: {
         )
       }
       return out
-    } catch {
-      return []
-    }
-  })
+    },
+    catch: () => []
+  }).pipe(Effect.orElseSucceed(() => []))

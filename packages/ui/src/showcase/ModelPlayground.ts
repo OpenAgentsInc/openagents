@@ -4,11 +4,17 @@ import { Html } from "effect/ui/html"
 import { CopyButton } from "../Button.ts"
 import { CodeBlock } from "../CodeBlock.ts"
 import { Icon, type IconName } from "../Icon.ts"
-import { OpenAgentsMark } from "../icons/brand-marks.ts"
-import { strokeForPx } from "../icons/openagents-mark.ts"
 import { MarkdownView } from "../Markdown.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { SegmentedControl } from "../SegmentedControl.ts"
+import { Select } from "../Select.ts"
 import { Switch } from "../Switch.ts"
+import {
+  PlatformConsoleNavItemSchema,
+  PlatformConsoleShell,
+  type PlatformConsoleNavItem,
+  type PlatformConsoleNavSection
+} from "./PlatformConsoleShell.ts"
 
 export const PlaygroundModelSchema = Schema.Struct({
   id: Schema.String,
@@ -24,6 +30,65 @@ export const PlaygroundModelSchema = Schema.Struct({
   mode: Schema.optional(Schema.Literals(["chat", "completions"]))
 })
 export type PlaygroundModelSpec = typeof PlaygroundModelSchema.Type
+
+export const PlaygroundPlaneSchema = Schema.Literals([
+  "auto",
+  "private",
+  "tee",
+  "tpu",
+  "swarm",
+  "moa"
+])
+export type PlaygroundPlane = typeof PlaygroundPlaneSchema.Type
+
+export const PLAYGROUND_PLANE_OPTIONS = [
+  { value: "auto" as const, label: "Auto", suffix: "" },
+  { value: "private" as const, label: "My Hardware", suffix: "@private" },
+  { value: "tee" as const, label: "Confidential TEE", suffix: "@tier:tee" },
+  { value: "tpu" as const, label: "Cloud TPU", suffix: "@tier:tpu" },
+  { value: "swarm" as const, label: "Pylon Swarm", suffix: "@tier:swarm" },
+  { value: "moa" as const, label: "Mesh MoA", suffix: "@moa" }
+] as const
+
+export const normalizePlaygroundPlane = (raw: string | null | undefined): PlaygroundPlane => {
+  const norm = (raw ?? "").trim().toLowerCase()
+  if (norm === "private" || norm === "owned" || norm === "local" || norm === "plane0" || norm === "0") {
+    return "private"
+  }
+  if (norm === "tee" || norm === "tee-gpu" || norm === "tee-cloud" || norm === "confidential" || norm === "plane1" || norm === "1") {
+    return "tee"
+  }
+  if (norm === "tpu" || norm === "cloud-tpu" || norm === "plane2" || norm === "2") {
+    return "tpu"
+  }
+  if (
+    norm === "swarm" ||
+    norm === "pylon" ||
+    norm === "bare-metal" ||
+    norm === "measured-bare-metal" ||
+    norm === "hardened-os" ||
+    norm === "plane3" ||
+    norm === "3"
+  ) {
+    return "swarm"
+  }
+  if (norm === "moa" || norm === "mesh-moa") {
+    return "moa"
+  }
+  return "auto"
+}
+
+export const resolvePlaygroundModelSelector = (
+  modelId: string,
+  plane?: PlaygroundPlane | undefined
+): string => {
+  const clean = modelId.trim()
+  if (!plane || plane === "auto" || clean.length === 0 || clean.includes("@")) {
+    return clean
+  }
+  const opt = PLAYGROUND_PLANE_OPTIONS.find((item) => item.value === plane)
+  return opt && opt.suffix.length > 0 ? `${clean}${opt.suffix}` : clean
+}
 
 export const PlaygroundAttachmentSchema = Schema.Struct({
   id: Schema.String,
@@ -45,13 +110,7 @@ export const PlaygroundTokenLogprobSchema = Schema.Struct({
 })
 export type PlaygroundTokenLogprob = typeof PlaygroundTokenLogprobSchema.Type
 
-export const PlaygroundNavItemSchema = Schema.Struct({
-  label: Schema.String,
-  href: Schema.String,
-  icon: Schema.String,
-  active: Schema.optional(Schema.Boolean),
-  native: Schema.optional(Schema.Boolean)
-})
+export const PlaygroundNavItemSchema = PlatformConsoleNavItemSchema
 
 export const PlaygroundStarterSchema = Schema.Struct({
   label: Schema.String,
@@ -83,6 +142,9 @@ export const PlaygroundTurnSchema = Schema.Struct({
   ttftLabel: Schema.optional(Schema.String),
   backendId: Schema.optional(Schema.String),
   tee: Schema.optional(Schema.Boolean),
+  plane: Schema.optional(Schema.Number),
+  planeLabel: Schema.optional(Schema.String),
+  servedTier: Schema.optional(Schema.String),
   reasoningLabel: Schema.optional(Schema.String),
   thinking: Schema.optional(Schema.String),
   streaming: Schema.optional(Schema.Boolean),
@@ -123,6 +185,7 @@ const PlaygroundStateSchema = Schema.Struct({
   rightOpen: Schema.Boolean,
   sourceTab: Schema.Literals(["base", "checkpoint"]),
   selectedModelId: Schema.String,
+  plane: PlaygroundPlaneSchema,
   modelMenuOpen: Schema.Boolean,
   reasoningLevel: Schema.Number,
   maxTokensLevel: Schema.Number,
@@ -145,6 +208,7 @@ const PlaygroundMessage = UiSchema.TaggedEnum({
   CloseModelMenu: {},
   SetSourceTab: { tab: Schema.Literals(["base", "checkpoint"]) },
   SelectModel: { id: Schema.String },
+  SetPlane: { plane: PlaygroundPlaneSchema },
   SetReasoning: { level: Schema.Number },
   SetMaxTokens: { level: Schema.Number },
   SetWebSearch: { enabled: Schema.Boolean },
@@ -159,6 +223,25 @@ const PlaygroundMessage = UiSchema.TaggedEnum({
   ToggleViewCode: {},
   SetCodeLang: { lang: Schema.Literals(["ts", "py", "curl"]) }
 })
+
+const mockPlaneReceipt = (
+  plane: PlaygroundPlane
+): { readonly plane?: number | undefined; readonly planeLabel?: string | undefined; readonly tee?: boolean | undefined } => {
+  switch (plane) {
+    case "private":
+      return { plane: 0, planeLabel: "Plane 0 Local" }
+    case "tee":
+      return { plane: 1, planeLabel: "Plane 1 TEE", tee: true }
+    case "tpu":
+      return { plane: 2, planeLabel: "Plane 2 TPU" }
+    case "swarm":
+      return { plane: 3, planeLabel: "Plane 3 Pylon" }
+    case "moa":
+      return { plane: 3, planeLabel: "Plane 3 MoA" }
+    case "auto":
+      return {}
+  }
+}
 
 const buildMockReply = (
   prompt: string,
@@ -205,6 +288,7 @@ export const parseStopSequences = (raw: string): ReadonlyArray<string> =>
 export interface PlaygroundCodeSnippetOptions {
   readonly lang: "ts" | "py" | "curl"
   readonly modelId: string
+  readonly plane?: PlaygroundPlane | undefined
   readonly mode: "chat" | "completions"
   readonly supportsReasoning: boolean
   readonly systemPrompt: string
@@ -224,6 +308,7 @@ export const buildPlaygroundCodeSnippet = (
   const {
     lang,
     modelId,
+    plane,
     mode,
     supportsReasoning,
     systemPrompt,
@@ -236,6 +321,7 @@ export const buildPlaygroundCodeSnippet = (
     logprobsEnabled,
     lastUserText
   } = opts
+  const effectiveModelId = resolvePlaygroundModelSelector(modelId, plane)
   const reasoning = REASONING_LEVELS[reasoningIdx] ?? REASONING_LEVELS[4]!
   const maxTok = MAX_TOKEN_LEVELS[maxTokensIdx] ?? MAX_TOKEN_LEVELS[4]!
   const userMsg =
@@ -258,7 +344,7 @@ export const buildPlaygroundCodeSnippet = (
         `)`,
         ``,
         `response = client.completions.create(`,
-        `    model=${JSON.stringify(modelId)},`,
+        `    model=${JSON.stringify(effectiveModelId)},`,
         `    prompt=${JSON.stringify(userMsg)},`,
         `    temperature=${tempRounded},`,
         `    top_p=${topPRounded},`,
@@ -273,7 +359,7 @@ export const buildPlaygroundCodeSnippet = (
 
     if (lang === "curl") {
       const payload: Record<string, unknown> = {
-        model: modelId,
+        model: effectiveModelId,
         prompt: userMsg,
         temperature: tempRounded,
         top_p: topPRounded,
@@ -303,7 +389,7 @@ export const buildPlaygroundCodeSnippet = (
       `})`,
       ``,
       `const response = await client.completions.create({`,
-      `  model: ${JSON.stringify(modelId)},`,
+      `  model: ${JSON.stringify(effectiveModelId)},`,
       `  prompt: ${JSON.stringify(userMsg)},`,
       `  temperature: ${tempRounded},`,
       `  top_p: ${topPRounded},`,
@@ -329,7 +415,7 @@ export const buildPlaygroundCodeSnippet = (
       `)`,
       ``,
       `response = client.chat.completions.create(`,
-      `    model=${JSON.stringify(modelId)},`,
+      `    model=${JSON.stringify(effectiveModelId)},`,
       ...(supportsReasoning ? [`    reasoning_effort=${JSON.stringify(reasoning.effort)},`] : []),
       ...(maxTok.value !== null ? [`    max_tokens=${maxTok.value},`] : []),
       ...(webSearch ? [`    extra_body={"web_search": True},`] : []),
@@ -347,7 +433,7 @@ export const buildPlaygroundCodeSnippet = (
 
   if (lang === "curl") {
     const payload: Record<string, unknown> = {
-      model: modelId,
+      model: effectiveModelId,
       ...(supportsReasoning ? { reasoning_effort: reasoning.effort } : {}),
       ...(maxTok.value !== null ? { max_tokens: maxTok.value } : {}),
       ...(webSearch ? { web_search: true } : {}),
@@ -378,7 +464,7 @@ export const buildPlaygroundCodeSnippet = (
     `})`,
     ``,
     `const response = await client.chat.completions.create({`,
-    `  model: ${JSON.stringify(modelId)},`,
+    `  model: ${JSON.stringify(effectiveModelId)},`,
     ...(supportsReasoning ? [`  reasoning_effort: ${JSON.stringify(reasoning.effort)},`] : []),
     ...(maxTok.value !== null ? [`  max_tokens: ${maxTok.value},`] : []),
     ...(webSearch ? [`  web_search: true,`] : []),
@@ -400,6 +486,7 @@ export interface ModelPlaygroundViewState {
   readonly rightOpen: boolean
   readonly sourceTab: "base" | "checkpoint"
   readonly selectedModelId: string
+  readonly plane?: PlaygroundPlane | undefined
   readonly modelMenuOpen: boolean
   readonly reasoningLevel: number
   readonly maxTokensLevel: number
@@ -424,6 +511,7 @@ export interface ModelPlaygroundViewHandlers<Msg> {
   readonly onToggleModelMenu: () => Msg
   readonly onSetSourceTab: (tab: "base" | "checkpoint") => Msg
   readonly onSelectModel: (id: string) => Msg
+  readonly onSetPlane?: ((plane: PlaygroundPlane) => Msg) | undefined
   readonly onSetReasoning: (level: number) => Msg
   readonly onSetMaxTokens: (level: number) => Msg
   readonly onSetWebSearch: (enabled: boolean) => Msg
@@ -457,6 +545,43 @@ const formatLogprobTooltip = (item: PlaygroundTokenLogprob): string => {
   return `${head} | ${alts}`
 }
 
+const groupPlaygroundNavItems = <Msg>(
+  items: PlaygroundProps["navItems"]
+): ReadonlyArray<PlatformConsoleNavSection<Msg>> => {
+  const hasSection = items.some((item) => item.section !== undefined && item.section.length > 0)
+  const toItem = (item: PlaygroundProps["navItems"][number]): PlatformConsoleNavItem<Msg> => ({
+    key: item.label,
+    label: item.label,
+    href: item.href,
+    icon: item.icon as IconName,
+    active: item.active,
+    native: item.native,
+    testId: item.testId
+  })
+
+  if (!hasSection) {
+    return [{ key: "workspace", items: items.map(toItem) }]
+  }
+
+  const order: Array<string> = []
+  const buckets = new Map<string, Array<PlatformConsoleNavItem<Msg>>>()
+  for (const item of items) {
+    const sec = item.section?.trim() || ""
+    let list = buckets.get(sec)
+    if (list === undefined) {
+      list = []
+      buckets.set(sec, list)
+      order.push(sec)
+    }
+    list.push(toItem(item))
+  }
+  return order.map((sec, idx) => ({
+    key: sec.length > 0 ? sec.toLowerCase() : `sec-${idx}`,
+    label: sec.length > 0 ? sec : undefined,
+    items: buckets.get(sec) ?? []
+  }))
+}
+
 export const ModelPlaygroundView = <Msg>(
   h: Html.H<Msg>,
   options: {
@@ -473,6 +598,7 @@ export const ModelPlaygroundView = <Msg>(
   const activeMode: "chat" | "completions" =
     activeModel.mode === "completions" ? "completions" : "chat"
   const isCompletionsMode = activeMode === "completions"
+  const activePlane: PlaygroundPlane = model.plane ?? "auto"
   const reasoning = REASONING_LEVELS[model.reasoningLevel] ?? REASONING_LEVELS[4]!
   const maxTok = MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? MAX_TOKEN_LEVELS[4]!
   const temperature = model.temperature ?? 0.7
@@ -486,6 +612,7 @@ export const ModelPlaygroundView = <Msg>(
   const snippet = buildPlaygroundCodeSnippet({
     lang: model.codeLang,
     modelId: activeModel.id,
+    plane: activePlane,
     mode: activeMode,
     supportsReasoning: activeModel.supportsReasoning,
     systemPrompt: model.systemPrompt,
@@ -499,676 +626,669 @@ export const ModelPlaygroundView = <Msg>(
     lastUserText: lastUser
   })
 
-  return h.div
-    .class("oa-pg-shell")
-    .attrs({
-      "data-testid": "model-playground",
-      "data-left-open": model.leftOpen ? "true" : "false",
-      "data-right-open": model.rightOpen ? "true" : "false",
-      "data-streaming": isStreaming ? "true" : "false",
-      "data-mode": activeMode
-    })
-    .children(
-      model.leftOpen
-        ? h.aside.class("oa-pg-left").attrs({ "aria-label": "Console navigation" }).children(
-            h.a.class("oa-pg-org").attrs({ href: "/" }).children(
-              OpenAgentsMark(h, {
-                variant: "glyph",
-                size: 18,
-                stroke: strokeForPx(1.75, 18),
-                className: "oa-pg-org-mark"
-              }),
-              h.span.class("oa-pg-org-label").children(props.orgLabel)
-            ),
-            h.nav.class("oa-pg-nav").attrs({ "aria-label": "Workspace" }).children(
-              ...props.navItems.map((item) =>
-                h.a
-                  .key(item.label)
-                  .class("oa-pg-nav-item")
-                  .attrs({
-                    href: item.href,
-                    "aria-current": item.active === true ? "page" : undefined,
-                    "data-native-nav": item.native === true ? "true" : undefined
-                  })
+  const navSections = groupPlaygroundNavItems<Msg>(props.navItems)
+  const bottomLinks: ReadonlyArray<PlatformConsoleNavItem<Msg>> = props.bottomLinks.map((item) => ({
+    key: item.label,
+    label: item.label,
+    href: item.href,
+    icon: item.icon as IconName,
+    native: item.native,
+    testId: item.testId
+  }))
+
+  const centerMain = [
+    model.viewCodeOpen
+      ? h.div.class("oa-pg-code-panel").attrs({ "data-testid": "pg-code-panel" }).children(
+          h.div.class("oa-pg-code-head").children(
+            SegmentedControl(h, {
+              key: "pg-code-lang",
+              value: model.codeLang,
+              size: "sm",
+              ariaLabel: "Code language",
+              testId: "pg-code-lang",
+              options: [
+                { value: "ts", label: "TypeScript" },
+                { value: "py", label: "Python" },
+                { value: "curl", label: "cURL" }
+              ],
+              onChange: (value) =>
+                handlers.onSetCodeLang(value as "ts" | "py" | "curl")
+            }),
+            h.button
+              .class("oa-pg-icon-btn")
+              .attrs({ type: "button", "aria-label": "Close code" })
+              .on("click", () => handlers.onToggleViewCode())
+              .children(Icon(h, { name: "x", size: 14 }))
+          ),
+          CodeBlock(h, {
+            code: snippet.code,
+            language: snippet.language,
+            keyPrefix: `pg-snippet-${model.codeLang}`,
+            showCopyButton: true
+          })
+        )
+      : null,
+
+    h.div.class("oa-pg-stage").children(
+      model.messages.length === 0
+        ? h.div.class("oa-pg-empty").children(
+            h.h1.class("oa-pg-empty-title").children(props.emptyHeading),
+            h.div.class("oa-pg-starters").children(
+              ...props.starters.map((starter) =>
+                h.button
+                  .key(starter.label)
+                  .class("oa-pg-starter-chip")
+                  .attrs({ type: "button", "data-testid": `pg-starter-${starter.label}` })
+                  .prop("disabled", isStreaming)
+                  .on("click", () => handlers.onSendPrompt(starter.prompt))
                   .children(
-                    Icon(h, { name: item.icon as IconName, size: 14 }),
-                    h.span(item.label)
-                  )
-              )
-            ),
-            h.div.class("oa-pg-left-foot").children(
-              ...props.bottomLinks.map((item) =>
-                h.a
-                  .key(item.label)
-                  .class("oa-pg-nav-item")
-                  .attrs({
-                    href: item.href,
-                    "data-native-nav": item.native === true ? "true" : undefined
-                  })
-                  .children(
-                    Icon(h, { name: item.icon as IconName, size: 14 }),
-                    h.span(item.label)
+                    Icon(h, { name: starter.icon as IconName, size: 14 }),
+                    h.span(starter.label)
                   )
               )
             )
+          )
+        : h.div.class("oa-pg-transcript").attrs({ "data-testid": "pg-transcript" }).children(
+            ...model.messages.map((turn) => {
+              const turnStreaming = turn.streaming === true
+              const hasThinking = turn.thinking !== undefined && turn.thinking.length > 0
+              const showWaiting = turnStreaming && turn.text.length === 0 && !hasThinking
+              return h.div
+                .key(turn.id)
+                .class("oa-pg-turn")
+                .attrs({
+                  "data-role": turn.role,
+                  "data-streaming": turnStreaming ? "true" : undefined
+                })
+                .children(
+                  turn.role === "assistant"
+                    ? h.div.class("oa-pg-turn-meta").children(
+                        h.span.class("oa-pg-turn-model").children(turn.modelId ?? activeModel.id),
+                        turn.planeLabel !== undefined
+                          ? h.span
+                              .class("oa-pg-turn-plane")
+                              .attrs({
+                                "data-testid": "pg-turn-plane",
+                                title: turn.backendId ?? turn.servedTier
+                              })
+                              .children(
+                                RingGlyph(h, {
+                                  state: "semantic",
+                                  tone: "ok",
+                                  size: 10,
+                                  decorative: true
+                                }),
+                                h.span(turn.planeLabel)
+                              )
+                          : turn.tee === true
+                            ? h.span
+                                .class("oa-pg-turn-tee")
+                                .attrs({ "data-testid": "pg-turn-plane" })
+                                .children("Confidential TEE")
+                            : null,
+                        turn.ttftLabel !== undefined
+                          ? h.span.class("oa-pg-turn-stat").children(turn.ttftLabel)
+                          : null,
+                        turn.speed !== undefined
+                          ? h.span.class("oa-pg-turn-stat").children(turn.speed)
+                          : null,
+                        turn.reasoningLabel !== undefined
+                          ? h.span.class("oa-pg-turn-stat").children(`Reasoning: ${turn.reasoningLabel}`)
+                          : null
+                      )
+                    : null,
+                  hasThinking
+                    ? h.details
+                        .class("oa-pg-thinking")
+                        .attrs({
+                          open: turnStreaming && turn.text.length === 0 ? "" : undefined
+                        })
+                        .children(
+                          h.summary.class("oa-pg-thinking-toggle").children(
+                            turnStreaming && turn.text.length === 0
+                              ? "Reasoning…"
+                              : "Reasoning trace"
+                          ),
+                          h.p.class("oa-pg-thinking-body").children(turn.thinking ?? "")
+                        )
+                    : null,
+                  turn.role === "user" && turn.attachments && turn.attachments.length > 0
+                    ? h.div.class("oa-pg-turn-attachments").children(
+                        ...turn.attachments.map((att) =>
+                          h.img
+                            .key(att.id)
+                            .class("oa-pg-turn-attach-img")
+                            .attrs({ src: att.dataUrl, alt: att.name })
+                        )
+                      )
+                    : null,
+                  showWaiting
+                    ? h.div.class("oa-pg-turn-streaming").children("Generating…")
+                    : turn.role === "assistant"
+                      ? turn.text.length > 0
+                        ? MarkdownView(h, {
+                            content: turn.text,
+                            className: "oa-pg-turn-markdown",
+                            streaming: turnStreaming,
+                            copyKey: `pg-${turn.id}`
+                          })
+                        : null
+                      : turn.text.length > 0
+                        ? h.div.class("oa-pg-user-bubble").children(
+                            h.div.class("oa-pg-turn-text").children(turn.text)
+                          )
+                        : null,
+                  turn.role === "assistant" && turn.logprobs && turn.logprobs.length > 0
+                    ? h.details
+                        .class("oa-pg-logprobs")
+                        .attrs({ "data-testid": "pg-turn-logprobs" })
+                        .children(
+                          h.summary
+                            .class("oa-pg-thinking-toggle")
+                            .children(`Logprobs (${turn.logprobs.length})`),
+                          h.div.class("oa-pg-logprob-tokens").children(
+                            ...turn.logprobs.map((lp, idx) =>
+                              h.span
+                                .key(`${turn.id}-lp-${idx}`)
+                                .class("oa-pg-logprob-chip")
+                                .attrs({ title: formatLogprobTooltip(lp) })
+                                .children(
+                                  h.span.class("oa-pg-logprob-tok").children(lp.token),
+                                  h.span
+                                    .class("oa-pg-logprob-prob")
+                                    .children(formatLogprobPct(lp.logprob))
+                                )
+                            )
+                          )
+                        )
+                    : null,
+                  turn.text.length > 0 && !turnStreaming
+                    ? h.div
+                        .class("oa-pg-turn-actions")
+                        .attrs({ "data-testid": `pg-turn-actions-${turn.role}` })
+                        .children(
+                          CopyButton(h, {
+                            key: `pg-copy-${turn.id}`,
+                            props: {
+                              copyValue: turn.text,
+                              size: "2xs",
+                              variant: "ghost",
+                              color: "secondary",
+                              uniform: true,
+                              ariaLabel:
+                                turn.role === "user"
+                                  ? "Copy user message"
+                                  : "Copy assistant message"
+                            }
+                          })
+                        )
+                    : null
+                )
+            })
+          )
+    ),
+
+    h.div.class("oa-pg-composer-wrap").children(
+      model.error != null
+        ? h.div.class("oa-pg-error-banner").attrs({ role: "alert", "data-testid": "pg-error" }).children(
+            h.span.class("oa-pg-error-text").children(model.error.message),
+            model.error.actionLabel !== undefined && model.error.actionHref !== undefined
+              ? h.a
+                  .class("oa-pg-error-link")
+                  .attrs({ href: model.error.actionHref })
+                  .children(model.error.actionLabel)
+              : null
           )
         : null,
-
-      h.div.class("oa-pg-center").children(
-        h.header.class("oa-pg-topbar").children(
-          h.div.class("oa-pg-topbar-left").children(
-            h.button
-              .class("oa-pg-icon-btn")
-              .attrs({
-                type: "button",
-                "aria-label": "Toggle sidebar",
-                "data-testid": "pg-toggle-left"
-              })
-              .on("click", () => handlers.onToggleLeft())
-              .children(Icon(h, { name: "panel-left", size: 16 })),
-            h.span.class("oa-pg-topbar-title").children(props.title),
-            h.span.class("oa-pg-topbar-note").children(props.ephemeralNote)
-          ),
-          h.div.class("oa-pg-topbar-right").children(
-            model.messages.length > 0
-              ? h.button
-                  .class("oa-pg-top-btn")
-                  .attrs({ type: "button", "data-testid": "pg-clear" })
-                  .on("click", () => handlers.onClearChat())
-                  .children(
-                    Icon(h, { name: "rotate-ccw", size: 14 }),
-                    h.span("Clear")
-                  )
-              : null,
-            h.button
-              .class("oa-pg-top-btn")
-              .attrs({
-                type: "button",
-                "data-active": model.viewCodeOpen ? "true" : undefined,
-                "data-testid": "pg-view-code"
-              })
-              .on("click", () => handlers.onToggleViewCode())
-              .children(
-                Icon(h, { name: "code", size: 14 }),
-                h.span("View code")
-              ),
-            h.button
-              .class("oa-pg-icon-btn")
-              .attrs({
-                type: "button",
-                "aria-label": "Toggle inspector",
-                "data-testid": "pg-toggle-right"
-              })
-              .on("click", () => handlers.onToggleRight())
-              .children(Icon(h, { name: "panel-right", size: 16 }))
-          )
-        ),
-
-        model.viewCodeOpen
-          ? h.div.class("oa-pg-code-panel").attrs({ "data-testid": "pg-code-panel" }).children(
-              h.div.class("oa-pg-code-head").children(
-                SegmentedControl(h, {
-                  key: "pg-code-lang",
-                  value: model.codeLang,
-                  size: "sm",
-                  ariaLabel: "Code language",
-                  testId: "pg-code-lang",
-                  options: [
-                    { value: "ts", label: "TypeScript" },
-                    { value: "py", label: "Python" },
-                    { value: "curl", label: "cURL" }
-                  ],
-                  onChange: (value) =>
-                    handlers.onSetCodeLang(value as "ts" | "py" | "curl")
-                }),
-                h.button
-                  .class("oa-pg-icon-btn")
-                  .attrs({ type: "button", "aria-label": "Close code" })
-                  .on("click", () => handlers.onToggleViewCode())
-                  .children(Icon(h, { name: "x", size: 14 }))
-              ),
-              CodeBlock(h, {
-                code: snippet.code,
-                language: snippet.language,
-                keyPrefix: `pg-snippet-${model.codeLang}`,
-                showCopyButton: true
-              })
-            )
-          : null,
-
-        h.div.class("oa-pg-stage").children(
-          model.messages.length === 0
-            ? h.div.class("oa-pg-empty").children(
-                h.h1.class("oa-pg-empty-title").children(props.emptyHeading),
-                h.div.class("oa-pg-starters").children(
-                  ...props.starters.map((starter) =>
-                    h.button
-                      .key(starter.label)
-                      .class("oa-pg-starter-chip")
-                      .attrs({ type: "button", "data-testid": `pg-starter-${starter.label}` })
-                      .prop("disabled", isStreaming)
-                      .on("click", () => handlers.onSendPrompt(starter.prompt))
-                      .children(
-                        Icon(h, { name: starter.icon as IconName, size: 14 }),
-                        h.span(starter.label)
-                      )
-                  )
+      !isCompletionsMode && attachments.length > 0
+        ? h.div
+            .class("oa-pg-attachments")
+            .attrs({ "data-testid": "pg-attachments" })
+            .children(
+              ...attachments.map((att) =>
+                h.div.key(att.id).class("oa-pg-attach-pill").children(
+                  h.img
+                    .class("oa-pg-attach-thumb")
+                    .attrs({ src: att.dataUrl, alt: att.name }),
+                  h.span.class("oa-pg-attach-name").children(att.name),
+                  handlers.onRemoveAttachment !== undefined
+                    ? h.button
+                        .class("oa-pg-attach-remove")
+                        .attrs({
+                          type: "button",
+                          "aria-label": "Remove image",
+                          "data-testid": `pg-attach-remove-${att.id}`
+                        })
+                        .on("click", () => handlers.onRemoveAttachment!(att.id))
+                        .children(Icon(h, { name: "x", size: 14 }))
+                    : null
                 )
               )
-            : h.div.class("oa-pg-transcript").attrs({ "data-testid": "pg-transcript" }).children(
-                ...model.messages.map((turn) => {
-                  const turnStreaming = turn.streaming === true
-                  const hasThinking = turn.thinking !== undefined && turn.thinking.length > 0
-                  const showWaiting = turnStreaming && turn.text.length === 0 && !hasThinking
-                  return h.div
-                    .key(turn.id)
-                    .class("oa-pg-turn")
+            )
+        : null,
+      h.div.class("oa-pg-composer").children(
+        !isCompletionsMode && handlers.onAttachFiles !== undefined
+          ? h.label
+              .class("oa-pg-attach-btn")
+              .attrs({
+                "aria-label": "Attach image",
+                "data-testid": "pg-attach-btn"
+              })
+              .children(
+                Icon(h, { name: "plus", size: 14 }),
+                h.input
+                  .class("oa-sr-only")
+                  .attrs({
+                    type: "file",
+                    accept: "image/" + "*",
+                    "aria-label": "Attach image",
+                    "data-testid": "pg-attach-input"
+                  })
+                  .prop("disabled", isStreaming)
+                  .value("")
+                  .on("change", ({ files }) =>
+                    files.length > 0 ? handlers.onAttachFiles!(files) : undefined
+                  )
+              )
+          : null,
+        h.input
+          .class("oa-pg-composer-input")
+          .attrs({
+            type: "text",
+            placeholder: isCompletionsMode ? "Enter prompt..." : props.composerPlaceholder,
+            "aria-label": isCompletionsMode ? "Enter prompt" : props.composerPlaceholder,
+            "data-testid": "pg-composer-input"
+          })
+          .value(model.draft)
+          .on("input", ({ value }) => handlers.onSetDraft(value))
+          .on(
+            "keydown",
+            ({ key, composing }) => {
+              if (composing || !canSend) return undefined
+              if (key === "Enter") {
+                return handlers.onSendPrompt(model.draft)
+              }
+              return undefined
+            },
+            { preventDefault: true }
+          ),
+        isStreaming && handlers.onStopStream !== undefined
+          ? h.button
+              .class("oa-pg-stop-btn")
+              .attrs({
+                type: "button",
+                "aria-label": "Stop generation",
+                "data-testid": "pg-stop-btn"
+              })
+              .on("click", () => handlers.onStopStream!())
+              .children(Icon(h, { name: "square", size: 14 }))
+          : h.button
+              .class("oa-pg-send-btn")
+              .attrs({
+                type: "button",
+                "aria-label": "Send prompt",
+                "data-testid": "pg-send-btn"
+              })
+              .prop("disabled", !canSend)
+              .on("click", () => handlers.onSendPrompt(model.draft))
+              .children(Icon(h, { name: "arrow-up", size: 14 }))
+      ),
+      h.p.class("oa-pg-footer-note").children(props.footerNote)
+    )
+  ]
+
+  const rightPanelContent = [
+    h.div.class("oa-pg-right-section").children(
+      SegmentedControl(h, {
+        key: "pg-source-tab",
+        value: model.sourceTab,
+        size: "sm",
+        block: true,
+        ariaLabel: "Model source",
+        testId: "pg-source-tab",
+        options: [
+          { value: "base", label: "Base model" },
+          { value: "checkpoint", label: "Checkpoint" }
+        ],
+        onChange: (value) =>
+          handlers.onSetSourceTab(value as "base" | "checkpoint")
+      }),
+      h.div.class("oa-pg-picker-wrap").children(
+        h.button
+          .class("oa-pg-picker-trigger")
+          .attrs({
+            type: "button",
+            "aria-expanded": model.modelMenuOpen ? "true" : "false",
+            "data-testid": "pg-model-trigger"
+          })
+          .on("click", () => handlers.onToggleModelMenu())
+          .children(
+            h.span.class("oa-pg-picker-lead").children(
+              Icon(h, { name: "cpu", size: 14 }),
+              h.span.class("oa-pg-picker-name").children(activeModel.name)
+            ),
+            Icon(h, { name: "chevron-down", size: 14 })
+          ),
+        model.modelMenuOpen
+          ? h.div
+              .class("oa-pg-picker-menu")
+              .attrs({ role: "listbox", "data-testid": "pg-model-menu" })
+              .children(
+                ...visibleModels.map((opt) => {
+                  const selected = opt.id === activeModel.id
+                  return h.button
+                    .key(opt.id)
+                    .class("oa-pg-picker-option")
                     .attrs({
-                      "data-role": turn.role,
-                      "data-streaming": turnStreaming ? "true" : undefined
+                      type: "button",
+                      role: "option",
+                      "aria-selected": selected ? "true" : "false",
+                      "data-selected": selected ? "true" : undefined,
+                      "data-testid": `pg-model-opt-${opt.id}`
                     })
+                    .on("click", () => handlers.onSelectModel(opt.id))
                     .children(
-                      turn.role === "assistant"
-                        ? h.div.class("oa-pg-turn-meta").children(
-                            h.span.class("oa-pg-turn-model").children(turn.modelId ?? activeModel.id),
-                            turn.tee === true
-                              ? h.span.class("oa-pg-turn-tee").children("Confidential TEE")
-                              : null,
-                            turn.ttftLabel !== undefined
-                              ? h.span.class("oa-pg-turn-stat").children(turn.ttftLabel)
-                              : null,
-                            turn.speed !== undefined
-                              ? h.span.class("oa-pg-turn-stat").children(turn.speed)
-                              : null,
-                            turn.reasoningLabel !== undefined
-                              ? h.span.class("oa-pg-turn-stat").children(`Reasoning: ${turn.reasoningLabel}`)
-                              : null
-                          )
-                        : null,
-                      hasThinking
-                        ? h.details
-                            .class("oa-pg-thinking")
-                            .attrs({
-                              open: turnStreaming && turn.text.length === 0 ? "" : undefined
-                            })
-                            .children(
-                              h.summary.class("oa-pg-thinking-toggle").children(
-                                turnStreaming && turn.text.length === 0
-                                  ? "Reasoning…"
-                                  : "Reasoning trace"
-                              ),
-                              h.p.class("oa-pg-thinking-body").children(turn.thinking ?? "")
-                            )
-                        : null,
-                      turn.role === "user" && turn.attachments && turn.attachments.length > 0
-                        ? h.div.class("oa-pg-turn-attachments").children(
-                            ...turn.attachments.map((att) =>
-                              h.img
-                                .key(att.id)
-                                .class("oa-pg-turn-attach-img")
-                                .attrs({ src: att.dataUrl, alt: att.name })
-                            )
-                          )
-                        : null,
-                      showWaiting
-                        ? h.div.class("oa-pg-turn-streaming").children("Generating…")
-                        : turn.role === "assistant"
-                          ? turn.text.length > 0
-                            ? MarkdownView(h, {
-                                content: turn.text,
-                                className: "oa-pg-turn-markdown",
-                                streaming: turnStreaming,
-                                copyKey: `pg-${turn.id}`
-                              })
-                            : null
-                          : turn.text.length > 0
-                            ? h.div.class("oa-pg-user-bubble").children(
-                                h.div.class("oa-pg-turn-text").children(turn.text)
-                              )
-                            : null,
-                      turn.role === "assistant" && turn.logprobs && turn.logprobs.length > 0
-                        ? h.details
-                            .class("oa-pg-logprobs")
-                            .attrs({ "data-testid": "pg-turn-logprobs" })
-                            .children(
-                              h.summary
-                                .class("oa-pg-thinking-toggle")
-                                .children(`Logprobs (${turn.logprobs.length})`),
-                              h.div.class("oa-pg-logprob-tokens").children(
-                                ...turn.logprobs.map((lp, idx) =>
-                                  h.span
-                                    .key(`${turn.id}-lp-${idx}`)
-                                    .class("oa-pg-logprob-chip")
-                                    .attrs({ title: formatLogprobTooltip(lp) })
-                                    .children(
-                                      h.span.class("oa-pg-logprob-tok").children(lp.token),
-                                      h.span
-                                        .class("oa-pg-logprob-prob")
-                                        .children(formatLogprobPct(lp.logprob))
-                                    )
-                                )
-                              )
-                            )
-                        : null,
-                      turn.text.length > 0 && !turnStreaming
-                        ? h.div
-                            .class("oa-pg-turn-actions")
-                            .attrs({ "data-testid": `pg-turn-actions-${turn.role}` })
-                            .children(
-                              CopyButton(h, {
-                                key: `pg-copy-${turn.id}`,
-                                props: {
-                                  copyValue: turn.text,
-                                  size: "2xs",
-                                  variant: "ghost",
-                                  color: "secondary",
-                                  uniform: true,
-                                  ariaLabel:
-                                    turn.role === "user"
-                                      ? "Copy user message"
-                                      : "Copy assistant message"
-                                }
-                              })
-                            )
-                        : null
+                      h.div.class("oa-pg-picker-option-text").children(
+                        h.span.class("oa-pg-picker-option-name").children(opt.name),
+                        h.span.class("oa-pg-picker-option-sub").children(opt.subtitle)
+                      ),
+                      selected ? h.span.class("oa-pg-picker-dot") : null
                     )
                 })
               )
-        ),
-
-        h.div.class("oa-pg-composer-wrap").children(
-          model.error != null
-            ? h.div.class("oa-pg-error-banner").attrs({ role: "alert", "data-testid": "pg-error" }).children(
-                h.span.class("oa-pg-error-text").children(model.error.message),
-                model.error.actionLabel !== undefined && model.error.actionHref !== undefined
-                  ? h.a
-                      .class("oa-pg-error-link")
-                      .attrs({ href: model.error.actionHref })
-                      .children(model.error.actionLabel)
-                  : null
-              )
-            : null,
-          !isCompletionsMode && attachments.length > 0
-            ? h.div
-                .class("oa-pg-attachments")
-                .attrs({ "data-testid": "pg-attachments" })
-                .children(
-                  ...attachments.map((att) =>
-                    h.div.key(att.id).class("oa-pg-attach-pill").children(
-                      h.img
-                        .class("oa-pg-attach-thumb")
-                        .attrs({ src: att.dataUrl, alt: att.name }),
-                      h.span.class("oa-pg-attach-name").children(att.name),
-                      handlers.onRemoveAttachment !== undefined
-                        ? h.button
-                            .class("oa-pg-attach-remove")
-                            .attrs({
-                              type: "button",
-                              "aria-label": "Remove image",
-                              "data-testid": `pg-attach-remove-${att.id}`
-                            })
-                            .on("click", () => handlers.onRemoveAttachment!(att.id))
-                            .children(Icon(h, { name: "x", size: 14 }))
-                        : null
-                    )
-                  )
-                )
-            : null,
-          h.div.class("oa-pg-composer").children(
-            !isCompletionsMode && handlers.onAttachFiles !== undefined
-              ? h.label
-                  .class("oa-pg-attach-btn")
-                  .attrs({
-                    "aria-label": "Attach image",
-                    "data-testid": "pg-attach-btn"
-                  })
-                  .children(
-                    Icon(h, { name: "plus", size: 14 }),
-                    h.input
-                      .class("oa-sr-only")
-                      .attrs({
-                        type: "file",
-                        accept: "image/" + "*",
-                        "aria-label": "Attach image",
-                        "data-testid": "pg-attach-input"
-                      })
-                      .prop("disabled", isStreaming)
-                      .value("")
-                      .on("change", ({ files }) =>
-                        files.length > 0 ? handlers.onAttachFiles!(files) : undefined
-                      )
-                  )
-              : null,
-            h.input
-              .class("oa-pg-composer-input")
-              .attrs({
-                type: "text",
-                placeholder: isCompletionsMode ? "Enter prompt..." : props.composerPlaceholder,
-                "aria-label": isCompletionsMode ? "Enter prompt" : props.composerPlaceholder,
-                "data-testid": "pg-composer-input"
-              })
-              .value(model.draft)
-              .on("input", ({ value }) => handlers.onSetDraft(value))
-              .on(
-                "keydown",
-                ({ key, composing }) => {
-                  if (composing || !canSend) return undefined
-                  if (key === "Enter") {
-                    return handlers.onSendPrompt(model.draft)
-                  }
-                  return undefined
-                },
-                { preventDefault: true }
-              ),
-            isStreaming && handlers.onStopStream !== undefined
-              ? h.button
-                  .class("oa-pg-stop-btn")
-                  .attrs({
-                    type: "button",
-                    "aria-label": "Stop generation",
-                    "data-testid": "pg-stop-btn"
-                  })
-                  .on("click", () => handlers.onStopStream!())
-                  .children(Icon(h, { name: "square", size: 14 }))
-              : h.button
-                  .class("oa-pg-send-btn")
-                  .attrs({
-                    type: "button",
-                    "aria-label": "Send prompt",
-                    "data-testid": "pg-send-btn"
-                  })
-                  .prop("disabled", !canSend)
-                  .on("click", () => handlers.onSendPrompt(model.draft))
-                  .children(Icon(h, { name: "arrow-up", size: 14 }))
-          ),
-          h.p.class("oa-pg-footer-note").children(props.footerNote)
-        )
+          : null
       ),
+      h.div.class("oa-pg-param-block").children(
+        h.div.class("oa-pg-param-head").children(
+          h.span.class("oa-pg-param-title").children("Plane")
+        ),
+        Select(h, {
+          key: "pg-plane",
+          props: {
+            value: activePlane,
+            size: "sm",
+            block: true,
+            ariaLabel: "Compute plane",
+            testId: "pg-plane-select",
+            items: PLAYGROUND_PLANE_OPTIONS.map((opt) => ({
+              value: opt.value,
+              label: opt.label
+            }))
+          },
+          onEmit: handlers.onSetPlane
+            ? { Picked: ({ value }) => handlers.onSetPlane!(value as PlaygroundPlane) }
+            : undefined
+        })
+      ),
+      h.dl.class("oa-pg-meta-grid").children(
+        h.div.class("oa-pg-meta-row").children(
+          h.dt.class("oa-pg-meta-key").children("Context"),
+          h.dd.class("oa-pg-meta-val").children(activeModel.context)
+        ),
+        h.div.class("oa-pg-meta-row").children(
+          h.dt.class("oa-pg-meta-key").children("Price"),
+          h.dd.class("oa-pg-meta-val").children(activeModel.price)
+        ),
+        h.div.class("oa-pg-meta-row").children(
+          h.dt.class("oa-pg-meta-key").children("Inputs"),
+          h.dd.class("oa-pg-meta-val").children(activeModel.inputs)
+        ),
+        h.div.class("oa-pg-meta-row").children(
+          h.dt.class("oa-pg-meta-key").children("Speed"),
+          h.dd.class("oa-pg-meta-val").children(activeModel.speed)
+        ),
+        h.div.class("oa-pg-meta-row").children(
+          h.dt.class("oa-pg-meta-key").children("Provider"),
+          h.dd.class("oa-pg-meta-val").children(activeModel.provider)
+        )
+      )
+    ),
 
-      model.rightOpen
-        ? h.aside.class("oa-pg-right").attrs({ "aria-label": "Model parameters" }).children(
-            h.div.class("oa-pg-right-section").children(
-              SegmentedControl(h, {
-                key: "pg-source-tab",
-                value: model.sourceTab,
-                size: "sm",
-                block: true,
-                ariaLabel: "Model source",
-                testId: "pg-source-tab",
-                options: [
-                  { value: "base", label: "Base model" },
-                  { value: "checkpoint", label: "Checkpoint" }
-                ],
-                onChange: (value) =>
-                  handlers.onSetSourceTab(value as "base" | "checkpoint")
-              }),
-              h.div.class("oa-pg-picker-wrap").children(
-                h.button
-                  .class("oa-pg-picker-trigger")
-                  .attrs({
-                    type: "button",
-                    "aria-expanded": model.modelMenuOpen ? "true" : "false",
-                    "data-testid": "pg-model-trigger"
-                  })
-                  .on("click", () => handlers.onToggleModelMenu())
-                  .children(
-                    h.span.class("oa-pg-picker-lead").children(
-                      Icon(h, { name: "cpu", size: 14 }),
-                      h.span.class("oa-pg-picker-name").children(activeModel.name)
-                    ),
-                    Icon(h, { name: "chevron-down", size: 14 })
-                  ),
-                model.modelMenuOpen
-                  ? h.div
-                      .class("oa-pg-picker-menu")
-                      .attrs({ role: "listbox", "data-testid": "pg-model-menu" })
-                      .children(
-                        ...visibleModels.map((opt) => {
-                          const selected = opt.id === activeModel.id
-                          return h.button
-                            .key(opt.id)
-                            .class("oa-pg-picker-option")
-                            .attrs({
-                              type: "button",
-                              role: "option",
-                              "aria-selected": selected ? "true" : "false",
-                              "data-selected": selected ? "true" : undefined,
-                              "data-testid": `pg-model-opt-${opt.id}`
-                            })
-                            .on("click", () => handlers.onSelectModel(opt.id))
-                            .children(
-                              h.div.class("oa-pg-picker-option-text").children(
-                                h.span.class("oa-pg-picker-option-name").children(opt.name),
-                                h.span.class("oa-pg-picker-option-sub").children(opt.subtitle)
-                              ),
-                              selected ? h.span.class("oa-pg-picker-dot") : null
-                            )
-                        })
-                      )
-                  : null
+    ...(isCompletionsMode
+      ? [
+          h.div.class("oa-pg-right-section").children(
+            h.div.class("oa-pg-param-block").children(
+              h.div.class("oa-pg-param-head").children(
+                h.span.class("oa-pg-param-title").children("Temperature"),
+                h.span.class("oa-pg-param-val").children(temperature.toFixed(1))
               ),
-              h.dl.class("oa-pg-meta-grid").children(
-                h.div.class("oa-pg-meta-row").children(
-                  h.dt.class("oa-pg-meta-key").children("Context"),
-                  h.dd.class("oa-pg-meta-val").children(activeModel.context)
+              h.input
+                .class("oa-pg-range")
+                .attrs({
+                  type: "range",
+                  min: "0",
+                  max: "2",
+                  step: "0.1",
+                  "aria-label": "Temperature",
+                  "data-testid": "pg-temperature-slider"
+                })
+                .value(temperature.toFixed(1))
+                .on("input", ({ value }) =>
+                  handlers.onSetTemperature
+                    ? handlers.onSetTemperature(Number(value))
+                    : undefined
                 ),
-                h.div.class("oa-pg-meta-row").children(
-                  h.dt.class("oa-pg-meta-key").children("Price"),
-                  h.dd.class("oa-pg-meta-val").children(activeModel.price)
+              h.div.class("oa-pg-ticks-ends").children(h.span("0.0"), h.span("2.0"))
+            ),
+
+            h.div.class("oa-pg-param-block").children(
+              h.div.class("oa-pg-param-head").children(
+                h.span.class("oa-pg-param-title").children("Top-p"),
+                h.span.class("oa-pg-param-val").children(topP.toFixed(2))
+              ),
+              h.input
+                .class("oa-pg-range")
+                .attrs({
+                  type: "range",
+                  min: "0.1",
+                  max: "1",
+                  step: "0.05",
+                  "aria-label": "Top-p",
+                  "data-testid": "pg-top-p-slider"
+                })
+                .value(topP.toFixed(2))
+                .on("input", ({ value }) =>
+                  handlers.onSetTopP ? handlers.onSetTopP(Number(value)) : undefined
                 ),
-                h.div.class("oa-pg-meta-row").children(
-                  h.dt.class("oa-pg-meta-key").children("Inputs"),
-                  h.dd.class("oa-pg-meta-val").children(activeModel.inputs)
-                ),
-                h.div.class("oa-pg-meta-row").children(
-                  h.dt.class("oa-pg-meta-key").children("Speed"),
-                  h.dd.class("oa-pg-meta-val").children(activeModel.speed)
-                ),
-                h.div.class("oa-pg-meta-row").children(
-                  h.dt.class("oa-pg-meta-key").children("Provider"),
-                  h.dd.class("oa-pg-meta-val").children(activeModel.provider)
+              h.div.class("oa-pg-ticks-ends").children(h.span("0.1"), h.span("1.0"))
+            ),
+
+            h.div.class("oa-pg-param-block").children(
+              h.div.class("oa-pg-param-head").children(
+                h.span.class("oa-pg-param-title").children("Max tokens"),
+                h.span.class("oa-pg-param-val").children(maxTok.label)
+              ),
+              h.input
+                .class("oa-pg-range")
+                .attrs({
+                  type: "range",
+                  min: "0",
+                  max: String(MAX_TOKEN_LEVELS.length - 1),
+                  step: "1",
+                  "aria-label": "Max tokens",
+                  "data-testid": "pg-max-tokens-slider"
+                })
+                .value(String(model.maxTokensLevel))
+                .on("input", ({ value }) => handlers.onSetMaxTokens(Number(value))),
+              h.div.class("oa-pg-ticks-ends").children(
+                h.span("Shorter"),
+                h.span("Auto")
+              )
+            )
+          ),
+
+          h.div.class("oa-pg-right-section").children(
+            h.div.class("oa-pg-param-block").children(
+              h.div.class("oa-pg-param-head").children(
+                h.span.class("oa-pg-param-title").children("Stop")
+              ),
+              h.input
+                .class("oa-pg-text-input")
+                .attrs({
+                  type: "text",
+                  placeholder: "Stop sequence",
+                  "aria-label": "Stop sequences",
+                  "data-testid": "pg-stop-input"
+                })
+                .value(stopSequences)
+                .on("input", ({ value }) =>
+                  handlers.onSetStopSequences
+                    ? handlers.onSetStopSequences(value)
+                    : undefined
+                )
+            )
+          ),
+
+          h.div.class("oa-pg-right-section oa-pg-switch-row").children(
+            h.div.class("oa-pg-switch-copy").children(
+              h.span.class("oa-pg-param-title").children("Logprobs"),
+              h.span.class("oa-pg-param-val").children(logprobsEnabled ? "5" : "0")
+            ),
+            Switch(h, {
+              checked: logprobsEnabled,
+              ariaLabel: "Logprobs",
+              testId: "pg-logprobs-switch",
+              onCheckedChange: (enabled) =>
+                handlers.onSetLogprobs ? handlers.onSetLogprobs(enabled) : undefined
+            })
+          )
+        ]
+      : [
+          h.div.class("oa-pg-right-section").children(
+            h.div.class("oa-pg-param-block").children(
+              h.div.class("oa-pg-param-head").children(
+                h.span.class("oa-pg-param-title").children("Reasoning effort"),
+                h.span.class("oa-pg-param-val").children(reasoning.numeric)
+              ),
+              h.input
+                .class("oa-pg-range")
+                .attrs({
+                  type: "range",
+                  min: "0",
+                  max: String(REASONING_LEVELS.length - 1),
+                  step: "1",
+                  "aria-label": "Reasoning effort",
+                  "data-testid": "pg-reasoning-slider"
+                })
+                .value(String(model.reasoningLevel))
+                .on("input", ({ value }) => handlers.onSetReasoning(Number(value))),
+              h.div.class("oa-pg-ticks").children(
+                ...REASONING_LEVELS.map((lvl, idx) =>
+                  h.button
+                    .key(lvl.label)
+                    .class("oa-pg-tick")
+                    .attrs({
+                      type: "button",
+                      "data-active": idx === model.reasoningLevel ? "true" : undefined
+                    })
+                    .on("click", () => handlers.onSetReasoning(idx))
+                    .children(lvl.label)
                 )
               )
             ),
 
-            ...(isCompletionsMode
-              ? [
-                  h.div.class("oa-pg-right-section").children(
-                    h.div.class("oa-pg-param-block").children(
-                      h.div.class("oa-pg-param-head").children(
-                        h.span.class("oa-pg-param-title").children("Temperature"),
-                        h.span.class("oa-pg-param-val").children(temperature.toFixed(1))
-                      ),
-                      h.input
-                        .class("oa-pg-range")
-                        .attrs({
-                          type: "range",
-                          min: "0",
-                          max: "2",
-                          step: "0.1",
-                          "aria-label": "Temperature",
-                          "data-testid": "pg-temperature-slider"
-                        })
-                        .value(temperature.toFixed(1))
-                        .on("input", ({ value }) =>
-                          handlers.onSetTemperature
-                            ? handlers.onSetTemperature(Number(value))
-                            : undefined
-                        ),
-                      h.div.class("oa-pg-ticks-ends").children(h.span("0.0"), h.span("2.0"))
-                    ),
+            h.div.class("oa-pg-param-block").children(
+              h.div.class("oa-pg-param-head").children(
+                h.span.class("oa-pg-param-title").children("Max tokens"),
+                h.span.class("oa-pg-param-val").children(maxTok.label)
+              ),
+              h.input
+                .class("oa-pg-range")
+                .attrs({
+                  type: "range",
+                  min: "0",
+                  max: String(MAX_TOKEN_LEVELS.length - 1),
+                  step: "1",
+                  "aria-label": "Max tokens",
+                  "data-testid": "pg-max-tokens-slider"
+                })
+                .value(String(model.maxTokensLevel))
+                .on("input", ({ value }) => handlers.onSetMaxTokens(Number(value))),
+              h.div.class("oa-pg-ticks-ends").children(
+                h.span("Shorter"),
+                h.span("Auto")
+              )
+            )
+          ),
 
-                    h.div.class("oa-pg-param-block").children(
-                      h.div.class("oa-pg-param-head").children(
-                        h.span.class("oa-pg-param-title").children("Top-p"),
-                        h.span.class("oa-pg-param-val").children(topP.toFixed(2))
-                      ),
-                      h.input
-                        .class("oa-pg-range")
-                        .attrs({
-                          type: "range",
-                          min: "0.1",
-                          max: "1",
-                          step: "0.05",
-                          "aria-label": "Top-p",
-                          "data-testid": "pg-top-p-slider"
-                        })
-                        .value(topP.toFixed(2))
-                        .on("input", ({ value }) =>
-                          handlers.onSetTopP ? handlers.onSetTopP(Number(value)) : undefined
-                        ),
-                      h.div.class("oa-pg-ticks-ends").children(h.span("0.1"), h.span("1.0"))
-                    ),
+          h.div.class("oa-pg-right-section oa-pg-switch-row").children(
+            h.div.class("oa-pg-switch-copy").children(
+              h.span.class("oa-pg-param-title").children("Web search")
+            ),
+            Switch(h, {
+              checked: model.webSearch,
+              ariaLabel: "Web search",
+              testId: "pg-web-search",
+              onCheckedChange: (enabled) => handlers.onSetWebSearch(enabled)
+            })
+          ),
 
-                    h.div.class("oa-pg-param-block").children(
-                      h.div.class("oa-pg-param-head").children(
-                        h.span.class("oa-pg-param-title").children("Max tokens"),
-                        h.span.class("oa-pg-param-val").children(maxTok.label)
-                      ),
-                      h.input
-                        .class("oa-pg-range")
-                        .attrs({
-                          type: "range",
-                          min: "0",
-                          max: String(MAX_TOKEN_LEVELS.length - 1),
-                          step: "1",
-                          "aria-label": "Max tokens",
-                          "data-testid": "pg-max-tokens-slider"
-                        })
-                        .value(String(model.maxTokensLevel))
-                        .on("input", ({ value }) => handlers.onSetMaxTokens(Number(value))),
-                      h.div.class("oa-pg-ticks-ends").children(
-                        h.span("Shorter"),
-                        h.span("Auto")
-                      )
-                    )
-                  ),
-
-                  h.div.class("oa-pg-right-section").children(
-                    h.div.class("oa-pg-param-block").children(
-                      h.div.class("oa-pg-param-head").children(
-                        h.span.class("oa-pg-param-title").children("Stop")
-                      ),
-                      h.input
-                        .class("oa-pg-text-input")
-                        .attrs({
-                          type: "text",
-                          placeholder: "Stop sequence",
-                          "aria-label": "Stop sequences",
-                          "data-testid": "pg-stop-input"
-                        })
-                        .value(stopSequences)
-                        .on("input", ({ value }) =>
-                          handlers.onSetStopSequences
-                            ? handlers.onSetStopSequences(value)
-                            : undefined
-                        )
-                    )
-                  ),
-
-                  h.div.class("oa-pg-right-section oa-pg-switch-row").children(
-                    h.div.class("oa-pg-switch-copy").children(
-                      h.span.class("oa-pg-param-title").children("Logprobs"),
-                      h.span.class("oa-pg-param-val").children(logprobsEnabled ? "5" : "0")
-                    ),
-                    Switch(h, {
-                      checked: logprobsEnabled,
-                      ariaLabel: "Logprobs",
-                      testId: "pg-logprobs-switch",
-                      onCheckedChange: (enabled) =>
-                        handlers.onSetLogprobs ? handlers.onSetLogprobs(enabled) : undefined
-                    })
-                  )
-                ]
-              : [
-                  h.div.class("oa-pg-right-section").children(
-                    h.div.class("oa-pg-param-block").children(
-                      h.div.class("oa-pg-param-head").children(
-                        h.span.class("oa-pg-param-title").children("Reasoning effort"),
-                        h.span.class("oa-pg-param-val").children(reasoning.numeric)
-                      ),
-                      h.input
-                        .class("oa-pg-range")
-                        .attrs({
-                          type: "range",
-                          min: "0",
-                          max: String(REASONING_LEVELS.length - 1),
-                          step: "1",
-                          "aria-label": "Reasoning effort",
-                          "data-testid": "pg-reasoning-slider"
-                        })
-                        .value(String(model.reasoningLevel))
-                        .on("input", ({ value }) => handlers.onSetReasoning(Number(value))),
-                      h.div.class("oa-pg-ticks").children(
-                        ...REASONING_LEVELS.map((lvl, idx) =>
-                          h.button
-                            .key(lvl.label)
-                            .class("oa-pg-tick")
-                            .attrs({
-                              type: "button",
-                              "data-active": idx === model.reasoningLevel ? "true" : undefined
-                            })
-                            .on("click", () => handlers.onSetReasoning(idx))
-                            .children(lvl.label)
-                        )
-                      )
-                    ),
-
-                    h.div.class("oa-pg-param-block").children(
-                      h.div.class("oa-pg-param-head").children(
-                        h.span.class("oa-pg-param-title").children("Max tokens"),
-                        h.span.class("oa-pg-param-val").children(maxTok.label)
-                      ),
-                      h.input
-                        .class("oa-pg-range")
-                        .attrs({
-                          type: "range",
-                          min: "0",
-                          max: String(MAX_TOKEN_LEVELS.length - 1),
-                          step: "1",
-                          "aria-label": "Max tokens",
-                          "data-testid": "pg-max-tokens-slider"
-                        })
-                        .value(String(model.maxTokensLevel))
-                        .on("input", ({ value }) => handlers.onSetMaxTokens(Number(value))),
-                      h.div.class("oa-pg-ticks-ends").children(
-                        h.span("Shorter"),
-                        h.span("Auto")
-                      )
-                    )
-                  ),
-
-                  h.div.class("oa-pg-right-section oa-pg-switch-row").children(
-                    h.div.class("oa-pg-switch-copy").children(
-                      h.span.class("oa-pg-param-title").children("Web search")
-                    ),
-                    Switch(h, {
-                      checked: model.webSearch,
-                      ariaLabel: "Web search",
-                      testId: "pg-web-search",
-                      onCheckedChange: (enabled) => handlers.onSetWebSearch(enabled)
-                    })
-                  ),
-
-                  h.div.class("oa-pg-right-section oa-pg-sys-section").children(
-                    h.div.class("oa-pg-param-head").children(
-                      h.span.class("oa-pg-param-title").children("System prompt"),
-                      h.span.class("oa-pg-param-val").children(`${model.systemPrompt.length} chars`)
-                    ),
-                    h.textarea
-                      .class("oa-pg-sys-textarea")
-                      .attrs({
-                        rows: "8",
-                        "aria-label": "System prompt",
-                        "data-testid": "pg-system-prompt"
-                      })
-                      .value(model.systemPrompt)
-                      .on("input", ({ value }) => handlers.onSetSystemPrompt(value))
-                  )
-                ])
+          h.div.class("oa-pg-right-section oa-pg-sys-section").children(
+            h.div.class("oa-pg-param-head").children(
+              h.span.class("oa-pg-param-title").children("System prompt"),
+              h.span.class("oa-pg-param-val").children(`${model.systemPrompt.length} chars`)
+            ),
+            h.textarea
+              .class("oa-pg-sys-textarea")
+              .attrs({
+                rows: "8",
+                "aria-label": "System prompt",
+                "data-testid": "pg-system-prompt"
+              })
+              .value(model.systemPrompt)
+              .on("input", ({ value }) => handlers.onSetSystemPrompt(value))
           )
-        : null
-    )
+        ])
+  ]
+
+  return PlatformConsoleShell(h, {
+    testId: "model-playground",
+    orgLabel: props.orgLabel,
+    orgHref: "/",
+    title: props.title,
+    titleNote: props.ephemeralNote,
+    leftOpen: model.leftOpen,
+    onToggleLeft: handlers.onToggleLeft,
+    leftToggleTestId: "pg-toggle-left",
+    rightOpen: model.rightOpen,
+    onToggleRight: handlers.onToggleRight,
+    rightToggleTestId: "pg-toggle-right",
+    mobileNavMode: "drawer",
+    navSections,
+    bottomLinks,
+    topbarRight: [
+      model.messages.length > 0
+        ? h.button
+            .class("oa-pg-top-btn")
+            .attrs({ type: "button", "data-testid": "pg-clear" })
+            .on("click", () => handlers.onClearChat())
+            .children(
+              Icon(h, { name: "rotate-ccw", size: 14 }),
+              h.span("Clear")
+            )
+        : null,
+      h.button
+        .class("oa-pg-top-btn")
+        .attrs({
+          type: "button",
+          "data-active": model.viewCodeOpen ? "true" : undefined,
+          "data-testid": "pg-view-code"
+        })
+        .on("click", () => handlers.onToggleViewCode())
+        .children(
+          Icon(h, { name: "code", size: 14 }),
+          h.span("View code")
+        )
+    ],
+    main: centerMain,
+    rightPanel: rightPanelContent,
+    rightPanelLabel: "Model parameters",
+    dataAttrs: {
+      "data-streaming": isStreaming ? "true" : "false",
+      "data-mode": activeMode,
+      "data-plane": activePlane
+    }
+  })
 }
 
 /**
@@ -1187,6 +1307,7 @@ export const ModelPlayground = Html.component({
     rightOpen: true,
     sourceTab: "base" as const,
     selectedModelId: $.props.models[0]?.id ?? "confidential/psionic-qwen4",
+    plane: "auto" as const,
     modelMenuOpen: false,
     reasoningLevel: 4,
     maxTokensLevel: 4,
@@ -1219,6 +1340,7 @@ export const ModelPlayground = Html.component({
         selectedModelId: id,
         modelMenuOpen: false
       }),
+    SetPlane: ($, { plane }) => $.evolve({ plane }),
     SetReasoning: ($, { level }) =>
       $.evolve({
         reasoningLevel: Math.max(0, Math.min(REASONING_LEVELS.length - 1, Math.round(level)))
@@ -1243,6 +1365,7 @@ export const ModelPlayground = Html.component({
         $.props.models.find((m) => m.id === $.model.selectedModelId) ?? $.props.models[0]!
       const reasoning = REASONING_LEVELS[$.model.reasoningLevel] ?? REASONING_LEVELS[4]!
       const reply = buildMockReply(clean, activeModel, $.model.reasoningLevel, $.model.webSearch)
+      const receipt = mockPlaneReceipt($.model.plane)
       const seq = $.model.messages.length
       return $.evolve({
         draft: "",
@@ -1256,6 +1379,7 @@ export const ModelPlayground = Html.component({
             text: reply.text,
             modelId: activeModel.id,
             speed: activeModel.speed,
+            ...receipt,
             reasoningLabel: activeModel.supportsReasoning ? reasoning.label : undefined,
             thinking: reply.thinking
           }
@@ -1276,6 +1400,7 @@ export const ModelPlayground = Html.component({
         onToggleModelMenu: () => PlaygroundMessage.ToggleModelMenu(),
         onSetSourceTab: (tab) => PlaygroundMessage.SetSourceTab({ tab }),
         onSelectModel: (id) => PlaygroundMessage.SelectModel({ id }),
+        onSetPlane: (plane) => PlaygroundMessage.SetPlane({ plane }),
         onSetReasoning: (level) => PlaygroundMessage.SetReasoning({ level }),
         onSetMaxTokens: (level) => PlaygroundMessage.SetMaxTokens({ level }),
         onSetWebSearch: (enabled) => PlaygroundMessage.SetWebSearch({ enabled }),

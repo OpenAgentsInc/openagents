@@ -104,9 +104,9 @@ export interface PirateFaceSwarmPyramidOptions<Msg> {
   readonly background?: string | undefined
   /** Label ink color. Defaults to `"var(--oa-ink-body)"`. */
   readonly textColor?: string | undefined
-  /** Label font family. Defaults to `"var(--oa-font-sans, system-ui, sans-serif)"`. */
+  /** Label font family. Defaults to `"var(--font-sans, 'Inter Variable', Inter, sans-serif)"`. */
   readonly font?: string | undefined
-  /** Label size in px. Defaults to `11`. */
+  /** Label size in px. Defaults to `12`. */
   readonly fontSize?: number | undefined
   /** Padding in px between the drawing (labels included) and container edge. Defaults to `44`. */
   readonly fitPadding?: number | undefined
@@ -159,8 +159,8 @@ export const PIRATEFACE_PYRAMID_DEFAULTS = {
   height: 540,
   background: "transparent",
   textColor: "var(--oa-ink-body)",
-  font: "var(--oa-font-sans, system-ui, sans-serif)",
-  fontSize: 11,
+  font: "var(--font-sans, 'Inter Variable', Inter, sans-serif)",
+  fontSize: 12,
   hoverFade: 0.15,
   fitPadding: 44,
   labelAngle: 45,

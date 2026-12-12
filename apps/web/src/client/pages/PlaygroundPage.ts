@@ -8,10 +8,14 @@ import {
   PlaygroundAttachmentSchema,
   PlaygroundErrorSchema,
   PlaygroundModelSchema,
+  PlaygroundPlaneSchema,
   PlaygroundTokenLogprobSchema,
   PlaygroundTurnSchema,
+  normalizePlaygroundPlane,
   parseStopSequences,
   type PlaygroundAttachment,
+  type PlaygroundModelSpec,
+  type PlaygroundPlane,
   type PlaygroundProps
 } from "@openagentsinc/ui/showcase"
 import playgroundContent from "../content/playground.json" with { type: "json" }
@@ -28,11 +32,50 @@ const PLAYGROUND_PROPS = playgroundContent as PlaygroundProps
 const MAX_PLAYGROUND_IMAGES = 4
 const MAX_PLAYGROUND_IMAGE_BYTES = 10 * 1024 * 1024
 
+export interface PlaygroundUrlHydration {
+  readonly sourceTab: "base" | "checkpoint"
+  readonly selectedModelId: string
+  readonly plane: PlaygroundPlane
+}
+
+/**
+ * Hydrates initial `/playground?model=<id>&tier=<plane>` query params so Forge
+ * deep links (`/playground?model=ckpt:<id>&tier=tee`) pre-select checkpoint & plane.
+ */
+export const parsePlaygroundUrlQuery = (
+  search: string,
+  models: ReadonlyArray<PlaygroundModelSpec>
+): PlaygroundUrlHydration => {
+  const defaultModelId = models[0]?.id ?? "confidential/psionic-qwen4"
+  const params = new URLSearchParams(search)
+  const rawModel = params.get("model")?.trim() ?? ""
+  const rawTier = params.get("tier") ?? params.get("plane")
+  const plane = normalizePlaygroundPlane(rawTier)
+
+  if (rawModel.length === 0) {
+    return { sourceTab: "base", selectedModelId: defaultModelId, plane }
+  }
+
+  const matched = models.find((m) => m.id === rawModel)
+  if (matched !== undefined) {
+    return { sourceTab: matched.source, selectedModelId: matched.id, plane }
+  }
+
+  if (rawModel.startsWith("ckpt:")) {
+    return { sourceTab: "checkpoint", selectedModelId: rawModel, plane }
+  }
+
+  return { sourceTab: "base", selectedModelId: rawModel, plane }
+}
+
 const PlaygroundPageModelSchema = Schema.Struct({
+  hydratedBrowser: Schema.Boolean,
+  isNarrowViewport: Schema.Boolean,
   leftOpen: Schema.Boolean,
   rightOpen: Schema.Boolean,
   sourceTab: Schema.Literals(["base", "checkpoint"]),
   selectedModelId: Schema.String,
+  plane: PlaygroundPlaneSchema,
   modelMenuOpen: Schema.Boolean,
   liveCheckpoints: Schema.Array(PlaygroundModelSchema),
   checkpointsLoaded: Schema.Boolean,
@@ -56,11 +99,16 @@ const PlaygroundPageModelSchema = Schema.Struct({
 })
 
 const PlaygroundPageMessage = UiSchema.TaggedEnum({
+  HydratedBrowser: {
+    search: Schema.String,
+    isNarrow: Schema.Boolean
+  },
   ToggleLeft: {},
   ToggleRight: {},
   ToggleModelMenu: {},
   SetSourceTab: { tab: Schema.Literals(["base", "checkpoint"]) },
   SelectModel: { id: Schema.String },
+  SetPlane: { plane: PlaygroundPlaneSchema },
   LoadedCheckpoints: { checkpoints: Schema.Array(PlaygroundModelSchema) },
   SetReasoning: { level: Schema.Number },
   SetMaxTokens: { level: Schema.Number },
@@ -85,7 +133,10 @@ const PlaygroundPageMessage = UiSchema.TaggedEnum({
   ReceivedHeaders: {
     runId: Schema.Number,
     backendId: Schema.optional(Schema.String),
-    tee: Schema.Boolean
+    tee: Schema.Boolean,
+    plane: Schema.optional(Schema.Number),
+    planeLabel: Schema.optional(Schema.String),
+    servedTier: Schema.optional(Schema.String)
   },
   ReceivedDelta: {
     runId: Schema.Number,
@@ -100,7 +151,10 @@ const PlaygroundPageMessage = UiSchema.TaggedEnum({
     ttftMs: Schema.optional(Schema.Number),
     tokensPerSec: Schema.optional(Schema.Number),
     backendId: Schema.optional(Schema.String),
-    tee: Schema.Boolean
+    tee: Schema.Boolean,
+    plane: Schema.optional(Schema.Number),
+    planeLabel: Schema.optional(Schema.String),
+    servedTier: Schema.optional(Schema.String)
   },
   FailedStream: {
     runId: Schema.Number,
@@ -112,19 +166,25 @@ const PlaygroundPageMessage = UiSchema.TaggedEnum({
 
 let attachSeq = 0
 
-const readFileAsDataUrl = (file: File): Promise<string> =>
-  new Promise((resolve, reject) => {
+const readFileAsDataUrl = (file: File): Effect.Effect<string, string> =>
+  Effect.callback<string, string>((resume) => {
     if (typeof FileReader === "undefined") {
-      reject(new Error("Image reader unavailable."))
+      resume(Effect.fail("Image reader unavailable."))
       return
     }
     const reader = new FileReader()
     reader.onload = () => {
-      if (typeof reader.result === "string") resolve(reader.result)
-      else reject(new Error("Could not read image."))
+      if (typeof reader.result === "string") {
+        resume(Effect.succeed(reader.result))
+      } else {
+        resume(Effect.fail("Could not read image."))
+      }
     }
-    reader.onerror = () => reject(new Error("Could not read image."))
+    reader.onerror = () => resume(Effect.fail("Could not read image."))
     reader.readAsDataURL(file)
+    return Effect.sync(() => {
+      reader.abort()
+    })
   })
 
 const ReadPlaygroundImagesCommand = Command.make(
@@ -137,7 +197,7 @@ const ReadPlaygroundImagesCommand = Command.make(
     mode: "queue"
   },
   ({ files, existingCount }) =>
-    Effect.promise(async () => {
+    Effect.gen(function* () {
       const remaining = Math.max(0, MAX_PLAYGROUND_IMAGES - existingCount)
       const picked = files.slice(0, remaining)
       const added: Array<PlaygroundAttachment> = []
@@ -151,17 +211,20 @@ const ReadPlaygroundImagesCommand = Command.make(
           errorMsg = "Images must be under 10 MB."
           continue
         }
-        try {
-          const dataUrl = await readFileAsDataUrl(file)
+        const readResult = yield* readFileAsDataUrl(file).pipe(
+          Effect.map((dataUrl) => ({ ok: true as const, dataUrl })),
+          Effect.catch((err) => Effect.succeed({ ok: false as const, err }))
+        )
+        if (readResult.ok) {
           attachSeq += 1
           added.push({
-            id: `img-${Date.now()}-${attachSeq}`,
+            id: `img-${attachSeq}`,
             name: file.name || "image.png",
             mimeType: file.type || "image/png",
-            dataUrl
+            dataUrl: readResult.dataUrl
           })
-        } catch (err) {
-          errorMsg = err instanceof Error ? err.message : "Failed to attach image."
+        } else {
+          errorMsg = readResult.err
         }
       }
       if (files.length > remaining && errorMsg === undefined) {
@@ -230,37 +293,64 @@ export const PlaygroundPage = Html.component({
   model: PlaygroundPageModelSchema,
   message: PlaygroundPageMessage
 }).make({
-  init: () => ({
-    leftOpen: true,
-    rightOpen: true,
-    sourceTab: "base" as const,
-    selectedModelId: PLAYGROUND_PROPS.models[0]?.id ?? "confidential/psionic-qwen4",
-    modelMenuOpen: false,
-    liveCheckpoints: [],
-    checkpointsLoaded: false,
-    reasoningLevel: 4,
-    maxTokensLevel: 4,
-    webSearch: false,
-    systemPrompt: PLAYGROUND_PROPS.defaultSystemPrompt,
-    temperature: 0.7,
-    topP: 0.95,
-    stopSequences: "",
-    logprobsEnabled: false,
-    attachments: [],
-    draft: "",
-    viewCodeOpen: false,
-    codeLang: "ts" as const,
-    messages: [],
-    streaming: false,
-    activeRunId: 0,
-    activeAssistantId: null,
-    error: null
-  }),
+  init: () => {
+    const isNarrowViewport =
+      typeof window !== "undefined" && window.innerWidth <= 960
+    const hydrated = parsePlaygroundUrlQuery(
+      typeof window !== "undefined" ? window.location.search : "",
+      PLAYGROUND_PROPS.models
+    )
+    return {
+      hydratedBrowser: false,
+      isNarrowViewport,
+      leftOpen: !isNarrowViewport,
+      rightOpen: !isNarrowViewport,
+      sourceTab: hydrated.sourceTab,
+      selectedModelId: hydrated.selectedModelId,
+      plane: hydrated.plane,
+      modelMenuOpen: false,
+      liveCheckpoints: [],
+      checkpointsLoaded: false,
+      reasoningLevel: 4,
+      maxTokensLevel: 4,
+      webSearch: false,
+      systemPrompt: PLAYGROUND_PROPS.defaultSystemPrompt,
+      temperature: 0.7,
+      topP: 0.95,
+      stopSequences: "",
+      logprobsEnabled: false,
+      attachments: [],
+      draft: "",
+      viewCodeOpen: false,
+      codeLang: "ts" as const,
+      messages: [],
+      streaming: false,
+      activeRunId: 0,
+      activeAssistantId: null,
+      error: null
+    }
+  },
   subscriptions: ({ model }) => {
     if (typeof window === "undefined") {
       return []
     }
     const subs: Array<Subscription.Subscription<typeof PlaygroundPageMessage.Type>> = []
+
+    if (!model.hydratedBrowser) {
+      subs.push(
+        Subscription.make(
+          "playground/hydrate-browser",
+          Stream.fromEffect(
+            Effect.sync(() =>
+              PlaygroundPageMessage.HydratedBrowser({
+                search: window.location.search,
+                isNarrow: window.innerWidth <= 960
+              })
+            )
+          )
+        )
+      )
+    }
 
     if (!model.checkpointsLoaded) {
       subs.push(
@@ -289,6 +379,7 @@ export const PlaygroundPage = Html.component({
         activeModel.mode === "completions"
           ? streamPlaygroundCompletions({
               model: activeModel.id,
+              plane: model.plane,
               prompt: buildRawCompletionPrompt(model.messages, model.activeAssistantId),
               temperature: model.temperature,
               topP: model.topP,
@@ -298,6 +389,7 @@ export const PlaygroundPage = Html.component({
             })
           : streamPlaygroundChat({
               model: activeModel.id,
+              plane: model.plane,
               messages: buildOutgoingMessages(
                 model.systemPrompt,
                 model.messages,
@@ -317,7 +409,10 @@ export const PlaygroundPage = Html.component({
                 return PlaygroundPageMessage.ReceivedHeaders({
                   runId,
                   backendId: ev.backendId,
-                  tee: ev.tee
+                  tee: ev.tee,
+                  plane: ev.plane,
+                  planeLabel: ev.planeLabel,
+                  servedTier: ev.servedTier
                 })
               }
               if (ev._tag === "Delta") {
@@ -336,7 +431,10 @@ export const PlaygroundPage = Html.component({
                   ttftMs: ev.ttftMs,
                   tokensPerSec: ev.tokensPerSec,
                   backendId: ev.backendId,
-                  tee: ev.tee
+                  tee: ev.tee,
+                  plane: ev.plane,
+                  planeLabel: ev.planeLabel,
+                  servedTier: ev.servedTier
                 })
               }
               return PlaygroundPageMessage.FailedStream({
@@ -354,8 +452,37 @@ export const PlaygroundPage = Html.component({
     return subs
   },
   update: {
-    ToggleLeft: ($) => $.evolve({ leftOpen: !$.model.leftOpen }),
-    ToggleRight: ($) => $.evolve({ rightOpen: !$.model.rightOpen }),
+    HydratedBrowser: ($, { search, isNarrow }) => {
+      const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, $.model.liveCheckpoints)
+      const params = new URLSearchParams(search)
+      const hasModelParam = (params.get("model")?.trim() ?? "").length > 0
+      const hasTierParam =
+        ((params.get("tier") ?? params.get("plane"))?.trim() ?? "").length > 0
+      const hydrated = parsePlaygroundUrlQuery(search, allModels)
+      return $.evolve({
+        hydratedBrowser: true,
+        isNarrowViewport: isNarrow,
+        ...(isNarrow ? { leftOpen: false, rightOpen: false } : {}),
+        ...(hasModelParam
+          ? { sourceTab: hydrated.sourceTab, selectedModelId: hydrated.selectedModelId }
+          : {}),
+        ...(hasTierParam ? { plane: hydrated.plane } : {})
+      })
+    },
+    ToggleLeft: ($) => {
+      const nextLeft = !$.model.leftOpen
+      return $.evolve({
+        leftOpen: nextLeft,
+        ...(nextLeft && $.model.isNarrowViewport ? { rightOpen: false } : {})
+      })
+    },
+    ToggleRight: ($) => {
+      const nextRight = !$.model.rightOpen
+      return $.evolve({
+        rightOpen: nextRight,
+        ...(nextRight && $.model.isNarrowViewport ? { leftOpen: false } : {})
+      })
+    },
     ToggleModelMenu: ($) => $.evolve({ modelMenuOpen: !$.model.modelMenuOpen }),
     SetSourceTab: ($, { tab }) => {
       const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, $.model.liveCheckpoints)
@@ -373,11 +500,19 @@ export const PlaygroundPage = Html.component({
         modelMenuOpen: false,
         error: null
       }),
-    LoadedCheckpoints: ($, { checkpoints }) =>
+    SetPlane: ($, { plane }) =>
       $.evolve({
-        liveCheckpoints: [...checkpoints],
-        checkpointsLoaded: true
+        plane,
+        error: null
       }),
+    LoadedCheckpoints: ($, { checkpoints }) => {
+      const matched = checkpoints.find((c) => c.id === $.model.selectedModelId)
+      return $.evolve({
+        liveCheckpoints: [...checkpoints],
+        checkpointsLoaded: true,
+        ...(matched !== undefined ? { sourceTab: "checkpoint" as const } : {})
+      })
+    },
     SetReasoning: ($, { level }) =>
       $.evolve({
         reasoningLevel: Math.max(
@@ -487,7 +622,7 @@ export const PlaygroundPage = Html.component({
       }),
     ToggleViewCode: ($) => $.evolve({ viewCodeOpen: !$.model.viewCodeOpen }),
     SetCodeLang: ($, { lang }) => $.evolve({ codeLang: lang }),
-    ReceivedHeaders: ($, { runId, backendId, tee }) => {
+    ReceivedHeaders: ($, { runId, backendId, tee, plane, planeLabel, servedTier }) => {
       if (runId !== $.model.activeRunId || $.model.activeAssistantId === null) return $.model
       return $.evolve({
         messages: $.model.messages.map((turn) =>
@@ -495,6 +630,9 @@ export const PlaygroundPage = Html.component({
             ? {
                 ...turn,
                 ...(backendId !== undefined ? { backendId } : {}),
+                ...(plane !== undefined ? { plane } : {}),
+                ...(planeLabel !== undefined ? { planeLabel } : {}),
+                ...(servedTier !== undefined ? { servedTier } : {}),
                 tee
               }
             : turn
@@ -524,7 +662,7 @@ export const PlaygroundPage = Html.component({
         )
       })
     },
-    CompletedStream: ($, { runId, ttftMs, tokensPerSec, backendId, tee }) => {
+    CompletedStream: ($, { runId, ttftMs, tokensPerSec, backendId, tee, plane, planeLabel, servedTier }) => {
       if (runId !== $.model.activeRunId) return $.model
       const ttftLabel = formatTtft(ttftMs)
       return $.evolve({
@@ -537,6 +675,9 @@ export const PlaygroundPage = Html.component({
                 streaming: false,
                 tee: turn.tee === true || tee,
                 ...(backendId !== undefined ? { backendId } : {}),
+                ...(plane !== undefined ? { plane } : {}),
+                ...(planeLabel !== undefined ? { planeLabel } : {}),
+                ...(servedTier !== undefined ? { servedTier } : {}),
                 ...(ttftLabel !== undefined ? { ttftLabel } : {}),
                 ...(tokensPerSec !== undefined ? { speed: `${tokensPerSec} tok/s` } : {})
               }
@@ -583,6 +724,7 @@ export const PlaygroundPage = Html.component({
         onToggleModelMenu: () => PlaygroundPageMessage.ToggleModelMenu(),
         onSetSourceTab: (tab) => PlaygroundPageMessage.SetSourceTab({ tab }),
         onSelectModel: (id) => PlaygroundPageMessage.SelectModel({ id }),
+        onSetPlane: (plane) => PlaygroundPageMessage.SetPlane({ plane }),
         onSetReasoning: (level) => PlaygroundPageMessage.SetReasoning({ level }),
         onSetMaxTokens: (level) => PlaygroundPageMessage.SetMaxTokens({ level }),
         onSetWebSearch: (enabled) => PlaygroundPageMessage.SetWebSearch({ enabled }),

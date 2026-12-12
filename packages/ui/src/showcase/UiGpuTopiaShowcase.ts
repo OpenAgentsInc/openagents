@@ -421,6 +421,8 @@ export const UiGpuTopiaShowcaseProps = Schema.Struct({
 export type UiGpuTopiaShowcaseProps = typeof UiGpuTopiaShowcaseProps.Type
 
 const UiGpuTopiaShowcaseModel = Schema.Struct({
+  leftOpen: Schema.Boolean,
+  nextSeq: Schema.Number,
   tab: ShowcaseTab,
   meshSubView: MeshSubView,
   earning: Schema.Boolean,
@@ -463,6 +465,7 @@ const UiGpuTopiaShowcaseModel = Schema.Struct({
 })
 
 const UiGpuTopiaShowcaseMessage = UiSchema.TaggedEnum({
+  ToggleLeft: {},
   SetTab: { tab: ShowcaseTab },
   SetMeshSubView: { sub: MeshSubView },
   ToggleEarning: {},
@@ -507,6 +510,8 @@ export const UiGpuTopiaShowcase = Html.component({
   message: UiGpuTopiaShowcaseMessage
 }).make({
   init: ({ props }) => ({
+    leftOpen: true,
+    nextSeq: 1,
     tab: normalizeTab(props.initialTab),
     meshSubView: "graph" as const,
     earning: true,
@@ -544,6 +549,7 @@ export const UiGpuTopiaShowcase = Html.component({
     notice: null
   }),
   update: {
+    ToggleLeft: ($) => $.evolve({ leftOpen: !$.model.leftOpen }),
     SetTab: ($, { tab }) => $.evolve({ tab, notice: null }),
     SetMeshSubView: ($, { sub }) => $.evolve({ meshSubView: sub, notice: null }),
     ToggleEarning: ($) => {
@@ -556,12 +562,14 @@ export const UiGpuTopiaShowcase = Html.component({
     ClaimRewards: ($) => {
       if ($.model.claimableCents <= 0) return $.model
       const claimed = $.model.claimableCents
+      const seq = $.model.nextSeq
       return $.evolve({
+        nextSeq: seq + 1,
         balanceCents: $.model.balanceCents + claimed,
         claimableCents: 0,
         ledger: [
           {
-            id: `led-claim-${Date.now()}`,
+            id: `led-claim-${seq}`,
             label: "Reward claim",
             detail: "Verified XP credit grant",
             amount: `+${formatMeshUsd(claimed)}`,
@@ -643,7 +651,8 @@ export const UiGpuTopiaShowcase = Html.component({
     SetNewJobMode: ($, { mode }) => $.evolve({ newJobMode: mode }),
     CreateForgeJob: ($) => {
       const clean = $.model.newJobName.trim() || "custom-mesh-adapter"
-      const id = `ft_${Date.now().toString(36).slice(-5)}`
+      const seq = $.model.nextSeq
+      const id = `ft_${seq.toString(36).padStart(5, "0")}`
       const job: ForgeJobItem = {
         id,
         name: clean,
@@ -656,6 +665,7 @@ export const UiGpuTopiaShowcase = Html.component({
         manifest: `${clean}.psig`
       }
       return $.evolve({
+        nextSeq: seq + 1,
         forgeJobs: [job, ...$.model.forgeJobs],
         selectedJobId: id,
         newJobOpen: false,
@@ -664,25 +674,29 @@ export const UiGpuTopiaShowcase = Html.component({
       })
     },
     CreateApiKey: ($) => {
-      const suffix = Math.random().toString(16).slice(2, 10)
+      const seq = $.model.nextSeq
+      const suffix = seq.toString(16).padStart(8, "0")
       const secret = `oa_live_${suffix}c2b91e7a03d65f19c4b82e0d7`
       const nextKey: ApiKeyState = {
-        id: `key-${Date.now().toString(36)}`,
+        id: `key-${seq.toString(36)}`,
         label: `Mesh key ${$.model.apiKeys.length + 1}`,
         prefix: secret.slice(0, 14),
         minTier: $.model.apiMinTier,
         lastUsedLabel: "Just now"
       }
       return $.evolve({
+        nextSeq: seq + 1,
         apiKeys: [nextKey, ...$.model.apiKeys],
         newlyMintedSecret: secret,
         notice: "Created secret key."
       })
     },
     RotateApiKey: ($, { id }) => {
-      const suffix = Math.random().toString(16).slice(2, 10)
+      const seq = $.model.nextSeq
+      const suffix = seq.toString(16).padStart(8, "0")
       const secret = `oa_live_${suffix}c2b91e7a03d65f19c4b82e0d7`
       return $.evolve({
+        nextSeq: seq + 1,
         apiKeys: $.model.apiKeys.map((k) =>
           k.id === id ? { ...k, prefix: secret.slice(0, 14), lastUsedLabel: "Just now" } : k
         ),
@@ -698,12 +712,14 @@ export const UiGpuTopiaShowcase = Html.component({
     DismissNewSecret: ($) => $.evolve({ newlyMintedSecret: null }),
     SetApiMinTier: ($, { value }) =>
       $.evolve({ apiMinTier: value, notice: "Updated minimum privacy tier." }),
-    AddCredits: ($, { cents }) =>
-      $.evolve({
+    AddCredits: ($, { cents }) => {
+      const seq = $.model.nextSeq
+      return $.evolve({
+        nextSeq: seq + 1,
         balanceCents: $.model.balanceCents + cents,
         ledger: [
           {
-            id: `led-topup-${Date.now()}`,
+            id: `led-topup-${seq}`,
             label: "Card top-up",
             detail: "Visa •••• 4242",
             amount: `+${formatMeshUsd(cents)}`,
@@ -712,7 +728,8 @@ export const UiGpuTopiaShowcase = Html.component({
           ...$.model.ledger
         ],
         notice: `Added ${formatMeshUsd(cents)} to credits.`
-      }),
+      })
+    },
     DismissNotice: ($) => $.evolve({ notice: null })
   },
   view: (h, model) => {
@@ -721,6 +738,8 @@ export const UiGpuTopiaShowcase = Html.component({
     return MeshWorkspaceView(h, {
       testId: "ui-gputopia-showcase",
       authenticated: true,
+      leftOpen: model.leftOpen,
+      onToggleLeft: UiGpuTopiaShowcaseMessage.ToggleLeft(),
       tab: model.tab,
       onTabChange: (tab) =>
         UiGpuTopiaShowcaseMessage.SetTab({

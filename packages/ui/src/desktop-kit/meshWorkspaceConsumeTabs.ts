@@ -35,7 +35,7 @@ export const renderPlaygroundView = <Msg>(
   const pg = options.playground
   if (pg === undefined) {
     return h.div
-      .style({ maxWidth: "640px", width: "100%", margin: "0 auto", padding: "32px 24px" })
+      .class("oa-mc-column--empty")
       .children(emptyRow(h, "mesh-playground-empty", "Playground unavailable"))
   }
 
@@ -51,229 +51,161 @@ export const renderPlaygroundView = <Msg>(
   const hasOutput = pg.output.trim().length > 0
 
   return h.div
+    .class("oa-mc-split")
     .attrs({ "data-testid": "mesh-tab-playground" })
-    .style({
-      maxWidth: "1080px",
-      width: "100%",
-      margin: "0 auto",
-      padding: "24px",
-      display: "flex",
-      flexWrap: "wrap",
-      gap: "24px",
-      alignItems: "flex-start"
-    })
     .children(
-      h.div
-        .style({
-          flex: "999 1 360px",
-          minWidth: "0",
-          display: "flex",
-          flexDirection: "column",
-          gap: "16px"
-        })
-        .children(
-          h.div
-            .style({
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "12px",
-              flexWrap: "wrap"
-            })
-            .children(
-              InlinePair(h, {
-                primary: modelLabel,
-                muted: meshPrivacyTierLabel(pg.tier),
-                separator: "·",
-                size: "body"
-              }),
-              h.div.style({ display: "flex", gap: "8px" }).children(
-                Button(h, {
-                  size: "sm",
-                  variant: "ghost",
-                  color: "secondary",
-                  onClick: pg.onToggleCode,
-                  attrs: { "data-testid": "mesh-playground-code-toggle" },
-                  children: pg.codeOpen ? "Hide code" : "Code"
-                }),
-                Button(h, {
-                  size: "sm",
-                  variant: "solid",
-                  color: "primary",
-                  loading: isRunning,
-                  disabled: isRunning || pg.prompt.trim().length === 0,
-                  onClick: pg.onRun,
-                  attrs: { "data-testid": "mesh-playground-run" },
-                  children: "Run"
-                })
-              )
-            ),
-          Textarea(h, {
-            value: pg.prompt,
-            rows: 5,
-            disabled: isRunning,
-            placeholder: "Enter prompt...",
-            attrs: { "aria-label": "Prompt", "data-testid": "mesh-playground-prompt" },
-            onInput: pg.onPromptChange
+      h.div.class("oa-mc-pg-primary").children(
+        h.div.class("oa-mc-toolbar").children(
+          InlinePair(h, {
+            primary: modelLabel,
+            muted: meshPrivacyTierLabel(pg.tier),
+            separator: "·",
+            size: "body"
           }),
-          h.div
-            .attrs({ "data-testid": "mesh-playground-output" })
-            .style({
-              background: "var(--oa-surface-1)",
-              border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
-              borderRadius: "12px",
-              padding: "16px",
-              display: "flex",
-              flexDirection: "column",
-              gap: "12px"
+          h.div.class("oa-mc-actions").children(
+            Button(h, {
+              size: "sm",
+              variant: "ghost",
+              color: "secondary",
+              onClick: pg.onToggleCode,
+              attrs: { "data-testid": "mesh-playground-code-toggle" },
+              children: pg.codeOpen ? "Hide code" : "Code"
+            }),
+            Button(h, {
+              size: "sm",
+              variant: "solid",
+              color: "primary",
+              loading: isRunning,
+              disabled: isRunning || pg.prompt.trim().length === 0,
+              onClick: pg.onRun,
+              attrs: { "data-testid": "mesh-playground-run" },
+              children: "Run"
             })
-            .children(
-              h.div.style({ display: "flex", alignItems: "center", gap: "8px" }).children(
-                RingGlyph(h, {
-                  state: isRunning
-                    ? "working"
-                    : hasError
-                      ? "semantic"
-                      : hasOutput
-                        ? "semantic"
-                        : "idle",
-                  tone: hasError ? "alert" : "ok",
-                  size: 10,
-                  decorative: true
-                }),
-                InlinePair(h, {
-                  primary: isRunning
-                    ? "Streaming"
-                    : hasError
-                      ? "Run failed"
-                      : hasOutput
-                        ? "Verified response"
-                        : "Output",
-                  muted: isRunning
-                    ? (pg.telemetrySummary ?? "Live turn")
-                    : hasError
-                      ? pg.error!
-                      : hasOutput
-                        ? (pg.telemetrySummary ?? "Completed")
-                        : "Ready",
-                  separator: "·"
-                })
-              ),
-              hasOutput
-                ? h.p
-                    .style({
-                      margin: "0",
-                      fontSize: "14px",
-                      lineHeight: "22px",
-                      whiteSpace: "pre-wrap",
-                      color: "var(--oa-ink-body)"
-                    })
-                    .children(pg.output)
-                : isRunning
-                  ? h.div
-                      .attrs({ "data-testid": "mesh-playground-skeleton" })
-                      .style({
-                        height: "16px",
-                        width: "60%",
-                        borderRadius: "8px",
-                        background: "var(--oa-surface-2)"
-                      })
-                  : !hasError
-                    ? h.span
-                        .style({
-                          fontSize: "13px",
-                          color: "var(--oa-ink-muted)"
-                        })
-                        .children("Run a prompt")
-                    : null
-            ),
-          pg.codeOpen
-            ? CodeBlock(h, {
-                language: "bash",
-                code: curlSnippet,
-                keyPrefix: "pg-curl"
-              })
-            : null
+          )
         ),
-      h.div
-        .style({
-          flex: "1 0 260px",
-          minWidth: "0",
-          maxWidth: "100%",
-          background: "var(--oa-surface-0)",
-          border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
-          borderRadius: "12px",
-          padding: "16px",
-          display: "flex",
-          flexDirection: "column",
-          gap: "16px"
-        })
-        .children(
-          h.div.style({ display: "flex", flexDirection: "column", gap: "6px" }).children(
-            h.span
-              .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
-              .children("Model"),
-            Select(h, {
-              key: "pg-model",
-              props: {
-                value: pg.model,
-                size: "sm",
-                block: true,
-                ariaLabel: "Model",
-                testId: "mesh-playground-model",
-                items: pg.models
-              },
-              onEmit: pg.onModelChange
-                ? { Picked: ({ value }) => pg.onModelChange!(value) }
-                : undefined
-            })
+        Textarea(h, {
+          value: pg.prompt,
+          rows: 5,
+          disabled: isRunning,
+          placeholder: "Enter prompt...",
+          attrs: { "aria-label": "Prompt", "data-testid": "mesh-playground-prompt" },
+          onInput: pg.onPromptChange
+        }),
+        h.div
+          .class("oa-mc-pg-output")
+          .attrs({ "data-testid": "mesh-playground-output" })
+          .children(
+            h.div.class("oa-mc-row-lead oa-mc-row-lead--sm").children(
+              RingGlyph(h, {
+                state: isRunning
+                  ? "working"
+                  : hasError
+                    ? "semantic"
+                    : hasOutput
+                      ? "semantic"
+                      : "idle",
+                tone: hasError ? "alert" : "ok",
+                size: 10,
+                decorative: true
+              }),
+              InlinePair(h, {
+                primary: isRunning
+                  ? "Streaming"
+                  : hasError
+                    ? "Run failed"
+                    : hasOutput
+                      ? "Verified response"
+                      : "Output",
+                muted: isRunning
+                  ? (pg.telemetrySummary ?? "Live turn")
+                  : hasError
+                    ? pg.error!
+                    : hasOutput
+                      ? (pg.telemetrySummary ?? "Completed")
+                      : "Ready",
+                separator: "·"
+              })
+            ),
+            hasOutput
+              ? h.p.class("oa-mc-pg-output-text").children(pg.output)
+              : isRunning
+                ? h.div
+                    .class("oa-mc-pg-skeleton")
+                    .attrs({ "data-testid": "mesh-playground-skeleton" })
+                : !hasError
+                  ? h.span.class("oa-mc-pg-empty-hint").children("Run a prompt")
+                  : null
           ),
-          h.div.style({ display: "flex", flexDirection: "column", gap: "6px" }).children(
-            h.span
-              .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
-              .children("Privacy tier"),
-            Select(h, {
-              key: "pg-tier",
-              props: {
-                value: pg.tier,
-                size: "sm",
-                block: true,
-                ariaLabel: "Privacy tier",
-                testId: "mesh-playground-tier",
-                items: [
-                  { value: "auto", label: "Auto mesh" },
-                  { value: "private", label: "Private fleet" },
-                  { value: "hardened-os", label: "Tier 2 · Hardened OS" },
-                  { value: "bare-metal", label: "Tier 3 · Bare metal" },
-                  { value: "tee", label: "Tier 4 · Confidential GPU" }
-                ]
-              },
-              onEmit: pg.onTierChange
-                ? { Picked: ({ value }) => pg.onTierChange!(value as MeshPrivacyTier) }
-                : undefined
+        pg.codeOpen
+          ? CodeBlock(h, {
+              language: "bash",
+              code: curlSnippet,
+              keyPrefix: "pg-curl"
             })
-          ),
-          Slider(h, {
-            key: "pg-temp",
-            label: "Temperature",
-            value: pg.temperature,
-            min: 0,
-            max: 1.5,
-            step: 0.1,
-            testId: "mesh-playground-temperature",
-            onChange: (value) => pg.onTemperatureChange?.(value)
-          }),
-          Slider(h, {
-            key: "pg-max-tokens",
-            label: "Max tokens",
-            value: pg.maxTokens,
-            min: 128,
-            max: 4096,
-            step: 128,
-            testId: "mesh-playground-max-tokens",
-            onChange: (value) => pg.onMaxTokensChange?.(value)
+          : null
+      ),
+      h.div.class("oa-mc-pg-panel").children(
+        h.div.class("oa-mc-field").children(
+          h.span.class("oa-mc-field-label").children("Model"),
+          Select(h, {
+            key: "pg-model",
+            props: {
+              value: pg.model,
+              size: "sm",
+              block: true,
+              ariaLabel: "Model",
+              testId: "mesh-playground-model",
+              items: pg.models
+            },
+            onEmit: pg.onModelChange
+              ? { Picked: ({ value }) => pg.onModelChange!(value) }
+              : undefined
           })
-        )
+        ),
+        h.div.class("oa-mc-field").children(
+          h.span.class("oa-mc-field-label").children("Privacy tier"),
+          Select(h, {
+            key: "pg-tier",
+            props: {
+              value: pg.tier,
+              size: "sm",
+              block: true,
+              ariaLabel: "Privacy tier",
+              testId: "mesh-playground-tier",
+              items: [
+                { value: "auto", label: "Auto mesh" },
+                { value: "private", label: "Private fleet" },
+                { value: "hardened-os", label: "Tier 2 · Hardened OS" },
+                { value: "bare-metal", label: "Tier 3 · Bare metal" },
+                { value: "tee", label: "Tier 4 · Confidential GPU" }
+              ]
+            },
+            onEmit: pg.onTierChange
+              ? { Picked: ({ value }) => pg.onTierChange!(value as MeshPrivacyTier) }
+              : undefined
+          })
+        ),
+        Slider(h, {
+          key: "pg-temp",
+          label: "Temperature",
+          value: pg.temperature,
+          min: 0,
+          max: 1.5,
+          step: 0.1,
+          testId: "mesh-playground-temperature",
+          onChange: (value) => pg.onTemperatureChange?.(value)
+        }),
+        Slider(h, {
+          key: "pg-max-tokens",
+          label: "Max tokens",
+          value: pg.maxTokens,
+          min: 128,
+          max: 4096,
+          step: 128,
+          testId: "mesh-playground-max-tokens",
+          onChange: (value) => pg.onMaxTokensChange?.(value)
+        })
+      )
     )
 }
 
@@ -284,7 +216,7 @@ export const renderForgeView = <Msg>(
   const forge = options.forge
   if (forge === undefined) {
     return h.div
-      .style({ maxWidth: "640px", width: "100%", margin: "0 auto", padding: "32px 24px" })
+      .class("oa-mc-column--empty")
       .children(emptyRow(h, "mesh-forge-empty", "No forge jobs"))
   }
 
@@ -297,64 +229,39 @@ export const renderForgeView = <Msg>(
   const selected = filtered.find((j) => j.id === forge.selectedJobId) ?? filtered[0]
 
   return h.div
+    .class("oa-mc-wide")
     .attrs({ "data-testid": "mesh-tab-forge" })
-    .style({
-      maxWidth: "980px",
-      width: "100%",
-      margin: "0 auto",
-      padding: "24px",
-      display: "flex",
-      flexDirection: "column",
-      gap: "20px"
-    })
     .children(
-      h.div
-        .style({
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-          flexWrap: "wrap"
+      h.div.class("oa-mc-toolbar").children(
+        SegmentedControl(h, {
+          key: "forge-filter",
+          value: forge.filter,
+          size: "sm",
+          ariaLabel: "Job status filter",
+          testId: "mesh-forge-filter",
+          options: [
+            { value: "all", label: "All" },
+            { value: "running", label: "Running" },
+            { value: "done", label: "Done" },
+            { value: "failed", label: "Failed" }
+          ],
+          onChange: (value) => forge.onFilterChange?.(value as MeshForgeFilter)
+        }),
+        Button(h, {
+          size: "sm",
+          variant: forge.newJobOpen ? "ghost" : "solid",
+          color: forge.newJobOpen ? "secondary" : "primary",
+          onClick: forge.onToggleNewJob,
+          attrs: { "data-testid": "mesh-forge-new-toggle" },
+          children: forge.newJobOpen ? "Cancel" : "New job"
         })
-        .children(
-          SegmentedControl(h, {
-            key: "forge-filter",
-            value: forge.filter,
-            size: "sm",
-            ariaLabel: "Job status filter",
-            testId: "mesh-forge-filter",
-            options: [
-              { value: "all", label: "All" },
-              { value: "running", label: "Running" },
-              { value: "done", label: "Done" },
-              { value: "failed", label: "Failed" }
-            ],
-            onChange: (value) => forge.onFilterChange?.(value as MeshForgeFilter)
-          }),
-          Button(h, {
-            size: "sm",
-            variant: forge.newJobOpen ? "ghost" : "solid",
-            color: forge.newJobOpen ? "secondary" : "primary",
-            onClick: forge.onToggleNewJob,
-            attrs: { "data-testid": "mesh-forge-new-toggle" },
-            children: forge.newJobOpen ? "Cancel" : "New job"
-          })
-        ),
+      ),
       forge.newJobOpen
         ? h.div
+            .class("oa-mc-forge-form")
             .attrs({ "data-testid": "mesh-forge-new-form" })
-            .style({
-              background: "var(--oa-surface-1)",
-              border: "1px solid var(--oa-hairline-strong, rgba(255,255,255,0.16))",
-              borderRadius: "12px",
-              padding: "16px",
-              display: "flex",
-              alignItems: "center",
-              gap: "12px",
-              flexWrap: "wrap"
-            })
             .children(
-              h.div.style({ flex: "1", minWidth: "200px" }).children(
+              h.div.class("oa-mc-forge-input").children(
                 Input(h, {
                   value: forge.newJobName,
                   placeholder: "Adapter name",
@@ -405,137 +312,92 @@ export const renderForgeView = <Msg>(
             )
         : null,
       filtered.length === 0
-        ? h.div
-            .style({ maxWidth: "640px", width: "100%", margin: "0 auto" })
-            .children(
-              emptyRow(
-                h,
-                "mesh-forge-empty",
-                forge.jobs.length === 0 ? "No forge jobs" : "No matching jobs",
-                forge.jobs.length === 0 ? "Queue a LoRA or JSONL run" : "Try another filter"
-              )
+        ? h.div.class("oa-mc-column--flush").children(
+            emptyRow(
+              h,
+              "mesh-forge-empty",
+              forge.jobs.length === 0 ? "No forge jobs" : "No matching jobs",
+              forge.jobs.length === 0 ? "Queue a LoRA or JSONL run" : "Try another filter"
             )
-        : h.div
-            .style({
-              display: "flex",
-              flexWrap: "wrap",
-              gap: "24px",
-              alignItems: "flex-start"
-            })
-            .children(
-              h.div.style({ flex: "1 0 300px", minWidth: "0", maxWidth: "100%" }).children(
-                RowList(h, {
-                  label: "Forge jobs",
-                  dividers: true,
-                  children: filtered.map((job) =>
-                    Row(h, {
-                      key: job.id,
-                      size: "settings",
-                      selected: selected?.id === job.id,
-                      mainTestId: `mesh-forge-job-${job.id}`,
-                      ring: {
-                        state:
-                          job.status === "running"
-                            ? "working"
-                            : job.status === "queued"
-                              ? "idle"
-                              : "semantic",
-                        tone: job.status === "failed" ? "alert" : "ok",
-                        size: 10,
-                        decorative: true
-                      },
-                      pair: {
-                        primary: job.name,
-                        muted: `${job.mode}, ${job.created}`,
-                        separator: "·"
-                      },
-                      onSelect: forge.onSelectJob?.(job.id)
+          )
+        : h.div.class("oa-mc-forge-split").children(
+            h.div.class("oa-mc-forge-list").children(
+              RowList(h, {
+                label: "Forge jobs",
+                dividers: true,
+                children: filtered.map((job) =>
+                  Row(h, {
+                    key: job.id,
+                    size: "settings",
+                    selected: selected?.id === job.id,
+                    mainTestId: `mesh-forge-job-${job.id}`,
+                    ring: {
+                      state:
+                        job.status === "running"
+                          ? "working"
+                          : job.status === "queued"
+                            ? "idle"
+                            : "semantic",
+                      tone: job.status === "failed" ? "alert" : "ok",
+                      size: 10,
+                      decorative: true
+                    },
+                    pair: {
+                      primary: job.name,
+                      muted: `${job.mode}, ${job.created}`,
+                      separator: "·"
+                    },
+                    onSelect: forge.onSelectJob?.(job.id)
+                  })
+                )
+              })
+            ),
+            selected !== undefined
+              ? h.div
+                  .class("oa-mc-forge-inspector")
+                  .attrs({ "data-testid": "mesh-forge-inspector" })
+                  .children(
+                    h.div.class("oa-mc-toolbar").children(
+                      InlinePair(h, {
+                        primary: selected.name,
+                        muted: selected.baseModel,
+                        separator: "·",
+                        size: "body"
+                      }),
+                      forge.onTestJob !== undefined
+                        ? Button(h, {
+                            size: "xs",
+                            variant: "ghost",
+                            color: "secondary",
+                            onClick: forge.onTestJob(selected.id),
+                            attrs: { "data-testid": "mesh-forge-test" },
+                            children: "Test"
+                          })
+                        : null
+                    ),
+                    h.div.class("oa-mc-forge-meta").children(
+                      ...[
+                        ["Mode", selected.mode],
+                        ["Tokens", selected.tokens],
+                        ["Epochs", String(selected.epochs)],
+                        ["Manifest", selected.manifest]
+                      ].map(([k, v]) =>
+                        h.div
+                          .key(k)
+                          .class("oa-mc-forge-meta-item")
+                          .children(
+                            h.span.class("oa-mc-field-label").children(k),
+                            h.span.class("oa-mc-forge-meta-val").children(v)
+                          )
+                      )
+                    ),
+                    ExecutionRail(h, {
+                      label: "Job stages",
+                      items: deriveForgeStages(selected)
                     })
                   )
-                })
-              ),
-              selected !== undefined
-                ? h.div
-                    .attrs({ "data-testid": "mesh-forge-inspector" })
-                    .style({
-                      flex: "999 1 340px",
-                      minWidth: "0",
-                      background: "var(--oa-surface-1)",
-                      border: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))",
-                      borderRadius: "12px",
-                      padding: "20px",
-                      display: "flex",
-                      flexDirection: "column",
-                      gap: "16px"
-                    })
-                    .children(
-                      h.div
-                        .style({
-                          display: "flex",
-                          alignItems: "center",
-                          justifyContent: "space-between",
-                          gap: "12px"
-                        })
-                        .children(
-                          InlinePair(h, {
-                            primary: selected.name,
-                            muted: selected.baseModel,
-                            separator: "·",
-                            size: "body"
-                          }),
-                          forge.onTestJob !== undefined
-                            ? Button(h, {
-                                size: "xs",
-                                variant: "ghost",
-                                color: "secondary",
-                                onClick: forge.onTestJob(selected.id),
-                                attrs: { "data-testid": "mesh-forge-test" },
-                                children: "Test"
-                              })
-                            : null
-                        ),
-                      h.div
-                        .style({
-                          display: "grid",
-                          gridTemplateColumns: "repeat(2, minmax(0, 1fr))",
-                          gap: "12px",
-                          paddingTop: "12px",
-                          borderTop: "1px solid var(--oa-hairline-subtle, rgba(255,255,255,0.05))"
-                        })
-                        .children(
-                          ...[
-                            ["Mode", selected.mode],
-                            ["Tokens", selected.tokens],
-                            ["Epochs", String(selected.epochs)],
-                            ["Manifest", selected.manifest]
-                          ].map(([k, v]) =>
-                            h.div
-                              .key(k)
-                              .style({ display: "flex", flexDirection: "column", gap: "2px" })
-                              .children(
-                                h.span
-                                  .style({
-                                    fontSize: "12px",
-                                    color: "var(--oa-ink-muted)"
-                                  })
-                                  .children(k),
-                                h.span
-                                  .style({
-                                    fontSize: "13px",
-                                    color: "var(--oa-ink-primary)",
-                                    fontVariantNumeric: "tabular-nums"
-                                  })
-                                  .children(v)
-                              )
-                          )
-                        ),
-                      ExecutionRail(h, {
-                        label: "Job stages",
-                        items: deriveForgeStages(selected)
-                      })
-                    )
-                : null
-            )
+              : null
+          )
     )
 }
 
@@ -546,7 +408,7 @@ export const renderApiView = <Msg>(
   const api = options.api
   if (api === undefined) {
     return h.div
-      .style({ maxWidth: "640px", width: "100%", margin: "0 auto", padding: "32px 24px" })
+      .class("oa-mc-column--empty")
       .children(emptyRow(h, "mesh-api-keys-empty", "No API keys"))
   }
 
@@ -576,101 +438,60 @@ export const renderApiView = <Msg>(
         : null
 
   return h.div
+    .class("oa-mc-column oa-mc-column--compact")
     .attrs({ "data-testid": "mesh-tab-api" })
-    .style({
-      maxWidth: "640px",
-      width: "100%",
-      margin: "0 auto",
-      padding: "32px 24px 64px",
-      display: "flex",
-      flexDirection: "column",
-      gap: "24px"
-    })
     .children(
-      h.div
-        .style({
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-          flexWrap: "wrap",
-          paddingBottom: "16px",
-          borderBottom: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))"
-        })
-        .children(
-          InlinePair(h, {
-            primary: "API Gateway",
-            muted: "OpenAI-compatible",
-            separator: "·",
-            size: "body"
-          }),
-          primaryAction
-        ),
+      h.div.class("oa-mc-section-head").children(
+        InlinePair(h, {
+          primary: "API Gateway",
+          muted: "OpenAI-compatible",
+          separator: "·",
+          size: "body"
+        }),
+        primaryAction
+      ),
       api.newlyMintedKey !== null && api.newlyMintedKey !== undefined
         ? h.div
+            .class("oa-mc-secret-banner")
             .attrs({ "data-testid": "mesh-api-new-secret" })
-            .style({
-              background: "var(--oa-surface-1)",
-              border: "1px solid var(--oa-hairline-strong, rgba(255,255,255,0.16))",
-              borderRadius: "12px",
-              padding: "14px 16px",
-              display: "flex",
-              flexDirection: "column",
-              gap: "10px"
-            })
             .children(
-              h.div
-                .style({
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "space-between",
-                  gap: "12px"
-                })
-                .children(
-                  h.div
-                    .style({ display: "flex", alignItems: "center", gap: "8px", minWidth: "0" })
-                    .children(
-                      RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
-                      InlinePair(h, {
-                        primary: api.newlyMintedKey.label ?? "Secret key created",
-                        muted: "Shown once",
-                        separator: "·"
-                      })
-                    ),
-                  h.div.style({ display: "flex", alignItems: "center", gap: "6px" }).children(
-                    CopyButton(h, {
-                      key: "mesh-api-copy-secret",
-                      props: {
-                        copyValue: api.newlyMintedKey.secret,
-                        label: "Copy",
-                        copiedLabel: "Copied",
-                        size: "xs",
-                        variant: "outline",
-                        color: "secondary",
-                        testId: "mesh-api-copy-secret"
-                      }
-                    }),
-                    api.onDismissNewlyMintedKey !== undefined
-                      ? Button(h, {
-                          size: "xs",
-                          variant: "ghost",
-                          color: "secondary",
-                          onClick: api.onDismissNewlyMintedKey,
-                          attrs: { "data-testid": "mesh-api-dismiss-secret" },
-                          children: "Dismiss"
-                        })
-                      : null
-                  )
+              h.div.class("oa-mc-secret-head").children(
+                h.div.class("oa-mc-row-lead oa-mc-row-lead--sm").children(
+                  RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
+                  InlinePair(h, {
+                    primary: api.newlyMintedKey.label ?? "Secret key created",
+                    muted: "Shown once",
+                    separator: "·"
+                  })
                 ),
+                h.div.class("oa-mc-actions oa-mc-actions--tight").children(
+                  CopyButton(h, {
+                    key: "mesh-api-copy-secret",
+                    props: {
+                      copyValue: api.newlyMintedKey.secret,
+                      label: "Copy",
+                      copiedLabel: "Copied",
+                      size: "xs",
+                      variant: "outline",
+                      color: "secondary",
+                      testId: "mesh-api-copy-secret"
+                    }
+                  }),
+                  api.onDismissNewlyMintedKey !== undefined
+                    ? Button(h, {
+                        size: "xs",
+                        variant: "ghost",
+                        color: "secondary",
+                        onClick: api.onDismissNewlyMintedKey,
+                        attrs: { "data-testid": "mesh-api-dismiss-secret" },
+                        children: "Dismiss"
+                      })
+                    : null
+                )
+              ),
               h.code
+                .class("oa-mc-secret-code")
                 .attrs({ "data-testid": "mesh-api-new-secret-value" })
-                .style({
-                  fontFamily: "var(--font-mono, ui-monospace, monospace)",
-                  fontSize: "12.5px",
-                  lineHeight: "20px",
-                  color: "var(--oa-ink-primary)",
-                  wordBreak: "break-all"
-                })
                 .children(api.newlyMintedKey.secret)
             )
         : null,
@@ -749,7 +570,7 @@ export const renderApiView = <Msg>(
                   ? `Last used ${item.lastUsedLabel}. ${meshPrivacyTierLabel(item.minTier)}.`
                   : `Never used. ${meshPrivacyTierLabel(item.minTier)}.`
             },
-            control: h.div.style({ display: "flex", alignItems: "center", gap: "6px" }).children(
+            control: h.div.class("oa-mc-actions oa-mc-actions--tight").children(
               api.onKeyMinTierChange !== undefined
                 ? Select(h, {
                     key: `api-key-tier-${item.id}`,
@@ -817,7 +638,7 @@ export const renderCreditsView = <Msg>(
   const credits = options.credits
   if (credits === undefined) {
     return h.div
-      .style({ maxWidth: "640px", width: "100%", margin: "0 auto", padding: "32px 24px" })
+      .class("oa-mc-column--empty")
       .children(emptyRow(h, "mesh-credits-history-empty", "No credit activity"))
   }
 
@@ -825,70 +646,45 @@ export const renderCreditsView = <Msg>(
   const anyAdding = credits.addingCents !== null && credits.addingCents !== undefined
 
   return h.div
+    .class("oa-mc-column oa-mc-column--compact")
     .attrs({ "data-testid": "mesh-tab-credits" })
-    .style({
-      maxWidth: "640px",
-      width: "100%",
-      margin: "0 auto",
-      padding: "32px 24px 64px",
-      display: "flex",
-      flexDirection: "column",
-      gap: "24px"
-    })
     .children(
-      h.div
-        .style({
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px",
-          flexWrap: "wrap",
-          paddingBottom: "16px",
-          borderBottom: "1px solid var(--oa-hairline, rgba(255,255,255,0.08))"
-        })
-        .children(
-          h.div.style({ display: "flex", flexDirection: "column", gap: "2px" }).children(
-            h.span
-              .style({ fontSize: "12px", color: "var(--oa-ink-muted)" })
-              .children("Credits"),
-            h.span
-              .attrs({ "data-testid": "mesh-credits-balance" })
-              .style({
-                fontSize: "24px",
-                fontWeight: "500",
-                fontVariantNumeric: "tabular-nums",
-                color: "var(--oa-ink-primary)"
-              })
-              .children(formatMeshUsd(credits.balanceCents))
-          ),
-          h.div.style({ display: "flex", gap: "8px", flexWrap: "wrap" }).children(
-            ...secondaryPresets
-              .filter((cents) => cents !== 2500)
-              .map((cents) =>
-                Button(h, {
-                  key: `topup-${cents}`,
-                  size: "sm",
-                  variant: "ghost",
-                  color: "secondary",
-                  loading: credits.addingCents === cents,
-                  disabled: anyAdding && credits.addingCents !== cents,
-                  onClick: credits.onAddCredits?.(cents),
-                  attrs: { "data-testid": `mesh-credits-add-${cents}` },
-                  children: `+$${Math.round(cents / 100)}`
-                })
-              ),
-            Button(h, {
-              size: "sm",
-              variant: "solid",
-              color: "primary",
-              loading: credits.addingCents === 2500,
-              disabled: anyAdding && credits.addingCents !== 2500,
-              onClick: credits.onAddCredits?.(2500),
-              attrs: { "data-testid": "mesh-credits-add-25" },
-              children: "Add $25"
-            })
-          )
+      h.div.class("oa-mc-section-head").children(
+        h.div.class("oa-mc-credits-stack").children(
+          h.span.class("oa-mc-field-label").children("Credits"),
+          h.span
+            .class("oa-mc-credits-balance")
+            .attrs({ "data-testid": "mesh-credits-balance" })
+            .children(formatMeshUsd(credits.balanceCents))
         ),
+        h.div.class("oa-mc-actions").children(
+          ...secondaryPresets
+            .filter((cents) => cents !== 2500)
+            .map((cents) =>
+              Button(h, {
+                key: `topup-${cents}`,
+                size: "sm",
+                variant: "ghost",
+                color: "secondary",
+                loading: credits.addingCents === cents,
+                disabled: anyAdding && credits.addingCents !== cents,
+                onClick: credits.onAddCredits?.(cents),
+                attrs: { "data-testid": `mesh-credits-add-${cents}` },
+                children: `+$${Math.round(cents / 100)}`
+              })
+            ),
+          Button(h, {
+            size: "sm",
+            variant: "solid",
+            color: "primary",
+            loading: credits.addingCents === 2500,
+            disabled: anyAdding && credits.addingCents !== 2500,
+            onClick: credits.onAddCredits?.(2500),
+            attrs: { "data-testid": "mesh-credits-add-25" },
+            children: "Add $25"
+          })
+        )
+      ),
       credits.paymentMethod !== null && credits.paymentMethod !== undefined
         ? SettingsSection(h, {
             title: "Payment method",

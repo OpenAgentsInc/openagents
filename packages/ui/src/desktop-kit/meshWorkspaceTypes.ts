@@ -302,6 +302,10 @@ export interface MeshWorkspaceViewOptions<Msg> {
    */
   readonly walletSlot?: UiSlot<Msg> | undefined
   readonly walletTabLabel?: string | undefined
+  /** Optional console rail collapse state & canonical `/playground` href. */
+  readonly leftOpen?: boolean | undefined
+  readonly onToggleLeft?: (() => Msg) | Msg | undefined
+  readonly playgroundHref?: string | undefined
   /** Optional single-line notice / status alert. */
   readonly notice?: string | MeshWorkspaceNotice | null | undefined
   readonly onDismissNotice?: Msg | undefined
@@ -439,28 +443,16 @@ export const emptyRow = <Msg>(
   action?: UiSlot<Msg> | undefined
 ) =>
   h.div
+    .class("oa-mc-empty-row")
     .attrs({ "data-testid": testId })
-    .style({
-      display: "flex",
-      alignItems: "center",
-      justifyContent: "space-between",
-      gap: "16px",
-      padding: "16px 0",
-      borderTop: "1px solid var(--oa-hairline-subtle, rgba(255,255,255,0.05))"
-    })
     .children(
       h.div
-        .style({ display: "flex", alignItems: "center", gap: "10px", minWidth: "0" })
+        .class("oa-mc-empty-lead")
         .children(
           RingGlyph(h, { state: "idle", size: 12, decorative: true }),
           muted !== undefined
             ? InlinePair(h, { primary, muted, separator: "·" })
-            : h.span
-                .style({
-                  fontSize: "13px",
-                  color: "var(--oa-ink-muted)"
-                })
-                .children(primary)
+            : h.span.class("oa-mc-empty-text").children(primary)
         ),
       action ?? null
     )
@@ -471,67 +463,42 @@ export const pairingCodeBanner = <Msg>(
   onDismiss?: Msg | undefined
 ) =>
   h.div
+    .class("oa-mc-secret-banner")
     .attrs({ "data-testid": "mesh-pairing-code-banner" })
-    .style({
-      background: "var(--oa-surface-1)",
-      border: "1px solid var(--oa-hairline-strong, rgba(255,255,255,0.16))",
-      borderRadius: "12px",
-      padding: "14px 16px",
-      display: "flex",
-      flexDirection: "column",
-      gap: "10px"
-    })
     .children(
-      h.div
-        .style({
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: "12px"
-        })
-        .children(
-          h.div
-            .style({ display: "flex", alignItems: "center", gap: "8px", minWidth: "0" })
-            .children(
-              RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
-              InlinePair(h, {
-                primary: "Pairing code",
-                muted: "Enter in Desktop",
-                separator: "·"
-              })
-            ),
-          h.div.style({ display: "flex", alignItems: "center", gap: "6px" }).children(
-            CopyButton(h, {
-              key: "mesh-pairing-code-copy",
-              props: {
-                copyValue: code,
-                label: "Copy",
-                copiedLabel: "Copied",
-                size: "xs",
-                variant: "outline",
-                color: "secondary",
-                testId: "mesh-pairing-code-copy"
-              }
-            }),
-            onDismiss !== undefined
-              ? Button(h, {
-                  size: "xs",
-                  variant: "ghost",
-                  color: "secondary",
-                  onClick: onDismiss,
-                  attrs: { "data-testid": "mesh-pairing-code-dismiss" },
-                  children: "Dismiss"
-                })
-              : null
-          )
+      h.div.class("oa-mc-secret-head").children(
+        h.div.class("oa-mc-row-lead oa-mc-row-lead--sm").children(
+          RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
+          InlinePair(h, {
+            primary: "Pairing code",
+            muted: "Enter in Desktop",
+            separator: "·"
+          })
         ),
-      h.code
-        .style({
-          fontFamily: "var(--font-mono, ui-monospace, monospace)",
-          fontSize: "12.5px",
-          lineHeight: "20px",
-          color: "var(--oa-ink-primary)",
-          wordBreak: "break-all"
-        })
-        .children(code)
+        h.div.class("oa-mc-actions oa-mc-actions--tight").children(
+          CopyButton(h, {
+            key: "mesh-pairing-code-copy",
+            props: {
+              copyValue: code,
+              label: "Copy",
+              copiedLabel: "Copied",
+              size: "xs",
+              variant: "outline",
+              color: "secondary",
+              testId: "mesh-pairing-code-copy"
+            }
+          }),
+          onDismiss !== undefined
+            ? Button(h, {
+                size: "xs",
+                variant: "ghost",
+                color: "secondary",
+                onClick: onDismiss,
+                attrs: { "data-testid": "mesh-pairing-code-dismiss" },
+                children: "Dismiss"
+              })
+            : null
+        )
+      ),
+      h.code.class("oa-mc-secret-code").children(code)
     )
