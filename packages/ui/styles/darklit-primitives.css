@@ -5541,6 +5541,20 @@
     top: 12px;
     left: 12px;
     z-index: 2;
+    opacity: 0;
+    visibility: hidden;
+    pointer-events: none;
+    transition:
+      opacity 0s linear 0s,
+      visibility 0s linear 0s;
+  }
+  .oa-dash-shell[data-sidebar-open="false"] .oa-dash-collapsed-trigger {
+    opacity: 1;
+    visibility: visible;
+    pointer-events: auto;
+    transition:
+      opacity var(--_dur-fast) var(--_ease) var(--_dur-base),
+      visibility 0s linear var(--_dur-base);
   }
   .oa-dash-canvas {
     box-sizing: border-box;
@@ -6018,6 +6032,8 @@
     .oa-auth-footer a,
     .oa-dash-sidebar,
     .oa-dash-shell[data-sidebar-open="false"] .oa-dash-sidebar,
+    .oa-dash-collapsed-trigger,
+    .oa-dash-shell[data-sidebar-open="false"] .oa-dash-collapsed-trigger,
     .oa-dash-active-row,
     .oa-dash-card,
     .oa-dash-quick-btn {

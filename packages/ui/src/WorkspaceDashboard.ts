@@ -457,21 +457,25 @@ export const WorkspaceDashboard = <Msg>(
       h.main
         .class(options.layout === "welcome" ? "oa-dash-main oa-dash-main-welcome" : "oa-dash-main")
         .children(
-        !options.sidebarOpen
-          ? h.div.class("oa-dash-collapsed-trigger").children(
+          h.div
+            .class("oa-dash-collapsed-trigger")
+            .attrs({ "aria-hidden": options.sidebarOpen ? "true" : undefined })
+            .children(
               Button(h, {
                 variant: "ghost",
                 color: "secondary",
                 size: "xs",
                 className: "oa-dash-icon-btn",
-                attrs: { "aria-label": "Show sidebar", "data-testid": "dashboard-sidebar-toggle" },
+                attrs: {
+                  "aria-label": "Show sidebar",
+                  "data-testid": options.sidebarOpen ? undefined : "dashboard-sidebar-toggle"
+                },
                 ...(options.onToggleSidebar !== undefined
                   ? { onClick: options.onToggleSidebar }
                   : {}),
                 children: Icon(h, { name: "panel-left", size: 16 })
               })
-            )
-          : null,
+            ),
 
         options.layout === "welcome"
           ? h.section
