@@ -10,6 +10,7 @@
   <body>
     <div id="app">
       <canvas id="viewport"></canvas>
+      <div id="board-2d-stage" class="board2d-stage hidden" aria-label="2D Chess Board"></div>
 
       <header class="topbar">
         <div class="brand">
@@ -30,12 +31,17 @@
         </div>
 
         <div class="topbar-right">
-          <div class="cam-strip" aria-label="Camera Views">
+          <div class="segmented view-toggle" role="group" aria-label="Board View">
+            <button id="view-3d" class="seg-btn active" title="3D Effect-3D View (V)">3D</button>
+            <button id="view-2d" class="seg-btn" title="2D Tactical Board (V)">2D</button>
+          </div>
+          <div id="cam-strip" class="cam-strip" aria-label="Camera Views">
             <button class="cam-btn active" data-cam="white" title="White View (1)">White</button>
             <button class="cam-btn" data-cam="black" title="Black View (2)">Black</button>
             <button class="cam-btn" data-cam="overhead" title="Tactical Top (3)">Top</button>
             <button class="cam-btn" data-cam="hero" title="Monarch Orbit (4)">Orbit</button>
           </div>
+          <button id="btn-flip-2d" class="cam-btn hidden" title="Flip 2D Board">Flip Board</button>
           <div id="telemetry-pill" class="telemetry-pill">Initializing 3D…</div>
         </div>
       </header>
@@ -144,7 +150,7 @@
       </aside>
 
       <div class="hint-bar">
-        Click piece &amp; square to move · Drag to orbit · Scroll to zoom · Keys 1–4 camera · ← / → demo steps
+        Click piece &amp; square to move · V toggle 2D/3D · Drag to orbit · Keys 1–4 camera · ← / → demo steps
       </div>
     </div>
 

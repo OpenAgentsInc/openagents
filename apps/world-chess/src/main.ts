@@ -19,11 +19,13 @@ import {
 import { chooseAiMove } from "./chess/ai.ts"
 import { getCompiledDemo } from "./chess/demo.ts"
 import { ChessSceneController } from "./scene/ChessScene.ts"
+import { Board2DController } from "./ui/Board2D.ts"
 import { WORLD_CHESS_MANIFEST } from "./world-spec.ts"
 
 type AppMode = "full" | "demo"
 type PlayMode = "ai" | "local" | "sim"
 type BoardPreset = "standard" | "march" | "duel"
+type ViewDimension = "3d" | "2d"
 
 const byId = <T extends HTMLElement>(id: string): T => {
   const el = document.getElementById(id)
@@ -33,7 +35,14 @@ const byId = <T extends HTMLElement>(id: string): T => {
 
 const main = async (): Promise<void> => {
   const canvas = byId<HTMLCanvasElement>("viewport")
+  const board2dStage = byId<HTMLDivElement>("board-2d-stage")
   const telemetryPill = byId<HTMLDivElement>("telemetry-pill")
+
+  // View dimension controls
+  const btnView3d = byId<HTMLButtonElement>("view-3d")
+  const btnView2d = byId<HTMLButtonElement>("view-2d")
+  const camStrip = byId<HTMLDivElement>("cam-strip")
+  const btnFlip2d = byId<HTMLButtonElement>("btn-flip-2d")
 
   // Mode buttons & panels
   const btnModeFull = byId<HTMLButtonElement>("mode-full")
@@ -76,6 +85,7 @@ const main = async (): Promise<void> => {
   let appMode: AppMode = "full"
   let playMode: PlayMode = "ai"
   let preset: BoardPreset = "standard"
+  let viewDim: ViewDimension = "3d"
 
   // Full game state stack (for Undo)
   let gameStack: ChessState[] = [createStandardChessState()]
@@ -98,6 +108,48 @@ const main = async (): Promise<void> => {
       window.clearInterval(demoPlayTimer)
       demoPlayTimer = null
       btnDemoPlay.textContent = "Play"
+    }
+  }
+
+  const board2d = new Board2DController({
+    container: board2dStage,
+    onSquareClick: (sq) => {
+      if (appMode !== "full") return
+      handleBoardClick(sq)
+    }
+  })
+
+  const syncBothViews = (
+    state: ChessState,
+    selectedSq: number | null,
+    options?: { readonly animateMove?: ChessMove | null; readonly showMonarchReach?: boolean }
+  ): void => {
+    const showReach =
+      options?.showMonarchReach ??
+      (appMode === "demo" ? toggleReachDemo.checked : toggleReachFull.checked)
+    void scene.syncState(state, selectedSq, {
+      animateMove: options?.animateMove ?? null,
+      showMonarchReach: showReach
+    })
+    board2d.render(state, selectedSq, showReach)
+  }
+
+  const setViewDimension = (dim: ViewDimension): void => {
+    viewDim = dim
+    btnView3d.classList.toggle("active", dim === "3d")
+    btnView2d.classList.toggle("active", dim === "2d")
+    board2dStage.classList.toggle("hidden", dim !== "2d")
+    camStrip.classList.toggle("hidden", dim !== "3d")
+    btnFlip2d.classList.toggle("hidden", dim !== "2d")
+    if (dim === "2d") {
+      const st =
+        appMode === "demo"
+          ? demoStepIndex === 0
+            ? demo.initialState
+            : demo.steps[demoStepIndex - 1]!.stateAfter
+          : currentGameState()
+      const showReach = appMode === "demo" ? toggleReachDemo.checked : toggleReachFull.checked
+      board2d.render(st, appMode === "full" ? selectedSquare : null, showReach)
     }
   }
 
@@ -212,7 +264,7 @@ const main = async (): Promise<void> => {
     gameStack.push(next)
     selectedSquare = null
     renderFullGameUi()
-    void scene.syncState(next, null, {
+    syncBothViews(next, null, {
       animateMove: move,
       showMonarchReach: toggleReachFull.checked
     })
@@ -229,7 +281,7 @@ const main = async (): Promise<void> => {
     if (selectedSquare !== null) {
       if (selectedSquare === sq) {
         selectedSquare = null
-        void scene.syncState(st, null, { showMonarchReach: toggleReachFull.checked })
+        syncBothViews(st, null, { showMonarchReach: toggleReachFull.checked })
         return
       }
       const legal = findLegalMove(st, selectedSquare, sq)
@@ -243,10 +295,10 @@ const main = async (): Promise<void> => {
     const clickedPiece = st.board[sq]
     if (clickedPiece && clickedPiece.color === st.turn && getLegalMovesForSquare(st, sq).length > 0) {
       selectedSquare = sq
-      void scene.syncState(st, selectedSquare, { showMonarchReach: toggleReachFull.checked })
+      syncBothViews(st, selectedSquare, { showMonarchReach: toggleReachFull.checked })
     } else {
       selectedSquare = null
-      void scene.syncState(st, null, { showMonarchReach: toggleReachFull.checked })
+      syncBothViews(st, null, { showMonarchReach: toggleReachFull.checked })
     }
   }
 
@@ -296,7 +348,7 @@ const main = async (): Promise<void> => {
       demoSanEl.textContent = ""
       demoCaptionEl.textContent =
         "White's King stands on c6, two steps from Black's back rank. Step forward to watch it reach rank 8, ascend into the Monarch, and unleash Queen + Knight checkmate."
-      void scene.syncState(demo.initialState, null, {
+      syncBothViews(demo.initialState, null, {
         animateMove: null,
         showMonarchReach: toggleReachDemo.checked
       })
@@ -321,7 +373,7 @@ const main = async (): Promise<void> => {
     demoSanEl.textContent = move.san
     demoCaptionEl.textContent = spec.caption
 
-    void scene.syncState(stateAfter, null, {
+    syncBothViews(stateAfter, null, {
       animateMove: animate ? move : null,
       showMonarchReach: toggleReachDemo.checked
     })
@@ -342,7 +394,7 @@ const main = async (): Promise<void> => {
     } else {
       selectedSquare = null
       renderFullGameUi()
-      void scene.syncState(currentGameState(), null, {
+      syncBothViews(currentGameState(), null, {
         showMonarchReach: toggleReachFull.checked
       })
       scheduleAiIfNeeded()
@@ -370,13 +422,17 @@ const main = async (): Promise<void> => {
     selectedSquare = null
     simRunning = playMode === "sim"
     renderFullGameUi()
-    void scene.syncState(currentGameState(), null, {
+    syncBothViews(currentGameState(), null, {
       showMonarchReach: toggleReachFull.checked
     })
     scheduleAiIfNeeded()
   }
 
   // ---- Wire DOM Listeners ----
+
+  btnView3d.addEventListener("click", () => setViewDimension("3d"))
+  btnView2d.addEventListener("click", () => setViewDimension("2d"))
+  btnFlip2d.addEventListener("click", () => board2d.setFlipped(!board2d.isFlipped()))
 
   btnModeFull.addEventListener("click", () => setAppMode("full"))
   btnModeDemo.addEventListener("click", () => setAppMode("demo"))
@@ -399,7 +455,7 @@ const main = async (): Promise<void> => {
     }
     selectedSquare = null
     renderFullGameUi()
-    void scene.syncState(currentGameState(), null, {
+    syncBothViews(currentGameState(), null, {
       showMonarchReach: toggleReachFull.checked
     })
   })
@@ -415,10 +471,14 @@ const main = async (): Promise<void> => {
 
   toggleReachFull.addEventListener("change", () => {
     scene.setShowMonarchReach(toggleReachFull.checked)
+    board2d.render(currentGameState(), selectedSquare, toggleReachFull.checked)
   })
 
   toggleReachDemo.addEventListener("change", () => {
     scene.setShowMonarchReach(toggleReachDemo.checked)
+    const st =
+      demoStepIndex === 0 ? demo.initialState : demo.steps[demoStepIndex - 1]!.stateAfter
+    board2d.render(st, null, toggleReachDemo.checked)
   })
 
   btnDemoPrev.addEventListener("click", () => {
@@ -477,8 +537,12 @@ const main = async (): Promise<void> => {
     })
   })
 
-  // Keyboard shortcuts for Demo stepping
+  // Keyboard shortcuts (V toggles 2D/3D; arrows & space step Demo)
   window.addEventListener("keydown", (ev) => {
+    if (ev.key === "v" || ev.key === "V") {
+      setViewDimension(viewDim === "3d" ? "2d" : "3d")
+      return
+    }
     if (appMode !== "demo") return
     if (ev.key === "ArrowRight") {
       ev.preventDefault()
@@ -507,10 +571,11 @@ const main = async (): Promise<void> => {
         : currentGameState()
   }
 
-  // Initial mount (supports ?mode=demo&step=N deep links)
+  // Initial mount (supports ?mode=demo&step=N&view=2d deep links)
   buildDemoDots()
   const params = new URLSearchParams(window.location.search)
   const initialMode = params.get("mode")
+  const initialView = params.get("view")
   const initialStep = Number.parseInt(params.get("step") ?? "0", 10)
   if (initialMode === "demo") {
     demoStepIndex = Number.isFinite(initialStep)
@@ -519,9 +584,12 @@ const main = async (): Promise<void> => {
     setAppMode("demo")
   } else {
     renderFullGameUi()
-    await scene.syncState(currentGameState(), null, {
+    syncBothViews(currentGameState(), null, {
       showMonarchReach: false
     })
+  }
+  if (initialView === "2d") {
+    setViewDimension("2d")
   }
 }
 

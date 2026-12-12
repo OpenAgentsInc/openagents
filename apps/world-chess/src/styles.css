@@ -545,7 +545,179 @@ body,
   z-index: 15;
 }
 
+/* ---- 2D Tactical Board Mode ---- */
+
+.view-toggle .seg-btn {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+
+.board2d-stage {
+  position: fixed;
+  inset: 0;
+  padding: 76px 346px 46px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: radial-gradient(circle at 38% 50%, #0b111c 0%, #03050a 65%, #000000 100%);
+  z-index: 10;
+}
+
+.board2d-frame {
+  position: relative;
+  width: min(calc(100vh - 130px), calc(100vw - 380px), 680px);
+  height: min(calc(100vh - 130px), calc(100vw - 380px), 680px);
+  border-radius: 12px;
+  padding: 6px;
+  background: #0b0f17;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 24px 70px rgba(0, 0, 0, 0.75),
+    0 0 0 1px rgba(56, 224, 255, 0.12);
+}
+
+.board2d-grid {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  grid-template-rows: repeat(8, 1fr);
+  border-radius: 7px;
+  overflow: hidden;
+}
+
+.board2d-overlay {
+  position: absolute;
+  inset: 6px;
+  width: calc(100% - 12px);
+  height: calc(100% - 12px);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.sq2d {
+  position: relative;
+  appearance: none;
+  border: none;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: filter 100ms ease;
+}
+
+.sq2d:hover {
+  filter: brightness(1.14);
+}
+
+.sq2d-light {
+  background: #475066;
+}
+
+.sq2d-dark {
+  background: #1b202d;
+}
+
+.sq2d-ascend-top {
+  box-shadow: inset 0 3px 0 rgba(255, 223, 82, 0.55);
+}
+
+.sq2d-ascend-bottom {
+  box-shadow: inset 0 -3px 0 rgba(255, 223, 82, 0.55);
+}
+
+.sq2d-last {
+  background-image: linear-gradient(rgba(56, 130, 210, 0.32), rgba(56, 130, 210, 0.32));
+}
+
+.sq2d-selected {
+  box-shadow: inset 0 0 0 3px var(--cyan);
+  background-image: linear-gradient(rgba(56, 224, 255, 0.25), rgba(56, 224, 255, 0.25));
+}
+
+.sq2d-slide {
+  background-image: linear-gradient(rgba(56, 224, 255, 0.2), rgba(56, 224, 255, 0.2));
+}
+
+.sq2d-knight {
+  background-image: linear-gradient(rgba(249, 182, 44, 0.26), rgba(249, 182, 44, 0.26));
+}
+
+.sq2d-capture {
+  box-shadow: inset 0 0 0 3px rgba(244, 74, 90, 0.85);
+  background-image: linear-gradient(rgba(244, 74, 90, 0.28), rgba(244, 74, 90, 0.28));
+}
+
+.sq2d-ascend {
+  box-shadow: inset 0 0 0 3px var(--gold);
+  background-image: linear-gradient(rgba(255, 223, 82, 0.34), rgba(255, 223, 82, 0.34));
+}
+
+.sq2d-coord {
+  position: absolute;
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.45);
+  pointer-events: none;
+  user-select: none;
+}
+
+.sq2d-rank {
+  top: 3px;
+  left: 4px;
+}
+
+.sq2d-file {
+  bottom: 2px;
+  right: 4px;
+}
+
+.sq2d-pip {
+  width: 24%;
+  height: 24%;
+  border-radius: 999px;
+  pointer-events: none;
+}
+
+.sq2d-pip-cyan {
+  background: rgba(56, 224, 255, 0.85);
+  box-shadow: 0 0 10px rgba(56, 224, 255, 0.65);
+}
+
+.sq2d-pip-amber {
+  background: rgba(249, 182, 44, 0.92);
+  box-shadow: 0 0 10px rgba(249, 182, 44, 0.7);
+}
+
+.sq2d-pip-gold {
+  background: var(--gold);
+  box-shadow: 0 0 12px rgba(255, 223, 82, 0.85);
+}
+
+.piece2d-svg {
+  width: 84%;
+  height: 84%;
+  position: relative;
+  z-index: 2;
+  filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.55));
+  pointer-events: none;
+}
+
+.piece2d-monarch {
+  width: 90%;
+  height: 90%;
+  filter: drop-shadow(0 0 8px rgba(255, 223, 82, 0.6));
+}
+
 @media (max-width: 820px) {
+  .board2d-stage {
+    padding: 68px 12px 48vh 12px;
+  }
+  .board2d-frame {
+    width: min(calc(100vw - 28px), 44vh);
+    height: min(calc(100vw - 28px), 44vh);
+  }
   .cam-strip,
   .telemetry-pill {
     display: none;
