@@ -4891,6 +4891,9 @@
     width: 100%;
     max-width: 380px;
   }
+  .oa-auth-screen[data-variant="simple"] .oa-auth-panel {
+    max-width: 340px;
+  }
   .oa-auth-screen[data-variant="card"] .oa-auth-panel {
     max-width: 420px;
     padding: 36px 32px 32px;
@@ -4919,6 +4922,11 @@
     overflow: hidden;
     border: 1px solid var(--_hairline-strong);
     border-radius: var(--_radius-card);
+    text-decoration: none;
+  }
+  .oa-auth-brand-tile:focus-visible {
+    outline: 1px solid var(--_ink-primary);
+    outline-offset: 3px;
   }
   .oa-auth-tile-svg {
     display: block;

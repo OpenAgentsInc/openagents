@@ -2,7 +2,7 @@ import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { AuthProviderDivider, AuthScreen, AuthShowcasePanel, RingGlyph } from "@openagentsinc/ui"
+import { AuthProviderDivider, AuthScreen, RingGlyph } from "@openagentsinc/ui"
 import { AppleMark, GoogleMark } from "@openagentsinc/ui/icons"
 import {
   Alert,
@@ -11,7 +11,6 @@ import {
   Input,
   LoadingIndicator
 } from "@openagentsinc/ui/primitives"
-import { SiteHeader } from "../components/SiteChrome.ts"
 import {
   CommandAck,
   FocusLoginInputCommand,
@@ -532,7 +531,7 @@ export const LoginPage = Html.component({
           ? model.sentEmail.length > 0
             ? `Enter the code sent to ${model.sentEmail}`
             : "Enter your 6-digit code"
-          : "Continue with email or provider."
+          : undefined
 
     const alertView =
       model.error !== null
@@ -703,32 +702,29 @@ export const LoginPage = Html.component({
                 )
               )
             : h.div.class("oa-auth-form").children(
-                h.div.class("oa-auth-field").children(
-                  h.label.class("oa-auth-label").attrs({ for: "login-email-field" }).children("Email address"),
-                  Input(h, {
-                    value: model.email,
-                    placeholder: "you@company.com",
-                    type: "email",
-                    name: "email",
-                    variant: "outline",
-                    size: "lg",
-                    invalid: model.error !== null,
-                    disabled: model.busy,
-                    className: "lw-input",
-                    ariaLabel: "Email address",
-                    testId: "login-email-input",
-                    attrs: {
-                      id: "login-email-field",
-                      autocomplete: "email",
-                      inputmode: "email"
-                    },
-                    onInput: (value) => LoginPageMessage.ChangedEmail({ value }),
-                    onKeyDown: (evt) =>
-                      evt.key === "Enter" && !evt.composing
-                        ? LoginPageMessage.SubmittedEmail()
-                        : undefined
-                  })
-                ),
+                Input(h, {
+                  value: model.email,
+                  placeholder: "Email",
+                  type: "email",
+                  name: "email",
+                  variant: "outline",
+                  size: "lg",
+                  invalid: model.error !== null,
+                  disabled: model.busy,
+                  className: "lw-input",
+                  ariaLabel: "Email address",
+                  testId: "login-email-input",
+                  attrs: {
+                    id: "login-email-field",
+                    autocomplete: "email",
+                    inputmode: "email"
+                  },
+                  onInput: (value) => LoginPageMessage.ChangedEmail({ value }),
+                  onKeyDown: (evt) =>
+                    evt.key === "Enter" && !evt.composing
+                      ? LoginPageMessage.SubmittedEmail()
+                      : undefined
+                }),
                 Button(h, {
                   color: "primary",
                   variant: "solid",
@@ -742,7 +738,7 @@ export const LoginPage = Html.component({
                     ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
                     : h.span("Log in")
                 }),
-                AuthProviderDivider(h, "Or continue with"),
+                AuthProviderDivider(h, "or"),
                 h.div.class("oa-auth-providers").children(
                   isDesktop
                     ? Button(h, {
@@ -817,7 +813,6 @@ export const LoginPage = Html.component({
     )
 
     const footerView = h.span.children(
-      h.span("Continuing agrees to our "),
       h.a
         .attrs({
           href: isDesktop ? "https://openagents.com/terms" : "/terms",
@@ -826,8 +821,8 @@ export const LoginPage = Html.component({
           "data-native-nav": isDesktop ? undefined : "true",
           "data-testid": "login-terms-link"
         })
-        .children("Terms of Service"),
-      h.span(" and "),
+        .children("Terms"),
+      h.span(" · "),
       h.a
         .attrs({
           href: isDesktop ? "https://openagents.com/privacy" : "/privacy",
@@ -836,40 +831,21 @@ export const LoginPage = Html.component({
           "data-native-nav": isDesktop ? undefined : "true",
           "data-testid": "login-privacy-link"
         })
-        .children("Privacy Policy"),
-      h.span(".")
+        .children("Privacy")
     )
 
-    const asideView = isDesktop
-      ? undefined
-      : AuthShowcasePanel(h, {
-          nodes: [
-            { label: "Local Psionic", icon: "laptop" },
-            { label: "Cloud Sandboxes", icon: "cloud" },
-            { label: "Agent Proxy", icon: "shield" },
-            { label: "Agent Q", tone: "ok" }
-          ],
-          statusRows: [
-            { label: "Psionic Qwen 4", detail: "1M context, open weights", meta: "ready", tone: "ok" },
-            { label: "Agent Proxy", detail: "zero-secret vault injection", meta: "active", tone: "ok" },
-            { label: "Micro-VM", detail: "macOS and Linux isolation", meta: "isolated", tone: "info" }
-          ],
-          caption: "One workspace across desktop, web, iOS, and CLI."
-        })
-
     return AuthScreen(h, {
-      variant: isDesktop ? "card" : "split",
+      variant: "simple",
       className: "lw-auth-root",
       testId: "login-page",
       brandTestId: "login-brand",
+      brandHref: isDesktop ? undefined : "/",
       subtitleTestId: "login-subtitle",
-      header: isDesktop ? undefined : SiteHeader(h, "/login"),
       heading,
       subtitle,
       alert: alertView,
       body: bodyView,
-      footer: footerView,
-      aside: asideView
+      footer: footerView
     })
   }
 })
