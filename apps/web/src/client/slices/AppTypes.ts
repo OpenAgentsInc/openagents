@@ -828,7 +828,7 @@ export const AppSpec = Html.component({
     teams: {
       query: TeamsQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route)
+        isChatWorkspaceRoute(model.route) || isSettingsRoute(model.route)
           ? { refresh: invalidationToken(model.invalidations, "teams") }
           : undefined
     },
@@ -847,6 +847,7 @@ export const AppSpec = Html.component({
       args: ({ model }) =>
         model.route._tag === "Home" ||
         model.route._tag === "Dashboard" ||
+        isSettingsRoute(model.route) ||
         isChatWorkspaceRoute(model.route) ||
         isUiShowcaseRoute(model.route) ||
         isMeshRoute(model.route)
@@ -856,7 +857,7 @@ export const AppSpec = Html.component({
     balance: {
       query: AccountBalancesQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route)
+        isChatWorkspaceRoute(model.route) || isSettingsRoute(model.route)
           ? {
               refresh: invalidationToken(model.invalidations, "balance"),
               teamId: routeTeamIdOf(model.route) ?? model.activeTeamId

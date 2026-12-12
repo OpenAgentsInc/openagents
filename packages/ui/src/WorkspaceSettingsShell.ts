@@ -1,0 +1,230 @@
+import type { Html } from "effect/ui/html"
+import { Button, ButtonLink } from "./Button.ts"
+import { Icon, type IconName } from "./Icon.ts"
+import type { UiSlot } from "./types.ts"
+
+/**
+ * Reusable Darklit v2 Settings Shell (Linear-style settings mode):
+ * Replaces the workspace sidebar content with a dedicated settings sidebar
+ * featuring a top "Back" button and grouped settings navigation, paired with a
+ * centered single-column settings canvas on `#000000`.
+ */
+
+export type SettingsNavId =
+  | "general"
+  | "accounts"
+  | "usage"
+  | "notifications"
+  | "keybindings"
+  | "diagnostics"
+
+export interface SettingsNavItemSpec {
+  readonly id: SettingsNavId
+  readonly label: string
+  readonly icon: IconName
+  readonly href: string
+}
+
+export interface SettingsNavGroupSpec {
+  readonly label: string
+  readonly items: ReadonlyArray<SettingsNavItemSpec>
+}
+
+export const DEFAULT_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = [
+  {
+    label: "Account",
+    items: [
+      { id: "general", label: "General", icon: "user", href: "/settings" },
+      { id: "accounts", label: "Accounts", icon: "git-branch", href: "/settings/accounts" },
+      { id: "usage", label: "Credits", icon: "credit-card", href: "/settings/usage" },
+      {
+        id: "notifications",
+        label: "Notifications",
+        icon: "bell",
+        href: "/settings/notifications"
+      }
+    ]
+  },
+  {
+    label: "Workspace",
+    items: [
+      { id: "keybindings", label: "Shortcuts", icon: "keyboard", href: "/settings/keybindings" },
+      { id: "diagnostics", label: "Diagnostics", icon: "activity", href: "/settings/diagnostics" }
+    ]
+  }
+]
+
+export interface WorkspaceSettingsShellOptions<Msg> {
+  readonly activeNav: SettingsNavId
+  readonly pageTitle: string
+  readonly sidebarOpen: boolean
+  readonly navGroups?: ReadonlyArray<SettingsNavGroupSpec> | undefined
+  readonly backLabel?: string | undefined
+  readonly backHref?: string | undefined
+  readonly creditsLabel?: string | undefined
+  readonly standalone?: boolean | undefined
+  readonly testId?: string | undefined
+  readonly onBack?: Msg | undefined
+  readonly onToggleSidebar?: Msg | undefined
+  readonly onSelectNav?: ((nav: SettingsNavId) => Msg) | undefined
+  readonly onLogOut?: Msg | undefined
+  readonly children: UiSlot<Msg>
+}
+
+export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSettingsShellOptions<Msg>) => {
+  const groups = options.navGroups ?? DEFAULT_SETTINGS_NAV_GROUPS
+  const backLabel = options.backLabel ?? "Back"
+  const backHref = options.backHref ?? "/"
+
+  return h.div
+    .class("oa-dash-shell")
+    .attrs({
+      "data-standalone": options.standalone === true ? "true" : undefined,
+      "data-sidebar-open": options.sidebarOpen ? "true" : "false",
+      "data-testid": options.testId ?? "settings-page"
+    })
+    .children(
+      h.aside
+        .class("oa-dash-sidebar")
+        .attrs({
+          "aria-label": "Settings navigation",
+          "aria-hidden": options.sidebarOpen ? undefined : "true"
+        })
+        .children(
+          h.div.class("oa-dash-sidebar-top").children(
+            options.onBack !== undefined
+              ? Button(h, {
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "sm",
+                  className: "oa-settings-back-btn",
+                  onClick: options.onBack,
+                  attrs: { "data-testid": "settings-back-btn" },
+                  children: [Icon(h, { name: "chevron-left", size: 16 }), h.span(backLabel)]
+                })
+              : ButtonLink(h, {
+                  href: backHref,
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "sm",
+                  className: "oa-settings-back-btn",
+                  attrs: { "data-testid": "settings-back-btn" },
+                  children: [Icon(h, { name: "chevron-left", size: 16 }), h.span(backLabel)]
+                }),
+            h.div.class("oa-dash-sidebar-top-actions").children(
+              Button(h, {
+                variant: "ghost",
+                color: "secondary",
+                size: "xs",
+                className: "oa-dash-icon-btn",
+                attrs: {
+                  "aria-label": "Toggle sidebar",
+                  "data-testid": options.sidebarOpen ? "settings-sidebar-toggle" : undefined
+                },
+                ...(options.onToggleSidebar !== undefined
+                  ? { onClick: options.onToggleSidebar }
+                  : {}),
+                children: Icon(h, { name: "panel-left", size: 16 })
+              })
+            )
+          ),
+
+          h.nav
+            .class("oa-settings-nav-groups")
+            .attrs({ "aria-label": "Settings sections" })
+            .children(
+              ...groups.map((group) =>
+                h.div.key(group.label).class("oa-settings-nav-group").children(
+                  h.span.class("oa-settings-nav-label").children(group.label),
+                  ...group.items.map((item) => {
+                    const active = options.activeNav === item.id
+                    const className = active
+                      ? "oa-dash-nav-item oa-dash-nav-item-active"
+                      : "oa-dash-nav-item"
+                    return options.onSelectNav !== undefined
+                      ? Button(h, {
+                          key: item.id,
+                          variant: "ghost",
+                          color: "secondary",
+                          size: "sm",
+                          className,
+                          onClick: options.onSelectNav(item.id),
+                          attrs: {
+                            "aria-current": active ? "page" : undefined,
+                            "data-testid": `settings-nav-${item.id}`
+                          },
+                          children: [Icon(h, { name: item.icon, size: 16 }), h.span(item.label)]
+                        })
+                      : ButtonLink(h, {
+                          href: item.href,
+                          variant: "ghost",
+                          color: "secondary",
+                          size: "sm",
+                          className,
+                          attrs: {
+                            "aria-current": active ? "page" : undefined,
+                            "data-testid": `settings-nav-${item.id}`
+                          },
+                          children: [Icon(h, { name: item.icon, size: 16 }), h.span(item.label)]
+                        }).key(item.id)
+                  })
+                )
+              )
+            ),
+
+          h.div.class("oa-dash-sidebar-footer").children(
+            options.onLogOut !== undefined
+              ? Button(h, {
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "xs",
+                  className: "oa-dash-footer-link",
+                  onClick: options.onLogOut,
+                  attrs: { "data-testid": "settings-logout-btn" },
+                  children: [Icon(h, { name: "log-out", size: 14 }), h.span("Log out")]
+                })
+              : ButtonLink(h, {
+                  href: "/api/auth/logout",
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "xs",
+                  className: "oa-dash-footer-link",
+                  attrs: { "data-testid": "settings-logout-btn" },
+                  children: [Icon(h, { name: "log-out", size: 14 }), h.span("Log out")]
+                }),
+            options.creditsLabel !== undefined
+              ? h.span.class("oa-dash-footer-credits").children(options.creditsLabel)
+              : null
+          )
+        ),
+
+      h.main.class("oa-dash-main oa-settings-main").children(
+        h.div
+          .class("oa-dash-collapsed-trigger")
+          .attrs({ "aria-hidden": options.sidebarOpen ? "true" : undefined })
+          .children(
+            Button(h, {
+              variant: "ghost",
+              color: "secondary",
+              size: "xs",
+              className: "oa-dash-icon-btn",
+              attrs: {
+                "aria-label": "Show sidebar",
+                "data-testid": options.sidebarOpen ? undefined : "settings-sidebar-toggle"
+              },
+              ...(options.onToggleSidebar !== undefined
+                ? { onClick: options.onToggleSidebar }
+                : {}),
+              children: Icon(h, { name: "panel-left", size: 16 })
+            })
+          ),
+        h.div.class("oa-settings-body").children(
+          h.h1
+            .class("oa-settings-page-title")
+            .attrs({ "data-testid": "settings-page-title" })
+            .children(options.pageTitle),
+          options.children
+        )
+      )
+    )
+}

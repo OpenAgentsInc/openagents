@@ -87,6 +87,7 @@ export * from "./BentoGrid.ts"
 export * from "./AuthScreen.ts"
 export * from "./ContactSection.ts"
 export * from "./WorkspaceDashboard.ts"
+export * from "./WorkspaceSettingsShell.ts"
 export * from "./PricingCard.ts"
 export * from "./SiteFooter.ts"
 export {

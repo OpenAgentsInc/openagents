@@ -5558,6 +5558,67 @@
       opacity 0s linear 0s,
       visibility 0s linear 0s;
   }
+  .oa-settings-back-btn {
+    justify-content: flex-start;
+    height: 30px;
+    padding: 0 8px 0 4px;
+    border-radius: var(--_radius-control);
+    color: var(--_ink-body);
+    font-size: var(--_text-ui);
+    font-weight: 500;
+  }
+  .oa-settings-back-btn .oa-btn-inner {
+    gap: 6px;
+  }
+  .oa-settings-back-btn:hover {
+    background: var(--_surface-1);
+    color: var(--_ink-primary);
+  }
+  .oa-settings-nav-groups {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    gap: 18px;
+    overflow-y: auto;
+    padding: 8px 8px 16px;
+  }
+  .oa-settings-nav-group {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .oa-settings-nav-label {
+    padding: 0 10px 6px;
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    font-weight: 500;
+    line-height: 16px;
+  }
+  .oa-settings-main {
+    align-items: center;
+  }
+  .oa-settings-body {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    gap: 28px;
+    width: 100%;
+    max-width: 640px;
+    padding: 48px 32px 96px;
+  }
+  .oa-settings-page-title {
+    margin: 0;
+    color: var(--_ink-primary);
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 30px;
+    letter-spacing: -0.025em;
+  }
+  .oa-settings-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+  }
   .oa-dash-shell[data-sidebar-open="false"] .oa-dash-collapsed-trigger {
     opacity: 1;
     visibility: visible;

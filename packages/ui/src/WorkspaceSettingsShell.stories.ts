@@ -1,0 +1,127 @@
+import { control, defineStories } from "./library/story.ts"
+import { ButtonLink } from "./Button.ts"
+import { WorkspaceSettingsShell, type SettingsNavId } from "./WorkspaceSettingsShell.ts"
+import { SettingsRow, SettingsSection } from "./workbench/SettingsSection.ts"
+
+const TITLES: Record<SettingsNavId, string> = {
+  general: "General",
+  accounts: "Accounts",
+  usage: "Credits",
+  notifications: "Notifications",
+  keybindings: "Shortcuts",
+  diagnostics: "Diagnostics"
+}
+
+export default defineStories({
+  group: "Screens",
+  title: "WorkspaceSettingsShell",
+  covers: ["WorkspaceSettingsShell"],
+  status: "draft",
+  tokens: [
+    "--oa-void",
+    "--oa-surface-0",
+    "--oa-surface-1",
+    "--oa-hairline",
+    "--oa-ink-primary",
+    "--oa-ink-muted"
+  ],
+  layout: "fill",
+  args: {
+    section: control.select(
+      ["general", "accounts", "usage", "notifications", "keybindings", "diagnostics"],
+      "general"
+    ),
+    sidebarOpen: control.boolean(true)
+  },
+  render: (h, args, ctx) => {
+    const section = args.section as SettingsNavId
+    const content =
+      section === "accounts"
+        ? SettingsSection(h, {
+            title: "GitHub",
+            rows: [
+              SettingsRow(h, {
+                key: "github",
+                icon: "git-branch",
+                pair: { primary: "GitHub", muted: "Not connected" },
+                control: ButtonLink(h, {
+                  href: "/api/auth/github/connect",
+                  variant: "outline",
+                  color: "secondary",
+                  size: "xs",
+                  children: "Connect"
+                })
+              })
+            ]
+          })
+        : section === "usage"
+          ? SettingsSection(h, {
+              title: "Balance",
+              rows: [
+                SettingsRow(h, {
+                  key: "balance",
+                  icon: "credit-card",
+                  pair: { primary: "Credits", muted: "$0.00" },
+                  control: ButtonLink(h, {
+                    href: "/pricing",
+                    variant: "solid",
+                    color: "primary",
+                    size: "xs",
+                    children: "Add credits"
+                  })
+                })
+              ]
+            })
+          : SettingsSection(h, {
+              title: "Profile",
+              rows: [
+                SettingsRow(h, {
+                  key: "name",
+                  ring: { state: "person", size: 12 },
+                  pair: { primary: "Name", muted: "Chris" }
+                }),
+                SettingsRow(h, {
+                  key: "email",
+                  pair: { primary: "Email", muted: "chris@openagents.com" }
+                }),
+                SettingsRow(h, {
+                  key: "status",
+                  ring: { state: "semantic", tone: "ok", size: 10 },
+                  pair: { primary: "Workspace", muted: "Personal" }
+                })
+              ]
+            })
+
+    return h.div.attrs({ "data-words": "skip" }).children(
+      WorkspaceSettingsShell(h, {
+        activeNav: section,
+        pageTitle: TITLES[section],
+        sidebarOpen: args.sidebarOpen,
+        creditsLabel: "$0.00",
+        onBack: ctx.action("Back", "/"),
+        onToggleSidebar: ctx.set("sidebarOpen", !args.sidebarOpen),
+        onSelectNav: (nav) => ctx.set("section", nav),
+        onLogOut: ctx.action("LogOut", "click"),
+        children: content
+      })
+    )
+  },
+  stories: {
+    General: {
+      args: { section: "general", sidebarOpen: true },
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("settings-back-btn")).toExist()
+    },
+    Accounts: {
+      args: { section: "accounts", sidebarOpen: true },
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("settings-nav-accounts")).toHaveAttribute("aria-current", "page")
+    },
+    Credits: {
+      args: { section: "usage", sidebarOpen: true },
+      play: ({ play, Locator }) =>
+        play.expect(Locator.text("Add credits")).toExist()
+    }
+  },
+  budget: { words: 0 }
+})

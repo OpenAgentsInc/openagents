@@ -28,10 +28,14 @@ import { DashboardPage } from "../pages/DashboardPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
 import { MeshPage } from "../pages/MeshPage.ts"
+import {
+  routeForSettingsNav,
+  SettingsPage,
+  settingsNavFromRoute
+} from "../pages/SettingsPage.ts"
 import { SwarmShowcasePage } from "../pages/SwarmShowcasePage.ts"
 import { buildPlaygroundDeepLink, isMeshPlaygroundAlias } from "./MeshSlice.ts"
 import { renderPublicRouteIfMatched } from "../app/views/publicRouteViews.ts"
-import { PrefillComposerCommand } from "../commands/SessionCommands.ts"
 import type { AuthStatusResult } from "../queries/WorkspaceQueries.ts"
 import type { PlatformCapabilitiesInfo } from "../services/PlatformCapabilities.ts"
 import { startWebUpdateWatcher } from "../services/WebUpdateWatcher.ts"
@@ -44,9 +48,9 @@ import {
   invalidateQueryDomains,
   isLibraryRoute,
   isMeshRoute,
+  isSettingsRoute,
   isUiShowcaseRoute,
-  libraryPropsFromRoute,
-  mintFreshSessionId
+  libraryPropsFromRoute
 } from "./AppTypes.ts"
 
 export const webUpdateWatcherSubscription = Subscription.make(
@@ -121,23 +125,24 @@ export const RedirectToPlayground = Html.component({
 })
 
 export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
-  OpenedSettings: ($) => {
-    const minted = !($.model.sessionId && $.model.sessionId !== "demo")
-    const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
-    const target = AppRoute.Conversation({ params: { id: nextSessionId } })
+  OpenedSettings: ($, { section }) => {
+    const nav =
+      section === "accounts" ||
+      section === "usage" ||
+      section === "notifications" ||
+      section === "keybindings" ||
+      section === "diagnostics"
+        ? section
+        : "general"
+    const target = routeForSettingsNav(nav)
     return $.evolve({
-      sessionId: nextSessionId,
       paletteOpen: false,
       paletteQuery: "",
       paletteActiveValue: null,
-      ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
       invalidations: invalidateQueryDomains($.model.invalidations, ["balance"]),
       activeExternalSession: null,
       ...($.model.isMobile ? { sidebarOpen: false } : {})
-    }).run(
-      Command.map(Router.push(AppRoute, target), () => Component.noop),
-      PrefillComposerCommand.make({ text: "/settings" })
-    )
+    }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
   },
   OpenedRecoveryModal: ($) =>
     $.evolve({
@@ -246,6 +251,40 @@ export const renderEarlyPublicOrAuthRoute = (
   const publicRouteView = renderPublicRouteIfMatched(h, model.route)
   if (publicRouteView !== null) {
     return publicRouteView
+  }
+
+  if (isSettingsRoute(model.route)) {
+    const activeNav = settingsNavFromRoute(model.route)
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(
+      SettingsPage(h, {
+        key: "workspace-settings-page",
+        props: {
+          activeNav,
+          sidebarOpen: model.sidebarOpen,
+          activeTeamId: model.activeTeamId,
+          ...(opts.authStatus !== null && opts.authStatus.label.length > 0
+            ? { userName: opts.authStatus.label }
+            : {}),
+          ...(opts.authStatus !== null && opts.authStatus.email !== null
+            ? { userEmail: opts.authStatus.email }
+            : {}),
+          ...(opts.authStatus?.accountId ? { accountId: opts.authStatus.accountId } : {}),
+          githubConnected: opts.authStatus?.githubConnected === true,
+          ...(opts.authStatus?.githubLogin ? { githubLogin: opts.authStatus.githubLogin } : {})
+        },
+        onEmit: {
+          ToggledSidebar: () => AppMessage.ToggledSidebar(),
+          RequestedSignOut: () => AppMessage.RequestedSignOut()
+        }
+      }),
+      renderCommandPaletteOverlay(h, model, {
+        onChatScreen: false,
+        githubConnected: opts.authStatus?.githubConnected === true
+      })
+    )
   }
 
   if (model.route._tag === "Dashboard") {

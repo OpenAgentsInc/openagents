@@ -434,7 +434,7 @@ export const App = AppSpec.make({
           Command.map(Router.replace(AppRoute, creditsTarget), () => Component.noop)
         )
       }
-      if (isSettingsRoute(route) || isLegacyRetiredWorkspaceRoute(route)) {
+      if (isLegacyRetiredWorkspaceRoute(route)) {
         const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
         const acctKey = auth?.accountId ?? auth?.email ?? null
         const projects = AsyncResult.isSuccess($.queries.projects)
@@ -540,8 +540,7 @@ export const App = AppSpec.make({
       const routeProjectId =
         $.model.route._tag === "ProjectWorkspace" ? $.model.route.params.id : null
       const routeTeamId = routeTeamIdOf($.model.route)
-      const redirectedFromRetired =
-        isSettingsRoute($.model.route) || isLegacyRetiredWorkspaceRoute($.model.route)
+      const redirectedFromRetired = isLegacyRetiredWorkspaceRoute($.model.route)
       const redirectedFromDisabledWallet =
         $.model.route._tag === "MeshTab" &&
         $.model.route.params.tab.trim().toLowerCase() === "wallet" &&

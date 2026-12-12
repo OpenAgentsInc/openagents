@@ -463,7 +463,7 @@ export const WorkspaceDashboard = <Msg>(
 
             h.div.class("oa-dash-sidebar-footer").children(
               ButtonLink(h, {
-                href: "/chat",
+                href: "/settings",
                 variant: "ghost",
                 color: "secondary",
                 size: "xs",
