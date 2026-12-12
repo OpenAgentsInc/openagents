@@ -511,8 +511,7 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    justify-content: space-between;
-    gap: 16px;
+    gap: 12px;
     margin-top: 32px;
   }
   .oa-landing-hero-actions {
@@ -558,7 +557,8 @@
     display: inline-flex;
     align-items: center;
     gap: 8px;
-    height: 34px;
+    height: 32px;
+    margin-bottom: 24px;
     padding: 0 12px 0 6px;
     border: 1px solid var(--oa-hairline);
     border-radius: var(--oa-radius-full);

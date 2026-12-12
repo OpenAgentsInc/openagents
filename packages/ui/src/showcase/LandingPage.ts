@@ -159,6 +159,19 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
       ),
       h.main.class("oa-landing-main").children(
         h.section.class("oa-landing-container oa-landing-hero").children(
+          options.releasePill !== undefined
+            ? bindClick(
+                h.a.class("oa-landing-release-pill").attrs({
+                  href: options.releasePill.href,
+                  "data-testid": "landing-release-pill"
+                }),
+                "ClickedReleasePill"
+              ).children(
+                h.span.class("oa-landing-release-tag").children(options.releasePill.tag),
+                h.span.class("oa-landing-release-label").children(options.releasePill.label),
+                Icon(h, { name: "arrow-right", size: 14 })
+              )
+            : null,
           h.h1
             .class("oa-landing-headline")
             .attrs({ "data-testid": "landing-headline" })
@@ -181,20 +194,7 @@ export const LandingPage = <Msg>(h: Html.H<Msg>, options: LandingPageOptions<Msg
                   .attrs({ href: options.secondaryCtaHref, "data-testid": "landing-cta-secondary" }),
                 "ClickedHeroSecondary"
               ).children(options.secondaryCtaLabel)
-            ),
-            options.releasePill !== undefined
-              ? bindClick(
-                  h.a.class("oa-landing-release-pill").attrs({
-                    href: options.releasePill.href,
-                    "data-testid": "landing-release-pill"
-                  }),
-                  "ClickedReleasePill"
-                ).children(
-                  h.span.class("oa-landing-release-tag").children(options.releasePill.tag),
-                  h.span.class("oa-landing-release-label").children(options.releasePill.label),
-                  Icon(h, { name: "arrow-right", size: 14 })
-                )
-              : null
+            )
           )
         ),
         statements.length > 0
