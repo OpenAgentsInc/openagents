@@ -11,6 +11,7 @@ import type { View } from "effect/ui"
 import { Advanced } from "./Advanced.ts"
 import { BentoCard } from "./BentoCard.ts"
 import { BentoGrid } from "./BentoGrid.ts"
+import { PricingComparisonTable, PricingFaq, PricingTierCard, PricingTierGrid } from "./PricingCard.ts"
 import { GlyphTile } from "./GlyphTile.ts"
 import { InlinePair } from "./InlinePair.ts"
 import { PanelHeader } from "./PanelHeader.ts"
@@ -41,3 +42,15 @@ export const m: "ok" = ok(VoicePanel(h, { onClose: "m", children: [h.div("x"), n
 export const n: "ok" = ok(VoiceStage(h, { state: "idle", voiceTile: { icon: "x", label: "x" }, moreOpen: false, onToggleMore: "m" }))
 export const o: "ok" = ok(BentoCard(h, { title: "x", media: h.div("m") }))
 export const p: "ok" = ok(BentoGrid(h, { children: [BentoCard(h, { title: "x" })] }))
+export const q: "ok" = ok(
+  PricingTierCard(h, { name: "Pro", summary: "Credits", price: "$0", cta: { label: "Start" }, features: ["Local"] })
+)
+export const r: "ok" = ok(
+  PricingTierGrid(h, {
+    children: [PricingTierCard(h, { name: "Local", summary: "Free", price: "$0", cta: { label: "Start" }, features: ["Local"] })]
+  })
+)
+export const s: "ok" = ok(
+  PricingComparisonTable(h, { tiers: ["Local", "Pro"], groups: [{ title: "Compute", rows: [{ feature: "Local", values: [true, true] }] }] })
+)
+export const t: "ok" = ok(PricingFaq(h, { items: [{ question: "Credits?", answer: "Prepaid USD." }] }))
