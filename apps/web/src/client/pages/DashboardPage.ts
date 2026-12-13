@@ -241,6 +241,96 @@ const buildOutgoingMessages = (
   return out
 }
 
+const resolveDashboardThreadScroller = (): HTMLElement | null => {
+  if (typeof document === "undefined") return null
+  return (
+    document.querySelector<HTMLElement>('[data-testid="dashboard-thread-stage"]') ??
+    document.querySelector<HTMLElement>('[data-testid="dashboard-main"]')
+  )
+}
+
+const scrollDashboardScrollerToBottom = (el: HTMLElement, force: boolean): void => {
+  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+  const isPinned = el.dataset["pinnedBottom"] !== "false"
+  if (force || isPinned || distanceFromBottom < 160) {
+    el.dataset["pinnedBottom"] = "true"
+    el.dataset["programmaticScroll"] = "1"
+    el.scrollTop = el.scrollHeight
+    delete el.dataset["programmaticScroll"]
+  }
+}
+
+const dashboardThreadScrollPinSubscription = Subscription.make(
+  "dashboard/thread-scroll-pin",
+  Stream.callback<never>(() =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (typeof window === "undefined" || typeof document === "undefined") {
+          return () => {}
+        }
+        let rafId = 0
+        let observedStage: HTMLElement | null = null
+        let observedList: HTMLElement | null = null
+
+        const onScroll = () => {
+          if (!observedStage || observedStage.dataset["programmaticScroll"] === "1") return
+          const distance =
+            observedStage.scrollHeight - observedStage.scrollTop - observedStage.clientHeight
+          observedStage.dataset["pinnedBottom"] = distance <= 72 ? "true" : "false"
+        }
+
+        const syncPinnedScroll = () => {
+          const stage = resolveDashboardThreadScroller()
+          if (!stage) return
+          if (stage.dataset["pinnedBottom"] !== "false") {
+            scrollDashboardScrollerToBottom(stage, false)
+          }
+        }
+
+        const resizeObserver =
+          typeof ResizeObserver === "function" ? new ResizeObserver(syncPinnedScroll) : null
+
+        const attach = () => {
+          const stage = resolveDashboardThreadScroller()
+          const list = document.querySelector<HTMLElement>(
+            '[data-testid="dashboard-thread-messages"]'
+          )
+          if (stage && stage !== observedStage) {
+            observedStage?.removeEventListener("scroll", onScroll)
+            if (observedStage && resizeObserver) resizeObserver.unobserve(observedStage)
+            observedStage = stage
+            if (observedStage.dataset["pinnedBottom"] === undefined) {
+              observedStage.dataset["pinnedBottom"] = "true"
+            }
+            observedStage.addEventListener("scroll", onScroll, { passive: true })
+            resizeObserver?.observe(observedStage)
+          }
+          if (list && list !== observedList) {
+            if (observedList && resizeObserver) resizeObserver.unobserve(observedList)
+            observedList = list
+            resizeObserver?.observe(observedList)
+          }
+          syncPinnedScroll()
+        }
+
+        attach()
+        if (typeof window.requestAnimationFrame === "function") {
+          rafId = window.requestAnimationFrame(attach)
+        }
+
+        return () => {
+          if (rafId !== 0 && typeof window.cancelAnimationFrame === "function") {
+            window.cancelAnimationFrame(rafId)
+          }
+          observedStage?.removeEventListener("scroll", onScroll)
+          resizeObserver?.disconnect()
+        }
+      }),
+      (cleanup) => Effect.sync(cleanup)
+    )
+  )
+)
+
 const ScrollDashboardThreadCommand = Command.make(
   "dashboard/ScrollThreadBottom",
   {
@@ -248,13 +338,32 @@ const ScrollDashboardThreadCommand = Command.make(
     mode: "switch"
   },
   ({ force }) =>
-    Effect.sync(() => {
-      if (typeof document === "undefined") return DashboardMessage.Noop()
-      const el = document.querySelector<HTMLElement>('[data-testid="dashboard-main"]')
-      if (el === null) return DashboardMessage.Noop()
-      const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-      if (force || distanceFromBottom < 160) {
-        el.scrollTop = el.scrollHeight
+    Effect.gen(function* () {
+      const immediate = resolveDashboardThreadScroller()
+      if (immediate !== null) {
+        scrollDashboardScrollerToBottom(immediate, force)
+      }
+      if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
+        yield* Effect.callback<void>((resume) => {
+          let frame2 = 0
+          const frame1 = window.requestAnimationFrame(() => {
+            const afterFrame1 = resolveDashboardThreadScroller()
+            if (afterFrame1 !== null) {
+              scrollDashboardScrollerToBottom(afterFrame1, force)
+            }
+            frame2 = window.requestAnimationFrame(() => {
+              const afterFrame2 = resolveDashboardThreadScroller()
+              if (afterFrame2 !== null) {
+                scrollDashboardScrollerToBottom(afterFrame2, force)
+              }
+              resume(Effect.void)
+            })
+          })
+          return Effect.sync(() => {
+            window.cancelAnimationFrame(frame1)
+            if (frame2 !== 0) window.cancelAnimationFrame(frame2)
+          })
+        })
       }
       return DashboardMessage.Noop()
     })
@@ -301,6 +410,7 @@ const DashboardMessage = UiSchema.TaggedEnum({
     prompt: Schema.String,
     disabledToolIds: Schema.optional(Schema.Array(Schema.String))
   },
+  TypedDraft: {},
   ChangedModel: { model: Schema.String },
   LoadedReadyModels: { readyIds: Schema.Array(Schema.String) },
   LoadedGitHubTools: {
@@ -361,10 +471,7 @@ const DashboardMessage = UiSchema.TaggedEnum({
 const DashboardEmit = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   OpenedCommandPalette: {},
-  SubmittedPrompt: {
-    prompt: Schema.String,
-    disabledToolIds: Schema.optional(Schema.Array(Schema.String))
-  },
+  SubmittedPrompt: { prompt: Schema.String },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   OpenedTeams: {},
   OpenedSettings: {},
@@ -414,6 +521,9 @@ export const DashboardPage = Html.component({
       return []
     }
     const subs: Array<Subscription.Subscription<typeof DashboardMessage.Type>> = []
+    if (model.messages.length > 0) {
+      subs.push(dashboardThreadScrollPinSubscription)
+    }
     const ghKey = `${props.signedIn === true ? "authed" : "anon"}:${props.githubConnected === true ? "1" : "0"}:${props.githubLogin ?? ""}`
     if (props.signedIn === true && model.githubLoadedKey !== ghKey) {
       subs.push(
@@ -612,6 +722,10 @@ export const DashboardPage = Html.component({
         disabledGitHubToolNames: disabledToolIds ? [...disabledToolIds] : []
       }).run(ScrollDashboardThreadCommand.make({ force: true }))
     },
+    TypedDraft: ($) =>
+      $.model.messages.length > 0
+        ? $.run(ScrollDashboardThreadCommand.make({ force: true }))
+        : $.model,
     ChangedModel: ($, { model }) => {
       const ready = resolveReadyHostedModels($.model.readyModelIds)
       return ready.some((m) => m.id === model) ? $.evolve({ selectedModel: model }) : $.model
@@ -1004,7 +1118,8 @@ export const DashboardPage = Html.component({
           }),
         SubmittedMultiModel: () => DashboardMessage.Noop(),
         RequestedTargetHandoff: () => DashboardMessage.Noop(),
-        ChangedDraft: () => DashboardMessage.Noop(),
+        ChangedDraft: ({ prompt }) =>
+          prompt.length > 0 ? DashboardMessage.TypedDraft() : DashboardMessage.Noop(),
         Stopped: () => DashboardMessage.StoppedStream(),
         ChangedModel: ({ model: nextModel }) =>
           DashboardMessage.ChangedModel({ model: nextModel }),
