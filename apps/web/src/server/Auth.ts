@@ -347,6 +347,7 @@ export const OAUTH_STATE_COOKIE_NAME = "oa_oauth_state"
 export interface OAuthStatePayload {
   readonly nonce: string
   readonly returnTo: string
+  readonly returnOrigin?: string | undefined
   readonly accountId?: string | undefined
   readonly workosUserId?: string | undefined
   readonly organizationId?: string | undefined
@@ -364,6 +365,7 @@ export const signOAuthState = (
     typ: "oauth_state" as const,
     nonce: data.nonce,
     returnTo: data.returnTo,
+    ...(data.returnOrigin ? { returnOrigin: data.returnOrigin } : {}),
     ...(data.accountId ? { accountId: data.accountId } : {}),
     ...(data.workosUserId ? { workosUserId: data.workosUserId } : {}),
     ...(data.organizationId ? { organizationId: data.organizationId } : {}),
@@ -400,6 +402,7 @@ export const verifyOAuthState = (
       typ?: unknown
       nonce?: unknown
       returnTo?: unknown
+      returnOrigin?: unknown
       accountId?: unknown
       workosUserId?: unknown
       organizationId?: unknown
@@ -420,6 +423,9 @@ export const verifyOAuthState = (
     return {
       nonce: parsed.nonce,
       returnTo: parsed.returnTo,
+      ...(typeof parsed.returnOrigin === "string" && parsed.returnOrigin.trim().length > 0
+        ? { returnOrigin: parsed.returnOrigin.trim() }
+        : {}),
       ...(typeof parsed.accountId === "string" && parsed.accountId.trim().length > 0
         ? { accountId: parsed.accountId.trim() }
         : {}),

@@ -9,9 +9,11 @@ import { ApiRoutes } from "../server/apiRoutes.ts"
 import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
+import { GH_STATE_COOKIE_NAME } from "../server/http/apiRouteHelpers.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
+import { makeLocalGitHubCallbackBridgeHandler } from "../server/routes/githubAuthRoutes.ts"
 import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 
@@ -414,6 +416,206 @@ describe("GitHub Personal Access Token Connector Routes (/api/integrations/githu
       })
     } finally {
       await dispose()
+    }
+  })
+
+  it("prefers direct GitHub OAuth on loopback origins when ghStore OAuth is configured and forwards :4301 callbacks back to :5179", async () => {
+    const sessionSecret = "test_secret_32_bytes_minimum_padding!!"
+    const localOauthToken = "gho_localDirectOAuthToken_999888777"
+    let syncedToWorkos = false
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      )
+      const method = (init?.method ?? "GET").toUpperCase()
+      const rawBody = typeof init?.body === "string" ? JSON.parse(init.body) : {}
+
+      if (url.href === "https://github.com/login/oauth/access_token" && method === "POST") {
+        expect(rawBody["client_id"]).toBe("Ov23li4imIdgVaij3d5x")
+        expect(rawBody["code"]).toBe("gh_local_code_123")
+        return new Response(
+          JSON.stringify({
+            access_token: localOauthToken,
+            scope: "repo,read:user,user:email",
+            token_type: "bearer"
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url.href === "https://api.github.com/user") {
+        return new Response(
+          JSON.stringify({
+            id: 14167547,
+            login: "AtlantisPleb",
+            name: "Chris",
+            email: "chris@openagents.com"
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (
+        url.origin === "https://workos.test" &&
+        url.pathname === "/user_management/users/user_workos_chris/connected_accounts/github" &&
+        method === "POST"
+      ) {
+        expect(rawBody["access_token"]).toBe(localOauthToken)
+        syncedToWorkos = true
+        return new Response(JSON.stringify({ id: "ca_1", state: "connected" }), {
+          status: 200,
+          headers: { "content-type": "application/json" }
+        })
+      }
+      if (
+        url.origin === "https://workos.test" &&
+        url.pathname === "/data-integrations/github/authorize" &&
+        method === "POST"
+      ) {
+        return new Response(
+          JSON.stringify({
+            url: "https://api.workos.com/data-integrations/prod-redirect",
+            state: "st_prod"
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      return new Response(JSON.stringify({ active: false, error: "not_installed" }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      })
+    }
+
+    const workos = WorkOSService.makeFromEnv(
+      {
+        WORKOS_API_KEY: "sk_test_staging",
+        WORKOS_CLIENT_ID: "client_test_staging",
+        WORKOS_API_ORIGIN: "https://workos.test"
+      },
+      { fetchImpl: mockFetch }
+    )
+    const ghStore = GitHubConnectionStore.makeMemory({
+      clientId: "Ov23li4imIdgVaij3d5x",
+      clientSecret: "local_secret_test",
+      encryptionKey: Buffer.alloc(32, 0x33).toString("base64"),
+      fetchImpl: mockFetch
+    })
+
+    const bridgePortServer = http.createServer(
+      makeLocalGitHubCallbackBridgeHandler(() => sessionSecret, 4301)
+    )
+    await new Promise<void>((resolve) =>
+      bridgePortServer.listen(0, "127.0.0.1", () => resolve())
+    )
+    const bridgePort = (bridgePortServer.address() as AddressInfo).port
+
+    const appLayer = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
+      Layer.provide(
+        SessionHub.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(
+                Auth,
+                Auth.make({
+                  mode: "required",
+                  sessionSecret,
+                  apiTokens: new Map(),
+                  defaultDevAccount: "acct_local_dev"
+                })
+              ),
+              Layer.succeed(WorkOSService, workos),
+              Layer.succeed(GitHubConnectionStore, ghStore),
+              SessionEventStore.layerMemory,
+              EnvironmentStore.layerMemory,
+              Layer.succeed(
+                WorkerBackend,
+                WorkerBackend.makeRemote({
+                  baseUrl: "https://sandbox.test",
+                  token: "sbx_tok",
+                  fetchImpl: async () => new Response("{}", { status: 200 })
+                })
+              ),
+              WorkspaceService.layerFromEnv
+            )
+          )
+        )
+      ),
+      Layer.provide(HttpServer.layerServices)
+    )
+
+    const sessionCookieVal = signSessionToken(
+      {
+        accountId: "acct_chris",
+        kind: "person",
+        workosUserId: "user_workos_chris",
+        email: "chris@openagents.com",
+        label: "Chris"
+      },
+      sessionSecret
+    )
+    const baseCookie = `${SESSION_COOKIE_NAME}=${sessionCookieVal}`
+
+    const { handler, dispose } = HttpRouter.toWebHandler(appLayer)
+    try {
+      // 1. On loopback localhost:5179, prefers direct GitHub OAuth (omitting redirect_uri!)
+      const connectRes = await handler(
+        new Request(
+          "http://localhost:5179/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors",
+          { headers: { cookie: baseCookie } }
+        )
+      )
+      expect(connectRes.status).toBe(302)
+      const ghAuthUrl = new URL(connectRes.headers.get("location") ?? "")
+      expect(ghAuthUrl.origin).toBe("https://github.com")
+      expect(ghAuthUrl.pathname).toBe("/login/oauth/authorize")
+      expect(ghAuthUrl.searchParams.get("client_id")).toBe("Ov23li4imIdgVaij3d5x")
+      expect(ghAuthUrl.searchParams.get("redirect_uri")).toBeNull()
+      const state = ghAuthUrl.searchParams.get("state") ?? ""
+      expect(state.length).toBeGreaterThan(20)
+      const ghStateCookie = (connectRes.headers.get("set-cookie") ?? "").match(
+        new RegExp(`${GH_STATE_COOKIE_NAME}=([^;]+)`)
+      )?.[1]
+      expect(ghStateCookie).toBe(state)
+
+      // 2. Non-loopback production origin still prefers WorkOS Pipes PKCE
+      const prodConnectRes = await handler(
+        new Request(
+          "https://openagents.com/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors",
+          { headers: { cookie: baseCookie } }
+        )
+      )
+      expect(prodConnectRes.status).toBe(302)
+      expect(prodConnectRes.headers.get("location")).toBe(
+        "https://api.workos.com/data-integrations/prod-redirect"
+      )
+
+      // 3. GitHub redirects to 127.0.0.1:4301/auth/github/callback -> bridge forwards 302 to http://localhost:5179/auth/github/callback
+      const bridgeRes = await fetch(
+        `http://127.0.0.1:${bridgePort}/auth/github/callback?code=gh_local_code_123&state=${encodeURIComponent(state)}`,
+        { redirect: "manual" }
+      )
+      expect(bridgeRes.status).toBe(302)
+      const forwardedLocation = bridgeRes.headers.get("location") ?? ""
+      expect(forwardedLocation).toBe(
+        `http://localhost:5179/auth/github/callback?code=gh_local_code_123&state=${encodeURIComponent(state)}`
+      )
+
+      // 4. Forwarded callback on localhost:5179 exchanges code, saves encrypted token + syncs WorkOS Pipes, and redirects to /settings/connectors
+      const cbRes = await handler(
+        new Request(forwardedLocation, {
+          headers: { cookie: `${baseCookie}; ${GH_STATE_COOKIE_NAME}=${ghStateCookie}` }
+        })
+      )
+      expect(cbRes.status).toBe(302)
+      expect(cbRes.headers.get("location")).toBe("/settings/connectors")
+      expect(syncedToWorkos).toBe(true)
+
+      const stored = await Effect.runPromise(ghStore.get("acct_chris"))
+      expect(stored).not.toBeNull()
+      expect(Redacted.value(stored!.token)).toBe(localOauthToken)
+      expect(stored!.login).toBe("AtlantisPleb")
+    } finally {
+      await dispose()
+      await new Promise<void>((resolve) => bridgePortServer.close(() => resolve()))
     }
   })
 })

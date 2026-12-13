@@ -66,10 +66,11 @@ The repository was reset in the Nuke (`0b401561a0`, 2026-10-27); never restore o
 
 - **Booting `apps/web` locally with WorkOS login (`http://localhost:5179`):**
   - Never boot bare `vp dev` on `:5173` for interactive browser testing — without WorkOS credentials `/api/auth/workos/oauth/start` returns `503 WorkOS is not configured`, and WorkOS Staging's registered local OAuth redirect URI is **`http://localhost:5179/api/auth/workos/callback`** (use default loopback `localhost`, never `--host 127.0.0.1`, so macOS IPv6 `::1` resolves `http://localhost:5179` cleanly without exposing LAN interfaces).
-  - In a fresh worktree off `origin/main`, run `pnpm install --prefer-offline && pnpm build:packages`, copy `/Users/christopherdavid/work/openagents/apps/web/.env.local` into `apps/web/.env.local` if missing, load `~/work/.secrets/workos-staging.env` (mapping `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` without ever printing secret values) plus a 32+ byte hex `OA_SESSION_SECRET` and `SSH_CONNECTION=1`, and serve on port `5179`:
+  - In a fresh worktree off `origin/main`, run `pnpm install --prefer-offline && pnpm build:packages`, copy `/Users/christopherdavid/work/openagents/apps/web/.env.local` into `apps/web/.env.local` if missing, load `~/work/.secrets/workos-staging.env` (mapping `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` without ever printing secret values) plus `GITHUB_OAUTH_JSON` from `~/work/.secrets/github-oauth-local.json` (which enables direct local GitHub OAuth and the automatic `127.0.0.1:4301` → `:5179` callback forwarder, bypassing WorkOS Staging's `staging.openagents.com` GitHub app callback), a 32+ byte hex `OA_SESSION_SECRET`, and `SSH_CONNECTION=1`, and serve on port `5179`:
     ```sh
     (set -a; . ~/work/.secrets/workos-staging.env; [ -f apps/web/.env.local ] && . apps/web/.env.local; set +a; \
      export WORKOS_CLIENT_ID="$WORKOS_STAGING_CLIENT_ID" WORKOS_API_KEY="$WORKOS_STAGING_API_KEY" \
+       GITHUB_OAUTH_JSON="$(cat ~/work/.secrets/github-oauth-local.json)" \
        OA_SESSION_SECRET="${OA_SESSION_SECRET:-$(openssl rand -hex 32)}" SSH_CONNECTION=1; \
      exec pnpm --dir apps/web exec vp dev --port 5179 --strictPort)
     ```

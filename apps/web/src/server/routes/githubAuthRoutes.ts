@@ -2,6 +2,7 @@
  * GitHub OAuth Integration, WorkOS Pipes PKCE Native Handoff, and Starter Credit Claim HTTP routes.
  */
 import { createHash, randomBytes } from "node:crypto"
+import http from "node:http"
 import { GITHUB_TOOL_NAMES, verifyGitHubPersonalAccessToken } from "@openagentsinc/agent/tools/githubTools.ts"
 import { Config, Effect, Layer, Option } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
@@ -132,6 +133,94 @@ export const GITHUB_AUTH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
 ]
 
 const DEV_EPHEMERAL_GH_STATE_SECRET = randomBytes(32).toString("hex")
+const LOOPBACK_ORIGIN_RE = /^http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])(?::\d{1,5})?$/i
+
+export const isLoopbackOrigin = (origin: string): boolean => LOOPBACK_ORIGIN_RE.test(origin.trim())
+
+export const sanitizeLoopbackOrigin = (raw: string | undefined): string | null => {
+  if (!raw) return null
+  const trimmed = raw.trim().replace(/\/+$/, "")
+  return LOOPBACK_ORIGIN_RE.test(trimmed) ? trimmed : null
+}
+
+export const makeLocalGitHubCallbackBridgeHandler = (
+  getStateSecret: () => string,
+  defaultPort = 4301
+): http.RequestListener => {
+  return (req, res) => {
+    const method = (req.method ?? "GET").toUpperCase()
+    const parsed = new URL(req.url ?? "/", `http://127.0.0.1:${defaultPort}`)
+    if (
+      method !== "GET" ||
+      (parsed.pathname !== "/auth/github/callback" &&
+        parsed.pathname !== "/api/auth/github/callback")
+    ) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8" })
+      res.end("Not found")
+      return
+    }
+    const stateParam = (parsed.searchParams.get("state") ?? "").trim()
+    const verified = stateParam.length > 0 ? verifyOAuthState(stateParam, getStateSecret()) : null
+    const targetOrigin =
+      sanitizeLoopbackOrigin(verified?.returnOrigin) ?? "http://localhost:5179"
+    try {
+      const targetUrl = new URL(targetOrigin)
+      const targetPort = targetUrl.port ? Number(targetUrl.port) : 80
+      if (targetPort === defaultPort) {
+        res.writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+        res.end("Callback loop detected")
+        return
+      }
+    } catch {
+      res.writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+      res.end("Invalid return origin")
+      return
+    }
+    res.writeHead(302, {
+      location: `${targetOrigin}${parsed.pathname}${parsed.search}`,
+      "cache-control": "no-store"
+    })
+    res.end()
+  }
+}
+
+interface GlobalBridgeHolder {
+  __oaLocalGitHubCallbackBridge?: {
+    getSecret: () => string
+    servers: Array<http.Server>
+  }
+}
+
+const ensureLocalGitHubCallbackBridge = (getStateSecret: () => string): void => {
+  if (isProductionEnvironment()) return
+  const rawPort = (process.env["OA_GITHUB_LOCAL_CALLBACK_PORT"] ?? "4301").trim()
+  const port = Number.parseInt(rawPort, 10)
+  if (!Number.isFinite(port) || port <= 0) return
+  if (process.env["VITEST"] || process.env["NODE_ENV"] === "test") return
+
+  const holder = globalThis as unknown as GlobalBridgeHolder
+  if (holder.__oaLocalGitHubCallbackBridge) {
+    holder.__oaLocalGitHubCallbackBridge.getSecret = getStateSecret
+    return
+  }
+
+  const state = {
+    getSecret: getStateSecret,
+    servers: [] as Array<http.Server>
+  }
+  holder.__oaLocalGitHubCallbackBridge = state
+  const listener = makeLocalGitHubCallbackBridgeHandler(() => state.getSecret(), port)
+
+  for (const host of ["127.0.0.1", "::1"]) {
+    const srv = http.createServer(listener)
+    srv.on("error", () => {
+      // Ignore EADDRINUSE / EADDRNOTAVAIL when the web server itself is on :4301 or IPv6 is disabled
+    })
+    srv.listen(port, host)
+    srv.unref()
+    state.servers.push(srv)
+  }
+}
 
 export const GithubAuthRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
@@ -151,6 +240,10 @@ export const GithubAuthRoutes = HttpRouter.addAll(
         : !isProductionEnvironment()
           ? DEV_EPHEMERAL_GH_STATE_SECRET
           : ""
+
+    if (ghStore.oauthConfigured) {
+      ensureLocalGitHubCallbackBridge(resolveGhStateSecret)
+    }
 
     const handleGitHubConnectJson = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function*() {
@@ -179,8 +272,10 @@ export const GithubAuthRoutes = HttpRouter.addAll(
               : undefined
         )
         const origin = resolveRequestOrigin(req)
+        const preferLocalDirectOAuth =
+          ghStore.oauthConfigured && !nativeRedirectUri && isLoopbackOrigin(origin)
 
-        if (workos.enabled && principal.workosUserId) {
+        if (!preferLocalDirectOAuth && workos.enabled && principal.workosUserId) {
           if (nativeRedirectUri && auth.sessionSecret.length > 0) {
             const handoffToken = signOAuthState(
               {
@@ -227,6 +322,7 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             {
               nonce: randomBytes(16).toString("hex"),
               returnTo,
+              ...(isLoopbackOrigin(origin) ? { returnOrigin: origin } : {}),
               accountId: principal.accountId,
               workosUserId: principal.workosUserId,
               organizationId: principal.organizationId,
@@ -360,7 +456,11 @@ export const GithubAuthRoutes = HttpRouter.addAll(
           return redirectResponse(cbUrl.toString(), [clearGhState])
         }
 
-        return redirectResponse(returnTo, [clearGhState])
+        const bounceOrigin = sanitizeLoopbackOrigin(verifiedState.returnOrigin)
+        const currentOrigin = resolveRequestOrigin(req)
+        const finalRedirect =
+          bounceOrigin && bounceOrigin !== currentOrigin ? `${bounceOrigin}${returnTo}` : returnTo
+        return redirectResponse(finalRedirect, [clearGhState])
       }).pipe(Effect.catch(mapAnyError))
 
     return [
@@ -380,7 +480,8 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             }
             const origin = resolveRequestOrigin(req)
             const secure = isSecureCookieRequest(req)
-            if (workos.enabled && principal.workosUserId) {
+            const preferLocalDirectOAuth = ghStore.oauthConfigured && isLoopbackOrigin(origin)
+            if (!preferLocalDirectOAuth && workos.enabled && principal.workosUserId) {
               const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
               let redirectUri = `${origin}/api/auth/workos/callback`
               if (configuredRedirectUri) {
@@ -427,7 +528,16 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             }
             if (ghStore.oauthConfigured) {
               const state = signOAuthState(
-                { nonce: randomBytes(16).toString("hex"), returnTo },
+                {
+                  nonce: randomBytes(16).toString("hex"),
+                  returnTo,
+                  ...(isLoopbackOrigin(origin) ? { returnOrigin: origin } : {}),
+                  accountId: principal.accountId,
+                  workosUserId: principal.workosUserId,
+                  organizationId: principal.organizationId,
+                  email: principal.email,
+                  label: principal.label
+                },
                 resolveGhStateSecret()
               )
               const authorizeUrl = yield* ghStore.buildAuthorizeUrl({ state })

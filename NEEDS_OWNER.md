@@ -2,6 +2,10 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Update Staging GitHub OAuth App (`Ov23livP949cstZlapGy`) callback URL for WorkOS Staging Pipes (2026-12-13)
+
+- [ ] Production (`Ov23lirHI1DWTzZ1zT1u`) already points at WorkOS Pipes' callback (`680154b`), and localhost (`http://localhost:5179`) now uses `github-oauth-local.json` (`Ov23li4imIdgVaij3d5x`) with an automatic `:4301` → `:5179` loopback callback bridge. For `staging.openagents.com` WorkOS Staging Pipes (`data_integration_01M8E14BHRJMT1S8Z62WN1AXXT`), update the **Authorization callback URL** on GitHub OAuth App `Ov23livP949cstZlapGy` from `https://staging.openagents.com/auth/github/callback` to `https://api.workos.com/data-integrations/github/hpXqIr60sYzAiqKVak066sjKo/callback`.
+
 ## Sarah Local Voice: Human Blind A/B Listening Votes & Studio Voice Actress Capture (`#14637`, `#14639`, 2026-12-12)
 
 All engineering deliverables for Sarah's `$0.00` local Psionic Metal voice loop (`#14635`), Speech Null-Space (`var_keep = 0.85`) residual-stream steering + Voice Gates `V1–V5` (`#14637`), and zero-Python dual-track 48 kHz dataset packer CLI (`scripts/sarah-local-voice/pack-studio-dataset.ts`, `#14639`) are shipped and live-verified on Apple M5 Max (`docs/research/sarah/08-lane5-local-voice-surgery-receipt.md`). Two human-only items remain open:
