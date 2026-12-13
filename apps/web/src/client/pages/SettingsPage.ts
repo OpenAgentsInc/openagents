@@ -2,13 +2,11 @@ import { Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { CONNECTOR_CATALOG } from "@openagentsinc/shared/project-connectors.ts"
 import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   Button,
   ButtonLink,
-  type IconName,
   SettingsAdvanced,
   SettingsRow,
   SettingsSection,
@@ -17,10 +15,12 @@ import {
   WorkspaceSettingsShell,
   type SettingsNavId
 } from "@openagentsinc/ui"
+import { SettingsConnectorsPanel } from "../components/SettingsConnectorsPanel.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
   HealthQuery,
+  ProjectsQuery,
   TeamsQuery,
   UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
@@ -91,29 +91,6 @@ const formatCompactTokens = (count: number): string => {
   if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(2)}M`
   if (safe >= 10_000) return `${(safe / 1_000).toFixed(1)}K`
   return safe.toLocaleString()
-}
-
-const connectorIconName = (raw: string): IconName => {
-  switch (raw) {
-    case "folder":
-    case "activity":
-    case "git-branch":
-    case "layers":
-    case "zap":
-    case "cloud":
-    case "database":
-    case "palette":
-    case "message-square":
-    case "file-text":
-    case "globe":
-    case "bell":
-    case "plug":
-      return raw
-    case "check-square":
-      return "check"
-    default:
-      return "plug"
-  }
 }
 
 const SHORTCUT_ITEMS: ReadonlyArray<{
@@ -187,6 +164,13 @@ export const SettingsPage = Html.component({
       query: TeamsQuery,
       args: () => ({ refresh: 0 })
     },
+    projects: {
+      query: ProjectsQuery,
+      args: ({ props }) =>
+        props.activeNav === "connectors"
+          ? { refresh: 0, teamId: props.activeTeamId ?? null }
+          : undefined
+    },
     health: {
       query: HealthQuery,
       args: ({ props }) => (props.activeNav === "diagnostics" ? { refresh: 0 } : undefined)
@@ -241,6 +225,7 @@ export const SettingsPage = Html.component({
     const auth = AsyncResult.isSuccess(h.queries.auth) ? h.queries.auth.value : null
     const balance = AsyncResult.isSuccess(h.queries.balance) ? h.queries.balance.value.balance : null
     const teams = AsyncResult.isSuccess(h.queries.teams) ? h.queries.teams.value.teams : []
+    const projects = AsyncResult.isSuccess(h.queries.projects) ? h.queries.projects.value.projects : []
     const health = AsyncResult.isSuccess(h.queries.health) ? h.queries.health.value : null
     const usage = AsyncResult.isSuccess(h.queries.usage) ? h.queries.usage.value : null
 
@@ -287,57 +272,21 @@ export const SettingsPage = Html.component({
 
     const content =
       props.activeNav === "connectors"
-        ? h.div
-            .class("oa-settings-stack")
-            .attrs({ "data-testid": "settings-connectors-page" })
-            .children(
-              SettingsSection(h, {
-                key: "connectors-native",
-                title: "Connected",
-                rows: [
-                  SettingsRow(h, {
-                    key: "connector-github",
-                    icon: "git-branch",
-                    pair: {
-                      primary: "GitHub",
-                      muted: githubConnected
-                        ? githubLogin
-                          ? `@${githubLogin}`
-                          : "Connected"
-                        : "Not connected"
-                    },
-                    control: ButtonLink(h, {
-                      href: "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors",
-                      variant: githubConnected ? "ghost" : "outline",
-                      color: "secondary",
-                      size: "xs",
-                      children: githubConnected ? "Reconnect" : "Connect"
-                    })
-                  })
-                ]
-              }),
-              SettingsSection(h, {
-                key: "connectors-catalog",
-                title: "Available connectors",
-                rows: CONNECTOR_CATALOG.filter((entry) => entry.slug !== "github").map((entry) =>
-                  SettingsRow(h, {
-                    key: `connector-${entry.slug}`,
-                    icon: connectorIconName(entry.icon),
-                    pair: {
-                      primary: entry.name,
-                      muted: entry.category
-                    },
-                    control: ButtonLink(h, {
-                      href: "/projects",
-                      variant: "outline",
-                      color: "secondary",
-                      size: "xs",
-                      children: "Configure"
-                    })
-                  })
-                )
-              })
-            )
+        ? SettingsConnectorsPanel(h, {
+            key: "settings-connectors-panel",
+            props: {
+              accountId: auth?.accountId ?? props.accountId ?? null,
+              activeTeamId: props.activeTeamId ?? null,
+              teams: teams.map((t) => ({ id: t.id, name: t.name })),
+              projects: projects.map((p) => ({
+                id: p.id,
+                name: p.name,
+                teamId: p.teamId ?? null
+              })),
+              githubConnected,
+              githubLogin
+            }
+          })
         : props.activeNav === "accounts"
         ? h.div.class("oa-settings-stack").children(
             SettingsSection(h, {
