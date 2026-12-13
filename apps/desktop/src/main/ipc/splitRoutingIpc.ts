@@ -15,6 +15,7 @@ import {
   DEFAULT_HOST_TAILNET_RPC_PORT
 } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
+import { syncEarnTomlPatch } from "../psionic/earnConfig.ts"
 import type { IdeInvokeContext } from "./ipcTypes.ts"
 
 const SPLIT_ROUTING_METHODS = new Set<string>([
@@ -414,6 +415,20 @@ export async function handleSplitRoutingIdeInvoke(
       patch["agentQManualInferenceUrls"] = params["manualInferenceUrls"]
     }
     rt.prefs = rt.store.savePrefs(patch as never)
+    if (typeof params["shareInferenceOverTailnet"] === "boolean") {
+      const share = params["shareInferenceOverTailnet"]
+      try {
+        syncEarnTomlPatch({
+          classes: { pylon: share },
+          ...(share ? { enabled: true } : {})
+        })
+      } catch {
+        // Best-effort sync to ~/.openagents/earn/earn.toml
+      }
+      if (rt.hostInferLocal?.getLatestGatewayTelemetry()) {
+        void rt.hostInferLocal.controlPylon({ earnEnabled: share }).catch(() => undefined)
+      }
+    }
     rt.windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
     const routing = buildRoutingSnapshotForRuntime(rt, conversationId)
     rt.windowBus.pushIdeEventToWeb({ kind: "split_routing", routing })

@@ -33,6 +33,11 @@ import { createDesktopHostControlBackend } from "./mcp/desktopHostControlBackend
 import { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import { exportDiagnosticsBundle, revealInFileManager } from "./native.ts"
 import {
+  isEarnPirateEnabled,
+  isEarnPylonEnabled,
+  readEarnTomlIfPresent
+} from "./psionic/earnConfig.ts"
+import {
   PsionicLocalModelManager,
   SwarmSeedManager,
   hasPiratefaceConfigKeyOnDisk,
@@ -118,10 +123,21 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     Number.isInteger(parsedSwarmPort) && parsedSwarmPort > 0 && parsedSwarmPort <= 65535
       ? parsedSwarmPort
       : 6881
+  const resolvePirateSeedEnabled = (): boolean => {
+    const earnCfg = readEarnTomlIfPresent()
+    if (earnCfg) return isEarnPirateEnabled(earnCfg)
+    return getCurrentPrefs().localModelSeedSwarm !== false
+  }
+  const resolvePylonEarnEnabled = (): boolean => {
+    const earnCfg = readEarnTomlIfPresent()
+    if (earnCfg) return isEarnPylonEnabled(earnCfg)
+    return getCurrentPrefs().tailnetInferenceShareEnabled === true
+  }
+
   const swarmSeedManager = new SwarmSeedManager({
     binaryPath: swarmBinaryPath,
     bindPort: swarmBindPort,
-    getEnabled: () => getCurrentPrefs().localModelSeedSwarm !== false,
+    getEnabled: resolvePirateSeedEnabled,
     getMaxUploadMbps: () => getCurrentPrefs().localModelMaxUploadMbps ?? 10,
     getMaxDownloadMbps: () => getCurrentPrefs().localModelMaxDownloadMbps ?? 0,
     getHfFirst: () => getCurrentPrefs().localModelHfFirst === true,
@@ -322,7 +338,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     isPackaged: app.isPackaged,
     repoRoot,
     getUpstreamPort: () => qwen4Local.getServerSnapshot().port ?? DEFAULT_QWEN4_LOCAL_PORT,
-    getEarnEnabled: () => getCurrentPrefs().tailnetInferenceShareEnabled === true,
+    getEarnEnabled: resolvePylonEarnEnabled,
     getLocalKvReservePct: () => DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT,
     logInfo: (msg) => logger.info("psionic", msg),
     logWarn: (msg) => logger.warn("psionic", msg)
@@ -335,7 +351,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     getAppVersion: () => getDisplayAppVersion(),
     getGatewayTelemetry: () => hostInferSupervisor.getLatestGatewayTelemetry(),
     getPylonPolicy: () => ({
-      earnEnabled: getCurrentPrefs().tailnetInferenceShareEnabled === true,
+      earnEnabled: resolvePylonEarnEnabled(),
       localKvReservePct: DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT
     }),
     qwen4LocalSupervisor: qwen4Local,

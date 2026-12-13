@@ -156,6 +156,8 @@
   #assert cfg.upload_mbps == 50;
   #assert cfg.gpu_idle_after_sec == 120;
   #assert cfg.gpu_power_cap_w == 250;
+  #assert cfg.only_on_ac;
+  #assert cfg.max_gpu_temp_c == 80;
   #assert cfg.hours_start_utc == 0 && cfg.hours_end_utc == 24;
   #assert cfg.min_tier == EARN_TIER_OPEN && cfg.max_tier == EARN_TIER_TEE_CLOUD;
   #assert cfg.pirate && cfg.pylon && !cfg.wizard && !cfg.rogue && cfg.builder;
@@ -180,6 +182,12 @@
   bad = cfg; bad.gpu_power_cap_w = 0; #assert earn_config_valid(bad);
   bad = cfg; bad.gpu_power_cap_w = EARN_POWER_MAX_W; #assert earn_config_valid(bad);
   bad = cfg; bad.gpu_power_cap_w = EARN_POWER_MAX_W + 1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.max_gpu_temp_c = -1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.max_gpu_temp_c = 0; #assert earn_config_valid(bad);
+  bad = cfg; bad.max_gpu_temp_c = EARN_TEMP_MIN_C - 1; #assert !earn_config_valid(bad);
+  bad = cfg; bad.max_gpu_temp_c = EARN_TEMP_MIN_C; #assert earn_config_valid(bad);
+  bad = cfg; bad.max_gpu_temp_c = EARN_TEMP_MAX_C; #assert earn_config_valid(bad);
+  bad = cfg; bad.max_gpu_temp_c = EARN_TEMP_MAX_C + 1; #assert !earn_config_valid(bad);
   bad = cfg; bad.hours_start_utc = -1; #assert !earn_config_valid(bad);
   bad = cfg; bad.hours_start_utc = 24; bad.hours_end_utc = 6; #assert !earn_config_valid(bad);
   bad = cfg; bad.hours_end_utc = -1; #assert !earn_config_valid(bad);
@@ -245,6 +253,15 @@
   #assert earn_apply_limit(box[..], "gpu_power_cap_w", "1500") && box[0].gpu_power_cap_w == 1500;
   #assert !earn_apply_limit(box[..], "gpu_power_cap_w", "1501");
   #assert !earn_apply_limit(box[..], "gpu_power_cap_w", "");
+  #assert earn_apply_limit(box[..], "only_on_ac", "false") && !box[0].only_on_ac;
+  #assert earn_apply_limit(box[..], "only_on_ac", "true") && box[0].only_on_ac;
+  #assert !earn_apply_limit(box[..], "only_on_ac", "maybe");
+  #assert earn_apply_limit(box[..], "max_gpu_temp_c", "0") && box[0].max_gpu_temp_c == 0;
+  #assert earn_apply_limit(box[..], "max_gpu_temp_c", "40") && box[0].max_gpu_temp_c == 40;
+  #assert earn_apply_limit(box[..], "max_gpu_temp_c", "100") && box[0].max_gpu_temp_c == 100;
+  #assert !earn_apply_limit(box[..], "max_gpu_temp_c", "39");
+  #assert !earn_apply_limit(box[..], "max_gpu_temp_c", "101");
+  #assert !earn_apply_limit(box[..], "max_gpu_temp_c", "");
   #assert earn_apply_limit(box[..], "hours", "22-06") && box[0].hours_start_utc == 22 && box[0].hours_end_utc == 6;
   #assert !earn_apply_limit(box[..], "hours", "99-00");
 
@@ -293,6 +310,8 @@
   #assert parsed[0].upload_mbps == box[0].upload_mbps;
   #assert parsed[0].gpu_idle_after_sec == box[0].gpu_idle_after_sec;
   #assert parsed[0].gpu_power_cap_w == box[0].gpu_power_cap_w;
+  #assert parsed[0].only_on_ac == box[0].only_on_ac;
+  #assert parsed[0].max_gpu_temp_c == box[0].max_gpu_temp_c;
   #assert parsed[0].hours_start_utc == box[0].hours_start_utc;
   #assert parsed[0].hours_end_utc == box[0].hours_end_utc;
   #assert parsed[0].min_tier == box[0].min_tier;
@@ -412,10 +431,22 @@
     disk_used_gib = 100,
     upload_used_mbps = 50,
     gpu_power_w = 250,
+    on_ac = true,
+    gpu_temp_c = 80,
     rogue_scope_valid = false
   };
   #assert earn_admit_job(cfg, req) == EARN_ADMIT_OK;
   #assert earn_verdict_label(EARN_ADMIT_OK) == "admit";
+  #assert earn_pylon_serving_enabled(cfg);
+  #assert earn_pirate_seeding_enabled(cfg);
+  c_off := cfg; c_off.enabled = false;
+  #assert !earn_pylon_serving_enabled(c_off) && !earn_pirate_seeding_enabled(c_off);
+  c_only := cfg; c_only.mode = EARN_MODE_ONLY_ME;
+  #assert !earn_pylon_serving_enabled(c_only) && !earn_pirate_seeding_enabled(c_only);
+  c_np := cfg; c_np.pylon = false; c_np.pirate = false;
+  #assert !earn_pylon_serving_enabled(c_np) && !earn_pirate_seeding_enabled(c_np);
+  c_bad := cfg; c_bad.disk_max_gib = 0;
+  #assert !earn_pylon_serving_enabled(c_bad) && !earn_pirate_seeding_enabled(c_bad);
 
   // Device tier equal to max_tier is allowed; open min_tier + requested_min_tier == open is allowed:
   r_max := req; r_max.device_tier = EARN_TIER_TEE_GPU;
@@ -505,6 +536,18 @@
   r = req; r.gpu_power_w = 2;
   #assert earn_admit_job(c, r) == EARN_DENY_POWER_CAP;
   c.gpu_power_cap_w = 0;
+  #assert earn_admit_job(c, r) == EARN_ADMIT_OK;
+
+  // AC power & thermal governors:
+  r = req; r.on_ac = false;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_ON_BATTERY;
+  #assert earn_verdict_label(EARN_DENY_ON_BATTERY) == "on_battery";
+  c = cfg; c.only_on_ac = false;
+  #assert earn_admit_job(c, r) == EARN_ADMIT_OK;
+  r = req; r.gpu_temp_c = 81;
+  #assert earn_admit_job(cfg, r) == EARN_DENY_TOO_HOT;
+  #assert earn_verdict_label(EARN_DENY_TOO_HOT) == "too_hot";
+  c = cfg; c.max_gpu_temp_c = 0;
   #assert earn_admit_job(c, r) == EARN_ADMIT_OK;
   #assert earn_verdict_label(99) == "unknown";
 

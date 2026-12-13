@@ -18,6 +18,7 @@
 #load "@psionic/oaci-kem.coax";
 #load "@psionic/oaci-sign.coax";
 #load "../../runtime/agent/q_split_routing.coax";
+#load "../../runtime/local/earn-policy.coax";
 
 HI_DEFAULT_PORT          :: 47110;
 HI_DEFAULT_UPSTREAM_PORT :: 8093;
@@ -251,13 +252,49 @@ hi_cfg_read :: (text: string, cfg: [] HiConfig) -> bool {
   return true;
 }
 
+hi_apply_earn_config :: (cfg: [] HiConfig, ec: EarnConfig) {
+  if !earn_config_valid(ec) { return; }
+  cfg[0].pylon_earn_enabled = earn_pylon_serving_enabled(ec);
+  cfg[0].only_on_ac = ec.only_on_ac;
+}
+
+hi_earn_toml_path :: (out: [] u8) -> string #effects(all) {
+  eb: [1024] u8;
+  ev := proc_getenv("OPENAGENTS_EARN_CONFIG", eb[..]);
+  if ev.count > 0 {
+    n := hs_set(out, ev);
+    return cast(string) out[0..<n];
+  }
+  hb: [1024] u8;
+  h := proc_getenv("HOME", hb[..]);
+  if h.count == 0 { return ""; }
+  return fs_join(h, ".openagents/earn/earn.toml", out);
+}
+
+hi_load_earn_toml :: (cfg: [] HiConfig) -> bool #effects(all) {
+  pb: [1400] u8; path := hi_earn_toml_path(pb[..]);
+  if path.count == 0 || !fs_exists(path) { return false; }
+  raw: [8192] u8; n := fs_read(path, raw[..]);
+  if n <= 0 { return false; }
+  ec: [1] EarnConfig;
+  if !earn_toml_parse(cast(string) raw[0..<n], ec[..]) { return false; }
+  hi_apply_earn_config(cfg, ec[0]);
+  return true;
+}
+
 hi_cfg_load :: (cfg: [] HiConfig) -> bool #effects(all) {
   hi_cfg_default(cfg);
+  loaded_infer := false;
   pb: [1400] u8; path := hi_cfg_path(pb[..]);
-  if path.count == 0 || !fs_exists(path) { return false; }
-  raw: [4096] u8; n := fs_read(path, raw[..]);
-  if n <= 0 { return false; }
-  return hi_cfg_read(cast(string) raw[0..<n], cfg);
+  if path.count > 0 && fs_exists(path) {
+    raw: [4096] u8; n := fs_read(path, raw[..]);
+    if n > 0 { loaded_infer = hi_cfg_read(cast(string) raw[0..<n], cfg); }
+  }
+  loaded_earn := hi_load_earn_toml(cfg);
+  if !loaded_infer && !loaded_earn {
+    hi_apply_earn_config(cfg, earn_default_config());
+  }
+  return loaded_infer || loaded_earn;
 }
 
 hi_cfg_save :: (cfg: [] HiConfig) -> bool #effects(all) {
@@ -2124,6 +2161,7 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
     gw[0].cfg[0].pylon_earn_enabled = true;
     gw[0].cfg[0].enabled = true;
   }
+  if args_has(args, "--disable-pylon-earn") { gw[0].cfg[0].pylon_earn_enabled = false; }
   if args_has(args, "--pylon-paused") { gw[0].cfg[0].pylon_paused = true; }
   if args_has(args, "--only-on-ac") { gw[0].cfg[0].only_on_ac = true; }
   if args_has(args, "--allow-on-battery") { gw[0].cfg[0].only_on_ac = false; }
@@ -3163,6 +3201,18 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
   #assert hi_cfg_read(cast(string) cb[0..<cn], c2[..]);
   #assert c2[0].enabled && c2[0].tailnet_only && c2[0].port == 47112 && c2[0].idle_unload_min == 15;
   #assert c2[0].pylon_earn_enabled && c2[0].pylon_paused && !c2[0].only_on_ac && c2[0].local_kv_reserve_pct == 45;
+
+  // 1b. Applying canonical earn-policy.coax EarnConfig derives pylon_earn_enabled & only_on_ac
+  ec_def := earn_default_config();
+  c3: [1] HiConfig; hi_cfg_default(c3[..]);
+  hi_apply_earn_config(c3[..], ec_def);
+  #assert c3[0].pylon_earn_enabled && c3[0].only_on_ac;
+  ec_off := ec_def; ec_off.pylon = false; ec_off.only_on_ac = false;
+  hi_apply_earn_config(c3[..], ec_off);
+  #assert !c3[0].pylon_earn_enabled && !c3[0].only_on_ac;
+  ec_only := ec_def; ec_only.mode = EARN_MODE_ONLY_ME;
+  hi_apply_earn_config(c3[..], ec_only);
+  #assert !c3[0].pylon_earn_enabled;
 
   // 2. Grant secret derivation & HMAC-SHA256 verification (valid vs tampered)
   hsec: [32] u8; for i: 0..<32 { hsec[i] = cast(u8) (i + 1); }

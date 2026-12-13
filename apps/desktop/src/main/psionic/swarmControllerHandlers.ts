@@ -22,6 +22,7 @@ import {
   validateSwarmTorrentActionParams
 } from "../../shared/ipc.ts"
 import type { DesktopPrefs } from "../storage.ts"
+import { syncEarnTomlPatch } from "./earnConfig.ts"
 import {
   SwarmTransferSupervisor,
   discoverSeedableModelPaths,
@@ -169,6 +170,20 @@ export function createSwarmControllerBridge(deps: SwarmControllerBridgeDeps) {
         ...(parsed.value.hfFirst !== undefined ? { localModelHfFirst: parsed.value.hfFirst } : {})
       }
       const nextPrefs = deps.savePrefs(patch)
+      try {
+        if (parsed.value.seedEnabled !== undefined || parsed.value.maxUploadMbps !== undefined) {
+          syncEarnTomlPatch({
+            ...(parsed.value.seedEnabled !== undefined
+              ? { classes: { pirate: parsed.value.seedEnabled } }
+              : {}),
+            ...(parsed.value.maxUploadMbps !== undefined && parsed.value.maxUploadMbps >= 1
+              ? { upload_mbps: parsed.value.maxUploadMbps }
+              : {})
+          })
+        }
+      } catch (err) {
+        recordNonFatalError("swarmControllerHandlers", err, "sync-earn-toml")
+      }
       deps.broadcastPrefs?.(nextPrefs)
       deps.syncSwarmSeeds()
       transferSupervisor.setMaxDownloadBps(maxDownloadBpsFromPrefs())

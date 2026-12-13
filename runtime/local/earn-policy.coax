@@ -31,6 +31,8 @@ EARN_UPLOAD_MIN_MBPS :: 1;
 EARN_UPLOAD_MAX_MBPS :: 100000;
 EARN_IDLE_MAX_SEC   :: 86400;
 EARN_POWER_MAX_W    :: 1500;
+EARN_TEMP_MIN_C     :: 40;
+EARN_TEMP_MAX_C     :: 100;
 
 EARN_ADMIT_OK                 :: 0;
 EARN_DENY_DISABLED            :: 1;
@@ -44,6 +46,8 @@ EARN_DENY_DISK_LIMIT          :: 8;
 EARN_DENY_UPLOAD_LIMIT        :: 9;
 EARN_DENY_POWER_CAP           :: 10;
 EARN_DENY_INVALID_CONFIG      :: 11;
+EARN_DENY_ON_BATTERY          :: 12;
+EARN_DENY_TOO_HOT             :: 13;
 
 EARN_BARE_READY      :: 0;
 EARN_BARE_NO_OS      :: 1;
@@ -57,6 +61,8 @@ EarnConfig :: struct {
   upload_mbps: int;
   gpu_idle_after_sec: int;
   gpu_power_cap_w: int;
+  only_on_ac: bool;
+  max_gpu_temp_c: int;
   hours_start_utc: int;
   hours_end_utc: int;
   min_tier: int;
@@ -78,6 +84,8 @@ EarnJobRequest :: struct {
   disk_used_gib: int;
   upload_used_mbps: int;
   gpu_power_w: int;
+  on_ac: bool;
+  gpu_temp_c: int;
   rogue_scope_valid: bool;
 }
 
@@ -170,6 +178,8 @@ earn_default_config :: () -> EarnConfig #effects(all) {
     upload_mbps = 50,
     gpu_idle_after_sec = 120,
     gpu_power_cap_w = 250,
+    only_on_ac = true,
+    max_gpu_temp_c = 80,
     hours_start_utc = 0,
     hours_end_utc = 24,
     min_tier = EARN_TIER_OPEN,
@@ -188,6 +198,7 @@ earn_config_valid :: (cfg: EarnConfig) -> bool #effects(all) {
   if cfg.upload_mbps < EARN_UPLOAD_MIN_MBPS || cfg.upload_mbps > EARN_UPLOAD_MAX_MBPS { return false; }
   if cfg.gpu_idle_after_sec < 0 || cfg.gpu_idle_after_sec > EARN_IDLE_MAX_SEC { return false; }
   if cfg.gpu_power_cap_w < 0 || cfg.gpu_power_cap_w > EARN_POWER_MAX_W { return false; }
+  if cfg.max_gpu_temp_c != 0 && (cfg.max_gpu_temp_c < EARN_TEMP_MIN_C || cfg.max_gpu_temp_c > EARN_TEMP_MAX_C) { return false; }
   if cfg.hours_start_utc < 0 || cfg.hours_start_utc > 23 { return false; }
   if cfg.hours_end_utc < 0 || cfg.hours_end_utc > 24 { return false; }
   if cfg.hours_start_utc == cfg.hours_end_utc { return false; }
@@ -202,6 +213,14 @@ earn_class_enabled :: (cfg: EarnConfig, cls: int) -> bool #effects(all) {
   if cls == EARN_CLASS_ROGUE { return cfg.rogue; }
   if cls == EARN_CLASS_BUILDER { return cfg.builder; }
   return false;
+}
+
+earn_pylon_serving_enabled :: (cfg: EarnConfig) -> bool #effects(all) {
+  return earn_config_valid(cfg) && cfg.enabled && cfg.mode != EARN_MODE_ONLY_ME && cfg.pylon;
+}
+
+earn_pirate_seeding_enabled :: (cfg: EarnConfig) -> bool #effects(all) {
+  return earn_config_valid(cfg) && cfg.enabled && cfg.mode != EARN_MODE_ONLY_ME && cfg.pirate;
 }
 
 earn_parse_2digits :: (a: u8, b: u8) -> int #effects(all) {
@@ -304,6 +323,13 @@ earn_apply_limit :: (cfg: [] EarnConfig, field: string, value: string) -> bool #
     v := earn_parse_uint(value);
     if v < 0 || v > EARN_POWER_MAX_W { return false; }
     next.gpu_power_cap_w = v;
+  } else if field == "only_on_ac" {
+    if !earn_parse_bool(value, bv[..]) { return false; }
+    next.only_on_ac = bv[0];
+  } else if field == "max_gpu_temp_c" {
+    v := earn_parse_uint(value);
+    if v != 0 && (v < EARN_TEMP_MIN_C || v > EARN_TEMP_MAX_C) { return false; }
+    next.max_gpu_temp_c = v;
   } else if field == "hours" {
     st: [1] int; en: [1] int;
     if !earn_parse_hours(value, st[..], en[..]) { return false; }
@@ -392,6 +418,10 @@ earn_toml_format :: (cfg: EarnConfig, out: [] u8) -> int #effects(all) {
   p = earn_put_uint(out, p, cfg.gpu_idle_after_sec);
   p = earn_put(out, p, "\ngpu_power_cap_w = ");
   p = earn_put_uint(out, p, cfg.gpu_power_cap_w);
+  p = earn_put(out, p, "\nonly_on_ac = ");
+  p = earn_put_bool(out, p, cfg.only_on_ac);
+  p = earn_put(out, p, "\nmax_gpu_temp_c = ");
+  p = earn_put_uint(out, p, cfg.max_gpu_temp_c);
   p = earn_put(out, p, "\nhours = \"");
   p = earn_put_2d(out, p, cfg.hours_start_utc);
   p = earn_put(out, p, "-");
@@ -519,6 +549,8 @@ earn_admit_job :: (cfg: EarnConfig, req: EarnJobRequest) -> int #effects(all) {
   if req.disk_used_gib > cfg.disk_max_gib { return EARN_DENY_DISK_LIMIT; }
   if req.upload_used_mbps > cfg.upload_mbps { return EARN_DENY_UPLOAD_LIMIT; }
   if cfg.gpu_power_cap_w > 0 && req.gpu_power_w > cfg.gpu_power_cap_w { return EARN_DENY_POWER_CAP; }
+  if cfg.only_on_ac && !req.on_ac { return EARN_DENY_ON_BATTERY; }
+  if cfg.max_gpu_temp_c != 0 && req.gpu_temp_c > cfg.max_gpu_temp_c { return EARN_DENY_TOO_HOT; }
   return EARN_ADMIT_OK;
 }
 
@@ -535,6 +567,8 @@ earn_verdict_label :: (code: int) -> string #effects(all) {
   if code == EARN_DENY_UPLOAD_LIMIT { return "upload_limit"; }
   if code == EARN_DENY_POWER_CAP { return "power_cap"; }
   if code == EARN_DENY_INVALID_CONFIG { return "invalid_config"; }
+  if code == EARN_DENY_ON_BATTERY { return "on_battery"; }
+  if code == EARN_DENY_TOO_HOT { return "too_hot"; }
   return "unknown";
 }
 
