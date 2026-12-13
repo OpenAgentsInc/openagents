@@ -373,6 +373,12 @@ Each entry gives the purpose, anatomy, states, tokens, word budget and rules. Va
 ### 4.29 Code surfaces: `CodeBlock`, `DiffView`, `FileEditor`
 - **Rules:** Mono at 12.5/20 inside the content. Chrome around it (tabs, toolbars, counters) is Inter. Diff additions and removals use a 2 px semantic bar at the left and tabular `+N −N` counts, not filled rows or badges. `#000000` or `--oa-surface-0` ground, 8 px radius, hairline.
 
+### 4.30 `DataflowGraph`
+- **Anatomy:** A `#000000` canvas with deterministic left-to-right layered MIMO units (`--oa-surface-1`, 8 px radius, 1 px hairline), optional nested composite containers (`--oa-surface-0`, 12 px radius), edge-mounted typed pins (radius 4.5 px), `RingGlyph` states, and cubic Bezier conduits + feedback arcs.
+- **Behavior:** Select any unit or container to dim unrelated paths to 15% and open a Layer-1 `DataflowGraphInspector` (`InspectorCard` <= 35 words + closed `Details` fold). Conduits light only from dereferenceable receipts or live positive `flowRate` ("no receipt, no light"); flow animation stops when `flowRate <= 0` or under `prefers-reduced-motion: reduce`.
+- **Accessibility:** Arrow keys traverse connected and neighboring units (`dataflowGraphKey`); `Graph | List` toggle with search filter above 12 units; screen-reader outline mirrors every unit and link.
+- **Rules:** Clean-room Unit-inspired grammar (zero `@_unit/unit` dependency). Pure deterministic layout (no physics). Tokens only, no shadows, no glows.
+
 ## 5. Build order
 
 | Step | Deliverable |
