@@ -24,6 +24,8 @@ import type {
 export const DEFAULT_OPENAGENTS_NOSTR_RELAY_URL = "wss://relay.openagents.com" as const
 export const DEFAULT_NOSTR_WSS_TIMEOUT_MS = 4_000 as const
 export const ALLOWED_OUTBOUND_NOSTR_KINDS: ReadonlySet<number> = new Set([
+  2003,
+  2005,
   3193,
   3194,
   30193,

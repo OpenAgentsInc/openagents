@@ -13,6 +13,8 @@
 import crypto from "node:crypto"
 import { Clock, Config, ConfigProvider, Context, Data, Duration, Effect, Layer, Option, Ref, Semaphore } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
+import { queryNostrFaceRelays } from "./lib/nostrfaceDiscovery.ts"
+import type { WebSocketFactory } from "./lib/nostrRelayPublisher.ts"
 import {
   normalizeSha256Hex,
   SURGERY_DEFAULT_MAX_REL_DELTA,
@@ -955,6 +957,9 @@ export interface MeshServiceDependencies {
   readonly piratefaceFetch?: typeof fetch | undefined
   readonly piratefaceTimeoutMs?: number | undefined
   readonly piratefaceCacheTtlMs?: number | undefined
+  readonly nostrfaceRelays?: ReadonlyArray<string> | undefined
+  readonly nostrfaceTrustedPubkeys?: ReadonlySet<string> | undefined
+  readonly nostrfaceWebSocketFactory?: WebSocketFactory | undefined
   readonly rolloutStorageDir?: string | undefined
   readonly rolloutDecontamLedger?: TassadarDecontamLedger | undefined
   readonly rolloutShardStager?: TassadarShardStager | undefined
@@ -2873,6 +2878,54 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               }
               results[sha] = matches
               listedBySha256[sha] = matches.length > 0
+            }
+          }
+
+          // Decentralized NostrFace (NIP-35 kind:2003 + kind:2005) fallback when PirateFace is
+          // unreachable or has no hits for one or more requested SHA-256 digests (#14704).
+          const missingHashes = normalizedHashes.filter((sha) => (results[sha]?.length ?? 0) === 0)
+          const configuredNfRelays =
+            deps.nostrfaceRelays ??
+            (effectiveFleetEnv["OA_NOSTRFACE_RELAYS"]
+              ? effectiveFleetEnv["OA_NOSTRFACE_RELAYS"]
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter((s) => s.length > 0)
+              : [])
+          if (missingHashes.length > 0 && configuredNfRelays.length > 0) {
+            const nfSnapshot = yield* queryNostrFaceRelays({
+              relays: configuredNfRelays,
+              timeoutMs: pfTimeoutMs,
+              trustedPubkeys: deps.nostrfaceTrustedPubkeys,
+              webSocketFactory: deps.nostrfaceWebSocketFactory
+            })
+            if (nfSnapshot.respondedRelays > 0) {
+              for (const sha of missingHashes) {
+                const nfMatches: Array<MeshPirateFaceBySha256Match> = []
+                for (const listing of nfSnapshot.listings) {
+                  for (const file of listing.files) {
+                    if (file.sha256 !== sha) continue
+                    const health = nfSnapshot.healthByBtih.get(listing.btih)
+                    const rootHex = file.piecesRoot ?? listing.btmh ?? sha
+                    nfMatches.push({
+                      repoId: redactPirateFaceText(listing.repoId),
+                      path: redactPirateFaceText(file.path),
+                      length: file.length,
+                      piecesRoot: rootHex,
+                      btmh: `urn:btmh:1220${rootHex}`,
+                      sha256: sha,
+                      seeders: health ? health.report.seeders : 0,
+                      listed: true,
+                      psigVerified: listing.repoId.toLowerCase().startsWith("openagentsinc/")
+                    })
+                  }
+                }
+                if (nfMatches.length > 0) {
+                  results[sha] = nfMatches
+                  listedBySha256[sha] = true
+                  source = "live"
+                }
+              }
             }
           }
 

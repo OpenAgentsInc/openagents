@@ -21,6 +21,16 @@ cxswarm_flush_stdout :: () -> int #foreign #effects(all);
 cxswarm_sha256_path :: (path: [] u8, out32: [] u8) -> int #foreign #effects(all);
 cxswarm_lstat_regular_owned :: (path: [] u8) -> int #foreign #effects(all);
 cxswarm_realpath :: (path: [] u8, out: [] u8) -> int #foreign #effects(all);
+cxswarm_symlink :: (target: [] u8, link_path: [] u8) -> int #foreign #effects(all);
+
+oa_symlink :: (target: string, link_path: string) -> bool #effects(all) {
+  if target.count < 1 || target.count > 4095 || link_path.count < 1 || link_path.count > 4095 { return false; }
+  tbuf: [4096] u8;
+  lbuf: [4096] u8;
+  for i: 0..<target.count { tbuf[i] = target[i]; }
+  for i: 0..<link_path.count { lbuf[i] = link_path[i]; }
+  return cxswarm_symlink(tbuf[0..<target.count], lbuf[0..<link_path.count]) == 0;
+}
 
 oa_realpath :: (path: string, out: [] u8) -> string #effects(all) {
   if path.count < 1 || path.count > 4095 { return ""; }

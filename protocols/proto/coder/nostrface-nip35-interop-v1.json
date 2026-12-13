@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents PirateFace + NostrFace NIP-35 Interop Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.nostrface.nip35-interop.v1",
+      "description": "Simultaneous PirateFace (PACKING_SPEC.md v1) and NostrFace (NIP-35 kind:2003 model listing + kind:2005 tracker-scrape health) BitTorrent BEP 52 hybrid swarm interop contract.",
+      "fields": {
+        "schema": "openagents.nostrface.nip35-interop.v1",
+        "kind": "2003 (NIP-35 model listing) or 2005 (tracker-scrape swarm health)",
+        "d": "org/model canonical repository identifier",
+        "x": "40-char lowercase hex BitTorrent v1 infohash (btih)",
+        "i": "btmh:1220<64-char lowercase hex BitTorrent v2 infohash>",
+        "file": "repeatable [\"file\", relPath, byteLength, optional piecesRoot64Hex]",
+        "sha256": "repeatable [\"sha256\", relPath, wholeFileSha25664Hex]",
+        "tracker": "repeatable tracker URLs combining PirateFace + public NostrFace trackers"
+      }
+    }
+  ]
+}

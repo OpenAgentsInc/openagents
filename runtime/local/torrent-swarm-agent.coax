@@ -9,6 +9,7 @@
 #run_steps 250000000;
 #load "@coax/sys/tool.coax";
 #load "torrent-swarm-engine.coax";
+#load "nostrface-nip35.coax";
 
 // Each subcommand allocates its workspace on tool-native.c's dedicated large stack (no globals in Coax).
 
@@ -1176,6 +1177,13 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   file_list_arg := args_value(a, "--file-list", "");
   pad_style_arg := args_value(a, "--pad-style", "indexed");
   out_arg := args_value(a, "--out", "");
+  nostr_priv_arg := args_value(a, "--nostr-privkey", "");
+  nostr_event_out := args_value(a, "--nostr-event-out", "");
+  title_arg := args_value(a, "--title", "");
+  upstream_arg := args_value(a, "--upstream", "");
+  webseed_arg := args_value(a, "--webseed", "");
+  flat_webseed_arg := args_value(a, "--flat-webseed", "");
+  publish_nostrface := args_has(a, "--publish-nostrface") || nostr_event_out != "";
   unstaged := args_has(a, "--unstaged");
   direct := args_has(a, "--direct");
   dry_run := args_has(a, "--dry-run");
@@ -1195,7 +1203,10 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   i := 1;
   while i < args_count(a) {
     arg := args_at(a, i);
-    if arg == "--repo" || arg == "--quant" || arg == "--revision" || arg == "--license" || arg == "--file-list" || arg == "--pad-style" || arg == "--out" {
+    if arg == "--repo" || arg == "--quant" || arg == "--revision" || arg == "--license"
+      || arg == "--file-list" || arg == "--pad-style" || arg == "--out"
+      || arg == "--nostr-privkey" || arg == "--nostr-event-out" || arg == "--title"
+      || arg == "--upstream" || arg == "--webseed" || arg == "--flat-webseed" {
       i += 2;
       continue;
     }
@@ -1204,7 +1215,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
     break;
   }
   if !pf_repo_id_ok(repo) || target == "" {
-    tool_errln("openagents-swarm submit: usage: submit --repo ORG/MODEL FILE_OR_DIR [--license ID] [--revision SHA] [--quant LABEL] [--unstaged] [--file-list PATH] [--pad-style indexed|bare] [--out PATH] [--direct] [--dry-run] [--json]");
+    tool_errln("openagents-swarm submit: usage: submit --repo ORG/MODEL FILE_OR_DIR [--license ID] [--revision SHA] [--quant LABEL] [--unstaged] [--file-list PATH] [--pad-style indexed|bare] [--out PATH] [--publish-nostrface] [--nostr-privkey HEX64] [--nostr-event-out PATH] [--direct] [--dry-run] [--json]");
     return 2;
   }
 
@@ -1396,7 +1407,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   slug := oa_slugify_repo(repo, slug_buf[..]);
   model_name := oa_repo_model_name(repo);
   trackers: [8] string;
-  nt := pf_default_trackers(trackers[..]);
+  nt := ifx publish_nostrface then nf_combined_trackers(trackers[..]) else pf_default_trackers(trackers[..]);
 
   w: [1] BtBeWriter;
   _ = bt_be_begin_dict(w[..], submit_torrent[..]);
@@ -1499,6 +1510,77 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
     return 1;
   }
 
+  // Optional simultaneous NostrFace NIP-35 `kind:2003` event signing (#14704):
+  nostr_event_id_buf: [64] u8;
+  nostr_event_id := "";
+  nostr_event_path_buf: [1200] u8;
+  nostr_event_path := "";
+  if publish_nostrface {
+    sk_env_buf: [128] u8;
+    sk_hex := ifx nostr_priv_arg != "" then nostr_priv_arg else proc_getenv("OA_NOSTR_PRIVKEY_HEX", sk_env_buf[..]);
+    sk32: [32] u8;
+    if !pf_hex_lower(sk_hex, 64) || !oa_hex_decode(sk_hex, sk32[..]) {
+      tool_errln("openagents-swarm submit: --publish-nostrface requires 64-hex --nostr-privkey or OA_NOSTR_PRIVKEY_HEX");
+      return 2;
+    }
+    nf_files: [BT_BUILD_MAX_FILES] NfFileTag;
+    for fi: 0..<fcount {
+      nf_files[fi] = NfFileTag.{
+        rel_path = summaries[fi].rel_path,
+        length = summaries[fi].length,
+        pieces_root_hex = ifx summaries[fi].length > 0 then cast(string) summaries[fi].pieces_root_hex[..] else "",
+        sha256_hex = cast(string) summaries[fi].sha256_hex[..]
+      };
+    }
+    now_s := cxsock_now_ms() / 1000;
+    if now_s < 0 { now_s = 0; }
+    nf_spec := NfModelBuild.{
+      repo = repo,
+      title = ifx title_arg != "" then title_arg else model_name,
+      btih = btih_s,
+      btmh = btmh_s,
+      total_bytes = total_bytes,
+      created_at = now_s,
+      revision = rev_arg,
+      license = lic_arg,
+      upstream = upstream_arg,
+      webseed = webseed_arg,
+      flat_webseed = flat_webseed_arg,
+      description = ""
+    };
+    aux32: [32] u8;
+    nf_ev_buf: [262144] u8;
+    nf_len := nf_sign_kind2003_event(
+      nf_spec,
+      nf_files[0..<fcount],
+      trackers[0..<nt],
+      sk32[..],
+      aux32[..],
+      nf_ev_buf[..],
+      nostr_event_id_buf[..]
+    );
+    if nf_len <= 0 {
+      tool_errln("openagents-swarm submit: failed to sign NostrFace NIP-35 kind:2003 event");
+      return 1;
+    }
+    nostr_event_id = cast(string) nostr_event_id_buf[0..<64];
+    if nostr_event_out != "" {
+      nostr_event_path = nostr_event_out;
+    } else {
+      sub_dir_buf2: [1024] u8;
+      sub_dir2 := oa_torrents_dir("submissions", sub_dir_buf2[..]);
+      if sub_dir2 != "" && fs_mkdir_all(sub_dir2) {
+        ename_buf: [320] u8;
+        ename := co_io_cat2(slug, ".kind2003.json", ename_buf[..]);
+        nostr_event_path = fs_join(sub_dir2, ename, nostr_event_path_buf[..]);
+      }
+    }
+    if nostr_event_path == "" || !fs_replace_durable(nostr_event_path, cast(string) nf_ev_buf[0..<nf_len]) {
+      tool_errln("openagents-swarm submit: failed to save NostrFace kind:2003 event JSON");
+      return 1;
+    }
+  }
+
   submitted := false;
   live_res: SubmitLiveResult;
   if !dry_run {
@@ -1555,6 +1637,10 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
     jo_key(o[..], "pieceLength"); jo_int(o[..], plen);
     jo_key(o[..], "btih"); jo_str(o[..], btih_s);
     jo_key(o[..], "btmh"); jo_str(o[..], btmh_s);
+    if nostr_event_id.count == 64 {
+      jo_key(o[..], "nostrEventId"); jo_str(o[..], nostr_event_id);
+      jo_key(o[..], "nostrEventPath"); jo_str(o[..], nostr_event_path);
+    }
     jo_key(o[..], "files"); jo_arr(o[..]);
     for fi: 0..<fcount {
       jo_obj(o[..]);
@@ -2069,6 +2155,253 @@ oa_cmd_inspect_torrent :: (a: [] Args) -> int #effects(all) {
   return 0;
 }
 
+oa_cmd_nostr_inspect :: (a: [] Args) -> int #effects(all) {
+  emit_json := args_has(a, "--json");
+  require_sig := !args_has(a, "--no-verify-sig");
+  epath := "";
+  for i: 1..<args_count(a) {
+    arg := args_at(a, i);
+    if arg.count > 0 && arg[0] != '-' { epath = arg; break; }
+  }
+  if epath == "" {
+    tool_errln("openagents-swarm nostr-inspect: usage: nostr-inspect <EVENT.json> [--no-verify-sig] [--json]");
+    return 2;
+  }
+  raw: [262144] u8;
+  rn := fs_read(epath, raw[..]);
+  if rn <= 0 {
+    tool_errln("openagents-swarm nostr-inspect: cannot read event JSON");
+    return 1;
+  }
+  txt := cast(string) raw[0..<rn];
+  p_files: [BT_BUILD_MAX_FILES] NfParsedFile;
+  p_trs: [16] string;
+  sbuf: [65536] u8;
+  pm := nf_parse_kind2003_event(txt, require_sig, p_files[..], p_trs[..], sbuf[..]);
+  if pm.ok {
+    if emit_json {
+      jbuf: [131072] u8;
+      o: [1] Jo;
+      jo_start(o[..], jbuf[..]);
+      jo_obj(o[..]);
+      jo_key(o[..], "ok"); jo_bool(o[..], true);
+      jo_key(o[..], "kind"); jo_int(o[..], pm.kind);
+      jo_key(o[..], "sigVerified"); jo_bool(o[..], pm.sig_verified);
+      jo_key(o[..], "id"); jo_str(o[..], pm.id);
+      jo_key(o[..], "pubkey"); jo_str(o[..], pm.pubkey);
+      jo_key(o[..], "repo"); jo_str(o[..], pm.repo);
+      jo_key(o[..], "title"); jo_str(o[..], pm.title);
+      jo_key(o[..], "btih"); jo_str(o[..], pm.btih);
+      if pm.btmh.count == 64 { jo_key(o[..], "btmh"); jo_str(o[..], pm.btmh); }
+      jo_key(o[..], "totalBytes"); jo_int(o[..], pm.total_bytes);
+      jo_key(o[..], "trackers"); jo_arr(o[..]);
+      for ti: 0..<pm.tracker_count { jo_str(o[..], p_trs[ti]); }
+      jo_end(o[..]);
+      jo_key(o[..], "files"); jo_arr(o[..]);
+      for fi: 0..<pm.file_count {
+        jo_obj(o[..]);
+        jo_key(o[..], "path"); jo_str(o[..], p_files[fi].path);
+        jo_key(o[..], "bytes"); jo_int(o[..], p_files[fi].length);
+        if p_files[fi].pieces_root.count == 64 { jo_key(o[..], "piecesRoot"); jo_str(o[..], p_files[fi].pieces_root); }
+        if p_files[fi].sha256.count == 64 { jo_key(o[..], "sha256"); jo_str(o[..], p_files[fi].sha256); }
+        jo_end(o[..]);
+      }
+      jo_end(o[..]);
+      jo_end(o[..]);
+      if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
+    } else {
+      print("kind:   2003 (NostrFace NIP-35 model)\nrepo:   %\nbtih:   %\nbtmh:   %\nfiles:  %\n", pm.repo, pm.btih, pm.btmh, pm.file_count);
+    }
+    return 0;
+  }
+
+  ph := nf_parse_kind2005_health(txt, require_sig, sbuf[..]);
+  if ph.ok {
+    h_lbl := ifx ph.health_class == NF_HEALTH_IMMORTAL then "immortal" else (ifx ph.health_class == NF_HEALTH_VULNERABLE then "vulnerable" else "endangered");
+    if emit_json {
+      jbuf: [4096] u8;
+      o: [1] Jo;
+      jo_start(o[..], jbuf[..]);
+      jo_obj(o[..]);
+      jo_key(o[..], "ok"); jo_bool(o[..], true);
+      jo_key(o[..], "kind"); jo_int(o[..], NF_KIND_HEALTH);
+      jo_key(o[..], "sigVerified"); jo_bool(o[..], ph.sig_verified);
+      jo_key(o[..], "pubkey"); jo_str(o[..], ph.pubkey);
+      jo_key(o[..], "btih"); jo_str(o[..], ph.btih);
+      if ph.btmh.count == 64 { jo_key(o[..], "btmh"); jo_str(o[..], ph.btmh); }
+      jo_key(o[..], "seeders"); jo_int(o[..], ph.seeders);
+      jo_key(o[..], "leechers"); jo_int(o[..], ph.leechers);
+      jo_key(o[..], "completed"); jo_int(o[..], ph.completed);
+      jo_key(o[..], "health"); jo_str(o[..], h_lbl);
+      jo_end(o[..]);
+      if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
+    } else {
+      print("kind:    2005 (NostrFace swarm health)\nbtih:    %\nseeders: % (%)\n", ph.btih, ph.seeders, h_lbl);
+    }
+    return 0;
+  }
+
+  tool_errln("openagents-swarm nostr-inspect: invalid or unverified NostrFace kind:2003/2005 event");
+  return 1;
+}
+
+oa_cross_seed_scan_dir :: (
+  dir: string,
+  want_files: [] NfParsedFile,
+  want_count: int,
+  matched_paths: [] string,
+  path_arena: [] u8,
+  arena_used: [] int,
+  matched_count: [] int
+) #effects(all) {
+  if matched_count[0] >= want_count { return; }
+  k := fs_kind(dir);
+  if k == FS_FILE {
+    sz := fs_size(dir);
+    if sz < 0 { return; }
+    // O(1) size pre-filter before hashing:
+    need_hash := false;
+    for fi: 0..<want_count {
+      if matched_paths[fi] == "" && want_files[fi].length == sz && want_files[fi].sha256.count == 64 {
+        need_hash = true;
+        break;
+      }
+    }
+    if !need_hash { return; }
+    real_buf: [4096] u8;
+    open_fp := oa_realpath(dir, real_buf[..]);
+    if open_fp == "" { open_fp = dir; }
+    sha32: [32] u8;
+    if oa_sha256_path(open_fp, sha32[..]) < 0 { return; }
+    sha_hex_buf: [64] u8;
+    sha_hex := oa_hex_encode(sha32[..], sha_hex_buf[..]);
+    for fi: 0..<want_count {
+      if matched_paths[fi] == "" && want_files[fi].length == sz && want_files[fi].sha256 == sha_hex {
+        if arena_used[0] + open_fp.count <= path_arena.count {
+          at := arena_used[0];
+          for c: 0..<open_fp.count { path_arena[at + c] = open_fp[c]; }
+          arena_used[0] += open_fp.count;
+          matched_paths[fi] = cast(string) path_arena[at..<at + open_fp.count];
+          matched_count[0] += 1;
+        }
+      }
+    }
+    return;
+  }
+  if k == FS_DIR {
+    l: [1] FsList;
+    n := fs_list(dir, l[..]);
+    for i: 0..<n {
+      ent := fs_entry(l[..], i);
+      if ent == "" || ent == "." || ent == ".." { continue; }
+      child_buf: [2048] u8;
+      child := fs_join(dir, ent, child_buf[..]);
+      if child != "" {
+        oa_cross_seed_scan_dir(child, want_files, want_count, matched_paths, path_arena, arena_used, matched_count);
+      }
+    }
+  }
+}
+
+oa_parent_dir :: (p: string) -> string {
+  i := p.count - 1;
+  while i > 0 {
+    if p[i] == '/' { return p[0..<i]; }
+    i -= 1;
+  }
+  return "";
+}
+
+oa_cmd_cross_seed :: (a: [] Args) -> int #effects(all) {
+  event_path := args_value(a, "--event", "");
+  store_dir := args_value(a, "--dir", "");
+  staging_root := args_value(a, "--staging-dir", "");
+  dry_run := args_has(a, "--dry-run");
+  emit_json := args_has(a, "--json");
+  require_sig := !args_has(a, "--no-verify-sig");
+
+  if event_path == "" || store_dir == "" {
+    tool_errln("openagents-swarm cross-seed: usage: cross-seed --event <KIND2003.json> --dir <STORE_DIR> [--staging-dir <DIR>] [--dry-run] [--json]");
+    return 2;
+  }
+  raw: [262144] u8;
+  rn := fs_read(event_path, raw[..]);
+  if rn <= 0 {
+    tool_errln("openagents-swarm cross-seed: cannot read event JSON");
+    return 1;
+  }
+  p_files: [BT_BUILD_MAX_FILES] NfParsedFile;
+  p_trs: [16] string;
+  sbuf: [65536] u8;
+  pm := nf_parse_kind2003_event(cast(string) raw[0..<rn], require_sig, p_files[..], p_trs[..], sbuf[..]);
+  if !pm.ok || pm.file_count < 1 {
+    tool_errln("openagents-swarm cross-seed: invalid or unverified kind:2003 event");
+    return 1;
+  }
+
+  matched_paths: [BT_BUILD_MAX_FILES] string;
+  path_arena: [262144] u8;
+  arena_used := [1] int.[0];
+  matched_count := [1] int.[0];
+  oa_cross_seed_scan_dir(store_dir, p_files[..], pm.file_count, matched_paths[..], path_arena[..], arena_used[..], matched_count[..]);
+
+  all_matched := matched_count[0] == pm.file_count;
+  stage_dir_buf: [1200] u8;
+  stage_dir := "";
+  if all_matched {
+    root_buf: [1024] u8;
+    root := ifx staging_root != "" then staging_root else oa_torrents_dir("cross-seed", root_buf[..]);
+    if root != "" {
+      stage_dir = fs_join(root, pm.btih, stage_dir_buf[..]);
+    }
+    if !dry_run && stage_dir != "" {
+      if !fs_mkdir_all(stage_dir) {
+        tool_errln("openagents-swarm cross-seed: cannot create staging directory");
+        return 1;
+      }
+      for fi: 0..<pm.file_count {
+        rel := p_files[fi].path;
+        if !pf_safe_rel_path(rel) {
+          tool_errln("openagents-swarm cross-seed: unsafe relative file path in event");
+          return 1;
+        }
+        link_buf: [2048] u8;
+        link_p := fs_join(stage_dir, rel, link_buf[..]);
+        par := oa_parent_dir(link_p);
+        if par != "" && !fs_mkdir_all(par) {
+          tool_errln("openagents-swarm cross-seed: cannot create parent staging directory");
+          return 1;
+        }
+        if !oa_symlink(matched_paths[fi], link_p) {
+          tool_errln("openagents-swarm cross-seed: failed to create zero-copy symlink");
+          return 1;
+        }
+      }
+    }
+  }
+
+  if emit_json {
+    jbuf: [8192] u8;
+    o: [1] Jo;
+    jo_start(o[..], jbuf[..]);
+    jo_obj(o[..]);
+    jo_key(o[..], "ok"); jo_bool(o[..], true);
+    jo_key(o[..], "matched"); jo_bool(o[..], all_matched);
+    jo_key(o[..], "dryRun"); jo_bool(o[..], dry_run);
+    jo_key(o[..], "repo"); jo_str(o[..], pm.repo);
+    jo_key(o[..], "btih"); jo_str(o[..], pm.btih);
+    if pm.btmh.count == 64 { jo_key(o[..], "btmh"); jo_str(o[..], pm.btmh); }
+    jo_key(o[..], "matchedFiles"); jo_int(o[..], matched_count[0]);
+    jo_key(o[..], "totalFiles"); jo_int(o[..], pm.file_count);
+    if stage_dir != "" { jo_key(o[..], "stagingDir"); jo_str(o[..], stage_dir); }
+    jo_end(o[..]);
+    if !o[0].bad { oa_emit_json_line(jo_text(o[..])); }
+  } else {
+    print("repo:    %\nmatched: % / % (stage=%)\n", pm.repo, matched_count[0], pm.file_count, stage_dir);
+  }
+  return ifx all_matched then 0 else 1;
+}
+
 // ---- Entrypoint ----
 
 tool_main :: () -> int #export_c #effects(all) {
@@ -2089,6 +2422,8 @@ tool_main :: () -> int #export_c #effects(all) {
   if cmd == "index" { return oa_cmd_index(a[..]); }
   if cmd == "search" { return oa_cmd_search(a[..]); }
   if cmd == "inspect-torrent" { return oa_cmd_inspect_torrent(a[..]); }
+  if cmd == "nostr-inspect" { return oa_cmd_nostr_inspect(a[..]); }
+  if cmd == "cross-seed" { return oa_cmd_cross_seed(a[..]); }
 
   tool_err("openagents-swarm: unknown subcommand: ");
   tool_errln(cmd);

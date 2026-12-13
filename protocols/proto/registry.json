@@ -3621,6 +3621,26 @@
         "apps/cli/pylon-train.coax"
       ],
       "note": "OO-16 federated DiLoCo outer Nesterov step receipt emitted by psionic-qwen4-tpu-train and admitted by #authority pt_admit_outer_receipt in openagents pylon train."
+    },
+    {
+      "id": "openagents.nostrface.nip35-interop.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/nostrface-nip35-interop-v1.json",
+      "codec": "runtime/local/nostrface-nip35.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/nostrface-nip35.coax --only NostrFace",
+      "step": "new",
+      "files": [
+        "runtime/local/nostrface-policy.coax",
+        "runtime/local/torrent-swarm-agent.coax",
+        "apps/web/src/server/lib/nostrfaceDiscovery.ts"
+      ],
+      "tests": [
+        "runtime/local/nostrface-policy.coax",
+        "runtime/local/nostrface-nip35.coax",
+        "apps/desktop/src/main/psionic/nostrfaceInterop.test.ts"
+      ],
+      "note": "Simultaneous PirateFace (PACKING_SPEC.md v1) and NostrFace (NIP-35 kind:2003 + kind:2005) BitTorrent BEP 52 hybrid swarm interop (#14704)."
     }
   ]
 }

@@ -347,3 +347,21 @@ int64_t cxswarm_realpath(coax_v_u8 path, coax_v_u8 out) {
   return (int64_t)len;
 #endif
 }
+
+int64_t cxswarm_symlink(coax_v_u8 target, coax_v_u8 link_path) {
+  if (target.count <= 0 || target.count > 4095 || link_path.count <= 0 || link_path.count > 4095) {
+    return -1;
+  }
+  char tbuf[4096], lbuf[4096];
+  memcpy(tbuf, target.data, (size_t)target.count);
+  tbuf[target.count] = '\0';
+  memcpy(lbuf, link_path.data, (size_t)link_path.count);
+  lbuf[link_path.count] = '\0';
+#if defined(_WIN32)
+  (void)tbuf; (void)lbuf;
+  return -1;
+#else
+  unlink(lbuf);
+  return symlink(tbuf, lbuf) == 0 ? 0 : -1;
+#endif
+}
