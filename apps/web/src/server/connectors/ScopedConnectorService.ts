@@ -174,9 +174,8 @@ export interface ScopedConnectorServiceApi {
     targetScope: ConnectorScope,
     targetId: string
   ) => Effect.Effect<ReadonlyArray<ConnectorMountRecord>, ScopedConnectorError>
-  readonly getMount: (
-    mountId: string
-  ) => Effect.Effect<ConnectorMountRecord | null, ScopedConnectorError>
+  readonly getMount: (mountId: string) => Effect.Effect<ConnectorMountRecord | null, ScopedConnectorError>
+  readonly resolveMountAuth: (callerAccountId: string | "public", mountId: string, mode: "read" | "write") => Effect.Effect<{ readonly mount: ConnectorMountRecord; readonly accessToken: string }, ScopedConnectorError>
   readonly upsertMount: (
     callerAccountId: string,
     targetScope: ConnectorScope,
@@ -776,6 +775,33 @@ export const makeScopedConnectorService = (
       }
     })
 
+  const requireAuthorizedMount = (
+    callerAccountId: string | "public",
+    mountId: string,
+    mode: "read" | "write"
+  ): Effect.Effect<{ readonly mount: StoredMountRow; readonly accessToken: string }, ScopedConnectorError> =>
+    Effect.gen(function*() {
+      const mount = yield* backend.getMount(mountId.trim())
+      if (!mount || !mount.enabled) {
+        return yield* Effect.fail(new ScopedConnectorError(`Connector mount "${mountId}" not found or disabled.`, 404, "not_found"))
+      }
+      if (callerAccountId === "public") {
+        if (mount.visibility !== "public" || mode === "write") {
+          return yield* Effect.fail(new ScopedConnectorError("Public access is restricted to read-only public mounts.", 403, "forbidden"))
+        }
+      } else if (mount.visibility === "private" && mount.createdByAccountId !== callerAccountId) {
+        return yield* Effect.fail(new ScopedConnectorError("This private mount is only accessible by its creator.", 403, "forbidden"))
+      }
+      if (mode === "write" && mount.accessMode === "read_only") {
+        return yield* Effect.fail(new ScopedConnectorError(`Mount "${mount.alias}" is configured as read_only.`, 403, "read_only_mount"))
+      }
+      const conn = yield* backend.getConnection(mount.connectionId)
+      if (!conn) {
+        return yield* Effect.fail(new ScopedConnectorError("Underlying OAuth connection not found.", 404, "not_connected"))
+      }
+      return { mount, accessToken: yield* resolveValidAccessToken(conn) }
+    })
+
   const requireDriveMountContext = (
     callerAccountId: string | "public",
     mountId: string,
@@ -785,41 +811,11 @@ export const makeScopedConnectorService = (
     ScopedConnectorError
   > =>
     Effect.gen(function*() {
-      const mount = yield* backend.getMount(mountId.trim())
-      if (!mount || !mount.enabled) {
-        return yield* Effect.fail(
-          new ScopedConnectorError(`Connector mount "${mountId}" not found or disabled.`, 404, "not_found")
-        )
-      }
-      if (callerAccountId === "public") {
-        if (mount.visibility !== "public" || mode === "write") {
-          return yield* Effect.fail(
-            new ScopedConnectorError("Public access is restricted to read-only public mounts.", 403, "forbidden")
-          )
-        }
-      } else if (mount.visibility === "private" && mount.createdByAccountId !== callerAccountId) {
-        return yield* Effect.fail(
-          new ScopedConnectorError("This private mount is only accessible by its creator.", 403, "forbidden")
-        )
-      }
-      if (mode === "write" && mount.accessMode === "read_only") {
-        return yield* Effect.fail(
-          new ScopedConnectorError(`Mount "${mount.alias}" is configured as read_only.`, 403, "read_only_mount")
-        )
-      }
+      const { mount, accessToken } = yield* requireAuthorizedMount(callerAccountId, mountId, mode)
       const filter = parseStoredResourceFilter(mount.resourceFilterJson)
       if (filter.kind !== "google_drive") {
-        return yield* Effect.fail(
-          new ScopedConnectorError(`Mount "${mount.alias}" is not a Google Drive mount.`, 400, "invalid_input")
-        )
+        return yield* Effect.fail(new ScopedConnectorError(`Mount "${mount.alias}" is not a Google Drive mount.`, 400, "invalid_input"))
       }
-      const conn = yield* backend.getConnection(mount.connectionId)
-      if (!conn) {
-        return yield* Effect.fail(
-          new ScopedConnectorError("Underlying OAuth connection not found.", 404, "not_connected")
-        )
-      }
-      const accessToken = yield* resolveValidAccessToken(conn)
       return { mount, filter, accessToken }
     })
 
@@ -1076,6 +1072,12 @@ export const makeScopedConnectorService = (
       Effect.gen(function*() {
         const row = yield* backend.getMount(mountId)
         return row ? yield* hydrateMount(row) : null
+      }),
+
+    resolveMountAuth: (callerAccountId, mountId, mode) =>
+      Effect.gen(function*() {
+        const { mount, accessToken } = yield* requireAuthorizedMount(callerAccountId, mountId, mode)
+        return { mount: yield* hydrateMount(mount), accessToken }
       }),
 
     upsertMount: (callerAccountId, targetScope, targetId, req) =>

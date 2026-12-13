@@ -1,7 +1,95 @@
+import { Schema } from "effect"
+
 /**
- * JSON Schema normalization, compact TypeScript signature rendering,
+ * Schemas, JSON Schema normalization, compact TypeScript signature rendering,
  * and fuzzy path suggestion helpers for `ProgressiveGateway`.
  */
+
+export const GatewayUnavailableEntrySchema = Schema.Struct({
+  namespace: Schema.String,
+  reason: Schema.String
+})
+export type GatewayUnavailableEntry = typeof GatewayUnavailableEntrySchema.Type
+
+export const GatewayNamespaceSummarySchema = Schema.Struct({
+  namespace: Schema.String,
+  source: Schema.Literals(["builtin", "connector"]),
+  toolCount: Schema.Number,
+  description: Schema.optional(Schema.String)
+})
+export type GatewayNamespaceSummary = typeof GatewayNamespaceSummarySchema.Type
+
+export const GatewaySearchItemSchema = Schema.Struct({
+  path: Schema.String,
+  namespace: Schema.String,
+  description: Schema.String,
+  input: Schema.String,
+  inputTruncated: Schema.optional(Schema.Literal(true)),
+  readOnly: Schema.Boolean,
+  destructive: Schema.Boolean
+})
+export type GatewaySearchItem = typeof GatewaySearchItemSchema.Type
+
+export const GatewaySearchInputSchema = Schema.Struct({
+  query: Schema.optional(Schema.String),
+  namespace: Schema.optional(Schema.String),
+  project_id: Schema.optional(Schema.String),
+  limit: Schema.optional(Schema.Number),
+  offset: Schema.optional(Schema.Number)
+})
+export type GatewaySearchInput = typeof GatewaySearchInputSchema.Type
+
+export const GatewaySearchResultSchema = Schema.Struct({
+  items: Schema.Array(GatewaySearchItemSchema),
+  namespaces: Schema.Array(GatewayNamespaceSummarySchema),
+  totalMatches: Schema.Number,
+  remaining: Schema.Number,
+  next: Schema.NullOr(
+    Schema.Struct({
+      query: Schema.optional(Schema.String),
+      namespace: Schema.optional(Schema.String),
+      project_id: Schema.optional(Schema.String),
+      limit: Schema.Number,
+      offset: Schema.Number
+    })
+  ),
+  unavailable: Schema.Array(GatewayUnavailableEntrySchema)
+})
+export type GatewaySearchResult = typeof GatewaySearchResultSchema.Type
+
+export const GatewayDescribeInputSchema = Schema.Struct({
+  paths: Schema.Array(Schema.String),
+  project_id: Schema.optional(Schema.String)
+})
+export type GatewayDescribeInput = typeof GatewayDescribeInputSchema.Type
+
+export const GatewayDescribeItemSchema = Schema.Struct({
+  path: Schema.String,
+  namespace: Schema.String,
+  description: Schema.String,
+  signature: Schema.String,
+  inputSchema: Schema.Unknown,
+  outputSchema: Schema.optional(Schema.Unknown),
+  annotations: Schema.Struct({
+    readOnlyHint: Schema.Boolean,
+    destructiveHint: Schema.Boolean,
+    idempotentHint: Schema.Boolean,
+    openWorldHint: Schema.Boolean
+  })
+})
+export type GatewayDescribeItem = typeof GatewayDescribeItemSchema.Type
+
+export const GatewayDescribeResultSchema = Schema.Struct({
+  items: Schema.Array(GatewayDescribeItemSchema),
+  missing: Schema.Array(
+    Schema.Struct({
+      path: Schema.String,
+      matches: Schema.Array(Schema.String)
+    })
+  ),
+  unavailable: Schema.Array(GatewayUnavailableEntrySchema)
+})
+export type GatewayDescribeResult = typeof GatewayDescribeResultSchema.Type
 
 const SPECIAL_NUMBER_LITERALS = new Set(["Infinity", "-Infinity", "NaN"])
 

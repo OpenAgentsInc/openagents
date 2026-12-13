@@ -101,6 +101,10 @@ import {
 } from "./ScopedConnectorsControlPlane.ts"
 import { ScopedConnectorService } from "../server/connectors/ScopedConnectorService.ts"
 import {
+  OpenApiConnectorRegistry,
+  type IndexedOpenApiToolDescriptor
+} from "../server/connectors/openapi/OpenApiConnectorRegistry.ts"
+import {
   makePreviewToolkitHandlers,
   PreviewMcpToolkit
 } from "./PreviewControlPlane.ts"
@@ -161,93 +165,41 @@ for (const [flatName, dottedPath] of Object.entries(OPENAGENTS_TOOL_PATHS)) {
   PATH_TO_BUILTIN_NAME.set(dottedPath, flatName)
 }
 
-// ---- Schemas for the 5 Progressive Meta-Tools ----
+// ---- Schemas for the 6 Progressive Meta-Tools ----
 
-export const GatewayUnavailableEntrySchema = Schema.Struct({
-  namespace: Schema.String,
-  reason: Schema.String
-})
-export type GatewayUnavailableEntry = typeof GatewayUnavailableEntrySchema.Type
-
-export const GatewayNamespaceSummarySchema = Schema.Struct({
-  namespace: Schema.String,
-  source: Schema.Literals(["builtin", "connector"]),
-  toolCount: Schema.Number,
-  description: Schema.optional(Schema.String)
-})
-export type GatewayNamespaceSummary = typeof GatewayNamespaceSummarySchema.Type
-
-export const GatewaySearchItemSchema = Schema.Struct({
-  path: Schema.String,
-  namespace: Schema.String,
-  description: Schema.String,
-  input: Schema.String,
-  inputTruncated: Schema.optional(Schema.Literal(true)),
-  readOnly: Schema.Boolean,
-  destructive: Schema.Boolean
-})
-export type GatewaySearchItem = typeof GatewaySearchItemSchema.Type
-
-export const GatewaySearchInputSchema = Schema.Struct({
-  query: Schema.optional(Schema.String),
-  namespace: Schema.optional(Schema.String),
-  project_id: Schema.optional(Schema.String),
-  limit: Schema.optional(Schema.Number),
-  offset: Schema.optional(Schema.Number)
-})
-export type GatewaySearchInput = typeof GatewaySearchInputSchema.Type
-
-export const GatewaySearchResultSchema = Schema.Struct({
-  items: Schema.Array(GatewaySearchItemSchema),
-  namespaces: Schema.Array(GatewayNamespaceSummarySchema),
-  totalMatches: Schema.Number,
-  remaining: Schema.Number,
-  next: Schema.NullOr(
-    Schema.Struct({
-      query: Schema.optional(Schema.String),
-      namespace: Schema.optional(Schema.String),
-      project_id: Schema.optional(Schema.String),
-      limit: Schema.Number,
-      offset: Schema.Number
-    })
-  ),
-  unavailable: Schema.Array(GatewayUnavailableEntrySchema)
-})
-export type GatewaySearchResult = typeof GatewaySearchResultSchema.Type
-
-export const GatewayDescribeInputSchema = Schema.Struct({
-  paths: Schema.Array(Schema.String),
-  project_id: Schema.optional(Schema.String)
-})
-export type GatewayDescribeInput = typeof GatewayDescribeInputSchema.Type
-
-export const GatewayDescribeItemSchema = Schema.Struct({
-  path: Schema.String,
-  namespace: Schema.String,
-  description: Schema.String,
-  signature: Schema.String,
-  inputSchema: Schema.Unknown,
-  outputSchema: Schema.optional(Schema.Unknown),
-  annotations: Schema.Struct({
-    readOnlyHint: Schema.Boolean,
-    destructiveHint: Schema.Boolean,
-    idempotentHint: Schema.Boolean,
-    openWorldHint: Schema.Boolean
-  })
-})
-export type GatewayDescribeItem = typeof GatewayDescribeItemSchema.Type
-
-export const GatewayDescribeResultSchema = Schema.Struct({
-  items: Schema.Array(GatewayDescribeItemSchema),
-  missing: Schema.Array(
-    Schema.Struct({
-      path: Schema.String,
-      matches: Schema.Array(Schema.String)
-    })
-  ),
-  unavailable: Schema.Array(GatewayUnavailableEntrySchema)
-})
-export type GatewayDescribeResult = typeof GatewayDescribeResultSchema.Type
+import {
+  GatewayDescribeInputSchema,
+  GatewayDescribeResultSchema,
+  GatewaySearchInputSchema,
+  GatewaySearchResultSchema,
+  GatewayUnavailableEntrySchema,
+  type GatewayDescribeInput,
+  type GatewayDescribeItem,
+  type GatewayDescribeResult,
+  type GatewayNamespaceSummary,
+  type GatewaySearchInput,
+  type GatewaySearchItem,
+  type GatewaySearchResult,
+  type GatewayUnavailableEntry
+} from "./ProgressiveGatewaySchemas.ts"
+export {
+  GatewayDescribeInputSchema,
+  GatewayDescribeItemSchema,
+  GatewayDescribeResultSchema,
+  GatewayNamespaceSummarySchema,
+  GatewaySearchInputSchema,
+  GatewaySearchItemSchema,
+  GatewaySearchResultSchema,
+  GatewayUnavailableEntrySchema,
+  type GatewayDescribeInput,
+  type GatewayDescribeItem,
+  type GatewayDescribeResult,
+  type GatewayNamespaceSummary,
+  type GatewaySearchInput,
+  type GatewaySearchItem,
+  type GatewaySearchResult,
+  type GatewayUnavailableEntry
+} from "./ProgressiveGatewaySchemas.ts"
 
 export const GatewayCallEntrySchema = Schema.Struct({
   path: Schema.String,
@@ -409,6 +361,7 @@ interface IndexedGatewayTool {
   readonly flatName: string
   readonly connectorId?: string | undefined
   readonly remoteToolName?: string | undefined
+  readonly openApi?: IndexedOpenApiToolDescriptor | undefined
   readonly description: string
   readonly inputSchema: unknown
   readonly outputSchema?: unknown
@@ -481,6 +434,26 @@ const buildBuiltinCatalog = (): ReadonlyArray<IndexedGatewayTool> => {
 }
 
 const BUILTIN_CATALOG: ReadonlyArray<IndexedGatewayTool> = buildBuiltinCatalog()
+
+const openApiDescriptorToIndexed = (desc: IndexedOpenApiToolDescriptor): IndexedGatewayTool => ({
+  path: desc.path,
+  namespace: desc.namespace,
+  source: "connector",
+  flatName: desc.path,
+  openApi: desc,
+  description: desc.operation.description || desc.operation.summary,
+  inputSchema: normalizeJsonSchema(desc.operation.inputSchema),
+  ...(desc.operation.outputSchema !== undefined
+    ? { outputSchema: normalizeJsonSchema(desc.operation.outputSchema) }
+    : {}),
+  inputPropNames: extractPropNames(desc.operation.inputSchema),
+  annotations: {
+    readOnlyHint: desc.operation.readOnlyHint,
+    destructiveHint: desc.operation.destructiveHint,
+    idempotentHint: desc.operation.idempotentHint,
+    openWorldHint: true
+  }
+})
 
 const connectorDescriptorToIndexed = (desc: GatewayToolDescriptor): IndexedGatewayTool => {
   const ann =
@@ -614,6 +587,11 @@ export class ProgressiveGateway extends Context.Service<
         scopedConnectorsOpt._tag === "Some"
           ? scopedConnectorsOpt.value
           : ScopedConnectorService.makeMemory()
+      const openApiRegistryOpt = yield* Effect.serviceOption(OpenApiConnectorRegistry)
+      const openApiRegistry =
+        openApiRegistryOpt._tag === "Some"
+          ? openApiRegistryOpt.value
+          : OpenApiConnectorRegistry.make()
       const briefingServiceOpt = yield* Effect.serviceOption(BriefingService)
       const briefingService =
         briefingServiceOpt._tag === "Some"
@@ -776,35 +754,72 @@ export class ProgressiveGateway extends Context.Service<
       }> =>
         Effect.gen(function*() {
           const cleanPid = (projectId ?? "").trim()
-          if (cleanPid.length === 0 || mcpGatewayOpt._tag !== "Some") {
-            return { tools: BUILTIN_CATALOG, unavailable: [] }
-          }
-          const res = yield* mcpGatewayOpt.value
-            .listProjectTools({
-              accountId: account.accountId,
-              projectId: cleanPid,
-              publicOrigin: account.origin
-            })
-            .pipe(Effect.result)
-          if (res._tag === "Failure") {
-            return {
-              tools: BUILTIN_CATALOG,
-              unavailable: [{ namespace: `project:${cleanPid}`, reason: res.failure.message }]
+          const unavailable: Array<GatewayUnavailableEntry> = []
+          const dynamicTools: Array<IndexedGatewayTool> = []
+
+          // 1. Mounted Project MCP Connectors
+          if (cleanPid.length > 0 && mcpGatewayOpt._tag === "Some") {
+            const res = yield* mcpGatewayOpt.value
+              .listProjectTools({
+                accountId: account.accountId,
+                projectId: cleanPid,
+                publicOrigin: account.origin
+              })
+              .pipe(Effect.result)
+            if (res._tag === "Failure") {
+              unavailable.push({ namespace: `project:${cleanPid}`, reason: res.failure.message })
+            } else {
+              for (const a of res.success.authRequired) {
+                unavailable.push({
+                  namespace: a.connectorId,
+                  reason: `Authentication required (${a.reason}). Authorize at ${a.authorizeUrl}`
+                })
+              }
+              for (const e of res.success.errors) {
+                unavailable.push({ namespace: e.connectorId, reason: e.message })
+              }
+              for (const t of res.success.tools) {
+                dynamicTools.push(connectorDescriptorToIndexed(t))
+              }
             }
           }
-          const unavailable: Array<GatewayUnavailableEntry> = [
-            ...res.success.authRequired.map((a) => ({
-              namespace: a.connectorId,
-              reason: `Authentication required (${a.reason}). Authorize at ${a.authorizeUrl}`
-            })),
-            ...res.success.errors.map((e) => ({
-              namespace: e.connectorId,
-              reason: e.message
-            }))
-          ]
-          const connectorTools = res.success.tools.map(connectorDescriptorToIndexed)
+
+          // 2. Declarative OpenAPI Connectors (live scoped mounts + registered custom specs)
+          let liveMounts: ReadonlyArray<import("@openagentsinc/shared/scoped-connectors.ts").ConnectorMountRecord> = []
+          if (cleanPid.length > 0) {
+            const project =
+              teamProjectStoreOpt._tag === "Some"
+                ? yield* teamProjectStoreOpt.value
+                    .getProject(account.accountId, cleanPid)
+                    .pipe(Effect.orElseSucceed(() => null))
+                : null
+            const eff = yield* scopedConnectors
+              .resolveEffectiveProjectConnectors({
+                callerAccountId: account.accountId,
+                projectId: cleanPid,
+                teamId: project?.teamId ?? null
+              })
+              .pipe(Effect.orElseSucceed(() => null))
+            if (eff) liveMounts = eff.effectiveMounts
+          } else {
+            const acctMounts = yield* scopedConnectors
+              .listMounts("account", account.accountId)
+              .pipe(Effect.orElseSucceed(() => []))
+            liveMounts = acctMounts.filter((m) => m.liveToolsMounted && m.enabled)
+          }
+          const openApiTools = yield* openApiRegistry
+            .listToolsForContext({
+              accountId: account.accountId,
+              ...(cleanPid.length > 0 ? { projectId: cleanPid } : {}),
+              liveMounts
+            })
+            .pipe(Effect.orElseSucceed(() => []))
+          for (const desc of openApiTools) {
+            dynamicTools.push(openApiDescriptorToIndexed(desc))
+          }
+
           return {
-            tools: [...BUILTIN_CATALOG, ...connectorTools],
+            tools: [...BUILTIN_CATALOG, ...dynamicTools],
             unavailable
           }
         })
@@ -883,6 +898,14 @@ export class ProgressiveGateway extends Context.Service<
           let gatedProvider: string | undefined
           let mountRequiresApproval = false
           if (
+            options?.pause &&
+            !found.annotations.readOnlyHint &&
+            found.openApi?.accessMode === "approval_gated_write"
+          ) {
+            mountRequiresApproval = true
+            gatedMountId = found.openApi.mountId
+            gatedProvider = found.openApi.provider ?? found.namespace
+          } else if (
             options?.pause &&
             !found.annotations.readOnlyHint &&
             typeof argsObj["mount_id"] === "string" &&
@@ -1011,6 +1034,66 @@ export class ProgressiveGateway extends Context.Service<
               path: found.path,
               ok: true,
               value: toPlainJson(last?.result ?? null),
+              durationMs: Date.now() - startedAt
+            }
+          }
+
+          // Declarative OpenAPI Connector tool (custom spec or scoped OAuth mount)
+          if (found.openApi) {
+            const desc = found.openApi
+            const requiredScopes = found.annotations.readOnlyHint ? ["mcp:read"] : ["mcp:write"]
+            if (!hasRequiredScopes(account.scopes, requiredScopes)) {
+              return {
+                path: found.path,
+                ok: false,
+                error: {
+                  code: "insufficient_scope",
+                  message: `OpenAPI tool '${found.path}' requires scope(s): ${requiredScopes.join(" ")}`
+                },
+                durationMs: Date.now() - startedAt
+              }
+            }
+            const callEff =
+              desc.kind === "custom"
+                ? openApiRegistry.invokeCustomTool({
+                    accountId: account.accountId,
+                    customId: desc.customId!,
+                    operationName: desc.operation.name,
+                    input: argsObj
+                  })
+                : scopedConnectors
+                    .resolveMountAuth(
+                      account.accountId,
+                      desc.mountId!,
+                      found.annotations.readOnlyHint ? "read" : "write"
+                    )
+                    .pipe(
+                      Effect.flatMap(({ mount, accessToken }) =>
+                        openApiRegistry.invokeMountTool({
+                          mount,
+                          accessToken,
+                          operationName: desc.operation.name,
+                          input: argsObj
+                        })
+                      )
+                    )
+            const openApiRes = yield* callEff.pipe(Effect.result)
+            if (openApiRes._tag === "Failure") {
+              const err = openApiRes.failure
+              return {
+                path: found.path,
+                ok: false,
+                error: {
+                  code: "code" in err ? err.code : "openapi_error",
+                  message: err.message
+                },
+                durationMs: Date.now() - startedAt
+              }
+            }
+            return {
+              path: found.path,
+              ok: true,
+              value: toPlainJson(openApiRes.success.data),
               durationMs: Date.now() - startedAt
             }
           }
