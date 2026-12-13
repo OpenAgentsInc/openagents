@@ -469,6 +469,8 @@ const DashboardModel = Schema.Struct({
   streaming: Schema.Boolean,
   activeRunId: Schema.Number,
   activeAssistantId: Schema.NullOr(Schema.String),
+  activeBillingTeamId: Schema.NullOr(Schema.String),
+  balanceRefresh: Schema.Number,
   githubLoadedKey: Schema.NullOr(Schema.String),
   githubConnectedOverride: Schema.NullOr(Schema.Boolean),
   githubLoginOverride: Schema.NullOr(Schema.String),
@@ -486,7 +488,8 @@ const DashboardMessage = UiSchema.TaggedEnum({
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
   SubmittedPrompt: {
     prompt: Schema.String,
-    disabledToolIds: Schema.optional(Schema.Array(Schema.String))
+    disabledToolIds: Schema.optional(Schema.Array(Schema.String)),
+    billingTeamId: Schema.optional(Schema.NullOr(Schema.String))
   },
   TypedDraft: {},
   ChangedModel: { model: Schema.String },
@@ -579,10 +582,20 @@ export const DashboardPage = Html.component({
       args: ({ model, props }) =>
         props.signedIn === true
           ? {
-              refresh: 0,
+              refresh: model.balanceRefresh,
               teamId: model.localTeamTouched ? model.localTeamId : (props.activeTeamId ?? null)
             }
           : undefined
+    },
+    personalBalance: {
+      query: AccountBalancesQuery,
+      args: ({ model, props }) => {
+        if (props.signedIn !== true) return undefined
+        const activeTeam = model.localTeamTouched
+          ? model.localTeamId
+          : (props.activeTeamId ?? null)
+        return activeTeam !== null ? { refresh: model.balanceRefresh, teamId: null } : undefined
+      }
     }
   }
 }).make({
@@ -597,6 +610,8 @@ export const DashboardPage = Html.component({
     streaming: false,
     activeRunId: 0,
     activeAssistantId: null,
+    activeBillingTeamId: null,
+    balanceRefresh: 0,
     githubLoadedKey: null,
     githubConnectedOverride: null,
     githubLoginOverride: null,
@@ -684,6 +699,7 @@ export const DashboardPage = Html.component({
           messages: outgoing,
           reasoningEffort: "low",
           zdr: isTeeModel,
+          ...(model.activeBillingTeamId !== null ? { teamId: model.activeBillingTeamId } : {}),
           endpoint: "/api/v1/chat/completions",
           ...(activeTools !== undefined
             ? {
@@ -774,7 +790,7 @@ export const DashboardPage = Html.component({
       if (action === "settings") return $.emit(DashboardEmit.OpenedSettings())
       return $.emit(DashboardEmit.RequestedSignOut())
     },
-    SubmittedPrompt: ($, { prompt, disabledToolIds }) => {
+    SubmittedPrompt: ($, { billingTeamId, disabledToolIds, prompt }) => {
       const trimmed = prompt.trim()
       if (trimmed.length === 0) return $.model
       const nextRunId = $.model.activeRunId + 1
@@ -807,6 +823,7 @@ export const DashboardPage = Html.component({
         streaming: true,
         activeRunId: nextRunId,
         activeAssistantId: assistantId,
+        activeBillingTeamId: billingTeamId ?? null,
         disabledGitHubToolNames: disabledToolIds ? [...disabledToolIds] : []
       }).run(ScrollDashboardThreadCommand.make({ force: true }))
     },
@@ -854,6 +871,7 @@ export const DashboardPage = Html.component({
       return $.evolve({
         streaming: false,
         activeAssistantId: null,
+        balanceRefresh: $.model.balanceRefresh + 1,
         messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
           ...turn,
           streaming: false
@@ -963,6 +981,7 @@ export const DashboardPage = Html.component({
       return $.evolve({
         streaming: false,
         activeAssistantId: null,
+        balanceRefresh: $.model.balanceRefresh + 1,
         messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
           ...turn,
           streaming: false,
@@ -979,6 +998,7 @@ export const DashboardPage = Html.component({
       return $.evolve({
         streaming: false,
         activeAssistantId: null,
+        balanceRefresh: $.model.balanceRefresh + 1,
         messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
           ...turn,
           streaming: false,
@@ -1009,12 +1029,26 @@ export const DashboardPage = Html.component({
         : rawActiveTeamId
 
     const balance = AsyncResult.isSuccess(h.queries.balance) ? h.queries.balance.value.balance : null
-    const { creditsMicros } = resolveEffectiveCredits({
+    const personalBalance = AsyncResult.isSuccess(h.queries.personalBalance)
+      ? h.queries.personalBalance.value.balance
+      : null
+    const { creditsMicros: teamOrActiveCreditsMicros } = resolveEffectiveCredits({
       accountBalance: balance,
       usageSummary: null,
       nowMs: Date.now()
     })
-    const resolvedCreditsLabel = props.creditsLabel ?? formatUsdCredits(creditsMicros)
+    const { creditsMicros: personalCreditsMicros } = resolveEffectiveCredits({
+      accountBalance: personalBalance,
+      usageSummary: null,
+      nowMs: Date.now()
+    })
+    const effectiveCreditsMicros =
+      activeTeamId !== null && teamOrActiveCreditsMicros <= 0 && personalCreditsMicros > 0
+        ? personalCreditsMicros
+        : teamOrActiveCreditsMicros
+    const effectiveBillingTeamId =
+      activeTeamId !== null && teamOrActiveCreditsMicros > 0 ? activeTeamId : null
+    const resolvedCreditsLabel = props.creditsLabel ?? formatUsdCredits(effectiveCreditsMicros)
 
     const teamSwitcher = SidebarTeamSwitcher(h, {
       key: "dashboard-team-switcher",
@@ -1217,6 +1251,7 @@ export const DashboardPage = Html.component({
         Submitted: ({ prompt, disabledToolIds }) =>
           DashboardMessage.SubmittedPrompt({
             prompt,
+            billingTeamId: effectiveBillingTeamId,
             ...(disabledToolIds !== undefined ? { disabledToolIds: [...disabledToolIds] } : {})
           }),
         SubmittedMultiModel: () => DashboardMessage.Noop(),

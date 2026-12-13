@@ -40,6 +40,7 @@ export interface LivePlaygroundStreamParams {
   readonly maxTokens?: number | null | undefined
   readonly webSearch?: boolean | undefined
   readonly zdr?: boolean | undefined
+  readonly teamId?: string | null | undefined
   readonly endpoint?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
   readonly tools?: ReadonlyArray<Record<string, unknown>> | undefined
@@ -841,11 +842,20 @@ export const streamLivePlaygroundCompletion = (
   if (params.tools !== undefined && params.tools.length > 0) {
     body["tools"] = params.tools
   }
+  const cleanTeamId =
+    typeof params.teamId === "string" && params.teamId.trim().length > 0
+      ? params.teamId.trim()
+      : undefined
+  const baseHeaders = planeHeaders(params.plane)
+  const extraHeaders =
+    cleanTeamId !== undefined
+      ? { ...(baseHeaders ?? {}), "X-OpenAgents-Team-Id": cleanTeamId }
+      : baseHeaders
   return runPlaygroundSseRequest({
     endpoint: params.endpoint ?? "/api/v1/chat/completions",
     body,
     zdr: params.zdr,
-    extraHeaders: planeHeaders(params.plane),
+    extraHeaders,
     fetchImpl: params.fetchImpl,
     executeToolCall: params.executeToolCall
   })

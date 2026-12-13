@@ -787,8 +787,16 @@ const getUsageSummaryInternal = FunctionImpl.make(
           todayInputTokens: 0,
           todayOutputTokens: 0,
           todayCachedTokens: 0,
+          todayReasoningTokens: 0,
           todayUsdMicros: 0,
           monthUsdMicros: 0,
+          lifetimeTokens: 0,
+          lifetimeInputTokens: 0,
+          lifetimeOutputTokens: 0,
+          lifetimeCachedTokens: 0,
+          lifetimeReasoningTokens: 0,
+          lifetimeRequests: 0,
+          lifetimeUsdMicros: 0,
         };
       }
 
@@ -801,7 +809,7 @@ const getUsageSummaryInternal = FunctionImpl.make(
         .table("creditLedger")
         .index(
           "by_account_created",
-          (q) => q.eq("accountId", cleanAccount).gte("createdAtMs", monthStartMs),
+          (q) => q.eq("accountId", cleanAccount),
           "asc",
         )
         .collect()
@@ -810,23 +818,39 @@ const getUsageSummaryInternal = FunctionImpl.make(
       let todayInputTokens = 0;
       let todayOutputTokens = 0;
       let todayCachedTokens = 0;
+      let todayReasoningTokens = 0;
       let todayUsdMicros = 0;
       let monthUsdMicros = 0;
+      let lifetimeInputTokens = 0;
+      let lifetimeOutputTokens = 0;
+      let lifetimeCachedTokens = 0;
+      let lifetimeReasoningTokens = 0;
+      let lifetimeRequests = 0;
+      let lifetimeUsdMicros = 0;
 
       for (const row of rows) {
         if (row.kind !== "debit") continue;
         const spend = Math.max(0, Math.trunc(row.amountMicros));
+        const inp = Math.max(0, Math.trunc(row.inputTokens ?? 0));
+        const reasoning = Math.max(0, Math.trunc(row.reasoningTokens ?? 0));
+        const outAndReason = Math.max(0, Math.trunc(row.outputTokens ?? 0)) + reasoning;
+        const cached = Math.max(0, Math.trunc(row.cachedTokens ?? 0));
+
+        lifetimeInputTokens += inp;
+        lifetimeOutputTokens += outAndReason;
+        lifetimeCachedTokens += cached;
+        lifetimeReasoningTokens += reasoning;
+        lifetimeRequests += 1;
+        lifetimeUsdMicros += spend;
+
+        if (row.createdAtMs < monthStartMs) continue;
         monthUsdMicros += spend;
         if (row.createdAtMs >= todayStartMs) {
           todayUsdMicros += spend;
-          const inp = Math.max(0, Math.trunc(row.inputTokens ?? 0));
-          const out =
-            Math.max(0, Math.trunc(row.outputTokens ?? 0)) +
-            Math.max(0, Math.trunc(row.reasoningTokens ?? 0));
-          const cached = Math.max(0, Math.trunc(row.cachedTokens ?? 0));
           todayInputTokens += inp;
-          todayOutputTokens += out;
+          todayOutputTokens += outAndReason;
           todayCachedTokens += cached;
+          todayReasoningTokens += reasoning;
         }
       }
 
@@ -835,8 +859,16 @@ const getUsageSummaryInternal = FunctionImpl.make(
         todayInputTokens,
         todayOutputTokens,
         todayCachedTokens,
+        todayReasoningTokens,
         todayUsdMicros,
         monthUsdMicros,
+        lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
+        lifetimeInputTokens,
+        lifetimeOutputTokens,
+        lifetimeCachedTokens,
+        lifetimeReasoningTokens,
+        lifetimeRequests,
+        lifetimeUsdMicros,
       };
     }),
 );

@@ -1085,8 +1085,16 @@ export class CreditLedgerService extends Context.Service<
               todayInputTokens: 0,
               todayOutputTokens: 0,
               todayCachedTokens: 0,
+              todayReasoningTokens: 0,
               todayUsdMicros: 0,
-              monthUsdMicros: 0
+              monthUsdMicros: 0,
+              lifetimeTokens: 0,
+              lifetimeInputTokens: 0,
+              lifetimeOutputTokens: 0,
+              lifetimeCachedTokens: 0,
+              lifetimeReasoningTokens: 0,
+              lifetimeRequests: 0,
+              lifetimeUsdMicros: 0
             }))
           )
     }

@@ -152,8 +152,16 @@ export const AccountUsageSummaryResult = Schema.Struct({
   todayInputTokens: Schema.Number,
   todayOutputTokens: Schema.Number,
   todayCachedTokens: Schema.Number,
+  todayReasoningTokens: Schema.Number,
   todayUsdMicros: Schema.Number,
   monthUsdMicros: Schema.Number,
+  lifetimeTokens: Schema.Number,
+  lifetimeInputTokens: Schema.Number,
+  lifetimeOutputTokens: Schema.Number,
+  lifetimeCachedTokens: Schema.Number,
+  lifetimeReasoningTokens: Schema.Number,
+  lifetimeRequests: Schema.Number,
+  lifetimeUsdMicros: Schema.Number,
 });
 
 export default GroupSpec.make()

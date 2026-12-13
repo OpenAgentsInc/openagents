@@ -458,9 +458,17 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         expect(usageSummary.todayInputTokens).toBe(10_000 + 8_000 + 8_400 + 2_000)
         expect(usageSummary.todayOutputTokens).toBe(1_000 + 200 + 400 + 1_000)
         expect(usageSummary.todayCachedTokens).toBe(6_000)
+        expect(usageSummary.todayReasoningTokens).toBe(0)
         expect(usageSummary.todayTokens).toBe(
           usageSummary.todayInputTokens + usageSummary.todayOutputTokens
         )
+        expect(usageSummary.lifetimeUsdMicros).toBe(expectedTotalDebit)
+        expect(usageSummary.lifetimeInputTokens).toBe(usageSummary.todayInputTokens)
+        expect(usageSummary.lifetimeOutputTokens).toBe(usageSummary.todayOutputTokens)
+        expect(usageSummary.lifetimeCachedTokens).toBe(6_000)
+        expect(usageSummary.lifetimeReasoningTokens).toBe(0)
+        expect(usageSummary.lifetimeTokens).toBe(usageSummary.todayTokens)
+        expect(usageSummary.lifetimeRequests).toBe(3)
 
         // Pagination check on listCreditLedgerInternal
         const page1 = yield* testConfect.query(refs.internal.accounts.listCreditLedgerInternal, {
@@ -477,6 +485,48 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         })
         expect(page2.entries).toHaveLength(2)
         expect(page2.hasMore).toBe(false)
+
+        // Direct inference debit with thinking/reasoning tokens (Psionic Qwen4 TEE)
+        yield* testConfect.mutation(refs.internal.accounts.deductCreditsInternal, {
+          accountId: identity.subject,
+          amountMicros: 822,
+          reason: "inference:confidential/psionic-qwen4",
+          model: "confidential/psionic-qwen4",
+          inputTokens: 1_381,
+          outputTokens: 46,
+          cachedTokens: 0,
+          reasoningTokens: 20,
+          nowMs: now + 8_000
+        })
+        const afterThinking = yield* testConfect.query(
+          refs.internal.accounts.getUsageSummaryInternal,
+          {
+            accountId: identity.subject,
+            nowMs: now + 9_000
+          }
+        )
+        expect(afterThinking.todayReasoningTokens).toBe(20)
+        expect(afterThinking.lifetimeReasoningTokens).toBe(20)
+        expect(afterThinking.lifetimeInputTokens).toBe(usageSummary.lifetimeInputTokens + 1_381)
+        expect(afterThinking.lifetimeOutputTokens).toBe(usageSummary.lifetimeOutputTokens + 46 + 20)
+        expect(afterThinking.lifetimeRequests).toBe(4)
+        expect(afterThinking.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
+
+        // Lifetime totals persist even when queried in a future month
+        const futureMonthUsage = yield* testConfect.query(
+          refs.internal.accounts.getUsageSummaryInternal,
+          {
+            accountId: identity.subject,
+            nowMs: now + 45 * 86_400_000
+          }
+        )
+        expect(futureMonthUsage.todayTokens).toBe(0)
+        expect(futureMonthUsage.todayReasoningTokens).toBe(0)
+        expect(futureMonthUsage.monthUsdMicros).toBe(0)
+        expect(futureMonthUsage.lifetimeTokens).toBe(afterThinking.lifetimeTokens)
+        expect(futureMonthUsage.lifetimeReasoningTokens).toBe(20)
+        expect(futureMonthUsage.lifetimeRequests).toBe(4)
+        expect(futureMonthUsage.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
 

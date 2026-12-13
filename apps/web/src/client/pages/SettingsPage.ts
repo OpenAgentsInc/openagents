@@ -163,6 +163,13 @@ export const SettingsPage = Html.component({
         teamId: props.activeTeamId ?? null
       })
     },
+    personalBalance: {
+      query: AccountBalancesQuery,
+      args: ({ model, props }) =>
+        props.activeTeamId !== null && props.activeTeamId !== undefined
+          ? { refresh: model.balanceRefresh, teamId: null }
+          : undefined
+    },
     teams: {
       query: TeamsQuery,
       args: () => ({ refresh: 0 })
@@ -183,6 +190,15 @@ export const SettingsPage = Html.component({
       args: ({ model, props }) =>
         props.activeNav === "usage"
           ? { refresh: model.balanceRefresh, teamId: props.activeTeamId ?? null }
+          : undefined
+    },
+    personalUsage: {
+      query: UsageSummaryQuery,
+      args: ({ model, props }) =>
+        props.activeNav === "usage" &&
+        props.activeTeamId !== null &&
+        props.activeTeamId !== undefined
+          ? { refresh: model.balanceRefresh, teamId: null }
           : undefined
     }
   }
@@ -232,16 +248,42 @@ export const SettingsPage = Html.component({
     const props = h.props
     const auth = AsyncResult.isSuccess(h.queries.auth) ? h.queries.auth.value : null
     const balance = AsyncResult.isSuccess(h.queries.balance) ? h.queries.balance.value.balance : null
+    const personalBalance = AsyncResult.isSuccess(h.queries.personalBalance)
+      ? h.queries.personalBalance.value.balance
+      : null
     const teams = AsyncResult.isSuccess(h.queries.teams) ? h.queries.teams.value.teams : []
     const projects = AsyncResult.isSuccess(h.queries.projects) ? h.queries.projects.value.projects : []
     const health = AsyncResult.isSuccess(h.queries.health) ? h.queries.health.value : null
-    const usage = AsyncResult.isSuccess(h.queries.usage) ? h.queries.usage.value : null
+    const teamOrActiveUsage = AsyncResult.isSuccess(h.queries.usage) ? h.queries.usage.value : null
+    const personalUsage = AsyncResult.isSuccess(h.queries.personalUsage)
+      ? h.queries.personalUsage.value
+      : null
 
-    const { creditsMicros } = resolveEffectiveCredits({
+    const nowMs = Date.now()
+    const { creditsMicros: teamOrActiveCreditsMicros } = resolveEffectiveCredits({
       accountBalance: balance,
-      usageSummary: usage,
-      nowMs: Date.now()
+      usageSummary: teamOrActiveUsage,
+      nowMs
     })
+    const { creditsMicros: personalCreditsMicros } = resolveEffectiveCredits({
+      accountBalance: personalBalance,
+      usageSummary: personalUsage,
+      nowMs
+    })
+    const teamOrActiveTokens =
+      teamOrActiveUsage?.lifetimeTokens ?? teamOrActiveUsage?.todayTokens ?? 0
+    const personalTokens = personalUsage?.lifetimeTokens ?? personalUsage?.todayTokens ?? 0
+    const usingPersonalBillingFallback =
+      props.activeTeamId !== null &&
+      props.activeTeamId !== undefined &&
+      teamOrActiveCreditsMicros <= 0 &&
+      teamOrActiveTokens === 0 &&
+      (personalCreditsMicros > 0 || personalTokens > 0)
+
+    const usage = usingPersonalBillingFallback ? personalUsage : teamOrActiveUsage
+    const creditsMicros = usingPersonalBillingFallback
+      ? personalCreditsMicros
+      : teamOrActiveCreditsMicros
     const lifetimeTokens = usage?.lifetimeTokens ?? usage?.todayTokens ?? 0
     const lifetimeInputTokens = usage?.lifetimeInputTokens ?? usage?.todayInputTokens ?? 0
     const lifetimeOutputTokens = usage?.lifetimeOutputTokens ?? usage?.todayOutputTokens ?? 0
@@ -489,7 +531,18 @@ export const SettingsPage = Html.component({
                         primary: "Workspace",
                         muted: workspaceName
                       }
-                    })
+                    }),
+                    ...(usingPersonalBillingFallback
+                      ? [
+                          SettingsRow(h, {
+                            key: "billing-account",
+                            pair: {
+                              primary: "Billed to",
+                              muted: "Personal"
+                            }
+                          })
+                        ]
+                      : [])
                   ]
                 })
               )
