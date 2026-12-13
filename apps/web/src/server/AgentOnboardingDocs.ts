@@ -408,7 +408,7 @@ Run calibrated 5-rung autonomous hillclimbing loops across repositories, coding 
 
 \`\`\`sh
 oa-pro rsi status --json
-openagents invoke openagents.billing.summarize_tag_usage \\
+openagents rpc openagents.billing.summarize_tag_usage \\
   --scope project --scope-id <PROJECT_ID> \\
   --input '{"tag":"rsi:<slug>"}'
 \`\`\`
@@ -472,11 +472,11 @@ sdk.rsi.run_shift({"loop_id": loop["loop"]["loop_id"]})
 ### Underlying Action Bus (\`POST ${o}/api/v1/invoke\`)
 Direct actions for \`T1_repo_performance\`..\`T6_custom_scorer\` (\`openagents.rsi.score.v1\`):
 \`\`\`sh
-openagents invoke openagents.rsi.synthesize_benchmark --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","template":"T1_repo_performance","repo_slug":"acme/checkout-service","golden_test_cmd":"pnpm test","bench_cmd":"pnpm bench:json","direction":"minimize","unit_label":"p95_ms"}'
-openagents invoke openagents.rsi.create_loop          --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","benchmark_id":"rsib_<BENCHMARK_ID>","monthly_cap_usd_micros":40000000,"min_account_floor_usd_micros":5000000}'
-openagents invoke openagents.rsi.calibrate            --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
-openagents invoke openagents.rsi.start                --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
-openagents invoke openagents.rsi.ledger               --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+openagents rpc openagents.rsi.synthesize_benchmark --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","template":"T1_repo_performance","repo_slug":"acme/checkout-service","golden_test_cmd":"pnpm test","bench_cmd":"pnpm bench:json","direction":"minimize","unit_label":"p95_ms"}'
+openagents rpc openagents.rsi.create_loop          --scope project --scope-id <PROJECT_ID> --input '{"slug":"checkout-latency","benchmark_id":"rsib_<BENCHMARK_ID>","monthly_cap_usd_micros":40000000,"min_account_floor_usd_micros":5000000}'
+openagents rpc openagents.rsi.calibrate            --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+openagents rpc openagents.rsi.start                --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
+openagents rpc openagents.rsi.ledger               --scope project --scope-id <PROJECT_ID> --input '{"loop_id":"rsi_<LOOP_ID>"}'
 \`\`\`
 Read \`/workspace/rsi/<slug>/lessons.md\` before proposing new hypotheses so falsified dead ends are never repeated.
 
@@ -567,7 +567,7 @@ oa-desktop doctor --json
 | List Antigravity & Claude delegates | \`oa-desktop agent-q delegates --json\` |
 | Delegate isolated worktree patch | \`oa-desktop agent-q delegate antigravity "<prompt>" --mode worktree_patch --cwd "$PWD" --json\` |
 | Validate Slack agent workspace | \`pnpm --dir apps/web oa:slack check\` |
-| Calibrate & run an RSI loop | \`openagents invoke openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'\` |
+| Calibrate & run an RSI loop | \`openagents rpc openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'\` |
 
 ## 3. Focused Playbooks (Fetch Only What You Need)
 

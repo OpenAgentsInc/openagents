@@ -36,6 +36,7 @@
     "check": "NODE_OPTIONS=--max-old-space-size=6144 tsc --noEmit && tsc --noEmit -p confect/tsconfig.json && tsc --noEmit -p convex/tsconfig.json",
     "check:standalone": "node scripts/build-standalone-clis.mjs --check",
     "check:sdk": "node scripts/generate-workspace-sdk.mjs --check",
+    "check:docs": "vitest run src/tests/DocsTruthContract.test.ts src/tests/AgentDocsContract.test.ts --maxWorkers=2",
     "check:ui": "pnpm --dir ../.. audit:wordiness:check && pnpm --dir ../.. design:lint:check && node scripts/check-ui-only.mjs && vitest run src/tests/DuplicateActionCheck.play.test.ts src/tests/ScreenControlInventory.play.test.ts --maxWorkers=2",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
@@ -56,7 +57,7 @@
     "eval:all": "node scripts/eval-all.mjs",
     "report:client": "node scripts/metrics/client-metrics.mjs",
     "scenarios:prove": "node scripts/prove-scenario.mjs",
-    "verify": "pnpm run build:standalone && pnpm run check:standalone && pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:public-boundary && pnpm check:native-bridges && pnpm test && pnpm build && pnpm check:sdk && pnpm build:mobile"
+    "verify": "pnpm run build:standalone && pnpm run check:standalone && pnpm check && pnpm check:ui && pnpm check:arch && pnpm check:docs && pnpm check:public-boundary && pnpm check:native-bridges && pnpm test && pnpm build && pnpm check:sdk && pnpm build:mobile"
   },
   "dependencies": {
     "@confect/cli": "10.6.0",

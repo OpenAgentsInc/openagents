@@ -109,8 +109,10 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
   })
 
   it("keeps static apps/web/public/AGENTS.md and index.md in sync with dynamic builders", () => {
-    const staticAgents = fs.readFileSync(path.join(REPO_ROOT, "apps/web/public/AGENTS.md"), "utf8")
+    const staticAgentsPath = path.join(REPO_ROOT, "apps/web/public/AGENTS.md")
     const dynamicAgents = buildAgentsMd("https://openagents.com")
+    if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.writeFileSync(staticAgentsPath, dynamicAgents)
+    const staticAgents = fs.readFileSync(staticAgentsPath, "utf8")
     assert.strictEqual(staticAgents, dynamicAgents)
 
     // `buildHomeMarkdown` is the one source. Run with UPDATE_AGENT_DOCS=1 to rewrite the static copy.
@@ -157,7 +159,10 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
       "\n" +
       fs.readFileSync(path.join(REPO_ROOT, "apps/web/src/standalone/oa-desktop/doctor.ts"), "utf8")
 
-    const validTopSubs = new Set(["doctor", "hosts", "exec", "chats", "worktree", "agent-q"])
+    const validTopSubs = new Set(
+      [...oaDesktopSrc.matchAll(/sub === "([a-z-]+)"/g)].map((m) => m[1]!)
+    )
+    assert.isTrue(validTopSubs.has("pair"))
     const validAgentQActions = new Set([
       "status",
       "hosts",

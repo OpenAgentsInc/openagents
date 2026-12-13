@@ -45,7 +45,7 @@ oa-desktop doctor --json
 | List Antigravity & Claude delegates | `oa-desktop agent-q delegates --json` |
 | Delegate isolated worktree patch | `oa-desktop agent-q delegate antigravity "<prompt>" --mode worktree_patch --cwd "$PWD" --json` |
 | Validate Slack agent workspace | `pnpm --dir apps/web oa:slack check` |
-| Calibrate & run an RSI loop | `openagents invoke openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'` |
+| Calibrate & run an RSI loop | `openagents rpc openagents.rsi.calibrate --scope project --scope-id <PRJ_ID> --input '{"loop_id":"rsi_<ID>"}'` |
 
 ## 3. Focused Playbooks (Fetch Only What You Need)
 
