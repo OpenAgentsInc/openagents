@@ -40,6 +40,11 @@ import disclosurePolicies from "./tables/disclosurePolicies";
 import environments from "./tables/environments";
 import fleetBackendHealth from "./tables/fleetBackendHealth";
 import fleetTcoWakeupState from "./tables/fleetTcoWakeupState";
+import gatewayAutoRecharge from "./tables/gatewayAutoRecharge";
+import gatewayExperiments from "./tables/gatewayExperiments";
+import gatewayFeedback from "./tables/gatewayFeedback";
+import gatewayTaskBudgets from "./tables/gatewayTaskBudgets";
+import gatewayUsageReceipts from "./tables/gatewayUsageReceipts";
 import githubStatus from "./tables/githubStatus";
 import githubTokens from "./tables/githubTokens";
 import inferenceBatchItems from "./tables/inferenceBatchItems";
@@ -77,6 +82,7 @@ import projectWorkflows from "./tables/projectWorkflows";
 import projects from "./tables/projects";
 import providerAccountSecrets from "./tables/providerAccountSecrets";
 import providerAccounts from "./tables/providerAccounts";
+import pylonSellerEarnings from "./tables/pylonSellerEarnings";
 import referralStats from "./tables/referralStats";
 import revokedSessions from "./tables/revokedSessions";
 import routineRuns from "./tables/routineRuns";
@@ -161,6 +167,11 @@ export default $defineSchema({
   environments: $Table.tableDefinition(environments),
   fleetBackendHealth: $Table.tableDefinition(fleetBackendHealth),
   fleetTcoWakeupState: $Table.tableDefinition(fleetTcoWakeupState),
+  gatewayAutoRecharge: $Table.tableDefinition(gatewayAutoRecharge),
+  gatewayExperiments: $Table.tableDefinition(gatewayExperiments),
+  gatewayFeedback: $Table.tableDefinition(gatewayFeedback),
+  gatewayTaskBudgets: $Table.tableDefinition(gatewayTaskBudgets),
+  gatewayUsageReceipts: $Table.tableDefinition(gatewayUsageReceipts),
   githubStatus: $Table.tableDefinition(githubStatus),
   githubTokens: $Table.tableDefinition(githubTokens),
   inferenceBatchItems: $Table.tableDefinition(inferenceBatchItems),
@@ -198,6 +209,7 @@ export default $defineSchema({
   projects: $Table.tableDefinition(projects),
   providerAccountSecrets: $Table.tableDefinition(providerAccountSecrets),
   providerAccounts: $Table.tableDefinition(providerAccounts),
+  pylonSellerEarnings: $Table.tableDefinition(pylonSellerEarnings),
   referralStats: $Table.tableDefinition(referralStats),
   revokedSessions: $Table.tableDefinition(revokedSessions),
   routineRuns: $Table.tableDefinition(routineRuns),

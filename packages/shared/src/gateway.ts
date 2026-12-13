@@ -709,16 +709,7 @@ export const evaluateGatewayPriceCeiling = (input: {
   return true
 }
 
-export interface GatewayBillingReceipt {
-  readonly status: "settled"
-  readonly billed_cost_usd: string
-  readonly list_cost_usd: string
-  readonly saved_usd: string
-  readonly billed_cost_usd_micros: number
-  readonly list_cost_usd_micros: number
-  readonly saved_usd_micros: number
-  readonly currency: "USD"
-}
+import type { GatewayBillingReceipt } from "./gateway-translators.ts"
 
 export const computeGatewayBillingReceipt = (input: {
   readonly model: string

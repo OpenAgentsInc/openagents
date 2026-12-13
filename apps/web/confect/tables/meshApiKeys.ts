@@ -22,7 +22,17 @@ export default Table.make(() =>
       "tee",
     ]),
     scopes: Schema.Array(
-      Schema.Literals(["mesh:inference", "mesh:forge", "mesh:read"]),
+      Schema.Literals([
+        "mesh:inference",
+        "mesh:forge",
+        "mesh:read",
+        "usage:read",
+        "account:read",
+      ]),
+    ),
+    whiteLabel: Schema.optional(Schema.Boolean),
+    promptCacheMode: Schema.optional(
+      Schema.Literals(["passthrough", "on", "off", "require"]),
     ),
     createdAtMs: Schema.Number,
     lastUsedAtMs: Schema.NullOr(Schema.Number),

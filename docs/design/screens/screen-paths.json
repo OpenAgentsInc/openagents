@@ -8,7 +8,8 @@
     "home",
     "login",
     "mesh",
-    "status"
+    "status",
+    "markets"
   ],
   "rules": [
     { "pattern": "apps/web/src/client/pages/HomePage.ts", "screens": ["home"] },
@@ -44,6 +45,7 @@
     { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceSupplyTabs.ts", "screens": ["mesh"] },
     { "pattern": "packages/ui/src/desktop-kit/meshWorkspaceConsumeTabs.ts", "screens": ["mesh"] },
     { "pattern": "apps/web/src/client/pages/StatusPage.ts", "screens": ["status"] },
+    { "pattern": "apps/web/src/client/pages/MarketsPage.ts", "screens": ["markets"] },
     { "pattern": "apps/web/src/client/status-viz/**", "screens": ["status"] },
     { "pattern": "packages/ui/styles/darklit-status.css", "screens": ["status"] }
   ]

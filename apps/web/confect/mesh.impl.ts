@@ -134,6 +134,8 @@ const createApiKeyInternal = FunctionImpl.make(
     keyHashSha256,
     minTier,
     scopes,
+    whiteLabel,
+    promptCacheMode,
     createdAtMs,
     rotateKeyId,
   }) =>
@@ -183,6 +185,8 @@ const createApiKeyInternal = FunctionImpl.make(
           keyHashSha256,
           minTier,
           scopes,
+          ...(whiteLabel !== undefined ? { whiteLabel } : {}),
+          ...(promptCacheMode !== undefined ? { promptCacheMode } : {}),
           createdAtMs,
           lastUsedAtMs: null,
           revokedAtMs: null,
@@ -206,7 +210,7 @@ const updateApiKeyInternal = FunctionImpl.make(
   schema,
   meshSpec,
   "updateApiKeyInternal",
-  ({ accountId, keyId, label, minTier }) =>
+  ({ accountId, keyId, label, minTier, whiteLabel, promptCacheMode }) =>
     Effect.gen(function* () {
       const reader = yield* DatabaseReader;
       const writer = yield* DatabaseWriter;
@@ -232,6 +236,8 @@ const updateApiKeyInternal = FunctionImpl.make(
         .patch(found.value._id, {
           ...(label !== undefined ? { label } : {}),
           ...(minTier !== undefined ? { minTier } : {}),
+          ...(whiteLabel !== undefined ? { whiteLabel } : {}),
+          ...(promptCacheMode !== undefined ? { promptCacheMode } : {}),
         })
         .pipe(Effect.orDie);
 

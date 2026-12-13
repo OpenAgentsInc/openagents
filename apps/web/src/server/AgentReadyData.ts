@@ -350,7 +350,7 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 ## Modular documentation indexes
 
 - [Full Inference Gateway Docs (llms-full.txt)](${o}/llms-full.txt) — Complete inline docs for \`${o}/api/v1\` (OpenAI + Anthropic Messages + Responses, USD credits, ZDR, routing controls)
-- [Inference Gateway OpenAPI 3.1](${o}/api/v1/openapi.json) · [Live Model Catalog](${o}/api/v1/models)
+- [Inference Gateway OpenAPI 3.1](${o}/api/v1/openapi.json) · [Live Model Catalog](${o}/api/v1/models) · [Live Pricing Markets](${o}/markets)
 - Coding-agent setup guides: [Claude Code](${o}/docs/integrations/claude-code.md) · [Codex](${o}/docs/integrations/codex.md) · [Cursor](${o}/docs/integrations/cursor.md) · [Cline](${o}/docs/integrations/cline.md) · [Roo Code](${o}/docs/integrations/roo-code.md) · [OpenCode](${o}/docs/integrations/opencode.md) · [OpenAI Node](${o}/docs/integrations/openai-node.md) · [OpenAI Python](${o}/docs/integrations/openai-python.md)
 - [Control Plane & Docs Index](${o}/docs/llms.txt) — Docs, MCP 2026-07-28, and agent auth
 - [Control Plane REST API Index](${o}/api/llms.txt) — OpenAPI 3.1, \`/api/v1/\` endpoints, and errors

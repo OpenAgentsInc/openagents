@@ -1,8 +1,7 @@
 // Firm reason: 1 (Effect v4 service for OpenAgents Discount Inference Gateway catalog, usage receipts, auto-recharge, task budgets, experiments, feedback, and Pylon seller earnings — #14712 GW-01..GW-07).
 import crypto from "node:crypto"
-import { Clock, Context, Data, Effect, Layer, Ref } from "effect"
+import { Clock, Context, Data, Effect, Layer } from "effect"
 import {
-  admitTaskBudget,
   computeModelDiscountPercent,
   evaluateGatewayPriceCeiling,
   findGatewayCatalogModel,
@@ -12,12 +11,33 @@ import {
   GATEWAY_DEDICATED_UPSELL_MONTHLY_USD_MICROS,
   GATEWAY_MODEL_CATALOG,
   selectStickyExperimentVariant,
-  settleTaskBudget,
   type GatewayCatalogModel,
   type GatewayExperimentVariant,
   type GatewayPriceCeiling
 } from "@openagentsinc/shared/gateway.ts"
+import {
+  ConvexAdminClient,
+  resolveConvexAdminEnv,
+  type ConvexAdminClientApi
+} from "./ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
+import {
+  makeGatewayV1ConvexStore,
+  makeGatewayV1MemoryStore,
+  type GatewayExperimentRecord,
+  type GatewayFeedbackRecord,
+  type GatewayTaskBudgetRecord,
+  type GatewayUsageReceiptRecord
+} from "./lib/gatewayV1ConvexStore.ts"
+
+export type {
+  GatewayAutoRechargeConfig,
+  GatewayExperimentRecord,
+  GatewayFeedbackRecord,
+  GatewayTaskBudgetRecord,
+  GatewayUsageReceiptRecord,
+  PylonSellerEarningRecord
+} from "./lib/gatewayV1ConvexStore.ts"
 
 export class GatewayV1Error extends Data.TaggedError("GatewayV1Error")<{
   readonly status: number
@@ -25,103 +45,6 @@ export class GatewayV1Error extends Data.TaggedError("GatewayV1Error")<{
   readonly message: string
   readonly param?: string | null | undefined
 }> {}
-
-export interface GatewayUsageReceiptRecord {
-  readonly requestId: string
-  readonly accountId: string
-  readonly teamId?: string | null | undefined
-  readonly apiKeyId?: string | null | undefined
-  readonly apiKeyLabel?: string | null | undefined
-  readonly model: string
-  readonly endpoint: string
-  readonly status: "settled" | "failed"
-  readonly promptTokens: number
-  readonly completionTokens: number
-  readonly cacheReadInputTokens: number
-  readonly cacheWriteInputTokens: number
-  readonly cacheReported: boolean
-  readonly billedCostUsdMicros: number
-  readonly listCostUsdMicros: number
-  readonly savedUsdMicros: number
-  readonly plane: 0 | 1 | 2 | 3 | 4 | null
-  readonly atLevel: 1 | 2 | 3 | 4 | null
-  readonly modelMerkleRoot: string | null
-  readonly totalLatencyMs: number
-  readonly timeToFirstTokenMs: number | null
-  readonly routingOverheadMs: number | null
-  readonly experimentSlug?: string | null | undefined
-  readonly experimentVariant?: string | null | undefined
-  readonly taskBudgetId?: string | null | undefined
-  readonly sellerAccountId?: string | null | undefined
-  readonly createdAtMs: number
-  readonly completedAtMs: number
-}
-
-export interface GatewayAutoRechargeConfig {
-  readonly accountId: string
-  readonly enabled: boolean
-  readonly thresholdUsdMicros: number
-  readonly rechargeAmountUsdMicros: number
-  readonly updatedAtMs: number
-}
-
-export interface GatewayTaskBudgetRecord {
-  readonly budgetId: string
-  readonly accountId: string
-  readonly keyId: string
-  readonly label: string
-  readonly capUsdMicros: number
-  readonly spentUsdMicros: number
-  readonly reservedUsdMicros: number
-  readonly status: "open" | "closed"
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
-  readonly closedAtMs: number | null
-}
-
-export interface GatewayExperimentRecord {
-  readonly experimentId: string
-  readonly accountId: string
-  readonly slug: string
-  readonly name: string
-  readonly status: "running" | "paused"
-  readonly variants: ReadonlyArray<GatewayExperimentVariant>
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
-}
-
-export interface GatewayFeedbackRecord {
-  readonly feedbackId: string
-  readonly accountId: string
-  readonly requestId: string
-  readonly score: number
-  readonly passed: boolean | null
-  readonly comment: string | null
-  readonly experimentSlug: string | null
-  readonly experimentVariant: string | null
-  readonly createdAtMs: number
-}
-
-export interface PylonSellerEarningRecord {
-  readonly earningId: string
-  readonly sellerAccountId: string
-  readonly requestId: string
-  readonly model: string
-  readonly modelMerkleRoot: string | null
-  readonly tokensServed: number
-  readonly earnedUsdMicros: number
-  readonly settledAtMs: number
-}
-
-interface GatewayV1MemoryState {
-  readonly receipts: ReadonlyArray<GatewayUsageReceiptRecord>
-  readonly reservedByAccountMicros: ReadonlyMap<string, number>
-  readonly autoRechargeByAccount: ReadonlyMap<string, GatewayAutoRechargeConfig>
-  readonly taskBudgetsById: ReadonlyMap<string, GatewayTaskBudgetRecord>
-  readonly experimentsById: ReadonlyMap<string, GatewayExperimentRecord>
-  readonly feedback: ReadonlyArray<GatewayFeedbackRecord>
-  readonly sellerEarnings: ReadonlyArray<PylonSellerEarningRecord>
-}
 
 const formatCatalogModelWire = (m: GatewayCatalogModel): Record<string, unknown> => ({
   id: m.id,
@@ -361,17 +284,13 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 ) {
   static readonly make = (deps: {
     readonly creditLedger?: CreditLedgerServiceApi | null | undefined
+    readonly convexAdmin?: ConvexAdminClientApi | null | undefined
   }): Effect.Effect<GatewayV1ServiceApi> =>
     Effect.gen(function*() {
-      const stateRef = yield* Ref.make<GatewayV1MemoryState>({
-        receipts: [],
-        reservedByAccountMicros: new Map(),
-        autoRechargeByAccount: new Map(),
-        taskBudgetsById: new Map(),
-        experimentsById: new Map(),
-        feedback: [],
-        sellerEarnings: []
-      })
+      const store =
+        deps.convexAdmin !== null && deps.convexAdmin !== undefined
+          ? makeGatewayV1ConvexStore(deps.convexAdmin)
+          : yield* makeGatewayV1MemoryStore()
 
       const listCatalogModels: GatewayV1ServiceApi["listCatalogModels"] = (filter) =>
         Effect.gen(function*() {
@@ -525,14 +444,14 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 
       const getAccountBalance: GatewayV1ServiceApi["getAccountBalance"] = (accountId) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
           const summary = deps.creditLedger
             ? yield* deps.creditLedger.getAccountSummary(accountId)
             : null
           const balanceMicros = summary?.balanceUsdMicros ?? 0
-          const reservedMicros = state.reservedByAccountMicros.get(accountId) ?? 0
+          const budgets = yield* store.listTaskBudgets(accountId)
+          const reservedMicros = budgets.reduce((acc, b) => acc + b.reservedUsdMicros, 0)
           const availableMicros = Math.max(0, balanceMicros - reservedMicros)
-          const autoRecharge = state.autoRechargeByAccount.get(accountId) ?? null
+          const autoRecharge = yield* store.getAutoRecharge(accountId)
           return {
             object: "account.balance",
             currency: "USD",
@@ -554,8 +473,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 
       const getAutoRecharge: GatewayV1ServiceApi["getAutoRecharge"] = (accountId) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
-          const cfg = state.autoRechargeByAccount.get(accountId)
+          const cfg = yield* store.getAutoRecharge(accountId)
           return {
             object: "account.auto_recharge",
             currency: "USD",
@@ -599,17 +517,12 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
             )
           }
           const nowMs = yield* Clock.currentTimeMillis
-          const cfg: GatewayAutoRechargeConfig = {
+          const cfg = yield* store.upsertAutoRecharge({
             accountId,
             enabled: input.enabled,
             thresholdUsdMicros: Math.round(input.thresholdUsd * 1_000_000),
             rechargeAmountUsdMicros: Math.round(input.rechargeAmountUsd * 1_000_000),
             updatedAtMs: nowMs
-          }
-          yield* Ref.update(stateRef, (cur) => {
-            const next = new Map(cur.autoRechargeByAccount)
-            next.set(accountId, cfg)
-            return { ...cur, autoRechargeByAccount: next }
           })
           return {
             object: "account.auto_recharge",
@@ -622,38 +535,14 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
         })
 
       const recordUsageReceipt: GatewayV1ServiceApi["recordUsageReceipt"] = (receipt) =>
-        Ref.update(stateRef, (cur) => {
-          const nextReceipts = [receipt, ...cur.receipts].slice(0, 10_000)
-          let nextEarnings = cur.sellerEarnings
-          if (
-            receipt.status === "settled" &&
-            receipt.plane === 3 &&
-            receipt.sellerAccountId &&
-            receipt.billedCostUsdMicros > 0
-          ) {
-            // 80% seller payout share on verified Plane 3 Pylon Swarm turns
-            const sellerMicros = Math.floor((receipt.billedCostUsdMicros * 80) / 100)
-            const earning: PylonSellerEarningRecord = {
-              earningId: `earn_${crypto.randomBytes(8).toString("hex")}`,
-              sellerAccountId: receipt.sellerAccountId,
-              requestId: receipt.requestId,
-              model: receipt.model,
-              modelMerkleRoot: receipt.modelMerkleRoot,
-              tokensServed: receipt.promptTokens + receipt.completionTokens,
-              earnedUsdMicros: sellerMicros,
-              settledAtMs: receipt.completedAtMs
-            }
-            nextEarnings = [earning, ...cur.sellerEarnings].slice(0, 10_000)
-          }
-          return { ...cur, receipts: nextReceipts, sellerEarnings: nextEarnings }
-        })
+        store.recordUsageReceipt(receipt)
 
       const listUsageRequests: GatewayV1ServiceApi["listUsageRequests"] = (input) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
+          const allReceipts = yield* store.listUsageReceiptsByAccount(input.accountId, 2000)
           const limit = Math.min(100, Math.max(1, Math.trunc(input.limit ?? 100)))
           const cursorMs = input.cursor ? Number(input.cursor) : null
-          const filtered = state.receipts.filter((r) => {
+          const filtered = allReceipts.filter((r) => {
             if (r.accountId !== input.accountId) return false
             if (input.startMs !== undefined && r.createdAtMs < input.startMs) return false
             if (input.endMs !== undefined && r.createdAtMs >= input.endMs) return false
@@ -708,8 +597,8 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
           const nowMs = yield* Clock.currentTimeMillis
           const endMs = input.endMs ?? nowMs
           const startMs = input.startMs ?? endMs - 29 * 86_400_000
-          const state = yield* Ref.get(stateRef)
-          const inWindow = state.receipts.filter(
+          const allReceipts = yield* store.listUsageReceiptsByAccount(input.accountId, 2000)
+          const inWindow = allReceipts.filter(
             (r) => r.accountId === input.accountId && r.createdAtMs >= startMs && r.createdAtMs <= endMs
           )
 
@@ -816,8 +705,8 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
           const nowMs = yield* Clock.currentTimeMillis
           const endMs = input.endMs ?? nowMs
           const startMs = input.startMs ?? endMs - 30 * 86_400_000
-          const state = yield* Ref.get(stateRef)
-          const settled = state.receipts.filter(
+          const allReceipts = yield* store.listUsageReceiptsByAccount(input.accountId, 2000)
+          const settled = allReceipts.filter(
             (r) =>
               r.accountId === input.accountId &&
               r.status === "settled" &&
@@ -869,7 +758,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 
           // Trailing 30-day spend for GW-07 Serverless -> Dedicated Fleet upsell signal
           const trailing30Start = nowMs - 30 * 86_400_000
-          const trailing30BilledMicros = state.receipts
+          const trailing30BilledMicros = allReceipts
             .filter(
               (r) =>
                 r.accountId === input.accountId &&
@@ -934,7 +823,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
           }
           const nowMs = yield* Clock.currentTimeMillis
           const budgetId = `tb_${crypto.randomBytes(8).toString("hex")}`
-          const rec: GatewayTaskBudgetRecord = {
+          const rec = yield* store.createTaskBudget({
             budgetId,
             accountId: input.accountId,
             keyId: input.keyId,
@@ -946,25 +835,13 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
             createdAtMs: nowMs,
             updatedAtMs: nowMs,
             closedAtMs: null
-          }
-          yield* Ref.update(stateRef, (cur) => {
-            const next = new Map(cur.taskBudgetsById)
-            next.set(budgetId, rec)
-            return { ...cur, taskBudgetsById: next }
           })
           return formatTaskBudgetWire(rec)
         })
 
       const listTaskBudgets: GatewayV1ServiceApi["listTaskBudgets"] = (input) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
-          const rows = Array.from(state.taskBudgetsById.values())
-            .filter(
-              (b) =>
-                b.accountId === input.accountId &&
-                (input.keyId === undefined || b.keyId === input.keyId)
-            )
-            .sort((a, b) => b.createdAtMs - a.createdAtMs)
+          const rows = yield* store.listTaskBudgets(input.accountId, input.keyId)
           return {
             object: "list",
             data: rows.map(formatTaskBudgetWire)
@@ -977,8 +854,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
         budgetId: string
       ): Effect.Effect<GatewayTaskBudgetRecord, GatewayV1Error> =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
-          const b = state.taskBudgetsById.get(budgetId)
+          const b = yield* store.getTaskBudget(budgetId)
           if (!b || b.accountId !== accountId || (keyId !== "self" && b.keyId !== keyId)) {
             return yield* Effect.fail(
               new GatewayV1Error({
@@ -998,21 +874,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 
       const patchTaskBudget: GatewayV1ServiceApi["patchTaskBudget"] = (input) =>
         Effect.gen(function*() {
-          const existing = yield* lookupOwnedTaskBudget(
-            input.accountId,
-            input.keyId,
-            input.budgetId
-          )
-          if (existing.status === "closed") {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 409,
-                code: "task_budget_closed",
-                message: "Cannot modify a closed task budget."
-              })
-            )
-          }
-          let nextCap = existing.capUsdMicros
+          let nextCap: number | undefined
           if (input.capUsd !== undefined) {
             if (!Number.isFinite(input.capUsd) || input.capUsd <= 0 || input.capUsd > 100_000) {
               return yield* Effect.fail(
@@ -1027,110 +889,97 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
             nextCap = Math.round(input.capUsd * 1_000_000)
           }
           const nowMs = yield* Clock.currentTimeMillis
-          const updated: GatewayTaskBudgetRecord = {
-            ...existing,
-            label: input.label !== undefined ? input.label.trim() || existing.label : existing.label,
-            capUsdMicros: nextCap,
+          const res = yield* store.patchTaskBudget({
+            accountId: input.accountId,
+            keyId: input.keyId,
+            budgetId: input.budgetId,
+            ...(input.label !== undefined ? { label: input.label } : {}),
+            ...(nextCap !== undefined ? { capUsdMicros: nextCap } : {}),
             updatedAtMs: nowMs
-          }
-          yield* Ref.update(stateRef, (cur) => {
-            const next = new Map(cur.taskBudgetsById)
-            next.set(updated.budgetId, updated)
-            return { ...cur, taskBudgetsById: next }
           })
-          return formatTaskBudgetWire(updated)
+          if (!res.ok || res.value === null) {
+            if (res.code === "task_budget_closed") {
+              return yield* Effect.fail(
+                new GatewayV1Error({
+                  status: 409,
+                  code: "task_budget_closed",
+                  message: "Cannot modify a closed task budget."
+                })
+              )
+            }
+            return yield* Effect.fail(
+              new GatewayV1Error({
+                status: 404,
+                code: res.code ?? "task_budget_not_found",
+                message: `Task budget "${input.budgetId}" was not found.`
+              })
+            )
+          }
+          return formatTaskBudgetWire(res.value)
         })
 
       const closeTaskBudget: GatewayV1ServiceApi["closeTaskBudget"] = (input) =>
         Effect.gen(function*() {
-          const existing = yield* lookupOwnedTaskBudget(
-            input.accountId,
-            input.keyId,
-            input.budgetId
-          )
           const nowMs = yield* Clock.currentTimeMillis
-          const closed: GatewayTaskBudgetRecord = {
-            ...existing,
-            status: "closed",
-            closedAtMs: existing.closedAtMs ?? nowMs,
-            updatedAtMs: nowMs
-          }
-          yield* Ref.update(stateRef, (cur) => {
-            const next = new Map(cur.taskBudgetsById)
-            next.set(closed.budgetId, closed)
-            return { ...cur, taskBudgetsById: next }
+          const res = yield* store.closeTaskBudget({
+            accountId: input.accountId,
+            keyId: input.keyId,
+            budgetId: input.budgetId,
+            nowMs
           })
-          return formatTaskBudgetWire(closed)
+          if (!res.ok || res.value === null) {
+            return yield* Effect.fail(
+              new GatewayV1Error({
+                status: 404,
+                code: res.code ?? "task_budget_not_found",
+                message: `Task budget "${input.budgetId}" was not found.`
+              })
+            )
+          }
+          return formatTaskBudgetWire(res.value)
         })
 
       const holdTaskBudget: GatewayV1ServiceApi["holdTaskBudget"] = (input) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
-          const existing = state.taskBudgetsById.get(input.budgetId)
-          if (!existing || existing.accountId !== input.accountId) {
+          const nowMs = yield* Clock.currentTimeMillis
+          const res = yield* store.holdTaskBudget({
+            accountId: input.accountId,
+            budgetId: input.budgetId,
+            estMicros: input.estMicros,
+            nowMs
+          })
+          if (!res.ok) {
+            if (res.code === "task_budget_exceeded") {
+              return yield* Effect.fail(
+                new GatewayV1Error({
+                  status: 402,
+                  code: "task_budget_exceeded",
+                  param: "X-OA-Task-Budget",
+                  message: `Task budget "${input.budgetId}" is closed or has insufficient remaining USD cap.`
+                })
+              )
+            }
             return yield* Effect.fail(
               new GatewayV1Error({
                 status: 404,
-                code: "task_budget_not_found",
+                code: res.code ?? "task_budget_not_found",
                 param: "X-OA-Task-Budget",
                 message: `Task budget "${input.budgetId}" was not found.`
               })
             )
           }
-          const verdict = admitTaskBudget({
-            capMicros: existing.capUsdMicros,
-            spentMicros: existing.spentUsdMicros,
-            reservedMicros: existing.reservedUsdMicros,
-            estMicros: input.estMicros,
-            isClosed: existing.status === "closed"
-          })
-          if (verdict !== "allow") {
-            return yield* Effect.fail(
-              new GatewayV1Error({
-                status: 402,
-                code: "task_budget_exceeded",
-                param: "X-OA-Task-Budget",
-                message: `Task budget "${existing.budgetId}" is closed or has insufficient remaining USD cap.`
-              })
-            )
-          }
-          const nowMs = yield* Clock.currentTimeMillis
-          yield* Ref.update(stateRef, (cur) => {
-            const latest = cur.taskBudgetsById.get(input.budgetId)
-            if (!latest) return cur
-            const next = new Map(cur.taskBudgetsById)
-            next.set(input.budgetId, {
-              ...latest,
-              reservedUsdMicros: latest.reservedUsdMicros + Math.max(0, Math.trunc(input.estMicros)),
-              updatedAtMs: nowMs
-            })
-            return { ...cur, taskBudgetsById: next }
-          })
-          return { holdMicros: Math.max(0, Math.trunc(input.estMicros)) }
+          return { holdMicros: res.holdMicros }
         })
 
       const settleTaskBudgetHold: GatewayV1ServiceApi["settleTaskBudgetHold"] = (input) =>
         Effect.gen(function*() {
           const nowMs = yield* Clock.currentTimeMillis
-          yield* Ref.update(stateRef, (cur) => {
-            const latest = cur.taskBudgetsById.get(input.budgetId)
-            if (!latest || latest.accountId !== input.accountId) return cur
-            const res = settleTaskBudget({
-              capMicros: latest.capUsdMicros,
-              spentMicros: latest.spentUsdMicros,
-              reservedMicros: latest.reservedUsdMicros,
-              holdMicros: Math.min(latest.reservedUsdMicros, Math.max(0, Math.trunc(input.holdMicros))),
-              actualMicros: Math.max(0, Math.trunc(input.actualMicros))
-            })
-            if (!res.ok) return cur
-            const next = new Map(cur.taskBudgetsById)
-            next.set(input.budgetId, {
-              ...latest,
-              spentUsdMicros: res.newSpentMicros,
-              reservedUsdMicros: res.newReservedMicros,
-              updatedAtMs: nowMs
-            })
-            return { ...cur, taskBudgetsById: next }
+          yield* store.settleTaskBudgetHold({
+            accountId: input.accountId,
+            budgetId: input.budgetId,
+            holdMicros: input.holdMicros,
+            actualMicros: input.actualMicros,
+            nowMs
           })
         })
 
@@ -1159,7 +1008,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
           }
           const nowMs = yield* Clock.currentTimeMillis
           const experimentId = `exp_${crypto.randomBytes(8).toString("hex")}`
-          const rec: GatewayExperimentRecord = {
+          const rec = yield* store.createExperiment({
             experimentId,
             accountId: input.accountId,
             slug,
@@ -1168,11 +1017,6 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
             variants: [...input.variants],
             createdAtMs: nowMs,
             updatedAtMs: nowMs
-          }
-          yield* Ref.update(stateRef, (cur) => {
-            const next = new Map(cur.experimentsById)
-            next.set(experimentId, rec)
-            return { ...cur, experimentsById: next }
           })
           return {
             id: rec.experimentId,
@@ -1187,17 +1031,18 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 
       const formatExperimentWithStats = (
         exp: GatewayExperimentRecord,
-        state: GatewayV1MemoryState
+        receipts: ReadonlyArray<GatewayUsageReceiptRecord>,
+        feedback: ReadonlyArray<GatewayFeedbackRecord>
       ): Record<string, unknown> => {
         const variantStats = exp.variants.map((v) => {
-          const reqs = state.receipts.filter(
+          const reqs = receipts.filter(
             (r) =>
               r.accountId === exp.accountId &&
               r.experimentSlug === exp.slug &&
               r.experimentVariant === v.name &&
               r.status === "settled"
           )
-          const fbs = state.feedback.filter(
+          const fbs = feedback.filter(
             (f) =>
               f.accountId === exp.accountId &&
               f.experimentSlug === exp.slug &&
@@ -1239,24 +1084,20 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 
       const listExperiments: GatewayV1ServiceApi["listExperiments"] = (accountId) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
-          const exps = Array.from(state.experimentsById.values())
-            .filter((e) => e.accountId === accountId)
-            .sort((a, b) => b.createdAtMs - a.createdAtMs)
+          const [exps, receipts, feedback] = yield* Effect.all([
+            store.listExperiments(accountId),
+            store.listUsageReceiptsByAccount(accountId, 2000),
+            store.listFeedbackByAccount(accountId)
+          ])
           return {
             object: "list",
-            data: exps.map((e) => formatExperimentWithStats(e, state))
+            data: exps.map((e) => formatExperimentWithStats(e, receipts, feedback))
           }
         })
 
       const getExperiment: GatewayV1ServiceApi["getExperiment"] = (accountId, experimentId) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
-          const exp =
-            state.experimentsById.get(experimentId) ??
-            Array.from(state.experimentsById.values()).find(
-              (e) => e.accountId === accountId && e.slug === experimentId
-            )
+          const exp = yield* store.getExperiment(accountId, experimentId)
           if (!exp || exp.accountId !== accountId) {
             return yield* Effect.fail(
               new GatewayV1Error({
@@ -1266,17 +1107,18 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
               })
             )
           }
-          return formatExperimentWithStats(exp, state)
+          const [receipts, feedback] = yield* Effect.all([
+            store.listUsageReceiptsByAccount(accountId, 2000),
+            store.listFeedbackByAccount(accountId)
+          ])
+          return formatExperimentWithStats(exp, receipts, feedback)
         })
 
       const resolveExperimentVariant: GatewayV1ServiceApi["resolveExperimentVariant"] = (input) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
           const slug = input.slug.trim().toLowerCase()
-          const exp = Array.from(state.experimentsById.values()).find(
-            (e) => e.accountId === input.accountId && e.slug === slug && e.status === "running"
-          )
-          if (!exp) return null
+          const exp = yield* store.getExperiment(input.accountId, slug)
+          if (!exp || exp.status !== "running") return null
           const stickyKey = input.endUser || input.accountId
           const variant = selectStickyExperimentVariant(exp.slug, stickyKey, exp.variants)
           if (!variant) return null
@@ -1296,25 +1138,15 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
             )
           }
           const nowMs = yield* Clock.currentTimeMillis
-          const state = yield* Ref.get(stateRef)
-          const matchedReq = state.receipts.find(
-            (r) => r.accountId === input.accountId && r.requestId === input.requestId
-          )
-          const rec: GatewayFeedbackRecord = {
+          const rec = yield* store.recordFeedback({
             feedbackId: `fb_${crypto.randomBytes(8).toString("hex")}`,
             accountId: input.accountId,
             requestId: input.requestId,
             score: input.score,
             passed: input.passed ?? null,
             comment: input.comment?.trim() || null,
-            experimentSlug: matchedReq?.experimentSlug ?? null,
-            experimentVariant: matchedReq?.experimentVariant ?? null,
             createdAtMs: nowMs
-          }
-          yield* Ref.update(stateRef, (cur) => ({
-            ...cur,
-            feedback: [rec, ...cur.feedback].slice(0, 10_000)
-          }))
+          })
           return {
             id: rec.feedbackId,
             object: "feedback",
@@ -1330,8 +1162,7 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
 
       const getSellerEarnings: GatewayV1ServiceApi["getSellerEarnings"] = (sellerAccountId) =>
         Effect.gen(function*() {
-          const state = yield* Ref.get(stateRef)
-          const rows = state.sellerEarnings.filter((e) => e.sellerAccountId === sellerAccountId)
+          const rows = yield* store.listSellerEarnings(sellerAccountId)
           let totalMicros = 0
           let totalTokens = 0
           const byModel = new Map<
@@ -1402,8 +1233,11 @@ export class GatewayV1Service extends Context.Service<GatewayV1Service, GatewayV
     GatewayV1Service,
     Effect.gen(function*() {
       const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
+      const convexEnv = resolveConvexAdminEnv()
+      const convexAdmin = convexEnv !== null ? ConvexAdminClient.make(convexEnv) : null
       return yield* GatewayV1Service.make({
-        creditLedger: creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : null
+        creditLedger: creditLedgerOpt._tag === "Some" ? creditLedgerOpt.value : null,
+        convexAdmin
       })
     })
   )

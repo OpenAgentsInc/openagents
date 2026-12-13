@@ -1,4 +1,13 @@
-import type { GatewayBillingReceipt } from "./gateway.ts"
+export interface GatewayBillingReceipt {
+  readonly status: "settled"
+  readonly billed_cost_usd: string
+  readonly list_cost_usd: string
+  readonly saved_usd: string
+  readonly billed_cost_usd_micros: number
+  readonly list_cost_usd_micros: number
+  readonly saved_usd_micros: number
+  readonly currency: "USD"
+}
 
 // ---------------------------------------------------------------------------
 // Anthropic Messages <-> OpenAI Chat Completions Translators (`GW-01` / `#14705`)

@@ -59,6 +59,15 @@ const MeshApiKeyScopeSchema = Schema.Literals([
   "mesh:inference",
   "mesh:forge",
   "mesh:read",
+  "usage:read",
+  "account:read",
+]);
+
+const GatewayPromptCacheModeSchema = Schema.Literals([
+  "passthrough",
+  "on",
+  "off",
+  "require",
 ]);
 
 const MeshForgeJobModeSchema = Schema.Literals([
@@ -202,6 +211,8 @@ export default GroupSpec.make()
         keyHashSha256: Schema.String,
         minTier: MeshPrivacyTierSchema,
         scopes: Schema.Array(MeshApiKeyScopeSchema),
+        whiteLabel: Schema.optional(Schema.Boolean),
+        promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
         createdAtMs: Schema.Number,
         rotateKeyId: Schema.optional(Schema.String),
       }),
@@ -222,6 +233,8 @@ export default GroupSpec.make()
         keyId: Schema.String,
         label: Schema.optional(Schema.String),
         minTier: Schema.optional(MeshPrivacyTierSchema),
+        whiteLabel: Schema.optional(Schema.Boolean),
+        promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
       }),
       returns: () =>
         Schema.Struct({

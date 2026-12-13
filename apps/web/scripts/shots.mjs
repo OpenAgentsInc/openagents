@@ -723,6 +723,17 @@ const main = async () => {
     await driver.navigate("/login", { settleMs: 500 })
     await record("03-login", "Log in")
 
+    await driver.navigate("/markets", {
+      waitSelector: '[data-testid="markets-page"]',
+      settleMs: 550
+    })
+    await record("03b-markets", "Markets — live pricing")
+    await driver.clickCenter('[data-testid^="markets-row-"]')
+    await driver.waitForSelector('[data-testid="markets-inspector"]', 5_000)
+    await driver.moveMouseAway()
+    await sleep(250)
+    await record("03c-markets-inspector", "Markets — model inspector")
+
     // 2. Real NIP-98 login for seeded test user
     const session = await loginSeededUser(server.origin)
     await page.send("Network.setCookie", {

@@ -129,6 +129,14 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
     }).pipe(Effect.provide(makeScreenTestLayer({ url: "/login", signedIn: false })))
   )
 
+  it.effect("matches inventory on screen: markets", () =>
+    verifyMountedScreenInventory({
+      screen: "markets",
+      inventories: ["markets"],
+      mount: () => mountHydratedApp(AppRoute.Markets(), false)
+    }).pipe(Effect.provide(makeScreenTestLayer({ url: "/markets", signedIn: false })))
+  )
+
   it.effect("matches inventory on screen: mesh (logged out)", () =>
     verifyMountedScreenInventory({
       screen: "mesh-logged-out",

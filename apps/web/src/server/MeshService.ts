@@ -2171,6 +2171,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 keyHashSha256,
                 minTier,
                 scopes: rawScopes,
+                ...(input.whiteLabel !== undefined ? { whiteLabel: input.whiteLabel } : {}),
+                ...(input.promptCacheMode !== undefined
+                  ? { promptCacheMode: input.promptCacheMode }
+                  : {}),
                 createdAtMs: nowMs,
                 ...(rotateKeyId !== undefined ? { rotateKeyId } : {})
               })
@@ -2292,7 +2296,11 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 accountId,
                 keyId: cleanId,
                 ...(nextLabel !== undefined ? { label: nextLabel } : {}),
-                ...(patch.minTier !== undefined ? { minTier: patch.minTier } : {})
+                ...(patch.minTier !== undefined ? { minTier: patch.minTier } : {}),
+                ...(patch.whiteLabel !== undefined ? { whiteLabel: patch.whiteLabel } : {}),
+                ...(patch.promptCacheMode !== undefined
+                  ? { promptCacheMode: patch.promptCacheMode }
+                  : {})
               })
               .pipe(Effect.mapError(mapStorageErr("updateApiKey")))
 

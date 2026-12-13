@@ -228,6 +228,7 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
       "/download",
       "/changelog",
       "/pricing",
+      "/markets",
       "/teams",
       "/activate",
       "/ask",

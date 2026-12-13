@@ -40,6 +40,11 @@ export type DisclosurePoliciesDoc = Document.Document<typeof schemaDefinition, "
 export type EnvironmentsDoc = Document.Document<typeof schemaDefinition, "environments">;
 export type FleetBackendHealthDoc = Document.Document<typeof schemaDefinition, "fleetBackendHealth">;
 export type FleetTcoWakeupStateDoc = Document.Document<typeof schemaDefinition, "fleetTcoWakeupState">;
+export type GatewayAutoRechargeDoc = Document.Document<typeof schemaDefinition, "gatewayAutoRecharge">;
+export type GatewayExperimentsDoc = Document.Document<typeof schemaDefinition, "gatewayExperiments">;
+export type GatewayFeedbackDoc = Document.Document<typeof schemaDefinition, "gatewayFeedback">;
+export type GatewayTaskBudgetsDoc = Document.Document<typeof schemaDefinition, "gatewayTaskBudgets">;
+export type GatewayUsageReceiptsDoc = Document.Document<typeof schemaDefinition, "gatewayUsageReceipts">;
 export type GithubStatusDoc = Document.Document<typeof schemaDefinition, "githubStatus">;
 export type GithubTokensDoc = Document.Document<typeof schemaDefinition, "githubTokens">;
 export type InferenceBatchItemsDoc = Document.Document<typeof schemaDefinition, "inferenceBatchItems">;
@@ -77,6 +82,7 @@ export type ProjectWorkflowsDoc = Document.Document<typeof schemaDefinition, "pr
 export type ProjectsDoc = Document.Document<typeof schemaDefinition, "projects">;
 export type ProviderAccountSecretsDoc = Document.Document<typeof schemaDefinition, "providerAccountSecrets">;
 export type ProviderAccountsDoc = Document.Document<typeof schemaDefinition, "providerAccounts">;
+export type PylonSellerEarningsDoc = Document.Document<typeof schemaDefinition, "pylonSellerEarnings">;
 export type ReferralStatsDoc = Document.Document<typeof schemaDefinition, "referralStats">;
 export type RevokedSessionsDoc = Document.Document<typeof schemaDefinition, "revokedSessions">;
 export type RoutineRunsDoc = Document.Document<typeof schemaDefinition, "routineRuns">;
@@ -161,6 +167,11 @@ export interface Docs {
   environments: EnvironmentsDoc;
   fleetBackendHealth: FleetBackendHealthDoc;
   fleetTcoWakeupState: FleetTcoWakeupStateDoc;
+  gatewayAutoRecharge: GatewayAutoRechargeDoc;
+  gatewayExperiments: GatewayExperimentsDoc;
+  gatewayFeedback: GatewayFeedbackDoc;
+  gatewayTaskBudgets: GatewayTaskBudgetsDoc;
+  gatewayUsageReceipts: GatewayUsageReceiptsDoc;
   githubStatus: GithubStatusDoc;
   githubTokens: GithubTokensDoc;
   inferenceBatchItems: InferenceBatchItemsDoc;
@@ -198,6 +209,7 @@ export interface Docs {
   projects: ProjectsDoc;
   providerAccountSecrets: ProviderAccountSecretsDoc;
   providerAccounts: ProviderAccountsDoc;
+  pylonSellerEarnings: PylonSellerEarningsDoc;
   referralStats: ReferralStatsDoc;
   revokedSessions: RevokedSessionsDoc;
   routineRuns: RoutineRunsDoc;

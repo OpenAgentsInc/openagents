@@ -5,6 +5,7 @@ import { BlogPostPage } from "../../pages/BlogPostPage.ts"
 import { ChangelogPage } from "../../pages/ChangelogPage.ts"
 import { DownloadPage } from "../../pages/DownloadPage.ts"
 import { LanderPage } from "../../pages/LanderPage.ts"
+import { MarketsPage } from "../../pages/MarketsPage.ts"
 import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
 import { ModelsPage } from "../../pages/ModelsPage.ts"
 import { PlaygroundPage } from "../../pages/PlaygroundPage.ts"
@@ -42,6 +43,12 @@ export const renderPublicRouteIfMatched = <Msg>(
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(ModelsPage(h, { key: "models", props: {} }))
+
+    case "Markets":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(MarketsPage(h, { key: "markets", props: {} }))
 
     case "ModelDetail":
       return ThemeProvider(h, {

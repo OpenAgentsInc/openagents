@@ -15,6 +15,7 @@ import e2eeDevices from "../e2eeDevices.spec";
 import encryptionKeys from "../encryptionKeys.spec";
 import environments from "../environments.spec";
 import events from "../events.spec";
+import gateway from "../gateway.spec";
 import github from "../github.spec";
 import maintenance from "../maintenance.spec";
 import managedAgents from "../managedAgents.spec";
@@ -56,6 +57,7 @@ const spec: Spec.Spec<{
   readonly encryptionKeys: GroupSpec.NamedAt<typeof encryptionKeys, "encryptionKeys">;
   readonly environments: GroupSpec.NamedAt<typeof environments, "environments">;
   readonly events: GroupSpec.NamedAt<typeof events, "events">;
+  readonly gateway: GroupSpec.NamedAt<typeof gateway, "gateway">;
   readonly github: GroupSpec.NamedAt<typeof github, "github">;
   readonly maintenance: GroupSpec.NamedAt<typeof maintenance, "maintenance">;
   readonly managedAgents: GroupSpec.NamedAt<typeof managedAgents, "managedAgents">;
@@ -96,6 +98,7 @@ const spec: Spec.Spec<{
   ["encryptionKeys"]: encryptionKeys,
   ["environments"]: environments,
   ["events"]: events,
+  ["gateway"]: gateway,
   ["github"]: github,
   ["maintenance"]: maintenance,
   ["managedAgents"]: managedAgents,
