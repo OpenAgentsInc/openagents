@@ -1,5 +1,5 @@
 {
-  "routeCount": 664,
+  "routeCount": 668,
   "tags": [
     {
       "name": "Action Bus",
@@ -35,7 +35,7 @@
     },
     {
       "name": "Inference & Mesh",
-      "count": 28
+      "count": 29
     },
     {
       "name": "Memory",
@@ -43,11 +43,11 @@
     },
     {
       "name": "Platform",
-      "count": 168
+      "count": 170
     },
     {
       "name": "Platform v1",
-      "count": 119
+      "count": 120
     },
     {
       "name": "Projects",
@@ -1322,6 +1322,14 @@
       "tag": "Inference & Mesh",
       "summary": "Model Mesh OpenAI-compatible Chat Completions endpoint routed through unified 4-plane oa-fleet-router v2",
       "source": "apps/web/src/server/routes/inferenceRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/mesh/v1/embeddings",
+      "authScope": "authenticated",
+      "tag": "Inference & Mesh",
+      "summary": "Model Mesh OpenAI-compatible FP8 + Matryoshka embeddings endpoint with dual-queue isolation and --zdr enforcement",
+      "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
     },
     {
       "method": "DELETE",
@@ -4029,6 +4037,22 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/embeddings",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "OpenAgents API v1 FP8 + Matryoshka ({128, 256, 512, 1024}) embeddings endpoint with dual-queue RAG/batch isolation and --zdr enforcement",
+      "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/embeddings/health",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Read dual-queue (interactive_rag vs repo_index_batch) inflight telemetry, Matryoshka policy limits, and upstream FP8 status",
+      "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/inference",
       "authScope": "authenticated",
       "tag": "Inference & Mesh",
@@ -4578,6 +4602,14 @@
       "tag": "Platform v1",
       "summary": "Unpause a /v1/deployments record",
       "source": "apps/web/src/server/routes/platformV1ManagedRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/embeddings",
+      "authScope": "authenticated",
+      "tag": "Platform v1",
+      "summary": "OpenAI-compatible FP8 + Matryoshka ({128, 256, 512, 1024}) embeddings endpoint with dual-queue RAG/batch isolation and --zdr enforcement",
+      "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
     },
     {
       "method": "GET",

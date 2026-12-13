@@ -1,5 +1,28 @@
 import { createHash, randomBytes } from "node:crypto"
+import surfaceMapData from "../generated/docs/surface-map.json" with { type: "json" }
 import { Context, Effect, Layer } from "effect"
+
+const DOCS_SURFACE_MAP = surfaceMapData as {
+  readonly surfaces: ReadonlyArray<{
+    readonly id: string
+    readonly codePrefixes: ReadonlyArray<string>
+    readonly generatedArtifacts: ReadonlyArray<string>
+    readonly docPages: ReadonlyArray<string>
+  }>
+}
+
+const resolveMappedDocsTargetPath = (touchedFiles: ReadonlyArray<string>): string => {
+  for (const surface of DOCS_SURFACE_MAP.surfaces) {
+    const matched = touchedFiles.some((file) =>
+      surface.codePrefixes.some((p) => (p.endsWith("/") ? file.startsWith(p) : file === p))
+    )
+    if (matched && surface.docPages[0]) {
+      const slug = surface.docPages[0].replace(/^apps\/web\/content\/docs\//, "")
+      return `/workspace/docs/${slug}`
+    }
+  }
+  return "/workspace/docs/REPO_SYNC_NOTES.md"
+}
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import { isHardCutoffDecision } from "@openagentsinc/shared/autonomous-substrate.ts"
 import {
@@ -695,7 +718,7 @@ export const makeDogfoodSystemsServiceImpl = (deps: {
             targetPath =
               typeof input["target_doc_path"] === "string" && input["target_doc_path"].trim()
                 ? input["target_doc_path"].trim()
-                : "/workspace/docs/REPO_SYNC_NOTES.md"
+                : resolveMappedDocsTargetPath(touchedFiles)
             const summaryMd =
               typeof input["proposed_markdown"] === "string" && input["proposed_markdown"].trim()
                 ? input["proposed_markdown"]

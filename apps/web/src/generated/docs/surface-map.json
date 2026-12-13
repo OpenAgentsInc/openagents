@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "description": "Maps high-churn OpenAgents CLI, backend route, MCP, SDK, and model code globs to their auto-generated reference artifacts and public /docs Markdown pages.",
+  "surfaces": [
+    {
+      "id": "cli-coax",
+      "codePrefixes": ["apps/cli/"],
+      "generatedArtifacts": ["apps/web/src/generated/docs/cli-reference.json"],
+      "docPages": [
+        "apps/web/content/docs/cli/index.md",
+        "apps/web/content/docs/cli/openagents.md"
+      ]
+    },
+    {
+      "id": "cli-standalone",
+      "codePrefixes": ["apps/web/src/standalone/", "apps/web/scripts/oa-slack.mjs"],
+      "generatedArtifacts": ["apps/web/src/generated/docs/cli-reference.json"],
+      "docPages": [
+        "apps/web/content/docs/cli/index.md",
+        "apps/web/content/docs/cli/oa-desktop.md",
+        "apps/web/content/docs/cli/oa-pro.md",
+        "apps/web/content/docs/cli/oa-mcp.md",
+        "apps/web/content/docs/desktop.md"
+      ]
+    },
+    {
+      "id": "backend-routes",
+      "codePrefixes": ["apps/web/src/server/routes/"],
+      "generatedArtifacts": ["apps/web/src/generated/docs/openapi-routes.json"],
+      "docPages": [
+        "apps/web/content/docs/api/index.md",
+        "apps/web/content/docs/connectors.md"
+      ]
+    },
+    {
+      "id": "mcp-control-plane",
+      "codePrefixes": ["apps/web/src/mcp/"],
+      "generatedArtifacts": ["apps/web/src/generated/docs/mcp-tools.json"],
+      "docPages": [
+        "apps/web/content/docs/mcp.md",
+        "apps/web/content/docs/connectors.md"
+      ]
+    },
+    {
+      "id": "workspace-sdk",
+      "codePrefixes": ["packages/workspace-sdk/"],
+      "generatedArtifacts": ["apps/web/src/generated/docs/action-bus.json"],
+      "docPages": [
+        "apps/web/content/docs/sdk.md",
+        "apps/web/content/docs/api/actions.md"
+      ]
+    },
+    {
+      "id": "models-and-inference",
+      "codePrefixes": [
+        "apps/web/src/server/MeshService.ts",
+        "apps/desktop/src/main/psionic/qwen4-server-args.ts",
+        "apps/daemon/host-infer.coax",
+        "apps/daemon/host-tunnel.coax"
+      ],
+      "generatedArtifacts": ["apps/web/src/generated/docs/models.json"],
+      "docPages": [
+        "apps/web/content/docs/models/psionic-qwen-4.md",
+        "apps/web/content/docs/models/confidential-cloud.md"
+      ]
+    }
+  ]
+}

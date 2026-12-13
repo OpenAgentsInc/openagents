@@ -67,6 +67,9 @@ if command -v pnpm >/dev/null 2>&1; then
   run_gate "design-lint" pnpm design:lint:check
   run_gate "pnpm-lint" pnpm lint
   run_gate "pnpm-check" pnpm check
+  run_gate "docs" pnpm --dir apps/web check:docs
+  run_gate "docs-coupling" node scripts/check-docs-coupling.mjs
+  run_gate "doctest" pnpm doctest
   run_gate "pnpm-test-packages" pnpm test:packages
   run_gate "pnpm-test-tear" pnpm test:tear
   run_gate "desktop-test" pnpm --dir apps/desktop test

@@ -24,9 +24,11 @@ import {
   buildMcpServerCard,
   buildOpenApiSpec,
   buildPagesFeedJsonl,
+  buildPublicPageHtml,
   buildPublicPageMarkdown,
   buildSitemapXml,
-  PUBLIC_PAGES
+  PUBLIC_PAGES,
+  searchNlWebAsk
 } from "../server/AgentReadyData.ts"
 import { AgentReadyRoutes } from "../server/AgentReadyRoutes.ts"
 import { DOCS_NAV_GROUPS, DOCS_PAGES } from "../server/docsPages.ts"
@@ -546,5 +548,45 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
     const coaxCliDoc = DOCS_PAGES.find((d) => d.path === "/docs/cli/openagents")
     assert.isDefined(coaxCliDoc, "/docs/cli/openagents page missing")
     assert.include(coaxCliDoc!.bodyMarkdown(ORIGIN, "2026-11-28", `${ORIGIN}/docs`), "openagents rpc")
+  })
+
+  it("verifies Wave 3 Markdown sources, Darklit /docs UX (callouts, ordered lists, ToC, search, Edit on GitHub) & full-body /ask indexing (#14703)", () => {
+    for (const doc of DOCS_PAGES) {
+      assert.isTrue(
+        doc.sourceFile.startsWith("apps/web/content/docs/"),
+        `Expected real Markdown sourceFile for ${doc.path}, got ${doc.sourceFile}`
+      )
+      assert.isTrue(
+        fs.existsSync(path.join(REPO_ROOT, doc.sourceFile)),
+        `Missing Markdown file on disk: ${doc.sourceFile}`
+      )
+      assert.match(doc.lastUpdated, /^\d{4}-\d{2}-\d{2}$/, `Invalid lastUpdated date on ${doc.path}`)
+    }
+
+    const quickstartHtml = buildPublicPageHtml(
+      PUBLIC_PAGES.find((p) => p.path === "/docs/quickstart")!,
+      ORIGIN
+    )
+    assert.include(quickstartHtml, 'class="oa-callout" data-kind="tip"', "GitHub alert callout not rendered")
+    assert.include(quickstartHtml, 'class="oa-docs-toc"', "Right-rail ToC not rendered")
+    assert.include(quickstartHtml, 'class="oa-docs-search-input"', "Inline /docs search box not rendered")
+    assert.include(
+      quickstartHtml,
+      "https://github.com/OpenAgentsInc/openagents/blob/main/apps/web/content/docs/quickstart.md",
+      "Edit on GitHub link missing"
+    )
+
+    const sandboxesHtml = buildPublicPageHtml(
+      PUBLIC_PAGES.find((p) => p.path === "/docs/sandboxes")!,
+      ORIGIN
+    )
+    assert.include(sandboxesHtml, "<ol><li>", "Ordered list not rendered on /docs/sandboxes")
+
+    // Full-body section indexing in searchNlWebAsk
+    const askTee = searchNlWebAsk(ORIGIN, "X-OpenAgents-Min-Tier")
+    assert.isTrue(
+      askTee.results.some((r) => (r.url ?? "").includes("/docs/models/confidential-cloud")),
+      "Full-body /ask search failed to match X-OpenAgents-Min-Tier in /docs/models/confidential-cloud"
+    )
   })
 })

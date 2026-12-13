@@ -14,6 +14,7 @@
  *   node scripts/generate-docs-artifacts.mjs          # Regenerate all artifacts
  *   node scripts/generate-docs-artifacts.mjs --check  # Fail closed on any drift
  */
+import { execFileSync } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -478,6 +479,56 @@ const buildActionBusManifest = () => {
 }
 
 // ---------------------------------------------------------------------------
+// 6. Per-page git `lastUpdated` dates for `apps/web/content/docs/**/*.md`
+// ---------------------------------------------------------------------------
+const buildDocsDatesManifest = () => {
+  const contentDir = path.join(webRoot, "content/docs")
+  const relFiles = []
+  const walk = (dir) => {
+    if (!fs.existsSync(dir)) return
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name)
+      if (entry.isDirectory()) walk(full)
+      else if (entry.name.endsWith(".md")) {
+        relFiles.push(path.relative(repoRoot, full).replace(/\\/g, "/"))
+      }
+    }
+  }
+  walk(contentDir)
+  relFiles.sort()
+
+  let headDate = "2026-12-13"
+  try {
+    const out = execFileSync("git", ["log", "-1", "--format=%cs"], {
+      cwd: repoRoot,
+      encoding: "utf8"
+    }).trim()
+    if (/^\d{4}-\d{2}-\d{2}$/.test(out)) headDate = out
+  } catch {
+    // fallback to default date when outside git
+  }
+
+  const dates = {}
+  for (const rel of relFiles) {
+    let date = headDate
+    try {
+      const out = execFileSync("git", ["log", "-1", "--format=%cs", "--", rel], {
+        cwd: repoRoot,
+        encoding: "utf8"
+      }).trim()
+      if (/^\d{4}-\d{2}-\d{2}$/.test(out)) date = out
+    } catch {
+      // keep headDate
+    }
+    dates[rel] = date
+  }
+  return {
+    defaultDate: headDate,
+    files: dates
+  }
+}
+
+// ---------------------------------------------------------------------------
 // Write or Check
 // ---------------------------------------------------------------------------
 const outputs = new Map([
@@ -485,7 +536,9 @@ const outputs = new Map([
   ["openapi-routes.json", JSON.stringify(buildOpenApiRoutes(), null, 2) + "\n"],
   ["mcp-tools.json", JSON.stringify(buildMcpTools(), null, 2) + "\n"],
   ["models.json", JSON.stringify(buildModelsManifest(), null, 2) + "\n"],
-  ["action-bus.json", JSON.stringify(buildActionBusManifest(), null, 2) + "\n"]
+  ["action-bus.json", JSON.stringify(buildActionBusManifest(), null, 2) + "\n"],
+  ["docs-dates.json", JSON.stringify(buildDocsDatesManifest(), null, 2) + "\n"],
+  ["surface-map.json", readUtf8("docs/documentation/surface-map.json")]
 ])
 
 if (checkOnly) {

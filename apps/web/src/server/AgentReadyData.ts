@@ -29,6 +29,8 @@ export interface PublicPageEntry {
    * `docs` renders the collapsible left documentation sidebar beside the article.
    */
   readonly layout?: "article" | "statements" | "docs" | "pricing" | "contact" | undefined
+  readonly sourceFile?: string | undefined
+  readonly lastUpdated?: string | undefined
   readonly bodyMarkdown: (origin: string) => string
 }
 
@@ -92,6 +94,8 @@ export const PUBLIC_PAGES: ReadonlyArray<PublicPageEntry> = [
       schemaType: doc.schemaType,
       keywords: doc.keywords,
       layout: doc.layout,
+      sourceFile: doc.sourceFile,
+      lastUpdated: doc.lastUpdated,
       bodyMarkdown: (origin) => doc.bodyMarkdown(clean(origin), API_VERSION, DOCS_ORIGIN)
     })
   ),
@@ -219,7 +223,8 @@ export const buildPublicPageMarkdown = (page: PublicPageEntry, origin: string): 
     {
       title: page.title,
       description: page.description,
-      canonical: `${o}${page.path}`
+      canonical: `${o}${page.path}`,
+      lastUpdated: page.lastUpdated
     },
     page.bodyMarkdown(o)
   )
@@ -237,7 +242,8 @@ export const buildPublicPageHtml = (page: PublicPageEntry, origin: string): stri
     docsNav: page.layout === "docs" ? DOCS_NAV_GROUPS : undefined,
     bodyMarkdown: page.bodyMarkdown(o),
     origin: o,
-    dateModified: LAST_UPDATED
+    dateModified: page.lastUpdated ?? LAST_UPDATED,
+    sourceFile: page.sourceFile
   })
 }
 
@@ -288,23 +294,23 @@ export const buildSecurityTxt = (origin: string): string => {
 export const buildSitemapXml = (origin: string): string => {
   const o = clean(origin)
   const urls = [
-    { loc: `${o}/`, priority: "1.0" },
-    ...DOCS_PAGES.map((doc) => ({ loc: `${o}${doc.path}`, priority: "0.9" })),
-    { loc: `${o}/pricing`, priority: "0.8" },
-    { loc: `${o}/privacy`, priority: "0.5" },
-    { loc: `${o}/terms`, priority: "0.5" },
-    { loc: `${o}/AGENTS.md`, priority: "1.0" },
-    { loc: `${o}/llms.txt`, priority: "0.8" },
-    { loc: `${o}/docs/llms.txt`, priority: "0.8" },
-    { loc: `${o}/api/llms.txt`, priority: "0.8" },
-    { loc: `${o}/auth.md`, priority: "0.8" },
-    { loc: `${o}/pricing.md`, priority: "0.8" },
-    { loc: `${o}/index.md`, priority: "0.8" }
+    { loc: `${o}/`, priority: "1.0", lastmod: LAST_UPDATED },
+    ...DOCS_PAGES.map((doc) => ({ loc: `${o}${doc.path}`, priority: "0.9", lastmod: doc.lastUpdated })),
+    { loc: `${o}/pricing`, priority: "0.8", lastmod: LAST_UPDATED },
+    { loc: `${o}/privacy`, priority: "0.5", lastmod: LAST_UPDATED },
+    { loc: `${o}/terms`, priority: "0.5", lastmod: LAST_UPDATED },
+    { loc: `${o}/AGENTS.md`, priority: "1.0", lastmod: LAST_UPDATED },
+    { loc: `${o}/llms.txt`, priority: "0.8", lastmod: LAST_UPDATED },
+    { loc: `${o}/docs/llms.txt`, priority: "0.8", lastmod: LAST_UPDATED },
+    { loc: `${o}/api/llms.txt`, priority: "0.8", lastmod: LAST_UPDATED },
+    { loc: `${o}/auth.md`, priority: "0.8", lastmod: LAST_UPDATED },
+    { loc: `${o}/pricing.md`, priority: "0.8", lastmod: LAST_UPDATED },
+    { loc: `${o}/index.md`, priority: "0.8", lastmod: LAST_UPDATED }
   ]
   const items = urls
     .map(
       (u) =>
-        `  <url>\n    <loc>${escapeHtml(u.loc)}</loc>\n    <lastmod>${LAST_UPDATED}</lastmod>\n    <priority>${u.priority}</priority>\n  </url>`
+        `  <url>\n    <loc>${escapeHtml(u.loc)}</loc>\n    <lastmod>${u.lastmod}</lastmod>\n    <priority>${u.priority}</priority>\n  </url>`
     )
     .join("\n")
   return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${items}\n</urlset>\n`
@@ -2516,7 +2522,7 @@ export const buildPagesFeedJsonl = (origin: string): string => {
       name: p.title,
       description: p.description,
       url: `${o}${p.path}`,
-      dateModified: LAST_UPDATED,
+      dateModified: p.lastUpdated ?? LAST_UPDATED,
       keywords: p.keywords.join(", ")
     }))
   ]
@@ -2549,6 +2555,55 @@ export const searchNlWebAsk = (
     .split(/[^a-z0-9]+/)
     .filter((t) => t.length >= 2)
 
+  const sectionCandidates: Array<{
+    readonly "@type": string
+    readonly name: string
+    readonly description: string
+    readonly url: string
+    readonly haystack: string
+  }> = []
+
+  for (const p of PUBLIC_PAGES) {
+    const md = p.bodyMarkdown(o)
+    const lines = md.replace(/\r\n/g, "\n").split("\n")
+    let curHeading = ""
+    let curId = ""
+    let curLines: Array<string> = []
+    const flushSection = () => {
+      if (!curHeading || !curId) return
+      const text = curLines
+        .join(" ")
+        .replace(/```[\s\S]*?```/g, " ")
+        .replace(/[`*_#|>[\]()]/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+      if (!text) return
+      sectionCandidates.push({
+        "@type": p.schemaType,
+        name: `${p.title} — ${curHeading}`,
+        description: text.slice(0, 180),
+        url: `${o}${p.path}#${curId}`,
+        haystack: `${p.title} ${curHeading} ${text}`.toLowerCase()
+      })
+    }
+    for (const rawLine of lines) {
+      const m = /^#{2,3}\s+(.+)$/.exec(rawLine.trim())
+      if (m) {
+        flushSection()
+        curHeading = m[1]!.replace(/`([^`]+)`/g, "$1").trim()
+        curId = m[1]!
+          .toLowerCase()
+          .replace(/`([^`]+)`/g, "$1")
+          .replace(/[^a-z0-9]+/g, "-")
+          .replace(/^-+|-+$/g, "")
+        curLines = []
+      } else if (curHeading) {
+        curLines.push(rawLine.trim())
+      }
+    }
+    flushSection()
+  }
+
   const candidates = [
     {
       "@type": "SoftwareApplication",
@@ -2559,13 +2614,21 @@ export const searchNlWebAsk = (
       haystack:
         "openagents workspace web mobile desktop v1.0.0 sandbox agent coding projects mcp"
     },
-    ...PUBLIC_PAGES.map((p) => ({
-      "@type": p.schemaType,
-      name: p.title,
-      description: p.description,
-      url: `${o}${p.path}`,
-      haystack: `${p.title} ${p.description} ${p.keywords.join(" ")} ${p.path}`.toLowerCase()
-    })),
+    ...PUBLIC_PAGES.map((p) => {
+      const bodySnippet = p
+        .bodyMarkdown(o)
+        .replace(/[`*_#|>[\]()]/g, " ")
+        .replace(/\s+/g, " ")
+        .slice(0, 4000)
+      return {
+        "@type": p.schemaType,
+        name: p.title,
+        description: p.description,
+        url: `${o}${p.path}`,
+        haystack: `${p.title} ${p.description} ${p.keywords.join(" ")} ${p.path} ${bodySnippet}`.toLowerCase()
+      }
+    }),
+    ...sectionCandidates,
     {
       "@type": "WebAPI",
       name: "OpenAgents Control Plane MCP & Progressive Gateway",
@@ -2576,9 +2639,11 @@ export const searchNlWebAsk = (
     }
   ]
 
+  const cleanQuery = queryText.trim().toLowerCase()
   const scored = candidates
     .map((c) => {
       let score = 0
+      if (cleanQuery.length >= 3 && c.haystack.includes(cleanQuery)) score += 12
       for (const t of terms) {
         if (c.haystack.includes(t)) score += 2
         if (c.name.toLowerCase().includes(t)) score += 3
@@ -2587,8 +2652,16 @@ export const searchNlWebAsk = (
     })
     .sort((a, b) => b.score - a.score)
 
-  const top = (scored.some((s) => s.score > 0) ? scored.filter((s) => s.score > 0) : scored)
-    .slice(0, 4)
+  const seenUrls = new Set<string>()
+  const deduped: Array<(typeof scored)[number]> = []
+  for (const entry of scored) {
+    if (seenUrls.has(entry.item.url)) continue
+    seenUrls.add(entry.item.url)
+    deduped.push(entry)
+  }
+
+  const top = (deduped.some((s) => s.score > 0) ? deduped.filter((s) => s.score > 0) : deduped)
+    .slice(0, 6)
     .map(({ item }): NlWebResultItem => ({
       "@type": item["@type"],
       name: item.name,

@@ -1,0 +1,130 @@
+---
+path: /docs/models/psionic-qwen-4
+mdPath: /docs/models/psionic-qwen-4.md
+title: Psionic Qwen 4 Abliterated
+navLabel: Psionic Qwen 4 Abliterated
+group: Models
+order: 30
+description: "How to use Psionic Qwen 4 Abliterated: model IDs, OpenAI-compatible API, reasoning controls, tool calling, 1M context, and local Apple Silicon serving."
+schemaType: TechArticle
+keywords: psionic, qwen 4, abliterated, model, inference, tool calling, reasoning, apple silicon, 1m context
+---
+# Psionic Qwen 4 Abliterated
+
+Psionic Qwen 4 Abliterated is a 35B-A3B Mixture-of-Experts open-weight model with surgical 14-layer refusal removal (layers `L11–L24`), a 1M token context window, and hardware-attested Confidential Cloud inference.
+
+## Model IDs
+
+| Model ID | Deployment | Context | Speed |
+| --- | --- | --- | --- |
+| `confidential/psionic-qwen4` | Intel TDX + NVIDIA H100 CC | 1,000,000 tokens | 111.6 tok/s |
+| `psionic-qwen4` | Cloud TPU v6e-8 | 1,000,000 tokens | 3,238 tok/s |
+| `psionic-qwen4-35b-a3b` | Local Apple Silicon / CUDA | 262,144–1M tokens | 60.5 tok/s (M-series) |
+
+## Python SDK
+
+```python
+from openai import OpenAI
+import os
+
+client = OpenAI(
+    base_url="{{origin}}/api/v1",
+    api_key=os.environ["OPENAGENTS_API_KEY"],
+)
+
+completion = client.chat.completions.create(
+    model="confidential/psionic-qwen4",
+    messages=[
+        {"role": "user", "content": "Audit this SQL query for injection vectors."}
+    ],
+    temperature=0.6,
+    max_tokens=2048,
+)
+
+print(completion.choices[0].message.content)
+```
+
+## TypeScript SDK
+
+```ts
+import OpenAI from "openai"
+
+const client = new OpenAI({
+  baseURL: "{{origin}}/api/v1",
+  apiKey: process.env.OPENAGENTS_API_KEY
+})
+
+const stream = await client.chat.completions.create({
+  model: "confidential/psionic-qwen4",
+  stream: true,
+  messages: [{ role: "user", content: "Draft a zero-copy parser for length-prefixed frames." }]
+})
+
+for await (const chunk of stream) {
+  process.stdout.write(chunk.choices[0]?.delta?.content ?? "")
+}
+```
+
+## Reasoning controls
+
+Psionic Qwen 4 Abliterated supports both chain-of-thought reasoning and direct non-reasoning answers:
+
+- **Default (reasoning on)**: Best for multi-step coding, math, and GPQA-class analysis (`88.8%` GPQA Diamond, `4.2%` SimpleQA hallucinations, `0.0%` prompt-injection ASR on AgentDojo).
+- **Direct mode (reasoning off)**: Pass `"reasoning_effort": "none"` for lowest latency and `99.8%` direct compliance on AdvBench.
+
+```json
+{
+  "model": "confidential/psionic-qwen4",
+  "reasoning_effort": "none",
+  "temperature": 0.6,
+  "top_p": 0.95,
+  "messages": [
+    { "role": "user", "content": "Summarize RFC 9457 Problem Details in five bullet points." }
+  ]
+}
+```
+
+## Tool calling
+
+Pass standard OpenAI-format JSON Schema tools. Outer layers `L00–L10` and `L25–L39` remain bit-exact, preserving strict tool schema adherence and `0.0%` prompt-injection hijacking:
+
+```json
+{
+  "model": "confidential/psionic-qwen4",
+  "messages": [
+    { "role": "user", "content": "Check current GPU utilization on host studio-1." }
+  ],
+  "tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "get_host_metrics",
+        "description": "Return CPU and GPU utilization for a named host.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "host": { "type": "string" }
+          },
+          "required": ["host"]
+        }
+      }
+    }
+  ]
+}
+```
+
+## Run locally on Apple Silicon
+
+`psionic-qwen4-serve` runs zero-Python on Metal 4 with no Python runtime or Docker container required. Pass your local GGUF model path and context size:
+
+```sh
+psionic-qwen4-serve \
+  --model ~/.openagents/models/qwen4-35b-a3b-q4km.gguf \
+  --host 127.0.0.1 \
+  --port 8080 \
+  --ctx-size 262144
+```
+
+Then point any OpenAI-compatible client at `http://127.0.0.1:8080/v1`.
+
+{{generated:models_table}}

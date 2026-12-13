@@ -36,6 +36,7 @@ export interface PublicPageHtmlInput {
   readonly bodyMarkdown: string
   readonly origin: string
   readonly dateModified: string
+  readonly sourceFile?: string | undefined
 }
 
 export const escapeHtml = (input: string): string =>
@@ -91,9 +92,44 @@ const renderStatements = (items: ReadonlyArray<readonly [string, string]>): stri
   )
 }
 
+const slugifyHeading = (text: string): string =>
+  text
+    .toLowerCase()
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+
+export interface DocsTocHeading {
+  readonly level: 2 | 3
+  readonly id: string
+  readonly text: string
+}
+
+const extractDocsTocHeadings = (markdown: string): ReadonlyArray<DocsTocHeading> => {
+  const headings: Array<DocsTocHeading> = []
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n")
+  let inFence = false
+  for (const raw of lines) {
+    const trimmed = raw.trim()
+    if (trimmed.startsWith("```")) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence) continue
+    const m = /^(#{2,3})\s+(.+)$/.exec(trimmed)
+    if (!m) continue
+    const level = m[1]!.length as 2 | 3
+    const cleanText = m[2]!.replace(/`([^`]+)`/g, "$1").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim()
+    const id = slugifyHeading(m[2]!)
+    if (id && cleanText) headings.push({ level, id, text: cleanText })
+  }
+  return headings
+}
+
 /**
  * Deterministic Markdown-to-semantic-HTML renderer for first-party static docs and trust pages.
- * Preserves sequential headings, language-tagged fenced code blocks, lists, and Markdown tables.
+ * Preserves sequential headings, language-tagged fenced code blocks, ordered/unordered/nested lists,
+ * blockquotes & GitHub-style callout alerts, and Markdown tables.
  */
 export const renderMarkdownToHtml = (
   markdown: string,
@@ -114,7 +150,7 @@ export const renderMarkdownToHtml = (
 
     // Fenced code block
     if (trimmed.startsWith("```")) {
-      const lang = trimmed.slice(3).trim().replace(/[^a-zA-Z0-9_-]/g, "")
+      const lang = (trimmed.slice(3).trim().split(/\s+/)[0] ?? "").replace(/[^a-zA-Z0-9_-]/g, "")
       const codeLines: Array<string> = []
       i += 1
       while (i < lines.length && !(lines[i] ?? "").trim().startsWith("```")) {
@@ -141,12 +177,32 @@ export const renderMarkdownToHtml = (
     if (headingMatch) {
       const level = headingMatch[1]!.length
       const text = headingMatch[2]!
-      const id = text
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "-")
-        .replace(/^-+|-+$/g, "")
+      const id = slugifyHeading(text)
       html.push(`<h${level} id="${id}">${renderInlineMarkdown(text)}</h${level}>`)
       i += 1
+      continue
+    }
+
+    // Blockquote / GitHub-style alert (`> [!NOTE|TIP|IMPORTANT|WARNING|CAUTION]`)
+    if (trimmed.startsWith(">")) {
+      const quoteLines: Array<string> = []
+      while (i < lines.length && (lines[i] ?? "").trim().startsWith(">")) {
+        quoteLines.push((lines[i] ?? "").trim().replace(/^>\s?/, ""))
+        i += 1
+      }
+      const alertMatch = /^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\]\s*$/i.exec(quoteLines[0] ?? "")
+      if (alertMatch) {
+        const kind = alertMatch[1]!.toLowerCase()
+        const label = kind.charAt(0).toUpperCase() + kind.slice(1)
+        const body = quoteLines.slice(1).filter((l) => l.trim().length > 0).join(" ")
+        html.push(
+          `<blockquote class="oa-callout" data-kind="${kind}"><p class="oa-callout-title">${escapeHtml(label)}</p><p>${renderInlineMarkdown(body)}</p></blockquote>`
+        )
+      } else {
+        html.push(
+          `<blockquote class="oa-callout"><p>${renderInlineMarkdown(quoteLines.join(" "))}</p></blockquote>`
+        )
+      }
       continue
     }
 
@@ -176,18 +232,68 @@ export const renderMarkdownToHtml = (
       continue
     }
 
-    // Unordered list
-    if (/^[-*]\s+/.test(trimmed)) {
-      const items: Array<string> = []
-      while (i < lines.length && /^[-*]\s+/.test((lines[i] ?? "").trim())) {
-        items.push((lines[i] ?? "").trim().replace(/^[-*]\s+/, ""))
-        i += 1
+    // Ordered list (supports 2+ space nested sub-items)
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items: Array<{ readonly text: string; readonly children: Array<string> }> = []
+      while (i < lines.length) {
+        const curRaw = lines[i] ?? ""
+        const curTrim = curRaw.trim()
+        if (/^\d+\.\s+/.test(curTrim) && !/^\s{2,}/.test(curRaw)) {
+          items.push({ text: curTrim.replace(/^\d+\.\s+/, ""), children: [] })
+          i += 1
+        } else if (/^\s{2,}(?:[-*]|\d+\.)\s+/.test(curRaw) && items.length > 0) {
+          items[items.length - 1]!.children.push(curTrim.replace(/^(?:[-*]|\d+\.)\s+/, ""))
+          i += 1
+        } else {
+          break
+        }
       }
-      const pairs = items.map((item) => STATEMENT_RE.exec(item))
-      if (options?.statements && pairs.every((pair) => pair !== null)) {
+      html.push(
+        `<ol>${items
+          .map((item) => {
+            const sub =
+              item.children.length > 0
+                ? `<ul>${item.children.map((c) => `<li>${renderInlineMarkdown(c)}</li>`).join("")}</ul>`
+                : ""
+            return `<li>${renderInlineMarkdown(item.text)}${sub}</li>`
+          })
+          .join("")}</ol>`
+      )
+      continue
+    }
+
+    // Unordered list (supports 2+ space nested sub-items)
+    if (/^[-*]\s+/.test(trimmed)) {
+      const items: Array<{ readonly text: string; readonly children: Array<string> }> = []
+      while (i < lines.length) {
+        const curRaw = lines[i] ?? ""
+        const curTrim = curRaw.trim()
+        if (/^[-*]\s+/.test(curTrim) && !/^\s{2,}/.test(curRaw)) {
+          items.push({ text: curTrim.replace(/^[-*]\s+/, ""), children: [] })
+          i += 1
+        } else if (/^\s{2,}[-*]\s+/.test(curRaw) && items.length > 0) {
+          items[items.length - 1]!.children.push(curTrim.replace(/^[-*]\s+/, ""))
+          i += 1
+        } else {
+          break
+        }
+      }
+      const hasChildren = items.some((it) => it.children.length > 0)
+      const pairs = items.map((item) => STATEMENT_RE.exec(item.text))
+      if (options?.statements && !hasChildren && pairs.every((pair) => pair !== null)) {
         html.push(renderStatements(pairs.map((pair) => [pair![1]!, pair![2]!] as const)))
       } else {
-        html.push(`<ul>${items.map((item) => `<li>${renderInlineMarkdown(item)}</li>`).join("")}</ul>`)
+        html.push(
+          `<ul>${items
+            .map((item) => {
+              const sub =
+                item.children.length > 0
+                  ? `<ul>${item.children.map((c) => `<li>${renderInlineMarkdown(c)}</li>`).join("")}</ul>`
+                  : ""
+              return `<li>${renderInlineMarkdown(item.text)}${sub}</li>`
+            })
+            .join("")}</ul>`
+        )
       }
       continue
     }
@@ -199,7 +305,9 @@ export const renderMarkdownToHtml = (
       (lines[i] ?? "").trim().length > 0 &&
       !(lines[i] ?? "").trim().startsWith("#") &&
       !(lines[i] ?? "").trim().startsWith("```") &&
+      !(lines[i] ?? "").trim().startsWith(">") &&
       !/^[-*]\s+/.test((lines[i] ?? "").trim()) &&
+      !/^\d+\.\s+/.test((lines[i] ?? "").trim()) &&
       !(lines[i] ?? "").trim().startsWith("|")
     ) {
       para.push((lines[i] ?? "").trim())
@@ -258,9 +366,13 @@ const PAGE_CSS = `
       h1 { margin: 0 0 16px; font-size: 20px; line-height: 26px; letter-spacing: -0.02em; }
       h2 { margin: 40px 0 12px; font-size: 15px; line-height: 21px; letter-spacing: -0.015em; }
       h3 { margin: 24px 0 8px; font-size: 14px; line-height: 22px; }
-      p, ul, pre, table { margin: 0 0 16px; }
-      ul { padding-left: 20px; }
+      p, ul, ol, pre, table, blockquote { margin: 0 0 16px; }
+      ul, ol { padding-left: 20px; }
+      li > ul, li > ol { margin: 4px 0 4px; }
       li { margin-bottom: 4px; }
+      .oa-callout { margin: 0 0 20px; padding: 12px 14px; border: 1px solid var(--oa-hairline); border-left: 2px solid var(--oa-hairline-strong); border-radius: var(--oa-radius-control); background: var(--oa-surface-0); }
+      .oa-callout p { margin: 0; color: var(--oa-ink-body); }
+      .oa-callout-title { margin: 0 0 4px !important; color: var(--oa-ink-primary) !important; font-size: 13px; font-weight: 500; }
       strong { color: var(--oa-ink-primary); font-weight: 500; }
       code { font-family: var(--font-mono); font-size: 12.5px; color: var(--oa-ink-primary); }
       pre { padding: 12px 16px; background: var(--oa-surface-0); border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); overflow-x: auto; }
@@ -302,9 +414,29 @@ const PAGE_CSS = `
       .actions a:hover { border-color: var(--oa-hairline-strong); }
       .actions a.primary { border-color: var(--oa-ink-primary); background: var(--oa-ink-primary); color: var(--oa-ink-inverse); }
 
-      /* Documentation layout: 232px collapsible /library-style sidebar + editorial column. */
-      .oa-docs-shell { flex: 1 0 auto; display: grid; grid-template-columns: 232px minmax(0, 1fr); gap: 56px; width: 100%; max-width: 1080px; margin: 0 auto; padding: 28px 40px 80px; }
+      /* Documentation layout: 232px sidebar + editorial column + 200px right-rail ToC. */
+      .oa-docs-shell { flex: 1 0 auto; display: grid; grid-template-columns: 232px minmax(0, 1fr) 200px; gap: 40px; width: 100%; max-width: 1240px; margin: 0 auto; padding: 28px 40px 80px; }
       .oa-docs-sidebar { align-self: start; width: 232px; padding-right: 8px; font-size: 13px; line-height: 18px; }
+      .oa-docs-search { position: relative; margin: 0 0 14px; }
+      .oa-docs-search-input { width: 100%; height: 30px; padding: 0 10px; border: 1px solid var(--oa-hairline); border-radius: var(--oa-radius-control); background: var(--oa-surface-0); color: var(--oa-ink-primary); font-family: inherit; font-size: 12.5px; line-height: 18px; outline: none; transition: border-color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-docs-search-input::placeholder { color: var(--oa-ink-muted); }
+      .oa-docs-search-input:focus { border-color: var(--oa-hairline-strong); }
+      .oa-docs-search-results { position: absolute; top: 34px; left: 0; right: 0; z-index: 20; display: none; max-height: 300px; overflow-y: auto; padding: 4px; border: 1px solid var(--oa-hairline-strong); border-radius: var(--oa-radius-control); background: var(--oa-surface-0); }
+      .oa-docs-search-results[data-open="true"] { display: block; }
+      .oa-docs-search-item { display: block; padding: 6px 8px; border-radius: var(--oa-radius-control); text-decoration: none; }
+      .oa-docs-search-item:hover { background: var(--oa-surface-1); }
+      .oa-docs-search-item-title { display: block; color: var(--oa-ink-primary); font-size: 12.5px; font-weight: 500; }
+      .oa-docs-search-item-desc { display: block; color: var(--oa-ink-muted); font-size: 11.5px; line-height: 15px; margin-top: 2px; }
+      .oa-docs-toc { align-self: start; position: sticky; top: 72px; width: 200px; font-size: 12px; line-height: 17px; }
+      .oa-docs-toc-title { margin: 0 0 8px; color: var(--oa-ink-primary); font-weight: 500; font-size: 12px; }
+      .oa-docs-toc-list { margin: 0; padding: 0 0 0 10px; border-left: 1px solid var(--oa-hairline); list-style: none; }
+      .oa-docs-toc-list li { margin: 0 0 4px; }
+      .oa-docs-toc-link { display: block; padding: 2px 0; color: var(--oa-ink-muted); text-decoration: none; transition: color var(--oa-dur-fast) var(--oa-ease); }
+      .oa-docs-toc-link[data-level="3"] { padding-left: 10px; }
+      .oa-docs-toc-link:hover { color: var(--oa-ink-primary); }
+      .oa-docs-meta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 40px; padding-top: 16px; border-top: 1px solid var(--oa-hairline-subtle); color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; }
+      .oa-docs-meta a { color: var(--oa-ink-muted); text-decoration: none; }
+      .oa-docs-meta a:hover { color: var(--oa-ink-primary); text-decoration: underline; }
       .oa-docs-group { margin: 0 0 6px; }
       .oa-docs-group-toggle { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 8px; border-radius: var(--oa-radius-control); color: var(--oa-ink-body); font-weight: 500; list-style: none; cursor: pointer; user-select: none; transition: color var(--oa-dur-fast) var(--oa-ease), background-color var(--oa-dur-fast) var(--oa-ease); }
       .oa-docs-group-toggle::-webkit-details-marker { display: none; }
@@ -339,6 +471,10 @@ const PAGE_CSS = `
       .oa-docs-pager-dir { color: var(--oa-ink-muted); font-size: 12px; line-height: 16px; }
       .oa-docs-pager-title { color: var(--oa-ink-primary); font-size: 14px; line-height: 20px; font-weight: 500; }
 
+      @media (max-width: 1120px) {
+        .oa-docs-shell { grid-template-columns: 232px minmax(0, 1fr); max-width: 1080px; }
+        .oa-docs-toc { display: none; }
+      }
       @media (max-width: 840px) {
         .oa-docs-shell { grid-template-columns: 1fr; gap: 28px; padding: 16px 24px 56px; }
         .oa-docs-sidebar { width: 100%; padding: 0 0 16px; border-bottom: 1px solid var(--oa-hairline-subtle); }
@@ -374,13 +510,16 @@ const DOCS_CHECK_SVG =
   `<svg class="oa-docs-check-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6L9 17l-5-5"/></svg>`
 
 const PUBLIC_COPY_SCRIPT =
-  `<script>(function(){function fallback(text,cb){var ta=document.createElement("textarea");ta.value=text;ta.setAttribute("readonly","");ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");cb()}finally{document.body.removeChild(ta)}}function writeText(text,cb){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(cb).catch(function(){fallback(text,cb)})}else{fallback(text,cb)}}var mdBtn=document.querySelector(".oa-docs-copy-btn");if(mdBtn){var mdLabel=mdBtn.querySelector(".oa-docs-copy-label");var mdTimer;function mdDone(){mdBtn.setAttribute("data-copied","true");if(mdLabel)mdLabel.textContent="Copied";clearTimeout(mdTimer);mdTimer=setTimeout(function(){mdBtn.removeAttribute("data-copied");if(mdLabel)mdLabel.textContent="Copy markdown"},1800)}mdBtn.addEventListener("click",function(){var url=mdBtn.getAttribute("data-copy-md");if(!url)return;var p=fetch(url,{headers:{Accept:"text/markdown"}}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text()});if(navigator.clipboard&&typeof ClipboardItem!=="undefined"){navigator.clipboard.write([new ClipboardItem({"text/plain":p.then(function(t){return new Blob([t],{type:"text/plain"})})})]).then(mdDone).catch(function(){p.then(function(t){writeText(t,mdDone)})})}else{p.then(function(t){writeText(t,mdDone)})}})}document.addEventListener("click",function(ev){var target=ev.target&&ev.target.closest?ev.target.closest(".oa-codeblock-copy"):null;if(!target)return;var block=target.closest(".oa-codeblock");var code=block?block.querySelector("pre code"):null;if(!code)return;var text=code.textContent||"";writeText(text,function(){target.setAttribute("data-copied","true");clearTimeout(target._oaTimer);target._oaTimer=setTimeout(function(){target.removeAttribute("data-copied")},1600)})})})();</script>`
+  `<script>(function(){function fallback(text,cb){var ta=document.createElement("textarea");ta.value=text;ta.setAttribute("readonly","");ta.style.position="fixed";ta.style.opacity="0";document.body.appendChild(ta);ta.select();try{document.execCommand("copy");cb()}finally{document.body.removeChild(ta)}}function writeText(text,cb){if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(text).then(cb).catch(function(){fallback(text,cb)})}else{fallback(text,cb)}}var mdBtn=document.querySelector(".oa-docs-copy-btn");if(mdBtn){var mdLabel=mdBtn.querySelector(".oa-docs-copy-label");var mdTimer;function mdDone(){mdBtn.setAttribute("data-copied","true");if(mdLabel)mdLabel.textContent="Copied";clearTimeout(mdTimer);mdTimer=setTimeout(function(){mdBtn.removeAttribute("data-copied");if(mdLabel)mdLabel.textContent="Copy markdown"},1800)}mdBtn.addEventListener("click",function(){var url=mdBtn.getAttribute("data-copy-md");if(!url)return;var p=fetch(url,{headers:{Accept:"text/markdown"}}).then(function(r){if(!r.ok)throw new Error("HTTP "+r.status);return r.text()});if(navigator.clipboard&&typeof ClipboardItem!=="undefined"){navigator.clipboard.write([new ClipboardItem({"text/plain":p.then(function(t){return new Blob([t],{type:"text/plain"})})})]).then(mdDone).catch(function(){p.then(function(t){writeText(t,mdDone)})})}else{p.then(function(t){writeText(t,mdDone)})}})}document.addEventListener("click",function(ev){var target=ev.target&&ev.target.closest?ev.target.closest(".oa-codeblock-copy"):null;if(!target)return;var block=target.closest(".oa-codeblock");var code=block?block.querySelector("pre code"):null;if(!code)return;var text=code.textContent||"";writeText(text,function(){target.setAttribute("data-copied","true");clearTimeout(target._oaTimer);target._oaTimer=setTimeout(function(){target.removeAttribute("data-copied")},1600)})});var sInput=document.querySelector(".oa-docs-search-input");var sOut=document.querySelector(".oa-docs-search-results");if(sInput&&sOut){var sTimer;function closeSearch(){sOut.removeAttribute("data-open");sOut.innerHTML=""}sInput.addEventListener("input",function(){var q=(sInput.value||"").trim();clearTimeout(sTimer);if(q.length<2){closeSearch();return}sTimer=setTimeout(function(){fetch("/ask?query="+encodeURIComponent(q),{headers:{Accept:"application/json"}}).then(function(r){return r.ok?r.json():null}).then(function(data){if(!data||!Array.isArray(data.results)){closeSearch();return}var items=data.results.filter(function(x){return x&&x.url&&x["@type"]!=="SearchSummary"}).slice(0,6);if(items.length===0){closeSearch();return}sOut.innerHTML="";items.forEach(function(it){var a=document.createElement("a");a.className="oa-docs-search-item";try{var u=new URL(it.url,window.location.origin);a.href=u.pathname+u.hash}catch(_e){a.href=it.url}var t=document.createElement("span");t.className="oa-docs-search-item-title";t.textContent=it.name||it.url;var d=document.createElement("span");d.className="oa-docs-search-item-desc";d.textContent=(it.description||"").slice(0,110);a.appendChild(t);a.appendChild(d);sOut.appendChild(a)});sOut.setAttribute("data-open","true")}).catch(function(){closeSearch()})},180)});sInput.addEventListener("keydown",function(e){if(e.key==="Escape")closeSearch()});document.addEventListener("click",function(e){if(!sOut.contains(e.target)&&e.target!==sInput)closeSearch()})}})();</script>`
 
 const renderDocsLayout = (
   currentPath: string,
   mdPath: string,
   bodyHtml: string,
-  groups: ReadonlyArray<DocsNavGroup>
+  groups: ReadonlyArray<DocsNavGroup>,
+  tocHeadings: ReadonlyArray<DocsTocHeading>,
+  dateModified: string,
+  sourceFile?: string | undefined
 ): string => {
   const flatItems = groups.flatMap((g) => g.items.map((item) => ({ ...item, group: g.title })))
   const currentIdx = flatItems.findIndex((item) => item.path === currentPath)
@@ -388,29 +527,49 @@ const renderDocsLayout = (
   const prev = currentIdx > 0 ? flatItems[currentIdx - 1] : undefined
   const next = currentIdx >= 0 && currentIdx + 1 < flatItems.length ? flatItems[currentIdx + 1] : undefined
 
-  const sidebarHtml = groups
-    .map((group) => {
-      const isActiveGroup = group.items.some((item) => item.path === currentPath)
-      const itemsHtml = group.items
-        .map((item) => {
-          const current = item.path === currentPath ? ` aria-current="page"` : ""
-          return `<li><a class="oa-docs-nav-link" href="${escapeHtml(item.path)}"${current}>${escapeHtml(item.label)}</a></li>`
-        })
-        .join("")
-      return (
-        `<details class="oa-docs-group" open${isActiveGroup ? ` data-active="true"` : ""}>` +
-        `<summary class="oa-docs-group-toggle">${DOCS_CHEVRON_SVG}<span>${escapeHtml(group.title)}</span></summary>` +
-        `<ul class="oa-docs-group-list">${itemsHtml}</ul>` +
-        `</details>`
-      )
-    })
-    .join("")
+  const searchHtml =
+    `<div class="oa-docs-search">` +
+    `<input type="search" class="oa-docs-search-input" placeholder="Search docs..." aria-label="Search documentation" autocomplete="off" />` +
+    `<div class="oa-docs-search-results" role="region" aria-label="Search results"></div>` +
+    `</div>`
+
+  const sidebarHtml =
+    searchHtml +
+    groups
+      .map((group) => {
+        const isActiveGroup = group.items.some((item) => item.path === currentPath)
+        const itemsHtml = group.items
+          .map((item) => {
+            const current = item.path === currentPath ? ` aria-current="page"` : ""
+            return `<li><a class="oa-docs-nav-link" href="${escapeHtml(item.path)}"${current}>${escapeHtml(item.label)}</a></li>`
+          })
+          .join("")
+        return (
+          `<details class="oa-docs-group" open${isActiveGroup ? ` data-active="true"` : ""}>` +
+          `<summary class="oa-docs-group-toggle">${DOCS_CHEVRON_SVG}<span>${escapeHtml(group.title)}</span></summary>` +
+          `<ul class="oa-docs-group-list">${itemsHtml}</ul>` +
+          `</details>`
+        )
+      })
+      .join("")
 
   const topRowHtml =
     `<div class="oa-docs-top">` +
     (activeGroup ? `<div class="oa-docs-kicker">${escapeHtml(activeGroup)}</div>` : `<div></div>`) +
     `<button type="button" class="oa-docs-copy-btn" data-copy-md="${escapeHtml(mdPath)}" aria-label="Copy markdown">${DOCS_COPY_SVG}${DOCS_CHECK_SVG}<span class="oa-docs-copy-label">Copy markdown</span></button>` +
     `</div>\n`
+
+  const editUrl = sourceFile
+    ? `https://github.com/OpenAgentsInc/openagents/blob/main/${sourceFile}`
+    : undefined
+  const metaHtml =
+    `\n<div class="oa-docs-meta">` +
+    `<span>Updated ${escapeHtml(dateModified)}</span>` +
+    (editUrl
+      ? `<a href="${escapeHtml(editUrl)}" target="_blank" rel="noopener noreferrer">Edit on GitHub</a>`
+      : "") +
+    `</div>`
+
   const pagerLinks = [
     prev
       ? `<a class="oa-docs-pager-link" data-dir="prev" href="${escapeHtml(prev.path)}"><span class="oa-docs-pager-dir">Previous</span><span class="oa-docs-pager-title">${escapeHtml(prev.label)}</span></a>`
@@ -421,7 +580,22 @@ const renderDocsLayout = (
   ].join("")
   const pagerHtml = pagerLinks ? `\n<nav class="oa-docs-pager" aria-label="Pagination">${pagerLinks}</nav>` : ""
 
-  return `<div class="oa-docs-shell"><aside class="oa-docs-sidebar" aria-label="Documentation">${sidebarHtml}</aside><main>${topRowHtml}${bodyHtml}${pagerHtml}</main></div>`
+  const tocHtml =
+    tocHeadings.length > 0
+      ? `<aside class="oa-docs-toc" aria-label="On this page">` +
+        `<div class="oa-docs-toc-title">On this page</div>` +
+        `<ul class="oa-docs-toc-list">` +
+        tocHeadings
+          .slice(0, 32)
+          .map(
+            (h) =>
+              `<li><a class="oa-docs-toc-link" data-level="${h.level}" href="#${escapeHtml(h.id)}">${escapeHtml(h.text)}</a></li>`
+          )
+          .join("") +
+        `</ul></aside>`
+      : `<aside class="oa-docs-toc" aria-hidden="true"></aside>`
+
+  return `<div class="oa-docs-shell"><aside class="oa-docs-sidebar" aria-label="Documentation">${sidebarHtml}</aside><main>${topRowHtml}${bodyHtml}${metaHtml}${pagerHtml}</main>${tocHtml}</div>`
 }
 
 export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
@@ -433,13 +607,22 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
     layout === "statements"
       ? `\n<div class="actions"><a class="primary" href="/download">Download</a><a href="/chat">Open in browser</a></div>`
       : ""
+  const tocHeadings = layout === "docs" ? extractDocsTocHeadings(page.bodyMarkdown) : []
   const mainHtml =
     layout === "pricing"
       ? renderPricingMainHtml()
       : layout === "contact"
         ? renderContactMainHtml()
         : layout === "docs" && page.docsNav && page.docsNav.length > 0
-          ? renderDocsLayout(page.path, page.mdPath, bodyHtml, page.docsNav)
+          ? renderDocsLayout(
+              page.path,
+              page.mdPath,
+              bodyHtml,
+              page.docsNav,
+              tocHeadings,
+              page.dateModified,
+              page.sourceFile
+            )
           : `<main>${bodyHtml}${actions}</main>`
   const jsonLd = JSON.stringify({
     "@context": "https://schema.org",

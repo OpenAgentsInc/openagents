@@ -38,6 +38,8 @@
     "check:standalone": "node scripts/build-standalone-clis.mjs --check",
     "check:sdk": "node scripts/generate-workspace-sdk.mjs --check",
     "check:docs": "node scripts/generate-docs-artifacts.mjs --check && vitest run src/tests/DocsTruthContract.test.ts src/tests/AgentDocsContract.test.ts --maxWorkers=2",
+    "check:docs:coupling": "node ../../scripts/check-docs-coupling.mjs",
+    "check:docs:live": "node ../../scripts/check-docs-live.mjs",
     "check:ui": "pnpm --dir ../.. audit:wordiness:check && pnpm --dir ../.. design:lint:check && node scripts/check-ui-only.mjs && vitest run src/tests/DuplicateActionCheck.play.test.ts src/tests/ScreenControlInventory.play.test.ts --maxWorkers=2",
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
