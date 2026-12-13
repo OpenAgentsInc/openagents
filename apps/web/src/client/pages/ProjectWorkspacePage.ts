@@ -63,6 +63,7 @@ import {
   TeamsQuery
 } from "../queries/WorkspaceQueries.ts"
 import {
+  fetchReadyHostedModelIds,
   formatRelativeAge,
   HOSTED_QWEN4_MODELS as WORKSPACE_MODELS,
   PROJECT_SECTION,
@@ -70,6 +71,7 @@ import {
   projectField,
   projectFormFooter,
   PSIONIC_QWEN4_TEE_MODEL,
+  resolveReadyHostedModels,
   TRIAGE_LABELS
 } from "./projectUiShared.ts"
 
@@ -145,6 +147,7 @@ const ProjectWorkspaceModel = Schema.Struct({
   refreshNonce: Schema.Number,
   activeTab: WorkspaceTab,
   selectedModel: Schema.String,
+  readyModelIds: Schema.NullOr(Schema.Array(Schema.String)),
   busy: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String),
@@ -197,6 +200,7 @@ const ProjectWorkspaceMessage = UiSchema.TaggedEnum({
     openThreadForm: Schema.optional(Schema.Boolean)
   },
   ChangedModel: { model: Schema.String },
+  LoadedReadyModels: { readyIds: Schema.Array(Schema.String) },
   SubmittedCoordinator: { prompt: Schema.String },
   SettledCoordinator: { result: CoordinatorMessageAck },
   // Threads & asks
@@ -311,6 +315,7 @@ export const ProjectWorkspacePage = Html.component({
     refreshNonce: 0,
     activeTab: "overview" as const,
     selectedModel: PSIONIC_QWEN4_TEE_MODEL,
+    readyModelIds: null,
     busy: false,
     error: null,
     notice: null,
@@ -344,15 +349,31 @@ export const ProjectWorkspacePage = Html.component({
     confirmDelete: false
   }),
   subscriptions: ({ model, props }) => {
-    if (typeof window === "undefined" || props.signedIn !== true || model.refreshNonce > 0) {
+    if (typeof window === "undefined") {
       return []
     }
-    return [
-      Subscription.make(
-        `project-workspace/mount-refresh:${props.projectId}`,
-        Stream.make(ProjectWorkspaceMessage.MountedRefresh())
+    const subs: Array<Subscription.Subscription<typeof ProjectWorkspaceMessage.Type>> = []
+    if (model.readyModelIds === null) {
+      subs.push(
+        Subscription.make(
+          `project-workspace/ready-models:${props.projectId}`,
+          Stream.fromEffect(fetchReadyHostedModelIds()).pipe(
+            Stream.map((readyIds) =>
+              ProjectWorkspaceMessage.LoadedReadyModels({ readyIds: [...readyIds] })
+            )
+          )
+        )
       )
-    ]
+    }
+    if (props.signedIn === true && model.refreshNonce === 0) {
+      subs.push(
+        Subscription.make(
+          `project-workspace/mount-refresh:${props.projectId}`,
+          Stream.make(ProjectWorkspaceMessage.MountedRefresh())
+        )
+      )
+    }
+    return subs
   },
   update: {
     Noop: ($) => $.model,
@@ -410,8 +431,20 @@ export const ProjectWorkspacePage = Html.component({
         ...(openThreadForm === true ? { threadFormOpen: true } : {})
       })
     },
-    ChangedModel: ($, { model }) =>
-      WORKSPACE_MODELS.some((m) => m.id === model) ? $.evolve({ selectedModel: model }) : $.model,
+    ChangedModel: ($, { model }) => {
+      const ready = resolveReadyHostedModels($.model.readyModelIds)
+      return ready.some((m) => m.id === model) ? $.evolve({ selectedModel: model }) : $.model
+    },
+    LoadedReadyModels: ($, { readyIds }) => {
+      const nextSelected =
+        readyIds.length > 0 && !readyIds.includes($.model.selectedModel)
+          ? readyIds[0]!
+          : $.model.selectedModel
+      return $.evolve({
+        readyModelIds: readyIds,
+        selectedModel: nextSelected
+      })
+    },
     SubmittedCoordinator: ($, { prompt }) => {
       const clean = prompt.trim()
       if (clean.length === 0) return $.model
@@ -868,8 +901,11 @@ export const ProjectWorkspacePage = Html.component({
     const waitingThreads = workspace.threads.filter(
       (t) => t.triageState === "waiting_on_user" && (t.blockedQuestion ?? "").trim().length > 0
     )
+    const availableWorkspaceModels = resolveReadyHostedModels(model.readyModelIds)
     const activeModelOption =
-      WORKSPACE_MODELS.find((m) => m.id === model.selectedModel) ?? WORKSPACE_MODELS[0]!
+      availableWorkspaceModels.find((m) => m.id === model.selectedModel) ??
+      availableWorkspaceModels[0] ??
+      WORKSPACE_MODELS[0]!
 
     const tabs: ReadonlyArray<{
       readonly id: WorkspaceTab
@@ -955,9 +991,9 @@ export const ProjectWorkspacePage = Html.component({
           key: `project-coordinator-composer-${project.id}`,
           props: {
             editorEngine: "prosemirror",
-            models: WORKSPACE_MODELS,
+            models: availableWorkspaceModels,
             model: activeModelOption.id,
-            showModelPicker: true,
+            showModelPicker: availableWorkspaceModels.length > 0,
             running: model.busy,
             showModeSwitcher: false,
             showVoice: false,

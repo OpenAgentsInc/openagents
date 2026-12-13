@@ -14,6 +14,12 @@ import {
   summarizePlaneProvisioning,
   type StatusSnapshot
 } from "@openagentsinc/shared/status.ts"
+import {
+  computeReadyHostedModelIds,
+  PSIONIC_QWEN4_TEE_MODEL,
+  PSIONIC_QWEN4_TPU_MODEL,
+  resolveReadyHostedModels
+} from "../client/pages/projectUiShared.ts"
 import { mountStatusVizScene, STATUS_VIZ_VRAM_BUDGET_BYTES } from "../client/status-viz/scene.ts"
 import {
   projectStatusSnapshotToDataflowGraph,
@@ -354,5 +360,33 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
     const { html } = await Effect.runPromise(HtmlServer.renderToHtml(Harness, {}))
     expect(html).toContain('data-testid="status-vector-svg"')
     expect(html).toContain(`data-testid="status-vector-node-${snapshot.devices[1]!.nodeId}"`)
+  })
+
+  it("model picker exposes ONLY models backed by online serving nodes", () => {
+    const fullSnap = makeTestSnapshot()
+    const bothIds = computeReadyHostedModelIds(fullSnap)
+    expect(bothIds).toEqual([PSIONIC_QWEN4_TEE_MODEL, PSIONIC_QWEN4_TPU_MODEL])
+    expect(resolveReadyHostedModels(bothIds).map((m) => m.id)).toEqual([
+      PSIONIC_QWEN4_TEE_MODEL,
+      PSIONIC_QWEN4_TPU_MODEL
+    ])
+
+    const teeOnlySnap: StatusSnapshot = {
+      ...fullSnap,
+      devices: fullSnap.devices.filter((d) => d.plane !== 2)
+    }
+    const teeOnlyIds = computeReadyHostedModelIds(teeOnlySnap)
+    expect(teeOnlyIds).toEqual([PSIONIC_QWEN4_TEE_MODEL])
+    expect(resolveReadyHostedModels(teeOnlyIds).map((m) => m.id)).toEqual([
+      PSIONIC_QWEN4_TEE_MODEL
+    ])
+
+    const noneSnap: StatusSnapshot = {
+      ...fullSnap,
+      devices: fullSnap.devices.map((d) => ({ ...d, online: false }))
+    }
+    expect(computeReadyHostedModelIds(noneSnap)).toEqual([])
+    expect(resolveReadyHostedModels([])).toEqual([])
+    expect(resolveReadyHostedModels(null)).toEqual([])
   })
 })

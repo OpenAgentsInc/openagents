@@ -21,8 +21,10 @@ import {
 import { TeamsQuery } from "../queries/WorkspaceQueries.ts"
 
 import {
+  fetchReadyHostedModelIds,
   HOSTED_QWEN4_MODELS as DASHBOARD_MODELS,
-  PSIONIC_QWEN4_TEE_MODEL
+  PSIONIC_QWEN4_TEE_MODEL,
+  resolveReadyHostedModels
 } from "./projectUiShared.ts"
 
 const firstNameFromLabel = (label: string | undefined): string => {
@@ -102,6 +104,7 @@ const DashboardModel = Schema.Struct({
   localTeamTouched: Schema.Boolean,
   messages: Schema.Array(DashboardTurnSchema),
   selectedModel: Schema.String,
+  readyModelIds: Schema.NullOr(Schema.Array(Schema.String)),
   streaming: Schema.Boolean,
   activeRunId: Schema.Number,
   activeAssistantId: Schema.NullOr(Schema.String)
@@ -116,6 +119,7 @@ const DashboardMessage = UiSchema.TaggedEnum({
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
   SubmittedPrompt: { prompt: Schema.String },
   ChangedModel: { model: Schema.String },
+  LoadedReadyModels: { readyIds: Schema.Array(Schema.String) },
   StoppedStream: {},
   StartedNewChat: {},
   ReceivedHeaders: {
@@ -182,6 +186,7 @@ export const DashboardPage = Html.component({
     localTeamTouched: false,
     messages: [],
     selectedModel: PSIONIC_QWEN4_TEE_MODEL,
+    readyModelIds: null,
     streaming: false,
     activeRunId: 0,
     activeAssistantId: null
@@ -190,16 +195,27 @@ export const DashboardPage = Html.component({
     if (typeof window === "undefined") {
       return []
     }
+    const subs: Array<Subscription.Subscription<typeof DashboardMessage.Type>> = []
+    if (model.readyModelIds === null) {
+      subs.push(
+        Subscription.make(
+          "dashboard/ready-models",
+          Stream.fromEffect(fetchReadyHostedModelIds()).pipe(
+            Stream.map((readyIds) => DashboardMessage.LoadedReadyModels({ readyIds: [...readyIds] }))
+          )
+        )
+      )
+    }
     if (!model.streaming || model.activeRunId <= 0) {
-      return []
+      return subs
     }
     const runId = model.activeRunId
     const outgoing = buildOutgoingMessages(model.messages, model.activeAssistantId)
     if (outgoing.length === 0) {
-      return []
+      return subs
     }
     const isTeeModel = model.selectedModel === PSIONIC_QWEN4_TEE_MODEL
-    return [
+    subs.push(
       Subscription.make(
         `dashboard/psionic-qwen4-stream:${runId}`,
         streamLivePlaygroundCompletion({
@@ -247,7 +263,8 @@ export const DashboardPage = Html.component({
           })
         )
       )
-    ]
+    )
+    return subs
   },
   update: {
     Noop: ($) => $.model,
@@ -305,10 +322,20 @@ export const DashboardPage = Html.component({
         activeAssistantId: assistantId
       }).run(ScrollDashboardThreadCommand.make({ force: true }))
     },
-    ChangedModel: ($, { model }) =>
-      DASHBOARD_MODELS.some((m) => m.id === model)
-        ? $.evolve({ selectedModel: model })
-        : $.model,
+    ChangedModel: ($, { model }) => {
+      const ready = resolveReadyHostedModels($.model.readyModelIds)
+      return ready.some((m) => m.id === model) ? $.evolve({ selectedModel: model }) : $.model
+    },
+    LoadedReadyModels: ($, { readyIds }) => {
+      const nextSelected =
+        readyIds.length > 0 && !readyIds.includes($.model.selectedModel)
+          ? readyIds[0]!
+          : $.model.selectedModel
+      return $.evolve({
+        readyModelIds: readyIds,
+        selectedModel: nextSelected
+      })
+    },
     StoppedStream: ($) => {
       if (!$.model.streaming) return $.model
       return $.evolve({
@@ -516,15 +543,18 @@ export const DashboardPage = Html.component({
           )
         : undefined
 
+    const availableModels = resolveReadyHostedModels(model.readyModelIds)
     const activeModelOption =
-      DASHBOARD_MODELS.find((m) => m.id === model.selectedModel) ?? DASHBOARD_MODELS[0]!
+      availableModels.find((m) => m.id === model.selectedModel) ??
+      availableModels[0] ??
+      DASHBOARD_MODELS[0]!
     const composer = OAComposer(h, {
       key: "dashboard-prosemirror-composer",
       props: {
         editorEngine: "prosemirror",
-        models: DASHBOARD_MODELS,
+        models: availableModels,
         model: activeModelOption.id,
-        showModelPicker: true,
+        showModelPicker: availableModels.length > 0,
         running: model.streaming,
         showModeSwitcher: false,
         showVoice: false,

@@ -1,6 +1,8 @@
+import { Effect, Schema } from "effect"
 import type { Html } from "effect/ui/html"
 import { Button, type UiSlot } from "@openagentsinc/ui"
 import type { OAModelOption } from "@openagentsinc/ui/composer"
+import { StatusSnapshotSchema, type StatusSnapshot } from "@openagentsinc/shared/status.ts"
 
 export const PSIONIC_QWEN4_TEE_MODEL = "confidential/psionic-qwen4"
 export const PSIONIC_QWEN4_TPU_MODEL = "psionic-qwen4"
@@ -25,6 +27,58 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     badge: "Cloud TPU · 1M"
   }
 ]
+
+/**
+ * Returns ONLY the hosted model IDs backed by at least one currently online node in the live
+ * `/api/status/snapshot`. Never exposes unconfigured or offline planes in the model picker.
+ */
+export const computeReadyHostedModelIds = (snapshot: StatusSnapshot): ReadonlyArray<string> => {
+  const onlineDevices = snapshot.devices.filter((d) => d.online)
+  const ready: Array<string> = []
+
+  const hasQwen4Tee = onlineDevices.some(
+    (d) =>
+      (d.modelFamily === "qwen4" || d.modelFamily === null) &&
+      (d.plane === 1 || d.privacyTier === "tee")
+  )
+  if (hasQwen4Tee) {
+    ready.push(PSIONIC_QWEN4_TEE_MODEL)
+  }
+
+  const hasQwen4Tpu = onlineDevices.some(
+    (d) => (d.modelFamily === "qwen4" || d.modelFamily === null) && d.plane === 2
+  )
+  if (hasQwen4Tpu) {
+    ready.push(PSIONIC_QWEN4_TPU_MODEL)
+  }
+
+  return ready
+}
+
+export const resolveReadyHostedModels = (
+  readyIds: ReadonlyArray<string> | null
+): ReadonlyArray<OAModelOption> => {
+  if (readyIds === null) return []
+  const allowed = new Set(readyIds)
+  return HOSTED_QWEN4_MODELS.filter((m) => allowed.has(m.id))
+}
+
+export const fetchReadyHostedModelIds = (): Effect.Effect<ReadonlyArray<string>> =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      if (typeof fetch !== "function") return []
+      const res = await fetch("/api/status/snapshot?window=live", {
+        headers: { accept: "application/json" },
+        signal
+      })
+      if (!res.ok) return []
+      const body: unknown = await res.json()
+      const decoded = Schema.decodeUnknownOption(StatusSnapshotSchema)(body)
+      if (decoded._tag === "None") return []
+      return computeReadyHostedModelIds(decoded.value)
+    },
+    catch: () => []
+  }).pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>))
 
 export const PROJECT_VISIBILITY_OPTIONS = [
   { value: "private", label: "Private" },
