@@ -51,9 +51,12 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     ).toBe(true)
   })
 
-  it("bypasses auth, static assets, and webhooks while gating /status, blog, docs, marketing, and app routes", () => {
+  it("bypasses auth, JWKS/OIDC discovery, static assets, and webhooks while gating /status, blog, docs, marketing, and app routes", () => {
     expect(isPrereleaseBypassPath("/login")).toBe(true)
     expect(isPrereleaseBypassPath("/api/auth/workos/start")).toBe(true)
+    expect(isPrereleaseBypassPath("/.well-known/jwks.json")).toBe(true)
+    expect(isPrereleaseBypassPath("/.well-known/openid-configuration")).toBe(true)
+    expect(isPrereleaseBypassPath("/.well-known/oauth-authorization-server")).toBe(true)
     expect(isPrereleaseBypassPath("/assets/index.js")).toBe(true)
     expect(isPrereleaseBypassPath("/fonts/inter.woff2")).toBe(true)
 

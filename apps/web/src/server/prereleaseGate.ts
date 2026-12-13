@@ -110,7 +110,10 @@ export const isPrereleaseBypassPath = (pathname: string): boolean => {
     pathname === "/login" ||
     pathname === "/login/" ||
     pathname.startsWith("/api/auth/") ||
-    pathname.startsWith("/auth/")
+    pathname.startsWith("/auth/") ||
+    pathname === "/.well-known/jwks.json" ||
+    pathname === "/.well-known/openid-configuration" ||
+    pathname === "/.well-known/oauth-authorization-server"
   ) {
     return true
   }

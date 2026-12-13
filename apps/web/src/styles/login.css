@@ -15,6 +15,56 @@
   overscroll-behavior: none;
 }
 
+.lw-auth-root .oa-auth-brand-tile {
+  background: var(--oa-surface-1);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.lw-auth-root .oa-input-container.lw-input,
+.lw-page .oa-input-container.lw-input {
+  background-color: var(--oa-surface-1);
+  --input-outline-border-color: rgba(255, 255, 255, 0.22);
+  --input-outline-border-color-hover: rgba(255, 255, 255, 0.34);
+  --input-outline-border-color-focus: rgba(255, 255, 255, 0.56);
+  --input-placeholder-color: var(--oa-ink-body);
+}
+
+.lw-auth-root .oa-input-container.lw-input input::placeholder,
+.lw-page .oa-input-container.lw-input input::placeholder {
+  color: var(--oa-ink-body);
+  opacity: 1;
+}
+
+.lw-auth-root .oa-btn.lw-oauth-btn,
+.lw-auth-root .oa-btn.lw-secondary-btn,
+.lw-page .oa-btn.lw-oauth-btn,
+.lw-page .oa-btn.lw-secondary-btn {
+  --button-background-color: var(--oa-surface-1);
+  --button-background-color-hover: var(--oa-surface-2);
+  --button-background-color-active: var(--oa-surface-3);
+  --button-border-color: rgba(255, 255, 255, 0.22);
+  --button-border-color-hover: rgba(255, 255, 255, 0.36);
+  --button-text-color: var(--oa-ink-primary);
+  --button-text-color-hover: var(--oa-ink-primary);
+}
+
+.lw-auth-root .oa-auth-divider-line {
+  background: var(--oa-hairline-strong);
+}
+
+.lw-auth-root .oa-auth-divider-label {
+  color: var(--oa-ink-body);
+}
+
+.lw-auth-root .oa-auth-footer {
+  color: var(--oa-ink-body);
+}
+
+.lw-auth-root .oa-auth-footer a {
+  color: var(--oa-ink-body);
+  text-decoration-color: rgba(255, 255, 255, 0.28);
+}
+
 .lw-auth-root .oa-btn-inner {
   justify-content: center;
   gap: 8px;
