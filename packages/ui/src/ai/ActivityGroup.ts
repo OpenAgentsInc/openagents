@@ -1253,7 +1253,13 @@ const isTestCommand = (command: string): boolean =>
   /\b(test|tests|vitest|jest|pytest|check)\b/i.test(command)
 
 const summarizeSingleItem = (item: ActivityItem): string => {
-  if (item.kind === "thought" || item.kind === "said") {
+  if (item.kind === "thought") {
+    if (item.running === true) {
+      return (item.text ?? "").replace(/\s+/g, " ").trim()
+    }
+    return summarizeThoughtLine(item.text ?? "")
+  }
+  if (item.kind === "said") {
     return summarizeThoughtLine(item.text ?? "")
   }
   const row = classifyActivityItem(item)
@@ -1464,10 +1470,15 @@ export const ActivityGroup = Html.component({
         rawSummary.length > 0 && rawSummary.toLowerCase() !== title.toLowerCase()
           ? rawSummary
           : ""
+      const isStreamingThought =
+        entry.kind === "single" &&
+        entry.item.kind === "thought" &&
+        entry.item.running === true
       return {
         id,
         title,
         ...(summary.length > 0 ? { summary } : {}),
+        ...(isStreamingThought && summary.length > 0 ? { summaryTailScroll: true } : {}),
         state: activityStepState(entry),
         agent,
         details: details(entry),

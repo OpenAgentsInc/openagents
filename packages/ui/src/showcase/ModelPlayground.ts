@@ -5,6 +5,7 @@ import { CopyButton } from "../Button.ts"
 import { CodeBlock } from "../CodeBlock.ts"
 import { Icon, type IconName } from "../Icon.ts"
 import { MarkdownView } from "../Markdown.ts"
+import { Reasoning } from "../ai/Reasoning.ts"
 import { RingGlyph } from "../RingGlyph.ts"
 import { SegmentedControl } from "../SegmentedControl.ts"
 import { Select } from "../Select.ts"
@@ -747,19 +748,13 @@ export const ModelPlaygroundView = <Msg>(
                       )
                     : null,
                   hasThinking
-                    ? h.details
-                        .class("oa-pg-thinking")
-                        .attrs({
-                          open: turnStreaming && turn.text.length === 0 ? "" : undefined
-                        })
-                        .children(
-                          h.summary.class("oa-pg-thinking-toggle").children(
-                            turnStreaming && turn.text.length === 0
-                              ? "Reasoning…"
-                              : "Reasoning trace"
-                          ),
-                          h.p.class("oa-pg-thinking-body").children(turn.thinking ?? "")
-                        )
+                    ? Reasoning(h, {
+                        key: `pg-reasoning-${turn.id}`,
+                        props: {
+                          text: turn.thinking ?? "",
+                          streaming: turnStreaming && turn.text.length === 0
+                        }
+                      })
                     : null,
                   turn.role === "user" && turn.attachments && turn.attachments.length > 0
                     ? h.div.class("oa-pg-turn-attachments").children(

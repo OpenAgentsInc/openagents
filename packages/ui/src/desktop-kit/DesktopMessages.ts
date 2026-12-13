@@ -36,8 +36,10 @@ export interface DesktopThinkingDisclosureOptions<Msg> {
 export const DesktopThinkingDisclosure = <Msg>(
   h: Html.H<Msg>,
   options: DesktopThinkingDisclosureOptions<Msg>
-) =>
-  h.div
+) => {
+  const tickerText = options.content.replace(/\s+/g, " ").trim()
+  const showTicker = options.streaming === true && !options.open && tickerText.length > 0
+  return h.div
     .class("dk-turn-step")
     .attrs({
       "data-open": options.open ? "true" : "false",
@@ -59,6 +61,18 @@ export const DesktopThinkingDisclosure = <Msg>(
                 Icon(h, { name: "brain", size: 14 }),
                 h.span(options.summary)
               ),
+          showTicker
+            ? h.span
+                .attrs({
+                  "data-slot": "reasoning-ticker",
+                  "aria-hidden": "true"
+                })
+                .children(
+                  h.span
+                    .attrs({ "data-slot": "reasoning-ticker-track" })
+                    .children(tickerText)
+                )
+            : null,
           Icon(h, { name: options.open ? "chevron-down" : "chevron-right", size: 14 })
         ),
       h.div.class("dk-turn-step-body-wrap").children(
@@ -67,6 +81,7 @@ export const DesktopThinkingDisclosure = <Msg>(
         )
       )
     )
+}
 
 export interface DesktopToolCallDisclosureOptions<Msg> {
   readonly id: string

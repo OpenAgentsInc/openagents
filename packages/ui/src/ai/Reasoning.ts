@@ -27,11 +27,15 @@ const ReasoningMessage = UiSchema.TaggedEnum({
   Toggled: { open: Schema.Boolean }
 })
 
+export const formatReasoningTickerText = (raw: string): string =>
+  raw.replace(/\s+/g, " ").trim()
+
 /**
- * shadcn AI Elements `Reasoning` (Base):
- * Opens with a subtle shimmer line ("Thinking") while streaming and auto-collapses
- * to a compact "Thought" line once finished, unless the user explicitly toggled it.
- * Renders reasoning as clean formatted Markdown along the 1px vertical Trace rail.
+ * OpenAgents `Reasoning` disclosure:
+ * Stays collapsed by default as soon as thinking tokens arrive, streaming the
+ * latest reasoning inline on a single horizontal line to the right of "Thinking"
+ * (pinned to the tail so older text scrolls left as new tokens arrive).
+ * Clicking expands the full formatted Markdown reasoning trace along the Trace rail.
  */
 export const Reasoning = Html.component({
   name: "Reasoning",
@@ -48,8 +52,10 @@ export const Reasoning = Html.component({
   view: (h, model) => {
     const props = h.props
     const running = props.streaming
-    const open = model.userOpen !== null ? model.userOpen : running
+    const open = model.userOpen !== null ? model.userOpen : (props.defaultOpen ?? false)
     const title = running ? "Thinking" : "Thought"
+    const tickerText = formatReasoningTickerText(props.text)
+    const showTicker = running && !open && tickerText.length > 0
     const duration =
       !running && props.durationSeconds !== undefined && props.durationSeconds > 0
         ? `${props.durationSeconds}s`
@@ -64,11 +70,24 @@ export const Reasoning = Html.component({
           spin: running
         }),
         TraceTitle(h, title),
+        showTicker
+          ? h.span
+              .attrs({
+                "data-slot": "reasoning-ticker",
+                "data-testid": "ai-reasoning-ticker",
+                "aria-hidden": "true"
+              })
+              .children(
+                h.span
+                  .attrs({ "data-slot": "reasoning-ticker-track" })
+                  .children(tickerText)
+              )
+          : null,
         duration ? TraceDescription(h, duration) : null
       ]
     })
 
-    if (props.text.trim().length === 0) {
+    if (tickerText.length === 0) {
       return Trace(h).children(line)
     }
 

@@ -43,6 +43,8 @@ export interface RailStep<Msg> {
   readonly content?: string | undefined
   /** Linear form: optional one-line summary shown beside the title. It truncates. */
   readonly summary?: string | undefined
+  /** When true and collapsed, pins the summary to its tail so new streaming tokens scroll left on one line. */
+  readonly summaryTailScroll?: boolean | undefined
   /** The step is a subagent's work. Its ring is ice blue unless it failed or waits on you. */
   readonly agent?: boolean | undefined
   /** Layer 1: tool output, a diff or a log. Mono is allowed inside it only. */
@@ -176,11 +178,23 @@ export const ExecutionRail = <Msg>(
           .class(hasSummary ? "oa-rail-title oa-rail-title-label" : "oa-rail-title")
           .attrs(hasSummary ? { "data-testid": `${prefix}-title-${item.id}` } : {})
           .children(item.title),
-        hasSummary
-          ? h.span
-            .class("oa-rail-summary")
-            .attrs({ "data-testid": `${prefix}-summary-${item.id}` })
-            .children(item.summary!.trim())
+        hasSummary && !(item.summaryTailScroll === true && expanded)
+          ? item.summaryTailScroll === true
+            ? h.span
+              .class("oa-rail-summary")
+              .attrs({
+                "data-slot": "reasoning-ticker",
+                "data-testid": `${prefix}-summary-${item.id}`
+              })
+              .children(
+                h.span
+                  .attrs({ "data-slot": "reasoning-ticker-track" })
+                  .children(item.summary!.trim())
+              )
+            : h.span
+              .class("oa-rail-summary")
+              .attrs({ "data-testid": `${prefix}-summary-${item.id}` })
+              .children(item.summary!.trim())
           : null
       ]
     const toggle = options.onToggle

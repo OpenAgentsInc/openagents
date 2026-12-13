@@ -58,6 +58,7 @@ const DashboardTurnSchema = Schema.Struct({
   role: Schema.Literals(["user", "assistant"]),
   text: Schema.String,
   reasoning: Schema.String,
+  reasoningActive: Schema.optional(Schema.Boolean),
   toolCalls: Schema.Array(DashboardToolCallSchema),
   streaming: Schema.Boolean,
   error: Schema.optional(Schema.String),
@@ -656,13 +657,22 @@ export const DashboardPage = Html.component({
       const nextMessages = updateAssistantTurn(
         $.model.messages,
         $.model.activeAssistantId,
-        (turn) => ({
-          ...turn,
-          text: msg.content !== undefined ? turn.text + msg.content : turn.text,
-          reasoning: msg.reasoning !== undefined ? turn.reasoning + msg.reasoning : turn.reasoning,
-          ...(msg.ttftMs !== undefined ? { ttftMs: msg.ttftMs } : {}),
-          ...(msg.tokensPerSec !== undefined ? { tokensPerSec: msg.tokensPerSec } : {})
-        })
+        (turn) => {
+          const hasNewReasoning = msg.reasoning !== undefined && msg.reasoning.length > 0
+          const hasNewContent = msg.content !== undefined && msg.content.length > 0
+          return {
+            ...turn,
+            text: msg.content !== undefined ? turn.text + msg.content : turn.text,
+            reasoning: msg.reasoning !== undefined ? turn.reasoning + msg.reasoning : turn.reasoning,
+            reasoningActive: hasNewContent
+              ? false
+              : hasNewReasoning
+                ? true
+                : (turn.reasoningActive ?? false),
+            ...(msg.ttftMs !== undefined ? { ttftMs: msg.ttftMs } : {}),
+            ...(msg.tokensPerSec !== undefined ? { tokensPerSec: msg.tokensPerSec } : {})
+          }
+        }
       )
       return $.evolve({ messages: nextMessages }).run(
         ScrollDashboardThreadCommand.make({ force: false })
@@ -692,7 +702,7 @@ export const DashboardPage = Html.component({
                   expanded: false
                 }
               ]
-          return { ...turn, toolCalls: nextCalls }
+          return { ...turn, reasoningActive: false, toolCalls: nextCalls }
         }
       )
       return $.evolve({ messages: nextMessages }).run(
@@ -731,6 +741,7 @@ export const DashboardPage = Html.component({
         messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
           ...turn,
           streaming: false,
+          reasoningActive: false,
           tee: msg.tee,
           ...(msg.planeLabel !== undefined ? { planeLabel: msg.planeLabel } : {}),
           ...(msg.ttftMs !== undefined ? { ttftMs: msg.ttftMs } : {}),
@@ -746,6 +757,7 @@ export const DashboardPage = Html.component({
         messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
           ...turn,
           streaming: false,
+          reasoningActive: false,
           error: msg.message,
           ...(msg.actionLabel !== undefined ? { actionLabel: msg.actionLabel } : {}),
           ...(msg.actionHref !== undefined ? { actionHref: msg.actionHref } : {})
@@ -835,8 +847,7 @@ export const DashboardPage = Html.component({
                         key: `dash-reasoning-${turn.id}`,
                         props: {
                           text: turn.reasoning,
-                          streaming:
-                            turn.streaming && turn.text.length === 0 && turn.toolCalls.length === 0
+                          streaming: turn.streaming && turn.reasoningActive === true
                         }
                       })
                     : null,

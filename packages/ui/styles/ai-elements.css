@@ -280,6 +280,56 @@
   border-left-color: var(--oa-hairline);
 }
 
+/* Single-line live tail-pinned reasoning ticker beside "Thinking" */
+[data-slot="trace-collapsible-trigger"]:has([data-slot="reasoning-ticker"]) {
+  width: 100%;
+}
+
+[data-slot="trace-line"]:has([data-slot="reasoning-ticker"]) {
+  width: 100%;
+  flex: 1 1 auto;
+}
+
+[data-slot="trace-line"]:has([data-slot="reasoning-ticker"]) [data-slot="trace-title"] {
+  flex-shrink: 0;
+}
+
+[data-slot="reasoning-ticker"] {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  align-items: center;
+  justify-content: flex-end;
+  padding-left: 4px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  font-weight: 400;
+  color: var(--oa-ink-muted);
+}
+
+[data-slot="reasoning-ticker-track"] {
+  flex: 0 0 auto;
+  min-width: 100%;
+  white-space: nowrap;
+  text-align: left;
+}
+
+.oa-rail-summary[data-slot="reasoning-ticker"] {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  justify-content: flex-end;
+  overflow: hidden;
+  text-overflow: clip;
+  white-space: nowrap;
+}
+
+.dk-turn-step-trigger:has([data-slot="reasoning-ticker"]) {
+  width: 100%;
+}
+
 /* Reasoning prose inside TraceCollapsibleContent */
 .oa-reasoning-prose.oa-markdown {
   font-size: 0.8125rem;

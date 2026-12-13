@@ -1409,23 +1409,6 @@
     color: var(--oa-ink-muted);
     font-variant-numeric: tabular-nums;
   }
-  .oa-pg-thinking {
-    border-left: 1px solid var(--oa-hairline-strong);
-    padding-left: 12px;
-    color: var(--oa-ink-muted);
-    font-size: var(--text-micro);
-    line-height: 18px;
-  }
-  .oa-pg-thinking-toggle {
-    cursor: pointer;
-    color: var(--oa-ink-muted);
-    user-select: none;
-  }
-  .oa-pg-thinking-body {
-    margin: 6px 0 0;
-    color: var(--oa-ink-muted);
-    white-space: pre-wrap;
-  }
   .oa-pg-turn-text {
     color: var(--oa-ink-body);
     font-size: 14px;
