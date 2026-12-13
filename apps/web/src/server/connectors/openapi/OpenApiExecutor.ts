@@ -6,6 +6,12 @@ import {
   type CompiledOpenApiOperation,
   type OpenApiParameterDefaults
 } from "./OpenApiCompiler.ts"
+import {
+  isLoopbackHost,
+  isPrivateOrMetadataHost,
+  scrubCredentialHandles
+} from "../SealedCredentialHandles.ts"
+export { isLoopbackHost, isPrivateOrMetadataHost } from "../SealedCredentialHandles.ts"
 
 /**
  * Pure Effect v4 OpenAPI Operation HTTP Executor.
@@ -69,44 +75,6 @@ const DEFAULT_MAX_RESPONSE_BYTES = 512 * 1024
 
 const isRecord = (v: unknown): v is Record<string, unknown> =>
   typeof v === "object" && v !== null && !Array.isArray(v)
-
-export const isLoopbackHost = (hostname: string): boolean => {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "")
-  return (
-    lower === "localhost" ||
-    lower === "::1" ||
-    lower === "0.0.0.0" ||
-    lower.startsWith("127.")
-  )
-}
-
-export const isPrivateOrMetadataHost = (hostname: string): boolean => {
-  const lower = hostname.toLowerCase().replace(/^\[|\]$/g, "")
-  if (
-    lower === "metadata.google.internal" ||
-    lower === "metadata.goog" ||
-    lower === "169.254.169.254" ||
-    lower.endsWith(".internal") ||
-    lower.endsWith(".local")
-  ) {
-    return true
-  }
-  const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(lower)
-  if (ipv4) {
-    const a = Number(ipv4[1])
-    const b = Number(ipv4[2])
-    if (a === 10) return true
-    if (a === 172 && b >= 16 && b <= 31) return true
-    if (a === 192 && b === 168) return true
-    if (a === 169 && b === 254) return true
-    if (a === 100 && b >= 64 && b <= 127) return true
-    if (a === 0) return true
-  }
-  if (lower.startsWith("fc") || lower.startsWith("fd") || lower.startsWith("fe80:")) {
-    return true
-  }
-  return false
-}
 
 export const validateOutboundTargetUrl = (
   rawUrl: string,
@@ -361,7 +329,9 @@ export const executeOpenApiOperation = (
         new OpenApiExecutionError({
           code: "upstream_error",
           status: 502,
-          message: `Upstream request failed for '${operation.name}': ${err instanceof Error ? err.message : String(err)}`,
+          message: scrubCredentialHandles(
+            `Upstream request failed for '${operation.name}': ${err instanceof Error ? err.message : String(err)}`
+          ),
           retryable: operation.readOnlyHint,
           ...(provider ? { provider } : {})
         })
@@ -422,7 +392,7 @@ export const executeOpenApiOperation = (
       const preview =
         mediaKind === "binary"
           ? `[binary ${contentType}, ${rawBytes.byteLength} bytes]`
-          : new TextDecoder().decode(boundedBytes).slice(0, 400).trim()
+          : scrubCredentialHandles(new TextDecoder().decode(boundedBytes).slice(0, 400).trim())
       if (response.status === 401) {
         return yield* Effect.fail(
           new OpenApiExecutionError({

@@ -6,6 +6,17 @@ import type {
   ScopedOAuthProviderKind
 } from "@openagentsinc/shared/scoped-connectors.ts"
 import {
+  buildProviderVaultKeyRingFromEnv,
+  type ProviderVaultKeyRing
+} from "../../ProviderVaultCrypto.ts"
+import type { CredentialPlacement } from "../CredentialPlacement.ts"
+import {
+  deriveCredentialHandleKey,
+  sealAuthInjection,
+  sealDeclaredPlacements,
+  wrapHttpClientWithSealedCredentials
+} from "../SealedCredentialHandles.ts"
+import {
   compileOpenApiSpec,
   filterOperationsForAccessMode,
   type CompiledOpenApiOperation,
@@ -354,6 +365,8 @@ export interface CustomOpenApiConnectorInput {
   readonly allowedHosts?: ReadonlyArray<string> | undefined
   readonly allowLoopback?: boolean | undefined
   readonly auth?: OpenApiAuthInjection | undefined
+  readonly placements?: ReadonlyArray<CredentialPlacement> | undefined
+  readonly secretFields?: Readonly<Record<string, string>> | undefined
   readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly parameterDefaults?: OpenApiParameterDefaults | undefined
   readonly includePaths?: ReadonlyArray<string> | undefined
@@ -371,6 +384,8 @@ export interface RegisteredCustomOpenApiConnector {
   readonly allowedHosts: ReadonlyArray<string>
   readonly allowLoopback: boolean
   readonly auth?: OpenApiAuthInjection | undefined
+  readonly placements?: ReadonlyArray<CredentialPlacement> | undefined
+  readonly secretFields?: Readonly<Record<string, string>> | undefined
   readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly parameterDefaults?: OpenApiParameterDefaults | undefined
 }
@@ -429,16 +444,37 @@ export class OpenApiConnectorRegistry extends Context.Service<
 >()("openagents/connectors/OpenApiConnectorRegistry") {
   static readonly make = (options?: {
     readonly httpClient?: HttpClient.HttpClient | undefined
+    readonly keyRing?: ProviderVaultKeyRing | undefined
   }): OpenApiConnectorRegistryApi => {
     const builtinCache = new Map<ScopedOAuthProviderKind, CompiledOpenApiSpec>()
     const customByAccount = new Map<string, Map<string, RegisteredCustomOpenApiConnector>>()
+    const resolvedKeyRing = options?.keyRing ?? buildProviderVaultKeyRingFromEnv()
+    let cachedHandleKey: CryptoKey | undefined
 
-    const runWithClient = <A, E>(
-      eff: Effect.Effect<A, E, HttpClient.HttpClient>
+    const getHandleKey = (): Effect.Effect<CryptoKey> =>
+      cachedHandleKey
+        ? Effect.succeed(cachedHandleKey)
+        : deriveCredentialHandleKey(resolvedKeyRing).pipe(
+            Effect.tap((k) => Effect.sync(() => { cachedHandleKey = k }))
+          )
+
+    const runWithSealedClient = <A, E>(
+      allowLoopback: boolean,
+      eff: (handleKey: CryptoKey) => Effect.Effect<A, E, HttpClient.HttpClient>
     ): Effect.Effect<A, E> =>
-      options?.httpClient
-        ? eff.pipe(Effect.provideService(HttpClient.HttpClient, options.httpClient))
-        : eff.pipe(Effect.provide(FetchHttpClient.layer))
+      Effect.gen(function*() {
+        const handleKey = yield* getHandleKey()
+        const innerClient = options?.httpClient
+          ? options.httpClient
+          : yield* Effect.provide(HttpClient.HttpClient, FetchHttpClient.layer)
+        const sealedClient = wrapHttpClientWithSealedCredentials(innerClient, {
+          key: handleKey,
+          allowLoopback
+        })
+        return yield* eff(handleKey).pipe(
+          Effect.provideService(HttpClient.HttpClient, sealedClient)
+        )
+      })
 
     const getBuiltinSpec = (
       provider: ScopedOAuthProviderKind
@@ -486,6 +522,8 @@ export class OpenApiConnectorRegistry extends Context.Service<
                 : derivedHost,
             allowLoopback: input.allowLoopback === true,
             ...(input.auth ? { auth: input.auth } : {}),
+            ...(input.placements ? { placements: input.placements } : {}),
+            ...(input.secretFields ? { secretFields: input.secretFields } : {}),
             ...(input.extraHeaders ? { extraHeaders: input.extraHeaders } : {}),
             ...(input.parameterDefaults ? { parameterDefaults: input.parameterDefaults } : {})
           }
@@ -585,18 +623,60 @@ export class OpenApiConnectorRegistry extends Context.Service<
               })
             )
           }
-          return yield* runWithClient(
-            executeOpenApiOperation({
-              baseUrl: entry.spec.baseUrl,
-              operation: op,
-              input,
-              accessMode: entry.accessMode,
-              provider: entry.alias,
-              parameterDefaults: entry.parameterDefaults,
-              auth: entry.auth,
-              extraHeaders: entry.extraHeaders,
-              allowedHosts: entry.allowedHosts,
-              allowLoopback: entry.allowLoopback
+          return yield* runWithSealedClient(entry.allowLoopback, (handleKey) =>
+            Effect.gen(function*() {
+              let sealedAuth: OpenApiAuthInjection | undefined
+              if (entry.placements && entry.secretFields) {
+                sealedAuth = yield* sealDeclaredPlacements(handleKey, {
+                  connectorId: entry.id,
+                  connectionId: entry.id,
+                  provider: entry.alias,
+                  allowedHosts: entry.allowedHosts,
+                  placements: entry.placements,
+                  fields: entry.secretFields
+                }).pipe(
+                  Effect.mapError((err) =>
+                    new OpenApiExecutionError({
+                      code: "network_refused",
+                      status: 403,
+                      message: err.message,
+                      retryable: false,
+                      provider: entry.alias
+                    })
+                  )
+                )
+              } else if (entry.auth) {
+                sealedAuth = yield* sealAuthInjection(handleKey, {
+                  connectorId: entry.id,
+                  connectionId: entry.id,
+                  provider: entry.alias,
+                  allowedHosts: entry.allowedHosts,
+                  headers: entry.auth.headers,
+                  query: entry.auth.query
+                }).pipe(
+                  Effect.mapError((err) =>
+                    new OpenApiExecutionError({
+                      code: "network_refused",
+                      status: 403,
+                      message: err.message,
+                      retryable: false,
+                      provider: entry.alias
+                    })
+                  )
+                )
+              }
+              return yield* executeOpenApiOperation({
+                baseUrl: entry.spec.baseUrl,
+                operation: op,
+                input,
+                accessMode: entry.accessMode,
+                provider: entry.alias,
+                parameterDefaults: entry.parameterDefaults,
+                auth: sealedAuth,
+                extraHeaders: entry.extraHeaders,
+                allowedHosts: entry.allowedHosts,
+                allowLoopback: entry.allowLoopback
+              })
             })
           )
         }),
@@ -635,21 +715,46 @@ export class OpenApiConnectorRegistry extends Context.Service<
               })
             )
           }
-          return yield* runWithClient(
-            executeOpenApiOperation({
-              baseUrl: baseUrlOverride ?? spec.baseUrl,
-              operation: op,
-              input,
-              accessMode: mount.accessMode,
-              provider: mount.provider,
-              auth: {
-                headers: {
-                  authorization: `Bearer ${accessToken}`
+          const targetBaseUrl = baseUrlOverride ?? spec.baseUrl
+          const targetHosts = allowLoopback
+            ? (() => {
+                try {
+                  return [new URL(targetBaseUrl).hostname.toLowerCase()]
+                } catch {
+                  return cfg.allowedHosts
                 }
-              },
-              extraHeaders: cfg.extraHeaders,
-              allowedHosts: allowLoopback ? undefined : cfg.allowedHosts,
-              allowLoopback: allowLoopback === true
+              })()
+            : cfg.allowedHosts
+          return yield* runWithSealedClient(allowLoopback === true, (handleKey) =>
+            Effect.gen(function*() {
+              const sealedAuth = yield* sealAuthInjection(handleKey, {
+                connectorId: mount.mountId,
+                connectionId: mount.connectionId,
+                provider: mount.provider,
+                allowedHosts: targetHosts,
+                headers: { authorization: `Bearer ${accessToken}` }
+              }).pipe(
+                Effect.mapError((err) =>
+                  new OpenApiExecutionError({
+                    code: "network_refused",
+                    status: 403,
+                    message: err.message,
+                    retryable: false,
+                    provider: mount.provider
+                  })
+                )
+              )
+              return yield* executeOpenApiOperation({
+                baseUrl: targetBaseUrl,
+                operation: op,
+                input,
+                accessMode: mount.accessMode,
+                provider: mount.provider,
+                auth: sealedAuth,
+                extraHeaders: cfg.extraHeaders,
+                allowedHosts: allowLoopback ? undefined : cfg.allowedHosts,
+                allowLoopback: allowLoopback === true
+              })
             })
           )
         })
