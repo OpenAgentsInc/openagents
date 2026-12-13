@@ -919,9 +919,25 @@ export class Auth extends Context.Service<Auth, {
 
           // 3. Cryptographically verified NIP-98 Nostr HTTP auth (BIP-340 Schnorr + ±60s skew + replay protection)
           if (authHeader && authHeader.startsWith("Nostr ")) {
+            let expectedNip98Url = requestUrl
+            if (requestUrl !== undefined && requestUrl.startsWith("/")) {
+              const fwdHost = headers["x-forwarded-host"]?.split(",")[0]?.trim()
+              const host = fwdHost || headers["host"]?.trim()
+              if (host && host.length > 0) {
+                const fwdProto = headers["x-forwarded-proto"]?.split(",")[0]?.trim()
+                const isLocal =
+                  host.startsWith("127.0.0.1") ||
+                  host.startsWith("localhost") ||
+                  host.startsWith("[::1]")
+                const proto = fwdProto || (isLocal ? "http" : "https")
+                expectedNip98Url = `${proto}://${host}${requestUrl}`
+              } else {
+                expectedNip98Url = undefined
+              }
+            }
             const nip98 = verifyNip98AuthHeader(authHeader, {
               expectedMethod: method,
-              expectedUrl: requestUrl,
+              expectedUrl: expectedNip98Url,
               replayCache: nip98ReplayCache
             })
             if (nip98 !== null) {

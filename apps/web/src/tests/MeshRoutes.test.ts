@@ -31,7 +31,7 @@ import {
   type TassadarRolloutLease,
   type TassadarRolloutSubmitResult
 } from "../server/lib/tassadarTraceFactory.ts"
-import { generateNostrKeypair } from "@openagentsinc/shared/nip-schnorr.ts"
+import { generateNostrKeypair, signNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { makeInferenceRoutes, resetInferenceTokenCacheForTests } from "../server/routes/inferenceRoutes.ts"
 import { MeshRoutes } from "../server/routes/meshRoutes.ts"
 import { SwarmXpRewardsService } from "../server/SwarmXpRewardsService.ts"
@@ -1628,6 +1628,45 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(submitted.bestPositiveRolloutId).toBe("mr-2")
           expect(submitted.manifest?.readyForDilocoOO16).toBe(true)
           assertUsdOnlyPayload(submitted)
+
+          // 5. Verify NIP-98 Nostr HTTP auth against relative req.url in MeshRoutes (Vercel/Web Handler path)
+          const nip98Worker = generateNostrKeypair()
+          const nip98Ev = signNostrEvent(
+            {
+              created_at: Math.floor(Date.now() / 1000),
+              kind: 27235,
+              tags: [
+                ["u", "https://openagents.com/api/mesh/v1/rollouts/lease"],
+                ["method", "POST"]
+              ],
+              content: ""
+            },
+            nip98Worker.privateKeyHex
+          )
+          const nip98Auth = `Nostr ${Buffer.from(JSON.stringify(nip98Ev), "utf8").toString("base64")}`
+          const nip98LeaseRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("https://openagents.com/api/mesh/v1/rollouts/lease", {
+                method: "POST",
+                headers: {
+                  authorization: nip98Auth,
+                  "x-forwarded-host": "openagents.com",
+                  "x-forwarded-proto": "https",
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  workerDeviceId: "nip98-pylon-1",
+                  workerPubkey: nip98Worker.pubkeyHex,
+                  parentModelMerkleRoot: mmr,
+                  groupSize: 4,
+                  oracleKind: "vitest",
+                  programHash: "33".repeat(32),
+                  promptHash: "44".repeat(32)
+                })
+              })
+            )
+          )
+          expect(nip98LeaseRes.status).toBe(201)
         } finally {
           yield* Effect.promise(() => harness.dispose())
         }
