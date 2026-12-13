@@ -17,6 +17,10 @@ import {
   buildAgentPlaybookMd,
   buildAgentsMd
 } from "./AgentOnboardingDocs.ts"
+import {
+  buildGatewayLlmsFullTxt,
+  GATEWAY_INTEGRATION_GUIDES
+} from "./lib/gatewayIntegrationGuides.ts"
 import { buildImportMd } from "./agentImportSkillDoc.ts"
 import {
   checkContactRateLimit,
@@ -488,8 +492,19 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
       )
     }
     yield* registerTextRoute("/llms.txt", "text/plain; charset=utf-8", buildLlmsTxt)
+    yield* registerTextRoute("/llms-full.txt", "text/plain; charset=utf-8", buildGatewayLlmsFullTxt)
     yield* registerTextRoute("/docs/llms.txt", "text/plain; charset=utf-8", buildDocsLlmsTxt)
     yield* registerTextRoute("/api/llms.txt", "text/plain; charset=utf-8", buildApiLlmsTxt)
+    for (const guide of GATEWAY_INTEGRATION_GUIDES) {
+      yield* registerTextRoute(
+        guide.path,
+        "text/markdown; charset=utf-8",
+        (o) => guide.render(o),
+        (o) => ({
+          link: `<${o}${guide.path}>; rel="canonical", <${o}/llms-full.txt>; rel="up"; type="text/plain"`
+        })
+      )
+    }
     yield* registerTextRoute("/index.md", "text/markdown; charset=utf-8", buildHomeMarkdown, (o) => ({
       link: buildLinkHeader(o, "/"),
       vary: "Accept"

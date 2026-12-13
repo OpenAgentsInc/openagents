@@ -609,8 +609,17 @@ export const AGENT_READY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthSco
   "GET /schemamap.xml": "public",
   "GET /feeds/pages.jsonl": "public",
   "GET /llms.txt": "public",
+  "GET /llms-full.txt": "public",
   "GET /docs/llms.txt": "public",
   "GET /api/llms.txt": "public",
+  "GET /docs/integrations/claude-code.md": "public",
+  "GET /docs/integrations/codex.md": "public",
+  "GET /docs/integrations/cursor.md": "public",
+  "GET /docs/integrations/cline.md": "public",
+  "GET /docs/integrations/roo-code.md": "public",
+  "GET /docs/integrations/opencode.md": "public",
+  "GET /docs/integrations/openai-node.md": "public",
+  "GET /docs/integrations/openai-python.md": "public",
   "GET /index.md": "public",
   "GET /auth.md": "public",
   "GET /import.md": "public",
@@ -1427,6 +1436,143 @@ export const STATIC_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> 
 }
 
 /**
+ * Static route authorization policy specs for `src/server/routes/gatewayV1Routes.ts`
+ * (`https://openagents.com/api/v1` Discount Inference Gateway — `#14712`, `GW-01..GW-07`).
+ */
+export const GATEWAY_V1_ROUTE_AUTH_SPECS = {
+  listModels: {
+    method: "GET",
+    path: "/api/v1/models",
+    authScope: "public",
+    summary: "List live OpenAgents inference models, USD pricing, reference list discounts, ZDR, and Merkle roots"
+  },
+  listPublicModels: {
+    method: "GET",
+    path: "/api/public/models",
+    authScope: "public",
+    summary: "Unauthenticated public model catalog alias with SHA-256 pricing_version"
+  },
+  pricingChanges: {
+    method: "GET",
+    path: "/api/v1/pricing/changes",
+    authScope: "authenticated",
+    summary: "Poll idempotent RFC 3339 pricing change feed for OpenAgents catalog models"
+  },
+  modelSupply: {
+    method: "GET",
+    path: "/api/v1/models/supply",
+    authScope: "authenticated",
+    summary: "Preflight supply count under price ceiling, ZDR, quantization, and prompt-cache filters"
+  },
+  openApiSpec: {
+    method: "GET",
+    path: "/api/v1/openapi.json",
+    authScope: "public",
+    summary: "Serve OpenAPI 3.1 machine-readable specification for https://openagents.com/api/v1"
+  },
+  accountBalance: {
+    method: "GET",
+    path: "/api/v1/account/balance",
+    authScope: "authenticated",
+    summary: "Read prepaid USD balance, available balance, reserved holds, and auto-recharge status"
+  },
+  getAutoRecharge: {
+    method: "GET",
+    path: "/api/v1/account/auto-recharge",
+    authScope: "authenticated",
+    summary: "Read account USD prepaid auto-recharge configuration"
+  },
+  putAutoRecharge: {
+    method: "PUT",
+    path: "/api/v1/account/auto-recharge",
+    authScope: "authenticated",
+    summary: "Configure account USD prepaid auto-recharge threshold and top-up amount"
+  },
+  usageRequests: {
+    method: "GET",
+    path: "/api/v1/usage/requests",
+    authScope: "authenticated",
+    summary: "List cursor-paginated metadata-only settled inference request receipts (zero prompt bodies)"
+  },
+  usageDaily: {
+    method: "GET",
+    path: "/api/v1/usage/daily",
+    authScope: "authenticated",
+    summary: "Read inclusive calendar daily USD spend, savings, and honest cache_hit_pct aggregates"
+  },
+  usageTeamSavings: {
+    method: "GET",
+    path: "/api/v1/usage/team-savings",
+    authScope: "authenticated",
+    summary: "Read cumulative billed vs list USD savings, per-model/key breakdown, and dedicated fleet upsell signal"
+  },
+  listKeyTaskBudgets: {
+    method: "GET",
+    path: "/api/v1/keys/:keyId/task-budgets",
+    authScope: "authenticated",
+    summary: "List per-task USD micro-budgets owned by an API key"
+  },
+  createKeyTaskBudget: {
+    method: "POST",
+    path: "/api/v1/keys/:keyId/task-budgets",
+    authScope: "authenticated",
+    summary: "Create a per-task USD micro-budget for an autonomous agent run"
+  },
+  getKeyTaskBudget: {
+    method: "GET",
+    path: "/api/v1/keys/:keyId/task-budgets/:budgetId",
+    authScope: "authenticated",
+    summary: "Inspect a single per-task USD micro-budget"
+  },
+  patchKeyTaskBudget: {
+    method: "PATCH",
+    path: "/api/v1/keys/:keyId/task-budgets/:budgetId",
+    authScope: "authenticated",
+    summary: "Update label or USD cap of an open per-task budget"
+  },
+  closeKeyTaskBudget: {
+    method: "POST",
+    path: "/api/v1/keys/:keyId/task-budgets/:budgetId/close",
+    authScope: "authenticated",
+    summary: "Close a per-task USD budget to prevent further inference holds"
+  },
+  listExperiments: {
+    method: "GET",
+    path: "/api/v1/experiments",
+    authScope: "authenticated",
+    summary: "List sticky A/B routing experiments and variant quality/savings stats"
+  },
+  createExperiment: {
+    method: "POST",
+    path: "/api/v1/experiments",
+    authScope: "authenticated",
+    summary: "Create a sticky A/B routing experiment (X-OA-Experiment)"
+  },
+  getExperiment: {
+    method: "GET",
+    path: "/api/v1/experiments/:experimentId",
+    authScope: "authenticated",
+    summary: "Inspect one A/B experiment and deterministic pass-rate / spend statistics"
+  },
+  createFeedback: {
+    method: "POST",
+    path: "/api/v1/feedback",
+    authScope: "authenticated",
+    summary: "Score a completed inference request for evidence-gated experiment promotion"
+  },
+  pylonSellerEarnings: {
+    method: "GET",
+    path: "/api/mesh/seller/earnings",
+    authScope: "authenticated",
+    summary: "Read verified Pylon Compute Seller per-settled-token USD earnings ledger"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const GATEWAY_V1_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  GATEWAY_V1_ROUTE_AUTH_SPECS
+)
+
+/**
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
@@ -1463,7 +1609,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "operatorRolesRoutes", "operatorInboxRoutes", "companyAlignmentLoraRoutes",
   "openagentsHandoffRoutes", "meshRoutes", "statusRoutes",
   "sarahEp289Routes", "sarahPrivateRoutes", "voiceClusterRoutes",
-  "embeddingsRoutes"
+  "embeddingsRoutes", "gatewayV1Routes"
 ]
 
 /**

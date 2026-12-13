@@ -15,6 +15,13 @@ import { Data, Duration, Effect, Fiber, Queue, Stream } from "effect"
 import * as Schema from "effect/Schema"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
+  computeGatewayBillingReceipt,
+  estimateAnthropicInputTokens,
+  findGatewayCatalogModel,
+  parseGatewayRoutingControls,
+  type GatewayBillingReceipt
+} from "@openagentsinc/shared/gateway.ts"
+import {
   computeInferenceCostMicros,
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
@@ -45,6 +52,18 @@ import { CompanyAlignmentLoraService } from "../CompanyAlignmentLoraService.ts"
 import { ConvexAdminClient, type ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
+import { effectFetchText } from "../http/effectHttp.ts"
+import { GatewayV1Error, GatewayV1Service } from "../GatewayV1Service.ts"
+import {
+  buildGatewayReceiptHeaders,
+  buildTranslatedChatRequest,
+  enrichBufferedChatJsonWithReceipt,
+  makeGatewayRequestId,
+  preflightGatewayCatalogControls,
+  resolvePlane4AuthorizedTarget,
+  sanitizeBodyForUpstream,
+  translateLiveChatHttpResponse
+} from "../lib/gatewayWireBridge.ts"
 import {
   assertUsdOnlyWebPayload,
   FleetTcoWakeupController,
@@ -195,6 +214,43 @@ const ROUTE_OPEN_AI_COMPLETIONS_OPTIONS = {
   summary: "Prewarm TLS/HTTP2 connection to the /api/v1/completions endpoint"
 } as const satisfies DeclaredRouteSpec
 
+const ROUTE_ANTHROPIC_MESSAGES = {
+  method: "POST",
+  path: "/api/v1/messages",
+  authScope: "authenticated",
+  summary:
+    "Anthropic-compatible Messages API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)"
+} as const satisfies DeclaredRouteSpec
+
+const ROUTE_ANTHROPIC_MESSAGES_OPTIONS = {
+  method: "OPTIONS",
+  path: "/api/v1/messages",
+  authScope: "public",
+  summary: "Prewarm TLS/HTTP2 connection to /api/v1/messages"
+} as const satisfies DeclaredRouteSpec
+
+const ROUTE_ANTHROPIC_MESSAGES_COUNT = {
+  method: "POST",
+  path: "/api/v1/messages/count_tokens",
+  authScope: "authenticated",
+  summary: "Count input tokens for an Anthropic Messages payload on https://openagents.com/api/v1"
+} as const satisfies DeclaredRouteSpec
+
+const ROUTE_OPENAI_RESPONSES = {
+  method: "POST",
+  path: "/api/v1/responses",
+  authScope: "authenticated",
+  summary:
+    "OpenAI Responses API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)"
+} as const satisfies DeclaredRouteSpec
+
+const ROUTE_OPENAI_RESPONSES_OPTIONS = {
+  method: "OPTIONS",
+  path: "/api/v1/responses",
+  authScope: "public",
+  summary: "Prewarm TLS/HTTP2 connection to /api/v1/responses"
+} as const satisfies DeclaredRouteSpec
+
 const ROUTE_CHECKPOINTS_LIST = {
   method: "GET",
   path: "/api/v1/checkpoints",
@@ -239,6 +295,11 @@ export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_MESH_CHAT_COMPLETIONS,
   ROUTE_OPEN_AI_COMPLETIONS_OPTIONS,
   ROUTE_OPEN_AI_COMPLETIONS,
+  ROUTE_ANTHROPIC_MESSAGES_OPTIONS,
+  ROUTE_ANTHROPIC_MESSAGES,
+  ROUTE_ANTHROPIC_MESSAGES_COUNT,
+  ROUTE_OPENAI_RESPONSES_OPTIONS,
+  ROUTE_OPENAI_RESPONSES,
   ROUTE_CHECKPOINTS_OPTIONS,
   ROUTE_CHECKPOINTS_LIST,
   ROUTE_CHECKPOINTS_REGISTER,
@@ -1166,6 +1227,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const companyAlignment =
         companyAlignmentOpt._tag === "Some" ? companyAlignmentOpt.value : null
       const tcoWakeupOpt = yield* Effect.serviceOption(FleetTcoWakeupController)
+      const gatewayV1Opt = yield* Effect.serviceOption(GatewayV1Service)
+      const gatewayV1 = gatewayV1Opt._tag === "Some" ? gatewayV1Opt.value : null
 
       const env = options?.env ?? process.env
       const hostedCloud = env["VERCEL"] === "1"
@@ -1315,7 +1378,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           })
         )
 
-      const handleChatCompletions = (req: HttpServerRequest.HttpServerRequest) =>
+      const handleChatCompletions = (
+        req: HttpServerRequest.HttpServerRequest,
+        bodyTextOverride?: string
+      ) =>
         Effect.gen(function*() {
           const gatewayStartMs = performance.now()
           const expectedUrl = buildExpectedRequestUrl(req)
@@ -1357,15 +1423,24 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           const billingTeamId = resolvedBilling.billingTeamId
           const billingAccountId = resolvedBilling.billingAccountId
 
-          const decodedBody = yield* Effect.tryPromise({
-            try: () =>
-              decodeInferenceRequestBodyStream(
-                Stream.toReadableStream(req.stream),
-                req.headers,
-                maxDecodedBytes
-              ),
-            catch: () => new InferenceGatewayError({ message: "Unable to read request body." })
-          })
+          const decodedBody: DecodeInferenceBodyResult =
+            bodyTextOverride !== undefined
+              ? {
+                  ok: true,
+                  text: bodyTextOverride,
+                  encoding: "identity",
+                  wireBytes: bodyTextOverride.length,
+                  decodedBytes: bodyTextOverride.length
+                }
+              : yield* Effect.tryPromise({
+                  try: () =>
+                    decodeInferenceRequestBodyStream(
+                      Stream.toReadableStream(req.stream),
+                      req.headers,
+                      maxDecodedBytes
+                    ),
+                  catch: () => new InferenceGatewayError({ message: "Unable to read request body." })
+                })
           if (!decodedBody.ok) {
             return yield* jsonResponse(
               { error: decodedBody.error, code: decodedBody.code },
@@ -1379,9 +1454,281 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             return yield* jsonResponse({ error: "not JSON", code: "invalid_json" }, 400)
           }
 
+          const gatewayRequestId = makeGatewayRequestId()
+          const gatewayCreatedAtMs = Date.now()
+          const rawBodyObj: Record<string, unknown> =
+            typeof parsedJson === "object" && parsedJson !== null && !Array.isArray(parsedJson)
+              ? { ...(parsedJson as Record<string, unknown>) }
+              : {}
+
+          const parsedControls = parseGatewayRoutingControls({
+            body: rawBodyObj,
+            headers: req.headers as Readonly<Record<string, string | undefined>>,
+            keyPromptCacheMode: principal.meshApiKeyPromptCacheMode,
+            keyWhiteLabel: principal.meshApiKeyWhiteLabel
+          })
+          if (!parsedControls.ok) {
+            return yield* jsonResponse(
+              {
+                error: {
+                  message: parsedControls.message,
+                  type: "invalid_request_error",
+                  param: parsedControls.param,
+                  code: parsedControls.code
+                },
+                code: parsedControls.code
+              },
+              parsedControls.status
+            )
+          }
+          let gatewayControls = parsedControls.value
+
+          // Sticky A/B Experiment resolution (`X-OA-Experiment`, #14711 GW-07)
+          let activeExperimentSlug: string | null = null
+          let activeExperimentVariant: string | null = null
+          if (gatewayControls.experimentSlug && gatewayV1) {
+            const resolvedExp = yield* gatewayV1.resolveExperimentVariant({
+              accountId: billingAccountId,
+              slug: gatewayControls.experimentSlug,
+              endUser: gatewayControls.endUser
+            })
+            if (resolvedExp) {
+              activeExperimentSlug = resolvedExp.slug
+              activeExperimentVariant = resolvedExp.variant.name
+              if (resolvedExp.variant.model) {
+                rawBodyObj["model"] = resolvedExp.variant.model
+              }
+              if (resolvedExp.variant.ranking) {
+                gatewayControls = { ...gatewayControls, ranking: resolvedExp.variant.ranking }
+              }
+              if (
+                resolvedExp.variant.systemPromptPrefix &&
+                Array.isArray(rawBodyObj["messages"])
+              ) {
+                rawBodyObj["messages"] = [
+                  { role: "system", content: resolvedExp.variant.systemPromptPrefix },
+                  ...(rawBodyObj["messages"] as Array<unknown>)
+                ]
+              }
+            }
+          }
+
+          const rawRequestedModelStr =
+            typeof rawBodyObj["model"] === "string" ? rawBodyObj["model"].trim() : ""
+
+          // Preflight declarative routing controls (price ceiling, ZDR, verified quantizations, prompt-cache require)
+          if (rawRequestedModelStr.length > 0) {
+            const preflight = preflightGatewayCatalogControls({
+              requestedModel: rawRequestedModelStr,
+              controls: gatewayControls
+            })
+            if (!preflight.ok) {
+              return yield* jsonResponse(
+                {
+                  error: {
+                    message: preflight.message,
+                    type: preflight.status === 400 ? "invalid_request_error" : "api_error",
+                    param: preflight.param,
+                    code: preflight.code
+                  },
+                  code: preflight.code
+                },
+                preflight.status
+              )
+            }
+          }
+
+          // Per-task USD budget admission (`X-OA-Task-Budget`, #14711 GW-07)
+          let heldTaskBudgetMicros = 0
+          if (gatewayControls.taskBudgetId && gatewayV1) {
+            const holdRes = yield* gatewayV1
+              .holdTaskBudget({
+                accountId: billingAccountId,
+                budgetId: gatewayControls.taskBudgetId,
+                estMicros: 1_000
+              })
+              .pipe(
+                Effect.map((v) => ({ ok: true as const, value: v })),
+                Effect.catch((err: GatewayV1Error) =>
+                  Effect.succeed({ ok: false as const, error: err })
+                )
+              )
+            if (!holdRes.ok) {
+              return yield* jsonResponse(
+                {
+                  error: {
+                    message: holdRes.error.message,
+                    type: "billing_error",
+                    param: holdRes.error.param ?? null,
+                    code: holdRes.error.code
+                  },
+                  code: holdRes.error.code
+                },
+                holdRes.error.status
+              )
+            }
+            heldTaskBudgetMicros = holdRes.value.holdMicros
+          }
+
+          // Plane 4 Authorized Closed-Model Passthrough / BYOK (`#14710` GW-06)
+          if (rawRequestedModelStr.length > 0) {
+            const plane4 = resolvePlane4AuthorizedTarget({
+              model: rawRequestedModelStr,
+              headers: req.headers as Readonly<Record<string, string | undefined>>,
+              env
+            })
+            if (plane4.kind === "unconfigured") {
+              if (gatewayControls.taskBudgetId && gatewayV1 && heldTaskBudgetMicros > 0) {
+                yield* gatewayV1.settleTaskBudgetHold({
+                  accountId: billingAccountId,
+                  budgetId: gatewayControls.taskBudgetId,
+                  holdMicros: heldTaskBudgetMicros,
+                  actualMicros: 0
+                })
+              }
+              return yield* jsonResponse(
+                {
+                  error: {
+                    message: plane4.message,
+                    type: "api_error",
+                    param: "model",
+                    code: "plane4_provider_unconfigured"
+                  },
+                  code: "plane4_provider_unconfigured"
+                },
+                503
+              )
+            }
+            if (plane4.kind === "plane4") {
+              const sanitized = sanitizeBodyForUpstream(rawBodyObj)
+              sanitized["model"] = plane4.upstreamModel
+              const upstreamHeaders: Record<string, string> =
+                plane4.vendor === "anthropic"
+                  ? {
+                      "content-type": "application/json",
+                      "x-api-key": plane4.apiKey,
+                      "anthropic-version": "2023-06-01"
+                    }
+                  : {
+                      "content-type": "application/json",
+                      authorization: `Bearer ${plane4.apiKey}`
+                    }
+              const p4Fetch = yield* effectFetchText(plane4.upstreamUrl, {
+                method: "POST",
+                headers: upstreamHeaders,
+                body: JSON.stringify(sanitized)
+              }).pipe(
+                Effect.mapError(
+                  (e) =>
+                    new InferenceGatewayError({
+                      message: e.message || "Plane 4 upstream fetch failed."
+                    })
+                )
+              )
+              const p4Body = p4Fetch.text
+              const p4DoneMs = Date.now()
+              let p4In = 0
+              let p4Out = 0
+              try {
+                const parsedP4 = JSON.parse(p4Body) as Record<string, unknown>
+                const u = parsedP4["usage"] as Record<string, unknown> | undefined
+                if (u) {
+                  p4In = Number(u["prompt_tokens"] ?? u["input_tokens"] ?? 0) || 0
+                  p4Out = Number(u["completion_tokens"] ?? u["output_tokens"] ?? 0) || 0
+                }
+              } catch {
+                // non-JSON upstream body
+              }
+              const p4Receipt = computeGatewayBillingReceipt({
+                model: rawRequestedModelStr,
+                inputTokens: p4In,
+                outputTokens: p4Out,
+                zeroCharge: plane4.isByok
+              })
+              if (gatewayControls.taskBudgetId && gatewayV1 && heldTaskBudgetMicros > 0) {
+                yield* gatewayV1.settleTaskBudgetHold({
+                  accountId: billingAccountId,
+                  budgetId: gatewayControls.taskBudgetId,
+                  holdMicros: heldTaskBudgetMicros,
+                  actualMicros: p4Fetch.ok ? p4Receipt.billed_cost_usd_micros : 0
+                })
+              }
+              if (gatewayV1) {
+                yield* gatewayV1.recordUsageReceipt({
+                  requestId: gatewayRequestId,
+                  accountId: billingAccountId,
+                  teamId: billingTeamId ?? null,
+                  apiKeyId: principal.meshApiKeyId ?? null,
+                  apiKeyLabel: principal.label,
+                  model: rawRequestedModelStr,
+                  endpoint: "/api/v1/chat/completions",
+                  status: p4Fetch.ok ? "settled" : "failed",
+                  promptTokens: p4In,
+                  completionTokens: p4Out,
+                  cacheReadInputTokens: 0,
+                  cacheWriteInputTokens: 0,
+                  cacheReported: false,
+                  billedCostUsdMicros: p4Fetch.ok ? p4Receipt.billed_cost_usd_micros : 0,
+                  listCostUsdMicros: p4Fetch.ok ? p4Receipt.list_cost_usd_micros : 0,
+                  savedUsdMicros: p4Fetch.ok ? p4Receipt.saved_usd_micros : 0,
+                  plane: 4,
+                  atLevel: 2,
+                  modelMerkleRoot: null,
+                  totalLatencyMs: Math.max(0, p4DoneMs - gatewayCreatedAtMs),
+                  timeToFirstTokenMs: null,
+                  routingOverheadMs: null,
+                  experimentSlug: activeExperimentSlug,
+                  experimentVariant: activeExperimentVariant,
+                  taskBudgetId: gatewayControls.taskBudgetId,
+                  createdAtMs: gatewayCreatedAtMs,
+                  completedAtMs: p4DoneMs
+                })
+              }
+              const finalP4Body = p4Fetch.ok
+                ? enrichBufferedChatJsonWithReceipt({
+                    bodyText: p4Body,
+                    requestId: gatewayRequestId,
+                    billing: p4Receipt,
+                    whiteLabel: gatewayControls.whiteLabel,
+                    plane: 4,
+                    atLevel: 2,
+                    merkleRoot: null,
+                    experimentVariant: activeExperimentVariant
+                  })
+                : p4Body
+              const p4Headers = buildGatewayReceiptHeaders({
+                requestId: gatewayRequestId,
+                whiteLabel: gatewayControls.whiteLabel,
+                baseHeaders: {
+                  "cache-control": "no-store, private",
+                  "x-content-type-options": "nosniff",
+                  "x-oa-plane": "4",
+                  "x-oa-byok": plane4.isByok ? "1" : "0"
+                },
+                billing: p4Fetch.ok ? p4Receipt : undefined,
+                atLevel: 2,
+                merkleRoot: null,
+                experimentVariant: activeExperimentVariant
+              })
+              return HttpServerResponse.text(finalP4Body, {
+                status: p4Fetch.status,
+                contentType: p4Fetch.headers.get("content-type") ?? "application/json; charset=utf-8",
+                headers: p4Headers
+              })
+            }
+          }
+
+          // Strip gateway-only routing fields before forwarding to downstream engines
+          if (typeof parsedJson === "object" && parsedJson !== null && !Array.isArray(parsedJson)) {
+            parsedJson = sanitizeBodyForUpstream(rawBodyObj)
+          }
+
           const rawMinTierHeader = req.headers["x-openagents-min-tier"]
-          const headerMinTier =
-            typeof rawMinTierHeader === "string" ? rawMinTierHeader.trim() : undefined
+          const headerMinTier = gatewayControls.zdr
+            ? "tee"
+            : typeof rawMinTierHeader === "string"
+              ? rawMinTierHeader.trim()
+              : undefined
           const rawZdrHeader = req.headers["x-openagents-zdr"]
           const rawPlaygroundZdrHeader = req.headers["x-oa-playground-zdr"]
           const headerPlaygroundZdr =
@@ -1389,6 +1736,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             (rawPlaygroundZdrHeader.trim() === "1" ||
               rawPlaygroundZdrHeader.trim().toLowerCase() === "true")
           const headerZdr =
+            gatewayControls.zdr ||
             headerPlaygroundZdr ||
             (typeof rawZdrHeader === "string" &&
               (rawZdrHeader.trim() === "1" || rawZdrHeader.trim().toLowerCase() === "true"))
@@ -1398,16 +1746,19 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             (rawPrivateHeader.trim() === "1" || rawPrivateHeader.trim().toLowerCase() === "true")
           const rawPreferOwnedHeader = req.headers["x-openagents-prefer-owned"]
           const headerPreferOwned =
-            typeof rawPreferOwnedHeader === "string" &&
-            (rawPreferOwnedHeader.trim() === "1" ||
-              rawPreferOwnedHeader.trim().toLowerCase() === "true")
+            gatewayControls.ranking === "local_first" ||
+            (typeof rawPreferOwnedHeader === "string" &&
+              (rawPreferOwnedHeader.trim() === "1" ||
+                rawPreferOwnedHeader.trim().toLowerCase() === "true"))
           const rawPrivateHostHeader = req.headers["x-openagents-private-host"]
           const headerPrivateHostId =
             typeof rawPrivateHostHeader === "string" && rawPrivateHostHeader.trim().length > 0
               ? rawPrivateHostHeader.trim()
               : undefined
           const rawConversationHeader =
-            req.headers["x-openagents-conversation-id"] ?? req.headers["x-session-id"]
+            gatewayControls.promptCacheSession ??
+            req.headers["x-openagents-conversation-id"] ??
+            req.headers["x-session-id"]
           const conversationHint =
             typeof rawConversationHeader === "string" ? rawConversationHeader.trim() : undefined
           const rawZoneHeader = req.headers["x-openagents-preferred-zone"]
@@ -2437,9 +2788,13 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 )
               })
             )
-            return HttpServerResponse.stream(bytesStream, {
-              status: upstream.status,
-              headers: {
+            const streamCatalogModel = findGatewayCatalogModel(
+              normalized.value.rawBaseModel || normalized.value.model || rawRequestedModelStr
+            )
+            const streamHeaders = buildGatewayReceiptHeaders({
+              requestId: gatewayRequestId,
+              whiteLabel: gatewayControls.whiteLabel,
+              baseHeaders: {
                 "content-type": upstreamContentType,
                 "cache-control": "no-store, private",
                 "x-accel-buffering": "no",
@@ -2466,7 +2821,22 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                       "x-oa-web-search-results": String(webSearchOutcome.results.length)
                     }
                   : {})
-              }
+              },
+              atLevel: streamCatalogModel?.atLevel ?? null,
+              merkleRoot: streamCatalogModel?.modelMerkleRoot ?? null,
+              experimentVariant: activeExperimentVariant
+            })
+            if (gatewayControls.taskBudgetId && gatewayV1 && heldTaskBudgetMicros > 0) {
+              yield* gatewayV1.settleTaskBudgetHold({
+                accountId: billingAccountId,
+                budgetId: gatewayControls.taskBudgetId,
+                holdMicros: heldTaskBudgetMicros,
+                actualMicros: 0
+              })
+            }
+            return HttpServerResponse.stream(bytesStream, {
+              status: upstream.status,
+              headers: streamHeaders
             })
           }
 
@@ -2507,10 +2877,92 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             chosenPlane
           )
 
-          return HttpServerResponse.text(bodyText, {
-            status: upstream.status,
-            contentType: upstreamContentType,
-            headers: {
+          const resolvedModelForReceipt =
+            normalized.value.rawBaseModel || normalized.value.model || rawRequestedModelStr
+          const nonStreamCatalogModel = findGatewayCatalogModel(resolvedModelForReceipt)
+          const nonStreamReceipt: GatewayBillingReceipt = computeGatewayBillingReceipt({
+            model: resolvedModelForReceipt,
+            inputTokens: parsedJsonUsage?.inputTokens ?? estimatedPromptTokens,
+            outputTokens: parsedJsonUsage?.outputTokens ?? 0,
+            cachedInputTokens: parsedJsonUsage?.cachedInputTokens ?? 0,
+            zeroCharge: chosenPlane === 0 || isFreeTier,
+            ceiling: gatewayControls.ceiling
+          })
+          const nonStreamAtLevel =
+            chosenPlane === 0 || chosenPlane === 1
+              ? 4
+              : nonStreamCatalogModel?.atLevel ?? 1
+          const nonStreamMerkle = nonStreamCatalogModel?.modelMerkleRoot ?? null
+          if (gatewayControls.taskBudgetId && gatewayV1 && heldTaskBudgetMicros > 0) {
+            yield* gatewayV1.settleTaskBudgetHold({
+              accountId: billingAccountId,
+              budgetId: gatewayControls.taskBudgetId,
+              holdMicros: heldTaskBudgetMicros,
+              actualMicros: upstream.ok ? nonStreamReceipt.billed_cost_usd_micros : 0
+            })
+          }
+          if (gatewayV1) {
+            const completedAtMs = Date.now()
+            yield* gatewayV1.recordUsageReceipt({
+              requestId: gatewayRequestId,
+              accountId: billingAccountId,
+              teamId: billingTeamId ?? null,
+              apiKeyId: principal.meshApiKeyId ?? null,
+              apiKeyLabel: principal.label,
+              model: resolvedModelForReceipt,
+              endpoint: "/api/v1/chat/completions",
+              status: upstream.ok ? "settled" : "failed",
+              promptTokens: parsedJsonUsage?.inputTokens ?? estimatedPromptTokens,
+              completionTokens: parsedJsonUsage?.outputTokens ?? 0,
+              cacheReadInputTokens: parsedJsonUsage?.cachedInputTokens ?? 0,
+              cacheWriteInputTokens: 0,
+              cacheReported: (parsedJsonUsage?.cachedInputTokens ?? 0) > 0,
+              billedCostUsdMicros: upstream.ok ? nonStreamReceipt.billed_cost_usd_micros : 0,
+              listCostUsdMicros: upstream.ok ? nonStreamReceipt.list_cost_usd_micros : 0,
+              savedUsdMicros: upstream.ok ? nonStreamReceipt.saved_usd_micros : 0,
+              plane:
+                chosenPlane === 0 ||
+                chosenPlane === 1 ||
+                chosenPlane === 2 ||
+                chosenPlane === 3
+                  ? chosenPlane
+                  : null,
+              atLevel:
+                nonStreamAtLevel === 1 ||
+                nonStreamAtLevel === 2 ||
+                nonStreamAtLevel === 3 ||
+                nonStreamAtLevel === 4
+                  ? nonStreamAtLevel
+                  : null,
+              modelMerkleRoot: nonStreamMerkle,
+              totalLatencyMs: Math.max(0, Math.round(jsonDoneMs - gatewayStartMs)),
+              timeToFirstTokenMs: null,
+              routingOverheadMs: null,
+              experimentSlug: activeExperimentSlug,
+              experimentVariant: activeExperimentVariant,
+              taskBudgetId: gatewayControls.taskBudgetId,
+              createdAtMs: gatewayCreatedAtMs,
+              completedAtMs
+            })
+          }
+          const enrichedBodyText =
+            upstream.ok && upstreamContentType.toLowerCase().includes("json")
+              ? enrichBufferedChatJsonWithReceipt({
+                  bodyText,
+                  requestId: gatewayRequestId,
+                  billing: nonStreamReceipt,
+                  whiteLabel: gatewayControls.whiteLabel,
+                  plane: chosenPlane,
+                  atLevel: nonStreamAtLevel,
+                  merkleRoot: nonStreamMerkle,
+                  experimentVariant: activeExperimentVariant
+                })
+              : bodyText
+
+          const nonStreamHeaders = buildGatewayReceiptHeaders({
+            requestId: gatewayRequestId,
+            whiteLabel: gatewayControls.whiteLabel,
+            baseHeaders: {
               "cache-control": "no-store, private",
               "x-content-type-options": "nosniff",
               "x-openagents-min-tier": normalized.value.effectiveMinTier,
@@ -2535,7 +2987,17 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                     "x-oa-web-search-results": String(webSearchOutcome.results.length)
                   }
                 : {})
-            }
+            },
+            billing: upstream.ok ? nonStreamReceipt : undefined,
+            atLevel: nonStreamAtLevel,
+            merkleRoot: nonStreamMerkle,
+            experimentVariant: activeExperimentVariant
+          })
+
+          return HttpServerResponse.text(enrichedBodyText, {
+            status: upstream.status,
+            contentType: upstreamContentType,
+            headers: nonStreamHeaders
           })
         }).pipe(
           Effect.catch((err) => {
@@ -3443,16 +3905,120 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           })
         )
 
+      const handleDialectBridge = (
+        req: HttpServerRequest.HttpServerRequest,
+        dialect: "anthropic_messages" | "openai_responses"
+      ) =>
+        Effect.gen(function*() {
+          const expectedUrl = buildExpectedRequestUrl(req)
+          const principal = yield* auth.resolveHeaders(req.headers, req.method, expectedUrl)
+          if (!isPrincipalAuthorizedForInference(principal, env)) {
+            return yield* jsonResponse(
+              {
+                error: "This account or key is not authorized for OpenAgents hosted inference.",
+                code: "forbidden"
+              },
+              403
+            )
+          }
+          const decodedBody = yield* Effect.tryPromise({
+            try: () =>
+              decodeInferenceRequestBodyStream(
+                Stream.toReadableStream(req.stream),
+                req.headers,
+                maxDecodedBytes
+              ),
+            catch: () => new InferenceGatewayError({ message: "Unable to read request body." })
+          })
+          if (!decodedBody.ok) {
+            return yield* jsonResponse(
+              { error: decodedBody.error, code: decodedBody.code },
+              decodedBody.status
+            )
+          }
+          let originalBody: Record<string, unknown>
+          try {
+            const parsed = JSON.parse(decodedBody.text)
+            if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+              return yield* jsonResponse(
+                { error: "Request body must be a JSON object.", code: "invalid_json" },
+                400
+              )
+            }
+            originalBody = parsed as Record<string, unknown>
+          } catch {
+            return yield* jsonResponse({ error: "not JSON", code: "invalid_json" }, 400)
+          }
+
+          const bridged = buildTranslatedChatRequest({
+            originalReq: req,
+            dialect,
+            originalBody
+          })
+          const chatRes = yield* handleChatCompletions(bridged.request, bridged.bodyJson)
+          return yield* translateLiveChatHttpResponse({
+            chatResponse: chatRes,
+            dialect,
+            requestedModel: bridged.requestedModel,
+            isStream: bridged.isStream,
+            whiteLabel: Boolean(principal.meshApiKeyWhiteLabel)
+          })
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof AuthError) {
+              return jsonResponse({ error: err.message, code: "unauthenticated" }, err.status)
+            }
+            return jsonResponse(
+              {
+                error: err instanceof Error ? err.message : "Inference gateway bridge error.",
+                code: "inference_error"
+              },
+              502
+            )
+          })
+        )
+
+      const handleAnthropicCountTokens = (req: HttpServerRequest.HttpServerRequest) =>
+        Effect.gen(function*() {
+          const expectedUrl = buildExpectedRequestUrl(req)
+          yield* auth.resolveHeaders(req.headers, req.method, expectedUrl)
+          const raw = yield* req.json.pipe(Effect.orElseSucceed(() => null))
+          if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+            return yield* jsonResponse(
+              { error: "Request body must be a JSON object.", code: "invalid_json" },
+              400
+            )
+          }
+          const inputTokens = estimateAnthropicInputTokens(raw as Record<string, unknown>)
+          return yield* jsonResponse({ input_tokens: inputTokens }, 200)
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof AuthError) {
+              return jsonResponse({ error: err.message, code: "unauthenticated" }, err.status)
+            }
+            return jsonResponse({ error: "Failed to count tokens.", code: "internal_error" }, 500)
+          })
+        )
+
       return [
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.prewarmOptions, handlePrewarmOptions),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.openAiChatCompletionsOptions, handlePrewarmOptions),
         declareRoute(ROUTE_MESH_CHAT_COMPLETIONS_OPTIONS, handlePrewarmOptions),
         declareRoute(ROUTE_OPEN_AI_COMPLETIONS_OPTIONS, handlePrewarmOptions),
+        declareRoute(ROUTE_ANTHROPIC_MESSAGES_OPTIONS, handlePrewarmOptions),
+        declareRoute(ROUTE_OPENAI_RESPONSES_OPTIONS, handlePrewarmOptions),
         declareRoute(ROUTE_CHECKPOINTS_OPTIONS, handlePrewarmOptions),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.chatCompletions, handleChatCompletions),
         declareRoute(INFERENCE_ROUTE_AUTH_SPECS.openAiChatCompletions, handleChatCompletions),
         declareRoute(ROUTE_MESH_CHAT_COMPLETIONS, handleChatCompletions),
         declareRoute(ROUTE_OPEN_AI_COMPLETIONS, handleCompletions),
+        declareRoute(ROUTE_ANTHROPIC_MESSAGES, (req) =>
+          handleDialectBridge(req, "anthropic_messages")
+        ),
+        declareRoute(ROUTE_ANTHROPIC_MESSAGES_COUNT, handleAnthropicCountTokens),
+        declareRoute(ROUTE_OPENAI_RESPONSES, (req) =>
+          handleDialectBridge(req, "openai_responses")
+        ),
         declareRoute(ROUTE_CHECKPOINTS_LIST, handleListCheckpoints),
         declareRoute(ROUTE_CHECKPOINTS_REGISTER, handleRegisterCheckpoint),
         declareRoute(ROUTE_INTERNAL_TCO_WAKEUP_STATUS, handleInternalTcoWakeupStatus),

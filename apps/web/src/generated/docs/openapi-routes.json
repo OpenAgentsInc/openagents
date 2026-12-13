@@ -1,5 +1,5 @@
 {
-  "routeCount": 669,
+  "routeCount": 694,
   "tags": [
     {
       "name": "Action Bus",
@@ -11,7 +11,7 @@
     },
     {
       "name": "Billing & Usage",
-      "count": 4
+      "count": 7
     },
     {
       "name": "Briefings",
@@ -35,7 +35,7 @@
     },
     {
       "name": "Inference & Mesh",
-      "count": 29
+      "count": 30
     },
     {
       "name": "Memory",
@@ -43,7 +43,7 @@
     },
     {
       "name": "Platform",
-      "count": 171
+      "count": 191
     },
     {
       "name": "Platform v1",
@@ -75,7 +75,7 @@
     },
     {
       "name": "Voice",
-      "count": 8
+      "count": 9
     },
     {
       "name": "Workspace",
@@ -1308,6 +1308,14 @@
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
+      "method": "GET",
+      "path": "/api/mesh/seller/earnings",
+      "authScope": "authenticated",
+      "tag": "Inference & Mesh",
+      "summary": "Read verified Pylon Compute Seller per-settled-token USD earnings ledger",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
       "method": "POST",
       "path": "/api/mesh/swarm/control",
       "authScope": "authenticated",
@@ -2441,6 +2449,14 @@
       "authScope": "public",
       "tag": "Platform",
       "summary": "Fetch the allowlist-projected public teams, projects, and 3D topology graph",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/public/models",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Unauthenticated public model catalog alias with SHA-256 pricing_version",
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {
@@ -3853,6 +3869,30 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/account/auto-recharge",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Read account USD prepaid auto-recharge configuration",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "PUT",
+      "path": "/api/v1/account/auto-recharge",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Configure account USD prepaid auto-recharge threshold and top-up amount",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/account/balance",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Read prepaid USD balance, available balance, reserved holds, and auto-recharge status",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/account/stream",
       "authScope": "authenticated",
       "tag": "Platform",
@@ -4060,6 +4100,38 @@
       "source": "apps/web/src/server/routes/embeddingsRoutes.ts"
     },
     {
+      "method": "GET",
+      "path": "/api/v1/experiments",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "List sticky A/B routing experiments and variant quality/savings stats",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/experiments",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Create a sticky A/B routing experiment (X-OA-Experiment)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/experiments/{experimentId}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Inspect one A/B experiment and deterministic pass-rate / spend statistics",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/feedback",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Score a completed inference request for evidence-gated experiment promotion",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
       "method": "POST",
       "path": "/api/v1/inference",
       "authScope": "authenticated",
@@ -4082,6 +4154,102 @@
       "tag": "Action Bus",
       "summary": "Invoke a side-effect-free openagents.<domain>.<verb> action via cacheable GET (<= 8 KiB) with private ETag / 304 Not Modified",
       "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/keys/{keyId}/task-budgets",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "List per-task USD micro-budgets owned by an API key",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/keys/{keyId}/task-budgets",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Create a per-task USD micro-budget for an autonomous agent run",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/keys/{keyId}/task-budgets/{budgetId}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Inspect a single per-task USD micro-budget",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/v1/keys/{keyId}/task-budgets/{budgetId}",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Update label or USD cap of an open per-task budget",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/keys/{keyId}/task-budgets/{budgetId}/close",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Close a per-task USD budget to prevent further inference holds",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/messages",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Anthropic-compatible Messages API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)",
+      "source": "apps/web/src/server/routes/inferenceRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/messages/count_tokens",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Count input tokens for an Anthropic Messages payload on https://openagents.com/api/v1",
+      "source": "apps/web/src/server/routes/inferenceRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/models",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "List live OpenAgents inference models, USD pricing, reference list discounts, ZDR, and Merkle roots",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/models/supply",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Preflight supply count under price ceiling, ZDR, quantization, and prompt-cache filters",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/openapi.json",
+      "authScope": "public",
+      "tag": "Platform",
+      "summary": "Serve OpenAPI 3.1 machine-readable specification for https://openagents.com/api/v1",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/pricing/changes",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Poll idempotent RFC 3339 pricing change feed for OpenAgents catalog models",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/responses",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "OpenAI Responses API bridged directly to OpenAgents' live 4-plane inference gateway (buffered + SSE)",
+      "source": "apps/web/src/server/routes/inferenceRoutes.ts"
     },
     {
       "method": "POST",
@@ -4197,6 +4365,22 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/usage/daily",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Read inclusive calendar daily USD spend, savings, and honest cache_hit_pct aggregates",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/usage/requests",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "List cursor-paginated metadata-only settled inference request receipts (zero prompt bodies)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
       "path": "/api/v1/usage/summary",
       "authScope": "authenticated",
       "tag": "Billing & Usage",
@@ -4205,10 +4389,26 @@
     },
     {
       "method": "GET",
+      "path": "/api/v1/usage/team-savings",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Read cumulative billed vs list USD savings, per-model/key breakdown, and dedicated fleet upsell signal",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
       "path": "/api/voice/cluster/health",
       "authScope": "public",
       "tag": "Voice",
-      "summary": "Inspect co-located voice cluster zone tuple health, 15 ms micro-batch config, WS ceiling, and VLM tile cache telemetry",
+      "summary": "Inspect co-located voice cluster zone tuple health, Cloud Run wsGatewayUrl, 15 ms micro-batch config, WS ceiling, and VLM tile cache telemetry",
+      "source": "apps/web/src/server/routes/voiceClusterRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/voice/cluster/stream",
+      "authScope": "authenticated",
+      "tag": "Voice",
+      "summary": "Stream incremental co-located STT transcript + 20 ms OAV1 TTS audio chunks (< 150 ms first-chunk TTFB) over SSE, NDJSON, or binary HTTP",
       "source": "apps/web/src/server/routes/voiceClusterRoutes.ts"
     },
     {
@@ -4224,7 +4424,7 @@
       "path": "/api/voice/cluster/turn",
       "authScope": "authenticated",
       "tag": "Voice",
-      "summary": "Execute a co-located same-zone STT -> LLM -> TTS voice turn with atomic tuple failover and 15 ms codec micro-batching",
+      "summary": "Execute a co-located same-zone STT -> LLM -> TTS voice turn with atomic tuple failover and incremental first-chunk TTS TTFB",
       "source": "apps/web/src/server/routes/voiceClusterRoutes.ts"
     },
     {
@@ -4232,7 +4432,7 @@
       "path": "/api/voice/cluster/vlm/rewrite",
       "authScope": "authenticated",
       "tag": "Voice",
-      "summary": "Plan tenant-salted HMAC-SHA256 VLM screenshot tile prefix cache hits for multimodal image_url prompts",
+      "summary": "Plan tenant-salted HMAC-SHA256 40x40 RGB VLM screenshot tile prefix cache hits for multimodal image_url prompts",
       "source": "apps/web/src/server/routes/voiceClusterRoutes.ts"
     },
     {

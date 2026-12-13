@@ -75,6 +75,7 @@ import { ConversationImportUploadStore } from "./ConversationImportUploadStore.t
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
 import { DesktopHostHub } from "./DesktopHostHub.ts"
+import { GatewayV1Service } from "./GatewayV1Service.ts"
 import { DocumentText } from "./DocumentText.ts"
 import { DogfoodSystemsService } from "./DogfoodSystemsService.ts"
 import { EnvironmentStore } from "./EnvironmentStore.ts"
@@ -162,6 +163,7 @@ import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { ProAudioRoutes } from "./routes/proAudioRoutes.ts"
 import { VoiceClusterRoutes } from "./routes/voiceClusterRoutes.ts"
 import { EmbeddingsRoutes } from "./routes/embeddingsRoutes.ts"
+import { GatewayV1Routes } from "./routes/gatewayV1Routes.ts"
 import { SyncPromoteRoutes } from "./routes/syncPromoteRoutes.ts"
 import { NostrIdentityRoutes } from "./routes/nostrIdentityRoutes.ts"
 import { OperatorInboxRoutes } from "./routes/operatorInboxRoutes.ts"
@@ -272,6 +274,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const SwarmXpRewardsServiceLive = SwarmXpRewardsService.layerFromEnv.pipe(
     Layer.provideMerge(CreditLedgerServiceLive)
   )
+  const GatewayV1ServiceLive = GatewayV1Service.layer.pipe(
+    Layer.provide(CreditLedgerServiceLive)
+  )
   const MeshServiceLive = MeshService.layerFromEnv.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -297,6 +302,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     AuthLive,
     MeshServiceLive,
     DocumentText.layer,
+    GatewayV1ServiceLive,
     UrlReaderService.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
     GoalVerifier.layerFromEnv,
     EnvironmentStore.layerFromEnv,
@@ -967,6 +973,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     ProAudioRoutes,
     VoiceClusterRoutes,
     EmbeddingsRoutes,
+    GatewayV1Routes,
     SyncPromoteRoutes,
     ComposerRoutes,
     HandoffRoutes,

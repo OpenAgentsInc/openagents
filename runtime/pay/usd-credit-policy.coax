@@ -652,3 +652,183 @@ usd_settle_swarm_verdict :: (spec: UsdSwarmSplitSpec, verdict: int) -> UsdSwarmS
   #assert usd_settle_swarm_verdict(s3, 99).code == USD_SPLIT_REFUSE_BAD_INPUT;
   #assert usd_settle_swarm_verdict(UsdSwarmSplitSpec.{total_buyer_debit_micros = 0, n_stages = 1}, USD_VERDICT_PASS).code == USD_SPLIT_REFUSE_BAD_INPUT;
 }
+
+// ---------------------------------------------------------------- GW-02 / GW-04 / GW-07:
+// Discount Gateway Rate-Lock, Never-Above-List Ceiling & Per-Task Budget Conservation
+// (`docs/research/cheaperinference/README.md`, #14706, #14708, #14711).
+
+USD_BPS_SCALE :: 10000;
+
+UsdTaskBudgetSettleResult :: struct {
+  ok: bool;
+  new_spent_micros: int;
+  new_reserved_micros: int;
+  remaining_micros: int;
+}
+
+// Returns integer floor discount in basis points (0..10000) of `offer_rate` vs `list_rate`.
+// Fails closed (-1) if `list_rate <= 0`, `offer_rate < 0`, or `offer_rate > list_rate`.
+usd_discount_bps :: (list_rate: int, offer_rate: int) -> int #effects(traps) {
+  if list_rate <= 0 || offer_rate < 0 || offer_rate > list_rate { return -1; }
+  return ((list_rate - offer_rate) * USD_BPS_SCALE) / list_rate;
+}
+
+// Enforces both Rate-Lock at Acceptance and Never-Above-List invariants:
+//   - Customer is never charged above `admitted_rate` (pre-first-byte failover to a pricier
+//     plane absorbs the delta) AND never charged above `list_rate`.
+//   - If the serving fallback plane is strictly cheaper, the lower rate passes through.
+//   - Returns -1 on invalid inputs.
+usd_effective_rate_micros :: (admitted_rate: int, list_rate: int, fallback_rate: int) -> int #effects(traps) {
+  if admitted_rate < 0 || list_rate <= 0 || fallback_rate < 0 { return -1; }
+  cap := ifx admitted_rate < list_rate then admitted_rate else list_rate; // mutant: equivalent — equal when admitted_rate == list_rate
+  return ifx fallback_rate < cap then fallback_rate else cap; // mutant: equivalent — equal when fallback_rate == cap
+}
+
+// Evaluates per-request price ceiling (`min_discount_bps` 0..10000 and/or explicit USD-micros
+// input/output ceilings; 0 means unset). Both input and output rates must clear every active
+// ceiling independently, and neither rate may ever exceed `list_in`/`list_out`.
+usd_price_ceiling_admits :: (
+  list_in: int,
+  list_out: int,
+  offer_in: int,
+  offer_out: int,
+  min_discount_bps: int,
+  max_in_ceiling: int,
+  max_out_ceiling: int
+) -> bool #effects(traps) {
+  if list_in <= 0 || list_out <= 0 || offer_in < 0 || offer_out < 0 { return false; }
+  if min_discount_bps < 0 || min_discount_bps > USD_BPS_SCALE { return false; } // mutant: equivalent — keep_bps < 0 makes offer_in * 10000 > list_in * keep_bps always true for list_in > 0, offer_in >= 0
+  if max_in_ceiling < 0 || max_out_ceiling < 0 { return false; }
+  keep_bps := USD_BPS_SCALE - min_discount_bps;
+  if offer_in * USD_BPS_SCALE > list_in * keep_bps { return false; }
+  if offer_out * USD_BPS_SCALE > list_out * keep_bps { return false; }
+  if max_in_ceiling > 0 && offer_in > max_in_ceiling { return false; }
+  if max_out_ceiling > 0 && offer_out > max_out_ceiling { return false; }
+  return true;
+}
+
+// Admits a request against a per-task USD budget (`X-OA-Task-Budget`, #14711).
+// Fails closed on closed budgets, invalid values, or when spent + reserved + est > cap.
+usd_task_budget_admit :: (
+  cap_micros: int,
+  spent_micros: int,
+  reserved_micros: int,
+  est_micros: int,
+  is_closed: bool
+) -> int #effects(traps) {
+  if cap_micros <= 0 || spent_micros < 0 || reserved_micros < 0 || est_micros < 0 {
+    return USD_ADMIT_DENY_INVALID;
+  }
+  if is_closed { return USD_ADMIT_DENY_CAP; }
+  if spent_micros + reserved_micros + est_micros > cap_micros {
+    return USD_ADMIT_DENY_CAP;
+  }
+  return USD_ADMIT_ALLOW;
+}
+
+// Settles a completed request against a per-task USD budget, releasing `hold_micros` from
+// `reserved_micros` and committing `actual_micros` to `spent_micros`.
+usd_task_budget_settle :: (
+  cap_micros: int,
+  spent_micros: int,
+  reserved_micros: int,
+  hold_micros: int,
+  actual_micros: int
+) -> UsdTaskBudgetSettleResult #effects(traps) {
+  if cap_micros <= 0 || spent_micros < 0 || reserved_micros < 0 || hold_micros < 0 || actual_micros < 0 {
+    return UsdTaskBudgetSettleResult.{ok = false};
+  }
+  if hold_micros > reserved_micros {
+    return UsdTaskBudgetSettleResult.{ok = false};
+  }
+  new_spent := spent_micros + actual_micros;
+  new_reserved := reserved_micros - hold_micros;
+  rem := ifx cap_micros > new_spent + new_reserved then cap_micros - new_spent - new_reserved else 0; // mutant: equivalent — 0 when cap == new_spent + new_reserved
+  return UsdTaskBudgetSettleResult.{
+    ok = true,
+    new_spent_micros = new_spent,
+    new_reserved_micros = new_reserved,
+    remaining_micros = rem,
+  };
+}
+
+#test "discount gateway rate-lock, never-above-list ceiling, and task budget conservation" {
+  // usd_discount_bps boundaries
+  #assert usd_discount_bps(0, 0) == -1;
+  #assert usd_discount_bps(-100, 0) == -1;
+  #assert usd_discount_bps(1, 0) == 10000;
+  #assert usd_discount_bps(1000, -1) == -1;
+  #assert usd_discount_bps(1000, 1001) == -1;
+  #assert usd_discount_bps(1000, 1000) == 0;
+  #assert usd_discount_bps(1000, 0) == 10000;
+  #assert usd_discount_bps(2000000, 500000) == 7500;
+  #assert usd_discount_bps(3, 1) == 6666;
+
+  // usd_effective_rate_micros: rate-lock + never-above-list + pass cheaper fallback
+  #assert usd_effective_rate_micros(-1, 100, 50) == -1;
+  #assert usd_effective_rate_micros(50, 0, 50) == -1;
+  #assert usd_effective_rate_micros(50, -1, 50) == -1;
+  #assert usd_effective_rate_micros(50, 100, -1) == -1;
+  #assert usd_effective_rate_micros(1, 1, 0) == 0;
+  #assert usd_effective_rate_micros(0, 100, 80) == 0;
+  #assert usd_effective_rate_micros(60, 100, 90) == 60;  // rate-locked: pricier fallback absorbed
+  #assert usd_effective_rate_micros(120, 100, 95) == 95; // never above list, cheaper fallback passes
+  #assert usd_effective_rate_micros(120, 100, 110) == 100; // never above list even if admitted > list
+  #assert usd_effective_rate_micros(80, 100, 50) == 50;  // cheaper fallback passes through
+
+  // usd_price_ceiling_admits: invalid inputs, never-above-list, min_discount_bps, explicit ceilings
+  #assert !usd_price_ceiling_admits(0, 100, 0, 50, 0, 0, 0);
+  #assert !usd_price_ceiling_admits(-1, 100, 0, 50, 0, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 0, 50, 0, 0, 0, 0);
+  #assert !usd_price_ceiling_admits(100, -1, 50, 0, 0, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 100, -1, 50, 0, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 100, 50, -1, 0, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 100, 50, 50, -1, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 100, 0, 0, 10001, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 100, 50, 50, 0, -1, 0);
+  #assert !usd_price_ceiling_admits(100, 100, 50, 50, 0, 0, -1);
+  #assert !usd_price_ceiling_admits(100, 200, 101, 100, 0, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 200, 100, 201, 0, 0, 0);
+  #assert usd_price_ceiling_admits(1, 1, 1, 1, 0, 0, 0);
+  #assert usd_price_ceiling_admits(100, 200, 100, 200, 0, 0, 0);
+  #assert usd_price_ceiling_admits(100, 200, 0, 0, 10000, 0, 0);
+  // 1 bps discount floor kills keep_bps off-by-one
+  #assert usd_price_ceiling_admits(10000, 10000, 9999, 9999, 1, 0, 0);
+  #assert !usd_price_ceiling_admits(10000, 10000, 10000, 9999, 1, 0, 0);
+  // 40% discount floor (4000 bps) -> max 60 in / 120 out
+  #assert usd_price_ceiling_admits(100, 200, 60, 120, 4000, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 200, 61, 120, 4000, 0, 0);
+  #assert !usd_price_ceiling_admits(100, 200, 60, 121, 4000, 0, 0);
+  // Explicit input/output ceilings including boundary 1
+  #assert usd_price_ceiling_admits(100, 200, 1, 1, 0, 1, 1);
+  #assert !usd_price_ceiling_admits(100, 200, 2, 1, 0, 1, 1);
+  #assert !usd_price_ceiling_admits(100, 200, 1, 2, 0, 1, 1);
+  #assert usd_price_ceiling_admits(100, 200, 50, 100, 0, 50, 100);
+  #assert !usd_price_ceiling_admits(100, 200, 51, 100, 0, 50, 100);
+  #assert !usd_price_ceiling_admits(100, 200, 50, 101, 0, 50, 100);
+
+  // usd_task_budget_admit boundaries
+  #assert usd_task_budget_admit(0, 0, 0, 1, false) == USD_ADMIT_DENY_INVALID;
+  #assert usd_task_budget_admit(1, 0, 0, 1, false) == USD_ADMIT_ALLOW;
+  #assert usd_task_budget_admit(100, -1, 0, 1, false) == USD_ADMIT_DENY_INVALID;
+  #assert usd_task_budget_admit(100, 0, -1, 1, false) == USD_ADMIT_DENY_INVALID;
+  #assert usd_task_budget_admit(100, 0, 0, -1, false) == USD_ADMIT_DENY_INVALID;
+  #assert usd_task_budget_admit(100, 0, 0, 1, true) == USD_ADMIT_DENY_CAP;
+  #assert usd_task_budget_admit(100, 60, 20, 20, false) == USD_ADMIT_ALLOW;
+  #assert usd_task_budget_admit(100, 60, 20, 21, false) == USD_ADMIT_DENY_CAP;
+  #assert usd_task_budget_admit(100, 100, 0, 0, false) == USD_ADMIT_ALLOW;
+
+  // usd_task_budget_settle boundaries
+  #assert !usd_task_budget_settle(0, 0, 10, 10, 5).ok;
+  #assert !usd_task_budget_settle(100, -1, 10, 10, 5).ok;
+  #assert !usd_task_budget_settle(100, 0, -1, 0, 5).ok;
+  #assert !usd_task_budget_settle(100, 0, 10, -1, 5).ok;
+  #assert !usd_task_budget_settle(100, 0, 10, 10, -1).ok;
+  #assert !usd_task_budget_settle(100, 0, 10, 11, 5).ok;
+  ts0 := usd_task_budget_settle(1, 0, 0, 0, 0);
+  #assert ts0.ok && ts0.new_spent_micros == 0 && ts0.new_reserved_micros == 0 && ts0.remaining_micros == 1;
+  ts1 := usd_task_budget_settle(100, 20, 30, 30, 25);
+  #assert ts1.ok && ts1.new_spent_micros == 45 && ts1.new_reserved_micros == 0 && ts1.remaining_micros == 55;
+  ts2 := usd_task_budget_settle(100, 80, 20, 10, 25);
+  #assert ts2.ok && ts2.new_spent_micros == 105 && ts2.new_reserved_micros == 10 && ts2.remaining_micros == 0;
+}

@@ -36,6 +36,7 @@ import {
   type CreateMeshApiKeyRequest,
   type CreateMeshApiKeyResponse,
   type CreateMeshForgeJobRequest,
+  type GatewayPromptCacheMode,
   type MeshAccountOverviewSummary,
   type MeshActivityItem,
   type MeshApiKeyScope,
@@ -189,6 +190,8 @@ interface StoredMeshApiKey {
   readonly keyHashSha256: string
   readonly minTier: MeshPrivacyTier
   readonly scopes: ReadonlyArray<MeshApiKeyScope>
+  readonly whiteLabel?: boolean | undefined
+  readonly promptCacheMode?: GatewayPromptCacheMode | undefined
   readonly createdAtMs: number
   readonly lastUsedAtMs: number | null
   readonly revokedAtMs: number | null
@@ -787,6 +790,8 @@ const toApiKeySummary = (doc: StoredMeshApiKey): MeshApiKeySummary => ({
   prefix: doc.prefix,
   minTier: doc.minTier,
   scopes: [...doc.scopes],
+  ...(doc.whiteLabel !== undefined ? { whiteLabel: doc.whiteLabel } : {}),
+  ...(doc.promptCacheMode !== undefined ? { promptCacheMode: doc.promptCacheMode } : {}),
   createdAtMs: doc.createdAtMs,
   lastUsedAtMs: doc.lastUsedAtMs,
   revokedAtMs: doc.revokedAtMs
@@ -2227,6 +2232,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 keyHashSha256,
                 minTier,
                 scopes: rawScopes,
+                ...(input.whiteLabel !== undefined ? { whiteLabel: input.whiteLabel } : {}),
+                ...(input.promptCacheMode !== undefined
+                  ? { promptCacheMode: input.promptCacheMode }
+                  : {}),
                 createdAtMs: nowMs,
                 lastUsedAtMs: null,
                 revokedAtMs: null
@@ -2258,9 +2267,18 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               new MeshServiceError("API key label must be 1–80 characters.", 400, "invalid_input")
             )
           }
-          if (nextLabel === undefined && patch.minTier === undefined) {
+          if (
+            nextLabel === undefined &&
+            patch.minTier === undefined &&
+            patch.whiteLabel === undefined &&
+            patch.promptCacheMode === undefined
+          ) {
             return yield* Effect.fail(
-              new MeshServiceError("Provide label or minTier to update.", 400, "invalid_input")
+              new MeshServiceError(
+                "Provide label, minTier, whiteLabel, or promptCacheMode to update.",
+                400,
+                "invalid_input"
+              )
             )
           }
 
@@ -2318,7 +2336,11 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               const next: StoredMeshApiKey = {
                 ...existing,
                 ...(nextLabel !== undefined ? { label: nextLabel } : {}),
-                ...(patch.minTier !== undefined ? { minTier: patch.minTier } : {})
+                ...(patch.minTier !== undefined ? { minTier: patch.minTier } : {}),
+                ...(patch.whiteLabel !== undefined ? { whiteLabel: patch.whiteLabel } : {}),
+                ...(patch.promptCacheMode !== undefined
+                  ? { promptCacheMode: patch.promptCacheMode }
+                  : {})
               }
               const nextById = new Map(cur.apiKeysById)
               nextById.set(cleanId, next)
@@ -2416,7 +2438,11 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               label: doc.label,
               prefix: doc.prefix,
               minTier: doc.minTier,
-              scopes: [...doc.scopes]
+              scopes: [...doc.scopes],
+              ...(doc.whiteLabel !== undefined ? { whiteLabel: doc.whiteLabel } : {}),
+              ...(doc.promptCacheMode !== undefined
+                ? { promptCacheMode: doc.promptCacheMode }
+                : {})
             }
           }
 
@@ -2442,7 +2468,11 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             label: doc.label,
             prefix: doc.prefix,
             minTier: doc.minTier,
-            scopes: [...doc.scopes]
+            scopes: [...doc.scopes],
+            ...(doc.whiteLabel !== undefined ? { whiteLabel: doc.whiteLabel } : {}),
+            ...(doc.promptCacheMode !== undefined
+              ? { promptCacheMode: doc.promptCacheMode }
+              : {})
           }
         })
 

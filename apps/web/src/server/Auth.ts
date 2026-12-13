@@ -8,6 +8,7 @@ import {
 import type { ConversationAccess } from "@openagentsinc/shared/conversation-access.ts"
 import {
   MESH_API_KEY_PREFIX,
+  type GatewayPromptCacheMode,
   type MeshApiKeyScope,
   type MeshPrivacyTier
 } from "@openagentsinc/shared/mesh.ts"
@@ -24,6 +25,8 @@ export interface MeshApiKeyAuthRecord {
   readonly prefix: string
   readonly minTier: MeshPrivacyTier
   readonly scopes: ReadonlyArray<MeshApiKeyScope>
+  readonly whiteLabel?: boolean | undefined
+  readonly promptCacheMode?: GatewayPromptCacheMode | undefined
 }
 
 export interface MeshApiKeyVerifier {
@@ -45,6 +48,8 @@ export interface AuthPrincipal {
   readonly meshApiKeyId?: string | undefined
   readonly meshApiKeyMinTier?: MeshPrivacyTier | undefined
   readonly meshApiKeyScopes?: ReadonlyArray<MeshApiKeyScope> | undefined
+  readonly meshApiKeyWhiteLabel?: boolean | undefined
+  readonly meshApiKeyPromptCacheMode?: GatewayPromptCacheMode | undefined
   readonly defaultTeamId?: string | undefined
   readonly defaultProjectId?: string | undefined
   readonly defaultAccess?: ConversationAccess | undefined
@@ -722,10 +727,32 @@ const isMeshApiKeyScopeAuthorized = (
   const isRead = upperMethod === "GET" || upperMethod === "HEAD" || upperMethod === "OPTIONS"
   const pathname = extractPathname(requestUrl)
 
-  if (pathname.startsWith("/api/v1/inference") || pathname.startsWith("/api/v1/chat/completions")) {
+  if (
+    pathname.startsWith("/api/v1/inference") ||
+    pathname.startsWith("/api/v1/chat/completions") ||
+    pathname.startsWith("/api/v1/completions") ||
+    pathname.startsWith("/api/v1/messages") ||
+    pathname.startsWith("/api/v1/responses") ||
+    pathname.startsWith("/api/mesh/v1/chat/completions")
+  ) {
     return scopes.includes("mesh:inference")
       ? { ok: true }
       : { ok: false, reason: "Mesh API key missing required scope: mesh:inference." }
+  }
+  if (pathname.startsWith("/api/v1/usage/")) {
+    return scopes.includes("usage:read") || scopes.includes("mesh:read")
+      ? { ok: true }
+      : { ok: false, reason: "API key missing required scope: usage:read." }
+  }
+  if (pathname.startsWith("/api/v1/account/")) {
+    return scopes.includes("account:read") || scopes.includes("mesh:read")
+      ? { ok: true }
+      : { ok: false, reason: "API key missing required scope: account:read." }
+  }
+  if (pathname.startsWith("/api/v1/pricing/changes")) {
+    return scopes.includes("usage:read") || scopes.includes("mesh:read") || scopes.includes("mesh:inference")
+      ? { ok: true }
+      : { ok: false, reason: "API key missing required scope: usage:read." }
   }
   if (pathname.startsWith("/api/mesh/forge")) {
     if (isRead) {
@@ -736,6 +763,11 @@ const isMeshApiKeyScopeAuthorized = (
     return scopes.includes("mesh:forge")
       ? { ok: true }
       : { ok: false, reason: "Mesh API key missing required scope: mesh:forge." }
+  }
+  if (pathname.startsWith("/api/mesh/seller/earnings")) {
+    return scopes.includes("account:read") || scopes.includes("usage:read") || scopes.includes("mesh:read")
+      ? { ok: true }
+      : { ok: false, reason: "API key missing required scope: account:read or usage:read." }
   }
   if (pathname.startsWith("/api/mesh/api-keys")) {
     return {
@@ -805,8 +837,16 @@ export class Auth extends Context.Service<Auth, {
             if (verified !== null) return verified
           }
 
-          // 2. Authorization header (Bearer token or NIP-98 Nostr event)
-          const authHeader = headers["authorization"]
+          // 2. Authorization header (Bearer token or NIP-98 Nostr event) or x-api-key header
+          // (`Authorization` wins when both are present, matching OpenAI + Anthropic SDK conventions).
+          const rawAuthHeader = headers["authorization"]
+          const rawXApiKey = (headers["x-api-key"] ?? "").trim()
+          const authHeader =
+            rawAuthHeader && rawAuthHeader.trim().length > 0
+              ? rawAuthHeader
+              : rawXApiKey.length > 0
+                ? `Bearer ${rawXApiKey}`
+                : undefined
           if (authHeader && authHeader.startsWith("Bearer ")) {
             const rawToken = authHeader.slice(7).trim()
             if (rawToken.startsWith(MESH_API_KEY_PREFIX)) {
@@ -836,7 +876,13 @@ export class Auth extends Context.Service<Auth, {
                 oauthScopes: verifiedKey.scopes,
                 meshApiKeyId: verifiedKey.keyId,
                 meshApiKeyMinTier: verifiedKey.minTier,
-                meshApiKeyScopes: verifiedKey.scopes
+                meshApiKeyScopes: verifiedKey.scopes,
+                ...(verifiedKey.whiteLabel !== undefined
+                  ? { meshApiKeyWhiteLabel: verifiedKey.whiteLabel }
+                  : {}),
+                ...(verifiedKey.promptCacheMode !== undefined
+                  ? { meshApiKeyPromptCacheMode: verifiedKey.promptCacheMode }
+                  : {})
               }
             }
             const mcpSecret = resolveMcpSigningSecret(config.sessionSecret)

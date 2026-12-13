@@ -497,7 +497,9 @@ export type MeshForgeJobListResponse = typeof MeshForgeJobListResponseSchema.Typ
 export const MESH_API_KEY_SCOPES = [
   "mesh:inference",
   "mesh:forge",
-  "mesh:read"
+  "mesh:read",
+  "usage:read",
+  "account:read"
 ] as const
 
 export const MeshApiKeyScopeSchema = Schema.Literals(MESH_API_KEY_SCOPES)
@@ -506,8 +508,20 @@ export type MeshApiKeyScope = typeof MeshApiKeyScopeSchema.Type
 export const DEFAULT_MESH_API_KEY_SCOPES: ReadonlyArray<MeshApiKeyScope> = [
   "mesh:inference",
   "mesh:forge",
-  "mesh:read"
+  "mesh:read",
+  "usage:read",
+  "account:read"
 ]
+
+export const GATEWAY_PROMPT_CACHE_MODES = [
+  "passthrough",
+  "on",
+  "off",
+  "require"
+] as const
+
+export const GatewayPromptCacheModeSchema = Schema.Literals(GATEWAY_PROMPT_CACHE_MODES)
+export type GatewayPromptCacheMode = typeof GatewayPromptCacheModeSchema.Type
 
 export const MeshApiKeySummarySchema = Schema.Struct({
   keyId: Schema.String,
@@ -516,6 +530,8 @@ export const MeshApiKeySummarySchema = Schema.Struct({
   prefix: Schema.String,
   minTier: MeshPrivacyTierSchema,
   scopes: Schema.Array(MeshApiKeyScopeSchema),
+  whiteLabel: Schema.optional(Schema.Boolean),
+  promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
   createdAtMs: Schema.Number,
   lastUsedAtMs: Schema.NullOr(Schema.Number),
   revokedAtMs: Schema.NullOr(Schema.Number)
@@ -526,6 +542,8 @@ export const CreateMeshApiKeyRequestSchema = Schema.Struct({
   label: Schema.String,
   minTier: Schema.optional(MeshPrivacyTierSchema),
   scopes: Schema.optional(Schema.Array(MeshApiKeyScopeSchema)),
+  whiteLabel: Schema.optional(Schema.Boolean),
+  promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
   rotateKeyId: Schema.optional(Schema.String)
 })
 export type CreateMeshApiKeyRequest = typeof CreateMeshApiKeyRequestSchema.Type
@@ -539,7 +557,9 @@ export type CreateMeshApiKeyResponse = typeof CreateMeshApiKeyResponseSchema.Typ
 
 export const UpdateMeshApiKeyRequestSchema = Schema.Struct({
   label: Schema.optional(Schema.String),
-  minTier: Schema.optional(MeshPrivacyTierSchema)
+  minTier: Schema.optional(MeshPrivacyTierSchema),
+  whiteLabel: Schema.optional(Schema.Boolean),
+  promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema)
 })
 export type UpdateMeshApiKeyRequest = typeof UpdateMeshApiKeyRequestSchema.Type
 
