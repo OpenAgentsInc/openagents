@@ -257,7 +257,7 @@ export class HostedCatalogOverlay extends Context.Service<
         mode: "hosted",
         brandName: opts?.brandName ?? "OpenAgents",
         canonicalOrigin: opts?.canonicalOrigin ?? "https://openagents.com",
-        docsOrigin: opts?.docsOrigin ?? "https://docs.openagents.com",
+        docsOrigin: opts?.docsOrigin ?? "https://openagents.com/docs",
         hostedMarketingEnabled: true,
         extraPublicPages: opts?.extraPublicPages ?? []
       })

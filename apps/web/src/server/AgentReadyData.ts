@@ -10,7 +10,7 @@ export const CANONICAL_ORIGIN = "https://openagents.com"
 export const LAST_UPDATED = "2026-12-07"
 export const LAUNCH_DATE_ISO = "2026-11-30T13:00:00-06:00"
 export const API_VERSION = "2026-11-28"
-export const DOCS_ORIGIN = "https://docs.openagents.com"
+export const DOCS_ORIGIN = "https://openagents.com/docs"
 
 export interface PublicPageEntry {
   readonly path: string
@@ -341,7 +341,6 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 
 - [Control Plane & Docs Index](${o}/docs/llms.txt) — Docs, MCP 2026-07-28, and agent auth
 - [Control Plane REST API Index](${o}/api/llms.txt) — OpenAPI 3.1, \`/api/v1/\` endpoints, and errors
-- [Autopilot Desktop & CLI Docs Index](${DOCS_ORIGIN}/llms.txt)
 
 ## Agent protocols & machine-readable discovery
 
@@ -360,23 +359,16 @@ Local Desktop & Agent Q require zero account; cloud sandboxes and hosted MCP/RES
 
 export const buildDocsLlmsTxt = (origin: string): string => {
   const o = clean(origin)
+  const docLines = DOCS_PAGES.map(
+    (doc) => `- [${doc.title}](${o}${doc.mdPath}) — ${doc.description}`
+  ).join("\n")
   return `# OpenAgents Documentation Index
 
-> Focused index for integrating with the OpenAgents Control Plane, MCP 2026-07-28 endpoints, REST API v1, and agent authentication flows.
+> Focused index for integrating with the OpenAgents Control Plane, MCP 2026-07-28 endpoints, REST API v1, CLIs, SDKs, and agent authentication flows.
 
 ## Guides
 
-- [Documentation Overview](${o}/docs.md) — Quickstart, architecture, and SDK install
-- [Quickstart](${o}/docs/quickstart.md) — API keys, first completion, and streaming SSE
-- [Psionic Qwen 4 Abliterated](${o}/docs/models/psionic-qwen-4.md) — Model IDs, SDK examples, reasoning controls, tool calling, and local Apple Silicon serving
-- [Confidential Cloud](${o}/docs/models/confidential-cloud.md) — Intel TDX + NVIDIA H100 CC attestation and VRAM zeroing
-- [MCP 2026-07-28 Reference](${o}/docs/mcp.md) — Streamable HTTP \`/mcp\`, Progressive Gateway \`/mcp/gateway\`, OAuth 2.1 scopes
-- [Control Plane REST API Reference](${o}/docs/api.md) — \`/api/v1/\` versioning, deprecation, rate limits, RFC 9457 errors
-- [API Keys & Credits](${o}/docs/api-keys.md) — Scoped keys, credit metering, and daily budgets
-- [Desktop & CLI](${o}/docs/desktop.md) — macOS/Windows/Linux installers, local Agent Q, and \`oa-desktop\` CLI
-- [Sandboxes & Projects](${o}/docs/sandboxes.md) — Cloud Linux sandboxes, multi-repo Projects, and live sync
-- [For agents](${o}/docs/agents.md) — Programmatic Markdown mirrors, \`llms.txt\`, discovery catalogs, MCP, REST, NLWeb \`/ask\`, and WebMCP
-- [AGENTS.md & playbooks](${o}/docs/agents/agents-md.md) — Canonical \`/AGENTS.md\` router and all seven \`/agents/*.md\` playbooks
+${docLines}
 - [Agent Authentication Walkthrough](${o}/auth.md) — RFC 9728, RFC 8414, \`agent_auth\`, Bearer tokens, revocation
 - [Pricing & Credits](${o}/pricing.md) — Open-source BYOK and cloud credit metering
 
@@ -386,7 +378,6 @@ export const buildDocsLlmsTxt = (origin: string): string => {
 - [Control Plane MCP Server Card](${o}/mcp/server-card)
 - [Progressive MCP Gateway Server Card](${o}/mcp/gateway/server-card)
 - [RFC 9727 API Catalog](${o}/.well-known/api-catalog)
-- [Autopilot Reference llms.txt](${DOCS_ORIGIN}/llms.txt)
 `
 }
 
@@ -463,7 +454,7 @@ Choose the authentication mode that fits your runtime:
 3. **\`identity_assertion\` (\`id-jag\`)**: For federated enterprise agents presenting a signed Identity Assertion JWT Authorization Grant (\`urn:ietf:params:oauth:token-type:id-jag\`) bound to \`aud: "${o}/mcp"\` or \`aud: "${o}/api/v1"\`.
 4. **First-party CLI / Desktop / Mobile token exchange & refresh**: First-party clients obtain tokens through WorkOS Magic Auth (\`POST ${o}/api/auth/workos/magic/start\` + \`POST ${o}/api/auth/workos/magic/verify\`) or code exchange (\`POST ${o}/api/auth/workos/exchange\`) and rotate expiring sessions via \`POST ${o}/api/auth/refresh\`.
 
-Anonymous unauthenticated access is **not** permitted for workspace mutations; only public docs (\`${DOCS_ORIGIN}/mcp\`), discovery manifests, \`/api/health\`, and \`/ask\` are publicly readable.
+Anonymous unauthenticated access is **not** permitted for workspace mutations; only public docs (\`${o}/docs\`), discovery manifests, \`/api/health\`, and \`/ask\` are publicly readable.
 
 ## Step 3 — Register
 
@@ -538,7 +529,7 @@ export const buildMcpServerCard = (
     ],
     repository: {
       source: "github",
-      url: "https://github.com/OpenAgentsInc/openagents.com"
+      url: "https://github.com/OpenAgentsInc/openagents"
     },
     serverInfo: {
       name: isGateway ? "OpenAgents Progressive MCP Gateway" : "OpenAgents Control Plane MCP",
@@ -648,7 +639,7 @@ export const buildMcpRegistryServerJson = (origin: string) => {
     ],
     repository: {
       source: "github",
-      url: "https://github.com/OpenAgentsInc/openagents.com"
+      url: "https://github.com/OpenAgentsInc/openagents"
     },
     remotes: [
       {
@@ -669,7 +660,7 @@ export const buildArdCatalog = (origin: string) => {
     identity: o,
     provenance: {
       publisher: "OpenAgents, Inc.",
-      repository: "https://github.com/OpenAgentsInc/openagents.com",
+      repository: "https://github.com/OpenAgentsInc/openagents",
       documentation: `${o}/docs`
     },
     attestations: [
@@ -696,13 +687,6 @@ export const buildArdCatalog = (origin: string) => {
         displayName: "OpenAgents Progressive MCP Gateway",
         type: "application/mcp-server-card+json",
         url: `${o}/mcp/gateway/server-card`,
-        trustManifest
-      },
-      {
-        identifier: "urn:air:openagents.com:mcp:docs",
-        displayName: "OpenAgents Documentation MCP",
-        type: "application/mcp-server-card+json",
-        url: `${DOCS_ORIGIN}/.well-known/mcp/server-card.json`,
         trustManifest
       },
       {
@@ -744,7 +728,7 @@ export const buildAiCatalog = (origin: string) => {
       contributor: o,
       provenance: {
         publisher: "OpenAgents, Inc.",
-        repository: "https://github.com/OpenAgentsInc/openagents.com",
+        repository: "https://github.com/OpenAgentsInc/openagents",
         documentation: `${o}/docs`
       },
       attestations: [
@@ -772,13 +756,6 @@ export const buildAiCatalog = (origin: string) => {
         displayName: "OpenAgents Progressive MCP Gateway",
         type: "application/mcp-server-card+json",
         url: `${o}/mcp/gateway/server-card`,
-        trustManifests
-      },
-      {
-        identifier: "urn:air:openagents.com:mcp:docs",
-        displayName: "OpenAgents Documentation MCP",
-        type: "application/mcp-server-card+json",
-        url: `${DOCS_ORIGIN}/.well-known/mcp/server-card.json`,
         trustManifests
       },
       {
@@ -982,7 +959,7 @@ export const buildA2aAgentCard = (origin: string) => {
         id: "documentation-search",
         name: "Documentation & API Discovery",
         description:
-          "Answer natural-language questions about OpenAgents via NLWeb /ask or the public Docs MCP server.",
+          "Answer natural-language questions about OpenAgents via NLWeb /ask or Markdown mirrors under /docs/*.md.",
         tags: ["docs", "nlweb", "discovery"]
       }
     ]
@@ -1010,7 +987,7 @@ Use this skill when connecting an AI agent to OpenAgents (${o}).
 
 - **Control Plane MCP**: \`POST ${o}/mcp\` (Streamable HTTP \`2026-07-28\`, OAuth 2.1 scopes \`mcp:read\`, \`mcp:write\`, \`mcp:desktop\`).
 - **Progressive Gateway MCP**: \`POST ${o}/mcp/gateway\` (5 constant-size tools: \`skills\`, \`search\`, \`describe\`, \`call\`, \`execute\`).
-- **Public Docs MCP**: \`POST ${DOCS_ORIGIN}/mcp\` (no auth required).
+- **Public Documentation**: \`GET ${o}/docs/llms.txt\` and \`GET ${o}/docs/*.md\` (no auth required).
 
 ## Acting through REST
 

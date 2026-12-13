@@ -80,12 +80,17 @@ Use OAuth 2.1 with RFC 9728, RFC 8414, and PKCE \`S256\`:
 }
 \`\`\`
 
-### Install SDK or CLI
+### Install CLIs & Workspace SDK
 
 \`\`\`sh
-npm install @openagentsinc/ai-sdk-sandbox-openagents
-npx @openagentsinc/product-spec --help
+mkdir -p ~/.openagents/bin
+curl -fsSL ${o}/oa-desktop.cjs -o ~/.openagents/bin/oa-desktop && chmod +x ~/.openagents/bin/oa-desktop
+curl -fsSL ${o}/oa-pro.cjs     -o ~/.openagents/bin/oa-pro     && chmod +x ~/.openagents/bin/oa-pro
+curl -fsSL ${o}/oa-mcp.cjs     -o ~/.openagents/bin/oa-mcp     && chmod +x ~/.openagents/bin/oa-mcp
+export PATH="$HOME/.openagents/bin:$PATH"
 \`\`\`
+
+For typed TypeScript and Python 3.11+ clients over the 315-action Workspace Action Bus, generate or import \`@openagentsinc/workspace-sdk\` via \`oa-pro sdk generate\`.
 
 ### Machine-readable discovery
 
@@ -106,8 +111,8 @@ curl -sS -H "Accept: text/markdown" ${o}/docs
 
 - [OpenAPI 3.1](${o}/openapi.json)
 - [Agent auth](${o}/auth.md)
+- [AGENTS.md](${o}/AGENTS.md)
 - [Pricing](${o}/pricing)
-- [Knowledge base](${docsOrigin}/)
 - [Docs index](${o}/docs/llms.txt)`
   },
   {
@@ -303,13 +308,14 @@ Pass standard OpenAI-format JSON Schema tools. Outer layers \`L00–L10\` and \`
 
 ## Run locally on Apple Silicon
 
-\`psionic-qwen4-serve\` runs zero-Python on Metal 4 with no Python runtime or Docker container required:
+\`psionic-qwen4-serve\` runs zero-Python on Metal 4 with no Python runtime or Docker container required. Pass your local GGUF model path and context size:
 
 \`\`\`sh
 psionic-qwen4-serve \\
-  --model psionic-qwen4-35b-a3b \\
+  --model ~/.openagents/models/qwen4-35b-a3b-q4km.gguf \\
+  --host 127.0.0.1 \\
   --port 8080 \\
-  --context 262144
+  --ctx-size 262144
 \`\`\`
 
 Then point any OpenAI-compatible client at \`http://127.0.0.1:8080/v1\`.`
@@ -336,15 +342,24 @@ Models prefixed with \`confidential/\` (such as \`confidential/psionic-qwen4\`) 
 - **Zero data retention**: Request bodies and completions are never logged, cached on disk, or used for training.
 - **Native zero-Python binary**: \`psionic-qwen4-serve\` runs directly inside the measured enclave image with a minimal trusted computing base.
 
-## Verify hardware attestation
+## Enforce TEE-only routing
 
-Every Confidential Cloud cluster exposes signed Intel TDX and NVIDIA H100 attestation quotes you can verify before sending sensitive payloads:
+Pin requests strictly to hardware-attested Confidential Cloud nodes using the \`confidential/\` model prefix, the \`@tier:tee\` selector, or the \`X-OpenAgents-Min-Tier: tee\` header so requests never fall back to non-enclave hosts:
 
 \`\`\`sh
-curl -sS ${o}/api/v1/attestation?model=confidential/psionic-qwen4 | jq .
+curl -sS ${o}/api/v1/chat/completions \\
+  -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
+  -H "Content-Type: application/json" \\
+  -H "X-OpenAgents-Min-Tier: tee" \\
+  -d '{
+    "model": "confidential/psionic-qwen4",
+    "messages": [
+      { "role": "user", "content": "Review this authentication handler for timing side channels." }
+    ]
+  }'
 \`\`\`
 
-Each response includes the enclave measurement (\`mrtd\`), NVIDIA GPU certificate chain, and the ephemeral TLS public key bound to the enclave report.
+If no TEE node is available, the router fails closed rather than downgrading isolation.
 
 ## Choosing between Confidential Cloud and TPU
 
@@ -440,15 +455,15 @@ Exceeding a bucket returns \`429\` with \`Retry-After\`.
     schemaType: "TechArticle",
     keywords: ["mcp", "model context protocol", "oauth", "scopes", "gateway", "tools", "streamable http"],
     layout: "docs",
-    bodyMarkdown: (o, _apiVersion, docsOrigin) => `# OpenAgents MCP Reference
+    bodyMarkdown: (o) => `# OpenAgents MCP Reference
 
-Streamable HTTP MCP \`2026-07-28\` endpoints on \`${o}\` and public docs MCP on \`${docsOrigin}/mcp\`.
+Streamable HTTP MCP \`2026-07-28\` endpoints on \`${o}\`, plus the standalone \`oa-mcp\` Progressive Gateway CLI.
 
 ## Endpoints
 
 - **Control Plane** — \`POST ${o}/mcp\` (OAuth 2.1) — [${o}/mcp/server-card](${o}/mcp/server-card)
 - **Gateway** — \`POST ${o}/mcp/gateway\` (OAuth 2.1) — [${o}/mcp/gateway/server-card](${o}/mcp/gateway/server-card)
-- **Docs** — \`POST ${docsOrigin}/mcp\` (Public) — [${docsOrigin}/.well-known/mcp/server-card.json](${docsOrigin}/.well-known/mcp/server-card.json)
+- **Local Desktop MCP** — \`POST http://127.0.0.1:<port>/mcp/openagents\` (discovered via \`~/.openagents/desktop-control.json\`)
 
 ## OAuth 2.1 discovery
 
@@ -510,7 +525,7 @@ Manage scoped credentials and pay-as-you-go credits for hosted inference, cloud 
 
 Create separate keys for local development, CI pipelines, and production services so each key can be rotated independently:
 
-- **Inference only** — Access to \`/api/v1/chat/completions\` and \`/api/v1/models\` with zero access to workspace files or desktop hosts.
+- **Inference only** — Access to \`/api/v1/chat/completions\` and \`/v1/models\` with zero access to workspace files or desktop hosts.
 - **Workspace read/write** — Conversations, projects, memory ledger, and cloud sandboxes.
 - **Admin** — Key creation, team membership, and daily project budget caps.
 
@@ -554,15 +569,18 @@ See [${o}/changelog](${o}/changelog) for release notes and SHA256 checksums.
 
 OpenAgents Desktop runs local Agent Q coding turns directly against your folders with zero account or API key required. When you want cloud sync or hosted models, log in and pair your machine in one click.
 
-## CLI diagnostics
+## CLI diagnostics & tooling
 
-Use the \`oa-desktop\` CLI to verify local setup, list paired workstations, and inspect sessions:
+Use the \`oa-desktop\` CLI to verify local setup, list paired workstations, inspect chats, and drive local Agent Q:
 
 \`\`\`sh
 oa-desktop doctor --json
-oa-desktop hosts
-oa-desktop chats
-\`\`\``
+oa-desktop hosts --json
+oa-desktop chats list --source all --limit 10 --json
+oa-desktop agent-q status --json
+\`\`\`
+
+OpenAgents also ships focused standalone CLIs (\`oa-pro\`, \`oa-mcp\`, \`oa-chats\`, \`openagents-mcp\`) downloadable directly from \`${o}/<name>.cjs\` alongside the native \`openagents\` CLI (\`apps/cli/\`).`
   },
   {
     path: "/docs/sandboxes",

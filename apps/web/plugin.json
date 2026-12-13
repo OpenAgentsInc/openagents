@@ -14,10 +14,6 @@
     "openagents-gateway": {
       "type": "streamable-http",
       "url": "https://openagents.com/mcp/gateway"
-    },
-    "openagents-docs": {
-      "type": "streamable-http",
-      "url": "https://docs.openagents.com/mcp"
     }
   },
   "skills": [
