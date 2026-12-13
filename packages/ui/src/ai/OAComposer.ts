@@ -44,6 +44,7 @@ import { nextLocalId } from "./composer/localId.ts"
 import {
   renderComposerActions,
   renderComposerAttach,
+  renderComposerModelPicker,
   renderComposerModeSwitcher,
   renderComposerVoiceButton,
   type RenderComposerFooterOpts
@@ -137,6 +138,7 @@ const OAComposerModel = Schema.Struct({
   openagentsModeOverride: Schema.NullOr(OpenAgentsModeSchema),
   dispatchModeOverride: Schema.NullOr(ComposerDispatchMode),
   attachMenuOpen: Schema.Boolean,
+  modelMenuOpen: Schema.Boolean,
   mentionDismissedForPrompt: Schema.NullOr(Schema.String),
   dismissedTriggerFrom: Schema.NullOr(Schema.Number),
   mentionIndex: Schema.Number,
@@ -186,6 +188,14 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   ArmedInlinePasteBypass: {},
   ToggledAttachMenu: {},
   ClosedAttachMenu: {},
+  ToggledModelMenu: {},
+  ClosedModelMenu: {},
+  SelectedModelOption: {
+    modelId: Schema.String,
+    providerAccountId: Schema.optional(Schema.String),
+    runtimeId: Schema.optional(Schema.String),
+    runtimeLabel: Schema.optional(Schema.String)
+  },
   MovedMentionHighlight: { delta: Schema.Number, count: Schema.Number },
   PickedMentionIndex: { index: Schema.Number },
   DismissedMentionPopover: { triggerFrom: Schema.optional(Schema.Number) },
@@ -677,6 +687,7 @@ export const OAComposer = Html.component({
       openagentsModeOverride: null,
       dispatchModeOverride: null,
       attachMenuOpen: false,
+      modelMenuOpen: false,
       mentionDismissedForPrompt: null,
       dismissedTriggerFrom: null,
       mentionIndex: 0,
@@ -999,11 +1010,36 @@ export const OAComposer = Html.component({
 
     ToggledAttachMenu: ($) =>
       $.evolve({
-        attachMenuOpen: !$.model.attachMenuOpen
+        attachMenuOpen: !$.model.attachMenuOpen,
+        modelMenuOpen: false
       }),
 
     ClosedAttachMenu: ($) =>
       $.model.attachMenuOpen ? $.evolve({ attachMenuOpen: false }) : $.model,
+
+    ToggledModelMenu: ($) =>
+      $.evolve({
+        modelMenuOpen: !$.model.modelMenuOpen,
+        attachMenuOpen: false
+      }),
+
+    ClosedModelMenu: ($) =>
+      $.model.modelMenuOpen ? $.evolve({ modelMenuOpen: false }) : $.model,
+
+    SelectedModelOption: ($, { modelId, providerAccountId, runtimeId, runtimeLabel }) =>
+      $.evolve({
+        selectedModelId: modelId,
+        selectedProviderAccountId: providerAccountId ?? null,
+        selectedRuntimeId: runtimeId ?? null,
+        selectedRuntimeLabel: runtimeLabel ?? null,
+        modelMenuOpen: false
+      }).emit(
+        OAComposerEvents.ChangedModel({
+          model: modelId,
+          ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+          ...(runtimeId !== undefined ? { runtimeId } : {})
+        })
+      ),
 
     MovedMentionHighlight: ($, { delta, count }) => {
       if (count <= 0) return $.model
@@ -1819,6 +1855,9 @@ export const OAComposer = Html.component({
           if (model.attachMenuOpen) {
             return OAComposerMessage.ClosedAttachMenu()
           }
+          if (model.modelMenuOpen) {
+            return OAComposerMessage.ClosedModelMenu()
+          }
           if (activeSuggestion !== null) {
             return OAComposerMessage.DismissedPromptSuggestion({ key: suggestionsKey })
           }
@@ -1847,10 +1886,22 @@ export const OAComposer = Html.component({
       attachMenuOpen: model.attachMenuOpen,
       attachInputId: `oa-composer-file-input-${handleKey}`,
       showModeSwitcher: props.showModeSwitcher === true,
+      showModelPicker: props.showModelPicker === true,
       showVoice: props.showVoice !== false,
+      models,
+      selectedModelId: props.model ?? model.selectedModelId,
+      modelMenuOpen: model.modelMenuOpen,
       openagentsMode: props.openagentsMode ?? model.openagentsModeOverride ?? "local",
       modeSwitchTestId: props.modeSwitchTestId,
       onChangeOpenAgentsMode: (mode) => OAComposerMessage.SelectedOpenAgentsMode({ mode }),
+      onToggleModelMenu: () => OAComposerMessage.ToggledModelMenu(),
+      onSelectModel: (opt) =>
+        OAComposerMessage.SelectedModelOption({
+          modelId: opt.id,
+          ...(opt.providerAccountId !== undefined ? { providerAccountId: opt.providerAccountId } : {}),
+          ...(opt.runtimeId !== undefined ? { runtimeId: opt.runtimeId } : {}),
+          ...(opt.runtimeLabel !== undefined ? { runtimeLabel: opt.runtimeLabel } : {})
+        }),
       sendDisabled: props.sendDisabled === true,
       sendAriaLabel: props.sendAriaLabel,
       stopAriaLabel: props.stopAriaLabel,
@@ -2030,6 +2081,7 @@ export const OAComposer = Html.component({
                           onPortEvent: handlePortEvent
                         })
                   ),
+                renderComposerModelPicker(h, controls),
                 renderComposerModeSwitcher(h, controls),
                 renderComposerVoiceButton(h, controls),
                 renderComposerActions(h, controls)

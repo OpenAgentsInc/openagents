@@ -24,8 +24,10 @@ const DASHBOARD_MODELS = [
   {
     id: PSIONIC_QWEN4_CLOUD_MODEL,
     label: "Psionic Qwen 4 Abliterated",
-    provider: "OpenAgents",
-    providerIcon: "sparkles" as const
+    shortLabel: "PQ4A",
+    provider: "OpenAgents Cloud",
+    providerIcon: "sparkles" as const,
+    badge: "OpenAgents Cloud · 1M"
   }
 ]
 
@@ -103,6 +105,7 @@ const DashboardModel = Schema.Struct({
   localTeamId: Schema.NullOr(Schema.String),
   localTeamTouched: Schema.Boolean,
   messages: Schema.Array(DashboardTurnSchema),
+  selectedModel: Schema.String,
   streaming: Schema.Boolean,
   activeRunId: Schema.Number,
   activeAssistantId: Schema.NullOr(Schema.String)
@@ -116,6 +119,7 @@ const DashboardMessage = UiSchema.TaggedEnum({
   PickedTeam: { teamId: Schema.NullOr(Schema.String) },
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
   SubmittedPrompt: { prompt: Schema.String },
+  ChangedModel: { model: Schema.String },
   StoppedStream: {},
   StartedNewChat: {},
   ReceivedDelta: {
@@ -174,6 +178,7 @@ export const DashboardPage = Html.component({
     localTeamId: props.activeTeamId ?? null,
     localTeamTouched: false,
     messages: [],
+    selectedModel: PSIONIC_QWEN4_CLOUD_MODEL,
     streaming: false,
     activeRunId: 0,
     activeAssistantId: null
@@ -194,7 +199,7 @@ export const DashboardPage = Html.component({
       Subscription.make(
         `dashboard/psionic-qwen4-stream:${runId}`,
         streamLivePlaygroundCompletion({
-          model: PSIONIC_QWEN4_CLOUD_MODEL,
+          model: model.selectedModel,
           messages: outgoing,
           reasoningEffort: "low",
           zdr: false,
@@ -287,6 +292,10 @@ export const DashboardPage = Html.component({
         activeAssistantId: assistantId
       }).run(ScrollDashboardThreadCommand.make({ force: true }))
     },
+    ChangedModel: ($, { model }) =>
+      DASHBOARD_MODELS.some((m) => m.id === model)
+        ? $.evolve({ selectedModel: model })
+        : $.model,
     StoppedStream: ($) => {
       if (!$.model.streaming) return $.model
       return $.evolve({
@@ -384,7 +393,9 @@ export const DashboardPage = Html.component({
                   .attrs({ "data-testid": "dashboard-msg-user" })
                   .children(turn.text)
               }
-              const metaParts: Array<string> = ["Psionic Qwen 4 Abliterated"]
+              const activeMetaModel =
+                DASHBOARD_MODELS.find((m) => m.id === model.selectedModel) ?? DASHBOARD_MODELS[0]!
+              const metaParts: Array<string> = [activeMetaModel.label]
               if (turn.tokensPerSec !== undefined && Number.isFinite(turn.tokensPerSec)) {
                 metaParts.push(`${turn.tokensPerSec.toFixed(1)} tok/s`)
               }
@@ -470,12 +481,15 @@ export const DashboardPage = Html.component({
           )
         : undefined
 
+    const activeModelOption =
+      DASHBOARD_MODELS.find((m) => m.id === model.selectedModel) ?? DASHBOARD_MODELS[0]!
     const composer = OAComposer(h, {
       key: "dashboard-prosemirror-composer",
       props: {
         editorEngine: "prosemirror",
         models: DASHBOARD_MODELS,
-        model: PSIONIC_QWEN4_CLOUD_MODEL,
+        model: activeModelOption.id,
+        showModelPicker: true,
         running: model.streaming,
         showModeSwitcher: false,
         showVoice: false,
@@ -486,7 +500,7 @@ export const DashboardPage = Html.component({
         autoFocus: true,
         placeholder:
           model.messages.length > 0
-            ? "Message Psionic Qwen 4 Abliterated…"
+            ? `Message ${activeModelOption.label}…`
             : "What are you trying to accomplish?",
         ariaLabel: "What are you trying to accomplish?",
         textareaTestId: "dashboard-composer-input",
@@ -499,7 +513,8 @@ export const DashboardPage = Html.component({
         RequestedTargetHandoff: () => DashboardMessage.Noop(),
         ChangedDraft: () => DashboardMessage.Noop(),
         Stopped: () => DashboardMessage.StoppedStream(),
-        ChangedModel: () => DashboardMessage.Noop(),
+        ChangedModel: ({ model: nextModel }) =>
+          DashboardMessage.ChangedModel({ model: nextModel }),
         ChangedEffort: () => DashboardMessage.Noop(),
         ChangedRuntimeMode: () => DashboardMessage.Noop(),
         ChangedOpenAgentsMode: () => DashboardMessage.Noop(),

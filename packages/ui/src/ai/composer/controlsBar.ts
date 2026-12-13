@@ -3,7 +3,7 @@ import { COMPOSER_FILE_ACCEPT_ATTR, type ComposerDispatchMode } from "@openagent
 import type { OpenAgentsMode } from "@openagentsinc/shared/openagents-mode.ts"
 import { Icon } from "../../Icon.ts"
 import { WordSwitcher } from "../../WordSwitcher.ts"
-import type { OAControlSize, OAVoiceState } from "./types.ts"
+import type { OAControlSize, OAModelOption, OAVoiceState } from "./types.ts"
 import { primitiveButton, primitiveInput } from "../../primitives/ControlPrimitives.ts"
 
 export interface RenderComposerFooterOpts<Msg> {
@@ -31,10 +31,16 @@ export interface RenderComposerFooterOpts<Msg> {
   readonly attachMenuOpen?: boolean | undefined
   readonly attachInputId?: string | undefined
   readonly showModeSwitcher?: boolean | undefined
+  readonly showModelPicker?: boolean | undefined
   readonly showVoice?: boolean | undefined
+  readonly models?: ReadonlyArray<OAModelOption> | undefined
+  readonly selectedModelId?: string | undefined
+  readonly modelMenuOpen?: boolean | undefined
   readonly openagentsMode?: OpenAgentsMode | undefined
   readonly modeSwitchTestId?: string | undefined
   readonly onChangeOpenAgentsMode?: ((mode: OpenAgentsMode) => Msg) | undefined
+  readonly onToggleModelMenu?: (() => Msg) | undefined
+  readonly onSelectModel?: ((model: OAModelOption) => Msg) | undefined
   readonly onToggleAttachMenu?: (() => Msg) | undefined
   readonly onPickFolder?: (() => Msg) | undefined
   readonly onChoseFiles: (files: ReadonlyArray<File>) => Msg
@@ -166,6 +172,86 @@ export const renderComposerModeSwitcher = <Msg>(
         className: "oa-composer-mode-switcher",
         testId: opts.modeSwitchTestId ?? "oa-composer-mode"
       })
+    )
+}
+
+/**
+ * Compact Darklit inline model picker chip + upward popover menu.
+ * Displays `shortLabel` (e.g. `"PQ4A"`) in the composer pill when selected,
+ * and full model names (`"Psionic Qwen 4 Abliterated"`) inside the menu.
+ */
+export const renderComposerModelPicker = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderComposerFooterOpts<Msg>
+) => {
+  if (!opts.showModelPicker || !opts.models || opts.models.length === 0) return null
+  const activeOption =
+    opts.models.find((m) => m.id === opts.selectedModelId) ?? opts.models[0]!
+  const pillLabel = activeOption.shortLabel?.trim() || activeOption.label
+  const menuOpen = opts.modelMenuOpen === true
+  return h.div
+    .key("composer-model-picker")
+    .class("oa-composer-model-wrap")
+    .children(
+      primitiveButton(h)
+        .class("oa-composer-model-btn")
+        .attrs({
+          type: "button",
+          "aria-label": `Model: ${activeOption.label}`,
+          "aria-haspopup": "menu",
+          "aria-expanded": menuOpen ? "true" : "false",
+          title: activeOption.label,
+          "data-testid": "oa-composer-model-trigger"
+        })
+        .on("click", () => (opts.onToggleModelMenu ? opts.onToggleModelMenu() : undefined))
+        .children(
+          h.span.class("oa-composer-model-pill-label").children(pillLabel),
+          Icon(h, { name: "chevron-down", size: 14 })
+        ),
+      menuOpen
+        ? h.div
+            .key("composer-model-menu")
+            .class("oa-composer-model-menu")
+            .attrs({
+              role: "menu",
+              "aria-label": "Models",
+              "data-testid": "oa-composer-model-menu"
+            })
+            .children(
+              ...opts.models.map((opt) => {
+                const isSelected = opt.id === activeOption.id
+                const metaLine = opt.badge ?? opt.provider
+                const abbr = opt.shortLabel?.trim() ?? ""
+                return primitiveButton(h)
+                  .key(opt.id)
+                  .class("oa-composer-model-menu-item")
+                  .attrs({
+                    type: "button",
+                    role: "menuitemradio",
+                    "aria-checked": isSelected ? "true" : "false",
+                    "data-selected": isSelected ? "true" : undefined,
+                    "data-disabled": opt.disabled === true ? "true" : undefined,
+                    "data-testid": `oa-composer-model-option-${opt.id}`
+                  })
+                  .prop("disabled", opt.disabled === true)
+                  .on("click", () => (opts.onSelectModel ? opts.onSelectModel(opt) : undefined))
+                  .children(
+                    h.span.class("oa-composer-model-item-copy").children(
+                      h.span.class("oa-composer-model-item-name").children(opt.label),
+                      metaLine.length > 0
+                        ? h.span.class("oa-composer-model-item-meta").children(metaLine)
+                        : null
+                    ),
+                    h.span.class("oa-composer-model-item-right").children(
+                      abbr.length > 0
+                        ? h.span.class("oa-composer-model-item-abbr").children(abbr)
+                        : null,
+                      isSelected ? Icon(h, { name: "check", size: 14 }) : null
+                    )
+                  )
+              })
+            )
+        : null
     )
 }
 

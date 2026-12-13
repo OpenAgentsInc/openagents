@@ -34,6 +34,8 @@ export type ModelPickerStatusTone = typeof ModelPickerStatusTone.Type
 export const ModelPickerOptionSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
+  /** Optional compact user-facing abbreviation shown when selected in the composer pill (e.g. `"PQ4A"`). */
+  shortLabel: Schema.optional(Schema.String),
   providerId: Schema.optional(Schema.String),
   providerName: Schema.optional(Schema.String),
   contextLimit: Schema.optional(Schema.Number),
@@ -252,6 +254,10 @@ export const formatComposerModelLabel = (
     }
     return { model: trimmed }
   }
+  const shortLabel = option.shortLabel?.trim() ?? ""
+  if (shortLabel.length > 0) {
+    return { model: shortLabel }
+  }
   const provider = inferModelProvider(option)
   const cleaned = cleanModelDisplayName(option.name) || option.name || option.id
   if (
@@ -319,6 +325,7 @@ const modelSearchFields = (option: ModelPickerOption): ReadonlyArray<string> => 
         : isFireworks
           ? ["fireworks", "byok", "ultrafast", "deepseek"]
           : ["cloud", "openagents"]),
+    ...(option.shortLabel ? [option.shortLabel] : []),
     ...(option.searchTokens ?? [])
   ]
 }
@@ -729,9 +736,12 @@ export const ModelPicker = Html.component({
     const flatRows = sections.flatMap((section) => section.items)
     const activeRow = resolveActiveRow(flatRows, model.activeId, props.selectedModel)
     const favoriteSet = new Set(props.favoriteModels)
+    const fullSelectedName = currentOption
+      ? cleanModelDisplayName(currentOption.name) || currentOption.name
+      : chipLabel.model
     const triggerTitle = chipLabel.provider
-      ? `${chipLabel.provider} / ${chipLabel.model} (${chooseShortcutLabel})`
-      : `${chipLabel.model} (${chooseShortcutLabel})`
+      ? `${chipLabel.provider} / ${fullSelectedName} (${chooseShortcutLabel})`
+      : `${fullSelectedName} (${chooseShortcutLabel})`
 
     return h.div
       .class("oa-model-picker")

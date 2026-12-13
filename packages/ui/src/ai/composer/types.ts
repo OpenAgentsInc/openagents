@@ -109,6 +109,8 @@ export const agentRuntimeToComposerOption = (
 export const OAModelOptionSchema = Schema.Struct({
   id: Schema.String,
   label: Schema.String,
+  /** Optional compact user-facing abbreviation shown when selected in the composer pill (e.g. `"PQ4A"`). */
+  shortLabel: Schema.optional(Schema.String),
   provider: Schema.String,
   providerIcon: IconName,
   badge: Schema.optional(Schema.String),

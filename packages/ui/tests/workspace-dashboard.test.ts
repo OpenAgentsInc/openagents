@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { resolveStory, storyFiles } from "../src/library/registry.ts"
+import { formatComposerModelLabel } from "../src/ModelPicker.ts"
 import { SidebarTeamSwitcher } from "../src/Sidebar.ts"
 import { WorkspaceDashboard } from "../src/WorkspaceDashboard.ts"
 import { renderView } from "./darklit-helpers.ts"
@@ -145,5 +146,18 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
     expect(html).toContain("dashboard-thread-stage")
     expect(html).toContain("Streamed reply from Psionic Qwen 4 Abliterated")
     expect(html).not.toContain("dashboard-welcome-stage")
+  })
+
+  it("formats selected model chips using user-facing shortLabel abbreviations when provided", () => {
+    expect(
+      formatComposerModelLabel(
+        {
+          id: "psionic-qwen4",
+          name: "Psionic Qwen 4 Abliterated",
+          shortLabel: "PQ4A"
+        },
+        "psionic-qwen4"
+      )
+    ).toEqual({ model: "PQ4A" })
   })
 })
