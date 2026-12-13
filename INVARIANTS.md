@@ -12,6 +12,6 @@ The repository's invariants are partitioned by context (#13845) so agents and hu
 | [vendor/psionic/psionic/INVARIANTS.md](vendor/psionic/psionic/INVARIANTS.md) | 89 | Psionic ML, tensors, kernels, models, serving, Pylon, robotics, ASR (`OpenAgentsInc/psionic`) |
 | [apps/INVARIANTS.md](apps/INVARIANTS.md) | 9 | Desktop, iOS, Android, web, CLI, daemon, dictation & `oa-worker` tool invariance |
 | [vendor/coax/coax/INVARIANTS.md](vendor/coax/coax/INVARIANTS.md) | 105 | Coax language, compiler, runtime, `#authority`, stdlib, `coax/web` host (`OpenAgentsInc/coax`) |
-| [docs/INVARIANTS-CROSS-CUTTING.md](docs/INVARIANTS-CROSS-CUTTING.md) | 8 | Cross-cutting UI, security, submodule, `#authority`, branding, worktree & E2E verification invariants |
+| [docs/INVARIANTS-CROSS-CUTTING.md](docs/INVARIANTS-CROSS-CUTTING.md) | 9 | Cross-cutting UI, security, submodule, `#authority`, branding, worktree, E2E verification & macOS Metal/swap admission invariants |
 
 Add new invariants to the matching context file above (or create a new `<context>/INVARIANTS.md` and link it here).

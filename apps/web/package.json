@@ -40,7 +40,7 @@
     "check:arch": "node scripts/check-architecture.mjs",
     "check:public-boundary": "node scripts/check-public-boundary.mjs",
     "check:native-bridges": "node scripts/check-native-bridges.mjs",
-    "test": "vitest run --exclude 'confect/**/*.spec.ts' --exclude 'examples/**'",
+    "test": "vitest run --maxWorkers=4 --exclude 'confect/**/*.spec.ts' --exclude 'examples/**'",
     "build": "vp build",
     "build:standalone": "node scripts/build-standalone-clis.mjs",
     "build:app": "vp build --config vite.app.config.ts && node scripts/build-app.mjs",

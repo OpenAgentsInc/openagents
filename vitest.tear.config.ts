@@ -11,6 +11,7 @@ export default defineConfig({
     })
   ],
   test: {
+    maxWorkers: 4,
     include: ["packages/**/*.dst.ts", "apps/**/*.dst.ts"],
     testTimeout: 30_000
   }
