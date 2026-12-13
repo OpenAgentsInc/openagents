@@ -630,13 +630,24 @@ pylon_earn_status :: (a: [] Args, r: [] Rep) -> int {
   tier_s := args_value(a, "--tier", "open");
   tier := pylon_tier_parse(tier_s);
   if tier == PYLON_TIER_INVALID { return fail(r, EXIT_USAGE, "--tier is open, hardened-os, measured-bare-metal, or tee-gpu"); }
+  ec: [1] EarnConfig;
+  ec_exists: [1] bool;
+  _ = earn_load_config(ec[..], ec_exists[..]);
+  pylon_enabled := earn_pylon_serving_enabled(ec[0]);
   pid := join_pid(model);
   mult_pct := pylon_tier_xp_multiplier_pct(tier);
   t1: [24] u8;
+  t2: [24] u8;
   if r[0].json {
-    print("{\"ok\":true,\"xpClass\":\"pylon\",\"rules\":[\"pylon-serve\",\"pylon-split-stage\",\"pylon-check\"],\"model\":\"%\",\"running\":%,\"atLevel\":\"%\",\"xpMultiplierPct\":%,\"routeAlpn\":\"%\",\"pooledProducts\":[\"%\",\"%\",\"%\",\"%\"]}\n",
+    print("{\"ok\":true,\"xpClass\":\"pylon\",\"rules\":[\"pylon-serve\",\"pylon-split-stage\",\"pylon-check\"],\"model\":\"%\",\"running\":%,\"earnEnabled\":%,\"earnMode\":\"%\",\"pylonClassEnabled\":%,\"onlyOnAc\":%,\"maxGpuTempC\":%,\"configPresent\":%,\"atLevel\":\"%\",\"xpMultiplierPct\":%,\"routeAlpn\":\"%\",\"pooledProducts\":[\"%\",\"%\",\"%\",\"%\"]}\n",
       model,
       ifx pid > 0 then "true" else "false",
+      ifx pylon_enabled then "true" else "false",
+      earn_mode_name(ec[0].mode),
+      ifx ec[0].pylon then "true" else "false",
+      ifx ec[0].only_on_ac then "true" else "false",
+      int_text(ec[0].max_gpu_temp_c, t2[..]),
+      ifx ec_exists[0] then "true" else "false",
       pylon_tier_name(tier),
       int_text(mult_pct, t1[..]),
       P2P_ALPN_STR_PYLON_ROUTE,
@@ -649,6 +660,11 @@ pylon_earn_status :: (a: [] Args, r: [] Rep) -> int {
   rep_str(r, "xp_class", "pylon");
   rep_str(r, "model", model);
   rep_bool(r, "running", pid > 0);
+  rep_bool(r, "earn_enabled", pylon_enabled);
+  rep_str(r, "earn_mode", earn_mode_name(ec[0].mode));
+  rep_bool(r, "only_on_ac", ec[0].only_on_ac);
+  rep_int(r, "max_gpu_temp_c", ec[0].max_gpu_temp_c);
+  rep_bool(r, "config_present", ec_exists[0]);
   rep_str(r, "at_level", pylon_tier_name(tier));
   rep_int(r, "xp_multiplier_pct", mult_pct);
   rep_str(r, "route_alpn", P2P_ALPN_STR_PYLON_ROUTE);

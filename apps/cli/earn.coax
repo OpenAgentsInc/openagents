@@ -11,12 +11,12 @@
 
 earn_usage :: () {
   print("%\n", "Earn Mode (unified device rewards across Pirate, Pylon, Wizard, Rogue, Builder):");
-  print("%\n", "  earn on [--mode both|dedicated|overnight-bare]      enable Earn Mode and persist earn.toml (0600)");
-  print("%\n", "  earn off [--drain]                                  disable Earn Mode (optionally draining active jobs)");
-  print("%\n", "  earn status [--json]                                show mode, verified tier, limits, and active classes");
-  print("%\n", "  earn doctor [--json]                                probe OS/hardware tier, :6970 HTTPS guard, TPM/SE, classes");
-  print("%\n", "  earn limit FIELD VALUE [--json]                     update earn.toml bound (disk_max_gib, upload_mbps, gpu_idle_after_sec, gpu_power_cap_w, hours, min_tier, max_tier, mode, classes, pirate..builder)");
-  print("%\n", "  earn overnight-bare [--json]                        validate bootctl set-oneshot plan for openagents-os-bare");
+  print("%\n", "  earn on [--mode both|dedicated|overnight-bare] [--host-url URL]  enable Earn Mode, persist earn.toml (0600), and sync openagents-host");
+  print("%\n", "  earn off [--drain] [--host-url URL]                              disable Earn Mode (optionally draining active jobs) and sync openagents-host");
+  print("%\n", "  earn status [--json]                                             show mode, verified tier, limits, and active classes");
+  print("%\n", "  earn doctor [--json]                                             probe OS/hardware tier, :6970 HTTPS guard, TPM/SE, classes");
+  print("%\n", "  earn limit FIELD VALUE [--host-url URL] [--json]                 update earn.toml bound (disk_max_gib, upload_mbps, gpu_idle_after_sec, gpu_power_cap_w, only_on_ac, max_gpu_temp_c, hours, min_tier, max_tier, mode, classes, pirate..builder)");
+  print("%\n", "  earn overnight-bare [--json]                                     validate bootctl set-oneshot plan for openagents-os-bare");
   print("%\n", "");
 }
 
@@ -67,6 +67,12 @@ earn_config_path :: (dir_out: [] u8, path_out: [] u8) -> bool {
 }
 
 earn_config_file_str :: (out: [] u8) -> string {
+  eb: [1024] u8;
+  ov := proc_getenv("OPENAGENTS_EARN_CONFIG", eb[..]);
+  if ov.count > 0 && ov.count <= out.count {
+    n := copy(ov, out);
+    return cast(string) out[0..<n];
+  }
   hb: [1024] u8;
   h := home(hb[..]);
   if h.count == 0 { return ""; }
@@ -88,21 +94,180 @@ earn_load_config :: (out_cfg: [] EarnConfig, out_exists: [] bool) -> bool {
 }
 
 earn_save_config :: (cfg: EarnConfig, path_out: [] u8) -> string {
-  hb: [1024] u8;
-  h := home(hb[..]);
-  if h.count == 0 { return ""; }
-  oa_b: [1024] u8;
-  oa_dir := fs_join(h, ".openagents", oa_b[..]);
-  ed_b: [1024] u8;
-  edir := fs_join(oa_dir, "earn", ed_b[..]);
-  epath := fs_join(edir, "earn.toml", path_out);
-  if oa_dir.count == 0 || edir.count == 0 || epath.count == 0 { return ""; }
-  if !fs_mkdir_private(oa_dir) || !fs_mkdir_private(edir) { return ""; }
+  eb: [1024] u8;
+  ov := proc_getenv("OPENAGENTS_EARN_CONFIG", eb[..]);
+  epath := "";
+  if ov.count > 0 && ov.count <= path_out.count {
+    n := copy(ov, path_out);
+    epath = cast(string) path_out[0..<n];
+  } else {
+    hb: [1024] u8;
+    h := home(hb[..]);
+    if h.count == 0 { return ""; }
+    oa_b: [1024] u8;
+    oa_dir := fs_join(h, ".openagents", oa_b[..]);
+    ed_b: [1024] u8;
+    edir := fs_join(oa_dir, "earn", ed_b[..]);
+    epath = fs_join(edir, "earn.toml", path_out);
+    if oa_dir.count == 0 || edir.count == 0 || epath.count == 0 { return ""; }
+    if !fs_mkdir_private(oa_dir) || !fs_mkdir_private(edir) { return ""; }
+  }
   tb: [2048] u8;
   tn := earn_toml_format(cfg, tb[..]);
   if tn <= 0 { return ""; }
   if !fs_replace_durable(epath, cast(string) tb[0..<tn]) { return ""; }
   return epath;
+}
+
+earn_resolve_host_url :: (a: [] Args, out: [] u8) -> string {
+  flag := args_value(a, "--host-url", "");
+  if flag.count > 0 && flag.count <= out.count {
+    n := copy(flag, out);
+    return cast(string) out[0..<n];
+  }
+  eb: [512] u8;
+  ev := proc_getenv("OPENAGENTS_HOST_URL", eb[..]);
+  if ev.count > 0 && ev.count <= out.count {
+    n := copy(ev, out);
+    return cast(string) out[0..<n];
+  }
+  def := "http://127.0.0.1:47110";
+  if def.count > out.count { return ""; }
+  n := copy(def, out);
+  return cast(string) out[0..<n];
+}
+
+earn_build_pylon_control_body :: (cfg: EarnConfig, drain: bool, out: [] u8) -> string {
+  p := 0;
+  p = earn_put(out, p, "{\"earnEnabled\":");
+  p = earn_put_bool(out, p, earn_pylon_serving_enabled(cfg));
+  p = earn_put(out, p, ",\"paused\":");
+  p = earn_put_bool(out, p, drain || !cfg.enabled);
+  p = earn_put(out, p, ",\"onlyOnAc\":");
+  p = earn_put_bool(out, p, cfg.only_on_ac);
+  p = earn_put(out, p, "}");
+  return ifx p > 0 then cast(string) out[0..<p] else "";
+}
+
+earn_sync_live_host :: (a: [] Args, cfg: EarnConfig, drain: bool, out_status: [] u8, out_url: [] u8) -> bool {
+  host_url := earn_resolve_host_url(a, out_url);
+  if host_url.count == 0 {
+    _ = copy("invalid_url", out_status);
+    return false;
+  }
+
+  ub: [512] u8; err: [1024] u8; resp: [16384] u8;
+  info_url := pw_join_url(host_url, "/v1/infer/info", ub[..]);
+  if info_url.count == 0 {
+    _ = copy("invalid_url", out_status);
+    return false;
+  }
+  argv_info := [7] string.["curl", "-sS", "--max-time", "2", "-X", "GET", info_url];
+  got_info := proc_run(argv_info[..], 3000, resp[..], err[..]);
+  if got_info.started != 0 || got_info.timed_out || got_info.status != 0 || got_info.out_n <= 0 {
+    _ = copy("not_running", out_status);
+    return false;
+  }
+
+  inodes: [256] JvNode; idv: [1] Jv;
+  if !jv_parse(idv[..], cast(string) resp[0..<got_info.out_n], inodes[..]) || jv_kind(idv[0], 0) != JV_OBJECT {
+    _ = copy("error", out_status);
+    return false;
+  }
+  host_b: [128] u8;
+  hn := jv_str(idv[0], jv_get(idv[0], 0, "hostId"), host_b[..]);
+  host_s := ifx hn > 0 then cast(string) host_b[0..<hn] else "";
+
+  dev_bytes: [32] u8; dev_hex: [64] u8;
+  if cxrand_draw(dev_bytes[..], 32) != 0 || !cli_hex(dev_bytes[..], dev_hex[..]) {
+    _ = copy("error", out_status);
+    return false;
+  }
+  dev_s := cast(string) dev_hex[..];
+
+  gbody_b: [256] u8; go: [1] Jo; jo_start(go[..], gbody_b[..]);
+  jo_obj(go[..]);
+  jo_key(go[..], "device"); jo_str(go[..], dev_s);
+  jo_key(go[..], "label"); jo_str(go[..], "earn-cli");
+  jo_end(go[..]);
+  gurl_b: [512] u8;
+  grant_url := pw_join_url(host_url, "/v1/infer/grant", gurl_b[..]);
+  argv_grant := [11] string.["curl", "-sS", "--max-time", "3", "-H", "Content-Type: application/json", "-X", "POST", "-d", jo_text(go[..]), grant_url];
+  gresp: [4096] u8;
+  got_g := proc_run(argv_grant[..], 4000, gresp[..], err[..]);
+  if got_g.started != 0 || got_g.timed_out || got_g.status != 0 || got_g.out_n <= 0 {
+    _ = copy("error", out_status);
+    return false;
+  }
+
+  gnodes: [128] JvNode; gdv: [1] Jv;
+  if !jv_parse(gdv[..], cast(string) gresp[0..<got_g.out_n], gnodes[..]) || jv_kind(gdv[0], 0) != JV_OBJECT {
+    _ = copy("error", out_status);
+    return false;
+  }
+  gid_b: [64] u8; gsec_hex: [64] u8; gsec: [32] u8;
+  defer { wipe(gsec_hex[..]); wipe(gsec[..]); }
+  gid_n := jv_str(gdv[0], jv_get(gdv[0], 0, "grantId"), gid_b[..]);
+  gsec_n := jv_str(gdv[0], jv_get(gdv[0], 0, "grantSecretHex"), gsec_hex[..]);
+  epoch := jv_int(gdv[0], jv_get(gdv[0], 0, "epoch"), 1);
+  if gid_n != 64 || gsec_n != 64 || !cli_unhex(cast(string) gsec_hex[..], gsec[..]) {
+    _ = copy("error", out_status);
+    return false;
+  }
+  gid_s := cast(string) gid_b[0..<64];
+
+  now_ms := cxproc_wall_us() / 1000;
+  ts_b: [32] u8; ep_b: [32] u8;
+  ts_s := pw_fmt_int(now_ms, ts_b[..]);
+  ep_s := pw_fmt_int(epoch, ep_b[..]);
+  pbody_b: [256] u8;
+  pbody := earn_build_pylon_control_body(cfg, drain, pbody_b[..]);
+  req_id := "earn-cli-sync-1";
+  sig1: [64] u8;
+  if pbody.count == 0 || !pw_sign_infer_req(gsec[..], "POST", "/v1/infer/pylon", ts_s, req_id, pbody, sig1[..]) {
+    _ = copy("error", out_status);
+    return false;
+  }
+
+  h_host: [128] u8; n1 := copy("X-OA-Host-Id: ", h_host[..]); n1 += copy(host_s, h_host[n1..<128]);
+  h_gid: [128] u8; n2 := copy("X-OA-Grant-Id: ", h_gid[..]); n2 += copy(gid_s, h_gid[n2..<128]);
+  h_dev: [128] u8; n3 := copy("X-OA-Device-Pubkey: ", h_dev[..]); n3 += copy(dev_s, h_dev[n3..<128]);
+  h_ep: [64] u8; n4 := copy("X-OA-Grant-Epoch: ", h_ep[..]); n4 += copy(ep_s, h_ep[n4..<64]);
+  h_ts: [64] u8; n5 := copy("X-OA-Timestamp-Ms: ", h_ts[..]); n5 += copy(ts_s, h_ts[n5..<64]);
+  h_rid := "X-OA-Request-Id: earn-cli-sync-1";
+  h_sig: [128] u8; n7 := copy("X-OA-Signature: ", h_sig[..]); n7 += copy(cast(string) sig1[..], h_sig[n7..<128]);
+
+  purl_b: [512] u8;
+  pylon_url := pw_join_url(host_url, "/v1/infer/pylon", purl_b[..]);
+  argv_py := [25] string.[
+    "curl", "-sS", "--max-time", "3",
+    "-H", "Content-Type: application/json",
+    "-H", cast(string) h_host[0..<n1],
+    "-H", cast(string) h_gid[0..<n2],
+    "-H", cast(string) h_dev[0..<n3],
+    "-H", cast(string) h_ep[0..<n4],
+    "-H", cast(string) h_ts[0..<n5],
+    "-H", h_rid,
+    "-H", cast(string) h_sig[0..<n7],
+    "-X", "POST", "-d", pbody, pylon_url
+  ];
+  presp: [8192] u8;
+  got_p := proc_run(argv_py[..], 4000, presp[..], err[..]);
+  if got_p.started == 0 && !got_p.timed_out && got_p.status == 0 && got_p.out_n > 0 {
+    pnodes: [256] JvNode; pdv: [1] Jv;
+    if jv_parse(pdv[..], cast(string) presp[0..<got_p.out_n], pnodes[..]) && jv_kind(pdv[0], 0) == JV_OBJECT {
+      _ = copy("synced", out_status);
+      return true;
+    }
+  }
+  _ = copy("error", out_status);
+  return false;
+}
+
+earn_cstr_len :: (buf: [] u8) -> int {
+  n := 0;
+  while n < buf.count && buf[n] != 0 { n += 1; }
+  return n;
 }
 
 EarnProbe :: struct {
@@ -161,6 +326,8 @@ earn_emit_config_report :: (r: [] Rep, cfg: EarnConfig, cfg_path: string, config
   rep_int(r, "upload_mbps", cfg.upload_mbps);
   rep_int(r, "gpu_idle_after_sec", cfg.gpu_idle_after_sec);
   rep_int(r, "gpu_power_cap_w", cfg.gpu_power_cap_w);
+  rep_bool(r, "only_on_ac", cfg.only_on_ac);
+  rep_int(r, "max_gpu_temp_c", cfg.max_gpu_temp_c);
   rep_str(r, "hours", earn_hours_str(cfg.hours_start_utc, cfg.hours_end_utc, hb[..]));
   rep_str(r, "min_tier", earn_tier_name(cfg.min_tier));
   rep_str(r, "max_tier", earn_tier_name(cfg.max_tier));
@@ -197,7 +364,12 @@ earn_cmd_on :: (a: [] Args, r: [] Rep) -> int {
     return fail(r, EXIT_FAIL, "failed to write ~/.openagents/earn/earn.toml (0600)");
   }
   probe := earn_probe_host();
+  st_b: [32] u8; url_b: [512] u8;
+  synced := earn_sync_live_host(a, cfg[0], false, st_b[..], url_b[..]);
   earn_emit_config_report(r, cfg[0], saved, true, probe);
+  rep_bool(r, "host_synced", synced);
+  rep_str(r, "host_sync_status", cast(string) st_b[0..<earn_cstr_len(st_b[..])]);
+  rep_str(r, "host_url", cast(string) url_b[0..<earn_cstr_len(url_b[..])]);
   return rep_done(r, EXIT_OK);
 }
 
@@ -214,10 +386,15 @@ earn_cmd_off :: (a: [] Args, r: [] Rep) -> int {
   if saved.count == 0 {
     return fail(r, EXIT_FAIL, "failed to write ~/.openagents/earn/earn.toml (0600)");
   }
+  st_b: [32] u8; url_b: [512] u8;
+  synced := earn_sync_live_host(a, cfg[0], drain, st_b[..], url_b[..]);
   rep_bool(r, "enabled", false);
   rep_bool(r, "drain", drain);
   rep_str(r, "mode", earn_mode_name(cfg[0].mode));
   rep_str(r, "config_path", saved);
+  rep_bool(r, "host_synced", synced);
+  rep_str(r, "host_sync_status", cast(string) st_b[0..<earn_cstr_len(st_b[..])]);
+  rep_str(r, "host_url", cast(string) url_b[0..<earn_cstr_len(url_b[..])]);
   return rep_done(r, EXIT_OK);
 }
 
@@ -264,6 +441,8 @@ earn_cmd_doctor :: (r: [] Rep) -> int {
   rep_str(r, "rogue_scope_gate", "oa:rogue-scope:v1");
   rep_bool(r, "enabled", cfg[0].enabled);
   rep_str(r, "mode", earn_mode_name(cfg[0].mode));
+  rep_bool(r, "only_on_ac", cfg[0].only_on_ac);
+  rep_int(r, "max_gpu_temp_c", cfg[0].max_gpu_temp_c);
   rep_str(r, "classes", earn_classes_csv(cfg[0], cb[..]));
   rep_bool(r, "config_present", exists[0]);
   rep_str(r, "config_path", p);
@@ -290,9 +469,14 @@ earn_cmd_limit :: (a: [] Args, r: [] Rep) -> int {
     return fail(r, EXIT_FAIL, "failed to write ~/.openagents/earn/earn.toml (0600)");
   }
   probe := earn_probe_host();
+  st_b: [32] u8; url_b: [512] u8;
+  synced := earn_sync_live_host(a, cfg[0], false, st_b[..], url_b[..]);
   rep_str(r, "updated_field", field);
   rep_str(r, "updated_value", value);
   earn_emit_config_report(r, cfg[0], saved, true, probe);
+  rep_bool(r, "host_synced", synced);
+  rep_str(r, "host_sync_status", cast(string) st_b[0..<earn_cstr_len(st_b[..])]);
+  rep_str(r, "host_url", cast(string) url_b[0..<earn_cstr_len(url_b[..])]);
   return rep_done(r, EXIT_OK);
 }
 
@@ -349,4 +533,12 @@ earn_main :: (a: [] Args, r: [] Rep, verb: string) -> int {
   #assert earn_bare_plan_label(EARN_BARE_NO_BOOTCTL) == "bootctl_missing";
   #assert earn_bare_plan_label(EARN_BARE_NO_ENTRY) == "bare_entry_missing";
   #assert earn_pirateface_guard_ok();
+
+  pb: [256] u8;
+  c_live := earn_default_config();
+  #assert earn_build_pylon_control_body(c_live, false, pb[..]) == "{\"earnEnabled\":true,\"paused\":false,\"onlyOnAc\":true}";
+  c_drain := c_live; c_drain.enabled = false; c_drain.only_on_ac = false;
+  #assert earn_build_pylon_control_body(c_drain, true, pb[..]) == "{\"earnEnabled\":false,\"paused\":true,\"onlyOnAc\":false}";
+  c_only := c_live; c_only.mode = EARN_MODE_ONLY_ME;
+  #assert earn_build_pylon_control_body(c_only, false, pb[..]) == "{\"earnEnabled\":false,\"paused\":false,\"onlyOnAc\":true}";
 }
