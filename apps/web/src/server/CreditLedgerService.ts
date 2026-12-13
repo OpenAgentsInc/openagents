@@ -799,6 +799,26 @@ export class CreditLedgerService extends Context.Service<
           const d = new Date(now)
           const todayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
           const monthStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
+          const HOUR_MS = 3_600_000
+          const DAY_MS = 86_400_000
+          const HOURLY_BUCKETS = 24
+          const DAILY_BUCKETS = 90
+          const currentHourStartMs = Math.floor(now / HOUR_MS) * HOUR_MS
+          const hourlyWindowStartMs = currentHourStartMs - (HOURLY_BUCKETS - 1) * HOUR_MS
+          const dailyWindowStartMs = todayStartMs - (DAILY_BUCKETS - 1) * DAY_MS
+          const makeBuckets = (startMs: number, stepMs: number, count: number) =>
+            Array.from({ length: count }, (_, idx) => ({
+              bucketStartMs: startMs + idx * stepMs,
+              inputTokens: 0,
+              outputTokens: 0,
+              cachedTokens: 0,
+              reasoningTokens: 0,
+              totalTokens: 0,
+              requests: 0,
+              usdMicros: 0
+            }))
+          const hourlySeries = makeBuckets(hourlyWindowStartMs, HOUR_MS, HOURLY_BUCKETS)
+          const dailySeries = makeBuckets(dailyWindowStartMs, DAY_MS, DAILY_BUCKETS)
           let todayInputTokens = 0
           let todayOutputTokens = 0
           let todayCachedTokens = 0
@@ -814,12 +834,35 @@ export class CreditLedgerService extends Context.Service<
           for (const entry of ledgerByAccount.get(cleanAccount) ?? []) {
             if (entry.kind !== "debit") continue
             const outAndReason = entry.outputTokens + entry.reasoningTokens
+            const total = entry.inputTokens + outAndReason
             lifetimeInputTokens += entry.inputTokens
             lifetimeOutputTokens += outAndReason
             lifetimeCachedTokens += entry.cachedTokens
             lifetimeReasoningTokens += entry.reasoningTokens
             lifetimeRequests += 1
             lifetimeUsdMicros += entry.amountMicros
+            const hourIdx = Math.floor((entry.createdAtMs - hourlyWindowStartMs) / HOUR_MS)
+            if (hourIdx >= 0 && hourIdx < HOURLY_BUCKETS) {
+              const b = hourlySeries[hourIdx]!
+              b.inputTokens += entry.inputTokens
+              b.outputTokens += outAndReason
+              b.cachedTokens += entry.cachedTokens
+              b.reasoningTokens += entry.reasoningTokens
+              b.totalTokens += total
+              b.requests += 1
+              b.usdMicros += entry.amountMicros
+            }
+            const dayIdx = Math.floor((entry.createdAtMs - dailyWindowStartMs) / DAY_MS)
+            if (dayIdx >= 0 && dayIdx < DAILY_BUCKETS) {
+              const b = dailySeries[dayIdx]!
+              b.inputTokens += entry.inputTokens
+              b.outputTokens += outAndReason
+              b.cachedTokens += entry.cachedTokens
+              b.reasoningTokens += entry.reasoningTokens
+              b.totalTokens += total
+              b.requests += 1
+              b.usdMicros += entry.amountMicros
+            }
             if (entry.createdAtMs < monthStartMs) continue
             monthUsdMicros += entry.amountMicros
             if (entry.createdAtMs >= todayStartMs) {
@@ -844,7 +887,9 @@ export class CreditLedgerService extends Context.Service<
             lifetimeCachedTokens,
             lifetimeReasoningTokens,
             lifetimeRequests,
-            lifetimeUsdMicros
+            lifetimeUsdMicros,
+            hourlySeries,
+            dailySeries
           }
         })
     }
@@ -1094,7 +1139,9 @@ export class CreditLedgerService extends Context.Service<
               lifetimeCachedTokens: 0,
               lifetimeReasoningTokens: 0,
               lifetimeRequests: 0,
-              lifetimeUsdMicros: 0
+              lifetimeUsdMicros: 0,
+              hourlySeries: [],
+              dailySeries: []
             }))
           )
     }

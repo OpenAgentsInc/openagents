@@ -1221,6 +1221,8 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                   usageAgg.lifetimeReasoningTokens ?? usageAgg.todayReasoningTokens ?? 0,
                 lifetimeRequests: usageAgg.lifetimeRequests ?? 0,
                 lifetimeUsdMicros: usageAgg.lifetimeUsdMicros ?? usageAgg.monthUsdMicros,
+                hourlySeries: usageAgg.hourlySeries ?? [],
+                dailySeries: usageAgg.dailySeries ?? [],
                 usdCreditsMicros: creditSummary.balanceUsdMicros,
                 creditsExpiresAtMs: creditSummary.nearestExpiryMs,
                 starterClaimed: creditSummary.starterClaimed,

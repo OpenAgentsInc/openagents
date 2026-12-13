@@ -596,6 +596,17 @@ export interface CreditLedgerPage {
   readonly nextBeforeMs: number | null
 }
 
+export interface UsageTimeBucketSnapshot {
+  readonly bucketStartMs: number
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cachedTokens: number
+  readonly reasoningTokens: number
+  readonly totalTokens: number
+  readonly requests: number
+  readonly usdMicros: number
+}
+
 export interface AccountUsageSummarySnapshot {
   readonly todayTokens: number
   readonly todayInputTokens: number
@@ -611,4 +622,6 @@ export interface AccountUsageSummarySnapshot {
   readonly lifetimeReasoningTokens?: number | undefined
   readonly lifetimeRequests?: number | undefined
   readonly lifetimeUsdMicros?: number | undefined
+  readonly hourlySeries?: ReadonlyArray<UsageTimeBucketSnapshot> | undefined
+  readonly dailySeries?: ReadonlyArray<UsageTimeBucketSnapshot> | undefined
 }

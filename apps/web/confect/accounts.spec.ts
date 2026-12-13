@@ -147,6 +147,17 @@ export const CreditLedgerPageResult = Schema.Struct({
   nextBeforeMs: Schema.NullOr(Schema.Number),
 });
 
+export const UsageTimeBucketResult = Schema.Struct({
+  bucketStartMs: Schema.Number,
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  cachedTokens: Schema.Number,
+  reasoningTokens: Schema.Number,
+  totalTokens: Schema.Number,
+  requests: Schema.Number,
+  usdMicros: Schema.Number,
+});
+
 export const AccountUsageSummaryResult = Schema.Struct({
   todayTokens: Schema.Number,
   todayInputTokens: Schema.Number,
@@ -162,6 +173,8 @@ export const AccountUsageSummaryResult = Schema.Struct({
   lifetimeReasoningTokens: Schema.Number,
   lifetimeRequests: Schema.Number,
   lifetimeUsdMicros: Schema.Number,
+  hourlySeries: Schema.Array(UsageTimeBucketResult),
+  dailySeries: Schema.Array(UsageTimeBucketResult),
 });
 
 export default GroupSpec.make()

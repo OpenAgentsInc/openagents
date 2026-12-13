@@ -511,8 +511,18 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         expect(afterThinking.lifetimeOutputTokens).toBe(usageSummary.lifetimeOutputTokens + 46 + 20)
         expect(afterThinking.lifetimeRequests).toBe(4)
         expect(afterThinking.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
+        expect(afterThinking.hourlySeries).toHaveLength(24)
+        expect(afterThinking.dailySeries).toHaveLength(90)
+        const latestHourBucket = afterThinking.hourlySeries[23]!
+        const latestDayBucket = afterThinking.dailySeries[89]!
+        expect(latestHourBucket.totalTokens).toBe(afterThinking.todayTokens)
+        expect(latestHourBucket.reasoningTokens).toBe(20)
+        expect(latestHourBucket.requests).toBe(4)
+        expect(latestDayBucket.totalTokens).toBe(afterThinking.todayTokens)
+        expect(latestDayBucket.usdMicros).toBe(expectedTotalDebit + 822)
+        expect(latestDayBucket.requests).toBe(4)
 
-        // Lifetime totals persist even when queried in a future month
+        // Lifetime totals persist even when queried in a future month (and dailySeries shifts 45 days forward)
         const futureMonthUsage = yield* testConfect.query(
           refs.internal.accounts.getUsageSummaryInternal,
           {
@@ -527,6 +537,9 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         expect(futureMonthUsage.lifetimeReasoningTokens).toBe(20)
         expect(futureMonthUsage.lifetimeRequests).toBe(4)
         expect(futureMonthUsage.lifetimeUsdMicros).toBe(expectedTotalDebit + 822)
+        expect(futureMonthUsage.dailySeries).toHaveLength(90)
+        expect(futureMonthUsage.dailySeries[89]!.totalTokens).toBe(0)
+        expect(futureMonthUsage.dailySeries[89 - 45]!.totalTokens).toBe(afterThinking.lifetimeTokens)
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
 

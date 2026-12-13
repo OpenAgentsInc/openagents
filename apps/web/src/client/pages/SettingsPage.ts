@@ -12,6 +12,7 @@ import {
   SettingsSection,
   Switch,
   toggleSettingsAdvanced,
+  UsageTimeChart,
   WorkspaceSettingsShell,
   type SettingsNavId
 } from "@openagentsinc/ui"
@@ -117,6 +118,9 @@ export const SettingsPageProps = Schema.Struct({
   githubLogin: Schema.optional(Schema.String)
 })
 
+const UsageChartPeriodSchema = Schema.Literals(["24h", "7d", "30d", "90d"])
+const UsageChartMetricSchema = Schema.Literals(["tokens", "spend", "requests"])
+
 const SettingsPageModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   openAdvancedIds: Schema.Array(Schema.String),
@@ -124,7 +128,10 @@ const SettingsPageModel = Schema.Struct({
   notifyCompleted: Schema.Boolean,
   notifyMentions: Schema.Boolean,
   balanceRefresh: Schema.Number,
-  connectingGithub: Schema.Boolean
+  connectingGithub: Schema.Boolean,
+  usageChartPeriod: UsageChartPeriodSchema,
+  usageChartMetric: UsageChartMetricSchema,
+  selectedUsageBucketMs: Schema.NullOr(Schema.Number)
 })
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
@@ -137,7 +144,10 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledNotifyCompleted: { checked: Schema.Boolean },
   ToggledNotifyMentions: { checked: Schema.Boolean },
   RefreshedBalance: {},
-  ClickedConnectGitHub: {}
+  ClickedConnectGitHub: {},
+  SelectedUsagePeriod: { period: UsageChartPeriodSchema },
+  SelectedUsageMetric: { metric: UsageChartMetricSchema },
+  SelectedUsageBucket: { bucketStartMs: Schema.NullOr(Schema.Number) }
 })
 
 const SettingsPageEmit = UiSchema.TaggedEnum({
@@ -210,7 +220,10 @@ export const SettingsPage = Html.component({
     notifyCompleted: true,
     notifyMentions: true,
     balanceRefresh: 0,
-    connectingGithub: false
+    connectingGithub: false,
+    usageChartPeriod: "7d" as const,
+    usageChartMetric: "tokens" as const,
+    selectedUsageBucketMs: null
   }),
   subscriptions: ({ model, props }) => {
     if (typeof window === "undefined" || props.activeNav !== "usage" || model.balanceRefresh > 0) {
@@ -242,7 +255,13 @@ export const SettingsPage = Html.component({
     ClickedConnectGitHub: ($) =>
       $.evolve({ connectingGithub: true }).run(
         ConnectGitHubOAuthCmd.make({ returnTo: "/settings/accounts" })
-      )
+      ),
+    SelectedUsagePeriod: ($, { period }) =>
+      $.evolve({ usageChartPeriod: period, selectedUsageBucketMs: null }),
+    SelectedUsageMetric: ($, { metric }) =>
+      $.evolve({ usageChartMetric: metric }),
+    SelectedUsageBucket: ($, { bucketStartMs }) =>
+      $.evolve({ selectedUsageBucketMs: bucketStartMs })
   },
   view: (h, model) => {
     const props = h.props
@@ -429,6 +448,17 @@ export const SettingsPage = Html.component({
                       .children(`${formatUsdCredits(monthUsdMicros)} this month`)
                   )
                 ),
+                UsageTimeChart(h, {
+                  hourlySeries: usage?.hourlySeries ?? [],
+                  dailySeries: usage?.dailySeries ?? [],
+                  period: model.usageChartPeriod,
+                  metric: model.usageChartMetric,
+                  selectedBucketMs: model.selectedUsageBucketMs,
+                  onSelectPeriod: (period) => SettingsPageMessage.SelectedUsagePeriod({ period }),
+                  onSelectMetric: (metric) => SettingsPageMessage.SelectedUsageMetric({ metric }),
+                  onSelectBucket: (bucketStartMs) =>
+                    SettingsPageMessage.SelectedUsageBucket({ bucketStartMs })
+                }),
                 SettingsSection(h, {
                   key: "usage-lifetime",
                   title: "Lifetime",

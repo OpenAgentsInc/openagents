@@ -39,6 +39,18 @@ export const ProviderQuotaSnapshot = Schema.Struct({
 })
 export type ProviderQuotaSnapshot = typeof ProviderQuotaSnapshot.Type
 
+export const UsageTimeBucket = Schema.Struct({
+  bucketStartMs: Schema.Number,
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  cachedTokens: Schema.Number,
+  reasoningTokens: Schema.Number,
+  totalTokens: Schema.Number,
+  requests: Schema.Number,
+  usdMicros: Schema.Number
+})
+export type UsageTimeBucket = typeof UsageTimeBucket.Type
+
 export const UsageSummary = Schema.Struct({
   updatedAtMs: Schema.Number,
   source: Schema.Literals(["cloud", "desktop"]),
@@ -56,6 +68,8 @@ export const UsageSummary = Schema.Struct({
   lifetimeReasoningTokens: Schema.optional(Schema.Number),
   lifetimeRequests: Schema.optional(Schema.Number),
   lifetimeUsdMicros: Schema.optional(Schema.Number),
+  hourlySeries: Schema.optional(Schema.Array(UsageTimeBucket)),
+  dailySeries: Schema.optional(Schema.Array(UsageTimeBucket)),
   usdCreditsMicros: Schema.Number,
   creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   starterClaimed: Schema.optional(Schema.Boolean),
@@ -85,6 +99,8 @@ export const emptyUsageSummary = (
   lifetimeReasoningTokens: 0,
   lifetimeRequests: 0,
   lifetimeUsdMicros: 0,
+  hourlySeries: [],
+  dailySeries: [],
   usdCreditsMicros: 0,
   activeRuns: 0,
   activeSessionContextPct: 0,
@@ -133,6 +149,35 @@ export const normalizeUsageSummary = (
       note: typeof p["note"] === "string" ? p["note"] : ""
     })
   }
+  const normalizeSeries = (rawSeries: unknown): Array<UsageTimeBucket> => {
+    if (!Array.isArray(rawSeries)) return []
+    const out: Array<UsageTimeBucket> = []
+    for (const item of rawSeries) {
+      if (typeof item !== "object" || item === null) continue
+      const b = item as Record<string, unknown>
+      const bn = (k: string): number =>
+        typeof b[k] === "number" && Number.isFinite(b[k]) ? b[k] : 0
+      const inputTokens = Math.max(0, Math.trunc(bn("inputTokens")))
+      const outputTokens = Math.max(0, Math.trunc(bn("outputTokens")))
+      const cachedTokens = Math.max(0, Math.trunc(bn("cachedTokens")))
+      const reasoningTokens = Math.max(0, Math.trunc(bn("reasoningTokens")))
+      const totalTokens =
+        typeof b["totalTokens"] === "number" && Number.isFinite(b["totalTokens"])
+          ? Math.max(0, Math.trunc(b["totalTokens"]))
+          : inputTokens + outputTokens
+      out.push({
+        bucketStartMs: Math.trunc(bn("bucketStartMs")),
+        inputTokens,
+        outputTokens,
+        cachedTokens,
+        reasoningTokens,
+        totalTokens,
+        requests: Math.max(0, Math.trunc(bn("requests"))),
+        usdMicros: Math.max(0, Math.trunc(bn("usdMicros")))
+      })
+    }
+    return out
+  }
   return {
     updatedAtMs: num("updatedAtMs"),
     source: rec["source"] === "desktop" ? "desktop" : rec["source"] === "cloud" ? "cloud" : fallbackSource,
@@ -171,6 +216,8 @@ export const normalizeUsageSummary = (
       typeof rec["lifetimeUsdMicros"] === "number" && Number.isFinite(rec["lifetimeUsdMicros"])
         ? rec["lifetimeUsdMicros"]
         : num("monthUsdMicros"),
+    hourlySeries: normalizeSeries(rec["hourlySeries"]),
+    dailySeries: normalizeSeries(rec["dailySeries"]),
     usdCreditsMicros: num("usdCreditsMicros"),
     ...(typeof rec["creditsExpiresAtMs"] === "number" && Number.isFinite(rec["creditsExpiresAtMs"])
       ? { creditsExpiresAtMs: rec["creditsExpiresAtMs"] }

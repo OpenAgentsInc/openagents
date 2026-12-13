@@ -5935,6 +5935,102 @@
     line-height: 16px;
     font-variant-numeric: tabular-nums;
   }
+  .oa-usage-chart-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 16px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-0);
+  }
+  .oa-usage-chart-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .oa-usage-chart-segment {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid var(--_hairline-subtle);
+    border-radius: var(--_radius-control);
+    background: var(--_void);
+  }
+  .oa-usage-chart-seg-btn {
+    height: 24px;
+    padding: 0 8px;
+    border-radius: var(--_radius-control);
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    font-weight: 500;
+  }
+  .oa-usage-chart-seg-btn:hover {
+    color: var(--_ink-primary);
+  }
+  .oa-usage-chart-seg-btn-active {
+    background: var(--_surface-2);
+    color: var(--_ink-primary);
+  }
+  .oa-usage-chart-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .oa-usage-chart-headline-group {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .oa-usage-chart-headline {
+    color: var(--_ink-primary);
+    font-size: 18px;
+    font-weight: 500;
+    line-height: 24px;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-usage-chart-range {
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+  }
+  .oa-usage-chart-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+  }
+  .oa-usage-chart-meta-item {
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-usage-chart-svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    overflow: visible;
+  }
+  .oa-usage-chart-axis-text {
+    fill: var(--_ink-muted);
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    font-variant-numeric: tabular-nums;
+    user-select: none;
+  }
+  .oa-usage-chart-bar-group {
+    transition: opacity var(--_dur-fast) var(--_ease);
+  }
+  .oa-usage-chart-bar-clickable {
+    cursor: pointer;
+  }
   @container oa-dash (max-width: 720px) {
     .oa-usage-stats {
       grid-template-columns: 1fr;

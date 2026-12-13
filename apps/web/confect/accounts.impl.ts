@@ -773,6 +773,23 @@ const listCreditLedgerInternal = FunctionImpl.make(
     }),
 );
 
+const USAGE_HOUR_MS = 3_600_000;
+const USAGE_DAY_MS = 86_400_000;
+const USAGE_HOURLY_BUCKETS = 24;
+const USAGE_DAILY_BUCKETS = 90;
+
+const makeEmptyUsageSeries = (startMs: number, stepMs: number, count: number) =>
+  Array.from({ length: count }, (_, idx) => ({
+    bucketStartMs: startMs + idx * stepMs,
+    inputTokens: 0,
+    outputTokens: 0,
+    cachedTokens: 0,
+    reasoningTokens: 0,
+    totalTokens: 0,
+    requests: 0,
+    usdMicros: 0,
+  }));
+
 const getUsageSummaryInternal = FunctionImpl.make(
   schema,
   accountsSpec,
@@ -781,6 +798,26 @@ const getUsageSummaryInternal = FunctionImpl.make(
     Effect.gen(function* () {
       const reader = yield* DatabaseReader;
       const cleanAccount = accountId.trim();
+      const now = nowMs ?? Date.now();
+      const d = new Date(now);
+      const todayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+      const monthStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+      const currentHourStartMs = Math.floor(now / USAGE_HOUR_MS) * USAGE_HOUR_MS;
+      const hourlyWindowStartMs =
+        currentHourStartMs - (USAGE_HOURLY_BUCKETS - 1) * USAGE_HOUR_MS;
+      const dailyWindowStartMs =
+        todayStartMs - (USAGE_DAILY_BUCKETS - 1) * USAGE_DAY_MS;
+      const hourlySeries = makeEmptyUsageSeries(
+        hourlyWindowStartMs,
+        USAGE_HOUR_MS,
+        USAGE_HOURLY_BUCKETS,
+      );
+      const dailySeries = makeEmptyUsageSeries(
+        dailyWindowStartMs,
+        USAGE_DAY_MS,
+        USAGE_DAILY_BUCKETS,
+      );
+
       if (cleanAccount.length === 0) {
         return {
           todayTokens: 0,
@@ -797,13 +834,10 @@ const getUsageSummaryInternal = FunctionImpl.make(
           lifetimeReasoningTokens: 0,
           lifetimeRequests: 0,
           lifetimeUsdMicros: 0,
+          hourlySeries,
+          dailySeries,
         };
       }
-
-      const now = nowMs ?? Date.now();
-      const d = new Date(now);
-      const todayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-      const monthStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 
       const rows = yield* reader
         .table("creditLedger")
@@ -835,6 +869,7 @@ const getUsageSummaryInternal = FunctionImpl.make(
         const reasoning = Math.max(0, Math.trunc(row.reasoningTokens ?? 0));
         const outAndReason = Math.max(0, Math.trunc(row.outputTokens ?? 0)) + reasoning;
         const cached = Math.max(0, Math.trunc(row.cachedTokens ?? 0));
+        const total = inp + outAndReason;
 
         lifetimeInputTokens += inp;
         lifetimeOutputTokens += outAndReason;
@@ -842,6 +877,30 @@ const getUsageSummaryInternal = FunctionImpl.make(
         lifetimeReasoningTokens += reasoning;
         lifetimeRequests += 1;
         lifetimeUsdMicros += spend;
+
+        const hourIdx = Math.floor((row.createdAtMs - hourlyWindowStartMs) / USAGE_HOUR_MS);
+        if (hourIdx >= 0 && hourIdx < USAGE_HOURLY_BUCKETS) {
+          const b = hourlySeries[hourIdx]!;
+          b.inputTokens += inp;
+          b.outputTokens += outAndReason;
+          b.cachedTokens += cached;
+          b.reasoningTokens += reasoning;
+          b.totalTokens += total;
+          b.requests += 1;
+          b.usdMicros += spend;
+        }
+
+        const dayIdx = Math.floor((row.createdAtMs - dailyWindowStartMs) / USAGE_DAY_MS);
+        if (dayIdx >= 0 && dayIdx < USAGE_DAILY_BUCKETS) {
+          const b = dailySeries[dayIdx]!;
+          b.inputTokens += inp;
+          b.outputTokens += outAndReason;
+          b.cachedTokens += cached;
+          b.reasoningTokens += reasoning;
+          b.totalTokens += total;
+          b.requests += 1;
+          b.usdMicros += spend;
+        }
 
         if (row.createdAtMs < monthStartMs) continue;
         monthUsdMicros += spend;
@@ -869,6 +928,8 @@ const getUsageSummaryInternal = FunctionImpl.make(
         lifetimeReasoningTokens,
         lifetimeRequests,
         lifetimeUsdMicros,
+        hourlySeries,
+        dailySeries,
       };
     }),
 );

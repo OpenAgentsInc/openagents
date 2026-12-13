@@ -2248,6 +2248,38 @@ export const buildOpenApiSpec = (origin: string) => {
             lifetimeReasoningTokens: { type: "integer" },
             lifetimeRequests: { type: "integer" },
             lifetimeUsdMicros: { type: "integer" },
+            hourlySeries: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  bucketStartMs: { type: "integer" },
+                  inputTokens: { type: "integer" },
+                  outputTokens: { type: "integer" },
+                  cachedTokens: { type: "integer" },
+                  reasoningTokens: { type: "integer" },
+                  totalTokens: { type: "integer" },
+                  requests: { type: "integer" },
+                  usdMicros: { type: "integer" }
+                }
+              }
+            },
+            dailySeries: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  bucketStartMs: { type: "integer" },
+                  inputTokens: { type: "integer" },
+                  outputTokens: { type: "integer" },
+                  cachedTokens: { type: "integer" },
+                  reasoningTokens: { type: "integer" },
+                  totalTokens: { type: "integer" },
+                  requests: { type: "integer" },
+                  usdMicros: { type: "integer" }
+                }
+              }
+            },
             usdCreditsMicros: { type: "integer" },
             creditsExpiresAtMs: { type: ["integer", "null"] },
             starterClaimed: { type: "boolean" },
