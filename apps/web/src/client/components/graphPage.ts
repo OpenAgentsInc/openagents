@@ -19,7 +19,7 @@ export const mapPage = <Msg>(
   h: Html.H<Msg>,
   options: {
     readonly testId: string
-    readonly view: "graph" | "list"
+    readonly view: "graph" | "dataflow" | "list"
     readonly status: ReadonlyArray<UiSlot<Msg> | null>
     readonly map: UiSlot<Msg>
     readonly sheets: ReadonlyArray<UiSlot<Msg> | null>
@@ -27,7 +27,10 @@ export const mapPage = <Msg>(
 ) =>
   h.main
     .key(options.testId)
-    .attrs({ "data-testid": options.testId, "data-view-mode": options.view === "list" ? "list" : "map" })
+    .attrs({
+      "data-testid": options.testId,
+      "data-view-mode": options.view === "list" ? "list" : options.view === "dataflow" ? "dataflow" : "map"
+    })
     .class("relative flex min-h-0 min-w-0 flex-1 flex-col")
     .children(
       h.div.class("flex flex-col gap-2 px-4 empty:hidden sm:px-6").children(...options.status),

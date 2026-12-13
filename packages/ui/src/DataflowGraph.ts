@@ -185,9 +185,11 @@ export const DataflowGraph = <Msg, R = never>(
     const sel = selectedUnit!
     if (sel.parentId) nearUnits.add(sel.parentId)
     for (const cid of sel.childIds) nearUnits.add(cid)
+    const directFocus = new Set(nearUnits)
     for (const placedLink of layout.links) {
       const touches =
-        nearUnits.has(placedLink.link.from.unitId) || nearUnits.has(placedLink.link.to.unitId)
+        directFocus.has(placedLink.link.from.unitId) ||
+        directFocus.has(placedLink.link.to.unitId)
       if (touches) {
         nearLinks.add(placedLink.link.id)
         nearUnits.add(placedLink.link.from.unitId)

@@ -16,14 +16,21 @@ import {
   Alert,
   Button,
   ButtonLink,
+  DATAFLOW_GRAPH_INITIAL_STATE,
+  DataflowGraph,
+  DataflowGraphInspector,
+  DataflowGraphState,
+  dataflowInspectorRing,
   EmptyMessage,
   Icon,
   type IconName,
   Input,
+  projectProjectRoutinesToDataflowGraph,
   RingGlyph,
   type RingGlyphOptions,
   Row,
   RowList,
+  SegmentedControl,
   Select,
   SettingsRow,
   SettingsSection,
@@ -168,6 +175,7 @@ const ProjectWorkspaceModel = Schema.Struct({
   expandedLibraryId: Schema.NullOr(Schema.String),
   // Routines
   routineFormOpen: Schema.Boolean,
+  routineGraphState: DataflowGraphState,
   routineDraftName: Schema.String,
   routineDraftSchedule: Schema.String,
   routineDraftCron: Schema.String,
@@ -232,6 +240,7 @@ const ProjectWorkspaceMessage = UiSchema.TaggedEnum({
   ClickedDeleteLibraryItem: { itemId: Schema.String },
   // Routines
   ToggledRoutineForm: { open: Schema.Boolean },
+  SetRoutineGraphState: { state: DataflowGraphState },
   UpdatedRoutineName: { value: Schema.String },
   UpdatedRoutineSchedule: { value: Schema.String },
   UpdatedRoutineCron: { value: Schema.String },
@@ -333,6 +342,7 @@ export const ProjectWorkspacePage = Html.component({
     libraryDraftContent: "",
     expandedLibraryId: null,
     routineFormOpen: false,
+    routineGraphState: { ...DATAFLOW_GRAPH_INITIAL_STATE, view: "list" as const },
     routineDraftName: "",
     routineDraftSchedule: "Daily",
     routineDraftCron: "0 9 * * *",
@@ -704,6 +714,7 @@ export const ProjectWorkspacePage = Html.component({
           (result) => ProjectWorkspaceMessage.SettledAction({ result, okNotice: "Deleted" })
         )
       ),
+    SetRoutineGraphState: ($, { state }) => $.evolve({ routineGraphState: state }),
     ClickedToggleConnector: ($, { slug, name, category, description, enabled }) =>
       $.evolve({ busy: true, error: null }).run(
         Command.map(
@@ -1413,20 +1424,51 @@ export const ProjectWorkspacePage = Html.component({
             })
       )
 
+    const selectedRoutine =
+      model.routineGraphState.selectedId !== null
+        ? (workspace.routines.find((r) => r.id === model.routineGraphState.selectedId) ?? null)
+        : null
+    const routinesSpec = projectProjectRoutinesToDataflowGraph(workspace.routines)
+    const selectedRoutineUnit =
+      selectedRoutine !== null
+        ? (routinesSpec.units.find((u) => u.id === selectedRoutine.id) ?? null)
+        : null
+
     const routinesTab = h.div
       .class("oa-settings-stack")
       .attrs({ "data-testid": "project-tab-panel-routines" })
       .children(
         h.div.class("oa-proj-head").children(
           h.span.class("oa-proj-subtitle").children(PROJECT_SECTION.routines),
-          Button(h, {
-            variant: "solid",
-            color: "primary",
-            size: "xs",
-            attrs: { "data-testid": "scheduled-new-btn" },
-            onClick: ProjectWorkspaceMessage.ToggledRoutineForm({ open: !model.routineFormOpen }),
-            children: [Icon(h, { name: "plus", size: 14 }), h.span(PROJECT_SECTION.newRoutine)]
-          })
+          h.div.class("oa-proj-row-actions").children(
+            workspace.routines.length > 0
+              ? SegmentedControl(h, {
+                  key: "routines-view-mode",
+                  value: model.routineGraphState.view,
+                  ariaLabel: "Routines view",
+                  size: "sm",
+                  testId: "routines-view-mode",
+                  options: [
+                    { value: "list", label: "List" },
+                    { value: "graph", label: "Graph" }
+                  ],
+                  onChange: (value) =>
+                    value === "list" || value === "graph"
+                      ? ProjectWorkspaceMessage.SetRoutineGraphState({
+                          state: { ...model.routineGraphState, view: value }
+                        })
+                      : undefined
+                })
+              : null,
+            Button(h, {
+              variant: "solid",
+              color: "primary",
+              size: "xs",
+              attrs: { "data-testid": "scheduled-new-btn" },
+              onClick: ProjectWorkspaceMessage.ToggledRoutineForm({ open: !model.routineFormOpen }),
+              children: [Icon(h, { name: "plus", size: 14 }), h.span(PROJECT_SECTION.newRoutine)]
+            })
+          )
         ),
         model.routineFormOpen
           ? h.div
@@ -1488,7 +1530,56 @@ export const ProjectWorkspacePage = Html.component({
           ? EmptyMessage(h, {
               title: PROJECT_SECTION.noRoutines
             })
-          : RowList(h, {
+          : model.routineGraphState.view === "graph"
+            ? DataflowGraph(h, {
+                label: PROJECT_SECTION.routines,
+                spec: routinesSpec,
+                state: model.routineGraphState,
+                allowListToggle: false,
+                onState: (state) => ProjectWorkspaceMessage.SetRoutineGraphState({ state }),
+                testId: "project-routines-graph",
+                inspector:
+                  selectedRoutine !== null && selectedRoutineUnit !== null
+                    ? DataflowGraphInspector(h, {
+                        key: `routine-inspect-${selectedRoutine.id}`,
+                        card: {
+                          name: selectedRoutine.name,
+                          ring: dataflowInspectorRing(selectedRoutineUnit),
+                          bullets: [
+                            selectedRoutine.scheduleLabel || selectedRoutine.cronExpression,
+                            selectedRoutine.lastStatus || "idle"
+                          ],
+                          action: {
+                            label: PROJECT_SECTION.run,
+                            onPress: ProjectWorkspaceMessage.ClickedRunRoutine({
+                              routineId: selectedRoutine.id
+                            }),
+                            testId: `routine-graph-run-${selectedRoutine.id}`
+                          }
+                        },
+                        menu: [
+                          {
+                            value: "toggle",
+                            label: selectedRoutine.enabled ? "Pause" : "Enable",
+                            onPick: ProjectWorkspaceMessage.ClickedToggleRoutine({
+                              routineId: selectedRoutine.id,
+                              enabled: !selectedRoutine.enabled
+                            })
+                          },
+                          {
+                            value: "delete",
+                            label: "Delete",
+                            danger: true,
+                            onPick: ProjectWorkspaceMessage.ClickedDeleteRoutine({
+                              routineId: selectedRoutine.id
+                            })
+                          }
+                        ],
+                        testId: "routine-graph-inspector"
+                      })
+                    : undefined
+              })
+            : RowList(h, {
               label: PROJECT_SECTION.routines,
               testId: "project-routines-list",
               children: workspace.routines.map((routine) =>

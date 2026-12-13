@@ -151,6 +151,10 @@
   justify-content: center;
 }
 
+.oa-status-vector-wrap .oa-dataflow-svg {
+  max-height: 540px;
+}
+
 .oa-status-svg-meta {
   fill: var(--oa-ink-muted);
   font-size: 12px;
