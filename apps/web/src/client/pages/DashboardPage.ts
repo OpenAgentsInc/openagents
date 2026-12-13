@@ -250,14 +250,16 @@ const resolveDashboardThreadScroller = (): HTMLElement | null => {
 }
 
 const scrollDashboardScrollerToBottom = (el: HTMLElement, force: boolean): void => {
-  const distanceFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
-  const isPinned = el.dataset["pinnedBottom"] !== "false"
-  if (force || isPinned || distanceFromBottom < 160) {
+  if (force) {
     el.dataset["pinnedBottom"] = "true"
-    el.dataset["programmaticScroll"] = "1"
-    el.scrollTop = el.scrollHeight
-    delete el.dataset["programmaticScroll"]
+  } else if (el.dataset["pinnedBottom"] === "false") {
+    return
+  } else {
+    el.dataset["pinnedBottom"] = "true"
   }
+  const targetTop = Math.max(0, el.scrollHeight - el.clientHeight)
+  el.dataset["lastProgrammaticTop"] = String(targetTop)
+  el.scrollTop = targetTop
 }
 
 const dashboardThreadScrollPinSubscription = Subscription.make(
@@ -271,12 +273,69 @@ const dashboardThreadScrollPinSubscription = Subscription.make(
         let rafId = 0
         let observedStage: HTMLElement | null = null
         let observedList: HTMLElement | null = null
+        let lastScrollTop = 0
+        let lastTouchY: number | null = null
+
+        const onWheel = (ev: WheelEvent) => {
+          if (!observedStage) return
+          if (ev.deltaY < 0) {
+            observedStage.dataset["pinnedBottom"] = "false"
+          } else if (ev.deltaY > 0) {
+            const maxTop = Math.max(0, observedStage.scrollHeight - observedStage.clientHeight)
+            if (maxTop - observedStage.scrollTop <= 14) {
+              observedStage.dataset["pinnedBottom"] = "true"
+            }
+          }
+        }
+
+        const onTouchStart = (ev: TouchEvent) => {
+          const touch = ev.touches[0]
+          lastTouchY = touch ? touch.clientY : null
+        }
+
+        const onTouchMove = (ev: TouchEvent) => {
+          if (!observedStage) return
+          const touch = ev.touches[0]
+          if (!touch) return
+          if (lastTouchY !== null && touch.clientY - lastTouchY > 3) {
+            observedStage.dataset["pinnedBottom"] = "false"
+          }
+          lastTouchY = touch.clientY
+        }
+
+        const onKeyDown = (ev: KeyboardEvent) => {
+          if (!observedStage) return
+          const target = ev.target
+          if (
+            target instanceof Element &&
+            target.closest('[data-testid="dashboard-composer"]') !== null
+          ) {
+            return
+          }
+          if (ev.key === "ArrowUp" || ev.key === "PageUp" || ev.key === "Home") {
+            observedStage.dataset["pinnedBottom"] = "false"
+          }
+        }
 
         const onScroll = () => {
-          if (!observedStage || observedStage.dataset["programmaticScroll"] === "1") return
-          const distance =
-            observedStage.scrollHeight - observedStage.scrollTop - observedStage.clientHeight
-          observedStage.dataset["pinnedBottom"] = distance <= 72 ? "true" : "false"
+          if (!observedStage) return
+          const currentTop = observedStage.scrollTop
+          const maxTop = Math.max(0, observedStage.scrollHeight - observedStage.clientHeight)
+          const distanceFromBottom = maxTop - currentTop
+          const programmaticTop = Number(observedStage.dataset["lastProgrammaticTop"] ?? "-1")
+          const isProgrammaticLanding =
+            Number.isFinite(programmaticTop) &&
+            programmaticTop >= 0 &&
+            Math.abs(currentTop - programmaticTop) <= 2
+
+          if (!isProgrammaticLanding) {
+            if (currentTop < lastScrollTop - 1 && distanceFromBottom > 4) {
+              observedStage.dataset["pinnedBottom"] = "false"
+            } else if (currentTop > lastScrollTop && distanceFromBottom <= 14) {
+              observedStage.dataset["pinnedBottom"] = "true"
+            }
+          }
+          lastScrollTop = currentTop
         }
 
         const syncPinnedScroll = () => {
@@ -284,11 +343,20 @@ const dashboardThreadScrollPinSubscription = Subscription.make(
           if (!stage) return
           if (stage.dataset["pinnedBottom"] !== "false") {
             scrollDashboardScrollerToBottom(stage, false)
+            lastScrollTop = stage.scrollTop
           }
         }
 
         const resizeObserver =
           typeof ResizeObserver === "function" ? new ResizeObserver(syncPinnedScroll) : null
+
+        const detachStageListeners = (el: HTMLElement | null) => {
+          if (!el) return
+          el.removeEventListener("wheel", onWheel)
+          el.removeEventListener("touchstart", onTouchStart)
+          el.removeEventListener("touchmove", onTouchMove)
+          el.removeEventListener("scroll", onScroll)
+        }
 
         const attach = () => {
           const stage = resolveDashboardThreadScroller()
@@ -296,12 +364,16 @@ const dashboardThreadScrollPinSubscription = Subscription.make(
             '[data-testid="dashboard-thread-messages"]'
           )
           if (stage && stage !== observedStage) {
-            observedStage?.removeEventListener("scroll", onScroll)
+            detachStageListeners(observedStage)
             if (observedStage && resizeObserver) resizeObserver.unobserve(observedStage)
             observedStage = stage
             if (observedStage.dataset["pinnedBottom"] === undefined) {
               observedStage.dataset["pinnedBottom"] = "true"
             }
+            lastScrollTop = observedStage.scrollTop
+            observedStage.addEventListener("wheel", onWheel, { passive: true })
+            observedStage.addEventListener("touchstart", onTouchStart, { passive: true })
+            observedStage.addEventListener("touchmove", onTouchMove, { passive: true })
             observedStage.addEventListener("scroll", onScroll, { passive: true })
             resizeObserver?.observe(observedStage)
           }
@@ -313,6 +385,7 @@ const dashboardThreadScrollPinSubscription = Subscription.make(
           syncPinnedScroll()
         }
 
+        window.addEventListener("keydown", onKeyDown, { passive: true })
         attach()
         if (typeof window.requestAnimationFrame === "function") {
           rafId = window.requestAnimationFrame(attach)
@@ -322,7 +395,8 @@ const dashboardThreadScrollPinSubscription = Subscription.make(
           if (rafId !== 0 && typeof window.cancelAnimationFrame === "function") {
             window.cancelAnimationFrame(rafId)
           }
-          observedStage?.removeEventListener("scroll", onScroll)
+          window.removeEventListener("keydown", onKeyDown)
+          detachStageListeners(observedStage)
           resizeObserver?.disconnect()
         }
       }),
@@ -339,9 +413,11 @@ const ScrollDashboardThreadCommand = Command.make(
   },
   ({ force }) =>
     Effect.gen(function* () {
+      let pendingForce = force
       const immediate = resolveDashboardThreadScroller()
       if (immediate !== null) {
-        scrollDashboardScrollerToBottom(immediate, force)
+        scrollDashboardScrollerToBottom(immediate, pendingForce)
+        pendingForce = false
       }
       if (typeof window !== "undefined" && typeof window.requestAnimationFrame === "function") {
         yield* Effect.callback<void>((resume) => {
@@ -349,12 +425,13 @@ const ScrollDashboardThreadCommand = Command.make(
           const frame1 = window.requestAnimationFrame(() => {
             const afterFrame1 = resolveDashboardThreadScroller()
             if (afterFrame1 !== null) {
-              scrollDashboardScrollerToBottom(afterFrame1, force)
+              scrollDashboardScrollerToBottom(afterFrame1, pendingForce)
+              pendingForce = false
             }
             frame2 = window.requestAnimationFrame(() => {
               const afterFrame2 = resolveDashboardThreadScroller()
               if (afterFrame2 !== null) {
-                scrollDashboardScrollerToBottom(afterFrame2, force)
+                scrollDashboardScrollerToBottom(afterFrame2, pendingForce)
               }
               resume(Effect.void)
             })
@@ -724,7 +801,7 @@ export const DashboardPage = Html.component({
     },
     TypedDraft: ($) =>
       $.model.messages.length > 0
-        ? $.run(ScrollDashboardThreadCommand.make({ force: true }))
+        ? $.run(ScrollDashboardThreadCommand.make({ force: false }))
         : $.model,
     ChangedModel: ($, { model }) => {
       const ready = resolveReadyHostedModels($.model.readyModelIds)
