@@ -120,12 +120,12 @@ var addBackEdge = () => {
 var hashCache = new WeakMap();
 var mix = (h) => {
 	h ^= h >>> 16;
-	h = Math.imul(h, 2246822507);
+	h = Math.imul(h, 0x85ebca6b);
 	h ^= h >>> 13;
-	h = Math.imul(h, 3266489909);
+	h = Math.imul(h, 0xc2b2ae35);
 	return h ^ h >>> 16;
 };
-var combine$1 = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
+var combine$1 = (self, b) => mix(Math.imul(self, 0x9e3779b1) + Math.imul(b, 0x85ebca6b));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
 var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
@@ -180,7 +180,7 @@ var random$1 = (self) => {
 	return h;
 };
 var combine = dual(2, combine$1);
-var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
+var optimize = (n) => n & 0xbfffffff | n >>> 1 & 0x40000000;
 var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
 var float64 = new DataView(new ArrayBuffer(8));
 var number$1 = (n) => {
@@ -1621,8 +1621,8 @@ var fromInputUnsafe$1 = (input) => {
 			if (Array.isArray(input)) {
 				if (input.length !== 2 || !input.every(isNumber)) return invalid$2(input);
 				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
-				if (input[0] === -Infinity || input[1] === -Infinity) return negativeInfinity;
-				if (input[0] === Infinity || input[1] === Infinity) return infinity;
+				if (input[0] === -1e400 || input[1] === -1e400) return negativeInfinity;
+				if (input[0] === 1e400 || input[1] === 1e400) return infinity;
 				const nanos = input[0] * 1e9 + input[1];
 				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$25(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
 			}
@@ -1740,16 +1740,16 @@ var make$25 = (input) => {
 };
 var isDuration = (u) => hasProperty(u, TypeId$35);
 var zero$1 = make$25(0);
-var infinity = make$25(Infinity);
-var negativeInfinity = make$25(-Infinity);
+var infinity = make$25(1e400);
+var negativeInfinity = make$25(-1e400);
 var nanos = (nanos) => make$25(nanos);
 var millis = (millis) => make$25(millis);
 var seconds = (seconds) => make$25(seconds * 1e3);
 var toMillis = (self) => match$1(fromInputUnsafe$1(self), {
 	onMillis: identity,
 	onNanos: (nanos) => nanosToUnit(nanos, 1e6),
-	onInfinity: () => Infinity,
-	onNegativeInfinity: () => -Infinity
+	onInfinity: () => 1e400,
+	onNegativeInfinity: () => -1e400
 });
 var toNanosUnsafe = (input) => {
 	const self = fromInputUnsafe$1(input);
@@ -2551,8 +2551,7 @@ var fail$7 = exitFail;
 var sync$1 = makePrimitive({
 	op: "Sync",
 	[evaluate](fiber) {
-		const thunk = this[args];
-		const value = thunk();
+		const value = (0, this[args])();
 		const cont = fiber.getCont(contA);
 		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
 	}
@@ -2560,8 +2559,7 @@ var sync$1 = makePrimitive({
 var suspend$3 = makePrimitive({
 	op: "Suspend",
 	[evaluate](_fiber) {
-		const thunk = this[args];
-		return thunk();
+		return (0, this[args])();
 	}
 });
 var fromResult$1 = match$2({
@@ -2793,12 +2791,10 @@ var mapCont = function(value, fiber) {
 	return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)));
 };
 var andThenCont = function(value) {
-	const f = this.payload;
-	return f(value);
+	return (0, this.payload)(value);
 };
 var tapCont = function(value) {
-	const f = this.payload;
-	return new ContImpl(f(value), succeedPayload, value);
+	return new ContImpl((0, this.payload)(value), succeedPayload, value);
 };
 var tapEffectCont = function(value) {
 	return new ContImpl(this.payload, succeedPayload, value);
@@ -3182,7 +3178,7 @@ var onErrorFilter = dual(3, (self, filter, f) => onExit$2(self, (exit) => {
 }));
 var onInterrupt$1 = dual(2, (self, finalizer) => onErrorFilter(causeFilterInterruptors, finalizer)(self));
 var acquireUseRelease$1 = (acquire, use, release) => uninterruptibleMask$1((restore) => flatMap$1(acquire, (a) => onExitPrimitive$1(suspend$3(() => restore(use(a))), (exit) => release(a, exit), true)));
-var infiniteTTL = constant(Infinity);
+var infiniteTTL = constant(1e400);
 var makeCachedUnsafe = (self, ttlMillis) => {
 	let expiresAt = 0;
 	let exit;
@@ -3198,7 +3194,7 @@ var makeCachedUnsafe = (self, ttlMillis) => {
 	};
 	return [withFiber$1((fiber) => {
 		if (current !== void 0) return fiber === current.fiber ? fiberJoin(current.fiber) : join(fiber, current);
-		if (exit !== void 0 && (expiresAt === Infinity || fiber.getRef(ClockRef).currentTimeMillisUnsafe() < expiresAt)) return exit;
+		if (exit !== void 0 && (expiresAt === 1e400 || fiber.getRef(ClockRef).currentTimeMillisUnsafe() < expiresAt)) return exit;
 		exit = void 0;
 		const clock = fiber.getRef(ClockRef);
 		const run = {
@@ -3214,7 +3210,7 @@ var makeCachedUnsafe = (self, ttlMillis) => {
 			current = void 0;
 			if (exitHasInterrupts(exit_)) return;
 			const duration = ttlMillis(exit_);
-			expiresAt = duration === Infinity ? Infinity : clock.currentTimeMillisUnsafe() + duration;
+			expiresAt = duration === 1e400 ? 1e400 : clock.currentTimeMillisUnsafe() + duration;
 			exit = exit_;
 		}));
 		return run.fiber._exit ?? joined;
@@ -4867,7 +4863,7 @@ var takePermits = (self, n, onAcquire, restore = identity, spanName, options) =>
 	};
 	const remove = (exit) => {
 		if (self.waiters.delete(waiter)) {
-			if (self.waiters.size === 0) self.waiterPermitsLowerBound = Infinity;
+			if (self.waiters.size === 0) self.waiterPermitsLowerBound = 1e400;
 			self.releaseUnsafe(fiber, 0);
 			if (span) endSpanUnsafe(span, exit, fiber.getRef(ClockRef), fiber.getRef(TracerTimingEnabled$1));
 		}
@@ -4899,7 +4895,7 @@ var withPermitsImpl = (self, n, spanName, options) => (effect) => uninterruptibl
 var SemaphoreImpl = class {
 	[TypeId$28] = TypeId$28;
 	waiters = new Set();
-	waiterPermitsLowerBound = Infinity;
+	waiterPermitsLowerBound = 1e400;
 	taken = 0;
 	permits;
 	constructor(permits) {
@@ -6768,8 +6764,7 @@ function getCandidateIndex(types) {
 	let onlyLiterals = true;
 	const literalOf = [];
 	for (let i = 0; i < types.length; i++) {
-		const a = types[i];
-		const encoded = toCandidate(a);
+		const encoded = toCandidate(types[i]);
 		if (isNever(encoded)) continue;
 		if (isLiteral(encoded) || isUniqueSymbol(encoded)) {
 			literalCandidates ??= new Map();
@@ -10191,7 +10186,7 @@ var clipText = (text, maxChars) => {
 };
 var collapseLine = (text, maxChars) => clipText(text.replace(/\s+/g, " ").trim(), maxChars);
 var parseTimestampMs = (raw) => {
-	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw < 0xe8d4a51000 ? Math.floor(raw * 1e3) : Math.floor(raw);
+	if (typeof raw === "number" && Number.isFinite(raw) && raw > 0) return raw < 1e12 ? Math.floor(raw * 1e3) : Math.floor(raw);
 	if (typeof raw === "string" && raw.trim().length > 0) {
 		const parsed = Date.parse(raw);
 		if (Number.isFinite(parsed) && parsed > 0) return parsed;
@@ -10417,8 +10412,7 @@ var parseOpenAgentsAjrBuffer = (buf) => {
 				if (payload.length > 524288) continue;
 				const reqOpt = decodeJsonRecordOption(payload);
 				if (isSome(reqOpt)) {
-					const reqObj = reqOpt.value;
-					const userPrompts = extractAjrPromptMessagesFromRequest(reqObj);
+					const userPrompts = extractAjrPromptMessagesFromRequest(reqOpt.value);
 					for (const prompt of userPrompts) {
 						const scrubbed = clipText(scrubChatSecrets(prompt), MAX_MESSAGE_CHARS);
 						if (!scrubbed) continue;
@@ -16971,7 +16965,7 @@ var extractDesktopZipSafely = async (zipBuf, destDir) => {
 	const minEocd = 22;
 	const maxSearch = Math.min(zipBuf.length, 65557);
 	let eocdOffset = -1;
-	for (let i = zipBuf.length - minEocd; i >= zipBuf.length - maxSearch; i--) if (zipBuf.readUInt32LE(i) === 101010256) {
+	for (let i = zipBuf.length - minEocd; i >= zipBuf.length - maxSearch; i--) if (zipBuf.readUInt32LE(i) === 0x6054b50) {
 		eocdOffset = i;
 		break;
 	}
@@ -19718,7 +19712,7 @@ var createDesktopLoopbackProviderServer = async ({ origin = "", token = "", cook
 			}
 			return;
 		}
-		const gwRestMatch = /^\/local\/gateway\/(skills|search|describe|call|execute|resource)$/.exec(url.pathname);
+		const gwRestMatch = /^\/local\/gateway\/(skills|search|describe|call|execute|resume|resource)$/.exec(url.pathname);
 		if (url.pathname === "/local/gateway" || gwRestMatch) {
 			if (req.method !== "POST") {
 				sendJsonRes(res, 405, { error: "Method not allowed; use POST" });

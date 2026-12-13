@@ -472,7 +472,7 @@ export const createDesktopLoopbackProviderServer = async ({
       return
     }
 
-    const gwRestMatch = /^\/local\/gateway\/(skills|search|describe|call|execute|resource)$/.exec(url.pathname)
+    const gwRestMatch = /^\/local\/gateway\/(skills|search|describe|call|execute|resume|resource)$/.exec(url.pathname)
     if (url.pathname === "/local/gateway" || gwRestMatch) {
       if (req.method !== "POST") {
         sendJsonRes(res, 405, { error: "Method not allowed; use POST" })

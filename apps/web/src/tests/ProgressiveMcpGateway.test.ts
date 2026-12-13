@@ -508,7 +508,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       assert.strictEqual(cliCall.code, 0, cliCall.err)
       assert.include(cliCall.out, "Progressive Gateway Project")
 
-      // Local sandbox Code-Mode via oa-mcp execute (runs tools Proxy over /local/gateway/call)
+      // Remote AST Code-Mode via oa-mcp execute (ZERO node:vm; routes directly to /local/gateway/execute)
       const cliExec = await runOaMcp([
         "execute",
         `const ps = await tools.openagents.projects.list({}); const ping = await tools["remote-ops"].ping_service({ target: "oa-mcp-cli" }); return { count: ps.projects.length, target: ping.target };`
@@ -523,6 +523,55 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
       assert.strictEqual(cliExecJson.value.count, 1)
       assert.strictEqual(cliExecJson.value.target, "oa-mcp-cli")
       assert.strictEqual(cliExecJson.callLog.length, 2)
+
+      // Resumable write-approval flow via oa-mcp execute --require-approval-for-writes + oa-mcp resume (#14684)
+      const cliPaused = await runOaMcp([
+        "execute",
+        "--require-approval-for-writes",
+        `const created = await tools.openagents.projects.create({ name: "CLI Resumed Project" }); return { name: created.project.name };`
+      ])
+      assert.strictEqual(cliPaused.code, 0, cliPaused.err)
+      const cliPausedJson = JSON.parse(cliPaused.out) as {
+        ok: boolean
+        status: string
+        requestId: string
+      }
+      assert.strictEqual(cliPausedJson.ok, false)
+      assert.strictEqual(cliPausedJson.status, "approval-required")
+      assert.isTrue(cliPausedJson.requestId.startsWith("apr_"))
+
+      const cliResumed = await runOaMcp(["resume", cliPausedJson.requestId, "--approve"])
+      assert.strictEqual(cliResumed.code, 0, cliResumed.err)
+      const cliResumedJson = JSON.parse(cliResumed.out) as {
+        ok: boolean
+        status: string
+        value: { name: string }
+      }
+      assert.isTrue(cliResumedJson.ok)
+      assert.strictEqual(cliResumedJson.status, "completed")
+      assert.strictEqual(cliResumedJson.value.name, "CLI Resumed Project")
+
+      // Deny path via oa-mcp resume --deny --reason
+      const cliPausedDeny = await runOaMcp([
+        "execute",
+        "--require-approval-for-writes",
+        `return await tools.openagents.projects.create({ name: "Should Not Exist" });`
+      ])
+      assert.strictEqual(cliPausedDeny.code, 0, cliPausedDeny.err)
+      const cliPausedDenyJson = JSON.parse(cliPausedDeny.out) as { requestId: string }
+      const cliDenied = await runOaMcp([
+        "resume",
+        cliPausedDenyJson.requestId,
+        "--deny",
+        "--reason",
+        "Blocked by operator"
+      ])
+      assert.strictEqual(cliDenied.code, 1)
+      assert.include(cliDenied.out, "Blocked by operator")
+
+      // Bundled standalone oa-mcp.cjs must have ZERO node:vm dependency (#14684)
+      const bundledOaMcp = fs.readFileSync(path.resolve("public/oa-mcp.cjs"), "utf8")
+      assert.isFalse(bundledOaMcp.includes("node:vm"))
 
       const cliResource = await runOaMcp(["resource", `openagents://projects/${createdProjectId}/memory`])
       assert.strictEqual(cliResource.code, 0, cliResource.err)

@@ -10,14 +10,9 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import vm from "node:vm"
 import { isRecord, parseEnvFile, parseJsonSafe } from "./env-utils.ts"
 
 const DEFAULT_ORIGIN = "https://openagents.com"
-const MAX_CODE_CHARS = 65_536
-const DEFAULT_MAX_CALLS = 32
-const DEFAULT_TIMEOUT_MS = 30_000
-const MAX_OUTPUT_BYTES = 65_536
 
 export type EnvMap = Readonly<Record<string, string | undefined>>
 export type FetchLike = typeof fetch
@@ -138,9 +133,10 @@ const usageText = (): string =>
     "  oa-mcp search [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]",
     "  oa-mcp list [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]  (alias for search)",
     "  oa-mcp describe <path> [path2 ...] [--project-id ID] [--json]",
-    "  oa-mcp call <path> ['<json>'] [--project-id ID] [--save-file PATH] [--json]",
-    "  oa-mcp call --batch '<json-array>' [--project-id ID] [--json]",
-    "  oa-mcp execute ['<js-code>'] [--file PATH] [--project-id ID] [--max-calls N] [--timeout MS] [--remote] [--json]",
+    "  oa-mcp call <path> ['<json>'] [--project-id ID] [--require-approval-for-writes] [--save-file PATH] [--json]",
+    "  oa-mcp call --batch '<json-array>' [--project-id ID] [--require-approval-for-writes] [--json]",
+    "  oa-mcp execute ['<js-code>'] [--file PATH] [--project-id ID] [--max-calls N] [--timeout MS] [--require-approval-for-writes] [--json]",
+    "  oa-mcp resume <request_id> (--approve | --deny | --accept | --decline | --cancel) [--reason TEXT] [--input '<json>'] [--json]",
     "  oa-mcp skills [namespace] [name] [file] [--project-id ID] [--json]",
     "  oa-mcp resource <uri> [--json]"
   ].join("\n")
@@ -156,7 +152,18 @@ const parseArgs = (argv: ReadonlyArray<string>): ParsedMcpArgs => {
   for (let i = 0; i < argv.length; i++) {
     const tok = argv[i]
     if (tok === undefined) continue
-    if (tok === "--json" || tok === "--remote" || tok === "-h" || tok === "--help") {
+    if (
+      tok === "--json" ||
+      tok === "--remote" ||
+      tok === "--require-approval-for-writes" ||
+      tok === "--approve" ||
+      tok === "--deny" ||
+      tok === "--accept" ||
+      tok === "--decline" ||
+      tok === "--cancel" ||
+      tok === "-h" ||
+      tok === "--help"
+    ) {
       flags[tok.replace(/^-+/, "")] = true
     } else if (
       tok === "--namespace" ||
@@ -167,7 +174,9 @@ const parseArgs = (argv: ReadonlyArray<string>): ParsedMcpArgs => {
       tok === "--file" ||
       tok === "--save-file" ||
       tok === "--max-calls" ||
-      tok === "--timeout"
+      tok === "--timeout" ||
+      tok === "--reason" ||
+      tok === "--input"
     ) {
       const next = argv[i + 1]
       if (next === undefined) throw new Error(`Missing value for ${tok}`)
@@ -183,197 +192,11 @@ const parseArgs = (argv: ReadonlyArray<string>): ParsedMcpArgs => {
   return { positional, flags }
 }
 
-export interface CodeModeCallLogEntry {
-  readonly path: string
-  readonly ok: boolean
-  readonly durationMs: number
-  readonly error?: string | undefined
-}
-
-export interface RunLocalCodeModeInput {
-  readonly code: string
-  readonly transport: GatewayTransport
-  readonly projectId?: string | undefined
-  readonly maxCalls?: number | undefined
-  readonly timeoutMs?: number | undefined
-  readonly fetchImpl?: FetchLike | undefined
-}
-
-export type RunLocalCodeModeResult =
-  | {
-      readonly ok: true
-      readonly value: unknown
-      readonly truncated: boolean
-      readonly outputBytes: number
-      readonly callLog: ReadonlyArray<CodeModeCallLogEntry>
-    }
-  | {
-      readonly ok: false
-      readonly error: { readonly code: string; readonly message: string }
-      readonly callLog: ReadonlyArray<CodeModeCallLogEntry>
-    }
-
 const readBodyError = (body: unknown, fallback: string): string => {
   if (isRecord(body) && typeof body["error"] === "string" && body["error"].length > 0) {
     return body["error"]
   }
   return fallback
-}
-
-export const runLocalCodeMode = async ({
-  code,
-  transport,
-  projectId,
-  maxCalls = DEFAULT_MAX_CALLS,
-  timeoutMs = DEFAULT_TIMEOUT_MS,
-  fetchImpl = fetch
-}: RunLocalCodeModeInput): Promise<RunLocalCodeModeResult> => {
-  if (!code || !code.trim()) {
-    throw new Error("Code is required for `oa-mcp execute`.")
-  }
-  if (code.length > MAX_CODE_CHARS) {
-    return {
-      ok: false,
-      error: { code: "budget_exceeded", message: `Code exceeds ${MAX_CODE_CHARS} chars` },
-      callLog: []
-    }
-  }
-  const boundedCalls = Math.max(1, Math.min(64, Number(maxCalls) || DEFAULT_MAX_CALLS))
-  const boundedTimeout = Math.max(500, Math.min(120_000, Number(timeoutMs) || DEFAULT_TIMEOUT_MS))
-  const callLog: Array<CodeModeCallLogEntry> = []
-  let callCount = 0
-
-  const dispatch = async (toolPath: string, rawArgs: unknown): Promise<unknown> => {
-    callCount += 1
-    if (callCount > boundedCalls) {
-      throw new Error(`BudgetExceeded: exceeded maxToolCalls (${boundedCalls})`)
-    }
-    const started = Date.now()
-    if (toolPath === "search" || toolPath === "describe" || toolPath === "skills") {
-      const payload = {
-        ...(isRecord(rawArgs) ? rawArgs : {}),
-        ...(projectId ? { project_id: projectId } : {})
-      }
-      const res = await gatewayPost(transport, toolPath, payload, fetchImpl)
-      callLog.push({ path: toolPath, ok: res.ok, durationMs: Date.now() - started })
-      if (!res.ok) throw new Error(readBodyError(res.body, `HTTP ${res.status}`))
-      return res.body
-    }
-    const res = await gatewayPost(
-      transport,
-      "call",
-      {
-        calls: {
-          path: toolPath,
-          input: isRecord(rawArgs) ? rawArgs : {}
-        },
-        ...(projectId ? { project_id: projectId } : {})
-      },
-      fetchImpl
-    )
-    if (!res.ok) {
-      const msg = readBodyError(res.body, `HTTP ${res.status}`)
-      callLog.push({ path: toolPath, ok: false, durationMs: Date.now() - started, error: msg })
-      throw new Error(msg)
-    }
-    const results = isRecord(res.body) && Array.isArray(res.body["results"]) ? res.body["results"] : []
-    const first = isRecord(results[0]) ? results[0] : null
-    if (!first || !first["ok"]) {
-      const errObj = first && isRecord(first["error"]) ? first["error"] : null
-      const errMsg = errObj
-        ? `${String(errObj["code"] ?? "error")}: ${String(errObj["message"] ?? "Tool call failed")}`
-        : "Tool call failed"
-      const resolvedPath =
-        first && typeof first["path"] === "string" && first["path"] ? first["path"] : toolPath
-      const dur =
-        first && typeof first["durationMs"] === "number"
-          ? first["durationMs"]
-          : Date.now() - started
-      callLog.push({
-        path: resolvedPath,
-        ok: false,
-        durationMs: dur,
-        error: errMsg
-      })
-      throw new Error(errMsg)
-    }
-    const resolvedPath = typeof first["path"] === "string" && first["path"] ? first["path"] : toolPath
-    const dur = typeof first["durationMs"] === "number" ? first["durationMs"] : Date.now() - started
-    callLog.push({
-      path: resolvedPath,
-      ok: true,
-      durationMs: dur
-    })
-    return first["value"]
-  }
-
-  const FORBIDDEN = new Set(["constructor", "__proto__", "prototype", "toString", "valueOf"])
-  const makeProxy = (segments: ReadonlyArray<string>): unknown =>
-    new Proxy(function () {}, {
-      get(_t, prop) {
-        if (typeof prop === "symbol" || prop === "then") return undefined
-        if (FORBIDDEN.has(prop)) return undefined
-        return makeProxy([...segments, prop])
-      },
-      apply(_t, _thisArg, argArray: ReadonlyArray<unknown>) {
-        if (segments.length === 0) {
-          return Promise.reject(
-            new Error("Specify a tool path such as tools.openagents.projects.list({})")
-          )
-        }
-        return dispatch(segments.join("."), argArray[0] ?? {})
-      }
-    })
-
-  const sandbox: Record<string, unknown> = Object.create(null) as Record<string, unknown>
-  sandbox["tools"] = makeProxy([])
-  const ctx = vm.createContext(sandbox, {
-    name: "oa-mcp-code-mode",
-    codeGeneration: { strings: false, wasm: false }
-  })
-
-  let timer: ReturnType<typeof setTimeout> | undefined
-  try {
-    const script = new vm.Script(`(async () => {\n"use strict";\n${code}\n})()`, {
-      filename: "oa-mcp-execute.js"
-    })
-    const value: unknown = await Promise.race([
-      script.runInContext(ctx, { timeout: boundedTimeout }) as Promise<unknown>,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new Error(`BudgetExceeded: execution timed out after ${boundedTimeout}ms`)),
-          boundedTimeout
-        )
-      })
-    ])
-    const serializedRaw = JSON.stringify(value ?? null)
-    const parsedPlain = parseJsonSafe(serializedRaw || "null")
-    const plain = parsedPlain.ok ? parsedPlain.value : null
-    const serialized = JSON.stringify(plain) || "null"
-    const outputBytes = Buffer.byteLength(serialized, "utf8")
-    if (outputBytes > MAX_OUTPUT_BYTES) {
-      return {
-        ok: true,
-        value: `${serialized.slice(0, MAX_OUTPUT_BYTES - 128)}… [truncated ${outputBytes} bytes]`,
-        truncated: true,
-        outputBytes,
-        callLog
-      }
-    }
-    return { ok: true, value: plain, truncated: false, outputBytes, callLog }
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err)
-    return {
-      ok: false,
-      error: {
-        code: message.startsWith("BudgetExceeded:") ? "budget_exceeded" : "execution_error",
-        message
-      },
-      callLog
-    }
-  } finally {
-    if (timer) clearTimeout(timer)
-  }
 }
 
 const formatSearchHuman = (body: unknown): string => {
@@ -568,7 +391,11 @@ export const runCli = async (
     const res = await gatewayPost(
       transport,
       "call",
-      { calls, ...(projectId ? { project_id: projectId } : {}) },
+      {
+        calls,
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(flags["require-approval-for-writes"] ? { require_approval_for_writes: true } : {})
+      },
       fetchImpl
     )
     if (!res.ok) {
@@ -581,6 +408,12 @@ export const runCli = async (
         : undefined
     const outputBody = saveFilePath ? applySaveFileToCallBody(res.body, saveFilePath) : res.body
     stdout(`${JSON.stringify(outputBody, null, 2)}\n`)
+    if (
+      isRecord(outputBody) &&
+      (outputBody["status"] === "approval-required" || outputBody["status"] === "input-required")
+    ) {
+      return 0
+    }
     const results = isRecord(outputBody) && Array.isArray(outputBody["results"]) ? outputBody["results"] : []
     return results.every((r) => isRecord(r) && Boolean(r["ok"])) ? 0 : 1
   }
@@ -600,35 +433,92 @@ export const runCli = async (
       stderr("oa-mcp execute requires inline JS code, --file PATH, or stdin.\n")
       return 2
     }
-    if (flags["remote"]) {
-      const res = await gatewayPost(
-        transport,
-        "execute",
-        {
-          code,
-          ...(projectId ? { project_id: projectId } : {}),
-          ...(flags["max-calls"] !== undefined ? { max_tool_calls: Number(flags["max-calls"]) } : {}),
-          ...(flags["timeout"] !== undefined ? { timeout_ms: Number(flags["timeout"]) } : {})
-        },
-        fetchImpl
-      )
-      if (!res.ok) {
-        stderr(`oa-mcp execute failed (${res.status}): ${readBodyError(res.body, JSON.stringify(res.body))}\n`)
-        return 1
-      }
-      stdout(`${JSON.stringify(res.body, null, 2)}\n`)
-      return isRecord(res.body) && Boolean(res.body["ok"]) ? 0 : 1
-    }
-    const out = await runLocalCodeMode({
-      code,
+    const res = await gatewayPost(
       transport,
-      projectId,
-      ...(flags["max-calls"] !== undefined ? { maxCalls: Number(flags["max-calls"]) } : {}),
-      ...(flags["timeout"] !== undefined ? { timeoutMs: Number(flags["timeout"]) } : {}),
+      "execute",
+      {
+        code,
+        ...(projectId ? { project_id: projectId } : {}),
+        ...(flags["max-calls"] !== undefined ? { max_tool_calls: Number(flags["max-calls"]) } : {}),
+        ...(flags["timeout"] !== undefined ? { timeout_ms: Number(flags["timeout"]) } : {}),
+        ...(flags["require-approval-for-writes"] ? { require_approval_for_writes: true } : {})
+      },
       fetchImpl
-    })
-    stdout(`${JSON.stringify(out, null, 2)}\n`)
-    return out.ok ? 0 : 1
+    )
+    if (!res.ok) {
+      stderr(`oa-mcp execute failed (${res.status}): ${readBodyError(res.body, JSON.stringify(res.body))}\n`)
+      return 1
+    }
+    stdout(`${JSON.stringify(res.body, null, 2)}\n`)
+    if (
+      isRecord(res.body) &&
+      (Boolean(res.body["ok"]) ||
+        res.body["status"] === "approval-required" ||
+        res.body["status"] === "input-required")
+    ) {
+      return 0
+    }
+    return 1
+  }
+
+  if (cmd === "resume") {
+    const requestId = (positional[1] ?? "").trim()
+    if (!requestId) {
+      stderr(
+        "oa-mcp resume requires <request_id> and one of --approve, --deny, --accept, --decline, --cancel.\n"
+      )
+      return 2
+    }
+    const chosenActions = (["approve", "deny", "accept", "decline", "cancel"] as const).filter(
+      (a) => flags[a] === true
+    )
+    if (chosenActions.length !== 1) {
+      stderr(
+        "oa-mcp resume requires exactly one decision flag: --approve, --deny, --accept, --decline, or --cancel.\n"
+      )
+      return 2
+    }
+    const action = chosenActions[0]!
+    let content: Record<string, unknown> | undefined
+    if (typeof flags["input"] === "string" && flags["input"].trim().length > 0) {
+      const parsed = parseJsonInputStrict(flags["input"])
+      if (!isRecord(parsed)) {
+        stderr("oa-mcp resume --input must be a JSON object.\n")
+        return 2
+      }
+      content = parsed
+    }
+    const reason =
+      typeof flags["reason"] === "string" && flags["reason"].trim().length > 0
+        ? flags["reason"].trim()
+        : undefined
+    const res = await gatewayPost(
+      transport,
+      "resume",
+      {
+        request_id: requestId,
+        decision: {
+          action,
+          ...(reason ? { reason } : {}),
+          ...(content ? { content } : {})
+        }
+      },
+      fetchImpl
+    )
+    if (!res.ok) {
+      stderr(`oa-mcp resume failed (${res.status}): ${readBodyError(res.body, JSON.stringify(res.body))}\n`)
+      return 1
+    }
+    stdout(`${JSON.stringify(res.body, null, 2)}\n`)
+    if (
+      isRecord(res.body) &&
+      (Boolean(res.body["ok"]) ||
+        res.body["status"] === "approval-required" ||
+        res.body["status"] === "input-required")
+    ) {
+      return 0
+    }
+    return 1
   }
 
   if (cmd === "skills") {

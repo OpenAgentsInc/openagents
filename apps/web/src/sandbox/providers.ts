@@ -2543,7 +2543,7 @@ export const createLoopbackProviderProxy = (
 
 // ---- Cloud Sandbox Loopback Streamable HTTP MCP Gateway Handler (Strictly 5 Tools) ----
 
-export type LocalGatewayOp = "skills" | "search" | "describe" | "call" | "execute" | "resource"
+export type LocalGatewayOp = "skills" | "search" | "describe" | "call" | "execute" | "resume" | "resource"
 
 const SUPPORTED_MCP_PROTOCOL_VERSIONS = new Set([
   "2026-07-28",

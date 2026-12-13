@@ -30,7 +30,7 @@ let node_path = require("node:path");
 node_fs = __toESM(node_fs, 1);
 node_os = __toESM(node_os, 1);
 node_path = __toESM(node_path, 1);
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Pipeable.js
 var pipeArguments = (self, args) => {
 	let ret = self;
 	for (let i = 0; i < args.length; i++) ret = args[i](ret);
@@ -44,7 +44,7 @@ var Class$1 = function() {
 	PipeableBase.prototype = Prototype$1;
 	return PipeableBase;
 }();
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Function.js
 var dual = function(arity, body) {
 	switch (arity) {
 		case 0:
@@ -92,7 +92,7 @@ function memoizeIdempotent(f) {
 		return result;
 	};
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/equal.js
 var errorSiteKeys = [
 	"line",
 	"column",
@@ -144,9 +144,9 @@ var mix = (h) => {
 	return h ^ h >>> 16;
 };
 var combine$1 = (self, b) => mix(Math.imul(self, 0x9e3779b1) + Math.imul(b, 0x85ebca6b));
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
 var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
 var symbol$1 = "~effect/Hash";
 var hash = (self) => {
 	switch (typeof self) {
@@ -235,7 +235,7 @@ var hashMapEntry = ([k, v]) => combine$1(hash(k), hash(v));
 var hashSetElement = (element) => combine$1(setSeed, hash(element));
 var randomHashCache = new WeakMap();
 var visitedObjects = new WeakSet();
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Equal.js
 var symbol = "~effect/Equal";
 function equals$1() {
 	if (arguments.length === 1) return (self) => compareBoth(self, arguments[0]);
@@ -368,7 +368,7 @@ function compareHashed(self, that, hashOf, equivalent) {
 var entryHash = (entry) => hash(entry[0]);
 var equalEntries = (self, that) => compareBoth(self[0], that[0]) && compareBoth(self[1], that[1]);
 var isEqual = (u) => hasProperty$1(u, "~effect/Equal") && typeof u["~effect/Equal"] === "function";
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/record.js
 function ownEnumerableKeys(self) {
 	const keys = Object.keys(self);
 	for (const key of Object.getOwnPropertySymbols(self)) if (Object.prototype.propertyIsEnumerable.call(self, key)) keys.push(key);
@@ -390,7 +390,7 @@ function assignProperties(self, source) {
 	}
 	for (const key of ownEnumerableKeys(source)) assignProperty(self, key, source[key]);
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Predicate.js
 function isString$1(input) {
 	return typeof input === "string";
 }
@@ -419,7 +419,7 @@ function isObjectKeyword(input) {
 	return typeof input === "object" && input !== null || isFunction(input);
 }
 var hasProperty = dual(2, hasProperty$1);
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Redactable.js
 var symbolRedactable = Symbol.for("~effect/Redactable");
 var isRedactable = (u) => hasProperty(u, symbolRedactable);
 function redact$2(u) {
@@ -440,7 +440,7 @@ var emptyContext$1 = {
 		return pipeArguments(this, arguments);
 	}
 };
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Formatter.js
 function format$1(input, options) {
 	const space = options?.space ?? 0;
 	const ancestors = new WeakSet();
@@ -523,7 +523,7 @@ function safeGet(input, key) {
 		return "[property access threw]";
 	}
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Inspectable.js
 var NodeInspectSymbol = Symbol.for("nodejs.util.inspect.custom");
 var toJson = (input) => {
 	try {
@@ -546,7 +546,7 @@ var BaseProto = {
 		return format$1(this.toJSON());
 	}
 };
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/stackTraceLimit.js
 var isStackTraceLimitWritable = () => {
 	const desc = Object.getOwnPropertyDescriptor(Error, "stackTraceLimit");
 	if (desc === void 0) return Object.isExtensible(Error);
@@ -557,7 +557,7 @@ var getStackTraceLimit = () => Error.stackTraceLimit;
 var setStackTraceLimit = (value) => {
 	if (canWriteStackTraceLimit) Error.stackTraceLimit = value;
 };
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Utils.js
 var SingleShotGen = class {
 	constructor(self) {
 		this.value = self;
@@ -593,7 +593,7 @@ var pickInternalCall = () => {
 	return error.stack?.includes(InternalTypeId) === true ? standard[InternalTypeId] : forced[InternalTypeId];
 };
 var internalCall = pickInternalCall();
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/core.js
 var EffectTypeId = `~effect/Effect`;
 var ExitTypeId = `~effect/Exit`;
 var effectVariance = {
@@ -927,7 +927,7 @@ var TaggedError$2 = (tag) => {
 };
 var DoneTypeId = "~effect/Cause/Done";
 var isDone = (u) => hasProperty$1(u, DoneTypeId);
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/fiberCachedKeys.js
 var SchedulerKey = "effect/Scheduler";
 var MaxOpsBeforeYieldKey = "effect/Scheduler/MaxOpsBeforeYield";
 var PreventSchedulerYieldKey = "effect/Scheduler/PreventSchedulerYield";
@@ -952,7 +952,7 @@ var fiberCachedKeys = new Set([
 	MaxOpsBeforeYieldKey,
 	PreventSchedulerYieldKey
 ]);
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/option.js
 var TypeId$16 = "~effect/Option";
 var CommonProto$1 = {
 	[TypeId$16]: { _A: (_) => _ },
@@ -1013,7 +1013,7 @@ var SomeImpl = function(value) {
 };
 SomeImpl.prototype = SomeProto;
 var some$1 = (value) => new SomeImpl(value);
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/result.js
 var TypeId$15 = "~effect/Result";
 var CommonProto = {
 	[TypeId$15]: {
@@ -1076,12 +1076,12 @@ var SuccessImpl = function(success) {
 	this.success = success;
 };
 SuccessImpl.prototype = SuccessProto;
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Order.js
 function make$11(compare) {
 	return (self, that) => self === that ? 0 : compare(self, that);
 }
 var String$5 = make$11((self, that) => self < that ? -1 : 1);
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Option.js
 var none = () => none$1;
 var some = some$1;
 var TypeId$14 = "~effect/Context";
@@ -1234,14 +1234,14 @@ var getReferenceUnsafe = (self, ref) => {
 	const value = lookup(self, ref.key);
 	return value === notFound ? getDefaultValue(ref) : value;
 };
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/array.js
 var isArrayNonEmpty$1 = (self) => self.length > 0;
 globalThis.Array.isArray;
 var isArrayNonEmpty = isArrayNonEmpty$1;
 var isReadonlyArrayNonEmpty = isArrayNonEmpty$1;
 var empty$1 = () => [];
 var map$2 = dual(2, (self, f) => self.map(f));
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Duration.js
 var TypeId$13 = "~effect/Duration";
 var bigint0$1 = BigInt(0);
 var bigint1$1 = BigInt(1);
@@ -1455,7 +1455,7 @@ var Equivalence$3 = (self, that) => matchPair(self, that, {
 	onInfinity: (self, that) => self.value._tag === that.value._tag
 });
 var equals = dual(2, (self, that) => Equivalence$3(self, that));
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Scheduler.js
 var defaultScheduler;
 var getDefaultScheduler = () => defaultScheduler ??= new MixedScheduler();
 var setMicrotask = (f) => {
@@ -1549,7 +1549,7 @@ var MixedSchedulerDispatcher = class {
 		}
 	}
 };
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/effect.js
 var Interrupt = class extends ReasonBase {
 	constructor(fiberId, annotations = constEmptyAnnotations) {
 		super("Interrupt", annotations, "Interrupted");
@@ -2347,17 +2347,17 @@ var colors = {
 	bgBrightRed: "101"
 };
 colors.gray, colors.blue, colors.green, colors.yellow, colors.red, colors.bgBrightRed, colors.black;
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Cause.js
 var isFailReason = isFailReason$1;
 var die$1 = causeDie;
 var map = causeMap;
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Exit.js
 var succeed$2 = exitSucceed;
 var failCause = exitFailCause;
 var fail$2 = exitFail;
 var void_ = exitVoid;
 var isSuccess = exitIsSuccess;
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/dateTime.js
 var TypeId$12 = "~effect/DateTime";
 var TimeZoneTypeId = "~effect/DateTime/TimeZone";
 var Proto$4 = {
@@ -2496,7 +2496,7 @@ var runSyncExit = runSyncExit$1;
 var mapEager = mapEager$1;
 var flatMapEager = flatMapEager$1;
 var fnUntracedEager = fnUntracedEager$1;
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/BigDecimal.js
 var TypeId$11 = "~effect/BigDecimal";
 var BigDecimalProto = {
 	[TypeId$11]: TypeId$11,
@@ -2617,7 +2617,7 @@ BaseProto.toString, BaseProto[NodeInspectSymbol];
 ({ ...PipeInspectableProto });
 var SENTINELS_ANNOTATION_KEY = "~sentinels";
 var CONSTRUCTOR_ANNOTATION_KEY = "~constructor";
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/parser.js
 var missing = Symbol.for("effect/schema/parser/missing");
 var succeed = succeed$2;
 var missingExit = succeed(missing);
@@ -2625,7 +2625,7 @@ var sameExit = Object.assign(succeed(missing), { [missing]: true });
 var isSameExit = (result) => result[missing] === true;
 var toOption = (value) => value === missing ? none() : some(value);
 var fromOptionExit = (option) => option._tag === "None" ? missingExit : succeed(option.value);
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaIssue.js
 var TypeId$6 = "~effect/SchemaIssue/Issue";
 function isIssue(u) {
 	return hasProperty(u, TypeId$6) && u[TypeId$6] === TypeId$6;
@@ -2746,7 +2746,7 @@ function normalizeFilterOutput(ast, out, input, options) {
 	}
 	return makeSingle(out, input, options);
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/cause.js
 function getSchemaIssue(cause) {
 	let issue;
 	for (const reason of cause.reasons) {
@@ -2760,7 +2760,7 @@ function getSchemaIssueOrThrow(cause, message) {
 	if (issue === void 0) throw new Error(message, { cause });
 	return issue;
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaGetter.js
 var makeGetter = (fields) => Object.assign(Object.create(Prototype$1), fields);
 var passthrough_$1 = makeGetter({ _tag: "Passthrough" });
 function passthrough$1() {
@@ -2797,13 +2797,13 @@ function stringifyJson(options) {
 		catch: () => new InvalidValue({ expected: "a JSON-serializable value" }, input, parseOptions)
 	}));
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/content.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/content.js
 var ContentTypeId = Symbol.for("~effect/Schema/content");
 function setContent(operation, content) {
 	Object.defineProperty(operation, ContentTypeId, { value: content });
 	return operation;
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaTransformation.js
 var Middleware = class extends Class$1 {
 	_tag = "Middleware";
 	decode;
@@ -2850,7 +2850,7 @@ function fromJsonString$1(options) {
 		preserveSchema: options?.reviver === void 0 && options?.replacer === void 0
 	}));
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaAST.js
 function makeGuard(tag) {
 	return (ast) => ast._tag === tag;
 }
@@ -4280,7 +4280,7 @@ function getConstructorDescriptor(ast) {
 	const getDescriptor = ast.annotations?.[CONSTRUCTOR_ANNOTATION_KEY];
 	return isFunction(getDescriptor) ? getDescriptor(ast.typeParameters) : void 0;
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/interpreter.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/interpreter.js
 var flatMapTransformation = (result, current, f) => isSameExit(result) ? f(current) : flatMapEager(result, f);
 function compileTransformation(transformation) {
 	const apply = compileTransformationUnsafe(transformation);
@@ -4424,7 +4424,7 @@ function compile(ast, compile, compileField, base, specialize) {
 		});
 	};
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/compilerRegistry.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/compilerRegistry.js
 var invalid = Symbol();
 var cache = new WeakMap();
 var compiler;
@@ -4514,7 +4514,7 @@ function resolve(ast) {
 	cache.set(ast, entry);
 	return entry;
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/SchemaParser.js
 function makeEffect(schema) {
 	const ast = schema.ast;
 	let entry;
@@ -4624,7 +4624,7 @@ function makeClassSync(ast, input, options, construct) {
 	}
 }
 var normalCompiler = (ast) => resolve(ast).parser;
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/schema/make.js
 var TypeId$3 = "~effect/Schema/Schema";
 var RebuildOptions = Symbol();
 var SchemaProto = {
@@ -4678,7 +4678,7 @@ function make$1(ast, options) {
 	self.ast = ast;
 	return self;
 }
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Struct.js
 var lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
@@ -4688,7 +4688,7 @@ var lambda = (f) => f;
 ({ ...BaseProto });
 ({ ...BaseProto });
 ({ ...BaseProto });
-// node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
+// ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Schema.js
 var TypeId = TypeId$3;
 var decodeUnknownOption = decodeUnknownOption$1;
 var make = make$1;
@@ -5048,7 +5048,7 @@ Struct({
 	workspace_dir: optional(String$1),
 	timeout_ms: optional(Number$1)
 });
-// packages/shared/src/sha256.ts
+// ../../packages/shared/src/sha256.ts
 var UTF8_ENCODER = new TextEncoder();
 var BYTE_TO_HEX = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, "0"));
 var SHA256_K = new Uint32Array([
@@ -5236,7 +5236,7 @@ var Sha256 = class {
 	}
 };
 var sha256Hex = (data) => new Sha256().update(data).digestHex();
-// packages/shared/src/sdk-codegen.ts
+// ../../packages/shared/src/sdk-codegen.ts
 var resolveInputSchema = (entry) => entry.inputSchema !== void 0 ? entry.inputSchema : entry.input_schema;
 var resolveOutputSchema = (entry) => entry.outputSchema !== void 0 ? entry.outputSchema : entry.output_schema;
 var TS_RESERVED = new Set([
@@ -5747,7 +5747,7 @@ var extractGeneratedSdkDigestHeader = (content) => {
 	const m = /(?:\/\/|#)\s*@openagents-catalog-sha256:\s*([0-9a-f]{64})/i.exec(content);
 	return m ? m[1].toLowerCase() : null;
 };
-// apps/web/src/standalone/env-utils.ts
+// src/standalone/env-utils.ts
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
 var parseJsonSafe = (raw) => {
 	try {
@@ -5886,7 +5886,7 @@ var admitSkillBundle = (files) => {
 		totalBytes
 	};
 };
-// apps/web/src/standalone/oa-pro-arch-skills.ts
+// src/standalone/oa-pro-arch-skills.ts
 var buildHeadersAndOrigin = (deps) => {
 	const { parsed, opts, defaultOrigin, resolveProAuth } = deps;
 	const origin = (parsed.getOne("origin") || opts.env?.["OA_CONTROL_PLANE_ORIGIN"] || process.env["OA_CONTROL_PLANE_ORIGIN"] || defaultOrigin).trim().replace(/\/+$/, "");
@@ -6464,13 +6464,13 @@ var redactChatControlSecrets = (value, depth = 0) => {
 };
 decodeUnknownOption(ChatSettingChange);
 decodeUnknownOption(ChatActionCardPayload);
-// packages/shared/src/rsi-shift-policy.ts
+// ../../packages/shared/src/rsi-shift-policy.ts
 var formatRsiUsdCredits = (usdMicros) => {
 	if (!Number.isFinite(usdMicros) || usdMicros <= 0) return "$0.00";
 	const totalCents = Math.round(usdMicros / 1e4);
 	return `$${Math.floor(totalCents / 100)}.${String(totalCents % 100).padStart(2, "0")}`;
 };
-// packages/shared/src/rsi-service.ts
+// ../../packages/shared/src/rsi-service.ts
 var RSI_SCORE_SCHEMA_ID = "openagents.rsi.score.v1";
 var RSI_CALIBRATION_SCHEMA_ID = "openagents.rsi.calibration.v1";
 var RSI_PROMOTION_RECEIPT_SCHEMA_ID = "openagents.rsi.promotion-receipt.v1";
@@ -6762,7 +6762,7 @@ TaggedError()("RsiLoopError", {
 decodeUnknownOption(RsiScoreOutputV1Json);
 decodeUnknownOption(RsiCalibrationReceiptJson);
 decodeUnknownOption(RsiPromotionReceiptJson);
-// apps/web/src/standalone/oa-pro-rsi.ts
+// src/standalone/oa-pro-rsi.ts
 var TEMPLATE_SHORTHAND_MAP = {
 	t1: "T1_repo_performance",
 	t2: "T2_pr_replay_harbor",
@@ -7203,7 +7203,7 @@ var runRsiCommand = async (deps) => {
 	emitErr(`Unknown oa-pro rsi subcommand: "${verb}". Run "oa-pro rsi help" for usage.\n`);
 	return 2;
 };
-// apps/web/src/standalone/oa-pro.ts
+// src/standalone/oa-pro.ts
 var DEFAULT_ORIGIN = "https://openagents.com";
 var mapRpcExitCode = (httpStatus) => {
 	if (httpStatus >= 200 && httpStatus <= 299 || httpStatus === 304) return 0;

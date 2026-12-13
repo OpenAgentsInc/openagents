@@ -9,12 +9,14 @@ var __getOwnPropNames = Object.getOwnPropertyNames;
 var __getProtoOf = Object.getPrototypeOf;
 var __hasOwnProp = Object.prototype.hasOwnProperty;
 var __copyProps = (to, from, except, desc) => {
-	if (from && typeof from === "object" || typeof from === "function") for (var keys = __getOwnPropNames(from), i = 0, n = keys.length, key; i < n; i++) {
-		key = keys[i];
-		if (!__hasOwnProp.call(to, key) && key !== except) __defProp(to, key, {
-			get: ((k) => from[k]).bind(null, key),
-			enumerable: !(desc = __getOwnPropDesc(from, key)) || desc.enumerable
-		});
+	if (from && typeof from === "object" || typeof from === "function") {
+		for (let key of __getOwnPropNames(from)) if (!__hasOwnProp.call(to, key) && key !== except) {
+			desc = __getOwnPropDesc(from, key);
+			__defProp(to, key, {
+				get: desc && desc.get && !desc.configurable ? desc.get : () => from[key],
+				enumerable: !desc || desc.enumerable
+			});
+		}
 	}
 	return to;
 };
@@ -23,13 +25,13 @@ var __toESM = (mod, isNodeMode, target) => (target = mod != null ? __create(__ge
 	enumerable: true
 }) : target, mod));
 let node_fs = require("node:fs");
-node_fs = __toESM(node_fs, 1);
 let node_module = require("node:module");
 let node_os = require("node:os");
-node_os = __toESM(node_os, 1);
 let node_path = require("node:path");
-node_path = __toESM(node_path, 1);
 let node_fs_promises = require("node:fs/promises");
+node_fs = __toESM(node_fs, 1);
+node_os = __toESM(node_os, 1);
+node_path = __toESM(node_path, 1);
 node_fs_promises = __toESM(node_fs_promises, 1);
 // src/standalone/env-utils.ts
 var isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -2081,12 +2083,12 @@ var addBackEdge = () => {
 var hashCache = new WeakMap();
 var mix = (h) => {
 	h ^= h >>> 16;
-	h = Math.imul(h, 2246822507);
+	h = Math.imul(h, 0x85ebca6b);
 	h ^= h >>> 13;
-	h = Math.imul(h, 3266489909);
+	h = Math.imul(h, 0xc2b2ae35);
 	return h ^ h >>> 16;
 };
-var combine$1 = (self, b) => mix(Math.imul(self, 2654435761) + Math.imul(b, 2246822507));
+var combine$1 = (self, b) => mix(Math.imul(self, 0x9e3779b1) + Math.imul(b, 0x85ebca6b));
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/internal/predicate.js
 var hasProperty$1 = (self, property) => (typeof self === "object" && self !== null || typeof self === "function") && property in self;
 // ../../node_modules/.pnpm/effect@4.2.0/node_modules/effect/dist/Hash.js
@@ -2141,7 +2143,7 @@ var random = (self) => {
 	return h;
 };
 var combine = dual(2, combine$1);
-var optimize = (n) => n & 3221225471 | n >>> 1 & 1073741824;
+var optimize = (n) => n & 0xbfffffff | n >>> 1 & 0x40000000;
 var isHash = (u) => hasProperty$1(u, "~effect/Hash") && typeof u["~effect/Hash"] === "function";
 var float64 = new DataView(new ArrayBuffer(8));
 var number$1 = (n) => {
@@ -3332,8 +3334,8 @@ var fromInputUnsafe$1 = (input) => {
 			if (Array.isArray(input)) {
 				if (input.length !== 2 || !input.every(isNumber)) return invalid$2(input);
 				if (Number.isNaN(input[0]) || Number.isNaN(input[1])) return zero$1;
-				if (input[0] === -Infinity || input[1] === -Infinity) return negativeInfinity;
-				if (input[0] === Infinity || input[1] === Infinity) return infinity;
+				if (input[0] === -1e400 || input[1] === -1e400) return negativeInfinity;
+				if (input[0] === 1e400 || input[1] === 1e400) return infinity;
 				const nanos = input[0] * 1e9 + input[1];
 				return Number.isFinite(nanos) && Number.isInteger(input[0]) && Number.isInteger(input[1]) ? make$11(BigInt(input[0]) * bigint1e9 + BigInt(input[1])) : fromNanosNumber(nanos);
 			}
@@ -3451,8 +3453,8 @@ var make$11 = (input) => {
 };
 var isDuration = (u) => hasProperty(u, TypeId$19);
 var zero$1 = make$11(0);
-var infinity = make$11(Infinity);
-var negativeInfinity = make$11(-Infinity);
+var infinity = make$11(1e400);
+var negativeInfinity = make$11(-1e400);
 var nanos = (nanos) => make$11(nanos);
 var millis = (millis) => make$11(millis);
 var toNanosUnsafe = (input) => {
@@ -3929,8 +3931,7 @@ var fail$6 = exitFail;
 var sync$1 = makePrimitive({
 	op: "Sync",
 	[evaluate](fiber) {
-		const thunk = this[args];
-		const value = thunk();
+		const value = (0, this[args])();
 		const cont = fiber.getCont(contA);
 		return cont ? cont[contA](value, fiber) : fiber.yieldWith(exitSucceed(value));
 	}
@@ -3938,8 +3939,7 @@ var sync$1 = makePrimitive({
 var suspend$1 = makePrimitive({
 	op: "Suspend",
 	[evaluate](_fiber) {
-		const thunk = this[args];
-		return thunk();
+		return (0, this[args])();
 	}
 });
 var failCauseSync$1 = (evaluate) => suspend$1(() => failCause$2(evaluate()));
@@ -4143,8 +4143,7 @@ var mapCont = function(value, fiber) {
 	return fiber.succeedWith(continuationMarksStack ? f(value) : internalCall(() => f(value)));
 };
 var andThenCont = function(value) {
-	const f = this.payload;
-	return f(value);
+	return (0, this.payload)(value);
 };
 var asVoid = (self) => new ContImpl(self, returnPayload, exitVoid);
 var flatMap$1 = dual(2, (self, f) => new ContImpl(self, andThenCont, f));
@@ -6065,8 +6064,7 @@ function getCandidateIndex(types) {
 	let onlyLiterals = true;
 	const literalOf = [];
 	for (let i = 0; i < types.length; i++) {
-		const a = types[i];
-		const encoded = toCandidate(a);
+		const encoded = toCandidate(types[i]);
 		if (isNever(encoded)) continue;
 		if (isLiteral(encoded) || isUniqueSymbol(encoded)) {
 			literalCandidates ??= new Map();

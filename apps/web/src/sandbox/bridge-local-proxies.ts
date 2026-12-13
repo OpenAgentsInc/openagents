@@ -369,6 +369,7 @@ export const handleLocalLoopbackProxies = async (
     pathname === "/local/gateway/describe" ||
     pathname === "/local/gateway/call" ||
     pathname === "/local/gateway/execute" ||
+    pathname === "/local/gateway/resume" ||
     pathname === "/local/gateway/resource"
   ) {
     if (!isLoopbackAddress(req.socket.remoteAddress)) {
