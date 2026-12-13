@@ -220,6 +220,7 @@
       "links": [
         { "label": "Models", "href": "/models" },
         { "label": "Swarm", "href": "/swarm" },
+        { "label": "Status", "href": "/status" },
         { "label": "Playground", "href": "/playground", "requiresAuth": true }
       ]
     },

@@ -8,6 +8,7 @@ import { LanderPage } from "../../pages/LanderPage.ts"
 import { ModelDetailPage } from "../../pages/ModelDetailPage.ts"
 import { ModelsPage } from "../../pages/ModelsPage.ts"
 import { PlaygroundPage } from "../../pages/PlaygroundPage.ts"
+import { StatusPage } from "../../pages/StatusPage.ts"
 import { SwarmShowcasePage } from "../../pages/SwarmShowcasePage.ts"
 import {
   PublicProjectDetailPage,
@@ -64,6 +65,12 @@ export const renderPublicRouteIfMatched = <Msg>(
         theme: "dark",
         className: "min-h-screen bg-surface"
       }).children(SwarmShowcasePage(h, { key: "swarm-showcase", props: {} }))
+
+    case "Status":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(StatusPage(h, { key: "status-page", props: {} }))
 
     case "Download":
       return ThemeProvider(h, {

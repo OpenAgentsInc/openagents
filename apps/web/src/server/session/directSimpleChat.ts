@@ -17,6 +17,10 @@ import { loadDirectSimpleChatEnvConfig } from "../ServerEnvConfig.ts"
 import { logServerInfoSync, serverFetchCompat } from "../http/effectHttp.ts"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
 import { applyWorkerEvent } from "./sessionEventReducer.ts"
+import {
+  inferStatusModelFamily,
+  recordGlobalStatusTokenSample
+} from "../lib/statusTokenRing.ts"
 import type { ManagedSession } from "./sessionHubTypes.ts"
 import type { SessionStateManager } from "./sessionStateManager.ts"
 
@@ -296,6 +300,14 @@ const consumeSseStream = async (
     const ttftMs = firstTokenAtMs !== null ? Math.max(0, firstTokenAtMs - startedAtMs) : Math.max(0, finishedAtMs - startedAtMs)
     const decodeMs = firstTokenAtMs !== null ? Math.max(0, finishedAtMs - firstTokenAtMs) : 0
     if (promptTokens > 0 || completionTokens > 0) {
+      recordGlobalStatusTokenSample({
+        surface: "web_chat",
+        modelFamily: inferStatusModelFamily(stream.kind),
+        plane: 2,
+        prefillTokens: promptTokens,
+        decodeTokens: completionTokens,
+        ttftMs
+      })
       emitAndPersist(managed, stateMgr, {
         kind: "stats",
         ttftMs,

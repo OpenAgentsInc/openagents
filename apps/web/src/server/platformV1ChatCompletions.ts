@@ -1,6 +1,10 @@
 // Firm reason: 1 (Extracted OpenAgentsCloudRouter-backed /v1/chat/completions, /v1/messages, and /v1/responses handlers for PlatformV1CoreService).
 import { Effect } from "effect"
 import {
+  inferStatusModelFamily,
+  recordGlobalStatusTokenSample
+} from "./lib/statusTokenRing.ts"
+import {
   estimatePayloadTokens,
   type V1ChatCompletionsRequest,
   type V1MessagesRequest,
@@ -158,6 +162,13 @@ export const makePlatformV1ChatCompletionHandlers = <TError>(deps: {
           },
           ...(routeMeta ? { openagents_route: routeMeta } : {})
         }
+        recordGlobalStatusTokenSample({
+          surface: "api",
+          modelFamily: inferStatusModelFamily(effectiveModel),
+          plane: 2,
+          prefillTokens: inTokens,
+          decodeTokens: outTokens
+        })
         if (!req.stream) {
           return { completion, routeReceipt: routed?.receipt.line }
         }
@@ -220,6 +231,13 @@ export const makePlatformV1ChatCompletionHandlers = <TError>(deps: {
           },
           ...(routeMeta ? { openagents_route: routeMeta } : {})
         }
+        recordGlobalStatusTokenSample({
+          surface: "api",
+          modelFamily: inferStatusModelFamily(requestedModel),
+          plane: 2,
+          prefillTokens: inTokens,
+          decodeTokens: outTokens
+        })
         if (!req.stream) {
           return { message, routeReceipt: routed?.receipt.line }
         }
@@ -285,6 +303,13 @@ export const makePlatformV1ChatCompletionHandlers = <TError>(deps: {
           },
           ...(routeMeta ? { openagents_route: routeMeta } : {})
         }
+        recordGlobalStatusTokenSample({
+          surface: "api",
+          modelFamily: inferStatusModelFamily(requestedModel),
+          plane: 2,
+          prefillTokens: inTokens,
+          decodeTokens: outTokens
+        })
         if (!req.stream) {
           return { response, routeReceipt: routed?.receipt.line }
         }

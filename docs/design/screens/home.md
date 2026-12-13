@@ -14,6 +14,7 @@
 | API CTA | `landing-cta-secondary` | Opens `/docs/api` reference | Hero CTA right |
 | Models link | `landing-footer-models` | Opens `/models` model catalog | Footer Platform column |
 | Swarm link | `landing-footer-swarm` | Opens `/swarm` public swarm showcase | Footer Platform column |
+| Status link | `landing-footer-status` | Opens `/status` live network status observatory | Footer Platform column |
 | Playground link | `landing-footer-playground` | Opens `/playground` model playground (requires log in) | Footer Platform column |
 | Quickstart link | `landing-footer-quickstart` | Navigates to `/docs/quickstart` | Footer Documentation column |
 | Sandboxes link | `landing-footer-sandboxes` | Navigates to `/docs/sandboxes` | Footer Documentation column |

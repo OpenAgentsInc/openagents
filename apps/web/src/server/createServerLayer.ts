@@ -155,6 +155,8 @@ import { SlackAgentRoutes } from "./routes/slackAgentRoutes.ts"
 import { SlackAgentWavesRoutes } from "./routes/slackAgentWavesRoutes.ts"
 import { MemoryChatInternalRoutes } from "./routes/memoryChatInternalRoutes.ts"
 import { MeshRoutes } from "./routes/meshRoutes.ts"
+import { StatusRoutes } from "./routes/statusRoutes.ts"
+import { StatusTelemetryServiceLive } from "./StatusTelemetryService.ts"
 import { MobilePushRoutes } from "./routes/mobilePushRoutes.ts"
 import { StripeCreditsRoutes } from "./routes/stripeCreditsRoutes.ts"
 import { ProAudioRoutes } from "./routes/proAudioRoutes.ts"
@@ -639,6 +641,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     SarahFunnelService.layerLive.pipe(Layer.provideMerge(BaseStores)),
     SwarmXpRewardsServiceLive,
     MeshServiceLive,
+    StatusTelemetryServiceLive.pipe(
+      Layer.provideMerge(Layer.mergeAll(BaseStores, MeshServiceLive))
+    ),
     SarahEp289Service.layerLive.pipe(
       Layer.provideMerge(
         Layer.mergeAll(
@@ -972,6 +977,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     CompanyAlignmentLoraRoutes,
     SwarmXpRoutes,
     MeshRoutes,
+    StatusRoutes,
     AgentDeviceAuthRoutes,
     CapabilityRoutes,
     WebReaderRoutes,

@@ -1390,6 +1390,25 @@ export const MESH_ROUTE_AUTH_SPECS = {
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
+export const STATUS_ROUTE_AUTH_SPECS = {
+  snapshot: {
+    method: "GET",
+    path: "/api/status/snapshot",
+    authScope: "public",
+    summary: "Fetch public sanitized 4-plane network status, tok/s throughput, online devices, and provisioning posture"
+  },
+  stream: {
+    method: "GET",
+    path: "/api/status/stream",
+    authScope: "public",
+    summary: "Stream 2-second coalesced public network status snapshots over SSE"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const STATUS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
+  STATUS_ROUTE_AUTH_SPECS
+)
+
 export const MESH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
   MESH_ROUTE_AUTH_SPECS
 )
@@ -1489,6 +1508,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "companyAlignmentLoraRoutes",
   "openagentsHandoffRoutes",
   "meshRoutes",
+  "statusRoutes",
   "sarahEp289Routes",
   "sarahPrivateRoutes",
   "voiceClusterRoutes"
