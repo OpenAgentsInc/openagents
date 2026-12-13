@@ -13,7 +13,7 @@ describe("WorkspaceSettingsShell", () => {
     expect(storyFiles.some((f) => f.id === "screens/workspace-settings-shell")).toBe(true)
   })
 
-  it("renders the Back button, grouped settings navigation, and page body on SSR", async () => {
+  it("renders Back to chat in the footer and Log out in the sidebar nav on SSR", async () => {
     const html = await renderView((h) =>
       WorkspaceSettingsShell(h, {
         activeNav: "general",
@@ -24,7 +24,8 @@ describe("WorkspaceSettingsShell", () => {
       })
     )
     expect(html).toContain("settings-back-btn")
-    expect(html).toContain("Back")
+    expect(html).toContain("Back to chat")
+    expect(html).toContain("settings-logout-btn")
     expect(html).toContain("settings-nav-general")
     expect(html).toContain("settings-nav-accounts")
     expect(html).toContain("settings-nav-connectors")
@@ -32,5 +33,19 @@ describe("WorkspaceSettingsShell", () => {
     expect(html).toContain("settings-nav-usage")
     expect(html).toContain("settings-nav-keybindings")
     expect(html).toContain("Profile details")
+
+    const navStart = html.indexOf("oa-settings-nav-groups")
+    const footerStart = html.indexOf("oa-dash-sidebar-footer")
+    expect(navStart).toBeGreaterThan(-1)
+    expect(footerStart).toBeGreaterThan(navStart)
+
+    const navHtml = html.slice(navStart, footerStart)
+    const footerHtml = html.slice(footerStart)
+
+    expect(navHtml).toContain("settings-logout-btn")
+    expect(navHtml).not.toContain("settings-back-btn")
+    expect(footerHtml).toContain("settings-back-btn")
+    expect(footerHtml).toContain("Back to chat")
+    expect(footerHtml).not.toContain("settings-logout-btn")
   })
 })

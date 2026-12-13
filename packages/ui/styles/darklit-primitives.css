@@ -5849,22 +5849,6 @@
       opacity 0s linear 0s,
       visibility 0s linear 0s;
   }
-  .oa-settings-back-btn {
-    justify-content: flex-start;
-    height: 30px;
-    padding: 0 8px 0 4px;
-    border-radius: var(--_radius-control);
-    color: var(--_ink-body);
-    font-size: var(--_text-ui);
-    font-weight: 500;
-  }
-  .oa-settings-back-btn .oa-btn-inner {
-    gap: 6px;
-  }
-  .oa-settings-back-btn:hover {
-    background: var(--_surface-1);
-    color: var(--_ink-primary);
-  }
   .oa-settings-nav-groups {
     display: flex;
     flex: 1 1 auto;
@@ -5884,6 +5868,13 @@
     font-size: var(--_text-micro);
     font-weight: 500;
     line-height: 16px;
+  }
+  .oa-settings-nav-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding-top: 12px;
+    border-top: 1px solid var(--_hairline-subtle);
   }
   .oa-settings-main {
     align-items: center;

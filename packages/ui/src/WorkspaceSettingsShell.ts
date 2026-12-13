@@ -6,8 +6,10 @@ import type { UiSlot } from "./types.ts"
 /**
  * Reusable Darklit v2 Settings Shell (Linear-style settings mode):
  * Replaces the workspace sidebar content with a dedicated settings sidebar
- * featuring a top "Back" button and grouped settings navigation, paired with a
- * centered single-column settings canvas on `#000000`.
+ * featuring a top Settings title, grouped settings navigation + Log out action,
+ * and a bottom "Back to chat" footer action replacing the workspace Settings
+ * link in the exact same position, paired with a centered single-column
+ * settings canvas on `#000000`.
  */
 
 export type SettingsNavId =
@@ -75,7 +77,7 @@ export interface WorkspaceSettingsShellOptions<Msg> {
 
 export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSettingsShellOptions<Msg>) => {
   const groups = options.navGroups ?? DEFAULT_SETTINGS_NAV_GROUPS
-  const backLabel = options.backLabel ?? "Back"
+  const backLabel = options.backLabel ?? "Back to chat"
   const backHref = options.backHref ?? "/"
 
   return h.div
@@ -94,25 +96,10 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
         })
         .children(
           h.div.class("oa-dash-sidebar-top").children(
-            options.onBack !== undefined
-              ? Button(h, {
-                  variant: "ghost",
-                  color: "secondary",
-                  size: "sm",
-                  className: "oa-settings-back-btn",
-                  onClick: options.onBack,
-                  attrs: { "data-testid": "settings-back-btn" },
-                  children: [Icon(h, { name: "chevron-left", size: 16 }), h.span(backLabel)]
-                })
-              : ButtonLink(h, {
-                  href: backHref,
-                  variant: "ghost",
-                  color: "secondary",
-                  size: "sm",
-                  className: "oa-settings-back-btn",
-                  attrs: { "data-testid": "settings-back-btn" },
-                  children: [Icon(h, { name: "chevron-left", size: 16 }), h.span(backLabel)]
-                }),
+            h.div.class("oa-dash-brand").children(
+              Icon(h, { name: "settings", size: 16 }),
+              h.span.class("oa-dash-brand-name").children("Settings")
+            ),
             h.div.class("oa-dash-sidebar-top-actions").children(
               Button(h, {
                 variant: "ghost",
@@ -171,28 +158,49 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
                         }).key(item.id)
                   })
                 )
+              ),
+              h.div.class("oa-settings-nav-actions").children(
+                options.onLogOut !== undefined
+                  ? Button(h, {
+                      variant: "ghost",
+                      color: "secondary",
+                      size: "sm",
+                      className: "oa-dash-nav-item",
+                      onClick: options.onLogOut,
+                      attrs: { "data-testid": "settings-logout-btn" },
+                      children: [Icon(h, { name: "log-out", size: 16 }), h.span("Log out")]
+                    })
+                  : ButtonLink(h, {
+                      href: "/api/auth/logout",
+                      variant: "ghost",
+                      color: "secondary",
+                      size: "sm",
+                      className: "oa-dash-nav-item",
+                      attrs: { "data-testid": "settings-logout-btn" },
+                      children: [Icon(h, { name: "log-out", size: 16 }), h.span("Log out")]
+                    })
               )
             ),
 
           h.div.class("oa-dash-sidebar-footer").children(
-            options.onLogOut !== undefined
+            options.onBack !== undefined
               ? Button(h, {
                   variant: "ghost",
                   color: "secondary",
                   size: "xs",
                   className: "oa-dash-footer-link",
-                  onClick: options.onLogOut,
-                  attrs: { "data-testid": "settings-logout-btn" },
-                  children: [Icon(h, { name: "log-out", size: 14 }), h.span("Log out")]
+                  onClick: options.onBack,
+                  attrs: { "data-testid": "settings-back-btn" },
+                  children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
                 })
               : ButtonLink(h, {
-                  href: "/api/auth/logout",
+                  href: backHref,
                   variant: "ghost",
                   color: "secondary",
                   size: "xs",
                   className: "oa-dash-footer-link",
-                  attrs: { "data-testid": "settings-logout-btn" },
-                  children: [Icon(h, { name: "log-out", size: 14 }), h.span("Log out")]
+                  attrs: { "data-testid": "settings-back-btn" },
+                  children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
                 }),
             options.creditsLabel !== undefined
               ? h.span.class("oa-dash-footer-credits").children(options.creditsLabel)
