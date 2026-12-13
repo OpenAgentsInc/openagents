@@ -645,6 +645,42 @@ const AttachComposerPasteDrop = Mount.makeStream(
     )
 )
 
+const composerModelMenuDismissSubscription = Subscription.make(
+  "oa-composer/model-menu-dismiss",
+  Stream.callback<typeof OAComposerMessage.Type>((queue) =>
+    Effect.acquireRelease(
+      Effect.sync(() => {
+        if (typeof document === "undefined") return () => {}
+        const onPointerDown = (ev: PointerEvent) => {
+          const target = ev.target
+          const targetEl =
+            target instanceof Element
+              ? target
+              : target instanceof Node
+                ? target.parentElement
+                : null
+          if (targetEl !== null && targetEl.closest(".oa-composer-model-wrap") !== null) {
+            return
+          }
+          Queue.offerUnsafe(queue, OAComposerMessage.ClosedModelMenu())
+        }
+        const onKeyDown = (ev: KeyboardEvent) => {
+          if (ev.key === "Escape") {
+            Queue.offerUnsafe(queue, OAComposerMessage.ClosedModelMenu())
+          }
+        }
+        document.addEventListener("pointerdown", onPointerDown, true)
+        document.addEventListener("keydown", onKeyDown, true)
+        return () => {
+          document.removeEventListener("pointerdown", onPointerDown, true)
+          document.removeEventListener("keydown", onKeyDown, true)
+        }
+      }),
+      (cleanup) => Effect.sync(cleanup)
+    )
+  )
+)
+
 export const OAComposer = Html.component({
   name: "OAComposer",
   props: OAComposerProps,
@@ -701,7 +737,11 @@ export const OAComposer = Html.component({
       dismissedUrlChip: null
     }
   },
-  subscriptions: () => [composerExternalPrefillSubscription, composerCitationSubscription],
+  subscriptions: ({ model }) => [
+    composerExternalPrefillSubscription,
+    composerCitationSubscription,
+    ...(model.modelMenuOpen ? [composerModelMenuDismissSubscription] : [])
+  ],
   update: {
     Noop: ($) => $.model,
 
