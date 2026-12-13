@@ -681,11 +681,18 @@ STARTED_UNITS=()
 HEALTH_TARGETS=() # "<unit>:<port>:<warm_model_or_none>"
 
 if [[ "$ENABLE_QWEN4" == "1" ]]; then
+  sudo mkdir -p /etc/openagents
+  sudo tee /etc/openagents/prod-serving.lock >/dev/null <<EOF
+role=production-tee-inference
+service=psionic-qwen4-conf.service
+policy=openagents#14680
+EOF
   sudo tee /etc/systemd/system/psionic-qwen4-conf.service >/dev/null <<EOF
 [Unit]
 Description=OpenAgents Confidential Psionic Qwen4-35B-A3B Inference Server (${PROFILE})
 After=network-online.target nvidia-cc-ready.service
 Wants=nvidia-cc-ready.service
+RefuseManualStop=yes
 
 [Service]
 Type=simple

@@ -22,9 +22,12 @@ import { ActionInvokeService } from "../server/ActionInvokeService.ts"
 import { BehavioralSurgeryMarketplaceService } from "../server/BehavioralSurgeryMarketplaceService.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
 import { DesktopHostHub } from "../server/DesktopHostHub.ts"
-import { MeshRolloutRoutes, MeshService } from "../server/MeshService.ts"
+import { MeshService } from "../server/MeshService.ts"
 import {
+  buildTassadarValidatorAttestation,
   computeCh234ExecSpanDigestHex,
+  type TassadarRolloutBudgetGrant,
+  type TassadarRolloutItem,
   type TassadarRolloutLease,
   type TassadarRolloutSubmitResult
 } from "../server/lib/tassadarTraceFactory.ts"
@@ -135,7 +138,6 @@ const makeMeshHarness = (opts?: {
 
     const appLayer = Layer.mergeAll(
       MeshRoutes,
-      MeshRolloutRoutes,
       inferenceRoutes,
       HttpServer.layerServices
     ).pipe(
@@ -1479,7 +1481,7 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           const lease = (yield* Effect.promise(() => leaseRes.json())) as TassadarRolloutLease
           assertUsdOnlyPayload(lease)
 
-          const mkItem = (idx: number, passed: boolean, tokens: number) => {
+          const mkItem = (idx: number, passed: boolean, tokens: number): TassadarRolloutItem => {
             const callP = `mesh-route-call-${idx}`
             const outP = passed ? `ok-${idx}` : `err-${idx}`
             return {
@@ -1511,8 +1513,25 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
             }
           }
 
-          // 3. Submit honest G=4 (2 pass / 2 fail) -> 201 ADMIT + USD-only response
-          const submitRes = yield* Effect.promise(() =>
+          // 3. SEC-01 guard: worker cannot debit buyerAcct without buyer-signed grant (403)
+          const batchItems = [
+            mkItem(0, true, 160),
+            mkItem(1, false, 140),
+            mkItem(2, true, 110),
+            mkItem(3, false, 150)
+          ]
+          const validatorAttestation = buildTassadarValidatorAttestation({
+            validatorPrivateKeyHex: validatorKp.privateKeyHex,
+            leaseId: lease.leaseId,
+            parentModelMerkleRoot: mmr,
+            workerDeviceId: "mac-pylon-mesh-route-1",
+            workerPubkey: workerKp.pubkeyHex,
+            validatorAccountId: validatorAcct,
+            validatorDeviceId: "validator-mesh-route-2",
+            rollouts: batchItems
+          })
+
+          const unauthDrain = yield* Effect.promise(() =>
             harness.callRoute(
               new Request("http://localhost/api/mesh/v1/rollouts/submit", {
                 method: "POST",
@@ -1528,6 +1547,7 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
                   validatorAccountId: validatorAcct,
                   validatorDeviceId: "validator-mesh-route-2",
                   validatorPubkey: validatorKp.pubkeyHex,
+                  validatorAttestation,
                   parentModelMerkleRoot: mmr,
                   sandbox: {
                     networkIsolated: true,
@@ -1538,12 +1558,63 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
                     cpuMillicores: 2000,
                     secretsMounted: false
                   },
-                  rollouts: [
-                    mkItem(0, true, 160),
-                    mkItem(1, false, 140),
-                    mkItem(2, true, 110),
-                    mkItem(3, false, 150)
-                  ]
+                  rollouts: batchItems
+                })
+              })
+            )
+          )
+          expect(unauthDrain.status).toBe(403)
+
+          const buyerBearer = makeBearerForAccount(buyerAcct)
+          const fundRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/fund", {
+                method: "POST",
+                headers: {
+                  authorization: buyerBearer,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  leaseId: lease.leaseId,
+                  parentModelMerkleRoot: mmr,
+                  maxTotalDebitMicros: 1_000_000
+                })
+              })
+            )
+          )
+          expect(fundRes.status).toBe(201)
+          const grant = (yield* Effect.promise(() => fundRes.json())) as TassadarRolloutBudgetGrant
+
+          // 4. Submit honest G=4 (2 pass / 2 fail) with buyer grant + validator Schnorr attestation -> 201 ADMIT
+          const submitRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/submit", {
+                method: "POST",
+                headers: {
+                  authorization: workerBearer,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  leaseId: lease.leaseId,
+                  buyerAccountId: buyerAcct,
+                  buyerGrantId: grant.grantId,
+                  workerDeviceId: "mac-pylon-mesh-route-1",
+                  workerPubkey: workerKp.pubkeyHex,
+                  validatorAccountId: validatorAcct,
+                  validatorDeviceId: "validator-mesh-route-2",
+                  validatorPubkey: validatorKp.pubkeyHex,
+                  validatorAttestation,
+                  parentModelMerkleRoot: mmr,
+                  sandbox: {
+                    networkIsolated: true,
+                    readonlyRootfs: true,
+                    pidsLimit: 64,
+                    memoryMb: 2048,
+                    timeoutS: 120,
+                    cpuMillicores: 2000,
+                    secretsMounted: false
+                  },
+                  rollouts: batchItems
                 })
               })
             )

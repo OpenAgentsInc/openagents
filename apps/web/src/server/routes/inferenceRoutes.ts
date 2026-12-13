@@ -1411,11 +1411,19 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             }
           }
 
+          const explicitSaltSecret = (env["OA_PSIONIC_SALT_SECRET"] ?? "").trim()
+          const sessionFallbackSecret = (env["OA_SESSION_SECRET"] ?? "").trim()
+          const resolvedSaltSecret =
+            explicitSaltSecret.length > 0
+              ? explicitSaltSecret
+              : sessionFallbackSecret.length > 0
+                ? crypto
+                    .createHmac("sha256", sessionFallbackSecret)
+                    .update("oa-psionic-cache-salt-v1", "utf8")
+                    .digest("hex")
+                : "oa-conf-cache-v1"
           const baseCacheSalt = isPsionicRoute
-            ? deriveTenantCacheSalt(
-                principal.accountId,
-                env["OA_PSIONIC_SALT_SECRET"] ?? "oa-conf-cache-v1"
-              )
+            ? deriveTenantCacheSalt(principal.accountId, resolvedSaltSecret)
             : ""
           const psionicCacheSalt =
             isPsionicRoute && isPlaygroundZdr
@@ -2371,10 +2379,18 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             dynamicOwnedNodes = projectOwnedHostCandidates(hostsRes.hosts, principal.accountId)
           }
 
-          const baseCacheSalt = deriveTenantCacheSalt(
-            principal.accountId,
-            env["OA_PSIONIC_SALT_SECRET"] ?? "oa-conf-cache-v1"
-          )
+          const explicitCompSaltSecret = (env["OA_PSIONIC_SALT_SECRET"] ?? "").trim()
+          const sessionCompFallbackSecret = (env["OA_SESSION_SECRET"] ?? "").trim()
+          const resolvedCompSaltSecret =
+            explicitCompSaltSecret.length > 0
+              ? explicitCompSaltSecret
+              : sessionCompFallbackSecret.length > 0
+                ? crypto
+                    .createHmac("sha256", sessionCompFallbackSecret)
+                    .update("oa-psionic-cache-salt-v1", "utf8")
+                    .digest("hex")
+                : "oa-conf-cache-v1"
+          const baseCacheSalt = deriveTenantCacheSalt(principal.accountId, resolvedCompSaltSecret)
           // Strict ZDR ephemeral salt for /api/v1/completions
           const psionicCacheSalt = crypto
             .createHmac("sha256", baseCacheSalt || "oa-playground-zdr")

@@ -107,10 +107,13 @@ import {
 } from "./lib/swarmDualLedgerSettlement.ts"
 import {
   makeTassadarTraceFactory,
+  TassadarRolloutBudgetGrantRequestSchema,
   TassadarRolloutBundleSubmissionSchema,
   TassadarRolloutLeaseRequestSchema,
   type TassadarDecontamLedger,
   type TassadarPeerStrikeRecord,
+  type TassadarRolloutBudgetGrant,
+  type TassadarRolloutBudgetGrantRequest,
   type TassadarRolloutBundleSubmission,
   type TassadarRolloutLease,
   type TassadarRolloutLeaseRequest,
@@ -129,6 +132,8 @@ export type {
   SwarmTurnSettlementInput,
   SwarmTurnSettlementResult,
   TassadarPeerStrikeRecord,
+  TassadarRolloutBudgetGrant,
+  TassadarRolloutBudgetGrantRequest,
   TassadarRolloutBundleSubmission,
   TassadarRolloutLease,
   TassadarRolloutLeaseRequest,
@@ -829,6 +834,10 @@ export interface MeshServiceApi {
     accountId: string,
     jobId: string
   ) => Effect.Effect<MeshForgePublishResponse, MeshServiceError>
+  readonly authorizeRolloutBudget: (
+    buyerAccountId: string,
+    input: TassadarRolloutBudgetGrantRequest
+  ) => Effect.Effect<TassadarRolloutBudgetGrant, MeshServiceError>
   readonly leaseRolloutBatch: (
     workerAccountId: string,
     input: TassadarRolloutLeaseRequest
@@ -926,10 +935,18 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           err.status,
           err.code === "lease_not_found"
             ? "not_found"
-            : err.code === "storage_error"
-              ? "storage_error"
-              : "invalid_input"
+            : err.code === "forbidden" || err.code === "unauthorized_buyer_debit"
+              ? "forbidden"
+              : err.code === "storage_error"
+                ? "storage_error"
+                : "invalid_input"
         )
+
+      const authorizeRolloutBudget: MeshServiceApi["authorizeRolloutBudget"] = (
+        buyerAccountId,
+        input
+      ) =>
+        rolloutFactory.authorizeBuyerBudget(buyerAccountId, input).pipe(Effect.mapError(mapRolloutErr))
 
       const leaseRolloutBatch: MeshServiceApi["leaseRolloutBatch"] = (workerAccountId, input) =>
         rolloutFactory.leaseRolloutBatch(workerAccountId, input).pipe(Effect.mapError(mapRolloutErr))
@@ -2810,6 +2827,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         lookupPirateFaceBySha256,
         dispatchRemoteSwarmControl,
         publishForgeJobToPirateFace,
+        authorizeRolloutBudget,
         leaseRolloutBatch,
         submitRolloutBundle,
         getRolloutShardManifest,
@@ -2849,6 +2867,13 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 const ROLLOUT_NO_STORE_HEADERS = { "cache-control": "no-store" } as const
 
 export const MESH_ROLLOUT_ROUTE_SPECS = {
+  fundRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/fund",
+    authScope: "authenticated",
+    summary:
+      "Authorize an account-scoped USD-micros budget grant for W4 Tassadar rollout settlement (fail-closed SEC-01)"
+  },
   leaseRollout: {
     method: "POST",
     path: "/api/mesh/v1/rollouts/lease",
@@ -2860,7 +2885,7 @@ export const MESH_ROLLOUT_ROUTE_SPECS = {
     path: "/api/mesh/v1/rollouts/submit",
     authScope: "authenticated",
     summary:
-      "Verify a G=4..8 W4 Tassadar rollout bundle, pack BEP 52 shard, and settle NIP-XP + USD credits"
+      "Verify a G=4..8 W4 Tassadar rollout bundle with BIP-340 validator attestation, pack BEP 52 shard, and settle NIP-XP + USD credits"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
@@ -2884,6 +2909,15 @@ export const MeshRolloutRoutes = HttpRouter.addAll(
       )
 
     return [
+      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.fundRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutBudgetGrantRequestSchema, req)
+          const grant = yield* mesh.authorizeRolloutBudget(principal.accountId, body)
+          return yield* jsonResponse(grant, 201, ROLLOUT_NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
+      ),
+
       declareRoute(MESH_ROLLOUT_ROUTE_SPECS.leaseRollout, (req) =>
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
@@ -2899,6 +2933,7 @@ export const MeshRolloutRoutes = HttpRouter.addAll(
           const body = yield* decodeJsonBody(TassadarRolloutBundleSubmissionSchema, req)
           const result = yield* mesh.submitRolloutBundle({
             ...body,
+            callerAccountId: principal.accountId,
             workerAccountId: body.workerAccountId ?? principal.accountId
           })
           const httpStatus = result.ok ? 201 : result.strikeRecorded ? 422 : 400

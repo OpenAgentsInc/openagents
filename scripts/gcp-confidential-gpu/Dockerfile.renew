@@ -1,0 +1,6 @@
+FROM gcr.io/google.com/cloudsdktool/google-cloud-cli:slim
+RUN apt-get update -qq && apt-get install -y -qq --no-install-recommends jq curl openssh-client python3 ca-certificates && rm -rf /var/lib/apt/lists/*
+WORKDIR /app/scripts/gcp-confidential-gpu
+COPY provision.sh bootstrap.sh verify.sh canary-deploy.sh renew.sh run-fleet-renew.sh ./
+RUN chmod +x ./*.sh
+ENTRYPOINT ["/app/scripts/gcp-confidential-gpu/run-fleet-renew.sh"]

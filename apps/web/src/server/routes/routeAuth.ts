@@ -1333,6 +1333,26 @@ export const MESH_ROUTE_AUTH_SPECS = {
     authScope: "authenticated",
     summary:
       "Publish a completed account-owned Forge LoRA adapter to PirateFace BEP 52 with deterministic btmh and #1216 .psig manifest"
+  },
+  fundRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/fund",
+    authScope: "authenticated",
+    summary:
+      "Authorize an account-scoped USD-micros budget grant for W4 Tassadar rollout settlement (fail-closed SEC-01)"
+  },
+  leaseRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/lease",
+    authScope: "authenticated",
+    summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon"
+  },
+  submitRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/submit",
+    authScope: "authenticated",
+    summary:
+      "Verify a G=4..8 W4 Tassadar rollout bundle with BIP-340 validator attestation, pack BEP 52 shard, and settle NIP-XP + USD credits"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

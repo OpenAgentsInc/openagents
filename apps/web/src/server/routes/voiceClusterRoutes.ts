@@ -434,7 +434,17 @@ const readDefaultClusterTuplesFromConfig = (): Effect.Effect<{
       Number.isFinite(wsCeilingRaw) && wsCeilingRaw >= 1
         ? Math.min(VOICE_CLUSTER_MAX_WS_CEILING, Math.floor(wsCeilingRaw))
         : 32
-    const psionicSaltSecret = (yield* readOpt("OA_PSIONIC_SALT_SECRET", "oa-conf-cache-v1")).trim()
+    const explicitVoiceSalt = (yield* readOpt("OA_PSIONIC_SALT_SECRET", "")).trim()
+    const sessionVoiceFallback = (yield* readOpt("OA_SESSION_SECRET", "")).trim()
+    const psionicSaltSecret =
+      explicitVoiceSalt.length > 0
+        ? explicitVoiceSalt
+        : sessionVoiceFallback.length > 0
+          ? crypto
+              .createHmac("sha256", sessionVoiceFallback)
+              .update("oa-psionic-cache-salt-v1", "utf8")
+              .digest("hex")
+          : "oa-conf-cache-v1"
 
     const primaryTuple: VoiceZoneTuple | null =
       sttUrl && llmUrl && ttsUrl

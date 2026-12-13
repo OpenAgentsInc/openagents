@@ -6,6 +6,7 @@ import { Auth } from "./Auth.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import {
   buildStripeCheckoutFormBody,
+  resolveStripeCatalogFromEnv,
   StripeCreditsRoutes,
   verifyStripeWebhookSignature
 } from "./routes/stripeCreditsRoutes.ts"
@@ -62,7 +63,7 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
     ).toEqual({ ok: false, reason: "signature_mismatch" })
   })
 
-  it("builds valid Stripe Checkout form payloads encoding integer USD micros", () => {
+  it("builds valid Stripe Checkout form payloads encoding integer USD micros and Alchemy catalog price/product IDs", () => {
     const form = buildStripeCheckoutFormBody({
       accountId: "acct_pro_1",
       email: "pro@openagents.com",
@@ -76,6 +77,43 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
     expect(form.get("metadata[accountId]")).toBe("acct_pro_1")
     expect(form.get("metadata[usdMicros]")).toBe("25000000")
     expect(form.get("metadata[grantType]")).toBe("stripe_topup")
+
+    const catalog = resolveStripeCatalogFromEnv({
+      OA_STRIPE_PRODUCT_USD_CREDITS_ID: "prod_live_credits",
+      OA_STRIPE_PRICE_TOPUP_10_ID: "price_topup_10",
+      OA_STRIPE_PRICE_TOPUP_25_ID: "price_topup_25",
+      OA_STRIPE_PRICE_TOPUP_50_ID: "price_topup_50",
+      OA_STRIPE_PRICE_TOPUP_100_ID: "price_topup_100"
+    })
+
+    // Preset amount uses pre-created Price ID (zero inline price_data/product_data writes on rk_live_*)
+    const presetForm = buildStripeCheckoutFormBody({
+      accountId: "acct_pro_1",
+      teamId: "team_alpha",
+      actorAccountId: "acct_pro_1",
+      amountUsd: 25,
+      successUrl: "https://openagents.com/settings?tab=usage&topup=success",
+      cancelUrl: "https://openagents.com/settings?tab=usage&topup=cancelled",
+      catalog
+    })
+    expect(presetForm.get("line_items[0][price]")).toBe("price_topup_25")
+    expect(presetForm.get("line_items[0][quantity]")).toBe("1")
+    expect(presetForm.get("line_items[0][price_data][product_data][name]")).toBeNull()
+    expect(presetForm.get("metadata[teamId]")).toBe("team_alpha")
+    expect(presetForm.get("metadata[usdMicros]")).toBe("25000000")
+
+    // Custom whole-dollar amount references catalog Product ID (zero products_write required)
+    const customForm = buildStripeCheckoutFormBody({
+      accountId: "acct_pro_1",
+      amountUsd: 15,
+      successUrl: "https://openagents.com/settings?tab=usage&topup=success",
+      cancelUrl: "https://openagents.com/settings?tab=usage&topup=cancelled",
+      catalog
+    })
+    expect(customForm.get("line_items[0][price]")).toBeNull()
+    expect(customForm.get("line_items[0][price_data][product]")).toBe("prod_live_credits")
+    expect(customForm.get("line_items[0][price_data][unit_amount]")).toBe("1500")
+    expect(customForm.get("line_items[0][price_data][product_data][name]")).toBeNull()
   })
 
   it("GET /api/mode returns canonical ModeState and POST /api/credits/checkout fails closed without Stripe key", async () => {

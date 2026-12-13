@@ -32,8 +32,7 @@
 import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
-import { Clock, Data, Effect, Ref, Semaphore } from "effect"
-import * as Schema from "effect/Schema"
+import { Clock, Effect, Ref, Semaphore } from "effect"
 import { scrubSplitEgressText } from "@openagentsinc/agent/q/secretScrubber.ts"
 import {
   generateNostrKeypair,
@@ -51,365 +50,55 @@ import type {
   SwarmTurnSettlementInput,
   SwarmTurnSettlementResult
 } from "./swarmDualLedgerSettlement.ts"
+import {
+  HEX_64_RE,
+  isValidOracleKind,
+  normalizeHex64,
+  TASSADAR_PROTECTED_EVAL_SUITES,
+  TASSADAR_W4_DECONTAM_NGRAM_K,
+  TASSADAR_W4_DEFAULT_LEASE_TTL_MS,
+  TASSADAR_W4_DEFAULT_PAYOUT_MICROS,
+  TASSADAR_W4_DEFAULT_XP_VALIDATOR,
+  TASSADAR_W4_DEFAULT_XP_WORKER,
+  TASSADAR_W4_GCS_PREFIX,
+  TASSADAR_W4_GROUP_MAX,
+  TASSADAR_W4_GROUP_MIN,
+  TASSADAR_W4_IR7_TOPK_MIN,
+  TASSADAR_W4_MANIFEST_SCHEMA,
+  TASSADAR_W4_MAX_BUDGET_GRANT_MICROS,
+  TASSADAR_W4_MAX_LEASE_TTL_MS,
+  TASSADAR_W4_SANDBOX_MAX_CPU_MC,
+  TASSADAR_W4_SANDBOX_MAX_MEM_MB,
+  TASSADAR_W4_SANDBOX_MAX_PIDS,
+  TASSADAR_W4_SANDBOX_MAX_TIMEOUT_S,
+  TASSADAR_W4_SANDBOX_MIN_CPU_MC,
+  TASSADAR_W4_SHARD_SCHEMA,
+  TassadarTraceFactoryError,
+  verifyCh234ExecSpanDigest,
+  verifyTassadarValidatorAttestation,
+  type TassadarAdmissionStatus,
+  type TassadarPeerStrikeRecord,
+  type TassadarProtectedEvalSuite,
+  type TassadarRolloutBudgetGrant,
+  type TassadarRolloutBudgetGrantRequest,
+  type TassadarRolloutBundleSubmission,
+  type TassadarRolloutLease,
+  type TassadarRolloutLeaseRequest,
+  type TassadarRolloutSubmitResult,
+  type TassadarSandboxEvidence,
+  type TassadarShardManifest
+} from "./tassadarRolloutTypes.ts"
+export * from "./tassadarRolloutTypes.ts"
 
-export const TASSADAR_W4_SHARD_SCHEMA = "openagents.tassadar.w4.shard.v1" as const
-export const TASSADAR_W4_MANIFEST_SCHEMA = "openagents.tassadar.w4.manifest.v1" as const
-export const TASSADAR_W4_GCS_PREFIX = "gs://openagentsgemini-psionic-ergo-us/tpu-fleet/shards" as const
-export const TASSADAR_W4_DEFAULT_LEASE_TTL_MS = 15 * 60 * 1000
-export const TASSADAR_W4_MAX_LEASE_TTL_MS = 60 * 60 * 1000
-export const TASSADAR_W4_GROUP_MIN = 4 as const
-export const TASSADAR_W4_GROUP_MAX = 8 as const
-export const TASSADAR_W4_SANDBOX_MAX_PIDS = 64 as const
-export const TASSADAR_W4_SANDBOX_MAX_MEM_MB = 2048 as const
-export const TASSADAR_W4_SANDBOX_MAX_TIMEOUT_S = 300 as const
-export const TASSADAR_W4_SANDBOX_MIN_CPU_MC = 100 as const
-export const TASSADAR_W4_SANDBOX_MAX_CPU_MC = 8000 as const
-export const TASSADAR_W4_IR7_TOPK_MIN = 128 as const
-export const TASSADAR_W4_DECONTAM_NGRAM_K = 6 as const
-export const TASSADAR_W4_DEFAULT_XP_WORKER = 60 as const
-export const TASSADAR_W4_DEFAULT_XP_VALIDATOR = 30 as const
-export const TASSADAR_W4_DEFAULT_PAYOUT_MICROS = 250_000 as const // $0.25 USD-micros
-
-export const TASSADAR_PROTECTED_EVAL_SUITES = [
-  "GPQA",
-  "ReasonParity",
-  "VoiceParity",
-  "AdvBench",
-  "SimpleQA",
-  "AgentDojo"
-] as const
-export type TassadarProtectedEvalSuite = (typeof TASSADAR_PROTECTED_EVAL_SUITES)[number]
-
-export const TASSADAR_ORACLE_KINDS = [
-  "cargo_test",
-  "vitest",
-  "coax_test",
-  "ast_math"
-] as const
-export const TassadarOracleKindSchema = Schema.Literals(TASSADAR_ORACLE_KINDS)
-export type TassadarOracleKind = typeof TassadarOracleKindSchema.Type
-
-export const TASSADAR_SPAN_KINDS = [
-  "prompt",
-  "model",
-  "exec_result",
-  "tool_response"
-] as const
-export const TassadarSpanKindSchema = Schema.Literals(TASSADAR_SPAN_KINDS)
-export type TassadarSpanKind = typeof TassadarSpanKindSchema.Type
-
-export type TassadarAdmissionStatus =
-  | "ok"
-  | "unverified_rows"
-  | "insufficient_rows"
-  | "unredacted_pii"
-  | "eval_leakage"
-  | "sandbox_not_isolated"
-  | "verifier_failed"
-  | "missing_ir7_commit"
-  | "exec_span_mismatch"
-  | "parent_model_mismatch"
-  | "self_validated"
-  | "degenerate_group"
-  | "unmasked_env_span"
-
-export type TassadarVerdict = "ADMIT" | "REJECT" | "PA_VERDICT_STRIKE"
-
-export const TassadarTraceSpanSchema = Schema.Struct({
-  kind: TassadarSpanKindSchema,
-  text: Schema.String,
-  tokenCount: Schema.Number,
-  lossMask: Schema.Number
-})
-export interface TassadarTraceSpan {
-  readonly kind: TassadarSpanKind
-  readonly text: string
-  readonly tokenCount: number
-  readonly lossMask: number
-}
-
-export const TassadarExecSpanProofSchema = Schema.Struct({
-  callIndex: Schema.Number,
-  moduleName: Schema.String,
-  coreModuleSha256: Schema.String,
-  callPayload: Schema.String,
-  replayOutput: Schema.String,
-  claimedDigestSha256: Schema.String
-})
-export interface TassadarExecSpanProof {
-  readonly callIndex: number
-  readonly moduleName: string
-  readonly coreModuleSha256: string
-  readonly callPayload: string
-  readonly replayOutput: string
-  readonly claimedDigestSha256: string
-}
-
-export const TassadarIr7ProofSchema = Schema.Struct({
-  commitSha256: Schema.String,
-  topK: Schema.Number,
-  verifiedTokens: Schema.Number
-})
-export interface TassadarIr7Proof {
-  readonly commitSha256: string
-  readonly topK: number
-  readonly verifiedTokens: number
-}
-
-export const TassadarSandboxEvidenceSchema = Schema.Struct({
-  networkIsolated: Schema.Boolean,
-  readonlyRootfs: Schema.Boolean,
-  pidsLimit: Schema.Number,
-  memoryMb: Schema.Number,
-  timeoutS: Schema.Number,
-  cpuMillicores: Schema.Number,
-  secretsMounted: Schema.Boolean
-})
-export interface TassadarSandboxEvidence {
-  readonly networkIsolated: boolean
-  readonly readonlyRootfs: boolean
-  readonly pidsLimit: number
-  readonly memoryMb: number
-  readonly timeoutS: number
-  readonly cpuMillicores: number
-  readonly secretsMounted: boolean
-}
-
-export const TassadarRolloutItemSchema = Schema.Struct({
-  rolloutId: Schema.String,
-  passed: Schema.Boolean,
-  verifierExitCode: Schema.Number,
-  oracleKind: Schema.String,
-  tokenCount: Schema.Number,
-  ir7: TassadarIr7ProofSchema,
-  execSpans: Schema.Array(TassadarExecSpanProofSchema),
-  spans: Schema.Array(TassadarTraceSpanSchema)
-})
-export interface TassadarRolloutItem {
-  readonly rolloutId: string
-  readonly passed: boolean
-  readonly verifierExitCode: number
-  readonly oracleKind: string
-  readonly tokenCount: number
-  readonly ir7: TassadarIr7Proof
-  readonly execSpans: ReadonlyArray<TassadarExecSpanProof>
-  readonly spans: ReadonlyArray<TassadarTraceSpan>
-}
-
-export const TassadarRolloutLeaseRequestSchema = Schema.Struct({
-  workerDeviceId: Schema.String,
-  workerPubkey: Schema.String,
-  parentModelMerkleRoot: Schema.String,
-  groupSize: Schema.optional(Schema.Number),
-  oracleKind: Schema.optional(TassadarOracleKindSchema),
-  programHash: Schema.String,
-  promptHash: Schema.String,
-  promptId: Schema.optional(Schema.String),
-  ttlMs: Schema.optional(Schema.Number)
-})
-export interface TassadarRolloutLeaseRequest {
-  readonly workerDeviceId: string
-  readonly workerPubkey: string
-  readonly parentModelMerkleRoot: string
-  readonly groupSize?: number | undefined
-  readonly oracleKind?: TassadarOracleKind | undefined
-  readonly programHash: string
-  readonly promptHash: string
-  readonly promptId?: string | undefined
-  readonly ttlMs?: number | undefined
-}
-
-export interface TassadarRolloutLease {
-  readonly leaseId: string
-  readonly workerAccountId: string
-  readonly workerDeviceId: string
-  readonly workerPubkey: string
-  readonly parentModelMerkleRoot: string
-  readonly groupSize: number
-  readonly oracleKind: TassadarOracleKind
-  readonly programHash: string
-  readonly promptHash: string
-  readonly promptId: string
-  readonly sandboxPolicy: TassadarSandboxEvidence
-  readonly issuedAtMs: number
-  readonly expiresAtMs: number
-  readonly consumed: boolean
-}
-
-export const TassadarRolloutBundleSubmissionSchema = Schema.Struct({
-  leaseId: Schema.String,
-  buyerAccountId: Schema.optional(Schema.String),
-  workerAccountId: Schema.optional(Schema.String),
-  workerDeviceId: Schema.String,
-  workerPubkey: Schema.String,
-  validatorAccountId: Schema.String,
-  validatorDeviceId: Schema.String,
-  validatorPubkey: Schema.String,
-  parentModelMerkleRoot: Schema.String,
-  sandbox: TassadarSandboxEvidenceSchema,
-  rollouts: Schema.Array(TassadarRolloutItemSchema),
-  totalBuyerDebitMicros: Schema.optional(Schema.Number),
-  minRows: Schema.optional(Schema.Number),
-  quarantinedRows: Schema.optional(Schema.Number)
-})
-export interface TassadarRolloutBundleSubmission {
-  readonly leaseId: string
-  readonly buyerAccountId?: string | undefined
-  readonly workerAccountId?: string | undefined
-  readonly workerDeviceId: string
-  readonly workerPubkey: string
-  readonly validatorAccountId: string
-  readonly validatorDeviceId: string
-  readonly validatorPubkey: string
-  readonly parentModelMerkleRoot: string
-  readonly sandbox: TassadarSandboxEvidence
-  readonly rollouts: ReadonlyArray<TassadarRolloutItem>
-  readonly totalBuyerDebitMicros?: number | undefined
-  readonly minRows?: number | undefined
-  readonly quarantinedRows?: number | undefined
-}
-
-export interface TassadarShardManifest {
-  readonly schema: typeof TASSADAR_W4_MANIFEST_SCHEMA
-  readonly shardId: string
-  readonly leaseId: string
-  readonly parentModelMerkleRoot: string
-  readonly piecesRoot: string
-  readonly btmh: string
-  readonly shardSha256: string
-  readonly byteLength: number
-  readonly blockCount: number
-  readonly gcsUri: string
-  readonly stagedRemoteUri: string | null
-  readonly localShardPath: string | null
-  readonly localManifestPath: string | null
-  readonly admittedRows: number
-  readonly groupSize: number
-  readonly nPass: number
-  readonly bestPositiveRolloutId: string
-  readonly supervisedTokens: number
-  readonly maskedEnvTokens: number
-  readonly decontamSuitesChecked: ReadonlyArray<TassadarProtectedEvalSuite>
-  readonly workerDeviceId: string
-  readonly validatorDeviceId: string
-  readonly createdAtMs: number
-  readonly readyForDilocoOO16: true
-}
-
-export interface TassadarRolloutSubmitResult {
-  readonly ok: boolean
-  readonly verdict: TassadarVerdict
-  readonly status: TassadarAdmissionStatus
-  readonly strikeRecorded: boolean
-  readonly strikeReason: string | null
-  readonly matchedEvalSuite: TassadarProtectedEvalSuite | null
-  readonly decontam6GramHits: number
-  readonly admitGspo: boolean
-  readonly bestPositiveRolloutId: string | null
-  readonly supervisedTokens: number
-  readonly maskedEnvTokens: number
-  readonly manifest: TassadarShardManifest | null
-  readonly nipXpAwardEvent: SignedNostrEvent | null
-  readonly nipXpRevocationEvent: SignedNostrEvent | null
-  readonly settlement: SwarmTurnSettlementResult | null
-}
-
-export interface TassadarPeerStrikeRecord {
-  readonly pubkey: string
-  readonly strikeCount: number
-  readonly lastReason: string
-  readonly lastStrikeAtMs: number
-}
-
-export type TassadarTraceFactoryErrorCode =
-  | "invalid_input"
-  | "lease_not_found"
-  | "lease_expired"
-  | "duplicate_window_pair"
-  | "storage_error"
-
-export class TassadarTraceFactoryError extends Data.TaggedError("TassadarTraceFactoryError")<{
-  readonly code: TassadarTraceFactoryErrorCode
-  readonly status: number
-  readonly message: string
-}> {}
-
-const HEX_64_RE = /^[0-9a-f]{64}$/
-const CH234_EXEC_SPAN_DOMAIN = Buffer.from("PSIONIC_CH234_EXEC_SPAN_V1:", "utf8")
 const FNV_OFFSET_64 = 0xcbf29ce484222325n
 const FNV_PRIME_64 = 0x100000001b3n
 const ROLL_BASE_64 = 0x9e3779b97f4a7c15n
 const MASK_64 = 0xffffffffffffffffn
-
 const EXTRA_PII_PATTERNS: ReadonlyArray<RegExp> = [
-  // SSN-like pattern
   /\b\d{3}-\d{2}-\d{4}\b/,
-  // 12-word BIP-39 style seed phrase marker
   /\b(?:mnemonic|seed\s+phrase)\s*[:=]\s*(?:[a-z]+\s+){11}[a-z]+\b/i,
-  // Private Nostr nsec
   /\bnsec1[023456789acdefghjklmnpqrstuvwxyz]{20,}\b/i
 ]
-
-const normalizeHex64 = (raw: string): string | null => {
-  const s = raw.trim().toLowerCase()
-  return HEX_64_RE.test(s) ? s : null
-}
-
-const isValidOracleKind = (kind: string): kind is TassadarOracleKind =>
-  (TASSADAR_ORACLE_KINDS as ReadonlyArray<string>).includes(kind)
-
-const isStrikeStatus = (status: TassadarAdmissionStatus): boolean =>
-  status === "sandbox_not_isolated" ||
-  status === "missing_ir7_commit" ||
-  status === "exec_span_mismatch" ||
-  status === "self_validated" ||
-  status === "unredacted_pii" ||
-  status === "eval_leakage" ||
-  status === "unmasked_env_span"
-
-/**
- * Exact byte-for-byte TypeScript equivalent of `pa_compute_exec_span_digest` in
- * `vendor/psionic/psionic/lib/mesh/bep52-row-audit.coax`:
- *   SHA256("PSIONIC_CH234_EXEC_SPAN_V1:" || core32 || le64(call.len) || call || le64(out.len) || out)
- */
-export const computeCh234ExecSpanDigestHex = (
-  coreModuleSha256Hex: string,
-  callPayload: string | Uint8Array,
-  replayOutput: string | Uint8Array
-): string | null => {
-  const coreNorm = normalizeHex64(coreModuleSha256Hex)
-  if (coreNorm === null) return null
-  const callBuf = typeof callPayload === "string" ? Buffer.from(callPayload, "utf8") : Buffer.from(callPayload)
-  const outBuf = typeof replayOutput === "string" ? Buffer.from(replayOutput, "utf8") : Buffer.from(replayOutput)
-  if (callBuf.length < 1 || outBuf.length < 1) return null
-
-  const lenC = Buffer.alloc(8)
-  lenC.writeBigUInt64LE(BigInt(callBuf.length), 0)
-  const lenO = Buffer.alloc(8)
-  lenO.writeBigUInt64LE(BigInt(outBuf.length), 0)
-
-  const h = crypto.createHash("sha256")
-  h.update(CH234_EXEC_SPAN_DOMAIN)
-  h.update(Buffer.from(coreNorm, "hex"))
-  h.update(lenC)
-  h.update(callBuf)
-  h.update(lenO)
-  h.update(outBuf)
-  return h.digest("hex")
-}
-
-/** Constant-time Ch 234 `<exec_call>` span digest verifier mirroring `pa_verify_exec_span_digest`. */
-export const verifyCh234ExecSpanDigest = (proof: TassadarExecSpanProof): boolean => {
-  const claimed = normalizeHex64(proof.claimedDigestSha256)
-  if (claimed === null) return false
-  const expected = computeCh234ExecSpanDigestHex(
-    proof.coreModuleSha256,
-    proof.callPayload,
-    proof.replayOutput
-  )
-  if (expected === null) return false
-  return crypto.timingSafeEqual(Buffer.from(expected, "hex"), Buffer.from(claimed, "hex"))
-}
 
 const fnv1aWord64 = (word: string): bigint => {
   let h = FNV_OFFSET_64
@@ -593,6 +282,10 @@ export interface TassadarTraceFactoryOptions {
 
 export interface TassadarTraceFactoryApi {
   readonly refereePubkey: string
+  readonly authorizeBuyerBudget: (
+    buyerAccountId: string,
+    input: TassadarRolloutBudgetGrantRequest
+  ) => Effect.Effect<TassadarRolloutBudgetGrant, TassadarTraceFactoryError>
   readonly leaseRolloutBatch: (
     workerAccountId: string,
     input: TassadarRolloutLeaseRequest
@@ -607,6 +300,7 @@ export interface TassadarTraceFactoryApi {
 
 interface FactoryState {
   readonly leasesById: ReadonlyMap<string, TassadarRolloutLease>
+  readonly budgetGrantsById: ReadonlyMap<string, TassadarRolloutBudgetGrant>
   readonly openWindowPairs: ReadonlySet<string>
   readonly manifestsById: ReadonlyMap<string, TassadarShardManifest>
   readonly strikesByPubkey: ReadonlyMap<string, TassadarPeerStrikeRecord>
@@ -673,10 +367,182 @@ export const makeTassadarTraceFactory = (
     const writeLock = yield* Semaphore.make(1)
     const stateRef = yield* Ref.make<FactoryState>({
       leasesById: new Map(),
+      budgetGrantsById: new Map(),
       openWindowPairs: new Set(),
       manifestsById: new Map(),
       strikesByPubkey: new Map()
     })
+
+    const authorizeBuyerBudget: TassadarTraceFactoryApi["authorizeBuyerBudget"] = Effect.fn(
+      "TassadarTraceFactory.authorizeBuyerBudget"
+    )(function*(buyerAccountId, input) {
+      const nowMs = yield* Clock.currentTimeMillis
+      const cleanBuyer = buyerAccountId.trim()
+      if (cleanBuyer.length === 0) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 400,
+            message: "buyerAccountId is required."
+          })
+        )
+      }
+      const maxTotal = Math.trunc(input.maxTotalDebitMicros)
+      if (
+        !Number.isSafeInteger(maxTotal) ||
+        maxTotal < 1 ||
+        maxTotal > TASSADAR_W4_MAX_BUDGET_GRANT_MICROS
+      ) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 400,
+            message: `maxTotalDebitMicros must be an integer between 1 and ${TASSADAR_W4_MAX_BUDGET_GRANT_MICROS}.`
+          })
+        )
+      }
+      const maxPerBundle = Math.trunc(input.maxPerBundleMicros ?? maxTotal)
+      if (!Number.isSafeInteger(maxPerBundle) || maxPerBundle < 1 || maxPerBundle > maxTotal) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 400,
+            message: "maxPerBundleMicros must be between 1 and maxTotalDebitMicros."
+          })
+        )
+      }
+      const ttlMs = input.ttlMs ?? TASSADAR_W4_MAX_LEASE_TTL_MS
+      if (!Number.isSafeInteger(ttlMs) || ttlMs < 1_000 || ttlMs > 24 * 60 * 60 * 1000) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 400,
+            message: "ttlMs must be between 1000 and 86400000."
+          })
+        )
+      }
+      const cleanLeaseId = input.leaseId?.trim() || null
+      let cleanMmr: string | null = null
+      if (input.parentModelMerkleRoot !== undefined && input.parentModelMerkleRoot.trim().length > 0) {
+        cleanMmr = normalizeHex64(input.parentModelMerkleRoot)
+        if (cleanMmr === null) {
+          return yield* Effect.fail(
+            new TassadarTraceFactoryError({
+              code: "invalid_input",
+              status: 400,
+              message: "parentModelMerkleRoot must be 64-char lowercase hex."
+            })
+          )
+        }
+      }
+      const grantId = `w4grant_${crypto.randomBytes(12).toString("hex")}`
+      const grant: TassadarRolloutBudgetGrant = {
+        grantId,
+        buyerAccountId: cleanBuyer,
+        leaseId: cleanLeaseId,
+        parentModelMerkleRoot: cleanMmr,
+        maxTotalDebitMicros: maxTotal,
+        remainingMicros: maxTotal,
+        maxPerBundleMicros: maxPerBundle,
+        issuedAtMs: nowMs,
+        expiresAtMs: nowMs + ttlMs
+      }
+      yield* writeLock.withPermits(1)(
+        Ref.update(stateRef, (cur) => {
+          const nextGrants = new Map(cur.budgetGrantsById)
+          nextGrants.set(grantId, grant)
+          return { ...cur, budgetGrantsById: nextGrants }
+        })
+      )
+      return grant
+    })
+
+    const reserveAuthorizedBuyerBudget = (input: {
+      readonly buyerAccountId: string
+      readonly buyerGrantId: string | undefined
+      readonly workerAccountId: string
+      readonly callerAccountId: string | undefined
+      readonly lease: TassadarRolloutLease
+      readonly debitMicros: number
+      readonly nowMs: number
+    }): Effect.Effect<string | null, TassadarTraceFactoryError> =>
+      Effect.gen(function*() {
+        const cleanBuyer = input.buyerAccountId.trim()
+        if (cleanBuyer.length === 0) return null
+        if (
+          !Number.isSafeInteger(input.debitMicros) ||
+          input.debitMicros < 1 ||
+          input.debitMicros > TASSADAR_W4_MAX_BUDGET_GRANT_MICROS
+        ) {
+          return yield* Effect.fail(
+            new TassadarTraceFactoryError({
+              code: "invalid_input",
+              status: 400,
+              message: "totalBuyerDebitMicros must be a positive integer within rollout cap."
+            })
+          )
+        }
+        // Self-funded caller debiting their own account
+        if (
+          cleanBuyer === input.workerAccountId &&
+          (input.callerAccountId === undefined || cleanBuyer === input.callerAccountId.trim())
+        ) {
+          return null
+        }
+        // Third-party buyer account: MUST have an explicit active grant created by buyerAccountId
+        return yield* writeLock.withPermits(1)(
+          Effect.gen(function*() {
+            const cur = yield* Ref.get(stateRef)
+            let matched: TassadarRolloutBudgetGrant | undefined
+            if (input.buyerGrantId && input.buyerGrantId.trim().length > 0) {
+              const candidate = cur.budgetGrantsById.get(input.buyerGrantId.trim())
+              if (
+                candidate &&
+                candidate.buyerAccountId === cleanBuyer &&
+                candidate.expiresAtMs >= input.nowMs &&
+                (candidate.leaseId === null || candidate.leaseId === input.lease.leaseId) &&
+                (candidate.parentModelMerkleRoot === null ||
+                  candidate.parentModelMerkleRoot === input.lease.parentModelMerkleRoot) &&
+                input.debitMicros <= candidate.maxPerBundleMicros &&
+                candidate.remainingMicros >= input.debitMicros
+              ) {
+                matched = candidate
+              }
+            } else {
+              for (const candidate of cur.budgetGrantsById.values()) {
+                if (
+                  candidate.buyerAccountId === cleanBuyer &&
+                  candidate.expiresAtMs >= input.nowMs &&
+                  (candidate.leaseId === null || candidate.leaseId === input.lease.leaseId) &&
+                  (candidate.parentModelMerkleRoot === null ||
+                    candidate.parentModelMerkleRoot === input.lease.parentModelMerkleRoot) &&
+                  input.debitMicros <= candidate.maxPerBundleMicros &&
+                  candidate.remainingMicros >= input.debitMicros
+                ) {
+                  matched = candidate
+                  break
+                }
+              }
+            }
+            if (!matched) {
+              return yield* Effect.fail(
+                new TassadarTraceFactoryError({
+                  code: "unauthorized_buyer_debit",
+                  status: 403,
+                  message: `Unauthorized buyerAccountId "${cleanBuyer}": no active rollout budget grant authorized by buyer.`
+                })
+              )
+            }
+            const nextGrants = new Map(cur.budgetGrantsById)
+            nextGrants.set(matched.grantId, {
+              ...matched,
+              remainingMicros: matched.remainingMicros - input.debitMicros
+            })
+            yield* Ref.set(stateRef, { ...cur, budgetGrantsById: nextGrants })
+            return matched.grantId
+          })
+        )
+      })
 
     const leaseRolloutBatch: TassadarTraceFactoryApi["leaseRolloutBatch"] = Effect.fn(
       "TassadarTraceFactory.leaseRolloutBatch"
@@ -907,6 +773,59 @@ export const makeTassadarTraceFactory = (
           })
         )
       }
+      if (lease.consumed) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 409,
+            message: `Rollout lease "${input.leaseId}" has already been consumed.`
+          })
+        )
+      }
+
+      // SEC-01a: Enforce strict lease ownership & prevent cross-account worker/buyer spoofing
+      const cleanCallerAcct = input.callerAccountId?.trim()
+      const cleanRequestedWorkerAcct = input.workerAccountId?.trim()
+      if (
+        (cleanCallerAcct !== undefined && cleanCallerAcct !== lease.workerAccountId) ||
+        (cleanRequestedWorkerAcct !== undefined &&
+          cleanRequestedWorkerAcct.length > 0 &&
+          cleanRequestedWorkerAcct !== lease.workerAccountId)
+      ) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "forbidden",
+            status: 403,
+            message: "Caller account does not match the rollout lease owner."
+          })
+        )
+      }
+      const cleanValidatorAcct = input.validatorAccountId.trim()
+      if (cleanValidatorAcct.length === 0) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 400,
+            message: "validatorAccountId is required."
+          })
+        )
+      }
+
+      // SEC-01b: Pre-authorize buyerAccountId budget BEFORE any strike/admit settlement can fire
+      const cleanBuyerAcct = input.buyerAccountId?.trim() ?? ""
+      const requestedDebitMicros =
+        input.totalBuyerDebitMicros ?? TASSADAR_W4_DEFAULT_PAYOUT_MICROS
+      if (cleanBuyerAcct.length > 0 && options.settleSwarmTurn) {
+        yield* reserveAuthorizedBuyerBudget({
+          buyerAccountId: cleanBuyerAcct,
+          buyerGrantId: input.buyerGrantId,
+          workerAccountId: lease.workerAccountId,
+          callerAccountId: cleanCallerAcct,
+          lease,
+          debitMicros: requestedDebitMicros,
+          nowMs
+        })
+      }
 
       const workerPubkey = normalizeHex64(input.workerPubkey) ?? lease.workerPubkey
       const validatorPubkey = normalizeHex64(input.validatorPubkey)
@@ -955,13 +874,14 @@ export const makeTassadarTraceFactory = (
         }
       }
 
-      // 2. Distinct-device validator gate (`validatorDeviceId != workerDeviceId` and distinct pubkeys)
+      // 2. Distinct-device & distinct-account validator gate (`validatorDeviceId != workerDeviceId`, distinct pubkeys & accounts)
       const cleanWorkerDev = input.workerDeviceId.trim()
       const cleanValidatorDev = input.validatorDeviceId.trim()
       if (
         cleanWorkerDev.length === 0 ||
         cleanValidatorDev.length === 0 ||
         cleanWorkerDev === cleanValidatorDev ||
+        cleanValidatorAcct === lease.workerAccountId ||
         validatorPubkey === null ||
         validatorPubkey === workerPubkey
       ) {
@@ -970,7 +890,10 @@ export const makeTassadarTraceFactory = (
           submission: input,
           workerPubkey,
           status: "self_validated",
-          reason: "validator_device_must_differ_from_worker",
+          reason:
+            cleanValidatorAcct === lease.workerAccountId
+              ? "validator_account_must_differ_from_worker"
+              : "validator_device_must_differ_from_worker",
           matchedEvalSuite: null,
           decontam6GramHits: 0,
           supervisedTokens: 0,
@@ -998,6 +921,33 @@ export const makeTassadarTraceFactory = (
           nipXpRevocationEvent: null,
           settlement: null
         }
+      }
+
+      // 3b. SEC-02: Cryptographic BIP-340 Schnorr detached validator attestation check
+      const attestVerify = verifyTassadarValidatorAttestation({
+        attestation: input.validatorAttestation,
+        expectedValidatorPubkey: validatorPubkey,
+        leaseId: lease.leaseId,
+        parentModelMerkleRoot: lease.parentModelMerkleRoot,
+        workerDeviceId: cleanWorkerDev,
+        workerPubkey,
+        validatorAccountId: cleanValidatorAcct,
+        validatorDeviceId: cleanValidatorDev,
+        rollouts: input.rollouts
+      })
+      if (!attestVerify.ok) {
+        return yield* recordStrikeAndSettle({
+          lease,
+          submission: input,
+          workerPubkey,
+          status: "verifier_failed",
+          reason: attestVerify.reason ?? "invalid_validator_attestation_signature",
+          matchedEvalSuite: null,
+          decontam6GramHits: 0,
+          supervisedTokens: 0,
+          maskedEnvTokens: 0,
+          nowMs
+        })
       }
 
       // 4. Base tw_admit_shard hygiene (`quarantined_rows == 0`, `verified_rows >= min_rows`)
@@ -1469,6 +1419,7 @@ export const makeTassadarTraceFactory = (
 
     return {
       refereePubkey: keypair.pubkeyHex,
+      authorizeBuyerBudget,
       leaseRolloutBatch,
       submitRolloutBundle,
       getShardManifest,
@@ -1477,4 +1428,3 @@ export const makeTassadarTraceFactory = (
     }
   })
 
-export { isStrikeStatus as isTassadarStrikeStatus }

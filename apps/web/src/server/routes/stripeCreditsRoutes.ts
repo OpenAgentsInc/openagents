@@ -1,6 +1,6 @@
 // Firm reason: 1 (Two-Track mode endpoint and self-serve Stripe USD-credit checkout + signed webhook #14459 Wave T1).
 import crypto from "node:crypto"
-import { Effect, Schema } from "effect"
+import { Config, Effect, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   evaluateProEntitlement,
@@ -15,6 +15,23 @@ import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { effectFetchText } from "../http/effectHttp.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
+const readOptCfg = (name: string, fallback = "") =>
+  Config.withDefault(Config.String(name), fallback).pipe(Effect.orElseSucceed(() => fallback))
+
+const readStripeCatalogEffect = Effect.gen(function*() {
+  const productId = (yield* readOptCfg("OA_STRIPE_PRODUCT_USD_CREDITS_ID")).trim()
+  const p10 = (yield* readOptCfg("OA_STRIPE_PRICE_TOPUP_10_ID")).trim()
+  const p25 = (yield* readOptCfg("OA_STRIPE_PRICE_TOPUP_25_ID")).trim()
+  const p50 = (yield* readOptCfg("OA_STRIPE_PRICE_TOPUP_50_ID")).trim()
+  const p100 = (yield* readOptCfg("OA_STRIPE_PRICE_TOPUP_100_ID")).trim()
+  return resolveStripeCatalogFromEnv({
+    OA_STRIPE_PRODUCT_USD_CREDITS_ID: productId,
+    OA_STRIPE_PRICE_TOPUP_10_ID: p10,
+    OA_STRIPE_PRICE_TOPUP_25_ID: p25,
+    OA_STRIPE_PRICE_TOPUP_50_ID: p50,
+    OA_STRIPE_PRICE_TOPUP_100_ID: p100
+  })
+})
 const STRIPE_TOPUP_TTL_MS = 365 * 24 * 60 * 60 * 1000
 const STRIPE_WEBHOOK_MAX_SKEW_SEC = 300
 
@@ -115,6 +132,31 @@ export function verifyStripeWebhookSignature(input: {
   return { ok: false, reason: "signature_mismatch" }
 }
 
+export interface StripeCheckoutCatalogIds {
+  readonly productId?: string | undefined
+  readonly presetPriceIds?: Partial<Record<number, string>> | undefined
+}
+
+export function resolveStripeCatalogFromEnv(
+  env: Readonly<Record<string, string | undefined>>
+): StripeCheckoutCatalogIds {
+  const productId = (env["OA_STRIPE_PRODUCT_USD_CREDITS_ID"] ?? "").trim() || undefined
+  const p10 = (env["OA_STRIPE_PRICE_TOPUP_10_ID"] ?? "").trim()
+  const p25 = (env["OA_STRIPE_PRICE_TOPUP_25_ID"] ?? "").trim()
+  const p50 = (env["OA_STRIPE_PRICE_TOPUP_50_ID"] ?? "").trim()
+  const p100 = (env["OA_STRIPE_PRICE_TOPUP_100_ID"] ?? "").trim()
+  const presetPriceIds: Partial<Record<number, string>> = {
+    ...(p10.length > 0 ? { 10: p10 } : {}),
+    ...(p25.length > 0 ? { 25: p25 } : {}),
+    ...(p50.length > 0 ? { 50: p50 } : {}),
+    ...(p100.length > 0 ? { 100: p100 } : {})
+  }
+  return {
+    ...(productId ? { productId } : {}),
+    ...(Object.keys(presetPriceIds).length > 0 ? { presetPriceIds } : {})
+  }
+}
+
 export function buildStripeCheckoutFormBody(input: {
   readonly accountId: string
   readonly teamId?: string | undefined
@@ -123,6 +165,7 @@ export function buildStripeCheckoutFormBody(input: {
   readonly amountUsd: number
   readonly successUrl: string
   readonly cancelUrl: string
+  readonly catalog?: StripeCheckoutCatalogIds | undefined
 }): URLSearchParams {
   const cleanUsd = Math.trunc(input.amountUsd)
   const amountCents = cleanUsd * 100
@@ -137,15 +180,29 @@ export function buildStripeCheckoutFormBody(input: {
   if (input.email && input.email.trim().length > 0) {
     params.set("customer_email", input.email.trim())
   }
-  params.set("line_items[0][price_data][currency]", "usd")
-  params.set("line_items[0][price_data][unit_amount]", String(amountCents))
-  params.set(
-    "line_items[0][price_data][product_data][name]",
-    cleanTeamId.length > 0
-      ? `OpenAgents Team Credits ($${cleanUsd}.00 USD)`
-      : `OpenAgents Pro Credits ($${cleanUsd}.00 USD)`
-  )
-  params.set("line_items[0][quantity]", "1")
+  const presetPriceId = input.catalog?.presetPriceIds?.[cleanUsd]?.trim()
+  const catalogProductId = input.catalog?.productId?.trim()
+  if (presetPriceId && presetPriceId.length > 0) {
+    // Use Alchemy-provisioned catalog Price ID so restricted rk_live_* keys with
+    // read-only prices_read / products_read never require inline product/price writes.
+    params.set("line_items[0][price]", presetPriceId)
+    params.set("line_items[0][quantity]", "1")
+  } else if (catalogProductId && catalogProductId.length > 0) {
+    params.set("line_items[0][price_data][currency]", "usd")
+    params.set("line_items[0][price_data][unit_amount]", String(amountCents))
+    params.set("line_items[0][price_data][product]", catalogProductId)
+    params.set("line_items[0][quantity]", "1")
+  } else {
+    params.set("line_items[0][price_data][currency]", "usd")
+    params.set("line_items[0][price_data][unit_amount]", String(amountCents))
+    params.set(
+      "line_items[0][price_data][product_data][name]",
+      cleanTeamId.length > 0
+        ? `OpenAgents Team Credits ($${cleanUsd}.00 USD)`
+        : `OpenAgents Pro Credits ($${cleanUsd}.00 USD)`
+    )
+    params.set("line_items[0][quantity]", "1")
+  }
   params.set("metadata[accountId]", billingAccountId)
   if (cleanTeamId.length > 0) {
     params.set("metadata[teamId]", cleanTeamId)
@@ -218,8 +275,8 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             balanceUsdMicros: summary.balanceUsdMicros,
             authMode: auth.mode
           })
-          const stripeSecretKey = (process.env["STRIPE_SECRET_KEY"] ?? "").trim()
-          const stripeWebhookSecret = (process.env["STRIPE_WEBHOOK_SECRET"] ?? "").trim()
+          const stripeSecretKey = (yield* readOptCfg("STRIPE_SECRET_KEY")).trim()
+          const stripeWebhookSecret = (yield* readOptCfg("STRIPE_WEBHOOK_SECRET")).trim()
           return yield* jsonResponse({
             schema: OA_SCHEMA_MODE_STATE,
             track: "pro",
@@ -267,7 +324,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             )
           }
 
-          const stripeSecretKey = (process.env["STRIPE_SECRET_KEY"] ?? "").trim()
+          const stripeSecretKey = (yield* readOptCfg("STRIPE_SECRET_KEY")).trim()
           if (stripeSecretKey.length === 0) {
             return yield* jsonResponse(
               {
@@ -278,7 +335,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             )
           }
 
-          const publicOrigin = (process.env["OA_PUBLIC_ORIGIN"] ?? "https://openagents.com").trim()
+          const publicOrigin = (yield* readOptCfg("OA_PUBLIC_ORIGIN", "https://openagents.com")).trim()
           const successUrl = resolveSafeRedirectUrl(
             parsed.value.successUrl,
             publicOrigin,
@@ -309,13 +366,15 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             }
           }
 
+          const catalog = yield* readStripeCatalogEffect
           const form = buildStripeCheckoutFormBody({
             accountId: principal.accountId,
             ...(billingTeamId ? { teamId: billingTeamId, actorAccountId: principal.accountId } : {}),
             email: principal.email,
             amountUsd,
             successUrl,
-            cancelUrl
+            cancelUrl,
+            catalog
           })
 
           const stripeResp = yield* effectFetchText("https://api.stripe.com/v1/checkout/sessions", {
@@ -377,7 +436,7 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
 
       declareRoute(ROUTE_STRIPE_WEBHOOK, (req) =>
         Effect.gen(function*() {
-          const webhookSecret = (process.env["STRIPE_WEBHOOK_SECRET"] ?? "").trim()
+          const webhookSecret = (yield* readOptCfg("STRIPE_WEBHOOK_SECRET")).trim()
           if (webhookSecret.length === 0) {
             return yield* jsonResponse(
               { error: "Stripe webhook secret is not configured.", code: "stripe_not_configured" },

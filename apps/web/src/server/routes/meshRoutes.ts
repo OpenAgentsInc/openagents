@@ -25,6 +25,11 @@ import { Auth } from "../Auth.ts"
 import { decodeJsonBody, jsonResponse, mapAnyError } from "../http/apiRouteHelpers.ts"
 import { MeshService, MeshServiceError } from "../MeshService.ts"
 import {
+  TassadarRolloutBudgetGrantRequestSchema,
+  TassadarRolloutBundleSubmissionSchema,
+  TassadarRolloutLeaseRequestSchema
+} from "../lib/tassadarTraceFactory.ts"
+import {
   declareRoute,
   MESH_ROUTE_AUTH_SPECS,
   MESH_ROUTE_SPECS
@@ -244,6 +249,38 @@ export const MeshRoutes = HttpRouter.addAll(
           const jobId = yield* readRequiredParam("id")
           const published = yield* mesh.publishForgeJobToPirateFace(principal.accountId, jobId)
           return yield* jsonResponse(published, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.fundRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutBudgetGrantRequestSchema, req)
+          const grant = yield* mesh.authorizeRolloutBudget(principal.accountId, body)
+          return yield* jsonResponse(grant, 201, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.leaseRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutLeaseRequestSchema, req)
+          const lease = yield* mesh.leaseRolloutBatch(principal.accountId, body)
+          return yield* jsonResponse(lease, 201, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.submitRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutBundleSubmissionSchema, req)
+          const result = yield* mesh.submitRolloutBundle({
+            ...body,
+            callerAccountId: principal.accountId,
+            workerAccountId: body.workerAccountId ?? principal.accountId
+          })
+          const httpStatus = result.ok ? 201 : result.strikeRecorded ? 422 : 400
+          return yield* jsonResponse(result, httpStatus, NO_STORE_HEADERS)
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       )
     ]
