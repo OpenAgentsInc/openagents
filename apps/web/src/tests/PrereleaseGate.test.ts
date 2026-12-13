@@ -1,15 +1,19 @@
 import { describe, expect, it } from "vitest"
 import {
+  DEFAULT_PRERELEASE_LAUNCH_AT_ISO,
+  formatPrereleaseCountdown,
   isPrereleaseApiPath,
   isPrereleaseApprovedPrincipal,
   isPrereleaseBypassPath,
   isPrereleaseModeEnabled,
-  renderPrereleaseSplashHtml
+  renderPrereleaseSplashHtml,
+  resolvePrereleaseLaunchAtMs
 } from "../server/prereleaseGate.ts"
 import type { AuthPrincipal } from "../server/Auth.ts"
 
 const makePrincipal = (overrides: Partial<AuthPrincipal> = {}): AuthPrincipal => ({
   accountId: "acct_user_1",
+  kind: "person",
   label: "User",
   email: "someone@example.com",
   authMethod: "session_cookie",
@@ -41,21 +45,21 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     ).toBe(true)
     expect(
       isPrereleaseApprovedPrincipal(
-        makePrincipal({ accountId: "npub_beta_1", email: null }),
+        makePrincipal({ accountId: "npub_beta_1", email: undefined }),
         { OA_PRERELEASE_ALLOWED_ACCOUNTS: "npub_beta_1" }
       )
     ).toBe(true)
   })
 
-  it("bypasses auth, static assets, webhooks, and /status while gating blog/docs/marketing/app routes", () => {
+  it("bypasses auth, static assets, and webhooks while gating /status, blog, docs, marketing, and app routes", () => {
     expect(isPrereleaseBypassPath("/login")).toBe(true)
     expect(isPrereleaseBypassPath("/api/auth/workos/start")).toBe(true)
-    expect(isPrereleaseBypassPath("/status")).toBe(true)
-    expect(isPrereleaseBypassPath("/api/status/snapshot")).toBe(true)
-    expect(isPrereleaseBypassPath("/api/status/stream")).toBe(true)
     expect(isPrereleaseBypassPath("/assets/index.js")).toBe(true)
     expect(isPrereleaseBypassPath("/fonts/inter.woff2")).toBe(true)
 
+    expect(isPrereleaseBypassPath("/status")).toBe(false)
+    expect(isPrereleaseBypassPath("/api/status/snapshot")).toBe(false)
+    expect(isPrereleaseBypassPath("/api/status/stream")).toBe(false)
     expect(isPrereleaseBypassPath("/")).toBe(false)
     expect(isPrereleaseBypassPath("/blog")).toBe(false)
     expect(isPrereleaseBypassPath("/blog/introducing-psionic-qwen-4-abliterated")).toBe(false)
@@ -64,15 +68,27 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     expect(isPrereleaseBypassPath("/swarm")).toBe(false)
     expect(isPrereleaseBypassPath("/chat")).toBe(false)
     expect(isPrereleaseBypassPath("/dashboard")).toBe(false)
+    expect(isPrereleaseApiPath("/api/status/snapshot")).toBe(true)
     expect(isPrereleaseApiPath("/api/v1/chat/completions")).toBe(true)
     expect(isPrereleaseApiPath("/openapi.json")).toBe(true)
   })
 
-  it("renders Darklit v2 Coming Soon and Private Preview HTML without blog/marketing leaks", () => {
-    const loggedOutHtml = renderPrereleaseSplashHtml()
+  it("formats countdown to Dec 14 2:00 PM CT and renders Coming Soon splash without status/blog links", () => {
+    expect(resolvePrereleaseLaunchAtMs({})).toBe(Date.parse(DEFAULT_PRERELEASE_LAUNCH_AT_ISO))
+    expect(formatPrereleaseCountdown(97_855_000)).toBe("1d 03h 10m 55s")
+    expect(formatPrereleaseCountdown(3_665_000)).toBe("01h 01m 05s")
+    expect(formatPrereleaseCountdown(-5000)).toBe("00h 00m 00s")
+
+    const loggedOutHtml = renderPrereleaseSplashHtml({
+      launchAtMs: Date.parse("2026-12-14T20:00:00Z"),
+      nowMs: Date.parse("2026-12-13T16:49:05Z")
+    })
     expect(loggedOutHtml).toContain("Coming soon")
+    expect(loggedOutHtml).toContain("1d 03h 10m 55s")
+    expect(loggedOutHtml).toContain('data-target-ms="1797278400000"')
     expect(loggedOutHtml).toContain('href="/login"')
-    expect(loggedOutHtml).toContain('href="/status"')
+    expect(loggedOutHtml).not.toContain("OpenAgents is in private preview.")
+    expect(loggedOutHtml).not.toContain('href="/status"')
     expect(loggedOutHtml).not.toContain("/blog")
     expect(loggedOutHtml).not.toContain("/docs")
 
@@ -80,5 +96,6 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     expect(unapprovedHtml).toContain("Private preview")
     expect(unapprovedHtml).toContain("guest@example.com")
     expect(unapprovedHtml).toContain("Log out")
+    expect(unapprovedHtml).not.toContain('href="/status"')
   })
 })

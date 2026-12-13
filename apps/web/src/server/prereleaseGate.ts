@@ -3,11 +3,12 @@
  *
  * When enabled (`OA_PRERELEASE_MODE=1` or `prereleaseMode: true` server override unless
  * `OA_PRERELEASE_MODE=0` explicitly disables it):
- *   - Unauthenticated visitors see a clean Darklit v2 "Coming soon" splash at `/` and are
- *     redirected to `/` from all public marketing/blog/docs/product routes (zero blog posts,
- *     docs, or unpublished pages exposed).
- *   - `/login`, `/api/auth/*`, `/status`, `/api/status/*`, static assets, and webhooks stay
- *     accessible so approved users can authenticate and `/status` stays live.
+ *   - Unauthenticated visitors see a clean Darklit v2 "Coming soon" splash at `/` with a
+ *     live launch countdown timer and are redirected to `/` from all public marketing, blog,
+ *     docs, status, and product routes.
+ *   - `/login`, `/api/auth/*`, static assets, health checks, and webhooks stay accessible so
+ *     approved users can authenticate. `/status` and `/api/status/*` require an approved
+ *     authenticated session while Prerelease Mode is active.
  *   - Authenticated users whose email matches `ADMIN_EMAIL` (`chris@openagents.com`),
  *     `OA_PRERELEASE_ALLOWED_EMAILS`, or `OA_PRERELEASE_ALLOWED_ACCOUNTS` bypass the gate
  *     completely and use the full live service.
@@ -16,6 +17,33 @@
  */
 import { ADMIN_EMAIL, isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import type { AuthPrincipal } from "./Auth.ts"
+
+/** Default public launch target: Monday, December 14, 2026 at 2:00 PM CT (CST, UTC-6). */
+export const DEFAULT_PRERELEASE_LAUNCH_AT_ISO = "2026-12-14T20:00:00Z"
+
+export const resolvePrereleaseLaunchAtMs = (
+  env: Readonly<Record<string, string | undefined>> = process.env
+): number => {
+  const raw = (env["OA_PRERELEASE_LAUNCH_AT"] ?? "").trim()
+  if (raw.length > 0) {
+    const parsed = Date.parse(raw)
+    if (Number.isFinite(parsed)) return parsed
+  }
+  return Date.parse(DEFAULT_PRERELEASE_LAUNCH_AT_ISO)
+}
+
+export const formatPrereleaseCountdown = (remainingMs: number): string => {
+  const totalSeconds = Math.max(0, Math.floor(remainingMs / 1000))
+  const days = Math.floor(totalSeconds / 86_400)
+  const hours = Math.floor((totalSeconds % 86_400) / 3_600)
+  const minutes = Math.floor((totalSeconds % 3_600) / 60)
+  const seconds = totalSeconds % 60
+  const pad = (n: number) => String(n).padStart(2, "0")
+  if (days > 0) {
+    return `${days}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`
+  }
+  return `${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`
+}
 
 export const isPrereleaseModeEnabled = (
   env: Readonly<Record<string, string | undefined>> = process.env,
@@ -91,15 +119,6 @@ export const isPrereleaseBypassPath = (pathname: string): boolean => {
   }
 
   if (
-    pathname === "/status" ||
-    pathname === "/status/" ||
-    pathname === "/api/status/snapshot" ||
-    pathname === "/api/status/stream"
-  ) {
-    return true
-  }
-
-  if (
     pathname === "/health" ||
     pathname === "/api/health" ||
     pathname.startsWith("/api/webhooks/") ||
@@ -129,20 +148,27 @@ const escapeHtml = (raw: string): string =>
 
 export const renderPrereleaseSplashHtml = (options?: {
   readonly signedInEmail?: string | null | undefined
+  readonly launchAtMs?: number | undefined
+  readonly nowMs?: number | undefined
 }): string => {
   const email = (options?.signedInEmail ?? "").trim()
   const isRestrictedSignedIn = email.length > 0
+  const targetMs = options?.launchAtMs ?? resolvePrereleaseLaunchAtMs(process.env)
+  const nowMs = options?.nowMs ?? Date.now()
+  const initialCountdown = formatPrereleaseCountdown(targetMs - nowMs)
+  const targetIso = new Date(targetMs).toISOString()
 
   const title = isRestrictedSignedIn ? "OpenAgents — Private preview" : "OpenAgents — Coming soon"
   const heading = isRestrictedSignedIn ? "Private preview" : "Coming soon"
-  const detail = isRestrictedSignedIn
-    ? `${escapeHtml(email)} does not have prerelease access yet.`
-    : "OpenAgents is in private preview."
+
+  const bodyHtml = isRestrictedSignedIn
+    ? `<time id="oa-countdown" class="countdown" datetime="${targetIso}" data-target-ms="${targetMs}" aria-label="Launch countdown">${initialCountdown}</time>
+    <p>${escapeHtml(email)} does not have access yet.</p>`
+    : `<time id="oa-countdown" class="countdown" datetime="${targetIso}" data-target-ms="${targetMs}" aria-label="Launch countdown">${initialCountdown}</time>`
 
   const actionHtml = isRestrictedSignedIn
     ? `<div class="actions">
         <button id="oa-logout-btn" type="button" class="btn-primary">Log out</button>
-        <a href="/status" class="btn-link">Status</a>
       </div>
       <script>
         document.getElementById("oa-logout-btn")?.addEventListener("click", async () => {
@@ -152,8 +178,29 @@ export const renderPrereleaseSplashHtml = (options?: {
       </script>`
     : `<div class="actions">
         <a href="/login" class="btn-primary">Log in</a>
-        <a href="/status" class="btn-link">Status</a>
       </div>`
+
+  const countdownScript = `<script>
+    (() => {
+      const el = document.getElementById("oa-countdown");
+      if (!el) return;
+      const target = Number(el.getAttribute("data-target-ms"));
+      if (!Number.isFinite(target)) return;
+      const pad = (n) => String(n).padStart(2, "0");
+      const render = () => {
+        const total = Math.max(0, Math.floor((target - Date.now()) / 1000));
+        const d = Math.floor(total / 86400);
+        const h = Math.floor((total % 86400) / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        const s = total % 60;
+        el.textContent = d > 0
+          ? d + "d " + pad(h) + "h " + pad(m) + "m " + pad(s) + "s"
+          : pad(h) + "h " + pad(m) + "m " + pad(s) + "s";
+      };
+      render();
+      window.setInterval(render, 1000);
+    })();
+  </script>`
 
   return `<!doctype html>
 <html lang="en">
@@ -170,7 +217,6 @@ export const renderPrereleaseSplashHtml = (options?: {
       --oa-ink-primary: rgb(245, 245, 247);
       --oa-ink-body: rgb(161, 161, 166);
       --oa-ink-muted: rgb(120, 120, 126);
-      --oa-hairline-strong: rgba(255, 255, 255, 0.16);
     }
     * { box-sizing: border-box; }
     html, body {
@@ -213,6 +259,16 @@ export const renderPrereleaseSplashHtml = (options?: {
       letter-spacing: -0.02em;
       color: var(--oa-ink-primary);
     }
+    .countdown {
+      display: block;
+      margin: 0;
+      font-size: 20px;
+      line-height: 28px;
+      font-weight: 500;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.01em;
+      color: var(--oa-ink-body);
+    }
     p {
       margin: 0;
       max-width: 360px;
@@ -243,20 +299,6 @@ export const renderPrereleaseSplashHtml = (options?: {
       text-decoration: none;
       cursor: pointer;
     }
-    .btn-link {
-      display: inline-flex;
-      align-items: center;
-      min-height: 36px;
-      padding: 0 4px;
-      color: var(--oa-ink-body);
-      font-size: 13px;
-      text-decoration: none;
-      border-bottom: 1px solid var(--oa-hairline-strong);
-    }
-    .btn-link:hover {
-      color: var(--oa-ink-primary);
-      border-bottom-color: var(--oa-ink-primary);
-    }
   </style>
 </head>
 <body>
@@ -267,9 +309,10 @@ export const renderPrereleaseSplashHtml = (options?: {
     </svg>
     <div class="brand">OpenAgents</div>
     <h1>${heading}</h1>
-    <p>${detail}</p>
+    ${bodyHtml}
     ${actionHtml}
   </main>
+  ${countdownScript}
 </body>
 </html>`
 }
