@@ -1,0 +1,248 @@
+// #authority Pylon DiLoCo W5 Outer-Step & Cohort Worker Admission Policy (`OO-16`)
+//
+// Enforces fail-closed pre-launch and post-receipt admission bounds for `openagents pylon train`:
+//   - Mode gate: only `"outer"` or `"worker"` admitted
+//   - Adapter payload ceiling: `0 < adapter_bytes <= 90,500,000` bytes
+//   - Staleness floor: `max_staleness >= 0`
+//   - Outer relative step bound: `0 < max_rel_delta_ppm <= 250,000` (`0.0 < max_rel_delta <= 0.25`)
+//   - Cryptographic root pins: 64-hex `--trusted-ed25519-pk`, non-empty `--trusted-pq-pk` or
+//     `--trusted-pq-pk-file`, and 64-hex `--vrf-seed`
+//   - Receipt verification: `schema == "psionic.diloco_w5_outer_receipt.v1"`, `adapter_bytes` within cap,
+//     `workers_honest >= 1`, `workers_honest <= workers_total`, and `outer_rel_delta_ppm <= max_rel_delta_ppm`
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/local/pylon-train-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/local/pylon-train-policy.coax --changed origin/main
+#authority;
+
+PT_ADAPTER_MAX_BYTES   :: 90500000;
+PT_MAX_REL_DELTA_PPM   :: 250000;
+PT_PPM_SCALE           :: 1000000;
+PT_OUTER_RECEIPT_SCHEMA :: "psionic.diloco_w5_outer_receipt.v1";
+
+PT_OK                 :: 0;
+PT_ERR_MODE           :: 1;
+PT_ERR_PARENT         :: 2;
+PT_ERR_WORKER         :: 3;
+PT_ERR_ADAPTER_BYTES  :: 4;
+PT_ERR_STALENESS      :: 5;
+PT_ERR_REL_DELTA      :: 6;
+PT_ERR_ED25519_PK     :: 7;
+PT_ERR_PQ_PK          :: 8;
+PT_ERR_VRF_SEED       :: 9;
+PT_ERR_PEER_ADDR      :: 10;
+PT_ERR_RECEIPT_SCHEMA :: 11;
+PT_ERR_NO_HONEST      :: 12;
+
+pt_is_hex_char :: (c: u8) -> bool #effects() {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+pt_is_hex64 :: (s: string) -> bool #effects(traps, reads) {
+  if s.count != 64 { return false; }
+  for i: 0..<64 {
+    if !pt_is_hex_char(s[i]) { return false; }
+  }
+  return true;
+}
+
+// Parses a non-negative decimal fraction (e.g. "0.05", "0.25", "1.0") into integer parts-per-million (`1.0 == 1_000_000`).
+// Returns -1 on empty, negative, malformed, or > 9.999999 input. Any non-zero digit past 6 fractional places rounds up by 1 ppm
+// so `0.2500001` becomes `250001` and fails `<= 250000` fail-closed.
+pt_parse_ppm :: (s: string) -> int #effects(traps, reads) {
+  if s.count == 0 || s[0] < '0' || s[0] > '9' { return -1; }
+  has_dot := false;
+  dot := s.count;
+  for i: 1..<s.count {
+    ch := s[i];
+    if ch == '.' {
+      if has_dot { return -1; }
+      has_dot = true;
+      dot = i;
+    } else if ch < '0' || ch > '9' {
+      return -1;
+    }
+  }
+  if dot != 1 { return -1; }
+  whole := cast(int) (s[0] - '0');
+  frac := 0;
+  scale := 100000;
+  extra_nonzero := false;
+  if has_dot {
+    if dot + 1 >= s.count { return -1; }
+    for j: (dot + 1)..<s.count {
+      d := cast(int) (s[j] - '0');
+      if scale > 0 {
+        frac += d * scale;
+        scale = scale / 10;
+      } else if d > 0 {
+        extra_nonzero = true;
+      }
+    }
+  }
+  ppm := whole * PT_PPM_SCALE + frac;
+  if extra_nonzero { ppm += 1; }
+  return ppm;
+}
+
+pt_admit_mode :: (mode: string) -> int #effects(reads) {
+  if mode == "outer" || mode == "worker" { return PT_OK; }
+  return PT_ERR_MODE;
+}
+
+pt_admit_outer :: (
+  parent_path: string,
+  worker_count: int,
+  max_worker_bytes: int,
+  parent_bytes: int,
+  max_staleness: int,
+  max_rel_delta_ppm: int,
+  trusted_ed25519_pk: string,
+  trusted_pq_pk: string,
+  trusted_pq_pk_file: string,
+  vrf_seed: string
+) -> int #effects(traps, reads) {
+  if parent_path.count == 0 { return PT_ERR_PARENT; }
+  if worker_count < 1 { return PT_ERR_WORKER; }
+  if parent_bytes <= 0 || parent_bytes > PT_ADAPTER_MAX_BYTES { return PT_ERR_ADAPTER_BYTES; }
+  if max_worker_bytes <= 0 || max_worker_bytes > PT_ADAPTER_MAX_BYTES { return PT_ERR_ADAPTER_BYTES; }
+  if max_staleness < 0 { return PT_ERR_STALENESS; }
+  if max_rel_delta_ppm <= 0 || max_rel_delta_ppm > PT_MAX_REL_DELTA_PPM { return PT_ERR_REL_DELTA; }
+  if !pt_is_hex64(trusted_ed25519_pk) { return PT_ERR_ED25519_PK; }
+  if trusted_pq_pk.count == 0 && trusted_pq_pk_file.count == 0 { return PT_ERR_PQ_PK; }
+  if !pt_is_hex64(vrf_seed) { return PT_ERR_VRF_SEED; }
+  return PT_OK;
+}
+
+pt_admit_worker :: (peer_addr_file: string, step: int) -> int #effects() {
+  if peer_addr_file.count == 0 { return PT_ERR_PEER_ADDR; }
+  if step < 1 { return PT_ERR_STALENESS; }
+  return PT_OK;
+}
+
+pt_admit_outer_receipt :: (
+  schema: string,
+  adapter_bytes: int,
+  workers_total: int,
+  workers_honest: int,
+  outer_rel_delta_ppm: int,
+  max_rel_delta_ppm: int
+) -> int #effects(reads) {
+  if schema != PT_OUTER_RECEIPT_SCHEMA { return PT_ERR_RECEIPT_SCHEMA; }
+  if adapter_bytes <= 0 || adapter_bytes > PT_ADAPTER_MAX_BYTES { return PT_ERR_ADAPTER_BYTES; }
+  if workers_honest < 1 || workers_honest > workers_total { return PT_ERR_NO_HONEST; }
+  if max_rel_delta_ppm <= 0 || max_rel_delta_ppm > PT_MAX_REL_DELTA_PPM { return PT_ERR_REL_DELTA; }
+  if outer_rel_delta_ppm < 0 || outer_rel_delta_ppm > max_rel_delta_ppm { return PT_ERR_REL_DELTA; }
+  return PT_OK;
+}
+
+pt_err_reason :: (code: int) -> string #effects() {
+  if code == PT_OK                 { return "ok"; }
+  if code == PT_ERR_MODE           { return "mode must be outer or worker"; }
+  if code == PT_ERR_PARENT         { return "missing required --parent champion PEFT adapter"; }
+  if code == PT_ERR_WORKER         { return "at least one --worker PEFT adapter is required"; }
+  if code == PT_ERR_ADAPTER_BYTES  { return "adapter size must be in 1..90500000 bytes"; }
+  if code == PT_ERR_STALENESS      { return "staleness/step bound out of range"; }
+  if code == PT_ERR_REL_DELTA      { return "max_rel_delta must satisfy 0.0 < max_rel_delta <= 0.25"; }
+  if code == PT_ERR_ED25519_PK     { return "--trusted-ed25519-pk must be 64 hex chars"; }
+  if code == PT_ERR_PQ_PK          { return "requires --trusted-pq-pk or --trusted-pq-pk-file"; }
+  if code == PT_ERR_VRF_SEED       { return "--vrf-seed must be 64 hex chars"; }
+  if code == PT_ERR_PEER_ADDR      { return "worker mode requires --peer-addr <aggregator-addr.json>"; }
+  if code == PT_ERR_RECEIPT_SCHEMA { return "unexpected outer receipt schema"; }
+  if code == PT_ERR_NO_HONEST      { return "outer step admitted zero honest workers"; }
+  return "pylon train admission refused";
+}
+
+#test "pylon-train-policy: hex64, decimal ppm parser, outer/worker admission, and receipt bounds" {
+  hex_ok := "0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09af";
+  #assert pt_is_hex64(hex_ok);
+  #assert !pt_is_hex64("");
+  #assert !pt_is_hex64("0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09a");
+  #assert !pt_is_hex64("0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09af0");
+  #assert pt_is_hex_char('0') && pt_is_hex_char('9') && pt_is_hex_char('a') && pt_is_hex_char('f') && pt_is_hex_char('A') && pt_is_hex_char('F');
+  #assert !pt_is_hex_char('/') && !pt_is_hex_char(':') && !pt_is_hex_char('`') && !pt_is_hex_char('g') && !pt_is_hex_char('@') && !pt_is_hex_char('G');
+  bad_mid := "0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09ag";
+  bad_zero := "g123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09af";
+  #assert !pt_is_hex64(bad_mid) && !pt_is_hex64(bad_zero);
+
+  // PPM parser exactness & fail-closed rounding
+  #assert pt_parse_ppm("") == -1;
+  #assert pt_parse_ppm("-0.05") == -1;
+  #assert pt_parse_ppm("/.05") == -1;
+  #assert pt_parse_ppm(":.05") == -1;
+  #assert pt_parse_ppm(".05") == -1;
+  #assert pt_parse_ppm("0.") == -1;
+  #assert pt_parse_ppm("0..1") == -1;
+  #assert pt_parse_ppm("10.0") == -1;
+  #assert pt_parse_ppm("10") == -1;
+  #assert pt_parse_ppm("0./") == -1;
+  #assert pt_parse_ppm("0.:") == -1;
+  #assert pt_parse_ppm("0.0x") == -1;
+  #assert pt_parse_ppm("0") == 0;
+  #assert pt_parse_ppm("0.0") == 0;
+  #assert pt_parse_ppm("0.000001") == 1;
+  #assert pt_parse_ppm("0.05") == 50000;
+  #assert pt_parse_ppm("0.25") == 250000;
+  #assert pt_parse_ppm("0.2500000") == 250000;
+  #assert pt_parse_ppm("0.2500001") == 250001;
+  #assert pt_parse_ppm("0.9") == 900000;
+  #assert pt_parse_ppm("1.234567") == 1234567;
+  #assert pt_parse_ppm("9.0") == 9000000;
+
+  // Mode gate
+  #assert pt_admit_mode("outer") == PT_OK;
+  #assert pt_admit_mode("worker") == PT_OK;
+  #assert pt_admit_mode("") == PT_ERR_MODE;
+  #assert pt_admit_mode("aggregator") == PT_ERR_MODE;
+
+  // Outer admission exact boundaries
+  #assert pt_admit_outer("/p", 1, 1, 1, 0, 1, hex_ok, "pqhex", "", hex_ok) == PT_OK;
+  #assert pt_admit_outer("/p", 4, PT_ADAPTER_MAX_BYTES, PT_ADAPTER_MAX_BYTES, 2, PT_MAX_REL_DELTA_PPM, hex_ok, "", "/pq.key", hex_ok) == PT_OK;
+  #assert pt_admit_outer("", 1, 100, 100, 0, 50000, hex_ok, "pq", "", hex_ok) == PT_ERR_PARENT;
+  #assert pt_admit_outer("/p", 0, 100, 100, 0, 50000, hex_ok, "pq", "", hex_ok) == PT_ERR_WORKER;
+  #assert pt_admit_outer("/p", 1, 100, 0, 0, 50000, hex_ok, "pq", "", hex_ok) == PT_ERR_ADAPTER_BYTES;
+  #assert pt_admit_outer("/p", 1, 100, PT_ADAPTER_MAX_BYTES + 1, 0, 50000, hex_ok, "pq", "", hex_ok) == PT_ERR_ADAPTER_BYTES;
+  #assert pt_admit_outer("/p", 1, 0, 100, 0, 50000, hex_ok, "pq", "", hex_ok) == PT_ERR_ADAPTER_BYTES;
+  #assert pt_admit_outer("/p", 1, PT_ADAPTER_MAX_BYTES + 1, 100, 0, 50000, hex_ok, "pq", "", hex_ok) == PT_ERR_ADAPTER_BYTES;
+  #assert pt_admit_outer("/p", 1, 100, 100, -1, 50000, hex_ok, "pq", "", hex_ok) == PT_ERR_STALENESS;
+  #assert pt_admit_outer("/p", 1, 100, 100, 0, 0, hex_ok, "pq", "", hex_ok) == PT_ERR_REL_DELTA;
+  #assert pt_admit_outer("/p", 1, 100, 100, 0, PT_MAX_REL_DELTA_PPM + 1, hex_ok, "pq", "", hex_ok) == PT_ERR_REL_DELTA;
+  #assert pt_admit_outer("/p", 1, 100, 100, 0, 50000, "bad", "pq", "", hex_ok) == PT_ERR_ED25519_PK;
+  #assert pt_admit_outer("/p", 1, 100, 100, 0, 50000, hex_ok, "", "", hex_ok) == PT_ERR_PQ_PK;
+  #assert pt_admit_outer("/p", 1, 100, 100, 0, 50000, hex_ok, "pq", "", "bad") == PT_ERR_VRF_SEED;
+
+  // Worker admission exact boundaries
+  #assert pt_admit_worker("/tmp/agg.json", 1) == PT_OK;
+  #assert pt_admit_worker("", 1) == PT_ERR_PEER_ADDR;
+  #assert pt_admit_worker("/tmp/agg.json", 0) == PT_ERR_STALENESS;
+
+  // Outer receipt verification boundaries
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 1, 1, 1, 0, 1) == PT_OK;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, PT_ADAPTER_MAX_BYTES, 4, 4, PT_MAX_REL_DELTA_PPM, PT_MAX_REL_DELTA_PPM) == PT_OK;
+  #assert pt_admit_outer_receipt("wrong.schema", 100, 2, 2, 100, 50000) == PT_ERR_RECEIPT_SCHEMA;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 0, 2, 2, 100, 50000) == PT_ERR_ADAPTER_BYTES;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, PT_ADAPTER_MAX_BYTES + 1, 2, 2, 100, 50000) == PT_ERR_ADAPTER_BYTES;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 100, 2, 0, 100, 50000) == PT_ERR_NO_HONEST;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 100, 2, 3, 100, 50000) == PT_ERR_NO_HONEST;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 100, 2, 1, 0, 0) == PT_ERR_REL_DELTA;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 100, 2, 1, 0, -1) == PT_ERR_REL_DELTA;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 100, 2, 1, 100, PT_MAX_REL_DELTA_PPM + 1) == PT_ERR_REL_DELTA;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 100, 2, 1, -1, 50000) == PT_ERR_REL_DELTA;
+  #assert pt_admit_outer_receipt(PT_OUTER_RECEIPT_SCHEMA, 100, 2, 1, 50001, 50000) == PT_ERR_REL_DELTA;
+
+  // Error reason strings
+  #assert pt_err_reason(PT_OK) == "ok";
+  #assert pt_err_reason(PT_ERR_MODE) == "mode must be outer or worker";
+  #assert pt_err_reason(PT_ERR_PARENT) == "missing required --parent champion PEFT adapter";
+  #assert pt_err_reason(PT_ERR_WORKER) == "at least one --worker PEFT adapter is required";
+  #assert pt_err_reason(PT_ERR_ADAPTER_BYTES) == "adapter size must be in 1..90500000 bytes";
+  #assert pt_err_reason(PT_ERR_STALENESS) == "staleness/step bound out of range";
+  #assert pt_err_reason(PT_ERR_REL_DELTA) == "max_rel_delta must satisfy 0.0 < max_rel_delta <= 0.25";
+  #assert pt_err_reason(PT_ERR_ED25519_PK) == "--trusted-ed25519-pk must be 64 hex chars";
+  #assert pt_err_reason(PT_ERR_PQ_PK) == "requires --trusted-pq-pk or --trusted-pq-pk-file";
+  #assert pt_err_reason(PT_ERR_VRF_SEED) == "--vrf-seed must be 64 hex chars";
+  #assert pt_err_reason(PT_ERR_PEER_ADDR) == "worker mode requires --peer-addr <aggregator-addr.json>";
+  #assert pt_err_reason(PT_ERR_RECEIPT_SCHEMA) == "unexpected outer receipt schema";
+  #assert pt_err_reason(PT_ERR_NO_HONEST) == "outer step admitted zero honest workers";
+  #assert pt_err_reason(99) == "pylon train admission refused";
+}

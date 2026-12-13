@@ -26,16 +26,19 @@
 import { Clock, Context, Effect, Layer, Ref } from "effect"
 import * as Schema from "effect/Schema"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
+import { PYLON_WAKEUP_BEACON_SCHEMA } from "@openagentsinc/shared/desktop-host.ts"
 import {
   generateNostrKeypair,
   signNostrEvent,
   verifyNostrEvent,
   type SignedNostrEvent
 } from "@openagentsinc/shared/nip-schnorr.ts"
+import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "../CreditLedgerService.ts"
+import { loadFleetTcoWakeupStateFromConvex, saveFleetTcoWakeupStateToConvex } from "./fleetTcoWakeupConvexStore.ts"
 
 export const TCO_WEEKLY_REPORT_SCHEMA = "openagents.tco.weekly-report.v2" as const
-export const TCO_WAKEUP_BEACON_SCHEMA = "openagents.pylon.wakeup-beacon.v1" as const
+export const TCO_WAKEUP_BEACON_SCHEMA = PYLON_WAKEUP_BEACON_SCHEMA
 export const NOSTR_PYLON_WAKEUP_BEACON_KIND = 31991 as const
 
 export const TCO_PLANE_0_OWNED = 0 as const
@@ -81,40 +84,16 @@ export const TCO_PLANE_NAMES = [
 
 export const TcoPlaneNameSchema = Schema.Literals(TCO_PLANE_NAMES)
 export type TcoPlaneName = typeof TcoPlaneNameSchema.Type
+export type TcoPlaneCode = typeof TCO_PLANE_0_OWNED | typeof TCO_PLANE_1_CLOUD_TEE | typeof TCO_PLANE_2_CLOUD_TPU | typeof TCO_PLANE_3_PYLON_SWARM
 
-export type TcoPlaneCode =
-  | typeof TCO_PLANE_0_OWNED
-  | typeof TCO_PLANE_1_CLOUD_TEE
-  | typeof TCO_PLANE_2_CLOUD_TPU
-  | typeof TCO_PLANE_3_PYLON_SWARM
-
-export const planeNameToCode = (plane: TcoPlaneName): TcoPlaneCode => {
-  switch (plane) {
-    case "PLANE_0_OWNED":
-      return TCO_PLANE_0_OWNED
-    case "PLANE_1_CLOUD_TEE":
-      return TCO_PLANE_1_CLOUD_TEE
-    case "PLANE_2_CLOUD_TPU":
-      return TCO_PLANE_2_CLOUD_TPU
-    case "PLANE_3_PYLON_SWARM":
-      return TCO_PLANE_3_PYLON_SWARM
-  }
-}
+export const planeNameToCode = (plane: TcoPlaneName): TcoPlaneCode =>
+  plane === "PLANE_0_OWNED" ? TCO_PLANE_0_OWNED : plane === "PLANE_1_CLOUD_TEE" ? TCO_PLANE_1_CLOUD_TEE : plane === "PLANE_2_CLOUD_TPU" ? TCO_PLANE_2_CLOUD_TPU : TCO_PLANE_3_PYLON_SWARM
 
 export const planeCodeToName = (code: TcoPlaneCode): TcoPlaneName => TCO_PLANE_NAMES[code]
 
 /** Canonical hardware SKU hourly rates in exact integer USD-micros ($1.00 = 1,000,000 micros). */
 export const TCO_HARDWARE_SKU_RATES_MICROS_PER_HR: Readonly<
-  Record<
-    string,
-    {
-      readonly label: string
-      readonly plane: TcoPlaneName
-      readonly hourlyUsdMicros: number
-      readonly tee: boolean
-      readonly defaultMaxSlots: number
-    }
-  >
+  Record<string, { readonly label: string; readonly plane: TcoPlaneName; readonly hourlyUsdMicros: number; readonly tee: boolean; readonly defaultMaxSlots: number }>
 > = {
   "owned-local": { label: "Owner Local / @private Node ($0.00 cloud COGS)", plane: "PLANE_0_OWNED", hourlyUsdMicros: 0, tee: true, defaultMaxSlots: 8 },
   "h100-sxm-80gb-cc": { label: "Confidential H100 SXM5 80GB (a3-highgpu-1g Flex TDX+CC)", plane: "PLANE_1_CLOUD_TEE", hourlyUsdMicros: 5_230_000, tee: true, defaultMaxSlots: 32 },
@@ -919,15 +898,13 @@ export const verifyWakeupBeaconEvent = (
 // 4-Plane Weekly TCO Report Computation
 // ============================================================================
 
-const mergeMaxPercentiles = (list: ReadonlyArray<LatencyPercentiles>): LatencyPercentiles => {
-  if (list.length === 0) return { p50Ms: 0, p90Ms: 0, p95Ms: 0, p99Ms: 0 }
-  return {
+const mergeMaxPercentiles = (list: ReadonlyArray<LatencyPercentiles>): LatencyPercentiles =>
+  list.length === 0 ? { p50Ms: 0, p90Ms: 0, p95Ms: 0, p99Ms: 0 } : {
     p50Ms: Math.max(...list.map((p) => Math.max(0, Math.trunc(p.p50Ms)))),
     p90Ms: Math.max(...list.map((p) => Math.max(0, Math.trunc(p.p90Ms)))),
     p95Ms: Math.max(...list.map((p) => Math.max(0, Math.trunc(p.p95Ms)))),
     p99Ms: Math.max(...list.map((p) => Math.max(0, Math.trunc(p.p99Ms))))
   }
-}
 
 /**
  * Splits a plane's net USD-micros spend cleanly across input uncached, cached G1/G2,
@@ -1264,6 +1241,8 @@ export interface FleetTcoWakeupControllerConfig {
   readonly fetchImpl?: typeof fetch | undefined
   readonly scrapeTimeoutMs?: number | undefined
   readonly creditLedger?: CreditLedgerServiceApi | null | undefined
+  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  readonly stateKey?: string | undefined
   readonly swarmLedgerAccountIds?: ReadonlyArray<string> | undefined
   readonly publishBeacon?: ((event: SignedNostrEvent) => Effect.Effect<void, FleetTcoWakeupError>) | undefined
   readonly triggerFlexStart?: ((req: FlexStartBurstRequest) => Effect.Effect<void, FleetTcoWakeupError>) | undefined
@@ -1325,10 +1304,19 @@ export const makeFleetTcoWakeupController = (
     const fetchImpl = config.fetchImpl ?? fetch
     const scrapeTimeoutMs = config.scrapeTimeoutMs ?? 5_000
 
-    const stateRef = yield* Ref.make<InternalWakeupState>({
+    const stateKey = (config.stateKey ?? "singleton").trim() || "singleton"
+    const hydrated = config.convexAdmin ? yield* loadFleetTcoWakeupStateFromConvex<WebWakeupBeaconSummary, FleetTcoWakeupEvaluationResult>(config.convexAdmin, stateKey) : null
+    const stateRef = yield* Ref.make<InternalWakeupState>(hydrated ?? {
       armed: false, armedAtMs: null, lastAction: "disarmed", currentTpuOverflowPct: initialOverflowPct,
       beaconEmitCount: 0, flexStartTriggerCount: 0, latestBeacon: null, latestBeaconEvent: null, lastEvaluation: null
     })
+
+    const syncFromConvex = config.convexAdmin
+      ? loadFleetTcoWakeupStateFromConvex<WebWakeupBeaconSummary, FleetTcoWakeupEvaluationResult>(config.convexAdmin, stateKey).pipe(
+          Effect.tap((remote) => (remote ? Ref.set(stateRef, remote) : Effect.void)),
+          Effect.ignore
+        )
+      : Effect.void
 
     const evaluateCycle = Effect.fn("FleetTcoWakeupController.evaluateCycle")(function*(input: EvaluateTcoWakeupCycleInput) {
       const nowMs = yield* Clock.currentTimeMillis
@@ -1362,6 +1350,7 @@ export const makeFleetTcoWakeupController = (
         : report.totals.cloudQueueDepth
       const verifiedWarmPylons = Math.max(0, Math.trunc(input.verifiedWarmPylons))
 
+      yield* syncFromConvex
       const prev = yield* Ref.get(stateRef)
       const elapsedSinceArmedSec = prev.armed && prev.armedAtMs !== null ? Math.max(0, Math.trunc((nowMs - prev.armedAtMs) / 1000)) : 0
       const wakeupAction = evaluateWakeupStep({
@@ -1444,14 +1433,17 @@ export const makeFleetTcoWakeupController = (
       }
 
       yield* assertUsdOnlyWebPayload(result)
-      yield* Ref.set(stateRef, {
+      const nextState: InternalWakeupState = {
         armed: nextArmed, armedAtMs: nextArmedAtMs, lastAction: wakeupAction, currentTpuOverflowPct: nextOverflowPct,
         beaconEmitCount, flexStartTriggerCount, latestBeacon, latestBeaconEvent, lastEvaluation: result
-      })
+      }
+      yield* Ref.set(stateRef, nextState)
+      if (config.convexAdmin) yield* saveFleetTcoWakeupStateToConvex(config.convexAdmin, nextState, nowMs, stateKey)
       return result
     })
 
     const getWebStatusSnapshot = Effect.fn("FleetTcoWakeupController.getWebStatusSnapshot")(function*() {
+      yield* syncFromConvex
       const nowMs = yield* Clock.currentTimeMillis
       const st = yield* Ref.get(stateRef)
       const elapsedSec = st.armed && st.armedAtMs !== null ? Math.max(0, Math.trunc((nowMs - st.armedAtMs) / 1000)) : 0
@@ -1475,6 +1467,7 @@ export const makeFleetTcoWakeupController = (
     })
 
     const getLatestSignedBeaconEvent = Effect.fn("FleetTcoWakeupController.getLatestSignedBeaconEvent")(function*() {
+      yield* syncFromConvex
       return (yield* Ref.get(stateRef)).latestBeaconEvent
     })
 

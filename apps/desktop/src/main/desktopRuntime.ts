@@ -26,6 +26,7 @@ import type { LocalTranscriptsStore } from "./localTranscriptsStore.ts"
 import type { DesktopMcpAndReviewStore } from "./mcp/desktopMcpStore.ts"
 import type { ErgoLocalSupervisor } from "./psionic/ergo-local.ts"
 import type { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
+import type { HostInferLocalSupervisor } from "./psionic/host-infer-local.ts"
 import type { PsionicLocalModelManager } from "./psionic/index.ts"
 import type { LocalModelController } from "./psionic/localModelController.ts"
 import type { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
@@ -35,6 +36,7 @@ import type { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
 import type { AgentQSplitRouter } from "./psionic/agentQSplitRouter.ts"
 import type { DesktopPrefs, getSharedDesktopStore } from "./storage.ts"
 import type { CoworkVmManager } from "./vm/coworkVmManager.ts"
+import type { DesktopWalletRpcHandle } from "./wallet/desktopWalletRpcServer.ts"
 import type { Qwen4InferencePopoutController } from "./windows/qwen4-inference-window.ts"
 import type { SurgeryStudioPopoutController } from "./windows/surgery-studio-window.ts"
 import type { DesktopWindowRegistry } from "./windows/registry.ts"
@@ -54,7 +56,15 @@ export interface DesktopSidecarMutualExclusionDeps {
   readonly qwen4Local: Pick<
     Qwen4LocalSupervisor,
     "ensureServerBaseUrl" | "restartServerBaseUrl" | "dispose"
-  >
+  > & {
+    readonly getServerSnapshot?: (() => { readonly port: number | null }) | undefined
+  }
+  readonly hostInferLocal?:
+    | Pick<
+        HostInferLocalSupervisor,
+        "resolveBinaryPath" | "ensureRunning" | "getLocalProxyBaseUrl" | "stop"
+      >
+    | undefined
   /** When true, Agent Q is streaming from a connected remote inference host so local GPU sidecars are not booted (#14391). */
   readonly isRemoteQwen4Active?: (() => boolean) | undefined
 }
@@ -78,13 +88,38 @@ export function createDesktopSidecarMutualExclusion(
   deps: DesktopSidecarMutualExclusionDeps
 ): DesktopSidecarMutualExclusion {
   const stopNonInklingSidecars = async (): Promise<void> => {
-    await Promise.allSettled([deps.ergoLocal.dispose(), deps.qwen4Local.dispose()])
+    await Promise.allSettled([
+      deps.ergoLocal.dispose(),
+      deps.hostInferLocal?.stop() ?? Promise.resolve(),
+      deps.qwen4Local.dispose()
+    ])
   }
   const stopNonErgoSidecars = async (): Promise<void> => {
-    await Promise.allSettled([deps.psionic.stopServer(), deps.qwen4Local.dispose()])
+    await Promise.allSettled([
+      deps.psionic.stopServer(),
+      deps.hostInferLocal?.stop() ?? Promise.resolve(),
+      deps.qwen4Local.dispose()
+    ])
   }
   const stopNonQwen4Sidecars = async (): Promise<void> => {
     await Promise.allSettled([deps.psionic.stopServer(), deps.ergoLocal.dispose()])
+  }
+
+  const maybeRouteThroughHostInfer = async (upstreamBaseUrl: string): Promise<string> => {
+    if (!deps.hostInferLocal || deps.hostInferLocal.resolveBinaryPath() === null) {
+      return upstreamBaseUrl
+    }
+    try {
+      let port = deps.qwen4Local.getServerSnapshot?.().port ?? null
+      if (!port) {
+        const parsed = Number.parseInt(new URL(upstreamBaseUrl).port, 10)
+        if (Number.isInteger(parsed) && parsed > 0) port = parsed
+      }
+      await deps.hostInferLocal.ensureRunning(port ? { upstreamPort: port } : undefined)
+      return deps.hostInferLocal.getLocalProxyBaseUrl() ?? upstreamBaseUrl
+    } catch {
+      return upstreamBaseUrl
+    }
   }
 
   return {
@@ -109,14 +144,17 @@ export function createDesktopSidecarMutualExclusion(
         throw new Error("Local Qwen4 sidecar bypassed while remote Tailscale inference host is active.")
       }
       await stopNonQwen4Sidecars()
-      return await deps.qwen4Local.ensureServerBaseUrl()
+      const upstreamBaseUrl = await deps.qwen4Local.ensureServerBaseUrl()
+      return await maybeRouteThroughHostInfer(upstreamBaseUrl)
     },
     restartQwen4Server: async () => {
       if (deps.isRemoteQwen4Active?.()) {
         throw new Error("Local Qwen4 restart bypassed while remote Tailscale inference host is active.")
       }
       await stopNonQwen4Sidecars()
-      return await deps.qwen4Local.restartServerBaseUrl()
+      await deps.hostInferLocal?.stop().catch(() => undefined)
+      const upstreamBaseUrl = await deps.qwen4Local.restartServerBaseUrl()
+      return await maybeRouteThroughHostInfer(upstreamBaseUrl)
     },
     stopNonInklingSidecars
   }
@@ -132,6 +170,7 @@ export interface DesktopRuntime {
   readonly psionic: PsionicLocalModelManager
   readonly ergoLocal: ErgoLocalSupervisor
   readonly qwen4Local: Qwen4LocalSupervisor
+  readonly hostInferLocal?: HostInferLocalSupervisor | undefined
   readonly transcribeLocal?: TranscribeLocalSupervisor | undefined
   readonly dictation?: DesktopDictationController | undefined
   readonly qwen4TelemetryHub: Qwen4TelemetryHub
@@ -140,6 +179,8 @@ export interface DesktopRuntime {
   readonly surgeryPopout?: SurgeryStudioPopoutController | undefined
   readonly localModels: LocalModelController
   readonly desktopHostSwarmSync?: DesktopHostSwarmSync | undefined
+  walletRpcHandle?: DesktopWalletRpcHandle | null | undefined
+  walletRpcReady?: Promise<DesktopWalletRpcHandle | null> | undefined
   readonly engine: OpenAgentsEngine
   readonly agentQControl: AgentQControlCoordinator
   desktopControlManifestPaths: ReadonlyArray<string>

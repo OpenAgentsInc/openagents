@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents OO-22 Pylon TCO Wakeup Beacon Contract (NIP-PYLON kind:31991, v1)",
+  "contracts": [
+    {
+      "id": "openagents.pylon.wakeup-beacon.v1",
+      "description": "Signed NIP-PYLON kind:31991 surge wakeup beacon published over WSS when cloud GPU/TPU fleet utilization exceeds threshold, admitted by #authority pw_admit_wakeup_beacon before waking sleeping PLANE_3 Pylon / Desktop inference sidecars.",
+      "fields": {
+        "schema": "openagents.pylon.wakeup-beacon.v1",
+        "model_merkle_root": "64-char lowercase hex model Merkle root",
+        "min_at_level": "integer minimum OACI AtLevel rank (1..6)",
+        "offered_usd_micros_per_1m": "integer USD micros per 1M tokens offered for spillover capacity",
+        "ttl_sec": "integer beacon validity duration in seconds",
+        "cloud_util_bps": "integer cloud fleet utilization in basis points (0..10000)",
+        "queue_depth": "integer pending cloud inference queue depth",
+        "priority": "surge priority class (e.g. P1_interactive_spillover)",
+        "issued_at_sec": "unix epoch seconds when beacon was signed",
+        "expires_at_sec": "unix epoch seconds when beacon expires"
+      }
+    }
+  ]
+}

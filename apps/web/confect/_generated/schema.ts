@@ -37,6 +37,8 @@ import deviceKeyBundles from "./tables/deviceKeyBundles";
 import devices from "./tables/devices";
 import disclosurePolicies from "./tables/disclosurePolicies";
 import environments from "./tables/environments";
+import fleetBackendHealth from "./tables/fleetBackendHealth";
+import fleetTcoWakeupState from "./tables/fleetTcoWakeupState";
 import githubStatus from "./tables/githubStatus";
 import githubTokens from "./tables/githubTokens";
 import inferenceBatchItems from "./tables/inferenceBatchItems";
@@ -53,12 +55,15 @@ import memoryStoreEntries from "./tables/memoryStoreEntries";
 import memoryStoreVersions from "./tables/memoryStoreVersions";
 import memoryStores from "./tables/memoryStores";
 import meshApiKeys from "./tables/meshApiKeys";
+import meshCacheAffinities from "./tables/meshCacheAffinities";
 import meshEarnPreferences from "./tables/meshEarnPreferences";
 import meshForgeJobs from "./tables/meshForgeJobs";
+import meshSwarmPylons from "./tables/meshSwarmPylons";
 import mobilePushDevices from "./tables/mobilePushDevices";
 import mobileThreadActivities from "./tables/mobileThreadActivities";
 import notificationDispatches from "./tables/notificationDispatches";
 import oauthConnections from "./tables/oauthConnections";
+import playgroundCheckpoints from "./tables/playgroundCheckpoints";
 import prFixIterations from "./tables/prFixIterations";
 import projectActivity from "./tables/projectActivity";
 import projectConnectorOverrides from "./tables/projectConnectorOverrides";
@@ -84,7 +89,12 @@ import slackThreadSessions from "./tables/slackThreadSessions";
 import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
 import swarmRewardEpochs from "./tables/swarmRewardEpochs";
+import swarmStrikeWithheldCounts from "./tables/swarmStrikeWithheldCounts";
+import swarmTurnSettlements from "./tables/swarmTurnSettlements";
 import syncOperations from "./tables/syncOperations";
+import tassadarRolloutGrants from "./tables/tassadarRolloutGrants";
+import tassadarRolloutLeases from "./tables/tassadarRolloutLeases";
+import tassadarShardManifests from "./tables/tassadarShardManifests";
 import teamDocImages from "./tables/teamDocImages";
 import teamDocSteps from "./tables/teamDocSteps";
 import teamDocs from "./tables/teamDocs";
@@ -104,7 +114,10 @@ import workflowKv from "./tables/workflowKv";
 import workflowRuns from "./tables/workflowRuns";
 import workflowSignals from "./tables/workflowSignals";
 import workspaceFiles from "./tables/workspaceFiles";
+import xpBlindCanaryEpochs from "./tables/xpBlindCanaryEpochs";
 import xpIdentityLinks from "./tables/xpIdentityLinks";
+import xpPeerStrikeCooldowns from "./tables/xpPeerStrikeCooldowns";
+import xpPendingChallenges from "./tables/xpPendingChallenges";
 import xpVerifiedAwards from "./tables/xpVerifiedAwards";
 
 const databaseSchema: $DatabaseSchema.DatabaseSchema<{
@@ -145,6 +158,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly devices: typeof devices;
   readonly disclosurePolicies: typeof disclosurePolicies;
   readonly environments: typeof environments;
+  readonly fleetBackendHealth: typeof fleetBackendHealth;
+  readonly fleetTcoWakeupState: typeof fleetTcoWakeupState;
   readonly githubStatus: typeof githubStatus;
   readonly githubTokens: typeof githubTokens;
   readonly inferenceBatchItems: typeof inferenceBatchItems;
@@ -161,12 +176,15 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly memoryStoreVersions: typeof memoryStoreVersions;
   readonly memoryStores: typeof memoryStores;
   readonly meshApiKeys: typeof meshApiKeys;
+  readonly meshCacheAffinities: typeof meshCacheAffinities;
   readonly meshEarnPreferences: typeof meshEarnPreferences;
   readonly meshForgeJobs: typeof meshForgeJobs;
+  readonly meshSwarmPylons: typeof meshSwarmPylons;
   readonly mobilePushDevices: typeof mobilePushDevices;
   readonly mobileThreadActivities: typeof mobileThreadActivities;
   readonly notificationDispatches: typeof notificationDispatches;
   readonly oauthConnections: typeof oauthConnections;
+  readonly playgroundCheckpoints: typeof playgroundCheckpoints;
   readonly prFixIterations: typeof prFixIterations;
   readonly projectActivity: typeof projectActivity;
   readonly projectConnectorOverrides: typeof projectConnectorOverrides;
@@ -192,7 +210,12 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly slackWorkspaces: typeof slackWorkspaces;
   readonly streamDeltas: typeof streamDeltas;
   readonly swarmRewardEpochs: typeof swarmRewardEpochs;
+  readonly swarmStrikeWithheldCounts: typeof swarmStrikeWithheldCounts;
+  readonly swarmTurnSettlements: typeof swarmTurnSettlements;
   readonly syncOperations: typeof syncOperations;
+  readonly tassadarRolloutGrants: typeof tassadarRolloutGrants;
+  readonly tassadarRolloutLeases: typeof tassadarRolloutLeases;
+  readonly tassadarShardManifests: typeof tassadarShardManifests;
   readonly teamDocImages: typeof teamDocImages;
   readonly teamDocSteps: typeof teamDocSteps;
   readonly teamDocs: typeof teamDocs;
@@ -212,7 +235,10 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly workflowRuns: typeof workflowRuns;
   readonly workflowSignals: typeof workflowSignals;
   readonly workspaceFiles: typeof workspaceFiles;
+  readonly xpBlindCanaryEpochs: typeof xpBlindCanaryEpochs;
   readonly xpIdentityLinks: typeof xpIdentityLinks;
+  readonly xpPeerStrikeCooldowns: typeof xpPeerStrikeCooldowns;
+  readonly xpPendingChallenges: typeof xpPendingChallenges;
   readonly xpVerifiedAwards: typeof xpVerifiedAwards;
 }> = $DatabaseSchema.make({
   accountBalances,
@@ -252,6 +278,8 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   devices,
   disclosurePolicies,
   environments,
+  fleetBackendHealth,
+  fleetTcoWakeupState,
   githubStatus,
   githubTokens,
   inferenceBatchItems,
@@ -268,12 +296,15 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   memoryStoreVersions,
   memoryStores,
   meshApiKeys,
+  meshCacheAffinities,
   meshEarnPreferences,
   meshForgeJobs,
+  meshSwarmPylons,
   mobilePushDevices,
   mobileThreadActivities,
   notificationDispatches,
   oauthConnections,
+  playgroundCheckpoints,
   prFixIterations,
   projectActivity,
   projectConnectorOverrides,
@@ -299,7 +330,12 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   slackWorkspaces,
   streamDeltas,
   swarmRewardEpochs,
+  swarmStrikeWithheldCounts,
+  swarmTurnSettlements,
   syncOperations,
+  tassadarRolloutGrants,
+  tassadarRolloutLeases,
+  tassadarShardManifests,
   teamDocImages,
   teamDocSteps,
   teamDocs,
@@ -319,7 +355,10 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   workflowRuns,
   workflowSignals,
   workspaceFiles,
+  xpBlindCanaryEpochs,
   xpIdentityLinks,
+  xpPeerStrikeCooldowns,
+  xpPendingChallenges,
   xpVerifiedAwards,
 });
 

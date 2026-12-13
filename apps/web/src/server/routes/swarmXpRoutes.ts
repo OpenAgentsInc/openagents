@@ -106,6 +106,11 @@ const PylonRevokeBodySchema = Schema.Struct({
   corroboratorVerdictEvents: Schema.optional(Schema.Array(SignedNostrEventSchema))
 })
 
+const RegisterBlindCanaryEpochBodySchema = Schema.Struct({
+  epochId: Schema.String,
+  promptDigests: Schema.Array(Schema.String)
+})
+
 const mapSwarmXpError = (err: unknown) => {
   if (err instanceof SwarmXpError) {
     return jsonResponse(
@@ -286,6 +291,20 @@ export const SwarmXpRoutes = HttpRouter.addAll(
               ...(body.allowNoPriorAward !== undefined ? { allowNoPriorAward: body.allowNoPriorAward } : {})
             })
             return yield* jsonResponse(result, 200, { "cache-control": "no-store" })
+          }).pipe(Effect.catch((err) => mapSwarmXpError(err)))
+      ),
+
+      declareRoute(
+        SWARM_XP_ROUTE_AUTH_SPECS.canaryEpochs,
+        (req) =>
+          Effect.gen(function*() {
+            yield* authenticate(req)
+            const body = yield* decodeJsonBody(RegisterBlindCanaryEpochBodySchema, req)
+            const epoch = yield* swarmXp.registerBlindCanaryEpoch({
+              epochId: body.epochId,
+              promptDigests: body.promptDigests
+            })
+            return yield* jsonResponse({ ok: true, epoch }, 201, { "cache-control": "no-store" })
           }).pipe(Effect.catch((err) => mapSwarmXpError(err)))
       )
     ]

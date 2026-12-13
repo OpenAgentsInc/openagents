@@ -1,0 +1,129 @@
+// #authority Standby Pylon Demand-Wakeup Beacon Admission Policy (`OO-22` / `kind: 31991`)
+//
+// Enforces fail-closed admission on Nostr `kind: 31991` (`#t: "oa:pylon:wakeup:v1"`) beacons
+// before waking a local Standby Pylon (`openagents-host`) or announcing readiness:
+//   - Exact Nostr event kind `31991` + mandatory `"oa:pylon:wakeup:v1"` tag
+//   - Exact payload schema `"openagents.pylon.wakeup-beacon.v1"`
+//   - 64-hex `model_merkle_root`
+//   - `min_at_level` in `1..6` and `offered_usd_micros_per_1m >= 0`
+//   - Freshness & TTL bounds: `expires_at_sec > now_sec`, `issued_at_sec > 0`,
+//     `expires_at_sec > issued_at_sec`, `expires_at_sec - issued_at_sec <= 3600`,
+//     and `issued_at_sec <= now_sec + 120` (anti-future-replay)
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/local/pylon-wakeup-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/local/pylon-wakeup-policy.coax --changed origin/main
+#authority;
+
+PW_WAKEUP_KIND           :: 31991;
+PW_WAKEUP_TAG            :: "oa:pylon:wakeup:v1";
+PW_WAKEUP_SCHEMA         :: "openagents.pylon.wakeup-beacon.v1";
+PW_WAKEUP_ACK_SCHEMA     :: "openagents.pylon.wakeup-ack.v1";
+PW_MAX_TTL_SEC           :: 3600;
+PW_MAX_FUTURE_SKEW_SEC   :: 120;
+
+PW_OK             :: 0;
+PW_ERR_KIND       :: 1;
+PW_ERR_TAG        :: 2;
+PW_ERR_SCHEMA     :: 3;
+PW_ERR_MODEL_ROOT :: 4;
+PW_ERR_EXPIRED    :: 5;
+PW_ERR_TTL        :: 6;
+PW_ERR_TIER       :: 7;
+PW_ERR_OFFER      :: 8;
+
+pw_is_hex_char :: (c: u8) -> bool #effects() {
+  return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+pw_is_hex64 :: (s: string) -> bool #effects(traps, reads) {
+  if s.count != 64 { return false; }
+  for i: 0..<64 {
+    if !pw_is_hex_char(s[i]) { return false; }
+  }
+  return true;
+}
+
+pw_admit_wakeup_beacon :: (
+  kind: int,
+  has_wakeup_tag: bool,
+  schema: string,
+  model_merkle_root: string,
+  min_at_level: int,
+  offered_usd_micros_per_1m: int,
+  issued_at_sec: int,
+  expires_at_sec: int,
+  now_sec: int
+) -> int #effects(traps, reads) {
+  if kind != PW_WAKEUP_KIND { return PW_ERR_KIND; }
+  if !has_wakeup_tag { return PW_ERR_TAG; }
+  if schema != PW_WAKEUP_SCHEMA { return PW_ERR_SCHEMA; }
+  if !pw_is_hex64(model_merkle_root) { return PW_ERR_MODEL_ROOT; }
+  if min_at_level < 1 || min_at_level > 6 { return PW_ERR_TIER; }
+  if offered_usd_micros_per_1m < 0 { return PW_ERR_OFFER; }
+  if expires_at_sec <= now_sec { return PW_ERR_EXPIRED; }
+  if issued_at_sec <= 0 || expires_at_sec <= issued_at_sec ||
+     expires_at_sec - issued_at_sec > PW_MAX_TTL_SEC ||
+     issued_at_sec - now_sec > PW_MAX_FUTURE_SKEW_SEC {
+    return PW_ERR_TTL;
+  }
+  return PW_OK;
+}
+
+pw_err_reason :: (code: int) -> string #effects() {
+  if code == PW_OK             { return "ok"; }
+  if code == PW_ERR_KIND       { return "unexpected nostr kind (expected 31991)"; }
+  if code == PW_ERR_TAG        { return "missing required #t oa:pylon:wakeup:v1 tag"; }
+  if code == PW_ERR_SCHEMA     { return "unexpected wakeup beacon schema"; }
+  if code == PW_ERR_MODEL_ROOT { return "model_merkle_root must be 64 hex chars"; }
+  if code == PW_ERR_EXPIRED    { return "wakeup beacon expired"; }
+  if code == PW_ERR_TTL        { return "wakeup beacon timestamp or TTL out of bounds"; }
+  if code == PW_ERR_TIER       { return "min_at_level must be in 1..6"; }
+  if code == PW_ERR_OFFER      { return "offered_usd_micros_per_1m must be >= 0"; }
+  return "wakeup beacon refused";
+}
+
+#test "pylon-wakeup-policy: kind:31991 schema, hex64, tier, offer, freshness, and TTL bounds" {
+  mmr := "0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09af";
+  #assert pw_is_hex64(mmr);
+  #assert !pw_is_hex64("") && !pw_is_hex64("0123") && !pw_is_hex64("0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09af0");
+  #assert !pw_is_hex64("g123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09af");
+  #assert !pw_is_hex64("0123456789abcdefABCDEF0123456789abcdefABCDEF0123456789abcdef09ag");
+  #assert pw_is_hex_char('0') && pw_is_hex_char('9') && pw_is_hex_char('a') && pw_is_hex_char('f') && pw_is_hex_char('A') && pw_is_hex_char('F');
+  #assert !pw_is_hex_char('/') && !pw_is_hex_char(':') && !pw_is_hex_char('`') && !pw_is_hex_char('g') && !pw_is_hex_char('@') && !pw_is_hex_char('G');
+
+  now := 1796600000;
+  // Exact passing boundaries
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now, now + 1, now) == PW_OK;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 6, 350000, now - 10, now - 10 + PW_MAX_TTL_SEC, now) == PW_OK;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 100000, now + PW_MAX_FUTURE_SKEW_SEC, now + PW_MAX_FUTURE_SKEW_SEC + 60, now) == PW_OK;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 100000, 1, 10, 5) == PW_OK;
+
+  // Refusals for each invariant
+  #assert pw_admit_wakeup_beacon(31990, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now, now + 60, now) == PW_ERR_KIND;
+  #assert pw_admit_wakeup_beacon(31991, false, PW_WAKEUP_SCHEMA, mmr, 1, 0, now, now + 60, now) == PW_ERR_TAG;
+  #assert pw_admit_wakeup_beacon(31991, true, "bad.schema", mmr, 1, 0, now, now + 60, now) == PW_ERR_SCHEMA;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, "bad", 1, 0, now, now + 60, now) == PW_ERR_MODEL_ROOT;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 0, 0, now, now + 60, now) == PW_ERR_TIER;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 7, 0, now, now + 60, now) == PW_ERR_TIER;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, -1, now, now + 60, now) == PW_ERR_OFFER;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now - 60, now, now) == PW_ERR_EXPIRED;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now - 60, now - 1, now) == PW_ERR_EXPIRED;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, 0, 10, 5) == PW_ERR_TTL;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, -1, 10, 5) == PW_ERR_TTL;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now + 60, now + 60, now) == PW_ERR_TTL;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now + 60, now + 50, now) == PW_ERR_TTL;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now, now + PW_MAX_TTL_SEC + 1, now) == PW_ERR_TTL;
+  #assert pw_admit_wakeup_beacon(31991, true, PW_WAKEUP_SCHEMA, mmr, 1, 0, now + PW_MAX_FUTURE_SKEW_SEC + 1, now + PW_MAX_FUTURE_SKEW_SEC + 60, now) == PW_ERR_TTL;
+
+  #assert pw_err_reason(PW_OK) == "ok";
+  #assert pw_err_reason(PW_ERR_KIND) == "unexpected nostr kind (expected 31991)";
+  #assert pw_err_reason(PW_ERR_TAG) == "missing required #t oa:pylon:wakeup:v1 tag";
+  #assert pw_err_reason(PW_ERR_SCHEMA) == "unexpected wakeup beacon schema";
+  #assert pw_err_reason(PW_ERR_MODEL_ROOT) == "model_merkle_root must be 64 hex chars";
+  #assert pw_err_reason(PW_ERR_EXPIRED) == "wakeup beacon expired";
+  #assert pw_err_reason(PW_ERR_TTL) == "wakeup beacon timestamp or TTL out of bounds";
+  #assert pw_err_reason(PW_ERR_TIER) == "min_at_level must be in 1..6";
+  #assert pw_err_reason(PW_ERR_OFFER) == "offered_usd_micros_per_1m must be >= 0";
+  #assert pw_err_reason(99) == "wakeup beacon refused";
+}

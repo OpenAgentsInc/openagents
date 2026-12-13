@@ -39,8 +39,12 @@ import {
   resolveSwarmBinaryPath
 } from "./psionic/index.ts"
 import { createLocalModelController } from "./psionic/localModelController.ts"
-import { DesktopHostSwarmSync } from "./psionic/desktopHostSwarmSync.ts"
-import { Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
+import {
+  DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT,
+  DesktopHostSwarmSync
+} from "./psionic/desktopHostSwarmSync.ts"
+import { HostInferLocalSupervisor } from "./psionic/host-infer-local.ts"
+import { DEFAULT_QWEN4_LOCAL_PORT, Qwen4LocalSupervisor } from "./psionic/qwen4-local.ts"
 import { TranscribeLocalSupervisor } from "./psionic/transcribe-local.ts"
 import { DesktopDictationController } from "./dictation.ts"
 import { Qwen4TelemetryHub } from "./psionic/qwen4-telemetry-hub.ts"
@@ -183,6 +187,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
       getCurrentPrefs().localModelQwen4VariantId || getCurrentPrefs().localModelVariantId,
     getMtpEnabled: () => getCurrentPrefs().localModelQwen4MtpEnabled,
     getMmprojEnabled: () => getCurrentPrefs().localModelQwen4VisionEnabled,
+    getLocalKvReservePct: () => DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT,
     getChatTemplateFile: () => resolvedChatTemplateOverridePath,
     getLoraPath: () => {
       const prefs = getCurrentPrefs()
@@ -312,11 +317,29 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     logWarn: (msg) => logger.warn("psionic", msg)
   })
 
+  const hostInferSupervisor = new HostInferLocalSupervisor({
+    resourcesPath: process.resourcesPath,
+    isPackaged: app.isPackaged,
+    repoRoot,
+    getUpstreamPort: () => qwen4Local.getServerSnapshot().port ?? DEFAULT_QWEN4_LOCAL_PORT,
+    getEarnEnabled: () => getCurrentPrefs().tailnetInferenceShareEnabled === true,
+    getLocalKvReservePct: () => DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT,
+    logInfo: (msg) => logger.info("psionic", msg),
+    logWarn: (msg) => logger.warn("psionic", msg)
+  })
+
   const desktopHostSwarmSync = new DesktopHostSwarmSync({
     authManager,
     getSnapshot: () => localModels.buildSnapshot(),
     isLocalOnlyMode: () => Boolean(opts.getRuntime()?.localOnlyMode || getCurrentPrefs().localOnlyMode),
     getAppVersion: () => getDisplayAppVersion(),
+    getGatewayTelemetry: () => hostInferSupervisor.getLatestGatewayTelemetry(),
+    getPylonPolicy: () => ({
+      earnEnabled: getCurrentPrefs().tailnetInferenceShareEnabled === true,
+      localKvReservePct: DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT
+    }),
+    qwen4LocalSupervisor: qwen4Local,
+    hostInferSupervisor,
     summaryFileDir: () => psionic.store.rootDir,
     logWarn: (msg) => logger.warn("psionic", msg)
   })
@@ -548,6 +571,7 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     psionic,
     localModels,
     desktopHostSwarmSync,
+    hostInferLocal: hostInferSupervisor,
     ergoLocal,
     qwen4Local,
     transcribeLocal,

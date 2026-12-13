@@ -88,6 +88,13 @@ import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedger
 import swarmContent from "../client/content/swarm.json" with { type: "json" }
 import { DesktopHostHub, type DesktopHostHubApi } from "./DesktopHostHub.ts"
 import {
+  listActiveSwarmPylonsFromConvex,
+  recordSwarmCacheAffinityInConvex,
+  removeSwarmPylonInConvex,
+  upsertSwarmPylonInConvex
+} from "./lib/meshSwarmPylonStore.ts"
+import { makeNostrRelayPublisher, type NostrRelayPublisherApi } from "./lib/nostrRelayPublisher.ts"
+import {
   admitSignedCacheAffinity,
   atLevelToMeshTier,
   buildFleetBackendsFromEnv,
@@ -807,14 +814,30 @@ export interface MeshServiceApi {
   readonly asApiKeyVerifier: () => MeshApiKeyVerifier
   readonly upsertSwarmPylon: (
     pylon: FleetPylonSwarmCandidate,
-    opts?: { readonly ownerAccountId?: string | undefined }
+    opts?: { readonly ownerAccountId?: string | undefined; readonly beaconEventJson?: string | undefined }
   ) => Effect.Effect<FleetPylonSwarmCandidate>
-  readonly removeSwarmPylon: (pylonId: string) => Effect.Effect<boolean>
+  readonly removeSwarmPylon: (
+    pylonId: string,
+    opts?: { readonly callerAccountId?: string | undefined }
+  ) => Effect.Effect<boolean, MeshServiceError>
   readonly recordSwarmCacheAffinity: (hint: SignedCacheAffinityHint) => Effect.Effect<boolean>
   readonly listRoutingCandidates: (
     accountId: string | null,
-    opts?: { readonly targetPrivateHostId?: string | undefined }
+    opts?: {
+      readonly targetPrivateHostId?: string | undefined
+      readonly hostedCloud?: boolean | undefined
+    }
   ) => Effect.Effect<MeshRoutingCandidatesSnapshot>
+  readonly resolveSwarmSettlementParticipants?: (input: {
+    readonly pylonId?: string | undefined
+    readonly pylonPubkey?: string | undefined
+    readonly loraId?: string | null | undefined
+    readonly loraSha256?: string | null | undefined
+  }) => Effect.Effect<{
+    readonly operatorAccountId: string | null
+    readonly loraAuthorAccountId: string | null
+    readonly loraRoyaltyBps: number
+  }>
   readonly settleSwarmTurn: (
     input: SwarmTurnSettlementInput
   ) => Effect.Effect<SwarmTurnSettlementResult, MeshServiceError>
@@ -867,6 +890,7 @@ export interface MeshServiceDependencies {
   readonly desktopHostHub: DesktopHostHubApi
   readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
   readonly convexAdmin?: ConvexAdminClientApi | undefined
+  readonly nostrPublisher?: NostrRelayPublisherApi | undefined
   readonly fleetEnv?: Readonly<Record<string, string | undefined>> | undefined
   readonly piratefaceBaseUrl?: string | undefined
   readonly piratefaceFetch?: typeof fetch | undefined
@@ -885,7 +909,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const convexAdmin = deps.convexAdmin
       const persistenceMode: "convex" | "memory" = convexAdmin ? "convex" : "memory"
       const writeLock = yield* Semaphore.make(1)
-      const swarmSettler = yield* makeSwarmDualLedgerSettler(deps.creditLedger)
+      const swarmSettler = yield* makeSwarmDualLedgerSettler(
+        deps.creditLedger,
+        convexAdmin ? { convexAdmin } : undefined
+      )
       const pfBaseUrl = (deps.piratefaceBaseUrl ?? PIRATEFACE_DEFAULT_BASE_URL)
         .trim()
         .replace(/\/+$/, "") || PIRATEFACE_DEFAULT_BASE_URL
@@ -935,17 +962,56 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         ...(deps.rolloutShardStager !== undefined ? { stager: deps.rolloutShardStager } : {}),
         requireSecondPartyValidator: true,
         isRegisteredValidatorPeer: ({ validatorAccountId, validatorDeviceId, validatorPubkey }) =>
-          Ref.get(stateRef).pipe(
-            Effect.map((s) => {
-              const entry = s.swarmPylonsById.get(validatorDeviceId)
-              return (
-                entry !== undefined &&
-                entry.ownerAccountId === validatorAccountId &&
-                entry.candidate.healthy &&
-                entry.candidate.pylonPubkey?.toLowerCase() === validatorPubkey
-              )
-            })
-          ),
+          Effect.gen(function*() {
+            const s = yield* Ref.get(stateRef)
+            const entry = s.swarmPylonsById.get(validatorDeviceId)
+            if (
+              entry !== undefined &&
+              entry.ownerAccountId === validatorAccountId &&
+              entry.candidate.healthy &&
+              entry.candidate.pylonPubkey?.toLowerCase() === validatorPubkey
+            ) {
+              return true
+            }
+            if (!convexAdmin) return false
+            const nowMs = yield* Clock.currentTimeMillis
+            const convexRows = yield* listActiveSwarmPylonsFromConvex(convexAdmin, nowMs)
+            return convexRows.some(
+              (r) =>
+                r.candidate.pylonId === validatorDeviceId &&
+                r.ownerAccountId === validatorAccountId &&
+                r.candidate.healthy &&
+                r.candidate.pylonPubkey?.toLowerCase() === validatorPubkey
+            )
+          }),
+        ...(convexAdmin ? { convexAdmin } : {}),
+        ...(convexAdmin
+          ? {
+              recordPeerStrikeInConvex: ({ providerPubkey, nowMs, reason, verdictId }) =>
+                convexAdmin
+                  .mutation("swarmXp:recordPeerStrikeInternal", {
+                    providerPubkey,
+                    nowMs,
+                    cooldownMs: 86_400_000,
+                    reason,
+                    verdictId
+                  })
+                  .pipe(Effect.ignore),
+              getPeerStrikesFromConvex: (pubkey) =>
+                deps.swarmXp.getActivePeerStrikeCooldown(pubkey).pipe(
+                  Effect.map((c) =>
+                    c !== null
+                      ? {
+                          pubkey: c.providerPubkey,
+                          strikeCount: c.strikes,
+                          lastReason: c.lastReason,
+                          lastStrikeAtMs: c.lastStrikeAtMs
+                        }
+                      : null
+                  )
+                )
+            }
+          : {}),
         settleSwarmTurn
       })
 
@@ -1022,36 +1088,71 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const upsertSwarmPylon: MeshServiceApi["upsertSwarmPylon"] = (pylon, opts) =>
         writeLock.withPermits(1)(
           Effect.gen(function*() {
+            const nowMs = yield* Clock.currentTimeMillis
             const cur = yield* Ref.get(stateRef)
             const nextPylons = new Map(cur.swarmPylonsById)
+            const prevEntry = cur.swarmPylonsById.get(pylon.pylonId)
             const existingAffinity = cur.cacheAffinityByPeerId.get(pylon.pylonId)
             const merged: FleetPylonSwarmCandidate =
               pylon.signedCacheAffinity === undefined && existingAffinity !== undefined
                 ? { ...pylon, signedCacheAffinity: existingAffinity }
                 : pylon
+            const effectiveOwner = opts?.ownerAccountId ?? prevEntry?.ownerAccountId
             nextPylons.set(pylon.pylonId, {
               candidate: merged,
-              ...(opts?.ownerAccountId !== undefined ? { ownerAccountId: opts.ownerAccountId } : {})
+              ...(effectiveOwner !== undefined ? { ownerAccountId: effectiveOwner } : {})
             })
             yield* Ref.set(stateRef, { ...cur, swarmPylonsById: nextPylons })
+            if (convexAdmin) {
+              yield* upsertSwarmPylonInConvex(convexAdmin, merged, nowMs, {
+                ownerAccountId: effectiveOwner,
+                beaconEventJson: opts?.beaconEventJson
+              })
+            }
             return merged
           })
         )
 
-      const removeSwarmPylon: MeshServiceApi["removeSwarmPylon"] = (pylonId) =>
+      const removeSwarmPylon: MeshServiceApi["removeSwarmPylon"] = (pylonId, opts) =>
         writeLock.withPermits(1)(
           Effect.gen(function*() {
+            const callerId = opts?.callerAccountId?.trim()
+            if (convexAdmin) {
+              const res = yield* removeSwarmPylonInConvex(convexAdmin, pylonId, callerId)
+              if (!res.ok && res.code === "forbidden") {
+                return yield* Effect.fail(
+                  new MeshServiceError("Forbidden: Pylon belongs to another account.", 403, "forbidden")
+                )
+              }
+              const cur = yield* Ref.get(stateRef)
+              const localEntry = cur.swarmPylonsById.get(pylonId)
+              if (localEntry && callerId && localEntry.ownerAccountId && localEntry.ownerAccountId !== callerId) {
+                return yield* Effect.fail(
+                  new MeshServiceError("Forbidden: Pylon belongs to another account.", 403, "forbidden")
+                )
+              }
+              if (localEntry) {
+                const nextPylons = new Map(cur.swarmPylonsById)
+                nextPylons.delete(pylonId)
+                const nextAffinity = new Map(cur.cacheAffinityByPeerId)
+                nextAffinity.delete(pylonId)
+                yield* Ref.set(stateRef, { ...cur, swarmPylonsById: nextPylons, cacheAffinityByPeerId: nextAffinity })
+              }
+              return res.removed || Boolean(localEntry)
+            }
             const cur = yield* Ref.get(stateRef)
-            if (!cur.swarmPylonsById.has(pylonId)) return false
+            const localEntry = cur.swarmPylonsById.get(pylonId)
+            if (!localEntry) return false
+            if (callerId && localEntry.ownerAccountId && localEntry.ownerAccountId !== callerId) {
+              return yield* Effect.fail(
+                new MeshServiceError("Forbidden: Pylon belongs to another account.", 403, "forbidden")
+              )
+            }
             const nextPylons = new Map(cur.swarmPylonsById)
             nextPylons.delete(pylonId)
             const nextAffinity = new Map(cur.cacheAffinityByPeerId)
             nextAffinity.delete(pylonId)
-            yield* Ref.set(stateRef, {
-              ...cur,
-              swarmPylonsById: nextPylons,
-              cacheAffinityByPeerId: nextAffinity
-            })
+            yield* Ref.set(stateRef, { ...cur, swarmPylonsById: nextPylons, cacheAffinityByPeerId: nextAffinity })
             return true
           })
         )
@@ -1060,11 +1161,14 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         writeLock.withPermits(1)(
           Effect.gen(function*() {
             const nowMs = yield* Clock.currentTimeMillis
-            const cur = yield* Ref.get(stateRef)
-            const prev = cur.cacheAffinityByPeerId.get(hint.peerId)
-            if (!admitSignedCacheAffinity({ hint, nowMs, prevSeq: prev?.seq })) {
-              return false
+            if (convexAdmin) {
+              if (!(yield* recordSwarmCacheAffinityInConvex(convexAdmin, hint, nowMs))) return false
+            } else {
+              const cur0 = yield* Ref.get(stateRef)
+              const prev = cur0.cacheAffinityByPeerId.get(hint.peerId)
+              if (!admitSignedCacheAffinity({ hint, nowMs, prevSeq: prev?.seq })) return false
             }
+            const cur = yield* Ref.get(stateRef)
             const nextAffinity = new Map(cur.cacheAffinityByPeerId)
             nextAffinity.set(hint.peerId, hint)
             const nextPylons = new Map(cur.swarmPylonsById)
@@ -1075,11 +1179,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 candidate: { ...existingPylon.candidate, signedCacheAffinity: hint }
               })
             }
-            yield* Ref.set(stateRef, {
-              ...cur,
-              swarmPylonsById: nextPylons,
-              cacheAffinityByPeerId: nextAffinity
-            })
+            yield* Ref.set(stateRef, { ...cur, swarmPylonsById: nextPylons, cacheAffinityByPeerId: nextAffinity })
             return true
           })
         )
@@ -1093,7 +1193,10 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           const cleanAccount = (accountId ?? "").trim()
           if (cleanAccount.length > 0) {
             const accountHosts = yield* listAccountHostsSafe(cleanAccount)
-            ownedNodes = [...projectOwnedHostCandidates(accountHosts, cleanAccount)]
+            const hostedCloud = opts?.hostedCloud ?? deps.fleetEnv?.["VERCEL"] === "1"
+            ownedNodes = [
+              ...projectOwnedHostCandidates(accountHosts, cleanAccount, { hostedCloud, nowMs })
+            ]
 
             const targetId = opts?.targetPrivateHostId?.trim() ?? ""
             if (targetId.length > 0 && deps.desktopHostHub.listAllHostsSnapshot) {
@@ -1121,9 +1224,39 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             }
           }
 
+          const mergedEntries = new Map<string, StoredSwarmPylonEntry>(state.swarmPylonsById)
+          if (convexAdmin) {
+            const persisted = yield* listActiveSwarmPylonsFromConvex(convexAdmin, nowMs)
+            for (const item of persisted) mergedEntries.set(item.candidate.pylonId, item)
+          }
+          if (deps.nostrPublisher) {
+            const relayBeacons = yield* deps.nostrPublisher
+              .fetchActivePylonBeacons({ timeoutMs: 1_500 })
+              .pipe(Effect.orElseSucceed(() => []))
+            for (const b of relayBeacons) {
+              if (!mergedEntries.has(b.pylonId)) mergedEntries.set(b.pylonId, { candidate: b })
+            }
+          }
+
           const swarmPylons: Array<FleetPylonSwarmCandidate> = []
-          for (const entry of state.swarmPylonsById.values()) {
+          for (const entry of mergedEntries.values()) {
             let xpLevel = entry.candidate.pylonXpLevel
+            let strikes = entry.candidate.strikes
+            const repKey = (
+              entry.candidate.pylonPubkey ??
+              (/^[0-9a-f]{64}$/i.test(entry.candidate.pylonId) ? entry.candidate.pylonId : "")
+            )
+              .trim()
+              .toLowerCase()
+            if (repKey.length === 64) {
+              const rep = yield* deps.swarmXp
+                .getPylonRouterReputation(repKey, nowMs)
+                .pipe(Effect.orElseSucceed(() => null))
+              if (rep !== null) {
+                strikes = Math.max(strikes, rep.strikes)
+                xpLevel = Math.max(xpLevel, rep.pylonXpLevel)
+              }
+            }
             if (entry.ownerAccountId && entry.ownerAccountId.trim().length > 0) {
               const xpStatus = yield* deps.swarmXp
                 .getAccountStatus(entry.ownerAccountId)
@@ -1144,11 +1277,83 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             swarmPylons.push({
               ...restCandidate,
               pylonXpLevel: xpLevel,
+              strikes,
               ...(validHint !== undefined ? { signedCacheAffinity: validHint } : {})
             })
           }
 
           return { ownedNodes, swarmPylons }
+        })
+
+      const resolveSwarmSettlementParticipants: NonNullable<
+        MeshServiceApi["resolveSwarmSettlementParticipants"]
+      > = (input) =>
+        Effect.gen(function*() {
+          const nowMs = yield* Clock.currentTimeMillis
+          const state = yield* Ref.get(stateRef)
+          let operatorAccountId: string | null = null
+          const cleanPylonId = (input.pylonId ?? "").trim()
+          const cleanPubkey = (input.pylonPubkey ?? "").trim().toLowerCase()
+
+          if (cleanPylonId.length > 0) {
+            const local = state.swarmPylonsById.get(cleanPylonId)
+            if (local?.ownerAccountId) operatorAccountId = local.ownerAccountId
+          }
+          if (operatorAccountId === null && convexAdmin) {
+            const persisted = yield* listActiveSwarmPylonsFromConvex(convexAdmin, nowMs)
+            const matched = persisted.find(
+              (p) =>
+                (cleanPylonId.length > 0 && p.candidate.pylonId === cleanPylonId) ||
+                (cleanPubkey.length > 0 && p.candidate.pylonPubkey?.toLowerCase() === cleanPubkey)
+            )
+            if (matched?.ownerAccountId) operatorAccountId = matched.ownerAccountId
+          }
+          if (operatorAccountId === null && cleanPubkey.length === 64 && deps.swarmXp.resolveAccountIdByPubkey) {
+            operatorAccountId = yield* deps.swarmXp
+              .resolveAccountIdByPubkey(cleanPubkey)
+              .pipe(Effect.orElseSucceed(() => null))
+          }
+
+          let loraAuthorAccountId: string | null = null
+          let loraRoyaltyBps = 0
+          const cleanLoraSha = (input.loraSha256 ?? "").trim().toLowerCase()
+          const cleanLoraId = (input.loraId ?? "").trim()
+          if (cleanLoraSha.length > 0 || cleanLoraId.length > 0) {
+            for (const job of state.forgeJobsById.values()) {
+              if (
+                (cleanLoraSha.length > 0 && job.adapterSha256?.toLowerCase() === cleanLoraSha) ||
+                (cleanLoraId.length > 0 && (job.jobId === cleanLoraId || `ckpt:${job.jobId}` === cleanLoraId))
+              ) {
+                loraAuthorAccountId = job.accountId
+                loraRoyaltyBps = 1_000
+                break
+              }
+            }
+            if (loraAuthorAccountId === null && convexAdmin && cleanLoraId.length > 0) {
+              const rawJobId = cleanLoraId.startsWith("ckpt:") ? cleanLoraId.slice(5) : cleanLoraId
+              const jobDoc = yield* convexAdmin
+                .query<{ readonly accountId: string } | null>("mesh:getForgeJobByIdInternal", { jobId: rawJobId })
+                .pipe(Effect.orElseSucceed(() => null))
+              if (jobDoc?.accountId) {
+                loraAuthorAccountId = jobDoc.accountId
+                loraRoyaltyBps = 1_000
+              }
+            }
+            if (loraAuthorAccountId === null && deps.surgeryMarketplace) {
+              const catalog = yield* deps.surgeryMarketplace.listCatalog().pipe(Effect.orElseSucceed(() => []))
+              const foundPkg = catalog.find(
+                (pkg) =>
+                  (cleanLoraSha.length > 0 && pkg.manifest.adapter_sha256.toLowerCase() === cleanLoraSha) ||
+                  (cleanLoraId.length > 0 && pkg.packageId === cleanLoraId)
+              )
+              if (foundPkg?.ownerAccountId) {
+                loraAuthorAccountId = foundPkg.ownerAccountId
+                loraRoyaltyBps = 1_000
+              }
+            }
+          }
+
+          return { operatorAccountId, loraAuthorAccountId, loraRoyaltyBps }
         })
 
       const getEarnPreferences: MeshServiceApi["getEarnPreferences"] = (accountId) =>
@@ -2848,6 +3053,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         removeSwarmPylon,
         recordSwarmCacheAffinity,
         listRoutingCandidates,
+        resolveSwarmSettlementParticipants,
         settleSwarmTurn,
         getSwarmEarningsSummary,
         getPirateFacePyramid,
@@ -2878,11 +3084,13 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
       const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
       const convexEnv = resolveConvexAdminEnv()
       const convexAdmin = convexEnv !== null ? ConvexAdminClient.make(convexEnv) : undefined
+      const nostrPublisher = yield* makeNostrRelayPublisher()
       return yield* MeshService.makeEffect({
         creditLedger,
         swarmXp,
         desktopHostHub,
         surgeryMarketplace,
+        nostrPublisher,
         fleetEnv: process.env,
         ...(process.env["OPENAGENTS_PF_API"]
           ? { piratefaceBaseUrl: process.env["OPENAGENTS_PF_API"] }

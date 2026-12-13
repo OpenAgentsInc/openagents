@@ -1,7 +1,10 @@
 import { FunctionSpec, GroupSpec } from "@confect/core";
 import * as Schema from "effect/Schema";
 import swarmRewardEpochsTable from "./_generated/tables/swarmRewardEpochs";
+import xpBlindCanaryEpochsTable from "./_generated/tables/xpBlindCanaryEpochs";
 import xpIdentityLinksTable from "./_generated/tables/xpIdentityLinks";
+import xpPeerStrikeCooldownsTable from "./_generated/tables/xpPeerStrikeCooldowns";
+import xpPendingChallengesTable from "./_generated/tables/xpPendingChallenges";
 import xpVerifiedAwardsTable from "./_generated/tables/xpVerifiedAwards";
 
 export const UpsertIdentityLinkResultSchema = Schema.Struct({
@@ -52,6 +55,13 @@ export default GroupSpec.make()
     }),
   )
   .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getIdentityLinkByPubkeyInternal",
+      args: () => ({ seederPubkey: Schema.String }),
+      returns: () => Schema.NullOr(xpIdentityLinksTable.Doc),
+    }),
+  )
+  .addFunction(
     FunctionSpec.internalMutation({
       name: "recordVerifiedAwardInternal",
       args: () => ({
@@ -84,6 +94,13 @@ export default GroupSpec.make()
     FunctionSpec.internalQuery({
       name: "listVerifiedAwardsByAccountInternal",
       args: () => ({ accountId: Schema.String }),
+      returns: () => Schema.Array(xpVerifiedAwardsTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listVerifiedAwardsByPubkeyInternal",
+      args: () => ({ seederPubkey: Schema.String }),
       returns: () => Schema.Array(xpVerifiedAwardsTable.Doc),
     }),
   )
@@ -133,5 +150,101 @@ export default GroupSpec.make()
         nowMs: Schema.Number,
       }),
       returns: () => ReserveEpochBudgetResultSchema,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "recordPeerStrikeInternal",
+      args: () => ({
+        providerPubkey: Schema.String,
+        nowMs: Schema.Number,
+        cooldownMs: Schema.Number,
+        reason: Schema.String,
+        verdictId: Schema.String,
+      }),
+      returns: () => xpPeerStrikeCooldownsTable.Doc,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getPeerStrikeCooldownInternal",
+      args: () => ({
+        providerPubkey: Schema.String,
+      }),
+      returns: () => Schema.NullOr(xpPeerStrikeCooldownsTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "registerBlindCanaryEpochInternal",
+      args: () => ({
+        epochId: Schema.String,
+        promptDigests: Schema.Array(Schema.String),
+        createdAtMs: Schema.Number,
+      }),
+      returns: () =>
+        Schema.Struct({
+          ok: Schema.Boolean,
+          code: Schema.optional(Schema.String),
+          epoch: Schema.NullOr(xpBlindCanaryEpochsTable.Doc),
+        }),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getBlindCanaryEpochInternal",
+      args: () => ({ epochId: Schema.String }),
+      returns: () => Schema.NullOr(xpBlindCanaryEpochsTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "retireBlindCanaryEpochInternal",
+      args: () => ({
+        epochId: Schema.String,
+        retiredAtMs: Schema.Number,
+        epochSecret: Schema.String,
+        prompts: Schema.Array(Schema.String),
+      }),
+      returns: () =>
+        Schema.Struct({
+          ok: Schema.Boolean,
+          code: Schema.optional(Schema.String),
+          epoch: Schema.NullOr(xpBlindCanaryEpochsTable.Doc),
+        }),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "createPendingChallengeInternal",
+      args: () => ({
+        challengeId: Schema.String,
+        challengeNonce: Schema.String,
+        accountId: Schema.String,
+        seederPubkey: Schema.String,
+        btmh: Schema.String,
+        piecesRoot: Schema.String,
+        totalBlocks: Schema.Number,
+        blockIndices: Schema.Array(Schema.Number),
+        epoch: Schema.String,
+        issuedAtMs: Schema.Number,
+        expiresAtMs: Schema.Number,
+      }),
+      returns: () => xpPendingChallengesTable.Doc,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "consumePendingChallengeInternal",
+      args: () => ({
+        challengeId: Schema.String,
+        accountId: Schema.String,
+      }),
+      returns: () =>
+        Schema.Struct({
+          ok: Schema.Boolean,
+          code: Schema.optional(Schema.String),
+          challenge: Schema.NullOr(xpPendingChallengesTable.Doc),
+        }),
     }),
   );

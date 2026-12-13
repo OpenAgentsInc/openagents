@@ -12,11 +12,13 @@
  *     `PLANE_2` when permitted by Zero Downgrade Law, or top-XP compliant Pylon /
  *     `PLANE_1` TEE) using Effect structured-concurrency racing.
  */
-import { Clock, Data, Duration, Effect, Stream } from "effect"
-import type {
-  DispatchSwarmCandidateFn,
-  ParsedInferenceUsage,
-  SelectedFleetCandidate
+import crypto from "node:crypto"
+import { Clock, Data, Duration, Effect, Queue, Stream } from "effect"
+import {
+  extractUsageFromJsonBody,
+  type DispatchSwarmCandidateFn,
+  type ParsedInferenceUsage,
+  type SelectedFleetCandidate
 } from "./inferenceUpstreamDispatch.ts"
 
 export const MOA_MIN_FANOUT = 2
@@ -104,6 +106,7 @@ export interface MeshMoaExecutionResult {
   readonly elapsedMs: number
   readonly candidateLatenciesMs: ReadonlyArray<number>
   readonly model: string
+  readonly liveReducerBody?: ReadableStream<Uint8Array> | null | undefined
 }
 
 const extractTaggedBlocks = (text: string, tag: string): ReadonlyArray<string> => {
@@ -195,6 +198,236 @@ export const normalizeMoaAnswerForConsensus = (
   return `${normalizedText}::tools=${canonicalTools}`
 }
 
+const SAFE_ARITH_RE = /^[0-9+\-*/().\s]+$/
+
+const evaluateSafeArithmetic = (expr: string): number | null => {
+  const trimmed = expr.trim()
+  if (trimmed.length === 0 || trimmed.length > 256 || !SAFE_ARITH_RE.test(trimmed)) return null
+  let pos = 0
+  const skipWs = () => {
+    while (pos < trimmed.length && /\s/.test(trimmed[pos]!)) pos += 1
+  }
+  const parseExpr = (): number | null => {
+    let left = parseTerm()
+    if (left === null) return null
+    while (true) {
+      skipWs()
+      const ch = trimmed[pos]
+      if (ch !== "+" && ch !== "-") break
+      pos += 1
+      const right = parseTerm()
+      if (right === null) return null
+      left = ch === "+" ? left + right : left - right
+    }
+    return Number.isFinite(left) ? left : null
+  }
+  const parseTerm = (): number | null => {
+    let left = parseFactor()
+    if (left === null) return null
+    while (true) {
+      skipWs()
+      const ch = trimmed[pos]
+      if (ch !== "*" && ch !== "/") break
+      pos += 1
+      const right = parseFactor()
+      if (right === null) return null
+      if (ch === "/" && right === 0) return null
+      left = ch === "*" ? left * right : left / right
+    }
+    return Number.isFinite(left) ? left : null
+  }
+  const parseFactor = (): number | null => {
+    skipWs()
+    if (trimmed[pos] === "+" || trimmed[pos] === "-") {
+      const sign = trimmed[pos] === "-" ? -1 : 1
+      pos += 1
+      const inner = parseFactor()
+      return inner === null ? null : sign * inner
+    }
+    if (trimmed[pos] === "(") {
+      pos += 1
+      const inner = parseExpr()
+      skipWs()
+      if (inner === null || trimmed[pos] !== ")") return null
+      pos += 1
+      return inner
+    }
+    const start = pos
+    while (pos < trimmed.length && /[0-9.]/.test(trimmed[pos]!)) pos += 1
+    if (pos === start) return null
+    const num = Number(trimmed.slice(start, pos))
+    return Number.isFinite(num) ? num : null
+  }
+  const value = parseExpr()
+  skipWs()
+  return value !== null && pos === trimmed.length ? value : null
+}
+
+const hasBalancedDelimiters = (text: string): boolean => {
+  const stack: Array<string> = []
+  let inQuotes: string | null = null
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!
+    if (inQuotes !== null) {
+      if (ch === "\\") {
+        i += 1
+        continue
+      }
+      if (ch === inQuotes) inQuotes = null
+      continue
+    }
+    if (ch === '"' || ch === "'") {
+      inQuotes = ch
+      continue
+    }
+    if (ch === "(" || ch === "[" || ch === "{") {
+      stack.push(ch)
+    } else if (ch === ")" || ch === "]" || ch === "}") {
+      const top = stack.pop()
+      if (
+        (ch === ")" && top !== "(") ||
+        (ch === "]" && top !== "[") ||
+        (ch === "}" && top !== "{")
+      ) {
+        return false
+      }
+    }
+  }
+  return inQuotes === null && stack.length === 0
+}
+
+const verifyExecResultIntegrity = (
+  rawResult: string | undefined,
+  expectedArithmetic: number | null,
+  expectedValue: unknown
+): boolean => {
+  if (rawResult === undefined) {
+    if (expectedArithmetic !== null && typeof expectedValue === "number") {
+      return Math.abs(expectedArithmetic - expectedValue) <= 1e-9
+    }
+    return true
+  }
+  if (rawResult === "__UNCLOSED__" || rawResult.length === 0) return false
+
+  let extractedOutput: unknown = rawResult
+  if (rawResult.startsWith("{") || rawResult.startsWith("[")) {
+    try {
+      const parsedRes: unknown = JSON.parse(rawResult)
+      if (typeof parsedRes === "object" && parsedRes !== null && !Array.isArray(parsedRes)) {
+        const resRec = parsedRes as Record<string, unknown>
+        if (resRec["ok"] === false || resRec["tampered"] === true) return false
+        if (typeof resRec["exit_code"] === "number" && resRec["exit_code"] !== 0) return false
+        const outStr =
+          typeof resRec["stdout"] === "string"
+            ? resRec["stdout"]
+            : typeof resRec["output"] === "string"
+              ? resRec["output"]
+              : typeof resRec["result"] === "string"
+                ? resRec["result"]
+                : undefined
+        if (typeof resRec["sha256"] === "string" && outStr !== undefined) {
+          const computed = crypto.createHash("sha256").update(outStr, "utf8").digest("hex")
+          if (computed !== resRec["sha256"].trim().toLowerCase()) return false
+        }
+        extractedOutput =
+          resRec["result"] ?? resRec["value"] ?? resRec["output"] ?? resRec["stdout"] ?? parsedRes
+      }
+    } catch {
+      return false
+    }
+  }
+
+  if (expectedValue !== undefined) {
+    if (canonicalizeJsonValue(extractedOutput) !== canonicalizeJsonValue(expectedValue)) {
+      const aNum = Number(String(extractedOutput).trim())
+      const bNum = Number(String(expectedValue).trim())
+      if (!Number.isFinite(aNum) || !Number.isFinite(bNum) || Math.abs(aNum - bNum) > 1e-9) {
+        return false
+      }
+    }
+  }
+
+  if (expectedArithmetic !== null) {
+    const resNum = Number(String(extractedOutput).trim())
+    if (!Number.isFinite(resNum) || Math.abs(resNum - expectedArithmetic) > 1e-9) {
+      return false
+    }
+  }
+
+  return true
+}
+
+/**
+ * Default deterministic `<exec_call>` + `<exec_result>` structural & arithmetic/digest verifier.
+ * Rejects malformed JSON, missing action fields, unbalanced expressions, orphan/unclosed `<exec_result>`
+ * tags, SHA-256 output mismatches, and wrong arithmetic `<exec_result>` values.
+ */
+export const defaultMoaExecVerifier: MoaExecVerifierFn = ({ content, execCalls }) => {
+  const execResults = extractTaggedBlocks(content, "exec_result")
+  for (const resBlk of execResults) {
+    if (resBlk === "__UNCLOSED__" || resBlk.length === 0) return false
+  }
+  if (execResults.length > execCalls.length) return false
+
+  for (let i = 0; i < execCalls.length; i++) {
+    const rawCall = execCalls[i]!
+    if (rawCall === "__UNCLOSED__" || rawCall.trim().length === 0) return false
+    const trimmed = rawCall.trim()
+    const pairedResult = execResults[i]
+
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(trimmed)
+      } catch {
+        return false
+      }
+      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return false
+      const rec = parsed as Record<string, unknown>
+      const actionVal =
+        rec["cmd"] ??
+        rec["command"] ??
+        rec["code"] ??
+        rec["expr"] ??
+        rec["expression"] ??
+        rec["tool"] ??
+        rec["name"] ??
+        rec["script"] ??
+        rec["op"]
+      if (typeof actionVal !== "string" || actionVal.trim().length === 0) return false
+      if (rec["args"] !== undefined && (typeof rec["args"] !== "object" || rec["args"] === null)) {
+        return false
+      }
+      if (
+        rec["arguments"] !== undefined &&
+        typeof rec["arguments"] !== "string" &&
+        (typeof rec["arguments"] !== "object" || rec["arguments"] === null)
+      ) {
+        return false
+      }
+      const exprStr =
+        typeof rec["expr"] === "string"
+          ? rec["expr"]
+          : typeof rec["expression"] === "string"
+            ? rec["expression"]
+            : null
+      const arithVal = exprStr !== null ? evaluateSafeArithmetic(exprStr) : null
+      if (exprStr !== null && SAFE_ARITH_RE.test(exprStr.trim()) && arithVal === null) {
+        return false
+      }
+      if (!verifyExecResultIntegrity(pairedResult, arithVal, rec["expected"])) return false
+      continue
+    }
+
+    if (!hasBalancedDelimiters(trimmed)) return false
+    const rawArith = evaluateSafeArithmetic(trimmed)
+    if (SAFE_ARITH_RE.test(trimmed) && rawArith === null) return false
+    if (!verifyExecResultIntegrity(pairedResult, rawArith, undefined)) return false
+  }
+
+  return true
+}
+
 export const verifyMoaCandidate = (input: {
   readonly content: string
   readonly toolCalls: ReadonlyArray<unknown>
@@ -220,8 +453,9 @@ export const verifyMoaCandidate = (input: {
       break
     }
   }
-  if (execExactOk && input.execVerifier !== undefined) {
-    execExactOk = input.execVerifier({ content: input.content, execCalls: execBlocks })
+  if (execExactOk) {
+    const verifier = input.execVerifier ?? defaultMoaExecVerifier
+    execExactOk = verifier({ content: input.content, execCalls: execBlocks })
   }
 
   return {
@@ -713,11 +947,78 @@ export const executeMeshMoaTurnEffect = Effect.fn("MeshMoa.executeTurn")(functio
     input.reducerCandidates.length > 0 ? input.reducerCandidates : fallbackReducers
   const primaryReducer = reducerPool[0]!
   const hedgeReducer = reducerPool.length > 1 ? reducerPool[1]! : null
-  const reducerBodyText = JSON.stringify(buildReducerPromptBody(input.upstreamBody, outcomes))
+  const reducerBaseBody = buildReducerPromptBody(input.upstreamBody, outcomes)
+  const reducerBodyText = JSON.stringify(
+    input.stream
+      ? { ...reducerBaseBody, stream: true, stream_options: { include_usage: true } }
+      : reducerBaseBody
+  )
   const hedgeDelayMs = Math.max(0, Math.trunc(input.hedgeDelayMs ?? MOA_DEFAULT_HEDGE_DELAY_MS))
 
   const runReducer = (target: SelectedFleetCandidate) =>
     Effect.gen(function*() {
+      if (input.stream) {
+        const headers: Record<string, string> = {
+          "content-type": "application/json",
+          accept: "text/event-stream, application/json",
+          "x-psionic-cache-salt": input.cacheSalt,
+          ...(input.extraHeaders ?? {}),
+          ...(target.backend.token.length > 0
+            ? { authorization: `Bearer ${target.backend.token}` }
+            : {})
+        }
+        const streamResOpt = yield* Effect.tryPromise({
+          try: () =>
+            target.plane === 3 && input.dispatchSwarmCandidate !== undefined
+              ? input.dispatchSwarmCandidate(target, {
+                  url: target.backend.chatCompletionsUrl,
+                  method: "POST",
+                  headers,
+                  bodyText: reducerBodyText,
+                  signal: input.signal,
+                  cacheSalt: input.cacheSalt,
+                  fetchImpl: input.fetchImpl
+                })
+              : input.fetchImpl(target.backend.chatCompletionsUrl, {
+                  method: "POST",
+                  headers,
+                  body: reducerBodyText,
+                  signal: input.signal
+                }),
+          catch: () => "fetch_failed" as const
+        }).pipe(Effect.option)
+
+        if (streamResOpt._tag === "None" || !streamResOpt.value.ok) {
+          return yield* new MeshMoaError({
+            status: 502,
+            code: "mesh_moa_reducer_failed",
+            message: `Reducer "${target.backend.id}" returned empty or error response.`
+          })
+        }
+        const rawRes = streamResOpt.value
+        const ctype = (rawRes.headers.get("content-type") ?? "").toLowerCase()
+        if (ctype.includes("text/event-stream") && rawRes.body !== null) {
+          return {
+            target,
+            liveBody: rawRes.body,
+            parsed: null
+          }
+        }
+        const text = yield* Effect.tryPromise({
+          try: () => rawRes.text(),
+          catch: () => "read_failed" as const
+        }).pipe(Effect.orElseSucceed(() => ""))
+        const parsed = parseCompletionJson(text)
+        if (!parsed.ok) {
+          return yield* new MeshMoaError({
+            status: 502,
+            code: "mesh_moa_reducer_invalid",
+            message: `Reducer "${target.backend.id}" returned unparseable completion.`
+          })
+        }
+        return { target, liveBody: null, parsed }
+      }
+
       const res = yield* dispatchSingleCandidateEffect({
         candidate: target,
         bodyText: reducerBodyText,
@@ -742,7 +1043,7 @@ export const executeMeshMoaTurnEffect = Effect.fn("MeshMoa.executeTurn")(functio
           message: `Reducer "${target.backend.id}" returned unparseable completion.`
         })
       }
-      return { target, parsed }
+      return { target, liveBody: null, parsed }
     })
 
   const reducerOutcome =
@@ -757,24 +1058,46 @@ export const executeMeshMoaTurnEffect = Effect.fn("MeshMoa.executeTurn")(functio
 
   const finishedMs = yield* Clock.currentTimeMillis
   if (reducerOutcome._tag === "Some") {
-    const { target, parsed } = reducerOutcome.value
-    return {
-      arbiter: "reducer" as const,
-      fanoutCount: targets.length,
-      agreeCount: decision.agreeCount,
-      quorum: decision.quorum,
-      winnerBackendId: target.backend.id,
-      reducerBackendId: target.backend.id,
-      servedTier: target.servedTier,
-      teeHeaderValue: target.teeHeaderValue,
-      content: parsed.content,
-      toolCalls: parsed.toolCalls,
-      finishReason: parsed.finishReason,
-      usage: sumUsage([...outcomes.map((o) => o.usage), parsed.usage]),
-      elapsedMs: Math.max(0, finishedMs - startedMs),
-      candidateLatenciesMs: outcomes.map((o) => o.latencyMs),
-      model: input.modelId
-    } satisfies MeshMoaExecutionResult
+    const { target, liveBody, parsed } = reducerOutcome.value
+    if (liveBody !== null) {
+      return {
+        arbiter: "reducer" as const,
+        fanoutCount: targets.length,
+        agreeCount: decision.agreeCount,
+        quorum: decision.quorum,
+        winnerBackendId: target.backend.id,
+        reducerBackendId: target.backend.id,
+        servedTier: target.servedTier,
+        teeHeaderValue: target.teeHeaderValue,
+        content: "",
+        toolCalls: [],
+        finishReason: "stop",
+        usage: sumUsage(outcomes.map((o) => o.usage)),
+        elapsedMs: Math.max(0, finishedMs - startedMs),
+        candidateLatenciesMs: outcomes.map((o) => o.latencyMs),
+        model: input.modelId,
+        liveReducerBody: liveBody
+      } satisfies MeshMoaExecutionResult
+    }
+    if (parsed !== null) {
+      return {
+        arbiter: "reducer" as const,
+        fanoutCount: targets.length,
+        agreeCount: decision.agreeCount,
+        quorum: decision.quorum,
+        winnerBackendId: target.backend.id,
+        reducerBackendId: target.backend.id,
+        servedTier: target.servedTier,
+        teeHeaderValue: target.teeHeaderValue,
+        content: parsed.content,
+        toolCalls: parsed.toolCalls,
+        finishReason: parsed.finishReason,
+        usage: sumUsage([...outcomes.map((o) => o.usage), parsed.usage]),
+        elapsedMs: Math.max(0, finishedMs - startedMs),
+        candidateLatenciesMs: outcomes.map((o) => o.latencyMs),
+        model: input.modelId
+      } satisfies MeshMoaExecutionResult
+    }
   }
 
   // If both hedged reducers failed, return the highest-scored valid candidate rather than dropping the turn
@@ -845,28 +1168,155 @@ export const buildMoaCompletionJsonPayload = (
   }
 })
 
+export const splitMoaConsensusIntoTokenDeltas = (content: string): ReadonlyArray<string> => {
+  if (content.length === 0) return []
+  const wordPieces = content.match(/\S+\s*|\s+/g) ?? [content]
+  if (wordPieces.length === 1 && content.length >= 4) {
+    const mid = Math.ceil(content.length / 2)
+    return [content.slice(0, mid), content.slice(mid)]
+  }
+  const maxChunks = 64
+  if (wordPieces.length <= maxChunks) return wordPieces
+  const groupSize = Math.ceil(wordPieces.length / maxChunks)
+  const grouped: Array<string> = []
+  for (let i = 0; i < wordPieces.length; i += groupSize) {
+    grouped.push(wordPieces.slice(i, i + groupSize).join(""))
+  }
+  return grouped
+}
+
 export const buildMoaSseByteStream = (input: {
   readonly result: MeshMoaExecutionResult
   readonly completionId: string
   readonly timingHeader: string
+  readonly onSettledUsage?: ((usage: ParsedInferenceUsage | null) => Effect.Effect<void>) | undefined
 }): Stream.Stream<Uint8Array> => {
   const encoder = new TextEncoder()
-  const deltaPayload = JSON.stringify({
-    id: input.completionId,
-    object: "chat.completion.chunk",
-    model: input.result.model,
-    choices: [
-      {
-        index: 0,
-        delta: {
-          role: "assistant",
-          content: input.result.content,
-          ...(input.result.toolCalls.length > 0 ? { tool_calls: input.result.toolCalls } : {})
-        },
-        finish_reason: null
-      }
-    ]
-  })
+
+  if (input.result.liveReducerBody) {
+    const liveBody = input.result.liveReducerBody
+    return Stream.callback<Uint8Array>((queue) =>
+      Effect.gen(function*() {
+        const reader = liveBody.getReader()
+        const decoder = new TextDecoder()
+        let active = true
+        let carry = ""
+        let reducerUsage: ParsedInferenceUsage | null = null
+
+        yield* Effect.addFinalizer(() =>
+          Effect.gen(function*() {
+            active = false
+            yield* Effect.tryPromise(() => reader.cancel()).pipe(Effect.ignore)
+          })
+        )
+
+        const processLines = (lines: ReadonlyArray<string>): string => {
+          let out = ""
+          for (const rawLine of lines) {
+            const trimmed = rawLine.trim()
+            if (trimmed === "data: [DONE]" || trimmed === "data:[DONE]") {
+              continue
+            }
+            if (trimmed.startsWith("data:")) {
+              const payload = trimmed.slice(5).trim()
+              if (payload.includes("usage")) {
+                const parsedUsage = extractUsageFromJsonBody(payload)
+                if (parsedUsage) reducerUsage = parsedUsage
+              }
+            }
+            out += `${rawLine}\n`
+          }
+          return out
+        }
+
+        yield* Effect.forkScoped(
+          Effect.gen(function*() {
+            while (active) {
+              const readRes = yield* Effect.tryPromise(() => reader.read())
+              if (!active || readRes.done) break
+              if (readRes.value && readRes.value.byteLength > 0) {
+                carry += decoder.decode(readRes.value, { stream: true })
+                const lines = carry.split("\n")
+                carry = lines.pop() ?? ""
+                const forwarded = processLines(lines)
+                if (forwarded.length > 0) {
+                  yield* Queue.offer(queue, encoder.encode(forwarded))
+                }
+              }
+            }
+            if (active) {
+              const tail = decoder.decode()
+              if (tail.length > 0) carry += tail
+              if (carry.trim().length > 0) {
+                const tailOut = processLines(carry.split("\n"))
+                if (tailOut.length > 0) {
+                  yield* Queue.offer(queue, encoder.encode(`${tailOut}\n`))
+                }
+              }
+              yield* Queue.offer(
+                queue,
+                encoder.encode(`: oa-timing ${input.timingHeader}\n\ndata: [DONE]\n\n`)
+              ).pipe(Effect.ignore)
+            }
+          }).pipe(
+            Effect.ignore,
+            Effect.ensuring(
+              Effect.gen(function*() {
+                const mergedUsage = sumUsage([input.result.usage, reducerUsage])
+                if (input.onSettledUsage) {
+                  yield* input.onSettledUsage(mergedUsage).pipe(Effect.ignore)
+                }
+                yield* Queue.end(queue).pipe(Effect.ignore)
+              })
+            )
+          )
+        )
+      })
+    )
+  }
+
+  const pieces = splitMoaConsensusIntoTokenDeltas(input.result.content)
+  const chunks: Array<Uint8Array> = []
+
+  if (pieces.length === 0) {
+    const emptyDelta = JSON.stringify({
+      id: input.completionId,
+      object: "chat.completion.chunk",
+      model: input.result.model,
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            content: "",
+            ...(input.result.toolCalls.length > 0 ? { tool_calls: input.result.toolCalls } : {})
+          },
+          finish_reason: null
+        }
+      ]
+    })
+    chunks.push(encoder.encode(`data: ${emptyDelta}\n\n`))
+  } else {
+    for (let idx = 0; idx < pieces.length; idx++) {
+      const piece = pieces[idx]!
+      const deltaObj: Record<string, unknown> =
+        idx === 0
+          ? {
+              role: "assistant",
+              content: piece,
+              ...(input.result.toolCalls.length > 0 ? { tool_calls: input.result.toolCalls } : {})
+            }
+          : { content: piece }
+      const chunkPayload = JSON.stringify({
+        id: input.completionId,
+        object: "chat.completion.chunk",
+        model: input.result.model,
+        choices: [{ index: 0, delta: deltaObj, finish_reason: null }]
+      })
+      chunks.push(encoder.encode(`data: ${chunkPayload}\n\n`))
+    }
+  }
+
   const finalPayload = JSON.stringify({
     id: input.completionId,
     object: "chat.completion.chunk",
@@ -883,11 +1333,14 @@ export const buildMoaSseByteStream = (input: {
         }
       : {})
   })
-  const chunks = [
-    encoder.encode(`data: ${deltaPayload}\n\n`),
-    encoder.encode(`data: ${finalPayload}\n\n`),
-    encoder.encode(`: oa-timing ${input.timingHeader}\n\n`),
-    encoder.encode("data: [DONE]\n\n")
-  ]
-  return Stream.fromIterable(chunks)
+  chunks.push(encoder.encode(`data: ${finalPayload}\n\n`))
+  chunks.push(encoder.encode(`: oa-timing ${input.timingHeader}\n\n`))
+  chunks.push(encoder.encode("data: [DONE]\n\n"))
+
+  const baseStream = Stream.fromIterable(chunks)
+  if (!input.onSettledUsage) return baseStream
+  const settleFn = input.onSettledUsage
+  return baseStream.pipe(
+    Stream.ensuring(settleFn(input.result.usage).pipe(Effect.ignore))
+  )
 }

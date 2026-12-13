@@ -87,14 +87,21 @@ export async function applyInferenceTargetForRuntime(
   conversationId?: string
 ): Promise<AgentQRoutingSnapshot> {
   const clean = target.trim() || "local"
+  const convKey = conversationId?.trim() || rt.engine.getActiveConversationId() || "__default__"
+  const sid = rt.engine.resolveSessionIdForConversation(convKey) ?? convKey
   if (conversationId && conversationId.trim().length > 0) {
-    const sid = rt.engine.resolveSessionIdForConversation(conversationId) ?? conversationId.trim()
     rt.agentQSplitRouter?.setSessionInferenceTarget(sid, clean)
   }
   rt.prefs = rt.store.savePrefs({ agentQInferenceTarget: clean })
   if (clean === "local") {
     rt.agentQSplitRouter?.disconnectCloudGpu(conversationId)
     rt.qwen4TelemetryHub.setRemoteInferenceRoute({ location: "local" })
+  }
+  if (rt.agentQSplitRouter) {
+    const binding = await rt.agentQSplitRouter.switchConversationInferenceTarget(convKey, clean, {
+      sessionId: sid
+    })
+    rt.engine.setConversationSplitBinding(convKey, binding)
   }
   rt.windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
   const snapshot = buildRoutingSnapshotForRuntime(rt, conversationId)
@@ -110,14 +117,35 @@ export async function applyExecutionTargetForRuntime(
 ): Promise<AgentQRoutingSnapshot> {
   const clean = target.trim() || "local"
   const convKey = conversationId?.trim() || rt.engine.getActiveConversationId() || "__default__"
+  const sid = rt.engine.resolveSessionIdForConversation(convKey) ?? convKey
   if (clean === "local") {
     const prev = activeRemoteWorldsByKey.get(convKey)
     if (prev) {
       prev.close()
       activeRemoteWorldsByKey.delete(convKey)
     }
+    const localCwd = cwd?.trim() || rt.activeCwd
     rt.agentQSplitRouter?.setSessionExecutionTarget(convKey, "local")
-    await rt.engine.bindConversationRemoteExecution(convKey, null, { probeOnSwitch: false })
+    if (rt.agentQSplitRouter) {
+      const switched = await rt.agentQSplitRouter.switchConversationExecutionTarget(
+        convKey,
+        { kind: "local", cwd: localCwd, sandbox: "host" },
+        { sessionId: sid }
+      )
+      rt.engine.setConversationSplitBinding(convKey, switched.binding)
+      await rt.engine.bindConversationRemoteExecution(convKey, null, {
+        probeOnSwitch: false,
+        emitContextDelta: false
+      })
+      const delta =
+        rt.agentQSplitRouter.bindingManager.consumePendingContextDelta(convKey) ??
+        switched.contextDelta
+      if (delta) {
+        rt.engine.queueConversationContextNote(convKey, delta)
+      }
+    } else {
+      await rt.engine.bindConversationRemoteExecution(convKey, null, { probeOnSwitch: false })
+    }
     if (cwd && cwd.trim().length > 0) {
       rt.engine.setCwd(cwd.trim())
     }
@@ -137,23 +165,70 @@ export async function applyExecutionTargetForRuntime(
       throw new Error(`Connected execution host "${clean}" is not reachable on Tailscale.`)
     }
     const remoteCwd = cwd?.trim() || match?.workspaceRoots?.[0] || "/home"
+    const hostId = match?.hostId ?? hostIp
+    const hostLabel = match?.hostLabel ?? clean
     const prev = activeRemoteWorldsByKey.get(convKey)
-    if (prev) prev.close()
-    const bundle = makeRemoteHostExecutionWorld({
-      hostIp,
-      port: DEFAULT_HOST_TAILNET_RPC_PORT,
-      hostLabel: match?.hostLabel ?? clean,
-      rootCwd: remoteCwd
-    })
-    activeRemoteWorldsByKey.set(convKey, bundle)
-    rt.agentQSplitRouter?.setSessionExecutionTarget(convKey, match?.hostLabel ?? clean)
-    await rt.engine.bindConversationRemoteExecution(convKey, {
-      hostId: match?.hostId ?? hostIp,
-      hostLabel: match?.hostLabel ?? clean,
-      cwd: remoteCwd,
-      bundle
-    })
-    rt.prefs = rt.store.savePrefs({ agentQExecutionTarget: match?.hostLabel ?? clean })
+    if (prev) {
+      prev.close()
+      activeRemoteWorldsByKey.delete(convKey)
+    }
+    rt.agentQSplitRouter?.setSessionExecutionTarget(convKey, hostLabel)
+    if (rt.agentQSplitRouter) {
+      const switched = await rt.agentQSplitRouter.switchConversationExecutionTarget(
+        convKey,
+        {
+          kind: "connected_host",
+          hostId,
+          hostLabel,
+          cwd: remoteCwd,
+          sandbox: "host"
+        },
+        { hostIp, sessionId: sid }
+      )
+      rt.engine.setConversationSplitBinding(convKey, switched.binding)
+      const bundle =
+        switched.bundle ??
+        makeRemoteHostExecutionWorld({
+          hostIp,
+          port: DEFAULT_HOST_TAILNET_RPC_PORT,
+          hostLabel,
+          rootCwd: remoteCwd
+        })
+      if (!switched.bundle) {
+        activeRemoteWorldsByKey.set(convKey, bundle)
+      }
+      await rt.engine.bindConversationRemoteExecution(
+        convKey,
+        {
+          hostId,
+          hostLabel,
+          cwd: remoteCwd,
+          bundle
+        },
+        { probeOnSwitch: false, emitContextDelta: false }
+      )
+      const delta =
+        rt.agentQSplitRouter.bindingManager.consumePendingContextDelta(convKey) ??
+        switched.contextDelta
+      if (delta) {
+        rt.engine.queueConversationContextNote(convKey, delta)
+      }
+    } else {
+      const bundle = makeRemoteHostExecutionWorld({
+        hostIp,
+        port: DEFAULT_HOST_TAILNET_RPC_PORT,
+        hostLabel,
+        rootCwd: remoteCwd
+      })
+      activeRemoteWorldsByKey.set(convKey, bundle)
+      await rt.engine.bindConversationRemoteExecution(convKey, {
+        hostId,
+        hostLabel,
+        cwd: remoteCwd,
+        bundle
+      })
+    }
+    rt.prefs = rt.store.savePrefs({ agentQExecutionTarget: hostLabel })
   }
   rt.windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: rt.prefs })
   const snapshot = buildRoutingSnapshotForRuntime(rt, conversationId)
@@ -288,8 +363,18 @@ export async function handleSplitRoutingIdeInvoke(
         if (cur && (cur.hostId === match?.hostId || cur.hostLabel === label)) {
           bundle.close()
           activeRemoteWorldsByKey.delete(k)
+          rt.agentQSplitRouter?.bindingManager.disposeSession(k)
           await rt.engine.bindConversationRemoteExecution(k, null, { probeOnSwitch: false })
         }
+      }
+    }
+    if (conversationId) {
+      const bound = rt.agentQSplitRouter?.bindingManager.getBinding(conversationId)
+      if (
+        bound?.execution.kind === "connected_host" &&
+        (bound.execution.hostId === match?.hostId || bound.execution.hostLabel === label)
+      ) {
+        await applyExecutionTargetForRuntime(rt, "local", rt.activeCwd, conversationId)
       }
     }
     const currentInf = rt.prefs.agentQInferenceTarget ?? "local"
@@ -371,6 +456,14 @@ export async function executeSplitSlashCommandInDesktop(
         const summary = await splitRouter.connectCloudTunnelInvite(inferCmd.invite, {
           ...(input.conversationId ? { sessionId: input.conversationId } : {})
         })
+        const convIdForCloud =
+          input.conversationId?.trim() || rt.engine.getActiveConversationId() || "__default__"
+        const cloudBinding = await splitRouter.switchConversationInferenceTarget(
+          convIdForCloud,
+          `${summary.kind}:${summary.hostLabel}`,
+          { sessionId: input.conversationId }
+        )
+        rt.engine.setConversationSplitBinding(convIdForCloud, cloudBinding)
         const attLine =
           summary.attestationKind !== "none"
             ? `\n- **Confidential Attestation:** \`${summary.attestationKind}\` verified`

@@ -7,6 +7,8 @@
 #load "pylon-executor.coax";
 #load "pylon-settle.coax";
 #load "pylon-onboard.coax";
+#load "pylon-train.coax";
+#load "pylon-wakeup.coax";
 
 pylon_usage :: () {
   print("%\n", "Pylon (sells this computer's compute):");
@@ -28,6 +30,8 @@ pylon_usage :: () {
   print("%\n", "  pylon validate [--auto] [--relay URL] [--device REF]            replay receipts & emit signed verdict + NIP-32 1985 label");
   print("%\n", "  pylon settle [--relay URL] [--network NET] [--ledger DIR] [--armed] [--wallet-bridge dry-run|spark-helper|desktop-rpc] [--publish-pool]");
   print("%\n", "  pylon pool-feed [--ledger DIR] [--pool NAME] [--relay URL] [--publish]");
+  print("%\n", "  pylon train [--mode outer|worker] [--parent PEFT] [--worker PEFT ...] [--json]  DiLoCo W5 outer step or cohort worker submission");
+  print("%\n", "  pylon watch-wakeup [--relay URL] [--timeout-ms N] [--once] [--announce-url URL]  subscribe to kind:31991 wakeup beacons");
   print("%\n", "");
 }
 
@@ -86,9 +90,8 @@ pylon_status :: (a: [] Args, r: [] Rep) -> int {
   state := pylon_state(model, st[..]);
   rep_str(r, "model", model);
   rep_str(r, "state", state);
-  hb_l: [1024] u8; ldef: [1200] u8;
   rep_int(r, "modules_installed", po_count_modules());
-  rep_int(r, "real_settled_sats", po_read_settled_sats(fs_join(pylon_home(hb_l[..]), "ledger", ldef[..])));
+  rep_int(r, "real_settled_sats", po_read_default_settled_sats());
   if fs_kind(state) != FS_DIR { rep_bool(r, "running", false); rep_bool(r, "online", false); return rep_done(r, EXIT_OK); }
   pid := join_pid(model);
   rep_bool(r, "running", pid > 0);
@@ -221,6 +224,8 @@ pylon_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "validate" { return pylon_validate_main(a, r, profile); }
   if verb == "settle" { return pylon_settle_main(a, r, profile); }
   if verb == "pool-feed" { return pylon_pool_feed_main(a, r, profile); }
+  if verb == "train" { return pylon_train(a, r); }
+  if verb == "watch-wakeup" { return pylon_watch_wakeup(a, r, profile); }
   if verb == "start" { return pylon_start(a, r, profile); }
   if verb == "claim" { return pylon_claim(a, r, profile, true); }
   if verb == "unclaim" { return pylon_claim(a, r, profile, false); }
@@ -231,7 +236,7 @@ pylon_main :: (a: [] Args, r: [] Rep, profile: string, verb: string) -> int {
   if verb == "status" || verb == "" { return pylon_status(a, r); }
   if verb == "stop" { return pylon_stop(a, r); }
   if verb == "logs" { return pylon_logs(a, r); }
-  return fail(r, EXIT_USAGE, "pylon: onboard, verify-relay, start, status, routes, sync-model, earn-status, stop, logs, claim, unclaim, list, executor, validate, settle or pool-feed (openagents help)");
+  return fail(r, EXIT_USAGE, "pylon: onboard, verify-relay, start, status, routes, sync-model, earn-status, train, watch-wakeup, stop, logs, claim, unclaim, list, executor, validate, settle or pool-feed (openagents help)");
 }
 
 // ---- links, claims and the network's Pylons ----------------------------------

@@ -16,7 +16,21 @@ const PRODUCTION_RENDERER_CSP_META = buildDesktopRendererCsp({ forMeta: true })
 
 const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 const webDir = path.resolve(dir, "../web")
+const repoRoot = path.resolve(dir, "../..")
 process.chdir(dir)
+
+// 0. Ensure dist-exporting workspace packages are built on clean clones/worktrees before Rolldown bundles Desktop.
+const pnpmCmd = process.platform === "win32" ? "pnpm.cmd" : "pnpm"
+for (const [pkgName, markerRel] of [
+  ["effect-3d", path.join("dist", "sim.js")],
+  ["effect-acp", path.join("dist", "index.js")],
+  ["voice", path.join("dist", "index.js")]
+] as const) {
+  const pkgDir = path.join(repoRoot, "packages", pkgName)
+  if (existsSync(path.join(pkgDir, "package.json")) && !existsSync(path.join(pkgDir, markerRel))) {
+    execFileSync(pnpmCmd, ["--dir", pkgDir, "build"], { stdio: "inherit" })
+  }
+}
 
 // 1. Build Electron main + preload bundles via electron-vite (no duplicate Vite/Tailwind renderer build).
 const bin = path.join(dir, "node_modules", "electron-vite", "bin", "electron-vite.js")
@@ -31,8 +45,6 @@ const channel =
 const version = resolveDesktopVersion(dir)
 const commit = resolveGitCommitSha(dir)
 const isDevBuild = resolveIsDevBuild({ channel, command: "build", cwd: dir })
-
-const repoRoot = path.resolve(dir, "../..")
 const vpBinName = process.platform === "win32" ? "vp.cmd" : "vp"
 const vpCandidates = [
   path.join(webDir, "node_modules", ".bin", vpBinName),

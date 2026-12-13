@@ -39,8 +39,10 @@ import {
   rewriteVertexThoughtSseLine
 } from "@openagentsinc/shared/vertex-thoughts.ts"
 import { resolveRequestOrigin } from "../../mcp/OAuthServer.ts"
+import { generateNostrKeypair } from "@openagentsinc/shared/swarm-xp.ts"
 import { Auth, AuthError, type AuthPrincipal } from "../Auth.ts"
 import { CompanyAlignmentLoraService } from "../CompanyAlignmentLoraService.ts"
+import { ConvexAdminClient, type ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import {
@@ -60,6 +62,7 @@ import {
   injectPlaneIntoOaTiming,
   isFlushableTrailingSseLine,
   isTerminalSseDataPayload,
+  meshTierToOaciAtLevel,
   performPsionicFleetFetch,
   performUpstreamFetch,
   resetInferenceTokenCacheForTests,
@@ -67,15 +70,33 @@ import {
   resolveInferenceUpstreamUrls,
   type DispatchSwarmCandidateFn,
   type FleetModelFamily,
-  type ParsedInferenceUsage
+  type ParsedInferenceUsage,
+  type SwarmAuditEnvelope
 } from "../lib/inferenceUpstreamDispatch.ts"
 import {
   buildMoaCompletionJsonPayload,
   buildMoaSseByteStream,
+  defaultMoaExecVerifier,
   executeMeshMoaTurnEffect,
   formatMoaOaTimingHeader,
   type MoaExecVerifierFn
 } from "../lib/meshMoaCoordinator.ts"
+import {
+  makeNostrRelayPublisher,
+  type NostrRelayPublisherApi
+} from "../lib/nostrRelayPublisher.ts"
+import {
+  createOaciSwarmDispatcher,
+  type OaciSwarmDispatcher
+} from "../lib/oaciSwarmDispatch.ts"
+import {
+  buildModeS2SplitDispatchOverlay,
+  buildPrometheusEndpointsFromFleetBackends,
+  executePlane3PostTurnSettlementEffect,
+  makeWakeupBeaconPublisher,
+  type SwarmIr7CheckerFn
+} from "../lib/swarmTurnSettlementHook.ts"
+import { SwarmXpRewardsService } from "../SwarmXpRewardsService.ts"
 import {
   buildFleetBackendsFromEnv,
   computePrefixAffinityKey,
@@ -523,7 +544,7 @@ const resolveModelDescriptor = (input: {
       maxCtxTokens: baseSpec?.maxCtxTokens ?? FLEET_GPU_MAX_CTX_TOKENS,
       maxOutputTokens: 16_384,
       isFreeTier: false,
-      forceZdr: true,
+      forceZdr: isConfidentialPsionicModel(ckpt.baseModel),
       supportsVision: baseSpec?.supportsVision ?? false,
       checkpoint: ckpt
     }
@@ -1014,7 +1035,10 @@ export const normalizeCompletionsRequestBody = (
       effectiveMinTier: parsedSelector.value.effectiveMinTier,
       minAtLevel: parsedSelector.value.minAtLevel,
       explicitSwarmMode: parsedSelector.value.explicitSwarmMode,
-      requireZdr: true,
+      requireZdr:
+        isConfidentialPsionicModel(resolved.canonicalModel) ||
+        rec["zdr"] === true ||
+        extraBodyRec?.["zdr"] === true,
       ...(requestedLoraId !== undefined ? { requestedLoraId } : {}),
       ...(requestedPriority !== undefined ? { requestedPriority } : {})
     }
@@ -1038,6 +1062,11 @@ export interface InferenceRoutesOptions {
   readonly fetchImpl?: typeof fetch | undefined
   readonly pooledClient?: PooledUpstreamClient | undefined
   readonly fleetRouter?: OaFleetRouter | undefined
+  readonly oaciDispatcher?: OaciSwarmDispatcher | undefined
+  readonly nostrPublisher?: NostrRelayPublisherApi | undefined
+  readonly convexAdmin?: ConvexAdminClientApi | null | undefined
+  readonly ir7Checker?: SwarmIr7CheckerFn | undefined
+  readonly validatorAccountId?: string | undefined
   readonly tcoWakeupController?: FleetTcoWakeupControllerApi | undefined
   readonly checkpointRegistry?: PlaygroundCheckpointRegistry | undefined
   readonly freeTierRateLimiter?: FreeTierRateLimiter | undefined
@@ -1063,6 +1092,15 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
       const meshServiceOpt = yield* Effect.serviceOption(MeshService)
       const meshService = meshServiceOpt._tag === "Some" ? meshServiceOpt.value : null
+      const swarmXpOpt = yield* Effect.serviceOption(SwarmXpRewardsService)
+      const swarmXp = swarmXpOpt._tag === "Some" ? swarmXpOpt.value : null
+      const convexAdminOpt = yield* Effect.serviceOption(ConvexAdminClient)
+      const convexAdmin =
+        options?.convexAdmin !== undefined
+          ? options.convexAdmin
+          : convexAdminOpt._tag === "Some"
+            ? convexAdminOpt.value
+            : null
       const desktopHostHubOpt = yield* Effect.serviceOption(DesktopHostHub)
       const desktopHostHub = desktopHostHubOpt._tag === "Some" ? desktopHostHubOpt.value : null
       const companyAlignmentOpt = yield* Effect.serviceOption(CompanyAlignmentLoraService)
@@ -1071,10 +1109,26 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
       const tcoWakeupOpt = yield* Effect.serviceOption(FleetTcoWakeupController)
 
       const env = options?.env ?? process.env
+      const hostedCloud = env["VERCEL"] === "1"
       const pooledClient = options?.pooledClient ?? getSharedUpstreamClient(env)
       const fetchImpl = options?.fetchImpl ?? pooledClient.fetch
       const fleetRouter =
         options?.fleetRouter ?? new OaFleetRouter({ backends: buildFleetBackendsFromEnv(env) })
+      const oaciDispatcher =
+        options?.oaciDispatcher ?? createOaciSwarmDispatcher({ fetchImpl })
+      const nostrPublisher =
+        options?.nostrPublisher ?? (yield* makeNostrRelayPublisher())
+      const rawCheckerPriv = (env["OA_SWARM_CHECKER_PRIVKEY"] ?? "").trim().toLowerCase()
+      const gatewayCheckerPrivkey = /^[0-9a-f]{64}$/.test(rawCheckerPriv)
+        ? rawCheckerPriv
+        : generateNostrKeypair().privateKeyHex
+      const checkerAuditUrl = (env["OA_PYLON_CHECKER_AUDIT_URL"] ?? "").trim() || undefined
+      const validatorAccountId =
+        options?.validatorAccountId ??
+        ((env["OA_SWARM_VALIDATOR_ACCOUNT_ID"] ?? "").trim() || undefined)
+      const prometheusEndpoints = buildPrometheusEndpointsFromFleetBackends(
+        fleetRouter.getBackends()
+      )
       const tcoWakeupController: FleetTcoWakeupControllerApi =
         options?.tcoWakeupController ??
         (tcoWakeupOpt._tag === "Some"
@@ -1083,10 +1137,22 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               modelMerkleRoot:
                 (env["OA_FLEET_MODEL_MERKLE_ROOT"] ?? "").trim() || "psionic-qwen4-v15-canonical",
               fetchImpl,
-              creditLedger
+              creditLedger,
+              prometheusEndpoints,
+              publishBeacon: makeWakeupBeaconPublisher(nostrPublisher),
+              ...(convexAdmin ? { convexAdmin } : {})
             }))
+      const initialWakeupStatus = yield* tcoWakeupController
+        .getWebStatusSnapshot()
+        .pipe(Effect.option)
+      if (initialWakeupStatus._tag === "Some") {
+        fleetRouter.setTpuOverflowPct(
+          initialWakeupStatus.value.overflowControl.recommendedTpuOverflowPct
+        )
+      }
       const checkpointRegistry =
-        options?.checkpointRegistry ?? new PlaygroundCheckpointRegistry()
+        options?.checkpointRegistry ??
+        new PlaygroundCheckpointRegistry(undefined, convexAdmin ? { convexAdmin } : undefined)
       const rawFreeLimitEnv = Number(env["OA_PLAYGROUND_FREE_TIER_RPM"])
       const freeTierRateLimiter =
         options?.freeTierRateLimiter ??
@@ -1097,8 +1163,10 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               ? Math.trunc(rawFreeLimitEnv)
               : undefined)
         })
-      if (options?.enableFleetHealthPolling === true && fleetRouter.getBackends().length > 0) {
-        yield* fleetRouter.startHealthPollFiber(fetchImpl, options.fleetHealthPollIntervalMs)
+      const shouldPollFleetHealth =
+        options?.enableFleetHealthPolling ?? (fleetRouter.getBackends().length > 0)
+      if (shouldPollFleetHealth && fleetRouter.getBackends().length > 0) {
+        yield* fleetRouter.startHealthPollIfScoped(fetchImpl, options?.fleetHealthPollIntervalMs)
       }
       const maxDecodedBytes = options?.maxDecodedBytes ?? MAX_INFERENCE_DECODED_BYTES
       const rawKeepaliveEnv = Number(env["OA_INFERENCE_SSE_KEEPALIVE_MS"])
@@ -1288,6 +1356,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               : undefined
 
           const checkpointOrgId = resolveCheckpointOrgId(principal, billingTeamId ?? requestedTeamId)
+          yield* checkpointRegistry.hydrateForOrgEffect(checkpointOrgId)
           const extraCheckpoints = yield* loadCompanyAlignmentCheckpoints(checkpointOrgId)
 
           const normalized = normalizeInferenceRequestBody(parsedJson, {
@@ -1364,7 +1433,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           let dynamicSwarmPylons: ReadonlyArray<FleetPylonSwarmCandidate> = []
           if (meshService !== null) {
             const snap = yield* meshService.listRoutingCandidates(principal.accountId, {
-              targetPrivateHostId
+              targetPrivateHostId,
+              hostedCloud
             })
             dynamicOwnedNodes = snap.ownedNodes
             dynamicSwarmPylons = snap.swarmPylons
@@ -1372,7 +1442,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             const hostsRes = yield* desktopHostHub
               .listHosts(principal.accountId)
               .pipe(Effect.orElseSucceed(() => ({ hosts: [], audit: [] })))
-            dynamicOwnedNodes = projectOwnedHostCandidates(hostsRes.hosts, principal.accountId)
+            dynamicOwnedNodes = projectOwnedHostCandidates(hostsRes.hosts, principal.accountId, {
+              hostedCloud
+            })
           }
 
           const isMeshEndpoint = expectedUrl.includes("/api/mesh/")
@@ -1534,6 +1606,13 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             ownedNodes: dynamicOwnedNodes,
             swarmPylons: dynamicSwarmPylons
           }
+          if (isPsionicRoute && fleetRouter.getBackends().length > 0) {
+            yield* fleetRouter.ensureFreshHealth(fetchImpl, {
+              maxStaleMs: 15_000,
+              timeoutMs: 1_500,
+              convexAdmin
+            })
+          }
           const fleetPlan = isPsionicRoute ? fleetRouter.selectRoutePlan(fleetSelectInput) : null
 
           if (isPsionicRoute && fleetPlan && !fleetPlan.ok) {
@@ -1592,6 +1671,48 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               return true
             })
 
+            let capturedMoaEnvelope: SwarmAuditEnvelope | null = null
+            const defaultMoaSwarmDispatch: DispatchSwarmCandidateFn = async (cand, reqInit) => {
+              const candKeysUrl = cand.backend.oaciKeysUrl ?? cand.backend.pylonMeta?.oaciKeysUrl
+              const oaciActive =
+                candKeysUrl !== undefined ||
+                cand.backend.oaciEnabled === true ||
+                cand.backend.pylonMeta?.oaciEnabled === true ||
+                cand.backend.chatCompletionsUrl.includes("/v1/oaci/")
+              if (!oaciActive) {
+                return reqInit.fetchImpl(reqInit.url, {
+                  method: reqInit.method,
+                  headers: reqInit.headers,
+                  body: reqInit.bodyText,
+                  signal: reqInit.signal
+                })
+              }
+              return oaciDispatcher.dispatch({
+                candidate: {
+                  backend: {
+                    id: cand.backend.id,
+                    chatCompletionsUrl: reqInit.url,
+                    ...(candKeysUrl !== undefined ? { oaciKeysUrl: candKeysUrl } : {}),
+                    token: cand.backend.token
+                  },
+                  ...(cand.backend.pylonMeta?.modelMerkleRoot
+                    ? { expectedModelMerkleRoot: cand.backend.pylonMeta.modelMerkleRoot }
+                    : {}),
+                  ...(cand.backend.pylonMeta?.loraSha256 !== undefined
+                    ? { expectedLoraSha256: cand.backend.pylonMeta.loraSha256 }
+                    : {})
+                },
+                bodyText: reqInit.bodyText,
+                requestedMinTier: meshTierToOaciAtLevel(normalized.value.effectiveMinTier),
+                zdrRequired: requireZdr,
+                onSwarmTurnCompleted: (env) => {
+                  capturedMoaEnvelope = env
+                },
+                signal: reqInit.signal,
+                fetchImpl: reqInit.fetchImpl
+              })
+            }
+
             const moaOutcome = yield* executeMeshMoaTurnEffect({
               fanoutCandidates: fleetPlan.candidates,
               reducerCandidates,
@@ -1604,8 +1725,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               signal: controller.signal,
               cacheSalt: psionicCacheSalt,
               ...(isPlaygroundZdr ? { extraHeaders: { "x-oa-playground-zdr": "1" } } : {}),
-              dispatchSwarmCandidate: options?.dispatchSwarmCandidate,
-              execVerifier: options?.moaExecVerifier
+              dispatchSwarmCandidate: options?.dispatchSwarmCandidate ?? defaultMoaSwarmDispatch,
+              execVerifier: options?.moaExecVerifier ?? defaultMoaExecVerifier
             }).pipe(Effect.result)
 
             if (moaOutcome._tag === "Failure") {
@@ -1630,35 +1751,75 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               )
             }
 
-            if (meterCredits && !isFreeTier && creditLedger && moaRes.usage) {
-              const costMicros = computeInferenceCostMicros({
-                model: normalized.value.model,
-                inputTokens: moaRes.usage.inputTokens,
-                outputTokens: moaRes.usage.outputTokens,
-                cachedInputTokens: moaRes.usage.cachedInputTokens
-              })
-              if (costMicros > 0) {
-                const reasoningTokens = Math.min(
-                  moaRes.usage.outputTokens,
-                  Math.max(0, moaRes.usage.reasoningTokens ?? 0)
-                )
-                const visibleOutputTokens = Math.max(0, moaRes.usage.outputTokens - reasoningTokens)
-                yield* creditLedger
-                  .deduct({
-                    accountId: billingAccountId,
-                    ...(billingTeamId
-                      ? { teamId: billingTeamId, actorAccountId: principal.accountId }
-                      : {}),
-                    amountMicros: costMicros,
-                    reason: `inference:${normalized.value.model}`,
+            const winnerCand = fleetPlan.candidates.find(
+              (c) => c.backend.id === moaRes.winnerBackendId
+            )
+            const expectedIr7HeaderRaw = req.headers["x-oa-expected-ir7-commit"]
+            const expectedIr7Header =
+              typeof expectedIr7HeaderRaw === "string" ? expectedIr7HeaderRaw.trim() : undefined
+
+            const settleMoaUsageEffect = (
+              finalUsage: ParsedInferenceUsage | null
+            ): Effect.Effect<void> =>
+              Effect.gen(function*() {
+                const settled = yield* executePlane3PostTurnSettlementEffect({
+                  meshService,
+                  swarmXp,
+                  nostrPublisher,
+                  checkerPrivateKeyHex: gatewayCheckerPrivkey,
+                  checkerAuditUrl,
+                  ir7Checker: options?.ir7Checker,
+                  validatorAccountId,
+                  fetchImpl,
+                  envelope: capturedMoaEnvelope,
+                  chosenBackendId: moaRes.winnerBackendId,
+                  chosenPylonPubkey: winnerCand?.backend.pylonMeta?.pylonPubkey,
+                  chosenEndpointUrl: winnerCand?.backend.chatCompletionsUrl,
+                  billingAccountId,
+                  billingTeamId,
+                  meterCredits,
+                  isFreeTier,
+                  model: normalized.value.model,
+                  requestedLoraId: normalized.value.requestedLoraId,
+                  resolvedCheckpoint: normalized.value.resolvedCheckpoint,
+                  usage: finalUsage,
+                  conversationId: conversationHint,
+                  expectedIr7CommitSha256: expectedIr7Header
+                })
+                if (!settled.settledBuyerDebit && meterCredits && !isFreeTier && creditLedger && finalUsage) {
+                  const costMicros = computeInferenceCostMicros({
                     model: normalized.value.model,
-                    inputTokens: moaRes.usage.inputTokens,
-                    outputTokens: visibleOutputTokens,
-                    cachedTokens: moaRes.usage.cachedInputTokens,
-                    reasoningTokens
+                    inputTokens: finalUsage.inputTokens,
+                    outputTokens: finalUsage.outputTokens,
+                    cachedInputTokens: finalUsage.cachedInputTokens
                   })
-                  .pipe(Effect.ignore)
-              }
+                  if (costMicros > 0) {
+                    const reasoningTokens = Math.min(
+                      finalUsage.outputTokens,
+                      Math.max(0, finalUsage.reasoningTokens ?? 0)
+                    )
+                    const visibleOutputTokens = Math.max(0, finalUsage.outputTokens - reasoningTokens)
+                    yield* creditLedger
+                      .deduct({
+                        accountId: billingAccountId,
+                        ...(billingTeamId
+                          ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                          : {}),
+                        amountMicros: costMicros,
+                        reason: `inference:${normalized.value.model}`,
+                        model: normalized.value.model,
+                        inputTokens: finalUsage.inputTokens,
+                        outputTokens: visibleOutputTokens,
+                        cachedTokens: finalUsage.cachedInputTokens,
+                        reasoningTokens
+                      })
+                      .pipe(Effect.ignore)
+                  }
+                }
+              })
+
+            if (!normalized.value.stream) {
+              yield* settleMoaUsageEffect(moaRes.usage)
             }
 
             const completionId = `chatcmpl-moa-${crypto.randomUUID().slice(0, 12)}`
@@ -1700,7 +1861,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 buildMoaSseByteStream({
                   result: moaRes,
                   completionId,
-                  timingHeader: moaTimingHeader
+                  timingHeader: moaTimingHeader,
+                  onSettledUsage: settleMoaUsageEffect
                 }),
                 {
                   status: 200,
@@ -1730,21 +1892,40 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           let teeHeaderValue: string | null = null
           let chosenBackendId = "vertex-primary"
           let chosenPlane: FleetComputePlane | null = null
+          let chosenPylonPubkey: string | undefined
+          let chosenEndpointUrl: string | undefined
+          let capturedSwarmEnvelope: SwarmAuditEnvelope | null = null
+          const splitOverlay =
+            isPsionicRoute && fleetPlan
+              ? buildModeS2SplitDispatchOverlay(fleetPlan.candidates, fleetPlan.splitPlan)
+              : null
           let upstream: Response
 
           if (isPsionicRoute && fleetPlan) {
+            const extraReqHeaders: Record<string, string> = {
+              ...(isPlaygroundZdr ? { "x-oa-playground-zdr": "1" } : {}),
+              ...(splitOverlay ? splitOverlay.requestHeaders : {})
+            }
             const psionicOutcome = yield* Effect.tryPromise({
               try: () =>
                 performPsionicFleetFetch({
                   fleetRouter,
-                  candidates: fleetPlan.candidates,
+                  candidates: splitOverlay ? splitOverlay.dispatchCandidates : fleetPlan.candidates,
                   estimatedPromptTokens,
                   bodyText: upstreamBodyText,
                   fetchImpl,
                   signal: controller.signal,
                   cacheSalt: psionicCacheSalt,
-                  ...(isPlaygroundZdr ? { extraHeaders: { "x-oa-playground-zdr": "1" } } : {}),
-                  dispatchSwarmCandidate: options?.dispatchSwarmCandidate
+                  ...(Object.keys(extraReqHeaders).length > 0
+                    ? { extraHeaders: extraReqHeaders }
+                    : {}),
+                  dispatchSwarmCandidate: options?.dispatchSwarmCandidate,
+                  oaciDispatcher,
+                  oaciRequestedMinTier: meshTierToOaciAtLevel(normalized.value.effectiveMinTier),
+                  oaciZdrRequired: requireZdr,
+                  onSwarmTurnCompleted: (envelope) => {
+                    capturedSwarmEnvelope = envelope
+                  }
                 }),
               catch: (err) =>
                 new InferenceGatewayError({
@@ -1764,6 +1945,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             teeHeaderValue = psionicOutcome.candidate.teeHeaderValue
             chosenBackendId = psionicOutcome.candidate.backend.id
             chosenPlane = psionicOutcome.candidate.plane
+            chosenPylonPubkey = psionicOutcome.candidate.backend.pylonMeta?.pylonPubkey
+            chosenEndpointUrl = psionicOutcome.candidate.backend.chatCompletionsUrl
           } else {
             const vertexOutcome = yield* Effect.tryPromise({
               try: () =>
@@ -1882,39 +2065,71 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
           // PLANE_0_OWNED ($0.00 owner hardware) and free inkling-2-mini-64k are exempt from cloud USD credit deductions.
           const shouldBillTurn = meterCredits && chosenPlane !== 0 && !isFreeTier
+          const expectedIr7HeaderRaw = req.headers["x-oa-expected-ir7-commit"]
+          const expectedIr7Header =
+            typeof expectedIr7HeaderRaw === "string" ? expectedIr7HeaderRaw.trim() : undefined
 
           const recordUsageDeductionEffect = (
             usage: ParsedInferenceUsage | null
-          ): Effect.Effect<void> => {
-            if (!shouldBillTurn || !creditLedger || !usage) return Effect.void
-            const costMicros = computeInferenceCostMicros({
-              model: normalized.value.model,
-              inputTokens: usage.inputTokens,
-              outputTokens: usage.outputTokens,
-              cachedInputTokens: usage.cachedInputTokens
-            })
-            if (costMicros <= 0) return Effect.void
-            const reasoningTokens = Math.min(
-              usage.outputTokens,
-              Math.max(0, usage.reasoningTokens ?? 0)
-            )
-            const visibleOutputTokens = Math.max(0, usage.outputTokens - reasoningTokens)
-            return creditLedger
-              .deduct({
-                accountId: billingAccountId,
-                ...(billingTeamId
-                  ? { teamId: billingTeamId, actorAccountId: principal.accountId }
-                  : {}),
-                amountMicros: costMicros,
-                reason: `inference:${normalized.value.model}`,
+          ): Effect.Effect<void> =>
+            Effect.gen(function*() {
+              if (chosenPlane === 3) {
+                const plane3Res = yield* executePlane3PostTurnSettlementEffect({
+                  meshService,
+                  swarmXp,
+                  nostrPublisher,
+                  checkerPrivateKeyHex: gatewayCheckerPrivkey,
+                  checkerAuditUrl,
+                  ir7Checker: options?.ir7Checker,
+                  validatorAccountId,
+                  fetchImpl,
+                  envelope: capturedSwarmEnvelope,
+                  chosenBackendId,
+                  chosenPylonPubkey,
+                  chosenEndpointUrl,
+                  splitPlan: fleetPlan?.splitPlan,
+                  billingAccountId,
+                  billingTeamId,
+                  meterCredits: shouldBillTurn,
+                  isFreeTier,
+                  model: normalized.value.model,
+                  requestedLoraId: normalized.value.requestedLoraId,
+                  resolvedCheckpoint: normalized.value.resolvedCheckpoint,
+                  usage,
+                  conversationId: conversationHint,
+                  expectedIr7CommitSha256: expectedIr7Header
+                })
+                if (plane3Res.settledBuyerDebit) return
+              }
+              if (!shouldBillTurn || !creditLedger || !usage) return
+              const costMicros = computeInferenceCostMicros({
                 model: normalized.value.model,
                 inputTokens: usage.inputTokens,
-                outputTokens: visibleOutputTokens,
-                cachedTokens: usage.cachedInputTokens,
-                reasoningTokens
+                outputTokens: usage.outputTokens,
+                cachedInputTokens: usage.cachedInputTokens
               })
-              .pipe(Effect.ignore)
-          }
+              if (costMicros <= 0) return
+              const reasoningTokens = Math.min(
+                usage.outputTokens,
+                Math.max(0, usage.reasoningTokens ?? 0)
+              )
+              const visibleOutputTokens = Math.max(0, usage.outputTokens - reasoningTokens)
+              yield* creditLedger
+                .deduct({
+                  accountId: billingAccountId,
+                  ...(billingTeamId
+                    ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                    : {}),
+                  amountMicros: costMicros,
+                  reason: `inference:${normalized.value.model}`,
+                  model: normalized.value.model,
+                  inputTokens: usage.inputTokens,
+                  outputTokens: visibleOutputTokens,
+                  cachedTokens: usage.cachedInputTokens,
+                  reasoningTokens
+                })
+                .pipe(Effect.ignore)
+            })
 
           if (normalized.value.stream && upstream.ok && upstream.body) {
             const reader = upstream.body.getReader()
@@ -2141,6 +2356,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 ...(chosenPlane !== null ? { "x-oa-plane": String(chosenPlane) } : {}),
                 ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
                 ...(isPlaygroundZdr ? { "x-oa-playground-zdr": "1" } : {}),
+                ...(splitOverlay ? splitOverlay.responseHeaders : {}),
                 ...(webSearchOutcome !== null
                   ? {
                       "x-oa-web-search": webSearchOutcome.status,
@@ -2163,7 +2379,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               ? rewriteVertexThoughtJsonPayload(rawBodyText, { modelId: normalized.value.model })
               : rawBodyText
           const parsedJsonUsage = upstream.ok ? extractUsageFromJsonBody(bodyText) : null
-          if (upstream.ok && parsedJsonUsage) {
+          if (upstream.ok && (parsedJsonUsage || chosenPlane === 3)) {
             yield* recordUsageDeductionEffect(parsedJsonUsage)
           }
 
@@ -2203,6 +2419,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               ...(chosenPlane !== null ? { "x-oa-plane": String(chosenPlane) } : {}),
               ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
               ...(isPlaygroundZdr ? { "x-oa-playground-zdr": "1" } : {}),
+              ...(splitOverlay ? splitOverlay.responseHeaders : {}),
               ...(webSearchOutcome !== null
                 ? {
                     "x-oa-web-search": webSearchOutcome.status,
@@ -2313,7 +2530,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               ? rawZoneHeader.trim()
               : undefined
 
+          const rawZdrHeader = req.headers["x-openagents-zdr"]
+          const headerZdr =
+            typeof rawZdrHeader === "string" &&
+            (rawZdrHeader.trim() === "1" || rawZdrHeader.trim().toLowerCase() === "true")
           const checkpointOrgId = resolveCheckpointOrgId(principal, billingTeamId ?? requestedTeamId)
+          yield* checkpointRegistry.hydrateForOrgEffect(checkpointOrgId)
           const extraCheckpoints = yield* loadCompanyAlignmentCheckpoints(checkpointOrgId)
 
           const normalized = normalizeCompletionsRequestBody(parsedJson, {
@@ -2362,7 +2584,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           let dynamicSwarmPylons: ReadonlyArray<FleetPylonSwarmCandidate> = []
           if (meshService !== null) {
             const snap = yield* meshService.listRoutingCandidates(principal.accountId, {
-              targetPrivateHostId
+              targetPrivateHostId,
+              hostedCloud
             })
             dynamicOwnedNodes = snap.ownedNodes
             dynamicSwarmPylons = snap.swarmPylons
@@ -2370,7 +2593,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             const hostsRes = yield* desktopHostHub
               .listHosts(principal.accountId)
               .pipe(Effect.orElseSucceed(() => ({ hosts: [], audit: [] })))
-            dynamicOwnedNodes = projectOwnedHostCandidates(hostsRes.hosts, principal.accountId)
+            dynamicOwnedNodes = projectOwnedHostCandidates(hostsRes.hosts, principal.accountId, {
+              hostedCloud
+            })
           }
 
           const resolvedCompSaltSecret = resolvePsionicSaltSecret(
@@ -2393,9 +2618,18 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             .update(`completions:${normalized.value.model}:${promptAffinitySource}`)
             .digest("hex")
 
+          if (fleetRouter.getBackends().length > 0) {
+            yield* fleetRouter.ensureFreshHealth(fetchImpl, {
+              maxStaleMs: 15_000,
+              timeoutMs: 1_500,
+              convexAdmin
+            })
+          }
+          const compRequireZdr = normalized.value.requireZdr || headerZdr
+          const compRequireTee = compRequireZdr || normalized.value.minAtLevel >= 4
           const fleetPlan = fleetRouter.selectRoutePlan({
-            requireTee: true,
-            requireZdr: true,
+            requireTee: compRequireTee,
+            requireZdr: compRequireZdr,
             isPrivate: effectiveIsPrivate,
             preferOwned: effectivePreferOwned,
             targetPrivateHostId,
@@ -2439,19 +2673,33 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           const dispatchStartMs = performance.now()
           const gatewayMs = Math.max(0, dispatchStartMs - gatewayStartMs)
 
+          let capturedCompEnvelope: SwarmAuditEnvelope | null = null
+          const compSplitOverlay = buildModeS2SplitDispatchOverlay(
+            fleetPlan.candidates,
+            fleetPlan.splitPlan
+          )
           const psionicOutcome = yield* Effect.tryPromise({
             try: () =>
               performPsionicFleetFetch({
                 fleetRouter,
-                candidates: fleetPlan.candidates,
+                candidates: compSplitOverlay.dispatchCandidates,
                 estimatedPromptTokens: normalized.value.estimatedPromptTokens,
                 bodyText: upstreamBodyText,
                 fetchImpl,
                 signal: controller.signal,
                 cacheSalt: psionicCacheSalt,
                 endpointPath: "/v1/completions",
-                extraHeaders: { "x-oa-playground-zdr": "1" },
-                dispatchSwarmCandidate: options?.dispatchSwarmCandidate
+                extraHeaders: {
+                  "x-oa-playground-zdr": "1",
+                  ...compSplitOverlay.requestHeaders
+                },
+                dispatchSwarmCandidate: options?.dispatchSwarmCandidate,
+                oaciDispatcher,
+                oaciRequestedMinTier: meshTierToOaciAtLevel(normalized.value.effectiveMinTier),
+                oaciZdrRequired: compRequireZdr,
+                onSwarmTurnCompleted: (envelope) => {
+                  capturedCompEnvelope = envelope
+                }
               }),
             catch: (err) =>
               new InferenceGatewayError({
@@ -2498,39 +2746,70 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             upstream.headers.get("content-type") ??
             (normalized.value.stream ? "text/event-stream; charset=utf-8" : "application/json")
           const shouldBillTurn = meterCredits && chosenPlane !== 0
+          const expectedIr7CompRaw = req.headers["x-oa-expected-ir7-commit"]
+          const expectedIr7Comp =
+            typeof expectedIr7CompRaw === "string" ? expectedIr7CompRaw.trim() : undefined
 
           const recordUsageDeductionEffect = (
             usage: ParsedInferenceUsage | null
-          ): Effect.Effect<void> => {
-            if (!shouldBillTurn || !creditLedger || !usage) return Effect.void
-            const costMicros = computeInferenceCostMicros({
-              model: normalized.value.model,
-              inputTokens: usage.inputTokens,
-              outputTokens: usage.outputTokens,
-              cachedInputTokens: usage.cachedInputTokens
-            })
-            if (costMicros <= 0) return Effect.void
-            const reasoningTokens = Math.min(
-              usage.outputTokens,
-              Math.max(0, usage.reasoningTokens ?? 0)
-            )
-            const visibleOutputTokens = Math.max(0, usage.outputTokens - reasoningTokens)
-            return creditLedger
-              .deduct({
-                accountId: billingAccountId,
-                ...(billingTeamId
-                  ? { teamId: billingTeamId, actorAccountId: principal.accountId }
-                  : {}),
-                amountMicros: costMicros,
-                reason: `completions:${normalized.value.model}`,
+          ): Effect.Effect<void> =>
+            Effect.gen(function*() {
+              if (chosenPlane === 3) {
+                const plane3Res = yield* executePlane3PostTurnSettlementEffect({
+                  meshService,
+                  swarmXp,
+                  nostrPublisher,
+                  checkerPrivateKeyHex: gatewayCheckerPrivkey,
+                  checkerAuditUrl,
+                  ir7Checker: options?.ir7Checker,
+                  validatorAccountId,
+                  fetchImpl,
+                  envelope: capturedCompEnvelope,
+                  chosenBackendId,
+                  chosenPylonPubkey: psionicOutcome.candidate.backend.pylonMeta?.pylonPubkey,
+                  chosenEndpointUrl: psionicOutcome.candidate.backend.chatCompletionsUrl,
+                  splitPlan: fleetPlan.splitPlan,
+                  billingAccountId,
+                  billingTeamId,
+                  meterCredits: shouldBillTurn,
+                  isFreeTier: false,
+                  model: normalized.value.model,
+                  requestedLoraId: normalized.value.requestedLoraId,
+                  resolvedCheckpoint: normalized.value.resolvedCheckpoint,
+                  usage,
+                  expectedIr7CommitSha256: expectedIr7Comp
+                })
+                if (plane3Res.settledBuyerDebit) return
+              }
+              if (!shouldBillTurn || !creditLedger || !usage) return
+              const costMicros = computeInferenceCostMicros({
                 model: normalized.value.model,
                 inputTokens: usage.inputTokens,
-                outputTokens: visibleOutputTokens,
-                cachedTokens: usage.cachedInputTokens,
-                reasoningTokens
+                outputTokens: usage.outputTokens,
+                cachedInputTokens: usage.cachedInputTokens
               })
-              .pipe(Effect.ignore)
-          }
+              if (costMicros <= 0) return
+              const reasoningTokens = Math.min(
+                usage.outputTokens,
+                Math.max(0, usage.reasoningTokens ?? 0)
+              )
+              const visibleOutputTokens = Math.max(0, usage.outputTokens - reasoningTokens)
+              yield* creditLedger
+                .deduct({
+                  accountId: billingAccountId,
+                  ...(billingTeamId
+                    ? { teamId: billingTeamId, actorAccountId: principal.accountId }
+                    : {}),
+                  amountMicros: costMicros,
+                  reason: `completions:${normalized.value.model}`,
+                  model: normalized.value.model,
+                  inputTokens: usage.inputTokens,
+                  outputTokens: visibleOutputTokens,
+                  cachedTokens: usage.cachedInputTokens,
+                  reasoningTokens
+                })
+                .pipe(Effect.ignore)
+            })
 
           if (normalized.value.stream && upstream.ok && upstream.body) {
             const reader = upstream.body.getReader()
@@ -2699,7 +2978,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 "x-oa-playground-zdr": "1",
                 "x-oa-upstream-socket-reused": socketReused ? "1" : "0",
                 "x-oa-timing": initialTimingHeader,
-                ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {})
+                ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
+                ...compSplitOverlay.responseHeaders
               }
             })
           }
@@ -2712,7 +2992,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           const jsonDoneMs = performance.now()
           activeLease.release({ ok: upstream.ok, status: upstream.status })
           const parsedJsonUsage = upstream.ok ? extractUsageFromJsonBody(bodyText) : null
-          if (upstream.ok && parsedJsonUsage) {
+          if (upstream.ok && (parsedJsonUsage || chosenPlane === 3)) {
             yield* recordUsageDeductionEffect(parsedJsonUsage)
           }
 
@@ -2750,7 +3030,8 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               "x-oa-playground-zdr": "1",
               "x-oa-upstream-socket-reused": socketReused ? "1" : "0",
               "x-oa-timing": nonStreamTimingHeader,
-              ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {})
+              ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
+              ...compSplitOverlay.responseHeaders
             }
           })
         }).pipe(
@@ -2798,7 +3079,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             // ignore query parse errors
           }
 
-          const checkpoints = checkpointRegistry.listForOrg(orgId, {
+          const checkpoints = yield* checkpointRegistry.listForOrgEffect(orgId, {
             baseModel: baseModelFilter,
             mode: modeFilter,
             extraCheckpoints
@@ -2855,7 +3136,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             )
           }
 
-          const registered = checkpointRegistry.registerForOrg(
+          const registered = yield* checkpointRegistry.registerForOrgEffect(
             orgId,
             parsedJson as RegisterPlaygroundCheckpointInput
           )
@@ -3023,6 +3304,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           }
 
           const evaluation = yield* tcoWakeupController.evaluateCycle(evalInput)
+          fleetRouter.setTpuOverflowPct(evaluation.overflowControl.recommendedTpuOverflowPct)
           const safeResponse = yield* assertUsdOnlyWebPayload({
             currency: "USD" as const,
             ...evaluation

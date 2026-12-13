@@ -18,8 +18,28 @@ import {
   type OaciSwarmDispatcher,
   type SwarmAuditEnvelope
 } from "./oaciSwarmDispatch.ts"
+import {
+  buildSignedPlane0InferHeaders,
+  derivePlane0GrantSecret32,
+  extractPlane0HostInferAuth,
+  isEndpointReachableFromHostedCloud,
+  isTailscaleCgnatIpv4,
+  selectOwnedHostEndpointUrl,
+  type DesktopHostPresenceWithInferAuth,
+  type Plane0HostInferAuth,
+  type ProjectOwnedHostCandidatesOptions
+} from "./plane0HostInferSigning.ts"
 
-export type { SwarmAuditEnvelope }
+export {
+  buildSignedPlane0InferHeaders,
+  derivePlane0GrantSecret32,
+  isEndpointReachableFromHostedCloud,
+  isTailscaleCgnatIpv4,
+  type DesktopHostPresenceWithInferAuth,
+  type Plane0HostInferAuth,
+  type ProjectOwnedHostCandidatesOptions,
+  type SwarmAuditEnvelope
+}
 
 export const FLEET_TPU_MAX_CTX_TOKENS = 32_768
 export const FLEET_TPU_EXTENDED_MAX_CTX_TOKENS = 65_536
@@ -112,6 +132,7 @@ export interface FleetOwnedNodeCandidate {
   readonly supportsCompletions?: boolean | undefined
   readonly supportsVision?: boolean | undefined
   readonly supportsDynamicLora?: boolean | undefined
+  readonly hostAuth?: Plane0HostInferAuth | undefined
 }
 
 export interface FleetPylonSwarmCandidate {
@@ -171,6 +192,7 @@ export interface FleetBackendConfig {
   readonly decodeSlotWeightMs: number
   readonly queuePenaltyMs: number
   readonly ownerAccountId?: string | undefined
+  readonly hostAuth?: Plane0HostInferAuth | undefined
   readonly pylonMeta?: FleetPylonSwarmCandidate | undefined
 }
 
@@ -385,11 +407,13 @@ export const admitSignedCacheAffinity = (input: {
 }
 
 export const projectOwnedHostCandidates = (
-  hosts: ReadonlyArray<DesktopHostPresence>,
-  requestingAccountId: string
+  hosts: ReadonlyArray<DesktopHostPresence | DesktopHostPresenceWithInferAuth>,
+  requestingAccountId: string,
+  opts?: ProjectOwnedHostCandidatesOptions
 ): ReadonlyArray<FleetOwnedNodeCandidate> => {
   const cleanAccount = requestingAccountId.trim()
   if (cleanAccount.length === 0) return []
+  const hostedCloud = opts?.hostedCloud === true
   const out: Array<FleetOwnedNodeCandidate> = []
   for (const host of hosts) {
     const inf = host.inference
@@ -405,27 +429,12 @@ export const projectOwnedHostCandidates = (
       Boolean(explicitUrlTag)
     if (!hasInferCap) continue
 
-    const tailnet = host.tailnet
-    const inferPort = tailnet?.inferPort ?? tel.tailnetInferPort ?? 47110
-    const tailnetIp = tailnet?.ipv4?.trim() || tel.tailnetIpv4?.trim() || ""
-    const hostAddr = host.hostname.trim()
-    const isReachableHostname =
-      hostAddr === "127.0.0.1" ||
-      hostAddr === "localhost" ||
-      hostAddr.endsWith(".ts.net") ||
-      hostAddr.endsWith(".tailnet")
-    const rawEndpoint =
-      tailnet?.httpsServeUrl && tailnet.httpsServeUrl.trim().length > 0
-        ? tailnet.httpsServeUrl.trim()
-        : explicitUrlTag && explicitUrlTag.length > 0
-          ? explicitUrlTag
-          : tailnet?.magicDnsName && tailnet.magicDnsName.trim().length > 0
-            ? `http://${tailnet.magicDnsName.trim()}:${inferPort}`
-            : tailnetIp.length > 0
-              ? `http://${tailnetIp}:${inferPort}`
-              : tel.tailnetInferPort !== undefined && isReachableHostname
-                ? `http://${hostAddr}:${inferPort}`
-                : ""
+    const rawEndpoint = selectOwnedHostEndpointUrl({
+      host,
+      tel,
+      explicitUrlTag,
+      hostedCloud
+    })
     if (rawEndpoint.length === 0) continue
 
     const effectiveInferState = inf?.state ?? tel.inferState
@@ -455,6 +464,7 @@ export const projectOwnedHostCandidates = (
         : tel.inferTokPerSec !== undefined && tel.inferTokPerSec > 0
           ? Math.max(400, Math.trunc(tel.inferTokPerSec * 8))
           : 1_200
+    const hostAuth = extractPlane0HostInferAuth(host as DesktopHostPresenceWithInferAuth, opts?.nowMs)
     out.push({
       id: `owned:${host.id}`,
       accountId: host.accountId,
@@ -467,7 +477,8 @@ export const projectOwnedHostCandidates = (
       maxSlots: Math.max(1, host.maxRuns ?? 4),
       activeSlots: Math.max(0, host.activeRuns ?? 0),
       queueDepth: Math.max(0, inf?.queueDepth ?? 0),
-      prefillTps
+      prefillTps,
+      ...(hostAuth !== undefined ? { hostAuth } : {})
     })
   }
   return out
@@ -806,6 +817,7 @@ export interface ParsedBackendHealthSnapshot {
   readonly supportsCompletions?: boolean | undefined
   readonly supportsVision?: boolean | undefined
   readonly supportsDynamicLora?: boolean | undefined
+  readonly hostAuth?: Plane0HostInferAuth | undefined
 }
 
 const parsePromMetricFirstNumber = (text: string, metricName: string): number | undefined => {
@@ -1129,7 +1141,7 @@ export type DispatchSwarmCandidateFn = (
   reqInit: SwarmCandidateRequestInit
 ) => Promise<Response>
 
-const meshTierToOaciAtLevel = (tier: MeshPrivacyTier): OaciAtLevel => {
+export const meshTierToOaciAtLevel = (tier: MeshPrivacyTier): OaciAtLevel => {
   if (tier === "tee") return "tee"
   if (tier === "bare-metal") return "measured-bare-metal"
   if (tier === "hardened-os") return "hardened-os"
@@ -1210,6 +1222,18 @@ export const performPsionicFleetFetch = async (input: {
         endpointPath === "/v1/completions"
           ? deriveBaseOriginEndpoint(candidate.backend.chatCompletionsUrl, "/v1/completions")
           : candidate.backend.chatCompletionsUrl
+      if (candidate.plane === 0 && candidate.backend.hostAuth !== undefined) {
+        const signedHostHeaders = buildSignedPlane0InferHeaders({
+          auth: candidate.backend.hostAuth,
+          method: "POST",
+          url: targetUrl,
+          bodyText: input.bodyText,
+          ...(input.oaciNowMs !== undefined ? { nowMs: input.oaciNowMs() } : {})
+        })
+        if (signedHostHeaders !== null) {
+          Object.assign(headers, signedHostHeaders)
+        }
+      }
 
       const oaciKeysUrl = resolveCandidateOaciKeysUrl(candidate)
       const res =

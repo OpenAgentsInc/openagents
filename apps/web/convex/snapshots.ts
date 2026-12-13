@@ -23,6 +23,7 @@ export const getTurnInternal = registeredFunctions.getTurnInternal;
 export const heartbeatDesktopHostInternal = registeredFunctions.heartbeatDesktopHostInternal;
 export const importEventsBatchInternal = registeredFunctions.importEventsBatchInternal;
 export const issueDesktopGrantInternal = registeredFunctions.issueDesktopGrantInternal;
+export const listAllDesktopHostsInternal = registeredFunctions.listAllDesktopHostsInternal;
 export const listConversationsInternal = registeredFunctions.listConversationsInternal;
 export const listDesktopControlAuditInternal = registeredFunctions.listDesktopControlAuditInternal;
 export const listDesktopHostsInternal = registeredFunctions.listDesktopHostsInternal;

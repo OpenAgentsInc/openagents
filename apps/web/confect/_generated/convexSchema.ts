@@ -38,6 +38,8 @@ import deviceKeyBundles from "./tables/deviceKeyBundles";
 import devices from "./tables/devices";
 import disclosurePolicies from "./tables/disclosurePolicies";
 import environments from "./tables/environments";
+import fleetBackendHealth from "./tables/fleetBackendHealth";
+import fleetTcoWakeupState from "./tables/fleetTcoWakeupState";
 import githubStatus from "./tables/githubStatus";
 import githubTokens from "./tables/githubTokens";
 import inferenceBatchItems from "./tables/inferenceBatchItems";
@@ -54,12 +56,15 @@ import memoryStoreEntries from "./tables/memoryStoreEntries";
 import memoryStoreVersions from "./tables/memoryStoreVersions";
 import memoryStores from "./tables/memoryStores";
 import meshApiKeys from "./tables/meshApiKeys";
+import meshCacheAffinities from "./tables/meshCacheAffinities";
 import meshEarnPreferences from "./tables/meshEarnPreferences";
 import meshForgeJobs from "./tables/meshForgeJobs";
+import meshSwarmPylons from "./tables/meshSwarmPylons";
 import mobilePushDevices from "./tables/mobilePushDevices";
 import mobileThreadActivities from "./tables/mobileThreadActivities";
 import notificationDispatches from "./tables/notificationDispatches";
 import oauthConnections from "./tables/oauthConnections";
+import playgroundCheckpoints from "./tables/playgroundCheckpoints";
 import prFixIterations from "./tables/prFixIterations";
 import projectActivity from "./tables/projectActivity";
 import projectConnectorOverrides from "./tables/projectConnectorOverrides";
@@ -85,7 +90,12 @@ import slackThreadSessions from "./tables/slackThreadSessions";
 import slackWorkspaces from "./tables/slackWorkspaces";
 import streamDeltas from "./tables/streamDeltas";
 import swarmRewardEpochs from "./tables/swarmRewardEpochs";
+import swarmStrikeWithheldCounts from "./tables/swarmStrikeWithheldCounts";
+import swarmTurnSettlements from "./tables/swarmTurnSettlements";
 import syncOperations from "./tables/syncOperations";
+import tassadarRolloutGrants from "./tables/tassadarRolloutGrants";
+import tassadarRolloutLeases from "./tables/tassadarRolloutLeases";
+import tassadarShardManifests from "./tables/tassadarShardManifests";
 import teamDocImages from "./tables/teamDocImages";
 import teamDocSteps from "./tables/teamDocSteps";
 import teamDocs from "./tables/teamDocs";
@@ -105,7 +115,10 @@ import workflowKv from "./tables/workflowKv";
 import workflowRuns from "./tables/workflowRuns";
 import workflowSignals from "./tables/workflowSignals";
 import workspaceFiles from "./tables/workspaceFiles";
+import xpBlindCanaryEpochs from "./tables/xpBlindCanaryEpochs";
 import xpIdentityLinks from "./tables/xpIdentityLinks";
+import xpPeerStrikeCooldowns from "./tables/xpPeerStrikeCooldowns";
+import xpPendingChallenges from "./tables/xpPendingChallenges";
 import xpVerifiedAwards from "./tables/xpVerifiedAwards";
 
 export default $defineSchema({
@@ -146,6 +159,8 @@ export default $defineSchema({
   devices: $Table.tableDefinition(devices),
   disclosurePolicies: $Table.tableDefinition(disclosurePolicies),
   environments: $Table.tableDefinition(environments),
+  fleetBackendHealth: $Table.tableDefinition(fleetBackendHealth),
+  fleetTcoWakeupState: $Table.tableDefinition(fleetTcoWakeupState),
   githubStatus: $Table.tableDefinition(githubStatus),
   githubTokens: $Table.tableDefinition(githubTokens),
   inferenceBatchItems: $Table.tableDefinition(inferenceBatchItems),
@@ -162,12 +177,15 @@ export default $defineSchema({
   memoryStoreVersions: $Table.tableDefinition(memoryStoreVersions),
   memoryStores: $Table.tableDefinition(memoryStores),
   meshApiKeys: $Table.tableDefinition(meshApiKeys),
+  meshCacheAffinities: $Table.tableDefinition(meshCacheAffinities),
   meshEarnPreferences: $Table.tableDefinition(meshEarnPreferences),
   meshForgeJobs: $Table.tableDefinition(meshForgeJobs),
+  meshSwarmPylons: $Table.tableDefinition(meshSwarmPylons),
   mobilePushDevices: $Table.tableDefinition(mobilePushDevices),
   mobileThreadActivities: $Table.tableDefinition(mobileThreadActivities),
   notificationDispatches: $Table.tableDefinition(notificationDispatches),
   oauthConnections: $Table.tableDefinition(oauthConnections),
+  playgroundCheckpoints: $Table.tableDefinition(playgroundCheckpoints),
   prFixIterations: $Table.tableDefinition(prFixIterations),
   projectActivity: $Table.tableDefinition(projectActivity),
   projectConnectorOverrides: $Table.tableDefinition(projectConnectorOverrides),
@@ -193,7 +211,12 @@ export default $defineSchema({
   slackWorkspaces: $Table.tableDefinition(slackWorkspaces),
   streamDeltas: $Table.tableDefinition(streamDeltas),
   swarmRewardEpochs: $Table.tableDefinition(swarmRewardEpochs),
+  swarmStrikeWithheldCounts: $Table.tableDefinition(swarmStrikeWithheldCounts),
+  swarmTurnSettlements: $Table.tableDefinition(swarmTurnSettlements),
   syncOperations: $Table.tableDefinition(syncOperations),
+  tassadarRolloutGrants: $Table.tableDefinition(tassadarRolloutGrants),
+  tassadarRolloutLeases: $Table.tableDefinition(tassadarRolloutLeases),
+  tassadarShardManifests: $Table.tableDefinition(tassadarShardManifests),
   teamDocImages: $Table.tableDefinition(teamDocImages),
   teamDocSteps: $Table.tableDefinition(teamDocSteps),
   teamDocs: $Table.tableDefinition(teamDocs),
@@ -213,6 +236,9 @@ export default $defineSchema({
   workflowRuns: $Table.tableDefinition(workflowRuns),
   workflowSignals: $Table.tableDefinition(workflowSignals),
   workspaceFiles: $Table.tableDefinition(workspaceFiles),
+  xpBlindCanaryEpochs: $Table.tableDefinition(xpBlindCanaryEpochs),
   xpIdentityLinks: $Table.tableDefinition(xpIdentityLinks),
+  xpPeerStrikeCooldowns: $Table.tableDefinition(xpPeerStrikeCooldowns),
+  xpPendingChallenges: $Table.tableDefinition(xpPendingChallenges),
   xpVerifiedAwards: $Table.tableDefinition(xpVerifiedAwards),
 });

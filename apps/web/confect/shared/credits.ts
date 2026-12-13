@@ -488,6 +488,218 @@ export const syncAccountBalanceFromGrantsInTx = (
     return { activePromo, nearestExpiryMs };
   });
 
+export const STARTER_GRANT_TYPE = "github_starter_100";
+export const LEGACY_STARTER_GRANT_TYPE = "github_starter_50";
+
+export const isStarterGrantType = (grantType: string): boolean =>
+  grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE;
+
+export const readActiveAccountBalanceInTx = (
+  accountId: string,
+  nowMs: number,
+) =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    const grants = yield* reader
+      .table("creditGrants")
+      .index("by_accountId", (q) => q.eq("accountId", accountId))
+      .collect()
+      .pipe(Effect.orDie);
+
+    if (grants.length > 0) {
+      let activePromo = 0;
+      let nearestExpiryMs: number | null = null;
+      for (const grant of grants) {
+        if (nowMs >= grant.expiresAtMs) continue;
+        const rem = Math.max(0, Math.trunc(grant.remainingMicros));
+        if (rem > 0) {
+          activePromo += rem;
+          if (nearestExpiryMs === null || grant.expiresAtMs < nearestExpiryMs) {
+            nearestExpiryMs = grant.expiresAtMs;
+          }
+        }
+      }
+      if (nearestExpiryMs === null) {
+        nearestExpiryMs = grants[0]!.expiresAtMs;
+      }
+      return { balanceUsdMicros: activePromo, nearestExpiryMs };
+    }
+
+    const existing = yield* reader
+      .table("accountBalances")
+      .index("by_accountId", (q) => q.eq("accountId", accountId))
+      .first()
+      .pipe(Effect.orDie);
+
+    if (Option.isNone(existing)) {
+      return { balanceUsdMicros: 0, nearestExpiryMs: null };
+    }
+
+    const expiry = existing.value.promoNearestExpiryMs;
+    const expired = expiry !== null && nowMs >= expiry;
+    return {
+      balanceUsdMicros: expired ? 0 : Math.max(0, Math.trunc(existing.value.promoMicros)),
+      nearestExpiryMs: expiry,
+    };
+  });
+
+export const executeCreditGrantInTx = (input: {
+  readonly accountId: string;
+  readonly grantId: string;
+  readonly amountMicros: number;
+  readonly expiresAtMs: number;
+  readonly teamId?: string | undefined;
+  readonly actorAccountId?: string | undefined;
+  readonly grantType?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly nowMs?: number | undefined;
+}) =>
+  Effect.gen(function* () {
+    const reader = yield* DatabaseReader;
+    const writer = yield* DatabaseWriter;
+    const now = input.nowMs ?? Date.now();
+    const explicitTeamId = (input.teamId ?? "").trim();
+    const parsedTeamId = parseTeamCreditAccountId(input.accountId);
+    const resolvedTeamId =
+      explicitTeamId.length > 0 ? explicitTeamId : (parsedTeamId ?? "");
+    const cleanAccount =
+      resolvedTeamId.length > 0
+        ? teamCreditAccountId(resolvedTeamId)
+        : input.accountId.trim();
+    const cleanGrantId = input.grantId.trim();
+    const micros = Number.isFinite(input.amountMicros)
+      ? Math.trunc(input.amountMicros)
+      : 0;
+    const expiry = Number.isFinite(input.expiresAtMs)
+      ? Math.trunc(input.expiresAtMs)
+      : 0;
+    const cleanGrantType = (input.grantType ?? "").trim() || "manual_grant";
+    const cleanReason = (input.reason ?? "").trim() || cleanGrantType;
+    const cleanActorId = (input.actorAccountId ?? "").trim() || undefined;
+
+    if (!cleanAccount || !cleanGrantId || micros <= 0 || expiry <= now) {
+      return {
+        ok: false as const,
+        alreadyGranted: false,
+        accountId: cleanAccount,
+        nowMs: now,
+        grantId: cleanGrantId,
+        amountMicros: Math.max(0, micros),
+        expiresAtMs: Math.max(0, expiry),
+        code: "invalid_grant",
+        message:
+          "accountId, grantId, positive amountMicros, and future expiresAtMs are required.",
+      };
+    }
+
+    if (isStarterGrantType(cleanGrantType)) {
+      return {
+        ok: false as const,
+        alreadyGranted: false,
+        accountId: cleanAccount,
+        nowMs: now,
+        grantId: cleanGrantId,
+        amountMicros: micros,
+        expiresAtMs: expiry,
+        code: "reserved_grant_type",
+        message: "Starter credit grants are disabled.",
+      };
+    }
+
+    if (resolvedTeamId.length > 0) {
+      const team = yield* reader
+        .table("teams")
+        .index("by_teamId", (q) => q.eq("teamId", resolvedTeamId))
+        .first()
+        .pipe(Effect.orDie);
+      if (Option.isNone(team)) {
+        return {
+          ok: false as const,
+          alreadyGranted: false,
+          accountId: cleanAccount,
+          nowMs: now,
+          grantId: cleanGrantId,
+          amountMicros: micros,
+          expiresAtMs: expiry,
+          code: "team_not_found",
+          message: `Team ${resolvedTeamId} was not found.`,
+        };
+      }
+    }
+
+    const existing = yield* reader
+      .table("creditGrants")
+      .index("by_grantId", (q) => q.eq("grantId", cleanGrantId))
+      .first()
+      .pipe(Effect.orDie);
+
+    if (Option.isSome(existing)) {
+      if (existing.value.accountId !== cleanAccount) {
+        return {
+          ok: false as const,
+          alreadyGranted: false,
+          accountId: cleanAccount,
+          nowMs: now,
+          grantId: cleanGrantId,
+          amountMicros: existing.value.initialMicros,
+          expiresAtMs: existing.value.expiresAtMs,
+          code: "grant_id_conflict",
+          message: `grantId ${cleanGrantId} is already assigned to another account.`,
+        };
+      }
+      return {
+        ok: true as const,
+        alreadyGranted: true,
+        accountId: cleanAccount,
+        nowMs: now,
+        grantId: existing.value.grantId,
+        amountMicros: existing.value.initialMicros,
+        expiresAtMs: existing.value.expiresAtMs,
+      };
+    }
+
+    yield* writer
+      .table("creditGrants")
+      .insert({
+        grantId: cleanGrantId,
+        grantType: cleanGrantType,
+        accountId: cleanAccount,
+        ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
+        githubUserId: "",
+        githubLogin: "",
+        initialMicros: micros,
+        remainingMicros: micros,
+        grantedAtMs: now,
+        expiresAtMs: expiry,
+        updatedMs: now,
+      })
+      .pipe(Effect.orDie);
+
+    const synced = yield* syncAccountBalanceFromGrantsInTx(cleanAccount, now);
+    yield* recordCreditLedgerEntryInTx({
+      entryId: `grant:${cleanGrantId}`,
+      accountId: cleanAccount,
+      ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
+      ...(cleanActorId !== undefined ? { actorAccountId: cleanActorId } : {}),
+      kind: "grant",
+      amountMicros: micros,
+      balanceAfterMicros: synced.activePromo,
+      reason: cleanReason,
+      grantId: cleanGrantId,
+      createdAtMs: now,
+    });
+
+    return {
+      ok: true as const,
+      alreadyGranted: false,
+      accountId: cleanAccount,
+      nowMs: now,
+      grantId: cleanGrantId,
+      amountMicros: micros,
+      expiresAtMs: expiry,
+    };
+  });
+
 export interface CreditLedgerDebitMeta {
   readonly teamId?: string | undefined;
   readonly actorAccountId?: string | undefined;
@@ -511,6 +723,29 @@ export const deductAccountCreditsInTx = (
   Effect.gen(function* () {
     const reader = yield* DatabaseReader;
     const writer = yield* DatabaseWriter;
+
+    const cleanTurnId = meta?.turnId?.trim() ?? "";
+    if (cleanTurnId.length > 0) {
+      const priorRows = yield* reader
+        .table("creditLedger")
+        .index("by_account_turn", (q) =>
+          q.eq("accountId", accountId).eq("turnId", cleanTurnId),
+        )
+        .collect()
+        .pipe(Effect.orDie);
+      const existingDebit = priorRows.find((r) => r.kind === "debit");
+      if (existingDebit !== undefined) {
+        const activeBal = yield* readActiveAccountBalanceInTx(accountId, nowMs);
+        return {
+          ok: true,
+          deductedMicros: existingDebit.amountMicros,
+          alreadyDeducted: true,
+          balanceUsdMicros: activeBal.balanceUsdMicros,
+          nearestExpiryMs: activeBal.nearestExpiryMs,
+        };
+      }
+    }
+
     const requested = Math.max(
       0,
       Math.trunc(Number.isFinite(amountMicros) ? amountMicros : 0),

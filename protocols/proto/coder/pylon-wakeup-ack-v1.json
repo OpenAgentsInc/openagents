@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "title": "OpenAgents OO-22 Pylon Wakeup Readiness Ack Contract (v1)",
+  "contracts": [
+    {
+      "id": "openagents.pylon.wakeup-ack.v1",
+      "description": "Authenticated HTTP readiness acknowledgement posted by woken PLANE_3 Pylons to POST /api/mesh/v1/pylons/announce after starting local OACI inference on a verified kind:31991 wakeup beacon.",
+      "fields": {
+        "schema": "openagents.pylon.wakeup-ack.v1",
+        "hostId": "optional 64-char hex Desktop/Pylon host identity",
+        "wakeupEventId": "64-char lowercase hex Nostr kind:31991 beacon event id",
+        "modelMerkleRoot": "64-char lowercase hex loaded model Merkle root",
+        "oaciReady": "boolean true when /v1/oaci/keys is live",
+        "url": "public or tunneled Pylon OACI endpoint URL"
+      }
+    }
+  ]
+}

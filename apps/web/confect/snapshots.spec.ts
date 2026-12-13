@@ -895,6 +895,15 @@ export default GroupSpec.make()
     }),
   )
   .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listAllDesktopHostsInternal",
+      args: () => ({
+        limit: Schema.optional(Schema.Number),
+      }),
+      returns: () => Schema.Array(InternalDesktopHostSummarySchema),
+    }),
+  )
+  .addFunction(
     FunctionSpec.internalMutation({
       name: "importEventsBatchInternal",
       args: () => ({

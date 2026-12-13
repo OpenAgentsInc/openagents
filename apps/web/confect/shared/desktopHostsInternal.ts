@@ -790,11 +790,58 @@ const claimNextDesktopExecInternal = FunctionImpl.make(
     }),
 );
 
+const listAllDesktopHostsInternal = FunctionImpl.make(
+  schema,
+  snapshotsSpec,
+  "listAllDesktopHostsInternal",
+  ({ limit }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const now = Date.now();
+      const cap =
+        typeof limit === "number" && Number.isFinite(limit) && limit > 0
+          ? Math.min(512, Math.trunc(limit))
+          : 256;
+
+      const hosts = yield* reader
+        .table("desktopHosts")
+        .index("by_lastSeenMs", (q) => q, "desc")
+        .take(cap)
+        .pipe(Effect.orDie);
+
+      const summaries = [];
+      for (const host of hosts) {
+        const grants = yield* reader
+          .table("desktopGrants")
+          .index("by_account_host_epoch", (q) =>
+            q
+              .eq("accountId", host.accountId)
+              .eq("hostId", host.hostId)
+              .eq("epoch", host.epoch),
+          )
+          .collect()
+          .pipe(Effect.orDie);
+
+        const activeGrants = grants
+          .filter((g) => g.revokedMs === undefined && g.expiresMs > now)
+          .sort((a, b) => b.issuedMs - a.issuedMs);
+
+        summaries.push({
+          host,
+          online: now - host.lastSeenMs <= DESKTOP_PRESENCE_TTL_MS,
+          activeGrants,
+        });
+      }
+      return summaries;
+    }),
+);
+
 export const desktopHostsInternalLayer = Layer.mergeAll(
   registerDesktopHostInternal,
   heartbeatDesktopHostInternal,
   issueDesktopGrantInternal,
   revokeDesktopHostInternal,
   listDesktopHostsInternal,
+  listAllDesktopHostsInternal,
   claimNextDesktopExecInternal,
 );

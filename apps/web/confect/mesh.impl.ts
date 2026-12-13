@@ -5,6 +5,8 @@ import * as Option from "effect/Option";
 import schema from "./_generated/schema";
 import { DatabaseReader, DatabaseWriter } from "./_generated/services";
 import meshSpec from "./mesh.spec";
+import { meshRolloutsAndFleetLayer } from "./shared/meshRolloutsAndFleet";
+import { meshSettlementAndPylonsLayer } from "./shared/meshSettlementAndPylons";
 
 const getEarnPreferencesInternal = FunctionImpl.make(
   schema,
@@ -434,6 +436,8 @@ export default GroupImpl.make(schema, meshSpec).pipe(
       getForgeJobByIdInternal,
       createForgeJobInternal,
       updateForgeJobInternal,
+      meshSettlementAndPylonsLayer,
+      meshRolloutsAndFleetLayer,
     ),
   ),
   GroupImpl.finalize,

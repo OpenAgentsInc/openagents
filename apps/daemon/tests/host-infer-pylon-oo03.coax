@@ -52,7 +52,9 @@ hi_test_contains :: (hay: string, needle: string) -> bool {
   sc_n := hi_derive_owner_scope(h[..], ts[..], sc_b[..]);
   #assert sc_n == 24 && hs_prefix(cast(string) sc_b[0..<sc_n], "tailnet-");
   #assert hi_has_valid_snapshot_magic("QW4PMMAP00000001") && hi_has_valid_snapshot_magic("PSENC00100000000") && !hi_has_valid_snapshot_magic("BADMAGIC");
+}
 
+#test "OO-03b: OACI Tier-1 0x0201 blind unseal, rewrite, replay defense, and posture gate" #steps 100000000 {
   // 3. Pure deterministic OACI Tier-1 (`0x0201` `oa3e_box_b64`) seal -> unseal -> rewrite + replay defense + wrong model refusal
   gw: [1] HiGateway;
   hi_cfg_default(gw[0].cfg[..]);
@@ -110,6 +112,134 @@ hi_test_contains :: (hay: string, needle: string) -> bool {
   // Replay of identical request_id fails closed
   #assert hi_oaci_prepare_request(gw[..], 1, cast(string) req_body[0..<rbn], now_ms + 60, ost[..]) == "replay";
   // Tier >= 2 min_tier request against Tier-1 open Pylon fails closed with 503 posture_insufficient
-  bad_tier_req := "{\"routing_aad\":{\"v\":\"openagents.oaci.v1\",\"request_id\":\"0196ed00-0000-7000-8000-000000000002\",\"min_tier\":\"tee-gpu\",\"model_merkle_root\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"issued_at_ms\":1796600000000,\"expires_at_ms\":1796600300000},\"oa3e_box_b64\":\"AA==\"}";
+  bad_tier_req := "{\"routing_aad\":{\"v\":\"openagents.oaci.v1\",\"request_id\":\"0196ed00-0000-7000-8000-000000000002\",\"min_tier\":\"tee+gpu\",\"model_merkle_root\":\"0000000000000000000000000000000000000000000000000000000000000000\",\"issued_at_ms\":1796600000000,\"expires_at_ms\":1796600300000},\"oa3e_box_b64\":\"AA==\"}";
   #assert hi_oaci_prepare_request(gw[..], 1, bad_tier_req, now_ms + 60, ost[..]) == "posture_insufficient" && ost[0] == 503;
+}
+
+#test "OO-02a: OACI PQ2 0x0301 SHRINCS binding signature & /v1/oaci/keys bundle" #steps 500000000 {
+  gw2: [1] HiGateway;
+  hi_cfg_default(gw2[0].cfg[..]);
+  gw2[0].cfg[0].enabled = true;
+  gw2[0].cfg[0].pylon_earn_enabled = true;
+  gw2[0].active_slot = -1;
+
+  seed96: [96] u8; for i: 0..<96 { seed96[i] = cast(u8) (i + 3); }
+  seed128: [128] u8; for i: 0..<128 { seed128[i] = cast(u8) (i + 5); }
+  seed48: [48] u8; for i: 0..<48 { seed48[i] = cast(u8) (i + 7); }
+  sig_seed: [32] u8; for i: 0..<32 { sig_seed[i] = cast(u8) (i + 11); }
+  #assert oaci_kem768_keygen(seed96[..], gw2[0].oaci_kem_pub[..], gw2[0].oaci_kem_dk[..]);
+  #assert oaci_ortho_xmh_keygen(seed128[..], gw2[0].oaci_ortho_pub[..], gw2[0].oaci_ortho_sk[..]);
+  #assert shrincs_state_init_fresh(gw2[0].oaci_shrincs_st[..]);
+  #assert shrincs_keygen(gw2[0].oaci_slh_work[..], seed48[..], gw2[0].oaci_shrincs_pk[..], gw2[0].oaci_shrincs_sk[..]);
+  #assert oa3e_p256_public_from_secret(sig_seed[..], gw2[0].oaci_sig_pk[..]);
+  for i: 0..<32 {
+    gw2[0].oaci_sig_sk[i] = sig_seed[i];
+    gw2[0].oaci_mmr[i] = cast(u8) (i + 9);
+    gw2[0].oaci_release_id[i] = cast(u8) (i + 13);
+  }
+  _ = hb_hex(gw2[0].oaci_mmr[..], gw2[0].oaci_mmr_hex[..]);
+  _ = hb_hex(gw2[0].oaci_release_id[..], gw2[0].oaci_release_id_hex[..]);
+  gw2[0].oaci_suite_id = OACI_SUITE_ORTHOGONAL_XCP;
+  gw2[0].oaci_at_level_code = OACI_TIER_OPEN;
+  gw2[0].noaci_at_level = hs_set(gw2[0].oaci_at_level[..], "open");
+  #assert hi_refresh_oaci_binding(gw2[..]);
+  gw2[0].oaci_ready = true;
+  #assert gw2[0].noaci_binding_sig == SHRINCS_STATEFUL_SIG_BYTES;
+
+  kb2: [49152] u8; kn2 := hi_write_oaci_keys_json(gw2[..], kb2[..]);
+  ks2 := cast(string) kb2[0..<kn2];
+  #assert kn2 > 12000;
+  #assert hi_test_contains(ks2, "\"suite_id\":769");
+  #assert hi_test_contains(ks2, "\"oa3e_kem_pk_b64\":");
+  #assert hi_test_contains(ks2, "\"oa3e_kem768_pk_b64\":");
+  #assert hi_test_contains(ks2, "\"shrincs_pk_b64\":");
+  #assert hi_test_contains(ks2, "\"binding_sig_alg\":2");
+  #assert hi_test_contains(ks2, "\"binding_signature_b64\":");
+
+  empty_u8: [1] u8;
+  zero_lora: [32] u8;
+  #assert oaci_verify_binding_v2_shrincs(
+    gw2[0].oaci_endpoint_id_pk[..],
+    gw2[0].oaci_ortho_pub[..],
+    empty_u8[0..<0],
+    gw2[0].oaci_release_id[..],
+    gw2[0].oaci_mmr[..],
+    zero_lora[..],
+    gw2[0].oaci_slh_work[..],
+    gw2[0].oaci_shrincs_pk[..],
+    gw2[0].oaci_binding_sig[0..<gw2[0].noaci_binding_sig]
+  );
+}
+
+#test "OO-02b: OACI PQ2 0x0301 unseal + /v1/oaci/completions prompt + tools & reasoning preservation" #steps 450000000 {
+  gw2: [1] HiGateway;
+  hi_cfg_default(gw2[0].cfg[..]);
+  gw2[0].cfg[0].enabled = true;
+  gw2[0].cfg[0].pylon_earn_enabled = true;
+  gw2[0].active_slot = -1;
+  gw2[0].clients[0].conn = -1; gw2[0].clients[0].upstream = -1;
+  seed128: [128] u8; for i: 0..<128 { seed128[i] = cast(u8) (i + 5); }
+  #assert oaci_ortho_xmh_keygen(seed128[..], gw2[0].oaci_ortho_pub[..], gw2[0].oaci_ortho_sk[..]);
+  for i: 0..<32 { gw2[0].oaci_mmr[i] = cast(u8) (i + 9); }
+  _ = hb_hex(gw2[0].oaci_mmr[..], gw2[0].oaci_mmr_hex[..]);
+  gw2[0].oaci_suite_id = OACI_SUITE_ORTHOGONAL_XCP;
+  gw2[0].oaci_at_level_code = OACI_TIER_OPEN;
+  gw2[0].noaci_at_level = hs_set(gw2[0].oaci_at_level[..], "open");
+  gw2[0].oaci_ready = true;
+  empty_u8: [1] u8;
+
+  now_ms := 1796600000000;
+  mmr2_s := cast(string) gw2[0].oaci_mmr_hex[..];
+  aad2_b: [768] u8; a2n := hs_cat(aad2_b[..], 0, "{\"expires_at_ms\":1796600300000,\"issued_at_ms\":1796600000000,\"max_tokens\":4096,\"min_tier\":\"open\",\"model_merkle_root\":\"");
+  a2n = hs_cat(aad2_b[..], a2n, mmr2_s);
+  a2n = hs_cat(aad2_b[..], a2n, "\",\"pad_bucket_bytes\":256,\"request_id\":\"0196ed00-0000-7000-8000-000000000301\",\"traits\":{\"reasoning\":true,\"tools\":true,\"vision\":false},\"v\":\"openagents.oaci.v1\"}");
+  aad2_str := cast(string) aad2_b[0..<a2n];
+
+  inner2_b: [1024] u8; ip2n := hs_cat(inner2_b[..], 0, "{\"_oaci_bind\":{\"request_id\":\"0196ed00-0000-7000-8000-000000000301\",\"model_merkle_root\":\"");
+  ip2n = hs_cat(inner2_b[..], ip2n, mmr2_s);
+  ip2n = hs_cat(inner2_b[..], ip2n, "\",\"max_tokens\":4096},\"prompt\":\"Solve 2+2\",\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"calc\"}}]}");
+
+  obj16: [16] u8; for i: 0..<16 { obj16[i] = cast(u8) (i + 1); }
+  rand136: [OACI_ORTHO_XMH_RAND_BYTES] u8; for i: 0..<OACI_ORTHO_XMH_RAND_BYTES { rand136[i] = cast(u8) (i + 21); }
+  box2_bin: [20480] u8;
+  cli_keys2: [1] OaciSessionKeys;
+  box2_len := oaci_seal_request_ortho_xmh(
+    gw2[0].oaci_ortho_pub[..],
+    empty_u8[0..<0],
+    empty_u8[0..<0],
+    cast(u64) 1,
+    obj16[..],
+    cast(u16) 0,
+    aad2_b[0..<a2n],
+    inner2_b[0..<ip2n],
+    rand136[..],
+    empty_u8[0..<0],
+    box2_bin[..],
+    cli_keys2[..]
+  );
+  #assert box2_len > 16138 && cli_keys2[0].ok;
+  box2_b64: [32768] u8;
+  br2 := base64_encode_checked(cast(string) box2_bin[0..<box2_len], box2_b64[..], false);
+  #assert br2.error == NC_OK;
+
+  aad2_b64: [1536] u8;
+  ar2 := base64_encode_checked(aad2_str, aad2_b64[..], false);
+  #assert ar2.error == NC_OK;
+  req2_body: [40960] u8;
+  rb2n := hs_cat(req2_body[..], 0, "{\"routing_aad\":");
+  rb2n = hs_cat(req2_body[..], rb2n, aad2_str);
+  rb2n = hs_cat(req2_body[..], rb2n, ",\"routing_aad_raw_b64\":\"");
+  rb2n = hs_cat(req2_body[..], rb2n, cast(string) aad2_b64[0..<ar2.written]);
+  rb2n = hs_cat(req2_body[..], rb2n, "\",\"oa3e_box_b64\":\"");
+  rb2n = hs_cat(req2_body[..], rb2n, cast(string) box2_b64[0..<br2.written]);
+  rb2n = hs_cat(req2_body[..], rb2n, "\"}");
+
+  ost2 := [1] int.[0];
+  oerr2 := hi_oaci_prepare_request(gw2[..], 0, cast(string) req2_body[0..<rb2n], now_ms + 50, ost2[..]);
+  #assert oerr2 == "";
+  rew2 := cast(string) gw2[0].clients[0].buf[0..<gw2[0].clients[0].blen];
+  #assert hi_test_contains(rew2, "\"max_tokens\":4096");
+  #assert !hi_test_contains(rew2, "\"enable_thinking\":false");
+  #assert hi_test_contains(rew2, "\"tools\":[{\"type\":\"function\",\"function\":{\"name\":\"calc\"}}]");
+  #assert hi_test_contains(rew2, "\"messages\":[{\"role\":\"user\",\"content\":\"Solve 2+2\"}]");
 }

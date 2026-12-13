@@ -3568,6 +3568,59 @@
         "packages/shared/tests/pq-zk-membership.test.ts"
       ],
       "note": "RFC-003 §9 hash-based post-quantum ZK membership & Rate-Limiting Nullifier (PQ-RLN) 43,040-byte Goldilocks FRI-STARK proof, #authority pq_zk_admit_signal & obl_admit_pq_rln_event relay admission with automatic double-signal secret-recovery slashing (#14616)."
+    },
+    {
+      "id": "openagents.pylon.wakeup-beacon.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/pylon-wakeup-beacon-v1.json",
+      "codec": "runtime/local/pylon-wakeup-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/pylon-wakeup-policy.coax --library",
+      "step": "new",
+      "files": [
+        "packages/shared/src/desktop-host.ts",
+        "apps/cli/pylon-wakeup.coax"
+      ],
+      "tests": [
+        "runtime/local/pylon-wakeup-policy.coax",
+        "apps/desktop/src/main/p0DesktopSeams.test.ts",
+        "apps/web/src/tests/Lane3ServerlessSettlementAndRelay.test.ts"
+      ],
+      "note": "OO-22 NIP-PYLON kind:31991 cloud surge wakeup beacon admitted by #authority pw_admit_wakeup_beacon before waking sleeping PLANE_3 Pylon and Desktop inference sidecars."
+    },
+    {
+      "id": "openagents.pylon.wakeup-ack.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/coder/pylon-wakeup-ack-v1.json",
+      "codec": "runtime/local/pylon-wakeup-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/pylon-wakeup-policy.coax --library",
+      "step": "new",
+      "files": [
+        "apps/cli/pylon-wakeup.coax"
+      ],
+      "tests": [
+        "runtime/local/pylon-wakeup-policy.coax",
+        "apps/cli/pylon-wakeup.coax"
+      ],
+      "note": "OO-22 PLANE_3 Pylon wakeup readiness acknowledgement posted to /api/mesh/v1/pylons/announce once /v1/oaci/keys is live."
+    },
+    {
+      "id": "psionic.diloco_w5_outer_receipt.v1",
+      "kind": "profile",
+      "owner": "coder",
+      "schema": "protocols/proto/psionic/diloco-w5-outer-receipt-v1.json",
+      "codec": "runtime/local/pylon-train-policy.coax",
+      "check": "vendor/coax/coax/bin/coax test runtime/local/pylon-train-policy.coax --library",
+      "step": "new",
+      "files": [
+        "apps/cli/pylon-train.coax"
+      ],
+      "tests": [
+        "runtime/local/pylon-train-policy.coax",
+        "apps/cli/pylon-train.coax"
+      ],
+      "note": "OO-16 federated DiLoCo outer Nesterov step receipt emitted by psionic-qwen4-tpu-train and admitted by #authority pt_admit_outer_receipt in openagents pylon train."
     }
   ]
 }

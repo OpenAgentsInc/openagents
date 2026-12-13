@@ -374,10 +374,24 @@ const verifyAndParseKeysBundle = (input: {
   }
 
   const receiptVerifierKeys = parseVerifierKeys(rec["receipt_verifier_keys"])
-  const bindingSigBytes = decodeFieldBytes(rec, "binding_signature_b64", "binding_signature_hex")
+  const hasExplicitBindingSig =
+    (typeof rec["binding_signature_b64"] === "string" && rec["binding_signature_b64"].trim().length > 0) ||
+    (typeof rec["binding_signature_hex"] === "string" && rec["binding_signature_hex"].trim().length > 0)
+  let bindingSigBytes: Uint8Array | undefined
+  if (hasExplicitBindingSig) {
+    try {
+      bindingSigBytes = decodeFieldBytes(rec, "binding_signature_b64", "binding_signature_hex")
+    } catch {
+      throw new OaciSwarmDispatchError(
+        "BINDING_SIGNATURE_INVALID",
+        502,
+        "Malformed base64/hex binding_signature in /v1/oaci/keys"
+      )
+    }
+  }
   const bindingSigAlg = rec["binding_sig_alg"] !== undefined ? parseOaciSigAlgId(rec["binding_sig_alg"]) : null
   const mustVerifyBindingSig =
-    bindingSigBytes !== undefined ||
+    hasExplicitBindingSig ||
     Boolean(input.cryptoPolicy?.requirePqReceipt) ||
     requiresOaciHwPsk(verifiedAtLevel)
 
@@ -599,8 +613,8 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
       rawByteLen = utf8Encode(JSON.stringify(reqObj)).length
     }
 
-    const zdrRequired = input.zdrRequired ?? true
     const baseMinTier = input.requestedMinTier ?? config.defaultMinTier ?? "hardened-os"
+    const zdrRequired = input.zdrRequired ?? (baseMinTier !== "open")
     const effectiveMinTier: OaciAtLevel =
       zdrRequired && !isOaciAtLevelSufficient(baseMinTier, "tee") ? "tee" : baseMinTier
     const mergedPolicy: OaciCryptoPolicy | undefined = input.cryptoPolicy ?? input.candidate.cryptoPolicy ?? config.defaultCryptoPolicy
@@ -659,7 +673,10 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
           allowedMeasurements,
           expectedPcrValues: expectedPcrs,
           cryptoPolicy: mergedPolicy,
-          allowUnquotedOpenTier: input.allowUnquotedOpenTier ?? config.allowUnquotedOpenTier ?? false,
+          allowUnquotedOpenTier:
+            input.allowUnquotedOpenTier ??
+            config.allowUnquotedOpenTier ??
+            (effectiveMinTier === "open"),
           expiresAtMs: clock() + ttlMs
         })
         verifyCachedBundleAgainstRequest(cachedKeys, effectiveMinTier, expectedModel, expectedLora, admittedReleases, mergedPolicy)

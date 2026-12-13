@@ -308,7 +308,7 @@ export async function runSwarmFetch(
 
   const guardedEffect =
     stallTimeoutMs > 0
-      ? Effect.race(
+      ? Effect.raceFirst(
           fetchEffect,
           Effect.gen(function* () {
             const checkInterval = Duration.millis(

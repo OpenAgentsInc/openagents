@@ -427,6 +427,12 @@ export class OpenAgentsEngine {
     return this.ctx.splitBindingByConv.get(key) ?? null
   }
 
+  clearConversationWorkspaceContext(conversationId?: string): void {
+    const key = conversationId?.trim() || this.ctx.activeConversationId || "__default__"
+    const sid = this.resolveSessionIdForConversation(key) ?? key
+    this.ctx.clearAgentQWorkspaceContext?.(sid)
+  }
+
   /**
    * Binds (or unbinds back to local when `binding === null`) a connected remote execution host
    * (`world.remote-host`) for a conversation. On mid-conversation host/cwd switch, clears stale

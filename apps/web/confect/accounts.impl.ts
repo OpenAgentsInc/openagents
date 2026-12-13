@@ -9,10 +9,12 @@ import RequireAccount from "./middleware/RequireAccount.impl";
 import { CurrentAccount } from "./middleware/RequireAccount.spec";
 import {
   deductAccountCreditsInTx,
+  executeCreditGrantInTx as executeCreditGrantCoreInTx,
+  isStarterGrantType,
+  LEGACY_STARTER_GRANT_TYPE,
   parseTeamCreditAccountId,
-  recordCreditLedgerEntryInTx,
   resolveBillingAccountId,
-  syncAccountBalanceFromGrantsInTx,
+  STARTER_GRANT_TYPE,
   teamCreditAccountId,
 } from "./shared/credits";
 import { findTeamMembership } from "./shared/teamAccess";
@@ -209,12 +211,7 @@ const revokeSession = FunctionImpl.make(
     }),
 );
 
-const STARTER_GRANT_TYPE = "github_starter_100";
-const LEGACY_STARTER_GRANT_TYPE = "github_starter_50";
 const STARTER_MAX_CLAIMS = 50;
-
-const isStarterGrantType = (grantType: string): boolean =>
-  grantType === STARTER_GRANT_TYPE || grantType === LEGACY_STARTER_GRANT_TYPE;
 
 const normalizeMaxClaims = (maxClaims: number | undefined): number =>
   typeof maxClaims === "number" && Number.isFinite(maxClaims) && maxClaims > 0
@@ -374,7 +371,31 @@ const readAccountCreditStatus = (
     );
   });
 
-const syncAccountBalanceFromGrants = syncAccountBalanceFromGrantsInTx;
+const executeCreditGrantInTx = (input: {
+  readonly accountId: string;
+  readonly grantId: string;
+  readonly amountMicros: number;
+  readonly expiresAtMs: number;
+  readonly teamId?: string | undefined;
+  readonly actorAccountId?: string | undefined;
+  readonly grantType?: string | undefined;
+  readonly reason?: string | undefined;
+  readonly nowMs?: number | undefined;
+}) =>
+  Effect.gen(function* () {
+    const core = yield* executeCreditGrantCoreInTx(input);
+    const status = yield* readAccountCreditStatus(core.accountId, core.nowMs);
+    return {
+      ok: core.ok,
+      alreadyGranted: core.alreadyGranted,
+      grantId: core.grantId,
+      amountMicros: core.amountMicros,
+      expiresAtMs: core.expiresAtMs,
+      ...(core.code !== undefined ? { code: core.code } : {}),
+      ...(core.message !== undefined ? { message: core.message } : {}),
+      status,
+    };
+  });
 
 const getBalance = FunctionImpl.make(schema, accountsSpec, "getBalance", ({ teamId }) =>
   Effect.gen(function* () {
@@ -535,157 +556,6 @@ const bumpStarterCreditsTo100Internal = FunctionImpl.make(
       upgradedAccounts: [],
     }),
 );
-
-const executeCreditGrantInTx = (input: {
-  readonly accountId: string;
-  readonly grantId: string;
-  readonly amountMicros: number;
-  readonly expiresAtMs: number;
-  readonly teamId?: string | undefined;
-  readonly actorAccountId?: string | undefined;
-  readonly grantType?: string | undefined;
-  readonly reason?: string | undefined;
-  readonly nowMs?: number | undefined;
-}) =>
-  Effect.gen(function* () {
-    const reader = yield* DatabaseReader;
-    const writer = yield* DatabaseWriter;
-    const now = input.nowMs ?? Date.now();
-    const explicitTeamId = (input.teamId ?? "").trim();
-    const parsedTeamId = parseTeamCreditAccountId(input.accountId);
-    const resolvedTeamId = explicitTeamId.length > 0 ? explicitTeamId : (parsedTeamId ?? "");
-    const cleanAccount =
-      resolvedTeamId.length > 0
-        ? teamCreditAccountId(resolvedTeamId)
-        : input.accountId.trim();
-    const cleanGrantId = input.grantId.trim();
-    const micros = Number.isFinite(input.amountMicros) ? Math.trunc(input.amountMicros) : 0;
-    const expiry = Number.isFinite(input.expiresAtMs) ? Math.trunc(input.expiresAtMs) : 0;
-    const cleanGrantType = (input.grantType ?? "").trim() || "manual_grant";
-    const cleanReason = (input.reason ?? "").trim() || cleanGrantType;
-    const cleanActorId = (input.actorAccountId ?? "").trim() || undefined;
-
-    if (!cleanAccount || !cleanGrantId || micros <= 0 || expiry <= now) {
-      const status = yield* readAccountCreditStatus(cleanAccount, now);
-      return {
-        ok: false,
-        alreadyGranted: false,
-        grantId: cleanGrantId,
-        amountMicros: Math.max(0, micros),
-        expiresAtMs: Math.max(0, expiry),
-        code: "invalid_grant",
-        message:
-          "accountId, grantId, positive amountMicros, and future expiresAtMs are required.",
-        status,
-      };
-    }
-
-    if (isStarterGrantType(cleanGrantType)) {
-      const status = yield* readAccountCreditStatus(cleanAccount, now);
-      return {
-        ok: false,
-        alreadyGranted: false,
-        grantId: cleanGrantId,
-        amountMicros: micros,
-        expiresAtMs: expiry,
-        code: "reserved_grant_type",
-        message: "Starter credit grants are disabled.",
-        status,
-      };
-    }
-
-    if (resolvedTeamId.length > 0) {
-      const team = yield* reader
-        .table("teams")
-        .index("by_teamId", (q) => q.eq("teamId", resolvedTeamId))
-        .first()
-        .pipe(Effect.orDie);
-      if (Option.isNone(team)) {
-        const status = yield* readAccountCreditStatus(cleanAccount, now);
-        return {
-          ok: false,
-          alreadyGranted: false,
-          grantId: cleanGrantId,
-          amountMicros: micros,
-          expiresAtMs: expiry,
-          code: "team_not_found",
-          message: `Team ${resolvedTeamId} was not found.`,
-          status,
-        };
-      }
-    }
-
-    const existing = yield* reader
-      .table("creditGrants")
-      .index("by_grantId", (q) => q.eq("grantId", cleanGrantId))
-      .first()
-      .pipe(Effect.orDie);
-
-    if (Option.isSome(existing)) {
-      const status = yield* readAccountCreditStatus(cleanAccount, now);
-      if (existing.value.accountId !== cleanAccount) {
-        return {
-          ok: false,
-          alreadyGranted: false,
-          grantId: cleanGrantId,
-          amountMicros: existing.value.initialMicros,
-          expiresAtMs: existing.value.expiresAtMs,
-          code: "grant_id_conflict",
-          message: `grantId ${cleanGrantId} is already assigned to another account.`,
-          status,
-        };
-      }
-      return {
-        ok: true,
-        alreadyGranted: true,
-        grantId: existing.value.grantId,
-        amountMicros: existing.value.initialMicros,
-        expiresAtMs: existing.value.expiresAtMs,
-        status,
-      };
-    }
-
-    yield* writer
-      .table("creditGrants")
-      .insert({
-        grantId: cleanGrantId,
-        grantType: cleanGrantType,
-        accountId: cleanAccount,
-        ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
-        githubUserId: "",
-        githubLogin: "",
-        initialMicros: micros,
-        remainingMicros: micros,
-        grantedAtMs: now,
-        expiresAtMs: expiry,
-        updatedMs: now,
-      })
-      .pipe(Effect.orDie);
-
-    const synced = yield* syncAccountBalanceFromGrants(cleanAccount, now);
-    yield* recordCreditLedgerEntryInTx({
-      entryId: `grant:${cleanGrantId}`,
-      accountId: cleanAccount,
-      ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
-      ...(cleanActorId !== undefined ? { actorAccountId: cleanActorId } : {}),
-      kind: "grant",
-      amountMicros: micros,
-      balanceAfterMicros: synced.activePromo,
-      reason: cleanReason,
-      grantId: cleanGrantId,
-      createdAtMs: now,
-    });
-
-    const status = yield* readAccountCreditStatus(cleanAccount, now);
-    return {
-      ok: true,
-      alreadyGranted: false,
-      grantId: cleanGrantId,
-      amountMicros: micros,
-      expiresAtMs: expiry,
-      status,
-    };
-  });
 
 const grantCreditsInternal = FunctionImpl.make(
   schema,

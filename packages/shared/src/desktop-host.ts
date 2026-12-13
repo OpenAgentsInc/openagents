@@ -1020,6 +1020,9 @@ export interface DesktopConsultReadResponse {
 export const encodeDesktopConsultReadCommand = (req: DesktopConsultReadRequest): string =>
   `${DESKTOP_CONSULT_READ_COMMAND_PREFIX}${JSON.stringify(req)}`
 
+export const PYLON_WAKEUP_BEACON_SCHEMA = "openagents.pylon.wakeup-beacon.v1" as const
+export type PylonWakeupBeaconSchema = typeof PYLON_WAKEUP_BEACON_SCHEMA
+
 export {
   encodeDesktopHostTelemetry,
   formatDesktopGpuSummary,

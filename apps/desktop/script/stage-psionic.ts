@@ -11,6 +11,7 @@ import {
   type DesktopChannel,
   type DesktopTarget
 } from "./utils.ts"
+import { stageHostDaemonIfPossible } from "./stage-host-daemon.ts"
 import { stageSwarmHelperIfPossible } from "./stage-swarm-helper.ts"
 import { buildTranscribeIfPresent, resolveTranscribeStagePlan, stageTranscribeFallbackIfMissing, stageTranscribeMetalIfPresent } from "./stage-transcribe.ts"
 export { resolveTranscribeStagePlan }
@@ -74,17 +75,18 @@ export interface PinnedPsionicReleaseAsset {
   readonly sha256: string
 }
 
+// Pinned to OpenAgentsInc/psionic v0.3.0 (`ffb3c86b46bda35f9960c2c5183d77c0f762f381`, `OO-02`/`OO-03`/`OO-07`/`OO-11`).
 export const PINNED_PSIONIC_RELEASE: {
   readonly repo: string
   readonly tag: string
   readonly assets: Readonly<Record<string, PinnedPsionicReleaseAsset>>
 } = {
   repo: "OpenAgentsInc/psionic",
-  tag: "v0.1.0",
+  tag: "v0.3.0",
   assets: {
     "darwin-arm64": {
-      filename: "psionic-sidecar-v0.1.0-darwin-arm64.tar.gz",
-      sha256: "32bcf29a69fa3309c45cc77bbcf0436a96488d34bfbe2e6018fdb105f7d736d6"
+      filename: "psionic-sidecar-v0.3.0-darwin-arm64.tar.gz",
+      sha256: "225c407c59a82d9441a8af9f481e9620e4850d0c8e236e217769a8634e0867e5"
     }
   }
 }
@@ -1006,17 +1008,27 @@ function stageFromArtifactDir(opts: {
   return { stagedFiles, warning }
 }
 
-function resolvePsionicScriptAndRoot(opts: {
+export function resolvePsionicScriptAndRoot(opts: {
   readonly repoRoot: string
   readonly psionicDirOverride: string | undefined
   readonly scriptRelPath: string
+  readonly env?: NodeJS.ProcessEnv | undefined
 }): { readonly scriptPath: string; readonly sourceRepoRoot: string } | null {
-  if (opts.psionicDirOverride) {
-    const overrideRoot = path.resolve(opts.psionicDirOverride)
+  const effectiveOverride = opts.psionicDirOverride?.trim() || opts.env?.["PSIONIC_DIR"]?.trim()
+  if (effectiveOverride) {
+    const overrideRoot = path.resolve(effectiveOverride)
     const candidate = path.join(overrideRoot, opts.scriptRelPath)
     return fs.existsSync(candidate) ? { scriptPath: candidate, sourceRepoRoot: overrideRoot } : null
   }
-  const roots = [opts.repoRoot, path.join(opts.repoRoot, "vendor", "psionic")]
+  const vendorRoot = path.join(opts.repoRoot, "vendor", "psionic")
+  const hasLocalOrVendorPlatform =
+    fs.existsSync(path.join(opts.repoRoot, "psionic", "platform")) ||
+    fs.existsSync(path.join(vendorRoot, "psionic", "platform"))
+  const roots = [
+    opts.repoRoot,
+    vendorRoot,
+    ...(hasLocalOrVendorPlatform ? [] : [path.resolve(opts.repoRoot, "..", "psionic")])
+  ]
   for (const candidateRoot of roots) {
     const candidate = path.join(candidateRoot, opts.scriptRelPath)
     if (fs.existsSync(candidate)) {
@@ -1102,13 +1114,28 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       coaxBin: extra?.coaxBin, prebuiltOnly: extra?.prebuiltOnly, allowRepoStageDir: extra?.allowRepoStageDir
     })
 
+  const stageHostDaemon = (extra?: {
+    readonly coaxBin?: string | undefined
+    readonly prebuiltOnly?: boolean | undefined
+    readonly allowRepoStageDir?: boolean | undefined
+    readonly stagedFiles: string[]
+  }) =>
+    stageHostDaemonIfPossible({
+      repoRoot, stagingDir, target, binaryFormat: plan.binaryFormat, hostPlatform, hostArch, env,
+      execFileSyncFn: runExec,
+      validateBinary: (fp, fmt) => validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn: runExec }),
+      stagedFiles: extra?.stagedFiles ?? [],
+      coaxBin: extra?.coaxBin, prebuiltOnly: extra?.prebuiltOnly, allowRepoStageDir: extra?.allowRepoStageDir
+    })
+
   const shouldSkip = options.skip ?? env["OA_SKIP_PSIONIC"] === "1"
   if (shouldSkip) {
     const stagedFiles: string[] = []
     stageSwarm({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
+    stageHostDaemon({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
     log(
       stagedFiles.length > 0
-        ? `Skipped Psionic inference sidecars for ${target.target} (OA_SKIP_PSIONIC=1); staged swarm helper into ${stagingDir}: ${stagedFiles.join(", ")}`
+        ? `Skipped Psionic inference sidecars for ${target.target} (OA_SKIP_PSIONIC=1); staged helpers into ${stagingDir}: ${stagedFiles.join(", ")}`
         : `Skipped Psionic sidecar staging for ${target.target} (OA_SKIP_PSIONIC=1); created empty ${stagingDir}`
     )
     return { target, plan, stagingDir, skipped: true, supported: plan.supported, source: "skipped", stagedFiles, warning: null }
@@ -1145,6 +1172,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     })
     const stagedFiles = [...basePrebuiltStaged]
     stageSwarm({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
+    stageHostDaemon({ prebuiltOnly: true, allowRepoStageDir: false, stagedFiles })
     log(
       `Staged prebuilt Psionic sidecar for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
     )
@@ -1195,8 +1223,9 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       ) {
         const qwen4Resolved = resolvePsionicScriptAndRoot({
           repoRoot,
-          psionicDirOverride: undefined,
-          scriptRelPath: qwen4Plan.buildScriptRelPath
+          psionicDirOverride,
+          scriptRelPath: qwen4Plan.buildScriptRelPath,
+          env
         })
         if (qwen4Resolved) {
           const toolchain = resolveCoaxToolchain({
@@ -1243,13 +1272,14 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       if (plan.backend === "metal") {
         stageTranscribeFallbackIfMissing({
           target, stagingDir, hostPlatform, env, runExec, stagedFiles,
-          resolveScript: (scriptRelPath) => resolvePsionicScriptAndRoot({ repoRoot, psionicDirOverride: undefined, scriptRelPath }),
+          resolveScript: (scriptRelPath) => resolvePsionicScriptAndRoot({ repoRoot, psionicDirOverride, scriptRelPath, env }),
           resolveToolchain: (sourceRepoRoot) => resolveCoaxToolchain({ repoRoot, sourceRepoRoot, env, execFileSyncFn: runExec }),
           validateBinary: (fp, fmt) => validateStagedBinaryFile(fp, fmt, { hostPlatform, execFileSyncFn: runExec }),
           validateKernel: (kp) => validateKernelFile(kp)
         })
       }
       stageSwarm({ stagedFiles })
+      stageHostDaemon({ stagedFiles })
       log(
         `Staged pinned Psionic ${PINNED_PSIONIC_RELEASE.tag} release for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
       )
@@ -1271,14 +1301,19 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     ? resolvePsionicScriptAndRoot({
         repoRoot,
         psionicDirOverride,
-        scriptRelPath: plan.buildScriptRelPath
+        scriptRelPath: plan.buildScriptRelPath,
+        env
       })
     : null
+  const siblingPsionicRoot = path.resolve(repoRoot, "..", "psionic")
   const defaultSourceRoot =
     !fs.existsSync(path.join(repoRoot, "psionic", "platform")) &&
     fs.existsSync(path.join(repoRoot, "vendor", "psionic", "psionic", "platform"))
       ? path.join(repoRoot, "vendor", "psionic")
-      : repoRoot
+      : !fs.existsSync(path.join(repoRoot, "psionic", "platform")) &&
+          fs.existsSync(path.join(siblingPsionicRoot, "psionic", "platform"))
+        ? siblingPsionicRoot
+        : repoRoot
   const sourceRepoRoot =
     primaryScriptResolved?.sourceRepoRoot ??
     (psionicDirOverride ? path.resolve(psionicDirOverride) : defaultSourceRoot)
@@ -1313,7 +1348,8 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     const ergoResolved = resolvePsionicScriptAndRoot({
       repoRoot,
       psionicDirOverride,
-      scriptRelPath: "psionic/platform/ergo-metal-build.sh"
+      scriptRelPath: "psionic/platform/ergo-metal-build.sh",
+      env
     })
     if (ergoResolved) {
       runExec("bash", [ergoResolved.scriptPath, workBuildDir], {
@@ -1328,7 +1364,8 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       const qwen4Resolved = resolvePsionicScriptAndRoot({
         repoRoot,
         psionicDirOverride,
-        scriptRelPath: qwen4Plan.buildScriptRelPath
+        scriptRelPath: qwen4Plan.buildScriptRelPath,
+        env
       })
       if (qwen4Resolved) {
         runExec("bash", [qwen4Resolved.scriptPath, workBuildDir], {
@@ -1343,7 +1380,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     }
     buildTranscribeIfPresent({
       target, workBuildDir, runExec, env: { ...env, COAX: coaxBin, COAX_LIB_DIR: coaxLibDir },
-      resolveScript: (scriptRelPath) => resolvePsionicScriptAndRoot({ repoRoot, psionicDirOverride, scriptRelPath })
+      resolveScript: (scriptRelPath) => resolvePsionicScriptAndRoot({ repoRoot, psionicDirOverride, scriptRelPath, env })
     })
     const { stagedFiles: baseMetalStaged, warning } = stageFromArtifactDir({
       sourceDir: workBuildDir,
@@ -1357,6 +1394,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
     })
     const stagedFiles = [...baseMetalStaged]
     stageSwarm({ coaxBin, stagedFiles })
+    stageHostDaemon({ coaxBin, stagedFiles })
     log(
       `Built and staged Psionic Metal sidecar for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
     )
@@ -1433,7 +1471,8 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
       const qwen4CudaResolved = resolvePsionicScriptAndRoot({
         repoRoot,
         psionicDirOverride,
-        scriptRelPath: qwen4CudaPlan.buildScriptRelPath
+        scriptRelPath: qwen4CudaPlan.buildScriptRelPath,
+        env
       })
       if (qwen4CudaResolved) {
         runExec("bash", [qwen4CudaResolved.scriptPath, workBuildDir], {
@@ -1465,6 +1504,7 @@ export function stagePsionic(options: StagePsionicOptions = {}): StagePsionicRes
   })
   const stagedFiles = [...baseCudaStaged]
   stageSwarm({ coaxBin, stagedFiles })
+  stageHostDaemon({ coaxBin, stagedFiles })
   log(
     `Built and staged Psionic CUDA sidecar for ${target.target} into ${stagingDir}: ${stagedFiles.join(", ")}`
   )

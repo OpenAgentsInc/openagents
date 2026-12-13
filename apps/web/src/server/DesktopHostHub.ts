@@ -2765,7 +2765,18 @@ export class DesktopHostHub extends Context.Service<DesktopHostHub, DesktopHostH
             }))
           ),
 
-      listAllHostsSnapshot: () => Effect.succeed([]),
+      listAllHostsSnapshot: () =>
+        client
+          .query<ReadonlyArray<ConvexHostSummary>>("snapshots:listAllDesktopHostsInternal", {})
+          .pipe(
+            Effect.mapError(mapConvexErr),
+            Effect.map((rows) =>
+              rows.map((summary) => ({
+                accountId: summary.host.accountId,
+                host: summaryToPresence(summary)
+              }))
+            )
+          ),
 
       pollPendingExec: (accountId, hostId, opts) =>
         Effect.gen(function*() {

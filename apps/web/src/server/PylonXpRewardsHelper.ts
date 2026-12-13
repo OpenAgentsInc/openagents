@@ -28,6 +28,7 @@ import {
 } from "@openagentsinc/shared/swarm-xp.ts"
 import type { ConvexAdminClientApi } from "./ConvexAdminClient.ts"
 import type { CreditLedgerServiceApi } from "./CreditLedgerService.ts"
+import type { NostrRelayPublisherApi } from "./lib/nostrRelayPublisher.ts"
 
 export const PYLON_STRIKE_COOLDOWN_DAYS = 7 as const
 export const PYLON_STRIKE_COOLDOWN_MS = PYLON_STRIKE_COOLDOWN_DAYS * 86_400_000
@@ -182,6 +183,8 @@ export interface PylonStrikeRevokeInput {
   readonly awardEventId?: string | undefined
   readonly reason?: string | undefined
   readonly allowNoPriorAward?: boolean | undefined
+  readonly revokeAllActiveForPubkey?: boolean | undefined
+  readonly emitStrikeRevocationWhenEmpty?: boolean | undefined
   readonly nowMs?: number | undefined
 }
 
@@ -296,6 +299,7 @@ export interface PylonXpHelperContext<E> {
   readonly resolveNowMs: (explicitNowMs?: number) => Effect.Effect<number>
   readonly creditLedger: CreditLedgerServiceApi
   readonly convexAdmin: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  readonly nostrPublisher?: Pick<NostrRelayPublisherApi, "publishSignedEvent"> | undefined
   readonly linksByPubkey: Map<string, { readonly accountId: string }>
   readonly pylonAwardsById: Map<string, StoredPylonAwardRecord>
   readonly pylonAwardsByUniquenessKey: Map<string, StoredPylonAwardRecord>
@@ -342,26 +346,115 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
   readonly adjudicateBlindCanary: (
     input: AdjudicateBlindCanaryInput
   ) => Effect.Effect<AdjudicateBlindCanaryResult, E>
+  readonly resolveIdentityAccountByPubkey: (
+    seederPubkey: string
+  ) => Effect.Effect<string | null, E>
+  readonly computePersistedPylonXpForPubkey: (
+    providerPubkey: string
+  ) => Effect.Effect<number, E>
 } {
+  const publishOutboundSafe = (event: SignedNostrEvent): Effect.Effect<void> =>
+    ctx.nostrPublisher
+      ? ctx.nostrPublisher.publishSignedEvent(event).pipe(Effect.ignore)
+      : Effect.void
+
+  const resolveIdentityAccountByPubkey = (
+    seederPubkey: string
+  ): Effect.Effect<string | null, E> =>
+    Effect.gen(function*() {
+      const clean = seederPubkey.trim().toLowerCase()
+      const local = ctx.linksByPubkey.get(clean)
+      if (local) return local.accountId
+      if (!ctx.convexAdmin) return null
+      const doc = yield* ctx.convexAdmin
+        .query<{ readonly accountId: string; readonly seederPubkey: string } | null>(
+          "swarmXp:getIdentityLinkByPubkeyInternal",
+          { seederPubkey: clean }
+        )
+        .pipe(Effect.mapError(ctx.mapConvexErr("getIdentityLinkByPubkeyInternal")))
+      if (!doc) return null
+      ctx.linksByPubkey.set(clean, { accountId: doc.accountId })
+      return doc.accountId
+    })
+
+  const computePersistedPylonXpForPubkey = (
+    providerPubkey: string
+  ): Effect.Effect<number, E> =>
+    Effect.gen(function*() {
+      const clean = providerPubkey.trim().toLowerCase()
+      if (!ctx.convexAdmin) {
+        let xp = 0
+        for (const rec of ctx.pylonAwardsById.values()) {
+          if (rec.awardeePubkey === clean && !ctx.revokedPylonAwardIds.has(rec.awardEventId)) {
+            xp += rec.xp
+          }
+        }
+        return xp
+      }
+      const rows = yield* ctx.convexAdmin
+        .query<
+          ReadonlyArray<{
+            readonly awardEventId: string
+            readonly xp: number
+            readonly xpClass?: string | undefined
+            readonly revokedAtMs?: number | undefined
+          }>
+        >("swarmXp:listVerifiedAwardsByPubkeyInternal", { seederPubkey: clean })
+        .pipe(Effect.mapError(ctx.mapConvexErr("listVerifiedAwardsByPubkeyInternal")))
+      let total = 0
+      for (const row of rows) {
+        if (
+          row.revokedAtMs === undefined &&
+          !ctx.revokedPylonAwardIds.has(row.awardEventId) &&
+          (row.xpClass === undefined || row.xpClass === "pylon")
+        ) {
+          total += row.xp
+        }
+      }
+      return total
+    })
+
   const recordPeerStrike = (
     providerPubkey: string,
     nowMs: number,
     reason: string,
     verdictId: string
-  ): PeerStrikeCooldownRecord => {
-    const prev = ctx.peerStrikeCooldowns.get(providerPubkey)
-    const activePrevStrikes = prev && prev.cooldownUntilMs > nowMs ? prev.strikes : 0
-    const next: PeerStrikeCooldownRecord = {
-      providerPubkey,
-      strikes: activePrevStrikes + 1,
-      lastStrikeAtMs: nowMs,
-      cooldownUntilMs: nowMs + PYLON_STRIKE_COOLDOWN_MS,
-      lastReason: reason,
-      lastVerdictId: verdictId
-    }
-    ctx.peerStrikeCooldowns.set(providerPubkey, next)
-    return next
-  }
+  ): Effect.Effect<PeerStrikeCooldownRecord, E> =>
+    Effect.gen(function*() {
+      const prev = ctx.peerStrikeCooldowns.get(providerPubkey)
+      const activePrevStrikes = prev && prev.cooldownUntilMs > nowMs ? prev.strikes : 0
+      const localNext: PeerStrikeCooldownRecord = {
+        providerPubkey,
+        strikes: activePrevStrikes + 1,
+        lastStrikeAtMs: nowMs,
+        cooldownUntilMs: nowMs + PYLON_STRIKE_COOLDOWN_MS,
+        lastReason: reason,
+        lastVerdictId: verdictId
+      }
+      if (!ctx.convexAdmin) {
+        ctx.peerStrikeCooldowns.set(providerPubkey, localNext)
+        return localNext
+      }
+      const saved = yield* ctx.convexAdmin
+        .mutation<PeerStrikeCooldownRecord>("swarmXp:recordPeerStrikeInternal", {
+          providerPubkey,
+          nowMs,
+          cooldownMs: PYLON_STRIKE_COOLDOWN_MS,
+          reason,
+          verdictId
+        })
+        .pipe(Effect.mapError(ctx.mapConvexErr("recordPeerStrikeInternal")))
+      const next: PeerStrikeCooldownRecord = {
+        providerPubkey: saved.providerPubkey,
+        strikes: saved.strikes,
+        lastStrikeAtMs: saved.lastStrikeAtMs,
+        cooldownUntilMs: saved.cooldownUntilMs,
+        lastReason: saved.lastReason,
+        lastVerdictId: saved.lastVerdictId
+      }
+      ctx.peerStrikeCooldowns.set(providerPubkey, next)
+      return next
+    })
 
   const getActivePeerStrikeCooldown = (
     providerPubkey: string,
@@ -369,7 +462,19 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
   ): Effect.Effect<PeerStrikeCooldownRecord | null> =>
     Effect.gen(function*() {
       const nowMs = yield* ctx.resolveNowMs(nowMsInput)
-      const rec = ctx.peerStrikeCooldowns.get(providerPubkey)
+      const clean = providerPubkey.trim().toLowerCase()
+      if (ctx.convexAdmin) {
+        const persisted = yield* ctx.convexAdmin
+          .query<PeerStrikeCooldownRecord | null>("swarmXp:getPeerStrikeCooldownInternal", {
+            providerPubkey: clean
+          })
+          .pipe(Effect.orElseSucceed(() => null))
+        if (persisted) {
+          ctx.peerStrikeCooldowns.set(clean, persisted)
+          return persisted.cooldownUntilMs > nowMs ? persisted : null
+        }
+      }
+      const rec = ctx.peerStrikeCooldowns.get(clean)
       if (!rec || rec.cooldownUntilMs <= nowMs) return null
       return rec
     })
@@ -565,6 +670,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         }
         ctx.pylonAwardsById.set(awardEvent.id, stored)
         ctx.pylonAwardsByUniquenessKey.set(ukey, stored)
+        yield* publishOutboundSafe(awardEvent)
         const status = yield* ctx.buildStatusSnapshot(input.accountId, nowMs)
         return {
           ok: true,
@@ -897,6 +1003,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
       }
       ctx.pylonAwardsById.set(awardEvent.id, stored)
       ctx.pylonAwardsByUniquenessKey.set(ukey, stored)
+      yield* publishOutboundSafe(awardEvent)
       const status = yield* ctx.buildStatusSnapshot(input.accountId, nowMs)
       return {
         ok: true,
@@ -934,7 +1041,9 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
 
       const reason = `PA_VERDICT_STRIKE:${input.reason?.trim() || strikeBody.reason || strikeBody.verdict_id}`
       const targetAwardIds = new Set<string>()
-      let affectedAccountId: string | null = ctx.linksByPubkey.get(strikeBody.provider_pubkey)?.accountId ?? null
+      let affectedAccountId: string | null =
+        ctx.linksByPubkey.get(strikeBody.provider_pubkey)?.accountId ??
+        (yield* resolveIdentityAccountByPubkey(strikeBody.provider_pubkey))
 
       if (input.awardEventId) {
         targetAwardIds.add(input.awardEventId)
@@ -942,7 +1051,11 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         if (foundLocal) affectedAccountId = foundLocal.accountId
       }
       for (const rec of ctx.pylonAwardsById.values()) {
-        if (rec.receiptId === strikeBody.receipt_id && rec.awardeePubkey === strikeBody.provider_pubkey) {
+        if (
+          rec.awardeePubkey === strikeBody.provider_pubkey &&
+          (rec.receiptId === strikeBody.receipt_id ||
+            (input.revokeAllActiveForPubkey === true && !ctx.revokedPylonAwardIds.has(rec.awardEventId)))
+        ) {
           targetAwardIds.add(rec.awardEventId)
           affectedAccountId = rec.accountId
         }
@@ -974,7 +1087,23 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         )
       }
 
-      const cooldownRec = recordPeerStrike(strikeBody.provider_pubkey, nowMs, reason, strikeBody.verdict_id)
+      const cooldownRec = yield* recordPeerStrike(strikeBody.provider_pubkey, nowMs, reason, strikeBody.verdict_id)
+
+      if (targetAwardIds.size === 0 && input.emitStrikeRevocationWhenEmpty === true) {
+        const revEvent = buildSwarmRevocationEvent(
+          ctx.refPriv,
+          {
+            v: 1,
+            requires: [],
+            type: "revocation",
+            award: { id: input.strikeVerdictEvent.id, pubkey: ctx.refereePubkey, kind: SWARM_XP_KINDS.award },
+            reason
+          },
+          nowSec
+        )
+        revocationEvents.push(revEvent)
+        yield* publishOutboundSafe(revEvent)
+      }
 
       let clawedBackMicros = 0
       for (const awardId of targetAwardIds) {
@@ -996,6 +1125,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         revocationEvents.push(revEvent)
         ctx.revocations.push(revEvent)
         ctx.revokedPylonAwardIds.add(awardId)
+        yield* publishOutboundSafe(revEvent)
 
         if (ctx.convexAdmin) {
           const revRes = yield* ctx.convexAdmin
@@ -1087,15 +1217,79 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         epochSecret: null,
         prompts: null
       }
+      if (ctx.convexAdmin) {
+        const regRes = yield* ctx.convexAdmin
+          .mutation<{
+            readonly ok: boolean
+            readonly code?: string | undefined
+            readonly epoch: {
+              readonly epochId: string
+              readonly status: "active" | "retired"
+              readonly createdAtMs: number
+              readonly retiredAtMs: number | null
+              readonly promptDigests: ReadonlyArray<string>
+              readonly epochSecret: string | null
+              readonly prompts: ReadonlyArray<string> | null
+            } | null
+          }>("swarmXp:registerBlindCanaryEpochInternal", {
+            epochId,
+            promptDigests: normDigests,
+            createdAtMs: nowMs
+          })
+          .pipe(Effect.mapError(ctx.mapConvexErr("registerBlindCanaryEpochInternal")))
+        if (!regRes.ok) {
+          return yield* Effect.fail(
+            ctx.makeError(`Blind canary epoch "${epochId}" already registered.`, 409, "invalid_input")
+          )
+        }
+      }
       ctx.blindCanaryEpochs.set(epochId, stored)
       return projectCanaryEpoch(stored)
     })
 
-  const getBlindCanaryEpoch = (epochId: string): Effect.Effect<BlindCanaryEpochPublicView | null> =>
-    Effect.sync(() => {
-      const found = ctx.blindCanaryEpochs.get(epochId.trim())
-      return found ? projectCanaryEpoch(found) : null
+  const hydrateBlindCanaryEpoch = (
+    epochId: string
+  ): Effect.Effect<StoredBlindCanaryEpoch | null, E> =>
+    Effect.gen(function*() {
+      const clean = epochId.trim()
+      if (ctx.convexAdmin) {
+        const doc = yield* ctx.convexAdmin
+          .query<{
+            readonly epochId: string
+            readonly status: "active" | "retired"
+            readonly createdAtMs: number
+            readonly retiredAtMs: number | null
+            readonly promptDigests: ReadonlyArray<string>
+            readonly epochSecret: string | null
+            readonly prompts: ReadonlyArray<string> | null
+          } | null>("swarmXp:getBlindCanaryEpochInternal", { epochId: clean })
+          .pipe(Effect.mapError(ctx.mapConvexErr("getBlindCanaryEpochInternal")))
+        if (doc !== null) {
+          const hydrated: StoredBlindCanaryEpoch = {
+            epochId: doc.epochId,
+            status: doc.status,
+            createdAtMs: doc.createdAtMs,
+            retiredAtMs: doc.retiredAtMs,
+            promptDigests: doc.promptDigests,
+            promptDigestSet: new Set(doc.promptDigests),
+            epochSecret: doc.epochSecret,
+            prompts: doc.prompts
+          }
+          ctx.blindCanaryEpochs.set(clean, hydrated)
+          return hydrated
+        }
+      }
+      return ctx.blindCanaryEpochs.get(clean) ?? null
     })
+
+  const getBlindCanaryEpoch = (epochId: string): Effect.Effect<BlindCanaryEpochPublicView | null> =>
+    hydrateBlindCanaryEpoch(epochId).pipe(
+      Effect.map((found) => (found ? projectCanaryEpoch(found) : null)),
+      Effect.orElseSucceed(() => {
+        const local = ctx.blindCanaryEpochs.get(epochId.trim())
+        return local ? projectCanaryEpoch(local) : null
+      })
+    )
 
   const retireBlindCanaryEpoch = (
     input: RetireBlindCanaryEpochInput
@@ -1103,7 +1297,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
     Effect.gen(function*() {
       const nowMs = yield* ctx.resolveNowMs(input.nowMs)
       const epochId = input.epochId.trim()
-      const stored = ctx.blindCanaryEpochs.get(epochId)
+      const stored = yield* hydrateBlindCanaryEpoch(epochId)
       if (!stored) {
         return yield* Effect.fail(ctx.makeError(`Blind canary epoch "${epochId}" not found.`, 404, "quest_not_found"))
       }
@@ -1140,6 +1334,16 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
         }
         canonicalPrompts.push(canonical)
       }
+      if (ctx.convexAdmin) {
+        yield* ctx.convexAdmin
+          .mutation("swarmXp:retireBlindCanaryEpochInternal", {
+            epochId,
+            retiredAtMs: nowMs,
+            epochSecret: input.epochSecret,
+            prompts: canonicalPrompts
+          })
+          .pipe(Effect.mapError(ctx.mapConvexErr("retireBlindCanaryEpochInternal")))
+      }
       stored.status = "retired"
       stored.retiredAtMs = nowMs
       stored.epochSecret = input.epochSecret
@@ -1154,7 +1358,7 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
       const nowMs = yield* ctx.resolveNowMs(input.nowMs)
       const epochId = input.epochId.trim()
       const promptDigest = input.promptDigest.trim().toLowerCase()
-      const stored = ctx.blindCanaryEpochs.get(epochId)
+      const stored = yield* hydrateBlindCanaryEpoch(epochId)
       if (!stored || stored.status !== "active") {
         return yield* Effect.fail(
           ctx.makeError(`Active blind canary epoch "${epochId}" not found.`, 404, "quest_not_found")
@@ -1280,6 +1484,8 @@ export function createPylonXpHandlers<E>(ctx: PylonXpHelperContext<E>): {
     registerBlindCanaryEpoch,
     getBlindCanaryEpoch,
     retireBlindCanaryEpoch,
-    adjudicateBlindCanary
+    adjudicateBlindCanary,
+    resolveIdentityAccountByPubkey,
+    computePersistedPylonXpForPubkey
   }
 }

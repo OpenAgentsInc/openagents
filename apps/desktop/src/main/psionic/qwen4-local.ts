@@ -53,8 +53,10 @@ import {
 import {
   buildQwen4LocalServerSpawnArgs,
   buildQwen4ModelIdentityKeySync,
+  clampQwen4LocalKvReservePct,
   computeFileSha256HexSync,
   computeQwen4SnapshotAConfigKey,
+  DEFAULT_QWEN4_LOCAL_KV_RESERVE_PCT,
   describeCompanionSkipLog,
   doesGgufEmbedNextNMtpBlock,
   isValidQwen4SnapshotBinFile,
@@ -135,6 +137,8 @@ export interface Qwen4LocalSupervisorOptions extends Qwen4LocalPathOptions {
   readonly draftK?: number | undefined;
   readonly maxSlots?: number | undefined;
   readonly prefixSlots?: number | undefined;
+  readonly localKvReservePct?: number | undefined;
+  readonly getLocalKvReservePct?: (() => number | undefined) | undefined;
   readonly getContextOverride?: (() => number) | undefined;
   readonly getPreferredVariantId?: (() => string | null | undefined) | undefined;
   readonly getMtpEnabled?: (() => boolean) | undefined;
@@ -627,6 +631,24 @@ export class Qwen4LocalSupervisor {
     const systemRamGB = Math.round(totalMemBytes / (1024 ** 3));
     const gpuVramTotalGB = this.opts.gpuVramTotalGB ?? 0;
     return recommendQwen4ContextTokens(resolved.backend, systemRamGB, gpuVramTotalGB);
+  }
+
+  getEffectiveLocalKvReservePct(): number {
+    const raw = this.opts.getLocalKvReservePct?.() ?? this.opts.localKvReservePct;
+    if (raw !== undefined) {
+      return clampQwen4LocalKvReservePct(raw);
+    }
+    const env = getDesktopProcessEnv(this.opts.env);
+    const envRaw =
+      env["OA_PSIONIC_QWEN4_LOCAL_KV_RESERVE_PCT"]?.trim() ||
+      env["PSIONIC_LOCAL_KV_RESERVE_PCT"]?.trim();
+    if (envRaw) {
+      const parsed = Number.parseInt(envRaw, 10);
+      if (Number.isFinite(parsed)) {
+        return clampQwen4LocalKvReservePct(parsed);
+      }
+    }
+    return DEFAULT_QWEN4_LOCAL_KV_RESERVE_PCT;
   }
 
   getModelDisplayName(): string {
@@ -1503,6 +1525,12 @@ export class Qwen4LocalSupervisor {
       expectedBootSnapshotSha,
     );
 
+    const configuredLocalKvReservePct =
+      this.opts.getLocalKvReservePct?.() ?? this.opts.localKvReservePct;
+    const argsBuilderEnv: NodeJS.ProcessEnv = {
+      ...env,
+      QWEN4_PREFIX_CACHE_DIR: prefixCacheDir,
+    };
     const { serverArgs, maxSlots, prefixSnapshotLoadPath } = buildQwen4LocalServerSpawnArgs({
       modelPath: resolved.modelPath ?? "",
       kernelsPath: resolved.kernelsPath ?? "",
@@ -1516,11 +1544,14 @@ export class Qwen4LocalSupervisor {
       draftK: this.opts.draftK,
       maxSlots: this.opts.maxSlots,
       prefixSlots: this.opts.prefixSlots,
+      localKvReservePct: configuredLocalKvReservePct ?? this.getEffectiveLocalKvReservePct(),
       chatTemplateFile: effectiveChatTemplateFile,
       loraPath: effectiveLoraPath,
       surgicalLoraPath: verifiedSurgicalLoraPath,
       prefixSnapshotLoadPath: cachedSnapshotA?.snapshotPath ?? null,
-      env,
+      prefixCacheDir:
+        expectedBootSnapshotSha !== null && cachedSnapshotA === null ? "" : prefixCacheDir,
+      env: argsBuilderEnv,
     });
     if (prefixSnapshotLoadPath) {
       this.opts.logInfo?.(

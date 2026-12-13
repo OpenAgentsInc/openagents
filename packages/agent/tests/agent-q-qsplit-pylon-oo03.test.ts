@@ -9,6 +9,8 @@ import { Effect } from "effect"
 import { describe, expect, it } from "vitest"
 import {
   OA3E_SUITE_MLKEM768_XCHACHA20,
+  OA3E_SUITE_ORTHOGONAL_XCP,
+  OACI_SIG_HASH_SHRINCS,
   base64ToBytes
 } from "@openagentsinc/shared/e2ee-v3.ts"
 
@@ -371,21 +373,40 @@ describe("Stage 1A Lane S1A-L3 (OO-03): QSplitSessionBinding & Multi-Mesh Mode-S
         const keysRes = await fetch(`${gwOrigin}/v1/oaci/keys`)
         expect(keysRes.status).toBe(200)
         const keysJson = (await keysRes.json()) as {
+          suite_id?: number
           oa3e_kem_pub_b64: string
           receipt_sig_pub_b64: string
+          receipt_verifier_keys?: {
+            shrincs_pk_b64?: string
+            p256_pk_b64?: string
+          }
           model_merkle_root: string
           mode: string
         }
         expect(keysJson.mode).toBe("remote_whole_request")
         expect(keysJson.model_merkle_root).toBe("b".repeat(64))
+        expect(keysJson.suite_id).toBe(OA3E_SUITE_ORTHOGONAL_XCP)
+        const shrincsPkB64 = keysJson.receipt_verifier_keys?.shrincs_pk_b64
+        expect(typeof shrincsPkB64).toBe("string")
 
         const oaciEndpoint: OaciEndpointDescriptor = {
           url: `${gwOrigin}/v1/oaci/chat/completions`,
           verifiedAtLevel: "open",
           oa3eKemPublicKey: base64ToBytes(keysJson.oa3e_kem_pub_b64),
-          suiteId: OA3E_SUITE_MLKEM768_XCHACHA20,
+          suiteId:
+            keysJson.suite_id === OA3E_SUITE_ORTHOGONAL_XCP
+              ? OA3E_SUITE_ORTHOGONAL_XCP
+              : OA3E_SUITE_MLKEM768_XCHACHA20,
           modelMerkleRoot: keysJson.model_merkle_root,
-          loraSha256: null
+          loraSha256: null,
+          ...(shrincsPkB64
+            ? {
+                receiptVerifierKeys: {
+                  shrincsPublicKey32: base64ToBytes(shrincsPkB64),
+                  p256PublicKey65: base64ToBytes(keysJson.receipt_sig_pub_b64)
+                }
+              }
+            : {})
         }
         const sigPub = base64ToBytes(keysJson.receipt_sig_pub_b64)
 
@@ -400,11 +421,16 @@ describe("Stage 1A Lane S1A-L3 (OO-03): QSplitSessionBinding & Multi-Mesh Mode-S
           promptBody: {
             messages: [{ role: "user", content: "Say Pylon-OK" }]
           },
-          verifyReceiptSignature: ({ transcript, signature }) =>
-            Boolean(signature && verifySec1P256Sha256(sigPub, transcript, signature))
+          ...(!shrincsPkB64
+            ? {
+                verifyReceiptSignature: ({ transcript, signature }) =>
+                  Boolean(signature && verifySec1P256Sha256(sigPub, transcript, signature))
+              }
+            : {})
         })
         expect(blindResult.text).toBe("Pylon-OK")
         expect(blindResult.receiptSignatureVerified).toBe(true)
+        expect(blindResult.receiptSigAlg).toBe(OACI_SIG_HASH_SHRINCS)
         expect(blindResult.blindUsage.prompt_tokens).toBe(18)
         expect(blindResult.blindUsage.cached_tokens).toBe(12)
 

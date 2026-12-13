@@ -100,7 +100,7 @@ copy :: (s: string, out: [] u8) -> int {
 // ---- arguments: flags anywhere, positionals in order ----------------------
 
 // Flags that take a value, a domain's on its own line ("" pads the array).
-VALUE_FLAGS :: [146] string.["--profile", "--interaction", "--command-file", "--reader-id", "--read-id", "--sha256", "--provider-account",
+VALUE_FLAGS :: [209] string.["--profile", "--interaction", "--command-file", "--reader-id", "--read-id", "--sha256", "--provider-account",
   "--socket", "--domain", "--epoch", "--ttl", "--created-at", "--amount-cents", "--memo", "--state-dir", "--run-id", "--vm-id", "--cid", "--unix-sock", "--cmd", "--path", "--host", "--message", // OpenAgents OS bridge (os, nostr --os-signer)
   "--repo", "--quant", "--revision", "--license", "--index-dir", "--max-upload-mbps", "--duration-ms", "--peer", // models swarm (#14369)
   "--project-rev", "--legacy-thread", "--legacy-rev", // durable chat
@@ -121,6 +121,13 @@ VALUE_FLAGS :: [146] string.["--profile", "--interaction", "--command-file", "--
   "--style", "--time", "--camera", "--ground", "--take", "--source-rig",
   "--lane", "--shot", "--scope",
   "--route", "--speed", "--notice", "--on",   // an actor's plan (#13466)
+  "--ledger", "--daily-cap", "--worker-device", "--validator-device", "--window", "--wallet-bridge", "--network", "--pool",
+  "--parent", "--diloco-parent", "--worker", "--diloco-worker", "--worker-psig", "--diloco-worker-psig", "--worker-vrf-proof", "--diloco-worker-vrf-proof", "--worker-gen", "--diloco-worker-gen",
+  "--trusted-ed25519-pk", "--diloco-trusted-ed25519-pk", "--trusted-pq-pk", "--diloco-trusted-pq-pk", "--trusted-pq-pk-file", "--diloco-trusted-pq-pk-file", "--pq-alg", "--diloco-pq-alg",
+  "--vrf-seed", "--diloco-vrf-seed", "--vrf-max-tol", "--diloco-vrf-max-tol", "--cur-gen", "--diloco-cur-gen", "--max-staleness", "--diloco-max-staleness", "--max-rel-delta", "--diloco-max-rel-delta",
+  "--trim-k", "--diloco-trim-k", "--outer-lr", "--diloco-outer-lr", "--nesterov-mu", "--diloco-nesterov-mu", "--velocity-in", "--diloco-velocity-in", "--velocity-out", "--diloco-velocity-out",
+  "--full40-nullspace-in", "--nullspace-var-keep", "--nullspace-cache-dir", "--export-peft-dir", "--receipt-json", "--train-bin",
+  "--peer-addr", "--deltas", "--key-seed-hex", "--relay-public-url", "--timeout-s", "--host-bin", "--timeout-ms", "--infer-url", "--announce-url", "--pylon-url", "--api-token",
   "--script", "--for", "--place", "--fields", "--confirm", "--why"];   // a world's realm scripts (#13467)   // a world's edits, and a seat's or an edit's frame   // realm new and animation setup
 takes_value :: (s: string) -> bool { for f: VALUE_FLAGS { if f.count > 0 && s == f { return true; } } return false; }
 // The k-th argument that is not a flag or a flag's value, or "".

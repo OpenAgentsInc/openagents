@@ -226,6 +226,8 @@ usage_all :: () {
 // `openagents help`, `help COMMAND`, `help all`, and `COMMAND --help`. An unknown
 // topic gets the top-level list.
 usage_show :: (domain: string, verb: string) {
+  if domain == "pylon" && verb == "train" { pylon_train_usage(); return; }
+  if domain == "pylon" && verb == "watch-wakeup" { pylon_wakeup_usage(); return; }
   topic := ifx domain == "help" then verb else domain;
   if topic == "all" { usage_all(); return; }
   if !usage_for(topic) { usage(); }

@@ -73,6 +73,7 @@ import {
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
+import { makeNostrRelayPublisher, type NostrRelayPublisherApi } from "./lib/nostrRelayPublisher.ts"
 
 export type SwarmXpErrorCode =
   | "invalid_input"
@@ -283,6 +284,7 @@ const sampleDistinctBlockIndices = (totalBlocks: number, count: number): Readonl
 
 export interface SwarmXpRewardsServiceApi {
   readonly persistenceMode: "convex" | "memory"
+  readonly hasOutboundPublisher?: boolean | undefined
   readonly refereePubkey: string
   readonly checkerPubkey: string
   readonly registerQuest: (
@@ -354,6 +356,9 @@ export interface SwarmXpRewardsServiceApi {
     accountId: string,
     nowMs?: number
   ) => Effect.Effect<SwarmXpStatusSnapshot, SwarmXpError>
+  readonly resolveAccountIdByPubkey?: (
+    seederPubkey: string
+  ) => Effect.Effect<string | null, SwarmXpError>
 }
 
 export interface SwarmXpRewardsServiceOptions {
@@ -366,6 +371,7 @@ export interface SwarmXpRewardsServiceOptions {
   readonly defaultMinSpacingSec?: number | undefined
   readonly now?: (() => number) | undefined
   readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  readonly nostrPublisher?: Pick<NostrRelayPublisherApi, "publishSignedEvent"> | undefined
 }
 
 export class SwarmXpRewardsService extends Context.Service<
@@ -968,6 +974,9 @@ export class SwarmXpRewardsService extends Context.Service<
         }
         questsById.set(ev.id, rec)
         questsByEpochBtmh.set(`${epoch}:${cfg.btmh}`, rec)
+        if (options.nostrPublisher) {
+          yield* options.nostrPublisher.publishSignedEvent(ev).pipe(Effect.ignore)
+        }
         return ev
       })
 
@@ -1105,6 +1114,23 @@ export class SwarmXpRewardsService extends Context.Service<
           expiresAtMs,
           consumed: false
         })
+        if (convexAdmin) {
+          yield* convexAdmin
+            .mutation("swarmXp:createPendingChallengeInternal", {
+              challengeId,
+              challengeNonce,
+              accountId: input.accountId,
+              seederPubkey: input.seederPubkey,
+              btmh: quest.body.acceptance.btmh,
+              piecesRoot: quest.body.acceptance.pieces_root,
+              totalBlocks,
+              blockIndices: [...blockIndices],
+              epoch,
+              issuedAtMs: nowMs,
+              expiresAtMs
+            })
+            .pipe(Effect.mapError(mapConvexErr("createPendingChallengeInternal")))
+        }
 
         return {
           challengeId,
@@ -1123,13 +1149,33 @@ export class SwarmXpRewardsService extends Context.Service<
     const submitChallengeProof: SwarmXpRewardsServiceApi["submitChallengeProof"] = (input) =>
       Effect.gen(function*() {
         const nowMs = yield* resolveNowMs(input.nowMs)
-        const ch = pendingChallenges.get(input.challengeId)
-        if (!ch || ch.accountId !== input.accountId || ch.consumed) {
-          return yield* Effect.fail(
-            new SwarmXpError("Unknown, mismatched, or already consumed challengeId.", 404, "challenge_not_found")
-          )
+        let ch = pendingChallenges.get(input.challengeId)
+        if (convexAdmin) {
+          const consumedRes = yield* convexAdmin
+            .mutation<{
+              readonly ok: boolean
+              readonly code?: string | undefined
+              readonly challenge: PendingChallengeRecord | null
+            }>("swarmXp:consumePendingChallengeInternal", {
+              challengeId: input.challengeId,
+              accountId: input.accountId
+            })
+            .pipe(Effect.mapError(mapConvexErr("consumePendingChallengeInternal")))
+          if (!consumedRes.ok || consumedRes.challenge === null) {
+            return yield* Effect.fail(
+              new SwarmXpError("Unknown, mismatched, or already consumed challengeId.", 404, "challenge_not_found")
+            )
+          }
+          ch = { ...consumedRes.challenge, consumed: true }
+          pendingChallenges.set(input.challengeId, ch)
+        } else {
+          if (!ch || ch.accountId !== input.accountId || ch.consumed) {
+            return yield* Effect.fail(
+              new SwarmXpError("Unknown, mismatched, or already consumed challengeId.", 404, "challenge_not_found")
+            )
+          }
+          ch.consumed = true
         }
-        ch.consumed = true
 
         const quest = questsByEpochBtmh.get(`${ch.epoch}:${ch.btmh}`)
         if (!quest) {
@@ -1264,6 +1310,9 @@ export class SwarmXpRewardsService extends Context.Service<
                 checkedAtSec
               )
               awards.push(awardedEvent)
+              if (options.nostrPublisher) {
+                yield* options.nostrPublisher.publishSignedEvent(awardedEvent).pipe(Effect.ignore)
+              }
               if (convexAdmin) {
                 yield* convexAdmin
                   .mutation<RecordVerifiedAwardConvexResult>("swarmXp:recordVerifiedAwardInternal", {
@@ -1447,6 +1496,10 @@ export class SwarmXpRewardsService extends Context.Service<
         }
         revocations.push(revEvent)
 
+        if (options.nostrPublisher) {
+          yield* options.nostrPublisher.publishSignedEvent(revEvent).pipe(Effect.ignore)
+        }
+
         // Claw back unspent Pro credit grants issued for this award ID.
         let clawedBackMicros = 0
         for (const g of grantsById.values()) {
@@ -1480,7 +1533,9 @@ export class SwarmXpRewardsService extends Context.Service<
       registerBlindCanaryEpoch,
       getBlindCanaryEpoch,
       retireBlindCanaryEpoch,
-      adjudicateBlindCanary
+      adjudicateBlindCanary,
+      resolveIdentityAccountByPubkey,
+      computePersistedPylonXpForPubkey
     } = createPylonXpHandlers<SwarmXpError>({
       refPriv,
       refereePubkey,
@@ -1488,6 +1543,7 @@ export class SwarmXpRewardsService extends Context.Service<
       resolveNowMs,
       creditLedger,
       convexAdmin,
+      nostrPublisher: options.nostrPublisher,
       linksByPubkey,
       pylonAwardsById,
       pylonAwardsByUniquenessKey,
@@ -1518,13 +1574,10 @@ export class SwarmXpRewardsService extends Context.Service<
     ) =>
       Effect.gen(function*() {
         const nowMs = yield* resolveNowMs(nowMsInput)
-        const cooldown = yield* getActivePeerStrikeCooldown(providerPubkey, nowMs)
-        let pylonXp = 0
-        for (const rec of pylonAwardsById.values()) {
-          if (rec.awardeePubkey === providerPubkey && !revokedPylonAwardIds.has(rec.awardEventId)) {
-            pylonXp += rec.xp
-          }
-        }
+        const [cooldown, pylonXp] = yield* Effect.all([
+          getActivePeerStrikeCooldown(providerPubkey, nowMs),
+          computePersistedPylonXpForPubkey(providerPubkey)
+        ])
         const levelInfo = computeTrainerLevel(pylonXp)
         return {
           pylonPubkey: providerPubkey,
@@ -1543,6 +1596,7 @@ export class SwarmXpRewardsService extends Context.Service<
 
     return {
       persistenceMode,
+      hasOutboundPublisher: Boolean(options.nostrPublisher),
       refereePubkey,
       checkerPubkey,
       registerQuest,
@@ -1560,7 +1614,8 @@ export class SwarmXpRewardsService extends Context.Service<
       getBlindCanaryEpoch,
       retireBlindCanaryEpoch,
       adjudicateBlindCanary,
-      getAccountStatus
+      getAccountStatus,
+      resolveAccountIdByPubkey: resolveIdentityAccountByPubkey
     }
   }
 
@@ -1571,9 +1626,11 @@ export class SwarmXpRewardsService extends Context.Service<
         const creditLedger = yield* CreditLedgerService
         const convexEnv = resolveConvexAdminEnv()
         const convexAdmin = convexEnv !== null ? ConvexAdminClient.make(convexEnv) : undefined
+        const nostrPublisher = yield* makeNostrRelayPublisher()
         return SwarmXpRewardsService.make(creditLedger, {
           refereePrivateKeyHex: process.env["OA_SWARM_REFEREE_NSEC"]?.trim() || undefined,
           checkerPrivateKeyHex: process.env["OA_SWARM_CHECKER_NSEC"]?.trim() || undefined,
+          nostrPublisher,
           ...(convexAdmin ? { convexAdmin } : {})
         })
       })

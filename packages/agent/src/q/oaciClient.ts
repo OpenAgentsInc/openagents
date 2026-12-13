@@ -849,11 +849,22 @@ export const streamOaciBlindInference = async (
     let encryptedUsage: OaciEncryptedUsagePayload | null = null, computedSealedUsageSha256: string | null = null
     let blindUsage: OaciBlindUsageReceipt | null = null, blindUsageSigB64: string | undefined
     let blindUsageSigAlgRaw: unknown, blindReceiptFrameB64: string | undefined
+    let ir7CommitSha256: string | null = null
 
     for await (const event of parseOaciStreamEvents(response)) {
       const evType = typeof event["type"] === "string" ? event["type"] : ""
       if (evType === "blind_refusal" || event["blind_refusal"] !== undefined) {
         await handleRefusalObject(event, sealed.routingAad.request_id, 400, request.verifyRefusalSignature)
+      }
+
+      if (evType === "ir7_commit") {
+        const cand = event["logit_commit_sha256"] ?? event["ir7_commit_sha256"] ?? event["root_sha256"]
+        if (typeof cand === "string" && HEX64_RE.test(cand.toLowerCase())) {
+          ir7CommitSha256 = cand.toLowerCase()
+        } else {
+          throw new OaciStreamVerificationError("LOGIT_COMMIT_MISMATCH", "Malformed ir7_commit SSE frame")
+        }
+        continue
       }
 
       if (evType === "decoy" || event["cell_type"] === OACI_CELL_TYPE_DECOY) {
@@ -1010,16 +1021,20 @@ export const streamOaciBlindInference = async (
     }
 
     let logitCommitBytes: Uint8Array | null = null
-    if (sealed.routingAad.logit_audit_positions.length > 0 || blindUsage.logit_commit_sha256 !== null) {
+    if (sealed.routingAad.logit_audit_positions.length > 0 || blindUsage.logit_commit_sha256 !== null || ir7CommitSha256 !== null) {
       if (typeof blindUsage.logit_commit_sha256 !== "string" || !HEX64_RE.test(blindUsage.logit_commit_sha256.toLowerCase())) {
         throw new OaciStreamVerificationError("LOGIT_COMMIT_MISMATCH", "Missing or malformed blind_usage.logit_commit_sha256")
       }
-      if (typeof encryptedUsage.logit_commit_payload !== "string" || encryptedUsage.logit_commit_payload.length === 0) {
-        throw new OaciStreamVerificationError("LOGIT_COMMIT_MISMATCH", "Missing encrypted_usage.logit_commit_payload")
+      if (ir7CommitSha256 !== null && !constantTimeHexEqual(ir7CommitSha256, blindUsage.logit_commit_sha256)) {
+        throw new OaciStreamVerificationError("LOGIT_COMMIT_MISMATCH", "OACI ir7_commit disagrees with blind_usage.logit_commit_sha256")
       }
-      logitCommitBytes = base64ToBytes(encryptedUsage.logit_commit_payload)
-      if (!constantTimeHexEqual(sha256Hex(logitCommitBytes), blindUsage.logit_commit_sha256)) {
-        throw new OaciStreamVerificationError("LOGIT_COMMIT_MISMATCH", "OACI logit_commit_sha256 mismatch")
+      if (typeof encryptedUsage.logit_commit_payload === "string" && encryptedUsage.logit_commit_payload.length > 0) {
+        logitCommitBytes = base64ToBytes(encryptedUsage.logit_commit_payload)
+        if (!constantTimeHexEqual(sha256Hex(logitCommitBytes), blindUsage.logit_commit_sha256)) {
+          throw new OaciStreamVerificationError("LOGIT_COMMIT_MISMATCH", "OACI logit_commit_sha256 mismatch")
+        }
+      } else if (sealed.routingAad.logit_audit_positions.length > 0) {
+        throw new OaciStreamVerificationError("LOGIT_COMMIT_MISMATCH", "Missing encrypted_usage.logit_commit_payload")
       }
     }
 

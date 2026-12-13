@@ -3,6 +3,7 @@ import accounts from "../accounts.spec";
 import agentDeviceAuth from "../agentDeviceAuth.spec";
 import agentRuntimes from "../agentRuntimes.spec";
 import analytics from "../analytics.spec";
+import audioTranscripts from "../audioTranscripts.spec";
 import authRateLimits from "../authRateLimits.spec";
 import briefings from "../briefings.spec";
 import browserSessions from "../browserSessions.spec";
@@ -43,6 +44,7 @@ const spec: Spec.Spec<{
   readonly agentDeviceAuth: GroupSpec.NamedAt<typeof agentDeviceAuth, "agentDeviceAuth">;
   readonly agentRuntimes: GroupSpec.NamedAt<typeof agentRuntimes, "agentRuntimes">;
   readonly analytics: GroupSpec.NamedAt<typeof analytics, "analytics">;
+  readonly audioTranscripts: GroupSpec.NamedAt<typeof audioTranscripts, "audioTranscripts">;
   readonly authRateLimits: GroupSpec.NamedAt<typeof authRateLimits, "authRateLimits">;
   readonly briefings: GroupSpec.NamedAt<typeof briefings, "briefings">;
   readonly browserSessions: GroupSpec.NamedAt<typeof browserSessions, "browserSessions">;
@@ -82,6 +84,7 @@ const spec: Spec.Spec<{
   ["agentDeviceAuth"]: agentDeviceAuth,
   ["agentRuntimes"]: agentRuntimes,
   ["analytics"]: analytics,
+  ["audioTranscripts"]: audioTranscripts,
   ["authRateLimits"]: authRateLimits,
   ["briefings"]: briefings,
   ["browserSessions"]: browserSessions,

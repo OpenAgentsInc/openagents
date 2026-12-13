@@ -8,7 +8,9 @@
  * and `BehavioralSurgeryMarketplaceService`.
  */
 import crypto from "node:crypto"
+import { Clock, Effect } from "effect"
 import { EXA_DEFAULT_BASE_URL } from "@openagentsinc/shared/web-reader.ts"
+import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import {
   FLEET_GPU_MAX_CTX_TOKENS,
   FLEET_INKLING_BASE_MAX_CTX_TOKENS,
@@ -204,14 +206,176 @@ const slugifyCheckpointName = (name: string): string => {
   return base.length > 0 ? `${base}-${suffix}` : `adapter-${suffix}`
 }
 
+interface ConvexPlaygroundCheckpointDoc {
+  readonly checkpointId: string
+  readonly displayId: string
+  readonly orgId: string
+  readonly name: string
+  readonly description?: string | undefined
+  readonly baseModel: string
+  readonly modelFamily: FleetModelFamily
+  readonly mode: PlaygroundCheckpointMode
+  readonly rank: number
+  readonly gcsUri: string
+  readonly sha256: string
+  readonly manifestSig?: string | undefined
+  readonly quarantineStatus: PlaygroundCheckpointQuarantineStatus
+  readonly source: PlaygroundCheckpointRecord["source"]
+  readonly createdAt: number
+  readonly updatedAtMs: number
+}
+
+const fromConvexCheckpointDoc = (doc: ConvexPlaygroundCheckpointDoc): PlaygroundCheckpointRecord => ({
+  id: doc.displayId || doc.checkpointId,
+  orgId: doc.orgId,
+  name: doc.name,
+  ...(doc.description !== undefined ? { description: doc.description } : {}),
+  baseModel: doc.baseModel,
+  modelFamily: doc.modelFamily,
+  mode: doc.mode,
+  rank: doc.rank,
+  gcsUri: doc.gcsUri,
+  sha256: doc.sha256,
+  ...(doc.manifestSig !== undefined ? { manifestSig: doc.manifestSig } : {}),
+  quarantineStatus: doc.quarantineStatus,
+  source: doc.source,
+  createdAt: doc.createdAt
+})
+
 export class PlaygroundCheckpointRegistry {
   private readonly stockById = new Map<string, PlaygroundCheckpointRecord>()
   private readonly orgCheckpoints = new Map<string, Map<string, PlaygroundCheckpointRecord>>()
+  private readonly convexAdmin: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
 
-  constructor(initialStock: ReadonlyArray<PlaygroundCheckpointRecord> = STOCK_PLAYGROUND_CHECKPOINTS) {
+  constructor(
+    initialStock: ReadonlyArray<PlaygroundCheckpointRecord> = STOCK_PLAYGROUND_CHECKPOINTS,
+    opts?: {
+      readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+    }
+  ) {
+    this.convexAdmin = opts?.convexAdmin
     for (const ckpt of initialStock) {
       this.stockById.set(ckpt.id.toLowerCase(), ckpt)
     }
+  }
+
+  hydrateForOrgEffect(orgId: string): Effect.Effect<ReadonlyArray<PlaygroundCheckpointRecord>> {
+    const cleanOrg = orgId.trim()
+    if (!this.convexAdmin || cleanOrg.length === 0) {
+      return Effect.succeed([])
+    }
+    const admin = this.convexAdmin
+    return admin
+      .query<ReadonlyArray<ConvexPlaygroundCheckpointDoc>>(
+        "mesh:listPlaygroundCheckpointsByOrgInternal",
+        { orgId: cleanOrg }
+      )
+      .pipe(
+        Effect.map((docs) => {
+          let orgMap = this.orgCheckpoints.get(cleanOrg)
+          if (!orgMap) {
+            orgMap = new Map<string, PlaygroundCheckpointRecord>()
+            this.orgCheckpoints.set(cleanOrg, orgMap)
+          }
+          const records = docs.map(fromConvexCheckpointDoc)
+          for (const rec of records) {
+            orgMap.set(rec.id.toLowerCase(), rec)
+          }
+          return records
+        }),
+        Effect.orElseSucceed(() => [] as ReadonlyArray<PlaygroundCheckpointRecord>)
+      )
+  }
+
+  resolveForOrgEffect(
+    checkpointId: string,
+    orgId: string,
+    extraCheckpoints?: ReadonlyArray<PlaygroundCheckpointRecord>
+  ): Effect.Effect<PlaygroundCheckpointRecord | null> {
+    const self = this
+    return Effect.gen(function*() {
+      const cleanOrg = orgId.trim()
+      if (self.convexAdmin && cleanOrg.length > 0) {
+        const normId = normalizeCheckpointId(checkpointId).toLowerCase()
+        const doc = yield* self.convexAdmin
+          .query<ConvexPlaygroundCheckpointDoc | null>("mesh:getPlaygroundCheckpointInternal", {
+            orgId: cleanOrg,
+            checkpointId: normId
+          })
+          .pipe(Effect.orElseSucceed(() => null))
+        if (doc !== null) {
+          const rec = fromConvexCheckpointDoc(doc)
+          let orgMap = self.orgCheckpoints.get(cleanOrg)
+          if (!orgMap) {
+            orgMap = new Map<string, PlaygroundCheckpointRecord>()
+            self.orgCheckpoints.set(cleanOrg, orgMap)
+          }
+          orgMap.set(normId, rec)
+          return rec
+        }
+      }
+      return self.resolveForOrg(checkpointId, orgId, extraCheckpoints)
+    })
+  }
+
+  listForOrgEffect(
+    orgId: string,
+    opts?: {
+      readonly baseModel?: string | undefined
+      readonly mode?: PlaygroundCheckpointMode | undefined
+      readonly extraCheckpoints?: ReadonlyArray<PlaygroundCheckpointRecord> | undefined
+    }
+  ): Effect.Effect<ReadonlyArray<PlaygroundCheckpointRecord>> {
+    const self = this
+    return Effect.gen(function*() {
+      yield* self.hydrateForOrgEffect(orgId)
+      return self.listForOrg(orgId, opts)
+    })
+  }
+
+  registerForOrgEffect(
+    orgId: string,
+    input: RegisterPlaygroundCheckpointInput
+  ): Effect.Effect<RegisterCheckpointResult> {
+    const self = this
+    return Effect.gen(function*() {
+      const nowMs = yield* Clock.currentTimeMillis
+      const localRes = self.registerForOrg(orgId, input, nowMs)
+      if (!localRes.ok || !self.convexAdmin) {
+        return localRes
+      }
+      const rec = localRes.checkpoint
+      const saved = yield* self.convexAdmin
+        .mutation<ConvexPlaygroundCheckpointDoc>("mesh:upsertPlaygroundCheckpointInternal", {
+          checkpointId: rec.id.toLowerCase(),
+          displayId: rec.id,
+          orgId: rec.orgId,
+          name: rec.name,
+          ...(rec.description !== undefined ? { description: rec.description } : {}),
+          baseModel: rec.baseModel,
+          modelFamily: rec.modelFamily,
+          mode: rec.mode,
+          rank: rec.rank,
+          gcsUri: rec.gcsUri,
+          sha256: rec.sha256,
+          ...(rec.manifestSig !== undefined ? { manifestSig: rec.manifestSig } : {}),
+          quarantineStatus: rec.quarantineStatus,
+          source: rec.source,
+          createdAt: rec.createdAt,
+          updatedAtMs: nowMs
+        })
+        .pipe(Effect.option)
+
+      if (saved._tag === "None") {
+        return {
+          ok: false as const,
+          status: 503,
+          code: "storage_error",
+          error: "Failed to persist registered checkpoint to Convex."
+        }
+      }
+      return { ok: true as const, checkpoint: fromConvexCheckpointDoc(saved.value) }
+    })
   }
 
   listForOrg(

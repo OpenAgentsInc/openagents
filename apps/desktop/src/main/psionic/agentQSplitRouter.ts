@@ -3,21 +3,31 @@ import os from "node:os"
 import path from "node:path"
 import {
   discoverConnectedInferenceHosts,
+  makeLocalHostExecutionWorld,
+  makeRemoteHostExecutionWorld,
+  QSplitSessionBindingManager,
   RemoteQwen4Client,
   type AgentQRouteTelemetryEvent,
   type ClaimDirectHttpsEndpointInput,
   type ClaimedCloudTunnelSession,
   type ClaimedDirectHttpsSession,
   type DiscoveredInferenceHost,
+  type QExecutionWorldApi,
+  type QStepZeroProbeSnapshot,
+  type RemoteHostExecutionWorldBundle,
   type RemoteTunnelKexMode,
   type ResolvedAgentQInferenceRoute
 } from "@openagentsinc/agent"
-import type {
-  QCloudAttestationKind,
-  QSecretEgressPolicy,
-  QSplitFailoverPolicy
+import {
+  classifyInferenceBaseUrl,
+  DEFAULT_HOST_TAILNET_RPC_PORT,
+  type QCloudAttestationKind,
+  type QExecutionTarget,
+  type QInferenceTarget,
+  type QSecretEgressPolicy,
+  type QSplitFailoverPolicy,
+  type QSplitSessionBinding
 } from "@openagentsinc/shared/agent-q-routing.ts"
-import { classifyInferenceBaseUrl } from "@openagentsinc/shared/agent-q-routing.ts"
 import type { DesktopHostPresence } from "@openagentsinc/shared/desktop-host.ts"
 import type { DesktopPrefs } from "../storage.ts"
 
@@ -29,6 +39,15 @@ export interface AgentQSplitRouterDeps {
   readonly fetchImpl?: typeof fetch | undefined
   readonly runTailscaleStatusJson?: (() => Promise<string | null>) | undefined
   readonly onRouteTelemetry?: ((ev: AgentQRouteTelemetryEvent) => void) | undefined
+  readonly onWorkspaceContextClear?: ((conversationId: string) => void) | undefined
+  readonly createRemoteExecutionWorld?:
+    | ((opts: {
+        readonly hostIp: string
+        readonly port: number
+        readonly hostLabel: string
+        readonly rootCwd: string
+      }) => RemoteHostExecutionWorldBundle)
+    | undefined
 }
 
 export interface AgentQSplitSessionTarget {
@@ -56,8 +75,12 @@ const DEFAULT_CLOUD_SCOPE = "__global__"
 export class AgentQSplitRouter {
   private readonly deps: AgentQSplitRouterDeps
   readonly client: RemoteQwen4Client
+  readonly bindingManager: QSplitSessionBindingManager<ResolvedAgentQInferenceRoute>
   private readonly sessionInferenceTargets = new Map<string, string>()
   private readonly sessionExecutionTargets = new Map<string, string>()
+  private readonly remoteBundlesByConv = new Map<string, RemoteHostExecutionWorldBundle>()
+  private pendingHostIpForConv = new Map<string, string>()
+  private activeBindingConvKey: string | null = null
   /** Tier-4 Ephemeral Cloud Tunnel sessions — strictly RAM-only, never persisted to disk (#14412). */
   private readonly cloudTunnelsByScope = new Map<
     string,
@@ -81,6 +104,72 @@ export class AgentQSplitRouter {
       stateDir: defaultStateDir,
       fetchImpl: deps.fetchImpl,
       deviceLabel: os.hostname() || "OpenAgents Desktop"
+    })
+    const makeRemote = deps.createRemoteExecutionWorld ?? makeRemoteHostExecutionWorld
+    this.bindingManager = new QSplitSessionBindingManager<ResolvedAgentQInferenceRoute>({
+      createExecutionWorld: async (target) => {
+        const convKey = this.activeBindingConvKey
+        if (target.kind === "local") {
+          if (convKey) this.remoteBundlesByConv.delete(convKey)
+          return {
+            world: makeLocalHostExecutionWorld(target.cwd)
+          }
+        }
+        const explicitIp = convKey ? this.pendingHostIpForConv.get(convKey) : undefined
+        const matched = this.cachedHosts.find(
+          (h) =>
+            h.hostId.toLowerCase() === target.hostId.toLowerCase() ||
+            h.hostLabel.toLowerCase() === target.hostLabel.toLowerCase() ||
+            h.tailnetIpv4?.toLowerCase() === target.hostId.toLowerCase()
+        )
+        const hostIp = explicitIp || matched?.tailnetIpv4 || target.hostId
+        const bundle = makeRemote({
+          hostIp,
+          port: DEFAULT_HOST_TAILNET_RPC_PORT,
+          hostLabel: target.hostLabel,
+          rootCwd: target.cwd
+        })
+        if (convKey) {
+          this.remoteBundlesByConv.set(convKey, bundle)
+        }
+        const safeWorld: QExecutionWorldApi = {
+          ...bundle.world,
+          probeStepZero: async () => {
+            if (typeof bundle.world.probeStepZero === "function") {
+              try {
+                return await bundle.world.probeStepZero()
+              } catch {
+                // Fall back to deterministic remote metadata when TCP 47109 has not handshaked yet
+              }
+            }
+            return {
+              os: matched?.os ?? "linux",
+              arch: "x64",
+              shell: "/bin/sh",
+              cwd: target.cwd,
+              gitBranch: "",
+              gitHead: "",
+              gitDirtyCount: 0,
+              topLevelEntries: [],
+              toolchains: []
+            }
+          }
+        }
+        return {
+          world: safeWorld,
+          close: () => {
+            if (convKey && this.remoteBundlesByConv.get(convKey) === bundle) {
+              this.remoteBundlesByConv.delete(convKey)
+            }
+            bundle.close()
+          }
+        }
+      },
+      resolveInferenceRoute: (binding) => this.resolveInferenceRoute(binding.conversationId),
+      onWorkspaceContextClear: (conversationId) => {
+        void this.clearRemoteWorkspaceContextForConversation(conversationId)
+        this.deps.onWorkspaceContextClear?.(conversationId)
+      }
     })
   }
 
@@ -326,7 +415,166 @@ export class AgentQSplitRouter {
     return null
   }
 
+  getRemoteExecutionBundle(conversationId: string): RemoteHostExecutionWorldBundle | null {
+    return this.remoteBundlesByConv.get(conversationId) ?? null
+  }
+
+  private toInferenceTargetSpec(rawTarget: string, sessionId?: string): QInferenceTarget {
+    const clean = rawTarget.trim()
+    if (!clean || clean === "local" || clean === "default") {
+      return { kind: "local" }
+    }
+    const cloud = this.getActiveCloudSummary(sessionId)
+    if (cloud && clean.startsWith(`${cloud.kind}:`)) {
+      return {
+        kind: "connected_host",
+        hostId: cloud.hostId,
+        hostLabel: cloud.hostLabel,
+        preferredTransport:
+          cloud.kind === "cloud_e2ee_tunnel" ? "e2ee_tunnel" : "direct_https_pinned",
+        ...(cloud.relayOrigin ? { tunnelRelayOrigin: cloud.relayOrigin } : {}),
+        trustTier: "external_cloud"
+      }
+    }
+    const matched = this.findHostByTarget(clean, this.cachedHosts)
+    if (matched) {
+      return {
+        kind: "connected_host",
+        hostId: matched.hostId,
+        hostLabel: matched.hostLabel,
+        preferredTransport: "tailscale_direct",
+        ...(matched.tailnetIpv4 ? { tailnetAddress: matched.tailnetIpv4 } : {}),
+        trustTier: "owner_tailnet"
+      }
+    }
+    return {
+      kind: "connected_host",
+      hostId: clean,
+      hostLabel: clean,
+      preferredTransport: "tailscale_direct",
+      trustTier: "owner_tailnet"
+    }
+  }
+
+  async ensureConversationBinding(
+    conversationId: string,
+    opts?: { readonly sessionId?: string | undefined; readonly cwd?: string | undefined }
+  ): Promise<QSplitSessionBinding> {
+    const convKey = conversationId.trim() || "__default__"
+    const existing = this.bindingManager.getBinding(convKey)
+    if (existing) return existing
+
+    const prefs = this.deps.getPrefs()
+    const targets = this.getEffectiveTargets(opts?.sessionId ?? convKey)
+    const inference = this.toInferenceTargetSpec(targets.inferenceTarget, opts?.sessionId ?? convKey)
+    const cwd = opts?.cwd?.trim() || this.deps.getActiveCwd()
+    const prevKey = this.activeBindingConvKey
+    this.activeBindingConvKey = convKey
+    try {
+      const bound = await this.bindingManager.bindSession({
+        conversationId: convKey,
+        inference,
+        execution: { kind: "local", cwd, sandbox: "host" },
+        failoverPolicy: prefs.agentQFailoverPolicy ?? "ask",
+        secretEgressPolicy: prefs.agentQSecretEgressPolicy ?? "scrub_secrets"
+      })
+      return bound.binding
+    } finally {
+      this.activeBindingConvKey = prevKey
+    }
+  }
+
+  async switchConversationInferenceTarget(
+    conversationId: string,
+    rawTarget: string,
+    opts?: { readonly sessionId?: string | undefined }
+  ): Promise<QSplitSessionBinding> {
+    const convKey = conversationId.trim() || "__default__"
+    await this.ensureConversationBinding(convKey, opts)
+    const prefs = this.deps.getPrefs()
+    const nextInference = this.toInferenceTargetSpec(rawTarget, opts?.sessionId ?? convKey)
+    return await this.bindingManager.switchInferenceTarget(convKey, nextInference, {
+      failoverPolicy: prefs.agentQFailoverPolicy ?? "ask",
+      secretEgressPolicy:
+        nextInference.kind === "connected_host"
+          ? (prefs.agentQSecretEgressPolicy ?? "scrub_secrets")
+          : (prefs.agentQSecretEgressPolicy ?? "raw_owner_only")
+    })
+  }
+
+  async switchConversationExecutionTarget(
+    conversationId: string,
+    nextExecution: QExecutionTarget,
+    opts?: { readonly hostIp?: string | undefined; readonly sessionId?: string | undefined }
+  ): Promise<{
+    readonly binding: QSplitSessionBinding
+    readonly world: QExecutionWorldApi
+    readonly bundle: RemoteHostExecutionWorldBundle | null
+    readonly probe: QStepZeroProbeSnapshot
+    readonly contextDelta: string
+  }> {
+    const convKey = conversationId.trim() || "__default__"
+    await this.ensureConversationBinding(convKey, {
+      sessionId: opts?.sessionId,
+      cwd: this.deps.getActiveCwd()
+    })
+    if (opts?.hostIp) {
+      this.pendingHostIpForConv.set(convKey, opts.hostIp)
+    }
+    const prevKey = this.activeBindingConvKey
+    this.activeBindingConvKey = convKey
+    try {
+      const switched = await this.bindingManager.switchExecutionTarget(convKey, nextExecution)
+      const bundle =
+        nextExecution.kind === "connected_host"
+          ? (this.remoteBundlesByConv.get(convKey) ?? null)
+          : null
+      return {
+        binding: switched.binding,
+        world: switched.world,
+        bundle,
+        probe: switched.probe,
+        contextDelta: switched.contextDelta
+      }
+    } finally {
+      this.activeBindingConvKey = prevKey
+      this.pendingHostIpForConv.delete(convKey)
+    }
+  }
+
+  async clearRemoteWorkspaceContextForConversation(conversationId: string): Promise<void> {
+    try {
+      const route = await this.resolveInferenceRoute(conversationId)
+      if (!route || !route.baseUrl) return
+      const payload = JSON.stringify({ snippets: [], clear: true })
+      if (route.signRequest) {
+        const signed = route.signRequest({
+          method: "POST",
+          path: "/v1/workspace-context",
+          body: payload
+        })
+        const fetchFn = route.fetchImpl ?? this.deps.fetchImpl ?? globalThis.fetch
+        const targetOrigin = (route.transportUrl ?? route.baseUrl).replace(/\/v1\/?$/, "").replace(/\/+$/, "")
+        await fetchFn(`${targetOrigin}/v1/workspace-context`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            ...signed.headers,
+            ...(route.sessionCacheKey ? { "x-oa-session-key": route.sessionCacheKey } : {})
+          },
+          body: payload,
+          signal: AbortSignal.timeout(2_500)
+        }).catch(() => undefined)
+      }
+    } catch {
+      // Best-effort clear of remote /v1/workspace-context
+    }
+  }
+
   dispose(): void {
+    this.remoteBundlesByConv.clear()
+    this.pendingHostIpForConv.clear()
+    this.bindingManager.disposeAll()
     this.disconnectCloudGpu()
   }
 

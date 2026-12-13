@@ -113,6 +113,7 @@ export const GrantTeamCreditsResult = Schema.Struct({
 export const DeductCreditsResult = Schema.Struct({
   ok: Schema.Boolean,
   deductedMicros: Schema.Number,
+  alreadyDeducted: Schema.optional(Schema.Boolean),
   balanceUsdMicros: Schema.Number,
   nearestExpiryMs: Schema.NullOr(Schema.Number),
 });

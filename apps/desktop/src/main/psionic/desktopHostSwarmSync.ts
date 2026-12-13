@@ -4,6 +4,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import {
+  PYLON_WAKEUP_BEACON_SCHEMA,
   sanitizeDesktopHostSwarmBasename,
   sanitizeDesktopHostSwarmHash,
   sanitizeDesktopHostSwarmId,
@@ -24,13 +25,146 @@ import type {
   LocalModelSnapshot,
   SwarmTorrentRowSnapshot
 } from "@openagentsinc/shared/electron-bridge.ts"
+import { verifyNostrEvent, type SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
 
 export const SWARM_SUMMARY_FILENAME = "swarm-summary.json" as const
 export const DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT = 35 as const
+export const DEFAULT_PYLON_WAKEUP_RELAY_URL = "wss://relay.openagents.com" as const
+export const NOSTR_PYLON_WAKEUP_BEACON_KIND = 31991 as const
+export const PYLON_WAKEUP_BEACON_TAG = "oa:pylon:wakeup:v1" as const
+export { PYLON_WAKEUP_BEACON_SCHEMA }
 const DEFAULT_DEBOUNCE_MS = 3_000
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000
+const DEFAULT_WAKEUP_RECONNECT_BASE_MS = 2_000
+const MAX_WAKEUP_RECONNECT_MS = 60_000
+const MAX_SEEN_WAKEUP_EVENTS = 256
 const REQUEST_TIMEOUT_MS = 10_000
+
+export interface PylonWakeupBeaconPayload {
+  readonly schema: typeof PYLON_WAKEUP_BEACON_SCHEMA
+  readonly model_merkle_root: string
+  readonly min_at_level: number
+  readonly offered_usd_micros_per_1m: number
+  readonly ttl_sec: number
+  readonly cloud_util_bps?: number | undefined
+  readonly queue_depth?: number | undefined
+  readonly priority?: string | undefined
+  readonly issued_at_sec?: number | undefined
+  readonly expires_at_sec: number
+}
+
+export interface VerifiedPylonWakeupBeacon {
+  readonly event: SignedNostrEvent
+  readonly payload: PylonWakeupBeaconPayload
+}
+
+export type VerifyPylonWakeupBeaconResult =
+  | { readonly ok: true; readonly beacon: VerifiedPylonWakeupBeacon }
+  | { readonly ok: false; readonly reason: string }
+
+export function verifyPylonWakeupBeaconEvent(
+  rawEvent: unknown,
+  nowSec = Math.floor(Date.now() / 1000)
+): VerifyPylonWakeupBeaconResult {
+  if (!rawEvent || typeof rawEvent !== "object" || Array.isArray(rawEvent)) {
+    return { ok: false, reason: "invalid_event_object" }
+  }
+  const ev = rawEvent as Record<string, unknown>
+  if (ev["kind"] !== NOSTR_PYLON_WAKEUP_BEACON_KIND) {
+    return { ok: false, reason: "wrong_kind" }
+  }
+  const sigCheck = verifyNostrEvent(rawEvent)
+  if (!sigCheck.ok) {
+    return { ok: false, reason: "invalid_signature" }
+  }
+  const signedEvent = rawEvent as SignedNostrEvent
+  const hasWakeupTag = signedEvent.tags.some(
+    (tag) => tag.length >= 2 && tag[0] === "t" && tag[1] === PYLON_WAKEUP_BEACON_TAG
+  )
+  if (!hasWakeupTag) {
+    return { ok: false, reason: "missing_wakeup_tag" }
+  }
+
+  const expirationTag = signedEvent.tags.find((tag) => tag.length >= 2 && tag[0] === "expiration")
+  if (expirationTag) {
+    const tagExp = Number(expirationTag[1])
+    if (!Number.isFinite(tagExp) || tagExp <= nowSec) {
+      return { ok: false, reason: "expired_tag" }
+    }
+  }
+
+  let parsedContent: unknown
+  try {
+    parsedContent = JSON.parse(signedEvent.content)
+  } catch {
+    return { ok: false, reason: "invalid_json" }
+  }
+  if (!parsedContent || typeof parsedContent !== "object" || Array.isArray(parsedContent)) {
+    return { ok: false, reason: "invalid_payload" }
+  }
+  const body = parsedContent as Record<string, unknown>
+  if (body["schema"] !== PYLON_WAKEUP_BEACON_SCHEMA) {
+    return { ok: false, reason: "invalid_schema" }
+  }
+  if (
+    typeof body["model_merkle_root"] !== "string" ||
+    body["model_merkle_root"].trim().length === 0
+  ) {
+    return { ok: false, reason: "invalid_model_merkle_root" }
+  }
+  const minAtLevel = Number(body["min_at_level"])
+  const offeredUsd = Number(body["offered_usd_micros_per_1m"])
+  const ttlSec = Number(body["ttl_sec"])
+  const expiresAtSec = Number(body["expires_at_sec"])
+  if (
+    !Number.isInteger(minAtLevel) ||
+    minAtLevel < 1 ||
+    minAtLevel > 4 ||
+    !Number.isInteger(offeredUsd) ||
+    offeredUsd < 0 ||
+    !Number.isInteger(ttlSec) ||
+    ttlSec <= 0 ||
+    !Number.isInteger(expiresAtSec)
+  ) {
+    return { ok: false, reason: "invalid_numeric_fields" }
+  }
+  if (expiresAtSec <= nowSec) {
+    return { ok: false, reason: "expired" }
+  }
+
+  return {
+    ok: true,
+    beacon: {
+      event: signedEvent,
+      payload: body as unknown as PylonWakeupBeaconPayload
+    }
+  }
+}
+
+export interface WakeupWebSocketLike {
+  readonly readyState?: number | undefined
+  send(data: string): void
+  close(code?: number, reason?: string): void
+  addEventListener?: ((type: string, listener: (ev: unknown) => void) => void) | undefined
+  removeEventListener?: ((type: string, listener: (ev: unknown) => void) => void) | undefined
+  onopen?: ((ev: unknown) => void) | null | undefined
+  onmessage?: ((ev: unknown) => void) | null | undefined
+  onclose?: ((ev: unknown) => void) | null | undefined
+  onerror?: ((ev: unknown) => void) | null | undefined
+}
+
+export type WakeupWebSocketFactory = (url: string) => WakeupWebSocketLike
+
+export interface PylonWakeupQwen4SupervisorPort {
+  readonly ensureServerBaseUrl: () => Promise<string>
+  readonly getServerSnapshot?: (() => { readonly port: number | null }) | undefined
+}
+
+export interface PylonWakeupHostInferSupervisorPort {
+  readonly ensureRunning: (opts?: { readonly upstreamPort?: number | undefined }) => Promise<string>
+  readonly getGatewayOrigin?: (() => string | null) | undefined
+}
 
 export interface DesktopHostActiveTierCounts {
   readonly local: number
@@ -438,12 +572,15 @@ export function writeSanitizedSwarmSummaryFile(
 }
 
 export interface DesktopHostSwarmSyncAuthPort {
+  readonly apiOrigin?: string | undefined
   readonly currentSession: {
     readonly accountId: string
     readonly email: string
     readonly label: string
+    readonly accessToken?: string | undefined
   } | null
   readonly getSyncToken: (forceRefresh: boolean) => Promise<Record<string, unknown>>
+  readonly getFreshAuthHeader?: ((opts?: { readonly force?: boolean }) => Promise<string | null>) | undefined
   readonly onSessionChange: (
     listener: (
       session: {
@@ -460,9 +597,33 @@ export interface DesktopHostSwarmSyncOptions {
   readonly getSnapshot: () => LocalModelSnapshot
   readonly isLocalOnlyMode: () => boolean
   readonly getAppVersion: () => string
-  readonly getGatewayTelemetry?: (() => DesktopHostGatewayPylonTelemetry | undefined) | undefined
+  readonly getGatewayTelemetry?:
+    | (() => DesktopHostGatewayPylonTelemetry | null | undefined)
+    | undefined
+  readonly getPylonPolicy?:
+    | (() => Partial<
+        Pick<
+          DesktopHostGatewayPylonTelemetry,
+          "earnEnabled" | "paused" | "onlyOnAc" | "onAcPower" | "localKvReservePct"
+        >
+      >)
+    | undefined
+  readonly getCloudBaseUrl?: (() => string | null | undefined) | undefined
+  readonly getCloudAuthToken?:
+    | (() => Promise<string | null | undefined> | string | null | undefined)
+    | undefined
+  readonly getPylonEndpointUrl?: (() => string | null | undefined) | undefined
   readonly summaryFileDir?: (() => string | null) | undefined
   readonly enabled?: boolean | undefined
+  readonly wakeupEnabled?: boolean | undefined
+  readonly relayUrl?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly webSocketFactory?: WakeupWebSocketFactory | undefined
+  readonly wakeupReconnectBaseMs?: number | undefined
+  readonly nowSec?: (() => number) | undefined
+  readonly qwen4LocalSupervisor?: PylonWakeupQwen4SupervisorPort | undefined
+  readonly hostInferSupervisor?: PylonWakeupHostInferSupervisorPort | undefined
+  readonly onWakeupVerified?: ((beacon: VerifiedPylonWakeupBeacon) => Promise<void> | void) | undefined
   readonly hostId?: string | undefined
   readonly hostLabel?: string | undefined
   readonly hostname?: string | undefined
@@ -479,15 +640,40 @@ const computeSwarmFingerprint = (summary: DesktopHostSwarmSummary): string => {
   return JSON.stringify(rest)
 }
 
+function extractWsMessageString(ev: unknown): string | null {
+  if (typeof ev === "string") return ev
+  if (Buffer.isBuffer(ev)) return ev.toString("utf8")
+  if (ev instanceof Uint8Array) return Buffer.from(ev).toString("utf8")
+  if (ev && typeof ev === "object" && "data" in ev) {
+    const data = (ev as { readonly data?: unknown }).data
+    if (typeof data === "string") return data
+    if (Buffer.isBuffer(data)) return data.toString("utf8")
+    if (data instanceof ArrayBuffer) return Buffer.from(data).toString("utf8")
+    if (ArrayBuffer.isView(data)) {
+      return Buffer.from(data.buffer, data.byteOffset, data.byteLength).toString("utf8")
+    }
+  }
+  return null
+}
+
 export class DesktopHostSwarmSync {
   private readonly opts: DesktopHostSwarmSyncOptions
   private readonly enabled: boolean
   private readonly debounceMs: number
   private readonly heartbeatIntervalMs: number
   private readonly fetchImpl: typeof fetch
+  private readonly wakeupReconnectBaseMs: number
   private unsubSession: (() => void) | null = null
   private debounceTimer: ReturnType<typeof setTimeout> | null = null
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null
+  private wakeupSocket: WakeupWebSocketLike | null = null
+  private wakeupDetach: (() => void) | null = null
+  private wakeupReconnectTimer: ReturnType<typeof setTimeout> | null = null
+  private wakeupReconnectAttempt = 0
+  private wakeupSubscribed = false
+  private wakeupSubId = ""
+  private wakeupActionInFlight: Promise<void> | null = null
+  private readonly seenWakeupEventIds = new Set<string>()
   private inFlight = false
   private pendingPush = false
   private disposed = false
@@ -505,7 +691,23 @@ export class DesktopHostSwarmSync {
       5_000,
       Math.floor(opts.heartbeatIntervalMs ?? DEFAULT_HEARTBEAT_INTERVAL_MS)
     )
+    this.wakeupReconnectBaseMs = Math.max(
+      50,
+      Math.floor(opts.wakeupReconnectBaseMs ?? DEFAULT_WAKEUP_RECONNECT_BASE_MS)
+    )
     this.fetchImpl = opts.fetchImpl ?? fetch
+  }
+
+  private resolveEffectiveGatewayTelemetry(): DesktopHostGatewayPylonTelemetry | undefined {
+    const basePolicy = this.opts.getPylonPolicy?.()
+    const live = this.opts.getGatewayTelemetry?.() ?? undefined
+    if (!basePolicy && !live) return undefined
+    return {
+      ...basePolicy,
+      ...(live !== undefined
+        ? Object.fromEntries(Object.entries(live).filter(([, v]) => v !== undefined))
+        : {})
+    } as DesktopHostGatewayPylonTelemetry
   }
 
   start(): void {
@@ -526,6 +728,253 @@ export class DesktopHostSwarmSync {
       this.ensurePeriodicTimer()
       void this.pushNow()
     }
+    const shouldStartWakeup =
+      this.opts.wakeupEnabled ??
+      Boolean(
+        this.opts.webSocketFactory ||
+          this.opts.qwen4LocalSupervisor ||
+          this.opts.hostInferSupervisor
+      )
+    if (shouldStartWakeup && !this.opts.isLocalOnlyMode()) {
+      this.startWakeupSubscription()
+    }
+  }
+
+  private resolveRelayUrl(): string {
+    const explicit = this.opts.relayUrl?.trim()
+    if (explicit) return explicit
+    const env = this.opts.env ?? process.env
+    const envRelay = env["OPENAGENTS_NIP_HOST_RELAY"]?.trim()
+    return envRelay && envRelay.length > 0 ? envRelay : DEFAULT_PYLON_WAKEUP_RELAY_URL
+  }
+
+  startWakeupSubscription(): void {
+    if (this.disposed || this.wakeupSubscribed) return
+    this.wakeupSubscribed = true
+    this.wakeupReconnectAttempt = 0
+    this.openWakeupSocket()
+  }
+
+  stopWakeupSubscription(): void {
+    this.wakeupSubscribed = false
+    if (this.wakeupReconnectTimer !== null) {
+      clearTimeout(this.wakeupReconnectTimer)
+      this.wakeupReconnectTimer = null
+    }
+    this.closeCurrentWakeupSocket(true)
+  }
+
+  private closeCurrentWakeupSocket(sendCloseFrame: boolean): void {
+    const detach = this.wakeupDetach
+    this.wakeupDetach = null
+    if (detach) {
+      try {
+        detach()
+      } catch {
+        // Ignore listener detach errors
+      }
+    }
+    const ws = this.wakeupSocket
+    this.wakeupSocket = null
+    const subId = this.wakeupSubId
+    this.wakeupSubId = ""
+    if (!ws) return
+    if (sendCloseFrame && subId && (ws.readyState === undefined || ws.readyState === 1)) {
+      try {
+        ws.send(JSON.stringify(["CLOSE", subId]))
+      } catch {
+        // Ignore close-frame write errors
+      }
+    }
+    try {
+      ws.close()
+    } catch {
+      // Ignore socket close errors
+    }
+  }
+
+  private scheduleWakeupReconnect(): void {
+    if (this.disposed || !this.wakeupSubscribed || this.wakeupReconnectTimer !== null) return
+    const exp = Math.min(6, this.wakeupReconnectAttempt)
+    this.wakeupReconnectAttempt += 1
+    const delayMs = Math.min(MAX_WAKEUP_RECONNECT_MS, this.wakeupReconnectBaseMs * 2 ** exp)
+    this.wakeupReconnectTimer = setTimeout(() => {
+      this.wakeupReconnectTimer = null
+      if (!this.disposed && this.wakeupSubscribed) {
+        this.openWakeupSocket()
+      }
+    }, delayMs)
+    this.wakeupReconnectTimer.unref?.()
+  }
+
+  private openWakeupSocket(): void {
+    if (this.disposed || !this.wakeupSubscribed) return
+    this.closeCurrentWakeupSocket(false)
+
+    const relayUrl = this.resolveRelayUrl()
+    const factory: WakeupWebSocketFactory | undefined =
+      this.opts.webSocketFactory ??
+      (typeof globalThis.WebSocket === "function"
+        ? (url: string) => new globalThis.WebSocket(url) as unknown as WakeupWebSocketLike
+        : undefined)
+    if (!factory) return
+
+    let ws: WakeupWebSocketLike
+    try {
+      ws = factory(relayUrl)
+    } catch (err) {
+      this.opts.logWarn?.(
+        `DesktopHostSwarmSync wakeup relay connect failed: ${err instanceof Error ? err.message : String(err)}`
+      )
+      this.scheduleWakeupReconnect()
+      return
+    }
+
+    const subId = `oa-wakeup-${createHash("sha256")
+      .update(`${Date.now()}:${Math.random()}`)
+      .digest("hex")
+      .slice(0, 12)}`
+    this.wakeupSocket = ws
+    this.wakeupSubId = subId
+
+    const handleOpen = () => {
+      if (this.wakeupSocket !== ws || !this.wakeupSubscribed || this.disposed) return
+      this.wakeupReconnectAttempt = 0
+      try {
+        ws.send(
+          JSON.stringify([
+            "REQ",
+            subId,
+            {
+              kinds: [NOSTR_PYLON_WAKEUP_BEACON_KIND],
+              "#t": [PYLON_WAKEUP_BEACON_TAG],
+              limit: 1
+            }
+          ])
+        )
+      } catch (err) {
+        this.opts.logWarn?.(
+          `DesktopHostSwarmSync wakeup REQ failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+      }
+    }
+
+    const handleMessage = (rawEv: unknown) => {
+      if (this.wakeupSocket !== ws || !this.wakeupSubscribed || this.disposed) return
+      const text = extractWsMessageString(rawEv)
+      if (!text) return
+      void this.handleWakeupWireFrame(text)
+    }
+
+    const handleCloseOrError = () => {
+      if (this.wakeupSocket !== ws) return
+      this.closeCurrentWakeupSocket(false)
+      this.scheduleWakeupReconnect()
+    }
+
+    if (typeof ws.addEventListener === "function") {
+      ws.addEventListener("open", handleOpen)
+      ws.addEventListener("message", handleMessage)
+      ws.addEventListener("close", handleCloseOrError)
+      ws.addEventListener("error", handleCloseOrError)
+      this.wakeupDetach = () => {
+        ws.removeEventListener?.("open", handleOpen)
+        ws.removeEventListener?.("message", handleMessage)
+        ws.removeEventListener?.("close", handleCloseOrError)
+        ws.removeEventListener?.("error", handleCloseOrError)
+      }
+    } else {
+      ws.onopen = handleOpen
+      ws.onmessage = handleMessage
+      ws.onclose = handleCloseOrError
+      ws.onerror = handleCloseOrError
+      this.wakeupDetach = () => {
+        ws.onopen = null
+        ws.onmessage = null
+        ws.onclose = null
+        ws.onerror = null
+      }
+    }
+  }
+
+  private async handleWakeupWireFrame(rawText: string): Promise<void> {
+    if (this.disposed || !this.wakeupSubscribed || this.opts.isLocalOnlyMode()) return
+    let frame: unknown
+    try {
+      frame = JSON.parse(rawText)
+    } catch {
+      return
+    }
+    if (!Array.isArray(frame) || frame.length < 3 || frame[0] !== "EVENT") return
+
+    const nowSec = this.opts.nowSec
+      ? Math.floor(this.opts.nowSec())
+      : Math.floor(Date.now() / 1000)
+    const verified = verifyPylonWakeupBeaconEvent(frame[2], nowSec)
+    if (!verified.ok) {
+      this.opts.logWarn?.(`Rejected 31991 Pylon wakeup beacon (${verified.reason})`)
+      return
+    }
+
+    const eventId = verified.beacon.event.id
+    if (this.seenWakeupEventIds.has(eventId)) return
+    if (this.seenWakeupEventIds.size >= MAX_SEEN_WAKEUP_EVENTS) {
+      const oldest = this.seenWakeupEventIds.values().next().value
+      if (oldest) this.seenWakeupEventIds.delete(oldest)
+    }
+    this.seenWakeupEventIds.add(eventId)
+
+    const snap = this.opts.getSnapshot()
+    const pylon = projectDesktopHostPylonReadiness(snap, this.resolveEffectiveGatewayTelemetry())
+    if (!pylon.earnEnabled || pylon.paused || (pylon.onlyOnAc && !pylon.onAcPower)) {
+      return
+    }
+
+    if (this.wakeupActionInFlight) {
+      await this.wakeupActionInFlight
+      return
+    }
+
+    let task: Promise<void> | null = null
+    task = (async () => {
+      try {
+        let upstreamPort: number | undefined
+        if (this.opts.qwen4LocalSupervisor) {
+          const baseUrl = await this.opts.qwen4LocalSupervisor.ensureServerBaseUrl()
+          const snapPort = this.opts.qwen4LocalSupervisor.getServerSnapshot?.().port ?? null
+          if (snapPort && snapPort > 0) {
+            upstreamPort = snapPort
+          } else {
+            try {
+              const parsedPort = Number.parseInt(new URL(baseUrl).port, 10)
+              if (Number.isInteger(parsedPort) && parsedPort > 0) {
+                upstreamPort = parsedPort
+              }
+            } catch {
+              // Ignore URL parse error
+            }
+          }
+        }
+        if (this.opts.hostInferSupervisor) {
+          await this.opts.hostInferSupervisor.ensureRunning(
+            upstreamPort !== undefined ? { upstreamPort } : undefined
+          )
+        }
+        await this.opts.onWakeupVerified?.(verified.beacon)
+        await this.pushNow()
+      } catch (err) {
+        this.opts.logWarn?.(
+          `Standby Pylon 31991 wakeup failed: ${err instanceof Error ? err.message : String(err)}`
+        )
+      } finally {
+        if (this.wakeupActionInFlight === task) {
+          this.wakeupActionInFlight = null
+        }
+      }
+    })()
+
+    this.wakeupActionInFlight = task
+    await task
   }
 
   notifySwarmChanged(): void {
@@ -552,6 +1001,7 @@ export class DesktopHostSwarmSync {
 
   dispose(): void {
     this.disposed = true
+    this.stopWakeupSubscription()
     this.clearTimers()
     if (this.unsubSession) {
       this.unsubSession()
@@ -569,7 +1019,7 @@ export class DesktopHostSwarmSync {
       hostname: this.opts.hostname,
       platform: this.opts.platform,
       arch: this.opts.arch,
-      gatewayTelemetry: this.opts.getGatewayTelemetry?.(),
+      gatewayTelemetry: this.resolveEffectiveGatewayTelemetry(),
       nowMs
     })
   }
@@ -594,6 +1044,121 @@ export class DesktopHostSwarmSync {
     if (this.heartbeatTimer !== null) {
       clearInterval(this.heartbeatTimer)
       this.heartbeatTimer = null
+    }
+  }
+
+  private resolveCloudBaseUrl(): string | null {
+    const fromOpt = this.opts.getCloudBaseUrl?.()?.trim()
+    if (fromOpt) return fromOpt.replace(/\/+$/, "")
+    const fromAuth = this.opts.authManager.apiOrigin?.trim()
+    if (fromAuth) return fromAuth.replace(/\/+$/, "")
+    return null
+  }
+
+  private async resolveCloudAuthToken(): Promise<string | null> {
+    if (this.opts.getCloudAuthToken) {
+      const tok = await this.opts.getCloudAuthToken()
+      const clean = tok?.replace(/^Bearer\s+/i, "").trim()
+      if (clean) return clean
+    }
+    if (this.opts.authManager.getFreshAuthHeader) {
+      const hdr = await this.opts.authManager.getFreshAuthHeader({ force: false })
+      const clean = hdr?.replace(/^Bearer\s+/i, "").trim()
+      if (clean) return clean
+    }
+    const sessTok = this.opts.authManager.currentSession?.accessToken?.trim()
+    if (sessTok) return sessTok
+    const grant = await this.opts.authManager.getSyncToken(false).catch(() => null)
+    if (grant && grant["ok"] === true && typeof grant["token"] === "string" && grant["token"].trim()) {
+      return grant["token"].trim()
+    }
+    return null
+  }
+
+  private async announcePlane3PylonIfReady(input: {
+    readonly snap: LocalModelSnapshot
+    readonly summary: DesktopHostSwarmSummary
+    readonly gwTelemetry: DesktopHostGatewayPylonTelemetry | undefined
+    readonly pylon: DesktopHostPylonReadiness
+    readonly hostId: string
+    readonly hostLabel: string
+    readonly cleanHostname: string
+    readonly platform: string
+    readonly arch: string
+    readonly daemonVersion: string
+  }): Promise<void> {
+    const { pylon } = input
+    if (!pylon.oaciReady || !pylon.earnEnabled || pylon.paused) return
+
+    const cloudBaseUrl = this.resolveCloudBaseUrl()
+    if (!cloudBaseUrl) return
+    const authToken = await this.resolveCloudAuthToken()
+    if (!authToken) return
+
+    const inference = projectLocalModelToDesktopInferenceSummary(input.snap, input.gwTelemetry)
+    const endpointUrl =
+      this.opts.getPylonEndpointUrl?.()?.trim() ||
+      this.opts.hostInferSupervisor?.getGatewayOrigin?.()?.trim() ||
+      "http://127.0.0.1:47110"
+    const seededQwen = input.summary.torrents.find((t) =>
+      t.displayName.toLowerCase().includes("qwen4")
+    )
+    const modelMerkleRoot =
+      seededQwen?.piecesRoot ||
+      seededQwen?.btmh ||
+      createHash("sha256").update("qwen4-35b-a3b").digest("hex")
+
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), REQUEST_TIMEOUT_MS)
+    timer.unref?.()
+    try {
+      const res = await this.fetchImpl(`${cloudBaseUrl}/api/mesh/v1/pylons/announce`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${authToken}`
+        },
+        body: JSON.stringify({
+          pylonId: input.hostId,
+          hostId: input.hostId,
+          label: input.hostLabel,
+          hostname: input.cleanHostname,
+          platform: input.platform,
+          arch: input.arch,
+          daemonVersion: input.daemonVersion,
+          endpointUrl,
+          oaciKeysUrl: `${endpointUrl.replace(/\/+$/, "")}/v1/oaci/keys`,
+          oaciEnabled: true,
+          oaciReady: true,
+          healthy: true,
+          atLevel: "open",
+          zdrCapable: true,
+          maxCtxTokens: pylon.ctxTokens,
+          localKvReservePct: pylon.localKvReservePct,
+          modelId: "qwen4-35b-a3b",
+          modelFamily: "qwen4",
+          modelMerkleRoot,
+          queueDepth: inference.queueDepth,
+          activeTierCounts: pylon.activeTierCounts,
+          ...(pylon.measuredTokPerSec !== undefined
+            ? { measuredTokPerSec: pylon.measuredTokPerSec }
+            : {})
+        }),
+        signal: ac.signal
+      })
+      if (!res.ok) {
+        this.opts.logWarn?.(
+          `DesktopHostSwarmSync PLANE_3 pylon announce returned HTTP ${res.status} (non-fatal)`
+        )
+      }
+    } catch (err) {
+      this.opts.logWarn?.(
+        `DesktopHostSwarmSync PLANE_3 pylon announce skipped (offline/dev): ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+    } finally {
+      clearTimeout(timer)
     }
   }
 
@@ -626,7 +1191,7 @@ export class DesktopHostSwarmSync {
       const arch = this.opts.arch ?? process.arch
       const daemonVersion = this.opts.getAppVersion().trim().slice(0, 64)
 
-      const gwTelemetry = this.opts.getGatewayTelemetry?.()
+      const gwTelemetry = this.resolveEffectiveGatewayTelemetry()
       const pylon = projectDesktopHostPylonReadiness(snap, gwTelemetry)
       const capabilities = deriveDesktopHostCapabilities(snap, pylon)
 
@@ -654,6 +1219,19 @@ export class DesktopHostSwarmSync {
       } else if (hbOutcome === "ok") {
         this.lastPushedFingerprint = computeSwarmFingerprint(summary)
       }
+
+      await this.announcePlane3PylonIfReady({
+        snap,
+        summary,
+        gwTelemetry,
+        pylon,
+        hostId,
+        hostLabel,
+        cleanHostname,
+        platform,
+        arch,
+        daemonVersion
+      })
     } catch (err: unknown) {
       this.opts.logWarn?.(
         `DesktopHostSwarmSync push failed: ${err instanceof Error ? err.message : String(err)}`

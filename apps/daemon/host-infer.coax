@@ -45,12 +45,15 @@ HiConfig :: struct {
   pylon_earn_enabled: bool;
   pylon_paused: bool;
   only_on_ac: bool;
+  allow_signed_remote: bool;
   port: int;
   upstream_port: int;
   idle_unload_min: int;
   max_queue: int;
   max_slots: int;
   local_kv_reserve_pct: int;
+  oaci_suite_id: int;
+  max_tokens_limit: int;
   model_variant: [96] u8; nmodel_variant: int;
 }
 
@@ -108,6 +111,7 @@ HiGateway :: struct {
   owner_scope: [64] u8; nowner_scope: int;
   test_loopback: bool;
   loopback_proxy_mode: bool;
+  allow_signed_remote: bool;
   zdr_mode: bool;
   simulated_ac_set: bool;
   simulated_ac_power: bool;
@@ -135,10 +139,27 @@ HiGateway :: struct {
   last_ac_probe_ms: int;
   cached_on_ac: bool;
   oaci_ready: bool;
+  oaci_suite_id: u16;
+  oaci_at_level_code: int;
+  oaci_at_level: [32] u8; noaci_at_level: int;
   oaci_kem_pub: [OACI_KEM768_PUB_BYTES] u8;
   oaci_kem_dk: [OACI_KEM768_DK_BYTES] u8;
+  oaci_ortho_pub: [OACI_ORTHO_XMH_PUB_BYTES] u8;
+  oaci_ortho_sk: [OACI_ORTHO_XMH_SK_BYTES] u8;
   oaci_sig_sk: [32] u8;
   oaci_sig_pk: [65] u8;
+  oaci_shrincs_pk: [SHRINCS_PK_BYTES] u8;
+  oaci_shrincs_sk: [SHRINCS_SK_BYTES] u8;
+  oaci_shrincs_st: [1] ShrincsState;
+  oaci_slh_work: [1] SlhDsaWork;
+  oaci_endpoint_id_pk: [32] u8;
+  oaci_endpoint_id_hex: [64] u8;
+  oaci_release_id: [32] u8;
+  oaci_release_id_hex: [64] u8;
+  oaci_binding_sig: [SHRINCS_STATELESS_SIG_BYTES] u8;
+  noaci_binding_sig: int;
+  oaci_att_evidence: [8192] u8;
+  noaci_att_evidence: int;
   oaci_mmr: [32] u8;
   oaci_mmr_hex: [64] u8;
   cached_props: [16384] u8; ncached_props: int;
@@ -155,12 +176,15 @@ hi_cfg_default :: (cfg: [] HiConfig) {
   cfg[0].pylon_earn_enabled = false;
   cfg[0].pylon_paused = false;
   cfg[0].only_on_ac = true;
+  cfg[0].allow_signed_remote = false;
   cfg[0].port = HI_DEFAULT_PORT;
   cfg[0].upstream_port = HI_DEFAULT_UPSTREAM_PORT;
   cfg[0].idle_unload_min = 30;
   cfg[0].max_queue = 8;
   cfg[0].max_slots = 1;
   cfg[0].local_kv_reserve_pct = QS_DEFAULT_LOCAL_KV_RESERVE_PCT;
+  cfg[0].oaci_suite_id = cast(int) OACI_SUITE_ORTHOGONAL_XCP;
+  cfg[0].max_tokens_limit = 32768;
   cfg[0].nmodel_variant = hs_set(cfg[0].model_variant[..], "qwen4-35b-a3b-q4km");
 }
 
@@ -177,12 +201,15 @@ hi_cfg_write :: (cfg: [] HiConfig, out: [] u8) -> int {
   jo_key(o[..], "pylon_earn_enabled"); jo_bool(o[..], cfg[0].pylon_earn_enabled);
   jo_key(o[..], "pylon_paused"); jo_bool(o[..], cfg[0].pylon_paused);
   jo_key(o[..], "only_on_ac"); jo_bool(o[..], cfg[0].only_on_ac);
+  jo_key(o[..], "allow_signed_remote"); jo_bool(o[..], cfg[0].allow_signed_remote);
   jo_key(o[..], "port"); jo_int(o[..], cfg[0].port);
   jo_key(o[..], "upstream_port"); jo_int(o[..], cfg[0].upstream_port);
   jo_key(o[..], "idle_unload_min"); jo_int(o[..], cfg[0].idle_unload_min);
   jo_key(o[..], "max_queue"); jo_int(o[..], cfg[0].max_queue);
   jo_key(o[..], "max_slots"); jo_int(o[..], cfg[0].max_slots);
   jo_key(o[..], "local_kv_reserve_pct"); jo_int(o[..], q_split_clamp_local_kv_reserve_pct(cfg[0].local_kv_reserve_pct));
+  jo_key(o[..], "oaci_suite_id"); jo_int(o[..], ifx cfg[0].oaci_suite_id == 513 then 513 else 769);
+  jo_key(o[..], "max_tokens_limit"); jo_int(o[..], ifx cfg[0].max_tokens_limit > 0 then cfg[0].max_tokens_limit else 32768);
   jo_key(o[..], "model_variant"); jo_str(o[..], cast(string) cfg[0].model_variant[0..<cfg[0].nmodel_variant]);
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
@@ -200,6 +227,7 @@ hi_cfg_read :: (text: string, cfg: [] HiConfig) -> bool {
   if jv_kind(d, jv_get(d, 0, "pylon_earn_enabled")) == JV_TRUE { cfg[0].pylon_earn_enabled = true; }
   if jv_kind(d, jv_get(d, 0, "pylon_paused")) == JV_TRUE { cfg[0].pylon_paused = true; }
   if jv_kind(d, jv_get(d, 0, "only_on_ac")) == JV_FALSE { cfg[0].only_on_ac = false; }
+  if jv_kind(d, jv_get(d, 0, "allow_signed_remote")) == JV_TRUE { cfg[0].allow_signed_remote = true; }
   p := hs_jint(d, 0, "port");
   if p >= 1 && p <= 65535 { cfg[0].port = p; }
   up := hs_jint(d, 0, "upstream_port");
@@ -214,6 +242,10 @@ hi_cfg_read :: (text: string, cfg: [] HiConfig) -> bool {
   if kv_node >= 0 && jv_kind(d, kv_node) == JV_NUMBER {
     cfg[0].local_kv_reserve_pct = q_split_clamp_local_kv_reserve_pct(jv_int(d, kv_node, QS_DEFAULT_LOCAL_KV_RESERVE_PCT));
   }
+  su := hs_jint(d, 0, "oaci_suite_id");
+  if su == 513 || su == 769 { cfg[0].oaci_suite_id = su; }
+  mtl := hs_jint(d, 0, "max_tokens_limit");
+  if mtl >= 64 && mtl <= 262144 { cfg[0].max_tokens_limit = mtl; }
   vb: [96] u8; vn := hs_jstr(d, 0, "model_variant", vb[..]);
   if vn > 0 { cfg[0].nmodel_variant = hs_set(cfg[0].model_variant[..], cast(string) vb[0..<vn]); }
   return true;
@@ -698,8 +730,12 @@ hi_cache_redacted_props :: (gw: [] HiGateway, raw_json: string) -> bool {
     wb: [64] u8; wn := hs_jstr(dv[0], 0, "weights_sha256", wb[..]);
     mmr_tmp: [32] u8;
     if wn == 64 && hb_unhex(cast(string) wb[0..<64], mmr_tmp[..]) {
+      changed := cb_ct_equal(mmr_tmp[..], gw[0].oaci_mmr[..]) != CB_MAX64;
       for k: 0..<32 { gw[0].oaci_mmr[k] = mmr_tmp[k]; }
       for k: 0..<64 { gw[0].oaci_mmr_hex[k] = hi_ascii_lower(wb[k]); }
+      if changed && gw[0].oaci_ready {
+        _ = hi_refresh_oaci_binding(gw);
+      }
     }
   }
   return true;
@@ -1034,20 +1070,117 @@ hi_derive_owner_scope :: (h: [] HsHost, tailnet_srv: [] HtTailnetServer, out: []
   return on;
 }
 
-// Initializes OACI Tier-1 (`0x0201` ML-KEM-768 + X25519 + XChaCha20-Poly1305) & P-256 receipt signing keys.
+hi_oaci_at_level_code :: (at_s: string) -> int {
+  if at_s == "open" { return OACI_TIER_OPEN; }
+  if at_s == "hardened-os" { return OACI_TIER_HARDENED_OS; }
+  if at_s == "measured-bare-metal" { return OACI_TIER_MEASURED_BARE_METAL; }
+  if at_s == "tee" { return OACI_TIER_TEE; }
+  if at_s == "tee+gpu" { return OACI_TIER_TEE_GPU; }
+  if at_s == "tee+cloud" { return OACI_TIER_TEE_CLOUD; }
+  return 0;
+}
+
+hi_parse_oaci_suite :: (raw: string) -> int {
+  if raw == "0x0201" || raw == "513" || raw == "mlkem768" { return cast(int) OACI_SUITE_MLKEM768_XCP; }
+  if raw == "0x0301" || raw == "769" || raw == "ortho" || raw == "orthogonal" { return cast(int) OACI_SUITE_ORTHOGONAL_XCP; }
+  return 0;
+}
+
+hi_load_attestation_evidence_json :: (gw: [] HiGateway, text: string) -> bool {
+  trimmed := dc_trim(text);
+  if trimmed.count < 2 || trimmed.count > gw[0].oaci_att_evidence.count { return false; }
+  nodes: [512] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], trimmed, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT { return false; }
+  d := dv[0];
+  gw[0].noaci_att_evidence = hs_set(gw[0].oaci_att_evidence[..], trimmed);
+  at_b: [32] u8; at_n := hs_jstr(d, 0, "atLevel", at_b[..]);
+  if at_n <= 0 { at_n = hs_jstr(d, 0, "at_level", at_b[..]); }
+  if at_n > 0 {
+    code := hi_oaci_at_level_code(cast(string) at_b[0..<at_n]);
+    if code > 0 {
+      gw[0].oaci_at_level_code = code;
+      gw[0].noaci_at_level = hs_set(gw[0].oaci_at_level[..], cast(string) at_b[0..<at_n]);
+    }
+  }
+  bnode := jv_get(d, 0, "binding");
+  if bnode >= 0 && jv_kind(d, bnode) == JV_OBJECT {
+    rel_b: [64] u8; rel_n := hs_jstr(d, bnode, "releaseEventId", rel_b[..]);
+    if rel_n != 64 { rel_n = hs_jstr(d, bnode, "release_event_id", rel_b[..]); }
+    rel_tmp: [32] u8;
+    if rel_n == 64 && hb_unhex(cast(string) rel_b[0..<64], rel_tmp[..]) {
+      for k: 0..<32 { gw[0].oaci_release_id[k] = rel_tmp[k]; }
+      for k: 0..<64 { gw[0].oaci_release_id_hex[k] = hi_ascii_lower(rel_b[k]); }
+    }
+  }
+  if gw[0].oaci_ready { _ = hi_refresh_oaci_binding(gw); }
+  return true;
+}
+
+// Recomputes `endpoint_id_pk = SHA-256(active_kem_pk)` and signs `openagents.att.v2` binding via SHRINCS (`sig_alg = 2`).
+hi_refresh_oaci_binding :: (gw: [] HiGateway) -> bool #effects(all) {
+  use_ortho := gw[0].oaci_suite_id == OACI_SUITE_ORTHOGONAL_XCP;
+  kem_pk: [] u8 = ifx use_ortho then gw[0].oaci_ortho_pub[..] else gw[0].oaci_kem_pub[..];
+  est: [112] u8;
+  _ = sha256_init(est[..]);
+  _ = sha256_update_checked(est[..], kem_pk, false);
+  _ = sha256_final_checked(est[..], gw[0].oaci_endpoint_id_pk[..], false);
+  _ = hb_hex(gw[0].oaci_endpoint_id_pk[..], gw[0].oaci_endpoint_id_hex[..]);
+  if !gw[0].oaci_shrincs_st[0].initialized {
+    gw[0].noaci_binding_sig = 0;
+    return false;
+  }
+  empty: [1] u8;
+  zero_lora: [32] u8;
+  bsig_n := oaci_sign_binding_v2_shrincs(
+    gw[0].oaci_endpoint_id_pk[..],
+    kem_pk,
+    empty[0..<0],
+    gw[0].oaci_release_id[..],
+    gw[0].oaci_mmr[..],
+    zero_lora[..],
+    gw[0].oaci_slh_work[..],
+    gw[0].oaci_shrincs_st[..],
+    gw[0].oaci_shrincs_sk[..],
+    gw[0].oaci_binding_sig[..]
+  );
+  if bsig_n <= 0 {
+    gw[0].noaci_binding_sig = 0;
+    return false;
+  }
+  gw[0].noaci_binding_sig = bsig_n;
+  return true;
+}
+
+// Initializes OACI PQ2 (`0x0301` Orthogonal Multi-KEM) + Tier-1 (`0x0201` ML-KEM-768 + X25519)
+// alongside SHRINCS (`0x02`) + P-256 (`0x00`) receipt & attestation binding keys (`OO-02`, `OO-03`).
 hi_init_oaci :: (h: [] HsHost, gw: [] HiGateway) -> bool #effects(all) {
-  seed96: [96] u8; sig_seed: [32] u8;
-  defer { wipe(seed96[..]); wipe(sig_seed[..]); }
+  seed96: [96] u8; seed128: [128] u8; seed48: [48] u8; sig_seed: [32] u8;
+  defer {
+    wipe(seed96[..]);
+    wipe(seed128[..]);
+    wipe(seed48[..]);
+    wipe(sig_seed[..]);
+  }
   if cxrand_draw(seed96[0..<32], 32) != 0 ||
      cxrand_draw(seed96[32..<64], 32) != 0 ||
      cxrand_draw(seed96[64..<96], 32) != 0 {
     return false;
   }
-  if !oa3e_kem768_keygen(seed96[..], gw[0].oaci_kem_pub[..], gw[0].oaci_kem_dk[..]) { return false; }
+  for blk: 0..<4 {
+    if cxrand_draw(seed128[blk * 32 ..< (blk + 1) * 32], 32) != 0 { return false; }
+  }
+  if cxrand_draw(seed48[0..<32], 32) != 0 || cxrand_draw(seed48[32..<48], 16) != 0 {
+    return false;
+  }
+  if !oaci_kem768_keygen(seed96[..], gw[0].oaci_kem_pub[..], gw[0].oaci_kem_dk[..]) { return false; }
+  if !oaci_ortho_xmh_keygen(seed128[..], gw[0].oaci_ortho_pub[..], gw[0].oaci_ortho_sk[..]) { return false; }
+  if !shrincs_state_init_fresh(gw[0].oaci_shrincs_st[..]) { return false; }
+  if !shrincs_keygen(gw[0].oaci_slh_work[..], seed48[..], gw[0].oaci_shrincs_pk[..], gw[0].oaci_shrincs_sk[..]) { return false; }
 
   // Derive deterministic valid P-256 signing scalar from host secret + random salt
   salt: [32] u8;
   if cxrand_draw(salt[..], 32) != 0 { return false; }
+  defer { wipe(salt[..]); }
   for attempt: 0..<16 {
     st: [112] u8;
     _ = sha256_init(st[..]);
@@ -1061,36 +1194,121 @@ hi_init_oaci :: (h: [] HsHost, gw: [] HiGateway) -> bool #effects(all) {
       break;
     }
   }
+
+  gw[0].oaci_suite_id = ifx gw[0].cfg[0].oaci_suite_id == 513 then OACI_SUITE_MLKEM768_XCP else OACI_SUITE_ORTHOGONAL_XCP;
+  if gw[0].oaci_at_level_code <= 0 || gw[0].noaci_at_level <= 0 {
+    gw[0].oaci_at_level_code = OACI_TIER_OPEN;
+    gw[0].noaci_at_level = hs_set(gw[0].oaci_at_level[..], "open");
+  }
+
   // Default model_merkle_root to SHA-256 of active model variant until `/props` `weights_sha256` syncs
   mst: [112] u8;
   _ = sha256_init(mst[..]);
   _ = sha256_update_checked(mst[..], gw[0].cfg[0].model_variant[0..<gw[0].cfg[0].nmodel_variant], false);
   _ = sha256_final_checked(mst[..], gw[0].oaci_mmr[..], false);
   _ = hb_hex(gw[0].oaci_mmr[..], gw[0].oaci_mmr_hex[..]);
+
+  // Populate release_event_id (`32 B` + `64-hex`) if not already supplied by `--attestation-evidence-file`
+  if gw[0].oaci_release_id_hex[0] == 0 {
+    rst: [112] u8;
+    _ = sha256_init(rst[..]);
+    rdom := "openagents.pylon.release.v1:";
+    rdom_b: [28] u8; for i: 0..<28 { rdom_b[i] = rdom[i]; }
+    _ = sha256_update_checked(rst[..], rdom_b[..], false);
+    _ = sha256_update_checked(rst[..], h[0].x[..], false);
+    _ = sha256_update_checked(rst[..], gw[0].cfg[0].model_variant[0..<gw[0].cfg[0].nmodel_variant], false);
+    _ = sha256_final_checked(rst[..], gw[0].oaci_release_id[..], false);
+    _ = hb_hex(gw[0].oaci_release_id[..], gw[0].oaci_release_id_hex[..]);
+  }
+
+  if !hi_refresh_oaci_binding(gw) { return false; }
   gw[0].oaci_ready = true;
   return true;
 }
 
 hi_write_oaci_keys_json :: (gw: [] HiGateway, out: [] u8) -> int {
   if !gw[0].oaci_ready { return -1; }
-  kem_b64: [2048] u8; sig_b64: [128] u8;
-  kr := base64_encode_checked(cast(string) gw[0].oaci_kem_pub[..], kem_b64[..], false);
+  eff_suite := ifx gw[0].oaci_suite_id == OACI_SUITE_ORTHOGONAL_XCP then 769 else 513;
+  active_pk: [] u8 = ifx eff_suite == 769 then gw[0].oaci_ortho_pub[..] else gw[0].oaci_kem_pub[..];
+
+  kem_b64: [12288] u8; kem768_b64: [2048] u8; sig_b64: [128] u8; shr_b64: [128] u8; bsig_b64: [6144] u8;
+  kr := base64_encode_checked(cast(string) active_pk, kem_b64[..], false);
+  k7r := base64_encode_checked(cast(string) gw[0].oaci_kem_pub[..], kem768_b64[..], false);
   sr := base64_encode_checked(cast(string) gw[0].oaci_sig_pk[..], sig_b64[..], false);
-  if kr.error != NC_OK || sr.error != NC_OK { return -1; }
+  if kr.error != NC_OK || k7r.error != NC_OK || sr.error != NC_OK { return -1; }
   kem_s := cast(string) kem_b64[0..<kr.written];
+  kem768_s := cast(string) kem768_b64[0..<k7r.written];
   sig_s := cast(string) sig_b64[0..<sr.written];
+
+  has_shr := gw[0].oaci_shrincs_st[0].initialized;
+  shr_len := 0;
+  if has_shr {
+    shr_r := base64_encode_checked(cast(string) gw[0].oaci_shrincs_pk[..], shr_b64[..], false);
+    if shr_r.error != NC_OK { return -1; }
+    shr_len = shr_r.written;
+  }
+
+  bsig_len := 0;
+  if gw[0].noaci_binding_sig > 0 {
+    br := base64_encode_checked(cast(string) gw[0].oaci_binding_sig[0..<gw[0].noaci_binding_sig], bsig_b64[..], false);
+    if br.error != NC_OK { return -1; }
+    bsig_len = br.written;
+  }
+
+  eid_hex: [64] u8;
+  if gw[0].oaci_endpoint_id_hex[0] != 0 {
+    for k: 0..<64 { eid_hex[k] = gw[0].oaci_endpoint_id_hex[k]; }
+  } else {
+    est: [112] u8; edig: [32] u8;
+    _ = sha256_init(est[..]);
+    _ = sha256_update_checked(est[..], active_pk, false);
+    _ = sha256_final_checked(est[..], edig[..], false);
+    _ = hb_hex(edig[..], eid_hex[..]);
+  }
+
+  rel_hex: [64] u8;
+  if gw[0].oaci_release_id_hex[0] != 0 {
+    for k: 0..<64 { rel_hex[k] = gw[0].oaci_release_id_hex[k]; }
+  } else {
+    for k: 0..<64 { rel_hex[k] = gw[0].oaci_mmr_hex[k]; }
+  }
+
+  at_s := ifx gw[0].noaci_at_level > 0 then cast(string) gw[0].oaci_at_level[0..<gw[0].noaci_at_level] else "open";
+  compact_out := out.count < 8192;
+
   o: [1] Jo; jo_start(o[..], out);
   jo_obj(o[..]);
   jo_key(o[..], "v"); jo_str(o[..], "openagents.oaci.v1");
-  jo_key(o[..], "at_level"); jo_str(o[..], "open");
-  jo_key(o[..], "suite_id"); jo_int(o[..], 513);
+  jo_key(o[..], "at_level"); jo_str(o[..], at_s);
+  jo_key(o[..], "suite_id"); jo_int(o[..], eff_suite);
   jo_key(o[..], "mode"); jo_str(o[..], "remote_whole_request");
+  jo_key(o[..], "oa3e_kem_pk_b64"); jo_str(o[..], kem_s);
   jo_key(o[..], "oa3e_kem_pub_b64"); jo_str(o[..], kem_s);
-  jo_key(o[..], "kem_pub_b64"); jo_str(o[..], kem_s);
-  jo_key(o[..], "receipt_sig_pub_b64"); jo_str(o[..], sig_s);
-  jo_key(o[..], "sig_pub_b64"); jo_str(o[..], sig_s);
+  if !compact_out {
+    jo_key(o[..], "kem_pub_b64"); jo_str(o[..], kem_s);
+    jo_key(o[..], "oa3e_kem768_pk_b64"); jo_str(o[..], kem768_s);
+  }
+  jo_key(o[..], "endpoint_id_pk"); jo_str(o[..], cast(string) eid_hex[..]);
+  jo_key(o[..], "release_event_id"); jo_str(o[..], cast(string) rel_hex[..]);
   jo_key(o[..], "model_merkle_root"); jo_str(o[..], cast(string) gw[0].oaci_mmr_hex[..]);
   jo_key(o[..], "lora_sha256"); jo_null(o[..]);
+  jo_key(o[..], "receipt_verifier_keys"); jo_obj(o[..]);
+  if has_shr {
+    jo_key(o[..], "shrincs_pk_b64"); jo_str(o[..], cast(string) shr_b64[0..<shr_len]);
+  }
+  jo_key(o[..], "p256_pk_b64"); jo_str(o[..], sig_s);
+  jo_end(o[..]);
+  jo_key(o[..], "receipt_sig_pub_b64"); jo_str(o[..], sig_s);
+  if !compact_out {
+    jo_key(o[..], "sig_pub_b64"); jo_str(o[..], sig_s);
+  }
+  if bsig_len > 0 {
+    jo_key(o[..], "binding_sig_alg"); jo_int(o[..], cast(int) OACI_SIG_HASH_SHRINCS);
+    jo_key(o[..], "binding_signature_b64"); jo_str(o[..], cast(string) bsig_b64[0..<bsig_len]);
+  }
+  if gw[0].noaci_att_evidence > 0 {
+    jo_key(o[..], "attestation_evidence"); jo_raw(o[..], cast(string) gw[0].oaci_att_evidence[0..<gw[0].noaci_att_evidence]);
+  }
   jo_key(o[..], "local_kv_reserve_pct"); jo_int(o[..], q_split_clamp_local_kv_reserve_pct(gw[0].cfg[0].local_kv_reserve_pct));
   jo_end(o[..]);
   return ifx o[0].bad then -1 else o[0].n;
@@ -1317,9 +1535,9 @@ hi_send_oaci_refusal :: (conn: int, status: int, code: string, req_id: string) #
   hi_send_json(conn, status, st_txt, cast(string) bb[0..<o[0].n]);
 }
 
-// Opens either an `oa3e_envelope_b64` (`e2ee-v3-oaci.ts` / `pqc_envelope_v3.coax` Tier-1 `0x0201`)
-// or an `oa3e_box_b64` (`oaci_open_request_tier1`), verifies `routing_aad` + `_oaci_bind`, rewrites
-// `cl[0].buf` into a clean loopback `/v1/chat/completions` streaming request, and wipes all plaintext!
+// Opens either an `oa3e_envelope_b64` (`e2ee-v3-oaci.ts` / `pqc_envelope_v3.coax` Layout A `0x0301` or `0x0201`)
+// or an `oa3e_box_b64` (Layout B `oaci_open_request_ortho_xmh` / `oaci_open_request_tier1`), verifies `routing_aad` + `_oaci_bind`,
+// rewrites `cl[0].buf` into a clean loopback `/v1/chat/completions` streaming request, and wipes all plaintext!
 // Returns "" on success, else an OACI refusal code (`"bad_envelope"`, `"posture_insufficient"`, `"content_unsupported"`, `"replay"`).
 hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: int, out_status: [] int) -> string #effects(all) {
   out_status[0] = 400;
@@ -1327,7 +1545,7 @@ hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: in
     out_status[0] = 503;
     return "posture_insufficient";
   }
-  nodes: [512] JvNode; dv: [1] Jv;
+  nodes: [1024] JvNode; dv: [1] Jv;
   if !jv_parse(dv[..], body, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
     return "bad_envelope";
   }
@@ -1345,7 +1563,9 @@ hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: in
   req_id := cast(string) rid_b[0..<rid_n];
 
   mt_b: [32] u8; mt_n := hs_jstr(d, aad_n, "min_tier", mt_b[..]);
-  if cast(string) mt_b[0..<mt_n] != "open" {
+  mt_code := hi_oaci_at_level_code(cast(string) mt_b[0..<mt_n]);
+  host_at_code := ifx gw[0].oaci_at_level_code > 0 then gw[0].oaci_at_level_code else OACI_TIER_OPEN;
+  if mt_code <= 0 || mt_code > host_at_code {
     out_status[0] = 503;
     return "posture_insufficient";
   }
@@ -1368,9 +1588,13 @@ hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: in
   if bucket <= 0 { bucket = 256; }
   if bucket != 256 && bucket != 1024 { return "bad_envelope"; }
 
-  max_toks := hs_jint(d, aad_n, "max_tokens");
-  if max_toks <= 0 { max_toks = 64; }
-  if max_toks > 1024 { max_toks = 1024; }
+  max_limit := ifx gw[0].cfg[0].max_tokens_limit > 0 then gw[0].cfg[0].max_tokens_limit else 32768;
+  aad_max_toks := hs_jint(d, aad_n, "max_tokens");
+  if aad_max_toks <= 0 { aad_max_toks = 64; }
+  max_toks := ifx aad_max_toks > max_limit then max_limit else aad_max_toks;
+
+  traits_n := jv_get(d, aad_n, "traits");
+  aad_reasoning := traits_n >= 0 && jv_kind(d, traits_n) == JV_OBJECT && jv_kind(d, jv_get(d, traits_n, "reasoning")) == JV_TRUE;
 
   if !hi_replay_admit(gw, req_id, now_ms) {
     return "replay";
@@ -1402,8 +1626,9 @@ hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: in
   _ = sha256_update_checked(ast[..], aad_buf[0..<aad_len], false);
   _ = sha256_final_checked(ast[..], cl[0].oaci_aad_sha[..], false);
 
-  env_b64: [65536] u8; env_bin: [49152] u8; plain: [32768] u8;
+  env_b64: [81920] u8; env_bin: [65536] u8; plain: [32768] u8;
   plain_len := -1;
+  empty: [1] u8;
   defer { wipe(env_bin[..]); wipe(plain[..]); }
 
   env_node := jv_get(d, 0, "oa3e_envelope_b64");
@@ -1412,37 +1637,58 @@ hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: in
     en := jv_str(d, env_node, env_b64[..]);
     if en <= 0 { return "bad_envelope"; }
     ed := base64_decode_checked(cast(string) env_b64[0..<en], env_bin[..], false);
-    if ed.error != NC_OK || ed.written <= 1247 { return "bad_envelope"; }
-    eh := oa3e_decode_header(env_bin[0..<39]);
-    if !eh.ok || eh.suite_id != OA3E_SUITE_MLKEM768_XCP || eh.n_recipients != 1 || (eh.flags & OA3E_FLAG_HW_PSK) != 0 {
+    if ed.error != NC_OK || ed.written < 39 { return "bad_envelope"; }
+    eh := oa3e_decode_header(env_bin[0..<ed.written]);
+    if !eh.ok || (eh.suite_id != OA3E_SUITE_ORTHOGONAL_XCP && eh.suite_id != OA3E_SUITE_MLKEM768_XCP) {
       return "bad_envelope";
     }
-    want_kid: [8] u8;
-    _ = oa3e_recipient_kid(gw[0].oaci_kem_pub[..], want_kid[..]);
-    if cb_ct_equal(want_kid[..], env_bin[39..<47]) != CB_MAX64 { return "bad_envelope"; }
-
-    x_ss: [32] u8; pq_ss: [32] u8; th: [32] u8; ss_master: [32] u8; hh: [32] u8; empty: [1] u8;
-    defer { wipe(x_ss[..]); wipe(pq_ss[..]); wipe(ss_master[..]); }
-    if !x25519_ecdh(gw[0].oaci_kem_dk[0..<32], env_bin[47..<79], x_ss[..]) { return "bad_envelope"; }
-    if !mlkem768_decaps_internal(gw[0].oaci_kem_dk[32..<OACI_KEM768_DK_BYTES], env_bin[79..<1167], pq_ss[..]) { return "bad_envelope"; }
-    _ = oa3e_oaci_transcript_hash(env_bin[0..<39], aad_buf[0..<aad_len], gw[0].oaci_kem_pub[..], empty[0..<0], env_bin[47..<79], env_bin[79..<1167], empty[0..<0], th[..]);
-    if !oa3e_oaci_combine_master(th[..], pq_ss[..], x_ss[..], empty[0..<0], false, ss_master[..]) { return "bad_envelope"; }
-    subk := oa3e_oaci_derive_subkeys(ss_master[..]);
-    if !subk.ok { return "bad_envelope"; }
-    _ = oa3e_header_hash(env_bin[0..<39], env_bin[39..<1215], hh[..]);
-    if !oa3e_verify_commit_tag(subk.k_commit[..], hh[..], env_bin[1215..<1247]) { return "bad_envelope"; }
-    plain_len = oa3e_open_stream(eh, subk.k_req[..], hh[..], aad_buf[0..<aad_len], env_bin[1247..<ed.written], plain[..]);
-    if plain_len < 0 { return "bad_envelope"; }
-    for k: 0..<32 { cl[0].oaci_k_resp[k] = subk.k_resp[k]; }
-    for k: 0..<16 { cl[0].oaci_nonce_prefix[k] = subk.n_resp_prefix[k]; }
+    kem_sk_buf: [OACI_KEM768_DK_BYTES] u8;
+    kem_sk_len := 0;
+    defer { wipe(kem_sk_buf[..]); }
+    if eh.suite_id == OA3E_SUITE_ORTHOGONAL_XCP {
+      kem_sk_len = OACI_ORTHO_XMH_SK_BYTES;
+      for k: 0..<OACI_ORTHO_XMH_SK_BYTES { kem_sk_buf[k] = gw[0].oaci_ortho_sk[k]; }
+    } else {
+      kem_sk_len = OACI_KEM768_DK_BYTES;
+      for k: 0..<OACI_KEM768_DK_BYTES { kem_sk_buf[k] = gw[0].oaci_kem_dk[k]; }
+    }
+    subk_arr: [1] Oa3eOaciSubkeys;
+    defer { wipe(subk_arr[0].k_req[..]); wipe(subk_arr[0].k_commit[..]); }
+    plain_len = oa3e_open_oaci(
+      env_bin[0..<ed.written],
+      aad_buf[0..<aad_len],
+      kem_sk_buf[0..<kem_sk_len],
+      empty[0..<0],
+      empty[0..<0],
+      plain[..],
+      subk_arr[..]
+    );
+    if plain_len < 0 || !subk_arr[0].ok { return "bad_envelope"; }
+    for k: 0..<32 { cl[0].oaci_k_resp[k] = subk_arr[0].k_resp[k]; }
+    for k: 0..<16 { cl[0].oaci_nonce_prefix[k] = subk_arr[0].n_resp_prefix[k]; }
   } else if box_node >= 0 && jv_kind(d, box_node) == JV_STRING {
     bn := jv_str(d, box_node, env_b64[..]);
     if bn <= 0 { return "bad_envelope"; }
     bd := base64_decode_checked(cast(string) env_b64[0..<bn], env_bin[..], false);
-    if bd.error != NC_OK { return "bad_envelope"; }
+    if bd.error != NC_OK || bd.written < 8 { return "bad_envelope"; }
+    box_suite := (cast(u16) env_bin[5] << 8) | cast(u16) env_bin[6];
     okeys: [1] OaciSessionKeys;
     defer { wipe(okeys[0].k_req[..]); wipe(okeys[0].k_commit[..]); }
-    plain_len = oaci_open_request_tier1(gw[0].oaci_kem_dk[..], aad_buf[0..<aad_len], env_bin[0..<bd.written], plain[..], okeys[..]);
+    if box_suite == OACI_SUITE_ORTHOGONAL_XCP {
+      plain_len = oaci_open_request_ortho_xmh(
+        gw[0].oaci_ortho_sk[..],
+        empty[0..<0],
+        empty[0..<0],
+        aad_buf[0..<aad_len],
+        env_bin[0..<bd.written],
+        plain[..],
+        okeys[..]
+      );
+    } else if box_suite == OACI_SUITE_MLKEM768_XCP {
+      plain_len = oaci_open_request_tier1(gw[0].oaci_kem_dk[..], aad_buf[0..<aad_len], env_bin[0..<bd.written], plain[..], okeys[..]);
+    } else {
+      return "bad_envelope";
+    }
     if plain_len < 0 || !okeys[0].ok { return "bad_envelope"; }
     for k: 0..<32 { cl[0].oaci_k_resp[k] = okeys[0].k_resp[k]; }
     for k: 0..<16 { cl[0].oaci_nonce_prefix[k] = okeys[0].n_resp_prefix[k]; }
@@ -1451,14 +1697,13 @@ hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: in
   }
 
   // Post-decrypt oracle-collapsed validation (`content_unsupported` on any inner mismatch)
-  pnodes: [1024] JvNode; pdv: [1] Jv;
+  pnodes: [2048] JvNode; pdv: [1] Jv;
   if !jv_parse(pdv[..], cast(string) plain[0..<plain_len], pnodes[..]) || jv_kind(pdv[0], 0) != JV_OBJECT {
     return "content_unsupported";
   }
   pd := pdv[0];
   bnode := jv_get(pd, 0, "_oaci_bind");
-  mnode := jv_get(pd, 0, "messages");
-  if bnode < 0 || jv_kind(pd, bnode) != JV_OBJECT || mnode < 0 || jv_kind(pd, mnode) != JV_ARRAY {
+  if bnode < 0 || jv_kind(pd, bnode) != JV_OBJECT {
     return "content_unsupported";
   }
   brid: [96] u8; brid_n := hs_jstr(pd, bnode, "request_id", brid[..]);
@@ -1468,25 +1713,99 @@ hi_oaci_prepare_request :: (gw: [] HiGateway, idx: int, body: string, now_ms: in
   if cast(string) brid[0..<brid_n] != req_id || bmmr_n != 64 || !hb_unhex(cast(string) bmmr[0..<64], bmmr_bytes[..]) {
     return "content_unsupported";
   }
-  if cb_ct_equal(bmmr_bytes[..], gw[0].oaci_mmr[..]) != CB_MAX64 || bmax != max_toks {
+  if cb_ct_equal(bmmr_bytes[..], gw[0].oaci_mmr[..]) != CB_MAX64 || bmax != aad_max_toks {
     return "content_unsupported";
   }
 
-  raw_msgs := jv_raw(pd, mnode);
-  if raw_msgs.count < 2 || raw_msgs.count > 28000 {
+  // Accept either `messages` (`/v1/oaci/chat/completions`) or `prompt` (`/v1/oaci/completions`)
+  synth_msgs: [16384] u8;
+  defer { wipe(synth_msgs[..]); }
+  raw_msgs := "";
+  mnode := jv_get(pd, 0, "messages");
+  prnode := jv_get(pd, 0, "prompt");
+  if mnode >= 0 && jv_kind(pd, mnode) == JV_ARRAY {
+    raw_msgs = jv_raw(pd, mnode);
+  } else if prnode >= 0 {
+    pr_str_node := -1;
+    if jv_kind(pd, prnode) == JV_STRING {
+      pr_str_node = prnode;
+    } else if jv_kind(pd, prnode) == JV_ARRAY && pd.nodes[prnode].first >= 0 && jv_kind(pd, pd.nodes[prnode].first) == JV_STRING {
+      pr_str_node = pd.nodes[prnode].first;
+    }
+    if pr_str_node >= 0 {
+      prompt_raw := jv_raw(pd, pr_str_node);
+      if prompt_raw.count <= 16000 {
+        mo: [1] Jo; jo_start(mo[..], synth_msgs[..]);
+        jo_arr(mo[..]);
+        jo_obj(mo[..]);
+        jo_key(mo[..], "role"); jo_str(mo[..], "user");
+        jo_key(mo[..], "content"); jv_write(pd, pr_str_node, mo[..]);
+        jo_end(mo[..]);
+        jo_end(mo[..]);
+        if !mo[0].bad && mo[0].n > 0 {
+          raw_msgs = cast(string) synth_msgs[0..<mo[0].n];
+        }
+      }
+    }
+  }
+  if raw_msgs.count < 2 || raw_msgs.count > 32000 {
     return "content_unsupported";
   }
 
-  // Rewrite `cl[0].buf` into a clean loopback `/v1/chat/completions` streaming request (`cache_prompt: false`, `enable_thinking: false`)
-  up_body: [32768] u8; uo: [1] Jo; jo_start(uo[..], up_body[..]);
+  // Determine reasoning & tool preservation
+  et_node := jv_get(pd, 0, "enable_thinking");
+  re_node := jv_get(pd, 0, "reasoning_effort");
+  th_node := jv_get(pd, 0, "thinking");
+  ctk_node := jv_get(pd, 0, "chat_template_kwargs");
+  caller_wants_reasoning := false;
+  if et_node >= 0 && jv_kind(pd, et_node) == JV_FALSE {
+    caller_wants_reasoning = false;
+  } else if et_node >= 0 && jv_kind(pd, et_node) == JV_TRUE {
+    caller_wants_reasoning = true;
+  } else if ctk_node >= 0 && jv_kind(pd, ctk_node) == JV_OBJECT && jv_kind(pd, jv_get(pd, ctk_node, "enable_thinking")) == JV_FALSE {
+    caller_wants_reasoning = false;
+  } else if ctk_node >= 0 && jv_kind(pd, ctk_node) == JV_OBJECT && jv_kind(pd, jv_get(pd, ctk_node, "enable_thinking")) == JV_TRUE {
+    caller_wants_reasoning = true;
+  } else if (re_node >= 0 && jv_kind(pd, re_node) == JV_STRING) || (th_node >= 0 && jv_kind(pd, th_node) == JV_OBJECT) || aad_reasoning {
+    caller_wants_reasoning = true;
+  }
+
+  temp_node := jv_get(pd, 0, "temperature");
+  raw_temp := ifx temp_node >= 0 && jv_kind(pd, temp_node) == JV_NUMBER then jv_raw(pd, temp_node) else "0.0";
+  tools_node := jv_get(pd, 0, "tools");
+  tc_node := jv_get(pd, 0, "tool_choice");
+
+  // Rewrite `cl[0].buf` into a clean loopback `/v1/chat/completions` streaming request
+  up_body: [36864] u8; uo: [1] Jo; jo_start(uo[..], up_body[..]);
   jo_obj(uo[..]);
   jo_key(uo[..], "model"); jo_str(uo[..], "qwen4-35b-a3b");
   jo_key(uo[..], "stream"); jo_bool(uo[..], true);
   jo_key(uo[..], "stream_options"); jo_obj(uo[..]); jo_key(uo[..], "include_usage"); jo_bool(uo[..], true); jo_end(uo[..]);
   jo_key(uo[..], "cache_prompt"); jo_bool(uo[..], false);
-  jo_key(uo[..], "enable_thinking"); jo_bool(uo[..], false);
-  jo_key(uo[..], "temperature"); jo_raw(uo[..], "0.0");
+  if !caller_wants_reasoning {
+    jo_key(uo[..], "enable_thinking"); jo_bool(uo[..], false);
+  } else {
+    if et_node >= 0 && jv_kind(pd, et_node) == JV_TRUE {
+      jo_key(uo[..], "enable_thinking"); jo_bool(uo[..], true);
+    }
+    if re_node >= 0 && jv_kind(pd, re_node) == JV_STRING {
+      jo_key(uo[..], "reasoning_effort"); jv_write(pd, re_node, uo[..]);
+    }
+    if th_node >= 0 && jv_kind(pd, th_node) == JV_OBJECT {
+      jo_key(uo[..], "thinking"); jv_write(pd, th_node, uo[..]);
+    }
+    if ctk_node >= 0 && jv_kind(pd, ctk_node) == JV_OBJECT {
+      jo_key(uo[..], "chat_template_kwargs"); jv_write(pd, ctk_node, uo[..]);
+    }
+  }
+  jo_key(uo[..], "temperature"); jo_raw(uo[..], raw_temp);
   jo_key(uo[..], "max_tokens"); jo_int(uo[..], max_toks);
+  if tools_node >= 0 && jv_kind(pd, tools_node) == JV_ARRAY {
+    jo_key(uo[..], "tools"); jv_write(pd, tools_node, uo[..]);
+  }
+  if tc_node >= 0 && jv_kind(pd, tc_node) != JV_NULL {
+    jo_key(uo[..], "tool_choice"); jv_write(pd, tc_node, uo[..]);
+  }
   jo_key(uo[..], "messages"); jo_raw(uo[..], raw_msgs);
   jo_end(uo[..]);
   if uo[0].bad || uo[0].n <= 0 {
@@ -1571,7 +1890,7 @@ hi_oaci_emit_sealed_frame :: (
 }
 
 hi_oaci_emit_terminal_receipt :: (gw: [] HiGateway, cl: [] HiClient) #effects(all) {
-  fin_str := ifx cl[0].oaci_finish_code == 1 then "length" else "stop";
+  fin_str := ifx cl[0].oaci_finish_code == 1 then "length" else ifx cl[0].oaci_finish_code == 2 then "tool_calls" else ifx cl[0].oaci_finish_code == 3 then "error" else "stop";
   prompt_t := ifx cl[0].oaci_prompt_toks > 0 then cl[0].oaci_prompt_toks else cast(u64) 1;
   comp_t := cl[0].oaci_comp_toks;
   cached_t := cl[0].oaci_cached_toks;
@@ -1598,12 +1917,12 @@ hi_oaci_emit_terminal_receipt :: (gw: [] HiGateway, cl: [] HiClient) #effects(al
   _ = hb_hex(frames_sha[..], fr_hex[..]);
   _ = hb_hex(sealed_usage_sha[..], su_hex[..]);
 
-  // Serialize `receipt` with keys in exact RFC 8785 JCS UTF-16 lexicographic order so
-  // `oaciClient.ts` `buildOaciUsageSigningTranscript` ("openagents.oaci.usage.v1" || be64(len) || jcs)
-  // verifies byte-for-byte with P-256 ECDSA (`p256_sign`).
+  at_s := ifx gw[0].noaci_at_level > 0 then cast(string) gw[0].oaci_at_level[0..<gw[0].noaci_at_level] else "open";
+  at_code := ifx gw[0].oaci_at_level_code > 0 then gw[0].oaci_at_level_code else OACI_TIER_OPEN;
+
   rec_b: [1536] u8; rec_o: [1] Jo; jo_start(rec_o[..], rec_b[..]);
   jo_obj(rec_o[..]);
-  jo_key(rec_o[..], "at_level"); jo_str(rec_o[..], "open");
+  jo_key(rec_o[..], "at_level"); jo_str(rec_o[..], at_s);
   jo_key(rec_o[..], "cached_tokens"); jo_int(rec_o[..], cast(int) cached_t);
   jo_key(rec_o[..], "chunk_count"); jo_int(rec_o[..], cast(int) cl[0].oaci_chunk_k);
   jo_key(rec_o[..], "completion_tokens"); jo_int(rec_o[..], cast(int) comp_t);
@@ -1621,26 +1940,62 @@ hi_oaci_emit_terminal_receipt :: (gw: [] HiGateway, cl: [] HiClient) #effects(al
   if rec_o[0].bad { return; }
   jcs_slice := rec_b[0..<rec_o[0].n];
 
-  dom := "openagents.oaci.usage.v1";
-  dom_b: [24] u8; for i: 0..<24 { dom_b[i] = dom[i]; }
-  len_be: [8] u8; _ = cb_store_be64(len_be[..], 0, cast(u64) jcs_slice.count);
-  tst: [112] u8; tdig: [32] u8;
-  _ = sha256_init(tst[..]);
-  _ = sha256_update_checked(tst[..], dom_b[..], false);
-  _ = sha256_update_checked(tst[..], len_be[..], false);
-  _ = sha256_update_checked(tst[..], jcs_slice, false);
-  _ = sha256_final_checked(tst[..], tdig[..], false);
+  // Canonical binary `OaciBlindUsage` signed via SHRINCS (`sig_alg = 2`) for `computeOaciBlindUsageDigest` + `verifyOaciDigest`.
+  u: OaciBlindUsage;
+  u.request_id_len = ifx cl[0].nreq_id <= 64 then cl[0].nreq_id else 64;
+  for k: 0..<u.request_id_len { u.request_id[k] = cl[0].req_id[k]; }
+  for k: 0..<32 {
+    u.routing_aad_sha256[k] = cl[0].oaci_aad_sha[k];
+    u.model_merkle_root[k] = gw[0].oaci_mmr[k];
+    u.frames_sha256[k] = frames_sha[k];
+    u.sealed_usage_sha256[k] = sealed_usage_sha[k];
+  }
+  u.at_level = at_code;
+  u.has_lora = false;
+  u.prompt_tokens = prompt_t;
+  u.completion_tokens = comp_t;
+  u.cached_tokens = cached_t;
+  u.finish_reason = cl[0].oaci_finish_code;
+  u.chunk_count = cl[0].oaci_chunk_k;
+  u.has_logit_commit = false;
+  u.issued_at_ms = now_ms;
 
-  sig64: [64] u8; sig_b64: [128] u8;
-  sig_ok := p256_sign(gw[0].oaci_sig_sk[..], tdig[..], sig64[..]);
-  sr := base64_encode_checked(cast(string) sig64[..], sig_b64[..], false);
+  shr_sig: [SHRINCS_STATELESS_SIG_BYTES] u8;
+  sig_b64: [6144] u8;
+  sig_alg := cast(int) OACI_SIG_HASH_SHRINCS;
+  sig_b64_len := 0;
+  if gw[0].oaci_shrincs_st[0].initialized {
+    sn := oaci_sign_blind_usage_shrincs(
+      u,
+      gw[0].oaci_slh_work[..],
+      gw[0].oaci_shrincs_st[..],
+      gw[0].oaci_shrincs_sk[..],
+      shr_sig[..]
+    );
+    if sn > 0 {
+      sr := base64_encode_checked(cast(string) shr_sig[0..<sn], sig_b64[..], false);
+      if sr.error == NC_OK { sig_b64_len = sr.written; }
+    }
+  } else {
+    sig64: [64] u8;
+    if oaci_sign_blind_usage(u, gw[0].oaci_sig_sk[..], sig64[..]) {
+      sr := base64_encode_checked(cast(string) sig64[..], sig_b64[..], false);
+      if sr.error == NC_OK {
+        sig_alg = cast(int) OACI_SIG_P256_LEGACY;
+        sig_b64_len = sr.written;
+      }
+    }
+  }
 
-  rb: [2048] u8; ro: [1] Jo; jo_start(ro[..], rb[..]);
+  rb: [16384] u8; ro: [1] Jo; jo_start(ro[..], rb[..]);
   jo_obj(ro[..]);
   jo_key(ro[..], "type"); jo_str(ro[..], "blind_usage");
   jo_key(ro[..], "receipt"); jo_raw(ro[..], cast(string) jcs_slice);
-  if sig_ok && sr.error == NC_OK {
-    jo_key(ro[..], "signature_b64"); jo_str(ro[..], cast(string) sig_b64[0..<sr.written]);
+  if sig_b64_len > 0 {
+    sig_str := cast(string) sig_b64[0..<sig_b64_len];
+    jo_key(ro[..], "sig_alg"); jo_int(ro[..], sig_alg);
+    jo_key(ro[..], "signature_b64"); jo_str(ro[..], sig_str);
+    jo_key(ro[..], "blind_usage_sig_b64"); jo_str(ro[..], sig_str);
   }
   jo_end(ro[..]);
 
@@ -1676,10 +2031,12 @@ hi_oaci_handle_upstream_sse_line :: (cl: [] HiClient, line: string) -> bool #eff
     c0 := d.nodes[chnode].first;
     if c0 >= 0 && jv_kind(d, c0) == JV_OBJECT {
       frb: [32] u8; frn := hs_jstr(d, c0, "finish_reason", frb[..]);
-      if cast(string) frb[0..<frn] == "length" { cl[0].oaci_finish_code = 1; }
+      frs := cast(string) frb[0..<frn];
+      if frs == "length" { cl[0].oaci_finish_code = OACI_FINISH_LENGTH; }
+      else if frs == "tool_calls" { cl[0].oaci_finish_code = OACI_FINISH_TOOL_CALLS; }
       del := jv_get(d, c0, "delta");
       if del >= 0 && jv_kind(d, del) == JV_OBJECT {
-        cb: [2048] u8;
+        cb: [4096] u8;
         cn := jv_str(d, jv_get(d, del, "content"), cb[..]);
         if cn > 0 {
           dummy: [32] u8;
@@ -1688,6 +2045,17 @@ hi_oaci_handle_upstream_sse_line :: (cl: [] HiClient, line: string) -> bool #eff
             cl[0].oaci_comp_toks += 1;
           }
           wipe(cb[..]);
+        }
+      } else {
+        tb: [4096] u8;
+        tn := jv_str(d, jv_get(d, c0, "text"), tb[..]);
+        if tn > 0 {
+          dummy2: [32] u8;
+          if hi_oaci_emit_sealed_frame(cl, tb[0..<tn], cl[0].oaci_chunk_k, false, dummy2[..]) {
+            cl[0].oaci_chunk_k += 1;
+            cl[0].oaci_comp_toks += 1;
+          }
+          wipe(tb[..]);
         }
       }
     }
@@ -1734,7 +2102,24 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
   _ = hi_cfg_load(gw[0].cfg[..]);
   gw[0].test_loopback = args_has(args, "--infer-test-loopback");
   gw[0].loopback_proxy_mode = args_has(args, "--infer-bind-loopback");
+  gw[0].allow_signed_remote = gw[0].cfg[0].allow_signed_remote || gw[0].loopback_proxy_mode || args_has(args, "--infer-allow-signed-remote");
+  if args_has(args, "--infer-allow-signed-remote") { gw[0].cfg[0].allow_signed_remote = true; }
   gw[0].zdr_mode = args_has(args, "--zdr") || args_has(args, "--infer-zdr");
+  suite_arg := args_value(args, "--oaci-suite", "");
+  if suite_arg.count > 0 {
+    ps := hi_parse_oaci_suite(suite_arg);
+    if ps > 0 { gw[0].cfg[0].oaci_suite_id = ps; }
+  }
+  mtl_arg := args_value(args, "--max-tokens-limit", "");
+  if mtl_arg.count > 0 {
+    mtl_v := hs_atoi(mtl_arg);
+    if mtl_v >= 64 && mtl_v <= 262144 { gw[0].cfg[0].max_tokens_limit = mtl_v; }
+  }
+  att_file := args_value(args, "--attestation-evidence-file", "");
+  if att_file.count > 0 && fs_exists(att_file) {
+    att_raw: [16384] u8; att_n := fs_read(att_file, att_raw[..]);
+    if att_n > 0 { _ = hi_load_attestation_evidence_json(gw, cast(string) att_raw[0..<att_n]); }
+  }
   if args_has(args, "--pylon-earn") || args_has(args, "--earn-mode-s1") {
     gw[0].cfg[0].pylon_earn_enabled = true;
     gw[0].cfg[0].enabled = true;
@@ -1785,8 +2170,14 @@ hi_start :: (h: [] HsHost, gw: [] HiGateway, tailnet_srv: [] HtTailnetServer, ar
       }
     }
     if gw[0].nclaim_token < 32 {
-      tool_errln("openagents-host: --infer-bind-loopback requires a >=32-byte one-time claim token (--infer-claim-token-stdin / --infer-claim-token-file / OA_INFER_CLAIM_TOKEN)");
-      return;
+      if args_has(args, "--infer-allow-signed-remote") {
+        // Already-provisioned signed `HA_INFER` remote gateway mode: burn claim token so `/v1/infer/grant` stays closed.
+        gw[0].nclaim_token = 0;
+        gw[0].claim_token_burned = true;
+      } else {
+        tool_errln("openagents-host: --infer-bind-loopback requires a >=32-byte one-time claim token (--infer-claim-token-stdin / --infer-claim-token-file / OA_INFER_CLAIM_TOKEN)");
+        return;
+      }
     }
     bind_ip = "127.0.0.1";
   } else if gw[0].test_loopback {
@@ -1844,7 +2235,10 @@ hi_close :: (gw: [] HiGateway) #effects(all) {
     gw[0].local_listener = -1;
   }
   wipe(gw[0].oaci_kem_dk[..]);
+  wipe(gw[0].oaci_ortho_sk[..]);
   wipe(gw[0].oaci_sig_sk[..]);
+  wipe(gw[0].oaci_shrincs_sk[..]);
+  slh_work_wipe(gw[0].oaci_slh_work[..]);
   hi_stop_owned_child(gw);
 }
 
@@ -1870,13 +2264,19 @@ hi_handle_request :: (
   method := cast(string) cl[0].method[0..<cl[0].nmethod];
   path := cast(string) cl[0].path[0..<cl[0].npath];
   peer_ip := cast(string) cl[0].peer_ip[0..<cl[0].npeer_ip];
-  is_oaci_route := (method == "GET" && path == "/v1/oaci/keys") || (method == "POST" && path == "/v1/oaci/chat/completions");
+  is_oaci_chat_post := method == "POST" && (path == "/v1/oaci/chat/completions" || path == "/v1/oaci/completions");
+  is_oaci_route := (method == "GET" && path == "/v1/oaci/keys") || is_oaci_chat_post;
   route_class := ifx is_oaci_route then QS_PYLON_ROUTE_OACI else QS_PYLON_ROUTE_CLEARTEXT;
+  sig_probe_b: [128] u8;
+  sig_probe := hi_http_header(hdrs, "X-OA-Signature", sig_probe_b[..]);
+  has_signed_grant_hdr := sig_probe.count > 0;
+  allow_signed_remote := gw[0].allow_signed_remote || gw[0].cfg[0].allow_signed_remote || gw[0].loopback_proxy_mode;
 
   // Layer 1 socket admission:
   //   - Owner loopback (`127.0.0.1` on `local_listener` or `test_loopback`)
   //   - Transport B loopback reverse-proxy (`loopback_proxy_mode`)
   //   - Same-owner Tailscale (`ht_srv_admit_peer`)
+  //   - Cryptographically HMAC-signed `HA_INFER` Cloud -> Host `PLANE_0` turns when `allow_signed_remote` is enabled
   //   - Public Mode-S1 Pylon OACI (`/v1/oaci/*` ONLY when `pylon_earn_enabled && !loopback_proxy_mode`)
   ref := "";
   peer_is_admitted_private := false;
@@ -1889,6 +2289,8 @@ hi_handle_request :: (
     tref := ht_srv_admit_peer(tailnet_srv, peer_ip);
     if tref.count == 0 {
       peer_is_admitted_private = true;
+    } else if allow_signed_remote && has_signed_grant_hdr && path != "/v1/infer/grant" {
+      peer_is_admitted_private = false;
     } else if gw[0].cfg[0].pylon_earn_enabled && is_oaci_route {
       peer_is_admitted_private = false;
     } else if gw[0].cfg[0].pylon_earn_enabled && path == "/v1/chat/completions" {
@@ -1902,11 +2304,22 @@ hi_handle_request :: (
     hi_close_client(gw, idx); return;
   }
 
-  // Fast capability probe (restricted to admitted owner loopback / Tailnet peers)
+  // Fast capability probe (restricted to admitted owner loopback / Tailnet peers, or verified signed `HA_INFER` remote peers)
   if method == "GET" && path == "/v1/infer/info" {
     if !peer_is_admitted_private {
-      hi_send_err(c, 403, "Forbidden", "forbidden", "Gateway telemetry requires private owner or Tailnet admission.");
-      hi_close_client(gw, idx); return;
+      if allow_signed_remote && has_signed_grant_hdr {
+        now_info_auth_ms := cxproc_wall_us() / 1000;
+        ng_i := [1] int.[0]; nd_i := [1] int.[0]; ep_i := [1] int.[0]; nr_i := [1] int.[0];
+        ga_i: [64] u8; da_i: [64] u8; ra_i: [96] u8;
+        ierr := hi_verify_signed_request(h, gw, st, statebuf, method, path, hdrs, body, now_info_auth_ms, ga_i[..], ng_i[..], da_i[..], nd_i[..], ep_i[..], ra_i[..], nr_i[..]);
+        if ierr.count > 0 {
+          hi_send_err(c, 403, "Forbidden", ierr, "Signed NIP-HOST infer grant verification failed.");
+          hi_close_client(gw, idx); return;
+        }
+      } else {
+        hi_send_err(c, 403, "Forbidden", "forbidden", "Gateway telemetry requires private owner or Tailnet admission.");
+        hi_close_client(gw, idx); return;
+      }
     }
     now_info_ms := cxsock_now_ms();
     if now_info_ms - gw[0].last_probe_ms > 5000 { gw[0].last_probe_ms = now_info_ms; hi_refresh_status(gw); }
@@ -2011,18 +2424,16 @@ hi_handle_request :: (
         hi_close_client(gw, idx); return;
       }
     }
-    kb: [4096] u8; kn := hi_write_oaci_keys_json(gw, kb[..]);
+    kb: [65536] u8; kn := hi_write_oaci_keys_json(gw, kb[..]);
     if kn > 0 { hi_send_json(c, 200, "OK", cast(string) kb[0..<kn]); }
-    else { hi_send_err(c, 503, "Service Unavailable", "oaci_not_ready", "OACI Tier-1 key bundle unavailable."); }
+    else { hi_send_err(c, 503, "Service Unavailable", "oaci_not_ready", "OACI key bundle unavailable."); }
     hi_close_client(gw, idx); return;
   }
 
   // Layer 2 multi-mesh peer tier classification (`LOCAL > TRUSTED > MESH`) via `#authority` `q_split_classify_pylon_peer_tier`.
   // Any client-supplied `X-Psionic-*` or `X-Mesh-*` headers are ignored here and stripped on upstream forwarding.
-  sig_probe_b: [128] u8;
-  sig_probe := hi_http_header(hdrs, "X-OA-Signature", sig_probe_b[..]);
-  if sig_probe.count > 0 {
-    if !peer_is_admitted_private {
+  if has_signed_grant_hdr {
+    if !peer_is_admitted_private && !allow_signed_remote {
       hi_send_err(c, 403, "Forbidden", "forbidden", "Signed HA_INFER grants are restricted to owner loopback or Tailnet.");
       hi_close_client(gw, idx); return;
     }
@@ -2048,7 +2459,7 @@ hi_handle_request :: (
         break;
       }
     }
-    is_owner_loopback := peer_ip == "127.0.0.1" && !gw[0].loopback_proxy_mode && !grant_forces_trusted;
+    is_owner_loopback := peer_ip == "127.0.0.1" && !gw[0].loopback_proxy_mode && !grant_forces_trusted && peer_is_admitted_private;
     is_admitted_tailnet := !is_owner_loopback;
     tier := q_split_classify_pylon_peer_tier(is_owner_loopback, is_admitted_tailnet, true, gw[0].cfg[0].pylon_earn_enabled, route_class);
     if tier == QS_TIER_DENY {
@@ -2063,7 +2474,7 @@ hi_handle_request :: (
       cl[0].nscope_id = hs_set(cl[0].scope_id[..], os_s);
     }
   } else {
-    // Unsigned request: fail-closed UNLESS Mode-S1 Pylon Earn Mode admits `/v1/oaci/chat/completions` as `MESH`!
+    // Unsigned request: fail-closed UNLESS Mode-S1 Pylon Earn Mode admits `/v1/oaci/[chat/]completions` as `MESH`!
     tier := q_split_classify_pylon_peer_tier(false, false, false, gw[0].cfg[0].pylon_earn_enabled, route_class);
     if tier != QS_TIER_MESH {
       err_code := ifx gw[0].cfg[0].pylon_earn_enabled && path == "/v1/chat/completions" then "mesh_cleartext_refused" else "missing_right";
@@ -2078,8 +2489,8 @@ hi_handle_request :: (
     cl[0].nsession_key = 0;
   }
 
-  // Handle `POST /v1/oaci/chat/completions` (`MESH` public Mode-S1 Pylon OR `LOCAL`/`TRUSTED` blind inference)
-  if method == "POST" && path == "/v1/oaci/chat/completions" {
+  // Handle `POST /v1/oaci/chat/completions` & `POST /v1/oaci/completions` (`MESH` public Mode-S1 Pylon OR `LOCAL`/`TRUSTED` blind inference)
+  if is_oaci_chat_post {
     if fl[0].draining {
       hi_send_oaci_refusal(c, 503, "draining", "");
       hi_close_client(gw, idx); return;
@@ -2648,6 +3059,12 @@ hi_cmd_infer :: (args: [] Args, sub: string) -> int #effects(all) {
     if args_has(args, "--disable-pylon-earn") { cfg[0].pylon_earn_enabled = false; }
     if args_has(args, "--only-on-ac") { cfg[0].only_on_ac = true; }
     if args_has(args, "--allow-on-battery") { cfg[0].only_on_ac = false; }
+    if args_has(args, "--infer-allow-signed-remote") { cfg[0].allow_signed_remote = true; }
+    suite_s := args_value(args, "--oaci-suite", "");
+    if suite_s.count > 0 {
+      ps_c := hi_parse_oaci_suite(suite_s);
+      if ps_c > 0 { cfg[0].oaci_suite_id = ps_c; }
+    }
     kv_s := args_value(args, "--local-kv-reserve-pct", "");
     if kv_s.count == 0 { kv_s = args_value(args, "--local-kv-reserve-percent", ""); }
     if kv_s.count > 0 { cfg[0].local_kv_reserve_pct = q_split_clamp_local_kv_reserve_pct(hs_atoi(kv_s)); }

@@ -50,5 +50,6 @@ export default {
 ["timeoutDesktopExecInternal"]: RegisteredConvexFunction.register({ ...definitions["timeoutDesktopExecInternal"], handler: forward(definitions["timeoutDesktopExecInternal"].handler) }),
 ["recordDesktopAuditInternal"]: RegisteredConvexFunction.register({ ...definitions["recordDesktopAuditInternal"], handler: forward(definitions["recordDesktopAuditInternal"].handler) }),
 ["resolveConversationTenantInternal"]: RegisteredConvexFunction.register({ ...definitions["resolveConversationTenantInternal"], handler: forward(definitions["resolveConversationTenantInternal"].handler) }),
+["listAllDesktopHostsInternal"]: RegisteredConvexFunction.register({ ...definitions["listAllDesktopHostsInternal"], handler: forward(definitions["listAllDesktopHostsInternal"].handler) }),
 ["importEventsBatchInternal"]: RegisteredConvexFunction.register({ ...definitions["importEventsBatchInternal"], handler: forward(definitions["importEventsBatchInternal"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../snapshots.spec")["default"]>;

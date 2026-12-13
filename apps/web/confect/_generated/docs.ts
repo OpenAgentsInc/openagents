@@ -38,6 +38,8 @@ export type DeviceKeyBundlesDoc = Document.Document<typeof schemaDefinition, "de
 export type DevicesDoc = Document.Document<typeof schemaDefinition, "devices">;
 export type DisclosurePoliciesDoc = Document.Document<typeof schemaDefinition, "disclosurePolicies">;
 export type EnvironmentsDoc = Document.Document<typeof schemaDefinition, "environments">;
+export type FleetBackendHealthDoc = Document.Document<typeof schemaDefinition, "fleetBackendHealth">;
+export type FleetTcoWakeupStateDoc = Document.Document<typeof schemaDefinition, "fleetTcoWakeupState">;
 export type GithubStatusDoc = Document.Document<typeof schemaDefinition, "githubStatus">;
 export type GithubTokensDoc = Document.Document<typeof schemaDefinition, "githubTokens">;
 export type InferenceBatchItemsDoc = Document.Document<typeof schemaDefinition, "inferenceBatchItems">;
@@ -54,12 +56,15 @@ export type MemoryStoreEntriesDoc = Document.Document<typeof schemaDefinition, "
 export type MemoryStoreVersionsDoc = Document.Document<typeof schemaDefinition, "memoryStoreVersions">;
 export type MemoryStoresDoc = Document.Document<typeof schemaDefinition, "memoryStores">;
 export type MeshApiKeysDoc = Document.Document<typeof schemaDefinition, "meshApiKeys">;
+export type MeshCacheAffinitiesDoc = Document.Document<typeof schemaDefinition, "meshCacheAffinities">;
 export type MeshEarnPreferencesDoc = Document.Document<typeof schemaDefinition, "meshEarnPreferences">;
 export type MeshForgeJobsDoc = Document.Document<typeof schemaDefinition, "meshForgeJobs">;
+export type MeshSwarmPylonsDoc = Document.Document<typeof schemaDefinition, "meshSwarmPylons">;
 export type MobilePushDevicesDoc = Document.Document<typeof schemaDefinition, "mobilePushDevices">;
 export type MobileThreadActivitiesDoc = Document.Document<typeof schemaDefinition, "mobileThreadActivities">;
 export type NotificationDispatchesDoc = Document.Document<typeof schemaDefinition, "notificationDispatches">;
 export type OauthConnectionsDoc = Document.Document<typeof schemaDefinition, "oauthConnections">;
+export type PlaygroundCheckpointsDoc = Document.Document<typeof schemaDefinition, "playgroundCheckpoints">;
 export type PrFixIterationsDoc = Document.Document<typeof schemaDefinition, "prFixIterations">;
 export type ProjectActivityDoc = Document.Document<typeof schemaDefinition, "projectActivity">;
 export type ProjectConnectorOverridesDoc = Document.Document<typeof schemaDefinition, "projectConnectorOverrides">;
@@ -85,7 +90,12 @@ export type SlackThreadSessionsDoc = Document.Document<typeof schemaDefinition, 
 export type SlackWorkspacesDoc = Document.Document<typeof schemaDefinition, "slackWorkspaces">;
 export type StreamDeltasDoc = Document.Document<typeof schemaDefinition, "streamDeltas">;
 export type SwarmRewardEpochsDoc = Document.Document<typeof schemaDefinition, "swarmRewardEpochs">;
+export type SwarmStrikeWithheldCountsDoc = Document.Document<typeof schemaDefinition, "swarmStrikeWithheldCounts">;
+export type SwarmTurnSettlementsDoc = Document.Document<typeof schemaDefinition, "swarmTurnSettlements">;
 export type SyncOperationsDoc = Document.Document<typeof schemaDefinition, "syncOperations">;
+export type TassadarRolloutGrantsDoc = Document.Document<typeof schemaDefinition, "tassadarRolloutGrants">;
+export type TassadarRolloutLeasesDoc = Document.Document<typeof schemaDefinition, "tassadarRolloutLeases">;
+export type TassadarShardManifestsDoc = Document.Document<typeof schemaDefinition, "tassadarShardManifests">;
 export type TeamDocImagesDoc = Document.Document<typeof schemaDefinition, "teamDocImages">;
 export type TeamDocStepsDoc = Document.Document<typeof schemaDefinition, "teamDocSteps">;
 export type TeamDocsDoc = Document.Document<typeof schemaDefinition, "teamDocs">;
@@ -105,7 +115,10 @@ export type WorkflowKvDoc = Document.Document<typeof schemaDefinition, "workflow
 export type WorkflowRunsDoc = Document.Document<typeof schemaDefinition, "workflowRuns">;
 export type WorkflowSignalsDoc = Document.Document<typeof schemaDefinition, "workflowSignals">;
 export type WorkspaceFilesDoc = Document.Document<typeof schemaDefinition, "workspaceFiles">;
+export type XpBlindCanaryEpochsDoc = Document.Document<typeof schemaDefinition, "xpBlindCanaryEpochs">;
 export type XpIdentityLinksDoc = Document.Document<typeof schemaDefinition, "xpIdentityLinks">;
+export type XpPeerStrikeCooldownsDoc = Document.Document<typeof schemaDefinition, "xpPeerStrikeCooldowns">;
+export type XpPendingChallengesDoc = Document.Document<typeof schemaDefinition, "xpPendingChallenges">;
 export type XpVerifiedAwardsDoc = Document.Document<typeof schemaDefinition, "xpVerifiedAwards">;
 
 export interface Docs {
@@ -146,6 +159,8 @@ export interface Docs {
   devices: DevicesDoc;
   disclosurePolicies: DisclosurePoliciesDoc;
   environments: EnvironmentsDoc;
+  fleetBackendHealth: FleetBackendHealthDoc;
+  fleetTcoWakeupState: FleetTcoWakeupStateDoc;
   githubStatus: GithubStatusDoc;
   githubTokens: GithubTokensDoc;
   inferenceBatchItems: InferenceBatchItemsDoc;
@@ -162,12 +177,15 @@ export interface Docs {
   memoryStoreVersions: MemoryStoreVersionsDoc;
   memoryStores: MemoryStoresDoc;
   meshApiKeys: MeshApiKeysDoc;
+  meshCacheAffinities: MeshCacheAffinitiesDoc;
   meshEarnPreferences: MeshEarnPreferencesDoc;
   meshForgeJobs: MeshForgeJobsDoc;
+  meshSwarmPylons: MeshSwarmPylonsDoc;
   mobilePushDevices: MobilePushDevicesDoc;
   mobileThreadActivities: MobileThreadActivitiesDoc;
   notificationDispatches: NotificationDispatchesDoc;
   oauthConnections: OauthConnectionsDoc;
+  playgroundCheckpoints: PlaygroundCheckpointsDoc;
   prFixIterations: PrFixIterationsDoc;
   projectActivity: ProjectActivityDoc;
   projectConnectorOverrides: ProjectConnectorOverridesDoc;
@@ -193,7 +211,12 @@ export interface Docs {
   slackWorkspaces: SlackWorkspacesDoc;
   streamDeltas: StreamDeltasDoc;
   swarmRewardEpochs: SwarmRewardEpochsDoc;
+  swarmStrikeWithheldCounts: SwarmStrikeWithheldCountsDoc;
+  swarmTurnSettlements: SwarmTurnSettlementsDoc;
   syncOperations: SyncOperationsDoc;
+  tassadarRolloutGrants: TassadarRolloutGrantsDoc;
+  tassadarRolloutLeases: TassadarRolloutLeasesDoc;
+  tassadarShardManifests: TassadarShardManifestsDoc;
   teamDocImages: TeamDocImagesDoc;
   teamDocSteps: TeamDocStepsDoc;
   teamDocs: TeamDocsDoc;
@@ -213,6 +236,9 @@ export interface Docs {
   workflowRuns: WorkflowRunsDoc;
   workflowSignals: WorkflowSignalsDoc;
   workspaceFiles: WorkspaceFilesDoc;
+  xpBlindCanaryEpochs: XpBlindCanaryEpochsDoc;
   xpIdentityLinks: XpIdentityLinksDoc;
+  xpPeerStrikeCooldowns: XpPeerStrikeCooldownsDoc;
+  xpPendingChallenges: XpPendingChallengesDoc;
   xpVerifiedAwards: XpVerifiedAwardsDoc;
 }

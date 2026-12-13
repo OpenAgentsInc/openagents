@@ -101,6 +101,22 @@ const listIdentityLinksByAccountInternal = FunctionImpl.make(
     }),
 );
 
+const getIdentityLinkByPubkeyInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "getIdentityLinkByPubkeyInternal",
+  ({ seederPubkey }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const found = yield* reader
+        .table("xpIdentityLinks")
+        .index("by_seederPubkey", (q) => q.eq("seederPubkey", seederPubkey))
+        .first()
+        .pipe(Effect.orDie);
+      return Option.getOrNull(found);
+    }),
+);
+
 const recordVerifiedAwardInternal = FunctionImpl.make(
   schema,
   swarmXpSpec,
@@ -171,6 +187,21 @@ const listVerifiedAwardsByAccountInternal = FunctionImpl.make(
       return yield* reader
         .table("xpVerifiedAwards")
         .index("by_accountId", (q) => q.eq("accountId", accountId))
+        .collect()
+        .pipe(Effect.orDie);
+    }),
+);
+
+const listVerifiedAwardsByPubkeyInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "listVerifiedAwardsByPubkeyInternal",
+  ({ seederPubkey }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      return yield* reader
+        .table("xpVerifiedAwards")
+        .index("by_seederPubkey", (q) => q.eq("seederPubkey", seederPubkey))
         .collect()
         .pipe(Effect.orDie);
     }),
@@ -355,17 +386,258 @@ const reserveEpochBudgetInternal = FunctionImpl.make(
     }),
 );
 
+const recordPeerStrikeInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "recordPeerStrikeInternal",
+  ({ providerPubkey, nowMs, cooldownMs, reason, verdictId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const existing = yield* reader
+        .table("xpPeerStrikeCooldowns")
+        .index("by_providerPubkey", (q) => q.eq("providerPubkey", providerPubkey))
+        .first()
+        .pipe(Effect.orDie);
+
+      const cooldownUntilMs = nowMs + Math.max(0, Math.trunc(cooldownMs));
+      if (Option.isSome(existing)) {
+        const activePrev =
+          existing.value.cooldownUntilMs > nowMs ? existing.value.strikes : 0;
+        yield* writer
+          .table("xpPeerStrikeCooldowns")
+          .patch(existing.value._id, {
+            strikes: activePrev + 1,
+            lastStrikeAtMs: nowMs,
+            cooldownUntilMs,
+            lastReason: reason,
+            lastVerdictId: verdictId,
+          })
+          .pipe(Effect.orDie);
+        return yield* reader
+          .table("xpPeerStrikeCooldowns")
+          .get(existing.value._id)
+          .pipe(Effect.orDie);
+      }
+
+      const id = yield* writer
+        .table("xpPeerStrikeCooldowns")
+        .insert({
+          providerPubkey,
+          strikes: 1,
+          lastStrikeAtMs: nowMs,
+          cooldownUntilMs,
+          lastReason: reason,
+          lastVerdictId: verdictId,
+        })
+        .pipe(Effect.orDie);
+      return yield* reader
+        .table("xpPeerStrikeCooldowns")
+        .get(id)
+        .pipe(Effect.orDie);
+    }),
+);
+
+const getPeerStrikeCooldownInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "getPeerStrikeCooldownInternal",
+  ({ providerPubkey }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const found = yield* reader
+        .table("xpPeerStrikeCooldowns")
+        .index("by_providerPubkey", (q) => q.eq("providerPubkey", providerPubkey))
+        .first()
+        .pipe(Effect.orDie);
+      return Option.getOrNull(found);
+    }),
+);
+
+const registerBlindCanaryEpochInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "registerBlindCanaryEpochInternal",
+  ({ epochId, promptDigests, createdAtMs }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const existing = yield* reader
+        .table("xpBlindCanaryEpochs")
+        .index("by_epochId", (q) => q.eq("epochId", epochId))
+        .first()
+        .pipe(Effect.orDie);
+
+      if (Option.isSome(existing)) {
+        return {
+          ok: false,
+          code: "already_exists",
+          epoch: existing.value,
+        };
+      }
+
+      const id = yield* writer
+        .table("xpBlindCanaryEpochs")
+        .insert({
+          epochId,
+          status: "active",
+          createdAtMs,
+          retiredAtMs: null,
+          promptDigests: [...promptDigests],
+          epochSecret: null,
+          prompts: null,
+        })
+        .pipe(Effect.orDie);
+
+      const saved = yield* reader
+        .table("xpBlindCanaryEpochs")
+        .get(id)
+        .pipe(Effect.orDie);
+      return { ok: true, epoch: saved };
+    }),
+);
+
+const getBlindCanaryEpochInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "getBlindCanaryEpochInternal",
+  ({ epochId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const found = yield* reader
+        .table("xpBlindCanaryEpochs")
+        .index("by_epochId", (q) => q.eq("epochId", epochId))
+        .first()
+        .pipe(Effect.orDie);
+      return Option.getOrNull(found);
+    }),
+);
+
+const retireBlindCanaryEpochInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "retireBlindCanaryEpochInternal",
+  ({ epochId, retiredAtMs, epochSecret, prompts }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const existing = yield* reader
+        .table("xpBlindCanaryEpochs")
+        .index("by_epochId", (q) => q.eq("epochId", epochId))
+        .first()
+        .pipe(Effect.orDie);
+
+      if (Option.isNone(existing)) {
+        return { ok: false, code: "not_found", epoch: null };
+      }
+      if (existing.value.status === "retired") {
+        return { ok: true, epoch: existing.value };
+      }
+
+      yield* writer
+        .table("xpBlindCanaryEpochs")
+        .patch(existing.value._id, {
+          status: "retired",
+          retiredAtMs,
+          epochSecret,
+          prompts: [...prompts],
+        })
+        .pipe(Effect.orDie);
+
+      const updated = yield* reader
+        .table("xpBlindCanaryEpochs")
+        .get(existing.value._id)
+        .pipe(Effect.orDie);
+      return { ok: true, epoch: updated };
+    }),
+);
+
+const createPendingChallengeInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "createPendingChallengeInternal",
+  (args) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const id = yield* writer
+        .table("xpPendingChallenges")
+        .insert({
+          challengeId: args.challengeId,
+          challengeNonce: args.challengeNonce,
+          accountId: args.accountId,
+          seederPubkey: args.seederPubkey,
+          btmh: args.btmh,
+          piecesRoot: args.piecesRoot,
+          totalBlocks: args.totalBlocks,
+          blockIndices: [...args.blockIndices],
+          epoch: args.epoch,
+          issuedAtMs: args.issuedAtMs,
+          expiresAtMs: args.expiresAtMs,
+          consumed: false,
+        })
+        .pipe(Effect.orDie);
+      return yield* reader
+        .table("xpPendingChallenges")
+        .get(id)
+        .pipe(Effect.orDie);
+    }),
+);
+
+const consumePendingChallengeInternal = FunctionImpl.make(
+  schema,
+  swarmXpSpec,
+  "consumePendingChallengeInternal",
+  ({ challengeId, accountId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const existing = yield* reader
+        .table("xpPendingChallenges")
+        .index("by_challengeId", (q) => q.eq("challengeId", challengeId))
+        .first()
+        .pipe(Effect.orDie);
+
+      if (Option.isNone(existing) || existing.value.accountId !== accountId) {
+        return { ok: false, code: "not_found", challenge: null };
+      }
+      if (existing.value.consumed) {
+        return { ok: false, code: "already_consumed", challenge: existing.value };
+      }
+
+      yield* writer
+        .table("xpPendingChallenges")
+        .patch(existing.value._id, { consumed: true })
+        .pipe(Effect.orDie);
+
+      const updated = yield* reader
+        .table("xpPendingChallenges")
+        .get(existing.value._id)
+        .pipe(Effect.orDie);
+      return { ok: true, challenge: updated };
+    }),
+);
+
 export default GroupImpl.make(schema, swarmXpSpec).pipe(
   Layer.provide(
     Layer.mergeAll(
       upsertIdentityLinkInternal,
       listIdentityLinksByAccountInternal,
+      getIdentityLinkByPubkeyInternal,
       recordVerifiedAwardInternal,
       listVerifiedAwardsByAccountInternal,
+      listVerifiedAwardsByPubkeyInternal,
       revokeVerifiedAwardInternal,
       revokeVerifiedAwardsByReceiptInternal,
       getRewardEpochInternal,
       reserveEpochBudgetInternal,
+      recordPeerStrikeInternal,
+      getPeerStrikeCooldownInternal,
+      registerBlindCanaryEpochInternal,
+      getBlindCanaryEpochInternal,
+      retireBlindCanaryEpochInternal,
+      createPendingChallengeInternal,
+      consumePendingChallengeInternal,
     ),
   ),
   GroupImpl.finalize,

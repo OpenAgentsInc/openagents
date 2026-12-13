@@ -7,8 +7,15 @@
  * strictly zero external third-party `Mesh-LLM` integration).
  */
 import crypto from "node:crypto"
-import { Duration, Effect } from "effect"
+import { Duration, Effect, Scope } from "effect"
 import { MESH_PRIVACY_TIER_RANK, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
+import {
+  DEFAULT_FLEET_HEALTH_MAX_STALE_MS,
+  DEFAULT_FLEET_HEALTH_TIMEOUT_MS,
+  runEnsureFreshFleetHealthEffect,
+  type EnsureFreshFleetHealthOptions,
+  type FleetHealthConvexClient
+} from "./fleetHealthSwr.ts"
 import {
   admitSignedCacheAffinity,
   atLevelToMeshTier,
@@ -103,6 +110,12 @@ export {
   type ParseFleetSelectorResult,
   type SelectedFleetCandidate,
   type SignedCacheAffinityHint
+}
+export {
+  DEFAULT_FLEET_HEALTH_MAX_STALE_MS,
+  DEFAULT_FLEET_HEALTH_TIMEOUT_MS,
+  type EnsureFreshFleetHealthOptions,
+  type FleetHealthConvexClient
 }
 
 export const DEFAULT_MAX_AFFINITY_WAIT_MS = 250
@@ -324,12 +337,17 @@ export const shouldTpuOverflowToSwarm = (input: {
   readonly asiaServeReady: boolean
   readonly asiaHealthy: boolean
   readonly asiaLoadPct: number
+  readonly overflowLoadPct?: number | undefined
 }): boolean => {
-  const usBusy = !input.usHealthy || input.usLoadPct >= FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT
+  const threshold = Math.max(
+    50,
+    Math.min(95, Math.trunc(input.overflowLoadPct ?? FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT))
+  )
+  const usBusy = !input.usHealthy || input.usLoadPct >= threshold
   const asiaBusy =
     !input.asiaServeReady ||
     !input.asiaHealthy ||
-    input.asiaLoadPct >= FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT
+    input.asiaLoadPct >= threshold
   return usBusy && asiaBusy
 }
 
@@ -707,6 +725,7 @@ export interface OaFleetRouterOptions {
   readonly usQueueSpilloverThreshold?: number | undefined
   readonly unhealthyCooldownMs?: number | undefined
   readonly tpuMaxCtxTokens?: number | undefined
+  readonly tpuOverflowPct?: number | undefined
   readonly expectedModelMerkleRoot?: string | undefined
   readonly nowMs?: (() => number) | undefined
 }
@@ -736,6 +755,8 @@ export class OaFleetRouter {
   private readonly tpuMaxCtxTokens: number
   private readonly defaultModelMerkleRoot: string | undefined
   private readonly nowMs: () => number
+  private tpuOverflowPct: number
+  private hydratedHealthFromConvex = false
   private asiaMode: AsiaSupervisorMode = "TRAIN_PRIMARY"
   private usSustainedHighSec = 0
   private asiaCalmSec = 0
@@ -747,10 +768,16 @@ export class OaFleetRouter {
     this.usQueueThreshold = options.usQueueSpilloverThreshold ?? DEFAULT_US_QUEUE_SPILLOVER_THRESHOLD
     this.unhealthyCooldownMs = options.unhealthyCooldownMs ?? 10_000
     this.tpuMaxCtxTokens = resolveEffectiveTpuMaxCtx(options.tpuMaxCtxTokens)
+    this.tpuOverflowPct = Math.max(
+      50,
+      Math.min(95, Math.trunc(options.tpuOverflowPct ?? FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT))
+    )
     this.defaultModelMerkleRoot = options.expectedModelMerkleRoot
     this.nowMs = options.nowMs ?? (() => performance.timeOrigin + performance.now())
+    const initialNow = this.nowMs()
     for (const b of this.backends) {
       const st = makeFreshState(b.maxSlots)
+      st.lastHealthCheckMs = initialNow
       if (b.warmLoras && b.warmLoras.length > 0) st.warmLoras = new Set(b.warmLoras)
       if (b.modelFamily !== undefined) st.modelFamily = b.modelFamily
       if (b.supportsCompletions !== undefined) st.supportsCompletions = b.supportsCompletions
@@ -762,6 +789,15 @@ export class OaFleetRouter {
 
   getBackends(): ReadonlyArray<FleetBackendConfig> {
     return this.backends
+  }
+
+  getTpuOverflowPct(): number {
+    return this.tpuOverflowPct
+  }
+
+  setTpuOverflowPct(pct: number): void {
+    if (!Number.isFinite(pct)) return
+    this.tpuOverflowPct = Math.max(50, Math.min(95, Math.trunc(pct)))
   }
 
   getAsiaSupervisorMode(): AsiaSupervisorMode {
@@ -1179,7 +1215,8 @@ export class OaFleetRouter {
         prefillTps: Math.max(100, node.prefillTps ?? 1_200),
         decodeSlotWeightMs: 14,
         queuePenaltyMs: 25,
-        ownerAccountId: node.accountId
+        ownerAccountId: node.accountId,
+        ...(node.hostAuth !== undefined ? { hostAuth: node.hostAuth } : {})
       }
       this.ensureDynamicState(cfg, {
         healthy: node.healthy,
@@ -1667,7 +1704,8 @@ export class OaFleetRouter {
       usLoadPct: maxUsLoadPct,
       asiaServeReady: eligibleAsia.length > 0,
       asiaHealthy: eligibleAsia.length > 0,
-      asiaLoadPct: maxAsiaLoadPct
+      asiaLoadPct: maxAsiaLoadPct,
+      overflowLoadPct: this.tpuOverflowPct
     })
 
     const rankedOverflowSwarm = this.rankPool(filterSwarmPool(true), input, now, "pylon_swarm_overflow")
@@ -1787,6 +1825,28 @@ export class OaFleetRouter {
     )
   }
 
+  ensureFreshHealth(
+    fetchImpl: typeof fetch,
+    opts?: EnsureFreshFleetHealthOptions
+  ): Effect.Effect<number> {
+    return runEnsureFreshFleetHealthEffect({
+      backends: this.backends,
+      getLastCheckMs: (id) => this.states.get(id)?.lastHealthCheckMs ?? 0,
+      applySnapshot: (id, snap, checkedAtMs) => {
+        this.applyHealthSnapshot(id, snap, 5)
+        const st = this.states.get(id)
+        if (st) st.lastHealthCheckMs = checkedAtMs
+      },
+      hydratedFromConvex: this.hydratedHealthFromConvex,
+      markHydratedFromConvex: () => {
+        this.hydratedHealthFromConvex = true
+      },
+      nowMs: this.nowMs,
+      fetchImpl,
+      opts
+    })
+  }
+
   startHealthPollFiber(
     fetchImpl: typeof fetch,
     intervalMs = DEFAULT_HEALTH_POLL_INTERVAL_MS
@@ -1794,13 +1854,38 @@ export class OaFleetRouter {
     const safeInterval = Math.max(250, Math.trunc(intervalMs))
     return Effect.forkScoped(
       Effect.forever(
-        Effect.tryPromise({
-          try: () => this.pollHealthOnce(fetchImpl),
-          catch: () => "poll_failed" as const
-        }).pipe(
-          Effect.ignore,
-          Effect.andThen(Effect.sleep(Duration.millis(safeInterval)))
+        Effect.sleep(Duration.millis(safeInterval)).pipe(
+          Effect.andThen(
+            Effect.tryPromise({
+              try: () => this.pollHealthOnce(fetchImpl),
+              catch: () => "poll_failed" as const
+            }).pipe(Effect.ignore)
+          )
         )
+      )
+    )
+  }
+
+  startHealthPollIfScoped(
+    fetchImpl: typeof fetch,
+    intervalMs = DEFAULT_HEALTH_POLL_INTERVAL_MS
+  ): Effect.Effect<void> {
+    const safeInterval = Math.max(250, Math.trunc(intervalMs))
+    const loop = Effect.forever(
+      Effect.sleep(Duration.millis(safeInterval)).pipe(
+        Effect.andThen(
+          Effect.tryPromise({
+            try: () => this.pollHealthOnce(fetchImpl),
+            catch: () => "poll_failed" as const
+          }).pipe(Effect.ignore)
+        )
+      )
+    )
+    return Effect.serviceOption(Scope.Scope).pipe(
+      Effect.flatMap((scopeOpt) =>
+        scopeOpt._tag === "Some"
+          ? Effect.forkIn(loop, scopeOpt.value).pipe(Effect.asVoid)
+          : Effect.void
       )
     )
   }

@@ -18,6 +18,11 @@ import {
   VOICE_PRESETS
 } from "@openagentsinc/voice"
 import { Auth, AuthError } from "../Auth.ts"
+import {
+  ConvexAdminClient,
+  type ConvexAdminClientApi,
+  resolveConvexAdminEnv
+} from "../ConvexAdminClient.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { resolveEffectiveBillingTarget } from "../resolveEffectiveBillingTarget.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
@@ -125,8 +130,30 @@ export function createProTranscriptMemoryStore(): ProTranscriptMemoryStore {
   }
 }
 
+interface ConvexAudioTranscriptDoc {
+  readonly transcriptId: string
+  readonly accountId: string
+  readonly mode: "local" | "pro"
+  readonly source: "dictation" | "file" | "meeting" | "voice_live"
+  readonly modelTier: AudioTranscriptRecord["modelTier"]
+  readonly language: string
+  readonly text: string
+  readonly segments: ReadonlyArray<{
+    readonly startMs: number
+    readonly endMs: number
+    readonly text: string
+    readonly speaker?: string | undefined
+  }>
+  readonly durationMs: number
+  readonly costUsdMicros: number
+  readonly syncState: "local_only" | "pending_sync" | "synced"
+  readonly createdMs: number
+  readonly updatedMs: number
+}
+
 export const makeProAudioRoutes = (opts?: {
   readonly store?: ProTranscriptMemoryStore | undefined
+  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }) =>
   HttpRouter.addAll(
@@ -135,8 +162,97 @@ export const makeProAudioRoutes = (opts?: {
       const creditLedger = yield* CreditLedgerService
       const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
       const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
+      const convexEnv = opts?.convexAdmin ? null : resolveConvexAdminEnv()
+      const convexAdmin =
+        opts?.convexAdmin ??
+        (opts?.store === undefined && convexEnv !== null
+          ? ConvexAdminClient.make(convexEnv)
+          : undefined)
       const store = opts?.store ?? createProTranscriptMemoryStore()
       const fetchFn = opts?.fetchImpl ?? globalThis.fetch
+
+      const saveTranscriptEffect = (
+        accountId: string,
+        record: AudioTranscriptRecord
+      ): Effect.Effect<AudioTranscriptRecord> =>
+        convexAdmin
+          ? convexAdmin
+              .mutation<ConvexAudioTranscriptDoc>("audioTranscripts:upsertAudioTranscriptInternal", {
+                transcriptId: record.transcriptId,
+                accountId,
+                mode: record.mode,
+                source: record.source,
+                modelTier: record.modelTier,
+                language: record.language,
+                text: record.text,
+                segments: record.segments.map((s) => ({
+                  startMs: s.startMs,
+                  endMs: s.endMs,
+                  text: s.text,
+                  ...(s.speaker !== undefined ? { speaker: s.speaker } : {})
+                })),
+                durationMs: record.durationMs,
+                costUsdMicros: record.costUsdMicros,
+                syncState: record.syncState,
+                createdMs: record.createdMs,
+                updatedMs: record.createdMs
+              })
+              .pipe(
+                Effect.map(
+                  (doc): AudioTranscriptRecord => ({
+                    schema: OA_SCHEMA_AUDIO_TRANSCRIPT,
+                    transcriptId: doc.transcriptId,
+                    mode: doc.mode,
+                    source: doc.source,
+                    modelTier: doc.modelTier,
+                    language: doc.language,
+                    text: doc.text,
+                    segments: doc.segments,
+                    durationMs: doc.durationMs,
+                    costUsdMicros: doc.costUsdMicros,
+                    syncState: doc.syncState,
+                    createdMs: doc.createdMs
+                  })
+                ),
+                Effect.orElseSucceed(() => store.save(accountId, record))
+              )
+          : Effect.sync(() => store.save(accountId, record))
+
+      const listTranscriptsEffect = (
+        accountId: string,
+        query?: string
+      ): Effect.Effect<ReadonlyArray<AudioTranscriptRecord>> =>
+        convexAdmin
+          ? convexAdmin
+              .query<ReadonlyArray<ConvexAudioTranscriptDoc>>(
+                "audioTranscripts:listAudioTranscriptsByAccountInternal",
+                {
+                  accountId,
+                  ...(query !== undefined && query.trim().length > 0 ? { query: query.trim() } : {})
+                }
+              )
+              .pipe(
+                Effect.map((rows) =>
+                  rows.map(
+                    (doc): AudioTranscriptRecord => ({
+                      schema: OA_SCHEMA_AUDIO_TRANSCRIPT,
+                      transcriptId: doc.transcriptId,
+                      mode: doc.mode,
+                      source: doc.source,
+                      modelTier: doc.modelTier,
+                      language: doc.language,
+                      text: doc.text,
+                      segments: doc.segments,
+                      durationMs: doc.durationMs,
+                      costUsdMicros: doc.costUsdMicros,
+                      syncState: doc.syncState,
+                      createdMs: doc.createdMs
+                    })
+                  )
+                ),
+                Effect.orElseSucceed(() => store.list(accountId, query))
+              )
+          : Effect.sync(() => store.list(accountId, query))
 
       const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
         auth.resolveHeaders(req.headers, req.method)
@@ -438,7 +554,7 @@ export const makeProAudioRoutes = (opts?: {
               syncState: "synced",
               createdMs: Date.now()
             }
-            store.save(principal.accountId, record)
+            const saved = yield* saveTranscriptEffect(principal.accountId, record)
 
             return yield* jsonResponse({
               ok: true,
@@ -453,7 +569,7 @@ export const makeProAudioRoutes = (opts?: {
                 costUsdMicros: deducted.deductedMicros,
                 status: "completed"
               },
-              transcript: record,
+              transcript: saved,
               balanceUsdMicros: deducted.balanceUsdMicros
             })
           }).pipe(
@@ -471,9 +587,10 @@ export const makeProAudioRoutes = (opts?: {
             const principal = yield* authenticate(req)
             const url = new URL(req.url, "http://localhost")
             const q = url.searchParams.get("q") ?? undefined
+            const transcripts = yield* listTranscriptsEffect(principal.accountId, q)
             return yield* jsonResponse({
               ok: true,
-              transcripts: store.list(principal.accountId, q)
+              transcripts
             })
           }).pipe(
             Effect.catch((err) => {
@@ -512,8 +629,8 @@ export const makeProAudioRoutes = (opts?: {
               syncState: "synced",
               createdMs: Math.max(0, Math.trunc(input.createdMs ?? Date.now()))
             }
-            store.save(principal.accountId, record)
-            return yield* jsonResponse({ ok: true, transcript: record })
+            const saved = yield* saveTranscriptEffect(principal.accountId, record)
+            return yield* jsonResponse({ ok: true, transcript: saved })
           }).pipe(
             Effect.catch((err) => {
               if (err instanceof AuthError) {

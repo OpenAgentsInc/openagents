@@ -1,0 +1,553 @@
+// Standby Pylon WSS `kind: 31991` Demand-Wakeup Subscriber (`OO-22`):
+//   openagents pylon watch-wakeup [--relay wss://relay.openagents.com] [--timeout-ms N] [--once]
+//                                 [--infer-url http://127.0.0.1:47110]
+//                                 [--announce-url https://openagents.com/api/mesh/v1/pylons/announce]
+//
+// Connects to a Nostr relay over `ws://` or `wss://` via `CliRelay` (which enforces BIP-340
+// Schnorr event id + signature verification in `#authority` `rl_read` before delivery),
+// subscribes to `{"kinds":[31991],"#t":["oa:pylon:wakeup:v1"],"limit":16}`, validates
+// `openagents.pylon.wakeup-beacon.v1` (`expires_at_sec > now_sec`), wakes local `openagents-host`
+// (`GET /v1/infer/info` + local `HA_INFER` grant -> signed `POST /v1/infer/pylon` &
+// `POST /v1/infer/ensure`), and optionally announces active readiness to `--announce-url`.
+#load "@coax/crypto/hmac.coax";
+#load "../../runtime/local/pylon-wakeup-policy.coax";
+
+PW_SUB_FILTER :: "{\"kinds\":[31991],\"#t\":[\"oa:pylon:wakeup:v1\"],\"limit\":16}";
+
+PwParsedBeacon :: struct {
+  ok: bool;
+  verdict: int;
+  event_id: [64] u8; nevent_id: int;
+  pubkey: [64] u8; npubkey: int;
+  model_merkle_root: [64] u8; nmmr: int;
+  priority: [64] u8; npriority: int;
+  min_at_level: int;
+  offered_usd_micros_per_1m: int;
+  cloud_util_bps: int;
+  queue_depth: int;
+  issued_at_sec: int;
+  expires_at_sec: int;
+}
+
+pylon_wakeup_usage :: () {
+  print("%\n", "usage: openagents pylon watch-wakeup [options]");
+  print("%\n", "");
+  print("%\n", "Options:");
+  print("%\n", "  --relay <wss://...>        Nostr relay URL (default: wss://relay.openagents.com)");
+  print("%\n", "  --timeout-ms <N>           Watch duration in milliseconds, 250..3600000 (default: 30000)");
+  print("%\n", "  --once                     Exit immediately after handling the first valid wakeup beacon");
+  print("%\n", "  --infer-url <http://...>   Local openagents-host gateway URL (default: http://127.0.0.1:47110)");
+  print("%\n", "  --announce-url <url>       Optional mesh announce endpoint (e.g. https://openagents.com/api/mesh/v1/pylons/announce)");
+  print("%\n", "  --pylon-url <url>          Public OACI endpoint URL to include in --announce-url payload");
+  print("%\n", "  --api-token <tok>          Optional Bearer token for --announce-url ($OPENAGENTS_API_KEY fallback)");
+  print("%\n", "  --json                     Emit machine-readable JSON summary");
+}
+
+pw_event_has_wakeup_tag :: (d: Jv, tags_node: int) -> bool {
+  if jv_kind(d, tags_node) != JV_ARRAY { return false; }
+  ntags := jv_len(d, tags_node);
+  for i: 0..<ntags {
+    tn := jv_at(d, tags_node, i);
+    if jv_kind(d, tn) != JV_ARRAY || jv_len(d, tn) < 2 { continue; }
+    k0 := jv_at(d, tn, 0);
+    v1 := jv_at(d, tn, 1);
+    kb: [16] u8; vb: [64] u8;
+    kn := jv_str(d, k0, kb[..]);
+    vn := jv_str(d, v1, vb[..]);
+    if kn == 1 && cast(string) kb[0..<1] == "t" && vn > 0 && cast(string) vb[0..<vn] == PW_WAKEUP_TAG {
+      return true;
+    }
+  }
+  return false;
+}
+
+pw_parse_and_admit_event :: (event_json: string, now_sec: int, out: [] PwParsedBeacon) -> bool {
+  out[0] = PwParsedBeacon.{ verdict = PW_ERR_SCHEMA };
+  nodes: [512] JvNode; dv: [1] Jv;
+  if !jv_parse(dv[..], event_json, nodes[..]) || jv_kind(dv[0], 0) != JV_OBJECT {
+    return false;
+  }
+  ed := dv[0];
+  kind := jv_int(ed, jv_get(ed, 0, "kind"), -1);
+  created_at := jv_int(ed, jv_get(ed, 0, "created_at"), 0);
+  has_tag := pw_event_has_wakeup_tag(ed, jv_get(ed, 0, "tags"));
+
+  id_n := jv_str(ed, jv_get(ed, 0, "id"), out[0].event_id[..]);
+  if id_n > 0 { out[0].nevent_id = id_n; }
+  pk_n := jv_str(ed, jv_get(ed, 0, "pubkey"), out[0].pubkey[..]);
+  if pk_n > 0 { out[0].npubkey = pk_n; }
+
+  content_buf: [8192] u8;
+  cn := jv_str(ed, jv_get(ed, 0, "content"), content_buf[..]);
+  if cn <= 0 {
+    out[0].verdict = ifx kind != PW_WAKEUP_KIND then PW_ERR_KIND else ifx !has_tag then PW_ERR_TAG else PW_ERR_SCHEMA;
+    return false;
+  }
+
+  pnodes: [256] JvNode; pdv: [1] Jv;
+  if !jv_parse(pdv[..], cast(string) content_buf[0..<cn], pnodes[..]) || jv_kind(pdv[0], 0) != JV_OBJECT {
+    out[0].verdict = ifx kind != PW_WAKEUP_KIND then PW_ERR_KIND else ifx !has_tag then PW_ERR_TAG else PW_ERR_SCHEMA;
+    return false;
+  }
+  pd := pdv[0];
+  sb: [96] u8; sn := jv_str(pd, jv_get(pd, 0, "schema"), sb[..]);
+  schema := ifx sn > 0 then cast(string) sb[0..<sn] else "";
+  mmr_b: [80] u8; mmr_n := jv_str(pd, jv_get(pd, 0, "model_merkle_root"), mmr_b[..]);
+  mmr_s := ifx mmr_n > 0 then cast(string) mmr_b[0..<mmr_n] else "";
+  if mmr_n == 64 {
+    for k: 0..<64 { out[0].model_merkle_root[k] = mmr_b[k]; }
+    out[0].nmmr = 64;
+  }
+  pr_n := jv_str(pd, jv_get(pd, 0, "priority"), out[0].priority[..]);
+  if pr_n > 0 { out[0].npriority = pr_n; }
+
+  min_tier := jv_int(pd, jv_get(pd, 0, "min_at_level"), 1);
+  offered := jv_int(pd, jv_get(pd, 0, "offered_usd_micros_per_1m"), 0);
+  util_bps := jv_int(pd, jv_get(pd, 0, "cloud_util_bps"), 0);
+  q_depth := jv_int(pd, jv_get(pd, 0, "queue_depth"), 0);
+  issued_sec := jv_int(pd, jv_get(pd, 0, "issued_at_sec"), created_at);
+  expires_sec := jv_int(pd, jv_get(pd, 0, "expires_at_sec"), 0);
+
+  out[0].min_at_level = min_tier;
+  out[0].offered_usd_micros_per_1m = offered;
+  out[0].cloud_util_bps = util_bps;
+  out[0].queue_depth = q_depth;
+  out[0].issued_at_sec = issued_sec;
+  out[0].expires_at_sec = expires_sec;
+
+  verdict := pw_admit_wakeup_beacon(
+    kind,
+    has_tag,
+    schema,
+    mmr_s,
+    min_tier,
+    offered,
+    issued_sec,
+    expires_sec,
+    now_sec
+  );
+  out[0].verdict = verdict;
+  out[0].ok = verdict == PW_OK;
+  return out[0].ok;
+}
+
+pw_trim_slash :: (u: string) -> string {
+  end := u.count;
+  while end > 0 && u[end - 1] == '/' { end -= 1; }
+  return u[0..<end];
+}
+
+pw_join_url :: (base: string, path: string, out: [] u8) -> string {
+  b := pw_trim_slash(base);
+  if b.count + path.count > out.count { return ""; }
+  n := copy(b, out);
+  n += copy(path, out[n..<out.count]);
+  return cast(string) out[0..<n];
+}
+
+pw_sign_infer_req :: (secret32: [] u8, method: string, path: string, ts_ms: string, req_id: string, body: string, out_hex64: [] u8) -> bool {
+  if secret32.count != 32 || out_hex64.count < 64 { return false; }
+  st: [112] u8; bdig: [32] u8; bhex: [64] u8;
+  if sha256_init(st[..]) != SHA_OK { return false; }
+  if body.count > 0 {
+    bb: [4096] u8;
+    if body.count > bb.count { return false; }
+    for i: 0..<body.count { bb[i] = body[i]; }
+    if sha256_update_checked(st[..], bb[0..<body.count], false) != SHA_OK { return false; }
+  }
+  if sha256_final_checked(st[..], bdig[..], false) != SHA_OK { return false; }
+  if !cli_hex(bdig[..], bhex[..]) { return false; }
+
+  msg: [1024] u8; n := 0;
+  n += copy(method, msg[n..<msg.count]); msg[n] = '\n'; n += 1;
+  n += copy(path, msg[n..<msg.count]); msg[n] = '\n'; n += 1;
+  n += copy(ts_ms, msg[n..<msg.count]); msg[n] = '\n'; n += 1;
+  n += copy(req_id, msg[n..<msg.count]); msg[n] = '\n'; n += 1;
+  n += copy(cast(string) bhex[..], msg[n..<msg.count]);
+  mac: [32] u8;
+  if hmac_sha256_checked(secret32, msg[0..<n], mac[..], false) != SHA_OK { return false; }
+  return cli_hex(mac[..], out_hex64[0..<64]);
+}
+
+pw_fmt_int :: (v: int, out: [] u8) -> string {
+  if v == 0 {
+    out[0] = '0';
+    return cast(string) out[0..<1];
+  }
+  tmp: [32] u8; tn := 0;
+  cur := ifx v < 0 then -v else v;
+  while cur > 0 && tn < tmp.count {
+    tmp[tn] = cast(u8) ('0' + (cur % 10));
+    cur = cur / 10;
+    tn += 1;
+  }
+  pos := 0;
+  if v < 0 { out[pos] = '-'; pos += 1; }
+  for i: 0..<tn {
+    out[pos] = tmp[tn - 1 - i];
+    pos += 1;
+  }
+  return cast(string) out[0..<pos];
+}
+
+// Wakes local `openagents-host` (`GET /v1/infer/info` + local grant bootstrap + signed `POST /v1/infer/pylon` & `/v1/infer/ensure`).
+pw_wake_local_host :: (infer_url: string, out_host_id: [] u8, nhost_id: [] int, out_state: [] u8, nstate: [] int, out_oaci_ready: [] bool) -> bool {
+  nhost_id[0] = 0;
+  nstate[0] = 0;
+  out_oaci_ready[0] = false;
+
+  ub: [512] u8; err: [2048] u8; resp: [16384] u8;
+  info_url := pw_join_url(infer_url, "/v1/infer/info", ub[..]);
+  if info_url.count == 0 { return false; }
+
+  argv_info := [7] string.["curl", "-sS", "--max-time", "5", "-X", "GET", info_url];
+  got_info := proc_run(argv_info[..], 7000, resp[..], err[..]);
+  if got_info.started != 0 || got_info.timed_out || got_info.status != 0 || got_info.out_n <= 0 {
+    return false;
+  }
+
+  inodes: [256] JvNode; idv: [1] Jv;
+  if !jv_parse(idv[..], cast(string) resp[0..<got_info.out_n], inodes[..]) || jv_kind(idv[0], 0) != JV_OBJECT {
+    return false;
+  }
+  hn := jv_str(idv[0], jv_get(idv[0], 0, "hostId"), out_host_id);
+  if hn > 0 { nhost_id[0] = hn; }
+  sn := jv_str(idv[0], jv_get(idv[0], 0, "state"), out_state);
+  if sn > 0 { nstate[0] = sn; }
+  out_oaci_ready[0] = jv_kind(idv[0], jv_get(idv[0], 0, "oaciReady")) == JV_TRUE;
+
+  // Bootstrap a local owner `HA_INFER` grant so we can unpause Earn Mode & trigger `/v1/infer/ensure`
+  dev_bytes: [32] u8; dev_hex: [64] u8;
+  if cxrand_draw(dev_bytes[..], 32) != 0 { return true; }
+  if !cli_hex(dev_bytes[..], dev_hex[..]) { return true; }
+  dev_s := cast(string) dev_hex[..];
+
+  gbody_b: [256] u8; go: [1] Jo; jo_start(go[..], gbody_b[..]);
+  jo_obj(go[..]);
+  jo_key(go[..], "device"); jo_str(go[..], dev_s);
+  jo_key(go[..], "label"); jo_str(go[..], "pylon-wakeup");
+  jo_end(go[..]);
+  gurl_b: [512] u8;
+  grant_url := pw_join_url(infer_url, "/v1/infer/grant", gurl_b[..]);
+  argv_grant := [11] string.["curl", "-sS", "--max-time", "5", "-H", "Content-Type: application/json", "-X", "POST", "-d", jo_text(go[..]), grant_url];
+  gresp: [4096] u8;
+  got_g := proc_run(argv_grant[..], 7000, gresp[..], err[..]);
+  if got_g.started != 0 || got_g.timed_out || got_g.status != 0 || got_g.out_n <= 0 {
+    return true;
+  }
+
+  gnodes: [128] JvNode; gdv: [1] Jv;
+  if !jv_parse(gdv[..], cast(string) gresp[0..<got_g.out_n], gnodes[..]) || jv_kind(gdv[0], 0) != JV_OBJECT {
+    return true;
+  }
+  gid_b: [64] u8; gsec_hex: [64] u8; gsec: [32] u8;
+  defer { wipe(gsec_hex[..]); wipe(gsec[..]); }
+  gid_n := jv_str(gdv[0], jv_get(gdv[0], 0, "grantId"), gid_b[..]);
+  gsec_n := jv_str(gdv[0], jv_get(gdv[0], 0, "grantSecretHex"), gsec_hex[..]);
+  epoch := jv_int(gdv[0], jv_get(gdv[0], 0, "epoch"), 1);
+  if gid_n != 64 || gsec_n != 64 || !cli_unhex(cast(string) gsec_hex[..], gsec[..]) {
+    return true;
+  }
+  gid_s := cast(string) gid_b[0..<64];
+  host_s := ifx nhost_id[0] > 0 then cast(string) out_host_id[0..<nhost_id[0]] else "";
+
+  now_ms := cxproc_wall_us() / 1000;
+  ts_b: [32] u8; ep_b: [32] u8;
+  ts_s := pw_fmt_int(now_ms, ts_b[..]);
+  ep_s := pw_fmt_int(epoch, ep_b[..]);
+  pbody := "{\"earnEnabled\":true,\"paused\":false}";
+  req_id1 := "wakeup-pylon-1";
+  sig1: [64] u8;
+  if pw_sign_infer_req(gsec[..], "POST", "/v1/infer/pylon", ts_s, req_id1, pbody, sig1[..]) {
+    h_host: [128] u8; n1 := copy("X-OA-Host-Id: ", h_host[..]); n1 += copy(host_s, h_host[n1..<128]);
+    h_gid: [128] u8; n2 := copy("X-OA-Grant-Id: ", h_gid[..]); n2 += copy(gid_s, h_gid[n2..<128]);
+    h_dev: [128] u8; n3 := copy("X-OA-Device-Pubkey: ", h_dev[..]); n3 += copy(dev_s, h_dev[n3..<128]);
+    h_ep: [64] u8; n4 := copy("X-OA-Grant-Epoch: ", h_ep[..]); n4 += copy(ep_s, h_ep[n4..<64]);
+    h_ts: [64] u8; n5 := copy("X-OA-Timestamp-Ms: ", h_ts[..]); n5 += copy(ts_s, h_ts[n5..<64]);
+    h_rid := "X-OA-Request-Id: wakeup-pylon-1";
+    h_sig: [128] u8; n7 := copy("X-OA-Signature: ", h_sig[..]); n7 += copy(cast(string) sig1[..], h_sig[n7..<128]);
+
+    purl_b: [512] u8;
+    pylon_url := pw_join_url(infer_url, "/v1/infer/pylon", purl_b[..]);
+    argv_py := [25] string.[
+      "curl", "-sS", "--max-time", "5",
+      "-H", "Content-Type: application/json",
+      "-H", cast(string) h_host[0..<n1],
+      "-H", cast(string) h_gid[0..<n2],
+      "-H", cast(string) h_dev[0..<n3],
+      "-H", cast(string) h_ep[0..<n4],
+      "-H", cast(string) h_ts[0..<n5],
+      "-H", h_rid,
+      "-H", cast(string) h_sig[0..<n7],
+      "-X", "POST", "-d", pbody, pylon_url
+    ];
+    presp: [8192] u8;
+    got_p := proc_run(argv_py[..], 7000, presp[..], err[..]);
+    if got_p.started == 0 && !got_p.timed_out && got_p.status == 0 && got_p.out_n > 0 {
+      pnodes: [256] JvNode; pdv: [1] Jv;
+      if jv_parse(pdv[..], cast(string) presp[0..<got_p.out_n], pnodes[..]) && jv_kind(pdv[0], 0) == JV_OBJECT {
+        sn2 := jv_str(pdv[0], jv_get(pdv[0], 0, "state"), out_state);
+        if sn2 > 0 { nstate[0] = sn2; }
+        out_oaci_ready[0] = jv_kind(pdv[0], jv_get(pdv[0], 0, "oaciReady")) == JV_TRUE;
+      }
+    }
+
+    // Also call signed POST /v1/infer/ensure if local sidecar is not yet ready
+    cur_st := ifx nstate[0] > 0 then cast(string) out_state[0..<nstate[0]] else "";
+    if cur_st != "ready" && cur_st != "busy" {
+      ebody := "{}";
+      req_id2 := "wakeup-ensure-1";
+      sig2: [64] u8;
+      if pw_sign_infer_req(gsec[..], "POST", "/v1/infer/ensure", ts_s, req_id2, ebody, sig2[..]) {
+        h_rid2 := "X-OA-Request-Id: wakeup-ensure-1";
+        h_sig2: [128] u8; n8 := copy("X-OA-Signature: ", h_sig2[..]); n8 += copy(cast(string) sig2[..], h_sig2[n8..<128]);
+        eurl_b: [512] u8;
+        ensure_url := pw_join_url(infer_url, "/v1/infer/ensure", eurl_b[..]);
+        argv_en := [25] string.[
+          "curl", "-sS", "--max-time", "10",
+          "-H", "Content-Type: application/json",
+          "-H", cast(string) h_host[0..<n1],
+          "-H", cast(string) h_gid[0..<n2],
+          "-H", cast(string) h_dev[0..<n3],
+          "-H", cast(string) h_ep[0..<n4],
+          "-H", cast(string) h_ts[0..<n5],
+          "-H", h_rid2,
+          "-H", cast(string) h_sig2[0..<n8],
+          "-X", "POST", "-d", ebody, ensure_url
+        ];
+        eresp: [8192] u8;
+        got_e := proc_run(argv_en[..], 12000, eresp[..], err[..]);
+        if got_e.started == 0 && !got_e.timed_out && got_e.status == 0 && got_e.out_n > 0 {
+          enodes: [256] JvNode; edv: [1] Jv;
+          if jv_parse(edv[..], cast(string) eresp[0..<got_e.out_n], enodes[..]) && jv_kind(edv[0], 0) == JV_OBJECT {
+            sn3 := jv_str(edv[0], jv_get(edv[0], 0, "state"), out_state);
+            if sn3 > 0 { nstate[0] = sn3; }
+            out_oaci_ready[0] = jv_kind(edv[0], jv_get(edv[0], 0, "oaciReady")) == JV_TRUE;
+          }
+        }
+      }
+    }
+  }
+  return true;
+}
+
+pw_announce_readiness :: (
+  announce_url: string,
+  api_token: string,
+  pylon_url: string,
+  infer_url: string,
+  host_id: string,
+  beacon: [] PwParsedBeacon,
+  oaci_ready: bool
+) -> bool {
+  if announce_url.count == 0 { return false; }
+
+  // Fetch local `/v1/oaci/keys` if available so cloud swarm router gets fresh `0x0301` keys immediately
+  kurl_b: [512] u8; kresp: [65536] u8; err: [2048] u8;
+  keys_url := pw_join_url(infer_url, "/v1/oaci/keys", kurl_b[..]);
+  has_keys := false;
+  if keys_url.count > 0 {
+    argv_k := [7] string.["curl", "-sS", "--max-time", "5", "-X", "GET", keys_url];
+    got_k := proc_run(argv_k[..], 7000, kresp[..], err[..]);
+    if got_k.started == 0 && !got_k.timed_out && got_k.status == 0 && got_k.out_n > 2 {
+      knodes: [256] JvNode; kdv: [1] Jv;
+      if jv_parse(kdv[..], cast(string) kresp[0..<got_k.out_n], knodes[..]) && jv_kind(kdv[0], 0) == JV_OBJECT {
+        has_keys = true;
+      }
+      if has_keys {
+        // Keep exact length in kresp
+        body_buf: [73728] u8; bo: [1] Jo; jo_start(bo[..], body_buf[..]);
+        jo_obj(bo[..]);
+        jo_key(bo[..], "schema"); jo_str(bo[..], PW_WAKEUP_ACK_SCHEMA);
+        if host_id.count > 0 { jo_key(bo[..], "hostId"); jo_str(bo[..], host_id); }
+        jo_key(bo[..], "wakeupEventId"); jo_str(bo[..], cast(string) beacon[0].event_id[0..<beacon[0].nevent_id]);
+        jo_key(bo[..], "modelMerkleRoot"); jo_str(bo[..], cast(string) beacon[0].model_merkle_root[0..<beacon[0].nmmr]);
+        jo_key(bo[..], "oaciReady"); jo_bool(bo[..], oaci_ready);
+        if pylon_url.count > 0 { jo_key(bo[..], "url"); jo_str(bo[..], pylon_url); }
+        jo_key(bo[..], "oaciKeys"); jo_raw(bo[..], cast(string) kresp[0..<got_k.out_n]);
+        jo_end(bo[..]);
+        if !bo[0].bad {
+          aresp: [8192] u8;
+          if api_token.count > 0 {
+            ahdr: [512] u8; an := copy("Authorization: Bearer ", ahdr[..]); an += copy(api_token, ahdr[an..<512]);
+            argv_a := [13] string.["curl", "-sS", "--max-time", "10", "-H", "Content-Type: application/json", "-H", cast(string) ahdr[0..<an], "-X", "POST", "-d", jo_text(bo[..]), announce_url];
+            got_a := proc_run(argv_a[..], 12000, aresp[..], err[..]);
+            return got_a.started == 0 && !got_a.timed_out && got_a.status == 0;
+          }
+          argv_a2 := [11] string.["curl", "-sS", "--max-time", "10", "-H", "Content-Type: application/json", "-X", "POST", "-d", jo_text(bo[..]), announce_url];
+          got_a2 := proc_run(argv_a2[..], 12000, aresp[..], err[..]);
+          return got_a2.started == 0 && !got_a2.timed_out && got_a2.status == 0;
+        }
+      }
+    }
+  }
+
+  body_s: [2048] u8; so: [1] Jo; jo_start(so[..], body_s[..]);
+  jo_obj(so[..]);
+  jo_key(so[..], "schema"); jo_str(so[..], PW_WAKEUP_ACK_SCHEMA);
+  if host_id.count > 0 { jo_key(so[..], "hostId"); jo_str(so[..], host_id); }
+  jo_key(so[..], "wakeupEventId"); jo_str(so[..], cast(string) beacon[0].event_id[0..<beacon[0].nevent_id]);
+  jo_key(so[..], "modelMerkleRoot"); jo_str(so[..], cast(string) beacon[0].model_merkle_root[0..<beacon[0].nmmr]);
+  jo_key(so[..], "oaciReady"); jo_bool(so[..], oaci_ready);
+  if pylon_url.count > 0 { jo_key(so[..], "url"); jo_str(so[..], pylon_url); }
+  jo_end(so[..]);
+  if so[0].bad { return false; }
+
+  aresp2: [8192] u8;
+  if api_token.count > 0 {
+    ahdr2: [512] u8; an2 := copy("Authorization: Bearer ", ahdr2[..]); an2 += copy(api_token, ahdr2[an2..<512]);
+    argv_b := [13] string.["curl", "-sS", "--max-time", "10", "-H", "Content-Type: application/json", "-H", cast(string) ahdr2[0..<an2], "-X", "POST", "-d", jo_text(so[..]), announce_url];
+    got_b := proc_run(argv_b[..], 12000, aresp2[..], err[..]);
+    return got_b.started == 0 && !got_b.timed_out && got_b.status == 0;
+  }
+  argv_b2 := [11] string.["curl", "-sS", "--max-time", "10", "-H", "Content-Type: application/json", "-X", "POST", "-d", jo_text(so[..]), announce_url];
+  got_b2 := proc_run(argv_b2[..], 12000, aresp2[..], err[..]);
+  return got_b2.started == 0 && !got_b2.timed_out && got_b2.status == 0;
+}
+
+pylon_watch_wakeup :: (a: [] Args, r: [] Rep, profile: string) -> int {
+  if args_has(a, "-h") || args_has(a, "--help") {
+    pylon_wakeup_usage();
+    return EXIT_OK;
+  }
+
+  renv: [512] u8;
+  env_relay := proc_getenv("OPENAGENTS_RELAY", renv[..]);
+  def_relay := ifx env_relay.count > 0 then env_relay else "wss://relay.openagents.com";
+  relay_url := args_value(a, "--relay", def_relay);
+  timeout_ms := text_int(args_value(a, "--timeout-ms", "30000"));
+  if timeout_ms < 250 || timeout_ms > 3600000 {
+    return fail(r, EXIT_USAGE, "--timeout-ms must be between 250 and 3600000");
+  }
+  once := args_has(a, "--once");
+  infer_url := args_value(a, "--infer-url", "http://127.0.0.1:47110");
+  announce_url := args_value(a, "--announce-url", "");
+  pylon_url := args_value(a, "--pylon-url", "");
+  tenv: [512] u8;
+  api_token := args_value(a, "--api-token", proc_getenv("OPENAGENTS_API_KEY", tenv[..]));
+
+  // Optional NIP-42 AUTH key if an identity profile exists on this machine; falls back to unkeyed subscribe cleanly
+  k: [1] Key;
+  empty_k: [1] u8;
+  has_id := load_key(profile, k[..]);
+  defer { wipe(k[0].secret[..]); }
+
+  rel: [1] CliRelay;
+  opened := false;
+  if has_id {
+    opened = cr_open(rel[..], relay_url, k[0].secret[..]);
+  }
+  if !opened {
+    opened = cr_open(rel[..], relay_url, empty_k[0..<0]);
+  }
+  if !opened {
+    return fail(r, EXIT_FAIL, "could not connect to Nostr relay");
+  }
+  defer { cr_close(rel[..]); }
+
+  if !cr_req(rel[..], PW_SUB_FILTER) {
+    return fail(r, EXIT_FAIL, "relay refused kind:31991 wakeup subscription");
+  }
+
+  deadline_ms := cxsock_now_ms() + timeout_ms;
+  seen := 0;
+  valid := 0;
+  woke_host := false;
+  announced := false;
+  last_beacon: [1] PwParsedBeacon;
+  host_id_b: [96] u8; nhost_id := [1] int.[0];
+  state_b: [32] u8; nstate := [1] int.[0];
+  oaci_ready := [1] bool.[false];
+
+  // Phase 1: drain stored beacons up to EOSE
+  caught_eose := false;
+  while cxsock_now_ms() < deadline_ms && !caught_eose {
+    step := cr_next(rel[..], deadline_ms);
+    if step == CR_EVENT {
+      seen += 1;
+      parsed: [1] PwParsedBeacon;
+      if pw_parse_and_admit_event(cr_event(rel[..]), cr_now_s(), parsed[..]) {
+        valid += 1;
+        last_beacon[0] = parsed[0];
+        if pw_wake_local_host(infer_url, host_id_b[..], nhost_id[..], state_b[..], nstate[..], oaci_ready[..]) {
+          woke_host = true;
+        }
+        if announce_url.count > 0 {
+          hid_s := ifx nhost_id[0] > 0 then cast(string) host_id_b[0..<nhost_id[0]] else "";
+          if pw_announce_readiness(announce_url, api_token, pylon_url, infer_url, hid_s, parsed[..], oaci_ready[0]) {
+            announced = true;
+          }
+        }
+        if once { break; }
+      }
+    } else if step == CR_EOSE {
+      caught_eose = true;
+    } else if step == CR_CLOSED || step == CR_FAIL || step == CR_TIMEOUT {
+      break;
+    }
+  }
+
+  // Phase 2: remain subscribed for live pushed kind:31991 beacons until deadline_ms (unless `--once` already matched)
+  while cxsock_now_ms() < deadline_ms && !(once && valid > 0) && rel[0].open {
+    rem := deadline_ms - cxsock_now_ms();
+    if rem <= 0 { break; }
+    wait_slice := ifx rem < 250 then rem else 250;
+    d := cr_pump(rel[..], wait_slice);
+    if d == -2 { break; }
+    if d == RL_DELIVER {
+      seen += 1;
+      parsed2: [1] PwParsedBeacon;
+      if pw_parse_and_admit_event(cr_event(rel[..]), cr_now_s(), parsed2[..]) {
+        valid += 1;
+        last_beacon[0] = parsed2[0];
+        if pw_wake_local_host(infer_url, host_id_b[..], nhost_id[..], state_b[..], nstate[..], oaci_ready[..]) {
+          woke_host = true;
+        }
+        if announce_url.count > 0 {
+          hid_s2 := ifx nhost_id[0] > 0 then cast(string) host_id_b[0..<nhost_id[0]] else "";
+          if pw_announce_readiness(announce_url, api_token, pylon_url, infer_url, hid_s2, parsed2[..], oaci_ready[0]) {
+            announced = true;
+          }
+        }
+        if once { break; }
+      }
+    }
+  }
+
+  cr_req_end(rel[..]);
+
+  rep_bool(r, "ok", true);
+  rep_str(r, "relay", relay_url);
+  rep_int(r, "beacons_seen", seen);
+  rep_int(r, "beacons_valid", valid);
+  rep_int(r, "forged_dropped", rel[0].forged);
+  rep_bool(r, "woke_local_host", woke_host);
+  rep_bool(r, "announced", announced);
+  if valid > 0 {
+    if last_beacon[0].nevent_id > 0 { rep_str(r, "wakeup_event_id", cast(string) last_beacon[0].event_id[0..<last_beacon[0].nevent_id]); }
+    if last_beacon[0].nmmr > 0 { rep_str(r, "model_merkle_root", cast(string) last_beacon[0].model_merkle_root[0..<last_beacon[0].nmmr]); }
+    if last_beacon[0].npriority > 0 { rep_str(r, "priority", cast(string) last_beacon[0].priority[0..<last_beacon[0].npriority]); }
+    rep_int(r, "min_at_level", last_beacon[0].min_at_level);
+    rep_int(r, "offered_usd_micros_per_1m", last_beacon[0].offered_usd_micros_per_1m);
+    rep_int(r, "expires_at_sec", last_beacon[0].expires_at_sec);
+  }
+  if nhost_id[0] > 0 { rep_str(r, "host_id", cast(string) host_id_b[0..<nhost_id[0]]); }
+  if nstate[0] > 0 { rep_str(r, "host_state", cast(string) state_b[0..<nstate[0]]); }
+  rep_bool(r, "oaci_ready", oaci_ready[0]);
+  return rep_done(r, EXIT_OK);
+}
+
+#test "pylon-wakeup: Nostr kind:31991 JSON parser, tag admission, expiry rejection, and HA_INFER HMAC signer" {
+  valid_ev := "{\"id\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"pubkey\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"created_at\":1796600000,\"kind\":31991,\"tags\":[[\"d\",\"oa:pylon:wakeup:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\"],[\"t\",\"oa:pylon:wakeup:v1\"],[\"expiration\",\"1796600300\"]],\"content\":\"{\\\"schema\\\":\\\"openagents.pylon.wakeup-beacon.v1\\\",\\\"model_merkle_root\\\":\\\"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef\\\",\\\"min_at_level\\\":1,\\\"offered_usd_micros_per_1m\\\":250000,\\\"ttl_sec\\\":300,\\\"cloud_util_bps\\\":8200,\\\"queue_depth\\\":10,\\\"priority\\\":\\\"P1_interactive_spillover\\\",\\\"issued_at_sec\\\":1796600000,\\\"expires_at_sec\\\":1796600300}\",\"sig\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\"}";
+  pb: [1] PwParsedBeacon;
+  #assert pw_parse_and_admit_event(valid_ev, 1796600100, pb[..]) && pb[0].ok && pb[0].verdict == PW_OK;
+  #assert pb[0].offered_usd_micros_per_1m == 250000 && pb[0].expires_at_sec == 1796600300;
+  // Expired beacon (`now_sec == expires_at_sec`) fails closed
+  #assert !pw_parse_and_admit_event(valid_ev, 1796600300, pb[..]) && pb[0].verdict == PW_ERR_EXPIRED;
+
+  sec: [32] u8; for i: 0..<32 { sec[i] = cast(u8) (i + 1); }
+  sig: [64] u8;
+  #assert pw_sign_infer_req(sec[..], "POST", "/v1/infer/pylon", "1796600000000", "wakeup-pylon-1", "{\"earnEnabled\":true,\"paused\":false}", sig[..]);
+  ub: [128] u8;
+  #assert pw_join_url("http://127.0.0.1:47110/", "/v1/infer/info", ub[..]) == "http://127.0.0.1:47110/v1/infer/info";
+}

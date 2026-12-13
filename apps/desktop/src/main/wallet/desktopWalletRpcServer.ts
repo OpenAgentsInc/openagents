@@ -31,6 +31,8 @@ export interface DesktopWalletRpcServerOptions {
   readonly requestUserApproval?: ((prompt: SpendApprovalPrompt) => Promise<boolean>) | undefined
   /** Path to write `{ url, token }` control descriptor for `apps/cli/wallet.coax` & agents. */
   readonly controlFilePath?: string | undefined
+  /** Additional `{ url, token }` mirror paths (e.g. `~/.config/openagents/foreman-control.json` on macOS) written `0600` & unlinked on close. */
+  readonly mirrorControlFilePaths?: ReadonlyArray<string> | undefined
   /** Override daily spend limit in satoshis (default 20,000 sats per `wallet-policy.coax`). */
   readonly dailyLimitSats?: number | undefined
   /** Override max fee cap in satoshis (default 500 sats). */
@@ -451,11 +453,22 @@ export async function startDesktopWalletRpcServer(
   const boundPort = typeof addr === "object" && addr ? addr.port : port
   const url = `http://${host}:${boundPort}`
 
-  // Write mode-0600 control descriptor matching apps/cli/wallet.coax
-  fs.mkdirSync(path.dirname(controlFilePath), { recursive: true, mode: 0o700 })
-  const tmpControl = `${controlFilePath}.${process.pid}.tmp`
-  fs.writeFileSync(tmpControl, `${JSON.stringify({ url, token }, null, 2)}\n`, { mode: 0o600 })
-  fs.renameSync(tmpControl, controlFilePath)
+  const allControlPaths = [
+    controlFilePath,
+    ...(options.mirrorControlFilePaths ?? []).filter(
+      (p) => p && path.resolve(p) !== path.resolve(controlFilePath)
+    )
+  ]
+  const descriptorJson = `${JSON.stringify({ url, token }, null, 2)}\n`
+
+  // Write mode-0600 control descriptor(s) matching apps/cli/wallet.coax & ~/.config/openagents/foreman-control.json
+  for (const targetControlPath of allControlPaths) {
+    fs.mkdirSync(path.dirname(targetControlPath), { recursive: true, mode: 0o700 })
+    const tmpControl = `${targetControlPath}.${process.pid}.tmp`
+    fs.writeFileSync(tmpControl, descriptorJson, { mode: 0o600 })
+    fs.chmodSync(tmpControl, 0o600)
+    fs.renameSync(tmpControl, targetControlPath)
+  }
 
   let closed = false
   return {
@@ -469,12 +482,14 @@ export async function startDesktopWalletRpcServer(
         server.close(() => resolve())
       })
       await runtime.dispose()
-      try {
-        if (fs.existsSync(controlFilePath)) {
-          fs.unlinkSync(controlFilePath)
+      for (const targetControlPath of allControlPaths) {
+        try {
+          if (fs.existsSync(targetControlPath)) {
+            fs.unlinkSync(targetControlPath)
+          }
+        } catch {
+          // best-effort cleanup
         }
-      } catch {
-        // best-effort cleanup
       }
     }
   }

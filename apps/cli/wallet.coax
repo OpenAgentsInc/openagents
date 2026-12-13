@@ -11,6 +11,23 @@ wallet_usage :: () {
   print("%\n", "  wallet pay DEST [--amount SATS] [--reason TEXT] [--x402 CHALLENGE] [--json]");
 }
 
+wallet_pick_control_candidate :: (
+  custom: string,
+  mac_exists: bool,
+  mac_path: string,
+  xdg_exists: bool,
+  xdg_path: string,
+  cfg_exists: bool,
+  cfg_path: string
+) -> string {
+  if custom != "" { return custom; }
+  if mac_exists { return mac_path; }
+  if xdg_path != "" && xdg_exists { return xdg_path; }
+  if cfg_exists { return cfg_path; }
+  if xdg_path != "" { return xdg_path; }
+  return mac_path;
+}
+
 wallet_control_path :: (out: [] u8) -> string {
   env: [1024] u8;
   custom := proc_getenv("CODER_FOREMAN_CONTROL_FILE", env[..]);
@@ -21,7 +38,25 @@ wallet_control_path :: (out: [] u8) -> string {
   h: [1024] u8;
   user := home(h[..]);
   if user == "" { return ""; }
-  return fs_join(user, "Library/Application Support/Coder/foreman-control.json", out);
+
+  mac_b: [1400] u8; xdg_env: [1024] u8; xdg_b: [1400] u8; cfg_b: [1400] u8;
+  mac_p := fs_join(user, "Library/Application Support/Coder/foreman-control.json", mac_b[..]);
+  xdg_root := proc_getenv("XDG_CONFIG_HOME", xdg_env[..]);
+  xdg_p := ifx xdg_root != "" then fs_join(xdg_root, "openagents/foreman-control.json", xdg_b[..]) else "";
+  cfg_p := fs_join(user, ".config/openagents/foreman-control.json", cfg_b[..]);
+
+  chosen := wallet_pick_control_candidate(
+    "",
+    mac_p != "" && fs_kind(mac_p) == FS_FILE,
+    mac_p,
+    xdg_p != "" && fs_kind(xdg_p) == FS_FILE,
+    xdg_p,
+    cfg_p != "" && fs_kind(cfg_p) == FS_FILE,
+    cfg_p
+  );
+  if chosen == "" || chosen.count > out.count { return ""; }
+  for i: 0..<chosen.count { out[i] = chosen[i]; }
+  return cast(string) out[0..<chosen.count];
 }
 
 // Extracts a top-level JSON string field via @coax/json (handling whitespace and escapes).
@@ -40,6 +75,10 @@ wallet_json_field :: (src: string, key: string, out: [] u8) -> string {
   #assert wallet_json_field(src, "url", ub[..]) == "http://127.0.0.1:4190";
   #assert wallet_json_field(src, "token", tb[..]) == "tok_\"sec\"\n1";
   #assert wallet_json_field(src, "missing", ub[..]) == "" && wallet_json_field("not-json", "url", ub[..]) == "";
+  #assert wallet_pick_control_candidate("/override.json", true, "/mac.json", true, "/xdg.json", true, "/cfg.json") == "/override.json";
+  #assert wallet_pick_control_candidate("", true, "/mac.json", true, "/xdg.json", true, "/cfg.json") == "/mac.json";
+  #assert wallet_pick_control_candidate("", false, "/mac.json", true, "/xdg.json", true, "/cfg.json") == "/xdg.json";
+  #assert wallet_pick_control_candidate("", false, "/mac.json", false, "", true, "/cfg.json") == "/cfg.json";
 }
 
 wallet_rpc_call :: (method: string, route: string, body: string, out: [] u8) -> int {

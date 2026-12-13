@@ -1,5 +1,7 @@
 // Firm reason: 6 (Electron main desktop controller delegating to ManagedRuntime, DesktopWindowBus, AuthModeCoordinator, runtimeFactory, and domain ipc/* modules #14325 #14507).
 import { Effect, Option, Redacted } from "effect"
+import os from "node:os"
+import path from "node:path"
 import { loadDesktopMainEnvConfig } from "./desktopEnvConfig.ts"
 import { app, type BrowserWindow, dialog, ipcMain, powerMonitor, powerSaveBlocker, safeStorage } from "electron"
 import {
@@ -84,6 +86,7 @@ import {
   isDesktopDevBuild
 } from "./updater.ts"
 import { createCoworkVmOpenCodePlugin } from "./vm/coworkOpenCodePlugin.ts"
+import { startDesktopMainWalletRpc } from "./wallet/desktopWalletMainRuntime.ts"
 import { setDesktopBadgeCount } from "./windows/attention.ts"
 import { currentDesktopOs } from "./windows/defaults.ts"
 import {
@@ -132,9 +135,17 @@ async function disposeDesktopRuntimeResources(rt: DesktopRuntime): Promise<void>
   removeDesktopControlManifest(rt.desktopControlManifestPaths)
   rt.agentQControl.dispose()
   rt.authManager.dispose()
+  const pendingWalletHandle =
+    rt.walletRpcHandle ??
+    (rt.walletRpcReady ? await rt.walletRpcReady.catch(() => null) : null)
+  rt.walletRpcHandle = null
+  rt.walletRpcReady = undefined
+
   await Promise.allSettled([
+    pendingWalletHandle ? pendingWalletHandle.close() : Promise.resolve(),
     rt.localModels.dispose(),
     rt.ergoLocal.dispose(),
+    rt.hostInferLocal?.stop(),
     rt.qwen4Local.dispose(),
     rt.dictation?.dispose(),
     Promise.resolve(rt.agentQSplitRouter?.dispose()),
@@ -187,6 +198,7 @@ function ensureRuntime(): DesktopRuntime {
     store,
     psionic,
     localModels,
+    hostInferLocal,
     ergoLocal,
     qwen4Local,
     transcribeLocal,
@@ -199,13 +211,18 @@ function ensureRuntime(): DesktopRuntime {
   } = c
   const agentQSplitRouter = new AgentQSplitRouter({
     getPrefs: () => c.getCurrentPrefs(),
-    getActiveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd
+    getActiveCwd: () => rt?.activeCwd ?? c.persistedCwd.cwd,
+    onWorkspaceContextClear: (convId) => {
+      engineRef?.clearConversationWorkspaceContext(convId)
+      void qwen4Local.pushWorkspaceContext([]).catch(() => false)
+    }
   })
   const sidecarMutex = createDesktopSidecarMutualExclusion({
     psionic,
     localModels,
     ergoLocal,
     qwen4Local,
+    hostInferLocal,
     isRemoteQwen4Active: () =>
       isAgentQModelSelection(c.getCurrentPrefs().selectedModel) &&
       agentQSplitRouter.isRemoteInferenceActive(engineRef?.getDiagnostics().activeSessionId ?? undefined)
@@ -614,6 +631,7 @@ function ensureRuntime(): DesktopRuntime {
     psionic,
     ergoLocal,
     qwen4Local,
+    hostInferLocal,
     transcribeLocal,
     dictation,
     qwen4TelemetryHub,
@@ -622,6 +640,8 @@ function ensureRuntime(): DesktopRuntime {
     surgeryPopout,
     localModels,
     desktopHostSwarmSync: c.desktopHostSwarmSync,
+    walletRpcHandle: null,
+    walletRpcReady: undefined,
     engine,
     agentQControl,
     desktopControlManifestPaths: [],
@@ -706,6 +726,43 @@ function ensureRuntime(): DesktopRuntime {
     .catch((err) => {
       recordNonFatalError("desktop/main", err, "session-mcp-start")
     })
+
+  const isolateWalletControlForTest =
+    !process.env["CODER_FOREMAN_CONTROL_FILE"] &&
+    (isSmokeExitEnabled() ||
+      process.env["VITEST"] === "true" ||
+      process.env["NODE_ENV"] === "test")
+  let isolatedWalletControlPath: string | undefined
+  if (isolateWalletControlForTest) {
+    let baseDir: string
+    try {
+      baseDir = app.getPath("userData")
+    } catch {
+      baseDir = os.tmpdir()
+    }
+    isolatedWalletControlPath = path.join(baseDir, `foreman-control-${process.pid}.json`)
+  }
+  rt.walletRpcReady = startDesktopMainWalletRpc({
+    localKeyManager: c.localKeyManager,
+    getPrimaryWindow: () => windowBus.primaryWindow(),
+    showMessageBox: (win, boxOpts) => dialog.showMessageBox(win, boxOpts),
+    ...(isolatedWalletControlPath
+      ? { controlFilePath: isolatedWalletControlPath, mirrorControlFilePaths: [] }
+      : {})
+  })
+    .then((handle) => {
+      if (!rt || runtime !== rt) {
+        void handle.close().catch(() => undefined)
+        return null
+      }
+      rt.walletRpcHandle = handle
+      return handle
+    })
+    .catch((err) => {
+      recordNonFatalError("desktop/main", err, "wallet-rpc-start")
+      return null
+    })
+
   runtime = rt
   return rt
 }

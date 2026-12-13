@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "title": "Psionic OO-16 DiLoCo W5 Outer Step Receipt Contract (v1)",
+  "contracts": [
+    {
+      "id": "psionic.diloco_w5_outer_receipt.v1",
+      "description": "Outer federated DiLoCo Nesterov step receipt emitted by psionic-qwen4-tpu-train --mode diloco-outer and admitted by #authority pt_admit_outer_receipt in openagents pylon train.",
+      "fields": {
+        "schema": "psionic.diloco_w5_outer_receipt.v1",
+        "parent_gen": "integer parent adapter generation",
+        "next_gen": "integer promoted adapter generation",
+        "parent_sha256": "64-char hex parent adapter digest",
+        "candidate_sha256": "64-char hex promoted adapter digest",
+        "adapter_bytes": "integer byte size (<= 90,500,000)",
+        "workers_total": "integer total worker shards inspected",
+        "workers_honest": "integer honest workers admitted after W5 quarantine",
+        "outer_rel_delta": "floating-point relative outer step norm (<= 0.25)"
+      }
+    }
+  ]
+}

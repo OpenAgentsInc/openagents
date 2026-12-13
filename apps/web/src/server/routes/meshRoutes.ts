@@ -9,7 +9,7 @@
  *  - All other routes require authentication and enforce strict account ownership isolation.
  *  - Strict USD-only v1 responses (zero sats/Bitcoin/Lightning/Wallet fields).
  */
-import { Effect } from "effect"
+import { Clock, Effect } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
 import {
   CreateMeshApiKeyRequestSchema,
@@ -24,6 +24,12 @@ import {
 import { Auth } from "../Auth.ts"
 import { decodeJsonBody, jsonResponse, mapAnyError } from "../http/apiRouteHelpers.ts"
 import { MeshService, MeshServiceError } from "../MeshService.ts"
+import {
+  MeshAnnouncePylonRequestSchema,
+  MeshRecordCacheAffinityRequestSchema,
+  normalizeAnnouncedSwarmPylon,
+  normalizeCacheAffinityHint
+} from "../lib/meshSwarmPylonStore.ts"
 import {
   TassadarRolloutBudgetGrantRequestSchema,
   TassadarRolloutBundleSubmissionSchema,
@@ -291,6 +297,52 @@ export const MeshRoutes = HttpRouter.addAll(
           })
           const httpStatus = result.ok ? 201 : result.strikeRecorded ? 422 : 400
           return yield* jsonResponse(result, httpStatus, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.announcePylon, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(MeshAnnouncePylonRequestSchema, req)
+          const nowMs = yield* Clock.currentTimeMillis
+          const normalized = normalizeAnnouncedSwarmPylon(body, nowMs)
+          if (!normalized.ok) {
+            return yield* Effect.fail(
+              new MeshServiceError(normalized.message, 400, "invalid_input")
+            )
+          }
+          const pylon = yield* mesh.upsertSwarmPylon(normalized.candidate, {
+            ownerAccountId: principal.accountId,
+            ...(normalized.beaconEventJson !== undefined
+              ? { beaconEventJson: normalized.beaconEventJson }
+              : {})
+          })
+          return yield* jsonResponse({ ok: true, pylon }, 201, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.removePylon, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const pylonId = yield* readRequiredParam("id")
+          const removed = yield* mesh.removeSwarmPylon(pylonId, {
+            callerAccountId: principal.accountId
+          })
+          return yield* jsonResponse({ ok: true, pylonId, removed }, 200, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.recordCacheAffinity, (req) =>
+        Effect.gen(function*() {
+          yield* authenticate(req)
+          const body = yield* decodeJsonBody(MeshRecordCacheAffinityRequestSchema, req)
+          const hint = normalizeCacheAffinityHint(body)
+          const accepted = yield* mesh.recordSwarmCacheAffinity(hint)
+          return yield* jsonResponse(
+            { ok: accepted, accepted, peerId: hint.peerId },
+            accepted ? 200 : 422,
+            NO_STORE_HEADERS
+          )
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       )
     ]

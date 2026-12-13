@@ -35,4 +35,5 @@ export default Table.make(() =>
 )
   .index("by_account_hostId", ["accountId", "hostId"])
   .index("by_account_seen", ["accountId", "lastSeenMs"])
-  .index("by_hostId", ["hostId"]);
+  .index("by_hostId", ["hostId"])
+  .index("by_lastSeenMs", ["lastSeenMs"]);

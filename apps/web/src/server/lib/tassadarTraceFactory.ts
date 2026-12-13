@@ -33,7 +33,6 @@ import crypto from "node:crypto"
 import fs from "node:fs/promises"
 import path from "node:path"
 import { Clock, Effect, Ref, Semaphore } from "effect"
-import { scrubSplitEgressText } from "@openagentsinc/agent/q/secretScrubber.ts"
 import {
   generateNostrKeypair,
   signNostrEvent,
@@ -46,12 +45,27 @@ import {
   formatUtcIsoWeekEpoch,
   SWARM_XP_KINDS
 } from "@openagentsinc/shared/swarm-xp.ts"
+import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import type {
   SwarmTurnSettlementInput,
   SwarmTurnSettlementResult
 } from "./swarmDualLedgerSettlement.ts"
 import {
+  checkSandboxEvidence,
+  checkSecretsClean,
+  consumeRolloutGrantInConvex,
+  createRolloutGrantInConvex,
+  createRolloutLeaseInConvex,
   createTassadarDecontamLedger,
+  finalizeRolloutSubmissionInConvex,
+  getRolloutLeaseFromConvex,
+  listRolloutManifestsFromConvex
+} from "./tassadarConvexStore.ts"
+export {
+  createTassadarDecontamLedger,
+  extractNormalized6GramHashes
+} from "./tassadarConvexStore.ts"
+import {
   HEX_64_RE,
   isValidOracleKind,
   normalizeHex64,
@@ -67,11 +81,8 @@ import {
   TASSADAR_W4_MANIFEST_SCHEMA,
   TASSADAR_W4_MAX_BUDGET_GRANT_MICROS,
   TASSADAR_W4_MAX_LEASE_TTL_MS,
-  TASSADAR_W4_SANDBOX_MAX_CPU_MC,
   TASSADAR_W4_SANDBOX_MAX_MEM_MB,
   TASSADAR_W4_SANDBOX_MAX_PIDS,
-  TASSADAR_W4_SANDBOX_MAX_TIMEOUT_S,
-  TASSADAR_W4_SANDBOX_MIN_CPU_MC,
   TASSADAR_W4_SHARD_SCHEMA,
   TassadarTraceFactoryError,
   verifyCh234ExecSpanDigest,
@@ -89,42 +100,9 @@ import {
   type TassadarRolloutSubmitResult,
   type TassadarRolloutValidationReceipt,
   type TassadarRolloutValidationRequest,
-  type TassadarSandboxEvidence,
   type TassadarShardManifest
 } from "./tassadarRolloutTypes.ts"
 export * from "./tassadarRolloutTypes.ts"
-
-const EXTRA_PII_PATTERNS: ReadonlyArray<RegExp> = [
-  /\b\d{3}-\d{2}-\d{4}\b/,
-  /\b(?:mnemonic|seed\s+phrase)\s*[:=]\s*(?:[a-z]+\s+){11}[a-z]+\b/i,
-  /\bnsec1[023456789acdefghjklmnpqrstuvwxyz]{20,}\b/i
-]
-
-const checkSandboxEvidence = (sb: TassadarSandboxEvidence): boolean =>
-  sb.networkIsolated === true &&
-  sb.readonlyRootfs === true &&
-  sb.secretsMounted === false &&
-  Number.isSafeInteger(sb.pidsLimit) &&
-  sb.pidsLimit >= 1 &&
-  sb.pidsLimit <= TASSADAR_W4_SANDBOX_MAX_PIDS &&
-  Number.isSafeInteger(sb.memoryMb) &&
-  sb.memoryMb >= 1 &&
-  sb.memoryMb <= TASSADAR_W4_SANDBOX_MAX_MEM_MB &&
-  Number.isSafeInteger(sb.timeoutS) &&
-  sb.timeoutS >= 1 &&
-  sb.timeoutS <= TASSADAR_W4_SANDBOX_MAX_TIMEOUT_S &&
-  Number.isSafeInteger(sb.cpuMillicores) &&
-  sb.cpuMillicores >= TASSADAR_W4_SANDBOX_MIN_CPU_MC &&
-  sb.cpuMillicores <= TASSADAR_W4_SANDBOX_MAX_CPU_MC
-
-const checkSecretsClean = (text: string): boolean => {
-  const scrubbed = scrubSplitEgressText(text)
-  if (scrubbed.redactedCount > 0) return false
-  for (const pat of EXTRA_PII_PATTERNS) {
-    if (pat.test(text)) return false
-  }
-  return true
-}
 
 export interface TassadarShardStager {
   readonly stageShard: (input: {
@@ -146,6 +124,16 @@ export interface TassadarTraceFactoryOptions {
     readonly validatorDeviceId: string
     readonly validatorPubkey: string
   }) => Effect.Effect<boolean>
+  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | undefined
+  readonly recordPeerStrikeInConvex?: (input: {
+    readonly providerPubkey: string
+    readonly nowMs: number
+    readonly reason: string
+    readonly verdictId: string
+  }) => Effect.Effect<void>
+  readonly getPeerStrikesFromConvex?: (
+    pubkey: string
+  ) => Effect.Effect<TassadarPeerStrikeRecord | null>
   readonly settleSwarmTurn?: (
     input: SwarmTurnSettlementInput
   ) => Effect.Effect<SwarmTurnSettlementResult, unknown>
@@ -324,6 +312,7 @@ export const makeTassadarTraceFactory = (
         issuedAtMs: nowMs,
         expiresAtMs: nowMs + ttlMs
       }
+      if (options.convexAdmin) yield* createRolloutGrantInConvex(options.convexAdmin, grant)
       yield* writeLock.withPermits(1)(
         Ref.update(stateRef, (cur) => {
           const nextGrants = new Map(cur.budgetGrantsById)
@@ -367,6 +356,16 @@ export const makeTassadarTraceFactory = (
           return null
         }
         // Third-party buyer account: MUST have an explicit active grant created by buyerAccountId
+        if (options.convexAdmin) {
+          return yield* consumeRolloutGrantInConvex(options.convexAdmin, {
+            buyerAccountId: cleanBuyer,
+            buyerGrantId: input.buyerGrantId,
+            leaseId: input.lease.leaseId,
+            parentModelMerkleRoot: input.lease.parentModelMerkleRoot,
+            debitMicros: input.debitMicros,
+            nowMs: input.nowMs
+          })
+        }
         return yield* writeLock.withPermits(1)(
           Effect.gen(function*() {
             const cur = yield* Ref.get(stateRef)
@@ -504,6 +503,20 @@ export const makeTassadarTraceFactory = (
         consumed: false
       }
 
+      if (options.convexAdmin) {
+        const persisted = yield* createRolloutLeaseInConvex(options.convexAdmin, diversityKey, lease)
+        yield* writeLock.withPermits(1)(
+          Ref.update(stateRef, (cur) => {
+            const nextLeases = new Map(cur.leasesById)
+            nextLeases.set(leaseId, persisted)
+            const nextPairs = new Set(cur.openWindowPairs)
+            nextPairs.add(diversityKey)
+            return { ...cur, leasesById: nextLeases, openWindowPairs: nextPairs }
+          })
+        )
+        return persisted
+      }
+
       return yield* writeLock.withPermits(1)(
         Effect.gen(function*() {
           const cur = yield* Ref.get(stateRef)
@@ -544,6 +557,14 @@ export const makeTassadarTraceFactory = (
       readonly validatorVerified?: boolean | undefined
     }): Effect.Effect<TassadarRolloutSubmitResult> =>
       Effect.gen(function*() {
+        if (options.recordPeerStrikeInConvex) {
+          yield* options.recordPeerStrikeInConvex({
+            providerPubkey: input.workerPubkey,
+            nowMs: input.nowMs,
+            reason: input.reason,
+            verdictId: `w4_strike_${input.lease.leaseId}`
+          }).pipe(Effect.ignore)
+        }
         yield* writeLock.withPermits(1)(
           Ref.update(stateRef, (cur) => {
             const nextStrikes = new Map(cur.strikesByPubkey)
@@ -643,8 +664,12 @@ export const makeTassadarTraceFactory = (
           })
         )
       }
+      const cleanLeaseId = input.leaseId.trim()
       const cur = yield* Ref.get(stateRef)
-      const lease = cur.leasesById.get(input.leaseId.trim())
+      const lease = options.convexAdmin
+        ? (yield* getRolloutLeaseFromConvex(options.convexAdmin, cleanLeaseId)) ??
+          cur.leasesById.get(cleanLeaseId)
+        : cur.leasesById.get(cleanLeaseId)
       if (!lease) {
         return yield* Effect.fail(
           new TassadarTraceFactoryError({
@@ -706,8 +731,12 @@ export const makeTassadarTraceFactory = (
       "TassadarTraceFactory.submitRolloutBundle"
     )(function*(input) {
       const nowMs = yield* Clock.currentTimeMillis
+      const cleanLeaseId = input.leaseId.trim()
       const state = yield* Ref.get(stateRef)
-      const lease = state.leasesById.get(input.leaseId.trim())
+      const lease = options.convexAdmin
+        ? (yield* getRolloutLeaseFromConvex(options.convexAdmin, cleanLeaseId)) ??
+          state.leasesById.get(cleanLeaseId)
+        : state.leasesById.get(cleanLeaseId)
       if (!lease) {
         return yield* Effect.fail(
           new TassadarTraceFactoryError({
@@ -1370,6 +1399,9 @@ export const makeTassadarTraceFactory = (
       }
 
       // 10. Persist manifest & mark lease consumed atomically
+      if (options.convexAdmin) {
+        yield* finalizeRolloutSubmissionInConvex(options.convexAdmin, lease.leaseId, nowMs, finalManifest)
+      }
       yield* writeLock.withPermits(1)(
         Ref.update(stateRef, (cur) => {
           const nextLeases = new Map(cur.leasesById)
@@ -1404,15 +1436,33 @@ export const makeTassadarTraceFactory = (
     })
 
     const getShardManifest: TassadarTraceFactoryApi["getShardManifest"] = (shardId) =>
-      Ref.get(stateRef).pipe(Effect.map((s) => s.manifestsById.get(shardId) ?? null))
+      options.convexAdmin
+        ? listRolloutManifestsFromConvex(options.convexAdmin, shardId).pipe(
+            Effect.flatMap((rows) =>
+              rows.length > 0
+                ? Effect.succeed<TassadarShardManifest | null>(rows[0]!)
+                : Ref.get(stateRef).pipe(Effect.map((s) => s.manifestsById.get(shardId) ?? null))
+            )
+          )
+        : Ref.get(stateRef).pipe(Effect.map((s) => s.manifestsById.get(shardId) ?? null))
 
     const listShardManifests: TassadarTraceFactoryApi["listShardManifests"] = () =>
-      Ref.get(stateRef).pipe(Effect.map((s) => Array.from(s.manifestsById.values())))
+      options.convexAdmin
+        ? listRolloutManifestsFromConvex(options.convexAdmin)
+        : Ref.get(stateRef).pipe(Effect.map((s) => Array.from(s.manifestsById.values())))
 
-    const getPeerStrikes: TassadarTraceFactoryApi["getPeerStrikes"] = (pubkey) =>
-      Ref.get(stateRef).pipe(
-        Effect.map((s) => s.strikesByPubkey.get(pubkey.trim().toLowerCase()) ?? null)
-      )
+    const getPeerStrikes: TassadarTraceFactoryApi["getPeerStrikes"] = (pubkey) => {
+      const clean = pubkey.trim().toLowerCase()
+      return options.getPeerStrikesFromConvex
+        ? options.getPeerStrikesFromConvex(clean).pipe(
+            Effect.flatMap((found) =>
+              found !== null
+                ? Effect.succeed<TassadarPeerStrikeRecord | null>(found)
+                : Ref.get(stateRef).pipe(Effect.map((s) => s.strikesByPubkey.get(clean) ?? null))
+            )
+          )
+        : Ref.get(stateRef).pipe(Effect.map((s) => s.strikesByPubkey.get(clean) ?? null))
+    }
 
     return {
       refereePubkey: keypair.pubkeyHex,

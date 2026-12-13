@@ -662,6 +662,8 @@ describe("Qwen4-35B-A3B Desktop packaging, path discovery, supervisor & 3-way mu
           "1",
           "--prefix-slots",
           "4",
+          "--local-kv-reserve-percent",
+          "35",
           "--auto-prefix-cache",
           "--mtp",
           qwenMtpPath,

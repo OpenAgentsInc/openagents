@@ -1069,6 +1069,12 @@ export const SWARM_XP_ROUTE_AUTH_SPECS = {
     authScope: "authenticated",
     summary:
       "Verify a signed PA_VERDICT_STRIKE kind 30211 audit verdict and publish an atomic kind 3194 NIP-XP revocation deducting revoked XP and halting promo claims"
+  },
+  canaryEpochs: {
+    method: "POST",
+    path: "/api/xp/canary/epochs",
+    authScope: "authenticated",
+    summary: "Register a committed HMAC-SHA256 blind canary prompt digest epoch for Pylon spot-check verification"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
@@ -1363,6 +1369,24 @@ export const MESH_ROUTE_AUTH_SPECS = {
     authScope: "authenticated",
     summary:
       "Verify a G=4..8 W4 Tassadar rollout bundle with BIP-340 validator attestation, pack BEP 52 shard, and settle NIP-XP + USD credits"
+  },
+  announcePylon: {
+    method: "POST",
+    path: "/api/mesh/v1/pylons/announce",
+    authScope: "authenticated",
+    summary: "Register or refresh an authenticated PLANE_3 Pylon candidate or signed kind 30200 NIP-PYLON beacon"
+  },
+  removePylon: {
+    method: "DELETE",
+    path: "/api/mesh/v1/pylons/:id",
+    authScope: "authenticated",
+    summary: "Remove an owner-authenticated PLANE_3 Pylon candidate and its cached prefix affinity hints"
+  },
+  recordCacheAffinity: {
+    method: "POST",
+    path: "/api/mesh/v1/pylons/cache-affinity",
+    authScope: "authenticated",
+    summary: "Admit a signed monotonic KV prefix cache-affinity hint for sticky PLANE_3 Pylon routing"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
