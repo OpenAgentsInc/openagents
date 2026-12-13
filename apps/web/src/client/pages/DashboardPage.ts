@@ -4,6 +4,7 @@ import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
   CopyButton,
+  Icon,
   MarkdownView,
   Reasoning,
   RingGlyph,
@@ -18,16 +19,25 @@ import {
 } from "../lib/playgroundStream.ts"
 import { TeamsQuery } from "../queries/WorkspaceQueries.ts"
 
-const PSIONIC_QWEN4_CLOUD_MODEL = "psionic-qwen4"
+const PSIONIC_QWEN4_TEE_MODEL = "confidential/psionic-qwen4"
+const PSIONIC_QWEN4_TPU_MODEL = "psionic-qwen4"
 
 const DASHBOARD_MODELS = [
   {
-    id: PSIONIC_QWEN4_CLOUD_MODEL,
+    id: PSIONIC_QWEN4_TEE_MODEL,
     label: "Psionic Qwen 4 Abliterated",
-    shortLabel: "PQ4A",
-    provider: "OpenAgents Cloud",
+    shortLabel: "PQ4A TEE",
+    provider: "Confidential Cloud",
+    providerIcon: "lock" as const,
+    badge: "Intel TDX + H100 CC TEE · 1M"
+  },
+  {
+    id: PSIONIC_QWEN4_TPU_MODEL,
+    label: "Psionic Qwen 4 Abliterated",
+    shortLabel: "PQ4A TPU",
+    provider: "Cloud TPU",
     providerIcon: "sparkles" as const,
-    badge: "OpenAgents Cloud · 1M"
+    badge: "Cloud TPU (non-TEE) · 1M"
   }
 ]
 
@@ -53,7 +63,9 @@ const DashboardTurnSchema = Schema.Struct({
   actionLabel: Schema.optional(Schema.String),
   actionHref: Schema.optional(Schema.String),
   ttftMs: Schema.optional(Schema.Number),
-  tokensPerSec: Schema.optional(Schema.Number)
+  tokensPerSec: Schema.optional(Schema.Number),
+  tee: Schema.optional(Schema.Boolean),
+  planeLabel: Schema.optional(Schema.String)
 })
 type DashboardTurn = typeof DashboardTurnSchema.Type
 
@@ -122,6 +134,11 @@ const DashboardMessage = UiSchema.TaggedEnum({
   ChangedModel: { model: Schema.String },
   StoppedStream: {},
   StartedNewChat: {},
+  ReceivedHeaders: {
+    runId: Schema.Number,
+    tee: Schema.Boolean,
+    planeLabel: Schema.optional(Schema.String)
+  },
   ReceivedDelta: {
     runId: Schema.Number,
     content: Schema.optional(Schema.String),
@@ -132,7 +149,9 @@ const DashboardMessage = UiSchema.TaggedEnum({
   CompletedStream: {
     runId: Schema.Number,
     ttftMs: Schema.optional(Schema.Number),
-    tokensPerSec: Schema.optional(Schema.Number)
+    tokensPerSec: Schema.optional(Schema.Number),
+    tee: Schema.Boolean,
+    planeLabel: Schema.optional(Schema.String)
   },
   FailedStream: {
     runId: Schema.Number,
@@ -178,7 +197,7 @@ export const DashboardPage = Html.component({
     localTeamId: props.activeTeamId ?? null,
     localTeamTouched: false,
     messages: [],
-    selectedModel: PSIONIC_QWEN4_CLOUD_MODEL,
+    selectedModel: PSIONIC_QWEN4_TEE_MODEL,
     streaming: false,
     activeRunId: 0,
     activeAssistantId: null
@@ -195,6 +214,7 @@ export const DashboardPage = Html.component({
     if (outgoing.length === 0) {
       return []
     }
+    const isTeeModel = model.selectedModel === PSIONIC_QWEN4_TEE_MODEL
     return [
       Subscription.make(
         `dashboard/psionic-qwen4-stream:${runId}`,
@@ -202,10 +222,17 @@ export const DashboardPage = Html.component({
           model: model.selectedModel,
           messages: outgoing,
           reasoningEffort: "low",
-          zdr: false,
+          zdr: isTeeModel,
           endpoint: "/api/v1/chat/completions"
         }).pipe(
           Stream.map((ev) => {
+            if (ev._tag === "Headers") {
+              return DashboardMessage.ReceivedHeaders({
+                runId,
+                tee: ev.tee,
+                planeLabel: ev.planeLabel
+              })
+            }
             if (ev._tag === "Delta") {
               return DashboardMessage.ReceivedDelta({
                 runId,
@@ -219,7 +246,9 @@ export const DashboardPage = Html.component({
               return DashboardMessage.CompletedStream({
                 runId,
                 ttftMs: ev.ttftMs,
-                tokensPerSec: ev.tokensPerSec
+                tokensPerSec: ev.tokensPerSec,
+                tee: ev.tee,
+                planeLabel: ev.planeLabel
               })
             }
             if (ev._tag === "Failed") {
@@ -314,6 +343,16 @@ export const DashboardPage = Html.component({
         streaming: false,
         activeAssistantId: null
       }),
+    ReceivedHeaders: ($, msg) => {
+      if (msg.runId !== $.model.activeRunId) return $.model
+      return $.evolve({
+        messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
+          ...turn,
+          tee: msg.tee,
+          ...(msg.planeLabel !== undefined ? { planeLabel: msg.planeLabel } : {})
+        }))
+      })
+    },
     ReceivedDelta: ($, msg) => {
       if (msg.runId !== $.model.activeRunId) return $.model
       const nextMessages = updateAssistantTurn(
@@ -339,6 +378,8 @@ export const DashboardPage = Html.component({
         messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
           ...turn,
           streaming: false,
+          tee: msg.tee,
+          ...(msg.planeLabel !== undefined ? { planeLabel: msg.planeLabel } : {}),
           ...(msg.ttftMs !== undefined ? { ttftMs: msg.ttftMs } : {}),
           ...(msg.tokensPerSec !== undefined ? { tokensPerSec: msg.tokensPerSec } : {})
         }))
@@ -395,7 +436,16 @@ export const DashboardPage = Html.component({
               }
               const activeMetaModel =
                 DASHBOARD_MODELS.find((m) => m.id === model.selectedModel) ?? DASHBOARD_MODELS[0]!
+              const runtimeBadge =
+                turn.tee === true
+                  ? "Confidential TEE"
+                  : turn.tee === false
+                    ? "Cloud TPU (non-TEE)"
+                    : undefined
               const metaParts: Array<string> = [activeMetaModel.label]
+              if (runtimeBadge !== undefined) {
+                metaParts.push(runtimeBadge)
+              }
               if (turn.tokensPerSec !== undefined && Number.isFinite(turn.tokensPerSec)) {
                 metaParts.push(`${turn.tokensPerSec.toFixed(1)} tok/s`)
               }
@@ -463,6 +513,7 @@ export const DashboardPage = Html.component({
                         .class("oa-dash-msg-meta")
                         .attrs({ "data-testid": "dashboard-msg-meta" })
                         .children(
+                          turn.tee === true ? Icon(h, { name: "lock", size: 14 }) : null,
                           h.span(metaParts.join(" · ")),
                           CopyButton(h, {
                             key: `dash-copy-${turn.id}`,

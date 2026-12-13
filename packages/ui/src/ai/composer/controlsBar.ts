@@ -205,6 +205,9 @@ export const renderComposerModelPicker = <Msg>(
         })
         .on("click", () => (opts.onToggleModelMenu ? opts.onToggleModelMenu() : undefined))
         .children(
+          activeOption.providerIcon === "lock"
+            ? Icon(h, { name: "lock", size: 14 })
+            : null,
           h.span.class("oa-composer-model-pill-label").children(pillLabel),
           Icon(h, { name: "chevron-down", size: 14 })
         ),
@@ -237,7 +240,11 @@ export const renderComposerModelPicker = <Msg>(
                   .on("click", () => (opts.onSelectModel ? opts.onSelectModel(opt) : undefined))
                   .children(
                     h.span.class("oa-composer-model-item-copy").children(
-                      h.span.class("oa-composer-model-item-name").children(opt.label),
+                      h.span.class("oa-composer-model-item-name").children(
+                        opt.providerIcon === "lock"
+                          ? [Icon(h, { name: "lock", size: 14 }), h.span(opt.label)]
+                          : opt.label
+                      ),
                       metaLine.length > 0
                         ? h.span.class("oa-composer-model-item-meta").children(metaLine)
                         : null

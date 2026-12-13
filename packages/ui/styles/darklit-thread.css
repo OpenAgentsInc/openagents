@@ -390,7 +390,7 @@
     right: 0;
     bottom: calc(100% + 10px);
     z-index: 30;
-    min-width: 264px;
+    min-width: 320px;
     padding: 4px;
     border: 1px solid var(--oa-hairline-strong);
     border-radius: var(--oa-radius-card);
@@ -440,6 +440,9 @@
     min-width: 0;
   }
   .oa-composer-model-item-name {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     color: var(--oa-ink-primary);
     font-size: var(--text-ui);
     font-weight: 500;
@@ -450,6 +453,7 @@
     color: var(--oa-ink-muted);
     font-size: var(--text-micro);
     line-height: 16px;
+    white-space: nowrap;
   }
   .oa-composer-model-item-right {
     display: inline-flex;
