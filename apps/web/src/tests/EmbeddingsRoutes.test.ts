@@ -520,4 +520,17 @@ describe("RC-12 FP8 + Matryoshka /v1/embeddings Gateway & Zero-Slop Effect Ratch
       await upstream.close()
     }
   })
+
+  it("normalizes bare origin PSIONIC_EMBED_URL to /v1/embeddings", async () => {
+    const { normalizeEmbeddingsUpstreamUrl } = await import("../server/routes/embeddingsRoutes.ts")
+    expect(normalizeEmbeddingsUpstreamUrl("https://embed.8-231-45-72.sslip.io")).toBe(
+      "https://embed.8-231-45-72.sslip.io/v1/embeddings"
+    )
+    expect(normalizeEmbeddingsUpstreamUrl("https://embed.8-231-45-72.sslip.io/")).toBe(
+      "https://embed.8-231-45-72.sslip.io/v1/embeddings"
+    )
+    expect(normalizeEmbeddingsUpstreamUrl("https://embed.8-231-45-72.sslip.io/v1/embeddings")).toBe(
+      "https://embed.8-231-45-72.sslip.io/v1/embeddings"
+    )
+  })
 })

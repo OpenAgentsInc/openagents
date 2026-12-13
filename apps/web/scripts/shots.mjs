@@ -742,47 +742,46 @@ const main = async () => {
     })
     await record("04-chat-empty", "Empty chat")
 
-    // 4. Long thread chat + unified ChatInfoSidebar right rail (#14571, #14577)
+    // 4. Long thread chat (#14571, #14674: right sidebar permanently retired)
     await driver.navigate(`/chat/${DEV_SEED_LONG_THREAD_ID}`, {
-      waitSelector: '[data-testid="thread-right-sidebar"]',
+      waitSelector: '[data-testid="prompt-input-group"]',
       settleMs: 800
     })
-    await record("05-chat-long-thread", "Chat — long thread & ChatInfoSidebar")
-
-    // Toggle ChatInfoSidebar closed and back open
-    await driver.clickCenter('[data-testid="toggle-thread-right-sidebar-btn"]')
-    await driver.moveMouseAway()
-    await sleep(350)
-    await record("06-chat-info-closed", "Chat — right rail collapsed")
-
-    await driver.clickCenter('[data-testid="toggle-thread-right-sidebar-btn"]')
-    await driver.waitForSelector('[data-testid="thread-right-sidebar"]', 5_000)
-    await driver.moveMouseAway()
-    await sleep(350)
+    await record("05-chat-long-thread", "Chat — long thread")
 
     // 5. Overlays on chat: header tooltip, header `···` menu, model picker (if mounted), profile menu, command palette
-    await driver.hoverCenter('[data-testid="toggle-sidebar-btn"]')
-    await sleep(520)
-    await record("07-header-tooltip", "Header icon tooltip")
-    await driver.moveMouseAway()
+    const hasToggleSidebar = await page.evaluate(
+      `Boolean(document.querySelector('[data-testid="toggle-sidebar-btn"]'))`
+    )
+    if (hasToggleSidebar) {
+      await driver.hoverCenter('[data-testid="toggle-sidebar-btn"]')
+      await sleep(520)
+      await record("07-header-tooltip", "Header icon tooltip")
+      await driver.moveMouseAway()
+    }
 
-    await driver.clickCenter('[data-testid="workspace-header-menu"]')
-    await driver.waitForSelector('[role="menu"]', 5_000)
-    await sleep(250)
-    await record("08-more-menu-open", "Header ··· menu open")
-    await page.send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key: "Escape",
-      code: "Escape",
-      windowsVirtualKeyCode: 27
-    })
-    await page.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: "Escape",
-      code: "Escape",
-      windowsVirtualKeyCode: 27
-    })
-    await sleep(200)
+    const hasHeaderMenu = await page.evaluate(
+      `Boolean(document.querySelector('[data-testid="workspace-header-menu"]'))`
+    )
+    if (hasHeaderMenu) {
+      await driver.clickCenter('[data-testid="workspace-header-menu"]')
+      await driver.waitForSelector('[role="menu"]', 5_000)
+      await sleep(250)
+      await record("08-more-menu-open", "Header ··· menu open")
+      await page.send("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27
+      })
+      await page.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27
+      })
+      await sleep(200)
+    }
 
     const hasModelPicker = await page.evaluate(
       `Boolean(document.querySelector('[data-testid="oa-model-picker-trigger"]'))`
@@ -797,24 +796,29 @@ const main = async () => {
     }
 
     // Profile / Account popover open (#14575)
-    await driver.clickCenter('[data-testid="sidebar-account-menu-trigger"]')
-    await sleep(280)
-    await record("10-profile-menu-open", "Account popover open")
-    await page.send("Input.dispatchKeyEvent", {
-      type: "keyDown",
-      key: "Escape",
-      code: "Escape",
-      windowsVirtualKeyCode: 27
-    })
-    await page.send("Input.dispatchKeyEvent", {
-      type: "keyUp",
-      key: "Escape",
-      code: "Escape",
-      windowsVirtualKeyCode: 27
-    })
-    await sleep(200)
+    const hasAccountTrigger = await page.evaluate(
+      `Boolean(document.querySelector('[data-testid="sidebar-account-menu-trigger"]'))`
+    )
+    if (hasAccountTrigger) {
+      await driver.clickCenter('[data-testid="sidebar-account-menu-trigger"]')
+      await sleep(280)
+      await record("10-profile-menu-open", "Account popover open")
+      await page.send("Input.dispatchKeyEvent", {
+        type: "keyDown",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27
+      })
+      await page.send("Input.dispatchKeyEvent", {
+        type: "keyUp",
+        key: "Escape",
+        code: "Escape",
+        windowsVirtualKeyCode: 27
+      })
+      await sleep(200)
+    }
 
-    // Inline sidebar search open (via ⌘K keyboard shortcut, #14572)
+    // CommandDialog palette open (via ⌘K keyboard shortcut, #14674)
     await page.evaluate(`(() => {
       document.dispatchEvent(new KeyboardEvent("keydown", {
         key: "k",
@@ -824,9 +828,9 @@ const main = async () => {
         cancelable: true
       }));
     })()`)
-    await driver.waitForSelector('[data-testid="sidebar-search"]', 5_000)
+    await driver.waitForSelector('[data-testid="command-palette"]', 5_000)
     await sleep(250)
-    await record("11-sidebar-search-open", "Sidebar search open (⌘K)")
+    await record("11-command-palette-open", "Command palette open (⌘K)")
     await page.send("Input.dispatchKeyEvent", {
       type: "keyDown",
       key: "Escape",
@@ -841,14 +845,24 @@ const main = async () => {
     })
     await sleep(200)
 
-    // 6. Project deep-link routes cleanly into project-scoped chat (#14576)
+    // 6. Project deep-link routes cleanly into project workspace (#14576, ProjectsV2)
     await driver.navigateSpa(`/projects/${session.projectId}`, {
-      waitSelector: '[data-testid="thread-right-sidebar"]',
+      waitSelector: '[data-testid="project-workspace-page"]',
       settleMs: 550
     })
     await driver.moveMouseAway()
     await sleep(250)
-    await record("12-project-scoped-chat", "Project-scoped chat")
+    await record("12-project-scoped-chat", "Project workspace")
+
+    // 6b. Playground, Model detail & Settings connectors
+    await driver.navigate("/playground", { settleMs: 650 })
+    await record("13-playground", "Playground")
+
+    await driver.navigate("/models/inkling-2-mini", { settleMs: 650 })
+    await record("14-model-detail-inkling", "Model detail — Inkling-2-Mini")
+
+    await driver.navigate("/settings/connectors", { settleMs: 650 })
+    await record("15-settings-connectors", "Settings — Connectors")
 
     // 7. Phone-width pass (390px via CDP device emulation, never --window-size) of chat
     await driver.setViewport({ width: 390, height: 844, mobile: true, deviceScaleFactor: 2 })
@@ -856,7 +870,7 @@ const main = async () => {
       waitSelector: '[data-testid="prompt-input-group"]',
       settleMs: 650
     })
-    await record("13-chat-mobile-390", "Chat (390px mobile)", "390x844")
+    await record("16-chat-mobile-390", "Chat (390px mobile)", "390x844")
 
     const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1)
     const runMeta = {

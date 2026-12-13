@@ -75,18 +75,18 @@ export interface PinnedPsionicReleaseAsset {
   readonly sha256: string
 }
 
-// Pinned to OpenAgentsInc/psionic v0.3.0 (`ffb3c86b46bda35f9960c2c5183d77c0f762f381`, `OO-02`/`OO-03`/`OO-07`/`OO-11`).
+// Pinned to OpenAgentsInc/psionic v0.4.0 (`7b6b62b26865bf408d274b3508eb5f4a3b0680e9`, Round-3 Silicon Roofline `RC-01..RC-12` + `OO-19` VLM/Voice).
 export const PINNED_PSIONIC_RELEASE: {
   readonly repo: string
   readonly tag: string
   readonly assets: Readonly<Record<string, PinnedPsionicReleaseAsset>>
 } = {
   repo: "OpenAgentsInc/psionic",
-  tag: "v0.3.0",
+  tag: "v0.4.0",
   assets: {
     "darwin-arm64": {
-      filename: "psionic-sidecar-v0.3.0-darwin-arm64.tar.gz",
-      sha256: "225c407c59a82d9441a8af9f481e9620e4850d0c8e236e217769a8634e0867e5"
+      filename: "psionic-sidecar-v0.4.0-darwin-arm64.tar.gz",
+      sha256: "6fc37d2360cb8897824f669942e7297e3c50b9971ce5bc12eac2e726c8aecebb"
     }
   }
 }

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { Router } from "effect/ui"
+import { Query, Router } from "effect/ui"
 import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
@@ -95,8 +95,8 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
           SessionCommandsNoop,
           SessionStream.layerSsr,
           WorkspaceQueriesSsr,
-          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], confirmed: true })),
-          EnvironmentsQuery.toLayer(() => Effect.succeed({ environments: [] })),
+          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
+          EnvironmentsQuery.toLayer(() => Effect.succeed({ environments: [], cachedRepos: [] })),
           AccountBalancesQuery.toLayer(() =>
             Stream.concat(Stream.succeed({ balance: null }), Stream.never)
           ),
@@ -161,8 +161,8 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
               githubScopes: []
             })
           ),
-          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], confirmed: true })),
-          EnvironmentsQuery.toLayer(() => Effect.succeed({ environments: [] })),
+          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
+          EnvironmentsQuery.toLayer(() => Effect.succeed({ environments: [], cachedRepos: [] })),
           AccountBalancesQuery.toLayer(() =>
             Stream.concat(Stream.succeed({ balance: null }), Stream.never)
           ),
@@ -195,6 +195,9 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
               balanceMicros: 0,
               balanceUsd: 0,
               creditsMicros: 0,
+              usdCreditsMicros: 0,
+              activeSessionContextPct: 0,
+              providers: [],
               paidMsat: 0
             })
           })
@@ -244,7 +247,10 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
                 })
             })
           )
-          const layer = ProjectsQuery.makeLayerConvex().pipe(Layer.provide(fakeConvex))
+          const layer = Layer.merge(
+            ProjectsQuery.makeLayerConvex().pipe(Layer.provide(fakeConvex)),
+            Query.layer().pipe(Layer.provideMerge(TestHost.layer()))
+          )
           const first = yield* Effect.gen(function*() {
             const service = yield* ProjectsQuery
             return yield* service({ refresh: 0, teamId: null }).pipe(
@@ -317,8 +323,8 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
               githubScopes: []
             })
           ),
-          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], confirmed: true })),
-          EnvironmentsQuery.toLayer(() => Effect.succeed({ environments: [] })),
+          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], pendingInvitations: [], confirmed: true })),
+          EnvironmentsQuery.toLayer(() => Effect.succeed({ environments: [], cachedRepos: [] })),
           AccountBalancesQuery.toLayer(() =>
             Stream.concat(Stream.succeed({ balance: null }), Stream.never)
           ),
@@ -347,6 +353,9 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
               balanceMicros: 0,
               balanceUsd: 0,
               creditsMicros: 0,
+              usdCreditsMicros: 0,
+              activeSessionContextPct: 0,
+              providers: [],
               paidMsat: 0
             })
           })

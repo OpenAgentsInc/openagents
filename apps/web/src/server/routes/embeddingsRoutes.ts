@@ -676,6 +676,21 @@ const parseRequestedQueueHeader = (
   )
 }
 
+export const normalizeEmbeddingsUpstreamUrl = (raw: string): string => {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return "http://127.0.0.1:8097/v1/embeddings"
+  try {
+    const u = new URL(trimmed)
+    if (u.pathname === "" || u.pathname === "/") {
+      u.pathname = "/v1/embeddings"
+      return u.toString()
+    }
+    return trimmed
+  } catch {
+    return trimmed
+  }
+}
+
 export const makeEmbeddingsRoutes = (opts?: EmbeddingsRoutesOptions) =>
   HttpRouter.addAll(
     Effect.gen(function*() {
@@ -691,7 +706,7 @@ export const makeEmbeddingsRoutes = (opts?: EmbeddingsRoutesOptions) =>
         (yield* readConfigString("OA_EMBED_BATCH_CAP", "8")).trim()
       )
 
-      const upstreamUrl = opts?.upstreamUrl ?? envUrl
+      const upstreamUrl = normalizeEmbeddingsUpstreamUrl(opts?.upstreamUrl ?? envUrl)
       const maxDimensions: MatryoshkaDimension = opts?.maxDimensions ?? 1024
       const defaultDimensions: MatryoshkaDimension = opts?.defaultDimensions ?? 1024
       const interactiveCap = Math.max(
