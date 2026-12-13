@@ -1,34 +1,14 @@
 import type { Effect } from "effect"
 import { HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
 
-/**
- * Explicit static route authorization policy contract shared across all HTTP
- * route modules (`src/server/apiRoutes.ts`, `src/server/AgentReadyRoutes.ts`,
- * `src/server/routes/*`, and `src/mcp/*Routes.ts`) and enforced statically at
- * build time by `scripts/check-architecture.mjs` (`pnpm check:arch`).
- */
-export type RouteAuthScope =
-  | "public"
-  | "authenticated"
-  | "team_member"
-  | "internal_secret"
-  | "oauth_scoped"
+/** Static route authorization policy contract enforced by `scripts/check-architecture.mjs`. */
+export type RouteAuthScope = "public" | "authenticated" | "team_member" | "internal_secret" | "oauth_scoped"
 
 export const ROUTE_AUTH_SCOPES: ReadonlyArray<RouteAuthScope> = [
-  "public",
-  "authenticated",
-  "team_member",
-  "internal_secret",
-  "oauth_scoped"
+  "public", "authenticated", "team_member", "internal_secret", "oauth_scoped"
 ]
 
-export type RouteHttpMethod =
-  | "GET"
-  | "POST"
-  | "PUT"
-  | "PATCH"
-  | "DELETE"
-  | "OPTIONS"
+export type RouteHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
 
 export interface DeclaredRouteSpec {
   readonly method: RouteHttpMethod
@@ -1467,51 +1447,22 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "projectAutomationRoutes",
   "desktopHostRoutes",
   "memoryChatInternalRoutes",
-  "traceRoutes",
-  "providerAccountRoutes",
-  "providerExecutionRoutes",
-  "workspaceProxyRoutes",
-  "previewRoutes",
-  "workbenchRoutes",
-  "mobilePushRoutes",
-  "composerRoutes",
-  "workflowRoutes",
-  "sourceControlRoutes",
-  "handoffRoutes",
-  "threadHygieneRoutes",
-  "secretRoutes",
-  "diagnosticsRoutes",
-  "runtimeRoutes",
-  "remoteRuntimeRoutes",
-  "capabilityRoutes",
-  "browserSessionRoutes",
-  "webReaderRoutes",
-  "consumerOAuthRoutes",
-  "scopedConnectorsRoutes",
-  "openApiConnectorRoutes",
-  "briefingRoutes",
-  "nostrIdentityRoutes",
-  "inferenceRoutes",
-  "updateRoutes",
-  "publicProjectRoutes",
-  "sarahRoutes",
-  "stripeCreditsRoutes",
-  "proAudioRoutes",
-  "syncPromoteRoutes",
-  "actionInvokeRoutes",
-  "autonomousSubstrateRoutes",
-  "encryptionRoutes",
-  "swarmXpRoutes",
-  "agentDeviceAuthRoutes",
-  "operatorRolesRoutes",
-  "operatorInboxRoutes",
-  "companyAlignmentLoraRoutes",
-  "openagentsHandoffRoutes",
-  "meshRoutes",
-  "statusRoutes",
-  "sarahEp289Routes",
-  "sarahPrivateRoutes",
-  "voiceClusterRoutes"
+  "traceRoutes", "providerAccountRoutes", "providerExecutionRoutes",
+  "workspaceProxyRoutes", "previewRoutes", "workbenchRoutes",
+  "mobilePushRoutes", "composerRoutes", "workflowRoutes",
+  "sourceControlRoutes", "handoffRoutes", "threadHygieneRoutes",
+  "secretRoutes", "diagnosticsRoutes", "runtimeRoutes",
+  "remoteRuntimeRoutes", "capabilityRoutes", "browserSessionRoutes",
+  "webReaderRoutes", "consumerOAuthRoutes", "scopedConnectorsRoutes",
+  "openApiConnectorRoutes", "briefingRoutes", "nostrIdentityRoutes",
+  "inferenceRoutes", "updateRoutes", "publicProjectRoutes",
+  "sarahRoutes", "stripeCreditsRoutes", "proAudioRoutes",
+  "syncPromoteRoutes", "actionInvokeRoutes", "autonomousSubstrateRoutes",
+  "encryptionRoutes", "swarmXpRoutes", "agentDeviceAuthRoutes",
+  "operatorRolesRoutes", "operatorInboxRoutes", "companyAlignmentLoraRoutes",
+  "openagentsHandoffRoutes", "meshRoutes", "statusRoutes",
+  "sarahEp289Routes", "sarahPrivateRoutes", "voiceClusterRoutes",
+  "embeddingsRoutes"
 ]
 
 /**

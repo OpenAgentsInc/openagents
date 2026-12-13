@@ -1,0 +1,337 @@
+// #authority Multimodal FP8 Matryoshka Embeddings & Silicon Roofline Gateway Policy (RC-12 — openagents#14685)
+//
+// Enforces Round-3 RC-12 / Inference Engineering W4.3 invariants:
+//   1. Matryoshka Representation Learning (MRL) Prefix Dimensions: only {128, 256, 512, 1024}
+//      within the loaded model's native hidden size are admitted.
+//   2. Zero-Data-Retention (--zdr) Isolation: tenant requests with zdr = true forbid any
+//      prompt/vector persistence or shadow replay logging.
+//   3. Dual-Queue Separation: interactive_rag (<= 4 inputs and <= 2048 tokens) and
+//      repo_index_batch have isolated concurrency pools so bulk repo indexing never starves
+//      interactive RAG (< 12 ms P95 single-query SLA vs >= 50,000 tok/s batch throughput).
+//   4. FP8 Parity Gate: >= 99.0% (9900 bps) mean cosine similarity and pairwise rank concordance
+//      against full-dimension BF16 embeddings across all supported Matryoshka prefixes.
+//   5. Silicon Roofline CI Gate: >= 60.00% (6000 x100) CC DRAM bandwidth on T=1 decode and
+//      pp4096 cold prefill floors (>= 20,000 tok/s H100, >= 15,000 tok/s RTX PRO 6000,
+//      >= 22,000 tok/s TPU).
+//
+// Checks:
+//   ./vendor/coax/coax/bin/coax test runtime/gateway/embed-policy.coax
+//   ./vendor/coax/coax/bin/coax mutate runtime/gateway/embed-policy.coax --root-only
+
+#authority;
+
+EMB_MAX_BATCH_INPUTS          :: 512;
+EMB_MAX_BATCH_TOKENS          :: 65536;
+EMB_INTERACTIVE_MAX_INPUTS    :: 4;
+EMB_INTERACTIVE_MAX_TOKENS    :: 2048;
+
+EMB_FORMAT_FLOAT              :: 0;
+EMB_FORMAT_BASE64             :: 1;
+
+EMB_QUEUE_AUTO                :: 0;
+EMB_QUEUE_INTERACTIVE_RAG     :: 1;
+EMB_QUEUE_REPO_INDEX_BATCH    :: 2;
+
+EMB_MIN_PARITY_BPS            :: 9900;  // 99.00%
+EMB_MAX_BPS                   :: 10000; // 100.00%
+EMB_MAX_INTERACTIVE_P95_US    :: 12000; // < 12.0 ms strict
+EMB_MIN_BATCH_TOK_PER_SEC     :: 50000;
+
+EMB_ARCH_H100                 :: 1;
+EMB_ARCH_RTX_PRO_6000         :: 2;
+EMB_ARCH_TPU                  :: 3;
+
+EMB_MIN_DECODE_BW_PCT_X100    :: 6000;  // >= 60.00%
+EMB_MIN_PP4096_H100           :: 20000;
+EMB_MIN_PP4096_PRO6000        :: 15000;
+EMB_MIN_PP4096_TPU            :: 22000;
+
+// Verdict codes
+EMB_ADMIT_OK                  :: 0;
+EMB_REFUSE_INVALID_ARG        :: 1;
+EMB_REFUSE_INVALID_DIM        :: 2;
+EMB_REFUSE_BATCH_LIMIT        :: 3;
+EMB_REFUSE_TOKEN_LIMIT        :: 4;
+EMB_REFUSE_ENCODING_FMT       :: 5;
+EMB_REFUSE_ZDR_PERSIST        :: 6;
+EMB_REFUSE_INTERACTIVE_BUSY   :: 7;
+EMB_REFUSE_BATCH_BUSY         :: 8;
+EMB_REFUSE_COSINE_PARITY      :: 9;
+EMB_REFUSE_RANK_PARITY        :: 10;
+EMB_REFUSE_INTERACTIVE_SLA    :: 11;
+EMB_REFUSE_BATCH_SLA          :: 12;
+EMB_REFUSE_DECODE_BW_FLOOR    :: 13;
+EMB_REFUSE_PREFILL_FLOOR      :: 14;
+
+emb_is_mrl_dim :: (d: int) -> bool #effects(all) {
+  return d == 128 || d == 256 || d == 512 || d == 1024;
+}
+
+emb_valid_dimension :: (dim: int, max_dim: int) -> bool #export_c #effects(all) {
+  if !emb_is_mrl_dim(dim) || !emb_is_mrl_dim(max_dim) {
+    return false;
+  }
+  return dim <= max_dim;
+}
+
+emb_admit_request :: (
+  n_inputs: int,
+  total_tokens: int,
+  dim: int,
+  max_dim: int,
+  encoding_format: int,
+  zdr: bool,
+  persist_log: bool
+) -> int #export_c #effects(all) {
+  if n_inputs < 1 || total_tokens < 1 {
+    return EMB_REFUSE_INVALID_ARG;
+  }
+  if n_inputs > EMB_MAX_BATCH_INPUTS {
+    return EMB_REFUSE_BATCH_LIMIT;
+  }
+  if total_tokens > EMB_MAX_BATCH_TOKENS {
+    return EMB_REFUSE_TOKEN_LIMIT;
+  }
+  if !emb_valid_dimension(dim, max_dim) {
+    return EMB_REFUSE_INVALID_DIM;
+  }
+  if encoding_format != EMB_FORMAT_FLOAT && encoding_format != EMB_FORMAT_BASE64 {
+    return EMB_REFUSE_ENCODING_FMT;
+  }
+  if zdr && persist_log {
+    return EMB_REFUSE_ZDR_PERSIST;
+  }
+  return EMB_ADMIT_OK;
+}
+
+emb_route_queue :: (
+  requested_queue: int,
+  n_inputs: int,
+  total_tokens: int,
+  interactive_inflight: int,
+  interactive_cap: int,
+  batch_inflight: int,
+  batch_cap: int
+) -> int #export_c #effects(all) {
+  if requested_queue < EMB_QUEUE_AUTO || requested_queue > EMB_QUEUE_REPO_INDEX_BATCH ||
+     n_inputs < 1 || total_tokens < 1 ||
+     interactive_inflight < 0 || interactive_cap < 1 ||
+     batch_inflight < 0 || batch_cap < 1 {
+    return -EMB_REFUSE_INVALID_ARG;
+  }
+  is_interactive := requested_queue == EMB_QUEUE_INTERACTIVE_RAG ||
+    (requested_queue == EMB_QUEUE_AUTO &&
+     n_inputs <= EMB_INTERACTIVE_MAX_INPUTS &&
+     total_tokens <= EMB_INTERACTIVE_MAX_TOKENS);
+  if is_interactive {
+    if interactive_inflight >= interactive_cap {
+      return -EMB_REFUSE_INTERACTIVE_BUSY;
+    }
+    return EMB_QUEUE_INTERACTIVE_RAG;
+  }
+  if batch_inflight >= batch_cap {
+    return -EMB_REFUSE_BATCH_BUSY;
+  }
+  return EMB_QUEUE_REPO_INDEX_BATCH;
+}
+
+emb_verify_sla_and_parity :: (
+  mean_cosine_bps: int,
+  rank_preservation_bps: int,
+  interactive_p95_us: int,
+  batch_tok_per_sec: int
+) -> int #export_c #effects(all) {
+  if mean_cosine_bps < 0 || mean_cosine_bps > EMB_MAX_BPS ||
+     rank_preservation_bps < 0 || rank_preservation_bps > EMB_MAX_BPS ||
+     interactive_p95_us < 1 || batch_tok_per_sec < 1 {
+    return EMB_REFUSE_INVALID_ARG;
+  }
+  if mean_cosine_bps < EMB_MIN_PARITY_BPS {
+    return EMB_REFUSE_COSINE_PARITY;
+  }
+  if rank_preservation_bps < EMB_MIN_PARITY_BPS {
+    return EMB_REFUSE_RANK_PARITY;
+  }
+  if interactive_p95_us >= EMB_MAX_INTERACTIVE_P95_US {
+    return EMB_REFUSE_INTERACTIVE_SLA;
+  }
+  if batch_tok_per_sec < EMB_MIN_BATCH_TOK_PER_SEC {
+    return EMB_REFUSE_BATCH_SLA;
+  }
+  return EMB_ADMIT_OK;
+}
+
+emb_pp4096_floor_for_arch :: (arch_class: int) -> int #export_c #effects(all) {
+  if arch_class == EMB_ARCH_H100 { return EMB_MIN_PP4096_H100; }
+  if arch_class == EMB_ARCH_RTX_PRO_6000 { return EMB_MIN_PP4096_PRO6000; }
+  if arch_class == EMB_ARCH_TPU { return EMB_MIN_PP4096_TPU; }
+  return -1;
+}
+
+emb_verify_roofline_gate :: (
+  arch_class: int,
+  decode_bw_pct_x100: int,
+  pp4096_tok_per_sec: int
+) -> int #export_c #effects(all) {
+  floor_tps := emb_pp4096_floor_for_arch(arch_class);
+  if floor_tps == -1 || decode_bw_pct_x100 < 0 || decode_bw_pct_x100 > 10000 || pp4096_tok_per_sec < 0 {
+    return EMB_REFUSE_INVALID_ARG;
+  }
+  if decode_bw_pct_x100 < EMB_MIN_DECODE_BW_PCT_X100 {
+    return EMB_REFUSE_DECODE_BW_FLOOR;
+  }
+  if pp4096_tok_per_sec < floor_tps {
+    return EMB_REFUSE_PREFILL_FLOOR;
+  }
+  return EMB_ADMIT_OK;
+}
+
+#test "Matryoshka dimension validation admits exact {128, 256, 512, 1024} prefixes within max_dim" {
+  #assert emb_valid_dimension(128, 128);
+  #assert emb_valid_dimension(128, 1024);
+  #assert emb_valid_dimension(256, 512);
+  #assert emb_valid_dimension(512, 512);
+  #assert emb_valid_dimension(512, 1024);
+  #assert emb_valid_dimension(1024, 1024);
+
+  #assert !emb_valid_dimension(256, 128);
+  #assert !emb_valid_dimension(512, 256);
+  #assert !emb_valid_dimension(1024, 512);
+  #assert !emb_valid_dimension(0, 1024);
+  #assert !emb_valid_dimension(64, 1024);
+  #assert !emb_valid_dimension(127, 1024);
+  #assert !emb_valid_dimension(129, 1024);
+  #assert !emb_valid_dimension(384, 1024);
+  #assert !emb_valid_dimension(768, 1024);
+  #assert !emb_valid_dimension(2048, 2048);
+  #assert !emb_valid_dimension(128, 768);
+  #assert !emb_valid_dimension(128, 0);
+}
+
+#test "request admission enforces batch/token caps, encoding format, and --zdr persistence ban" {
+  #assert emb_admit_request(1, 1, 128, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_ADMIT_OK;
+  #assert emb_admit_request(512, 65536, 1024, 1024, EMB_FORMAT_BASE64, true, false) == EMB_ADMIT_OK;
+  #assert emb_admit_request(16, 4096, 256, 512, EMB_FORMAT_FLOAT, false, true) == EMB_ADMIT_OK;
+
+  // Invalid counts
+  #assert emb_admit_request(0, 10, 128, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_admit_request(-1, 10, 128, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_admit_request(1, 0, 128, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_admit_request(1, -5, 128, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_INVALID_ARG;
+
+  // Batch & token caps
+  #assert emb_admit_request(513, 1024, 128, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_BATCH_LIMIT;
+  #assert emb_admit_request(512, 65537, 128, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_TOKEN_LIMIT;
+
+  // Dimension & encoding format
+  #assert emb_admit_request(1, 16, 400, 1024, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_INVALID_DIM;
+  #assert emb_admit_request(1, 16, 1024, 512, EMB_FORMAT_FLOAT, false, false) == EMB_REFUSE_INVALID_DIM;
+  #assert emb_admit_request(1, 16, 256, 1024, -1, false, false) == EMB_REFUSE_ENCODING_FMT;
+  #assert emb_admit_request(1, 16, 256, 1024, 2, false, false) == EMB_REFUSE_ENCODING_FMT;
+
+  // ZDR isolation
+  #assert emb_admit_request(1, 16, 512, 1024, EMB_FORMAT_FLOAT, true, true) == EMB_REFUSE_ZDR_PERSIST;
+}
+
+#forall "zdr mode exhaustively forbids persistence across formats and dimensions" fmt: -1..<3, zdr: bool, persist: bool {
+  v := emb_admit_request(1, 32, 256, 1024, fmt, zdr, persist);
+  if fmt != EMB_FORMAT_FLOAT && fmt != EMB_FORMAT_BASE64 {
+    #assert v == EMB_REFUSE_ENCODING_FMT;
+  } else if zdr && persist {
+    #assert v == EMB_REFUSE_ZDR_PERSIST;
+  } else {
+    #assert v == EMB_ADMIT_OK;
+  }
+}
+
+#test "dual-queue routing isolates interactive_rag from saturated repo_index_batch" {
+  // Auto-classification boundary checks (including cap == 1 exact boundary)
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 1, 1, 0, 1, 1, 1) == EMB_QUEUE_INTERACTIVE_RAG;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 5, 2048, 1, 1, 0, 1) == EMB_QUEUE_REPO_INDEX_BATCH;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 1, 1, 0, 8, 8, 8) == EMB_QUEUE_INTERACTIVE_RAG;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 4, 2048, 7, 8, 8, 8) == EMB_QUEUE_INTERACTIVE_RAG;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 5, 2048, 0, 8, 0, 8) == EMB_QUEUE_REPO_INDEX_BATCH;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 4, 2049, 0, 8, 7, 8) == EMB_QUEUE_REPO_INDEX_BATCH;
+
+  // Explicit overrides
+  #assert emb_route_queue(EMB_QUEUE_INTERACTIVE_RAG, 16, 8192, 0, 4, 4, 4) == EMB_QUEUE_INTERACTIVE_RAG;
+  #assert emb_route_queue(EMB_QUEUE_REPO_INDEX_BATCH, 1, 16, 4, 4, 0, 4) == EMB_QUEUE_REPO_INDEX_BATCH;
+
+  // Independent pool saturation
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 1, 64, 8, 8, 0, 8) == -EMB_REFUSE_INTERACTIVE_BUSY;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 1, 64, 9, 8, 0, 8) == -EMB_REFUSE_INTERACTIVE_BUSY;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 8, 4096, 0, 8, 8, 8) == -EMB_REFUSE_BATCH_BUSY;
+  #assert emb_route_queue(EMB_QUEUE_AUTO, 8, 4096, 0, 8, 9, 8) == -EMB_REFUSE_BATCH_BUSY;
+
+  // Invalid arguments
+  #assert emb_route_queue(-1, 1, 10, 0, 4, 0, 4) == -EMB_REFUSE_INVALID_ARG;
+  #assert emb_route_queue(3, 1, 10, 0, 4, 0, 4) == -EMB_REFUSE_INVALID_ARG;
+  #assert emb_route_queue(0, 0, 10, 0, 4, 0, 4) == -EMB_REFUSE_INVALID_ARG;
+  #assert emb_route_queue(0, 1, 0, 0, 4, 0, 4) == -EMB_REFUSE_INVALID_ARG;
+  #assert emb_route_queue(0, 1, 10, -1, 4, 0, 4) == -EMB_REFUSE_INVALID_ARG;
+  #assert emb_route_queue(0, 1, 10, 0, 0, 0, 4) == -EMB_REFUSE_INVALID_ARG;
+  #assert emb_route_queue(0, 1, 10, 0, 4, -1, 4) == -EMB_REFUSE_INVALID_ARG;
+  #assert emb_route_queue(0, 1, 10, 0, 4, 0, 0) == -EMB_REFUSE_INVALID_ARG;
+}
+
+#forall "saturated batch pool never blocks interactive_rag when interactive slots remain" inf_i: 0..<4, inf_b: 0..<5 {
+  r := emb_route_queue(EMB_QUEUE_AUTO, 2, 512, inf_i, 3, inf_b, 3);
+  if inf_i < 3 {
+    #assert r == EMB_QUEUE_INTERACTIVE_RAG;
+  } else {
+    #assert r == -EMB_REFUSE_INTERACTIVE_BUSY;
+  }
+}
+
+#test "parity & SLA gate enforces >= 99.0% cosine/rank, < 12 ms P95, and >= 50k tok/s" {
+  #assert emb_verify_sla_and_parity(9900, 9900, 1, 50000) == EMB_ADMIT_OK;
+  #assert emb_verify_sla_and_parity(10000, 10000, 11999, 120000) == EMB_ADMIT_OK;
+  #assert emb_verify_sla_and_parity(9996, 9920, 4200, 85000) == EMB_ADMIT_OK;
+  #assert emb_verify_sla_and_parity(0, 9900, 4000, 50000) == EMB_REFUSE_COSINE_PARITY;
+  #assert emb_verify_sla_and_parity(9900, 0, 4000, 50000) == EMB_REFUSE_RANK_PARITY;
+
+  // Exact boundaries
+  #assert emb_verify_sla_and_parity(9899, 9900, 5000, 50000) == EMB_REFUSE_COSINE_PARITY;
+  #assert emb_verify_sla_and_parity(9900, 9899, 5000, 50000) == EMB_REFUSE_RANK_PARITY;
+  #assert emb_verify_sla_and_parity(9900, 9900, 12000, 50000) == EMB_REFUSE_INTERACTIVE_SLA;
+  #assert emb_verify_sla_and_parity(9900, 9900, 12001, 50000) == EMB_REFUSE_INTERACTIVE_SLA;
+  #assert emb_verify_sla_and_parity(9900, 9900, 5000, 49999) == EMB_REFUSE_BATCH_SLA;
+  #assert emb_verify_sla_and_parity(9900, 9900, 5000, 1) == EMB_REFUSE_BATCH_SLA;
+
+  // Invalid inputs
+  #assert emb_verify_sla_and_parity(-1, 9900, 5000, 50000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_sla_and_parity(10001, 9900, 5000, 50000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_sla_and_parity(9900, -1, 5000, 50000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_sla_and_parity(9900, 10001, 5000, 50000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_sla_and_parity(9900, 9900, 0, 50000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_sla_and_parity(9900, 9900, 5000, 0) == EMB_REFUSE_INVALID_ARG;
+}
+
+#test "silicon roofline gate enforces >= 60% CC DRAM BW and per-arch pp4096 prefill floors" {
+  #assert emb_pp4096_floor_for_arch(EMB_ARCH_H100) == 20000;
+  #assert emb_pp4096_floor_for_arch(EMB_ARCH_RTX_PRO_6000) == 15000;
+  #assert emb_pp4096_floor_for_arch(EMB_ARCH_TPU) == 22000;
+  #assert emb_pp4096_floor_for_arch(0) == -1;
+  #assert emb_pp4096_floor_for_arch(4) == -1;
+
+  // Exact passing floors
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 6000, 20000) == EMB_ADMIT_OK;
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 10000, 35000) == EMB_ADMIT_OK;
+  #assert emb_verify_roofline_gate(EMB_ARCH_RTX_PRO_6000, 6000, 15000) == EMB_ADMIT_OK;
+  #assert emb_verify_roofline_gate(EMB_ARCH_TPU, 6000, 22000) == EMB_ADMIT_OK;
+
+  // Bandwidth & prefill breaches
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 0, 20000) == EMB_REFUSE_DECODE_BW_FLOOR;
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 5999, 25000) == EMB_REFUSE_DECODE_BW_FLOOR;
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 6000, 0) == EMB_REFUSE_PREFILL_FLOOR;
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 6500, 19999) == EMB_REFUSE_PREFILL_FLOOR;
+  #assert emb_verify_roofline_gate(EMB_ARCH_RTX_PRO_6000, 6500, 14999) == EMB_REFUSE_PREFILL_FLOOR;
+  #assert emb_verify_roofline_gate(EMB_ARCH_TPU, 6500, 21999) == EMB_REFUSE_PREFILL_FLOOR;
+
+  // Invalid args
+  #assert emb_verify_roofline_gate(0, 6500, 25000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_roofline_gate(4, 6500, 25000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, -1, 25000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 10001, 25000) == EMB_REFUSE_INVALID_ARG;
+  #assert emb_verify_roofline_gate(EMB_ARCH_H100, 6500, -1) == EMB_REFUSE_INVALID_ARG;
+}

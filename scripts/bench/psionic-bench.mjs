@@ -509,6 +509,198 @@ function getGitSha(cwd) {
   }
 }
 
+export const SILICON_ROOFLINE_SPECS = {
+  "h100-sxm-80gb-cc": {
+    arch: "h100",
+    cc_dram_bw_gbps: 2977,
+    active_bytes_per_token: 3.1e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 20000,
+  },
+  h100: {
+    arch: "h100",
+    cc_dram_bw_gbps: 2977,
+    active_bytes_per_token: 3.1e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 20000,
+  },
+  "rtx-pro-6000-96gb-sev": {
+    arch: "rtx_pro_6000",
+    cc_dram_bw_gbps: 1792,
+    active_bytes_per_token: 2.48e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 15000,
+  },
+  "rtx-pro-6000": {
+    arch: "rtx_pro_6000",
+    cc_dram_bw_gbps: 1792,
+    active_bytes_per_token: 2.48e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 15000,
+  },
+  "tpu-v5litepod-8": {
+    arch: "tpu",
+    cc_dram_bw_gbps: 3272,
+    active_bytes_per_token: 6.1e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 22000,
+  },
+  "tpu-v6e-8": {
+    arch: "tpu",
+    cc_dram_bw_gbps: 7360,
+    active_bytes_per_token: 6.1e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 22000,
+  },
+  tpu: {
+    arch: "tpu",
+    cc_dram_bw_gbps: 3272,
+    active_bytes_per_token: 6.1e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 22000,
+  },
+  "l4-24gb": {
+    arch: "l4",
+    cc_dram_bw_gbps: 300,
+    active_bytes_per_token: 1.26e9,
+    min_decode_bw_pct: 60.0,
+    pp4096_floor_tps: 8000,
+  },
+};
+
+export function resolveRooflineSpec(hardwareSku = "h100-sxm-80gb-cc") {
+  const key = String(hardwareSku || "h100-sxm-80gb-cc").toLowerCase();
+  if (SILICON_ROOFLINE_SPECS[key]) return SILICON_ROOFLINE_SPECS[key];
+  if (key.includes("pro-6000") || key.includes("pro6000") || key.includes("g4")) {
+    return SILICON_ROOFLINE_SPECS["rtx-pro-6000-96gb-sev"];
+  }
+  if (key.includes("v6e")) return SILICON_ROOFLINE_SPECS["tpu-v6e-8"];
+  if (key.includes("tpu") || key.includes("v5")) return SILICON_ROOFLINE_SPECS["tpu-v5litepod-8"];
+  if (key.includes("l4")) return SILICON_ROOFLINE_SPECS["l4-24gb"];
+  return SILICON_ROOFLINE_SPECS["h100-sxm-80gb-cc"];
+}
+
+export async function runRooflineProbe(baseUrl) {
+  const salt = `roofline-pp4096-${crypto.randomUUID().slice(0, 12)}`;
+  const res = await streamChatRequest(
+    baseUrl,
+    {
+      messages: [
+        { role: "system", content: "Psionic RC-12 cold pp4096 + T=1 silicon roofline verification probe." },
+        { role: "user", content: "Verify cold prefill and single-stream decode bandwidth. ".repeat(128) },
+      ],
+      max_tokens: 64,
+      temperature: 0.0,
+      simulated_isl_tokens: 4096,
+      simulated_cached_tokens: 0,
+    },
+    { "X-Psionic-Cache-Salt": salt },
+  );
+  if (!res.ok) {
+    return {
+      ok: false,
+      error: res.error || "roofline_probe_failed",
+      pp4096_prefill_tps: 0,
+      t1_decode_tps: 0,
+      ttft_ms: 0,
+    };
+  }
+  return {
+    ok: true,
+    pp4096_prefill_tps: Number(res.prefillTps.toFixed(2)),
+    t1_decode_tps: Number(res.decodeTps.toFixed(2)),
+    ttft_ms: Number(res.ttftMs.toFixed(3)),
+  };
+}
+
+export function evaluateRooflineGates(receiptOrNode, overrides = {}) {
+  const sku = overrides.hardwareSku || receiptOrNode?.hardware_sku || "h100-sxm-80gb-cc";
+  const spec = resolveRooflineSpec(sku);
+  const ccDramBwGbps = Number(
+    overrides.ccDramBwGbps ?? receiptOrNode?.cc_dram_bw_gbps ?? spec.cc_dram_bw_gbps,
+  );
+  const activeBytesPerToken = Number(
+    overrides.activeBytesPerToken ??
+      receiptOrNode?.active_bytes_per_token ??
+      spec.active_bytes_per_token,
+  );
+  const minDecodeBwPct = Number(overrides.minDecodeBwPct ?? spec.min_decode_bw_pct ?? 60.0);
+  const pp4096FloorTps = Number(overrides.pp4096FloorTps ?? spec.pp4096_floor_tps);
+
+  const profA = receiptOrNode?.profiles?.find?.((p) => p.profile === "A");
+  const profAC1 = profA?.concurrency_sweep?.find?.((s) => s.concurrency === 1);
+  const maxProfilePrefill = Array.isArray(receiptOrNode?.profiles)
+    ? Math.max(0, ...receiptOrNode.profiles.map((p) => Number(p.aggregate_prefill_tps || 0)))
+    : 0;
+
+  const t1DecodeTps = Number(
+    overrides.t1DecodeTps ??
+      receiptOrNode?.roofline_probe?.t1_decode_tps ??
+      receiptOrNode?.t1_decode_tps ??
+      profAC1?.aggregate_out_tps ??
+      profA?.mean_stream_decode_tps ??
+      0,
+  );
+
+  const pp4096PrefillTps = Number(
+    overrides.pp4096PrefillTps ??
+      receiptOrNode?.roofline_probe?.pp4096_prefill_tps ??
+      receiptOrNode?.pp4096_prefill_tps ??
+      receiptOrNode?.sustained_prefill_tps ??
+      maxProfilePrefill ??
+      0,
+  );
+
+  const explicitBwPct =
+    overrides.decodeBwPct ??
+    receiptOrNode?.dram_bw_utilization_pct ??
+    receiptOrNode?.server_health?.dram_bw_utilization_pct ??
+    receiptOrNode?.prometheus_metrics_delta?.psionic_dram_bw_utilization_pct;
+
+  const achievedDramBwGbps =
+    explicitBwPct !== undefined && Number.isFinite(Number(explicitBwPct))
+      ? Number(((Number(explicitBwPct) / 100) * ccDramBwGbps).toFixed(2))
+      : Number(((activeBytesPerToken * t1DecodeTps) / 1e9).toFixed(2));
+
+  const decodeBwPct =
+    explicitBwPct !== undefined && Number.isFinite(Number(explicitBwPct))
+      ? Number(Number(explicitBwPct).toFixed(2))
+      : ccDramBwGbps > 0
+        ? Number(((achievedDramBwGbps / ccDramBwGbps) * 100).toFixed(2))
+        : 0;
+
+  const decodeBwPass = decodeBwPct >= minDecodeBwPct;
+  const prefillPass = pp4096PrefillTps >= pp4096FloorTps;
+  const failures = [];
+  if (!decodeBwPass) {
+    failures.push(
+      `T=1 DRAM bandwidth ${decodeBwPct.toFixed(2)}% (${achievedDramBwGbps} GB/s of ${ccDramBwGbps} GB/s) < ${minDecodeBwPct.toFixed(1)}% floor`,
+    );
+  }
+  if (!prefillPass) {
+    failures.push(
+      `pp4096 cold prefill ${pp4096PrefillTps.toFixed(1)} tok/s < ${pp4096FloorTps} tok/s (${spec.arch} floor)`,
+    );
+  }
+
+  return {
+    hardware_sku: sku,
+    arch: spec.arch,
+    cc_dram_bw_gbps: ccDramBwGbps,
+    active_bytes_per_token: activeBytesPerToken,
+    t1_decode_tps: Number(t1DecodeTps.toFixed(2)),
+    achieved_dram_bw_gbps: achievedDramBwGbps,
+    decode_bw_pct: decodeBwPct,
+    min_decode_bw_pct: minDecodeBwPct,
+    decode_bw_pass: decodeBwPass,
+    pp4096_prefill_tps: Number(pp4096PrefillTps.toFixed(2)),
+    pp4096_floor_tps: pp4096FloorTps,
+    pp4096_prefill_pass: prefillPass,
+    overall_pass: decodeBwPass && prefillPass,
+    failures,
+  };
+}
+
 export function renderBenchMarkdown(receipt) {
   const lines = [
     "# Psionic 5-Profile Benchmark Receipt (`psionic-bench`)",
@@ -526,6 +718,17 @@ export function renderBenchMarkdown(receipt) {
       `| **${p.profile}** — ${p.description} | \`${p.requests_ok}/${p.requests_failed}\` | \`${p.aggregate_out_tps}\` | \`${p.cached_tokens_pct}%\` | \`${p.ttft_ms.p50}\` / \`${p.ttft_ms.p95}\` | \`${p.itl_ms.p50}\` / \`${p.itl_ms.p99}\` | \`${p.e2e_ms.p50}\` / \`${p.e2e_ms.p99}\` |`,
     );
   }
+  if (receipt.roofline_gate) {
+    const rg = receipt.roofline_gate;
+    lines.push(
+      "",
+      "## Silicon Roofline Gate (`--assert-roofline`)",
+      "",
+      `- **Status:** \`${rg.overall_pass ? "PASS" : "FAIL"}\` (\`${rg.arch}\` / \`${rg.hardware_sku}\`)`,
+      `- **\`T=1\` CC DRAM Bandwidth:** \`${rg.decode_bw_pct}%\` (\`${rg.achieved_dram_bw_gbps} / ${rg.cc_dram_bw_gbps} GB/s\` @ \`${rg.t1_decode_tps} tok/s\`, floor \`>= ${rg.min_decode_bw_pct}%\`) -> \`${rg.decode_bw_pass ? "PASS" : "FAIL"}\``,
+      `- **\`pp4096\` Cold Prefill:** \`${rg.pp4096_prefill_tps} tok/s\` (floor \`>= ${rg.pp4096_floor_tps} tok/s\`) -> \`${rg.pp4096_prefill_pass ? "PASS" : "FAIL"}\``,
+    );
+  }
   lines.push("");
   return lines.join("\n");
 }
@@ -540,6 +743,9 @@ export async function runPsionicBench(options) {
     replayJsonl = "",
     outJsonPath = "",
     outMdPath = "",
+    assertRoofline = false,
+    includeRooflineProbe = false,
+    rooflineOverrides = {},
   } = options;
 
   if (options.zdrCustomerTraffic) {
@@ -572,6 +778,9 @@ export async function runPsionicBench(options) {
     profiles.push(await runReplayTrace(baseUrl, replayJsonl));
   }
 
+  const rooflineProbe =
+    assertRoofline || includeRooflineProbe ? await runRooflineProbe(baseUrl) : null;
+
   const metricsAfter = await safeGetMetrics(baseUrl);
   const metricsDelta = {};
   for (const [k, v] of Object.entries(metricsAfter)) {
@@ -589,8 +798,13 @@ export async function runPsionicBench(options) {
     scale,
     server_health: serverHealth,
     profiles,
+    ...(rooflineProbe ? { roofline_probe: rooflineProbe } : {}),
     prometheus_metrics_delta: metricsDelta,
   };
+  receipt.roofline_gate = evaluateRooflineGates(receipt, {
+    hardwareSku,
+    ...rooflineOverrides,
+  });
 
   const markdown = renderBenchMarkdown(receipt);
   if (outJsonPath) {
@@ -600,6 +814,13 @@ export async function runPsionicBench(options) {
   if (outMdPath) {
     fs.mkdirSync(path.dirname(outMdPath), { recursive: true });
     fs.writeFileSync(outMdPath, markdown);
+  }
+  if (assertRoofline && !receipt.roofline_gate.overall_pass) {
+    const err = new Error(
+      `Silicon roofline gate failed for ${hardwareSku}: ${receipt.roofline_gate.failures.join("; ")}`,
+    );
+    err.receipt = receipt;
+    throw err;
   }
   return { receipt, markdown };
 }
@@ -625,39 +846,57 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const args = parseCliArgs(process.argv.slice(2));
   if (!args.url) {
     console.error(
-      "Usage: psionic-bench.mjs --url <http://host:port> [--profile all|A,B,C,D,E] [--scale standard|quick] [--sku <sku>] [--replay-opencode <file.jsonl>] [--out-json <file>] [--out-md <file>]",
+      "Usage: psionic-bench.mjs --url <http://host:port> [--profile all|A,B,C,D,E] [--scale standard|quick] [--sku <sku>] [--assert-roofline] [--cc-dram-bw-gbps <N>] [--active-bytes-per-tok <N>] [--replay-opencode <file.jsonl>] [--out-json <file>] [--out-md <file>]",
     );
     process.exit(2);
   }
-  const { receipt } = await runPsionicBench({
-    baseUrl: String(args.url),
-    profile: String(args.profile || "all"),
-    scale: String(args.scale || "standard"),
-    seed: Number(args.seed || 42),
-    hardwareSku: String(args.sku || "h100-sxm-80gb-cc"),
-    replayJsonl: args["replay-opencode"] ? String(args["replay-opencode"]) : "",
-    zdrCustomerTraffic: Boolean(args["zdr-customer-traffic"]),
-    outJsonPath: args["out-json"] ? String(args["out-json"]) : "",
-    outMdPath: args["out-md"] ? String(args["out-md"]) : "",
-  });
-  console.log(
-    JSON.stringify(
-      {
-        report_kind: receipt.report_kind,
-        version: receipt.version,
-        hardware_sku: receipt.hardware_sku,
-        profiles: receipt.profiles.map((p) => ({
-          profile: p.profile,
-          ok: p.requests_ok,
-          fail: p.requests_failed,
-          out_tps: p.aggregate_out_tps,
-          cache_hit_pct: p.cached_tokens_pct,
-          ttft_p50_ms: p.ttft_ms.p50,
-          itl_p99_ms: p.itl_ms.p99,
-        })),
-      },
-      null,
-      2,
-    ),
-  );
+  try {
+    const rooflineOverrides = {};
+    if (args["cc-dram-bw-gbps"] !== undefined) {
+      rooflineOverrides.ccDramBwGbps = Number(args["cc-dram-bw-gbps"]);
+    }
+    if (args["active-bytes-per-tok"] !== undefined) {
+      rooflineOverrides.activeBytesPerToken = Number(args["active-bytes-per-tok"]);
+    }
+    if (args["min-decode-bw-pct"] !== undefined) {
+      rooflineOverrides.minDecodeBwPct = Number(args["min-decode-bw-pct"]);
+    }
+    const { receipt } = await runPsionicBench({
+      baseUrl: String(args.url),
+      profile: String(args.profile || "all"),
+      scale: String(args.scale || "standard"),
+      seed: Number(args.seed || 42),
+      hardwareSku: String(args.sku || "h100-sxm-80gb-cc"),
+      replayJsonl: args["replay-opencode"] ? String(args["replay-opencode"]) : "",
+      zdrCustomerTraffic: Boolean(args["zdr-customer-traffic"]),
+      outJsonPath: args["out-json"] ? String(args["out-json"]) : "",
+      outMdPath: args["out-md"] ? String(args["out-md"]) : "",
+      assertRoofline: Boolean(args["assert-roofline"]),
+      rooflineOverrides,
+    });
+    console.log(
+      JSON.stringify(
+        {
+          report_kind: receipt.report_kind,
+          version: receipt.version,
+          hardware_sku: receipt.hardware_sku,
+          roofline_gate: receipt.roofline_gate,
+          profiles: receipt.profiles.map((p) => ({
+            profile: p.profile,
+            ok: p.requests_ok,
+            fail: p.requests_failed,
+            out_tps: p.aggregate_out_tps,
+            cache_hit_pct: p.cached_tokens_pct,
+            ttft_p50_ms: p.ttft_ms.p50,
+            itl_p99_ms: p.itl_ms.p99,
+          })),
+        },
+        null,
+        2,
+      ),
+    );
+  } catch (err) {
+    console.error(String(err?.message || err));
+    process.exit(1);
+  }
 }

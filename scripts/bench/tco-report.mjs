@@ -10,6 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { evaluateRooflineGates } from "./psionic-bench.mjs";
 
 export const HARDWARE_SKUS = {
   "h100-sxm-80gb-cc": {
@@ -76,6 +77,14 @@ export function computeNodeUnitEconomics(entry) {
   const itlP99Ms = Number(entry.itl_p99_ms ?? 0);
   const slaTtftPass = ttftP95Ms <= Number(entry.sla_max_ttft_p95_ms ?? 2000);
   const slaItlPass = itlP99Ms <= Number(entry.sla_max_itl_p99_ms ?? 35);
+  const roofline = evaluateRooflineGates({
+    hardware_sku: entry.hardware_sku,
+    t1_decode_tps: entry.t1_decode_tps ?? entry.sustained_output_tps,
+    pp4096_prefill_tps: entry.pp4096_prefill_tps ?? entry.sustained_prefill_tps,
+    dram_bw_utilization_pct: entry.dram_bw_utilization_pct,
+    cc_dram_bw_gbps: entry.cc_dram_bw_gbps,
+    active_bytes_per_token: entry.active_bytes_per_token,
+  });
 
   return {
     node_id: entry.node_id || entry.hardware_sku,
@@ -106,6 +115,7 @@ export function computeNodeUnitEconomics(entry) {
       itl_pass: slaItlPass,
       overall_pass: slaTtftPass && slaItlPass,
     },
+    roofline,
   };
 }
 
@@ -147,7 +157,7 @@ export function evaluateScaleGates(fleetWindow) {
   };
 }
 
-export function generateTcoReport({ benchReceipts = [], fleetSummary = null } = {}) {
+export function generateTcoReport({ benchReceipts = [], fleetSummary = null, assertRoofline = false } = {}) {
   const nodeEntries = [];
 
   for (const r of benchReceipts) {
@@ -162,11 +172,15 @@ export function generateTcoReport({ benchReceipts = [], fleetSummary = null } = 
       ...(r.profiles || []).map((p) => Number(p.aggregate_prefill_tps || 0)),
       peakOut * 6,
     );
+    const rg = r.roofline_gate || evaluateRooflineGates(r);
     nodeEntries.push({
       node_id: r.node_id || r.target_url || r.hardware_sku,
       hardware_sku: r.hardware_sku || "h100-sxm-80gb-cc",
       sustained_output_tps: peakOut,
       sustained_prefill_tps: peakPrefill,
+      t1_decode_tps: rg.t1_decode_tps,
+      pp4096_prefill_tps: rg.pp4096_prefill_tps,
+      dram_bw_utilization_pct: rg.decode_bw_pct,
       weekly_utilization: r.weekly_utilization ?? 0.45,
       m2_training_offset_usd: r.m2_training_offset_usd ?? 0,
       ttft_p95_ms: Number(profB?.ttft_ms?.p95 ?? profE?.ttft_ms?.p95 ?? 450),
@@ -188,6 +202,18 @@ export function generateTcoReport({ benchReceipts = [], fleetSummary = null } = 
     billedCreditsUsd > 0 ? Number((((billedCreditsUsd - totalNetSpendUsd) / billedCreditsUsd) * 100).toFixed(2)) : 0;
 
   const scaleGates = evaluateScaleGates(fleetSummary?.scale_window || {});
+  const failedRooflineNodes = leaderboard
+    .filter((row) => !row.roofline.overall_pass)
+    .map((row) => ({
+      node_id: row.node_id,
+      hardware_sku: row.hardware_sku,
+      failures: row.roofline.failures,
+    }));
+  const rooflineGates = {
+    all_pass: failedRooflineNodes.length === 0,
+    failed_count: failedRooflineNodes.length,
+    failed_nodes: failedRooflineNodes,
+  };
 
   const report = {
     report_kind: "weekly-inference-tco-report",
@@ -204,6 +230,7 @@ export function generateTcoReport({ benchReceipts = [], fleetSummary = null } = 
     },
     leaderboard,
     scale_gates: scaleGates,
+    roofline_gates: rooflineGates,
   };
 
   const mdLines = [
@@ -233,7 +260,27 @@ export function generateTcoReport({ benchReceipts = [], fleetSummary = null } = 
     `- **Conditional \`xPyD\` Disaggregation:** \`${scaleGates.xpyd_disaggregation.status}\``,
     `- **\`G4\` Networked KV Tier:** \`${scaleGates.g4_networked_kv.status}\``,
     "",
+    "## 3. Silicon Roofline Floor Gates (`--assert-roofline`)",
+    "",
+    "| Node / SKU | Arch | `T=1` DRAM BW (`>= 60%` CC) | `pp4096` Prefill (`tok/s` / Floor) | Roofline Gate |",
+    "|---|---|---:|---:|---|",
   );
+  for (const row of leaderboard) {
+    const rg = row.roofline;
+    mdLines.push(
+      `| \`${row.node_id}\` (${row.hardware_sku}) | \`${rg.arch}\` | \`${rg.decode_bw_pct}%\` (\`${rg.achieved_dram_bw_gbps}/${rg.cc_dram_bw_gbps} GB/s\`) | \`${rg.pp4096_prefill_tps}\` / \`${rg.pp4096_floor_tps}\` | \`${rg.overall_pass ? "PASS" : "FAIL"}\` |`,
+    );
+  }
+  mdLines.push("");
+
+  if (assertRoofline && !rooflineGates.all_pass) {
+    const detail = failedRooflineNodes
+      .map((n) => `${n.node_id} (${n.hardware_sku}): ${n.failures.join("; ")}`)
+      .join(" | ");
+    const err = new Error(`TCO report silicon roofline gate failed: ${detail}`);
+    err.report = report;
+    throw err;
+  }
 
   return { report, markdown: mdLines.join("\n") };
 }
@@ -321,14 +368,23 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       ? buildVerified20261211FleetSummary()
       : null;
 
-  const { report, markdown } = generateTcoReport({ benchReceipts, fleetSummary });
-  if (args["out-json"]) {
-    fs.mkdirSync(path.dirname(String(args["out-json"])), { recursive: true });
-    fs.writeFileSync(String(args["out-json"]), `${JSON.stringify(report, null, 2)}\n`);
+  try {
+    const { report, markdown } = generateTcoReport({
+      benchReceipts,
+      fleetSummary,
+      assertRoofline: Boolean(args["assert-roofline"]),
+    });
+    if (args["out-json"]) {
+      fs.mkdirSync(path.dirname(String(args["out-json"])), { recursive: true });
+      fs.writeFileSync(String(args["out-json"]), `${JSON.stringify(report, null, 2)}\n`);
+    }
+    if (args["out-md"]) {
+      fs.mkdirSync(path.dirname(String(args["out-md"])), { recursive: true });
+      fs.writeFileSync(String(args["out-md"]), markdown);
+    }
+    console.log(markdown);
+  } catch (err) {
+    console.error(String(err?.message || err));
+    process.exit(1);
   }
-  if (args["out-md"]) {
-    fs.mkdirSync(path.dirname(String(args["out-md"])), { recursive: true });
-    fs.writeFileSync(String(args["out-md"]), markdown);
-  }
-  console.log(markdown);
 }
