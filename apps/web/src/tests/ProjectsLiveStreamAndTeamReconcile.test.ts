@@ -262,4 +262,108 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
         }
       })
   )
+
+  it.effect(
+    "Home -> Projects ignores stale localStorage teamId and demo session teamId, keeping Personal dropdown clickable",
+    () =>
+      Effect.gen(function*() {
+        const staleTeamId = "17df8a3c-46cd-4826-bee2-51ad977ebea2"
+        writeWorkspaceContextHint({
+          activeTeamId: staleTeamId,
+          activeProjectId: null,
+          activeEnvId: null,
+          accountId: "acct_chris"
+        })
+        const usageTeamIds: Array<string | null | undefined> = []
+        let demoStreamOpened = false
+        const testLayer = Layer.mergeAll(
+          Router.memory({ routes: AppRoute, url: "/" }),
+          TestHost.layer(),
+          SessionCommandsNoop,
+          SessionStream.toLayer(({ sessionId }) => {
+            if (sessionId === "demo") demoStreamOpened = true
+            return Stream.succeed({
+              sessionId,
+              seq: 1,
+              status: "ready" as const,
+              activeTurn: 0,
+              title: "Stale demo",
+              cwd: "/workspace",
+              model: "agent-q/agent-q",
+              teamId: staleTeamId,
+              messages: [],
+              pendingPermit: null,
+              todos: [],
+              stats: null,
+              lastError: null,
+              workerPid: null
+            })
+          }),
+          WorkspaceQueriesSsr,
+          AuthStatusQuery.toLayer(() =>
+            Effect.succeed({
+              checked: true,
+              authenticated: true,
+              signedIn: true,
+              isAdmin: false,
+              authRequired: false,
+              workosEnabled: true,
+              accountId: "acct_chris",
+              label: "Christopher David",
+              email: "chris@openagents.com",
+              githubConnected: false,
+              githubNeedsReauth: false,
+              githubLogin: null,
+              githubScopes: []
+            })
+          ),
+          TeamsQuery.toLayer(() => Effect.succeed({ teams: [], confirmed: true })),
+          EnvironmentsQuery.toLayer(() => Effect.succeed({ environments: [] })),
+          AccountBalancesQuery.toLayer(() =>
+            Stream.concat(Stream.succeed({ balance: null }), Stream.never)
+          ),
+          ProjectsQuery.toLayer(() =>
+            Stream.concat(Stream.succeed({ projects: [], confirmed: true }), Stream.never)
+          ),
+          UsageSummaryQuery.toLayer(({ teamId }) => {
+            usageTeamIds.push(teamId)
+            return Effect.succeed({
+              updatedAtMs: 0,
+              source: "cloud",
+              todayTokens: 0,
+              todayInputTokens: 0,
+              todayOutputTokens: 0,
+              todayCachedTokens: 0,
+              todayReasoningTokens: 0,
+              todayUsdMicros: 0,
+              monthUsdMicros: 0,
+              lifetimeTokens: 0,
+              lifetimeInputTokens: 0,
+              lifetimeOutputTokens: 0,
+              lifetimeCachedTokens: 0,
+              lifetimeReasoningTokens: 0,
+              lifetimeUsdMicros: 0,
+              activeRuns: 0,
+              balanceMicros: 0,
+              balanceUsd: 0,
+              creditsMicros: 0,
+              paidMsat: 0
+            })
+          })
+        )
+        yield* Effect.gen(function*() {
+          const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+          yield* TestClock.adjust("200 millis")
+          // Clickable Personal dropdown stays visible on Home (never collapses to bare logo)
+          yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText("Personal")
+
+          yield* play.click(Locator.text("Projects"))
+          yield* TestClock.adjust("200 millis")
+          // Never opened demo SessionStream on /projects and never sent staleTeamId to usage
+          expect(demoStreamOpened).toBe(false)
+          expect(usageTeamIds).not.toContain(staleTeamId)
+          yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText("Personal")
+        }).pipe(Effect.provide(testLayer))
+      })
+  )
 })

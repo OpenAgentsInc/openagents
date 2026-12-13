@@ -1323,7 +1323,15 @@ export const App = AppSpec.make({
     const authResult = h.queries.auth
     const authStatus = AsyncResult.isSuccess(authResult) ? authResult.value : null
 
-    const verifiedTeamId = verifiedTeamIdForQueries(model)
+    const rawVerifiedTeamId = verifiedTeamIdForQueries(model)
+    const preTeamsResult = h.queries.teams
+    const verifiedTeamId =
+      rawVerifiedTeamId !== null &&
+      AsyncResult.isSuccess(preTeamsResult) &&
+      preTeamsResult.value.confirmed !== false &&
+      !preTeamsResult.value.teams.some((t) => t.id === rawVerifiedTeamId)
+        ? null
+        : rawVerifiedTeamId
     const earlyRouteView = renderEarlyPublicOrAuthRoute(h, model, {
       isDesktop,
       isMobileNative,

@@ -797,7 +797,7 @@ export const AppSpec = Html.component({
       query: SessionStream,
       dropPrevious: true,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route)
+        isChatRoute(model.route)
           ? { sessionId: model.sessionId }
           : undefined,
       onChange: (result) => {
@@ -888,7 +888,7 @@ export const AppSpec = Html.component({
     usage: {
       query: UsageSummaryQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route)
+        isChatRoute(model.route) || isTeamDocsRoute(model.route)
           ? {
               refresh: invalidationToken(model.invalidations, "balance"),
               teamId: verifiedTeamIdForQueries(model)

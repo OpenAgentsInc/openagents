@@ -986,9 +986,16 @@ export const DashboardPage = Html.component({
     const teams = AsyncResult.isSuccess(teamsResult)
       ? teamsResult.value.teams.map((t) => ({ id: t.id, label: t.name }))
       : []
-    const activeTeamId = model.localTeamTouched
+    const rawActiveTeamId = model.localTeamTouched
       ? model.localTeamId
       : (props.activeTeamId ?? null)
+    const activeTeamId =
+      rawActiveTeamId !== null &&
+      AsyncResult.isSuccess(teamsResult) &&
+      teamsResult.value.confirmed !== false &&
+      !teams.some((t) => t.id === rawActiveTeamId)
+        ? null
+        : rawActiveTeamId
 
     const teamSwitcher = SidebarTeamSwitcher(h, {
       key: "dashboard-team-switcher",

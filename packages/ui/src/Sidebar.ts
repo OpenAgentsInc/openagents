@@ -1138,7 +1138,7 @@ const TEAM_PERSONAL_VALUE = "team-personal"
 
 export const SidebarTeamSwitcher = <Msg>(h: Html.H<Msg>, options: SidebarTeamSwitcherOptions<Msg>) => {
   const active = options.teams.find((team) => team.id === options.activeTeamId) ?? null
-  const unresolved = options.loading === true || (options.activeTeamId !== null && active === null)
+  const unresolved = options.loading === true
   if (unresolved) {
     return h.span
       .key(options.key)

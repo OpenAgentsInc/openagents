@@ -21,7 +21,8 @@ import {
   defineAppUpdateHandlers,
   FALLBACK_ENVIRONMENTS,
   findLastAssistantMessage,
-  invalidateQueryDomains
+  invalidateQueryDomains,
+  isChatRoute
 } from "./AppTypes.ts"
 
 export const voiceEventsSubscription = Subscription.make(
@@ -304,11 +305,20 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
     // Lock active team context to the requested chat's owning team so navigating directly
     // to another team's chat URL automatically switches teams (and environments/projects/sidebar)
     // instead of rendering a cross-team chat under the wrong team.
+    // Never hijack activeTeamId from non-chat routes (e.g. /projects), from the fallback
+    // "demo" placeholder session, or to a teamId the current user does not belong to.
+    const sessionTeamAccessible =
+      sessionTeamId === null ||
+      (AsyncResult.isSuccess($.queries.teams) &&
+        $.queries.teams.value.teams.some((t) => t.id === sessionTeamId))
     if (
+      isChatRoute($.model.route) &&
+      sessionId !== "demo" &&
       isCurrent &&
       hasExistingThread === true &&
       $.model.unsavedDraftSessionId !== sessionId &&
       sessionTeamId !== undefined &&
+      sessionTeamAccessible &&
       sessionTeamId !== $.model.activeTeamId
     ) {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
@@ -317,6 +327,7 @@ export const voiceUpdateHandlers = defineAppUpdateHandlers({
       nextModel = {
         ...nextModel,
         activeTeamId: sessionTeamId,
+        activeTeamVerified: true,
         activeProjectId: nextProjectId,
         activeEnvId: null,
         invalidations: invalidateQueryDomains(nextModel.invalidations, [
