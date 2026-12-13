@@ -52,6 +52,12 @@ import {
   recordGlobalStatusTokenSample,
   type StatusTokenSampleInput
 } from "./lib/statusTokenRing.ts"
+import {
+  buildFleetBackendsFromEnv,
+  type FleetBackendConfig,
+  type ParsedBackendHealthSnapshot
+} from "./lib/inferenceUpstreamDispatch.ts"
+import { runEnsureFreshFleetHealthEffect } from "./lib/fleetHealthSwr.ts"
 
 export { inferStatusModelFamily, recordGlobalStatusTokenSample, type StatusTokenSampleInput }
 
@@ -909,6 +915,14 @@ export const StatusTelemetryServiceLive = Layer.effect(
       readonly snapshot: StatusSnapshot
     } | null>(null)
 
+    // In-process SWR cache for live HTTP /health probes of env-configured cloud backends
+    const envBackends: ReadonlyArray<FleetBackendConfig> = buildFleetBackendsFromEnv(process.env)
+    const envBackendHealthById = new Map<
+      string,
+      { readonly snapshot: ParsedBackendHealthSnapshot; readonly checkedAtMs: number }
+    >()
+    let envHydratedFromConvex = false
+
     const isDevFixtureEnabled = (): boolean => isLocalDevFixtureAllowed(process.env)
 
     const collectLiveSnapshot = (
@@ -1052,30 +1066,91 @@ export const StatusTelemetryServiceLive = Layer.effect(
           )
         }
 
-        // Plane 1 & Plane 2: Cloud Fleet Backends from Convex `fleetBackendHealth`
+        // Probe env-configured cloud backends via bounded 15s SWR (1.5s timeout) so live mode
+        // reflects real H100 / Blackwell / TPU servers even without a separate health worker.
+        if (envBackends.length > 0 && typeof fetch === "function") {
+          yield* runEnsureFreshFleetHealthEffect({
+            backends: envBackends,
+            getLastCheckMs: (id) => envBackendHealthById.get(id)?.checkedAtMs ?? 0,
+            applySnapshot: (id, snapshot, checkedAtMs) => {
+              envBackendHealthById.set(id, { snapshot, checkedAtMs })
+            },
+            hydratedFromConvex: envHydratedFromConvex,
+            markHydratedFromConvex: () => {
+              envHydratedFromConvex = true
+            },
+            nowMs: () => nowMs,
+            fetchImpl: fetch,
+            opts: {
+              maxStaleMs: 15_000,
+              timeoutMs: 1_500,
+              convexAdmin: convex
+            }
+          }).pipe(Effect.catch(() => Effect.succeed(0)))
+        }
+
+        // Plane 1 & Plane 2: Merge Convex `fleetBackendHealth` with live SWR env-backend probes
+        const mergedBackendRows = new Map<string, ConvexFleetBackendHealthRow>()
+        for (const row of fleetHealthRows) {
+          mergedBackendRows.set(row.backendId, row)
+        }
+        for (const backend of envBackends) {
+          const probed = envBackendHealthById.get(backend.id)
+          const existing = mergedBackendRows.get(backend.id)
+          if (probed && (!existing || probed.checkedAtMs >= existing.checkedAtMs)) {
+            mergedBackendRows.set(backend.id, {
+              backendId: backend.id,
+              healthy: probed.snapshot.healthy,
+              activeSlots: probed.snapshot.activeSlots ?? 0,
+              maxSlots: probed.snapshot.maxSlots ?? backend.maxSlots,
+              queueDepth: probed.snapshot.queueDepth ?? 0,
+              p95TtftMs: probed.snapshot.p95TtftMs,
+              wakingFromBackfill: probed.snapshot.wakingFromBackfill,
+              asiaServeReady: probed.snapshot.asiaServeReady,
+              warmLoras: probed.snapshot.warmLoras,
+              modelFamily: probed.snapshot.modelFamily ?? backend.modelFamily,
+              checkedAtMs: probed.checkedAtMs
+            })
+          }
+        }
+
         let plane1Ord = 0
         let plane2Ord = 0
-        for (const row of fleetHealthRows) {
+        for (const row of mergedBackendRows.values()) {
+          const envMatch = envBackends.find((b) => b.id === row.backendId)
           const meta = classifyBackendPlaneAndHardware(row.backendId)
-          const ordinal = meta.plane === 2 ? ++plane2Ord : ++plane1Ord
+          const plane: MeshComputePlane =
+            envMatch?.tier === "tpu_us" || envMatch?.tier === "tpu_asia"
+              ? 2
+              : envMatch?.tier === "tee_gpu"
+                ? 1
+                : meta.plane
+          const hardwareClass =
+            envMatch?.gpuProfile === "g4-sev"
+              ? "RTX PRO 6000 CC"
+              : envMatch?.gpuProfile === "h100-tdx"
+                ? "H100 SXM5 CC"
+                : meta.hardwareClass
+          const rawRegion = envMatch?.zone ?? meta.rawRegion
+          const ordinal = plane === 2 ? ++plane2Ord : ++plane1Ord
           const fresh = nowMs - row.checkedAtMs <= STATUS_THRESHOLDS.FLEET_BACKEND_STALE_MS
           if (row.checkedAtMs < oldestHeartbeatMs) oldestHeartbeatMs = row.checkedAtMs
 
           devices.push(
             sanitizeStatusNodeForPublic({
-              plane: meta.plane,
+              plane,
               ordinal,
               archetype: "cloud",
-              hardwareClass: meta.hardwareClass,
-              rawRegion: meta.rawRegion,
+              hardwareClass,
+              rawRegion,
               privacyTier: meta.privacyTier,
-              atLevel: meta.plane === 1 ? 4 : 3,
-              modelFamily: mapRawModelFamily(row.modelFamily),
+              atLevel: plane === 1 ? 4 : 3,
+              modelFamily: mapRawModelFamily(row.modelFamily ?? envMatch?.modelFamily),
               warmLoraCount: row.warmLoras?.length ?? 0,
               online: fresh && row.healthy,
               healthy: row.healthy,
               activeSlots: row.activeSlots ?? 0,
-              maxSlots: row.maxSlots ?? meta.defaultMaxSlots,
+              maxSlots: row.maxSlots ?? envMatch?.maxSlots ?? meta.defaultMaxSlots,
               queueDepth: row.queueDepth ?? 0,
               totalTps: 0,
               prefillTps: 0,

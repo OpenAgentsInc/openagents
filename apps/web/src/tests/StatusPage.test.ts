@@ -202,8 +202,29 @@ const makeTestSnapshot = (): StatusSnapshot => {
 
 describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
   it("records live token throughput across API and products without fabricating devices", async () => {
-    const prevFixture = process.env["OA_DEV_SEED_FIXTURE"]
-    delete process.env["OA_DEV_SEED_FIXTURE"]
+    const savedEnv: Record<string, string | undefined> = {}
+    const envKeys = [
+      "OA_DEV_SEED_FIXTURE",
+      "OA_CONFIDENTIAL_QWEN4_URL",
+      "OA_CONFIDENTIAL_QWEN4_URLS",
+      "OA_INKLING_MINI_URL",
+      "OA_INKLING_MINI_URLS",
+      "PSIONIC_INKLING_MINI_URL",
+      "PSIONIC_INKLING_MINI_URLS",
+      "OA_INKLING_BASE_URL",
+      "OA_INKLING_BASE_URLS",
+      "PSIONIC_INKLING_BASE_URL",
+      "PSIONIC_INKLING_BASE_URLS",
+      "PSIONIC_INKLING_FLEET_REPLICAS",
+      "OA_TPU_US_URL",
+      "OA_TPU_US_URLS",
+      "OA_TPU_ASIA_URL",
+      "OA_TPU_ASIA_URLS"
+    ]
+    for (const key of envKeys) {
+      savedEnv[key] = process.env[key]
+      delete process.env[key]
+    }
     try {
       const result = await Effect.runPromise(
         Effect.gen(function* () {
@@ -235,7 +256,10 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
       expect(json).not.toContain("sats")
       expect(json).not.toContain("bitcoin")
     } finally {
-      if (prevFixture !== undefined) process.env["OA_DEV_SEED_FIXTURE"] = prevFixture
+      for (const [key, val] of Object.entries(savedEnv)) {
+        if (val !== undefined) process.env[key] = val
+        else delete process.env[key]
+      }
     }
   })
 
