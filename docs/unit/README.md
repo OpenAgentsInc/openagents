@@ -2,13 +2,14 @@
 
 Reference documentation tracking OpenAgents' relationship to [Unit](https://github.com/samuelmtimbo/unit) (`@_unit/unit`, MIT License, Copyright 2021 UNIT IO, Inc), cloned locally as a **read-only reference repository** at `~/work/projects/repos/unit`.
 
-## Canonical Audit
+## Canonical Audit & Implementation Plan
 
 - **[2026-12-13-unit-integration-audit.md](2026-12-13-unit-integration-audit.md)** — Full historical & current-codebase audit covering:
   - Cloned upstream snapshot (`samuelmtimbo/unit` @ `d3d96fca`, `v1.0.144`)
   - Complete commit-history archaeology across all five eras (Dec 2023 pre-Unit `AgentGraph` → Dec 2025 Effuse Visual Language → Jun–Jul 2026 `Arbiter` / `@openagentsinc/arbiter-effect` & Sarah Blueprint Map → Oct 2026 Rust/GPUI `AgentGraph` → Dec 2026 unified Effect v4 / Darklit v2 workspace)
   - Audit of every relevant graph, 3D, workflow, subagent, mesh, and RSI asset currently on `main`
   - Synthesis, enduring invariants, and ranked integration targets for the current Effect v4 + `@effect/ui` stack
+- **[2026-12-13-unit-dataflow-ui-plan.md](2026-12-13-unit-dataflow-ui-plan.md)** — Unified implementation plan (Epic [#14695](https://github.com/OpenAgentsInc/openagents/issues/14695), issues [#14696](https://github.com/OpenAgentsInc/openagents/issues/14696)–[#14699](https://github.com/OpenAgentsInc/openagents/issues/14699)) for porting Unit-inspired `DataflowGraph` primitives into `@openagentsinc/ui` and unifying `/status` ([#14690](https://github.com/OpenAgentsInc/openagents/issues/14690)), `/swarm`, `/mesh`, and workflow/routine graph surfaces.
 
 ## Prior Audits Preserved in Git History
 
