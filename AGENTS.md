@@ -63,6 +63,16 @@ The repository was reset in the Nuke (`0b401561a0`, 2026-10-27); never restore o
 
 ## Build, Test & Iteration Speed
 
+- **Booting `apps/web` locally with WorkOS login (`http://localhost:5179`):**
+  - Never boot bare `vp dev` on `:5173` for interactive browser testing — without WorkOS credentials `/api/auth/workos/oauth/start` returns `503 WorkOS is not configured`, and WorkOS Staging's registered local OAuth redirect URI is **`http://localhost:5179/api/auth/workos/callback`** (use default loopback `localhost`, never `--host 127.0.0.1`, so macOS IPv6 `::1` resolves `http://localhost:5179` cleanly without exposing LAN interfaces).
+  - In a fresh worktree off `origin/main`, run `pnpm install --prefer-offline && pnpm build:packages`, copy `/Users/christopherdavid/work/openagents/apps/web/.env.local` into `apps/web/.env.local` if missing, load `~/work/.secrets/workos-staging.env` (mapping `WORKOS_CLIENT_ID` and `WORKOS_API_KEY` without ever printing secret values) plus a 32+ byte hex `OA_SESSION_SECRET` and `SSH_CONNECTION=1`, and serve on port `5179`:
+    ```sh
+    (set -a; . ~/work/.secrets/workos-staging.env; [ -f apps/web/.env.local ] && . apps/web/.env.local; set +a; \
+     export WORKOS_CLIENT_ID="$WORKOS_STAGING_CLIENT_ID" WORKOS_API_KEY="$WORKOS_STAGING_API_KEY" \
+       OA_SESSION_SECRET="${OA_SESSION_SECRET:-$(openssl rand -hex 32)}" SSH_CONNECTION=1; \
+     exec pnpm --dir apps/web exec vp dev --port 5179 --strictPort)
+    ```
+  - Always verify `curl -sI "http://localhost:5179/api/auth/workos/oauth/start?provider=GoogleOAuth&next=%2F"` returns `302 Found` before reporting the dev server ready.
 - **Start here for Coax:** [vendor/coax/coax/start-here.md](vendor/coax/coax/start-here.md). Run `./vendor/coax/coax/bin/coax vocab NAME` or `./vendor/coax/coax/bin/coax explain CODE` before guessing on compiler errors. Always invoke `./vendor/coax/coax/bin/coax` (not bare `coax`).
 - **Getting the compiler fast:** `vendor/coax/coax/build.sh` installs the published build from `~/.cache/coax-release` / release bucket / GitHub mirror in seconds. If missing, run `COAX_MUTATION=0 vendor/coax/coax/build.sh` in background.
 - **Fast targeted iteration:** Test only the units you touched (`./vendor/coax/coax/bin/coax test FILE --only SUBSTR`, `./vendor/coax/coax/web/tool.sh suites --only PATH`, `./vendor/coax/coax/bin/coax mutate FILE --changed`). Never rerun whole-model CPU weights as a routine check. Full command list: [docs/REPO-MAP.md](docs/REPO-MAP.md).
