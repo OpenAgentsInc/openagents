@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-12  
 **Status:** Canonical Round-3 Kernel, Graph & Compiler Optimization Specification  
+**Master Tracking Epic:** [`openagents#14686`](https://github.com/OpenAgentsInc/openagents/issues/14686) · **Child Issues:** [`psionic#1244`–`#1254`](https://github.com/OpenAgentsInc/psionic/issues/1244), [`openagents#14685`](https://github.com/OpenAgentsInc/openagents/issues/14685)  
 **Predecessor Program:** [Round-2 Inference Engineering Strategy (`IE-01`–`IE-20`)](./2026-12-11-inference-engineering-psionic-strategy.md) (`19 / 20` shipped; [`psionic#1236`](https://github.com/OpenAgentsInc/psionic/issues/1236) finishing on H100)  
 **Audited Codebase Ground Truth:**
 - `OpenAgentsInc/psionic` `origin/main` (`d4fdb351`, Dec 12, 2026): `psionic/platform/qwen4-cuda.c`, `psionic/platform/qwen4-cuda-build.sh`, `psionic/lib/qwen4/{kernels-cuda,kernels-sm90-fp8,kernels-sm120-nvfp4,dflash}.coax`, `psionic/lib/tpu/qwen4-serve-graph.coax`, `psionic/platform/qwen4-tpu-serve.cc`, and `psionic/platform/qwen4-metal.c`
@@ -111,7 +112,7 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
 
 ### Wave R3.1 (Days 1–4): Immediate `2.5×–4.5×` GPU Prefill & Decode Unlocks (Zero Model Retraining)
 
-#### `RC-01` — Chunkwise Parallel `WY` Gated DeltaNet Tensor-Core Kernel + `4K–8K` Idle Prefill Chunks (`psionic`)
+#### `RC-01` ([`psionic#1244`](https://github.com/OpenAgentsInc/psionic/issues/1244)) — Chunkwise Parallel `WY` Gated DeltaNet Tensor-Core Kernel + `4K–8K` Idle Prefill Chunks (`psionic`)
 - **Target Bottleneck:** Bottleneck #1 (`wy_chunks = 0` & `Q4K_GDN_SCAN_WARP4` serial loop across `30` GDN layers).
 - **Engineering Changes:**
   1. Implement zero-spill `sm_90a` (`wgmma.mma_async` FP8/BF16) and `sm_120a` (`mma.sync` MXFP8/BF16) **Chunkwise Parallel Gated DeltaNet (`B_chunk = 64`, Yang et al. ICLR 2025 `WY` UT-transform)** in `psionic/lib/qwen4/kernels-cuda.coax` & `qwen4-cuda-build.sh`:
@@ -120,7 +121,7 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
   2. Raise `cb_live_adaptive_chunk(n_dec == 0)` in `serve-batch.coax` / `qwen4-serve.c` from `1,024 -> 4,096` (up to `8,192` on H100/PRO 6000 when `active_decode_slots == 0`, shrinking instantly back to `128..256` the millisecond a decode slot enters!). At `T = 4,096`, `256`-expert grouped-MoE tiles jump from `32 -> 128` tokens/expert (`m64n128k32` `wgmma` sweet spot!).
 - **Expected Gain:** Cold prefill jumps **`3,992 -> 22,000–32,000+ tok/s` on H100 (`5.5×–8×`)** and **`3,115 -> 16,000–25,000+ tok/s` on RTX PRO 6000 (`5×–7.5×`)**; `32K` uncached TTFT drops from **`11.7 s -> ~1.1 s`**.
 
-#### `RC-02` — Register-Hoisted `uint4` Small-Batch GEMV, Fused ActQuant/HC Epilogues & Shared-as-Expert-`#256` (`psionic`)
+#### `RC-02` ([`psionic#1245`](https://github.com/OpenAgentsInc/psionic/issues/1245)) — Register-Hoisted `uint4` Small-Batch GEMV, Fused ActQuant/HC Epilogues & Shared-as-Expert-`#256` (`psionic`)
 - **Target Bottleneck:** Bottleneck #3 (`q4_sm90_fp8_gemv_small` outer-loop weight reload + `524` launches/step).
 - **Engineering Changes:**
   1. **Rewrite `q4_sm90_fp8_gemv_small` & `q4_sm90_fp8_moe_{gu,dn}_small`:** Move `for (int tk = 0; tk < T; tk++)` **inside** the register dot-product (`T <= 8`, matching `sm_120a`), widen weight/activation loads from `uint32_t` (`4 B`) to `uint4` (`16 B` = `16` FP8 weights/lane = `512` cols/warp/iter) with `cp.async` / L2 prefetch, and align accumulation order with `dense_32` so `T = 1..8` greedy parity holds without logit boundary flips.
@@ -129,7 +130,7 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
   4. **Native `FP8` / `NVFP4` `40,960`-Token `dvocab` + L2 Persistence (`cudaAccessPolicyWindow`):** Keep `dvocab` (`40,960 × 2048` = `84 MB` FP8 on H100 / `46 MB` NVFP4 pinned in PRO 6000's `128 MB` L2) active for `T = 1..8` (`temperature == 0` or `top_k <= 64`), falling back to full `248K` `LMHead` only when a draft token misses `dvocab`.
 - **Expected Gain:** Collapses per-step launches from **`524 -> ~115`**, lifting unspeculated `T = 1` decode **`118.8 -> 280–340 tok/s` on H100 (`2.4×–2.9×`)** and **`153.3 -> 350–430 tok/s` on RTX PRO 6000 (`2.3×–2.8×`)**, while cutting `T = 2..8` speculative verify time by **`> 2.5×`**.
 
-#### `RC-03` — True Vectorized Multi-Slot Batched `GDN` (`BF16` State) + Paged Split-KV `FA3`/`FA4` Decode (`psionic`)
+#### `RC-03` ([`psionic#1246`](https://github.com/OpenAgentsInc/psionic/issues/1246)) — True Vectorized Multi-Slot Batched `GDN` (`BF16` State) + Paged Split-KV `FA3`/`FA4` Decode (`psionic`)
 - **Target Bottleneck:** Bottleneck #2 (`for (j = 0; j < n_slots; j++)` per-slot fork-join loops in `qwen4_step_slots`).
 - **Engineering Changes:**
   1. **Delete `q4_fork_slots` / `q4_join_slots` in `qwen4_step_slots`:** Replace per-slot C loops across all `30` GDN layers and `10` QSA layers with **true 2D batched kernels**:
@@ -143,13 +144,13 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
 
 ### Wave R3.2 (Days 4–8): Persistent Megakernels, Zero-Host `DFlash2` Speculation v2 & Native FP8/NVFP4 Checkpoints
 
-#### `RC-04` — Persistent Warp-Specialized Grouped-MoE (`DeepGEMM` Scheduler + Hopper TMA Multicast + CUDA Graph Conditional Nodes)
+#### `RC-04` ([`psionic#1247`](https://github.com/OpenAgentsInc/psionic/issues/1247)) — Persistent Warp-Specialized Grouped-MoE (`DeepGEMM` Scheduler + Hopper TMA Multicast + CUDA Graph Conditional Nodes)
 - **Engineering Changes:**
   1. Upgrade `q4_sm90_fp8_moe_{gu,dn}` and `q4_sm120_nvfp4_moe_{gu,dn}` from static `item = blockIdx.x` (`max_possible_tiles` with early-exit empty blocks) to a **Persistent `132`-CTA (H100) / `188`-CTA (PRO 6000) Tile Scheduler** pulling non-empty `(expert_id, m_tile, n_tile)` work items from `d_mma_tiles` via atomic tile counter + **2-CTA Hopper TMA cluster multicast** (`cp.async.bulk.tensor.3d.shared::cluster ... mcast_mask`) so shared expert/input tiles load from HBM once per 2-SM cluster.
   2. Enable `QWEN4_SM120_PDL=1` (`griddepcontrol.launch_dependents` / `.wait`) across the newly fused `RC-02`/`RC-03` single-stream layer chain on Blackwell (and Hopper `sm_90a`, which also supports PDL in CUDA 12.x!), overlapping `moe_dn` tail reductions of layer `L` with `GDN/QSA` `QKV` prologue loads of layer `L + 1`.
   3. Use CUDA 12.8 **Device-Side Graph Conditional `WHILE` Nodes (`cudaGraphConditionalHandleCreate`)** for multi-step `MTP` / `DFlash2` draft loops so draft + verify + state commit execute inside **one single host launch per `4–8` generated tokens** (`0` PCIe launch latency between draft and verify).
 
-#### `RC-05` — Hybrid `AST N-Gram + FP8/NVFP4 DFlash2 (B=8..12)` Speculation v2 & GPU-Resident Gumbel-Max Sampling
+#### `RC-05` ([`psionic#1248`](https://github.com/OpenAgentsInc/psionic/issues/1248)) — Hybrid `AST N-Gram + FP8/NVFP4 DFlash2 (B=8..12)` Speculation v2 & GPU-Resident Gumbel-Max Sampling
 - **Target Bottleneck:** Bottleneck #4 (`~6.98 ms` `Q8S` draft + `+7.06 ms` host stochastic rejection sync + unaligned drafter).
 - **Engineering Changes:**
   1. Complete [`psionic#1236`](https://github.com/OpenAgentsInc/psionic/issues/1236) on-policy `v15_L11_24` `DFlash2` distillation (`tau = 4.6–5.4` on Agent Q coding & chat) AND quantize `DFlash2`'s 5-layer parallel block drafter (`754 MiB` BF16) to native **`sm_90a` FP8 `wgmma` / `sm_120a` NVFP4** — dropping fixed 5-layer parallel draft time from **`6.98 ms -> ~1.35 ms` (`5.1×` faster)**!
@@ -158,7 +159,7 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
   4. Run the full live **Confidential RTX PRO 6000 Blackwell (`g4-standard-48`)** speculation benchmark sweep (preempted on Spot during `R4-L1`).
 - **Expected Gain:** Pushes `C = 1` coding-agent decode to **`550–780+ tok/s` on H100** (`2.2×–3.1×` over today's `245–256 tok/s`) and **`950–1,450+ tok/s` on RTX PRO 6000 Blackwell** (`3.7×–5.6×` over today's `257.4 tok/s`), at both `temp = 0.0` AND `temp = 0.6`!
 
-#### `RC-06` — Direct `BF16 -> FP8 / MXFP8 / NVFP4` Calibration, Pre-Swizzled Safetensors & Production `:8093` Default Cutover
+#### `RC-06` ([`psionic#1249`](https://github.com/OpenAgentsInc/psionic/issues/1249)) — Direct `BF16 -> FP8 / MXFP8 / NVFP4` Calibration, Pre-Swizzled Safetensors & Production `:8093` Default Cutover
 - **Target Bottleneck:** Bottleneck #6 (double-quantized `Q4_K_M -> FP8/NVFP4` load-time repacking + `QWEN4_SM90_FP8` off by default on `:8093`).
 - **Engineering Changes:**
   1. Build `psionic-quantize-safetensors` exporting direct **`BF16 + v15_L11_24` (or R13 `7/7` champion) -> (a) Hopper `FP8 E4M3FN` (`1x128` scales, `SWIZZLE_64B` TMA layout) and (b) Blackwell `MXFP8-dense + NVFP4-MoE`** with clean-room STEM activation-calibrated `ModelOpt` scales (`0` eval 6-gram overlap) + PQ-signed `psionic-tensor-manifest-v1` digests staged in regional GCS mirrors.
@@ -168,7 +169,7 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
 
 ### Wave R3.3 (Week 2): `2×–10×` Cloud TPU Roofline Closure (`v5litepod-8`, `v6e-8` & `tpu7x`)
 
-#### `RC-07` — Cloud TPU Token-Compacted Ragged/Bucketed MoE (`32×` MXU FLOP Reduction) + 2-Stage Tournament `@q4s_head`
+#### `RC-07` ([`psionic#1250`](https://github.com/OpenAgentsInc/psionic/issues/1250)) — Cloud TPU Token-Compacted Ragged/Bucketed MoE (`32×` MXU FLOP Reduction) + 2-Stage Tournament `@q4s_head`
 - **Target Bottleneck:** Bottleneck #5 (`@q4s_moe` `qwen4-serve-graph.coax:545` multiplying all `N` tokens against all `32` local experts + `stablehlo.sort` over `[N, 31040]` logits).
 - **Engineering Changes:**
   1. **Replace Dense `[N, D]` Masked Expert Loop with Fixed-Capacity Token Gather (`[EL, Cap, D]` Batched `dot_general` or XLA `ragged_dot`):**
@@ -177,7 +178,7 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
   2. **Replace `[N, 31040]` `stablehlo.sort` in `@q4s_head` (`qwen4-serve-graph.coax:665`)** with a 2-stage tiled reshape `[N, 242, 128]` `reduce(max)` + top-`128` gather (`25×` faster head epilogue).
 - **Expected Gain:** Lifts `B = 128..256` aggregate decode **`1,920 -> 4,500–6,000+ tok/s` on `oa-serve-us` (`$1.64 -> ~$0.52–$0.70 / 1M`!)** and **`3,239 -> 8,500–12,000+ tok/s` on `oa-serve-asia` (`$2.22 -> ~$0.60–$0.85 / 1M`!)**.
 
-#### `RC-08` — Cloud TPU Chunkwise `WY` GDN Prefill, Trillium `v6e` Native `INT4`/`FP8` MXU MoE & TPU `DFlash2 B=8`
+#### `RC-08` ([`psionic#1251`](https://github.com/OpenAgentsInc/psionic/issues/1251)) — Cloud TPU Chunkwise `WY` GDN Prefill, Trillium `v6e` Native `INT4`/`FP8` MXU MoE & TPU `DFlash2 B=8`
 - **Engineering Changes:**
   1. **Emit Chunkwise Parallel `WY` Gated DeltaNet (`B_chunk = 64` `stablehlo.dot_general`)** inside `q4s_emit_gdn_fn` (`is_prefill == true`) in `qwen4-serve-graph.coax` + raise TPU idle prefill chunk `T = 128 -> 1,024..2,048`.
   2. **Native `s4` (`INT4` channel/group-128) & `f8E4M3FN` MoE Weights on `v6e-8` (`--weight-quant moe-int4 | fp8`):** Halves routed MoE HBM footprint on `oa-serve-asia` (`5.26 -> 2.85 GiB/chip`), doubling memory-bound `B = 1..16` TPU decode speed and freeing `+19 GiB` slice HBM for larger `G1` KV rings (`B = 256`).
@@ -188,24 +189,24 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
 
 ### Wave R3.4 (Weeks 2–3): Apple Metal 4 Megagraph, `Inkling-2` L2-Pinned Loop MoE & Two-Batch Overlap (`TBO`)
 
-#### `RC-09` — Apple Metal 4 Single-ICB Megagraph, `simdgroup_matrix` `WY` GDN & Metal `DFlash2 B=8` + AST N-Gram (`psionic`)
+#### `RC-09` ([`psionic#1252`](https://github.com/OpenAgentsInc/psionic/issues/1252)) — Apple Metal 4 Single-ICB Megagraph, `simdgroup_matrix` `WY` GDN & Metal `DFlash2 B=8` + AST N-Gram (`psionic`)
 - **Target Bottleneck:** Bottleneck #7 (`M5 Max` running at `~85 tok/s` = `~19%` of unified memory BW).
 - **Engineering Changes:**
   1. Encode the entire 40-layer `Qwen4` decode / `B=8` verify step into **one Metal 4 Indirect Command Buffer (`MTLIndirectCommandBuffer`) / Compute Pass with intra-pass `memoryBarrierWithScope:MTLBarrierScopeBuffers`** (`0` CPU command-encoder transitions across 40 layers!).
   2. Port `RC-01` Chunkwise `WY` GDN (`simdgroup_multiply_accumulate` `8×8` BF16/FP32), `IE-11` (`0.010 µs` AST N-gram + `<tool_call>`/`<exec_call>` scaffold skip), and `RC-05` (`DFlash2 B=8` + `512`-bit `simd_ballot` MoE dedup + `64 MB` SLC-friendly `Q8_0`/`FP8` `dvocab`) into `qwen4-metal.c`.
 - **Expected Gain:** Local Desktop `M5 Max` (`128 GB`) jumps from **`~62 -> 170–210 tok/s` (`T = 1`)**, **`~85 -> 380–580+ tok/s` (`C = 1` coding spec — `4.5×–6.8×` faster local coding!)**, and **`~1,100 -> 5,500–8,500+ tok/s` cold prefill**.
 
-#### `RC-10` — `Inkling-2-Mini` (`26.4B` `loop=[6..18)×3`) L2-Pinned `NVFP4` Core + Confidence-Gated `varloop` + `dspark` (`psionic`)
+#### `RC-10` ([`psionic#1253`](https://github.com/OpenAgentsInc/psionic/issues/1253)) — `Inkling-2-Mini` (`26.4B` `loop=[6..18)×3`) L2-Pinned `NVFP4` Core + Confidence-Gated `varloop` + `dspark` (`psionic`)
 - **Unique Architectural Multiplier:** Because `Inkling-2-Mini` loops the **same `12` physical layers (`L6..L17`) `3` times** (`36` of `48` effective layers!), its `12` looped dense `QKV+O` weights total **`~88 MB` in `MXFP8` (`~44 MB` in `NVFP4`)** — fitting **100% inside the RTX PRO 6000's `128 MB` L2 cache (`cudaAccessPolicyWindow`, `hitRatio = 1.0`, `~4.5 TB/s` L2 BW vs `1.8 TB/s` GDDR7!)** across all 3 loop iterations!
 - Pair L2 residency with **entropy/margin-gated `varloop` early-exit (`2` loops instead of `3` on deterministic syntax/boilerplate tokens, verified lossless under `dspark` / target verifier)** + `IE-11` AST N-gram + bundled `dspark` parallel drafting.
 - **Expected Gain:** Lifts `Inkling-2-Mini` single-stream coding throughput to **`550–950+ tok/s` on RTX PRO 6000** and **`240–380+ tok/s` on Apple M5 Max**.
 
-#### `RC-11` — Dual-Stream Ping-Pong Two-Batch Overlap (`TBO` / `NanoFlow`) & Lock-Free Async SSE Detokenizer (`psionic`)
+#### `RC-11` ([`psionic#1254`](https://github.com/OpenAgentsInc/psionic/issues/1254)) — Dual-Stream Ping-Pong Two-Batch Overlap (`TBO` / `NanoFlow`) & Lock-Free Async SSE Detokenizer (`psionic`)
 - **Why:** Even after `RC-03` vectorizes `B = 32..96` decode, each layer alternates between **memory-bandwidth-heavy attention/GDN state scans** and **Tensor-Core-heavy grouped-MoE GEMMs**.
 - **Design (DeepSeek-V3 / NanoFlow Single-GPU TBO Pattern):** At `B >= 32`, split the active batch into two micro-batches `MB_0` (`B/2`) and `MB_1` (`B/2`) on two priority CUDA streams (`stream_a`, `stream_b`) synchronized via lightweight GPU `cudaEventRecord`/`Wait`: overlap `MB_0`'s memory-bound `FA3/FA4` / `GDN` state scan with `MB_1`'s compute-bound `wgmma`/`mma` grouped-MoE, keeping **both HBM3/GDDR7 controllers and Tensor Cores simultaneously `> 75%` busy**; decouple SSE UTF-8 detokenization + socket writes onto a lock-free ring buffer thread so `q4_batch_worker_step` never waits on userspace syscalls.
 - **Expected Gain:** Adds a final **`+18%–28%` throughput multiplier at `B = 32..96`** (`1,550+ tok/s` H100, `1,400+ tok/s` PRO 6000).
 
-#### `RC-12` — Multimodal `FP8 + Matryoshka` Embeddings (`W4.3.4`), Standing `g4-sev` Blackwell Cutover & Roofline CI Gate (`openagents` + `psionic`)
+#### `RC-12` ([`openagents#14685`](https://github.com/OpenAgentsInc/openagents/issues/14685)) — Multimodal `FP8 + Matryoshka` Embeddings (`W4.3.4`), Standing `g4-sev` Blackwell Cutover & Roofline CI Gate (`openagents` + `psionic`)
 - Close the final un-issued Round-2 `W4.3` items and lock our Round-3 gains permanently in CI:
   1. Ship dedicated zero-Python **Psionic `FP8 + Matryoshka` (`dim ∈ {128, 256, 512, 1024}`, `>= 99%` cosine parity) Embeddings** + `Orpheus-3B`/`CSM-1B` `FP8` backbone kernels for live agent memory RAG and high-throughput repo indexing (`> 50,000 tok/s` on a single `$0.70/hr` L4 or `g4` slice).
   2. Stand up at least **1 persistent `g4-standard-48` (`$2.55/hr` RTX PRO 6000 Blackwell `96 GB` SEV+CC)** alongside `oa-conf-h100-us-2` in `oa-fleet-router` once `RC-01..RC-06` land — delivering **`~1,000+ tok/s` confidential `--zdr` coding decode at `~$0.55/1M` tokens (`12×` cheaper than our Dec 10 `$6.57/1M` baseline!)**.
@@ -213,15 +214,31 @@ Every bottleneck below was verified directly in `OpenAgentsInc/psionic` `origin/
 
 ---
 
-## 4. Zero-Collision Parallel Execution Matrix (Ready to Task as 4 Independent Lanes)
+## 4. Zero-Collision Parallel Execution Schedule (`RC-01`–`RC-12` · Master Epic [`openagents#14686`](https://github.com/OpenAgentsInc/openagents/issues/14686))
 
-Just like Waves `R1`–`R5`, Wave **R3.1 + R3.3 + R3.4** splits cleanly across **4 zero-overlap parallel lanes** (`0` shared files, `0` shared accelerators):
+All 12 Round-3 issues decompose cleanly into **3 dependency-gated waves of 4 zero-overlap parallel lanes** (`0` shared write files within a wave, `0` shared accelerators):
 
-| Lane | Scope (`RC` IDs) | Exclusive File Ownership (`psionic`) | Exclusive Hardware Lock | Immediate Speedup Unlocked |
+### Batch A — Immediate 4-Way Parallel Launch (Zero Conflict With Active `#1236` on H100 or `R13` on `oa-serve-asia`!)
+
+| Lane | Issue(s) | Exclusive File Ownership | Hardware Lock | Speedup Unlocked |
 |---|---|---|---|---|
-| **Lane R6-L1 (CUDA Prefill + Batched Decode)** | **`RC-01` + `RC-03`** | `psionic/lib/qwen4/kernels-cuda.coax` (`WY` GDN + batched GDN/QSA), `psionic/platform/qwen4-cuda.c` (`qwen4_eval_chunk` GDN + `qwen4_step_slots`), `qwen4-serve.c` (`prefill_chunk`) | **`oa-conf-h100-us-2`** *(after `#1236` finishes)* | **Prefill `4K -> 25K+ tok/s` (`6×`); `B=32..64` `309 -> 1,200+ tok/s` (`4×`)** |
-| **Lane R6-L2 (Blackwell/Hopper Small-Batch Fusion, Persistent MoE & Spec v2)** | **`RC-02` + `RC-04` + `RC-05` + `RC-06`** | `psionic/lib/qwen4/{kernels-sm90-fp8,kernels-sm120-nvfp4}.coax`, `psionic/platform/qwen4-cuda-build.sh`, `psionic/platform/psionic-dflash2.c`, `psionic/tools/psionic-quantize-safetensors.c` | **Dedicated `g4-standard-48` (`RTX PRO 6000`)** -> then H100 canary | **`T=1` `153 -> 390 tok/s`; `C=1` coding spec `257 -> 1,050–1,450+ tok/s` (`4×–5.6×`)** |
-| **Lane R6-L3 (Cloud TPU Ragged MoE + `WY` Prefill + `INT4`/`FP8` + TPU `DFlash2`)** | **`RC-07` + `RC-08`** | `psionic/lib/tpu/qwen4-serve-graph.coax`, `psionic/platform/qwen4-tpu-serve.cc` | **`oa-serve-us` (`v5e-8`) + `oa-serve-asia` (`v6e-8`)** | **TPU prefill `4.9K -> 50K+ tok/s` (`10×`); `B=128` `3.2K -> 9K+ tok/s` (`$0.65/1M`); `B=1` `306 -> 750+ tok/s`** |
-| **Lane R6-L4 (Apple Metal 4 Single-ICB Megagraph + `Inkling-2` L2 `varloop`)** | **`RC-09` + `RC-10`** | `psionic/platform/qwen4-metal.c`, `psionic/platform/inkling-{metal,cuda}.c` | **Local Apple M5 Max (`128 GB`)** (`port 19801`) | **M5 Max coding `85 -> 380–580+ tok/s` (`5×`); `Inkling-2-Mini` `85 -> 300+` Metal / `700+` CUDA** |
+| **A-L1** | **`RC-09`** ([`psionic#1252`](https://github.com/OpenAgentsInc/psionic/issues/1252)) | `psionic/platform/qwen4-metal.c` + Metal shaders | **Local Apple M5 Max** (`port 19801`) | **M5 Max `85 -> 380–580+ tok/s` coding (`5×`), `5K+` prefill** |
+| **A-L2** | **`RC-10`** ([`psionic#1253`](https://github.com/OpenAgentsInc/psionic/issues/1253)) | `psionic/platform/inkling-{cuda,cuda-build.sh,metal,serve}.*`, `psionic/lib/inkling/*` | **Dedicated `g4-standard-48` (`RTX PRO 6000`)** + M5 Max (`port 19811`) | **`Inkling-2-Mini` `550–950+ tok/s` Blackwell, `240–380+` Metal** |
+| **A-L3** | **`RC-06` Phase 1** ([`psionic#1249`](https://github.com/OpenAgentsInc/psionic/issues/1249)) | `psionic/tools/psionic-quantize-safetensors.c`, `psionic/lib/{fp8,mxfp4}.coax` (`0` `qwen4-cuda.c` edits in Phase 1) | CPU / `g4` export worker + GCS mirrors | **Direct `BF16 -> FP8/NVFP4` (`KL < 0.004 nats`, `0s` repack)** |
+| **A-L4** | **`RC-12` Core** ([`openagents#14685`](https://github.com/OpenAgentsInc/openagents/issues/14685)) | `psionic/platform/csm-serve.c`, `psionic-embed-serve`, `openagents` `/v1/embeddings` + `psionic-bench.mjs --assert-roofline` | Loopback + L4/G4 slice (`port 19821`) | **`FP8 + Matryoshka` `>= 50K tok/s` embeddings + `2×` WS voice + CI roofline floor** |
 
-*(Wave R3.4 capstone items `RC-11` TBO ping-pong streams and `RC-12` `FP8+Matryoshka` embeddings + Roofline CI gate follow immediately after `R6-L1` and `R6-L2` merge.)*
+### Batch B — Core CUDA + Cloud TPU Roofline Blitz (Starts Immediately After `#1236` & `R13` Release H100 / `oa-serve-asia`)
+
+| Lane | Issue(s) | Exclusive File Ownership | Hardware Lock | Speedup Unlocked |
+|---|---|---|---|---|
+| **B-L1** | **`RC-01` + `RC-03`** ([`psionic#1244`](https://github.com/OpenAgentsInc/psionic/issues/1244), [`#1246`](https://github.com/OpenAgentsInc/psionic/issues/1246)) | `psionic/lib/qwen4/{gdn-wy,kernels-cuda}.coax`, `psionic/lib/serve-batch.coax`, `psionic/platform/{qwen4-cuda.c,qwen4-serve.c}` | **`oa-conf-h100-us-2` (H100)** | **Prefill `4K -> 22K–32K+ tok/s` (`6×`); `B=32..64` `309 -> 1,050–1,550+ tok/s` (`4×`)** |
+| **B-L2** | **`RC-02`** ([`psionic#1245`](https://github.com/OpenAgentsInc/psionic/issues/1245)) | `psionic/lib/qwen4/{kernels-sm90-fp8,kernels-sm120-nvfp4}.coax`, `psionic/platform/qwen4-cuda-build.sh` *(pure kernel/PTX layer; wires host call flags after `B-L1` or via clean trait boundary)* | **Dedicated `g4-standard-48` (`RTX PRO 6000`)** | **`524 -> ~115` launches/step; `T=1` `119 -> 280+` H100 & `153 -> 350–430` PRO 6000** |
+| **B-L3** | **`RC-07`** ([`psionic#1250`](https://github.com/OpenAgentsInc/psionic/issues/1250)) | `psionic/lib/tpu/{qwen4-serve-graph,qwen4-serve-policy}.coax`, `psionic/platform/qwen4-tpu-serve.cc` | **`oa-serve-us` (`v5e-8`) + `oa-serve-asia` (`v6e-8`)** | **TPU `B=128` `1.92K -> 4.5K+` US (`$0.65/1M`) & `3.24K -> 8.5K+` Asia (`$0.80/1M`)** |
+
+### Batch C — Apex Megakernels, Speculation v2, TPU `WY`/`INT4`/`DFlash2` & `TBO` Capstone
+
+| Lane | Issue(s) | Exclusive File Ownership | Hardware Lock | Speedup Unlocked |
+|---|---|---|---|---|
+| **C-L1** | **`RC-04` + `RC-11`** ([`psionic#1247`](https://github.com/OpenAgentsInc/psionic/issues/1247), [`#1254`](https://github.com/OpenAgentsInc/psionic/issues/1254)) | Persistent MoE + `PDL` + conditional graphs + 2-stream `TBO` in `qwen4-cuda.c` / `qwen4-serve.c` + `RC-06` `:8093` cutover | **`oa-conf-h100-us-2` (H100)** | **`1,350–1,550+ tok/s` H100 (`~$0.94/1M`) + native `FP8` default on `:8093`** |
+| **C-L2** | **`RC-05`** ([`psionic#1248`](https://github.com/OpenAgentsInc/psionic/issues/1248)) | `psionic/platform/psionic-dflash2.c`, `psionic/lib/qwen4/dflash.coax` (`FP8`/`NVFP4` drafter + GPU Philox + `N-gram -> DFlash2` seed) + `RC-12` standing `g4-sev` cutover | **Dedicated `g4-standard-48` (`RTX PRO 6000`)** | **`C=1` coding spec `550–780+ tok/s` H100 & `950–1,450+ tok/s` Blackwell** |
+| **C-L3** | **`RC-08`** ([`psionic#1251`](https://github.com/OpenAgentsInc/psionic/issues/1251)) | `qwen4-serve-graph.coax` (`WY` GDN + `moe-int4`/`fp8` + TPU `DFlash2 B=8`) | **`oa-serve-us` + `oa-serve-asia`** | **TPU prefill `24K–50K+ tok/s` (`10×`); `B=1` `580–1,050 tok/s`** |
