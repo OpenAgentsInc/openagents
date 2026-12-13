@@ -3,19 +3,33 @@ import { FetchHttpClient, HttpClient } from "effect/http"
 import type {
   ConnectorAccessMode,
   ConnectorMountRecord,
+  ConnectorScope,
   ScopedOAuthProviderKind
 } from "@openagentsinc/shared/scoped-connectors.ts"
+import { ConvexAdminClient, resolveConvexAdminEnv } from "../../ConvexAdminClient.ts"
 import {
   buildProviderVaultKeyRingFromEnv,
   type ProviderVaultKeyRing
 } from "../../ProviderVaultCrypto.ts"
 import type { CredentialPlacement } from "../CredentialPlacement.ts"
 import {
+  makeConvexScopedConnectorBackend,
+  makeMemoryScopedConnectorBackend,
+  type ScopedConnectorBackend,
+  type ScopedConnectorError
+} from "../ScopedConnectorStore.ts"
+import {
   deriveCredentialHandleKey,
   sealAuthInjection,
   sealDeclaredPlacements,
   wrapHttpClientWithSealedCredentials
 } from "../SealedCredentialHandles.ts"
+import {
+  makeOpenApiConnectorPersistence,
+  type OpenApiConnectorSummary,
+  type PatchPersistedOpenApiInput,
+  type PersistCustomOpenApiInput
+} from "./OpenApiConnectorPersistence.ts"
 import {
   compileOpenApiSpec,
   filterOperationsForAccessMode,
@@ -391,7 +405,7 @@ export interface RegisteredCustomOpenApiConnector {
 }
 
 export interface IndexedOpenApiToolDescriptor {
-  readonly kind: "mount" | "custom"
+  readonly kind: "mount" | "custom" | "persisted"
   readonly namespace: string
   readonly path: string
   readonly operation: CompiledOpenApiOperation
@@ -410,14 +424,41 @@ export interface OpenApiConnectorRegistryApi {
     input: CustomOpenApiConnectorInput
   ) => Effect.Effect<RegisteredCustomOpenApiConnector, OpenApiCompileError>
   readonly unregisterCustomConnector: (accountId: string, alias: string) => Effect.Effect<boolean>
+  readonly createPersistedConnector: (
+    input: PersistCustomOpenApiInput
+  ) => Effect.Effect<OpenApiConnectorSummary, ScopedConnectorError>
+  readonly listPersistedConnectors: (params: {
+    readonly callerAccountId: string
+    readonly targetScope: ConnectorScope
+    readonly targetId: string
+  }) => Effect.Effect<ReadonlyArray<OpenApiConnectorSummary>, ScopedConnectorError>
+  readonly getPersistedConnector: (
+    mountId: string
+  ) => Effect.Effect<OpenApiConnectorSummary | null, ScopedConnectorError>
+  readonly patchPersistedConnector: (
+    callerAccountId: string,
+    mountId: string,
+    patch: PatchPersistedOpenApiInput
+  ) => Effect.Effect<OpenApiConnectorSummary, ScopedConnectorError>
+  readonly deletePersistedConnector: (
+    callerAccountId: string,
+    mountId: string
+  ) => Effect.Effect<{ readonly deleted: boolean }, ScopedConnectorError>
   readonly listToolsForContext: (params: {
     readonly accountId: string
     readonly projectId?: string | undefined
+    readonly teamId?: string | undefined
     readonly liveMounts?: ReadonlyArray<ConnectorMountRecord> | undefined
   }) => Effect.Effect<ReadonlyArray<IndexedOpenApiToolDescriptor>>
   readonly invokeCustomTool: (params: {
     readonly accountId: string
     readonly customId: string
+    readonly operationName: string
+    readonly input: Record<string, unknown>
+  }) => Effect.Effect<OpenApiExecutionResult, OpenApiExecutionError>
+  readonly invokePersistedTool: (params: {
+    readonly callerAccountId: string
+    readonly mountId: string
     readonly operationName: string
     readonly input: Record<string, unknown>
   }) => Effect.Effect<OpenApiExecutionResult, OpenApiExecutionError>
@@ -445,10 +486,15 @@ export class OpenApiConnectorRegistry extends Context.Service<
   static readonly make = (options?: {
     readonly httpClient?: HttpClient.HttpClient | undefined
     readonly keyRing?: ProviderVaultKeyRing | undefined
+    readonly backend?: ScopedConnectorBackend | undefined
   }): OpenApiConnectorRegistryApi => {
     const builtinCache = new Map<ScopedOAuthProviderKind, CompiledOpenApiSpec>()
     const customByAccount = new Map<string, Map<string, RegisteredCustomOpenApiConnector>>()
     const resolvedKeyRing = options?.keyRing ?? buildProviderVaultKeyRingFromEnv()
+    const persistence = makeOpenApiConnectorPersistence(
+      options?.backend ?? makeMemoryScopedConnectorBackend(),
+      resolvedKeyRing
+    )
     let cachedHandleKey: CryptoKey | undefined
 
     const getHandleKey = (): Effect.Effect<CryptoKey> =>
@@ -543,7 +589,24 @@ export class OpenApiConnectorRegistry extends Context.Service<
           return bucket.delete(sanitizeOpenApiAlias(alias))
         }),
 
-      listToolsForContext: ({ accountId, projectId, liveMounts }) =>
+      createPersistedConnector: (input) =>
+        persistence.create(input).pipe(Effect.map((h) => h.summary)),
+
+      listPersistedConnectors: ({ callerAccountId, targetScope, targetId }) =>
+        persistence
+          .listForScope(callerAccountId, targetScope, targetId)
+          .pipe(Effect.map((items) => items.map((h) => h.summary))),
+
+      getPersistedConnector: (mountId) =>
+        persistence.getByMountId(mountId).pipe(Effect.map((h) => (h ? h.summary : null))),
+
+      patchPersistedConnector: (callerAccountId, mountId, patch) =>
+        persistence.patch(callerAccountId, mountId, patch).pipe(Effect.map((h) => h.summary)),
+
+      deletePersistedConnector: (callerAccountId, mountId) =>
+        persistence.remove(callerAccountId, mountId),
+
+      listToolsForContext: ({ accountId, projectId, teamId, liveMounts }) =>
         Effect.gen(function*() {
           const out: Array<IndexedOpenApiToolDescriptor> = []
           const usedNamespaces = new Set<string>()
@@ -569,7 +632,30 @@ export class OpenApiConnectorRegistry extends Context.Service<
             usedNamespaces.add(ns)
           }
 
-          // 2. Registered custom OpenAPI connectors for this account (and matching projectId if scoped)
+          // 2. Persisted Custom OpenAPI connectors (Project -> inherited Team -> Personal)
+          const persistedItems = yield* persistence
+            .listEffectiveForContext({ accountId, projectId, teamId })
+            .pipe(Effect.orElseSucceed(() => []))
+          for (const item of persistedItems) {
+            const ns = item.summary.alias
+            const allowedOps = filterOperationsForAccessMode(
+              item.spec.operations,
+              item.mount.accessMode
+            )
+            for (const op of allowedOps) {
+              out.push({
+                kind: "persisted",
+                namespace: ns,
+                path: `${ns}.${op.name}`,
+                operation: op,
+                accessMode: item.mount.accessMode,
+                mountId: item.mount.mountId
+              })
+            }
+            usedNamespaces.add(ns)
+          }
+
+          // 3. In-memory custom OpenAPI connectors for this account (and matching projectId if scoped)
           const bucket = customByAccount.get(accountId)
           if (bucket) {
             for (const custom of bucket.values()) {
@@ -681,6 +767,103 @@ export class OpenApiConnectorRegistry extends Context.Service<
           )
         }),
 
+      invokePersistedTool: ({ callerAccountId, mountId, operationName, input }) =>
+        Effect.gen(function*() {
+          const hydrated = yield* persistence.getByMountId(mountId).pipe(
+            Effect.mapError((err) =>
+              new OpenApiExecutionError({
+                code: "invalid_input",
+                status: err.status,
+                message: err.message,
+                retryable: false
+              })
+            )
+          )
+          if (!hydrated || !hydrated.mount.enabled) {
+            return yield* Effect.fail(
+              new OpenApiExecutionError({
+                code: "invalid_input",
+                status: 404,
+                message: `Persisted OpenAPI connector '${mountId}' not found or disabled.`,
+                retryable: false
+              })
+            )
+          }
+          if (
+            hydrated.mount.visibility === "private" &&
+            hydrated.mount.createdByAccountId !== callerAccountId
+          ) {
+            return yield* Effect.fail(
+              new OpenApiExecutionError({
+                code: "network_refused",
+                status: 403,
+                message: "Forbidden access to private OpenAPI connector.",
+                retryable: false
+              })
+            )
+          }
+          const op = hydrated.spec.operations.find((o) => o.name === operationName)
+          if (!op) {
+            return yield* Effect.fail(
+              new OpenApiExecutionError({
+                code: "invalid_input",
+                status: 404,
+                message: `Operation '${operationName}' not found on connector '${hydrated.summary.alias}'.`,
+                retryable: false,
+                provider: hydrated.summary.alias
+              })
+            )
+          }
+          const secretFields = yield* persistence.resolveSecretFields(hydrated.mount).pipe(
+            Effect.mapError((err) =>
+              new OpenApiExecutionError({
+                code: "oauth_exchange_failed",
+                status: err.status,
+                message: err.message,
+                retryable: false,
+                provider: hydrated.summary.alias
+              })
+            )
+          )
+          return yield* runWithSealedClient(hydrated.config.allowLoopback, (handleKey) =>
+            Effect.gen(function*() {
+              const sealedAuth =
+                hydrated.config.placements.length > 0
+                  ? yield* sealDeclaredPlacements(handleKey, {
+                      connectorId: hydrated.mount.mountId,
+                      connectionId: hydrated.mount.connectionId,
+                      provider: hydrated.summary.alias,
+                      allowedHosts: hydrated.config.allowedHosts,
+                      placements: hydrated.config.placements,
+                      fields: secretFields
+                    }).pipe(
+                      Effect.mapError((err) =>
+                        new OpenApiExecutionError({
+                          code: "network_refused",
+                          status: 403,
+                          message: err.message,
+                          retryable: false,
+                          provider: hydrated.summary.alias
+                        })
+                      )
+                    )
+                  : undefined
+              return yield* executeOpenApiOperation({
+                baseUrl: hydrated.config.baseUrl,
+                operation: op,
+                input,
+                accessMode: hydrated.mount.accessMode,
+                provider: hydrated.summary.alias,
+                parameterDefaults: hydrated.config.parameterDefaults,
+                auth: sealedAuth,
+                extraHeaders: hydrated.config.extraHeaders,
+                allowedHosts: hydrated.config.allowedHosts,
+                allowLoopback: hydrated.config.allowLoopback
+              })
+            })
+          )
+        }),
+
       invokeMountTool: ({
         mount,
         accessToken,
@@ -763,5 +946,16 @@ export class OpenApiConnectorRegistry extends Context.Service<
 
   static readonly layerMemory = Layer.sync(OpenApiConnectorRegistry, () =>
     OpenApiConnectorRegistry.make()
+  )
+
+  static readonly layerFromEnv: Layer.Layer<OpenApiConnectorRegistry> = Layer.sync(
+    OpenApiConnectorRegistry,
+    () => {
+      const convexEnv = resolveConvexAdminEnv()
+      const backend = convexEnv
+        ? makeConvexScopedConnectorBackend(ConvexAdminClient.make(convexEnv))
+        : makeMemoryScopedConnectorBackend()
+      return OpenApiConnectorRegistry.make({ backend })
+    }
   )
 }

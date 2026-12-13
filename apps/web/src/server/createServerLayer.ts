@@ -70,6 +70,7 @@ import { ChatControlToolService } from "./ChatControlToolService.ts"
 import { CompanyAlignmentLoraService } from "./CompanyAlignmentLoraService.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
 import { ScopedConnectorService } from "./connectors/ScopedConnectorService.ts"
+import { OpenApiConnectorRegistry } from "./connectors/openapi/OpenApiConnectorRegistry.ts"
 import { ConversationImportUploadStore } from "./ConversationImportUploadStore.ts"
 import { CreditLedgerService } from "./CreditLedgerService.ts"
 import { EncryptionKeyService } from "./crypto/EncryptionKeyService.ts"
@@ -133,6 +134,7 @@ import { CompanyAlignmentLoraRoutes } from "./routes/companyAlignmentLoraRoutes.
 import { ComposerRoutes } from "./routes/composerRoutes.ts"
 import { ConsumerOAuthRoutes } from "./routes/consumerOAuthRoutes.ts"
 import { ScopedConnectorsRoutes } from "./routes/scopedConnectorsRoutes.ts"
+import { OpenApiConnectorRoutes } from "./routes/openApiConnectorRoutes.ts"
 import { ConversationSyncRoutes } from "./routes/conversationSyncRoutes.ts"
 import { DesktopHostRoutes } from "./routes/desktopHostRoutes.ts"
 import { DiagnosticsRoutes } from "./routes/diagnosticsRoutes.ts"
@@ -359,6 +361,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   )
   const ConsumerOAuthServiceLive = ConsumerOAuthService.layerFromEnv.pipe(Layer.provide(BaseStores))
   const ScopedConnectorServiceLive = ScopedConnectorService.layerFromEnv
+  const OpenApiConnectorRegistryLive = OpenApiConnectorRegistry.layerFromEnv
   const BriefingServiceLive = BriefingService.layerFromEnv.pipe(Layer.provide(BaseStores))
   const AcpRegistryLive = AcpRegistryService.layerFromEnv
   const AgentRuntimeStoreLive = AgentRuntimeStore.layerFromEnv.pipe(
@@ -386,6 +389,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         CoreStoresWithGitHub,
         AgentRuntimeStoreLive,
         ScopedConnectorServiceLive,
+        OpenApiConnectorRegistryLive,
         WorkspaceService.layerFromEnv
       )
     )
@@ -954,6 +958,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     BrowserSessionRoutes,
     ConsumerOAuthRoutes,
     ScopedConnectorsRoutes,
+    OpenApiConnectorRoutes,
     BriefingRoutes,
     NostrIdentityRoutes,
     SourceControlRoutes,

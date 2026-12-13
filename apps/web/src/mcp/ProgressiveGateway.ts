@@ -784,8 +784,9 @@ export class ProgressiveGateway extends Context.Service<
             }
           }
 
-          // 2. Declarative OpenAPI Connectors (live scoped mounts + registered custom specs)
+          // 2. Declarative OpenAPI Connectors (live scoped mounts + persisted & custom specs)
           let liveMounts: ReadonlyArray<import("@openagentsinc/shared/scoped-connectors.ts").ConnectorMountRecord> = []
+          let resolvedTeamId: string | undefined
           if (cleanPid.length > 0) {
             const project =
               teamProjectStoreOpt._tag === "Some"
@@ -793,6 +794,7 @@ export class ProgressiveGateway extends Context.Service<
                     .getProject(account.accountId, cleanPid)
                     .pipe(Effect.orElseSucceed(() => null))
                 : null
+            resolvedTeamId = project?.teamId ?? undefined
             const eff = yield* scopedConnectors
               .resolveEffectiveProjectConnectors({
                 callerAccountId: account.accountId,
@@ -811,6 +813,7 @@ export class ProgressiveGateway extends Context.Service<
             .listToolsForContext({
               accountId: account.accountId,
               ...(cleanPid.length > 0 ? { projectId: cleanPid } : {}),
+              ...(resolvedTeamId ? { teamId: resolvedTeamId } : {}),
               liveMounts
             })
             .pipe(Effect.orElseSucceed(() => []))
@@ -1061,22 +1064,29 @@ export class ProgressiveGateway extends Context.Service<
                     operationName: desc.operation.name,
                     input: argsObj
                   })
-                : scopedConnectors
-                    .resolveMountAuth(
-                      account.accountId,
-                      desc.mountId!,
-                      found.annotations.readOnlyHint ? "read" : "write"
-                    )
-                    .pipe(
-                      Effect.flatMap(({ mount, accessToken }) =>
-                        openApiRegistry.invokeMountTool({
-                          mount,
-                          accessToken,
-                          operationName: desc.operation.name,
-                          input: argsObj
-                        })
+                : desc.kind === "persisted"
+                  ? openApiRegistry.invokePersistedTool({
+                      callerAccountId: account.accountId,
+                      mountId: desc.mountId!,
+                      operationName: desc.operation.name,
+                      input: argsObj
+                    })
+                  : scopedConnectors
+                      .resolveMountAuth(
+                        account.accountId,
+                        desc.mountId!,
+                        found.annotations.readOnlyHint ? "read" : "write"
                       )
-                    )
+                      .pipe(
+                        Effect.flatMap(({ mount, accessToken }) =>
+                          openApiRegistry.invokeMountTool({
+                            mount,
+                            accessToken,
+                            operationName: desc.operation.name,
+                            input: argsObj
+                          })
+                        )
+                      )
             const openApiRes = yield* callEff.pipe(Effect.result)
             if (openApiRes._tag === "Failure") {
               const err = openApiRes.failure
