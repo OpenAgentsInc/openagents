@@ -861,7 +861,8 @@ export const ProjectWorkspacePage = Html.component({
 
     const workspaceResult = h.queries.workspace
     const workspace = AsyncResult.isSuccess(workspaceResult) ? workspaceResult.value.workspace : null
-    const workspaceWaiting = AsyncResult.isWaiting(workspaceResult)
+    const workspaceWaiting =
+      AsyncResult.isWaiting(workspaceResult) && !AsyncResult.isSuccess(workspaceResult)
 
     if (workspace === null) {
       const fallbackContent = workspaceWaiting

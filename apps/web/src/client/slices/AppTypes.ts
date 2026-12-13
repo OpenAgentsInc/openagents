@@ -233,6 +233,7 @@ export const AppModel = Schema.Struct({
   activeEnvId: Schema.NullOr(Schema.String),
   unsavedDraftSessionId: Schema.NullOr(Schema.String),
   activeTeamId: Schema.NullOr(Schema.String),
+  activeTeamVerified: Schema.optional(Schema.Boolean),
   activeProjectId: Schema.NullOr(Schema.String),
   invalidations: QueryInvalidations,
   nowMs: Schema.Number,
@@ -380,6 +381,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   RefreshedEnvironments: { selectId: Schema.optional(Schema.String) },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   RefreshedTeams: { selectTeamId: Schema.optional(Schema.NullOr(Schema.String)) },
+  ReconciledActiveTeam: { validTeamIds: Schema.Array(Schema.String) },
   SelectedProject: {
     projectId: Schema.NullOr(Schema.String),
     defaultEnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
@@ -729,6 +731,7 @@ export const makeInitialAppModel = (route: AppRoute): AppModel => {
     activeEnvId: null,
     unsavedDraftSessionId: null,
     activeTeamId: routeTeamIdOf(route) ?? null,
+    activeTeamVerified: true,
     activeProjectId: route._tag === "ProjectWorkspace" ? route.params.id : null,
     invalidations: INITIAL_QUERY_INVALIDATIONS,
     nowMs: 0,
@@ -836,8 +839,16 @@ export const AppSpec = Html.component({
     teams: {
       query: TeamsQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route) || isSettingsRoute(model.route)
+        isChatWorkspaceRoute(model.route) ||
+        isSettingsRoute(model.route) ||
+        (model.activeTeamId !== null && model.activeTeamVerified !== true)
           ? { refresh: invalidationToken(model.invalidations, "teams") }
+          : undefined,
+      onChange: (result) =>
+        AsyncResult.isSuccess(result) && result.value.confirmed !== false
+          ? AppMessage.ReconciledActiveTeam({
+              validTeamIds: result.value.teams.map((t) => t.id)
+            })
           : undefined
     },
     projects: {
@@ -846,7 +857,7 @@ export const AppSpec = Html.component({
         isChatWorkspaceRoute(model.route)
           ? {
               refresh: invalidationToken(model.invalidations, "projects"),
-              teamId: model.activeTeamId
+              teamId: verifiedTeamIdForQueries(model)
             }
           : undefined
     },
@@ -868,7 +879,7 @@ export const AppSpec = Html.component({
         isChatWorkspaceRoute(model.route) || isSettingsRoute(model.route)
           ? {
               refresh: invalidationToken(model.invalidations, "balance"),
-              teamId: routeTeamIdOf(model.route) ?? model.activeTeamId
+              teamId: verifiedTeamIdForQueries(model)
             }
           : undefined,
       onChange: (result) =>
@@ -880,7 +891,7 @@ export const AppSpec = Html.component({
         isChatWorkspaceRoute(model.route)
           ? {
               refresh: invalidationToken(model.invalidations, "balance"),
-              teamId: routeTeamIdOf(model.route) ?? model.activeTeamId
+              teamId: verifiedTeamIdForQueries(model)
             }
           : undefined
     },
@@ -973,6 +984,20 @@ export type AppUpdateArg<T extends AppMessage["_tag"]> = Parameters<AppUpdateRec
 
 export const routeTeamIdOf = (route: AppRoute): string | undefined =>
   route._tag === "TeamDocs" || route._tag === "TeamDoc" ? route.params.teamId : undefined
+
+/**
+ * Return the active team ID only when it came from the current URL route or
+ * has been confirmed against the user's current `TeamsQuery` membership.
+ * Prevents stale `localStorage` team IDs from triggering `403`s on
+ * `/api/v1/usage/summary`, `/api/v1/billing/balances`, or `/api/projects`.
+ */
+export const verifiedTeamIdForQueries = (
+  model: Pick<AppModel, "route" | "activeTeamId" | "activeTeamVerified">
+): string | null => {
+  const fromRoute = routeTeamIdOf(model.route)
+  if (fromRoute !== undefined) return fromRoute
+  return model.activeTeamVerified === true ? model.activeTeamId : null
+}
 
 export const isTeamContextResolved = (
   model: Pick<AppModel, "route" | "invalidations" | "sessionId" | "unsavedDraftSessionId">,

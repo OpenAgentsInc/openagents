@@ -482,9 +482,7 @@ export const Sidebar = Html.component({
       AsyncResult.isSuccess(convResult) && convResult.value.confirmed !== false
     const isLoadingSessions =
       AsyncResult.isInitial(convResult) ||
-      (allConvs.length === 0 &&
-        !AsyncResult.isFailure(convResult) &&
-        (!convConfirmed || AsyncResult.isWaiting(convResult)))
+      (allConvs.length === 0 && !AsyncResult.isFailure(convResult) && !convConfirmed)
 
     const resolveTitle = (conv: ConversationSummary): string =>
       model.optimisticTitles[conv.id] ?? formatTitle(conv)

@@ -95,7 +95,8 @@ import {
   QueryInvalidations,
   resolveDesiredTeamId,
   routeTeamIdOf,
-  sessionIdFromRoute
+  sessionIdFromRoute,
+  verifiedTeamIdForQueries
 } from "./slices/AppTypes.ts"
 import {
   keybindingAndMruUpdateHandlers,
@@ -474,6 +475,7 @@ export const App = AppSpec.make({
           ...(minted ? { unsavedDraftSessionId: targetSessionId } : {}),
           mruThreadIds: recordMruThread($.model.mruThreadIds, targetSessionId),
           activeTeamId: nextTeamId,
+          ...(teamChanged ? { activeTeamVerified: true } : {}),
           activeProjectId: nextProjectId,
           ...(projectId !== null || teamChanged ? { activeEnvId: null } : {}),
           ...(teamChanged || projectId !== null
@@ -590,6 +592,7 @@ export const App = AppSpec.make({
         announcerLevel: readLocalAnnouncerLevel(),
         keybindingOverrides: overridesRecordToArray(readLocalKeybindingOverrides()),
         activeTeamId: nextTeamId,
+        activeTeamVerified: routeTeamId !== undefined || nextTeamId === null,
         activeProjectId: nextProjectId,
         activeEnvId:
           readSessionEnvHint(nextSessionId) ??
@@ -783,7 +786,7 @@ export const App = AppSpec.make({
     OpenedTeamDocs: ($, { teamId, docId }) => {
       const target = docId !== null ? AppRoute.TeamDoc({ params: { teamId, docId } }) : AppRoute.TeamDocs({ params: { teamId } })
       return $.evolve({
-        route: target, activeTeamId: teamId, teamDocTitle: "", teamDocSync: "idle", teamDocShareOpen: false,
+        route: target, activeTeamId: teamId, activeTeamVerified: true, teamDocTitle: "", teamDocSync: "idle", teamDocShareOpen: false,
         activeExternalSession: null, ...($.model.isMobile ? { sidebarOpen: false } : {})
       }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
     },
@@ -1036,6 +1039,7 @@ export const App = AppSpec.make({
     RequestedSignOut: ($) =>
       $.evolve({
         activeTeamId: null,
+        activeTeamVerified: true,
         activeProjectId: null,
         activeEnvId: null,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
@@ -1106,7 +1110,7 @@ export const App = AppSpec.make({
       const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
       const { patch, nextRoute } = computeTeamSwitchReset($.model, teamId, resolveDesiredTeamId($.model, snap))
       const evolved = $.evolve({
-        activeTeamId: teamId, activeProjectId: null, activeEnvId: null, ...patch,
+        activeTeamId: teamId, activeTeamVerified: true, activeProjectId: null, activeEnvId: null, ...patch,
         invalidations: invalidateQueryDomains($.model.invalidations, ["projects", "sidebar", "balance", "environments"])
       })
       const persistCmd = PersistWorkspaceContextCommand.make({
@@ -1123,6 +1127,7 @@ export const App = AppSpec.make({
       const { patch, nextRoute } = computeTeamSwitchReset($.model, selectTeamId, resolveDesiredTeamId($.model, snap))
       const evolved = $.evolve({
         activeTeamId: selectTeamId,
+        activeTeamVerified: true,
         activeProjectId: null,
         activeEnvId: null,
         ...patch,
@@ -1137,6 +1142,33 @@ export const App = AppSpec.make({
       return nextRoute !== null
         ? evolved.run(persistCmd, Command.map(Router.push(AppRoute, nextRoute), () => Component.noop))
         : evolved.run(persistCmd)
+    },
+    ReconciledActiveTeam: ($, { validTeamIds }) => {
+      const current = $.model.activeTeamId
+      if (current === null || validTeamIds.includes(current)) {
+        return $.model.activeTeamVerified === true
+          ? $.model
+          : $.evolve({ activeTeamVerified: true })
+      }
+      const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      return $.evolve({
+        activeTeamId: null,
+        activeTeamVerified: true,
+        activeProjectId: null,
+        invalidations: invalidateQueryDomains($.model.invalidations, [
+          "projects",
+          "sidebar",
+          "balance",
+          "environments"
+        ])
+      }).run(
+        PersistWorkspaceContextCommand.make({
+          activeTeamId: null,
+          activeProjectId: null,
+          activeEnvId: $.model.activeEnvId,
+          accountId: auth?.accountId ?? auth?.email ?? null
+        })
+      )
     },
     SelectedProject: ($, { projectId, defaultEnvironmentId, defaultModel }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
@@ -1291,12 +1323,14 @@ export const App = AppSpec.make({
     const authResult = h.queries.auth
     const authStatus = AsyncResult.isSuccess(authResult) ? authResult.value : null
 
+    const verifiedTeamId = verifiedTeamIdForQueries(model)
     const earlyRouteView = renderEarlyPublicOrAuthRoute(h, model, {
       isDesktop,
       isMobileNative,
       inChat,
       platform,
-      authStatus
+      authStatus,
+      effectiveActiveTeamId: verifiedTeamId
     })
     if (earlyRouteView !== null) {
       return earlyRouteView
@@ -1326,7 +1360,7 @@ export const App = AppSpec.make({
         ? activeTeam.id
         : AsyncResult.isSuccess(teamsResult)
           ? null
-          : desiredTeamId
+          : verifiedTeamId
 
     const projectsResult = h.queries.projects
     const projects = AsyncResult.isSuccess(projectsResult) ? projectsResult.value.projects : []
@@ -1448,7 +1482,6 @@ export const App = AppSpec.make({
       isBrowserHydrated(model.invalidations) &&
       authChecked &&
       AsyncResult.isSuccess(balanceResult) &&
-      !AsyncResult.isWaiting(balanceResult) &&
       AsyncResult.isSuccess(usageResult) &&
       !AsyncResult.isWaiting(usageResult) &&
       (accountBalance === null || !resolvedCredits.balanceExpired || usageSummary !== null)
@@ -1858,7 +1891,6 @@ export const App = AppSpec.make({
         ((AsyncResult.isSuccess(teamsResult) && teamsResult.value.confirmed !== false) || AsyncResult.isFailure(teamsResult)) &&
         !AsyncResult.isWaiting(teamsResult) &&
         ((AsyncResult.isSuccess(projectsResult) && projectsResult.value.confirmed !== false) || AsyncResult.isFailure(projectsResult)) &&
-        !AsyncResult.isWaiting(projectsResult) &&
         (teamDocs !== null || model.unsavedDraftSessionId === model.sessionId || AsyncResult.isSuccess(queryResult) || AsyncResult.isFailure(queryResult)),
       teamDocs, teamDocTitle: model.teamDocTitle, headerProject, sessionTitle, isEmptyChat, isLoadingConversation, isDesktop, authStatus, fullChatCopyText
     }

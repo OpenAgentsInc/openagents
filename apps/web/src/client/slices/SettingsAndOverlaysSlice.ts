@@ -195,6 +195,7 @@ export const renderEarlyPublicOrAuthRoute = (
     readonly inChat: boolean
     readonly platform: PlatformCapabilitiesInfo
     readonly authStatus: AuthStatusResult | null
+    readonly effectiveActiveTeamId: string | null
   }
 ) => {
   const isWebHome = model.route._tag === "Home" && !opts.isDesktop && !opts.isMobileNative
@@ -224,7 +225,7 @@ export const renderEarlyPublicOrAuthRoute = (
           props: {
             signedIn: true,
             sidebarOpen: model.sidebarOpen,
-            activeTeamId: model.activeTeamId,
+            activeTeamId: opts.effectiveActiveTeamId,
             ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
             ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
             githubConnected: opts.authStatus.githubConnected,
@@ -268,7 +269,7 @@ export const renderEarlyPublicOrAuthRoute = (
         props: {
           signedIn: opts.authStatus?.signedIn === true,
           sidebarOpen: model.sidebarOpen,
-          activeTeamId: model.activeTeamId,
+          activeTeamId: opts.effectiveActiveTeamId,
           ...(opts.authStatus !== null && opts.authStatus.label.length > 0
             ? { userName: opts.authStatus.label }
             : {}),
@@ -304,7 +305,7 @@ export const renderEarlyPublicOrAuthRoute = (
           projectId: model.route.params.id,
           signedIn: opts.authStatus?.signedIn === true,
           sidebarOpen: model.sidebarOpen,
-          activeTeamId: model.activeTeamId,
+          activeTeamId: opts.effectiveActiveTeamId,
           ...(opts.authStatus !== null && opts.authStatus.label.length > 0
             ? { userName: opts.authStatus.label }
             : {}),
@@ -340,7 +341,7 @@ export const renderEarlyPublicOrAuthRoute = (
         props: {
           activeNav,
           sidebarOpen: model.sidebarOpen,
-          activeTeamId: model.activeTeamId,
+          activeTeamId: opts.effectiveActiveTeamId,
           ...(opts.authStatus !== null && opts.authStatus.label.length > 0
             ? { userName: opts.authStatus.label }
             : {}),
@@ -373,7 +374,7 @@ export const renderEarlyPublicOrAuthRoute = (
         props: {
           signedIn: opts.authStatus?.signedIn === true,
           sidebarOpen: model.sidebarOpen,
-          activeTeamId: model.activeTeamId,
+          activeTeamId: opts.effectiveActiveTeamId,
           userName:
             opts.authStatus !== null && opts.authStatus.signedIn && opts.authStatus.label.length > 0
               ? opts.authStatus.label

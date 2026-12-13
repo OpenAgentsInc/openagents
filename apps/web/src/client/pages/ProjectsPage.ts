@@ -484,7 +484,11 @@ export const ProjectsPage = Html.component({
         environments.flatMap((env) => env.repos.map((r) => r.slug)).filter((slug) => slug.length > 0)
       )
     )
-    const projectsLoading = AsyncResult.isWaiting(h.queries.projects)
+    const projectsLoading =
+      AsyncResult.isWaiting(h.queries.projects) && !AsyncResult.isSuccess(h.queries.projects)
+    const projectsError = AsyncResult.isFailure(h.queries.projects)
+      ? "Unable to load projects"
+      : null
     const rawProjects = AsyncResult.isSuccess(h.queries.projects)
       ? h.queries.projects.value.projects
       : []
@@ -826,8 +830,12 @@ export const ProjectsPage = Html.component({
             })
           )
         ),
-        model.error !== null
-          ? Alert(h, { color: "danger", variant: "soft", title: model.error })
+        (model.error ?? projectsError) !== null
+          ? Alert(h, {
+              color: "danger",
+              variant: "soft",
+              title: (model.error ?? projectsError)!
+            })
           : null,
         model.notice !== null
           ? Alert(h, { color: "info", variant: "soft", title: model.notice })

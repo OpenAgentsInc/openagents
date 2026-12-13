@@ -299,7 +299,10 @@ const makeReactiveQueryBridge = <T>(opts: {
         }
       }
 
-      const first = yield* Deferred.await(deferred)
+      const first = yield* Deferred.await(deferred).pipe(
+        Effect.timeoutOption("2500 millis"),
+        Effect.map((opt) => (Option.isSome(opt) ? opt.value : Option.none<T>()))
+      )
       if (Option.isSome(first)) {
         hadSubscriptionReset = false
         return first.value
@@ -1195,19 +1198,40 @@ export class ProjectsQuery extends Query.StreamService<ProjectsQuery>()(
                   fetchProjectsRest({ teamId: cleanTeam ?? null, includeArchived })
                 )
               }
-              return conn.client
+              let convexEmitted = false
+              let restSucceeded = false
+              const liveConvex = conn.client
                 .reactiveQuery(refs.public.projects.list, {
                   ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
                   ...(includeArchived !== undefined ? { includeArchived } : {})
                 })
                 .pipe(
                   Stream.map(mapConvexProjects),
+                  Stream.tap(() =>
+                    Effect.sync(() => {
+                      convexEmitted = true
+                    })
+                  ),
                   Stream.catch(() =>
-                    Stream.fromEffect(
-                      fetchProjectsRest({ teamId: cleanTeam ?? null, includeArchived })
-                    )
+                    restSucceeded
+                      ? Stream.empty
+                      : Stream.fromEffect(
+                          fetchProjectsRest({ teamId: cleanTeam ?? null, includeArchived })
+                        )
                   )
                 )
+              const restBootstrap = Stream.fromEffect(
+                fetchProjectsRest({ teamId: cleanTeam ?? null, includeArchived })
+              ).pipe(
+                Stream.tap(() =>
+                  Effect.sync(() => {
+                    restSucceeded = true
+                  })
+                ),
+                Stream.filter(() => !convexEmitted),
+                Stream.catch(() => Stream.empty)
+              )
+              return Stream.merge(restBootstrap, liveConvex)
             })
           )
       })
@@ -1682,7 +1706,9 @@ export class ProjectWorkspaceQuery extends Query.StreamService<ProjectWorkspaceQ
                   fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify))
                 )
               }
-              return conn.client
+              let convexEmitted = false
+              let restSucceeded = false
+              const liveConvex = conn.client
                 .reactiveQuery(refs.public.projectWorkspace.getWorkspace, { projectId: clean })
                 .pipe(
                   Stream.mapEffect((doc) => {
@@ -1721,10 +1747,29 @@ export class ProjectWorkspaceQuery extends Query.StreamService<ProjectWorkspaceQ
                       )
                     )
                   }),
+                  Stream.tap(() =>
+                    Effect.sync(() => {
+                      convexEmitted = true
+                    })
+                  ),
                   Stream.catch(() =>
-                    Stream.fromEffect(fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify)))
+                    restSucceeded
+                      ? Stream.empty
+                      : Stream.fromEffect(fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify)))
                   )
                 )
+              const restBootstrap = Stream.fromEffect(
+                fetchProjectWorkspaceRest(clean).pipe(Effect.map(notify))
+              ).pipe(
+                Stream.tap(() =>
+                  Effect.sync(() => {
+                    restSucceeded = true
+                  })
+                ),
+                Stream.filter(() => !convexEmitted),
+                Stream.catch(() => Stream.empty)
+              )
+              return Stream.merge(restBootstrap, liveConvex)
             })
           )
         }
