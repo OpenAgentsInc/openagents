@@ -1,5 +1,5 @@
 {
-  "routeCount": 668,
+  "routeCount": 669,
   "tags": [
     {
       "name": "Action Bus",
@@ -43,7 +43,7 @@
     },
     {
       "name": "Platform",
-      "count": 170
+      "count": 171
     },
     {
       "name": "Platform v1",
@@ -1033,6 +1033,14 @@
       "authScope": "authenticated",
       "tag": "Platform",
       "summary": "Verify and store an encrypted user-provided GitHub personal access token to enable GitHub tools",
+      "source": "apps/web/src/server/routes/githubAuthRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/integrations/github/tools/execute",
+      "authScope": "authenticated",
+      "tag": "Platform",
+      "summary": "Execute an enabled github_* tool server-side using the authenticated user's GitHub credentials",
       "source": "apps/web/src/server/routes/githubAuthRoutes.ts"
     },
     {

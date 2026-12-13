@@ -16,6 +16,7 @@ import { Html } from "effect/ui/html"
 import {
   ACCESS_MODE_ITEMS,
   AUTH_TYPE_ITEMS,
+  ConnectGitHubOAuthCmd,
   CreateOpenApiCmd,
   DisconnectGitHubCmd,
   DisconnectOAuthCmd,
@@ -76,6 +77,7 @@ export const SettingsConnectorsPanel = Html.component({
     githubConnectedOverride: null,
     githubLoginOverride: null,
     githubToolsCount: 0,
+    connectingGithub: false,
     disconnectingGithub: false
   }),
   subscriptions: ({ model, props }) => {
@@ -239,6 +241,10 @@ export const SettingsConnectorsPanel = Html.component({
             submittingForm: false,
             error
           }),
+    ClickedConnectGitHub: ($) =>
+      $.evolve({ connectingGithub: true, error: null }).run(
+        ConnectGitHubOAuthCmd.make({ returnTo: "/settings/connectors" })
+      ),
     ClickedDisconnectGitHub: ($) =>
       $.evolve({ disconnectingGithub: true, error: null }).run(
         DisconnectGitHubCmd.make({})
@@ -296,14 +302,22 @@ export const SettingsConnectorsPanel = Html.component({
                 : "Disconnected"
             },
             control: h.div.class("flex items-center gap-2").children(
-              ButtonLink(h, {
-                href: "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors",
+              Button(h, {
                 variant: effectiveGithubConnected ? "ghost" : "outline",
                 color: "secondary",
                 size: "xs",
-                disabled: model.disconnectingGithub,
-                attrs: { "data-testid": "settings-github-connect" },
-                children: effectiveGithubConnected ? "Reconnect" : "Connect"
+                loading: model.connectingGithub,
+                disabled: model.connectingGithub || model.disconnectingGithub,
+                attrs: {
+                  "data-testid": "settings-github-connect",
+                  "data-oauth-href": "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors"
+                },
+                onClick: SettingsConnectorsMessage.ClickedConnectGitHub(),
+                children: model.connectingGithub
+                  ? "Connecting…"
+                  : effectiveGithubConnected
+                  ? "Reconnect"
+                  : "Connect"
               }),
               effectiveGithubConnected
                 ? Button(h, {
@@ -311,7 +325,7 @@ export const SettingsConnectorsPanel = Html.component({
                     color: "secondary",
                     size: "xs",
                     loading: model.disconnectingGithub,
-                    disabled: model.disconnectingGithub,
+                    disabled: model.disconnectingGithub || model.connectingGithub,
                     attrs: { "data-testid": "settings-github-disconnect" },
                     onClick: SettingsConnectorsMessage.ClickedDisconnectGitHub(),
                     children: model.disconnectingGithub ? "Removing…" : "Disconnect"

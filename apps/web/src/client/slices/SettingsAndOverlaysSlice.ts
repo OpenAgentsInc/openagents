@@ -227,7 +227,8 @@ export const renderEarlyPublicOrAuthRoute = (
             activeTeamId: model.activeTeamId,
             ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
             ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
-            githubConnected: opts.authStatus.githubConnected
+            githubConnected: opts.authStatus.githubConnected,
+            githubLogin: opts.authStatus.githubLogin
           },
           onEmit: {
             ToggledSidebar: () => AppMessage.ToggledSidebar(),

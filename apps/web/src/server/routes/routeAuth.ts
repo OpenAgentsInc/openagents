@@ -446,6 +446,7 @@ export const API_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> = {
   "GET /api/integrations/github/token": "authenticated",
   "POST /api/integrations/github/token": "authenticated",
   "DELETE /api/integrations/github/token": "authenticated",
+  "POST /api/integrations/github/tools/execute": "authenticated",
   "GET /api/auth/github/native-start": "oauth_scoped",
   "GET /api/auth/github/native-complete": "oauth_scoped",
   "GET /auth/github/callback": "oauth_scoped",

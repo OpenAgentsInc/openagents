@@ -404,6 +404,10 @@ export const PlaygroundPage = Html.component({
         Subscription.make(
           `playground/live-stream:${runId}`,
           eventStream.pipe(
+            Stream.filter(
+              (ev): ev is Exclude<typeof ev, { readonly _tag: "ToolCallStarted" | "ToolCallCompleted" }> =>
+                ev._tag !== "ToolCallStarted" && ev._tag !== "ToolCallCompleted"
+            ),
             Stream.map((ev) => {
               if (ev._tag === "Headers") {
                 return PlaygroundPageMessage.ReceivedHeaders({

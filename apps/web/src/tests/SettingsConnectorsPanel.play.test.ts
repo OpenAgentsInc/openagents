@@ -22,9 +22,15 @@ afterEach(() => {
 describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", () => {
   it("loads scoped connectors, switches to Team scope, adds & removes an OpenAPI connector, and starts OAuth", async () => {
     // Ensure mount subscription activates in Node test host
-    if (typeof globalThis.window === "undefined") {
-      // @ts-expect-error minimal browser stub for mount subscription
-      globalThis.window = { location: { origin: "http://localhost" } }
+    let assignedLocation: string | null = null
+    // @ts-expect-error minimal browser stub for mount subscription & OAuth navigation
+    globalThis.window = {
+      location: {
+        origin: "http://localhost",
+        assign: (href: string) => {
+          assignedLocation = href
+        }
+      }
     }
 
     const calls: Array<{ method: string; url: string; body: unknown }> = []
@@ -242,9 +248,15 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
   })
 
   it("renders GitHub OAuth Connect link, hydrates connected @login, and disconnects cleanly in Personal scope", async () => {
-    if (typeof globalThis.window === "undefined") {
-      // @ts-expect-error minimal browser stub for mount subscription
-      globalThis.window = { location: { origin: "http://localhost" } }
+    let assignedLocation: string | null = null
+    // @ts-expect-error minimal browser stub for mount subscription & OAuth navigation
+    globalThis.window = {
+      location: {
+        origin: "http://localhost",
+        assign: (href: string) => {
+          assignedLocation = href
+        }
+      }
     }
 
     const calls: Array<{ method: string; url: string; body: unknown }> = []
@@ -333,21 +345,35 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
       Effect.gen(function*() {
         const play = yield* HtmlPlay.make(Harness, {})
 
-        // Hydrates connected OAuth status (@octocat) -> shows Reconnect OAuth link + Disconnect
+        // Hydrates connected OAuth status (@octocat) -> shows Reconnect button + Disconnect
         yield* play.expect(Locator.testId("settings-github-connect")).toHaveText("Reconnect")
         yield* play
           .expect(Locator.testId("settings-github-connect"))
-          .toHaveAttribute("href", "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors")
+          .toHaveAttribute(
+            "data-oauth-href",
+            "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors"
+          )
         yield* play.expect(Locator.testId("settings-github-disconnect")).toHaveText("Disconnect")
 
-        // Disconnect -> reverts to Connect OAuth link with no raw token form
+        // Disconnect -> reverts to Connect button with no raw token form
         yield* play.click(Locator.testId("settings-github-disconnect"))
         yield* play.expect(Locator.testId("settings-github-connect")).toHaveText("Connect")
+
+        // Clicking Connect immediately disables the button, sets aria-busy=true, and shows Connecting… spinner
+        yield* play.click(Locator.testId("settings-github-connect"))
+        yield* play.expect(Locator.testId("settings-github-connect")).toHaveText("Connecting…")
+        yield* play
+          .expect(Locator.testId("settings-github-connect"))
+          .toHaveAttribute("aria-busy", "true")
+        yield* play
+          .expect(Locator.testId("settings-github-connect"))
+          .toHaveAttribute("aria-disabled", "true")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
 
     expect(
       calls.some((c) => c.method === "POST" && c.url === "/api/auth/github/disconnect")
     ).toBe(true)
+    expect(assignedLocation).toBe("/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors")
   })
 })

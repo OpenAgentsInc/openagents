@@ -10,9 +10,26 @@ export type PlaygroundChatContentPart =
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "image_url"; readonly image_url: { readonly url: string } }
 
+export interface PlaygroundToolCall {
+  readonly id: string
+  readonly type: "function"
+  readonly function: {
+    readonly name: string
+    readonly arguments: string
+  }
+}
+
 export interface PlaygroundChatMessage {
-  readonly role: "system" | "user" | "assistant"
+  readonly role: "system" | "user" | "assistant" | "tool"
   readonly content: string | ReadonlyArray<PlaygroundChatContentPart>
+  readonly tool_calls?: ReadonlyArray<PlaygroundToolCall> | undefined
+  readonly tool_call_id?: string | undefined
+  readonly name?: string | undefined
+}
+
+export interface PlaygroundExecutedToolResult {
+  readonly output: string
+  readonly isError?: boolean | undefined
 }
 
 export interface LivePlaygroundStreamParams {
@@ -25,6 +42,17 @@ export interface LivePlaygroundStreamParams {
   readonly zdr?: boolean | undefined
   readonly endpoint?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly tools?: ReadonlyArray<Record<string, unknown>> | undefined
+  readonly executeToolCall?:
+    | ((
+        call: {
+          readonly id: string
+          readonly name: string
+          readonly argumentsJson: string
+        },
+        signal: AbortSignal
+      ) => Promise<PlaygroundExecutedToolResult>)
+    | undefined
 }
 
 export interface LivePlaygroundCompletionsParams {
@@ -79,6 +107,20 @@ export type LivePlaygroundStreamEvent =
       readonly resolvedModel?: string | undefined
     }
   | {
+      readonly _tag: "ToolCallStarted"
+      readonly callId: string
+      readonly name: string
+      readonly argumentsJson: string
+    }
+  | {
+      readonly _tag: "ToolCallCompleted"
+      readonly callId: string
+      readonly name: string
+      readonly argumentsJson: string
+      readonly output: string
+      readonly isError: boolean
+    }
+  | {
       readonly _tag: "Done"
       readonly ttftMs?: number | undefined
       readonly tokensPerSec?: number | undefined
@@ -98,10 +140,19 @@ export type LivePlaygroundStreamEvent =
       readonly actionHref?: string | undefined
     }
 
+export interface ParsedSseToolCallDelta {
+  readonly index: number
+  readonly id?: string | undefined
+  readonly name?: string | undefined
+  readonly argumentsDelta?: string | undefined
+}
+
 export interface ParsedSseDelta {
   readonly content?: string | undefined
   readonly reasoning?: string | undefined
   readonly logprobs?: ReadonlyArray<PlaygroundTokenLogprob> | undefined
+  readonly toolCalls?: ReadonlyArray<ParsedSseToolCallDelta> | undefined
+  readonly finishReason?: string | undefined
   readonly model?: string | undefined
   readonly completionTokens?: number | undefined
   readonly promptTokens?: number | undefined
@@ -283,6 +334,45 @@ export const parsePlaygroundSseLine = (line: string): ParsedSseDelta | null => {
         ? delta["reasoning"]
         : undefined
   const logprobs = parseCompletionLogprobs(first?.["logprobs"])
+  const finishReason =
+    typeof first?.["finish_reason"] === "string" && first["finish_reason"].trim().length > 0
+      ? first["finish_reason"].trim()
+      : undefined
+
+  let toolCalls: Array<ParsedSseToolCallDelta> | undefined
+  if (Array.isArray(delta?.["tool_calls"])) {
+    const parsedCalls: Array<ParsedSseToolCallDelta> = []
+    for (let i = 0; i < delta["tool_calls"].length; i += 1) {
+      const rawTc = delta["tool_calls"][i]
+      if (typeof rawTc !== "object" || rawTc === null || Array.isArray(rawTc)) continue
+      const tcRec = rawTc as Record<string, unknown>
+      const idx =
+        typeof tcRec["index"] === "number" && Number.isFinite(tcRec["index"])
+          ? Math.max(0, Math.trunc(tcRec["index"]))
+          : i
+      const id = typeof tcRec["id"] === "string" && tcRec["id"].trim().length > 0 ? tcRec["id"].trim() : undefined
+      const fnRec =
+        typeof tcRec["function"] === "object" && tcRec["function"] !== null && !Array.isArray(tcRec["function"])
+          ? (tcRec["function"] as Record<string, unknown>)
+          : null
+      const name =
+        typeof fnRec?.["name"] === "string" && fnRec["name"].trim().length > 0
+          ? fnRec["name"].trim()
+          : undefined
+      const argumentsDelta =
+        typeof fnRec?.["arguments"] === "string" ? fnRec["arguments"] : undefined
+      parsedCalls.push({
+        index: idx,
+        ...(id !== undefined ? { id } : {}),
+        ...(name !== undefined ? { name } : {}),
+        ...(argumentsDelta !== undefined ? { argumentsDelta } : {})
+      })
+    }
+    if (parsedCalls.length > 0) {
+      toolCalls = parsedCalls
+    }
+  }
+
   const model =
     typeof rec["model"] === "string" && rec["model"].trim().length > 0
       ? rec["model"].trim()
@@ -300,6 +390,8 @@ export const parsePlaygroundSseLine = (line: string): ParsedSseDelta | null => {
     ...(content !== undefined && content.length > 0 ? { content } : {}),
     ...(reasoning !== undefined && reasoning.length > 0 ? { reasoning } : {}),
     ...(logprobs !== undefined && logprobs.length > 0 ? { logprobs } : {}),
+    ...(toolCalls !== undefined ? { toolCalls } : {}),
+    ...(finishReason !== undefined ? { finishReason } : {}),
     ...(model !== undefined ? { model } : {}),
     ...(completionTokens !== undefined ? { completionTokens } : {}),
     ...(promptTokens !== undefined ? { promptTokens } : {})
@@ -373,12 +465,15 @@ const planeHeaders = (plane?: PlaygroundPlane | undefined): Readonly<Record<stri
   return {}
 }
 
+const MAX_PLAYGROUND_TOOL_ROUNDS = 6
+
 const runPlaygroundSseRequest = (input: {
   readonly endpoint: string
   readonly body: Record<string, unknown>
   readonly zdr?: boolean | undefined
   readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly fetchImpl?: typeof fetch | undefined
+  readonly executeToolCall?: LivePlaygroundStreamParams["executeToolCall"]
 }): Stream.Stream<LivePlaygroundStreamEvent> =>
   Stream.callback<LivePlaygroundStreamEvent>((queue) =>
     Effect.gen(function* () {
@@ -392,177 +487,301 @@ const runPlaygroundSseRequest = (input: {
         Effect.gen(function* () {
           const fetchFn = input.fetchImpl ?? globalThis.fetch
           const startedAtMs = yield* Clock.currentTimeMillis
-
-          const response = yield* Effect.tryPromise({
-            try: () =>
-              fetchFn(input.endpoint, {
-                method: "POST",
-                credentials: "same-origin",
-                headers: {
-                  "content-type": "application/json",
-                  accept: "text/event-stream, application/json",
-                  ...(input.zdr !== false
-                    ? {
-                        "x-oa-playground-zdr": "1",
-                        "x-openagents-zdr": "1"
-                      }
-                    : {}),
-                  ...(input.extraHeaders ?? {})
-                },
-                body: JSON.stringify(input.body),
-                signal: controller.signal
-              }),
-            catch: (err) =>
-              err instanceof Error ? err.message : "Network error during inference."
-          })
-
-          if (!response.ok) {
-            const errText = yield* Effect.tryPromise({
-              try: () => response.text(),
-              catch: () => ""
-            }).pipe(Effect.orElseSucceed(() => ""))
-            yield* offer(mapHttpError(response.status, errText))
-            return
-          }
-
-          const timing = parsePlaygroundTimingHeader(response.headers.get("x-oa-timing"))
-          const rawPlaneHeader = response.headers.get("x-oa-plane")?.trim() ?? ""
-          const parsedHeaderPlane =
-            rawPlaneHeader.length > 0 ? Number.parseInt(rawPlaneHeader, 10) : Number.NaN
-          const plane =
-            timing.plane !== undefined
-              ? timing.plane
-              : Number.isInteger(parsedHeaderPlane) &&
-                  parsedHeaderPlane >= 0 &&
-                  parsedHeaderPlane <= 3
-                ? parsedHeaderPlane
-                : undefined
-          const backendId =
-            response.headers.get("x-oa-backend")?.trim() || timing.backendId || undefined
-          const teeHeader = response.headers.get("x-openagents-tee")?.trim() || ""
-          const servedTier =
-            response.headers.get("x-openagents-served-tier")?.trim() || timing.tier || undefined
-          const tee =
-            teeHeader.length > 0 ||
-            servedTier === "tee" ||
-            servedTier === "tee-gpu" ||
-            plane === 1
-          const planeLabel = formatPlaygroundPlaneLabel({
-            plane,
-            tee,
-            servedTier,
-            mode: timing.mode
-          })
-
-          const headerReceipt = {
-            backendId,
-            tee,
-            ...(plane !== undefined ? { plane } : {}),
-            ...(planeLabel !== undefined ? { planeLabel } : {}),
-            ...(servedTier !== undefined ? { servedTier } : {})
-          }
-          yield* offer({ _tag: "Headers", ...headerReceipt })
-
-          const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
-          if (contentType.includes("application/json") || response.body === null) {
-            const rawText = yield* Effect.tryPromise({
-              try: () => response.text(),
-              catch: (err) =>
-                err instanceof Error ? err.message : "Failed to read inference response."
-            })
-            const parsed = parsePlaygroundSseLine(`data: ${rawText}`)
-            const nowMs = yield* Clock.currentTimeMillis
-            const elapsedMs = Math.max(1, nowMs - startedAtMs)
-            const totalChars = (parsed?.content?.length ?? 0) + (parsed?.reasoning?.length ?? 0)
-            const estTokens = parsed?.completionTokens ?? Math.max(1, Math.ceil(totalChars / 4))
-            const tps = Math.max(1, Math.round(estTokens / Math.max(0.05, elapsedMs / 1000)))
-            if (parsed && (parsed.content || parsed.reasoning || parsed.logprobs)) {
-              yield* offer({
-                _tag: "Delta",
-                content: parsed.content,
-                reasoning: parsed.reasoning,
-                logprobs: parsed.logprobs,
-                ttftMs: elapsedMs,
-                tokensPerSec: tps,
-                resolvedModel: parsed.model
-              })
-            }
-            yield* offer({
-              _tag: "Done",
-              ttftMs: elapsedMs,
-              tokensPerSec: tps,
-              completionTokens: parsed?.completionTokens,
-              ...headerReceipt
-            })
-            return
-          }
-
-          const reader = response.body.getReader()
-          const decoder = new TextDecoder()
-          let buffer = ""
           let firstTokenMs: number | undefined
           let decodeStartMs: number | undefined
           let emittedChars = 0
-          let usageCompletionTokens: number | undefined
+          let usageCompletionTokens = 0
+          let headerEmitted = false
+          let lastHeaderReceipt: {
+            backendId?: string | undefined
+            tee: boolean
+            plane?: number | undefined
+            planeLabel?: string | undefined
+            servedTier?: string | undefined
+          } = { tee: false }
 
-          const handleLine = (line: string) =>
-            Effect.gen(function* () {
-              const frame = parsePlaygroundSseLine(line)
-              if (!frame || frame.done) return
-              if (frame.completionTokens !== undefined) {
-                usageCompletionTokens = frame.completionTokens
-              }
-              if (
-                frame.content === undefined &&
-                frame.reasoning === undefined &&
-                frame.logprobs === undefined
-              ) {
-                return
-              }
-              const now = yield* Clock.currentTimeMillis
-              if (firstTokenMs === undefined) {
-                firstTokenMs = Math.max(1, now - startedAtMs)
-                decodeStartMs = now
-              }
-              emittedChars += (frame.content?.length ?? 0) + (frame.reasoning?.length ?? 0)
-              const decodeSec = Math.max(0.05, (now - (decodeStartMs ?? startedAtMs)) / 1000)
-              const approxTokens = Math.max(
-                usageCompletionTokens ?? 0,
-                Math.ceil(emittedChars / 4)
-              )
-              yield* offer({
-                _tag: "Delta",
-                content: frame.content,
-                reasoning: frame.reasoning,
-                logprobs: frame.logprobs,
-                ttftMs: firstTokenMs,
-                tokensPerSec: Math.max(1, Math.round(approxTokens / decodeSec)),
-                resolvedModel: frame.model
-              })
-            })
+          const workingMessages: Array<PlaygroundChatMessage> = Array.isArray(input.body["messages"])
+            ? [...(input.body["messages"] as ReadonlyArray<PlaygroundChatMessage>)]
+            : []
+          const canRunToolLoop =
+            typeof input.executeToolCall === "function" && Array.isArray(input.body["tools"])
 
-          while (!controller.signal.aborted) {
-            const chunk = yield* Effect.tryPromise({
-              try: () => reader.read(),
+          for (
+            let round = 0;
+            round < (canRunToolLoop ? MAX_PLAYGROUND_TOOL_ROUNDS : 1) && !controller.signal.aborted;
+            round += 1
+          ) {
+            const roundBody: Record<string, unknown> =
+              workingMessages.length > 0
+                ? { ...input.body, messages: workingMessages }
+                : input.body
+
+            const response = yield* Effect.tryPromise({
+              try: () =>
+                fetchFn(input.endpoint, {
+                  method: "POST",
+                  credentials: "same-origin",
+                  headers: {
+                    "content-type": "application/json",
+                    accept: "text/event-stream, application/json",
+                    ...(input.zdr !== false
+                      ? {
+                          "x-oa-playground-zdr": "1",
+                          "x-openagents-zdr": "1"
+                        }
+                      : {}),
+                    ...(input.extraHeaders ?? {})
+                  },
+                  body: JSON.stringify(roundBody),
+                  signal: controller.signal
+                }),
               catch: (err) =>
-                err instanceof Error ? err.message : "Network error while streaming response."
+                err instanceof Error ? err.message : "Network error during inference."
             })
-            if (chunk.done) break
-            buffer += decoder.decode(chunk.value, { stream: true })
-            let nl = buffer.indexOf("\n")
-            while (nl !== -1) {
-              const line = buffer.slice(0, nl)
-              buffer = buffer.slice(nl + 1)
-              yield* handleLine(line)
-              nl = buffer.indexOf("\n")
-            }
-          }
 
-          buffer += decoder.decode()
-          if (buffer.trim().length > 0) {
-            for (const line of buffer.split("\n")) {
-              yield* handleLine(line)
+            if (!response.ok) {
+              const errText = yield* Effect.tryPromise({
+                try: () => response.text(),
+                catch: () => ""
+              }).pipe(Effect.orElseSucceed(() => ""))
+              yield* offer(mapHttpError(response.status, errText))
+              return
             }
+
+            const timing = parsePlaygroundTimingHeader(response.headers.get("x-oa-timing"))
+            const rawPlaneHeader = response.headers.get("x-oa-plane")?.trim() ?? ""
+            const parsedHeaderPlane =
+              rawPlaneHeader.length > 0 ? Number.parseInt(rawPlaneHeader, 10) : Number.NaN
+            const plane =
+              timing.plane !== undefined
+                ? timing.plane
+                : Number.isInteger(parsedHeaderPlane) &&
+                    parsedHeaderPlane >= 0 &&
+                    parsedHeaderPlane <= 3
+                  ? parsedHeaderPlane
+                  : undefined
+            const backendId =
+              response.headers.get("x-oa-backend")?.trim() || timing.backendId || undefined
+            const teeHeader = response.headers.get("x-openagents-tee")?.trim() || ""
+            const servedTier =
+              response.headers.get("x-openagents-served-tier")?.trim() || timing.tier || undefined
+            const tee =
+              teeHeader.length > 0 ||
+              servedTier === "tee" ||
+              servedTier === "tee-gpu" ||
+              plane === 1
+            const planeLabel = formatPlaygroundPlaneLabel({
+              plane,
+              tee,
+              servedTier,
+              mode: timing.mode
+            })
+
+            lastHeaderReceipt = {
+              backendId,
+              tee,
+              ...(plane !== undefined ? { plane } : {}),
+              ...(planeLabel !== undefined ? { planeLabel } : {}),
+              ...(servedTier !== undefined ? { servedTier } : {})
+            }
+            if (!headerEmitted) {
+              headerEmitted = true
+              yield* offer({ _tag: "Headers", ...lastHeaderReceipt })
+            }
+
+            const contentType = (response.headers.get("content-type") ?? "").toLowerCase()
+            if (contentType.includes("application/json") || response.body === null) {
+              const rawText = yield* Effect.tryPromise({
+                try: () => response.text(),
+                catch: (err) =>
+                  err instanceof Error ? err.message : "Failed to read inference response."
+              })
+              const parsed = parsePlaygroundSseLine(`data: ${rawText}`)
+              const nowMs = yield* Clock.currentTimeMillis
+              const elapsedMs = Math.max(1, nowMs - startedAtMs)
+              const totalChars = (parsed?.content?.length ?? 0) + (parsed?.reasoning?.length ?? 0)
+              const estTokens = parsed?.completionTokens ?? Math.max(1, Math.ceil(totalChars / 4))
+              const tps = Math.max(1, Math.round(estTokens / Math.max(0.05, elapsedMs / 1000)))
+              if (parsed && (parsed.content || parsed.reasoning || parsed.logprobs)) {
+                yield* offer({
+                  _tag: "Delta",
+                  content: parsed.content,
+                  reasoning: parsed.reasoning,
+                  logprobs: parsed.logprobs,
+                  ttftMs: firstTokenMs ?? elapsedMs,
+                  tokensPerSec: tps,
+                  resolvedModel: parsed.model
+                })
+              }
+              yield* offer({
+                _tag: "Done",
+                ttftMs: firstTokenMs ?? elapsedMs,
+                tokensPerSec: tps,
+                completionTokens: parsed?.completionTokens,
+                ...lastHeaderReceipt
+              })
+              return
+            }
+
+            const reader = response.body.getReader()
+            const decoder = new TextDecoder()
+            let buffer = ""
+            let roundContent = ""
+            let roundCompletionTokens = 0
+            const toolCallAccum = new Map<
+              number,
+              { id: string; name: string; argumentsJson: string }
+            >()
+
+            const handleLine = (line: string) =>
+              Effect.gen(function* () {
+                const frame = parsePlaygroundSseLine(line)
+                if (!frame || frame.done) return
+                if (frame.completionTokens !== undefined) {
+                  roundCompletionTokens = frame.completionTokens
+                }
+                if (frame.toolCalls) {
+                  for (const tc of frame.toolCalls) {
+                    const prev = toolCallAccum.get(tc.index) ?? {
+                      id: tc.id ?? `call_${round}_${tc.index}`,
+                      name: "",
+                      argumentsJson: ""
+                    }
+                    toolCallAccum.set(tc.index, {
+                      id: tc.id ?? prev.id,
+                      name: tc.name ? (prev.name ? prev.name : tc.name) : prev.name,
+                      argumentsJson:
+                        tc.argumentsDelta !== undefined
+                          ? prev.argumentsJson + tc.argumentsDelta
+                          : prev.argumentsJson
+                    })
+                  }
+                }
+                if (
+                  frame.content === undefined &&
+                  frame.reasoning === undefined &&
+                  frame.logprobs === undefined
+                ) {
+                  return
+                }
+                if (frame.content !== undefined) {
+                  roundContent += frame.content
+                }
+                const now = yield* Clock.currentTimeMillis
+                if (firstTokenMs === undefined) {
+                  firstTokenMs = Math.max(1, now - startedAtMs)
+                  decodeStartMs = now
+                }
+                emittedChars += (frame.content?.length ?? 0) + (frame.reasoning?.length ?? 0)
+                const decodeSec = Math.max(0.05, (now - (decodeStartMs ?? startedAtMs)) / 1000)
+                const approxTokens = Math.max(
+                  usageCompletionTokens + roundCompletionTokens,
+                  Math.ceil(emittedChars / 4)
+                )
+                yield* offer({
+                  _tag: "Delta",
+                  content: frame.content,
+                  reasoning: frame.reasoning,
+                  logprobs: frame.logprobs,
+                  ttftMs: firstTokenMs,
+                  tokensPerSec: Math.max(1, Math.round(approxTokens / decodeSec)),
+                  resolvedModel: frame.model
+                })
+              })
+
+            while (!controller.signal.aborted) {
+              const chunk = yield* Effect.tryPromise({
+                try: () => reader.read(),
+                catch: (err) =>
+                  err instanceof Error ? err.message : "Network error while streaming response."
+              })
+              if (chunk.done) break
+              buffer += decoder.decode(chunk.value, { stream: true })
+              let nl = buffer.indexOf("\n")
+              while (nl !== -1) {
+                const line = buffer.slice(0, nl)
+                buffer = buffer.slice(nl + 1)
+                yield* handleLine(line)
+                nl = buffer.indexOf("\n")
+              }
+            }
+
+            buffer += decoder.decode()
+            if (buffer.trim().length > 0) {
+              for (const line of buffer.split("\n")) {
+                yield* handleLine(line)
+              }
+            }
+            usageCompletionTokens += roundCompletionTokens
+
+            const completedCalls = [...toolCallAccum.entries()]
+              .sort((a, b) => a[0] - b[0])
+              .map(([, v]) => v)
+              .filter((v) => v.name.trim().length > 0)
+
+            if (canRunToolLoop && completedCalls.length > 0 && input.executeToolCall) {
+              const assistantToolCalls: Array<PlaygroundToolCall> = completedCalls.map((c) => ({
+                id: c.id,
+                type: "function",
+                function: {
+                  name: c.name,
+                  arguments: c.argumentsJson.trim().length > 0 ? c.argumentsJson : "{}"
+                }
+              }))
+              workingMessages.push({
+                role: "assistant",
+                content: roundContent,
+                tool_calls: assistantToolCalls
+              })
+
+              for (const call of completedCalls) {
+                if (controller.signal.aborted) break
+                const normalizedArgs =
+                  call.argumentsJson.trim().length > 0 ? call.argumentsJson : "{}"
+                yield* offer({
+                  _tag: "ToolCallStarted",
+                  callId: call.id,
+                  name: call.name,
+                  argumentsJson: normalizedArgs
+                })
+                const execRes = yield* Effect.tryPromise({
+                  try: () =>
+                    input.executeToolCall!(
+                      {
+                        id: call.id,
+                        name: call.name,
+                        argumentsJson: normalizedArgs
+                      },
+                      controller.signal
+                    ),
+                  catch: (err) => ({
+                    output: `Error: ${err instanceof Error ? err.message : String(err)}`,
+                    isError: true
+                  })
+                }).pipe(
+                  Effect.catch((fallback) =>
+                    Effect.succeed<PlaygroundExecutedToolResult>(fallback)
+                  )
+                )
+                yield* offer({
+                  _tag: "ToolCallCompleted",
+                  callId: call.id,
+                  name: call.name,
+                  argumentsJson: normalizedArgs,
+                  output: execRes.output,
+                  isError: execRes.isError === true
+                })
+                workingMessages.push({
+                  role: "tool",
+                  tool_call_id: call.id,
+                  name: call.name,
+                  content: execRes.output
+                })
+              }
+              continue
+            }
+
+            break
           }
 
           const finalNow = yield* Clock.currentTimeMillis
@@ -570,22 +789,17 @@ const runPlaygroundSseRequest = (input: {
             0.05,
             (finalNow - (decodeStartMs ?? startedAtMs)) / 1000
           )
-          const finalTokens = Math.max(
-            usageCompletionTokens ?? 0,
-            Math.ceil(emittedChars / 4)
-          )
+          const finalTokens = Math.max(usageCompletionTokens, Math.ceil(emittedChars / 4))
           yield* offer({
             _tag: "Done",
             ttftMs: firstTokenMs,
             tokensPerSec:
               finalTokens > 0 ? Math.max(1, Math.round(finalTokens / totalDecodeSec)) : undefined,
-            completionTokens: usageCompletionTokens,
-            ...headerReceipt
+            completionTokens: usageCompletionTokens > 0 ? usageCompletionTokens : undefined,
+            ...lastHeaderReceipt
           })
         }).pipe(
-          Effect.catch((message: string) =>
-            offer({ _tag: "Failed", message })
-          ),
+          Effect.catch((message: string) => offer({ _tag: "Failed", message })),
           Effect.ensuring(Effect.asVoid(Queue.end(queue)))
         )
       )
@@ -624,12 +838,16 @@ export const streamLivePlaygroundCompletion = (
   if (params.webSearch === true) {
     body["web_search"] = true
   }
+  if (params.tools !== undefined && params.tools.length > 0) {
+    body["tools"] = params.tools
+  }
   return runPlaygroundSseRequest({
     endpoint: params.endpoint ?? "/api/v1/chat/completions",
     body,
     zdr: params.zdr,
     extraHeaders: planeHeaders(params.plane),
-    fetchImpl: params.fetchImpl
+    fetchImpl: params.fetchImpl,
+    executeToolCall: params.executeToolCall
   })
 }
 

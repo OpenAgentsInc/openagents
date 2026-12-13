@@ -15,6 +15,7 @@ import {
   WorkspaceSettingsShell,
   type SettingsNavId
 } from "@openagentsinc/ui"
+import { ConnectGitHubOAuthCmd } from "../commands/settingsConnectorsCommands.ts"
 import { SettingsConnectorsPanel } from "../components/SettingsConnectorsPanel.ts"
 import {
   AccountBalancesQuery,
@@ -122,7 +123,8 @@ const SettingsPageModel = Schema.Struct({
   notifyApprovals: Schema.Boolean,
   notifyCompleted: Schema.Boolean,
   notifyMentions: Schema.Boolean,
-  balanceRefresh: Schema.Number
+  balanceRefresh: Schema.Number,
+  connectingGithub: Schema.Boolean
 })
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
@@ -134,7 +136,8 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledNotifyApprovals: { checked: Schema.Boolean },
   ToggledNotifyCompleted: { checked: Schema.Boolean },
   ToggledNotifyMentions: { checked: Schema.Boolean },
-  RefreshedBalance: {}
+  RefreshedBalance: {},
+  ClickedConnectGitHub: {}
 })
 
 const SettingsPageEmit = UiSchema.TaggedEnum({
@@ -190,7 +193,8 @@ export const SettingsPage = Html.component({
     notifyApprovals: true,
     notifyCompleted: true,
     notifyMentions: true,
-    balanceRefresh: 0
+    balanceRefresh: 0,
+    connectingGithub: false
   }),
   subscriptions: ({ model, props }) => {
     if (typeof window === "undefined" || props.activeNav !== "usage" || model.balanceRefresh > 0) {
@@ -218,7 +222,11 @@ export const SettingsPage = Html.component({
     ToggledNotifyApprovals: ($, { checked }) => $.evolve({ notifyApprovals: checked }),
     ToggledNotifyCompleted: ($, { checked }) => $.evolve({ notifyCompleted: checked }),
     ToggledNotifyMentions: ($, { checked }) => $.evolve({ notifyMentions: checked }),
-    RefreshedBalance: ($) => $.evolve({ balanceRefresh: ++nextUsageRefreshToken })
+    RefreshedBalance: ($) => $.evolve({ balanceRefresh: ++nextUsageRefreshToken }),
+    ClickedConnectGitHub: ($) =>
+      $.evolve({ connectingGithub: true }).run(
+        ConnectGitHubOAuthCmd.make({ returnTo: "/settings/accounts" })
+      )
   },
   view: (h, model) => {
     const props = h.props
@@ -305,12 +313,19 @@ export const SettingsPage = Html.component({
                           : "Connected"
                         : "Not connected"
                   },
-                  control: ButtonLink(h, {
-                    href: "/api/auth/github/connect?return_to=%2Fsettings%2Faccounts",
+                  control: Button(h, {
                     variant: githubConnected ? "ghost" : "outline",
                     color: "secondary",
                     size: "xs",
-                    children: githubConnected ? "Reconnect" : "Connect"
+                    loading: model.connectingGithub,
+                    disabled: model.connectingGithub,
+                    attrs: { "data-testid": "settings-accounts-github-connect" },
+                    onClick: SettingsPageMessage.ClickedConnectGitHub(),
+                    children: model.connectingGithub
+                      ? "Connecting…"
+                      : githubConnected
+                      ? "Reconnect"
+                      : "Connect"
                   })
                 }),
                 SettingsRow(h, {

@@ -849,3 +849,245 @@ export const buildGitHubTools = (options: BuildGitHubToolsOptions): ReadonlyArra
     searchCodeTool
   ]
 }
+
+export interface GitHubOpenAiToolDefinition {
+  readonly type: "function"
+  readonly function: {
+    readonly name: GitHubToolName
+    readonly description: string
+    readonly parameters: Record<string, unknown>
+  }
+}
+
+export const GITHUB_OPENAI_TOOL_DEFINITIONS: ReadonlyArray<GitHubOpenAiToolDefinition> = [
+  {
+    type: "function",
+    function: {
+      name: GITHUB_LIST_REPOS_TOOL_NAME,
+      description:
+        "List GitHub repositories for the authenticated user (default) or a specified owner (user or organization).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string", description: "Optional GitHub username or organization" },
+          visibility: { type: "string", enum: ["all", "public", "private"] },
+          sort: { type: "string", enum: ["updated", "pushed", "created", "full_name"] },
+          limit: { type: "number", description: "Max repositories to return (1-100)" }
+        }
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_GET_REPO_TOOL_NAME,
+      description:
+        "Get metadata, default branch, visibility, stars, open issues, and topics for a GitHub repository (owner, repo).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" }
+        },
+        required: ["owner", "repo"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_VIEW_FOLDER_TOOL_NAME,
+      description:
+        "List files and subdirectories in a GitHub repository folder (owner, repo, optional path and ref).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" },
+          path: { type: "string", description: "Optional directory path within the repo" },
+          ref: { type: "string", description: "Optional branch, tag, or commit SHA" }
+        },
+        required: ["owner", "repo"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_VIEW_FILE_TOOL_NAME,
+      description:
+        "Read the text contents of a file in a GitHub repository (owner, repo, path, optional ref, startLine, endLine).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" },
+          path: { type: "string" },
+          ref: { type: "string" },
+          startLine: { type: "number" },
+          endLine: { type: "number" }
+        },
+        required: ["owner", "repo", "path"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_LIST_ISSUES_TOOL_NAME,
+      description:
+        "List issues in a GitHub repository (owner, repo, optional state open|closed|all, labels, limit).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" },
+          state: { type: "string", enum: ["open", "closed", "all"] },
+          labels: { type: "string" },
+          limit: { type: "number" }
+        },
+        required: ["owner", "repo"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_GET_ISSUE_TOOL_NAME,
+      description:
+        "Get full details and recent comments for a GitHub issue (owner, repo, issueNumber).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" },
+          issueNumber: { type: "number" }
+        },
+        required: ["owner", "repo", "issueNumber"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_CREATE_ISSUE_TOOL_NAME,
+      description:
+        "Create a new issue in a GitHub repository (owner, repo, title, optional body and labels).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" },
+          title: { type: "string" },
+          body: { type: "string" },
+          labels: { type: "array", items: { type: "string" } }
+        },
+        required: ["owner", "repo", "title"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_LIST_PULL_REQUESTS_TOOL_NAME,
+      description:
+        "List pull requests in a GitHub repository (owner, repo, optional state open|closed|all, base, head, limit).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" },
+          state: { type: "string", enum: ["open", "closed", "all"] },
+          base: { type: "string" },
+          head: { type: "string" },
+          limit: { type: "number" }
+        },
+        required: ["owner", "repo"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_GET_PULL_REQUEST_TOOL_NAME,
+      description:
+        "Get pull request details and changed files (owner, repo, pullNumber).",
+      parameters: {
+        type: "object",
+        properties: {
+          owner: { type: "string" },
+          repo: { type: "string" },
+          pullNumber: { type: "number" }
+        },
+        required: ["owner", "repo", "pullNumber"]
+      }
+    }
+  },
+  {
+    type: "function",
+    function: {
+      name: GITHUB_SEARCH_CODE_TOOL_NAME,
+      description:
+        "Search code on GitHub (query, optional owner and repo to scope the search, limit).",
+      parameters: {
+        type: "object",
+        properties: {
+          query: { type: "string" },
+          owner: { type: "string" },
+          repo: { type: "string" },
+          limit: { type: "number" }
+        },
+        required: ["query"]
+      }
+    }
+  }
+]
+
+export const executeGitHubToolCallEffect = (opts: {
+  readonly toolName: string
+  readonly args: Readonly<Record<string, unknown>>
+  readonly auth: GitHubToolsAuthConfig
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly timeoutMs?: number | undefined
+}): Effect.Effect<string, Error> =>
+  Effect.gen(function* () {
+    const cleanName = opts.toolName.trim()
+    if (!isGitHubToolName(cleanName)) {
+      return yield* Effect.fail(new Error(`Unknown GitHub tool "${cleanName}".`))
+    }
+    const tools = buildGitHubTools({
+      getGitHubAuth: () => opts.auth,
+      fetchImpl: opts.fetchImpl,
+      timeoutMs: opts.timeoutMs
+    })
+    const target = tools.find((t) => t.name === cleanName)
+    if (!target) {
+      return yield* Effect.fail(new Error(`GitHub tool "${cleanName}" is unavailable.`))
+    }
+    const decodedArgs = yield* Effect.try({
+      try: () =>
+        Schema.decodeUnknownSync(
+          target.input as Schema.Codec<unknown, unknown, never, never>
+        )(opts.args),
+      catch: (err) =>
+        new Error(
+          `Invalid arguments for ${cleanName}: ${err instanceof Error ? err.message : String(err)}`
+        )
+    })
+    const execEffect = target.execute(
+      decodedArgs,
+      { sessionID: "web-dashboard" } as never
+    ) as Effect.Effect<Tool.Result, Tool.Error, never>
+    const result = yield* execEffect.pipe(Effect.mapError((err) => new Error(err.message)))
+    const rawContent = result.content
+    const text =
+      typeof rawContent === "string"
+        ? rawContent
+        : Array.isArray(rawContent)
+          ? rawContent
+              .map((part) => ("text" in part && typeof part.text === "string" ? part.text : ""))
+              .filter((s: string) => s.length > 0)
+              .join("\n")
+          : ""
+    return redactGitHubSecrets(text, opts.auth.token)
+  })

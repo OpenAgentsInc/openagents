@@ -46,6 +46,21 @@ describe("GitHub Personal Access Token Connector Routes (/api/integrations/githu
         )
         return
       }
+      if (req.url?.startsWith("/user/repos") && auth === `Bearer ${validToken}`) {
+        res.writeHead(200, { "content-type": "application/json" })
+        res.end(
+          JSON.stringify([
+            {
+              full_name: "OpenAgentsInc/openagents",
+              private: false,
+              stargazers_count: 1400,
+              default_branch: "main",
+              description: "OpenAgents unified workspace"
+            }
+          ])
+        )
+        return
+      }
       res.writeHead(401, { "content-type": "application/json" })
       res.end(JSON.stringify({ message: "Bad credentials" }))
     })
@@ -161,6 +176,23 @@ describe("GitHub Personal Access Token Connector Routes (/api/integrations/githu
         toolsEnabled: true
       })
 
+      // 4b. POST /api/integrations/github/tools/execute executes github_list_repos server-side
+      const execConnected = await handler(
+        new Request("http://localhost/api/integrations/github/tools/execute", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            toolName: "github_list_repos",
+            arguments: { limit: 5 }
+          })
+        })
+      )
+      expect(execConnected.status).toBe(200)
+      const execJson = (await execConnected.json()) as Record<string, unknown>
+      expect(execJson["ok"]).toBe(true)
+      expect(String(execJson["output"] ?? "")).toContain("OpenAgentsInc/openagents")
+      expect(String(execJson["output"] ?? "")).not.toContain(validToken)
+
       // 5. DELETE removes token and disables GitHub tools
       const delRes = await handler(
         new Request("http://localhost/api/integrations/github/token", { method: "DELETE" })
@@ -173,6 +205,19 @@ describe("GitHub Personal Access Token Connector Routes (/api/integrations/githu
         toolNames: []
       })
       expect(await Effect.runPromise(ghStore.get("acct_local_dev"))).toBeNull()
+
+      // 6. Executing a GitHub tool when disconnected fails closed with 403
+      const execDisconnected = await handler(
+        new Request("http://localhost/api/integrations/github/tools/execute", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            toolName: "github_list_repos",
+            arguments: {}
+          })
+        })
+      )
+      expect(execDisconnected.status).toBe(403)
     } finally {
       await dispose()
       await new Promise<void>((resolve) => ghServer.close(() => resolve()))

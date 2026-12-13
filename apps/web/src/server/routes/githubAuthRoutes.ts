@@ -3,8 +3,14 @@
  */
 import { createHash, randomBytes } from "node:crypto"
 import http from "node:http"
-import { GITHUB_TOOL_NAMES, verifyGitHubPersonalAccessToken } from "@openagentsinc/agent/tools/githubTools.ts"
-import { Config, Effect, Layer, Option } from "effect"
+import {
+  executeGitHubToolCallEffect,
+  GITHUB_OPENAI_TOOL_DEFINITIONS,
+  GITHUB_TOOL_NAMES,
+  isGitHubToolName,
+  verifyGitHubPersonalAccessToken
+} from "@openagentsinc/agent/tools/githubTools.ts"
+import { Config, Effect, Layer, Option, Redacted } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
 import { isProductionEnvironment, signOAuthState, verifyOAuthState } from "../Auth.ts"
 import {
@@ -67,6 +73,13 @@ const ROUTE_INTEGRATIONS_GITHUB_TOKEN_DELETE: DeclaredRouteSpec = {
   summary: "Delete stored GitHub token credentials and disable GitHub tools for the account"
 }
 
+const ROUTE_INTEGRATIONS_GITHUB_TOOLS_EXECUTE: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/integrations/github/tools/execute",
+  authScope: "authenticated",
+  summary: "Execute an enabled github_* tool server-side using the authenticated user's GitHub credentials"
+}
+
 const ROUTE_GITHUB_NATIVE_START: DeclaredRouteSpec = {
   method: "GET",
   path: "/api/auth/github/native-start",
@@ -123,6 +136,7 @@ export const GITHUB_AUTH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_INTEGRATIONS_GITHUB_TOKEN_GET,
   ROUTE_INTEGRATIONS_GITHUB_TOKEN_POST,
   ROUTE_INTEGRATIONS_GITHUB_TOKEN_DELETE,
+  ROUTE_INTEGRATIONS_GITHUB_TOOLS_EXECUTE,
   ROUTE_GITHUB_NATIVE_START,
   ROUTE_GITHUB_NATIVE_COMPLETE,
   ROUTE_GITHUB_CALLBACK_LEGACY,
@@ -743,7 +757,8 @@ export const GithubAuthRoutes = HttpRouter.addAll(
                   name: stored.name || null,
                   scopes: stored.scopes,
                   toolsEnabled: true,
-                  toolNames: GITHUB_TOOL_NAMES
+                  toolNames: GITHUB_TOOL_NAMES,
+                  toolDefinitions: GITHUB_OPENAI_TOOL_DEFINITIONS
                 },
                 200,
                 { "cache-control": "no-store" }
@@ -760,7 +775,8 @@ export const GithubAuthRoutes = HttpRouter.addAll(
                   name: null,
                   scopes: oauthStatus.scopes,
                   toolsEnabled: true,
-                  toolNames: GITHUB_TOOL_NAMES
+                  toolNames: GITHUB_TOOL_NAMES,
+                  toolDefinitions: GITHUB_OPENAI_TOOL_DEFINITIONS
                 },
                 200,
                 { "cache-control": "no-store" }
@@ -775,7 +791,8 @@ export const GithubAuthRoutes = HttpRouter.addAll(
                 name: null,
                 scopes: [],
                 toolsEnabled: false,
-                toolNames: []
+                toolNames: [],
+                toolDefinitions: []
               },
               200,
               { "cache-control": "no-store" }
@@ -867,7 +884,107 @@ export const GithubAuthRoutes = HttpRouter.addAll(
                 name: null,
                 scopes: [],
                 toolsEnabled: false,
-                toolNames: []
+                toolNames: [],
+                toolDefinitions: []
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_INTEGRATIONS_GITHUB_TOOLS_EXECUTE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const rawBody = yield* req.json.pipe(Effect.orElseSucceed(() => ({})))
+            const body =
+              typeof rawBody === "object" && rawBody !== null && !Array.isArray(rawBody)
+                ? (rawBody as Record<string, unknown>)
+                : {}
+            const toolName =
+              typeof body["toolName"] === "string"
+                ? body["toolName"].trim()
+                : typeof body["name"] === "string"
+                  ? body["name"].trim()
+                  : ""
+            if (!isGitHubToolName(toolName)) {
+              return yield* jsonError(400, `Unsupported GitHub tool "${toolName}".`)
+            }
+            let parsedArgs: Record<string, unknown> = {}
+            const rawArgs = body["arguments"]
+            if (typeof rawArgs === "string") {
+              if (rawArgs.trim().length > 0) {
+                try {
+                  const decoded: unknown = JSON.parse(rawArgs)
+                  if (decoded && typeof decoded === "object" && !Array.isArray(decoded)) {
+                    parsedArgs = decoded as Record<string, unknown>
+                  }
+                } catch {
+                  return yield* jsonError(400, `Invalid JSON arguments for ${toolName}.`)
+                }
+              }
+            } else if (rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)) {
+              parsedArgs = rawArgs as Record<string, unknown>
+            }
+
+            let resolvedToken = ""
+            let resolvedLogin: string | undefined
+            const stored = yield* ghStore
+              .get(principal.accountId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (stored !== null) {
+              resolvedToken = Redacted.value(stored.token)
+              resolvedLogin = stored.login || undefined
+            } else if (workos.enabled && principal.workosUserId) {
+              const creds = yield* workos
+                .getGitHubCredentials({
+                  userId: principal.workosUserId,
+                  organizationId: principal.organizationId,
+                  fallbackName: principal.label,
+                  fallbackEmail: principal.email
+                })
+                .pipe(Effect.orElseSucceed(() => null))
+              if (creds !== null) {
+                resolvedToken = Redacted.value(creds.token)
+                resolvedLogin = creds.login || undefined
+              }
+            }
+
+            if (resolvedToken.trim().length === 0) {
+              return yield* jsonError(
+                403,
+                "GitHub is not connected. Connect GitHub in Settings -> Connectors."
+              )
+            }
+
+            const execResult = yield* executeGitHubToolCallEffect({
+              toolName,
+              args: parsedArgs,
+              auth: {
+                token: resolvedToken,
+                ...(resolvedLogin ? { login: resolvedLogin } : {})
+              }
+            }).pipe(Effect.result)
+
+            if (execResult._tag === "Failure") {
+              return yield* jsonResponse(
+                {
+                  ok: false,
+                  toolName,
+                  error: execResult.failure.message
+                },
+                422,
+                { "cache-control": "no-store" }
+              )
+            }
+
+            return yield* jsonResponse(
+              {
+                ok: true,
+                toolName,
+                output: execResult.success
               },
               200,
               { "cache-control": "no-store" }

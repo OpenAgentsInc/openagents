@@ -7,7 +7,7 @@ import {
 } from "@openagentsinc/shared/scoped-connectors.ts"
 import type { IconName } from "@openagentsinc/ui"
 import { Effect, Schema } from "effect"
-import { Command, UiSchema } from "effect/ui"
+import { Command, Component, UiSchema } from "effect/ui"
 
 export const OpenApiAuthType = Schema.Literals([
   "none",
@@ -111,6 +111,7 @@ export const SettingsConnectorsModel = Schema.Struct({
   githubConnectedOverride: Schema.NullOr(Schema.Boolean),
   githubLoginOverride: Schema.NullOr(Schema.String),
   githubToolsCount: Schema.Number,
+  connectingGithub: Schema.Boolean,
   disconnectingGithub: Schema.Boolean
 })
 export type SettingsConnectorsModel = typeof SettingsConnectorsModel.Type
@@ -165,6 +166,7 @@ export const SettingsConnectorsMessage = UiSchema.TaggedEnum({
     ok: Schema.Boolean,
     error: Schema.NullOr(Schema.String)
   },
+  ClickedConnectGitHub: {},
   ClickedDisconnectGitHub: {},
   SettledDisconnectGitHub: {
     ok: Schema.Boolean,
@@ -764,6 +766,29 @@ export const CreateOpenApiCmd = Command.make(
           error: err instanceof Error ? err.message : "Save failed."
         })
       }
+    })
+)
+
+export const ConnectGitHubOAuthCmd = Command.make(
+  "openagents/SettingsConnectorsConnectGitHubOAuth",
+  {
+    args: { returnTo: Schema.String },
+    mode: "switch"
+  },
+  ({ returnTo }) =>
+    Effect.gen(function* () {
+      if (typeof window !== "undefined") {
+        const href = `/api/auth/github/connect?return_to=${encodeURIComponent(returnTo)}`
+        if (typeof window.requestAnimationFrame === "function") {
+          yield* Effect.callback<void>((resume) => {
+            window.requestAnimationFrame(() =>
+              window.requestAnimationFrame(() => resume(Effect.void))
+            )
+          })
+        }
+        window.location?.assign?.(href)
+      }
+      return Component.noop
     })
 )
 
