@@ -37,7 +37,7 @@ const DASHBOARD_MODELS = [
     shortLabel: "PQ4A TPU",
     provider: "Cloud TPU",
     providerIcon: "sparkles" as const,
-    badge: "Cloud TPU (non-TEE) · 1M"
+    badge: "Cloud TPU · 1M"
   }
 ]
 
@@ -440,7 +440,7 @@ export const DashboardPage = Html.component({
                 turn.tee === true
                   ? "Confidential TEE"
                   : turn.tee === false
-                    ? "Cloud TPU (non-TEE)"
+                    ? "Cloud TPU"
                     : undefined
               const metaParts: Array<string> = [activeMetaModel.label]
               if (runtimeBadge !== undefined) {
