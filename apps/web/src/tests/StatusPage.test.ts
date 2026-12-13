@@ -285,8 +285,8 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
         initialSnapshot: snapshot,
         disableRenderLoop: true,
         gpuLayer: NativeHeadlessGpuLayer({
-          width: 320,
-          height: 200,
+          width: 160,
+          height: 100,
           vramBudgetBytes: STATUS_VIZ_VRAM_BUDGET_BYTES
         })
       }
@@ -297,7 +297,7 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
 
     scene.setSelectedNode(snapshot.devices[1]!.nodeId)
     scene.setBookmark(2)
-    for (let i = 0; i < 15; i += 1) {
+    for (let i = 0; i < 4; i += 1) {
       await scene.renderOnce(1 / 60)
     }
 

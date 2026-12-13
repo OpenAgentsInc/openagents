@@ -59,6 +59,149 @@ import {
 } from "./lib/inferenceUpstreamDispatch.ts"
 import { runEnsureFreshFleetHealthEffect } from "./lib/fleetHealthSwr.ts"
 
+interface ParsedPsionicMetrics {
+  readonly islTokensSum: number | null
+  readonly oslTokensSum: number | null
+  readonly activeSlots: number | null
+  readonly maxSlots: number | null
+  readonly queueDepth: number | null
+  readonly p95TtftMs: number | null
+  readonly p99ItlMs: number | null
+  readonly memUsedBytes: number | null
+}
+
+const estimateHistogramQuantileMs = (
+  buckets: ReadonlyArray<readonly [number, number]>,
+  quantile: number
+): number | null => {
+  if (buckets.length === 0) return null
+  const sorted = [...buckets].sort((a, b) => a[0] - b[0])
+  const total = sorted[sorted.length - 1]![1]
+  if (total <= 0) return null
+  const target = total * quantile
+  let prevBound = 0
+  let prevCount = 0
+  for (const [bound, count] of sorted) {
+    if (!Number.isFinite(bound)) {
+      return prevBound > 0 ? Math.round(prevBound) : null
+    }
+    if (count >= target) {
+      const span = count - prevCount
+      if (span <= 0) return Math.round(bound)
+      const frac = Math.max(0, Math.min(1, (target - prevCount) / span))
+      return Math.round(prevBound + frac * (bound - prevBound))
+    }
+    prevBound = bound
+    prevCount = count
+  }
+  return prevBound > 0 ? Math.round(prevBound) : null
+}
+
+const parsePsionicMetricsText = (text: string): ParsedPsionicMetrics => {
+  let islTokensSum: number | null = null
+  let oslTokensSum: number | null = null
+  let activeSlots: number | null = null
+  let maxSlots: number | null = null
+  let queueDepth: number | null = null
+  let memUsedBytes: number | null = null
+  const ttftBuckets: Array<readonly [number, number]> = []
+  const itlBuckets: Array<readonly [number, number]> = []
+
+  const lines = text.split("\n")
+  for (const rawLine of lines) {
+    const line = rawLine.trim()
+    if (line.length === 0 || line.startsWith("#")) continue
+    const spaceIdx = line.lastIndexOf(" ")
+    if (spaceIdx <= 0) continue
+    const value = Number(line.slice(spaceIdx + 1))
+    if (!Number.isFinite(value)) continue
+    const metricPart = line.slice(0, spaceIdx)
+
+    if (metricPart.startsWith("psionic_isl_tokens_sum")) {
+      islTokensSum = (islTokensSum ?? 0) + value
+    } else if (metricPart.startsWith("psionic_osl_tokens_sum")) {
+      oslTokensSum = (oslTokensSum ?? 0) + value
+    } else if (metricPart.startsWith("psionic_active_slots")) {
+      activeSlots = (activeSlots ?? 0) + value
+    } else if (metricPart.startsWith("psionic_max_slots")) {
+      maxSlots = (maxSlots ?? 0) + value
+    } else if (metricPart.startsWith("psionic_queue_depth")) {
+      queueDepth = (queueDepth ?? 0) + value
+    } else if (metricPart.startsWith("psionic_accelerator_mem_used_bytes")) {
+      memUsedBytes = (memUsedBytes ?? 0) + value
+    } else if (metricPart.startsWith("psionic_ttft_ms_bucket{")) {
+      const m = /le="([^"]+)"/.exec(metricPart)
+      if (m) {
+        const bound = m[1] === "+Inf" ? Number.POSITIVE_INFINITY : Number(m[1])
+        if (Number.isFinite(bound) || bound === Number.POSITIVE_INFINITY) {
+          ttftBuckets.push([bound, value])
+        }
+      }
+    } else if (metricPart.startsWith("psionic_itl_ms_bucket{")) {
+      const m = /le="([^"]+)"/.exec(metricPart)
+      if (m) {
+        const bound = m[1] === "+Inf" ? Number.POSITIVE_INFINITY : Number(m[1])
+        if (Number.isFinite(bound) || bound === Number.POSITIVE_INFINITY) {
+          itlBuckets.push([bound, value])
+        }
+      }
+    }
+  }
+
+  return {
+    islTokensSum,
+    oslTokensSum,
+    activeSlots,
+    maxSlots,
+    queueDepth,
+    p95TtftMs: estimateHistogramQuantileMs(ttftBuckets, 0.95),
+    p99ItlMs: estimateHistogramQuantileMs(itlBuckets, 0.99),
+    memUsedBytes
+  }
+}
+
+const probeBackendMetricsEffect = (
+  backend: FleetBackendConfig,
+  fetchImpl: typeof fetch,
+  timeoutMs: number
+): Effect.Effect<ParsedPsionicMetrics | null> =>
+  Effect.suspend(() => {
+    const metricsUrl = backend.healthUrl.replace(/\/health(?:\?.*)?$/, "/metrics")
+    const controller = new AbortController()
+    const headers: Record<string, string> =
+      backend.token.length > 0 ? { authorization: `Bearer ${backend.token}` } : {}
+    const timer = setTimeout(() => controller.abort(), timeoutMs)
+    return Effect.tryPromise({
+      try: async () => {
+        const res = await fetchImpl(metricsUrl, {
+          method: "GET",
+          headers,
+          signal: controller.signal
+        })
+        if (!res.ok) return null
+        const body = await res.text()
+        return parsePsionicMetricsText(body)
+      },
+      catch: () => null
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          clearTimeout(timer)
+          controller.abort()
+        })
+      ),
+      Effect.orElseSucceed(() => null)
+    )
+  })
+
+const estimateBackendTotalVramBytes = (backend: FleetBackendConfig): number | null => {
+  if (backend.tier === "tpu_asia") return 256 * 1024 * 1024 * 1024
+  if (backend.tier === "tpu_us") return 128 * 1024 * 1024 * 1024
+  if (backend.gpuProfile === "g4-sev") return 96 * 1024 * 1024 * 1024
+  if (backend.gpuProfile === "h100-tdx") return 80 * 1024 * 1024 * 1024
+  return null
+}
+
 export { inferStatusModelFamily, recordGlobalStatusTokenSample, type StatusTokenSampleInput }
 
 const PUBLIC_SWR_TTL_MS = 1_500
@@ -772,8 +915,8 @@ const aggregateBucketsIntoTelemetry = (
   readonly prefillTps: number
   readonly decodeTps: number
 } => {
-  // 30-second sliding window for smooth live tok/s
-  const liveWindowSec = 30
+  // 10-second live window for snappy real-time tok/s
+  const liveWindowSec = 10
   const liveSinceMs = nowMs - liveWindowSec * 1_000
 
   const surfPrefill: Record<StatusSurface, number> = {
@@ -853,9 +996,11 @@ const aggregateBucketsIntoTelemetry = (
   }
 
   const rawSurfaces = STATUS_SURFACES.map((surface) => {
-    const pTps = Math.round(surfPrefill[surface] / liveWindowSec)
+    const pTok = surfPrefill[surface]
+    const dTok = surfDecode[surface]
+    const pTps = pTok > 0 ? Math.max(1, Math.round(pTok / liveWindowSec)) : 0
     const dTps =
-      Math.round(surfDecode[surface] / liveWindowSec) +
+      (dTok > 0 ? Math.max(1, Math.round(dTok / liveWindowSec)) : 0) +
       (surface === "desktop" ? desktopExtraTps : 0)
     const total = pTps + dTps
     return {
@@ -915,11 +1060,21 @@ export const StatusTelemetryServiceLive = Layer.effect(
       readonly snapshot: StatusSnapshot
     } | null>(null)
 
-    // In-process SWR cache for live HTTP /health probes of env-configured cloud backends
+    // In-process SWR cache for live HTTP /health + /metrics probes of env-configured cloud backends
     const envBackends: ReadonlyArray<FleetBackendConfig> = buildFleetBackendsFromEnv(process.env)
     const envBackendHealthById = new Map<
       string,
       { readonly snapshot: ParsedBackendHealthSnapshot; readonly checkedAtMs: number }
+    >()
+    const envBackendMetricsById = new Map<
+      string,
+      {
+        readonly metrics: ParsedPsionicMetrics
+        readonly scrapedAtMs: number
+        readonly lastIslSum: number
+        readonly lastOslSum: number
+        readonly deltas: Array<{ readonly atMs: number; readonly isl: number; readonly osl: number }>
+      }
     >()
     let envHydratedFromConvex = false
 
@@ -1066,8 +1221,8 @@ export const StatusTelemetryServiceLive = Layer.effect(
           )
         }
 
-        // Probe env-configured cloud backends via bounded 15s SWR (1.5s timeout) so live mode
-        // reflects real H100 / Blackwell / TPU servers even without a separate health worker.
+        // Probe env-configured cloud backends via bounded SWR (/health 15s, /metrics 2s) so live
+        // mode reflects real H100 / Blackwell / TPU servers & real tok/s from ANY client/port.
         if (envBackends.length > 0 && typeof fetch === "function") {
           yield* runEnsureFreshFleetHealthEffect({
             backends: envBackends,
@@ -1087,6 +1242,57 @@ export const StatusTelemetryServiceLive = Layer.effect(
               convexAdmin: convex
             }
           }).pipe(Effect.catch(() => Effect.succeed(0)))
+
+          // Scrape Prometheus /metrics every 2s on healthy backends for real cross-instance tok/s,
+          // active slots, p95 TTFT, p99 ITL, and VRAM pressure.
+          const healthyToScrape = envBackends.filter((b) => {
+            const h = envBackendHealthById.get(b.id)
+            if (!h || !h.snapshot.healthy) return false
+            const prev = envBackendMetricsById.get(b.id)
+            return !prev || nowMs - prev.scrapedAtMs >= 1_800
+          })
+          if (healthyToScrape.length > 0) {
+            const scraped = yield* Effect.all(
+              healthyToScrape.map((b) =>
+                probeBackendMetricsEffect(b, fetch, 1_500).pipe(
+                  Effect.map((metrics) => ({ backend: b, metrics }))
+                )
+              ),
+              { concurrency: "unbounded" }
+            )
+            for (const { backend, metrics } of scraped) {
+              if (!metrics) continue
+              const prev = envBackendMetricsById.get(backend.id)
+              const islNow = metrics.islTokensSum ?? 0
+              const oslNow = metrics.oslTokensSum ?? 0
+              const deltas = prev ? prev.deltas.filter((d) => nowMs - d.atMs <= 30_000) : []
+              if (prev) {
+                const dIsl = islNow >= prev.lastIslSum ? islNow - prev.lastIslSum : islNow
+                const dOsl = oslNow >= prev.lastOslSum ? oslNow - prev.lastOslSum : oslNow
+                if (dIsl > 0 || dOsl > 0) {
+                  deltas.push({ atMs: nowMs, isl: dIsl, osl: dOsl })
+                  const plane: MeshComputePlane =
+                    backend.tier === "tpu_us" || backend.tier === "tpu_asia" ? 2 : 1
+                  recordGlobalStatusTokenSample({
+                    surface: "api",
+                    modelFamily: mapRawModelFamily(backend.modelFamily) ?? "qwen4",
+                    plane,
+                    prefillTokens: dIsl,
+                    decodeTokens: dOsl,
+                    ttftMs: metrics.p95TtftMs ?? undefined,
+                    atMs: nowMs
+                  })
+                }
+              }
+              envBackendMetricsById.set(backend.id, {
+                metrics,
+                scrapedAtMs: nowMs,
+                lastIslSum: islNow,
+                lastOslSum: oslNow,
+                deltas
+              })
+            }
+          }
         }
 
         // Plane 1 & Plane 2: Merge Convex `fleetBackendHealth` with live SWR env-backend probes
@@ -1136,6 +1342,26 @@ export const StatusTelemetryServiceLive = Layer.effect(
           const fresh = nowMs - row.checkedAtMs <= STATUS_THRESHOLDS.FLEET_BACKEND_STALE_MS
           if (row.checkedAtMs < oldestHeartbeatMs) oldestHeartbeatMs = row.checkedAtMs
 
+          const metricsState = envBackendMetricsById.get(row.backendId)
+          const recentDeltas = metricsState
+            ? metricsState.deltas.filter((d) => nowMs - d.atMs <= 10_000)
+            : []
+          const devIslSum = recentDeltas.reduce((acc, d) => acc + d.isl, 0)
+          const devOslSum = recentDeltas.reduce((acc, d) => acc + d.osl, 0)
+          const devPrefillTps = devIslSum > 0 ? Math.max(1, Math.round(devIslSum / 10)) : 0
+          const devDecodeTps = devOslSum > 0 ? Math.max(1, Math.round(devOslSum / 10)) : 0
+          const devTotalTps = devPrefillTps + devDecodeTps
+          const totalVramBytes = envMatch ? estimateBackendTotalVramBytes(envMatch) : null
+          const memFreePct =
+            totalVramBytes !== null &&
+            metricsState?.metrics.memUsedBytes !== null &&
+            metricsState?.metrics.memUsedBytes !== undefined
+              ? Math.max(
+                  0,
+                  Math.min(100, ((totalVramBytes - metricsState.metrics.memUsedBytes) / totalVramBytes) * 100)
+                )
+              : null
+
           devices.push(
             sanitizeStatusNodeForPublic({
               plane,
@@ -1149,21 +1375,21 @@ export const StatusTelemetryServiceLive = Layer.effect(
               warmLoraCount: row.warmLoras?.length ?? 0,
               online: fresh && row.healthy,
               healthy: row.healthy,
-              activeSlots: row.activeSlots ?? 0,
-              maxSlots: row.maxSlots ?? envMatch?.maxSlots ?? meta.defaultMaxSlots,
-              queueDepth: row.queueDepth ?? 0,
-              totalTps: 0,
-              prefillTps: 0,
-              decodeTps: 0,
-              p95TtftMs: row.p95TtftMs ?? null,
-              p99ItlMs: null,
+              activeSlots: metricsState?.metrics.activeSlots ?? row.activeSlots ?? 0,
+              maxSlots: metricsState?.metrics.maxSlots ?? row.maxSlots ?? envMatch?.maxSlots ?? meta.defaultMaxSlots,
+              queueDepth: metricsState?.metrics.queueDepth ?? row.queueDepth ?? 0,
+              totalTps: devTotalTps,
+              prefillTps: devPrefillTps,
+              decodeTps: devDecodeTps,
+              p95TtftMs: metricsState?.metrics.p95TtftMs ?? row.p95TtftMs ?? null,
+              p99ItlMs: metricsState?.metrics.p99ItlMs ?? null,
               gpuUtilPct: null,
-              memFreePct: null,
+              memFreePct,
               diskFreeGb: null,
               waking: row.wakingFromBackfill === true,
               draining: false,
               strikes: 0,
-              lastHeartbeatMs: row.checkedAtMs,
+              lastHeartbeatMs: metricsState?.scrapedAtMs ?? row.checkedAtMs,
               viewerAccountId
             })
           )
