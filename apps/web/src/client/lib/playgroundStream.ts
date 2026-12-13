@@ -22,6 +22,7 @@ export interface LivePlaygroundStreamParams {
   readonly reasoningEffort?: "none" | "minimal" | "low" | "medium" | "high" | "max" | undefined
   readonly maxTokens?: number | null | undefined
   readonly webSearch?: boolean | undefined
+  readonly zdr?: boolean | undefined
   readonly endpoint?: string | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }
@@ -375,6 +376,7 @@ const planeHeaders = (plane?: PlaygroundPlane | undefined): Readonly<Record<stri
 const runPlaygroundSseRequest = (input: {
   readonly endpoint: string
   readonly body: Record<string, unknown>
+  readonly zdr?: boolean | undefined
   readonly extraHeaders?: Readonly<Record<string, string>> | undefined
   readonly fetchImpl?: typeof fetch | undefined
 }): Stream.Stream<LivePlaygroundStreamEvent> =>
@@ -399,8 +401,12 @@ const runPlaygroundSseRequest = (input: {
                 headers: {
                   "content-type": "application/json",
                   accept: "text/event-stream, application/json",
-                  "x-oa-playground-zdr": "1",
-                  "x-openagents-zdr": "1",
+                  ...(input.zdr !== false
+                    ? {
+                        "x-oa-playground-zdr": "1",
+                        "x-openagents-zdr": "1"
+                      }
+                    : {}),
                   ...(input.extraHeaders ?? {})
                 },
                 body: JSON.stringify(input.body),
@@ -603,7 +609,7 @@ export const streamLivePlaygroundCompletion = (
     messages: params.messages,
     stream: true,
     store: false,
-    zdr: true,
+    zdr: params.zdr ?? true,
     stream_options: { include_usage: true }
   }
   if (!isVertexModel) {
@@ -621,6 +627,7 @@ export const streamLivePlaygroundCompletion = (
   return runPlaygroundSseRequest({
     endpoint: params.endpoint ?? "/api/v1/chat/completions",
     body,
+    zdr: params.zdr,
     extraHeaders: planeHeaders(params.plane),
     fetchImpl: params.fetchImpl
   })

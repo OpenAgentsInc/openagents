@@ -18,7 +18,7 @@ import {
 } from "../lib/playgroundStream.ts"
 import { TeamsQuery } from "../queries/WorkspaceQueries.ts"
 
-const PSIONIC_QWEN4_CLOUD_MODEL = "confidential/psionic-qwen4"
+const PSIONIC_QWEN4_CLOUD_MODEL = "psionic-qwen4"
 
 const DASHBOARD_MODELS = [
   {
@@ -197,6 +197,7 @@ export const DashboardPage = Html.component({
           model: PSIONIC_QWEN4_CLOUD_MODEL,
           messages: outgoing,
           reasoningEffort: "low",
+          zdr: false,
           endpoint: "/api/v1/chat/completions"
         }).pipe(
           Stream.map((ev) => {
