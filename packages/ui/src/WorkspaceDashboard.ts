@@ -104,6 +104,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly composer?: UiSlot<Msg> | undefined
   readonly thread?: UiSlot<Msg> | undefined
   readonly content?: UiSlot<Msg> | undefined
+  readonly viewport?: UiSlot<Msg> | undefined
   readonly hideComposer?: boolean | undefined
   readonly composerDraft?: string | undefined
   readonly composerPlaceholder?: string | undefined
@@ -524,7 +525,12 @@ export const WorkspaceDashboard = <Msg>(
               })
             ),
 
-        options.content !== undefined
+        options.viewport !== undefined
+          ? h.div
+              .class("oa-dash-viewport-stage")
+              .attrs({ "data-testid": "dashboard-viewport-stage" })
+              .children(options.viewport)
+          : options.content !== undefined
           ? h.section
               .class("oa-dash-content-stage")
               .attrs({ "data-testid": "dashboard-content-stage" })

@@ -74,6 +74,7 @@ export interface ChatAppShellHeaderOptions<Msg> {
   readonly title: string
   readonly titleHidden?: boolean | undefined
   readonly titleTestId: string
+  readonly hideSidebarToggle?: boolean | undefined
   readonly ring?:
     | {
         readonly state: "active" | "working"
@@ -105,11 +106,15 @@ export const renderChatAppShellHeader = <Msg>(
     ...(opts.testId !== undefined ? { testId: opts.testId } : {}),
     ...(opts.attrs !== undefined ? { attrs: opts.attrs } : {}),
     leading: "none" as const,
-    sidebarToggle: {
-      open: opts.sidebarOpen,
-      onToggle: opts.onToggleSidebar,
-      testId: opts.sidebarToggleTestId
-    },
+    ...(opts.hideSidebarToggle === true
+      ? {}
+      : {
+          sidebarToggle: {
+            open: opts.sidebarOpen,
+            onToggle: opts.onToggleSidebar,
+            testId: opts.sidebarToggleTestId
+          }
+        }),
     title: opts.title,
     ...(opts.titleHidden !== undefined ? { titleHidden: opts.titleHidden } : {}),
     titleTestId: opts.titleTestId,
@@ -176,7 +181,7 @@ export interface ChatAppShellFrameOptions<
   readonly overlays?: ReadonlyArray<UiSlot<Msg, ROverlay>> | undefined
 }
 
-const renderSharedRecoveryModal = <Msg>(
+export const renderSharedRecoveryModal = <Msg>(
   h: Html.H<Msg>,
   opts: ChatAppShellRecoveryModalOptions<Msg>
 ) =>

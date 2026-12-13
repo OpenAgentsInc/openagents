@@ -681,8 +681,7 @@
 
   /* Focus mode (§5.3): one shortcut hides the sidebars and the header actions. */
   [data-focus-mode="true"] [data-slot="sidebar"],
-  [data-focus-mode="true"] [data-slot="sidebar-backdrop"],
-  [data-focus-mode="true"] [data-slot="sidebar-resize-handle"] {
+  [data-focus-mode="true"] [data-slot="sidebar-backdrop"] {
     display: none;
   }
 

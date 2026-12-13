@@ -37,13 +37,17 @@ import {
 import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { estimateSessionContextPct } from "@openagentsinc/shared/usage.ts"
 import type { ChatMessage } from "@openagentsinc/shared/wire.ts"
+import {
+  SidebarTeamSwitcher,
+  type SidebarTeamAction,
+  WorkspaceDashboard
+} from "@openagentsinc/ui"
 import { agentRuntimeToComposerOption } from "@openagentsinc/ui/composer"
 import {
   ApplyThemeCommand,
-  readStoredThemeMode,
-  resolveTheme
+  readStoredThemeMode
 } from "@openagentsinc/ui/tokens"
-import { renderChatAppShellFrame } from "./shell/ChatAppShell.ts"
+import { renderSharedRecoveryModal } from "./shell/ChatAppShell.ts"
 import {
   CreateConversationCommand,
   FocusComposerCommand,
@@ -56,7 +60,6 @@ import {
 import { buildComposerModelOptions } from "@openagentsinc/ui/composer"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ExperimentalLiveChatContainer } from "./components/ExperimentalLiveChatContainer.ts"
-import { Sidebar } from "./components/Sidebar.ts"
 import { HOME_RELEASE_VERSION } from "./pages/HomePage.ts"
 import { PickLocalFolderCommand } from "./queries/DesktopQueries.ts"
 import { isDesktopHost, subscribeDesktopEvents } from "./services/DesktopBridge.ts"
@@ -105,7 +108,6 @@ import {
 } from "./slices/KeybindingAndMruSlice.ts"
 import { renderActiveSessionChatMain } from "./slices/SessionChatViewSlice.ts"
 import {
-  AttachSidebarResize,
   CopyTeamDocLinkCmd,
   offlineOutboxSubscription,
   renderTeamDocsWorkspaceParts,
@@ -1105,6 +1107,13 @@ export const App = AppSpec.make({
           )
         : evolved
     },
+    SelectedDashboardNav: ($, { nav }) =>
+      $.run(
+        Command.map(
+          Router.push(AppRoute, nav === "home" ? AppRoute.Home() : AppRoute.Projects()),
+          () => Component.noop
+        )
+      ),
     SelectedTeam: ($, { teamId }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null
@@ -1907,101 +1916,86 @@ export const App = AppSpec.make({
     const chatParts =
       teamDocs === null ? renderActiveSessionChatMain(h, model, chatCtx) : null
 
-    return renderChatAppShellFrame(h, {
-      platform: "web",
+    const teamSwitcher = SidebarTeamSwitcher(h, {
+      key: "chat-team-switcher",
+      teams: teams.map((t) => ({ id: t.id, label: t.name })),
+      activeTeamId: effectiveTeamId,
+      onPickTeam: (teamId) => AppMessage.SelectedTeam({ teamId }),
+      onAction: (action: SidebarTeamAction) =>
+        action === "teams"
+          ? AppMessage.OpenedTeams()
+          : action === "settings"
+            ? AppMessage.OpenedSettings({ section: "general" })
+            : AppMessage.RequestedSignOut(),
+      testId: "dashboard-team-switcher"
+    })
+
+    const recoveryModalNode = renderSharedRecoveryModal(h, {
+      key: "account-recovery-modal",
+      open: model.recoveryModalOpen,
+      accountId: authStatus?.accountId ?? accountBalance?.accountId ?? null,
+      signedIn: authSignedIn,
+      isDesktop,
+      onClose: AppMessage.ClosedRecoveryModal()
+    })
+
+    const workspaceViewport = h.div
+      .class("flex flex-1 min-w-0 min-h-0 flex-col overflow-hidden")
+      .attrs({
+        "data-slot": "workspace-frame",
+        "data-chat-shell": "unified",
+        "data-platform": "web",
+        "data-sidebar-open": model.sidebarOpen ? "true" : "false",
+        "data-right-pane-mode": docsParts ? docsParts.rightPaneMode : chatParts!.rightPaneMode,
+        "data-hydrated": isBrowserHydrated(model.invalidations) ? "true" : undefined
+      })
+      .children(
+        renderWorkspaceHeader(h, model, {
+          ...headerCtx,
+          inDashboardShell: true
+        }),
+        h.div
+          .class("flex flex-1 min-w-0 min-h-0 overflow-hidden")
+          .children(
+            docsParts ? docsParts.center : null,
+            chatParts ? chatParts.center : null,
+            docsParts ? docsParts.rightPanel : chatParts!.rightPanel
+          )
+      )
+
+    return ThemeProvider(h, {
       theme: model.theme,
-      sidebarOpen: model.sidebarOpen,
-      focusMode: model.activityLogMode === "zen",
-      hydrated: isBrowserHydrated(model.invalidations),
-      rightPaneMode: docsParts ? docsParts.rightPaneMode : chatParts!.rightPaneMode,
-      header: renderWorkspaceHeader(h, model, headerCtx),
-      sidebar: Sidebar(h, {
-        key: "workspace-sidebar",
-        props: {
-          activeSessionId: model.sessionId,
-          activeSessionRunning,
-          activeSessionTitle: sessionTitle,
-          activeSessionHasMessages: !isEmptyChat,
-          activeSessionTeamId:
-            snapshot?.teamId && snapshot.teamId.trim().length > 0
-              ? snapshot.teamId.trim()
-              : (sessionProject?.teamId ?? null),
-          activeConversationArchived: model.activeConversationArchived,
-          activeRouteTag: model.route._tag,
-          refreshNonce: invalidationToken(model.invalidations, "sidebar"),
-          searchOpen: model.sidebarSearchOpen,
-          activeTeamId: effectiveTeamId,
-          teamContextResolved,
-          activeProjectId: model.activeProjectId,
-          teams: [...teams],
-          projects: [...projects],
-          workosEnabled: authStatus?.workosEnabled ?? false,
-          authChecked: authStatus?.checked ?? false,
-          userLabel: authStatus?.label ?? "",
-          userEmail: authStatus?.email ?? null,
-          signedIn: authStatus?.signedIn ?? false,
-          theme: resolveTheme(model.theme),
-          creditsBadge,
-          appVersion:
-            formatAppVersionLabel({ version: platform.appVersion }) ??
-            resolveWebFallbackAppVersion(),
-          usageSummary,
-          creditsMicros: effectiveCreditsMicros,
-          creditsLoaded: creditsBalanceLoaded,
-          isDesktop
-        },
-        onEmit: {
-          SelectedConversation: ({ id }) =>
-            AppMessage.SelectedConversation({ id }),
-          PerformedUndoableAction: ({ toast }) => AppMessage.ShownUndoToast({ toast }),
-          RequestedNewConversation: ({ projectId }) =>
-            AppMessage.StartedNewConversation({
-              ...(projectId !== undefined ? { projectId } : {})
-            }),
-          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-          ToggledSearch: ({ open }) => AppMessage.ToggledSidebarSearch({ open }),
-          RequestedDesktopSignIn: () => AppMessage.RequestedDesktopSignIn(),
-          RequestedOpenMesh: () => AppMessage.OpenedMesh({}),
-          RequestedOpenTeamDocs: ({ teamId }) => AppMessage.OpenedTeamDocs({ teamId, docId: null }),
-          RequestedOpenSettings: () => AppMessage.OpenedSettings({ section: "general" }),
-          RequestedOpenPrivacy: () => AppMessage.OpenedRecoveryModal(),
-          RequestedOpenCredits: () => AppMessage.OpenedSettings({ section: "usage" }),
-          RequestedReloadForWebUpdate: () => AppMessage.ReloadedForWebUpdate(),
-          RequestedSignOut: () => AppMessage.RequestedSignOut()
-        }
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(
+      WorkspaceDashboard(h, {
+        layout: "welcome",
+        greetingLead: "",
+        greetingName: "",
+        summaryLead: "",
+        summaryCountLine: "",
+        sidebarOpen: model.sidebarOpen,
+        activeNav: headerProject !== null || effectiveProject !== null ? "projects" : "home",
+        queueItems: [],
+        projects: [],
+        creditsLabel: formatUsdCredits(effectiveCreditsMicros),
+        teamSwitcher,
+        viewport: workspaceViewport,
+        hideComposer: true,
+        standalone: true,
+        testId: "chat-workspace-dashboard",
+        onToggleSidebar: AppMessage.ToggledSidebar(),
+        onOpenCommandPalette: AppMessage.DispatchedKeybindingCommand({
+          command: "commandPalette.toggle"
+        }),
+        onNewChat: AppMessage.StartedNewConversation({}),
+        onSelectNav: (nav) => AppMessage.SelectedDashboardNav({ nav })
       }),
-      onCloseSidebar: AppMessage.ClosedSidebar(),
-      sidebarResizeHandle: model.sidebarOpen
-        ? h.div
-            .attrs({
-              "data-slot": "sidebar-resize-handle",
-              "data-testid": "sidebar-resize-handle",
-              role: "separator",
-              "aria-orientation": "vertical",
-              "aria-label": "Resize sidebar or drag left to collapse",
-              title: "Drag to resize or double-click to reset"
-            })
-            .onMount(
-              AttachSidebarResize({}).pipe(Mount.map(() => AppMessage.ClosedSidebar()))
-            )
-        : null,
-      center: h.div
-        .class("contents")
-        .children(docsParts ? docsParts.center : null, chatParts ? chatParts.center : null),
-      rightPanel: docsParts ? docsParts.rightPanel : chatParts!.rightPanel,
-      recoveryModal: {
-        key: "account-recovery-modal",
-        open: model.recoveryModalOpen,
-        accountId: authStatus?.accountId ?? accountBalance?.accountId ?? null,
-        signedIn: authSignedIn,
-        isDesktop,
-        onClose: AppMessage.ClosedRecoveryModal()
-      },
-      overlays: renderWorkspaceOverlays(h, model, {
+      recoveryModalNode,
+      ...renderWorkspaceOverlays(h, model, {
         onChatScreen,
         running,
         snapshot
       })
-    })
+    )
   }
 })

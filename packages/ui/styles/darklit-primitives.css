@@ -6410,6 +6410,15 @@
     padding: 0;
     border-radius: var(--_radius-full);
   }
+  .oa-dash-viewport-stage {
+    position: relative;
+    flex: 1 1 auto;
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
   .oa-dash-content-stage {
     flex: 1 1 auto;
     min-width: 0;

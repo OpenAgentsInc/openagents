@@ -843,6 +843,7 @@ export interface WorkspaceHeaderViewContext {
   readonly isDesktop: boolean
   readonly authStatus: AuthStatusResult | null
   readonly fullChatCopyText: string
+  readonly inDashboardShell?: boolean | undefined
 }
 
 /** The place named in the header. A thread shows its own title. */
@@ -979,7 +980,8 @@ export const renderWorkspaceHeader = (
       "data-quiet": ctx.teamDocs == null && ctx.isEmptyChat ? "true" : undefined,
       "aria-busy": !ctx.teamContextReady ? "true" : undefined
     },
-    sidebarOpen: model.sidebarOpen,
+    sidebarOpen: ctx.inDashboardShell === true ? true : model.sidebarOpen,
+    hideSidebarToggle: ctx.inDashboardShell === true,
     onToggleSidebar: AppMessage.ToggledSidebar(),
     sidebarToggleTestId: "toggle-sidebar-btn",
     title,

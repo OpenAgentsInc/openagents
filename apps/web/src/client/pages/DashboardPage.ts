@@ -2,6 +2,7 @@ import { Effect, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
@@ -21,7 +22,7 @@ import {
   streamLivePlaygroundCompletion,
   type PlaygroundChatMessage
 } from "../lib/playgroundStream.ts"
-import { TeamsQuery } from "../queries/WorkspaceQueries.ts"
+import { AccountBalancesQuery, TeamsQuery } from "../queries/WorkspaceQueries.ts"
 
 import {
   fetchReadyHostedModelIds,
@@ -572,6 +573,16 @@ export const DashboardPage = Html.component({
     teams: {
       query: TeamsQuery,
       args: ({ props }) => (props.signedIn === true ? { refresh: 0 } : undefined)
+    },
+    balance: {
+      query: AccountBalancesQuery,
+      args: ({ model, props }) =>
+        props.signedIn === true
+          ? {
+              refresh: 0,
+              teamId: model.localTeamTouched ? model.localTeamId : (props.activeTeamId ?? null)
+            }
+          : undefined
     }
   }
 }).make({
@@ -997,6 +1008,14 @@ export const DashboardPage = Html.component({
         ? null
         : rawActiveTeamId
 
+    const balance = AsyncResult.isSuccess(h.queries.balance) ? h.queries.balance.value.balance : null
+    const { creditsMicros } = resolveEffectiveCredits({
+      accountBalance: balance,
+      usageSummary: null,
+      nowMs: Date.now()
+    })
+    const resolvedCreditsLabel = props.creditsLabel ?? formatUsdCredits(creditsMicros)
+
     const teamSwitcher = SidebarTeamSwitcher(h, {
       key: "dashboard-team-switcher",
       teams,
@@ -1234,7 +1253,7 @@ export const DashboardPage = Html.component({
       activeNav: model.activeNav,
       queueItems: [],
       projects: [],
-      creditsLabel: props.creditsLabel ?? "$0.00",
+      creditsLabel: resolvedCreditsLabel,
       teamSwitcher,
       thread,
       composer,

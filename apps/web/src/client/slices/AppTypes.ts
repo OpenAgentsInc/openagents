@@ -380,6 +380,7 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedEnvironment: { id: Schema.String },
   RefreshedEnvironments: { selectId: Schema.optional(Schema.String) },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
+  SelectedDashboardNav: { nav: Schema.Literals(["home", "projects"]) },
   RefreshedTeams: { selectTeamId: Schema.optional(Schema.NullOr(Schema.String)) },
   ReconciledActiveTeam: { validTeamIds: Schema.Array(Schema.String) },
   SelectedProject: {
