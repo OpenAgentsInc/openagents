@@ -34,6 +34,7 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
     const expectedPlatform = [
       { label: "Models", href: "/models", requiresAuth: false },
       { label: "Swarm", href: "/swarm", requiresAuth: false },
+      { label: "Status", href: "/status", requiresAuth: false },
       { label: "Playground", href: "/playground", requiresAuth: true }
     ]
     assert.deepStrictEqual(
@@ -160,6 +161,18 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
           yield* play
             .expect(Locator.testId("swarm-plane-inspector"))
             .toHaveText(/18 nodes online/)
+
+          // Toggle to Unit-inspired Dataflow view (#14698)
+          yield* play.click(Locator.testId("swarm-graph-toggle-dataflow"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("swarm-dataflow-graph-wrap")).toExist()
+          yield* play.expect(Locator.testId("swarm-dataflow-graph-svg")).toExist()
+          yield* play.click(Locator.testId("swarm-dataflow-graph-unit-plane-1"))
+          yield* TestHost.settle
+          yield* play.expect(Locator.testId("swarm-plane-inspector")).toExist()
+          yield* play
+            .expect(Locator.testId("swarm-plane-inspector"))
+            .toHaveText(/Plane 1 TEE/)
 
           // Toggle to PirateFace weights pyramid mode
           yield* play.click(Locator.testId("swarm-graph-toggle-pirateface"))

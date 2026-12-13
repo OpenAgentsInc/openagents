@@ -42,7 +42,7 @@ type ShowcaseTab = typeof ShowcaseTab.Type
 const normalizeTab = (tab: ShowcaseTabInput | undefined): ShowcaseTab =>
   tab === undefined ? "earn" : tab === "mesh" ? "network" : tab
 
-const MeshSubView = Schema.Literals(["graph", "swarm", "fleets"])
+const MeshSubView = Schema.Literals(["graph", "dataflow", "swarm", "fleets"])
 type MeshSubView = typeof MeshSubView.Type
 
 const ForgeFilter = Schema.Literals(["all", "running", "done", "failed"])

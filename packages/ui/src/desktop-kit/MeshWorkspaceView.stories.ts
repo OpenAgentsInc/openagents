@@ -187,7 +187,7 @@ export default defineStories({
       ["earn", "network", "playground", "forge", "api", "credits"],
       "earn"
     ),
-    networkSubView: control.select(["graph", "swarm", "fleets"], "graph"),
+    networkSubView: control.select(["graph", "dataflow", "swarm", "fleets"], "graph"),
     empty: control.boolean(false),
     showNewSecret: control.boolean(false)
   },

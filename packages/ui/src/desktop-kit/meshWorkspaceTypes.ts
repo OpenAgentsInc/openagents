@@ -18,7 +18,7 @@ export type MeshWorkspaceCoreTab =
 
 export type MeshWorkspaceTab = MeshWorkspaceCoreTab | "wallet"
 
-export type MeshNetworkSubView = "graph" | "swarm" | "fleets"
+export type MeshNetworkSubView = "graph" | "dataflow" | "swarm" | "fleets"
 
 export type MeshForgeFilter = "all" | "running" | "done" | "failed"
 

@@ -9,7 +9,13 @@ import {
   SegmentedControl,
   Switch
 } from "../primitives/index.ts"
+import {
+  DATAFLOW_GRAPH_INITIAL_STATE,
+  DataflowGraph,
+  DataflowGraphInspector
+} from "../DataflowGraph.ts"
 import { SplineGraph, SplineGraphInspector } from "../SplineGraph.ts"
+import { projectMeshNetworkToDataflowGraph } from "./meshDataflowProjection.ts"
 import type { UiSlot } from "../types.ts"
 import { SettingsSection } from "../workbench/SettingsSection.ts"
 import {
@@ -287,6 +293,7 @@ export const renderNetworkView = <Msg>(
           testId: "mesh-network-subview",
           options: [
             { value: "graph", label: "Topology" },
+            { value: "dataflow", label: "Dataflow" },
             { value: "swarm", label: "PirateFace" },
             { value: "fleets", label: "Fleets" }
           ],
@@ -298,7 +305,7 @@ export const renderNetworkView = <Msg>(
           separator: "·"
         })
       ),
-      network.subView === "graph"
+      network.subView === "graph" || network.subView === "dataflow"
         ? network.nodes.length === 0
           ? h.div.class("oa-mc-column oa-mc-column--tight").children(
               emptyRow(
@@ -329,45 +336,101 @@ export const renderNetworkView = <Msg>(
                     )
                 : null,
               h.div.class("oa-mc-graph-canvas").children(
-                SplineGraph(h, {
-                  label: "Model Mesh",
-                  nodes: network.nodes,
-                  edges: network.edges,
-                  rootId: network.rootId ?? network.nodes[0]?.id ?? null,
-                  layout: "radial",
-                  running: network.running ?? options.earning,
-                  state: network.graphState,
-                  onState: network.onGraphStateChange,
-                  inspector:
-                    selectedId !== null && selectedMeta !== undefined
-                      ? SplineGraphInspector(h, {
-                          key: `inspect-${selectedId}`,
-                          card: {
-                            name: selectedMeta.name,
-                            ring: {
-                              state:
-                                selectedMeta.ringState ??
-                                (selectedId === network.rootId ? "person" : "semantic"),
-                              tone: selectedMeta.ringTone ?? "ok",
-                              size: 12
-                            },
-                            bullets: clampBullets(selectedMeta.bullets),
-                            summary: selectedMeta.summary,
-                            ...(selectedMeta.actionLabel !== undefined
-                              ? {
-                                  action: {
-                                    label: selectedMeta.actionLabel,
-                                    onPress: network.onNodeAction?.(selectedId)
-                                  }
-                                }
-                              : {})
-                          },
-                          details: selectedMeta.details,
-                          detailsOpen: network.graphDetailsOpen,
-                          onDetailsOpen: network.onGraphDetailsOpenChange
-                        })
-                      : undefined
-                })
+                network.subView === "dataflow"
+                  ? DataflowGraph(h, {
+                      label: "Model Mesh",
+                      spec: projectMeshNetworkToDataflowGraph({
+                        nodes: network.nodes,
+                        edges: network.edges,
+                        rootId: network.rootId,
+                        running: network.running ?? options.earning,
+                        nodeMeta: network.nodeMeta,
+                        fleetDevices: network.fleetDevices
+                      }),
+                      state: {
+                        ...DATAFLOW_GRAPH_INITIAL_STATE,
+                        selectedId: network.graphState.selectedId,
+                        focusedId: network.graphState.focusedId,
+                        view: network.graphState.view,
+                        query: network.graphState.query
+                      },
+                      onState: (next) =>
+                        network.onGraphStateChange({
+                          selectedId: next.selectedId,
+                          focusedId: next.focusedId,
+                          view: next.view,
+                          query: next.query
+                        }),
+                      testId: "mesh-network-dataflow",
+                      inspector:
+                        selectedId !== null && selectedMeta !== undefined
+                          ? DataflowGraphInspector(h, {
+                              key: `inspect-df-${selectedId}`,
+                              card: {
+                                name: selectedMeta.name,
+                                ring: {
+                                  state:
+                                    selectedMeta.ringState ??
+                                    (selectedId === network.rootId ? "person" : "semantic"),
+                                  tone: selectedMeta.ringTone ?? "ok",
+                                  size: 12
+                                },
+                                bullets: clampBullets(selectedMeta.bullets),
+                                summary: selectedMeta.summary,
+                                ...(selectedMeta.actionLabel !== undefined
+                                  ? {
+                                      action: {
+                                        label: selectedMeta.actionLabel,
+                                        onPress: network.onNodeAction?.(selectedId)
+                                      }
+                                    }
+                                  : {})
+                              },
+                              details: selectedMeta.details,
+                              detailsOpen: network.graphDetailsOpen,
+                              onDetailsOpen: network.onGraphDetailsOpenChange
+                            })
+                          : undefined
+                    })
+                  : SplineGraph(h, {
+                      label: "Model Mesh",
+                      nodes: network.nodes,
+                      edges: network.edges,
+                      rootId: network.rootId ?? network.nodes[0]?.id ?? null,
+                      layout: "radial",
+                      running: network.running ?? options.earning,
+                      state: network.graphState,
+                      onState: network.onGraphStateChange,
+                      inspector:
+                        selectedId !== null && selectedMeta !== undefined
+                          ? SplineGraphInspector(h, {
+                              key: `inspect-${selectedId}`,
+                              card: {
+                                name: selectedMeta.name,
+                                ring: {
+                                  state:
+                                    selectedMeta.ringState ??
+                                    (selectedId === network.rootId ? "person" : "semantic"),
+                                  tone: selectedMeta.ringTone ?? "ok",
+                                  size: 12
+                                },
+                                bullets: clampBullets(selectedMeta.bullets),
+                                summary: selectedMeta.summary,
+                                ...(selectedMeta.actionLabel !== undefined
+                                  ? {
+                                      action: {
+                                        label: selectedMeta.actionLabel,
+                                        onPress: network.onNodeAction?.(selectedId)
+                                      }
+                                    }
+                                  : {})
+                              },
+                              details: selectedMeta.details,
+                              detailsOpen: network.graphDetailsOpen,
+                              onDetailsOpen: network.onGraphDetailsOpenChange
+                            })
+                          : undefined
+                    })
               )
             )
         : network.subView === "swarm"

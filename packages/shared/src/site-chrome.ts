@@ -45,6 +45,7 @@ export const SITE_FOOTER_COLUMNS: ReadonlyArray<SiteFooterColumnSpec> = [
     links: [
       { label: "Models", href: "/models", client: true },
       { label: "Swarm", href: "/swarm", client: true },
+      { label: "Status", href: "/status", client: true },
       { label: "Playground", href: "/playground", client: true, requiresAuth: true }
     ]
   },

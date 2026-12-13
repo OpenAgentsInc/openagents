@@ -97,7 +97,7 @@ const MeshTabLiteral = Schema.Literals([
   "wallet"
 ])
 
-const MeshNetworkSubViewLiteral = Schema.Literals(["graph", "swarm", "fleets"])
+const MeshNetworkSubViewLiteral = Schema.Literals(["graph", "dataflow", "swarm", "fleets"])
 const MeshForgeFilterLiteral = Schema.Literals(["all", "running", "done", "failed"])
 const MeshForgeModeLiteral = Schema.Literals(["Surgical LoRA", "JSONL Fine-Tune"])
 const WalletRailLiteral = Schema.Literals(["lightning", "spark", "bitcoin"])

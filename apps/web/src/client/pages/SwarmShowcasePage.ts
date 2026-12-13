@@ -8,11 +8,14 @@ import {
   BentoMetricSpark,
   Button,
   CopyButton,
+  DATAFLOW_GRAPH_INITIAL_STATE,
+  DataflowGraph,
   InlinePair,
   Input,
   InspectorCard,
   PirateFaceSimpleView,
   PirateFaceSwarmPyramid,
+  projectSwarmPlanesToDataflowGraph,
   RingGlyph,
   SegmentedControl,
   SPLINE_GRAPH_INITIAL_STATE,
@@ -20,6 +23,7 @@ import {
   SplineGraphState,
   splineGraphInspectorRing,
   type BentoFeedItem,
+  type DataflowRing,
   type PirateFaceGroup,
   type SplineGraphEdge,
   type SplineGraphNode,
@@ -30,7 +34,7 @@ import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 import swarmContent from "../content/swarm.json" with { type: "json" }
 
-const SwarmGraphModeSchema = Schema.Literals(["planes", "pirateface"])
+const SwarmGraphModeSchema = Schema.Literals(["planes", "dataflow", "pirateface"])
 
 const SwarmCatalogCategorySchema = Schema.Literals(["all", "Reasoning", "Coding", "Adapters"])
 type SwarmCatalogCategory = typeof SwarmCatalogCategorySchema.Type
@@ -469,7 +473,7 @@ export const SwarmShowcasePage = Html.component({
                     testId: "swarm-graph-toggle",
                     options: swarmContent.stage.modes,
                     onChange: (value) =>
-                      value === "planes" || value === "pirateface"
+                      value === "planes" || value === "dataflow" || value === "pirateface"
                         ? SwarmShowcaseMessage.SetGraphMode({ mode: value })
                         : undefined
                   }),
@@ -526,6 +530,61 @@ export const SwarmShowcasePage = Html.component({
                                   : undefined
                             })
                           )
+                      : model.graphMode === "dataflow"
+                        ? h.div
+                            .class("p-4")
+                            .attrs({ "data-testid": "swarm-dataflow-graph-wrap" })
+                            .children(
+                              DataflowGraph(h, {
+                                label: swarmContent.stage.planesAriaLabel,
+                                spec: projectSwarmPlanesToDataflowGraph({
+                                  planes: swarmContent.planes.map((plane) => ({
+                                    id: plane.id,
+                                    label: plane.label,
+                                    ring: plane.ring as DataflowRing
+                                  })),
+                                  isLive,
+                                  onlineNodes: model.overview?.onlineNodes,
+                                  seededModels: model.overview?.seededModels
+                                }),
+                                compact: isCompactViewport,
+                                fitWidth: isCompactViewport ? 336 : undefined,
+                                state: {
+                                  ...DATAFLOW_GRAPH_INITIAL_STATE,
+                                  selectedId: model.graphState.selectedId,
+                                  focusedId: model.graphState.focusedId,
+                                  view: model.graphState.view,
+                                  query: model.graphState.query
+                                },
+                                onState: (next) =>
+                                  SwarmShowcaseMessage.SetGraphState({
+                                    state: {
+                                      selectedId: next.selectedId,
+                                      focusedId: next.focusedId,
+                                      view: next.view,
+                                      query: next.query
+                                    }
+                                  }),
+                                testId: "swarm-dataflow-graph",
+                                inspector:
+                                  selectedPlane !== null
+                                    ? InspectorCard(h, {
+                                        name: selectedPlane.name,
+                                        ring: splineGraphInspectorRing(selectedPlane.node),
+                                        bullets: selectedPlane.bullets,
+                                        summary: selectedPlane.summary,
+                                        action: {
+                                          label: selectedPlane.actionLabel,
+                                          onPress: SwarmShowcaseMessage.NavigateAction({
+                                            href: selectedPlane.actionHref
+                                          }),
+                                          testId: "swarm-plane-inspector-action"
+                                        },
+                                        testId: "swarm-plane-inspector"
+                                      })
+                                    : undefined
+                              })
+                            )
                       : h.div
                           .class("p-4")
                           .attrs({ "data-testid": "swarm-pirateface-graph-wrap" })

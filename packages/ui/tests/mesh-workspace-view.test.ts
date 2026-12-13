@@ -224,7 +224,7 @@ describe("MeshWorkspaceView stateless Darklit contract (#14626)", () => {
 
   it("renders Network subviews (graph, swarm, fleets) cleanly with zero crypto strings", async () => {
     const base = makeBaseOptions({ tab: "network" })
-    for (const subView of ["graph", "swarm", "fleets"] as const) {
+    for (const subView of ["graph", "dataflow", "swarm", "fleets"] as const) {
       const html = await renderView((h) =>
         MeshWorkspaceView(h, {
           ...base,
