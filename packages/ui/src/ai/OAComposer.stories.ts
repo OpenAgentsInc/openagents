@@ -7,6 +7,12 @@ const models = [
   { id: "sol", label: "Sol", provider: "OpenAI", providerIcon: "sparkles" as const }
 ]
 
+const sampleTools = [
+  { id: "github_list_repos", label: "list repos", source: "GitHub" },
+  { id: "github_view_file", label: "view file", source: "GitHub" },
+  { id: "github_search_code", label: "search code", source: "GitHub" }
+]
+
 const queued = [{ id: "q1", text: "Then open a pull request", createdAtMs: 0, updatedAtMs: 0 }]
 
 /**
@@ -34,6 +40,7 @@ export default defineStories({
     queue: control.boolean(false),
     allowFolderAttach: control.boolean(false),
     showModeSwitcher: control.boolean(false),
+    showToolsPicker: control.boolean(false),
     openagentsMode: control.select(["local", "cloud"], "local"),
     engine: control.select(["prosemirror", "textarea"], "prosemirror")
   },
@@ -49,6 +56,10 @@ export default defineStories({
           initialPrompt: args.draft,
           allowFolderAttach: args.allowFolderAttach,
           showModeSwitcher: args.showModeSwitcher,
+          showToolsPicker: args.showToolsPicker,
+          ...(args.showToolsPicker
+            ? { tools: sampleTools, connectorsHref: "/settings/connectors" }
+            : {}),
           openagentsMode: args.openagentsMode,
           ...(args.queue ? { queuedTurns: queued } : {}),
           testId: "composer"
@@ -126,6 +137,21 @@ export default defineStories({
           yield* play.click(Locator.testId("oa-attach-image-btn"))
           yield* play.expect(Locator.testId("oa-attach-menu")).toExist()
           yield* play.expect(Locator.testId("oa-attach-folder-btn")).toExist()
+        })
+    },
+    Tools: {
+      args: { showToolsPicker: true },
+      play: ({ play, Locator }) =>
+        Effect.gen(function* () {
+          yield* play
+            .expect(Locator.testId("oa-composer-tools-trigger"))
+            .toHaveAttribute("aria-label", "Tools (3)")
+          yield* play.click(Locator.testId("oa-composer-tools-trigger"))
+          yield* play.expect(Locator.testId("oa-composer-tools-menu")).toExist()
+          yield* play.click(Locator.testId("oa-composer-tool-option-github_view_file"))
+          yield* play
+            .expect(Locator.testId("oa-composer-tools-trigger"))
+            .toHaveAttribute("aria-label", "Tools (2)")
         })
     },
     Queued: { args: { running: true, queue: true } },

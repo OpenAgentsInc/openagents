@@ -465,6 +465,13 @@ export const SavedDraftSchema = Schema.Struct({
   fileAttachments: Schema.Array(FileAttachmentRef)
 })
 
+export const OAComposerToolOptionSchema = Schema.Struct({
+  id: Schema.String,
+  label: Schema.String,
+  source: Schema.optional(Schema.String)
+})
+export type OAComposerToolOption = typeof OAComposerToolOptionSchema.Type
+
 export const OAComposerProps = Schema.Struct({
   sessionId: Schema.optional(Schema.String),
   editorEngine: Schema.optional(OAEditorEngine),
@@ -506,6 +513,10 @@ export const OAComposerProps = Schema.Struct({
   allowFolderAttach: Schema.optional(Schema.Boolean),
   /** `false` when the host shows its own model picker beside the tray. Defaults to `true`. */
   showModelPicker: Schema.optional(Schema.Boolean),
+  /** Renders the inline tool icon + enabled count (`v4` style) inside the composer bar. */
+  showToolsPicker: Schema.optional(Schema.Boolean),
+  tools: Schema.optional(Schema.Array(OAComposerToolOptionSchema)),
+  connectorsHref: Schema.optional(Schema.String),
   running: Schema.optional(Schema.Boolean),
   submitting: Schema.optional(Schema.Boolean),
   autoFocus: Schema.optional(Schema.Boolean),
@@ -548,7 +559,8 @@ export const OAComposerEvents = UiSchema.TaggedEnum({
     runtimeKind: Schema.optional(AgentRuntimeKind),
     runtimeLabel: Schema.optional(Schema.String),
     effort: OAEffortLevel,
-    runtimeMode: OARuntimeMode
+    runtimeMode: OARuntimeMode,
+    disabledToolIds: Schema.optional(Schema.Array(Schema.String))
   },
   SubmittedMultiModel: {
     prompt: Schema.String,

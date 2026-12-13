@@ -6,7 +6,6 @@ import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
-  Button,
   CopyButton,
   ExecutionRail,
   Icon,
@@ -70,6 +69,22 @@ const DashboardTurnSchema = Schema.Struct({
   planeLabel: Schema.optional(Schema.String)
 })
 type DashboardTurn = typeof DashboardTurnSchema.Type
+
+const DEFAULT_GITHUB_TOOL_NAMES: ReadonlyArray<string> = [
+  "github_list_repos",
+  "github_get_repo",
+  "github_view_folder",
+  "github_view_file",
+  "github_list_issues",
+  "github_get_issue",
+  "github_create_issue",
+  "github_list_pull_requests",
+  "github_get_pull_request",
+  "github_search_code"
+]
+
+const formatDashboardToolLabel = (toolName: string): string =>
+  toolName.replace(/^github_/, "").replace(/_/g, " ")
 
 interface FetchedGitHubToolsPayload {
   readonly connected: boolean
@@ -272,7 +287,7 @@ const DashboardModel = Schema.Struct({
   githubLoginOverride: Schema.NullOr(Schema.String),
   githubToolNames: Schema.Array(Schema.String),
   githubToolDefinitions: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-  githubToolsExpanded: Schema.Boolean
+  disabledGitHubToolNames: Schema.Array(Schema.String)
 })
 
 const DashboardMessage = UiSchema.TaggedEnum({
@@ -282,7 +297,10 @@ const DashboardMessage = UiSchema.TaggedEnum({
   SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
   PickedTeam: { teamId: Schema.NullOr(Schema.String) },
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
-  SubmittedPrompt: { prompt: Schema.String },
+  SubmittedPrompt: {
+    prompt: Schema.String,
+    disabledToolIds: Schema.optional(Schema.Array(Schema.String))
+  },
   ChangedModel: { model: Schema.String },
   LoadedReadyModels: { readyIds: Schema.Array(Schema.String) },
   LoadedGitHubTools: {
@@ -292,8 +310,6 @@ const DashboardMessage = UiSchema.TaggedEnum({
     toolNames: Schema.Array(Schema.String),
     toolDefinitions: Schema.Array(Schema.Record(Schema.String, Schema.Unknown))
   },
-  ToggledGitHubToolsExpanded: {},
-  OpenedConnectorsSettings: {},
   ToggledToolCallDetails: {
     turnId: Schema.String,
     callId: Schema.String,
@@ -345,7 +361,10 @@ const DashboardMessage = UiSchema.TaggedEnum({
 const DashboardEmit = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   OpenedCommandPalette: {},
-  SubmittedPrompt: { prompt: Schema.String },
+  SubmittedPrompt: {
+    prompt: Schema.String,
+    disabledToolIds: Schema.optional(Schema.Array(Schema.String))
+  },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   OpenedTeams: {},
   OpenedSettings: {},
@@ -388,7 +407,7 @@ export const DashboardPage = Html.component({
     githubLoginOverride: null,
     githubToolNames: [],
     githubToolDefinitions: [],
-    githubToolsExpanded: false
+    disabledGitHubToolNames: []
   }),
   subscriptions: ({ model, props }) => {
     if (typeof window === "undefined") {
@@ -436,18 +455,28 @@ export const DashboardPage = Html.component({
       model.githubConnectedOverride !== null
         ? model.githubLoginOverride
         : (props.githubLogin ?? null)
+    const disabledSet = new Set(model.disabledGitHubToolNames)
+    const enabledToolNames = model.githubToolNames.filter((n) => !disabledSet.has(n))
     const outgoing = buildOutgoingMessages(model.messages, model.activeAssistantId, {
       connected: effectiveGhConnected,
       login: effectiveGhLogin,
-      toolNames: model.githubToolNames
+      toolNames: enabledToolNames
     })
     if (outgoing.length === 0) {
       return subs
     }
     const isTeeModel = model.selectedModel === PSIONIC_QWEN4_TEE_MODEL
+    const filteredDefs = model.githubToolDefinitions.filter((def) => {
+      const fn = def["function"]
+      const fnName =
+        typeof fn === "object" && fn !== null && !Array.isArray(fn)
+          ? (fn as Record<string, unknown>)["name"]
+          : undefined
+      return typeof fnName !== "string" || !disabledSet.has(fnName)
+    })
     const activeTools =
-      effectiveGhConnected && model.githubToolDefinitions.length > 0
-        ? model.githubToolDefinitions
+      effectiveGhConnected && filteredDefs.length > 0
+        ? filteredDefs
         : undefined
     subs.push(
       Subscription.make(
@@ -547,7 +576,7 @@ export const DashboardPage = Html.component({
       if (action === "settings") return $.emit(DashboardEmit.OpenedSettings())
       return $.emit(DashboardEmit.RequestedSignOut())
     },
-    SubmittedPrompt: ($, { prompt }) => {
+    SubmittedPrompt: ($, { prompt, disabledToolIds }) => {
       const trimmed = prompt.trim()
       if (trimmed.length === 0) return $.model
       const nextRunId = $.model.activeRunId + 1
@@ -580,7 +609,7 @@ export const DashboardPage = Html.component({
         streaming: true,
         activeRunId: nextRunId,
         activeAssistantId: assistantId,
-        githubToolsExpanded: false
+        disabledGitHubToolNames: disabledToolIds ? [...disabledToolIds] : []
       }).run(ScrollDashboardThreadCommand.make({ force: true }))
     },
     ChangedModel: ($, { model }) => {
@@ -605,12 +634,6 @@ export const DashboardPage = Html.component({
         githubToolNames: [...toolNames],
         githubToolDefinitions: [...toolDefinitions]
       }),
-    ToggledGitHubToolsExpanded: ($) =>
-      $.evolve({ githubToolsExpanded: !$.model.githubToolsExpanded }),
-    OpenedConnectorsSettings: ($) =>
-      $.evolve({ githubToolsExpanded: false }).run(
-        Command.map(Router.push(AppRoute, AppRoute.SettingsConnectors()), () => Component.noop)
-      ),
     ToggledToolCallDetails: ($, { turnId, callId, expanded }) =>
       $.evolve({
         messages: $.model.messages.map((turn) =>
@@ -926,6 +949,21 @@ export const DashboardPage = Html.component({
           )
         : undefined
 
+    const effectiveGithubConnected =
+      model.githubConnectedOverride !== null
+        ? model.githubConnectedOverride
+        : props.githubConnected === true
+    const resolvedToolNames = effectiveGithubConnected
+      ? model.githubToolNames.length > 0
+        ? model.githubToolNames
+        : DEFAULT_GITHUB_TOOL_NAMES
+      : []
+    const composerTools = resolvedToolNames.map((toolName) => ({
+      id: toolName,
+      label: formatDashboardToolLabel(toolName),
+      source: "GitHub"
+    }))
+
     const availableModels = resolveReadyHostedModels(model.readyModelIds)
     const activeModelOption =
       availableModels.find((m) => m.id === model.selectedModel) ??
@@ -938,6 +976,9 @@ export const DashboardPage = Html.component({
         models: availableModels,
         model: activeModelOption.id,
         showModelPicker: availableModels.length > 0,
+        showToolsPicker: props.signedIn === true,
+        tools: composerTools,
+        connectorsHref: "/settings/connectors",
         running: model.streaming,
         showModeSwitcher: false,
         showVoice: false,
@@ -956,7 +997,11 @@ export const DashboardPage = Html.component({
         testId: "dashboard-oa-composer"
       },
       onEmit: {
-        Submitted: ({ prompt }) => DashboardMessage.SubmittedPrompt({ prompt }),
+        Submitted: ({ prompt, disabledToolIds }) =>
+          DashboardMessage.SubmittedPrompt({
+            prompt,
+            ...(disabledToolIds !== undefined ? { disabledToolIds: [...disabledToolIds] } : {})
+          }),
         SubmittedMultiModel: () => DashboardMessage.Noop(),
         RequestedTargetHandoff: () => DashboardMessage.Noop(),
         ChangedDraft: () => DashboardMessage.Noop(),
@@ -980,72 +1025,6 @@ export const DashboardPage = Html.component({
       }
     })
 
-    const effectiveGithubConnected =
-      model.githubConnectedOverride !== null
-        ? model.githubConnectedOverride
-        : props.githubConnected === true
-    const effectiveGithubLogin =
-      model.githubConnectedOverride !== null
-        ? model.githubLoginOverride
-        : (props.githubLogin ?? null)
-    const activeToolCount = model.githubToolNames.length || 10
-
-    const githubToolsBar = effectiveGithubConnected
-      ? h.div
-          .class("flex flex-col gap-2 pb-2")
-          .attrs({ "data-testid": "dashboard-github-tools-bar" })
-          .children(
-            h.div.class("flex items-center justify-between gap-2 px-1").children(
-              Button(h, {
-                variant: "ghost",
-                color: "secondary",
-                size: "xs",
-                attrs: {
-                  "aria-expanded": model.githubToolsExpanded ? "true" : "false",
-                  "data-testid": "dashboard-github-tools-toggle"
-                },
-                onClick: DashboardMessage.ToggledGitHubToolsExpanded(),
-                children: [
-                  RingGlyph(h, {
-                    state: "semantic",
-                    tone: "ok",
-                    size: 10,
-                    label: "GitHub connected"
-                  }),
-                  h.span.class("text-primary").children("GitHub"),
-                  effectiveGithubLogin ? h.span.children(`@${effectiveGithubLogin}`) : null,
-                  h.span.children(`${activeToolCount} tools`)
-                ]
-              }),
-              Button(h, {
-                variant: "ghost",
-                color: "secondary",
-                size: "xs",
-                attrs: { "data-testid": "dashboard-github-tools-manage" },
-                onClick: DashboardMessage.OpenedConnectorsSettings(),
-                children: "Connectors"
-              })
-            ),
-            model.githubToolsExpanded && model.githubToolNames.length > 0
-              ? h.div
-                  .class("flex flex-wrap gap-1.5 px-1 pb-1")
-                  .attrs({ "data-testid": "dashboard-github-tools-list" })
-                  .children(
-                    ...model.githubToolNames.map((toolName) =>
-                      h.code
-                        .key(toolName)
-                        .class("rounded px-1.5 py-0.5 text-xs text-secondary border border-subtle")
-                        .children(toolName)
-                    )
-                  )
-              : null
-          )
-      : null
-
-    const composerWithTools = h.div
-      .class("flex flex-col w-full")
-      .children(githubToolsBar, composer)
-
     return WorkspaceDashboard(h, {
       layout: "welcome",
       greetingLead: "Welcome",
@@ -1059,7 +1038,7 @@ export const DashboardPage = Html.component({
       creditsLabel: props.creditsLabel ?? "$0.00",
       teamSwitcher,
       thread,
-      composer: composerWithTools,
+      composer,
       standalone: true,
       testId: "dashboard-page",
       onToggleSidebar: DashboardMessage.ToggledSidebar(),

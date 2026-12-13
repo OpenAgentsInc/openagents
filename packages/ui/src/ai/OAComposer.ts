@@ -46,6 +46,7 @@ import {
   renderComposerAttach,
   renderComposerModelPicker,
   renderComposerModeSwitcher,
+  renderComposerToolsPicker,
   renderComposerVoiceButton,
   type RenderComposerFooterOpts
 } from "./composer/controlsBar.ts"
@@ -71,6 +72,7 @@ import {
   OAComposerEvents,
   OAComposerProps,
   OAComposerRuntimeOptionSchema,
+  OAComposerToolOptionSchema,
   OAControlSize,
   OAEditorEngine,
   OAEffortLevel,
@@ -90,6 +92,7 @@ import {
   resolveModelsCatalog,
   runtimeKindIcon,
   type OAComposerRuntimeOption,
+  type OAComposerToolOption,
   type OAModelOption
 } from "./composer/types.ts"
 
@@ -99,6 +102,7 @@ export {
   OAComposerEvents,
   OAComposerProps,
   OAComposerRuntimeOptionSchema,
+  OAComposerToolOptionSchema,
   OAControlSize,
   OAEditorEngine,
   OAEffortLevel,
@@ -113,6 +117,7 @@ export {
   providerKindIcon,
   runtimeKindIcon,
   type OAComposerRuntimeOption,
+  type OAComposerToolOption,
   type OAModelOption
 }
 
@@ -139,6 +144,8 @@ const OAComposerModel = Schema.Struct({
   dispatchModeOverride: Schema.NullOr(ComposerDispatchMode),
   attachMenuOpen: Schema.Boolean,
   modelMenuOpen: Schema.Boolean,
+  toolsMenuOpen: Schema.Boolean,
+  disabledToolIds: Schema.Array(Schema.String),
   mentionDismissedForPrompt: Schema.NullOr(Schema.String),
   dismissedTriggerFrom: Schema.NullOr(Schema.Number),
   mentionIndex: Schema.Number,
@@ -190,6 +197,9 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   ClosedAttachMenu: {},
   ToggledModelMenu: {},
   ClosedModelMenu: {},
+  ToggledToolsMenu: {},
+  ToggledToolOption: { toolId: Schema.String },
+  SetAllToolsEnabled: { enabled: Schema.Boolean },
   SelectedModelOption: {
     modelId: Schema.String,
     providerAccountId: Schema.optional(Schema.String),
@@ -688,7 +698,10 @@ const composerModelMenuDismissSubscription = Subscription.make(
               : target instanceof Node
                 ? target.parentElement
                 : null
-          if (targetEl !== null && targetEl.closest(".oa-composer-model-wrap") !== null) {
+          if (
+            targetEl !== null &&
+            targetEl.closest(".oa-composer-model-wrap, .oa-composer-tools-wrap") !== null
+          ) {
             return
           }
           Queue.offerUnsafe(queue, OAComposerMessage.ClosedModelMenu())
@@ -753,6 +766,8 @@ export const OAComposer = Html.component({
       dispatchModeOverride: null,
       attachMenuOpen: false,
       modelMenuOpen: false,
+      toolsMenuOpen: false,
+      disabledToolIds: [],
       mentionDismissedForPrompt: null,
       dismissedTriggerFrom: null,
       mentionIndex: 0,
@@ -769,7 +784,9 @@ export const OAComposer = Html.component({
   subscriptions: ({ model }) => [
     composerExternalPrefillSubscription,
     composerCitationSubscription,
-    ...(model.modelMenuOpen ? [composerModelMenuDismissSubscription] : [])
+    ...(model.modelMenuOpen || model.toolsMenuOpen
+      ? [composerModelMenuDismissSubscription]
+      : [])
   ],
   update: {
     Noop: ($) => $.model,
@@ -1080,7 +1097,8 @@ export const OAComposer = Html.component({
     ToggledAttachMenu: ($) =>
       $.evolve({
         attachMenuOpen: !$.model.attachMenuOpen,
-        modelMenuOpen: false
+        modelMenuOpen: false,
+        toolsMenuOpen: false
       }),
 
     ClosedAttachMenu: ($) =>
@@ -1089,11 +1107,34 @@ export const OAComposer = Html.component({
     ToggledModelMenu: ($) =>
       $.evolve({
         modelMenuOpen: !$.model.modelMenuOpen,
-        attachMenuOpen: false
+        attachMenuOpen: false,
+        toolsMenuOpen: false
       }),
 
     ClosedModelMenu: ($) =>
-      $.model.modelMenuOpen ? $.evolve({ modelMenuOpen: false }) : $.model,
+      $.model.modelMenuOpen || $.model.toolsMenuOpen
+        ? $.evolve({ modelMenuOpen: false, toolsMenuOpen: false })
+        : $.model,
+
+    ToggledToolsMenu: ($) =>
+      $.evolve({
+        toolsMenuOpen: !$.model.toolsMenuOpen,
+        modelMenuOpen: false,
+        attachMenuOpen: false
+      }),
+
+    ToggledToolOption: ($, { toolId }) => {
+      const exists = $.model.disabledToolIds.includes(toolId)
+      const nextDisabled = exists
+        ? $.model.disabledToolIds.filter((id) => id !== toolId)
+        : [...$.model.disabledToolIds, toolId]
+      return $.evolve({ disabledToolIds: nextDisabled })
+    },
+
+    SetAllToolsEnabled: ($, { enabled }) => {
+      const allIds = ($.props.tools ?? []).map((t) => t.id)
+      return $.evolve({ disabledToolIds: enabled ? [] : allIds })
+    },
 
     SelectedModelOption: ($, { modelId, providerAccountId, runtimeId, runtimeLabel }) =>
       $.evolve({
@@ -1577,6 +1618,7 @@ export const OAComposer = Html.component({
         attachmentError: null,
         pasteNotice: null,
         attachMenuOpen: false,
+        toolsMenuOpen: false,
         historyPosition: null
       }).emit(
         OAComposerEvents.Submitted({
@@ -1594,7 +1636,10 @@ export const OAComposer = Html.component({
           ...(effectiveRuntimeKind !== undefined ? { runtimeKind: effectiveRuntimeKind } : {}),
           ...(effectiveRuntimeLabel !== undefined ? { runtimeLabel: effectiveRuntimeLabel } : {}),
           effort: resolvedEffort,
-          runtimeMode: resolvedMode
+          runtimeMode: resolvedMode,
+          ...($.model.disabledToolIds.length > 0
+            ? { disabledToolIds: [...$.model.disabledToolIds] }
+            : {})
         })
       )
     },
@@ -1962,10 +2007,15 @@ export const OAComposer = Html.component({
       attachInputId: `oa-composer-file-input-${handleKey}`,
       showModeSwitcher: props.showModeSwitcher === true,
       showModelPicker: props.showModelPicker === true,
+      showToolsPicker: props.showToolsPicker === true,
       showVoice: props.showVoice !== false,
       models,
       selectedModelId: props.model ?? model.selectedModelId,
       modelMenuOpen: model.modelMenuOpen,
+      tools: props.tools,
+      disabledToolIds: model.disabledToolIds,
+      toolsMenuOpen: model.toolsMenuOpen,
+      connectorsHref: props.connectorsHref,
       openagentsMode: props.openagentsMode ?? model.openagentsModeOverride ?? "local",
       modeSwitchTestId: props.modeSwitchTestId,
       onChangeOpenAgentsMode: (mode) => OAComposerMessage.SelectedOpenAgentsMode({ mode }),
@@ -1977,6 +2027,9 @@ export const OAComposer = Html.component({
           ...(opt.runtimeId !== undefined ? { runtimeId: opt.runtimeId } : {}),
           ...(opt.runtimeLabel !== undefined ? { runtimeLabel: opt.runtimeLabel } : {})
         }),
+      onToggleToolsMenu: () => OAComposerMessage.ToggledToolsMenu(),
+      onToggleToolOption: (toolId) => OAComposerMessage.ToggledToolOption({ toolId }),
+      onSetAllToolsEnabled: (enabled) => OAComposerMessage.SetAllToolsEnabled({ enabled }),
       sendDisabled: props.sendDisabled === true,
       sendAriaLabel: props.sendAriaLabel,
       stopAriaLabel: props.stopAriaLabel,
@@ -2156,6 +2209,7 @@ export const OAComposer = Html.component({
                           onPortEvent: handlePortEvent
                         })
                   ),
+                renderComposerToolsPicker(h, controls),
                 renderComposerModelPicker(h, controls),
                 renderComposerModeSwitcher(h, controls),
                 renderComposerVoiceButton(h, controls),

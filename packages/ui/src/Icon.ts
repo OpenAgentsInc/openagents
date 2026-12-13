@@ -128,6 +128,7 @@ export const IconName = Schema.Literals([
   "grid-dots",
   "cpu",
   "plug",
+  "wrench",
   "repeat",
   "diff",
   "play",
@@ -699,6 +700,9 @@ const iconPaths: Record<IconName, ReadonlyArray<string>> = {
     "M9 8V2",
     "M15 8V2",
     "M6 8h12v5a4 4 0 0 1 -4 4h-4a4 4 0 0 1 -4 -4z"
+  ],
+  wrench: [
+    "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77 -3.77a6 6 0 0 1 -7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1 -3 -3l6.91 -6.91a6 6 0 0 1 7.94 -7.94l-3.76 3.76z"
   ],
   // Routine.
   repeat: [

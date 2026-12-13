@@ -3,7 +3,7 @@ import { COMPOSER_FILE_ACCEPT_ATTR, type ComposerDispatchMode } from "@openagent
 import type { OpenAgentsMode } from "@openagentsinc/shared/openagents-mode.ts"
 import { Icon } from "../../Icon.ts"
 import { WordSwitcher } from "../../WordSwitcher.ts"
-import type { OAControlSize, OAModelOption, OAVoiceState } from "./types.ts"
+import type { OAComposerToolOption, OAControlSize, OAModelOption, OAVoiceState } from "./types.ts"
 import { primitiveButton, primitiveInput } from "../../primitives/ControlPrimitives.ts"
 
 export interface RenderComposerFooterOpts<Msg> {
@@ -32,15 +32,23 @@ export interface RenderComposerFooterOpts<Msg> {
   readonly attachInputId?: string | undefined
   readonly showModeSwitcher?: boolean | undefined
   readonly showModelPicker?: boolean | undefined
+  readonly showToolsPicker?: boolean | undefined
   readonly showVoice?: boolean | undefined
   readonly models?: ReadonlyArray<OAModelOption> | undefined
   readonly selectedModelId?: string | undefined
   readonly modelMenuOpen?: boolean | undefined
+  readonly tools?: ReadonlyArray<OAComposerToolOption> | undefined
+  readonly disabledToolIds?: ReadonlyArray<string> | undefined
+  readonly toolsMenuOpen?: boolean | undefined
+  readonly connectorsHref?: string | undefined
   readonly openagentsMode?: OpenAgentsMode | undefined
   readonly modeSwitchTestId?: string | undefined
   readonly onChangeOpenAgentsMode?: ((mode: OpenAgentsMode) => Msg) | undefined
   readonly onToggleModelMenu?: (() => Msg) | undefined
   readonly onSelectModel?: ((model: OAModelOption) => Msg) | undefined
+  readonly onToggleToolsMenu?: (() => Msg) | undefined
+  readonly onToggleToolOption?: ((toolId: string) => Msg) | undefined
+  readonly onSetAllToolsEnabled?: ((enabled: boolean) => Msg) | undefined
   readonly onToggleAttachMenu?: (() => Msg) | undefined
   readonly onPickFolder?: (() => Msg) | undefined
   readonly onChoseFiles: (files: ReadonlyArray<File>) => Msg
@@ -172,6 +180,129 @@ export const renderComposerModeSwitcher = <Msg>(
         className: "oa-composer-mode-switcher",
         testId: opts.modeSwitchTestId ?? "oa-composer-mode"
       })
+    )
+}
+
+/**
+ * Compact Darklit inline tools picker (`wrench` + tabular enabled count) + upward popover menu.
+ */
+export const renderComposerToolsPicker = <Msg>(
+  h: Html.H<Msg>,
+  opts: RenderComposerFooterOpts<Msg>
+) => {
+  if (!opts.showToolsPicker) return null
+  const tools = opts.tools ?? []
+  const disabledSet = new Set(opts.disabledToolIds ?? [])
+  const enabledCount = tools.reduce((acc, t) => (disabledSet.has(t.id) ? acc : acc + 1), 0)
+  const menuOpen = opts.toolsMenuOpen === true
+  const label = `Tools (${enabledCount})`
+  return h.div
+    .key("composer-tools-picker")
+    .class("oa-composer-tools-wrap")
+    .children(
+      primitiveButton(h)
+        .class("oa-composer-tools-btn")
+        .attrs({
+          type: "button",
+          "aria-label": label,
+          "aria-haspopup": "menu",
+          "aria-expanded": menuOpen ? "true" : "false",
+          title: label,
+          "data-testid": "oa-composer-tools-trigger"
+        })
+        .on("click", () => (opts.onToggleToolsMenu ? opts.onToggleToolsMenu() : undefined))
+        .children(
+          Icon(h, { name: "wrench", size: 14 }),
+          h.span.class("oa-composer-tools-count").children(String(enabledCount))
+        ),
+      menuOpen
+        ? h.div
+            .key("composer-tools-menu")
+            .class("oa-composer-tools-menu")
+            .attrs({
+              role: "menu",
+              "aria-label": "Tools",
+              "data-testid": "oa-composer-tools-menu"
+            })
+            .children(
+              tools.length === 0
+                ? h.div
+                    .class("oa-composer-tools-empty")
+                    .attrs({ "data-testid": "oa-composer-tools-empty" })
+                    .children("No tools")
+                : h.div
+                    .class("oa-composer-tools-list")
+                    .attrs({ "data-testid": "oa-composer-tools-list" })
+                    .children(
+                      ...tools.map((tool) => {
+                        const checked = !disabledSet.has(tool.id)
+                        return primitiveButton(h)
+                          .key(tool.id)
+                          .class("oa-composer-tools-item")
+                          .attrs({
+                            type: "button",
+                            role: "menuitemcheckbox",
+                            "aria-checked": checked ? "true" : "false",
+                            "data-checked": checked ? "true" : undefined,
+                            "data-testid": `oa-composer-tool-option-${tool.id}`
+                          })
+                          .on("click", () =>
+                            opts.onToggleToolOption ? opts.onToggleToolOption(tool.id) : undefined
+                          )
+                          .children(
+                            h.span.class("oa-composer-tools-item-label").children(tool.label),
+                            h.span.class("oa-composer-tools-item-right").children(
+                              tool.source
+                                ? h.span.class("oa-composer-tools-item-source").children(tool.source)
+                                : null,
+                              checked ? Icon(h, { name: "check", size: 14 }) : null
+                            )
+                          )
+                      })
+                    ),
+              tools.length > 0 || opts.connectorsHref
+                ? h.div.class("oa-composer-tools-footer").children(
+                    tools.length > 0
+                      ? h.span.class("oa-composer-tools-footer-left").children(
+                          primitiveButton(h)
+                            .class("oa-composer-tools-action")
+                            .attrs({
+                              type: "button",
+                              "data-testid": "oa-composer-tools-all"
+                            })
+                            .on("click", () =>
+                              opts.onSetAllToolsEnabled
+                                ? opts.onSetAllToolsEnabled(true)
+                                : undefined
+                            )
+                            .children("All"),
+                          primitiveButton(h)
+                            .class("oa-composer-tools-action")
+                            .attrs({
+                              type: "button",
+                              "data-testid": "oa-composer-tools-none"
+                            })
+                            .on("click", () =>
+                              opts.onSetAllToolsEnabled
+                                ? opts.onSetAllToolsEnabled(false)
+                                : undefined
+                            )
+                            .children("None")
+                        )
+                      : h.span(),
+                    opts.connectorsHref
+                      ? h.a
+                          .class("oa-composer-tools-link")
+                          .attrs({
+                            href: opts.connectorsHref,
+                            "data-testid": "oa-composer-tools-connectors"
+                          })
+                          .children("Connectors")
+                      : null
+                  )
+                : null
+            )
+        : null
     )
 }
 

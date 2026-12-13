@@ -346,7 +346,8 @@
     color: var(--oa-ink-faint);
     cursor: default;
   }
-  .oa-composer-model-wrap {
+  .oa-composer-model-wrap,
+  .oa-composer-tools-wrap {
     position: relative;
     display: inline-flex;
     align-items: center;
@@ -354,7 +355,8 @@
     height: 36px;
     margin: 5px 4px 5px 0;
   }
-  .oa-composer-model-btn {
+  .oa-composer-model-btn,
+  .oa-composer-tools-btn {
     display: inline-flex;
     align-items: center;
     gap: 4px;
@@ -375,22 +377,150 @@
       background-color var(--oa-dur-fast) var(--oa-ease),
       color var(--oa-dur-fast) var(--oa-ease);
   }
-  .oa-composer-model-btn:focus-visible {
+  .oa-composer-tools-btn {
+    gap: 5px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-composer-tools-count {
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-composer-model-btn:focus-visible,
+  .oa-composer-tools-btn:focus-visible {
     outline: 1px solid var(--oa-hairline-strong);
     outline-offset: -1px;
   }
-  .oa-composer-model-btn[aria-expanded="true"] {
+  .oa-composer-model-btn[aria-expanded="true"],
+  .oa-composer-tools-btn[aria-expanded="true"] {
     background-color: var(--oa-surface-2);
     color: var(--oa-ink-primary);
   }
   @media (hover: hover) {
-    .oa-composer-model-btn:hover {
+    .oa-composer-model-btn:hover,
+    .oa-composer-tools-btn:hover {
       background-color: var(--oa-surface-2);
       color: var(--oa-ink-primary);
     }
   }
   .oa-composer-model-pill-label {
     color: inherit;
+  }
+  .oa-composer-tools-menu {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 10px);
+    z-index: 30;
+    min-width: 248px;
+    padding: 4px;
+    border: 1px solid var(--oa-hairline-strong);
+    border-radius: var(--oa-radius-card);
+    background-color: var(--oa-surface-1);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .oa-composer-tools-list {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 324px;
+    overflow-y: auto;
+  }
+  .oa-composer-tools-empty {
+    padding: 8px 10px;
+    color: var(--oa-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+  }
+  .oa-composer-tools-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    padding: 6px 10px;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    background: transparent;
+    color: var(--oa-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-ui);
+    line-height: 18px;
+    text-align: left;
+    cursor: pointer;
+    transition:
+      background-color var(--oa-dur-fast) var(--oa-ease),
+      color var(--oa-dur-fast) var(--oa-ease);
+  }
+  .oa-composer-tools-item[data-checked="true"] {
+    color: var(--oa-ink-primary);
+  }
+  @media (hover: hover) {
+    .oa-composer-tools-item:hover {
+      background-color: var(--oa-surface-2);
+      color: var(--oa-ink-primary);
+    }
+  }
+  .oa-composer-tools-item-label {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .oa-composer-tools-item-right {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    flex: none;
+    color: var(--oa-ink-muted);
+  }
+  .oa-composer-tools-item[data-checked="true"] .oa-composer-tools-item-right {
+    color: var(--oa-ink-primary);
+  }
+  .oa-composer-tools-item-source {
+    color: var(--oa-ink-muted);
+    font-size: var(--text-micro);
+    line-height: 16px;
+  }
+  .oa-composer-tools-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-top: 2px;
+    padding: 6px 8px 4px;
+    border-top: 1px solid var(--oa-hairline-subtle);
+  }
+  .oa-composer-tools-footer-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .oa-composer-tools-action,
+  .oa-composer-tools-link {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 6px;
+    border: 0;
+    border-radius: var(--oa-radius-control);
+    background: transparent;
+    color: var(--oa-ink-muted);
+    font-family: var(--font-sans);
+    font-size: var(--text-micro);
+    line-height: 16px;
+    text-decoration: none;
+    cursor: pointer;
+    transition:
+      background-color var(--oa-dur-fast) var(--oa-ease),
+      color var(--oa-dur-fast) var(--oa-ease);
+  }
+  @media (hover: hover) {
+    .oa-composer-tools-action:hover,
+    .oa-composer-tools-link:hover {
+      background-color: var(--oa-surface-2);
+      color: var(--oa-ink-primary);
+    }
   }
   .oa-composer-model-menu {
     position: absolute;
