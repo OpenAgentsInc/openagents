@@ -682,12 +682,14 @@ export const MCP_HTTP_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>
   "POST /api/mcp/gateway/describe": "oauth_scoped",
   "POST /api/mcp/gateway/call": "oauth_scoped",
   "POST /api/mcp/gateway/execute": "oauth_scoped",
+  "POST /api/mcp/gateway/resume": "oauth_scoped",
   "POST /api/mcp/gateway/resource": "oauth_scoped",
   "POST /api/internal/mcp/gateway/skills": "internal_secret",
   "POST /api/internal/mcp/gateway/search": "internal_secret",
   "POST /api/internal/mcp/gateway/describe": "internal_secret",
   "POST /api/internal/mcp/gateway/call": "internal_secret",
   "POST /api/internal/mcp/gateway/execute": "internal_secret",
+  "POST /api/internal/mcp/gateway/resume": "internal_secret",
   "POST /api/internal/mcp/gateway/resource": "internal_secret"
 }
 

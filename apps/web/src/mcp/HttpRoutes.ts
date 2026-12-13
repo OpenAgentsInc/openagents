@@ -57,6 +57,7 @@ import {
   GatewayCallInputSchema,
   GatewayDescribeInputSchema,
   GatewayExecuteInputSchema,
+  GatewayResumeInputSchema,
   GatewaySearchInputSchema,
   GatewaySkillsInputSchema,
   makeProgressiveGatewayRegistrations,
@@ -866,7 +867,7 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
         })
 
       const makeGatewayRestHandler = (
-        op: "skills" | "search" | "describe" | "call" | "execute" | "resource",
+        op: "skills" | "search" | "describe" | "call" | "execute" | "resume" | "resource",
         allowBridgeToken: boolean
       ) =>
         Effect.gen(function*() {
@@ -925,6 +926,12 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
               return Schema.decodeUnknownEffect(GatewayExecuteInputSchema)(bodyRec).pipe(
                 Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
                 Effect.flatMap((p) => progressiveGatewayService.execute(account, p))
+              )
+            }
+            if (op === "resume") {
+              return Schema.decodeUnknownEffect(GatewayResumeInputSchema)(bodyRec).pipe(
+                Effect.mapError((e) => new McpGatewayError(`Validation error: ${String(e)}`)),
+                Effect.flatMap((p) => progressiveGatewayService.resume(account, p))
               )
             }
             return Schema.decodeUnknownEffect(GatewayResourceBodySchema)(bodyRec).pipe(
@@ -1010,12 +1017,14 @@ export const makeMcpHttpRoutes = (options?: McpHttpRoutesOptions) =>
         HttpRouter.route("POST", "/api/mcp/gateway/describe", makeGatewayRestHandler("describe", false)),
         HttpRouter.route("POST", "/api/mcp/gateway/call", makeGatewayRestHandler("call", false)),
         HttpRouter.route("POST", "/api/mcp/gateway/execute", makeGatewayRestHandler("execute", false)),
+        HttpRouter.route("POST", "/api/mcp/gateway/resume", makeGatewayRestHandler("resume", false)),
         HttpRouter.route("POST", "/api/mcp/gateway/resource", makeGatewayRestHandler("resource", false)),
         HttpRouter.route("POST", "/api/internal/mcp/gateway/skills", makeGatewayRestHandler("skills", true)),
         HttpRouter.route("POST", "/api/internal/mcp/gateway/search", makeGatewayRestHandler("search", true)),
         HttpRouter.route("POST", "/api/internal/mcp/gateway/describe", makeGatewayRestHandler("describe", true)),
         HttpRouter.route("POST", "/api/internal/mcp/gateway/call", makeGatewayRestHandler("call", true)),
         HttpRouter.route("POST", "/api/internal/mcp/gateway/execute", makeGatewayRestHandler("execute", true)),
+        HttpRouter.route("POST", "/api/internal/mcp/gateway/resume", makeGatewayRestHandler("resume", true)),
         HttpRouter.route("POST", "/api/internal/mcp/gateway/resource", makeGatewayRestHandler("resource", true))
       ]
     })

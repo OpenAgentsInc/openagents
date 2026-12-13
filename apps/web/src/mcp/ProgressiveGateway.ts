@@ -1,6 +1,26 @@
-import vm from "node:vm"
-import { Context, Data, Effect, Layer, ManagedRuntime, Option, Schema, Stream } from "effect"
+import { Context, Data, Effect, Layer, Option, Schema, Stream } from "effect"
 import { McpServer, Tool, Toolkit } from "effect/ai"
+import {
+  CodeModeExecutionManager,
+  GatewayConnectorActionCardHintSchema,
+  GatewayExecuteErrorSchema,
+  GatewayExecutionStatusSchema,
+  GatewayResumeInputSchema,
+  PausedElicitationSchema,
+  PausedInvocationSchema,
+  PendingInteractionSummarySchema,
+  type ExecutionStepOutcome,
+  type GatewayResumeInput,
+  type PauseController
+} from "./CodeModeExecutions.ts"
+export {
+  GatewayConnectorActionCardHintSchema,
+  GatewayExecuteErrorSchema,
+  GatewayExecutionStatusSchema,
+  GatewayResumeInputSchema,
+  type GatewayResumeInput
+} from "./CodeModeExecutions.ts"
+import { runCodeModeProgram } from "./CodeModeRuntime.ts"
 import { AcpRegistryService } from "../server/AcpRegistryService.ts"
 import { AgentRuntimeStore } from "../server/AgentRuntimeStore.ts"
 import { Auth } from "../server/Auth.ts"
@@ -99,15 +119,17 @@ import {
 import { withMcpSpan } from "./Telemetry.ts"
 
 /**
- * Executor-style Constant-Size Progressive MCP Tool Gateway (`#17` / `#21`).
+ * Executor-style Constant-Size Progressive MCP Tool Gateway (`#17` / `#21` / `#14675`).
  *
- * Exposes ONLY 5 constant-size meta-tools (`skills`, `search`, `describe`,
- * `call`, `execute`) over `POST /mcp/gateway` (and `/api/[internal/]mcp/gateway/*`)
+ * Exposes ONLY 6 constant-size meta-tools (`skills`, `search`, `describe`,
+ * `call`, `execute`, `resume`) over `POST /mcp/gateway` (and `/api/[internal/]mcp/gateway/*`)
  * while indexing:
- *   1. All 45 built-in `openagents.*` Control Plane, Projects v2 & Historical Trace Archive tools (executed
+ *   1. All built-in `openagents.*` Control Plane, Projects v2 & Historical Trace Archive tools (executed
  *      in-process against Effect services with zero self-HTTP hop).
  *   2. All mounted Project MCP Connectors (`<connectorSlug>.*` via `McpGateway`,
  *      with SWR caching, circuit breaker, and AES-256-GCM vaulted credentials).
+ *   3. Safe AST-interpreted Code-Mode (`CodeModeRuntime`) with fiber-suspended
+ *      `approval-required` / `input-required` pause & `resume` (`CodeModeExecutions`).
  */
 
 export const PROGRESSIVE_GATEWAY_LIMITS = {
@@ -235,7 +257,9 @@ export type GatewayCallEntry = typeof GatewayCallEntrySchema.Type
 
 export const GatewayCallInputSchema = Schema.Struct({
   calls: Schema.Union([GatewayCallEntrySchema, Schema.Array(GatewayCallEntrySchema)]),
-  project_id: Schema.optional(Schema.String)
+  project_id: Schema.optional(Schema.String),
+  require_approval_for_writes: Schema.optional(Schema.Boolean),
+  approval_ttl_ms: Schema.optional(Schema.Number)
 })
 export type GatewayCallInput = typeof GatewayCallInputSchema.Type
 
@@ -255,7 +279,15 @@ export const GatewayCallOutcomeSchema = Schema.Struct({
 export type GatewayCallOutcome = typeof GatewayCallOutcomeSchema.Type
 
 export const GatewayCallResultSchema = Schema.Struct({
-  results: Schema.Array(GatewayCallOutcomeSchema)
+  results: Schema.Array(GatewayCallOutcomeSchema),
+  status: Schema.optional(GatewayExecutionStatusSchema),
+  requestId: Schema.optional(Schema.String),
+  expiresAt: Schema.optional(Schema.Number),
+  invocation: Schema.optional(PausedInvocationSchema),
+  elicitation: Schema.optional(PausedElicitationSchema),
+  approvalUrl: Schema.optional(Schema.String),
+  interactionId: Schema.optional(Schema.String),
+  connectorActionCard: Schema.optional(GatewayConnectorActionCardHintSchema)
 })
 export type GatewayCallResult = typeof GatewayCallResultSchema.Type
 
@@ -263,7 +295,10 @@ export const GatewayExecuteInputSchema = Schema.Struct({
   code: Schema.String,
   project_id: Schema.optional(Schema.String),
   max_tool_calls: Schema.optional(Schema.Number),
-  timeout_ms: Schema.optional(Schema.Number)
+  timeout_ms: Schema.optional(Schema.Number),
+  max_steps: Schema.optional(Schema.Number),
+  require_approval_for_writes: Schema.optional(Schema.Boolean),
+  approval_ttl_ms: Schema.optional(Schema.Number)
 })
 export type GatewayExecuteInput = typeof GatewayExecuteInputSchema.Type
 
@@ -277,19 +312,50 @@ export type GatewayExecuteCallLog = typeof GatewayExecuteCallLogSchema.Type
 
 export const GatewayExecuteResultSchema = Schema.Struct({
   ok: Schema.Boolean,
+  status: Schema.optional(GatewayExecutionStatusSchema),
   value: Schema.optional(Schema.Unknown),
-  error: Schema.optional(
-    Schema.Struct({
-      code: Schema.String,
-      message: Schema.String
-    })
-  ),
+  error: Schema.optional(GatewayExecuteErrorSchema),
   truncated: Schema.optional(Schema.Boolean),
   outputBytes: Schema.optional(Schema.Number),
+  logs: Schema.optional(Schema.Array(Schema.String)),
   callLog: Schema.Array(GatewayExecuteCallLogSchema),
-  unavailable: Schema.Array(GatewayUnavailableEntrySchema)
+  unavailable: Schema.Array(GatewayUnavailableEntrySchema),
+  requestId: Schema.optional(Schema.String),
+  expiresAt: Schema.optional(Schema.Number),
+  invocation: Schema.optional(PausedInvocationSchema),
+  elicitation: Schema.optional(PausedElicitationSchema),
+  approvalUrl: Schema.optional(Schema.String),
+  interactionId: Schema.optional(Schema.String),
+  connectorActionCard: Schema.optional(GatewayConnectorActionCardHintSchema),
+  reason: Schema.optional(Schema.String),
+  pending: Schema.optional(Schema.Array(PendingInteractionSummarySchema))
 })
 export type GatewayExecuteResult = typeof GatewayExecuteResultSchema.Type
+
+export const GatewayResumeResultSchema = Schema.Struct({
+  ok: Schema.Boolean,
+  status: GatewayExecutionStatusSchema,
+  mode: Schema.optional(Schema.Literals(["call", "execute"])),
+  results: Schema.optional(Schema.Array(GatewayCallOutcomeSchema)),
+  value: Schema.optional(Schema.Unknown),
+  error: Schema.optional(GatewayExecuteErrorSchema),
+  truncated: Schema.optional(Schema.Boolean),
+  outputBytes: Schema.optional(Schema.Number),
+  logs: Schema.optional(Schema.Array(Schema.String)),
+  callLog: Schema.optional(Schema.Array(GatewayExecuteCallLogSchema)),
+  unavailable: Schema.optional(Schema.Array(GatewayUnavailableEntrySchema)),
+  requestId: Schema.optional(Schema.String),
+  expiresAt: Schema.optional(Schema.Number),
+  invocation: Schema.optional(PausedInvocationSchema),
+  elicitation: Schema.optional(PausedElicitationSchema),
+  approvalUrl: Schema.optional(Schema.String),
+  interactionId: Schema.optional(Schema.String),
+  connectorActionCard: Schema.optional(GatewayConnectorActionCardHintSchema),
+  reason: Schema.optional(Schema.String),
+  message: Schema.optional(Schema.String),
+  pending: Schema.optional(Schema.Array(PendingInteractionSummarySchema))
+})
+export type GatewayResumeResult = typeof GatewayResumeResultSchema.Type
 
 export const GatewaySkillsInputSchema = Schema.Struct({
   namespace: Schema.optional(Schema.String),
@@ -323,369 +389,16 @@ export const GatewaySkillsResultSchema = Schema.Struct({
 })
 export type GatewaySkillsResult = typeof GatewaySkillsResultSchema.Type
 
-// ---- JSON Schema Normalization & Compact TypeScript Signature Renderer ----
-
-const SPECIAL_NUMBER_LITERALS = new Set(["Infinity", "-Infinity", "NaN"])
-
-const isPlainRecord = (v: unknown): v is Record<string, unknown> =>
-  typeof v === "object" && v !== null && !Array.isArray(v)
-
-const isSpecialNumberEnumBranch = (node: unknown): boolean => {
-  if (!isPlainRecord(node)) return false
-  if (typeof node["const"] === "string" && SPECIAL_NUMBER_LITERALS.has(node["const"])) {
-    return true
-  }
-  const en = node["enum"]
-  if (
-    Array.isArray(en) &&
-    en.length > 0 &&
-    en.every((v) => typeof v === "string" && SPECIAL_NUMBER_LITERALS.has(v))
-  ) {
-    return true
-  }
-  return false
-}
-
-const isNumberSchemaBranch = (node: unknown): boolean => {
-  if (!isPlainRecord(node)) return false
-  const t = node["type"]
-  if (t === "number" || t === "integer") return true
-  if (Array.isArray(t) && t.some((x) => x === "number" || x === "integer")) return true
-  return false
-}
-
-/**
- * Cleans JSON Schema emitted by Effect v4 `Tool.getJsonSchema` / remote MCP servers:
- *  - Collapses Effect's `Schema.Number` union (`number | "Infinity" | "-Infinity" | "NaN"`)
- *    into clean `{ type: "number" }`.
- *  - Flattens and deduplicates identical `anyOf`/`oneOf` branches (eliminating duplicate
- *    `{ type: "null" }` entries from `Schema.optional(Schema.NullOr(...))`).
- *  - Deduplicates `type` arrays (e.g. `["string", "null", "null"]` -> `["string", "null"]`).
- */
-export const normalizeJsonSchema = (raw: unknown): unknown => {
-  if (!isPlainRecord(raw)) return raw
-  const out: Record<string, unknown> = {}
-  for (const [k, v] of Object.entries(raw)) {
-    if (k === "properties" && isPlainRecord(v)) {
-      const nextProps: Record<string, unknown> = {}
-      for (const [pk, pv] of Object.entries(v)) {
-        nextProps[pk] = normalizeJsonSchema(pv)
-      }
-      out[k] = nextProps
-    } else if ((k === "$defs" || k === "definitions") && isPlainRecord(v)) {
-      const nextDefs: Record<string, unknown> = {}
-      for (const [dk, dv] of Object.entries(v)) {
-        nextDefs[dk] = normalizeJsonSchema(dv)
-      }
-      out[k] = nextDefs
-    } else if (k === "items") {
-      out[k] = Array.isArray(v) ? v.map(normalizeJsonSchema) : normalizeJsonSchema(v)
-    } else if (k === "additionalProperties" && isPlainRecord(v)) {
-      out[k] = normalizeJsonSchema(v)
-    } else if (k === "allOf" && Array.isArray(v)) {
-      out[k] = v.map(normalizeJsonSchema)
-    } else if ((k === "anyOf" || k === "oneOf") && Array.isArray(v)) {
-      const flattened: Array<unknown> = []
-      const pushBranch = (b: unknown) => {
-        const norm = normalizeJsonSchema(b)
-        if (
-          isPlainRecord(norm) &&
-          Array.isArray(norm[k]) &&
-          Object.keys(norm).every((bk) => bk === k)
-        ) {
-          for (const inner of norm[k] as ReadonlyArray<unknown>) pushBranch(inner)
-          return
-        }
-        flattened.push(norm)
-      }
-      for (const member of v) pushBranch(member)
-
-      const hasNum = flattened.some(isNumberSchemaBranch)
-      const filtered = hasNum
-        ? flattened.filter((b) => !isSpecialNumberEnumBranch(b))
-        : flattened
-
-      const seen = new Set<string>()
-      const deduped: Array<unknown> = []
-      for (const branch of filtered) {
-        let key: string
-        try {
-          key = JSON.stringify(branch)
-        } catch {
-          key = String(branch)
-        }
-        if (!seen.has(key)) {
-          seen.add(key)
-          deduped.push(branch)
-        }
-      }
-      out[k] = deduped
-    } else if (k === "type" && Array.isArray(v)) {
-      const dedupedTypes = Array.from(new Set(v.map((x) => String(x))))
-      out[k] = dedupedTypes.length === 1 ? dedupedTypes[0] : dedupedTypes
-    } else {
-      out[k] = v
-    }
-  }
-
-  for (const comb of ["anyOf", "oneOf"] as const) {
-    const branches = out[comb]
-    if (Array.isArray(branches) && branches.length === 1 && isPlainRecord(branches[0])) {
-      const single = branches[0]
-      const rest: Record<string, unknown> = {}
-      for (const [k, v] of Object.entries(out)) {
-        if (k !== comb) rest[k] = v
-      }
-      return { ...rest, ...single }
-    }
-  }
-
-  return out
-}
-
-const resolveLocalRef = (
-  ref: string,
-  defs: Record<string, unknown> | undefined
-): unknown => {
-  if (!defs) return undefined
-  const m = /^#\/(?:\$defs|definitions)\/(.+)$/.exec(ref)
-  if (!m) return undefined
-  const key = decodeURIComponent(m[1]!).replace(/~1/g, "/").replace(/~0/g, "~")
-  return defs[key]
-}
-
-const renderUnionTypes = (
-  members: ReadonlyArray<unknown>,
-  depth: number,
-  defs: Record<string, unknown> | undefined,
-  seenRefs: Set<string>
-): string => {
-  const renderedParts: Array<string> = []
-  const pushType = (expr: string) => {
-    for (const part of splitTopLevelUnion(expr)) {
-      if (part.length > 0) renderedParts.push(part)
-    }
-  }
-  const hasNumBranch = members.some(isNumberSchemaBranch)
-  for (const m of members) {
-    if (hasNumBranch && isSpecialNumberEnumBranch(m)) continue
-    pushType(renderSchemaTypeInner(m, depth + 1, defs, seenRefs))
-  }
-  const hasNumRendered = renderedParts.includes("number")
-  const seen = new Set<string>()
-  const deduped: Array<string> = []
-  for (const part of renderedParts) {
-    if (
-      hasNumRendered &&
-      (part === "\"Infinity\"" || part === "\"-Infinity\"" || part === "\"NaN\"")
-    ) {
-      continue
-    }
-    if (!seen.has(part)) {
-      seen.add(part)
-      deduped.push(part)
-    }
-  }
-  return deduped.length > 0 ? deduped.join(" | ") : "unknown"
-}
-
-const splitTopLevelUnion = (expr: string): Array<string> => {
-  const out: Array<string> = []
-  let depth = 0
-  let inQuote = false
-  let escaped = false
-  let start = 0
-  for (let i = 0; i < expr.length; i++) {
-    const ch = expr[i]!
-    if (inQuote) {
-      if (escaped) escaped = false
-      else if (ch === "\\") escaped = true
-      else if (ch === "\"") inQuote = false
-      continue
-    }
-    if (ch === "\"") {
-      inQuote = true
-    } else if (ch === "{" || ch === "[" || ch === "<" || ch === "(") {
-      depth++
-    } else if (ch === "}" || ch === "]" || ch === ">" || ch === ")") {
-      depth = Math.max(0, depth - 1)
-    } else if (ch === "|" && depth === 0) {
-      out.push(expr.slice(start, i).trim())
-      start = i + 1
-    }
-  }
-  out.push(expr.slice(start).trim())
-  return out
-}
-
-const renderSchemaTypeInner = (
-  raw: unknown,
-  depth: number,
-  defs: Record<string, unknown> | undefined,
-  seenRefs: Set<string>
-): string => {
-  if (!isPlainRecord(raw)) return "unknown"
-  const s = raw
-
-  if (typeof s["$ref"] === "string") {
-    const ref = s["$ref"]
-    if (seenRefs.has(ref)) return "unknown"
-    const target = resolveLocalRef(ref, defs)
-    if (target !== undefined) {
-      const nextSeen = new Set(seenRefs)
-      nextSeen.add(ref)
-      return renderSchemaTypeInner(target, depth + 1, defs, nextSeen)
-    }
-  }
-
-  // Always render leaf primitives regardless of depth
-  if (Object.prototype.hasOwnProperty.call(s, "const")) {
-    return JSON.stringify(s["const"])
-  }
-  if (Array.isArray(s["enum"]) && s["enum"].length > 0) {
-    const unique = Array.from(new Set(s["enum"].map((v) => JSON.stringify(v))))
-    return unique.join(" | ")
-  }
-  const t = s["type"]
-  if (t === "string") return "string"
-  if (t === "number" || t === "integer") return "number"
-  if (t === "boolean") return "boolean"
-  if (t === "null") return "null"
-
-  if (depth > 8) return "unknown"
-
-  if (Array.isArray(s["anyOf"]) && s["anyOf"].length > 0) {
-    return renderUnionTypes(s["anyOf"], depth, defs, seenRefs)
-  }
-  if (Array.isArray(s["oneOf"]) && s["oneOf"].length > 0) {
-    return renderUnionTypes(s["oneOf"], depth, defs, seenRefs)
-  }
-  if (Array.isArray(s["allOf"]) && s["allOf"].length > 0) {
-    const parts = Array.from(
-      new Set(s["allOf"].map((m) => renderSchemaTypeInner(m, depth + 1, defs, seenRefs)))
-    )
-    return parts.join(" & ")
-  }
-  if (Array.isArray(t)) {
-    const unique = Array.from(
-      new Set(t.map((x) => (x === "integer" ? "number" : String(x))))
-    )
-    return unique.join(" | ")
-  }
-  if (t === "array") {
-    return `Array<${renderSchemaTypeInner(s["items"], depth + 1, defs, seenRefs)}>`
-  }
-  if (t === "object" || isPlainRecord(s["properties"])) {
-    const hasProperties = isPlainRecord(s["properties"])
-    const props = (hasProperties ? s["properties"] : {}) as Record<string, unknown>
-    const required = new Set(Array.isArray(s["required"]) ? s["required"].map(String) : [])
-    const entries = Object.entries(props)
-    if (entries.length === 0) {
-      if (isPlainRecord(s["additionalProperties"])) {
-        return `Record<string, ${renderSchemaTypeInner(s["additionalProperties"], depth + 1, defs, seenRefs)}>`
-      }
-      if (!hasProperties && s["additionalProperties"] !== false) {
-        return "Record<string, unknown>"
-      }
-      return "{}"
-    }
-    const parts = entries.map(([k, v]) => {
-      const opt = required.has(k) ? "" : "?"
-      const safeKey = /^[A-Za-z_$][A-Za-z0-9_$]*$/.test(k) ? k : JSON.stringify(k)
-      return `${safeKey}${opt}: ${renderSchemaTypeInner(v, depth + 1, defs, seenRefs)}`
-    })
-    return `{ ${parts.join("; ")} }`
-  }
-  return "unknown"
-}
-
-const renderSchemaType = (raw: unknown, depth = 0): string => {
-  const normalized = normalizeJsonSchema(raw)
-  const defs =
-    isPlainRecord(normalized) && isPlainRecord(normalized["$defs"])
-      ? (normalized["$defs"] as Record<string, unknown>)
-      : isPlainRecord(normalized) && isPlainRecord(normalized["definitions"])
-        ? (normalized["definitions"] as Record<string, unknown>)
-        : undefined
-  return renderSchemaTypeInner(normalized, depth, defs, new Set())
-}
-
-export const formatCompactInputPreview = (
-  schema: unknown,
-  maxChars = PROGRESSIVE_GATEWAY_LIMITS.searchInputChars
-): { readonly text: string; readonly truncated: boolean } => {
-  const rendered = renderSchemaType(schema)
-  if (rendered.length <= maxChars) {
-    return { text: rendered, truncated: false }
-  }
-  return { text: `${rendered.slice(0, Math.max(16, maxChars - 1))}…`, truncated: true }
-}
-
-const formatFullSignature = (path: string, inputSchema: unknown, outputSchema: unknown): string => {
-  const inputType = renderSchemaType(inputSchema)
-  const outputType = outputSchema !== undefined ? renderSchemaType(outputSchema) : "unknown"
-  return `tools.${path}(input: ${inputType}): Promise<${outputType}>`
-}
-
-const truncateOneLine = (text: string, maxChars: number): string => {
-  const single = text.replace(/\s+/g, " ").trim()
-  if (single.length <= maxChars) return single
-  return `${single.slice(0, Math.max(16, maxChars - 1))}…`
-}
-
-// ---- Fuzzy Path Suggestions ----
-
-const levenshtein = (a: string, b: string): number => {
-  if (a === b) return 0
-  if (a.length === 0) return b.length
-  if (b.length === 0) return a.length
-  const prev = new Array<number>(b.length + 1)
-  const curr = new Array<number>(b.length + 1)
-  for (let j = 0; j <= b.length; j++) prev[j] = j
-  for (let i = 1; i <= a.length; i++) {
-    curr[0] = i
-    for (let j = 1; j <= b.length; j++) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1
-      curr[j] = Math.min(prev[j]! + 1, curr[j - 1]! + 1, prev[j - 1]! + cost)
-    }
-    for (let j = 0; j <= b.length; j++) prev[j] = curr[j]!
-  }
-  return prev[b.length]!
-}
-
-const suggestClosestPaths = (
-  missingPath: string,
-  allPaths: ReadonlyArray<string>,
-  limit = 5
-): Array<string> => {
-  const needle = missingPath.toLowerCase().replace(/^tools\./, "").trim()
-  const needleTokens = needle.split(/[._\-\s/]+/).filter((t) => t.length > 0)
-  return [...allPaths]
-    .map((candidate) => {
-      const lower = candidate.toLowerCase()
-      let overlap = 0
-      for (const tok of needleTokens) {
-        if (lower.includes(tok)) overlap += 3
-      }
-      const dist = levenshtein(needle, lower)
-      const score = overlap * 10 - dist
-      return { candidate, score }
-    })
-    .sort((a, b) => b.score - a.score)
-    .slice(0, limit)
-    .map((r) => r.candidate)
-}
-
-const normalizeToolPath = (raw: string): string =>
-  raw.trim().replace(/^tools\./, "").replace(/__/, ".")
-
-const toPlainJson = (value: unknown): unknown => {
-  try {
-    return JSON.parse(JSON.stringify(value))
-  } catch {
-    return String(value)
-  }
-}
+import {
+  formatCompactInputPreview,
+  formatFullSignature,
+  normalizeJsonSchema,
+  normalizeToolPath,
+  suggestClosestPaths,
+  toPlainJson,
+  truncateOneLine
+} from "./ProgressiveGatewaySchemas.ts"
+export { formatCompactInputPreview, normalizeJsonSchema } from "./ProgressiveGatewaySchemas.ts"
 
 // ---- Indexed Tool Entry ----
 
@@ -814,6 +527,7 @@ export interface ProgressiveGatewayApi {
   readonly describe: (account: McpAccountContext, input: GatewayDescribeInput) => Effect.Effect<GatewayDescribeResult, McpGatewayError>
   readonly call: (account: McpAccountContext, input: GatewayCallInput) => Effect.Effect<GatewayCallResult, McpGatewayError>
   readonly execute: (account: McpAccountContext, input: GatewayExecuteInput) => Effect.Effect<GatewayExecuteResult, McpGatewayError>
+  readonly resume: (account: McpAccountContext, input: GatewayResumeInput) => Effect.Effect<GatewayResumeResult, McpGatewayError>
   readonly readResource: (account: McpAccountContext, uri: string, projectId?: string | undefined) => Effect.Effect<{ readonly uri: string; readonly mimeType: string; readonly text: string }, McpGatewayError>
 }
 
@@ -1113,11 +827,21 @@ export class ProgressiveGateway extends Context.Service<
           }))
       }
 
+      type ResumablePayload =
+        | { readonly mode: "call"; readonly data: GatewayCallResult }
+        | { readonly mode: "execute"; readonly data: GatewayExecuteResult }
+
+      const executionManager = new CodeModeExecutionManager<ResumablePayload>()
+
       const invokeSingleEntry = (
         account: McpAccountContext,
         entry: GatewayCallEntry,
         projectId: string | undefined,
-        catalog: ReadonlyArray<IndexedGatewayTool>
+        catalog: ReadonlyArray<IndexedGatewayTool>,
+        options?: {
+          readonly pause?: PauseController | undefined
+          readonly requireApprovalForWrites?: boolean | undefined
+        }
       ): Effect.Effect<GatewayCallOutcome> =>
         Effect.gen(function*() {
           const startedAt = Date.now()
@@ -1153,6 +877,69 @@ export class ProgressiveGateway extends Context.Service<
             entry.input && typeof entry.input === "object" && !Array.isArray(entry.input)
               ? { ...entry.input }
               : {}
+
+          // Check approval gates before mutating tool execution when a PauseController is active
+          let gatedMountId: string | undefined
+          let gatedProvider: string | undefined
+          let mountRequiresApproval = false
+          if (
+            options?.pause &&
+            !found.annotations.readOnlyHint &&
+            typeof argsObj["mount_id"] === "string" &&
+            argsObj["mount_id"].trim().length > 0
+          ) {
+            const candidateMountId = argsObj["mount_id"].trim()
+            const matchedMount = yield* scopedConnectors
+              .getMount(candidateMountId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (matchedMount && matchedMount.accessMode === "approval_gated_write") {
+              mountRequiresApproval = true
+              gatedMountId = matchedMount.mountId
+              gatedProvider = matchedMount.provider
+            }
+          }
+
+          const needsApproval =
+            Boolean(options?.pause) &&
+            !found.annotations.readOnlyHint &&
+            (options?.requireApprovalForWrites === true || mountRequiresApproval)
+
+          if (needsApproval && options?.pause) {
+            const approvalDecision = yield* options.pause.requestApproval({
+              invocation: {
+                path: found.path,
+                namespace: found.namespace,
+                kind: "write",
+                input: toPlainJson(argsObj),
+                ...(projectId ? { projectId } : {}),
+                ...(gatedMountId ? { mountId: gatedMountId } : {}),
+                ...(gatedProvider ? { provider: gatedProvider } : {})
+              },
+              message: `Approve mutating tool call '${found.path}'?`,
+              approvalUrl: `${account.origin}/teams?tab=connectors`,
+              ...(gatedProvider
+                ? {
+                    connectorActionCard: {
+                      provider: gatedProvider,
+                      action: "approve_write",
+                      detail: `Tool '${found.path}' requires write approval on mount '${gatedMountId ?? ""}'.`,
+                      ...(gatedMountId ? { mountId: gatedMountId } : {})
+                    }
+                  }
+                : {})
+            })
+            if (!approvalDecision.approved) {
+              return {
+                path: found.path,
+                ok: false,
+                error: {
+                  code: approvalDecision.code,
+                  message: approvalDecision.reason
+                },
+                durationMs: Date.now() - startedAt
+              }
+            }
+          }
 
           if (found.source === "builtin") {
             const requiredScopes = requiredScopesForMcpCall("tools/call", found.flatName)
@@ -1291,6 +1078,92 @@ export class ProgressiveGateway extends Context.Service<
             }
           }
           if (outcome.status === "input_required") {
+            if (options?.pause) {
+              const inputDecision = yield* options.pause.requestInput({
+                invocation: {
+                  path: found.path,
+                  namespace: found.namespace,
+                  kind: found.annotations.readOnlyHint ? "read" : "write",
+                  input: toPlainJson(argsObj),
+                  ...(cleanPid ? { projectId: cleanPid } : {})
+                },
+                elicitation: {
+                  message: `Upstream connector '${found.connectorId}' requested interactive input for '${found.path}'.`,
+                  mode: "mrtr",
+                  inputRequests: toPlainJson(outcome.inputRequests),
+                  ...(outcome.requestState ? { requestState: outcome.requestState } : {})
+                }
+              })
+              if (!inputDecision.accepted) {
+                return {
+                  path: found.path,
+                  ok: false,
+                  error: {
+                    code: inputDecision.code,
+                    message: inputDecision.reason
+                  },
+                  durationMs: Date.now() - startedAt
+                }
+              }
+              const inputResponses =
+                inputDecision.decision.inputResponses ??
+                (inputDecision.decision.content
+                  ? { default: inputDecision.decision.content }
+                  : undefined)
+              const resumedGw = yield* mcpGatewayOpt.value
+                .callConnectorTool({
+                  accountId: account.accountId,
+                  projectId: cleanPid,
+                  connectorId: found.connectorId!,
+                  toolName: found.remoteToolName!,
+                  arguments: argsObj,
+                  publicOrigin: account.origin,
+                  ...(inputResponses ? { inputResponses } : {}),
+                  ...(outcome.requestState ? { requestState: outcome.requestState } : {})
+                })
+                .pipe(Effect.result)
+              if (resumedGw._tag === "Failure") {
+                return {
+                  path: found.path,
+                  ok: false,
+                  error: {
+                    code: resumedGw.failure.code ?? "connector_error",
+                    message: resumedGw.failure.message
+                  },
+                  durationMs: Date.now() - startedAt
+                }
+              }
+              if (resumedGw.success.status === "complete") {
+                const resumedPlain = toPlainJson(resumedGw.success.result) as Record<string, unknown>
+                if (resumedPlain["isError"] === true) {
+                  return {
+                    path: found.path,
+                    ok: false,
+                    value: resumedPlain,
+                    error: {
+                      code: "upstream_tool_error",
+                      message: "Upstream connector tool returned isError=true"
+                    },
+                    durationMs: Date.now() - startedAt
+                  }
+                }
+                return {
+                  path: found.path,
+                  ok: true,
+                  value: resumedPlain["structuredContent"] ?? resumedPlain,
+                  durationMs: Date.now() - startedAt
+                }
+              }
+              return {
+                path: found.path,
+                ok: false,
+                error: {
+                  code: resumedGw.success.status,
+                  message: `Upstream connector returned '${resumedGw.success.status}' after input resume.`
+                },
+                durationMs: Date.now() - startedAt
+              }
+            }
             return {
               path: found.path,
               ok: false,
@@ -1607,6 +1480,33 @@ export class ProgressiveGateway extends Context.Service<
           return { items, missing, unavailable: [...unavailable] }
         }).pipe(withMcpSpan({ method: "gateway/describe" }))
 
+      const mapStepToCallResult = (
+        step: ExecutionStepOutcome<ResumablePayload>
+      ): GatewayCallResult => {
+        if (step.kind === "completed" && step.result.mode === "call") {
+          return { ...step.result.data, status: "completed" }
+        }
+        if (step.kind === "paused") {
+          return {
+            results: [],
+            status: step.pause.status,
+            requestId: step.pause.requestId,
+            expiresAt: step.pause.expiresAt,
+            invocation: step.pause.invocation,
+            elicitation: step.pause.elicitation,
+            ...(step.pause.approvalUrl ? { approvalUrl: step.pause.approvalUrl } : {}),
+            ...(step.pause.interactionId ? { interactionId: step.pause.interactionId } : {}),
+            ...(step.pause.connectorActionCard
+              ? { connectorActionCard: step.pause.connectorActionCard }
+              : {})
+          }
+        }
+        return {
+          results: [],
+          status: step.kind === "busy" ? "busy" : step.kind === "capacity-exceeded" ? "capacity-exceeded" : "unavailable"
+        }
+      }
+
       const callImpl = (account: McpAccountContext, input: GatewayCallInput) =>
         Effect.gen(function*() {
           const callsList = Array.isArray(input.calls) ? input.calls : [input.calls]
@@ -1619,15 +1519,29 @@ export class ProgressiveGateway extends Context.Service<
             )
           }
           const { tools } = yield* loadDynamicCatalog(account, input.project_id)
-          const results = yield* Effect.forEach(
-            callsList,
-            (entry) => invokeSingleEntry(account, entry, input.project_id, tools),
-            { concurrency: 8 }
+          const step = yield* executionManager.runResumable(
+            account.accountId,
+            (pause) =>
+              Effect.forEach(
+                callsList,
+                (entry) =>
+                  invokeSingleEntry(account, entry, input.project_id, tools, {
+                    pause,
+                    requireApprovalForWrites: input.require_approval_for_writes
+                  }),
+                { concurrency: input.require_approval_for_writes ? 1 : 8 }
+              ).pipe(
+                Effect.map((results): ResumablePayload => ({ mode: "call", data: { results } }))
+              ),
+            input.approval_ttl_ms
           )
-          return { results }
+          return mapStepToCallResult(step)
         }).pipe(withMcpSpan({ method: "gateway/call" }))
 
-      const executeImpl = (account: McpAccountContext, input: GatewayExecuteInput) =>
+      const executeImpl = (
+        account: McpAccountContext,
+        input: GatewayExecuteInput
+      ): Effect.Effect<GatewayExecuteResult, string> =>
         Effect.gen(function*() {
           const code = input.code ?? ""
           if (code.trim().length === 0) {
@@ -1636,8 +1550,10 @@ export class ProgressiveGateway extends Context.Service<
           if (code.length > PROGRESSIVE_GATEWAY_LIMITS.maxCodeChars) {
             return {
               ok: false,
+              status: "completed" as const,
               error: {
                 code: "budget_exceeded",
+                kind: "ExecutionFailure",
                 message: `Code exceeds maxCodeChars limit (${PROGRESSIVE_GATEWAY_LIMITS.maxCodeChars})`
               },
               callLog: [],
@@ -1664,171 +1580,255 @@ export class ProgressiveGateway extends Context.Service<
           const callLog: Array<GatewayExecuteCallLog> = []
           let callCount = 0
 
-          const scriptToolRuntime = ManagedRuntime.make(Layer.empty)
-          const dispatchToolEffect = (
-            path: string,
-            rawArgs: unknown
-          ): Effect.Effect<
-            { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly message: string },
-            string
-          > =>
-            Effect.gen(function*() {
-              const started = Date.now()
-              if (path === "search") {
-                const res = yield* searchImpl(account, {
-                  ...((rawArgs as Record<string, unknown>) ?? {}),
-                  ...(input.project_id ? { project_id: input.project_id } : {})
+          const step = yield* executionManager.runResumable(
+            account.accountId,
+            (pause) =>
+              runCodeModeProgram({
+                code,
+                timeoutMs,
+                maxSteps: input.max_steps,
+                dispatchTool: (path, rawArgs, _loc) =>
+                  Effect.gen(function*() {
+                    callCount += 1
+                    if (callCount > maxCalls) {
+                      return {
+                        ok: false as const,
+                        error: {
+                          code: "budget_exceeded",
+                          kind: "ToolCallLimitExceeded" as const,
+                          message: `BudgetExceeded: exceeded maxToolCalls (${maxCalls})`
+                        }
+                      }
+                    }
+                    const started = Date.now()
+                    if (path === "search") {
+                      const res = yield* searchImpl(account, {
+                        ...((rawArgs as Record<string, unknown>) ?? {}),
+                        ...(input.project_id ? { project_id: input.project_id } : {})
+                      }).pipe(Effect.result)
+                      if (res._tag === "Failure") {
+                        callLog.push({ path: "search", ok: false, durationMs: Date.now() - started, error: res.failure })
+                        return { ok: false as const, error: { code: "tool_error", kind: "ToolFailure" as const, message: res.failure } }
+                      }
+                      callLog.push({ path: "search", ok: true, durationMs: Date.now() - started })
+                      return { ok: true as const, value: res.success }
+                    }
+                    if (path === "describe" || path === "search.describe") {
+                      const res = yield* describeImpl(account, {
+                        paths: Array.isArray((rawArgs as { paths?: unknown })?.paths)
+                          ? ((rawArgs as { paths: Array<string> }).paths)
+                          : [],
+                        ...(input.project_id ? { project_id: input.project_id } : {})
+                      }).pipe(Effect.result)
+                      if (res._tag === "Failure") {
+                        callLog.push({ path: "describe", ok: false, durationMs: Date.now() - started, error: res.failure })
+                        return { ok: false as const, error: { code: "tool_error", kind: "ToolFailure" as const, message: res.failure } }
+                      }
+                      callLog.push({ path: "describe", ok: true, durationMs: Date.now() - started })
+                      return { ok: true as const, value: res.success }
+                    }
+                    if (path === "skills") {
+                      const res = yield* skillsImpl(account, {
+                        ...((rawArgs as Record<string, unknown>) ?? {}),
+                        ...(input.project_id ? { project_id: input.project_id } : {})
+                      }).pipe(Effect.result)
+                      if (res._tag === "Failure") {
+                        callLog.push({ path: "skills", ok: false, durationMs: Date.now() - started, error: res.failure })
+                        return { ok: false as const, error: { code: "tool_error", kind: "ToolFailure" as const, message: res.failure } }
+                      }
+                      callLog.push({ path: "skills", ok: true, durationMs: Date.now() - started })
+                      return { ok: true as const, value: res.success }
+                    }
+                    const outcome = yield* invokeSingleEntry(
+                      account,
+                      {
+                        path,
+                        input:
+                          rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
+                            ? (rawArgs as Record<string, unknown>)
+                            : {}
+                      },
+                      input.project_id,
+                      catalog,
+                      {
+                        pause,
+                        requireApprovalForWrites: input.require_approval_for_writes
+                      }
+                    )
+                    callLog.push({
+                      path: outcome.path,
+                      ok: outcome.ok,
+                      durationMs: outcome.durationMs,
+                      ...(outcome.error ? { error: `${outcome.error.code}: ${outcome.error.message}` } : {})
+                    })
+                    if (!outcome.ok) {
+                      return {
+                        ok: false as const,
+                        error: {
+                          code: outcome.error?.code ?? "tool_error",
+                          kind:
+                            outcome.error?.code === "unknown_tool"
+                              ? ("UnknownTool" as const)
+                              : ("ToolFailure" as const),
+                          message: `${outcome.error?.code ?? "tool_error"}: ${outcome.error?.message ?? "Tool call failed"}`,
+                          ...(outcome.matches ? { suggestions: outcome.matches } : {})
+                        }
+                      }
+                    }
+                    return { ok: true as const, value: outcome.value }
+                  })
+              }).pipe(
+                Effect.map((runRes): ResumablePayload => {
+                  if (!runRes.ok) {
+                    return {
+                      mode: "execute",
+                      data: {
+                        ok: false,
+                        status: "completed",
+                        error: {
+                          code: runRes.diagnostic.code,
+                          kind: runRes.diagnostic.kind,
+                          message: runRes.diagnostic.message,
+                          ...(runRes.diagnostic.location ? { location: runRes.diagnostic.location } : {}),
+                          ...(runRes.diagnostic.suggestions ? { suggestions: [...runRes.diagnostic.suggestions] } : {})
+                        },
+                        ...(runRes.logs.length > 0 ? { logs: [...runRes.logs] } : {}),
+                        callLog,
+                        unavailable: [...unavailable]
+                      }
+                    }
+                  }
+                  const plain = toPlainJson(runRes.value ?? null)
+                  const serialized = JSON.stringify(plain) ?? "null"
+                  const outputBytes = Buffer.byteLength(serialized, "utf8")
+                  if (outputBytes > PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes) {
+                    const head = serialized.slice(0, PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes - 128)
+                    return {
+                      mode: "execute",
+                      data: {
+                        ok: true,
+                        status: "completed",
+                        value: `${head}… [truncated ${outputBytes} bytes to ${PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes} byte budget]`,
+                        truncated: true,
+                        outputBytes,
+                        ...(runRes.logs.length > 0 ? { logs: [...runRes.logs] } : {}),
+                        callLog,
+                        unavailable: [...unavailable]
+                      }
+                    }
+                  }
+                  return {
+                    mode: "execute",
+                    data: {
+                      ok: true,
+                      status: "completed",
+                      value: plain,
+                      truncated: false,
+                      outputBytes,
+                      ...(runRes.logs.length > 0 ? { logs: [...runRes.logs] } : {}),
+                      callLog,
+                      unavailable: [...unavailable]
+                    }
+                  }
                 })
-                callLog.push({ path: "search", ok: true, durationMs: Date.now() - started })
-                return { ok: true as const, value: res }
-              }
-              if (path === "describe") {
-                const res = yield* describeImpl(account, {
-                  paths: Array.isArray((rawArgs as { paths?: unknown })?.paths)
-                    ? ((rawArgs as { paths: Array<string> }).paths)
-                    : [],
-                  ...(input.project_id ? { project_id: input.project_id } : {})
-                })
-                callLog.push({ path: "describe", ok: true, durationMs: Date.now() - started })
-                return { ok: true as const, value: res }
-              }
-              if (path === "skills") {
-                const res = yield* skillsImpl(account, {
-                  ...((rawArgs as Record<string, unknown>) ?? {}),
-                  ...(input.project_id ? { project_id: input.project_id } : {})
-                })
-                callLog.push({ path: "skills", ok: true, durationMs: Date.now() - started })
-                return { ok: true as const, value: res }
-              }
-              const outcome = yield* invokeSingleEntry(
-                account,
-                {
-                  path,
-                  input:
-                    rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
-                      ? (rawArgs as Record<string, unknown>)
-                      : {}
-                },
-                input.project_id,
-                catalog
-              )
-              callLog.push({
-                path: outcome.path,
-                ok: outcome.ok,
-                durationMs: outcome.durationMs,
-                ...(outcome.error ? { error: `${outcome.error.code}: ${outcome.error.message}` } : {})
-              })
-              if (!outcome.ok) {
-                return {
-                  ok: false as const,
-                  message: `${outcome.error?.code ?? "tool_error"}: ${outcome.error?.message ?? "Tool call failed"}`
-                }
-              }
-              return { ok: true as const, value: outcome.value }
-            })
+              ),
+            input.approval_ttl_ms
+          )
 
-          const dispatchToolFromScript = async (
-            path: string,
-            rawArgs: unknown
-          ): Promise<unknown> => {
-            callCount += 1
-            if (callCount > maxCalls) {
-              throw new Error(`BudgetExceeded: exceeded maxToolCalls (${maxCalls})`)
-            }
-            const dispatched = await scriptToolRuntime.runPromise(dispatchToolEffect(path, rawArgs))
-            if (!dispatched.ok) throw new Error(dispatched.message)
-            return dispatched.value
+          if (step.kind === "completed" && step.result.mode === "execute") {
+            return step.result.data
           }
-
-          const FORBIDDEN_PROPS = new Set(["constructor", "__proto__", "prototype", "toString", "valueOf"])
-
-          const makeToolsProxy = (segments: ReadonlyArray<string>): unknown => {
-            const target = function() {}
-            return new Proxy(target, {
-              get(_t, prop) {
-                if (typeof prop === "symbol" || prop === "then") return undefined
-                if (FORBIDDEN_PROPS.has(prop)) return undefined
-                return makeToolsProxy([...segments, prop])
-              },
-              apply(_t, _thisArg, argArray) {
-                if (segments.length === 0) {
-                  return Promise.reject(new Error("Specify a tool path such as tools.openagents.projects.list({})"))
-                }
-                const path = segments.join(".")
-                return dispatchToolFromScript(path, argArray[0] ?? {})
-              }
-            })
-          }
-
-          const sandbox = Object.create(null) as Record<string, unknown>
-          sandbox["tools"] = makeToolsProxy([])
-          const vmCtx = vm.createContext(sandbox, {
-            name: "openagents-progressive-code-mode",
-            codeGeneration: { strings: false, wasm: false }
-          })
-
-          const wrappedSource = `(async () => {\n"use strict";\n${code}\n})()`
-
-          const rawOutcome = yield* Effect.promise(async () => {
-            let timer: ReturnType<typeof setTimeout> | undefined
-            try {
-              const script = new vm.Script(wrappedSource, { filename: "execute.js" })
-              const promise = script.runInContext(vmCtx, { timeout: timeoutMs }) as Promise<unknown>
-              const timeoutPromise = new Promise<never>((_resolve, reject) => {
-                timer = setTimeout(
-                  () => reject(new Error(`BudgetExceeded: execution timed out after ${timeoutMs}ms`)),
-                  timeoutMs
-                )
-              })
-              const value = await Promise.race([promise, timeoutPromise])
-              return { ok: true as const, value }
-            } catch (err) {
-              const message = err instanceof Error ? err.message : String(err)
-              const codeTag = message.startsWith("BudgetExceeded:")
-                ? "budget_exceeded"
-                : message.includes("Code generation from strings disallowed")
-                  ? "sandbox_denied"
-                  : "execution_error"
-              return { ok: false as const, code: codeTag, message }
-            } finally {
-              if (timer !== undefined) clearTimeout(timer)
-              await scriptToolRuntime.dispose().catch(() => {})
-            }
-          })
-
-          if (!rawOutcome.ok) {
+          if (step.kind === "paused") {
             return {
               ok: false,
-              error: { code: rawOutcome.code, message: rawOutcome.message },
+              status: step.pause.status,
+              requestId: step.pause.requestId,
+              expiresAt: step.pause.expiresAt,
+              invocation: step.pause.invocation,
+              elicitation: step.pause.elicitation,
+              ...(step.pause.approvalUrl ? { approvalUrl: step.pause.approvalUrl } : {}),
+              ...(step.pause.interactionId ? { interactionId: step.pause.interactionId } : {}),
+              ...(step.pause.connectorActionCard
+                ? { connectorActionCard: step.pause.connectorActionCard }
+                : {}),
               callLog,
               unavailable: [...unavailable]
             }
           }
-
-          const plain = toPlainJson(rawOutcome.value ?? null)
-          const serialized = JSON.stringify(plain) ?? "null"
-          const outputBytes = Buffer.byteLength(serialized, "utf8")
-          if (outputBytes > PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes) {
-            const head = serialized.slice(0, PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes - 128)
-            return {
-              ok: true,
-              value: `${head}… [truncated ${outputBytes} bytes to ${PROGRESSIVE_GATEWAY_LIMITS.maxOutputBytes} byte budget]`,
-              truncated: true,
-              outputBytes,
-              callLog,
-              unavailable: [...unavailable]
-            }
-          }
-
           return {
-            ok: true,
-            value: plain,
-            truncated: false,
-            outputBytes,
+            ok: false,
+            status:
+              step.kind === "busy"
+                ? ("busy" as const)
+                : step.kind === "capacity-exceeded"
+                  ? ("capacity-exceeded" as const)
+                  : ("unavailable" as const),
             callLog,
             unavailable: [...unavailable]
           }
         }).pipe(withMcpSpan({ method: "gateway/execute" }))
+
+      const resumeImpl = (account: McpAccountContext, input: GatewayResumeInput) =>
+        Effect.gen(function*() {
+          const step = yield* executionManager.resume(
+            account.accountId,
+            input.request_id,
+            input.decision
+          )
+          if (step.kind === "completed") {
+            if (step.result.mode === "call") {
+              return {
+                ok: step.result.data.results.every((r) => r.ok),
+                status: "completed" as const,
+                mode: "call" as const,
+                results: step.result.data.results
+              }
+            }
+            return {
+              ...step.result.data,
+              status: "completed" as const,
+              mode: "execute" as const
+            }
+          }
+          if (step.kind === "paused") {
+            return {
+              ok: false,
+              status: step.pause.status,
+              requestId: step.pause.requestId,
+              expiresAt: step.pause.expiresAt,
+              invocation: step.pause.invocation,
+              elicitation: step.pause.elicitation,
+              ...(step.pause.approvalUrl ? { approvalUrl: step.pause.approvalUrl } : {}),
+              ...(step.pause.interactionId ? { interactionId: step.pause.interactionId } : {}),
+              ...(step.pause.connectorActionCard
+                ? { connectorActionCard: step.pause.connectorActionCard }
+                : {})
+            }
+          }
+          if (step.kind === "busy") {
+            return {
+              ok: false,
+              status: "busy" as const,
+              requestId: step.requestId,
+              message: `Interaction '${step.requestId}' is already resuming.`
+            }
+          }
+          if (step.kind === "capacity-exceeded") {
+            return {
+              ok: false,
+              status: "capacity-exceeded" as const,
+              message: "Pending interaction capacity exceeded."
+            }
+          }
+          return {
+            ok: false,
+            status: "unavailable" as const,
+            requestId: step.requestId,
+            reason: step.reason,
+            message: step.message,
+            pending: [...step.pending]
+          }
+        }).pipe(withMcpSpan({ method: "gateway/resume" }))
 
       const readResourceImpl = (
         account: McpAccountContext,
@@ -2060,6 +2060,7 @@ export class ProgressiveGateway extends Context.Service<
         describe: (a, i) => describeImpl(a, i).pipe(Effect.mapError(toGwErr)),
         call: (a, i) => callImpl(a, i).pipe(Effect.mapError(toGwErr)),
         execute: (a, i) => executeImpl(a, i).pipe(Effect.mapError(toGwErr)),
+        resume: (a, i) => resumeImpl(a, i).pipe(Effect.mapError(toGwErr)),
         readResource: (a, u, p) => readResourceImpl(a, u, p).pipe(Effect.mapError(toGwErr))
       })
     })
@@ -2133,21 +2134,35 @@ const ProgressiveExecuteTool = Tool.make("execute", {
   .annotate(Tool.Idempotent, false)
   .annotate(Tool.OpenWorld, true)
 
+const ProgressiveResumeTool = Tool.make("resume", {
+  description:
+    "Resume a paused call() or execute() run that returned status='approval-required' (apr_*) or status='input-required' (elc_*) with the user's decision or input response. Never rerun the original code or call to continue.",
+  parameters: GatewayResumeInputSchema,
+  success: GatewayResumeResultSchema,
+  failure: Schema.String,
+  dependencies: [McpCurrentAccount]
+})
+  .annotate(Tool.Readonly, false)
+  .annotate(Tool.Destructive, true)
+  .annotate(Tool.Idempotent, false)
+  .annotate(Tool.OpenWorld, true)
+
 export const ProgressiveGatewayToolkit = Toolkit.make(
   ProgressiveSkillsTool,
   ProgressiveSearchTool,
   ProgressiveDescribeTool,
   ProgressiveCallTool,
-  ProgressiveExecuteTool
+  ProgressiveExecuteTool,
+  ProgressiveResumeTool
 )
 
 export const OPENAGENTS_PROGRESSIVE_MCP_META = {
   name: "openagents-mcp-gateway",
   version: "2.0.0",
-  description: "OpenAgents Progressive MCP Tool Gateway (5 constant-size meta-tools over Projects v2, Control Plane & Project MCP Connectors)",
+  description: "OpenAgents Progressive MCP Tool Gateway (6 constant-size meta-tools over Projects v2, Control Plane & Project MCP Connectors)",
   websiteUrl: "https://openagents.com",
   instructions:
-    "Progressive MCP Gateway: use search() to discover exact tool paths under openagents.* (projects, threads, prs, library, routines, memory, conversations, desktop, connectors) and mounted project connectors; describe() for full schemas; call() for direct single/batch execution; execute() for multi-step Code-Mode filtering/chaining; skills() for workflow guides.",
+    "Progressive MCP Gateway: use search() to discover exact tool paths under openagents.* (projects, threads, prs, library, routines, memory, conversations, desktop, connectors) and mounted project connectors; describe() for full schemas; call() for direct single/batch execution; execute() for safe AST Code-Mode filtering/chaining; resume() to continue paused approval-required/input-required runs without replaying earlier side effects; skills() for workflow guides.",
   cacheHints: {
     discover: { ttl: "30 seconds" as const, cacheScope: "private" as const },
     tools: { ttl: "30 seconds" as const, cacheScope: "private" as const },
@@ -2173,7 +2188,8 @@ export const makeProgressiveGatewayRegistrations = (options?: {
         search: (params) => Effect.gen(function*() { return yield* gateway.search(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
         describe: (params) => Effect.gen(function*() { return yield* gateway.describe(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
         call: (params) => Effect.gen(function*() { return yield* gateway.call(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
-        execute: (params) => Effect.gen(function*() { return yield* gateway.execute(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message))
+        execute: (params) => Effect.gen(function*() { return yield* gateway.execute(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message)),
+        resume: (params) => Effect.gen(function*() { return yield* gateway.resume(yield* McpCurrentAccount, params) }).pipe(Effect.mapError((e) => e.message))
       })
 
       return Layer.mergeAll(

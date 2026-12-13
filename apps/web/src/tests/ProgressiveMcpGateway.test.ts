@@ -223,7 +223,7 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
           const client = yield* McpClient.McpClient
           const { tools } = yield* client.listToolsWithCacheHint()
           const names = tools.map((t) => t.name).sort()
-          assert.deepStrictEqual(names, ["call", "describe", "execute", "search", "skills"])
+          assert.deepStrictEqual(names, ["call", "describe", "execute", "resume", "search", "skills"])
 
           const tool = (name: string) => tools.find((t) => t.name === name)!
 
@@ -415,12 +415,12 @@ describe("Progressive MCP Tool Gateway & Zero-Config oa-mcp Code-Mode (#17-#21)"
 
       pinnedProjectId = createdProjectId
 
-      // C. Alias `POST /mcp?mode=progressive` also returns exactly 5 tools
+      // C. Alias `POST /mcp?mode=progressive` also returns exactly 6 tools
       await Effect.runPromise(
         Effect.gen(function*() {
           const client = yield* McpClient.McpClient
           const { tools } = yield* client.listToolsWithCacheHint()
-          assert.strictEqual(tools.length, 5)
+          assert.strictEqual(tools.length, 6)
         }).pipe(
           Effect.provide(
             McpClient.layerHttp({
