@@ -55,7 +55,7 @@ export const Reasoning = Html.component({
     const open = model.userOpen !== null ? model.userOpen : (props.defaultOpen ?? false)
     const title = running ? "Thinking" : "Thought"
     const tickerText = formatReasoningTickerText(props.text)
-    const showTicker = running && !open && tickerText.length > 0
+    const showTicker = !open && tickerText.length > 0
     const duration =
       !running && props.durationSeconds !== undefined && props.durationSeconds > 0
         ? `${props.durationSeconds}s`

@@ -40,7 +40,7 @@ describe("Reasoning single-line streaming ticker", () => {
     expect(html).toContain("oa-reasoning-prose")
   })
 
-  it("renders Thought without the live ticker once streaming completes", async () => {
+  it("keeps showing the single-line preview beside Thought once streaming completes while collapsed", async () => {
     const html = await renderReasoningHtml({
       text: "Completed reasoning pass.",
       streaming: false,
@@ -48,7 +48,8 @@ describe("Reasoning single-line streaming ticker", () => {
     })
     expect(html).toContain("Thought")
     expect(html).toContain("3s")
-    expect(html).not.toContain('data-slot="reasoning-ticker"')
+    expect(html).toContain('data-slot="reasoning-ticker"')
+    expect(html).toContain("Completed reasoning pass.")
     expect(html).toContain('aria-expanded="false"')
   })
 })

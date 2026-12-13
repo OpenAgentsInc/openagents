@@ -1254,10 +1254,7 @@ const isTestCommand = (command: string): boolean =>
 
 const summarizeSingleItem = (item: ActivityItem): string => {
   if (item.kind === "thought") {
-    if (item.running === true) {
-      return (item.text ?? "").replace(/\s+/g, " ").trim()
-    }
-    return summarizeThoughtLine(item.text ?? "")
+    return (item.text ?? "").replace(/\s+/g, " ").trim()
   }
   if (item.kind === "said") {
     return summarizeThoughtLine(item.text ?? "")
@@ -1470,15 +1467,14 @@ export const ActivityGroup = Html.component({
         rawSummary.length > 0 && rawSummary.toLowerCase() !== title.toLowerCase()
           ? rawSummary
           : ""
-      const isStreamingThought =
+      const isThoughtStep =
         entry.kind === "single" &&
-        entry.item.kind === "thought" &&
-        entry.item.running === true
+        entry.item.kind === "thought"
       return {
         id,
         title,
         ...(summary.length > 0 ? { summary } : {}),
-        ...(isStreamingThought && summary.length > 0 ? { summaryTailScroll: true } : {}),
+        ...(isThoughtStep && summary.length > 0 ? { summaryTailScroll: true } : {}),
         state: activityStepState(entry),
         agent,
         details: details(entry),

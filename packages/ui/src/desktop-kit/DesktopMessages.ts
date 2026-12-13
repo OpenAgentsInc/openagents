@@ -38,7 +38,7 @@ export const DesktopThinkingDisclosure = <Msg>(
   options: DesktopThinkingDisclosureOptions<Msg>
 ) => {
   const tickerText = options.content.replace(/\s+/g, " ").trim()
-  const showTicker = options.streaming === true && !options.open && tickerText.length > 0
+  const showTicker = !options.open && tickerText.length > 0
   return h.div
     .class("dk-turn-step")
     .attrs({
