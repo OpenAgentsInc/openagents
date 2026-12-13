@@ -86,6 +86,8 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     expect(loggedOutHtml).toContain("Coming soon")
     expect(loggedOutHtml).toContain("1d 03h 10m 55s")
     expect(loggedOutHtml).toContain('data-target-ms="1797278400000"')
+    expect(loggedOutHtml).toContain("overscroll-behavior: none;")
+    expect(loggedOutHtml).toContain("position: fixed;")
     expect(loggedOutHtml).toContain('href="/login"')
     expect(loggedOutHtml).not.toContain("OpenAgents is in private preview.")
     expect(loggedOutHtml).not.toContain('href="/status"')

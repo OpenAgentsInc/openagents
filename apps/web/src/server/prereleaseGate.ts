@@ -222,14 +222,24 @@ export const renderPrereleaseSplashHtml = (options?: {
     html, body {
       margin: 0;
       padding: 0;
+      width: 100%;
       height: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
       background: var(--oa-void);
       color: var(--oa-ink-primary);
       font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
     main {
-      min-height: 100%;
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100dvh;
+      overflow: hidden;
+      overscroll-behavior: none;
+      touch-action: none;
       display: flex;
       flex-direction: column;
       align-items: center;
