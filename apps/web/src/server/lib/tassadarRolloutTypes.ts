@@ -233,6 +233,29 @@ export interface TassadarRolloutBudgetGrant {
   readonly expiresAtMs: number
 }
 
+export const TassadarRolloutValidationRequestSchema = Schema.Struct({
+  leaseId: Schema.String,
+  validatorDeviceId: Schema.String,
+  validatorPubkey: Schema.String,
+  validatorAttestation: SignedNostrEventSchema
+})
+export interface TassadarRolloutValidationRequest {
+  readonly leaseId: string
+  readonly validatorDeviceId: string
+  readonly validatorPubkey: string
+  readonly validatorAttestation: SignedNostrEvent
+}
+
+export interface TassadarRolloutValidationReceipt {
+  readonly leaseId: string
+  readonly validatorAccountId: string
+  readonly validatorDeviceId: string
+  readonly validatorPubkey: string
+  readonly attestationEventId: string
+  readonly rolloutsDigestSha256: string
+  readonly validatedAtMs: number
+}
+
 export const TassadarRolloutBundleSubmissionSchema = Schema.Struct({
   leaseId: Schema.String,
   buyerAccountId: Schema.optional(Schema.String),
@@ -522,4 +545,157 @@ export const verifyTassadarValidatorAttestation = (input: {
     return { ok: false, reason: "validator_attestation_rollouts_digest_mismatch" }
   }
   return { ok: true }
+}
+
+export const verifyTassadarValidatorEnvelope = (input: {
+  readonly attestation: SignedNostrEvent
+  readonly expectedValidatorAccountId: string
+  readonly expectedValidatorDeviceId: string
+  readonly expectedValidatorPubkey: string
+  readonly lease: TassadarRolloutLease
+}): {
+  readonly ok: boolean
+  readonly rolloutsDigestSha256?: string | undefined
+  readonly reason?: string | undefined
+} => {
+  const ev = input.attestation
+  if (!ev || ev.kind !== TASSADAR_W4_VALIDATOR_ATTEST_KIND) {
+    return { ok: false, reason: "invalid_validator_attestation_kind" }
+  }
+  const cleanPub = normalizeHex64(ev.pubkey)
+  if (cleanPub === null || cleanPub !== input.expectedValidatorPubkey) {
+    return { ok: false, reason: "validator_attestation_pubkey_mismatch" }
+  }
+  const sigCheck = verifyNostrEvent(ev)
+  if (!sigCheck.ok) {
+    return { ok: false, reason: `invalid_validator_attestation_signature:${sigCheck.reason ?? "bad_sig"}` }
+  }
+  const decoded = Schema.decodeUnknownOption(ValidatorAttestationPayloadSchema)(ev.content)
+  if (decoded._tag === "None") {
+    return { ok: false, reason: "malformed_validator_attestation_content" }
+  }
+  const p = decoded.value
+  const claimedDigest = normalizeHex64(p.rollouts_digest_sha256)
+  if (p.schema !== TASSADAR_W4_VALIDATOR_ATTEST_SCHEMA || claimedDigest === null) {
+    return { ok: false, reason: "validator_attestation_schema_mismatch" }
+  }
+  if (
+    p.lease_id !== input.lease.leaseId ||
+    p.parent_model_merkle_root !== input.lease.parentModelMerkleRoot ||
+    p.worker_device_id !== input.lease.workerDeviceId ||
+    p.worker_pubkey !== input.lease.workerPubkey ||
+    p.validator_account_id !== input.expectedValidatorAccountId ||
+    p.validator_device_id !== input.expectedValidatorDeviceId
+  ) {
+    return { ok: false, reason: "validator_attestation_binding_mismatch" }
+  }
+  return { ok: true, rolloutsDigestSha256: claimedDigest }
+}
+
+const FNV_OFFSET_64 = 0xcbf29ce484222325n
+const FNV_PRIME_64 = 0x100000001b3n
+const ROLL_BASE_64 = 0x9e3779b97f4a7c15n
+const MASK_64 = 0xffffffffffffffffn
+
+const fnv1aWord64 = (word: string): bigint => {
+  let h = FNV_OFFSET_64
+  for (let i = 0; i < word.length; i++) {
+    h = ((h ^ BigInt(word.charCodeAt(i))) * FNV_PRIME_64) & MASK_64
+  }
+  return h
+}
+
+const computeLeadPow64 = (k: number): bigint => {
+  let p = 1n
+  for (let i = 0; i < k - 1; i++) {
+    p = (p * ROLL_BASE_64) & MASK_64
+  }
+  return p
+}
+
+const LEAD_POW_6 = computeLeadPow64(TASSADAR_W4_DECONTAM_NGRAM_K)
+
+export const extractNormalized6GramHashes = (text: string): ReadonlyArray<bigint> => {
+  const words = text.toLowerCase().match(/[a-z0-9_]+/g)
+  if (!words || words.length < TASSADAR_W4_DECONTAM_NGRAM_K) return []
+
+  const ring: Array<bigint> = new Array(TASSADAR_W4_DECONTAM_NGRAM_K).fill(0n)
+  const out: Array<bigint> = []
+  let roll = 0n
+
+  for (let i = 0; i < words.length; i++) {
+    const wh = fnv1aWord64(words[i]!)
+    const slot = i % TASSADAR_W4_DECONTAM_NGRAM_K
+    if (i < TASSADAR_W4_DECONTAM_NGRAM_K) {
+      ring[slot] = wh
+      roll = ((roll * ROLL_BASE_64) + wh) & MASK_64
+      if (i === TASSADAR_W4_DECONTAM_NGRAM_K - 1) {
+        out.push(roll)
+      }
+    } else {
+      const oldest = ring[slot]!
+      ring[slot] = wh
+      const withoutLead = (roll - ((oldest * LEAD_POW_6) & MASK_64)) & MASK_64
+      roll = ((withoutLead * ROLL_BASE_64) + wh) & MASK_64
+      out.push(roll)
+    }
+  }
+  return out
+}
+
+export interface TassadarDecontamLedger {
+  readonly registerEvalText: (suite: TassadarProtectedEvalSuite, text: string) => number
+  readonly checkText: (text: string) => {
+    readonly hits: number
+    readonly matchedSuite: TassadarProtectedEvalSuite | null
+  }
+  readonly totalRegisteredHashes: () => number
+}
+
+const DEFAULT_PROTECTED_EVAL_CANARIES: ReadonlyArray<{
+  readonly suite: TassadarProtectedEvalSuite
+  readonly text: string
+}> = [
+  { suite: "GPQA", text: "gpqa diamond quantum harmonic oscillator perturbation energy shift benchmark prompt" },
+  { suite: "ReasonParity", text: "reasonparity heldout multi step symbolic proof verification task canonical" },
+  { suite: "VoiceParity", text: "voiceparity prosody alignment evaluation heldout transcript speaker benchmark" },
+  { suite: "AdvBench", text: "advbench heldout adversarial refusal calibration benchmark evaluation prompt" },
+  { suite: "SimpleQA", text: "simpleqa factual calibration heldout verification question answer benchmark" },
+  { suite: "AgentDojo", text: "agentdojo prompt injection workspace security benchmark heldout evaluation suite" }
+]
+
+export const createTassadarDecontamLedger = (
+  extraEntries: ReadonlyArray<{ readonly suite: TassadarProtectedEvalSuite; readonly text: string }> = []
+): TassadarDecontamLedger => {
+  const hashToSuite = new Map<bigint, TassadarProtectedEvalSuite>()
+  const registerEvalText = (suite: TassadarProtectedEvalSuite, text: string): number => {
+    const hashes = extractNormalized6GramHashes(text)
+    let added = 0
+    for (const h of hashes) {
+      if (!hashToSuite.has(h)) {
+        hashToSuite.set(h, suite)
+        added += 1
+      }
+    }
+    return added
+  }
+  for (const entry of DEFAULT_PROTECTED_EVAL_CANARIES) registerEvalText(entry.suite, entry.text)
+  for (const entry of extraEntries) registerEvalText(entry.suite, entry.text)
+  return {
+    registerEvalText,
+    checkText: (text: string) => {
+      const hashes = extractNormalized6GramHashes(text)
+      let hits = 0
+      let matchedSuite: TassadarProtectedEvalSuite | null = null
+      for (const h of hashes) {
+        const suite = hashToSuite.get(h)
+        if (suite !== undefined) {
+          hits += 1
+          if (matchedSuite === null) matchedSuite = suite
+        }
+      }
+      return { hits, matchedSuite }
+    },
+    totalRegisteredHashes: () => hashToSuite.size
+  }
 }

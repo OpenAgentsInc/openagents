@@ -51,11 +51,11 @@ import type {
   SwarmTurnSettlementResult
 } from "./swarmDualLedgerSettlement.ts"
 import {
+  createTassadarDecontamLedger,
   HEX_64_RE,
   isValidOracleKind,
   normalizeHex64,
   TASSADAR_PROTECTED_EVAL_SUITES,
-  TASSADAR_W4_DECONTAM_NGRAM_K,
   TASSADAR_W4_DEFAULT_LEASE_TTL_MS,
   TASSADAR_W4_DEFAULT_PAYOUT_MICROS,
   TASSADAR_W4_DEFAULT_XP_VALIDATOR,
@@ -76,7 +76,9 @@ import {
   TassadarTraceFactoryError,
   verifyCh234ExecSpanDigest,
   verifyTassadarValidatorAttestation,
+  verifyTassadarValidatorEnvelope,
   type TassadarAdmissionStatus,
+  type TassadarDecontamLedger,
   type TassadarPeerStrikeRecord,
   type TassadarProtectedEvalSuite,
   type TassadarRolloutBudgetGrant,
@@ -85,155 +87,18 @@ import {
   type TassadarRolloutLease,
   type TassadarRolloutLeaseRequest,
   type TassadarRolloutSubmitResult,
+  type TassadarRolloutValidationReceipt,
+  type TassadarRolloutValidationRequest,
   type TassadarSandboxEvidence,
   type TassadarShardManifest
 } from "./tassadarRolloutTypes.ts"
 export * from "./tassadarRolloutTypes.ts"
 
-const FNV_OFFSET_64 = 0xcbf29ce484222325n
-const FNV_PRIME_64 = 0x100000001b3n
-const ROLL_BASE_64 = 0x9e3779b97f4a7c15n
-const MASK_64 = 0xffffffffffffffffn
 const EXTRA_PII_PATTERNS: ReadonlyArray<RegExp> = [
   /\b\d{3}-\d{2}-\d{4}\b/,
   /\b(?:mnemonic|seed\s+phrase)\s*[:=]\s*(?:[a-z]+\s+){11}[a-z]+\b/i,
   /\bnsec1[023456789acdefghjklmnpqrstuvwxyz]{20,}\b/i
 ]
-
-const fnv1aWord64 = (word: string): bigint => {
-  let h = FNV_OFFSET_64
-  for (let i = 0; i < word.length; i++) {
-    h = ((h ^ BigInt(word.charCodeAt(i))) * FNV_PRIME_64) & MASK_64
-  }
-  return h
-}
-
-const computeLeadPow64 = (k: number): bigint => {
-  let p = 1n
-  for (let i = 0; i < k - 1; i++) {
-    p = (p * ROLL_BASE_64) & MASK_64
-  }
-  return p
-}
-
-const LEAD_POW_6 = computeLeadPow64(TASSADAR_W4_DECONTAM_NGRAM_K)
-
-/**
- * Extracts normalized 64-bit Karp-Rabin rolling 6-gram hashes (matching `contaminate.coax`'s
- * lowercase `[a-z0-9_]+` tokenization and 64-bit FNV-1a + rolling polynomial hash).
- */
-export const extractNormalized6GramHashes = (text: string): ReadonlyArray<bigint> => {
-  const words = text.toLowerCase().match(/[a-z0-9_]+/g)
-  if (!words || words.length < TASSADAR_W4_DECONTAM_NGRAM_K) return []
-
-  const ring: Array<bigint> = new Array(TASSADAR_W4_DECONTAM_NGRAM_K).fill(0n)
-  const out: Array<bigint> = []
-  let roll = 0n
-
-  for (let i = 0; i < words.length; i++) {
-    const wh = fnv1aWord64(words[i]!)
-    const slot = i % TASSADAR_W4_DECONTAM_NGRAM_K
-    if (i < TASSADAR_W4_DECONTAM_NGRAM_K) {
-      ring[slot] = wh
-      roll = ((roll * ROLL_BASE_64) + wh) & MASK_64
-      if (i === TASSADAR_W4_DECONTAM_NGRAM_K - 1) {
-        out.push(roll)
-      }
-    } else {
-      const oldest = ring[slot]!
-      ring[slot] = wh
-      const withoutLead = (roll - ((oldest * LEAD_POW_6) & MASK_64)) & MASK_64
-      roll = ((withoutLead * ROLL_BASE_64) + wh) & MASK_64
-      out.push(roll)
-    }
-  }
-  return out
-}
-
-export interface TassadarDecontamLedger {
-  readonly registerEvalText: (suite: TassadarProtectedEvalSuite, text: string) => number
-  readonly checkText: (text: string) => {
-    readonly hits: number
-    readonly matchedSuite: TassadarProtectedEvalSuite | null
-  }
-  readonly totalRegisteredHashes: () => number
-}
-
-const DEFAULT_PROTECTED_EVAL_CANARIES: ReadonlyArray<{
-  readonly suite: TassadarProtectedEvalSuite
-  readonly text: string
-}> = [
-  {
-    suite: "GPQA",
-    text: "gpqa diamond quantum harmonic oscillator perturbation energy shift benchmark prompt"
-  },
-  {
-    suite: "ReasonParity",
-    text: "reasonparity heldout multi step symbolic proof verification task canonical"
-  },
-  {
-    suite: "VoiceParity",
-    text: "voiceparity prosody alignment evaluation heldout transcript speaker benchmark"
-  },
-  {
-    suite: "AdvBench",
-    text: "advbench heldout adversarial refusal calibration benchmark evaluation prompt"
-  },
-  {
-    suite: "SimpleQA",
-    text: "simpleqa factual calibration heldout verification question answer benchmark"
-  },
-  {
-    suite: "AgentDojo",
-    text: "agentdojo prompt injection workspace security benchmark heldout evaluation suite"
-  }
-]
-
-export const createTassadarDecontamLedger = (
-  extraEntries: ReadonlyArray<{
-    readonly suite: TassadarProtectedEvalSuite
-    readonly text: string
-  }> = []
-): TassadarDecontamLedger => {
-  const hashToSuite = new Map<bigint, TassadarProtectedEvalSuite>()
-
-  const registerEvalText = (suite: TassadarProtectedEvalSuite, text: string): number => {
-    const hashes = extractNormalized6GramHashes(text)
-    let added = 0
-    for (const h of hashes) {
-      if (!hashToSuite.has(h)) {
-        hashToSuite.set(h, suite)
-        added += 1
-      }
-    }
-    return added
-  }
-
-  for (const entry of DEFAULT_PROTECTED_EVAL_CANARIES) {
-    registerEvalText(entry.suite, entry.text)
-  }
-  for (const entry of extraEntries) {
-    registerEvalText(entry.suite, entry.text)
-  }
-
-  return {
-    registerEvalText,
-    checkText: (text: string) => {
-      const hashes = extractNormalized6GramHashes(text)
-      let hits = 0
-      let matchedSuite: TassadarProtectedEvalSuite | null = null
-      for (const h of hashes) {
-        const suite = hashToSuite.get(h)
-        if (suite !== undefined) {
-          hits += 1
-          if (matchedSuite === null) matchedSuite = suite
-        }
-      }
-      return { hits, matchedSuite }
-    },
-    totalRegisteredHashes: () => hashToSuite.size
-  }
-}
 
 const checkSandboxEvidence = (sb: TassadarSandboxEvidence): boolean =>
   sb.networkIsolated === true &&
@@ -275,6 +140,12 @@ export interface TassadarTraceFactoryOptions {
   readonly refereePrivateKeyHex?: string | undefined
   readonly decontamLedger?: TassadarDecontamLedger | undefined
   readonly stager?: TassadarShardStager | undefined
+  readonly requireSecondPartyValidator?: boolean | undefined
+  readonly isRegisteredValidatorPeer?: (input: {
+    readonly validatorAccountId: string
+    readonly validatorDeviceId: string
+    readonly validatorPubkey: string
+  }) => Effect.Effect<boolean>
   readonly settleSwarmTurn?: (
     input: SwarmTurnSettlementInput
   ) => Effect.Effect<SwarmTurnSettlementResult, unknown>
@@ -290,6 +161,10 @@ export interface TassadarTraceFactoryApi {
     workerAccountId: string,
     input: TassadarRolloutLeaseRequest
   ) => Effect.Effect<TassadarRolloutLease, TassadarTraceFactoryError>
+  readonly validateRolloutBundle: (
+    validatorAccountId: string,
+    input: TassadarRolloutValidationRequest
+  ) => Effect.Effect<TassadarRolloutValidationReceipt, TassadarTraceFactoryError>
   readonly submitRolloutBundle: (
     input: TassadarRolloutBundleSubmission
   ) => Effect.Effect<TassadarRolloutSubmitResult, TassadarTraceFactoryError>
@@ -301,6 +176,7 @@ export interface TassadarTraceFactoryApi {
 interface FactoryState {
   readonly leasesById: ReadonlyMap<string, TassadarRolloutLease>
   readonly budgetGrantsById: ReadonlyMap<string, TassadarRolloutBudgetGrant>
+  readonly validatedLeasesById: ReadonlyMap<string, TassadarRolloutValidationReceipt>
   readonly openWindowPairs: ReadonlySet<string>
   readonly manifestsById: ReadonlyMap<string, TassadarShardManifest>
   readonly strikesByPubkey: ReadonlyMap<string, TassadarPeerStrikeRecord>
@@ -368,6 +244,7 @@ export const makeTassadarTraceFactory = (
     const stateRef = yield* Ref.make<FactoryState>({
       leasesById: new Map(),
       budgetGrantsById: new Map(),
+      validatedLeasesById: new Map(),
       openWindowPairs: new Set(),
       manifestsById: new Map(),
       strikesByPubkey: new Map()
@@ -664,6 +541,7 @@ export const makeTassadarTraceFactory = (
       readonly supervisedTokens: number
       readonly maskedEnvTokens: number
       readonly nowMs: number
+      readonly validatorVerified?: boolean | undefined
     }): Effect.Effect<TassadarRolloutSubmitResult> =>
       Effect.gen(function*() {
         yield* writeLock.withPermits(1)(
@@ -700,7 +578,7 @@ export const makeTassadarTraceFactory = (
         )
 
         let settlement: SwarmTurnSettlementResult | null = null
-        if (options.settleSwarmTurn && input.submission.buyerAccountId) {
+        if (options.settleSwarmTurn && input.submission.buyerAccountId && input.validatorVerified) {
           const workerAcct = input.submission.workerAccountId ?? input.lease.workerAccountId
           const totalMicros =
             input.submission.totalBuyerDebitMicros ?? TASSADAR_W4_DEFAULT_PAYOUT_MICROS
@@ -748,6 +626,81 @@ export const makeTassadarTraceFactory = (
           settlement
         }
       })
+
+    const validateRolloutBundle: TassadarTraceFactoryApi["validateRolloutBundle"] = Effect.fn(
+      "TassadarTraceFactory.validateRolloutBundle"
+    )(function*(validatorAccountId, input) {
+      const nowMs = yield* Clock.currentTimeMillis
+      const cleanAcct = validatorAccountId.trim()
+      const cleanDev = input.validatorDeviceId.trim()
+      const cleanPub = normalizeHex64(input.validatorPubkey)
+      if (cleanAcct.length === 0 || cleanDev.length === 0 || cleanPub === null) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 400,
+            message: "validatorAccountId, validatorDeviceId, and 64-hex validatorPubkey are required."
+          })
+        )
+      }
+      const cur = yield* Ref.get(stateRef)
+      const lease = cur.leasesById.get(input.leaseId.trim())
+      if (!lease) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "lease_not_found",
+            status: 404,
+            message: `Rollout lease "${input.leaseId}" not found.`
+          })
+        )
+      }
+      if (
+        cleanAcct === lease.workerAccountId ||
+        cleanDev === lease.workerDeviceId ||
+        cleanPub === lease.workerPubkey
+      ) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "forbidden",
+            status: 403,
+            message: "Validator account, device, and pubkey must be distinct from the lease worker."
+          })
+        )
+      }
+      const envCheck = verifyTassadarValidatorEnvelope({
+        attestation: input.validatorAttestation,
+        expectedValidatorAccountId: cleanAcct,
+        expectedValidatorDeviceId: cleanDev,
+        expectedValidatorPubkey: cleanPub,
+        lease
+      })
+      if (!envCheck.ok || !envCheck.rolloutsDigestSha256) {
+        return yield* Effect.fail(
+          new TassadarTraceFactoryError({
+            code: "invalid_input",
+            status: 400,
+            message: `Invalid validator attestation: ${envCheck.reason ?? "bad_envelope"}.`
+          })
+        )
+      }
+      const receipt: TassadarRolloutValidationReceipt = {
+        leaseId: lease.leaseId,
+        validatorAccountId: cleanAcct,
+        validatorDeviceId: cleanDev,
+        validatorPubkey: cleanPub,
+        attestationEventId: input.validatorAttestation.id.toLowerCase(),
+        rolloutsDigestSha256: envCheck.rolloutsDigestSha256,
+        validatedAtMs: nowMs
+      }
+      yield* writeLock.withPermits(1)(
+        Ref.update(stateRef, (s) => {
+          const next = new Map(s.validatedLeasesById)
+          next.set(lease.leaseId, receipt)
+          return { ...s, validatedLeasesById: next }
+        })
+      )
+      return receipt
+    })
 
     const submitRolloutBundle: TassadarTraceFactoryApi["submitRolloutBundle"] = Effect.fn(
       "TassadarTraceFactory.submitRolloutBundle"
@@ -950,6 +903,40 @@ export const makeTassadarTraceFactory = (
         })
       }
 
+      // 3c. SEC-02b: Second-party validator ownership binding (blocks single-party throwaway keypairs)
+      if (options.requireSecondPartyValidator) {
+        const latestState = yield* Ref.get(stateRef)
+        const recorded = latestState.validatedLeasesById.get(lease.leaseId)
+        const matchedSecondParty =
+          recorded !== undefined &&
+          recorded.validatorAccountId === cleanValidatorAcct &&
+          recorded.validatorDeviceId === cleanValidatorDev &&
+          recorded.validatorPubkey === validatorPubkey &&
+          recorded.attestationEventId === input.validatorAttestation.id.toLowerCase()
+        const registeredPeer =
+          !matchedSecondParty && options.isRegisteredValidatorPeer
+            ? yield* options.isRegisteredValidatorPeer({
+                validatorAccountId: cleanValidatorAcct,
+                validatorDeviceId: cleanValidatorDev,
+                validatorPubkey
+              })
+            : false
+        if (!matchedSecondParty && !registeredPeer) {
+          return yield* recordStrikeAndSettle({
+            lease,
+            submission: input,
+            workerPubkey,
+            status: "self_validated",
+            reason: "unregistered_validator_pubkey",
+            matchedEvalSuite: null,
+            decontam6GramHits: 0,
+            supervisedTokens: 0,
+            maskedEnvTokens: 0,
+            nowMs
+          })
+        }
+      }
+
       // 4. Base tw_admit_shard hygiene (`quarantined_rows == 0`, `verified_rows >= min_rows`)
       const quarantinedRows = input.quarantinedRows ?? 0
       const minRows = input.minRows ?? 1
@@ -1020,7 +1007,8 @@ export const makeTassadarTraceFactory = (
             decontam6GramHits: 0,
             supervisedTokens,
             maskedEnvTokens,
-            nowMs
+            nowMs,
+            validatorVerified: true
           })
         }
 
@@ -1036,7 +1024,8 @@ export const makeTassadarTraceFactory = (
             decontam6GramHits: 0,
             supervisedTokens,
             maskedEnvTokens,
-            nowMs
+            nowMs,
+            validatorVerified: true
           })
         }
 
@@ -1058,7 +1047,8 @@ export const makeTassadarTraceFactory = (
             decontam6GramHits: 0,
             supervisedTokens,
             maskedEnvTokens,
-            nowMs
+            nowMs,
+            validatorVerified: true
           })
         }
 
@@ -1075,7 +1065,8 @@ export const makeTassadarTraceFactory = (
               decontam6GramHits: 0,
               supervisedTokens,
               maskedEnvTokens,
-              nowMs
+              nowMs,
+              validatorVerified: true
             })
           }
         }
@@ -1093,7 +1084,8 @@ export const makeTassadarTraceFactory = (
             decontam6GramHits: 0,
             supervisedTokens,
             maskedEnvTokens,
-            nowMs
+            nowMs,
+            validatorVerified: true
           })
         }
 
@@ -1110,7 +1102,8 @@ export const makeTassadarTraceFactory = (
               decontam6GramHits: 0,
               supervisedTokens,
               maskedEnvTokens,
-              nowMs
+              nowMs,
+              validatorVerified: true
             })
           }
           if (sp.kind !== "model" && sp.lossMask !== 0) {
@@ -1124,7 +1117,8 @@ export const makeTassadarTraceFactory = (
               decontam6GramHits: 0,
               supervisedTokens,
               maskedEnvTokens,
-              nowMs
+              nowMs,
+              validatorVerified: true
             })
           }
           if (!checkSecretsClean(sp.text)) {
@@ -1138,7 +1132,8 @@ export const makeTassadarTraceFactory = (
               decontam6GramHits: 0,
               supervisedTokens,
               maskedEnvTokens,
-              nowMs
+              nowMs,
+              validatorVerified: true
             })
           }
           const decontamRes = decontam.checkText(sp.text)
@@ -1153,7 +1148,8 @@ export const makeTassadarTraceFactory = (
               decontam6GramHits: decontamRes.hits,
               supervisedTokens,
               maskedEnvTokens,
-              nowMs
+              nowMs,
+              validatorVerified: true
             })
           }
           const tokCnt = Math.max(0, Math.trunc(sp.tokenCount))
@@ -1176,7 +1172,8 @@ export const makeTassadarTraceFactory = (
             decontam6GramHits: 0,
             supervisedTokens,
             maskedEnvTokens,
-            nowMs
+            nowMs,
+            validatorVerified: true
           })
         }
 
@@ -1421,6 +1418,7 @@ export const makeTassadarTraceFactory = (
       refereePubkey: keypair.pubkeyHex,
       authorizeBuyerBudget,
       leaseRolloutBatch,
+      validateRolloutBundle,
       submitRolloutBundle,
       getShardManifest,
       listShardManifests,

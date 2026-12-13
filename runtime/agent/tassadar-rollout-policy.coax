@@ -40,6 +40,49 @@ TR_SPAN_PROMPT            :: cast(u8) 1;
 TR_SPAN_EXEC_RESULT       :: cast(u8) 2;
 TR_SPAN_TOOL_RESPONSE     :: cast(u8) 3;
 
+TR_MAX_BUYER_DEBIT_MICROS :: 50_000_000;
+TR_ATT_CLOCK_SKEW_MS      :: 60_000;
+
+TrRolloutAuthVerdict :: enum u8 {
+  ok;
+  worker_account_mismatch;
+  invalid_debit_amount;
+  unauthorized_buyer_account;
+  self_validated_account;
+  unverified_validator_attestation;
+  stale_validator_attestation;
+}
+
+TrRolloutSettlementAuth :: struct {
+  authenticated_acct_hash: u64;
+  lease_worker_acct_hash: u64;
+  claimed_worker_acct_hash: u64;
+  has_buyer_debit: bool;
+  buyer_acct_hash: u64;
+  debit_micros: s64;
+  grant_sig_ok: bool;
+  grant_lease_matches: bool;
+  grant_buyer_matches: bool;
+  grant_max_debit_micros: s64;
+  grant_expires_ms: s64;
+  now_ms: s64;
+}
+
+TrValidatorAttestationInput :: struct {
+  worker_acct_hash: u64;
+  validator_acct_hash: u64;
+  worker_device_hash: u64;
+  validator_device_hash: u64;
+  worker_pubkey_hash: u64;
+  validator_pubkey_hash: u64;
+  schnorr_sig_ok: bool;
+  digest_matches: bool;
+  second_peer_ownership_ok: bool;
+  attestation_created_ms: s64;
+  lease_issued_ms: s64;
+  lease_expires_ms: s64;
+}
+
 TrSandboxVerdict :: enum u8 {
   ok;
   network_not_isolated;
@@ -590,4 +633,182 @@ tr_admit_rollout_bundle :: (
   out.strike = tw_is_rollout_strike(st);
   out.admit = (st == TwRolloutShardStatus.ok);
   return out;
+}
+
+// #14687 (SEC-01): Fail-closed worker & buyer USD credit settlement authorization.
+// Blocks arbitrary-victim `buyerAccountId` debits unless the authenticated principal IS
+// the buyer OR holds a platform-signed, non-expired `buyerBudgetGrantToken`.
+tr_admit_rollout_settlement_auth :: (inp: TrRolloutSettlementAuth) -> TrRolloutAuthVerdict #export_c #effects(all) {
+  if inp.authenticated_acct_hash == 0 ||
+     inp.authenticated_acct_hash != inp.lease_worker_acct_hash ||
+     inp.claimed_worker_acct_hash != inp.lease_worker_acct_hash {
+    return TrRolloutAuthVerdict.worker_account_mismatch;
+  }
+  if !inp.has_buyer_debit {
+    return TrRolloutAuthVerdict.ok;
+  }
+  if inp.debit_micros < 1 || inp.debit_micros > TR_MAX_BUYER_DEBIT_MICROS {
+    return TrRolloutAuthVerdict.invalid_debit_amount;
+  }
+  if inp.buyer_acct_hash == 0 {
+    return TrRolloutAuthVerdict.unauthorized_buyer_account;
+  }
+  if inp.buyer_acct_hash == inp.authenticated_acct_hash {
+    return TrRolloutAuthVerdict.ok;
+  }
+  if inp.grant_sig_ok && inp.grant_lease_matches && inp.grant_buyer_matches &&
+     inp.now_ms <= inp.grant_expires_ms && inp.debit_micros <= inp.grant_max_debit_micros {
+    return TrRolloutAuthVerdict.ok;
+  }
+  return TrRolloutAuthVerdict.unauthorized_buyer_account;
+}
+
+// #14687 (SEC-02): Fail-closed two-party cryptographic validator attestation gate.
+// Requires distinct accounts, distinct devices, distinct pubkeys, verified detached
+// BIP-340 Schnorr signature over the rollout bundle digest, verified second-peer
+// ownership, and fresh timestamp within the lease window.
+tr_admit_validator_attestation :: (inp: TrValidatorAttestationInput) -> TrRolloutAuthVerdict #export_c #effects(all) {
+  if inp.worker_acct_hash == 0 || inp.validator_acct_hash == 0 ||
+     inp.validator_acct_hash == inp.worker_acct_hash ||
+     inp.worker_device_hash == 0 || inp.validator_device_hash == 0 ||
+     inp.validator_device_hash == inp.worker_device_hash ||
+     inp.worker_pubkey_hash == 0 || inp.validator_pubkey_hash == 0 ||
+     inp.validator_pubkey_hash == inp.worker_pubkey_hash {
+    return TrRolloutAuthVerdict.self_validated_account;
+  }
+  if !inp.schnorr_sig_ok || !inp.digest_matches || !inp.second_peer_ownership_ok {
+    return TrRolloutAuthVerdict.unverified_validator_attestation;
+  }
+  if inp.attestation_created_ms < inp.lease_issued_ms - TR_ATT_CLOCK_SKEW_MS ||
+     inp.attestation_created_ms > inp.lease_expires_ms {
+    return TrRolloutAuthVerdict.stale_validator_attestation;
+  }
+  return TrRolloutAuthVerdict.ok;
+}
+
+#test "tassadar-rollout-policy: SEC-01 buyer settlement auth & SEC-02 two-party validator attestation" {
+  // 1) No buyer debit: lease-owning worker admitted
+  a_none := TrRolloutSettlementAuth.{
+    authenticated_acct_hash = 0x101,
+    lease_worker_acct_hash  = 0x101,
+    claimed_worker_acct_hash = 0x101,
+    has_buyer_debit = false,
+  };
+  #assert tr_admit_rollout_settlement_auth(a_none) == TrRolloutAuthVerdict.ok;
+
+  // Worker account spoofing / zero hash / hash=1 boundary checks
+  a_allz := TrRolloutSettlementAuth.{};
+  #assert tr_admit_rollout_settlement_auth(a_allz) == TrRolloutAuthVerdict.worker_account_mismatch;
+  a_one := TrRolloutSettlementAuth.{ authenticated_acct_hash = 1, lease_worker_acct_hash = 1, claimed_worker_acct_hash = 1 };
+  #assert tr_admit_rollout_settlement_auth(a_one) == TrRolloutAuthVerdict.ok;
+  a_w := a_none; a_w.authenticated_acct_hash = 0x202;
+  #assert tr_admit_rollout_settlement_auth(a_w) == TrRolloutAuthVerdict.worker_account_mismatch;
+  a_w = a_none; a_w.claimed_worker_acct_hash = 0x202;
+  #assert tr_admit_rollout_settlement_auth(a_w) == TrRolloutAuthVerdict.worker_account_mismatch;
+
+  // 2) Self-funded buyer (buyer == authenticated worker) admitted at exact debit boundaries 1..50_000_000
+  a_self := a_none;
+  a_self.has_buyer_debit = true;
+  a_self.buyer_acct_hash = 0x101;
+  a_self.debit_micros = 1;
+  #assert tr_admit_rollout_settlement_auth(a_self) == TrRolloutAuthVerdict.ok;
+  a_self.debit_micros = TR_MAX_BUYER_DEBIT_MICROS;
+  #assert tr_admit_rollout_settlement_auth(a_self) == TrRolloutAuthVerdict.ok;
+
+  // Invalid debit bounds
+  a_db := a_self; a_db.debit_micros = 0;
+  #assert tr_admit_rollout_settlement_auth(a_db) == TrRolloutAuthVerdict.invalid_debit_amount;
+  a_db = a_self; a_db.debit_micros = TR_MAX_BUYER_DEBIT_MICROS + 1;
+  #assert tr_admit_rollout_settlement_auth(a_db) == TrRolloutAuthVerdict.invalid_debit_amount;
+
+  // 3) Arbitrary victim buyer WITHOUT valid platform budget grant -> unauthorized_buyer_account!
+  a_vic := a_none;
+  a_vic.has_buyer_debit = true;
+  a_vic.buyer_acct_hash = 0x999;
+  a_vic.debit_micros = 250_000;
+  a_vic.now_ms = 1000;
+  a_vic.grant_expires_ms = 2000;
+  a_vic.grant_max_debit_micros = 500_000;
+  #assert tr_admit_rollout_settlement_auth(a_vic) == TrRolloutAuthVerdict.unauthorized_buyer_account;
+
+  a_zbuyer := a_vic; a_zbuyer.buyer_acct_hash = 0; a_zbuyer.grant_sig_ok = true; a_zbuyer.grant_lease_matches = true; a_zbuyer.grant_buyer_matches = true;
+  #assert tr_admit_rollout_settlement_auth(a_zbuyer) == TrRolloutAuthVerdict.unauthorized_buyer_account;
+  a_buyer1 := a_zbuyer; a_buyer1.buyer_acct_hash = 1;
+  #assert tr_admit_rollout_settlement_auth(a_buyer1) == TrRolloutAuthVerdict.ok;
+
+  // Valid platform budget grant at exact expiry & max_debit boundaries -> ok!
+  a_gr := a_vic;
+  a_gr.grant_sig_ok = true;
+  a_gr.grant_lease_matches = true;
+  a_gr.grant_buyer_matches = true;
+  a_gr.now_ms = 2000;
+  a_gr.debit_micros = 500_000;
+  #assert tr_admit_rollout_settlement_auth(a_gr) == TrRolloutAuthVerdict.ok;
+
+  // Every grant failure mode refuses
+  a_gf := a_gr; a_gf.grant_sig_ok = false;
+  #assert tr_admit_rollout_settlement_auth(a_gf) == TrRolloutAuthVerdict.unauthorized_buyer_account;
+  a_gf = a_gr; a_gf.grant_lease_matches = false;
+  #assert tr_admit_rollout_settlement_auth(a_gf) == TrRolloutAuthVerdict.unauthorized_buyer_account;
+  a_gf = a_gr; a_gf.grant_buyer_matches = false;
+  #assert tr_admit_rollout_settlement_auth(a_gf) == TrRolloutAuthVerdict.unauthorized_buyer_account;
+  a_gf = a_gr; a_gf.now_ms = 2001;
+  #assert tr_admit_rollout_settlement_auth(a_gf) == TrRolloutAuthVerdict.unauthorized_buyer_account;
+  a_gf = a_gr; a_gf.debit_micros = 500_001;
+  #assert tr_admit_rollout_settlement_auth(a_gf) == TrRolloutAuthVerdict.unauthorized_buyer_account;
+
+  // 4) SEC-02 Two-party validator attestation checks
+  v_ok := TrValidatorAttestationInput.{
+    worker_acct_hash = 0x101,
+    validator_acct_hash = 0x202,
+    worker_device_hash = 0x1111,
+    validator_device_hash = 0x2222,
+    worker_pubkey_hash = 0xaaaa,
+    validator_pubkey_hash = 0xbbbb,
+    schnorr_sig_ok = true,
+    digest_matches = true,
+    second_peer_ownership_ok = true,
+    attestation_created_ms = 100_000,
+    lease_issued_ms = 100_000,
+    lease_expires_ms = 200_000,
+  };
+  #assert tr_admit_validator_attestation(v_ok) == TrRolloutAuthVerdict.ok;
+  v_skew := v_ok; v_skew.attestation_created_ms = 100_000 - TR_ATT_CLOCK_SKEW_MS;
+  #assert tr_admit_validator_attestation(v_skew) == TrRolloutAuthVerdict.ok;
+  v_exp := v_ok; v_exp.attestation_created_ms = 200_000;
+  #assert tr_admit_validator_attestation(v_exp) == TrRolloutAuthVerdict.ok;
+
+  // Distinct account, device, pubkey, and non-zero checks
+  v_b := v_ok; v_b.worker_acct_hash = 0;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.validator_acct_hash = 0;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.validator_acct_hash = v_ok.worker_acct_hash;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.worker_device_hash = 0;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.validator_device_hash = 0;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.validator_device_hash = v_ok.worker_device_hash;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.worker_pubkey_hash = 0;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.validator_pubkey_hash = 0;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+  v_b = v_ok; v_b.validator_pubkey_hash = v_ok.worker_pubkey_hash;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.self_validated_account;
+
+  // Detached Schnorr signature, bundle digest, and second-peer ownership checks
+  v_b = v_ok; v_b.schnorr_sig_ok = false;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.unverified_validator_attestation;
+  v_b = v_ok; v_b.digest_matches = false;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.unverified_validator_attestation;
+  v_b = v_ok; v_b.second_peer_ownership_ok = false;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.unverified_validator_attestation;
+
+  // Timestamp freshness bounds
+  v_b = v_ok; v_b.attestation_created_ms = 100_000 - TR_ATT_CLOCK_SKEW_MS - 1;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.stale_validator_attestation;
+  v_b = v_ok; v_b.attestation_created_ms = 200_001;
+  #assert tr_admit_validator_attestation(v_b) == TrRolloutAuthVerdict.stale_validator_attestation;
 }

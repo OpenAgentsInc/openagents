@@ -1347,6 +1347,13 @@ export const MESH_ROUTE_AUTH_SPECS = {
     authScope: "authenticated",
     summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon"
   },
+  validateRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/validate",
+    authScope: "authenticated",
+    summary:
+      "Record an authenticated second-party validator principal's BIP-340 Schnorr attestation (kind 31934) for a leased rollout batch (SEC-02)"
+  },
   submitRollout: {
     method: "POST",
     path: "/api/mesh/v1/rollouts/submit",

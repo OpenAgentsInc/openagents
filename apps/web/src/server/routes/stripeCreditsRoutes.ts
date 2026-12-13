@@ -1,6 +1,6 @@
 // Firm reason: 1 (Two-Track mode endpoint and self-serve Stripe USD-credit checkout + signed webhook #14459 Wave T1).
 import crypto from "node:crypto"
-import { Config, Effect, Schema } from "effect"
+import { Config, ConfigProvider, Effect, Schema } from "effect"
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import {
   evaluateProEntitlement,
@@ -16,7 +16,9 @@ import { effectFetchText } from "../http/effectHttp.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
 
 const readOptCfg = (name: string, fallback = "") =>
-  Config.withDefault(Config.String(name), fallback).pipe(Effect.orElseSucceed(() => fallback))
+  Effect.suspend(() =>
+    Config.withDefault(Config.String(name), fallback).parse(ConfigProvider.fromEnv())
+  ).pipe(Effect.orElseSucceed(() => fallback))
 
 const readStripeCatalogEffect = Effect.gen(function*() {
   const productId = (yield* readOptCfg("OA_STRIPE_PRODUCT_USD_CREDITS_ID")).trim()

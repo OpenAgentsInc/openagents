@@ -1585,8 +1585,8 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(fundRes.status).toBe(201)
           const grant = (yield* Effect.promise(() => fundRes.json())) as TassadarRolloutBudgetGrant
 
-          // 4. Submit honest G=4 (2 pass / 2 fail) with buyer grant + validator Schnorr attestation -> 201 ADMIT
-          const submitRes = yield* Effect.promise(() =>
+          // 4a. SEC-02b guard: submitting throwaway keypair WITHOUT second-party /validate or registered Pylon -> 422 strike, 0 referee bounty
+          const sybilRes = yield* Effect.promise(() =>
             harness.callRoute(
               new Request("http://localhost/api/mesh/v1/rollouts/submit", {
                 method: "POST",
@@ -1598,6 +1598,86 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
                   leaseId: lease.leaseId,
                   buyerAccountId: buyerAcct,
                   buyerGrantId: grant.grantId,
+                  workerDeviceId: "mac-pylon-mesh-route-1",
+                  workerPubkey: workerKp.pubkeyHex,
+                  validatorAccountId: validatorAcct,
+                  validatorDeviceId: "validator-mesh-route-2",
+                  validatorPubkey: validatorKp.pubkeyHex,
+                  validatorAttestation,
+                  parentModelMerkleRoot: mmr,
+                  sandbox: {
+                    networkIsolated: true,
+                    readonlyRootfs: true,
+                    pidsLimit: 64,
+                    memoryMb: 2048,
+                    timeoutS: 120,
+                    cpuMillicores: 2000,
+                    secretsMounted: false
+                  },
+                  rollouts: batchItems
+                })
+              })
+            )
+          )
+          expect(sybilRes.status).toBe(422)
+          const sybilBody = (yield* Effect.promise(() => sybilRes.json())) as TassadarRolloutSubmitResult
+          expect(sybilBody.status).toBe("self_validated")
+          expect(sybilBody.strikeReason).toBe("unregistered_validator_pubkey")
+          expect(sybilBody.settlement).toBeNull()
+
+          // 4b. Second-party validator principal co-signs via POST /api/mesh/v1/rollouts/validate -> 201, then worker submits -> 201 ADMIT
+          const validatorBearer = makeBearerForAccount(validatorAcct)
+          const valRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/validate", {
+                method: "POST",
+                headers: {
+                  authorization: validatorBearer,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  leaseId: lease.leaseId,
+                  validatorDeviceId: "validator-mesh-route-2",
+                  validatorPubkey: validatorKp.pubkeyHex,
+                  validatorAttestation
+                })
+              })
+            )
+          )
+          expect(valRes.status).toBe(201)
+
+          // Re-fund a second bundle slot on lease (since first 422 strike reserved 1 bundle slot)
+          const fundRes2 = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/fund", {
+                method: "POST",
+                headers: {
+                  authorization: buyerBearer,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  leaseId: lease.leaseId,
+                  parentModelMerkleRoot: mmr,
+                  maxTotalDebitMicros: 1_000_000
+                })
+              })
+            )
+          )
+          expect(fundRes2.status).toBe(201)
+          const grant2 = (yield* Effect.promise(() => fundRes2.json())) as TassadarRolloutBudgetGrant
+
+          const submitRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request("http://localhost/api/mesh/v1/rollouts/submit", {
+                method: "POST",
+                headers: {
+                  authorization: workerBearer,
+                  "content-type": "application/json"
+                },
+                body: JSON.stringify({
+                  leaseId: lease.leaseId,
+                  buyerAccountId: buyerAcct,
+                  buyerGrantId: grant2.grantId,
                   workerDeviceId: "mac-pylon-mesh-route-1",
                   workerPubkey: workerKp.pubkeyHex,
                   validatorAccountId: validatorAcct,

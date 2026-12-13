@@ -13,10 +13,10 @@
 import crypto from "node:crypto"
 import http from "node:http"
 import type { Duplex } from "node:stream"
-import { Clock, Config, Duration, Effect, Fiber, Queue, Ref, Schema } from "effect"
+import { Clock, Config, ConfigProvider, Duration, Effect, Fiber, Queue, Ref, Schema } from "effect"
 import { HttpRouter, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { Auth } from "../Auth.ts"
-import { deriveTenantCacheSalt } from "../lib/oaFleetRouter.ts"
+import { deriveTenantCacheSalt, resolvePsionicSaltSecret } from "../lib/oaFleetRouter.ts"
 import {
   makeVlmScreenshotPrefixCache,
   type VlmScreenshotPrefixCacheApi
@@ -420,9 +420,9 @@ const readDefaultClusterTuplesFromConfig = (): Effect.Effect<{
 }> =>
   Effect.gen(function*() {
     const readOpt = (name: string, fallback: string) =>
-      Config.withDefault(Config.String(name), fallback).pipe(
-        Effect.orElseSucceed(() => fallback)
-      )
+      Effect.suspend(() =>
+        Config.withDefault(Config.String(name), fallback).parse(ConfigProvider.fromEnv())
+      ).pipe(Effect.orElseSucceed(() => fallback))
 
     const zone = (yield* readOpt("OA_VOICE_ZONE", "us-central1-a")).trim()
     const sttUrl = (yield* readOpt("OA_VOICE_STT_URL", "")).trim()
@@ -436,15 +436,7 @@ const readDefaultClusterTuplesFromConfig = (): Effect.Effect<{
         : 32
     const explicitVoiceSalt = (yield* readOpt("OA_PSIONIC_SALT_SECRET", "")).trim()
     const sessionVoiceFallback = (yield* readOpt("OA_SESSION_SECRET", "")).trim()
-    const psionicSaltSecret =
-      explicitVoiceSalt.length > 0
-        ? explicitVoiceSalt
-        : sessionVoiceFallback.length > 0
-          ? crypto
-              .createHmac("sha256", sessionVoiceFallback)
-              .update("oa-psionic-cache-salt-v1", "utf8")
-              .digest("hex")
-          : "oa-conf-cache-v1"
+    const psionicSaltSecret = resolvePsionicSaltSecret(explicitVoiceSalt, sessionVoiceFallback)
 
     const primaryTuple: VoiceZoneTuple | null =
       sttUrl && llmUrl && ttsUrl

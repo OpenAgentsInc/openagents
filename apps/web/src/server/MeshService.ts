@@ -110,6 +110,7 @@ import {
   TassadarRolloutBudgetGrantRequestSchema,
   TassadarRolloutBundleSubmissionSchema,
   TassadarRolloutLeaseRequestSchema,
+  TassadarRolloutValidationRequestSchema,
   type TassadarDecontamLedger,
   type TassadarPeerStrikeRecord,
   type TassadarRolloutBudgetGrant,
@@ -118,6 +119,8 @@ import {
   type TassadarRolloutLease,
   type TassadarRolloutLeaseRequest,
   type TassadarRolloutSubmitResult,
+  type TassadarRolloutValidationReceipt,
+  type TassadarRolloutValidationRequest,
   type TassadarShardManifest,
   type TassadarShardStager,
   type TassadarTraceFactoryError
@@ -842,6 +845,10 @@ export interface MeshServiceApi {
     workerAccountId: string,
     input: TassadarRolloutLeaseRequest
   ) => Effect.Effect<TassadarRolloutLease, MeshServiceError>
+  readonly validateRolloutBundle: (
+    validatorAccountId: string,
+    input: TassadarRolloutValidationRequest
+  ) => Effect.Effect<TassadarRolloutValidationReceipt, MeshServiceError>
   readonly submitRolloutBundle: (
     input: TassadarRolloutBundleSubmission
   ) => Effect.Effect<TassadarRolloutSubmitResult, MeshServiceError>
@@ -926,6 +933,19 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           ? { decontamLedger: deps.rolloutDecontamLedger }
           : {}),
         ...(deps.rolloutShardStager !== undefined ? { stager: deps.rolloutShardStager } : {}),
+        requireSecondPartyValidator: true,
+        isRegisteredValidatorPeer: ({ validatorAccountId, validatorDeviceId, validatorPubkey }) =>
+          Ref.get(stateRef).pipe(
+            Effect.map((s) => {
+              const entry = s.swarmPylonsById.get(validatorDeviceId)
+              return (
+                entry !== undefined &&
+                entry.ownerAccountId === validatorAccountId &&
+                entry.candidate.healthy &&
+                entry.candidate.pylonPubkey?.toLowerCase() === validatorPubkey
+              )
+            })
+          ),
         settleSwarmTurn
       })
 
@@ -950,6 +970,14 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
 
       const leaseRolloutBatch: MeshServiceApi["leaseRolloutBatch"] = (workerAccountId, input) =>
         rolloutFactory.leaseRolloutBatch(workerAccountId, input).pipe(Effect.mapError(mapRolloutErr))
+
+      const validateRolloutBundle: MeshServiceApi["validateRolloutBundle"] = (
+        validatorAccountId,
+        input
+      ) =>
+        rolloutFactory
+          .validateRolloutBundle(validatorAccountId, input)
+          .pipe(Effect.mapError(mapRolloutErr))
 
       const submitRolloutBundle: MeshServiceApi["submitRolloutBundle"] = (input) =>
         rolloutFactory.submitRolloutBundle(input).pipe(Effect.mapError(mapRolloutErr))
@@ -2829,6 +2857,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         publishForgeJobToPirateFace,
         authorizeRolloutBudget,
         leaseRolloutBatch,
+        validateRolloutBundle,
         submitRolloutBundle,
         getRolloutShardManifest,
         listRolloutShardManifests,
@@ -2880,6 +2909,13 @@ export const MESH_ROLLOUT_ROUTE_SPECS = {
     authScope: "authenticated",
     summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon"
   },
+  validateRollout: {
+    method: "POST",
+    path: "/api/mesh/v1/rollouts/validate",
+    authScope: "authenticated",
+    summary:
+      "Record an authenticated second-party validator principal's BIP-340 Schnorr attestation (kind 31934) for a leased rollout batch (SEC-02)"
+  },
   submitRollout: {
     method: "POST",
     path: "/api/mesh/v1/rollouts/submit",
@@ -2924,6 +2960,15 @@ export const MeshRolloutRoutes = HttpRouter.addAll(
           const body = yield* decodeJsonBody(TassadarRolloutLeaseRequestSchema, req)
           const lease = yield* mesh.leaseRolloutBatch(principal.accountId, body)
           return yield* jsonResponse(lease, 201, ROLLOUT_NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
+      ),
+
+      declareRoute(MESH_ROLLOUT_ROUTE_SPECS.validateRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutValidationRequestSchema, req)
+          const receipt = yield* mesh.validateRolloutBundle(principal.accountId, body)
+          return yield* jsonResponse(receipt, 201, ROLLOUT_NO_STORE_HEADERS)
         }).pipe(Effect.catch((err) => mapRolloutRouteError(err)))
       ),
 

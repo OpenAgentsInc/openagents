@@ -27,7 +27,8 @@ import { MeshService, MeshServiceError } from "../MeshService.ts"
 import {
   TassadarRolloutBudgetGrantRequestSchema,
   TassadarRolloutBundleSubmissionSchema,
-  TassadarRolloutLeaseRequestSchema
+  TassadarRolloutLeaseRequestSchema,
+  TassadarRolloutValidationRequestSchema
 } from "../lib/tassadarTraceFactory.ts"
 import {
   declareRoute,
@@ -267,6 +268,15 @@ export const MeshRoutes = HttpRouter.addAll(
           const body = yield* decodeJsonBody(TassadarRolloutLeaseRequestSchema, req)
           const lease = yield* mesh.leaseRolloutBatch(principal.accountId, body)
           return yield* jsonResponse(lease, 201, NO_STORE_HEADERS)
+        }).pipe(Effect.catch((err) => mapMeshError(err)))
+      ),
+
+      declareRoute(MESH_ROUTE_AUTH_SPECS.validateRollout, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const body = yield* decodeJsonBody(TassadarRolloutValidationRequestSchema, req)
+          const receipt = yield* mesh.validateRolloutBundle(principal.accountId, body)
+          return yield* jsonResponse(receipt, 201, NO_STORE_HEADERS)
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       ),
 

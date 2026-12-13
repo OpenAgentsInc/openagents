@@ -473,9 +473,24 @@ export const projectOwnedHostCandidates = (
   return out
 }
 
-export const deriveTenantCacheSalt = (accountId: string, saltSecret = "oa-conf-cache-v1"): string =>
+const EPHEMERAL_PSIONIC_SALT_SECRET = crypto.randomBytes(32).toString("hex")
+
+export const resolvePsionicSaltSecret = (
+  explicitSaltSecret?: string | undefined,
+  sessionFallbackSecret?: string | undefined
+): string => {
+  const explicit = (explicitSaltSecret ?? "").trim()
+  if (explicit.length > 0) return explicit
+  const session = (sessionFallbackSecret ?? "").trim()
+  if (session.length > 0) {
+    return crypto.createHmac("sha256", session).update("oa-psionic-cache-salt-v1", "utf8").digest("hex")
+  }
+  return EPHEMERAL_PSIONIC_SALT_SECRET
+}
+
+export const deriveTenantCacheSalt = (accountId: string, saltSecret?: string | undefined): string =>
   crypto
-    .createHmac("sha256", saltSecret.length > 0 ? saltSecret : "oa-conf-cache-v1")
+    .createHmac("sha256", resolvePsionicSaltSecret(saltSecret))
     .update(`oa-psionic-salt-v1:${accountId.trim()}`)
     .digest("hex")
 

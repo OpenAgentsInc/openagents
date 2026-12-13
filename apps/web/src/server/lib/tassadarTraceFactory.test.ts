@@ -303,6 +303,16 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
           },
           TEST_SECRET
         )}`
+        const validatorBearer = `Bearer ${signNativeAccessToken(
+          {
+            accountId: validatorAcct,
+            workosUserId: validatorAcct,
+            kind: "person",
+            label: "Linux Validator Pylon",
+            email: "validator@openagents.test"
+          },
+          TEST_SECRET
+        )}`
 
         const signValidator = (
           leaseId: string,
@@ -425,10 +435,28 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
           const grant = fundResp.json as TassadarRolloutBudgetGrant
           expect(grant.grantId.startsWith("w4grant_")).toBe(true)
 
-          // 2b. Submit honest G=4 (2 pass / 2 fail) bundle -> ADMIT + BEP 52 shard on disk + NIP-XP 3193 + USD settlement
+          // 2b. Co-sign with authenticated second-party validator principal (`POST /api/mesh/v1/rollouts/validate`), then submit honest G=4 bundle
+          const coSignValidator = (leaseId: string, rollouts: ReadonlyArray<TassadarRolloutItem>) =>
+            Effect.gen(function*() {
+              const att = signValidator(leaseId, rollouts)
+              const valResp = yield* postJson(
+                "/api/mesh/v1/rollouts/validate",
+                {
+                  leaseId,
+                  validatorDeviceId: "linux-validator-pylon-02",
+                  validatorPubkey: validatorKeys.pubkeyHex,
+                  validatorAttestation: att
+                },
+                validatorBearer
+              )
+              expect(valResp.status).toBe(201)
+              return att
+            })
+
+          const honestAtt = yield* coSignValidator(lease.leaseId, honestRollouts)
           const submitResp = yield* postJson(
             "/api/mesh/v1/rollouts/submit",
-            { ...honestSub, buyerGrantId: grant.grantId },
+            { ...honestSub, validatorAttestation: honestAtt, buyerGrantId: grant.grantId },
             workerBearer
           )
           expect(submitResp.status).toBe(201)
@@ -505,6 +533,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
             makeRolloutItem({ id: "f-2", passed: true, tokenCount: 160 }),
             makeRolloutItem({ id: "f-3", passed: false, tokenCount: 170 })
           ]
+          const forgedAtt = yield* coSignValidator(lForged.leaseId, forgedRollouts)
           const rForged = yield* postJson(
             "/api/mesh/v1/rollouts/submit",
             {
@@ -512,7 +541,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
               buyerGrantId: grant.grantId,
               leaseId: lForged.leaseId,
               rollouts: forgedRollouts,
-              validatorAttestation: signValidator(lForged.leaseId, forgedRollouts)
+              validatorAttestation: forgedAtt
             },
             workerBearer
           )
@@ -538,6 +567,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
             makeRolloutItem({ id: "lk-2", passed: true, tokenCount: 160 }),
             makeRolloutItem({ id: "lk-3", passed: false, tokenCount: 170 })
           ]
+          const leakAtt = yield* coSignValidator(lLeak.leaseId, leakRollouts)
           const rLeak = yield* postJson(
             "/api/mesh/v1/rollouts/submit",
             {
@@ -545,7 +575,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
               buyerGrantId: grant.grantId,
               leaseId: lLeak.leaseId,
               rollouts: leakRollouts,
-              validatorAttestation: signValidator(lLeak.leaseId, leakRollouts)
+              validatorAttestation: leakAtt
             },
             workerBearer
           )
@@ -610,6 +640,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
             makeRolloutItem({ id: "sc-2", passed: true, tokenCount: 160 }),
             makeRolloutItem({ id: "sc-3", passed: false, tokenCount: 170 })
           ]
+          const secAtt = yield* coSignValidator(lSec.leaseId, secRollouts)
           const rSec = yield* postJson(
             "/api/mesh/v1/rollouts/submit",
             {
@@ -617,7 +648,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
               buyerGrantId: grant.grantId,
               leaseId: lSec.leaseId,
               rollouts: secRollouts,
-              validatorAttestation: signValidator(lSec.leaseId, secRollouts)
+              validatorAttestation: secAtt
             },
             workerBearer
           )
@@ -635,6 +666,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
             makeRolloutItem({ id: "mk-2", passed: true, tokenCount: 160 }),
             makeRolloutItem({ id: "mk-3", passed: false, tokenCount: 170 })
           ]
+          const maskAtt = yield* coSignValidator(lMask.leaseId, maskRollouts)
           const rMask = yield* postJson(
             "/api/mesh/v1/rollouts/submit",
             {
@@ -642,7 +674,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
               buyerGrantId: grant.grantId,
               leaseId: lMask.leaseId,
               rollouts: maskRollouts,
-              validatorAttestation: signValidator(lMask.leaseId, maskRollouts)
+              validatorAttestation: maskAtt
             },
             workerBearer
           )
@@ -660,6 +692,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
             makeRolloutItem({ id: "lj-2", passed: true, tokenCount: 160 }),
             makeRolloutItem({ id: "lj-3", passed: false, tokenCount: 170 })
           ]
+          const llmAtt = yield* coSignValidator(lLlm.leaseId, llmRollouts)
           const rLlm = yield* postJson(
             "/api/mesh/v1/rollouts/submit",
             {
@@ -667,7 +700,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
               buyerGrantId: grant.grantId,
               leaseId: lLlm.leaseId,
               rollouts: llmRollouts,
-              validatorAttestation: signValidator(lLlm.leaseId, llmRollouts)
+              validatorAttestation: llmAtt
             },
             workerBearer
           )
@@ -696,7 +729,36 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
           const jBadSig = rBadSig.json as TassadarRolloutSubmitResult
           expect(jBadSig.verdict).toBe("PA_VERDICT_STRIKE")
           expect(jBadSig.status).toBe("verifier_failed")
+          expect(jBadSig.settlement).toBeNull()
           expect(jBadSig.manifest).toBeNull()
+
+          // 3g3. SEC-02b regression: single-party throwaway keypair self-signing WITHOUT /validate or registered Pylon -> 422 self_validated, 0 referee bounty!
+          const lThrowaway = yield* leaseFresh("throwaway-validator-key")
+          const throwawayKeys = generateNostrKeypair()
+          const rThrowaway = yield* postJson(
+            "/api/mesh/v1/rollouts/submit",
+            {
+              ...honestSub,
+              buyerGrantId: grant.grantId,
+              leaseId: lThrowaway.leaseId,
+              validatorAccountId: "acct_unregistered_sybil_validator",
+              validatorDeviceId: "sybil-validator-dev-99",
+              validatorPubkey: throwawayKeys.pubkeyHex,
+              validatorAttestation: signValidator(lThrowaway.leaseId, honestRollouts, {
+                validatorPrivKeyHex: throwawayKeys.privateKeyHex,
+                validatorAccountId: "acct_unregistered_sybil_validator",
+                validatorDeviceId: "sybil-validator-dev-99"
+              })
+            },
+            workerBearer
+          )
+          expect(rThrowaway.status).toBe(422)
+          const jThrowaway = rThrowaway.json as TassadarRolloutSubmitResult
+          expect(jThrowaway.verdict).toBe("PA_VERDICT_STRIKE")
+          expect(jThrowaway.status).toBe("self_validated")
+          expect(jThrowaway.strikeReason).toBe("unregistered_validator_pubkey")
+          expect(jThrowaway.settlement).toBeNull()
+          expect(jThrowaway.manifest).toBeNull()
 
           // 3h. Degenerate all-pass (4/4) -> 400 REJECT (not a fraud strike), shortest positive preserved!
           const lAllPass = yield* leaseFresh("all-pass")
@@ -706,6 +768,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
             makeRolloutItem({ id: "ap-2", passed: true, tokenCount: 160 }),
             makeRolloutItem({ id: "ap-3", passed: true, tokenCount: 180 })
           ]
+          const allPassAtt = yield* coSignValidator(lAllPass.leaseId, allPassRollouts)
           const rAllPass = yield* postJson(
             "/api/mesh/v1/rollouts/submit",
             {
@@ -713,7 +776,7 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
               buyerGrantId: grant.grantId,
               leaseId: lAllPass.leaseId,
               rollouts: allPassRollouts,
-              validatorAttestation: signValidator(lAllPass.leaseId, allPassRollouts)
+              validatorAttestation: allPassAtt
             },
             workerBearer
           )
@@ -725,13 +788,13 @@ describe("Tassadar W4 Trace Factory & BEP 52 Shard Admission (OO-15 / #14662)", 
           expect(jAllPass.bestPositiveRolloutId).toBe("ap-1")
           expect(jAllPass.manifest).toBeNull()
 
-          // Confirm ONLY the 1 honest shard was admitted and all 8 strikes were recorded!
+          // Confirm ONLY the 1 honest shard was admitted and all 9 strikes were recorded!
           const allManifests = yield* meshService.listRolloutShardManifests()
           expect(allManifests.length).toBe(1)
           expect(stagedUploads.length).toBe(1)
           const strikeRec = yield* meshService.getRolloutPeerStrikes(workerKeys.pubkeyHex)
           expect(strikeRec).not.toBeNull()
-          expect(strikeRec!.strikeCount).toBe(8)
+          expect(strikeRec!.strikeCount).toBe(9)
         } finally {
           yield* Effect.promise(
             () =>

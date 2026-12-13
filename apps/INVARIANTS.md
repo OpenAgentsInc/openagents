@@ -1,6 +1,6 @@
 # Invariants — apps/INVARIANTS.md
 
-> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (9 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
+> Scope: Desktop, iOS, Android, web, CLI, daemon & agent worker (10 invariants). Indexed from root [INVARIANTS.md](../INVARIANTS.md).
 
 ## Coder reads foreign conversations as bounded inert data
 
@@ -406,3 +406,13 @@ Across `@openagentsinc/ui` (`packages/ui/src/Button.ts`) and OpenAgents Web/Desk
 - **Hydration-safe `/activate` consent flow.** `ActivateDevicePage` keeps `Approve` disabled until initial device lookup resolves, defaults to `"All workspaces (Personal default)"` with explicit copy clarifying that approved `oa_mcp1.*` tokens can access personal and all member team/project scopes, and shows button-level spinners on `Verify`, `Approve`, and `Deny`.
 
 Checks: `pnpm --dir apps/web check:ui`, `pnpm --dir apps/web exec vitest run src/tests/CheckUiOnly.test.ts src/tests/ActivateDevicePage.play.test.ts`, and `pnpm --dir packages/ui check && pnpm --dir packages/ui test`.
+
+## W4 Tassadar rollouts, Stripe catalog checkout, and Psionic cache salts fail closed on unauthenticated or self-attested inputs
+
+`OO-15` rollout admission (`runtime/agent/tassadar-rollout-policy.coax` `#authority` `tr_admit_rollout_settlement_auth` and `tr_admit_validator_attestation`, `apps/web/src/server/lib/tassadarTraceFactory.ts`, `apps/web/src/server/MeshService.ts`, `apps/web/src/server/routes/meshRoutes.ts`), Stripe USD-credit top-up checkout (`apps/web/src/server/routes/stripeCreditsRoutes.ts`), and Psionic prefix-affinity routing (`apps/web/src/server/lib/inferenceUpstreamDispatch.ts`, `apps/web/src/server/routes/inferenceRoutes.ts`, `apps/web/src/server/routes/voiceClusterRoutes.ts`) enforce these hard boundaries (`#14687`):
+
+- **Buyer-authorized rollout debits only (`SEC-01`).** `POST /api/mesh/v1/rollouts/submit` verifies that `callerAccountId === lease.workerAccountId` and reserves an active buyer-authorized grant (`POST /api/mesh/v1/rollouts/fund`) whenever `buyerAccountId !== lease.workerAccountId` strictly before any `ADMIT` or `PA_VERDICT_STRIKE` `settleSwarmTurn` ledger mutation. Strikes that occur before validator verification (`self_validated`, `verifier_failed`) never trigger referee bounty settlement.
+- **Two-party validator ownership & BIP-340 Schnorr attestation (`SEC-02`).** In addition to distinct `(accountId, deviceId, pubkey)` and a verified `kind: 31934` BIP-340 Schnorr signature over `rollouts_digest_sha256`, production `MeshService` rollout submission requires either a prior second-principal attestation via `POST /api/mesh/v1/rollouts/validate` or a healthy registered Swarm Pylon owned by `validatorAccountId` matching `(validatorDeviceId, validatorPubkey)` — blocking single-party throwaway keypair self-signing.
+- **Secret-keyed Psionic tenant salts (`SEC-03`) & catalog Stripe IDs (`FIN-01`).** `resolvePsionicSaltSecret` derives tenant `X-Psionic-Cache-Salt` keys from `OA_PSIONIC_SALT_SECRET` (or `HMAC-SHA256(OA_SESSION_SECRET)` / a 256-bit CSPRNG process-ephemeral key, never a public constant), and `buildStripeCheckoutFormBody` binds preset top-ups (`$10/$25/$50/$100`) to `OA_STRIPE_PRICE_TOPUP_*_ID` and custom top-ups to `OA_STRIPE_PRODUCT_USD_CREDITS_ID`.
+
+Checks: `./vendor/coax/coax/bin/coax test runtime/agent/tassadar-rollout-policy.coax --library`, `./vendor/coax/coax/bin/coax mutate runtime/agent/tassadar-rollout-policy.coax --changed origin/main`, and `pnpm --dir apps/web exec vitest run src/server/lib/tassadarTraceFactory.test.ts src/tests/MeshRoutes.test.ts src/server/StripeCreditsAndMode.test.ts`.
