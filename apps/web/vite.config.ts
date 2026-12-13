@@ -51,6 +51,24 @@ export default defineConfig(({ command, mode }) => {
   }
   return {
     define: resolveBuildDefines(command, mode),
+    optimizeDeps: {
+      include: [
+        "@ui-sdk/web",
+        "@ui-sdk/web/accordion",
+        "@ui-sdk/web/button",
+        "@ui-sdk/web/collapsible",
+        "@ui-sdk/web/input",
+        "@ui-sdk/web/menu",
+        "@ui-sdk/web/overlays",
+        "@ui-sdk/web/segmented-control",
+        "@ui-sdk/web/select",
+        "@ui-sdk/web/tabs",
+        "@ui-sdk/web/textarea",
+        "@ui-sdk/web/toggle",
+        "@ui-sdk/web/toolbar",
+        "@ui-sdk/web/tooltip"
+      ]
+    },
   build: {
     outDir: "dist/client"
   },
