@@ -1,7 +1,8 @@
 import { Effect, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Subscription, UiSchema } from "effect/ui"
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   CopyButton,
   Icon,
@@ -19,27 +20,10 @@ import {
 } from "../lib/playgroundStream.ts"
 import { TeamsQuery } from "../queries/WorkspaceQueries.ts"
 
-const PSIONIC_QWEN4_TEE_MODEL = "confidential/psionic-qwen4"
-const PSIONIC_QWEN4_TPU_MODEL = "psionic-qwen4"
-
-const DASHBOARD_MODELS = [
-  {
-    id: PSIONIC_QWEN4_TEE_MODEL,
-    label: "Psionic Qwen 4 Abliterated",
-    shortLabel: "PQ4A TEE",
-    provider: "Confidential Cloud",
-    providerIcon: "lock" as const,
-    badge: "Intel TDX + H100 CC TEE · 1M"
-  },
-  {
-    id: PSIONIC_QWEN4_TPU_MODEL,
-    label: "Psionic Qwen 4 Abliterated",
-    shortLabel: "PQ4A TPU",
-    provider: "Cloud TPU",
-    providerIcon: "sparkles" as const,
-    badge: "Cloud TPU · 1M"
-  }
-]
+import {
+  HOSTED_QWEN4_MODELS as DASHBOARD_MODELS,
+  PSIONIC_QWEN4_TEE_MODEL
+} from "./projectUiShared.ts"
 
 const firstNameFromLabel = (label: string | undefined): string => {
   const cleaned = (label ?? "").trim()
@@ -278,7 +262,7 @@ export const DashboardPage = Html.component({
             streaming: false,
             activeAssistantId: null
           })
-        : $.evolve({ activeNav: nav }),
+        : $.run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
         DashboardEmit.SelectedTeam({ teamId })

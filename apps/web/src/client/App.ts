@@ -545,26 +545,9 @@ export const App = AppSpec.make({
         $.model.route._tag === "MeshTab" &&
         $.model.route.params.tab.trim().toLowerCase() === "wallet" &&
         !isDevWalletUiEnabled()
-      const projects = AsyncResult.isSuccess($.queries.projects)
-        ? $.queries.projects.value.projects
-        : []
-      const conversations =
-        AsyncResult.isSuccess($.queries.mentionConversations) &&
-        Array.isArray($.queries.mentionConversations.value?.conversations)
-          ? $.queries.mentionConversations.value.conversations
-          : []
       let nextSessionId = $.model.sessionId
       let mintedFresh = false
-      if (routeProjectId !== null) {
-        const resolved = resolveProjectChatSessionId(
-          projects,
-          conversations,
-          routeProjectId,
-          $.model.pendingDeepLinkThreadId
-        )
-        nextSessionId = resolved.sessionId
-        mintedFresh = resolved.minted
-      } else if (
+      if (
         ($.model.route._tag === "ChatIndex" ||
           $.model.route._tag === "Experimental" ||
           redirectedFromRetired) &&
@@ -816,20 +799,14 @@ export const App = AppSpec.make({
       )
     },
     OpenedProjects: ($) => {
-      const minted = !($.model.sessionId && $.model.sessionId !== "demo")
-      const nextSessionId = minted ? mintFreshSessionId() : $.model.sessionId
-      const target = AppRoute.Conversation({ params: { id: nextSessionId } })
+      const target = AppRoute.Projects()
       return $.evolve({
-        sessionId: nextSessionId,
-        ...(minted ? { unsavedDraftSessionId: nextSessionId } : {}),
+        route: target,
         projectSettingsOpen: false,
         invalidations: invalidateQueryDomains($.model.invalidations, ["projects"]),
         activeExternalSession: null,
         ...($.model.isMobile ? { sidebarOpen: false } : {})
-      }).run(
-        Command.map(Router.push(AppRoute, target), () => Component.noop),
-        PrefillComposerCommand.make({ text: "List my projects" })
-      )
+      }).run(Command.map(Router.push(AppRoute, target), () => Component.noop))
     },
     OpenedInbox: ($) => {
       const minted = !($.model.sessionId && $.model.sessionId !== "demo")
@@ -943,25 +920,9 @@ export const App = AppSpec.make({
     OpenedProjectWorkspace: ($, { projectId }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const acctKey = auth?.accountId ?? auth?.email ?? null
-      const projects = AsyncResult.isSuccess($.queries.projects)
-        ? $.queries.projects.value.projects
-        : []
-      const conversations =
-        AsyncResult.isSuccess($.queries.mentionConversations) &&
-        Array.isArray($.queries.mentionConversations.value?.conversations)
-          ? $.queries.mentionConversations.value.conversations
-          : []
-      const { sessionId: targetSessionId, minted } = resolveProjectChatSessionId(
-        projects,
-        conversations,
-        projectId
-      )
-      const chatTarget = AppRoute.Conversation({ params: { id: targetSessionId } })
+      const target = AppRoute.ProjectWorkspace({ params: { id: projectId } })
       return $.evolve({
-        route: chatTarget,
-        sessionId: targetSessionId,
-        ...(minted ? { unsavedDraftSessionId: targetSessionId } : {}),
-        mruThreadIds: recordMruThread($.model.mruThreadIds, targetSessionId),
+        route: target,
         activeProjectId: projectId,
         activeEnvId: null,
         projectSettingsOpen: false,
@@ -975,7 +936,7 @@ export const App = AppSpec.make({
           activeEnvId: null,
           accountId: acctKey
         }),
-        Command.map(Router.push(AppRoute, chatTarget), () => Component.noop)
+        Command.map(Router.push(AppRoute, target), () => Component.noop)
       )
     },
     OpenedDeepLink: ($, { url }) => {

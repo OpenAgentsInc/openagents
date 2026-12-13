@@ -1,0 +1,158 @@
+import type { Html } from "effect/ui/html"
+import { Button, type UiSlot } from "@openagentsinc/ui"
+import type { OAModelOption } from "@openagentsinc/ui/composer"
+
+export const PSIONIC_QWEN4_TEE_MODEL = "confidential/psionic-qwen4"
+export const PSIONIC_QWEN4_TPU_MODEL = "psionic-qwen4"
+
+const QWEN4_LABEL = "Psionic Qwen 4 Abliterated"
+
+export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
+  {
+    id: PSIONIC_QWEN4_TEE_MODEL,
+    label: QWEN4_LABEL,
+    shortLabel: "PQ4A TEE",
+    provider: "Confidential Cloud",
+    providerIcon: "lock",
+    badge: "Intel TDX + H100 CC TEE · 1M"
+  },
+  {
+    id: PSIONIC_QWEN4_TPU_MODEL,
+    label: QWEN4_LABEL,
+    shortLabel: "PQ4A TPU",
+    provider: "Cloud TPU",
+    providerIcon: "sparkles",
+    badge: "Cloud TPU · 1M"
+  }
+]
+
+export const PROJECT_VISIBILITY_OPTIONS = [
+  { value: "private", label: "Private" },
+  { value: "team", label: "Team" },
+  { value: "public", label: "Public" }
+] as const
+
+export const formatRelativeAge = (ms: number): string => {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000))
+  if (diffSec < 60) return "just now"
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`
+  if (diffSec < 86_400) return `${Math.floor(diffSec / 3600)}h ago`
+  return `${Math.floor(diffSec / 86_400)}d ago`
+}
+
+export const projectField = <Msg, R = never>(
+  h: Html.H<Msg>,
+  label: string,
+  control: UiSlot<Msg, R>
+) =>
+  h.label.class("oa-proj-field").children(
+    h.span.class("oa-proj-field-label").children(label),
+    control
+  )
+
+export const projectFormFooter = <Msg, R = never>(
+  h: Html.H<Msg>,
+  opts: {
+    readonly onCancel: Msg
+    readonly onSubmit: Msg
+    readonly busy?: boolean | undefined
+    readonly submitLabel?: string | undefined
+    readonly submitTestId?: string | undefined
+    readonly size?: "xs" | "sm" | undefined
+    readonly leading?: ReadonlyArray<UiSlot<Msg, R>> | undefined
+  }
+) => {
+  const size = opts.size ?? "sm"
+  return h.div.class("oa-proj-form-foot").children(
+    ...(opts.leading ?? []),
+    Button(h, {
+      variant: "ghost",
+      color: "secondary",
+      size,
+      onClick: opts.onCancel,
+      children: "Cancel"
+    }),
+    Button(h, {
+      variant: "solid",
+      color: "primary",
+      size,
+      loading: opts.busy === true,
+      ...(opts.submitTestId !== undefined
+        ? { attrs: { "data-testid": opts.submitTestId } }
+        : {}),
+      onClick: opts.onSubmit,
+      children: opts.busy === true ? "Saving…" : (opts.submitLabel ?? "Save")
+    })
+  )
+}
+
+export const PROJECT_SECTION = {
+  projects: "Projects",
+  overview: "Overview",
+  threads: "Threads",
+  prs: "PRs",
+  context: "Context",
+  routines: "Routines",
+  connectors: "Connectors",
+  settings: "Settings",
+  repos: "Repos",
+  memory: "Memory",
+  library: "Library",
+  activity: "Activity",
+  lifecycle: "Lifecycle",
+  coordinator: "Coordinator",
+  openAsks: "Open asks",
+  cancel: "Cancel",
+  delete: "Delete",
+  archive: "Archive",
+  restore: "Restore",
+  save: "Save",
+  saving: "Saving…",
+  saved: "Saved",
+  add: "Add",
+  edit: "Edit",
+  open: "Open",
+  send: "Send",
+  reply: "Reply",
+  start: "Start",
+  create: "Create",
+  run: "Run",
+  merge: "Merge",
+  confirm: "Confirm",
+  resolve: "Resolve",
+  reopen: "Reopen",
+  syncPrs: "Sync PRs",
+  github: "GitHub",
+  filter: "Filter",
+  search: "Search",
+  title: "Title",
+  content: "Content",
+  pinned: "Pinned",
+  paused: "Paused",
+  archived: "Archived",
+  restored: "Restored",
+  required: "Required",
+  nameRequired: "Name required",
+  invalidRepo: "Invalid repo",
+  notFound: "Not found",
+  noThreads: "No threads",
+  noPrs: "No PRs",
+  noArtifacts: "No artifacts",
+  noRoutines: "No routines",
+  noProjects: "No projects",
+  noMatches: "No matches",
+  askCoordinator: "Ask coordinator…",
+  newThread: "New thread",
+  newProject: "New project",
+  editProject: "Edit project",
+  newRoutine: "New routine",
+  loading: "Loading"
+} as const
+
+export const TRIAGE_LABELS: Readonly<Record<string, string>> = {
+  working: "Working",
+  waiting_on_user: "Waiting",
+  ready_for_review: "Review",
+  resolved: "Resolved",
+  idle: "Idle"
+}

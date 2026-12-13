@@ -568,12 +568,13 @@ export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "SettingsDiagnostics" ||
   route._tag === "SettingsCatchAll"
 
+export const isProjectsRoute = (route: AppRoute): boolean =>
+  route._tag === "Projects" || route._tag === "ProjectWorkspace"
+
 export const isTeamDocsRoute = (route: AppRoute): boolean =>
   route._tag === "TeamDocs" || route._tag === "TeamDoc"
 
 export const isLegacyRetiredWorkspaceRoute = (route: AppRoute): boolean =>
-  route._tag === "Projects" ||
-  route._tag === "ProjectWorkspace" ||
   route._tag === "Inbox" ||
   route._tag === "Teams" ||
   route._tag === "Environments"
@@ -582,6 +583,7 @@ export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isChatRoute(route) ||
   isTeamDocsRoute(route) ||
   isSettingsRoute(route) ||
+  isProjectsRoute(route) ||
   isLegacyRetiredWorkspaceRoute(route)
 
 export const isUiShowcaseRoute = (route: AppRoute): boolean =>

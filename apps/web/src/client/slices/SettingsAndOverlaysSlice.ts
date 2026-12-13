@@ -27,6 +27,8 @@ import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
 import { DashboardPage } from "../pages/DashboardPage.ts"
 import { HomePage } from "../pages/HomePage.ts"
+import { ProjectWorkspacePage } from "../pages/ProjectWorkspacePage.ts"
+import { ProjectsPage } from "../pages/ProjectsPage.ts"
 import { LoginPage } from "../pages/LoginPage.ts"
 import { MeshPage } from "../pages/MeshPage.ts"
 import {
@@ -253,6 +255,77 @@ export const renderEarlyPublicOrAuthRoute = (
   const publicRouteView = renderPublicRouteIfMatched(h, model.route)
   if (publicRouteView !== null) {
     return publicRouteView
+  }
+
+  if (model.route._tag === "Projects") {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(
+      ProjectsPage(h, {
+        key: "workspace-projects-page",
+        props: {
+          signedIn: opts.authStatus?.signedIn === true,
+          sidebarOpen: model.sidebarOpen,
+          activeTeamId: model.activeTeamId,
+          ...(opts.authStatus !== null && opts.authStatus.label.length > 0
+            ? { userName: opts.authStatus.label }
+            : {}),
+          ...(opts.authStatus !== null && opts.authStatus.email !== null
+            ? { userEmail: opts.authStatus.email }
+            : {})
+        },
+        onEmit: {
+          ToggledSidebar: () => AppMessage.ToggledSidebar(),
+          OpenedCommandPalette: () =>
+            AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
+          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
+          OpenedTeams: () => AppMessage.OpenedTeams(),
+          OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+          RequestedSignOut: () => AppMessage.RequestedSignOut()
+        }
+      }),
+      renderCommandPaletteOverlay(h, model, {
+        onChatScreen: false,
+        githubConnected: opts.authStatus?.githubConnected === true
+      })
+    )
+  }
+
+  if (model.route._tag === "ProjectWorkspace") {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+    }).children(
+      ProjectWorkspacePage(h, {
+        key: `project-workspace-page-${model.route.params.id}`,
+        props: {
+          projectId: model.route.params.id,
+          signedIn: opts.authStatus?.signedIn === true,
+          sidebarOpen: model.sidebarOpen,
+          activeTeamId: model.activeTeamId,
+          ...(opts.authStatus !== null && opts.authStatus.label.length > 0
+            ? { userName: opts.authStatus.label }
+            : {}),
+          ...(opts.authStatus !== null && opts.authStatus.email !== null
+            ? { userEmail: opts.authStatus.email }
+            : {})
+        },
+        onEmit: {
+          ToggledSidebar: () => AppMessage.ToggledSidebar(),
+          OpenedCommandPalette: () =>
+            AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
+          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
+          OpenedTeams: () => AppMessage.OpenedTeams(),
+          OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+          RequestedSignOut: () => AppMessage.RequestedSignOut()
+        }
+      }),
+      renderCommandPaletteOverlay(h, model, {
+        onChatScreen: false,
+        githubConnected: opts.authStatus?.githubConnected === true
+      })
+    )
   }
 
   if (isSettingsRoute(model.route)) {

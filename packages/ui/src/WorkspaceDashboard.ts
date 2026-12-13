@@ -103,6 +103,8 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly emptyProjectsDetail?: string | undefined
   readonly composer?: UiSlot<Msg> | undefined
   readonly thread?: UiSlot<Msg> | undefined
+  readonly content?: UiSlot<Msg> | undefined
+  readonly hideComposer?: boolean | undefined
   readonly composerDraft?: string | undefined
   readonly composerPlaceholder?: string | undefined
   readonly lastPrompt?: string | null | undefined
@@ -328,8 +330,8 @@ export const WorkspaceDashboard = <Msg>(
                   size: "xs",
                   className: "oa-dash-icon-btn",
                   attrs: {
-                    "aria-label": "Search commands (⌘K)",
-                    title: "Search commands (⌘K)",
+                    "aria-label": "Search (⌘K)",
+                    title: "Search (⌘K)",
                     "data-testid": "dashboard-search-trigger"
                   },
                   ...(options.onOpenCommandPalette !== undefined
@@ -522,7 +524,12 @@ export const WorkspaceDashboard = <Msg>(
               })
             ),
 
-        options.thread !== undefined
+        options.content !== undefined
+          ? h.section
+              .class("oa-dash-content-stage")
+              .attrs({ "data-testid": "dashboard-content-stage" })
+              .children(h.div.class("oa-dash-content-inner").children(options.content))
+          : options.thread !== undefined
           ? h.section
               .class("oa-dash-thread-stage")
               .attrs({ "aria-label": "Conversation", "data-testid": "dashboard-thread-stage" })
@@ -605,8 +612,7 @@ export const WorkspaceDashboard = <Msg>(
                       h.span
                         .class("oa-dash-empty-projects-detail")
                         .children(
-                          options.emptyProjectsDetail ??
-                            "Link a GitHub repository or start a blank chat."
+                          options.emptyProjectsDetail ?? "Connect a repo or start chatting."
                         )
                     )
                   )
@@ -679,10 +685,7 @@ export const WorkspaceDashboard = <Msg>(
                         ),
                         h.p
                           .class("oa-dash-card-prose")
-                          .children(
-                            options.emptyCard?.body ??
-                              "Nothing is waiting for approval. Start a chat or connect another repository."
-                          ),
+                          .children(options.emptyCard?.body ?? "All caught up."),
                         h.div.class("oa-dash-card-actions").children(
                           options.emptyCard?.primaryLabel !== undefined
                             ? options.emptyCard.primaryHref !== undefined
@@ -733,11 +736,13 @@ export const WorkspaceDashboard = <Msg>(
           )
         ),
 
-        h.div.class("oa-dash-composer-dock").children(
+        options.hideComposer === true
+          ? null
+          : h.div.class("oa-dash-composer-dock").children(
           options.lastPrompt !== undefined && options.lastPrompt !== null
             ? h.div.class("oa-dash-composer-toast").children(
                 RingGlyph(h, { state: "working", size: 10 }),
-                h.span(`Started thread: ${options.lastPrompt}`),
+                h.span(`Started: ${options.lastPrompt}`),
                 h.a.class("oa-dash-toast-link").attrs({ href: "/chat" }).children("Open")
               )
             : null,
@@ -791,7 +796,7 @@ export const WorkspaceDashboard = <Msg>(
                 .children(
                   Input(h, {
                     value: options.composerDraft ?? "",
-                    placeholder: options.composerPlaceholder ?? "Ask OpenAgents anything…",
+                    placeholder: options.composerPlaceholder ?? "Ask anything…",
                     variant: "soft",
                     size: "md",
                     className: "oa-dash-composer-input",
