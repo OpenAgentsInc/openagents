@@ -1,0 +1,135 @@
+{
+  "modelCount": 12,
+  "models": [
+    {
+      "id": "confidential/psionic-qwen4",
+      "upstreamModel": "qwen4-35b-a3b",
+      "label": "Confidential Psionic Qwen 4 Abliterated (TEE)",
+      "minTier": "tee",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "psionic-qwen4",
+      "upstreamModel": "qwen4-35b-a3b",
+      "label": "Psionic Qwen 4 Abliterated (TPU Fleet)",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "inkling-2-mini-64k",
+      "upstreamModel": "inkling-2-mini-64k",
+      "label": "Inkling 2 Mini 64K",
+      "minTier": "private",
+      "contextWindow": 65536
+    },
+    {
+      "id": "inkling-2-mini-1m",
+      "upstreamModel": "inkling-2-mini-1m",
+      "label": "Inkling 2 Mini 1M",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "inkling-2-mini-base",
+      "upstreamModel": "inkling-2-mini-base",
+      "label": "Inkling 2 Mini Base (/v1/completions)",
+      "minTier": "private",
+      "contextWindow": 524288
+    },
+    {
+      "id": "mesh-moa",
+      "upstreamModel": "mesh-moa",
+      "label": "Mesh MoA (Mode S3 WAN)",
+      "minTier": "auto",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "openagents",
+      "upstreamModel": "google/gemini-4-neon",
+      "label": "OpenAgents Cloud (Auto)",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "google/gemini-4-neon",
+      "upstreamModel": "google/gemini-4-neon",
+      "label": "Gemini 4 Neon",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "google/gemini-4-carbon",
+      "upstreamModel": "google/gemini-4-carbon",
+      "label": "Gemini 4 Carbon",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "google/gemini-4-hydrogen",
+      "upstreamModel": "google/gemini-4-hydrogen",
+      "label": "Gemini 4 Hydrogen",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "google/gemini-4-argon",
+      "upstreamModel": "google/gemini-4-argon",
+      "label": "Gemini 4 Argon",
+      "minTier": "private",
+      "contextWindow": 1048576
+    },
+    {
+      "id": "google/gemini-3.8-flash",
+      "upstreamModel": "google/gemini-3.8-flash",
+      "label": "Gemini 3.8 Flash",
+      "minTier": "private",
+      "contextWindow": 1048576
+    }
+  ],
+  "psionicQwen4Flags": [
+    "--allow-non-tailnet",
+    "--allow-on-battery",
+    "--attestation-evidence-file",
+    "--auto-prefix-cache",
+    "--chat-template-file",
+    "--ctx-size",
+    "--disable-pylon-earn",
+    "--draft-k",
+    "--earn-mode-s1",
+    "--host",
+    "--https",
+    "--idle-unload-min",
+    "--infer-allow-signed-remote",
+    "--infer-bind-loopback",
+    "--infer-claim-token-file",
+    "--infer-claim-token-stdin",
+    "--infer-enable",
+    "--infer-port",
+    "--infer-port-file",
+    "--infer-test-loopback",
+    "--infer-upstream-host",
+    "--infer-upstream-port",
+    "--infer-zdr",
+    "--itl-target-ms",
+    "--kernels",
+    "--local-kv-reserve-pct",
+    "--local-kv-reserve-percent",
+    "--lora",
+    "--max-slots",
+    "--max-tokens-limit",
+    "--mmproj",
+    "--model",
+    "--mtp",
+    "--no-mtp",
+    "--oaci-suite",
+    "--only-on-ac",
+    "--port",
+    "--prefill-chunk-min",
+    "--prefix-slots",
+    "--prefix-snapshot-load",
+    "--pylon-earn",
+    "--pylon-paused",
+    "--upstream-port",
+    "--zdr"
+  ]
+}

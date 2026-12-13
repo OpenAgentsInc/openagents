@@ -1,0 +1,1246 @@
+{
+  "toolCount": 131,
+  "groups": [
+    {
+      "name": "Briefings",
+      "count": 5
+    },
+    {
+      "name": "Browser",
+      "count": 5
+    },
+    {
+      "name": "Capabilities",
+      "count": 6
+    },
+    {
+      "name": "ControlPlaneServer",
+      "count": 8
+    },
+    {
+      "name": "Docs",
+      "count": 5
+    },
+    {
+      "name": "Interactions",
+      "count": 4
+    },
+    {
+      "name": "PersonalConnectors",
+      "count": 9
+    },
+    {
+      "name": "Preview",
+      "count": 9
+    },
+    {
+      "name": "ProgressiveGateway",
+      "count": 6
+    },
+    {
+      "name": "Projects",
+      "count": 31
+    },
+    {
+      "name": "ProPrimitives",
+      "count": 6
+    },
+    {
+      "name": "Runtimes",
+      "count": 12
+    },
+    {
+      "name": "ScopedConnectors",
+      "count": 12
+    },
+    {
+      "name": "Traces",
+      "count": 10
+    },
+    {
+      "name": "Web",
+      "count": 3
+    }
+  ],
+  "tools": [
+    {
+      "name": "add_project_library_item",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Create or update an artifact or document in a project's Library.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "answer_project_thread",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Send a quick answer to a blocked project worker thread (`waiting_on_user`) to unblock and resume its turn.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "briefings_list_sources",
+      "group": "Briefings",
+      "surface": "control-plane",
+      "description": "List all configured daily briefing feed subscriptions, watched interest topics, and muted topics for the current account.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BriefingsControlPlane.ts"
+    },
+    {
+      "name": "briefings_mark_read",
+      "group": "Briefings",
+      "surface": "control-plane",
+      "description": "Update a daily briefing item's status (defaults to 'read'; also supports 'saved', 'muted', or 'unread') and records seen state in the Memory Ledger.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BriefingsControlPlane.ts"
+    },
+    {
+      "name": "briefings_mute",
+      "group": "Briefings",
+      "surface": "control-plane",
+      "description": "Mute a topic across briefing subscriptions (or one specific subscription_id), persisting it in the user's provenance memory ledger and muting matching unread cards.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BriefingsControlPlane.ts"
+    },
+    {
+      "name": "briefings_run_now",
+      "group": "Briefings",
+      "surface": "control-plane",
+      "description": "Run signal-over-slop daily briefings now: fetches enabled public HTTPS feeds, scores entries against watched/muted topics, drops slop and previously seen items via MemoryLedgerStore, persists high-signal items idempotently, and pushes mobile alerts for top drops.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BriefingsControlPlane.ts"
+    },
+    {
+      "name": "briefings_subscribe",
+      "group": "Briefings",
+      "surface": "control-plane",
+      "description": "Subscribe a public HTTPS RSS, Atom, arXiv, Hacker News, web, or email digest source for signal-over-slop daily briefings. Enforces strict SSRF validation (blocks private/loopback/metadata hosts).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BriefingsControlPlane.ts"
+    },
+    {
+      "name": "browse_oauth_resources",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Browse folders and Shared Drives on a connected Google Drive account to pick a rootFolderId to mount on a team or project.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "browser_act",
+      "group": "Browser",
+      "surface": "control-plane",
+      "description": "Perform a policy-classified action inside an active authenticated browser session. Read actions (navigate_granted, scroll, screenshot, extract_dom) run immediately; ANY state-changing write action (click_submit, type_sensitive, fill_form, form_submit, submit, http_mutation, mutate, send, delete, purchase, download, cross_origin_nav) pauses with status='approval_required' and an ApprovalCard payload unless a valid single-use approval_token is provided.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/BrowserControlPlane.ts"
+    },
+    {
+      "name": "browser_navigate",
+      "group": "Browser",
+      "surface": "control-plane",
+      "description": "Navigate an active authenticated browser session to an explicit user-granted public https:// URL. Strictly blocks loopback, RFC1918 private IPs, IPv6 ULA, cloud metadata, non-HTTPS schemes, and ungranted origins. Cross-origin navigation within granted origins requires ApprovalCard confirmation.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BrowserControlPlane.ts"
+    },
+    {
+      "name": "browser_open_signin",
+      "group": "Browser",
+      "surface": "control-plane",
+      "description": "Open a Human-Supremacy login flow for an external public https:// origin (e.g. https://notion.so). Returns an inline BrowserSignInCard prompt so the user logs in via Take Control (passkey/SSO/1Password) and hands control back. NEVER asks for or captures passwords.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BrowserControlPlane.ts"
+    },
+    {
+      "name": "browser_revoke_session",
+      "group": "Browser",
+      "surface": "control-plane",
+      "description": "Immediately revoke an authenticated browser session and permanently wipe its AES-256-GCM encrypted cookies and storage snapshot.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/BrowserControlPlane.ts"
+    },
+    {
+      "name": "browser_sessions_list",
+      "group": "Browser",
+      "surface": "control-plane",
+      "description": "List authenticated external browser sessions for the current account (non-secret metadata only: origin, status, cookieCount, lastUsedAtMs — zero cookies, passwords, or ciphertext) plus active enterprise ManagedPolicy constraints.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/BrowserControlPlane.ts"
+    },
+    {
+      "name": "calendar_create_event",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "Create a calendar event on the user's connected Google Workspace Calendar. Approval-gated: without a valid single-use `approval_token`, returns status='approval_required' and an approvalId without mutating the calendar.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "calendar_list_events",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "List upcoming or time-bounded calendar events from the user's connected Google Workspace Calendar.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "call",
+      "group": "ProgressiveGateway",
+      "surface": "gateway",
+      "description": "Invoke one tool ({ path, input }) or a concurrent batch of independent tools by exact path from search. Enforces per-tool OAuth scopes and Vault credential isolation.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProgressiveGateway.ts"
+    },
+    {
+      "name": "call_project_connector_tool",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Invoke a tool on one of a project's mounted MCP connectors via the encrypted OpenAgents MCP Gateway (accepts `connector_id` + `tool_name` or `qualified_name` = `connectorId__toolName`).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "capabilities_draft",
+      "group": "Capabilities",
+      "surface": "control-plane",
+      "description": "Draft a new test-time capability definition and eval suite (status='draft', not yet executable operationally). Declares independent NIP-CAP effects (reads, writes, network, process, delegates).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/CapabilitiesControlPlane.ts"
+    },
+    {
+      "name": "capabilities_export_manifest",
+      "group": "Capabilities",
+      "surface": "control-plane",
+      "description": "Export an inspectable, SHA-256-digested signed NIP-EXT manifest (openagents.nip-ext.manifest.v1) for an evaluated capability, scrubbed of all local credentials and machine paths.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/CapabilitiesControlPlane.ts"
+    },
+    {
+      "name": "capabilities_list",
+      "group": "Capabilities",
+      "surface": "control-plane",
+      "description": "List drafted, evaluated, admitted, and revoked test-time capabilities for the authenticated account along with latest eval results and active NIP-CAP operational grants.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/CapabilitiesControlPlane.ts"
+    },
+    {
+      "name": "capabilities_request_admission",
+      "group": "Capabilities",
+      "surface": "control-plane",
+      "description": "Request explicit user operational admission for a capability that has passed its evaluation suite. Returns a structured CapabilityAdmissionRequest for the CapabilityAdmissionCard UI; NEVER grants operational authority without user approval.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/CapabilitiesControlPlane.ts"
+    },
+    {
+      "name": "capabilities_revoke",
+      "group": "Capabilities",
+      "surface": "control-plane",
+      "description": "Immediately revoke active operational NIP-CAP grants for a test-time capability so subsequent executions are blocked.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/CapabilitiesControlPlane.ts"
+    },
+    {
+      "name": "capabilities_run_evals",
+      "group": "Capabilities",
+      "surface": "control-plane",
+      "description": "Execute a capability's eval suite inside an isolated deterministic sandbox under a bounded NIP-CAP evaluation grant (zero operational writes, process execution, or network mutations).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/CapabilitiesControlPlane.ts"
+    },
+    {
+      "name": "comment_project_library_item",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Add a comment to a project Library artifact or upload.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "create_conversation",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "Create a new OpenAgents Cloud or Team conversation with optional team_id, project_id, and private/people/team visibility.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "create_project",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Create a new OpenAgents Project workspace with optional repository, goal, instructions, and coordinator settings.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "create_project_interaction",
+      "group": "Interactions",
+      "surface": "control-plane",
+      "description": "Create a durable Interaction ([ASK]) for a project session/thread and optionally dispatch a mobile-first [ASK] HTML email or Slack Block Kit digest with HMAC reply correlation.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/InteractionsControlPlane.ts"
+    },
+    {
+      "name": "create_project_routine",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Create a scheduled Routine on an OpenAgents Project with cron expression, timezone, overlap policy, and prompt.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "delete_memory_fact",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Cryptographically forget/redact a fact key in the hash-chained Memory Ledger (#14172) while preserving verifiable SHA-256 chain integrity.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "delete_project",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Permanently remove an OpenAgents Project.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "delete_project_library_item",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Delete an item from a project's Library.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "delete_project_routine",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Delete a scheduled Routine from a Project.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "delete_trace",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Permanently delete an archived historical ATIF-v1.8 trace owned by the authenticated account.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "describe",
+      "group": "ProgressiveGateway",
+      "surface": "gateway",
+      "description": "Load the full description, TypeScript signature, and JSON input/output schemas for 1–20 exact tool paths returned by search. Unknown paths return closest matches.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProgressiveGateway.ts"
+    },
+    {
+      "name": "desktop_exec",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "Delegate a scoped shell command directly to a connected desktop host inside an admitted NIP-WS workspace root.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "docs_create",
+      "group": "Docs",
+      "surface": "control-plane",
+      "description": "Create a living collaborative team doc (optionally seeded with Markdown or ProseMirror JSON). Returns the docId and shareable docUrl so the user can open and co-edit it immediately.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/DocsControlPlane.ts"
+    },
+    {
+      "name": "docs_edit",
+      "group": "Docs",
+      "surface": "control-plane",
+      "description": "Apply a non-locking live edit to an existing team doc using Markdown or ProseMirror JSON. Computes minimal ProseMirror steps against the authoritative snapshot with agent attribution so concurrent human editors keep typing without losing work. Strictly enforces the invoking user's write permissions.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/DocsControlPlane.ts"
+    },
+    {
+      "name": "docs_get",
+      "group": "Docs",
+      "surface": "control-plane",
+      "description": "Read a team doc by docId, returning its title, access settings, version, write permission, images, Markdown representation, and canonical ProseMirror docJson.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/DocsControlPlane.ts"
+    },
+    {
+      "name": "docs_list",
+      "group": "Docs",
+      "surface": "control-plane",
+      "description": "List all non-archived team docs visible to the signed-in user in a team, newest change first.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/DocsControlPlane.ts"
+    },
+    {
+      "name": "docs_update",
+      "group": "Docs",
+      "surface": "control-plane",
+      "description": "Update a team doc's metadata: rename title, switch access between 'team' and 'people', update listed memberAccountIds, or archive/unarchive the doc.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/DocsControlPlane.ts"
+    },
+    {
+      "name": "drive_create_folder",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Create a subfolder inside a read-write Google Drive mount.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_create_or_update_file",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Create or update a file inside a read-write Google Drive mount and immediately refresh the synced library mirror.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_get_file_metadata",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Fetch metadata for a Google Drive file inside a mounted folder.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_list_files",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "List files and subfolders inside a mounted Google Drive folder (enforces server-side folder jail).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_list_mounts",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "List resolved Google Drive mounts available to a project (including mounts inherited from the project's team) or directly on a team/account.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_read_file",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Read or export a Google Drive file inside a mounted folder. Automatically exports Google Docs/Sheets/Slides to text AND extracts layout-accurate Unicode text + metadata from PDFs (including Chromium/Skia/Figma CID-keyed fonts) and Office documents (DOCX/XLSX/PPTX). Pass `pages` (e.g. \"1-5\") for PDF page ranges, or `include_raw_base64: true` (e.g. with `oa-mcp --save-file <path.pdf>`) to also retrieve raw binary bytes for visual inspection.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_search_files",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Search files by name or content strictly within a mounted Google Drive folder subtree.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_sync_now",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Run an immediate incremental Google Drive sync for a mount so Project Library mirrors the latest folder changes.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "drive_trash_file",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Move a file inside a read-write Google Drive mount to Google Drive Trash (recoverable; never hard-deletes).",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "execute",
+      "group": "ProgressiveGateway",
+      "surface": "gateway",
+      "description": "Code-Mode: run a bounded async JavaScript snippet over tools.<namespace>.<tool>(input) to chain multiple calls or filter large responses before returning a compact result + callLog.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProgressiveGateway.ts"
+    },
+    {
+      "name": "get_conversation",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "Fetch a conversation's metadata, active turn status, and recent persisted events/messages.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "get_project_memory",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Read a project's Markdown memory document (`memoryDoc`) and last-updated timestamp.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "get_project_workspace",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Fetch the complete Projects v2 workspace bundle: project metadata, coordinator conversation ID, threads, PRs, library items, routines, connectors, activity feed, and usage counts.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "get_trace",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Get full metadata, ATIF-v1.8 digests (artifactSha256 & stepsDigest), model/tool list, token/cost totals, and optional owner-encrypted NIP-ATIF or consent-gated redacted eval export for one archived trace.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "get_trace_steps",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Read a paginated, filterable slice of structured ATIF-v1.8 steps (messages, reasoning previews, tool calls, and error observations) from an archived trace without loading the whole file.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "html_render",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Validate, verify in headless Chromium (when available), and publish a strict-CSP sandboxed monochrome HTML visual reply for inline rendering in chat. Confines local image assets to the session workspace and rejects viewport height units (vh).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "import_conversations_batch",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Batch-import (or dry-run preview) up to 25 topic-selected local coding sessions (Claude Code, Codex, Cursor, OpenCode, ATIF) into an OpenAgents Team or Project with KMS/CMEK encryption and private/people/team visibility ACLs.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "import_trace_conversation",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Import an archived ATIF trace (by trace_id) or raw ATIF/Claude/Codex/Cursor/OpenCode conversation into a KMS/CMEK-encrypted OpenAgents Cloud or Team conversation with granular visibility (private, people, or team).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "ingest_trace",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Ingest and KMS/CMEK-encrypt an ATIF-v1.8 trace artifact directly into the OpenAgents Trace Archive with optional Team scope and private/people/team visibility.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "list_attention_inbox",
+      "group": "Interactions",
+      "surface": "control-plane",
+      "description": "List cross-project open and reply-ready Interactions requiring the authenticated user's attention.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/InteractionsControlPlane.ts"
+    },
+    {
+      "name": "list_conversations",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "List conversations on OpenAgents (https://openagents.com) for the authenticated account or an authorized Team/Project.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "list_desktop_hosts",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "List connected personal computers (Mac, Linux/NixOS desktops, GPU workstations), online status, active NIP-HOST grants, and admitted NIP-WS workspace roots.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "list_memory_facts",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Search and rank active facts in the hash-chained Memory Ledger (#14172) across session, user, project, or team scopes, including any detected key conflicts.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_oauth_connections",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "List non-secret metadata for connected third-party OAuth accounts (Google Drive, Google Workspace, Slack, Notion, etc.) owned by the caller or a team/project.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "list_project_connector_tools",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Discover live tools across a project's enabled MCP connectors (supports deferred search via `query`, per-connector filter, and cache refresh).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_project_connectors",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "List MCP connectors mounted on a project (with circuit-breaker health from the MCP Gateway) plus workspace catalog connector toggles.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_project_interactions",
+      "group": "Interactions",
+      "surface": "control-plane",
+      "description": "List project-scoped human-in-the-loop Interactions ([ASK] email/Slack digests, open decisions, and reply-ready responses).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/InteractionsControlPlane.ts"
+    },
+    {
+      "name": "list_project_library",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "List documents, uploads, and agent artifacts stored in a project's Library.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_project_prs",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "List pull requests tracked in an OpenAgents Project, optionally filtered by status.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_project_routines",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "List scheduled Routines configured on an OpenAgents Project.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_project_threads",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "List worker threads in an OpenAgents Project, optionally filtered by triage state.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_projects",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "List OpenAgents Projects accessible to the authenticated account (personal and team projects).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "list_teams",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "List OpenAgents Teams that the authenticated account belongs to (id, slug, name, role, visibility) so local agents can target team-scoped conversation imports, Team Docs, and Projects.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "list_traces",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "List historical archived ATIF-v1.8 coding-agent chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode) uploaded to the authenticated OpenAgents account.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "mail_create_draft",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "Create an email draft with status='pending_approval' for user review in DraftApprovalCard. NEVER sends email automatically and NEVER returns an approval token.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "mail_list_inbox",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "List recent inbox messages from the user's connected Google Workspace (Gmail) account. Read-only; never leaks OAuth tokens.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "mail_read_thread",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "Read the full email thread messages for a specific Gmail thread_id on the connected Google Workspace account.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "mail_send_draft",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "Send a pending email draft ONLY when presenting a valid, single-use user-approved confirmation token (`approval_token`) minted by DraftApprovalCard for that exact (accountId, draftId). Strictly fails closed without a valid token or on token replay.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "merge_project_pr",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Merge a tracked project pull request directly on GitHub (via side-effect outbox when tied to a turn) and mark it merged in the project workspace.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "mount_scoped_connector",
+      "group": "ScopedConnectors",
+      "surface": "control-plane",
+      "description": "Mount a specific Google Drive folder (or other third-party resource) to an account, team (inherited by all projects in that team), or project with explicit visibility (private/team/public) and access_mode (read_write default; read_only required for public).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ScopedConnectorsControlPlane.ts"
+    },
+    {
+      "name": "notes_append",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "Append content to a connected workspace note. Approval-gated: without a valid single-use `approval_token`, returns status='approval_required' and an approvalId without mutating the note.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "notes_read",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "Read the full content of a workspace note by note_id from the user's connected Notion or Google Drive account.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "notes_search",
+      "group": "PersonalConnectors",
+      "surface": "control-plane",
+      "description": "Search personal workspace notes across the user's connected Notion or Google Drive account.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PersonalConnectorsControlPlane.ts"
+    },
+    {
+      "name": "preview_click",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Move the visible agent cursor and click a coordinate (x, y) or CSS selector inside a live app preview. Refused if a human currently holds Take control.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "preview_console",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Read captured browser console messages (log/info/warning/error) and network requests from a live app preview session.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "preview_control",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Inspect or transition human/agent control handoff (Take control / Release control) for a live app preview session.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "preview_discover_servers",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Discover running localhost dev-server ports inside the current cloud sandbox, local workstation, or dev environment (control-plane & infrastructure ports excluded).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "preview_navigate",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Open a new live app preview session or navigate an existing preview tab to a loopback URL (localhost / 127.0.0.1 / [::1]). Non-loopback SSRF targets and control ports are strictly blocked.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "preview_pick",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Inspect a DOM element at coordinates (x, y) or CSS selector inside a live app preview, returning its canonical selector, tag, text preview, and bounding box.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "preview_screenshot",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Capture the current live app preview frame (base64 PNG/JPEG) and viewport metadata.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "preview_type",
+      "group": "Preview",
+      "surface": "control-plane",
+      "description": "Type text into the focused element or target CSS selector in a live app preview (optionally pressing Enter). Refused if a human currently holds Take control.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/PreviewControlPlane.ts"
+    },
+    {
+      "name": "pro_acp_consult",
+      "group": "ProPrimitives",
+      "surface": "control-plane",
+      "description": "Consult a teammate's authorized agent context under DisclosurePolicy, returning grounded citations immediately or creating a 1-click disclosure_signoff Interaction.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProPrimitivesControlPlane.ts"
+    },
+    {
+      "name": "pro_context_select",
+      "group": "ProPrimitives",
+      "surface": "control-plane",
+      "description": "Run ACL-before-rank hybrid BM25 + vector context selection across personal user memory, project specs/library, and team knowledge, returning ranked chunks and an EvidenceGraph (supersedes / contradicts).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProPrimitivesControlPlane.ts"
+    },
+    {
+      "name": "pro_memory_mutate",
+      "group": "ProPrimitives",
+      "surface": "control-plane",
+      "description": "Remember, revise, or forget a hash-chained standing instruction across user, project, team, or session memory with secret scanning.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProPrimitivesControlPlane.ts"
+    },
+    {
+      "name": "pro_surface_publish",
+      "group": "ProPrimitives",
+      "surface": "control-plane",
+      "description": "Publish or update an interactive MCP App live decision surface (text/html;profile=mcp-app) in the Project Library with immutable artv_ revision tracking. Pass optional `html` for custom agent-authored Darklit HTML/SVG/interactive UIs, or omit `html` to synthesize a quick decision card from `options`.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProPrimitivesControlPlane.ts"
+    },
+    {
+      "name": "pro_work_list",
+      "group": "ProPrimitives",
+      "surface": "control-plane",
+      "description": "List openagents.work.v1 work items, milestones, and decisions for a project alongside its risk-buffered engineer-day capacity rollup.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProPrimitivesControlPlane.ts"
+    },
+    {
+      "name": "pro_work_upsert",
+      "group": "ProPrimitives",
+      "surface": "control-plane",
+      "description": "Create or update a project Work Graph item (keep_full | keep_reduced | defer | cut) with optimistic expectedRevision and capacity rollup.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProPrimitivesControlPlane.ts"
+    },
+    {
+      "name": "project_coordinator_message",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Send a message to the Project Coordinator. Depending on intent and project settings, the Coordinator replies directly, proposes a multi-thread plan, spawns worker threads, routes follow-ups, updates memory, or creates routines.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "project_launch_plan",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Approve and launch a Coordinator proposed multi-thread plan (spawns parallel worker threads for the selected tasks).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "reader_ingest_url",
+      "group": "Web",
+      "surface": "control-plane",
+      "description": "Ingest a single public HTTPS article, documentation page, arXiv paper, or PDF into clean extracted text tagged as untrusted external content, with optional 5-perspectives framing metadata (ELI5, executive brief, technical breakdown, critical review, interactive html_render visual).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/WebControlPlane.ts"
+    },
+    {
+      "name": "resolve_project_interaction",
+      "group": "Interactions",
+      "surface": "control-plane",
+      "description": "Resolve an open or reply-ready project Interaction, lock the decision as a session constraint, and optionally resume the waiting session.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/InteractionsControlPlane.ts"
+    },
+    {
+      "name": "resume",
+      "group": "ProgressiveGateway",
+      "surface": "gateway",
+      "description": "Resume a paused call() or execute() run that returned status='approval-required' (apr_*) or status='input-required' (elc_*) with the user's decision or input response. Never rerun the original code or call to continue.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ProgressiveGateway.ts"
+    },
+    {
+      "name": "revoke_desktop_host",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "Immediately revoke active NIP-HOST grants on a connected desktop host and bump its revocation epoch.",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "run_project_routine",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Trigger an immediate on-demand run of a Project Routine via the Coordinator.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "runtimes_attach_model_endpoint",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Attach a Day-0 OpenAI-compatible model endpoint in 1 step using a built-in gateway preset (openrouter, xai, fireworks, together, ollama) or SSRF-validated custom HTTPS base_url. Never accepts raw API keys; returns an ephemeral SecretRequestCard descriptor when authentication is required.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_authenticate",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Return structured, secret-safe authentication instructions for a runtime (SecretRequestCard ephemeral RAM-only card, HTTPS OAuth URL elicitation, Terminal Auth command, or 1Password op:// reference binding). NEVER accepts raw secret values.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_configure_offload",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Configure Hybrid Frontier + Local Open-Weight System-One offloading (e.g. pairing Neon with local Inkling/Ollama or Pylon GPU for grep_briefing, slop_score, email_triage, prompt_suggestion, intent_classify, summary_compress) and return current policy, discovered local models, and estimated savings.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_disconnect",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Cleanly disconnect and remove a non-policy-locked user AgentRuntime instance (never removes enterprise policy-locked runtimes).",
+      "readOnly": false,
+      "destructive": true,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_health_check",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Probe a registered runtime's executable, paired local host, or remote endpoint, persist its live status (connected / auth_required / degraded / offline), and return actionable diagnostics.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_import_sessions",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Discover and import external sessions from a connected ACP or remote runtime (invokes runtime session sync contract for ACP session/list + session/load).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_install",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Install and register an Official ACP Registry agent distribution (SHA-256 verified binary, npx, or uvx). SAFETY GATE: returns status='approval_required' with installPlan unless confirmed=true after explicit user confirmation. Enforces ManagedPolicy.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_list",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "List all connected ACP, remote, and projected native agent runtimes for the authenticated account, including capabilities, host placement, live status, and enterprise ManagedPolicy constraints.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_probe_host",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Probe a Cloud Sandbox or paired local workstation host for installed agent CLIs (grok, hermes, openclaw, muse, devin, claude, codex, gemini, opencode, goose, kiro, cursor, npx, uvx).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_register",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Register an ACP Registry, local ACP (e.g. Hermes profile / OpenClaw), or remote runtime. SAFETY GATE: returns status='approval_required' with an approvalPrompt and installPlan unless confirmed=true after explicit user confirmation. Enforces ManagedPolicy.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_registry_whats_new",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Diff the latest Official ACP Registry catalog against the bundled or last-seen snapshot for this account, returning newly added agents, version bumps, and removed agents.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "runtimes_search_registry",
+      "group": "Runtimes",
+      "surface": "control-plane",
+      "description": "Search all 41+ Official ACP Registry agents (Grok Build, Devin, Muse Code, OpenCode, Cursor, Goose, Kiro, Claude ACP, Codex ACP, Gemini) plus built-in local/remote presets (hermes, openclaw, devin-cloud, openclaw-gateway, hermes-http, a2a).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/RuntimesControlPlane.ts"
+    },
+    {
+      "name": "search",
+      "group": "ProgressiveGateway",
+      "surface": "gateway",
+      "description": "Search OpenAgents Control Plane, Projects v2, and mounted project MCP tools by keywords or namespace. Returns compact dotted paths (e.g. openagents.projects.list), 1-line descriptions, input previews, and pagination cursor without flooding context.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProgressiveGateway.ts"
+    },
+    {
+      "name": "search_traces",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Full-text and structured search across archived historical ATIF-v1.8 chats (Antigravity, Claude Code, Codex, OpenAgents, OpenCode), returning ranked traces and matching step snippets for data mining.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "send_message",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "Send a prompt/message to an OpenAgents Cloud conversation (creates a new conversation if conversation_id is omitted). Returns a durable taskId compatible with tasks/get, tasks/update, and tasks/cancel, or waits when wait=true.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "skills",
+      "group": "ProgressiveGateway",
+      "surface": "gateway",
+      "description": "Discover and read workflow skills (SEP-2640). Pass {} to list all skills, { namespace } for one namespace, or { namespace, name, file? } to read a skill guide.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProgressiveGateway.ts"
+    },
+    {
+      "name": "steer_or_stop",
+      "group": "ControlPlaneServer",
+      "surface": "control-plane",
+      "description": "Steer a currently running OpenAgents session with follow-up guidance, or stop/cancel it.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ControlPlaneServer.ts"
+    },
+    {
+      "name": "sync_project_prs",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Synchronize open project pull requests and CI check statuses from GitHub, evaluating auto-fix CI and auto-merge directives.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "trace_stats",
+      "group": "Traces",
+      "surface": "control-plane",
+      "description": "Compute aggregate data-mining analytics across archived ATIF-v1.8 traces: counts by harness (Antigravity/Claude/Codex/OpenAgents/OpenCode), top models, top projects, top tools & error counts, and token/cost totals.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/TracesControlPlane.ts"
+    },
+    {
+      "name": "update_project",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Patch an existing OpenAgents Project (name, goal, instructions, coordinator/thread defaults, paused/archived/pinned state).",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "update_project_memory",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Replace or apply an incremental natural-language instruction (`mode: 'replace' | 'instruction'`) to a project's Markdown memory document.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "update_project_routine",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Toggle enabled state or update schedule/prompt/settings on an existing Project Routine.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "update_project_thread",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Update a project worker thread's metadata, triage state, progress, or read flag.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "upsert_memory_fact",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Remember a new fact or revise an existing fact (when `reason` is 'correction', 'update', or 'resolve') in the hash-chained Memory Ledger (#14172). Enforces fail-closed secret scanning.",
+      "readOnly": false,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "verify_memory_ledger",
+      "group": "Projects",
+      "surface": "control-plane",
+      "description": "Verify the full SHA-256 hash chain, redaction commitments, and sequence integrity of a Memory Ledger scope (#14172).",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/ProjectsControlPlane.ts"
+    },
+    {
+      "name": "web_fetch",
+      "group": "Web",
+      "surface": "control-plane",
+      "description": "Fetch and extract clean text and metadata from 1-5 public HTTPS URLs (web pages, arXiv papers, or PDFs) with strict SSRF protection and untrusted-content attribution.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/WebControlPlane.ts"
+    },
+    {
+      "name": "web_search",
+      "group": "Web",
+      "surface": "control-plane",
+      "description": "Search the public web via OpenAgents' metered Exa search backend with strict parameter clamping and untrusted-content attribution.",
+      "readOnly": true,
+      "destructive": false,
+      "source": "apps/web/src/mcp/WebControlPlane.ts"
+    }
+  ]
+}

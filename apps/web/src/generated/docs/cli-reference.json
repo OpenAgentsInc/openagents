@@ -1,0 +1,402 @@
+{
+  "clis": [
+    {
+      "id": "openagents",
+      "name": "openagents",
+      "kind": "native-coax",
+      "source": "apps/cli/main.coax",
+      "install": "apps/cli/build.sh (outputs apps/cli/build/openagents)",
+      "docsPath": "/docs/cli/openagents",
+      "summary": "Native zero-dependency Coax CLI for accounts, chats, projects, Action Bus RPC, SDK codegen, dictation, Pylon/Earn, and local models.",
+      "commandCount": 36,
+      "commands": [
+        {
+          "name": "login",
+          "summary": "Log in on this computer"
+        },
+        {
+          "name": "logout",
+          "summary": "Log out and forget this computer's key"
+        },
+        {
+          "name": "whoami",
+          "summary": "Show your account"
+        },
+        {
+          "name": "account",
+          "summary": "List your account's keys"
+        },
+        {
+          "name": "access",
+          "summary": "Show, redeem or request invites"
+        },
+        {
+          "name": "referral",
+          "summary": "Show your invite link and credit"
+        },
+        {
+          "name": "agent",
+          "summary": "Manage agents that act for you"
+        },
+        {
+          "name": "chat",
+          "summary": "Start, follow and stop chats"
+        },
+        {
+          "name": "projects",
+          "summary": "Manage your projects and their chats"
+        },
+        {
+          "name": "project",
+          "summary": "Work a project's task queue"
+        },
+        {
+          "name": "environments",
+          "summary": "Manage your enrolled computers"
+        },
+        {
+          "name": "tasks",
+          "summary": "Inspect and control running tasks"
+        },
+        {
+          "name": "sync",
+          "summary": "Watch live account data"
+        },
+        {
+          "name": "traces",
+          "summary": "Upload, search and back up chat history"
+        },
+        {
+          "name": "vault",
+          "summary": "Store encrypted files"
+        },
+        {
+          "name": "wallet",
+          "summary": "Check your balance, receive and pay"
+        },
+        {
+          "name": "nostr",
+          "summary": "Manage your identity key and signed events"
+        },
+        {
+          "name": "pylon",
+          "summary": "Sell this computer's compute"
+        },
+        {
+          "name": "earn",
+          "summary": "Share idle device compute for credits"
+        },
+        {
+          "name": "models",
+          "summary": "List, fetch and share local models"
+        },
+        {
+          "name": "module",
+          "summary": "Install, verify and run modules"
+        },
+        {
+          "name": "executor",
+          "summary": "Update or roll back the executor"
+        },
+        {
+          "name": "transcribe",
+          "summary": "Turn an audio file into text"
+        },
+        {
+          "name": "dictate",
+          "summary": "Turn your microphone into text"
+        },
+        {
+          "name": "desktop",
+          "summary": "Control the running Desktop app"
+        },
+        {
+          "name": "browser",
+          "summary": "Open pages in the Desktop browser"
+        },
+        {
+          "name": "os",
+          "summary": "Check OpenAgents OS services"
+        },
+        {
+          "name": "contribute",
+          "summary": "Choose whether to share redacted traces"
+        },
+        {
+          "name": "mcp",
+          "summary": "Serve tools to agents"
+        },
+        {
+          "name": "rpc",
+          "summary": "Call any workspace action"
+        },
+        {
+          "name": "docs",
+          "summary": "Search and read workspace guides"
+        },
+        {
+          "name": "sdk",
+          "summary": "Generate typed workspace client libraries"
+        },
+        {
+          "name": "arch",
+          "summary": "Describe and render live workspace systems"
+        },
+        {
+          "name": "admin",
+          "summary": "Run site admin tasks"
+        },
+        {
+          "name": "version",
+          "summary": "Print the version"
+        },
+        {
+          "name": "help",
+          "summary": "Show this list, or one command's detail"
+        }
+      ]
+    },
+    {
+      "id": "oa-desktop",
+      "name": "oa-desktop",
+      "kind": "standalone-cjs",
+      "source": "apps/web/src/standalone/oa-desktop.ts",
+      "downloadPath": "/oa-desktop.cjs",
+      "docsPath": "/docs/cli/oa-desktop",
+      "summary": "Standalone Desktop & Agent Q control CLI: diagnostics, pairing, workstation exec, chat history, isolated worktrees, GPU routing, and external delegation.",
+      "subcommands": [
+        "--help",
+        "-h",
+        "agent-q",
+        "chats",
+        "doctor",
+        "exec",
+        "hosts",
+        "pair",
+        "worktree"
+      ],
+      "agentQActions": [
+        "--help",
+        "-h",
+        "connect",
+        "delegate",
+        "delegates",
+        "disconnect",
+        "fastpath",
+        "hosts",
+        "infer",
+        "interrupt",
+        "ledger",
+        "local",
+        "run",
+        "sessions",
+        "status",
+        "steer",
+        "tbench",
+        "ui"
+      ],
+      "usage": [
+        "oa-desktop doctor --json",
+        "oa-desktop agent-q infer status --json",
+        "oa-desktop doctor [--control-file PATH] [--url URL --token TOK] [--json]",
+        "oa-desktop pair [--origin URL] [--local-origin URL] [--p2p-endpoint ID] [--workspace PATH] [--timeout-sec N] [--no-poll] [--json]",
+        "oa-desktop hosts [--json] [--http-only]",
+        "oa-desktop exec [--host LABEL_OR_ID] [--grant ID] [--epoch N] [--cwd PATH] [--timeout MS] [--json] [--http-only] -- <command>",
+        "oa-desktop chats list [--host LABEL_OR_ID] [--source all|antigravity|openagents] [--limit N] [--json] [--http-only]",
+        "oa-desktop chats search <query> [--host LABEL_OR_ID] [--source all|antigravity|openagents] [--limit N] [--json] [--http-only]",
+        "oa-desktop chats read <chatId> [--host LABEL_OR_ID] [--source antigravity|openagents] [--tail N] [--max-chars N] [--json] [--http-only]",
+        "oa-desktop worktree ensure --repo OWNER/REPO --branch BRANCH --thread ID [--base-ref REF] [--host LABEL_OR_ID] [--json] [--http-only]",
+        "oa-desktop worktree list [--thread ID] [--host LABEL_OR_ID] [--json] [--http-only]",
+        "oa-desktop worktree status --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]",
+        "oa-desktop worktree remove --thread ID [--repo OWNER/REPO] [--host LABEL_OR_ID] [--json] [--http-only]",
+        "oa-desktop agent-q status [--control-file PATH] [--url URL --token TOK] [--json]",
+        "oa-desktop agent-q hosts [--infer] [--refresh] [--qualify [HOST]] [--json]",
+        "oa-desktop agent-q sessions [--control-file PATH] [--url URL --token TOK] [--json]",
+        "oa-desktop agent-q run <prompt> [--session ID] [--cwd PATH] [--inference-host HOST] [--exec-host HOST] [--exec-cwd PATH] [--infer-invite-stdin] [--stream] [--headless|--sync-ui] [--timeout MS] [--json]",
+        "oa-desktop agent-q infer <connect|disconnect|status> [--infer-invite-stdin] [--session ID] [--json]",
+        "oa-desktop agent-q steer <message> [--session ID] [--headless|--sync-ui] [--json]",
+        "oa-desktop agent-q interrupt [--session ID] [--json]",
+        "oa-desktop agent-q ledger [--session ID] [--json]",
+        "oa-desktop agent-q delegates [--json]",
+        "oa-desktop agent-q delegate <antigravity|agy|claude> <prompt> [--session ID] [--mode read_only|worktree_patch|in_place] [--verify CMD] [--model ID] [--effort low|medium|high|max] [--cwd PATH] [--json]",
+        "oa-desktop agent-q tbench [task|random|list|verify|status|reset|stop] [--session ID] [--stream] [--headless|--sync-ui] [--json]",
+        "oa-desktop agent-q ui <select-model|select-conversation|set-cwd|set-routing|new-chat|focus> [VALUE] [--inference-host HOST] [--exec-host HOST] [--cwd PATH] [--json]"
+      ]
+    },
+    {
+      "id": "oa-pro",
+      "name": "oa-pro",
+      "kind": "standalone-cjs",
+      "source": "apps/web/src/standalone/oa-pro.ts",
+      "downloadPath": "/oa-pro.cjs",
+      "docsPath": "/docs/cli/oa-pro",
+      "summary": "Standalone Pro & Workspace Action Bus CLI: SDK codegen, RSI hillclimbing loops, architecture schematics, skill sync, RPC invocation, and company-aligned primitives.",
+      "subcommands": [
+        "--help",
+        "-h",
+        "arch",
+        "ask",
+        "consult",
+        "docs",
+        "email",
+        "help",
+        "install",
+        "remember",
+        "resume",
+        "rpc",
+        "rsi",
+        "sdk",
+        "session-start",
+        "slack",
+        "surface",
+        "sync"
+      ],
+      "rsiVerbs": [
+        "calibrate",
+        "cap",
+        "help",
+        "onboard",
+        "pause",
+        "resume",
+        "run-shift",
+        "scorecard",
+        "start",
+        "status"
+      ],
+      "usage": [
+        "oa-pro install [--target all|claude|codex|desktop] [--dir <root>] [--project <id>] [--origin <url>]",
+        "oa-pro session-start [--cwd <dir>] [--repo <owner/name>] [--project <id>] [--session <id>] [--harness <h>] [--format markdown|json|claude-hook]",
+        "oa-pro ask|email|slack --project <id> [--to <recipient>] [--session <id>] [--harness <h>] [--cwd <dir>] [--resume auto|confirm] [--choice <id:label> ...] <prompt>",
+        "oa-pro remember [--scope user|project|team] [--project <id>] [--team <id>] [--key <k>] <text>",
+        "oa-pro consult --project <id> --to <@teammate> <question>",
+        "oa-pro surface --project <id> [--title <t>] <prompt>",
+        "oa-pro resume [--session <id>] [--harness <h>] [--cwd <dir>] [--apply] [--confirm <interactionId>] [--json]",
+        "oa-pro rpc <openagents.domain.verb> [--input <json|@file>] [--scope <s>] [--scope-id <id>] [--idempotency-key <k>] [--get] [--if-none-match <etag>] [--preview] [--token <t>] [--origin <url>]",
+        "oa-pro docs [uri] [--query <q>] [--token <t>] [--origin <url>]",
+        "oa-pro resume --apply",
+        "oa-pro sdk generate: cannot read --catalog",
+        "oa-pro sdk generate: catalog payload must contain an",
+        "oa-pro remember: invalid --scope",
+        "oa-pro --help",
+        "oa-pro rsi help"
+      ]
+    },
+    {
+      "id": "oa-mcp",
+      "name": "oa-mcp",
+      "kind": "standalone-cjs",
+      "source": "apps/web/src/standalone/oa-mcp.ts",
+      "downloadPath": "/oa-mcp.cjs",
+      "docsPath": "/docs/cli/oa-mcp",
+      "summary": "Standalone Progressive MCP Tool Gateway CLI: search, describe, call, AST code-mode execute, approval/elicitation resume, skills, and resources.",
+      "subcommands": [
+        "call",
+        "describe",
+        "execute",
+        "help",
+        "list",
+        "ls",
+        "resource",
+        "resume",
+        "search",
+        "skills"
+      ],
+      "flags": [
+        "--accept",
+        "--approve",
+        "--batch",
+        "--cancel",
+        "--decline",
+        "--deny",
+        "--file",
+        "--help",
+        "--input",
+        "--json",
+        "--limit",
+        "--max-calls",
+        "--namespace",
+        "--offset",
+        "--project-id",
+        "--reason",
+        "--remote",
+        "--require-approval-for-writes",
+        "--save-file",
+        "--timeout"
+      ],
+      "usage": [
+        "oa-mcp search [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]",
+        "oa-mcp list [query] [--namespace NS] [--project-id ID] [--limit N] [--offset N] [--json]  (alias for search)",
+        "oa-mcp describe <path> [path2 ...] [--project-id ID] [--json]",
+        "oa-mcp call <path> [",
+        "oa-mcp call --batch",
+        "oa-mcp execute [",
+        "oa-mcp resume <request_id> (--approve | --deny | --accept | --decline | --cancel) [--reason TEXT] [--input",
+        "oa-mcp skills [namespace] [name] [file] [--project-id ID] [--json]",
+        "oa-mcp resource <uri> [--json]"
+      ]
+    },
+    {
+      "id": "oa-chats",
+      "name": "oa-chats",
+      "kind": "standalone-cjs",
+      "source": "apps/web/src/standalone/oa-chats.ts",
+      "downloadPath": "/oa-chats.cjs",
+      "docsPath": "/docs/cli",
+      "summary": "Standalone read-only CLI for listing, searching, and reading synced OpenAgents cloud conversations.",
+      "subcommands": [
+        "--help",
+        "-h",
+        "list",
+        "read",
+        "search"
+      ],
+      "usage": [
+        "oa-chats list [--project | --all] [--project-id ID] [--limit N] [--archived] [--include-empty] [--json]",
+        "oa-chats search <query> [--project | --all] [--project-id ID] [--limit N] [--archived] [--json]",
+        "oa-chats read <conversationId> [--tail N] [--max-chars N] [--json]"
+      ]
+    },
+    {
+      "id": "openagents-mcp",
+      "name": "openagents-mcp",
+      "kind": "standalone-mjs",
+      "source": "apps/web/src/standalone/openagents-mcp.ts",
+      "downloadPath": "/openagents-mcp.mjs",
+      "docsPath": "/docs/cli",
+      "summary": "Standalone stdio MCP bridge server exposing OpenAgents tools to local IDEs and terminal agents."
+    },
+    {
+      "id": "desktop-host-bridge",
+      "name": "desktop-host-bridge",
+      "kind": "standalone-mjs",
+      "source": "apps/web/src/standalone/desktop-host-bridge.ts",
+      "downloadPath": "/desktop-host-bridge.mjs",
+      "docsPath": "/docs/cli",
+      "summary": "Standalone workstation relay daemon bridging local macOS/Linux hosts to OpenAgents cloud workspaces."
+    },
+    {
+      "id": "openagents-host",
+      "name": "openagents-host",
+      "kind": "native-coax-daemon",
+      "source": "apps/daemon/host-infer.coax",
+      "docsPath": "/docs/cli",
+      "summary": "Native GPU inference host daemon serving Tailscale (:47110/:47109) and zero-Tailscale E2EE Cloud GPU tunnels (oat1_)."
+    },
+    {
+      "id": "oa-slack",
+      "name": "oa:slack",
+      "kind": "workspace-script",
+      "source": "apps/web/scripts/oa-slack.mjs",
+      "install": "pnpm --dir apps/web oa:slack <command>",
+      "docsPath": "/docs/cli",
+      "summary": "Team Slack coding agent CLI for validating persona/skills, generating Slack App manifests, local smoke chat, and workspace snapshots.",
+      "subcommands": [
+        "chat",
+        "check",
+        "listen",
+        "manifest",
+        "snapshot"
+      ]
+    }
+  ]
+}

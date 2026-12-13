@@ -2,6 +2,10 @@ import { createHash } from "node:crypto"
 import { buildImportMd } from "./agentImportSkillDoc.ts"
 import { HOME_FEATURES, HOME_HEADLINE, HOME_SUBTITLE } from "@openagentsinc/shared/home-copy.ts"
 import { DOCS_NAV_GROUPS, DOCS_PAGES } from "./docsPages.ts"
+import {
+  buildGeneratedControlPlaneMcpCardTools,
+  mergeGeneratedOpenApiSpec
+} from "./generatedDocsData.ts"
 import { buildContactMarkdown } from "./contactPage.ts"
 import { buildPricingMarkdown } from "./pricingPage.ts"
 import { escapeHtml, renderPublicPageHtml } from "./PublicPageHtml.ts"
@@ -580,44 +584,7 @@ export const buildMcpServerCard = (
             description: "Execute a sandboxed multi-step tool composition script over discovered tools."
           }
         ]
-      : [
-          {
-            name: "list_conversations",
-            description: "List conversations on OpenAgents for the authenticated account."
-          },
-          {
-            name: "create_conversation",
-            description: "Create a new OpenAgents cloud conversation visible across web, mobile, and desktop."
-          },
-          {
-            name: "send_message",
-            description: "Send a prompt to an OpenAgents conversation and return a durable taskId."
-          },
-          {
-            name: "get_conversation",
-            description: "Fetch conversation metadata, active turn status, and recent persisted events."
-          },
-          {
-            name: "steer_or_stop",
-            description: "Steer a running OpenAgents session with follow-up guidance or stop it."
-          },
-          {
-            name: "list_desktop_hosts",
-            description: "List connected personal workstations, online status, and active grants."
-          },
-          {
-            name: "desktop_exec",
-            description: "Delegate a scoped shell command to a connected desktop workstation."
-          },
-          {
-            name: "list_projects",
-            description: "List personal and team Projects v2 workspaces."
-          },
-          {
-            name: "list_memory_facts",
-            description: "Query active facts from the hash-chained Memory Ledger."
-          }
-        ]
+      : buildGeneratedControlPlaneMcpCardTools()
   }
 }
 
@@ -1075,47 +1042,20 @@ export const buildOpenApiSpec = (origin: string) => {
     "500": problemResp("Unexpected server error")
   }
 
-  return {
-    openapi: "3.1.0",
-    info: {
-      title: "OpenAgents Control Plane API",
-      version: "1.0.0",
-      summary: "Versioned REST control plane for OpenAgents workspaces, conversations, projects, desktop hosts, and memory ledger.",
-      description:
-        `Programmatic REST API for OpenAgents (${o}). Conversation, sync, inference, and trace operations use URL path versioning (/api/v1/) alongside the API-Version response header (${API_VERSION}). Deprecated operations remain live for at least 90 days and emit RFC 8594 Deprecation and Sunset headers. All errors conform to RFC 9457 Problem Details (application/problem+json).`,
-      termsOfService: `${o}/terms`,
-      contact: {
-        name: "OpenAgents",
-        url: `${o}/contact`
-      },
-      license: {
-        name: "Apache-2.0",
-        url: "https://www.apache.org/licenses/LICENSE-2.0"
-      }
-    },
-    externalDocs: {
-      description: "OpenAgents REST API documentation, versioning policy, and error handling guide",
-      url: `${o}/docs/api`
-    },
-    servers: [
-      {
-        url: o,
-        description: "OpenAgents Production Control Plane"
-      }
-    ],
-    tags: [
-      { name: "System", description: "Health and public service discovery." },
-      { name: "Auth", description: "Session inspection, token exchange, refresh, revocation, and logout." },
-      { name: "Conversations", description: "Versioned (/api/v1/) conversations, turns, events, and SSE streams." },
-      { name: "Workspace", description: "Tenant-authorized workspace tree, file, and diff inspection." },
-      { name: "Usage", description: "Account usage summary and active credit status." },
-      { name: "Briefings", description: "Daily high-signal briefings and source subscriptions." },
-      { name: "Projects", description: "Multi-repo Projects v2 workspaces, teams, and environments." },
-      { name: "Desktop", description: "Connected personal workstation hosts and delegated execution." },
-      { name: "Memory", description: "Verifiable hash-chained Memory Ledger facts." },
-      { name: "Discovery", description: "NLWeb natural-language documentation Q&A." }
-    ],
-    paths: {
+  const handTags = [
+    { name: "System", description: "Health and public service discovery." },
+    { name: "Auth", description: "Session inspection, token exchange, refresh, revocation, and logout." },
+    { name: "Conversations", description: "Versioned (/api/v1/) conversations, turns, events, and SSE streams." },
+    { name: "Workspace", description: "Tenant-authorized workspace tree, file, and diff inspection." },
+    { name: "Usage", description: "Account usage summary and active credit status." },
+    { name: "Briefings", description: "Daily high-signal briefings and source subscriptions." },
+    { name: "Projects", description: "Multi-repo Projects v2 workspaces, teams, and environments." },
+    { name: "Desktop", description: "Connected personal workstation hosts and delegated execution." },
+    { name: "Memory", description: "Verifiable hash-chained Memory Ledger facts." },
+    { name: "Discovery", description: "NLWeb natural-language documentation Q&A." }
+  ] as const
+
+  const handPaths: Record<string, Record<string, unknown>> = {
       "/api/health": {
         get: {
           operationId: "getControlPlaneHealth",
@@ -1901,7 +1841,46 @@ export const buildOpenApiSpec = (origin: string) => {
           }
         }
       }
+    }
+
+  const merged = mergeGeneratedOpenApiSpec({
+    handTags,
+    handPaths,
+    standardRateHeaders,
+    authErrors,
+    problemResp
+  })
+
+  return {
+    openapi: "3.1.0",
+    info: {
+      title: "OpenAgents Control Plane API",
+      version: "1.0.0",
+      summary: "Versioned REST control plane for OpenAgents workspaces, inference, Action Bus, conversations, projects, connectors, desktop hosts, and memory ledger.",
+      description:
+        `Programmatic REST API for OpenAgents (${o}). Conversation, sync, inference, and trace operations use URL path versioning (/api/v1/) alongside the API-Version response header (${API_VERSION}). Deprecated operations remain live for at least 90 days and emit RFC 8594 Deprecation and Sunset headers. All errors conform to RFC 9457 Problem Details (application/problem+json).`,
+      termsOfService: `${o}/terms`,
+      contact: {
+        name: "OpenAgents",
+        url: `${o}/contact`
+      },
+      license: {
+        name: "Apache-2.0",
+        url: "https://www.apache.org/licenses/LICENSE-2.0"
+      }
     },
+    externalDocs: {
+      description: "OpenAgents REST API documentation, versioning policy, and error handling guide",
+      url: `${o}/docs/api`
+    },
+    servers: [
+      {
+        url: o,
+        description: "OpenAgents Production Control Plane"
+      }
+    ],
+    tags: merged.tags,
+    paths: merged.paths,
     components: {
       parameters: {
         IdempotencyKey: {

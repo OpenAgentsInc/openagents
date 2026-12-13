@@ -293,7 +293,7 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
 
       for (const rawPath of cited) {
         const cleanPath = rawPath.split("?")[0]!.split("#")[0]!.replace(/\/+$/, "")
-        if (!cleanPath || cleanPath === "/api/v1" || cleanPath === "/v1") continue
+        if (!cleanPath || cleanPath === "/api/v1" || cleanPath === "/v1" || cleanPath.includes("...")) continue
         if (intentionalExample404s.has(cleanPath)) continue
         assert.isTrue(
           routeMatchesMounted(cleanPath, mounted),
@@ -498,5 +498,53 @@ describe("Public /docs & Discovery Fail-Closed Truth Contract (#14701)", () => {
         `Crypto/sats term leaked into v1 billing doc ${label}`
       )
     }
+  })
+
+  it("verifies auto-generated /openapi.json, /mcp/server-card, CLI, and Action Bus reference coverage (#14702)", () => {
+    const spec = buildOpenApiSpec(ORIGIN) as {
+      readonly paths: Record<string, Record<string, { readonly operationId?: string; readonly parameters?: ReadonlyArray<{ readonly name: string; readonly in: string }> }>>
+      readonly tags: ReadonlyArray<{ readonly name: string }>
+    }
+    const pathKeys = Object.keys(spec.paths)
+    assert.isAtLeast(pathKeys.length, 200, `Expected >= 200 OpenAPI paths, got ${pathKeys.length}`)
+    assert.isDefined(spec.paths["/api/v1/chat/completions"]?.["post"], "POST /api/v1/chat/completions missing from OpenAPI")
+    assert.isDefined(spec.paths["/v1/models"]?.["get"], "GET /v1/models missing from OpenAPI")
+    assert.isDefined(spec.paths["/api/v1/invoke"]?.["post"], "POST /api/v1/invoke missing from OpenAPI")
+    assert.isDefined(spec.paths["/api/v1/catalog/export"]?.["get"], "GET /api/v1/catalog/export missing from OpenAPI")
+    assert.isDefined(spec.paths["/api/connectors/openapi"]?.["post"], "POST /api/connectors/openapi missing from OpenAPI")
+    assert.isDefined(spec.paths["/api/teams/{id}/docs"]?.["get"], "GET /api/teams/{id}/docs missing from OpenAPI")
+
+    const opIds = new Set<string>()
+    for (const [p, ops] of Object.entries(spec.paths)) {
+      const expectedParams = [...p.matchAll(/\{([^}]+)\}/g)].map((m) => m[1]!)
+      for (const [method, op] of Object.entries(ops)) {
+        assert.isString(op.operationId, `Missing operationId for ${method.toUpperCase()} ${p}`)
+        assert.isFalse(opIds.has(op.operationId!), `Duplicate operationId ${op.operationId} at ${method.toUpperCase()} ${p}`)
+        opIds.add(op.operationId!)
+        const declaredPathParams = new Set(
+          (op.parameters ?? []).filter((param) => param.in === "path").map((param) => param.name)
+        )
+        for (const reqParam of expectedParams) {
+          assert.isTrue(
+            declaredPathParams.has(reqParam),
+            `Missing OpenAPI path parameter "{${reqParam}}" on ${method.toUpperCase()} ${p}`
+          )
+        }
+      }
+    }
+
+    const cpCard = buildMcpServerCard(ORIGIN, "control-plane")
+    assert.isAtLeast(cpCard.tools.length, 100, `Expected >= 100 Control Plane MCP tools, got ${cpCard.tools.length}`)
+    const cpToolNames = new Set(cpCard.tools.map((t) => t.name))
+    assert.isTrue(cpToolNames.has("docs_list"), "docs_list missing from /mcp/server-card")
+    assert.isTrue(cpToolNames.has("docs_edit"), "docs_edit missing from /mcp/server-card")
+
+    const actionsDoc = DOCS_PAGES.find((d) => d.path === "/docs/api/actions")
+    assert.isDefined(actionsDoc, "/docs/api/actions page missing")
+    assert.include(actionsDoc!.bodyMarkdown(ORIGIN, "2026-11-28", `${ORIGIN}/docs`), "openagents.rsi.")
+
+    const coaxCliDoc = DOCS_PAGES.find((d) => d.path === "/docs/cli/openagents")
+    assert.isDefined(coaxCliDoc, "/docs/cli/openagents page missing")
+    assert.include(coaxCliDoc!.bodyMarkdown(ORIGIN, "2026-11-28", `${ORIGIN}/docs`), "openagents rpc")
   })
 })

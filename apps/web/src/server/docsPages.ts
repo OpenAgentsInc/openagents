@@ -1,3 +1,15 @@
+import {
+  renderActionBusCatalogMarkdown,
+  renderApiEndpointGroupsMarkdown,
+  renderCliOverviewMarkdown,
+  renderMcpToolCatalogMarkdown,
+  renderMeshModelsTableMarkdown,
+  renderOaDesktopCliMarkdown,
+  renderOaMcpCliMarkdown,
+  renderOaProCliMarkdown,
+  renderOpenAgentsCliMarkdown
+} from "./generatedDocsData.ts"
+
 export interface DocsNavItem {
   readonly label: string
   readonly path: string
@@ -318,7 +330,9 @@ psionic-qwen4-serve \\
   --ctx-size 262144
 \`\`\`
 
-Then point any OpenAI-compatible client at \`http://127.0.0.1:8080/v1\`.`
+Then point any OpenAI-compatible client at \`http://127.0.0.1:8080/v1\`.
+
+${renderMeshModelsTableMarkdown()}`
   },
   {
     path: "/docs/models/confidential-cloud",
@@ -442,7 +456,22 @@ Exceeding a bucket returns \`429\` with \`Retry-After\`.
 
 - **Pagination**: \`limit\` and \`after_event_id\` cursors.
 - **Idempotency**: Client event IDs deduplicate retries.
-- **Streaming**: SSE at \`GET /api/v1/conversations/{id}/stream\`.`
+- **Streaming**: SSE at \`GET /api/v1/conversations/{id}/stream\`.
+
+${renderApiEndpointGroupsMarkdown(o)}`
+  },
+  {
+    path: "/docs/api/actions",
+    mdPath: "/docs/api/actions.md",
+    title: "Workspace Action Bus",
+    navLabel: "Action Bus (315 actions)",
+    group: "Platform",
+    description:
+      "Auto-generated catalog of all versioned openagents.* Workspace Action Bus actions invocable via POST /api/v1/invoke, openagents rpc, and @openagentsinc/workspace-sdk.",
+    schemaType: "WebAPI",
+    keywords: ["action bus", "invoke", "catalog", "rpc", "actions", "rsi", "browser", "machine", "database", "schedule"],
+    layout: "docs",
+    bodyMarkdown: (o) => renderActionBusCatalogMarkdown(o)
   },
   {
     path: "/docs/mcp",
@@ -504,6 +533,50 @@ curl -sS -X POST ${o}/mcp \\
   -H "Content-Type: application/json" \\
   -H "MCP-Protocol-Version: 2026-07-28" \\
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
+\`\`\`
+
+${renderMcpToolCatalogMarkdown()}`
+  },
+  {
+    path: "/docs/connectors",
+    mdPath: "/docs/connectors.md",
+    title: "Connectors & Custom OpenAPI",
+    navLabel: "Connectors & OpenAPI",
+    group: "Platform",
+    description:
+      "Mount Personal, Team, and Project OAuth, PAT, and Custom OpenAPI connectors with declarative credential placements, AST code-mode, and inline approval resume.",
+    schemaType: "TechArticle",
+    keywords: ["connectors", "openapi", "oauth", "pat", "code-mode", "approvals", "elicitation", "oa-mcp"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# Connectors & Custom OpenAPI
+
+Connect external REST APIs and remote MCP servers across **Personal**, **Team**, and **Project** scopes without ever exposing raw tokens to models or sandboxes.
+
+## Scoped connector mounts
+
+Manage connected OAuth providers, Personal Access Tokens (such as GitHub PATs), and Custom OpenAPI connectors from **Settings → Connectors** or via REST:
+
+- \`GET /api/connectors/openapi\` — List persisted Custom OpenAPI connector summaries (non-secret).
+- \`POST /api/connectors/openapi\` — Compile an OpenAPI spec into typed tools with declarative credential placements and encrypted credentials.
+- \`PATCH /api/connectors/openapi/{mountId}\` — Update access mode, enabled flag, visibility, or display name.
+- \`DELETE /api/connectors/openapi/{mountId}\` — Remove a connector and wipe its encrypted credentials.
+
+## Progressive Gateway & AST code-mode
+
+Mounted connectors are automatically searchable and executable through \`POST ${o}/mcp/gateway\` and the \`oa-mcp\` CLI:
+
+\`\`\`sh
+oa-mcp search "issues" --limit 10 --json
+oa-mcp describe control-plane/list_projects --json
+\`\`\`
+
+## Resumable approvals & elicitations
+
+Write tools can pause execution for human approval or structured elicitation. Resume paused requests inline in chat or from the terminal:
+
+\`\`\`sh
+oa-mcp resume <REQUEST_ID> --approve --json
+oa-mcp resume <REQUEST_ID> --deny --reason "Wait for staging verification" --json
 \`\`\``
   },
   {
@@ -539,6 +612,131 @@ Hosted inference and cloud sandboxes draw from your prepaid credit balance. Ever
 ## Revoking a key
 
 Revoking a key takes effect immediately across all edge regions and returns \`401\` with an RFC 9457 Problem Details payload on subsequent calls.`
+  },
+  {
+    path: "/docs/cli",
+    mdPath: "/docs/cli.md",
+    title: "CLI Overview",
+    navLabel: "CLI Overview",
+    group: "CLI & SDKs",
+    description:
+      "Complete guide to OpenAgents CLIs and daemons: openagents, oa-desktop, oa-pro, oa-mcp, oa-chats, openagents-mcp, openagents-host, and oa:slack.",
+    schemaType: "TechArticle",
+    keywords: ["cli", "openagents", "oa-desktop", "oa-pro", "oa-mcp", "oa-chats", "openagents-mcp", "install"],
+    layout: "docs",
+    bodyMarkdown: (o) => renderCliOverviewMarkdown(o)
+  },
+  {
+    path: "/docs/cli/openagents",
+    mdPath: "/docs/cli/openagents.md",
+    title: "openagents CLI",
+    navLabel: "openagents (native)",
+    group: "CLI & SDKs",
+    description:
+      "Auto-generated command reference for the native Coax openagents CLI (apps/cli/main.coax).",
+    schemaType: "TechArticle",
+    keywords: ["openagents", "cli", "coax", "rpc", "pylon", "earn", "dictate", "transcribe", "sdk"],
+    layout: "docs",
+    bodyMarkdown: (o) => renderOpenAgentsCliMarkdown(o)
+  },
+  {
+    path: "/docs/cli/oa-desktop",
+    mdPath: "/docs/cli/oa-desktop.md",
+    title: "oa-desktop CLI",
+    navLabel: "oa-desktop",
+    group: "CLI & SDKs",
+    description:
+      "Auto-generated reference for the standalone oa-desktop CLI: doctor, pair, hosts, exec, chats, worktree, and agent-q.",
+    schemaType: "TechArticle",
+    keywords: ["oa-desktop", "doctor", "pair", "hosts", "exec", "chats", "worktree", "agent-q"],
+    layout: "docs",
+    bodyMarkdown: (o) => renderOaDesktopCliMarkdown(o)
+  },
+  {
+    path: "/docs/cli/oa-pro",
+    mdPath: "/docs/cli/oa-pro.md",
+    title: "oa-pro CLI",
+    navLabel: "oa-pro",
+    group: "CLI & SDKs",
+    description:
+      "Auto-generated reference for the standalone oa-pro CLI: sdk generate, rsi, sync, arch, rpc, and docs.",
+    schemaType: "TechArticle",
+    keywords: ["oa-pro", "rsi", "sdk", "generate", "sync", "arch", "rpc"],
+    layout: "docs",
+    bodyMarkdown: (o) => renderOaProCliMarkdown(o)
+  },
+  {
+    path: "/docs/cli/oa-mcp",
+    mdPath: "/docs/cli/oa-mcp.md",
+    title: "oa-mcp CLI",
+    navLabel: "oa-mcp",
+    group: "CLI & SDKs",
+    description:
+      "Auto-generated reference for the standalone oa-mcp Progressive MCP Gateway CLI: search, describe, call, execute, resume, skills, and resource.",
+    schemaType: "TechArticle",
+    keywords: ["oa-mcp", "mcp", "gateway", "search", "describe", "call", "execute", "resume"],
+    layout: "docs",
+    bodyMarkdown: (o) => renderOaMcpCliMarkdown(o)
+  },
+  {
+    path: "/docs/sdk",
+    mdPath: "/docs/sdk.md",
+    title: "Workspace SDK",
+    navLabel: "Workspace SDK (TS & Python)",
+    group: "CLI & SDKs",
+    description:
+      "Zero-dependency TypeScript and Python 3.11+ Workspace SDKs generated deterministically from /api/v1/catalog/export.",
+    schemaType: "TechArticle",
+    keywords: ["sdk", "workspace-sdk", "typescript", "python", "codegen", "catalog"],
+    layout: "docs",
+    bodyMarkdown: (o) => `# Workspace SDK (\`@openagentsinc/workspace-sdk\`)
+
+OpenAgents generates deterministic, zero-dependency **TypeScript** and **Python 3.11+** clients directly from \`GET ${o}/api/v1/catalog/export\` so SDK methods stay 100% synchronized with the Workspace Action Bus.
+
+## Generate or check freshness
+
+\`\`\`sh
+oa-pro sdk generate --lang ts --origin ${o} --out ./sdk/ts
+oa-pro sdk generate --lang py --origin ${o} --out ./sdk/py
+oa-pro sdk generate --lang ts --origin ${o} --out ./sdk/ts --check
+\`\`\`
+
+In the monorepo, \`pnpm --dir apps/web generate:sdk\` regenerates \`packages/workspace-sdk/Generated/{ts,py,catalog.json}\` and \`pnpm --dir apps/web check:sdk\` fails closed on any catalog drift.
+
+## TypeScript usage
+
+\`\`\`ts
+import { createWorkspaceClient } from "@openagentsinc/workspace-sdk"
+
+const sdk = createWorkspaceClient({
+  origin: "${o}",
+  token: process.env.OPENAGENTS_TOKEN!,
+  scope: "project",
+  scopeId: process.env.OA_PROJECT_ID!
+})
+
+const facts = await sdk.memory.listFacts({})
+console.log(facts)
+\`\`\`
+
+## Python 3.11+ usage
+
+\`\`\`python
+from workspace_client import WorkspaceClient
+import os
+
+sdk = WorkspaceClient(
+    origin="${o}",
+    token=os.environ["OPENAGENTS_TOKEN"],
+    scope="project",
+    scope_id=os.environ["OA_PROJECT_ID"],
+)
+
+facts = sdk.memory.list_facts({})
+print(facts)
+\`\`\`
+
+Browse all generated actions on the [Workspace Action Bus](${o}/docs/api/actions) reference page.`
   },
   {
     path: "/docs/desktop",

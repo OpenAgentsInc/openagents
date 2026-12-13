@@ -1,0 +1,2469 @@
+{
+  "actionCount": 315,
+  "namespaceCount": 64,
+  "namespaces": [
+    {
+      "name": "openagents.access_request",
+      "count": 7
+    },
+    {
+      "name": "openagents.actions",
+      "count": 1
+    },
+    {
+      "name": "openagents.agent_session",
+      "count": 10
+    },
+    {
+      "name": "openagents.approval_profile",
+      "count": 3
+    },
+    {
+      "name": "openagents.arch",
+      "count": 3
+    },
+    {
+      "name": "openagents.billing",
+      "count": 3
+    },
+    {
+      "name": "openagents.briefings",
+      "count": 5
+    },
+    {
+      "name": "openagents.browser",
+      "count": 13
+    },
+    {
+      "name": "openagents.calendar",
+      "count": 2
+    },
+    {
+      "name": "openagents.capabilities",
+      "count": 6
+    },
+    {
+      "name": "openagents.connection",
+      "count": 6
+    },
+    {
+      "name": "openagents.connectors",
+      "count": 7
+    },
+    {
+      "name": "openagents.context",
+      "count": 1
+    },
+    {
+      "name": "openagents.conversations",
+      "count": 5
+    },
+    {
+      "name": "openagents.credential",
+      "count": 4
+    },
+    {
+      "name": "openagents.database",
+      "count": 7
+    },
+    {
+      "name": "openagents.desktop",
+      "count": 3
+    },
+    {
+      "name": "openagents.docs",
+      "count": 6
+    },
+    {
+      "name": "openagents.dogfood",
+      "count": 13
+    },
+    {
+      "name": "openagents.drive",
+      "count": 9
+    },
+    {
+      "name": "openagents.egress_policy",
+      "count": 2
+    },
+    {
+      "name": "openagents.environment",
+      "count": 3
+    },
+    {
+      "name": "openagents.event",
+      "count": 3
+    },
+    {
+      "name": "openagents.file",
+      "count": 7
+    },
+    {
+      "name": "openagents.function",
+      "count": 10
+    },
+    {
+      "name": "openagents.governance",
+      "count": 1
+    },
+    {
+      "name": "openagents.guard",
+      "count": 3
+    },
+    {
+      "name": "openagents.interactions",
+      "count": 4
+    },
+    {
+      "name": "openagents.kb",
+      "count": 1
+    },
+    {
+      "name": "openagents.library",
+      "count": 4
+    },
+    {
+      "name": "openagents.local_model",
+      "count": 4
+    },
+    {
+      "name": "openagents.machine",
+      "count": 13
+    },
+    {
+      "name": "openagents.machine_image",
+      "count": 2
+    },
+    {
+      "name": "openagents.mail",
+      "count": 4
+    },
+    {
+      "name": "openagents.memory",
+      "count": 7
+    },
+    {
+      "name": "openagents.model",
+      "count": 1
+    },
+    {
+      "name": "openagents.notes",
+      "count": 3
+    },
+    {
+      "name": "openagents.policy",
+      "count": 5
+    },
+    {
+      "name": "openagents.preview",
+      "count": 9
+    },
+    {
+      "name": "openagents.project",
+      "count": 4
+    },
+    {
+      "name": "openagents.projects",
+      "count": 5
+    },
+    {
+      "name": "openagents.prs",
+      "count": 3
+    },
+    {
+      "name": "openagents.reader",
+      "count": 1
+    },
+    {
+      "name": "openagents.routines",
+      "count": 5
+    },
+    {
+      "name": "openagents.rsi",
+      "count": 15
+    },
+    {
+      "name": "openagents.rsi_chat",
+      "count": 6
+    },
+    {
+      "name": "openagents.runtimes",
+      "count": 12
+    },
+    {
+      "name": "openagents.schedule",
+      "count": 6
+    },
+    {
+      "name": "openagents.scheduler",
+      "count": 1
+    },
+    {
+      "name": "openagents.service_account",
+      "count": 3
+    },
+    {
+      "name": "openagents.settings",
+      "count": 2
+    },
+    {
+      "name": "openagents.skill",
+      "count": 3
+    },
+    {
+      "name": "openagents.subscription",
+      "count": 3
+    },
+    {
+      "name": "openagents.surfaces",
+      "count": 1
+    },
+    {
+      "name": "openagents.surgery",
+      "count": 7
+    },
+    {
+      "name": "openagents.tag",
+      "count": 7
+    },
+    {
+      "name": "openagents.team",
+      "count": 4
+    },
+    {
+      "name": "openagents.telemetry",
+      "count": 2
+    },
+    {
+      "name": "openagents.threads",
+      "count": 5
+    },
+    {
+      "name": "openagents.web",
+      "count": 2
+    },
+    {
+      "name": "openagents.website",
+      "count": 8
+    },
+    {
+      "name": "openagents.work",
+      "count": 2
+    },
+    {
+      "name": "openagents.workflow",
+      "count": 7
+    },
+    {
+      "name": "openagents.workspace",
+      "count": 1
+    }
+  ],
+  "actions": [
+    {
+      "name": "openagents.access_request.cancel",
+      "namespace": "openagents.access_request",
+      "version": 1,
+      "effect": "manage",
+      "description": "Cancel an unconsumed access request made by this credential."
+    },
+    {
+      "name": "openagents.access_request.create",
+      "namespace": "openagents.access_request",
+      "version": 1,
+      "effect": "use",
+      "description": "Create pending access requests for an `evaluation_id` from 403 approval_required."
+    },
+    {
+      "name": "openagents.access_request.decide",
+      "namespace": "openagents.access_request",
+      "version": 1,
+      "effect": "use",
+      "description": "Approve or deny a pending k-of-n access request (canonical alias of openagents.access_request.review)."
+    },
+    {
+      "name": "openagents.access_request.get",
+      "namespace": "openagents.access_request",
+      "version": 1,
+      "effect": "view",
+      "description": "Read the state of an access request."
+    },
+    {
+      "name": "openagents.access_request.list",
+      "namespace": "openagents.access_request",
+      "version": 1,
+      "effect": "view",
+      "description": "List k-of-n access requests visible to the caller (as requester or eligible reviewer) with review/resume eligibility."
+    },
+    {
+      "name": "openagents.access_request.resume",
+      "namespace": "openagents.access_request",
+      "version": 1,
+      "effect": "use",
+      "description": "Consume all approved access requests for a saved evaluation once and execute the original operation with fresh live authorization."
+    },
+    {
+      "name": "openagents.access_request.review",
+      "namespace": "openagents.access_request",
+      "version": 1,
+      "effect": "use",
+      "description": "Cast an immutable approve or deny vote on a pending access request."
+    },
+    {
+      "name": "openagents.actions.invoke",
+      "namespace": "openagents.actions",
+      "version": 1,
+      "effect": "use",
+      "description": "Invoke any versioned `openagents.<domain>.<verb>` workspace action (governance, credentials, approvals, events, workflows, cutoffs, tags) under the caller's live boundaries."
+    },
+    {
+      "name": "openagents.agent_session.create",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "write",
+      "description": "Create a workspace-scoped cloud agent session with optional protected holdout visibility and system tags."
+    },
+    {
+      "name": "openagents.agent_session.fork",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "write",
+      "description": "Branch an agent session cleanly at an exact reply_seq (or turn_id/message_id) up to depth 64 without mutating parent turns."
+    },
+    {
+      "name": "openagents.agent_session.get",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect hydrated metadata, waiting queue revision, fork lineage, and USD spend for an agent session."
+    },
+    {
+      "name": "openagents.agent_session.history",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "read",
+      "description": "Paginate agent session history bounded to <= 768 KiB per page with exact omitted_updates accounting."
+    },
+    {
+      "name": "openagents.agent_session.list",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "view",
+      "description": "List workspace agent sessions with view/read row redaction and protected holdout filtering."
+    },
+    {
+      "name": "openagents.agent_session.send",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "use",
+      "description": "Dispatch an idempotent turn or live steer instruction to an agent session with USD credit and spend-cutoff preflight."
+    },
+    {
+      "name": "openagents.agent_session.waiting_enqueue",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "write",
+      "description": "Enqueue a message into up_now or up_next with optional expected_waiting_revision CAS fencing."
+    },
+    {
+      "name": "openagents.agent_session.waiting_list",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "read",
+      "description": "Read the two-lane waiting queue (up_now and up_next) and current CAS waiting_revision for an agent session."
+    },
+    {
+      "name": "openagents.agent_session.waiting_move",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "write",
+      "description": "Move or reorder a waiting queue item across up_now/up_next fenced by expected_waiting_revision (409 revision_conflict on mismatch)."
+    },
+    {
+      "name": "openagents.agent_session.waiting_remove",
+      "namespace": "openagents.agent_session",
+      "version": 1,
+      "effect": "write",
+      "description": "Remove a waiting queue item fenced by expected_waiting_revision (409 revision_conflict on stale revision)."
+    },
+    {
+      "name": "openagents.approval_profile.create",
+      "namespace": "openagents.approval_profile",
+      "version": 1,
+      "effect": "grant",
+      "description": "Create a k-of-n reviewer approval profile gating matching actions."
+    },
+    {
+      "name": "openagents.approval_profile.delete",
+      "namespace": "openagents.approval_profile",
+      "version": 1,
+      "effect": "grant",
+      "description": "Delete an approval profile with CAS expected_revision."
+    },
+    {
+      "name": "openagents.approval_profile.list",
+      "namespace": "openagents.approval_profile",
+      "version": 1,
+      "effect": "read",
+      "description": "List approval profiles in a workspace scope."
+    },
+    {
+      "name": "openagents.arch.describe",
+      "namespace": "openagents.arch",
+      "version": 1,
+      "effect": "read",
+      "description": "Introspect live workspace resources, subscriptions, p95 latency histograms, and USD tag spend into a topological ArchitectureGraph."
+    },
+    {
+      "name": "openagents.arch.publish_blueprint",
+      "namespace": "openagents.arch",
+      "version": 1,
+      "effect": "manage",
+      "description": "Sanitize and publish a leak-gated architecture schematic SVG + 'Copy prompt for OpenAgents' starter sheet to /sites/<atlas>/ext/<system>."
+    },
+    {
+      "name": "openagents.arch.render_svg",
+      "namespace": "openagents.arch",
+      "version": 1,
+      "effect": "read",
+      "description": "Render a byte-deterministic Darklit orthogonal schematic SVG (>= 16px box gutters) from a live or inline ArchitectureGraph."
+    },
+    {
+      "name": "openagents.billing.record_tag_usage",
+      "namespace": "openagents.billing",
+      "version": 1,
+      "effect": "write",
+      "description": "Record metered USD microdollar usage against a workspace system tag."
+    },
+    {
+      "name": "openagents.billing.summarize_tag_usage",
+      "namespace": "openagents.billing",
+      "version": 1,
+      "effect": "read",
+      "description": "Summarize USD credit balance and period USD spend for one or all tags in a workspace scope."
+    },
+    {
+      "name": "openagents.billing.sync_credit_balance",
+      "namespace": "openagents.billing",
+      "version": 1,
+      "effect": "write",
+      "description": "Synchronize USD credit balance for a workspace scope and emit reactive `billing.credit_low`, `billing.credit_exhausted`, or `billing.credit_topped_up` events."
+    },
+    {
+      "name": "openagents.briefings.list_sources",
+      "namespace": "openagents.briefings",
+      "version": 1,
+      "effect": "view",
+      "description": "List all configured daily briefing feed subscriptions, watched interest topics, and muted topics for the current account."
+    },
+    {
+      "name": "openagents.briefings.mark_read",
+      "namespace": "openagents.briefings",
+      "version": 1,
+      "effect": "use",
+      "description": "Update a daily briefing item's status (defaults to 'read'; also supports 'saved', 'muted', or 'unread') and records seen state in the Memory Ledger."
+    },
+    {
+      "name": "openagents.briefings.mute",
+      "namespace": "openagents.briefings",
+      "version": 1,
+      "effect": "use",
+      "description": "Mute a topic across briefing subscriptions (or one specific subscription_id), persisting it in the user's provenance memory ledger and muting matching unread cards."
+    },
+    {
+      "name": "openagents.briefings.run_now",
+      "namespace": "openagents.briefings",
+      "version": 1,
+      "effect": "use",
+      "description": "Run signal-over-slop daily briefings now: fetches enabled public HTTPS feeds, scores entries against watched/muted topics, drops slop and previously seen items via MemoryLedgerStore, persists high-signal items idempotently, and pushes mobile alerts for top drops."
+    },
+    {
+      "name": "openagents.briefings.subscribe",
+      "namespace": "openagents.briefings",
+      "version": 1,
+      "effect": "use",
+      "description": "Subscribe a public HTTPS RSS, Atom, arXiv, Hacker News, web, or email digest source for signal-over-slop daily briefings. Enforces strict SSRF validation (blocks private/loopback/metadata hosts)."
+    },
+    {
+      "name": "openagents.browser.acquire_lease",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "use",
+      "description": "Acquire or renew a single-writer profile lease (5,000..900,000 ms) on a browser session (`409 profile_in_use` on conflict)."
+    },
+    {
+      "name": "openagents.browser.act",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "manage",
+      "description": "Perform a policy-classified action inside an active authenticated browser session. Read actions (navigate_granted, scroll, screenshot, extract_dom) run immediately; ANY state-changing write action (click_submit, type_sensitive, fill_form, form_submit, submit, http_mutation, mutate, send, delete, purchase, download, cross_origin_nav) pauses with status='approval_required' and an ApprovalCard payload unless a valid single-use approval_token is provided."
+    },
+    {
+      "name": "openagents.browser.batch",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "use",
+      "description": "Execute 1..50 ordered browser steps over eN snapshot refs under single-writer lease fencing, halting before unapproved writes."
+    },
+    {
+      "name": "openagents.browser.list_recipes",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "view",
+      "description": "List recorded zero-LLM browser recipes and active single-writer profile lease status in a workspace scope."
+    },
+    {
+      "name": "openagents.browser.navigate",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "use",
+      "description": "Navigate an active authenticated browser session to an explicit user-granted public https:// URL. Strictly blocks loopback, RFC1918 private IPs, IPv6 ULA, cloud metadata, non-HTTPS schemes, and ungranted origins. Cross-origin navigation within granted origins requires ApprovalCard confirmation."
+    },
+    {
+      "name": "openagents.browser.open_signin",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "manage",
+      "description": "Open a zero-password authenticated cloud/desktop BrowserSignInCard for an external HTTPS origin."
+    },
+    {
+      "name": "openagents.browser.pending_approvals",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "view",
+      "description": "List paused browser batch ApprovalCards awaiting human approval in the current scope."
+    },
+    {
+      "name": "openagents.browser.record_recipe",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "write",
+      "description": "Persist a deterministic browser step sequence and DOM landmark invariants for $0.00 zero-LLM scheduled replay."
+    },
+    {
+      "name": "openagents.browser.release_lease",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "use",
+      "description": "Release an active single-writer browser profile lease."
+    },
+    {
+      "name": "openagents.browser.replay_recipe",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "use",
+      "description": "Execute a stored browser recipe at zero LLM token cost, returning 422 dom_drift_detected and emitting browser.dom_drift on DOM drift."
+    },
+    {
+      "name": "openagents.browser.resolve_approval",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "use",
+      "description": "Approve or deny a paused browser ApprovalCard and optionally auto-resume the paused browser.batch with the minted single-use approval_token."
+    },
+    {
+      "name": "openagents.browser.revoke_session",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "manage",
+      "description": "Permanently revoke an authenticated browser session, wiping encrypted cookies and active profile leases."
+    },
+    {
+      "name": "openagents.browser.sessions_list",
+      "namespace": "openagents.browser",
+      "version": 1,
+      "effect": "view",
+      "description": "List non-secret authenticated browser session metadata (zero cookies, passwords, or ciphertexts)."
+    },
+    {
+      "name": "openagents.calendar.create_event",
+      "namespace": "openagents.calendar",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a calendar event on the user's connected Google Workspace Calendar. Approval-gated: without a valid single-use `approval_token`, returns status='approval_required' and an approvalId without mutating the calendar."
+    },
+    {
+      "name": "openagents.calendar.list_events",
+      "namespace": "openagents.calendar",
+      "version": 1,
+      "effect": "view",
+      "description": "List upcoming or time-bounded calendar events from the user's connected Google Workspace Calendar."
+    },
+    {
+      "name": "openagents.capabilities.draft",
+      "namespace": "openagents.capabilities",
+      "version": 1,
+      "effect": "create",
+      "description": "Draft a new test-time capability definition and eval suite (status='draft', not yet executable operationally). Declares independent NIP-CAP effects (reads, writes, network, process, delegates)."
+    },
+    {
+      "name": "openagents.capabilities.export_manifest",
+      "namespace": "openagents.capabilities",
+      "version": 1,
+      "effect": "read",
+      "description": "Export an inspectable, SHA-256-digested signed NIP-EXT manifest (openagents.nip-ext.manifest.v1) for an evaluated capability, scrubbed of all local credentials and machine paths."
+    },
+    {
+      "name": "openagents.capabilities.list",
+      "namespace": "openagents.capabilities",
+      "version": 1,
+      "effect": "view",
+      "description": "List drafted, evaluated, admitted, and revoked test-time capabilities for the authenticated account along with latest eval results and active NIP-CAP operational grants."
+    },
+    {
+      "name": "openagents.capabilities.request_admission",
+      "namespace": "openagents.capabilities",
+      "version": 1,
+      "effect": "use",
+      "description": "Request explicit user operational admission for a capability that has passed its evaluation suite. Returns a structured CapabilityAdmissionRequest for the CapabilityAdmissionCard UI; NEVER grants operational authority without user approval."
+    },
+    {
+      "name": "openagents.capabilities.revoke",
+      "namespace": "openagents.capabilities",
+      "version": 1,
+      "effect": "manage",
+      "description": "Immediately revoke active operational NIP-CAP grants for a test-time capability so subsequent executions are blocked."
+    },
+    {
+      "name": "openagents.capabilities.run_evals",
+      "namespace": "openagents.capabilities",
+      "version": 1,
+      "effect": "use",
+      "description": "Execute a capability's eval suite inside an isolated deterministic sandbox under a bounded NIP-CAP evaluation grant (zero operational writes, process execution, or network mutations)."
+    },
+    {
+      "name": "openagents.connection.mcp.call_tool",
+      "namespace": "openagents.connection",
+      "version": 1,
+      "effect": "read",
+      "description": "Invoke a remote MCP tool through sealed host credentials with pre-send inputSchema validation, post-receive outputSchema validation, and dynamic read/use/manage effect enforcement."
+    },
+    {
+      "name": "openagents.connection.mcp.delete",
+      "namespace": "openagents.connection",
+      "version": 1,
+      "effect": "manage",
+      "description": "Revoke a workspace MCP connection and permanently wipe its encrypted credentials in McpCredentialVault."
+    },
+    {
+      "name": "openagents.connection.mcp.get",
+      "namespace": "openagents.connection",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect non-secret configuration, circuit-breaker health, and tags for a workspace MCP connection."
+    },
+    {
+      "name": "openagents.connection.mcp.list",
+      "namespace": "openagents.connection",
+      "version": 1,
+      "effect": "view",
+      "description": "List non-secret metadata for workspace MCP connections with view/read redaction and protected holdout filtering."
+    },
+    {
+      "name": "openagents.connection.mcp.list_tools",
+      "namespace": "openagents.connection",
+      "version": 1,
+      "effect": "read",
+      "description": "Discover cached or live MCP tools and SEP-2640 skills exposed by a sealed remote MCP connection."
+    },
+    {
+      "name": "openagents.connection.mcp.register",
+      "namespace": "openagents.connection",
+      "version": 1,
+      "effect": "manage",
+      "description": "Register or update a sealed remote MCP server connection backed by McpCredentialVault without exposing upstream credentials."
+    },
+    {
+      "name": "openagents.connectors.browse_oauth_resources",
+      "namespace": "openagents.connectors",
+      "version": 1,
+      "effect": "read",
+      "description": "Browse folders and Shared Drives on a connected Google Drive account to pick a rootFolderId to mount on a team or project."
+    },
+    {
+      "name": "openagents.connectors.call_tool",
+      "namespace": "openagents.connectors",
+      "version": 1,
+      "effect": "use",
+      "description": "Invoke a tool on one of a project's mounted MCP connectors via the encrypted OpenAgents MCP Gateway (accepts `connector_id` + `tool_name` or `qualified_name` = `connectorId__toolName`)."
+    },
+    {
+      "name": "openagents.connectors.list",
+      "namespace": "openagents.connectors",
+      "version": 1,
+      "effect": "view",
+      "description": "List MCP connectors mounted on a project (with circuit-breaker health from the MCP Gateway) plus workspace catalog connector toggles."
+    },
+    {
+      "name": "openagents.connectors.list_oauth_connections",
+      "namespace": "openagents.connectors",
+      "version": 1,
+      "effect": "view",
+      "description": "List non-secret metadata for connected third-party OAuth accounts (Google Drive, Google Workspace, Slack, Notion, etc.) owned by the caller or a team/project."
+    },
+    {
+      "name": "openagents.connectors.list_tools",
+      "namespace": "openagents.connectors",
+      "version": 1,
+      "effect": "view",
+      "description": "Discover live tools across a project's enabled MCP connectors (supports deferred search via `query`, per-connector filter, and cache refresh)."
+    },
+    {
+      "name": "openagents.connectors.mount_scoped",
+      "namespace": "openagents.connectors",
+      "version": 1,
+      "effect": "use",
+      "description": "Mount a specific Google Drive folder (or other third-party resource) to an account, team (inherited by all projects in that team), or project with explicit visibility (private/team/public) and access_mode (read_write default; read_only required for public)."
+    },
+    {
+      "name": "openagents.connectors.start_oauth",
+      "namespace": "openagents.connectors",
+      "version": 1,
+      "effect": "use",
+      "description": "Generate an inline Darklit ActionCard payload to start OAuth authorization for a connector without ever exposing secrets or tokens."
+    },
+    {
+      "name": "openagents.context.select",
+      "namespace": "openagents.context",
+      "version": 1,
+      "effect": "read",
+      "description": "Run ACL-before-rank hybrid BM25 + vector context selection across personal user memory, project specs/library, and team knowledge, returning ranked chunks and an EvidenceGraph (supersedes / contradicts)."
+    },
+    {
+      "name": "openagents.conversations.create",
+      "namespace": "openagents.conversations",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a new OpenAgents Cloud or Team conversation with optional team_id, project_id, and private/people/team visibility."
+    },
+    {
+      "name": "openagents.conversations.get",
+      "namespace": "openagents.conversations",
+      "version": 1,
+      "effect": "read",
+      "description": "Fetch a conversation's metadata, active turn status, and recent persisted events/messages."
+    },
+    {
+      "name": "openagents.conversations.list",
+      "namespace": "openagents.conversations",
+      "version": 1,
+      "effect": "view",
+      "description": "List conversations on OpenAgents (https://openagents.com) for the authenticated account or an authorized Team/Project."
+    },
+    {
+      "name": "openagents.conversations.send_message",
+      "namespace": "openagents.conversations",
+      "version": 1,
+      "effect": "use",
+      "description": "Send a prompt/message to an OpenAgents Cloud conversation (creates a new conversation if conversation_id is omitted). Returns a durable taskId compatible with tasks/get, tasks/update, and tasks/cancel, or waits when wait=true."
+    },
+    {
+      "name": "openagents.conversations.steer_or_stop",
+      "namespace": "openagents.conversations",
+      "version": 1,
+      "effect": "use",
+      "description": "Steer a currently running OpenAgents session with follow-up guidance, or stop/cancel it."
+    },
+    {
+      "name": "openagents.credential.create",
+      "namespace": "openagents.credential",
+      "version": 1,
+      "effect": "grant",
+      "description": "Mint an accountless boundary-scoped collaborator key or <=300s workload credential (`oa_collab1.<id>.<secret>`, stored as SHA-256 hash only)."
+    },
+    {
+      "name": "openagents.credential.list",
+      "namespace": "openagents.credential",
+      "version": 1,
+      "effect": "read",
+      "description": "List non-secret metadata for scoped credentials in a workspace."
+    },
+    {
+      "name": "openagents.credential.revoke",
+      "namespace": "openagents.credential",
+      "version": 1,
+      "effect": "grant",
+      "description": "Revoke a scoped credential immediately."
+    },
+    {
+      "name": "openagents.credential.rotate",
+      "namespace": "openagents.credential",
+      "version": 1,
+      "effect": "grant",
+      "description": "Rotate a scoped credential's secret in place (CAS expected_revision)."
+    },
+    {
+      "name": "openagents.database.create",
+      "namespace": "openagents.database",
+      "version": 1,
+      "effect": "create",
+      "description": "Create an isolated workspace relational SQL database with zero exposed connection strings."
+    },
+    {
+      "name": "openagents.database.delete",
+      "namespace": "openagents.database",
+      "version": 1,
+      "effect": "manage",
+      "description": "Delete a workspace SQL database with CAS expected_schema_version."
+    },
+    {
+      "name": "openagents.database.describe",
+      "namespace": "openagents.database",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect user tables, columns, indexes, and applied schema migrations for a workspace SQL database."
+    },
+    {
+      "name": "openagents.database.execute",
+      "namespace": "openagents.database",
+      "version": 1,
+      "effect": "use",
+      "description": "Atomically execute 1..100 parameterized DML statements (INSERT/UPDATE/DELETE) inside a single transaction (`ROLLBACK` on any failure)."
+    },
+    {
+      "name": "openagents.database.list",
+      "namespace": "openagents.database",
+      "version": 1,
+      "effect": "view",
+      "description": "List workspace SQL databases in a scope (zero connection strings or host paths)."
+    },
+    {
+      "name": "openagents.database.migrate",
+      "namespace": "openagents.database",
+      "version": 1,
+      "effect": "manage",
+      "description": "Apply an atomic, CAS-fenced schema migration (`expected_schema_version`) recorded in `_oa_migrations`."
+    },
+    {
+      "name": "openagents.database.query",
+      "namespace": "openagents.database",
+      "version": 1,
+      "effect": "read",
+      "description": "Execute a single read-only SELECT / WITH-SELECT / EXPLAIN query (`SQLITE_OPEN_READONLY`, `<= 5,000` rows)."
+    },
+    {
+      "name": "openagents.desktop.exec",
+      "namespace": "openagents.desktop",
+      "version": 1,
+      "effect": "manage",
+      "description": "Delegate a scoped shell command directly to a connected desktop host inside an admitted NIP-WS workspace root."
+    },
+    {
+      "name": "openagents.desktop.list_hosts",
+      "namespace": "openagents.desktop",
+      "version": 1,
+      "effect": "view",
+      "description": "List connected personal computers (Mac, Linux/NixOS desktops, GPU workstations), online status, active NIP-HOST grants, and admitted NIP-WS workspace roots."
+    },
+    {
+      "name": "openagents.desktop.revoke_host",
+      "namespace": "openagents.desktop",
+      "version": 1,
+      "effect": "manage",
+      "description": "Immediately revoke active NIP-HOST grants on a connected desktop host and bump its revocation epoch."
+    },
+    {
+      "name": "openagents.docs.catalog_read",
+      "namespace": "openagents.docs",
+      "version": 1,
+      "effect": "view",
+      "description": "Self-serve OpenAgents programmable workspace documentation (`openagents-docs:///index.md`) or search guides and published action contracts (`query`)."
+    },
+    {
+      "name": "openagents.docs.create",
+      "namespace": "openagents.docs",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a living collaborative team doc (optionally seeded with Markdown or ProseMirror JSON). Returns the docId and shareable docUrl so the user can open and co-edit it immediately."
+    },
+    {
+      "name": "openagents.docs.edit",
+      "namespace": "openagents.docs",
+      "version": 1,
+      "effect": "write",
+      "description": "Apply a non-locking live edit to an existing team doc using Markdown or ProseMirror JSON. Computes minimal ProseMirror steps against the authoritative snapshot with agent attribution so concurrent human editors keep typing without losing work. Strictly enforces the invoking user's write permissions."
+    },
+    {
+      "name": "openagents.docs.get",
+      "namespace": "openagents.docs",
+      "version": 1,
+      "effect": "read",
+      "description": "Read a team doc by docId, returning its title, access settings, version, write permission, images, Markdown representation, and canonical ProseMirror docJson."
+    },
+    {
+      "name": "openagents.docs.list",
+      "namespace": "openagents.docs",
+      "version": 1,
+      "effect": "view",
+      "description": "List all non-archived team docs visible to the signed-in user in a team, newest change first."
+    },
+    {
+      "name": "openagents.docs.update",
+      "namespace": "openagents.docs",
+      "version": 1,
+      "effect": "manage",
+      "description": "Update a team doc's metadata: rename title, switch access between 'team' and 'people', update listed memberAccountIds, or archive/unarchive the doc."
+    },
+    {
+      "name": "openagents.dogfood.bootstrap_systems",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "manage",
+      "description": "Idempotently bootstrap System A (`sys:release-refinery` Two-Hop Change & Release Refinery) and System B (`sys:docs-maintainer` Deploy-Triggered Books & Docs Maintainer) in a workspace scope."
+    },
+    {
+      "name": "openagents.dogfood.docs_preflight_and_sync",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Run the Deploy-Triggered Repository Books & Docs Maintainer: zero-LLM tree-hash preflight (`0` tokens when unchanged), lease-fenced `/workspace/docs/...` updates on clean drift, or `InteractionService` maintainer `[ASK]` escalation on ambiguity."
+    },
+    {
+      "name": "openagents.dogfood.refinery_merge_hop",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "manage",
+      "description": "Execute Hop 2 of the Two-Hop Refinery: `#authority` spec-hash check, independent-reviewer gate, unprivileged Hop-1 receipt verification, and post-deploy 24-bin telemetry verdict."
+    },
+    {
+      "name": "openagents.dogfood.refinery_review",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Record an independent reviewer verdict (`approved: boolean`) on a Refinery candidate change."
+    },
+    {
+      "name": "openagents.dogfood.refinery_submit",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Submit a SHA-256 spec-pinned candidate change to the Two-Hop Release Refinery."
+    },
+    {
+      "name": "openagents.dogfood.refinery_verify_hop",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Execute Hop 1 of the Two-Hop Refinery inside the unprivileged verification machine (`0` push secrets)."
+    },
+    {
+      "name": "openagents.dogfood.reliability_bootstrap",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "manage",
+      "description": "Provision the tagged (`system:fleet-reliability`) Fleet, Pylon & ATIF-v1.8 Reliability Triage SQL database, 15m/7:30am RRULE schedules, events, USD spend guard, and status site."
+    },
+    {
+      "name": "openagents.dogfood.reliability_probe_fleet",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Classify fleet/machine/Pylon heartbeats via #authority policy, quarantine unhealthy nodes with runbook notes, and emit cooldown-deduplicated escalations."
+    },
+    {
+      "name": "openagents.dogfood.reliability_record_atif",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Record a daily USD-only ATIF-v1.8 transcript-friction summary against the 7-day SQL baseline, fire regression alerts, and update /sites/<slug>/scorecard."
+    },
+    {
+      "name": "openagents.dogfood.support_bootstrap",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "manage",
+      "description": "Provision the tagged (`system:support-ops`) Support Ops SQL database, versioned /workspace/docs/SUPPORT_PLAYBOOK.md, Monday 9:00am schedule, and USD spend guard."
+    },
+    {
+      "name": "openagents.dogfood.support_distill_playbook",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Distill newly verified resolved support threads into /workspace/docs/SUPPORT_PLAYBOOK.md under single-writer file lease and expected_revision CAS."
+    },
+    {
+      "name": "openagents.dogfood.support_ingest_thread",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "use",
+      "description": "Ingest an inbound support message with idempotent (source, external_event_id) dedupe, kb.search playbook lookup, model.decide clustering, and confidence/sensitivity escalation."
+    },
+    {
+      "name": "openagents.dogfood.support_resolve_thread",
+      "namespace": "openagents.dogfood",
+      "version": 1,
+      "effect": "write",
+      "description": "Record a verified human/agent support resolution in SQL so Monday playbook distillation compounds it into /workspace/docs/SUPPORT_PLAYBOOK.md."
+    },
+    {
+      "name": "openagents.drive.create_folder",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a subfolder inside a read-write Google Drive mount."
+    },
+    {
+      "name": "openagents.drive.create_or_update_file",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "create",
+      "description": "Create or update a file inside a read-write Google Drive mount and immediately refresh the synced library mirror."
+    },
+    {
+      "name": "openagents.drive.get_file_metadata",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "read",
+      "description": "Fetch metadata for a Google Drive file inside a mounted folder."
+    },
+    {
+      "name": "openagents.drive.list_files",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "view",
+      "description": "List files and subfolders inside a mounted Google Drive folder (enforces server-side folder jail)."
+    },
+    {
+      "name": "openagents.drive.list_mounts",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "view",
+      "description": "List resolved Google Drive mounts available to a project (including mounts inherited from the project's team) or directly on a team/account."
+    },
+    {
+      "name": "openagents.drive.read_file",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "read",
+      "description": "Read or export a Google Drive file inside a mounted folder. Automatically exports Google Docs/Sheets/Slides to text AND extracts layout-accurate Unicode text + metadata from PDFs (including Chromium/Skia/Figma CID-keyed fonts) and Office documents (DOCX/XLSX/PPTX). Pass `pages` (e.g. \"1-5\") for PDF page ranges, or `include_raw_base64: true` (e.g. with `oa-mcp --save-file <path.pdf>`) to also retrieve raw binary bytes for visual inspection."
+    },
+    {
+      "name": "openagents.drive.search_files",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "view",
+      "description": "Search files by name or content strictly within a mounted Google Drive folder subtree."
+    },
+    {
+      "name": "openagents.drive.sync_now",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "use",
+      "description": "Run an immediate incremental Google Drive sync for a mount so Project Library mirrors the latest folder changes."
+    },
+    {
+      "name": "openagents.drive.trash_file",
+      "namespace": "openagents.drive",
+      "version": 1,
+      "effect": "manage",
+      "description": "Move a file inside a read-write Google Drive mount to Google Drive Trash (recoverable; never hard-deletes)."
+    },
+    {
+      "name": "openagents.egress_policy.list",
+      "namespace": "openagents.egress_policy",
+      "version": 1,
+      "effect": "read",
+      "description": "List non-secret `outbound_network_policies` rules in a workspace scope."
+    },
+    {
+      "name": "openagents.egress_policy.upsert",
+      "namespace": "openagents.egress_policy",
+      "version": 1,
+      "effect": "grant",
+      "description": "Configure an AES-256-GCM sealed `outbound_network_policies` rule injecting Authorization headers outside sandboxes for allowlisted HTTPS hosts."
+    },
+    {
+      "name": "openagents.environment.list",
+      "namespace": "openagents.environment",
+      "version": 1,
+      "effect": "read",
+      "description": "List available sandbox environments for the account or team."
+    },
+    {
+      "name": "openagents.environment.select",
+      "namespace": "openagents.environment",
+      "version": 1,
+      "effect": "manage",
+      "description": "Select the active default sandbox environment for new runs."
+    },
+    {
+      "name": "openagents.environment.upsert",
+      "namespace": "openagents.environment",
+      "version": 1,
+      "effect": "manage",
+      "description": "Create or update a sandbox environment definition."
+    },
+    {
+      "name": "openagents.event.create",
+      "namespace": "openagents.event",
+      "version": 1,
+      "effect": "create",
+      "description": "Define a versioned custom workspace event (`publisher.event`, optional `conversation_path`)."
+    },
+    {
+      "name": "openagents.event.dispatch",
+      "namespace": "openagents.event",
+      "version": 1,
+      "effect": "use",
+      "description": "Dispatch a <=64 KiB event occurrence with 30-day idempotency_key dedupe, waking matching subscriptions and resuming parked zero-compute `wait` workflow runs."
+    },
+    {
+      "name": "openagents.event.list",
+      "namespace": "openagents.event",
+      "version": 1,
+      "effect": "view",
+      "description": "List workspace event definitions."
+    },
+    {
+      "name": "openagents.file.acquire_lease",
+      "namespace": "openagents.file",
+      "version": 1,
+      "effect": "use",
+      "description": "Acquire a single-writer `version_lease` (`1..1,740s`) on a `/workspace`, `/shared`, or `/private/users/<id>` path."
+    },
+    {
+      "name": "openagents.file.list",
+      "namespace": "openagents.file",
+      "version": 1,
+      "effect": "view",
+      "description": "List ACL-visible files under `/workspace`, `/shared`, and the caller's `/private/users/<id>` folder."
+    },
+    {
+      "name": "openagents.file.read",
+      "namespace": "openagents.file",
+      "version": 1,
+      "effect": "read",
+      "description": "Read the latest or pinned version of a `/workspace`, `/shared`, or caller-owned `/private/users/<id>` file."
+    },
+    {
+      "name": "openagents.file.release_lease",
+      "namespace": "openagents.file",
+      "version": 1,
+      "effect": "use",
+      "description": "Release an active single-writer `version_lease`."
+    },
+    {
+      "name": "openagents.file.stat",
+      "namespace": "openagents.file",
+      "version": 1,
+      "effect": "view",
+      "description": "Inspect metadata and lease status for a knowledge tree file."
+    },
+    {
+      "name": "openagents.file.versions",
+      "namespace": "openagents.file",
+      "version": 1,
+      "effect": "read",
+      "description": "List immutable revision history and `{ function_id, run_id }` provenance for a knowledge file."
+    },
+    {
+      "name": "openagents.file.write",
+      "namespace": "openagents.file",
+      "version": 1,
+      "effect": "write",
+      "description": "Write an immutable versioned file under `/workspace`, `/shared`, or `/private/users/<id>` enforcing active `version_lease` holds and optional `{ function_id, run_id }` provenance."
+    },
+    {
+      "name": "openagents.function.activate",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "manage",
+      "description": "Activate a built/deployed immutable function revision."
+    },
+    {
+      "name": "openagents.function.build",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "write",
+      "description": "Build a content-addressed immutable revision from the staged function source and JSON Schema contract."
+    },
+    {
+      "name": "openagents.function.create",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a user-deployable serverless function (`nodejs24` | `python3`) with pinned non-transitive workload permissions."
+    },
+    {
+      "name": "openagents.function.deploy",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "manage",
+      "description": "Deploy a built immutable function revision (optionally activating immediately)."
+    },
+    {
+      "name": "openagents.function.get_run",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "read",
+      "description": "Get the status and validated output of a serverless function run."
+    },
+    {
+      "name": "openagents.function.invoke",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "use",
+      "description": "Invoke an active serverless function in `sync` (<= 60s) or `background` (<= 1,740s) mode under a non-transitive workload token."
+    },
+    {
+      "name": "openagents.function.list",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "view",
+      "description": "List serverless functions in a workspace scope."
+    },
+    {
+      "name": "openagents.function.logs",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "read",
+      "description": "Read scrubbed stdout and stderr logs (<= 64 KiB) for a serverless function run."
+    },
+    {
+      "name": "openagents.function.starter_template",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "view",
+      "description": "Return the canonical nodejs24 or python3 starter template dogfooding the generated OpenAgents Workspace SDK with OA_WORKLOAD_TOKEN and OA_API_ORIGIN."
+    },
+    {
+      "name": "openagents.function.upload_source",
+      "namespace": "openagents.function",
+      "version": 1,
+      "effect": "write",
+      "description": "Upload inline source code (<= 1 MiB) and JSON Schema input/output contracts for a serverless function."
+    },
+    {
+      "name": "openagents.governance.acp_consult",
+      "namespace": "openagents.governance",
+      "version": 1,
+      "effect": "use",
+      "description": "Consult a teammate's authorized agent context under DisclosurePolicy, returning grounded citations immediately or creating a 1-click disclosure_signoff Interaction."
+    },
+    {
+      "name": "openagents.guard.configure_cutoff",
+      "namespace": "openagents.guard",
+      "version": 1,
+      "effect": "manage",
+      "description": "Configure the zero-LLM 4-tripwire USD spend & failure cutoff guard for a tagged workspace system."
+    },
+    {
+      "name": "openagents.guard.evaluate_cutoff",
+      "namespace": "openagents.guard",
+      "version": 1,
+      "effect": "use",
+      "description": "Evaluate all 4 auto-recharge-safe USD cutoff tripwires + 70%/85% soft tiers, automatically pausing tagged subscriptions on hard trip."
+    },
+    {
+      "name": "openagents.guard.record_outcome",
+      "namespace": "openagents.guard",
+      "version": 1,
+      "effect": "write",
+      "description": "Record a lane run success or failure for the 3-strike failure-streak tripwire."
+    },
+    {
+      "name": "openagents.interactions.attention_inbox",
+      "namespace": "openagents.interactions",
+      "version": 1,
+      "effect": "read",
+      "description": "List cross-project open and reply-ready Interactions requiring the authenticated user's attention."
+    },
+    {
+      "name": "openagents.interactions.create",
+      "namespace": "openagents.interactions",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a durable Interaction ([ASK]) for a project session/thread and optionally dispatch a mobile-first [ASK] HTML email or Slack Block Kit digest with HMAC reply correlation."
+    },
+    {
+      "name": "openagents.interactions.list_project",
+      "namespace": "openagents.interactions",
+      "version": 1,
+      "effect": "view",
+      "description": "List project-scoped human-in-the-loop Interactions ([ASK] email/Slack digests, open decisions, and reply-ready responses)."
+    },
+    {
+      "name": "openagents.interactions.resolve",
+      "namespace": "openagents.interactions",
+      "version": 1,
+      "effect": "use",
+      "description": "Resolve an open or reply-ready project Interaction, lock the decision as a session constraint, and optionally resume the waiting session."
+    },
+    {
+      "name": "openagents.kb.search",
+      "namespace": "openagents.kb",
+      "version": 1,
+      "effect": "read",
+      "description": "Single-call ACL-before-rank search across `/workspace`, `/shared`, caller's `/private/users/<id>` files, and tagged workspace resources."
+    },
+    {
+      "name": "openagents.library.add",
+      "namespace": "openagents.library",
+      "version": 1,
+      "effect": "write",
+      "description": "Create or update an artifact or document in a project's Library."
+    },
+    {
+      "name": "openagents.library.comment",
+      "namespace": "openagents.library",
+      "version": 1,
+      "effect": "use",
+      "description": "Add a comment to a project Library artifact or upload."
+    },
+    {
+      "name": "openagents.library.delete",
+      "namespace": "openagents.library",
+      "version": 1,
+      "effect": "manage",
+      "description": "Delete an item from a project's Library."
+    },
+    {
+      "name": "openagents.library.list",
+      "namespace": "openagents.library",
+      "version": 1,
+      "effect": "view",
+      "description": "List documents, uploads, and agent artifacts stored in a project's Library."
+    },
+    {
+      "name": "openagents.local_model.download",
+      "namespace": "openagents.local_model",
+      "version": 1,
+      "effect": "manage",
+      "description": "Queue or start downloading a local model onto the active desktop host."
+    },
+    {
+      "name": "openagents.local_model.select",
+      "namespace": "openagents.local_model",
+      "version": 1,
+      "effect": "manage",
+      "description": "Select a local model as the active model for local inference."
+    },
+    {
+      "name": "openagents.local_model.sharing",
+      "namespace": "openagents.local_model",
+      "version": 1,
+      "effect": "manage",
+      "description": "Enable or disable sharing local GPU model inference across your paired devices / Tailscale network."
+    },
+    {
+      "name": "openagents.local_model.status",
+      "namespace": "openagents.local_model",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect local model runtime status, connected desktop hosts, downloaded models, and LAN/Tailscale sharing settings."
+    },
+    {
+      "name": "openagents.machine_image.import",
+      "namespace": "openagents.machine_image",
+      "version": 1,
+      "effect": "manage",
+      "description": "Import a sha256 digest-pinned base machine image into the workspace."
+    },
+    {
+      "name": "openagents.machine_image.list",
+      "namespace": "openagents.machine_image",
+      "version": 1,
+      "effect": "view",
+      "description": "List digest-pinned machine images imported in the scope."
+    },
+    {
+      "name": "openagents.machine.apply_patch",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "write",
+      "description": "Atomically apply a unified diff (`<= 512 KiB`) to machine workspace files, rolling back completely on any mismatch."
+    },
+    {
+      "name": "openagents.machine.create",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "manage",
+      "description": "Provision a hybrid workspace machine (`cloud_sandbox | byo_host | gpu_worker`) with `#authority` idle/max-run bounds."
+    },
+    {
+      "name": "openagents.machine.exec",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "use",
+      "description": "Execute a bounded command (`<= 120s`) in a sanitized machine workspace, auto-waking `auto_wake` machines and salvaging modified disk files on timeout."
+    },
+    {
+      "name": "openagents.machine.get",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect a workspace machine and its live Shutdown Dance status."
+    },
+    {
+      "name": "openagents.machine.get_salvage",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "read",
+      "description": "Retrieve a turn-timeout disk salvage bundle (`salvage_id` or latest on `machine`)."
+    },
+    {
+      "name": "openagents.machine.heartbeat",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "use",
+      "description": "Record or clear a `45s` `run.pid` slice heartbeat and return the `#authority` Shutdown Dance decision."
+    },
+    {
+      "name": "openagents.machine.list",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "view",
+      "description": "List hybrid machines in the workspace scope."
+    },
+    {
+      "name": "openagents.machine.list_files",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "read",
+      "description": "List confined workspace files inside a machine."
+    },
+    {
+      "name": "openagents.machine.read_bytes",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "read",
+      "description": "Read a confined file from a machine workspace (`<= 1 MiB`)."
+    },
+    {
+      "name": "openagents.machine.resume",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "use",
+      "description": "Resume a stopped workspace machine and reset its active run window."
+    },
+    {
+      "name": "openagents.machine.snapshot",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "manage",
+      "description": "Capture a content-addressed root/workspace snapshot (`sha256:...`) clonable by `openagents.machine.create`."
+    },
+    {
+      "name": "openagents.machine.stop",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "manage",
+      "description": "Stop a workspace machine, enforcing the `#authority` Shutdown Dance (`409 machine_busy` on active `run.pid` unless `force: true`)."
+    },
+    {
+      "name": "openagents.machine.write_bytes",
+      "namespace": "openagents.machine",
+      "version": 1,
+      "effect": "write",
+      "description": "Write UTF-8 text or base64 bytes to a confined path inside a machine workspace (`<= 1 MiB`)."
+    },
+    {
+      "name": "openagents.mail.create_draft",
+      "namespace": "openagents.mail",
+      "version": 1,
+      "effect": "create",
+      "description": "Create an email draft with status='pending_approval' for user review in DraftApprovalCard. NEVER sends email automatically and NEVER returns an approval token."
+    },
+    {
+      "name": "openagents.mail.list_inbox",
+      "namespace": "openagents.mail",
+      "version": 1,
+      "effect": "view",
+      "description": "List recent inbox messages from the user's connected Google Workspace (Gmail) account. Read-only; never leaks OAuth tokens."
+    },
+    {
+      "name": "openagents.mail.read_thread",
+      "namespace": "openagents.mail",
+      "version": 1,
+      "effect": "read",
+      "description": "Read the full email thread messages for a specific Gmail thread_id on the connected Google Workspace account."
+    },
+    {
+      "name": "openagents.mail.send_draft",
+      "namespace": "openagents.mail",
+      "version": 1,
+      "effect": "manage",
+      "description": "Send a pending email draft ONLY when presenting a valid, single-use user-approved confirmation token (`approval_token`) minted by DraftApprovalCard for that exact (accountId, draftId). Strictly fails closed without a valid token or on token replay."
+    },
+    {
+      "name": "openagents.memory.delete_fact",
+      "namespace": "openagents.memory",
+      "version": 1,
+      "effect": "manage",
+      "description": "Cryptographically forget/redact a fact key in the hash-chained Memory Ledger (#14172) while preserving verifiable SHA-256 chain integrity."
+    },
+    {
+      "name": "openagents.memory.get",
+      "namespace": "openagents.memory",
+      "version": 1,
+      "effect": "read",
+      "description": "Read a project's Markdown memory document (`memoryDoc`) and last-updated timestamp."
+    },
+    {
+      "name": "openagents.memory.list_facts",
+      "namespace": "openagents.memory",
+      "version": 1,
+      "effect": "view",
+      "description": "Search and rank active facts in the hash-chained Memory Ledger (#14172) across session, user, project, or team scopes, including any detected key conflicts."
+    },
+    {
+      "name": "openagents.memory.mutate_scoped",
+      "namespace": "openagents.memory",
+      "version": 1,
+      "effect": "use",
+      "description": "Remember, revise, or forget a hash-chained standing instruction across user, project, team, or session memory with secret scanning."
+    },
+    {
+      "name": "openagents.memory.update",
+      "namespace": "openagents.memory",
+      "version": 1,
+      "effect": "manage",
+      "description": "Replace or apply an incremental natural-language instruction (`mode: 'replace' | 'instruction'`) to a project's Markdown memory document."
+    },
+    {
+      "name": "openagents.memory.upsert_fact",
+      "namespace": "openagents.memory",
+      "version": 1,
+      "effect": "write",
+      "description": "Remember a new fact or revise an existing fact (when `reason` is 'correction', 'update', or 'resolve') in the hash-chained Memory Ledger (#14172). Enforces fail-closed secret scanning."
+    },
+    {
+      "name": "openagents.memory.verify_ledger",
+      "namespace": "openagents.memory",
+      "version": 1,
+      "effect": "read",
+      "description": "Verify the full SHA-256 hash chain, redaction commitments, and sequence integrity of a Memory Ledger scope (#14172)."
+    },
+    {
+      "name": "openagents.model.decide",
+      "namespace": "openagents.model",
+      "version": 1,
+      "effect": "use",
+      "description": "Evaluate 1..25 structured classification questions (`boolean | choice | score | box`) in a single calibrated pass with explicit per-question `refusal`."
+    },
+    {
+      "name": "openagents.notes.append",
+      "namespace": "openagents.notes",
+      "version": 1,
+      "effect": "write",
+      "description": "Append content to a connected workspace note. Approval-gated: without a valid single-use `approval_token`, returns status='approval_required' and an approvalId without mutating the note."
+    },
+    {
+      "name": "openagents.notes.read",
+      "namespace": "openagents.notes",
+      "version": 1,
+      "effect": "read",
+      "description": "Read the full content of a workspace note by note_id from the user's connected Notion or Google Drive account."
+    },
+    {
+      "name": "openagents.notes.search",
+      "namespace": "openagents.notes",
+      "version": 1,
+      "effect": "view",
+      "description": "Search personal workspace notes across the user's connected Notion or Google Drive account."
+    },
+    {
+      "name": "openagents.policy.create_forbid",
+      "namespace": "openagents.policy",
+      "version": 1,
+      "effect": "grant",
+      "description": "Create an explicit runtime `forbid` policy rule overriding permits."
+    },
+    {
+      "name": "openagents.policy.delete",
+      "namespace": "openagents.policy",
+      "version": 1,
+      "effect": "grant",
+      "description": "Delete a runtime forbid policy rule."
+    },
+    {
+      "name": "openagents.policy.grant_protected",
+      "namespace": "openagents.policy",
+      "version": 1,
+      "effect": "grant",
+      "description": "Share an owner-opaque `protected` holdout resource with a principal (personal owner only)."
+    },
+    {
+      "name": "openagents.policy.list",
+      "namespace": "openagents.policy",
+      "version": 1,
+      "effect": "read",
+      "description": "List runtime forbid policy rules."
+    },
+    {
+      "name": "openagents.policy.probe_boundaries",
+      "namespace": "openagents.policy",
+      "version": 1,
+      "effect": "read",
+      "description": "Zero-LLM negative-probe 403 boundary audit (`EXT 03` pattern)."
+    },
+    {
+      "name": "openagents.preview.click",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "use",
+      "description": "Move the visible agent cursor and click a coordinate (x, y) or CSS selector inside a live app preview. Refused if a human currently holds Take control."
+    },
+    {
+      "name": "openagents.preview.console",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "read",
+      "description": "Read captured browser console messages (log/info/warning/error) and network requests from a live app preview session."
+    },
+    {
+      "name": "openagents.preview.control",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "use",
+      "description": "Inspect or transition human/agent control handoff (Take control / Release control) for a live app preview session."
+    },
+    {
+      "name": "openagents.preview.discover_servers",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "read",
+      "description": "Discover running localhost dev-server ports inside the current cloud sandbox, local workstation, or dev environment (control-plane & infrastructure ports excluded)."
+    },
+    {
+      "name": "openagents.preview.html_render",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "use",
+      "description": "Validate, verify in headless Chromium (when available), and publish a strict-CSP sandboxed monochrome HTML visual reply for inline rendering in chat. Confines local image assets to the session workspace and rejects viewport height units (vh)."
+    },
+    {
+      "name": "openagents.preview.navigate",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "use",
+      "description": "Open a new live app preview session or navigate an existing preview tab to a loopback URL (localhost / 127.0.0.1 / [::1]). Non-loopback SSRF targets and control ports are strictly blocked."
+    },
+    {
+      "name": "openagents.preview.pick",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect a DOM element at coordinates (x, y) or CSS selector inside a live app preview, returning its canonical selector, tag, text preview, and bounding box."
+    },
+    {
+      "name": "openagents.preview.screenshot",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "read",
+      "description": "Capture the current live app preview frame (base64 PNG/JPEG) and viewport metadata."
+    },
+    {
+      "name": "openagents.preview.type",
+      "namespace": "openagents.preview",
+      "version": 1,
+      "effect": "use",
+      "description": "Type text into the focused element or target CSS selector in a live app preview (optionally pressing Enter). Refused if a human currently holds Take control."
+    },
+    {
+      "name": "openagents.project.archive",
+      "namespace": "openagents.project",
+      "version": 1,
+      "effect": "manage",
+      "description": "Archive or unarchive an OpenAgents project."
+    },
+    {
+      "name": "openagents.project.create",
+      "namespace": "openagents.project",
+      "version": 1,
+      "effect": "manage",
+      "description": "Create a new OpenAgents project with optional instructions, repo, and defaults."
+    },
+    {
+      "name": "openagents.project.list",
+      "namespace": "openagents.project",
+      "version": 1,
+      "effect": "read",
+      "description": "List projects accessible to the current account."
+    },
+    {
+      "name": "openagents.project.update",
+      "namespace": "openagents.project",
+      "version": 1,
+      "effect": "manage",
+      "description": "Update an existing project's name, instructions, linked repo, or defaults."
+    },
+    {
+      "name": "openagents.projects.create",
+      "namespace": "openagents.projects",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a new OpenAgents Project workspace with optional repository, goal, instructions, and coordinator settings."
+    },
+    {
+      "name": "openagents.projects.delete",
+      "namespace": "openagents.projects",
+      "version": 1,
+      "effect": "manage",
+      "description": "Permanently remove an OpenAgents Project."
+    },
+    {
+      "name": "openagents.projects.list",
+      "namespace": "openagents.projects",
+      "version": 1,
+      "effect": "view",
+      "description": "List OpenAgents Projects accessible to the authenticated account (personal and team projects)."
+    },
+    {
+      "name": "openagents.projects.update",
+      "namespace": "openagents.projects",
+      "version": 1,
+      "effect": "manage",
+      "description": "Patch an existing OpenAgents Project (name, goal, instructions, coordinator/thread defaults, paused/archived/pinned state)."
+    },
+    {
+      "name": "openagents.projects.workspace",
+      "namespace": "openagents.projects",
+      "version": 1,
+      "effect": "read",
+      "description": "Fetch the complete Projects v2 workspace bundle: project metadata, coordinator conversation ID, threads, PRs, library items, routines, connectors, activity feed, and usage counts."
+    },
+    {
+      "name": "openagents.prs.list",
+      "namespace": "openagents.prs",
+      "version": 1,
+      "effect": "view",
+      "description": "List pull requests tracked in an OpenAgents Project, optionally filtered by status."
+    },
+    {
+      "name": "openagents.prs.merge",
+      "namespace": "openagents.prs",
+      "version": 1,
+      "effect": "manage",
+      "description": "Merge a tracked project pull request directly on GitHub (via side-effect outbox when tied to a turn) and mark it merged in the project workspace."
+    },
+    {
+      "name": "openagents.prs.sync",
+      "namespace": "openagents.prs",
+      "version": 1,
+      "effect": "use",
+      "description": "Synchronize open project pull requests and CI check statuses from GitHub, evaluating auto-fix CI and auto-merge directives."
+    },
+    {
+      "name": "openagents.reader.ingest_url",
+      "namespace": "openagents.reader",
+      "version": 1,
+      "effect": "read",
+      "description": "Ingest a single public HTTPS article, documentation page, arXiv paper, or PDF into clean extracted text tagged as untrusted external content, with optional 5-perspectives framing metadata (ELI5, executive brief, technical breakdown, critical review, interactive html_render visual)."
+    },
+    {
+      "name": "openagents.routines.create",
+      "namespace": "openagents.routines",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a scheduled Routine on an OpenAgents Project with cron expression, timezone, overlap policy, and prompt."
+    },
+    {
+      "name": "openagents.routines.delete",
+      "namespace": "openagents.routines",
+      "version": 1,
+      "effect": "manage",
+      "description": "Delete a scheduled Routine from a Project."
+    },
+    {
+      "name": "openagents.routines.list",
+      "namespace": "openagents.routines",
+      "version": 1,
+      "effect": "view",
+      "description": "List scheduled Routines configured on an OpenAgents Project."
+    },
+    {
+      "name": "openagents.routines.run",
+      "namespace": "openagents.routines",
+      "version": 1,
+      "effect": "use",
+      "description": "Trigger an immediate on-demand run of a Project Routine via the Coordinator."
+    },
+    {
+      "name": "openagents.routines.update",
+      "namespace": "openagents.routines",
+      "version": 1,
+      "effect": "manage",
+      "description": "Toggle enabled state or update schedule/prompt/settings on an existing Project Routine."
+    },
+    {
+      "name": "openagents.rsi_chat.onboard",
+      "namespace": "openagents.rsi_chat",
+      "version": 1,
+      "effect": "create",
+      "description": "Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload."
+    },
+    {
+      "name": "openagents.rsi_chat.pause",
+      "namespace": "openagents.rsi_chat",
+      "version": 1,
+      "effect": "write",
+      "description": "Pause an active RSI loop's autonomous shift schedule and return updated telemetry."
+    },
+    {
+      "name": "openagents.rsi_chat.resume",
+      "namespace": "openagents.rsi_chat",
+      "version": 1,
+      "effect": "write",
+      "description": "Resume a paused RSI loop and return updated USD telemetry."
+    },
+    {
+      "name": "openagents.rsi_chat.set_cap",
+      "namespace": "openagents.rsi_chat",
+      "version": 1,
+      "effect": "manage",
+      "description": "Update an RSI loop's monthly Cloud credit cap via `openagents.guard.configure_cutoff` (auto-resuming if paused on monthly cap) and return updated status."
+    },
+    {
+      "name": "openagents.rsi_chat.start",
+      "namespace": "openagents.rsi_chat",
+      "version": 1,
+      "effect": "write",
+      "description": "Apply an optional USD monthly cap (`monthlyCapUsdMicros`) and start a calibrated RSI loop's autonomous shift schedule, returning updated status and `_card: 'rsi_calibration'` snapshot."
+    },
+    {
+      "name": "openagents.rsi_chat.status",
+      "namespace": "openagents.rsi_chat",
+      "version": 1,
+      "effect": "read",
+      "description": "Query live RSI loop trajectory, credit spend vs monthly cap, and latest verified Champion promotion receipt (emitting `_card: 'rsi_promotion'` when a promotion exists)."
+    },
+    {
+      "name": "openagents.rsi.bootstrap_dogfood",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Idempotently bootstrap OpenAgents' 5 internal dogfood RSI loops (`rsi:agent-q-tbench`, `rsi:transcript-friction`, `rsi:behavioral-surgery`, `rsi:company-operators`, `rsi:ui-simplification`) with calibrated contracts and USD tag caps."
+    },
+    {
+      "name": "openagents.rsi.calibrate",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Verify live 403 holdout boundaries (`openagents.policy.probe_boundaries`), execute Day-Zero Null/Oracle/CV calibration, debit USD-micros, and transition loop `calibrating -> ready`."
+    },
+    {
+      "name": "openagents.rsi.claim_experiment",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Evaluate USD cutoff tiers (`85%` conserve blocks `L-F_sovereign_lora`), enforce Law IV dead-end deduplication (`409 duplicate_dead_end_signature`), and claim a single-causal hypothesis (`exp_<id>`)."
+    },
+    {
+      "name": "openagents.rsi.configure_mutator",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "manage",
+      "description": "Persist restart-safe declarative `autonomousMutatorSpec` (`reanchorPolicy`, `boundedReflection`, `patchRecipes`, `loraEscalation`) and `workspaceDir` on an RSI loop in SQLite."
+    },
+    {
+      "name": "openagents.rsi.create_loop",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "create",
+      "description": "Provision an RSI loop (`rsi_<id>`), assign `rsi:<slug>` tags, mint 4 non-colluding principals with 403 holdout `forbid` policies, configure 4-tripwire USD cutoffs, and migrate the SQL experiment ledger."
+    },
+    {
+      "name": "openagents.rsi.evaluate_rung",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "use",
+      "description": "Execute Rung `0`, `0.5`, `1` (SPRT early futility bailout), `2` (Dev ablation), `3` (Judge-only Confirm paired ABBA McNemar + cluster bootstrap CI with zero holdout leakage), or `4` (Vault generalization gap audit)."
+    },
+    {
+      "name": "openagents.rsi.guard.configure_cutoff",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "manage",
+      "description": "Configure monthly Cloud credit cap & reserve floor for an RSI loop by `loop_id` (auto-resuming when `paused_cutoff` and `auto_resume` is enabled)."
+    },
+    {
+      "name": "openagents.rsi.ledger",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "read",
+      "description": "Paginated query over promoted Champions, rolled-back experiments, `first_bad_seq` autopsies, and falsified dead ends with statistical & USD-micro receipts."
+    },
+    {
+      "name": "openagents.rsi.pause",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Pause an active RSI loop's RRULE shift schedule (CAS `expected_revision`)."
+    },
+    {
+      "name": "openagents.rsi.promote_or_rollback",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Evaluate `#authority` `admitRsiPromotion`: either merge via Two-Hop Release Refinery (`reviewer != author`) and emit `RsiPromotionReceipt`, or roll back into `rsi_dead_ends` + lease-fenced `lessons.md`."
+    },
+    {
+      "name": "openagents.rsi.resume",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Resume a paused RSI loop or clear `paused_cutoff` once Cloud USD Credits are topped up above `minAccountFloorUsdMicros`."
+    },
+    {
+      "name": "openagents.rsi.run_shift",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Execute one bounded 5-stage self-driving RSI shift (`Budget Gate -> Explorer Autopsy -> Proposer Single-Causal Mutation -> Rung 0..3 Scorer/Judge -> Refinery Promote or Rollback`) under single-leader fencing epoch."
+    },
+    {
+      "name": "openagents.rsi.start",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "write",
+      "description": "Arm the RRULE shift schedule on SubstrateSchedulerDaemon for a calibrated RSI loop (CAS `expected_revision`)."
+    },
+    {
+      "name": "openagents.rsi.status",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "read",
+      "description": "Read complete `ChatInfoSidebar` RSI status: Baseline -> Champion trajectory, active rung, `$XX.XX` USD spend vs cap, soft/hard cutoff state, recommended lever, promotions, and lessons count."
+    },
+    {
+      "name": "openagents.rsi.synthesize_benchmark",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "create",
+      "description": "Synthesize a stratified 3-split RSI benchmark (T1-T6), scrub secrets fail-closed, write Dev/Confirm/Vault splits under /workspace/rsi/<slug>/splits, and seal Confirm & Vault holdouts."
+    },
+    {
+      "name": "openagents.runtimes.attach_model_endpoint",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "use",
+      "description": "Attach a Day-0 OpenAI-compatible model endpoint in 1 step using a built-in gateway preset (openrouter, xai, fireworks, together, ollama) or SSRF-validated custom HTTPS base_url. Never accepts raw API keys; returns an ephemeral SecretRequestCard descriptor when authentication is required."
+    },
+    {
+      "name": "openagents.runtimes.authenticate",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "use",
+      "description": "Return structured, secret-safe authentication instructions for a runtime (SecretRequestCard ephemeral RAM-only card, HTTPS OAuth URL elicitation, Terminal Auth command, or 1Password op:// reference binding). NEVER accepts raw secret values."
+    },
+    {
+      "name": "openagents.runtimes.configure_offload",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "use",
+      "description": "Configure Hybrid Frontier + Local Open-Weight System-One offloading (e.g. pairing Neon with local Inkling/Ollama or Pylon GPU for grep_briefing, slop_score, email_triage, prompt_suggestion, intent_classify, summary_compress) and return current policy, discovered local models, and estimated savings."
+    },
+    {
+      "name": "openagents.runtimes.disconnect",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "manage",
+      "description": "Cleanly disconnect and remove a non-policy-locked user AgentRuntime instance (never removes enterprise policy-locked runtimes)."
+    },
+    {
+      "name": "openagents.runtimes.health_check",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "read",
+      "description": "Probe a registered runtime's executable, paired local host, or remote endpoint, persist its live status (connected / auth_required / degraded / offline), and return actionable diagnostics."
+    },
+    {
+      "name": "openagents.runtimes.import_sessions",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "use",
+      "description": "Discover and import external sessions from a connected ACP or remote runtime (invokes runtime session sync contract for ACP session/list + session/load)."
+    },
+    {
+      "name": "openagents.runtimes.install",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "use",
+      "description": "Install and register an Official ACP Registry agent distribution (SHA-256 verified binary, npx, or uvx). SAFETY GATE: returns status='approval_required' with installPlan unless confirmed=true after explicit user confirmation. Enforces ManagedPolicy."
+    },
+    {
+      "name": "openagents.runtimes.list",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "view",
+      "description": "List all connected ACP, remote, and projected native agent runtimes for the authenticated account, including capabilities, host placement, live status, and enterprise ManagedPolicy constraints."
+    },
+    {
+      "name": "openagents.runtimes.probe_host",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "read",
+      "description": "Probe a Cloud Sandbox or paired local workstation host for installed agent CLIs (grok, hermes, openclaw, muse, devin, claude, codex, gemini, opencode, goose, kiro, cursor, npx, uvx)."
+    },
+    {
+      "name": "openagents.runtimes.register",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "create",
+      "description": "Register an ACP Registry, local ACP (e.g. Hermes profile / OpenClaw), or remote runtime. SAFETY GATE: returns status='approval_required' with an approvalPrompt and installPlan unless confirmed=true after explicit user confirmation. Enforces ManagedPolicy."
+    },
+    {
+      "name": "openagents.runtimes.registry_whats_new",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "read",
+      "description": "Diff the latest Official ACP Registry catalog against the bundled or last-seen snapshot for this account, returning newly added agents, version bumps, and removed agents."
+    },
+    {
+      "name": "openagents.runtimes.search_registry",
+      "namespace": "openagents.runtimes",
+      "version": 1,
+      "effect": "view",
+      "description": "Search all 41+ Official ACP Registry agents (Grok Build, Devin, Muse Code, OpenCode, Cursor, Goose, Kiro, Claude ACP, Codex ACP, Gemini) plus built-in local/remote presets (hermes, openclaw, devin-cloud, openclaw-gateway, hermes-http, a2a)."
+    },
+    {
+      "name": "openagents.schedule.create",
+      "namespace": "openagents.schedule",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a decoupled IANA-timezone RRULE schedule that emits `schedule.due` onto the workspace event bus."
+    },
+    {
+      "name": "openagents.schedule.list",
+      "namespace": "openagents.schedule",
+      "version": 1,
+      "effect": "view",
+      "description": "List decoupled RRULE schedules and their telemetry counters in a workspace scope."
+    },
+    {
+      "name": "openagents.schedule.pause",
+      "namespace": "openagents.schedule",
+      "version": 1,
+      "effect": "manage",
+      "description": "Pause an RRULE schedule with CAS expected_revision."
+    },
+    {
+      "name": "openagents.schedule.preview_upcoming",
+      "namespace": "openagents.schedule",
+      "version": 1,
+      "effect": "view",
+      "description": "Preview the next 5 upcoming fire timestamps and effective conserve-tier interval for an RRULE."
+    },
+    {
+      "name": "openagents.schedule.resume",
+      "namespace": "openagents.schedule",
+      "version": 1,
+      "effect": "manage",
+      "description": "Resume a paused RRULE schedule with CAS expected_revision."
+    },
+    {
+      "name": "openagents.schedule.trigger_due",
+      "namespace": "openagents.schedule",
+      "version": 1,
+      "effect": "use",
+      "description": "Emit a `schedule.due` event for an active schedule, waking subscribed Functions, Workflows, or Conversations."
+    },
+    {
+      "name": "openagents.scheduler.status",
+      "namespace": "openagents.scheduler",
+      "version": 1,
+      "effect": "view",
+      "description": "Inspect the self-driving SubstrateSchedulerDaemon leader lease, fencing epoch, and tick counters."
+    },
+    {
+      "name": "openagents.service_account.create",
+      "namespace": "openagents.service_account",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a non-transitive workload/service-account principal."
+    },
+    {
+      "name": "openagents.service_account.list",
+      "namespace": "openagents.service_account",
+      "version": 1,
+      "effect": "view",
+      "description": "List service accounts in a workspace scope."
+    },
+    {
+      "name": "openagents.service_account.revoke",
+      "namespace": "openagents.service_account",
+      "version": 1,
+      "effect": "manage",
+      "description": "Revoke a service account and invalidate its credentials."
+    },
+    {
+      "name": "openagents.settings.get",
+      "namespace": "openagents.settings",
+      "version": 1,
+      "effect": "read",
+      "description": "Read current OpenAgents chat settings (approvals mode, notifications, voice, activity log mode, default model/host, active team/environment)."
+    },
+    {
+      "name": "openagents.settings.set",
+      "namespace": "openagents.settings",
+      "version": 1,
+      "effect": "manage",
+      "description": "Update OpenAgents chat settings (approvals ask|plan|auto, notifications, voice, activity log mode, default model/host) and return SettingConfirmCard payloads with Undo."
+    },
+    {
+      "name": "openagents.skill.get_bundle",
+      "namespace": "openagents.skill",
+      "version": 1,
+      "effect": "read",
+      "description": "Fetch a versioned workspace skill bundle (SKILL.md + supporting files) and its SHA-256 digest."
+    },
+    {
+      "name": "openagents.skill.list_manifest",
+      "namespace": "openagents.skill",
+      "version": 1,
+      "effect": "read",
+      "description": "List versioned workspace skills and their content-addressed SHA-256 bundle digests."
+    },
+    {
+      "name": "openagents.skill.put_bundle",
+      "namespace": "openagents.skill",
+      "version": 1,
+      "effect": "write",
+      "description": "Upload a secret/path-scrubbed skill bundle with optional expected_sha256 CAS and automatic kb.search indexing."
+    },
+    {
+      "name": "openagents.subscription.create",
+      "namespace": "openagents.subscription",
+      "version": 1,
+      "effect": "create",
+      "description": "Subscribe a durable Workflow or Conversation handler (`new | fixed | per_conversation`) to an event with optional 4-level structured filter."
+    },
+    {
+      "name": "openagents.subscription.list",
+      "namespace": "openagents.subscription",
+      "version": 1,
+      "effect": "view",
+      "description": "List event subscriptions in a workspace scope."
+    },
+    {
+      "name": "openagents.subscription.update",
+      "namespace": "openagents.subscription",
+      "version": 1,
+      "effect": "manage",
+      "description": "Pause or resume an event subscription with CAS expected_revision."
+    },
+    {
+      "name": "openagents.surfaces.publish",
+      "namespace": "openagents.surfaces",
+      "version": 1,
+      "effect": "create",
+      "description": "Publish or update an interactive MCP App live decision surface (text/html;profile=mcp-app) in the Project Library with immutable artv_ revision tracking. Pass optional `html` for custom agent-authored Darklit HTML/SVG/interactive UIs, or omit `html` to synthesize a quick decision card from `options`."
+    },
+    {
+      "name": "openagents.surgery.deliver_adapter",
+      "namespace": "openagents.surgery",
+      "version": 1,
+      "effect": "write",
+      "description": "Deliver a cryptographically pinned attention-only LoRA adapter via NIP-CJ (25920/26920) with BEP 52 swarm Merkle locators."
+    },
+    {
+      "name": "openagents.surgery.get_job",
+      "namespace": "openagents.surgery",
+      "version": 1,
+      "effect": "read",
+      "description": "Read behavioral-surgery-v1 job status, Nostr event references, and UI-safe Gate 1-7 scorecard summary."
+    },
+    {
+      "name": "openagents.surgery.list_catalog",
+      "namespace": "openagents.surgery",
+      "version": 1,
+      "effect": "view",
+      "description": "List published NIP-EXT (3184) behavioral-surgery-v1 attention LoRA packages and UI-safe Gate 1-7 scorecards."
+    },
+    {
+      "name": "openagents.surgery.post_order",
+      "namespace": "openagents.surgery",
+      "version": 1,
+      "effect": "create",
+      "description": "Publish a signed NIP-MKT (3192/30192) behavioral-surgery-v1 SurgeryJobSpec order and lock conditional escrow."
+    },
+    {
+      "name": "openagents.surgery.revoke_adapter",
+      "namespace": "openagents.surgery",
+      "version": 1,
+      "effect": "manage",
+      "description": "Publish an irreversible NIP-EXT (3185) revocation for a surgical LoRA adapter and enforce immediate admission refusal."
+    },
+    {
+      "name": "openagents.surgery.settle_and_publish",
+      "namespace": "openagents.surgery",
+      "version": 1,
+      "effect": "manage",
+      "description": "Settle conditional escrow strictly on passing Gate 1-6 Checker quorum (0 on failure) and publish immutable NIP-EXT (3184) + PirateFace BEP 52 swarm release."
+    },
+    {
+      "name": "openagents.surgery.verify_gates",
+      "namespace": "openagents.surgery",
+      "version": 1,
+      "effect": "write",
+      "description": "Run independent Checker static bi_admit_surgical_target + Gates 1-6 (+ Gate 7) verification and emit a signed NIP-EVAL (3189) report."
+    },
+    {
+      "name": "openagents.tag.assign",
+      "namespace": "openagents.tag",
+      "version": 1,
+      "effect": "write",
+      "description": "Atomically assign a workspace tag (creating unknown tag names) across 1..200 resources."
+    },
+    {
+      "name": "openagents.tag.delete",
+      "namespace": "openagents.tag",
+      "version": 1,
+      "effect": "manage",
+      "description": "Delete a workspace tag and detach its assignments with CAS expected_revision."
+    },
+    {
+      "name": "openagents.tag.items",
+      "namespace": "openagents.tag",
+      "version": 1,
+      "effect": "view",
+      "description": "List all resources carrying a workspace tag (optionally filtered by resource_type)."
+    },
+    {
+      "name": "openagents.tag.list",
+      "namespace": "openagents.tag",
+      "version": 1,
+      "effect": "view",
+      "description": "List all tags defined in a workspace scope."
+    },
+    {
+      "name": "openagents.tag.of",
+      "namespace": "openagents.tag",
+      "version": 1,
+      "effect": "view",
+      "description": "List all workspace tags assigned to a specific resource."
+    },
+    {
+      "name": "openagents.tag.rename",
+      "namespace": "openagents.tag",
+      "version": 1,
+      "effect": "manage",
+      "description": "Rename a workspace tag with CAS expected_revision protection."
+    },
+    {
+      "name": "openagents.tag.unassign",
+      "namespace": "openagents.tag",
+      "version": 1,
+      "effect": "write",
+      "description": "Atomically remove a workspace tag from 1..200 resources."
+    },
+    {
+      "name": "openagents.team.create",
+      "namespace": "openagents.team",
+      "version": 1,
+      "effect": "manage",
+      "description": "Create a new team workspace."
+    },
+    {
+      "name": "openagents.team.invite",
+      "namespace": "openagents.team",
+      "version": 1,
+      "effect": "manage",
+      "description": "Invite a teammate to a team by email address."
+    },
+    {
+      "name": "openagents.team.list",
+      "namespace": "openagents.team",
+      "version": 1,
+      "effect": "read",
+      "description": "List teams and pending invitations for the current account."
+    },
+    {
+      "name": "openagents.team.switch",
+      "namespace": "openagents.team",
+      "version": 1,
+      "effect": "manage",
+      "description": "Switch the active team context for chat (or pass null for Personal)."
+    },
+    {
+      "name": "openagents.telemetry.query_aggregate",
+      "namespace": "openagents.telemetry",
+      "version": 1,
+      "effect": "read",
+      "description": "Merge 24-bin log2 latency histograms across arbitrary time windows (`< 5 ms`), separating `2xx/3xx`, `4xx`, and `5xx` error rates and estimating `P50 / P90 / P95`."
+    },
+    {
+      "name": "openagents.telemetry.record_span",
+      "namespace": "openagents.telemetry",
+      "version": 1,
+      "effect": "use",
+      "description": "Record a cross-hop execution span (`http | action_bus | workflow | function | machine | database`) into the 5-minute 24-bin log2 latency histogram."
+    },
+    {
+      "name": "openagents.threads.answer",
+      "namespace": "openagents.threads",
+      "version": 1,
+      "effect": "use",
+      "description": "Send a quick answer to a blocked project worker thread (`waiting_on_user`) to unblock and resume its turn."
+    },
+    {
+      "name": "openagents.threads.coordinator_message",
+      "namespace": "openagents.threads",
+      "version": 1,
+      "effect": "use",
+      "description": "Send a message to the Project Coordinator. Depending on intent and project settings, the Coordinator replies directly, proposes a multi-thread plan, spawns worker threads, routes follow-ups, updates memory, or creates routines."
+    },
+    {
+      "name": "openagents.threads.launch_plan",
+      "namespace": "openagents.threads",
+      "version": 1,
+      "effect": "use",
+      "description": "Approve and launch a Coordinator proposed multi-thread plan (spawns parallel worker threads for the selected tasks)."
+    },
+    {
+      "name": "openagents.threads.list",
+      "namespace": "openagents.threads",
+      "version": 1,
+      "effect": "view",
+      "description": "List worker threads in an OpenAgents Project, optionally filtered by triage state."
+    },
+    {
+      "name": "openagents.threads.update",
+      "namespace": "openagents.threads",
+      "version": 1,
+      "effect": "manage",
+      "description": "Update a project worker thread's metadata, triage state, progress, or read flag."
+    },
+    {
+      "name": "openagents.web.fetch",
+      "namespace": "openagents.web",
+      "version": 1,
+      "effect": "read",
+      "description": "Fetch and extract clean text and metadata from 1-5 public HTTPS URLs (web pages, arXiv papers, or PDFs) with strict SSRF protection and untrusted-content attribution."
+    },
+    {
+      "name": "openagents.web.search",
+      "namespace": "openagents.web",
+      "version": 1,
+      "effect": "view",
+      "description": "Search the public web via OpenAgents' metered Exa search backend with strict parameter clamping and untrusted-content attribution."
+    },
+    {
+      "name": "openagents.website.create",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "manage",
+      "description": "Create a multi-route workspace website served under `/sites/<slug>`."
+    },
+    {
+      "name": "openagents.website.delete",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "manage",
+      "description": "Delete a workspace website with CAS `expected_revision`."
+    },
+    {
+      "name": "openagents.website.delete_route",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "manage",
+      "description": "Remove a mounted path prefix from a workspace website."
+    },
+    {
+      "name": "openagents.website.get",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect a workspace website and its mounted route table."
+    },
+    {
+      "name": "openagents.website.lint_public_payload",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "read",
+      "description": "Run the `#authority` public website secret & internal-ID leak scanner over candidate content."
+    },
+    {
+      "name": "openagents.website.list",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "view",
+      "description": "List multi-route websites in the workspace scope."
+    },
+    {
+      "name": "openagents.website.publish",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "manage",
+      "description": "Publish or unpublish a workspace website."
+    },
+    {
+      "name": "openagents.website.upsert_route",
+      "namespace": "openagents.website",
+      "version": 1,
+      "effect": "manage",
+      "description": "Mount or update a website path prefix (`/`, `/ext`, `/api/...`) targeting static content, a serverless Function, or a Machine file under `authenticated | access_code | public` access."
+    },
+    {
+      "name": "openagents.work.list",
+      "namespace": "openagents.work",
+      "version": 1,
+      "effect": "view",
+      "description": "List openagents.work.v1 work items, milestones, and decisions for a project alongside its risk-buffered engineer-day capacity rollup."
+    },
+    {
+      "name": "openagents.work.upsert",
+      "namespace": "openagents.work",
+      "version": 1,
+      "effect": "write",
+      "description": "Create or update a project Work Graph item (keep_full | keep_reduced | defer | cut) with optimistic expectedRevision and capacity rollup."
+    },
+    {
+      "name": "openagents.workflow.activate",
+      "namespace": "openagents.workflow",
+      "version": 1,
+      "effect": "manage",
+      "description": "Set the active published revision of a workflow."
+    },
+    {
+      "name": "openagents.workflow.cancel_run",
+      "namespace": "openagents.workflow",
+      "version": 1,
+      "effect": "manage",
+      "description": "Cancel a running or waiting workflow run."
+    },
+    {
+      "name": "openagents.workflow.create",
+      "namespace": "openagents.workflow",
+      "version": 1,
+      "effect": "create",
+      "description": "Create a declarative durable workflow resource."
+    },
+    {
+      "name": "openagents.workflow.get_run",
+      "namespace": "openagents.workflow",
+      "version": 1,
+      "effect": "read",
+      "description": "Inspect a workflow run's status, waiting state, and step outputs."
+    },
+    {
+      "name": "openagents.workflow.invoke",
+      "namespace": "openagents.workflow",
+      "version": 1,
+      "effect": "use",
+      "description": "Start a durable workflow run (pausing at zero compute on `wait` steps)."
+    },
+    {
+      "name": "openagents.workflow.list_runs",
+      "namespace": "openagents.workflow",
+      "version": 1,
+      "effect": "view",
+      "description": "List workflow runs in a workspace scope."
+    },
+    {
+      "name": "openagents.workflow.publish",
+      "namespace": "openagents.workflow",
+      "version": 1,
+      "effect": "write",
+      "description": "Publish and optionally activate a validated immutable workflow DAG revision (`call.action`, `for_each`, `parallel`, and zero-compute `wait`)."
+    },
+    {
+      "name": "openagents.workspace.list_resources_redacted",
+      "namespace": "openagents.workspace",
+      "version": 1,
+      "effect": "view",
+      "description": "List workspace resources with row-level `view` vs `read` redaction (`access: 'view' | 'read'`), redacting sensitive configuration to null when caller holds `view` without `read`."
+    }
+  ]
+}
