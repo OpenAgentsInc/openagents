@@ -885,6 +885,18 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
                   .get(resolvedPrincipal.accountId)
                   .pipe(Effect.orElseSucceed(() => null))
               : null
+          const workosGithubStatus =
+            githubConn === null &&
+            workos.enabled &&
+            resolvedPrincipal !== null &&
+            resolvedPrincipal.workosUserId
+              ? yield* workos
+                  .getGitHubStatus({
+                    userId: resolvedPrincipal.workosUserId,
+                    organizationId: resolvedPrincipal.organizationId
+                  })
+                  .pipe(Effect.orElseSucceed(() => null))
+              : null
 
           const authStatusForRequest = {
             checked: true,
@@ -896,10 +908,10 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
             ...(isSignedIn ? { accountId: resolvedPrincipal.accountId } : {}),
             label: isSignedIn ? resolvedPrincipal.label : "",
             email: isSignedIn ? (resolvedPrincipal.email ?? null) : null,
-            githubConnected: githubConn !== null,
-            githubNeedsReauth: false,
-            githubLogin: githubConn?.login ?? null,
-            githubScopes: [...(githubConn?.scopes ?? [])]
+            githubConnected: githubConn !== null || workosGithubStatus?.connected === true,
+            githubNeedsReauth: workosGithubStatus?.needsReauth === true,
+            githubLogin: githubConn?.login ?? workosGithubStatus?.login ?? null,
+            githubScopes: [...(githubConn?.scopes ?? workosGithubStatus?.scopes ?? [])]
           }
 
           const rendered = yield* renderHome.pipe(

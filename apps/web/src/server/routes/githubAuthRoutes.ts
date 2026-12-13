@@ -5,7 +5,7 @@ import { createHash, randomBytes } from "node:crypto"
 import { GITHUB_TOOL_NAMES, verifyGitHubPersonalAccessToken } from "@openagentsinc/agent/tools/githubTools.ts"
 import { Config, Effect, Layer, Option } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
-import { signOAuthState, verifyOAuthState } from "../Auth.ts"
+import { isProductionEnvironment, signOAuthState, verifyOAuthState } from "../Auth.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -131,6 +131,8 @@ export const GITHUB_AUTH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_GITHUB_DISCONNECT
 ]
 
+const DEV_EPHEMERAL_GH_STATE_SECRET = randomBytes(32).toString("hex")
+
 export const GithubAuthRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const {
@@ -142,6 +144,13 @@ export const GithubAuthRoutes = HttpRouter.addAll(
       resolveCreditStatusForPrincipal,
       autoClaimStarterForNative
     } = yield* ApiRouteSharedContext
+
+    const resolveGhStateSecret = (): string =>
+      auth.sessionSecret.length > 0
+        ? auth.sessionSecret
+        : !isProductionEnvironment()
+          ? DEV_EPHEMERAL_GH_STATE_SECRET
+          : ""
 
     const handleGitHubConnectJson = (req: HttpServerRequest.HttpServerRequest) =>
       Effect.gen(function*() {
@@ -193,16 +202,24 @@ export const GithubAuthRoutes = HttpRouter.addAll(
               url: authorizeUrl
             })
           }
-          const authorizeUrl = yield* workos.getGitHubAuthorizeUrl({
-            userId: principal.workosUserId,
-            organizationId: principal.organizationId,
-            returnTo: `${origin}${returnTo}`
-          })
-          return yield* jsonResponse({
-            ok: true,
-            authorizeUrl,
-            url: authorizeUrl
-          })
+          const authorizeUrl = yield* workos
+            .getGitHubAuthorizeUrl({
+              userId: principal.workosUserId,
+              organizationId: principal.organizationId,
+              returnTo: `${origin}${returnTo}`
+            })
+            .pipe(
+              Effect.catch((err) =>
+                ghStore.oauthConfigured ? Effect.succeed(null) : Effect.fail(err)
+              )
+            )
+          if (authorizeUrl !== null) {
+            return yield* jsonResponse({
+              ok: true,
+              authorizeUrl,
+              url: authorizeUrl
+            })
+          }
         }
 
         if (ghStore.oauthConfigured) {
@@ -217,7 +234,7 @@ export const GithubAuthRoutes = HttpRouter.addAll(
               label: principal.label,
               ...(nativeRedirectUri ? { nativeRedirectUri } : {})
             },
-            auth.sessionSecret
+            resolveGhStateSecret()
           )
           const authorizeUrl = yield* ghStore.buildAuthorizeUrl({ state })
           return yield* jsonResponse({
@@ -245,14 +262,15 @@ export const GithubAuthRoutes = HttpRouter.addAll(
           return redirectResponse(`/login?error=${codeKey}`, [clearGhState])
         }
 
+        const ghStateSecret = resolveGhStateSecret()
         const cookieState = auth.readCookie(req.headers, GH_STATE_COOKIE_NAME)
         let verifiedState =
           cookieState && stateParam === cookieState
-            ? verifyOAuthState(cookieState, auth.sessionSecret)
+            ? verifyOAuthState(cookieState, ghStateSecret)
             : null
         let fromSignedNativeState = false
         if (!verifiedState && stateParam.length > 0) {
-          const candidate = verifyOAuthState(stateParam, auth.sessionSecret)
+          const candidate = verifyOAuthState(stateParam, ghStateSecret)
           if (candidate && candidate.accountId) {
             verifiedState = candidate
             fromSignedNativeState = true
@@ -363,9 +381,17 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             const origin = resolveRequestOrigin(req)
             const secure = isSecureCookieRequest(req)
             if (workos.enabled && principal.workosUserId) {
-              const redirectUri =
-                (process.env["WORKOS_REDIRECT_URI"] ?? "").trim() ||
-                `${origin}/api/auth/workos/callback`
+              const configuredRedirectUri = (process.env["WORKOS_REDIRECT_URI"] ?? "").trim()
+              let redirectUri = `${origin}/api/auth/workos/callback`
+              if (configuredRedirectUri) {
+                try {
+                  if (new URL(configuredRedirectUri).origin === origin) {
+                    redirectUri = configuredRedirectUri
+                  }
+                } catch {
+                  // ignore malformed WORKOS_REDIRECT_URI and keep same-origin callback
+                }
+              }
               const verifier = randomBytes(32).toString("base64url")
               const challenge = createHash("sha256").update(verifier).digest("base64url")
               const pkceAuthorizeUrl = yield* workos
@@ -384,17 +410,25 @@ export const GithubAuthRoutes = HttpRouter.addAll(
                 )
                 return redirectResponse(pkceAuthorizeUrl, [ghPkceCookieSpec(pkceToken, secure)])
               }
-              const authorizeUrl = yield* workos.getGitHubAuthorizeUrl({
-                userId: principal.workosUserId,
-                organizationId: principal.organizationId,
-                returnTo: `${origin}${returnTo}`
-              })
-              return redirectResponse(authorizeUrl)
+              const authorizeUrl = yield* workos
+                .getGitHubAuthorizeUrl({
+                  userId: principal.workosUserId,
+                  organizationId: principal.organizationId,
+                  returnTo: `${origin}${returnTo}`
+                })
+                .pipe(
+                  Effect.catch((err) =>
+                    ghStore.oauthConfigured ? Effect.succeed(null) : Effect.fail(err)
+                  )
+                )
+              if (authorizeUrl !== null) {
+                return redirectResponse(authorizeUrl)
+              }
             }
             if (ghStore.oauthConfigured) {
               const state = signOAuthState(
                 { nonce: randomBytes(16).toString("hex"), returnTo },
-                auth.sessionSecret
+                resolveGhStateSecret()
               )
               const authorizeUrl = yield* ghStore.buildAuthorizeUrl({ state })
               return redirectResponse(authorizeUrl, [

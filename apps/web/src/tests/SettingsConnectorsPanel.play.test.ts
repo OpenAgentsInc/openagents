@@ -241,7 +241,7 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
     expect(deleteCall).toBeDefined()
   })
 
-  it("saves, updates, and disconnects a user-provided GitHub token in Personal scope", async () => {
+  it("renders GitHub OAuth Connect link, hydrates connected @login, and disconnects cleanly in Personal scope", async () => {
     if (typeof globalThis.window === "undefined") {
       // @ts-expect-error minimal browser stub for mount subscription
       globalThis.window = { location: { origin: "http://localhost" } }
@@ -249,9 +249,9 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
 
     const calls: Array<{ method: string; url: string; body: unknown }> = []
     let githubState: { connected: boolean; login: string | null; toolNames: string[] } = {
-      connected: false,
-      login: null,
-      toolNames: []
+      connected: true,
+      login: "octocat",
+      toolNames: ["github_list_repos", "github_view_file"]
     }
     const jsonResp = (payload: unknown, status = 200) =>
       new Response(JSON.stringify(payload), {
@@ -284,39 +284,15 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
         return jsonResp({
           ok: true,
           connected: githubState.connected,
+          source: githubState.connected ? "oauth" : null,
           login: githubState.login,
           toolsEnabled: githubState.connected,
           toolNames: githubState.toolNames
         })
       }
-      if (parsed.pathname === "/api/integrations/github/token" && method === "POST") {
-        const b = (parsedBody ?? {}) as Record<string, unknown>
-        if (b["token"] === "ghp_bad") {
-          return jsonResp({ error: "Invalid or expired GitHub token." }, 401)
-        }
-        githubState = {
-          connected: true,
-          login: "octocat",
-          toolNames: ["github_list_repos", "github_view_file"]
-        }
-        return jsonResp({
-          ok: true,
-          connected: true,
-          source: "token",
-          login: "octocat",
-          toolsEnabled: true,
-          toolNames: githubState.toolNames
-        })
-      }
-      if (parsed.pathname === "/api/integrations/github/token" && method === "DELETE") {
+      if (parsed.pathname === "/api/auth/github/disconnect" && method === "POST") {
         githubState = { connected: false, login: null, toolNames: [] }
-        return jsonResp({
-          ok: true,
-          connected: false,
-          login: null,
-          toolsEnabled: false,
-          toolNames: []
-        })
+        return jsonResp({ ok: true })
       }
       if (parsed.pathname === "/api/oauth-connections") {
         return jsonResp({ connections: [] })
@@ -331,7 +307,7 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
     }) as typeof fetch
 
     const Harness = Html.component({
-      name: "GitHubTokenConnectorsHarness",
+      name: "GitHubOAuthConnectorsHarness",
       props: Schema.Struct({}),
       model: Schema.Struct({}),
       message: UiSchema.TaggedEnum({ Noop: {} }),
@@ -357,36 +333,21 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
       Effect.gen(function*() {
         const play = yield* HtmlPlay.make(Harness, {})
 
-        // Starts disconnected with "Add token" button
-        yield* play.expect(Locator.testId("settings-github-token-toggle")).toHaveText("Add token")
-
-        // Open GitHub token form, test invalid token error first
-        yield* play.click(Locator.testId("settings-github-token-toggle"))
-        yield* play.type(Locator.testId("settings-github-token-input"), "ghp_bad")
-        yield* play.click(Locator.testId("settings-github-token-submit"))
+        // Hydrates connected OAuth status (@octocat) -> shows Reconnect OAuth link + Disconnect
+        yield* play.expect(Locator.testId("settings-github-connect")).toHaveText("Reconnect")
         yield* play
-          .expect(Locator.testId("settings-connectors-error"))
-          .toHaveText("Invalid or expired GitHub token.")
-
-        // Enter valid token and save -> updates to Update + Disconnect
-        yield* play.type(Locator.testId("settings-github-token-input"), "ghp_valid_pat_123456")
-        yield* play.click(Locator.testId("settings-github-token-submit"))
-        yield* play.expect(Locator.testId("settings-github-token-toggle")).toHaveText("Update")
+          .expect(Locator.testId("settings-github-connect"))
+          .toHaveAttribute("href", "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors")
         yield* play.expect(Locator.testId("settings-github-disconnect")).toHaveText("Disconnect")
 
-        // Disconnect -> reverts to Add token
+        // Disconnect -> reverts to Connect OAuth link with no raw token form
         yield* play.click(Locator.testId("settings-github-disconnect"))
-        yield* play.expect(Locator.testId("settings-github-token-toggle")).toHaveText("Add token")
+        yield* play.expect(Locator.testId("settings-github-connect")).toHaveText("Connect")
       }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
     )
 
-    const saveCalls = calls.filter(
-      (c) => c.method === "POST" && c.url === "/api/integrations/github/token"
-    )
-    expect(saveCalls).toHaveLength(2)
-    expect(saveCalls[1]?.body).toEqual({ token: "ghp_valid_pat_123456" })
     expect(
-      calls.some((c) => c.method === "DELETE" && c.url === "/api/integrations/github/token")
+      calls.some((c) => c.method === "POST" && c.url === "/api/auth/github/disconnect")
     ).toBe(true)
   })
 })

@@ -111,9 +111,6 @@ export const SettingsConnectorsModel = Schema.Struct({
   githubConnectedOverride: Schema.NullOr(Schema.Boolean),
   githubLoginOverride: Schema.NullOr(Schema.String),
   githubToolsCount: Schema.Number,
-  githubFormOpen: Schema.Boolean,
-  githubTokenDraft: Schema.String,
-  savingGithubToken: Schema.Boolean,
   disconnectingGithub: Schema.Boolean
 })
 export type SettingsConnectorsModel = typeof SettingsConnectorsModel.Type
@@ -166,15 +163,6 @@ export const SettingsConnectorsMessage = UiSchema.TaggedEnum({
   SubmittedAddApi: {},
   SettledAddApi: {
     ok: Schema.Boolean,
-    error: Schema.NullOr(Schema.String)
-  },
-  ToggledGitHubTokenForm: { open: Schema.Boolean },
-  ChangedGitHubToken: { value: Schema.String },
-  SubmittedGitHubToken: {},
-  SettledSaveGitHubToken: {
-    ok: Schema.Boolean,
-    login: Schema.NullOr(Schema.String),
-    toolsCount: Schema.Number,
     error: Schema.NullOr(Schema.String)
   },
   ClickedDisconnectGitHub: {},
@@ -779,64 +767,8 @@ export const CreateOpenApiCmd = Command.make(
     })
 )
 
-export const SaveGitHubTokenCmd = Command.make(
-  "openagents/SettingsConnectorsSaveGitHubToken",
-  {
-    args: { token: Schema.String },
-    mode: "queue"
-  },
-  ({ token }) =>
-    Effect.promise<SettingsConnectorsMessage>(async () => {
-      const cleanToken = token.trim()
-      if (!cleanToken) {
-        return SettingsConnectorsMessage.SettledSaveGitHubToken({
-          ok: false,
-          login: null,
-          toolsCount: 0,
-          error: "Token required."
-        })
-      }
-      try {
-        const res = await defaultApiHttpBoundary.fetch("/api/integrations/github/token", {
-          method: "POST",
-          credentials: "same-origin",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({ token: cleanToken }),
-          timeoutMs: 12_000
-        })
-        const data = await readJsonObject(res)
-        if (!res.ok) {
-          return SettingsConnectorsMessage.SettledSaveGitHubToken({
-            ok: false,
-            login: null,
-            toolsCount: 0,
-            error: typeof data["error"] === "string" ? data["error"] : `Save failed (${res.status}).`
-          })
-        }
-        const login =
-          typeof data["login"] === "string" && data["login"].trim().length > 0
-            ? data["login"].trim()
-            : null
-        const toolsCount = Array.isArray(data["toolNames"]) ? data["toolNames"].length : 0
-        return SettingsConnectorsMessage.SettledSaveGitHubToken({
-          ok: true,
-          login,
-          toolsCount,
-          error: null
-        })
-      } catch (err) {
-        return SettingsConnectorsMessage.SettledSaveGitHubToken({
-          ok: false,
-          login: null,
-          toolsCount: 0,
-          error: err instanceof Error ? err.message : "Save failed."
-        })
-      }
-    })
-)
-
-export const DisconnectGitHubTokenCmd = Command.make(
-  "openagents/SettingsConnectorsDisconnectGitHubToken",
+export const DisconnectGitHubCmd = Command.make(
+  "openagents/SettingsConnectorsDisconnectGitHub",
   {
     args: {},
     mode: "queue"
@@ -844,9 +776,11 @@ export const DisconnectGitHubTokenCmd = Command.make(
   () =>
     Effect.promise<SettingsConnectorsMessage>(async () => {
       try {
-        const res = await defaultApiHttpBoundary.fetch("/api/integrations/github/token", {
-          method: "DELETE",
+        const res = await defaultApiHttpBoundary.fetch("/api/auth/github/disconnect", {
+          method: "POST",
           credentials: "same-origin",
+          headers: { "content-type": "application/json" },
+          body: "{}",
           timeoutMs: 12_000
         })
         if (!res.ok) {

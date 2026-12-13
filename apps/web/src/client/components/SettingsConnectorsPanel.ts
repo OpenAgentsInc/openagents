@@ -17,7 +17,7 @@ import {
   ACCESS_MODE_ITEMS,
   AUTH_TYPE_ITEMS,
   CreateOpenApiCmd,
-  DisconnectGitHubTokenCmd,
+  DisconnectGitHubCmd,
   DisconnectOAuthCmd,
   effectiveProjects,
   effectiveTeams,
@@ -30,7 +30,6 @@ import {
   PatchOpenApiAccessModeCmd,
   RemoveOpenApiCmd,
   resolveActiveTarget,
-  SaveGitHubTokenCmd,
   SettingsConnectorsMessage,
   SettingsConnectorsModel,
   SettingsConnectorsPanelProps,
@@ -77,9 +76,6 @@ export const SettingsConnectorsPanel = Html.component({
     githubConnectedOverride: null,
     githubLoginOverride: null,
     githubToolsCount: 0,
-    githubFormOpen: false,
-    githubTokenDraft: "",
-    savingGithubToken: false,
     disconnectingGithub: false
   }),
   subscriptions: ({ model, props }) => {
@@ -197,7 +193,6 @@ export const SettingsConnectorsPanel = Html.component({
     ToggledAddApiForm: ($, { open }) =>
       $.evolve({
         formOpen: open,
-        ...(open ? { githubFormOpen: false } : {}),
         error: null
       }),
     ChangedAlias: ($, { value }) => $.evolve({ aliasDraft: value }),
@@ -244,42 +239,14 @@ export const SettingsConnectorsPanel = Html.component({
             submittingForm: false,
             error
           }),
-    ToggledGitHubTokenForm: ($, { open }) =>
-      $.evolve({
-        githubFormOpen: open,
-        ...(open ? { formOpen: false } : {}),
-        error: null
-      }),
-    ChangedGitHubToken: ($, { value }) => $.evolve({ githubTokenDraft: value }),
-    SubmittedGitHubToken: ($) =>
-      $.evolve({ savingGithubToken: true, error: null }).run(
-        SaveGitHubTokenCmd.make({ token: $.model.githubTokenDraft })
-      ),
-    SettledSaveGitHubToken: ($, { ok, login, toolsCount, error }) =>
-      ok
-        ? $.evolve({
-            savingGithubToken: false,
-            githubFormOpen: false,
-            githubTokenDraft: "",
-            githubConnectedOverride: true,
-            githubLoginOverride: login,
-            githubToolsCount: toolsCount,
-            error: null
-          })
-        : $.evolve({
-            savingGithubToken: false,
-            error
-          }),
     ClickedDisconnectGitHub: ($) =>
       $.evolve({ disconnectingGithub: true, error: null }).run(
-        DisconnectGitHubTokenCmd.make({})
+        DisconnectGitHubCmd.make({})
       ),
     SettledDisconnectGitHub: ($, { ok, error }) =>
       ok
         ? $.evolve({
             disconnectingGithub: false,
-            githubFormOpen: false,
-            githubTokenDraft: "",
             githubConnectedOverride: false,
             githubLoginOverride: null,
             githubToolsCount: 0,
@@ -329,20 +296,14 @@ export const SettingsConnectorsPanel = Html.component({
                 : "Disconnected"
             },
             control: h.div.class("flex items-center gap-2").children(
-              Button(h, {
-                variant: model.githubFormOpen || effectiveGithubConnected ? "ghost" : "outline",
+              ButtonLink(h, {
+                href: "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors",
+                variant: effectiveGithubConnected ? "ghost" : "outline",
                 color: "secondary",
                 size: "xs",
-                disabled: model.savingGithubToken || model.disconnectingGithub,
-                attrs: { "data-testid": "settings-github-token-toggle" },
-                onClick: SettingsConnectorsMessage.ToggledGitHubTokenForm({
-                  open: !model.githubFormOpen
-                }),
-                children: model.githubFormOpen
-                  ? "Close"
-                  : effectiveGithubConnected
-                  ? "Update"
-                  : "Add token"
+                disabled: model.disconnectingGithub,
+                attrs: { "data-testid": "settings-github-connect" },
+                children: effectiveGithubConnected ? "Reconnect" : "Connect"
               }),
               effectiveGithubConnected
                 ? Button(h, {
@@ -350,7 +311,7 @@ export const SettingsConnectorsPanel = Html.component({
                     color: "secondary",
                     size: "xs",
                     loading: model.disconnectingGithub,
-                    disabled: model.disconnectingGithub || model.savingGithubToken,
+                    disabled: model.disconnectingGithub,
                     attrs: { "data-testid": "settings-github-disconnect" },
                     onClick: SettingsConnectorsMessage.ClickedDisconnectGitHub(),
                     children: model.disconnectingGithub ? "Removing…" : "Disconnect"
@@ -582,51 +543,7 @@ export const SettingsConnectorsPanel = Html.component({
         SettingsSection(h, {
           key: "connectors-connected",
           title: "Connected",
-          rows: connectedRows,
-          after:
-            scope === "account" && model.githubFormOpen
-              ? [
-                  h.div
-                    .class("oa-settings-fields flex flex-col gap-3 pt-2")
-                    .attrs({ "data-testid": "settings-github-token-form" })
-                    .children(
-                      h.label.class("flex flex-col gap-1").children(
-                        h.span.class("text-xs text-secondary").children("Token"),
-                        Input(h, {
-                          name: "githubToken",
-                          type: "password",
-                          size: "sm",
-                          value: model.githubTokenDraft,
-                          placeholder: "ghp_…",
-                          disabled: model.savingGithubToken,
-                          testId: "settings-github-token-input",
-                          onInput: (value) => SettingsConnectorsMessage.ChangedGitHubToken({ value })
-                        })
-                      ),
-                      h.div.class("flex items-center gap-2 pt-1").children(
-                        Button(h, {
-                          variant: "solid",
-                          color: "primary",
-                          size: "sm",
-                          loading: model.savingGithubToken,
-                          disabled: model.savingGithubToken,
-                          attrs: { "data-testid": "settings-github-token-submit" },
-                          onClick: SettingsConnectorsMessage.SubmittedGitHubToken(),
-                          children: model.savingGithubToken ? "Saving…" : "Save"
-                        }),
-                        Button(h, {
-                          variant: "ghost",
-                          color: "secondary",
-                          size: "sm",
-                          disabled: model.savingGithubToken,
-                          attrs: { "data-testid": "settings-github-token-cancel" },
-                          onClick: SettingsConnectorsMessage.ToggledGitHubTokenForm({ open: false }),
-                          children: "Cancel"
-                        })
-                      )
-                    )
-                ]
-              : undefined
+          rows: connectedRows
         }),
 
         SettingsSection(h, {

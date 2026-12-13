@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto"
 import http from "node:http"
 import type { AddressInfo } from "node:net"
 import { GITHUB_TOOL_NAMES } from "@openagentsinc/agent/tools/githubTools.ts"
@@ -5,12 +6,13 @@ import { Effect, Layer, Redacted } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { afterEach, describe, expect, it } from "vitest"
 import { ApiRoutes } from "../server/apiRoutes.ts"
-import { Auth } from "../server/Auth.ts"
+import { Auth, SESSION_COOKIE_NAME, signSessionToken } from "../server/Auth.ts"
 import { EnvironmentStore } from "../server/EnvironmentStore.ts"
 import { GitHubConnectionStore } from "../server/GitHubConnectionStore.ts"
 import { WorkerBackend } from "../server/SandboxBridge.ts"
 import { SessionEventStore } from "../server/SessionEventStore.ts"
 import { SessionHub } from "../server/SessionHub.ts"
+import { WorkOSService } from "../server/WorkOSContract.ts"
 import { WorkspaceService } from "../server/WorkspaceService.ts"
 
 const prevGitHubApiBaseUrl = process.env["GITHUB_API_BASE_URL"]
@@ -172,6 +174,246 @@ describe("GitHub Personal Access Token Connector Routes (/api/integrations/githu
     } finally {
       await dispose()
       await new Promise<void>((resolve) => ghServer.close(() => resolve()))
+    }
+  })
+
+  it("completes zero-dependency WorkOS Pipes PKCE GitHub OAuth flow end-to-end and enables github_* tools", async () => {
+    const sessionSecret = "test_secret_32_bytes_minimum_padding!!"
+    const oauthToken = "gho_workosPipesOAuthToken987654321"
+    let savedChallenge: string | null = null
+    let pipesConnected = false
+
+    const mockFetch: typeof fetch = async (input, init) => {
+      const url = new URL(
+        typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url
+      )
+      const method = (init?.method ?? "GET").toUpperCase()
+      const rawBody = typeof init?.body === "string" ? JSON.parse(init.body) : {}
+
+      if (url.origin === "https://workos.test") {
+        if (url.pathname === "/data-integrations/github/authorize" && method === "POST") {
+          expect(rawBody["user_id"]).toBe("user_workos_alice")
+          expect(rawBody["return_to"]).toBe("http://localhost:5179/api/auth/workos/callback")
+          expect(rawBody["code_challenge_method"]).toBe("S256")
+          savedChallenge = String(rawBody["code_challenge"])
+          return new Response(
+            JSON.stringify({
+              url: "https://api.workos.com/data-integrations/authorize-redirect?state=st_pipes_1",
+              state: "st_pipes_1"
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (url.pathname === "/data-integrations/finish" && method === "POST") {
+          expect(rawBody["connect_code"]).toBe("cc_pipes_ok")
+          const verifier = String(rawBody["code_verifier"] ?? "")
+          const computed = createHash("sha256").update(verifier).digest("base64url")
+          expect(computed).toBe(savedChallenge)
+          pipesConnected = true
+          return new Response(JSON.stringify({ ok: true }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        if (url.pathname === "/data-integrations/github/token" && method === "POST") {
+          if (!pipesConnected) {
+            return new Response(JSON.stringify({ active: false, error: "not_installed" }), {
+              status: 200,
+              headers: { "content-type": "application/json" }
+            })
+          }
+          return new Response(
+            JSON.stringify({
+              active: true,
+              access_token: {
+                object: "access_token",
+                access_token: oauthToken,
+                scopes: ["repo", "read:user", "user:email"],
+                missing_scopes: []
+              }
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        if (
+          url.pathname === "/user_management/users/user_workos_alice/connected_accounts/github" &&
+          method === "DELETE"
+        ) {
+          pipesConnected = false
+          return new Response("", { status: 204 })
+        }
+      }
+
+      if (url.origin === "https://gh-api.test" && url.pathname === "/user") {
+        const authHeader = new Headers(init?.headers).get("authorization")
+        if (authHeader === `Bearer ${oauthToken}`) {
+          return new Response(
+            JSON.stringify({
+              id: 583231,
+              login: "octocat",
+              name: "The Octocat",
+              email: "octocat@github.com"
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response(JSON.stringify({ message: "Bad credentials" }), { status: 401 })
+      }
+
+      return new Response("Not found", { status: 404 })
+    }
+
+    const workos = WorkOSService.makeFromEnv(
+      {
+        WORKOS_API_KEY: "sk_test_fake",
+        WORKOS_CLIENT_ID: "client_test_fake",
+        WORKOS_API_ORIGIN: "https://workos.test",
+        GITHUB_API_BASE_URL: "https://gh-api.test"
+      },
+      { fetchImpl: mockFetch }
+    )
+    const ghStore = GitHubConnectionStore.makeMemory({
+      encryptionKey: Buffer.alloc(32, 0x42).toString("base64")
+    })
+
+    const appLayer = Layer.mergeAll(ApiRoutes, HttpServer.layerServices).pipe(
+      Layer.provide(
+        SessionHub.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              Layer.succeed(
+                Auth,
+                Auth.make({
+                  mode: "required",
+                  sessionSecret,
+                  apiTokens: new Map(),
+                  defaultDevAccount: "acct_local_dev"
+                })
+              ),
+              Layer.succeed(WorkOSService, workos),
+              Layer.succeed(GitHubConnectionStore, ghStore),
+              SessionEventStore.layerMemory,
+              EnvironmentStore.layerMemory,
+              Layer.succeed(
+                WorkerBackend,
+                WorkerBackend.makeRemote({
+                  baseUrl: "https://sandbox.test",
+                  token: "sbx_tok",
+                  fetchImpl: async () => new Response("{}", { status: 200 })
+                })
+              ),
+              WorkspaceService.layerFromEnv
+            )
+          )
+        )
+      ),
+      Layer.provide(HttpServer.layerServices)
+    )
+
+    const sessionCookieVal = signSessionToken(
+      {
+        accountId: "acct_alice",
+        kind: "person",
+        workosUserId: "user_workos_alice",
+        email: "alice@example.com",
+        label: "Alice"
+      },
+      sessionSecret
+    )
+    const baseCookie = `${SESSION_COOKIE_NAME}=${sessionCookieVal}`
+
+    const { handler, dispose } = HttpRouter.toWebHandler(appLayer)
+    try {
+      // 1. Start OAuth from Settings -> Connectors
+      const connectRes = await handler(
+        new Request(
+          "http://localhost:5179/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors",
+          { headers: { cookie: baseCookie } }
+        )
+      )
+      expect(connectRes.status).toBe(302)
+      expect(connectRes.headers.get("location")).toBe(
+        "https://api.workos.com/data-integrations/authorize-redirect?state=st_pipes_1"
+      )
+      const setCookie = connectRes.headers.get("set-cookie") ?? ""
+      const pkceMatch = setCookie.match(/oa_gh_pkce=([^;]+)/)
+      expect(pkceMatch).not.toBeNull()
+
+      // 2. Callback from WorkOS Pipes finalizes connection via PKCE and redirects back to /settings/connectors
+      const callbackRes = await handler(
+        new Request(
+          "http://localhost:5179/api/auth/workos/callback?connect_code=cc_pipes_ok&state=st_pipes_1",
+          {
+            headers: {
+              cookie: `${baseCookie}; oa_gh_pkce=${pkceMatch![1]}`
+            }
+          }
+        )
+      )
+      expect(callbackRes.status).toBe(302)
+      expect(callbackRes.headers.get("location")).toBe("/settings/connectors")
+
+      // 3. Status & credentials reflect connected @octocat and enable all 10 github_* tools
+      const statusRes = await handler(
+        new Request("http://localhost:5179/api/integrations/github/token", {
+          headers: { cookie: baseCookie }
+        })
+      )
+      expect(statusRes.status).toBe(200)
+      expect(await statusRes.json()).toMatchObject({
+        ok: true,
+        connected: true,
+        source: "oauth",
+        login: "octocat",
+        toolsEnabled: true,
+        toolNames: [...GITHUB_TOOL_NAMES]
+      })
+
+      const meRes = await handler(
+        new Request("http://localhost:5179/api/auth/me", {
+          headers: { cookie: baseCookie }
+        })
+      )
+      expect(meRes.status).toBe(200)
+      const meJson = (await meRes.json()) as { github?: Record<string, unknown> }
+      expect(meJson.github).toMatchObject({
+        connected: true,
+        login: "octocat"
+      })
+
+      const vended = await Effect.runPromise(
+        workos.getGitHubCredentials({ userId: "user_workos_alice" })
+      )
+      expect(vended).not.toBeNull()
+      expect(Redacted.value(vended!.token)).toBe(oauthToken)
+      expect(vended!.login).toBe("octocat")
+
+      // 4. Disconnect deletes WorkOS Pipes connected account and disables tools
+      const discRes = await handler(
+        new Request("http://localhost:5179/api/auth/github/disconnect", {
+          method: "POST",
+          headers: {
+            cookie: baseCookie,
+            "content-type": "application/json"
+          },
+          body: "{}"
+        })
+      )
+      expect(discRes.status).toBe(200)
+
+      const afterStatus = await handler(
+        new Request("http://localhost:5179/api/integrations/github/token", {
+          headers: { cookie: baseCookie }
+        })
+      )
+      expect(await afterStatus.json()).toMatchObject({
+        ok: true,
+        connected: false,
+        toolsEnabled: false,
+        toolNames: []
+      })
+    } finally {
+      await dispose()
     }
   })
 })
