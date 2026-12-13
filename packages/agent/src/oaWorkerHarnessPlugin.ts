@@ -733,6 +733,7 @@ export const createOaWorkerHarnessPlugin = (
             }
           }
           const activeDelegates = (options.getEnabledExternalDelegates?.() ?? []).slice().sort()
+          const activeGitHub = options.getGitHubAuth?.() ?? null
           const selectedNames = selectLocalQwenStaticToolNames([...byName.keys()], {
             hasShellInTools: byName.has("shell"),
             usePatchTool: isPatchEditingModel(modelID),
@@ -741,6 +742,7 @@ export const createOaWorkerHarnessPlugin = (
             contextTokens,
             dynamicToolsEnabled: cfg.dynamicTools,
             includeDelegateAgentTool: activeDelegates.length > 0,
+            includeGitHubTools: Boolean(activeGitHub && activeGitHub.token.trim().length > 0),
             isExternalTargetId: (n) => dynamicRegistry.isExternalTargetId(n)
           })
           const rawOpenAiTools = selectedNames

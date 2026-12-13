@@ -34,6 +34,7 @@ import type {
   QExternalCodingDelegateTarget,
   QSovereignDelegateOrchestrator
 } from "../q/delegates/sovereignDelegates.ts"
+import type { GitHubToolsAuthConfig } from "../tools/githubTools.ts"
 import type { QFastPathReceipt } from "@openagentsinc/shared/agent-q-fastpath.ts"
 import type {
   FastPathRuntimeLookupContext,
@@ -490,6 +491,16 @@ export interface OpenAgentsEngineOptions {
   /** Optional getter returning currently enabled external coding delegate targets (`"antigravity" | "claude"`, #14405). */
   readonly getEnabledExternalDelegates?:
     | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
+    | undefined
+  /** Optional user-provided GitHub token configuration enabling conditional `github_*` tools. */
+  readonly github?:
+    | {
+        readonly token?: string | null | undefined
+        readonly login?: string | undefined
+        readonly apiBaseUrl?: string | undefined
+        readonly getAuth?: ((sessionID?: string) => GitHubToolsAuthConfig | null) | undefined
+        readonly fetchImpl?: typeof fetch | undefined
+      }
     | undefined
   /** Optional Agent Q Fast-Path & Reflex Response router configuration (`false` disables, #14448). */
   readonly fastPath?: QFastPathRouter | QFastPathRouterOptions | false | undefined

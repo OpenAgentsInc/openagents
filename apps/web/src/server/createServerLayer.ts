@@ -874,7 +874,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
           const isSignedIn =
             resolvedPrincipal !== null && resolvedPrincipal.authMethod !== "dev_local"
           const githubConn =
-            isSignedIn && githubStoreOpt._tag === "Some"
+            resolvedPrincipal !== null && githubStoreOpt._tag === "Some"
               ? yield* githubStoreOpt.value
                   .get(resolvedPrincipal.accountId)
                   .pipe(Effect.orElseSucceed(() => null))

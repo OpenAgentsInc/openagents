@@ -15,6 +15,7 @@ import {
   compactDynamicToolSchemaForLookup,
   MAX_DYNAMIC_NAMESPACE_LOOKUP_BYTES
 } from "./harness/prefixStability.ts"
+import { isGitHubToolName } from "./tools/githubTools.ts"
 
 export const GET_DYNAMIC_TOOLS_NAME = "get_dynamic_tools"
 export const CALL_DYNAMIC_TOOL_NAME = "call_dynamic_tool"
@@ -283,6 +284,7 @@ export class DynamicToolRegistry {
     for (const tool of tools) {
       const rawName = tool.name
       if (rawName.startsWith("__oa_container_")) continue
+      if (isGitHubToolName(rawName)) continue
       if (rawName === DELEGATE_AGENT_TOOL_NAME && opts?.suppressDelegateAgentTool === true) {
         continue
       }

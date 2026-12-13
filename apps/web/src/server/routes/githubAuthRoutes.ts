@@ -2,7 +2,8 @@
  * GitHub OAuth Integration, WorkOS Pipes PKCE Native Handoff, and Starter Credit Claim HTTP routes.
  */
 import { createHash, randomBytes } from "node:crypto"
-import { Effect, Layer } from "effect"
+import { GITHUB_TOOL_NAMES, verifyGitHubPersonalAccessToken } from "@openagentsinc/agent/tools/githubTools.ts"
+import { Config, Effect, Layer, Option } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
 import { signOAuthState, verifyOAuthState } from "../Auth.ts"
 import {
@@ -42,6 +43,27 @@ const ROUTE_INTEGRATIONS_GITHUB_CONNECT_POST: DeclaredRouteSpec = {
   path: "/api/integrations/github/connect",
   authScope: "authenticated",
   summary: "Return GitHub integration OAuth or signed native handoff authorize URL as JSON"
+}
+
+const ROUTE_INTEGRATIONS_GITHUB_TOKEN_GET: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/integrations/github/token",
+  authScope: "authenticated",
+  summary: "Read encrypted GitHub token connection status and enabled GitHub tool names without exposing secret bytes"
+}
+
+const ROUTE_INTEGRATIONS_GITHUB_TOKEN_POST: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/integrations/github/token",
+  authScope: "authenticated",
+  summary: "Verify and store an encrypted user-provided GitHub personal access token to enable GitHub tools"
+}
+
+const ROUTE_INTEGRATIONS_GITHUB_TOKEN_DELETE: DeclaredRouteSpec = {
+  method: "DELETE",
+  path: "/api/integrations/github/token",
+  authScope: "authenticated",
+  summary: "Delete stored GitHub token credentials and disable GitHub tools for the account"
 }
 
 const ROUTE_GITHUB_NATIVE_START: DeclaredRouteSpec = {
@@ -97,6 +119,9 @@ export const GITHUB_AUTH_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_GITHUB_CONNECT_GET,
   ROUTE_GITHUB_CONNECT_POST,
   ROUTE_INTEGRATIONS_GITHUB_CONNECT_POST,
+  ROUTE_INTEGRATIONS_GITHUB_TOKEN_GET,
+  ROUTE_INTEGRATIONS_GITHUB_TOKEN_POST,
+  ROUTE_INTEGRATIONS_GITHUB_TOKEN_DELETE,
   ROUTE_GITHUB_NATIVE_START,
   ROUTE_GITHUB_NATIVE_COMPLETE,
   ROUTE_GITHUB_CALLBACK_LEGACY,
@@ -113,6 +138,7 @@ export const GithubAuthRoutes = HttpRouter.addAll(
       ghStore,
       workos,
       authenticate,
+      resolveGitHubStatus,
       resolveCreditStatusForPrincipal,
       autoClaimStarterForNative
     } = yield* ApiRouteSharedContext
@@ -552,6 +578,156 @@ export const GithubAuthRoutes = HttpRouter.addAll(
             }
             yield* ghStore.remove(principal.accountId)
             return yield* jsonResponse({ ok: true })
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_INTEGRATIONS_GITHUB_TOKEN_GET,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const stored = yield* ghStore
+              .get(principal.accountId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (stored !== null) {
+              return yield* jsonResponse(
+                {
+                  ok: true,
+                  connected: true,
+                  source: "token",
+                  login: stored.login || null,
+                  name: stored.name || null,
+                  scopes: stored.scopes,
+                  toolsEnabled: true,
+                  toolNames: GITHUB_TOOL_NAMES
+                },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+            const oauthStatus = yield* resolveGitHubStatus(principal)
+            if (oauthStatus.connected) {
+              return yield* jsonResponse(
+                {
+                  ok: true,
+                  connected: true,
+                  source: "oauth",
+                  login: oauthStatus.login,
+                  name: null,
+                  scopes: oauthStatus.scopes,
+                  toolsEnabled: true,
+                  toolNames: GITHUB_TOOL_NAMES
+                },
+                200,
+                { "cache-control": "no-store" }
+              )
+            }
+            return yield* jsonResponse(
+              {
+                ok: true,
+                connected: false,
+                source: null,
+                login: null,
+                name: null,
+                scopes: [],
+                toolsEnabled: false,
+                toolNames: []
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_INTEGRATIONS_GITHUB_TOKEN_POST,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            const rawBody = yield* req.json.pipe(Effect.orElseSucceed(() => ({})))
+            const body =
+              typeof rawBody === "object" && rawBody !== null && !Array.isArray(rawBody)
+                ? (rawBody as Record<string, unknown>)
+                : {}
+            const rawToken = typeof body["token"] === "string" ? body["token"].trim() : ""
+            if (rawToken.length === 0) {
+              return yield* jsonError(400, "GitHub token is required.")
+            }
+            if (/[\s\r\n]/.test(rawToken) || rawToken.length > 512) {
+              return yield* jsonError(400, "Invalid GitHub token format.")
+            }
+            const ghApiBaseOpt = yield* Config.option(Config.String("GITHUB_API_BASE_URL")).pipe(
+              Effect.orElseSucceed(() => Option.none<string>())
+            )
+            const verifiedResult = yield* Effect.tryPromise({
+              try: () =>
+                verifyGitHubPersonalAccessToken({
+                  token: rawToken,
+                  apiBaseUrl: Option.getOrUndefined(ghApiBaseOpt)
+                }),
+              catch: (err) => (err instanceof Error ? err.message : String(err))
+            }).pipe(Effect.result)
+            if (verifiedResult._tag === "Failure") {
+              const errMsg = verifiedResult.failure
+              const isAuthFailure = /\b(?:401|403|Bad credentials)\b/i.test(errMsg)
+              return yield* jsonError(
+                isAuthFailure ? 401 : 502,
+                isAuthFailure ? "Invalid or expired GitHub token." : errMsg
+              )
+            }
+            const verified = verifiedResult.success
+            yield* ghStore.save(principal.accountId, {
+              token: rawToken,
+              login: verified.login,
+              name: verified.name ?? "",
+              email: verified.email ?? "",
+              scopes: verified.scopes
+            })
+            return yield* jsonResponse(
+              {
+                ok: true,
+                connected: true,
+                source: "token",
+                login: verified.login,
+                name: verified.name,
+                scopes: verified.scopes,
+                toolsEnabled: true,
+                toolNames: GITHUB_TOOL_NAMES
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
+          }).pipe(Effect.catch(mapAnyError))
+      ),
+
+      declareRoute(
+        ROUTE_INTEGRATIONS_GITHUB_TOKEN_DELETE,
+        (req) =>
+          Effect.gen(function*() {
+            const principal = yield* authenticate(req)
+            if (workos.enabled && principal.workosUserId) {
+              yield* workos
+                .disconnectGitHub({
+                  userId: principal.workosUserId,
+                  organizationId: principal.organizationId
+                })
+                .pipe(Effect.ignore)
+            }
+            yield* ghStore.remove(principal.accountId)
+            return yield* jsonResponse(
+              {
+                ok: true,
+                connected: false,
+                source: null,
+                login: null,
+                name: null,
+                scopes: [],
+                toolsEnabled: false,
+                toolNames: []
+              },
+              200,
+              { "cache-control": "no-store" }
+            )
           }).pipe(Effect.catch(mapAnyError))
       )
     ]

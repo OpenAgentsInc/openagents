@@ -129,6 +129,7 @@ type SandboxTurnDispatchPayload = StartTurnRequest & {
   readonly accountId?: string | undefined
   readonly turnId?: string | undefined
   readonly callbackUrl?: string | undefined
+  readonly requestOrigin?: string | undefined
   readonly recall?: ReadonlyArray<RecallPair> | undefined
   readonly forceRecall?: boolean | undefined
   readonly pinned?: string | undefined
@@ -823,6 +824,15 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                     )
                     lastPinned = nextPinned
                   }
+                  if (handle.setGitAuth) {
+                    yield* handle
+                      .setGitAuth(
+                        req.gitAuth
+                          ? { token: req.gitAuth.token, login: req.gitAuth.login }
+                          : null
+                      )
+                      .pipe(Effect.mapError((e) => new SandboxBridgeError(e.message, 500)))
+                  }
                   const effectiveModel =
                     req.model && provider !== "openagents"
                       ? prefixModelForOpenRouterLoopback(provider, req.model)
@@ -852,12 +862,35 @@ export class WorkerBackend extends Context.Service<WorkerBackend, {
                 loopbackProxy?.evictSession(opts.sessionId)
                 yield* Effect.promise(() => disposeActiveNativeDriver())
                 const handle = yield* spawnManagedOrByoWorker("oa-worker:managed")
+                if (
+                  handle.setApiOrigin &&
+                  !process.env["OA_CLOUD_ORIGIN"] &&
+                  !process.env["OPENAGENTS_API_ORIGIN"]
+                ) {
+                  const cpOrigin = resolveLocalGatewayControlPlaneOrigin(
+                    activeCallbackUrl || req.requestOrigin || ""
+                  )
+                  if (cpOrigin) {
+                    yield* handle
+                      .setApiOrigin(cpOrigin)
+                      .pipe(Effect.mapError((e) => new SandboxBridgeError(e.message, 500)))
+                  }
+                }
                 const nextPinned = req.pinned ?? ""
                 if (nextPinned !== lastPinned) {
                   yield* handle
                     .sendPinned(nextPinned)
                     .pipe(Effect.mapError((e) => new SandboxBridgeError(e.message, 500)))
                   lastPinned = nextPinned
+                }
+                if (handle.setGitAuth) {
+                  yield* handle
+                    .setGitAuth(
+                      req.gitAuth
+                        ? { token: req.gitAuth.token, login: req.gitAuth.login }
+                        : null
+                    )
+                    .pipe(Effect.mapError((e) => new SandboxBridgeError(e.message, 500)))
                 }
                 yield* handle
                   .sendTask({

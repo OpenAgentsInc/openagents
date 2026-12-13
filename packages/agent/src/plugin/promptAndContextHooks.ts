@@ -94,6 +94,7 @@ import {
   type HarnessPluginRuntime,
   resolveActiveTimezone,
 } from "./pluginTypes.ts"
+import { GITHUB_TOOL_NAMES, isGitHubToolName } from "../tools/githubTools.ts"
 
 export const selectLocalQwenStaticToolNames = (
   allToolNames: ReadonlyArray<string>,
@@ -105,6 +106,7 @@ export const selectLocalQwenStaticToolNames = (
     readonly contextTokens: number
     readonly dynamicToolsEnabled: boolean
     readonly includeDelegateAgentTool: boolean
+    readonly includeGitHubTools?: boolean | undefined
     readonly isExternalTargetId?: ((name: string) => boolean) | undefined
   }
 ): ReadonlyArray<string> => {
@@ -113,6 +115,12 @@ export const selectLocalQwenStaticToolNames = (
     if (name.startsWith("__oa_container_")) continue
     if (name.startsWith("lsp_")) continue
     if (opts.isExternalTargetId?.(name) === true) continue
+    if (isGitHubToolName(name)) {
+      if (opts.includeGitHubTools === true) {
+        out.push(name)
+      }
+      continue
+    }
     if (name === "bash" && opts.hasShellInTools) continue
     if (opts.usePatchTool && (name === "edit" || name === "write")) continue
     if (!opts.usePatchTool && name === "patch") continue
@@ -624,6 +632,13 @@ export const registerHarnessPromptAndContextHooks = (
                 .slice()
                 .sort()
               const currentDelegatesKey = activeExternalDelegates.join(",")
+              const activeGitHubAuth = !isScoutRole ? (options.getGitHubAuth?.(sidStr) ?? null) : null
+              const includeGitHubTools = Boolean(
+                activeGitHubAuth && activeGitHubAuth.token.trim().length > 0
+              )
+              const currentGitHubKey = includeGitHubTools
+                ? `enabled:${activeGitHubAuth?.login?.trim() || "token"}`
+                : "disabled"
               const currentDynamicCatalog =
                 !isScoutRole && !isCompactMicroLocal && cfg.dynamicTools
                   ? dynamicRegistry.buildCatalogSection({
@@ -740,6 +755,7 @@ export const registerHarnessPromptAndContextHooks = (
                   contextTier,
                   customSysPrompt: frozenSysPrompt,
                   includeDelegateAgentTool: activeExternalDelegates.length > 0,
+                  includeGitHubTools,
                   frozenInitialSessionContextBlock
                 }
                 st.lastEmittedContextState = {
@@ -749,10 +765,21 @@ export const registerHarnessPromptAndContextHooks = (
                   dynamicCatalog: currentDynamicCatalog
                 }
                 st.lastEmittedDelegatesKey = currentDelegatesKey
+                st.lastEmittedGitHubKey = currentGitHubKey
                 st.stickyContextDeltas.length = 0
                 if (providerOrTierSwitched) {
                   st.lastPrefixFingerprint = null
                 }
+              } else if (
+                st.frozenPrefixBaseline !== null &&
+                Boolean(st.frozenPrefixBaseline.includeGitHubTools) !== includeGitHubTools
+              ) {
+                st.frozenPrefixBaseline = {
+                  ...st.frozenPrefixBaseline,
+                  includeGitHubTools,
+                  frozenToolNames: undefined
+                }
+                st.lastPrefixFingerprint = null
               }
 
               // Apply KV-cache-preserving Same-Model Fork or Cross-Model `<parent_conversation>` relay (#14266)
@@ -851,6 +878,8 @@ export const registerHarnessPromptAndContextHooks = (
                       dynamicToolsEnabled: cfg.dynamicTools,
                       includeDelegateAgentTool:
                         st.frozenPrefixBaseline?.includeDelegateAgentTool === true,
+                      includeGitHubTools:
+                        st.frozenPrefixBaseline?.includeGitHubTools === true,
                       isExternalTargetId: (n) => dynamicRegistry.isExternalTargetId(n)
                     })
                 const filteredTools: typeof event.tools = {}
@@ -902,6 +931,12 @@ export const registerHarnessPromptAndContextHooks = (
                     if (name === Q_LEDGER_TOOL_NAME) continue
                     if (name === DELEGATE_AGENT_TOOL_NAME) {
                       if (st.frozenPrefixBaseline?.includeDelegateAgentTool === true) {
+                        sortedTools[name] = event.tools[name]!
+                      }
+                      continue
+                    }
+                    if (isGitHubToolName(name)) {
+                      if (st.frozenPrefixBaseline?.includeGitHubTools === true) {
                         sortedTools[name] = event.tools[name]!
                       }
                       continue
@@ -1114,6 +1149,30 @@ export const registerHarnessPromptAndContextHooks = (
                   )
                   st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock: delDeltaBlock })
                   st.lastEmittedDelegatesKey = currentDelegatesKey
+                  diag.contextDeltasEmitted += 1
+                }
+              }
+
+              if (
+                !isScoutRole &&
+                st.lastEmittedGitHubKey !== null &&
+                st.lastEmittedGitHubKey !== currentGitHubKey
+              ) {
+                const targetIdx = findLastContextTailMessageIndex(event.messages)
+                if (targetIdx >= 0) {
+                  const ghLoginLabel = activeGitHubAuth?.login?.trim()
+                    ? ` (@${activeGitHubAuth.login.trim()})`
+                    : ""
+                  const ghStatusText = includeGitHubTools
+                    ? `GitHub connector enabled${ghLoginLabel}. Direct GitHub tools are now available: ${GITHUB_TOOL_NAMES.join(", ")}.`
+                    : "GitHub connector disconnected. `github_*` tools are now disabled for this session."
+                  const ghDeltaBlock = `<context_delta>\n[GitHub Connector Updated]\n${ghStatusText}\n</context_delta>`
+                  event.messages[targetIdx] = appendDeltaToContextMessage(
+                    event.messages[targetIdx]!,
+                    ghDeltaBlock
+                  )
+                  st.stickyContextDeltas.push({ msgIndex: targetIdx, deltaBlock: ghDeltaBlock })
+                  st.lastEmittedGitHubKey = currentGitHubKey
                   diag.contextDeltasEmitted += 1
                 }
               }

@@ -32,6 +32,7 @@ import type {
   QExternalCodingDelegateTarget,
   QSovereignDelegateOrchestrator
 } from "../q/delegates/sovereignDelegates.ts"
+import type { GitHubToolsAuthConfig } from "../tools/githubTools.ts"
 import { type VerifiedMemoryLedger } from "../verifiedMemory.ts"
 
 export interface ActiveProviderAndContext {
@@ -122,6 +123,10 @@ export interface OaWorkerHarnessPluginOptions {
   readonly getEnabledExternalDelegates?:
     | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
     | undefined
+  /** Optional getter returning user-configured GitHub token auth for conditional `github_*` tool activation. */
+  readonly getGitHubAuth?: ((sessionID?: string) => GitHubToolsAuthConfig | null) | undefined
+  /** Optional custom `fetch` implementation for GitHub tools (used in deterministic tests). */
+  readonly githubFetchImpl?: typeof fetch | undefined
   /** Optional registration hook exposing the exact Turn-1 static `Snapshot A` `{ systemPrompt, tools }` builder (#14645). */
   readonly registerLocalQwenPrewarmBuilder?:
     | ((
@@ -202,11 +207,13 @@ export interface SessionHarnessState {
     readonly contextTier: string
     readonly customSysPrompt: string
     readonly includeDelegateAgentTool?: boolean | undefined
+    readonly includeGitHubTools?: boolean | undefined
     readonly frozenToolNames?: ReadonlySet<string> | undefined
     readonly frozenInitialSessionContextBlock?: string | undefined
   } | null
   lastEmittedContextState: ContextDeltaSnapshot | null
   lastEmittedDelegatesKey: string | null
+  lastEmittedGitHubKey: string | null
   readonly stickyContextDeltas: Array<{
     readonly msgIndex: number
     readonly deltaBlock: string
@@ -294,6 +301,7 @@ export const createSessionState = (cwd: string): SessionHarnessState => ({
   frozenPrefixBaseline: null,
   lastEmittedContextState: null,
   lastEmittedDelegatesKey: null,
+  lastEmittedGitHubKey: null,
   stickyContextDeltas: [],
   lastPrefixFingerprint: null,
   isAutonomousWakeupTurn: false,

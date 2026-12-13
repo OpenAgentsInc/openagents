@@ -550,6 +550,7 @@ export function bootEffect(
         return val
       },
       apiOrigin: ctx.apiOrigin,
+      getApiOrigin: () => ctx.apiOrigin,
       databasePath: ctx.databasePath,
       configDir: ctx.configDir,
       requireAuth: ctx.requireAuth,
@@ -574,6 +575,9 @@ export function bootEffect(
       getSovereignDelegateOrchestrator: () => ctx.sovereignDelegateOrchestrator,
       getEnabledExternalDelegates: (sessionID) =>
         ctx.enabledExternalDelegatesGetter ? ctx.enabledExternalDelegatesGetter(sessionID) : [],
+      getGitHubAuth: (sessionID) =>
+        ctx.gitHubAuthGetter ? ctx.gitHubAuthGetter(sessionID) : ctx.gitHubAuth,
+      ...(ctx.gitHubFetchImpl !== undefined ? { githubFetchImpl: ctx.gitHubFetchImpl } : {}),
       harnessDiagnostics: ctx.harnessDiagnostics,
       isManualCompactionInFlight: (sessionID) => !!sessionID && ctx.manualCompactionSessions.has(sessionID),
       onCompactionCompleted: (sessionID) => {

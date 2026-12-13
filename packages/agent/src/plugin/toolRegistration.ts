@@ -23,6 +23,7 @@ import { resolveOpenAgentsSessionsRoot } from "../sessionArtifacts.ts"
 import { buildContainerProxiedTools } from "../sandbox/containerToolRouter.ts"
 import { buildExecuteBatchTool } from "../tools/executeBatch.ts"
 import { buildReadPdfTool, READ_PDF_TOOL_NAME } from "../tools/readPdf.ts"
+import { buildGitHubTools } from "../tools/githubTools.ts"
 import {
   ACK_NOTIFICATION_TOOL_NAME,
   buildCoordinatorSystemPrompt,
@@ -720,6 +721,15 @@ export const registerHarnessToolsAndAgents = (
           }
           if (!editor.get(delegateAgentTool.name)) {
             editor.add(delegateAgentTool)
+          }
+          const githubTools = buildGitHubTools({
+            getGitHubAuth: (sid) => options.getGitHubAuth?.(sid) ?? null,
+            fetchImpl: options.githubFetchImpl
+          })
+          for (const ghTool of githubTools) {
+            if (!editor.get(ghTool.name)) {
+              editor.add(ghTool)
+            }
           }
           if (cfg.programmaticBatchTool && cfg.dynamicTools && !editor.get(executeBatchTool.name)) {
             editor.add(executeBatchTool)

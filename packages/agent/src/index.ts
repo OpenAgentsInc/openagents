@@ -1338,3 +1338,28 @@ export {
   type SwarmXpChallengeAnswer,
   type SwarmXpChallengeInput
 } from "./sidecars/swarmXpResponder.ts"
+export {
+  buildGitHubTools,
+  DEFAULT_GITHUB_API_BASE_URL,
+  encodeGitHubRepoPath,
+  GITHUB_CREATE_ISSUE_TOOL_NAME,
+  GITHUB_GET_ISSUE_TOOL_NAME,
+  GITHUB_GET_PULL_REQUEST_TOOL_NAME,
+  GITHUB_GET_REPO_TOOL_NAME,
+  GITHUB_LIST_ISSUES_TOOL_NAME,
+  GITHUB_LIST_PULL_REQUESTS_TOOL_NAME,
+  GITHUB_LIST_REPOS_TOOL_NAME,
+  GITHUB_SEARCH_CODE_TOOL_NAME,
+  GITHUB_TOOL_NAME_SET,
+  GITHUB_TOOL_NAMES,
+  GITHUB_VIEW_FILE_TOOL_NAME,
+  GITHUB_VIEW_FOLDER_TOOL_NAME,
+  isGitHubToolName,
+  redactGitHubSecrets,
+  validateGitHubOwnerOrRepo,
+  verifyGitHubPersonalAccessToken,
+  type BuildGitHubToolsOptions,
+  type GitHubToolName,
+  type GitHubToolsAuthConfig,
+  type VerifiedGitHubTokenProfile
+} from "./tools/githubTools.ts"

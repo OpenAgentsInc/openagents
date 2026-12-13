@@ -33,6 +33,16 @@ export class WorkerProcessError extends Data.TaggedError("WorkerProcessError")<{
 export interface OaWorkerHandle {
   readonly pid: number | null
   readonly sendPinned: (pinned: string) => Effect.Effect<void, WorkerProcessError>
+  readonly setApiOrigin?: ((origin: string) => Effect.Effect<void, WorkerProcessError>) | undefined
+  readonly setGitAuth?:
+    | ((
+        gitAuth: {
+          readonly token: string
+          readonly login?: string | undefined
+          readonly apiBaseUrl?: string | undefined
+        } | null
+      ) => Effect.Effect<void, WorkerProcessError>)
+    | undefined
   readonly sendTask: (opts: TaskWireOptions) => Effect.Effect<void, WorkerProcessError>
   readonly sendAnswer: (opts: {
     readonly answer: boolean

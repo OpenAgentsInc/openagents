@@ -144,6 +144,7 @@ export const makeOpenAgentsOpenCodeLayer = (
   options: OpenAgentsEngineOptions & {
     readonly resolveConversationId: (sessionId: string) => string | null
     readonly getAuthHeader: () => string | null
+    readonly getApiOrigin?: (() => string) | undefined
     readonly getBillingTeamId?: (() => string | null) | undefined
     readonly getCwd?: ((sessionID?: string) => string) | undefined
     readonly getPinnedContext?: (() => string) | undefined
@@ -210,6 +211,10 @@ export const makeOpenAgentsOpenCodeLayer = (
     readonly getSovereignDelegateOrchestrator?:
       | (() => import("../q/delegates/sovereignDelegates.ts").QSovereignDelegateOrchestrator | null | undefined)
       | undefined
+    readonly getGitHubAuth?:
+      | ((sessionID?: string) => import("../tools/githubTools.ts").GitHubToolsAuthConfig | null)
+      | undefined
+    readonly githubFetchImpl?: typeof fetch | undefined
   }
 ) => {
   const baseCfg = defaultConfigBaseDir()
@@ -241,7 +246,7 @@ export const makeOpenAgentsOpenCodeLayer = (
   const resolvedHarness = resolveOaWorkerHarnessConfig(options.harness)
 
   const neonPlugin = createNeonProviderPlugin({
-    getApiOrigin: () => apiOrigin,
+    getApiOrigin: () => (options.getApiOrigin?.()?.trim() || apiOrigin).replace(/\/+$/, ""),
     ...(options.inferenceUrl !== undefined ? { getInferenceUrl: () => options.inferenceUrl ?? "" } : {}),
     getAuthHeader: options.getAuthHeader,
     ...(options.getBillingTeamId !== undefined
@@ -344,6 +349,12 @@ export const makeOpenAgentsOpenCodeLayer = (
       : {}),
     ...(options.getEnabledExternalDelegates !== undefined
       ? { getEnabledExternalDelegates: options.getEnabledExternalDelegates }
+      : {}),
+    ...(options.getGitHubAuth !== undefined
+      ? { getGitHubAuth: options.getGitHubAuth }
+      : {}),
+    ...(options.githubFetchImpl !== undefined
+      ? { githubFetchImpl: options.githubFetchImpl }
       : {}),
     ...(options.registerLocalQwenPrewarmBuilder !== undefined
       ? { registerLocalQwenPrewarmBuilder: options.registerLocalQwenPrewarmBuilder }

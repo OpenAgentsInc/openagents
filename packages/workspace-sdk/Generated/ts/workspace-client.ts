@@ -902,7 +902,7 @@ export type RoutinesRunV1Output = { readonly thread: { readonly artifactCount: n
 export type RoutinesUpdateV1Input = { readonly cron_expression?: unknown | undefined; readonly enabled?: unknown | undefined; readonly max_retries?: unknown | undefined; readonly misfire_window_ms?: unknown | undefined; readonly name?: unknown | undefined; readonly overlap_policy?: unknown | undefined; readonly project_id: string; readonly prompt?: unknown | undefined; readonly routine_id: string; readonly schedule_label?: unknown | undefined; readonly timezone?: unknown | undefined; readonly [key: string]: unknown }
 export type RoutinesUpdateV1Output = { readonly routine: { readonly createdAtMs: number; readonly cronExpression: string; readonly enabled: boolean; readonly id: string; readonly lastRunAtMs: unknown; readonly lastSpawnedConversationId: unknown; readonly lastStatus: string; readonly maxRetries?: unknown | undefined; readonly misfireWindowMs?: unknown | undefined; readonly name: string; readonly nextRunAtMs: unknown; readonly overlapPolicy?: unknown | undefined; readonly projectId: string; readonly prompt: string; readonly scheduleLabel: string; readonly timezone: string; readonly updatedAtMs: number; readonly [key: string]: unknown }; readonly [key: string]: unknown }
 
-/** openagents.rsi_chat.onboard (v1, effect=create, idempotency=idempotency_key): Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload (USD credits only). */
+/** openagents.rsi_chat.onboard (v1, effect=create, idempotency=idempotency_key): Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload. */
 export type RsiChatOnboardV1Input = { readonly autonomousMutatorSpec?: Readonly<Record<string, unknown>> | undefined; readonly benchmarkId?: string | undefined; readonly conversationId?: string | undefined; readonly goalStatement?: string | undefined; readonly monthlyCapUsdMicros?: number | undefined; readonly repoSlug?: string | undefined; readonly reserveFloorUsdMicros?: number | undefined; readonly slug?: string | undefined; readonly targetTitle?: string | undefined; readonly template?: string | undefined; readonly title?: string | undefined; readonly unitLabel?: string | undefined; readonly workspaceDir?: string | undefined; readonly [key: string]: unknown }
 export type RsiChatOnboardV1Output = Record<string, unknown>
 
@@ -914,7 +914,7 @@ export type RsiChatPauseV1Output = Record<string, unknown>
 export type RsiChatResumeV1Input = { readonly conversationId?: string | undefined; readonly loopId: string; readonly [key: string]: unknown }
 export type RsiChatResumeV1Output = Record<string, unknown>
 
-/** openagents.rsi_chat.set_cap (v1, effect=manage, idempotency=idempotency_key): Update an RSI loop's monthly Cloud USD Credit cap via `openagents.guard.configure_cutoff` (auto-resuming if paused on monthly cap) and return updated status. */
+/** openagents.rsi_chat.set_cap (v1, effect=manage, idempotency=idempotency_key): Update an RSI loop's monthly Cloud credit cap via `openagents.guard.configure_cutoff` (auto-resuming if paused on monthly cap) and return updated status. */
 export type RsiChatSetCapV1Input = { readonly autoResume?: boolean | undefined; readonly loopId: string; readonly monthlyCapUsdMicros: number; readonly reserveFloorUsdMicros?: number | undefined; readonly [key: string]: unknown }
 export type RsiChatSetCapV1Output = Record<string, unknown>
 
@@ -922,7 +922,7 @@ export type RsiChatSetCapV1Output = Record<string, unknown>
 export type RsiChatStartV1Input = { readonly conversationId?: string | undefined; readonly loopId: string; readonly monthlyCapUsdMicros?: number | undefined; readonly rrule?: string | undefined; readonly [key: string]: unknown }
 export type RsiChatStartV1Output = Record<string, unknown>
 
-/** openagents.rsi_chat.status (v1, effect=read, idempotency=no_side_effects): Query live RSI loop trajectory, USD credit spend vs monthly cap, and latest verified Champion promotion receipt (emitting `_card: 'rsi_promotion'` when a promotion exists). */
+/** openagents.rsi_chat.status (v1, effect=read, idempotency=no_side_effects): Query live RSI loop trajectory, credit spend vs monthly cap, and latest verified Champion promotion receipt (emitting `_card: 'rsi_promotion'` when a promotion exists). */
 export type RsiChatStatusV1Input = { readonly loopId: string; readonly [key: string]: unknown }
 export type RsiChatStatusV1Output = Record<string, unknown>
 
@@ -950,7 +950,7 @@ export type RsiCreateLoopV1Output = Record<string, unknown>
 export type RsiEvaluateRungV1Input = { readonly claim_id?: string | undefined; readonly loop_id: string; readonly rung: string; readonly [key: string]: unknown }
 export type RsiEvaluateRungV1Output = Record<string, unknown>
 
-/** openagents.rsi.guard.configure_cutoff (v1, effect=manage, idempotency=idempotency_key): Configure monthly Cloud USD Credit cap & reserve floor for an RSI loop by `loop_id` (auto-resuming when `paused_cutoff` and `auto_resume` is enabled). */
+/** openagents.rsi.guard.configure_cutoff (v1, effect=manage, idempotency=idempotency_key): Configure monthly Cloud credit cap & reserve floor for an RSI loop by `loop_id` (auto-resuming when `paused_cutoff` and `auto_resume` is enabled). */
 export type RsiGuardConfigureCutoffV1Input = { readonly auto_resume?: boolean | undefined; readonly loop_id: string; readonly min_account_floor_usd_micros?: number | undefined; readonly monthly_cap_usd_micros: number; readonly [key: string]: unknown }
 export type RsiGuardConfigureCutoffV1Output = Record<string, unknown>
 

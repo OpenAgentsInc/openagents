@@ -29,6 +29,7 @@ import {
   MAX_NATIVE_PDF_ATTACH_BYTES,
   READ_PDF_TOOL_NAME
 } from "../tools/readPdf.ts"
+import { GITHUB_CREATE_ISSUE_TOOL_NAME, isGitHubToolName } from "../tools/githubTools.ts"
 import { formatPdfSummaryForAgent, inspectPdfFile } from "../pdfReader.ts"
 import {
   buildWorkerWorktreeNotice,
@@ -405,6 +406,10 @@ export const registerHarnessToolHooks = (
             }
           }
 
+          if (isGitHubToolName(event.tool) && !(options.getGitHubAuth?.(sid)?.token.trim())) {
+            return Effect.fail(new Tool.Error({ message: "GitHub tools are disabled because no GitHub token is configured. Add a GitHub token in Settings -> Connectors." }))
+          }
+
           const activeContainer = options.getSessionContainer?.(sid) ?? null
           const cwd = resolveSessionCwd(event.sessionID)
           const sessionsRoot = resolveOpenAgentsSessionsRoot(options.sessionsDir)
@@ -514,6 +519,7 @@ export const registerHarnessToolHooks = (
           const preInpRec = asRecord(event.input)
           const preMutatingCall =
             isWriteOrEditToolCall(event.tool, preInpRec) ||
+            event.tool === GITHUB_CREATE_ISSUE_TOOL_NAME ||
             event.tool === "todowrite" ||
             event.tool === "question" ||
             event.tool === Q_LEDGER_TOOL_NAME ||

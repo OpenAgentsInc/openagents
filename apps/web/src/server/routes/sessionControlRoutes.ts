@@ -569,11 +569,12 @@ export const SessionControlRoutes = HttpRouter.addAll(
               }
             }
             const payload = yield* decodeJsonBody(StartTurnRequest, req)
+            const host = (req.headers["x-forwarded-host"] ?? req.headers["host"] ?? "").trim()
+            const proto =
+              (req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() ||
+              (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https")
+            const reqOrigin = host ? `${proto}://${host}` : "https://openagents.com"
             if (interactionServiceOpt._tag === "Some") {
-              const host = (req.headers["x-forwarded-host"] ?? req.headers["host"] ?? "").trim()
-              const proto = (req.headers["x-forwarded-proto"] ?? "").split(",")[0]?.trim() ||
-                (host.startsWith("127.0.0.1") || host.startsWith("localhost") ? "http" : "https")
-              const reqOrigin = host ? `${proto}://${host}` : "https://openagents.com"
               const slashSnap = yield* interactionServiceOpt.value.tryHandleSessionSlashCommand(
                 principal.accountId,
                 id,
@@ -734,7 +735,8 @@ export const SessionControlRoutes = HttpRouter.addAll(
               organizationId: principal.organizationId,
               label: principal.label,
               email: principal.email,
-              callbackUrl: resolveSandboxCallbackUrl(req)
+              callbackUrl: resolveSandboxCallbackUrl(req),
+              requestOrigin: reqOrigin
             })
             if (cacheKey) storeCachedIdempotentResponse(cacheKey, 202, snap)
             return yield* jsonResponse(snap, 202)

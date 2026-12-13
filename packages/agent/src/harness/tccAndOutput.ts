@@ -143,6 +143,7 @@ export const checkBroadOrTccScan = (
   homeDir: string = os.homedir(),
   opts?: TccAndConfinementOptions
 ): string | null => {
+  if (toolName.startsWith("github_")) return null
   const rec = typeof input === "object" && input !== null ? (input as Record<string, unknown>) : {}
   const str = (k: string): string => (typeof rec[k] === "string" ? rec[k]!.trim() : "")
   const confineCwd = opts?.confineCwd ?? false

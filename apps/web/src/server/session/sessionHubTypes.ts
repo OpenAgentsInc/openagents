@@ -82,6 +82,7 @@ export interface SessionContext {
   readonly label?: string | undefined
   readonly email?: string | undefined
   readonly callbackUrl?: string | undefined
+  readonly requestOrigin?: string | undefined
 }
 
 export interface RecoverTurnsSummary {

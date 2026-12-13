@@ -240,4 +240,153 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
     )
     expect(deleteCall).toBeDefined()
   })
+
+  it("saves, updates, and disconnects a user-provided GitHub token in Personal scope", async () => {
+    if (typeof globalThis.window === "undefined") {
+      // @ts-expect-error minimal browser stub for mount subscription
+      globalThis.window = { location: { origin: "http://localhost" } }
+    }
+
+    const calls: Array<{ method: string; url: string; body: unknown }> = []
+    let githubState: { connected: boolean; login: string | null; toolNames: string[] } = {
+      connected: false,
+      login: null,
+      toolNames: []
+    }
+    const jsonResp = (payload: unknown, status = 200) =>
+      new Response(JSON.stringify(payload), {
+        status,
+        headers: { "content-type": "application/json" }
+      })
+
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const rawUrl =
+        typeof input === "string"
+          ? input
+          : input instanceof URL
+          ? input.toString()
+          : input.url
+      const parsed = new URL(rawUrl, "http://localhost")
+      const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase()
+      let parsedBody: unknown = null
+      if (typeof init?.body === "string") {
+        parsedBody = JSON.parse(init.body)
+      } else if (init?.body instanceof Uint8Array) {
+        parsedBody = JSON.parse(new TextDecoder().decode(init.body))
+      } else if (input instanceof Request && method !== "GET" && method !== "DELETE") {
+        const text = await input.clone().text().catch(() => "")
+        if (text) parsedBody = JSON.parse(text)
+      }
+      const pathAndQuery = `${parsed.pathname}${parsed.search}`
+      calls.push({ method, url: pathAndQuery, body: parsedBody })
+
+      if (parsed.pathname === "/api/integrations/github/token" && method === "GET") {
+        return jsonResp({
+          ok: true,
+          connected: githubState.connected,
+          login: githubState.login,
+          toolsEnabled: githubState.connected,
+          toolNames: githubState.toolNames
+        })
+      }
+      if (parsed.pathname === "/api/integrations/github/token" && method === "POST") {
+        const b = (parsedBody ?? {}) as Record<string, unknown>
+        if (b["token"] === "ghp_bad") {
+          return jsonResp({ error: "Invalid or expired GitHub token." }, 401)
+        }
+        githubState = {
+          connected: true,
+          login: "octocat",
+          toolNames: ["github_list_repos", "github_view_file"]
+        }
+        return jsonResp({
+          ok: true,
+          connected: true,
+          source: "token",
+          login: "octocat",
+          toolsEnabled: true,
+          toolNames: githubState.toolNames
+        })
+      }
+      if (parsed.pathname === "/api/integrations/github/token" && method === "DELETE") {
+        githubState = { connected: false, login: null, toolNames: [] }
+        return jsonResp({
+          ok: true,
+          connected: false,
+          login: null,
+          toolsEnabled: false,
+          toolNames: []
+        })
+      }
+      if (parsed.pathname === "/api/oauth-connections") {
+        return jsonResp({ connections: [] })
+      }
+      if (parsed.pathname.startsWith("/api/scopes/")) {
+        return jsonResp({ mounts: [] })
+      }
+      if (parsed.pathname === "/api/connectors/openapi") {
+        return jsonResp({ personal: [], team: [], project: [] })
+      }
+      return jsonResp({ ok: true })
+    }) as typeof fetch
+
+    const Harness = Html.component({
+      name: "GitHubTokenConnectorsHarness",
+      props: Schema.Struct({}),
+      model: Schema.Struct({}),
+      message: UiSchema.TaggedEnum({ Noop: {} }),
+      restore: false
+    }).make({
+      init: () => ({}),
+      update: { Noop: ($) => $ },
+      view: (h) =>
+        SettingsConnectorsPanel(h, {
+          key: "panel",
+          props: {
+            accountId: "acct_local_dev",
+            activeTeamId: null,
+            teams: [],
+            projects: [],
+            githubConnected: false,
+            githubLogin: null
+          }
+        })
+    })
+
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const play = yield* HtmlPlay.make(Harness, {})
+
+        // Starts disconnected with "Add token" button
+        yield* play.expect(Locator.testId("settings-github-token-toggle")).toHaveText("Add token")
+
+        // Open GitHub token form, test invalid token error first
+        yield* play.click(Locator.testId("settings-github-token-toggle"))
+        yield* play.type(Locator.testId("settings-github-token-input"), "ghp_bad")
+        yield* play.click(Locator.testId("settings-github-token-submit"))
+        yield* play
+          .expect(Locator.testId("settings-connectors-error"))
+          .toHaveText("Invalid or expired GitHub token.")
+
+        // Enter valid token and save -> updates to Update + Disconnect
+        yield* play.type(Locator.testId("settings-github-token-input"), "ghp_valid_pat_123456")
+        yield* play.click(Locator.testId("settings-github-token-submit"))
+        yield* play.expect(Locator.testId("settings-github-token-toggle")).toHaveText("Update")
+        yield* play.expect(Locator.testId("settings-github-disconnect")).toHaveText("Disconnect")
+
+        // Disconnect -> reverts to Add token
+        yield* play.click(Locator.testId("settings-github-disconnect"))
+        yield* play.expect(Locator.testId("settings-github-token-toggle")).toHaveText("Add token")
+      }).pipe(Effect.scoped, Effect.provide(TestHost.layer()))
+    )
+
+    const saveCalls = calls.filter(
+      (c) => c.method === "POST" && c.url === "/api/integrations/github/token"
+    )
+    expect(saveCalls).toHaveLength(2)
+    expect(saveCalls[1]?.body).toEqual({ token: "ghp_valid_pat_123456" })
+    expect(
+      calls.some((c) => c.method === "DELETE" && c.url === "/api/integrations/github/token")
+    ).toBe(true)
+  })
 })

@@ -22,6 +22,7 @@ import type {
   QExternalCodingDelegateTarget,
   QSovereignDelegateOrchestrator
 } from "../q/delegates/sovereignDelegates.ts"
+import type { GitHubToolsAuthConfig } from "../tools/githubTools.ts"
 import type {
   TrackedBackgroundJobState,
   TrackedShellMeta,
@@ -123,7 +124,7 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   readonly runFork: EngineRuntimeRunner["runFork"]
 
   readonly options: OpenAgentsEngineOptions
-  readonly apiOrigin: string
+  apiOrigin: string
   readonly databasePath: string
   readonly configDir: string
   readonly effectiveSessionsDir: string | undefined
@@ -183,6 +184,9 @@ export interface OpenAgentsEngineContext extends OpenAgentsEngineCallbacks {
   enabledExternalDelegatesGetter:
     | ((sessionID?: string) => ReadonlyArray<QExternalCodingDelegateTarget>)
     | null
+  gitHubAuth: GitHubToolsAuthConfig | null
+  gitHubAuthGetter: ((sessionID?: string) => GitHubToolsAuthConfig | null) | null
+  readonly gitHubFetchImpl: typeof fetch | undefined
   readonly manualCompactionSessions: Set<string>
   readonly manualCompactionWaiters: Map<string, () => void>
   readonly samplingRepeatBumpLevelBySession: Map<string, 1 | 2>
@@ -312,6 +316,16 @@ export const createOpenAgentsEngineContext = (
     ownsSidecarCoordinator,
     sovereignDelegateOrchestrator: options.sovereignDelegateOrchestrator ?? null,
     enabledExternalDelegatesGetter: options.getEnabledExternalDelegates ?? null,
+    gitHubAuth:
+      options.github?.token && options.github.token.trim().length > 0
+        ? {
+            token: options.github.token.trim(),
+            ...(options.github.login ? { login: options.github.login } : {}),
+            ...(options.github.apiBaseUrl ? { apiBaseUrl: options.github.apiBaseUrl } : {})
+          }
+        : null,
+    gitHubAuthGetter: options.github?.getAuth ?? null,
+    gitHubFetchImpl: options.github?.fetchImpl,
     manualCompactionSessions: new Set<string>(),
     manualCompactionWaiters: new Map<string, () => void>(),
     samplingRepeatBumpLevelBySession: new Map<string, 1 | 2>(),

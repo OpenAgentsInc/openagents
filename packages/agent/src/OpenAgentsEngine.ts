@@ -73,6 +73,7 @@ import type {
   QExternalCodingDelegateTarget,
   QSovereignDelegateOrchestrator
 } from "./q/delegates/sovereignDelegates.ts"
+import type { GitHubToolsAuthConfig } from "./tools/githubTools.ts"
 import { type ActiveProviderAndContext } from "./oaWorkerHarnessPlugin.ts"
 import { type TrackedToolCall } from "./engine/engineHelpers.ts"
 import { resolveAgentQTurnRouteOrFailEffect } from "./engine/agentQTurnFallback.ts"
@@ -221,6 +222,17 @@ export class OpenAgentsEngine {
   ): void {
     this.ctx.enabledExternalDelegatesGetter = getter
   }
+
+  setGitHubToken(token: string | null, meta?: { readonly login?: string | undefined; readonly apiBaseUrl?: string | undefined }): void {
+    const clean = token?.trim() ?? ""
+    const apiBaseUrl = meta?.apiBaseUrl?.trim() || this.ctx.options.github?.apiBaseUrl?.trim()
+    const login = meta?.login?.trim()
+    this.ctx.gitHubAuth = clean.length === 0 ? null : { token: clean, ...(login ? { login } : {}), ...(apiBaseUrl ? { apiBaseUrl } : {}) }
+  }
+  setGitHubAuthGetter(getter: ((sessionID?: string) => GitHubToolsAuthConfig | null) | null): void { this.ctx.gitHubAuthGetter = getter }
+  getGitHubAuth(sessionID?: string): GitHubToolsAuthConfig | null { return this.ctx.gitHubAuthGetter ? this.ctx.gitHubAuthGetter(sessionID) : this.ctx.gitHubAuth }
+  hasGitHubToken(sessionID?: string): boolean { return Boolean(this.getGitHubAuth(sessionID)?.token.trim()) }
+  setApiOrigin(origin: string): void { const clean = origin.trim().replace(/\/+$/, ""); if (clean) this.ctx.apiOrigin = clean }
 
   getFastPathRouter(): QFastPathRouter { return this.fastPath }
   setFastPathLookupContextProvider(

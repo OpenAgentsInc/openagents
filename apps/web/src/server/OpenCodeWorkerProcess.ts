@@ -8,7 +8,7 @@
  */
 import os from "node:os"
 import path from "node:path"
-import { Effect, Scope } from "effect"
+import { Config, Effect, Option, Scope } from "effect"
 import type {
   EngineImageAttachment,
   OpenAgentsEngineEvent
@@ -124,13 +124,16 @@ export const mapEngineEventToWorkerEvent = (ev: OpenAgentsEngineEvent): WorkerEv
   }
 }
 
-const resolveAgentQBaseUrl = (
+const resolveAgentQBaseUrls = (
   extraEnv?: Readonly<Record<string, string | undefined>>
-): string => {
+): ReadonlyArray<string> => {
   const env = (key: string): string =>
     (extraEnv?.[key] ?? process.env[key] ?? "").trim()
-  const raw = env("OPENAGENTS_AGENT_Q_BASE_URL") || env("OA_QWEN4_BASE_URL") || "http://127.0.0.1:8093/v1"
-  return raw.replace(/\/+$/, "")
+  const explicit = env("OPENAGENTS_AGENT_Q_BASE_URL") || env("OA_QWEN4_BASE_URL")
+  if (explicit.length > 0) {
+    return [explicit.replace(/\/+$/, "")]
+  }
+  return ["http://127.0.0.1:8093/v1", "http://127.0.0.1:18111/v1"]
 }
 
 const probeLocalQwen4Endpoint = async (baseUrl: string): Promise<boolean> => {
@@ -144,6 +147,17 @@ const probeLocalQwen4Endpoint = async (baseUrl: string): Promise<boolean> => {
   } finally {
     clearTimeout(timer)
   }
+}
+
+const resolveReachableLocalQwen4Url = async (
+  candidates: ReadonlyArray<string>
+): Promise<{ readonly url: string; readonly reachable: boolean }> => {
+  for (const candidate of candidates) {
+    if (await probeLocalQwen4Endpoint(candidate)) {
+      return { url: candidate, reachable: true }
+    }
+  }
+  return { url: candidates[0] ?? "http://127.0.0.1:8093/v1", reachable: false }
 }
 
 export const spawnOpenCodeWorker = (
@@ -170,12 +184,22 @@ export const spawnOpenCodeWorker = (
     )
       .trim()
       .toLowerCase()
-    const candidateQwen4Url = resolveAgentQBaseUrl(opts.extraEnv)
-    const qwen4Reachable =
+    const confQwen4Single = yield* Config.option(Config.String("OA_CONFIDENTIAL_QWEN4_URL")).pipe(
+      Effect.orElseSucceed(() => Option.none<string>())
+    )
+    const confQwen4List = yield* Config.option(Config.String("OA_CONFIDENTIAL_QWEN4_URLS")).pipe(
+      Effect.orElseSucceed(() => Option.none<string>())
+    )
+    const hasConfidentialQwen4 =
+      Boolean(Option.getOrUndefined(confQwen4Single)?.trim()) ||
+      Boolean(Option.getOrUndefined(confQwen4List)?.trim())
+    const candidateQwen4Urls = resolveAgentQBaseUrls(opts.extraEnv)
+    const probedQwen4 =
       requestedAgentQMode === "scaffold"
-        ? false
-        : yield* Effect.promise(() => probeLocalQwen4Endpoint(candidateQwen4Url))
-    const useQwen4 = requestedAgentQMode === "psionic-qwen4" || qwen4Reachable
+        ? { url: candidateQwen4Urls[0] ?? "http://127.0.0.1:8093/v1", reachable: false }
+        : yield* Effect.promise(() => resolveReachableLocalQwen4Url(candidateQwen4Urls))
+    const candidateQwen4Url = probedQwen4.url
+    const useQwen4 = requestedAgentQMode === "psionic-qwen4" || probedQwen4.reachable
 
     const engine = new OpenAgentsEngine({
       cwd: opts.cwd,
@@ -212,6 +236,21 @@ export const spawnOpenCodeWorker = (
         Effect.sync(() => {
           engine.setPinnedContext(pinned)
         }),
+      setApiOrigin: (origin) =>
+        Effect.sync(() => {
+          engine.setApiOrigin(origin)
+        }),
+      setGitAuth: (gitAuth) =>
+        Effect.gen(function*() {
+          const envApiBase = yield* Config.option(Config.String("GITHUB_API_BASE_URL")).pipe(
+            Effect.orElseSucceed(() => Option.none<string>())
+          )
+          const resolvedApiBase = gitAuth?.apiBaseUrl ?? Option.getOrUndefined(envApiBase)
+          engine.setGitHubToken(gitAuth?.token ?? null, {
+            ...(gitAuth?.login ? { login: gitAuth.login } : {}),
+            ...(resolvedApiBase ? { apiBaseUrl: resolvedApiBase } : {})
+          })
+        }),
       sendTask: (taskOpts: TaskWireOptions) =>
         Effect.gen(function* () {
           if (taskOpts.cwd && taskOpts.cwd.trim().length > 0) {
@@ -229,9 +268,18 @@ export const spawnOpenCodeWorker = (
               name: doc.name
             }))
           ]
+          const rawRequestedModel = (taskOpts.model ?? "").trim()
+          const isAgentQRequested =
+            rawRequestedModel === "agent-q" || rawRequestedModel === "agent-q/agent-q"
+          const effectiveModel =
+            !useQwen4 && requestedAgentQMode !== "scaffold" && isAgentQRequested
+              ? hasConfidentialQwen4
+                ? "openagents/confidential/psionic-qwen4"
+                : "openagents/google/gemini-4-neon"
+              : taskOpts.model
           yield* engine.sendPromptEffect(taskOpts.task, {
             conversationId: taskOpts.session || opts.sessionId,
-            model: taskOpts.model,
+            model: effectiveModel,
             attachments
           })
         }),

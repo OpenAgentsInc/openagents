@@ -882,14 +882,7 @@ export const createStartTurnHandler = (
       managed.activeTargetHostLabel = targetHostLabel
       managed.activeTurnStartedAtMs = Date.now()
 
-      const gitAuth =
-        bootSandbox ||
-        hasWorkspaceTargets ||
-        activeProject !== null ||
-        executionRoute === "cloud_sandbox" ||
-        executionRoute === "hybrid_cloud_and_device"
-          ? yield* turnCtx.resolveStoredGitAuth(accountId, ctx)
-          : undefined
+      const gitAuth = yield* turnCtx.resolveStoredGitAuth(accountId, ctx)
 
       let priorWorkspaceCheckpoint: WorkspaceCheckpoint | undefined =
         managed.pendingHandoffCheckpoint ?? undefined
@@ -1060,13 +1053,19 @@ export const createStartTurnHandler = (
             /\b(?:create|draft|write|edit|update|revise|read|open|append|add\s+to|summarize|review)\b[\s\S]{0,60}\b(?:doc|document)\b/i.test(
               task
             )))
-      if (needsTeamDocTools && executionRoute === "simple_chat") {
+      const needsGitHubTools =
+        gitAuth !== undefined &&
+        /\b(?:github(?:_[a-z_]+)?|pull\s*requests?|prs?\b|issues?\b|repos?|repositories|commits?|branches)\b/i.test(
+          task
+        )
+      if ((needsTeamDocTools || needsGitHubTools) && executionRoute === "simple_chat") {
         executionRoute = "cloud_sandbox"
         managed.activeRoute = executionRoute
       }
       const canUseDirectSimpleChat =
         !isLocalWorker &&
         !needsTeamDocTools &&
+        !needsGitHubTools &&
         executionRoute === "simple_chat" &&
         !bootSandbox &&
         !loadDesktopHosts &&
@@ -1292,6 +1291,7 @@ export const createStartTurnHandler = (
         ...(activeProject !== null ? { projectId: activeProject.id } : {}),
         turnId,
         callbackUrl,
+        ...(ctx?.requestOrigin ? { requestOrigin: ctx.requestOrigin } : {}),
         gated: req.gated ?? false,
         local: req.local,
         model: resolvedModel,
