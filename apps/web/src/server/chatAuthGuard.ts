@@ -4,6 +4,13 @@ import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http"
 import { isAdminEmail, isAdminUiPath } from "@openagentsinc/shared/admin.ts"
 import { AGENT_PLAYBOOKS } from "./AgentOnboardingDocs.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
+import {
+  isPrereleaseApiPath,
+  isPrereleaseApprovedPrincipal,
+  isPrereleaseBypassPath,
+  isPrereleaseModeEnabled,
+  renderPrereleaseSplashHtml
+} from "./prereleaseGate.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
 import { SyncTokenService } from "./SyncTokenService.ts"
 
@@ -85,7 +92,10 @@ const isRetiredStandaloneRedirectPath = (pathname: string): boolean =>
  *    ID (e.g. legacy `thr_*` / `cnv_*` / `demo`), redirects `302` to a canonical
  *    `/chat/<uuid>`; valid UUID `/c/<uuid>` links also redirect to `/chat/<uuid>`.
  */
-export const ChatAuthGuard = HttpRouter.use((router) =>
+export const makeChatAuthGuard = (options?: {
+  readonly prereleaseDefault?: boolean | undefined
+}) =>
+  HttpRouter.use((router) =>
   Effect.gen(function*() {
     const auth = yield* Auth
     const storeOpt = yield* Effect.serviceOption(SessionEventStore)
@@ -111,6 +121,64 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
       Effect.gen(function*() {
         const req = yield* HttpServerRequest.HttpServerRequest
         const url = new URL(req.url, "http://localhost")
+        if (
+          isPrereleaseModeEnabled(process.env, options?.prereleaseDefault === true) &&
+          !isPrereleaseBypassPath(url.pathname)
+        ) {
+          const principal = yield* resolveActivePrincipal(req.headers, req.method)
+          const isApproved = isPrereleaseApprovedPrincipal(principal, process.env)
+          if (!isApproved) {
+            if (isPrereleaseApiPath(url.pathname) || (req.method !== "GET" && req.method !== "HEAD")) {
+              return HttpServerResponse.text(
+                JSON.stringify({
+                  code: "prerelease_restricted",
+                  error: "OpenAgents is in private preview."
+                }),
+                {
+                  status: 403,
+                  contentType: "application/json",
+                  headers: {
+                    "cache-control": "no-store",
+                    "x-robots-tag": "noindex, nofollow"
+                  }
+                }
+              )
+            }
+            if (principal !== null && principal.authMethod !== "dev_local") {
+              return HttpServerResponse.text(
+                renderPrereleaseSplashHtml({ signedInEmail: principal.email ?? principal.label }),
+                {
+                  status: 403,
+                  contentType: "text/html; charset=utf-8",
+                  headers: {
+                    "cache-control": "no-store",
+                    "x-robots-tag": "noindex, nofollow",
+                    vary: "Cookie"
+                  }
+                }
+              )
+            }
+            if (url.pathname === "/" || url.pathname === "") {
+              return HttpServerResponse.text(renderPrereleaseSplashHtml(), {
+                status: 200,
+                contentType: "text/html; charset=utf-8",
+                headers: {
+                  "cache-control": "no-store",
+                  "x-robots-tag": "noindex, nofollow",
+                  vary: "Cookie"
+                }
+              })
+            }
+            return HttpServerResponse.empty({
+              status: 302,
+              headers: {
+                location: "/",
+                "cache-control": "no-store",
+                "x-robots-tag": "noindex, nofollow"
+              }
+            })
+          }
+        }
         if (isAdminUiPath(url.pathname) && auth.mode === "required") {
           const principal = yield* resolveActivePrincipal(req.headers, req.method)
           if (principal === null || !isAdminEmail(principal.email)) {
@@ -236,3 +304,5 @@ export const ChatAuthGuard = HttpRouter.use((router) =>
     )
   })
 )
+
+export const ChatAuthGuard = makeChatAuthGuard()

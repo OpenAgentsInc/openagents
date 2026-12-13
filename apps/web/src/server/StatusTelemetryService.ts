@@ -15,7 +15,7 @@
  *
  * Strict Effect v4 (`0` `console.*`, `0` `Date.now()` in Effect bodies).
  */
-import { Clock, Context, Effect, Layer, Ref } from "effect"
+import { Clock, Context, Effect, Layer, Ref, Schema } from "effect"
 import { parseDesktopHostTelemetry } from "@openagentsinc/shared/desktop-host-telemetry.ts"
 import { type MeshComputePlane, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
 import {
@@ -26,6 +26,7 @@ import {
   STATUS_MODEL_FAMILIES,
   STATUS_MODEL_LABELS,
   STATUS_SNAPSHOT_SCHEMA_VERSION,
+  StatusSnapshotSchema,
   STATUS_SURFACE_LABELS,
   STATUS_SURFACES,
   STATUS_THRESHOLDS,
@@ -201,6 +202,53 @@ const estimateBackendTotalVramBytes = (backend: FleetBackendConfig): number | nu
   if (backend.gpuProfile === "h100-tdx") return 80 * 1024 * 1024 * 1024
   return null
 }
+
+const DEFAULT_UPSTREAM_STATUS_ORIGIN = "https://openagents.com"
+
+const resolveUpstreamStatusOrigin = (
+  env: Readonly<Record<string, string | undefined>>
+): string | null => {
+  if (env["VITEST"] === "true" || env["NODE_ENV"] === "test") return null
+  if (isProductionEnvironment(env) || (env["VERCEL"] ?? "").trim() === "1") return null
+  const explicit = (env["OA_STATUS_UPSTREAM_URL"] ?? "").trim().replace(/\/+$/, "")
+  if (explicit === "off" || explicit === "none" || explicit === "0") return null
+  return explicit.length > 0 ? explicit : DEFAULT_UPSTREAM_STATUS_ORIGIN
+}
+
+const fetchUpstreamStatusSnapshotEffect = (
+  origin: string,
+  window: StatusWindow,
+  fetchImpl: typeof fetch
+): Effect.Effect<StatusSnapshot | null> =>
+  Effect.suspend(() => {
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 2_500)
+    return Effect.tryPromise({
+      try: async () => {
+        const res = await fetchImpl(
+          `${origin}/api/status/snapshot?window=${encodeURIComponent(window)}`,
+          {
+            method: "GET",
+            headers: { accept: "application/json" },
+            signal: controller.signal
+          }
+        )
+        if (!res.ok) return null
+        const body: unknown = await res.json()
+        const decoded = Schema.decodeUnknownOption(StatusSnapshotSchema)(body)
+        return decoded._tag === "Some" ? decoded.value : null
+      },
+      catch: () => null
+    }).pipe(
+      Effect.ensuring(
+        Effect.sync(() => {
+          clearTimeout(timer)
+          controller.abort()
+        })
+      ),
+      Effect.orElseSucceed(() => null)
+    )
+  })
 
 export { inferStatusModelFamily, recordGlobalStatusTokenSample, type StatusTokenSampleInput }
 
@@ -1096,6 +1144,22 @@ export const StatusTelemetryServiceLive = Layer.effect(
 
         const convex: ConvexAdminClientApi | null =
           convexOpt._tag === "Some" && convexOpt.value.url.trim().length > 0 ? convexOpt.value : null
+
+        // In local dev without Convex configured, pull live production telemetry directly from
+        // `https://openagents.com/api/status/snapshot` so zero local `.env` keys are required.
+        if (convex === null && typeof fetch === "function") {
+          const upstreamOrigin = resolveUpstreamStatusOrigin(process.env)
+          if (upstreamOrigin !== null) {
+            const remoteSnap = yield* fetchUpstreamStatusSnapshotEffect(
+              upstreamOrigin,
+              window,
+              fetch
+            )
+            if (remoteSnap !== null) {
+              return remoteSnap
+            }
+          }
+        }
 
         const [fleetHealthRows, swarmPylonRows, wakeupDoc, allHosts] = yield* Effect.all([
           convex !== null

@@ -65,7 +65,7 @@ import { BehavioralSurgeryMarketplaceService } from "./BehavioralSurgeryMarketpl
 import { BriefingService } from "./BriefingService.ts"
 import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
-import { ChatAuthGuard } from "./chatAuthGuard.ts"
+import { makeChatAuthGuard } from "./chatAuthGuard.ts"
 import { ChatControlToolService } from "./ChatControlToolService.ts"
 import { CompanyAlignmentLoraService } from "./CompanyAlignmentLoraService.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
@@ -234,6 +234,7 @@ export interface OpenAgentsServerOverrides {
   readonly quotaPolicyLayer?: Layer.Layer<HostedQuotaAndAbusePolicy> | undefined
   readonly catalogOverlayLayer?: Layer.Layer<HostedCatalogOverlay> | undefined
   readonly sarahBrokerLayer?: Layer.Layer<SarahHostedBroker> | undefined
+  readonly prereleaseDefault?: boolean | undefined
 }
 
 /**
@@ -922,7 +923,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   return Layer.mergeAll(
     DevSeedFixtureLayer,
     AgentReadyRoutes,
-    ChatAuthGuard,
+    makeChatAuthGuard({ prereleaseDefault: overrides.prereleaseDefault }),
     HomeSsrRoute,
     ApiRoutes,
     AuthWorkosRoutes,
