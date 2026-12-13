@@ -27,6 +27,14 @@ import type {
 } from "@openagentsinc/shared/electron-bridge.ts"
 import { verifyNostrEvent, type SignedNostrEvent } from "@openagentsinc/shared/nip-schnorr.ts"
 import { isSmokeExitEnabled } from "../smoke/smokeEnv.ts"
+import {
+  isEarnPirateEnabled,
+  isEarnPylonEnabled,
+  syncEarnTomlPatch,
+  type EarnTomlClasses,
+  type EarnTomlConfig,
+  type EarnTomlMode
+} from "./earnConfig.ts"
 
 export const SWARM_SUMMARY_FILENAME = "swarm-summary.json" as const
 export const DEFAULT_DESKTOP_HOST_LOCAL_KV_RESERVE_PCT = 35 as const
@@ -164,6 +172,13 @@ export interface PylonWakeupQwen4SupervisorPort {
 export interface PylonWakeupHostInferSupervisorPort {
   readonly ensureRunning: (opts?: { readonly upstreamPort?: number | undefined }) => Promise<string>
   readonly getGatewayOrigin?: (() => string | null) | undefined
+  readonly controlPylon?:
+    | ((patch: {
+        readonly earnEnabled?: boolean | undefined
+        readonly paused?: boolean | undefined
+        readonly onlyOnAc?: boolean | undefined
+      }) => Promise<unknown>)
+    | undefined
 }
 
 export interface DesktopHostActiveTierCounts {
@@ -592,6 +607,82 @@ export interface DesktopHostSwarmSyncAuthPort {
   ) => () => void
 }
 
+export interface MeshEarnPreferencesControlPayload {
+  readonly enabled: boolean
+  readonly mode: EarnTomlMode
+  readonly classes: EarnTomlClasses
+}
+
+export interface ParsedMeshEarnPreferencesCommand {
+  readonly commandId: string
+  readonly action: string
+  readonly preferences: MeshEarnPreferencesControlPayload
+}
+
+export interface ApplyRemoteControlResult {
+  readonly handled: boolean
+  readonly ok: boolean
+  readonly status: "succeeded" | "failed"
+  readonly output?: string | undefined
+  readonly error?: string | undefined
+}
+
+const VALID_EARN_MODES = new Set<EarnTomlMode>([
+  "only_me",
+  "both_me_first",
+  "dedicated",
+  "overnight_bare"
+])
+
+export function parseMeshEarnPreferencesControlCommand(
+  raw: unknown
+): ParsedMeshEarnPreferencesCommand | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null
+  const cmd = raw as Record<string, unknown>
+  const commandId = typeof cmd["commandId"] === "string" ? cmd["commandId"].trim() : ""
+  const action = typeof cmd["action"] === "string" ? cmd["action"].trim() : ""
+  const manifest = cmd["manifest"]
+  if (!commandId || !manifest || typeof manifest !== "object" || Array.isArray(manifest)) {
+    return null
+  }
+  const mf = manifest as Record<string, unknown>
+  if (mf["kind"] !== "mesh_earn_preferences") return null
+  const prefs = mf["preferences"]
+  if (!prefs || typeof prefs !== "object" || Array.isArray(prefs)) return null
+  const p = prefs as Record<string, unknown>
+  const modeRaw = typeof p["mode"] === "string" ? p["mode"] : ""
+  if (typeof p["enabled"] !== "boolean" || !VALID_EARN_MODES.has(modeRaw as EarnTomlMode)) {
+    return null
+  }
+  const classesRaw = p["classes"]
+  if (!classesRaw || typeof classesRaw !== "object" || Array.isArray(classesRaw)) return null
+  const c = classesRaw as Record<string, unknown>
+  if (
+    typeof c["pirate"] !== "boolean" ||
+    typeof c["pylon"] !== "boolean" ||
+    typeof c["wizard"] !== "boolean" ||
+    typeof c["rogue"] !== "boolean" ||
+    typeof c["builder"] !== "boolean"
+  ) {
+    return null
+  }
+  return {
+    commandId,
+    action,
+    preferences: {
+      enabled: p["enabled"],
+      mode: modeRaw as EarnTomlMode,
+      classes: {
+        pirate: c["pirate"],
+        pylon: c["pylon"],
+        wizard: c["wizard"],
+        rogue: c["rogue"],
+        builder: c["builder"]
+      }
+    }
+  }
+}
+
 export interface DesktopHostSwarmSyncOptions {
   readonly authManager: DesktopHostSwarmSyncAuthPort
   readonly getSnapshot: () => LocalModelSnapshot
@@ -624,6 +715,15 @@ export interface DesktopHostSwarmSyncOptions {
   readonly qwen4LocalSupervisor?: PylonWakeupQwen4SupervisorPort | undefined
   readonly hostInferSupervisor?: PylonWakeupHostInferSupervisorPort | undefined
   readonly onWakeupVerified?: ((beacon: VerifiedPylonWakeupBeacon) => Promise<void> | void) | undefined
+  readonly onApplyEarnPreferences?:
+    | ((input: {
+        readonly preferences: MeshEarnPreferencesControlPayload
+        readonly earnConfig: EarnTomlConfig
+        readonly pirateEnabled: boolean
+        readonly pylonEnabled: boolean
+      }) => Promise<void> | void)
+    | undefined
+  readonly earnTomlPath?: string | undefined
   readonly hostId?: string | undefined
   readonly hostLabel?: string | undefined
   readonly hostname?: string | undefined
@@ -1232,6 +1332,8 @@ export class DesktopHostSwarmSync {
         arch,
         daemonVersion
       })
+
+      await this.pollAndExecutePendingControlCommand(hostId)
     } catch (err: unknown) {
       this.opts.logWarn?.(
         `DesktopHostSwarmSync push failed: ${err instanceof Error ? err.message : String(err)}`
@@ -1242,6 +1344,120 @@ export class DesktopHostSwarmSync {
         this.pendingPush = false
         this.notifySwarmChanged()
       }
+    }
+  }
+
+  async applyRemoteControlCommand(rawCommand: unknown): Promise<ApplyRemoteControlResult> {
+    const parsed = parseMeshEarnPreferencesControlCommand(rawCommand)
+    if (!parsed) {
+      return { handled: false, ok: false, status: "failed", error: "unhandled_control_command" }
+    }
+    try {
+      const nextCfg = syncEarnTomlPatch(
+        {
+          enabled: parsed.preferences.enabled,
+          mode: parsed.preferences.mode,
+          classes: parsed.preferences.classes
+        },
+        this.opts.earnTomlPath
+      )
+      const pirateEnabled = isEarnPirateEnabled(nextCfg)
+      const pylonEnabled = isEarnPylonEnabled(nextCfg)
+
+      await this.opts.onApplyEarnPreferences?.({
+        preferences: parsed.preferences,
+        earnConfig: nextCfg,
+        pirateEnabled,
+        pylonEnabled
+      })
+
+      let hostInferSynced = false
+      if (this.opts.hostInferSupervisor?.controlPylon) {
+        try {
+          await this.opts.hostInferSupervisor.controlPylon({
+            earnEnabled: pylonEnabled,
+            paused: !nextCfg.enabled || nextCfg.mode === "only_me",
+            onlyOnAc: nextCfg.only_on_ac
+          })
+          hostInferSynced = true
+        } catch (err) {
+          this.opts.logWarn?.(
+            `DesktopHostSwarmSync mesh_earn_preferences host-infer sync skipped: ${
+              err instanceof Error ? err.message : String(err)
+            }`
+          )
+        }
+      }
+
+      return {
+        handled: true,
+        ok: true,
+        status: "succeeded",
+        output: JSON.stringify({
+          kind: "mesh_earn_preferences",
+          earnTomlUpdated: true,
+          pirateEnabled,
+          pylonEnabled,
+          hostInferSynced
+        })
+      }
+    } catch (err) {
+      return {
+        handled: true,
+        ok: false,
+        status: "failed",
+        error: err instanceof Error ? err.message : String(err)
+      }
+    }
+  }
+
+  private async pollAndExecutePendingControlCommand(hostId: string): Promise<void> {
+    const cloudBaseUrl = this.resolveCloudBaseUrl()
+    if (!cloudBaseUrl) return
+    const authToken = await this.resolveCloudAuthToken()
+    if (!authToken) return
+
+    const ac = new AbortController()
+    const timer = setTimeout(() => ac.abort(), REQUEST_TIMEOUT_MS)
+    timer.unref?.()
+    try {
+      const pollRes = await this.fetchImpl(
+        `${cloudBaseUrl}/api/desktop/hosts/${encodeURIComponent(hostId)}/poll?waitMs=0`,
+        {
+          method: "GET",
+          headers: { authorization: `Bearer ${authToken}` },
+          signal: ac.signal
+        }
+      )
+      if (!pollRes.ok) return
+      const payload = (await pollRes.json().catch(() => null)) as Record<string, unknown> | null
+      const control = payload?.["control"]
+      if (!control || typeof control !== "object") return
+
+      const parsed = parseMeshEarnPreferencesControlCommand(control)
+      if (!parsed) return
+
+      const outcome = await this.applyRemoteControlCommand(control)
+      await this.fetchImpl(
+        `${cloudBaseUrl}/api/desktop/hosts/${encodeURIComponent(hostId)}/control-results/${encodeURIComponent(parsed.commandId)}`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${authToken}`
+          },
+          body: JSON.stringify({
+            status: outcome.status,
+            ...(outcome.output ? { output: outcome.output } : {}),
+            ...(outcome.error ? { error: outcome.error } : {})
+          }),
+          signal: ac.signal
+        }
+      ).catch(() => undefined)
+    } catch {
+      // Non-fatal in offline/dev environments
+    } finally {
+      clearTimeout(timer)
     }
   }
 

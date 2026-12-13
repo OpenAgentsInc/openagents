@@ -356,6 +356,16 @@ export function createDesktopCollaborators(opts: DesktopCollaboratorsOptions) {
     }),
     qwen4LocalSupervisor: qwen4Local,
     hostInferSupervisor,
+    onApplyEarnPreferences: ({ pirateEnabled, pylonEnabled }) => {
+      const nextPrefs = store.savePrefs({
+        localModelSeedSwarm: pirateEnabled,
+        tailnetInferenceShareEnabled: pylonEnabled
+      })
+      const rt = opts.getRuntime()
+      if (rt) rt.prefs = nextPrefs
+      windowBus.pushIdeEventToWeb({ kind: "prefs", prefs: nextPrefs })
+      swarmSeedManager.refreshConfig()
+    },
     summaryFileDir: () => psionic.store.rootDir,
     logWarn: (msg) => logger.warn("psionic", msg)
   })
