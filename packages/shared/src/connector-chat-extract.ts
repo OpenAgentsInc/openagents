@@ -21,9 +21,19 @@ export const ConnectorActionKind = Schema.Literals([
   "reconnect",
   "connect",
   "enable_mount",
-  "configure"
+  "configure",
+  "approve_write",
+  "input_required"
 ])
 export type ConnectorActionKind = typeof ConnectorActionKind.Type
+
+export const ConnectorInputFieldSchema = Schema.Struct({
+  name: Schema.String,
+  label: Schema.String,
+  required: Schema.optional(Schema.Boolean),
+  placeholder: Schema.optional(Schema.String)
+})
+export type ConnectorInputField = typeof ConnectorInputFieldSchema.Type
 
 export const ConnectorActionCardData = Schema.Struct({
   key: Schema.String,
@@ -47,6 +57,10 @@ export const ConnectorActionCardData = Schema.Struct({
   mountId: Schema.optional(Schema.String),
   mountLabel: Schema.optional(Schema.String),
   accountHint: Schema.optional(Schema.String),
+  requestId: Schema.optional(Schema.String),
+  toolPath: Schema.optional(Schema.String),
+  expiresAt: Schema.optional(Schema.Number),
+  inputFields: Schema.optional(Schema.Array(ConnectorInputFieldSchema)),
   destinationHref: Schema.String,
   destinationLabel: Schema.String,
   destinationPathHint: Schema.String,
@@ -99,7 +113,13 @@ const normalizeProvider = (raw: unknown): ScopedOAuthProviderKind | null => {
 const normalizeActionKind = (raw: unknown): ConnectorActionKind => {
   if (typeof raw !== "string") return "reconnect"
   const clean = raw.trim().toLowerCase()
-  if (clean === "connect" || clean === "enable_mount" || clean === "configure") {
+  if (
+    clean === "connect" ||
+    clean === "enable_mount" ||
+    clean === "configure" ||
+    clean === "approve_write" ||
+    clean === "input_required"
+  ) {
     return clean
   }
   return "reconnect"
@@ -133,6 +153,10 @@ const buildCard = (input: {
   readonly mountId?: string | undefined
   readonly mountLabel?: string | undefined
   readonly accountHint?: string | undefined
+  readonly requestId?: string | undefined
+  readonly toolPath?: string | undefined
+  readonly expiresAt?: number | undefined
+  readonly inputFields?: ReadonlyArray<ConnectorInputField> | undefined
   readonly destinationHref?: string | undefined
   readonly destinationLabel?: string | undefined
   readonly destinationPathHint?: string | undefined
@@ -141,26 +165,41 @@ const buildCard = (input: {
 }): ConnectorActionCardData => {
   const desc = SCOPED_OAUTH_PROVIDERS[input.provider]
   const dest = defaultDestination(input.projectId)
-  const canStartOAuth = desc.authorizeEndpoint.length > 0 && input.actionKind !== "enable_mount"
+  const isResumeAction =
+    input.actionKind === "approve_write" || input.actionKind === "input_required"
+  const canStartOAuth =
+    desc.authorizeEndpoint.length > 0 && input.actionKind !== "enable_mount" && !isResumeAction
   const defaultTitle =
-    input.actionKind === "reconnect"
-      ? `Reconnect ${desc.shortLabel}`
-      : input.actionKind === "connect"
-        ? `Connect ${desc.shortLabel}`
-        : input.actionKind === "enable_mount"
-          ? `Enable ${desc.shortLabel} mount`
-          : `Configure ${desc.shortLabel}`
+    input.actionKind === "approve_write"
+      ? `Approve ${input.toolPath ?? desc.shortLabel}`
+      : input.actionKind === "input_required"
+        ? `Input for ${input.toolPath ?? desc.shortLabel}`
+        : input.actionKind === "reconnect"
+          ? `Reconnect ${desc.shortLabel}`
+          : input.actionKind === "connect"
+            ? `Connect ${desc.shortLabel}`
+            : input.actionKind === "enable_mount"
+              ? `Enable ${desc.shortLabel} mount`
+              : `Configure ${desc.shortLabel}`
   const defaultStatus =
-    input.actionKind === "reconnect"
-      ? "Auth expired"
-      : input.actionKind === "connect"
-        ? "Not connected"
-        : input.actionKind === "enable_mount"
-          ? "Mount disabled"
-          : "Action needed"
-  const mountSuffix = input.mountId ? `:${input.mountId}` : ""
+    input.actionKind === "approve_write"
+      ? "Approval needed"
+      : input.actionKind === "input_required"
+        ? "Input needed"
+        : input.actionKind === "reconnect"
+          ? "Auth expired"
+          : input.actionKind === "connect"
+            ? "Not connected"
+            : input.actionKind === "enable_mount"
+              ? "Mount disabled"
+              : "Action needed"
+  const slotSuffix = input.requestId
+    ? `:${input.requestId}`
+    : input.mountId
+      ? `:${input.mountId}`
+      : ""
   return {
-    key: `${input.provider}:${input.actionKind}${mountSuffix}`,
+    key: `${input.provider}:${input.actionKind}${slotSuffix}`,
     provider: input.provider,
     providerLabel: desc.shortLabel,
     actionKind: input.actionKind,
@@ -170,6 +209,10 @@ const buildCard = (input: {
     ...(input.mountId ? { mountId: input.mountId } : {}),
     ...(input.mountLabel ? { mountLabel: input.mountLabel } : {}),
     ...(input.accountHint ? { accountHint: input.accountHint } : {}),
+    ...(input.requestId ? { requestId: input.requestId } : {}),
+    ...(input.toolPath ? { toolPath: input.toolPath } : {}),
+    ...(input.expiresAt !== undefined ? { expiresAt: input.expiresAt } : {}),
+    ...(input.inputFields && input.inputFields.length > 0 ? { inputFields: [...input.inputFields] } : {}),
     destinationHref: input.destinationHref?.trim() || dest.destinationHref,
     destinationLabel: input.destinationLabel?.trim() || dest.destinationLabel,
     destinationPathHint: input.destinationPathHint?.trim() || dest.destinationPathHint,
@@ -378,10 +421,118 @@ const collectFailedToolErrors = (msg: ChatMessage): ReadonlyArray<FailedToolErro
 }
 
 const ACTION_KIND_PRIORITY: Record<ConnectorActionKind, number> = {
+  approve_write: 6,
+  input_required: 5,
   reconnect: 4,
   enable_mount: 3,
   configure: 2,
   connect: 1
+}
+
+const extractInputFieldsFromSchema = (schema: unknown): ReadonlyArray<ConnectorInputField> => {
+  if (!schema || typeof schema !== "object" || Array.isArray(schema)) return []
+  const rec = schema as Record<string, unknown>
+  const props = rec["properties"]
+  if (!props || typeof props !== "object" || Array.isArray(props)) return []
+  const reqSet = new Set(Array.isArray(rec["required"]) ? rec["required"].map(String) : [])
+  const out: Array<ConnectorInputField> = []
+  for (const [name, rawProp] of Object.entries(props as Record<string, unknown>)) {
+    const p = rawProp && typeof rawProp === "object" && !Array.isArray(rawProp)
+      ? (rawProp as Record<string, unknown>)
+      : {}
+    const label = typeof p["title"] === "string" && p["title"].trim().length > 0 ? p["title"].trim() : name
+    const placeholder = typeof p["description"] === "string" ? p["description"].trim().slice(0, 60) : undefined
+    out.push({
+      name,
+      label,
+      ...(reqSet.has(name) ? { required: true } : {}),
+      ...(placeholder ? { placeholder } : {})
+    })
+  }
+  return out.slice(0, 6)
+}
+
+const collectPausedResumeCards = (
+  msg: ChatMessage,
+  projectId?: string | null | undefined
+): ReadonlyArray<ConnectorActionCardData> => {
+  const out: Array<ConnectorActionCardData> = []
+  const seenReqIds = new Set<string>()
+  const inspectOutput = (rawOutput: string) => {
+    const trimmed = rawOutput.trim()
+    if (!trimmed.startsWith("{")) return
+    const decoded = decodeJsonRecordOption(trimmed)
+    if (Option.isNone(decoded)) return
+    const rec = decoded.value
+    const status = rec["status"]
+    const requestId = typeof rec["requestId"] === "string" ? rec["requestId"].trim() : ""
+    if (
+      (status !== "approval-required" && status !== "input-required") ||
+      !/^(apr_|elc_)[0-9a-fA-F]+$/.test(requestId) ||
+      seenReqIds.has(requestId)
+    ) {
+      return
+    }
+    seenReqIds.add(requestId)
+    const inv =
+      rec["invocation"] && typeof rec["invocation"] === "object" && !Array.isArray(rec["invocation"])
+        ? (rec["invocation"] as Record<string, unknown>)
+        : {}
+    const elic =
+      rec["elicitation"] && typeof rec["elicitation"] === "object" && !Array.isArray(rec["elicitation"])
+        ? (rec["elicitation"] as Record<string, unknown>)
+        : {}
+    const cardHint =
+      rec["connectorActionCard"] &&
+      typeof rec["connectorActionCard"] === "object" &&
+      !Array.isArray(rec["connectorActionCard"])
+        ? (rec["connectorActionCard"] as Record<string, unknown>)
+        : {}
+    const rawProvider = cardHint["provider"] ?? inv["provider"] ?? inv["namespace"]
+    const provider = normalizeProvider(rawProvider) ?? "custom_mcp"
+    const toolPath = typeof inv["path"] === "string" ? inv["path"] : undefined
+    const mountId =
+      typeof cardHint["mountId"] === "string"
+        ? cardHint["mountId"]
+        : typeof inv["mountId"] === "string"
+          ? inv["mountId"]
+          : undefined
+    const detail =
+      typeof elic["message"] === "string" && elic["message"].trim().length > 0
+        ? elic["message"].trim()
+        : typeof cardHint["detail"] === "string" && cardHint["detail"].trim().length > 0
+          ? cardHint["detail"].trim()
+          : status === "approval-required"
+            ? `Approve ${toolPath ?? "connector action"}`
+            : `Input required for ${toolPath ?? "connector action"}`
+    const expiresAt = typeof rec["expiresAt"] === "number" ? rec["expiresAt"] : undefined
+    const inputFields =
+      status === "input-required" ? extractInputFieldsFromSchema(elic["requestedSchema"]) : []
+
+    out.push(
+      buildCard({
+        provider,
+        actionKind: status === "approval-required" ? "approve_write" : "input_required",
+        detail,
+        mountId,
+        requestId,
+        toolPath,
+        expiresAt,
+        ...(inputFields.length > 0 ? { inputFields } : {}),
+        projectId
+      })
+    )
+  }
+
+  for (const tool of msg.tools) {
+    if (tool.kind === "command" && typeof tool.output === "string") inspectOutput(tool.output)
+  }
+  if (Array.isArray(msg.activity)) {
+    for (const item of msg.activity) {
+      if (item.kind === "command" && typeof item.output === "string") inspectOutput(item.output)
+    }
+  }
+  return out
 }
 
 export const extractMessageConnectorActions = (
@@ -395,7 +546,11 @@ export const extractMessageConnectorActions = (
 
   const actionsBySlot = new Map<string, ConnectorActionCardData>()
   const addAction = (card: ConnectorActionCardData) => {
-    const slot = card.mountId ? `${card.provider}:${card.mountId}` : card.provider
+    const slot = card.requestId
+      ? `req:${card.requestId}`
+      : card.mountId
+        ? `${card.provider}:${card.mountId}`
+        : card.provider
     const existingSameProviderNoMount = card.mountId ? actionsBySlot.get(card.provider) : undefined
     if (existingSameProviderNoMount && !existingSameProviderNoMount.mountId) {
       actionsBySlot.delete(card.provider)
@@ -442,9 +597,11 @@ export const extractMessageConnectorActions = (
       const decoded = decodeJsonRecordOption(inner.trim())
       if (Option.isNone(decoded)) return ""
       const parsed = decoded.value
-      const provider = normalizeProvider(parsed["provider"])
-      if (!provider) return ""
       const actionKind = normalizeActionKind(parsed["action"] ?? parsed["actionKind"])
+      const provider =
+        normalizeProvider(parsed["provider"]) ??
+        (actionKind === "approve_write" || actionKind === "input_required" ? "custom_mcp" : null)
+      if (!provider) return ""
         const detail =
           typeof parsed["detail"] === "string" && parsed["detail"].trim().length > 0
             ? parsed["detail"].trim()
@@ -456,6 +613,19 @@ export const extractMessageConnectorActions = (
           accessModeRaw === "read_write"
             ? accessModeRaw
             : undefined
+        const parsedFields = Array.isArray(parsed["inputFields"])
+          ? (parsed["inputFields"] as ReadonlyArray<unknown>)
+              .filter(
+                (f): f is { name: string; label?: string; required?: boolean; placeholder?: string } =>
+                  Boolean(f && typeof f === "object" && typeof (f as Record<string, unknown>)["name"] === "string")
+              )
+              .map((f) => ({
+                name: f.name,
+                label: typeof f.label === "string" && f.label.trim().length > 0 ? f.label.trim() : f.name,
+                ...(f.required === true ? { required: true } : {}),
+                ...(typeof f.placeholder === "string" ? { placeholder: f.placeholder } : {})
+              }))
+          : undefined
         addAction(
           buildCard({
             provider,
@@ -466,6 +636,10 @@ export const extractMessageConnectorActions = (
             mountId: typeof parsed["mountId"] === "string" ? parsed["mountId"] : undefined,
             mountLabel: typeof parsed["mountLabel"] === "string" ? parsed["mountLabel"] : undefined,
             accountHint: typeof parsed["accountHint"] === "string" ? parsed["accountHint"] : undefined,
+            requestId: typeof parsed["requestId"] === "string" ? parsed["requestId"] : undefined,
+            toolPath: typeof parsed["toolPath"] === "string" ? parsed["toolPath"] : undefined,
+            expiresAt: typeof parsed["expiresAt"] === "number" ? parsed["expiresAt"] : undefined,
+            inputFields: parsedFields,
             destinationHref:
               typeof parsed["destinationHref"] === "string" ? parsed["destinationHref"] : undefined,
             destinationLabel:
@@ -482,6 +656,11 @@ export const extractMessageConnectorActions = (
     })
     .replace(/\n{3,}/g, "\n\n")
     .trim()
+
+  // 1b. Paused ProgressiveGateway approval-required (apr_*) & input-required (elc_*) tool outputs
+  for (const pausedCard of collectPausedResumeCards(msg, options?.projectId)) {
+    addAction(pausedCard)
+  }
 
   // 2. Structured failed tool / activity error outputs (never scan successful reads/writes)
   const failedToolErrors = collectFailedToolErrors(msg)

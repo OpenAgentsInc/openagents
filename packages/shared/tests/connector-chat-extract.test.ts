@@ -68,6 +68,69 @@ describe("extractMessageConnectorActions", () => {
     expect(extracted.actions[0]!.canStartOAuth).toBe(true)
   })
 
+  it("extracts paused approval-required (apr_*) and input-required (elc_*) gateway tool outputs for inline resume cards (#14682)", () => {
+    const msg = makeAssistantMsg("Waiting for your approval to create the note.", [
+      {
+        id: "t-apr",
+        kind: "command",
+        command: "oa-mcp execute ...",
+        output: JSON.stringify({
+          ok: false,
+          status: "approval-required",
+          requestId: "apr_0123456789abcdef01234567",
+          expiresAt: 1_900_000_000_000,
+          invocation: { path: "acme-notes.notes.create", namespace: "acme-notes", kind: "write" },
+          elicitation: { message: "Approve mutating tool call 'acme-notes.notes.create'?" },
+          connectorActionCard: { provider: "notion", action: "approve_write", mountId: "mnt_oapi_1" }
+        }),
+        path: "",
+        found: true,
+        exit: 0,
+        timedOut: false
+      },
+      {
+        id: "t-elc",
+        kind: "command",
+        command: "oa-mcp call ...",
+        output: JSON.stringify({
+          ok: false,
+          status: "input-required",
+          requestId: "elc_fedcba9876543210fedcba98",
+          invocation: { path: "jira.issues.create", namespace: "jira", kind: "write" },
+          elicitation: {
+            message: "Provide Jira project key",
+            requestedSchema: {
+              type: "object",
+              required: ["projectKey"],
+              properties: {
+                projectKey: { type: "string", title: "Project key", description: "e.g. ENG" }
+              }
+            }
+          }
+        }),
+        path: "",
+        found: true,
+        exit: 0,
+        timedOut: false
+      }
+    ])
+
+    const extracted = extractMessageConnectorActions(msg)
+    expect(extracted.actions).toHaveLength(2)
+    const apr = extracted.actions.find((a) => a.actionKind === "approve_write")!
+    expect(apr.requestId).toBe("apr_0123456789abcdef01234567")
+    expect(apr.toolPath).toBe("acme-notes.notes.create")
+    expect(apr.mountId).toBe("mnt_oapi_1")
+    expect(apr.canStartOAuth).toBe(false)
+
+    const elc = extracted.actions.find((a) => a.actionKind === "input_required")!
+    expect(elc.requestId).toBe("elc_fedcba9876543210fedcba98")
+    expect(elc.provider).toBe("jira")
+    expect(elc.inputFields).toEqual([
+      { name: "projectKey", label: "Project key", required: true, placeholder: "e.g. ENG" }
+    ])
+  })
+
   it("extracts connector action cards from tool outputs when prose does not repeat the raw error", () => {
     const msg = makeAssistantMsg("I tried reading the folder but hit an auth error.", [
       {

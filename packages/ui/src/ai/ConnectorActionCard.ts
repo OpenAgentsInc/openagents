@@ -5,6 +5,7 @@ import { ConnectorActionCardData } from "@openagentsinc/shared/connector-chat-ex
 import { Alert } from "../Alert.ts"
 import { Button, ButtonLink } from "../Button.ts"
 import { Icon } from "../Icon.ts"
+import { Input } from "../Input.ts"
 import { RingGlyph } from "../RingGlyph.ts"
 import { Card, StatusDot } from "../Surface.ts"
 import { uiFetch } from "../dom/httpTransport.ts"
@@ -29,7 +30,10 @@ const ConnectorActionCardModel = Schema.Struct({
   redirecting: Schema.Boolean,
   authorizeUrl: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
-  liveConnected: Schema.Boolean
+  liveConnected: Schema.Boolean,
+  submittingResume: Schema.Boolean,
+  resumeOutcome: Schema.NullOr(Schema.Literals(["approved", "denied", "submitted", "cancelled"])),
+  fieldValues: Schema.Record(Schema.String, Schema.String)
 })
 type ConnectorActionCardModel = typeof ConnectorActionCardModel.Type
 
@@ -42,6 +46,18 @@ const ConnectorActionCardMessage = UiSchema.TaggedEnum({
   },
   SettledLiveStatus: {
     connected: Schema.Boolean
+  },
+  ChangedInputField: {
+    name: Schema.String,
+    value: Schema.String
+  },
+  ClickedResumeDecision: {
+    action: Schema.Literals(["approve", "deny", "accept", "cancel"])
+  },
+  SettledResumeDecision: {
+    ok: Schema.Boolean,
+    outcome: Schema.NullOr(Schema.Literals(["approved", "denied", "submitted", "cancelled"])),
+    error: Schema.NullOr(Schema.String)
   }
 })
 type ConnectorActionCardMessage = typeof ConnectorActionCardMessage.Type
@@ -206,6 +222,78 @@ const StartInlineConnectorOAuthCmd = Command.make(
     })
 )
 
+const SubmitGatewayResumeCmd = Command.make(
+  "openagents/SubmitGatewayResume",
+  {
+    args: {
+      requestId: Schema.String,
+      action: Schema.Literals(["approve", "deny", "accept", "cancel"]),
+      content: Schema.optional(Schema.Record(Schema.String, Schema.String))
+    },
+    mode: "switch"
+  },
+  ({ requestId, action, content }) =>
+    Effect.promise<ConnectorActionCardMessage>(async () => {
+      try {
+        const res = await uiFetch("/api/mcp/gateway/resume", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            request_id: requestId,
+            decision: {
+              action,
+              ...(content && Object.keys(content).length > 0 ? { content } : {})
+            }
+          })
+        })
+        const data = (await res.json().catch(() => null)) as {
+          readonly ok?: boolean
+          readonly status?: string
+          readonly reason?: string
+          readonly message?: string
+          readonly error?: string | { readonly message?: string }
+        } | null
+        if (!res.ok) {
+          const errMsg =
+            typeof data?.error === "string"
+              ? data.error
+              : data?.message || `Resume failed (HTTP ${res.status}).`
+          return ConnectorActionCardMessage.SettledResumeDecision({
+            ok: false,
+            outcome: null,
+            error: errMsg
+          })
+        }
+        if (data?.status === "unavailable") {
+          return ConnectorActionCardMessage.SettledResumeDecision({
+            ok: false,
+            outcome: null,
+            error: data.message || `Request ${data.reason ?? "unavailable"}.`
+          })
+        }
+        const outcome =
+          action === "approve"
+            ? "approved"
+            : action === "deny"
+              ? "denied"
+              : action === "accept"
+                ? "submitted"
+                : "cancelled"
+        return ConnectorActionCardMessage.SettledResumeDecision({
+          ok: true,
+          outcome,
+          error: null
+        })
+      } catch (err) {
+        return ConnectorActionCardMessage.SettledResumeDecision({
+          ok: false,
+          outcome: null,
+          error: err instanceof Error ? err.message : "Network error submitting decision."
+        })
+      }
+    })
+)
+
 export const ConnectorActionCard = Html.component({
   name: "ConnectorActionCard",
   props: ConnectorActionCardProps,
@@ -219,7 +307,14 @@ export const ConnectorActionCard = Html.component({
       redirecting: false,
       authorizeUrl: null,
       error: null,
-      liveConnected: false
+      liveConnected: false,
+      submittingResume: false,
+      resumeOutcome: null,
+      fieldValues: {}
+    }
+    const kind = $.props.action.actionKind
+    if (kind === "approve_write" || kind === "input_required") {
+      return $.set(baseModel)
     }
     return $.set(baseModel).run(
       CheckInlineConnectorStatusCmd.make({
@@ -256,33 +351,78 @@ export const ConnectorActionCard = Html.component({
     SettledLiveStatus: ($, { connected }) =>
       $.evolve({
         liveConnected: connected
+      }),
+    ChangedInputField: ($, { name, value }) =>
+      $.evolve({
+        fieldValues: { ...$.model.fieldValues, [name]: value }
+      }),
+    ClickedResumeDecision: ($, { action }) => {
+      const requestId = $.props.action.requestId ?? ""
+      if (!requestId) {
+        return $.evolve({ error: "Missing request ID." })
+      }
+      return $.evolve({
+        submittingResume: true,
+        error: null
+      }).run(
+        SubmitGatewayResumeCmd.make({
+          requestId,
+          action,
+          ...(action === "accept" ? { content: $.model.fieldValues } : {})
+        })
+      )
+    },
+    SettledResumeDecision: ($, { ok, outcome, error }) =>
+      $.evolve({
+        submittingResume: false,
+        resumeOutcome: ok ? outcome : null,
+        error: ok ? null : error
       })
   },
   view: (h, model) => {
     const props = h.props
     const action = props.action
+    const isResumeCard =
+      (action.actionKind === "approve_write" || action.actionKind === "input_required") &&
+      Boolean(action.requestId)
     const isReconnected = model.liveConnected
-    const isBusy = model.startingOAuth || model.redirecting
-    const dotStatus = isReconnected
-      ? "ready"
-      : isBusy
-        ? "running"
-        : action.actionKind === "reconnect"
-          ? "error"
-          : "waiting_approval"
-    const badgeText = isReconnected
-      ? "Connected"
-      : model.redirecting
-        ? "Redirecting…"
-        : model.startingOAuth
-          ? "Connecting…"
-          : action.statusLabel
+    const isBusy = model.startingOAuth || model.redirecting || model.submittingResume
+    const isResolvedResume = model.resumeOutcome !== null
+    const dotStatus =
+      isReconnected || model.resumeOutcome === "approved" || model.resumeOutcome === "submitted"
+        ? "ready"
+        : model.resumeOutcome === "denied" || model.resumeOutcome === "cancelled"
+          ? "idle"
+          : isBusy
+            ? "running"
+            : action.actionKind === "reconnect"
+              ? "error"
+              : "waiting_approval"
+    const badgeText =
+      model.resumeOutcome === "approved"
+        ? "Approved"
+        : model.resumeOutcome === "denied"
+          ? "Denied"
+          : model.resumeOutcome === "submitted"
+            ? "Submitted"
+            : model.resumeOutcome === "cancelled"
+              ? "Cancelled"
+              : model.submittingResume
+                ? "Resuming…"
+                : isReconnected
+                  ? "Connected"
+                  : model.redirecting
+                    ? "Redirecting…"
+                    : model.startingOAuth
+                      ? "Connecting…"
+                      : action.statusLabel
     const primaryLabel =
       action.actionKind === "reconnect"
         ? `Reconnect ${action.providerLabel}`
         : `Connect ${action.providerLabel}`
 
     const metaBits: Array<string> = []
+    if (action.toolPath) metaBits.push(action.toolPath)
     if (action.mountLabel && action.mountId) {
       metaBits.push(`${action.mountLabel} (${action.mountId})`)
     } else if (action.mountLabel) {
@@ -293,6 +433,8 @@ export const ConnectorActionCard = Html.component({
     if (action.accountHint) {
       metaBits.push(action.accountHint)
     }
+
+    const inputFields = action.inputFields ?? []
 
     return Card(h, {
       elevation: "secondary",
@@ -336,6 +478,26 @@ export const ConnectorActionCard = Html.component({
             )
           : null,
 
+        action.actionKind === "input_required" && !isResolvedResume && inputFields.length > 0
+          ? h.div.class("flex flex-col gap-2 pt-0.5").children(
+              ...inputFields.map((field) =>
+                h.label.key(`field-${field.name}`).class("flex flex-col gap-1").children(
+                  h.span.class("text-xs text-secondary").children(field.label),
+                  Input(h, {
+                    name: field.name,
+                    size: "sm",
+                    value: model.fieldValues[field.name] ?? "",
+                    placeholder: field.placeholder ?? field.label,
+                    disabled: model.submittingResume,
+                    testId: `connector-action-input-${field.name}`,
+                    onInput: (value) =>
+                      ConnectorActionCardMessage.ChangedInputField({ name: field.name, value })
+                  })
+                )
+              )
+            )
+          : null,
+
         model.error !== null
           ? Alert(h, {
               color: "danger",
@@ -346,7 +508,55 @@ export const ConnectorActionCard = Html.component({
 
         h.div.class("flex flex-wrap items-center justify-between gap-2 pt-0.5").children(
           h.div.class("flex flex-wrap items-center gap-2").children(
-            !isReconnected && action.canStartOAuth
+            isResumeCard && !isResolvedResume && action.actionKind === "approve_write"
+              ? Button(h, {
+                  variant: "solid",
+                  color: "primary",
+                  size: "sm",
+                  disabled: model.submittingResume,
+                  attrs: { "data-testid": `connector-action-approve-${action.requestId}` },
+                  onClick: ConnectorActionCardMessage.ClickedResumeDecision({ action: "approve" }),
+                  children: "Approve"
+                })
+              : null,
+
+            isResumeCard && !isResolvedResume && action.actionKind === "approve_write"
+              ? Button(h, {
+                  variant: "outline",
+                  color: "secondary",
+                  size: "sm",
+                  disabled: model.submittingResume,
+                  attrs: { "data-testid": `connector-action-deny-${action.requestId}` },
+                  onClick: ConnectorActionCardMessage.ClickedResumeDecision({ action: "deny" }),
+                  children: "Deny"
+                })
+              : null,
+
+            isResumeCard && !isResolvedResume && action.actionKind === "input_required"
+              ? Button(h, {
+                  variant: "solid",
+                  color: "primary",
+                  size: "sm",
+                  disabled: model.submittingResume,
+                  attrs: { "data-testid": `connector-action-submit-${action.requestId}` },
+                  onClick: ConnectorActionCardMessage.ClickedResumeDecision({ action: "accept" }),
+                  children: "Submit"
+                })
+              : null,
+
+            isResumeCard && !isResolvedResume && action.actionKind === "input_required"
+              ? Button(h, {
+                  variant: "outline",
+                  color: "secondary",
+                  size: "sm",
+                  disabled: model.submittingResume,
+                  attrs: { "data-testid": `connector-action-cancel-${action.requestId}` },
+                  onClick: ConnectorActionCardMessage.ClickedResumeDecision({ action: "cancel" }),
+                  children: "Cancel"
+                })
+              : null,
+
+            !isResumeCard && !isReconnected && action.canStartOAuth
               ? isBusy
                 ? h.span
                     .attrs({
@@ -399,8 +609,14 @@ export const ConnectorActionCard = Html.component({
 
             ButtonLink(h, {
               href: action.destinationHref,
-              variant: !isReconnected && action.canStartOAuth ? "outline" : "solid",
-              color: !isReconnected && action.canStartOAuth ? "secondary" : "primary",
+              variant: isResumeCard
+                ? "ghost"
+                : !isReconnected && action.canStartOAuth
+                ? "outline"
+                : "solid",
+              color: isResumeCard || (!isReconnected && action.canStartOAuth)
+                ? "secondary"
+                : "primary",
               size: "sm",
               attrs: { "data-testid": `connector-action-nav-${action.provider}` },
               children: h.span.class("inline-flex items-center gap-1.5").children(

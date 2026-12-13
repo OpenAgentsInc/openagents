@@ -50,6 +50,11 @@ Inherits `sidebar.md` and `header.md`.
 | RSI start loop | `rsi-cal-start-btn` | Starts calibrated RSI loop via direct `/api/v1/invoke` RPC (optional) | Inline RSI calibration card |
 | RSI adjust in chat | `rsi-cal-adjust-btn` | Prefills composer to adjust RSI loop settings in chat (optional) | Inline RSI calibration card |
 | RSI receipt action | `rsi-receipt-primary-action` | Opens promoted artifact or raises cap / resumes loop from receipt card (optional) | Inline RSI promotion or cutoff card |
+| Approve connector write | `connector-action-approve-*` | Approves paused connector write request via `/api/mcp/gateway/resume` (optional) | Inline connector action card |
+| Deny connector write | `connector-action-deny-*` | Denies paused connector write request via `/api/mcp/gateway/resume` (optional) | Inline connector action card |
+| Submit connector input | `connector-action-submit-*` | Submits elicitation fields for paused connector call via `/api/mcp/gateway/resume` (optional) | Inline connector action card |
+| Cancel connector input | `connector-action-cancel-*` | Cancels paused connector elicitation via `/api/mcp/gateway/resume` (optional) | Inline connector action card |
+| Connector input field | `connector-action-input-*` | Edits required elicitation field on paused connector call (optional) | Inline connector action card |
 
 ## Findings
 
