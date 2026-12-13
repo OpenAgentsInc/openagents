@@ -27,6 +27,8 @@ describe("WorkspaceSettingsShell", () => {
     expect(html).toContain("Back")
     expect(html).toContain("settings-nav-general")
     expect(html).toContain("settings-nav-accounts")
+    expect(html).toContain("settings-nav-connectors")
+    expect(html).toContain("Connectors")
     expect(html).toContain("settings-nav-usage")
     expect(html).toContain("settings-nav-keybindings")
     expect(html).toContain("Profile details")

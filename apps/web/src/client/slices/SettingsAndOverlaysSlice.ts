@@ -4,6 +4,7 @@ import { Command, Component, Router, Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
+import { CONNECTOR_CATALOG } from "@openagentsinc/shared/project-connectors.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ThreadActivityAnnouncer } from "@openagentsinc/ui/ai"
@@ -128,6 +129,7 @@ export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
   OpenedSettings: ($, { section }) => {
     const nav =
       section === "accounts" ||
+      section === "connectors" ||
       section === "usage" ||
       section === "notifications" ||
       section === "keybindings" ||
@@ -633,7 +635,24 @@ export const renderCommandPaletteOverlay = (
   }
 ) => {
   if (!model.paletteOpen) return null
-  const githubConnected = opts.githubConnected === true
+  const connectorKeywords = [
+    "connectors",
+    "connector",
+    "integrations",
+    "tools",
+    "mcp",
+    "oauth",
+    "repo",
+    "repository",
+    "git",
+    "channels",
+    ...CONNECTOR_CATALOG.flatMap((entry) => [
+      entry.name,
+      entry.slug,
+      entry.provider,
+      entry.category
+    ])
+  ]
   const paletteGroups: ReadonlyArray<CommandGroup> = opts.onChatScreen
     ? [{ id: "actions", heading: "Actions" }]
     : [
@@ -644,11 +663,12 @@ export const renderCommandPaletteOverlay = (
     ...(!opts.onChatScreen
       ? [
           {
-            value: "setup:github",
-            label: githubConnected ? "Pick a GitHub repo" : "Connect GitHub repo",
+            value: "setup:connectors",
+            label: "Manage connectors",
             group: "setup",
-            icon: "git-branch" as const,
-            keywords: ["github", "repository", "repo", "git", "code"]
+            icon: "plug" as const,
+            keywords: connectorKeywords,
+            testId: "command-manage-connectors"
           },
           {
             value: "setup:local",
@@ -663,16 +683,18 @@ export const renderCommandPaletteOverlay = (
             group: "setup",
             icon: "plus" as const,
             keywords: ["billing", "pricing", "credits", "pay"]
-          },
-          {
-            value: "setup:slack",
-            label: "Connect Slack",
-            group: "setup",
-            icon: "message-square" as const,
-            keywords: ["slack", "team", "channels"]
           }
         ]
-      : []),
+      : [
+          {
+            value: "action:connectors",
+            label: "Manage connectors",
+            group: "actions",
+            icon: "plug" as const,
+            keywords: connectorKeywords,
+            testId: "command-manage-connectors"
+          }
+        ]),
     {
       value: "action:new-chat",
       label: "New chat",
@@ -741,23 +763,14 @@ export const renderCommandPaletteOverlay = (
     onQueryChange: (query) => AppMessage.UpdatedCommandPaletteQuery({ query }),
     onValueChange: (value) => AppMessage.ChangedCommandPaletteActive({ value }),
     onSelect: (item) => {
-      if (item.value === "setup:github") {
-        return githubConnected
-          ? AppMessage.OpenedChatWithPrompt({
-              prompt: "Help me pick a GitHub repository and create my first project."
-            })
-          : AppMessage.RequestedOpenPath({ url: "/api/auth/github/connect?return_to=%2F" })
+      if (item.value === "setup:connectors" || item.value === "action:connectors") {
+        return AppMessage.OpenedSettings({ section: "connectors" })
       }
       if (item.value === "setup:local") {
         return AppMessage.RequestedOpenPath({ url: "/download" })
       }
       if (item.value === "setup:credits") {
         return AppMessage.RequestedOpenPath({ url: "/pricing" })
-      }
-      if (item.value === "setup:slack") {
-        return AppMessage.OpenedChatWithPrompt({
-          prompt: "Help me connect Slack so my team can use OpenAgents in channels."
-        })
       }
       if (item.value === "action:new-chat") {
         return AppMessage.StartedNewConversation({})

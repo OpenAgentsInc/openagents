@@ -13,6 +13,7 @@ import type { UiSlot } from "./types.ts"
 export type SettingsNavId =
   | "general"
   | "accounts"
+  | "connectors"
   | "usage"
   | "notifications"
   | "keybindings"
@@ -48,6 +49,7 @@ export const DEFAULT_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = 
   {
     label: "Workspace",
     items: [
+      { id: "connectors", label: "Connectors", icon: "plug", href: "/settings/connectors" },
       { id: "keybindings", label: "Shortcuts", icon: "keyboard", href: "/settings/keybindings" },
       { id: "diagnostics", label: "Diagnostics", icon: "activity", href: "/settings/diagnostics" }
     ]

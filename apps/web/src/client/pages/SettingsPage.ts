@@ -2,11 +2,13 @@ import { Schema } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Router, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { CONNECTOR_CATALOG } from "@openagentsinc/shared/project-connectors.ts"
 import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   Button,
   ButtonLink,
+  type IconName,
   SettingsAdvanced,
   SettingsRow,
   SettingsSection,
@@ -25,6 +27,7 @@ import {
 const SettingsNavSchema = Schema.Literals([
   "general",
   "accounts",
+  "connectors",
   "usage",
   "notifications",
   "keybindings",
@@ -35,6 +38,8 @@ export const settingsNavFromRoute = (route: AppRoute): SettingsNavId => {
   switch (route._tag) {
     case "SettingsAccounts":
       return "accounts"
+    case "SettingsConnectors":
+      return "connectors"
     case "SettingsUsage":
       return "usage"
     case "SettingsNotifications":
@@ -52,6 +57,8 @@ export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
   switch (nav) {
     case "accounts":
       return AppRoute.SettingsAccounts()
+    case "connectors":
+      return AppRoute.SettingsConnectors()
     case "usage":
       return AppRoute.SettingsUsage()
     case "notifications":
@@ -68,10 +75,34 @@ export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
 const PAGE_TITLES: Record<SettingsNavId, string> = {
   general: "General",
   accounts: "Accounts",
+  connectors: "Connectors",
   usage: "Credits",
   notifications: "Notifications",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
+}
+
+const connectorIconName = (raw: string): IconName => {
+  switch (raw) {
+    case "folder":
+    case "activity":
+    case "git-branch":
+    case "layers":
+    case "zap":
+    case "cloud":
+    case "database":
+    case "palette":
+    case "message-square":
+    case "file-text":
+    case "globe":
+    case "bell":
+    case "plug":
+      return raw
+    case "check-square":
+      return "check"
+    default:
+      return "plug"
+  }
 }
 
 const SHORTCUT_ITEMS: ReadonlyArray<{
@@ -200,7 +231,59 @@ export const SettingsPage = Html.component({
     const githubLogin = auth?.checked ? auth.githubLogin : (props.githubLogin ?? null)
 
     const content =
-      props.activeNav === "accounts"
+      props.activeNav === "connectors"
+        ? h.div
+            .class("oa-settings-stack")
+            .attrs({ "data-testid": "settings-connectors-page" })
+            .children(
+              SettingsSection(h, {
+                key: "connectors-native",
+                title: "Connected",
+                rows: [
+                  SettingsRow(h, {
+                    key: "connector-github",
+                    icon: "git-branch",
+                    pair: {
+                      primary: "GitHub",
+                      muted: githubConnected
+                        ? githubLogin
+                          ? `@${githubLogin}`
+                          : "Connected"
+                        : "Not connected"
+                    },
+                    control: ButtonLink(h, {
+                      href: "/api/auth/github/connect?return_to=%2Fsettings%2Fconnectors",
+                      variant: githubConnected ? "ghost" : "outline",
+                      color: "secondary",
+                      size: "xs",
+                      children: githubConnected ? "Reconnect" : "Connect"
+                    })
+                  })
+                ]
+              }),
+              SettingsSection(h, {
+                key: "connectors-catalog",
+                title: "Available connectors",
+                rows: CONNECTOR_CATALOG.filter((entry) => entry.slug !== "github").map((entry) =>
+                  SettingsRow(h, {
+                    key: `connector-${entry.slug}`,
+                    icon: connectorIconName(entry.icon),
+                    pair: {
+                      primary: entry.name,
+                      muted: entry.category
+                    },
+                    control: ButtonLink(h, {
+                      href: "/projects",
+                      variant: "outline",
+                      color: "secondary",
+                      size: "xs",
+                      children: "Configure"
+                    })
+                  })
+                )
+              })
+            )
+        : props.activeNav === "accounts"
         ? h.div.class("oa-settings-stack").children(
             SettingsSection(h, {
               key: "connected-accounts",

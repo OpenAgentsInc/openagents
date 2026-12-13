@@ -61,6 +61,7 @@ export const AppRoute = Route.union({
   MeshTab: Route.make("/mesh/:tab", { params: { tab: Schema.String } }),
   Settings: Route.make("/settings"),
   SettingsAccounts: Route.make("/settings/accounts"),
+  SettingsConnectors: Route.make("/settings/connectors"),
   SettingsNotifications: Route.make("/settings/notifications"),
   SettingsVoice: Route.make("/settings/voice"),
   SettingsUsage: Route.make("/settings/usage"),

@@ -6,6 +6,7 @@ import { SettingsRow, SettingsSection } from "./workbench/SettingsSection.ts"
 const TITLES: Record<SettingsNavId, string> = {
   general: "General",
   accounts: "Accounts",
+  connectors: "Connectors",
   usage: "Credits",
   notifications: "Notifications",
   keybindings: "Shortcuts",
@@ -28,7 +29,7 @@ export default defineStories({
   layout: "fill",
   args: {
     section: control.select(
-      ["general", "accounts", "usage", "notifications", "keybindings", "diagnostics"],
+      ["general", "accounts", "connectors", "usage", "notifications", "keybindings", "diagnostics"],
       "general"
     ),
     sidebarOpen: control.boolean(true)
@@ -36,7 +37,37 @@ export default defineStories({
   render: (h, args, ctx) => {
     const section = args.section as SettingsNavId
     const content =
-      section === "accounts"
+      section === "connectors"
+        ? SettingsSection(h, {
+            title: "Connectors",
+            rows: [
+              SettingsRow(h, {
+                key: "github",
+                icon: "git-branch",
+                pair: { primary: "GitHub", muted: "Not connected" },
+                control: ButtonLink(h, {
+                  href: "/api/auth/github/connect",
+                  variant: "outline",
+                  color: "secondary",
+                  size: "xs",
+                  children: "Connect"
+                })
+              }),
+              SettingsRow(h, {
+                key: "slack",
+                icon: "message-square",
+                pair: { primary: "Slack", muted: "Communication" },
+                control: ButtonLink(h, {
+                  href: "/projects",
+                  variant: "outline",
+                  color: "secondary",
+                  size: "xs",
+                  children: "Configure"
+                })
+              })
+            ]
+          })
+        : section === "accounts"
         ? SettingsSection(h, {
             title: "GitHub",
             rows: [
@@ -116,6 +147,11 @@ export default defineStories({
       args: { section: "accounts", sidebarOpen: true },
       play: ({ play, Locator }) =>
         play.expect(Locator.testId("settings-nav-accounts")).toHaveAttribute("aria-current", "page")
+    },
+    Connectors: {
+      args: { section: "connectors", sidebarOpen: true },
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("settings-nav-connectors")).toHaveAttribute("aria-current", "page")
     },
     Credits: {
       args: { section: "usage", sidebarOpen: true },

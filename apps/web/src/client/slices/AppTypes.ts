@@ -90,6 +90,7 @@ export type KeybindingOverrideEntry = typeof KeybindingOverrideEntry.Type
 export const SettingsSection = Schema.Literals([
   "general",
   "accounts",
+  "connectors",
   "notifications",
   "voice",
   "usage",
@@ -560,6 +561,7 @@ export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "Settings" ||
   route._tag === "SettingsKeybindings" ||
   route._tag === "SettingsAccounts" ||
+  route._tag === "SettingsConnectors" ||
   route._tag === "SettingsNotifications" ||
   route._tag === "SettingsVoice" ||
   route._tag === "SettingsUsage" ||
@@ -660,7 +662,9 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
                   ? "/settings/keybindings"
                   : route._tag === "SettingsAccounts"
                     ? "/settings/accounts"
-                    : route._tag === "SettingsNotifications"
+                    : route._tag === "SettingsConnectors"
+                      ? "/settings/connectors"
+                      : route._tag === "SettingsNotifications"
                       ? "/settings/notifications"
                       : route._tag === "SettingsVoice"
                         ? "/settings/voice"
