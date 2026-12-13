@@ -173,9 +173,7 @@ export const renderPrereleaseSplashHtml = (options?: {
           window.location.href = "/";
         });
       </script>`
-    : `<div class="actions">
-        <a href="/login" class="btn-primary">Log in</a>
-      </div>`
+    : ""
 
   const countdownScript = `<script>
     (() => {
