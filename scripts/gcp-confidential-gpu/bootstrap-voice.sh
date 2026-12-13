@@ -193,6 +193,9 @@ fi
 # Stage voice weights from regional GCS mirror (zero HF egress)
 gcloud storage cp -r "${GCS_MIRROR_BUCKET}/models/cohere-transcribe-2-nano" /mnt/nvme/models/ || true
 gcloud storage cp -r "${GCS_MIRROR_BUCKET}/models/csm-1b" /mnt/nvme/models/ || true
+if [ -d /mnt/nvme/models/csm-1b ] && [ ! -s /mnt/nvme/models/csm-1b/tokenizer.json ]; then
+  curl -fsSL https://huggingface.co/unsloth/Llama-3.2-1B/resolve/main/tokenizer.json -o /mnt/nvme/models/csm-1b/tokenizer.json
+fi
 gcloud storage cp -r "${GCS_MIRROR_BUCKET}/models/mimi" /mnt/nvme/models/ || true
 gcloud storage cp -r "${GCS_MIRROR_BUCKET}/models/smart-turn-v3" /mnt/nvme/models/ || true
 
@@ -214,7 +217,7 @@ After=network-online.target
 
 [Service]
 Type=simple
-ExecStart=/mnt/nvme/bin/psionic-transcribe-serve --host 127.0.0.1 --port ${STT_PORT} --model /mnt/nvme/models/cohere-transcribe-2-nano --quant q8_0
+ExecStart=/mnt/nvme/bin/psionic-transcribe-serve --host 127.0.0.1 --port ${STT_PORT} --model-dir /mnt/nvme/models/cohere-transcribe-2-nano --quant q8_0
 Restart=always
 RestartSec=2
 LimitNOFILE=65536

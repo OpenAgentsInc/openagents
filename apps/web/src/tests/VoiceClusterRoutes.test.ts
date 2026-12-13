@@ -12,10 +12,15 @@ import {
   computeDownsampledVlmDims,
   computePatchHmac,
   computeTileHmacKey,
+  decodeBmpToRgb,
+  decodePngToRgb,
+  encodeCanonicalRgbToPng,
   makeVlmScreenshotPrefixCache,
   type VlmRawScreenshot,
-  type VlmTileDescriptor
+  type VlmTileDescriptor,
+  type VlmTileDigestStore
 } from "../server/lib/vlmScreenshotPrefixCache.ts"
+import { startVoiceClusterGatewayServer } from "../server/voiceGatewayMain.ts"
 import {
   decodeOav1AudioFrame,
   evaluateAsrHallucination,
@@ -43,9 +48,11 @@ const startLoopbackJsonServer = (
       })
     })
     srv.listen(port, "127.0.0.1", () => {
+      const addr = srv.address()
+      const boundPort = typeof addr === "object" && addr !== null ? addr.port : port
       resume(
         Effect.succeed({
-          port,
+          port: boundPort,
           close: () =>
             Effect.callback<void>((done) => {
               srv.close(() => done(Effect.void))
@@ -662,5 +669,303 @@ describe("Lane R2-L4 · Co-Located Production WebSocket Voice Cluster & VLM Scre
       crossZoneFailed = true
     }
     expect(crossZoneFailed).toBe(true)
+  })
+
+  it("decodes real compressed 160x160 PNGs into 40x40 spatial RGB tiles achieving 15/16 (9375 bps) cache hits when only tile (3, 3) changes and shares digests across cold instances without Float32Array([1])", async () => {
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const persisted = new Map<string, number>()
+        const sharedDigestStore: VlmTileDigestStore = {
+          hasDigests: (keys, nowMs) =>
+            Effect.sync(() => {
+              const hits = new Set<string>()
+              for (const k of keys) {
+                const exp = persisted.get(k)
+                if (exp !== undefined && exp > nowMs) hits.add(k)
+              }
+              return hits
+            }),
+          putDigests: (entries) =>
+            Effect.sync(() => {
+              for (const e of entries) persisted.set(e.tileKeyHex, e.expiresAtMs)
+            })
+        }
+
+        const warmInstance = yield* makeVlmScreenshotPrefixCache({
+          digestStore: sharedDigestStore
+        })
+        const coldInstance = yield* makeVlmScreenshotPrefixCache({
+          digestStore: sharedDigestStore
+        })
+        const salt = new Uint8Array(Buffer.from("tenant-spatial-png-16", "utf8"))
+
+        const rgbA = new Uint8Array(160 * 160 * 3)
+        for (let y = 0; y < 160; y++) {
+          for (let x = 0; x < 160; x++) {
+            const off = (y * 160 + x) * 3
+            rgbA[off] = (x * 7 + y * 3) & 0xff
+            rgbA[off + 1] = (x * 11 + 40) & 0xff
+            rgbA[off + 2] = (y * 13 + 90) & 0xff
+          }
+        }
+        const rgbB = new Uint8Array(rgbA)
+        // Mutate ONLY bottom-right (3, 3) 40x40 spatial tile (x: 120..159, y: 120..159 -> tileIndex 15)
+        for (let dy = 0; dy < 40; dy++) {
+          for (let dx = 0; dx < 40; dx++) {
+            const off = ((120 + dy) * 160 + (120 + dx)) * 3
+            rgbB[off] = 255 - (rgbB[off] ?? 0)
+            rgbB[off + 1] = ((rgbB[off + 1] ?? 0) + 111) & 0xff
+            rgbB[off + 2] = ((rgbB[off + 2] ?? 0) + 77) & 0xff
+          }
+        }
+
+        // Encode with different PNG scanline filters AND different zlib compression levels so raw PNG streams diverge completely!
+        const pngA = encodeCanonicalRgbToPng({
+          width: 160,
+          height: 160,
+          rgb: rgbA,
+          filterType: 1,
+          compressionLevel: 1
+        })
+        const pngB = encodeCanonicalRgbToPng({
+          width: 160,
+          height: 160,
+          rgb: rgbB,
+          filterType: 4,
+          compressionLevel: 9
+        })
+        expect(Buffer.from(pngA).equals(Buffer.from(pngB))).toBe(false)
+        const roundtripA = decodePngToRgb(pngA)
+        expect(roundtripA?.width).toBe(160)
+        expect(roundtripA?.height).toBe(160)
+        expect(Buffer.from(roundtripA!.rgb).equals(Buffer.from(rgbA))).toBe(true)
+
+        // Minimal 2x2 24-bit BMP sanity check
+        const bmpHeader = new Uint8Array(54 + 16)
+        bmpHeader[0] = 0x42
+        bmpHeader[1] = 0x4d
+        bmpHeader[10] = 54
+        bmpHeader[14] = 40
+        bmpHeader[18] = 2
+        bmpHeader[22] = 2
+        bmpHeader[26] = 1
+        bmpHeader[28] = 24
+        expect(decodeBmpToRgb(bmpHeader)?.width).toBe(2)
+
+        const plan1 = yield* warmInstance.planImageUrlTiles({
+          imageBytes: pngA,
+          tenantSalt: salt,
+          cachePrompt: true
+        })
+        expect(plan1.gridH).toBe(4)
+        expect(plan1.gridW).toBe(4)
+        expect(plan1.totalVisualTokens).toBe(16)
+        expect(plan1.cachedVisualTokens).toBe(0)
+        expect(plan1.dirtyTileIndices.length).toBe(16)
+
+        // Verify digest-only storage uses 32 B/tile (512 B total), NOT Float32Array([1])
+        const m1 = yield* warmInstance.getMetrics()
+        expect(m1.usedBytes).toBe(16 * 32)
+
+        // Warm hit on modified PNG B: 15/16 (93.75% = 9375 bps), ONLY tile 15 dirty!
+        const plan2 = yield* warmInstance.planImageUrlTiles({
+          imageBytes: pngB,
+          tenantSalt: salt,
+          cachePrompt: true
+        })
+        expect(plan2.cachedVisualTokens).toBe(15)
+        expect(plan2.dirtyVisualTokens).toBe(1)
+        expect(plan2.reuseBps).toBe(9375)
+        expect(plan2.dirtyTileIndices).toEqual([15])
+
+        // Cold instance sharing VlmTileDigestStore ALSO gets 15/16 hits on PNG A (since tile 15 in PNG A was never overwritten; all 16 of PNG A + tile 15 of PNG B are in store!)
+        const coldPlanB = yield* coldInstance.planImageUrlTiles({
+          imageBytes: pngB,
+          tenantSalt: salt,
+          cachePrompt: true
+        })
+        expect(coldPlanB.reuseBps).toBe(10_000)
+      })
+    )
+  })
+
+  it("streams incremental TTS chunks (<150ms first-chunk TTFB) before utterance completion and mounts HTTP + /ws/voice RFC 6455 upgrade in voiceGatewayMain", async () => {
+    await Effect.runPromise(
+      Effect.gen(function*() {
+        const sttSrv = yield* startLoopbackJsonServer(0, (_req, _body, res) => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(JSON.stringify({ text: "Stream voice chunks live." }))
+        })
+        const llmSrv = yield* startLoopbackJsonServer(0, (_req, _body, res) => {
+          res.writeHead(200, { "content-type": "application/json" })
+          res.end(
+            JSON.stringify({
+              choices: [{ message: { content: "Streaming first audio frame immediately." } }]
+            })
+          )
+        })
+
+        let releaseTailChunk: (() => void) | null = null
+        let firstChunkSentAtMs = 0
+        const ttsHttp = http.createServer((_req, res) => {
+          res.writeHead(200, {
+            "content-type": "audio/pcm",
+            "transfer-encoding": "chunked"
+          })
+          firstChunkSentAtMs = performance.now()
+          // Emit first two 20ms frames immediately so reader.read() yields <150ms TTFB
+          res.write(Buffer.alloc(960 * 2, 0x22))
+          releaseTailChunk = () => {
+            res.write(Buffer.alloc(960, 0x33))
+            res.end()
+          }
+        })
+        const ttsPort = yield* Effect.callback<number>((resume) => {
+          ttsHttp.listen(0, "127.0.0.1", () => {
+            const addr = ttsHttp.address() as { port: number }
+            resume(Effect.succeed(addr.port))
+          })
+        })
+
+        const tuple = makeTuple("us-central1-a", {
+          stt: sttSrv.port,
+          llm: llmSrv.port,
+          tts: ttsPort
+        })
+        const gateway = yield* startVoiceClusterGatewayServer({
+          host: "127.0.0.1",
+          port: 0,
+          primaryTuple: tuple,
+          standbyTuple: null,
+          wsCeiling: 4,
+          batchWaitMs: 15,
+          maxBatch: 8,
+          wsGatewayUrl: "wss://oa-voice.openagents.test/ws/voice",
+          authLayer: Auth.layerDev("acct_voice_stream")
+        })
+
+        try {
+          // 1. Standalone /health and /api/voice/cluster/health return 200 OK + wsGatewayUrl
+          const rootHealth = yield* Effect.tryPromise(() => fetch(`${gateway.httpUrl}/health`))
+          expect(rootHealth.status).toBe(200)
+          const clusterHealth = yield* Effect.tryPromise(() =>
+            fetch(`${gateway.httpUrl}/api/voice/cluster/health`)
+          )
+          expect(clusterHealth.status).toBe(200)
+          const healthJson = (yield* Effect.tryPromise(() =>
+            clusterHealth.json()
+          )) as Record<string, unknown>
+          expect(healthJson["ok"]).toBe(true)
+          expect(healthJson["wsGatewayUrl"]).toBe("wss://oa-voice.openagents.test/ws/voice")
+
+          // 2. Prove WebSocket /ws/voice delivers binary OAV1 frame BEFORE upstream TTS finishes!
+          const wsStreamResult = yield* Effect.callback<{
+            readonly firstBinaryBeforeTailEnd: boolean
+            readonly done: Record<string, unknown>
+            readonly frameCount: number
+          }>((resume) => {
+            const ws = new WebSocket(gateway.wsUrl)
+            ws.binaryType = "arraybuffer"
+            let releasedTail = false
+            let firstBinaryBeforeTailEnd = false
+            let frameCount = 0
+            ws.addEventListener("open", () => {
+              ws.send(
+                JSON.stringify({
+                  type: "audio_chunk",
+                  turn_seq: 7,
+                  codec: "pcm16",
+                  voice: "sarah",
+                  segment_ms: 4000,
+                  audio_base64: Buffer.from("live-pcm").toString("base64")
+                })
+              )
+            })
+            ws.addEventListener("message", (ev) => {
+              if (ev.data instanceof ArrayBuffer) {
+                frameCount += 1
+                if (!releasedTail) {
+                  // Proves we received binary audio over WS BEFORE tail chunk was even written!
+                  firstBinaryBeforeTailEnd = true
+                  releasedTail = true
+                  const flushTail = releaseTailChunk as (() => void) | null
+              flushTail?.()
+                }
+              } else if (typeof ev.data === "string") {
+                const parsed = JSON.parse(ev.data) as Record<string, unknown>
+                if (parsed["type"] === "turn_done") {
+                  ws.close()
+                  resume(Effect.succeed({ firstBinaryBeforeTailEnd, done: parsed, frameCount }))
+                }
+              }
+            })
+          })
+
+          expect(wsStreamResult.firstBinaryBeforeTailEnd).toBe(true)
+          expect(wsStreamResult.frameCount).toBeGreaterThanOrEqual(2)
+          expect(Number(wsStreamResult.done["tts_ttfb_ms"])).toBeLessThan(150)
+
+          // 3. Prove HTTP POST /api/voice/cluster/stream flushes SSE audio_chunk incrementally before TTS ends
+          const sseResp = yield* Effect.tryPromise(() =>
+            fetch(`${gateway.httpUrl}/api/voice/cluster/stream`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                accept: "text/event-stream"
+              },
+              body: JSON.stringify({
+                audioBase64: Buffer.from("sse-pcm").toString("base64"),
+                codec: "pcm16",
+                turnSeq: 8
+              })
+            })
+          )
+          expect(sseResp.status).toBe(200)
+          const sseReader = sseResp.body!.getReader()
+          const decoder = new TextDecoder()
+          let sseAccum = ""
+          let sawIncrementalAudioBeforeTail = false
+          while (true) {
+            const step = yield* Effect.tryPromise(() => sseReader.read())
+            if (step.done) break
+            sseAccum += decoder.decode(step.value, { stream: true })
+            if (!sawIncrementalAudioBeforeTail && sseAccum.includes("event: audio_chunk")) {
+              sawIncrementalAudioBeforeTail = true
+              expect(performance.now() - firstChunkSentAtMs).toBeLessThan(150)
+              const flushTail = releaseTailChunk as (() => void) | null
+              flushTail?.()
+            }
+          }
+          expect(sawIncrementalAudioBeforeTail).toBe(true)
+          expect(sseAccum).toContain("event: turn_done")
+
+          // 4. Verify Vercel proxy mode via OA_VOICE_GATEWAY_URL returns 200 OK on /api/voice/cluster/health
+          const vercelLayer = makeVoiceClusterRoutes({
+            primaryTuple: null,
+            standbyTuple: null,
+            gatewayHttpUrl: gateway.httpUrl
+          }).pipe(Layer.provide(Auth.layerDev("acct_vercel_voice")))
+          const vercelWeb = HttpRouter.toWebHandler(vercelLayer)
+          try {
+            const vHealth = yield* Effect.tryPromise(() =>
+              vercelWeb.handler(new Request("http://localhost/api/voice/cluster/health"))
+            )
+            expect(vHealth.status).toBe(200)
+            const vj = (yield* Effect.tryPromise(() => vHealth.json())) as Record<string, unknown>
+            expect(vj["ok"]).toBe(true)
+            expect(String(vj["wsGatewayUrl"])).toContain("/ws/voice")
+          } finally {
+            yield* Effect.tryPromise(() => vercelWeb.dispose())
+          }
+        } finally {
+          yield* gateway.close()
+          yield* Effect.callback<void>((done) => {
+            ttsHttp.close(() => done(Effect.void))
+          })
+          yield* sttSrv.close()
+          yield* llmSrv.close()
+        }
+      })
+    )
   })
 })

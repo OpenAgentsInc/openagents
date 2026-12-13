@@ -114,7 +114,12 @@ import {
   type FleetSwarmMode,
   type InflightTurnLease
 } from "../lib/oaFleetRouter.ts"
-import { makeVlmScreenshotPrefixCache } from "../lib/vlmScreenshotPrefixCache.ts"
+import {
+  makeVlmScreenshotPrefixCache,
+  VLM_MERGED_TILE_PX,
+  VLM_TILE_DOMAIN,
+  type VlmMultimodalRewriteOutput
+} from "../lib/vlmScreenshotPrefixCache.ts"
 import {
   executePlaygroundWebSearch,
   extractLatestUserQuery,
@@ -129,6 +134,7 @@ import {
   INKLING_64K_MAX_OUTPUT_TOKENS,
   PlaygroundCheckpointRegistry,
   resolveBaseModelFamily,
+  resolveExaConfigEffect,
   type PlaygroundCheckpointMode,
   type PlaygroundCheckpointRecord,
   type PlaygroundWebSearchOutcome,
@@ -260,6 +266,13 @@ export const isInklingModel = (model: string): boolean => {
     clean === "inkling-2-mini-1m" ||
     clean === "psionic/inkling-2-mini" ||
     clean === "openagents/inkling-2-mini" ||
+    clean === "inkling-2-mini-uncensored-lora" ||
+    clean === "inkling-2-mini-uncensored-maple" ||
+    clean === "inkling-2-mini-uncensored-q4k" ||
+    clean === "inkling-2-mini-uncensored-iq3s" ||
+    clean === "inkling-2-mini-uncensored-iq2m" ||
+    clean === "inkling-2-mini-abliterated-mix16g" ||
+    clean === "inkling-2-mini-abliterated-mix12g" ||
     clean === INKLING_2_MINI_BASE_MODEL_ID ||
     clean === "psionic/inkling-2-mini-base" ||
     clean === "openagents/inkling-2-mini-base"
@@ -282,10 +295,27 @@ export const isPsionicFleetModel = (model: string): boolean => {
     clean === "qwen4-35b-a3b" ||
     clean === "qwen4-35b" ||
     clean === "qwen4-35b-a3b-q4" ||
+    clean === "qwen4-35b-a3b-q4km" ||
+    clean === "qwen4-35b-a3b-iq2xs" ||
+    clean === "qwen4-35b-a3b-q8_0" ||
     clean === "mesh-moa" ||
     clean === "openagents/mesh-moa" ||
     clean === "psionic/mesh-moa"
   )
+}
+
+const STATIC_MODEL_QUANT_HINTS: Readonly<Record<string, string>> = {
+  "qwen4-35b-a3b-q4km": "Q4_K_M",
+  "qwen4-35b-a3b-iq2xs": "UD-IQ2_XS",
+  "qwen4-35b-a3b-q8_0": "Q8_0",
+  "inkling-2-mini-uncensored-q4k": "AD-Q4_K",
+  "inkling-2-mini-uncensored-iq3s": "AD-IQ3_S",
+  "inkling-2-mini-uncensored-iq2m": "AD-IQ2_M"
+}
+
+const STATIC_MODEL_LORA_DEFAULTS: Readonly<Record<string, string>> = {
+  "inkling-2-mini-uncensored-lora": "inkling-2-mini-uncensored-lora",
+  "inkling-2-mini-uncensored-maple": "inkling-2-mini-uncensored-maple"
 }
 
 export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
@@ -312,6 +342,9 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "qwen4-35b-a3b": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "qwen4-35b": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "qwen4-35b-a3b-q4": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "qwen4-35b-a3b-q4km": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "qwen4-35b-a3b-iq2xs": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "qwen4-35b-a3b-q8_0": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "psionic/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
@@ -320,6 +353,13 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "inkling-2-mini-1m": INKLING_2_MINI_MODEL_ID,
   "psionic/inkling-2-mini": INKLING_2_MINI_MODEL_ID,
   "openagents/inkling-2-mini": INKLING_2_MINI_MODEL_ID,
+  "inkling-2-mini-uncensored-lora": INKLING_2_MINI_MODEL_ID,
+  "inkling-2-mini-uncensored-maple": INKLING_2_MINI_MODEL_ID,
+  "inkling-2-mini-uncensored-q4k": INKLING_2_MINI_MODEL_ID,
+  "inkling-2-mini-uncensored-iq3s": INKLING_2_MINI_MODEL_ID,
+  "inkling-2-mini-uncensored-iq2m": INKLING_2_MINI_MODEL_ID,
+  "inkling-2-mini-abliterated-mix16g": INKLING_2_MINI_MODEL_ID,
+  "inkling-2-mini-abliterated-mix12g": INKLING_2_MINI_MODEL_ID,
   "inkling-2-mini-base": INKLING_2_MINI_BASE_MODEL_ID,
   "psionic/inkling-2-mini-base": INKLING_2_MINI_BASE_MODEL_ID,
   "openagents/inkling-2-mini-base": INKLING_2_MINI_BASE_MODEL_ID
@@ -418,6 +458,7 @@ export interface NormalizedInferenceRequest {
   readonly upstreamTarget: InferenceUpstreamTarget
   readonly requireZdr: boolean
   readonly requestedLoraId?: string | undefined
+  readonly quantHint?: string | undefined
   readonly requestedPriority?: FleetRequestPriority | undefined
   readonly moaFanout?: number | undefined
   readonly modelParamsB?: number | undefined
@@ -441,6 +482,7 @@ export interface NormalizedCompletionsRequest {
   readonly explicitSwarmMode: FleetSwarmMode | null
   readonly requireZdr: boolean
   readonly requestedLoraId?: string | undefined
+  readonly quantHint?: string | undefined
   readonly requestedPriority?: FleetRequestPriority | undefined
   readonly moaFanout?: number | undefined
   readonly modelParamsB?: number | undefined
@@ -550,6 +592,15 @@ const resolveModelDescriptor = (input: {
     }
   }
 
+  if (lower === "parakeet-tdt-0.6b-v3" || lower.startsWith("cohere-transcribe-")) {
+    return {
+      ok: false,
+      status: 400,
+      code: "audio_transcription_model_requires_asr_endpoint",
+      error: `Model "${input.requestedModel}" is a speech-to-text ASR model. Use POST /api/audio/transcriptions instead of chat/text completions.`
+    }
+  }
+
   const mapped = INFERENCE_MODEL_MAP[lower]
   if (!mapped) {
     return {
@@ -630,7 +681,7 @@ const resolveModelDescriptor = (input: {
     maxOutputTokens: isPsionic ? 16_384 : 65_536,
     isFreeTier: false,
     forceZdr: isConfidentialPsionicModel(mapped),
-    supportsVision: !isPsionic
+    supportsVision: true
   }
 }
 
@@ -728,7 +779,9 @@ export const normalizeInferenceRequestBody = (
           (extraBodyRec["lora_id"] as string).trim().length > 0
         ? (extraBodyRec["lora_id"] as string).trim()
         : undefined
-  const requestedLoraId = resolved.checkpoint?.id ?? explicitLoraId
+  const requestedLoraId =
+    resolved.checkpoint?.id ?? explicitLoraId ?? STATIC_MODEL_LORA_DEFAULTS[requestedModel]
+  const quantHint = STATIC_MODEL_QUANT_HINTS[requestedModel]
   const rawPriority =
     typeof extraBodyRec?.["priority"] === "string" ? extraBodyRec["priority"].trim() : ""
   const requestedPriority: FleetRequestPriority | undefined =
@@ -854,6 +907,7 @@ export const normalizeInferenceRequestBody = (
           : "vertex",
       requireZdr,
       ...(requestedLoraId !== undefined ? { requestedLoraId } : {}),
+      ...(quantHint !== undefined ? { quantHint } : {}),
       ...(requestedPriority !== undefined ? { requestedPriority } : {}),
       ...(moaFanout !== undefined ? { moaFanout } : {}),
       ...(modelParamsB !== undefined ? { modelParamsB } : {})
@@ -943,7 +997,11 @@ export const normalizeCompletionsRequestBody = (
           (extraBodyRec["lora_id"] as string).trim().length > 0
         ? (extraBodyRec["lora_id"] as string).trim()
         : undefined
-  const requestedLoraId = resolved.checkpoint?.id ?? explicitLoraId
+  const requestedLoraId =
+    resolved.checkpoint?.id ??
+    explicitLoraId ??
+    STATIC_MODEL_LORA_DEFAULTS[parsedSelector.value.baseModel.toLowerCase()]
+  const quantHint = STATIC_MODEL_QUANT_HINTS[parsedSelector.value.baseModel.toLowerCase()]
   const rawPriority =
     typeof extraBodyRec?.["priority"] === "string" ? extraBodyRec["priority"].trim() : ""
   const requestedPriority: FleetRequestPriority | undefined =
@@ -1040,6 +1098,7 @@ export const normalizeCompletionsRequestBody = (
         rec["zdr"] === true ||
         extraBodyRec?.["zdr"] === true,
       ...(requestedLoraId !== undefined ? { requestedLoraId } : {}),
+      ...(quantHint !== undefined ? { quantHint } : {}),
       ...(requestedPriority !== undefined ? { requestedPriority } : {})
     }
   }
@@ -1178,7 +1237,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
             : DEFAULT_INFERENCE_SSE_KEEPALIVE_MS
       const servedTier: MeshPrivacyTier =
         options?.servedTier ?? parseMeshPrivacyTier(env["OA_INFERENCE_SERVED_TIER"]) ?? "private"
-      const vlmPrefixCache = yield* makeVlmScreenshotPrefixCache()
+      const vlmPrefixCache = yield* makeVlmScreenshotPrefixCache(
+        convexAdmin ? { convexAdmin } : undefined
+      )
 
       const resolveCheckpointOrgId = (
         principal: AuthPrincipal,
@@ -1501,13 +1562,23 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
 
           const controller = new AbortController()
           let webSearchOutcome: PlaygroundWebSearchOutcome | null = null
+          let vlmRewriteResult: VlmMultimodalRewriteOutput | null = null
           let messagesForDispatch = normalized.value.upstreamBody["messages"]
           if (normalized.value.webSearchEnabled && Array.isArray(messagesForDispatch)) {
+            const exaCfg = options?.env === undefined ? yield* resolveExaConfigEffect() : null
+            const webSearchEnv: Readonly<Record<string, string | undefined>> =
+              exaCfg !== null
+                ? {
+                    ...env,
+                    ...(exaCfg.exaApiKey.length > 0 ? { EXA_API_KEY: exaCfg.exaApiKey } : {}),
+                    ...(exaCfg.exaBaseUrl.length > 0 ? { EXA_BASE_URL: exaCfg.exaBaseUrl } : {})
+                  }
+                : env
             webSearchOutcome = yield* Effect.tryPromise({
               try: () =>
                 executePlaygroundWebSearch({
                   query: normalized.value.webSearchQuery,
-                  env,
+                  env: webSearchEnv,
                   fetchImpl,
                   signal: controller.signal
                 }),
@@ -1544,6 +1615,7 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               })
               .pipe(Effect.orElseSucceed(() => null))
             if (vlmRewritten && vlmRewritten.summaries.length > 0) {
+              vlmRewriteResult = vlmRewritten
               messagesForDispatch = vlmRewritten.messages
             }
           }
@@ -1555,7 +1627,23 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           const upstreamBodyForDispatch: Record<string, unknown> = {
             ...normalized.value.upstreamBody,
             model: dispatchModelName,
-            ...(Array.isArray(messagesForDispatch) ? { messages: messagesForDispatch } : {})
+            ...(Array.isArray(messagesForDispatch) ? { messages: messagesForDispatch } : {}),
+            ...(vlmRewriteResult && vlmRewriteResult.summaries.length > 0
+              ? {
+                  psionic_vlm_tile_cache: vlmRewriteResult.summaries.map((s) => ({
+                    domain: VLM_TILE_DOMAIN,
+                    image_index: s.imageIndex,
+                    tile_px: VLM_MERGED_TILE_PX,
+                    grid_h: s.gridH,
+                    grid_w: s.gridW,
+                    total_visual_tokens: s.totalVisualTokens,
+                    cached_visual_tokens: s.cachedVisualTokens,
+                    reuse_bps: s.reuseBps,
+                    dirty_tile_indices: s.dirtyTileIndices,
+                    tile_keys_hex: s.tileKeysHex
+                  }))
+                }
+              : {})
           }
 
           const estimatedPromptTokens = isPsionicRoute
@@ -1853,6 +1941,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               "x-oa-moa-fanout": String(moaRes.fanoutCount),
               ...(moaRes.teeHeaderValue !== null
                 ? { "x-openagents-tee": moaRes.teeHeaderValue }
+                : {}),
+              ...(normalized.value.quantHint
+                ? { "x-oa-quant-hint": normalized.value.quantHint }
+                : {}),
+              ...(vlmRewriteResult !== null
+                ? { "x-oa-vlm-reuse-bps": String(vlmRewriteResult.overallReuseBps) }
                 : {})
             }
 
@@ -1904,6 +1998,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
           if (isPsionicRoute && fleetPlan) {
             const extraReqHeaders: Record<string, string> = {
               ...(isPlaygroundZdr ? { "x-oa-playground-zdr": "1" } : {}),
+              ...(normalized.value.quantHint
+                ? { "x-oa-quant-hint": normalized.value.quantHint }
+                : {}),
               ...(splitOverlay ? splitOverlay.requestHeaders : {})
             }
             const psionicOutcome = yield* Effect.tryPromise({
@@ -2356,6 +2453,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 ...(chosenPlane !== null ? { "x-oa-plane": String(chosenPlane) } : {}),
                 ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
                 ...(isPlaygroundZdr ? { "x-oa-playground-zdr": "1" } : {}),
+                ...(normalized.value.quantHint
+                  ? { "x-oa-quant-hint": normalized.value.quantHint }
+                  : {}),
+                ...(vlmRewriteResult !== null
+                  ? { "x-oa-vlm-reuse-bps": String(vlmRewriteResult.overallReuseBps) }
+                  : {}),
                 ...(splitOverlay ? splitOverlay.responseHeaders : {}),
                 ...(webSearchOutcome !== null
                   ? {
@@ -2419,6 +2522,12 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               ...(chosenPlane !== null ? { "x-oa-plane": String(chosenPlane) } : {}),
               ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
               ...(isPlaygroundZdr ? { "x-oa-playground-zdr": "1" } : {}),
+              ...(normalized.value.quantHint
+                ? { "x-oa-quant-hint": normalized.value.quantHint }
+                : {}),
+              ...(vlmRewriteResult !== null
+                ? { "x-oa-vlm-reuse-bps": String(vlmRewriteResult.overallReuseBps) }
+                : {}),
               ...(splitOverlay ? splitOverlay.responseHeaders : {}),
               ...(webSearchOutcome !== null
                 ? {
@@ -2691,6 +2800,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 endpointPath: "/v1/completions",
                 extraHeaders: {
                   "x-oa-playground-zdr": "1",
+                  ...(normalized.value.quantHint
+                    ? { "x-oa-quant-hint": normalized.value.quantHint }
+                    : {}),
                   ...compSplitOverlay.requestHeaders
                 },
                 dispatchSwarmCandidate: options?.dispatchSwarmCandidate,
@@ -2979,6 +3091,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 "x-oa-upstream-socket-reused": socketReused ? "1" : "0",
                 "x-oa-timing": initialTimingHeader,
                 ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
+                ...(normalized.value.quantHint
+                  ? { "x-oa-quant-hint": normalized.value.quantHint }
+                  : {}),
                 ...compSplitOverlay.responseHeaders
               }
             })
@@ -3031,6 +3146,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               "x-oa-upstream-socket-reused": socketReused ? "1" : "0",
               "x-oa-timing": nonStreamTimingHeader,
               ...(teeHeaderValue !== null ? { "x-openagents-tee": teeHeaderValue } : {}),
+              ...(normalized.value.quantHint
+                ? { "x-oa-quant-hint": normalized.value.quantHint }
+                : {}),
               ...compSplitOverlay.responseHeaders
             }
           })

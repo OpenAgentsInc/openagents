@@ -592,12 +592,20 @@ export const ModelPlaygroundView = <Msg>(
 ) => {
   const { props, state: model, handlers } = options
   const isStreaming = model.streaming === true
-  const visibleModels = props.models.filter((m) => m.source === model.sourceTab)
+  const routableModels = props.models.filter(
+    (m) => m.inputs.trim().toLowerCase() !== "audio" && m.id !== "parakeet-tdt-0.6b-v3"
+  )
+  const visibleModels = routableModels.filter((m) => m.source === model.sourceTab)
   const activeModel =
-    props.models.find((m) => m.id === model.selectedModelId) ?? visibleModels[0] ?? props.models[0]!
+    routableModels.find((m) => m.id === model.selectedModelId) ??
+    visibleModels[0] ??
+    routableModels[0] ??
+    props.models[0]!
   const activeMode: "chat" | "completions" =
     activeModel.mode === "completions" ? "completions" : "chat"
   const isCompletionsMode = activeMode === "completions"
+  const supportsImageAttachments =
+    !isCompletionsMode && activeModel.inputs.toLowerCase().includes("image")
   const activePlane: PlaygroundPlane = model.plane ?? "auto"
   const reasoning = REASONING_LEVELS[model.reasoningLevel] ?? REASONING_LEVELS[4]!
   const maxTok = MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? MAX_TOKEN_LEVELS[4]!
@@ -607,7 +615,8 @@ export const ModelPlaygroundView = <Msg>(
   const logprobsEnabled = model.logprobsEnabled === true
   const attachments = model.attachments ?? []
   const canSend =
-    !isStreaming && (model.draft.trim().length > 0 || (!isCompletionsMode && attachments.length > 0))
+    !isStreaming &&
+    (model.draft.trim().length > 0 || (supportsImageAttachments && attachments.length > 0))
   const lastUser = [...model.messages].reverse().find((m) => m.role === "user")?.text ?? model.draft
   const snippet = buildPlaygroundCodeSnippet({
     lang: model.codeLang,
@@ -840,7 +849,7 @@ export const ModelPlaygroundView = <Msg>(
               : null
           )
         : null,
-      !isCompletionsMode && attachments.length > 0
+      supportsImageAttachments && attachments.length > 0
         ? h.div
             .class("oa-pg-attachments")
             .attrs({ "data-testid": "pg-attachments" })
@@ -867,7 +876,7 @@ export const ModelPlaygroundView = <Msg>(
             )
         : null,
       h.div.class("oa-pg-composer").children(
-        !isCompletionsMode && handlers.onAttachFiles !== undefined
+        supportsImageAttachments && handlers.onAttachFiles !== undefined
           ? h.label
               .class("oa-pg-attach-btn")
               .attrs({

@@ -87,7 +87,7 @@
       "subtitle": "512K · Completions",
       "context": "512K",
       "price": "Standard",
-      "inputs": "Text · Image",
+      "inputs": "Text",
       "speed": "190 tok/s",
       "supportsReasoning": false
     },
@@ -113,7 +113,7 @@
       "subtitle": "Local · 128K · $0.00",
       "context": "128K",
       "price": "$0.00 local",
-      "inputs": "Text",
+      "inputs": "Text · Image",
       "speed": "84.0 tok/s",
       "supportsReasoning": true
     },
@@ -209,7 +209,7 @@
       "subtitle": "13.0 GB · Compact 2-bit",
       "context": "256K",
       "price": "$0.00 local",
-      "inputs": "Text",
+      "inputs": "Text · Image",
       "speed": "74.2 tok/s",
       "supportsReasoning": true
     },
@@ -221,7 +221,7 @@
       "subtitle": "IQ4_NL + LoRA · 128K",
       "context": "128K",
       "price": "$0.00 local",
-      "inputs": "Text",
+      "inputs": "Text · Image",
       "speed": "82.4 tok/s",
       "supportsReasoning": true
     },
@@ -233,21 +233,9 @@
       "subtitle": "IQ4_NL + Maple · 128K",
       "context": "128K",
       "price": "$0.00 local",
-      "inputs": "Text",
+      "inputs": "Text · Image",
       "speed": "79.8 tok/s",
       "supportsReasoning": true
-    },
-    {
-      "id": "parakeet-tdt-0.6b-v3",
-      "name": "Parakeet TDT 0.6B v3",
-      "source": "checkpoint",
-      "provider": "On-device Voice STT",
-      "subtitle": "2.5 GB · Streaming audio",
-      "context": "Stream",
-      "price": "$0.00 local",
-      "inputs": "Audio",
-      "speed": "Real-time",
-      "supportsReasoning": false
     }
   ]
 }

@@ -45,14 +45,16 @@ export const findModelBySlug = (slug: string): ModelEntry | null => {
 const shortBtmh = (btmh: string): string =>
   btmh.length > 34 ? `${btmh.slice(0, 26)}...${btmh.slice(-6)}` : btmh
 
-const parseLiveSeederCount = (payload: unknown): {
+export const parseLiveSeederCount = (payload: unknown): {
+  readonly listed: boolean | null
   readonly seeders: number | null
   readonly btmh: string | null
 } => {
   if (typeof payload !== "object" || payload === null) {
-    return { seeders: null, btmh: null }
+    return { listed: null, seeders: null, btmh: null }
   }
   const rec = payload as Record<string, unknown>
+  const explicitListed = typeof rec["listed"] === "boolean" ? rec["listed"] : null
   const directSeeders =
     typeof rec["seeders"] === "number" && Number.isFinite(rec["seeders"])
       ? Math.max(0, Math.floor(rec["seeders"]))
@@ -61,8 +63,12 @@ const parseLiveSeederCount = (payload: unknown): {
     typeof rec["btmh"] === "string" && rec["btmh"].trim().length > 0
       ? rec["btmh"].trim()
       : null
-  if (directSeeders !== null || directBtmh !== null) {
-    return { seeders: directSeeders, btmh: directBtmh }
+  if (explicitListed !== null || directSeeders !== null || directBtmh !== null) {
+    return {
+      listed: explicitListed,
+      seeders: explicitListed === false ? 0 : directSeeders,
+      btmh: directBtmh
+    }
   }
   const nested =
     (typeof rec["file"] === "object" && rec["file"] !== null
@@ -75,8 +81,9 @@ const parseLiveSeederCount = (payload: unknown): {
       ? (rec["rows"][0] as Record<string, unknown>)
       : null)
   if (nested === null) {
-    return { seeders: null, btmh: null }
+    return { listed: null, seeders: null, btmh: null }
   }
+  const nestedListed = typeof nested["listed"] === "boolean" ? nested["listed"] : null
   const nestedSeeders =
     typeof nested["seeders"] === "number" && Number.isFinite(nested["seeders"])
       ? Math.max(0, Math.floor(nested["seeders"]))
@@ -85,14 +92,18 @@ const parseLiveSeederCount = (payload: unknown): {
     typeof nested["btmh"] === "string" && nested["btmh"].trim().length > 0
       ? nested["btmh"].trim()
       : null
-  return { seeders: nestedSeeders, btmh: nestedBtmh }
+  return {
+    listed: nestedListed,
+    seeders: nestedListed === false ? 0 : nestedSeeders,
+    btmh: nestedBtmh
+  }
 }
 
 const fetchLiveSeederStats = (sha256: string) =>
   Effect.tryPromise({
     try: async (signal) => {
       if (typeof fetch !== "function") {
-        return { seeders: null as number | null, btmh: null as string | null }
+        return { listed: null as boolean | null, seeders: null as number | null, btmh: null as string | null }
       }
       const res = await fetch(
         `/api/mesh/pirateface/by-sha256?sha256=${encodeURIComponent(sha256)}`,
@@ -102,13 +113,19 @@ const fetchLiveSeederStats = (sha256: string) =>
         }
       )
       if (!res.ok) {
-        return { seeders: null as number | null, btmh: null as string | null }
+        return { listed: null as boolean | null, seeders: null as number | null, btmh: null as string | null }
       }
       const body: unknown = await res.json()
       return parseLiveSeederCount(body)
     },
-    catch: () => ({ seeders: null as number | null, btmh: null as string | null })
-  }).pipe(Effect.orElseSucceed(() => ({ seeders: null as number | null, btmh: null as string | null })))
+    catch: () => ({ listed: null as boolean | null, seeders: null as number | null, btmh: null as string | null })
+  }).pipe(
+    Effect.orElseSucceed(() => ({
+      listed: null as boolean | null,
+      seeders: null as number | null,
+      btmh: null as string | null
+    }))
+  )
 
 const renderAction = <Msg>(h: Html.H<Msg>, action: ModelAction) => {
   const cls = action.primary === true ? "oa-landing-btn-primary" : "oa-landing-btn-secondary"
@@ -132,6 +149,7 @@ const renderAction = <Msg>(h: Html.H<Msg>, action: ModelAction) => {
 
 const ModelDetailModelSchema = Schema.Struct({
   hydratedSha256: Schema.NullOr(Schema.String),
+  liveListed: Schema.NullOr(Schema.Boolean),
   liveSeeders: Schema.NullOr(Schema.Number),
   liveBtmh: Schema.NullOr(Schema.String)
 })
@@ -139,13 +157,19 @@ const ModelDetailModelSchema = Schema.Struct({
 const ModelDetailMessage = UiSchema.TaggedEnum({
   LoadedSwarmStats: {
     sha256: Schema.String,
+    listed: Schema.NullOr(Schema.Boolean),
     seeders: Schema.NullOr(Schema.Number),
     btmh: Schema.NullOr(Schema.String)
   }
 })
 
-const formatSeederStatus = (seeders: number | null): string => {
+export const formatSeederStatus = (
+  seeders: number | null,
+  listed: boolean | null = null
+): string => {
+  if (listed === false) return "Unlisted"
   if (seeders === null) return modelsContent.ui.swarmVerifiedFallback
+  if (seeders <= 0) return "0 seeders"
   if (seeders === 1) return "1 live seeder"
   return `${seeders.toLocaleString("en-US")} live seeders`
 }
@@ -160,6 +184,7 @@ export const ModelDetailPage = Html.component({
 }).make({
   init: () => ({
     hydratedSha256: null,
+    liveListed: null,
     liveSeeders: null,
     liveBtmh: null
   }),
@@ -175,6 +200,7 @@ export const ModelDetailPage = Html.component({
           Stream.map((stats) =>
             ModelDetailMessage.LoadedSwarmStats({
               sha256: swarm.sha256,
+              listed: stats.listed,
               seeders: stats.seeders,
               btmh: stats.btmh
             })
@@ -184,9 +210,10 @@ export const ModelDetailPage = Html.component({
     ]
   },
   update: {
-    LoadedSwarmStats: ($, { sha256, seeders, btmh }) =>
+    LoadedSwarmStats: ($, { sha256, listed, seeders, btmh }) =>
       $.evolve({
         hydratedSha256: sha256,
+        liveListed: listed,
         liveSeeders: seeders,
         liveBtmh: btmh
       })
@@ -249,6 +276,8 @@ export const ModelDetailPage = Html.component({
         : (swarm?.btmh ?? null)
     const resolvedSeeders =
       swarm !== null && model.hydratedSha256 === swarm.sha256 ? model.liveSeeders : null
+    const resolvedListed =
+      swarm !== null && model.hydratedSha256 === swarm.sha256 ? model.liveListed : null
 
     return h.div
       .class("oa-landing-page")
@@ -331,14 +360,16 @@ export const ModelDetailPage = Html.component({
                           .children(
                             RingGlyph(h, {
                               state:
-                                resolvedSeeders !== null && resolvedSeeders > 0
+                                resolvedListed !== false &&
+                                resolvedSeeders !== null &&
+                                resolvedSeeders > 0
                                   ? "semantic"
                                   : "idle",
                               tone: "ok",
                               size: 10,
                               decorative: true
                             }),
-                            h.span(formatSeederStatus(resolvedSeeders))
+                            h.span(formatSeederStatus(resolvedSeeders, resolvedListed))
                           )
                       ),
                       h.div.key("swarm-artifact").class("oa-models-spec-row").children(

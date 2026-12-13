@@ -162,11 +162,22 @@ const fetchPirateFacePyramid = () =>
     catch: () => null
   }).pipe(Effect.orElseSucceed(() => null))
 
-const parseSeederCount = (payload: unknown): number | null => {
+const SeederEntryStatusSchema = Schema.Struct({
+  listed: Schema.Boolean,
+  seeders: Schema.Number
+})
+export type SeederEntryStatus = typeof SeederEntryStatusSchema.Type
+
+export const parseSeederStatus = (payload: unknown): SeederEntryStatus | null => {
   if (typeof payload !== "object" || payload === null) return null
   const rec = payload as Record<string, unknown>
+  if (rec["listed"] === false) {
+    return { listed: false, seeders: 0 }
+  }
+  const explicitListed = typeof rec["listed"] === "boolean" ? rec["listed"] : null
   if (typeof rec["seeders"] === "number" && Number.isFinite(rec["seeders"])) {
-    return Math.max(0, Math.floor(rec["seeders"]))
+    const seeders = Math.max(0, Math.floor(rec["seeders"]))
+    return { listed: explicitListed ?? true, seeders }
   }
   const nested =
     (typeof rec["file"] === "object" && rec["file"] !== null
@@ -178,8 +189,15 @@ const parseSeederCount = (payload: unknown): number | null => {
     rec["rows"][0] !== null
       ? (rec["rows"][0] as Record<string, unknown>)
       : null)
-  if (nested !== null && typeof nested["seeders"] === "number" && Number.isFinite(nested["seeders"])) {
-    return Math.max(0, Math.floor(nested["seeders"]))
+  if (nested !== null) {
+    if (nested["listed"] === false) {
+      return { listed: false, seeders: 0 }
+    }
+    if (typeof nested["seeders"] === "number" && Number.isFinite(nested["seeders"])) {
+      const seeders = Math.max(0, Math.floor(nested["seeders"]))
+      const nestedListed = typeof nested["listed"] === "boolean" ? nested["listed"] : true
+      return { listed: nestedListed, seeders }
+    }
   }
   return null
 }
@@ -200,16 +218,16 @@ const fetchCatalogSeeders = () =>
           )
           if (!res.ok) return [entry.id, null] as const
           const body: unknown = await res.json()
-          return [entry.id, parseSeederCount(body)] as const
+          return [entry.id, parseSeederStatus(body)] as const
         },
         catch: () => [entry.id, null] as const
       }).pipe(Effect.orElseSucceed(() => [entry.id, null] as const)),
     { concurrency: 3 }
   ).pipe(
     Effect.map((pairs) => {
-      const counts: Record<string, number> = {}
-      for (const [id, count] of pairs) {
-        if (count !== null) counts[id] = count
+      const counts: Record<string, SeederEntryStatus> = {}
+      for (const [id, status] of pairs) {
+        if (status !== null) counts[id] = status
       }
       return counts
     })
@@ -227,7 +245,7 @@ const SwarmShowcaseModelSchema = Schema.Struct({
   pyramidLoaded: Schema.Boolean,
   livePyramid: Schema.NullOr(PirateFaceSimpleView),
   seedersLoaded: Schema.Boolean,
-  seederCounts: Schema.Record(Schema.String, Schema.Number)
+  seederCounts: Schema.Record(Schema.String, SeederEntryStatusSchema)
 })
 
 const SwarmShowcaseMessage = UiSchema.TaggedEnum({
@@ -242,7 +260,7 @@ const SwarmShowcaseMessage = UiSchema.TaggedEnum({
   NavigateAction: { href: Schema.String },
   LoadedOverview: { overview: Schema.NullOr(LiveMeshOverviewSnapshotSchema) },
   LoadedPyramid: { pyramid: Schema.NullOr(PirateFaceSimpleView) },
-  LoadedSeeders: { counts: Schema.Record(Schema.String, Schema.Number) }
+  LoadedSeeders: { counts: Schema.Record(Schema.String, SeederEntryStatusSchema) }
 })
 
 const NavigateHrefCommand = Command.make(
@@ -257,10 +275,12 @@ const NavigateHrefCommand = Command.make(
     })
 )
 
-const formatCatalogSeederLabel = (count: number | undefined): string => {
-  if (count === undefined) return swarmContent.catalog.verifiedFallback
-  if (count === 1) return "1 seeder"
-  return `${count.toLocaleString("en-US")} seeders`
+export const formatCatalogSeederLabel = (status: SeederEntryStatus | undefined): string => {
+  if (status === undefined) return swarmContent.catalog.verifiedFallback
+  if (!status.listed) return "Unlisted"
+  if (status.seeders <= 0) return "0 seeders"
+  if (status.seeders === 1) return "1 seeder"
+  return `${status.seeders.toLocaleString("en-US")} seeders`
 }
 
 const mapPyramidCategoryToFilter = (label: string): SwarmCatalogCategory | null => {
@@ -865,7 +885,9 @@ export const SwarmShowcasePage = Html.component({
                                     .children(
                                       RingGlyph(h, {
                                         state:
-                                          liveCount !== undefined && liveCount > 0
+                                          liveCount !== undefined &&
+                                          liveCount.listed &&
+                                          liveCount.seeders > 0
                                             ? "semantic"
                                             : "idle",
                                         tone: "ok",

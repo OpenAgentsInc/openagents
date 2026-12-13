@@ -13,7 +13,7 @@
  *   (via isolated `DocumentText` worker), normalizes arXiv `/abs/` metadata, and
  *   tags ALL external text with explicit untrusted-content attribution.
  */
-import { Data, Context, Effect, Layer } from "effect"
+import { Config, ConfigProvider, Context, Data, Effect, Layer } from "effect"
 import {
   buildFivePerspectivesOutline,
   clampExaMaxCharacters,
@@ -1153,9 +1153,21 @@ export class UrlReaderService extends Context.Service<UrlReaderService, UrlReade
     UrlReaderService,
     Effect.gen(function*() {
       const docTextOpt = yield* Effect.serviceOption(DocumentText)
+      const readOpt = (name: string, fallback: string) =>
+        Effect.suspend(() =>
+          Config.withDefault(Config.String(name), fallback).parse(ConfigProvider.fromEnv())
+        ).pipe(Effect.orElseSucceed(() => fallback))
+      const primaryKey = (yield* readOpt("EXA_API_KEY", "")).trim()
+      const exaApiKey =
+        primaryKey.length > 0 ? primaryKey : (yield* readOpt("OA_EXA_API_KEY", "")).trim()
+      const primaryUrl = (yield* readOpt("EXA_BASE_URL", "")).trim()
+      const exaBaseUrl =
+        primaryUrl.length > 0
+          ? primaryUrl
+          : (yield* readOpt("OA_EXA_BASE_URL", EXA_DEFAULT_BASE_URL)).trim()
       return UrlReaderService.make({
-        exaApiKey: (process.env["EXA_API_KEY"] ?? "").trim(),
-        exaBaseUrl: (process.env["OA_EXA_BASE_URL"] ?? EXA_DEFAULT_BASE_URL).trim(),
+        exaApiKey,
+        exaBaseUrl,
         ...(docTextOpt._tag === "Some" ? { documentText: docTextOpt.value } : {})
       })
     })

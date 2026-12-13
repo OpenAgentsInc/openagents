@@ -786,7 +786,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
     }
   })
 
-  it("routes confidential/psionic-qwen4 to Confidential Cloud Psionic upstream with Intel TDX+CC headers, bearer token, text-only media stripping, and USD credit metering", async () => {
+  it("routes confidential/psionic-qwen4 to Confidential Cloud Psionic upstream with Intel TDX+CC headers, bearer token, VLM spatial tile cache forwarding, and USD credit metering", async () => {
     const capturedCalls: Array<{
       readonly url: string
       readonly auth: string | null
@@ -906,6 +906,7 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(res.status).toBe(200)
       expect(res.headers.get("x-openagents-served-tier")).toBe("tee")
       expect(res.headers.get("x-openagents-tee")).toBe("intel-tdx+nvidia-h100-cc")
+      expect(res.headers.get("x-oa-vlm-reuse-bps")).toBe("0")
       const sseText = await res.text()
       expect(sseText).toContain("TDX verified.")
       expect(capturedCalls).toHaveLength(1)
@@ -916,9 +917,12 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(capturedCalls[0]?.body["cache_prompt"]).toBe(true)
       expect(capturedCalls[0]?.body["max_tokens"]).toBe(16_384)
       expect(capturedCalls[0]?.body["extra_body"]).toBeUndefined()
-      const forwardedMessages = capturedCalls[0]?.body["messages"] as Array<{ content: Array<{ type: string; text?: string }> }>
-      expect(forwardedMessages[0]?.content[1]?.type).toBe("text")
-      expect(forwardedMessages[0]?.content[1]?.text).toContain("text-only")
+      const forwardedMessages = capturedCalls[0]?.body["messages"] as Array<{
+        content: Array<{ type: string; psionic_vlm_tile_cache?: Record<string, unknown> }>
+      }>
+      expect(forwardedMessages[0]?.content[1]?.type).toBe("image_url")
+      expect(forwardedMessages[0]?.content[1]?.psionic_vlm_tile_cache?.["tile_px"]).toBe(40)
+      expect(Array.isArray(capturedCalls[0]?.body["psionic_vlm_tile_cache"])).toBe(true)
     } finally {
       await dispose()
     }

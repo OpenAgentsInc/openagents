@@ -698,6 +698,7 @@ export const buildFleetBackendsFromEnv = (
   const confToken = (env["OA_CONFIDENTIAL_QWEN4_TOKEN"] ?? "").trim()
   const inklingToken = (
     env["PSIONIC_INKLING_TOKEN"] ??
+    env["OA_INKLING_TOKEN"] ??
     env["OA_CONFIDENTIAL_INKLING_TOKEN"] ??
     confToken
   ).trim()
@@ -725,8 +726,17 @@ export const buildFleetBackendsFromEnv = (
       defaultSupportsDynamicLora: true
     }),
     ...parseFleetReplicaSpecs({
-      rawList: env["PSIONIC_INKLING_MINI_URLS"] ?? env["OA_INKLING_MINI_URLS"],
-      fallbackSingleUrl: env["PSIONIC_INKLING_MINI_URL"] ?? env["OA_INKLING_MINI_URL"],
+      rawList:
+        env["PSIONIC_INKLING_MINI_URLS"] ??
+        env["OA_INKLING_MINI_URLS"] ??
+        env["PSIONIC_INKLING_URLS"] ??
+        env["OA_INKLING_URLS"],
+      fallbackSingleUrl:
+        env["PSIONIC_INKLING_MINI_URL"] ??
+        env["OA_INKLING_MINI_URL"] ??
+        env["PSIONIC_INKLING_URL"] ??
+        env["OA_INKLING_URL"] ??
+        env["OA_CONFIDENTIAL_INKLING_URL"],
       tier: "tee_gpu",
       defaultIdPrefix: "oa-inkling-mini-g4-1",
       defaultToken: inklingToken,
@@ -757,7 +767,7 @@ export const buildFleetBackendsFromEnv = (
       defaultSupportsDynamicLora: true
     }),
     ...parseFleetReplicaSpecs({
-      rawList: env["PSIONIC_INKLING_FLEET_REPLICAS"],
+      rawList: env["PSIONIC_INKLING_FLEET_REPLICAS"] ?? env["OA_INKLING_FLEET_REPLICAS"],
       tier: "tee_gpu",
       defaultIdPrefix: "oa-inkling-replica",
       defaultToken: inklingToken,

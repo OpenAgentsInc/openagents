@@ -214,7 +214,8 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           const pubBody = (yield* Effect.promise(() => pubRes.json())) as MeshOverview
           expect(pubBody.authenticated).toBe(false)
           expect(pubBody.account).toBeNull()
-          expect(pubBody.hostedPylons).toBeGreaterThanOrEqual(2)
+          expect(pubBody.hostedPylons).toBe(0)
+          expect(pubBody.onlineNodes).toBe(1)
           expect(pubBody.supportedModels.length).toBeGreaterThan(0)
           assertUsdOnlyPayload(pubBody)
 
@@ -1414,7 +1415,61 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           )) as MeshPirateFaceSearchResponse
           expect(search.source).toBe("fallback")
           expect(search.results.some((r) => r.id.includes("inkling"))).toBe(true)
+          expect(search.results.every((r) => r.seeders === 0 && r.listed === false)).toBe(true)
           assertUsdOnlyPayload(search)
+
+          // Verify unlisted / fallback /by-sha256 NEVER fabricates 18/14/9/11/12/8 seeders and uses real parakeet SHA-256
+          const realParakeetSha =
+            "3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11"
+          const fakePlaceholderSha =
+            "d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0112233"
+          const parakeetGetRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request(`http://localhost/api/mesh/pirateface/by-sha256?sha256=${realParakeetSha}`)
+            )
+          )
+          expect(parakeetGetRes.status).toBe(200)
+          const parakeetBody = (yield* Effect.promise(() => parakeetGetRes.json())) as {
+            readonly listed: boolean
+            readonly seeders: number
+            readonly btmh: string | null
+          }
+          expect(parakeetBody.listed).toBe(false)
+          expect(parakeetBody.seeders).toBe(0)
+          expect(parakeetBody.btmh).toContain("urn:btmh:1220")
+
+          const fakeShaRes = yield* Effect.promise(() =>
+            harness.callRoute(
+              new Request(
+                `http://localhost/api/mesh/pirateface/by-sha256?sha256=${fakePlaceholderSha}`
+              )
+            )
+          )
+          const fakeShaBody = (yield* Effect.promise(() => fakeShaRes.json())) as {
+            readonly listed: boolean
+            readonly seeders: number
+            readonly btmh: string | null
+          }
+          expect(fakeShaBody.listed).toBe(false)
+          expect(fakeShaBody.seeders).toBe(0)
+          expect(fakeShaBody.btmh).toBeNull()
+
+          // Verify configured vs unconfigured 4-plane cloud status truthfulness
+          const configuredHarness = yield* makeMeshHarness({
+            fleetEnv: {
+              OA_CONFIDENTIAL_QWEN4_URL: "https://h100.openagents.test",
+              OA_TPU_US_URL: "https://tpu-us.openagents.test"
+            }
+          })
+          try {
+            const cfgOvRes = yield* Effect.promise(() =>
+              configuredHarness.callRoute(new Request("http://localhost/api/mesh/overview"))
+            )
+            const cfgOv = (yield* Effect.promise(() => cfgOvRes.json())) as MeshOverview
+            expect(cfgOv.hostedPylons).toBe(2)
+          } finally {
+            yield* Effect.promise(() => configuredHarness.dispose())
+          }
         } finally {
           yield* Effect.promise(() => harness.dispose())
         }

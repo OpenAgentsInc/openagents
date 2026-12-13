@@ -8,6 +8,7 @@ import {
   buildFleetBackendsFromEnv,
   OaFleetRouter
 } from "../server/lib/oaFleetRouter.ts"
+import { encodeCanonicalRgbToPng } from "../server/lib/vlmScreenshotPrefixCache.ts"
 import {
   FreeTierRateLimiter,
   PlaygroundCheckpointRegistry
@@ -683,6 +684,189 @@ describe("Playground Gateway APIs (PI-07: Inkling 64k/1m/Base, /v1/completions, 
       expect(res.headers.get("x-oa-web-search-results")).toBe("0")
       expect(JSON.stringify(miniNode.requests[0]?.body["messages"])).toContain(
         "EXA_API_KEY is unset"
+      )
+    } finally {
+      await dispose()
+    }
+  })
+
+  it("routes Playground static checkpoints (qwen4-35b-a3b-q4km, qwen4-35b-a3b-iq2xs, inkling-2-mini-uncensored-lora, inkling-2-mini-uncensored-maple), rejects ASR-only parakeet on chat, accepts OA_INKLING_* & OA_EXA_API_KEY aliases, and attaches 40x40 VLM tile cache on Qwen4", async () => {
+    const qwenNode = await startMockPsionicServer({ id: "qwen4-vlm-node", modelFamily: "qwen4" })
+    const inklingNode = await startMockPsionicServer({
+      id: "inkling-oa-env-node",
+      modelFamily: "inkling2_mini",
+      warmLoras: ["inkling-2-mini-uncensored-lora"]
+    })
+    const baseNode = await startMockPsionicServer({
+      id: "inkling-oa-base-node",
+      modelFamily: "inkling2_mini_base"
+    })
+    const exaServer = await startMockExaServer()
+
+    // Verify BOTH OA_INKLING_* and PSIONIC_INKLING_URL env aliases register cleanly
+    const psionicUrlBackends = buildFleetBackendsFromEnv({
+      PSIONIC_INKLING_URL: inklingNode.url,
+      PSIONIC_INKLING_BASE_URL: baseNode.url,
+      PSIONIC_INKLING_TOKEN: "tok_psionic_inkling"
+    })
+    expect(psionicUrlBackends.map((b) => [b.modelFamily, b.token])).toEqual([
+      ["inkling2_mini", "tok_psionic_inkling"],
+      ["inkling2_mini_base", "tok_psionic_inkling"]
+    ])
+
+    const oaUrlBackends = buildFleetBackendsFromEnv({
+      OA_CONFIDENTIAL_QWEN4_URL: qwenNode.url,
+      OA_INKLING_URL: inklingNode.url,
+      OA_INKLING_BASE_URL: baseNode.url,
+      OA_INKLING_TOKEN: "tok_oa_inkling"
+    })
+    expect(oaUrlBackends.map((b) => [b.modelFamily, b.token])).toEqual([
+      ["qwen4", ""],
+      ["inkling2_mini", "tok_oa_inkling"],
+      ["inkling2_mini_base", "tok_oa_inkling"]
+    ])
+
+    const pooled = createPooledUpstreamClient({ keepAliveMsecs: 10_000 })
+    const env = {
+      OA_CONFIDENTIAL_QWEN4_URL: qwenNode.url,
+      OA_INKLING_URL: inklingNode.url,
+      OA_INKLING_BASE_URL: baseNode.url,
+      OA_INKLING_TOKEN: "tok_oa_inkling",
+      OA_EXA_API_KEY: "test_oa_exa_fallback_key",
+      OA_EXA_BASE_URL: exaServer.url
+    }
+    const fleetRouter = new OaFleetRouter({ backends: oaUrlBackends })
+    await fleetRouter.pollHealthOnce(pooled.fetch)
+
+    const authLayer = Layer.succeed(
+      Auth,
+      Auth.make({
+        mode: "dev",
+        sessionSecret: SECRET,
+        apiTokens: new Map(),
+        defaultDevAccount: "acct_wave3_test"
+      })
+    )
+    const routerLayer = Layer.mergeAll(
+      makeInferenceRoutes({ env, pooledClient: pooled, fleetRouter }),
+      HttpServer.layerServices
+    ).pipe(Layer.provide(authLayer))
+    const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
+
+    try {
+      // Build two real 160x160 RGB PNGs (4x4 = 16 spatial 40x40 tiles) differing ONLY in tile (3, 3)
+      const rgb1 = new Uint8Array(160 * 160 * 3)
+      for (let i = 0; i < rgb1.length; i++) rgb1[i] = (i * 13 + 29) & 0xff
+      const rgb2 = new Uint8Array(rgb1)
+      for (let dy = 0; dy < 40; dy++) {
+        for (let dx = 0; dx < 40; dx++) {
+          const p = ((120 + dy) * 160 + (120 + dx)) * 3
+          rgb2[p] = 250
+          rgb2[p + 1] = 12
+          rgb2[p + 2] = 99
+        }
+      }
+      const png1 = encodeCanonicalRgbToPng({ width: 160, height: 160, rgb: rgb1, filterType: 0, compressionLevel: 1 })
+      const png2 = encodeCanonicalRgbToPng({ width: 160, height: 160, rgb: rgb2, filterType: 4, compressionLevel: 9 })
+
+      // 1. qwen4-35b-a3b-q4km + multimodal PNG #1 (cold -> 0/16 hits, image_url preserved, NOT stripped!)
+      const q4kmRes = await handler(
+        new Request("https://openagents.test/api/v1/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "qwen4-35b-a3b-q4km",
+            cache_prompt: true,
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: "Inspect screenshot 1." },
+                  {
+                    type: "image_url",
+                    image_url: { url: `data:image/png;base64,${Buffer.from(png1).toString("base64")}` }
+                  }
+                ]
+              }
+            ]
+          })
+        })
+      )
+      expect(q4kmRes.status).toBe(200)
+      expect(q4kmRes.headers.get("x-oa-quant-hint")).toBe("Q4_K_M")
+      expect(q4kmRes.headers.get("x-oa-vlm-reuse-bps")).toBe("0")
+
+      // 2. qwen4-35b-a3b-iq2xs + multimodal PNG #2 (warm -> 15/16 = 9375 bps, ONLY tile 15 dirty!) + OA_EXA_API_KEY web_search
+      const iq2xsRes = await handler(
+        new Request("https://openagents.test/api/v1/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "qwen4-35b-a3b-iq2xs",
+            cache_prompt: true,
+            web_search: true,
+            messages: [
+              {
+                role: "user",
+                content: [
+                  { type: "text", text: "Inspect screenshot 2 with Exa." },
+                  {
+                    type: "image_url",
+                    image_url: { url: `data:image/png;base64,${Buffer.from(png2).toString("base64")}` }
+                  }
+                ]
+              }
+            ]
+          })
+        })
+      )
+      expect(iq2xsRes.status).toBe(200)
+      expect(iq2xsRes.headers.get("x-oa-quant-hint")).toBe("UD-IQ2_XS")
+      expect(iq2xsRes.headers.get("x-oa-web-search")).toBe("active")
+      expect(iq2xsRes.headers.get("x-oa-vlm-reuse-bps")).toBe("9375")
+
+      const qwenReq2 = qwenNode.requests[1]!
+      expect(qwenReq2.body["model"]).toBe("qwen4-35b-a3b")
+      const topVlmMeta = (qwenReq2.body["psionic_vlm_tile_cache"] as Array<Record<string, unknown>>)[0]!
+      expect(topVlmMeta["tile_px"]).toBe(40)
+      expect(topVlmMeta["grid_h"]).toBe(4)
+      expect(topVlmMeta["grid_w"]).toBe(4)
+      expect(topVlmMeta["dirty_tile_indices"]).toEqual([15])
+      expect((topVlmMeta["tile_keys_hex"] as Array<string>).length).toBe(16)
+
+      // 3. inkling-2-mini-uncensored-lora & inkling-2-mini-uncensored-maple route cleanly to inkling-2-mini with lora_id
+      for (const variantId of ["inkling-2-mini-uncensored-lora", "inkling-2-mini-uncensored-maple"]) {
+        const res = await handler(
+          new Request("https://openagents.test/api/v1/chat/completions", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              model: variantId,
+              messages: [{ role: "user", content: "Hello surgical adapter" }]
+            })
+          })
+        )
+        expect(res.status).toBe(200)
+      }
+      expect(inklingNode.requests.map((r) => [r.body["model"], r.body["lora_id"]])).toEqual([
+        ["inkling-2-mini", "inkling-2-mini-uncensored-lora"],
+        ["inkling-2-mini", "inkling-2-mini-uncensored-maple"]
+      ])
+
+      // 4. ASR-only parakeet-tdt-0.6b-v3 returns clear 400 audio_transcription_model_requires_asr_endpoint
+      const asrRes = await handler(
+        new Request("https://openagents.test/api/v1/chat/completions", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "parakeet-tdt-0.6b-v3",
+            messages: [{ role: "user", content: "transcribe" }]
+          })
+        })
+      )
+      expect(asrRes.status).toBe(400)
+      expect(((await asrRes.json()) as { code: string }).code).toBe(
+        "audio_transcription_model_requires_asr_endpoint"
       )
     } finally {
       await dispose()

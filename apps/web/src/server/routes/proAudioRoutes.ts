@@ -73,7 +73,9 @@ const ProTranscribeBodySchema = Schema.Struct({
   audioBase64: Schema.optional(Schema.String),
   audioUrl: Schema.optional(Schema.String),
   mimeType: Schema.optional(Schema.String),
-  modelTier: Schema.optional(Schema.Literals(["cohere-transcribe-2-2b", "cohere-transcribe-2-nano"])),
+  modelTier: Schema.optional(
+    Schema.Literals(["cohere-transcribe-2-2b", "cohere-transcribe-2-nano", "parakeet-tdt-0.6b-v3"])
+  ),
   language: Schema.optional(Schema.String),
   durationMs: Schema.Number,
   diarize: Schema.optional(Schema.Boolean),

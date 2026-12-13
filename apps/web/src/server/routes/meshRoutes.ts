@@ -226,11 +226,15 @@ export const MeshRoutes = HttpRouter.addAll(
           const resolved = yield* mesh.lookupPirateFaceBySha256(rawSha.length > 0 ? [rawSha] : [])
           const rows = resolved.results[rawSha] ?? []
           const first = rows[0] ?? null
+          const listed =
+            resolved.listedBySha256?.[rawSha] === true ||
+            rows.some((row) => row.listed === true)
           return yield* jsonResponse(
             {
               ...resolved,
               sha256: rawSha,
-              seeders: first?.seeders ?? 0,
+              listed,
+              seeders: listed ? (first?.seeders ?? 0) : 0,
               btmh: first?.btmh ?? null,
               piecesRoot: first?.piecesRoot ?? null,
               rows

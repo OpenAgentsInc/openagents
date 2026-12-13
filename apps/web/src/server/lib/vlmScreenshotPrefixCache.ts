@@ -14,6 +14,28 @@
  */
 import crypto from "node:crypto"
 import { Clock, Context, Effect, Layer, Ref, Schema } from "effect"
+import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
+import {
+  decodeBmpToRgb,
+  decodeImageToCanonicalRgb,
+  decodeJpegToRgb,
+  decodePngToRgb,
+  decodePpmToRgb,
+  encodeCanonicalRgbToPng,
+  type DecodedCanonicalRgbImage,
+  type DecodedImageFormat
+} from "./vlmImageDecoder.ts"
+
+export {
+  decodeBmpToRgb,
+  decodeImageToCanonicalRgb,
+  decodeJpegToRgb,
+  decodePngToRgb,
+  decodePpmToRgb,
+  encodeCanonicalRgbToPng,
+  type DecodedCanonicalRgbImage,
+  type DecodedImageFormat
+}
 
 export const VLM_TILE_DOMAIN = "PSIONIC_VTILE001" as const
 export const VLM_NATIVE_PATCH_SIZE = 20 as const
@@ -37,12 +59,62 @@ export class VlmPrefixCacheError extends Schema.TaggedError<VlmPrefixCacheError>
   }
 ) {}
 
+export interface VlmTileDigestStoreEntry {
+  readonly tileKeyHex: string
+  readonly patchSha256Hex: string
+  readonly expiresAtMs: number
+}
+
+/**
+ * Optional cross-invocation / Convex durable tile-digest persistence hook for stateless
+ * serverless gateways (Vercel warm/cold lambdas). Stores only 32-byte verified digests
+ * (never raw pixel patches or dummy Float32Arrays) and degrades gracefully to bounded LRU.
+ */
+export interface VlmTileDigestStore {
+  readonly hasDigests: (
+    tileKeysHex: ReadonlyArray<string>,
+    nowMs: number
+  ) => Effect.Effect<ReadonlySet<string>>
+  readonly putDigests: (
+    entries: ReadonlyArray<VlmTileDigestStoreEntry>,
+    nowMs: number
+  ) => Effect.Effect<void>
+}
+
+export const makeConvexVlmTileDigestStore = (
+  convexAdmin: Pick<ConvexAdminClientApi, "query" | "mutation">
+): VlmTileDigestStore => ({
+  hasDigests: (tileKeysHex, nowMs) =>
+    tileKeysHex.length === 0
+      ? Effect.succeed(new Set<string>())
+      : convexAdmin
+          .query<ReadonlyArray<string>>("mesh:checkVlmTileDigestsInternal", {
+            tileKeysHex: [...tileKeysHex],
+            nowMs
+          })
+          .pipe(
+            Effect.map((hits) => new Set(Array.isArray(hits) ? hits : [])),
+            Effect.orElseSucceed(() => new Set<string>())
+          ),
+  putDigests: (entries, nowMs) =>
+    entries.length === 0
+      ? Effect.void
+      : convexAdmin
+          .mutation("mesh:upsertVlmTileDigestsInternal", {
+            entries: [...entries],
+            nowMs
+          })
+          .pipe(Effect.asVoid, Effect.orElseSucceed(() => undefined))
+})
+
 export interface VlmTileCacheConfig {
   readonly maxBytes: number
   readonly maxSlots: number
   readonly zdrMode: boolean
   readonly ttlMs: number
   readonly maxVisualTokens: number
+  readonly digestStore?: VlmTileDigestStore | undefined
+  readonly convexAdmin?: Pick<ConvexAdminClientApi, "query" | "mutation"> | null | undefined
 }
 
 export const DEFAULT_VLM_TILE_CACHE_CONFIG: VlmTileCacheConfig = {
@@ -291,7 +363,8 @@ export const extractScreenshotTiles = (
 interface StoredTileEntry {
   readonly keyHex: string
   readonly keyBytes: Uint8Array
-  readonly embedding: Float32Array
+  readonly patchSha256Bytes: Uint8Array | null
+  readonly embedding: Float32Array | null
   readonly byteSize: number
   readonly createdMs: number
   lruTick: number
@@ -324,7 +397,12 @@ const evictStoredEntry = (
   state.entries.delete(entry.keyHex)
   state.usedBytes = Math.max(0, state.usedBytes - entry.byteSize)
   if (zdrMode) {
-    entry.embedding.fill(0)
+    if (entry.embedding !== null) {
+      entry.embedding.fill(0)
+    }
+    if (entry.patchSha256Bytes !== null) {
+      entry.patchSha256Bytes.fill(0)
+    }
     entry.keyBytes.fill(0)
     state.totalZdrZeroes += 1
   }
@@ -370,6 +448,9 @@ export const makeVlmScreenshotPrefixCache = (
       ...partialCfg
     }
     const effTtl = effectiveTtlMs(cfg)
+    const digestStore: VlmTileDigestStore | null =
+      cfg.digestStore ??
+      (cfg.convexAdmin ? makeConvexVlmTileDigestStore(cfg.convexAdmin) : null)
     const stateRef = yield* Ref.make<TileCacheInternalState>({
       entries: new Map(),
       usedBytes: 0,
@@ -392,7 +473,7 @@ export const makeVlmScreenshotPrefixCache = (
           state.totalMisses += 1
           return [null, state]
         }
-        if (entry.embedding.length !== wantDim) {
+        if (entry.embedding === null || entry.embedding.length !== wantDim) {
           state.totalMisses += 1
           return [null, state]
         }
@@ -402,9 +483,47 @@ export const makeVlmScreenshotPrefixCache = (
         return [new Float32Array(entry.embedding), state]
       })
 
-    const insertTile = (keyHex: string, embedding: Float32Array, nowMs: number) =>
+    const lookupTileDigest = (keyHex: string, nowMs: number) =>
+      Ref.modify(stateRef, (state): [boolean, TileCacheInternalState] => {
+        const entry = state.entries.get(keyHex)
+        if (!entry) {
+          return [false, state]
+        }
+        if (isEntryExpired(entry, nowMs, effTtl)) {
+          evictStoredEntry(state, entry, cfg.zdrMode)
+          return [false, state]
+        }
+        state.lruClock += 1
+        entry.lruTick = state.lruClock
+        state.totalHits += 1
+        return [true, state]
+      })
+
+    const recordDigestMiss = () =>
       Ref.update(stateRef, (state) => {
-        const byteSize = embedding.byteLength
+        state.totalMisses += 1
+        return state
+      })
+
+    const recordDigestHit = () =>
+      Ref.update(stateRef, (state) => {
+        state.totalHits += 1
+        return state
+      })
+
+    const insertEntryInternal = (
+      keyHex: string,
+      patchSha256Bytes: Uint8Array | null,
+      embedding: Float32Array | null,
+      nowMs: number
+    ) =>
+      Ref.update(stateRef, (state) => {
+        const byteSize =
+          embedding !== null
+            ? embedding.byteLength
+            : patchSha256Bytes !== null
+              ? patchSha256Bytes.byteLength
+              : 32
         if (cfg.maxBytes === 0 || byteSize > cfg.maxBytes) return state
 
         const existing = state.entries.get(keyHex)
@@ -433,7 +552,8 @@ export const makeVlmScreenshotPrefixCache = (
         const stored: StoredTileEntry = {
           keyHex,
           keyBytes: new Uint8Array(Buffer.from(keyHex, "hex")),
-          embedding: new Float32Array(embedding),
+          patchSha256Bytes: patchSha256Bytes !== null ? new Uint8Array(patchSha256Bytes) : null,
+          embedding: embedding !== null ? new Float32Array(embedding) : null,
           byteSize,
           createdMs: nowMs,
           lruTick: state.lruClock
@@ -442,6 +562,12 @@ export const makeVlmScreenshotPrefixCache = (
         state.usedBytes += byteSize
         return state
       })
+
+    const insertTile = (keyHex: string, embedding: Float32Array, nowMs: number) =>
+      insertEntryInternal(keyHex, null, embedding, nowMs)
+
+    const insertTileDigest = (keyHex: string, patchSha256Bytes: Uint8Array, nowMs: number) =>
+      insertEntryInternal(keyHex, patchSha256Bytes, null, nowMs)
 
     const encodeScreenshot: VlmScreenshotPrefixCacheApi["encodeScreenshot"] = Effect.fn(
       "VlmScreenshotPrefixCache.encodeScreenshot"
@@ -513,47 +639,155 @@ export const makeVlmScreenshotPrefixCache = (
         })
       }
       const nowMs = yield* Clock.currentTimeMillis
-      const desiredTiles = Math.max(1, Math.min(cfg.maxVisualTokens, input.tileCount ?? 16))
-      const gridW = Math.max(1, Math.round(Math.sqrt(desiredTiles)))
-      const gridH = Math.max(1, Math.ceil(desiredTiles / gridW))
-      const totalTiles = gridH * gridW
-      const chunkBytes = Math.max(1, Math.ceil(input.imageBytes.byteLength / totalTiles))
+      const decoded = decodeImageToCanonicalRgb(input.imageBytes)
 
-      const tileKeysHex: Array<string> = []
-      const dirtyTileIndices: Array<number> = []
-      let cachedVisualTokens = 0
+      let gridH: number
+      let gridW: number
+      const plannedTiles: Array<{ readonly keyHex: string; readonly patchSha256: Uint8Array }> = []
 
-      for (let t = 0; t < totalTiles; t++) {
-        const ty = Math.floor(t / gridW)
-        const tx = t % gridW
-        const start = Math.min(input.imageBytes.byteLength, t * chunkBytes)
-        const end = Math.min(input.imageBytes.byteLength, start + chunkBytes)
-        const slice =
-          end > start ? input.imageBytes.subarray(start, end) : new Uint8Array([t & 0xff])
-        const { tileKey } = computeTileHmacKey({
-          tenantSalt: input.tenantSalt,
-          patchBytes: slice,
-          tileY: ty,
-          tileX: tx,
-          gridH,
-          gridW
-        })
-        const keyHex = Buffer.from(tileKey).toString("hex")
-        tileKeysHex.push(keyHex)
-        if (input.cachePrompt && cfg.maxBytes > 0) {
-          const hit = yield* lookupTile(keyHex, 1, nowMs)
-          if (hit !== null) {
-            cachedVisualTokens += 1
-            continue
+      if (decoded !== null) {
+        const tilePx = VLM_MERGED_TILE_PX
+        let dstWidth: number
+        let dstHeight: number
+        if (input.tileCount !== undefined) {
+          const desired = Math.max(1, Math.min(cfg.maxVisualTokens, Math.trunc(input.tileCount)))
+          gridW = Math.max(1, Math.round(Math.sqrt(desired)))
+          gridH = Math.max(1, Math.ceil(desired / gridW))
+          dstWidth = gridW * tilePx
+          dstHeight = gridH * tilePx
+        } else {
+          const dims = computeDownsampledVlmDims(decoded.width, decoded.height, cfg.maxVisualTokens)
+          gridW = dims.gridW
+          gridH = dims.gridH
+          dstWidth = dims.dstWidth
+          dstHeight = dims.dstHeight
+        }
+
+        const resized =
+          dstWidth === decoded.width && dstHeight === decoded.height
+            ? decoded.rgb
+            : (() => {
+                const out = new Uint8Array(dstWidth * dstHeight * 3)
+                for (let y = 0; y < dstHeight; y++) {
+                  const sy = Math.min(decoded.height - 1, Math.floor((y * decoded.height) / dstHeight))
+                  for (let x = 0; x < dstWidth; x++) {
+                    const sx = Math.min(decoded.width - 1, Math.floor((x * decoded.width) / dstWidth))
+                    const srcOff = (sy * decoded.width + sx) * 3
+                    const dstOff = (y * dstWidth + x) * 3
+                    out[dstOff] = decoded.rgb[srcOff] ?? 0
+                    out[dstOff + 1] = decoded.rgb[srcOff + 1] ?? 0
+                    out[dstOff + 2] = decoded.rgb[srcOff + 2] ?? 0
+                  }
+                }
+                return out
+              })()
+
+        for (let ty = 0; ty < gridH; ty++) {
+          for (let tx = 0; tx < gridW; tx++) {
+            const patchBytes = new Uint8Array(tilePx * tilePx * 3)
+            const rowBytes = tilePx * 3
+            for (let dy = 0; dy < tilePx; dy++) {
+              const srcRowStart = ((ty * tilePx + dy) * dstWidth + tx * tilePx) * 3
+              patchBytes.set(resized.subarray(srcRowStart, srcRowStart + rowBytes), dy * rowBytes)
+            }
+            const { patchSha256, tileKey } = computeTileHmacKey({
+              tenantSalt: input.tenantSalt,
+              patchBytes,
+              tileY: ty,
+              tileX: tx,
+              gridH,
+              gridW
+            })
+            plannedTiles.push({
+              keyHex: Buffer.from(tileKey).toString("hex"),
+              patchSha256
+            })
           }
         }
-        dirtyTileIndices.push(t)
-        if (input.cachePrompt && cfg.maxBytes > 0) {
-          yield* insertTile(keyHex, new Float32Array([1]), nowMs)
+      } else {
+        // Raw RGB / opaque buffer fallback when input is not a PNG/JPEG/BMP/PPM container
+        const desiredTiles = Math.max(1, Math.min(cfg.maxVisualTokens, input.tileCount ?? 16))
+        gridW = Math.max(1, Math.round(Math.sqrt(desiredTiles)))
+        gridH = Math.max(1, Math.ceil(desiredTiles / gridW))
+        const totalFallbackTiles = gridH * gridW
+        const chunkBytes = Math.max(1, Math.ceil(input.imageBytes.byteLength / totalFallbackTiles))
+        for (let t = 0; t < totalFallbackTiles; t++) {
+          const ty = Math.floor(t / gridW)
+          const tx = t % gridW
+          const start = Math.min(input.imageBytes.byteLength, t * chunkBytes)
+          const end = Math.min(input.imageBytes.byteLength, start + chunkBytes)
+          const slice =
+            end > start ? input.imageBytes.subarray(start, end) : new Uint8Array([t & 0xff])
+          const { patchSha256, tileKey } = computeTileHmacKey({
+            tenantSalt: input.tenantSalt,
+            patchBytes: slice,
+            tileY: ty,
+            tileX: tx,
+            gridH,
+            gridW
+          })
+          plannedTiles.push({
+            keyHex: Buffer.from(tileKey).toString("hex"),
+            patchSha256
+          })
         }
       }
 
-      const reuseBps = Math.floor((cachedVisualTokens * 10_000) / totalTiles)
+      const totalTiles = plannedTiles.length
+      const tileKeysHex: Array<string> = []
+      const dirtyTileIndices: Array<number> = []
+      const pendingRemoteMissIndices: Array<number> = []
+      let cachedVisualTokens = 0
+
+      for (let t = 0; t < totalTiles; t++) {
+        const planned = plannedTiles[t]!
+        tileKeysHex.push(planned.keyHex)
+        if (input.cachePrompt && cfg.maxBytes > 0) {
+          const localHit = yield* lookupTileDigest(planned.keyHex, nowMs)
+          if (localHit) {
+            cachedVisualTokens += 1
+            continue
+          }
+          pendingRemoteMissIndices.push(t)
+        } else {
+          dirtyTileIndices.push(t)
+        }
+      }
+
+      if (input.cachePrompt && cfg.maxBytes > 0 && pendingRemoteMissIndices.length > 0) {
+        const remoteHitSet =
+          digestStore !== null
+            ? yield* digestStore.hasDigests(
+                pendingRemoteMissIndices.map((idx) => plannedTiles[idx]!.keyHex),
+                nowMs
+              )
+            : new Set<string>()
+        const newStoreEntries: Array<VlmTileDigestStoreEntry> = []
+        const expiresAtMs = effTtl > 0 ? nowMs + effTtl : nowMs + VLM_ZDR_DEFAULT_TTL_MS
+
+        for (const idx of pendingRemoteMissIndices) {
+          const planned = plannedTiles[idx]!
+          if (remoteHitSet.has(planned.keyHex)) {
+            cachedVisualTokens += 1
+            yield* recordDigestHit()
+            yield* insertTileDigest(planned.keyHex, planned.patchSha256, nowMs)
+          } else {
+            dirtyTileIndices.push(idx)
+            yield* recordDigestMiss()
+            yield* insertTileDigest(planned.keyHex, planned.patchSha256, nowMs)
+            newStoreEntries.push({
+              tileKeyHex: planned.keyHex,
+              patchSha256Hex: Buffer.from(planned.patchSha256).toString("hex"),
+              expiresAtMs
+            })
+          }
+        }
+        if (digestStore !== null && newStoreEntries.length > 0) {
+          yield* digestStore.putDigests(newStoreEntries, nowMs)
+        }
+      }
+
+      const reuseBps = totalTiles > 0 ? Math.floor((cachedVisualTokens * 10_000) / totalTiles) : 0
       return {
         imageIndex: 0,
         gridH,
@@ -635,6 +869,7 @@ export const makeVlmScreenshotPrefixCache = (
                   ...partRec,
                   psionic_vlm_tile_cache: {
                     domain: VLM_TILE_DOMAIN,
+                    tile_px: VLM_MERGED_TILE_PX,
                     grid_h: summary.gridH,
                     grid_w: summary.gridW,
                     total_visual_tokens: summary.totalVisualTokens,

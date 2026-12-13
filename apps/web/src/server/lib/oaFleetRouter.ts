@@ -1611,9 +1611,9 @@ export class OaFleetRouter {
               : "Confidential Cloud Psionic Qwen 4 Abliterated"
       const missingBackendHint =
         input.modelFamily === "inkling2_mini_base"
-          ? `${familyLabel} backend is not configured (set OA_INKLING_BASE_URL to a running psionic-inkling-serve --base-model endpoint).`
+          ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_BASE_URL or OA_INKLING_BASE_URL to a running psionic-inkling-serve --base-model endpoint).`
           : input.modelFamily === "inkling2_mini"
-            ? `${familyLabel} backend is not configured (set OA_INKLING_MINI_URL to a running psionic-inkling-serve endpoint).`
+            ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_URL / OA_INKLING_URL or PSIONIC_INKLING_MINI_URL / OA_INKLING_MINI_URL to a running psionic-inkling-serve endpoint).`
             : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
       return this.failPlan(
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",

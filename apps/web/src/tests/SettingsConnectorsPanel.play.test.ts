@@ -22,16 +22,19 @@ afterEach(() => {
 describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", () => {
   it("loads scoped connectors, switches to Team scope, adds & removes an OpenAPI connector, and starts OAuth", async () => {
     // Ensure mount subscription activates in Node test host
-    let assignedLocation: string | null = null
-    // @ts-expect-error minimal browser stub for mount subscription & OAuth navigation
-    globalThis.window = {
-      location: {
-        origin: "http://localhost",
-        assign: (href: string) => {
-          assignedLocation = href
+    const assignedLocations: Array<string> = []
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: {
+        location: {
+          origin: "http://localhost",
+          assign: (href: string) => {
+            assignedLocations.push(href)
+          }
         }
       }
-    }
+    })
 
     const calls: Array<{ method: string; url: string; body: unknown }> = []
     let teamOpenApis: Array<{
@@ -249,15 +252,18 @@ describe("SettingsConnectorsPanel live OAuth, scoping & Add API flow (#14683)", 
 
   it("renders GitHub OAuth Connect link, hydrates connected @login, and disconnects cleanly in Personal scope", async () => {
     let assignedLocation: string | null = null
-    // @ts-expect-error minimal browser stub for mount subscription & OAuth navigation
-    globalThis.window = {
-      location: {
-        origin: "http://localhost",
-        assign: (href: string) => {
-          assignedLocation = href
+    Object.defineProperty(globalThis, "window", {
+      configurable: true,
+      writable: true,
+      value: {
+        location: {
+          origin: "http://localhost",
+          assign: (href: string) => {
+            assignedLocation = href
+          }
         }
       }
-    }
+    })
 
     const calls: Array<{ method: string; url: string; body: unknown }> = []
     let githubState: { connected: boolean; login: string | null; toolNames: string[] } = {

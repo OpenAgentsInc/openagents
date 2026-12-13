@@ -11,7 +11,7 @@
  * Strict Effect v4.2.0 (zero `console.*`, zero `Date.now()`, zero `*Unsafe`, zero `new Promise`).
  */
 import crypto from "node:crypto"
-import { Clock, Context, Data, Duration, Effect, Layer, Option, Ref, Semaphore } from "effect"
+import { Clock, Config, ConfigProvider, Context, Data, Duration, Effect, Layer, Option, Ref, Semaphore } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
 import {
   normalizeSha256Hex,
@@ -257,7 +257,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     hardware: "Intel TDX + H100 CC (Plane 1)",
     privacyTier: "tee",
     plane: 1,
-    status: "online",
+    status: "offline",
     models: ["confidential/psionic-qwen4", "psionic-qwen4"]
   },
   {
@@ -267,7 +267,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     hardware: "g4-standard-48 RTX PRO 6000 CC (Plane 1)",
     privacyTier: "tee",
     plane: 1,
-    status: "online",
+    status: "offline",
     models: ["inkling-2-mini-64k", "inkling-2-mini-1m", "inkling-2-mini-base"]
   },
   {
@@ -277,7 +277,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     hardware: "Cloud TPU v6e-8 (Plane 2)",
     privacyTier: "private",
     plane: 2,
-    status: "online",
+    status: "offline",
     models: ["psionic-qwen4", "openagents"]
   },
   {
@@ -287,7 +287,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     hardware: "Cloud TPU v6e-8 (Plane 2)",
     privacyTier: "private",
     plane: 2,
-    status: "online",
+    status: "offline",
     models: ["psionic-qwen4", "openagents"]
   }
 ]
@@ -327,7 +327,55 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
   }
 }
 
-const resolve4PlaneCloudBackends = (
+const FLEET_ENV_CONFIG_KEYS: ReadonlyArray<string> = [
+  "OA_CONFIDENTIAL_QWEN4_URLS",
+  "OA_CONFIDENTIAL_QWEN4_URL",
+  "OA_CONFIDENTIAL_QWEN4_TOKEN",
+  "PSIONIC_INKLING_MINI_URLS",
+  "PSIONIC_INKLING_MINI_URL",
+  "PSIONIC_INKLING_URLS",
+  "PSIONIC_INKLING_URL",
+  "OA_INKLING_MINI_URLS",
+  "OA_INKLING_MINI_URL",
+  "OA_INKLING_URLS",
+  "OA_INKLING_URL",
+  "OA_CONFIDENTIAL_INKLING_URL",
+  "PSIONIC_INKLING_BASE_URLS",
+  "PSIONIC_INKLING_BASE_URL",
+  "OA_INKLING_BASE_URLS",
+  "OA_INKLING_BASE_URL",
+  "PSIONIC_INKLING_FLEET_REPLICAS",
+  "OA_INKLING_FLEET_REPLICAS",
+  "PSIONIC_INKLING_TOKEN",
+  "OA_INKLING_TOKEN",
+  "OA_CONFIDENTIAL_INKLING_TOKEN",
+  "OA_TPU_US_URLS",
+  "OA_TPU_US_URL",
+  "OA_TPU_US_TOKEN",
+  "OA_TPU_ASIA_URLS",
+  "OA_TPU_ASIA_URL",
+  "OA_TPU_ASIA_TOKEN",
+  "OA_TPU_TOKEN",
+  "OA_TPU_MAX_CTX_TOKENS",
+  "OPENAGENTS_ROLLOUT_SHARD_DIR",
+  "VERCEL"
+]
+
+const readFleetEnvFromConfigEffect = (): Effect.Effect<Readonly<Record<string, string | undefined>>> =>
+  Effect.gen(function*() {
+    const out: Record<string, string | undefined> = {}
+    for (const key of FLEET_ENV_CONFIG_KEYS) {
+      const val = yield* Effect.suspend(() =>
+        Config.withDefault(Config.String(key), "").parse(ConfigProvider.fromEnv())
+      ).pipe(Effect.orElseSucceed(() => ""))
+      if (val.trim().length > 0) {
+        out[key] = val.trim()
+      }
+    }
+    return out
+  })
+
+export const resolve4PlaneCloudBackends = (
   fleetEnv?: Readonly<Record<string, string | undefined>>
 ): ReadonlyArray<MeshHostedPylon> => {
   const configured = fleetEnv ? buildFleetBackendsFromEnv(fleetEnv) : []
@@ -338,7 +386,8 @@ const resolve4PlaneCloudBackends = (
   for (const backend of configured) {
     byId.set(backend.id, projectFleetBackendToPylon(backend))
   }
-  // Ensure Plane 1 and Plane 2 baseline entries remain visible if only one plane is set in env.
+  // Ensure Plane 1 and Plane 2 baseline entries remain visible (marked truthful status: "offline")
+  // if only one plane is set in env.
   for (const baseline of CANONICAL_4PLANE_CLOUD_BACKENDS) {
     const hasSamePlane = Array.from(byId.values()).some((p) => p.plane === baseline.plane)
     if (!hasSamePlane && !byId.has(baseline.pylonId)) {
@@ -369,7 +418,7 @@ const PIRATEFACE_PYRAMID_COLORS = {
   category: swarmContent.baselinePyramid.legend[4]?.color ?? "var(--oa-ink-primary)"
 } as const
 
-const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
+export const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
   {
     id: "qwen4-35b-a3b-q4",
     name: "Qwen4-35B-A3B v15_L11_24 Q4_K_M",
@@ -378,8 +427,8 @@ const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
     btmh: "a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
     sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
     expectedBytes: 36_007_915_136,
-    seeders: 18,
-    leechers: 4,
+    seeders: 0,
+    leechers: 0,
     quants: ["Q4_K_M", "UD-IQ2_XS"],
     psigVerified: true,
     manifestKind: "psionic-tensor-manifest-v1"
@@ -392,8 +441,8 @@ const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
     btmh: "d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727",
     sha256: "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
     expectedBytes: 17_627_940_768,
-    seeders: 14,
-    leechers: 3,
+    seeders: 0,
+    leechers: 0,
     quants: ["IQ4_NL", "Q8_0"],
     psigVerified: true,
     manifestKind: "psionic-tensor-manifest-v1"
@@ -406,8 +455,8 @@ const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
     btmh: "7bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351",
     sha256: "36e99f1f56ca33cb356f19d7e3822938f65af1cde978ad13170238928d4c955f",
     expectedBytes: 16_940_000_000,
-    seeders: 9,
-    leechers: 2,
+    seeders: 0,
+    leechers: 0,
     quants: ["Q4_K_M"],
     psigVerified: true,
     manifestKind: "psionic-tensor-manifest-v1"
@@ -418,10 +467,10 @@ const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
     repoId: "OpenAgentsInc/Parakeet-TDT-0.6B-v3",
     category: "voice",
     btmh: "c45e82eef22177cd4689736b18cb45291bb85217a07074e5de390fe24843d899",
-    sha256: "d4e5f60718293a4b5c6d7e8f90123456789abcdef0123456789abcdef0112233",
+    sha256: "3a2026366188c8c68598edbbff92f8d11590a08e0ae2e6775544e7b07d6a5e11",
     expectedBytes: 2_510_000_000,
-    seeders: 11,
-    leechers: 1,
+    seeders: 0,
+    leechers: 0,
     quants: ["FP16"],
     psigVerified: true,
     manifestKind: "psionic-tensor-manifest-v1"
@@ -434,8 +483,8 @@ const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
     btmh: "b8d92ba54506a467f8f6aef7d5dfe8666397bb1c5de214ad1dc21cb783274c2a",
     sha256: "42914b85c874e7fe249e93f0ac6e8abf08dc0bdf32aa1ec46c72714e64808f12",
     expectedBytes: 90_177_536,
-    seeders: 12,
-    leechers: 3,
+    seeders: 0,
+    leechers: 0,
     quants: ["BF16-LoRA"],
     psigVerified: true,
     manifestKind: "psionic-tensor-manifest-v1"
@@ -448,8 +497,8 @@ const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
     btmh: "70d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b",
     sha256: "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
     expectedBytes: 86_000_000,
-    seeders: 8,
-    leechers: 2,
+    seeders: 0,
+    leechers: 0,
     quants: ["BF16-MTP"],
     psigVerified: true,
     manifestKind: "psionic-tensor-manifest-v1"
@@ -481,6 +530,7 @@ const catalogEntryToSearchItem = (entry: PirateFaceCatalogEntry): MeshPirateFace
   expectedBytes: entry.expectedBytes,
   seeders: entry.seeders,
   leechers: entry.leechers,
+  listed: false,
   quants: [...entry.quants],
   psigVerified: entry.psigVerified,
   manifestKind: entry.manifestKind
@@ -608,12 +658,15 @@ const buildPyramidResponseFromCategories = (input: {
     }
   }))
 
-  const trackerSeedShare = Math.max(1, Math.round(totalSeeders * 0.65))
-  const trackerDownShare = Math.max(1, Math.round(totalDownloaders * 0.7))
-  const dhtSeedNear = Math.max(1, Math.round(totalSeeders * 0.3))
-  const dhtSeedClose = Math.max(1, Math.round(totalSeeders * 0.05))
-  const dhtDownNear = Math.max(1, Math.round(totalDownloaders * 0.25))
-  const dhtDownClose = Math.max(1, Math.round(totalDownloaders * 0.05))
+  const trackerSeedShare = totalSeeders > 0 ? Math.max(1, Math.round(totalSeeders * 0.65)) : 0
+  const trackerDownShare =
+    totalDownloaders > 0 ? Math.max(1, Math.round(totalDownloaders * 0.7)) : 0
+  const dhtSeedNear = totalSeeders > 0 ? Math.max(1, Math.round(totalSeeders * 0.3)) : 0
+  const dhtSeedClose = totalSeeders > 0 ? Math.max(1, Math.round(totalSeeders * 0.05)) : 0
+  const dhtDownNear =
+    totalDownloaders > 0 ? Math.max(1, Math.round(totalDownloaders * 0.25)) : 0
+  const dhtDownClose =
+    totalDownloaders > 0 ? Math.max(1, Math.round(totalDownloaders * 0.05)) : 0
 
   const fixedFlows: Array<MeshPirateFacePyramidFlow> = [
     { from: "tracker", to: "s:seeder", kind: "tracker", count: trackerSeedShare, color: PIRATEFACE_PYRAMID_COLORS.tracker },
@@ -621,7 +674,13 @@ const buildPyramidResponseFromCategories = (input: {
     { from: "b:0", to: "b:1", kind: "dht", count: 7_327_949, color: PIRATEFACE_PYRAMID_COLORS.dht },
     { from: "b:1", to: "b:2", kind: "dht", count: 5_538_701, color: PIRATEFACE_PYRAMID_COLORS.dht },
     { from: "b:2", to: "b:3", kind: "dht", count: 305_965, color: PIRATEFACE_PYRAMID_COLORS.dht },
-    { from: "b:1", to: "s:seeder", kind: "dht", count: Math.max(1, Math.round(totalSeeders * 0.01)), color: PIRATEFACE_PYRAMID_COLORS.dht },
+    {
+      from: "b:1",
+      to: "s:seeder",
+      kind: "dht",
+      count: totalSeeders > 0 ? Math.max(1, Math.round(totalSeeders * 0.01)) : 0,
+      color: PIRATEFACE_PYRAMID_COLORS.dht
+    },
     { from: "b:2", to: "s:seeder", kind: "dht", count: dhtSeedNear, color: PIRATEFACE_PYRAMID_COLORS.dht },
     { from: "b:3", to: "s:seeder", kind: "dht", count: dhtSeedClose, color: PIRATEFACE_PYRAMID_COLORS.dht },
     { from: "b:2", to: "s:downloading", kind: "dht", count: dhtDownNear, color: PIRATEFACE_PYRAMID_COLORS.dht },
@@ -926,7 +985,9 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         Math.trunc(deps.piratefaceCacheTtlMs ?? PIRATEFACE_DEFAULT_SWR_FRESH_MS)
       )
       const pfSwrStaleMs = Math.max(pfSwrFreshMs * 4, PIRATEFACE_DEFAULT_SWR_STALE_MS)
-      const cloudFleetBackends = resolve4PlaneCloudBackends(deps.fleetEnv)
+      const effectiveFleetEnv =
+        deps.fleetEnv !== undefined ? deps.fleetEnv : yield* readFleetEnvFromConfigEffect()
+      const cloudFleetBackends = resolve4PlaneCloudBackends(effectiveFleetEnv)
 
       const stateRef = yield* Ref.make<MemoryMeshState>({
         preferencesByAccount: new Map(),
@@ -953,7 +1014,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
         swarmSettler.settleTurn(input).pipe(Effect.mapError(mapSettlementErr))
 
       const rolloutStorageDir =
-        deps.rolloutStorageDir ?? deps.fleetEnv?.["OPENAGENTS_ROLLOUT_SHARD_DIR"]
+        deps.rolloutStorageDir ?? effectiveFleetEnv["OPENAGENTS_ROLLOUT_SHARD_DIR"]
       const rolloutFactory = yield* makeTassadarTraceFactory({
         ...(rolloutStorageDir ? { storageDir: rolloutStorageDir } : {}),
         ...(deps.rolloutDecontamLedger !== undefined
@@ -1193,7 +1254,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           const cleanAccount = (accountId ?? "").trim()
           if (cleanAccount.length > 0) {
             const accountHosts = yield* listAccountHostsSafe(cleanAccount)
-            const hostedCloud = opts?.hostedCloud ?? deps.fleetEnv?.["VERCEL"] === "1"
+            const hostedCloud = opts?.hostedCloud ?? effectiveFleetEnv["VERCEL"] === "1"
             ownedNodes = [
               ...projectOwnedHostCandidates(accountHosts, cleanAccount, { hostedCloud, nowMs })
             ]
@@ -2623,6 +2684,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             expectedBytes,
             seeders,
             leechers,
+            listed: true,
             quants,
             psigVerified,
             manifestKind: psigVerified ? "psionic-tensor-manifest-v1" : null
@@ -2766,6 +2828,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           })
 
           const results: Record<string, Array<MeshPirateFaceBySha256Match>> = {}
+          const listedBySha256: Record<string, boolean> = {}
           let source: "live" | "fallback" = "fallback"
 
           if (isPlainRecord(raw)) {
@@ -2802,18 +2865,24 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                     btmh: `urn:btmh:1220${rawRoot}`,
                     sha256: sha,
                     seeders,
+                    listed: true,
                     psigVerified:
                       row["psigVerified"] === true || repoId.toLowerCase().startsWith("openagentsinc/")
                   })
                 }
               }
               results[sha] = matches
+              listedBySha256[sha] = matches.length > 0
             }
           }
 
-          // Fill any hashes matched by our pinned OpenAgents catalog or published Forge adapters.
+          // Fill any unlisted hashes matched by our pinned OpenAgents catalog or published Forge adapters
+          // with truthful `listed: false` and `seeders: 0` (never fabricating live seeders).
           for (const sha of normalizedHashes) {
             if (!results[sha]) results[sha] = []
+            if (listedBySha256[sha] === undefined) {
+              listedBySha256[sha] = false
+            }
             if (results[sha]!.length === 0) {
               const pinned = combinedCatalog.filter(
                 (entry) => entry.sha256.toLowerCase() === sha || entry.btmh.toLowerCase() === sha
@@ -2826,7 +2895,8 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                   piecesRoot: entry.btmh.toLowerCase(),
                   btmh: `urn:btmh:1220${entry.btmh.toLowerCase()}`,
                   sha256: sha,
-                  seeders: entry.seeders,
+                  seeders: 0,
+                  listed: false,
                   psigVerified: entry.psigVerified
                 })
               }
@@ -2838,6 +2908,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             cached: false,
             stale: false,
             updatedAtMs: nowMs,
+            listedBySha256,
             results
           }
           yield* Ref.update(stateRef, (cur) => ({

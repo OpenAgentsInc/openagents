@@ -18,6 +18,8 @@ import {
   streamPlaygroundCompletions,
   type LivePlaygroundStreamEvent
 } from "../client/lib/playgroundStream.ts"
+import playgroundContent from "../client/content/playground.json" with { type: "json" }
+import { INFERENCE_MODEL_MAP } from "../server/routes/inferenceRoutes.ts"
 import { parsePlaygroundUrlQuery } from "../client/pages/PlaygroundPage.ts"
 
 describe("playgroundStream", () => {
@@ -622,5 +624,28 @@ describe("playgroundStream", () => {
       selectedModelId: "confidential/psionic-qwen4",
       plane: "moa"
     })
+    expect(parsePlaygroundUrlQuery("?model=parakeet-tdt-0.6b-v3", models)).toEqual({
+      sourceTab: "base",
+      selectedModelId: "confidential/psionic-qwen4",
+      plane: "auto"
+    })
+  })
+
+  it("ensures every model in playground.json is routable in INFERENCE_MODEL_MAP with truthful Text / Text · Image modality badges and zero ASR-only chat entries", () => {
+    const models = playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
+    const checkpoints = models.filter((m) => m.source === "checkpoint")
+    expect(checkpoints.length).toBeGreaterThanOrEqual(4)
+    expect(checkpoints[0]?.id).toBe("qwen4-35b-a3b-q4km")
+
+    for (const m of models) {
+      expect(m.inputs.toLowerCase()).not.toBe("audio")
+      expect(m.id).not.toBe("parakeet-tdt-0.6b-v3")
+      expect(INFERENCE_MODEL_MAP[m.id.toLowerCase()]).toBeDefined()
+      if (m.mode === "completions" || m.id === "inkling-2-mini-base") {
+        expect(m.inputs).toBe("Text")
+      } else {
+        expect(m.inputs).toBe("Text · Image")
+      }
+    }
   })
 })

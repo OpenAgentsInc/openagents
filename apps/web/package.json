@@ -23,6 +23,7 @@
   "scripts": {
     "dev": "vp dev",
     "dev:devtools": "EFFECT_UI_DEVTOOLS=1 vp dev",
+    "start:voice-gateway": "node --experimental-strip-types src/server/voiceGatewayMain.ts",
     "shots": "node --experimental-strip-types scripts/shots.mjs",
     "devtools": "effect-ui-devtools --dispatch",
     "mcp:stdio": "node --experimental-strip-types scripts/run-mcp-stdio.mjs",

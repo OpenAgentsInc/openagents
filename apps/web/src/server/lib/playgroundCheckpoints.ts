@@ -8,7 +8,7 @@
  * and `BehavioralSurgeryMarketplaceService`.
  */
 import crypto from "node:crypto"
-import { Clock, Effect } from "effect"
+import { Clock, Config, ConfigProvider, Effect } from "effect"
 import { EXA_DEFAULT_BASE_URL } from "@openagentsinc/shared/web-reader.ts"
 import type { ConvexAdminClientApi } from "../ConvexAdminClient.ts"
 import {
@@ -151,7 +151,14 @@ export const resolveBaseModelFamily = (
     clean === "inkling-2-mini-1m" ||
     clean === INKLING_2_MINI_64K_MODEL_ID ||
     clean === "psionic/inkling-2-mini" ||
-    clean === "openagents/inkling-2-mini"
+    clean === "openagents/inkling-2-mini" ||
+    clean === "inkling-2-mini-uncensored-lora" ||
+    clean === "inkling-2-mini-uncensored-maple" ||
+    clean === "inkling-2-mini-uncensored-q4k" ||
+    clean === "inkling-2-mini-uncensored-iq3s" ||
+    clean === "inkling-2-mini-uncensored-iq2m" ||
+    clean === "inkling-2-mini-abliterated-mix16g" ||
+    clean === "inkling-2-mini-abliterated-mix12g"
   ) {
     return {
       canonicalBaseModel: INKLING_2_MINI_MODEL_ID,
@@ -181,7 +188,10 @@ export const resolveBaseModelFamily = (
     clean === "confidential/psionic-qwen4" ||
     clean === "qwen4-35b-a3b" ||
     clean === "qwen4" ||
-    clean === "psionic/qwen4-35b-a3b"
+    clean === "psionic/qwen4-35b-a3b" ||
+    clean === "qwen4-35b-a3b-q4km" ||
+    clean === "qwen4-35b-a3b-iq2xs" ||
+    clean === "qwen4-35b-a3b-q8_0"
   ) {
     return {
       canonicalBaseModel: "psionic-qwen4",
@@ -189,7 +199,7 @@ export const resolveBaseModelFamily = (
       defaultMode: "chat",
       maxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
       upstreamModel: "qwen4-35b-a3b",
-      supportsVision: false
+      supportsVision: true
     }
   }
   return null
@@ -674,6 +684,29 @@ export const extractLatestUserQuery = (
   return ""
 }
 
+export const resolveExaConfigEffect = (): Effect.Effect<{
+  readonly exaApiKey: string
+  readonly exaBaseUrl: string
+}> =>
+  Effect.gen(function*() {
+    const readOpt = (name: string, fallback: string) =>
+      Effect.suspend(() =>
+        Config.withDefault(Config.String(name), fallback).parse(ConfigProvider.fromEnv())
+      ).pipe(Effect.orElseSucceed(() => fallback))
+
+    const primaryKey = (yield* readOpt("EXA_API_KEY", "")).trim()
+    const fallbackKey = primaryKey.length > 0 ? primaryKey : (yield* readOpt("OA_EXA_API_KEY", "")).trim()
+    const primaryUrl = (yield* readOpt("EXA_BASE_URL", "")).trim()
+    const fallbackUrl =
+      primaryUrl.length > 0
+        ? primaryUrl
+        : (yield* readOpt("OA_EXA_BASE_URL", EXA_DEFAULT_BASE_URL)).trim()
+    return {
+      exaApiKey: fallbackKey,
+      exaBaseUrl: fallbackUrl || EXA_DEFAULT_BASE_URL
+    }
+  })
+
 export const executePlaygroundWebSearch = async (input: {
   readonly query: string
   readonly env: Readonly<Record<string, string | undefined>>
@@ -690,7 +723,7 @@ export const executePlaygroundWebSearch = async (input: {
       note: "No user query found for web_search."
     }
   }
-  const exaApiKey = (input.env["EXA_API_KEY"] ?? "").trim()
+  const exaApiKey = (input.env["EXA_API_KEY"] ?? input.env["OA_EXA_API_KEY"] ?? "").trim()
   if (exaApiKey.length === 0) {
     return {
       status: "unconfigured",
@@ -699,7 +732,11 @@ export const executePlaygroundWebSearch = async (input: {
       note: "Web search is not configured in this environment (EXA_API_KEY is unset). Answer from model knowledge and mention that live web search is unavailable."
     }
   }
-  const exaBaseUrl = (input.env["EXA_BASE_URL"] ?? EXA_DEFAULT_BASE_URL)
+  const exaBaseUrl = (
+    input.env["EXA_BASE_URL"] ??
+    input.env["OA_EXA_BASE_URL"] ??
+    EXA_DEFAULT_BASE_URL
+  )
     .trim()
     .replace(/\/+$/, "")
   const numResults = Math.max(1, Math.min(8, Math.trunc(input.numResults ?? 5)))

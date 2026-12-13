@@ -52,7 +52,7 @@ export const parsePlaygroundUrlQuery = (
   const rawTier = params.get("tier") ?? params.get("plane")
   const plane = normalizePlaygroundPlane(rawTier)
 
-  if (rawModel.length === 0) {
+  if (rawModel.length === 0 || rawModel.toLowerCase() === "parakeet-tdt-0.6b-v3") {
     return { sourceTab: "base", selectedModelId: defaultModelId, plane }
   }
 
@@ -490,7 +490,8 @@ export const PlaygroundPage = Html.component({
     ToggleModelMenu: ($) => $.evolve({ modelMenuOpen: !$.model.modelMenuOpen }),
     SetSourceTab: ($, { tab }) => {
       const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, $.model.liveCheckpoints)
-      const first = allModels.find((m) => m.source === tab)
+      const firstChat = allModels.find((m) => m.source === tab && m.mode !== "completions")
+      const first = firstChat ?? allModels.find((m) => m.source === tab)
       return $.evolve({
         sourceTab: tab,
         selectedModelId: first?.id ?? $.model.selectedModelId,

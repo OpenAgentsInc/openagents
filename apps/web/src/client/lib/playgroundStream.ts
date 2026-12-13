@@ -911,6 +911,7 @@ export const mapCheckpointRecordToModelSpec = (
       : isCompletions
         ? "Completions"
         : "Chat"
+  const isBaseTextOnly = isCompletions || record.modelFamily === "inkling2_mini_base"
   const context = record.modelFamily === "inkling2_mini_base" ? "512K" : "1M"
   return {
     id: record.id,
@@ -921,22 +922,36 @@ export const mapCheckpointRecordToModelSpec = (
     subtitle: `${record.baseModel} · ${rankLabel}`,
     context,
     price: "Standard",
-    inputs: isCompletions ? "Text" : "Text · Image",
+    inputs: isBaseTextOnly ? "Text" : "Text · Image",
     speed: "Live LoRA",
     supportsReasoning: !isCompletions
   }
+}
+
+export const isAudioOnlyPlaygroundCheckpoint = (model: Pick<PlaygroundModelSpec, "id" | "inputs">): boolean => {
+  const lowerId = model.id.trim().toLowerCase()
+  const lowerInputs = model.inputs.trim().toLowerCase()
+  return (
+    lowerInputs === "audio" ||
+    lowerId === "parakeet-tdt-0.6b-v3" ||
+    lowerId.startsWith("cohere-transcribe-")
+  )
 }
 
 export const mergePlaygroundCheckpoints = (
   defaults: ReadonlyArray<PlaygroundModelSpec>,
   liveCheckpoints: ReadonlyArray<PlaygroundModelSpec>
 ): ReadonlyArray<PlaygroundModelSpec> => {
-  const baseModels = defaults.filter((m) => m.source === "base")
-  const defaultCheckpoints = defaults.filter((m) => m.source === "checkpoint")
+  const baseModels = defaults.filter(
+    (m) => m.source === "base" && !isAudioOnlyPlaygroundCheckpoint(m)
+  )
+  const defaultCheckpoints = defaults.filter(
+    (m) => m.source === "checkpoint" && !isAudioOnlyPlaygroundCheckpoint(m)
+  )
   const seen = new Set<string>()
   const mergedCheckpoints: Array<PlaygroundModelSpec> = []
   for (const ckpt of liveCheckpoints) {
-    if (seen.has(ckpt.id)) continue
+    if (seen.has(ckpt.id) || isAudioOnlyPlaygroundCheckpoint(ckpt)) continue
     seen.add(ckpt.id)
     mergedCheckpoints.push(ckpt)
   }

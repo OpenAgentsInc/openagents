@@ -722,6 +722,7 @@ export const MeshPirateFaceSearchItemSchema = Schema.Struct({
   expectedBytes: Schema.Number,
   seeders: Schema.Number,
   leechers: Schema.Number,
+  listed: Schema.optional(Schema.Boolean),
   quants: Schema.Array(Schema.String),
   psigVerified: Schema.Boolean,
   manifestKind: Schema.NullOr(Schema.String)
@@ -752,6 +753,7 @@ export const MeshPirateFaceBySha256MatchSchema = Schema.Struct({
   btmh: Schema.String,
   sha256: Schema.String,
   seeders: Schema.Number,
+  listed: Schema.optional(Schema.Boolean),
   psigVerified: Schema.Boolean
 })
 export type MeshPirateFaceBySha256Match = typeof MeshPirateFaceBySha256MatchSchema.Type
@@ -761,6 +763,7 @@ export const MeshPirateFaceBySha256ResponseSchema = Schema.Struct({
   cached: Schema.Boolean,
   stale: Schema.Boolean,
   updatedAtMs: Schema.Number,
+  listedBySha256: Schema.optional(Schema.Record(Schema.String, Schema.Boolean)),
   results: Schema.Record(Schema.String, Schema.Array(MeshPirateFaceBySha256MatchSchema))
 })
 export type MeshPirateFaceBySha256Response = typeof MeshPirateFaceBySha256ResponseSchema.Type

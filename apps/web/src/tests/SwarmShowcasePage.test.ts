@@ -8,9 +8,14 @@ import { SITE_FOOTER_COLUMNS, SITE_LOGIN_LINK, SITE_NAV_LINKS } from "@openagent
 import landerContent from "../client/content/lander.json" with { type: "json" }
 import modelsContent from "../client/content/models.json" with { type: "json" }
 import swarmContent from "../client/content/swarm.json" with { type: "json" }
-import { findModelBySlug, ModelDetailPage } from "../client/pages/ModelDetailPage.ts"
+import {
+  findModelBySlug,
+  formatSeederStatus,
+  ModelDetailPage
+} from "../client/pages/ModelDetailPage.ts"
 import {
   filterSwarmCatalogEntries,
+  formatCatalogSeederLabel,
   SwarmShowcasePage
 } from "../client/pages/SwarmShowcasePage.ts"
 
@@ -225,6 +230,51 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
 
           const pageText = play.root.text()
           assert.notMatch(pageText, FORBIDDEN_V1_CRYPTO_RE)
+        } finally {
+          globalThis.fetch = originalFetch
+        }
+      }).pipe(Effect.provide(TestHost.layer()))
+  )
+
+  it.effect(
+    "renders truthful Unlisted / 0 seeders copy when PirateFace reports listed: false or seeders: 0 (never fabricated live seeders)",
+    () =>
+      Effect.gen(function*() {
+        assert.strictEqual(formatSeederStatus(0, false), "Unlisted")
+        assert.strictEqual(formatSeederStatus(18, false), "Unlisted")
+        assert.strictEqual(formatSeederStatus(0, true), "0 seeders")
+        assert.strictEqual(formatSeederStatus(1, true), "1 live seeder")
+        assert.strictEqual(formatCatalogSeederLabel({ listed: false, seeders: 0 }), "Unlisted")
+        assert.strictEqual(formatCatalogSeederLabel({ listed: true, seeders: 0 }), "0 seeders")
+
+        const originalFetch = globalThis.fetch
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          const url = String(input)
+          if (url.includes("/api/mesh/pirateface/by-sha256")) {
+            return new Response(
+              JSON.stringify({
+                source: "fallback",
+                listed: false,
+                seeders: 0,
+                btmh: "urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a"
+              }),
+              { status: 200, headers: { "content-type": "application/json" } }
+            )
+          }
+          return new Response("{}", { status: 404 })
+        }) as typeof fetch
+
+        try {
+          const modelPlay = yield* HtmlPlay.make(ModelDetailPage, { slug: "qwen4-35b-a3b" })
+          yield* TestHost.settle
+          yield* modelPlay.expect(Locator.testId("model-swarm-seeders")).toHaveText("Unlisted")
+          assert.notMatch(modelPlay.root.text(), /live seeders/i)
+
+          const swarmPlay = yield* HtmlPlay.make(SwarmShowcasePage, {})
+          yield* TestHost.settle
+          yield* swarmPlay
+            .expect(Locator.testId("swarm-seeders-qwen4-35b-a3b"))
+            .toHaveText("Unlisted")
         } finally {
           globalThis.fetch = originalFetch
         }
