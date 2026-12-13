@@ -603,4 +603,10 @@ export interface AccountUsageSummarySnapshot {
   readonly todayCachedTokens: number
   readonly todayUsdMicros: number
   readonly monthUsdMicros: number
+  readonly lifetimeTokens?: number | undefined
+  readonly lifetimeInputTokens?: number | undefined
+  readonly lifetimeOutputTokens?: number | undefined
+  readonly lifetimeCachedTokens?: number | undefined
+  readonly lifetimeRequests?: number | undefined
+  readonly lifetimeUsdMicros?: number | undefined
 }

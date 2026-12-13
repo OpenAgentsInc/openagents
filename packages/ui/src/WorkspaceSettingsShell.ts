@@ -37,7 +37,7 @@ export const DEFAULT_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = 
     items: [
       { id: "general", label: "General", icon: "user", href: "/settings" },
       { id: "accounts", label: "Accounts", icon: "git-branch", href: "/settings/accounts" },
-      { id: "usage", label: "Credits", icon: "credit-card", href: "/settings/usage" },
+      { id: "usage", label: "Usage", icon: "gauge", href: "/settings/usage" },
       {
         id: "notifications",
         label: "Notifications",

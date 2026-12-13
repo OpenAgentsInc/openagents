@@ -284,9 +284,12 @@ export class CreditLedgerService extends Context.Service<
     const balanceByAccount = new Map<string, RawAccountBalanceRecord>()
     const ledgerByAccount = new Map<string, Array<CreditLedgerEntrySnapshot>>()
     const deductedByIdempotencyKey = new Map<string, number>()
+    const enforceBalance = opts?.enforceBalance === true
     let ledgerSeq = 0
     const appendLedgerEntry = (entry: Omit<CreditLedgerEntrySnapshot, "entryId"> & { readonly entryId?: string | undefined }) => {
-      if (entry.amountMicros <= 0) return
+      const hasEntryTokens =
+        entry.inputTokens > 0 || entry.outputTokens > 0 || entry.reasoningTokens > 0
+      if (entry.amountMicros <= 0 && !hasEntryTokens) return
       ledgerSeq += 1
       const list = ledgerByAccount.get(entry.accountId) ?? []
       list.push({
@@ -400,7 +403,7 @@ export class CreditLedgerService extends Context.Service<
           balanceListeners.delete(listener)
         }
       },
-      enforceBalance: opts?.enforceBalance === true,
+      enforceBalance,
       maxStarterClaims,
 
       getAccountSummary: (accountId, nowMs) =>
@@ -720,12 +723,16 @@ export class CreditLedgerService extends Context.Service<
           }
 
           const status = syncBalance(billingAccountId, now)
-          if (deducted > 0) {
-            if (idemMapKey.length > 0) {
+          const safeInt = (v: number | undefined): number =>
+            typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
+          const hasTokens =
+            safeInt(inputTokens) > 0 ||
+            safeInt(outputTokens) > 0 ||
+            safeInt(reasoningTokens) > 0
+          if (deducted > 0 || (!enforceBalance && hasTokens)) {
+            if (deducted > 0 && idemMapKey.length > 0) {
               deductedByIdempotencyKey.set(idemMapKey, deducted)
             }
-            const safeInt = (v: number | undefined): number =>
-              typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.trunc(v) : 0
             appendLedgerEntry({
               accountId: billingAccountId,
               teamId: resolvedTeamId.length > 0 ? resolvedTeamId : null,
@@ -797,14 +804,25 @@ export class CreditLedgerService extends Context.Service<
           let todayCachedTokens = 0
           let todayUsdMicros = 0
           let monthUsdMicros = 0
+          let lifetimeInputTokens = 0
+          let lifetimeOutputTokens = 0
+          let lifetimeCachedTokens = 0
+          let lifetimeRequests = 0
+          let lifetimeUsdMicros = 0
           for (const entry of ledgerByAccount.get(cleanAccount) ?? []) {
             if (entry.kind !== "debit") continue
+            const outAndReason = entry.outputTokens + entry.reasoningTokens
+            lifetimeInputTokens += entry.inputTokens
+            lifetimeOutputTokens += outAndReason
+            lifetimeCachedTokens += entry.cachedTokens
+            lifetimeRequests += 1
+            lifetimeUsdMicros += entry.amountMicros
             if (entry.createdAtMs < monthStartMs) continue
             monthUsdMicros += entry.amountMicros
             if (entry.createdAtMs >= todayStartMs) {
               todayUsdMicros += entry.amountMicros
               todayInputTokens += entry.inputTokens
-              todayOutputTokens += entry.outputTokens + entry.reasoningTokens
+              todayOutputTokens += outAndReason
               todayCachedTokens += entry.cachedTokens
             }
           }
@@ -814,7 +832,13 @@ export class CreditLedgerService extends Context.Service<
             todayOutputTokens,
             todayCachedTokens,
             todayUsdMicros,
-            monthUsdMicros
+            monthUsdMicros,
+            lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
+            lifetimeInputTokens,
+            lifetimeOutputTokens,
+            lifetimeCachedTokens,
+            lifetimeRequests,
+            lifetimeUsdMicros
           }
         })
     }

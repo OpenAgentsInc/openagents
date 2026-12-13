@@ -7,7 +7,7 @@ const TITLES: Record<SettingsNavId, string> = {
   general: "General",
   accounts: "Accounts",
   connectors: "Connectors",
-  usage: "Credits",
+  usage: "Usage",
   notifications: "Notifications",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"

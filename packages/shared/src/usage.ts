@@ -48,6 +48,12 @@ export const UsageSummary = Schema.Struct({
   todayCachedTokens: Schema.Number,
   todayUsdMicros: Schema.Number,
   monthUsdMicros: Schema.Number,
+  lifetimeTokens: Schema.optional(Schema.Number),
+  lifetimeInputTokens: Schema.optional(Schema.Number),
+  lifetimeOutputTokens: Schema.optional(Schema.Number),
+  lifetimeCachedTokens: Schema.optional(Schema.Number),
+  lifetimeRequests: Schema.optional(Schema.Number),
+  lifetimeUsdMicros: Schema.optional(Schema.Number),
   usdCreditsMicros: Schema.Number,
   creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   starterClaimed: Schema.optional(Schema.Boolean),
@@ -69,6 +75,12 @@ export const emptyUsageSummary = (
   todayCachedTokens: 0,
   todayUsdMicros: 0,
   monthUsdMicros: 0,
+  lifetimeTokens: 0,
+  lifetimeInputTokens: 0,
+  lifetimeOutputTokens: 0,
+  lifetimeCachedTokens: 0,
+  lifetimeRequests: 0,
+  lifetimeUsdMicros: 0,
   usdCreditsMicros: 0,
   activeRuns: 0,
   activeSessionContextPct: 0,
@@ -126,6 +138,29 @@ export const normalizeUsageSummary = (
     todayCachedTokens: num("todayCachedTokens"),
     todayUsdMicros: num("todayUsdMicros"),
     monthUsdMicros: num("monthUsdMicros"),
+    lifetimeTokens:
+      typeof rec["lifetimeTokens"] === "number" && Number.isFinite(rec["lifetimeTokens"])
+        ? rec["lifetimeTokens"]
+        : num("todayTokens"),
+    lifetimeInputTokens:
+      typeof rec["lifetimeInputTokens"] === "number" && Number.isFinite(rec["lifetimeInputTokens"])
+        ? rec["lifetimeInputTokens"]
+        : num("todayInputTokens"),
+    lifetimeOutputTokens:
+      typeof rec["lifetimeOutputTokens"] === "number" &&
+      Number.isFinite(rec["lifetimeOutputTokens"])
+        ? rec["lifetimeOutputTokens"]
+        : num("todayOutputTokens"),
+    lifetimeCachedTokens:
+      typeof rec["lifetimeCachedTokens"] === "number" &&
+      Number.isFinite(rec["lifetimeCachedTokens"])
+        ? rec["lifetimeCachedTokens"]
+        : num("todayCachedTokens"),
+    lifetimeRequests: num("lifetimeRequests"),
+    lifetimeUsdMicros:
+      typeof rec["lifetimeUsdMicros"] === "number" && Number.isFinite(rec["lifetimeUsdMicros"])
+        ? rec["lifetimeUsdMicros"]
+        : num("monthUsdMicros"),
     usdCreditsMicros: num("usdCreditsMicros"),
     ...(typeof rec["creditsExpiresAtMs"] === "number" && Number.isFinite(rec["creditsExpiresAtMs"])
       ? { creditsExpiresAtMs: rec["creditsExpiresAtMs"] }

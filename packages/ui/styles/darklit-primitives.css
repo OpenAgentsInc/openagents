@@ -5698,6 +5698,45 @@
     flex-direction: column;
     gap: 24px;
   }
+  .oa-usage-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .oa-usage-stat-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 16px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-0);
+  }
+  .oa-usage-stat-label {
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    font-weight: 500;
+    line-height: 16px;
+  }
+  .oa-usage-stat-value {
+    color: var(--_ink-primary);
+    font-size: 22px;
+    font-weight: 500;
+    line-height: 28px;
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-usage-stat-sub {
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  @container oa-dash (max-width: 720px) {
+    .oa-usage-stats {
+      grid-template-columns: 1fr;
+    }
+  }
   .oa-dash-shell[data-sidebar-open="false"] .oa-dash-collapsed-trigger {
     opacity: 1;
     visibility: visible;

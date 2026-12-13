@@ -1,6 +1,6 @@
-import { Schema } from "effect"
+import { Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
-import { Command, Component, Router, UiSchema } from "effect/ui"
+import { Command, Component, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { CONNECTOR_CATALOG } from "@openagentsinc/shared/project-connectors.ts"
 import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
@@ -21,7 +21,8 @@ import {
   AccountBalancesQuery,
   AuthStatusQuery,
   HealthQuery,
-  TeamsQuery
+  TeamsQuery,
+  UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
 
 const SettingsNavSchema = Schema.Literals([
@@ -76,10 +77,20 @@ const PAGE_TITLES: Record<SettingsNavId, string> = {
   general: "General",
   accounts: "Accounts",
   connectors: "Connectors",
-  usage: "Credits",
+  usage: "Usage",
   notifications: "Notifications",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
+}
+
+let nextUsageRefreshToken = 1
+
+const formatCompactTokens = (count: number): string => {
+  const safe = Math.max(0, Math.trunc(count))
+  if (safe >= 1_000_000_000) return `${(safe / 1_000_000_000).toFixed(2)}B`
+  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(2)}M`
+  if (safe >= 10_000) return `${(safe / 1_000).toFixed(1)}K`
+  return safe.toLocaleString()
 }
 
 const connectorIconName = (raw: string): IconName => {
@@ -179,6 +190,13 @@ export const SettingsPage = Html.component({
     health: {
       query: HealthQuery,
       args: ({ props }) => (props.activeNav === "diagnostics" ? { refresh: 0 } : undefined)
+    },
+    usage: {
+      query: UsageSummaryQuery,
+      args: ({ model, props }) =>
+        props.activeNav === "usage"
+          ? { refresh: model.balanceRefresh, teamId: props.activeTeamId ?? null }
+          : undefined
     }
   }
 }).make({
@@ -190,11 +208,24 @@ export const SettingsPage = Html.component({
     notifyMentions: true,
     balanceRefresh: 0
   }),
+  subscriptions: ({ model, props }) => {
+    if (typeof window === "undefined" || props.activeNav !== "usage" || model.balanceRefresh > 0) {
+      return []
+    }
+    return [
+      Subscription.make(
+        "settings/usage-mount-refresh",
+        Stream.make(SettingsPageMessage.RefreshedBalance())
+      )
+    ]
+  },
   update: {
     ToggledSidebar: ($) =>
       $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(SettingsPageEmit.ToggledSidebar()),
     SelectedNav: ($, { nav }) =>
-      $.run(Command.map(Router.push(AppRoute, routeForSettingsNav(nav)), () => Component.noop)),
+      (nav === "usage" ? $.evolve({ balanceRefresh: ++nextUsageRefreshToken }) : $).run(
+        Command.map(Router.push(AppRoute, routeForSettingsNav(nav)), () => Component.noop)
+      ),
     ClickedBack: ($) =>
       $.run(Command.map(Router.push(AppRoute, AppRoute.Home()), () => Component.noop)),
     ClickedLogOut: ($) => $.emit(SettingsPageEmit.RequestedSignOut()),
@@ -203,7 +234,7 @@ export const SettingsPage = Html.component({
     ToggledNotifyApprovals: ($, { checked }) => $.evolve({ notifyApprovals: checked }),
     ToggledNotifyCompleted: ($, { checked }) => $.evolve({ notifyCompleted: checked }),
     ToggledNotifyMentions: ($, { checked }) => $.evolve({ notifyMentions: checked }),
-    RefreshedBalance: ($) => $.evolve({ balanceRefresh: $.model.balanceRefresh + 1 })
+    RefreshedBalance: ($) => $.evolve({ balanceRefresh: ++nextUsageRefreshToken })
   },
   view: (h, model) => {
     const props = h.props
@@ -211,12 +242,27 @@ export const SettingsPage = Html.component({
     const balance = AsyncResult.isSuccess(h.queries.balance) ? h.queries.balance.value.balance : null
     const teams = AsyncResult.isSuccess(h.queries.teams) ? h.queries.teams.value.teams : []
     const health = AsyncResult.isSuccess(h.queries.health) ? h.queries.health.value : null
+    const usage = AsyncResult.isSuccess(h.queries.usage) ? h.queries.usage.value : null
 
     const { creditsMicros } = resolveEffectiveCredits({
       accountBalance: balance,
-      usageSummary: null,
+      usageSummary: usage,
       nowMs: Date.now()
     })
+    const lifetimeTokens = usage?.lifetimeTokens ?? usage?.todayTokens ?? 0
+    const lifetimeInputTokens = usage?.lifetimeInputTokens ?? usage?.todayInputTokens ?? 0
+    const lifetimeOutputTokens = usage?.lifetimeOutputTokens ?? usage?.todayOutputTokens ?? 0
+    const lifetimeCachedTokens = usage?.lifetimeCachedTokens ?? usage?.todayCachedTokens ?? 0
+    const lifetimeRequests = usage?.lifetimeRequests ?? 0
+    const lifetimeUsdMicros = usage?.lifetimeUsdMicros ?? usage?.monthUsdMicros ?? 0
+    const todayTokens = usage?.todayTokens ?? 0
+    const todayUsdMicros = usage?.todayUsdMicros ?? 0
+    const monthUsdMicros = usage?.monthUsdMicros ?? 0
+    const activeRuns = usage?.activeRuns ?? 0
+    const cacheHitPct =
+      lifetimeInputTokens > 0
+        ? Math.min(100, Math.round((lifetimeCachedTokens / lifetimeInputTokens) * 100))
+        : null
     const creditsLabel = formatUsdCredits(creditsMicros)
     const activeTeam =
       props.activeTeamId !== null && props.activeTeamId !== undefined
@@ -328,43 +374,139 @@ export const SettingsPage = Html.component({
             })
           )
         : props.activeNav === "usage"
-          ? h.div.class("oa-settings-stack").children(
-              SettingsSection(h, {
-                key: "credits-balance",
-                title: "Credits",
-                rows: [
-                  SettingsRow(h, {
-                    key: "balance",
-                    icon: "credit-card",
-                    pair: {
-                      primary: "Available credits",
-                      muted: creditsLabel
-                    },
-                    control: ButtonLink(h, {
-                      href: "/pricing",
-                      variant: "solid",
-                      color: "primary",
-                      size: "xs",
-                      children: "Add credits"
+          ? h.div
+              .class("oa-settings-stack")
+              .attrs({ "data-testid": "settings-usage-page" })
+              .children(
+                h.div.class("oa-usage-stats").children(
+                  h.div.class("oa-usage-stat-card").children(
+                    h.span.class("oa-usage-stat-label").children("Lifetime tokens"),
+                    h.span
+                      .class("oa-usage-stat-value")
+                      .attrs({ "data-testid": "usage-lifetime-tokens" })
+                      .children(lifetimeTokens.toLocaleString()),
+                    h.span
+                      .class("oa-usage-stat-sub")
+                      .children(
+                        `${formatCompactTokens(lifetimeInputTokens)} in · ${formatCompactTokens(lifetimeOutputTokens)} out`
+                      )
+                  ),
+                  h.div.class("oa-usage-stat-card").children(
+                    h.span.class("oa-usage-stat-label").children("Today"),
+                    h.span
+                      .class("oa-usage-stat-value")
+                      .attrs({ "data-testid": "usage-today-tokens" })
+                      .children(todayTokens.toLocaleString()),
+                    h.span
+                      .class("oa-usage-stat-sub")
+                      .children(`${formatUsdCredits(todayUsdMicros)} spent`)
+                  ),
+                  h.div.class("oa-usage-stat-card").children(
+                    h.span.class("oa-usage-stat-label").children("Credits"),
+                    h.span
+                      .class("oa-usage-stat-value")
+                      .attrs({ "data-testid": "usage-credits-balance" })
+                      .children(creditsLabel),
+                    h.span
+                      .class("oa-usage-stat-sub")
+                      .children(`${formatUsdCredits(monthUsdMicros)} this month`)
+                  )
+                ),
+                SettingsSection(h, {
+                  key: "usage-lifetime",
+                  title: "Lifetime",
+                  rows: [
+                    SettingsRow(h, {
+                      key: "lifetime-total",
+                      icon: "gauge",
+                      pair: {
+                        primary: "Total tokens",
+                        muted: lifetimeTokens.toLocaleString()
+                      }
+                    }),
+                    SettingsRow(h, {
+                      key: "lifetime-input",
+                      pair: {
+                        primary: "Input tokens",
+                        muted: lifetimeInputTokens.toLocaleString()
+                      }
+                    }),
+                    SettingsRow(h, {
+                      key: "lifetime-output",
+                      pair: {
+                        primary: "Output tokens",
+                        muted: lifetimeOutputTokens.toLocaleString()
+                      }
+                    }),
+                    SettingsRow(h, {
+                      key: "lifetime-cached",
+                      pair: {
+                        primary: "Cached tokens",
+                        muted:
+                          cacheHitPct !== null
+                            ? `${lifetimeCachedTokens.toLocaleString()} (${cacheHitPct}% hit)`
+                            : lifetimeCachedTokens.toLocaleString()
+                      }
+                    }),
+                    SettingsRow(h, {
+                      key: "lifetime-requests",
+                      pair: {
+                        primary: "Requests",
+                        muted: lifetimeRequests.toLocaleString()
+                      }
+                    }),
+                    SettingsRow(h, {
+                      key: "lifetime-spend",
+                      pair: {
+                        primary: "Lifetime spend",
+                        muted: formatUsdCredits(lifetimeUsdMicros)
+                      }
                     })
-                  }),
-                  SettingsRow(h, {
-                    key: "workspace-billing",
-                    pair: {
-                      primary: "Workspace",
-                      muted: workspaceName
-                    },
-                    control: Button(h, {
-                      variant: "ghost",
-                      color: "secondary",
-                      size: "xs",
-                      onClick: SettingsPageMessage.RefreshedBalance(),
-                      children: "Refresh"
+                  ]
+                }),
+                SettingsSection(h, {
+                  key: "credits-balance",
+                  title: "Billing",
+                  rows: [
+                    SettingsRow(h, {
+                      key: "balance",
+                      icon: "credit-card",
+                      pair: {
+                        primary: "Available credits",
+                        muted: creditsLabel
+                      },
+                      control: ButtonLink(h, {
+                        href: "/pricing",
+                        variant: "solid",
+                        color: "primary",
+                        size: "xs",
+                        children: "Add credits"
+                      })
+                    }),
+                    SettingsRow(h, {
+                      key: "active-runs",
+                      pair: {
+                        primary: "Active runs",
+                        muted: String(activeRuns)
+                      },
+                      control: Button(h, {
+                        variant: "ghost",
+                        color: "secondary",
+                        size: "xs",
+                        onClick: SettingsPageMessage.RefreshedBalance(),
+                        children: "Refresh"
+                      })
+                    }),
+                    SettingsRow(h, {
+                      key: "workspace-billing",
+                      pair: {
+                        primary: "Workspace",
+                        muted: workspaceName
+                      }
                     })
-                  })
-                ]
-              })
-            )
+                  ]
+                })
+              )
           : props.activeNav === "notifications"
             ? h.div.class("oa-settings-stack").children(
                 SettingsSection(h, {
