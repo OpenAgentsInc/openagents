@@ -41,6 +41,28 @@ describe("InlinePair (#14429, COMPONENT-LIBRARY §4.2)", () => {
     expect(String(warn.mock.calls[1]?.[0])).toContain("muted has 11 words, the budget is 6")
   })
 
+  it("never logs word-budget warnings outside test runs (e.g. production browser)", async () => {
+    const prevNodeEnv = process.env["NODE_ENV"]
+    const prevVitest = process.env["VITEST"]
+    process.env["NODE_ENV"] = "production"
+    delete process.env["VITEST"]
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined)
+    try {
+      await renderView((h) =>
+        InlinePair(h, {
+          primary: "Capital Push Q4 2026 User Project",
+          muted: "Created project Capital Push Q4 2026 in production"
+        })
+      )
+      expect(warn).not.toHaveBeenCalled()
+    } finally {
+      if (prevNodeEnv === undefined) delete process.env["NODE_ENV"]
+      else process.env["NODE_ENV"] = prevNodeEnv
+      if (prevVitest === undefined) delete process.env["VITEST"]
+      else process.env["VITEST"] = prevVitest
+    }
+  })
+
   it("never wraps, truncates the muted part first, and uses tabular numbers", () => {
     const css = darklitCss()
     const root = cssRule(css, ".oa-inline-pair {")

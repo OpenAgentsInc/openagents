@@ -19,16 +19,19 @@ export const withinWordBudget = (text: string, max: number): boolean =>
 
 const warned = new Set<string>()
 
-const isProduction = (): boolean =>
-  typeof process !== "undefined" && process.env?.["NODE_ENV"] === "production"
+const shouldWarnWordBudget = (): boolean =>
+  typeof process !== "undefined" &&
+  (process.env?.["NODE_ENV"] === "test" || Boolean(process.env?.["VITEST"]))
 
 /**
- * Warns once, outside production, that a Darklit limit was exceeded.
+ * Warns once in test runs when a Darklit limit is exceeded.
+ * Never logs to end-user browser consoles (dynamic user content such as
+ * project names should not emit developer budget warnings in the browser).
  * Returns the message so tests can read it.
  */
 export const warnDarklitLimit = (component: string, message: string): string => {
   const text = `[@openagentsinc/ui] ${component}: ${message}`
-  if (!isProduction() && !warned.has(text)) {
+  if (shouldWarnWordBudget() && !warned.has(text)) {
     warned.add(text)
     console.warn(text)
   }
