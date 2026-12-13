@@ -1636,6 +1636,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 cachedInputTokens: moaRes.usage.cachedInputTokens
               })
               if (costMicros > 0) {
+                const reasoningTokens = Math.min(
+                  moaRes.usage.outputTokens,
+                  Math.max(0, moaRes.usage.reasoningTokens ?? 0)
+                )
+                const visibleOutputTokens = Math.max(0, moaRes.usage.outputTokens - reasoningTokens)
                 yield* creditLedger
                   .deduct({
                     accountId: billingAccountId,
@@ -1646,8 +1651,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                     reason: `inference:${normalized.value.model}`,
                     model: normalized.value.model,
                     inputTokens: moaRes.usage.inputTokens,
-                    outputTokens: moaRes.usage.outputTokens,
-                    cachedTokens: moaRes.usage.cachedInputTokens
+                    outputTokens: visibleOutputTokens,
+                    cachedTokens: moaRes.usage.cachedInputTokens,
+                    reasoningTokens
                   })
                   .pipe(Effect.ignore)
               }
@@ -1886,6 +1892,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               cachedInputTokens: usage.cachedInputTokens
             })
             if (costMicros <= 0) return Effect.void
+            const reasoningTokens = Math.min(
+              usage.outputTokens,
+              Math.max(0, usage.reasoningTokens ?? 0)
+            )
+            const visibleOutputTokens = Math.max(0, usage.outputTokens - reasoningTokens)
             return creditLedger
               .deduct({
                 accountId: billingAccountId,
@@ -1896,8 +1907,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 reason: `inference:${normalized.value.model}`,
                 model: normalized.value.model,
                 inputTokens: usage.inputTokens,
-                outputTokens: usage.outputTokens,
-                cachedTokens: usage.cachedInputTokens
+                outputTokens: visibleOutputTokens,
+                cachedTokens: usage.cachedInputTokens,
+                reasoningTokens
               })
               .pipe(Effect.ignore)
           }
@@ -2495,6 +2507,11 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               cachedInputTokens: usage.cachedInputTokens
             })
             if (costMicros <= 0) return Effect.void
+            const reasoningTokens = Math.min(
+              usage.outputTokens,
+              Math.max(0, usage.reasoningTokens ?? 0)
+            )
+            const visibleOutputTokens = Math.max(0, usage.outputTokens - reasoningTokens)
             return creditLedger
               .deduct({
                 accountId: billingAccountId,
@@ -2505,8 +2522,9 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
                 reason: `completions:${normalized.value.model}`,
                 model: normalized.value.model,
                 inputTokens: usage.inputTokens,
-                outputTokens: usage.outputTokens,
-                cachedTokens: usage.cachedInputTokens
+                outputTokens: visibleOutputTokens,
+                cachedTokens: usage.cachedInputTokens,
+                reasoningTokens
               })
               .pipe(Effect.ignore)
           }

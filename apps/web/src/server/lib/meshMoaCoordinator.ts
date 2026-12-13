@@ -548,6 +548,7 @@ const sumUsage = (
   let inputTokens = 0
   let outputTokens = 0
   let cachedInputTokens = 0
+  let reasoningTokens = 0
   let any = false
   for (const u of items) {
     if (!u) continue
@@ -555,8 +556,9 @@ const sumUsage = (
     inputTokens += u.inputTokens
     outputTokens += u.outputTokens
     cachedInputTokens += u.cachedInputTokens
+    reasoningTokens += u.reasoningTokens ?? 0
   }
-  return any ? { inputTokens, outputTokens, cachedInputTokens } : null
+  return any ? { inputTokens, outputTokens, cachedInputTokens, reasoningTokens } : null
 }
 
 /**

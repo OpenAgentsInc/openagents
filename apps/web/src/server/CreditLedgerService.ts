@@ -802,11 +802,13 @@ export class CreditLedgerService extends Context.Service<
           let todayInputTokens = 0
           let todayOutputTokens = 0
           let todayCachedTokens = 0
+          let todayReasoningTokens = 0
           let todayUsdMicros = 0
           let monthUsdMicros = 0
           let lifetimeInputTokens = 0
           let lifetimeOutputTokens = 0
           let lifetimeCachedTokens = 0
+          let lifetimeReasoningTokens = 0
           let lifetimeRequests = 0
           let lifetimeUsdMicros = 0
           for (const entry of ledgerByAccount.get(cleanAccount) ?? []) {
@@ -815,6 +817,7 @@ export class CreditLedgerService extends Context.Service<
             lifetimeInputTokens += entry.inputTokens
             lifetimeOutputTokens += outAndReason
             lifetimeCachedTokens += entry.cachedTokens
+            lifetimeReasoningTokens += entry.reasoningTokens
             lifetimeRequests += 1
             lifetimeUsdMicros += entry.amountMicros
             if (entry.createdAtMs < monthStartMs) continue
@@ -824,6 +827,7 @@ export class CreditLedgerService extends Context.Service<
               todayInputTokens += entry.inputTokens
               todayOutputTokens += outAndReason
               todayCachedTokens += entry.cachedTokens
+              todayReasoningTokens += entry.reasoningTokens
             }
           }
           return {
@@ -831,12 +835,14 @@ export class CreditLedgerService extends Context.Service<
             todayInputTokens,
             todayOutputTokens,
             todayCachedTokens,
+            todayReasoningTokens,
             todayUsdMicros,
             monthUsdMicros,
             lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
             lifetimeInputTokens,
             lifetimeOutputTokens,
             lifetimeCachedTokens,
+            lifetimeReasoningTokens,
             lifetimeRequests,
             lifetimeUsdMicros
           }

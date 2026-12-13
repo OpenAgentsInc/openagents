@@ -601,12 +601,14 @@ export interface AccountUsageSummarySnapshot {
   readonly todayInputTokens: number
   readonly todayOutputTokens: number
   readonly todayCachedTokens: number
+  readonly todayReasoningTokens?: number | undefined
   readonly todayUsdMicros: number
   readonly monthUsdMicros: number
   readonly lifetimeTokens?: number | undefined
   readonly lifetimeInputTokens?: number | undefined
   readonly lifetimeOutputTokens?: number | undefined
   readonly lifetimeCachedTokens?: number | undefined
+  readonly lifetimeReasoningTokens?: number | undefined
   readonly lifetimeRequests?: number | undefined
   readonly lifetimeUsdMicros?: number | undefined
 }

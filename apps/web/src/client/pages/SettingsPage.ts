@@ -252,6 +252,11 @@ export const SettingsPage = Html.component({
     const lifetimeTokens = usage?.lifetimeTokens ?? usage?.todayTokens ?? 0
     const lifetimeInputTokens = usage?.lifetimeInputTokens ?? usage?.todayInputTokens ?? 0
     const lifetimeOutputTokens = usage?.lifetimeOutputTokens ?? usage?.todayOutputTokens ?? 0
+    const lifetimeReasoningTokens = Math.min(
+      lifetimeOutputTokens,
+      usage?.lifetimeReasoningTokens ?? usage?.todayReasoningTokens ?? 0
+    )
+    const lifetimeVisibleOutputTokens = Math.max(0, lifetimeOutputTokens - lifetimeReasoningTokens)
     const lifetimeCachedTokens = usage?.lifetimeCachedTokens ?? usage?.todayCachedTokens ?? 0
     const lifetimeRequests = usage?.lifetimeRequests ?? 0
     const lifetimeUsdMicros = usage?.lifetimeUsdMicros ?? usage?.monthUsdMicros ?? 0
@@ -262,6 +267,10 @@ export const SettingsPage = Html.component({
     const cacheHitPct =
       lifetimeInputTokens > 0
         ? Math.min(100, Math.round((lifetimeCachedTokens / lifetimeInputTokens) * 100))
+        : null
+    const thinkingPct =
+      lifetimeOutputTokens > 0 && lifetimeReasoningTokens > 0
+        ? Math.min(100, Math.round((lifetimeReasoningTokens / lifetimeOutputTokens) * 100))
         : null
     const creditsLabel = formatUsdCredits(creditsMicros)
     const activeTeam =
@@ -388,7 +397,9 @@ export const SettingsPage = Html.component({
                     h.span
                       .class("oa-usage-stat-sub")
                       .children(
-                        `${formatCompactTokens(lifetimeInputTokens)} in · ${formatCompactTokens(lifetimeOutputTokens)} out`
+                        lifetimeReasoningTokens > 0
+                          ? `${formatCompactTokens(lifetimeInputTokens)} in, ${formatCompactTokens(lifetimeVisibleOutputTokens)} out, ${formatCompactTokens(lifetimeReasoningTokens)} thinking`
+                          : `${formatCompactTokens(lifetimeInputTokens)} in · ${formatCompactTokens(lifetimeOutputTokens)} out`
                       )
                   ),
                   h.div.class("oa-usage-stat-card").children(
@@ -435,8 +446,19 @@ export const SettingsPage = Html.component({
                       key: "lifetime-output",
                       pair: {
                         primary: "Output tokens",
-                        muted: lifetimeOutputTokens.toLocaleString()
+                        muted: lifetimeVisibleOutputTokens.toLocaleString()
                       }
+                    }),
+                    SettingsRow(h, {
+                      key: "lifetime-thinking",
+                      pair: {
+                        primary: "Thinking tokens",
+                        muted:
+                          thinkingPct !== null
+                            ? `${lifetimeReasoningTokens.toLocaleString()} (${thinkingPct}% of output)`
+                            : lifetimeReasoningTokens.toLocaleString()
+                      },
+                      control: h.span.class("oa-usage-stat-sub").children("Billed as output")
                     }),
                     SettingsRow(h, {
                       key: "lifetime-cached",

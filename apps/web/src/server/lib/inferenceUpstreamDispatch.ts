@@ -1430,9 +1430,14 @@ export interface ParsedInferenceUsage {
   readonly inputTokens: number
   readonly outputTokens: number
   readonly cachedInputTokens: number
+  /** Thinking / reasoning tokens included inside `outputTokens` (billed at output rate). */
+  readonly reasoningTokens?: number | undefined
 }
 
-const parseUsageObject = (raw: unknown): ParsedInferenceUsage | null => {
+const parseUsageObject = (
+  raw: unknown,
+  envelope?: Record<string, unknown> | null
+): ParsedInferenceUsage | null => {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null
   const rec = raw as Record<string, unknown>
   const inputTokens =
@@ -1457,14 +1462,46 @@ const parseUsageObject = (raw: unknown): ParsedInferenceUsage | null => {
     details && typeof details["cached_tokens"] === "number" && Number.isFinite(details["cached_tokens"])
       ? Math.max(0, Math.trunc(details["cached_tokens"]))
       : 0
+  const completionDetails =
+    typeof rec["completion_tokens_details"] === "object" &&
+    rec["completion_tokens_details"] !== null &&
+    !Array.isArray(rec["completion_tokens_details"])
+      ? (rec["completion_tokens_details"] as Record<string, unknown>)
+      : typeof rec["output_tokens_details"] === "object" &&
+          rec["output_tokens_details"] !== null &&
+          !Array.isArray(rec["output_tokens_details"])
+        ? (rec["output_tokens_details"] as Record<string, unknown>)
+        : null
+  const psionicMetrics =
+    envelope &&
+    typeof envelope["psionic_metrics"] === "object" &&
+    envelope["psionic_metrics"] !== null &&
+    !Array.isArray(envelope["psionic_metrics"])
+      ? (envelope["psionic_metrics"] as Record<string, unknown>)
+      : null
+  const rawReasoning =
+    completionDetails &&
+    typeof completionDetails["reasoning_tokens"] === "number" &&
+    Number.isFinite(completionDetails["reasoning_tokens"])
+      ? completionDetails["reasoning_tokens"]
+      : typeof rec["reasoning_tokens"] === "number" && Number.isFinite(rec["reasoning_tokens"])
+        ? rec["reasoning_tokens"]
+        : typeof rec["thoughtTokens"] === "number" && Number.isFinite(rec["thoughtTokens"])
+          ? rec["thoughtTokens"]
+          : psionicMetrics &&
+              typeof psionicMetrics["think_tokens"] === "number" &&
+              Number.isFinite(psionicMetrics["think_tokens"])
+            ? psionicMetrics["think_tokens"]
+            : 0
+  const reasoningTokens = Math.min(outputTokens, Math.max(0, Math.trunc(rawReasoning)))
   if (inputTokens === 0 && outputTokens === 0) return null
-  return { inputTokens, outputTokens, cachedInputTokens }
+  return { inputTokens, outputTokens, cachedInputTokens, reasoningTokens }
 }
 
 export const extractUsageFromJsonBody = (bodyText: string): ParsedInferenceUsage | null => {
   try {
     const parsed = JSON.parse(bodyText) as Record<string, unknown>
-    return parseUsageObject(parsed["usage"])
+    return parseUsageObject(parsed["usage"], parsed)
   } catch {
     return null
   }

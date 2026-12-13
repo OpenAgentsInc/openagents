@@ -46,12 +46,14 @@ export const UsageSummary = Schema.Struct({
   todayInputTokens: Schema.Number,
   todayOutputTokens: Schema.Number,
   todayCachedTokens: Schema.Number,
+  todayReasoningTokens: Schema.optional(Schema.Number),
   todayUsdMicros: Schema.Number,
   monthUsdMicros: Schema.Number,
   lifetimeTokens: Schema.optional(Schema.Number),
   lifetimeInputTokens: Schema.optional(Schema.Number),
   lifetimeOutputTokens: Schema.optional(Schema.Number),
   lifetimeCachedTokens: Schema.optional(Schema.Number),
+  lifetimeReasoningTokens: Schema.optional(Schema.Number),
   lifetimeRequests: Schema.optional(Schema.Number),
   lifetimeUsdMicros: Schema.optional(Schema.Number),
   usdCreditsMicros: Schema.Number,
@@ -73,12 +75,14 @@ export const emptyUsageSummary = (
   todayInputTokens: 0,
   todayOutputTokens: 0,
   todayCachedTokens: 0,
+  todayReasoningTokens: 0,
   todayUsdMicros: 0,
   monthUsdMicros: 0,
   lifetimeTokens: 0,
   lifetimeInputTokens: 0,
   lifetimeOutputTokens: 0,
   lifetimeCachedTokens: 0,
+  lifetimeReasoningTokens: 0,
   lifetimeRequests: 0,
   lifetimeUsdMicros: 0,
   usdCreditsMicros: 0,
@@ -136,6 +140,7 @@ export const normalizeUsageSummary = (
     todayInputTokens: num("todayInputTokens"),
     todayOutputTokens: num("todayOutputTokens"),
     todayCachedTokens: num("todayCachedTokens"),
+    todayReasoningTokens: num("todayReasoningTokens"),
     todayUsdMicros: num("todayUsdMicros"),
     monthUsdMicros: num("monthUsdMicros"),
     lifetimeTokens:
@@ -156,6 +161,11 @@ export const normalizeUsageSummary = (
       Number.isFinite(rec["lifetimeCachedTokens"])
         ? rec["lifetimeCachedTokens"]
         : num("todayCachedTokens"),
+    lifetimeReasoningTokens:
+      typeof rec["lifetimeReasoningTokens"] === "number" &&
+      Number.isFinite(rec["lifetimeReasoningTokens"])
+        ? rec["lifetimeReasoningTokens"]
+        : num("todayReasoningTokens"),
     lifetimeRequests: num("lifetimeRequests"),
     lifetimeUsdMicros:
       typeof rec["lifetimeUsdMicros"] === "number" && Number.isFinite(rec["lifetimeUsdMicros"])
