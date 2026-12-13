@@ -144,59 +144,17 @@
 }
 
 .oa-status-vector-wrap {
-  padding: 16px;
+  padding: 12px;
   min-height: 460px;
   display: flex;
   align-items: center;
   justify-content: center;
 }
 
-.oa-status-vector-svg {
-  width: 100%;
-  height: auto;
-  max-height: 460px;
-  display: block;
-}
-
-.oa-status-svg-node {
-  cursor: pointer;
-  transition: opacity 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-
-.oa-status-svg-label {
-  fill: var(--oa-ink-primary);
-  font-size: 12px;
-  font-weight: 500;
-}
-
-.oa-status-svg-device-label {
-  fill: var(--oa-ink-body);
-  font-size: 12px;
-}
-
 .oa-status-svg-meta {
   fill: var(--oa-ink-muted);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-}
-
-@keyframes oa-status-flow-dash {
-  from {
-    stroke-dashoffset: 24;
-  }
-  to {
-    stroke-dashoffset: 0;
-  }
-}
-
-.oa-status-svg-flow {
-  animation: oa-status-flow-dash 1.8s linear infinite;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .oa-status-svg-flow {
-    animation: none;
-  }
 }
 
 .oa-status-list-stage {

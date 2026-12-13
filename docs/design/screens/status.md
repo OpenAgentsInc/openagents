@@ -11,7 +11,9 @@
 | Time window | `status-window*` | Switches telemetry window between Live, 15m, 1h, and 24h (optional) | Status header toolbar |
 | Freeze / Resume | `status-freeze-toggle` | Freezes or resumes live SSE snapshot updates (optional) | Status header toolbar |
 | Camera presets | `status-camera-*` | Moves 3D camera between Overview, Planes, Hotspots, and Flow bookmarks (optional) | Bottom bar of 3D stage |
-| Vector topology node | `status-vector-node-*` | Selects a device ring in SVG view and opens Layer-1 inspector (optional) | Vector SVG stage |
+| Vector topology node | `status-vector-node-*` | Selects a device unit in SVG DataflowGraph and opens Layer-1 inspector (optional) | Vector SVG stage |
+| Vector surface node | `status-vector-surface-*` | Toggles surface conduit filter in SVG DataflowGraph (optional) | Vector SVG stage |
+| Vector plane container | `status-vector-plane-*` | Selects primary device inside a compute plane container (optional) | Vector SVG stage |
 | List stage device | `status-list-device-*` | Selects a device in List stage and opens Layer-1 inspector (optional) | List stage |
 | Clear surface filter | `status-clear-surface-filter` | Clears active API/product conduit filter (optional) | Throughput section header |
 | Surface throughput row | `status-surface-*` | Filters topology conduits by API or product surface (optional) | API and products list |

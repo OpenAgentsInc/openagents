@@ -1,6 +1,9 @@
 // @vitest-environment happy-dom
 import { describe, expect, it } from "vitest"
-import { Effect } from "effect"
+import { Effect, Schema } from "effect"
+import { UiSchema } from "effect/ui"
+import { Html, HtmlServer } from "effect/ui/html"
+import { computeDataflowGraphLayout, DATAFLOW_GRAPH_SCHEMA_VERSION } from "@openagentsinc/ui"
 import { NativeHeadlessGpuLayer } from "@openagentsinc/effect-3d"
 import {
   buildStatusConduits,
@@ -12,6 +15,10 @@ import {
   type StatusSnapshot
 } from "@openagentsinc/shared/status.ts"
 import { mountStatusVizScene, STATUS_VIZ_VRAM_BUDGET_BYTES } from "../client/status-viz/scene.ts"
+import {
+  projectStatusSnapshotToDataflowGraph,
+  renderStatusVectorGraph
+} from "../client/status-viz/StatusVectorGraph.ts"
 import {
   StatusTelemetryService,
   StatusTelemetryServiceLive
@@ -300,5 +307,52 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
     scene.setFrozen(true)
     await scene.renderOnce(1 / 60)
     await scene.dispose()
+  })
+
+  it("projects StatusSnapshot into @openagentsinc/ui DataflowGraph with nested plane containers and truthful flow (#14697)", async () => {
+    const snapshot = makeTestSnapshot()
+    const spec = projectStatusSnapshotToDataflowGraph(snapshot)
+    expect(spec.schemaVersion).toBe(DATAFLOW_GRAPH_SCHEMA_VERSION)
+
+    // 6 surfaces + 1 router + 4 plane containers + 4 nested devices = 15 units
+    expect(spec.units).toHaveLength(15)
+    const planeContainers = spec.units.filter((u) => u.kind === "composite")
+    expect(planeContainers).toHaveLength(4)
+
+    for (const dev of snapshot.devices) {
+      const unit = spec.units.find((u) => u.id === dev.nodeId)
+      expect(unit?.parent).toBe(`plane:${dev.plane}`)
+      expect(unit?.testId).toBe(`status-vector-node-${dev.nodeId}`)
+    }
+
+    const spillover = spec.links.find((l) => l.id === "link-spillover-p2-p3")
+    expect(spillover?.feedback).toBe(true)
+
+    const layout = computeDataflowGraphLayout(spec)
+    expect(layout.containers).toHaveLength(4)
+    expect(layout.width).toBeGreaterThan(500)
+
+    const Msg = UiSchema.TaggedEnum({ Noop: {} })
+    const Harness = Html.component({
+      name: "StatusVectorDataflowHarness",
+      props: Schema.Struct({}),
+      model: Schema.Struct({}),
+      message: Msg,
+      restore: false
+    }).make({
+      init: () => ({}),
+      update: { Noop: ($) => $.model },
+      view: (h) =>
+        renderStatusVectorGraph(h, {
+          snapshot,
+          selectedNodeId: snapshot.devices[1]!.nodeId,
+          activeSurfaceFilter: null,
+          onSelectDevice: () => Msg.Noop(),
+          onSelectSurface: () => Msg.Noop()
+        })
+    })
+    const { html } = await Effect.runPromise(HtmlServer.renderToHtml(Harness, {}))
+    expect(html).toContain('data-testid="status-vector-svg"')
+    expect(html).toContain(`data-testid="status-vector-node-${snapshot.devices[1]!.nodeId}"`)
   })
 })

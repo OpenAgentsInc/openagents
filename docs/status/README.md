@@ -60,7 +60,7 @@ flowchart LR
   subgraph Client["/status Page (Effect UI)"]
     Store["StatusPage Model\n+ TelemetryRingBuffer"]
     Stage3D["3D Stage\n@openagentsinc/effect-3d\n(WebGPU -> Canvas2D)"]
-    StageSVG["Vector Stage\nDarklit SVG\n(SplineGraph + Conduits)"]
+    StageSVG["Vector Stage\nDarklit SVG\n(DataflowGraph + Conduits)"]
     ListView["Accessible List\n+ InspectorCard"]
   end
 
