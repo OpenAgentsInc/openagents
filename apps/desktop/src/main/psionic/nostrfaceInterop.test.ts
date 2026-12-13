@@ -158,21 +158,27 @@ describe("Simultaneous PirateFace + NostrFace NIP-35 Interop (#14704)", () => {
     expect(inspected.trackers).toHaveLength(6)
     expect(inspected.files).toHaveLength(3)
 
-    // 4. Verify the exact same JSON parses via TypeScript `parseNostrFaceModelEvent`:
-    const rawEvent = JSON.parse(fs.readFileSync(evOut, "utf8")) as unknown
+    // 4. Verify the exact same JSON parses via TypeScript `parseNostrFaceModelEvent`
+    //    and carries `["category", "pirateface"]` for NostrFace's `isPirateFace` fast path:
+    const rawEvent = JSON.parse(fs.readFileSync(evOut, "utf8")) as { tags: string[][] }
+    expect(rawEvent.tags).toContainEqual(["category", "pirateface"])
     const tsParsed = parseNostrFaceModelEvent(rawEvent)
     expect(tsParsed).not.toBeNull()
     expect(tsParsed?.btih).toBe(pfJson.btih)
     expect(tsParsed?.btmh).toBe(pfJson.btmh)
     expect(tsParsed?.files).toHaveLength(3)
 
-    // 5. Simulate an Ollama/HF blob cache with unrelated filenames & run `openagents-swarm cross-seed`:
-    const blobCache = path.join(tmp, "ollama-blobs")
-    fs.mkdirSync(blobCache, { recursive: true })
-    fs.writeFileSync(path.join(blobCache, `sha256-${sha256(ggufData).toString("hex")}`), ggufData)
-    fs.writeFileSync(path.join(blobCache, "blob-config-opaque"), cfgData)
-    fs.writeFileSync(path.join(blobCache, "blob-empty-opaque"), Buffer.alloc(0))
-    fs.writeFileSync(path.join(blobCache, "decoy-unrelated.bin"), Buffer.from("unrelated"))
+    // 5. Simulate multi-store `--auto` discovery split across `~/.openagents/models`
+    //    and `~/.ollama/models/blobs` (matching `nf cross-seed --auto`):
+    const fakeHome = path.join(tmp, "fake-home")
+    const oaModels = path.join(fakeHome, ".openagents", "models", "qwen4")
+    const ollamaBlobs = path.join(fakeHome, ".ollama", "models", "blobs")
+    fs.mkdirSync(oaModels, { recursive: true })
+    fs.mkdirSync(ollamaBlobs, { recursive: true })
+    fs.writeFileSync(path.join(ollamaBlobs, `sha256-${sha256(ggufData).toString("hex")}`), ggufData)
+    fs.writeFileSync(path.join(oaModels, "blob-config-opaque"), cfgData)
+    fs.writeFileSync(path.join(oaModels, "blob-empty-opaque"), Buffer.alloc(0))
+    fs.writeFileSync(path.join(ollamaBlobs, "decoy-unrelated.bin"), Buffer.from("unrelated"))
 
     const stageRoot = path.join(tmp, "cross-seed-stage")
     const crossRes = JSON.parse(
@@ -182,13 +188,12 @@ describe("Simultaneous PirateFace + NostrFace NIP-35 Interop (#14704)", () => {
           "cross-seed",
           "--event",
           evOut,
-          "--dir",
-          blobCache,
+          "--auto",
           "--staging-dir",
           stageRoot,
           "--json"
         ],
-        { encoding: "utf8", timeout: 15_000 }
+        { encoding: "utf8", timeout: 15_000, env: { ...process.env, HOME: fakeHome } }
       ).trim()
     )
     expect(crossRes.ok).toBe(true)

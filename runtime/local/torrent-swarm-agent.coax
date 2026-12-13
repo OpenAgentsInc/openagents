@@ -2316,12 +2316,13 @@ oa_cmd_cross_seed :: (a: [] Args) -> int #effects(all) {
   event_path := args_value(a, "--event", "");
   store_dir := args_value(a, "--dir", "");
   staging_root := args_value(a, "--staging-dir", "");
+  auto_stores := args_has(a, "--auto");
   dry_run := args_has(a, "--dry-run");
   emit_json := args_has(a, "--json");
   require_sig := !args_has(a, "--no-verify-sig");
 
-  if event_path == "" || store_dir == "" {
-    tool_errln("openagents-swarm cross-seed: usage: cross-seed --event <KIND2003.json> --dir <STORE_DIR> [--staging-dir <DIR>] [--dry-run] [--json]");
+  if event_path == "" || (store_dir == "" && !auto_stores) {
+    tool_errln("openagents-swarm cross-seed: usage: cross-seed --event <KIND2003.json> (--dir <STORE_DIR> | --auto) [--staging-dir <DIR>] [--dry-run] [--json]");
     return 2;
   }
   raw: [262144] u8;
@@ -2343,7 +2344,31 @@ oa_cmd_cross_seed :: (a: [] Args) -> int #effects(all) {
   path_arena: [262144] u8;
   arena_used := [1] int.[0];
   matched_count := [1] int.[0];
-  oa_cross_seed_scan_dir(store_dir, p_files[..], pm.file_count, matched_paths[..], path_arena[..], arena_used[..], matched_count[..]);
+  if store_dir != "" {
+    oa_cross_seed_scan_dir(store_dir, p_files[..], pm.file_count, matched_paths[..], path_arena[..], arena_used[..], matched_count[..]);
+  }
+  if auto_stores {
+    h_buf: [1024] u8;
+    home := oa_home_dir(h_buf[..]);
+    if home != "" {
+      rels := [6] string.[
+        ".openagents/models",
+        ".cache/huggingface/hub",
+        ".ollama/models/blobs",
+        ".lmstudio/models",
+        ".cache/lm-studio/models",
+        ".cache/modelscope/hub"
+      ];
+      for ri: 0..<6 {
+        if matched_count[0] >= pm.file_count { break; }
+        d_buf: [1200] u8;
+        d := fs_join(home, rels[ri], d_buf[..]);
+        if d != "" && fs_kind(d) == FS_DIR {
+          oa_cross_seed_scan_dir(d, p_files[..], pm.file_count, matched_paths[..], path_arena[..], arena_used[..], matched_count[..]);
+        }
+      }
+    }
+  }
 
   all_matched := matched_count[0] == pm.file_count;
   stage_dir_buf: [1200] u8;

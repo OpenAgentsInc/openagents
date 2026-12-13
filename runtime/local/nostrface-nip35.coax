@@ -214,6 +214,7 @@ nf_sign_kind2003_event :: (
   }
   if spec.webseed.count > 0 { nf_write_tag2(to[..], "webseed", spec.webseed); }
   if spec.flat_webseed.count > 0 { nf_write_tag3(to[..], "webseed", spec.flat_webseed, "flat"); }
+  nf_write_tag2(to[..], "category", "pirateface");
   jo_end(to[..]);
   if to[0].bad { return -1; }
   tags_json := jo_text(to[..]);
