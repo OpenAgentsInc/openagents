@@ -221,6 +221,35 @@ const OAComposerMessage = UiSchema.TaggedEnum({
   SelectedOpenAgentsMode: { mode: OpenAgentsModeSchema }
 })
 
+const FocusComposerInputCommand = Command.make(
+  "oa-composer/FocusInput",
+  {
+    args: { handleKey: Schema.String },
+    mode: "switch"
+  },
+  ({ handleKey }) =>
+    Effect.sync(() => {
+      const focusNow = () => {
+        const handle = getComposerHandle(handleKey)
+        if (handle) {
+          handle.focus()
+          return
+        }
+        if (typeof document !== "undefined") {
+          const el = document.querySelector<HTMLElement>(
+            `[data-testid="${handleKey}"] .ProseMirror, [data-testid="${handleKey}"]`
+          )
+          el?.focus()
+        }
+      }
+      focusNow()
+      if (typeof requestAnimationFrame === "function") {
+        requestAnimationFrame(focusNow)
+      }
+      return OAComposerMessage.Noop()
+    })
+)
+
 const InsertInlineChipCommand = Command.make(
   "oa-composer/InsertInlineChip",
   {
@@ -1073,13 +1102,19 @@ export const OAComposer = Html.component({
         selectedRuntimeId: runtimeId ?? null,
         selectedRuntimeLabel: runtimeLabel ?? null,
         modelMenuOpen: false
-      }).emit(
-        OAComposerEvents.ChangedModel({
-          model: modelId,
-          ...(providerAccountId !== undefined ? { providerAccountId } : {}),
-          ...(runtimeId !== undefined ? { runtimeId } : {})
-        })
-      ),
+      })
+        .emit(
+          OAComposerEvents.ChangedModel({
+            model: modelId,
+            ...(providerAccountId !== undefined ? { providerAccountId } : {}),
+            ...(runtimeId !== undefined ? { runtimeId } : {})
+          })
+        )
+        .run(
+          FocusComposerInputCommand.make({
+            handleKey: $.props.textareaTestId ?? "oa-composer-textarea"
+          })
+        ),
 
     MovedMentionHighlight: ($, { delta, count }) => {
       if (count <= 0) return $.model
