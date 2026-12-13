@@ -101,13 +101,17 @@ const makeOpenAgentsAppTestLayer = () =>
 const FORBIDDEN_V1_CRYPTO_RE = /\b(sats?|bitcoin|btc|lightning|wallet)\b/i
 
 describe("MeshWorkspaceClient: routes, tab gating, and MeshPage rendering (#14628)", () => {
-  it("prints and identifies /mesh and /mesh/:tab routes cleanly", () => {
+  it("prints and identifies /mesh, /mesh/:tab, and /earn routes cleanly", () => {
     const root = AppRoute.Mesh()
+    const earn = AppRoute.Earn()
     const forge = AppRoute.MeshTab({ params: { tab: "forge" } })
     assert.strictEqual(AppRoute.print(root), "/mesh")
+    assert.strictEqual(AppRoute.print(earn), "/earn")
     assert.strictEqual(AppRoute.print(forge), "/mesh/forge")
     assert.isTrue(isMeshRoute(root))
+    assert.isTrue(isMeshRoute(earn))
     assert.isTrue(isMeshRoute(forge))
+    assert.strictEqual(meshTabFromRoute(earn, false).tab, "earn")
     assert.isFalse(isMeshRoute(AppRoute.ChatIndex()))
     assert.strictEqual(AppRoute.print(meshRouteForTab("earn")), "/mesh")
     assert.strictEqual(AppRoute.print(meshRouteForTab("credits")), "/mesh/credits")

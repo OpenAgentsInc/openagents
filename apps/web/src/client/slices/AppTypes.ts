@@ -596,7 +596,7 @@ export const isUiShowcaseRoute = (route: AppRoute): boolean =>
   isLibraryRoute(route)
 
 export const isMeshRoute = (route: AppRoute): boolean =>
-  route._tag === "Mesh" || route._tag === "MeshTab"
+  route._tag === "Mesh" || route._tag === "MeshTab" || route._tag === "Earn"
 
 /** `/library` and its deep links, `/library/:group/:component/:story`. */
 export const isLibraryRoute = (route: AppRoute): boolean =>
@@ -656,7 +656,9 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
               ? "/environments"
               : route._tag === "Mesh"
                 ? "/mesh"
-                : route._tag === "MeshTab"
+                : route._tag === "Earn"
+                  ? "/earn"
+                  : route._tag === "MeshTab"
                   ? `/mesh/${encodeURIComponent(route.params.tab)}`
                   : route._tag === "Settings"
                 ? "/settings"

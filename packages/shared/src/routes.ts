@@ -60,6 +60,7 @@ export const AppRoute = Route.union({
   Environments: Route.make("/environments"),
   Mesh: Route.make("/mesh"),
   MeshTab: Route.make("/mesh/:tab", { params: { tab: Schema.String } }),
+  Earn: Route.make("/earn"),
   Settings: Route.make("/settings"),
   SettingsAccounts: Route.make("/settings/accounts"),
   SettingsConnectors: Route.make("/settings/connectors"),
