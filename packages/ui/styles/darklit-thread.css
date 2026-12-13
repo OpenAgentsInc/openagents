@@ -232,6 +232,13 @@
     line-height: 18px;
     color: var(--oa-ink-muted);
   }
+  /* When the attach button precedes the editor, its 36px hit target already
+     carries 10px of inner right slack plus the 2px flex gap; keep the distance
+     from the "+" glyph to the text equal to its distance from the left edge. */
+  :is(.oa-composer-attach, .oa-composer-attach-wrap) + .oa-composer-editor-wrap
+    :is(.oa-composer-textarea, .oa-pm-editor, .oa-pm-editor.ProseMirror, .oa-composer-ghost-overlay) {
+    padding-inline-start: 2px;
+  }
 
   .oa-composer-actions {
     display: flex;
@@ -1187,6 +1194,10 @@
       padding: 12px 6px;
       font-size: 16px;
       line-height: 22px;
+    }
+    :is(.oa-composer-attach, .oa-composer-attach-wrap) + .oa-composer-editor-wrap
+      :is(.oa-composer-textarea, .oa-pm-editor, .oa-pm-editor.ProseMirror, .oa-composer-ghost-overlay) {
+      padding-inline-start: 2px;
     }
     .oa-composer-attach,
     .oa-composer-voice {
