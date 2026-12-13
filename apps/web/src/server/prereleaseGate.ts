@@ -39,10 +39,7 @@ export const formatPrereleaseCountdown = (remainingMs: number): string => {
   const minutes = Math.floor((totalSeconds % 3_600) / 60)
   const seconds = totalSeconds % 60
   const pad = (n: number) => String(n).padStart(2, "0")
-  if (days > 0) {
-    return `${days}d ${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`
-  }
-  return `${pad(hours)}h ${pad(minutes)}m ${pad(seconds)}s`
+  return `${pad(days)}:${pad(hours)}:${pad(minutes)}:${pad(seconds)}`
 }
 
 export const isPrereleaseModeEnabled = (
@@ -158,8 +155,8 @@ export const renderPrereleaseSplashHtml = (options?: {
   const initialCountdown = formatPrereleaseCountdown(targetMs - nowMs)
   const targetIso = new Date(targetMs).toISOString()
 
-  const title = isRestrictedSignedIn ? "OpenAgents — Private preview" : "OpenAgents — Coming soon"
-  const heading = isRestrictedSignedIn ? "Private preview" : "Coming soon"
+  const title = isRestrictedSignedIn ? "OpenAgents — Private preview" : "OpenAgents — Opening soon"
+  const heading = isRestrictedSignedIn ? "Private preview" : "Opening soon"
 
   const bodyHtml = isRestrictedSignedIn
     ? `<time id="oa-countdown" class="countdown" datetime="${targetIso}" data-target-ms="${targetMs}" aria-label="Launch countdown">${initialCountdown}</time>
@@ -193,9 +190,7 @@ export const renderPrereleaseSplashHtml = (options?: {
         const h = Math.floor((total % 86400) / 3600);
         const m = Math.floor((total % 3600) / 60);
         const s = total % 60;
-        el.textContent = d > 0
-          ? d + "d " + pad(h) + "h " + pad(m) + "m " + pad(s) + "s"
-          : pad(h) + "h " + pad(m) + "m " + pad(s) + "s";
+        el.textContent = pad(d) + ":" + pad(h) + ":" + pad(m) + ":" + pad(s);
       };
       render();
       window.setInterval(render, 1000);
@@ -254,13 +249,6 @@ export const renderPrereleaseSplashHtml = (options?: {
       display: block;
       color: var(--oa-ink-primary);
     }
-    .brand {
-      margin: 0;
-      font-size: 15px;
-      line-height: 21px;
-      font-weight: 500;
-      color: var(--oa-ink-muted);
-    }
     h1 {
       margin: 0;
       font-size: 32px;
@@ -272,11 +260,12 @@ export const renderPrereleaseSplashHtml = (options?: {
     .countdown {
       display: block;
       margin: 0;
-      font-size: 20px;
+      font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      font-size: 22px;
       line-height: 28px;
-      font-weight: 500;
+      font-weight: 400;
       font-variant-numeric: tabular-nums;
-      letter-spacing: -0.01em;
+      letter-spacing: 0.02em;
       color: var(--oa-ink-body);
     }
     p {
@@ -317,7 +306,6 @@ export const renderPrereleaseSplashHtml = (options?: {
       <path d="M22 18a18 18 0 1 0 20 0" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" />
       <path d="M32 10v22" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" />
     </svg>
-    <div class="brand">OpenAgents</div>
     <h1>${heading}</h1>
     ${bodyHtml}
     ${actionHtml}

@@ -73,18 +73,20 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     expect(isPrereleaseApiPath("/openapi.json")).toBe(true)
   })
 
-  it("formats countdown to Dec 14 2:00 PM CT and renders Coming Soon splash without status/blog links", () => {
+  it("formats countdown to Dec 14 2:00 PM CT and renders Opening Soon splash without brand label or status/blog links", () => {
     expect(resolvePrereleaseLaunchAtMs({})).toBe(Date.parse(DEFAULT_PRERELEASE_LAUNCH_AT_ISO))
-    expect(formatPrereleaseCountdown(97_855_000)).toBe("1d 03h 10m 55s")
-    expect(formatPrereleaseCountdown(3_665_000)).toBe("01h 01m 05s")
-    expect(formatPrereleaseCountdown(-5000)).toBe("00h 00m 00s")
+    expect(formatPrereleaseCountdown(97_855_000)).toBe("01:03:10:55")
+    expect(formatPrereleaseCountdown(3_665_000)).toBe("00:01:01:05")
+    expect(formatPrereleaseCountdown(-5000)).toBe("00:00:00:00")
 
     const loggedOutHtml = renderPrereleaseSplashHtml({
       launchAtMs: Date.parse("2026-12-14T20:00:00Z"),
       nowMs: Date.parse("2026-12-13T16:49:05Z")
     })
-    expect(loggedOutHtml).toContain("Coming soon")
-    expect(loggedOutHtml).toContain("1d 03h 10m 55s")
+    expect(loggedOutHtml).toContain("Opening soon")
+    expect(loggedOutHtml).not.toContain("Coming soon")
+    expect(loggedOutHtml).not.toContain('<div class="brand">OpenAgents</div>')
+    expect(loggedOutHtml).toContain("01:03:10:55")
     expect(loggedOutHtml).toContain('data-target-ms="1797278400000"')
     expect(loggedOutHtml).toContain("overscroll-behavior: none;")
     expect(loggedOutHtml).toContain("position: fixed;")
