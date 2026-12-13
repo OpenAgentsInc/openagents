@@ -316,6 +316,10 @@ export default defineStories({
       args: { tab: "network", networkSubView: "graph" },
       play: ({ play, Locator }) => play.expect(Locator.testId("mesh-tab-network")).toExist()
     },
+    NetworkDataflow: {
+      args: { tab: "network", networkSubView: "dataflow" },
+      play: ({ play, Locator }) => play.expect(Locator.testId("mesh-network-dataflow-svg")).toExist()
+    },
     Playground: {
       args: { tab: "playground" },
       play: ({ play, Locator }) => play.expect(Locator.testId("mesh-tab-playground")).toExist()

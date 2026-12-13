@@ -381,9 +381,12 @@ export const DataflowGraph = <Msg, R = never>(
       "data-testid": `${prefix}-canvas`
     })
     .on("keydown", (event) => {
-      const ke = event as unknown as { readonly key: string; preventDefault: () => void }
+      const ke = event as unknown as {
+        readonly key: string
+        readonly preventDefault?: (() => void) | undefined
+      }
       if (!isDataflowGraphKey(ke.key)) return undefined
-      ke.preventDefault()
+      ke.preventDefault?.()
       const next = dataflowGraphKey(layout, state, ke.key)
       if (
         options.onSelectUnit !== undefined &&
