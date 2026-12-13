@@ -591,7 +591,7 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         ...(q4VerifiedTools !== undefined ? { verifiedTools: q4VerifiedTools } : {}),
         ...(q4VerifiedVision !== undefined ? { verifiedVision: q4VerifiedVision } : {}),
         detailNote: q4Installed
-          ? "Local-first coding agent · Psionic Qwen4-35B-A3B ($0.00)"
+          ? "Local-first coding agent · Psionic Qwen 4 Abliterated ($0.00)"
           : "Local-first coding agent · Offline scaffold ($0.00)",
         supportsImages: visionReady || !q4Installed,
         supportsTools: true,

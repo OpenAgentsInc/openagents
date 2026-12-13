@@ -220,8 +220,8 @@ interface MemoryMeshState {
 }
 
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
-  { id: "confidential/psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Confidential Psionic Qwen 4 (v15_L11_24 TEE)", minTier: "tee", contextWindow: 1_048_576 },
-  { id: "psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Psionic Qwen 4 (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "confidential/psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Confidential Psionic Qwen 4 Abliterated (TEE)", minTier: "tee", contextWindow: 1_048_576 },
+  { id: "psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Psionic Qwen 4 Abliterated (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
   { id: "inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
   { id: "inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
   { id: "inkling-2-mini-base", upstreamModel: "inkling-2-mini-base", label: "Inkling 2 Mini Base (/v1/completions)", minTier: "private", contextWindow: 524_288 },

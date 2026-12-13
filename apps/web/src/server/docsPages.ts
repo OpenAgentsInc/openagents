@@ -29,7 +29,7 @@ export const DOCS_PAGES: ReadonlyArray<DocsPageEntry> = [
     navLabel: "Overview",
     group: "Get started",
     description:
-      "Documentation for OpenAgents: Psionic Qwen 4 open-weight models, Confidential Cloud, REST API v1, MCP 2026-07-28, and Desktop/Web clients.",
+      "Documentation for OpenAgents: Psionic Qwen 4 Abliterated open-weight models, Confidential Cloud, REST API v1, MCP 2026-07-28, and Desktop/Web clients.",
     schemaType: "TechArticle",
     keywords: ["docs", "documentation", "quickstart", "guide", "models", "sdk", "cli", "workspace", "mcp", "api"],
     layout: "docs",
@@ -40,14 +40,14 @@ Build with open-weight frontier models, hardware-attested Confidential Cloud inf
 ## Where to start
 
 - **[Quickstart](${o}/docs/quickstart)** — Get an API key and run your first completion in under a minute.
-- **[Psionic Qwen 4](${o}/docs/models/psionic-qwen-4)** — Model IDs, OpenAI-compatible SDK usage, 1M context, tool calling, and local Apple Silicon serving.
+- **[Psionic Qwen 4 Abliterated](${o}/docs/models/psionic-qwen-4)** — Model IDs, OpenAI-compatible SDK usage, 1M context, tool calling, and local Apple Silicon serving.
 - **[Confidential Cloud](${o}/docs/models/confidential-cloud)** — Intel TDX + NVIDIA H100 CC hardware attestation and VRAM zeroing.
 - **[REST API v1](${o}/docs/api)** — Versioned HTTP endpoints, rate limits, streaming SSE, and RFC 9457 errors.
 - **[MCP Reference](${o}/docs/mcp)** — Streamable HTTP \`/mcp\`, Progressive Gateway \`/mcp/gateway\`, and OAuth 2.1 discovery.
 
 ## Quickstart
 
-### Call Psionic Qwen 4
+### Call Psionic Qwen 4 Abliterated
 
 \`\`\`sh
 curl -sS ${o}/api/v1/chat/completions \\
@@ -116,7 +116,7 @@ curl -sS -H "Accept: text/markdown" ${o}/docs
     title: "Quickstart",
     navLabel: "Quickstart",
     group: "Get started",
-    description: "Create an API key, run your first Psionic Qwen 4 completion, or launch OpenAgents Desktop locally.",
+    description: "Create an API key, run your first Psionic Qwen 4 Abliterated completion, or launch OpenAgents Desktop locally.",
     schemaType: "TechArticle",
     keywords: ["quickstart", "getting started", "api key", "sdk", "desktop", "setup"],
     layout: "docs",
@@ -179,8 +179,8 @@ Download the signed macOS, Windows, or Linux app from [${o}/download](${o}/downl
   {
     path: "/docs/models/psionic-qwen-4",
     mdPath: "/docs/models/psionic-qwen-4.md",
-    title: "Psionic Qwen 4",
-    navLabel: "Psionic Qwen 4",
+    title: "Psionic Qwen 4 Abliterated",
+    navLabel: "Psionic Qwen 4 Abliterated",
     group: "Models",
     description:
       "How to use Psionic Qwen 4 Abliterated: model IDs, OpenAI-compatible API, reasoning controls, tool calling, 1M context, and local Apple Silicon serving.",
@@ -197,7 +197,7 @@ Download the signed macOS, Windows, or Linux app from [${o}/download](${o}/downl
       "1m context"
     ],
     layout: "docs",
-    bodyMarkdown: (o) => `# Psionic Qwen 4
+    bodyMarkdown: (o) => `# Psionic Qwen 4 Abliterated
 
 Psionic Qwen 4 Abliterated is a 35B-A3B Mixture-of-Experts open-weight model with surgical 14-layer refusal removal (layers \`L11–L24\`), a 1M token context window, and hardware-attested Confidential Cloud inference.
 
@@ -255,7 +255,7 @@ for await (const chunk of stream) {
 
 ## Reasoning controls
 
-Psionic Qwen 4 supports both chain-of-thought reasoning and direct non-reasoning answers:
+Psionic Qwen 4 Abliterated supports both chain-of-thought reasoning and direct non-reasoning answers:
 
 - **Default (reasoning on)**: Best for multi-step coding, math, and GPQA-class analysis (\`88.8%\` GPQA Diamond, \`4.2%\` SimpleQA hallucinations, \`0.0%\` prompt-injection ASR on AgentDojo).
 - **Direct mode (reasoning off)**: Pass \`"reasoning_effort": "none"\` for lowest latency and \`99.8%\` direct compliance on AdvBench.

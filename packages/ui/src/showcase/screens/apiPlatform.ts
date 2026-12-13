@@ -51,7 +51,7 @@ interface ApiKeyEntry {
 const models: ReadonlyArray<InferenceModel> = [
   {
     id: "psionic-qwen4",
-    name: "Psionic Qwen 4",
+    name: "Psionic Qwen 4 Abliterated",
     inputPrice: "$0.35 / 1M",
     outputPrice: "$1.20 / 1M",
     context: "256k",
@@ -135,7 +135,7 @@ const keys: ReadonlyArray<ApiKeyEntry> = [
 ]
 
 const usageByModel = [
-  { id: "psionic-qwen4", name: "Psionic Qwen 4", tokens: "14.8M tokens", cost: "$11.40" },
+  { id: "psionic-qwen4", name: "Psionic Qwen 4 Abliterated", tokens: "14.8M tokens", cost: "$11.40" },
   { id: "gemini-4-neon", name: "Gemini 4 Neon", tokens: "1.9M tokens", cost: "$5.80" },
   { id: "psionic-qwen4-mini", name: "Psionic Qwen 4 Mini", tokens: "8.2M tokens", cost: "$1.20" }
 ] as const

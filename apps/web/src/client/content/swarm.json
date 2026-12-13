@@ -173,7 +173,7 @@
         "y": 485,
         "color": "var(--oa-ink-primary)",
         "details": {
-          "lines": ["Psionic Qwen 4 35B-A3B BEP 52 swarm"],
+          "lines": ["Psionic Qwen 4 Abliterated 35B-A3B BEP 52 swarm"],
           "topModels": ["Qwen4-35B-A3B"]
         }
       },

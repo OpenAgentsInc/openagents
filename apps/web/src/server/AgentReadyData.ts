@@ -368,7 +368,7 @@ export const buildDocsLlmsTxt = (origin: string): string => {
 
 - [Documentation Overview](${o}/docs.md) — Quickstart, architecture, and SDK install
 - [Quickstart](${o}/docs/quickstart.md) — API keys, first completion, and streaming SSE
-- [Psionic Qwen 4](${o}/docs/models/psionic-qwen-4.md) — Model IDs, SDK examples, reasoning controls, tool calling, and local Apple Silicon serving
+- [Psionic Qwen 4 Abliterated](${o}/docs/models/psionic-qwen-4.md) — Model IDs, SDK examples, reasoning controls, tool calling, and local Apple Silicon serving
 - [Confidential Cloud](${o}/docs/models/confidential-cloud.md) — Intel TDX + NVIDIA H100 CC attestation and VRAM zeroing
 - [MCP 2026-07-28 Reference](${o}/docs/mcp.md) — Streamable HTTP \`/mcp\`, Progressive Gateway \`/mcp/gateway\`, OAuth 2.1 scopes
 - [Control Plane REST API Reference](${o}/docs/api.md) — \`/api/v1/\` versioning, deprecation, rate limits, RFC 9457 errors

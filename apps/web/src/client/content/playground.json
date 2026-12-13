@@ -41,7 +41,7 @@
     },
     {
       "id": "psionic-qwen4",
-      "name": "Psionic Qwen 4 (TPU Fleet)",
+      "name": "Psionic Qwen 4 Abliterated (TPU Fleet)",
       "source": "base",
       "mode": "chat",
       "provider": "OpenAgents Cloud TPU",
@@ -93,7 +93,7 @@
     },
     {
       "id": "psionic/qwen4-35b-a3b",
-      "name": "Psionic Qwen 4 Local",
+      "name": "Psionic Qwen 4 Abliterated Local",
       "source": "base",
       "mode": "chat",
       "provider": "Local Metal / CUDA",

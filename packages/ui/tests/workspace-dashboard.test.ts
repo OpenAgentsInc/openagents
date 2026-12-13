@@ -138,12 +138,12 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
         thread: h.div
           .class("oa-dash-thread-list")
           .children(
-            h.div.class("oa-dash-msg-assistant").children("Streamed reply from Psionic Qwen 4")
+            h.div.class("oa-dash-msg-assistant").children("Streamed reply from Psionic Qwen 4 Abliterated")
           )
       })
     )
     expect(html).toContain("dashboard-thread-stage")
-    expect(html).toContain("Streamed reply from Psionic Qwen 4")
+    expect(html).toContain("Streamed reply from Psionic Qwen 4 Abliterated")
     expect(html).not.toContain("dashboard-welcome-stage")
   })
 })

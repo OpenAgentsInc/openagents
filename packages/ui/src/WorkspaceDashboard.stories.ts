@@ -9,7 +9,7 @@ import {
 } from "./WorkspaceDashboard.ts"
 
 const STORY_MODELS = [
-  { id: "psionic/qwen-4", label: "Psionic Qwen 4", provider: "OpenAgents", providerIcon: "sparkles" as const }
+  { id: "psionic/qwen-4", label: "Psionic Qwen 4 Abliterated", provider: "OpenAgents", providerIcon: "sparkles" as const }
 ]
 
 const STORY_TEAMS = [
@@ -150,7 +150,7 @@ const ACTIVE_QUEUE_ITEMS: ReadonlyArray<DashboardQueueItem> = [
 const ACTIVE_PROJECTS: ReadonlyArray<DashboardProjectItem> = [
   { id: "core", name: "OpenAgents Core", group: "team", icon: "layers", running: 1, age: "2m" },
   { id: "slack", name: "Slack Agent", group: "team", icon: "message-square", age: "47m", needsAttention: true },
-  { id: "psionic", name: "Psionic Qwen 4", group: "personal", icon: "zap", running: 1, age: "4m", needsAttention: true },
+  { id: "psionic", name: "Psionic Qwen 4 Abliterated", group: "personal", icon: "zap", running: 1, age: "4m", needsAttention: true },
   { id: "infra", name: "Infra", group: "personal", icon: "shield", age: "1h", needsAttention: true }
 ]
 

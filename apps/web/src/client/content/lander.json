@@ -183,19 +183,19 @@
           "key": "models",
           "eyebrow": "Models",
           "title": "Open frontier weights",
-          "summary": "Serve Psionic Qwen 4 with 1M context on confidential GPUs or your own hardware.",
+          "summary": "Serve Psionic Qwen 4 Abliterated with 1M context on confidential GPUs or your own hardware.",
           "media": {
             "kind": "feed",
             "items": [
               {
-                "label": "Psionic Qwen 4",
-                "detail": "1M context, open weights",
+                "label": "Psionic Qwen 4 Abliterated",
+                "detail": "1M context, 14-layer surgical removal",
                 "meta": "live",
                 "ring": { "state": "semantic", "tone": "ok" }
               },
               {
-                "label": "Qwen 4 Abliterated",
-                "detail": "14-layer surgical removal",
+                "label": "Inkling 2 Mini",
+                "detail": "64K–1M context, open weights",
                 "meta": "ready",
                 "ring": { "state": "semantic", "tone": "ok" }
               },

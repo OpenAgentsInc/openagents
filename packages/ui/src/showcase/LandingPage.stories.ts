@@ -141,11 +141,11 @@ const BENTOS = [
         key: "models",
         eyebrow: "Models",
         title: "Open frontier weights",
-        summary: "Serve Psionic Qwen 4 with 1M context on confidential GPUs or your own hardware.",
+        summary: "Serve Psionic Qwen 4 Abliterated with 1M context on confidential GPUs or your own hardware.",
         media: {
           kind: "feed" as const,
           items: [
-            { label: "Psionic Qwen 4", detail: "1M context, open weights", meta: "live", ring: { state: "semantic" as const, tone: "ok" as const } },
+            { label: "Psionic Qwen 4 Abliterated", detail: "1M context, open weights", meta: "live", ring: { state: "semantic" as const, tone: "ok" as const } },
             { label: "Qwen 4 Abliterated", detail: "14-layer surgical removal", meta: "ready", ring: { state: "semantic" as const, tone: "ok" as const } },
             { label: "Local runtime", detail: "Apple Silicon and CUDA", meta: "offline", ring: { state: "semantic" as const, tone: "info" as const } }
           ]
@@ -224,7 +224,7 @@ export default defineStories({
         secondaryCtaNative: true,
         announcement: args.showAnnouncement
           ? {
-              lead: "Introducing Psionic Qwen 4",
+              lead: "Introducing Psionic Qwen 4 Abliterated",
               text: "Surgical 14-layer refusal removal, 1M context, and Confidential Cloud.",
               ctaLabel: "See announcement",
               href: "/blog/introducing-psionic-qwen-4-abliterated"

@@ -12,7 +12,7 @@ const SHOWCASE_NODES = [
 ] as const
 
 const SHOWCASE_ROWS = [
-  { label: "Psionic Qwen 4", meta: "ready", tone: "ok" as const },
+  { label: "Psionic Qwen 4 Abliterated", meta: "ready", tone: "ok" as const },
   { label: "Agent Proxy", meta: "active", tone: "ok" as const }
 ] as const
 

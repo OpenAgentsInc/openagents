@@ -133,7 +133,7 @@ export default defineStories({
             tone: args.tone,
             mediaPosition: "top",
             media: BentoFeedPreview(h, {
-              items: [{ label: "Psionic Qwen 4", detail: "1M context", meta: "live", ring: { state: "semantic", tone: "ok" } }]
+              items: [{ label: "Psionic Qwen 4 Abliterated", detail: "1M context", meta: "live", ring: { state: "semantic", tone: "ok" } }]
             })
           }),
           BentoCard(h, {

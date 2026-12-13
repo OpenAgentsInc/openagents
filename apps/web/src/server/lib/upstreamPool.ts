@@ -410,6 +410,9 @@ export const createPooledUpstreamClient = (
     }
 
     const [res] = await responseEventPromise
+    // `events.once` detaches its error listener once headers arrive; absorb subsequent
+    // client-abort destroy errors on `clientReq` so mid-stream cancellations never crash Node.
+    clientReq.on("error", () => {})
     const headersMs = performance.now() - startMs
     const connectMs = socketReused
       ? roundTimingMs(Math.min(headersMs, Math.max(0, socketAssignedMs - startMs)))

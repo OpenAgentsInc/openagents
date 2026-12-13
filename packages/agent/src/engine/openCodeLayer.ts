@@ -115,7 +115,7 @@ export const resolveProviderDisplayLabel = (activeRef: {
   if (activeRef.providerID === SUBQ_PROVIDER_ID) return "SubQ Savant"
   if (activeRef.providerID === FIREWORKS_PROVIDER_ID) return "Fireworks AI"
   if (activeRef.providerID === PSIONIC_PROVIDER_ID) {
-    if (isPsionicQwen4ModelId(String(activeRef.id))) return "Psionic Qwen4 35B-A3B"
+    if (isPsionicQwen4ModelId(String(activeRef.id))) return "Psionic Qwen 4 Abliterated"
     if (isPsionicErgoLocalModelId(String(activeRef.id))) return "Psionic Ergo Local (Metal 4)"
     if (isPsionicErgoModelId(String(activeRef.id))) return "Psionic Ergo 1.1T"
     return "Psionic Local"

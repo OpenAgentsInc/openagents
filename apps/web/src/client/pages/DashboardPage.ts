@@ -23,7 +23,7 @@ const PSIONIC_QWEN4_CLOUD_MODEL = "psionic-qwen4"
 const DASHBOARD_MODELS = [
   {
     id: PSIONIC_QWEN4_CLOUD_MODEL,
-    label: "Psionic Qwen 4",
+    label: "Psionic Qwen 4 Abliterated",
     provider: "OpenAgents",
     providerIcon: "sparkles" as const
   }
@@ -384,7 +384,7 @@ export const DashboardPage = Html.component({
                   .attrs({ "data-testid": "dashboard-msg-user" })
                   .children(turn.text)
               }
-              const metaParts: Array<string> = ["Psionic Qwen 4"]
+              const metaParts: Array<string> = ["Psionic Qwen 4 Abliterated"]
               if (turn.tokensPerSec !== undefined && Number.isFinite(turn.tokensPerSec)) {
                 metaParts.push(`${turn.tokensPerSec.toFixed(1)} tok/s`)
               }
@@ -486,7 +486,7 @@ export const DashboardPage = Html.component({
         autoFocus: true,
         placeholder:
           model.messages.length > 0
-            ? "Reply to Psionic Qwen 4…"
+            ? "Message Psionic Qwen 4 Abliterated…"
             : "What are you trying to accomplish?",
         ariaLabel: "What are you trying to accomplish?",
         textareaTestId: "dashboard-composer-input",

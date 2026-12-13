@@ -53,7 +53,7 @@
       "category": "Reasoning · Open weights",
       "primaryId": "confidential/psionic-qwen4",
       "tagline": "35B-A3B open-weight MoE with surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
-      "summary": "Psionic Qwen 4 isolates refusal alignment strictly to middle layers L11–L24 while leaving the 26 outer layers bit-exact, preserving tool schema discipline, 0.0% prompt-injection ASR, and zero multi-turn drift.",
+      "summary": "Psionic Qwen 4 Abliterated isolates refusal alignment strictly to middle layers L11–L24 while leaving the 26 outer layers bit-exact, preserving tool schema discipline, 0.0% prompt-injection ASR, and zero multi-turn drift.",
       "swarm": {
         "btmh": "urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
         "piecesRoot": "4ed7fffbcfad2109049cc95793d623f4616a538e3900d0d7421fc8d84ab7f3ac",

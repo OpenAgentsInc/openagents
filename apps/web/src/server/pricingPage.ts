@@ -173,7 +173,7 @@ export const PRICING_COMPARISON: ReadonlyArray<PricingComparisonGroup> = [
         enterprise: true
       },
       {
-        feature: "Local Psionic Qwen 4 & Inkling 2",
+        feature: "Local Psionic Qwen 4 Abliterated & Inkling 2",
         local: true,
         pro: true,
         enterprise: true

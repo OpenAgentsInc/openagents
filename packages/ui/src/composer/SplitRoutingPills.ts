@@ -233,7 +233,7 @@ export function renderSplitRoutingPillsBar<Msg>(
                         .class("text-xs text-tertiary")
                         .children(
                           props.openMenu === "brain"
-                            ? "Local loopback Psionic Qwen4 · $0.00"
+                            ? "Local loopback Psionic Qwen 4 Abliterated · $0.00"
                             : `Local workspace (${props.executionCwd || "current repo"})`
                         )
                     ),
