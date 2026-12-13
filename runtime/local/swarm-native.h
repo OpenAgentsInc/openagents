@@ -18,6 +18,7 @@ int64_t cxswarm_stdin_line(coax_v_u8 out, int64_t wait_ms);
 int64_t cxswarm_flush_stdout(void);
 int64_t cxswarm_sha256_path(coax_v_u8 path, coax_v_u8 out32);
 int64_t cxswarm_lstat_regular_owned(coax_v_u8 path);
+int64_t cxswarm_realpath(coax_v_u8 path, coax_v_u8 out);
 #ifdef __cplusplus
 }
 #endif

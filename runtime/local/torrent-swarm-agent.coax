@@ -1057,50 +1057,195 @@ oa_submit_live :: (
   return res;
 }
 
+// Canonical Packing Standard v1 (PACKING_SPEC.md §3) file collectors for `submit`.
+oa_collect_pack_dir :: (
+  root: string,
+  cur: string,
+  prefix_len: int,
+  pack_mode: int,
+  out_paths: [] string,
+  arena: [] u8,
+  arena_used: [] int,
+  count: [] int,
+  overflow: [] bool
+) #effects(all) {
+  l: [1] FsList;
+  n := fs_list(cur, l[..]);
+  for i: 0..<n {
+    ent := fs_entry(l[..], i);
+    if ent == "" || ent == "." || ent == ".." { continue; }
+    child_buf: [2048] u8;
+    child := fs_join(cur, ent, child_buf[..]);
+    if child == "" || child.count <= prefix_len { continue; }
+    rel := child[prefix_len..<child.count];
+    k := fs_kind(child);
+    if k == FS_DIR {
+      if rel == ".pad" || pf_starts(rel, ".pad/") { continue; }
+      if pack_mode == PF_PACK_STAGED && (ent[0] == '.' || ent == "__pycache__") { continue; }
+      oa_collect_pack_dir(root, child, prefix_len, pack_mode, out_paths, arena, arena_used, count, overflow);
+    } else if k == FS_FILE {
+      if !pf_pack_rel_path_included(rel, pack_mode) { continue; }
+      if count[0] >= out_paths.count || arena_used[0] + child.count > arena.count {
+        overflow[0] = true;
+        return;
+      }
+      at := arena_used[0];
+      for c_i: 0..<child.count { arena[at + c_i] = child[c_i]; }
+      arena_used[0] += child.count;
+      out_paths[count[0]] = cast(string) arena[at..<at + child.count];
+      count[0] += 1;
+    }
+  }
+}
+
+oa_collect_pack_files :: (
+  target: string,
+  pack_mode: int,
+  out_paths: [] string,
+  arena: [] u8,
+  arena_used: [] int,
+  count: [] int,
+  overflow: [] bool
+) #effects(all) {
+  k := fs_kind(target);
+  if k == FS_FILE {
+    base := fs_base(target);
+    if !pf_pack_rel_path_included(base, pack_mode) { return; }
+    if count[0] >= out_paths.count || arena_used[0] + target.count > arena.count {
+      overflow[0] = true;
+      return;
+    }
+    at := arena_used[0];
+    for c_i: 0..<target.count { arena[at + c_i] = target[c_i]; }
+    arena_used[0] += target.count;
+    out_paths[count[0]] = cast(string) arena[at..<at + target.count];
+    count[0] += 1;
+    return;
+  }
+  if k == FS_DIR {
+    t_prefix_len := target.count + (ifx target[target.count - 1] == '/' then 0 else 1);
+    oa_collect_pack_dir(target, target, t_prefix_len, pack_mode, out_paths, arena, arena_used, count, overflow);
+  }
+}
+
+oa_load_lease_file_list :: (
+  target: string,
+  list_path: string,
+  out_paths: [] string,
+  arena: [] u8,
+  arena_used: [] int,
+  count: [] int,
+  overflow: [] bool
+) -> bool #effects(all) {
+  if fs_kind(target) != FS_DIR { return false; }
+  raw: [65536] u8;
+  rn := fs_read(list_path, raw[..]);
+  if rn <= 0 { return false; }
+  txt := cast(string) raw[0..<rn];
+  pos := 0;
+  while pos < txt.count {
+    end := pos;
+    while end < txt.count && txt[end] != '\n' { end += 1; }
+    le := end;
+    if le > pos && txt[le - 1] == '\r' { le -= 1; }
+    rel := txt[pos..<le];
+    pos = end + 1;
+    if rel.count == 0 { continue; }
+    if !pf_pack_rel_path_included(rel, PF_PACK_LEASE) { return false; }
+    child_buf: [2048] u8;
+    child := fs_join(target, rel, child_buf[..]);
+    if child == "" || fs_kind(child) != FS_FILE { return false; }
+    if count[0] >= out_paths.count || arena_used[0] + child.count > arena.count {
+      overflow[0] = true;
+      return false;
+    }
+    at := arena_used[0];
+    for c_i: 0..<child.count { arena[at + c_i] = child[c_i]; }
+    arena_used[0] += child.count;
+    out_paths[count[0]] = cast(string) arena[at..<at + child.count];
+    count[0] += 1;
+  }
+  return count[0] > 0;
+}
+
 oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   repo := args_value(a, "--repo", "");
   quant := args_value(a, "--quant", "");
   rev_arg := args_value(a, "--revision", "");
   lic_arg := args_value(a, "--license", "");
+  file_list_arg := args_value(a, "--file-list", "");
+  pad_style_arg := args_value(a, "--pad-style", "indexed");
+  out_arg := args_value(a, "--out", "");
+  unstaged := args_has(a, "--unstaged");
   direct := args_has(a, "--direct");
   dry_run := args_has(a, "--dry-run");
   emit_json := args_has(a, "--json");
+
+  pad_style := BT_PAD_INDEXED;
+  if pad_style_arg == "indexed" {
+    pad_style = BT_PAD_INDEXED;
+  } else if pad_style_arg == "bare" {
+    pad_style = BT_PAD_BARE;
+  } else {
+    tool_errln("openagents-swarm submit: --pad-style must be 'indexed' or 'bare'");
+    return 2;
+  }
 
   target := "";
   i := 1;
   while i < args_count(a) {
     arg := args_at(a, i);
-    if arg == "--repo" || arg == "--quant" || arg == "--revision" || arg == "--license" { i += 2; continue; }
+    if arg == "--repo" || arg == "--quant" || arg == "--revision" || arg == "--license" || arg == "--file-list" || arg == "--pad-style" || arg == "--out" {
+      i += 2;
+      continue;
+    }
     if arg.count > 0 && arg[0] == '-' { i += 1; continue; }
     target = arg;
     break;
   }
   if !pf_repo_id_ok(repo) || target == "" {
-    tool_errln("openagents-swarm submit: usage: submit --repo ORG/MODEL FILE_OR_DIR [--license ID] [--revision SHA] [--quant LABEL] [--direct] [--dry-run] [--json]");
+    tool_errln("openagents-swarm submit: usage: submit --repo ORG/MODEL FILE_OR_DIR [--license ID] [--revision SHA] [--quant LABEL] [--unstaged] [--file-list PATH] [--pad-style indexed|bare] [--out PATH] [--direct] [--dry-run] [--json]");
     return 2;
   }
 
-  full_paths: [16] string;
-  arena: [16384] u8;
+  full_paths: [BT_BUILD_MAX_FILES] string;
+  arena: [262144] u8;
   aused := [1] int.[0];
   fcount_box := [1] int.[0];
-  oa_collect_seed_files(target, false, false, full_paths[..], arena[..], aused[..], fcount_box[..]);
+  overflow := [1] bool.[false];
+  if file_list_arg != "" {
+    if !oa_load_lease_file_list(target, file_list_arg, full_paths[..], arena[..], aused[..], fcount_box[..], overflow[..]) {
+      tool_errln("openagents-swarm submit: failed to load --file-list (missing/unsafe file or capacity exceeded)");
+      return 1;
+    }
+  } else {
+    pack_mode := ifx unstaged then PF_PACK_UNSTAGED else PF_PACK_STAGED;
+    oa_collect_pack_files(target, pack_mode, full_paths[..], arena[..], aused[..], fcount_box[..], overflow[..]);
+  }
+  if overflow[0] {
+    tool_errln("openagents-swarm submit: target exceeds maximum file count (256) or path arena");
+    return 1;
+  }
   fcount := fcount_box[0];
   if fcount < 1 {
     tool_errln("openagents-swarm submit: no eligible model files found in target");
     return 1;
   }
 
-  // Sort relative names lexicographically:
-  rel_arena: [8192] u8;
+  // Sort relative names by component-wise UTF-8 bytes (`bt_torrent_path_lt`):
+  rel_arena: [65536] u8;
   rel_used := 0;
-  sources: [16] BtBuildSource;
+  sources: [BT_BUILD_MAX_FILES] BtBuildSource;
   is_dir := fs_kind(target) == FS_DIR;
   t_prefix_len := target.count + (ifx target[target.count - 1] == '/' then 0 else 1);
 
   for fi: 0..<fcount {
     fp := full_paths[fi];
     rel := ifx is_dir && fp.count > t_prefix_len then fp[t_prefix_len..<fp.count] else fs_base(fp);
+    if rel_used + rel.count > rel_arena.count {
+      tool_errln("openagents-swarm submit: relative path arena exhausted");
+      return 1;
+    }
     for c_i: 0..<rel.count { rel_arena[rel_used + c_i] = rel[c_i]; }
     sources[fi] = BtBuildSource.{rel_path = cast(string) rel_arena[rel_used..<rel_used + rel.count], data = fp};
     rel_used += rel.count;
@@ -1119,8 +1264,8 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   total_bytes := 0;
   for fi: 0..<fcount {
     sz := fs_size(sources[fi].data);
-    if sz <= 0 {
-      tool_errln("openagents-swarm submit: unreadable or empty file");
+    if sz < 0 {
+      tool_errln("openagents-swarm submit: unreadable file");
       return 1;
     }
     total_bytes += sz;
@@ -1133,13 +1278,13 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   }
 
   submit_chunk_1m: [1048576] u8;
-  submit_leaves: [OA_SWARM_MAX_BLOCKS_PER_PIECE * 32] u8;
-  submit_layers: [524288] u8;
-  submit_v1_pieces: [262144] u8;
-  submit_torrent: [1048576] u8;
+  submit_leaves: [OA_SWARM_PACK_MAX_BLOCKS_PER_PIECE * 32] u8;
+  submit_layers: [2097152] u8;
+  submit_v1_pieces: [1310720] u8;
+  submit_torrent: [4194304] u8;
 
-  summaries: [16] SubmitFileSummary;
-  hashed: [16] BtHashedFile;
+  summaries: [BT_BUILD_MAX_FILES] SubmitFileSummary;
+  hashed: [BT_BUILD_MAX_FILES] BtHashedFile;
   layer_used := 0;
   vs: [1] BtV1PieceStream;
   bt_v1_stream_init(vs[..], plen);
@@ -1147,7 +1292,10 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   for fi: 0..<fcount {
     fp := sources[fi].data;
     rel := sources[fi].rel_path;
-    ro_fd := file_open_ro(fp);
+    real_buf: [4096] u8;
+    open_fp := oa_realpath(fp, real_buf[..]);
+    if open_fp == "" { open_fp = fp; }
+    ro_fd := file_open_ro(open_fp);
     if ro_fd < 0 {
       tool_errln("openagents-swarm submit: failed to open file read-only");
       return 1;
@@ -1167,27 +1315,32 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
       return 1;
     }
 
-    // 2. Generate & self-verify 16 KiB BEP 52 Merkle sibling challenge proof for block 0:
-    p0_bytes := ifx hv2.file_length < plen then hv2.file_length else plen;
-    p0_leaves := bt_merkle_ceil_blocks(p0_bytes);
-    got_p0 := 0;
-    while got_p0 < p0_bytes {
-      take := ifx p0_bytes - got_p0 < 1048576 then p0_bytes - got_p0 else 1048576;
-      nr := file_pread(ro_fd, got_p0, submit_chunk_1m[0..<take]);
-      if nr != take { _ = file_close(ro_fd); return 1; }
-      _ = sha256_blocks_16k(
-        submit_chunk_1m[0..<nr],
-        submit_leaves[(got_p0 / 16384) * 32..<((got_p0 / 16384) + 64) * 32]
-      );
-      got_p0 += nr;
+    // 2. Generate & self-verify 16 KiB BEP 52 Merkle sibling challenge proof for block 0 (non-empty files):
+    pdepth := 0;
+    proof_ok := true;
+    for b: 0..<32 { submit_leaves[b] = 0; }
+    if hv2.file_length > 0 {
+      p0_bytes := ifx hv2.file_length < plen then hv2.file_length else plen;
+      p0_leaves := bt_merkle_ceil_blocks(p0_bytes);
+      got_p0 := 0;
+      while got_p0 < p0_bytes {
+        take := ifx p0_bytes - got_p0 < 1048576 then p0_bytes - got_p0 else 1048576;
+        nr := file_pread(ro_fd, got_p0, submit_chunk_1m[0..<take]);
+        if nr != take { _ = file_close(ro_fd); return 1; }
+        _ = sha256_blocks_16k(
+          submit_chunk_1m[0..<nr],
+          submit_leaves[(got_p0 / 16384) * 32..<((got_p0 / 16384) + 64) * 32]
+        );
+        got_p0 += nr;
+      }
+      p0_width := ifx hv2.file_length <= plen then bt_merkle_next_pow2(p0_leaves) else (plen / 16384);
+      sibs32: [40 * 32] u8;
+      pdepth = bt_merkle_siblings(submit_leaves[0..<p0_leaves * 32], p0_leaves, p0_width, 0, sibs32[..]);
+      exp_p0_root := ifx hv2.layer_bytes > 0
+        then submit_layers[layer_used..<layer_used + 32]
+        else hv2.pieces_root[..];
+      proof_ok = pdepth >= 0 && bt_merkle_verify_proof(submit_leaves[0..<32], 0, sibs32[0..<pdepth * 32], pdepth, exp_p0_root);
     }
-    p0_width := ifx hv2.file_length <= plen then bt_merkle_next_pow2(p0_leaves) else (plen / 16384);
-    sibs32: [40 * 32] u8;
-    pdepth := bt_merkle_siblings(submit_leaves[0..<p0_leaves * 32], p0_leaves, p0_width, 0, sibs32[..]);
-    exp_p0_root := ifx hv2.layer_bytes > 0
-      then submit_layers[layer_used..<layer_used + 32]
-      else hv2.pieces_root[..];
-    proof_ok := pdepth >= 0 && bt_merkle_verify_proof(submit_leaves[0..<32], 0, sibs32[0..<pdepth * 32], pdepth, exp_p0_root);
 
     // 3. Stream v1 SHA-1 pieces (plus BEP 47 zero padding when fcount > 1):
     off := 0;
@@ -1252,7 +1405,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   info_start := w[0].pos;
   _ = bt_be_begin_dict(w[..], submit_torrent[..]);
   bt_write_file_tree_sorted(w[..], submit_torrent[..], sources[0..<fcount], hashed[0..<fcount], fcount);
-  bt_write_v1_files_list(w[..], submit_torrent[..], sources[0..<fcount], hashed[0..<fcount], fcount, plen);
+  bt_write_v1_files_list_styled(w[..], submit_torrent[..], sources[0..<fcount], hashed[0..<fcount], fcount, plen, pad_style);
   _ = bt_be_write_key(w[..], submit_torrent[..], "meta version");
   _ = bt_be_write_int(w[..], submit_torrent[..], 2);
   _ = bt_be_write_key(w[..], submit_torrent[..], "name");
@@ -1264,13 +1417,21 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   _ = bt_be_end(w[..], submit_torrent[..]);
   info_end := w[0].pos;
 
-  // Sort `piece layers` keys bytewise by 32-byte `pieces_root` (required by canonical bencode!):
-  layer_order: [16] int;
+  // Deduplicate & sort `piece layers` keys bytewise by 32-byte `pieces_root` (required by canonical bencode!):
+  layer_order: [BT_BUILD_MAX_FILES] int;
   layer_cnt := 0;
   for fi: 0..<fcount {
     if hashed[fi].layer_len > 0 {
-      layer_order[layer_cnt] = fi;
-      layer_cnt += 1;
+      r_new := hashed[fi].pieces_root;
+      dup := false;
+      for k: 0..<layer_cnt {
+        r_old := hashed[layer_order[k]].pieces_root;
+        if bt_bytes_eq(r_old[..], r_new[..]) { dup = true; break; }
+      }
+      if !dup {
+        layer_order[layer_cnt] = fi;
+        layer_cnt += 1;
+      }
     }
   }
   for li: 1..<layer_cnt {
@@ -1305,8 +1466,8 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   }
 
   // Re-parse our own `.torrent` with `#authority` `bt_metainfo_parse` to prove 100% canonical validity!
-  chk_files: [32] BtFileEntry;
-  chk_arena: [4096] u8;
+  chk_files: [512] BtFileEntry;
+  chk_arena: [65536] u8;
   meta_chk := bt_metainfo_parse(submit_torrent[0..<tlen], chk_files[..], chk_arena[..]);
   if !meta_chk.ok || !meta_chk.has_v1 || !meta_chk.has_v2 {
     tool_errln("openagents-swarm submit: canonical metainfo self-check failed");
@@ -1318,16 +1479,21 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
   btih_s := oa_hex_encode(meta_chk.infohash_v1[..], btih_hex[..]);
   btmh_s := oa_hex_encode(meta_chk.infohash_v2[..], btmh_hex[..]);
 
-  sub_dir_buf: [1024] u8;
-  sub_dir := oa_torrents_dir("submissions", sub_dir_buf[..]);
-  if sub_dir == "" || !fs_mkdir_all(sub_dir) {
-    tool_errln("openagents-swarm submit: cannot create submissions directory");
-    return 1;
-  }
-  tname_buf: [300] u8;
-  tname := co_io_cat2(slug, ".torrent", tname_buf[..]);
   tpath_buf: [1200] u8;
-  tpath := fs_join(sub_dir, tname, tpath_buf[..]);
+  tpath := "";
+  if out_arg != "" {
+    tpath = out_arg;
+  } else {
+    sub_dir_buf: [1024] u8;
+    sub_dir := oa_torrents_dir("submissions", sub_dir_buf[..]);
+    if sub_dir == "" || !fs_mkdir_all(sub_dir) {
+      tool_errln("openagents-swarm submit: cannot create submissions directory");
+      return 1;
+    }
+    tname_buf: [300] u8;
+    tname := co_io_cat2(slug, ".torrent", tname_buf[..]);
+    tpath = fs_join(sub_dir, tname, tpath_buf[..]);
+  }
   if !fs_replace_durable(tpath, cast(string) submit_torrent[0..<tlen]) {
     tool_errln("openagents-swarm submit: failed to save .torrent file");
     return 1;
@@ -1367,7 +1533,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
     else lic_arg;
 
   if emit_json {
-    jbuf: [16384] u8;
+    jbuf: [131072] u8;
     o: [1] Jo;
     jo_start(o[..], jbuf[..]);
     jo_obj(o[..]);
@@ -1868,7 +2034,7 @@ oa_cmd_inspect_torrent :: (a: [] Args) -> int #effects(all) {
   nm := ifx meta.name_len > 0 then cast(string) meta.name_buf[0..<meta.name_len] else fs_base(tpath);
 
   if emit_json {
-    jbuf: [32768] u8;
+    jbuf: [131072] u8;
     o: [1] Jo;
     jo_start(o[..], jbuf[..]);
     jo_obj(o[..]);

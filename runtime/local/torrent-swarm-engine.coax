@@ -20,6 +20,16 @@ cxswarm_stdin_line :: (out: [] u8, wait_ms: int) -> int #foreign #effects(all);
 cxswarm_flush_stdout :: () -> int #foreign #effects(all);
 cxswarm_sha256_path :: (path: [] u8, out32: [] u8) -> int #foreign #effects(all);
 cxswarm_lstat_regular_owned :: (path: [] u8) -> int #foreign #effects(all);
+cxswarm_realpath :: (path: [] u8, out: [] u8) -> int #foreign #effects(all);
+
+oa_realpath :: (path: string, out: [] u8) -> string #effects(all) {
+  if path.count < 1 || path.count > 4095 { return ""; }
+  pbuf: [4096] u8;
+  for i: 0..<path.count { pbuf[i] = path[i]; }
+  n := cxswarm_realpath(pbuf[0..<path.count], out);
+  if n <= 0 || n > out.count { return ""; }
+  return cast(string) out[0..<n];
+}
 
 oa_sha256_path :: (path: string, out32: [] u8) -> int #effects(all) {
   if path.count < 1 || path.count > 4095 { return -1; }
@@ -36,10 +46,12 @@ oa_lstat_regular_owned :: (path: string) -> int #effects(all) {
 }
 
 OA_SWARM_MAX_PIECES :: 8192;
+OA_SWARM_PACK_MAX_PIECES :: 57000; // PACKING_SPEC.md §4 max pieces before 128/256 MiB step
 OA_SWARM_BITFIELD_BYTES :: 1024; // 8192 / 8
 OA_SWARM_SEED_BITFIELD_BYTES :: 8192; // up to 65536 wire pieces for multi-file hybrid PirateFace repos
 OA_SWARM_REPO_MAX_LOCAL_FILES :: 8;
-OA_SWARM_MAX_BLOCKS_PER_PIECE :: 4096; // 64 MiB / 16 KiB
+OA_SWARM_MAX_BLOCKS_PER_PIECE :: 4096; // 64 MiB / 16 KiB (co-scheduler)
+OA_SWARM_PACK_MAX_BLOCKS_PER_PIECE :: 16384; // 256 MiB / 16 KiB (PACKING_SPEC.md §4 packer)
 OA_SWARM_TORRENT_BUF_MAX :: 524288; // 512 KiB per cached .torrent
 OA_SWARM_LAYER_MAX :: 262144; // 8192 * 32 bytes
 OA_SWARM_SEED_SLOTS :: 96;
@@ -1181,7 +1193,7 @@ oa_hash_file_v2_ro :: (
   if flen < 0 || chunk_1m.count < 1048576 { return OaFileV2Hashes.{}; }
   plen := ifx piece_length_override > 0 then piece_length_override else bt_piece_length(flen);
   plen_exp := bt_merkle_log2_exact(plen);
-  if plen_exp < 14 || plen_exp > 26 { return OaFileV2Hashes.{}; }
+  if plen_exp < 14 || plen_exp > 28 { return OaFileV2Hashes.{}; }
   bpp := 1 << (plen_exp - 14);
   if piece_leaves_scratch.count < bpp * 32 { return OaFileV2Hashes.{}; }
 
@@ -1190,7 +1202,6 @@ oa_hash_file_v2_ro :: (
   }
 
   pcount := (flen - 1) / plen + 1;
-  if pcount > OA_SWARM_MAX_PIECES { return OaFileV2Hashes.{}; }
   need_layer := ifx flen > plen then pcount * 32 else 0;
   if out_layer.count < need_layer { return OaFileV2Hashes.{}; }
 

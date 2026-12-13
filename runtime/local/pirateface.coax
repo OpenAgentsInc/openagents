@@ -570,6 +570,50 @@ pf_parse_search_table :: (
   return PfSearchLookup.{outcome = PfOutcome.ok, count = count};
 }
 
+// Canonical Packing Standard v1 (PACKING_SPEC.md §3) file-selection policy.
+PF_PACK_STAGED :: 0;   // pf submit / unlisted pf seed: excludes (^|/)(\.|__pycache__/|id_rsa)|\.(pem|key|incomplete|lock|part)$
+PF_PACK_UNSTAGED :: 1; // hybrid.files_under: includes all files (including dotfiles), excludes only top-level `.pad/`
+PF_PACK_LEASE :: 2;    // pf work: packs explicit lease file list (includes dotfiles such as `.gitattributes`), excludes top-level `.pad/`
+
+pf_pack_rel_path_included :: (rel_path: string, mode: int) -> bool #effects(all) {
+  if mode != PF_PACK_STAGED && mode != PF_PACK_UNSTAGED && mode != PF_PACK_LEASE {
+    return false;
+  }
+  if rel_path.count == 0 || rel_path == ".pad" || pf_starts(rel_path, ".pad/") {
+    return false;
+  }
+  if mode == PF_PACK_STAGED {
+    if pf_ends(rel_path, ".pem")
+      || pf_ends(rel_path, ".key")
+      || pf_ends(rel_path, ".incomplete")
+      || pf_ends(rel_path, ".lock")
+      || pf_ends(rel_path, ".part") {
+      return false;
+    }
+  }
+  pos := 0;
+  while pos <= rel_path.count {
+    end := pos;
+    while end < rel_path.count && rel_path[end] != '/' {
+      end += 1;
+    }
+    comp := rel_path[pos..<end];
+    if comp.count == 0 || comp == "." || comp == ".." {
+      return false;
+    }
+    if mode == PF_PACK_STAGED {
+      if comp[0] == '.' || pf_starts(comp, "id_rsa") {
+        return false;
+      }
+      if end < rel_path.count && comp == "__pycache__" {
+        return false;
+      }
+    }
+    pos = end + 1;
+  }
+  return true;
+}
+
 #test "hex, relative path, repo ID, credential confinement, retryable status, and 30s latch rules" {
   #assert pf_starts("abc", "abc") && pf_starts("abcd", "abc") && !pf_starts("ab", "abc");
   #assert pf_nonneg(-5) == 0 && pf_nonneg(0) == 0 && pf_nonneg(1) == 1 && pf_nonneg(42) == 42;
@@ -833,4 +877,50 @@ pf_parse_search_table :: (
   #assert pf_parse_search_table(503, stxt, PF_API_DEFAULT, srows[..], sbuf[..]).outcome == PfOutcome.unreachable;
   #assert pf_parse_search_table(400, stxt, PF_API_DEFAULT, srows[..], sbuf[..]).outcome == PfOutcome.unreadable;
   #assert pf_parse_uint_strict("") == -1 && pf_parse_uint_strict("123456789012") == 123456789012 && pf_parse_uint_strict("1234567890123") == -1 && pf_parse_uint_strict("/0") == -1 && pf_parse_uint_strict(":0") == -1 && pf_parse_uint_strict("09") == 9;
+}
+
+#test "PACKING_SPEC §3 file selection modes (staged, unstaged, work lease)" {
+  // Invalid modes & unsafe paths rejected in every mode:
+  #assert !pf_pack_rel_path_included("model.gguf", -1);
+  #assert !pf_pack_rel_path_included("model.gguf", 3);
+  #assert !pf_pack_rel_path_included("", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("/abs.gguf", PF_PACK_UNSTAGED);
+  #assert !pf_pack_rel_path_included("dir/", PF_PACK_UNSTAGED);
+  #assert !pf_pack_rel_path_included("a//b.gguf", PF_PACK_UNSTAGED);
+  #assert !pf_pack_rel_path_included("a/./b.gguf", PF_PACK_UNSTAGED);
+  #assert !pf_pack_rel_path_included("a/../b.gguf", PF_PACK_LEASE);
+  #assert !pf_pack_rel_path_included(".pad", PF_PACK_UNSTAGED);
+  #assert !pf_pack_rel_path_included(".pad/1-4096", PF_PACK_UNSTAGED);
+  #assert !pf_pack_rel_path_included(".pad/4096", PF_PACK_LEASE);
+
+  // Staged mode excludes dotfiles/dotdirs, __pycache__/, id_rsa*, and .pem/.key/.incomplete/.lock/.part:
+  #assert !pf_pack_rel_path_included(".gitattributes", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included(".git/config", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("sub/.hidden", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("__pycache__/mod.pyc", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("pkg/__pycache__/a.pyc", PF_PACK_STAGED);
+  #assert pf_pack_rel_path_included("__pycache__", PF_PACK_STAGED); // leaf file without trailing '/', regex requires __pycache__/
+  #assert !pf_pack_rel_path_included("id_rsa", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("keys/id_rsa.pub", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("tls/server.pem", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("tls/server.key", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("model.gguf.incomplete", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("repo.lock", PF_PACK_STAGED);
+  #assert !pf_pack_rel_path_included("model.gguf.part", PF_PACK_STAGED);
+
+  // Legitimate repo files (including 1-char names, leading '0', manifest.json / source.json / state.json):
+  #assert pf_pack_rel_path_included("a", PF_PACK_STAGED);
+  #assert pf_pack_rel_path_included("0/b", PF_PACK_STAGED);
+  #assert pf_pack_rel_path_included("model.gguf", PF_PACK_STAGED);
+  #assert pf_pack_rel_path_included("sub/config.json", PF_PACK_STAGED);
+  #assert pf_pack_rel_path_included("manifest.json", PF_PACK_STAGED);
+  #assert pf_pack_rel_path_included("source.json", PF_PACK_STAGED);
+  #assert pf_pack_rel_path_included("weights.state.json", PF_PACK_STAGED);
+
+  // Unstaged and work-lease modes include dotfiles and special files (excluding only top-level .pad/):
+  #assert pf_pack_rel_path_included(".gitattributes", PF_PACK_UNSTAGED);
+  #assert pf_pack_rel_path_included(".gitattributes", PF_PACK_LEASE);
+  #assert pf_pack_rel_path_included("sub/.pad/keep.bin", PF_PACK_UNSTAGED);
+  #assert pf_pack_rel_path_included("keys/server.pem", PF_PACK_UNSTAGED);
+  #assert pf_pack_rel_path_included("__pycache__/a.pyc", PF_PACK_LEASE);
 }

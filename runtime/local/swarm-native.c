@@ -3,7 +3,9 @@
 #include "sha256-fast.h"
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #if defined(_WIN32)
 #include <io.h>
@@ -322,5 +324,26 @@ int64_t cxswarm_sha256_path(coax_v_u8 path, coax_v_u8 out32) {
   close(fd);
 #endif
   return total;
+#endif
+}
+
+int64_t cxswarm_realpath(coax_v_u8 path, coax_v_u8 out) {
+  if (path.count <= 0 || path.count > 4095 || path.data == NULL || out.data == NULL || out.count <= 0) {
+    return -1;
+  }
+  char pbuf[4096];
+  memcpy(pbuf, path.data, (size_t)path.count);
+  pbuf[path.count] = '\0';
+#if defined(_WIN32)
+  DWORD n = GetFullPathNameA(pbuf, (DWORD)out.count, (char *)out.data, NULL);
+  if (n == 0 || (int64_t)n >= out.count) return -1;
+  return (int64_t)n;
+#else
+  char resolved[PATH_MAX];
+  if (!realpath(pbuf, resolved)) return -1;
+  size_t len = strlen(resolved);
+  if ((int64_t)len > out.count) return -1;
+  memcpy(out.data, resolved, len);
+  return (int64_t)len;
 #endif
 }
