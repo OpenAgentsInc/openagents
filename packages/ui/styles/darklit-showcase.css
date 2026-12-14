@@ -2696,7 +2696,7 @@
     padding: 0;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    gap: 4px;
   }
   .oa-inbox-group {
     list-style: none;
@@ -2749,7 +2749,8 @@
     transition: background-color var(--oa-dur-fast) var(--oa-ease),
       border-color var(--oa-dur-fast) var(--oa-ease);
   }
-  .oa-inbox-row[data-row-kind="card"] {
+  .oa-inbox-row[data-row-kind="card"],
+  .oa-inbox-row[data-row-kind="hybrid"] {
     border-radius: var(--oa-radius-card);
     border-color: var(--oa-hairline-subtle);
     background: var(--oa-surface-1);
@@ -2757,7 +2758,8 @@
   .oa-inbox-row:hover {
     background: var(--oa-surface-2);
   }
-  .oa-inbox-row[data-row-kind="card"]:hover {
+  .oa-inbox-row[data-row-kind="card"]:hover,
+  .oa-inbox-row[data-row-kind="hybrid"]:hover {
     border-color: var(--oa-hairline);
   }
   .oa-inbox-row[data-active="true"] {
@@ -2784,8 +2786,8 @@
   .oa-inbox-hybrid-inner {
     display: flex;
     flex-direction: column;
-    gap: 3px;
-    padding: 7px 8px;
+    gap: 4px;
+    padding: 8px 10px;
   }
   .oa-inbox-slim-inner {
     display: flex;

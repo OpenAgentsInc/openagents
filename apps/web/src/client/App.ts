@@ -2032,17 +2032,11 @@ export const App = AppSpec.make({
             ? ("waiting" as const)
             : ("idle" as const)
         const environmentKind =
-          conv.executionTarget === "desktop"
-            ? ("local" as const)
-            : conv.executionTarget === "cloud"
-              ? ("cloud" as const)
-              : undefined
-        const environment =
-          environmentKind === "local"
-            ? "Local"
-            : environmentKind === "cloud"
-              ? "Cloud"
-              : null
+          conv.executionTarget === "desktop" ? ("local" as const) : ("cloud" as const)
+        const environment = environmentKind === "local" ? "Local" : "Cloud"
+        const projectName = conv.projectId
+          ? (projectNameById.get(conv.projectId) ?? "Personal")
+          : "Personal"
         return {
           id: conv.id,
           title: conv.title || `Chat ${conv.id.slice(0, 8)}`,
@@ -2051,9 +2045,9 @@ export const App = AppSpec.make({
           status,
           shelf,
           timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, nowMs),
-          projectName: conv.projectId ? (projectNameById.get(conv.projectId) ?? null) : null,
+          projectName,
           environment,
-          ...(environmentKind !== undefined ? { environmentKind } : {}),
+          environmentKind,
           branch: conv.branchName ?? null,
           parentId: conv.parentSessionId ?? null,
           // PR / GitHub / issue / terminal / subagent badges stay commented until wired:
