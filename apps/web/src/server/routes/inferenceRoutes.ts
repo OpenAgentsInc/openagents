@@ -26,6 +26,10 @@ import {
   STARTER_CREDIT_DOLLARS
 } from "@openagentsinc/shared/credits.ts"
 import {
+  isOpenAgentsHostedModelId,
+  prependOpenAgentsIdentityIfMissing
+} from "@openagentsinc/shared/modelIdentity.ts"
+import {
   meshPrivacyTierSatisfies,
   parseMeshPrivacyTier,
   type MeshPrivacyTier
@@ -1969,6 +1973,17 @@ export const makeInferenceRoutes = (options?: InferenceRoutesOptions) =>
               vlmRewriteResult = vlmRewritten
               messagesForDispatch = vlmRewritten.messages
             }
+          }
+
+          if (
+            isPsionicRoute &&
+            Array.isArray(messagesForDispatch) &&
+            isOpenAgentsHostedModelId(normalized.value.model)
+          ) {
+            messagesForDispatch = prependOpenAgentsIdentityIfMissing(
+              messagesForDispatch as ReadonlyArray<{ readonly role?: unknown }>,
+              normalized.value.model
+            )
           }
 
           const dispatchModelName =

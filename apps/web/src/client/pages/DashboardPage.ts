@@ -3,6 +3,7 @@ import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
+import { buildOpenAgentsModelSystemPrompt } from "@openagentsinc/shared/modelIdentity.ts"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
@@ -192,6 +193,7 @@ const formatGitHubToolSummary = (name: string, argumentsJson: string): string =>
 }
 
 const buildOutgoingMessages = (
+  selectedModel: string,
   messages: ReadonlyArray<DashboardTurn>,
   activeAssistantId: string | null,
   githubOpts: {
@@ -201,13 +203,16 @@ const buildOutgoingMessages = (
   }
 ): ReadonlyArray<PlaygroundChatMessage> => {
   const out: Array<PlaygroundChatMessage> = []
-  if (githubOpts.connected && githubOpts.toolNames.length > 0) {
-    const acct = githubOpts.login ? ` as @${githubOpts.login}` : ""
-    out.push({
-      role: "system",
-      content: `GitHub Connector: connected${acct}. Live GitHub tools (${githubOpts.toolNames.join(", ")}) are enabled in this conversation. Call the appropriate github_* tool whenever the user asks about their GitHub connection, repositories, files, folders, issues, pull requests, or code.`
+  const githubContext =
+    githubOpts.connected && githubOpts.toolNames.length > 0
+      ? `GitHub Connector: connected${githubOpts.login ? ` as @${githubOpts.login}` : ""}. Live GitHub tools (${githubOpts.toolNames.join(", ")}) are enabled in this conversation. Call the appropriate github_* tool whenever the user asks about their GitHub connection, repositories, files, folders, issues, pull requests, or code.`
+      : undefined
+  out.push({
+    role: "system",
+    content: buildOpenAgentsModelSystemPrompt(selectedModel, {
+      extraContext: githubContext
     })
-  }
+  })
   for (const turn of messages) {
     if (turn.id === activeAssistantId) continue
     if (turn.role === "assistant" && turn.toolCalls.length > 0) {
@@ -670,12 +675,17 @@ export const DashboardPage = Html.component({
         : (props.githubLogin ?? null)
     const disabledSet = new Set(model.disabledGitHubToolNames)
     const enabledToolNames = model.githubToolNames.filter((n) => !disabledSet.has(n))
-    const outgoing = buildOutgoingMessages(model.messages, model.activeAssistantId, {
-      connected: effectiveGhConnected,
-      login: effectiveGhLogin,
-      toolNames: enabledToolNames
-    })
-    if (outgoing.length === 0) {
+    const outgoing = buildOutgoingMessages(
+      model.selectedModel,
+      model.messages,
+      model.activeAssistantId,
+      {
+        connected: effectiveGhConnected,
+        login: effectiveGhLogin,
+        toolNames: enabledToolNames
+      }
+    )
+    if (!outgoing.some((m) => m.role !== "system")) {
       return subs
     }
     const isTeeModel = model.selectedModel === PSIONIC_QWEN4_TEE_MODEL

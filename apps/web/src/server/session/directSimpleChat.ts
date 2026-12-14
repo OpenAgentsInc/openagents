@@ -13,6 +13,7 @@
  */
 import { Option, Redacted } from "effect"
 import { isCanonicalAgentQModelId } from "@openagentsinc/shared/agent-q-routing.ts"
+import { buildOpenAgentsModelSystemPrompt } from "@openagentsinc/shared/modelIdentity.ts"
 import { loadDirectSimpleChatEnvConfig } from "../ServerEnvConfig.ts"
 import { logServerInfoSync, serverFetchCompat } from "../http/effectHttp.ts"
 import type { WorkerEvent } from "@openagentsinc/shared/wire.ts"
@@ -44,12 +45,8 @@ type ProviderStream =
       readonly response: Response
     }
 
-const SIMPLE_CHAT_SYSTEM_PROMPT =
-  "You are OpenAgents, a helpful, concise, and technically sharp AI assistant. " +
-  "Answer directly and clearly in Markdown when helpful."
-
 const buildSystemPrompt = (input: DirectSimpleChatInput): string => {
-  const parts = [SIMPLE_CHAT_SYSTEM_PROMPT]
+  const parts = [buildOpenAgentsModelSystemPrompt(input.model)]
   if (input.memoryDoc && input.memoryDoc.trim().length > 0) {
     parts.push(`Project / Workspace Context:\n${input.memoryDoc.trim().slice(0, 6000)}`)
   }

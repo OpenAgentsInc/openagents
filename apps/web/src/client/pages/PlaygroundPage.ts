@@ -27,6 +27,10 @@ import {
   type PlaygroundChatContentPart,
   type PlaygroundChatMessage
 } from "../lib/playgroundStream.ts"
+import {
+  buildOpenAgentsModelSystemPrompt,
+  isOpenAgentsHostedModelId
+} from "@openagentsinc/shared/modelIdentity.ts"
 
 const PLAYGROUND_PROPS = playgroundContent as PlaygroundProps
 const MAX_PLAYGROUND_IMAGES = 4
@@ -243,6 +247,7 @@ const formatTtft = (ms: number | undefined): string | undefined => {
 }
 
 const buildOutgoingMessages = (
+  selectedModel: string,
   systemPrompt: string,
   messages: ReadonlyArray<typeof PlaygroundTurnSchema.Type>,
   activeAssistantId: string | null
@@ -251,6 +256,8 @@ const buildOutgoingMessages = (
   const sys = systemPrompt.trim()
   if (sys.length > 0) {
     out.push({ role: "system", content: sys })
+  } else if (isOpenAgentsHostedModelId(selectedModel)) {
+    out.push({ role: "system", content: buildOpenAgentsModelSystemPrompt(selectedModel) })
   }
   for (const turn of messages) {
     if (turn.id === activeAssistantId) continue
@@ -391,6 +398,7 @@ export const PlaygroundPage = Html.component({
               model: activeModel.id,
               plane: model.plane,
               messages: buildOutgoingMessages(
+                activeModel.id,
                 model.systemPrompt,
                 model.messages,
                 model.activeAssistantId
