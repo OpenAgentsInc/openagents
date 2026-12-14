@@ -944,10 +944,20 @@ export const DashboardPage = Html.component({
         (turn) => {
           const hasNewReasoning = msg.reasoning !== undefined && msg.reasoning.length > 0
           const hasNewContent = msg.content !== undefined && msg.content.length > 0
+          const needsReasoningGap =
+            hasNewReasoning &&
+            turn.reasoning.trim().length > 0 &&
+            turn.reasoningActive === false &&
+            !turn.reasoning.endsWith("\n") &&
+            !(msg.reasoning ?? "").startsWith("\n")
+          const nextReasoning =
+            msg.reasoning !== undefined
+              ? `${turn.reasoning}${needsReasoningGap ? "\n\n" : ""}${msg.reasoning}`
+              : turn.reasoning
           return {
             ...turn,
             text: msg.content !== undefined ? turn.text + msg.content : turn.text,
-            reasoning: msg.reasoning !== undefined ? turn.reasoning + msg.reasoning : turn.reasoning,
+            reasoning: nextReasoning,
             reasoningActive: hasNewContent
               ? false
               : hasNewReasoning
@@ -1140,6 +1150,10 @@ export const DashboardPage = Html.component({
                 turn.toolCalls.length === 0 &&
                 turn.error === undefined
 
+              const showReasoning = waitingFirstToken || turn.reasoning.length > 0
+              const reasoningStreaming =
+                turn.streaming && (turn.reasoningActive === true || waitingFirstToken)
+
               return h.article
                 .key(turn.id)
                 .class("oa-dash-msg-assistant")
@@ -1148,21 +1162,12 @@ export const DashboardPage = Html.component({
                   "data-streaming": turn.streaming ? "true" : "false"
                 })
                 .children(
-                  waitingFirstToken
-                    ? h.div
-                        .class("oa-dash-msg-pending")
-                        .attrs({ "data-testid": "dashboard-msg-pending" })
-                        .children(
-                          RingGlyph(h, { state: "working", size: 10 }),
-                          h.span("Thinking")
-                        )
-                    : null,
-                  turn.reasoning.length > 0
+                  showReasoning
                     ? Reasoning(h, {
                         key: `dash-reasoning-${turn.id}`,
                         props: {
                           text: turn.reasoning,
-                          streaming: turn.streaming && turn.reasoningActive === true
+                          streaming: reasoningStreaming
                         }
                       })
                     : null,

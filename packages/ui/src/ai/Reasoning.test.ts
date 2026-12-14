@@ -15,6 +15,25 @@ const renderReasoningHtml = async (props: {
 }): Promise<string> => (await Effect.runPromise(HtmlServer.renderToHtml(Reasoning, props))).html
 
 describe("Reasoning expanded streaming + 2s delayed fade-collapse", () => {
+  it("mounts already expanded while streaming even before the first reasoning token arrives", async () => {
+    const html = await renderReasoningHtml({
+      text: "",
+      streaming: true
+    })
+    expect(html).toContain("Thinking")
+    expect(html).toContain('aria-expanded="true"')
+    expect(html).toContain('data-slot="reasoning-panel"')
+    expect(html).toContain('data-open="true"')
+    expect(html).toContain("oa-reasoning-empty-rail")
+
+    const emptyDone = await renderReasoningHtml({
+      text: "",
+      streaming: false
+    })
+    expect(emptyDone).not.toContain("ai-reasoning")
+    expect(emptyDone).not.toContain("Thought")
+  })
+
   it("expands automatically while streaming with no single-line ticker", async () => {
     const html = await renderReasoningHtml({
       text: "Checking open issues\nacross openagents and psionic repositories.",

@@ -22,6 +22,7 @@ export interface PlaygroundToolCall {
 export interface PlaygroundChatMessage {
   readonly role: "system" | "user" | "assistant" | "tool"
   readonly content: string | ReadonlyArray<PlaygroundChatContentPart>
+  readonly reasoning_content?: string | undefined
   readonly tool_calls?: ReadonlyArray<PlaygroundToolCall> | undefined
   readonly tool_call_id?: string | undefined
   readonly name?: string | undefined
@@ -466,6 +467,80 @@ const planeHeaders = (plane?: PlaygroundPlane | undefined): Readonly<Record<stri
   return {}
 }
 
+const THINK_OPEN_TAG = "<think>"
+const THINK_CLOSE_TAG = "</think>"
+
+const trailingPartialTagLength = (text: string, tag: string): number => {
+  const maxCheck = Math.min(text.length, tag.length - 1)
+  for (let len = maxCheck; len >= 1; len -= 1) {
+    if (text.endsWith(tag.slice(0, len))) return len
+  }
+  return 0
+}
+
+/**
+ * Zero-latency streaming splitter for models that emit inline `<think>...</think>` tags inside
+ * `delta.content` instead of separate `delta.reasoning_content` fields. Yields every character
+ * immediately as it arrives, buffering at most a partial 6–7 char tag prefix.
+ */
+export const createInlineThinkSplitter = () => {
+  let inThink = false
+  let pending = ""
+
+  const push = (
+    chunk: string
+  ): { readonly content: string; readonly reasoning: string } => {
+    if (chunk.length === 0) return { content: "", reasoning: "" }
+    pending += chunk
+    let content = ""
+    let reasoning = ""
+
+    while (pending.length > 0) {
+      if (inThink) {
+        const closeIdx = pending.indexOf(THINK_CLOSE_TAG)
+        if (closeIdx !== -1) {
+          reasoning += pending.slice(0, closeIdx)
+          pending = pending.slice(closeIdx + THINK_CLOSE_TAG.length)
+          inThink = false
+          continue
+        }
+        const hold = trailingPartialTagLength(pending, THINK_CLOSE_TAG)
+        const emitLen = pending.length - hold
+        if (emitLen > 0) {
+          reasoning += pending.slice(0, emitLen)
+          pending = pending.slice(emitLen)
+        }
+        break
+      }
+
+      const openIdx = pending.indexOf(THINK_OPEN_TAG)
+      if (openIdx !== -1) {
+        content += pending.slice(0, openIdx)
+        pending = pending.slice(openIdx + THINK_OPEN_TAG.length)
+        inThink = true
+        continue
+      }
+      const hold = trailingPartialTagLength(pending, THINK_OPEN_TAG)
+      const emitLen = pending.length - hold
+      if (emitLen > 0) {
+        content += pending.slice(0, emitLen)
+        pending = pending.slice(emitLen)
+      }
+      break
+    }
+
+    return { content, reasoning }
+  }
+
+  const flush = (): { readonly content: string; readonly reasoning: string } => {
+    const rest = pending
+    pending = ""
+    return inThink ? { content: "", reasoning: rest } : { content: rest, reasoning: "" }
+  }
+
+  return { push, flush }
+}
+
 const MAX_PLAYGROUND_TOOL_ROUNDS = 6
 
 const runPlaygroundSseRequest = (input: {
@@ -628,7 +703,9 @@ const runPlaygroundSseRequest = (input: {
             const decoder = new TextDecoder()
             let buffer = ""
             let roundContent = ""
+            let roundReasoning = ""
             let roundCompletionTokens = 0
+            const thinkSplitter = createInlineThinkSplitter()
             const toolCallAccum = new Map<
               number,
               { id: string; name: string; argumentsJson: string }
@@ -665,15 +742,34 @@ const runPlaygroundSseRequest = (input: {
                 ) {
                   return
                 }
-                if (frame.content !== undefined) {
-                  roundContent += frame.content
+                let emittedContent: string | undefined = frame.content
+                let emittedReasoning: string | undefined = frame.reasoning
+                if (frame.content !== undefined && frame.content.length > 0) {
+                  const split = thinkSplitter.push(frame.content)
+                  emittedContent = split.content.length > 0 ? split.content : undefined
+                  if (split.reasoning.length > 0) {
+                    emittedReasoning = (emittedReasoning ?? "") + split.reasoning
+                  }
+                }
+                if (
+                  emittedContent === undefined &&
+                  emittedReasoning === undefined &&
+                  frame.logprobs === undefined
+                ) {
+                  return
+                }
+                if (emittedContent !== undefined) {
+                  roundContent += emittedContent
+                }
+                if (emittedReasoning !== undefined) {
+                  roundReasoning += emittedReasoning
                 }
                 const now = yield* Clock.currentTimeMillis
                 if (firstTokenMs === undefined) {
                   firstTokenMs = Math.max(1, now - startedAtMs)
                   decodeStartMs = now
                 }
-                emittedChars += (frame.content?.length ?? 0) + (frame.reasoning?.length ?? 0)
+                emittedChars += (emittedContent?.length ?? 0) + (emittedReasoning?.length ?? 0)
                 const decodeSec = Math.max(0.05, (now - (decodeStartMs ?? startedAtMs)) / 1000)
                 const approxTokens = Math.max(
                   usageCompletionTokens + roundCompletionTokens,
@@ -681,8 +777,8 @@ const runPlaygroundSseRequest = (input: {
                 )
                 yield* offer({
                   _tag: "Delta",
-                  content: frame.content,
-                  reasoning: frame.reasoning,
+                  content: emittedContent,
+                  reasoning: emittedReasoning,
                   logprobs: frame.logprobs,
                   ttftMs: firstTokenMs,
                   tokensPerSec: Math.max(1, Math.round(approxTokens / decodeSec)),
@@ -713,6 +809,16 @@ const runPlaygroundSseRequest = (input: {
                 yield* handleLine(line)
               }
             }
+            const flushedThink = thinkSplitter.flush()
+            if (flushedThink.content.length > 0 || flushedThink.reasoning.length > 0) {
+              if (flushedThink.content.length > 0) roundContent += flushedThink.content
+              if (flushedThink.reasoning.length > 0) roundReasoning += flushedThink.reasoning
+              yield* offer({
+                _tag: "Delta",
+                content: flushedThink.content.length > 0 ? flushedThink.content : undefined,
+                reasoning: flushedThink.reasoning.length > 0 ? flushedThink.reasoning : undefined
+              })
+            }
             usageCompletionTokens += roundCompletionTokens
 
             const completedCalls = [...toolCallAccum.entries()]
@@ -732,6 +838,7 @@ const runPlaygroundSseRequest = (input: {
               workingMessages.push({
                 role: "assistant",
                 content: roundContent,
+                ...(roundReasoning.length > 0 ? { reasoning_content: roundReasoning } : {}),
                 tool_calls: assistantToolCalls
               })
 

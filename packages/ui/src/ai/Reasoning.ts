@@ -125,8 +125,8 @@ export const Reasoning = Html.component({
       ]
     })
 
-    if (!hasBody) {
-      return Trace(h).children(line)
+    if (!hasBody && !running) {
+      return h.div.attrs({ hidden: "" })
     }
 
     return Trace(h).children(
@@ -161,12 +161,15 @@ export const Reasoning = Html.component({
               h.div.attrs({ "data-slot": "reasoning-panel-clip" }).children(
                 h.div
                   .attrs({ "data-slot": "trace-collapsible-content-inner" })
+                  .class(hasBody ? "" : "oa-reasoning-empty-rail")
                   .children(
-                    MarkdownView(h, {
-                      content: props.text,
-                      streaming: running,
-                      className: "oa-reasoning-prose"
-                    })
+                    hasBody
+                      ? MarkdownView(h, {
+                          content: props.text,
+                          streaming: running,
+                          className: "oa-reasoning-prose"
+                        })
+                      : null
                   )
               )
             )

@@ -302,6 +302,10 @@
   overflow: hidden;
 }
 
+.oa-reasoning-empty-rail {
+  min-height: 1.25rem;
+}
+
 @media (prefers-reduced-motion: reduce) {
   [data-slot="reasoning-panel"] {
     transition: none;

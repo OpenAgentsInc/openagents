@@ -5727,13 +5727,6 @@
     font-size: var(--_text-ui);
     line-height: 1.65;
   }
-  .oa-dash-msg-pending {
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    color: var(--_ink-muted);
-    font-size: var(--_text-ui);
-  }
   .oa-dash-msg-prose {
     color: var(--_ink-primary);
   }

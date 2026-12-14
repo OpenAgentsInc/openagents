@@ -6,6 +6,7 @@ import {
   type PlaygroundModelSpec
 } from "@openagentsinc/ui/showcase"
 import {
+  createInlineThinkSplitter,
   fetchPlaygroundCheckpoints,
   formatPlaygroundPlaneLabel,
   mapCheckpointRecordToModelSpec,
@@ -647,5 +648,24 @@ describe("playgroundStream", () => {
         expect(m.inputs).toBe("Text · Image")
       }
     }
+  })
+
+  it("streams inline <think>...</think> tokens live into reasoning across arbitrary chunk splits", () => {
+    const splitter = createInlineThinkSplitter()
+    const chunks = ["<thi", "nk>Step ", "1: check ", "repos.</th", "ink>Here ", "are your repos."]
+    const reasoningDeltas: Array<string> = []
+    const contentDeltas: Array<string> = []
+    for (const c of chunks) {
+      const out = splitter.push(c)
+      if (out.reasoning.length > 0) reasoningDeltas.push(out.reasoning)
+      if (out.content.length > 0) contentDeltas.push(out.content)
+    }
+    const tail = splitter.flush()
+    if (tail.reasoning.length > 0) reasoningDeltas.push(tail.reasoning)
+    if (tail.content.length > 0) contentDeltas.push(tail.content)
+
+    expect(reasoningDeltas.length).toBeGreaterThanOrEqual(3)
+    expect(reasoningDeltas.join("")).toBe("Step 1: check repos.")
+    expect(contentDeltas.join("")).toBe("Here are your repos.")
   })
 })
