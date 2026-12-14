@@ -227,9 +227,8 @@ export const filterSidebarConversations = <T extends SidebarFilterableConversati
   const groupKeyFor = (item: T): string | null => {
     const projectId = item.projectId?.trim() ?? ""
     const branch = item.branchName?.trim() ?? ""
-    const title = item.title?.trim() ?? ""
-    if (projectId.length === 0 || title.length === 0 || !branch.startsWith("oa/")) return null
-    return `${projectId}\0${title}\0${branch}`
+    if (projectId.length === 0 || !branch.startsWith("oa/")) return null
+    return `${projectId}\0${branch}`
   }
 
   for (const item of nonArchived) {

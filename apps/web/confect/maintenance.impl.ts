@@ -1020,13 +1020,14 @@ const cleanupDuplicateRoutineConversations = FunctionImpl.make(
         if (conv.archived === true) continue;
         const projectId = conv.projectId?.trim() ?? "";
         const branch = conv.branchName?.trim() ?? "";
-        const title = conv.title.trim();
         const isRoutineTag =
           conv.sourceDevice === "routine" || conv.sourceDevice === "project-routine";
-        if (!isRoutineTag && (projectId.length === 0 || title.length === 0 || !branch.startsWith("oa/"))) {
+        if (!isRoutineTag && (projectId.length === 0 || !branch.startsWith("oa/"))) {
           continue;
         }
-        const key = `${conv.accountId}\0${projectId}\0${title}\0${branch}`;
+        // Group by plaintext (accountId, projectId, branchName) because `title` is
+        // encrypted at rest with a unique nonce per row.
+        const key = `${conv.accountId}\0${projectId}\0${branch}`;
         const list = groups.get(key) ?? [];
         list.push(conv);
         groups.set(key, list);
