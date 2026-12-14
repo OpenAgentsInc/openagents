@@ -15,7 +15,8 @@ import { addDeclaredRoute } from "./routes/routeAuth.ts"
 import {
   AGENT_PLAYBOOKS,
   buildAgentPlaybookMd,
-  buildAgentsMd
+  buildAgentsMd,
+  buildOpenAgentsSkillMd
 } from "./AgentOnboardingDocs.ts"
 import {
   buildGatewayLlmsFullTxt,
@@ -479,7 +480,10 @@ export const AgentReadyRoutes = HttpRouter.use((router) =>
     yield* registerTextRoute("/schemamap.xml", "application/xml; charset=utf-8", buildSchemaMapXml)
     yield* registerTextRoute("/feeds/pages.jsonl", "application/x-ndjson; charset=utf-8", buildPagesFeedJsonl)
     yield* registerTextRoute("/AGENTS.md", "text/markdown; charset=utf-8", buildAgentsMd, (o) => ({
-      link: `<${o}/AGENTS.md>; rel="canonical", <${o}/llms.txt>; rel="alternate"; type="text/plain", <${o}/.well-known/agent-skills/openagents/SKILL.md>; rel="alternate"; type="text/markdown"`
+      link: `<${o}/AGENTS.md>; rel="canonical", <${o}/skill.md>; rel="alternate"; type="text/markdown", <${o}/llms.txt>; rel="alternate"; type="text/plain", <${o}/.well-known/agent-skills/openagents/SKILL.md>; rel="alternate"; type="text/markdown"`
+    }))
+    yield* registerTextRoute("/skill.md", "text/markdown; charset=utf-8", buildOpenAgentsSkillMd, (o) => ({
+      link: `<${o}/skill.md>; rel="canonical", <${o}/AGENTS.md>; rel="up"; type="text/markdown", <${o}/agents/register.md>; rel="alternate"; type="text/markdown"`
     }))
     for (const playbook of AGENT_PLAYBOOKS) {
       yield* registerTextRoute(

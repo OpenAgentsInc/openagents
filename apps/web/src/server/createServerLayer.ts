@@ -55,6 +55,7 @@ import { RsiBenchmarkSynthesizer } from "./RsiBenchmarkSynthesizer.ts"
 import { RsiLoopService } from "./RsiLoopService.ts"
 import { RsiSlashCommandDispatcher } from "./rsiSlashCommandDispatcher.ts"
 import { AgentDeviceAuthService } from "./AgentDeviceAuthService.ts"
+import { AgentSelfRegistrationService } from "./AgentSelfRegistrationService.ts"
 import { AgentReadyRoutes } from "./AgentReadyRoutes.ts"
 import { AgentRuntimeStore } from "./AgentRuntimeStore.ts"
 import { ApiRoutes } from "./apiRoutes.ts"
@@ -127,6 +128,7 @@ import { ProviderAccountService } from "./ProviderAccountService.ts"
 import { AuthRateLimitStore } from "./RateLimitService.ts"
 import { ActionInvokeRoutes } from "./routes/actionInvokeRoutes.ts"
 import { AgentDeviceAuthRoutes } from "./routes/agentDeviceAuthRoutes.ts"
+import { AgentSelfRegistrationRoutes } from "./routes/agentSelfRegistrationRoutes.ts"
 import { AutonomousSubstrateRoutes } from "./routes/autonomousSubstrateRoutes.ts"
 import { AuthWorkosRoutes } from "./routes/authWorkosRoutes.ts"
 import { BriefingRoutes } from "./routes/briefingRoutes.ts"
@@ -263,6 +265,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   const sarahBrokerLayer = overrides.sarahBrokerLayer ?? SarahHostedBroker.layerSelfHost
 
   const CreditLedgerServiceLive = CreditLedgerService.layerFromEnv
+  const GitHubConnectionStoreLive = GitHubConnectionStore.layerFromEnv
+  const EncryptionKeyServiceLive = EncryptionKeyService.layerFromEnv
   const SyncTokenServiceLive = SyncTokenService.layerFromEnv
   const DesktopHostHubLive = DesktopHostHub.layerFromEnv.pipe(
     Layer.provideMerge(SyncTokenServiceLive)
@@ -307,7 +311,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     UrlReaderService.layerFromEnv.pipe(Layer.provide(DocumentText.layer)),
     GoalVerifier.layerFromEnv,
     EnvironmentStore.layerFromEnv,
-    GitHubConnectionStore.layerFromEnv,
+    GitHubConnectionStoreLive,
     CreditLedgerServiceLive,
     AuthRateLimitStore.layerFromEnv,
     GitHubWebhookStateStore.layerFromEnv,
@@ -319,7 +323,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       MemoryLedgerStore.layerFromEnv,
       TraceArchiveStore.layerFromEnv,
       ConversationImportUploadStore.layerFromEnv
-    ).pipe(Layer.provideMerge(EncryptionKeyService.layerFromEnv)),
+    ).pipe(Layer.provideMerge(EncryptionKeyServiceLive)),
     workosLayer,
     teamEmailLayer,
     authProviderLayer,
@@ -330,7 +334,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     WorkerBackend.layerFromEnv,
     DesktopHostHubLive,
     Layer.mergeAll(ProjectWorkspaceStore.layerFromEnv, TeamDocStore.layerFromEnv).pipe(
-      Layer.provideMerge(Layer.mergeAll(TeamProjectStore.layerFromEnv, EncryptionKeyService.layerFromEnv))
+      Layer.provideMerge(Layer.mergeAll(TeamProjectStore.layerFromEnv, EncryptionKeyServiceLive))
     ),
     AgentDeviceAuthService.layerFromEnv.pipe(
       Layer.provide(
@@ -338,7 +342,17 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
           AuthLive,
           SyncTokenServiceLive,
           TeamProjectStore.layerFromEnv,
-          EncryptionKeyService.layerFromEnv
+          EncryptionKeyServiceLive
+        )
+      )
+    ),
+    AgentSelfRegistrationService.layerFromEnv.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          GitHubConnectionStoreLive,
+          CreditLedgerServiceLive,
+          MeshServiceLive,
+          EncryptionKeyServiceLive
         )
       )
     )
@@ -1003,6 +1017,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     MeshRoutes,
     StatusRoutes,
     AgentDeviceAuthRoutes,
+    AgentSelfRegistrationRoutes,
     CapabilityRoutes,
     WebReaderRoutes,
     InferenceRoutes,

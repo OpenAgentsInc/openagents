@@ -356,6 +356,8 @@ export default GroupSpec.make()
         actorAccountId: Schema.optional(Schema.String),
         grantType: Schema.optional(Schema.String),
         reason: Schema.optional(Schema.String),
+        githubUserId: Schema.optional(Schema.String),
+        githubLogin: Schema.optional(Schema.String),
         nowMs: Schema.optional(Schema.Number),
       }),
       returns: () => GrantCreditsResult,

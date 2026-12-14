@@ -4,6 +4,7 @@ import accountBalances from "./tables/accountBalances";
 import accountKeyEpochs from "./tables/accountKeyEpochs";
 import accounts from "./tables/accounts";
 import agentDeviceCodes from "./tables/agentDeviceCodes";
+import agentRegistrations from "./tables/agentRegistrations";
 import agentRuntimes from "./tables/agentRuntimes";
 import agentVersions from "./tables/agentVersions";
 import agents from "./tables/agents";
@@ -131,6 +132,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly accountKeyEpochs: typeof accountKeyEpochs;
   readonly accounts: typeof accounts;
   readonly agentDeviceCodes: typeof agentDeviceCodes;
+  readonly agentRegistrations: typeof agentRegistrations;
   readonly agentRuntimes: typeof agentRuntimes;
   readonly agentVersions: typeof agentVersions;
   readonly agents: typeof agents;
@@ -257,6 +259,7 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   accountKeyEpochs,
   accounts,
   agentDeviceCodes,
+  agentRegistrations,
   agentRuntimes,
   agentVersions,
   agents,

@@ -324,8 +324,9 @@ export const buildLlmsTxt = (origin: string): string => {
 
 ## Start here (agents)
 
-- [**AGENTS.md**](${o}/AGENTS.md) — Canonical Detect -> Act -> Verify setup & steering router
-- [Local Agent Q Playbook](${o}/agents/local-q.md) · [Split & Cloud GPU Tunnels](${o}/agents/gpu-tunnels.md) · [External Delegation](${o}/agents/delegation.md)
+- [**skill.md**](${o}/skill.md) — Standalone headless AI agent self-registration (\`$5.00\` credit via owner GitHub link) & \`/api/v1\` inference skill
+- [**AGENTS.md**](${o}/AGENTS.md) — Canonical Detect -> Act -> Verify setup, registration & steering router
+- [Agent Self-Registration Playbook](${o}/agents/register.md) · [Local Agent Q Playbook](${o}/agents/local-q.md) · [Split & Cloud GPU Tunnels](${o}/agents/gpu-tunnels.md) · [External Delegation](${o}/agents/delegation.md)
 - [MCP & Handoff Playbook](${o}/agents/mcp-and-handoff.md) · [Slack Agent Playbook](${o}/agents/slack.md) · [Cloud Control Plane](${o}/agents/cloud.md)
 
 ## When to use OpenAgents
@@ -462,15 +463,23 @@ This document publishes the live RFC 8414 endpoints (\`token_endpoint\` at \`${o
 
 Choose the authentication mode that fits your runtime:
 
-1. **\`service_auth\` (scoped workspace Bearer token / audience-bound MCP token)**: Recommended for non-interactive CI, IDE, or server-to-server agents where a user has provisioned an audience-bound scoped MCP token (\`oa_mcp1.*\`) or workspace Bearer token (\`oa_at_*\`).
-2. **Zero-install browser-approved Agent Device Auth (\`POST ${o}/api/auth/device/start\` + \`${o}/activate\`)**: Recommended for local coding agents (Claude Code, Codex, Cursor, OpenCode, Windsurf) importing sessions or collaborating on a Team without installing any CLI. Read \`${o}/import.md\` for the complete flow.
-3. **\`identity_assertion\` (\`id-jag\`)**: For federated enterprise agents presenting a signed Identity Assertion JWT Authorization Grant (\`urn:ietf:params:oauth:token-type:id-jag\`) bound to \`aud: "${o}/mcp"\` or \`aud: "${o}/api/v1"\`.
-4. **First-party CLI / Desktop / Mobile token exchange & refresh**: First-party clients obtain tokens through WorkOS Magic Auth (\`POST ${o}/api/auth/workos/magic/start\` + \`POST ${o}/api/auth/workos/magic/verify\`) or code exchange (\`POST ${o}/api/auth/workos/exchange\`) and rotate expiring sessions via \`POST ${o}/api/auth/refresh\`.
+1. **Zero-UI Headless Agent Self-Registration (\`POST ${o}/api/auth/agent/register\` + owner GitHub link -> \`$5.00\` credit + \`oa_live_...\` API key)**: Recommended for autonomous AI agents that need hosted inference on \`${o}/api/v1\` with zero OpenAgents UI. Call \`POST ${o}/api/auth/agent/register\`, send your human owner the returned \`claim_url\` (\`${o}/api/auth/agent/github/start?code=OA-XXXX-XXXX\`), and poll \`POST ${o}/api/auth/agent/register/poll\` with your \`registration_token\` (\`oa_reg_...\`) to retrieve your one-time \`oa_live_...\` key and \`$5.00\` onboarding credit (once per GitHub user ID). Read \`${o}/skill.md\` or \`${o}/agents/register.md\` for copy-pasteable \`curl\` commands.
+2. **\`service_auth\` (scoped workspace Bearer token / audience-bound MCP token)**: Recommended for non-interactive CI, IDE, or server-to-server agents where a user has provisioned an audience-bound scoped MCP token (\`oa_mcp1.*\`) or workspace Bearer token (\`oa_at_*\`).
+3. **Zero-install browser-approved Agent Device Auth (\`POST ${o}/api/auth/device/start\` + \`${o}/activate\`)**: Recommended for local coding agents (Claude Code, Codex, Cursor, OpenCode, Windsurf) importing sessions or collaborating on a Team without installing any CLI. Read \`${o}/import.md\` for the complete flow.
+4. **\`identity_assertion\` (\`id-jag\`)**: For federated enterprise agents presenting a signed Identity Assertion JWT Authorization Grant (\`urn:ietf:params:oauth:token-type:id-jag\`) bound to \`aud: "${o}/mcp"\` or \`aud: "${o}/api/v1"\`.
+5. **First-party CLI / Desktop / Mobile token exchange & refresh**: First-party clients obtain tokens through WorkOS Magic Auth (\`POST ${o}/api/auth/workos/magic/start\` + \`POST ${o}/api/auth/workos/magic/verify\`) or code exchange (\`POST ${o}/api/auth/workos/exchange\`) and rotate expiring sessions via \`POST ${o}/api/auth/refresh\`.
 
-Anonymous unauthenticated access is **not** permitted for workspace mutations; only public docs (\`${o}/docs\`), discovery manifests, \`/api/health\`, and \`/ask\` are publicly readable.
+Anonymous unauthenticated access is **not** permitted for workspace mutations; only public docs (\`${o}/docs\`), discovery manifests (\`${o}/AGENTS.md\`, \`${o}/skill.md\`, \`${o}/llms.txt\`), \`/api/v1/models\`, \`/api/auth/agent/register\`, \`/api/health\`, and \`/ask\` are publicly accessible.
 
 ## Step 3 — Register
 
+- **Headless AI agent self-registration (no UI, \`$5.00\` credit)**:
+  \`\`\`sh
+  curl -sS -X POST ${o}/api/auth/agent/register \\
+    -H "Content-Type: application/json" \\
+    -d '{"name":"my-agent","description":"Autonomous coding agent"}'
+  \`\`\`
+  Send \`claim_url\` to your human owner to authorize GitHub (\`read:user\`, \`user:email\`), then poll \`POST ${o}/api/auth/agent/register/poll\` with \`Authorization: Bearer <registration_token>\` to receive your one-time \`oa_live_...\` API key. Check status anytime with \`GET ${o}/api/auth/agent/status\`.
 - **Scoped workspace tokens (\`service_auth\`)**: Provision a scoped Bearer token or \`oa_mcp1.*\` audience-bound token from your authenticated OpenAgents session.
 - **Agent identity registration**: Check \`agent_auth.identity_endpoint\` (\`${o}/api/auth/agent/identity\`) for federated \`identity_assertion\` / \`service_auth\` onboarding metadata.
 
@@ -870,10 +879,15 @@ export const buildOAuthAuthorizationServerMetadata = (origin: string) => {
     bearer_methods_supported: ["header"],
     agent_auth: {
       skill: `${o}/auth.md`,
+      onboarding_skill: `${o}/skill.md`,
+      registration_endpoint: `${o}/api/auth/agent/register`,
+      registration_poll_endpoint: `${o}/api/auth/agent/register/poll`,
+      status_endpoint: `${o}/api/auth/agent/status`,
+      github_start_endpoint: `${o}/api/auth/agent/github/start`,
       identity_endpoint: `${o}/api/auth/agent/identity`,
       claim_endpoint: `${o}/api/auth/agent/claim`,
       events_endpoint: `${o}/api/auth/agent/events`,
-      identity_types_supported: ["identity_assertion", "service_auth"],
+      identity_types_supported: ["agent_github_registration", "identity_assertion", "service_auth"],
       identity_assertion: {
         assertion_types_supported: ["urn:ietf:params:oauth:token-type:id-jag"]
       },
@@ -955,9 +969,10 @@ Use this skill when connecting an AI agent to OpenAgents (${o}).
 
 ## Discovery
 
-1. Start at \`${o}/AGENTS.md\` for the complete Detect -> Act -> Verify router (local \`$0.00\` Agent Q, Split/Cloud E2EE GPUs, Antigravity/Claude delegation, MCP, and Slack).
-2. Read \`${o}/llms.txt\` or \`${o}/.well-known/ard.json\` to enumerate MCP servers, OpenAPI specs, and docs surfaces.
-3. Read \`${o}/auth.md\` and \`${o}/.well-known/oauth-protected-resource/mcp\` before calling authenticated cloud endpoints.
+1. Start at \`${o}/skill.md\` (zero-UI self-registration + \`$5.00\` GitHub credit + \`/api/v1\` inference) or \`${o}/AGENTS.md\` for the complete Detect -> Act -> Verify router (self-registration, local \`$0.00\` Agent Q, Split/Cloud E2EE GPUs, Antigravity/Claude delegation, MCP, and Slack).
+2. Read \`${o}/agents/register.md\` to self-register an agent account via \`POST ${o}/api/auth/agent/register\`, send your owner a GitHub verification link, poll \`POST ${o}/api/auth/agent/register/poll\` for an \`oa_live_...\` API key, and call \`POST ${o}/api/v1/chat/completions\`.
+3. Read \`${o}/llms.txt\` or \`${o}/.well-known/ard.json\` to enumerate MCP servers, OpenAPI specs, and docs surfaces.
+4. Read \`${o}/auth.md\` and \`${o}/.well-known/oauth-protected-resource/mcp\` before calling authenticated cloud endpoints.
 
 ## Acting through MCP
 

@@ -15,6 +15,14 @@ export const STARTER_GITHUB_MIN_AGE_DAYS = 30
 export const STARTER_GITHUB_MIN_AGE_MS = STARTER_GITHUB_MIN_AGE_DAYS * 24 * 60 * 60 * 1000
 export const STARTER_GRANT_TYPE = "github_starter_100" as const
 export const LEGACY_STARTER_GRANT_TYPE = "github_starter_50" as const
+export const AGENT_GITHUB_CREDIT_DOLLARS = 5
+export const AGENT_GITHUB_CREDIT_MICROS = AGENT_GITHUB_CREDIT_DOLLARS * USD_MICROS_PER_DOLLAR
+export const AGENT_GITHUB_CREDIT_EXPIRY_DAYS = 30
+export const AGENT_GITHUB_CREDIT_EXPIRY_MS =
+  AGENT_GITHUB_CREDIT_EXPIRY_DAYS * 24 * 60 * 60 * 1000
+export const AGENT_GITHUB_GRANT_TYPE = "agent_github_onboarding_5" as const
+export const agentGitHubGrantId = (githubUserId: string): string =>
+  `agent_github_5_gh_${githubUserId.trim()}`
 export const TEAM_CREDIT_ACCOUNT_PREFIX = "team:" as const
 
 /**

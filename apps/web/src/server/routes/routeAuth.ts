@@ -610,6 +610,10 @@ export const AGENT_READY_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthSco
   "GET /docs/integrations/openai-node.md": "public",
   "GET /docs/integrations/openai-python.md": "public",
   "GET /index.md": "public",
+  "GET /AGENTS.md": "public",
+  "GET /agents.md": "public",
+  "GET /skill.md": "public",
+  "GET /agents/register.md": "public",
   "GET /auth.md": "public",
   "GET /import.md": "public",
   "GET /.well-known/ard.json": "public",
@@ -1133,6 +1137,58 @@ export const AGENT_DEVICE_AUTH_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRoute
 )
 
 /**
+ * Static route authorization policy specs for headless AI Agent self-registration
+ * and owner GitHub linking (`src/server/routes/agentSelfRegistrationRoutes.ts`).
+ */
+export const AGENT_SELF_REGISTRATION_ROUTE_AUTH_SPECS = {
+  registerOptions: {
+    method: "OPTIONS",
+    path: "/api/auth/agent/register",
+    authScope: "public",
+    summary: "CORS preflight for headless AI agent self-registration"
+  },
+  register: {
+    method: "POST",
+    path: "/api/auth/agent/register",
+    authScope: "public",
+    summary: "Self-register a headless AI agent account and receive a human GitHub verification link ($5.00 credit)"
+  },
+  pollOptions: {
+    method: "OPTIONS",
+    path: "/api/auth/agent/register/poll",
+    authScope: "public",
+    summary: "CORS preflight for headless AI agent registration key polling"
+  },
+  poll: {
+    method: "POST",
+    path: "/api/auth/agent/register/poll",
+    authScope: "public",
+    summary: "Single-consume poll for a GitHub-verified agent oa_live_... API key and $5.00 credit balance"
+  },
+  statusOptions: {
+    method: "OPTIONS",
+    path: "/api/auth/agent/status",
+    authScope: "public",
+    summary: "CORS preflight for agent registration or active key status check"
+  },
+  status: {
+    method: "GET",
+    path: "/api/auth/agent/status",
+    authScope: "public",
+    summary: "Non-destructive status check for a pending registration_token or active oa_live_... agent API key"
+  },
+  githubStart: {
+    method: "GET",
+    path: "/api/auth/agent/github/start",
+    authScope: "oauth_scoped",
+    summary: "Direct owner GitHub OAuth verification link for a pending AI agent registration (no OpenAgents UI required)"
+  }
+} as const satisfies Record<string, DeclaredRouteSpec>
+
+export const AGENT_SELF_REGISTRATION_ROUTE_SPECS_REGISTRY: ReadonlyArray<DeclaredRouteSpec> =
+  Object.values(AGENT_SELF_REGISTRATION_ROUTE_AUTH_SPECS)
+
+/**
  * Registered static authorization policy for Sovereign Company-Alignment LoRA
  * (`zerosft-colleague-grpo-nullspace-v1`) routes (`src/server/routes/companyAlignmentLoraRoutes.ts`, #14567).
  */
@@ -1349,6 +1405,7 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "sarahRoutes", "stripeCreditsRoutes", "proAudioRoutes",
   "syncPromoteRoutes", "actionInvokeRoutes", "autonomousSubstrateRoutes",
   "encryptionRoutes", "swarmXpRoutes", "agentDeviceAuthRoutes",
+  "agentSelfRegistrationRoutes",
   "operatorRolesRoutes", "operatorInboxRoutes", "companyAlignmentLoraRoutes",
   "openagentsHandoffRoutes", "meshRoutes", "statusRoutes",
   "sarahEp289Routes", "sarahPrivateRoutes", "voiceClusterRoutes",

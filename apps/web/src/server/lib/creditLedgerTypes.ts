@@ -176,6 +176,8 @@ export interface CreditLedgerServiceApi {
     readonly actorAccountId?: string | undefined
     readonly grantType?: string | undefined
     readonly reason?: string | undefined
+    readonly githubUserId?: string | undefined
+    readonly githubLogin?: string | undefined
     readonly nowMs?: number | undefined
   }) => Effect.Effect<GrantCreditsResult>
   readonly grantTeamCredits?: (input: {

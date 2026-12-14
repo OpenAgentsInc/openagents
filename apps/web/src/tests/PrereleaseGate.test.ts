@@ -49,6 +49,17 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
         { OA_PRERELEASE_ALLOWED_ACCOUNTS: "npub_beta_1" }
       )
     ).toBe(true)
+    expect(
+      isPrereleaseApprovedPrincipal(
+        makePrincipal({
+          accountId: "agent_deadbeef01",
+          email: undefined,
+          authMethod: "bearer",
+          meshApiKeyId: "mkey_live_1234"
+        }),
+        {}
+      )
+    ).toBe(true)
   })
 
   it("bypasses auth, JWKS/OIDC discovery, static assets, and webhooks while gating /status, blog, docs, marketing, and app routes", () => {
@@ -60,6 +71,13 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
     expect(isPrereleaseBypassPath("/assets/index.js")).toBe(true)
     expect(isPrereleaseBypassPath("/fonts/inter.woff2")).toBe(true)
     expect(isPrereleaseBypassPath("/update/api/latest/desktop/openagents/latest-mac.yml")).toBe(true)
+    expect(isPrereleaseBypassPath("/AGENTS.md")).toBe(true)
+    expect(isPrereleaseBypassPath("/skill.md")).toBe(true)
+    expect(isPrereleaseBypassPath("/agents/register.md")).toBe(true)
+    expect(isPrereleaseBypassPath("/llms.txt")).toBe(true)
+    expect(isPrereleaseBypassPath("/auth.md")).toBe(true)
+    expect(isPrereleaseBypassPath("/api/v1/models")).toBe(true)
+    expect(isPrereleaseBypassPath("/api/auth/agent/register")).toBe(true)
 
     expect(isPrereleaseBypassPath("/status")).toBe(false)
     expect(isPrereleaseBypassPath("/api/status/snapshot")).toBe(false)

@@ -5,6 +5,7 @@ import accountBalances from "./tables/accountBalances";
 import accountKeyEpochs from "./tables/accountKeyEpochs";
 import accounts from "./tables/accounts";
 import agentDeviceCodes from "./tables/agentDeviceCodes";
+import agentRegistrations from "./tables/agentRegistrations";
 import agentRuntimes from "./tables/agentRuntimes";
 import agentVersions from "./tables/agentVersions";
 import agents from "./tables/agents";
@@ -132,6 +133,7 @@ export default $defineSchema({
   accountKeyEpochs: $Table.tableDefinition(accountKeyEpochs),
   accounts: $Table.tableDefinition(accounts),
   agentDeviceCodes: $Table.tableDefinition(agentDeviceCodes),
+  agentRegistrations: $Table.tableDefinition(agentRegistrations),
   agentRuntimes: $Table.tableDefinition(agentRuntimes),
   agentVersions: $Table.tableDefinition(agentVersions),
   agents: $Table.tableDefinition(agents),

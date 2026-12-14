@@ -68,6 +68,9 @@ export const isPrereleaseApprovedPrincipal = (
 ): boolean => {
   if (principal === null) return false
   if (principal.authMethod === "dev_local") return true
+  if (typeof principal.meshApiKeyId === "string" && principal.meshApiKeyId.trim().length > 0) {
+    return true
+  }
   if (isAdminEmail(principal.email)) return true
 
   const allowedEmails = parseCsvSet(env["OA_PRERELEASE_ALLOWED_EMAILS"])
@@ -125,6 +128,24 @@ export const isPrereleaseBypassPath = (pathname: string): boolean => {
     pathname.startsWith("/api/webhooks/") ||
     pathname === "/api/stripe/webhook" ||
     pathname === "/api/slack/events"
+  ) {
+    return true
+  }
+
+  if (
+    pathname === "/AGENTS.md" ||
+    pathname === "/agents.md" ||
+    pathname === "/skill.md" ||
+    pathname === "/SKILL.md" ||
+    pathname === "/llms.txt" ||
+    pathname === "/llms-full.txt" ||
+    pathname === "/auth.md" ||
+    (pathname.startsWith("/agents/") && pathname.endsWith(".md")) ||
+    pathname === "/.well-known/agent-skills/openagents/SKILL.md" ||
+    pathname === "/.well-known/agent-skills/index.json" ||
+    pathname === "/api/v1/models" ||
+    pathname === "/api/public/models" ||
+    pathname === "/api/v1/openapi.json"
   ) {
     return true
   }

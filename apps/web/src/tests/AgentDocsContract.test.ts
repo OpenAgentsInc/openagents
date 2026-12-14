@@ -12,6 +12,7 @@ import {
   AGENTS_MD_MAX_LINES,
   buildAgentPlaybookMd,
   buildAgentsMd,
+  buildOpenAgentsSkillMd,
   renderAgentsMdRouter
 } from "../server/AgentOnboardingDocs.ts"
 import { SITE_CHROME_CSS } from "@openagentsinc/shared/site-chrome.ts"
@@ -73,6 +74,17 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
         assert.notInclude(body, "November 30, 2026")
       }
 
+      for (const reqPath of ["/skill.md", "/SKILL.md"]) {
+        const res = await handler(new Request(`https://openagents.com${reqPath}`))
+        assert.strictEqual(res.status, 200, `${reqPath} should return 200`)
+        assert.include(res.headers.get("content-type") ?? "", "text/markdown")
+        const body = await res.text()
+        assert.include(body, "/api/auth/agent/register")
+        assert.include(body, "/api/auth/agent/register/poll")
+        assert.include(body, "/api/v1/chat/completions")
+        assert.include(body, "$5.00")
+      }
+
       for (const pb of AGENT_PLAYBOOKS) {
         const res = await handler(new Request(`https://openagents.com${pb.path}`))
         assert.strictEqual(res.status, 200, `${pb.path} should return 200`)
@@ -114,6 +126,12 @@ describe("Canonical /AGENTS.md & /agents/*.md Zero-Drift Contract (#14422, #1442
     if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.writeFileSync(staticAgentsPath, dynamicAgents)
     const staticAgents = fs.readFileSync(staticAgentsPath, "utf8")
     assert.strictEqual(staticAgents, dynamicAgents)
+
+    const staticSkillPath = path.join(REPO_ROOT, "apps/web/public/skill.md")
+    const dynamicSkill = buildOpenAgentsSkillMd("https://openagents.com")
+    if (process.env["UPDATE_AGENT_DOCS"] === "1") fs.writeFileSync(staticSkillPath, dynamicSkill)
+    const staticSkill = fs.readFileSync(staticSkillPath, "utf8")
+    assert.strictEqual(staticSkill, dynamicSkill)
 
     // `buildHomeMarkdown` is the one source. Run with UPDATE_AGENT_DOCS=1 to rewrite the static copy.
     const indexPath = path.join(REPO_ROOT, "apps/web/public/index.md")

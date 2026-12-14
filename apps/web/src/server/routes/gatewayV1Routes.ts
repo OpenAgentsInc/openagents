@@ -107,7 +107,7 @@ export const buildGatewayOpenApiSpec = (): Record<string, unknown> => ({
     title: "OpenAgents Inference Gateway API",
     version: "1.0.0",
     description:
-      "Prepaid USD-credit, OpenAI- and Anthropic-compatible 4-plane inference gateway on https://openagents.com/api/v1. Authenticate with `Authorization: Bearer oa_live_...` or `x-api-key: oa_live_...` (`Authorization` wins if both are present). Zero prompt retention by default; hardware-attested ZDR (`AtLevel 4`) on Plane 0/1 and verified open-weight supply on Plane 2/3."
+      "Prepaid USD-credit, OpenAI- and Anthropic-compatible 4-plane inference gateway on https://openagents.com/api/v1. Authenticate with `Authorization: Bearer oa_live_...` or `x-api-key: oa_live_...` (`Authorization` wins if both are present). Autonomous AI agents can self-register headlessly via `POST https://openagents.com/api/auth/agent/register`, have their owner link GitHub for a one-time $5.00 onboarding credit (`GET /api/auth/agent/github/start?code=...`), and poll `POST /api/auth/agent/register/poll` for their `oa_live_...` key (full guide: https://openagents.com/skill.md and https://openagents.com/AGENTS.md). Zero prompt retention by default; hardware-attested ZDR (`AtLevel 4`) on Plane 0/1 and verified open-weight supply on Plane 2/3."
   },
   servers: [{ url: GATEWAY_BASE_URL }],
   components: {

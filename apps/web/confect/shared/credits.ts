@@ -5,6 +5,7 @@ import { DatabaseReader, DatabaseWriter } from "../_generated/services";
 export const MANAGED_PROVIDER_ACCOUNT_ID = "managed_openagents_default";
 export const LEGACY_MANAGED_PROVIDER_ACCOUNT_ID = "managed_credits";
 export const TEAM_CREDIT_ACCOUNT_PREFIX = "team:";
+export const AGENT_GITHUB_GRANT_TYPE = "agent_github_onboarding_5" as const;
 
 export const teamCreditAccountId = (teamId: string): string =>
   `${TEAM_CREDIT_ACCOUNT_PREFIX}${teamId.trim()}`;
@@ -557,6 +558,8 @@ export const executeCreditGrantInTx = (input: {
   readonly actorAccountId?: string | undefined;
   readonly grantType?: string | undefined;
   readonly reason?: string | undefined;
+  readonly githubUserId?: string | undefined;
+  readonly githubLogin?: string | undefined;
   readonly nowMs?: number | undefined;
 }) =>
   Effect.gen(function* () {
@@ -581,6 +584,8 @@ export const executeCreditGrantInTx = (input: {
     const cleanGrantType = (input.grantType ?? "").trim() || "manual_grant";
     const cleanReason = (input.reason ?? "").trim() || cleanGrantType;
     const cleanActorId = (input.actorAccountId ?? "").trim() || undefined;
+    const cleanGithubUserId = (input.githubUserId ?? "").trim();
+    const cleanGithubLogin = (input.githubLogin ?? "").trim();
 
     if (!cleanAccount || !cleanGrantId || micros <= 0 || expiry <= now) {
       return {
@@ -663,6 +668,45 @@ export const executeCreditGrantInTx = (input: {
       };
     }
 
+    if (
+      cleanGrantType === AGENT_GITHUB_GRANT_TYPE &&
+      cleanGithubUserId.length > 0
+    ) {
+      const priorByGh = yield* reader
+        .table("creditGrants")
+        .index("by_githubUserId", (q) => q.eq("githubUserId", cleanGithubUserId))
+        .collect()
+        .pipe(Effect.orDie);
+      const existingAgentGh = priorByGh.find(
+        (g) => g.grantType === AGENT_GITHUB_GRANT_TYPE,
+      );
+      if (existingAgentGh !== undefined) {
+        if (existingAgentGh.accountId === cleanAccount) {
+          return {
+            ok: true as const,
+            alreadyGranted: true,
+            accountId: cleanAccount,
+            nowMs: now,
+            grantId: existingAgentGh.grantId,
+            amountMicros: existingAgentGh.initialMicros,
+            expiresAtMs: existingAgentGh.expiresAtMs,
+          };
+        }
+        return {
+          ok: false as const,
+          alreadyGranted: false,
+          accountId: cleanAccount,
+          nowMs: now,
+          grantId: existingAgentGh.grantId,
+          amountMicros: 0,
+          expiresAtMs: existingAgentGh.expiresAtMs,
+          code: "github_already_claimed",
+          message:
+            "This GitHub account has already claimed its $5.00 agent onboarding credit.",
+        };
+      }
+    }
+
     yield* writer
       .table("creditGrants")
       .insert({
@@ -670,8 +714,8 @@ export const executeCreditGrantInTx = (input: {
         grantType: cleanGrantType,
         accountId: cleanAccount,
         ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
-        githubUserId: "",
-        githubLogin: "",
+        githubUserId: cleanGithubUserId,
+        githubLogin: cleanGithubLogin,
         initialMicros: micros,
         remainingMicros: micros,
         grantedAtMs: now,

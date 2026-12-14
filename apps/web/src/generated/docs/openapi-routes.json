@@ -1,5 +1,5 @@
 {
-  "routeCount": 700,
+  "routeCount": 704,
   "tags": [
     {
       "name": "Action Bus",
@@ -7,7 +7,7 @@
     },
     {
       "name": "Auth",
-      "count": 36
+      "count": 40
     },
     {
       "name": "Billing & Usage",
@@ -149,6 +149,14 @@
     },
     {
       "method": "GET",
+      "path": "/api/auth/agent/github/start",
+      "authScope": "oauth_scoped",
+      "tag": "Auth",
+      "summary": "Direct owner GitHub OAuth verification link for a pending AI agent registration (no OpenAgents UI required)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
       "path": "/api/auth/agent/identity",
       "authScope": "oauth_scoped",
       "tag": "Auth",
@@ -161,6 +169,30 @@
       "authScope": "oauth_scoped",
       "tag": "Auth",
       "summary": "POST /api/auth/agent/identity",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/agent/register",
+      "authScope": "public",
+      "tag": "Auth",
+      "summary": "Self-register a headless AI agent account and receive a human GitHub verification link ($5.00 credit)",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/auth/agent/register/poll",
+      "authScope": "public",
+      "tag": "Auth",
+      "summary": "Single-consume poll for a GitHub-verified agent oa_live_... API key and $5.00 credit balance",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/auth/agent/status",
+      "authScope": "public",
+      "tag": "Auth",
+      "summary": "Non-destructive status check for a pending registration_token or active oa_live_... agent API key",
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {

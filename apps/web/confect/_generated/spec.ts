@@ -1,6 +1,7 @@
 import { GroupSpec, Spec } from "@confect/core";
 import accounts from "../accounts.spec";
 import agentDeviceAuth from "../agentDeviceAuth.spec";
+import agentRegistrations from "../agentRegistrations.spec";
 import agentRuntimes from "../agentRuntimes.spec";
 import analytics from "../analytics.spec";
 import audioTranscripts from "../audioTranscripts.spec";
@@ -43,6 +44,7 @@ import workflows from "../workflows.spec";
 const spec: Spec.Spec<{
   readonly accounts: GroupSpec.NamedAt<typeof accounts, "accounts">;
   readonly agentDeviceAuth: GroupSpec.NamedAt<typeof agentDeviceAuth, "agentDeviceAuth">;
+  readonly agentRegistrations: GroupSpec.NamedAt<typeof agentRegistrations, "agentRegistrations">;
   readonly agentRuntimes: GroupSpec.NamedAt<typeof agentRuntimes, "agentRuntimes">;
   readonly analytics: GroupSpec.NamedAt<typeof analytics, "analytics">;
   readonly audioTranscripts: GroupSpec.NamedAt<typeof audioTranscripts, "audioTranscripts">;
@@ -84,6 +86,7 @@ const spec: Spec.Spec<{
 }> = Spec.fromGroups({
   ["accounts"]: accounts,
   ["agentDeviceAuth"]: agentDeviceAuth,
+  ["agentRegistrations"]: agentRegistrations,
   ["agentRuntimes"]: agentRuntimes,
   ["analytics"]: analytics,
   ["audioTranscripts"]: audioTranscripts,

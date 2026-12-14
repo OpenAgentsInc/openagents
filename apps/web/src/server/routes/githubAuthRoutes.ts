@@ -12,10 +12,19 @@ import {
 } from "@openagentsinc/agent/tools/githubTools.ts"
 import { Config, Effect, Layer, Option, Redacted } from "effect"
 import { HttpRouter, type HttpServerRequest } from "effect/http"
+import {
+  AgentSelfRegistrationError,
+  AgentSelfRegistrationService
+} from "../AgentSelfRegistrationService.ts"
 import { isProductionEnvironment, signOAuthState, verifyOAuthState } from "../Auth.ts"
+import {
+  renderAgentGitHubHtmlPage,
+  renderAgentGitHubLinkedResponse
+} from "./agentSelfRegistrationRoutes.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
+  applyCookies,
   GH_STATE_COOKIE_NAME,
   ghPkceCookieSpec,
   ghStateCookieSpec,
@@ -247,6 +256,8 @@ export const GithubAuthRoutes = HttpRouter.addAll(
       resolveCreditStatusForPrincipal,
       autoClaimStarterForNative
     } = yield* ApiRouteSharedContext
+    const agentSelfRegOpt = yield* Effect.serviceOption(AgentSelfRegistrationService)
+    const agentSelfReg = agentSelfRegOpt._tag === "Some" ? agentSelfRegOpt.value : null
 
     const resolveGhStateSecret = (): string =>
       auth.sessionSecret.length > 0
@@ -366,12 +377,6 @@ export const GithubAuthRoutes = HttpRouter.addAll(
         const code = (url.searchParams.get("code") ?? "").trim()
         const stateParam = (url.searchParams.get("state") ?? "").trim()
 
-        if (errorParam.length > 0) {
-          yield* Effect.logWarning(`github.callback error=${errorParam}`)
-          const codeKey = errorParam === "access_denied" ? "github_cancelled" : "github_link_failed"
-          return redirectResponse(`/login?error=${codeKey}`, [clearGhState])
-        }
-
         const ghStateSecret = resolveGhStateSecret()
         const cookieState = auth.readCookie(req.headers, GH_STATE_COOKIE_NAME)
         let verifiedState =
@@ -381,14 +386,92 @@ export const GithubAuthRoutes = HttpRouter.addAll(
         let fromSignedNativeState = false
         if (!verifiedState && stateParam.length > 0) {
           const candidate = verifyOAuthState(stateParam, ghStateSecret)
-          if (candidate && candidate.accountId) {
+          if (candidate && (candidate.accountId || candidate.agentRegistrationId)) {
             verifiedState = candidate
             fromSignedNativeState = true
           }
         }
+
+        if (errorParam.length > 0) {
+          yield* Effect.logWarning(`github.callback error=${errorParam}`)
+          if (verifiedState?.agentRegistrationId) {
+            const cancelled = errorParam === "access_denied"
+            const page = renderAgentGitHubHtmlPage({
+              title: cancelled ? "OpenAgents — GitHub link cancelled" : "OpenAgents — GitHub link failed",
+              heading: cancelled ? "GitHub link cancelled" : "GitHub link failed",
+              summary: cancelled
+                ? "You cancelled GitHub authorization. No credits were assigned and your agent remains unlinked."
+                : "GitHub authorization did not complete. Ask your agent to send a fresh verification link and try again.",
+              status: cancelled ? 200 : 400
+            })
+            return applyCookies(page, [clearGhState])
+          }
+          const codeKey = errorParam === "access_denied" ? "github_cancelled" : "github_link_failed"
+          return redirectResponse(`/login?error=${codeKey}`, [clearGhState])
+        }
+
         if (!verifiedState || code.length === 0) {
           yield* Effect.logWarning("github.callback invalid_or_missing_state")
           return redirectResponse("/login?error=github_link_failed", [clearGhState])
+        }
+
+        if (verifiedState.agentRegistrationId) {
+          if (!agentSelfReg) {
+            const page = renderAgentGitHubHtmlPage({
+              title: "OpenAgents — Registration unavailable",
+              heading: "Registration unavailable",
+              summary: "Agent self-registration service is not enabled on this server.",
+              status: 503
+            })
+            return applyCookies(page, [clearGhState])
+          }
+          const exchanged = yield* ghStore.exchangeCode({ code }).pipe(
+            Effect.tapError((err) =>
+              Effect.logError(`github.callback agent_exchange_failed msg=${err.message}`)
+            ),
+            Effect.catch(() => Effect.succeed(null))
+          )
+          if (exchanged === null) {
+            const page = renderAgentGitHubHtmlPage({
+              title: "OpenAgents — GitHub verification failed",
+              heading: "GitHub verification failed",
+              summary:
+                "Could not exchange the GitHub authorization code. Ask your agent to generate a new verification link.",
+              status: 502
+            })
+            return applyCookies(page, [clearGhState])
+          }
+          const profile = yield* ghStore.fetchProfile({
+            accessToken: exchanged.accessToken,
+            fallbackName: verifiedState.label,
+            fallbackEmail: verifiedState.email
+          })
+          const completion = yield* agentSelfReg
+            .completeGitHubLink({
+              registrationId: verifiedState.agentRegistrationId,
+              accessToken: exchanged.accessToken,
+              scopes: exchanged.scopes,
+              profile
+            })
+            .pipe(
+              Effect.map((value) => ({ ok: true as const, value })),
+              Effect.catch((err) => Effect.succeed({ ok: false as const, error: err }))
+            )
+          if (!completion.ok) {
+            const err = completion.error
+            const status = err instanceof AgentSelfRegistrationError ? err.status : 500
+            const page = renderAgentGitHubHtmlPage({
+              title: "OpenAgents — Could not link agent",
+              heading: "Could not link agent",
+              summary: err instanceof Error ? err.message : "Agent registration linking failed.",
+              status
+            })
+            return applyCookies(page, [clearGhState])
+          }
+          yield* Effect.logInfo(
+            `github.callback agent_linked reg=${completion.value.registrationId} account=${completion.value.accountId} login=${completion.value.githubLogin} creditStatus=${completion.value.creditGrantStatus}`
+          )
+          return renderAgentGitHubLinkedResponse(completion.value, [clearGhState])
         }
 
         const returnTo = sanitizeReturnTo(verifiedState.returnTo, "/chat")

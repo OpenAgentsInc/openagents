@@ -1,0 +1,8 @@
+import registeredFunctions from "../confect/_generated/registeredFunctions/agentRegistrations";
+
+export const completeRegistrationInternal = registeredFunctions.completeRegistrationInternal;
+export const createRegistrationInternal = registeredFunctions.createRegistrationInternal;
+export const getRegistrationByClaimCodeInternal = registeredFunctions.getRegistrationByClaimCodeInternal;
+export const getRegistrationByIdInternal = registeredFunctions.getRegistrationByIdInternal;
+export const getRegistrationByTokenHashInternal = registeredFunctions.getRegistrationByTokenHashInternal;
+export const pollRegistrationInternal = registeredFunctions.pollRegistrationInternal;

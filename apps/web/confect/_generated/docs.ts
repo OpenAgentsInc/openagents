@@ -5,6 +5,7 @@ export type AccountBalancesDoc = Document.Document<typeof schemaDefinition, "acc
 export type AccountKeyEpochsDoc = Document.Document<typeof schemaDefinition, "accountKeyEpochs">;
 export type AccountsDoc = Document.Document<typeof schemaDefinition, "accounts">;
 export type AgentDeviceCodesDoc = Document.Document<typeof schemaDefinition, "agentDeviceCodes">;
+export type AgentRegistrationsDoc = Document.Document<typeof schemaDefinition, "agentRegistrations">;
 export type AgentRuntimesDoc = Document.Document<typeof schemaDefinition, "agentRuntimes">;
 export type AgentVersionsDoc = Document.Document<typeof schemaDefinition, "agentVersions">;
 export type AgentsDoc = Document.Document<typeof schemaDefinition, "agents">;
@@ -132,6 +133,7 @@ export interface Docs {
   accountKeyEpochs: AccountKeyEpochsDoc;
   accounts: AccountsDoc;
   agentDeviceCodes: AgentDeviceCodesDoc;
+  agentRegistrations: AgentRegistrationsDoc;
   agentRuntimes: AgentRuntimesDoc;
   agentVersions: AgentVersionsDoc;
   agents: AgentsDoc;

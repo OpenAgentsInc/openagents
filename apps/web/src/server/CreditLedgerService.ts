@@ -1,5 +1,6 @@
 import { Context, Effect, Layer } from "effect"
 import {
+  AGENT_GITHUB_GRANT_TYPE,
   type AccountUsageSummarySnapshot,
   computeActiveBalanceFromRecords,
   type CreditLedgerEntrySnapshot,
@@ -244,6 +245,8 @@ export class CreditLedgerService extends Context.Service<
         actorAccountId,
         amountMicros,
         expiresAtMs,
+        githubLogin,
+        githubUserId,
         grantId,
         grantType,
         nowMs,
@@ -260,6 +263,8 @@ export class CreditLedgerService extends Context.Service<
           const expiry = Number.isFinite(expiresAtMs) ? Math.trunc(expiresAtMs) : 0
           const cleanType = (grantType ?? "").trim() || "manual_grant"
           const cleanReason = (reason ?? "").trim() || cleanType
+          const cleanGithubUserId = (githubUserId ?? "").trim()
+          const cleanGithubLogin = (githubLogin ?? "").trim()
           if (!cleanAccount || !cleanGrantId || micros <= 0 || expiry <= now) {
             return {
               ok: false,
@@ -284,33 +289,77 @@ export class CreditLedgerService extends Context.Service<
               status: computeSummary(cleanAccount, now)
             }
           }
-          const existing = grantsByAccount.get(cleanAccount) ?? []
-          if (existing.some((g) => g.grantId === cleanGrantId)) {
-            return {
-              ok: true,
-              alreadyGranted: true,
-              grantId: cleanGrantId,
-              amountMicros: micros,
-              expiresAtMs: expiry,
-              status: computeSummary(cleanAccount, now)
+          for (const [acct, acctGrants] of grantsByAccount.entries()) {
+            const matchedGrant = acctGrants.find((g) => g.grantId === cleanGrantId)
+            if (matchedGrant) {
+              if (acct !== cleanAccount) {
+                return {
+                  ok: false,
+                  alreadyGranted: false,
+                  grantId: cleanGrantId,
+                  amountMicros: matchedGrant.initialMicros,
+                  expiresAtMs: matchedGrant.expiresAtMs,
+                  code: "grant_id_conflict",
+                  message: `grantId ${cleanGrantId} is already assigned to another account.`,
+                  status: computeSummary(cleanAccount, now)
+                }
+              }
+              return {
+                ok: true,
+                alreadyGranted: true,
+                grantId: cleanGrantId,
+                amountMicros: matchedGrant.initialMicros,
+                expiresAtMs: matchedGrant.expiresAtMs,
+                status: computeSummary(cleanAccount, now)
+              }
+            }
+            if (cleanType === AGENT_GITHUB_GRANT_TYPE && cleanGithubUserId.length > 0) {
+              const matchedGh = acctGrants.find(
+                (g) => g.grantType === AGENT_GITHUB_GRANT_TYPE && g.githubUserId === cleanGithubUserId
+              )
+              if (matchedGh) {
+                if (acct === cleanAccount) {
+                  return {
+                    ok: true,
+                    alreadyGranted: true,
+                    grantId: matchedGh.grantId,
+                    amountMicros: matchedGh.initialMicros,
+                    expiresAtMs: matchedGh.expiresAtMs,
+                    status: computeSummary(cleanAccount, now)
+                  }
+                }
+                return {
+                  ok: false,
+                  alreadyGranted: false,
+                  grantId: matchedGh.grantId,
+                  amountMicros: 0,
+                  expiresAtMs: matchedGh.expiresAtMs,
+                  code: "github_already_claimed",
+                  message:
+                    "This GitHub account has already claimed its $5.00 agent onboarding credit.",
+                  status: computeSummary(cleanAccount, now)
+                }
+              }
             }
           }
-          grantsByAccount.set(cleanAccount, [
-            ...existing,
-            {
-              grantId: cleanGrantId,
-              accountId: cleanAccount,
-              ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
-              grantType: cleanType,
-              initialMicros: micros,
-              remainingMicros: micros,
-              grantedAtMs: now,
-              expiresAtMs: expiry,
-              githubUserId: "",
-              githubLogin: "",
-              updatedMs: now
-            }
-          ])
+          const existing = grantsByAccount.get(cleanAccount) ?? []
+          const insertedGrant: RawCreditGrantRecord = {
+            grantId: cleanGrantId,
+            accountId: cleanAccount,
+            ...(resolvedTeamId.length > 0 ? { teamId: resolvedTeamId } : {}),
+            grantType: cleanType,
+            initialMicros: micros,
+            remainingMicros: micros,
+            grantedAtMs: now,
+            expiresAtMs: expiry,
+            githubUserId: cleanGithubUserId,
+            githubLogin: cleanGithubLogin,
+            updatedMs: now
+          }
+          grantsByAccount.set(cleanAccount, [...existing, insertedGrant])
+          if (cleanGithubUserId.length > 0 && !grantByGithubUserId.has(cleanGithubUserId)) {
+            grantByGithubUserId.set(cleanGithubUserId, insertedGrant)
+          }
           const status = syncBalance(cleanAccount, now)
           const ledger = ledgerByAccount.get(cleanAccount) ?? []
           ledger.push({
@@ -1053,6 +1102,8 @@ export class CreditLedgerService extends Context.Service<
         actorAccountId,
         amountMicros,
         expiresAtMs,
+        githubLogin,
+        githubUserId,
         grantId,
         grantType,
         nowMs,
@@ -1069,6 +1120,8 @@ export class CreditLedgerService extends Context.Service<
             ...(actorAccountId !== undefined ? { actorAccountId } : {}),
             ...(grantType !== undefined ? { grantType } : {}),
             ...(reason !== undefined ? { reason } : {}),
+            ...(githubUserId !== undefined ? { githubUserId } : {}),
+            ...(githubLogin !== undefined ? { githubLogin } : {}),
             ...(nowMs !== undefined ? { nowMs } : {})
           })
           .pipe(

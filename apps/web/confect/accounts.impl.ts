@@ -380,6 +380,8 @@ const executeCreditGrantInTx = (input: {
   readonly actorAccountId?: string | undefined;
   readonly grantType?: string | undefined;
   readonly reason?: string | undefined;
+  readonly githubUserId?: string | undefined;
+  readonly githubLogin?: string | undefined;
   readonly nowMs?: number | undefined;
 }) =>
   Effect.gen(function* () {
@@ -561,7 +563,19 @@ const grantCreditsInternal = FunctionImpl.make(
   schema,
   accountsSpec,
   "grantCreditsInternal",
-  ({ accountId, actorAccountId, amountMicros, expiresAtMs, grantId, grantType, nowMs, reason, teamId }) =>
+  ({
+    accountId,
+    actorAccountId,
+    amountMicros,
+    expiresAtMs,
+    githubLogin,
+    githubUserId,
+    grantId,
+    grantType,
+    nowMs,
+    reason,
+    teamId,
+  }) =>
     executeCreditGrantInTx({
       accountId,
       grantId,
@@ -571,6 +585,8 @@ const grantCreditsInternal = FunctionImpl.make(
       actorAccountId,
       grantType,
       reason,
+      githubUserId,
+      githubLogin,
       nowMs,
     }),
 );

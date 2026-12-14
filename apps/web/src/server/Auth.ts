@@ -359,6 +359,7 @@ export interface OAuthStatePayload {
   readonly email?: string | undefined
   readonly label?: string | undefined
   readonly nativeRedirectUri?: string | undefined
+  readonly agentRegistrationId?: string | undefined
 }
 
 export const signOAuthState = (
@@ -377,6 +378,7 @@ export const signOAuthState = (
     ...(data.email ? { email: data.email } : {}),
     ...(data.label ? { label: data.label } : {}),
     ...(data.nativeRedirectUri ? { nativeRedirectUri: data.nativeRedirectUri } : {}),
+    ...(data.agentRegistrationId ? { agentRegistrationId: data.agentRegistrationId } : {}),
     exp: Math.floor(nowMs / 1000) + 600
   }
   const encoded = b64urlEncode(JSON.stringify(payload))
@@ -414,6 +416,7 @@ export const verifyOAuthState = (
       email?: unknown
       label?: unknown
       nativeRedirectUri?: unknown
+      agentRegistrationId?: unknown
       exp?: unknown
     }
     if (
@@ -448,6 +451,10 @@ export const verifyOAuthState = (
         : {}),
       ...(typeof parsed.nativeRedirectUri === "string" && parsed.nativeRedirectUri.trim().length > 0
         ? { nativeRedirectUri: parsed.nativeRedirectUri.trim() }
+        : {}),
+      ...(typeof parsed.agentRegistrationId === "string" &&
+      parsed.agentRegistrationId.trim().length > 0
+        ? { agentRegistrationId: parsed.agentRegistrationId.trim() }
         : {})
     }
   } catch {
