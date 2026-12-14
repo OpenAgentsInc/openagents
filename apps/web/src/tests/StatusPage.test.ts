@@ -16,6 +16,7 @@ import {
 } from "@openagentsinc/shared/status.ts"
 import {
   computeReadyHostedModelIds,
+  PSIONIC_INKLING_2_MINI_MODEL,
   PSIONIC_QWEN4_TEE_MODEL,
   PSIONIC_QWEN4_TPU_MODEL,
   resolveReadyHostedModels
@@ -383,6 +384,52 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
     expect(teeOnlyIds).toEqual([PSIONIC_QWEN4_TEE_MODEL])
     expect(resolveReadyHostedModels(teeOnlyIds).map((m) => m.id)).toEqual([
       PSIONIC_QWEN4_TEE_MODEL
+    ])
+
+    const withInklingSnap: StatusSnapshot = {
+      ...fullSnap,
+      devices: [
+        ...fullSnap.devices,
+        sanitizeStatusNodeForPublic({
+          plane: 1,
+          ordinal: 2,
+          archetype: "cloud",
+          hardwareClass: "H100 SXM5 CC",
+          rawRegion: "us-east",
+          privacyTier: "tee",
+          atLevel: 4,
+          modelFamily: "inkling2_mini",
+          warmLoraCount: 2,
+          online: true,
+          healthy: true,
+          activeSlots: 0,
+          maxSlots: 4,
+          queueDepth: 0,
+          totalTps: 0,
+          prefillTps: 0,
+          decodeTps: 0,
+          p95TtftMs: null,
+          p99ItlMs: null,
+          gpuUtilPct: null,
+          memFreePct: 18,
+          diskFreeGb: null,
+          waking: false,
+          draining: false,
+          strikes: 0,
+          lastHeartbeatMs: fullSnap.generatedAtMs - 1_000
+        })
+      ]
+    }
+    const allThreeIds = computeReadyHostedModelIds(withInklingSnap)
+    expect(allThreeIds).toEqual([
+      PSIONIC_QWEN4_TEE_MODEL,
+      PSIONIC_QWEN4_TPU_MODEL,
+      PSIONIC_INKLING_2_MINI_MODEL
+    ])
+    expect(resolveReadyHostedModels(allThreeIds).map((m) => m.id)).toEqual([
+      PSIONIC_QWEN4_TEE_MODEL,
+      PSIONIC_QWEN4_TPU_MODEL,
+      PSIONIC_INKLING_2_MINI_MODEL
     ])
 
     const noneSnap: StatusSnapshot = {

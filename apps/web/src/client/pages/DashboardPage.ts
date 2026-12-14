@@ -29,6 +29,7 @@ import { AccountBalancesQuery, TeamsQuery } from "../queries/WorkspaceQueries.ts
 import {
   fetchReadyHostedModelIds,
   HOSTED_QWEN4_MODELS as DASHBOARD_MODELS,
+  PSIONIC_INKLING_2_MINI_MODEL,
   PSIONIC_QWEN4_TEE_MODEL,
   resolveReadyHostedModels
 } from "./projectUiShared.ts"
@@ -719,7 +720,9 @@ export const DashboardPage = Html.component({
     if (!outgoing.some((m) => m.role !== "system")) {
       return subs
     }
-    const isTeeModel = model.selectedModel === PSIONIC_QWEN4_TEE_MODEL
+    const isTeeModel =
+      model.selectedModel === PSIONIC_QWEN4_TEE_MODEL ||
+      model.selectedModel === PSIONIC_INKLING_2_MINI_MODEL
     const filteredDefs = model.githubToolDefinitions.filter((def) => {
       const fn = def["function"]
       const fnName =

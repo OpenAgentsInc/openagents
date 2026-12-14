@@ -6,8 +6,10 @@ import { StatusSnapshotSchema, type StatusSnapshot } from "@openagentsinc/shared
 
 export const PSIONIC_QWEN4_TEE_MODEL = "confidential/psionic-qwen4"
 export const PSIONIC_QWEN4_TPU_MODEL = "psionic-qwen4"
+export const PSIONIC_INKLING_2_MINI_MODEL = "inkling-2-mini"
 
 const QWEN4_LABEL = "Psionic Qwen 4 Abliterated"
+const INKLING_2_MINI_LABEL = "Psionic Inkling 2 Mini"
 
 export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
   {
@@ -25,6 +27,14 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     provider: "Cloud TPU",
     providerIcon: "sparkles",
     badge: "Cloud TPU · 1M"
+  },
+  {
+    id: PSIONIC_INKLING_2_MINI_MODEL,
+    label: INKLING_2_MINI_LABEL,
+    shortLabel: "Inkling 2",
+    provider: "Confidential Cloud",
+    providerIcon: "lock",
+    badge: "Confidential TEE · 32K"
   }
 ]
 
@@ -50,6 +60,15 @@ export const computeReadyHostedModelIds = (snapshot: StatusSnapshot): ReadonlyAr
   )
   if (hasQwen4Tpu) {
     ready.push(PSIONIC_QWEN4_TPU_MODEL)
+  }
+
+  const hasInkling2Mini = onlineDevices.some(
+    (d) =>
+      d.modelFamily === "inkling2_mini" &&
+      (d.plane === 1 || d.privacyTier === "tee")
+  )
+  if (hasInkling2Mini) {
+    ready.push(PSIONIC_INKLING_2_MINI_MODEL)
   }
 
   return ready
