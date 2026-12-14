@@ -38,6 +38,10 @@ TOKEN_SECRET="oa-confidential-qwen4-token"
 DRAIN_TIMEOUT_SEC="90"
 ROUTER_PROPAGATION_SEC="6"
 DRY_RUN="0"
+BIN_NAME=""
+PTXB_NAME=""
+DRAIN_BASENAME=""
+DRAIN_MATCHER=""
 
 usage() {
   cat <<'EOF'
@@ -106,6 +110,20 @@ fi
 
 export CLOUDSDK_CONFIG="${CLOUDSDK_CONFIG:-$HOME/work/.secrets/gcloud-sa-config}"
 
+if [[ -z "$BIN_NAME" ]]; then
+  if [[ "$SERVICE_UNIT" == *inkling* ]]; then
+    BIN_NAME="psionic-inkling-serve"
+    PTXB_NAME="inkling-kernels-cuda.ptxb"
+    DRAIN_BASENAME="inkling-${SERVE_PORT}.drain"
+    DRAIN_MATCHER="draining_inkling_${SERVE_PORT}"
+  else
+    BIN_NAME="psionic-qwen4-serve"
+    PTXB_NAME="qwen4-kernels-cuda.ptxb"
+    DRAIN_BASENAME="qwen4.drain"
+    DRAIN_MATCHER="draining"
+  fi
+fi
+
 if [[ -z "$RELEASE_VERSION" ]]; then
   RELEASE_VERSION="rel-$(date -u +%Y%m%dT%H%M%SZ)"
 fi
@@ -118,14 +136,14 @@ discover_fleet_json() {
 }
 
 if [[ "$DRY_RUN" == "1" ]]; then
-  echo "[deploy-psionic-conf] DRY-RUN release=${RELEASE_VERSION} project=${PROJECT} service=${SERVICE_UNIT} port=${SERVE_PORT}"
+  echo "[deploy-psionic-conf] DRY-RUN release=${RELEASE_VERSION} project=${PROJECT} service=${SERVICE_UNIT} port=${SERVE_PORT} bin=${BIN_NAME}"
   echo "  target=${TARGET_HOST:-<all-running-confidential-replicas>} zone=${TARGET_ZONE:-<auto>}"
   echo "  step 1: verify >= 1 sibling TEE replica returns HTTP 200 on /health (refuse if last healthy replica)"
-  echo "  step 2: ensure zero-reload Caddy @draining file matcher, touch /etc/openagents/qwen4.drain -> HTTP 503, wait ${ROUTER_PROPAGATION_SEC}s + active_slots==0 (timeout ${DRAIN_TIMEOUT_SEC}s)"
-  echo "  step 3: stage candidate into /opt/psionic/releases/${RELEASE_VERSION}/ and atomically flip /mnt/nvme/bin symlinks"
+  echo "  step 2: ensure zero-reload Caddy @${DRAIN_MATCHER} file matcher, touch /etc/openagents/${DRAIN_BASENAME} -> HTTP 503, wait ${ROUTER_PROPAGATION_SEC}s + active_slots==0 (timeout ${DRAIN_TIMEOUT_SEC}s)"
+  echo "  step 3: stage candidate (${BIN_NAME}, ${PTXB_NAME}) into /opt/psionic/releases/${RELEASE_VERSION}/ and atomically flip /mnt/nvme/bin symlinks"
   echo "  step 4: controlled unlock /etc/systemd/system/${SERVICE_UNIT}.d/10-prod-lock.conf -> restart -> restore RefuseManualStop=yes"
   echo "  step 5: verify http://127.0.0.1:${SERVE_PORT}/health == 200 (zdr=true) + streaming /v1/chat/completions smoke test (auto-rollback on failure)"
-  echo "  step 6: rm -f /etc/openagents/qwen4.drain and verify external HTTPS /health == 200 + RefuseManualStop=yes"
+  echo "  step 6: rm -f /etc/openagents/${DRAIN_BASENAME} and verify external HTTPS /health == 200 + RefuseManualStop=yes"
   exit 0
 fi
 
@@ -171,7 +189,10 @@ PY
   fi
 }
 
-mapfile -t POOL_URLS < <(resolve_pool_urls)
+POOL_URLS=()
+while IFS= read -r _u; do
+  [[ -n "$_u" ]] && POOL_URLS+=("$_u")
+done < <(resolve_pool_urls)
 
 resolve_host_meta() {
   local host="$1"
@@ -268,27 +289,27 @@ roll_single_host() {
 
   # Upload candidate artifacts if local paths were supplied.
   local remote_stage_dir="/tmp/oa-deploy-stage-${RELEASE_VERSION}"
-  gcloud compute ssh "$host" --project="$PROJECT" --zone="$zone" \
+  gcloud compute ssh "$host" --project="$PROJECT" --zone="$zone" --tunnel-through-iap \
     --ssh-flag="-o StrictHostKeyChecking=no" \
     --command="rm -rf ${remote_stage_dir} && mkdir -p ${remote_stage_dir}" </dev/null
 
   local has_uploaded_bin="0"
   local has_uploaded_ptxb="0"
   if [[ -n "$LOCAL_BINARY" ]]; then
-    echo "[deploy-psionic-conf] Uploading candidate binary ${LOCAL_BINARY} -> ${host}:${remote_stage_dir}/psionic-qwen4-serve"
-    gcloud compute scp "$LOCAL_BINARY" "${host}:${remote_stage_dir}/psionic-qwen4-serve" \
-      --project="$PROJECT" --zone="$zone" --quiet
+    echo "[deploy-psionic-conf] Uploading candidate binary ${LOCAL_BINARY} -> ${host}:${remote_stage_dir}/${BIN_NAME}"
+    gcloud compute scp "$LOCAL_BINARY" "${host}:${remote_stage_dir}/${BIN_NAME}" \
+      --project="$PROJECT" --zone="$zone" --tunnel-through-iap --quiet
     has_uploaded_bin="1"
   fi
   if [[ -n "$LOCAL_KERNELS" ]]; then
-    echo "[deploy-psionic-conf] Uploading candidate kernels ${LOCAL_KERNELS} -> ${host}:${remote_stage_dir}/qwen4-kernels-cuda.ptxb"
-    gcloud compute scp "$LOCAL_KERNELS" "${host}:${remote_stage_dir}/qwen4-kernels-cuda.ptxb" \
-      --project="$PROJECT" --zone="$zone" --quiet
+    echo "[deploy-psionic-conf] Uploading candidate kernels ${LOCAL_KERNELS} -> ${host}:${remote_stage_dir}/${PTXB_NAME}"
+    gcloud compute scp "$LOCAL_KERNELS" "${host}:${remote_stage_dir}/${PTXB_NAME}" \
+      --project="$PROJECT" --zone="$zone" --tunnel-through-iap --quiet
     has_uploaded_ptxb="1"
   fi
 
   # Steps 2..6 run atomically on the target VM with an EXIT trap guaranteeing 10-prod-lock.conf restoration & undrain on rollback.
-  gcloud compute ssh "$host" --project="$PROJECT" --zone="$zone" \
+  gcloud compute ssh "$host" --project="$PROJECT" --zone="$zone" --tunnel-through-iap \
     --ssh-flag="-o StrictHostKeyChecking=no" \
     --ssh-flag="-o ServerAliveInterval=15" \
     --command="sudo env \
@@ -296,6 +317,10 @@ roll_single_host() {
       OA_SERVICE_UNIT='${SERVICE_UNIT}' \
       OA_SERVE_PORT='${SERVE_PORT}' \
       OA_SMOKE_MODEL='${SMOKE_MODEL}' \
+      OA_BIN_NAME='${BIN_NAME}' \
+      OA_PTXB_NAME='${PTXB_NAME}' \
+      OA_DRAIN_BASENAME='${DRAIN_BASENAME}' \
+      OA_DRAIN_MATCHER='${DRAIN_MATCHER}' \
       OA_STAGE_DIR='${remote_stage_dir}' \
       OA_HAS_BIN='${has_uploaded_bin}' \
       OA_HAS_PTXB='${has_uploaded_ptxb}' \
@@ -308,11 +333,11 @@ set -euo pipefail
 LOCK_DIR="/etc/systemd/system/${OA_SERVICE_UNIT}.d"
 LOCK_FILE="${LOCK_DIR}/10-prod-lock.conf"
 DRAIN_DIR="/etc/openagents"
-DRAIN_FILE="${DRAIN_DIR}/qwen4.drain"
+DRAIN_FILE="${DRAIN_DIR}/${OA_DRAIN_BASENAME}"
 REL_ROOT="/opt/psionic/releases"
 NEW_REL_DIR="${REL_ROOT}/${OA_DEPLOY_VERSION}"
-BIN_LINK="/mnt/nvme/bin/psionic-qwen4-serve"
-PTXB_LINK="/mnt/nvme/bin/qwen4-kernels-cuda.ptxb"
+BIN_LINK="/mnt/nvme/bin/${OA_BIN_NAME}"
+PTXB_LINK="/mnt/nvme/bin/${OA_PTXB_NAME}"
 
 restore_lock() {
   mkdir -p "$LOCK_DIR"
@@ -343,26 +368,26 @@ trap cleanup_on_exit EXIT
 mkdir -p "$DRAIN_DIR" "$REL_ROOT"
 chmod 0755 "$DRAIN_DIR"
 
-# 2a. Ensure Caddyfile has zero-reload @draining file matcher on primary Qwen4 site block.
-if ! grep -q 'qwen4\.drain' /etc/caddy/Caddyfile; then
-  echo "[remote] Installing zero-reload @draining matcher into /etc/caddy/Caddyfile..."
-  python3 - "${OA_DASH_HOST}" "${OA_SERVE_PORT}" <<'PY'
+# 2a. Ensure Caddyfile has zero-reload @draining file matcher on target site block (if proxied by Caddy).
+if grep -q "reverse_proxy 127\.0\.0\.1:${OA_SERVE_PORT} " /etc/caddy/Caddyfile && ! grep -qF "${OA_DRAIN_BASENAME}" /etc/caddy/Caddyfile; then
+  echo "[remote] Installing zero-reload @${OA_DRAIN_MATCHER} matcher into /etc/caddy/Caddyfile..."
+  python3 - "${OA_DASH_HOST}" "${OA_SERVE_PORT}" "${OA_DRAIN_BASENAME}" "${OA_DRAIN_MATCHER}" <<'PY'
 import pathlib, shutil, sys
-dash_host, port = sys.argv[1], sys.argv[2]
+dash_host, port, drain_name, matcher = sys.argv[1], sys.argv[2], sys.argv[3], sys.argv[4]
 p = pathlib.Path("/etc/caddy/Caddyfile")
 src = p.read_text(encoding="utf-8")
 needle = f"reverse_proxy 127.0.0.1:{port} {{"
-drain_block = """@draining {
+drain_block = f"""@{matcher} {{
 \t\t\tpath /health /v1/chat/completions /v1/completions
-\t\t\tfile {
+\t\t\tfile {{
 \t\t\t\troot /etc/openagents
-\t\t\t\ttry_files qwen4.drain
-\t\t\t}
-\t\t}
-\t\thandle @draining {
+\t\t\t\ttry_files {drain_name}
+\t\t\t}}
+\t\t}}
+\t\thandle @{matcher} {{
 \t\t\theader Content-Type "application/json"
-\t\t\trespond `{"status":"draining","code":"draining"}` 503
-\t\t}
+\t\t\trespond `{{"status":"draining","code":"draining"}}` 503
+\t\t}}
 \t\t""" + needle
 if needle not in src:
     raise SystemExit(f"Could not find '{needle}' in /etc/caddy/Caddyfile")
@@ -430,28 +455,28 @@ CUR_PTXB_REAL="$(readlink -f "$PTXB_LINK")"
 if [[ ! -L "$BIN_LINK" || ! -L "$PTXB_LINK" ]]; then
   BASE_DIR="${REL_ROOT}/baseline-initial"
   mkdir -p "$BASE_DIR"
-  [[ ! -f "${BASE_DIR}/psionic-qwen4-serve" ]] && cp -f "$CUR_BIN_REAL" "${BASE_DIR}/psionic-qwen4-serve"
-  [[ ! -f "${BASE_DIR}/qwen4-kernels-cuda.ptxb" ]] && cp -f "$CUR_PTXB_REAL" "${BASE_DIR}/qwen4-kernels-cuda.ptxb"
-  chmod 0755 "${BASE_DIR}/psionic-qwen4-serve"
-  chmod 0644 "${BASE_DIR}/qwen4-kernels-cuda.ptxb"
-  CUR_BIN_REAL="${BASE_DIR}/psionic-qwen4-serve"
-  CUR_PTXB_REAL="${BASE_DIR}/qwen4-kernels-cuda.ptxb"
+  [[ ! -f "${BASE_DIR}/${OA_BIN_NAME}" ]] && cp -f "$CUR_BIN_REAL" "${BASE_DIR}/${OA_BIN_NAME}"
+  [[ ! -f "${BASE_DIR}/${OA_PTXB_NAME}" ]] && cp -f "$CUR_PTXB_REAL" "${BASE_DIR}/${OA_PTXB_NAME}"
+  chmod 0755 "${BASE_DIR}/${OA_BIN_NAME}"
+  chmod 0644 "${BASE_DIR}/${OA_PTXB_NAME}"
+  CUR_BIN_REAL="${BASE_DIR}/${OA_BIN_NAME}"
+  CUR_PTXB_REAL="${BASE_DIR}/${OA_PTXB_NAME}"
 fi
 
 mkdir -p "$NEW_REL_DIR"
 if [[ "$OA_HAS_BIN" == "1" ]]; then
-  install -m 0755 "${OA_STAGE_DIR}/psionic-qwen4-serve" "${NEW_REL_DIR}/psionic-qwen4-serve"
+  install -m 0755 "${OA_STAGE_DIR}/${OA_BIN_NAME}" "${NEW_REL_DIR}/${OA_BIN_NAME}"
 else
-  install -m 0755 "$CUR_BIN_REAL" "${NEW_REL_DIR}/psionic-qwen4-serve"
+  install -m 0755 "$CUR_BIN_REAL" "${NEW_REL_DIR}/${OA_BIN_NAME}"
 fi
 
 if [[ "$OA_HAS_PTXB" == "1" ]]; then
-  install -m 0644 "${OA_STAGE_DIR}/qwen4-kernels-cuda.ptxb" "${NEW_REL_DIR}/qwen4-kernels-cuda.ptxb"
+  install -m 0644 "${OA_STAGE_DIR}/${OA_PTXB_NAME}" "${NEW_REL_DIR}/${OA_PTXB_NAME}"
 else
-  install -m 0644 "$CUR_PTXB_REAL" "${NEW_REL_DIR}/qwen4-kernels-cuda.ptxb"
+  install -m 0644 "$CUR_PTXB_REAL" "${NEW_REL_DIR}/${OA_PTXB_NAME}"
 fi
 
-(cd "$NEW_REL_DIR" && sha256sum psionic-qwen4-serve qwen4-kernels-cuda.ptxb > SHA256SUMS)
+(cd "$NEW_REL_DIR" && sha256sum "${OA_BIN_NAME}" "${OA_PTXB_NAME}" > SHA256SUMS)
 echo "[remote] Staged versioned release ${NEW_REL_DIR}:"
 cat "${NEW_REL_DIR}/SHA256SUMS"
 
@@ -572,7 +597,7 @@ print(
 PY
 }
 
-atomic_flip_links "${NEW_REL_DIR}/psionic-qwen4-serve" "${NEW_REL_DIR}/qwen4-kernels-cuda.ptxb"
+atomic_flip_links "${NEW_REL_DIR}/${OA_BIN_NAME}" "${NEW_REL_DIR}/${OA_PTXB_NAME}"
 echo "[remote] Performing controlled unlock -> restart ${OA_SERVICE_UNIT} -> re-lock..."
 controlled_restart
 
@@ -612,7 +637,10 @@ REMOTEEOF
 }
 
 if [[ "$ROLL_ALL" == "1" ]]; then
-  mapfile -t ALL_HOSTS < <(python3 - "$FLEET_JSON" <<'PY'
+  ALL_HOSTS=()
+  while IFS= read -r _h; do
+    [[ -n "$_h" ]] && ALL_HOSTS+=("$_h")
+  done < <(python3 - "$FLEET_JSON" <<'PY'
 import json, sys
 for it in sorted(json.loads(sys.argv[1]), key=lambda x: x["name"]):
     print(it["name"])
