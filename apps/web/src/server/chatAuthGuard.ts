@@ -84,6 +84,7 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
     pathname === "/mcp" ||
     pathname.startsWith("/mcp/") ||
     pathname.startsWith("/update/") ||
+    pathname.startsWith("/sites/") ||
     pathname.startsWith("/api/") ||
     pathname.startsWith("/v1/") ||
     pathname.startsWith("/assets/") ||
