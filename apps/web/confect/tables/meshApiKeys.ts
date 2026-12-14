@@ -11,6 +11,9 @@ export default Table.make(() =>
   Schema.Struct({
     keyId: Schema.String,
     accountId: Schema.String,
+    teamId: Schema.optional(Schema.NullOr(Schema.String)),
+    workspaceName: Schema.optional(Schema.String),
+    createdByName: Schema.optional(Schema.String),
     label: Schema.String,
     prefix: Schema.String,
     keyHashSha256: Schema.String,
@@ -34,6 +37,7 @@ export default Table.make(() =>
     promptCacheMode: Schema.optional(
       Schema.Literals(["passthrough", "on", "off", "require"]),
     ),
+    expiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
     createdAtMs: Schema.Number,
     lastUsedAtMs: Schema.NullOr(Schema.Number),
     revokedAtMs: Schema.NullOr(Schema.Number),

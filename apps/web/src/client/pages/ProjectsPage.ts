@@ -117,7 +117,9 @@ const ProjectsPageMessage = UiSchema.TaggedEnum({
   Noop: {},
   ToggledSidebar: {},
   OpenedCommandPalette: {},
-  SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
+  SelectedNav: {
+    nav: Schema.Literals(["home", "projects", "playground", "api-keys", "usage", "billing"])
+  },
   StartedNewChat: {},
   PickedTeam: { teamId: Schema.NullOr(Schema.String) },
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
@@ -245,10 +247,22 @@ export const ProjectsPage = Html.component({
     ToggledSidebar: ($) =>
       $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(ProjectsPageEmit.ToggledSidebar()),
     OpenedCommandPalette: ($) => $.emit(ProjectsPageEmit.OpenedCommandPalette()),
-    SelectedNav: ($, { nav }) =>
-      nav === "home"
-        ? $.run(Command.map(Router.push(AppRoute, AppRoute.Home()), () => Component.noop))
-        : $.evolve({ refreshNonce: ++nextProjectsRefreshToken }),
+    SelectedNav: ($, { nav }) => {
+      if (nav === "projects") {
+        return $.evolve({ refreshNonce: ++nextProjectsRefreshToken })
+      }
+      const target =
+        nav === "home"
+          ? AppRoute.Home()
+          : nav === "playground"
+            ? AppRoute.Playground()
+            : nav === "api-keys"
+              ? AppRoute.SettingsApiKeys()
+              : nav === "usage"
+                ? AppRoute.SettingsUsage()
+                : AppRoute.SettingsBilling()
+      return $.run(Command.map(Router.push(AppRoute, target), () => Component.noop))
+    },
     StartedNewChat: ($) =>
       $.run(Command.map(Router.push(AppRoute, AppRoute.Home()), () => Component.noop)),
     PickedTeam: ($, { teamId }) =>

@@ -206,6 +206,9 @@ export default GroupSpec.make()
       args: () => ({
         keyId: Schema.String,
         accountId: Schema.String,
+        teamId: Schema.optional(Schema.NullOr(Schema.String)),
+        workspaceName: Schema.optional(Schema.String),
+        createdByName: Schema.optional(Schema.String),
         label: Schema.String,
         prefix: Schema.String,
         keyHashSha256: Schema.String,
@@ -213,6 +216,7 @@ export default GroupSpec.make()
         scopes: Schema.Array(MeshApiKeyScopeSchema),
         whiteLabel: Schema.optional(Schema.Boolean),
         promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
+        expiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
         createdAtMs: Schema.Number,
         rotateKeyId: Schema.optional(Schema.String),
       }),
@@ -235,6 +239,7 @@ export default GroupSpec.make()
         minTier: Schema.optional(MeshPrivacyTierSchema),
         whiteLabel: Schema.optional(Schema.Boolean),
         promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
+        expiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
       }),
       returns: () =>
         Schema.Struct({

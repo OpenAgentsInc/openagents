@@ -49,6 +49,7 @@ export const TeamSummaryResult = Schema.Struct({
   defaultModel: Schema.NullOr(Schema.String),
   defaultEnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
   allowGuestAccess: Schema.Boolean,
+  settings: Schema.optional(TeamSettingsSchema),
   createdAtMs: Schema.Number,
   updatedAtMs: Schema.Number,
 });

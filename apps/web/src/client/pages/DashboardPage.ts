@@ -9,6 +9,7 @@ import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { filterSidebarConversations } from "@openagentsinc/shared/workspace-flags.ts"
 import {
+  ConsoleHomeQuickstart,
   CopyButton,
   ExecutionRail,
   Icon,
@@ -35,7 +36,8 @@ import {
   AccountBalancesQuery,
   ConversationsStreamQuery,
   ProjectsQuery,
-  TeamsQuery
+  TeamsQuery,
+  UsageSummaryQuery
 } from "../queries/WorkspaceQueries.ts"
 
 import {
@@ -247,14 +249,10 @@ const buildOutgoingMessages = (
   }
 ): ReadonlyArray<PlaygroundChatMessage> => {
   const out: Array<PlaygroundChatMessage> = []
-  const githubContext =
-    githubOpts.connected && githubOpts.toolNames.length > 0
-      ? `GitHub Connector: connected${githubOpts.login ? ` as @${githubOpts.login}` : ""}. Live GitHub tools (${githubOpts.toolNames.join(", ")}) are enabled in this conversation. Call the appropriate github_* tool whenever the user asks about their GitHub connection, repositories, files, folders, issues, pull requests, or code.`
-      : undefined
   out.push({
     role: "system",
     content: buildOpenAgentsModelSystemPrompt(selectedModel, {
-      extraContext: githubContext
+      githubTools: githubOpts
     })
   })
   for (const turn of messages) {
@@ -507,9 +505,18 @@ export const DashboardPageProps = Schema.Struct({
   githubLogin: Schema.optional(Schema.NullOr(Schema.String))
 })
 
+const DashboardNavSchema = Schema.Literals([
+  "home",
+  "projects",
+  "playground",
+  "api-keys",
+  "usage",
+  "billing"
+])
+
 const DashboardModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
-  activeNav: Schema.Literals(["home", "projects"]),
+  activeNav: DashboardNavSchema,
   localTeamId: Schema.NullOr(Schema.String),
   localTeamTouched: Schema.Boolean,
   messages: Schema.Array(DashboardTurnSchema),
@@ -534,7 +541,7 @@ const DashboardMessage = UiSchema.TaggedEnum({
   Noop: {},
   ToggledSidebar: {},
   OpenedCommandPalette: {},
-  SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
+  SelectedNav: { nav: DashboardNavSchema },
   SelectedConversation: { id: Schema.String },
   ToggledInboxShelf: { shelf: Schema.String },
   ToggledInboxPin: { id: Schema.String, pinned: Schema.Boolean },
@@ -676,6 +683,16 @@ export const DashboardPage = Html.component({
           : (props.activeTeamId ?? null)
         return activeTeam !== null ? { refresh: model.balanceRefresh, teamId: null } : undefined
       }
+    },
+    usage: {
+      query: UsageSummaryQuery,
+      args: ({ model, props }) =>
+        props.signedIn === true
+          ? {
+              refresh: model.balanceRefresh,
+              teamId: model.localTeamTouched ? model.localTeamId : (props.activeTeamId ?? null)
+            }
+          : undefined
     }
   }
 }).make({
@@ -889,15 +906,27 @@ export const DashboardPage = Html.component({
         () => DashboardMessage.RefreshedSidebar()
       ),
     RefreshedSidebar: ($) => $.evolve({ sidebarRefresh: $.model.sidebarRefresh + 1 }),
-    SelectedNav: ($, { nav }) =>
-      nav === "home"
-        ? $.evolve({
-            activeNav: nav,
-            messages: [],
-            streaming: false,
-            activeAssistantId: null
-          }).run(FocusDashboardComposerCommand.make({}))
-        : $.run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
+    SelectedNav: ($, { nav }) => {
+      if (nav === "home") {
+        return $.evolve({
+          activeNav: nav,
+          messages: [],
+          streaming: false,
+          activeAssistantId: null
+        }).run(FocusDashboardComposerCommand.make({}))
+      }
+      const target =
+        nav === "playground"
+          ? AppRoute.Playground()
+          : nav === "api-keys"
+            ? AppRoute.SettingsApiKeys()
+            : nav === "usage"
+              ? AppRoute.SettingsUsage()
+              : nav === "billing"
+                ? AppRoute.SettingsBilling()
+                : AppRoute.Projects()
+      return $.run(Command.map(Router.push(AppRoute, target), () => Component.noop))
+    },
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
         DashboardEmit.SelectedTeam({ teamId })
@@ -1159,14 +1188,15 @@ export const DashboardPage = Html.component({
     const personalBalance = AsyncResult.isSuccess(h.queries.personalBalance)
       ? h.queries.personalBalance.value.balance
       : null
+    const usage = AsyncResult.isSuccess(h.queries.usage) ? h.queries.usage.value : null
     const { creditsMicros: teamOrActiveCreditsMicros } = resolveEffectiveCredits({
       accountBalance: balance,
-      usageSummary: null,
+      usageSummary: usage,
       nowMs: Date.now()
     })
     const { creditsMicros: personalCreditsMicros } = resolveEffectiveCredits({
       accountBalance: personalBalance,
-      usageSummary: null,
+      usageSummary: activeTeamId === null ? usage : null,
       nowMs: Date.now()
     })
     const effectiveCreditsMicros =
@@ -1464,6 +1494,16 @@ export const DashboardPage = Html.component({
           })
         : undefined
 
+    const welcomeFooter =
+      model.messages.length === 0
+        ? ConsoleHomeQuickstart(h, {
+            planLabel: effectiveCreditsMicros > 0 || activeTeamId !== null ? "Pro" : "Free / Local",
+            creditsMicros: effectiveCreditsMicros,
+            todayTokens: usage?.todayTokens ?? 0,
+            todayUsdMicros: usage?.todayUsdMicros ?? 0
+          })
+        : undefined
+
     return WorkspaceDashboard(h, {
       layout: "welcome",
       greetingLead: "Welcome",
@@ -1475,6 +1515,7 @@ export const DashboardPage = Html.component({
       queueItems: [],
       projects: [],
       ...(sidebarBody !== undefined ? { sidebarBody } : {}),
+      ...(welcomeFooter !== undefined ? { welcomeFooter } : {}),
       creditsLabel: resolvedCreditsLabel,
       teamSwitcher,
       thread,

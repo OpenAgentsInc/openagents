@@ -861,10 +861,25 @@ export const LibraryCommentSchema = Schema.Struct({
 });
 export type LibraryComment = typeof LibraryCommentSchema.Type;
 
+export const BillingAddressSchema = Schema.Struct({
+  line1: Schema.String,
+  line2: Schema.optional(Schema.String),
+  city: Schema.String,
+  state: Schema.optional(Schema.String),
+  postalCode: Schema.String,
+  country: Schema.String,
+});
+export type BillingAddress = typeof BillingAddressSchema.Type;
+
 export const TeamSettingsSchema = Schema.Struct({
   defaultModel: Schema.optional(Schema.String),
   defaultEnvironmentId: Schema.optional(Schema.String),
   allowGuestAccess: Schema.optional(Schema.Boolean),
+  billingEmail: Schema.optional(Schema.NullOr(Schema.String)),
+  billingAddress: Schema.optional(Schema.NullOr(BillingAddressSchema)),
+  monthlyBudgetUsdMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  stripeCustomerId: Schema.optional(Schema.String),
+  zdrPreferred: Schema.optional(Schema.Boolean),
 });
 export type TeamSettings = typeof TeamSettingsSchema.Type;
 

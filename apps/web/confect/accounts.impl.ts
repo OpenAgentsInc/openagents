@@ -1331,6 +1331,103 @@ const upsertReferralStatsInternal = FunctionImpl.make(
     }),
 );
 
+const getAccountProfileInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "getAccountProfileInternal",
+  ({ accountId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const found = yield* reader
+        .table("accounts")
+        .index("by_accountId", (q) => q.eq("accountId", accountId))
+        .first()
+        .pipe(Effect.orDie);
+      return Option.getOrNull(found);
+    }),
+);
+
+const updateAccountBillingAndPrivacyInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "updateAccountBillingAndPrivacyInternal",
+  ({
+    accountId,
+    email,
+    displayName,
+    billingEmail,
+    billingAddress,
+    stripeCustomerId,
+    monthlyBudgetUsdMicros,
+    zdrPreferred,
+    encryptionTier,
+    offlineSyncPreference,
+    promptCacheMode,
+    updatedMs,
+  }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const now = updatedMs ?? Date.now();
+
+      const existing = yield* reader
+        .table("accounts")
+        .index("by_accountId", (q) => q.eq("accountId", accountId))
+        .first()
+        .pipe(Effect.orDie);
+
+      const patch = {
+        ...(email !== undefined ? { email } : {}),
+        ...(displayName !== undefined ? { displayName } : {}),
+        ...(billingEmail !== undefined ? { billingEmail } : {}),
+        ...(billingAddress !== undefined ? { billingAddress } : {}),
+        ...(stripeCustomerId !== undefined ? { stripeCustomerId } : {}),
+        ...(monthlyBudgetUsdMicros !== undefined ? { monthlyBudgetUsdMicros } : {}),
+        ...(zdrPreferred !== undefined ? { zdrPreferred } : {}),
+        ...(encryptionTier !== undefined ? { encryptionTier } : {}),
+        ...(offlineSyncPreference !== undefined ? { offlineSyncPreference } : {}),
+        ...(promptCacheMode !== undefined ? { promptCacheMode } : {}),
+        updatedMs: now,
+      };
+
+      if (Option.isSome(existing)) {
+        yield* writer
+          .table("accounts")
+          .patch(existing.value._id, patch)
+          .pipe(Effect.orDie);
+        return yield* reader
+          .table("accounts")
+          .get(existing.value._id)
+          .pipe(Effect.orDie);
+      }
+
+      const id = yield* writer
+        .table("accounts")
+        .insert({
+          accountId,
+          ...patch,
+        })
+        .pipe(Effect.orDie);
+      return yield* reader.table("accounts").get(id).pipe(Effect.orDie);
+    }),
+);
+
+const listCreditGrantsInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "listCreditGrantsInternal",
+  ({ accountId }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const rows = yield* reader
+        .table("creditGrants")
+        .index("by_accountId", (q) => q.eq("accountId", accountId))
+        .collect()
+        .pipe(Effect.orDie);
+      return [...rows].sort((a, b) => b.grantedAtMs - a.grantedAtMs);
+    }),
+);
+
 export default GroupImpl.make(schema, accountsSpec)
   .pipe(
     Layer.provide(me),
@@ -1359,6 +1456,9 @@ export default GroupImpl.make(schema, accountsSpec)
     Layer.provide(revokeSessionInternal),
     Layer.provide(upsertBalanceInternal),
     Layer.provide(upsertReferralStatsInternal),
+    Layer.provide(getAccountProfileInternal),
+    Layer.provide(updateAccountBillingAndPrivacyInternal),
+    Layer.provide(listCreditGrantsInternal),
     Layer.provide(RequireAccount),
     GroupImpl.finalize,
   );

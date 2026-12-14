@@ -8,9 +8,27 @@ import {
   USD_CREDIT_TOPUP_PRESETS_USD,
   USD_MICROS_PER_DOLLAR
 } from "@openagentsinc/shared/mode.ts"
-import { resolveBillingAccountId, teamCreditAccountId } from "@openagentsinc/shared/credits.ts"
+import {
+  formatBillingHistoryCsv,
+  formatBillingModelLabel,
+  formatPlanLabel,
+  grantTypeToBillingLabel,
+  RedeemCodeRequestSchema,
+  resolveRateLimitsForPlan,
+  UpdateBillingProfileRequestSchema,
+  type BillingHistoryRow,
+  type BillingProfileResponse,
+  type CreditGrantHistoryItem,
+  type PaymentMethodSummary
+} from "@openagentsinc/shared/billing.ts"
+import {
+  evaluateStarterGrant,
+  resolveBillingAccountId,
+  teamCreditAccountId
+} from "@openagentsinc/shared/credits.ts"
 import { Auth, AuthError } from "../Auth.ts"
 import { CreditLedgerService } from "../CreditLedgerService.ts"
+import { GatewayV1Service } from "../GatewayV1Service.ts"
 import { TeamProjectStore } from "../TeamProjectStore.ts"
 import { effectFetchText } from "../http/effectHttp.ts"
 import { declareRoute, type DeclaredRouteSpec } from "./routeAuth.ts"
@@ -58,10 +76,50 @@ const ROUTE_STRIPE_WEBHOOK: DeclaredRouteSpec = {
   summary: "Verify HMAC-SHA256 Stripe-Signature webhook and idempotently grant purchased USD credits to creditLedger"
 }
 
+const ROUTE_GET_BILLING_PROFILE: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/billing/profile",
+  authScope: "authenticated",
+  summary: "Fetch consolidated USD credit balance, plan, auto-recharge, billing email/address, payment method, rate limits, and history"
+}
+
+const ROUTE_PATCH_BILLING_PROFILE: DeclaredRouteSpec = {
+  method: "PATCH",
+  path: "/api/billing/profile",
+  authScope: "authenticated",
+  summary: "Update account or workspace billing email, billing address, spend cap, display name, and privacy defaults"
+}
+
+const ROUTE_BILLING_PORTAL: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/billing/portal",
+  authScope: "authenticated",
+  summary: "Create a Stripe Customer Billing Portal session to manage payment methods and invoices"
+}
+
+const ROUTE_BILLING_HISTORY: DeclaredRouteSpec = {
+  method: "GET",
+  path: "/api/billing/history",
+  authScope: "authenticated",
+  summary: "List billing history (credit grants and usage debits) as JSON or CSV export"
+}
+
+const ROUTE_REDEEM_CREDITS: DeclaredRouteSpec = {
+  method: "POST",
+  path: "/api/credits/redeem",
+  authScope: "authenticated",
+  summary: "Validate and idempotently redeem a promotional USD credit code"
+}
+
 export const STRIPE_CREDITS_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
   ROUTE_GET_MODE,
   ROUTE_CREATE_CHECKOUT,
-  ROUTE_STRIPE_WEBHOOK
+  ROUTE_STRIPE_WEBHOOK,
+  ROUTE_GET_BILLING_PROFILE,
+  ROUTE_PATCH_BILLING_PROFILE,
+  ROUTE_BILLING_PORTAL,
+  ROUTE_BILLING_HISTORY,
+  ROUTE_REDEEM_CREDITS
 ]
 
 const CheckoutBodySchema = Schema.Struct({
@@ -164,6 +222,7 @@ export function buildStripeCheckoutFormBody(input: {
   readonly teamId?: string | undefined
   readonly actorAccountId?: string | undefined
   readonly email?: string | undefined
+  readonly stripeCustomerId?: string | undefined
   readonly amountUsd: number
   readonly successUrl: string
   readonly cancelUrl: string
@@ -179,8 +238,13 @@ export function buildStripeCheckoutFormBody(input: {
   params.set("success_url", input.successUrl)
   params.set("cancel_url", input.cancelUrl)
   params.set("client_reference_id", billingAccountId)
-  if (input.email && input.email.trim().length > 0) {
-    params.set("customer_email", input.email.trim())
+  if (input.stripeCustomerId && input.stripeCustomerId.trim().length > 0) {
+    params.set("customer", input.stripeCustomerId.trim())
+  } else {
+    params.set("customer_creation", "always")
+    if (input.email && input.email.trim().length > 0) {
+      params.set("customer_email", input.email.trim())
+    }
   }
   const presetPriceId = input.catalog?.presetPriceIds?.[cleanUsd]?.trim()
   const catalogProductId = input.catalog?.productId?.trim()
@@ -239,15 +303,332 @@ function resolveSafeRedirectUrl(
   return `${origin}${defaultPath}`
 }
 
+const PromoCodeEntrySchema = Schema.Struct({
+  code: Schema.String,
+  amountUsd: Schema.Number,
+  expiryDays: Schema.optional(Schema.Number),
+  label: Schema.optional(Schema.String)
+})
+
+const PromoCodeCatalogSchema = Schema.fromJsonString(Schema.Array(PromoCodeEntrySchema))
+
+const parsePromoCodesFromEnv = (raw: string): ReadonlyArray<typeof PromoCodeEntrySchema.Type> => {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return []
+  const decoded = Schema.decodeUnknownOption(PromoCodeCatalogSchema)(trimmed)
+  return decoded._tag === "Some" ? decoded.value : []
+}
+
+const fetchStripeCustomerDefaultCard = (
+  stripeSecretKey: string,
+  customerId: string
+): Effect.Effect<PaymentMethodSummary | null> =>
+  Effect.gen(function*() {
+    const cleanKey = stripeSecretKey.trim()
+    const cleanCust = customerId.trim()
+    if (cleanKey.length === 0 || cleanCust.length === 0) return null
+    const resp = yield* effectFetchText(
+      `https://api.stripe.com/v1/customers/${encodeURIComponent(cleanCust)}/payment_methods?type=card&limit=1`,
+      {
+        method: "GET",
+        headers: { authorization: `Bearer ${cleanKey}` }
+      }
+    ).pipe(Effect.orElseSucceed(() => null))
+    if (!resp || !resp.ok) return null
+    const CardListSchema = Schema.fromJsonString(
+      Schema.Struct({
+        data: Schema.optional(
+          Schema.Array(
+            Schema.Struct({
+              card: Schema.optional(
+                Schema.Struct({
+                  brand: Schema.optional(Schema.String),
+                  last4: Schema.optional(Schema.String),
+                  exp_month: Schema.optional(Schema.Number),
+                  exp_year: Schema.optional(Schema.Number)
+                })
+              )
+            })
+          )
+        )
+      })
+    )
+    const parsed = yield* Schema.decodeUnknownEffect(CardListSchema)(resp.text).pipe(
+      Effect.orElseSucceed(() => null)
+    )
+    const card = parsed?.data?.[0]?.card
+    if (!card?.last4 || !card.exp_month || !card.exp_year) return null
+    const rawBrand = (card.brand ?? "Card").trim()
+    const brand = rawBrand.length > 0 ? rawBrand[0]!.toUpperCase() + rawBrand.slice(1) : "Card"
+    return {
+      brand,
+      last4: card.last4,
+      expMonth: card.exp_month,
+      expYear: card.exp_year
+    }
+  })
+
+const buildBillingHistoryRows = (input: {
+  readonly grants: ReadonlyArray<CreditGrantHistoryItem>
+  readonly ledgerEntries: ReadonlyArray<{
+    readonly entryId: string
+    readonly kind: "grant" | "debit"
+    readonly amountMicros: number
+    readonly reason: string
+    readonly model: string | null
+    readonly grantId: string | null
+    readonly createdAtMs: number
+  }>
+}): Array<BillingHistoryRow> => {
+  const rows: Array<BillingHistoryRow> = []
+  const seenGrantIds = new Set<string>()
+  for (const grant of input.grants) {
+    seenGrantIds.add(grant.grantId)
+    rows.push({
+      id: `grant:${grant.grantId}`,
+      kind: "grant",
+      typeLabel: grantTypeToBillingLabel(grant.grantType),
+      amountUsdMicros: grant.initialMicros,
+      remainingUsdMicros: grant.activeMicros,
+      expiresAtMs: grant.expiresAtMs > 0 ? grant.expiresAtMs : null,
+      createdAtMs: grant.grantedAtMs,
+      status: grant.expired ? "expired" : grant.grantType === "stripe_topup" ? "paid" : "active",
+      reason: grantTypeToBillingLabel(grant.grantType),
+      model: null
+    })
+  }
+  for (const entry of input.ledgerEntries) {
+    if (entry.kind === "grant" && entry.grantId && seenGrantIds.has(entry.grantId)) {
+      continue
+    }
+    rows.push({
+      id: entry.entryId,
+      kind: entry.kind,
+      typeLabel: entry.kind === "grant" ? "Credit grant" : "Usage invoice",
+      amountUsdMicros: entry.amountMicros,
+      remainingUsdMicros: null,
+      expiresAtMs: null,
+      createdAtMs: entry.createdAtMs,
+      status: entry.kind === "grant" ? "paid" : "settled",
+      reason: entry.reason,
+      model: entry.model
+    })
+  }
+  rows.sort((a, b) => b.createdAtMs - a.createdAtMs)
+  return rows
+}
+
 export const StripeCreditsRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const auth = yield* Auth
     const creditLedger = yield* CreditLedgerService
+    const gatewayOpt = yield* Effect.serviceOption(GatewayV1Service)
+    const gateway = gatewayOpt._tag === "Some" ? gatewayOpt.value : null
     const teamProjectStoreOpt = yield* Effect.serviceOption(TeamProjectStore)
     const teamProjectStore = teamProjectStoreOpt._tag === "Some" ? teamProjectStoreOpt.value : null
 
     const authenticate = (req: HttpServerRequest.HttpServerRequest) =>
       auth.resolveHeaders(req.headers, req.method)
+
+    const resolveBillingContext = (
+      principal: { readonly accountId: string; readonly email?: string | undefined; readonly label: string },
+      rawTeamId: string
+    ) =>
+      Effect.gen(function*() {
+        const cleanTeam = rawTeamId.trim()
+        if (cleanTeam.length === 0) {
+          return {
+            ok: true as const,
+            scope: "personal" as const,
+            teamId: null as string | null,
+            teamName: null as string | null,
+            teamDetails: null,
+            billingAccountId: principal.accountId
+          }
+        }
+        if (teamProjectStore !== null) {
+          const details = yield* teamProjectStore
+            .getTeam(principal.accountId, cleanTeam)
+            .pipe(Effect.orElseSucceed(() => null))
+          if (details === null) {
+            return {
+              ok: false as const,
+              status: 403,
+              error: `You do not have access to team ${cleanTeam}.`
+            }
+          }
+          return {
+            ok: true as const,
+            scope: "team" as const,
+            teamId: details.team.id,
+            teamName: details.team.name,
+            teamDetails: details,
+            billingAccountId: teamCreditAccountId(details.team.id)
+          }
+        }
+        return {
+          ok: true as const,
+          scope: "team" as const,
+          teamId: cleanTeam,
+          teamName: null as string | null,
+          teamDetails: null,
+          billingAccountId: teamCreditAccountId(cleanTeam)
+        }
+      })
+
+    const loadBillingProfilePayload = (
+      principal: { readonly accountId: string; readonly email?: string | undefined; readonly label: string },
+      rawTeamId: string,
+      limit = 50
+    ) =>
+      Effect.gen(function*() {
+        const ctx = yield* resolveBillingContext(principal, rawTeamId)
+        if (!ctx.ok) {
+          return { ok: false as const, status: ctx.status, error: ctx.error }
+        }
+        const nowMs = Date.now()
+        const [summary, usage, rawGrants, ledgerPage, accountProfile, autoRechargeRes] =
+          yield* Effect.all([
+            creditLedger.getAccountSummary(ctx.billingAccountId, nowMs),
+            creditLedger.getUsageSummary(ctx.billingAccountId, nowMs),
+            creditLedger.listGrants
+              ? creditLedger.listGrants(ctx.billingAccountId)
+              : Effect.succeed([]),
+            creditLedger.listLedgerEntries(ctx.billingAccountId, { limit }),
+            creditLedger.getAccountProfile
+              ? creditLedger.getAccountProfile(principal.accountId)
+              : Effect.succeed(null),
+            gateway
+              ? gateway
+                  .getAutoRecharge(ctx.billingAccountId)
+                  .pipe(Effect.orElseSucceed(() => null))
+              : Effect.succeed(null)
+          ])
+
+        const grants: Array<CreditGrantHistoryItem> = rawGrants.flatMap((g) => {
+          const evaluated = evaluateStarterGrant(g, nowMs)
+          if (!evaluated) return []
+          return [
+            {
+              grantId: g.grantId,
+              grantType: g.grantType,
+              initialMicros: evaluated.initialMicros,
+              remainingMicros: evaluated.remainingMicros,
+              activeMicros: evaluated.activeMicros,
+              grantedAtMs: g.grantedAtMs,
+              expiresAtMs: g.expiresAtMs,
+              expired: evaluated.expired,
+              exhausted: evaluated.exhausted
+            }
+          ]
+        })
+
+        const history = buildBillingHistoryRows({
+          grants,
+          ledgerEntries: ledgerPage.entries
+        })
+
+        const teamSettings = ctx.teamDetails?.team.settings
+        const stripeSecretKey = (yield* readOptCfg("STRIPE_SECRET_KEY")).trim()
+        const stripeWebhookSecret = (yield* readOptCfg("STRIPE_WEBHOOK_SECRET")).trim()
+        const stripeCustomerId =
+          ctx.scope === "team"
+            ? (teamSettings?.stripeCustomerId ?? accountProfile?.stripeCustomerId ?? "")
+            : (accountProfile?.stripeCustomerId ?? "")
+        const paymentMethod =
+          stripeSecretKey.length > 0 && stripeCustomerId.length > 0
+            ? yield* fetchStripeCustomerDefaultCard(stripeSecretKey, stripeCustomerId)
+            : null
+
+        const explicitPlan =
+          ctx.scope === "team"
+            ? ctx.teamDetails?.team.plan === "enterprise"
+              ? "enterprise"
+              : ctx.teamDetails?.team.plan === "pro"
+                ? "pro"
+                : undefined
+            : accountProfile?.plan
+
+        const entitlement = evaluateProEntitlement({
+          plan: explicitPlan,
+          balanceUsdMicros: summary.balanceUsdMicros,
+          authMode: auth.mode
+        })
+
+        const monthlyBudgetUsdMicros =
+          ctx.scope === "team"
+            ? (teamSettings?.monthlyBudgetUsdMicros ?? null)
+            : (accountProfile?.monthlyBudgetUsdMicros ?? null)
+
+        const rateLimits = resolveRateLimitsForPlan({
+          plan: entitlement.effectivePlan,
+          monthlyBudgetUsdMicros,
+          monthSpendUsdMicros: usage.monthUsdMicros
+        })
+
+        const billingEmail =
+          ctx.scope === "team"
+            ? (teamSettings?.billingEmail ?? accountProfile?.billingEmail ?? principal.email ?? null)
+            : (accountProfile?.billingEmail ?? principal.email ?? null)
+
+        const billingAddress =
+          ctx.scope === "team"
+            ? (teamSettings?.billingAddress ?? accountProfile?.billingAddress ?? null)
+            : (accountProfile?.billingAddress ?? null)
+
+        const hasExpiringCredits = grants.some(
+          (g) => !g.expired && g.activeMicros > 0 && g.expiresAtMs > 0
+        )
+
+        const payload: BillingProfileResponse = {
+          accountId: principal.accountId,
+          scope: ctx.scope,
+          teamId: ctx.teamId,
+          teamName: ctx.teamName,
+          displayName:
+            (accountProfile?.displayName ?? principal.label ?? "").trim() || "Account",
+          email: principal.email ?? accountProfile?.email ?? null,
+          plan: entitlement.effectivePlan,
+          planLabel: formatPlanLabel(entitlement.effectivePlan),
+          billingModelLabel: formatBillingModelLabel(entitlement.effectivePlan),
+          entitledForPro: entitlement.entitled,
+          balanceUsdMicros: summary.balanceUsdMicros,
+          nearestExpiryMs: summary.nearestExpiryMs,
+          hasExpiringCredits,
+          monthSpendUsdMicros: usage.monthUsdMicros,
+          billingEmail,
+          billingAddress,
+          paymentMethod,
+          autoRecharge: {
+            enabled: typeof autoRechargeRes?.enabled === "boolean" ? autoRechargeRes.enabled : false,
+            thresholdUsd: autoRechargeRes ? Number(autoRechargeRes.threshold_usd) || 10 : 10,
+            rechargeAmountUsd: autoRechargeRes
+              ? Number(autoRechargeRes.recharge_amount_usd) || 25
+              : 25,
+            updatedAtMs:
+              typeof autoRechargeRes?.updated_at === "string"
+                ? Date.parse(autoRechargeRes.updated_at) || null
+                : null
+          },
+          topUpPresetsUsd: [...USD_CREDIT_TOPUP_PRESETS_USD],
+          stripeTopUpConfigured: stripeSecretKey.length > 0 && stripeWebhookSecret.length > 0,
+          stripePortalAvailable: stripeSecretKey.length > 0 && stripeCustomerId.length > 0,
+          monthlyBudgetUsdMicros,
+          zdrPreferred:
+            ctx.scope === "team"
+              ? (teamSettings?.zdrPreferred ?? accountProfile?.zdrPreferred ?? true)
+              : (accountProfile?.zdrPreferred ?? true),
+          encryptionTier: accountProfile?.encryptionTier ?? "pro_tee",
+          offlineSyncPreference: accountProfile?.offlineSyncPreference ?? "selective",
+          promptCacheMode: accountProfile?.promptCacheMode ?? "on",
+          rateLimits,
+          grants,
+          history,
+          updatedMs: nowMs
+        }
+
+        return { ok: true as const, payload }
+      })
 
     return [
       declareRoute(ROUTE_GET_MODE, (req) =>
@@ -303,6 +684,383 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
         )
       ),
 
+      declareRoute(ROUTE_GET_BILLING_PROFILE, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const url = new URL(req.url, "http://localhost")
+          const rawTeamId = url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? ""
+          const result = yield* loadBillingProfilePayload(principal, rawTeamId)
+          if (!result.ok) {
+            return yield* jsonResponse({ error: result.error, code: "forbidden" }, result.status)
+          }
+          return yield* jsonResponse(result.payload, 200)
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof AuthError) {
+              return jsonResponse({ error: err.message, code: "unauthenticated" }, err.status)
+            }
+            return jsonResponse({ error: "Failed to load billing profile.", code: "internal_error" }, 500)
+          })
+        )
+      ),
+
+      declareRoute(ROUTE_PATCH_BILLING_PROFILE, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const raw = yield* req.json.pipe(Effect.orElseSucceed(() => null))
+          const parsed = Schema.decodeUnknownOption(UpdateBillingProfileRequestSchema)(raw)
+          if (parsed._tag === "None") {
+            return yield* jsonResponse(
+              { error: "Invalid billing profile update payload.", code: "invalid_input" },
+              400
+            )
+          }
+          const body = parsed.value
+          const cleanTeamId = (body.teamId ?? "").trim()
+          const nowMs = Date.now()
+
+          if (body.billingEmail !== undefined && body.billingEmail !== null) {
+            const normEmail = body.billingEmail.trim()
+            if (normEmail.length > 0 && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normEmail)) {
+              return yield* jsonResponse(
+                { error: "Enter a valid billing email address.", code: "invalid_email" },
+                400
+              )
+            }
+          }
+          if (
+            body.monthlyBudgetUsdMicros !== undefined &&
+            body.monthlyBudgetUsdMicros !== null &&
+            (!Number.isFinite(body.monthlyBudgetUsdMicros) || body.monthlyBudgetUsdMicros < 0)
+          ) {
+            return yield* jsonResponse(
+              { error: "Monthly spend cap must be a non-negative USD amount.", code: "invalid_budget" },
+              400
+            )
+          }
+
+          if (cleanTeamId.length > 0 && teamProjectStore !== null) {
+            const details = yield* teamProjectStore
+              .getTeam(principal.accountId, cleanTeamId)
+              .pipe(Effect.orElseSucceed(() => null))
+            if (details === null) {
+              return yield* jsonResponse(
+                { error: `You do not have access to team ${cleanTeamId}.`, code: "forbidden" },
+                403
+              )
+            }
+            const nextSettings = {
+              ...(details.team.settings ?? {}),
+              ...(body.billingEmail !== undefined
+                ? { billingEmail: body.billingEmail?.trim() || null }
+                : {}),
+              ...(body.billingAddress !== undefined ? { billingAddress: body.billingAddress } : {}),
+              ...(body.monthlyBudgetUsdMicros !== undefined
+                ? {
+                    monthlyBudgetUsdMicros:
+                      body.monthlyBudgetUsdMicros === null || body.monthlyBudgetUsdMicros === 0
+                        ? null
+                        : Math.trunc(body.monthlyBudgetUsdMicros)
+                  }
+                : {}),
+              ...(body.zdrPreferred !== undefined ? { zdrPreferred: body.zdrPreferred } : {})
+            }
+            yield* teamProjectStore
+              .updateTeam(principal.accountId, cleanTeamId, { settings: nextSettings })
+              .pipe(Effect.orElseSucceed(() => null))
+          }
+
+          if (creditLedger.updateAccountProfile) {
+            yield* creditLedger.updateAccountProfile({
+              accountId: principal.accountId,
+              ...(principal.email ? { email: principal.email } : {}),
+              ...(body.displayName !== undefined
+                ? { displayName: body.displayName.trim().slice(0, 80) }
+                : {}),
+              ...(cleanTeamId.length === 0 && body.billingEmail !== undefined
+                ? { billingEmail: body.billingEmail?.trim() || null }
+                : {}),
+              ...(cleanTeamId.length === 0 && body.billingAddress !== undefined
+                ? { billingAddress: body.billingAddress }
+                : {}),
+              ...(cleanTeamId.length === 0 && body.monthlyBudgetUsdMicros !== undefined
+                ? {
+                    monthlyBudgetUsdMicros:
+                      body.monthlyBudgetUsdMicros === null || body.monthlyBudgetUsdMicros === 0
+                        ? null
+                        : Math.trunc(body.monthlyBudgetUsdMicros)
+                  }
+                : {}),
+              ...(body.zdrPreferred !== undefined ? { zdrPreferred: body.zdrPreferred } : {}),
+              ...(body.encryptionTier !== undefined ? { encryptionTier: body.encryptionTier } : {}),
+              ...(body.offlineSyncPreference !== undefined
+                ? { offlineSyncPreference: body.offlineSyncPreference }
+                : {}),
+              ...(body.promptCacheMode !== undefined
+                ? { promptCacheMode: body.promptCacheMode }
+                : {}),
+              updatedMs: nowMs
+            })
+          }
+
+          const reloaded = yield* loadBillingProfilePayload(principal, cleanTeamId)
+          if (!reloaded.ok) {
+            return yield* jsonResponse({ error: reloaded.error, code: "forbidden" }, reloaded.status)
+          }
+          return yield* jsonResponse(reloaded.payload, 200)
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof AuthError) {
+              return jsonResponse({ error: err.message, code: "unauthenticated" }, err.status)
+            }
+            return jsonResponse({ error: "Failed to update billing profile.", code: "internal_error" }, 500)
+          })
+        )
+      ),
+
+      declareRoute(ROUTE_BILLING_HISTORY, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const url = new URL(req.url, "http://localhost")
+          const rawTeamId = url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? ""
+          const rawLimit = Number(url.searchParams.get("limit") ?? "100")
+          const limit =
+            Number.isFinite(rawLimit) && rawLimit > 0 ? Math.min(200, Math.trunc(rawLimit)) : 100
+          const format = (url.searchParams.get("format") ?? "json").trim().toLowerCase()
+          const result = yield* loadBillingProfilePayload(principal, rawTeamId, limit)
+          if (!result.ok) {
+            return yield* jsonResponse({ error: result.error, code: "forbidden" }, result.status)
+          }
+          if (format === "csv") {
+            const csv = formatBillingHistoryCsv(result.payload.history)
+            return HttpServerResponse.text(csv, {
+              status: 200,
+              headers: {
+                "content-type": "text/csv; charset=utf-8",
+                "content-disposition": 'attachment; filename="openagents-billing-history.csv"',
+                "cache-control": "no-store"
+              }
+            })
+          }
+          return yield* jsonResponse(
+            {
+              accountId: result.payload.accountId,
+              scope: result.payload.scope,
+              teamId: result.payload.teamId,
+              balanceUsdMicros: result.payload.balanceUsdMicros,
+              grants: result.payload.grants,
+              history: result.payload.history
+            },
+            200
+          )
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof AuthError) {
+              return jsonResponse({ error: err.message, code: "unauthenticated" }, err.status)
+            }
+            return jsonResponse({ error: "Failed to load billing history.", code: "internal_error" }, 500)
+          })
+        )
+      ),
+
+      declareRoute(ROUTE_BILLING_PORTAL, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const raw = (yield* req.json.pipe(Effect.orElseSucceed(() => ({})))) as Record<
+            string,
+            unknown
+          >
+          const rawTeamId = typeof raw?.["teamId"] === "string" ? raw["teamId"].trim() : ""
+          const stripeSecretKey = (yield* readOptCfg("STRIPE_SECRET_KEY")).trim()
+          if (stripeSecretKey.length === 0) {
+            return yield* jsonResponse(
+              {
+                ok: false,
+                code: "stripe_not_configured",
+                error: "Stripe billing portal is not configured on this server."
+              },
+              503
+            )
+          }
+          const ctx = yield* resolveBillingContext(principal, rawTeamId)
+          if (!ctx.ok) {
+            return yield* jsonResponse({ ok: false, code: "forbidden", error: ctx.error }, ctx.status)
+          }
+          const profile = creditLedger.getAccountProfile
+            ? yield* creditLedger.getAccountProfile(principal.accountId)
+            : null
+          const customerId =
+            (ctx.scope === "team"
+              ? ctx.teamDetails?.team.settings?.stripeCustomerId
+              : profile?.stripeCustomerId) ??
+            profile?.stripeCustomerId ??
+            ""
+          if (!customerId) {
+            return yield* jsonResponse(
+              {
+                ok: false,
+                code: "no_stripe_customer",
+                error: "Complete your first credit top-up to add a payment method."
+              },
+              400
+            )
+          }
+          const publicOrigin = (yield* readOptCfg("OA_PUBLIC_ORIGIN", "https://openagents.com")).trim()
+          const returnUrl = resolveSafeRedirectUrl(
+            typeof raw?.["returnUrl"] === "string" ? raw["returnUrl"] : undefined,
+            publicOrigin,
+            "/settings/billing"
+          )
+          const form = new URLSearchParams()
+          form.set("customer", customerId)
+          form.set("return_url", returnUrl)
+          const resp = yield* effectFetchText("https://api.stripe.com/v1/billing_portal/sessions", {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${stripeSecretKey}`,
+              "content-type": "application/x-www-form-urlencoded"
+            },
+            body: form.toString()
+          }).pipe(Effect.orElseSucceed(() => null))
+          if (!resp || !resp.ok) {
+            return yield* jsonResponse(
+              {
+                ok: false,
+                code: "stripe_upstream_error",
+                error: "Could not open Stripe billing portal."
+              },
+              502
+            )
+          }
+          const PortalSchema = Schema.fromJsonString(
+            Schema.Struct({ url: Schema.optional(Schema.String) })
+          )
+          const decoded = yield* Schema.decodeUnknownEffect(PortalSchema)(resp.text).pipe(
+            Effect.orElseSucceed(() => null)
+          )
+          if (!decoded?.url) {
+            return yield* jsonResponse(
+              {
+                ok: false,
+                code: "stripe_upstream_error",
+                error: "Stripe billing portal response missing URL."
+              },
+              502
+            )
+          }
+          return yield* jsonResponse({ ok: true, url: decoded.url }, 200)
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof AuthError) {
+              return jsonResponse({ ok: false, error: err.message, code: "unauthenticated" }, err.status)
+            }
+            return jsonResponse({ ok: false, error: "Billing portal request failed.", code: "internal_error" }, 500)
+          })
+        )
+      ),
+
+      declareRoute(ROUTE_REDEEM_CREDITS, (req) =>
+        Effect.gen(function*() {
+          const principal = yield* authenticate(req)
+          const raw = yield* req.json.pipe(Effect.orElseSucceed(() => null))
+          const parsed = Schema.decodeUnknownOption(RedeemCodeRequestSchema)(raw)
+          if (parsed._tag === "None") {
+            return yield* jsonResponse(
+              { ok: false, code: "invalid_input", message: "Enter a credit code." },
+              400
+            )
+          }
+          const normalizedCode = parsed.value.code.trim().toUpperCase()
+          if (normalizedCode.length < 4 || normalizedCode.length > 64) {
+            return yield* jsonResponse(
+              { ok: false, code: "invalid_code", message: "Invalid or expired code." },
+              400
+            )
+          }
+          const ctx = yield* resolveBillingContext(principal, parsed.value.teamId ?? "")
+          if (!ctx.ok) {
+            return yield* jsonResponse({ ok: false, code: "forbidden", message: ctx.error }, ctx.status)
+          }
+          const rawPromoJson = yield* readOptCfg("OA_CREDIT_PROMO_CODES_JSON")
+          const catalog = parsePromoCodesFromEnv(rawPromoJson)
+          const matched = catalog.find(
+            (entry) => entry.code.trim().toUpperCase() === normalizedCode
+          )
+          if (!matched || !Number.isFinite(matched.amountUsd) || matched.amountUsd <= 0) {
+            return yield* jsonResponse(
+              { ok: false, code: "invalid_code", message: "Invalid or expired code." },
+              400
+            )
+          }
+          if (!creditLedger.grantCredits) {
+            return yield* jsonResponse(
+              { ok: false, code: "ledger_unavailable", message: "Credit redemption unavailable." },
+              503
+            )
+          }
+          const codeDigest = crypto
+            .createHash("sha256")
+            .update(normalizedCode, "utf8")
+            .digest("hex")
+            .slice(0, 16)
+          const nowMs = Date.now()
+          const expiryDays =
+            typeof matched.expiryDays === "number" &&
+            Number.isFinite(matched.expiryDays) &&
+            matched.expiryDays > 0
+              ? Math.trunc(matched.expiryDays)
+              : 90
+          const amountMicros = Math.round(matched.amountUsd * USD_MICROS_PER_DOLLAR)
+          const grantResult = yield* creditLedger.grantCredits({
+            accountId: ctx.billingAccountId,
+            ...(ctx.teamId ? { teamId: ctx.teamId, actorAccountId: principal.accountId } : {}),
+            grantId: `redeem_${codeDigest}_${ctx.billingAccountId}`,
+            amountMicros,
+            expiresAtMs: nowMs + expiryDays * 24 * 60 * 60 * 1000,
+            grantType: "promo_redeem",
+            reason: matched.label?.trim() || "Redeemed credit code",
+            nowMs
+          })
+          if (!grantResult.ok) {
+            return yield* jsonResponse(
+              {
+                ok: false,
+                code: grantResult.code ?? "redeem_failed",
+                message: grantResult.message ?? "Could not redeem code."
+              },
+              500
+            )
+          }
+          if (grantResult.alreadyGranted) {
+            return yield* jsonResponse(
+              {
+                ok: false,
+                code: "already_redeemed",
+                message: "Code already redeemed on this workspace."
+              },
+              409
+            )
+          }
+          return yield* jsonResponse(
+            {
+              ok: true,
+              grantId: grantResult.grantId,
+              amountUsdMicros: grantResult.amountMicros,
+              expiresAtMs: grantResult.expiresAtMs,
+              balanceUsdMicros: grantResult.status.balanceUsdMicros
+            },
+            200
+          )
+        }).pipe(
+          Effect.catch((err) => {
+            if (err instanceof AuthError) {
+              return jsonResponse({ ok: false, message: err.message, code: "unauthenticated" }, err.status)
+            }
+            return jsonResponse({ ok: false, message: "Code redemption failed.", code: "internal_error" }, 500)
+          })
+        )
+      ),
+
       declareRoute(ROUTE_CREATE_CHECKOUT, (req) =>
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
@@ -341,16 +1099,17 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
           const successUrl = resolveSafeRedirectUrl(
             parsed.value.successUrl,
             publicOrigin,
-            "/settings?tab=usage&topup=success"
+            "/settings/billing?topup=success"
           )
           const cancelUrl = resolveSafeRedirectUrl(
             parsed.value.cancelUrl,
             publicOrigin,
-            "/settings?tab=usage&topup=cancelled"
+            "/settings/billing?topup=cancelled"
           )
 
           const requestedTeamId = (parsed.value.teamId ?? "").trim()
           let billingTeamId: string | undefined
+          let teamStripeCustomerId: string | undefined
           if (requestedTeamId.length > 0) {
             if (teamProjectStore !== null) {
               const details = yield* teamProjectStore
@@ -363,16 +1122,26 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
                 )
               }
               billingTeamId = details.team.id
+              teamStripeCustomerId = details.team.settings?.stripeCustomerId
             } else {
               billingTeamId = requestedTeamId
             }
           }
 
+          const accountProfile = creditLedger.getAccountProfile
+            ? yield* creditLedger.getAccountProfile(principal.accountId)
+            : null
+          const stripeCustomerId = teamStripeCustomerId ?? accountProfile?.stripeCustomerId
+          const billingEmail =
+            (billingTeamId ? undefined : accountProfile?.billingEmail ?? undefined) ??
+            principal.email
+
           const catalog = yield* readStripeCatalogEffect
           const form = buildStripeCheckoutFormBody({
             accountId: principal.accountId,
             ...(billingTeamId ? { teamId: billingTeamId, actorAccountId: principal.accountId } : {}),
-            email: principal.email,
+            email: billingEmail,
+            ...(stripeCustomerId ? { stripeCustomerId } : {}),
             amountUsd,
             successUrl,
             cancelUrl,
@@ -479,6 +1248,8 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
               ? ((event["data"] as Record<string, unknown>)["object"] as Record<string, unknown> | undefined)
               : undefined
           const sessionId = typeof dataObj?.["id"] === "string" ? dataObj["id"].trim() : ""
+          const stripeCustomerId =
+            typeof dataObj?.["customer"] === "string" ? dataObj["customer"].trim() : ""
           const paymentStatus =
             typeof dataObj?.["payment_status"] === "string" ? dataObj["payment_status"].trim() : ""
           const metadata =
@@ -539,6 +1310,18 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
               { error: result.message ?? "Credit grant failed.", code: result.code ?? "grant_failed" },
               500
             )
+          }
+          if (stripeCustomerId.length > 0 && creditLedger.updateAccountProfile) {
+            const targetAccountId = metadataActorId || accountId
+            if (!targetAccountId.startsWith("team:")) {
+              yield* creditLedger
+                .updateAccountProfile({
+                  accountId: targetAccountId,
+                  stripeCustomerId,
+                  updatedMs: now
+                })
+                .pipe(Effect.ignore)
+            }
           }
           return yield* jsonResponse({
             ok: true,

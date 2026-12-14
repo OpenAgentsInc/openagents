@@ -185,6 +185,9 @@ interface StoredSwarmPylonEntry {
 interface StoredMeshApiKey {
   readonly keyId: string
   readonly accountId: string
+  readonly teamId?: string | null | undefined
+  readonly workspaceName?: string | undefined
+  readonly createdByName?: string | undefined
   readonly label: string
   readonly prefix: string
   readonly keyHashSha256: string
@@ -192,6 +195,7 @@ interface StoredMeshApiKey {
   readonly scopes: ReadonlyArray<MeshApiKeyScope>
   readonly whiteLabel?: boolean | undefined
   readonly promptCacheMode?: GatewayPromptCacheMode | undefined
+  readonly expiresAtMs?: number | null | undefined
   readonly createdAtMs: number
   readonly lastUsedAtMs: number | null
   readonly revokedAtMs: number | null
@@ -786,12 +790,16 @@ const microsToCents = (micros: number): number => Math.round(Math.max(0, micros)
 const toApiKeySummary = (doc: StoredMeshApiKey): MeshApiKeySummary => ({
   keyId: doc.keyId,
   accountId: doc.accountId,
+  ...(doc.teamId !== undefined ? { teamId: doc.teamId } : {}),
+  ...(doc.workspaceName !== undefined ? { workspaceName: doc.workspaceName } : {}),
+  ...(doc.createdByName !== undefined ? { createdByName: doc.createdByName } : {}),
   label: doc.label,
   prefix: doc.prefix,
   minTier: doc.minTier,
   scopes: [...doc.scopes],
   ...(doc.whiteLabel !== undefined ? { whiteLabel: doc.whiteLabel } : {}),
   ...(doc.promptCacheMode !== undefined ? { promptCacheMode: doc.promptCacheMode } : {}),
+  ...(doc.expiresAtMs !== undefined ? { expiresAtMs: doc.expiresAtMs } : {}),
   createdAtMs: doc.createdAtMs,
   lastUsedAtMs: doc.lastUsedAtMs,
   revokedAtMs: doc.revokedAtMs
@@ -868,7 +876,8 @@ export interface MeshServiceApi {
   readonly listApiKeys: (accountId: string) => Effect.Effect<ReadonlyArray<MeshApiKeySummary>, MeshServiceError>
   readonly createApiKey: (
     accountId: string,
-    input: CreateMeshApiKeyRequest
+    input: CreateMeshApiKeyRequest,
+    meta?: { readonly createdByName?: string | undefined }
   ) => Effect.Effect<CreateMeshApiKeyResponse, MeshServiceError>
   readonly updateApiKey: (
     accountId: string,
@@ -2131,7 +2140,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           return toForgeJob(found)
         })
 
-      const createApiKey: MeshServiceApi["createApiKey"] = (accountId, input) =>
+      const createApiKey: MeshServiceApi["createApiKey"] = (accountId, input, meta) =>
         Effect.gen(function*() {
           const nowMs = yield* Clock.currentTimeMillis
           const label = input.label.trim()
@@ -2145,6 +2154,34 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             input.scopes && input.scopes.length > 0
               ? Array.from(new Set(input.scopes))
               : [...DEFAULT_MESH_API_KEY_SCOPES]
+
+          const expiresAtMs =
+            input.expiresAtMs !== undefined
+              ? input.expiresAtMs === null
+                ? null
+                : Number.isFinite(input.expiresAtMs) && input.expiresAtMs > nowMs
+                  ? Math.trunc(input.expiresAtMs)
+                  : undefined
+              : undefined
+          if (input.expiresAtMs !== undefined && input.expiresAtMs !== null && expiresAtMs === undefined) {
+            return yield* Effect.fail(
+              new MeshServiceError("API key expiration must be in the future.", 400, "invalid_input")
+            )
+          }
+          const teamId =
+            input.teamId !== undefined
+              ? input.teamId === null || input.teamId.trim().length === 0
+                ? null
+                : input.teamId.trim()
+              : undefined
+          const workspaceName =
+            typeof input.workspaceName === "string" && input.workspaceName.trim().length > 0
+              ? input.workspaceName.trim().slice(0, 80)
+              : undefined
+          const createdByName =
+            typeof meta?.createdByName === "string" && meta.createdByName.trim().length > 0
+              ? meta.createdByName.trim().slice(0, 80)
+              : undefined
 
           const keyId = `mkey_${crypto.randomBytes(8).toString("hex")}`
           const randomSecretHex = crypto.randomBytes(24).toString("hex")
@@ -2166,6 +2203,9 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               }>("mesh:createApiKeyInternal", {
                 keyId,
                 accountId,
+                ...(teamId !== undefined ? { teamId } : {}),
+                ...(workspaceName !== undefined ? { workspaceName } : {}),
+                ...(createdByName !== undefined ? { createdByName } : {}),
                 label,
                 prefix,
                 keyHashSha256,
@@ -2175,6 +2215,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 ...(input.promptCacheMode !== undefined
                   ? { promptCacheMode: input.promptCacheMode }
                   : {}),
+                ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
                 createdAtMs: nowMs,
                 ...(rotateKeyId !== undefined ? { rotateKeyId } : {})
               })
@@ -2231,6 +2272,9 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               const created: StoredMeshApiKey = {
                 keyId,
                 accountId,
+                ...(teamId !== undefined ? { teamId } : {}),
+                ...(workspaceName !== undefined ? { workspaceName } : {}),
+                ...(createdByName !== undefined ? { createdByName } : {}),
                 label,
                 prefix,
                 keyHashSha256,
@@ -2240,6 +2284,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 ...(input.promptCacheMode !== undefined
                   ? { promptCacheMode: input.promptCacheMode }
                   : {}),
+                ...(expiresAtMs !== undefined ? { expiresAtMs } : {}),
                 createdAtMs: nowMs,
                 lastUsedAtMs: null,
                 revokedAtMs: null
@@ -2275,11 +2320,12 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             nextLabel === undefined &&
             patch.minTier === undefined &&
             patch.whiteLabel === undefined &&
-            patch.promptCacheMode === undefined
+            patch.promptCacheMode === undefined &&
+            patch.expiresAtMs === undefined
           ) {
             return yield* Effect.fail(
               new MeshServiceError(
-                "Provide label, minTier, whiteLabel, or promptCacheMode to update.",
+                "Provide label, minTier, whiteLabel, promptCacheMode, or expiresAtMs to update.",
                 400,
                 "invalid_input"
               )
@@ -2300,7 +2346,8 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 ...(patch.whiteLabel !== undefined ? { whiteLabel: patch.whiteLabel } : {}),
                 ...(patch.promptCacheMode !== undefined
                   ? { promptCacheMode: patch.promptCacheMode }
-                  : {})
+                  : {}),
+                ...(patch.expiresAtMs !== undefined ? { expiresAtMs: patch.expiresAtMs } : {})
               })
               .pipe(Effect.mapError(mapStorageErr("updateApiKey")))
 
@@ -2348,7 +2395,8 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
                 ...(patch.whiteLabel !== undefined ? { whiteLabel: patch.whiteLabel } : {}),
                 ...(patch.promptCacheMode !== undefined
                   ? { promptCacheMode: patch.promptCacheMode }
-                  : {})
+                  : {}),
+                ...(patch.expiresAtMs !== undefined ? { expiresAtMs: patch.expiresAtMs } : {})
               }
               const nextById = new Map(cur.apiKeysById)
               nextById.set(cleanId, next)
@@ -2433,7 +2481,13 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
             const doc = yield* convexAdmin
               .query<StoredMeshApiKey | null>("mesh:getApiKeyByHashInternal", { keyHashSha256 })
               .pipe(Effect.orElseSucceed(() => null))
-            if (doc === null || doc.revokedAtMs !== null) return null
+            if (
+              doc === null ||
+              doc.revokedAtMs !== null ||
+              (doc.expiresAtMs !== undefined && doc.expiresAtMs !== null && nowMs >= doc.expiresAtMs)
+            ) {
+              return null
+            }
             yield* convexAdmin
               .mutation("mesh:touchApiKeyLastUsedInternal", {
                 keyId: doc.keyId,
@@ -2458,7 +2512,13 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
           const keyId = state.apiKeyIdByHash.get(keyHashSha256)
           if (!keyId) return null
           const doc = state.apiKeysById.get(keyId)
-          if (!doc || doc.revokedAtMs !== null) return null
+          if (
+            !doc ||
+            doc.revokedAtMs !== null ||
+            (doc.expiresAtMs !== undefined && doc.expiresAtMs !== null && nowMs >= doc.expiresAtMs)
+          ) {
+            return null
+          }
 
           yield* writeLock.withPermits(1)(
             Ref.update(stateRef, (cur) => {

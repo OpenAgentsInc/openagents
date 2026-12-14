@@ -20,6 +20,13 @@ import {
   teamCreditAccountId,
   type StarterCreditGrantSnapshot
 } from "@openagentsinc/shared/credits.ts"
+import type { BillingAddress } from "@openagentsinc/shared/billing.ts"
+import type { GatewayPromptCacheMode } from "@openagentsinc/shared/mesh.ts"
+import type {
+  AccountPlan,
+  EncryptionTier,
+  OfflineSyncPreference
+} from "@openagentsinc/shared/mode.ts"
 import { normalizeUsageTimeZone } from "@openagentsinc/shared/usage.ts"
 import {
   ConvexAdminClient,
@@ -117,6 +124,37 @@ export interface CreditBalanceChangeEvent {
 
 export type CreditBalanceChangeListener = (event: CreditBalanceChangeEvent) => void
 
+export interface AccountBillingProfileRecord {
+  readonly accountId: string
+  readonly email?: string | undefined
+  readonly displayName?: string | undefined
+  readonly plan?: AccountPlan | undefined
+  readonly billingEmail?: string | null | undefined
+  readonly billingAddress?: BillingAddress | null | undefined
+  readonly stripeCustomerId?: string | undefined
+  readonly monthlyBudgetUsdMicros?: number | null | undefined
+  readonly zdrPreferred?: boolean | undefined
+  readonly encryptionTier?: EncryptionTier | undefined
+  readonly offlineSyncPreference?: OfflineSyncPreference | undefined
+  readonly promptCacheMode?: GatewayPromptCacheMode | undefined
+  readonly updatedMs: number
+}
+
+export interface UpdateAccountBillingProfileInput {
+  readonly accountId: string
+  readonly email?: string | undefined
+  readonly displayName?: string | undefined
+  readonly billingEmail?: string | null | undefined
+  readonly billingAddress?: BillingAddress | null | undefined
+  readonly stripeCustomerId?: string | undefined
+  readonly monthlyBudgetUsdMicros?: number | null | undefined
+  readonly zdrPreferred?: boolean | undefined
+  readonly encryptionTier?: EncryptionTier | undefined
+  readonly offlineSyncPreference?: OfflineSyncPreference | undefined
+  readonly promptCacheMode?: GatewayPromptCacheMode | undefined
+  readonly updatedMs?: number | undefined
+}
+
 export interface CreditLedgerServiceApi {
   readonly mode: "convex" | "memory"
   readonly subscribeBalanceChanges?: (listener: CreditBalanceChangeListener) => () => void
@@ -193,6 +231,15 @@ export interface CreditLedgerServiceApi {
     nowMs?: number,
     timeZone?: string
   ) => Effect.Effect<NetworkUsageSummarySnapshot>
+  readonly listGrants?: (
+    accountId: string
+  ) => Effect.Effect<ReadonlyArray<RawCreditGrantRecord>>
+  readonly getAccountProfile?: (
+    accountId: string
+  ) => Effect.Effect<AccountBillingProfileRecord | null>
+  readonly updateAccountProfile?: (
+    input: UpdateAccountBillingProfileInput
+  ) => Effect.Effect<AccountBillingProfileRecord>
 }
 
 export const buildPublicCreditStatus = (input: {
@@ -290,6 +337,7 @@ export class CreditLedgerService extends Context.Service<
     const grantByGithubUserId = new Map<string, RawCreditGrantRecord>()
     const balanceByAccount = new Map<string, RawAccountBalanceRecord>()
     const ledgerByAccount = new Map<string, Array<CreditLedgerEntrySnapshot>>()
+    const profileByAccount = new Map<string, AccountBillingProfileRecord>()
     const deductedByIdempotencyKey = new Map<string, number>()
     const enforceBalance = opts?.enforceBalance === true
     let ledgerSeq = 0
@@ -1147,6 +1195,52 @@ export class CreditLedgerService extends Context.Service<
             hourlySeries,
             dailySeries
           }
+        }),
+
+      listGrants: (accountId) =>
+        Effect.sync(() =>
+          [...(grantsByAccount.get(accountId.trim()) ?? [])].sort(
+            (a, b) => b.grantedAtMs - a.grantedAtMs
+          )
+        ),
+
+      getAccountProfile: (accountId) =>
+        Effect.sync(() => profileByAccount.get(accountId.trim()) ?? null),
+
+      updateAccountProfile: (input) =>
+        Effect.sync(() => {
+          const clean = input.accountId.trim()
+          const now = input.updatedMs ?? Date.now()
+          const prev = profileByAccount.get(clean)
+          const next: AccountBillingProfileRecord = {
+            ...(prev ?? { accountId: clean, updatedMs: now }),
+            accountId: clean,
+            ...(input.email !== undefined ? { email: input.email } : {}),
+            ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+            ...(input.billingEmail !== undefined ? { billingEmail: input.billingEmail } : {}),
+            ...(input.billingAddress !== undefined
+              ? { billingAddress: input.billingAddress }
+              : {}),
+            ...(input.stripeCustomerId !== undefined
+              ? { stripeCustomerId: input.stripeCustomerId }
+              : {}),
+            ...(input.monthlyBudgetUsdMicros !== undefined
+              ? { monthlyBudgetUsdMicros: input.monthlyBudgetUsdMicros }
+              : {}),
+            ...(input.zdrPreferred !== undefined ? { zdrPreferred: input.zdrPreferred } : {}),
+            ...(input.encryptionTier !== undefined
+              ? { encryptionTier: input.encryptionTier }
+              : {}),
+            ...(input.offlineSyncPreference !== undefined
+              ? { offlineSyncPreference: input.offlineSyncPreference }
+              : {}),
+            ...(input.promptCacheMode !== undefined
+              ? { promptCacheMode: input.promptCacheMode }
+              : {}),
+            updatedMs: now
+          }
+          profileByAccount.set(clean, next)
+          return next
         })
     }
   }
@@ -1427,6 +1521,58 @@ export class CreditLedgerService extends Context.Service<
               lifetimeUsdMicros: 0,
               hourlySeries: [],
               dailySeries: []
+            }))
+          ),
+
+      listGrants: (accountId) =>
+        convex
+          .query<ReadonlyArray<RawCreditGrantRecord>>("accounts:listCreditGrantsInternal", {
+            accountId
+          })
+          .pipe(Effect.orElseSucceed(() => [])),
+
+      getAccountProfile: (accountId) =>
+        convex
+          .query<AccountBillingProfileRecord | null>("accounts:getAccountProfileInternal", {
+            accountId
+          })
+          .pipe(Effect.orElseSucceed(() => null)),
+
+      updateAccountProfile: (input) =>
+        convex
+          .mutation<AccountBillingProfileRecord>(
+            "accounts:updateAccountBillingAndPrivacyInternal",
+            {
+              accountId: input.accountId,
+              ...(input.email !== undefined ? { email: input.email } : {}),
+              ...(input.displayName !== undefined ? { displayName: input.displayName } : {}),
+              ...(input.billingEmail !== undefined ? { billingEmail: input.billingEmail } : {}),
+              ...(input.billingAddress !== undefined
+                ? { billingAddress: input.billingAddress }
+                : {}),
+              ...(input.stripeCustomerId !== undefined
+                ? { stripeCustomerId: input.stripeCustomerId }
+                : {}),
+              ...(input.monthlyBudgetUsdMicros !== undefined
+                ? { monthlyBudgetUsdMicros: input.monthlyBudgetUsdMicros }
+                : {}),
+              ...(input.zdrPreferred !== undefined ? { zdrPreferred: input.zdrPreferred } : {}),
+              ...(input.encryptionTier !== undefined
+                ? { encryptionTier: input.encryptionTier }
+                : {}),
+              ...(input.offlineSyncPreference !== undefined
+                ? { offlineSyncPreference: input.offlineSyncPreference }
+                : {}),
+              ...(input.promptCacheMode !== undefined
+                ? { promptCacheMode: input.promptCacheMode }
+                : {}),
+              ...(input.updatedMs !== undefined ? { updatedMs: input.updatedMs } : {})
+            }
+          )
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              accountId: input.accountId,
+              updatedMs: input.updatedMs ?? Date.now()
             }))
           )
     }

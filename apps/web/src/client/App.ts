@@ -1105,13 +1105,21 @@ export const App = AppSpec.make({
           )
         : evolved
     },
-    SelectedDashboardNav: ($, { nav }) =>
-      $.run(
-        Command.map(
-          Router.push(AppRoute, nav === "home" ? AppRoute.Home() : AppRoute.Projects()),
-          () => Component.noop
-        )
-      ),
+    SelectedDashboardNav: ($, { nav }) => {
+      const target =
+        nav === "home"
+          ? AppRoute.Home()
+          : nav === "playground"
+            ? AppRoute.Playground()
+            : nav === "api-keys"
+              ? AppRoute.SettingsApiKeys()
+              : nav === "usage"
+                ? AppRoute.SettingsUsage()
+                : nav === "billing"
+                  ? AppRoute.SettingsBilling()
+                  : AppRoute.Projects()
+      return $.run(Command.map(Router.push(AppRoute, target), () => Component.noop))
+    },
     SelectedTeam: ($, { teamId }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const snap = AsyncResult.isSuccess($.queries.session) ? $.queries.session.value : null

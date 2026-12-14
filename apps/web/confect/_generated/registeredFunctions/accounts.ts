@@ -31,4 +31,7 @@ export default {
 ["revokeSessionInternal"]: RegisteredConvexFunction.register({ ...definitions["revokeSessionInternal"], handler: forward(definitions["revokeSessionInternal"].handler) }),
 ["upsertBalanceInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertBalanceInternal"], handler: forward(definitions["upsertBalanceInternal"].handler) }),
 ["upsertReferralStatsInternal"]: RegisteredConvexFunction.register({ ...definitions["upsertReferralStatsInternal"], handler: forward(definitions["upsertReferralStatsInternal"].handler) }),
+["getAccountProfileInternal"]: RegisteredConvexFunction.register({ ...definitions["getAccountProfileInternal"], handler: forward(definitions["getAccountProfileInternal"].handler) }),
+["updateAccountBillingAndPrivacyInternal"]: RegisteredConvexFunction.register({ ...definitions["updateAccountBillingAndPrivacyInternal"], handler: forward(definitions["updateAccountBillingAndPrivacyInternal"].handler) }),
+["listCreditGrantsInternal"]: RegisteredConvexFunction.register({ ...definitions["listCreditGrantsInternal"], handler: forward(definitions["listCreditGrantsInternal"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../accounts.spec")["default"]>;

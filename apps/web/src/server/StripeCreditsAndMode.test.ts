@@ -230,4 +230,102 @@ describe("Two-Track Mode & Stripe USD Credits (Wave T1, #14459)", () => {
       await dispose()
     }
   })
+
+  it("GET/PATCH /api/billing/profile, POST /api/credits/redeem, GET /api/billing/history CSV, and POST /api/billing/portal work end-to-end", async () => {
+    const prevPromo = process.env["OA_CREDIT_PROMO_CODES_JSON"]
+    const prevKey = process.env["STRIPE_SECRET_KEY"]
+    process.env["OA_CREDIT_PROMO_CODES_JSON"] = JSON.stringify([
+      { code: "PROLAUNCH25", amountUsd: 25, expiryDays: 60, label: "Launch promo" }
+    ])
+    delete process.env["STRIPE_SECRET_KEY"]
+    const { handler, dispose } = makeWebHandler()
+    try {
+      const initialRes = await handler(new Request("http://localhost/api/billing/profile"))
+      expect(initialRes.status).toBe(200)
+      const initial = (await initialRes.json()) as Record<string, unknown>
+      expect(initial["plan"]).toBe("pro")
+      expect(initial["balanceUsdMicros"]).toBe(0)
+
+      const patchRes = await handler(
+        new Request("http://localhost/api/billing/profile", {
+          method: "PATCH",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            displayName: "Chris David",
+            billingEmail: "billing@openagents.com",
+            billingAddress: {
+              line1: "548 Market St",
+              city: "San Francisco",
+              state: "CA",
+              postalCode: "94104",
+              country: "US"
+            },
+            monthlyBudgetUsdMicros: 250_000_000,
+            zdrPreferred: true,
+            encryptionTier: "pro_tee",
+            promptCacheMode: "on"
+          })
+        })
+      )
+      expect(patchRes.status).toBe(200)
+      const patched = (await patchRes.json()) as Record<string, unknown>
+      expect(patched["displayName"]).toBe("Chris David")
+      expect(patched["billingEmail"]).toBe("billing@openagents.com")
+      expect(patched["monthlyBudgetUsdMicros"]).toBe(250_000_000)
+      expect(patched["zdrPreferred"]).toBe(true)
+
+      // Invalid promo code fails closed
+      const badPromo = await handler(
+        new Request("http://localhost/api/credits/redeem", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: "NOPE999" })
+        })
+      )
+      expect(badPromo.status).toBe(400)
+
+      // Valid promo code grants $25 once
+      const goodPromo = await handler(
+        new Request("http://localhost/api/credits/redeem", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: "prolaunch25" })
+        })
+      )
+      expect(goodPromo.status).toBe(200)
+      const goodBody = (await goodPromo.json()) as Record<string, unknown>
+      expect(goodBody["ok"]).toBe(true)
+      expect(goodBody["balanceUsdMicros"]).toBe(25_000_000)
+
+      // Re-redeeming same code returns 409 already_redeemed
+      const dupPromo = await handler(
+        new Request("http://localhost/api/credits/redeem", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ code: "PROLAUNCH25" })
+        })
+      )
+      expect(dupPromo.status).toBe(409)
+
+      // Billing history CSV export returns valid CSV with redeemed credit row
+      const csvRes = await handler(new Request("http://localhost/api/billing/history?format=csv"))
+      expect(csvRes.status).toBe(200)
+      expect(csvRes.headers.get("content-type")).toContain("text/csv")
+      const csvText = await csvRes.text()
+      expect(csvText).toContain("Type,Amount (USD),Remaining (USD)")
+      expect(csvText).toContain("Redeemed credit,25.0000,25.0000")
+
+      // Billing portal fails closed cleanly without Stripe key
+      const portalRes = await handler(
+        new Request("http://localhost/api/billing/portal", { method: "POST" })
+      )
+      expect(portalRes.status).toBe(503)
+    } finally {
+      if (prevPromo !== undefined) process.env["OA_CREDIT_PROMO_CODES_JSON"] = prevPromo
+      else delete process.env["OA_CREDIT_PROMO_CODES_JSON"]
+      if (prevKey !== undefined) process.env["STRIPE_SECRET_KEY"] = prevKey
+      else delete process.env["STRIPE_SECRET_KEY"]
+      await dispose()
+    }
+  })
 })

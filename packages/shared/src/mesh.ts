@@ -526,12 +526,16 @@ export type GatewayPromptCacheMode = typeof GatewayPromptCacheModeSchema.Type
 export const MeshApiKeySummarySchema = Schema.Struct({
   keyId: Schema.String,
   accountId: Schema.String,
+  teamId: Schema.optional(Schema.NullOr(Schema.String)),
+  workspaceName: Schema.optional(Schema.String),
+  createdByName: Schema.optional(Schema.String),
   label: Schema.String,
   prefix: Schema.String,
   minTier: MeshPrivacyTierSchema,
   scopes: Schema.Array(MeshApiKeyScopeSchema),
   whiteLabel: Schema.optional(Schema.Boolean),
   promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
+  expiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   createdAtMs: Schema.Number,
   lastUsedAtMs: Schema.NullOr(Schema.Number),
   revokedAtMs: Schema.NullOr(Schema.Number)
@@ -540,10 +544,13 @@ export type MeshApiKeySummary = typeof MeshApiKeySummarySchema.Type
 
 export const CreateMeshApiKeyRequestSchema = Schema.Struct({
   label: Schema.String,
+  teamId: Schema.optional(Schema.NullOr(Schema.String)),
+  workspaceName: Schema.optional(Schema.String),
   minTier: Schema.optional(MeshPrivacyTierSchema),
   scopes: Schema.optional(Schema.Array(MeshApiKeyScopeSchema)),
   whiteLabel: Schema.optional(Schema.Boolean),
   promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
+  expiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   rotateKeyId: Schema.optional(Schema.String)
 })
 export type CreateMeshApiKeyRequest = typeof CreateMeshApiKeyRequestSchema.Type
@@ -559,7 +566,8 @@ export const UpdateMeshApiKeyRequestSchema = Schema.Struct({
   label: Schema.optional(Schema.String),
   minTier: Schema.optional(MeshPrivacyTierSchema),
   whiteLabel: Schema.optional(Schema.Boolean),
-  promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema)
+  promptCacheMode: Schema.optional(GatewayPromptCacheModeSchema),
+  expiresAtMs: Schema.optional(Schema.NullOr(Schema.Number))
 })
 export type UpdateMeshApiKeyRequest = typeof UpdateMeshApiKeyRequestSchema.Type
 

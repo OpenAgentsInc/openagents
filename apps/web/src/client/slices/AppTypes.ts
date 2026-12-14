@@ -89,6 +89,12 @@ export type KeybindingOverrideEntry = typeof KeybindingOverrideEntry.Type
 
 export const SettingsSection = Schema.Literals([
   "general",
+  "api-keys",
+  "billing",
+  "rate-limits",
+  "members",
+  "workspaces",
+  "privacy",
   "accounts",
   "connectors",
   "notifications",
@@ -382,7 +388,9 @@ export const AppMessage = UiSchema.TaggedEnum({
   SelectedEnvironment: { id: Schema.String },
   RefreshedEnvironments: { selectId: Schema.optional(Schema.String) },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
-  SelectedDashboardNav: { nav: Schema.Literals(["home", "projects"]) },
+  SelectedDashboardNav: {
+    nav: Schema.Literals(["home", "projects", "playground", "api-keys", "usage", "billing"])
+  },
   RefreshedTeams: { selectTeamId: Schema.optional(Schema.NullOr(Schema.String)) },
   ReconciledActiveTeam: { validTeamIds: Schema.Array(Schema.String) },
   SelectedProject: {
@@ -564,6 +572,12 @@ export const isChatRoute = (route: AppRoute): boolean =>
 
 export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "Settings" ||
+  route._tag === "SettingsApiKeys" ||
+  route._tag === "SettingsBilling" ||
+  route._tag === "SettingsMembers" ||
+  route._tag === "SettingsWorkspaces" ||
+  route._tag === "SettingsRateLimits" ||
+  route._tag === "SettingsPrivacy" ||
   route._tag === "SettingsKeybindings" ||
   route._tag === "SettingsAccounts" ||
   route._tag === "SettingsConnectors" ||
@@ -654,8 +668,20 @@ export const authRedirectPathForRoute = (route: AppRoute): string =>
                   ? `/mesh/${encodeURIComponent(route.params.tab)}`
                   : route._tag === "Settings"
                 ? "/settings"
-                : route._tag === "SettingsKeybindings"
-                  ? "/settings/keybindings"
+                : route._tag === "SettingsApiKeys"
+                  ? "/settings/api-keys"
+                  : route._tag === "SettingsBilling"
+                    ? "/settings/billing"
+                    : route._tag === "SettingsMembers"
+                      ? "/settings/members"
+                      : route._tag === "SettingsWorkspaces"
+                        ? "/settings/workspaces"
+                        : route._tag === "SettingsRateLimits"
+                          ? "/settings/rate-limits"
+                          : route._tag === "SettingsPrivacy"
+                            ? "/settings/privacy"
+                            : route._tag === "SettingsKeybindings"
+                              ? "/settings/keybindings"
                   : route._tag === "SettingsAccounts"
                     ? "/settings/accounts"
                     : route._tag === "SettingsConnectors"

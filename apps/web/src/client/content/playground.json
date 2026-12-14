@@ -7,10 +7,13 @@
   "footerNote": "Responses are AI-generated and may be inaccurate · Zero data retention on Confidential Cloud.",
   "defaultSystemPrompt": "You are a helpful AI assistant running on OpenAgents.\n\n<guidelines>\n- Give direct, concise, technically accurate answers.\n- Show runnable code examples when helpful.\n</guidelines>",
   "navItems": [
-    { "label": "Playground", "href": "/playground", "icon": "terminal", "active": true, "section": "Consume", "testId": "pg-nav-playground" },
-    { "label": "Forge", "href": "/mesh/forge", "icon": "sparkles", "section": "Consume", "testId": "pg-nav-forge" },
-    { "label": "API Keys", "href": "/mesh/api", "icon": "key", "section": "Consume", "testId": "pg-nav-api-keys" },
-    { "label": "Credits", "href": "/mesh/credits", "icon": "credit-card", "section": "Consume", "testId": "pg-nav-credits" },
+    { "label": "Home", "href": "/", "icon": "home", "section": "Console", "testId": "pg-nav-home" },
+    { "label": "Playground", "href": "/playground", "icon": "terminal", "active": true, "section": "Console", "testId": "pg-nav-playground" },
+    { "label": "API Keys", "href": "/settings/api-keys", "icon": "key", "section": "Console", "testId": "pg-nav-api-keys" },
+    { "label": "Usage", "href": "/settings/usage", "icon": "gauge", "section": "Console", "testId": "pg-nav-usage" },
+    { "label": "Billing", "href": "/settings/billing", "icon": "credit-card", "section": "Console", "testId": "pg-nav-credits" },
+    { "label": "Settings", "href": "/settings", "icon": "settings", "section": "Console", "testId": "pg-nav-settings" },
+    { "label": "Forge", "href": "/mesh/forge", "icon": "sparkles", "section": "Supply", "testId": "pg-nav-forge" },
     { "label": "Swarm", "href": "/mesh/network", "icon": "rings", "section": "Supply", "testId": "pg-nav-swarm" },
     { "label": "Earn", "href": "/mesh/earn", "icon": "activity", "section": "Supply", "testId": "pg-nav-earn" }
   ],

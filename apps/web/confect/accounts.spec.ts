@@ -2,10 +2,16 @@ import { FunctionSpec, GroupSpec } from "@confect/core";
 import * as Schema from "effect/Schema";
 import accountBalancesTable from "./_generated/tables/accountBalances";
 import accountsTable from "./_generated/tables/accounts";
+import creditGrantsTable from "./_generated/tables/creditGrants";
 import devicesTable from "./_generated/tables/devices";
 import referralStatsTable from "./_generated/tables/referralStats";
 import RequireAccount from "./middleware/RequireAccount.spec";
-import { AccountPreferencesSchema } from "./shared/schemas";
+import {
+  AccountPreferencesSchema,
+  BillingAddressSchema,
+  EncryptionTierSchema,
+  OfflineSyncPreferenceSchema,
+} from "./shared/schemas";
 
 export class InvalidSessionRevocationError extends Schema.TaggedError<
   InvalidSessionRevocationError,
@@ -490,5 +496,45 @@ export default GroupSpec.make()
         updatedMs: Schema.optional(Schema.Number),
       }),
       returns: () => referralStatsTable.Doc,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getAccountProfileInternal",
+      args: () => ({
+        accountId: Schema.String,
+      }),
+      returns: () => Schema.NullOr(accountsTable.Doc),
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "updateAccountBillingAndPrivacyInternal",
+      args: () => ({
+        accountId: Schema.String,
+        email: Schema.optional(Schema.String),
+        displayName: Schema.optional(Schema.String),
+        billingEmail: Schema.optional(Schema.NullOr(Schema.String)),
+        billingAddress: Schema.optional(Schema.NullOr(BillingAddressSchema)),
+        stripeCustomerId: Schema.optional(Schema.String),
+        monthlyBudgetUsdMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+        zdrPreferred: Schema.optional(Schema.Boolean),
+        encryptionTier: Schema.optional(EncryptionTierSchema),
+        offlineSyncPreference: Schema.optional(OfflineSyncPreferenceSchema),
+        promptCacheMode: Schema.optional(
+          Schema.Literals(["passthrough", "on", "off", "require"]),
+        ),
+        updatedMs: Schema.optional(Schema.Number),
+      }),
+      returns: () => accountsTable.Doc,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "listCreditGrantsInternal",
+      args: () => ({
+        accountId: Schema.String,
+      }),
+      returns: () => Schema.Array(creditGrantsTable.Doc),
     }),
   );

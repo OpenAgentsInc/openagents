@@ -15,7 +15,13 @@ import type { UiSlot } from "./types.ts"
  *     command approvals, questions, decisions, and PR reviews.
  */
 
-export type WorkspaceDashboardNavId = "home" | "projects"
+export type WorkspaceDashboardNavId =
+  | "home"
+  | "projects"
+  | "playground"
+  | "api-keys"
+  | "usage"
+  | "billing"
 export type WorkspaceDashboardLayout = "briefing" | "welcome"
 export type DashboardCardKind = "setup" | "command" | "question" | "decision" | "pr"
 
@@ -102,6 +108,7 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly emptyProjectsLabel?: string | undefined
   readonly emptyProjectsDetail?: string | undefined
   readonly composer?: UiSlot<Msg> | undefined
+  readonly welcomeFooter?: UiSlot<Msg> | undefined
   readonly thread?: UiSlot<Msg> | undefined
   readonly content?: UiSlot<Msg> | undefined
   /** Optional slot replacing the scrollable sidebar body between the nav and footer. */
@@ -132,7 +139,11 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly href: string
 }> = [
   { id: "home", label: "Home", icon: "home", href: "/" },
-  { id: "projects", label: "Projects", icon: "briefcase", href: "/projects" }
+  { id: "projects", label: "Projects", icon: "briefcase", href: "/projects" },
+  { id: "playground", label: "Playground", icon: "terminal", href: "/playground" },
+  { id: "api-keys", label: "API keys", icon: "key", href: "/settings/api-keys" },
+  { id: "usage", label: "Usage", icon: "gauge", href: "/settings/usage" },
+  { id: "billing", label: "Billing", icon: "credit-card", href: "/settings/billing" }
 ]
 
 export const DashboardActionCard = <Msg>(
@@ -385,7 +396,10 @@ export const WorkspaceDashboard = <Msg>(
                     options.activeNav === item.id
                       ? "oa-dash-nav-item oa-dash-nav-item-active"
                       : "oa-dash-nav-item",
-                  attrs: { "aria-current": options.activeNav === item.id ? "page" : undefined },
+                  attrs: {
+                    "aria-current": options.activeNav === item.id ? "page" : undefined,
+                    "data-testid": `dashboard-nav-${item.id}`
+                  },
                   ...(options.onSelectNav !== undefined
                     ? { onClick: options.onSelectNav(item.id) }
                     : {}),
@@ -477,20 +491,32 @@ export const WorkspaceDashboard = <Msg>(
             ),
 
             h.div.class("oa-dash-sidebar-footer").children(
-              ButtonLink(h, {
-                href: "/settings",
-                variant: "ghost",
-                color: "secondary",
-                size: "xs",
-                className: "oa-dash-footer-link",
-                children: [Icon(h, { name: "settings", size: 14 }), h.span("Settings")]
-              }),
               options.creditsLabel !== undefined
                 ? h.a
-                    .class("oa-dash-footer-credits")
-                    .attrs({ href: "/settings/usage" })
-                    .children(options.creditsLabel)
-                : null
+                    .class("oa-dash-balance-card")
+                    .attrs({
+                      href: "/settings/billing",
+                      "data-testid": "dashboard-balance-card"
+                    })
+                    .children(
+                      h.span.class("oa-dash-balance-label").children("Balance"),
+                      h.span
+                        .class("oa-dash-balance-amount")
+                        .attrs({ "data-testid": "sidebar-credits-amount" })
+                        .children(options.creditsLabel)
+                    )
+                : null,
+              h.div.class("oa-dash-footer-row").children(
+                ButtonLink(h, {
+                  href: "/settings",
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "xs",
+                  className: "oa-dash-footer-link",
+                  attrs: { "data-testid": "dashboard-settings-link" },
+                  children: [Icon(h, { name: "settings", size: 14 }), h.span("Settings")]
+                })
+              )
             )
           ),
 
@@ -555,7 +581,10 @@ export const WorkspaceDashboard = <Msg>(
                   options.summaryCountLine.trim().length > 0
                     ? h.p.class("oa-dash-welcome-prompt").children(options.summaryCountLine)
                     : null
-                )
+                ),
+                options.welcomeFooter !== undefined
+                  ? h.div.class("oa-dash-welcome-footer").children(options.welcomeFooter)
+                  : null
               )
           : h.div.class("oa-dash-canvas").children(
           h.section.class("oa-dash-briefing").attrs({ "aria-label": "Briefing" }).children(

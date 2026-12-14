@@ -25,7 +25,14 @@ export const isOpenAgentsHostedModelId = (modelId: string): boolean => {
 
 export const buildOpenAgentsModelSystemPrompt = (
   modelId: string,
-  options?: { readonly extraContext?: string | undefined }
+  options?: {
+    readonly extraContext?: string | undefined
+    readonly githubTools?: {
+      readonly connected: boolean
+      readonly login: string | null
+      readonly toolNames: ReadonlyArray<string>
+    } | undefined
+  }
 ): string => {
   const m = normalizeModelKey(modelId)
   let base: string
@@ -54,8 +61,19 @@ export const buildOpenAgentsModelSystemPrompt = (
       "Be direct, technically accurate, and concise, and never claim to be an unrelated third-party model or assistant."
   }
 
+  const parts: Array<string> = [base]
+  if (
+    options?.githubTools !== undefined &&
+    options.githubTools.connected &&
+    options.githubTools.toolNames.length > 0
+  ) {
+    parts.push(
+      `GitHub Connector: connected${options.githubTools.login ? ` as @${options.githubTools.login}` : ""}. Live GitHub tools (${options.githubTools.toolNames.join(", ")}) are enabled in this conversation. Call the appropriate github_* tool whenever the user asks about their GitHub connection, repositories, files, folders, issues, pull requests, or code.`
+    )
+  }
   const extra = options?.extraContext?.trim()
-  return extra && extra.length > 0 ? `${base}\n\n${extra}` : base
+  if (extra && extra.length > 0) parts.push(extra)
+  return parts.join("\n\n")
 }
 
 export const prependOpenAgentsIdentityIfMissing = <T extends { readonly role?: unknown }>(

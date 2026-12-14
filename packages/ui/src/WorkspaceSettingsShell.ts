@@ -14,9 +14,15 @@ import type { UiSlot } from "./types.ts"
 
 export type SettingsNavId =
   | "general"
+  | "api-keys"
+  | "usage"
+  | "billing"
+  | "rate-limits"
+  | "members"
+  | "workspaces"
+  | "privacy"
   | "accounts"
   | "connectors"
-  | "usage"
   | "notifications"
   | "keybindings"
   | "diagnostics"
@@ -35,25 +41,36 @@ export interface SettingsNavGroupSpec {
 
 export const DEFAULT_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = [
   {
-    label: "Account",
+    label: "API & Billing",
     items: [
-      { id: "general", label: "General", icon: "user", href: "/settings" },
-      { id: "accounts", label: "Accounts", icon: "git-branch", href: "/settings/accounts" },
+      { id: "api-keys", label: "API keys", icon: "key", href: "/settings/api-keys" },
       { id: "usage", label: "Usage", icon: "gauge", href: "/settings/usage" },
-      {
-        id: "notifications",
-        label: "Notifications",
-        icon: "bell",
-        href: "/settings/notifications"
-      }
+      { id: "billing", label: "Billing", icon: "credit-card", href: "/settings/billing" },
+      { id: "rate-limits", label: "Rate limits", icon: "activity", href: "/settings/rate-limits" }
     ]
   },
   {
     label: "Workspace",
     items: [
-      { id: "connectors", label: "Connectors", icon: "plug", href: "/settings/connectors" },
+      { id: "general", label: "Overview", icon: "user", href: "/settings" },
+      { id: "members", label: "Members", icon: "users", href: "/settings/members" },
+      { id: "workspaces", label: "Workspaces", icon: "layers", href: "/settings/workspaces" },
+      { id: "privacy", label: "Data & privacy", icon: "shield", href: "/settings/privacy" },
+      { id: "accounts", label: "Accounts", icon: "git-branch", href: "/settings/accounts" },
+      { id: "connectors", label: "Connectors", icon: "plug", href: "/settings/connectors" }
+    ]
+  },
+  {
+    label: "Preferences",
+    items: [
+      {
+        id: "notifications",
+        label: "Notifications",
+        icon: "bell",
+        href: "/settings/notifications"
+      },
       { id: "keybindings", label: "Shortcuts", icon: "keyboard", href: "/settings/keybindings" },
-      { id: "diagnostics", label: "Diagnostics", icon: "activity", href: "/settings/diagnostics" }
+      { id: "diagnostics", label: "Diagnostics", icon: "terminal", href: "/settings/diagnostics" }
     ]
   }
 ]
@@ -66,6 +83,7 @@ export interface WorkspaceSettingsShellOptions<Msg> {
   readonly backLabel?: string | undefined
   readonly backHref?: string | undefined
   readonly creditsLabel?: string | undefined
+  readonly wide?: boolean | undefined
   readonly standalone?: boolean | undefined
   readonly testId?: string | undefined
   readonly onBack?: Msg | undefined
@@ -172,22 +190,33 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
             ),
 
           h.div.class("oa-dash-sidebar-footer").children(
-            ButtonLink(h, {
-              href: backHref,
-              variant: "ghost",
-              color: "secondary",
-              size: "xs",
-              className: "oa-dash-footer-link",
-              ...(options.onBack !== undefined ? { onClick: options.onBack } : {}),
-              attrs: { "data-testid": "settings-back-btn" },
-              children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
-            }),
             options.creditsLabel !== undefined
               ? h.a
-                  .class("oa-dash-footer-credits")
-                  .attrs({ href: "/settings/usage" })
-                  .children(options.creditsLabel)
-              : null
+                  .class("oa-dash-balance-card")
+                  .attrs({
+                    href: "/settings/billing",
+                    "data-testid": "settings-balance-card"
+                  })
+                  .children(
+                    h.span.class("oa-dash-balance-label").children("Balance"),
+                    h.span
+                      .class("oa-dash-balance-amount")
+                      .attrs({ "data-testid": "sidebar-credits-amount" })
+                      .children(options.creditsLabel)
+                  )
+              : null,
+            h.div.class("oa-dash-footer-row").children(
+              ButtonLink(h, {
+                href: backHref,
+                variant: "ghost",
+                color: "secondary",
+                size: "xs",
+                className: "oa-dash-footer-link",
+                ...(options.onBack !== undefined ? { onClick: options.onBack } : {}),
+                attrs: { "data-testid": "settings-back-btn" },
+                children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
+              })
+            )
           )
         ),
 
@@ -211,7 +240,10 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
               children: Icon(h, { name: "panel-left", size: 16 })
             })
           ),
-        h.div.class("oa-settings-body").children(
+        h.div
+          .class("oa-settings-body")
+          .attrs({ "data-wide": options.wide === true ? "true" : undefined })
+          .children(
           h.h1
             .class("oa-settings-page-title")
             .attrs({ "data-testid": "settings-page-title" })

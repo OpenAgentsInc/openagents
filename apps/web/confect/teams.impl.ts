@@ -86,6 +86,7 @@ const buildTeamSummary = (
   defaultModel: team.settings?.defaultModel || null,
   defaultEnvironmentId: team.settings?.defaultEnvironmentId || null,
   allowGuestAccess: team.settings?.allowGuestAccess ?? false,
+  ...(team.settings !== undefined ? { settings: team.settings } : {}),
   createdAtMs: team.createdMs,
   updatedAtMs: team.updatedMs,
 });
@@ -434,6 +435,26 @@ const updateTeamForAccount = (params: {
               params.settings.allowGuestAccess !== undefined
                 ? params.settings.allowGuestAccess
                 : base.allowGuestAccess;
+            const nextBillingEmail =
+              params.settings.billingEmail !== undefined
+                ? params.settings.billingEmail
+                : base.billingEmail;
+            const nextBillingAddress =
+              params.settings.billingAddress !== undefined
+                ? params.settings.billingAddress
+                : base.billingAddress;
+            const nextMonthlyBudget =
+              params.settings.monthlyBudgetUsdMicros !== undefined
+                ? params.settings.monthlyBudgetUsdMicros
+                : base.monthlyBudgetUsdMicros;
+            const nextStripeCustomerId =
+              params.settings.stripeCustomerId !== undefined
+                ? params.settings.stripeCustomerId
+                : base.stripeCustomerId;
+            const nextZdrPreferred =
+              params.settings.zdrPreferred !== undefined
+                ? params.settings.zdrPreferred
+                : base.zdrPreferred;
             return {
               ...(nextDefaultModel && nextDefaultModel.length > 0
                 ? { defaultModel: nextDefaultModel }
@@ -443,6 +464,21 @@ const updateTeamForAccount = (params: {
                 : {}),
               ...(nextAllowGuest !== undefined
                 ? { allowGuestAccess: nextAllowGuest }
+                : {}),
+              ...(nextBillingEmail !== undefined
+                ? { billingEmail: nextBillingEmail }
+                : {}),
+              ...(nextBillingAddress !== undefined
+                ? { billingAddress: nextBillingAddress }
+                : {}),
+              ...(nextMonthlyBudget !== undefined
+                ? { monthlyBudgetUsdMicros: nextMonthlyBudget }
+                : {}),
+              ...(nextStripeCustomerId && nextStripeCustomerId.length > 0
+                ? { stripeCustomerId: nextStripeCustomerId }
+                : {}),
+              ...(nextZdrPreferred !== undefined
+                ? { zdrPreferred: nextZdrPreferred }
                 : {}),
             };
           })()

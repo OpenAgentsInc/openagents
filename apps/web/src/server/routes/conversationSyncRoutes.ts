@@ -1199,14 +1199,57 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                 activeRuns += 1
               }
             }
-            const [creditSummary, usageAgg] = yield* Effect.all([
+            const [creditSummary, usageAgg, recentLedger] = yield* Effect.all([
               creditLedger.getAccountSummary(billingAccountId, nowMs),
               creditLedger.getUsageSummary(
                 billingAccountId,
                 nowMs,
                 rawTimeZone.length > 0 ? rawTimeZone : undefined
-              )
+              ),
+              creditLedger
+                .listLedgerEntries(billingAccountId, { limit: 200 })
+                .pipe(Effect.orElseSucceed(() => ({ accountId: billingAccountId, entries: [], hasMore: false, nextBeforeMs: null })))
             ])
+            const modelMap = new Map<
+              string,
+              {
+                model: string
+                inputTokens: number
+                outputTokens: number
+                cachedTokens: number
+                reasoningTokens: number
+                totalTokens: number
+                requests: number
+                usdMicros: number
+              }
+            >()
+            for (const entry of recentLedger.entries) {
+              if (entry.kind !== "debit") continue
+              const modelName = (entry.model ?? "").trim() || "OpenAgents Cloud"
+              const outAndReason = entry.outputTokens + entry.reasoningTokens
+              const total = entry.inputTokens + outAndReason
+              const cur = modelMap.get(modelName) ?? {
+                model: modelName,
+                inputTokens: 0,
+                outputTokens: 0,
+                cachedTokens: 0,
+                reasoningTokens: 0,
+                totalTokens: 0,
+                requests: 0,
+                usdMicros: 0
+              }
+              cur.inputTokens += entry.inputTokens
+              cur.outputTokens += outAndReason
+              cur.cachedTokens += entry.cachedTokens
+              cur.reasoningTokens += entry.reasoningTokens
+              cur.totalTokens += total
+              cur.requests += 1
+              cur.usdMicros += entry.amountMicros
+              modelMap.set(modelName, cur)
+            }
+            const byModel = [...modelMap.values()].sort(
+              (a, b) => b.usdMicros - a.usdMicros || b.totalTokens - a.totalTokens
+            )
             return yield* jsonResponse(
               {
                 updatedAtMs: nowMs,
@@ -1228,6 +1271,7 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
                 lifetimeUsdMicros: usageAgg.lifetimeUsdMicros ?? usageAgg.monthUsdMicros,
                 hourlySeries: usageAgg.hourlySeries ?? [],
                 dailySeries: usageAgg.dailySeries ?? [],
+                byModel,
                 usdCreditsMicros: creditSummary.balanceUsdMicros,
                 creditsExpiresAtMs: creditSummary.nearestExpiryMs,
                 starterClaimed: creditSummary.starterClaimed,

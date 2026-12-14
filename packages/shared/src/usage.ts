@@ -158,6 +158,18 @@ export const NetworkUsageSummary = Schema.Struct({
 })
 export type NetworkUsageSummary = typeof NetworkUsageSummary.Type
 
+export const UsageModelBreakdown = Schema.Struct({
+  model: Schema.String,
+  inputTokens: Schema.Number,
+  outputTokens: Schema.Number,
+  cachedTokens: Schema.Number,
+  reasoningTokens: Schema.Number,
+  totalTokens: Schema.Number,
+  requests: Schema.Number,
+  usdMicros: Schema.Number
+})
+export type UsageModelBreakdown = typeof UsageModelBreakdown.Type
+
 export const UsageSummary = Schema.Struct({
   updatedAtMs: Schema.Number,
   source: Schema.Literals(["cloud", "desktop"]),
@@ -177,6 +189,7 @@ export const UsageSummary = Schema.Struct({
   lifetimeUsdMicros: Schema.optional(Schema.Number),
   hourlySeries: Schema.optional(Schema.Array(UsageTimeBucket)),
   dailySeries: Schema.optional(Schema.Array(UsageTimeBucket)),
+  byModel: Schema.optional(Schema.Array(UsageModelBreakdown)),
   usdCreditsMicros: Schema.Number,
   creditsExpiresAtMs: Schema.optional(Schema.NullOr(Schema.Number)),
   starterClaimed: Schema.optional(Schema.Boolean),
@@ -208,6 +221,7 @@ export const emptyUsageSummary = (
   lifetimeUsdMicros: 0,
   hourlySeries: [],
   dailySeries: [],
+  byModel: [],
   usdCreditsMicros: 0,
   activeRuns: 0,
   activeSessionContextPct: 0,
@@ -285,6 +299,30 @@ export const normalizeUsageSummary = (
     }
     return out
   }
+  const normalizeByModel = (rawModels: unknown): Array<UsageModelBreakdown> => {
+    if (!Array.isArray(rawModels)) return []
+    const out: Array<UsageModelBreakdown> = []
+    for (const item of rawModels) {
+      if (typeof item !== "object" || item === null) continue
+      const m = item as Record<string, unknown>
+      const mn = (k: string): number =>
+        typeof m[k] === "number" && Number.isFinite(m[k]) ? Math.max(0, Math.trunc(m[k])) : 0
+      const model = typeof m["model"] === "string" && m["model"].trim().length > 0 ? m["model"].trim() : "unknown"
+      const inputTokens = mn("inputTokens")
+      const outputTokens = mn("outputTokens")
+      out.push({
+        model,
+        inputTokens,
+        outputTokens,
+        cachedTokens: mn("cachedTokens"),
+        reasoningTokens: mn("reasoningTokens"),
+        totalTokens: typeof m["totalTokens"] === "number" && Number.isFinite(m["totalTokens"]) ? mn("totalTokens") : inputTokens + outputTokens,
+        requests: mn("requests"),
+        usdMicros: mn("usdMicros")
+      })
+    }
+    return out
+  }
   return {
     updatedAtMs: num("updatedAtMs"),
     source: rec["source"] === "desktop" ? "desktop" : rec["source"] === "cloud" ? "cloud" : fallbackSource,
@@ -325,6 +363,7 @@ export const normalizeUsageSummary = (
         : num("monthUsdMicros"),
     hourlySeries: normalizeSeries(rec["hourlySeries"]),
     dailySeries: normalizeSeries(rec["dailySeries"]),
+    byModel: normalizeByModel(rec["byModel"]),
     usdCreditsMicros: num("usdCreditsMicros"),
     ...(typeof rec["creditsExpiresAtMs"] === "number" && Number.isFinite(rec["creditsExpiresAtMs"])
       ? { creditsExpiresAtMs: rec["creditsExpiresAtMs"] }

@@ -170,7 +170,9 @@ export const MeshRoutes = HttpRouter.addAll(
         Effect.gen(function*() {
           const principal = yield* authenticate(req)
           const body = yield* decodeJsonBody(CreateMeshApiKeyRequestSchema, req)
-          const created = yield* mesh.createApiKey(principal.accountId, body)
+          const created = yield* mesh.createApiKey(principal.accountId, body, {
+            createdByName: principal.label || principal.email || "Member"
+          })
           return yield* jsonResponse(created, 201, NO_STORE_HEADERS)
         }).pipe(Effect.catch((err) => mapMeshError(err)))
       ),

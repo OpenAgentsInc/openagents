@@ -1,5 +1,6 @@
 import { Schema } from "effect"
 import { AgentRuntimeKind } from "./agent-runtimes.ts"
+import { BillingAddressSchema } from "./billing.ts"
 import { ProposedProjectPlan } from "./coordinator-planning.ts"
 import { EnvironmentRepo } from "./environments.ts"
 import { GoalSpecInput } from "./goal-verification.ts"
@@ -147,7 +148,12 @@ export type LibraryItemKind = typeof LibraryItemKind.Type
 export const TeamSettings = Schema.Struct({
   defaultModel: Schema.optional(Schema.String),
   defaultEnvironmentId: Schema.optional(Schema.String),
-  allowGuestAccess: Schema.optional(Schema.Boolean)
+  allowGuestAccess: Schema.optional(Schema.Boolean),
+  billingEmail: Schema.optional(Schema.NullOr(Schema.String)),
+  billingAddress: Schema.optional(Schema.NullOr(BillingAddressSchema)),
+  monthlyBudgetUsdMicros: Schema.optional(Schema.NullOr(Schema.Number)),
+  stripeCustomerId: Schema.optional(Schema.String),
+  zdrPreferred: Schema.optional(Schema.Boolean)
 })
 export type TeamSettings = typeof TeamSettings.Type
 
@@ -168,6 +174,7 @@ export const TeamSummary = Schema.Struct({
   defaultModel: Schema.NullOr(Schema.String),
   defaultEnvironmentId: Schema.optional(Schema.NullOr(Schema.String)),
   allowGuestAccess: Schema.Boolean,
+  settings: Schema.optional(TeamSettings),
   createdAtMs: Schema.Number,
   updatedAtMs: Schema.Number
 })

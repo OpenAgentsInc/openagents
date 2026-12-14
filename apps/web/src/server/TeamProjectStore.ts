@@ -23,6 +23,7 @@ import {
   type TeamMemberSummary,
   type TeamPlan,
   type TeamRole,
+  type TeamSettings,
   type TeamsListResponse,
   type TeamStatus,
   type TeamSummary,
@@ -375,6 +376,7 @@ export class TeamProjectStore extends Context.Service<
       readonly defaultModel: string | null
       readonly defaultEnvironmentId: string | null
       readonly allowGuestAccess: boolean
+      readonly settings?: TeamSettings | undefined
       readonly createdAtMs: number
       readonly updatedAtMs: number
     }
@@ -422,6 +424,7 @@ export class TeamProjectStore extends Context.Service<
         defaultModel: team.defaultModel,
         defaultEnvironmentId: team.defaultEnvironmentId,
         allowGuestAccess: team.allowGuestAccess,
+        ...(team.settings !== undefined ? { settings: team.settings } : {}),
         createdAtMs: team.createdAtMs,
         updatedAtMs: team.updatedAtMs
       }
@@ -807,6 +810,7 @@ export class TeamProjectStore extends Context.Service<
             defaultModel: req.settings?.defaultModel || null,
             defaultEnvironmentId: req.settings?.defaultEnvironmentId || null,
             allowGuestAccess: req.settings?.allowGuestAccess ?? false,
+            ...(req.settings !== undefined ? { settings: req.settings } : {}),
             createdAtMs: now,
             updatedAtMs: now
           }
@@ -865,6 +869,16 @@ export class TeamProjectStore extends Context.Service<
                 ? (req.settings.defaultEnvironmentId.trim() || null)
                 : team.defaultEnvironmentId,
             allowGuestAccess: req.settings?.allowGuestAccess ?? team.allowGuestAccess,
+            ...(req.settings !== undefined
+              ? {
+                  settings: {
+                    ...(team.settings ?? {}),
+                    ...req.settings
+                  }
+                }
+              : team.settings !== undefined
+                ? { settings: team.settings }
+                : {}),
             updatedAtMs: Date.now()
           }
           teams.set(teamId, updated)

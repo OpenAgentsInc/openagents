@@ -121,6 +121,12 @@ export const RedirectToPlayground = Html.component({
 export const settingsAndOverlaysUpdateHandlers = defineAppUpdateHandlers({
   OpenedSettings: ($, { section }) => {
     const nav =
+      section === "api-keys" ||
+      section === "billing" ||
+      section === "rate-limits" ||
+      section === "members" ||
+      section === "workspaces" ||
+      section === "privacy" ||
       section === "accounts" ||
       section === "connectors" ||
       section === "usage" ||
@@ -349,6 +355,7 @@ export const renderEarlyPublicOrAuthRoute = (
         },
         onEmit: {
           ToggledSidebar: () => AppMessage.ToggledSidebar(),
+          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
           RequestedSignOut: () => AppMessage.RequestedSignOut()
         }
       }),

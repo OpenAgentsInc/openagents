@@ -7,23 +7,21 @@ import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
   readStoredUsageTimeZonePreference,
   resolveActiveUsageTimeZone,
-  USAGE_TIME_ZONE_OPTIONS,
   writeStoredUsageTimeZonePreference
 } from "@openagentsinc/shared/usage.ts"
 import {
   Button,
   ButtonLink,
-  SettingsAdvanced,
   SettingsRow,
   SettingsSection,
   Switch,
   toggleSettingsAdvanced,
-  UsageTimeChart,
   WorkspaceSettingsShell,
   type SettingsNavId
 } from "@openagentsinc/ui"
 import { ConnectGitHubOAuthCmd } from "../commands/settingsConnectorsCommands.ts"
 import { SettingsConnectorsPanel } from "../components/SettingsConnectorsPanel.ts"
+import { SettingsConsolePanel } from "../components/SettingsConsolePanels.ts"
 import {
   AccountBalancesQuery,
   AuthStatusQuery,
@@ -35,9 +33,15 @@ import {
 
 const SettingsNavSchema = Schema.Literals([
   "general",
+  "api-keys",
+  "usage",
+  "billing",
+  "rate-limits",
+  "members",
+  "workspaces",
+  "privacy",
   "accounts",
   "connectors",
-  "usage",
   "notifications",
   "keybindings",
   "diagnostics"
@@ -45,6 +49,18 @@ const SettingsNavSchema = Schema.Literals([
 
 export const settingsNavFromRoute = (route: AppRoute): SettingsNavId => {
   switch (route._tag) {
+    case "SettingsApiKeys":
+      return "api-keys"
+    case "SettingsBilling":
+      return "billing"
+    case "SettingsRateLimits":
+      return "rate-limits"
+    case "SettingsMembers":
+      return "members"
+    case "SettingsWorkspaces":
+      return "workspaces"
+    case "SettingsPrivacy":
+      return "privacy"
     case "SettingsAccounts":
       return "accounts"
     case "SettingsConnectors":
@@ -64,6 +80,18 @@ export const settingsNavFromRoute = (route: AppRoute): SettingsNavId => {
 
 export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
   switch (nav) {
+    case "api-keys":
+      return AppRoute.SettingsApiKeys()
+    case "billing":
+      return AppRoute.SettingsBilling()
+    case "rate-limits":
+      return AppRoute.SettingsRateLimits()
+    case "members":
+      return AppRoute.SettingsMembers()
+    case "workspaces":
+      return AppRoute.SettingsWorkspaces()
+    case "privacy":
+      return AppRoute.SettingsPrivacy()
     case "accounts":
       return AppRoute.SettingsAccounts()
     case "connectors":
@@ -82,24 +110,42 @@ export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
 }
 
 const PAGE_TITLES: Record<SettingsNavId, string> = {
-  general: "General",
+  general: "Overview",
+  "api-keys": "API keys",
+  usage: "Usage",
+  billing: "Billing",
+  "rate-limits": "Rate limits",
+  members: "Members",
+  workspaces: "Workspaces",
+  privacy: "Data & privacy",
   accounts: "Accounts",
   connectors: "Connectors",
-  usage: "Usage",
   notifications: "Notifications",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
 }
 
-let nextUsageRefreshToken = 1
+const isConsoleSection = (
+  nav: SettingsNavId
+): nav is
+  | "general"
+  | "billing"
+  | "api-keys"
+  | "usage"
+  | "rate-limits"
+  | "members"
+  | "workspaces"
+  | "privacy" =>
+  nav === "general" ||
+  nav === "billing" ||
+  nav === "api-keys" ||
+  nav === "usage" ||
+  nav === "rate-limits" ||
+  nav === "members" ||
+  nav === "workspaces" ||
+  nav === "privacy"
 
-const formatCompactTokens = (count: number): string => {
-  const safe = Math.max(0, Math.trunc(count))
-  if (safe >= 1_000_000_000) return `${(safe / 1_000_000_000).toFixed(2)}B`
-  if (safe >= 1_000_000) return `${(safe / 1_000_000).toFixed(2)}M`
-  if (safe >= 10_000) return `${(safe / 1_000).toFixed(1)}K`
-  return safe.toLocaleString()
-}
+let nextUsageRefreshToken = 1
 
 const SHORTCUT_ITEMS: ReadonlyArray<{
   readonly id: string
@@ -124,9 +170,6 @@ export const SettingsPageProps = Schema.Struct({
   githubLogin: Schema.optional(Schema.String)
 })
 
-const UsageChartPeriodSchema = Schema.Literals(["24h", "7d", "30d", "90d"])
-const UsageChartMetricSchema = Schema.Literals(["tokens", "spend", "requests"])
-
 const SettingsPageModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
   openAdvancedIds: Schema.Array(Schema.String),
@@ -135,15 +178,13 @@ const SettingsPageModel = Schema.Struct({
   notifyMentions: Schema.Boolean,
   balanceRefresh: Schema.Number,
   connectingGithub: Schema.Boolean,
-  usageChartPeriod: UsageChartPeriodSchema,
-  usageChartMetric: UsageChartMetricSchema,
-  selectedUsageBucketMs: Schema.NullOr(Schema.Number),
   timeZonePref: Schema.String
 })
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   SelectedNav: { nav: SettingsNavSchema },
+  SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   ClickedBack: {},
   ClickedLogOut: {},
   ToggledAdvanced: { id: Schema.String, open: Schema.Boolean },
@@ -152,14 +193,12 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   ToggledNotifyMentions: { checked: Schema.Boolean },
   RefreshedBalance: {},
   ClickedConnectGitHub: {},
-  SelectedUsagePeriod: { period: UsageChartPeriodSchema },
-  SelectedUsageMetric: { metric: UsageChartMetricSchema },
-  SelectedUsageBucket: { bucketStartMs: Schema.NullOr(Schema.Number) },
   ChangedTimeZone: { timeZone: Schema.String }
 })
 
 const SettingsPageEmit = UiSchema.TaggedEnum({
   ToggledSidebar: {},
+  SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   RequestedSignOut: {}
 })
 
@@ -190,7 +229,7 @@ export const SettingsPage = Html.component({
     },
     teams: {
       query: TeamsQuery,
-      args: () => ({ refresh: 0 })
+      args: ({ model }) => ({ refresh: model.balanceRefresh })
     },
     projects: {
       query: ProjectsQuery,
@@ -205,21 +244,16 @@ export const SettingsPage = Html.component({
     },
     usage: {
       query: UsageSummaryQuery,
-      args: ({ model, props }) =>
-        props.activeNav === "usage"
-          ? {
-              refresh: model.balanceRefresh,
-              teamId: props.activeTeamId ?? null,
-              timeZone: resolveActiveUsageTimeZone(model.timeZonePref)
-            }
-          : undefined
+      args: ({ model, props }) => ({
+        refresh: model.balanceRefresh,
+        teamId: props.activeTeamId ?? null,
+        timeZone: resolveActiveUsageTimeZone(model.timeZonePref)
+      })
     },
     personalUsage: {
       query: UsageSummaryQuery,
       args: ({ model, props }) =>
-        props.activeNav === "usage" &&
-        props.activeTeamId !== null &&
-        props.activeTeamId !== undefined
+        props.activeTeamId !== null && props.activeTeamId !== undefined
           ? {
               refresh: model.balanceRefresh,
               teamId: null,
@@ -237,27 +271,27 @@ export const SettingsPage = Html.component({
     notifyMentions: true,
     balanceRefresh: 0,
     connectingGithub: false,
-    usageChartPeriod: "7d" as const,
-    usageChartMetric: "tokens" as const,
-    selectedUsageBucketMs: null,
     timeZonePref: readStoredUsageTimeZonePreference()
   }),
   subscriptions: ({ model, props }) => {
-    if (typeof window === "undefined" || props.activeNav !== "usage") {
+    if (
+      typeof window === "undefined" ||
+      (props.activeNav !== "usage" && props.activeNav !== "billing")
+    ) {
       return []
     }
     const subs: Array<Subscription.Subscription<typeof SettingsPageMessage.Type>> = []
     if (model.balanceRefresh === 0) {
       subs.push(
         Subscription.make(
-          "settings/usage-mount-refresh",
+          "settings/console-mount-refresh",
           Stream.make(SettingsPageMessage.RefreshedBalance())
         )
       )
     }
     subs.push(
       Subscription.make(
-        "settings/usage-focus-refresh",
+        "settings/console-focus-refresh",
         Stream.callback<typeof SettingsPageMessage.Type>((queue) =>
           Effect.acquireRelease(
             Effect.sync(() => {
@@ -283,8 +317,13 @@ export const SettingsPage = Html.component({
     ToggledSidebar: ($) =>
       $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(SettingsPageEmit.ToggledSidebar()),
     SelectedNav: ($, { nav }) =>
-      (nav === "usage" ? $.evolve({ balanceRefresh: ++nextUsageRefreshToken }) : $).run(
-        Command.map(Router.push(AppRoute, routeForSettingsNav(nav)), () => Component.noop)
+      (nav === "usage" || nav === "billing"
+        ? $.evolve({ balanceRefresh: ++nextUsageRefreshToken })
+        : $
+      ).run(Command.map(Router.push(AppRoute, routeForSettingsNav(nav)), () => Component.noop)),
+    SelectedTeam: ($, { teamId }) =>
+      $.evolve({ balanceRefresh: ++nextUsageRefreshToken }).emit(
+        SettingsPageEmit.SelectedTeam({ teamId })
       ),
     ClickedBack: ($) =>
       $.run(Command.map(Router.push(AppRoute, AppRoute.Home()), () => Component.noop)),
@@ -299,17 +338,10 @@ export const SettingsPage = Html.component({
       $.evolve({ connectingGithub: true }).run(
         ConnectGitHubOAuthCmd.make({ returnTo: "/settings/accounts" })
       ),
-    SelectedUsagePeriod: ($, { period }) =>
-      $.evolve({ usageChartPeriod: period, selectedUsageBucketMs: null }),
-    SelectedUsageMetric: ($, { metric }) =>
-      $.evolve({ usageChartMetric: metric }),
-    SelectedUsageBucket: ($, { bucketStartMs }) =>
-      $.evolve({ selectedUsageBucketMs: bucketStartMs }),
     ChangedTimeZone: ($, { timeZone }) => {
       const stored = writeStoredUsageTimeZonePreference(timeZone)
       return $.evolve({
         timeZonePref: stored,
-        selectedUsageBucketMs: null,
         balanceRefresh: ++nextUsageRefreshToken
       })
     }
@@ -361,71 +393,67 @@ export const SettingsPage = Html.component({
       lifetimeOutputTokens,
       usage?.lifetimeReasoningTokens ?? usage?.todayReasoningTokens ?? 0
     )
-    const lifetimeVisibleOutputTokens = Math.max(0, lifetimeOutputTokens - lifetimeReasoningTokens)
     const lifetimeCachedTokens = usage?.lifetimeCachedTokens ?? usage?.todayCachedTokens ?? 0
     const lifetimeRequests = usage?.lifetimeRequests ?? 0
     const lifetimeUsdMicros = usage?.lifetimeUsdMicros ?? usage?.monthUsdMicros ?? 0
-    const todayTokens = usage?.todayTokens ?? 0
-    const todayUsdMicros = usage?.todayUsdMicros ?? 0
     const monthUsdMicros = usage?.monthUsdMicros ?? 0
-    const activeRuns = usage?.activeRuns ?? 0
-    const cacheHitPct =
-      lifetimeInputTokens > 0
-        ? Math.min(100, Math.round((lifetimeCachedTokens / lifetimeInputTokens) * 100))
-        : null
-    const thinkingPct =
-      lifetimeOutputTokens > 0 && lifetimeReasoningTokens > 0
-        ? Math.min(100, Math.round((lifetimeReasoningTokens / lifetimeOutputTokens) * 100))
-        : null
     const creditsLabel = formatUsdCredits(creditsMicros)
-    const activeTeam =
-      props.activeTeamId !== null && props.activeTeamId !== undefined
-        ? (teams.find((t) => t.id === props.activeTeamId) ?? null)
-        : null
-    const workspaceName = activeTeam?.name ?? "Personal"
+
     const rawName = (auth?.label || props.userName || "").trim()
     const displayName = rawName.length > 0 ? rawName : "Account"
     const displayEmail = auth?.email ?? props.userEmail ?? "—"
     const displayAccountId = auth?.accountId ?? props.accountId ?? "—"
     const githubConnected = auth?.checked ? auth.githubConnected : props.githubConnected === true
     const githubLogin = auth?.checked ? auth.githubLogin : (props.githubLogin ?? null)
-
     const activeTimeZone = resolveActiveUsageTimeZone(model.timeZonePref)
-    const timeZoneSelectOptions = USAGE_TIME_ZONE_OPTIONS.some(
-      (opt) => opt.value === model.timeZonePref
-    )
-      ? USAGE_TIME_ZONE_OPTIONS
-      : [
-          ...USAGE_TIME_ZONE_OPTIONS,
-          { value: model.timeZonePref, label: model.timeZonePref }
-        ]
-    const renderTimeZoneControl = (testId: string) =>
-      h.select
-        .class("oa-usage-tz-select")
-        .attrs({
-          "aria-label": "Timezone",
-          "data-testid": testId,
-          value: model.timeZonePref
-        })
-        .on("change", (ev) =>
-          SettingsPageMessage.ChangedTimeZone({ timeZone: ev.value || "auto" })
-        )
-        .children(
-          ...timeZoneSelectOptions.map((opt) =>
-            h.option
-              .key(opt.value)
-              .attrs({
-                value: opt.value,
-                selected: model.timeZonePref === opt.value ? "true" : undefined
-              })
-              .children(
-                opt.value === "auto" ? `Auto (${activeTimeZone})` : opt.label
-              )
-          )
-        )
 
-    const content =
-      props.activeNav === "connectors"
+    const content = isConsoleSection(props.activeNav)
+      ? SettingsConsolePanel(h, {
+          key: `settings-console-${props.activeNav}`,
+          props: {
+            section: props.activeNav,
+            activeTeamId: props.activeTeamId ?? null,
+            teams: teams.map((t) => ({
+              id: t.id,
+              name: t.name,
+              plan: t.plan,
+              memberCount: t.memberCount,
+              role: t.role
+            })),
+            displayName,
+            email: displayEmail,
+            accountId: displayAccountId,
+            balanceUsdMicros: creditsMicros,
+            monthSpendUsdMicros: monthUsdMicros,
+            timeZonePref: model.timeZonePref,
+            activeTimeZone,
+            openAdvancedIds: [...model.openAdvancedIds],
+            usageHourlySeries: [...(usage?.hourlySeries ?? [])],
+            usageDailySeries: [...(usage?.dailySeries ?? [])],
+            usageByModel: [...(usage?.byModel ?? [])],
+            lifetimeTokens,
+            lifetimeInputTokens,
+            lifetimeOutputTokens,
+            lifetimeReasoningTokens,
+            lifetimeCachedTokens,
+            lifetimeRequests,
+            lifetimeUsdMicros
+          },
+          onEmit: {
+            ChangedTimeZone: ({ timeZone }) => SettingsPageMessage.ChangedTimeZone({ timeZone }),
+            ToggledAdvanced: ({ id, open }) => SettingsPageMessage.ToggledAdvanced({ id, open }),
+            RequestedRefreshBalance: () => SettingsPageMessage.RefreshedBalance(),
+            RequestedNav: ({ nav }) => {
+              const decoded = Schema.decodeUnknownOption(SettingsNavSchema)(nav)
+              return SettingsPageMessage.SelectedNav({
+                nav: decoded._tag === "Some" ? decoded.value : "general"
+              })
+            },
+            SelectedTeam: ({ teamId }) => SettingsPageMessage.SelectedTeam({ teamId }),
+            RequestedSignOut: () => SettingsPageMessage.ClickedLogOut()
+          }
+        })
+      : props.activeNav === "connectors"
         ? SettingsConnectorsPanel(h, {
             key: "settings-connectors-panel",
             props: {
@@ -442,234 +470,55 @@ export const SettingsPage = Html.component({
             }
           })
         : props.activeNav === "accounts"
-        ? h.div.class("oa-settings-stack").children(
-            SettingsSection(h, {
-              key: "connected-accounts",
-              title: "Connected accounts",
-              rows: [
-                SettingsRow(h, {
-                  key: "github",
-                  icon: "git-branch",
-                  pair: {
-                    primary: "GitHub",
-                    muted:
-                      githubConnected
+          ? h.div.class("oa-settings-stack").children(
+              SettingsSection(h, {
+                key: "connected-accounts",
+                title: "Connected accounts",
+                rows: [
+                  SettingsRow(h, {
+                    key: "github",
+                    icon: "git-branch",
+                    pair: {
+                      primary: "GitHub",
+                      muted: githubConnected
                         ? githubLogin
                           ? `@${githubLogin}`
                           : "Connected"
                         : "Not connected"
-                  },
-                  control: Button(h, {
-                    variant: githubConnected ? "ghost" : "outline",
-                    color: "secondary",
-                    size: "xs",
-                    loading: model.connectingGithub,
-                    disabled: model.connectingGithub,
-                    attrs: { "data-testid": "settings-accounts-github-connect" },
-                    onClick: SettingsPageMessage.ClickedConnectGitHub(),
-                    children: model.connectingGithub
-                      ? "Connecting…"
-                      : githubConnected
-                      ? "Reconnect"
-                      : "Connect"
-                  })
-                }),
-                SettingsRow(h, {
-                  key: "desktop",
-                  icon: "laptop",
-                  pair: {
-                    primary: "Local runtime",
-                    muted: "Desktop app"
-                  },
-                  control: ButtonLink(h, {
-                    href: "/download",
-                    variant: "outline",
-                    color: "secondary",
-                    size: "xs",
-                    children: "Download"
-                  })
-                })
-              ]
-            })
-          )
-        : props.activeNav === "usage"
-          ? h.div
-              .class("oa-settings-stack")
-              .attrs({ "data-testid": "settings-usage-page" })
-              .children(
-                h.div.class("oa-usage-stats").children(
-                  h.div.class("oa-usage-stat-card").children(
-                    h.span.class("oa-usage-stat-label").children("Lifetime tokens"),
-                    h.span
-                      .class("oa-usage-stat-value")
-                      .attrs({ "data-testid": "usage-lifetime-tokens" })
-                      .children(lifetimeTokens.toLocaleString()),
-                    h.span
-                      .class("oa-usage-stat-sub")
-                      .children(
-                        lifetimeReasoningTokens > 0
-                          ? `${formatCompactTokens(lifetimeInputTokens)} in, ${formatCompactTokens(lifetimeVisibleOutputTokens)} out, ${formatCompactTokens(lifetimeReasoningTokens)} thinking`
-                          : `${formatCompactTokens(lifetimeInputTokens)} in · ${formatCompactTokens(lifetimeOutputTokens)} out`
-                      )
-                  ),
-                  h.div.class("oa-usage-stat-card").children(
-                    h.span.class("oa-usage-stat-label").children("Today"),
-                    h.span
-                      .class("oa-usage-stat-value")
-                      .attrs({ "data-testid": "usage-today-tokens" })
-                      .children(todayTokens.toLocaleString()),
-                    h.span
-                      .class("oa-usage-stat-sub")
-                      .children(`${formatUsdCredits(todayUsdMicros)} spent`)
-                  ),
-                  h.div.class("oa-usage-stat-card").children(
-                    h.span.class("oa-usage-stat-label").children("Credits"),
-                    h.span
-                      .class("oa-usage-stat-value")
-                      .attrs({ "data-testid": "usage-credits-balance" })
-                      .children(creditsLabel),
-                    h.span
-                      .class("oa-usage-stat-sub")
-                      .children(`${formatUsdCredits(monthUsdMicros)} this month`)
-                  )
-                ),
-                UsageTimeChart(h, {
-                  hourlySeries: usage?.hourlySeries ?? [],
-                  dailySeries: usage?.dailySeries ?? [],
-                  period: model.usageChartPeriod,
-                  metric: model.usageChartMetric,
-                  timeZone: activeTimeZone,
-                  selectedBucketMs: model.selectedUsageBucketMs,
-                  onSelectPeriod: (period) => SettingsPageMessage.SelectedUsagePeriod({ period }),
-                  onSelectMetric: (metric) => SettingsPageMessage.SelectedUsageMetric({ metric }),
-                  onSelectBucket: (bucketStartMs) =>
-                    SettingsPageMessage.SelectedUsageBucket({ bucketStartMs })
-                }),
-                SettingsSection(h, {
-                  key: "usage-lifetime",
-                  title: "Lifetime",
-                  rows: [
-                    SettingsRow(h, {
-                      key: "lifetime-total",
-                      icon: "gauge",
-                      pair: {
-                        primary: "Total tokens",
-                        muted: lifetimeTokens.toLocaleString()
-                      }
-                    }),
-                    SettingsRow(h, {
-                      key: "lifetime-input",
-                      pair: {
-                        primary: "Input tokens",
-                        muted: lifetimeInputTokens.toLocaleString()
-                      }
-                    }),
-                    SettingsRow(h, {
-                      key: "lifetime-output",
-                      pair: {
-                        primary: "Output tokens",
-                        muted: lifetimeVisibleOutputTokens.toLocaleString()
-                      }
-                    }),
-                    SettingsRow(h, {
-                      key: "lifetime-thinking",
-                      pair: {
-                        primary: "Thinking tokens",
-                        muted:
-                          thinkingPct !== null
-                            ? `${lifetimeReasoningTokens.toLocaleString()} (${thinkingPct}% of output)`
-                            : lifetimeReasoningTokens.toLocaleString()
-                      },
-                      control: h.span.class("oa-usage-stat-sub").children("Billed as output")
-                    }),
-                    SettingsRow(h, {
-                      key: "lifetime-cached",
-                      pair: {
-                        primary: "Cached tokens",
-                        muted:
-                          cacheHitPct !== null
-                            ? `${lifetimeCachedTokens.toLocaleString()} (${cacheHitPct}% hit)`
-                            : lifetimeCachedTokens.toLocaleString()
-                      }
-                    }),
-                    SettingsRow(h, {
-                      key: "lifetime-requests",
-                      pair: {
-                        primary: "Requests",
-                        muted: lifetimeRequests.toLocaleString()
-                      }
-                    }),
-                    SettingsRow(h, {
-                      key: "lifetime-spend",
-                      pair: {
-                        primary: "Lifetime spend",
-                        muted: formatUsdCredits(lifetimeUsdMicros)
-                      }
+                    },
+                    control: Button(h, {
+                      variant: githubConnected ? "ghost" : "outline",
+                      color: "secondary",
+                      size: "xs",
+                      loading: model.connectingGithub,
+                      disabled: model.connectingGithub,
+                      attrs: { "data-testid": "settings-accounts-github-connect" },
+                      onClick: SettingsPageMessage.ClickedConnectGitHub(),
+                      children: model.connectingGithub
+                        ? "Connecting…"
+                        : githubConnected
+                          ? "Reconnect"
+                          : "Connect"
                     })
-                  ]
-                }),
-                SettingsSection(h, {
-                  key: "credits-balance",
-                  title: "Billing",
-                  rows: [
-                    SettingsRow(h, {
-                      key: "balance",
-                      icon: "credit-card",
-                      pair: {
-                        primary: "Available credits",
-                        muted: creditsLabel
-                      },
-                      control: ButtonLink(h, {
-                        href: "/pricing",
-                        variant: "solid",
-                        color: "primary",
-                        size: "xs",
-                        children: "Add credits"
-                      })
-                    }),
-                    SettingsRow(h, {
-                      key: "active-runs",
-                      pair: {
-                        primary: "Active runs",
-                        muted: String(activeRuns)
-                      },
-                      control: Button(h, {
-                        variant: "ghost",
-                        color: "secondary",
-                        size: "xs",
-                        onClick: SettingsPageMessage.RefreshedBalance(),
-                        children: "Refresh"
-                      })
-                    }),
-                    SettingsRow(h, {
-                      key: "usage-timezone",
-                      pair: {
-                        primary: "Timezone",
-                        muted: activeTimeZone
-                      },
-                      control: renderTimeZoneControl("settings-usage-timezone-select")
-                    }),
-                    SettingsRow(h, {
-                      key: "workspace-billing",
-                      pair: {
-                        primary: "Workspace",
-                        muted: workspaceName
-                      }
-                    }),
-                    ...(usingPersonalBillingFallback
-                      ? [
-                          SettingsRow(h, {
-                            key: "billing-account",
-                            pair: {
-                              primary: "Billed to",
-                              muted: "Personal"
-                            }
-                          })
-                        ]
-                      : [])
-                  ]
-                })
-              )
+                  }),
+                  SettingsRow(h, {
+                    key: "desktop",
+                    icon: "laptop",
+                    pair: {
+                      primary: "Local runtime",
+                      muted: "Desktop app"
+                    },
+                    control: ButtonLink(h, {
+                      href: "/download",
+                      variant: "outline",
+                      color: "secondary",
+                      size: "xs",
+                      children: "Download"
+                    })
+                  })
+                ]
+              })
+            )
           : props.activeNav === "notifications"
             ? h.div.class("oa-settings-stack").children(
                 SettingsSection(h, {
@@ -723,102 +572,53 @@ export const SettingsPage = Html.component({
                     )
                   })
                 )
-              : props.activeNav === "diagnostics"
-                ? h.div.class("oa-settings-stack").children(
-                    SettingsSection(h, {
-                      key: "diagnostics-health",
-                      title: "Control plane",
-                      rows: [
-                        SettingsRow(h, {
-                          key: "status",
-                          ring: {
-                            state: health?.ok ? "semantic" : "working",
-                            ...(health?.ok ? { tone: "ok" as const } : {}),
-                            size: 10
-                          },
-                          pair: {
-                            primary: "Status",
-                            muted: health?.ok ? "Online" : "Checking"
-                          }
-                        }),
-                        SettingsRow(h, {
-                          key: "storage",
-                          pair: {
-                            primary: "Storage",
-                            muted: health?.storageMode ?? "—"
-                          }
-                        }),
-                        SettingsRow(h, {
-                          key: "runtime",
-                          pair: {
-                            primary: "Runtime",
-                            muted: health?.workerLabel ?? "—"
-                          }
-                        })
-                      ]
-                    })
-                  )
-                : h.div.class("oa-settings-stack").children(
-                    SettingsSection(h, {
-                      key: "profile",
-                      title: "Profile",
-                      rows: [
-                        SettingsRow(h, {
-                          key: "name",
-                          ring: { state: "person", size: 12 },
-                          pair: { primary: "Name", muted: displayName }
-                        }),
-                        SettingsRow(h, {
-                          key: "email",
-                          pair: { primary: "Email", muted: displayEmail }
-                        }),
-                        SettingsRow(h, {
-                          key: "workspace",
-                          pair: { primary: "Workspace", muted: workspaceName }
-                        }),
-                        SettingsRow(h, {
-                          key: "timezone",
-                          pair: { primary: "Timezone", muted: activeTimeZone },
-                          control: renderTimeZoneControl("settings-timezone-select")
-                        }),
-                        SettingsRow(h, {
-                          key: "session",
-                          pair: { primary: "Session", muted: "Signed in" },
-                          control: Button(h, {
-                            variant: "outline",
-                            color: "secondary",
-                            size: "xs",
-                            onClick: SettingsPageMessage.ClickedLogOut(),
-                            children: "Log out"
-                          })
-                        })
-                      ],
-                      after: [
-                        SettingsAdvanced(h, {
-                          id: "account-meta",
-                          openIds: model.openAdvancedIds,
-                          onToggle: (id, open) => SettingsPageMessage.ToggledAdvanced({ id, open }),
-                          rows: [
-                            SettingsRow(h, {
-                              key: "account-id",
-                              pair: {
-                                primary: "Account ID",
-                                muted: displayAccountId
-                              }
-                            })
-                          ]
-                        })
-                      ]
-                    })
-                  )
+              : h.div.class("oa-settings-stack").children(
+                  SettingsSection(h, {
+                    key: "diagnostics-health",
+                    title: "Control plane",
+                    rows: [
+                      SettingsRow(h, {
+                        key: "status",
+                        ring: {
+                          state: health?.ok ? "semantic" : "working",
+                          ...(health?.ok ? { tone: "ok" as const } : {}),
+                          size: 10
+                        },
+                        pair: {
+                          primary: "Status",
+                          muted: health?.ok ? "Online" : "Checking"
+                        }
+                      }),
+                      SettingsRow(h, {
+                        key: "storage",
+                        pair: {
+                          primary: "Storage",
+                          muted: health?.storageMode ?? "—"
+                        }
+                      }),
+                      SettingsRow(h, {
+                        key: "runtime",
+                        pair: {
+                          primary: "Runtime",
+                          muted: health?.workerLabel ?? "—"
+                        }
+                      })
+                    ]
+                  })
+                )
+
+    const isWide =
+      props.activeNav === "billing" ||
+      props.activeNav === "api-keys" ||
+      props.activeNav === "usage"
 
     return WorkspaceSettingsShell(h, {
       activeNav: props.activeNav,
       pageTitle: PAGE_TITLES[props.activeNav],
       sidebarOpen: props.sidebarOpen ?? model.sidebarOpen,
+      wide: isWide,
       creditsLabel,
       standalone: true,
-      testId: "settings-page",
       onBack: SettingsPageMessage.ClickedBack(),
       onToggleSidebar: SettingsPageMessage.ToggledSidebar(),
       onSelectNav: (nav) => SettingsPageMessage.SelectedNav({ nav }),

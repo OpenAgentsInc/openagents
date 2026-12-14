@@ -4,10 +4,16 @@ import { WorkspaceSettingsShell, type SettingsNavId } from "./WorkspaceSettingsS
 import { SettingsRow, SettingsSection } from "./workbench/SettingsSection.ts"
 
 const TITLES: Record<SettingsNavId, string> = {
-  general: "General",
+  general: "Overview",
+  "api-keys": "API keys",
+  usage: "Usage",
+  billing: "Billing",
+  "rate-limits": "Rate limits",
+  members: "Members",
+  workspaces: "Workspaces",
+  privacy: "Data & privacy",
   accounts: "Accounts",
   connectors: "Connectors",
-  usage: "Usage",
   notifications: "Notifications",
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
@@ -29,7 +35,21 @@ export default defineStories({
   layout: "fill",
   args: {
     section: control.select(
-      ["general", "accounts", "connectors", "usage", "notifications", "keybindings", "diagnostics"],
+      [
+        "general",
+        "api-keys",
+        "usage",
+        "billing",
+        "rate-limits",
+        "members",
+        "workspaces",
+        "privacy",
+        "accounts",
+        "connectors",
+        "notifications",
+        "keybindings",
+        "diagnostics"
+      ],
       "general"
     ),
     sidebarOpen: control.boolean(true)
@@ -128,7 +148,8 @@ export default defineStories({
         activeNav: section,
         pageTitle: TITLES[section],
         sidebarOpen: args.sidebarOpen,
-        creditsLabel: "$0.00",
+        wide: section === "billing" || section === "api-keys" || section === "usage",
+        creditsLabel: "$5.00",
         onBack: ctx.action("Back", "/"),
         onToggleSidebar: ctx.set("sidebarOpen", !args.sidebarOpen),
         onSelectNav: (nav) => ctx.set("section", nav),
@@ -157,6 +178,16 @@ export default defineStories({
       args: { section: "usage", sidebarOpen: true },
       play: ({ play, Locator }) =>
         play.expect(Locator.text("Add credits")).toExist()
+    },
+    Billing: {
+      args: { section: "billing", sidebarOpen: true },
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("settings-nav-billing")).toHaveAttribute("aria-current", "page")
+    },
+    ApiKeys: {
+      args: { section: "api-keys", sidebarOpen: true },
+      play: ({ play, Locator }) =>
+        play.expect(Locator.testId("settings-nav-api-keys")).toHaveAttribute("aria-current", "page")
     }
   },
   budget: { words: 0 }
