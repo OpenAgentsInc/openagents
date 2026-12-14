@@ -26,6 +26,10 @@ import {
   type SimpleDec14TopUpPreset
 } from "@openagentsinc/ui"
 import {
+  streamLivePlaygroundCompletion,
+  type PlaygroundChatMessage
+} from "../lib/playgroundStream.ts"
+import {
   CommandAck,
   LogoutCommand,
   MagicVerifyAck,
@@ -56,6 +60,34 @@ const LiveTelemetrySchema = Schema.Struct({
   devicesTotal: Schema.Number,
   postureHeadline: Schema.String,
   ok: Schema.Boolean
+})
+
+const SimpleDec14ChatTurnSchema = Schema.Struct({
+  id: Schema.String,
+  role: Schema.Literals(["user", "assistant"]),
+  content: Schema.String,
+  reasoning: Schema.String,
+  model: Schema.NullOr(Schema.String),
+  ttftMs: Schema.NullOr(Schema.Number),
+  tokensPerSec: Schema.NullOr(Schema.Number),
+  streaming: Schema.Boolean
+})
+
+const ChatStreamEventSchema = UiSchema.TaggedEnum({
+  Delta: {
+    content: Schema.NullOr(Schema.String),
+    reasoning: Schema.NullOr(Schema.String),
+    ttftMs: Schema.NullOr(Schema.Number),
+    tokensPerSec: Schema.NullOr(Schema.Number)
+  },
+  Done: {
+    ttftMs: Schema.NullOr(Schema.Number),
+    tokensPerSec: Schema.NullOr(Schema.Number)
+  },
+  Failed: {
+    status: Schema.NullOr(Schema.Number),
+    message: Schema.String
+  }
 })
 
 const CreateKeyAck = UiSchema.TaggedEnum({
@@ -209,6 +241,12 @@ const SimpleDec14ConsoleModel = Schema.Struct({
   language: LanguageSchema,
   selectedModel: CloudModelIdSchema,
   telemetry: Schema.NullOr(LiveTelemetrySchema),
+  chatMessages: Schema.Array(SimpleDec14ChatTurnSchema),
+  chatDraft: Schema.String,
+  chatStreaming: Schema.Boolean,
+  chatRunId: Schema.Number,
+  chatActiveAssistantId: Schema.NullOr(Schema.String),
+  chatError: Schema.NullOr(Schema.String),
   error: Schema.NullOr(Schema.String),
   notice: Schema.NullOr(Schema.String)
 })
@@ -244,7 +282,12 @@ const SimpleDec14ConsoleMessage = UiSchema.TaggedEnum({
   SettledCreateKey: { result: CreateKeyAck },
   DismissedMintedKey: {},
   ClickedRevokeKey: { keyId: Schema.String },
-  SettledRevokeKey: { result: RevokeKeyAck }
+  SettledRevokeKey: { result: RevokeKeyAck },
+  ChangedChatDraft: { value: Schema.String },
+  SubmittedChat: {},
+  ClickedStopChat: {},
+  ClickedClearChat: {},
+  ReceivedChatEvent: { runId: Schema.Number, event: ChatStreamEventSchema }
 })
 
 const readUrlSub = Subscription.make(
@@ -399,6 +442,12 @@ export const SimpleDec14ConsolePage = Html.component({
     language: "curl" as const,
     selectedModel: "openagents/pq4a-confidential" as const,
     telemetry: null,
+    chatMessages: [],
+    chatDraft: "",
+    chatStreaming: false,
+    chatRunId: 0,
+    chatActiveAssistantId: null,
+    chatError: null,
     error: null,
     notice: null
   }),
@@ -415,6 +464,61 @@ export const SimpleDec14ConsolePage = Html.component({
     ]
     if (signedIn) {
       subs.push(fetchConsoleDataSub(model.dataRefresh))
+    }
+    if (model.chatStreaming && model.chatRunId > 0) {
+      const runId = model.chatRunId
+      const activeId = model.chatActiveAssistantId
+      const outgoing: ReadonlyArray<PlaygroundChatMessage> = model.chatMessages
+        .filter((m) => m.id !== activeId && m.content.trim().length > 0)
+        .map((m) => ({ role: m.role, content: m.content }))
+      subs.push(
+        Subscription.make(
+          `simple-dec14/chat-stream:${runId}`,
+          streamLivePlaygroundCompletion({
+            model: model.selectedModel,
+            messages: outgoing
+          }).pipe(
+            Stream.flatMap((ev) => {
+              if (ev._tag === "Delta") {
+                return Stream.succeed(
+                  SimpleDec14ConsoleMessage.ReceivedChatEvent({
+                    runId,
+                    event: ChatStreamEventSchema.Delta({
+                      content: ev.content ?? null,
+                      reasoning: ev.reasoning ?? null,
+                      ttftMs: ev.ttftMs ?? null,
+                      tokensPerSec: ev.tokensPerSec ?? null
+                    })
+                  })
+                )
+              }
+              if (ev._tag === "Done") {
+                return Stream.succeed(
+                  SimpleDec14ConsoleMessage.ReceivedChatEvent({
+                    runId,
+                    event: ChatStreamEventSchema.Done({
+                      ttftMs: ev.ttftMs ?? null,
+                      tokensPerSec: ev.tokensPerSec ?? null
+                    })
+                  })
+                )
+              }
+              if (ev._tag === "Failed") {
+                return Stream.succeed(
+                  SimpleDec14ConsoleMessage.ReceivedChatEvent({
+                    runId,
+                    event: ChatStreamEventSchema.Failed({
+                      status: ev.status ?? null,
+                      message: ev.message
+                    })
+                  })
+                )
+              }
+              return Stream.empty
+            })
+          )
+        )
+      )
     }
     return subs
   },
@@ -594,7 +698,119 @@ export const SimpleDec14ConsolePage = Html.component({
             keys: $.model.keys.filter((k) => k.keyId !== result.keyId),
             error: null
           })
-        : $.evolve({ revokingKeyId: null, error: result.message })
+        : $.evolve({ revokingKeyId: null, error: result.message }),
+
+    ChangedChatDraft: ($, { value }) => $.evolve({ chatDraft: value, chatError: null }),
+
+    SubmittedChat: ($) => {
+      if ($.model.chatStreaming) return $.model
+      const prompt = $.model.chatDraft.trim()
+      if (prompt.length === 0) return $.model
+      const nextRunId = $.model.chatRunId + 1
+      const userId = `s14-u-${nextRunId}`
+      const assistantId = `s14-a-${nextRunId}`
+      return $.evolve({
+        chatDraft: "",
+        chatError: null,
+        chatStreaming: true,
+        chatRunId: nextRunId,
+        chatActiveAssistantId: assistantId,
+        chatMessages: [
+          ...$.model.chatMessages,
+          {
+            id: userId,
+            role: "user" as const,
+            content: prompt,
+            reasoning: "",
+            model: null,
+            ttftMs: null,
+            tokensPerSec: null,
+            streaming: false
+          },
+          {
+            id: assistantId,
+            role: "assistant" as const,
+            content: "",
+            reasoning: "",
+            model: $.model.selectedModel,
+            ttftMs: null,
+            tokensPerSec: null,
+            streaming: true
+          }
+        ]
+      })
+    },
+
+    ClickedStopChat: ($) => {
+      if (!$.model.chatStreaming) return $.model
+      const activeId = $.model.chatActiveAssistantId
+      return $.evolve({
+        chatStreaming: false,
+        chatActiveAssistantId: null,
+        chatMessages: $.model.chatMessages.map((m) =>
+          m.id === activeId ? { ...m, streaming: false } : m
+        )
+      })
+    },
+
+    ClickedClearChat: ($) =>
+      $.evolve({
+        chatMessages: [],
+        chatStreaming: false,
+        chatActiveAssistantId: null,
+        chatError: null
+      }),
+
+    ReceivedChatEvent: ($, { runId, event }) => {
+      if (runId !== $.model.chatRunId) return $.model
+      const activeId = $.model.chatActiveAssistantId
+      if (event._tag === "Delta") {
+        return $.evolve({
+          chatMessages: $.model.chatMessages.map((m) =>
+            m.id === activeId
+              ? {
+                  ...m,
+                  content: event.content ? m.content + event.content : m.content,
+                  reasoning: event.reasoning ? m.reasoning + event.reasoning : m.reasoning,
+                  ttftMs: event.ttftMs ?? m.ttftMs,
+                  tokensPerSec: event.tokensPerSec ?? m.tokensPerSec
+                }
+              : m
+          )
+        })
+      }
+      if (event._tag === "Done") {
+        return $.evolve({
+          chatStreaming: false,
+          chatActiveAssistantId: null,
+          dataRefresh: $.model.dataRefresh + 1,
+          chatMessages: $.model.chatMessages.map((m) =>
+            m.id === activeId
+              ? {
+                  ...m,
+                  streaming: false,
+                  ttftMs: event.ttftMs ?? m.ttftMs,
+                  tokensPerSec: event.tokensPerSec ?? m.tokensPerSec
+                }
+              : m
+          )
+        })
+      }
+      const friendly =
+        event.status === 401
+          ? "Log in for $5 free credit to chat."
+          : event.status === 402
+            ? "Add funds to continue."
+            : event.message || ERR_GENERIC
+      return $.evolve({
+        chatStreaming: false,
+        chatActiveAssistantId: null,
+        chatError: friendly,
+        chatMessages: $.model.chatMessages.filter(
+          (m) => !(m.id === activeId && m.content.trim().length === 0 && m.reasoning.trim().length === 0)
+        ).map((m) => (m.id === activeId ? { ...m, streaming: false } : m))
+      })
+    }
   },
 
   view: (h, model) => {
@@ -662,6 +878,19 @@ export const SimpleDec14ConsolePage = Html.component({
       keyBusy: model.keyBusy,
       checkoutBusy: model.checkoutBusy,
       revokingKeyId: model.revokingKeyId,
+      chatMessages: model.chatMessages.map((m) => ({
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        ...(m.reasoning.length > 0 ? { reasoning: m.reasoning } : {}),
+        ...(m.model !== null ? { model: m.model } : {}),
+        ...(m.ttftMs !== null ? { ttftMs: m.ttftMs } : {}),
+        ...(m.tokensPerSec !== null ? { tokensPerSec: m.tokensPerSec } : {}),
+        streaming: m.streaming
+      })),
+      chatDraft: model.chatDraft,
+      chatStreaming: model.chatStreaming,
+      chatError: model.chatError,
       usageStats: {
         lifetimeTokens: (netUsage?.lifetimeTokens ?? 0).toLocaleString(),
         lifetimeDetail: `${formatCompactTokens(netUsage?.lifetimeInputTokens ?? 0)} in · ${formatCompactTokens(netUsage?.lifetimeOutputTokens ?? 0)} out`,
@@ -700,6 +929,10 @@ export const SimpleDec14ConsolePage = Html.component({
       onRevokeKey: (keyId) => SimpleDec14ConsoleMessage.ClickedRevokeKey({ keyId }),
       onRevokeProd: SimpleDec14ConsoleMessage.Noop(),
       onRevokeStaging: SimpleDec14ConsoleMessage.Noop(),
+      onChangeChatDraft: (value) => SimpleDec14ConsoleMessage.ChangedChatDraft({ value }),
+      onSendChat: SimpleDec14ConsoleMessage.SubmittedChat(),
+      onStopChat: SimpleDec14ConsoleMessage.ClickedStopChat(),
+      onClearChat: SimpleDec14ConsoleMessage.ClickedClearChat(),
       onLogout: SimpleDec14ConsoleMessage.ClickedLogout()
     })
   }

@@ -283,6 +283,25 @@ export const makeChatAuthGuard = (options?: {
           }
         }
         if (req.method === "GET" || req.method === "HEAD") {
+          const simpleDec14 = isSimpleDec14LaunchEnabled(
+            process.env,
+            options?.simpleDec14LaunchDefault === true
+          )
+          if (
+            simpleDec14 &&
+            (url.pathname === "/console" ||
+              url.pathname === "/console/" ||
+              url.pathname === "/playground" ||
+              url.pathname === "/playground/")
+          ) {
+            return HttpServerResponse.empty({
+              status: 302,
+              headers: {
+                location: `/${url.search}`,
+                "cache-control": "no-store"
+              }
+            })
+          }
           if (
             url.pathname === "/agents" ||
             (url.pathname.startsWith("/agents/") &&
@@ -304,20 +323,6 @@ export const makeChatAuthGuard = (options?: {
             })
           }
           if (isProtectedChatPagePath(url.pathname)) {
-            const simpleDec14 = isSimpleDec14LaunchEnabled(
-              process.env,
-              options?.simpleDec14LaunchDefault === true
-            )
-            const isConsoleRoute = url.pathname === "/console" || url.pathname === "/console/"
-            if (simpleDec14 && isConsoleRoute) {
-              return HttpServerResponse.empty({
-                status: 302,
-                headers: {
-                  location: `/${url.search}`,
-                  "cache-control": "no-store"
-                }
-              })
-            }
             const principal = yield* resolveActivePrincipal(req.headers, "GET")
             if (auth.mode === "required" && principal === null) {
               const hasCookie = auth.readCookie(req.headers, "oa_session") !== null

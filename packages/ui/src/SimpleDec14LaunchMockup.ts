@@ -113,6 +113,17 @@ export const DEFAULT_SIMPLE_DEC14_USAGE_STATS: SimpleDec14UsageStats = {
   live: true
 }
 
+export interface SimpleDec14ChatTurn {
+  readonly id: string
+  readonly role: "user" | "assistant"
+  readonly content: string
+  readonly reasoning?: string | undefined
+  readonly model?: string | undefined
+  readonly ttftMs?: number | undefined
+  readonly tokensPerSec?: number | undefined
+  readonly streaming?: boolean | undefined
+}
+
 export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly stage: SimpleDec14Stage
   readonly path: SimpleDec14Path
@@ -144,6 +155,10 @@ export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly keyBusy?: boolean | undefined
   readonly checkoutBusy?: boolean | undefined
   readonly revokingKeyId?: string | null | undefined
+  readonly chatMessages?: ReadonlyArray<SimpleDec14ChatTurn> | undefined
+  readonly chatDraft?: string | undefined
+  readonly chatStreaming?: boolean | undefined
+  readonly chatError?: string | null | undefined
   readonly rootTestId?: string | undefined
   readonly keyPrefix?: string | undefined
   readonly onSelectStage: (stage: SimpleDec14Stage) => Msg
@@ -166,6 +181,10 @@ export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly onRevokeKey?: ((keyId: string) => Msg) | undefined
   readonly onRevokeProd: Msg
   readonly onRevokeStaging: Msg
+  readonly onChangeChatDraft?: ((value: string) => Msg) | undefined
+  readonly onSendChat?: Msg | undefined
+  readonly onStopChat?: Msg | undefined
+  readonly onClearChat?: Msg | undefined
   readonly onLogout: Msg
 }
 
@@ -854,58 +873,217 @@ export const SimpleDec14LaunchMockup = <Msg>(
           )
     )
 
-  const integrateColumn = h.section
-    .class("oa-s14-col oa-s14-col-integrate")
-    .attrs({ "aria-label": "Integrate", "data-testid": "s14-integrate-col" })
+  const endpointBlock = h.div
+    .class("oa-s14-block")
+    .attrs({ "data-testid": "s14-endpoint-section" })
     .children(
-      // Base URL
-      h.div.class("oa-s14-block").attrs({ "data-testid": "s14-endpoint-section" }).children(
-        h.span.class("oa-s14-section-label").children("Endpoint"),
-        h.div.class("oa-s14-endpoint-row").children(
-          h.code
-            .class("oa-s14-endpoint-code")
-            .attrs({ "data-testid": "s14-base-url", "data-words": "skip" })
-            .children(SIMPLE_DEC14_BASE_URL),
-          CopyButton(h, {
-            key: `${keyPrefix}-copy-base`,
-            props: {
-              copyValue: SIMPLE_DEC14_BASE_URL,
-              size: "xs",
-              variant: "ghost",
-              color: "secondary",
-              uniform: true,
-              ariaLabel: "Copy base URL",
-              testId: "s14-copy-base-url"
-            }
-          })
-        )
-      ),
+      h.span.class("oa-s14-section-label").children("Endpoint"),
+      h.div.class("oa-s14-endpoint-row").children(
+        h.code
+          .class("oa-s14-endpoint-code")
+          .attrs({ "data-testid": "s14-base-url", "data-words": "skip" })
+          .children(SIMPLE_DEC14_BASE_URL),
+        CopyButton(h, {
+          key: `${keyPrefix}-copy-base`,
+          props: {
+            copyValue: SIMPLE_DEC14_BASE_URL,
+            size: "xs",
+            variant: "ghost",
+            color: "secondary",
+            uniform: true,
+            ariaLabel: "Copy base URL",
+            testId: "s14-copy-base-url"
+          }
+        })
+      )
+    )
 
-      // Live cloud models ONLY
-      h.div.class("oa-s14-block").attrs({ "data-testid": "s14-models-section" }).children(
-        h.span.class("oa-s14-section-label").children("Models"),
-        RowList(h, {
-          label: "Cloud models",
-          testId: "s14-models-list",
-          children: CLOUD_MODELS.map((model) => {
-            const selected = options.selectedModel === model.id
-            return Row(h, {
-              key: model.id,
-              size: "nav",
-              selected,
-              ring: selected
-                ? { state: "semantic", tone: "ok", size: 10 }
-                : { state: "idle", size: 10 },
-              pair:
-                model.rate !== undefined
-                  ? { primary: model.id, muted: `${model.rate} /1M`, separator: "·" }
-                  : { primary: model.id },
-              onSelect: options.onSelectModel(model.id),
-              testId: `s14-model-${model.id.replace(/[^a-z0-9]+/g, "-")}`
-            })
+  const modelsBlock = h.div
+    .class("oa-s14-block")
+    .attrs({ "data-testid": "s14-models-section" })
+    .children(
+      h.span.class("oa-s14-section-label").children("Models"),
+      RowList(h, {
+        label: "Cloud models",
+        testId: "s14-models-list",
+        children: CLOUD_MODELS.map((model) => {
+          const selected = options.selectedModel === model.id
+          return Row(h, {
+            key: model.id,
+            size: "nav",
+            selected,
+            ring: selected
+              ? { state: "semantic", tone: "ok", size: 10 }
+              : { state: "idle", size: 10 },
+            pair:
+              model.rate !== undefined
+                ? { primary: model.id, muted: `${model.rate} /1M`, separator: "·" }
+                : { primary: model.id },
+            onSelect: options.onSelectModel(model.id),
+            testId: `s14-model-${model.id.replace(/[^a-z0-9]+/g, "-")}`
           })
         })
+      })
+    )
+
+  const chatMessages = options.chatMessages ?? []
+  const chatDraft = options.chatDraft ?? ""
+  const chatStreaming = options.chatStreaming === true
+  const chatError =
+    options.chatError !== null && options.chatError !== undefined && options.chatError.trim().length > 0
+      ? options.chatError.trim()
+      : null
+
+  const chatPlaygroundBlock = h.div
+    .class("oa-s14-block")
+    .attrs({ "data-testid": "s14-playground-section" })
+    .children(
+      h.div.class("oa-s14-section-head").children(
+        h.div.class("oa-s14-status-inline").children(
+          RingGlyph(h, {
+            state: chatStreaming ? "working" : "semantic",
+            ...(chatStreaming ? {} : { tone: "ok" as const }),
+            size: 10,
+            decorative: true
+          }),
+          h.span.class("oa-s14-section-label").children("Playground"),
+          h.span
+            .class("oa-s14-muted")
+            .attrs({ "data-testid": "s14-playground-model", "data-words": "skip" })
+            .children(options.selectedModel)
+        ),
+        chatMessages.length > 0 && options.onClearChat !== undefined
+          ? Button(h, {
+              variant: "ghost",
+              color: "secondary",
+              size: "xs",
+              disabled: chatStreaming,
+              attrs: { "data-testid": "s14-chat-clear-btn" },
+              onClick: options.onClearChat,
+              children: "Clear"
+            })
+          : null
       ),
+      h.div
+        .class("oa-s14-chat-card")
+        .attrs({ "data-testid": "s14-chat-card" })
+        .children(
+          h.div
+            .class("oa-s14-chat-log")
+            .attrs({
+              role: "log",
+              "aria-live": "polite",
+              "data-testid": "s14-chat-log",
+              "data-words": "skip"
+            })
+            .children(
+              ...(chatMessages.length === 0
+                ? []
+                : chatMessages.map((turn) => {
+                    const isUser = turn.role === "user"
+                    const metaParts: Array<string> = []
+                    if (typeof turn.ttftMs === "number" && Number.isFinite(turn.ttftMs)) {
+                      metaParts.push(`${Math.round(turn.ttftMs)}ms`)
+                    }
+                    if (
+                      typeof turn.tokensPerSec === "number" &&
+                      Number.isFinite(turn.tokensPerSec) &&
+                      turn.tokensPerSec > 0
+                    ) {
+                      metaParts.push(`${Math.round(turn.tokensPerSec)} tok/s`)
+                    }
+                    return h.div
+                      .key(turn.id)
+                      .class(
+                        isUser
+                          ? "oa-s14-chat-turn oa-s14-chat-turn-user"
+                          : "oa-s14-chat-turn oa-s14-chat-turn-assistant"
+                      )
+                      .attrs({ "data-testid": `s14-chat-turn-${turn.role}` })
+                      .children(
+                        !isUser && turn.reasoning && turn.reasoning.trim().length > 0
+                          ? h.details.class("oa-s14-chat-think").children(
+                              h.summary.class("oa-s14-chat-think-summary").children("Reasoning"),
+                              h.div.class("oa-s14-chat-think-body").children(turn.reasoning)
+                            )
+                          : null,
+                        h.div
+                          .class(isUser ? "oa-s14-chat-bubble-user" : "oa-s14-chat-body")
+                          .children(
+                            turn.content.length > 0
+                              ? turn.content
+                              : turn.streaming === true
+                                ? RingGlyph(h, { state: "working", size: 12, decorative: true })
+                                : ""
+                          ),
+                        !isUser && metaParts.length > 0
+                          ? h.div.class("oa-s14-chat-meta").children(metaParts.join(" · "))
+                          : null
+                      )
+                  })),
+              chatError !== null
+                ? Alert(h, {
+                    color: "danger",
+                    variant: "soft",
+                    description: chatError,
+                    attrs: { "data-testid": "s14-chat-error" }
+                  })
+                : null
+            ),
+          h.div.class("oa-s14-chat-composer").children(
+            Input(h, {
+              value: chatDraft,
+              placeholder: "Ask anything",
+              type: "text",
+              name: "playground-prompt",
+              variant: "outline",
+              size: "sm",
+              ariaLabel: "Message model",
+              testId: "s14-chat-input",
+              onInput: options.onChangeChatDraft,
+              onKeyDown: (ev) =>
+                ev.key === "Enter" &&
+                !ev.shift &&
+                !ev.composing &&
+                !chatStreaming &&
+                chatDraft.trim().length > 0
+                  ? options.onSendChat
+                  : undefined
+            }),
+            chatStreaming && options.onStopChat !== undefined
+              ? Button(h, {
+                  variant: "outline",
+                  color: "secondary",
+                  size: "sm",
+                  attrs: { "data-testid": "s14-chat-stop-btn" },
+                  onClick: options.onStopChat,
+                  children: "Stop"
+                })
+              : Button(h, {
+                  variant: "solid",
+                  color: "primary",
+                  size: "sm",
+                  disabled: chatStreaming || chatDraft.trim().length === 0 || options.onSendChat === undefined,
+                  attrs: { "data-testid": "s14-chat-send-btn" },
+                  onClick: options.onSendChat,
+                  children: "Send"
+                })
+          )
+        )
+    )
+
+  const leftColumn = h.div.class("oa-s14-col oa-s14-col-left").children(
+    isUnauthed ? unauthedColumn : authedColumn,
+    h.div.class("oa-s14-rule"),
+    endpointBlock,
+    modelsBlock
+  )
+
+  const integrateColumn = h.section
+    .class("oa-s14-col oa-s14-col-integrate")
+    .attrs({ "aria-label": "Playground and quickstart", "data-testid": "s14-integrate-col" })
+    .children(
+      chatPlaygroundBlock,
 
       // Quickstart snippet
       h.div.class("oa-s14-block").attrs({ "data-testid": "s14-quickstart-section" }).children(
@@ -1005,7 +1183,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
       h.div.class("oa-s14-container").children(
         topBar,
         h.div.class("oa-s14-grid").children(
-          isUnauthed ? unauthedColumn : authedColumn,
+          leftColumn,
           integrateColumn
         ),
         usageStrip

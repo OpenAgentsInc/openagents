@@ -7878,6 +7878,96 @@
     white-space: nowrap;
     user-select: all;
   }
+  .oa-s14-col-left {
+    gap: 24px;
+  }
+  .oa-s14-chat-card {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-0);
+    overflow: hidden;
+    min-width: 0;
+  }
+  .oa-s14-chat-log {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-height: 220px;
+    max-height: 360px;
+    overflow-y: auto;
+    padding: 16px;
+    min-width: 0;
+  }
+  .oa-s14-chat-turn {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+  }
+  .oa-s14-chat-turn-user {
+    align-items: flex-end;
+  }
+  .oa-s14-chat-turn-assistant {
+    align-items: flex-start;
+  }
+  .oa-s14-chat-bubble-user {
+    max-width: 85%;
+    padding: 8px 12px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-card);
+    background: var(--_surface-2);
+    color: var(--_ink-primary);
+    font-size: var(--_text-body);
+    line-height: 20px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .oa-s14-chat-body {
+    width: 100%;
+    color: var(--_ink-primary);
+    font-size: var(--_text-body);
+    line-height: 21px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .oa-s14-chat-think {
+    width: 100%;
+    border-left: 1px solid var(--_hairline-strong);
+    padding-left: 10px;
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 18px;
+  }
+  .oa-s14-chat-think-summary {
+    cursor: pointer;
+    color: var(--_ink-muted);
+    user-select: none;
+  }
+  .oa-s14-chat-think-body {
+    margin-top: 4px;
+    white-space: pre-wrap;
+    word-break: break-word;
+  }
+  .oa-s14-chat-meta {
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-s14-chat-composer {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-top: 1px solid var(--_hairline-subtle);
+    background: var(--_surface-1);
+  }
+  .oa-s14-chat-composer > :first-child {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
   .oa-s14-usage-strip {
     display: grid;
     grid-template-columns: repeat(4, minmax(0, 1fr));
