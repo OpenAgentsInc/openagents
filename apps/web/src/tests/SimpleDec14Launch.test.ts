@@ -263,6 +263,9 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
         "/AGENTS.md",
         "/skill.md",
         "/api/v1/chat/completions",
+        "/mcp",
+        "/mcp/gateway",
+        "/update/api/latest/desktop/openagents/latest-mac.yml",
         "/library"
       ]) {
         assert.isTrue(isSimpleDec14AllowedPath(allowed), `expected ${allowed} to be allowed`)
