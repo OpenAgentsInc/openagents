@@ -5747,6 +5747,21 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
+  .oa-dash-msg-assistant [data-testid="ai-reasoning"][data-open="false"][data-streaming="false"]
+    > [data-slot="trace-collapsible-trigger"] {
+    opacity: 0;
+    pointer-events: none;
+    transition: color 140ms ease, opacity var(--_dur-fast) var(--_ease);
+  }
+  .oa-dash-msg-assistant:hover
+    [data-testid="ai-reasoning"][data-open="false"][data-streaming="false"]
+    > [data-slot="trace-collapsible-trigger"],
+  .oa-dash-msg-assistant:focus-within
+    [data-testid="ai-reasoning"][data-open="false"][data-streaming="false"]
+    > [data-slot="trace-collapsible-trigger"] {
+    opacity: 1;
+    pointer-events: auto;
+  }
   .oa-dash-msg-meta {
     display: flex;
     align-items: center;
@@ -5764,6 +5779,8 @@
     pointer-events: auto;
   }
   @media (hover: none) {
+    .oa-dash-msg-assistant [data-testid="ai-reasoning"][data-open="false"][data-streaming="false"]
+      > [data-slot="trace-collapsible-trigger"],
     .oa-dash-msg-meta {
       opacity: 1;
       pointer-events: auto;

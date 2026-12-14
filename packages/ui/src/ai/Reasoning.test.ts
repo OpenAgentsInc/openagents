@@ -15,7 +15,7 @@ const renderReasoningHtml = async (props: {
 }): Promise<string> => (await Effect.runPromise(HtmlServer.renderToHtml(Reasoning, props))).html
 
 describe("Reasoning expanded streaming + 2s delayed fade-collapse", () => {
-  it("mounts already expanded while streaming even before the first reasoning token arrives", async () => {
+  it("mounts ready while streaming without showing a vertical rail until reasoning text arrives", async () => {
     const html = await renderReasoningHtml({
       text: "",
       streaming: true
@@ -24,7 +24,8 @@ describe("Reasoning expanded streaming + 2s delayed fade-collapse", () => {
     expect(html).toContain('aria-expanded="true"')
     expect(html).toContain('data-slot="reasoning-panel"')
     expect(html).toContain('data-open="true"')
-    expect(html).toContain("oa-reasoning-empty-rail")
+    expect(html).toContain('data-streaming="true"')
+    expect(html).not.toContain('data-slot="trace-collapsible-content-inner"')
 
     const emptyDone = await renderReasoningHtml({
       text: "",
@@ -58,6 +59,7 @@ describe("Reasoning expanded streaming + 2s delayed fade-collapse", () => {
     expect(html).not.toContain('data-slot="reasoning-ticker"')
     expect(html).toContain('aria-expanded="false"')
     expect(html).toContain('data-open="false"')
+    expect(html).toContain('data-streaming="false"')
   })
 
   it("holds open for 2 seconds after streaming finishes, then smoothly collapses", async () => {

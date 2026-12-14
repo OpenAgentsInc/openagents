@@ -134,7 +134,8 @@ export const Reasoning = Html.component({
         .attrs({
           "data-slot": "trace-collapsible",
           "data-testid": "ai-reasoning",
-          "data-open": open ? "true" : "false"
+          "data-open": open ? "true" : "false",
+          "data-streaming": running ? "true" : "false"
         })
         .children(
           primitiveButton(h)
@@ -154,23 +155,22 @@ export const Reasoning = Html.component({
             .attrs({
               "data-slot": "reasoning-panel",
               "data-open": open ? "true" : "false",
-              "aria-hidden": open ? undefined : "true",
-              inert: open ? undefined : ""
+              "aria-hidden": open && hasBody ? undefined : "true",
+              inert: open && hasBody ? undefined : ""
             })
             .children(
               h.div.attrs({ "data-slot": "reasoning-panel-clip" }).children(
-                h.div
-                  .attrs({ "data-slot": "trace-collapsible-content-inner" })
-                  .class(hasBody ? "" : "oa-reasoning-empty-rail")
-                  .children(
-                    hasBody
-                      ? MarkdownView(h, {
+                hasBody
+                  ? h.div
+                      .attrs({ "data-slot": "trace-collapsible-content-inner" })
+                      .children(
+                        MarkdownView(h, {
                           content: props.text,
                           streaming: running,
                           className: "oa-reasoning-prose"
                         })
-                      : null
-                  )
+                      )
+                  : null
               )
             )
         )
