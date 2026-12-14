@@ -236,6 +236,7 @@ export const renderEarlyPublicOrAuthRoute = (
             OpenedCommandPalette: () =>
               AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
             SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
+            SelectedConversation: ({ id }) => AppMessage.SelectedConversation({ id }),
             SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
             OpenedTeams: () => AppMessage.OpenedTeams(),
             OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
@@ -389,6 +390,7 @@ export const renderEarlyPublicOrAuthRoute = (
           OpenedCommandPalette: () =>
             AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
           SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
+          SelectedConversation: ({ id }) => AppMessage.SelectedConversation({ id }),
           SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
           OpenedTeams: () => AppMessage.OpenedTeams(),
           OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),

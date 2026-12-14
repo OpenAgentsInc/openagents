@@ -7,6 +7,7 @@ import { buildOpenAgentsModelSystemPrompt } from "@openagentsinc/shared/modelIde
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { filterSidebarConversations } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   CopyButton,
   ExecutionRail,
@@ -18,13 +19,24 @@ import {
   SidebarTeamSwitcher,
   WorkspaceDashboard
 } from "@openagentsinc/ui"
+import {
+  formatSidebarRelativeAge,
+  renderSidebarThreadList,
+  type LiveInboxThreadItem
+} from "@openagentsinc/ui/workbench"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
 import { getComposerHandle } from "@openagentsinc/ui/composer"
+import { UpdateConversationMetaCommand } from "../commands/SessionCommands.ts"
 import {
   streamLivePlaygroundCompletion,
   type PlaygroundChatMessage
 } from "../lib/playgroundStream.ts"
-import { AccountBalancesQuery, TeamsQuery } from "../queries/WorkspaceQueries.ts"
+import {
+  AccountBalancesQuery,
+  ConversationsStreamQuery,
+  ProjectsQuery,
+  TeamsQuery
+} from "../queries/WorkspaceQueries.ts"
 
 import {
   fetchReadyHostedModelIds,
@@ -513,7 +525,9 @@ const DashboardModel = Schema.Struct({
   githubLoginOverride: Schema.NullOr(Schema.String),
   githubToolNames: Schema.Array(Schema.String),
   githubToolDefinitions: Schema.Array(Schema.Record(Schema.String, Schema.Unknown)),
-  disabledGitHubToolNames: Schema.Array(Schema.String)
+  disabledGitHubToolNames: Schema.Array(Schema.String),
+  sidebarRefresh: Schema.Number,
+  collapsedInboxShelves: Schema.Array(Schema.String)
 })
 
 const DashboardMessage = UiSchema.TaggedEnum({
@@ -521,6 +535,12 @@ const DashboardMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   OpenedCommandPalette: {},
   SelectedNav: { nav: Schema.Literals(["home", "projects"]) },
+  SelectedConversation: { id: Schema.String },
+  ToggledInboxShelf: { shelf: Schema.String },
+  ToggledInboxPin: { id: Schema.String, pinned: Schema.Boolean },
+  ToggledInboxSnooze: { id: Schema.String, snoozed: Schema.Boolean },
+  ToggledInboxSettle: { id: Schema.String, settled: Schema.Boolean },
+  RefreshedSidebar: {},
   PickedTeam: { teamId: Schema.NullOr(Schema.String) },
   PickedTeamAction: { action: Schema.Literals(["settings", "teams", "sign-out"]) },
   SubmittedPrompt: {
@@ -590,6 +610,7 @@ const DashboardEmit = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   OpenedCommandPalette: {},
   SubmittedPrompt: { prompt: Schema.String },
+  SelectedConversation: { id: Schema.String },
   SelectedTeam: { teamId: Schema.NullOr(Schema.String) },
   OpenedTeams: {},
   OpenedSettings: {},
@@ -613,6 +634,28 @@ export const DashboardPage = Html.component({
     teams: {
       query: TeamsQuery,
       args: ({ props }) => (props.signedIn === true ? { refresh: 0 } : undefined)
+    },
+    projects: {
+      query: ProjectsQuery,
+      args: ({ model, props }) =>
+        props.signedIn === true
+          ? {
+              refresh: model.sidebarRefresh,
+              teamId: model.localTeamTouched ? model.localTeamId : (props.activeTeamId ?? null)
+            }
+          : undefined
+    },
+    conversations: {
+      query: ConversationsStreamQuery,
+      args: ({ model, props }) =>
+        props.signedIn === true
+          ? {
+              archived: false,
+              refresh: model.sidebarRefresh,
+              teamId: model.localTeamTouched ? model.localTeamId : (props.activeTeamId ?? null),
+              projectId: null
+            }
+          : undefined
     },
     balance: {
       query: AccountBalancesQuery,
@@ -654,7 +697,9 @@ export const DashboardPage = Html.component({
     githubLoginOverride: null,
     githubToolNames: [],
     githubToolDefinitions: [],
-    disabledGitHubToolNames: []
+    disabledGitHubToolNames: [],
+    sidebarRefresh: 0,
+    collapsedInboxShelves: []
   }),
   subscriptions: ({ model, props }) => {
     if (typeof window === "undefined") {
@@ -816,6 +861,34 @@ export const DashboardPage = Html.component({
     ToggledSidebar: ($) =>
       $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(DashboardEmit.ToggledSidebar()),
     OpenedCommandPalette: ($) => $.emit(DashboardEmit.OpenedCommandPalette()),
+    SelectedConversation: ($, { id }) => $.emit(DashboardEmit.SelectedConversation({ id })),
+    ToggledInboxShelf: ($, { shelf }) => {
+      const prev = $.model.collapsedInboxShelves
+      const next = prev.includes(shelf) ? prev.filter((s) => s !== shelf) : [...prev, shelf]
+      return $.evolve({ collapsedInboxShelves: next })
+    },
+    ToggledInboxPin: ($, { id, pinned }) =>
+      $.run(
+        UpdateConversationMetaCommand({ id, pinned: !pinned }),
+        () => DashboardMessage.RefreshedSidebar()
+      ),
+    ToggledInboxSnooze: ($, { id, snoozed }) =>
+      $.run(
+        UpdateConversationMetaCommand({
+          id,
+          snoozedUntilMs: snoozed ? null : Date.now() + 2 * 60 * 60 * 1000
+        }),
+        () => DashboardMessage.RefreshedSidebar()
+      ),
+    ToggledInboxSettle: ($, { id, settled }) =>
+      $.run(
+        UpdateConversationMetaCommand({
+          id,
+          settledAtMs: settled ? null : Date.now()
+        }),
+        () => DashboardMessage.RefreshedSidebar()
+      ),
+    RefreshedSidebar: ($) => $.evolve({ sidebarRefresh: $.model.sidebarRefresh + 1 }),
     SelectedNav: ($, { nav }) =>
       nav === "home"
         ? $.evolve({
@@ -1327,6 +1400,76 @@ export const DashboardPage = Html.component({
       }
     })
 
+    const nowMs = Date.now()
+    const projects = AsyncResult.isSuccess(h.queries.projects)
+      ? h.queries.projects.value.projects
+      : []
+    const projectNameById = new Map(projects.map((p) => [p.id, p.name] as const))
+    const rawConversations =
+      AsyncResult.isSuccess(h.queries.conversations) &&
+      Array.isArray(h.queries.conversations.value?.conversations)
+        ? h.queries.conversations.value.conversations
+        : []
+    const sidebarThreads: Array<LiveInboxThreadItem<typeof DashboardMessage.Type>> =
+      filterSidebarConversations(rawConversations).map((conv) => {
+        const isSnoozed = conv.snoozedUntilMs !== undefined && conv.snoozedUntilMs > nowMs
+        const isSettled = conv.settledAtMs !== undefined
+        const shelf = conv.pinned
+          ? ("pinned" as const)
+          : isSettled
+            ? ("settled" as const)
+            : isSnoozed
+              ? ("snoozed" as const)
+              : ("working" as const)
+        const isWorking =
+          conv.running === true ||
+          (conv.activeTurnId !== undefined && conv.activeTurnId.length > 0)
+        const status = isWorking
+          ? ("working" as const)
+          : conv.blockedQuestion !== undefined && conv.blockedQuestion.length > 0
+            ? ("waiting" as const)
+            : ("idle" as const)
+        const environmentKind =
+          conv.executionTarget === "desktop"
+            ? ("local" as const)
+            : conv.executionTarget === "cloud"
+              ? ("cloud" as const)
+              : undefined
+        const environment =
+          environmentKind === "local"
+            ? "Local"
+            : environmentKind === "cloud"
+              ? "Cloud"
+              : null
+        return {
+          id: conv.id,
+          title: conv.title || `Chat ${conv.id.slice(0, 8)}`,
+          unread: conv.unread === true,
+          status,
+          shelf,
+          timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, nowMs),
+          projectName: conv.projectId ? (projectNameById.get(conv.projectId) ?? null) : null,
+          environment,
+          ...(environmentKind !== undefined ? { environmentKind } : {}),
+          branch: conv.branchName ?? null,
+          parentId: conv.parentSessionId ?? null,
+          onSelect: DashboardMessage.SelectedConversation({ id: conv.id }),
+          onTogglePin: DashboardMessage.ToggledInboxPin({ id: conv.id, pinned: conv.pinned }),
+          onToggleSnooze: DashboardMessage.ToggledInboxSnooze({ id: conv.id, snoozed: isSnoozed }),
+          onToggleSettle: DashboardMessage.ToggledInboxSettle({ id: conv.id, settled: isSettled }),
+          testId: `sidebar-conv-${conv.id}`
+        }
+      })
+    const sidebarBody =
+      sidebarThreads.length > 0
+        ? renderSidebarThreadList(h, {
+            threads: sidebarThreads,
+            collapsedShelves: model.collapsedInboxShelves,
+            onToggleShelf: (shelf) => DashboardMessage.ToggledInboxShelf({ shelf }),
+            testId: "dashboard-sidebar-inbox"
+          })
+        : undefined
+
     return WorkspaceDashboard(h, {
       layout: "welcome",
       greetingLead: "Welcome",
@@ -1337,6 +1480,7 @@ export const DashboardPage = Html.component({
       activeNav: model.activeNav,
       queueItems: [],
       projects: [],
+      ...(sidebarBody !== undefined ? { sidebarBody } : {}),
       creditsLabel: resolvedCreditsLabel,
       teamSwitcher,
       thread,
