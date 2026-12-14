@@ -7,6 +7,13 @@ import { Kbd } from "./Kbd.ts"
 import { Menu } from "./Menu.ts"
 import { RingGlyph, type RingGlyphOptions } from "./RingGlyph.ts"
 import { Row, RowList } from "./Row.ts"
+import {
+  renderSidebarThreadList,
+  type InboxShelfId,
+  type InboxThreadStatus,
+  type LiveInboxFolderItem,
+  type LiveInboxThreadItem
+} from "./workbench/ThreadInboxSidebar.ts"
 import type { UiSlot } from "./types.ts"
 import { checkWordBudget, warnDarklitLimit } from "./WordBudget.ts"
 
@@ -50,6 +57,24 @@ export interface SidebarThread<Msg, R = never> {
   readonly quiet?: boolean | undefined
   /** Has something new: the title is bright. */
   readonly unread?: boolean | undefined
+  /** Optional relative age (`2m`, `1h`) shown in the status slot at rest. */
+  readonly timeAgo?: string | null | undefined
+  /** Optional live status label overriding the relative age at rest. */
+  readonly statusLabel?: string | null | undefined
+  /** Optional project name for the second metadata line. */
+  readonly projectName?: string | null | undefined
+  /** Optional environment label (`Local` / `Cloud`) for the second metadata line. */
+  readonly environment?: string | null | undefined
+  readonly environmentKind?: "local" | "cloud" | undefined
+  /** Optional git branch for the second metadata line. */
+  readonly branch?: string | null | undefined
+  /** Optional parent thread id for tree-connected sub-threads. */
+  readonly parentId?: string | null | undefined
+  /** Optional explicit shelf (`pinned` | `working` | `snoozed` | `settled`). */
+  readonly shelf?: InboxShelfId | undefined
+  readonly onTogglePin?: Msg | undefined
+  readonly onToggleSnooze?: Msg | undefined
+  readonly onToggleSettle?: Msg | undefined
   readonly onSelect: Msg
   /** The row's `···`, shown on hover and focus. */
   readonly menu?: UiSlot<Msg, R> | undefined
@@ -187,29 +212,62 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
   const credits = options.credits
   const settings = options.settings
 
-  const renderThreadRow = (thread: SidebarThread<Msg, R>) => {
-    const current = thread.current === true
-    const row = Row(h, {
-      key: thread.below !== undefined ? undefined : thread.key,
-      ring: sidebarThreadRing(thread.state, current),
-      selected: current,
-      onSelect: thread.onSelect,
-      control: thread.menu,
-      className: [
-        "oa-sidebar-thread",
-        thread.quiet === true ? "oa-sidebar-thread-quiet" : "",
-        thread.unread === true ? "oa-sidebar-thread-unread" : ""
-      ].filter((part) => part.length > 0).join(" "),
-      testId: thread.testId,
-      mainTestId: thread.testId !== undefined ? `${thread.testId}-hit` : undefined,
-      title: thread.title
-    })
-    return thread.below !== undefined
-      ? h.div.key(thread.key).class("oa-sidebar-thread-group").children(row, thread.below)
-      : row
+  const toInboxStatus = (state: SidebarThreadState | undefined): InboxThreadStatus => {
+    switch (state) {
+      case "working":
+        return "working"
+      case "waiting":
+        return "waiting"
+      case "failed":
+        return "failed"
+      default:
+        return "idle"
+    }
   }
 
-  const hasStructuredSections = pinnedThreads.length > 0 || folders.length > 0
+  const toLiveInboxItem = (
+    thread: SidebarThread<Msg, R>,
+    defaultShelf: InboxShelfId
+  ): LiveInboxThreadItem<Msg, R> => ({
+    id: thread.key,
+    title: thread.title,
+    current: thread.current,
+    unread: thread.unread,
+    status: toInboxStatus(thread.state),
+    statusLabel: thread.statusLabel,
+    shelf: thread.shelf ?? (thread.quiet === true ? "settled" : defaultShelf),
+    timeAgo: thread.timeAgo,
+    projectName: thread.projectName,
+    environment: thread.environment,
+    environmentKind: thread.environmentKind,
+    branch: thread.branch,
+    parentId: thread.parentId,
+    onSelect: thread.onSelect,
+    onTogglePin: thread.onTogglePin,
+    onToggleSnooze: thread.onToggleSnooze,
+    onToggleSettle: thread.onToggleSettle,
+    menu: thread.menu,
+    below: thread.below,
+    testId: thread.testId
+  })
+
+  const liveFolders: Array<LiveInboxFolderItem<Msg, R>> = folders.map((folder) => ({
+    id: folder.id,
+    name: folder.name,
+    expanded: folder.expanded,
+    active: folder.active,
+    threads: folder.threads.map((t) => toLiveInboxItem(t, "working")),
+    onToggle: folder.onToggle,
+    onNewChat: folder.onNewChat,
+    testId: folder.testId,
+    newChatTestId: folder.newChatTestId
+  }))
+
+  const liveThreads: Array<LiveInboxThreadItem<Msg, R>> = [
+    ...pinnedThreads.map((t) => toLiveInboxItem(t, "pinned")),
+    ...options.threads.map((t) => toLiveInboxItem(t, "working"))
+  ]
+
   const isEmptyBody =
     pinnedThreads.length === 0 && folders.length === 0 && options.threads.length === 0
 
@@ -226,90 +284,12 @@ export const Sidebar = <Msg, R = never>(h: Html.H<Msg>, options: SidebarOptions<
         "data-testid": options.testId !== undefined ? `${options.testId}-empty` : undefined
       })
       .children(options.emptyLabel ?? "No threads")
-    : h.div.class("oa-sidebar-body-sections").children(
-        pinnedThreads.length > 0
-          ? h.div.key("pinned-section").class("oa-sidebar-section").children(
-              folders.length > 0 || options.threads.length > 0
-                ? h.div.class("oa-sidebar-section-label").children("Pinned")
-                : null,
-              RowList(h, {
-                label: "Pinned chats",
-                dividers: false,
-                className: "oa-sidebar-threads",
-                children: pinnedThreads.map(renderThreadRow)
-              })
-            )
-          : null,
-        folders.length > 0
-          ? h.div.key("folders-section").class("oa-sidebar-folders").children(
-              ...folders.map((folder) =>
-                h.div
-                  .key(`folder-${folder.id}`)
-                  .class("oa-sidebar-folder")
-                  .attrs({
-                    "data-expanded": folder.expanded ? "true" : "false",
-                    "data-active": folder.active === true ? "true" : undefined
-                  })
-                  .children(
-                    h.div.class("oa-sidebar-folder-row").children(
-                      h.button
-                        .class("oa-sidebar-folder-toggle")
-                        .attrs({
-                          type: "button",
-                          "aria-label": `${folder.name} folder`,
-                          "aria-expanded": folder.expanded ? "true" : "false",
-                          "data-testid": folder.testId
-                        })
-                        .on("click", folder.onToggle)
-                        .children(
-                          Icon(h, {
-                            name: folder.expanded ? "chevron-down" : "chevron-right",
-                            size: 14,
-                            className: "oa-sidebar-folder-chevron"
-                          }),
-                          h.span.class("oa-row-label").children(folder.name)
-                        ),
-                      folder.onNewChat !== undefined
-                        ? h.button
-                            .class("oa-sidebar-folder-add")
-                            .attrs({
-                              type: "button",
-                              "aria-label": `New chat in ${folder.name}`,
-                              title: `New chat in ${folder.name}`,
-                              "data-testid": folder.newChatTestId
-                            })
-                            .on("click", folder.onNewChat)
-                            .children(Icon(h, { name: "plus", size: 14 }))
-                        : null
-                    ),
-                    folder.expanded
-                      ? folder.threads.length > 0
-                        ? RowList(h, {
-                            label: `${folder.name} chats`,
-                            dividers: false,
-                            className: "oa-sidebar-threads oa-sidebar-folder-threads",
-                            children: folder.threads.map(renderThreadRow)
-                          })
-                        : h.div.class("oa-sidebar-folder-empty").children("No chats")
-                      : null
-                  )
-              )
-            )
-          : null,
-        options.threads.length > 0
-          ? h.div.key("recent-section").class("oa-sidebar-section").children(
-              hasStructuredSections
-                ? h.div.class("oa-sidebar-section-label").children("Recent")
-                : null,
-              RowList(h, {
-                label: "Threads",
-                dividers: false,
-                className: "oa-sidebar-threads",
-                children: options.threads.map(renderThreadRow)
-              })
-            )
-          : null
-      )
+    : renderSidebarThreadList(h, {
+        threads: liveThreads,
+        folders: liveFolders,
+        emptyLabel: options.emptyLabel,
+        testId: options.testId !== undefined ? `${options.testId}-inbox` : undefined
+      })
 
   const newButton = h.button
     .class("oa-sidebar-new")

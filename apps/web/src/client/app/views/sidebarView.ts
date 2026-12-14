@@ -5,6 +5,7 @@ import { partitionRecentChats } from "@openagentsinc/shared/workspace-flags.ts"
 import { Icon } from "@openagentsinc/ui/icons"
 import { Button, Input, MoreMenu } from "@openagentsinc/ui/primitives"
 import {
+  formatSidebarRelativeAge,
   Sidebar,
   SidebarAccountMenu,
   type SidebarProjectFolder,
@@ -76,6 +77,8 @@ export const renderAppSidebar = (
             conv.workspace.toLowerCase().includes(needle)
         )
 
+  const nowMs = Date.now()
+  const projectNameById = new Map(model.tp.projects.map((p) => [p.id, p.name] as const))
   const renderThread = (conv: AppConversationItem): SidebarThread<AppMsg> => {
     const title = formatAppConversationTitle(conv)
     const isRenaming = model.renamingConversationId === conv.id
@@ -84,6 +87,11 @@ export const renderAppSidebar = (
       title,
       state: appSidebarThreadState(model, conv.id, isBusy),
       current: conv.id === model.conversationId && model.activeView === "chat",
+      timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, nowMs),
+      projectName: conv.projectId ? (projectNameById.get(conv.projectId) ?? null) : null,
+      environment: conv.workspace && conv.workspace !== "default" ? conv.workspace : null,
+      ...(conv.workspace && conv.workspace !== "default" ? { environmentKind: "local" as const } : {}),
+      onTogglePin: AppMsg.ToggledPinConversation({ id: conv.id }),
       testId: `app-sidebar-conv-${conv.id}`,
       onSelect: AppMsg.SelectedConversation({ id: conv.id }),
       menu: MoreMenu(h, {

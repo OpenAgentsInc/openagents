@@ -287,7 +287,8 @@ export const AppModel = Schema.Struct({
   recoveryModalOpen: Schema.Boolean,
   focusedLandmark: Schema.NullOr(Schema.String),
   mruThreadIds: Schema.Array(Schema.String),
-  verifiedExistingSessionId: Schema.optional(Schema.NullOr(Schema.String))
+  verifiedExistingSessionId: Schema.optional(Schema.NullOr(Schema.String)),
+  collapsedInboxShelves: Schema.optional(Schema.Array(Schema.String))
 })
 export type AppModel = typeof AppModel.Type
 
@@ -394,6 +395,10 @@ export const AppMessage = UiSchema.TaggedEnum({
   RetriedCloudSync: {},
   CompletedResetCloudSync: {},
   SelectedConversation: { id: Schema.String, archived: Schema.optional(Schema.Boolean) },
+  ToggledInboxShelf: { shelf: Schema.String },
+  ToggledInboxPin: { id: Schema.String, pinned: Schema.Boolean },
+  ToggledInboxSnooze: { id: Schema.String, snoozed: Schema.Boolean },
+  ToggledInboxSettle: { id: Schema.String, settled: Schema.Boolean },
   StartedNewConversation: { projectId: Schema.optional(Schema.NullOr(Schema.String)) },
   ForkedFromMessage: { messageId: Schema.optional(Schema.String), turnId: Schema.optional(Schema.String) },
   SettledForkConversation: { ok: Schema.Boolean, conversationId: Schema.NullOr(Schema.String), message: Schema.String },

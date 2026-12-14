@@ -508,17 +508,45 @@ export const Sidebar = Html.component({
     const showSearch =
       h.props.searchOpen === true || model.searchOpen || model.search.length > 0
 
+    const projectNameById = new Map(projects.map((p) => [p.id, p.name] as const))
     const conversationThread = (conv: ConversationSummary): SidebarThread<SidebarMessage> => {
       const isActive = conv.id === activeId
       const title = resolveTitle(conv)
       const unread = !isActive && isThreadUnread(conv)
       const isRenaming = model.renamingId === conv.id
+      const isSnoozed = conv.snoozedUntilMs !== undefined && conv.snoozedUntilMs > nowMs
+      const isSettled = conv.settledAtMs !== undefined
+      const shelf = conv.pinned
+        ? ("pinned" as const)
+        : isSettled
+          ? ("settled" as const)
+          : isSnoozed
+            ? ("snoozed" as const)
+            : ("working" as const)
+      const environmentKind =
+        conv.executionTarget === "desktop"
+          ? ("local" as const)
+          : conv.executionTarget === "cloud"
+            ? ("cloud" as const)
+            : undefined
       return {
         key: conv.id,
         title,
-        state: isConvActivelyRunning(conv) ? "working" : "idle",
+        state: isConvActivelyRunning(conv)
+          ? "working"
+          : conv.blockedQuestion !== undefined && conv.blockedQuestion.length > 0
+            ? "waiting"
+            : "idle",
         current: isActive,
         unread,
+        shelf,
+        timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, nowMs),
+        projectName: conv.projectId ? (projectNameById.get(conv.projectId) ?? null) : null,
+        environment: environmentKind === "local" ? "Local" : environmentKind === "cloud" ? "Cloud" : null,
+        ...(environmentKind !== undefined ? { environmentKind } : {}),
+        branch: conv.branchName ?? null,
+        parentId: conv.parentSessionId ?? null,
+        onTogglePin: SidebarMessage.ClickedPin({ id: conv.id, title, pinned: conv.pinned }),
         testId: `sidebar-conv-${conv.id}`,
         onSelect: SidebarMessage.ClickedSelect({ id: conv.id }),
         menu: MoreMenu(h, {

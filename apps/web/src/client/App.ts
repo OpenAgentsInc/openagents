@@ -55,8 +55,14 @@ import {
   NavigateLocationCommand,
   PersistWorkspaceContextCommand,
   PrefillComposerCommand,
-  ResetCloudSyncCommand
+  ResetCloudSyncCommand,
+  UpdateConversationMetaCommand
 } from "./commands/SessionCommands.ts"
+import {
+  formatSidebarRelativeAge,
+  renderSidebarThreadList,
+  type LiveInboxThreadItem
+} from "@openagentsinc/ui/workbench"
 import { buildComposerModelOptions } from "@openagentsinc/ui/composer"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ExperimentalLiveChatContainer } from "./components/ExperimentalLiveChatContainer.ts"
@@ -1246,6 +1252,38 @@ export const App = AppSpec.make({
         invalidations: invalidateQueryDomains($.model.invalidations, ["projects"])
       })
     },
+    ToggledInboxShelf: ($, { shelf }) => {
+      const prev = $.model.collapsedInboxShelves ?? []
+      const next = prev.includes(shelf) ? prev.filter((s) => s !== shelf) : [...prev, shelf]
+      return $.evolve({ collapsedInboxShelves: next })
+    },
+    ToggledInboxPin: ($, { id, pinned }) =>
+      $.evolve({
+        invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
+      }).run(
+        UpdateConversationMetaCommand({ id, pinned: !pinned }),
+        () => AppMessage.RefreshedProjects({})
+      ),
+    ToggledInboxSnooze: ($, { id, snoozed }) =>
+      $.evolve({
+        invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
+      }).run(
+        UpdateConversationMetaCommand({
+          id,
+          snoozedUntilMs: snoozed ? null : Date.now() + 2 * 60 * 60 * 1000
+        }),
+        () => AppMessage.RefreshedProjects({})
+      ),
+    ToggledInboxSettle: ($, { id, settled }) =>
+      $.evolve({
+        invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
+      }).run(
+        UpdateConversationMetaCommand({
+          id,
+          settledAtMs: settled ? null : Date.now()
+        }),
+        () => AppMessage.RefreshedProjects({})
+      ),
     SelectedConversation: ($, { id, archived }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const acctKey = auth?.accountId ?? auth?.email ?? null
@@ -1963,6 +2001,82 @@ export const App = AppSpec.make({
           )
       )
 
+    const nowMs = Date.now()
+    const projectNameById = new Map(projects.map((p) => [p.id, p.name] as const))
+    const rawInboxConversations =
+      AsyncResult.isSuccess(mentionConvsRes) && Array.isArray(mentionConvsRes.value?.conversations)
+        ? mentionConvsRes.value.conversations
+        : []
+    const inboxThreads: Array<LiveInboxThreadItem<AppMessage>> = rawInboxConversations
+      .filter((conv) => !conv.archived)
+      .map((conv) => {
+        const isCurrent = conv.id === model.sessionId
+        const isSnoozed = conv.snoozedUntilMs !== undefined && conv.snoozedUntilMs > nowMs
+        const isSettled = conv.settledAtMs !== undefined
+        const shelf = conv.pinned
+          ? ("pinned" as const)
+          : isSettled
+            ? ("settled" as const)
+            : isSnoozed
+              ? ("snoozed" as const)
+              : ("working" as const)
+        const isWorking =
+          conv.running === true ||
+          (conv.activeTurnId !== undefined && conv.activeTurnId.length > 0) ||
+          (isCurrent && running)
+        const status = isWorking
+          ? ("working" as const)
+          : conv.blockedQuestion !== undefined && conv.blockedQuestion.length > 0
+            ? ("waiting" as const)
+            : ("idle" as const)
+        const environmentKind =
+          conv.executionTarget === "desktop"
+            ? ("local" as const)
+            : conv.executionTarget === "cloud"
+              ? ("cloud" as const)
+              : undefined
+        const environment =
+          environmentKind === "local"
+            ? "Local"
+            : environmentKind === "cloud"
+              ? "Cloud"
+              : null
+        return {
+          id: conv.id,
+          title: conv.title || `Chat ${conv.id.slice(0, 8)}`,
+          current: isCurrent,
+          unread: !isCurrent && conv.unread === true,
+          status,
+          shelf,
+          timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, nowMs),
+          projectName: conv.projectId ? (projectNameById.get(conv.projectId) ?? null) : null,
+          environment,
+          ...(environmentKind !== undefined ? { environmentKind } : {}),
+          branch: conv.branchName ?? null,
+          parentId: conv.parentSessionId ?? null,
+          // PR / GitHub / issue / terminal / subagent badges stay commented until wired:
+          // prNumber: null,
+          // issueKey: null,
+          // terminals: 0,
+          // subagents: 0,
+          onSelect: AppMessage.SelectedConversation({ id: conv.id }),
+          onTogglePin: AppMessage.ToggledInboxPin({ id: conv.id, pinned: conv.pinned }),
+          onToggleSnooze: AppMessage.ToggledInboxSnooze({ id: conv.id, snoozed: isSnoozed }),
+          onToggleSettle: AppMessage.ToggledInboxSettle({ id: conv.id, settled: isSettled }),
+          testId: `sidebar-conv-${conv.id}`
+        }
+      })
+
+    const chatSidebarBody =
+      inboxThreads.length > 0
+        ? renderSidebarThreadList(h, {
+            threads: inboxThreads,
+            collapsedShelves: model.collapsedInboxShelves ?? [],
+            onToggleShelf: (shelf) => AppMessage.ToggledInboxShelf({ shelf }),
+            testId: "chat-sidebar-inbox"
+          })
+        : undefined
+
     return ThemeProvider(h, {
       theme: model.theme,
       className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
@@ -1977,6 +2091,7 @@ export const App = AppSpec.make({
         activeNav: headerProject !== null || effectiveProject !== null ? "projects" : "home",
         queueItems: [],
         projects: [],
+        ...(chatSidebarBody !== undefined ? { sidebarBody: chatSidebarBody } : {}),
         creditsLabel: formatUsdCredits(effectiveCreditsMicros),
         teamSwitcher,
         viewport: workspaceViewport,

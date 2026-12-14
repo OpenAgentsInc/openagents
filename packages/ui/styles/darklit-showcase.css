@@ -3022,4 +3022,62 @@
     font-variant-numeric: tabular-nums;
     color: var(--oa-ink-muted);
   }
+
+  /* Controlled live sidebar thread list plugged into WorkspaceDashboard / Sidebar */
+  .oa-inbox-thread-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 4px 0 12px;
+    min-width: 0;
+  }
+  .oa-inbox-row-hit {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    font-family: inherit;
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+  }
+  .oa-inbox-row-hit:focus-visible {
+    outline: none;
+  }
+  .oa-inbox-row:has(.oa-inbox-row-hit:focus-visible) {
+    outline: 1px solid var(--oa-hairline-strong);
+    outline-offset: -1px;
+  }
+  .oa-inbox-status-slot:not([data-has-actions="true"]) .oa-inbox-status-rest {
+    position: static;
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .oa-inbox-folder-row {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .oa-inbox-folder-row > .oa-inbox-folder-header {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .oa-inbox-folder-empty {
+    padding: 4px 8px 4px 26px;
+    font-size: var(--text-micro);
+    line-height: 16px;
+    color: var(--oa-ink-faint);
+  }
+  .oa-inbox-shelf-static {
+    cursor: default;
+  }
+  .oa-inbox-shelf-static:hover {
+    background: transparent;
+    color: var(--oa-ink-muted);
+  }
 }

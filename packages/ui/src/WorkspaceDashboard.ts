@@ -104,6 +104,8 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly composer?: UiSlot<Msg> | undefined
   readonly thread?: UiSlot<Msg> | undefined
   readonly content?: UiSlot<Msg> | undefined
+  /** Optional slot replacing the scrollable sidebar body between the nav and footer. */
+  readonly sidebarBody?: UiSlot<Msg> | undefined
   readonly viewport?: UiSlot<Msg> | undefined
   readonly hideComposer?: boolean | undefined
   readonly composerDraft?: string | undefined
@@ -393,9 +395,11 @@ export const WorkspaceDashboard = <Msg>(
             ),
 
             h.div.class("oa-dash-scroll").children(
-              options.layout === "welcome" && options.queueItems.length === 0
-                ? null
-                : h.section.class("oa-dash-section").children(
+              options.sidebarBody !== undefined
+                ? options.sidebarBody
+                : options.layout === "welcome" && options.queueItems.length === 0
+                  ? null
+                  : h.section.class("oa-dash-section").children(
                 h.div.class("oa-dash-section-head").children(
                   h.span
                     .class(
@@ -447,7 +451,7 @@ export const WorkspaceDashboard = <Msg>(
                     )
               ),
 
-              options.projects.length === 0
+              options.sidebarBody !== undefined || options.projects.length === 0
                 ? null
                 : h.section.class("oa-dash-section").children(
                     h.div.class("oa-dash-section-head").children(
