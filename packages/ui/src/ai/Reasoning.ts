@@ -1,15 +1,18 @@
-import { UiSchema } from "effect/ui"
+import { Effect, Schema, Stream } from "effect"
+import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Schema } from "effect"
+import { Icon } from "../Icon.ts"
 import { MarkdownView } from "../Markdown.ts"
+import { primitiveButton } from "../primitives/ControlPrimitives.ts"
 import {
   Trace,
-  TraceCollapsible,
   TraceDescription,
   TraceIcon,
   TraceLine,
   TraceTitle
 } from "./Trace.ts"
+
+export const REASONING_AUTO_COLLAPSE_DELAY = "2 seconds" as const
 
 export const ReasoningProps = Schema.Struct({
   text: Schema.String,
@@ -20,22 +23,37 @@ export const ReasoningProps = Schema.Struct({
 export type ReasoningProps = typeof ReasoningProps.Type
 
 const ReasoningModel = Schema.Struct({
-  userOpen: Schema.NullOr(Schema.Boolean)
+  userOpen: Schema.NullOr(Schema.Boolean),
+  sawStreaming: Schema.Boolean,
+  autoCollapsed: Schema.Boolean
 })
 
 const ReasoningMessage = UiSchema.TaggedEnum({
-  Toggled: { open: Schema.Boolean }
+  Toggled: { open: Schema.Boolean },
+  ObservedStreaming: {},
+  AutoCollapseFired: {}
 })
 
 export const formatReasoningTickerText = (raw: string): string =>
   raw.replace(/\s+/g, " ").trim()
 
+const resolveReasoningOpen = (
+  props: ReasoningProps,
+  model: typeof ReasoningModel.Type
+): boolean => {
+  if (model.userOpen !== null) return model.userOpen
+  if (props.defaultOpen !== undefined) return props.defaultOpen
+  if (props.streaming) return true
+  if (model.sawStreaming && !model.autoCollapsed) return true
+  return false
+}
+
 /**
  * OpenAgents `Reasoning` disclosure:
- * Stays collapsed by default as soon as thinking tokens arrive, streaming the
- * latest reasoning inline on a single horizontal line to the right of "Thinking"
- * (pinned to the tail so older text scrolls left as new tokens arrive).
- * Clicking expands the full formatted Markdown reasoning trace along the Trace rail.
+ * Expands automatically while thinking tokens stream (`streaming: true`),
+ * pauses for 2 seconds after thinking completes, then fades and slowly
+ * collapses along the Trace rail unless the user manually toggled it.
+ * Historical completed messages (`streaming: false` from mount) start collapsed.
  */
 export const Reasoning = Html.component({
   name: "Reasoning",
@@ -44,18 +62,51 @@ export const Reasoning = Html.component({
   message: ReasoningMessage
 }).make({
   init: ($) => ({
-    userOpen: $.props.defaultOpen !== undefined ? $.props.defaultOpen : null
+    userOpen: $.props.defaultOpen !== undefined ? $.props.defaultOpen : null,
+    sawStreaming: $.props.streaming,
+    autoCollapsed: false
   }),
+  subscriptions: ($) => {
+    const { model, props } = $
+    const subs: Array<Subscription.Subscription<typeof ReasoningMessage.Type>> = []
+    if (props.streaming && (!model.sawStreaming || model.autoCollapsed)) {
+      subs.push(
+        Subscription.make(
+          "reasoning/observe-streaming",
+          Stream.succeed(ReasoningMessage.ObservedStreaming())
+        )
+      )
+    } else if (
+      model.sawStreaming &&
+      !props.streaming &&
+      !model.autoCollapsed &&
+      model.userOpen === null &&
+      props.defaultOpen === undefined
+    ) {
+      subs.push(
+        Subscription.make(
+          "reasoning/auto-collapse",
+          Stream.fromEffect(
+            Effect.sleep(REASONING_AUTO_COLLAPSE_DELAY).pipe(
+              Effect.as(ReasoningMessage.AutoCollapseFired())
+            )
+          )
+        )
+      )
+    }
+    return subs
+  },
   update: {
-    Toggled: ($, { open }) => $.evolve({ userOpen: open })
+    Toggled: ($, { open }) => $.evolve({ userOpen: open }),
+    ObservedStreaming: ($) => $.evolve({ sawStreaming: true, autoCollapsed: false }),
+    AutoCollapseFired: ($) => $.evolve({ autoCollapsed: true })
   },
   view: (h, model) => {
     const props = h.props
     const running = props.streaming
-    const open = model.userOpen !== null ? model.userOpen : (props.defaultOpen ?? false)
+    const open = resolveReasoningOpen(props, model)
     const title = running ? "Thinking" : "Thought"
-    const tickerText = formatReasoningTickerText(props.text)
-    const showTicker = !open && tickerText.length > 0
+    const hasBody = props.text.trim().length > 0
     const duration =
       !running && props.durationSeconds !== undefined && props.durationSeconds > 0
         ? `${props.durationSeconds}s`
@@ -70,38 +121,56 @@ export const Reasoning = Html.component({
           spin: running
         }),
         TraceTitle(h, title),
-        showTicker
-          ? h.span
-              .attrs({
-                "data-slot": "reasoning-ticker",
-                "data-testid": "ai-reasoning-ticker",
-                "aria-hidden": "true"
-              })
-              .children(
-                h.span
-                  .attrs({ "data-slot": "reasoning-ticker-track" })
-                  .children(tickerText)
-              )
-          : null,
         duration ? TraceDescription(h, duration) : null
       ]
     })
 
-    if (tickerText.length === 0) {
+    if (!hasBody) {
       return Trace(h).children(line)
     }
 
     return Trace(h).children(
-      TraceCollapsible(h, {
-        open,
-        onOpenChange: (next) => ReasoningMessage.Toggled({ open: next }),
-        testId: "ai-reasoning",
-        trigger: line,
-        children: MarkdownView(h, {
-          content: props.text,
-          className: "oa-reasoning-prose"
+      h.div
+        .attrs({
+          "data-slot": "trace-collapsible",
+          "data-testid": "ai-reasoning",
+          "data-open": open ? "true" : "false"
         })
-      })
+        .children(
+          primitiveButton(h)
+            .attrs({
+              type: "button",
+              "data-slot": "trace-collapsible-trigger",
+              "aria-expanded": open ? "true" : "false"
+            })
+            .on("click", ReasoningMessage.Toggled({ open: !open }))
+            .children(
+              line,
+              h.span
+                .attrs({ "data-slot": "trace-chevron", "aria-hidden": "true" })
+                .children(Icon(h, { name: "chevron-right", size: 14 }))
+            ),
+          h.div
+            .attrs({
+              "data-slot": "reasoning-panel",
+              "data-open": open ? "true" : "false",
+              "aria-hidden": open ? undefined : "true",
+              inert: open ? undefined : ""
+            })
+            .children(
+              h.div.attrs({ "data-slot": "reasoning-panel-clip" }).children(
+                h.div
+                  .attrs({ "data-slot": "trace-collapsible-content-inner" })
+                  .children(
+                    MarkdownView(h, {
+                      content: props.text,
+                      streaming: running,
+                      className: "oa-reasoning-prose"
+                    })
+                  )
+              )
+            )
+        )
     )
   }
 })

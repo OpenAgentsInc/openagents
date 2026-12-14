@@ -4,57 +4,53 @@ import { Html } from "effect/ui/html"
 import { control, defineStories } from "../library/story.ts"
 import { Reasoning } from "./Reasoning.ts"
 
-const SAMPLE_THINKING_CHUNKS: ReadonlyArray<string> = [
-  "The user is asking for a review of open issues across openagents and psionic.",
-  " Checking GitHub labels and P0 epics first so the summary groups roofline work clearly.",
-  " Let me inspect #14686, #14665, #14655, and #14654 before drafting the overview.",
-  " Both repositories have active Wave 3 and Wave 4 inference items — concise bullet summary is best."
-]
-
-const SAMPLE_THINKING_FULL = SAMPLE_THINKING_CHUNKS.join("")
+const SAMPLE_THINKING_FULL =
+  "The user is asking for a review of open issues across openagents and psionic. " +
+  "Checking GitHub labels and P0 epics first so the summary groups roofline work clearly. " +
+  "Let me inspect #14686, #14665, #14655, and #14654 before drafting the overview. " +
+  "Both repositories have active Wave 3 and Wave 4 inference items — concise bullet summary is best."
 
 const SAMPLE_WORDS = SAMPLE_THINKING_FULL.split(" ")
 
-const LiveReasoningTickerDemo = Html.component({
-  name: "LiveReasoningTickerDemo",
-  props: Schema.Struct({
-    defaultOpen: Schema.Boolean
-  }),
+const LiveReasoningLifecycleDemo = Html.component({
+  name: "LiveReasoningLifecycleDemo",
+  props: Schema.Struct({}),
   model: Schema.Struct({
-    wordCount: Schema.Number
+    step: Schema.Number
   }),
   message: UiSchema.TaggedEnum({
     Tick: {}
   })
 }).make({
-  init: () => ({
-    wordCount: 16
-  }),
+  init: () => ({ step: 8 }),
   subscriptions: () =>
     typeof window === "undefined"
       ? []
       : [
           Subscription.make(
-            "library/reasoning-live-ticker",
-            Stream.tick("180 millis").pipe(
+            "library/reasoning-live-lifecycle",
+            Stream.tick("220 millis").pipe(
               Stream.map(() => ({ _tag: "Tick" as const }))
             )
           )
         ],
   update: {
     Tick: ($) => ({
-      wordCount: $.model.wordCount >= SAMPLE_WORDS.length ? 6 : $.model.wordCount + 1
+      step: $.model.step >= SAMPLE_WORDS.length + 24 ? 6 : $.model.step + 1
     })
   },
-  view: (h, model) =>
-    Reasoning(h, {
-      key: `live-ticker-${h.props.defaultOpen ? "open" : "closed"}`,
+  view: (h, model) => {
+    const streaming = model.step < SAMPLE_WORDS.length
+    const wordCount = Math.min(model.step, SAMPLE_WORDS.length)
+    return Reasoning(h, {
+      key: "live-reasoning-lifecycle",
       props: {
-        text: SAMPLE_WORDS.slice(0, model.wordCount).join(" "),
-        streaming: true,
-        defaultOpen: h.props.defaultOpen
+        text: SAMPLE_WORDS.slice(0, wordCount).join(" "),
+        streaming,
+        durationSeconds: 3
       }
     })
+  }
 })
 
 export default defineStories({
@@ -71,9 +67,9 @@ export default defineStories({
   render: (h, args, ctx) =>
     h.div.attrs({ style: "width: 100%; max-width: 560px" }).children(
       args.liveDemo
-        ? LiveReasoningTickerDemo(h, {
-            key: `${ctx.key}/live/${args.defaultOpen ? "open" : "closed"}`,
-            props: { defaultOpen: args.defaultOpen }
+        ? LiveReasoningLifecycleDemo(h, {
+            key: `${ctx.key}/live`,
+            props: {}
           })
         : Reasoning(h, {
             key: `${ctx.key}/${args.defaultOpen ? "open" : "closed"}/${args.streaming ? "live" : "done"}`,
@@ -81,7 +77,7 @@ export default defineStories({
               text: SAMPLE_THINKING_FULL,
               streaming: args.streaming,
               durationSeconds: 4,
-              defaultOpen: args.defaultOpen
+              ...(args.defaultOpen ? { defaultOpen: true } : {})
             }
           })
     ),

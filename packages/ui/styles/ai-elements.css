@@ -280,54 +280,32 @@
   border-left-color: var(--oa-hairline);
 }
 
-/* Single-line live tail-pinned reasoning ticker beside "Thinking" */
-[data-slot="trace-collapsible-trigger"]:has([data-slot="reasoning-ticker"]) {
-  width: 100%;
+/* Smooth fade + slow collapse for Reasoning trace panel */
+[data-slot="reasoning-panel"] {
+  display: grid;
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows 700ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 550ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-[data-slot="trace-line"]:has([data-slot="reasoning-ticker"]) {
-  width: 100%;
-  flex: 1 1 auto;
+[data-slot="reasoning-panel"][data-open="false"] {
+  grid-template-rows: 0fr;
+  opacity: 0;
+  pointer-events: none;
 }
 
-[data-slot="trace-line"]:has([data-slot="reasoning-ticker"]) [data-slot="trace-title"] {
-  flex-shrink: 0;
-}
-
-[data-slot="reasoning-ticker"] {
-  display: flex;
-  flex: 1 1 0;
+[data-slot="reasoning-panel-clip"] {
+  min-height: 0;
   min-width: 0;
-  align-items: center;
-  justify-content: flex-end;
-  padding-left: 4px;
   overflow: hidden;
-  white-space: nowrap;
-  font-size: 0.8125rem;
-  line-height: 1.4;
-  font-weight: 400;
-  color: var(--oa-ink-muted);
 }
 
-[data-slot="reasoning-ticker-track"] {
-  flex: 0 0 auto;
-  min-width: 100%;
-  white-space: nowrap;
-  text-align: left;
-}
-
-.oa-rail-summary[data-slot="reasoning-ticker"] {
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
-  justify-content: flex-end;
-  overflow: hidden;
-  text-overflow: clip;
-  white-space: nowrap;
-}
-
-.dk-turn-step-trigger:has([data-slot="reasoning-ticker"]) {
-  width: 100%;
+@media (prefers-reduced-motion: reduce) {
+  [data-slot="reasoning-panel"] {
+    transition: none;
+  }
 }
 
 /* Reasoning prose inside TraceCollapsibleContent */
