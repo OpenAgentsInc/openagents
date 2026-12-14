@@ -32,6 +32,7 @@ SMOKE_MODEL="qwen4-35b-a3b"
 RELEASE_VERSION=""
 LOCAL_BINARY=""
 LOCAL_KERNELS=""
+GCS_PREFIX=""
 POOL_URLS_RAW="${OA_CONFIDENTIAL_QWEN4_URLS:-}"
 AUTH_TOKEN="${OA_CONFIDENTIAL_QWEN4_TOKEN:-}"
 TOKEN_SECRET="oa-confidential-qwen4-token"
@@ -58,8 +59,9 @@ Options:
   --port PORT                   Loopback port on target VM (default: 8093)
   --model MODEL                 Model ID for streaming smoke test (default: qwen4-35b-a3b)
   --version VER                 Version directory name under /opt/psionic/releases/<VER>/
-  --binary PATH                 Local candidate psionic-qwen4-serve binary (default: re-stage current VM binary)
+  --binary PATH                 Local candidate binary (default: re-stage current VM binary)
   --kernels PATH                Local candidate .ptxb bundle (default: re-stage current VM .ptxb)
+  --gcs-prefix URI              GCS directory containing <bin> and <ptxb> (pulled directly on VM at GCE speed)
   --pool-urls CSV               Explicit comma-separated TEE replica URLs or oaFleetRouter specs
   --token-secret SECRET         Secret Manager secret for Caddy bearer token (default: oa-confidential-qwen4-token)
   --drain-timeout-sec SEC       Max seconds to wait for active_slots == 0 (default: 90)
@@ -81,6 +83,7 @@ while [[ $# -gt 0 ]]; do
     --version)                RELEASE_VERSION="$2"; shift 2 ;;
     --binary)                 LOCAL_BINARY="$2"; shift 2 ;;
     --kernels)                LOCAL_KERNELS="$2"; shift 2 ;;
+    --gcs-prefix)             GCS_PREFIX="${2%/}"; shift 2 ;;
     --pool-urls)              POOL_URLS_RAW="$2"; shift 2 ;;
     --token-secret)           TOKEN_SECRET="$2"; shift 2 ;;
     --drain-timeout-sec)      DRAIN_TIMEOUT_SEC="$2"; shift 2 ;;
@@ -295,6 +298,14 @@ roll_single_host() {
 
   local has_uploaded_bin="0"
   local has_uploaded_ptxb="0"
+  if [[ -n "$GCS_PREFIX" ]]; then
+    echo "[deploy-psionic-conf] Pulling candidate artifacts from ${GCS_PREFIX}/ directly on ${host}..."
+    gcloud compute ssh "$host" --project="$PROJECT" --zone="$zone" --tunnel-through-iap \
+      --ssh-flag="-o StrictHostKeyChecking=no" \
+      --command="gsutil -q -m cp '${GCS_PREFIX}/${BIN_NAME}' '${GCS_PREFIX}/${PTXB_NAME}' '${remote_stage_dir}/' && chmod +x '${remote_stage_dir}/${BIN_NAME}'" </dev/null
+    has_uploaded_bin="1"
+    has_uploaded_ptxb="1"
+  fi
   if [[ -n "$LOCAL_BINARY" ]]; then
     echo "[deploy-psionic-conf] Uploading candidate binary ${LOCAL_BINARY} -> ${host}:${remote_stage_dir}/${BIN_NAME}"
     gcloud compute scp "$LOCAL_BINARY" "${host}:${remote_stage_dir}/${BIN_NAME}" \
