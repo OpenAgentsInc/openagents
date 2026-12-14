@@ -1478,6 +1478,15 @@
     line-height: 1.5;
   }
 
+  .oa-markdown pre code {
+    padding: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+    font-size: inherit;
+  }
+
   .oa-markdown :not(pre) > code {
     padding: 1px 0.3rem;
     border-radius: var(--radius-xs);
