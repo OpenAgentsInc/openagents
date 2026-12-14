@@ -324,9 +324,8 @@
         { "label": "Interface", "value": "OpenAI-compatible" }
       ],
       "actions": [
-        { "label": "Try in Chat", "href": "/chat", "primary": true },
-        { "label": "Quickstart", "href": "/docs/quickstart", "native": true },
-        { "label": "Pricing", "href": "/pricing", "native": true }
+        { "label": "Open API Console", "href": "/", "primary": true },
+        { "label": "Quickstart", "href": "/docs/quickstart", "native": true }
       ],
       "specs": [
         { "label": "Auto router ID", "value": "openagents", "mono": true },

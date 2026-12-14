@@ -4,7 +4,7 @@
  * Thin Effect UI state/command controller delegating 100% of Darklit v2 view
  * rendering to `SimpleDec14LaunchMockup` from `@openagentsinc/ui`.
  */
-import { Effect, Schema, Stream } from "effect"
+import { Effect, Schedule, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
@@ -16,7 +16,7 @@ import {
   MeshApiKeySummarySchema
 } from "@openagentsinc/shared/mesh.ts"
 import { formatCompactTps, StatusSnapshotSchema } from "@openagentsinc/shared/status.ts"
-import { formatCompactTokens } from "@openagentsinc/shared/usage.ts"
+import { formatCompactTokens, resolveActiveUsageTimeZone } from "@openagentsinc/shared/usage.ts"
 import {
   SimpleDec14LaunchMockup,
   simpleDec14Languages,
@@ -394,6 +394,7 @@ const fetchStatusTelemetrySub = Subscription.make(
       catch: () => null
     }).pipe(Effect.catch(() => Effect.succeed(null)))
   ).pipe(
+    Stream.repeat(Schedule.spaced("15 seconds")),
     Stream.flatMap((m) =>
       m !== null
         ? Stream.succeed(m as typeof SimpleDec14ConsoleMessage.Type)
@@ -414,7 +415,10 @@ export const SimpleDec14ConsolePage = Html.component({
     },
     networkUsage: {
       query: NetworkUsageQuery,
-      args: ({ model }) => ({ refresh: model.dataRefresh, timeZone: "UTC" })
+      args: ({ model }) => ({
+        refresh: model.dataRefresh,
+        timeZone: resolveActiveUsageTimeZone()
+      })
     }
   }
 }).make({

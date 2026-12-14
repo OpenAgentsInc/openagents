@@ -886,9 +886,14 @@ export const deductAccountCreditsInTx = (
       }
     }
 
+    const hasTokenUsage =
+      (meta?.inputTokens ?? 0) > 0 ||
+      (meta?.outputTokens ?? 0) > 0 ||
+      (meta?.reasoningTokens ?? 0) > 0;
+
     if (grants.length > 0) {
       const synced = yield* syncAccountBalanceFromGrantsInTx(accountId, nowMs);
-      if (deducted > 0) {
+      if (deducted > 0 || hasTokenUsage) {
         yield* recordCreditLedgerEntryInTx({
           accountId,
           teamId: meta?.teamId,
@@ -924,6 +929,26 @@ export const deductAccountCreditsInTx = (
       .pipe(Effect.orDie);
 
     if (Option.isNone(existing)) {
+      if (hasTokenUsage) {
+        yield* recordCreditLedgerEntryInTx({
+          accountId,
+          teamId: meta?.teamId,
+          actorAccountId: meta?.actorAccountId,
+          kind: "debit",
+          amountMicros: 0,
+          balanceAfterMicros: 0,
+          reason: meta?.reason ?? "usage_debit",
+          model: meta?.model,
+          conversationId: meta?.conversationId,
+          turnId: meta?.turnId,
+          stopReason: meta?.stopReason,
+          inputTokens: meta?.inputTokens,
+          outputTokens: meta?.outputTokens,
+          cachedTokens: meta?.cachedTokens,
+          reasoningTokens: meta?.reasoningTokens,
+          createdAtMs: nowMs,
+        });
+      }
       return {
         ok: true,
         deductedMicros: 0,
@@ -948,7 +973,7 @@ export const deductAccountCreditsInTx = (
       })
       .pipe(Effect.orDie);
 
-    if (take > 0) {
+    if (take > 0 || hasTokenUsage) {
       yield* recordCreditLedgerEntryInTx({
         accountId,
         teamId: meta?.teamId,

@@ -4,13 +4,13 @@
   "subhead": "Open models, agent workspaces, and developer infrastructure.",
   "navLinks": [
     { "label": "Docs", "href": "/docs", "native": true },
-    { "label": "Pricing", "href": "/pricing", "native": true },
-    { "label": "Download", "href": "/download" }
+    { "label": "Models", "href": "/models" },
+    { "label": "Status", "href": "/status" }
   ],
-  "loginLabel": "Log in",
-  "loginHref": "/login",
-  "primaryCtaLabel": "Get started",
-  "primaryCtaHref": "/chat",
+  "loginLabel": "API",
+  "loginHref": "/",
+  "primaryCtaLabel": "API",
+  "primaryCtaHref": "/",
   "secondaryCtaLabel": "API",
   "secondaryCtaHref": "/docs/api",
   "secondaryCtaNative": true,
@@ -218,37 +218,26 @@
     {
       "heading": "Platform",
       "links": [
+        { "label": "API", "href": "/" },
         { "label": "Models", "href": "/models" },
-        { "label": "Swarm", "href": "/swarm" },
-        { "label": "Status", "href": "/status" },
-        { "label": "Playground", "href": "/playground", "requiresAuth": true }
+        { "label": "Status", "href": "/status" }
       ]
     },
     {
       "heading": "Documentation",
       "links": [
         { "label": "Quickstart", "href": "/docs/quickstart", "native": true },
-        { "label": "Sandboxes", "href": "/docs/sandboxes", "native": true },
-        { "label": "Agents", "href": "/docs/agents", "native": true },
-        { "label": "MCP", "href": "/docs/mcp", "native": true }
+        { "label": "Confidential cloud", "href": "/docs/models/confidential-cloud", "native": true },
+        { "label": "AGENTS.md", "href": "/AGENTS.md", "native": true },
+        { "label": "skill.md", "href": "/skill.md", "native": true }
       ]
     },
     {
-      "heading": "Resources",
-      "links": [
-        { "label": "Blog", "href": "/blog" },
-        { "label": "Changelog", "href": "/changelog" },
-        { "label": "Projects", "href": "/p" },
-        { "label": "Confidential cloud", "href": "/docs/models/confidential-cloud", "native": true }
-      ]
-    },
-    {
-      "heading": "Company",
+      "heading": "Legal",
       "links": [
         { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents", "external": true },
         { "label": "Terms", "href": "/terms", "native": true },
-        { "label": "Privacy", "href": "/privacy", "native": true },
-        { "label": "Contact", "href": "/contact", "native": true }
+        { "label": "Privacy", "href": "/privacy", "native": true }
       ]
     }
   ],

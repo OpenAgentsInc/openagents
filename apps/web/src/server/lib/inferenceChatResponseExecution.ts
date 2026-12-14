@@ -632,6 +632,7 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
     } = input
 
     const shouldBillTurn = meterCredits && chosenPlane !== 0 && !isFreeTier
+    const shouldRecordUsage = meterCredits && chosenPlane !== 0
     const expectedIr7HeaderRaw = req.headers["x-oa-expected-ir7-commit"]
     const expectedIr7Header =
       typeof expectedIr7HeaderRaw === "string" ? expectedIr7HeaderRaw.trim() : undefined
@@ -666,14 +667,17 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
           })
           if (plane3Res.settledBuyerDebit) return
         }
-        if (!shouldBillTurn || !creditLedger || !usage) return
-        const costMicros = computeInferenceCostMicros({
-          model: normalized.model,
-          inputTokens: usage.inputTokens,
-          outputTokens: usage.outputTokens,
-          cachedInputTokens: usage.cachedInputTokens
-        })
-        if (costMicros <= 0) return
+        if (!shouldRecordUsage || !creditLedger || !usage) return
+        const hasTokens = usage.inputTokens > 0 || usage.outputTokens > 0
+        const costMicros = !shouldBillTurn
+          ? 0
+          : computeInferenceCostMicros({
+              model: normalized.model,
+              inputTokens: usage.inputTokens,
+              outputTokens: usage.outputTokens,
+              cachedInputTokens: usage.cachedInputTokens
+            })
+        if (costMicros <= 0 && !hasTokens) return
         const reasoningTokens = Math.min(
           usage.outputTokens,
           Math.max(0, usage.reasoningTokens ?? 0)
@@ -729,7 +733,17 @@ export const executeChatStreamAndBufferedResponseEffect = (input: {
           const flushDeductionEffect: Effect.Effect<void> = Effect.suspend(() => {
             if (deducted) return Effect.void
             deducted = true
-            return recordUsageDeductionEffect(latestUsage)
+            const effectiveUsage: ParsedInferenceUsage | null =
+              latestUsage !== null && (latestUsage.inputTokens > 0 || latestUsage.outputTokens > 0)
+                ? latestUsage
+                : streamedTokenChunks > 0
+                  ? {
+                      inputTokens: Math.max(1, estimatedPromptTokens),
+                      outputTokens: streamedTokenChunks,
+                      cachedInputTokens: 0
+                    }
+                  : null
+            return recordUsageDeductionEffect(effectiveUsage)
           })
 
           const processSseChunk = (chunkText: string, flushTail: boolean): string => {

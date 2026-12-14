@@ -16,6 +16,7 @@ import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
+import { isSimpleDec14AllowedPath } from "../server/chatAuthGuard.ts"
 import {
   claimLaunchV1StarterCredit,
   resolveLaunchV1CreditGateState
@@ -182,8 +183,8 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.include(rendered.html, "openagents/pq4a")
       assert.include(rendered.html, "$0.027/$0.162 /1M")
       assert.include(rendered.html, "$0.0216/$0.1296 /1M")
-      assert.include(rendered.html, "$1.35/$6.75 /1M")
       assert.include(rendered.html, "openagents/inkling-2-mini-64k")
+      assert.notInclude(rendered.html, "google/gemini-4-neon")
       assert.include(rendered.html, "Log in to chat")
       assert.include(rendered.html, "data-testid=\"s14-usage-strip\"")
       assert.include(rendered.html, "Network tokens")
@@ -228,5 +229,63 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.include(rendered.html, "data-auth=\"authed\"")
       assert.include(rendered.html, "data-testid=\"s14-link-gate\"")
       assert.include(rendered.html, "Unlock $5.00 credit")
+    }))
+
+  it.effect("strictly allowlists SIMPLEDEC14LAUNCH routes and records zero-micro token usage into todayTokens", () =>
+    Effect.gen(function*() {
+      for (const blocked of [
+        "/pricing",
+        "/pricing.md",
+        "/download",
+        "/contact",
+        "/blog",
+        "/swarm",
+        "/mesh",
+        "/markets",
+        "/chat",
+        "/projects",
+        "/dashboard",
+        "/settings/billing",
+        "/console",
+        "/playground"
+      ]) {
+        assert.isFalse(isSimpleDec14AllowedPath(blocked), `expected ${blocked} to be gated`)
+      }
+      for (const allowed of [
+        "/",
+        "/docs",
+        "/docs/quickstart",
+        "/models",
+        "/models/pq4a",
+        "/status",
+        "/terms",
+        "/privacy",
+        "/AGENTS.md",
+        "/skill.md",
+        "/api/v1/chat/completions",
+        "/library"
+      ]) {
+        assert.isTrue(isSimpleDec14AllowedPath(allowed), `expected ${allowed} to be allowed`)
+      }
+
+      const ledger = CreditLedgerService.makeMemory({ enforceBalance: true })
+      const nowMs = Date.now()
+      const getSummary = ledger.getNetworkUsageSummary!
+      const before = yield* getSummary(nowMs, "UTC")
+      yield* ledger.deduct({
+        accountId: "wos_free_inkling_user",
+        amountMicros: 0,
+        reason: "inference:openagents/inkling-2-mini-64k",
+        model: "openagents/inkling-2-mini-64k",
+        inputTokens: 42,
+        outputTokens: 18,
+        cachedTokens: 0,
+        reasoningTokens: 0,
+        nowMs
+      })
+      const after = yield* getSummary(nowMs, "UTC")
+      assert.strictEqual(after.todayTokens, before.todayTokens + 60)
+      assert.strictEqual(after.lifetimeTokens ?? 0, (before.lifetimeTokens ?? 0) + 60)
+      assert.strictEqual(after.lifetimeRequests ?? 0, (before.lifetimeRequests ?? 0) + 1)
     }))
 })

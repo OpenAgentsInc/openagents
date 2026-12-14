@@ -605,7 +605,7 @@ export const renderPublicPageHtml = (page: PublicPageHtmlInput): string => {
   const bodyHtml = renderMarkdownToHtml(page.bodyMarkdown, { statements: layout === "statements" })
   const actions =
     layout === "statements"
-      ? `\n<div class="actions"><a class="primary" href="/download">Download</a><a href="/chat">Open in browser</a></div>`
+      ? `\n<div class="actions"><a class="primary" href="/">Open API Console</a><a href="/docs">Docs</a></div>`
       : ""
   const tocHeadings = layout === "docs" ? extractDocsTocHeadings(page.bodyMarkdown) : []
   const mainHtml =

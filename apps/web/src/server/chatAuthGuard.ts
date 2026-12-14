@@ -51,6 +51,51 @@ const decodeSegmentSafe = (raw: string): string => {
   }
 }
 
+const SIMPLE_DEC14_STATIC_EXT_RE =
+  /\.(?:js|mjs|cjs|css|svg|png|jpe?g|webp|gif|avif|ico|woff2?|ttf|otf|map|txt|xml|webmanifest)$/i
+
+export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
+  if (
+    pathname === "/" ||
+    pathname === "" ||
+    pathname === "/login" ||
+    pathname === "/login/" ||
+    pathname === "/docs" ||
+    pathname.startsWith("/docs/") ||
+    pathname === "/models" ||
+    pathname.startsWith("/models/") ||
+    pathname === "/status" ||
+    pathname.startsWith("/status/") ||
+    pathname === "/terms" ||
+    pathname === "/terms.md" ||
+    pathname === "/privacy" ||
+    pathname === "/privacy.md" ||
+    pathname === "/AGENTS.md" ||
+    pathname === "/skill.md" ||
+    pathname === "/llms.txt" ||
+    pathname === "/llms-full.txt" ||
+    pathname === "/index.md" ||
+    pathname === "/openapi.json" ||
+    pathname === "/sitemap.xml" ||
+    pathname === "/robots.txt" ||
+    pathname === "/health" ||
+    pathname === "/healthz" ||
+    pathname.startsWith("/.well-known/") ||
+    pathname.startsWith("/api/") ||
+    pathname.startsWith("/v1/") ||
+    pathname.startsWith("/assets/") ||
+    pathname.startsWith("/@") ||
+    pathname.startsWith("/src/") ||
+    pathname.startsWith("/node_modules/") ||
+    pathname.startsWith("/fonts/") ||
+    pathname.startsWith("/images/") ||
+    isAdminUiPath(pathname)
+  ) {
+    return true
+  }
+  return SIMPLE_DEC14_STATIC_EXT_RE.test(pathname)
+}
+
 export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname === "/console" ||
   pathname === "/console/" ||
@@ -287,17 +332,16 @@ export const makeChatAuthGuard = (options?: {
             process.env,
             options?.simpleDec14LaunchDefault === true
           )
-          if (
-            simpleDec14 &&
-            (url.pathname === "/console" ||
+          if (simpleDec14 && !isSimpleDec14AllowedPath(url.pathname)) {
+            const keepSearch =
+              url.pathname === "/console" ||
               url.pathname === "/console/" ||
               url.pathname === "/playground" ||
-              url.pathname === "/playground/")
-          ) {
+              url.pathname === "/playground/"
             return HttpServerResponse.empty({
               status: 302,
               headers: {
-                location: `/${url.search}`,
+                location: keepSearch ? `/${url.search}` : "/",
                 "cache-control": "no-store"
               }
             })

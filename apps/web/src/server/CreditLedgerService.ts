@@ -568,7 +568,7 @@ export class CreditLedgerService extends Context.Service<
             safeInt(inputTokens) > 0 ||
             safeInt(outputTokens) > 0 ||
             safeInt(reasoningTokens) > 0
-          if (deducted > 0 || (!enforceBalance && hasTokens)) {
+          if (deducted > 0 || hasTokens) {
             if (deducted > 0 && idemMapKey.length > 0) {
               deductedByIdempotencyKey.set(idemMapKey, deducted)
             }

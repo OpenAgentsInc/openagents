@@ -30,50 +30,39 @@ export interface SiteFooterColumnSpec {
 
 export const SITE_NAV_LINKS: ReadonlyArray<SiteLink> = [
   { label: "Docs", href: "/docs" },
-  { label: "Pricing", href: "/pricing" },
-  { label: "Download", href: "/download", client: true }
+  { label: "Models", href: "/models", client: true },
+  { label: "Status", href: "/status", client: true }
 ]
 
 export const SITE_LOGIN_LINK: SiteLink = {
-  label: "Log in",
-  href: "/login"
+  label: "API",
+  href: "/"
 }
 
 export const SITE_FOOTER_COLUMNS: ReadonlyArray<SiteFooterColumnSpec> = [
   {
     heading: "Platform",
     links: [
+      { label: "API", href: "/", client: true },
       { label: "Models", href: "/models", client: true },
-      { label: "Swarm", href: "/swarm", client: true },
-      { label: "Status", href: "/status", client: true },
-      { label: "Playground", href: "/playground", client: true, requiresAuth: true }
+      { label: "Status", href: "/status", client: true }
     ]
   },
   {
     heading: "Documentation",
     links: [
       { label: "Quickstart", href: "/docs/quickstart" },
-      { label: "Sandboxes", href: "/docs/sandboxes" },
-      { label: "Agents", href: "/docs/agents" },
-      { label: "MCP", href: "/docs/mcp" }
+      { label: "Confidential cloud", href: "/docs/models/confidential-cloud" },
+      { label: "AGENTS.md", href: "/AGENTS.md" },
+      { label: "skill.md", href: "/skill.md" }
     ]
   },
   {
-    heading: "Resources",
-    links: [
-      { label: "Blog", href: "/blog", client: true },
-      { label: "Changelog", href: "/changelog", client: true },
-      { label: "Projects", href: "/p", client: true },
-      { label: "Confidential cloud", href: "/docs/models/confidential-cloud" }
-    ]
-  },
-  {
-    heading: "Company",
+    heading: "Legal",
     links: [
       { label: "GitHub", href: "https://github.com/OpenAgentsInc/openagents", external: true },
       { label: "Terms", href: "/terms" },
-      { label: "Privacy", href: "/privacy" },
-      { label: "Contact", href: "/contact" }
+      { label: "Privacy", href: "/privacy" }
     ]
   }
 ]
