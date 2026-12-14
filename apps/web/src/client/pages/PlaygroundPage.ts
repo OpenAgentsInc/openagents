@@ -2,7 +2,8 @@ import { Effect, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { AuthStatusQuery } from "../queries/WorkspaceQueries.ts"
+import { AuthStatusQuery, NetworkUsageQuery } from "../queries/WorkspaceQueries.ts"
+import { formatCompactTokens, resolveActiveUsageTimeZone } from "@openagentsinc/shared/usage.ts"
 import {
   ModelPlaygroundView,
   PLAYGROUND_MAX_TOKEN_LEVELS,
@@ -38,6 +39,62 @@ const PLAYGROUND_PROPS = playgroundContent as PlaygroundProps
 const MAX_PLAYGROUND_IMAGES = 4
 const MAX_PLAYGROUND_IMAGE_BYTES = 10 * 1024 * 1024
 
+const SIMPLE_DEC14_PLAYGROUND_MODEL_IDS = new Set<string>([
+  "openagents/pq4a-confidential",
+  "openagents/pq4a",
+  "openagents/inkling-2-mini-64k"
+])
+
+const PLAYGROUND_MODEL_URL_ALIASES: Readonly<Record<string, string>> = {
+  "pq4a-confidential": "openagents/pq4a-confidential",
+  "confidential/pq4a": "openagents/pq4a-confidential",
+  "confidential/psionic-qwen4": "openagents/pq4a-confidential",
+  pq4a: "openagents/pq4a",
+  "psionic-qwen4": "openagents/pq4a",
+  "inkling-2-mini-64k": "openagents/inkling-2-mini-64k"
+}
+
+const buildSimpleDec14NavItems = (): PlaygroundProps["navItems"] => {
+  const fromNav = PLAYGROUND_PROPS.navItems
+    .filter((item) => item.href === "/" || item.href === "/playground")
+    .map((item) => ({ ...item, ...(item.href === "/" ? { native: true } : {}) }))
+  const modelsItem = PLAYGROUND_PROPS.bottomLinks.find((item) => item.href === "/models")
+  return [
+    ...fromNav,
+    ...(modelsItem !== undefined
+      ? [
+          {
+            ...modelsItem,
+            native: true,
+            section: "Console",
+            testId: "pg-nav-models"
+          }
+        ]
+      : []),
+    {
+      label: "Status",
+      href: "/status",
+      icon: "activity",
+      native: true,
+      section: "Console",
+      testId: "pg-nav-status"
+    }
+  ]
+}
+
+const buildSimpleDec14BottomLinks = (): PlaygroundProps["bottomLinks"] =>
+  PLAYGROUND_PROPS.bottomLinks.filter((item) => item.href === "/docs")
+
+const resolveVisiblePlaygroundModels = (
+  simpleDec14: boolean,
+  liveCheckpoints: ReadonlyArray<PlaygroundModelSpec>
+): ReadonlyArray<PlaygroundModelSpec> => {
+  if (simpleDec14) {
+    return PLAYGROUND_PROPS.models.filter((m) => SIMPLE_DEC14_PLAYGROUND_MODEL_IDS.has(m.id))
+  }
+  return mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, liveCheckpoints)
+}
+
 export interface PlaygroundUrlHydration {
   readonly sourceTab: "base" | "checkpoint"
   readonly selectedModelId: string
@@ -65,6 +122,14 @@ export const parsePlaygroundUrlQuery = (
   const matched = models.find((m) => m.id === rawModel)
   if (matched !== undefined) {
     return { sourceTab: matched.source, selectedModelId: matched.id, plane }
+  }
+
+  const aliasedId = PLAYGROUND_MODEL_URL_ALIASES[rawModel.toLowerCase()]
+  if (aliasedId !== undefined) {
+    const aliasedMatch = models.find((m) => m.id === aliasedId)
+    if (aliasedMatch !== undefined) {
+      return { sourceTab: aliasedMatch.source, selectedModelId: aliasedMatch.id, plane }
+    }
   }
 
   if (rawModel.startsWith("ckpt:")) {
@@ -101,6 +166,7 @@ const PlaygroundPageModelSchema = Schema.Struct({
   streaming: Schema.Boolean,
   activeRunId: Schema.Number,
   activeAssistantId: Schema.NullOr(Schema.String),
+  usageRefresh: Schema.Number,
   error: Schema.NullOr(PlaygroundErrorSchema)
 })
 
@@ -305,6 +371,13 @@ export const PlaygroundPage = Html.component({
     auth: {
       query: AuthStatusQuery,
       args: () => ({ refresh: 0 })
+    },
+    networkUsage: {
+      query: NetworkUsageQuery,
+      args: ({ model }) => ({
+        refresh: model.usageRefresh,
+        timeZone: resolveActiveUsageTimeZone()
+      })
     }
   }
 }).make({
@@ -342,13 +415,16 @@ export const PlaygroundPage = Html.component({
       streaming: false,
       activeRunId: 0,
       activeAssistantId: null,
+      usageRefresh: 0,
       error: null
     }
   },
-  subscriptions: ({ model }) => {
+  subscriptions: ({ model, queries }) => {
     if (typeof window === "undefined") {
       return []
     }
+    const auth = AsyncResult.isSuccess(queries.auth) ? queries.auth.value : null
+    const simpleDec14 = auth?.simpleDec14Launch === true
     const subs: Array<Subscription.Subscription<typeof PlaygroundPageMessage.Type>> = []
 
     if (!model.hydratedBrowser) {
@@ -367,7 +443,7 @@ export const PlaygroundPage = Html.component({
       )
     }
 
-    if (!model.checkpointsLoaded && model.sourceTab === "checkpoint") {
+    if (!simpleDec14 && !model.checkpointsLoaded && model.sourceTab === "checkpoint") {
       subs.push(
         Subscription.make(
           "playground/load-checkpoints",
@@ -382,13 +458,15 @@ export const PlaygroundPage = Html.component({
 
     if (model.streaming && model.activeRunId > 0) {
       const runId = model.activeRunId
-      const allModels = mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, model.liveCheckpoints)
+      const allModels = resolveVisiblePlaygroundModels(simpleDec14, model.liveCheckpoints)
       const activeModel =
         allModels.find((m) => m.id === model.selectedModelId) ?? allModels[0]!
       const reasoning =
         PLAYGROUND_REASONING_LEVELS[model.reasoningLevel] ?? PLAYGROUND_REASONING_LEVELS[4]!
       const maxTok =
         PLAYGROUND_MAX_TOKEN_LEVELS[model.maxTokensLevel] ?? PLAYGROUND_MAX_TOKEN_LEVELS[4]!
+      const requireZdr =
+        activeModel.id === "openagents/pq4a-confidential" || model.plane === "tee"
 
       const eventStream =
         activeModel.mode === "completions"
@@ -405,6 +483,7 @@ export const PlaygroundPage = Html.component({
           : streamPlaygroundChat({
               model: activeModel.id,
               plane: model.plane,
+              zdr: requireZdr,
               messages: buildOutgoingMessages(
                 activeModel.id,
                 model.systemPrompt,
@@ -627,6 +706,7 @@ export const PlaygroundPage = Html.component({
       return $.evolve({
         streaming: false,
         activeAssistantId: null,
+        usageRefresh: $.model.usageRefresh + 1,
         messages: $.model.messages.map((turn) =>
           turn.id === $.model.activeAssistantId ? { ...turn, streaming: false } : turn
         )
@@ -689,6 +769,7 @@ export const PlaygroundPage = Html.component({
       return $.evolve({
         streaming: false,
         activeAssistantId: null,
+        usageRefresh: $.model.usageRefresh + 1,
         messages: $.model.messages.map((turn) =>
           turn.id === $.model.activeAssistantId
             ? {
@@ -733,74 +814,98 @@ export const PlaygroundPage = Html.component({
   },
   view: (h, model) => {
     const auth = AsyncResult.isSuccess(h.queries.auth) ? h.queries.auth.value : null
-    const useApiConsoleNav = auth?.apiConsoleOnly === true || auth?.apiConsoleLaunch === true
-    const consoleNavItems = useApiConsoleNav
-      ? [
-          {
-            label: "Home",
-            href: "/console",
-            icon: "home",
-            section: "Console",
-            testId: "pg-nav-home"
-          },
-          {
-            label: "Playground",
-            href: "/playground",
-            icon: "terminal",
-            active: true,
-            section: "Console",
-            testId: "pg-nav-playground"
-          },
-          {
-            label: "API Keys",
-            href: "/settings/api-keys",
-            icon: "key",
-            section: "Console",
-            testId: "pg-nav-api-keys"
-          },
-          {
-            label: "Usage",
-            href: "/settings/usage",
-            icon: "gauge",
-            section: "Console",
-            testId: "pg-nav-usage"
-          },
-          {
-            label: "Billing",
-            href: "/settings/billing",
-            icon: "credit-card",
-            section: "Console",
-            testId: "pg-nav-credits"
-          },
-          {
-            label: "Rate limits",
-            href: "/settings/rate-limits",
-            icon: "activity",
-            section: "Console",
-            testId: "pg-nav-rate-limits"
-          },
-          {
-            label: "Settings",
-            href: "/settings",
-            icon: "settings",
-            section: "Console",
-            testId: "pg-nav-settings"
+    const networkUsage = AsyncResult.isSuccess(h.queries.networkUsage)
+      ? h.queries.networkUsage.value
+      : null
+    const simpleDec14 = auth?.simpleDec14Launch === true
+    const useApiConsoleNav =
+      !simpleDec14 && (auth?.apiConsoleOnly === true || auth?.apiConsoleLaunch === true)
+    const consoleNavItems = simpleDec14
+      ? buildSimpleDec14NavItems()
+      : useApiConsoleNav
+        ? [
+            {
+              label: "Home",
+              href: "/console",
+              icon: "home",
+              section: "Console",
+              testId: "pg-nav-home"
+            },
+            {
+              label: "Playground",
+              href: "/playground",
+              icon: "terminal",
+              active: true,
+              section: "Console",
+              testId: "pg-nav-playground"
+            },
+            {
+              label: "API Keys",
+              href: "/settings/api-keys",
+              icon: "key",
+              section: "Console",
+              testId: "pg-nav-api-keys"
+            },
+            {
+              label: "Usage",
+              href: "/settings/usage",
+              icon: "gauge",
+              section: "Console",
+              testId: "pg-nav-usage"
+            },
+            {
+              label: "Billing",
+              href: "/settings/billing",
+              icon: "credit-card",
+              section: "Console",
+              testId: "pg-nav-credits"
+            },
+            {
+              label: "Rate limits",
+              href: "/settings/rate-limits",
+              icon: "activity",
+              section: "Console",
+              testId: "pg-nav-rate-limits"
+            },
+            {
+              label: "Settings",
+              href: "/settings",
+              icon: "settings",
+              section: "Console",
+              testId: "pg-nav-settings"
+            }
+          ]
+        : PLAYGROUND_PROPS.navItems
+    const consoleBottomLinks = simpleDec14
+      ? buildSimpleDec14BottomLinks()
+      : useApiConsoleNav
+        ? PLAYGROUND_PROPS.bottomLinks.filter((item) => item.href !== "/chat")
+        : PLAYGROUND_PROPS.bottomLinks
+    const visibleModels = resolveVisiblePlaygroundModels(simpleDec14, model.liveCheckpoints)
+    const composerDisabled =
+      auth !== null && auth.checked && auth.authRequired && !auth.signedIn
+    const usageSummary =
+      networkUsage !== null
+        ? {
+            todayTokens: Math.round(networkUsage.todayTokens).toLocaleString("en-US"),
+            lifetimeTokens: formatCompactTokens(networkUsage.lifetimeTokens)
           }
-        ]
-      : PLAYGROUND_PROPS.navItems
-    const consoleBottomLinks = useApiConsoleNav
-      ? PLAYGROUND_PROPS.bottomLinks.filter((item) => item.href !== "/chat")
-      : PLAYGROUND_PROPS.bottomLinks
+        : null
     const mergedProps: PlaygroundProps = {
       ...PLAYGROUND_PROPS,
-      orgHref: useApiConsoleNav ? "/console" : "/",
+      orgLabel: PLAYGROUND_PROPS.orgLabel,
+      orgHref: simpleDec14 ? "/" : useApiConsoleNav ? "/console" : "/",
       navItems: consoleNavItems,
       bottomLinks: consoleBottomLinks,
-      models: mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, model.liveCheckpoints)
+      models: visibleModels
     }
     return ModelPlaygroundView(h, {
       props: mergedProps,
-      state: model,
+      state: {
+        ...model,
+        composerDisabled,
+        usageSummary
+      },
       handlers: {
         onToggleLeft: () => PlaygroundPageMessage.ToggleLeft(),
         onToggleRight: () => PlaygroundPageMessage.ToggleRight(),

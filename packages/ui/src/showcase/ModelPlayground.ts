@@ -504,6 +504,15 @@ export interface ModelPlaygroundViewState {
   readonly codeLang: "ts" | "py" | "curl"
   readonly messages: ReadonlyArray<PlaygroundTurn>
   readonly streaming?: boolean | undefined
+  readonly composerDisabled?: boolean | undefined
+  readonly composerDisabledPlaceholder?: string | undefined
+  readonly usageSummary?:
+    | {
+        readonly todayTokens: string
+        readonly lifetimeTokens: string
+      }
+    | null
+    | undefined
   readonly error?: PlaygroundErrorBanner | null | undefined
 }
 
@@ -594,10 +603,14 @@ export const ModelPlaygroundView = <Msg>(
 ) => {
   const { props, state: model, handlers } = options
   const isStreaming = model.streaming === true
+  const isComposerDisabled = model.composerDisabled === true
   const routableModels = props.models.filter(
     (m) => m.inputs.trim().toLowerCase() !== "audio" && m.id !== "parakeet-tdt-0.6b-v3"
   )
-  const visibleModels = routableModels.filter((m) => m.source === model.sourceTab)
+  const hasCheckpointModels = routableModels.some((m) => m.source === "checkpoint")
+  const visibleModels = hasCheckpointModels
+    ? routableModels.filter((m) => m.source === model.sourceTab)
+    : routableModels
   const activeModel =
     routableModels.find((m) => m.id === model.selectedModelId) ??
     visibleModels[0] ??
@@ -618,7 +631,13 @@ export const ModelPlaygroundView = <Msg>(
   const attachments = model.attachments ?? []
   const canSend =
     !isStreaming &&
+    !isComposerDisabled &&
     (model.draft.trim().length > 0 || (supportsImageAttachments && attachments.length > 0))
+  const composerPlaceholder = isComposerDisabled
+    ? (model.composerDisabledPlaceholder ?? "Log in to chat")
+    : isCompletionsMode
+      ? "Enter prompt..."
+      : props.composerPlaceholder
   const lastUser = [...model.messages].reverse().find((m) => m.role === "user")?.text ?? model.draft
   const snippet = buildPlaygroundCodeSnippet({
     lang: model.codeLang,
@@ -690,8 +709,8 @@ export const ModelPlaygroundView = <Msg>(
                   .key(starter.label)
                   .class("oa-pg-starter-chip")
                   .attrs({ type: "button", "data-testid": `pg-starter-${starter.label}` })
-                  .prop("disabled", isStreaming)
-                  .on("click", () => handlers.onSendPrompt(starter.prompt))
+                  .prop("disabled", isStreaming || isComposerDisabled)
+                  .on("click", () => (isComposerDisabled ? undefined : handlers.onSendPrompt(starter.prompt)))
                   .children(
                     Icon(h, { name: starter.icon as IconName, size: 14 }),
                     h.span(starter.label)
@@ -889,10 +908,10 @@ export const ModelPlaygroundView = <Msg>(
                     "aria-label": "Attach image",
                     "data-testid": "pg-attach-input"
                   })
-                  .prop("disabled", isStreaming)
+                  .prop("disabled", isStreaming || isComposerDisabled)
                   .value("")
                   .on("change", ({ files }) =>
-                    files.length > 0 ? handlers.onAttachFiles!(files) : undefined
+                    !isComposerDisabled && files.length > 0 ? handlers.onAttachFiles!(files) : undefined
                   )
               )
           : null,
@@ -900,12 +919,13 @@ export const ModelPlaygroundView = <Msg>(
           .class("oa-pg-composer-input")
           .attrs({
             type: "text",
-            placeholder: isCompletionsMode ? "Enter prompt..." : props.composerPlaceholder,
-            "aria-label": isCompletionsMode ? "Enter prompt" : props.composerPlaceholder,
+            placeholder: composerPlaceholder,
+            "aria-label": composerPlaceholder,
             "data-testid": "pg-composer-input"
           })
-          .value(model.draft)
-          .on("input", ({ value }) => handlers.onSetDraft(value))
+          .prop("disabled", isComposerDisabled)
+          .value(isComposerDisabled ? "" : model.draft)
+          .on("input", ({ value }) => (isComposerDisabled ? undefined : handlers.onSetDraft(value)))
           .on(
             "keydown",
             ({ key, composing }) => {
@@ -944,20 +964,22 @@ export const ModelPlaygroundView = <Msg>(
 
   const rightPanelContent = [
     h.div.class("oa-pg-right-section").children(
-      SegmentedControl(h, {
-        key: "pg-source-tab",
-        value: model.sourceTab,
-        size: "sm",
-        block: true,
-        ariaLabel: "Model source",
-        testId: "pg-source-tab",
-        options: [
-          { value: "base", label: "Base model" },
-          { value: "checkpoint", label: "Checkpoint" }
-        ],
-        onChange: (value) =>
-          handlers.onSetSourceTab(value as "base" | "checkpoint")
-      }),
+      hasCheckpointModels
+        ? SegmentedControl(h, {
+            key: "pg-source-tab",
+            value: model.sourceTab,
+            size: "sm",
+            block: true,
+            ariaLabel: "Model source",
+            testId: "pg-source-tab",
+            options: [
+              { value: "base", label: "Base model" },
+              { value: "checkpoint", label: "Checkpoint" }
+            ],
+            onChange: (value) =>
+              handlers.onSetSourceTab(value as "base" | "checkpoint")
+          })
+        : null,
       h.div.class("oa-pg-picker-wrap").children(
         h.button
           .class("oa-pg-picker-trigger")
@@ -1030,10 +1052,12 @@ export const ModelPlaygroundView = <Msg>(
           h.dt.class("oa-pg-meta-key").children("Context"),
           h.dd.class("oa-pg-meta-val").children(activeModel.context)
         ),
-        h.div.class("oa-pg-meta-row").children(
-          h.dt.class("oa-pg-meta-key").children("Price"),
-          h.dd.class("oa-pg-meta-val").children(activeModel.price)
-        ),
+        activeModel.price.trim().length > 0
+          ? h.div.class("oa-pg-meta-row").children(
+              h.dt.class("oa-pg-meta-key").children("Price"),
+              h.dd.class("oa-pg-meta-val").children(activeModel.price)
+            )
+          : null,
         h.div.class("oa-pg-meta-row").children(
           h.dt.class("oa-pg-meta-key").children("Inputs"),
           h.dd.class("oa-pg-meta-val").children(activeModel.inputs)
@@ -1262,6 +1286,19 @@ export const ModelPlaygroundView = <Msg>(
     navSections,
     bottomLinks,
     topbarRight: [
+      model.usageSummary != null
+        ? h.span
+            .class("oa-pg-turn-stat")
+            .attrs({
+              "data-testid": "pg-live-usage",
+              "data-words": "skip",
+              style: "display:inline-flex;align-items:center;gap:6px;margin-right:4px"
+            })
+            .children(
+              RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
+              h.span(`${model.usageSummary.todayTokens} today · ${model.usageSummary.lifetimeTokens}`)
+            )
+        : null,
       model.messages.length > 0
         ? h.button
             .class("oa-pg-top-btn")

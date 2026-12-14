@@ -480,7 +480,8 @@ export const SimpleDec14ConsolePage = Html.component({
           `simple-dec14/chat-stream:${runId}`,
           streamLivePlaygroundCompletion({
             model: model.selectedModel,
-            messages: outgoing
+            messages: outgoing,
+            zdr: model.selectedModel === "openagents/pq4a-confidential"
           }).pipe(
             Stream.flatMap((ev) => {
               if (ev._tag === "Delta") {

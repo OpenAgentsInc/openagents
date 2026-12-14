@@ -394,6 +394,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
           )
       : null
 
+  const playgroundLabel = "Playground"
   const topBar = h.header
     .class("oa-s14-topbar")
     .attrs({ "data-testid": "s14-topbar" })
@@ -406,6 +407,17 @@ export const SimpleDec14LaunchMockup = <Msg>(
         .class("oa-s14-nav")
         .attrs({ "aria-label": "Documentation and account" })
         .children(
+          !isUnauthed
+            ? h.a
+                .key("/playground")
+                .class("oa-s14-nav-link")
+                .attrs({
+                  href: `/playground?model=${encodeURIComponent(options.selectedModel)}`,
+                  "data-native-nav": "true",
+                  "data-testid": "s14-link-playground"
+                })
+                .children(playgroundLabel)
+            : null,
           ...DOC_LINKS.map((item) =>
             h.a
               .key(item.href)
@@ -945,7 +957,17 @@ export const SimpleDec14LaunchMockup = <Msg>(
             size: 10,
             decorative: true
           }),
-          h.span.class("oa-s14-section-label").children("Playground"),
+          !isUnauthed
+            ? h.a
+                .class("oa-s14-section-label")
+                .attrs({
+                  href: `/playground?model=${encodeURIComponent(options.selectedModel)}`,
+                  "data-native-nav": "true",
+                  "data-testid": "s14-open-full-playground",
+                  style: "color:inherit;text-decoration:none"
+                })
+                .children(playgroundLabel)
+            : h.span.class("oa-s14-section-label").children(playgroundLabel),
           h.span
             .class("oa-s14-muted")
             .attrs({ "data-testid": "s14-playground-model", "data-words": "skip" })

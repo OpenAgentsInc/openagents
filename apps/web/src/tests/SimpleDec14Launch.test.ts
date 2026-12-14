@@ -16,7 +16,10 @@ import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
 import { CreditLedgerService } from "../server/CreditLedgerService.ts"
-import { isSimpleDec14AllowedPath } from "../server/chatAuthGuard.ts"
+import {
+  isSimpleDec14AllowedPath,
+  isSimpleDec14SignedInOnlyPath
+} from "../server/chatAuthGuard.ts"
 import {
   claimLaunchV1StarterCredit,
   resolveLaunchV1CreditGateState
@@ -271,6 +274,11 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
         assert.isTrue(isSimpleDec14AllowedPath(allowed), `expected ${allowed} to be allowed`)
       }
 
+      assert.isTrue(isSimpleDec14SignedInOnlyPath("/playground"))
+      assert.isTrue(isSimpleDec14SignedInOnlyPath("/playground/"))
+      assert.isFalse(isSimpleDec14SignedInOnlyPath("/pricing"))
+      assert.isFalse(isSimpleDec14SignedInOnlyPath("/chat"))
+
       const ledger = CreditLedgerService.makeMemory({ enforceBalance: true })
       const nowMs = Date.now()
       const getSummary = ledger.getNetworkUsageSummary!
@@ -290,5 +298,55 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.strictEqual(after.todayTokens, before.todayTokens + 60)
       assert.strictEqual(after.lifetimeTokens ?? 0, (before.lifetimeTokens ?? 0) + 60)
       assert.strictEqual(after.lifetimeRequests ?? 0, (before.lifetimeRequests ?? 0) + 1)
+    }))
+
+  it.effect("renders full /playground for signed-in SIMPLEDEC14LAUNCH users with live usage and zero dead links or neon", () =>
+    Effect.gen(function*() {
+      const { html } = yield* ssr(App, Router.props(AppRoute)).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            TestHost.layer(),
+            Router.memory({ routes: AppRoute, url: "/playground" }),
+            SessionStream.layerSsr,
+            WorkspaceQueriesSsr,
+            SessionCommandsNoop,
+            AuthStatusQuery.toLayer(() =>
+              Effect.succeed({
+                checked: true,
+                authenticated: true,
+                signedIn: true,
+                isAdmin: false,
+                authRequired: true,
+                workosEnabled: true,
+                apiConsoleOnly: false,
+                apiConsoleLaunch: true,
+                simpleDec14Launch: true,
+                launchStarterClaimed: true,
+                thirdPartyLinked: true,
+                needsThirdPartyLink: false,
+                accountId: "wos_user_pg_1",
+                label: "dev@example.com",
+                email: "dev@example.com",
+                githubConnected: false,
+                githubNeedsReauth: false,
+                githubLogin: null,
+                githubScopes: []
+              })
+            )
+          )
+        )
+      )
+      assert.include(html, 'data-testid="model-playground"')
+      assert.include(html, 'data-testid="pg-live-usage"')
+      assert.include(html, 'data-testid="pg-nav-home"')
+      assert.include(html, 'data-testid="pg-nav-playground"')
+      assert.include(html, 'data-testid="pg-nav-models"')
+      assert.include(html, 'data-testid="pg-nav-status"')
+      assert.notInclude(html, "/settings/billing")
+      assert.notInclude(html, "/settings/api-keys")
+      assert.notInclude(html, "/mesh/forge")
+      assert.notInclude(html, 'href="/chat"')
+      assert.notInclude(html, "gemini-4-neon")
+      assert.notInclude(html, 'data-testid="pg-source-tab"')
     }))
 })

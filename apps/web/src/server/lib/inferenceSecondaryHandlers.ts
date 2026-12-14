@@ -480,17 +480,19 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
             outputTokens: usage.outputTokens,
             cachedInputTokens: usage.cachedInputTokens
           })
-          if (costMicros <= 0) return
           const reasoningTokens = Math.min(
             usage.outputTokens,
             Math.max(0, usage.reasoningTokens ?? 0)
           )
           const visibleOutputTokens = Math.max(0, usage.outputTokens - reasoningTokens)
+          const hasTokens =
+            usage.inputTokens > 0 || visibleOutputTokens > 0 || reasoningTokens > 0
+          if (costMicros <= 0 && !hasTokens) return
           yield* creditLedger
             .deduct({
               accountId: billingAccountId,
               ...(billingTeamId ? { teamId: billingTeamId, actorAccountId: principal.accountId } : {}),
-              amountMicros: costMicros,
+              amountMicros: Math.max(0, costMicros),
               reason: `completions:${normalized.value.model}`,
               model: normalized.value.model,
               inputTokens: usage.inputTokens,
@@ -534,7 +536,16 @@ export const createInferenceSecondaryHandlers = (ctx: InferenceSecondaryHandlers
             const flushDeductionEffect: Effect.Effect<void> = Effect.suspend(() => {
               if (deducted) return Effect.void
               deducted = true
-              return recordUsageDeductionEffect(latestUsage)
+              const effectiveUsage: ParsedInferenceUsage | null =
+                latestUsage ??
+                (streamedTokenChunks > 0
+                  ? {
+                      inputTokens: Math.max(1, normalized.value.estimatedPromptTokens),
+                      outputTokens: streamedTokenChunks,
+                      cachedInputTokens: 0
+                    }
+                  : null)
+              return recordUsageDeductionEffect(effectiveUsage)
             })
 
             const processSseChunk = (chunkText: string, flushTail: boolean): string => {

@@ -100,6 +100,9 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
   return SIMPLE_DEC14_STATIC_EXT_RE.test(pathname)
 }
 
+export const isSimpleDec14SignedInOnlyPath = (pathname: string): boolean =>
+  pathname === "/playground" || pathname === "/playground/"
+
 export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname === "/console" ||
   pathname === "/console/" ||
@@ -336,12 +339,21 @@ export const makeChatAuthGuard = (options?: {
             process.env,
             options?.simpleDec14LaunchDefault === true
           )
-          if (simpleDec14 && !isSimpleDec14AllowedPath(url.pathname)) {
-            const keepSearch =
-              url.pathname === "/console" ||
-              url.pathname === "/console/" ||
-              url.pathname === "/playground" ||
-              url.pathname === "/playground/"
+          if (simpleDec14 && isSimpleDec14SignedInOnlyPath(url.pathname)) {
+            if (auth.mode === "required") {
+              const principal = yield* resolveActivePrincipal(req.headers, "GET")
+              if (principal === null) {
+                return HttpServerResponse.empty({
+                  status: 302,
+                  headers: {
+                    location: "/",
+                    "cache-control": "no-store"
+                  }
+                })
+              }
+            }
+          } else if (simpleDec14 && !isSimpleDec14AllowedPath(url.pathname)) {
+            const keepSearch = url.pathname === "/console" || url.pathname === "/console/"
             return HttpServerResponse.empty({
               status: 302,
               headers: {
