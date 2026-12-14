@@ -11,7 +11,14 @@ keywords: psionic, qwen 4, abliterated, model, inference, tool calling, reasonin
 ---
 # Psionic Qwen 4 Abliterated
 
-Psionic Qwen 4 Abliterated is a 35B-A3B Mixture-of-Experts open-weight model with surgical 14-layer refusal removal (layers `L11–L24`), a 1M token context window, and hardware-attested Confidential Cloud inference.
+Psionic Qwen 4 Abliterated ([`/models/pq4a`]({{origin}}/models/pq4a)) is a 35B-A3B Mixture-of-Experts open-weight model with surgical 14-layer refusal removal (layers `L11–L24`, `26/40` outer layers bit-exact `0.0`), a 1M token context window, and hardware-attested Confidential Cloud inference.
+
+## Surgical LoRA checkpoint (`v24_L11_24`)
+
+- **Model card & stats:** [`{{origin}}/models/pq4a`]({{origin}}/models/pq4a)
+- **LoRA archive (`49.2 MB` `.tar.gz`, `86.3 MB` safetensors):** [`psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz`](https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.1/psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz)
+- **`adapter_model.safetensors` SHA-256:** `50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a`
+- **Archive SHA-256:** `d4ad17c95f9215fa30316037be937da996832e3983e1d3d7e142563dd90ff4d1`
 
 ## Model IDs
 

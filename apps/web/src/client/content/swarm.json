@@ -277,7 +277,7 @@
         "quantLabel": "UD-IQ2_XS",
         "btmh": "urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
         "sha256": "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
-        "modelHref": "/models/qwen4-35b-a3b",
+        "modelHref": "/models/pq4a",
         "playgroundHref": "/playground?model=confidential%2Fpsionic-qwen4",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
       },

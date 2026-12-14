@@ -38,150 +38,33 @@ import {
   type ProviderTurnTelemetry
 } from "./providers/openAiCompatiblePlugin.ts"
 import {
-  buildPsionicQwen4WorkspaceContextPayload,
   buildPsionicSpecContextSnippets,
   createQwen4WorkspaceContextTracker,
+  DEFAULT_ERGO_CONTEXT_TOKENS, DEFAULT_ERGO_LOCAL_BASE_URL, DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
+  DEFAULT_ERGO_LOCAL_OUTPUT_TOKENS, DEFAULT_ERGO_OUTPUT_TOKENS, DEFAULT_PSIONIC_MODEL_ID,
+  DEFAULT_QWEN4_BASE_URL, DEFAULT_QWEN4_CONTEXT_TOKENS, DEFAULT_QWEN4_OUTPUT_TOKENS,
+  DEFAULT_QWEN4_REPEAT_PENALTY, DEFAULT_QWEN4_TEMPERATURE, DEFAULT_QWEN4_TOP_K, DEFAULT_QWEN4_TOP_P,
   deriveLocalPsionicSessionTitle,
-  extractQwen4ToolWorkspaceSnippet,
-  forwardPsionicQwen4WorkspaceContext,
-  MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
+  IMAGE_MEDIA_PART_TYPES, isPsionicErgoLocalModelId, isPsionicErgoModelId, isPsionicQwen4ModelId,
+  MAX_QWEN4_CONTEXT_TOKENS, MAX_QWEN4_GPU_TOP_K,
   normalizeOpenAiPredictionField,
-  pushQwen4WorkspaceContext,
+  PSIONIC_ATTACHMENT_OMITTED_TEXT, PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT,
+  PSIONIC_ERGO_LOCAL_ATTACHMENT_OMITTED_TEXT, PSIONIC_ERGO_LOCAL_MODEL_ID, PSIONIC_ERGO_MODEL_ID,
+  PSIONIC_PLACEHOLDER_BASE_URL, PSIONIC_PROVIDER_ID, PSIONIC_QWEN4_AUDIO_OMITTED_TEXT,
+  PSIONIC_QWEN4_MODEL_ID, PSIONIC_QWEN4_VISION_OMITTED_TEXT,
+  type PsionicQwen4ReasoningEffort, type PsionicReasoningEffortInput,
+  type Qwen4WorkspaceContextSnippet,
   resolvePsionicQwen4ChatCompletionsUrl,
-  resolvePsionicQwen4PrefixPrewarmUrl,
-  resolvePsionicQwen4WorkspaceContextUrl,
-  type NormalizedOpenAiPrediction,
-  type PsionicSpecContextSnippetItem,
-  type Qwen4WorkspaceContextPushResult,
-  type Qwen4WorkspaceContextSnippet
+  UNSUPPORTED_MEDIA_PART_TYPES
 } from "./providers/qwen4WorkspaceContext.ts"
 import {
-  coerceQwen4XmlParameterValue,
   extractQwen4ToolParamTypes,
-  normalizePsionicQwen4ChatCompletionPayload,
-  parsePsionicQwen4XmlToolCalls,
   wrapPsionicQwen4ResponseForToolCalls,
-  type ParsedQwen4XmlToolCall,
-  type ParseQwen4XmlToolCallsResult,
-  type Qwen4ParamPrimitiveType,
   type Qwen4ToolParamSchemaMap
 } from "./providers/qwen4XmlToolCalls.ts"
 
-export {
-  buildPsionicQwen4WorkspaceContextPayload,
-  buildPsionicSpecContextSnippets,
-  coerceQwen4XmlParameterValue,
-  createQwen4WorkspaceContextTracker,
-  deriveLocalPsionicSessionTitle,
-  extractQwen4ToolParamTypes,
-  extractQwen4ToolWorkspaceSnippet,
-  forwardPsionicQwen4WorkspaceContext,
-  MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
-  normalizeOpenAiPredictionField,
-  normalizePsionicQwen4ChatCompletionPayload,
-  parsePsionicQwen4XmlToolCalls,
-  pushQwen4WorkspaceContext,
-  resolvePsionicQwen4ChatCompletionsUrl,
-  resolvePsionicQwen4PrefixPrewarmUrl,
-  resolvePsionicQwen4WorkspaceContextUrl,
-  wrapPsionicQwen4ResponseForToolCalls,
-  type NormalizedOpenAiPrediction,
-  type ParsedQwen4XmlToolCall,
-  type ParseQwen4XmlToolCallsResult,
-  type PsionicSpecContextSnippetItem,
-  type Qwen4ParamPrimitiveType,
-  type Qwen4ToolParamSchemaMap,
-  type Qwen4WorkspaceContextPushResult,
-  type Qwen4WorkspaceContextSnippet
-}
-
-export const PSIONIC_PROVIDER_ID = "psionic"
-export const DEFAULT_PSIONIC_MODEL_ID = "inkling-2-mini"
-export const PSIONIC_ERGO_MODEL_ID = "ergo-1.1t"
-export const PSIONIC_ERGO_LOCAL_MODEL_ID = "ergo-e32-maya-s"
-export const PSIONIC_QWEN4_MODEL_ID = "qwen4-35b-a3b"
-export const DEFAULT_ERGO_CONTEXT_TOKENS = 131_072
-export const DEFAULT_ERGO_OUTPUT_TOKENS = 16_384
-export const DEFAULT_ERGO_BASE_URL = "http://127.0.0.1:8091/v1"
-export const DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS = 32_768
-export const DEFAULT_ERGO_LOCAL_OUTPUT_TOKENS = 8_192
-export const DEFAULT_ERGO_LOCAL_BASE_URL = "http://127.0.0.1:8092/v1"
-export const DEFAULT_QWEN4_CONTEXT_TOKENS = 262_144
-export const MAX_QWEN4_CONTEXT_TOKENS = 1_048_576
-export const DEFAULT_QWEN4_OUTPUT_TOKENS = 16_384
-export const DEFAULT_QWEN4_BASE_URL = "http://127.0.0.1:8093/v1"
-export const DEFAULT_QWEN4_TEMPERATURE = 0.0
-export const DEFAULT_QWEN4_REPEAT_PENALTY = 1.0
-export const DEFAULT_QWEN4_TOP_P = 0.95
-export const DEFAULT_QWEN4_TOP_K = 40
-export const MAX_QWEN4_GPU_TOP_K = 64
-
-export type PsionicReasoningEffortInput = "off" | "low" | "medium" | "high" | "xhigh"
-export type PsionicQwen4ReasoningEffort = "off" | "low" | "high" | "xhigh"
-
-export const isPsionicQwen4ModelId = (rawModelId: string | undefined | null): boolean => {
-  const clean = (rawModelId ?? "").trim().toLowerCase()
-  if (clean.length === 0) return false
-  let stripped = clean.startsWith(`${PSIONIC_PROVIDER_ID}/`)
-    ? clean.slice(PSIONIC_PROVIDER_ID.length + 1)
-    : clean
-  if (stripped.startsWith("qwen/")) {
-    stripped = stripped.slice("qwen/".length)
-  }
-  return (
-    stripped === PSIONIC_QWEN4_MODEL_ID ||
-    stripped === "qwen4-35b" ||
-    stripped === "qwen4" ||
-    clean === "oa:qwen4" ||
-    stripped.startsWith("qwen4-35b-") ||
-    stripped.startsWith("qwen4-35b_")
-  )
-}
-
-export const isPsionicErgoLocalModelId = (rawModelId: string | undefined | null): boolean => {
-  const clean = (rawModelId ?? "").trim().toLowerCase()
-  const stripped = clean.startsWith(`${PSIONIC_PROVIDER_ID}/`)
-    ? clean.slice(PSIONIC_PROVIDER_ID.length + 1)
-    : clean
-  return (
-    stripped === PSIONIC_ERGO_LOCAL_MODEL_ID ||
-    stripped === "ergo-32l-e48-maya-s" ||
-    stripped === "ergo-e48-maya-s" ||
-    stripped === "ergo-small" ||
-    stripped === "ergo-local" ||
-    stripped.startsWith("ergo-e32") ||
-    stripped.startsWith("ergo-32l") ||
-    stripped.startsWith("ergo-e48")
-  )
-}
-
-export const isPsionicErgoModelId = (rawModelId: string | undefined | null): boolean => {
-  const clean = (rawModelId ?? "").trim().toLowerCase()
-  return (
-    clean === PSIONIC_ERGO_MODEL_ID ||
-    clean === `${PSIONIC_PROVIDER_ID}/${PSIONIC_ERGO_MODEL_ID}` ||
-    clean === "amazon-fmr/ergo"
-  )
-}
-
-const PSIONIC_PLACEHOLDER_BASE_URL = "http://127.0.0.1:18794/v1"
-const PSIONIC_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: local Inkling 2 Mini is text-only]"
-const PSIONIC_ERGO_ATTACHMENT_OMITTED_TEXT = "[Attachment omitted: Amazon Ergo 1.1T is text-only]"
-const PSIONIC_ERGO_LOCAL_ATTACHMENT_OMITTED_TEXT =
-  "[Attachment omitted: local Ergo E32 Maya-S is text-only]"
-export const PSIONIC_QWEN4_VISION_OMITTED_TEXT =
-  "[Attachment omitted: install the Qwen4 Vision companion (0.9 GB) in Local Models settings to enable image input]"
-const PSIONIC_QWEN4_AUDIO_OMITTED_TEXT =
-  "[Attachment omitted: local Qwen4 35B-A3B does not support audio/video input]"
-const UNSUPPORTED_MEDIA_PART_TYPES = new Set([
-  "image_url",
-  "input_image",
-  "image",
-  "audio",
-  "input_audio",
-  "video"
-])
-const IMAGE_MEDIA_PART_TYPES = new Set(["image_url", "input_image", "image"])
+export * from "./providers/qwen4WorkspaceContext.ts"
+export * from "./providers/qwen4XmlToolCalls.ts"
 
 export type PsionicTurnTelemetry = ProviderTurnTelemetry
 export type PsionicStreamProgress = ProviderStreamProgress

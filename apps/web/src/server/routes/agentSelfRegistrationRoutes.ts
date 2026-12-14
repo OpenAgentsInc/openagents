@@ -106,13 +106,22 @@ export const renderAgentGitHubHtmlPage = (opts: {
   <meta name="robots" content="noindex, nofollow" />
   <title>${escapeHtml(opts.title)}</title>
   <style>
-    :root { color-scheme: dark; }
+    :root {
+      color-scheme: dark;
+      --oa-void: rgb(0 0 0);
+      --oa-surface-1: rgb(10 10 10);
+      --oa-hairline: rgb(38 38 38);
+      --oa-hairline-subtle: rgb(31 31 31);
+      --oa-ink-primary: rgb(245 245 245);
+      --oa-ink-body: rgb(163 163 163);
+      --oa-ink-muted: rgb(115 115 115);
+    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;
       min-height: 100%;
-      background: #000000;
-      color: #f5f5f5;
+      background: var(--oa-void);
+      color: var(--oa-ink-primary);
       font-family: "Inter Variable", Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       -webkit-font-smoothing: antialiased;
     }
@@ -124,9 +133,9 @@ export const renderAgentGitHubHtmlPage = (opts: {
     main {
       width: 100%;
       max-width: 440px;
-      border: 1px solid #262626;
+      border: 1px solid var(--oa-hairline);
       border-radius: 12px;
-      background: #0a0a0a;
+      background: var(--oa-surface-1);
       padding: 28px;
       display: flex;
       flex-direction: column;
@@ -142,11 +151,11 @@ export const renderAgentGitHubHtmlPage = (opts: {
       margin: 0;
       font-size: 14px;
       line-height: 1.5;
-      color: #a3a3a3;
+      color: var(--oa-ink-body);
     }
     dl {
       margin: 4px 0 0;
-      border-top: 1px solid #1f1f1f;
+      border-top: 1px solid var(--oa-hairline-subtle);
       padding-top: 12px;
       display: flex;
       flex-direction: column;
@@ -158,8 +167,8 @@ export const renderAgentGitHubHtmlPage = (opts: {
       gap: 12px;
       font-size: 13px;
     }
-    dt { color: #737373; }
-    dd { margin: 0; color: #f5f5f5; font-variant-numeric: tabular-nums; }
+    dt { color: var(--oa-ink-muted); }
+    dd { margin: 0; color: var(--oa-ink-primary); font-variant-numeric: tabular-nums; }
   </style>
 </head>
 <body>

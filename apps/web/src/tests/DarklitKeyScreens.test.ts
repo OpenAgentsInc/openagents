@@ -33,7 +33,7 @@ const PUBLIC_KEY_PATHS = [
 const CLIENT_KEY_ROUTES = [
   "/",
   "/models",
-  "/models/psionic-qwen-4",
+  "/models/pq4a",
   "/playground",
   "/download",
   "/changelog",

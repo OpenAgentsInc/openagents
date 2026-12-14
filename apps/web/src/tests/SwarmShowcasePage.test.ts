@@ -81,8 +81,8 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
     }
   })
 
-  it("resolves open-weight model slugs including qwen4-35b-a3b alias and verified BEP 52 metadata", () => {
-    for (const slug of ["qwen4-35b-a3b", "psionic-qwen-4", "inkling-2-mini", "inkling-2-mini-base"]) {
+  it("resolves open-weight model slugs including pq4a canonical slug, qwen4-35b-a3b alias, and verified BEP 52 metadata", () => {
+    for (const slug of ["pq4a", "qwen4-35b-a3b", "psionic-qwen-4", "inkling-2-mini", "inkling-2-mini-base"]) {
       const entry = findModelBySlug(slug)
       assert.isNotNull(entry, `Expected model entry for slug "${slug}"`)
       assert.isTrue(
@@ -215,7 +215,15 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
           const play = yield* HtmlPlay.make(ModelDetailPage, { slug: "qwen4-35b-a3b" })
           yield* TestHost.settle
 
-          yield* play.expect(Locator.testId("model-detail-psionic-qwen-4")).toExist()
+          yield* play.expect(Locator.testId("model-detail-pq4a")).toExist()
+          yield* play.expect(Locator.testId("model-checkpoint-strip")).toExist()
+          yield* play.expect(Locator.testId("model-checkpoint-download")).toExist()
+          yield* play
+            .expect(Locator.testId("model-checkpoint-sha256"))
+            .toHaveText(/50236401a20723a7/)
+          yield* play.expect(Locator.testId("pq4a-layer-diagram")).toExist()
+          yield* play.expect(Locator.testId("pq4a-benchmarks-chart")).toExist()
+          yield* play.expect(Locator.testId("pq4a-benchmarks-table")).toExist()
           yield* play.expect(Locator.testId("model-pirateface-strip")).toExist()
           yield* play.expect(Locator.testId("model-bep52-btmh")).toExist()
           yield* play.expect(Locator.testId("model-copy-btmh")).toExist()

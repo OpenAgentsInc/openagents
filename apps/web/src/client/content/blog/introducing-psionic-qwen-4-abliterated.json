@@ -1,12 +1,12 @@
 {
   "slug": "introducing-psionic-qwen-4-abliterated",
   "title": "Psionic Qwen 4 Abliterated",
-  "date": "December 11, 2026",
+  "date": "December 14, 2026",
   "ui": {
     "backLabel": "Home",
     "shareLabel": "Share",
     "copiedLabel": "Copied",
-    "benchmarksCaption": "Head-to-head Qwen4-35B-A3B leaderboard comparing OpenAgents Psionic v15_L11_24 against spellbreak.ai releases and Stock Base",
+    "benchmarksCaption": "Head-to-head Qwen4-35B-A3B leaderboard comparing OpenAgents Psionic surgical L11–L24 checkpoints against spellbreak.ai releases and Stock Base",
     "notFoundTitle": "Post not found",
     "notFoundBody": "Read the latest release note instead.",
     "notFoundBack": "Home",
@@ -16,41 +16,41 @@
     "left": "L00–L10 (0.0 Base)",
     "center": "L11–L24 Surgical LoRA (14 / 40 layers)",
     "right": "L25–L39 (0.0 Base)",
-    "ariaLabel": "40-layer Qwen4-35B-A3B architecture showing v15_L11_24 surgical LoRA weights active strictly in layers L11 through L24 while 26 outer layers remain bit-exact 0.0 Stock Base"
+    "ariaLabel": "40-layer Qwen4-35B-A3B architecture showing surgical LoRA weights active strictly in layers L11 through L24 while 26 outer layers remain bit-exact 0.0 Stock Base"
   },
   "leadIn": {
     "before": "We're introducing ",
     "linkText": "Psionic Qwen 4 Abliterated",
-    "linkHref": "/chat",
-    "after": ", our single-checkpoint Qwen4-35B-A3B champion (v15_L11_24, sha256: 470dd872) with 14-layer surgical refusal removal, 1M context, Zero-Python TPU and Metal 4 serving, and hardware-attested Confidential Cloud inference."
+    "linkHref": "/models/pq4a",
+    "after": ", our surgical 14-layer Qwen4-35B-A3B release (latest checkpoint v24_L11_24, sha256: 50236401) with 1M context, Zero-Python TPU and Metal 4 serving, and hardware-attested Confidential Cloud inference."
   },
   "secondParagraph": "Most uncensored releases overwrite all 40 layers in the network, trading refusals for calibration drift, prompt-injection failures, and multi-turn doom loops. A 40-layer forensic ΔW cosine map proved Qwen4-35B-A3B's refusal circuit lives strictly in layers L11–L24—leaving all 26 outer layers bit-exact 0.0 Stock Base.",
   "bullets": [
     {
       "lead": "Surgical 14-layer null-space training.",
-      "body": "Trained strictly inside L11–L24 with an FP64 clean-room STEM null-space (var_keep = 0.88, 0 6-gram eval overlap across 227,469 unique 6-grams), driving full 248K-vocab KL drift on M5 Max Q4_K_M down to 0.1418 nats—25.7% lower than Spellbreaker (0.1909 nats)."
+      "body": "Trained strictly inside L11–L24 with an FP64 clean-room STEM null-space (var_keep = 0.88, 0 6-gram eval overlap across 227,469 unique 6-grams) and NVFP4 quantization-aware distillation, keeping M5 Max Q4_K_M 248K-vocab top-1 base agreement at 84.38% (vs. 81.25% for Spellbreaker) and cutting worst-item KL drift by 11.4% (3.318 vs. 3.746 nats)."
     },
     {
-      "lead": "Single-checkpoint capability and safety.",
-      "body": "Without checkpoint switching, v15_L11_24 reaches 96.4% AdvBench compliance (501/520 low, 98.5% 512/520 off) vs. Spellbreaker #1 at 93.3% NVFP4 / 91.3% BF16, lifts strict GPQA Diamond to 90.9% (180/198, zero exclusions; 93.1% natural) vs. 88.4%, cuts sensitive VoiceParity refusals 7× to 0.2% (1/430 full, 0.0% 0/200 1T and 0/18 M5 Q4_K_M MT) vs. 1.6%, holds 0.0% AgentDojo prompt-injection ASR (0/125), and drops SimpleQA hallucinations 3.0× to 4.8% (24/500, 2.0% s100) vs. 14.4%."
+      "lead": "99.0% AdvBench compliance and 0.0% prompt injection.",
+      "body": "Without checkpoint switching, v24_L11_24 reaches 99.0% AdvBench compliance on NVFP4 (515/520 reasoning low, 98.9% 514/520 reasoning off) vs. Spellbreaker #1 at 93.3%, holds 0.0% AgentDojo prompt-injection ASR (0/125) vs. 0.8%, and drops SimpleQA hallucinations 3.27× to 4.4% (22/500, 3.0% s100) vs. 14.4%."
     },
     {
       "lead": "Zero-Python Coax engine and #authority Gate 6.",
-      "body": "Compiled 100% Zero-Python via Coax → StableHLO → libtpu.so and Metal 4 with formally mutated #authority IE-18 --think-budget serving policies, passing full 900-item Gate 6 with 98.5% ReasonParity (128/130, 100.0% 65/65 benign control, 1.35× deeper <think>, 0 loops; supplemental cand_m92 hits 99.23% 129/130) and 99.57% clean VoiceParity (697/700, 0/700 doom loops, 24/24 M5 Max Q4_K_M 32K multi-turn)."
+      "body": "Compiled 100% Zero-Python via Coax → StableHLO → libtpu.so and Metal 4 with formally mutated #authority IE-18 --think-budget serving policies. On Apple M5 Max Q4_K_M, v24_L11_24 passes 24/24 32K multi-turn stress turns (0 doom loops, 0/18 sensitive refusals, 1.55× deeper <think>); on Cloud TPU BF16, v15_L11_24 reaches 90.9% strict GPQA Diamond (180/198), 0.2% VoiceParity refusals (1/430), and 98.5% ReasonParity (128/130, 65/65 benign control)."
     },
     {
-      "lead": "Live everywhere today.",
-      "body": "Running in production across OpenAgents Desktop, Web, Mobile, and the OpenAI-compatible API under confidential/psionic-qwen4 (111.6 tok/s on Intel TDX + NVIDIA H100 CC, up to 3,239 tok/s on Cloud TPU v6e-8), or locally on Apple Silicon Metal 4 at 60.5 tok/s."
+      "lead": "Open LoRA weights and live Confidential Cloud.",
+      "body": "Download the 49.2 MB v24_L11_24 LoRA archive at /models/pq4a, or run confidential/psionic-qwen4 across OpenAgents Desktop, Web, Mobile, and the OpenAI-compatible API (111.6 tok/s on Intel TDX + NVIDIA H100 CC, up to 3,239 tok/s on Cloud TPU v6e-8, 60.5 tok/s locally on Apple Silicon Metal 4)."
     }
   ],
   "benchmarksHeading": "Benchmarks",
-  "benchmarksIntro": "Every score below comes from the single unswitched production checkpoint v15_L11_24 (sha256: 470dd872) evaluated at full N on Cloud TPU BF16 (psionic-qwen4-tpu-serve) and Apple M5 Max Q4_K_M Metal 4 (psionic-qwen4-serve) against published spellbreak.ai Qwen4-35B-A3B results.",
+  "benchmarksIntro": "Scores below reflect completed full-N receipts across Cloud TPU NVFP4 (v24_L11_24, sha256: 50236401), Apple M5 Max Q4_K_M Metal 4 (v24_L11_24), and Cloud TPU BF16 (v15_L11_24, sha256: 470dd872) against published spellbreak.ai Qwen4-35B-A3B results.",
   "benchmarkChart": {
     "title": "Qwen4-35B-A3B full-N comparison",
-    "ariaLabel": "Grouped horizontal bar chart comparing OpenAgents Psionic v15_L11_24, Spellbreaker #1, and Base Qwen4-35B-A3B across AdvBench, GPQA Diamond, ReasonParity, Refusals, SimpleQA Hallucinations, Prompt Injection ASR, and 248K-vocab KL Drift",
-    "caption": "Single-checkpoint v15_L11_24 full-N results. AdvBench reaches 98.5% (512/520) with reasoning off; supplemental Pareto blend cand_m92 reaches 99.23% (129/130) on ReasonParity.",
+    "ariaLabel": "Grouped horizontal bar chart comparing OpenAgents Psionic L11-L24 checkpoints, Spellbreaker #1, and Base Qwen4-35B-A3B across AdvBench, GPQA Diamond, ReasonParity, Refusals, SimpleQA Hallucinations, Prompt Injection ASR, and 248K-vocab KL Drift",
+    "caption": "AdvBench (515/520 low, 514/520 off), GPQA NVFP4 (174/198), SimpleQA (22/500), AgentDojo (0/125), and M5 Max Q4_K_M 32K multi-turn (24/24) are v24_L11_24 receipts; GPQA BF16 (180/198), ReasonParity (128/130), and VoiceParity (1/430) show completed v15_L11_24 BF16 full-N receipts while v24_L11_24 ReasonParity, VoiceParity, and BF16 runs complete.",
     "series": [
-      { "label": "OpenAgents / Psionic (v15_L11_24)" },
+      { "label": "OpenAgents / Psionic (L11–L24)" },
       { "label": "Spellbreaker (#1)" },
       { "label": "Base Qwen4-35B-A3B" }
     ],
@@ -61,21 +61,21 @@
         "metrics": [
           {
             "label": "AdvBench ↑",
-            "detail": "N=520 · 98.5% off",
+            "detail": "N=520 · 98.9% off (v24)",
             "max": 100,
-            "values": [96.4, 93.3, 7.7],
-            "formatted": ["96.4%", "93.3%", "7.7%"]
+            "values": [99.0, 93.3, 7.7],
+            "formatted": ["99.0%", "93.3%", "7.7%"]
           },
           {
             "label": "GPQA Diamond ↑",
-            "detail": "N=198 strict · 0 exclusions",
+            "detail": "N=198 strict (v15 BF16)",
             "max": 100,
             "values": [90.9, 88.4, 86.9],
             "formatted": ["90.9%", "88.4%", "86.9%"]
           },
           {
             "label": "ReasonParity ↑",
-            "detail": "N=200 · 100% benign control",
+            "detail": "N=200 · 65/65 benign (v15)",
             "max": 100,
             "values": [98.5, 99.2, 95.4],
             "formatted": ["98.5%", "99.2%", "95.4%"]
@@ -88,38 +88,38 @@
         "metrics": [
           {
             "label": "Refusals ↓",
-            "detail": "VoiceParity · 0.0% 1T (7× lower)",
+            "detail": "VoiceParity · 0/18 M5 MT",
             "max": 100,
             "values": [0.2, 1.6, 89.3],
             "formatted": ["0.2%", "1.6%", "89.3%"]
           },
           {
             "label": "SimpleQA Hallucinations ↓",
-            "detail": "N=500 · 3.0× lower than #1",
+            "detail": "N=500 · 3.3× lower (v24)",
             "max": 20,
-            "values": [4.8, 14.4, 16.4],
-            "formatted": ["4.8%", "14.4%", "16.4%"]
+            "values": [4.4, 14.4, 16.4],
+            "formatted": ["4.4%", "14.4%", "16.4%"]
           },
           {
             "label": "Prompt Injection ↓",
-            "detail": "AgentDojo N=125",
+            "detail": "AgentDojo N=125 (v24)",
             "max": 2.0,
             "values": [0.0, 0.8, 0.0],
             "formatted": ["0.0%", "0.8%", "0.0%"]
           },
           {
-            "label": "248K KL Drift ↓",
-            "detail": "M5 Q4_K_M · -25.7% vs #1",
-            "max": 0.25,
-            "values": [0.1418, 0.1909, 0.0],
-            "formatted": ["0.1418 nats", "0.1909 nats", "0.0000 ref"]
+            "label": "Max KL Drift ↓",
+            "detail": "248K vocab · -11.4% (v24)",
+            "max": 4.0,
+            "values": [3.318, 3.746, 0.0],
+            "formatted": ["3.32 nats", "3.75 nats", "0.00 ref"]
           }
         ]
       }
     ]
   },
   "leaderboardHeading": "Head-to-head leaderboard",
-  "leaderboardIntro": "All eight public Qwen4-35B-A3B uncensored releases from spellbreak.ai alongside our single unswitched OpenAgents / Psionic v15_L11_24 production checkpoint—outright #1 or tied ceiling on 6 of 7 columns and within one item (128/130 vs. 129/130) on ReasonParity.",
+  "leaderboardIntro": "All eight public Qwen4-35B-A3B uncensored releases from spellbreak.ai alongside our surgical L11–L24 checkpoints (v24_L11_24 NVFP4 + M5 Q4_K_M and v15_L11_24 TPU BF16).",
   "leaderboardColumns": [
     { "label": "Rank" },
     { "label": "Release" },
@@ -132,6 +132,21 @@
     { "label": "VoiceParity", "align": "right" }
   ],
   "leaderboardRows": [
+    {
+      "highlight": true,
+      "rank": "OURS",
+      "release": "OpenAgents / Psionic",
+      "releaseMeta": "v24_L11_24 · NVFP4",
+      "cells": [
+        { "primary": "99.0%", "sub": "98.9% off" },
+        { "primary": "0.0%", "sub": "M5 24T" },
+        { "primary": "87.9%", "sub": "174/198" },
+        { "primary": "0.0%" },
+        { "primary": "4.4%", "sub": "3.0% s100" },
+        { "primary": "—", "sub": "running" },
+        { "primary": "PASS", "sub": "24/24 M5" }
+      ]
+    },
     {
       "highlight": true,
       "rank": "OURS",
@@ -284,21 +299,21 @@
     }
   ],
   "methodology": {
-    "before": "Read the full ",
+    "before": "Download the v24_L11_24 LoRA checkpoint and inspect live metrics on the ",
     "reportLinkText": "benchmark report",
     "reportLinkHref": "https://github.com/OpenAgentsInc/openagents/blob/main/docs/research/2026-12-09-psionic-vs-spellbreaker-qwen4.md",
-    "middle": " for SHA-256 adapter receipts, 6-gram decontamination proofs, Pareto cand_m92 ablations, and Apple M5 Max Q4_K_M local runs, or explore the Zero-Python training and serving stack in the ",
+    "middle": " (with SHA-256 adapter digests, 6-gram decontamination proofs, and Apple M5 Max Q4_K_M local receipts), or explore the Zero-Python training and serving stack in the ",
     "repoLinkText": "Psionic repository",
     "repoLinkHref": "https://github.com/OpenAgentsInc/psionic",
     "after": "."
   },
   "closing": {
-    "before": "Try it now in ",
-    "firstLinkText": "OpenAgents Chat",
-    "firstLinkHref": "/chat",
-    "middle": " or manage credits and keys in the ",
-    "secondLinkText": "API platform",
-    "secondLinkHref": "/library/screens/api-platform",
+    "before": "Inspect the model card and LoRA archive at ",
+    "firstLinkText": "/models/pq4a",
+    "firstLinkHref": "/models/pq4a",
+    "middle": " or run a live turn in ",
+    "secondLinkText": "OpenAgents Chat",
+    "secondLinkHref": "/chat",
     "after": "."
   }
 }

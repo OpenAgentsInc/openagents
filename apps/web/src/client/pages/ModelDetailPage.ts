@@ -2,9 +2,16 @@ import { Effect, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { CodeBlock, CopyButton, ExternalLink, Icon, RingGlyph } from "@openagentsinc/ui"
+import { BlogFigure } from "@openagentsinc/ui/docs"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
 import modelsContent from "../content/models.json" with { type: "json" }
+import {
+  psionicQwen4Post,
+  renderBenchmarkChart,
+  renderLayerSurgeryDiagram,
+  renderLeaderboardTable
+} from "./psionicQwen4Visuals.ts"
 
 type ModelEntry = (typeof modelsContent.models)[number]
 
@@ -26,8 +33,24 @@ interface ModelSwarmMetadata {
   readonly seedHref: string
 }
 
+interface ModelCheckpointMetadata {
+  readonly name: string
+  readonly downloadUrl: string
+  readonly reportUrl: string
+  readonly repoUrl: string
+  readonly fileName: string
+  readonly sizeLabel: string
+  readonly adapterSha256: string
+  readonly archiveSha256: string
+  readonly layers: string
+  readonly nullspace: string
+}
+
 const getSwarmMetadata = (entry: ModelEntry): ModelSwarmMetadata | null =>
   "swarm" in entry && entry.swarm !== undefined ? entry.swarm : null
+
+const getCheckpointMetadata = (entry: ModelEntry): ModelCheckpointMetadata | null =>
+  "checkpoint" in entry && entry.checkpoint !== undefined ? entry.checkpoint : null
 
 export const findModelBySlug = (slug: string): ModelEntry | null => {
   const normalized = slug.trim().toLowerCase()
@@ -44,6 +67,9 @@ export const findModelBySlug = (slug: string): ModelEntry | null => {
 
 const shortBtmh = (btmh: string): string =>
   btmh.length > 34 ? `${btmh.slice(0, 26)}...${btmh.slice(-6)}` : btmh
+
+const shortSha256 = (sha: string): string =>
+  sha.length > 26 ? `${sha.slice(0, 16)}...${sha.slice(-8)}` : sha
 
 export const parseLiveSeederCount = (payload: unknown): {
   readonly listed: boolean | null
@@ -221,13 +247,14 @@ export const ModelDetailPage = Html.component({
   view: (h, model) => {
     const props = h.props
     const entry = findModelBySlug(props.slug)
+    const canonicalPath = entry !== null ? `/models/${entry.slug}` : `/models/${props.slug}`
     const header = LandingHeader(h, {
       brandName: landerContent.brandName,
       navLinks: landerContent.navLinks,
       navAriaLabel: landerContent.navAriaLabel,
       loginLabel: landerContent.loginLabel,
       loginHref: landerContent.loginHref,
-      currentPath: `/models/${props.slug}`
+      currentPath: canonicalPath
     })
     const footer = LandingFooter(h, {
       brandName: landerContent.brandName,
@@ -237,7 +264,7 @@ export const ModelDetailPage = Html.component({
       footerCopy: landerContent.footerCopy,
       footerLinks: landerContent.footerLinks,
       footerAriaLabel: landerContent.footerAriaLabel,
-      currentPath: `/models/${props.slug}`
+      currentPath: canonicalPath
     })
 
     if (entry === null) {
@@ -269,6 +296,8 @@ export const ModelDetailPage = Html.component({
     }
 
     const benchmarks = "benchmarks" in entry ? entry.benchmarks : null
+    const checkpoint = getCheckpointMetadata(entry)
+    const isPq4a = entry.slug === "pq4a"
     const swarm = getSwarmMetadata(entry)
     const resolvedBtmh =
       swarm !== null && model.hydratedSha256 === swarm.sha256 && model.liveBtmh !== null
@@ -299,6 +328,258 @@ export const ModelDetailPage = Html.component({
                 ...entry.actions.map((action) => renderAction(h, action))
               )
             ),
+            checkpoint !== null
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ "data-testid": "model-checkpoint-strip" })
+                  .children(
+                    h.div.class("flex flex-wrap items-center justify-between gap-3 mb-5").children(
+                      h.div.class("inline-flex items-center gap-2").children(
+                        RingGlyph(h, {
+                          state: "semantic",
+                          tone: "ok",
+                          size: 10,
+                          label: "Verified"
+                        }),
+                        h.h2
+                          .class("oa-models-section-heading m-0")
+                          .children(modelsContent.ui.checkpointHeading)
+                      ),
+                      h.code
+                        .class("oa-models-code-pill")
+                        .attrs({ "data-testid": "model-checkpoint-name" })
+                        .children(checkpoint.name)
+                    ),
+                    h.dl.class("oa-models-spec-list").children(
+                      h.div.key("ckpt-artifact").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.checkpointArtifactLabel),
+                        h.dd
+                          .class("oa-models-spec-value flex flex-wrap items-center gap-2")
+                          .children(
+                            h.code.class("oa-models-code-pill").children(checkpoint.fileName),
+                            h.span
+                              .class("text-[13px] text-[var(--oa-ink-muted)]")
+                              .children(checkpoint.sizeLabel)
+                          )
+                      ),
+                      h.div.key("ckpt-adapter-sha").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.checkpointShaLabel),
+                        h.dd
+                          .class("oa-models-spec-value flex flex-wrap items-center gap-2")
+                          .children(
+                            h.code
+                              .class("oa-models-code-pill")
+                              .attrs({
+                                title: checkpoint.adapterSha256,
+                                "data-testid": "model-checkpoint-sha256"
+                              })
+                              .children(shortSha256(checkpoint.adapterSha256)),
+                            CopyButton(h, {
+                              key: `copy-ckpt-sha-${entry.slug}`,
+                              props: {
+                                copyValue: checkpoint.adapterSha256,
+                                label: modelsContent.ui.checkpointCopyShaLabel,
+                                copiedLabel: modelsContent.ui.swarmCopiedLabel,
+                                size: "sm",
+                                variant: "outline",
+                                ariaLabel: "Copy adapter SHA-256",
+                                testId: "model-copy-checkpoint-sha"
+                              }
+                            })
+                          )
+                      ),
+                      h.div.key("ckpt-archive-sha").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.checkpointArchiveShaLabel),
+                        h.dd
+                          .class("oa-models-spec-value flex flex-wrap items-center gap-2")
+                          .children(
+                            h.code
+                              .class("oa-models-code-pill")
+                              .attrs({
+                                title: checkpoint.archiveSha256,
+                                "data-testid": "model-checkpoint-archive-sha256"
+                              })
+                              .children(shortSha256(checkpoint.archiveSha256)),
+                            CopyButton(h, {
+                              key: `copy-archive-sha-${entry.slug}`,
+                              props: {
+                                copyValue: checkpoint.archiveSha256,
+                                label: modelsContent.ui.checkpointCopyShaLabel,
+                                copiedLabel: modelsContent.ui.swarmCopiedLabel,
+                                size: "sm",
+                                variant: "outline",
+                                ariaLabel: "Copy archive SHA-256",
+                                testId: "model-copy-archive-sha"
+                              }
+                            })
+                          )
+                      ),
+                      h.div.key("ckpt-layers").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.checkpointLayersLabel),
+                        h.dd.class("oa-models-spec-value").children(checkpoint.layers)
+                      ),
+                      h.div.key("ckpt-nullspace").class("oa-models-spec-row").children(
+                        h.dt
+                          .class("oa-models-spec-label")
+                          .children(modelsContent.ui.checkpointNullspaceLabel),
+                        h.dd.class("oa-models-spec-value").children(checkpoint.nullspace)
+                      )
+                    ),
+                    h.div.class("oa-models-actions").children(
+                      h.a
+                        .class("oa-landing-btn-primary")
+                        .attrs({
+                          href: checkpoint.downloadUrl,
+                          target: "_blank",
+                          rel: "noopener noreferrer",
+                          "data-testid": "model-checkpoint-download"
+                        })
+                        .children(modelsContent.ui.checkpointDownloadLabel),
+                      h.a
+                        .class("oa-landing-btn-secondary")
+                        .attrs({
+                          href: checkpoint.reportUrl,
+                          target: "_blank",
+                          rel: "noopener noreferrer",
+                          "data-testid": "model-checkpoint-report"
+                        })
+                        .children(modelsContent.ui.checkpointReportLabel),
+                      h.a
+                        .class("oa-dl-meta-link")
+                        .attrs({
+                          href: checkpoint.repoUrl,
+                          target: "_blank",
+                          rel: "noopener noreferrer",
+                          "data-testid": "model-checkpoint-repo"
+                        })
+                        .children(modelsContent.ui.checkpointRepoLabel)
+                    )
+                  )
+              : null,
+            isPq4a
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ "data-testid": "pq4a-surgery-section" })
+                  .children(
+                    h.h2
+                      .class("oa-models-section-heading")
+                      .children(modelsContent.ui.surgeryHeading),
+                    h.p
+                      .class("oa-models-detail-body")
+                      .attrs({ style: "margin: 0 0 24px" })
+                      .children(psionicQwen4Post.secondParagraph),
+                    h.div
+                      .attrs({ style: "max-width: 720px; margin-bottom: 28px" })
+                      .children(
+                        BlogFigure(h, {
+                          testId: "pq4a-layer-diagram",
+                          children: renderLayerSurgeryDiagram(h)
+                        })
+                      ),
+                    h.ul
+                      .attrs({
+                        style:
+                          "display: flex; flex-direction: column; gap: 14px; max-width: 720px; margin: 0; padding-left: 20px; color: var(--oa-ink-body); font-size: 14px; line-height: 22px"
+                      })
+                      .children(
+                        ...psionicQwen4Post.bullets.map((item, idx) =>
+                          h.li.key(`pq4a-b-${idx}`).children(
+                            h.strong
+                              .attrs({ style: "color: var(--oa-ink-primary); font-weight: 500" })
+                              .children(`${item.lead} `),
+                            item.body
+                          )
+                        )
+                      )
+                  )
+              : null,
+            benchmarks !== null
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ "data-testid": "model-benchmarks-section" })
+                  .children(
+                    h.h2
+                      .class("oa-models-section-heading")
+                      .children(modelsContent.ui.benchmarksHeading),
+                    isPq4a
+                      ? h.div.children(
+                          h.p
+                            .class("oa-models-detail-body")
+                            .attrs({ style: "margin: 0 0 24px" })
+                            .children(psionicQwen4Post.benchmarksIntro),
+                          h.div
+                            .attrs({ style: "max-width: 720px; margin-bottom: 28px" })
+                            .children(
+                              BlogFigure(h, {
+                                caption: psionicQwen4Post.benchmarkChart.caption,
+                                testId: "pq4a-benchmarks-chart",
+                                children: renderBenchmarkChart(h)
+                              })
+                            )
+                        )
+                      : null,
+                    h.div.class("oa-models-table-wrap").children(
+                      h.table.class("oa-models-table").children(
+                        h.thead.children(
+                          h.tr.children(
+                            ...benchmarks.columns.map((col) =>
+                              h.th
+                                .key(col.label)
+                                .attrs({
+                                  "data-align": "align" in col ? col.align : undefined,
+                                  "data-highlight":
+                                    "highlight" in col && col.highlight === true ? "true" : undefined
+                                })
+                                .children(col.label)
+                            )
+                          )
+                        ),
+                        h.tbody.children(
+                          ...benchmarks.rows.map((row, rowIdx) =>
+                            h.tr.key(`b-${rowIdx}`).children(
+                              ...row.map((cell, colIdx) => {
+                                const col = benchmarks.columns[colIdx]
+                                return h.td
+                                  .key(`b-${rowIdx}-${colIdx}`)
+                                  .attrs({
+                                    "data-align": col && "align" in col ? col.align : undefined,
+                                    "data-highlight":
+                                      col && "highlight" in col && col.highlight === true
+                                        ? "true"
+                                        : undefined
+                                  })
+                                  .children(cell)
+                              })
+                            )
+                          )
+                        )
+                      )
+                    )
+                  )
+              : null,
+            isPq4a
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({ "data-testid": "pq4a-leaderboard-section" })
+                  .children(
+                    h.h2
+                      .class("oa-models-section-heading")
+                      .children(psionicQwen4Post.leaderboardHeading),
+                    h.p
+                      .class("oa-models-detail-body")
+                      .attrs({ style: "margin: 0 0 20px" })
+                      .children(psionicQwen4Post.leaderboardIntro),
+                    renderLeaderboardTable(h, "pq4a-benchmarks-table")
+                  )
+              : null,
             swarm !== null && resolvedBtmh !== null
               ? h.section
                   .class("oa-models-section")
@@ -427,50 +708,6 @@ export const ModelDetailPage = Html.component({
                 )
               )
             ),
-            benchmarks !== null
-              ? h.section.class("oa-models-section").children(
-                  h.h2
-                    .class("oa-models-section-heading")
-                    .children(modelsContent.ui.benchmarksHeading),
-                  h.div.class("oa-models-table-wrap").children(
-                    h.table.class("oa-models-table").children(
-                      h.thead.children(
-                        h.tr.children(
-                          ...benchmarks.columns.map((col) =>
-                            h.th
-                              .key(col.label)
-                              .attrs({
-                                "data-align": "align" in col ? col.align : undefined,
-                                "data-highlight":
-                                  "highlight" in col && col.highlight === true ? "true" : undefined
-                              })
-                              .children(col.label)
-                          )
-                        )
-                      ),
-                      h.tbody.children(
-                        ...benchmarks.rows.map((row, rowIdx) =>
-                          h.tr.key(`b-${rowIdx}`).children(
-                            ...row.map((cell, colIdx) => {
-                              const col = benchmarks.columns[colIdx]
-                              return h.td
-                                .key(`b-${rowIdx}-${colIdx}`)
-                                .attrs({
-                                  "data-align": col && "align" in col ? col.align : undefined,
-                                  "data-highlight":
-                                    col && "highlight" in col && col.highlight === true
-                                      ? "true"
-                                      : undefined
-                                })
-                                .children(cell)
-                            })
-                          )
-                        )
-                      )
-                    )
-                  )
-                )
-              : null,
             h.section.class("oa-models-section").children(
               h.h2.class("oa-models-section-heading").children(modelsContent.ui.usageHeading),
               CodeBlock(h, {
