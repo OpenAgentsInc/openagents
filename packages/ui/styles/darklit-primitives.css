@@ -61,7 +61,8 @@
   .oa-console-usage,
   .oa-console-org,
   .oa-console-quickstart,
-  .oa-console-modal-overlay {
+  .oa-console-modal-overlay,
+  .oa-s14-shell {
     --_void: var(--oa-void, #000000);
     --_surface-0: var(--oa-surface-0, #09090b);
     --_surface-1: var(--oa-surface-1, #0e0e11);
@@ -7632,7 +7633,274 @@
     }
   }
 
+  /* -------------------------------------------------------------------------
+   * SIMPLEDEC14LAUNCH — Single-Page API Launch Console (Darklit v2)
+   * ------------------------------------------------------------------------- */
+  .oa-s14-shell {
+    container-type: inline-size;
+    container-name: oa-s14;
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    min-height: 100%;
+    background: var(--_void);
+    color: var(--_ink-body);
+    font-family: var(--_font);
+    font-size: var(--_text-ui);
+    line-height: 18px;
+    text-align: left;
+  }
+  .oa-s14-flow-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding: 10px 24px;
+    border-bottom: 1px solid var(--_hairline-subtle);
+    background: var(--_surface-0);
+  }
+  .oa-s14-flow-group,
+  .oa-s14-flow-steps {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-wrap: wrap;
+  }
+  .oa-s14-container {
+    display: flex;
+    flex-direction: column;
+    gap: 32px;
+    width: 100%;
+    max-width: 1020px;
+    margin: 0 auto;
+    padding: 28px 32px 48px;
+    min-width: 0;
+  }
+  .oa-s14-topbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--_hairline-subtle);
+  }
+  .oa-s14-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+  .oa-s14-mark {
+    display: block;
+    flex: none;
+  }
+  .oa-s14-provider-mark {
+    display: block;
+    width: 16px;
+    height: 16px;
+    flex: none;
+  }
+  .oa-s14-brand-name {
+    color: var(--_ink-primary);
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 21px;
+    letter-spacing: -0.015em;
+  }
+  .oa-s14-nav {
+    display: inline-flex;
+    align-items: center;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .oa-s14-nav-link {
+    color: var(--_ink-muted);
+    font-size: var(--_text-ui);
+    font-weight: 400;
+    line-height: 18px;
+    text-decoration: none;
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  .oa-s14-nav-link:hover,
+  .oa-s14-nav-link:focus-visible {
+    color: var(--_ink-primary);
+  }
+  .oa-s14-nav-sep {
+    width: 1px;
+    height: 14px;
+    background: var(--_hairline);
+  }
+  .oa-s14-grid {
+    display: grid;
+    grid-template-columns: minmax(0, 0.92fr) minmax(0, 1.08fr);
+    gap: 44px;
+    align-items: start;
+    min-width: 0;
+  }
+  .oa-s14-col {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 0;
+  }
+  .oa-s14-col-integrate {
+    gap: 24px;
+    padding-left: 44px;
+    border-left: 1px solid var(--_hairline-subtle);
+  }
+  .oa-s14-block-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 24px;
+    min-width: 0;
+  }
+  .oa-s14-block {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+  .oa-s14-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    min-width: 0;
+  }
+  .oa-s14-section-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+  .oa-s14-title {
+    margin: 0;
+    color: var(--_ink-primary);
+    font-size: 20px;
+    font-weight: 500;
+    line-height: 26px;
+    letter-spacing: -0.02em;
+  }
+  .oa-s14-section-label {
+    margin: 0;
+    color: var(--_ink-primary);
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
+  }
+  .oa-s14-status-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+  }
+  .oa-s14-muted {
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+    font-variant-numeric: tabular-nums;
+  }
+  .oa-s14-oauth-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+  .oa-s14-inline-aux {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+  .oa-s14-rule-note {
+    margin: 2px 0 0;
+    color: var(--_ink-muted);
+    font-size: var(--_text-micro);
+    line-height: 18px;
+  }
+  .oa-s14-rule {
+    height: 1px;
+    width: 100%;
+    background: var(--_hairline-subtle);
+  }
+  .oa-s14-locked-keys {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .oa-s14-claimed-line {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: var(--_surface-0);
+    color: var(--_ink-body);
+    font-size: var(--_text-micro);
+    line-height: 16px;
+  }
+  .oa-s14-balance-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .oa-s14-empty-keys {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 0;
+    color: var(--_ink-muted);
+    font-size: var(--_text-ui);
+  }
+  .oa-s14-endpoint-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px 8px 12px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: var(--_surface-0);
+    min-width: 0;
+  }
+  .oa-s14-endpoint-code {
+    color: var(--_ink-primary);
+    font-size: var(--_text-micro);
+    line-height: 18px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    user-select: all;
+  }
+
+  @container oa-s14 (max-width: 820px) {
+    .oa-s14-container {
+      padding: 20px 18px 36px;
+      gap: 24px;
+    }
+    .oa-s14-flow-bar {
+      padding: 10px 16px;
+    }
+    .oa-s14-grid {
+      grid-template-columns: 1fr;
+      gap: 28px;
+    }
+    .oa-s14-col-integrate {
+      padding-left: 0;
+      padding-top: 24px;
+      border-left: 0;
+      border-top: 1px solid var(--_hairline-subtle);
+    }
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    .oa-s14-nav-link,
     .oa-pricing-card-cta,
     .oa-pricing-compare-cta,
     .oa-pricing-closing-cta,
