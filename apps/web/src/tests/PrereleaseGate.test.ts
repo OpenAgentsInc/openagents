@@ -149,6 +149,11 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
 
     expect(isApiConsoleLegalPath("/terms")).toBe(true)
     expect(isApiConsoleLegalPath("/privacy")).toBe(true)
+    expect(isApiConsoleLegalPath("/models")).toBe(true)
+    expect(isApiConsoleLegalPath("/models/pq4a")).toBe(true)
+    expect(isApiConsoleLegalPath("/docs/models/psionic-qwen-4")).toBe(true)
+    expect(isApiConsoleLegalPath("/blog/introducing-psionic-qwen-4-abliterated")).toBe(true)
+    expect(isApiConsoleLegalPath("/api/mesh/pirateface/by-sha256")).toBe(true)
     expect(isApiConsoleLegalPath("/chat")).toBe(false)
 
     for (const allowed of [
@@ -305,9 +310,18 @@ describe("Prerelease Gate & Coming Soon Splash", () => {
         expect(res.headers.get("location")).toBe(`/login?next=${encodeURIComponent(path)}`)
       }
 
-      // 3. Unauthenticated legal pages stay readable for /login footer
-      const termsAnon = await handler(new Request("http://localhost/terms"))
-      expect(termsAnon.status).toBe(200)
+      // 3. Unauthenticated legal & public PQ4A model card pages stay readable without login
+      for (const pubPath of [
+        "/terms",
+        "/models",
+        "/models/pq4a",
+        "/docs/models/psionic-qwen-4",
+        "/blog/introducing-psionic-qwen-4-abliterated",
+        "/api/mesh/pirateface/by-sha256?sha256=50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a"
+      ]) {
+        const pubRes = await handler(new Request(`http://localhost${pubPath}`))
+        expect(pubRes.status, `anon public ${pubPath}`).toBe(200)
+      }
 
       // 4. Unauthenticated project chat routes redirect to `/` countdown
       for (const path of ["/chat", "/projects", "/dashboard"]) {

@@ -256,12 +256,23 @@ const normalizePath = (pathname: string): string =>
   pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
 
 /**
- * Legal reference pages linked directly from `/login` footer — readable without login
- * while API Console Launch is active.
+ * Legal & public model-card reference pages readable without login while API Console Launch
+ * is active (so `/login` legal links and shared `/models/pq4a` links work for logged-out visitors).
  */
 export const isApiConsoleLegalPath = (pathname: string): boolean => {
   const p = normalizePath(pathname)
-  return p === "/terms" || p === "/terms.md" || p === "/privacy" || p === "/privacy.md"
+  return (
+    p === "/terms" ||
+    p === "/terms.md" ||
+    p === "/privacy" ||
+    p === "/privacy.md" ||
+    p === "/models" ||
+    p.startsWith("/models/") ||
+    p === "/docs/models/psionic-qwen-4" ||
+    p === "/docs/models/psionic-qwen-4.md" ||
+    p === "/blog/introducing-psionic-qwen-4-abliterated" ||
+    p.startsWith("/api/mesh/pirateface/")
+  )
 }
 
 const API_CONSOLE_EXACT_PAGES = new Set<string>([

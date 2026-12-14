@@ -124,13 +124,21 @@ Pass standard OpenAI-format JSON Schema tools. Outer layers `L00–L10` and `L25
 
 ## Stream & seed from PirateFace, NostrFace & Hugging Face
 
+- **Hugging Face:** [OpenAgents/psionic-qwen4-abliterated](https://huggingface.co/OpenAgents/psionic-qwen4-abliterated) (`v24_L11_24`, Apache-2.0)
+- **PirateFace:** [pirateface.co/OpenAgents/psionic-qwen4-abliterated](https://pirateface.co/OpenAgents/psionic-qwen4-abliterated)
+- **NostrFace:** [nostrface.co/OpenAgents/psionic-qwen4-abliterated](https://nostrface.co/OpenAgents/psionic-qwen4-abliterated) (signed NIP-35 `kind:2003` event `6c575f3834f241ab1fae1c84f6fcaf6da129d18b7a71ecdb9ab6d56736786c07` on `wss://relay.nostrface.co`)
+
 ### PirateFace + NostrFace (BEP 52 BitTorrent v2)
 
-Fetch and Merkle-verify every 16 KiB block of `adapter_model.safetensors` (`v24_L11_24`) directly over the BitTorrent v2 swarm, then seed it back zero-copy (`O_RDONLY`):
+Download with any standard BitTorrent client (`aria2c`, qBittorrent, Transmission) using the BEP 52 hybrid magnet + WebSeed, or fetch and Merkle-verify every 16 KiB block of `adapter_model.safetensors` (`v24_L11_24`) via `openagents-swarm` and seed it back zero-copy (`O_RDONLY`):
 
 ```sh
+# Standard BitTorrent client (includes live WebSeed):
+aria2c "magnet:?xt=urn:btih:e85a8f83597430e0506076ca35678d2302d04f1f&xt=urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c&dn=OpenAgents%2Fpsionic-qwen4-abliterated&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&ws=https%3A%2F%2Fnostrface.co%2Fws%2Fmodel%2FOpenAgents%2Fpsionic-qwen4-abliterated%2Fb9e0072b376e3b4fb2f41ab5e9b87cf934539c63%2F&xl=90496727"
+
+# Or fetch & BEP 52 Merkle-verify with openagents-swarm:
 openagents-swarm fetch \
-  --magnet "magnet:?xt=urn:btih:e85a8f83597430e0506076ca35678d2302d04f1f&xt=urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c&dn=psionic-qwen4-abliterated&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce" \
+  --magnet "magnet:?xt=urn:btih:e85a8f83597430e0506076ca35678d2302d04f1f&xt=urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c&dn=OpenAgents%2Fpsionic-qwen4-abliterated&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce&ws=https%3A%2F%2Fnostrface.co%2Fws%2Fmodel%2FOpenAgents%2Fpsionic-qwen4-abliterated%2Fb9e0072b376e3b4fb2f41ab5e9b87cf934539c63%2F&xl=90496727" \
   --pieces-root f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215 \
   --btmh 83c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c \
   --sha256 50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a \
