@@ -444,7 +444,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
         ),
         h.span.class("oa-s14-status-inline").children(
           RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
-          h.span.class("oa-s14-muted").children("$5.00 credit")
+          h.span.class("oa-s14-muted").children("$5 free credit")
         )
       ),
       feedbackBanner,
@@ -541,7 +541,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
             h.p
               .class("oa-s14-rule-note")
               .attrs({ "data-testid": "s14-credit-rule" })
-              .children("Email login links GitHub, Google, or Apple for $5.00.")
+              .children("Email login requires linking GitHub, Google, or Apple for $5.")
           )
     )
 

@@ -1002,9 +1002,10 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
           return HttpServerResponse.text(document(rendered), {
             status: 200,
             contentType: "text/html",
-            headers: isSignedIn
-              ? { "cache-control": "no-store", vary: "Cookie" }
-              : { vary: "Cookie" }
+            headers:
+              isSignedIn || surface.simpleDec14Launch
+                ? { "cache-control": "no-store", vary: "Cookie" }
+                : { vary: "Cookie" }
           })
         })
       )

@@ -207,7 +207,10 @@ export const renderEarlyPublicOrAuthRoute = (
     }).children(
       SimpleDec14ConsolePage(h, {
         key: "simple-dec14-console",
-        props: { initialSignedIn: opts.authStatus?.signedIn === true }
+        props: {
+          initialSignedIn: opts.authStatus?.signedIn === true,
+          initialNeedsThirdPartyLink: opts.authStatus?.needsThirdPartyLink === true
+        }
       })
     )
   }

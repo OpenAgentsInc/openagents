@@ -522,8 +522,14 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               apiConsoleDefault: prereleaseCfg.apiConsoleDefault,
               simpleDec14LaunchDefault: prereleaseCfg.simpleDec14LaunchDefault
             })
-            if ((magicSurface.apiConsoleOnly || magicSurface.simpleDec14Launch) && nextPath === "/") {
+            if (magicSurface.apiConsoleOnly && nextPath === "/") {
               nextPath = "/console"
+            } else if (
+              magicSurface.simpleDec14Launch &&
+              !magicSurface.apiConsoleOnly &&
+              (nextPath === "/console" || nextPath.startsWith("/console?"))
+            ) {
+              nextPath = nextPath.replace(/^\/console/, "/")
             }
             const res = yield* jsonResponse(
               {
@@ -1062,11 +1068,14 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               apiConsoleDefault: prereleaseCfg.apiConsoleDefault,
               simpleDec14LaunchDefault: prereleaseCfg.simpleDec14LaunchDefault
             })
-            if (
-              (callbackSurface.apiConsoleOnly || callbackSurface.simpleDec14Launch) &&
-              redirectTarget === "/"
-            ) {
+            if (callbackSurface.apiConsoleOnly && redirectTarget === "/") {
               redirectTarget = "/console"
+            } else if (
+              callbackSurface.simpleDec14Launch &&
+              !callbackSurface.apiConsoleOnly &&
+              (redirectTarget === "/console" || redirectTarget.startsWith("/console?"))
+            ) {
+              redirectTarget = redirectTarget.replace(/^\/console/, "/")
             }
             if (oauthClaim.status === "already_claimed_other") {
               redirectTarget = appendQueryParam(redirectTarget, "credit", "already_claimed")

@@ -5,6 +5,11 @@ import { Router } from "effect/ui"
 import { ssr } from "effect/ui/html/testing"
 import { TestHost } from "effect/ui/testing"
 import { LAUNCH_V1_STARTER_MICROS } from "@openagentsinc/shared/credits.ts"
+import {
+  CreateMeshApiKeyRequestSchema,
+  DEFAULT_MESH_API_KEY_SCOPES
+} from "@openagentsinc/shared/mesh.ts"
+import { Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { App } from "../client/App.ts"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
@@ -128,10 +133,20 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
     assert.isFalse(surface.apiConsoleOnly)
   })
 
-  it.effect("renders single unauthed view on / and /console with /status usage numbers", () =>
+  it("validates SimpleDec14 API key create payload against CreateMeshApiKeyRequestSchema", () => {
+    const decoded = Schema.decodeUnknownSync(CreateMeshApiKeyRequestSchema)({
+      label: "Production",
+      minTier: "auto",
+      scopes: [...DEFAULT_MESH_API_KEY_SCOPES]
+    })
+    assert.strictEqual(decoded.label, "Production")
+    assert.include(decoded.scopes ?? [], "mesh:inference")
+  })
+
+  it.effect("renders single unauthed view on / with /status usage numbers", () =>
     Effect.gen(function*() {
       const layer = Layer.mergeAll(
-        Router.memory({ routes: AppRoute, url: "/console" }),
+        Router.memory({ routes: AppRoute, url: "/" }),
         TestHost.layer(),
         SessionStream.layerSsr,
         WorkspaceQueriesSsr,

@@ -310,7 +310,13 @@ export const makeChatAuthGuard = (options?: {
             )
             const isConsoleRoute = url.pathname === "/console" || url.pathname === "/console/"
             if (simpleDec14 && isConsoleRoute) {
-              return yield* httpEffect
+              return HttpServerResponse.empty({
+                status: 302,
+                headers: {
+                  location: `/${url.search}`,
+                  "cache-control": "no-store"
+                }
+              })
             }
             const principal = yield* resolveActivePrincipal(req.headers, "GET")
             if (auth.mode === "required" && principal === null) {

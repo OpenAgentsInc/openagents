@@ -11,6 +11,7 @@ import { Html } from "effect/ui/html"
 import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import {
   CreateMeshApiKeyResponseSchema,
+  DEFAULT_MESH_API_KEY_SCOPES,
   MeshApiKeyListResponseSchema,
   MeshApiKeySummarySchema
 } from "@openagentsinc/shared/mesh.ts"
@@ -39,9 +40,9 @@ const CloudModelIdSchema = Schema.Literals(simpleDec14Models)
 const TopUpPresetSchema = Schema.Literals(simpleDec14TopUpPresets)
 
 const OAUTH_HREFS = {
-  google: "/api/auth/workos/oauth/start?provider=GoogleOAuth&next=%2Fconsole",
-  apple: "/api/auth/workos/oauth/start?provider=AppleOAuth&next=%2Fconsole",
-  github: "/api/auth/github/connect?return_to=%2Fconsole"
+  google: "/api/auth/workos/oauth/start?provider=GoogleOAuth&next=%2F",
+  apple: "/api/auth/workos/oauth/start?provider=AppleOAuth&next=%2F",
+  github: "/api/auth/github/connect?return_to=%2F"
 } as const
 
 const LiveConsoleSnapshot = Schema.Struct({
@@ -96,7 +97,7 @@ const CreateSimpleApiKeyCommand = Command.make(
           body: JSON.stringify({
             label: label.trim() || "Production",
             minTier: "auto",
-            scopes: ["inference"]
+            scopes: [...DEFAULT_MESH_API_KEY_SCOPES]
           })
         })
         const body: unknown = await res.json().catch(() => null)
@@ -147,8 +148,8 @@ const StartStripeTopUpCommand = Command.make(
           headers: { "content-type": "application/json", accept: "application/json" },
           body: JSON.stringify({
             amountUsd: Math.trunc(amountUsd),
-            successUrl: `${origin}/console?topup=success`,
-            cancelUrl: `${origin}/console?topup=cancelled`
+            successUrl: `${origin}/?topup=success`,
+            cancelUrl: `${origin}/?topup=cancelled`
           })
         })
         const body: unknown = await res.json().catch(() => null)
@@ -179,7 +180,8 @@ const isValidEmail = (raw: string): boolean => {
 }
 
 export const SimpleDec14ConsolePageProps = Schema.Struct({
-  initialSignedIn: Schema.optional(Schema.Boolean)
+  initialSignedIn: Schema.optional(Schema.Boolean),
+  initialNeedsThirdPartyLink: Schema.optional(Schema.Boolean)
 })
 export type SimpleDec14ConsolePageProps = typeof SimpleDec14ConsolePageProps.Type
 
@@ -401,10 +403,12 @@ export const SimpleDec14ConsolePage = Html.component({
     notice: null
   }),
 
-  subscriptions: ({ model, queries }) => {
+  subscriptions: ({ model, props, queries }) => {
     if (typeof window === "undefined") return []
     const auth = AsyncResult.isSuccess(queries.auth) ? queries.auth.value : null
-    const signedIn = Boolean(auth?.signedIn) && !model.loggedOutLocally
+    const signedIn =
+      (auth !== null && auth.checked ? auth.signedIn : props.initialSignedIn === true) &&
+      !model.loggedOutLocally
     const subs: Array<Subscription.Subscription<typeof SimpleDec14ConsoleMessage.Type>> = [
       readUrlSub,
       fetchStatusTelemetrySub
@@ -420,6 +424,8 @@ export const SimpleDec14ConsolePage = Html.component({
 
     ReadUrlState: ($, { alreadyClaimed, notice, error }) =>
       $.evolve({
+        authRefresh: $.model.authRefresh === 0 ? 1 : $.model.authRefresh,
+        dataRefresh: $.model.dataRefresh === 0 ? 1 : $.model.dataRefresh,
         alreadyClaimedFromUrl: alreadyClaimed,
         ...(notice !== null ? { notice } : {}),
         ...(error !== null ? { error } : {})
@@ -464,7 +470,7 @@ export const SimpleDec14ConsolePage = Html.component({
       const email = ($.model.sentEmail || $.model.emailDraft).trim().toLowerCase()
       return $.evolve({ authBusy: true, error: null, notice: null }).run(
         Command.map(
-          VerifyMagicAuthCommand.make({ email, code: digits, next: "/console" }),
+          VerifyMagicAuthCommand.make({ email, code: digits, next: "/" }),
           (result) => SimpleDec14ConsoleMessage.SettledVerifyMagic({ result })
         )
       )
@@ -482,7 +488,7 @@ export const SimpleDec14ConsolePage = Html.component({
             error: null
           }).run(
             Command.map(
-              NavigateLocationCommand.make({ href: "/console" }),
+              NavigateLocationCommand.make({ href: "/" }),
               () => Component.noop
             )
           )
@@ -597,12 +603,17 @@ export const SimpleDec14ConsolePage = Html.component({
       ? h.queries.networkUsage.value
       : null
     const signedIn =
-      (auth !== null ? auth.signedIn : h.props.initialSignedIn === true) &&
+      (auth !== null && auth.checked ? auth.signedIn : h.props.initialSignedIn === true) &&
       !model.loggedOutLocally
+
+    const needsLink =
+      auth !== null && auth.checked
+        ? auth.needsThirdPartyLink === true
+        : h.props.initialNeedsThirdPartyLink === true
 
     const isBlockedGate =
       signedIn &&
-      auth?.needsThirdPartyLink === true &&
+      needsLink &&
       !model.alreadyClaimedFromUrl &&
       model.balanceUsdMicros <= 0
     const showAlreadyClaimed = signedIn && model.alreadyClaimedFromUrl
