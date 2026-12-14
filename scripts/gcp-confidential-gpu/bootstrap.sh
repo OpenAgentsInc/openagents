@@ -692,7 +692,6 @@ EOF
 Description=OpenAgents Confidential Psionic Qwen4-35B-A3B Inference Server (${PROFILE})
 After=network-online.target nvidia-cc-ready.service
 Wants=nvidia-cc-ready.service
-RefuseManualStop=yes
 
 [Service]
 Type=simple
@@ -819,6 +818,14 @@ EOF
 fi
 
 ENGINE_T0="$(date +%s)"
+# Enforce OS-level production stop lock (openagents#14680) via systemd drop-in on every started serving unit.
+for unit in "${STARTED_UNITS[@]}"; do
+  sudo mkdir -p "/etc/systemd/system/${unit}.d"
+  sudo tee "/etc/systemd/system/${unit}.d/10-prod-lock.conf" >/dev/null <<'LOCKEOF'
+[Unit]
+RefuseManualStop=yes
+LOCKEOF
+done
 sudo systemctl daemon-reload
 for unit in "${STARTED_UNITS[@]}"; do
   sudo systemctl enable --now "$unit"
@@ -875,6 +882,9 @@ if [[ "$ENABLE_HTTPS" == "1" && "$ENABLE_QWEN4" == "1" ]]; then
     echo "ERROR: Empty token from Secret Manager secret ${HTTPS_TOKEN_SECRET}" >&2
     exit 1
   fi
+  sudo mkdir -p /etc/openagents
+  sudo chmod 0755 /etc/openagents
+  sudo rm -f /etc/openagents/qwen4.drain
   umask 077
   sudo tee /etc/caddy/Caddyfile >/dev/null <<EOF
 {
@@ -894,6 +904,17 @@ ${dash_ip}.sslip.io {
 		header -Server
 		header X-OpenAgents-Served-Tier "confidential"
 		header X-OpenAgents-TEE "${tee_header}"
+		@draining {
+			path /health /v1/chat/completions /v1/completions
+			file {
+				root /etc/openagents
+				try_files qwen4.drain
+			}
+		}
+		handle @draining {
+			header Content-Type "application/json"
+			respond \`{"status":"draining","code":"draining"}\` 503
+		}
 		reverse_proxy 127.0.0.1:${SERVE_PORT} {
 			flush_interval -1
 			header_up Host 127.0.0.1:${SERVE_PORT}
