@@ -26,8 +26,10 @@ import {
   type BuiltinRuntimePreset,
   type ResolvedKnownAgentExtension
 } from "@openagentsinc/shared/agent-runtimes.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { redactProviderSecrets, validateProviderBaseUrl } from "@openagentsinc/shared/provider-security.ts"
 import bundledSnapshotRaw from "./acp-registry-snapshot.json"
+import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -298,8 +300,8 @@ const isLinuxMusl = (): boolean => {
     if (report && report.header) {
       return !report.header.glibcVersionRuntime
     }
-  } catch {
-    // fall through to filesystem check
+  } catch (err) {
+    recordNonFatalError("AcpRegistryService", err, "process-report-musl")
   }
   try {
     const libs = fsSync.readdirSync("/lib")
@@ -519,7 +521,9 @@ const extractZipSafely = async (zipBuf: Buffer, destDir: string): Promise<void> 
     if (process.platform !== "win32" && unixMode !== 0) {
       const perms = unixMode & 0o777
       if (perms !== 0) {
-        await fs.chmod(targetPath, perms).catch(() => undefined)
+        await fs.chmod(targetPath, perms).catch((err) => {
+          recordNonFatalError("AcpRegistryService", err, "zip-chmod")
+        })
       }
     }
   }
@@ -531,8 +535,8 @@ const detectArchiveFormat = (
   let pathname = archiveUrl
   try {
     pathname = new URL(archiveUrl).pathname
-  } catch {
-    // use raw string
+  } catch (err) {
+    recordNonFatalError("AcpRegistryService", err, "detectArchiveFormat-url")
   }
   const lower = pathname.toLowerCase()
   if (lower.endsWith(".tar.gz") || lower.endsWith(".tgz")) return "tar.gz"
@@ -833,19 +837,12 @@ const fetchWithTimeout = async (
   fetchFn: typeof fetch,
   url: string,
   timeoutMs: number
-): Promise<Response> => {
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    return await fetchFn(url, {
-      method: "GET",
-      headers: { accept: "application/json, application/octet-stream, */*" },
-      signal: controller.signal
-    })
-  } finally {
-    clearTimeout(timer)
-  }
-}
+): Promise<Response> =>
+  await fetchFn(url, {
+    method: "GET",
+    headers: { accept: "application/json, application/octet-stream, */*" },
+    signal: AbortSignal.timeout(timeoutMs)
+  })
 
 const buildService = (config: AcpRegistryServiceConfig = {}): AcpRegistryServiceApi => {
   const registryUrl = (config.registryUrl ?? OFFICIAL_ACP_REGISTRY_URL).trim()
@@ -1068,7 +1065,9 @@ const buildService = (config: AcpRegistryServiceConfig = {}): AcpRegistryService
               const tmpArchivePath = path.join(stagingDir, `archive${ext}`)
               await fs.writeFile(tmpArchivePath, archiveBytes)
               await extractTarSafely(tmpArchivePath, extractDir, format)
-              await fs.rm(tmpArchivePath, { force: true }).catch(() => undefined)
+              await fs.rm(tmpArchivePath, { force: true }).catch((err) => {
+                recordNonFatalError("AcpRegistryService", err, "rm-tmp-archive")
+              })
             } else {
               // Raw executable binary (e.g. Muse Code)
               const rawTarget = resolveSafeChildPath(extractDir, relativeCmd)
@@ -1091,7 +1090,10 @@ const buildService = (config: AcpRegistryServiceConfig = {}): AcpRegistryService
                 422
               )
             }
-            const execStat = await fs.stat(stagedExec).catch(() => null)
+            const execStat = await fs.stat(stagedExec).catch((err) => {
+              recordNonFatalError("AcpRegistryService", err, "stat-staged-exec")
+              return null
+            })
             if (!execStat || !execStat.isFile()) {
               throw new AcpRegistryError(
                 `Extracted archive for "${plan.agentId}" did not contain expected executable "${relativeCmd}".`,
@@ -1114,7 +1116,9 @@ const buildService = (config: AcpRegistryServiceConfig = {}): AcpRegistryService
             }
 
             await fs.mkdir(path.dirname(finalDir), { recursive: true })
-            await fs.rm(finalDir, { recursive: true, force: true }).catch(() => undefined)
+            await fs.rm(finalDir, { recursive: true, force: true }).catch((err) => {
+              recordNonFatalError("AcpRegistryService", err, "rm-existing-finalDir")
+            })
             await fs.rename(extractDir, finalDir)
 
             const finalExec = resolveSafeChildPath(finalDir, relativeCmd)!
@@ -1131,7 +1135,9 @@ const buildService = (config: AcpRegistryServiceConfig = {}): AcpRegistryService
               ...(plan.extension !== undefined ? { extension: plan.extension } : {})
             }
           } finally {
-            await fs.rm(stagingDir, { recursive: true, force: true }).catch(() => undefined)
+            await fs.rm(stagingDir, { recursive: true, force: true }).catch((err) => {
+              recordNonFatalError("AcpRegistryService", err, "rm-stagingDir")
+            })
           }
         },
         catch: (err): AcpRegistryInstallError => {
@@ -1272,10 +1278,10 @@ export class AcpRegistryService extends Context.Service<
   static readonly layerFromEnv: Layer.Layer<AcpRegistryService> = Layer.sync(
     AcpRegistryService,
     () => {
-      const envUrl = (process.env["OA_ACP_REGISTRY_URL"] ?? "").trim()
+      const env = buildChildProcessEnv()
+      const envUrl = (env["OA_ACP_REGISTRY_URL"] ?? "").trim()
       const offline =
-        process.env["OA_ACP_REGISTRY_OFFLINE"] === "1" ||
-        process.env["OA_ACP_REGISTRY_OFFLINE"] === "true"
+        env["OA_ACP_REGISTRY_OFFLINE"] === "1" || env["OA_ACP_REGISTRY_OFFLINE"] === "true"
       return AcpRegistryService.make({
         ...(envUrl.length > 0 ? { registryUrl: envUrl } : {}),
         offlineOnly: offline

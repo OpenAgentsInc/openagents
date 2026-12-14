@@ -383,7 +383,7 @@ describe("Qwen4-35B-A3B Effect 3D Inference Visualizer & Strict Model Gating", (
                 platform: "electron",
                 cwd: "/Users/alice/work/openagents",
                 prefs: {
-                  selectedModel: "google/gemini-4-neon",
+                  selectedModel: "psionic/qwen4-35b-a3b",
                   interactiveApprovals: false
                 },
                 localModel: snap,

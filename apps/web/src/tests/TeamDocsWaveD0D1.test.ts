@@ -11,8 +11,10 @@ import {
   markdownToTeamDocJson
 } from "@openagentsinc/shared/team-doc-schema.ts"
 import { parseLeadingSlashCommand } from "../../../../packages/ui/src/ai/composer/types.ts"
+import { SidebarTeamSwitcher, WorkspaceDashboard } from "@openagentsinc/ui"
+import { renderSidebarThreadList } from "@openagentsinc/ui/workbench"
 import { LoginPage } from "../client/pages/LoginPage.ts"
-import { Sidebar } from "../client/components/Sidebar.ts"
+import { buildWorkspaceSidebarThreads } from "../client/app/sidebarHelpers.ts"
 import {
   computeTeamSwitchReset,
   resolveDesiredTeamId
@@ -89,37 +91,28 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
         view: (h, model) =>
           h.div.children(
             h.span.attrs({ "data-testid": "opened-docs-count" }).children(String(model.openedCount)),
-            Sidebar(h, {
-              key: `sb-${h.props.activeTeamId ?? "personal"}`,
-              props: {
-                activeSessionId: "",
-                refreshNonce: 0,
-                activeTeamId: h.props.activeTeamId,
-                activeRouteTag: "TeamDoc",
-                authChecked: true,
-                signedIn: true,
+            WorkspaceDashboard(h, {
+              layout: "welcome",
+              greetingLead: "",
+              greetingName: "",
+              summaryLead: "",
+              summaryCountLine: "",
+              sidebarOpen: true,
+              activeNav: "home",
+              queueItems: [],
+              projects: [],
+              teamSwitcher: SidebarTeamSwitcher(h, {
+                key: `sb-${h.props.activeTeamId ?? "personal"}`,
                 teams:
                   h.props.activeTeamId !== null
-                    ? [
-                        {
-                          id: h.props.activeTeamId,
-                          name: "Alpha",
-                          slug: "alpha",
-                          description: "",
-                          plan: "pro",
-                          status: "active",
-                          role: "owner",
-                          memberCount: 2,
-                          projectCount: 1,
-                          createdAtMs: 1,
-                          updatedAtMs: 1,
-                          defaultModel: null,
-                          allowGuestAccess: false,
-                          ownerAccountId: "acct_owner"
-                        }
-                      ]
-                    : []
-              }
+                    ? [{ id: h.props.activeTeamId, label: "Alpha" }]
+                    : [],
+                activeTeamId: h.props.activeTeamId,
+                onPickTeam: () => SidebarHostMsg.OpenedDocs(),
+                onAction: () => SidebarHostMsg.OpenedDocs(),
+                testId: "dashboard-team-switcher"
+              }),
+              standalone: true
             })
           )
       })
@@ -127,12 +120,13 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       const personal = yield* HtmlPlay.make(SidebarHost, { activeTeamId: null })
       yield* TestHost.settle
       yield* personal.expect(Locator.testId("sidebar-docs-btn")).toBeAbsent()
+      yield* personal.expect(Locator.testId("dashboard-team-switcher")).toHaveText("Personal")
 
-      // Top-level Docs nav button removed from slim sidebar (#14572); team switcher lives in Account popover
+      // Top-level Docs nav button removed from slim sidebar (#14572); team switcher lives in sidebar top
       const withTeam = yield* HtmlPlay.make(SidebarHost, { activeTeamId: "team_alpha" })
       yield* TestHost.settle
       yield* withTeam.expect(Locator.testId("sidebar-docs-btn")).toBeAbsent()
-      yield* withTeam.expect(Locator.testId("sidebar-account-menu-trigger")).toExist()
+      yield* withTeam.expect(Locator.testId("dashboard-team-switcher")).toHaveText("Alpha")
     }).pipe(Effect.provide(Layer.mergeAll(TestHost.layer(), WorkspaceQueriesSsr, SessionCommandsNoop)))
   )
 
@@ -150,53 +144,49 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       }).make({
         init: () => ({}),
         update: { Noop: ($) => $.model },
-        view: (h) =>
-          Sidebar(h, {
-            key: `sb-cross-${h.props.activeTeamId ?? "personal"}`,
-            props: {
-              activeSessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
-              activeSessionTitle: "Reply to Kiki's email",
-              activeSessionHasMessages: true,
-              activeSessionTeamId: h.props.activeSessionTeamId,
-              refreshNonce: 0,
-              activeTeamId: h.props.activeTeamId,
-              activeProjectId: null,
-              teams: [
-                {
-                  id: "team_graphene",
-                  name: "Graphene Grotto",
-                  slug: "graphene-grotto",
-                  description: "",
-                  status: "active",
-                  plan: "pro",
-                  role: "owner",
-                  memberCount: 2,
-                  projectCount: 1,
-                  createdAtMs: 1,
-                  updatedAtMs: 1,
-                  defaultModel: null,
-                  allowGuestAccess: false,
-                  ownerAccountId: "acct_owner"
-                },
-                {
-                  id: "team_arena",
-                  name: "Arena Hall",
-                  slug: "arena-hall",
-                  description: "",
-                  status: "active",
-                  plan: "pro",
-                  role: "owner",
-                  memberCount: 1,
-                  projectCount: 0,
-                  createdAtMs: 1,
-                  updatedAtMs: 1,
-                  defaultModel: null,
-                  allowGuestAccess: false,
-                  ownerAccountId: "acct_owner"
-                }
-              ]
-            }
+        view: (h) => {
+          const threads = buildWorkspaceSidebarThreads({
+            conversations: [],
+            projects: [],
+            nowMs: 1_000_000,
+            activeSessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
+            activeSessionTitle: "Reply to Kiki's email",
+            activeSessionHasMessages: true,
+            activeSessionTeamId: h.props.activeSessionTeamId,
+            activeTeamId: h.props.activeTeamId,
+            activeProjectId: null,
+            onSelect: () => HostMsg.Noop(),
+            onTogglePin: () => HostMsg.Noop(),
+            onToggleSnooze: () => HostMsg.Noop(),
+            onToggleSettle: () => HostMsg.Noop()
           })
+          return WorkspaceDashboard(h, {
+            layout: "welcome",
+            greetingLead: "",
+            greetingName: "",
+            summaryLead: "",
+            summaryCountLine: "",
+            sidebarOpen: true,
+            activeNav: "home",
+            queueItems: [],
+            projects: [],
+            ...(threads.length > 0
+              ? { sidebarBody: renderSidebarThreadList(h, { threads, testId: "chat-sidebar-inbox" }) }
+              : {}),
+            teamSwitcher: SidebarTeamSwitcher(h, {
+              key: `sb-cross-${h.props.activeTeamId ?? "personal"}`,
+              teams: [
+                { id: "team_graphene", label: "Graphene Grotto" },
+                { id: "team_arena", label: "Arena Hall" }
+              ],
+              activeTeamId: h.props.activeTeamId,
+              onPickTeam: () => HostMsg.Noop(),
+              onAction: () => HostMsg.Noop(),
+              testId: "dashboard-team-switcher"
+            }),
+            standalone: true
+          })
+        }
       })
 
       // Active chat belongs to Graphene Grotto, but user switched sidebar to Arena Hall -> MUST NOT appear
@@ -293,24 +283,48 @@ describe("Docs Waves D0 & D1 (#14466)", () => {
       }).make({
         init: () => ({}),
         update: { Noop: ($) => $.model },
-        view: (h) =>
-          Sidebar(h, {
-            key: "sb-unresolved",
-            props: {
-              activeSessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
-              activeSessionTitle: "Reply to Kiki's email",
-              activeSessionHasMessages: true,
-              activeSessionTeamId: null,
-              refreshNonce: 0,
-              activeTeamId: null,
-              teamContextResolved: false,
-              activeProjectId: null,
-              workosEnabled: true,
-              authChecked: true,
-              signedIn: true,
-              teams: []
-            }
+        view: (h) => {
+          const threads = buildWorkspaceSidebarThreads({
+            conversations: [],
+            projects: [],
+            nowMs: 1_000_000,
+            activeSessionId: "e4c1006e-4797-4b78-86c3-4060396a7db0",
+            activeSessionTitle: "Reply to Kiki's email",
+            activeSessionHasMessages: true,
+            activeSessionTeamId: null,
+            activeTeamId: null,
+            teamContextResolved: false,
+            activeProjectId: null,
+            onSelect: () => HostMsg.Noop(),
+            onTogglePin: () => HostMsg.Noop(),
+            onToggleSnooze: () => HostMsg.Noop(),
+            onToggleSettle: () => HostMsg.Noop()
           })
+          return WorkspaceDashboard(h, {
+            layout: "welcome",
+            greetingLead: "",
+            greetingName: "",
+            summaryLead: "",
+            summaryCountLine: "",
+            sidebarOpen: true,
+            activeNav: "home",
+            queueItems: [],
+            projects: [],
+            ...(threads.length > 0
+              ? { sidebarBody: renderSidebarThreadList(h, { threads, testId: "chat-sidebar-inbox" }) }
+              : {}),
+            teamSwitcher: SidebarTeamSwitcher(h, {
+              key: "sb-unresolved",
+              teams: [],
+              activeTeamId: null,
+              loading: true,
+              onPickTeam: () => HostMsg.Noop(),
+              onAction: () => HostMsg.Noop(),
+              testId: "dashboard-team-switcher"
+            }),
+            standalone: true
+          })
+        }
       })
       const unresolved = yield* HtmlPlay.make(UnresolvedSidebarHost, {})
       yield* TestHost.settle

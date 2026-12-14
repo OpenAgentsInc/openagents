@@ -16,6 +16,7 @@ import {
   type WorkspaceLandmark
 } from "@openagentsinc/shared/keybindings.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import {
   type ActivityLogDisplayMode,
   nextActivityLogMode,
@@ -194,7 +195,7 @@ export const UndoThreadActionCmd = Command.make(
             payload = { archived: false }
             break
         }
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method,
           headers: { "content-type": "application/json", accept: "application/json" },
           credentials: "same-origin",
@@ -232,7 +233,7 @@ export const ForkConversationCmd = Command.make(
   ({ sessionId, messageId, turnId }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/fork`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/sessions/${encodeURIComponent(sessionId)}/fork`, {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
           credentials: "same-origin",
@@ -280,7 +281,7 @@ export const PostThreadHygieneCmd = Command.make(
   ({ url, bodyJson, successMessage }) =>
     Effect.promise(async () => {
       try {
-        const res = await fetch(url, {
+        const res = await defaultApiHttpBoundary.fetch(url, {
           method: "POST",
           headers: { "content-type": "application/json", accept: "application/json" },
           credentials: "same-origin",

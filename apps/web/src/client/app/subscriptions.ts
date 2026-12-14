@@ -101,6 +101,8 @@ import {
 } from "./bridge.ts"
 import { parseAppModelOptionsArray } from "./commands.ts"
 
+const emitMsg = <A>(queue: Queue.Enqueue<A>, msg: A): void => { Queue.offerUnsafe(queue, msg) }
+
 export const bareWorkerEventsSubscription = Subscription.make(
   "openagents/AppWorkerEvents",
   Stream.callback<AppMsg>((queue) =>
@@ -108,29 +110,29 @@ export const bareWorkerEventsSubscription = Subscription.make(
       Effect.sync(() => {
         ensureNativeDispatchers()
         const listener = (event: AppWorkerEvent, at: number) => {
-          Queue.offerUnsafe(queue, AppMsg.WorkerEvent({ event, at }))
+          emitMsg(queue, AppMsg.WorkerEvent({ event, at }))
         }
-        const onToggleSidebar = () => Queue.offerUnsafe(queue, AppMsg.ToggledSidebar())
-        const onFocusSidebarSearch = () => Queue.offerUnsafe(queue, AppMsg.FocusedSidebarSearch())
-        const onToggleCommandPalette = () => Queue.offerUnsafe(queue, AppMsg.ToggledCommandPalette())
-        const onNewChat = () => Queue.offerUnsafe(queue, AppMsg.StartedNewConversation())
-        const onOpenModelPicker = () => Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
-        const onOpenSettings = () => Queue.offerUnsafe(queue, AppMsg.RequestedOpenSettings())
-        const onOpenEnvironments = () => Queue.offerUnsafe(queue, AppMsg.EnvOpenedEnvironments())
+        const onToggleSidebar = () => emitMsg(queue, AppMsg.ToggledSidebar())
+        const onFocusSidebarSearch = () => emitMsg(queue, AppMsg.FocusedSidebarSearch())
+        const onToggleCommandPalette = () => emitMsg(queue, AppMsg.ToggledCommandPalette())
+        const onNewChat = () => emitMsg(queue, AppMsg.StartedNewConversation())
+        const onOpenModelPicker = () => emitMsg(queue, AppMsg.OpenedModelPicker())
+        const onOpenSettings = () => emitMsg(queue, AppMsg.RequestedOpenSettings())
+        const onOpenEnvironments = () => emitMsg(queue, AppMsg.EnvOpenedEnvironments())
         const onWindowKeyDown = (ev: KeyboardEvent) => {
           if (ev.defaultPrevented || ev.isComposing) return
           if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "k") {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.ToggledCommandPalette())
+            emitMsg(queue, AppMsg.ToggledCommandPalette())
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === "'") {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.OpenedModelPicker())
+            emitMsg(queue, AppMsg.OpenedModelPicker())
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ",") {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.ToggledSettings())
+            emitMsg(queue, AppMsg.ToggledSettings())
           } else if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && !ev.altKey && ev.key === ".") {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.ToggledFocusMode())
+            emitMsg(queue, AppMsg.ToggledFocusMode())
           } else if (
             (ev.metaKey || ev.ctrlKey) &&
             !ev.shiftKey &&
@@ -138,7 +140,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
             ev.key.toLowerCase() === "i"
           ) {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.ToggledChatInfoSidebar())
+            emitMsg(queue, AppMsg.ToggledChatInfoSidebar())
           } else if (
             (ev.metaKey || ev.ctrlKey) &&
             ev.shiftKey &&
@@ -146,7 +148,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
             ev.key.toLowerCase() === "u"
           ) {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.ToggledSurgeryStudio())
+            emitMsg(queue, AppMsg.ToggledSurgeryStudio())
           } else if (
             (ev.metaKey || ev.ctrlKey) &&
             ev.shiftKey &&
@@ -156,23 +158,23 @@ export const bareWorkerEventsSubscription = Subscription.make(
             isAppQwen4InferenceVizEligible(latestAppVoiceModel)
           ) {
             ev.preventDefault()
-            Queue.offerUnsafe(queue, AppMsg.ToggledQwen4InferenceViz())
+            emitMsg(queue, AppMsg.ToggledQwen4InferenceViz())
           }
         }
         const onLiveConversations = (
           accountId: string,
           conversations: ReadonlyArray<AppConversationItem>
         ) => {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.ConversationsSynced({ accountId, conversations: [...conversations] })
           )
         }
         const onLiveSnapshot = (snapshot: AppConversationSyncPayload) => {
-          Queue.offerUnsafe(queue, AppMsg.ConversationSynced({ snapshot }))
+          emitMsg(queue, AppMsg.ConversationSynced({ snapshot }))
         }
         const onLiveCredits = (accountId: string, credits: AppLiveCreditStatus) => {
-          Queue.offerUnsafe(queue, AppMsg.CreditsLiveSynced({ accountId, credits }))
+          emitMsg(queue, AppMsg.CreditsLiveSynced({ accountId, credits }))
         }
         const onLiveTeams = (accountId: string, bundle: AppLiveTeamsBundle) => {
           const teams = bundle.teams
@@ -181,7 +183,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           const pendingInvitations = bundle.pendingInvitations
             .map(parseAppInvitationItem)
             .filter((i): i is AppTeamInvitationItem => i !== null)
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.TpTeamsLiveSynced({ accountId, teams, pendingInvitations })
           )
@@ -195,7 +197,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           const invitations = details.invitations
             .map(parseAppInvitationItem)
             .filter((i): i is AppTeamInvitationItem => i !== null)
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.TpTeamDetailsLiveSynced({
               accountId,
@@ -211,10 +213,10 @@ export const bareWorkerEventsSubscription = Subscription.make(
           const projects = rawProjects
             .map(parseAppProjectItem)
             .filter((p): p is AppProjectItem => p !== null)
-          Queue.offerUnsafe(queue, AppMsg.TpProjectsLiveSynced({ accountId, teamId, projects }))
+          emitMsg(queue, AppMsg.TpProjectsLiveSynced({ accountId, teamId, projects }))
         }
         const onLiveCachedRepos = (accountId: string, repos: ReadonlyArray<string>) => {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.TpCachedReposLiveSynced({ accountId, cachedRepos: [...repos] })
           )
@@ -226,13 +228,13 @@ export const bareWorkerEventsSubscription = Subscription.make(
         ) => {
           const workspace = parseAppProjectWorkspace(rawWorkspace)
           if (!workspace) return
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.TpProjectWorkspaceLiveSynced({ accountId, projectId, workspace })
           )
         }
         const onLiveGitHubStatus = (accountId: string, status: AppLiveGitHubStatus) => {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.GitHubStatusLiveSynced({
               accountId,
@@ -243,7 +245,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           )
         }
         const onLiveAccountProfile = (accountId: string, profile: AppLiveAccountProfile) => {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.AccountProfileLiveSynced({
               accountId,
@@ -256,7 +258,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
           const hosts = rawHosts
             .map(parseAppDesktopHostItem)
             .filter((h): h is AppDesktopHostItem => h !== null)
-          Queue.offerUnsafe(queue, AppMsg.DesktopHostsLiveSynced({ accountId, hosts }))
+          emitMsg(queue, AppMsg.DesktopHostsLiveSynced({ accountId, hosts }))
         }
         eventListeners.add(listener)
         sidebarToggleListeners.add(onToggleSidebar)
@@ -303,7 +305,7 @@ export const bareWorkerEventsSubscription = Subscription.make(
                   : Boolean(res["interactiveApprovals"])
               const models = parseAppModelOptionsArray(res["models"])
               if (selectedModel.length > 0 || models.length > 0) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.IdePreferencesSynced({
                     selectedModel,
@@ -317,31 +319,31 @@ export const bareWorkerEventsSubscription = Subscription.make(
         }
         const { lastAuthEvent, lastCwdEvent, lastUpdateEvent, lastAppVersionEvent, lastColorThemeEvent } = getLastBridgeEvents()
         if (lastAuthEvent !== null) {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.WorkerEvent({ event: lastAuthEvent.event, at: lastAuthEvent.at })
           )
         }
         if (lastCwdEvent !== null) {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.WorkerEvent({ event: lastCwdEvent.event, at: lastCwdEvent.at })
           )
         }
         if (lastUpdateEvent !== null) {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.WorkerEvent({ event: lastUpdateEvent.event, at: lastUpdateEvent.at })
           )
         }
         if (lastAppVersionEvent !== null) {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.WorkerEvent({ event: lastAppVersionEvent.event, at: lastAppVersionEvent.at })
           )
         }
         if (lastColorThemeEvent !== null) {
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.WorkerEvent({ event: lastColorThemeEvent.event, at: lastColorThemeEvent.at })
           )
@@ -610,7 +612,7 @@ export const bareImageEventsSubscription = Subscription.make(
           const files = extractClipboardImageFiles(ev.clipboardData)
           if (files.length === 0) return
           ev.preventDefault()
-          Queue.offerUnsafe(queue, AppMsg.AddedImageFiles({ files }))
+          emitMsg(queue, AppMsg.AddedImageFiles({ files }))
         }
         const onDragEnter = (ev: DragEvent) => {
           if (isHandledByDesktopComposer(ev)) return
@@ -618,7 +620,7 @@ export const bareImageEventsSubscription = Subscription.make(
           ev.preventDefault()
           dragDepth += 1
           if (dragDepth === 1) {
-            Queue.offerUnsafe(queue, AppMsg.DraggingImagesChanged({ dragging: true }))
+            emitMsg(queue, AppMsg.DraggingImagesChanged({ dragging: true }))
           }
         }
         const onDragOver = (ev: DragEvent) => {
@@ -635,7 +637,7 @@ export const bareImageEventsSubscription = Subscription.make(
           ev.preventDefault()
           dragDepth = Math.max(0, dragDepth - 1)
           if (dragDepth === 0) {
-            Queue.offerUnsafe(queue, AppMsg.DraggingImagesChanged({ dragging: false }))
+            emitMsg(queue, AppMsg.DraggingImagesChanged({ dragging: false }))
           }
         }
         const onDrop = (ev: DragEvent) => {
@@ -645,11 +647,11 @@ export const bareImageEventsSubscription = Subscription.make(
             ev.preventDefault()
           }
           dragDepth = 0
-          Queue.offerUnsafe(queue, AppMsg.DraggingImagesChanged({ dragging: false }))
+          emitMsg(queue, AppMsg.DraggingImagesChanged({ dragging: false }))
           const dt = ev.dataTransfer
           if (!dt || !dt.files || dt.files.length === 0) return
           const dropped = Array.from(dt.files)
-          Queue.offerUnsafe(queue, AppMsg.AddedImageFiles({ files: dropped }))
+          emitMsg(queue, AppMsg.AddedImageFiles({ files: dropped }))
         }
         window.addEventListener("paste", onPaste)
         window.addEventListener("dragenter", onDragEnter)
@@ -676,7 +678,7 @@ export const bareSubagentClockSubscription = Subscription.make(
       Effect.sync(() => {
         if (typeof setInterval !== "function") return () => {}
         const timer = setInterval(() => {
-          Queue.offerUnsafe(queue, AppMsg.SubagentClockTick({ now: Date.now() }))
+          emitMsg(queue, AppMsg.SubagentClockTick({ now: Date.now() }))
         }, 1000)
         return () => clearInterval(timer)
       }),
@@ -693,7 +695,7 @@ export const makeAppJobPollSubscription = (jobId: string) =>
         Effect.sync(() => {
           if (typeof setInterval !== "function") return () => {}
           const timer = setInterval(() => {
-            Queue.offerUnsafe(queue, AppMsg.JobPollTick({ jobId }))
+            emitMsg(queue, AppMsg.JobPollTick({ jobId }))
           }, 2000)
           return () => clearInterval(timer)
         }),
@@ -1124,11 +1126,11 @@ export const bareVoiceEventsSubscription = Subscription.make(
       yield* Effect.acquireRelease(
         Effect.sync(() => {
           activeAppVoiceMsgDispatch = (msg) => {
-            if (!disposed) Queue.offerUnsafe(queue, msg)
+            if (!disposed) emitMsg(queue, msg)
           }
           const unsub = bareVoiceRuntime.subscribe((snap) => {
             if (disposed) return
-            Queue.offerUnsafe(
+            emitMsg(
               queue,
               AppMsg.VoiceSnapshotReceived({
                 status: snap.status,
@@ -1164,7 +1166,7 @@ export const bareVoiceEventsSubscription = Subscription.make(
         Effect.promise(async () => {
           const cfg = await bareVoiceRuntime.fetchConfig()
           if (disposed) return
-          Queue.offerUnsafe(
+          emitMsg(
             queue,
             AppMsg.VoiceConfigLoaded({
               configured: cfg.configured,
@@ -1197,14 +1199,14 @@ export const bareLocalModelSubscription = Subscription.make(
             if (ev["kind"] === "local_model") {
               const parsed = parseLocalModelSnapshot(ev["snapshot"])
               if (parsed) {
-                Queue.offerUnsafe(queue, AppMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
+                emitMsg(queue, AppMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
               }
             }
             if (ev["kind"] === "ergo_status") {
               const parsedErgo = parseErgoEndpointStatus(ev["ergoStatus"])
               if (parsedErgo) {
                 const parsedModels = parseAppModelOptionsArray(ev["models"])
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.ErgoStatusReceived({
                     status: parsedErgo,
@@ -1217,7 +1219,7 @@ export const bareLocalModelSubscription = Subscription.make(
               const parsedFw = parseFireworksEndpointStatus(ev["fireworksStatus"])
               if (parsedFw) {
                 const parsedModels = parseAppModelOptionsArray(ev["models"])
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.FireworksStatusReceived({
                     status: parsedFw,
@@ -1229,13 +1231,13 @@ export const bareLocalModelSubscription = Subscription.make(
             if (ev["kind"] === "subq_status") {
               const parsedSubq = parseSubqEndpointStatus(ev["subqStatus"])
               if (parsedSubq) {
-                Queue.offerUnsafe(queue, AppMsg.SubqStatusReceived({ status: parsedSubq }))
+                emitMsg(queue, AppMsg.SubqStatusReceived({ status: parsedSubq }))
               }
             }
             if (ev["kind"] === "tbench_catalog") {
               const parsedTBench = parseTBenchTaskOptionsArray(ev["tbenchTasks"])
               if (parsedTBench.length > 0) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.TBenchCatalogReceived({ tasks: [...parsedTBench] })
                 )
@@ -1245,7 +1247,7 @@ export const bareLocalModelSubscription = Subscription.make(
               const parsedDelegate = parseClaudeDelegateStatus(ev["claudeDelegateStatus"])
               const parsedPrefs = parseClaudeDelegatePrefs(ev["prefs"])
               if (parsedDelegate) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.ClaudeDelegateStatusReceived({
                     status: parsedDelegate,
@@ -1256,45 +1258,45 @@ export const bareLocalModelSubscription = Subscription.make(
             }
             if (ev["kind"] === "mcp_state") {
               const connectors = parseAppMcpConnectors(ev["mcpState"])
-              Queue.offerUnsafe(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
+              emitMsg(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
             }
             if (ev["kind"] === "qwen4_inference_telemetry") {
               const decoded = decodeQwen4TelemetryFrameOption(ev["frame"])
               if (Option.isSome(decoded)) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.Qwen4VizTelemetryReceived({ frame: decoded.value })
                 )
               }
             }
             if (ev["kind"] === "qwen4_inference_toggle") {
-              Queue.offerUnsafe(queue, AppMsg.ToggledQwen4InferenceViz())
+              emitMsg(queue, AppMsg.ToggledQwen4InferenceViz())
             }
             if (ev["kind"] === "qwen4_inference_popout") {
-              Queue.offerUnsafe(
+              emitMsg(
                 queue,
                 AppMsg.Qwen4VizPopoutSettled({ poppedOut: ev["poppedOut"] === true })
               )
             }
             if (ev["kind"] === "surgery_studio_popout") {
-              Queue.offerUnsafe(
+              emitMsg(
                 queue,
                 AppMsg.SurgeryStudioPopoutSettled({ poppedOut: ev["poppedOut"] === true })
               )
             }
             if (ev["kind"] === "qwen4_inference_prefs") {
               const prefs = parseQwen4ViewerPrefs(ev["qwen4Viewer"])
-              Queue.offerUnsafe(queue, AppMsg.Qwen4VizPrefsSynced(prefs))
+              emitMsg(queue, AppMsg.Qwen4VizPrefsSynced(prefs))
             }
-            if (ev["kind"] === "dictation_event") { const dm = mapDictationIdeEventToMsg(ev); if (dm) Queue.offerUnsafe(queue, dm) }
+            if (ev["kind"] === "dictation_event") { const dm = mapDictationIdeEventToMsg(ev); if (dm) emitMsg(queue, dm) }
             if (ev["kind"] === "voice_open_view") {
               const v = ev["view"] === "settings" || ev["view"] === "work" || ev["view"] === "inbox" ? ev["view"] : "chat"
-              Queue.offerUnsafe(queue, AppMsg.VoiceOpenTargetRequested({ view: v, projectId: null, conversationId: null }))
+              emitMsg(queue, AppMsg.VoiceOpenTargetRequested({ view: v, projectId: null, conversationId: null }))
             }
             if (ev["kind"] === "question_asked") {
               const parsedQuestion = parseAppPendingQuestion(ev["request"] ?? ev)
               if (parsedQuestion) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.QuestionAskedReceived({ question: parsedQuestion })
                 )
@@ -1304,13 +1306,13 @@ export const bareLocalModelSubscription = Subscription.make(
               const qId = typeof ev["id"] === "string" ? ev["id"].trim() : ""
               if (qId.length > 0) {
                 const status = ev["status"] === "cancelled" ? "cancelled" : "replied"
-                Queue.offerUnsafe(queue, AppMsg.QuestionResolvedReceived({ id: qId, status }))
+                emitMsg(queue, AppMsg.QuestionResolvedReceived({ id: qId, status }))
               }
             }
           })
           setLocalDictationLevelSink((level) => {
             if (!disposed) {
-              Queue.offerUnsafe(queue, AppMsg.LocalDictationLevelChanged({ level }))
+              emitMsg(queue, AppMsg.LocalDictationLevelChanged({ level }))
             }
           })
           return () => {
@@ -1335,29 +1337,29 @@ export const bareLocalModelSubscription = Subscription.make(
               if (disposed) return
               const parsedDict = parseDictationStatusPayload(dictRes?.["status"])
               if (parsedDict) {
-                Queue.offerUnsafe(queue, AppMsg.LocalDictationStatusReceived(parsedDict))
+                emitMsg(queue, AppMsg.LocalDictationStatusReceived(parsedDict))
               }
               const parsed =
                 parseLocalModelSnapshot(res) ?? parseLocalModelSnapshot(ideRes?.["localModel"])
               if (parsed) {
-                Queue.offerUnsafe(queue, AppMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
+                emitMsg(queue, AppMsg.LocalModelSnapshotReceived({ snapshot: parsed }))
               }
               const parsedErgo = parseErgoEndpointStatus(ideRes?.["ergoStatus"])
               if (parsedErgo) {
-                Queue.offerUnsafe(queue, AppMsg.ErgoStatusReceived({ status: parsedErgo }))
+                emitMsg(queue, AppMsg.ErgoStatusReceived({ status: parsedErgo }))
               }
               const parsedSubq = parseSubqEndpointStatus(ideRes?.["subqStatus"])
               if (parsedSubq) {
-                Queue.offerUnsafe(queue, AppMsg.SubqStatusReceived({ status: parsedSubq }))
+                emitMsg(queue, AppMsg.SubqStatusReceived({ status: parsedSubq }))
               }
               const parsedFw = parseFireworksEndpointStatus(ideRes?.["fireworksStatus"])
               if (parsedFw) {
-                Queue.offerUnsafe(queue, AppMsg.FireworksStatusReceived({ status: parsedFw }))
+                emitMsg(queue, AppMsg.FireworksStatusReceived({ status: parsedFw }))
               }
               const parsedDelegate = parseClaudeDelegateStatus(ideRes?.["claudeDelegateStatus"])
               const parsedDelegatePrefs = parseClaudeDelegatePrefs(ideRes?.["prefs"])
               if (parsedDelegate) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.ClaudeDelegateStatusReceived({
                     status: parsedDelegate,
@@ -1367,18 +1369,18 @@ export const bareLocalModelSubscription = Subscription.make(
               }
               const connectors = parseAppMcpConnectors(ideRes?.["mcpState"])
               if (connectors.length > 0) {
-                Queue.offerUnsafe(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
+                emitMsg(queue, AppMsg.McpConnectorsReceived({ connectors: [...connectors] }))
               }
               const parsedTBenchTasks = parseTBenchTaskOptionsArray(ideRes?.["tbenchTasks"])
               if (parsedTBenchTasks.length > 0) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.TBenchCatalogReceived({ tasks: [...parsedTBenchTasks] })
                 )
               }
               const parsedQuestions = parseAppPendingQuestionsArray(ideRes?.["pendingQuestions"])
               if (parsedQuestions.length > 0) {
-                Queue.offerUnsafe(
+                emitMsg(
                   queue,
                   AppMsg.PendingQuestionsHydrated({ questions: [...parsedQuestions] })
                 )
@@ -1435,7 +1437,7 @@ export const AttachRightPaneResize = Mount.makeStream(
               const delta = startX - move.clientX
               const next = clampRightPaneWidthPx(startWidth + delta, viewportW)
               lastWidth = next
-              Queue.offerUnsafe(queue, { widthPx: next, commit: false })
+              emitMsg(queue, { widthPx: next, commit: false })
             }
 
             const finish = () => {
@@ -1445,7 +1447,7 @@ export const AttachRightPaneResize = Mount.makeStream(
               window.removeEventListener("pointerup", finish)
               window.removeEventListener("pointercancel", finish)
               activeDragCleanup = null
-              Queue.offerUnsafe(queue, { widthPx: lastWidth, commit: true })
+              emitMsg(queue, { widthPx: lastWidth, commit: true })
             }
 
             activeDragCleanup = () => {
@@ -1468,7 +1470,7 @@ export const AttachRightPaneResize = Mount.makeStream(
             const viewportW = typeof window !== "undefined" ? window.innerWidth : 0
             const step = ev.key === "ArrowLeft" ? 24 : -24
             const next = clampRightPaneWidthPx(readCurrentWidth() + step, viewportW)
-            Queue.offerUnsafe(queue, { widthPx: next, commit: true })
+            emitMsg(queue, { widthPx: next, commit: true })
           }
 
           if (!el || typeof el.addEventListener !== "function") {

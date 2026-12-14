@@ -242,22 +242,16 @@ export const makeA2aAgentClient = (config: A2aClientConfig): A2aClientApi => {
 
       for (const candidateUrl of candidates) {
         const res = yield* Effect.tryPromise({
-          try: async () => {
-            const controller = new AbortController()
-            const timer = setTimeout(() => controller.abort(), timeoutMs)
-            try {
-              return await fetchImpl(candidateUrl, {
-                method: "GET",
-                headers,
-                redirect: "error",
-                signal: controller.signal
-              })
-            } finally {
-              clearTimeout(timer)
-            }
-          },
+          try: async () =>
+            await fetchImpl(candidateUrl, {
+              method: "GET",
+              headers,
+              redirect: "error",
+              signal: AbortSignal.timeout(timeoutMs)
+            }),
           catch: (err) => {
-            const isAbort = err instanceof Error && err.name === "AbortError"
+            const isAbort =
+              err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")
             return new RemoteRuntimeError(
               isAbort
                 ? `A2A Agent Card discovery timed out after ${timeoutMs}ms.`
@@ -329,28 +323,22 @@ export const makeA2aAgentClient = (config: A2aClientConfig): A2aClientApi => {
       const validated = yield* validateEndpoint(endpointUrl)
       const rpcId = `a2a_${randomUUID().slice(0, 12)}`
       const res = yield* Effect.tryPromise({
-        try: async () => {
-          const controller = new AbortController()
-          const timer = setTimeout(() => controller.abort(), timeoutMs)
-          try {
-            return await fetchImpl(validated, {
-              method: "POST",
-              headers: buildHeaders("application/json"),
-              body: JSON.stringify({
-                jsonrpc: "2.0",
-                id: rpcId,
-                method,
-                params
-              }),
-              redirect: "error",
-              signal: controller.signal
-            })
-          } finally {
-            clearTimeout(timer)
-          }
-        },
+        try: async () =>
+          await fetchImpl(validated, {
+            method: "POST",
+            headers: buildHeaders("application/json"),
+            body: JSON.stringify({
+              jsonrpc: "2.0",
+              id: rpcId,
+              method,
+              params
+            }),
+            redirect: "error",
+            signal: AbortSignal.timeout(timeoutMs)
+          }),
         catch: (err) => {
-          const isAbort = err instanceof Error && err.name === "AbortError"
+          const isAbort =
+            err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError")
           return new RemoteRuntimeError(
             isAbort
               ? `A2A RPC "${method}" timed out after ${timeoutMs}ms.`

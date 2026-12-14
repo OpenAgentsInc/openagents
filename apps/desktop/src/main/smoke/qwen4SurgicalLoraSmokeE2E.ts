@@ -242,8 +242,8 @@ function runSwarmBep52LoopbackDownload(opts: {
                       })
                     )
                   }
-                } catch {
-                  // ignore non-json lines
+                } catch (err) {
+                  recordNonFatalError("desktop/surgical-lora-smoke", err, "seeder-line-json")
                 }
               }
               const onExit = (code: number | null) => {
@@ -320,8 +320,8 @@ function runSwarmBep52LoopbackDownload(opts: {
               if (leecher.exitCode === null && leecher.signalCode === null) {
                 try {
                   leecher.kill("SIGKILL")
-                } catch {
-                  // ignore
+                } catch (err) {
+                  recordNonFatalError("desktop/surgical-lora-smoke", err, "kill-leecher")
                 }
               }
             })
@@ -338,14 +338,14 @@ function runSwarmBep52LoopbackDownload(opts: {
         Effect.sync(() => {
           try {
             seeder.stdin.write("quit\n")
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("desktop/surgical-lora-smoke", err, "seeder-quit")
           }
           if (seeder.exitCode === null && seeder.signalCode === null) {
             try {
               seeder.kill("SIGTERM")
-            } catch {
-              // ignore
+            } catch (err) {
+              recordNonFatalError("desktop/surgical-lora-smoke", err, "seeder-sigterm")
             }
           }
         })
@@ -529,8 +529,8 @@ export async function runQwen4SurgicalLoraPackagedE2E(
   try {
     win.setContentSize(1440, 900)
     win.webContents.setBackgroundThrottling(false)
-  } catch {
-    // ignore resize error
+  } catch (err) {
+    recordNonFatalError("desktop/surgical-lora-smoke", err, "resize-window")
   }
 
   try {
@@ -593,8 +593,8 @@ export async function runQwen4SurgicalLoraPackagedE2E(
         if (typeof parsedCfg.spellbreaker_meta?.max_rel_delta === "number") {
           maxRelDelta = parsedCfg.spellbreaker_meta.max_rel_delta
         }
-      } catch {
-        // keep defaults
+      } catch (err) {
+        recordNonFatalError("desktop/surgical-lora-smoke", err, "parse-spellbreaker-cfg")
       }
     }
 
@@ -972,8 +972,8 @@ export async function runQwen4SurgicalLoraPackagedE2E(
     await rt.qwen4Local.dispose().catch((disposeErr) => {
       recordNonFatalError("desktop/surgical-lora-smoke", disposeErr, "dispose-qwen4-lora")
     })
-    await fsp.rm(tmpRoot, { recursive: true, force: true }).catch(() => {
-      // ignore temp dir cleanup error
+    await fsp.rm(tmpRoot, { recursive: true, force: true }).catch((rmErr) => {
+      recordNonFatalError("desktop/surgical-lora-smoke", rmErr, "rm-tmp-root")
     })
   }
 }

@@ -9,311 +9,23 @@
 import { Schema } from "effect"
 import { UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { Icon, type IconName } from "../Icon.ts"
-import { RingGlyph, type RingGlyphOptions } from "../RingGlyph.ts"
+import { Icon } from "../Icon.ts"
+import { RingGlyph } from "../RingGlyph.ts"
 import { Sidebar, SidebarProfileRow, SidebarTeamSwitcher, type SidebarThreadState } from "../Sidebar.ts"
 import { primitiveButton, primitiveInput } from "../primitives/ControlPrimitives.ts"
-import type { UiSlot } from "../types.ts"
+import {
+  DEFAULT_INBOX_DRAFTS,
+  DEFAULT_INBOX_THREADS,
+  InboxDraftSchema,
+  InboxThreadSchema,
+  ringOptsFor,
+  safeProjectIcon,
+  toggleInList,
+  type InboxShelfId,
+  type InboxThread
+} from "./sidebarShared.ts"
 
-export type InboxSidebarVariant = "card" | "slim" | "folder" | "hybrid" | "hybrid-folders"
-export type InboxShelfId = "pinned" | "working" | "snoozed" | "settled"
-export type InboxThreadStatus = "working" | "waiting" | "failed" | "done" | "idle"
-
-export type InboxRowTokenId =
-  | "title"
-  | "projectIcon"
-  | "projectName"
-  | "environment"
-  | "branch"
-  | "terminals"
-  | "subagents"
-  | "pullRequest"
-  | "issues"
-  | "agents"
-  | "time"
-  | "spacer"
-
-export interface InboxRowLayout {
-  readonly top: ReadonlyArray<InboxRowTokenId>
-  readonly middle: ReadonlyArray<InboxRowTokenId>
-  readonly bottom: ReadonlyArray<InboxRowTokenId>
-}
-
-export const FULL_CARD_LAYOUT: InboxRowLayout = {
-  top: ["projectIcon", "projectName", "spacer", "time"],
-  middle: ["title"],
-  bottom: ["environment", "spacer", "terminals", "subagents", "pullRequest", "issues", "agents"]
-}
-
-export const HYBRID_DARKLIT_LAYOUT: InboxRowLayout = {
-  top: ["title", "spacer", "time"],
-  middle: [],
-  bottom: ["projectName", "environment", "branch", "spacer", "terminals", "pullRequest"]
-}
-
-export const InboxThreadSchema = Schema.Struct({
-  id: Schema.String,
-  title: Schema.String,
-  projectId: Schema.String,
-  projectName: Schema.String,
-  projectIcon: Schema.String,
-  environment: Schema.String,
-  environmentKind: Schema.Literals(["local", "cloud"]),
-  branch: Schema.NullOr(Schema.String),
-  status: Schema.Literals(["working", "waiting", "failed", "done", "idle"]),
-  statusLabel: Schema.NullOr(Schema.String),
-  timeAgo: Schema.String,
-  providerLabel: Schema.String,
-  terminals: Schema.Number,
-  subagents: Schema.Number,
-  prNumber: Schema.NullOr(Schema.Number),
-  prState: Schema.NullOr(Schema.Literals(["open", "merged", "draft"])),
-  issueKey: Schema.NullOr(Schema.String),
-  hasDraft: Schema.Boolean,
-  unread: Schema.Boolean,
-  shelf: Schema.Literals(["pinned", "working", "snoozed", "settled"]),
-  groupId: Schema.NullOr(Schema.String),
-  groupTitle: Schema.NullOr(Schema.String)
-})
-
-export type InboxThread = typeof InboxThreadSchema.Type
-
-export const InboxDraftSchema = Schema.Struct({
-  id: Schema.String,
-  projectName: Schema.String,
-  preview: Schema.String,
-  timeAgo: Schema.String
-})
-
-export type InboxDraft = typeof InboxDraftSchema.Type
-
-export const DEFAULT_INBOX_DRAFTS: ReadonlyArray<InboxDraft> = [
-  {
-    id: "draft-1",
-    projectName: "openagents",
-    preview: "Draft: tighten mobile composer padding",
-    timeAgo: "now"
-  }
-]
-
-export const DEFAULT_INBOX_THREADS: ReadonlyArray<InboxThread> = [
-  {
-    id: "thr-pin-1",
-    title: "Stack composer into full-width body and footer",
-    projectId: "proj-oa",
-    projectName: "openagents",
-    projectIcon: "layers",
-    environment: "MacBook Pro",
-    environmentKind: "local",
-    branch: "feat/composer-layout",
-    status: "working",
-    statusLabel: "Working 2m",
-    timeAgo: "2m",
-    providerLabel: "Agent Q",
-    terminals: 2,
-    subagents: 1,
-    prNumber: 14712,
-    prState: "open",
-    issueKey: "OA-412",
-    hasDraft: false,
-    unread: false,
-    shelf: "pinned",
-    groupId: null,
-    groupTitle: null
-  },
-  {
-    id: "thr-pin-2",
-    title: "Verify Convex production schema parity",
-    projectId: "proj-site",
-    projectName: "openagents.com",
-    projectIcon: "globe",
-    environment: "Cloud sandbox",
-    environmentKind: "cloud",
-    branch: "main",
-    status: "waiting",
-    statusLabel: "Waiting",
-    timeAgo: "9m",
-    providerLabel: "Psionic",
-    terminals: 0,
-    subagents: 0,
-    prNumber: 904,
-    prState: "draft",
-    issueKey: null,
-    hasDraft: true,
-    unread: true,
-    shelf: "pinned",
-    groupId: null,
-    groupTitle: null
-  },
-  {
-    id: "thr-grp-1",
-    title: "Port thread row token layout engine",
-    projectId: "proj-oa",
-    projectName: "openagents",
-    projectIcon: "layers",
-    environment: "MacBook Pro",
-    environmentKind: "local",
-    branch: "feat/sidebar-inbox",
-    status: "working",
-    statusLabel: "Working 48s",
-    timeAgo: "1m",
-    providerLabel: "Agent Q",
-    terminals: 1,
-    subagents: 2,
-    prNumber: 14719,
-    prState: "open",
-    issueKey: "OA-428",
-    hasDraft: false,
-    unread: false,
-    shelf: "working",
-    groupId: "grp-sidebar",
-    groupTitle: "Sidebar exploration"
-  },
-  {
-    id: "thr-grp-2",
-    title: "Add tree connector lines for grouped threads",
-    projectId: "proj-oa",
-    projectName: "openagents",
-    projectIcon: "layers",
-    environment: "MacBook Pro",
-    environmentKind: "local",
-    branch: "feat/sidebar-inbox",
-    status: "done",
-    statusLabel: "Done",
-    timeAgo: "6m",
-    providerLabel: "Agent Q",
-    terminals: 0,
-    subagents: 0,
-    prNumber: 14719,
-    prState: "open",
-    issueKey: null,
-    hasDraft: false,
-    unread: true,
-    shelf: "working",
-    groupId: "grp-sidebar",
-    groupTitle: "Sidebar exploration"
-  },
-  {
-    id: "thr-work-3",
-    title: "Fix flaky Metal 4 preemption test on 19301",
-    projectId: "proj-psionic",
-    projectName: "psionic",
-    projectIcon: "cpu",
-    environment: "Studio M4",
-    environmentKind: "local",
-    branch: "fix/metal-preempt",
-    status: "failed",
-    statusLabel: "Failed",
-    timeAgo: "14m",
-    providerLabel: "Agent Q",
-    terminals: 1,
-    subagents: 0,
-    prNumber: null,
-    prState: null,
-    issueKey: "PS-89",
-    hasDraft: false,
-    unread: true,
-    shelf: "working",
-    groupId: null,
-    groupTitle: null
-  },
-  {
-    id: "thr-work-4",
-    title: "Expose Inkling 2 Mini in model picker",
-    projectId: "proj-oa",
-    projectName: "openagents",
-    projectIcon: "layers",
-    environment: "Cloud sandbox",
-    environmentKind: "cloud",
-    branch: "feat/inkling-mini",
-    status: "idle",
-    statusLabel: null,
-    timeAgo: "28m",
-    providerLabel: "Psionic",
-    terminals: 0,
-    subagents: 0,
-    prNumber: 14705,
-    prState: "merged",
-    issueKey: null,
-    hasDraft: false,
-    unread: false,
-    shelf: "working",
-    groupId: null,
-    groupTitle: null
-  },
-  {
-    id: "thr-snz-1",
-    title: "Audit iOS WKWebView offline draft sync",
-    projectId: "proj-oa",
-    projectName: "openagents",
-    projectIcon: "layers",
-    environment: "MacBook Pro",
-    environmentKind: "local",
-    branch: "ios/offline-drafts",
-    status: "idle",
-    statusLabel: null,
-    timeAgo: "2h",
-    providerLabel: "Agent Q",
-    terminals: 0,
-    subagents: 0,
-    prNumber: null,
-    prState: null,
-    issueKey: "OA-390",
-    hasDraft: false,
-    unread: false,
-    shelf: "snoozed",
-    groupId: null,
-    groupTitle: null
-  },
-  {
-    id: "thr-set-1",
-    title: "Hover-only assistant model and copy row",
-    projectId: "proj-oa",
-    projectName: "openagents",
-    projectIcon: "layers",
-    environment: "MacBook Pro",
-    environmentKind: "local",
-    branch: "main",
-    status: "idle",
-    statusLabel: null,
-    timeAgo: "4h",
-    providerLabel: "Agent Q",
-    terminals: 0,
-    subagents: 0,
-    prNumber: 14698,
-    prState: "merged",
-    issueKey: null,
-    hasDraft: false,
-    unread: false,
-    shelf: "settled",
-    groupId: null,
-    groupTitle: null
-  },
-  {
-    id: "thr-set-2",
-    title: "Ship Darklit status page telemetry",
-    projectId: "proj-site",
-    projectName: "openagents.com",
-    projectIcon: "globe",
-    environment: "Cloud sandbox",
-    environmentKind: "cloud",
-    branch: "main",
-    status: "idle",
-    statusLabel: null,
-    timeAgo: "1d",
-    providerLabel: "Psionic",
-    terminals: 0,
-    subagents: 0,
-    prNumber: 891,
-    prState: "merged",
-    issueKey: null,
-    hasDraft: false,
-    unread: false,
-    shelf: "settled",
-    groupId: null,
-    groupTitle: null
-  }
-]
+export * from "./sidebarShared.ts"
 
 const ThreadInboxSidebarPropsSchema = Schema.Struct({
   variant: Schema.Literals(["card", "slim", "folder", "hybrid", "hybrid-folders"]),
@@ -356,29 +68,6 @@ const ThreadInboxMsg = UiSchema.TaggedEnum({
   ChangedVariant: { variant: Schema.Literals(["card", "slim", "folder", "hybrid", "hybrid-folders"]) }
 })
 type ThreadInboxMsg = typeof ThreadInboxMsg.Type
-
-const ringOptsFor = (status: InboxThreadStatus, active: boolean): RingGlyphOptions => {
-  switch (status) {
-    case "working":
-      return { state: "working", size: 10 }
-    case "waiting":
-      return { state: "semantic", tone: "warn", size: 10 }
-    case "failed":
-      return { state: "semantic", tone: "alert", size: 10 }
-    default:
-      return { state: active ? "active" : "idle", size: 10 }
-  }
-}
-
-const safeProjectIcon = (name: string): IconName => {
-  if (name === "globe" || name === "cpu" || name === "folder" || name === "code" || name === "box") {
-    return name
-  }
-  return "layers"
-}
-
-const toggleInList = (list: ReadonlyArray<string>, id: string): Array<string> =>
-  list.includes(id) ? list.filter((item) => item !== id) : [...list, id]
 
 const renderStatusSlot = (
   h: Html.H<ThreadInboxMsg>,
@@ -563,7 +252,6 @@ const renderThreadItem = (
 
   const cardInner = isCard
     ? h.div.class("oa-inbox-card-inner").children(
-        // Top line: projectIcon + projectName + draft + pin + spacer + status/time slot
         h.div.class("oa-inbox-top-line").children(
           h.div.class("oa-inbox-top-left").children(
             h.span
@@ -575,17 +263,14 @@ const renderThreadItem = (
           ),
           renderStatusSlot(h, thread, active, false)
         ),
-        // Middle line: title
         h.div
           .class("oa-inbox-title-line")
           .attrs({ "data-unread": thread.unread ? "true" : undefined })
           .children(h.span.class("oa-inbox-title").children(thread.title)),
-        // Bottom line: environment + badges + provider
         renderMetaBadges(h, thread, { showEnv: true, showProvider: true })
       )
     : isHybrid
       ? h.div.class("oa-inbox-hybrid-inner").children(
-          // Line 1: OpenAgents RingGlyph + draft + title + pin + hover-swap status/time slot
           h.div.class("oa-inbox-top-line").children(
             h.div.class("oa-inbox-top-left").children(
               RingGlyph(h, ringOptsFor(thread.status, active)),
@@ -598,7 +283,6 @@ const renderThreadItem = (
             ),
             renderStatusSlot(h, thread, active, true)
           ),
-          // Line 2: quiet Darklit metadata strip (project, env, PR, terminals)
           renderMetaBadges(h, thread, { showProject: true, showEnv: true, showProvider: false })
         )
       : isSlim
@@ -616,8 +300,7 @@ const renderThreadItem = (
               : null,
             renderStatusSlot(h, thread, active, false)
           )
-        : // folder or outline row
-          h.div.class("oa-inbox-folder-inner").children(
+        : h.div.class("oa-inbox-folder-inner").children(
             h.div.class("oa-inbox-top-line").children(
               h.div.class("oa-inbox-top-left").children(
                 isOutline ? RingGlyph(h, ringOptsFor(thread.status, active)) : null,
@@ -770,7 +453,7 @@ export const ThreadInboxSidebar = Html.component({
         {
           id: `draft-${$.model.drafts.length + 1}`,
           projectName: "openagents",
-          preview: "New unsent prompt",
+          preview: "Unsent prompt",
           timeAgo: "now"
         },
         ...$.model.drafts
@@ -919,7 +602,6 @@ export const ThreadInboxSidebar = Html.component({
       })
       .style(props.height ? { height: props.height } : {})
       .children(
-        // Top header: Hybrid uses OpenAgents Team Switcher + icon bar; Pure inbox uses title + actions
         h.div.class("oa-inbox-header").children(
           isHybrid
             ? h.div.class("oa-inbox-header-brand").children(
@@ -950,7 +632,6 @@ export const ThreadInboxSidebar = Html.component({
           )
         ),
 
-        // Optional live variant switcher bar
         props.showRowLayoutToggle
           ? h.div.class("oa-inbox-mode-bar").children(
               ...(
@@ -974,7 +655,6 @@ export const ThreadInboxSidebar = Html.component({
             )
           : null,
 
-        // Search input
         model.searchOpen
           ? h.div.class("oa-inbox-search-wrap").children(
               Icon(h, { name: "search", size: 14 }),
@@ -990,7 +670,6 @@ export const ThreadInboxSidebar = Html.component({
             )
           : null,
 
-        // Hybrid OpenAgents nav places (Home / Projects)
         isHybrid
           ? h.nav.class("oa-inbox-nav").attrs({ "aria-label": "Workspace" }).children(
               primitiveButton(h)
@@ -1012,9 +691,7 @@ export const ThreadInboxSidebar = Html.component({
             )
           : null,
 
-        // Scrollable thread list
         h.div.class("oa-inbox-scroll").children(
-          // Drafts block
           props.showDrafts !== false && model.drafts.length > 0 && needle.length === 0
             ? h.div.class("oa-inbox-drafts-block").children(
                 ...model.drafts.map((draft) =>
@@ -1059,7 +736,6 @@ export const ThreadInboxSidebar = Html.component({
               )
         ),
 
-        // Footer: OpenAgents Settings + USD credits
         h.div.class("oa-inbox-footer").children(
           h.div.class("oa-inbox-footer-item").children(
             Icon(h, { name: "settings", size: 14 }),
@@ -1074,8 +750,8 @@ export const ThreadInboxSidebar = Html.component({
 const currentSidebarTitles: ReadonlyArray<readonly [string, string, SidebarThreadState]> = [
   ["thr-1", "Stack composer layout", "working"],
   ["thr-2", "Convex schema parity", "waiting"],
-  ["thr-3", "Metal 4 preemption test", "failed"],
-  ["thr-4", "Inkling 2 Mini picker", "idle"],
+  ["thr-3", "Fix Metal preemption", "failed"],
+  ["thr-4", "Inkling Mini picker", "idle"],
   ["thr-5", "Darklit status telemetry", "idle"]
 ]
 
@@ -1085,11 +761,10 @@ export const renderSidebarComparisonGallery = <Msg>(
   onNoop: () => Msg
 ) =>
   h.div.class("oa-inbox-gallery").attrs({ "data-testid": "sidebar-comparison-gallery" }).children(
-    // Column 1: Current OpenAgents sidebar
     h.div.class("oa-inbox-gallery-col").children(
       h.div.class("oa-inbox-gallery-label").children(
-        h.span.class("oa-inbox-gallery-title").children("Current OpenAgents"),
-        h.span.class("oa-inbox-gallery-sub").children("Flat list + rings")
+        h.span.class("oa-inbox-gallery-title").children("Current"),
+        h.span.class("oa-inbox-gallery-sub").children("Flat list")
       ),
       h.div.class("oa-inbox-gallery-frame").children(
         Sidebar(h, {
@@ -1120,11 +795,10 @@ export const renderSidebarComparisonGallery = <Msg>(
       )
     ),
 
-    // Column 2: Full Card Inbox Port
     h.div.class("oa-inbox-gallery-col").children(
       h.div.class("oa-inbox-gallery-label").children(
-        h.span.class("oa-inbox-gallery-title").children("Full Card Inbox"),
-        h.span.class("oa-inbox-gallery-sub").children("Shelves + 3-line cards + groups")
+        h.span.class("oa-inbox-gallery-title").children("Cards"),
+        h.span.class("oa-inbox-gallery-sub").children("Shelves")
       ),
       h.div.class("oa-inbox-gallery-frame").children(
         ThreadInboxSidebar(h, {
@@ -1138,11 +812,10 @@ export const renderSidebarComparisonGallery = <Msg>(
       )
     ),
 
-    // Column 3: OpenAgents Hybrid (Rings + Shelves + 2-line Darklit rows + Nav)
     h.div.class("oa-inbox-gallery-col").children(
       h.div.class("oa-inbox-gallery-label").children(
-        h.span.class("oa-inbox-gallery-title").children("OpenAgents Hybrid"),
-        h.span.class("oa-inbox-gallery-sub").children("Rings + shelves + 2-line rows")
+        h.span.class("oa-inbox-gallery-title").children("Hybrid"),
+        h.span.class("oa-inbox-gallery-sub").children("Rings + shelves")
       ),
       h.div.class("oa-inbox-gallery-frame").children(
         ThreadInboxSidebar(h, {
@@ -1156,11 +829,10 @@ export const renderSidebarComparisonGallery = <Msg>(
       )
     ),
 
-    // Column 4: Hybrid + Project Folders
     h.div.class("oa-inbox-gallery-col").children(
       h.div.class("oa-inbox-gallery-label").children(
-        h.span.class("oa-inbox-gallery-title").children("Hybrid Folders"),
-        h.span.class("oa-inbox-gallery-sub").children("Project folders + hover actions")
+        h.span.class("oa-inbox-gallery-title").children("Folders"),
+        h.span.class("oa-inbox-gallery-sub").children("Project folders")
       ),
       h.div.class("oa-inbox-gallery-frame").children(
         ThreadInboxSidebar(h, {
@@ -1174,406 +846,3 @@ export const renderSidebarComparisonGallery = <Msg>(
       )
     )
   )
-
-// ---------------------------------------------------------------------------
-// Controlled live sidebar meat (connects real conversations without touching
-// the host sidebar's top header bar or bottom footer bar).
-// ---------------------------------------------------------------------------
-
-export interface LiveInboxThreadItem<Msg, R = never> {
-  readonly id: string
-  readonly title: string
-  readonly current?: boolean | undefined
-  readonly unread?: boolean | undefined
-  readonly status: InboxThreadStatus
-  readonly statusLabel?: string | null | undefined
-  readonly shelf: InboxShelfId
-  readonly timeAgo?: string | null | undefined
-  readonly projectName?: string | null | undefined
-  readonly environment?: string | null | undefined
-  readonly environmentKind?: "local" | "cloud" | undefined
-  readonly branch?: string | null | undefined
-  readonly parentId?: string | null | undefined
-  // PR / GitHub / issue / terminal / subagent badges intentionally omitted until
-  // wired to live backend data:
-  // readonly prNumber?: number | null | undefined
-  // readonly issueKey?: string | null | undefined
-  // readonly terminals?: number | undefined
-  // readonly subagents?: number | undefined
-  readonly onSelect: Msg
-  readonly onTogglePin?: Msg | undefined
-  readonly onToggleSnooze?: Msg | undefined
-  readonly onToggleSettle?: Msg | undefined
-  readonly menu?: UiSlot<Msg, R> | undefined
-  readonly below?: UiSlot<Msg, R> | undefined
-  readonly testId?: string | undefined
-}
-
-export interface LiveInboxFolderItem<Msg, R = never> {
-  readonly id: string
-  readonly name: string
-  readonly expanded: boolean
-  readonly active?: boolean | undefined
-  readonly threads: ReadonlyArray<LiveInboxThreadItem<Msg, R>>
-  readonly onToggle: Msg
-  readonly onNewChat?: Msg | undefined
-  readonly testId?: string | undefined
-  readonly newChatTestId?: string | undefined
-}
-
-export interface RenderSidebarThreadListOptions<Msg, R = never> {
-  readonly threads: ReadonlyArray<LiveInboxThreadItem<Msg, R>>
-  readonly folders?: ReadonlyArray<LiveInboxFolderItem<Msg, R>> | undefined
-  readonly collapsedShelves?: ReadonlyArray<string> | undefined
-  readonly onToggleShelf?: ((shelf: InboxShelfId) => Msg) | undefined
-  readonly emptyLabel?: string | undefined
-  readonly testId?: string | undefined
-}
-
-const renderLiveInboxRow = <Msg, R = never>(
-  h: Html.H<Msg>,
-  item: LiveInboxThreadItem<Msg, R>,
-  opts: { readonly rowKind: "hybrid" | "folder" | "outline"; readonly lastInGroup?: boolean }
-) => {
-  const active = item.current === true
-  const isSettled = item.shelf === "settled"
-  const isSnoozed = item.shelf === "snoozed"
-  const isPinned = item.shelf === "pinned"
-  const statusText = item.statusLabel ?? item.timeAgo ?? ""
-  const statusTone =
-    item.status === "working"
-      ? "working"
-      : item.status === "waiting"
-        ? "warn"
-        : item.status === "failed"
-          ? "alert"
-          : item.status === "done"
-            ? "done"
-            : "muted"
-
-  const hasActions =
-    item.onTogglePin !== undefined ||
-    item.onToggleSnooze !== undefined ||
-    item.onToggleSettle !== undefined ||
-    item.menu !== undefined
-
-  const metaLeft = [
-    opts.rowKind !== "folder" && item.projectName
-      ? h.span.class("oa-inbox-meta-item").children(h.span.class("oa-inbox-truncate").children(item.projectName))
-      : null,
-    item.environment
-      ? h.span
-          .class("oa-inbox-meta-item")
-          .children(
-            Icon(h, { name: item.environmentKind === "local" ? "laptop" : "globe", size: 14 }),
-            h.span.class("oa-inbox-truncate").children(item.environment)
-          )
-      : null,
-    item.branch
-      ? h.span
-          .class("oa-inbox-meta-item")
-          .children(
-            Icon(h, { name: "git-branch", size: 14 }),
-            h.span.class("oa-inbox-truncate").children(item.branch)
-          )
-      : null
-  ].filter((n) => n !== null)
-
-  // PR / GitHub / issue / terminal / subagent badges stay empty until backend provides them.
-  const metaLine =
-    metaLeft.length > 0
-      ? h.div.class("oa-inbox-meta-line").children(h.div.class("oa-inbox-meta-left").children(...metaLeft))
-      : null
-
-  const row = h.div
-    .class("oa-inbox-row")
-    .attrs({
-      "data-active": active ? "true" : undefined,
-      "data-selected": active ? "true" : undefined,
-      "data-settled": isSettled ? "true" : undefined,
-      "data-row-kind": opts.rowKind,
-      "data-testid": item.testId
-    })
-    .children(
-      primitiveButton(h)
-        .class("oa-inbox-row-hit")
-        .attrs({
-          type: "button",
-          "aria-label": item.title,
-          "aria-current": active ? "page" : undefined,
-          "data-testid": item.testId !== undefined ? `${item.testId}-hit` : undefined
-        })
-        .on("click", item.onSelect),
-      h.div
-        .class(opts.rowKind === "hybrid" ? "oa-inbox-hybrid-inner" : "oa-inbox-folder-inner")
-        .children(
-          h.div.class("oa-inbox-top-line").children(
-            h.div.class("oa-inbox-top-left").children(
-              RingGlyph(h, ringOptsFor(item.status, active)),
-              h.span
-                .class("oa-inbox-title")
-                .attrs({ "data-unread": item.unread ? "true" : undefined })
-                .children(item.title),
-              isPinned
-                ? h.span.class("oa-inbox-pin-mark").children(Icon(h, { name: "pin", size: 14 }))
-                : null
-            ),
-            statusText.length > 0 || hasActions
-              ? h.span
-                  .class("oa-inbox-status-slot")
-                  .attrs({
-                    "data-slot": "inbox-status-slot",
-                    "data-has-actions": hasActions ? "true" : undefined
-                  })
-                  .children(
-                    statusText.length > 0
-                      ? h.span
-                          .class("oa-inbox-status-rest")
-                          .attrs({ "data-tone": statusTone })
-                          .children(h.span(statusText))
-                      : null,
-                    hasActions
-                      ? h.span.class("oa-inbox-status-actions").children(
-                          item.onTogglePin !== undefined
-                            ? primitiveButton(h)
-                                .class("oa-inbox-row-action")
-                                .attrs({
-                                  type: "button",
-                                  "aria-label": isPinned ? `Unpin ${item.title}` : `Pin ${item.title}`,
-                                  title: isPinned ? "Unpin" : "Pin"
-                                })
-                                .on("click", item.onTogglePin)
-                                .children(Icon(h, { name: "pin", size: 14 }))
-                            : null,
-                          !isSettled && item.onToggleSnooze !== undefined
-                            ? primitiveButton(h)
-                                .class("oa-inbox-row-action")
-                                .attrs({
-                                  type: "button",
-                                  "aria-label": isSnoozed ? `Wake ${item.title}` : `Snooze ${item.title}`,
-                                  title: isSnoozed ? "Wake" : "Snooze"
-                                })
-                                .on("click", item.onToggleSnooze)
-                                .children(Icon(h, { name: "clock", size: 14 }))
-                            : null,
-                          item.onToggleSettle !== undefined
-                            ? primitiveButton(h)
-                                .class("oa-inbox-row-action oa-inbox-row-action-settle")
-                                .attrs({
-                                  type: "button",
-                                  "aria-label": isSettled ? `Restore ${item.title}` : `Settle ${item.title}`,
-                                  title: isSettled ? "Restore" : "Settle"
-                                })
-                                .on("click", item.onToggleSettle)
-                                .children(Icon(h, { name: "check", size: 14 }))
-                            : null,
-                          item.menu ?? null
-                        )
-                      : null
-                  )
-              : null
-          ),
-          metaLine
-        )
-    )
-
-  return h.li
-    .key(item.id)
-    .class("oa-inbox-li")
-    .attrs({
-      "data-row-kind": opts.rowKind,
-      "data-last-in-group": opts.lastInGroup ? "true" : undefined
-    })
-    .children(
-      opts.rowKind === "outline"
-        ? h.span
-            .class("oa-inbox-tree-connector")
-            .attrs({ "aria-hidden": "true" })
-            .children(
-              opts.lastInGroup ? null : h.span.class("oa-inbox-tree-trunk"),
-              h.span.class("oa-inbox-tree-elbow")
-            )
-        : null,
-      row,
-      item.below ?? null
-    )
-}
-
-/**
- * Renders only the scrollable thread inbox meat (collapsible Pinned / Working /
- * Snoozed / Settled shelves, optional Project Folders, and tree-connected
- * sub-threads) so it plugs directly into our existing sidebars without
- * modifying their top or bottom bars.
- */
-export const renderSidebarThreadList = <Msg, R = never>(
-  h: Html.H<Msg>,
-  options: RenderSidebarThreadListOptions<Msg, R>
-) => {
-  const collapsed = new Set(options.collapsedShelves ?? [])
-  const folders = options.folders ?? []
-  const shelves: ReadonlyArray<readonly [InboxShelfId, string]> = [
-    ["pinned", "Pinned"],
-    ["working", "Threads"],
-    ["snoozed", "Snoozed"],
-    ["settled", "Settled"]
-  ]
-
-  const nonEmptyShelves = shelves
-    .map(([id, label]) => ({
-      id,
-      label,
-      items: options.threads.filter((t) => t.shelf === id)
-    }))
-    .filter((s) => s.items.length > 0)
-
-  if (nonEmptyShelves.length === 0 && folders.length === 0) {
-    return h.div
-      .class("oa-sr-only")
-      .attrs({ role: "status", "data-testid": options.testId ? `${options.testId}-empty` : undefined })
-      .children(options.emptyLabel ?? "No threads")
-  }
-
-  const renderShelfItems = (items: ReadonlyArray<LiveInboxThreadItem<Msg, R>>) => {
-    const idSet = new Set(items.map((t) => t.id))
-    const childrenByParent = new Map<string, Array<LiveInboxThreadItem<Msg, R>>>()
-    const roots: Array<LiveInboxThreadItem<Msg, R>> = []
-    for (const item of items) {
-      if (item.parentId && idSet.has(item.parentId)) {
-        const list = childrenByParent.get(item.parentId) ?? []
-        list.push(item)
-        childrenByParent.set(item.parentId, list)
-      } else {
-        roots.push(item)
-      }
-    }
-    const out: Array<ReturnType<typeof renderLiveInboxRow<Msg, R>>> = []
-    for (const root of roots) {
-      out.push(renderLiveInboxRow(h, root, { rowKind: "hybrid" }))
-      const kids = childrenByParent.get(root.id)
-      if (kids && kids.length > 0) {
-        kids.forEach((kid, idx) => {
-          out.push(
-            renderLiveInboxRow(h, kid, {
-              rowKind: "outline",
-              lastInGroup: idx === kids.length - 1
-            })
-          )
-        })
-      }
-    }
-    return out
-  }
-
-  return h.div
-    .class("oa-inbox-thread-list")
-    .attrs({ "data-testid": options.testId ?? "sidebar-thread-list" })
-    .children(
-      folders.length > 0
-        ? h.div.key("inbox-folders").class("oa-inbox-folders").children(
-            ...folders.map((folder) =>
-              h.div
-                .key(`inbox-folder-${folder.id}`)
-                .class("oa-inbox-folder-block")
-                .attrs({
-                  "data-expanded": folder.expanded ? "true" : "false",
-                  "data-active": folder.active ? "true" : undefined
-                })
-                .children(
-                  h.div.class("oa-inbox-folder-row").children(
-                    primitiveButton(h)
-                      .class("oa-inbox-folder-header")
-                      .attrs({
-                        type: "button",
-                        "aria-label": `${folder.name} folder`,
-                        "aria-expanded": folder.expanded ? "true" : "false",
-                        "data-testid": folder.testId
-                      })
-                      .on("click", folder.onToggle)
-                      .children(
-                        h.span.class("oa-inbox-folder-left").children(
-                          Icon(h, {
-                            name: folder.expanded ? "chevron-down" : "chevron-right",
-                            size: 14
-                          }),
-                          Icon(h, { name: "folder", size: 14 }),
-                          h.span.class("oa-inbox-folder-name").children(folder.name)
-                        ),
-                        h.span.class("oa-inbox-shelf-count").children(String(folder.threads.length))
-                      ),
-                    folder.onNewChat !== undefined
-                      ? primitiveButton(h)
-                          .class("oa-inbox-row-action")
-                          .attrs({
-                            type: "button",
-                            "aria-label": `New chat in ${folder.name}`,
-                            title: `New chat in ${folder.name}`,
-                            "data-testid": folder.newChatTestId
-                          })
-                          .on("click", folder.onNewChat)
-                          .children(Icon(h, { name: "plus", size: 14 }))
-                      : null
-                  ),
-                  folder.expanded
-                    ? folder.threads.length > 0
-                      ? h.ul
-                          .class("oa-inbox-list")
-                          .children(
-                            ...folder.threads.map((thread) =>
-                              renderLiveInboxRow(h, thread, { rowKind: "folder" })
-                            )
-                          )
-                      : h.div.class("oa-inbox-folder-empty").children("No chats")
-                    : null
-                )
-            )
-          )
-        : null,
-      nonEmptyShelves.length > 0
-        ? h.div.key("inbox-shelves").class("oa-inbox-shelves").children(
-            ...nonEmptyShelves.map((shelf) => {
-              const isCollapsed = collapsed.has(shelf.id)
-              const showHeader =
-                nonEmptyShelves.length > 1 ||
-                folders.length > 0 ||
-                options.onToggleShelf !== undefined
-              const header = !showHeader
-                ? null
-                : options.onToggleShelf !== undefined
-                  ? primitiveButton(h)
-                      .class("oa-inbox-shelf-header")
-                      .attrs({
-                        type: "button",
-                        "aria-expanded": isCollapsed ? "false" : "true",
-                        "data-testid": `sidebar-shelf-${shelf.id}`
-                      })
-                      .on("click", options.onToggleShelf(shelf.id))
-                      .children(
-                        h.span.class("oa-inbox-shelf-left").children(
-                          Icon(h, {
-                            name: isCollapsed ? "chevron-right" : "chevron-down",
-                            size: 14
-                          }),
-                          h.span(shelf.label)
-                        ),
-                        h.span.class("oa-inbox-shelf-count").children(String(shelf.items.length))
-                      )
-                  : h.div
-                      .class("oa-inbox-shelf-header oa-inbox-shelf-static")
-                      .children(
-                        h.span.class("oa-inbox-shelf-left").children(h.span(shelf.label)),
-                        h.span.class("oa-inbox-shelf-count").children(String(shelf.items.length))
-                      )
-              return h.section
-                .key(`live-shelf-${shelf.id}`)
-                .class("oa-inbox-shelf")
-                .children(
-                  header,
-                  isCollapsed
-                    ? null
-                    : h.ul.class("oa-inbox-list").children(...renderShelfItems(shelf.items))
-                )
-            })
-          )
-        : null
-    )
-}

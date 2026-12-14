@@ -17,6 +17,7 @@
 
 import crypto from "node:crypto"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import readline from "node:readline"
@@ -24,12 +25,15 @@ import { pathToFileURL } from "node:url"
 import { Layer, ManagedRuntime } from "effect"
 import type { EngineImageAttachment, EngineRecallPair } from "@openagentsinc/agent"
 import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   mapEngineEventToWorkerEvent,
   resolveCloudApiOrigin,
   resolveCloudAuthHeader,
   resolveCloudInferenceUrl
 } from "../server/OpenCodeWorkerProcess.ts"
+
+const WORKER_CLI_ENV: NodeJS.ProcessEnv = process.env
 
 export type WorkerInferenceMode = "byo_proxy" | "cloud_bearer" | "vertex_adc"
 
@@ -57,7 +61,7 @@ export const buildVertexOpenAiChatCompletionsUrl = (
 }
 
 export const resolveWorkerInferenceConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = WORKER_CLI_ENV
 ): WorkerInferenceConfig => {
   const apiOrigin = resolveCloudApiOrigin(env)
 
@@ -139,8 +143,8 @@ const readServiceAccountKey = (filePath: string | undefined): ServiceAccountKey 
             : undefined
       }
     }
-  } catch {
-    // Empty `{}` placeholder (e.g. `/etc/oa-sandbox/adc-metadata.json`) or unreadable -> fall back to metadata server.
+  } catch (err) {
+    recordNonFatalError("opencode-worker-cli", err, "readServiceAccountKey")
   }
   return null
 }
@@ -508,14 +512,14 @@ export const createStepUsageTracker = () => {
 const writeEventLine = (event: unknown): void => {
   try {
     process.stdout.write(`${JSON.stringify(event)}\n`)
-  } catch {
-    // stdout closed
+  } catch (err) {
+    recordNonFatalError("opencode-worker-cli", err, "writeEventLine")
   }
 }
 
 export const runOpenCodeWorkerCli = async (): Promise<void> => {
   const cwd = process.cwd()
-  const config = resolveWorkerInferenceConfig(process.env)
+  const config = resolveWorkerInferenceConfig(WORKER_CLI_ENV)
   const cfgDir = path.join(os.tmpdir(), `openagents-opencode-sandbox-${process.pid}`)
 
   let initialAuthHeader = config.initialAuthHeader
@@ -555,8 +559,8 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
   const { OpenAgentsEngine } = await import("@openagentsinc/agent")
   let readyEmitted = false
   const autoApprovePermissions =
-    process.env["OA_FULL_AUTO"] === "1" ||
-    (process.env["OA_AGENT_PERMISSION_MODE"] ?? "bypass").trim().toLowerCase() === "bypass"
+    WORKER_CLI_ENV["OA_FULL_AUTO"] === "1" ||
+    (WORKER_CLI_ENV["OA_AGENT_PERMISSION_MODE"] ?? "bypass").trim().toLowerCase() === "bypass"
   let nextPermitTicket = 1
   const pendingPermissions = new Map<number, { readonly id: string; readonly sessionId: string }>()
   let pendingRecall: ReadonlyArray<EngineRecallPair> | undefined
@@ -629,24 +633,22 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
     shuttingDown = true
     try {
       await workerRuntime.runPromise(engine.interruptEffect())
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("opencode-worker-cli", err, "shutdown-interrupt")
     }
     try {
       await workerRuntime.runPromise(engine.closeEffect())
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("opencode-worker-cli", err, "shutdown-close")
     }
     try {
       await workerRuntime.dispose()
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("opencode-worker-cli", err, "shutdown-dispose")
     }
-    try {
-      fs.rmSync(cfgDir, { recursive: true, force: true })
-    } catch {
-      // ignore
-    }
+    await fsp.rm(cfgDir, { recursive: true, force: true }).catch((err) => {
+      recordNonFatalError("opencode-worker-cli", err, "shutdown-rm-cfgDir")
+    })
     process.exit(code)
   }
 
@@ -706,7 +708,9 @@ export const runOpenCodeWorkerCli = async (): Promise<void> => {
         break
       }
       case "interrupt": {
-        void workerRuntime.runPromise(engine.interruptEffect()).catch(() => {})
+        void workerRuntime.runPromise(engine.interruptEffect()).catch((err) => {
+          recordNonFatalError("opencode-worker-cli", err, "interruptEffect")
+        })
         break
       }
       case "stop": {

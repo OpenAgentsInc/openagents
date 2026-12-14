@@ -158,7 +158,7 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
   it.effect("matches inventory on screen: chat (empty)", () =>
     verifyMountedScreenInventory({
       screen: "chat-empty",
-      inventories: ["sidebar", "header", "chat"],
+      inventories: ["sidebar", "chat"],
       activeSections: ["Chat screen", "Empty chat"],
       mount: () =>
         mountHydratedApp(
@@ -179,7 +179,7 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
   it.effect("matches inventory on screen: chat (active thread + ViewDock)", () =>
     verifyMountedScreenInventory({
       screen: "chat-thread",
-      inventories: ["sidebar", "header", "chat"],
+      inventories: ["sidebar", "chat"],
       activeSections: ["Chat screen", "Thread with messages", "Active thread"],
       mount: () =>
         mountHydratedApp(
@@ -196,7 +196,7 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
     Effect.gen(function* () {
       yield* verifyMountedScreenInventory({
         screen: "profile-menu",
-        inventories: ["sidebar", "header", "chat", "profile"],
+        inventories: ["sidebar", "chat", "profile"],
         activeSections: ["Chat screen", "Thread with messages", "Active thread"],
         mount: () =>
           Effect.gen(function* () {
@@ -216,7 +216,7 @@ describe("ScreenControlInventory: every control on screen is in docs/design/scre
               AppMessage.HydratedBrowser({ isMobile: false, isUltrawide: false, isWide: true })
             )
             yield* TestHost.settle
-            yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+            yield* play.click(Locator.testId("dashboard-team-switcher"))
             return play.root
           })
       })

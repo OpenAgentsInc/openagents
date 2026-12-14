@@ -815,7 +815,7 @@ rl.on("line", (line) => {
 
               const mcpAttachment = yield* attachAcpMcpOverAcp(client, {
                 maxConnections: 2,
-                maxMessageBytes: 16 * 1024,
+                maxMessageBytes: 32 * 1024,
                 resolveCallerContext: (req) =>
                   Effect.sync(() => {
                     // Explicit per-request stateless caller selection
@@ -866,7 +866,7 @@ rl.on("line", (line) => {
                 handler: (req) =>
                   Effect.gen(function* () {
                     if (req.method === "tools/call" && req.params?.["name"] === "huge") {
-                      return { kind: "result" as const, result: { blob: "A".repeat(20_000) } }
+                      return { kind: "result" as const, result: { blob: "A".repeat(40_000) } }
                     }
                     slowStarts += 1
                     if (slowStarts === 1) Deferred.doneUnsafe(slowStarted1, Exit.void)
@@ -901,6 +901,7 @@ rl.on("line", (line) => {
                 "call",
                 "describe",
                 "execute",
+                "resume",
                 "search",
                 "skills"
               ])
@@ -1014,7 +1015,7 @@ rl.on("line", (line) => {
                   serverId: svcDecl.serverId,
                   requestId: "req-huge-in",
                   method: "tools/call",
-                  params: { name: "search", arguments: { query: "X".repeat(20_000) } }
+                  params: { name: "search", arguments: { query: "X".repeat(40_000) } }
                 })
                 .pipe(Effect.flip)
               expect((hugeReqErr as AcpProtocolError).code).toBe(ACP_ERROR_CODES.INVALID_PARAMS)

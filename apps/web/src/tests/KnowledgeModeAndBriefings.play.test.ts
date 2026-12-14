@@ -1161,7 +1161,7 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         })
         yield* TestClock.adjust("80 millis")
 
-        yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+        yield* play.expect(Locator.testId("chat-workspace-dashboard")).toExist()
         yield* play.expect(Locator.testId("web-btw-dialog")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-filter-briefings")).toBeAbsent()
         yield* play.expect(Locator.testId("briefings-panel")).toBeAbsent()

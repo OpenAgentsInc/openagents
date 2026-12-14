@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import fs from "node:fs"
 import { ByteSize, Effect, FileSystem, Layer, Option, Path, PlatformError } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { AuthorProvenanceTier } from "@openagentsinc/shared/slack-action-review.ts"
 
 export const MAX_INVOKED_SKILLS_PER_MESSAGE = 6
@@ -254,7 +255,7 @@ export const runBeforeToolExecuteHooks = async (opts: {
       if (err instanceof TypeError && err.message.includes("replaceInput")) {
         return { kind: "deny", reason: err.message }
       }
-      // Non-validation hook exceptions are logged and ignored so tool execution remains resilient.
+      recordNonFatalError("SlackJitSteering", err, "beforeToolHook")
     }
     if (denyReason) return { kind: "deny", reason: denyReason }
     if (redirectMessage) return { kind: "redirect", message: redirectMessage }
@@ -295,8 +296,8 @@ export const runAfterToolExecuteHooks = async <T>(opts: {
           denyReason = reason
         }
       })
-    } catch {
-      // Hook errors leave tool result unchanged
+    } catch (err) {
+      recordNonFatalError("SlackJitSteering", err, "afterToolHook")
     }
     if (denyReason) {
       return {
@@ -415,6 +416,10 @@ const syncReadOnlyPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Pat
   Path.layer
 )
 
+const runSyncReadOnlyPersistence = <A>(
+  effect: Effect.Effect<A, never, FileSystem.FileSystem | Path.Path>
+): A => Effect.runSync(effect.pipe(Effect.provide(syncReadOnlyPersistenceLayer)))
+
 const isFileEffect = (targetPath: string): Effect.Effect<boolean, never, FileSystem.FileSystem> =>
   Effect.gen(function*() {
     const fsSvc = yield* FileSystem.FileSystem
@@ -475,9 +480,7 @@ export const loadPersonaBundleFromDirEffect = (
   })
 
 export const loadPersonaBundleFromDir = (appDir: string): PersonaBundle =>
-  Effect.runSync(
-    loadPersonaBundleFromDirEffect(appDir).pipe(Effect.provide(syncReadOnlyPersistenceLayer))
-  )
+  runSyncReadOnlyPersistence(loadPersonaBundleFromDirEffect(appDir))
 
 /**
  * Validates app-root `SOUL.md`, `WORLD.md`, `DESCRIPTION.md`, `skills/<name>/SKILL.md`,
@@ -640,8 +643,4 @@ export const validateSlackAppDirectory = (
   targetDir: string,
   configDefaultKeys: ReadonlyArray<string> = []
 ): SlackAppValidationResult =>
-  Effect.runSync(
-    validateSlackAppDirectoryEffect(targetDir, configDefaultKeys).pipe(
-      Effect.provide(syncReadOnlyPersistenceLayer)
-    )
-  )
+  runSyncReadOnlyPersistence(validateSlackAppDirectoryEffect(targetDir, configDefaultKeys))

@@ -322,14 +322,14 @@ const uploadOrReadSingleDocument = async (
 ): Promise<FileAttachmentRef> => {
   const classified = classifyAttachmentFile(file.name, file.type)
   if (!classified.supported) {
-    throw new Error(`Unsupported file format "${file.name}".`)
+    throw new Error(`Unsupported format "${file.name}".`)
   }
   if (file.size === 0) {
     throw new Error(`"${file.name}" is empty.`)
   }
   if (file.size > MAX_DOCUMENT_UPLOAD_BYTES) {
     throw new Error(
-      `"${file.name}" exceeds the ${formatByteSize(MAX_DOCUMENT_UPLOAD_BYTES)} upload limit.`
+      `"${file.name}" exceeds ${formatByteSize(MAX_DOCUMENT_UPLOAD_BYTES)}.`
     )
   }
 
@@ -419,13 +419,13 @@ const ProcessComposerDocuments = Command.make(
       if (remaining === 0) {
         return OAComposerMessage.CompletedProcessDocuments({
           fileAttachments: [],
-          error: `You can attach up to ${MAX_COMPOSER_FILE_ATTACHMENTS} files per message.`
+          error: `Max ${MAX_COMPOSER_FILE_ATTACHMENTS} files.`
         })
       }
       const accepted = files.slice(0, remaining)
       let firstError: string | null =
         files.length > remaining
-          ? `Only the first ${MAX_COMPOSER_FILE_ATTACHMENTS} files can be attached per message.`
+          ? `Max ${MAX_COMPOSER_FILE_ATTACHMENTS} files.`
           : null
       const out: Array<FileAttachmentRef> = []
       for (const file of accepted) {
@@ -458,7 +458,7 @@ const IngestComposerUrl = Command.make(
         return OAComposerMessage.CompletedIngestUrl({
           url,
           chip: null,
-          error: "Network fetch is unavailable."
+          error: "Fetch unavailable."
         })
       }
       try {
@@ -475,7 +475,7 @@ const IngestComposerUrl = Command.make(
           const errMsg =
             typeof payload.error === "string" && payload.error.length > 0
               ? payload.error
-              : `Failed to read URL (HTTP ${res.status}).`
+              : `Read failed (${res.status}).`
           return OAComposerMessage.CompletedIngestUrl({
             url,
             chip: null,
@@ -488,7 +488,7 @@ const IngestComposerUrl = Command.make(
           return OAComposerMessage.CompletedIngestUrl({
             url,
             chip: null,
-            error: "No readable article or document content returned."
+            error: "No readable content."
           })
         }
         return OAComposerMessage.CompletedIngestUrl({
@@ -500,7 +500,7 @@ const IngestComposerUrl = Command.make(
         return OAComposerMessage.CompletedIngestUrl({
           url,
           chip: null,
-          error: err instanceof Error ? err.message : "Failed to read URL."
+          error: err instanceof Error ? err.message : "Read failed."
         })
       }
     })

@@ -180,14 +180,14 @@ const StartInlineConnectorOAuthCmd = Command.make(
           return ConnectorActionCardMessage.SettledStartOAuth({
             ok: false,
             authorizeUrl: null,
-            error: data?.error || `Could not start ${providerLabel} OAuth (HTTP ${res.status}).`
+            error: data?.error || `${providerLabel} OAuth failed (${res.status}).`
           })
         }
         if (data?.clientConfigured === false) {
           return ConnectorActionCardMessage.SettledStartOAuth({
             ok: false,
             authorizeUrl: null,
-            error: `${providerLabel} OAuth client is not configured on this server.`
+            error: `${providerLabel} OAuth unconfigured.`
           })
         }
         const authorizeUrl =
@@ -198,7 +198,7 @@ const StartInlineConnectorOAuthCmd = Command.make(
           return ConnectorActionCardMessage.SettledStartOAuth({
             ok: false,
             authorizeUrl: null,
-            error: `${providerLabel} OAuth did not return an authorization URL.`
+            error: `No ${providerLabel} OAuth URL.`
           })
         }
         if (typeof window !== "undefined" && typeof window.location?.assign === "function") {
@@ -216,7 +216,7 @@ const StartInlineConnectorOAuthCmd = Command.make(
           error:
             err instanceof Error
               ? err.message
-              : `Network error starting ${providerLabel} OAuth.`
+              : "Network error."
         })
       }
     })
@@ -288,7 +288,7 @@ const SubmitGatewayResumeCmd = Command.make(
         return ConnectorActionCardMessage.SettledResumeDecision({
           ok: false,
           outcome: null,
-          error: err instanceof Error ? err.message : "Network error submitting decision."
+          error: err instanceof Error ? err.message : "Network error."
         })
       }
     })
@@ -461,7 +461,7 @@ export const ConnectorActionCard = Html.component({
 
         h.p.class("m-0 text-xs leading-relaxed text-secondary").children(
           isReconnected
-            ? `${action.providerLabel} reconnected — continue in chat.`
+            ? "Reconnected."
             : action.detail
         ),
 
@@ -570,7 +570,7 @@ export const ConnectorActionCard = Html.component({
                     .children(
                       RingGlyph(h, { state: "working", size: 14, decorative: true }),
                       model.redirecting
-                        ? `Redirecting to ${action.providerLabel}…`
+                        ? "Redirecting…"
                         : `Connecting ${action.providerLabel}…`
                     )
                 : Button(h, {
@@ -602,7 +602,7 @@ export const ConnectorActionCard = Html.component({
                   },
                   children: h.span.class("inline-flex items-center gap-1.5").children(
                     Icon(h, { name: "external-link", size: 14 }),
-                    `Open ${action.providerLabel} OAuth`
+                    `Open OAuth`
                   )
                 })
               : null,

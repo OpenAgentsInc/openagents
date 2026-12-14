@@ -3123,8 +3123,10 @@ describe("OpenAgentsEngine live @opencode/sdk/effect harness integration", () =>
         const writeSse = (payload: unknown) => res.write(`data: ${JSON.stringify(payload)}\n\n`)
 
         const messages = (parsed["messages"] as Array<Record<string, unknown>>) ?? []
-        const sysMsg = String(messages.find((m) => m["role"] === "system")?.["content"] ?? "")
-        const termMatch = /Active terminal mirrors \(read-only YAML status \+ scrollback\):\s*([^\n]+)/.exec(sysMsg)
+        const allContextMsg = messages
+          .map((m) => (typeof m["content"] === "string" ? m["content"] : JSON.stringify(m["content"] ?? "")))
+          .join("\n")
+        const termMatch = /Active terminal mirrors \(read-only YAML status \+ scrollback\):\s*([^\n<]+)/.exec(allContextMsg)
         if (termMatch?.[1]) {
           discoveredTerminalsDir = termMatch[1].trim()
         }

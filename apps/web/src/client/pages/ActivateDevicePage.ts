@@ -130,7 +130,7 @@ const LookupDeviceCodeCommand = Command.make(
             ok: false,
             payload: null,
             teamHint,
-            error: "Redirecting to log in…"
+            error: "Log in required"
           })
         }
         const json = (await res.json().catch(() => ({}))) as Record<string, unknown>
@@ -406,7 +406,7 @@ export const ActivateDevicePage = Html.component({
     ClickedApprove: ($) => {
       const code = $.model.codeInput.trim()
       if (code.length === 0) {
-        return $.evolve({ error: "Enter the verification code." })
+        return $.evolve({ error: "Enter code." })
       }
       const scopes = [
         ...($.model.scopeRead ? ["mcp:read"] : []),
@@ -458,7 +458,7 @@ export const ActivateDevicePage = Html.component({
         model.device === null &&
         h.props.initialCode.trim().length > 0)
     const teamItems = [
-      { value: "__personal__", label: "All workspaces (Personal)" },
+      { value: "__personal__", label: "Personal" },
       ...model.teams.map((t) => ({
         value: t.id,
         label: `${t.name} (${t.role})`
@@ -470,13 +470,13 @@ export const ActivateDevicePage = Html.component({
         : p.teamId === model.selectedTeamId
     )
     const projectItems = [
-      { value: "__none__", label: "None (agent chooses)" },
+      { value: "__none__", label: "Auto" },
       ...scopedProjects.map((p) => ({ value: p.id, label: p.name }))
     ]
     const isTeamSelected = model.selectedTeamId !== "__personal__"
     const decided = model.approved || model.denied
     const selectedTeamName =
-      model.teams.find((t) => t.id === model.selectedTeamId)?.name ?? "All workspaces"
+      model.teams.find((t) => t.id === model.selectedTeamId)?.name ?? "Personal"
     const selectedProjectName =
       model.projects.find((p) => p.id === model.selectedProjectId)?.name ?? null
     const accessLabel =
@@ -484,7 +484,7 @@ export const ActivateDevicePage = Html.component({
     const approvedScopeLabel = [
       selectedTeamName,
       ...(selectedProjectName ? [selectedProjectName] : []),
-      isTeamSelected ? `${accessLabel} by default` : "Personal & team projects"
+      isTeamSelected ? accessLabel : "Personal & teams"
     ].join(" · ")
     const canApprove =
       !awaitingInitialLookup &&
@@ -511,7 +511,7 @@ export const ActivateDevicePage = Html.component({
                   : model.approved
                     ? RingGlyph(h, { state: "semantic", tone: "ok", size: 14 })
                     : Icon(h, { name: "shield", size: 14 }),
-                h.h1.class("text-base font-semibold text-primary").children("Authorize Agent")
+                h.h1.class("text-base font-semibold text-primary").children("Authorize")
               ),
               model.accountLabel.length > 0
                 ? h.span
@@ -520,12 +520,6 @@ export const ActivateDevicePage = Html.component({
                     .children(model.accountLabel)
                 : null
             ),
-
-            decided
-              ? null
-              : h.p.class("text-xs leading-relaxed text-secondary").children(
-                  "Enter the code shown in your terminal to authorize this agent."
-                ),
 
             model.error
               ? Alert(h, {
@@ -613,7 +607,7 @@ export const ActivateDevicePage = Html.component({
             !model.approved && !model.denied
               ? h.div.class("flex flex-col gap-3.5").children(
                   h.div.class("flex flex-col gap-1").children(
-                    h.span.class("text-xs font-medium text-primary").children("Default workspace"),
+                    h.span.class("text-xs font-medium text-primary").children("Workspace"),
                     Select(h, {
                       key: "activate-team-select",
                       props: {
@@ -632,7 +626,7 @@ export const ActivateDevicePage = Html.component({
                       .class("text-xs text-tertiary")
                       .attrs({ "data-testid": "activate-workspace-scope-note" })
                       .children(
-                        "Default without teamId — can still access any team or project you belong to."
+                        "Default: can still access any team or project you belong to."
                       )
                   ),
 
@@ -640,7 +634,7 @@ export const ActivateDevicePage = Html.component({
                     ? h.div.class("flex flex-col gap-1").children(
                         h.span
                           .class("text-xs font-medium text-primary")
-                          .children("Default project (optional)"),
+                          .children("Project"),
                         Select(h, {
                           key: "activate-project-select",
                           props: {
@@ -663,7 +657,7 @@ export const ActivateDevicePage = Html.component({
                     ? h.div.class("flex flex-col gap-1").children(
                         h.span
                           .class("text-xs font-medium text-primary")
-                          .children("Default visibility"),
+                          .children("Visibility"),
                         SegmentedControl(h, {
                           key: "activate-access-segment",
                           value: model.defaultAccess,
@@ -690,7 +684,7 @@ export const ActivateDevicePage = Html.component({
                         key: "activate-scope-read",
                         checked: model.scopeRead,
                         disabled: awaitingInitialLookup || model.submitting || model.scopeWrite,
-                        label: "Read (mcp:read)",
+                        label: "Read",
                         testId: "activate-scope-read",
                         onCheckedChange: (checked) =>
                           ActivateDevicePageMessage.ToggledScopeRead({ checked })
@@ -699,7 +693,7 @@ export const ActivateDevicePage = Html.component({
                         key: "activate-scope-write",
                         checked: model.scopeWrite,
                         disabled: awaitingInitialLookup || model.submitting,
-                        label: "Import & write (mcp:write)",
+                        label: "Write",
                         testId: "activate-scope-write",
                         onCheckedChange: (checked) =>
                           ActivateDevicePageMessage.ToggledScopeWrite({ checked })

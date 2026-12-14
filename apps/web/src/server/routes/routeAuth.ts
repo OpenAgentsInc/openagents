@@ -1,42 +1,26 @@
-import type { Effect } from "effect"
-import { HttpRouter, type HttpServerRequest, type HttpServerResponse } from "effect/http"
+import {
+  addDeclaredRoute,
+  declareRoute,
+  isValidRouteAuthScope,
+  ROUTE_AUTH_SCOPES,
+  validateDeclaredRouteSpecs,
+  type DeclaredRouteHandler,
+  type DeclaredRouteSpec,
+  type RouteAuthScope,
+  type RouteHttpMethod
+} from "../lib/routeAuthCore.ts"
 
-/** Static route authorization policy contract enforced by `scripts/check-architecture.mjs`. */
-export type RouteAuthScope = "public" | "authenticated" | "team_member" | "internal_secret" | "oauth_scoped"
-
-export const ROUTE_AUTH_SCOPES: ReadonlyArray<RouteAuthScope> = [
-  "public", "authenticated", "team_member", "internal_secret", "oauth_scoped"
-]
-
-export type RouteHttpMethod = "GET" | "POST" | "PUT" | "PATCH" | "DELETE" | "OPTIONS"
-
-export interface DeclaredRouteSpec {
-  readonly method: RouteHttpMethod
-  readonly path: HttpRouter.PathInput
-  readonly authScope: RouteAuthScope
-  readonly summary: string
+export {
+  addDeclaredRoute,
+  declareRoute,
+  isValidRouteAuthScope,
+  ROUTE_AUTH_SCOPES,
+  validateDeclaredRouteSpecs,
+  type DeclaredRouteHandler,
+  type DeclaredRouteSpec,
+  type RouteAuthScope,
+  type RouteHttpMethod
 }
-
-export const isValidRouteAuthScope = (value: string): value is RouteAuthScope =>
-  ROUTE_AUTH_SCOPES.includes(value as RouteAuthScope)
-
-export type DeclaredRouteHandler<E, R> =
-  | HttpServerResponse.HttpServerResponse
-  | Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>
-  | ((
-      request: HttpServerRequest.HttpServerRequest
-    ) => Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>)
-
-export const declareRoute = <E = never, R = never>(
-  spec: DeclaredRouteSpec,
-  handler: DeclaredRouteHandler<E, R>
-) => HttpRouter.route(spec.method, spec.path, handler)
-
-export const addDeclaredRoute = <E = never, R = never>(
-  router: HttpRouter.HttpRouter,
-  spec: DeclaredRouteSpec,
-  handler: DeclaredRouteHandler<E, R>
-) => router.add(spec.method, spec.path, handler)
 
 /**
  * Registered static authorization policy for mobile push & Live Activity routes
@@ -1224,165 +1208,30 @@ export const COMPANY_ALIGNMENT_LORA_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec
  * (`src/server/routes/meshRoutes.ts`, #14625).
  */
 export const MESH_ROUTE_AUTH_SPECS = {
-  overview: {
-    method: "GET",
-    path: "/api/mesh/overview",
-    authScope: "public",
-    summary:
-      "Public Model Mesh aggregate network summary enriched with authenticated account state when signed in"
-  },
-  earnStatus: {
-    method: "GET",
-    path: "/api/mesh/earn/status",
-    authScope: "authenticated",
-    summary:
-      "Fetch Model Mesh Earn preferences, NIP-XP status, paired Desktop host posture, and unified activity feed"
-  },
-  updateEarnPreferences: {
-    method: "POST",
-    path: "/api/mesh/earn/preferences",
-    authScope: "authenticated",
-    summary:
-      "Persist Model Mesh Earn Mode toggle and 5 workload class flags and dispatch non-blocking sync to online paired hosts"
-  },
-  topology: {
-    method: "GET",
-    path: "/api/mesh/topology",
-    authScope: "authenticated",
-    summary:
-      "Project live paired Desktop hosts, hosted OpenAgents Pylons, and PirateFace swarm telemetry into SplineGraph topology"
-  },
-  listForgeJobs: {
-    method: "GET",
-    path: "/api/mesh/forge/jobs",
-    authScope: "authenticated",
-    summary: "List account-owned Model Mesh Forge jobs with optional status filter"
-  },
-  createForgeJob: {
-    method: "POST",
-    path: "/api/mesh/forge/jobs",
-    authScope: "authenticated",
-    summary:
-      "Validate and persist a Surgical LoRA or JSONL fine-tune Forge job wired to BehavioralSurgeryMarketplaceService"
-  },
-  getForgeJob: {
-    method: "GET",
-    path: "/api/mesh/forge/jobs/:id",
-    authScope: "authenticated",
-    summary: "Inspect a single account-owned Model Mesh Forge job and its stage event rail"
-  },
-  listApiKeys: {
-    method: "GET",
-    path: "/api/mesh/api-keys",
-    authScope: "authenticated",
-    summary: "List non-secret metadata for account-owned oa_live_ Model Mesh API keys"
-  },
-  createApiKey: {
-    method: "POST",
-    path: "/api/mesh/api-keys",
-    authScope: "authenticated",
-    summary:
-      "Mint a new oa_live_ Model Mesh API key (returning plaintext secret once; supports atomic rotateKeyId)"
-  },
-  updateApiKey: {
-    method: "PATCH",
-    path: "/api/mesh/api-keys/:id",
-    authScope: "authenticated",
-    summary: "Update label or minTier privacy floor on an active Model Mesh API key"
-  },
-  revokeApiKey: {
-    method: "DELETE",
-    path: "/api/mesh/api-keys/:id",
-    authScope: "authenticated",
-    summary: "Immediately revoke a Model Mesh API key so future bearer requests fail closed with 401"
-  },
-  piratefacePyramid: {
-    method: "GET",
-    path: "/api/mesh/pirateface/pyramid",
-    authScope: "public",
-    summary:
-      "Passkey-free 60s SWR-cached PirateFace BEP 52 swarm pyramid graph with strict IP/passkey redaction and offline fallback"
-  },
-  piratefaceSearch: {
-    method: "GET",
-    path: "/api/mesh/pirateface/search",
-    authScope: "public",
-    summary:
-      "Passkey-free 60s SWR-cached PirateFace open-weight model/quant search returning sanitized BEP 52 btmh roots and seeder counts"
-  },
-  piratefaceBySha256: {
-    method: "POST",
-    path: "/api/mesh/pirateface/by-sha256",
-    authScope: "public",
-    summary:
-      "Passkey-free bounded (<= 32 hashes) SHA-256 to BEP 52 piecesRoot and seeder count lookup for /models/:slug and Forge"
-  },
-  piratefaceBySha256Query: {
-    method: "GET",
-    path: "/api/mesh/pirateface/by-sha256",
-    authScope: "public",
-    summary:
-      "Passkey-free 60s SWR-cached single-hash GET alias (?sha256=...) returning BEP 52 btmh and live seeder count for /swarm and /models/:slug"
-  },
-  remoteSwarmControl: {
-    method: "POST",
-    path: "/api/mesh/swarm/control",
-    authScope: "authenticated",
-    summary:
-      "Dispatch authenticated remote Seed, Pause, or Resume commands to an owned paired Desktop host over DesktopHostHub"
-  },
-  publishForgeJob: {
-    method: "POST",
-    path: "/api/mesh/forge/jobs/:id/publish",
-    authScope: "authenticated",
-    summary:
-      "Publish a completed account-owned Forge LoRA adapter to PirateFace BEP 52 with deterministic btmh and #1216 .psig manifest"
-  },
-  fundRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/fund",
-    authScope: "authenticated",
-    summary:
-      "Authorize an account-scoped USD-micros budget grant for W4 Tassadar rollout settlement (fail-closed SEC-01)"
-  },
-  leaseRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/lease",
-    authScope: "authenticated",
-    summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon"
-  },
-  validateRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/validate",
-    authScope: "authenticated",
-    summary:
-      "Record an authenticated second-party validator principal's BIP-340 Schnorr attestation (kind 31934) for a leased rollout batch (SEC-02)"
-  },
-  submitRollout: {
-    method: "POST",
-    path: "/api/mesh/v1/rollouts/submit",
-    authScope: "authenticated",
-    summary:
-      "Verify a G=4..8 W4 Tassadar rollout bundle with BIP-340 validator attestation, pack BEP 52 shard, and settle NIP-XP + USD credits"
-  },
-  announcePylon: {
-    method: "POST",
-    path: "/api/mesh/v1/pylons/announce",
-    authScope: "authenticated",
-    summary: "Register or refresh an authenticated PLANE_3 Pylon candidate or signed kind 30200 NIP-PYLON beacon"
-  },
-  removePylon: {
-    method: "DELETE",
-    path: "/api/mesh/v1/pylons/:id",
-    authScope: "authenticated",
-    summary: "Remove an owner-authenticated PLANE_3 Pylon candidate and its cached prefix affinity hints"
-  },
-  recordCacheAffinity: {
-    method: "POST",
-    path: "/api/mesh/v1/pylons/cache-affinity",
-    authScope: "authenticated",
-    summary: "Admit a signed monotonic KV prefix cache-affinity hint for sticky PLANE_3 Pylon routing"
-  }
+  overview: { method: "GET", path: "/api/mesh/overview", authScope: "public", summary: "Public Model Mesh aggregate network summary enriched with authenticated account state when signed in" },
+  earnStatus: { method: "GET", path: "/api/mesh/earn/status", authScope: "authenticated", summary: "Fetch Model Mesh Earn preferences, NIP-XP status, paired Desktop host posture, and unified activity feed" },
+  updateEarnPreferences: { method: "POST", path: "/api/mesh/earn/preferences", authScope: "authenticated", summary: "Persist Model Mesh Earn Mode toggle and 5 workload class flags and dispatch non-blocking sync to online paired hosts" },
+  topology: { method: "GET", path: "/api/mesh/topology", authScope: "authenticated", summary: "Project live paired Desktop hosts, hosted OpenAgents Pylons, and PirateFace swarm telemetry into SplineGraph topology" },
+  listForgeJobs: { method: "GET", path: "/api/mesh/forge/jobs", authScope: "authenticated", summary: "List account-owned Model Mesh Forge jobs with optional status filter" },
+  createForgeJob: { method: "POST", path: "/api/mesh/forge/jobs", authScope: "authenticated", summary: "Validate and persist a Surgical LoRA or JSONL fine-tune Forge job wired to BehavioralSurgeryMarketplaceService" },
+  getForgeJob: { method: "GET", path: "/api/mesh/forge/jobs/:id", authScope: "authenticated", summary: "Inspect a single account-owned Model Mesh Forge job and its stage event rail" },
+  listApiKeys: { method: "GET", path: "/api/mesh/api-keys", authScope: "authenticated", summary: "List non-secret metadata for account-owned oa_live_ Model Mesh API keys" },
+  createApiKey: { method: "POST", path: "/api/mesh/api-keys", authScope: "authenticated", summary: "Mint a new oa_live_ Model Mesh API key (returning plaintext secret once; supports atomic rotateKeyId)" },
+  updateApiKey: { method: "PATCH", path: "/api/mesh/api-keys/:id", authScope: "authenticated", summary: "Update label or minTier privacy floor on an active Model Mesh API key" },
+  revokeApiKey: { method: "DELETE", path: "/api/mesh/api-keys/:id", authScope: "authenticated", summary: "Immediately revoke a Model Mesh API key so future bearer requests fail closed with 401" },
+  piratefacePyramid: { method: "GET", path: "/api/mesh/pirateface/pyramid", authScope: "public", summary: "Passkey-free 60s SWR-cached PirateFace BEP 52 swarm pyramid graph with strict IP/passkey redaction and offline fallback" },
+  piratefaceSearch: { method: "GET", path: "/api/mesh/pirateface/search", authScope: "public", summary: "Passkey-free 60s SWR-cached PirateFace open-weight model/quant search returning sanitized BEP 52 btmh roots and seeder counts" },
+  piratefaceBySha256: { method: "POST", path: "/api/mesh/pirateface/by-sha256", authScope: "public", summary: "Passkey-free bounded (<= 32 hashes) SHA-256 to BEP 52 piecesRoot and seeder count lookup for /models/:slug and Forge" },
+  piratefaceBySha256Query: { method: "GET", path: "/api/mesh/pirateface/by-sha256", authScope: "public", summary: "Passkey-free 60s SWR-cached single-hash GET alias (?sha256=...) returning BEP 52 btmh and live seeder count for /swarm and /models/:slug" },
+  remoteSwarmControl: { method: "POST", path: "/api/mesh/swarm/control", authScope: "authenticated", summary: "Dispatch authenticated remote Seed, Pause, or Resume commands to an owned paired Desktop host over DesktopHostHub" },
+  publishForgeJob: { method: "POST", path: "/api/mesh/forge/jobs/:id/publish", authScope: "authenticated", summary: "Publish a completed account-owned Forge LoRA adapter to PirateFace BEP 52 with deterministic btmh and #1216 .psig manifest" },
+  fundRollout: { method: "POST", path: "/api/mesh/v1/rollouts/fund", authScope: "authenticated", summary: "Authorize an account-scoped USD-micros budget grant for W4 Tassadar rollout settlement (fail-closed SEC-01)" },
+  leaseRollout: { method: "POST", path: "/api/mesh/v1/rollouts/lease", authScope: "authenticated", summary: "Lease a bounded non-repeating W4 Tassadar rollout batch for an idle Pylon" },
+  validateRollout: { method: "POST", path: "/api/mesh/v1/rollouts/validate", authScope: "authenticated", summary: "Record an authenticated second-party validator principal's BIP-340 Schnorr attestation (kind 31934) for a leased rollout batch (SEC-02)" },
+  submitRollout: { method: "POST", path: "/api/mesh/v1/rollouts/submit", authScope: "authenticated", summary: "Verify a G=4..8 W4 Tassadar rollout bundle with BIP-340 validator attestation, pack BEP 52 shard, and settle NIP-XP + USD credits" },
+  announcePylon: { method: "POST", path: "/api/mesh/v1/pylons/announce", authScope: "authenticated", summary: "Register or refresh an authenticated PLANE_3 Pylon candidate or signed kind 30200 NIP-PYLON beacon" },
+  removePylon: { method: "DELETE", path: "/api/mesh/v1/pylons/:id", authScope: "authenticated", summary: "Remove an owner-authenticated PLANE_3 Pylon candidate and its cached prefix affinity hints" },
+  recordCacheAffinity: { method: "POST", path: "/api/mesh/v1/pylons/cache-affinity", authScope: "authenticated", summary: "Admit a signed monotonic KV prefix cache-affinity hint for sticky PLANE_3 Pylon routing" }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
 export const STATUS_ROUTE_AUTH_SPECS = {
@@ -1451,132 +1300,27 @@ export const STATIC_ROUTE_AUTH_POLICY: Readonly<Record<string, RouteAuthScope>> 
  * (`https://openagents.com/api/v1` Discount Inference Gateway — `#14712`, `GW-01..GW-07`).
  */
 export const GATEWAY_V1_ROUTE_AUTH_SPECS = {
-  listModels: {
-    method: "GET",
-    path: "/api/v1/models",
-    authScope: "public",
-    summary: "List live OpenAgents inference models, USD pricing, reference list discounts, ZDR, and Merkle roots"
-  },
-  listPublicModels: {
-    method: "GET",
-    path: "/api/public/models",
-    authScope: "public",
-    summary: "Unauthenticated public model catalog alias with SHA-256 pricing_version"
-  },
-  pricingChanges: {
-    method: "GET",
-    path: "/api/v1/pricing/changes",
-    authScope: "authenticated",
-    summary: "Poll idempotent RFC 3339 pricing change feed for OpenAgents catalog models"
-  },
-  modelSupply: {
-    method: "GET",
-    path: "/api/v1/models/supply",
-    authScope: "authenticated",
-    summary: "Preflight supply count under price ceiling, ZDR, quantization, and prompt-cache filters"
-  },
-  openApiSpec: {
-    method: "GET",
-    path: "/api/v1/openapi.json",
-    authScope: "public",
-    summary: "Serve OpenAPI 3.1 machine-readable specification for https://openagents.com/api/v1"
-  },
-  accountBalance: {
-    method: "GET",
-    path: "/api/v1/account/balance",
-    authScope: "authenticated",
-    summary: "Read prepaid USD balance, available balance, reserved holds, and auto-recharge status"
-  },
-  getAutoRecharge: {
-    method: "GET",
-    path: "/api/v1/account/auto-recharge",
-    authScope: "authenticated",
-    summary: "Read account USD prepaid auto-recharge configuration"
-  },
-  putAutoRecharge: {
-    method: "PUT",
-    path: "/api/v1/account/auto-recharge",
-    authScope: "authenticated",
-    summary: "Configure account USD prepaid auto-recharge threshold and top-up amount"
-  },
-  usageRequests: {
-    method: "GET",
-    path: "/api/v1/usage/requests",
-    authScope: "authenticated",
-    summary: "List cursor-paginated metadata-only settled inference request receipts (zero prompt bodies)"
-  },
-  usageDaily: {
-    method: "GET",
-    path: "/api/v1/usage/daily",
-    authScope: "authenticated",
-    summary: "Read inclusive calendar daily USD spend, savings, and honest cache_hit_pct aggregates"
-  },
-  usageTeamSavings: {
-    method: "GET",
-    path: "/api/v1/usage/team-savings",
-    authScope: "authenticated",
-    summary: "Read cumulative billed vs list USD savings, per-model/key breakdown, and dedicated fleet upsell signal"
-  },
-  listKeyTaskBudgets: {
-    method: "GET",
-    path: "/api/v1/keys/:keyId/task-budgets",
-    authScope: "authenticated",
-    summary: "List per-task USD micro-budgets owned by an API key"
-  },
-  createKeyTaskBudget: {
-    method: "POST",
-    path: "/api/v1/keys/:keyId/task-budgets",
-    authScope: "authenticated",
-    summary: "Create a per-task USD micro-budget for an autonomous agent run"
-  },
-  getKeyTaskBudget: {
-    method: "GET",
-    path: "/api/v1/keys/:keyId/task-budgets/:budgetId",
-    authScope: "authenticated",
-    summary: "Inspect a single per-task USD micro-budget"
-  },
-  patchKeyTaskBudget: {
-    method: "PATCH",
-    path: "/api/v1/keys/:keyId/task-budgets/:budgetId",
-    authScope: "authenticated",
-    summary: "Update label or USD cap of an open per-task budget"
-  },
-  closeKeyTaskBudget: {
-    method: "POST",
-    path: "/api/v1/keys/:keyId/task-budgets/:budgetId/close",
-    authScope: "authenticated",
-    summary: "Close a per-task USD budget to prevent further inference holds"
-  },
-  listExperiments: {
-    method: "GET",
-    path: "/api/v1/experiments",
-    authScope: "authenticated",
-    summary: "List sticky A/B routing experiments and variant quality/savings stats"
-  },
-  createExperiment: {
-    method: "POST",
-    path: "/api/v1/experiments",
-    authScope: "authenticated",
-    summary: "Create a sticky A/B routing experiment (X-OA-Experiment)"
-  },
-  getExperiment: {
-    method: "GET",
-    path: "/api/v1/experiments/:experimentId",
-    authScope: "authenticated",
-    summary: "Inspect one A/B experiment and deterministic pass-rate / spend statistics"
-  },
-  createFeedback: {
-    method: "POST",
-    path: "/api/v1/feedback",
-    authScope: "authenticated",
-    summary: "Score a completed inference request for evidence-gated experiment promotion"
-  },
-  pylonSellerEarnings: {
-    method: "GET",
-    path: "/api/mesh/seller/earnings",
-    authScope: "authenticated",
-    summary: "Read verified Pylon Compute Seller per-settled-token USD earnings ledger"
-  }
+  listModels: { method: "GET", path: "/api/v1/models", authScope: "public", summary: "List live OpenAgents inference models, USD pricing, reference list discounts, ZDR, and Merkle roots" },
+  listPublicModels: { method: "GET", path: "/api/public/models", authScope: "public", summary: "Unauthenticated public model catalog alias with SHA-256 pricing_version" },
+  pricingChanges: { method: "GET", path: "/api/v1/pricing/changes", authScope: "authenticated", summary: "Poll idempotent RFC 3339 pricing change feed for OpenAgents catalog models" },
+  modelSupply: { method: "GET", path: "/api/v1/models/supply", authScope: "authenticated", summary: "Preflight supply count under price ceiling, ZDR, quantization, and prompt-cache filters" },
+  openApiSpec: { method: "GET", path: "/api/v1/openapi.json", authScope: "public", summary: "Serve OpenAPI 3.1 machine-readable specification for https://openagents.com/api/v1" },
+  accountBalance: { method: "GET", path: "/api/v1/account/balance", authScope: "authenticated", summary: "Read prepaid USD balance, available balance, reserved holds, and auto-recharge status" },
+  getAutoRecharge: { method: "GET", path: "/api/v1/account/auto-recharge", authScope: "authenticated", summary: "Read account USD prepaid auto-recharge configuration" },
+  putAutoRecharge: { method: "PUT", path: "/api/v1/account/auto-recharge", authScope: "authenticated", summary: "Configure account USD prepaid auto-recharge threshold and top-up amount" },
+  usageRequests: { method: "GET", path: "/api/v1/usage/requests", authScope: "authenticated", summary: "List cursor-paginated metadata-only settled inference request receipts (zero prompt bodies)" },
+  usageDaily: { method: "GET", path: "/api/v1/usage/daily", authScope: "authenticated", summary: "Read inclusive calendar daily USD spend, savings, and honest cache_hit_pct aggregates" },
+  usageTeamSavings: { method: "GET", path: "/api/v1/usage/team-savings", authScope: "authenticated", summary: "Read cumulative billed vs list USD savings, per-model/key breakdown, and dedicated fleet upsell signal" },
+  listKeyTaskBudgets: { method: "GET", path: "/api/v1/keys/:keyId/task-budgets", authScope: "authenticated", summary: "List per-task USD micro-budgets owned by an API key" },
+  createKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets", authScope: "authenticated", summary: "Create a per-task USD micro-budget for an autonomous agent run" },
+  getKeyTaskBudget: { method: "GET", path: "/api/v1/keys/:keyId/task-budgets/:budgetId", authScope: "authenticated", summary: "Inspect a single per-task USD micro-budget" },
+  patchKeyTaskBudget: { method: "PATCH", path: "/api/v1/keys/:keyId/task-budgets/:budgetId", authScope: "authenticated", summary: "Update label or USD cap of an open per-task budget" },
+  closeKeyTaskBudget: { method: "POST", path: "/api/v1/keys/:keyId/task-budgets/:budgetId/close", authScope: "authenticated", summary: "Close a per-task USD budget to prevent further inference holds" },
+  listExperiments: { method: "GET", path: "/api/v1/experiments", authScope: "authenticated", summary: "List sticky A/B routing experiments and variant quality/savings stats" },
+  createExperiment: { method: "POST", path: "/api/v1/experiments", authScope: "authenticated", summary: "Create a sticky A/B routing experiment (X-OA-Experiment)" },
+  getExperiment: { method: "GET", path: "/api/v1/experiments/:experimentId", authScope: "authenticated", summary: "Inspect one A/B experiment and deterministic pass-rate / spend statistics" },
+  createFeedback: { method: "POST", path: "/api/v1/feedback", authScope: "authenticated", summary: "Score a completed inference request for evidence-gated experiment promotion" },
+  pylonSellerEarnings: { method: "GET", path: "/api/mesh/seller/earnings", authScope: "authenticated", summary: "Read verified Pylon Compute Seller per-settled-token USD earnings ledger" }
 } as const satisfies Record<string, DeclaredRouteSpec>
 
 export const GATEWAY_V1_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.values(
@@ -1587,24 +1331,12 @@ export const GATEWAY_V1_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = Object.v
  * Registered modular route policy groups enforced across `src/server/routes/*.ts`.
  */
 export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
-  "authWorkosRoutes",
-  "githubAuthRoutes",
-  "conversationSyncRoutes",
-  "sessionControlRoutes",
-  "teamsRoutes",
-  "teamDocsRoutes",
-  "projectsRoutes",
-  "interactionsRoutes",
-  "proContextRoutes",
-  "proGovernanceRoutes",
-  "proWorkAndSurfaceRoutes",
-  "platformV1CoreRoutes",
-  "platformV1ManagedRoutes",
-  "slackAgentRoutes",
-  "slackAgentWavesRoutes",
-  "projectAutomationRoutes",
-  "desktopHostRoutes",
-  "memoryChatInternalRoutes",
+  "authWorkosRoutes", "githubAuthRoutes", "conversationSyncRoutes",
+  "sessionControlRoutes", "teamsRoutes", "teamDocsRoutes",
+  "projectsRoutes", "interactionsRoutes", "proContextRoutes",
+  "proGovernanceRoutes", "proWorkAndSurfaceRoutes", "platformV1CoreRoutes",
+  "platformV1ManagedRoutes", "slackAgentRoutes", "slackAgentWavesRoutes",
+  "projectAutomationRoutes", "desktopHostRoutes", "memoryChatInternalRoutes",
   "traceRoutes", "providerAccountRoutes", "providerExecutionRoutes",
   "workspaceProxyRoutes", "previewRoutes", "workbenchRoutes",
   "mobilePushRoutes", "composerRoutes", "workflowRoutes",
@@ -1622,22 +1354,3 @@ export const REGISTERED_ROUTE_MODULES: ReadonlyArray<string> = [
   "sarahEp289Routes", "sarahPrivateRoutes", "voiceClusterRoutes",
   "embeddingsRoutes", "gatewayV1Routes"
 ]
-
-/**
- * Validates that every declared route spec in a modular route table specifies
- * an explicit, recognized `RouteAuthScope` and a non-empty summary.
- */
-export const validateDeclaredRouteSpecs = (
-  specs: ReadonlyArray<DeclaredRouteSpec>
-): ReadonlyArray<string> => {
-  const issues: Array<string> = []
-  for (const spec of specs) {
-    if (!isValidRouteAuthScope(spec.authScope)) {
-      issues.push(`${spec.method} ${spec.path}: invalid authScope "${String(spec.authScope)}"`)
-    }
-    if (spec.summary.trim().length === 0) {
-      issues.push(`${spec.method} ${spec.path}: missing route summary`)
-    }
-  }
-  return issues
-}

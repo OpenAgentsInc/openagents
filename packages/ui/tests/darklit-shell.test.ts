@@ -48,7 +48,8 @@ describe("Sidebar (#14431, COMPONENT-LIBRARY §4.19)", () => {
     )
     // No group, count, badge, timestamp or divider.
     expect(html).not.toMatch(/sidebar-group|oa-badge|sidebar-row-meta/)
-    expect(html.match(/data-dividers="false"/g)).toHaveLength(2)
+    expect(html.match(/data-dividers="false"/g)).toHaveLength(1)
+    expect(html).not.toContain('data-dividers="true"')
     expect(html).toContain('data-testid="sb-amount"')
   })
 
@@ -159,6 +160,43 @@ describe("Sidebar (#14431, COMPONENT-LIBRARY §4.19)", () => {
     expect(html).toContain("General Chat")
     expect(html).not.toContain(">Settings<")
     expect(html).not.toContain(">Credits<")
+  })
+
+  it("emits deterministic row action data-testids for pin, snooze, settle, and restore", async () => {
+    const html = await renderView((h) =>
+      Sidebar(h, {
+        label: "Threads",
+        testId: "act-sb",
+        onNew: noop,
+        threads: [
+          {
+            key: "work-1",
+            title: "Active chat",
+            shelf: "working",
+            onSelect: noop,
+            onTogglePin: noop,
+            onToggleSnooze: noop,
+            onToggleSettle: noop
+          },
+          {
+            key: "done-2",
+            title: "Settled chat",
+            shelf: "settled",
+            onSelect: noop,
+            onTogglePin: noop,
+            onToggleSnooze: noop,
+            onToggleSettle: noop
+          }
+        ],
+        profile: SidebarProfileRow(h, { onSelect: noop })
+      })
+    )
+    expect(html).toContain('data-testid="sidebar-row-pin-work-1"')
+    expect(html).toContain('data-testid="sidebar-row-snooze-work-1"')
+    expect(html).toContain('data-testid="sidebar-row-settle-work-1"')
+    expect(html).toContain('data-testid="sidebar-row-pin-done-2"')
+    expect(html).toContain('data-testid="sidebar-row-restore-done-2"')
+    expect(html).not.toContain('data-testid="sidebar-row-snooze-done-2"')
   })
 })
 

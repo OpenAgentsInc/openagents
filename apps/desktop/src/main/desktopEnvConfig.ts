@@ -77,16 +77,20 @@ const toEnvRecord = (env: Readonly<Record<string, string | undefined>>): Record<
   return out
 }
 
+const DEFAULT_DESKTOP_ENV: NodeJS.ProcessEnv = process.env
+
+export const runDesktopConfigSync = <A>(effect: Effect.Effect<A>): A => Effect.runSync(effect)
+
 export const loadDesktopMainEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = DEFAULT_DESKTOP_ENV
 ): Effect.Effect<DesktopMainEnvConfig> =>
   desktopMainEnvConfig
     .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
     .pipe(Effect.orDie)
 
 export const loadDesktopMainEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): DesktopMainEnvConfig => Effect.runSync(loadDesktopMainEnvConfigEffect(env))
+  env: Readonly<Record<string, string | undefined>> = DEFAULT_DESKTOP_ENV
+): DesktopMainEnvConfig => runDesktopConfigSync(loadDesktopMainEnvConfigEffect(env))
 
 // ---------------------------------------------------------------------------
 // Qwen4 Local Sidecar Env Config (#14544)
@@ -125,15 +129,15 @@ export const qwen4LocalEnvConfig: Config.Config<Qwen4LocalEnvConfig> = Config.al
 })
 
 export const loadQwen4LocalEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = DEFAULT_DESKTOP_ENV
 ): Effect.Effect<Qwen4LocalEnvConfig> =>
   qwen4LocalEnvConfig
     .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
     .pipe(Effect.orDie)
 
 export const loadQwen4LocalEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): Qwen4LocalEnvConfig => Effect.runSync(loadQwen4LocalEnvConfigEffect(env))
+  env: Readonly<Record<string, string | undefined>> = DEFAULT_DESKTOP_ENV
+): Qwen4LocalEnvConfig => runDesktopConfigSync(loadQwen4LocalEnvConfigEffect(env))
 
 // ---------------------------------------------------------------------------
 // Desktop Window Scheme Env Config (#14544)
@@ -158,14 +162,16 @@ export const desktopWindowSchemeEnvConfig: Config.Config<DesktopWindowSchemeEnvC
 })
 
 export const loadDesktopWindowSchemeEnvConfigEffect = (
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = DEFAULT_DESKTOP_ENV
 ): Effect.Effect<DesktopWindowSchemeEnvConfig> =>
   desktopWindowSchemeEnvConfig
     .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
     .pipe(Effect.orDie)
 
 export const loadDesktopWindowSchemeEnvConfig = (
-  env: Readonly<Record<string, string | undefined>> = process.env
-): DesktopWindowSchemeEnvConfig => Effect.runSync(loadDesktopWindowSchemeEnvConfigEffect(env))
+  env: Readonly<Record<string, string | undefined>> = DEFAULT_DESKTOP_ENV
+): DesktopWindowSchemeEnvConfig => runDesktopConfigSync(loadDesktopWindowSchemeEnvConfigEffect(env))
 
-export const getDesktopProcessEnv = (env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv => env
+export const getDesktopProcessEnv = (
+  env: NodeJS.ProcessEnv = DEFAULT_DESKTOP_ENV
+): NodeJS.ProcessEnv => env

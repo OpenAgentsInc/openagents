@@ -238,8 +238,8 @@ describe("Diagnostics UI, SecretRequestCard & PushHooksApprovalDetails (@effect/
           )
         )
         expect(ssrRes.html).not.toContain('data-testid="not-found"')
-        expect(ssrRes.html).not.toContain('data-testid="settings-page"')
-        expect(ssrRes.html).toContain("workspace-sidebar")
+        expect(ssrRes.html).toContain('data-testid="settings-page"')
+        expect(ssrRes.html).toContain("Diagnostics")
       })
   )
 

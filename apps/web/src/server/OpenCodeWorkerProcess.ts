@@ -15,7 +15,9 @@ import type {
 } from "@openagentsinc/agent"
 import type { WorkerAuthStatus } from "@openagentsinc/shared/api.ts"
 import type { TaskWireOptions, WorkerEvent } from "@openagentsinc/shared/wire.ts"
+import { serverFetchCompat } from "./http/effectHttp.ts"
 import { WorkerProcessError, type OaWorkerHandle } from "./OaWorkerProcess.ts"
+import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 
 export interface SpawnOpenCodeWorkerOptions {
   readonly cwd: string
@@ -28,8 +30,9 @@ export interface SpawnOpenCodeWorkerOptions {
 export const resolveCloudAuthHeader = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): string | null => {
+  const hostEnv = buildChildProcessEnv()
   const env = (key: string): string =>
-    (extraEnv?.[key] ?? process.env[key] ?? "").trim()
+    (extraEnv?.[key] ?? hostEnv[key] ?? "").trim()
 
   const explicit = env("OA_CLOUD_AUTH_HEADER")
   if (explicit.length > 0) return explicit
@@ -45,8 +48,9 @@ export const resolveCloudAuthHeader = (
 export const resolveCloudApiOrigin = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): string => {
+  const hostEnv = buildChildProcessEnv()
   const env = (key: string): string =>
-    (extraEnv?.[key] ?? process.env[key] ?? "").trim()
+    (extraEnv?.[key] ?? hostEnv[key] ?? "").trim()
   return (
     env("OA_CLOUD_ORIGIN") ||
     env("OPENAGENTS_API_ORIGIN") ||
@@ -58,8 +62,9 @@ export const resolveCloudApiOrigin = (
 export const resolveCloudInferenceUrl = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): string | undefined => {
+  const hostEnv = buildChildProcessEnv()
   const env = (key: string): string =>
-    (extraEnv?.[key] ?? process.env[key] ?? "").trim()
+    (extraEnv?.[key] ?? hostEnv[key] ?? "").trim()
   const baseUrl = env("OA_AGENT_BASE_URL")
   if (baseUrl.length > 0) {
     return baseUrl.endsWith("/chat/completions") || baseUrl.endsWith("/api/v1/inference")
@@ -74,10 +79,11 @@ export const probeOpenCodeAuth = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): Effect.Effect<WorkerAuthStatus> =>
   Effect.sync(() => {
+    const hostEnv = buildChildProcessEnv()
     const header = resolveCloudAuthHeader(extraEnv)
     const hasVertex =
-      Boolean((process.env["OA_VERTEX_SERVICE_ACCOUNT_JSON"] ?? "").trim()) ||
-      Boolean((process.env["GOOGLE_APPLICATION_CREDENTIALS"] ?? "").trim())
+      Boolean((hostEnv["OA_VERTEX_SERVICE_ACCOUNT_JSON"] ?? "").trim()) ||
+      Boolean((hostEnv["GOOGLE_APPLICATION_CREDENTIALS"] ?? "").trim())
     const ready = header !== null || hasVertex
     return {
       binary: "@opencode/sdk@2.4.3",
@@ -127,8 +133,9 @@ export const mapEngineEventToWorkerEvent = (ev: OpenAgentsEngineEvent): WorkerEv
 const resolveAgentQBaseUrls = (
   extraEnv?: Readonly<Record<string, string | undefined>>
 ): ReadonlyArray<string> => {
+  const hostEnv = buildChildProcessEnv()
   const env = (key: string): string =>
-    (extraEnv?.[key] ?? process.env[key] ?? "").trim()
+    (extraEnv?.[key] ?? hostEnv[key] ?? "").trim()
   const explicit = env("OPENAGENTS_AGENT_Q_BASE_URL") || env("OA_QWEN4_BASE_URL")
   if (explicit.length > 0) {
     return [explicit.replace(/\/+$/, "")]
@@ -137,15 +144,14 @@ const resolveAgentQBaseUrls = (
 }
 
 const probeLocalQwen4Endpoint = async (baseUrl: string): Promise<boolean> => {
-  const ctrl = new AbortController()
-  const timer = setTimeout(() => ctrl.abort(), 1200)
   try {
-    const res = await fetch(`${baseUrl}/models`, { method: "GET", signal: ctrl.signal })
+    const res = await serverFetchCompat(`${baseUrl}/models`, {
+      method: "GET",
+      signal: AbortSignal.timeout(1200)
+    })
     return res.ok
   } catch {
     return false
-  } finally {
-    clearTimeout(timer)
   }
 }
 
@@ -177,9 +183,10 @@ export const spawnOpenCodeWorker = (
         )
     })
 
+    const hostEnv = buildChildProcessEnv()
     const requestedAgentQMode = (
       opts.extraEnv?.["OPENAGENTS_AGENT_Q_MODE"] ??
-      process.env["OPENAGENTS_AGENT_Q_MODE"] ??
+      hostEnv["OPENAGENTS_AGENT_Q_MODE"] ??
       ""
     )
       .trim()

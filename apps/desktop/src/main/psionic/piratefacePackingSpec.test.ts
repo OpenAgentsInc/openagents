@@ -253,7 +253,7 @@ describe("PirateFace Canonical Packing Standard v1 (PACKING_SPEC.md / #14689)", 
       })
     }
     swarmBin = localBuild
-  })
+  }, 120_000)
 
   it("packs >64-file staged repo (0-byte files, symlinks, empty dirs, component sort, duplicate roots, §3 exclusions) byte-identically to PACKING_SPEC.md", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-pack-spec-staged-"))

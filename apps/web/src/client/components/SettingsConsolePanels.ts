@@ -52,8 +52,8 @@ const readTopUpNoticeFromWindow = (): string | null => {
   try {
     const params = new URLSearchParams(window.location.search)
     const status = params.get("topup")
-    if (status === "success") return "Credits added to your balance."
-    if (status === "cancelled") return "Checkout cancelled."
+    if (status === "success") return "Credits added."
+    if (status === "cancelled") return "Cancelled."
     return null
   } catch (err) {
     void err
@@ -271,7 +271,7 @@ export const SettingsConsolePanel = Html.component({
         autoRechargeBusy: false,
         autoRechargeOpen: ok ? false : $.model.autoRechargeOpen,
         error,
-        notice: ok ? "Auto-recharge saved." : null,
+        notice: ok ? "Saved." : null,
         profile:
           $.model.profile !== null
             ? {
@@ -295,7 +295,7 @@ export const SettingsConsolePanel = Html.component({
         newKeyName: ok ? "" : $.model.newKeyName,
         newlyMintedKey:
           ok && key !== null && secret !== null ? { label: key.label, secret } : $.model.newlyMintedKey,
-        notice: ok ? "API key created." : null,
+        notice: ok ? "Key created." : null,
         error,
         refreshTick: ok ? $.model.refreshTick + 1 : $.model.refreshTick
       }),
@@ -395,7 +395,7 @@ export const SettingsConsolePanel = Html.component({
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ billingEmail: email.length > 0 ? email : null }),
-          successNotice: "Billing email saved."
+          successNotice: "Email saved."
         })
       )
     },
@@ -430,7 +430,7 @@ export const SettingsConsolePanel = Html.component({
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ billingAddress }),
-          successNotice: "Billing address saved."
+          successNotice: "Address saved."
         })
       )
     },
@@ -609,14 +609,14 @@ export const SettingsConsolePanel = Html.component({
     SavedBudget: ($) => {
       const parsed = Number($.model.budgetDraftUsd.trim())
       if (!Number.isFinite(parsed) || parsed <= 0) {
-        return $.evolve({ error: "Enter a positive USD cap." })
+        return $.evolve({ error: "Invalid USD cap." })
       }
       const micros = Math.round(parsed * 1_000_000)
       return $.evolve({ savingBudget: true, error: null, notice: null }).run(
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ monthlyBudgetUsdMicros: micros }),
-          successNotice: "Spend cap saved."
+          successNotice: "Cap saved."
         })
       )
     },
@@ -625,7 +625,7 @@ export const SettingsConsolePanel = Html.component({
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ monthlyBudgetUsdMicros: null }),
-          successNotice: "Spend cap removed."
+          successNotice: "Cap removed."
         })
       ),
 
@@ -634,7 +634,7 @@ export const SettingsConsolePanel = Html.component({
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ zdrPreferred: enabled }),
-          successNotice: "Privacy preference saved."
+          successNotice: "Saved."
         })
       ),
     ChangedEncryptionTier: ($, { tier }) =>
@@ -642,7 +642,7 @@ export const SettingsConsolePanel = Html.component({
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ encryptionTier: tier }),
-          successNotice: "Encryption tier saved."
+          successNotice: "Saved."
         })
       ),
     ChangedOfflineSync: ($, { pref }) =>
@@ -650,7 +650,7 @@ export const SettingsConsolePanel = Html.component({
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ offlineSyncPreference: pref }),
-          successNotice: "Sync preference saved."
+          successNotice: "Saved."
         })
       ),
     ChangedPromptCache: ($, { mode }) =>
@@ -658,7 +658,7 @@ export const SettingsConsolePanel = Html.component({
         PatchBillingProfileCmd.make({
           teamId: $.props.activeTeamId,
           bodyJson: JSON.stringify({ promptCacheMode: mode }),
-          successNotice: "Prompt cache saved."
+          successNotice: "Saved."
         })
       )
   },

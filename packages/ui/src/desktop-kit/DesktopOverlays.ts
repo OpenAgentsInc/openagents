@@ -42,10 +42,9 @@ export const DesktopQuickEntry = <Msg>(
             .on("click", () => options.onToggleMode())
             .children(
               Icon(h, { name: options.mode === "code" ? "code" : "message-square", size: 14 }),
-              h.span(options.mode === "code" ? "Code mode" : "Chat mode")
+              h.span(options.mode === "code" ? "Code" : "Chat")
             )
-        ),
-        h.span.class("text-xs opacity-65").children("Tab switches mode")
+        )
       ),
       primitiveInput(h)
         .class("dk-input-bare")
@@ -162,8 +161,8 @@ export const DesktopCommandPalette = <Msg>(
         query: options.query,
         value: activeValue,
         label: "Command palette",
-        placeholder: "Search commands or threads",
-        emptyText: `No matching commands for "${options.query}"`,
+        placeholder: "Search…",
+        emptyText: "No matches",
         shortcutHint: "⌘K",
         testId: "dk-palette",
         onQueryChange: options.onQueryChange,
@@ -255,7 +254,7 @@ export const DesktopFindBar = <Msg>(
         .class("dk-input-bare min-w-[160px] flex-1 text-xs")
         .attrs({
           type: "text",
-          placeholder: "Find in conversation...",
+          placeholder: "Find…",
           "aria-label": "Find in conversation",
           "data-testid": "dk-find-input"
         })
@@ -375,7 +374,7 @@ export const DesktopApprovalDock = <Msg>(
                 size: "sm",
                 testId: "dk-approve-session",
                 onClick: () => options.onDecide("session"),
-                children: "Allow for session"
+                children: "Allow session"
               })
             )
           : h.div
@@ -387,10 +386,10 @@ export const DesktopApprovalDock = <Msg>(
                   .class(options.decision === "denied" ? "dk-badge dk-badge--danger" : "dk-badge dk-badge--success")
                   .children(
                     options.decision === "denied"
-                      ? "Denied by user"
+                      ? "Denied"
                       : options.decision === "once"
                         ? "Allowed once"
-                        : "Allowed for this session"
+                        : "Allowed"
                   ),
                 DesktopButton(h, {
                   variant: "ghost",
@@ -408,9 +407,9 @@ export const DesktopApprovalDock = <Msg>(
       h.header.class("dk-dock-card-head").children(
         h.div.class("flex items-center gap-2").children(
           Icon(h, { name: "sparkles", size: 16 }),
-          h.span.class("text-xs font-semibold").children("Clarification Needed")
+          h.span.class("text-xs font-semibold").children("Question")
         ),
-        h.span.class("dk-badge").children("Single choice")
+        h.span.class("dk-badge").children("1 choice")
       ),
       h.div.class("p-3.5 flex flex-col gap-2.5").children(
         h.div.class("text-xs font-medium").children(options.questionTitle),

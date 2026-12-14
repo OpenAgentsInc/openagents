@@ -299,11 +299,11 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
-          yield* play.expect(Locator.testId("workspace-sidebar-loading")).toExist()
-          yield* play.expect(Locator.testId("workspace-sidebar-empty")).toBeAbsent()
+          yield* play.expect(Locator.testId("chat-workspace-dashboard")).toExist()
+          yield* play.expect(Locator.text("No sessions yet")).toBeAbsent()
         }).pipe(Effect.provide(unconfirmedLayer))
 
-        // 2. Pending Convex stream shows spinner until confirmed empty arrives
+        // 2. Pending Convex stream keeps sidebar quiet without flashing "No sessions yet"
         const pendingLayer = Layer.mergeAll(
           Router.memory({ routes: AppRoute, url: "/chat/cnv_loading_check" }),
           TestHost.layer(),
@@ -324,13 +324,13 @@ describe("Universal Introspection Sidebar Sections (#14180)", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.expect(Locator.testId("workspace-sidebar-loading")).toExist()
-          yield* play.expect(Locator.testId("workspace-sidebar-empty")).toBeAbsent()
+          yield* play.expect(Locator.testId("chat-sidebar-inbox")).toBeAbsent()
+          yield* play.expect(Locator.text("No sessions yet")).toBeAbsent()
 
-          // After Convex confirms 0 sessions, spinner disappears and empty state appears
+          // After Convex confirms 0 sessions, sidebar stays clean with no empty-state clutter
           yield* TestClock.adjust("500 millis")
-          yield* play.expect(Locator.testId("workspace-sidebar-loading")).toBeAbsent()
-          yield* play.expect(Locator.testId("workspace-sidebar-empty")).toExist()
+          yield* play.expect(Locator.testId("chat-sidebar-inbox")).toBeAbsent()
+          yield* play.expect(Locator.text("No sessions yet")).toBeAbsent()
         }).pipe(Effect.provide(pendingLayer))
       })
   )

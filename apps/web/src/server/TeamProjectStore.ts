@@ -1,23 +1,13 @@
 import { randomUUID } from "node:crypto"
-import { Data, Context, Effect, Layer } from "effect"
+import { Context, Effect, Layer } from "effect"
 import { isRepoSlugValid } from "@openagentsinc/shared/cloud-wire.ts"
 import type { EnvironmentRepo } from "@openagentsinc/shared/environments.ts"
 import {
   canManageTeamRole,
   canWriteTeamRole,
-  type CreateTeamRequest,
-  type EffortLevel,
-  type InviteTeamMemberRequest,
   type InviteTeamMemberResponse,
-  type PatchProjectRequest,
-  type ProjectDefaultExecutionTarget,
-  type ProjectDependency,
-  type ProjectHarnessSetting,
-  type ProjectIssueQuery,
   type ProjectRecord,
-  type ProjectVisibility,
   type PublicLink,
-  type PublicProjectMilestone,
   type TeamDetails,
   type TeamInvitationSummary,
   type TeamMemberSummary,
@@ -28,333 +18,41 @@ import {
   type TeamStatus,
   type TeamSummary,
   type TeamVisibility,
-  type UpdateTeamRequest,
   type UpsertProjectRequest
 } from "@openagentsinc/shared/teams-projects.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
   type ConvexAdminClientConfig,
-  type ConvexAdminError,
   resolveConvexAdminEnv
 } from "./ConvexAdminClient.ts"
+import {
+  clampFixIterations,
+  clampUsd,
+  clampWallClockMs,
+  INVITATION_TTL_MS,
+  isValidEmail,
+  mapConvexError,
+  mapConvexProjectDoc,
+  normalizeEmail,
+  normalizeGlobs,
+  slugify,
+  TeamProjectStoreError,
+  type ActorIdentity,
+  type ConvexProjectDoc,
+  type PublicProjectProjection,
+  type PublicTeamProjection,
+  type TeamProjectStoreApi
+} from "./lib/teamProjectStoreTypes.ts"
 
-const normalizeGlobs = (globs: ReadonlyArray<string>): Array<string> =>
-  globs.map((g) => g.trim()).filter((g) => g.length > 0)
-const clampFixIterations = (v: number): number =>
-  Math.max(0, Math.min(20, Math.floor(v)))
-const clampWallClockMs = (v: number): number =>
-  Math.max(1, Math.min(7 * 24 * 60 * 60 * 1000, Math.floor(v)))
-const clampUsd = (v: number): number =>
-  Math.max(0, Math.min(100_000, v))
-
-const INVITATION_TTL_MS = 7 * 24 * 60 * 60 * 1000
-
-export class TeamProjectStoreError extends Data.TaggedError("TeamProjectStoreError")<{
-  readonly status: number
-  readonly message: string
-}> {
-  constructor(message: string, status = 500) {
-    super({ message, status })
-  }
-}
-
-export interface ActorIdentity {
-  readonly email?: string | undefined
-  readonly displayName?: string | undefined
-}
-
-export interface PublicTeamProjection {
-  readonly id: string
-  readonly slug: string
-  readonly name: string
-  readonly description: string
-  readonly publicDescription: string
-  readonly publicLinks: ReadonlyArray<PublicLink>
-  readonly publicProjectCount: number
-  readonly createdAtMs: number
-  readonly updatedAtMs: number
-}
-
-export interface PublicProjectProjection {
-  readonly id: string
-  readonly teamId: string
-  readonly teamSlug: string
-  readonly teamName: string
-  readonly parentProjectId: string | null
-  readonly name: string
-  readonly slug: string
-  readonly icon?: string | undefined
-  readonly description: string
-  readonly publicSummary: string
-  readonly goal: string
-  readonly githubRepo: string
-  readonly repos: ReadonlyArray<EnvironmentRepo>
-  readonly trackedPaths: ReadonlyArray<string>
-  readonly license: string
-  readonly issueQuery?: ProjectIssueQuery | undefined
-  readonly dependencies: ReadonlyArray<ProjectDependency>
-  readonly publicMilestones: ReadonlyArray<PublicProjectMilestone>
-  readonly memoryDoc: string
-  readonly updatedAtMs: number
-  readonly createdAtMs: number
-}
-
-export interface TeamProjectStoreApi {
-  readonly mode: "convex" | "memory"
-  readonly listTeams: (
-    accountId: string,
-    email?: string | undefined
-  ) => Effect.Effect<TeamsListResponse, TeamProjectStoreError>
-  readonly getTeam: (
-    accountId: string,
-    teamId: string
-  ) => Effect.Effect<TeamDetails | null, TeamProjectStoreError>
-  readonly createTeam: (
-    accountId: string,
-    req: CreateTeamRequest,
-    actor?: ActorIdentity
-  ) => Effect.Effect<TeamSummary, TeamProjectStoreError>
-  readonly updateTeam: (
-    accountId: string,
-    teamId: string,
-    req: UpdateTeamRequest
-  ) => Effect.Effect<TeamSummary, TeamProjectStoreError>
-  readonly inviteMember: (
-    accountId: string,
-    teamId: string,
-    req: InviteTeamMemberRequest,
-    resolvedTarget?: {
-      readonly accountId: string
-      readonly displayName?: string | undefined
-    }
-  ) => Effect.Effect<InviteTeamMemberResponse, TeamProjectStoreError>
-  readonly acceptInvitation: (
-    accountId: string,
-    inviteId: string,
-    actor?: ActorIdentity
-  ) => Effect.Effect<TeamSummary, TeamProjectStoreError>
-  readonly revokeInvitation: (
-    accountId: string,
-    inviteId: string
-  ) => Effect.Effect<boolean, TeamProjectStoreError>
-  readonly updateMemberRole: (
-    accountId: string,
-    teamId: string,
-    memberAccountId: string,
-    role: TeamRole
-  ) => Effect.Effect<TeamMemberSummary, TeamProjectStoreError>
-  readonly removeMember: (
-    accountId: string,
-    teamId: string,
-    memberAccountId: string
-  ) => Effect.Effect<boolean, TeamProjectStoreError>
-  readonly listProjects: (
-    accountId: string,
-    opts?: {
-      readonly teamId?: string | undefined
-      readonly includeArchived?: boolean | undefined
-    }
-  ) => Effect.Effect<ReadonlyArray<ProjectRecord>, TeamProjectStoreError>
-  readonly getProject: (
-    accountId: string,
-    projectId: string
-  ) => Effect.Effect<ProjectRecord | null, TeamProjectStoreError>
-  readonly upsertProject: (
-    accountId: string,
-    req: UpsertProjectRequest
-  ) => Effect.Effect<ProjectRecord, TeamProjectStoreError>
-  readonly patchProject: (
-    accountId: string,
-    projectId: string,
-    req: PatchProjectRequest
-  ) => Effect.Effect<ProjectRecord, TeamProjectStoreError>
-  readonly setProjectArchived: (
-    accountId: string,
-    projectId: string,
-    archived: boolean
-  ) => Effect.Effect<ProjectRecord, TeamProjectStoreError>
-  readonly removeProject: (
-    accountId: string,
-    projectId: string
-  ) => Effect.Effect<boolean, TeamProjectStoreError>
-  /** Unauthenticated allowlist-projected public team directory (`visibility === "public"` only). */
-  readonly listPublicTeams: () => Effect.Effect<
-    ReadonlyArray<PublicTeamProjection>,
-    TeamProjectStoreError
-  >
-  /** Unauthenticated allowlist-projected public team by slug (`visibility === "public"` only). */
-  readonly getPublicTeamBySlug: (
-    slug: string
-  ) => Effect.Effect<PublicTeamProjection | null, TeamProjectStoreError>
-  /**
-   * Unauthenticated allowlist-projected public projects.
-   * Requires BOTH `team.visibility === "public"` AND `project.visibility === "public"` AND `!project.archived`.
-   */
-  readonly listPublicProjects: (
-    teamSlug?: string | undefined
-  ) => Effect.Effect<ReadonlyArray<PublicProjectProjection>, TeamProjectStoreError>
-  /**
-   * Unauthenticated allowlist-projected public project by `(teamSlug, projectSlug)`.
-   * Requires BOTH `team.visibility === "public"` AND `project.visibility === "public"` AND `!project.archived`.
-   */
-  readonly getPublicProjectBySlug: (
-    teamSlug: string,
-    projectSlug: string
-  ) => Effect.Effect<PublicProjectProjection | null, TeamProjectStoreError>
-}
-
-const normalizeEmail = (raw: string): string => raw.trim().toLowerCase()
-
-const isValidEmail = (raw: string): boolean => {
-  const email = normalizeEmail(raw)
-  if (email.length < 5 || email.length > 250) return false
-  const at = email.indexOf("@")
-  if (at <= 0 || email.indexOf("@", at + 1) !== -1) return false
-  const dot = email.lastIndexOf(".")
-  if (dot <= at + 1 || dot >= email.length - 1) return false
-  return !/[\s"\\]/.test(email)
-}
-
-const slugify = (raw: string, fallback: string): string => {
-  const base = raw
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "")
-    .slice(0, 48)
-  return base.length > 0 ? base : fallback
-}
-
-export interface ConvexProjectDoc {
-  readonly projectId: string
-  readonly accountId: string
-  readonly teamId?: string | undefined
-  readonly name: string
-  readonly slug?: string | undefined
-  readonly icon?: string | undefined
-  readonly description?: string | undefined
-  readonly goal?: string | undefined
-  readonly githubRepo: string
-  readonly repos?: ReadonlyArray<EnvironmentRepo> | undefined
-  readonly instructions: string
-  readonly coordinatorConversationId?: string | undefined
-  readonly defaultEnvironmentId?: string | undefined
-  readonly defaultModel?: string | undefined
-  readonly coordinatorProviderAccountId?: string | undefined
-  readonly coordinatorModel?: string | undefined
-  readonly coordinatorEffort?: EffortLevel | undefined
-  readonly coordinatorHarness?: ProjectHarnessSetting | undefined
-  readonly threadProviderAccountId?: string | undefined
-  readonly threadModel?: string | undefined
-  readonly threadEffort?: EffortLevel | undefined
-  readonly threadHarness?: ProjectHarnessSetting | undefined
-  readonly defaultExecutionTarget?: ProjectDefaultExecutionTarget | undefined
-  readonly maxConcurrentThreads?: number | undefined
-  readonly allowedPathGlobs?: ReadonlyArray<string> | undefined
-  readonly forbiddenPathGlobs?: ReadonlyArray<string> | undefined
-  readonly maxFixIterationsPerPr?: number | undefined
-  readonly maxThreadWallClockMs?: number | undefined
-  readonly maxThreadCostUsd?: number | undefined
-  readonly dailyBudgetUsd?: number | undefined
-  readonly planBeforeStart?: boolean | undefined
-  readonly autoContinueOnLimitReset?: boolean | undefined
-  readonly paused?: boolean | undefined
-  readonly memoryDoc?: string | undefined
-  readonly memoryUpdatedMs?: number | undefined
-  readonly defaultTools?: ReadonlyArray<string> | undefined
-  readonly visibility?: ProjectVisibility | undefined
-  readonly parentProjectId?: string | undefined
-  readonly trackedPaths?: ReadonlyArray<string> | undefined
-  readonly publicSummary?: string | undefined
-  readonly license?: string | undefined
-  readonly issueQuery?: ProjectIssueQuery | undefined
-  readonly dependencies?: ReadonlyArray<ProjectDependency> | undefined
-  readonly publicMilestones?: ReadonlyArray<PublicProjectMilestone> | undefined
-  readonly pinned?: boolean | undefined
-  readonly archived?: boolean | undefined
-  readonly createdByAccountId?: string | undefined
-  readonly createdMs: number
-  readonly updatedMs: number
-}
-
-export const mapConvexProjectDoc = (doc: ConvexProjectDoc): ProjectRecord => ({
-  id: doc.projectId,
-  accountId: doc.accountId,
-  teamId: doc.teamId ?? null,
-  name: doc.name,
-  slug: doc.slug ?? slugify(doc.name, "project"),
-  ...(doc.icon !== undefined ? { icon: doc.icon } : {}),
-  description: doc.description ?? "",
-  ...(doc.goal !== undefined ? { goal: doc.goal } : {}),
-  githubRepo: doc.githubRepo,
-  repos: doc.repos
-    ? doc.repos.map((r) => ({
-      slug: r.slug,
-      ...(r.ref !== undefined ? { ref: r.ref } : {}),
-      ...(r.dir !== undefined ? { dir: r.dir } : {})
-    }))
-    : doc.githubRepo.length > 0
-      ? [{ slug: doc.githubRepo }]
-      : [],
-  instructions: doc.instructions,
-  coordinatorConversationId: doc.coordinatorConversationId ?? null,
-  defaultEnvironmentId: doc.defaultEnvironmentId ?? null,
-  defaultModel: doc.defaultModel ?? null,
-  coordinatorProviderAccountId: doc.coordinatorProviderAccountId ?? null,
-  coordinatorModel: doc.coordinatorModel ?? null,
-  coordinatorEffort: doc.coordinatorEffort ?? "low",
-  coordinatorHarness: doc.coordinatorHarness ?? "auto",
-  threadProviderAccountId: doc.threadProviderAccountId ?? null,
-  threadModel: doc.threadModel ?? null,
-  threadEffort: doc.threadEffort ?? "medium",
-  threadHarness: doc.threadHarness ?? "auto",
-  defaultExecutionTarget: doc.defaultExecutionTarget ?? "auto",
-  maxConcurrentThreads: doc.maxConcurrentThreads ?? 5,
-  ...(doc.allowedPathGlobs !== undefined ? { allowedPathGlobs: [...doc.allowedPathGlobs] } : {}),
-  ...(doc.forbiddenPathGlobs !== undefined ? { forbiddenPathGlobs: [...doc.forbiddenPathGlobs] } : {}),
-  ...(doc.maxFixIterationsPerPr !== undefined ? { maxFixIterationsPerPr: doc.maxFixIterationsPerPr } : {}),
-  ...(doc.maxThreadWallClockMs !== undefined ? { maxThreadWallClockMs: doc.maxThreadWallClockMs } : {}),
-  ...(doc.maxThreadCostUsd !== undefined ? { maxThreadCostUsd: doc.maxThreadCostUsd } : {}),
-  ...(doc.dailyBudgetUsd !== undefined ? { dailyBudgetUsd: doc.dailyBudgetUsd } : {}),
-  planBeforeStart: doc.planBeforeStart ?? false,
-  autoContinueOnLimitReset: doc.autoContinueOnLimitReset ?? true,
-  paused: doc.paused ?? false,
-  memoryDoc: doc.memoryDoc ?? "",
-  memoryUpdatedAtMs: doc.memoryUpdatedMs ?? null,
-  defaultTools: doc.defaultTools ? [...doc.defaultTools] : [],
-  visibility: doc.visibility ?? (doc.teamId ? "team" : "private"),
-  ...(doc.parentProjectId !== undefined ? { parentProjectId: doc.parentProjectId } : {}),
-  ...(doc.trackedPaths !== undefined ? { trackedPaths: [...doc.trackedPaths] } : {}),
-  ...(doc.publicSummary !== undefined ? { publicSummary: doc.publicSummary } : {}),
-  ...(doc.license !== undefined ? { license: doc.license } : {}),
-  ...(doc.issueQuery !== undefined ? { issueQuery: doc.issueQuery } : {}),
-  ...(doc.dependencies !== undefined ? { dependencies: [...doc.dependencies] } : {}),
-  ...(doc.publicMilestones !== undefined ? { publicMilestones: [...doc.publicMilestones] } : {}),
-  pinned: doc.pinned ?? false,
-  archived: doc.archived ?? false,
-  createdByAccountId: doc.createdByAccountId ?? doc.accountId,
-  createdAtMs: doc.createdMs,
-  updatedAtMs: doc.updatedMs
-})
-
-const mapConvexError = (err: ConvexAdminError): TeamProjectStoreError => {
-  const msg = err.message
-  if (
-    msg.includes("AccessDenied") ||
-    msg.includes("Not authorized") ||
-    msg.includes("Only team owners") ||
-    msg.includes("Viewers cannot")
-  ) {
-    return new TeamProjectStoreError(msg, 403)
-  }
-  if (msg.includes("NotFound")) {
-    return new TeamProjectStoreError(msg, 404)
-  }
-  if (msg.includes("InvalidTeamError") || msg.includes("InvalidProjectError")) {
-    return new TeamProjectStoreError(msg, 400)
-  }
-  return new TeamProjectStoreError(msg, err.status)
+export {
+  mapConvexProjectDoc,
+  TeamProjectStoreError,
+  type ActorIdentity,
+  type ConvexProjectDoc,
+  type PublicProjectProjection,
+  type PublicTeamProjection,
+  type TeamProjectStoreApi
 }
 
 export class TeamProjectStore extends Context.Service<

@@ -49,21 +49,21 @@ export function routeShortLabel(route: Episode289CapabilityRoute): string {
 function routeHintSentence(route: Episode289CapabilityRoute): string {
   switch (route) {
     case "knowledge_rag":
-      return "Answers OpenAgents architecture and protocol questions."
+      return "Architecture and protocol answers."
     case "coder_repos":
-      return "Inspects GitHub repositories and opens verified changes."
+      return "GitHub repo changes."
     case "pro_projects":
-      return "Coordinates shared workspace projects and milestones."
+      return "Shared projects and milestones."
     case "company_operator":
-      return "Runs persistent colleague roles with promise tracking."
+      return "Persistent colleague roles."
     case "eval_authoring":
-      return "Builds deterministic evaluation suites and holdouts."
+      return "Deterministic evaluation suites."
     case "rsi_service":
-      return "Runs capped background self-improvement shifts."
+      return "Capped self-improvement shifts."
     case "registered_plugin":
-      return "Executes verified registry plugins."
+      return "Verified registry plugins."
     case "missing_capability":
-      return "Drafts and tests a new plugin on demand."
+      return "On-demand plugin synthesis."
   }
 }
 
@@ -124,49 +124,49 @@ function ep289FactMeta(fact: SarahEp289KnowledgeFact): {
       return {
         name: "General agent",
         tag: "Episode 289",
-        hint: "One composable agent across web, desktop, mobile, and CLI."
+        hint: "One agent across every device."
       }
     case "local_vs_cloud":
       return {
         name: "Local & Cloud",
         tag: "$0 or USD",
-        hint: "Switch between offline Agent Q and routed Cloud execution."
+        hint: "Offline Agent Q or Cloud."
       }
     case "dspy_jev_reanchor":
       return {
         name: "System One",
         tag: "ReAnchor",
-        hint: "Fast typed decisions with cross-validated probability cutoffs."
+        hint: "Calibrated typed routing."
       }
     case "test_time_plugins":
       return {
         name: "Plugins",
         tag: "Test-time",
-        hint: "Drafts, sandboxes, and promotes new capabilities on the spot."
+        hint: "Synthesizes capabilities live."
       }
     case "rsi_service":
       return {
         name: "Self-improvement",
-        tag: "Sealed holdout",
-        hint: "Capped autonomous shifts that promote zero-regression winners."
+        tag: "Holdout",
+        hint: "Capped zero-regression shifts."
       }
     case "surgical_lora":
       return {
         name: "LoRA surgery",
         tag: "Adapters",
-        hint: "Signed behavioral adapters verified across six gates."
+        hint: "Six-gate verified adapters."
       }
     case "operators":
       return {
         name: "Operators",
         tag: "Colleagues",
-        hint: "Persistent teammates with role boundaries and a promise ledger."
+        hint: "Persistent role teammates."
       }
     case "mesh_and_quantum":
       return {
         name: "Mesh & Quantum",
         tag: "Network",
-        hint: "Open-weight swarms, confidential tiers, and post-quantum checks."
+        hint: "Swarms and PQ checks."
       }
   }
 }

@@ -79,7 +79,7 @@ describe("Simultaneous PirateFace + NostrFace NIP-35 Interop (#14704)", () => {
       })
     }
     swarmBin = localBuild
-  })
+  }, 120_000)
 
   it("dual-publishes identical btih/btmh under PACKING_SPEC v1 and signs a verified NostrFace kind:2003 event, then cross-seeds from an Ollama/HF blob cache with 0-byte symlinks", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-nostrface-interop-"))

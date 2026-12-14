@@ -319,9 +319,11 @@ describe("Persistent Agent File Stores & SQLite FTS5 Conversation Search (#14256
         sessionBCaptured.push(parsed)
         sessionBStep += 1
         const messages = (parsed["messages"] as Array<Record<string, unknown>>) ?? []
-        const sysText = String(messages.find((m) => m["role"] === "system")?.["content"] ?? "")
-        const sMatch = /Persistent session file store(?:\s*\([^)]+\))?:\s*([^\n]+)/.exec(sysText)
-        const pMatch = /Persistent personal file store(?:\s*\([^)]+\))?:\s*([^\n]+)/.exec(sysText)
+        const allContextText = messages
+          .map((m) => (typeof m["content"] === "string" ? m["content"] : JSON.stringify(m["content"] ?? "")))
+          .join("\n")
+        const sMatch = /Persistent session file store(?:\s*\([^)]+\))?:\s*([^\n<]+)/.exec(allContextText)
+        const pMatch = /Persistent personal file store(?:\s*\([^)]+\))?:\s*([^\n<]+)/.exec(allContextText)
         if (sMatch?.[1]) mountedSessionStore = sMatch[1].trim()
         if (pMatch?.[1]) mountedPersonalStore = pMatch[1].trim()
 

@@ -5,6 +5,7 @@ import {
   MobilePushSettingsResult,
   NotificationPreferencesPatch
 } from "@openagentsinc/shared/mobile-notifications.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { MobilePushSettingsTag } from "../queries/MobilePushQueries.ts"
 import {
   MobilePushSettingsWireSchema,
@@ -48,7 +49,7 @@ export class UpdateNotificationPreferencesCommand extends Command.Service<Update
   }): Effect.Effect<MobilePushMutationAck> =>
     Effect.promise(async (): Promise<MobilePushMutationAck> => {
       try {
-        const res = await fetch("/api/mobile/push/preferences", {
+        const res = await defaultApiHttpBoundary.fetch("/api/mobile/push/preferences", {
           method: "PUT",
           headers: {
             "content-type": "application/json",
@@ -110,7 +111,7 @@ export class UnregisterPushDeviceCommand extends Command.Service<UnregisterPushD
   }): Effect.Effect<MobilePushDeviceRemoveAck> =>
     Effect.promise(async (): Promise<MobilePushDeviceRemoveAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/mobile/push/devices/${encodeURIComponent(deviceId.trim())}`,
           {
             method: "DELETE",
@@ -185,7 +186,7 @@ export class SyncMobilePushDeviceCommand extends Command.Service<SyncMobilePushD
           message: "Failed to register push tokens with the server."
         })
       }
-      const res = await fetch("/api/mobile/push/devices", {
+      const res = await defaultApiHttpBoundary.fetch("/api/mobile/push/devices", {
         method: "GET",
         headers: { accept: "application/json" },
         credentials: "same-origin"

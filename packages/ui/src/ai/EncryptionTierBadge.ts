@@ -18,42 +18,42 @@ export interface EncryptionTierMeta {
 export const ENCRYPTION_TIER_META: Readonly<Record<EncryptionTier, EncryptionTierMeta>> = {
   e2ee_pq: {
     tier: "e2ee_pq",
-    label: "End-to-End Post-Quantum Encrypted",
+    label: "Post-Quantum Encrypted",
     shortLabel: "E2EE · PQ",
     icon: "lock",
     color: "success",
     tooltip:
-      "End-to-End Post-Quantum Encrypted (OA3E X25519+ML-KEM-768): zero server plaintext, encrypted local FTS5 search, and opaque wake push notifications.",
+      "Post-Quantum Encrypted (OA3E X25519+ML-KEM-768): zero server plaintext, local FTS5 search, and opaque wake push notifications.",
     details: [
-      "Zero server plaintext — sealed on your device before sync with OA3E hybrid post-quantum encryption.",
-      "Search runs locally against your hardware-encrypted FTS5 index.",
-      "Push notifications send opaque wake signals only; previews decrypt on-device."
+      "Sealed on-device before sync.",
+      "Encrypted local FTS5 search.",
+      "Opaque wake push only."
     ]
   },
   pro_cloud_cmek: {
     tier: "pro_cloud_cmek",
-    label: "Cloud-Processed (KMS Encrypted at Rest)",
+    label: "Cloud KMS Encrypted",
     shortLabel: "Cloud · KMS",
     icon: "shield",
     color: "secondary",
     tooltip:
-      "Cloud-Processed (KMS Encrypted at Rest): server executes managed cloud agents, sandboxes, or integrations with Cloud KMS / Enterprise CMEK envelope encryption.",
+      "Cloud KMS Encrypted: managed cloud agents and integrations with Cloud KMS / Enterprise CMEK envelope encryption.",
     details: [
-      "Cloud compute processes prompts and tool output on OpenAgents managed infrastructure.",
-      "Stored data is envelope-encrypted at rest with GCP Cloud KMS HSM keys (and optional BYOK CMEK)."
+      "Managed cloud compute.",
+      "Cloud KMS / CMEK at rest."
     ]
   },
   pro_tee: {
     tier: "pro_tee",
-    label: "Confidential Compute (Hardware-Attested)",
+    label: "Confidential Enclave",
     shortLabel: "Attested TEE",
     icon: "check-circle",
     color: "info",
     tooltip:
-      "Confidential Compute (Hardware-Attested): executed inside a verified hardware enclave (Intel TDX / AMD SEV-SNP / NVIDIA CC) with PQ-bound attestation.",
+      "Confidential Enclave: executed inside a verified hardware enclave (Intel TDX / AMD SEV-SNP / NVIDIA CC) with PQ-bound attestation.",
     details: [
-      "Runs inside a hardware-attested confidential enclave verified before key release.",
-      "Ephemeral session keys are bound to the enclave's post-quantum attestation quote."
+      "Hardware-attested enclave.",
+      "PQ-bound session keys."
     ]
   }
 }
@@ -202,7 +202,7 @@ export const EncryptionTierConsentModal = <Msg>(
           h.h3
             .attrs({ "data-testid": `${testId}-title` })
             .class("text-sm font-medium text-primary")
-            .children(`Share this encrypted thread with ${surface}?`)
+            .children(`Share with ${surface}?`)
         )
       ),
       h.div.class("flex flex-wrap items-center gap-2").children(
@@ -227,8 +227,8 @@ export const EncryptionTierConsentModal = <Msg>(
         h.li.key("c-1").children("Leaves local E2EE."),
         h.li.key("c-2").children(
           options.cmekEnabled || (options.cmekKeyId?.trim().length ?? 0) > 0
-            ? "Uses Enterprise CMEK key."
-            : "Uses GCP Cloud KMS."
+            ? "Enterprise CMEK key."
+            : "Cloud KMS."
         ),
         h.li.key("c-3").children("Local stays encrypted.")
       ),
@@ -240,7 +240,7 @@ export const EncryptionTierConsentModal = <Msg>(
           disabled: options.submitting === true,
           attrs: { "data-testid": `${testId}-cancel` },
           onClick: options.onCancel,
-          children: "Keep End-to-End Encrypted"
+          children: "Keep local"
         }),
         Button(h, {
           color: "primary",

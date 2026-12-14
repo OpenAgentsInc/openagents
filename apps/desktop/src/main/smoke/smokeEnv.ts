@@ -1,5 +1,6 @@
 // Firm reason: 6 (Captures OA_SMOKE_* flags once in Electron main via Effect Config and strips them from process.env so child processes never recurse #14523).
 import { Config, ConfigProvider, Effect, Option } from "effect"
+import { getDesktopProcessEnv, runDesktopConfigSync } from "../desktopEnvConfig.ts"
 
 export interface DesktopSmokeEnv {
   readonly exit: boolean
@@ -74,7 +75,7 @@ function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
   for (const [k, v] of Object.entries(env)) {
     if (typeof v === "string") record[k] = v
   }
-  return Effect.runSync(
+  return runDesktopConfigSync(
     desktopSmokeEnvConfig.parse(ConfigProvider.fromEnv({ env: record })).pipe(Effect.orDie)
   )
 }
@@ -84,8 +85,11 @@ function readSmokeEnvFrom(env: NodeJS.ProcessEnv): DesktopSmokeEnv {
  * variable from `env` (`process.env`) so child processes (`DetachedAgentRunnerClient`,
  * OpenCode workers, PTY shells) never inherit smoke flags and spawn recursive smoke runs.
  */
-export function consumeDesktopSmokeEnv(env: NodeJS.ProcessEnv = process.env): DesktopSmokeEnv {
-  if (env === process.env && capturedSmokeEnv !== null) {
+export function consumeDesktopSmokeEnv(
+  env: NodeJS.ProcessEnv = getDesktopProcessEnv()
+): DesktopSmokeEnv {
+  const hostEnv = getDesktopProcessEnv()
+  if (env === hostEnv && capturedSmokeEnv !== null) {
     return capturedSmokeEnv
   }
   const snapshot = readSmokeEnvFrom(env)
@@ -94,26 +98,28 @@ export function consumeDesktopSmokeEnv(env: NodeJS.ProcessEnv = process.env): De
       delete env[key]
     }
   }
-  if (env === process.env) {
+  if (env === hostEnv) {
     capturedSmokeEnv = snapshot
   }
   return snapshot
 }
 
 export function getDesktopSmokeEnv(): DesktopSmokeEnv {
+  const hostEnv = getDesktopProcessEnv()
   if (capturedSmokeEnv !== null) {
     // Allow unit tests that mutate process.env["OA_SMOKE_*"] directly after import to override.
-    if (process.env["OA_SMOKE_EXIT"] !== undefined) {
-      return readSmokeEnvFrom(process.env)
+    if (hostEnv["OA_SMOKE_EXIT"] !== undefined) {
+      return readSmokeEnvFrom(hostEnv)
     }
     return capturedSmokeEnv
   }
-  return readSmokeEnvFrom(process.env)
+  return readSmokeEnvFrom(hostEnv)
 }
 
 export function isSmokeExitEnabled(): boolean {
-  if (process.env["OA_SMOKE_EXIT"] !== undefined) {
-    return process.env["OA_SMOKE_EXIT"] === "1"
+  const hostEnv = getDesktopProcessEnv()
+  if (hostEnv["OA_SMOKE_EXIT"] !== undefined) {
+    return hostEnv["OA_SMOKE_EXIT"] === "1"
   }
   return capturedSmokeEnv?.exit === true
 }

@@ -408,10 +408,13 @@ const buildMcpTools = () => {
 // 4. Models & Local Runtime Flags Manifest
 // ---------------------------------------------------------------------------
 const buildModelsManifest = () => {
-  const meshSrc = readUtf8("apps/web/src/server/MeshService.ts")
+  const meshSrc =
+    readUtf8("apps/web/src/server/mesh/meshTypesAndCatalog.ts") +
+    "\n" +
+    readUtf8("apps/web/src/server/MeshService.ts")
   const blockMatch = /export const MESH_SUPPORTED_MODELS[^=]*=\s*\[([\s\S]*?)\n\]/.exec(meshSrc)
   if (!blockMatch) {
-    throw new Error("Could not locate MESH_SUPPORTED_MODELS in apps/web/src/server/MeshService.ts")
+    throw new Error("Could not locate MESH_SUPPORTED_MODELS in meshTypesAndCatalog.ts or MeshService.ts")
   }
   const models = []
   const rowRe = /\{\s*id:\s*"([^"]+)"\s*,\s*upstreamModel:\s*"([^"]+)"\s*,\s*label:\s*"([^"]+)"\s*,\s*minTier:\s*"([^"]+)"\s*,\s*contextWindow:\s*([0-9_]+)\s*\}/g

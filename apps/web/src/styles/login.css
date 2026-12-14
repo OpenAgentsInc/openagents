@@ -141,25 +141,6 @@
   text-align: center;
 }
 
-/* The canonical tile mark, as on the app icon, with a hairline so its edge
-   reads on the void. The corner is the mark's own 14/64. */
-.lw-tile {
-  box-sizing: content-box;
-  display: block;
-  flex: none;
-  width: 56px;
-  height: 56px;
-  overflow: hidden;
-  border: 1px solid var(--oa-hairline-strong);
-  border-radius: 21.875%;
-}
-
-.lw-tile-mark {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
 .lw-mark {
   display: block;
   flex: none;

@@ -145,7 +145,7 @@ export const ConsoleOrgOverviewPanel = <Msg>(
                   : null
               ),
           h.span.class("oa-console-muted-meta").children(
-            options.isTeamWorkspace ? "Team workspace" : "Personal workspace"
+            options.isTeamWorkspace ? "Team" : "Personal"
           )
         )
       ),
@@ -153,13 +153,13 @@ export const ConsoleOrgOverviewPanel = <Msg>(
       // Billing information section
       SettingsSection(h, {
         key: "org-billing-info",
-        title: "Billing information",
+        title: "Billing",
         rows: [
           SettingsRow(h, {
             key: "billing-plan",
             icon: "credit-card",
             pair: {
-              primary: "Billing plan",
+              primary: "Plan",
               muted: `${options.planLabel} · ${options.billingModelLabel}`
             },
             control: ButtonLink(h, {
@@ -173,7 +173,7 @@ export const ConsoleOrgOverviewPanel = <Msg>(
           SettingsRow(h, {
             key: "billing-email",
             pair: {
-              primary: "Billing email",
+              primary: "Email",
               muted: options.billingEmail ?? options.email
             },
             control:
@@ -197,7 +197,7 @@ export const ConsoleOrgOverviewPanel = <Msg>(
           SettingsRow(h, {
             key: "billing-address",
             pair: {
-              primary: "Billing address",
+              primary: "Address",
               muted: formattedAddress.length > 0 ? formattedAddress : "Not set"
             },
             control:
@@ -208,14 +208,14 @@ export const ConsoleOrgOverviewPanel = <Msg>(
                     size: "xs",
                     attrs: { "data-testid": "org-edit-billing-address" },
                     onClick: options.onEditBillingAddress,
-                    children: formattedAddress.length > 0 ? "Edit" : "Add address"
+                    children: formattedAddress.length > 0 ? "Edit" : "Add"
                   })
                 : ButtonLink(h, {
                     href: "/settings/billing",
                     variant: "outline",
                     color: "secondary",
                     size: "xs",
-                    children: formattedAddress.length > 0 ? "Edit" : "Add address"
+                    children: formattedAddress.length > 0 ? "Edit" : "Add"
                   })
           })
         ]
@@ -224,12 +224,12 @@ export const ConsoleOrgOverviewPanel = <Msg>(
       // My profile section
       SettingsSection(h, {
         key: "org-my-profile",
-        title: "My profile",
+        title: "Profile",
         rows: [
           SettingsRow(h, {
             key: "profile-name",
             ring: { state: "person", size: 12 },
-            pair: { primary: "Display name", muted: options.displayName }
+            pair: { primary: "Name", muted: options.displayName }
           }),
           SettingsRow(h, {
             key: "profile-email",
@@ -359,16 +359,15 @@ export const ConsoleMembersPanel = <Msg>(
       !options.isTeamWorkspace
         ? h.div.class("oa-console-card").children(
             h.div.class("oa-console-card-head").children(
-              h.span.class("oa-console-label").children("Personal workspace"),
+              h.span.class("oa-console-label").children("Personal"),
               ButtonLink(h, {
                 href: "/settings/workspaces",
                 variant: "solid",
                 color: "primary",
                 size: "xs",
-                children: "Create workspace"
+                children: "New workspace"
               })
-            ),
-            h.span.class("oa-console-muted-meta").children("Create a team workspace to invite members.")
+            )
           )
         : h.div.class("oa-console-org").children(
             options.canManage
@@ -476,7 +475,7 @@ export const ConsoleMembersPanel = <Msg>(
             options.invitations.length > 0
               ? SettingsSection(h, {
                   key: "members-invitations",
-                  title: "Pending invitations",
+                  title: "Invites",
                   rows: options.invitations.map((inv) =>
                     SettingsRow(h, {
                       key: inv.id,
@@ -541,7 +540,7 @@ export const ConsoleWorkspacesPanel = <Msg>(
         h.div.class("oa-console-inline-row").children(
           Input(h, {
             value: options.newWorkspaceName,
-            placeholder: "e.g. Acme Engineering",
+            placeholder: "Acme",
             ariaLabel: "Workspace name",
             size: "sm",
             testId: "workspaces-create-input",
@@ -633,46 +632,46 @@ export const ConsoleRateLimitsPanel = <Msg>(
 
       SettingsSection(h, {
         key: "rate-limits-tier",
-        title: "API rate limits",
+        title: "Rate limits",
         rows: [
           SettingsRow(h, {
             key: "rl-plan",
             ring: { state: "semantic", tone: "ok", size: 10 },
-            pair: { primary: "Plan tier", muted: `${rl.planLabel} · ${rl.billingModelLabel}` },
+            pair: { primary: "Plan", muted: `${rl.planLabel} · ${rl.billingModelLabel}` },
             control: ButtonLink(h, {
               href: "/pricing",
               native: true,
               variant: "outline",
               color: "secondary",
               size: "xs",
-              children: "Compare plans"
+              children: "Plans"
             })
           }),
           SettingsRow(h, {
             key: "rl-rpm",
             pair: {
-              primary: "Requests per minute",
+              primary: "RPM",
               muted: rl.requestsPerMinute.toLocaleString()
             }
           }),
           SettingsRow(h, {
             key: "rl-itpm",
             pair: {
-              primary: "Input tokens / min",
+              primary: "Input / min",
               muted: rl.inputTokensPerMinute.toLocaleString()
             }
           }),
           SettingsRow(h, {
             key: "rl-otpm",
             pair: {
-              primary: "Output tokens / min",
+              primary: "Output / min",
               muted: rl.outputTokensPerMinute.toLocaleString()
             }
           }),
           SettingsRow(h, {
             key: "rl-sandboxes",
             pair: {
-              primary: "Concurrent sandboxes",
+              primary: "Sandboxes",
               muted: rl.concurrentSandboxes.toLocaleString()
             }
           })
@@ -681,7 +680,7 @@ export const ConsoleRateLimitsPanel = <Msg>(
 
       h.section.class("oa-console-card").attrs({ "data-testid": "rate-limits-spend-cap-card" }).children(
         h.div.class("oa-console-card-head").children(
-          h.h2.class("oa-console-card-title").children("Monthly spend cap"),
+          h.h2.class("oa-console-card-title").children("Spend cap"),
           h.span.class("oa-console-muted-meta").children(
             `${formatUsdCredits(rl.monthSpendUsdMicros)} / ${capText}`
           )
@@ -699,7 +698,7 @@ export const ConsoleRateLimitsPanel = <Msg>(
         h.div.class("oa-console-inline-row").children(
           Input(h, {
             value: options.budgetDraftUsd,
-            placeholder: "Monthly cap USD (e.g. 250)",
+            placeholder: "USD cap",
             ariaLabel: "Monthly spend cap USD",
             size: "sm",
             testId: "rate-limits-cap-input",
@@ -714,7 +713,7 @@ export const ConsoleRateLimitsPanel = <Msg>(
             loading: options.savingBudget === true,
             attrs: { "data-testid": "rate-limits-cap-save" },
             ...(options.onSaveBudget !== undefined ? { onClick: options.onSaveBudget } : {}),
-            children: "Save cap"
+            children: "Save"
           }),
           rl.monthlyBudgetUsdMicros !== null && options.onClearBudget !== undefined
             ? Button(h, {
@@ -879,12 +878,12 @@ export const ConsolePrivacyPanel = <Msg>(
 
       SettingsSection(h, {
         key: "privacy-policies",
-        title: "Trust & policy",
+        title: "Legal",
         rows: [
           SettingsRow(h, {
             key: "policy-privacy",
             icon: "file-text",
-            pair: { primary: "Privacy policy", muted: "openagents.com/privacy" },
+            pair: { primary: "Privacy", muted: "openagents.com/privacy" },
             control: ButtonLink(h, {
               href: "/privacy",
               native: true,
@@ -897,7 +896,7 @@ export const ConsolePrivacyPanel = <Msg>(
           SettingsRow(h, {
             key: "policy-terms",
             icon: "file-text",
-            pair: { primary: "Terms of service", muted: "openagents.com/terms" },
+            pair: { primary: "Terms", muted: "openagents.com/terms" },
             control: ButtonLink(h, {
               href: "/terms",
               native: true,

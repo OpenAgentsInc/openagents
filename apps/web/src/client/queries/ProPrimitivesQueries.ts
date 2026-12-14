@@ -11,6 +11,7 @@ import {
   WorkItemRecordSchema,
   type ProjectWorkGraphResponse
 } from "@openagentsinc/shared/pro-work-and-surfaces.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import {
   decodeResponseJson,
   fetchSchemaJson,
@@ -154,7 +155,7 @@ export class UpsertProjectWorkItemCommand extends Command.Service<UpsertProjectW
   static readonly layerBrowser = this.toLayer((args) =>
     Effect.promise(async (): Promise<WorkGraphMutationAck> => {
       try {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(args.projectId)}/work`,
           {
             method: "POST",
@@ -216,7 +217,7 @@ export class ExecuteProjectSurfaceBridgeCommand extends Command.Service<ExecuteP
       try {
         const parsedRaw = JSON.parse(args.payloadJson) as unknown
         const decodedReq = Schema.decodeUnknownSync(LibraryBridgeActionRequestSchema)(parsedRaw)
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(args.projectId)}/library/${encodeURIComponent(args.itemId)}/bridge`,
           {
             method: "POST",
@@ -275,7 +276,7 @@ export class PublishProjectSurfaceCommand extends Command.Service<PublishProject
     Effect.promise(async (): Promise<SurfaceMutationAck> => {
       try {
         const slashText = `/surface ${args.title.trim()} :: ${args.prompt.trim()}`
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/projects/${encodeURIComponent(args.projectId)}/coordinator/message`,
           {
             method: "POST",

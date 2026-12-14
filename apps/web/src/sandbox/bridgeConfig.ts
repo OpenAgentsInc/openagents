@@ -153,15 +153,19 @@ const toEnvRecord = (env: NodeJS.ProcessEnv): Record<string, string> => {
   return out
 }
 
+const DEFAULT_BRIDGE_ENV: NodeJS.ProcessEnv = process.env
+
 export const loadSandboxBridgeConfigEffect = (
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = DEFAULT_BRIDGE_ENV
 ): Effect.Effect<SandboxBridgeConfig> =>
-  sandboxBridgeConfig.parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) })).pipe(
-    Effect.orElseSucceed(() =>
-      Effect.runSync(sandboxBridgeConfig.parse(ConfigProvider.fromEnv({ env: {} })))
+  sandboxBridgeConfig
+    .parse(ConfigProvider.fromEnv({ env: toEnvRecord(env) }))
+    .pipe(
+      Effect.catch(() =>
+        sandboxBridgeConfig.parse(ConfigProvider.fromEnv({ env: {} })).pipe(Effect.orDie)
+      )
     )
-  )
 
 export const loadSandboxBridgeConfig = (
-  env: NodeJS.ProcessEnv = process.env
+  env: NodeJS.ProcessEnv = DEFAULT_BRIDGE_ENV
 ): SandboxBridgeConfig => Effect.runSync(loadSandboxBridgeConfigEffect(env))

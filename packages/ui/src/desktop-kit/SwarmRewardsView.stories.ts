@@ -47,16 +47,16 @@ const baseQuests = (awardedFirst: boolean): ReadonlyArray<SwarmRewardsQuestItem>
 const claimedGrants: ReadonlyArray<SwarmRewardsGrantItem> = [
   {
     grantId: "swarm_xp:milestone:first_verified_seed:demo",
-    title: "First Verified Seed",
+    title: "First seed",
     amountFormatted: "$2.00",
-    expiryLabel: "30 days",
+    expiryLabel: "30d",
     revoked: false
   },
   {
     grantId: "swarm_xp:epoch:2026-W50:demo",
-    title: "Weekly stipend",
+    title: "Stipend",
     amountFormatted: "$3.00",
-    expiryLabel: "30 days",
+    expiryLabel: "30d",
     revoked: false
   }
 ]
@@ -105,13 +105,13 @@ export default defineStories({
         loading: args.loading,
         notice:
           args.state === "linked"
-            ? "Seeder key linked to this machine."
+            ? "Key linked."
             : args.state === "claimable"
-              ? "Check passed and earned 180 XP."
+              ? "+180 XP."
               : args.state === "claimed"
-                ? "Granted $5.00 in Pro credits for 30 days."
+                ? "Granted $5.00."
                 : null,
-        error: args.state === "error" ? "Could not reach rewards verifier." : null,
+        error: args.state === "error" ? "Verifier offline." : null,
         onLinkKey: ctx.set("state", "linked"),
         onVerifyQuest: () => ctx.set("state", "claimable"),
         onClaimCredits: ctx.set("state", "claimed"),

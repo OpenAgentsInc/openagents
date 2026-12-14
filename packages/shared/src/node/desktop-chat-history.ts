@@ -54,6 +54,10 @@ const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path>
   Path.layer
 )
 
+const runSyncWithPersistence = <A>(
+  effect: Effect.Effect<A, never, FileSystem.FileSystem | Path.Path>
+): A => Effect.runSync(effect.pipe(Effect.provide(SyncCompatPersistenceLayer)))
+
 const infoMtimeMs = (info: FileSystem.File.Info): number =>
   Option.isSome(info.mtime) ? info.mtime.value.getTime() : 0
 
@@ -571,12 +575,7 @@ export const readAntigravityChat = (
   baseDir: string,
   chatId: string,
   opts?: { readonly maxBytes?: number | undefined }
-): ParsedLocalChat | null =>
-  Effect.runSync(
-    readAntigravityChatEffect(baseDir, chatId, opts).pipe(
-      Effect.provide(SyncCompatPersistenceLayer)
-    )
-  )
+): ParsedLocalChat | null => runSyncWithPersistence(readAntigravityChatEffect(baseDir, chatId, opts))
 
 const isBinaryBuffer = (buf: Buffer): boolean => {
   const sampleLen = Math.min(buf.length, 512)
@@ -876,11 +875,7 @@ export const readOpenAgentsChat = (
   chatIdRaw: string,
   opts?: { readonly maxBytes?: number | undefined }
 ): ParsedLocalChat | null =>
-  Effect.runSync(
-    readOpenAgentsChatEffect(baseDir, chatIdRaw, opts).pipe(
-      Effect.provide(SyncCompatPersistenceLayer)
-    )
-  )
+  runSyncWithPersistence(readOpenAgentsChatEffect(baseDir, chatIdRaw, opts))
 
 const toSummary = (chat: ParsedLocalChat): DesktopChatSummary => ({
   chatId: chat.chatId,
@@ -1449,7 +1444,4 @@ export const handleDesktopChatsRequestAsync = (
 export const handleDesktopChatsRequest = (
   req: DesktopChatsRequest,
   opts?: DesktopChatsOptions
-): DesktopChatsResponse =>
-  Effect.runSync(
-    handleDesktopChatsRequestEffect(req, opts).pipe(Effect.provide(SyncCompatPersistenceLayer))
-  )
+): DesktopChatsResponse => runSyncWithPersistence(handleDesktopChatsRequestEffect(req, opts))

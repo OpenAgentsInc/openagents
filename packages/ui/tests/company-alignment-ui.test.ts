@@ -156,7 +156,7 @@ describe("Company-Alignment Operators Phase O5 UI (#14567)", () => {
     const rendered = await Effect.runPromise(
       HtmlServer.renderToHtml(SovereignAlignmentStudioPanel, { run: SAMPLE_RUN })
     )
-    expect(rendered.html).toContain("Gate 1–7 Quarantine Scorecard")
+    expect(rendered.html).toContain("Gate 1–7 Scorecard")
     expect(rendered.html).toContain("Gate 7 · Colleague Alignment")
     expect(rendered.html).toContain("+228 Elo")
     expect(rendered.html).toContain("Activate LoRA")

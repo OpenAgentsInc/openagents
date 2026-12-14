@@ -136,7 +136,7 @@ export const ContactForm = <Msg>(h: Html.H<Msg>, options: ContactFormOptions<Msg
         h.h3.class("oa-contact-receipt-title").children(options.submittedHeading ?? "Message received"),
         h.p
           .class("oa-contact-receipt-body")
-          .children(options.submittedMessage ?? "We logged your note and will follow up shortly."),
+          .children(options.submittedMessage ?? "We will follow up shortly."),
         options.receiptId !== undefined
           ? h.p.class("oa-contact-receipt-id").children(`Reference ${options.receiptId}`)
           : null,
@@ -293,7 +293,7 @@ export const ContactForm = <Msg>(h: Html.H<Msg>, options: ContactFormOptions<Msg
   const privacyNote =
     options.privacyHref !== undefined
       ? h.p.class("oa-contact-privacy").children(
-          h.span("Protected under our "),
+          h.span("See "),
           h.a.class("oa-contact-privacy-link").attrs({ href: options.privacyHref, "data-native-nav": "true" }).children("Privacy Policy"),
           h.span(".")
         )
@@ -330,7 +330,7 @@ export const ContactForm = <Msg>(h: Html.H<Msg>, options: ContactFormOptions<Msg
           disabled: status === "submitting" ? "" : undefined,
           "data-testid": "contact-submit"
         })
-        .children(status === "submitting" ? "Sending..." : (options.submitLabel ?? "Send message")),
+        .children(status === "submitting" ? "Sending..." : (options.submitLabel ?? "Send")),
       privacyNote
     )
   )

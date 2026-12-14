@@ -1,6 +1,7 @@
 import { Command, UiSchema } from "effect/ui"
 import { Effect, Layer, Schema } from "effect"
 import { RuntimeHealthCheckResult } from "@openagentsinc/shared/agent-runtimes.ts"
+import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
 import { RuntimesTag } from "../queries/RuntimeQueries.ts"
 import { RuntimeHealthCheckEnvelopeSchema } from "../services/clientWireSchemas.ts"
 import { decodeResponseJson, parseHttpErrorMessage } from "../services/fetchSchemaJson.ts"
@@ -33,7 +34,7 @@ export class TestRuntimeCommand extends Command.Service<TestRuntimeCommand>()(
   }): Effect.Effect<TestRuntimeAck> =>
     Effect.tryPromise({
       try: async (): Promise<TestRuntimeAck> => {
-        const res = await fetch(
+        const res = await defaultApiHttpBoundary.fetch(
           `/api/runtimes/${encodeURIComponent(runtimeId)}/health-check`,
           {
             method: "POST",
@@ -86,7 +87,7 @@ export class DisconnectRuntimeCommand extends Command.Service<DisconnectRuntimeC
   }): Effect.Effect<DisconnectRuntimeAck> =>
     Effect.tryPromise({
       try: async (): Promise<DisconnectRuntimeAck> => {
-        const res = await fetch(`/api/runtimes/${encodeURIComponent(runtimeId)}`, {
+        const res = await defaultApiHttpBoundary.fetch(`/api/runtimes/${encodeURIComponent(runtimeId)}`, {
           method: "DELETE",
           headers: { accept: "application/json" },
           credentials: "same-origin"

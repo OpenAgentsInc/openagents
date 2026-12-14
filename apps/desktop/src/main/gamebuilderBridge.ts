@@ -3,11 +3,14 @@ import { CURRENT_PROTOCOL_VERSION } from "@openagentsinc/worlds"
 import * as electronNs from "electron"
 import type { BrowserWindow } from "electron"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath, pathToFileURL } from "node:url"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { GENERATED_DARKLIT_TOKENS } from "../shared/generatedDarklitTokens.ts"
 import { OA_IPC } from "../shared/ipc.ts"
+import { getDesktopProcessEnv } from "./desktopEnvConfig.ts"
 import {
   isTrustedIpcSender,
   RENDERER_HOST,
@@ -139,7 +142,9 @@ function getElectronIpcMain(): typeof import("electron").ipcMain | undefined {
   return (electronNs as Partial<typeof import("electron")>).ipcMain
 }
 
-export function defaultGameBuilderWorldsDir(env: NodeJS.ProcessEnv = process.env): string {
+export function defaultGameBuilderWorldsDir(
+  env: NodeJS.ProcessEnv = getDesktopProcessEnv()
+): string {
   const override = env["OA_GAMEBUILDER_WORLDS_DIR"]?.trim()
   if (override && override.length > 0) {
     return path.resolve(override)
@@ -177,12 +182,12 @@ function resolveInsideDir(rootDir: string, filename: string): string | null {
   return target
 }
 
-function atomicWriteFile(filePath: string, data: string | Uint8Array): void {
+async function atomicWriteFile(filePath: string, data: string | Uint8Array): Promise<void> {
   const dir = path.dirname(filePath)
-  fs.mkdirSync(dir, { recursive: true })
+  await fsp.mkdir(dir, { recursive: true })
   const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
-  fs.writeFileSync(tmpPath, data)
-  fs.renameSync(tmpPath, filePath)
+  await fsp.writeFile(tmpPath, data)
+  await fsp.rename(tmpPath, filePath)
 }
 
 function isAllowedGameBuilderTargetUrl(raw: string): boolean {
@@ -247,7 +252,7 @@ export function isTrustedGameBuilderIpcSender(event: IpcSenderEventLike | null |
 export function createGameBuilderDesktopBridge(
   deps: GameBuilderDesktopBridgeDeps = {}
 ): GameBuilderDesktopBridge {
-  const env = deps.env ?? process.env
+  const env = getDesktopProcessEnv(deps.env)
   const worldsDir = path.resolve(deps.worldsDir ?? defaultGameBuilderWorldsDir(env))
   const metaFilePath = path.join(worldsDir, "_meta.json")
   const mainDir = path.dirname(fileURLToPath(import.meta.url))
@@ -258,14 +263,14 @@ export function createGameBuilderDesktopBridge(
     path.resolve(process.cwd(), "apps/gamebuilder/dist/web/index.html")
   ]
 
-  const ensureWorldsDir = (): void => {
-    fs.mkdirSync(worldsDir, { recursive: true })
+  const ensureWorldsDir = async (): Promise<void> => {
+    await fsp.mkdir(worldsDir, { recursive: true })
   }
 
-  const readMetaMap = (): Record<string, string> => {
+  const readMetaMap = async (): Promise<Record<string, string>> => {
     try {
-      if (!fs.existsSync(metaFilePath)) return {}
-      const parsed = JSON.parse(fs.readFileSync(metaFilePath, "utf8")) as unknown
+      const raw = await fsp.readFile(metaFilePath, "utf8")
+      const parsed = JSON.parse(raw) as unknown
       if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {}
       const out: Record<string, string> = {}
       for (const [k, v] of Object.entries(parsed)) {
@@ -282,8 +287,12 @@ export function createGameBuilderDesktopBridge(
       const safeId = sanitizeGameBuilderWorldId(worldId)
       if (!safeId) return null
       const target = resolveInsideDir(worldsDir, `${safeId}.json`)
-      if (!target || !fs.existsSync(target)) return null
-      return fs.readFileSync(target, "utf8")
+      if (!target) return null
+      try {
+        return await fsp.readFile(target, "utf8")
+      } catch {
+        return null
+      }
     },
 
     writeWorld: async (worldId: string, json: string): Promise<void> => {
@@ -293,15 +302,19 @@ export function createGameBuilderDesktopBridge(
         throw new Error("World snapshot payload exceeds size limit or is not a JSON string.")
       }
       JSON.parse(json)
-      ensureWorldsDir()
+      await ensureWorldsDir()
       const target = resolveInsideDir(worldsDir, `${safeId}.json`)
       if (!target) throw new Error("Resolved world path escapes worlds directory.")
-      atomicWriteFile(target, json)
+      await atomicWriteFile(target, json)
     },
 
     listWorldIds: async (): Promise<ReadonlyArray<string>> => {
-      if (!fs.existsSync(worldsDir)) return []
-      const entries = fs.readdirSync(worldsDir, { withFileTypes: true })
+      let entries: Array<fs.Dirent>
+      try {
+        entries = await fsp.readdir(worldsDir, { withFileTypes: true })
+      } catch {
+        return []
+      }
       const withMtime: Array<{ readonly id: string; readonly mtimeMs: number }> = []
       for (const entry of entries) {
         if (!entry.isFile() || !entry.name.endsWith(".json") || entry.name === "_meta.json") {
@@ -310,10 +323,10 @@ export function createGameBuilderDesktopBridge(
         const id = entry.name.slice(0, -".json".length)
         if (!sanitizeGameBuilderWorldId(id)) continue
         try {
-          const stat = fs.statSync(path.join(worldsDir, entry.name))
+          const stat = await fsp.stat(path.join(worldsDir, entry.name))
           withMtime.push({ id, mtimeMs: stat.mtimeMs })
-        } catch {
-          // ignore concurrent deletions
+        } catch (err) {
+          recordNonFatalError("gamebuilderBridge", err, "listWorldIds stat")
         }
       }
       withMtime.sort((a, b) => b.mtimeMs - a.mtimeMs)
@@ -324,25 +337,29 @@ export function createGameBuilderDesktopBridge(
       const safeId = sanitizeGameBuilderWorldId(worldId)
       if (!safeId) return false
       const target = resolveInsideDir(worldsDir, `${safeId}.json`)
-      if (!target || !fs.existsSync(target)) return false
-      fs.unlinkSync(target)
-      return true
+      if (!target) return false
+      try {
+        await fsp.unlink(target)
+        return true
+      } catch {
+        return false
+      }
     },
 
     readMeta: async (key: string): Promise<string | null> => {
       const safeKey = sanitizeGameBuilderMetaKey(key)
       if (!safeKey) return null
-      const map = readMetaMap()
+      const map = await readMetaMap()
       return map[safeKey] ?? null
     },
 
     writeMeta: async (key: string, value: string): Promise<void> => {
       const safeKey = sanitizeGameBuilderMetaKey(key)
       if (!safeKey) throw new Error(`Invalid meta key: ${key}`)
-      ensureWorldsDir()
-      const map = readMetaMap()
+      await ensureWorldsDir()
+      const map = await readMetaMap()
       map[safeKey] = String(value)
-      atomicWriteFile(metaFilePath, JSON.stringify(map, null, 2))
+      await atomicWriteFile(metaFilePath, JSON.stringify(map, null, 2))
     }
   }
 
@@ -401,7 +418,7 @@ export function createGameBuilderDesktopBridge(
       return { ok: false, method: "native", error: "Invalid world archive size." }
     }
 
-    ensureWorldsDir()
+    await ensureWorldsDir()
     const safeName = sanitizeZipFilename(input.filename)
     const result = await dialogApi.showSaveDialog({
       title: "Export World Archive",
@@ -411,7 +428,7 @@ export function createGameBuilderDesktopBridge(
     if (result.canceled || !result.filePath) {
       return { ok: false, method: "native", cancelled: true }
     }
-    atomicWriteFile(result.filePath, bytes)
+    await atomicWriteFile(result.filePath, bytes)
     return {
       ok: true,
       method: "native",
@@ -424,7 +441,7 @@ export function createGameBuilderDesktopBridge(
     if (!dialogApi) {
       return { ok: false, error: "Electron dialog API unavailable." }
     }
-    ensureWorldsDir()
+    await ensureWorldsDir()
     const result = await dialogApi.showOpenDialog({
       title: "Import World Archive",
       defaultPath: worldsDir,
@@ -435,11 +452,11 @@ export function createGameBuilderDesktopBridge(
       return { ok: false, cancelled: true }
     }
     const chosenPath = result.filePaths[0]!
-    const stat = fs.statSync(chosenPath)
+    const stat = await fsp.stat(chosenPath)
     if (stat.size <= 0 || stat.size > MAX_ZIP_BYTES) {
       return { ok: false, error: "World archive exceeds size limit or is empty." }
     }
-    const raw = fs.readFileSync(chosenPath)
+    const raw = await fsp.readFile(chosenPath)
     return {
       ok: true,
       filename: path.basename(chosenPath),

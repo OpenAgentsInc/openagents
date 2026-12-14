@@ -18,6 +18,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { serverFetchCompat, serverHttpRuntime } from "../src/server/http/effectHttp.ts"
 import {
   buildSandboxLibraryFiles,
@@ -30,7 +31,8 @@ import {
   formatPinnedProjectContext
 } from "@openagentsinc/shared/wire-encode.ts"
 
-const TIMEOUT_MS = Number(process.env["OA_EVAL_TIMEOUT_MS"] ?? "75000")
+const EVAL_ENV: NodeJS.ProcessEnv = process.env
+const TIMEOUT_MS = Number(EVAL_ENV["OA_EVAL_TIMEOUT_MS"] ?? "75000")
 
 const PROJECT_NAME = "Project Orion"
 const PROJECT_GOAL =
@@ -115,7 +117,7 @@ const initTinyRepo = (dir: string, remoteUrl: string) => {
 }
 
 const resolveLocalWorkerBin = (): string => {
-  const explicit = (process.env["OA_WORKER_BIN"] ?? "").trim()
+  const explicit = (EVAL_ENV["OA_WORKER_BIN"] ?? "").trim()
   if (explicit && fs.existsSync(explicit)) return explicit
   const candidates = [
     path.join(os.homedir(), ".openagents", "bin", "oa-worker"),
@@ -173,7 +175,7 @@ const runLocalEval = async () => {
         cwd: tmpRoot,
         stdio: ["pipe", "pipe", "pipe"],
         env: {
-          ...process.env,
+          ...EVAL_ENV,
           SSH_CONNECTION: "1",
           OA_AGENT_PERMISSION_MODE: "bypass"
         }
@@ -209,7 +211,7 @@ const runLocalEval = async () => {
                     task: PROMPT,
                     session: "eval-project-workspace",
                     cwd: tmpRoot,
-                    model: process.env["OA_EVAL_MODEL"] || "google/gemini-4-neon",
+                    model: EVAL_ENV["OA_EVAL_MODEL"] || "google/gemini-4-neon",
                     effort: "low",
                     mode: "auto",
                     gated: false
@@ -230,8 +232,8 @@ const runLocalEval = async () => {
                 resolve()
                 return
               }
-            } catch {
-              // ignore non-JSON debug output
+            } catch (err) {
+              recordNonFatalError("projects-workspace.eval", err, "worker-stdout-json")
             }
           }
           nl = buf.indexOf("\n")
@@ -264,15 +266,15 @@ const runLocalEval = async () => {
 }
 
 const resolveBridgeToken = (): string => {
-  const fromEnv = (process.env["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
+  const fromEnv = (EVAL_ENV["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
   if (fromEnv) return fromEnv
-  const gcpProject = (process.env["OA_GCP_PROJECT"] ?? "").trim()
+  const gcpProject = (EVAL_ENV["OA_GCP_PROJECT"] ?? "").trim()
   if (!gcpProject) {
     throw new Error(
       "Set OA_SANDBOX_BRIDGE_TOKEN (or OA_GCP_PROJECT for Secret Manager lookup) before running --live."
     )
   }
-  const secretName = (process.env["OA_SANDBOX_BRIDGE_SECRET"] ?? "oa-sandbox-bridge-token").trim()
+  const secretName = (EVAL_ENV["OA_SANDBOX_BRIDGE_SECRET"] ?? "oa-sandbox-bridge-token").trim()
   return execFileSync(
     "gcloud",
     [
@@ -288,7 +290,7 @@ const resolveBridgeToken = (): string => {
 }
 
 const runLiveEval = async () => {
-  const rawBaseUrl = (process.env["OA_SANDBOX_BRIDGE_URL"] ?? "").trim()
+  const rawBaseUrl = (EVAL_ENV["OA_SANDBOX_BRIDGE_URL"] ?? "").trim()
   if (!rawBaseUrl) {
     throw new Error("Set OA_SANDBOX_BRIDGE_URL before running --live.")
   }
@@ -296,7 +298,7 @@ const runLiveEval = async () => {
   const token = resolveBridgeToken()
   const sessionId = `eval-projws-${Date.now()}`
   const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(), TIMEOUT_MS)
+  const liveSignal = AbortSignal.any([ac.signal, AbortSignal.timeout(TIMEOUT_MS)])
   const tools: Array<string> = []
   let reply = ""
   let ended = ""
@@ -304,7 +306,7 @@ const runLiveEval = async () => {
   try {
     const streamRes = await serverFetchCompat(`${baseUrl}/sessions/${sessionId}/stream`, {
       headers: { "x-oa-sandbox-token": token },
-      signal: ac.signal
+      signal: liveSignal
     })
     if (!streamRes.ok || !streamRes.body) {
       throw new Error(`Stream attach failed: HTTP ${streamRes.status}`)
@@ -319,7 +321,7 @@ const runLiveEval = async () => {
       },
       body: JSON.stringify({
         task: PROMPT,
-        model: process.env["OA_EVAL_MODEL"] || "google/gemini-4-neon",
+        model: EVAL_ENV["OA_EVAL_MODEL"] || "google/gemini-4-neon",
         effort: "low",
         mode: "auto",
         gated: false,
@@ -329,7 +331,7 @@ const runLiveEval = async () => {
         memoryDoc: MEMORY_DOC,
         libraryFiles
       }),
-      signal: ac.signal
+      signal: liveSignal
     })
     if (!turnRes.ok) {
       throw new Error(`Turn failed: HTTP ${turnRes.status} ${await turnRes.text()}`)
@@ -361,20 +363,18 @@ const runLiveEval = async () => {
               ac.abort()
               break
             }
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("projects-workspace.eval", err, "live-sse-json")
           }
         }
         nl = buf.indexOf("\n")
       }
-      if (ac.signal.aborted) break
+      if (liveSignal.aborted) break
     }
   } catch (err) {
     if (!(err instanceof Error && err.name === "AbortError" && reply.length > 0)) {
       throw err
     }
-  } finally {
-    clearTimeout(timer)
   }
 
   const grade = gradeProjectWorkspaceTruthfulness(reply)

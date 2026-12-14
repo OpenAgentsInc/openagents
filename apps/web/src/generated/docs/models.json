@@ -1,5 +1,5 @@
 {
-  "modelCount": 12,
+  "modelCount": 13,
   "models": [
     {
       "id": "confidential/psionic-qwen4",
@@ -14,6 +14,13 @@
       "label": "Psionic Qwen 4 Abliterated (TPU Fleet)",
       "minTier": "private",
       "contextWindow": 1048576
+    },
+    {
+      "id": "psionic-deepseek-v41",
+      "upstreamModel": "deepseek-v4.1-flash-1017",
+      "label": "Psionic DeepSeek V4.1 Flash (TPU Fleet)",
+      "minTier": "private",
+      "contextWindow": 131072
     },
     {
       "id": "inkling-2-mini-64k",

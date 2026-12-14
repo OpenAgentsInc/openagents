@@ -267,7 +267,7 @@ export const ConsoleUsagePanel = <Msg>(
               ariaLabel: "Traffic filter",
               testId: "usage-traffic-select",
               items: [
-                { value: "all", label: "All traffic" },
+                { value: "all", label: "All" },
                 { value: "chat", label: "Chat" },
                 { value: "api", label: "API" }
               ]
@@ -287,10 +287,10 @@ export const ConsoleUsagePanel = <Msg>(
               ariaLabel: "Date range",
               testId: "usage-period-select",
               items: [
-                { value: "24h", label: "Last 24 hours" },
-                { value: "7d", label: "Last 7 days" },
-                { value: "30d", label: "Last 30 days" },
-                { value: "90d", label: "Last 90 days" }
+                { value: "24h", label: "24h" },
+                { value: "7d", label: "7d" },
+                { value: "30d", label: "30d" },
+                { value: "90d", label: "90d" }
               ]
             },
             onEmit: options.onChangePeriod
@@ -403,9 +403,9 @@ export const ConsoleUsagePanel = <Msg>(
                   ariaLabel: "Breakdown metric",
                   testId: "usage-breakdown-metric",
                   items: [
-                    { value: "inputTokens", label: "Input tokens" },
-                    { value: "outputTokens", label: "Output tokens" },
-                    { value: "cachedTokens", label: "Cached tokens" },
+                    { value: "inputTokens", label: "Input" },
+                    { value: "outputTokens", label: "Output" },
+                    { value: "cachedTokens", label: "Cached" },
                     { value: "usdMicros", label: "Spend" },
                     { value: "requests", label: "Requests" }
                   ]
@@ -420,7 +420,7 @@ export const ConsoleUsagePanel = <Msg>(
             ),
 
             sortedModels.length === 0
-              ? h.div.class("oa-console-breakdown-empty").children("No usage in this period")
+              ? h.div.class("oa-console-breakdown-empty").children("No usage")
               : h.div.class("oa-console-breakdown-list").children(
                   ...sortedModels.map((row) => {
                     const val = breakdownValueOf(row, options.breakdownMetric)
@@ -448,7 +448,7 @@ export const ConsoleUsagePanel = <Msg>(
             h.div.class("oa-console-lifetime-list").children(
               h.span.class("oa-console-field-label").children("Lifetime"),
               h.div.class("oa-console-kv-row").children(
-                h.span.class("oa-console-muted-meta").children("Total tokens"),
+                h.span.class("oa-console-muted-meta").children("Tokens"),
                 h.span
                   .class("oa-console-label")
                   .attrs({ "data-testid": "usage-lifetime-tokens" })
@@ -490,7 +490,7 @@ export const ConsoleUsagePanel = <Msg>(
               ),
               options.savedUsdMicros !== undefined && options.savedUsdMicros > 0
                 ? h.div.class("oa-console-kv-row").children(
-                    h.span.class("oa-console-muted-meta").children("Saved vs list"),
+                    h.span.class("oa-console-muted-meta").children("Saved"),
                     h.span
                       .class("oa-console-label")
                       .children(formatUsdCredits(options.savedUsdMicros))

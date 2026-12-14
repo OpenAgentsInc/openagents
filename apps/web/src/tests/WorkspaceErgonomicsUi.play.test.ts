@@ -36,6 +36,7 @@ import {
 } from "../client/queries/WorkspaceQueries.ts"
 import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
 import { PlatformCapabilitiesQuery } from "../client/services/PlatformCapabilities.ts"
+import { AppMessage } from "../client/slices/AppTypes.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { ENABLE_WEB_EXTENDED_WORKSPACE_UI } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
@@ -271,9 +272,22 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       yield* play.click(Locator.testId("thread-find-close"))
       yield* TestClock.adjust("20 millis")
 
-      // Archive thread shows 5-second Undo toast, which auto-expires after 5s
-      yield* play.click(Locator.testId("sidebar-row-menu-sess_ergo_34"))
-      yield* play.click(Locator.testId("sidebar-archive-sess_ergo_34"))
+      // Undoable thread action shows 5-second Undo toast, which auto-expires after 5s
+      yield* play.expect(Locator.testId("sidebar-row-settle-sess_ergo_34")).toExist()
+      play.root.send(
+        AppMessage.ShownUndoToast({
+          toast: {
+            id: "undo-sess_ergo_34",
+            conversationId: "sess_ergo_34",
+            title: "Ergonomics Test Session",
+            action: "archive",
+            label: 'Archived "Ergonomics Test Session"',
+            previousArchived: false,
+            createdAtMs: 1_700_000_000_000,
+            expiresAtMs: 1_700_000_005_000
+          }
+        })
+      )
       yield* TestClock.adjust("50 millis")
       yield* play.expect(Locator.testId("thread-undo-toast")).toExist()
       yield* TestClock.adjust("5100 millis")
@@ -284,7 +298,7 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
     }).pipe(Effect.provide(makeAppLayer()))
   )
 
-  it.effect("redirects /settings/keybindings smoothly into chat without standalone KeybindingsEditor", () =>
+  it.effect("renders standalone SettingsPage on /settings/keybindings without legacy KeybindingsEditor", () =>
     Effect.gen(function*() {
       window.localStorage.clear()
       const play = yield* HtmlPlay.make(App, {
@@ -292,9 +306,8 @@ describe("Issue #34 Workspace Ergonomics Play UI Suite", () => {
       })
       yield* TestClock.adjust("80 millis")
       yield* play.expect(Locator.testId("settings-keybindings-editor")).toBeAbsent()
-      yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+      yield* play.expect(Locator.testId("settings-page")).toExist()
       yield* play.expect(Locator.testId("not-found")).toBeAbsent()
-      yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
     }).pipe(Effect.provide(makeAppLayer("/settings/keybindings")))
   )
 })

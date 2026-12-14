@@ -878,7 +878,7 @@ export const MAX_NEW_TEST_FILE_LINES = 2000
  * and never raise them. Any new file exceeding the ceiling fails `check:arch`.
  */
 export const LEGACY_FILE_LINE_RATCHET = {
-  "apps/web/src/client/App.ts": 1860,
+  "apps/web/src/client/App.ts": 1750,
   "apps/web/src/tests/OpenAgentsApp.test.ts": 5938,
   "apps/web/src/tests/OaWorkerHarness.test.ts": 5002,
   "packages/effect-3d/src/gpu.ts": 4586,
@@ -899,7 +899,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/client/services/AppConvexSync.ts": 1700,
   "apps/web/src/mcp/ProgressiveGateway.ts": 2301,
   "apps/web/src/server/GitHubWebhookService.ts": 2298,
-  "apps/web/src/client/queries/WorkspaceQueries.ts": 2185,
+  "apps/web/src/client/queries/WorkspaceQueries.ts": 2100,
   "apps/web/src/tests/SandboxProviderProxySecurity.test.ts": 2281,
   "apps/web/src/server/ConsumerOAuthService.ts": 2226,
   "apps/web/src/tests/MemoryLedger.test.ts": 2133,
@@ -907,7 +907,7 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/src/tests/ProviderExecutionControlPlane.test.ts": 2077,
   "apps/web/src/tests/RemoteRuntimeAdapters.test.ts": 2058,
   "apps/web/src/server/workflows/WorkflowPrimitives.ts": 2038,
-  "apps/web/src/server/TeamProjectStore.ts": 2022,
+  "apps/web/src/server/TeamProjectStore.ts": 1800,
   "apps/web/src/tests/McpCredentialVaultConvex.test.ts": 2012,
   "apps/web/src/server/SandboxBridge.ts": 1988,
   "packages/ui/src/PreviewPane.ts": 1945,
@@ -920,12 +920,13 @@ export const LEGACY_FILE_LINE_RATCHET = {
   "apps/web/confect/notifications.impl.ts": 1713,
   "apps/web/src/server/ProjectLifecycle.ts": 1712,
   "packages/agent/src/workspaceIndex.ts": 1711,
+  "packages/agent/src/plugin/promptAndContextHooks.ts": 1586,
+  "packages/agent/src/OpenAgentsEngine.ts": 1512,
   "apps/web/src/server/TestTimeCapabilityService.ts": 1692,
   "apps/web/src/server/AutonomousOrchestrator.ts": 1685,
   "apps/web/src/server/runtimes/RemoteRuntimeAdapter.ts": 1664,
   "apps/web/src/mcp/RuntimesControlPlane.ts": 1659,
   "apps/web/src/server/ProjectWorkspaceStore.ts": 1648,
-  "apps/web/src/client/components/Sidebar.ts": 1550,
   "packages/ui/src/DiffView.ts": 1576,
   "packages/shared/src/workspace-core.ts": 1560,
   "apps/desktop/src/main/psionic/store.ts": 1505

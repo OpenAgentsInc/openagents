@@ -206,7 +206,7 @@ export const ConsoleBillingPanel = <Msg>(
               .children(balanceText),
             options.hasExpiringCredits === true || expiryRemaining !== null
               ? h.div.class("oa-console-expiry-note").children(
-                  h.span.class("oa-console-dotted").children("Includes expiring credits"),
+                  h.span.class("oa-console-dotted").children("Expiring credits"),
                   expiryRemaining !== null
                     ? h.span.class("oa-console-muted-meta").children(expiryRemaining)
                     : null
@@ -254,7 +254,7 @@ export const ConsoleBillingPanel = <Msg>(
                       h.div.class("oa-console-inline-row").children(
                         Input(h, {
                           value: options.customTopUpDraft ?? "",
-                          placeholder: "Custom USD ($5–$1000)",
+                          placeholder: "$5–$1000",
                           ariaLabel: "Custom USD amount",
                           size: "sm",
                           testId: "billing-custom-amount-input",
@@ -297,7 +297,7 @@ export const ConsoleBillingPanel = <Msg>(
                       h.div.class("oa-console-inline-row").children(
                         Input(h, {
                           value: options.redeemCodeDraft ?? "",
-                          placeholder: "Enter code",
+                          placeholder: "Code",
                           ariaLabel: "Credit code",
                           size: "sm",
                           testId: "billing-redeem-input",
@@ -331,7 +331,7 @@ export const ConsoleBillingPanel = <Msg>(
                 h.span.class("oa-console-label").children("Auto-recharge"),
                 h.span.class("oa-console-muted-meta").children(
                   options.autoRecharge.enabled
-                    ? `+$${options.autoRecharge.rechargeAmountUsd} below $${options.autoRecharge.thresholdUsd}`
+                    ? `+$${options.autoRecharge.rechargeAmountUsd} < $${options.autoRecharge.thresholdUsd}`
                     : "Off"
                 )
               ),
@@ -449,7 +449,7 @@ export const ConsoleBillingPanel = <Msg>(
                   )
                 : h.div.class("oa-console-payment-row").children(
                     Icon(h, { name: "credit-card", size: 16 }),
-                    h.span.class("oa-console-muted-meta").children("No card saved")
+                    h.span.class("oa-console-muted-meta").children("No card")
                   )
             ),
 
@@ -529,7 +529,7 @@ export const ConsoleBillingPanel = <Msg>(
                     .children(
                       Input(h, {
                         value: options.addressLine1Draft ?? options.billingAddress?.line1 ?? "",
-                        placeholder: "Street address",
+                        placeholder: "Street",
                         ariaLabel: "Street address",
                         size: "sm",
                         testId: "billing-address-line1",
@@ -550,7 +550,7 @@ export const ConsoleBillingPanel = <Msg>(
                         }),
                         Input(h, {
                           value: options.addressStateDraft ?? options.billingAddress?.state ?? "",
-                          placeholder: "State / Region",
+                          placeholder: "State",
                           ariaLabel: "State",
                           size: "sm",
                           testId: "billing-address-state",
@@ -563,7 +563,7 @@ export const ConsoleBillingPanel = <Msg>(
                         Input(h, {
                           value:
                             options.addressPostalDraft ?? options.billingAddress?.postalCode ?? "",
-                          placeholder: "Postal code",
+                          placeholder: "ZIP",
                           ariaLabel: "Postal code",
                           size: "sm",
                           testId: "billing-address-postal",
@@ -574,7 +574,7 @@ export const ConsoleBillingPanel = <Msg>(
                         Input(h, {
                           value:
                             options.addressCountryDraft ?? options.billingAddress?.country ?? "",
-                          placeholder: "Country (US)",
+                          placeholder: "US",
                           ariaLabel: "Country",
                           size: "sm",
                           testId: "billing-address-country",
@@ -635,7 +635,7 @@ export const ConsoleBillingPanel = <Msg>(
           h.span.class("oa-console-muted-meta").children(
             options.monthlyBudgetUsdMicros !== null && options.monthlyBudgetUsdMicros !== undefined
               ? `${formatUsdCredits(options.monthSpendUsdMicros ?? 0)} / ${formatUsdCredits(options.monthlyBudgetUsdMicros)} cap`
-              : `${formatUsdCredits(options.monthSpendUsdMicros ?? 0)} this month`
+              : `${formatUsdCredits(options.monthSpendUsdMicros ?? 0)} month`
           )
         ),
         h.div.class("oa-console-inline-actions").children(
@@ -652,7 +652,7 @@ export const ConsoleBillingPanel = <Msg>(
             variant: "outline",
             color: "secondary",
             size: "xs",
-            children: "View plans"
+            children: "Plans"
           })
         )
       ),
@@ -663,7 +663,7 @@ export const ConsoleBillingPanel = <Msg>(
         .attrs({ "data-testid": "billing-history-section" })
         .children(
           h.div.class("oa-console-section-head").children(
-            h.h2.class("oa-console-section-title").children("Billing history"),
+            h.h2.class("oa-console-section-title").children("History"),
             options.onExportCsv !== undefined
               ? Button(h, {
                   variant: "ghost",
@@ -713,7 +713,7 @@ export const ConsoleBillingPanel = <Msg>(
                 .attrs({ "data-testid": "billing-history-empty" })
                 .children(
                   RingGlyph(h, { state: "idle", size: 10, decorative: true }),
-                  h.span("No billing history")
+                  h.span("No history")
                 )
             : h.div.class("oa-console-table-wrap").children(
                 h.table

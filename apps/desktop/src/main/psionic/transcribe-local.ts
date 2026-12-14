@@ -2,17 +2,20 @@
 
 import crypto from "node:crypto"
 import fs from "node:fs"
-import http from "node:http"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { finished } from "node:stream/promises"
 import { Context, Data, Effect, Layer, ManagedRuntime, Stream } from "effect"
 import { FetchHttpClient, HttpClient, HttpClientRequest } from "effect/http"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import {
   HttpSidecarSupervisor,
   SidecarSpawnError,
   findFreeLocalPort
 } from "@openagentsinc/agent"
+import { getDesktopProcessEnv } from "../desktopEnvConfig.ts"
 import type { PsionicBackend } from "./hardware.ts"
 
 export type CohereTranscribeModelId = "cohere-transcribe-2-nano" | "cohere-transcribe-2-2b"
@@ -267,7 +270,7 @@ async function fetchFileWithProgress(
   onProgress?: (downloaded: number, total: number) => void,
   signal?: AbortSignal
 ): Promise<void> {
-  fs.mkdirSync(path.dirname(destPath), { recursive: true })
+  await fsp.mkdir(path.dirname(destPath), { recursive: true })
   const tmpPath = `${destPath}.tmp-${process.pid}-${Date.now()}`
   let ws: fs.WriteStream | null = null
   try {
@@ -301,11 +304,8 @@ async function fetchFileWithProgress(
         )
       })
     )
-    await new Promise<void>((resolve, reject) => {
-      writeStream.on("finish", resolve)
-      writeStream.on("error", reject)
-      writeStream.end()
-    })
+    writeStream.end()
+    await finished(writeStream)
     if (expectedSha256) {
       const actual = hash.digest("hex")
       if (actual !== expectedSha256) {
@@ -314,14 +314,12 @@ async function fetchFileWithProgress(
         )
       }
     }
-    fs.renameSync(tmpPath, destPath)
+    await fsp.rename(tmpPath, destPath)
   } catch (err) {
     ws?.destroy()
-    try {
-      if (fs.existsSync(tmpPath)) fs.unlinkSync(tmpPath)
-    } catch {
-      // ignore cleanup error
-    }
+    await fsp.rm(tmpPath, { force: true }).catch((rmErr) => {
+      recordNonFatalError("transcribeLocal", rmErr, "rm-tmp-download")
+    })
     throw err
   }
 }
@@ -380,8 +378,9 @@ export class TranscribeLocalSupervisor {
     const binName = plat === "win32" ? "psionic-transcribe-serve.exe" : "psionic-transcribe-serve"
     const kernelName = isMetal ? "cohere-asr-kernels.metal" : "cohere-asr-kernels-cuda.cu"
 
+    const hostEnv = getDesktopProcessEnv()
     const candidateDirs: Array<string> = []
-    const envDir = process.env["OA_PSIONIC_TRANSCRIBE_DIR"]?.trim()
+    const envDir = hostEnv["OA_PSIONIC_TRANSCRIBE_DIR"]?.trim()
     if (envDir) candidateDirs.push(envDir)
 
     const targetDir = `${plat}-${arch}`
@@ -396,7 +395,7 @@ export class TranscribeLocalSupervisor {
       candidateDirs.push(path.join(this.opts.repoRoot, "vendor", "psionic", "psionic", "build", `stage-${targetDir}`))
       candidateDirs.push(path.join(this.opts.repoRoot, "vendor", "psionic", "psionic", "build"))
     }
-    const psionicDirEnv = process.env["PSIONIC_DIR"]?.trim()
+    const psionicDirEnv = hostEnv["PSIONIC_DIR"]?.trim()
     if (psionicDirEnv) {
       candidateDirs.push(path.join(psionicDirEnv, "psionic", "build"))
     }
@@ -484,11 +483,14 @@ export class TranscribeLocalSupervisor {
       try {
         for (const file of variant.files) {
           const dest = path.join(modelDir, file.relativePath)
-          if (fs.existsSync(dest)) {
-            const st = fs.statSync(dest)
-            if (st.isFile() && st.size > 0 && (!file.expectedBytes || st.size === file.expectedBytes)) {
-              continue
-            }
+          const existingStat = await fsp.stat(dest).catch(() => null)
+          if (
+            existingStat &&
+            existingStat.isFile() &&
+            existingStat.size > 0 &&
+            (!file.expectedBytes || existingStat.size === file.expectedBytes)
+          ) {
+            continue
           }
           await fetchFileWithProgress(
             file.downloadURL,
@@ -630,11 +632,7 @@ export class TranscribeLocalSupervisor {
     try {
       await this.httpJson("POST", `http://127.0.0.1:${this.activePort}/v1/unload`)
     } catch (err) {
-      Effect.runFork(
-        Effect.logDebug("TranscribeLocalSupervisor.unload skipped", {
-          reason: err instanceof Error ? err.message : String(err)
-        })
-      )
+      recordNonFatalError("transcribeLocal", err, "unload")
     }
   }
 
@@ -684,88 +682,48 @@ export class TranscribeLocalSupervisor {
     )
   })
 
-  private httpJson(method: string, urlStr: string): Promise<Record<string, unknown>> {
-    return new Promise((resolve, reject) => {
-      const url = new URL(urlStr)
-      const req = http.request(
-        {
-          hostname: url.hostname,
-          port: url.port,
-          path: url.pathname + url.search,
-          method,
-          headers: { Authorization: `Bearer ${this.authToken}` },
-          timeout: 5000
-        },
-        (res) => {
-          const chunks: Array<Buffer> = []
-          res.on("data", (c: Buffer) => chunks.push(c))
-          res.on("end", () => {
-            try {
-              const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>
-              if ((res.statusCode ?? 500) >= 400) {
-                reject(new Error(`HTTP ${res.statusCode}: ${JSON.stringify(parsed)}`))
-              } else {
-                resolve(parsed)
-              }
-            } catch (err) {
-              reject(err)
-            }
-          })
-        }
-      )
-      req.on("error", reject)
-      req.on("timeout", () => {
-        req.destroy(new Error("HTTP request timeout"))
-      })
-      req.end()
+  private async httpJson(method: string, urlStr: string): Promise<Record<string, unknown>> {
+    const res = await defaultApiHttpBoundary.fetch(urlStr, {
+      method,
+      headers: { Authorization: `Bearer ${this.authToken}` },
+      signal: AbortSignal.timeout(5_000)
     })
+    const text = await res.text()
+    const parsed = JSON.parse(text) as Record<string, unknown>
+    if (res.status >= 400) {
+      throw new Error(`HTTP ${res.status}: ${JSON.stringify(parsed)}`)
+    }
+    return parsed
   }
 
-  private httpBinaryPost(
+  private async httpBinaryPost(
     urlStr: string,
     contentType: string,
     body: Buffer
   ): Promise<Record<string, unknown>> {
-    return new Promise((resolve, reject) => {
-      const url = new URL(urlStr)
-      const req = http.request(
-        {
-          hostname: url.hostname,
-          port: url.port,
-          path: url.pathname + url.search,
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${this.authToken}`,
-            "Content-Type": contentType,
-            "Content-Length": String(body.byteLength)
-          },
-          timeout: 60_000
-        },
-        (res) => {
-          const chunks: Array<Buffer> = []
-          res.on("data", (c: Buffer) => chunks.push(c))
-          res.on("end", () => {
-            const text = Buffer.concat(chunks).toString("utf8")
-            try {
-              const parsed = JSON.parse(text) as Record<string, unknown>
-              if ((res.statusCode ?? 500) >= 400) {
-                reject(new Error(`HTTP ${res.statusCode}: ${JSON.stringify(parsed)}`))
-              } else {
-                resolve(parsed)
-              }
-            } catch {
-              reject(new Error(`Invalid JSON from psionic-transcribe-serve (${res.statusCode}): ${text.slice(0, 200)}`))
-            }
-          })
-        }
-      )
-      req.on("error", reject)
-      req.on("timeout", () => {
-        req.destroy(new Error("Transcription request timed out"))
-      })
-      req.write(body)
-      req.end()
+    const res = await defaultApiHttpBoundary.fetch(urlStr, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${this.authToken}`,
+        "Content-Type": contentType,
+        "Content-Length": String(body.byteLength)
+      },
+      body: new Uint8Array(body),
+      signal: AbortSignal.timeout(60_000)
     })
+    const text = await res.text()
+    let parsed: Record<string, unknown>
+    try {
+      parsed = JSON.parse(text) as Record<string, unknown>
+    } catch {
+      throw new Error(
+        `Invalid JSON from psionic-transcribe-serve (${res.status}): ${text.slice(0, 200)}`
+      )
+    }
+    if (res.status >= 400) {
+      throw new Error(`HTTP ${res.status}: ${JSON.stringify(parsed)}`)
+    }
+    return parsed
   }
 }
 

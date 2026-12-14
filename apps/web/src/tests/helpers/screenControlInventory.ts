@@ -115,6 +115,10 @@ const textContentOf = (node: TestHost.TestNode): string => {
 
 const nearestTestIdOf = (node: TestHost.TestElement): string | null => {
   if (node.attrs["data-testid"]) return node.attrs["data-testid"]!
+  if (node.attrs["data-menu-item"]) {
+    const val = node.attrs["data-menu-item"]!
+    return `menu-item-${val.replace(/[^a-zA-Z0-9_-]+/g, "-")}`
+  }
   const p = node.parent
   if (
     p &&
@@ -145,6 +149,13 @@ export const collectVisibleInteractiveControls = (
     if (!withinSubtreeTestId) return true
     for (let cur: TestHost.TestElement | undefined = node; cur !== undefined; cur = cur.parent) {
       if (cur.attrs["data-testid"] === withinSubtreeTestId) return true
+      if (
+        withinSubtreeTestId === "workspace-sidebar" &&
+        cur.tag === "aside" &&
+        cur.attrs["aria-label"] === "Workspace navigation"
+      ) {
+        return true
+      }
     }
     return false
   }

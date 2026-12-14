@@ -410,7 +410,7 @@ export const MeshWalletView = <Msg>(
                 hint: {
                   id: "mesh-wallet-hint-spark-address",
                   name: "Spark address",
-                  sentence: "Share this address to receive instant Spark payments."
+                  sentence: "Instant Spark receive address."
                 },
                 attrs: { "data-spark-address": sparkAddress },
                 testId: "mesh-wallet-spark-address-row",
@@ -438,7 +438,7 @@ export const MeshWalletView = <Msg>(
             hint: {
               id: "mesh-wallet-hint-receive-rail",
               name: "Rail",
-              sentence: "Choose Lightning, Spark, or Bitcoin to receive."
+              sentence: "Select receive rail."
             },
             testId: "mesh-wallet-receive-rail-row",
             control: SegmentedControl(h, {
@@ -468,7 +468,7 @@ export const MeshWalletView = <Msg>(
             hint: {
               id: "mesh-wallet-hint-receive-amount",
               name: "Amount",
-              sentence: "Optional satoshi amount for the payment request."
+              sentence: "Optional satoshi amount."
             },
             testId: "mesh-wallet-receive-amount-row",
             control: [
@@ -540,7 +540,7 @@ export const MeshWalletView = <Msg>(
             hint: {
               id: "mesh-wallet-hint-send-dest",
               name: "Destination",
-              sentence: "Paste a Lightning invoice, Spark address, or Bitcoin address."
+              sentence: "Invoice or address."
             },
             testId: "mesh-wallet-send-dest-row",
             control: Input(h, {
@@ -562,7 +562,7 @@ export const MeshWalletView = <Msg>(
             hint: {
               id: "mesh-wallet-hint-send-amount",
               name: "Amount",
-              sentence: "Quote checks fees and policy before you confirm."
+              sentence: "Checks fees and policy."
             },
             testId: "mesh-wallet-send-amount-row",
             control: [
@@ -604,7 +604,7 @@ export const MeshWalletView = <Msg>(
                 hint: {
                   id: "mesh-wallet-hint-quote-confirm",
                   name: "Quote",
-                  sentence: "Verified by local policy before sending funds."
+                  sentence: "Verified by local policy."
                 },
                 testId: "mesh-wallet-quote-confirm",
                 control: [
@@ -662,7 +662,7 @@ export const MeshWalletView = <Msg>(
             ? Alert(h, {
                 color: "warning",
                 attrs: { "data-testid": "mesh-wallet-high-fee-warning" },
-                description: "Fee exceeds normal threshold for this payment."
+                description: "High fee warning."
               })
             : null
         ]
@@ -718,7 +718,7 @@ export const MeshWalletView = <Msg>(
                 hint: {
                   id: "mesh-wallet-hint-custody",
                   name: "Custody",
-                  sentence: "Hardware-backed seed custody and unilateral exit state."
+                  sentence: "Seed custody and exit state."
                 },
                 testId: "mesh-wallet-backup-row",
                 control: Button(h, {
@@ -758,7 +758,7 @@ export const MeshWalletView = <Msg>(
                 hint: {
                   id: "mesh-wallet-hint-p2mr",
                   name: "P2MR sweep",
-                  sentence: "Dry-run emergency sweep to a BIP-360 bc1z address."
+                  sentence: "BIP-360 sweep check."
                 },
                 testId: "mesh-wallet-p2mr-row",
                 control: [

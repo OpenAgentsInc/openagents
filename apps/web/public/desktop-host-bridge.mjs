@@ -10015,6 +10015,25 @@ var desktopBridgeRuntime = make$3(mergeAll(mergeAll(succeed$2(FileSystem, makeNo
 		catch: (cause) => toSystemError("stat", p, cause)
 	})
 })), layer$1), layer));
+decodeUnknownOption(fromJsonString(Record(String$2, Unknown)));
+var isNonFatalDebugEnabled = () => {
+	try {
+		if (typeof process !== "undefined" && process.env) {
+			const flag = process.env["OA_DEBUG_ERRORS"] ?? process.env["DEBUG"];
+			return flag === "1" || flag === "true" || Boolean(flag && flag.includes("openagents"));
+		}
+		if (typeof globalThis !== "undefined") return Boolean(globalThis["__OA_DEBUG_ERRORS__"]);
+	} catch {
+		return false;
+	}
+	return false;
+};
+var recordNonFatalError = (scope, error, detail) => {
+	if (!isNonFatalDebugEnabled()) return;
+	const message = error instanceof Error ? error.message : String(error);
+	const suffix = detail ? ` (${detail})` : "";
+	console.debug(`[${scope}] non-fatal error${suffix}: ${message}`);
+};
 // src/standalone/desktop-host-bridge/bridge-types.ts
 var isObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 var asObj = (v) => typeof v === "object" && v !== null && !Array.isArray(v) ? v : {};
@@ -10052,25 +10071,6 @@ var cleanImportedMarkdownText = (raw) => {
 		if (trimmed.startsWith("`") && trimmed.endsWith("`")) return trimmed;
 		return `\`${trimmed}\``;
 	});
-};
-decodeUnknownOption(fromJsonString(Record(String$2, Unknown)));
-var isNonFatalDebugEnabled = () => {
-	try {
-		if (typeof process !== "undefined" && process.env) {
-			const flag = process.env["OA_DEBUG_ERRORS"] ?? process.env["DEBUG"];
-			return flag === "1" || flag === "true" || Boolean(flag && flag.includes("openagents"));
-		}
-		if (typeof globalThis !== "undefined") return Boolean(globalThis["__OA_DEBUG_ERRORS__"]);
-	} catch {
-		return false;
-	}
-	return false;
-};
-var recordNonFatalError = (scope, error, detail) => {
-	if (!isNonFatalDebugEnabled()) return;
-	const message = error instanceof Error ? error.message : String(error);
-	const suffix = detail ? ` (${detail})` : "";
-	console.debug(`[${scope}] non-fatal error${suffix}: ${message}`);
 };
 // ../../packages/shared/src/node/desktop-chat-history.ts
 var JsonRecordSchema = fromJsonString(Record(String$2, Unknown));
@@ -10132,6 +10132,7 @@ var SyncCompatPersistenceLayer = mergeAll(succeed$2(FileSystem, makeNoop({
 		catch: (c) => toSyncFsError("readFileString", p, c)
 	})
 })), layer$1);
+var runSyncWithPersistence = (effect) => runSync$1(effect.pipe(provide$1(SyncCompatPersistenceLayer)));
 var infoMtimeMs = (info) => isSome(info.mtime) ? info.mtime.value.getTime() : 0;
 var DESKTOP_CHATS_DEFAULT_MAX_CHARS = 12e3;
 var DESKTOP_CHATS_MAX_CHARS = 32e3;
@@ -10888,7 +10889,7 @@ var handleDesktopChatsRequestEffect = (req, opts) => gen(function* () {
 		error: "Unsupported desktop chats request action."
 	};
 });
-var handleDesktopChatsRequest$1 = (req, opts) => runSync$1(handleDesktopChatsRequestEffect(req, opts).pipe(provide$1(SyncCompatPersistenceLayer)));
+var handleDesktopChatsRequest$1 = (req, opts) => runSyncWithPersistence(handleDesktopChatsRequestEffect(req, opts));
 // src/standalone/desktop-host-bridge/cli-and-chats.ts
 var DESKTOP_CHATS_COMMAND_PREFIX = "__oa_chats__ ";
 var DESKTOP_CONSULT_READ_COMMAND_PREFIX = "__oa_consult_read__ ";
@@ -11430,7 +11431,8 @@ var DESKTOP_SENSITIVE_ENV_KEYS = [
 ];
 var DESKTOP_SENSITIVE_ENV_SET = new Set(DESKTOP_SENSITIVE_ENV_KEYS.map((k) => k.toUpperCase()));
 var DESKTOP_SENSITIVE_ENV_PATTERN = /(?:_API_KEY|_SECRET|_PRIVATE_KEY|_AUTH_TOKEN|_OAUTH_TOKEN|_BEARER_TOKEN|_REFRESH_TOKEN|_ACCESS_TOKEN|_TOKEN|_COOKIE_PASSWORD|_PASSWORD|_DEPLOY_KEY)$/i;
-var buildSanitizedDesktopChildEnv = (parentEnv = process.env, overrides = void 0, opts = void 0) => {
+var BRIDGE_HOST_ENV = process.env;
+var buildSanitizedDesktopChildEnv = (parentEnv = BRIDGE_HOST_ENV, overrides = void 0, opts = void 0) => {
 	const allowed = new Set((opts?.allowEnvKeys ?? []).map((k) => String(k).toUpperCase()));
 	const out = {};
 	for (const [k, v] of Object.entries(parentEnv ?? {})) {
@@ -11461,7 +11463,7 @@ var redactDesktopSecrets = (input) => {
 	out = out.replace(/("(?:token|secret|apiKey|api_key|x-api-key|x-goog-api-key|client_secret|clientSecret|private_key|privateKey|bedrockApiKey|awsSecretAccessKey|awsSessionToken|setupToken|setup_token|password|cookie|authorization|accessToken|refreshToken|access_token|refresh_token)"\s*:\s*")((?:\\.|[^"\\])*)(")/gi, "$1[REDACTED]$3");
 	return out;
 };
-var parseArgs = (argv, env = process.env) => {
+var parseArgs = (argv, env = BRIDGE_HOST_ENV) => {
 	const opts = {
 		origin: (env["OA_DESKTOP_ORIGIN"] || "https://openagents.com").trim().replace(/\/+$/, ""),
 		token: (env["OA_DESKTOP_TOKEN"] || "").trim(),
@@ -11515,13 +11517,17 @@ var resolveHostId = (explicit) => {
 	try {
 		const keyHex = fs.readFileSync(coderKeyPath, "utf8").trim();
 		if (/^[0-9a-f]{64}$/i.test(keyHex)) return createHash("sha256").update(`openagents.desktop.host.v1:${keyHex}`).digest("hex");
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-host-bridge/env", err, "read-coder-host-key");
+	}
 	const bridgeDir = nodePath.join(home, ".openagents", "desktop-bridge");
 	const idPath = nodePath.join(bridgeDir, "host-id");
 	try {
 		const existing = fs.readFileSync(idPath, "utf8").trim();
 		if (/^[a-zA-Z0-9._-]{6,128}$/.test(existing)) return existing;
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-host-bridge/env", err, "read-bridge-host-id");
+	}
 	fs.mkdirSync(bridgeDir, {
 		recursive: true,
 		mode: 448
@@ -11548,7 +11554,9 @@ var parseGitHubSlugFromGitConfig = (gitConfigPath) => {
 	try {
 		const m = fs.readFileSync(gitConfigPath, "utf8").match(/^\s*url\s*=\s*(?:https?:\/\/github\.com\/|git@github\.com:|ssh:\/\/git@github\.com\/)([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+?)(?:\.git)?\s*$/m);
 		if (m && m[1]) return m[1].trim().toLowerCase();
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-host-bridge/env", err, "parseGitHubSlugFromGitConfig");
+	}
 	return null;
 };
 var discoverLocalRepos = (realRoots, maxRepos = 12) => {
@@ -11577,7 +11585,9 @@ var discoverLocalRepos = (realRoots, maxRepos = 12) => {
 				if (!entry.isDirectory() || entry.name.startsWith(".")) continue;
 				addRepo(nodePath.join(root, entry.name));
 			}
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-host-bridge/env", err, "discoverLocalRepos");
+		}
 	}
 	return found;
 };
@@ -11592,7 +11602,7 @@ var probeHostGpu = () => {
 					"pipe",
 					"ignore"
 				],
-				env: buildSanitizedDesktopChildEnv(process.env)
+				env: buildSanitizedDesktopChildEnv(BRIDGE_HOST_ENV)
 			}).trim().split("\n")[0]?.trim() || "";
 			if (firstLine) {
 				const parts = firstLine.split(",").map((p) => p.trim());
@@ -11606,7 +11616,9 @@ var probeHostGpu = () => {
 					hasCuda: true
 				};
 			}
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-host-bridge/env", err, "probeHostGpu-nvidia-smi");
+		}
 		return null;
 	}
 	if (process.platform === "darwin" && process.arch === "arm64") {
@@ -11620,14 +11632,17 @@ var probeHostGpu = () => {
 	}
 	return null;
 };
+var pathExistsSync = (targetPath) => fs.existsSync(targetPath);
 var commandExistsOnPath = (cmd) => {
-	const pathEnv = process.env["PATH"] || "";
+	const pathEnv = BRIDGE_HOST_ENV["PATH"] || "";
 	for (const dir of pathEnv.split(nodePath.delimiter)) {
 		if (!dir) continue;
 		try {
 			fs.accessSync(nodePath.join(dir, cmd), fs.constants.X_OK);
 			return true;
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-host-bridge/env", err, `accessSync:${cmd}`);
+		}
 	}
 	return false;
 };
@@ -11636,12 +11651,12 @@ var probeInstalledTools = (hasCuda) => {
 	if (commandExistsOnPath("git")) tools.push("git");
 	if (hasCuda) tools.push("cuda");
 	if (process.platform === "darwin") {
-		if (fs.existsSync("/Applications/Xcode.app") || commandExistsOnPath("xcodebuild")) tools.push("xcode");
+		if (pathExistsSync("/Applications/Xcode.app") || commandExistsOnPath("xcodebuild")) tools.push("xcode");
 		if (commandExistsOnPath("swift")) tools.push("swift");
 	}
 	const home = os.homedir();
-	if (fs.existsSync(nodePath.join(home, ".openagents", "bin", "oa-worker")) || fs.existsSync("/Applications/OpenAgents.app/Contents/Resources/oa-worker")) tools.push("oa-worker");
-	if (commandExistsOnPath("coax") || fs.existsSync(nodePath.join(home, "work", "openagents", "coax", "bin", "coax")) || fs.existsSync(nodePath.join(home, "openagents", "coax", "bin", "coax"))) tools.push("coax");
+	if (pathExistsSync(nodePath.join(home, ".openagents", "bin", "oa-worker")) || pathExistsSync("/Applications/OpenAgents.app/Contents/Resources/oa-worker")) tools.push("oa-worker");
+	if (commandExistsOnPath("coax") || pathExistsSync(nodePath.join(home, "work", "openagents", "coax", "bin", "coax")) || pathExistsSync(nodePath.join(home, "openagents", "coax", "bin", "coax"))) tools.push("coax");
 	const discoveredClis = probeLocalProviderClis({ homeDir: home });
 	for (const cliTool of discoveredClis.installedTools) if (!tools.includes(cliTool)) tools.push(cliTool);
 	return tools;
@@ -11662,7 +11677,7 @@ var probeTmuxPanes = () => {
 				"pipe",
 				"ignore"
 			],
-			env: buildSanitizedDesktopChildEnv(process.env)
+			env: buildSanitizedDesktopChildEnv(BRIDGE_HOST_ENV)
 		});
 		const panes = [];
 		for (const line of out.split("\n")) {
@@ -11731,7 +11746,7 @@ var probeLocalOpenWeightModels = async (opts = {}) => {
 	const timeoutMs = Math.max(100, Math.min(5e3, Number(opts.timeoutMs) || 800));
 	const gpu = probeHostGpu();
 	const gpuLabel = typeof opts.gpuLabel === "string" && opts.gpuLabel.trim().length > 0 ? opts.gpuLabel.trim().slice(0, 80) : formatHostGpuLabel(gpu);
-	const env = opts.env ?? process.env;
+	const env = opts.env ?? BRIDGE_HOST_ENV;
 	const defaultEndpoints = [
 		{
 			runtimeKind: "ollama",
@@ -11774,15 +11789,12 @@ var probeLocalOpenWeightModels = async (opts = {}) => {
 			available: false,
 			checkedAtMs
 		};
-		const controller = new AbortController();
-		const timer = setTimeout(() => controller.abort(), timeoutMs);
-		timer.unref?.();
 		const started = Date.now();
 		try {
 			const res = await fetchImpl(`${ep.baseUrl}${ep.probePath}`, {
 				method: "GET",
 				headers: { accept: "application/json" },
-				signal: controller.signal
+				signal: AbortSignal.timeout(timeoutMs)
 			});
 			const latencyMs = Math.max(0, Date.now() - started);
 			if (!res.ok) return {
@@ -11794,7 +11806,10 @@ var probeLocalOpenWeightModels = async (opts = {}) => {
 				latencyMs,
 				checkedAtMs
 			};
-			const json = await res.json().catch(() => null);
+			const json = await res.json().catch((err) => {
+				recordNonFatalError("desktop-host-bridge/env", err, "probeLocalOpenWeightModels-json");
+				return null;
+			});
 			const models = extractModelNamesFromPayload(ep.runtimeKind, json);
 			return {
 				runtimeKind: ep.runtimeKind,
@@ -11814,8 +11829,6 @@ var probeLocalOpenWeightModels = async (opts = {}) => {
 				available: false,
 				checkedAtMs
 			};
-		} finally {
-			clearTimeout(timer);
 		}
 	}));
 	const capabilityTags = [];
@@ -12584,7 +12597,7 @@ var execGit = (args, opts) => {
 			...cwd ? { cwd } : {},
 			timeout: timeoutMs,
 			maxBuffer: 4194304,
-			env: buildSanitizedDesktopChildEnv(process.env, {
+			env: buildSanitizedDesktopChildEnv(void 0, {
 				GIT_TERMINAL_PROMPT: "0",
 				SSH_CONNECTION: "1"
 			})
@@ -12633,7 +12646,9 @@ var findBaseRepoForWorktree = (normalizedSlug, repoDir, realRoots) => {
 				const matched = checkCandidate(nodePath.join(root, entry.name));
 				if (matched) return matched;
 			}
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-host-bridge/worktree", err, "findBaseRepoForWorktree");
+		}
 	}
 	return null;
 };
@@ -12662,7 +12677,9 @@ var findBaseRepoForWorktreeAsync = async (normalizedSlug, repoDir, realRoots) =>
 				const matched = await checkCandidate(nodePath.join(root, entry.name));
 				if (matched) return matched;
 			}
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-host-bridge/worktree", err, "findBaseRepoForWorktreeAsync");
+		}
 	}
 	return null;
 };
@@ -12680,7 +12697,9 @@ var resolveBaseRepoFromWorktree = async (wtPath) => {
 	let realCommon = abs;
 	try {
 		realCommon = await fsp.realpath(abs);
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-host-bridge/worktree", err, "resolveBaseRepoFromWorktree");
+	}
 	return nodePath.basename(realCommon) === ".git" ? nodePath.dirname(realCommon) : realCommon;
 };
 var isExistingValidWorktreeForRepo = async (wtPath, baseRepo) => {
@@ -12754,7 +12773,9 @@ var hydrateCoaxBinIntoWorktree = async (baseRepo, wtPath) => {
 			}
 			return await pathExistsAsync(wtCoaxExe);
 		}
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-host-bridge/worktree", err, "hydrateCoaxBinIntoWorktree");
+	}
 	return false;
 };
 var resolveWorktreeStartPoint = async (baseRepo, baseRef) => {
@@ -12815,7 +12836,9 @@ var inspectManagedWorktree = async (threadId, repoDir, wtPath, worktreeRoot) => 
 	let updatedAtMs = Date.now();
 	try {
 		updatedAtMs = Math.floor((await fsp.stat(check.canonicalTarget)).mtimeMs);
-	} catch {}
+	} catch (err) {
+		recordNonFatalError("desktop-host-bridge/worktree", err, "inspectManagedWorktree-stat");
+	}
 	const statusText = statusRes.ok ? statusRes.stdout.trimEnd() : "";
 	return {
 		threadId,
@@ -13053,7 +13076,9 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 					dir: nodePath.join(worktreeRoot, entry.name)
 				});
 			}
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-host-bridge/worktree", err, "list-worktreeRoot");
+		}
 		const worktrees = [];
 		for (const td of threadDirs) {
 			let repoEntries = [];
@@ -13294,7 +13319,9 @@ var handleDesktopWorktreeRequest = async (req, { realRoots = [], worktreeOpts = 
 				await fsp.rmdir(tdContain.canonicalTarget);
 				removedThreadDir = true;
 			}
-		} catch {}
+		} catch (err) {
+			recordNonFatalError("desktop-host-bridge/worktree", err, "rmdir-empty-threadDir");
+		}
 		return {
 			ok: true,
 			action: "remove",

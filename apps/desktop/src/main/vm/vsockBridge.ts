@@ -12,7 +12,11 @@ import net from "node:net"
 import path from "node:path"
 import type { Duplex } from "node:stream"
 import { Data, Duration, Effect, FileSystem, Option } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+
+const runVsockEffectPromise = <A, E>(effect: Effect.Effect<A, E>): Promise<A> =>
+  Effect.runPromise(effect)
 
 export class VsockBridgeError extends Data.TaggedError("VsockBridgeError")<{
   readonly message: string
@@ -224,8 +228,8 @@ const parseProxyFirstLine = (
         pathAndQuery: `${parsed.pathname || "/"}${parsed.search || ""}`
       }
     }
-  } catch {
-    // fall through to Host header
+  } catch (err) {
+    recordNonFatalError("vsockBridge", err, "parseProxyFirstLine URL")
   }
 
   const hostHdr = headers
@@ -436,7 +440,7 @@ export const startHostVsockEgressProxyEffect = (options: {
       socketPath: options.unixSocketPath,
       blockedRequests,
       allowedRequests,
-      close: () => Effect.runPromise(closeEffect)
+      close: () => runVsockEffectPromise(closeEffect)
     }
   })
 
@@ -447,7 +451,7 @@ export const startHostVsockEgressProxy = (options: {
     | ((host: string, port: number) => { readonly host: string; readonly port: number } | null)
     | undefined
 }): Promise<HostVsockEgressProxyHandle> =>
-  Effect.runPromise(
+  runVsockEffectPromise(
     startHostVsockEgressProxyEffect(options).pipe(Effect.provide(NodePersistenceLayer))
   )
 
@@ -559,8 +563,8 @@ export class VsockGuestToolRouter {
               waiter.finish(Effect.succeed(parsed))
             }
           }
-        } catch {
-          // ignore malformed guest frame
+        } catch (err) {
+          recordNonFatalError("vsockBridge", err, "guest-frame-json-parse")
         }
       }
       nlIdx = this.readBuffer.indexOf("\n")
@@ -678,7 +682,7 @@ export class VsockGuestToolRouter {
     readonly input: Readonly<Record<string, unknown>>
     readonly timeoutMs?: number | undefined
   }): Promise<VsockToolResponse> {
-    return Effect.runPromise(this.invokeToolEffect(params))
+    return runVsockEffectPromise(this.invokeToolEffect(params))
   }
 
   dispose(): void {

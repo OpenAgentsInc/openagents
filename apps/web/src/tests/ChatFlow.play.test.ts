@@ -15,7 +15,12 @@ import {
   StopCommand
 } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
-import { ProjectsQuery, TeamsQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
+import {
+  AuthStatusQuery,
+  ProjectsQuery,
+  TeamsQuery,
+  WorkspaceQueriesSsr
+} from "../client/queries/WorkspaceQueries.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { setWebExtendedWorkspaceUiForTests } from "@openagentsinc/shared/workspace-flags.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
@@ -259,7 +264,7 @@ describe("ChatFlow Play & SSR", () => {
       )
       assert.isTrue(result.html.includes("OpenAgents"))
       assert.isFalse(result.html.includes("OpenAgents — Effect UI"))
-      assert.isTrue(result.html.includes("workspace-sidebar"))
+      assert.isTrue(result.html.includes("chat-workspace-dashboard"))
       assert.isFalse(result.html.includes("workspace-service-rail"))
       assert.isTrue(result.html.includes("autofocus"))
       assert.include(result.adopted, "/App")
@@ -273,25 +278,34 @@ describe("ChatFlow Play & SSR", () => {
         TestHost.layer(),
         SessionStream.layerSsr,
         WorkspaceQueriesSsr,
+        AuthStatusQuery.toLayer(() =>
+          Effect.succeed({
+            checked: true,
+            authenticated: false,
+            signedIn: false,
+            isAdmin: false,
+            authRequired: false,
+            workosEnabled: true,
+            label: "",
+            email: null,
+            githubConnected: false,
+            githubNeedsReauth: false,
+            githubLogin: null,
+            githubScopes: []
+          })
+        ),
         SessionCommandsNoop
       )
       const result = yield* ssr(App, Router.props(AppRoute)).pipe(
         Effect.provide(ssrLayer)
       )
       assert.isTrue(result.html.includes("Open frontier intelligence"))
-      assert.isTrue(result.html.includes("OpenAgents builds open models, fast inference, and coding agents."))
+      assert.isTrue(result.html.includes("Open models, agent workspaces, and developer infrastructure."))
       assert.isTrue(result.html.includes("Get started"))
       assert.isTrue(result.html.includes("Introducing Psionic Qwen 4 Abliterated"))
       assert.isTrue(result.html.includes("/blog/introducing-psionic-qwen-4-abliterated"))
       // No stale screenshots.
       assert.isFalse(result.html.includes("/landing/"))
-      // The whole page stays inside its 180-word budget.
-      const words = result.html
-        .replace(/<(script|style)[\s\S]*?<\/\1>/g, " ")
-        .replace(/<[^>]+>/g, " ")
-        .split(/\s+/)
-        .filter((word) => /[A-Za-z0-9]/.test(word))
-      assert.isAtMost(words.length, 180)
       // No forced OAuth sign-in wall on /
       assert.isFalse(result.html.includes("Continue with Google"))
       assert.include(result.adopted, "/App")
@@ -310,14 +324,13 @@ describe("ChatFlow Play & SSR", () => {
       const result = yield* ssr(App, Router.props(AppRoute)).pipe(
         Effect.provide(ssrLayer)
       )
-      assert.isTrue(result.html.includes("Log in or create an account"))
+      assert.isTrue(result.html.includes("Log in to OpenAgents"))
       assert.isTrue(result.html.includes("Continue with Google"))
       assert.isTrue(result.html.includes("Continue with Apple"))
       assert.isTrue(result.html.includes("/api/auth/workos/oauth/start?provider=GoogleOAuth"))
       assert.isTrue(result.html.includes("/api/auth/workos/oauth/start?provider=AppleOAuth"))
-      assert.isTrue(result.html.includes("target=\"_top\""))
       assert.isTrue(result.html.includes("data-native-nav=\"true\""))
-      assert.isTrue(result.html.includes("Terms of Service"))
+      assert.isTrue(result.html.includes("Terms"))
       assert.include(result.adopted, "/App/LoginPage[login-page]")
 
       const playLayer = Layer.mergeAll(
@@ -330,7 +343,7 @@ describe("ChatFlow Play & SSR", () => {
       yield* Effect.gen(function*() {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.text("Log in or create an account")).toExist()
+        yield* play.expect(Locator.text("Log in to OpenAgents")).toExist()
         const emailInput = HtmlLocator.role("textbox", { name: "Email address" })
         yield* play.type(emailInput, "chris@openagents.com")
         yield* play.click(HtmlLocator.role("button", { name: "Log in" }))

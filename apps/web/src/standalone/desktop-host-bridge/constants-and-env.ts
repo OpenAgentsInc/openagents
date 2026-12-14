@@ -5,6 +5,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { desktopBridgeRuntime } from "./bridge-runtime.ts"
 import { isObj } from "./bridge-types.ts"
 import {
@@ -159,8 +160,10 @@ export interface SanitizeDesktopEnvOptions {
   readonly stripGoogleAppCredentials?: boolean | undefined
 }
 
+const BRIDGE_HOST_ENV: NodeJS.ProcessEnv = process.env
+
 export const buildSanitizedDesktopChildEnv = (
-  parentEnv: Readonly<Record<string, string | undefined>> = process.env,
+  parentEnv: Readonly<Record<string, string | undefined>> = BRIDGE_HOST_ENV,
   overrides: Readonly<Record<string, string | undefined>> | undefined = undefined,
   opts: SanitizeDesktopEnvOptions | undefined = undefined
 ): Record<string, string> => {
@@ -248,7 +251,7 @@ export interface DesktopBridgeParsedArgs {
 
 export const parseArgs = (
   argv: ReadonlyArray<string>,
-  env: Readonly<Record<string, string | undefined>> = process.env
+  env: Readonly<Record<string, string | undefined>> = BRIDGE_HOST_ENV
 ): DesktopBridgeParsedArgs => {
   const opts: DesktopBridgeParsedArgs = {
     origin: (env["OA_DESKTOP_ORIGIN"] || "https://openagents.com").trim().replace(/\/+$/, ""),
@@ -340,16 +343,16 @@ export const resolveHostId = (explicit?: string | undefined): string => {
     if (/^[0-9a-f]{64}$/i.test(keyHex)) {
       return createHash("sha256").update(`openagents.desktop.host.v1:${keyHex}`).digest("hex")
     }
-  } catch {
-    // fall through to dedicated desktop-bridge host-id
+  } catch (err) {
+    recordNonFatalError("desktop-host-bridge/env", err, "read-coder-host-key")
   }
   const bridgeDir = path.join(home, ".openagents", "desktop-bridge")
   const idPath = path.join(bridgeDir, "host-id")
   try {
     const existing = fs.readFileSync(idPath, "utf8").trim()
     if (/^[a-zA-Z0-9._-]{6,128}$/.test(existing)) return existing
-  } catch {
-    // create fresh stable host ID
+  } catch (err) {
+    recordNonFatalError("desktop-host-bridge/env", err, "read-bridge-host-id")
   }
   fs.mkdirSync(bridgeDir, { recursive: true, mode: 0o700 })
   const fresh = randomBytes(32).toString("hex")
@@ -384,8 +387,8 @@ export const parseGitHubSlugFromGitConfig = (gitConfigPath: string): string | nu
     if (m && m[1]) {
       return m[1].trim().toLowerCase()
     }
-  } catch {
-    // unreadable or missing git config
+  } catch (err) {
+    recordNonFatalError("desktop-host-bridge/env", err, "parseGitHubSlugFromGitConfig")
   }
   return null
 }
@@ -423,8 +426,8 @@ export const discoverLocalRepos = (
         if (!entry.isDirectory() || entry.name.startsWith(".")) continue
         addRepo(path.join(root, entry.name))
       }
-    } catch {
-      // ignore unreadable workspace root
+    } catch (err) {
+      recordNonFatalError("desktop-host-bridge/env", err, "discoverLocalRepos")
     }
   }
   return found
@@ -447,7 +450,7 @@ export const probeHostGpu = (): ProbedHostGpu | null => {
           encoding: "utf8",
           timeout: 1500,
           stdio: ["ignore", "pipe", "ignore"],
-          env: buildSanitizedDesktopChildEnv(process.env)
+          env: buildSanitizedDesktopChildEnv(BRIDGE_HOST_ENV)
         }
       ).trim()
       const firstLine = out.split("\n")[0]?.trim() || ""
@@ -464,8 +467,8 @@ export const probeHostGpu = (): ProbedHostGpu | null => {
           return { name, vramGb, utilPct: util, hasCuda: true }
         }
       }
-    } catch {
-      // no NVIDIA GPU or nvidia-smi unavailable
+    } catch (err) {
+      recordNonFatalError("desktop-host-bridge/env", err, "probeHostGpu-nvidia-smi")
     }
     return null
   }
@@ -481,15 +484,17 @@ export const probeHostGpu = (): ProbedHostGpu | null => {
   return null
 }
 
+const pathExistsSync = (targetPath: string): boolean => fs.existsSync(targetPath)
+
 const commandExistsOnPath = (cmd: string): boolean => {
-  const pathEnv = process.env["PATH"] || ""
+  const pathEnv = BRIDGE_HOST_ENV["PATH"] || ""
   for (const dir of pathEnv.split(path.delimiter)) {
     if (!dir) continue
     try {
       fs.accessSync(path.join(dir, cmd), fs.constants.X_OK)
       return true
-    } catch {
-      // not here
+    } catch (err) {
+      recordNonFatalError("desktop-host-bridge/env", err, `accessSync:${cmd}`)
     }
   }
   return false
@@ -500,22 +505,22 @@ const probeInstalledTools = (hasCuda: boolean): Array<string> => {
   if (commandExistsOnPath("git")) tools.push("git")
   if (hasCuda) tools.push("cuda")
   if (process.platform === "darwin") {
-    if (fs.existsSync("/Applications/Xcode.app") || commandExistsOnPath("xcodebuild")) {
+    if (pathExistsSync("/Applications/Xcode.app") || commandExistsOnPath("xcodebuild")) {
       tools.push("xcode")
     }
     if (commandExistsOnPath("swift")) tools.push("swift")
   }
   const home = os.homedir()
   if (
-    fs.existsSync(path.join(home, ".openagents", "bin", "oa-worker")) ||
-    fs.existsSync("/Applications/OpenAgents.app/Contents/Resources/oa-worker")
+    pathExistsSync(path.join(home, ".openagents", "bin", "oa-worker")) ||
+    pathExistsSync("/Applications/OpenAgents.app/Contents/Resources/oa-worker")
   ) {
     tools.push("oa-worker")
   }
   if (
     commandExistsOnPath("coax") ||
-    fs.existsSync(path.join(home, "work", "openagents", "coax", "bin", "coax")) ||
-    fs.existsSync(path.join(home, "openagents", "coax", "bin", "coax"))
+    pathExistsSync(path.join(home, "work", "openagents", "coax", "bin", "coax")) ||
+    pathExistsSync(path.join(home, "openagents", "coax", "bin", "coax"))
   ) {
     tools.push("coax")
   }
@@ -553,7 +558,7 @@ const probeTmuxPanes = (): Array<TmuxPaneInfo> => {
         encoding: "utf8",
         timeout: 1200,
         stdio: ["ignore", "pipe", "ignore"],
-        env: buildSanitizedDesktopChildEnv(process.env)
+        env: buildSanitizedDesktopChildEnv(BRIDGE_HOST_ENV)
       }
     )
     const panes: Array<TmuxPaneInfo> = []
@@ -680,7 +685,7 @@ export const probeLocalOpenWeightModels = async (
       ? opts.gpuLabel.trim().slice(0, 80)
       : formatHostGpuLabel(gpu)
 
-  const env = opts.env ?? process.env
+  const env = opts.env ?? BRIDGE_HOST_ENV
   const defaultEndpoints = [
     {
       runtimeKind: "ollama",
@@ -743,15 +748,12 @@ export const probeLocalOpenWeightModels = async (
           checkedAtMs
         }
       }
-      const controller = new AbortController()
-      const timer = setTimeout(() => controller.abort(), timeoutMs)
-      timer.unref?.()
       const started = Date.now()
       try {
         const res = await fetchImpl(`${ep.baseUrl}${ep.probePath}`, {
           method: "GET",
           headers: { accept: "application/json" },
-          signal: controller.signal
+          signal: AbortSignal.timeout(timeoutMs)
         })
         const latencyMs = Math.max(0, Date.now() - started)
         if (!res.ok) {
@@ -765,7 +767,10 @@ export const probeLocalOpenWeightModels = async (
             checkedAtMs
           }
         }
-        const json: unknown = await res.json().catch(() => null)
+        const json: unknown = await res.json().catch((err) => {
+          recordNonFatalError("desktop-host-bridge/env", err, "probeLocalOpenWeightModels-json")
+          return null
+        })
         const models = extractModelNamesFromPayload(ep.runtimeKind, json)
         return {
           runtimeKind: ep.runtimeKind,
@@ -785,8 +790,6 @@ export const probeLocalOpenWeightModels = async (
           available: false,
           checkedAtMs
         }
-      } finally {
-        clearTimeout(timer)
       }
     })
   )

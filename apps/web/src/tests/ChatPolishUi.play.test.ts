@@ -327,7 +327,7 @@ describe("Stream B Polish: Sidebar Shelves, Find Highlights, Composer & thread v
       })
       yield* TestClock.adjust("80 millis")
 
-      yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+      yield* play.expect(Locator.testId("chat-workspace-dashboard")).toExist()
 
       // Slim left sidebar shows active threads without lifecycle shelf soup (#14572)
       yield* play.expect(Locator.testId("sidebar-filter-active")).toBeAbsent()

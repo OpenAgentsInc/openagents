@@ -1097,12 +1097,9 @@ describe("ACP-4 Settings → Connected Accounts: whisper-quiet runtime rows & co
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // Legacy /settings/accounts redirects smoothly into chat with /settings prefilled (standalone Settings retired in #14575)
-          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          // /settings/accounts renders standalone SettingsPage cleanly
+          yield* play.expect(Locator.testId("settings-page")).toExist()
           yield* play.expect(Locator.testId("not-found")).toBeAbsent()
-          const composerInput = Locator.testId("composer-input")
-          yield* play.expect(composerInput).toExist()
-          yield* play.expect(composerInput).toHaveValue("/settings")
           expect(testedRuntimeIds).toEqual([])
           expect(disconnectedRuntimeIds).toEqual([])
         }).pipe(Effect.provide(testLayer))

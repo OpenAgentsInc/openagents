@@ -1340,7 +1340,7 @@ export const PreviewPane = Html.component({
                     disabled: !canAttachChip,
                     attrs: { "data-testid": "preview-attach-chip-btn" },
                     onClick: PreviewPaneMessage.ClickedAttachContextChip(),
-                    children: "Attach to Composer"
+                    children: "Attach"
                   })
                 )
               ),
@@ -1361,7 +1361,7 @@ export const PreviewPane = Html.component({
                 : null,
               Input(h, {
                 value: model.annotationNote,
-                placeholder: "Optional note for agent…",
+                placeholder: "Note…",
                 size: "xs",
                 variant: "outline",
                 ariaLabel: "Preview annotation note",
@@ -1376,9 +1376,7 @@ export const PreviewPane = Html.component({
           ? h.div.class("flex flex-1 items-center justify-center py-8").children(
             EmptyMessage(h, {
               icon: "monitor",
-              title: "No live preview active",
-              description:
-                "Enter a localhost URL to launch a live preview."
+              title: "No preview"
             })
           )
           : h.div

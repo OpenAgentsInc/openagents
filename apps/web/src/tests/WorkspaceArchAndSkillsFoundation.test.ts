@@ -609,6 +609,14 @@ describe("Architecture Schematics, Blueprint Publishing & Three-Way Skill Sync (
       expect(archCliJson.svg).toContain("refinery-verify-vm")
 
       const cliBin = path.resolve(process.cwd(), "../cli/build/openagents")
+      if (!fs.existsSync(cliBin)) {
+        const repoRoot = path.resolve(process.cwd(), "../..")
+        await execFileAsync(
+          "/bin/bash",
+          [path.join(repoRoot, "apps/cli/build.sh"), "--cli"],
+          { cwd: repoRoot, timeout: 90_000 }
+        )
+      }
       expect(fs.existsSync(cliBin)).toBe(true)
       const { stdout: cliArchOut } = await execFileAsync(
         cliBin,

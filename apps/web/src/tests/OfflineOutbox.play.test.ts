@@ -751,11 +751,9 @@ describe("WP-4.4 Durable Offline Draft & Triage Outbox, MobileBridge & Settings 
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // Legacy /settings/notifications redirects smoothly into chat with /settings prefilled (standalone Settings retired in #14575)
-          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          // /settings/notifications renders standalone SettingsPage cleanly
+          yield* play.expect(Locator.testId("settings-page")).toExist()
           yield* play.expect(Locator.testId("not-found")).toBeAbsent()
-          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
-          yield* play.expect(Locator.testId("composer-input")).toHaveValue("/settings")
           expect(prefUpdates).toEqual([])
           expect(removedDevices).toEqual([])
         }).pipe(Effect.provide(testLayer))

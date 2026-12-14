@@ -251,7 +251,7 @@ export const MemoryLearningsPanel = Html.component({
         ),
         Input(h, {
           value: model.searchQuery,
-          placeholder: "Filter learnings",
+          placeholder: "Filter…",
           size: "sm",
           onInput: (value) =>
             MemoryLearningsPanelMessage.UpdatedSearchQuery({ value }),
@@ -259,8 +259,7 @@ export const MemoryLearningsPanel = Html.component({
         }),
         visibleRules.length === 0
           ? EmptyMessage(h, {
-              title: "No learned rules",
-              description: "Rules distilled from edits and feedback appear here."
+              title: "No learned rules"
             })
           : h.div
               .class("flex flex-col gap-2")

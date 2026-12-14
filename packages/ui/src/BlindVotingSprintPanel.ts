@@ -136,10 +136,10 @@ export const BlindVotingSprintPanel = Html.component({
 
     const header = h.header.class("oa-alignment-voting-header").children(
       h.div.class("oa-alignment-voting-title-row").children(
-        h.h2.class("oa-alignment-voting-title").children(`Blind Voting Sprint · ${props.operatorName}`),
+        h.h2.class("oa-alignment-voting-title").children(`Voting · ${props.operatorName}`),
         Badge(h, {
           color: "info",
-          children: "Double-blind · No model names"
+          children: "Double-blind"
         })
       ),
       h.div
@@ -150,7 +150,7 @@ export const BlindVotingSprintPanel = Html.component({
             h.span
               .attrs({ "data-testid": "voter-progress-label" })
               .children(
-                `${progress.voterVotesCast}/${progress.voterTargetVotes} (~${progress.estimatedMinutesRemaining}m left)`
+                `${progress.voterVotesCast}/${progress.voterTargetVotes} · ~${progress.estimatedMinutesRemaining}m`
               ),
             h.span
               .attrs({ "data-testid": "team-progress-label" })
@@ -185,9 +185,7 @@ export const BlindVotingSprintPanel = Html.component({
       return root.children(
         header,
         EmptyMessage(h, {
-          title: "Voting sprint complete",
-          description:
-            "All pairs voted — calibrate ColleagueJudge to unlock LoRA training."
+          title: "Sprint complete"
         })
       )
     }

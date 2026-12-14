@@ -114,10 +114,10 @@ export const BrowserSignInCard = Html.component({
       const iconName = props.status === "active" ? "check" : "lock"
       const summaryText =
         props.status === "active"
-          ? `Logged in to ${host} · Encrypted session saved`
+          ? "Saved"
           : props.status === "revoked"
-            ? `${host} · Session wiped`
-            : `${host} · Session expired`
+            ? "Wiped"
+            : "Expired"
 
       return h.div
         .attrs({
@@ -160,7 +160,7 @@ export const BrowserSignInCard = Html.component({
             color: inControl ? "info" : "secondary",
             variant: "soft",
             size: "sm",
-            children: inControl ? "You have control" : "Encrypted vault"
+            children: inControl ? "In control" : "Encrypted"
           })
         ),
 
@@ -169,8 +169,8 @@ export const BrowserSignInCard = Html.component({
           .class("text-xs text-secondary break-words")
           .children(
             inControl
-              ? `Log in on ${host} in the browser, then hand control back.`
-              : `Log in directly in the ${host} tab — passwords are never stored.`
+              ? "Log in, then hand back."
+              : "Log in directly — zero stored passwords."
           ),
 
         props.error !== undefined && props.error !== null

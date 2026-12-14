@@ -352,7 +352,10 @@ describe("PlatformCapabilities & SharedCloudLayers multi-surface parity", () => 
   it.effect("resolves identical cloud queries across Web, Mobile, and Desktop via SharedCloudLayers", () =>
     Effect.gen(function*() {
       globalThis.fetch = (async (input: RequestInfo | URL) => {
-        const url = String(input)
+        const rawUrl = input instanceof Request ? input.url : String(input)
+        const url = rawUrl.startsWith("http")
+          ? `${new URL(rawUrl).pathname}${new URL(rawUrl).search}`
+          : rawUrl
         if (url === "/api/projects/prj_shared_1/mcp/connectors") {
           return new Response(
             JSON.stringify({

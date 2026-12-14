@@ -36,10 +36,10 @@ export const formatSplitHostReadiness = (
     return { label: "Offline", color: "secondary" }
   }
   if (host.state === "error") {
-    return { label: "Needs infer grant", color: "danger" }
+    return { label: "Needs grant", color: "danger" }
   }
   if (host.state === "idle_unloaded") {
-    return { label: "Idle — wakes on send", color: "secondary" }
+    return { label: "Idle", color: "secondary" }
   }
   if (host.state === "busy") {
     const q = host.queueDepth ?? 0
@@ -206,8 +206,8 @@ export function renderSplitRoutingPillsBar<Msg>(
                     .class("font-medium text-secondary")
                     .children(
                       props.openMenu === "brain"
-                        ? "Agent Q Inference Host (Brain · $0.00)"
-                        : "Tool Execution Computer (Tools)"
+                        ? "Inference Host ($0)"
+                        : "Tool Host"
                     ),
                   Button(h, {
                     color: "secondary",
@@ -233,8 +233,8 @@ export function renderSplitRoutingPillsBar<Msg>(
                         .class("text-xs text-tertiary")
                         .children(
                           props.openMenu === "brain"
-                            ? "Local loopback Psionic Qwen 4 Abliterated · $0.00"
-                            : `Local workspace (${props.executionCwd || "current repo"})`
+                            ? "Local GPU · $0.00"
+                            : props.executionCwd || "Local repo"
                         )
                     ),
                   Button(h, {
@@ -319,7 +319,7 @@ export function renderSplitRoutingPillsBar<Msg>(
                               loading: isQualifying,
                               attrs: { "data-testid": `split-qualify-btn-${host.hostLabel}` },
                               onClick: props.onQualifyHost(host.hostId),
-                              children: isQualifying ? "Testing…" : "Test & Qualify"
+                              children: isQualifying ? "Testing…" : "Qualify"
                             })
                           : null,
                         Button(h, {
@@ -361,12 +361,12 @@ export function renderStreamInterruptedFailoverBanner<Msg>(
         .children(
           h.span
             .class("font-medium text-primary")
-            .children(`Stream interrupted on ${props.hostLabel}`),
+            .children(`Interrupted on ${props.hostLabel}`),
           h.span
             .class("text-xs text-secondary")
             .children(
               props.detail ??
-                "Local files safe — retry or run locally."
+                "Files safe."
             )
         ),
       h.div
@@ -378,7 +378,7 @@ export function renderStreamInterruptedFailoverBanner<Msg>(
             size: "xs",
             attrs: { "data-testid": "split-failover-retry-btn" },
             onClick: props.onRetryRemote,
-            children: `Retry on ${props.hostLabel}`
+            children: "Retry"
           }),
           Button(h, {
             color: "secondary",

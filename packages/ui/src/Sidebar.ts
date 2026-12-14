@@ -13,7 +13,7 @@ import {
   type InboxThreadStatus,
   type LiveInboxFolderItem,
   type LiveInboxThreadItem
-} from "./workbench/ThreadInboxSidebar.ts"
+} from "./workbench/sidebarShared.ts"
 import type { UiSlot } from "./types.ts"
 import { checkWordBudget, warnDarklitLimit } from "./WordBudget.ts"
 

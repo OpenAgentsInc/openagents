@@ -1,11 +1,13 @@
 // Firm reason: 6 (Packaged Electron live E2E smoke test & offscreen BrowserWindow MP4 video recorder for /tbench Terminal-Bench container practice).
 import { execFile } from "node:child_process"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
 import { promisify } from "node:util"
 import { Effect, Option } from "effect"
 import { BrowserWindow } from "electron"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 import { getDesktopSmokeEnv } from "./smokeEnv.ts"
 import {
@@ -52,18 +54,19 @@ export interface AgentQTBenchPackagedE2EResult {
   readonly error?: string | undefined
 }
 
-const resolveFfmpegBinary = (): string | null => {
+const resolveFfmpegBinary = async (): Promise<string | null> => {
   for (const candidate of [
     "/opt/homebrew/bin/ffmpeg",
     "/usr/local/bin/ffmpeg",
     "/usr/bin/ffmpeg"
   ]) {
     try {
-      if (fs.existsSync(candidate) && fs.statSync(candidate).isFile()) {
+      const st = await fsp.stat(candidate)
+      if (st.isFile()) {
         return candidate
       }
-    } catch {
-      // continue
+    } catch (err) {
+      recordNonFatalError("desktop/tbench-smoke", err, `probe-ffmpeg:${candidate}`)
     }
   }
   return null
@@ -97,8 +100,8 @@ function startOffscreenWindowVideoRecorder(
   try {
     win.setContentSize(1440, 900)
     win.webContents.setBackgroundThrottling(false)
-  } catch {
-    // ignore if window resize unsupported
+  } catch (err) {
+    recordNonFatalError("desktop/tbench-smoke", err, "resize-window")
   }
 
   const grabFrameOnce = async (): Promise<void> => {
@@ -114,12 +117,12 @@ function startOffscreenWindowVideoRecorder(
             framesTmpDir,
             `frame-${String(frameSeq).padStart(6, "0")}.jpg`
           )
-          fs.writeFileSync(filePath, jpg)
+          await fsp.writeFile(filePath, jpg)
           frames.push({ filePath, atPerfMs: performance.now() })
         }
       }
-    } catch {
-      // ignore transient paint miss
+    } catch (err) {
+      recordNonFatalError("desktop/tbench-smoke", err, "grab-frame")
     } finally {
       inFlightCapture = false
     }
@@ -141,11 +144,11 @@ function startOffscreenWindowVideoRecorder(
           keyframesDir,
           `${String(keyframeSeq).padStart(2, "0")}-${safe}.png`
         )
-        fs.writeFileSync(kfPath, img.toPNG())
+        await fsp.writeFile(kfPath, img.toPNG())
         keyframes.push(kfPath)
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      recordNonFatalError("desktop/tbench-smoke", err, "capture-keyframe")
     }
   }
 
@@ -168,17 +171,17 @@ function startOffscreenWindowVideoRecorder(
             framesTmpDir,
             `frame-${String(frameSeq).padStart(6, "0")}.jpg`
           )
-          fs.writeFileSync(filePath, lastImg.toJPEG(94))
+          await fsp.writeFile(filePath, lastImg.toJPEG(94))
           frames.push({ filePath, atPerfMs: performance.now() })
         }
-      } catch {
-        // ignore
+      } catch (err) {
+        recordNonFatalError("desktop/tbench-smoke", err, "capture-final-frame")
       }
     }
 
-    const ffmpegBin = resolveFfmpegBinary()
+    const ffmpegBin = await resolveFfmpegBinary()
     if (!ffmpegBin || frames.length < 2) {
-      fs.rmSync(framesTmpDir, { recursive: true, force: true })
+      await fsp.rm(framesTmpDir, { recursive: true, force: true })
       return null
     }
 
@@ -200,7 +203,7 @@ function startOffscreenWindowVideoRecorder(
       concatLines.push(`file '${finalEscaped}'`)
 
       const concatPath = path.join(framesTmpDir, "frames.ffconcat")
-      fs.writeFileSync(concatPath, `${concatLines.join("\n")}\n`, "utf8")
+      await fsp.writeFile(concatPath, `${concatLines.join("\n")}\n`, "utf8")
 
       await execFileAsync(
         ffmpegBin,
@@ -231,7 +234,7 @@ function startOffscreenWindowVideoRecorder(
         { timeout: 120_000 }
       )
 
-      const stat = fs.statSync(resolvedOut)
+      const stat = await fsp.stat(resolvedOut)
       return {
         outputPath: resolvedOut,
         frameCount: frames.length,
@@ -241,11 +244,9 @@ function startOffscreenWindowVideoRecorder(
         keyframes
       }
     } finally {
-      try {
-        fs.rmSync(framesTmpDir, { recursive: true, force: true })
-      } catch {
-        // ignore
-      }
+      await fsp.rm(framesTmpDir, { recursive: true, force: true }).catch((err) => {
+        recordNonFatalError("desktop/tbench-smoke", err, "rm-frames-tmp")
+      })
     }
   }
 

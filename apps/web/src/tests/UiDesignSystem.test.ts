@@ -353,7 +353,7 @@ describe("OpenAgents UI Design System", () => {
         )
     }).pipe(Effect.provide(TestHost.layer())))
 
-  it.effect("renders /ui showcase via SSR and hydrates cleanly with zero mismatch", () =>
+  it.effect("renders Not Found on retired /ui route via SSR and hydrates cleanly", () =>
     Effect.gen(function*() {
       const ssrLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/ui" }),
@@ -365,14 +365,12 @@ describe("OpenAgents UI Design System", () => {
       const result = yield* ssr(App, Router.props(AppRoute)).pipe(
         Effect.provide(ssrLayer)
       )
-      assert.isTrue(result.html.includes("OpenAgents UI System"))
-      assert.isTrue(result.html.includes("data-testid=\"ui-showcase\""))
-      assert.isTrue(result.html.includes("Zero React"))
+      assert.isTrue(result.html.includes("data-testid=\"not-found\""))
+      assert.isFalse(result.html.includes("data-testid=\"ui-showcase\""))
       assert.include(result.adopted, "/App")
-      assert.include(result.adopted, "/App/UiShowcase[ui-showcase]")
     }))
 
-  it.effect("interacts with /ui showcase page, which has no theme toggle", () =>
+  it.effect("shows Not Found on retired /ui route in browser", () =>
     Effect.gen(function*() {
       const uiLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/ui" }),
@@ -383,30 +381,12 @@ describe("OpenAgents UI Design System", () => {
       )
       yield* Effect.gen(function*() {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
-        yield* play.expect(Locator.text("OpenAgents UI System")).toExist()
-
-        // Darklit is the only theme: the showcase has no theme toggle
-        yield* play.expect(Locator.testId("showcase-theme-toggle")).toBeAbsent()
-
-        // Expand CollapsiblePanel on showcase
-        yield* play.click(
-          HtmlLocator.role("button", { name: "Inspect Thinking / Tool Output Disclosure" })
-        )
-        yield* play
-          .expect(Locator.text("Disclosure panel backed by @effect/ui-kit Collapsible."))
-          .toExist()
-
-        // Verify ported shadcn AI Elements section renders and interacts on /ui
-        yield* play.expect(Locator.text("Thought")).toExist()
-        yield* play.expect(Locator.text("Completed 2 steps")).toExist()
-        yield* play.expect(Locator.text("Ran git status -sb")).toExist()
-        yield* play.expect(Locator.text("Read src/client/App.ts")).toExist()
-        yield* play.expect(Locator.text("Working on tasks")).toExist()
-        yield* play.expect(Locator.text("Run rm -rf dist?")).toExist()
+        yield* play.expect(Locator.testId("not-found")).toExist()
+        yield* play.expect(Locator.testId("ui-showcase")).toBeAbsent()
       }).pipe(Effect.provide(uiLayer))
     }))
 
-  it.effect("renders /ui/sidebar showcase via SSR and drives rail collapse, new session, and theme toggle", () =>
+  it.effect("renders Not Found on retired /ui/sidebar route via SSR and browser", () =>
     Effect.gen(function*() {
       const ssrLayer = Layer.mergeAll(
         Router.memory({ routes: AppRoute, url: "/ui/sidebar" }),
@@ -418,45 +398,13 @@ describe("OpenAgents UI Design System", () => {
       const ssrResult = yield* ssr(App, Router.props(AppRoute)).pipe(
         Effect.provide(ssrLayer)
       )
-      assert.isTrue(ssrResult.html.includes("data-testid=\"ui-sidebar-showcase\""))
-      assert.isTrue(ssrResult.html.includes("Two-tier sidebar &amp; workspace frame"))
-      assert.isFalse(ssrResult.html.includes("data-slot=\"sidebar-group-icon\""))
-      assert.isTrue(ssrResult.html.includes("data-slot=\"sidebar-group-count\""))
-      const recentActionsIdx = ssrResult.html.indexOf("data-testid=\"showcase-search-toggle\"")
-      const recentCountIdx = ssrResult.html.indexOf("data-slot=\"sidebar-group-count\"", recentActionsIdx)
-      assert.isTrue(recentActionsIdx > 0 && recentCountIdx > recentActionsIdx)
-      assert.include(ssrResult.adopted, "/App/UiSidebarShowcase[ui-sidebar-showcase]")
+      assert.isTrue(ssrResult.html.includes("data-testid=\"not-found\""))
+      assert.isFalse(ssrResult.html.includes("data-testid=\"ui-sidebar-showcase\""))
 
       yield* Effect.gen(function*() {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
-        yield* play.expect(Locator.testId("showcase-sidebar")).toExist()
-        yield* play.expect(Locator.testId("showcase-active-title")).toHaveText(
-          "Two-tier sidebar & workspace frame"
-        )
-
-        // Select another session row
-        yield* play.click(
-          HtmlLocator.role("button", { name: "WorkOS Pipes GitHub OAuth PKCE flow" })
-        )
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("showcase-active-title")).toHaveText(
-          "WorkOS Pipes GitHub OAuth PKCE flow"
-        )
-
-        // Create a demo session
-        yield* play.click(Locator.testId("showcase-new-session"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("showcase-active-title")).toHaveText(
-          "New cloud session #1"
-        )
-
-        // Collapse and re-expand sidebar via 52px service rail
-        yield* play.click(Locator.testId("showcase-toggle-sidebar"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("showcase-sidebar")).toBeAbsent()
-        yield* play.click(Locator.testId("showcase-toggle-sidebar"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("showcase-sidebar")).toExist()
+        yield* play.expect(Locator.testId("not-found")).toExist()
+        yield* play.expect(Locator.testId("ui-sidebar-showcase")).toBeAbsent()
       }).pipe(Effect.provide(ssrLayer))
     }))
 

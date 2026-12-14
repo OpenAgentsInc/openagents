@@ -1,11 +1,16 @@
 // Firm reason: 6 (Electron desktop main-process supervisor for native openagents-host local/Pylon inference gateway & <5ms LOCAL MESH-preemption loopback proxy #OO-03).
 import { spawn, type ChildProcess } from "node:child_process"
 import crypto from "node:crypto"
+import { once } from "node:events"
 import fs from "node:fs"
+import fsp from "node:fs/promises"
 import http from "node:http"
 import net from "node:net"
 import os from "node:os"
 import path from "node:path"
+import { buffer as streamBuffer } from "node:stream/consumers"
+import * as timersPromises from "node:timers/promises"
+import { promisify } from "node:util"
 import { isProcessAlive, RemoteQwen4Client } from "@openagentsinc/agent"
 import {
   DEFAULT_HOST_INFER_GATEWAY_PORT,
@@ -34,18 +39,22 @@ export interface ResolveHostDaemonBinaryOptions {
 export function resolveHostDaemonBinaryPath(
   opts: ResolveHostDaemonBinaryOptions = {}
 ): string | null {
-  const env = opts.env ?? process.env
+  const env = getDesktopProcessEnv(opts.env)
   if (env["OPENAGENTS_HOST_DISABLE"] === "1") {
     return null
   }
+  const hasNonEmptyFile = (targetPath: string): boolean => {
+    try {
+      const st = fs.statSync(targetPath)
+      return st.isFile() && st.size > 0
+    } catch (err) {
+      recordNonFatalError("hostInferLocal", err, `stat-candidate:${targetPath}`)
+      return false
+    }
+  }
   const explicit = env["OPENAGENTS_HOST_BIN"]?.trim()
   if (explicit) {
-    try {
-      const st = fs.statSync(explicit)
-      if (st.isFile() && st.size > 0) return explicit
-    } catch {
-      return null
-    }
+    return hasNonEmptyFile(explicit) ? explicit : null
   }
 
   const platform = opts.platform ?? process.platform
@@ -74,13 +83,8 @@ export function resolveHostDaemonBinaryPath(
   }
 
   for (const candidate of candidates) {
-    try {
-      const st = fs.statSync(candidate)
-      if (st.isFile() && st.size > 0) {
-        return candidate
-      }
-    } catch (err) {
-      recordNonFatalError("hostInferLocal", err, `stat-candidate:${candidate}`)
+    if (hasNonEmptyFile(candidate)) {
+      return candidate
     }
   }
   return null
@@ -205,17 +209,20 @@ export interface HostInferLocalSupervisorOptions extends ResolveHostDaemonBinary
 }
 
 async function findFreeLoopbackPort(preferredPort: number): Promise<number> {
-  const tryListen = (port: number): Promise<number | null> =>
-    new Promise((resolve) => {
-      const srv = net.createServer()
-      srv.unref()
-      srv.once("error", () => resolve(null))
-      srv.listen(port, "127.0.0.1", () => {
-        const addr = srv.address()
-        const bound = typeof addr === "object" && addr ? addr.port : port
-        srv.close(() => resolve(bound))
-      })
-    })
+  const tryListen = async (port: number): Promise<number | null> => {
+    const srv = net.createServer()
+    srv.unref()
+    try {
+      srv.listen(port, "127.0.0.1")
+      await once(srv, "listening")
+      const addr = srv.address()
+      const bound = typeof addr === "object" && addr ? addr.port : port
+      await promisify(srv.close.bind(srv))()
+      return bound
+    } catch {
+      return null
+    }
+  }
 
   if (preferredPort > 0) {
     const exact = await tryListen(preferredPort)
@@ -227,12 +234,7 @@ async function findFreeLoopbackPort(preferredPort: number): Promise<number> {
 }
 
 function readRawRequestBody(req: http.IncomingMessage): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = []
-    req.on("data", (chunk: Buffer) => chunks.push(Buffer.from(chunk)))
-    req.on("end", () => resolve(Buffer.concat(chunks)))
-    req.on("error", reject)
-  })
+  return streamBuffer(req)
 }
 
 export class HostInferLocalSupervisor {
@@ -449,13 +451,15 @@ export class HostInferLocalSupervisor {
               if (done) break
               if (value && value.byteLength > 0) {
                 if (!res.write(Buffer.from(value))) {
-                  await new Promise<void>((resolve) => res.once("drain", resolve))
+                  await once(res, "drain")
                 }
               }
             }
             res.end()
           } catch (streamErr) {
-            await reader.cancel().catch(() => undefined)
+            await reader.cancel().catch((cancelErr) => {
+              recordNonFatalError("hostInferLocal", cancelErr, "proxy-stream-cancel")
+            })
             if (!res.headersSent) {
               res.writeHead(502, { "content-type": "application/json" })
             }
@@ -481,10 +485,8 @@ export class HostInferLocalSupervisor {
       }
     })
 
-    await new Promise<void>((resolve, reject) => {
-      server.once("error", reject)
-      server.listen(0, "127.0.0.1", () => resolve())
-    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
     server.unref()
     const addr = server.address()
     const port = typeof addr === "object" && addr ? addr.port : 0
@@ -541,13 +543,11 @@ export class HostInferLocalSupervisor {
 
     const portFilePath = this.getPortFilePath()
     const logFilePath = this.getLogFilePath()
-    fs.mkdirSync(path.dirname(portFilePath), { recursive: true })
-    fs.mkdirSync(path.dirname(logFilePath), { recursive: true })
-    try {
-      fs.rmSync(portFilePath, { force: true })
-    } catch {
-      // Ignore missing port file
-    }
+    await fsp.mkdir(path.dirname(portFilePath), { recursive: true })
+    await fsp.mkdir(path.dirname(logFilePath), { recursive: true })
+    await fsp.rm(portFilePath, { force: true }).catch((err) => {
+      recordNonFatalError("hostInferLocal", err, "rm-stale-port-file")
+    })
 
     const spawnArgs = buildHostInferSpawnArgs({
       inferPort,
@@ -565,7 +565,7 @@ export class HostInferLocalSupervisor {
     const baseEnv = getDesktopProcessEnv(this.opts.env)
     const homeDir = this.opts.homeDir ?? baseEnv["HOME"] ?? os.homedir()
 
-    const logFd = fs.openSync(logFilePath, "a")
+    const logHandle = await fsp.open(logFilePath, "a")
     let proc: ChildProcess
     try {
       proc = spawn(command, fullArgs, {
@@ -577,14 +577,12 @@ export class HostInferLocalSupervisor {
           NO_OPEN_BROWSER: "1",
           SSH_CONNECTION: "1"
         },
-        stdio: ["ignore", logFd, logFd]
+        stdio: ["ignore", logHandle.fd, logHandle.fd]
       })
     } finally {
-      try {
-        fs.closeSync(logFd)
-      } catch {
-        // Ignore close errors
-      }
+      await logHandle.close().catch((err) => {
+        recordNonFatalError("hostInferLocal", err, "close-log-handle")
+      })
     }
 
     this.child = proc
@@ -616,16 +614,14 @@ export class HostInferLocalSupervisor {
         )
       }
 
-      if (fs.existsSync(portFilePath)) {
-        try {
-          const rawPortText = fs.readFileSync(portFilePath, "utf8").trim()
-          const parsedPort = Number.parseInt(rawPortText.split(/\s+/)[0] ?? "", 10)
-          if (Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
-            resolvedPort = parsedPort
-          }
-        } catch {
-          // Ignore partial port file reads
+      try {
+        const rawPortText = (await fsp.readFile(portFilePath, "utf8")).trim()
+        const parsedPort = Number.parseInt(rawPortText.split(/\s+/)[0] ?? "", 10)
+        if (Number.isInteger(parsedPort) && parsedPort > 0 && parsedPort <= 65535) {
+          resolvedPort = parsedPort
         }
+      } catch (err) {
+        recordNonFatalError("hostInferLocal", err, "read-port-file")
       }
 
       const candidateOrigin = `http://127.0.0.1:${resolvedPort}`
@@ -640,7 +636,7 @@ export class HostInferLocalSupervisor {
         return candidateOrigin
       }
 
-      await new Promise((resolve) => setTimeout(resolve, pollIntervalMs))
+      await timersPromises.setTimeout(pollIntervalMs)
     }
 
     await this.stopChildProcess()
@@ -667,37 +663,30 @@ export class HostInferLocalSupervisor {
 
     if (proc.exitCode === null && proc.signalCode === null) {
       const stopTimeoutMs = Math.max(250, this.opts.stopTimeoutMs ?? 3_500)
-      await new Promise<void>((resolve) => {
-        let settled = false
-        const finish = () => {
-          if (settled) return
-          settled = true
-          clearTimeout(killTimer)
-          resolve()
-        }
-        proc.once("exit", finish)
-        const killTimer = setTimeout(() => {
+      const exitPromise = once(proc, "exit")
+      try {
+        proc.kill("SIGTERM")
+      } catch (err) {
+        recordNonFatalError("hostInferLocal", err, "sigterm-child")
+      }
+      if (proc.exitCode === null && proc.signalCode === null) {
+        const timedOut = await Promise.race([
+          exitPromise.then(() => false, () => false),
+          timersPromises.setTimeout(stopTimeoutMs, true, { ref: false })
+        ])
+        if (timedOut && proc.exitCode === null && proc.signalCode === null) {
           try {
             proc.kill("SIGKILL")
-          } catch {
-            // Ignore kill errors
+          } catch (err) {
+            recordNonFatalError("hostInferLocal", err, "sigkill-child")
           }
-          finish()
-        }, stopTimeoutMs)
-        killTimer.unref?.()
-        try {
-          proc.kill("SIGTERM")
-        } catch {
-          finish()
         }
-      })
+      }
     }
 
-    try {
-      fs.rmSync(this.getPortFilePath(), { force: true })
-    } catch {
-      // Ignore cleanup errors
-    }
+    await fsp.rm(this.getPortFilePath(), { force: true }).catch((err) => {
+      recordNonFatalError("hostInferLocal", err, "rm-port-file-on-stop")
+    })
   }
 
   async stop(): Promise<void> {
@@ -710,11 +699,7 @@ export class HostInferLocalSupervisor {
 
     await Promise.allSettled([
       this.stopChildProcess(),
-      proxy
-        ? new Promise<void>((resolve) => {
-            proxy.close(() => resolve())
-          })
-        : Promise.resolve()
+      proxy ? promisify(proxy.close.bind(proxy))() : Promise.resolve()
     ])
   }
 

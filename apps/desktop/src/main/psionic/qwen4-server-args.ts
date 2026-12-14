@@ -10,6 +10,61 @@ import {
   type SurgeryAdmissionReasonCode,
   type SurgeryScorecardDisplaySummary,
 } from "@openagentsinc/shared/behavioral-surgery.ts";
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts";
+
+function safeStatRegularFileSync(filePath: string): fs.Stats | null {
+  try {
+    const st = fs.statSync(filePath);
+    return st.isFile() ? st : null;
+  } catch {
+    return null;
+  }
+}
+
+function safeCloseFdSync(fd: number | null): void {
+  if (fd === null) return;
+  try {
+    fs.closeSync(fd);
+  } catch (err) {
+    recordNonFatalError("qwen4ServerArgs", err, "closeSync");
+  }
+}
+
+function readRegularFilePrefixSync(
+  filePath: string,
+  maxBytes: number,
+): { readonly buf: Buffer; readonly st: fs.Stats } | null {
+  const st = safeStatRegularFileSync(filePath);
+  if (!st || st.size <= 0) return null;
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const scanLen = Math.min(maxBytes, st.size);
+    const buf = Buffer.allocUnsafe(scanLen);
+    const bytesRead = fs.readSync(fd, buf, 0, scanLen, 0);
+    return { buf: buf.subarray(0, Math.max(0, bytesRead)), st };
+  } catch {
+    return null;
+  } finally {
+    safeCloseFdSync(fd);
+  }
+}
+
+function safeRemoveFileSync(filePath: string): void {
+  try {
+    fs.rmSync(filePath, { force: true });
+  } catch (err) {
+    recordNonFatalError("qwen4ServerArgs", err, `rmSync:${path.basename(filePath)}`);
+  }
+}
+
+function safeListDirSync(dirPath: string): ReadonlyArray<string> | null {
+  try {
+    return fs.readdirSync(dirPath);
+  } catch {
+    return null;
+  }
+}
 
 const GGUF_MAGIC = 0x46554747; // "GGUF" little-endian
 const GGUF_HEADER_SCAN_BYTES = 65_536;
@@ -144,24 +199,9 @@ export function doesGgufHeaderBufferEmbedNextNMtp(buf: Buffer): boolean {
 
 export function doesGgufEmbedNextNMtpBlock(modelPath: string | null | undefined): boolean {
   if (!modelPath) return false;
-  let fd: number | null = null;
-  try {
-    fd = fs.openSync(modelPath, "r");
-    const buf = Buffer.allocUnsafe(GGUF_HEADER_SCAN_BYTES);
-    const bytesRead = fs.readSync(fd, buf, 0, GGUF_HEADER_SCAN_BYTES, 0);
-    if (bytesRead < 24) return false;
-    return doesGgufHeaderBufferEmbedNextNMtp(buf.subarray(0, bytesRead));
-  } catch {
-    return false;
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close errors.
-      }
-    }
-  }
+  const prefix = readRegularFilePrefixSync(modelPath, GGUF_HEADER_SCAN_BYTES);
+  if (!prefix || prefix.buf.length < 24) return false;
+  return doesGgufHeaderBufferEmbedNextNMtp(prefix.buf);
 }
 
 export interface BuildQwen4ServerSpawnArgsOptions {
@@ -220,29 +260,12 @@ export type Qwen4SurgicalLoraVerificationResult =
     };
 
 export function computeFileSha256HexSync(filePath: string): string | null {
-  let fd: number | null = null;
+  const st = safeStatRegularFileSync(filePath);
+  if (!st || st.size <= 0) return null;
   try {
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size <= 0) return null;
-    fd = fs.openSync(filePath, "r");
-    const hash = crypto.createHash("sha256");
-    const chunk = Buffer.allocUnsafe(65_536);
-    while (true) {
-      const read = fs.readSync(fd, chunk, 0, chunk.length, null);
-      if (read <= 0) break;
-      hash.update(chunk.subarray(0, read));
-    }
-    return hash.digest("hex");
+    return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex");
   } catch {
     return null;
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close errors.
-      }
-    }
   }
 }
 
@@ -320,33 +343,26 @@ export function discoverLatestQwen4SnapshotBinFile(
 ): string | null {
   const cleanDir = prefixCacheDir?.trim() ?? "";
   if (!cleanDir) return null;
-  try {
-    if (!fs.existsSync(cleanDir)) return null;
-    let bestPath: string | null = null;
-    let bestMtimeMs = -1;
-    for (const entry of fs.readdirSync(cleanDir)) {
-      if (!/^prefix-[0-9a-f]{64}\.bin$/i.test(entry)) continue;
-      const fullPath = path.join(cleanDir, entry);
-      if (!isValidQwen4SnapshotBinFile(fullPath)) continue;
-      try {
-        const st = fs.statSync(fullPath);
-        if (st.mtimeMs > bestMtimeMs) {
-          bestMtimeMs = st.mtimeMs;
-          bestPath = fullPath;
-        }
-      } catch {
-        // Ignore racing cache file deletions.
-      }
+  const entries = safeListDirSync(cleanDir);
+  if (!entries) return null;
+  let bestPath: string | null = null;
+  let bestMtimeMs = -1;
+  for (const entry of entries) {
+    if (!/^prefix-[0-9a-f]{64}\.bin$/i.test(entry)) continue;
+    const fullPath = path.join(cleanDir, entry);
+    if (!isValidQwen4SnapshotBinFile(fullPath)) continue;
+    const st = safeStatRegularFileSync(fullPath);
+    if (st && st.mtimeMs > bestMtimeMs) {
+      bestMtimeMs = st.mtimeMs;
+      bestPath = fullPath;
     }
-    if (bestPath) return bestPath;
-    const fallbackLatest = path.join(cleanDir, QWEN4_LATEST_Q4P_FILENAME);
-    if (isValidQwen4SnapshotBinFile(fallbackLatest)) {
-      return fallbackLatest;
-    }
-    return null;
-  } catch {
-    return null;
   }
+  if (bestPath) return bestPath;
+  const fallbackLatest = path.join(cleanDir, QWEN4_LATEST_Q4P_FILENAME);
+  if (isValidQwen4SnapshotBinFile(fallbackLatest)) {
+    return fallbackLatest;
+  }
+  return null;
 }
 
 function parseBoundedEnvInt(
@@ -533,29 +549,14 @@ interface Qwen4SnapshotAIndexFile {
  */
 export function isValidQwen4SnapshotBinFile(filePath: string | null | undefined): boolean {
   if (!filePath || filePath.trim().length === 0) return false;
-  let fd: number | null = null;
-  try {
-    const st = fs.statSync(filePath);
-    if (!st.isFile() || st.size < QWEN4_SNAPSHOT_BIN_MIN_BYTES) return false;
-    fd = fs.openSync(filePath, "r");
-    const head = Buffer.allocUnsafe(8);
-    const read = fs.readSync(fd, head, 0, 8, 0);
-    if (read < 6) return false;
-    const magic8 = head.toString("ascii", 0, 8);
-    if (magic8 === "QW4PMMAP" || magic8 === "Q4DSKSNP") return true;
-    if (head.subarray(0, 5).toString("ascii") === "PSENC") return true;
+  const prefix = readRegularFilePrefixSync(filePath, 8);
+  if (!prefix || prefix.st.size < QWEN4_SNAPSHOT_BIN_MIN_BYTES || prefix.buf.length < 6) {
     return false;
-  } catch {
-    return false;
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close errors.
-      }
-    }
   }
+  const magic8 = prefix.buf.toString("ascii", 0, 8);
+  if (magic8 === "QW4PMMAP" || magic8 === "Q4DSKSNP") return true;
+  if (prefix.buf.subarray(0, 5).toString("ascii") === "PSENC") return true;
+  return false;
 }
 
 /**
@@ -565,30 +566,12 @@ export function isValidQwen4SnapshotBinFile(filePath: string | null | undefined)
 export function buildQwen4ModelIdentityKeySync(modelPath: string | null | undefined): string {
   const clean = modelPath?.trim() ?? "";
   if (!clean) return "none";
-  let fd: number | null = null;
-  try {
-    const st = fs.statSync(clean);
-    if (!st.isFile() || st.size <= 0) return `missing:${path.basename(clean)}`;
-    fd = fs.openSync(clean, "r");
-    const scanLen = Math.min(GGUF_HEADER_SCAN_BYTES, st.size);
-    const buf = Buffer.allocUnsafe(scanLen);
-    const bytesRead = fs.readSync(fd, buf, 0, scanLen, 0);
-    const headerSha = crypto
-      .createHash("sha256")
-      .update(buf.subarray(0, Math.max(0, bytesRead)))
-      .digest("hex");
-    return `${path.basename(clean)}:${st.size}:${Math.trunc(st.mtimeMs)}:${headerSha}`;
-  } catch {
-    return `unreadable:${path.basename(clean)}`;
-  } finally {
-    if (fd !== null) {
-      try {
-        fs.closeSync(fd);
-      } catch {
-        // Ignore close errors.
-      }
-    }
-  }
+  const st = safeStatRegularFileSync(clean);
+  if (!st || st.size <= 0) return `missing:${path.basename(clean)}`;
+  const prefix = readRegularFilePrefixSync(clean, GGUF_HEADER_SCAN_BYTES);
+  if (!prefix) return `unreadable:${path.basename(clean)}`;
+  const headerSha = crypto.createHash("sha256").update(prefix.buf).digest("hex");
+  return `${path.basename(clean)}:${prefix.st.size}:${Math.trunc(prefix.st.mtimeMs)}:${headerSha}`;
 }
 
 export interface Qwen4SnapshotAConfigKeyInput {
@@ -625,6 +608,9 @@ export function resolveQwen4SnapshotABinPath(
 
 function readSnapshotAIndexObject(prefixCacheDir: string): Qwen4SnapshotAIndexFile {
   const indexPath = path.join(prefixCacheDir, QWEN4_SNAPSHOT_INDEX_FILENAME);
+  if (!safeStatRegularFileSync(indexPath)) {
+    return { version: 1, entries: {} };
+  }
   try {
     const raw = fs.readFileSync(indexPath, "utf8");
     const parsed = JSON.parse(raw) as Partial<Qwen4SnapshotAIndexFile>;
@@ -640,8 +626,8 @@ function readSnapshotAIndexObject(prefixCacheDir: string): Qwen4SnapshotAIndexFi
         entries: { ...(parsed.entries as Record<string, Qwen4SnapshotAIndexEntry>) },
       };
     }
-  } catch {
-    // Missing or unreadable index falls back to empty.
+  } catch (err) {
+    recordNonFatalError("qwen4ServerArgs", err, "readSnapshotAIndexObject");
   }
   return { version: 1, entries: {} };
 }
@@ -707,12 +693,9 @@ export function promoteLatestQ4pToSnapshotABin(input: {
       fs.copyFileSync(latestQ4pPath, tmpPath);
       fs.renameSync(tmpPath, targetBinPath);
       promotedValid = isValidQwen4SnapshotBinFile(targetBinPath);
-    } catch {
-      try {
-        fs.rmSync(tmpPath, { force: true });
-      } catch {
-        // Ignore cleanup errors.
-      }
+    } catch (err) {
+      recordNonFatalError("qwen4ServerArgs", err, "promoteLatestQ4pToSnapshotABin copy");
+      safeRemoveFileSync(tmpPath);
     }
   } else if (isValidQwen4SnapshotBinFile(targetBinPath)) {
     promotedValid = true;
@@ -722,12 +705,11 @@ export function promoteLatestQ4pToSnapshotABin(input: {
     return { promoted: false, snapshotPath: null, byteLength: 0 };
   }
 
-  let byteLength = 0;
-  try {
-    byteLength = fs.statSync(targetBinPath).size;
-  } catch {
+  const targetStat = safeStatRegularFileSync(targetBinPath);
+  if (!targetStat) {
     return { promoted: false, snapshotPath: null, byteLength: 0 };
   }
+  const byteLength = targetStat.size;
 
   const nowMs = Date.now();
   const prevIdx = readSnapshotAIndexObject(input.prefixCacheDir);
@@ -767,24 +749,20 @@ export function promoteLatestQ4pToSnapshotABin(input: {
       "utf8",
     );
     fs.renameSync(tmpIndexPath, indexPath);
-  } catch {
-    try {
-      fs.rmSync(tmpIndexPath, { force: true });
-    } catch {
-      // Ignore cleanup errors.
-    }
+  } catch (err) {
+    recordNonFatalError("qwen4ServerArgs", err, "promoteLatestQ4pToSnapshotABin writeIndex");
+    safeRemoveFileSync(tmpIndexPath);
   }
 
-  try {
-    for (const file of fs.readdirSync(input.prefixCacheDir)) {
+  const dirFiles = safeListDirSync(input.prefixCacheDir);
+  if (dirFiles) {
+    for (const file of dirFiles) {
       if (/^prefix-[0-9a-f]{64}\.bin$/i.test(file) && !keepFileNames.has(file)) {
-        fs.rmSync(path.join(input.prefixCacheDir, file), { force: true });
+        safeRemoveFileSync(path.join(input.prefixCacheDir, file));
       } else if (/^prefix-.*\.q4p$/i.test(file)) {
-        fs.rmSync(path.join(input.prefixCacheDir, file), { force: true });
+        safeRemoveFileSync(path.join(input.prefixCacheDir, file));
       }
     }
-  } catch {
-    // Ignore best-effort cache prune errors.
   }
 
   return {

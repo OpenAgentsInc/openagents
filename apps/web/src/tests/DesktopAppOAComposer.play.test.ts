@@ -284,7 +284,7 @@ describe("OpenAgents Desktop App — Claude Desktop OAComposer integration (Html
                 platform: "electron",
                 cwd: "/workspace/openagents",
                 prefs: {
-                  selectedModel: "psionic/inkling-2-mini",
+                  selectedModel: "agent-q/agent-q",
                   interactiveApprovals: false
                 },
                 models: [

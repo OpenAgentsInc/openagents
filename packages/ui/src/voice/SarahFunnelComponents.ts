@@ -72,15 +72,15 @@ function surfaceShortName(id: ExposureSurfaceId): string {
 function surfaceHintSentence(id: ExposureSurfaceId): string {
   switch (id) {
     case "transit_hndl":
-      return "Checks TLS 1.3 key exchange for hybrid ML-KEM readiness."
+      return "Hybrid ML-KEM TLS check."
     case "auth_tokens":
-      return "Flags JWT cookies and proxy headers that overflow with PQ keys."
+      return "Cookie and header size check."
     case "signatures_supply_chain":
-      return "Reviews release, webhook, and certificate signing paths."
+      return "Release and webhook signing."
     case "schema_agility":
-      return "Checks database columns and wire structs for key-size limits."
+      return "Column and wire key sizes."
     case "at_rest_and_boundaries":
-      return "Verifies AES-256 and SHA-256 storage posture."
+      return "AES-256 and SHA-256 storage."
   }
 }
 
@@ -142,55 +142,55 @@ function pqcTopicShort(id: PqcKnowledgeTopicId): {
       return {
         name: "CISA advisory",
         ref: "Dec 2026",
-        hint: "Classical crypto holds tonight, while NIST migration timelines compressed."
+        hint: "Compressed NIST migration timelines."
       }
     case "nist-fips-203-ml-kem":
       return {
         name: "ML-KEM",
         ref: "FIPS 203",
-        hint: "Hybrid key exchange stops harvest-now-decrypt-later traffic capture."
+        hint: "Hybrid key exchange."
       }
     case "nist-fips-204-ml-dsa":
       return {
         name: "ML-DSA",
         ref: "FIPS 204",
-        hint: "Primary lattice signatures for APIs, tokens, and software releases."
+        hint: "Lattice API and release signatures."
       }
     case "nist-fips-205-slh-dsa":
       return {
         name: "SLH-DSA",
         ref: "FIPS 205",
-        hint: "Stateless hash signatures for root keys and firmware anchors."
+        hint: "Stateless hash root signatures."
       }
     case "symmetric-and-hashes-safe":
       return {
         name: "Symmetric",
         ref: "AES-256",
-        hint: "AES-256 and SHA-256 remain quantum-safe without emergency replacement."
+        hint: "AES-256 and SHA-256 stay safe."
       }
     case "six-production-breakage-traps":
       return {
         name: "Breakage traps",
         ref: "6 checks",
-        hint: "Cookie, header, column, MTU, and fixed-array size limits."
+        hint: "Cookie, column, and MTU limits."
       }
     case "vetted-production-libraries":
       return {
         name: "Libraries",
         ref: "FIPS 140-3",
-        hint: "Deploy OpenSSL, AWS-LC, BoringSSL, or Go stdlib in production."
+        hint: "OpenSSL, AWS-LC, BoringSSL, Go."
       }
     case "bitcoin-nostr-protocol-nuance":
       return {
         name: "Protocol keys",
         ref: "secp256k1",
-        hint: "Distinguishes exposed on-chain pubkeys from hash-protected outputs."
+        hint: "Exposed vs hashed pubkeys."
       }
     case "bip360-p2mr-and-shrincs":
       return {
         name: "BIP-360",
         ref: "P2MR",
-        hint: "Pay-to-Merkle-Root removes exposed elliptic-curve key-path spends."
+        hint: "Removes exposed key-path spends."
       }
   }
 }

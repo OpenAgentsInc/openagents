@@ -1,8 +1,9 @@
 // Firm reason: 6 (Packaged Electron main + renderer + external CLI/HTTP/OpenAI/MCP live E2E verification for Agent Q programmatic & UI control).
 import { execFile } from "node:child_process"
-import fs from "node:fs"
+import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import * as timersPromises from "node:timers/promises"
 import { promisify } from "node:util"
 import { app, type BrowserWindow } from "electron"
 import {
@@ -10,6 +11,7 @@ import {
   AgentQClient
 } from "@openagentsinc/agent"
 import { defaultApiHttpBoundary } from "@openagentsinc/shared/effect-http-client.ts"
+import { getDesktopProcessEnv } from "../desktopEnvConfig.ts"
 import type { DesktopRuntime } from "../desktopRuntime.ts"
 
 const execFileAsync = promisify(execFile)
@@ -77,19 +79,22 @@ export async function runAgentQPackagedProgrammaticE2E(
 
   // Wait up to 2s for desktop-control.json to materialize on disk
   let manifestPath: string | null = null
+  let manifestStatMode = 0
   const candidateManifest = path.join(userDataDir, "desktop-control.json")
   const waitDeadline = Date.now() + 2_500
   while (Date.now() < waitDeadline) {
-    if (fs.existsSync(candidateManifest)) {
+    const st = await fsp.stat(candidateManifest).catch(() => null)
+    if (st && st.isFile()) {
       manifestPath = candidateManifest
+      manifestStatMode = st.mode
       break
     }
-    await new Promise((r) => setTimeout(r, 40))
+    await timersPromises.setTimeout(40)
   }
 
   let mode0600 = false
   if (manifestPath && process.platform !== "win32") {
-    const mode = fs.statSync(manifestPath).mode & 0o777
+    const mode = manifestStatMode & 0o777
     mode0600 = mode === 0o600
   } else if (manifestPath) {
     mode0600 = true
@@ -103,8 +108,8 @@ export async function runAgentQPackagedProgrammaticE2E(
       })
 
   const prevCwd = rt.activeCwd
-  const smokeWs = fs.mkdtempSync(path.join(os.tmpdir(), "oa-agentq-e2e-ws-"))
-  fs.writeFileSync(
+  const smokeWs = await fsp.mkdtemp(path.join(os.tmpdir(), "oa-agentq-e2e-ws-"))
+  await fsp.writeFile(
     path.join(smokeWs, "q-target.txt"),
     "AGENT_Q_UI_SECRET=cobalt-8841\nAGENT_Q_PROG_SECRET=emerald-5529\n",
     "utf8"
@@ -268,7 +273,7 @@ export async function runAgentQPackagedProgrammaticE2E(
       }
     }
 
-    await new Promise((r) => setTimeout(r, 250))
+    await timersPromises.setTimeout(250)
     const domAfterProg = (await win.webContents.executeJavaScript(
       `(() => {
         const text = document.body?.innerText || "";
@@ -292,7 +297,7 @@ export async function runAgentQPackagedProgrammaticE2E(
       syncUi: false,
       timeoutMs: 45_000
     })
-    await new Promise((r) => setTimeout(r, 150))
+    await timersPromises.setTimeout(150)
     const domAfterHeadless = (await win.webContents.executeJavaScript(
       `(() => {
         const text = document.body?.innerText || "";
@@ -403,12 +408,19 @@ export async function runAgentQPackagedProgrammaticE2E(
       opts.repoRoot ? path.join(opts.repoRoot, "apps", "web", "public", "oa-desktop.cjs") : "",
       path.resolve(process.cwd(), "apps", "web", "public", "oa-desktop.cjs")
     ].filter(Boolean)
-    const cliPath = cliCandidates.find((p) => fs.existsSync(p)) ?? null
+    let cliPath: string | null = null
+    for (const p of cliCandidates) {
+      const st = await fsp.stat(p).catch(() => null)
+      if (st?.isFile()) {
+        cliPath = p
+        break
+      }
+    }
     let statusExit0 = false
     let runExit0 = false
     let runStdoutMatched = false
     if (cliPath) {
-      const nodeBin = process.env["OA_NODE_BIN"]?.trim() || "node"
+      const nodeBin = getDesktopProcessEnv()["OA_NODE_BIN"]?.trim() || "node"
       const statusRun = await execFileAsync(
         nodeBin,
         [cliPath, "agent-q", "status", "--url", client.baseUrl, "--token", client.bearerToken, "--json"],
@@ -522,6 +534,6 @@ export async function runAgentQPackagedProgrammaticE2E(
   } finally {
     rt.activeCwd = prevCwd
     rt.engine.setCwd(prevCwd)
-    fs.rmSync(smokeWs, { recursive: true, force: true })
+    await fsp.rm(smokeWs, { recursive: true, force: true })
   }
 }

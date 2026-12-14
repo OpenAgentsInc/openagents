@@ -377,8 +377,15 @@ describe("Playground Gateway APIs (PI-07: Inkling 64k/1m/Base, /v1/completions, 
       expect(miniReq1.body["max_tokens"]).toBe(8192)
       expect(miniReq1.body["reasoning_effort"]).toBe(0.7)
       // Multimodal image_url preserved for Inkling-2-Mini (unlike text-only Qwen4)
-      const sentMsgs = miniReq1.body["messages"] as Array<{ content: Array<{ type: string }> }>
-      expect(sentMsgs[0]?.content.some((p) => p.type === "image_url")).toBe(true)
+      const sentMsgs = miniReq1.body["messages"] as Array<{
+        role?: string
+        content: string | Array<{ type: string }>
+      }>
+      const sentUserMsg = sentMsgs.find((m) => m.role === "user")
+      expect(
+        Array.isArray(sentUserMsg?.content) &&
+          sentUserMsg.content.some((p) => p.type === "image_url")
+      ).toBe(true)
       expect(miniReq1.headers["x-oa-playground-zdr"]).toBe("1")
 
       // 2. Context cap enforced on inkling-2-mini-64k (> 65,536 tokens -> 400 context_exceeded)

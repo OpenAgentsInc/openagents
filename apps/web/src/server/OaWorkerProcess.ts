@@ -1,6 +1,7 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import { Data, Duration, Effect, Scope } from "effect"
 import type { WorkerAuthStatus } from "@openagentsinc/shared/api.ts"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { buildSanitizedChildEnv } from "@openagentsinc/shared/provider-security.ts"
 import {
   encodeAnswerLine,
@@ -13,14 +14,15 @@ import {
   type TaskWireOptions,
   type WorkerEvent
 } from "@openagentsinc/shared/wire.ts"
+import { buildChildProcessEnv } from "./ServerEnvConfig.ts"
 
 export const DEFAULT_OA_WORKER_BIN =
   "/Applications/OpenAgents.app/Contents/Resources/oa-worker"
 
-export const resolveWorkerBin = (): string =>
-  process.env["OA_WORKER_BIN"] && process.env["OA_WORKER_BIN"].length > 0
-    ? process.env["OA_WORKER_BIN"]
-    : DEFAULT_OA_WORKER_BIN
+export const resolveWorkerBin = (): string => {
+  const envBin = buildChildProcessEnv()["OA_WORKER_BIN"]
+  return envBin && envBin.length > 0 ? envBin : DEFAULT_OA_WORKER_BIN
+}
 
 export class WorkerProcessError extends Data.TaggedError("WorkerProcessError")<{
   readonly message: string
@@ -70,7 +72,7 @@ export const probeWorkerAuth = (
       {
         timeout: 10_000,
         maxBuffer: 256 * 1024,
-        env: buildSanitizedChildEnv(process.env, { SSH_CONNECTION: "1" })
+        env: buildSanitizedChildEnv(buildChildProcessEnv(), { SSH_CONNECTION: "1" })
       },
       (err, stdout, stderr) => {
         if (err) {
@@ -149,15 +151,15 @@ const stopChildProcess = (child: ChildProcessWithoutNullStreams): Effect.Effect<
         child.stdin.write(encodeStopLine(), "utf8")
         child.stdin.end()
       }
-    } catch {
-      // ignore write errors during shutdown
+    } catch (err) {
+      recordNonFatalError("OaWorkerProcess", err, "stop-stdin")
     }
     const termTimer = setTimeout(() => {
       if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill("SIGTERM")
-        } catch {
-          // ignore
+        } catch (err) {
+          recordNonFatalError("OaWorkerProcess", err, "stop-sigterm")
         }
       }
     }, 300)
@@ -165,8 +167,8 @@ const stopChildProcess = (child: ChildProcessWithoutNullStreams): Effect.Effect<
       if (child.exitCode === null && child.signalCode === null) {
         try {
           child.kill("SIGKILL")
-        } catch {
-          // ignore
+        } catch (err) {
+          recordNonFatalError("OaWorkerProcess", err, "stop-sigkill")
         }
       }
       finish()
@@ -196,14 +198,15 @@ export const spawnOaWorker = (opts: {
         rejectReady = reject
       })
 
+      const hostEnv = buildChildProcessEnv()
       const permissionMode =
-        opts.permissionMode ?? process.env["OA_AGENT_PERMISSION_MODE"] ?? "default"
+        opts.permissionMode ?? hostEnv["OA_AGENT_PERMISSION_MODE"] ?? "default"
 
       const child = spawn(binary, [], {
         cwd: opts.cwd,
         stdio: ["pipe", "pipe", "pipe"],
         env: buildSanitizedChildEnv(
-          process.env,
+          hostEnv,
           {
             SSH_CONNECTION: "1",
             OA_AGENT_PERMISSION_MODE: permissionMode,

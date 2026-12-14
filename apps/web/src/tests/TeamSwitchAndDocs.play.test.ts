@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { Router } from "effect/ui"
-import { HtmlPlay } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { describe, expect, it } from "@effect/vitest"
 import { Effect } from "effect"
@@ -45,27 +45,27 @@ describe("Team switcher & Team Docs workspace regressions", () => {
         yield* TestClock.adjust("50 millis")
 
         yield* play
-          .expect(Locator.testId("sidebar-account-menu-trigger"))
+          .expect(Locator.testId("dashboard-team-switcher"))
           .toHaveText(new RegExp(SCREEN_TEST_TEAM.name))
 
         // Switch Team -> Personal
-        yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+        yield* play.click(Locator.testId("dashboard-team-switcher"))
         yield* TestClock.adjust("30 millis")
-        yield* play.click(Locator.testId("account-menu-workspace-personal"))
+        yield* play.click(HtmlLocator.role("menuitem", { name: "Personal" }))
         yield* TestClock.adjust("50 millis")
 
         yield* play
-          .expect(Locator.testId("sidebar-account-menu-trigger"))
-          .toHaveText(/Elena Vance/)
+          .expect(Locator.testId("dashboard-team-switcher"))
+          .toHaveText(/Personal/)
 
         // Switch Personal -> Team
-        yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+        yield* play.click(Locator.testId("dashboard-team-switcher"))
         yield* TestClock.adjust("30 millis")
-        yield* play.click(Locator.testId(`account-menu-workspace-${SCREEN_TEST_TEAM.id}`))
+        yield* play.click(HtmlLocator.role("menuitem", { name: SCREEN_TEST_TEAM.name }))
         yield* TestClock.adjust("50 millis")
 
         yield* play
-          .expect(Locator.testId("sidebar-account-menu-trigger"))
+          .expect(Locator.testId("dashboard-team-switcher"))
           .toHaveText(new RegExp(SCREEN_TEST_TEAM.name))
       }).pipe(
         Effect.provide(
@@ -85,7 +85,7 @@ describe("Team switcher & Team Docs workspace regressions", () => {
         )
 
         expect(root.query(Locator.testId("not-found"))).toBeUndefined()
-        expect(root.query(Locator.testId("sidebar-docs-nav"))).toBeDefined()
+        expect(root.query(Locator.testId("chat-workspace-dashboard"))).toBeDefined()
         expect(root.query(Locator.testId("team-docs-page"))).toBeDefined()
         expect(textOf(root.get(Locator.testId("workspace-header-title")))).toContain("Docs")
       }).pipe(

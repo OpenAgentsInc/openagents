@@ -26,10 +26,10 @@ export default defineStories({
   render: (h, args, ctx) => {
     if (args.deck === "plugins") {
       return SarahEp289PluginDeckView(h, {
-        pluginPromptDraft: "Turn my meeting notes into Linear tickets",
-        positiveRuleDraft: "One ticket per action item",
-        negativeRuleDraft: "Ignore small talk",
-        sampleInputDraft: "- [ ] Launch Sarah Episode 289",
+        pluginPromptDraft: "Notes to Linear",
+        positiveRuleDraft: "One per item",
+        negativeRuleDraft: "Skip chatter",
+        sampleInputDraft: "- [ ] Launch",
         pluginBusy: false,
         pluginError: null,
         plugins: [
@@ -37,17 +37,17 @@ export default defineStories({
             pluginId: "plugin_linear_notes",
             capabilityId: "plugin_linear_notes",
             slug: "meeting-notes-linear-tickets",
-            title: "Meeting Notes -> Linear Tickets",
-            sourcePrompt: "Turn my meeting notes into Linear tickets",
+            title: "Linear Notes",
+            sourcePrompt: "Notes to Linear",
             status: "registered_live",
-            positiveRule: "One ticket per action item",
-            negativeRule: "Ignore small talk",
+            positiveRule: "One per item",
+            negativeRule: "Skip chatter",
             evalCasesCount: 4,
             evalPassedCount: 4,
             quarantinePassed: true,
             manifestDigestSha256: "9b4f1d2e8c0a77112233445566778899aabbccddeeff00112233445566778899",
-            creatorCreditDisplayUsd: "$0.02 USD / paid run",
-            lastOutputSummary: "Promoted to OpenAgents Registry (4/4 evals passed).",
+            creatorCreditDisplayUsd: "$0.02 / run",
+            lastOutputSummary: "Live (4/4).",
             updatedAtIso: "2026-12-09T21:30:00.000Z"
           }
         ],
@@ -62,14 +62,14 @@ export default defineStories({
     }
     if (args.deck === "rsi") {
       return SarahEp289RsiDeckView(h, {
-        rsiGoalDraft: "Improve support triage accuracy",
+        rsiGoalDraft: "Triage accuracy",
         rsiCapUsd: 25,
         rsiBusy: false,
         rsiError: null,
         rsiLoops: [
           {
             loopId: "rsi:sarah-ep289-launch",
-            goal: "Calibrate Sarah Episode 289 Routing & Plugin Synthesis",
+            goal: "Routing calibration",
             templateId: "T6_custom_scorer",
             status: "active",
             monthlyCapUsd: 10,
@@ -99,9 +99,9 @@ export default defineStories({
       executionMode: args.executionMode,
       latestReceipt: {
         route: "missing_capability",
-        routeTitle: "Missing Capability Synthesis",
+        routeTitle: "New capability",
         executionMode: args.executionMode,
-        badgeLabel: "Cloud · Routed -> Test-Time Plugin Synthesis",
+        badgeLabel: "Cloud · Plugin",
         door: "gemini-decision-1",
         confidenceProb: 0.88,
         sureThreshold: 0.44,

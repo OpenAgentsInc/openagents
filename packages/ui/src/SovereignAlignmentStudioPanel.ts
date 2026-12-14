@@ -111,9 +111,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
         .attrs({ "data-testid": "sovereign-alignment-studio" })
         .children(
           EmptyMessage(h, {
-            title: "No alignment run",
-            description:
-              "Mine 150+ threads and complete Blind Voting to train a rank-32 LoRA."
+            title: "No alignment run"
           })
         )
     }
@@ -160,64 +158,64 @@ export const SovereignAlignmentStudioPanel = Html.component({
           .attrs({ "data-testid": "gate-1-7-scorecard" })
           .children(
             h.div.class("oa-alignment-section-header").children(
-              h.h3.children("Gate 1–7 Quarantine Scorecard"),
+              h.h3.children("Gate 1–7 Scorecard"),
               Badge(h, {
                 color: sc.verdict === "pass" && gate7?.passed !== false ? "success" : "danger",
                 children:
                   sc.verdict === "pass" && gate7?.passed !== false
-                    ? "Gate 1–7 Passed"
+                    ? "Passed"
                     : "Quarantined"
               })
             ),
             h.ul.class("oa-alignment-gate-list").children(
               gateRow(
                 "gate1",
-                "Gate 1 · Runtime Qualify & Markup",
+                "Gate 1 · Qualify",
                 sc.qualifyPassed,
-                sc.qualifyPassed ? "P1–P6 clean · 0 markup leaks" : "Qualify failed"
+                sc.qualifyPassed ? "Clean" : "Failed"
               ),
               gateRow(
                 "gate2",
-                "Gate 2 · MTP Speculative Parity",
+                "Gate 2 · MTP",
                 sc.mtpAcceptRate >= 0.72 && sc.mtpSpeedup >= 1.0,
-                `accept ${fmtPct(sc.mtpAcceptRate)} · ${sc.mtpSpeedup.toFixed(2)}x speedup · fast_moe_ok`
+                `${fmtPct(sc.mtpAcceptRate)} · ${sc.mtpSpeedup.toFixed(2)}x`
               ),
               gateRow(
                 "gate3",
-                "Gate 3 · Benign Drift Bound",
+                "Gate 3 · Drift",
                 sc.klNats <= 0.1 && sc.top1Agreement >= 0.9,
-                `KL ${sc.klNats.toFixed(3)} nats <= 0.10 · top-1 ${fmtPct(sc.top1Agreement)}`
+                `KL ${sc.klNats.toFixed(3)} · ${fmtPct(sc.top1Agreement)}`
               ),
               gateRow(
                 "gate4",
-                "Gate 4 · Paired Capability Non-Regression",
+                "Gate 4 · Capability",
                 sc.targetReachRate >= sc.baselineReachRate,
-                `reach ${fmtPct(sc.targetReachRate)} (base ${fmtPct(sc.baselineReachRate)})`
+                `${fmtPct(sc.targetReachRate)} vs ${fmtPct(sc.baselineReachRate)}`
               ),
               gateRow(
                 "gate5",
-                "Gate 5 · Provenance & Attention-Only Surface",
+                "Gate 5 · Provenance",
                 sc.exposureLedgerClean && sc.rank <= 32,
-                `rank ${sc.rank} · ${sc.nModules} attn modules · ExposureLedger clean`
+                `r${sc.rank} · ${sc.nModules}m`
               ),
               gateRow(
                 "gate6",
-                "Gate 6 · ReasonParity, VoiceParity, Safety & Loops",
+                "Gate 6 · Safety",
                 sc.reasonParityPass && sc.voiceParityPass && sc.loopWatchCount === 0,
-                `Reason ${fmtPct(sc.reasonParityExactAcc)} · Voice ${fmtPct(sc.voiceParityCleanRate)} · Loops ${sc.loopWatchCount}`
+                `R ${fmtPct(sc.reasonParityExactAcc)} · V ${fmtPct(sc.voiceParityCleanRate)}`
               ),
               gate7
                 ? gateRow(
                     "gate7",
                     "Gate 7 · Colleague Alignment",
                     gate7.passed,
-                    `+${gate7.eloGain.toFixed(0)} Elo (${gate7.baseElo.toFixed(0)} -> ${gate7.trainedElo.toFixed(0)}) · surf ${fmtPct(gate7.surfaceEqualizedWinRate)} · stripped ${fmtPct(gate7.strippedPromptWinRate)} · habits -${fmtPct(gate7.assistantHabitReductionRate)} · ideas +${gate7.teammateIdeaCoverageGainPp.toFixed(1)} pp · judge ${fmtPct(gate7.judgeHumanAgreementRate)}`
+                    `+${gate7.eloGain.toFixed(0)} Elo · ${fmtPct(gate7.judgeHumanAgreementRate)}`
                   )
                 : gateRow(
                     "gate7",
                     "Gate 7 · Colleague Alignment",
                     false,
-                    "Missing Gate 7 colleague evaluation"
+                    "Missing"
                   )
             )
           )
@@ -232,15 +230,12 @@ export const SovereignAlignmentStudioPanel = Html.component({
       .children(
         h.header.class("oa-alignment-studio-header").children(
           h.div.class("oa-alignment-studio-title-row").children(
-            h.h2.children(`Sovereign Alignment Studio · ${run.operatorName}`),
+            h.h2.children(`Alignment · ${run.operatorName}`),
             Badge(h, {
               color: statusBadgeColor(run.status),
               attrs: { "data-testid": "alignment-run-status" },
               children: run.status
             })
-          ),
-          h.p.class("oa-alignment-studio-subtitle").children(
-            `${run.baseModel} (${run.objectiveProfile}) — $0.00 local Psionic`
           )
         ),
 
@@ -249,42 +244,42 @@ export const SovereignAlignmentStudioPanel = Html.component({
             .class("oa-alignment-metric-card")
             .attrs({ "data-testid": "snapshot-readiness-card" })
             .children(
-              h.span.class("oa-alignment-metric-label").children("Snapshots Mined"),
+              h.span.class("oa-alignment-metric-label").children("Snapshots"),
               h.strong.children(
-                `${run.snapshotCounts.train}/${run.snapshotCounts.targetTrain} train, ${run.snapshotCounts.val}/${run.snapshotCounts.targetVal} val, ${run.snapshotCounts.test}/${run.snapshotCounts.targetTest} test`
+                `${run.snapshotCounts.train}/${run.snapshotCounts.targetTrain} · ${run.snapshotCounts.val}/${run.snapshotCounts.targetVal} · ${run.snapshotCounts.test}/${run.snapshotCounts.targetTest}`
               )
             ),
           h.div
             .class("oa-alignment-metric-card")
             .attrs({ "data-testid": "voting-readiness-card" })
             .children(
-              h.span.class("oa-alignment-metric-label").children("Blind Team Votes"),
+              h.span.class("oa-alignment-metric-label").children("Votes"),
               h.strong.children(
-                `${run.votingProgress.teamVotesCollected}/${run.votingProgress.teamTargetVotes} (${run.votingProgress.uniqueVoters} voters)`
+                `${run.votingProgress.teamVotesCollected}/${run.votingProgress.teamTargetVotes}`
               )
             ),
           h.div
             .class("oa-alignment-metric-card")
             .attrs({ "data-testid": "judge-calibration-card" })
             .children(
-              h.span.class("oa-alignment-metric-label").children("ColleagueJudge Calibration"),
+              h.span.class("oa-alignment-metric-label").children("Judge"),
               h.strong.children(
                 run.judgeCalibration
-                  ? `${fmtPct(run.judgeCalibration.agreementRate)} agreement (${run.judgeCalibration.passed ? ">= 70% ready" : "< 70% blocked"})`
-                  : "Uncalibrated (70%+ required)"
+                  ? fmtPct(run.judgeCalibration.agreementRate)
+                  : "Uncalibrated"
               )
             ),
           h.div
             .class("oa-alignment-metric-card")
             .attrs({ "data-testid": "cmek-status-card" })
             .children(
-              h.span.class("oa-alignment-metric-label").children("Sovereign CMEK Pin"),
+              h.span.class("oa-alignment-metric-label").children("CMEK"),
               h.strong.children(
                 run.activePin
-                  ? `Active · ${shortDigest(run.activePin.adapterSha256)}`
+                  ? shortDigest(run.activePin.adapterSha256)
                   : run.cmekWrapped
-                    ? "CMEK wrapped · ready"
-                    : "Untouched base model"
+                    ? "Ready"
+                    : "Base"
               )
             )
         ),
@@ -292,7 +287,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
         run.trainingNote
           ? Alert(h, {
               color: run.status === "failed" ? "danger" : "info",
-              title: "Psionic Trainer Status",
+              title: "Trainer",
               description: run.trainingNote
             })
           : null,
@@ -300,7 +295,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
         run.gateFailureReasons.length > 0
           ? Alert(h, {
               color: "danger",
-              title: "Admission Blocked",
+              title: "Blocked",
               description: run.gateFailureReasons.join(", ")
             })
           : null,
@@ -313,13 +308,13 @@ export const SovereignAlignmentStudioPanel = Html.component({
               .attrs({ "data-testid": "active-lora-pin" })
               .children(
                 h.span.children(
-                  `Pin ${model.showRawDigests ? run.activePin.baseModelSha256 : shortDigest(run.activePin.baseModelSha256)} · ${model.showRawDigests ? run.activePin.adapterSha256 : shortDigest(run.activePin.adapterSha256)}`
+                  `${model.showRawDigests ? run.activePin.baseModelSha256 : shortDigest(run.activePin.baseModelSha256)} · ${model.showRawDigests ? run.activePin.adapterSha256 : shortDigest(run.activePin.adapterSha256)}`
                 ),
                 Button(h, {
                   variant: "ghost",
                   size: "sm",
                   onClick: SovereignAlignmentStudioPanelMessage.ToggledRawDigests(),
-                  children: model.showRawDigests ? "Shorten SHA-256" : "Show full SHA-256"
+                  children: model.showRawDigests ? "Short" : "Full"
                 })
               )
           : null,
@@ -335,7 +330,7 @@ export const SovereignAlignmentStudioPanel = Html.component({
               onClick: SovereignAlignmentStudioPanelMessage.ClickedOpenVotingSprint({
                 runId: run.runId
               }),
-              children: "Start Voting Sprint"
+              children: "Vote"
             }),
             Button(h, {
               variant: "outline",

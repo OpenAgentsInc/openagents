@@ -1,6 +1,5 @@
-import { Command, Component, Router, Subscription } from "effect/ui"
+import { Command, Component, Router } from "effect/ui"
 import { HtmlSubscription } from "effect/ui/html"
-import { Effect, Queue, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { UpdateTeamDocCommand } from "./queries/TeamDocsQueries.ts"
 import {
@@ -57,20 +56,14 @@ import {
   ResetCloudSyncCommand,
   UpdateConversationMetaCommand
 } from "./commands/SessionCommands.ts"
-import { filterSidebarConversations } from "@openagentsinc/shared/workspace-flags.ts"
-import {
-  formatSidebarRelativeAge,
-  renderSidebarThreadList,
-  type LiveInboxThreadItem
-} from "@openagentsinc/ui/workbench"
+import { renderSidebarThreadList } from "@openagentsinc/ui/workbench"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { PickLocalFolderCommand } from "./queries/DesktopQueries.ts"
-import { isDesktopHost, subscribeDesktopEvents } from "./services/DesktopBridge.ts"
+import { buildWorkspaceSidebarThreads } from "./app/sidebarHelpers.ts"
 import {
   readSessionEnvHint,
   readWorkspaceContextHint
 } from "./services/LocalCache.ts"
-import { isMobileHost, subscribeMobileEvents } from "./services/MobileBridge.ts"
 import {
   mergeDesktopHostCapabilities,
   PlatformCapabilities
@@ -127,6 +120,11 @@ import {
   voiceUpdateHandlers
 } from "./slices/VoiceSlice.ts"
 import { meshUpdateHandlers } from "./slices/MeshSlice.ts"
+import {
+  desktopBridgeEventsSubscription,
+  hydrateBrowserQueriesSubscription,
+  mobileBridgeEventsSubscription
+} from "./slices/AppBridgeSubscriptionsSlice.ts"
 
 export {
   AppMessage,
@@ -143,201 +141,6 @@ export {
   isBrowserHydrated,
   QueryInvalidations
 }
-
-const hydrateBrowserQueriesSubscription = Subscription.make(
-  "openagents/AppHydrateBrowserQueries",
-  Stream.callback<AppMessage>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        if (typeof window === "undefined") return undefined
-        const isMobileNow = () => window.innerWidth < 768
-        const isUltrawideNow = () => window.innerWidth >= 1600
-        const isWideNow = () => window.innerWidth >= 1440
-        Queue.offerUnsafe(
-          queue,
-          AppMessage.HydratedBrowser({
-            isMobile: isMobileNow(),
-            isUltrawide: isUltrawideNow(),
-            isWide: isWideNow()
-          })
-        )
-        const onResize = () => {
-          Queue.offerUnsafe(
-            queue,
-            AppMessage.ChangedViewport({
-              isMobile: isMobileNow(),
-              isUltrawide: isUltrawideNow(),
-              isWide: isWideNow()
-            })
-          )
-        }
-        window.addEventListener("resize", onResize)
-        if (typeof window.matchMedia !== "function") {
-          return () => {
-            window.removeEventListener("resize", onResize)
-          }
-        }
-        const mql = window.matchMedia("(max-width: 767px)")
-        const onChange = (e: MediaQueryListEvent) => {
-          Queue.offerUnsafe(
-            queue,
-            AppMessage.ChangedViewport({
-              isMobile: e.matches,
-              isUltrawide: isUltrawideNow()
-            })
-          )
-        }
-        mql.addEventListener("change", onChange)
-        const ultrawideMql = window.matchMedia("(min-width: 1600px)")
-        const onUltrawideChange = (e: MediaQueryListEvent) => {
-          Queue.offerUnsafe(
-            queue,
-            AppMessage.ChangedViewport({
-              isMobile: isMobileNow(),
-              isUltrawide: e.matches
-            })
-          )
-        }
-        ultrawideMql.addEventListener("change", onUltrawideChange)
-        return () => {
-          window.removeEventListener("resize", onResize)
-          mql.removeEventListener("change", onChange)
-          ultrawideMql.removeEventListener("change", onUltrawideChange)
-        }
-      }),
-      (cleanup) =>
-        Effect.sync(() => {
-          cleanup?.()
-        })
-    )
-  )
-)
-
-const desktopBridgeEventsSubscription = Subscription.make(
-  "openagents/DesktopBridgeEvents",
-  Stream.callback<AppMessage>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        if (!isDesktopHost()) return undefined
-        return subscribeDesktopEvents((ev) => {
-          if (ev.topic === "window.fullscreenChanged" && typeof document !== "undefined") {
-            const payload =
-              typeof ev.payload === "object" && ev.payload !== null
-                ? (ev.payload as Record<string, unknown>)
-                : null
-            if (payload?.["fullscreen"] === true) {
-              document.documentElement.setAttribute("data-desktop-fullscreen", "true")
-            } else {
-              document.documentElement.removeAttribute("data-desktop-fullscreen")
-            }
-            Queue.offerUnsafe(queue, AppMessage.RefreshedDesktopHost())
-            return
-          }
-          if (
-            ev.topic === "psionic.updated" ||
-            ev.topic === "runs.listChanged" ||
-            ev.topic === "workspace.folderChanged" ||
-            ev.topic === "sessions.updated" ||
-            ev.topic === "introspect.updated"
-          ) {
-            Queue.offerUnsafe(queue, AppMessage.RefreshedDesktopHost())
-            return
-          }
-          if (ev.topic === "account.changed") {
-            Queue.offerUnsafe(queue, AppMessage.ChangedDesktopAccount())
-            return
-          }
-          if (ev.topic === "usage.updated") {
-            Queue.offerUnsafe(queue, AppMessage.RefreshedAuth())
-            Queue.offerUnsafe(queue, AppMessage.RefreshedBalance())
-            Queue.offerUnsafe(queue, AppMessage.RefreshedDesktopHost())
-            return
-          }
-          if (ev.topic === "menu.action") {
-            const payload =
-              typeof ev.payload === "object" && ev.payload !== null
-                ? (ev.payload as Record<string, unknown>)
-                : null
-            const action = typeof payload?.["action"] === "string" ? payload["action"] : ""
-            if (action.length > 0) {
-              Queue.offerUnsafe(queue, AppMessage.ReceivedDesktopMenuAction({ action }))
-            }
-          }
-        })
-      }),
-      (cleanup) =>
-        Effect.sync(() => {
-          cleanup?.()
-        })
-    )
-  )
-)
-
-const mobileBridgeEventsSubscription = Subscription.make(
-  "openagents/MobileBridgeEvents",
-  Stream.callback<AppMessage>((queue) =>
-    Effect.acquireRelease(
-      Effect.sync(() => {
-        if (!isMobileHost()) return undefined
-        return subscribeMobileEvents((ev) => {
-          const payload =
-            typeof ev.payload === "object" && ev.payload !== null
-              ? (ev.payload as Record<string, unknown>)
-              : null
-          if (ev.topic === "mobile.openConversation") {
-            const id = typeof payload?.["id"] === "string" ? payload["id"].trim() : ""
-            if (id.length > 0) {
-              Queue.offerUnsafe(queue, AppMessage.SelectedConversation({ id }))
-            }
-            return
-          }
-          if (ev.topic === "mobile.newChat") {
-            Queue.offerUnsafe(queue, AppMessage.StartedNewConversation({}))
-            return
-          }
-          if (ev.topic === "mobile.prefillPrompt") {
-            const text = typeof payload?.["text"] === "string" ? payload["text"] : ""
-            if (text.length > 0) {
-              Queue.offerUnsafe(queue, AppMessage.EditedPrompt({ text }))
-            }
-            return
-          }
-          if (ev.topic === "mobile.accountChanged") {
-            Queue.offerUnsafe(queue, AppMessage.RefreshedAuth())
-            Queue.offerUnsafe(queue, AppMessage.RefreshedBalance())
-            return
-          }
-          if (ev.topic === "mobile.openEnvironments") {
-            Queue.offerUnsafe(queue, AppMessage.OpenedEnvironments())
-            return
-          }
-          if (ev.topic === "mobile.openUsage") {
-            Queue.offerUnsafe(queue, AppMessage.OpenedSettings({ section: "usage" }))
-            return
-          }
-          if (ev.topic === "mobile.openNotifications") {
-            Queue.offerUnsafe(queue, AppMessage.OpenedSettings({ section: "notifications" }))
-            return
-          }
-          if (ev.topic === "mobile.openDeepLink") {
-            const url = typeof payload?.["url"] === "string" ? payload["url"].trim() : ""
-            if (url.length > 0) {
-              Queue.offerUnsafe(queue, AppMessage.OpenedDeepLink({ url }))
-            }
-            return
-          }
-          if (ev.topic === "mobile.openSettings") {
-            Queue.offerUnsafe(queue, AppMessage.OpenedSettings({ section: "general" }))
-          }
-        })
-      }),
-      (cleanup) =>
-        Effect.sync(() => {
-          cleanup?.()
-        })
-    )
-  )
-)
 
 const resolveProjectChatSessionId = (
   projects: ReadonlyArray<{
@@ -1821,66 +1624,21 @@ export const App = AppSpec.make({
           )
       )
 
-    const nowMs = Date.now()
-    const projectNameById = new Map(projects.map((p) => [p.id, p.name] as const))
     const rawInboxConversations =
       AsyncResult.isSuccess(mentionConvsRes) && Array.isArray(mentionConvsRes.value?.conversations)
         ? mentionConvsRes.value.conversations
         : []
-    const inboxThreads: Array<LiveInboxThreadItem<AppMessage>> = filterSidebarConversations(
-      rawInboxConversations,
-      { activeId: model.sessionId }
-    ).map((conv) => {
-        const isCurrent = conv.id === model.sessionId
-        const isSnoozed = conv.snoozedUntilMs !== undefined && conv.snoozedUntilMs > nowMs
-        const isSettled = conv.settledAtMs !== undefined
-        const shelf = conv.pinned
-          ? ("pinned" as const)
-          : isSettled
-            ? ("settled" as const)
-            : isSnoozed
-              ? ("snoozed" as const)
-              : ("working" as const)
-        const isWorking =
-          conv.running === true ||
-          (conv.activeTurnId !== undefined && conv.activeTurnId.length > 0) ||
-          (isCurrent && running)
-        const status = isWorking
-          ? ("working" as const)
-          : conv.blockedQuestion !== undefined && conv.blockedQuestion.length > 0
-            ? ("waiting" as const)
-            : ("idle" as const)
-        const environmentKind =
-          conv.executionTarget === "desktop" ? ("local" as const) : ("cloud" as const)
-        const environment = environmentKind === "local" ? "Local" : "Cloud"
-        const projectName = conv.projectId
-          ? (projectNameById.get(conv.projectId) ?? "Personal")
-          : "Personal"
-        return {
-          id: conv.id,
-          title: conv.title || `Chat ${conv.id.slice(0, 8)}`,
-          current: isCurrent,
-          unread: !isCurrent && conv.unread === true,
-          status,
-          shelf,
-          timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, nowMs),
-          projectName,
-          environment,
-          environmentKind,
-          branch: conv.branchName ?? null,
-          parentId: conv.parentSessionId ?? null,
-          // PR / GitHub / issue / terminal / subagent badges stay commented until wired:
-          // prNumber: null,
-          // issueKey: null,
-          // terminals: 0,
-          // subagents: 0,
-          onSelect: AppMessage.SelectedConversation({ id: conv.id }),
-          onTogglePin: AppMessage.ToggledInboxPin({ id: conv.id, pinned: conv.pinned }),
-          onToggleSnooze: AppMessage.ToggledInboxSnooze({ id: conv.id, snoozed: isSnoozed }),
-          onToggleSettle: AppMessage.ToggledInboxSettle({ id: conv.id, settled: isSettled }),
-          testId: `sidebar-conv-${conv.id}`
-        }
-      })
+    const inboxThreads = buildWorkspaceSidebarThreads<AppMessage>({
+      conversations: rawInboxConversations,
+      projects,
+      nowMs: Date.now(),
+      activeSessionId: model.sessionId,
+      activeSessionRunning: running,
+      onSelect: (id) => AppMessage.SelectedConversation({ id }),
+      onTogglePin: (id, pinned) => AppMessage.ToggledInboxPin({ id, pinned }),
+      onToggleSnooze: (id, snoozed) => AppMessage.ToggledInboxSnooze({ id, snoozed }),
+      onToggleSettle: (id, settled) => AppMessage.ToggledInboxSettle({ id, settled })
+    })
 
     const chatSidebarBody =
       inboxThreads.length > 0

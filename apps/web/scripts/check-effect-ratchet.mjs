@@ -28,15 +28,15 @@ import ts from "typescript"
 export const EFFECT_RATCHET_CEILINGS = {
   eventEmitterClasses: 0,
   nonWorkerPlainErrorClasses: 0,
-  fsSyncCalls: 764,
-  swallowedCatches: 574,
-  rawFetchCalls: 46,
-  rawProcessEnvReads: 500,
-  effectRunCalls: 74,
-  unsafePrimitiveCalls: 227,
+  fsSyncCalls: 730,
+  swallowedCatches: 555,
+  rawFetchCalls: 36,
+  rawProcessEnvReads: 460,
+  effectRunCalls: 72,
+  unsafePrimitiveCalls: 145,
   consoleCalls: 3,
-  rawTimerCalls: 156,
-  newPromiseCalls: 114
+  rawTimerCalls: 152,
+  newPromiseCalls: 109
 }
 
 const SKIP_DIRS = new Set([

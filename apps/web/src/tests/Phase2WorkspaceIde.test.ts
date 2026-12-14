@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 import { Router } from "effect/ui"
-import { HtmlLocator, HtmlPlay, ssr } from "effect/ui/html/testing"
+import { HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { assert, describe, it } from "@effect/vitest"
 import { Effect, Exit, Layer, PubSub, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
-import { formatSessionMeta } from "../client/components/Sidebar.ts"
+import { formatSessionMeta } from "../client/app/sidebarHelpers.ts"
 import {
   CreateConversationAck,
   CreateConversationCommand,
@@ -286,49 +286,37 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
 
-        // 1. Sidebar renders pinned/recent threads, quiet search toggle, no palette or cluttered sidebar menu
-        yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+        // 1. WorkspaceDashboard sidebar renders pinned/recent threads, search trigger, and new chat
+        yield* play.expect(Locator.testId("chat-workspace-dashboard")).toExist()
         yield* play.expect(Locator.text("Main Thread")).toExist()
         yield* play.expect(Locator.text("Refactor Sandboxes")).toExist()
-        yield* play.expect(Locator.testId("sidebar-new-chat")).toExist()
-        yield* play.expect(Locator.testId("sidebar-search-toggle")).toExist()
+        yield* play.expect(Locator.testId("dashboard-new-chat")).toExist()
+        yield* play.expect(Locator.testId("dashboard-search-trigger")).toExist()
         yield* play.expect(Locator.testId("sidebar-menu")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-palette-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("sidebar-refresh")).toBeAbsent()
         yield* play.expect(Locator.text("Command Palette")).toBeAbsent()
-        yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
 
-        // 1b. Clicking search toggle opens inline filter input and preserves toggle on zero matches
-        yield* play.click(Locator.testId("sidebar-search-toggle"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("sidebar-search")).toExist()
-        yield* play.type(Locator.testId("sidebar-search"), "Refactor")
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.text("Refactor Sandboxes")).toExist()
-        yield* play.expect(Locator.text("Main Thread")).toBeAbsent()
-        yield* play.type(Locator.testId("sidebar-search"), "nonexistent-thread")
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("workspace-sidebar-empty")).toExist()
-        yield* play.expect(Locator.testId("sidebar-search-toggle")).toExist()
-        yield* play.click(Locator.testId("sidebar-search-toggle"))
-        yield* TestClock.adjust("20 millis")
-        yield* play.expect(Locator.testId("sidebar-search")).toBeAbsent()
-        yield* play.expect(Locator.text("Main Thread")).toExist()
+        // 1b. Clicking search trigger opens CommandDialog palette (#14674)
+        yield* play.click(Locator.testId("dashboard-search-trigger"))
+        yield* TestClock.adjust("30 millis")
+        yield* play.expect(Locator.testId("command-palette")).toExist()
+        yield* play.press("k", { meta: true })
+        yield* TestClock.adjust("30 millis")
+        yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
 
-        // 2. Cmd+K opens the CommandDialog palette (#14674); choosing Search threads focuses sidebar search
+        // 2. Cmd+K opens and closes CommandDialog palette cleanly
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("30 millis")
         yield* play.expect(Locator.testId("command-palette")).toExist()
-        yield* play.click(Locator.testId("command-palette-item-action-sidebar-search"))
+        yield* play.press("k", { meta: true })
         yield* TestClock.adjust("30 millis")
         yield* play.expect(Locator.testId("command-palette")).toBeAbsent()
-        yield* play.expect(Locator.testId("sidebar-search")).toExist()
 
-        // 3. Clicking New Session from Sidebar opens a fresh client-side draft UUID without saving an empty DB row
-        yield* play.click(Locator.testId("sidebar-new-chat"))
+        // 3. Clicking New chat from Sidebar starts a fresh conversation without saving an empty DB row
+        yield* play.click(Locator.testId("dashboard-new-chat"))
         yield* TestClock.adjust("50 millis")
         assert.strictEqual(eagerCreateCalls, 0)
-        yield* play.expect(Locator.testId("workspace-header-title")).toExist()
       }).pipe(Effect.provide(testLayer))
     }))
 
@@ -344,9 +332,8 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
       const result = yield* ssr(App, Router.props(AppRoute)).pipe(
         Effect.provide(ssrLayer)
       )
-      assert.isTrue(result.html.includes("workspace-sidebar"))
+      assert.isTrue(result.html.includes("chat-workspace-dashboard"))
       assert.include(result.adopted, "/App")
-      assert.include(result.adopted, "/App/Sidebar[workspace-sidebar]")
     }))
 
   it.effect("defaults sidebar closed on mobile viewports and toggles drawer + backdrop cleanly", () =>
@@ -387,10 +374,9 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
 
           // Sidebar auto-closes on mobile after hydration so chat takes full width
           yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
-          yield* play.expect(Locator.testId("toggle-sidebar-btn")).toExist()
+          yield* play.expect(Locator.testId("dashboard-sidebar-toggle")).toExist()
           yield* play.expect(Locator.testId("workspace-nav-mark")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-header-title")).toExist()
-          yield* play.expect(Locator.testId("header-new-chat-btn")).toExist()
 
           // Mobile header hides desktop-only toolbar clutter (usage pill, /btw, IDE inspector, details)
           yield* play.expect(Locator.testId("header-usage-pill")).toBeAbsent()
@@ -398,22 +384,21 @@ describe("Phase 2 Web IDE UI (Sidebar, Inspector Panes, Command Palette, /c/:id 
           yield* play.expect(Locator.testId("toggle-inspector-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("toggle-thread-details-btn")).toBeAbsent()
 
-          // Tapping header drawer toggle opens sidebar + backdrop directly (no NavTree overlay)
-          yield* play.click(Locator.testId("toggle-sidebar-btn"))
+          // Tapping sidebar toggle opens sidebar directly
+          yield* play.click(Locator.testId("dashboard-sidebar-toggle"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
-          yield* play.expect(Locator.testId("mobile-sidebar-backdrop")).toExist()
 
-          // Tapping a session auto-closes the mobile drawer
-          yield* play.click(HtmlLocator.role("button", { name: "Mobile Session One" }))
+          // Tapping a session auto-closes the mobile sidebar
+          yield* play.click(Locator.testId("sidebar-conv-cnv_mobile_1-hit"))
           yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
 
-          // Opening drawer and tapping backdrop closes it
-          yield* play.click(Locator.testId("toggle-sidebar-btn"))
+          // Toggling sidebar open and closed works cleanly
+          yield* play.click(Locator.testId("dashboard-sidebar-toggle"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.attr("data-sidebar-open", "true")).toExist()
-          yield* play.click(Locator.testId("mobile-sidebar-backdrop"))
+          yield* play.click(Locator.testId("dashboard-sidebar-toggle"))
           yield* TestClock.adjust("20 millis")
           yield* play.expect(Locator.attr("data-sidebar-open", "false")).toExist()
         }).pipe(Effect.provide(mobileLayer))

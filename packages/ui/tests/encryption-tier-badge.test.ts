@@ -32,18 +32,18 @@ describe("Wave E4: EncryptionTierBadge & EncryptionTierConsentModal", () => {
     const html = await renderNode((h) =>
       EncryptionTierBadge(h, { tier: "e2ee_pq", showDetails: true })
     )
-    expect(html).toContain("End-to-End Post-Quantum Encrypted")
+    expect(html).toContain("Post-Quantum Encrypted")
     expect(html).toContain("data-encryption-tier=\"e2ee_pq\"")
     expect(html).toContain("local FTS5 search")
     expect(html).toContain("opaque wake push")
-    expect(html).not.toContain("Cloud-Processed")
+    expect(html).not.toContain("Cloud KMS Encrypted")
   })
 
-  it("renders Cloud-Processed (KMS Encrypted at Rest) badge with optional CMEK BYOK indicator", async () => {
+  it("renders Cloud KMS Encrypted badge with optional CMEK BYOK indicator", async () => {
     const plainHtml = await renderNode((h) =>
       EncryptionTierBadge(h, { tier: "pro_cloud_cmek" })
     )
-    expect(plainHtml).toContain("Cloud-Processed (KMS Encrypted at Rest)")
+    expect(plainHtml).toContain("Cloud KMS Encrypted")
     expect(plainHtml).not.toContain("CMEK BYOK")
 
     const cmekHtml = await renderNode((h) =>
@@ -53,7 +53,7 @@ describe("Wave E4: EncryptionTierBadge & EncryptionTierConsentModal", () => {
         cmekKeyId: "projects/acme/locations/us/keyRings/oa/cryptoKeys/prod"
       })
     )
-    expect(cmekHtml).toContain("Cloud-Processed (KMS Encrypted at Rest)")
+    expect(cmekHtml).toContain("Cloud KMS Encrypted")
     expect(cmekHtml).toContain("CMEK BYOK")
     expect(cmekHtml).toContain("data-cmek-byok=\"true\"")
     expect(
@@ -63,11 +63,11 @@ describe("Wave E4: EncryptionTierBadge & EncryptionTierConsentModal", () => {
     ).toContain("Enterprise CMEK BYOK active")
   })
 
-  it("renders Confidential Compute (Hardware-Attested) badge with verified enclave indicator", async () => {
+  it("renders Confidential Enclave badge with verified enclave indicator", async () => {
     const html = await renderNode((h) =>
       EncryptionTierBadge(h, { tier: "pro_tee", attestationLabel: "Intel TDX Attested" })
     )
-    expect(html).toContain("Confidential Compute (Hardware-Attested)")
+    expect(html).toContain("Confidential Enclave")
     expect(html).toContain("Intel TDX Attested")
     expect(html).toContain("data-encryption-tier=\"pro_tee\"")
   })
@@ -96,10 +96,10 @@ describe("Wave E4: EncryptionTierBadge & EncryptionTierConsentModal", () => {
         onConfirm: "confirm"
       })
     )
-    expect(openHtml).toContain("Share this encrypted thread with Cloud Sandbox?")
-    expect(openHtml).toContain("End-to-End Post-Quantum Encrypted")
-    expect(openHtml).toContain("Cloud-Processed (KMS Encrypted at Rest)")
-    expect(openHtml).toContain("Keep End-to-End Encrypted")
+    expect(openHtml).toContain("Share with Cloud Sandbox?")
+    expect(openHtml).toContain("E2EE · PQ")
+    expect(openHtml).toContain("Cloud · KMS")
+    expect(openHtml).toContain("Keep local")
     expect(openHtml).toContain("Allow Cloud Sandbox")
     expect(openHtml).toContain("Enterprise CMEK key")
   })

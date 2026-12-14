@@ -4,6 +4,7 @@ import fs from "node:fs"
 import fsp from "node:fs/promises"
 import os from "node:os"
 import path from "node:path"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { isObj } from "./bridge-types.ts"
 import {
   DESKTOP_WORKTREE_COMMAND_PREFIX,
@@ -373,7 +374,7 @@ export const execGit = (args: ReadonlyArray<string>, opts?: ExecGitOptions): Pro
         ...(cwd ? { cwd } : {}),
         timeout: timeoutMs,
         maxBuffer: 4 * 1024 * 1024,
-        env: buildSanitizedDesktopChildEnv(process.env, {
+        env: buildSanitizedDesktopChildEnv(undefined, {
           GIT_TERMINAL_PROMPT: "0",
           SSH_CONNECTION: "1"
         })
@@ -438,8 +439,8 @@ export const findBaseRepoForWorktree = (
         const matched = checkCandidate(path.join(root, entry.name))
         if (matched) return matched
       }
-    } catch {
-      // ignore unreadable root
+    } catch (err) {
+      recordNonFatalError("desktop-host-bridge/worktree", err, "findBaseRepoForWorktree")
     }
   }
   return null
@@ -481,8 +482,8 @@ const findBaseRepoForWorktreeAsync = async (
         const matched = await checkCandidate(path.join(root, entry.name))
         if (matched) return matched
       }
-    } catch {
-      // ignore unreadable root
+    } catch (err) {
+      recordNonFatalError("desktop-host-bridge/worktree", err, "findBaseRepoForWorktreeAsync")
     }
   }
   return null
@@ -497,8 +498,8 @@ const resolveBaseRepoFromWorktree = async (wtPath: string): Promise<string> => {
   let realCommon = abs
   try {
     realCommon = await fsp.realpath(abs)
-  } catch {
-    // keep abs
+  } catch (err) {
+    recordNonFatalError("desktop-host-bridge/worktree", err, "resolveBaseRepoFromWorktree")
   }
   return path.basename(realCommon) === ".git" ? path.dirname(realCommon) : realCommon
 }
@@ -569,8 +570,8 @@ const hydrateCoaxBinIntoWorktree = async (baseRepo: string, wtPath: string): Pro
       }
       return await pathExistsAsync(wtCoaxExe)
     }
-  } catch {
-    // non-fatal best-effort hydration
+  } catch (err) {
+    recordNonFatalError("desktop-host-bridge/worktree", err, "hydrateCoaxBinIntoWorktree")
   }
   return false
 }
@@ -616,8 +617,8 @@ const inspectManagedWorktree = async (
   let updatedAtMs = Date.now()
   try {
     updatedAtMs = Math.floor((await fsp.stat(check.canonicalTarget)).mtimeMs)
-  } catch {
-    // keep fallback
+  } catch (err) {
+    recordNonFatalError("desktop-host-bridge/worktree", err, "inspectManagedWorktree-stat")
   }
   const statusText = statusRes.ok ? statusRes.stdout.trimEnd() : ""
   return {
@@ -866,8 +867,8 @@ export const handleDesktopWorktreeRequest = async (
           if (!isValidWorktreeThreadId(entry.name)) continue
           threadDirs.push({ threadId: entry.name, dir: path.join(worktreeRoot, entry.name) })
         }
-      } catch {
-        // ignore unreadable root
+      } catch (err) {
+        recordNonFatalError("desktop-host-bridge/worktree", err, "list-worktreeRoot")
       }
     }
 
@@ -1106,8 +1107,8 @@ export const handleDesktopWorktreeRequest = async (
         await fsp.rmdir(tdContain.canonicalTarget)
         removedThreadDir = true
       }
-    } catch {
-      // best-effort empty dir cleanup
+    } catch (err) {
+      recordNonFatalError("desktop-host-bridge/worktree", err, "rmdir-empty-threadDir")
     }
 
     return {

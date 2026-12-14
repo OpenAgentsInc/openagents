@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 import { Router } from "effect/ui"
-import { HtmlPlay, ssr } from "effect/ui/html/testing"
+import { HtmlLocator, HtmlPlay, ssr } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { afterEach, beforeEach, describe, expect, it } from "@effect/vitest"
 import { Effect, Layer, Stream } from "effect"
 import { TestClock } from "effect/testing"
 import { App } from "../client/App.ts"
+import { AppMessage } from "../client/slices/AppTypes.ts"
 import {
   CommandAck,
   CreateConversationAck,
@@ -270,16 +271,16 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. Sidebar displays collapsible project folders; clicking + starts a chat scoped to that project
+          // 1. Sidebar displays conversation rows and top-left team switcher
           yield* play.expect(Locator.testId("workspace-header-project")).toBeAbsent()
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Workspace Session")
           yield* play.expect(Locator.testId("sidebar-projects-btn")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-folder-prj_personal_1")).toExist()
-          yield* play.click(Locator.testId("sidebar-folder-prj_personal_1"))
-          yield* TestClock.adjust("20 millis")
-          yield* play.click(Locator.testId("sidebar-folder-new-prj_personal_1"))
-          yield* TestClock.adjust("40 millis")
-          expect(createdConvContexts).toHaveLength(0)
+          yield* play.expect(Locator.testId("dashboard-nav-projects")).toExist()
+          yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText(/Personal/)
+
+          // Selecting a project scopes workspace header and turns, and clears on team switch
+          play.root.send(AppMessage.SelectedProject({ projectId: "prj_personal_1" }))
+          yield* TestClock.adjust("30 millis")
           yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Personal Research")
 
           yield* play.type(Locator.testId("composer-input"), "Summarize personal notes")
@@ -288,45 +289,34 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           expect(startedTurns).toHaveLength(1)
           expect(startedTurns[0]?.projectId).toBe("prj_personal_1")
           expect(startedTurns[0]?.teamId).toBeUndefined()
+          expect(createdConvContexts).toHaveLength(0)
 
-          // Opening a persisted project-tagged conversation still shows its project in header
-          yield* play.click(Locator.testId("sidebar-conv-cnv_personal-hit"))
+          // 2. Switch to Alpha Labs via top-left SidebarTeamSwitcher
+          yield* play.click(Locator.testId("dashboard-team-switcher"))
           yield* TestClock.adjust("30 millis")
-          yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Personal Research")
-
-          // 2. Switch to Alpha Labs via quiet workspace switcher inside the compact Account popover
-          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
-          yield* TestClock.adjust("30 millis")
-          yield* play.click(Locator.testId("account-menu-workspace-team_alpha"))
+          yield* play.click(HtmlLocator.role("menuitem", { name: "Alpha Labs" }))
           yield* TestClock.adjust("50 millis")
 
-          // Alpha Labs' project folder is active and right info sidebar stays absent
+          yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText(/Alpha Labs/)
           yield* play.expect(Locator.testId("back-to-chat-btn")).toBeAbsent()
-          yield* play.click(Locator.testId("sidebar-new-chat"))
-          yield* TestClock.adjust("40 millis")
           yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
           yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-folder-prj_team_1")).toExist()
-          yield* play.click(Locator.testId("sidebar-folder-new-prj_team_1"))
-          yield* TestClock.adjust("30 millis")
-          yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("Shared Platform")
 
-          // 3. Standalone /teams, /projects, and /environments nav items & pages are retired (#14576)
-          yield* play.expect(Locator.testId("sidebar-team-switcher")).toBeAbsent()
+          // 3. Legacy standalone /teams and /environments nav items remain absent
           yield* play.expect(Locator.testId("teams-page")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-projects-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-projects-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-environments-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
 
-          // 4. SSR renders /chat cleanly with compact sidebar
+          // 4. SSR renders /chat cleanly with WorkspaceDashboard sidebar
           const { html } = yield* ssr(App, Router.props(AppRoute))
-          expect(html).toContain("sidebar-new-chat")
-          expect(html).toContain("sidebar-search-toggle")
+          expect(html).toContain("dashboard-new-chat")
+          expect(html).toContain("dashboard-search-trigger")
           expect(html).not.toContain("sidebar-projects-btn")
         }).pipe(Effect.provide(testLayer))
 
-        // Direct SSR of retired /teams, /projects, and /environments routes renders chat shell (#14576)
+        // Direct SSR of retired /teams and /environments routes renders chat shell, while /projects renders ProjectsPage
         const teamsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -338,7 +328,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             )
           )
         )
-        expect(teamsSsr.html).toContain("sidebar-new-chat")
+        expect(teamsSsr.html).toContain("dashboard-new-chat")
         expect(teamsSsr.html).not.toContain("teams-page")
 
         const projectsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
@@ -352,8 +342,8 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             )
           )
         )
-        expect(projectsSsr.html).toContain("sidebar-new-chat")
-        expect(projectsSsr.html).not.toContain("projects-page")
+        expect(projectsSsr.html).toContain("projects-page")
+        expect(projectsSsr.html).not.toContain('data-testid="not-found"')
 
         const envsSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
@@ -366,7 +356,7 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
             )
           )
         )
-        expect(envsSsr.html).toContain("sidebar-new-chat")
+        expect(envsSsr.html).toContain("dashboard-new-chat")
         expect(envsSsr.html).not.toContain("environments-page")
       })
   )
@@ -555,40 +545,27 @@ describe("Teams & Projects UI (@effect/ui Play + SSR)", () => {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // 1. In Personal context: no right info sidebar, no composer subbar, and no team project folders
+          // 1. In Personal context: no right info sidebar and no composer subbar
           yield* play.expect(Locator.testId("oa-composer-subbar")).toBeAbsent()
           yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
-          yield* play.expect(Locator.testId("sidebar-folder-prj_graphene_b")).toBeAbsent()
+          yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText(/Personal/)
 
-          // 2. Switch to Graphene Grotto team via quiet workspace switcher inside compact Account popover
+          // 2. Switch to Graphene Grotto team via top-left SidebarTeamSwitcher
           yield* play.expect(Locator.testId("header-environments-btn")).toBeAbsent()
           yield* play.expect(Locator.testId("rail-teams-btn")).toBeAbsent()
-          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          yield* play.click(Locator.testId("dashboard-team-switcher"))
           yield* TestClock.adjust("30 millis")
-          yield* play.click(Locator.testId("account-menu-workspace-team_graphene"))
+          yield* play.click(HtmlLocator.role("menuitem", { name: "Graphene Grotto" }))
           yield* TestClock.adjust("50 millis")
-          yield* play.click(Locator.testId("sidebar-new-chat"))
-          yield* TestClock.adjust("40 millis")
-
-          // Graphene Grotto team project folder appears in the sidebar
-          yield* play.expect(Locator.testId("sidebar-folder-prj_graphene_b")).toExist()
+          yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText(/Graphene Grotto/)
           yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
 
-          // 3. Start a new chat in Project B (Graphene API) via sidebar collapsible folder `+` -> workspace header scopes to Graphene API
-          yield* play.click(Locator.testId("sidebar-folder-new-prj_graphene_b"))
-          yield* TestClock.adjust("40 millis")
-          const projBHeaderText = textOf(play.root.get(Locator.testId("workspace-header-title")))
-          expect(projBHeaderText).toContain("Graphene API")
-          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
-
-          // 4. Switch back to Personal via compact Account popover -> clears team folders and stays without right sidebar
-          yield* play.click(Locator.testId("sidebar-account-menu-trigger"))
+          // 3. Switch back to Personal via SidebarTeamSwitcher -> restores Personal context without right sidebar
+          yield* play.click(Locator.testId("dashboard-team-switcher"))
           yield* TestClock.adjust("30 millis")
-          yield* play.click(Locator.testId("account-menu-workspace-personal"))
+          yield* play.click(HtmlLocator.role("menuitem", { name: "Personal" }))
           yield* TestClock.adjust("50 millis")
-          yield* play.click(Locator.testId("sidebar-new-chat"))
-          yield* TestClock.adjust("40 millis")
-          yield* play.expect(Locator.testId("sidebar-folder-prj_graphene_b")).toBeAbsent()
+          yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText(/Personal/)
           yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
         }).pipe(Effect.provide(testLayer))
       })

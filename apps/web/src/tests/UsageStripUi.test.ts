@@ -224,7 +224,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("100 millis")
-          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          yield* play.expect(Locator.testId("settings-page")).toExist()
           yield* play.expect(Locator.testId("not-found")).toBeAbsent()
           yield* play.expect(Locator.testId("sidebar-credits-amount")).toHaveText("$25.00")
 

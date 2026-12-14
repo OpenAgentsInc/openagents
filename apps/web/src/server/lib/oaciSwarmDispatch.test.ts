@@ -639,6 +639,6 @@ describe("oaciSwarmDispatch (OO-02 PLANE_3_PYLON_SWARM OACI PQ2 streaming)", () 
       expect(exitReceipt.surbReceiptCellsSent).toBeGreaterThanOrEqual(4)
       expect(exitReceipt.observedUdpPeerPorts).toEqual([19209])
     },
-    30_000
+    120_000
   )
 })

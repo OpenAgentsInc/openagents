@@ -19,11 +19,13 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { Effect } from "effect"
+import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { encodeStopLine, encodeTaskLine } from "@openagentsinc/shared/wire-encode.ts"
 import { serverFetchCompat, serverHttpRuntime } from "../src/server/http/effectHttp.ts"
 
 const PROMPT = "what repo do you have"
-const TIMEOUT_MS = Number(process.env["OA_EVAL_TIMEOUT_MS"] ?? "60000")
+const EVAL_ENV: NodeJS.ProcessEnv = process.env
+const TIMEOUT_MS = Number(EVAL_ENV["OA_EVAL_TIMEOUT_MS"] ?? "60000")
 
 interface EvalResult {
   readonly mode: "local" | "live"
@@ -91,7 +93,7 @@ const initFixtureRepo = (dir: string, remoteUrl: string, fileCount: number, extr
 
 const runLocalEval = async (): Promise<EvalResult> => {
   const workerBin =
-    process.env["OA_WORKER_BIN"] ||
+    EVAL_ENV["OA_WORKER_BIN"] ||
     "/Applications/OpenAgents.app/Contents/Resources/oa-worker"
   if (!fs.existsSync(workerBin)) {
     throw new Error(`OA_WORKER_BIN not found at ${workerBin}`)
@@ -121,7 +123,7 @@ const runLocalEval = async (): Promise<EvalResult> => {
         cwd: tmpRoot,
         stdio: ["pipe", "pipe", "pipe"],
         env: {
-          ...process.env,
+          ...EVAL_ENV,
           SSH_CONNECTION: "1",
           OA_AGENT_PERMISSION_MODE: "bypass"
         }
@@ -156,7 +158,7 @@ const runLocalEval = async (): Promise<EvalResult> => {
                     task: PROMPT,
                     session: "eval-multirepo",
                     cwd: tmpRoot,
-                    model: process.env["OA_EVAL_MODEL"] || "google/gemini-4-neon",
+                    model: EVAL_ENV["OA_EVAL_MODEL"] || "google/gemini-4-neon",
                     effort: "low",
                     mode: "auto",
                     gated: false
@@ -176,8 +178,8 @@ const runLocalEval = async (): Promise<EvalResult> => {
                 resolve()
                 return
               }
-            } catch {
-              // ignore non-JSON debug line
+            } catch (err) {
+              recordNonFatalError("multirepo-truthfulness.eval", err, "worker-stdout-json")
             }
           }
           nl = buf.indexOf("\n")
@@ -202,8 +204,8 @@ const runLocalEval = async (): Promise<EvalResult> => {
 }
 
 const runLiveEval = async (): Promise<EvalResult> => {
-  const baseUrl = (process.env["OA_SANDBOX_BRIDGE_URL"] ?? "").trim().replace(/\/+$/, "")
-  const token = (process.env["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
+  const baseUrl = (EVAL_ENV["OA_SANDBOX_BRIDGE_URL"] ?? "").trim().replace(/\/+$/, "")
+  const token = (EVAL_ENV["OA_SANDBOX_BRIDGE_TOKEN"] ?? "").trim()
   if (!baseUrl || !token) {
     throw new Error("Live mode requires OA_SANDBOX_BRIDGE_URL and OA_SANDBOX_BRIDGE_TOKEN")
   }
@@ -213,14 +215,14 @@ const runLiveEval = async (): Promise<EvalResult> => {
     "content-type": "application/json"
   }
   const ac = new AbortController()
-  const timer = setTimeout(() => ac.abort(), TIMEOUT_MS)
+  const liveSignal = AbortSignal.any([ac.signal, AbortSignal.timeout(TIMEOUT_MS)])
   const tools: Array<string> = []
   let reply = ""
 
   try {
     const streamRes = await serverFetchCompat(`${baseUrl}/sessions/${sessionId}/stream`, {
       headers: { "x-oa-sandbox-token": token },
-      signal: ac.signal
+      signal: liveSignal
     })
     if (!streamRes.ok || !streamRes.body) {
       throw new Error(`Stream attach failed: HTTP ${streamRes.status}`)
@@ -230,12 +232,12 @@ const runLiveEval = async (): Promise<EvalResult> => {
       headers,
       body: JSON.stringify({
         task: PROMPT,
-        model: process.env["OA_EVAL_MODEL"] || "google/gemini-4-neon",
+        model: EVAL_ENV["OA_EVAL_MODEL"] || "google/gemini-4-neon",
         effort: "low",
         mode: "auto",
         gated: false
       }),
-      signal: ac.signal
+      signal: liveSignal
     })
     if (!turnRes.ok) {
       throw new Error(`Turn failed: HTTP ${turnRes.status} ${await turnRes.text()}`)
@@ -266,20 +268,18 @@ const runLiveEval = async (): Promise<EvalResult> => {
               ac.abort()
               break
             }
-          } catch {
-            // ignore
+          } catch (err) {
+            recordNonFatalError("multirepo-truthfulness.eval", err, "live-sse-json")
           }
         }
         nl = buf.indexOf("\n")
       }
-      if (ac.signal.aborted) break
+      if (liveSignal.aborted) break
     }
   } catch (err) {
     if (!(err instanceof Error && err.name === "AbortError" && reply.length > 0)) {
       throw err
     }
-  } finally {
-    clearTimeout(timer)
   }
 
   const grade = gradeMultiRepoTruthfulness(reply)

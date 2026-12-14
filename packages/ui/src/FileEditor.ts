@@ -373,7 +373,7 @@ export const FileEditor = Html.component({
                   { preventDefault: true }
                 ),
               h.div.class("oa-file-edit-footer").children(
-                h.span.class("text-xs text-tertiary").children("⌘S / Ctrl+S to save"),
+                h.span.class("text-xs text-tertiary").children("⌘S save"),
                 h.div.class("flex items-center gap-1.5").children(
                   h.button
                     .class("oa-diff-ctrl-btn")
@@ -430,7 +430,7 @@ export const FileEditor = Html.component({
                           .class("oa-diff-find-input")
                           .attrs({
                             type: "text",
-                            placeholder: "Find in file…",
+                            placeholder: "Find…",
                             "aria-label": "Find in file",
                             "data-testid": "file-code-find"
                           })

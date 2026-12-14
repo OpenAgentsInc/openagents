@@ -175,12 +175,12 @@ describe("Legacy standalone page redirects into chat (#14576)", () => {
             const root = yield* mountHydrated(item.route)
             expect(root.query(Locator.testId("not-found")), `${item.url} must not 404`).toBeUndefined()
             expect(
-              root.query(Locator.testId("workspace-sidebar")),
+              root.query(Locator.testId("chat-workspace-dashboard")),
               `${item.url} should render chat workspace`
             ).toBeDefined()
             expect(
-              root.query(Locator.testId("toggle-sidebar-btn")),
-              `${item.url} should render chat header`
+              root.query(Locator.testId("dashboard-sidebar-toggle")),
+              `${item.url} should render sidebar toggle`
             ).toBeDefined()
           }).pipe(Effect.provide(makeScreenTestLayer({ url: item.url })))
         }

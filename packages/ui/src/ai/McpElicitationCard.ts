@@ -266,7 +266,7 @@ export const McpElicitationCard = Html.component({
           const parsed = Number(raw)
           if (!Number.isFinite(parsed) || (field.type === "integer" && !Number.isInteger(parsed))) {
             return $.evolve({
-              validationError: `${field.title ?? field.name} must be a valid ${field.type}.`
+              validationError: `Invalid ${field.type}.`
             })
           }
           content[field.name] = parsed
@@ -274,7 +274,7 @@ export const McpElicitationCard = Html.component({
         }
         if (field.enumValues && field.enumValues.length > 0 && !field.enumValues.includes(raw)) {
           return $.evolve({
-            validationError: `${field.title ?? field.name} must be one of the listed options.`
+            validationError: "Invalid option."
           })
         }
         content[field.name] = raw
@@ -316,10 +316,10 @@ export const McpElicitationCard = Html.component({
     const headerTitle =
       props.title ??
       (props.mode === "oauth"
-        ? `Log in to ${props.serverName ?? "MCP server"}`
+        ? `Log in to ${props.serverName ?? "MCP"}`
         : props.mode === "url"
-          ? "External Authorization Required"
-          : "Additional Input Required")
+          ? "Authorization"
+          : "Input required")
     const displayError = model.validationError ?? props.error ?? null
 
     if (isResolved && props.resolvedState !== undefined) {
@@ -418,9 +418,6 @@ export const McpElicitationCard = Html.component({
 
               props.mode === "oauth"
                 ? h.div.class("flex flex-col gap-3").children(
-                    h.p.class("text-xs text-tertiary leading-relaxed").children(
-                      "Approve access in your browser, or paste the callback URL below."
-                    ),
                     props.url !== undefined
                       ? safeUrl !== null
                         ? h.div.class("flex flex-wrap items-center gap-2").children(
@@ -433,7 +430,7 @@ export const McpElicitationCard = Html.component({
                               attrs: { "data-testid": "mcp-oauth-open-link" },
                               children: h.span.class("inline-flex items-center gap-1.5").children(
                                 Icon(h, { name: "external-link", size: 14 }),
-                                "Open login page"
+                                "Log in"
                               )
                             }),
                             Button(h, {
@@ -445,14 +442,14 @@ export const McpElicitationCard = Html.component({
                               onClick: McpElicitationCardMessage.ClickedCopyUrl({ url: safeUrl }),
                               children: h.span.class("inline-flex items-center gap-1.5").children(
                                 Icon(h, { name: model.copiedUrl ? "check" : "copy", size: 14 }),
-                                model.copiedUrl ? "Copied link" : "Copy link"
+                                model.copiedUrl ? "Copied" : "Copy"
                               )
                             })
                           )
                         : Alert(h, {
                             color: "danger",
                             variant: "soft",
-                            description: "Blocked unsafe non-HTTPS OAuth authorization URL."
+                            description: "Unsafe OAuth URL blocked."
                           })
                       : null,
                     props.scopes && props.scopes.length > 0
@@ -468,7 +465,7 @@ export const McpElicitationCard = Html.component({
                         value: model.callbackUrl,
                         type: "url",
                         name: "callbackUrl",
-                        placeholder: "Paste callback URL (optional)",
+                        placeholder: "Callback URL",
                         size: "sm",
                         disabled: busy,
                         ariaLabel: "Callback URL",
@@ -490,7 +487,7 @@ export const McpElicitationCard = Html.component({
                               size: "sm",
                               children: h.span.class("inline-flex items-center gap-1.5").children(
                                 Icon(h, { name: "external-link", size: 14 }),
-                                "Open consent page"
+                                "Open page"
                               )
                             }),
                             Button(h, {
@@ -501,14 +498,14 @@ export const McpElicitationCard = Html.component({
                               onClick: McpElicitationCardMessage.ClickedCopyUrl({ url: safeUrl }),
                               children: h.span.class("inline-flex items-center gap-1.5").children(
                                 Icon(h, { name: model.copiedUrl ? "check" : "copy", size: 14 }),
-                                model.copiedUrl ? "Copied link" : "Copy link"
+                                model.copiedUrl ? "Copied" : "Copy"
                               )
                             })
                           )
                         : Alert(h, {
                             color: "danger",
                             variant: "soft",
-                            description: "Blocked unsafe non-HTTPS elicitation URL."
+                            description: "Unsafe URL blocked."
                           })
                     )
                   : h.div.class("flex flex-col gap-3").children(

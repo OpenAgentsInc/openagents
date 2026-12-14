@@ -918,10 +918,13 @@ describe("POST /api/v1/inference hosted Vertex AI gateway", () => {
       expect(capturedCalls[0]?.body["max_tokens"]).toBe(16_384)
       expect(capturedCalls[0]?.body["extra_body"]).toBeUndefined()
       const forwardedMessages = capturedCalls[0]?.body["messages"] as Array<{
+        role?: string
         content: Array<{ type: string; psionic_vlm_tile_cache?: Record<string, unknown> }>
       }>
-      expect(forwardedMessages[0]?.content[1]?.type).toBe("image_url")
-      expect(forwardedMessages[0]?.content[1]?.psionic_vlm_tile_cache?.["tile_px"]).toBe(40)
+      const forwardedUserMsg =
+        forwardedMessages.find((m) => m.role === "user") ?? forwardedMessages[0]
+      expect(forwardedUserMsg?.content[1]?.type).toBe("image_url")
+      expect(forwardedUserMsg?.content[1]?.psionic_vlm_tile_cache?.["tile_px"]).toBe(40)
       expect(Array.isArray(capturedCalls[0]?.body["psionic_vlm_tile_cache"])).toBe(true)
     } finally {
       await dispose()

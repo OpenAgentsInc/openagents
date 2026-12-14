@@ -282,11 +282,11 @@ const renderInlinePreview = <Msg>(
                       .class("oa-chat-info-preview-state")
                       .children(
                         preview.mode === "diff"
-                          ? "No diff patch available for this file."
-                          : "Preview unavailable."
+                          ? "No diff."
+                          : "Unavailable."
                       ),
           preview.truncated
-            ? h.div.class("oa-chat-info-preview-note").children("Showing truncated preview.")
+            ? h.div.class("oa-chat-info-preview-note").children("Truncated.")
             : null
         )
     )

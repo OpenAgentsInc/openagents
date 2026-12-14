@@ -1,11 +1,15 @@
 # Chat
 
-Inherits `sidebar.md` and `header.md`.
+Inherits `sidebar.md`.
 
 ## Controls
 
 | Control | data-testid | What it does | Where it sits |
 |---|---|---|---|
+| Page actions menu | `workspace-header-menu` | Opens secondary thread actions | Chat viewport header far right |
+| Copy chat | `header-copy-chat` | Copies transcript markdown (optional) | Header `···` popup |
+| Surgery | `app-header-surgery-btn` | Toggles Behavioral Surgery 3D Studio right pane (`⌘⇧U`) (optional) | Header `···` popup |
+| Focus | `header-focus-btn` | Enters or exits focus mode (optional) | Header `···` popup |
 | Composer input | `composer-input` | Edits message prompt | Bottom composer bar |
 | Attach file | `oa-attach-btn` | Attaches image or file (optional) | Composer leading icon |
 | Local mode | `oa-composer-mode-local` | Switches composer execution mode to Local (optional) | Composer inline mode switcher |

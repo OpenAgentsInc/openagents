@@ -1411,10 +1411,9 @@ describe("ADE-3 Minimal Monochrome UI: DraftApprovalCard & /settings/accounts Ro
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("50 millis")
 
-          // Legacy /settings/accounts redirects smoothly into chat (standalone settings retired in #14575)
-          yield* play.expect(Locator.testId("settings-page")).toBeAbsent()
+          // /settings/accounts renders standalone SettingsPage cleanly
+          yield* play.expect(Locator.testId("settings-page")).toExist()
           yield* play.expect(Locator.testId("not-found")).toBeAbsent()
-          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
           expect(disconnectedProviders).toEqual([])
         }).pipe(Effect.provide(testLayer))
       })

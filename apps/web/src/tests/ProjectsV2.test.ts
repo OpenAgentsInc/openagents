@@ -945,24 +945,16 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
           yield* TestClock.adjust("60 millis")
 
-          // 1. Standalone project workspace pane is retired (#14576); /projects/:id scopes chat directly
-          yield* play.expect(Locator.testId("project-workspace-page")).toBeAbsent()
-          yield* play.expect(Locator.testId("project-overview-pane")).toBeAbsent()
-          yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
-          yield* play.expect(Locator.testId(`sidebar-folder-${bundle.project.id}`)).toExist()
-          yield* play.expect(Locator.testId("thread-right-sidebar")).toBeAbsent()
-          yield* play.expect(Locator.testId("workspace-header-title")).toHaveText("SPLICEBOTS")
-
-          // 2. Sending from standard OAComposer dispatches StartTurnCommand scoped to SPLICEBOTS
-          yield* play.type(Locator.testId("composer-input"), "1. Fix login\n2. Add search")
-          yield* play.click(Locator.testId("composer-send"))
-          yield* TestClock.adjust("30 millis")
-          expect(startedTurns).toHaveLength(1)
-          expect(startedTurns[0]?.projectId).toBe(bundle.project.id)
-          expect(startedTurns[0]?.task).toBe("1. Fix login\n2. Add search")
+          // 1. /projects/:id renders ProjectWorkspacePage inside WorkspaceDashboard shell
+          yield* play.expect(Locator.testId("project-workspace-shell")).toExist()
+          yield* play.expect(Locator.testId("project-workspace-page")).toExist()
+          yield* play.expect(Locator.testId("project-tab-overview")).toExist()
+          yield* play.expect(Locator.testId("project-coordinator-composer")).toExist()
+          yield* play.expect(Locator.text("SPLICEBOTS")).toExist()
+          expect(startedTurns).toHaveLength(0)
         }).pipe(Effect.provide(testLayer))
 
-        // 3. SSR of /projects/:id renders chat shell cleanly with zero 404s
+        // 2. SSR of /projects/:id renders ProjectWorkspacePage shell cleanly with zero 404s
         const workspaceSsr = yield* ssr(App, Router.props(AppRoute)).pipe(
           Effect.provide(
             Layer.mergeAll(
@@ -974,8 +966,8 @@ describe("Projects v2 — Coordinator, Multi-Repo Workspace & Parity Suite", () 
             )
           )
         )
-        expect(workspaceSsr.html).toContain("sidebar-new-chat")
-        expect(workspaceSsr.html).not.toContain("project-workspace-page")
+        expect(workspaceSsr.html).toContain("project-workspace-shell")
+        expect(workspaceSsr.html).not.toContain('data-testid="not-found"')
       })
   )
 

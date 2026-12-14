@@ -167,7 +167,7 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
       yield* Effect.gen(function*() {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("workspace-sidebar")).toExist()
+        yield* play.expect(Locator.testId("chat-workspace-dashboard")).toExist()
         yield* play.expect(Locator.testId("workspace-service-rail")).toBeAbsent()
         yield* play.expect(Locator.testId("rail-sessions-btn")).toBeAbsent()
         yield* play.expect(Locator.testId("rail-theme-toggle")).toBeAbsent()
@@ -244,7 +244,7 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
         yield* play.expect(Locator.testId("worker-status")).toBeAbsent()
         yield* play.expect(Locator.text("@AtlantisPleb")).toBeAbsent()
         yield* play.expect(Locator.text("Cloud Sandbox")).toBeAbsent()
-        yield* play.expect(Locator.text("Christopher David")).toExist()
+        yield* play.expect(Locator.testId("dashboard-team-switcher")).toHaveText("Personal")
 
         yield* play.press("k", { meta: true })
         yield* TestClock.adjust("20 millis")
@@ -265,7 +265,8 @@ describe("Client Chat Auth Guard & Multi-Repo Truthfulness", () => {
       yield* Effect.gen(function*() {
         const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
         yield* TestClock.adjust("50 millis")
-        yield* play.expect(Locator.testId("ui-sidebar-showcase")).toExist()
+        yield* play.expect(Locator.testId("not-found")).toExist()
+        yield* play.expect(Locator.testId("ui-sidebar-showcase")).toBeAbsent()
       }).pipe(Effect.provide(uiLayer))
     }))
 

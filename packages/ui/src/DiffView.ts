@@ -167,7 +167,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
               h.div
                 .key("empty-hunks")
                 .class("px-2.5 py-2 text-xs text-tertiary")
-                .children("No line changes.")
+                .children("No changes.")
             ]
           : [
               ...(windowed.virtualized
@@ -177,7 +177,7 @@ export const DiffView = <Msg>(h: Html.H<Msg>, options: DiffViewOptions) => {
                       .class("px-2.5 py-1 text-xs text-secondary")
                       .attrs({ "data-testid": "diff-virtualized-banner" })
                       .children(
-                        `Virtualized large diff: showing lines ${windowed.startIndex + 1}–${windowed.endIndex} of ${windowed.totalRows}`
+                        `Lines ${windowed.startIndex + 1}–${windowed.endIndex} of ${windowed.totalRows}`
                       )
                   ]
                 : []),

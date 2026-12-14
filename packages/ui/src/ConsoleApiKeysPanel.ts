@@ -123,7 +123,7 @@ export const ConsoleApiKeysPanel = <Msg>(
   })
 
   const workspaceFilterItems = [
-    { value: "all", label: "Workspaces: All" },
+    { value: "all", label: "All" },
     { value: "personal", label: "Personal" },
     ...options.workspaces
       .filter((w) => w.id !== "personal")
@@ -233,7 +233,7 @@ export const ConsoleApiKeysPanel = <Msg>(
         h.div.class("oa-console-search-wrap").children(
           Input(h, {
             value: options.searchQuery,
-            placeholder: "Search keys…",
+            placeholder: "Search…",
             ariaLabel: "Search API keys",
             size: "sm",
             testId: "apikeys-search-input",
@@ -277,7 +277,7 @@ export const ConsoleApiKeysPanel = <Msg>(
       filtered.length === 0
         ? h.div.class("oa-console-empty").attrs({ "data-testid": "apikeys-empty" }).children(
             RingGlyph(h, { state: "idle", size: 10, decorative: true }),
-            h.span(options.keys.length === 0 ? "No API keys" : "No matching keys")
+            h.span(options.keys.length === 0 ? "No keys" : "No matches")
           )
         : h.div.class("oa-console-table-wrap").children(
             h.table.class("oa-console-table").attrs({ "data-testid": "apikeys-table" }).children(
@@ -288,7 +288,7 @@ export const ConsoleApiKeysPanel = <Msg>(
                   h.th.children("Workspace"),
                   h.th.children("Expires"),
                   h.th.children("Created"),
-                  h.th.children("Created by"),
+                  h.th.children("Creator"),
                   h.th.children("")
                 )
               ),
@@ -406,7 +406,7 @@ export const ConsoleApiKeysPanel = <Msg>(
                   h.span.class("oa-console-field-label").children("Key name"),
                   Input(h, {
                     value: options.newKeyName,
-                    placeholder: "e.g. Production key",
+                    placeholder: "Production",
                     ariaLabel: "Key name",
                     size: "sm",
                     testId: "apikeys-modal-name",

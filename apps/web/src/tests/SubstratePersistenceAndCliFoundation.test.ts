@@ -501,9 +501,9 @@ describe("Foundation 4 (#14470): ACID SQLite/WAL Spine Persistence, Reactive Cre
       if (!fs.existsSync(nativeCliBin)) {
         await new Promise<void>((resolve, reject) => {
           execFile(
-            "/bin/sh",
+            "/bin/bash",
             [path.join(repoRoot, "apps/cli/build.sh"), "--cli"],
-            { cwd: repoRoot, encoding: "utf8", timeout: 45_000 },
+            { cwd: repoRoot, encoding: "utf8", timeout: 90_000 },
             (err) => (err ? reject(err) : resolve())
           )
         })

@@ -3,13 +3,15 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { resolve } from "node:path"
 
+const BUILD_ENV: NodeJS.ProcessEnv = process.env
+
 export const resolveBuildDefines = (
   command: "serve" | "build",
   mode?: string
 ): Record<string, string> => {
   if (mode === "test") return {}
   const version =
-    (process.env["VITE_OA_BUILD_VERSION"] ?? process.env["OA_VERSION"] ?? "")
+    (BUILD_ENV["VITE_OA_BUILD_VERSION"] ?? BUILD_ENV["OA_VERSION"] ?? "")
       .trim()
       .replace(/^[vV]/, "") ||
     (() => {
@@ -23,7 +25,7 @@ export const resolveBuildDefines = (
     })() ||
     "1.0.0-rc15"
   const commit = (() => {
-    const envCommit = (process.env["VITE_OA_BUILD_COMMIT"] ?? process.env["OA_COMMIT"] ?? "")
+    const envCommit = (BUILD_ENV["VITE_OA_BUILD_COMMIT"] ?? BUILD_ENV["OA_COMMIT"] ?? "")
       .trim()
       .toLowerCase()
     if (/^[0-9a-f]{7,40}$/.test(envCommit)) return envCommit
@@ -39,13 +41,13 @@ export const resolveBuildDefines = (
       return ""
     }
   })()
-  const rawChannel = (process.env["VITE_OA_BUILD_CHANNEL"] ?? process.env["OA_CHANNEL"] ?? "")
+  const rawChannel = (BUILD_ENV["VITE_OA_BUILD_CHANNEL"] ?? BUILD_ENV["OA_CHANNEL"] ?? "")
     .trim()
     .toLowerCase()
   const isDevBuild = command === "serve" || rawChannel === "dev" || rawChannel === "local"
   const effectUiDevToolsEnabled =
     command === "serve" &&
-    (process.env["EFFECT_UI_DEVTOOLS"] === "1" || process.env["VITE_EFFECT_UI_DEVTOOLS"] === "1")
+    (BUILD_ENV["EFFECT_UI_DEVTOOLS"] === "1" || BUILD_ENV["VITE_EFFECT_UI_DEVTOOLS"] === "1")
   return {
     "import.meta.env.VITE_OA_BUILD_VERSION": JSON.stringify(version),
     "import.meta.env.VITE_OA_BUILD_COMMIT": JSON.stringify(commit),
