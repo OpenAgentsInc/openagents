@@ -191,7 +191,7 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       remoteSwarmHostId: null,
       remoteSwarmExpandedIds: [],
 
-      pgModel: "confidential/pq4a",
+      pgModel: "openagents/pq4a-confidential",
       pgTier: "auto",
       pgTemperature: 0.7,
       pgMaxTokens: 1024,
@@ -208,7 +208,7 @@ const makeMeshPageComponent = <RPush, RReplace = RPush>(
       forgeNewJobOpen: false,
       forgeNewJobName: "",
       forgeNewJobMode: "Surgical LoRA",
-      forgeNewJobBaseModel: "confidential/pq4a",
+      forgeNewJobBaseModel: "openagents/pq4a-confidential",
       forgeCreating: false,
       forgePublishingJobId: null,
       forgePublishedByJobId: {},

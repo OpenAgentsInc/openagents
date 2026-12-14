@@ -33,7 +33,7 @@ export const CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP =
   "Psionic Qwen 4 Abliterated is text-only."
 export const PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP =
   "Psionic DeepSeek V4.1 Flash is text-only."
-export const CONFIDENTIAL_QWEN4_MODEL_ID = "confidential/pq4a"
+export const CONFIDENTIAL_QWEN4_MODEL_ID = "openagents/pq4a-confidential"
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41"
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
@@ -46,6 +46,9 @@ export const isConfidentialCloudModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
   return (
     lower === CONFIDENTIAL_QWEN4_MODEL_ID ||
+    lower === "pq4a-confidential" ||
+    lower === "confidential/pq4a" ||
+    lower === "openagents/pq4a" ||
     lower === "pq4a" ||
     lower === "confidential/psionic-qwen4" ||
     lower === "confidential/psionic-qwen4-35b-a3b" ||

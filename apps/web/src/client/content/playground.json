@@ -31,7 +31,7 @@
   ],
   "models": [
     {
-      "id": "confidential/pq4a",
+      "id": "openagents/pq4a-confidential",
       "name": "Psionic Qwen 4 Abliterated",
       "source": "base",
       "provider": "OpenAgents Confidential Cloud",
@@ -43,7 +43,7 @@
       "supportsReasoning": true
     },
     {
-      "id": "pq4a",
+      "id": "openagents/pq4a",
       "name": "Psionic Qwen 4 Abliterated (TPU Fleet)",
       "source": "base",
       "mode": "chat",
@@ -56,7 +56,7 @@
       "supportsReasoning": true
     },
     {
-      "id": "inkling-2-mini-64k",
+      "id": "openagents/inkling-2-mini-64k",
       "name": "Inkling 2 Mini",
       "source": "base",
       "mode": "chat",
@@ -69,7 +69,7 @@
       "supportsReasoning": true
     },
     {
-      "id": "inkling-2-mini-1m",
+      "id": "openagents/inkling-2-mini-1m",
       "name": "Inkling 2 Mini 1M",
       "source": "base",
       "mode": "chat",
@@ -82,7 +82,7 @@
       "supportsReasoning": true
     },
     {
-      "id": "inkling-2-mini-base",
+      "id": "openagents/inkling-2-mini-base",
       "name": "Inkling 2 Mini Base",
       "source": "base",
       "mode": "completions",

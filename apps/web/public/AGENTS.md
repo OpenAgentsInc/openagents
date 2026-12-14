@@ -43,7 +43,7 @@ curl -sS https://openagents.com/api/v1/models
 curl -sS https://openagents.com/api/v1/chat/completions \
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model":"pq4a","messages":[{"role":"user","content":"Say hello from OpenAgents."}]}'
+  -d '{"model":"openagents/pq4a","messages":[{"role":"user","content":"Say hello from OpenAgents."}]}'
 ```
 Also supports `POST https://openagents.com/api/v1/messages` (Anthropic Messages), `POST https://openagents.com/api/v1/responses` (OpenAI Responses), and any OpenAI SDK pointed at `base_url="https://openagents.com/api/v1"`.
 

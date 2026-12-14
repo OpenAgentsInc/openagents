@@ -919,7 +919,7 @@ export class MeshService extends Context.Service<MeshService, MeshServiceApi>()(
               privacyTier: atLevelToMeshTier(p.atLevel),
               plane: 3,
               status: !p.healthy || p.strikes > 0 ? "offline" : "online",
-              models: ["pq4a", "mesh-moa"]
+              models: ["openagents/pq4a", "mesh-moa"]
             })
           }
 

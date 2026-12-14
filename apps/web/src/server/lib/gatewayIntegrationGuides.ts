@@ -41,7 +41,7 @@ curl -sS "${base}/messages" \\
   -H "anthropic-version: 2023-06-01" \\
   -H "content-type: application/json" \\
   -d '{
-    "model": "confidential/pq4a",
+    "model": "openagents/pq4a-confidential",
     "max_tokens": 128,
     "messages": [{"role": "user", "content": "Reply with: connected"}]
   }'
@@ -68,7 +68,7 @@ Point Codex at OpenAgents' OpenAI Responses endpoint on \`${base}\`.
 ## 1. Configure \`~/.codex/config.toml\`
 \`\`\`toml
 model_provider = "openagents"
-model = "pq4a"
+model = "openagents/pq4a"
 
 [model_providers.openagents]
 name = "OpenAgents"
@@ -83,7 +83,7 @@ export OPENAGENTS_API_KEY="oa_live_YOUR_API_KEY"
 curl -sS "${base}/responses" \\
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"pq4a","input":"Reply with: connected","max_output_tokens":64}'
+  -d '{"model":"openagents/pq4a","input":"Reply with: connected","max_output_tokens":64}'
 \`\`\`
 `
     }
@@ -100,7 +100,7 @@ curl -sS "${base}/responses" \\
 1. Open **Settings → Models → OpenAI API Key**.
 2. Set **Override OpenAI Base URL** to \`${base}\`.
 3. Paste your \`oa_live_...\` API key.
-4. Add custom model IDs such as \`confidential/pq4a\`, \`pq4a\`, or \`google/gemini-4-neon\`.
+4. Add custom model IDs such as \`openagents/pq4a-confidential\`, \`openagents/pq4a\`, or \`google/gemini-4-neon\`.
 `
     }
   },
@@ -116,7 +116,7 @@ curl -sS "${base}/responses" \\
 1. Open Cline **Settings → API Provider → OpenAI Compatible**.
 2. Set **Base URL** to \`${base}\`.
 3. Set **API Key** to \`oa_live_YOUR_API_KEY\`.
-4. Set **Model ID** to \`pq4a\` or \`confidential/pq4a\`.
+4. Set **Model ID** to \`openagents/pq4a\` or \`openagents/pq4a-confidential\`.
 `
     }
   },
@@ -132,7 +132,7 @@ curl -sS "${base}/responses" \\
 1. Open Roo Code **Provider Settings → OpenAI Compatible**.
 2. Set **Base URL** to \`${base}\`.
 3. Set **API Key** to \`oa_live_YOUR_API_KEY\`.
-4. Select \`pq4a\` (TPU/Swarm) or \`confidential/pq4a\` (AtLevel-4 TEE ZDR).
+4. Select \`openagents/pq4a\` (TPU/Swarm) or \`openagents/pq4a-confidential\` (AtLevel-4 TEE ZDR).
 `
     }
   },
@@ -150,7 +150,7 @@ export OPENAI_BASE_URL="${base}"
 export OPENAI_API_KEY="oa_live_YOUR_API_KEY"
 \`\`\`
 
-Select \`pq4a\`, \`confidential/pq4a\`, or \`openagents\` in your OpenCode provider config.
+Select \`openagents/pq4a\`, \`openagents/pq4a-confidential\`, or \`openagents\` in your OpenCode provider config.
 `
     }
   },
@@ -172,7 +172,7 @@ const client = new OpenAI({
 })
 
 const res = await client.chat.completions.create({
-  model: "confidential/pq4a",
+  model: "openagents/pq4a-confidential",
   messages: [{ role: "user", content: "Reply with: connected" }]
 })
 
@@ -200,7 +200,7 @@ client = OpenAI(
 )
 
 resp = client.chat.completions.create(
-    model="confidential/pq4a",
+    model="openagents/pq4a-confidential",
     messages=[{"role": "user", "content": "Reply with: connected"}],
 )
 print(resp.choices[0].message.content)

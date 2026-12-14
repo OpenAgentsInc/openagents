@@ -690,7 +690,7 @@ export const createOaciSwarmDispatcher = (config: OaciSwarmDispatcherConfig = {}
     }
 
     const endpoint = cachedKeys.endpoint
-    const modelName = typeof reqObj["model"] === "string" && reqObj["model"].trim().length > 0 ? reqObj["model"].trim() : "pq4a"
+    const modelName = typeof reqObj["model"] === "string" && reqObj["model"].trim().length > 0 ? reqObj["model"].trim() : "openagents/pq4a"
     const maxTokensRaw =
       typeof reqObj["max_completion_tokens"] === "number"
         ? reqObj["max_completion_tokens"]

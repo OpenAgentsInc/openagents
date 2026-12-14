@@ -1311,7 +1311,7 @@ export const ModelPlayground = Html.component({
     leftOpen: true,
     rightOpen: true,
     sourceTab: "base" as const,
-    selectedModelId: $.props.models[0]?.id ?? "confidential/pq4a",
+    selectedModelId: $.props.models[0]?.id ?? "openagents/pq4a-confidential",
     plane: "auto" as const,
     modelMenuOpen: false,
     reasoningLevel: 4,

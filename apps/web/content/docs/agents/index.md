@@ -68,7 +68,7 @@ Query OpenAgents documentation in natural language via NLWeb v0.55 (supports JSO
 ```sh
 curl -sS -X POST {{origin}}/ask \
   -H "Content-Type: application/json" \
-  -d '{"query":"How do I call confidential/pq4a with reasoning disabled?"}' | jq .
+  -d '{"query":"How do I call openagents/pq4a-confidential with reasoning disabled?"}' | jq .
 ```
 
 ### 4. Browser WebMCP

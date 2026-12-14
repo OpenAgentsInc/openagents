@@ -43,7 +43,7 @@ const EMPTY_DAILY: ReadonlyArray<UsageTimeBucketPoint> = Array.from({ length: 30
 
 const SAMPLE_MODELS: ReadonlyArray<UsageModelBreakdown> = [
   {
-    model: "confidential/pq4a",
+    model: "openagents/pq4a-confidential",
     requests: 420,
     inputTokens: 1_240_000,
     outputTokens: 310_000,

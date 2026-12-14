@@ -37,7 +37,7 @@ const SAMPLE_HISTORY: ReadonlyArray<BillingHistoryRow> = [
     createdAtMs: Date.UTC(2026, 10, 2, 12, 8),
     status: "settled",
     reason: "chat_completion",
-    model: "confidential/pq4a"
+    model: "openagents/pq4a-confidential"
   }
 ]
 

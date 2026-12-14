@@ -359,7 +359,7 @@ export const computeSwarmUsdSplitPlan = (
       input.totalBuyerDebitMicros !== undefined
         ? input.totalBuyerDebitMicros
         : computeInferenceCostMicros({
-            model: input.model ?? "pq4a",
+            model: input.model ?? "openagents/pq4a",
             inputTokens: input.promptTokens,
             outputTokens: input.completionTokens,
             cachedInputTokens: input.cachedTokens
@@ -650,7 +650,7 @@ export const makeSwarmDualLedgerSettler = (
               input.verdict === "strike"
                 ? `swarm_strike_validator_fee:${receiptId}`
                 : `swarm_inference_turn:${receiptId}`,
-            model: input.model ?? "pq4a",
+            model: input.model ?? "openagents/pq4a",
             ...(input.conversationId !== undefined ? { conversationId: input.conversationId } : {}),
             turnId: input.turnId ?? debitKey,
             stopReason: input.verdict === "strike" ? "strike_refunded" : "stop",
@@ -758,7 +758,7 @@ export const makeSwarmDualLedgerSettler = (
                   ? `swarm_strike_validator_fee:${receiptId}`
                   : `swarm_inference_turn:${receiptId}`,
               nowMs,
-              model: input.model ?? "pq4a",
+              model: input.model ?? "openagents/pq4a",
               conversationId: input.conversationId,
               turnId: input.turnId ?? debitKey,
               idempotencyKey: debitKey,

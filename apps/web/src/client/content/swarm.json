@@ -67,7 +67,7 @@
         ],
         "summary": "Hardware-attested TDX and H100 CC.",
         "actionLabel": "Open Playground",
-        "actionHref": "/playground?model=confidential%2Fpq4a"
+        "actionHref": "/playground?model=openagents%2Fpq4a-confidential"
       }
     },
     {
@@ -85,7 +85,7 @@
         ],
         "summary": "High-throughput 1M context fleet.",
         "actionLabel": "Open Playground",
-        "actionHref": "/playground?model=pq4a"
+        "actionHref": "/playground?model=openagents%2Fpq4a"
       }
     },
     {
@@ -278,7 +278,7 @@
         "btmh": "urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
         "sha256": "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
         "modelHref": "/models/pq4a",
-        "playgroundHref": "/playground?model=confidential%2Fpq4a",
+        "playgroundHref": "/playground?model=openagents%2Fpq4a-confidential",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
       },
       {
@@ -292,7 +292,7 @@
         "btmh": "urn:btmh:1220d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727",
         "sha256": "cbdf3fa9dc50a4124977980f37da4f1fa764b0cfe800d275cd43d26ce2a81af4",
         "modelHref": "/models/inkling-2-mini",
-        "playgroundHref": "/playground?model=inkling-2-mini-64k",
+        "playgroundHref": "/playground?model=openagents%2Finkling-2-mini-64k",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220d42ed89f2fcc53c10eb110b9f240b3a651f45c0ecf316181e31a040a73744727&name=Inkling-2-Mini"
       },
       {
@@ -306,7 +306,7 @@
         "btmh": "urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351",
         "sha256": "36e99f1f56ca33cb356f19d7e3822938f65af1cde978ad13170238928d4c955f",
         "modelHref": "/models/inkling-2-mini-base",
-        "playgroundHref": "/playground?model=inkling-2-mini-base",
+        "playgroundHref": "/playground?model=openagents%2Finkling-2-mini-base",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351&name=Inkling-2-Mini-Base"
       },
       {
@@ -320,7 +320,7 @@
         "btmh": "urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c",
         "sha256": "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a",
         "modelHref": "/models/pq4a#checkpoint",
-        "playgroundHref": "/playground?model=pq4a",
+        "playgroundHref": "/playground?model=openagents%2Fpq4a",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c&btih=e85a8f83597430e0506076ca35678d2302d04f1f&name=PQ4A-v24-LoRA"
       },
       {
@@ -348,7 +348,7 @@
         "btmh": "urn:btmh:122070d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b",
         "sha256": "7c3b651317f01f73bcf4e1dceba66ef8b7e1a1eac6bc171e882e690a4b10a1d2",
         "modelHref": "/models/inkling-2-mini",
-        "playgroundHref": "/playground?model=inkling-2-mini-64k",
+        "playgroundHref": "/playground?model=openagents%2Finkling-2-mini-64k",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:122070d5f2014a192ce27f0a266f096401748d5407f856d2868e55dccaec59aa551b&name=DSpark-MTP"
       }
     ]

@@ -184,7 +184,10 @@ export const resolveBaseModelFamily = (
     }
   }
   if (
+    clean === "openagents/pq4a" ||
+    clean === "openagents/pq4a-confidential" ||
     clean === "pq4a" ||
+    clean === "pq4a-confidential" ||
     clean === "confidential/pq4a" ||
     clean === "psionic-qwen4" ||
     clean === "confidential/psionic-qwen4" ||

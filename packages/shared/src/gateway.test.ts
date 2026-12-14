@@ -53,6 +53,23 @@ describe("shared/gateway pricing, rate-lock, and ceilings (GW-02 / GW-04)", () =
     // List: $0.06 + $0.18 = $0.240000 -> saved $0.153600
     expect(receipt.list_cost_usd).toBe("0.240000")
     expect(receipt.saved_usd).toBe("0.153600")
+
+    // Canonical openagents/* IDs, unprefixed IDs, and legacy IDs all resolve cleanly
+    expect(findGatewayCatalogModel("openagents/pq4a")?.id).toBe("openagents/pq4a")
+    expect(findGatewayCatalogModel("pq4a")?.id).toBe("openagents/pq4a")
+    expect(findGatewayCatalogModel("psionic-qwen4")?.id).toBe("openagents/pq4a")
+    expect(findGatewayCatalogModel("openagents/pq4a-confidential")?.id).toBe(
+      "openagents/pq4a-confidential"
+    )
+    expect(findGatewayCatalogModel("pq4a-confidential")?.id).toBe("openagents/pq4a-confidential")
+    expect(findGatewayCatalogModel("confidential/pq4a")?.id).toBe("openagents/pq4a-confidential")
+    expect(findGatewayCatalogModel("confidential/psionic-qwen4")?.id).toBe(
+      "openagents/pq4a-confidential"
+    )
+    expect(findGatewayCatalogModel("openagents/inkling-2-mini-64k")?.id).toBe(
+      "openagents/inkling-2-mini-64k"
+    )
+    expect(findGatewayCatalogModel("inkling-2-mini-64k")?.id).toBe("openagents/inkling-2-mini-64k")
   })
 
   it("enforces Plane-0 local / BYOK zero-charge receipts", () => {

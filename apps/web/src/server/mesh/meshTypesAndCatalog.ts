@@ -168,12 +168,12 @@ export interface MemoryMeshState {
 }
 
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
-  { id: "confidential/pq4a", upstreamModel: "qwen4-35b-a3b", label: "Confidential PQ4A (TEE)", minTier: "tee", contextWindow: 1_048_576 },
-  { id: "pq4a", upstreamModel: "qwen4-35b-a3b", label: "PQ4A (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "openagents/pq4a-confidential", upstreamModel: "qwen4-35b-a3b", label: "Confidential PQ4A (TEE)", minTier: "tee", contextWindow: 1_048_576 },
+  { id: "openagents/pq4a", upstreamModel: "qwen4-35b-a3b", label: "PQ4A (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
   { id: "psionic-deepseek-v41", upstreamModel: "deepseek-v4.1-flash-1017", label: "Psionic DeepSeek V4.1 Flash (TPU Fleet)", minTier: "private", contextWindow: 131_072 },
-  { id: "inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
-  { id: "inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
-  { id: "inkling-2-mini-base", upstreamModel: "inkling-2-mini-base", label: "Inkling 2 Mini Base (/v1/completions)", minTier: "private", contextWindow: 524_288 },
+  { id: "openagents/inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
+  { id: "openagents/inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
+  { id: "openagents/inkling-2-mini-base", upstreamModel: "inkling-2-mini-base", label: "Inkling 2 Mini Base (/v1/completions)", minTier: "private", contextWindow: 524_288 },
   { id: "mesh-moa", upstreamModel: "mesh-moa", label: "Mesh MoA (Mode S3 WAN)", minTier: "auto", contextWindow: 1_048_576 },
   { id: "openagents", upstreamModel: "google/gemini-4-neon", label: "OpenAgents Cloud (Auto)", minTier: "private", contextWindow: 1_048_576 },
   { id: "google/gemini-4-neon", upstreamModel: "google/gemini-4-neon", label: "Gemini 4 Neon", minTier: "private", contextWindow: 1_048_576 },
@@ -192,7 +192,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "tee",
     plane: 1,
     status: "offline",
-    models: ["confidential/pq4a", "pq4a"]
+    models: ["openagents/pq4a-confidential", "openagents/pq4a"]
   },
   {
     pylonId: "oa-conf-g4-us-1",
@@ -202,7 +202,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "tee",
     plane: 1,
     status: "offline",
-    models: ["inkling-2-mini-64k", "inkling-2-mini-1m", "inkling-2-mini-base"]
+    models: ["openagents/inkling-2-mini-64k", "openagents/inkling-2-mini-1m", "openagents/inkling-2-mini-base"]
   },
   {
     pylonId: "oa-serve-us",
@@ -212,7 +212,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "private",
     plane: 2,
     status: "offline",
-    models: ["pq4a", "openagents"]
+    models: ["openagents/pq4a", "openagents"]
   },
   {
     pylonId: "oa-serve-asia",
@@ -222,7 +222,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "private",
     plane: 2,
     status: "offline",
-    models: ["pq4a", "openagents"]
+    models: ["openagents/pq4a", "openagents"]
   },
   {
     pylonId: "oa-serve-deepseek",
@@ -249,14 +249,14 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
         : "Cloud TPU v6e-8 (Plane 2)"
   const models: ReadonlyArray<string> =
     backend.modelFamily === "inkling2_mini_base"
-      ? ["inkling-2-mini-base"]
+      ? ["openagents/inkling-2-mini-base"]
       : backend.modelFamily === "inkling2_mini"
-        ? ["inkling-2-mini-64k", "inkling-2-mini-1m"]
+        ? ["openagents/inkling-2-mini-64k", "openagents/inkling-2-mini-1m"]
         : backend.modelFamily === "deepseek_v41"
           ? ["psionic-deepseek-v41"]
           : plane === 1
-            ? ["confidential/pq4a", "pq4a"]
-            : ["pq4a", "openagents"]
+            ? ["openagents/pq4a-confidential", "openagents/pq4a"]
+            : ["openagents/pq4a", "openagents"]
   const label =
     plane === 1
       ? backend.gpuProfile === "g4-sev"

@@ -2,14 +2,14 @@
   "modelCount": 13,
   "models": [
     {
-      "id": "confidential/pq4a",
+      "id": "openagents/pq4a-confidential",
       "upstreamModel": "qwen4-35b-a3b",
       "label": "Confidential PQ4A (TEE)",
       "minTier": "tee",
       "contextWindow": 1048576
     },
     {
-      "id": "pq4a",
+      "id": "openagents/pq4a",
       "upstreamModel": "qwen4-35b-a3b",
       "label": "PQ4A (TPU Fleet)",
       "minTier": "private",
@@ -23,21 +23,21 @@
       "contextWindow": 131072
     },
     {
-      "id": "inkling-2-mini-64k",
+      "id": "openagents/inkling-2-mini-64k",
       "upstreamModel": "inkling-2-mini-64k",
       "label": "Inkling 2 Mini 64K",
       "minTier": "private",
       "contextWindow": 65536
     },
     {
-      "id": "inkling-2-mini-1m",
+      "id": "openagents/inkling-2-mini-1m",
       "upstreamModel": "inkling-2-mini-1m",
       "label": "Inkling 2 Mini 1M",
       "minTier": "private",
       "contextWindow": 1048576
     },
     {
-      "id": "inkling-2-mini-base",
+      "id": "openagents/inkling-2-mini-base",
       "upstreamModel": "inkling-2-mini-base",
       "label": "Inkling 2 Mini Base (/v1/completions)",
       "minTier": "private",

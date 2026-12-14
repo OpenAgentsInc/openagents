@@ -120,7 +120,7 @@ const CATALOG_UPDATED_ISO = "2026-12-14T00:00:00Z"
 
 export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
   {
-    id: "confidential/pq4a",
+    id: "openagents/pq4a-confidential",
     upstreamModel: "qwen4-35b-a3b",
     providerName: "OpenAgents Psionic",
     label: "Confidential PQ4A (TEE)",
@@ -132,6 +132,8 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "/api/v1/responses"
     ],
     aliases: [
+      "pq4a-confidential",
+      "confidential/pq4a",
       "confidential/psionic-qwen4",
       "confidential/psionic-qwen4-35b-a3b",
       "pq4a-tee",
@@ -161,7 +163,7 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
-    id: "pq4a",
+    id: "openagents/pq4a",
     upstreamModel: "qwen4-35b-a3b",
     providerName: "OpenAgents Psionic",
     label: "PQ4A (TPU & Swarm)",
@@ -173,8 +175,8 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "/api/v1/responses"
     ],
     aliases: [
+      "pq4a",
       "psionic-qwen4",
-      "openagents/pq4a",
       "openagents/psionic-qwen4",
       "qwen4-35b-a3b",
       "psionic/qwen4"
@@ -241,7 +243,7 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
-    id: "inkling-2-mini-64k",
+    id: "openagents/inkling-2-mini-64k",
     upstreamModel: "inkling-2-mini-64k",
     providerName: "OpenAgents Psionic",
     label: "Inkling 2 Mini 64K",
@@ -252,7 +254,12 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "/api/v1/messages",
       "/api/v1/responses"
     ],
-    aliases: ["inkling-2-mini", "psionic/inkling-2-mini-64k"],
+    aliases: [
+      "inkling-2-mini-64k",
+      "openagents/inkling-2-mini",
+      "inkling-2-mini",
+      "psionic/inkling-2-mini-64k"
+    ],
     contextLength: 65_536,
     maxOutputTokens: 16_384,
     inputPerMillionMicros: 0,
@@ -276,7 +283,7 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
-    id: "inkling-2-mini-1m",
+    id: "openagents/inkling-2-mini-1m",
     upstreamModel: "inkling-2-mini-1m",
     providerName: "OpenAgents Psionic",
     label: "Inkling 2 Mini 1M",
@@ -287,7 +294,7 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "/api/v1/messages",
       "/api/v1/responses"
     ],
-    aliases: ["psionic/inkling-2-mini-1m"],
+    aliases: ["inkling-2-mini-1m", "psionic/inkling-2-mini-1m"],
     contextLength: 1_048_576,
     maxOutputTokens: 32_768,
     inputPerMillionMicros: 0,
@@ -311,14 +318,14 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
-    id: "inkling-2-mini-base",
+    id: "openagents/inkling-2-mini-base",
     upstreamModel: "inkling-2-mini-base",
     providerName: "OpenAgents Psionic",
     label: "Inkling 2 Mini Base (/api/v1/completions)",
     modelType: "text",
     endpoint: "/api/v1/completions",
     supportedEndpoints: ["/api/v1/completions"],
-    aliases: ["psionic/inkling-2-mini-base"],
+    aliases: ["inkling-2-mini-base", "psionic/inkling-2-mini-base"],
     contextLength: 524_288,
     maxOutputTokens: 16_384,
     inputPerMillionMicros: 0,
@@ -676,7 +683,13 @@ export const findGatewayCatalogModel = (rawModel: string): GatewayCatalogModel |
   if (clean.length === 0) return null
   const tierIdx = clean.indexOf("@tier:")
   const base = tierIdx === -1 ? clean : clean.slice(0, tierIdx).trim()
-  return MODEL_BY_LOWER_ID.get(base) ?? null
+  return (
+    MODEL_BY_LOWER_ID.get(base) ??
+    (base.startsWith("openagents/")
+      ? MODEL_BY_LOWER_ID.get(base.slice("openagents/".length))
+      : MODEL_BY_LOWER_ID.get(`openagents/${base}`)) ??
+    null
+  )
 }
 
 // ---------------------------------------------------------------------------

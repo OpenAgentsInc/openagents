@@ -387,6 +387,16 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     cachedInputPerMillion: 125_000
   },
   // Confidential PQ4A (TEE): slightly above non-TEE pq4a, still below Chutes ($0.029/$0.175) & all major OpenRouter providers
+  "openagents/pq4a-confidential": {
+    inputPerMillion: 27_000,
+    outputPerMillion: 162_000,
+    cachedInputPerMillion: 1_350
+  },
+  "pq4a-confidential": {
+    inputPerMillion: 27_000,
+    outputPerMillion: 162_000,
+    cachedInputPerMillion: 1_350
+  },
   "confidential/pq4a": {
     inputPerMillion: 27_000,
     outputPerMillion: 162_000,
@@ -398,6 +408,11 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     cachedInputPerMillion: 1_350
   },
   // PQ4A (non-TEE): 10% below OpenRouter's lowest provider (Darkbloom $0.024/$0.144/$0.0012)
+  "openagents/pq4a": {
+    inputPerMillion: 21_600,
+    outputPerMillion: 129_600,
+    cachedInputPerMillion: 1_080
+  },
   pq4a: {
     inputPerMillion: 21_600,
     outputPerMillion: 129_600,
@@ -481,7 +496,12 @@ export const computeInferenceCostMicros = (input: {
 
   const normalizedModel = (input.model ?? "").trim().toLowerCase()
   if (normalizedModel.includes("inkling")) return 0
-  const rate = MODEL_RATES[normalizedModel] ?? DEFAULT_MODEL_RATE
+  const rate =
+    MODEL_RATES[normalizedModel] ??
+    (normalizedModel.startsWith("openagents/")
+      ? MODEL_RATES[normalizedModel.slice("openagents/".length)]
+      : MODEL_RATES[`openagents/${normalizedModel}`]) ??
+    DEFAULT_MODEL_RATE
 
   const rawMicros =
     (uncachedInput * rate.inputPerMillion +

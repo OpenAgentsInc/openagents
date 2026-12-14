@@ -44,8 +44,8 @@ export class InferenceGatewayError extends Data.TaggedError("InferenceGatewayErr
   readonly message: string
 }> {}
 
-export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "confidential/pq4a" as const
-export const PSIONIC_QWEN4_FLEET_MODEL_ID = "pq4a" as const
+export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "openagents/pq4a-confidential" as const
+export const PSIONIC_QWEN4_FLEET_MODEL_ID = "openagents/pq4a" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41" as const
 export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1017" as const
@@ -54,6 +54,8 @@ export const isConfidentialPsionicModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
   return (
     clean === CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID ||
+    clean === "pq4a-confidential" ||
+    clean === "confidential/pq4a" ||
     clean === "pq4a-tee" ||
     clean === "confidential/psionic-qwen4" ||
     clean === "confidential/psionic-qwen4-35b-a3b"
@@ -75,13 +77,15 @@ export const isPsionicDeepseekModel = (model: string): boolean => {
 }
 
 export const isInklingModel = (model: string): boolean => {
-  const clean = model.trim().toLowerCase()
+  const raw = model.trim().toLowerCase()
+  const clean = raw.startsWith("openagents/") ? raw.slice("openagents/".length) : raw
   return (
     clean === INKLING_2_MINI_64K_MODEL_ID ||
     clean === INKLING_2_MINI_MODEL_ID ||
     clean === "inkling-2-mini-1m" ||
     clean === "psionic/inkling-2-mini" ||
-    clean === "openagents/inkling-2-mini" ||
+    clean === "psionic/inkling-2-mini-64k" ||
+    clean === "psionic/inkling-2-mini-1m" ||
     clean === "inkling-2-mini-uncensored-lora" ||
     clean === "inkling-2-mini-uncensored-maple" ||
     clean === "inkling-2-mini-uncensored-q4k" ||
@@ -90,8 +94,7 @@ export const isInklingModel = (model: string): boolean => {
     clean === "inkling-2-mini-abliterated-mix16g" ||
     clean === "inkling-2-mini-abliterated-mix12g" ||
     clean === INKLING_2_MINI_BASE_MODEL_ID ||
-    clean === "psionic/inkling-2-mini-base" ||
-    clean === "openagents/inkling-2-mini-base"
+    clean === "psionic/inkling-2-mini-base"
   )
 }
 
@@ -106,6 +109,7 @@ export const isPsionicFleetModel = (model: string): boolean => {
     isInklingModel(clean) ||
     isCheckpointModelSlug(clean) ||
     clean === PSIONIC_QWEN4_FLEET_MODEL_ID ||
+    clean === "pq4a" ||
     clean === "openagents/pq4a" ||
     clean === "cloud/pq4a" ||
     clean === "psionic-qwen4" ||
@@ -153,12 +157,14 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "gemini-4-argon": "google/gemini-4-argon",
   "google/gemini-3.8-flash": "google/gemini-3.8-flash",
   "gemini-3.8-flash": "google/gemini-3.8-flash",
+  "openagents/pq4a-confidential": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
+  "pq4a-confidential": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   "confidential/pq4a": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   "pq4a-tee": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   "confidential/psionic-qwen4": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   "confidential/psionic-qwen4-35b-a3b": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
-  pq4a: PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/pq4a": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  pq4a: PSIONIC_QWEN4_FLEET_MODEL_ID,
   "cloud/pq4a": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
@@ -181,9 +187,13 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "deepseek-ai/deepseek-v4.1-flash-1017": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "deepseek-v4.1-flash": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "openagents/inkling-2-mini-64k": INKLING_2_MINI_64K_MODEL_ID,
   "inkling-2-mini-64k": INKLING_2_MINI_64K_MODEL_ID,
+  "psionic/inkling-2-mini-64k": INKLING_2_MINI_64K_MODEL_ID,
   "inkling-2-mini": INKLING_2_MINI_MODEL_ID,
+  "openagents/inkling-2-mini-1m": INKLING_2_MINI_MODEL_ID,
   "inkling-2-mini-1m": INKLING_2_MINI_MODEL_ID,
+  "psionic/inkling-2-mini-1m": INKLING_2_MINI_MODEL_ID,
   "psionic/inkling-2-mini": INKLING_2_MINI_MODEL_ID,
   "openagents/inkling-2-mini": INKLING_2_MINI_MODEL_ID,
   "inkling-2-mini-uncensored-lora": INKLING_2_MINI_MODEL_ID,
@@ -428,7 +438,11 @@ const resolveModelDescriptor = (input: {
     }
   }
 
-  const mapped = INFERENCE_MODEL_MAP[lower]
+  const mapped =
+    INFERENCE_MODEL_MAP[lower] ??
+    (lower.startsWith("openagents/")
+      ? INFERENCE_MODEL_MAP[lower.slice("openagents/".length)]
+      : INFERENCE_MODEL_MAP[`openagents/${lower}`])
   if (!mapped) {
     return {
       ok: false,

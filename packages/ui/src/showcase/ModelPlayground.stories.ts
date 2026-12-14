@@ -29,7 +29,7 @@ const STORY_PROPS = {
   ],
   models: [
     {
-      id: "confidential/pq4a",
+      id: "openagents/pq4a-confidential",
       name: "Psionic Qwen 4 Abliterated",
       source: "base" as const,
       provider: "OpenAgents Confidential Cloud",

@@ -45,6 +45,7 @@ export const buildOpenAgentsModelSystemPrompt = (
   let base: string
 
   if (
+    m.includes("pq4a-confidential") ||
     m.includes("confidential/pq4a") ||
     m.includes("confidential/psionic-qwen4") ||
     ((m.includes("pq4a") || m.includes("qwen4")) && m.includes("tee"))

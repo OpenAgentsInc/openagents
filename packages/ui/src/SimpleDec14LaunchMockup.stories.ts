@@ -41,7 +41,7 @@ export default defineStories({
     path: control.select(simpleDec14Paths, "oauth"),
     alreadyClaimed: control.boolean(false),
     language: control.select(simpleDec14Languages, "curl"),
-    selectedModel: control.select(simpleDec14Models, "confidential/pq4a"),
+    selectedModel: control.select(simpleDec14Models, "openagents/pq4a-confidential"),
     addFundsOpen: control.boolean(false),
     selectedTopUpUsd: control.select(simpleDec14TopUpPresets, 25),
     customTopUpDraft: control.text(""),

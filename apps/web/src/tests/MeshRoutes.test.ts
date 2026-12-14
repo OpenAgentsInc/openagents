@@ -1314,11 +1314,11 @@ describe("Model Mesh MVP Slice M-A Routes, Bearer Auth & /api/v1/chat/completion
           expect(overviewRes.status).toBe(200)
           const overview = (yield* Effect.promise(() => overviewRes.json())) as MeshOverview
           const modelIds = overview.supportedModels.map((m) => m.id)
-          expect(modelIds).toContain("confidential/pq4a")
-          expect(modelIds).toContain("pq4a")
-          expect(modelIds).toContain("inkling-2-mini-64k")
-          expect(modelIds).toContain("inkling-2-mini-1m")
-          expect(modelIds).toContain("inkling-2-mini-base")
+          expect(modelIds).toContain("openagents/pq4a-confidential")
+          expect(modelIds).toContain("openagents/pq4a")
+          expect(modelIds).toContain("openagents/inkling-2-mini-64k")
+          expect(modelIds).toContain("openagents/inkling-2-mini-1m")
+          expect(modelIds).toContain("openagents/inkling-2-mini-base")
           expect(modelIds).toContain("mesh-moa")
           assertUsdOnlyPayload(overview)
 

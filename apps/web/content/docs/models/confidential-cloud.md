@@ -11,7 +11,7 @@ keywords: confidential cloud, tdx, h100, attestation, privacy, vram zeroing, enc
 ---
 # Confidential Cloud
 
-Models prefixed with `confidential/` (such as `confidential/pq4a`) execute strictly inside hardware-isolated Intel TDX Trust Domains paired with NVIDIA H100 Confidential Computing GPUs.
+Models prefixed with `confidential/` (such as `openagents/pq4a-confidential`) execute strictly inside hardware-isolated Intel TDX Trust Domains paired with NVIDIA H100 Confidential Computing GPUs.
 
 ## Security guarantees
 
@@ -30,7 +30,7 @@ curl -sS {{origin}}/api/v1/chat/completions \
   -H "Content-Type: application/json" \
   -H "X-OpenAgents-Min-Tier: tee" \
   -d '{
-    "model": "confidential/pq4a",
+    "model": "openagents/pq4a-confidential",
     "messages": [
       { "role": "user", "content": "Review this authentication handler for timing side channels." }
     ]
@@ -44,8 +44,8 @@ curl -sS {{origin}}/api/v1/chat/completions \
 
 | Backend | Model ID | Throughput | Isolation |
 | --- | --- | --- | --- |
-| Intel TDX + H100 CC | `confidential/pq4a` | 111.6 tok/s | Hardware enclave + VRAM zeroing |
-| Cloud TPU v6e-8 | `pq4a` | 3,238 tok/s | High-throughput batch & streaming |
+| Intel TDX + H100 CC | `openagents/pq4a-confidential` | 111.6 tok/s | Hardware enclave + VRAM zeroing |
+| Cloud TPU v6e-8 | `openagents/pq4a` | 3,238 tok/s | High-throughput batch & streaming |
 
 ## Gateway controls and wire compatibility
 

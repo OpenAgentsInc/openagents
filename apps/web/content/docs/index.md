@@ -31,7 +31,7 @@ curl -sS {{origin}}/api/v1/chat/completions \
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "confidential/pq4a",
+    "model": "openagents/pq4a-confidential",
     "messages": [
       { "role": "user", "content": "Write a TypeScript retry helper with exponential backoff." }
     ]
