@@ -288,7 +288,8 @@ export const AppModel = Schema.Struct({
   focusedLandmark: Schema.NullOr(Schema.String),
   mruThreadIds: Schema.Array(Schema.String),
   verifiedExistingSessionId: Schema.optional(Schema.NullOr(Schema.String)),
-  collapsedInboxShelves: Schema.optional(Schema.Array(Schema.String))
+  collapsedInboxShelves: Schema.optional(Schema.Array(Schema.String)),
+  dashboardResetNonce: Schema.optional(Schema.Number)
 })
 export type AppModel = typeof AppModel.Type
 

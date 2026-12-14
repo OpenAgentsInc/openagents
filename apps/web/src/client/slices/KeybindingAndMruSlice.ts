@@ -526,6 +526,24 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
         )
       )
     }
+    if (!nextProjectId) {
+      return $.evolve({
+        route: AppRoute.Home(),
+        dashboardResetNonce: ($.model.dashboardResetNonce ?? 0) + 1,
+        paletteOpen: false,
+        paletteQuery: "",
+        paletteActiveValue: null,
+        activeExternalSession: null,
+        ...($.model.isMobile ? { sidebarOpen: false } : {}),
+        pendingPrompt: null,
+        pendingSteers: [],
+        dismissedWorkerError: null,
+        dismissedStreamError: null,
+        composerHasError: false
+      }).run(
+        Command.map(Router.push(AppRoute, AppRoute.Home()), () => Component.noop)
+      )
+    }
     const nextId = mintFreshSessionId()
     return $.evolve({
       sessionId: nextId,
@@ -744,6 +762,27 @@ export const keybindingAndMruUpdateHandlers = defineAppUpdateHandlers({
       case "rightPanel.toggle":
         return $.model
       case "chat.new": {
+        const chatNewPlatform = AsyncResult.isSuccess($.queries.platform)
+          ? $.queries.platform.value
+          : PlatformCapabilities.detect()
+        if (!chatNewPlatform.local.nativeDesktopBridge && !$.model.activeProjectId) {
+          return $.evolve({
+            route: AppRoute.Home(),
+            dashboardResetNonce: ($.model.dashboardResetNonce ?? 0) + 1,
+            paletteOpen: false,
+            paletteQuery: "",
+            paletteActiveValue: null,
+            activeExternalSession: null,
+            ...($.model.isMobile ? { sidebarOpen: false } : {}),
+            pendingPrompt: null,
+            pendingSteers: [],
+            dismissedWorkerError: null,
+            dismissedStreamError: null,
+            composerHasError: false
+          }).run(
+            Command.map(Router.push(AppRoute, AppRoute.Home()), () => Component.noop)
+          )
+        }
         const nextId = mintFreshSessionId()
         return $.evolve({
           sessionId: nextId,

@@ -221,7 +221,7 @@ export const renderEarlyPublicOrAuthRoute = (
         className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
       }).children(
         DashboardPage(h, {
-          key: "home-dashboard-page",
+          key: `home-dashboard-page-${model.dashboardResetNonce ?? 0}`,
           props: {
             signedIn: true,
             sidebarOpen: model.sidebarOpen,
