@@ -45,7 +45,9 @@ for it in items:
     name = it["name"]
     zone = it["zone"].rsplit("/", 1)[-1]
     mtype = it.get("machineType", "").rsplit("/", 1)[-1]
-    profile = (it.get("labels") or {}).get("profile") or ("g4-sev" if mtype.startswith("g4-") else "h100-tdx")
+    labels = it.get("labels") or {}
+    profile = labels.get("profile") or ("g4-sev" if mtype.startswith("g4-") else "h100-tdx")
+    variant = labels.get("model_variant") or ("blackwell-nvfp4" if profile == "g4-sev" else "")
     nat_ip = ""
     for nic in it.get("networkInterfaces") or []:
         for ac in nic.get("accessConfigs") or []:
@@ -55,7 +57,7 @@ for it in items:
     created = datetime.datetime.fromisoformat(it["creationTimestamp"]).astimezone(datetime.timezone.utc)
     age_h = (now - created).total_seconds() / 3600.0
     needs_age = "1" if age_h >= thresh else "0"
-    print(f"{name}|{zone}|{profile}|{nat_ip}|{age_h:.2f}|{needs_age}")
+    print(f"{name}|{zone}|{profile}|{variant}|{nat_ip}|{age_h:.2f}|{needs_age}")
 PY
 
 nodes=()
@@ -69,7 +71,8 @@ occupied_zones=()
 for row in "${nodes[@]+"${nodes[@]}"}"; do
   [[ -z "$row" ]] && continue
   total_managed=$((total_managed + 1))
-  IFS='|' read -r name zone profile nat_ip age_h needs_age <<<"$row"
+  IFS='|' read -r name zone profile node_variant nat_ip age_h needs_age <<<"$row"
+  effective_variant="${node_variant:-$MODEL_VARIANT}"
   occupied_zones+=("$zone")
   dash_ip="${nat_ip//./-}"
   https_ok="0"
@@ -82,14 +85,14 @@ for row in "${nodes[@]+"${nodes[@]}"}"; do
       sleep 3
     done
   fi
-  echo "[fleet-renew] Node ${name} (${zone}, ${profile}, ip=${nat_ip}, age=${age_h}h, https_ok=${https_ok}, needs_age=${needs_age})"
+  echo "[fleet-renew] Node ${name} (${zone}, ${profile}, variant=${effective_variant}, ip=${nat_ip}, age=${age_h}h, https_ok=${https_ok}, needs_age=${needs_age})"
 
   if [[ "$needs_age" == "1" || "$https_ok" != "1" ]]; then
     echo "[fleet-renew] Triggering replacement for ${name} (${zone}): needs_age=${needs_age} https_ok=${https_ok}"
     if [[ "$DRY_RUN" == "1" ]]; then
-      "${SCRIPT_DIR}/renew.sh" --name "$name" --zone "$zone" --profile "$profile" --model-variant "$MODEL_VARIANT" --enable-https --token-secret "$TOKEN_SECRET" --dry-run
+      "${SCRIPT_DIR}/renew.sh" --name "$name" --zone "$zone" --profile "$profile" --model-variant "$effective_variant" --enable-https --token-secret "$TOKEN_SECRET" --dry-run
     else
-      "${SCRIPT_DIR}/renew.sh" --name "$name" --zone "$zone" --profile "$profile" --model-variant "$MODEL_VARIANT" --enable-https --token-secret "$TOKEN_SECRET" --force
+      "${SCRIPT_DIR}/renew.sh" --name "$name" --zone "$zone" --profile "$profile" --model-variant "$effective_variant" --enable-https --token-secret "$TOKEN_SECRET" --force
       active_healthy=$((active_healthy + 1))
     fi
   else
@@ -128,7 +131,7 @@ if [[ "$active_healthy" -lt "$MIN_ACTIVE_REPLICAS" ]]; then
         --managed-renew \
         --cleanup-on-failure \
         --bootstrap -- \
-        --model-variant "$MODEL_VARIANT" \
+        --model-variant blackwell-nvfp4 \
         --enable-https \
         --https-token-secret "$TOKEN_SECRET"; then
       "${SCRIPT_DIR}/provision.sh" \
@@ -139,7 +142,7 @@ if [[ "$active_healthy" -lt "$MIN_ACTIVE_REPLICAS" ]]; then
         --managed-renew \
         --cleanup-on-failure \
         --bootstrap -- \
-        --model-variant "$MODEL_VARIANT" \
+        --model-variant blackwell-nvfp4 \
         --enable-https \
         --https-token-secret "$TOKEN_SECRET"
     fi

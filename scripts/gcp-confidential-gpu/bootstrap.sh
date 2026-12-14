@@ -36,15 +36,19 @@ CTX_SIZE="1048576"
 INKLING_BASE_CTX_SIZE="524288"
 MAX_SLOTS="32"
 DRAFT_K="3"
+DRAFT_K_EXPLICIT="0"
 PREFIX_SLOTS="64"
 PREFIX_MAX_TOKENS="262144"
 PREFIX_VRAM_GB="24"
 INKLING_BASE_PREFIX_VRAM_GB="18"
 PREFIX_RAM_GB="128"
+PREFIX_RAM_GB_EXPLICIT="0"
 INKLING_DUAL_PREFIX_RAM_GB="64"
 PREFIX_TTL_SEC="1800"
 LORA_VRAM_GB="4"
 LORA_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/qwen4-post-train/champions/v15_L11_24"
+BLACKWELL_NVFP4_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/models/qwen4-35b-a3b-v15-blackwell-nvfp4"
+DFLASH2_GCS_DIR="gs://openagentsgemini-psionic-ergo-us/models/qwen4-35b-a3b-dflash2-v15-ie12"
 GCS_MIRROR_BUCKET=""
 GCS_MIRROR_PREFIX="${GCS_MIRROR_BUCKET_PREFIX:-openagentsgemini-psionic-mirror}"
 ENABLE_LORA_ON_START="0"
@@ -69,7 +73,8 @@ Local mode:
 Bootstrap options:
   --profile PROFILE         h100-tdx (sm_90, default) | g4-sev (sm_120)
   --engine ENGINE           qwen4 (default) | inkling | inkling-dual | co-resident
-  --model-variant VARIANT   q4km-v15 (pre-merged flagship) | q4km (default for qwen4/co-resident) | iq2xs |
+  --model-variant VARIANT   blackwell-nvfp4 (Blackwell NVFP4 + DFlash2) | q4km-v15 (pre-merged flagship) |
+                            q4km (default for qwen4/co-resident on h100-tdx) | iq2xs |
                             inkling-mini | inkling-base | inkling-dual
   --psionic-ref REF         Git branch/tag/commit for OpenAgentsInc/psionic (default: main)
   --driver-branch VER       Ubuntu signed open driver branch (default: 580)
@@ -117,10 +122,10 @@ while [[ $# -gt 0 ]]; do
     --prefix-slots)      PREFIX_SLOTS="$2"; shift 2 ;;
     --prefix-max-tokens) PREFIX_MAX_TOKENS="$2"; shift 2 ;;
     --prefix-vram-gb)    PREFIX_VRAM_GB="$2"; shift 2 ;;
-    --prefix-ram-gb)     PREFIX_RAM_GB="$2"; shift 2 ;;
+    --prefix-ram-gb)     PREFIX_RAM_GB="$2"; PREFIX_RAM_GB_EXPLICIT="1"; shift 2 ;;
     --prefix-ttl-sec)    PREFIX_TTL_SEC="$2"; shift 2 ;;
     --lora-vram-gb)      LORA_VRAM_GB="$2"; shift 2 ;;
-    --draft-k)           DRAFT_K="$2"; shift 2 ;;
+    --draft-k)           DRAFT_K="$2"; DRAFT_K_EXPLICIT="1"; shift 2 ;;
     --lora-gcs-dir)   LORA_GCS_DIR="$2"; shift 2 ;;
     --gcs-mirror-bucket) GCS_MIRROR_BUCKET="$2"; shift 2 ;;
     --enable-lora)        ENABLE_LORA_ON_START="1"; shift ;;
@@ -147,22 +152,35 @@ esac
 
 if [[ "$MODEL_VARIANT_EXPLICIT" != "1" ]]; then
   case "$ENGINE" in
-    qwen4|co-resident) MODEL_VARIANT="q4km" ;;
+    qwen4|co-resident)
+      if [[ "$PROFILE" == "g4-sev" ]]; then
+        MODEL_VARIANT="blackwell-nvfp4"
+      else
+        MODEL_VARIANT="q4km"
+      fi
+      ;;
     inkling)           MODEL_VARIANT="inkling-mini" ;;
     inkling-dual)      MODEL_VARIANT="inkling-dual" ;;
   esac
 fi
 
+if [[ "$PROFILE" == "g4-sev" && "$PREFIX_RAM_GB_EXPLICIT" != "1" ]]; then
+  PREFIX_RAM_GB="64"
+fi
+if [[ "$MODEL_VARIANT" == "blackwell-nvfp4" && "$DRAFT_K_EXPLICIT" != "1" ]]; then
+  DRAFT_K="7"
+fi
+
 case "$MODEL_VARIANT" in
-  q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
-  *) echo "ERROR: --model-variant must be q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+  blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
+  *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
 esac
 
 # Validate engine + model-variant pairing
 case "$ENGINE" in
   qwen4)
-    if [[ "$MODEL_VARIANT" != "q4km-v15" && "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
-      echo "ERROR: --engine qwen4 requires --model-variant q4km-v15, q4km, or iq2xs (got: $MODEL_VARIANT)" >&2
+    if [[ "$MODEL_VARIANT" != "blackwell-nvfp4" && "$MODEL_VARIANT" != "q4km-v15" && "$MODEL_VARIANT" != "q4km" && "$MODEL_VARIANT" != "iq2xs" ]]; then
+      echo "ERROR: --engine qwen4 requires --model-variant blackwell-nvfp4, q4km-v15, q4km, or iq2xs (got: $MODEL_VARIANT)" >&2
       exit 2
     fi
     ;;
@@ -304,7 +322,7 @@ if [[ "$PROFILE" == "h100-tdx" ]]; then
   [[ -c /dev/tdx_guest ]] || { echo "ERROR: /dev/tdx_guest missing (not running inside Intel TDX!)" >&2; exit 1; }
   echo "Verified Intel TDX guest device: $(ls -l /dev/tdx_guest)"
 else
-  sudo dmesg | grep -qi "sev" || { echo "ERROR: AMD SEV not detected in dmesg!" >&2; exit 1; }
+  sudo dmesg | grep -i "sev" >/dev/null || { echo "ERROR: AMD SEV not detected in dmesg!" >&2; exit 1; }
   echo "Verified AMD SEV active in kernel dmesg"
 fi
 lspci | grep -i nvidia || { echo "ERROR: No NVIDIA GPU visible on PCIe!" >&2; exit 1; }
@@ -394,10 +412,11 @@ export LD_LIBRARY_PATH="${CUDA_DIR}/lib64:/usr/local/cuda/lib64:${LD_LIBRARY_PAT
 nvcc --version
 
 echo "=== [6/8] Capture live hardware TEE quote via Linux ConfigFS-TSM ==="
-if [[ -d /sys/kernel/config/tsm/report ]]; then
-  sudo bash -c "
+if [[ -d /sys/kernel/config/tsm/report ]] && sudo bash -c "
     rm -rf /sys/kernel/config/tsm/report/oa_boot_check 2>/dev/null || true
-    mkdir -p /sys/kernel/config/tsm/report/oa_boot_check
+    mkdir /sys/kernel/config/tsm/report/oa_boot_check 2>/dev/null
+  "; then
+  sudo bash -c "
     dd if=/dev/urandom bs=64 count=1 2>/dev/null > ${NVME_ROOT}/attestation/tee_nonce.bin
     cat ${NVME_ROOT}/attestation/tee_nonce.bin > /sys/kernel/config/tsm/report/oa_boot_check/inblob
     cat /sys/kernel/config/tsm/report/oa_boot_check/outblob > ${NVME_ROOT}/attestation/tee_quote.bin
@@ -407,7 +426,8 @@ if [[ -d /sys/kernel/config/tsm/report ]]; then
   sudo chown -R "${USER}:${USER}" "${NVME_ROOT}/attestation"
   echo "TEE provider: $(cat "${NVME_ROOT}/attestation/tee_provider.txt") ($(wc -c < "${NVME_ROOT}/attestation/tee_quote.bin") bytes)"
 else
-  echo "NOTE: /sys/kernel/config/tsm/report not available on this kernel/platform."
+  printf '%s\n' "${PROFILE}+nvidia-cc" > "${NVME_ROOT}/attestation/tee_provider.txt"
+  echo "NOTE: ConfigFS-TSM report provider not registered on ${PROFILE}; recorded ${PROFILE}+nvidia-cc."
 fi
 
 echo "=== [7/8] Stage model weights (engine=${ENGINE}, variant=${MODEL_VARIANT}) + optional surgical LoRA ==="
@@ -456,66 +476,91 @@ stage_inkling_model() {
 }
 
 PRIMARY_GGUF=""
+QWEN4_MODEL_ARGS=""
 COLD_START_T0="$(date +%s)"
 PULL_SEC=0
 BIN_SEC=0
 if [[ "$ENABLE_QWEN4" == "1" ]]; then
-  if [[ "$MODEL_VARIANT" == "q4km-v15" ]]; then
-    PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-v15-Abliterated-Q4_K_M.gguf"
-  elif [[ "$MODEL_VARIANT" == "q4km" ]]; then
-    PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
-  else
-    PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
-  fi
-
-  staged_from_gcs="0"
-  if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage ls "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/SHA256SUMS" >/dev/null 2>&1; then
-    echo "[bootstrap] Pulling ${MODEL_VARIANT} weights from same-region GCS mirror ${GCS_MIRROR_BUCKET} (> 2-3 GB/s, CRC32C-verified)..."
+  if [[ "$MODEL_VARIANT" == "blackwell-nvfp4" ]]; then
+    BUNDLE_DIR="${NVME_ROOT}/models/qwen4-35b-a3b-v15-blackwell-nvfp4"
+    DFLASH_DIR="${NVME_ROOT}/models/dflash2"
+    mkdir -p "$BUNDLE_DIR" "$DFLASH_DIR"
     pull_t0="$(date +%s)"
-    if gcloud storage cp "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/*" "${MODEL_DIR}/"; then
-      if [[ "$STRICT_SHA256" == "1" ]]; then
-        if (cd "$MODEL_DIR" && sha256sum -c SHA256SUMS); then
-          staged_from_gcs="1"
-          echo "[bootstrap] Verified full SHA-256 checksums for regional GCS model mirror."
-        else
-          echo "[bootstrap] WARNING: Regional GCS mirror SHA-256 mismatch; falling back." >&2
-        fi
-      else
-        # Verify small manifests/sidecars via SHA-256 immediately; multi-GB GGUF integrity is verified via GCS CRC32C on transfer (< 45s cold start).
-        if (cd "$MODEL_DIR" && grep -E '\.(psig|json)$|mtp-' SHA256SUMS | sha256sum -c -); then
-          staged_from_gcs="1"
-          echo "[bootstrap] Verified GCS CRC32C transfer + SHA-256 on manifest/MTP artifacts."
-        else
-          staged_from_gcs="1"
-          echo "[bootstrap] Verified GCS CRC32C transfer for regional GCS model mirror."
-        fi
-      fi
+    nvfp4_src="$BLACKWELL_NVFP4_GCS_DIR"
+    if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage ls "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b-v15-blackwell-nvfp4/SHA256SUMS" >/dev/null 2>&1; then
+      nvfp4_src="${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b-v15-blackwell-nvfp4"
+    fi
+    echo "[bootstrap] Pulling Qwen4 Blackwell-NVFP4 bundle from ${nvfp4_src} + DFlash2 from ${DFLASH2_GCS_DIR}..."
+    gcloud storage cp "${nvfp4_src}/*" "${BUNDLE_DIR}/"
+    gcloud storage cp "${DFLASH2_GCS_DIR}/*" "${DFLASH_DIR}/"
+    if [[ "$STRICT_SHA256" == "1" ]]; then
+      (cd "$BUNDLE_DIR" && sha256sum -c SHA256SUMS)
     else
-      echo "[bootstrap] WARNING: Regional GCS mirror pull failed; falling back to Hugging Face." >&2
+      (cd "$BUNDLE_DIR" && grep -E '\.(psig|json)$' SHA256SUMS | sha256sum -c -) || true
     fi
     PULL_SEC=$(( $(date +%s) - pull_t0 ))
-  fi
-
-  if [[ "$staged_from_gcs" != "1" ]]; then
+    QWEN4_MODEL_ARGS="--safetensors-bundle ${BUNDLE_DIR} --dflash2 ${DFLASH_DIR} --drafter dflash2"
+    # Pre-merged v15 surgical window is already baked into Qwen4-35B-A3B-v15-Blackwell-NVFP4
+    [[ "$ENABLE_LORA_ON_START" != "1" ]] && LORA_GCS_DIR="none"
+  else
     if [[ "$MODEL_VARIANT" == "q4km-v15" ]]; then
-      echo "ERROR: Pre-merged flagship q4km-v15 not found in ${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/q4km-v15/" >&2
-      exit 1
+      PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-v15-Abliterated-Q4_K_M.gguf"
     elif [[ "$MODEL_VARIANT" == "q4km" ]]; then
-      (
-        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" &
-        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" &
-        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" &
-        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
-        wait
-      )
+      PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"
     else
-      (
-        curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" &
-        curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" &
-        curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
-        wait
-      )
+      PRIMARY_GGUF="${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf"
     fi
+
+    staged_from_gcs="0"
+    if [[ -n "$GCS_MIRROR_BUCKET" ]] && gcloud storage ls "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/SHA256SUMS" >/dev/null 2>&1; then
+      echo "[bootstrap] Pulling ${MODEL_VARIANT} weights from same-region GCS mirror ${GCS_MIRROR_BUCKET} (> 2-3 GB/s, CRC32C-verified)..."
+      pull_t0="$(date +%s)"
+      if gcloud storage cp "${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/${MODEL_VARIANT}/*" "${MODEL_DIR}/"; then
+        if [[ "$STRICT_SHA256" == "1" ]]; then
+          if (cd "$MODEL_DIR" && sha256sum -c SHA256SUMS); then
+            staged_from_gcs="1"
+            echo "[bootstrap] Verified full SHA-256 checksums for regional GCS model mirror."
+          else
+            echo "[bootstrap] WARNING: Regional GCS mirror SHA-256 mismatch; falling back." >&2
+          fi
+        else
+          # Verify small manifests/sidecars via SHA-256 immediately; multi-GB GGUF integrity is verified via GCS CRC32C on transfer (< 45s cold start).
+          if (cd "$MODEL_DIR" && grep -E '\.(psig|json)$|mtp-' SHA256SUMS | sha256sum -c -); then
+            staged_from_gcs="1"
+            echo "[bootstrap] Verified GCS CRC32C transfer + SHA-256 on manifest/MTP artifacts."
+          else
+            staged_from_gcs="1"
+            echo "[bootstrap] Verified GCS CRC32C transfer for regional GCS model mirror."
+          fi
+        fi
+      else
+        echo "[bootstrap] WARNING: Regional GCS mirror pull failed; falling back to Hugging Face." >&2
+      fi
+      PULL_SEC=$(( $(date +%s) - pull_t0 ))
+    fi
+
+    if [[ "$staged_from_gcs" != "1" ]]; then
+      if [[ "$MODEL_VARIANT" == "q4km-v15" ]]; then
+        echo "ERROR: Pre-merged flagship q4km-v15 not found in ${GCS_MIRROR_BUCKET}/models/qwen4-35b-a3b/q4km-v15/" >&2
+        exit 1
+      elif [[ "$MODEL_VARIANT" == "q4km" ]]; then
+        (
+          curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf" &
+          curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf" &
+          curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf" &
+          curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
+          wait
+        )
+      else
+        (
+          curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf" &
+          curl -fSL -C - "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" -o "${MODEL_DIR}/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf" &
+          curl -fSL -C - "https://huggingface.co/ggml-org/Qwen4-35B-A3B-GGUF/resolve/main/mtp-Qwen4-35B-A3B-Q4_0.gguf" -o "${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf" &
+          wait
+        )
+      fi
+    fi
+    QWEN4_MODEL_ARGS="--model ${PRIMARY_GGUF} --mtp ${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf"
   fi
 fi
 
@@ -701,9 +746,8 @@ Environment="LD_LIBRARY_PATH=${CUDA_DIR}/lib64:/usr/local/cuda/lib64"
 Environment="QWEN4_REPACK_LM_HEAD=1"
 Environment="QWEN4_FORCE_TRUNK_REPACK=1"
 ExecStart=${NVME_ROOT}/bin/psionic-qwen4-serve \
-  --model ${PRIMARY_GGUF} \
+  ${QWEN4_MODEL_ARGS} \
   --kernels ${NVME_ROOT}/bin/qwen4-kernels-cuda.ptxb \
-  --mtp ${MODEL_DIR}/mtp-Qwen4-35B-A3B-Q4_0.gguf \
   ${LORA_ARG} \
   --host 127.0.0.1 \
   --port ${SERVE_PORT} \

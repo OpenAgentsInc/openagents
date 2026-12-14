@@ -40,7 +40,7 @@ Options:
                                  g4-sev   : g4-standard-48 (AMD SEV + 1x RTX PRO 6000 96GB)
                                  auto     : tries US h100-tdx zones, then US g4-sev zones
   --engine ENGINE              qwen4 (default) | inkling | inkling-dual | co-resident
-  --model-variant VARIANT      q4km-v15 | q4km | iq2xs | inkling-mini | inkling-base | inkling-dual
+  --model-variant VARIANT      blackwell-nvfp4 | q4km-v15 | q4km | iq2xs | inkling-mini | inkling-base | inkling-dual
   --zones "z1 z2 ..."          Space-separated zone list override
   --tags TAGS                  Comma-separated GCE firewall tags (default: oa-conf-gpu-https; "none" to omit)
   --provisioning-model MODEL   FLEX_START | SPOT (default: FLEX_START)
@@ -90,8 +90,8 @@ esac
 
 if [[ -n "$MODEL_VARIANT" ]]; then
   case "$MODEL_VARIANT" in
-    q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
-    *) echo "ERROR: --model-variant must be q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
+    blackwell-nvfp4|q4km-v15|q4km|iq2xs|inkling-mini|inkling-base|inkling-dual) ;;
+    *) echo "ERROR: --model-variant must be blackwell-nvfp4, q4km-v15, q4km, iq2xs, inkling-mini, inkling-base, or inkling-dual (got: $MODEL_VARIANT)" >&2; exit 2 ;;
   esac
 fi
 
@@ -145,6 +145,9 @@ for entry in "${CANDIDATES[@]}"; do
   fi
 
   labels="purpose=confidential-inference,owner=openagents,profile=${cand_profile},engine=${ENGINE}"
+  if [[ -n "$MODEL_VARIANT" ]]; then
+    labels="${labels},model_variant=${MODEL_VARIANT}"
+  fi
   if [[ "$MANAGED_RENEW" == "1" ]]; then
     labels="${labels},managed_renew=true"
   fi

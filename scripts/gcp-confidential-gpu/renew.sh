@@ -49,7 +49,7 @@ Options:
   --next-name NAME             Replacement instance name (default: increments trailing -N -> -(N+1))
   --project PROJECT            GCP project ID (default: openagentsgemini)
   --profile PROFILE            h100-tdx | g4-sev | auto (default: h100-tdx)
-  --model-variant VARIANT      q4km-v15 (default) | q4km | iq2xs
+  --model-variant VARIANT      blackwell-nvfp4 | q4km-v15 (default for h100-tdx) | q4km | iq2xs
   --zones "z1 z2 ..."          Optional zone override passed to provision.sh
   --port PORT                  Loopback Psionic port (default: 8093)
   --renew-at-hours HOURS       Age threshold in hours to trigger renewal (default: 132 = Day 5.5)
