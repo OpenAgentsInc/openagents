@@ -1,5 +1,5 @@
 {
-  "version": "v1.0.0-rc16",
+  "version": "v1.0.0-rc17",
   "title": "Download",
   "lead": "OpenAgents is available as a desktop app, mobile client, CLI, or web workspace.",
   "sections": [
@@ -13,12 +13,12 @@
           "links": [
             {
               "label": "Apple Silicon (.dmg)",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/openagents-desktop-mac-arm64.dmg",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/openagents-desktop-mac-arm64.dmg",
               "download": "openagents-desktop-mac-arm64.dmg"
             },
             {
               "label": "Apple Silicon (.zip)",
-              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/openagents-desktop-mac-arm64.zip",
+              "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/openagents-desktop-mac-arm64.zip",
               "download": "openagents-desktop-mac-arm64.zip"
             }
           ],
@@ -117,8 +117,8 @@
   },
   "metaLinks": [
     { "label": "Changelog", "href": "/changelog" },
-    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc16", "external": true },
-    { "label": "SHA256SUMS", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/SHA256SUMS", "external": true },
-    { "label": "Manifest", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc16/release-manifest.json", "external": true }
+    { "label": "GitHub", "href": "https://github.com/OpenAgentsInc/openagents/releases/tag/v1.0.0-rc17", "external": true },
+    { "label": "SHA256SUMS", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/SHA256SUMS", "external": true },
+    { "label": "Manifest", "href": "https://storage.googleapis.com/openagentsgemini-cli-releases/desktop/v1.0.0-rc17/release-manifest.json", "external": true }
   ]
 }

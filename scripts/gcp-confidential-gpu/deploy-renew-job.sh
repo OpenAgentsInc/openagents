@@ -51,7 +51,7 @@ gcloud run jobs "$ACTION" "$JOB_NAME" \
   --task-timeout=25m \
   --memory=1Gi \
   --cpu=1 \
-  --set-env-vars="GCP_PROJECT=${PROJECT},RENEW_AT_HOURS=132,MIN_ACTIVE_REPLICAS=2,MODEL_VARIANT=q4km-v15,HTTPS_TOKEN_SECRET=oa-confidential-qwen4-token"
+  --set-env-vars="GCP_PROJECT=${PROJECT},RENEW_AT_HOURS=132,MIN_ACTIVE_REPLICAS=2,MAX_MANAGED_REPLICAS=3,MODEL_VARIANT=q4km-v15,HTTPS_TOKEN_SECRET=oa-confidential-qwen4-token"
 
 echo "[3/3] Scheduling ${SCHEDULER_NAME} every 6 hours (America/Chicago)..."
 JOB_URI="https://${REGION}-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/${PROJECT}/jobs/${JOB_NAME}:run"

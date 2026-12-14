@@ -212,6 +212,7 @@ export async function signMacPsionicSidecar(
     "psionic-inkling-serve",
     "psionic-ergo-metal",
     "psionic-qwen4-serve",
+    "psionic-transcribe-serve",
     "psionic-transcribe-metal",
     "openagents-swarm",
     "openagents-host"

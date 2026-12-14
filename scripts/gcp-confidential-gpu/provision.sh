@@ -24,6 +24,8 @@ IMAGE_FAMILY="ubuntu-2404-lts-amd64"
 IMAGE_PROJECT="ubuntu-os-cloud"
 DRY_RUN="0"
 RUN_BOOTSTRAP="0"
+MANAGED_RENEW="0"
+CLEANUP_ON_FAILURE="0"
 BOOTSTRAP_EXTRA_ARGS=()
 
 usage() {
@@ -46,6 +48,8 @@ Options:
   --request-valid-for DUR      FLEX_START queue wait per zone (90s..7200s, default: 90s)
   --boot-disk-size SIZE        Boot disk size (default: 200GB)
   --bootstrap                  Immediately run bootstrap.sh on the provisioned VM
+  --managed-renew              Attach managed_renew=true label for oa-conf-gpu-renew controller
+  --cleanup-on-failure         Delete the provisioned VM if SSH or bootstrap fails
   --dry-run                    Print gcloud commands without provisioning
   -h, --help                   Show this help
 EOF
@@ -65,6 +69,8 @@ while [[ $# -gt 0 ]]; do
     --request-valid-for)  REQUEST_VALID_FOR="$2"; shift 2 ;;
     --boot-disk-size)     BOOT_DISK_SIZE="$2"; shift 2 ;;
     --bootstrap)          RUN_BOOTSTRAP="1"; shift ;;
+    --managed-renew)      MANAGED_RENEW="1"; shift ;;
+    --cleanup-on-failure) CLEANUP_ON_FAILURE="1"; shift ;;
     --dry-run)            DRY_RUN="1"; shift ;;
     -h|--help)            usage; exit 0 ;;
     --)                   shift; BOOTSTRAP_EXTRA_ARGS=("$@"); break ;;
@@ -138,6 +144,11 @@ for entry in "${CANDIDATES[@]}"; do
     boot_disk_type="hyperdisk-balanced"
   fi
 
+  labels="purpose=confidential-inference,owner=openagents,profile=${cand_profile},engine=${ENGINE}"
+  if [[ "$MANAGED_RENEW" == "1" ]]; then
+    labels="${labels},managed_renew=true"
+  fi
+
   cmd=(
     gcloud beta compute instances create "$INSTANCE_NAME"
     --project="$PROJECT"
@@ -155,7 +166,7 @@ for entry in "${CANDIDATES[@]}"; do
     --image-project="$IMAGE_PROJECT"
     --shielded-secure-boot
     --scopes=cloud-platform
-    --labels="purpose=confidential-inference,owner=openagents,profile=${cand_profile},engine=${ENGINE}"
+    --labels="$labels"
   )
 
   if [[ -n "$NETWORK_TAGS" && "$NETWORK_TAGS" != "none" ]]; then
@@ -218,6 +229,10 @@ done
 
 if [[ "$ssh_ok" != "1" ]]; then
   echo "WARNING: Instance is RUNNING in ${WINNING_ZONE} but SSH did not respond within 5 attempts." >&2
+  if [[ "$CLEANUP_ON_FAILURE" == "1" ]]; then
+    echo "[provision] --cleanup-on-failure set; deleting failed instance ${INSTANCE_NAME} (${WINNING_ZONE})..." >&2
+    gcloud compute instances delete "$INSTANCE_NAME" --project="$PROJECT" --zone="$WINNING_ZONE" --quiet || true
+  fi
   exit 1
 fi
 
@@ -237,5 +252,12 @@ if [[ "$RUN_BOOTSTRAP" == "1" ]]; then
   if [[ "${#BOOTSTRAP_EXTRA_ARGS[@]}" -gt 0 ]]; then
     bootstrap_cmd+=("${BOOTSTRAP_EXTRA_ARGS[@]}")
   fi
-  exec "${bootstrap_cmd[@]}"
+  if ! "${bootstrap_cmd[@]}"; then
+    echo "ERROR: bootstrap.sh failed on ${INSTANCE_NAME} (${WINNING_ZONE})." >&2
+    if [[ "$CLEANUP_ON_FAILURE" == "1" ]]; then
+      echo "[provision] --cleanup-on-failure set; deleting unbootstrapped instance ${INSTANCE_NAME} (${WINNING_ZONE})..." >&2
+      gcloud compute instances delete "$INSTANCE_NAME" --project="$PROJECT" --zone="$WINNING_ZONE" --quiet || true
+    fi
+    exit 1
+  fi
 fi

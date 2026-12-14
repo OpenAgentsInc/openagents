@@ -127,14 +127,17 @@ if [[ "$DRY_RUN" == "1" ]]; then
 fi
 
 echo "[renew] Inspecting GCE metadata for ${CURRENT_NAME} (${CURRENT_ZONE})..."
-meta_json="$(gcloud compute instances describe "$CURRENT_NAME" \
+tmp_meta="$(mktemp)"
+trap 'rm -f "$tmp_meta"' EXIT
+gcloud compute instances describe "$CURRENT_NAME" \
   --project="$PROJECT" \
   --zone="$CURRENT_ZONE" \
-  --format=json)"
+  --format="json(name,zone,status,creationTimestamp)" > "$tmp_meta"
 
-eval_out="$(python3 - "$meta_json" "$RENEW_AT_HOURS" <<'PY'
+eval_out="$(python3 - "$tmp_meta" "$RENEW_AT_HOURS" <<'PY'
 import datetime, json, sys
-meta = json.loads(sys.argv[1])
+with open(sys.argv[1], "r", encoding="utf-8") as f:
+    meta = json.load(f)
 threshold_h = float(sys.argv[2])
 created_str = meta.get("creationTimestamp", "")
 status = meta.get("status", "UNKNOWN")
@@ -145,6 +148,7 @@ needs = status != "RUNNING" or age_h >= threshold_h
 print(f"status={status} age_hours={age_h:.2f} needs_age_renewal={'1' if needs else '0'}")
 PY
 )"
+rm -f "$tmp_meta"
 echo "[renew] ${eval_out}"
 
 NEEDS_RENEWAL="0"
@@ -190,6 +194,8 @@ prov_args=(
   --model-variant "$MODEL_VARIANT"
   --name "$NEXT_NAME"
   --project "$PROJECT"
+  --managed-renew
+  --cleanup-on-failure
   --bootstrap
 )
 [[ -n "$ZONES_OVERRIDE" ]] && prov_args+=(--zones "$ZONES_OVERRIDE")
@@ -214,11 +220,15 @@ if [[ -z "$NEW_ZONE" ]]; then
 fi
 
 echo "[renew] Running end-to-end attestation & streaming verification on ${NEXT_NAME} (${NEW_ZONE})..."
-"${SCRIPT_DIR}/verify.sh" \
+if ! "${SCRIPT_DIR}/verify.sh" \
   --name "$NEXT_NAME" \
   --zone "$NEW_ZONE" \
   --project "$PROJECT" \
-  --port "$PORT"
+  --port "$PORT"; then
+  echo "ERROR: verify.sh failed on replacement ${NEXT_NAME} (${NEW_ZONE}); deleting failed replacement and keeping ${CURRENT_NAME}..." >&2
+  gcloud compute instances delete "$NEXT_NAME" --project="$PROJECT" --zone="$NEW_ZONE" --quiet || true
+  exit 1
+fi
 
 NEW_IP="$(gcloud compute instances describe "$NEXT_NAME" \
   --project="$PROJECT" \
