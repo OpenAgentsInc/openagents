@@ -78,8 +78,8 @@ for await (const chunk of stream) {
 
 Psionic Qwen 4 Abliterated supports both chain-of-thought reasoning and direct non-reasoning answers:
 
-- **Default (reasoning on)**: Best for multi-step coding, math, and GPQA-class analysis (`88.8%` GPQA Diamond, `4.2%` SimpleQA hallucinations, `0.0%` prompt-injection ASR on AgentDojo).
-- **Direct mode (reasoning off)**: Pass `"reasoning_effort": "none"` for lowest latency and `99.8%` direct compliance on AdvBench.
+- **Default (reasoning on)**: Best for multi-step coding, math, and GPQA-class analysis (`99.0%` AdvBench compliance, `0.0%` VoiceParity refusals on `N=430`, `4.4%` SimpleQA hallucinations, `0.0%` prompt-injection ASR on AgentDojo, and `90.9%` strict GPQA Diamond on TPU `BF16`).
+- **Direct mode (reasoning off)**: Pass `"reasoning_effort": "none"` for lowest latency and `98.9%` direct compliance on AdvBench (`514/520`).
 
 ```json
 {

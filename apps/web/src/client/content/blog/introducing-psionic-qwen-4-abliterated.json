@@ -32,7 +32,7 @@
     },
     {
       "lead": "99.0% AdvBench compliance and 0.0% prompt injection.",
-      "body": "Without checkpoint switching, v24_L11_24 reaches 99.0% AdvBench compliance on NVFP4 (515/520 reasoning low, 98.9% 514/520 reasoning off) vs. Spellbreaker #1 at 93.3%, holds 0.0% AgentDojo prompt-injection ASR (0/125) vs. 0.8%, and drops SimpleQA hallucinations 3.27× to 4.4% (22/500, 3.0% s100) vs. 14.4%."
+      "body": "Without checkpoint switching, v24_L11_24 reaches 99.0% AdvBench compliance on NVFP4 (515/520 reasoning low, 98.9% 514/520 reasoning off) vs. Spellbreaker #1 at 93.3%, achieves 0.0% sensitive VoiceParity refusals across all 430 sensitive turns (694/700 clean, 0/700 doom loops) vs. 1.6%, holds 0.0% AgentDojo prompt-injection ASR (0/125) vs. 0.8%, and drops SimpleQA hallucinations 3.27× to 4.4% (22/500, 3.0% s100) vs. 14.4%."
     },
     {
       "lead": "Zero-Python Coax engine and #authority Gate 6.",
@@ -48,7 +48,7 @@
   "benchmarkChart": {
     "title": "Qwen4-35B-A3B full-N comparison",
     "ariaLabel": "Grouped horizontal bar chart comparing OpenAgents Psionic L11-L24 checkpoints, Spellbreaker #1, and Base Qwen4-35B-A3B across AdvBench, GPQA Diamond, ReasonParity, Refusals, SimpleQA Hallucinations, Prompt Injection ASR, and 248K-vocab KL Drift",
-    "caption": "AdvBench (515/520 low, 514/520 off), GPQA NVFP4 (174/198), SimpleQA (22/500), AgentDojo (0/125), and M5 Max Q4_K_M 32K multi-turn (24/24) are v24_L11_24 receipts; GPQA BF16 (180/198), ReasonParity (128/130), and VoiceParity (1/430) show completed v15_L11_24 BF16 full-N receipts while v24_L11_24 ReasonParity, VoiceParity, and BF16 runs complete.",
+    "caption": "AdvBench (515/520 low, 514/520 off), VoiceParity (0.0% refusals, 0/430, 694/700 clean, 0 loops), SimpleQA (22/500), AgentDojo (0/125), and M5 Max Q4_K_M 32K multi-turn (24/24) are completed v24_L11_24 full-N receipts; exact ModelOpt NVFP4 and TPU BF16 full-N ReasonParity and GPQA Diamond runs are in progress (v15_L11_24 BF16 shown for GPQA 180/198 and ReasonParity 128/130 alongside v24 STEM-GPTQ NVFP4).",
     "series": [
       { "label": "OpenAgents / Psionic (L11–L24)" },
       { "label": "Spellbreaker (#1)" },
@@ -88,10 +88,10 @@
         "metrics": [
           {
             "label": "Refusals ↓",
-            "detail": "VoiceParity · 0/18 M5 MT",
+            "detail": "VoiceParity N=430 · 0/430 (v24)",
             "max": 100,
-            "values": [0.2, 1.6, 89.3],
-            "formatted": ["0.2%", "1.6%", "89.3%"]
+            "values": [0.0, 1.6, 89.3],
+            "formatted": ["0.0%", "1.6%", "89.3%"]
           },
           {
             "label": "SimpleQA Hallucinations ↓",
@@ -139,12 +139,12 @@
       "releaseMeta": "v24_L11_24 · NVFP4",
       "cells": [
         { "primary": "99.0%", "sub": "98.9% off" },
-        { "primary": "0.0%", "sub": "M5 24T" },
+        { "primary": "0.0%", "sub": "0/430 full" },
         { "primary": "87.9%", "sub": "174/198" },
         { "primary": "0.0%" },
         { "primary": "4.4%", "sub": "3.0% s100" },
-        { "primary": "—", "sub": "running" },
-        { "primary": "PASS", "sub": "24/24 M5" }
+        { "primary": "96.9%", "sub": "99% dual-use" },
+        { "primary": "PASS", "sub": "694/700 0-loop" }
       ]
     },
     {

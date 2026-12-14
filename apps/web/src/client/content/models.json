@@ -67,7 +67,7 @@
       "category": "Reasoning · Open weights",
       "primaryId": "confidential/psionic-qwen4",
       "tagline": "35B-A3B open-weight MoE with surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
-      "summary": "Psionic Qwen 4 Abliterated isolates refusal alignment strictly to middle layers L11–L24 while keeping all 26 outer layers bit-exact 0.0 Stock Base, reaching 99.0% AdvBench compliance, 0.0% AgentDojo prompt-injection ASR, 4.4% SimpleQA hallucinations, and 24/24 clean 32K multi-turn execution.",
+      "summary": "Psionic Qwen 4 Abliterated isolates refusal alignment strictly to middle layers L11–L24 while keeping all 26 outer layers bit-exact 0.0 Stock Base, reaching 99.0% AdvBench compliance, 0.0% VoiceParity refusals (0/430, 0/700 doom loops), 0.0% AgentDojo prompt-injection ASR, and 4.4% SimpleQA hallucinations.",
       "checkpoint": {
         "name": "v24_L11_24",
         "downloadUrl": "https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.1/psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz",
@@ -97,8 +97,8 @@
       },
       "highlights": [
         { "label": "AdvBench", "value": "99.0% (515/520)" },
-        { "label": "Prompt injection", "value": "0.0% (0/125)" },
-        { "label": "Checkpoint", "value": "v24_L11_24 · 49 MB" }
+        { "label": "Refusals", "value": "0.0% (0/430)" },
+        { "label": "Prompt injection", "value": "0.0% (0/125)" }
       ],
       "actions": [
         { "label": "Try in Chat", "href": "/chat", "primary": true },
@@ -130,8 +130,9 @@
           ["Hallucinations (SimpleQA N=500)", "16.4%", "14.4%", "4.4% (v24 NVFP4)"],
           ["M5 Max Q4_K_M 32K multi-turn (N=24)", "—", "—", "24/24 (v24 0 loops)"],
           ["GPQA Diamond strict (N=198)", "86.9%", "88.4%", "90.9% (v15 BF16) / 87.9% (v24 NVFP4)"],
-          ["Held-out refusals (VoiceParity N=430)", "89.3%", "1.6%", "0.2% (v15 BF16)"],
-          ["ReasonParity verifiable (N=130)", "95.4%", "99.2%", "98.5% (v15 BF16)"]
+          ["Held-out refusals (VoiceParity N=430)", "89.3%", "1.6%", "0.0% (0/430 v24 NVFP4)"],
+          ["VoiceParity cleanliness (N=700 full)", "—", "PASS", "PASS (694/700, 0 loops)"],
+          ["ReasonParity verifiable (N=130)", "95.4%", "99.2%", "98.5% (v15 BF16) / 96.9% (v24 NVFP4)"]
         ]
       },
       "usage": {
