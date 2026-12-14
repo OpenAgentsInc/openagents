@@ -439,7 +439,7 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
               label: "Active Mac",
               platform: "darwin",
               online: true,
-              lastSeenMs: nowMs - 2_000,
+              lastSeenMs: nowMs - 48_000,
               capabilities: []
             }
           },

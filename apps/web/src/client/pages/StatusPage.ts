@@ -615,12 +615,14 @@ export const StatusPage = Html.component({
             ),
 
             // Hero Visualization Stage (3D / Vector / List) + Layer-1 Inspector
-            snap !== null
-              ? h.section
-                  .class("oa-status-stage-section")
-                  .attrs({ "data-testid": "status-stage" })
-                  .children(
-                    h.div.class("oa-status-stage-layout").children(
+            // Always reserve full stage height while loading so below-the-fold sections
+            // (Throughput, Network usage, Devices) never jump when the snapshot arrives.
+            h.section
+              .class("oa-status-stage-section")
+              .attrs({ "data-testid": "status-stage" })
+              .children(
+                snap !== null
+                  ? h.div.class("oa-status-stage-layout").children(
                       h.div.class("oa-status-stage-surface").children(
                         model.viewMode === "3d"
                           ? h.div.class("oa-status-3d-wrap").children(
@@ -808,8 +810,19 @@ export const StatusPage = Html.component({
                             )
                         : null
                     )
-                  )
-              : null,
+                  : h.div.class("oa-status-stage-layout").children(
+                      h.div
+                        .class("oa-status-stage-surface oa-status-stage-loading")
+                        .attrs({
+                          "data-testid": "status-stage-loading",
+                          "aria-label": "Loading network topology"
+                        })
+                        .children(
+                          RingGlyph(h, { state: "working", size: 16, decorative: true }),
+                          h.span.class("oa-status-ink-muted").children("Loading topology")
+                        )
+                    )
+              ),
 
             // Section 2: Tokens/sec Across API & Products
             snap !== null
@@ -899,7 +912,26 @@ export const StatusPage = Html.component({
                       )
                     )
                   )
-              : null,
+              : h.section
+                  .class("oa-status-grid-two oa-status-grid-two-loading")
+                  .attrs({
+                    "data-testid": "status-throughput-loading",
+                    "aria-hidden": "true"
+                  })
+                  .children(
+                    h.div.class("oa-status-col").children(
+                      h.div.class("oa-status-section-head").children(
+                        h.h2.class("oa-status-heading").children("Throughput")
+                      ),
+                      h.div.class("oa-status-block-skeleton")
+                    ),
+                    h.div.class("oa-status-col").children(
+                      h.div.class("oa-status-section-head").children(
+                        h.h2.class("oa-status-heading").children("API and products")
+                      ),
+                      h.div.class("oa-status-block-skeleton")
+                    )
+                  ),
 
             // Section 2b: Network-Wide Usage Over Time (24h / 7d / 30d / 90d, live reactive)
             h.section

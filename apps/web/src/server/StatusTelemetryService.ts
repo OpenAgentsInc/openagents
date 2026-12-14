@@ -1140,7 +1140,10 @@ export const StatusTelemetryServiceLive = Layer.effect(
         }
 
         const degradedSources: Array<string> = []
-        let oldestHeartbeatMs = nowMs
+        let oldestCloudHeartbeatMs = nowMs
+        let hasOnlineCloudSource = false
+        let oldestLocalHeartbeatMs = nowMs
+        let hasOnlineLocalSource = false
 
         const convex: ConvexAdminClientApi | null =
           convexOpt._tag === "Some" && convexOpt.value.url.trim().length > 0 ? convexOpt.value : null
@@ -1246,7 +1249,10 @@ export const StatusTelemetryServiceLive = Layer.effect(
               : null
           const tokPerSec = isOnline && typeof tel.inferTokPerSec === "number" ? tel.inferTokPerSec : 0
           plane0LocalTps += tokPerSec
-          if (isOnline && host.lastSeenMs < oldestHeartbeatMs) oldestHeartbeatMs = host.lastSeenMs
+          if (isOnline) {
+            hasOnlineLocalSource = true
+            if (host.lastSeenMs < oldestLocalHeartbeatMs) oldestLocalHeartbeatMs = host.lastSeenMs
+          }
 
           devices.push(
             sanitizeStatusNodeForPublic({
@@ -1407,8 +1413,11 @@ export const StatusTelemetryServiceLive = Layer.effect(
           const metricsState = envBackendMetricsById.get(row.backendId)
           const effectiveHeartbeatMs = Math.max(row.checkedAtMs, metricsState?.scrapedAtMs ?? 0)
           const isOnline = fresh && row.healthy
-          if (isOnline && effectiveHeartbeatMs < oldestHeartbeatMs) {
-            oldestHeartbeatMs = effectiveHeartbeatMs
+          if (isOnline) {
+            hasOnlineCloudSource = true
+            if (effectiveHeartbeatMs < oldestCloudHeartbeatMs) {
+              oldestCloudHeartbeatMs = effectiveHeartbeatMs
+            }
           }
           const recentDeltas = metricsState
             ? metricsState.deltas.filter((d) => nowMs - d.atMs <= 10_000)
@@ -1467,8 +1476,11 @@ export const StatusTelemetryServiceLive = Layer.effect(
         for (const pylon of swarmPylonRows) {
           plane3Ord += 1
           const isOnline = pylon.healthy && pylon.expiresAtMs > nowMs
-          if (isOnline && pylon.updatedAtMs < oldestHeartbeatMs) {
-            oldestHeartbeatMs = pylon.updatedAtMs
+          if (isOnline) {
+            hasOnlineCloudSource = true
+            if (pylon.updatedAtMs < oldestCloudHeartbeatMs) {
+              oldestCloudHeartbeatMs = pylon.updatedAtMs
+            }
           }
           const prefill = pylon.prefillTps ?? 0
 
@@ -1554,11 +1566,17 @@ export const StatusTelemetryServiceLive = Layer.effect(
           (d) => d.pressure === "under_provisioned"
         ).length
         const devicesDegraded = onlineDevices.filter((d) => d.pressure === "degraded").length
-        const oldestSourceAgeMs =
-          onlineDevices.length > 0 ? Math.max(0, nowMs - oldestHeartbeatMs) : 0
+        const oldestSourceAgeMs = hasOnlineCloudSource
+          ? Math.max(0, nowMs - oldestCloudHeartbeatMs)
+          : hasOnlineLocalSource
+            ? Math.max(0, nowMs - oldestLocalHeartbeatMs)
+            : 0
+        const staleThresholdMs = hasOnlineCloudSource
+          ? STATUS_THRESHOLDS.GLOBAL_DATA_STALE_MS
+          : STATUS_THRESHOLDS.DESKTOP_HOST_STALE_MS
         const stale =
           degradedSources.length > 0 ||
-          (onlineDevices.length > 0 && oldestSourceAgeMs > STATUS_THRESHOLDS.GLOBAL_DATA_STALE_MS)
+          ((hasOnlineCloudSource || hasOnlineLocalSource) && oldestSourceAgeMs > staleThresholdMs)
 
         const { posture, headline } = computeNetworkPosture({
           stale,

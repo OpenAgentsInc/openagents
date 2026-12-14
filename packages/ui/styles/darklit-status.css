@@ -85,7 +85,22 @@
   border-radius: 12px;
   background: var(--oa-void);
   overflow: hidden;
-  min-height: 460px;
+  min-height: 564px;
+}
+
+.oa-status-stage-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 564px;
+}
+
+.oa-status-block-skeleton {
+  min-height: 224px;
+  border-radius: 12px;
+  border: 1px solid var(--oa-hairline-subtle);
+  background: var(--oa-surface-0);
 }
 
 .oa-status-3d-wrap {
@@ -145,7 +160,7 @@
 
 .oa-status-vector-wrap {
   padding: 12px;
-  min-height: 460px;
+  min-height: 564px;
   display: flex;
   align-items: center;
   justify-content: center;
