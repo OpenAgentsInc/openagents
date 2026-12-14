@@ -191,3 +191,86 @@ export const partitionRecentChats = <
     nextLoadCount
   }
 }
+
+export interface SidebarFilterableConversation {
+  readonly id: string
+  readonly title?: string | undefined
+  readonly projectId?: string | null | undefined
+  readonly branchName?: string | null | undefined
+  readonly sourceDevice?: string | undefined
+  readonly pinned?: boolean | undefined
+  readonly archived?: boolean | undefined
+  readonly running?: boolean | undefined
+  readonly activeTurnId?: string | null | undefined
+  readonly updatedAtMs?: number | undefined
+  readonly updatedMs?: number | undefined
+}
+
+const isRoutineSourceDevice = (sourceDevice: string | undefined): boolean =>
+  sourceDevice === "routine" || sourceDevice === "project-routine"
+
+/**
+ * Keeps the human chat sidebar free of automated routine/cron spam:
+ * - Excludes archived conversations.
+ * - Hides `sourceDevice === "routine"` conversations unless active, pinned, or actively running.
+ * - Collapses duplicate `oa/`-branch recurring runs sharing `(projectId, title, branchName)` down
+ *   to at most the single most recent run (always preserving active, pinned, or running chats).
+ */
+export const filterSidebarConversations = <T extends SidebarFilterableConversation>(
+  items: ReadonlyArray<T>,
+  opts?: { readonly activeId?: string | null | undefined }
+): ReadonlyArray<T> => {
+  const activeId = opts?.activeId ?? null
+  const nonArchived = items.filter((item) => item.archived !== true)
+
+  const dupGroupCounts = new Map<string, number>()
+  const groupKeyFor = (item: T): string | null => {
+    const projectId = item.projectId?.trim() ?? ""
+    const branch = item.branchName?.trim() ?? ""
+    const title = item.title?.trim() ?? ""
+    if (projectId.length === 0 || title.length === 0 || !branch.startsWith("oa/")) return null
+    return `${projectId}\0${title}\0${branch}`
+  }
+
+  for (const item of nonArchived) {
+    const key = groupKeyFor(item)
+    if (key !== null) {
+      dupGroupCounts.set(key, (dupGroupCounts.get(key) ?? 0) + 1)
+    }
+  }
+
+  const newestByGroup = new Map<string, { readonly id: string; readonly updatedMs: number }>()
+  for (const item of nonArchived) {
+    const key = groupKeyFor(item)
+    if (key === null || (dupGroupCounts.get(key) ?? 0) < 2) continue
+    const updatedMs = item.updatedAtMs ?? item.updatedMs ?? 0
+    const prev = newestByGroup.get(key)
+    if (prev === undefined || updatedMs > prev.updatedMs) {
+      newestByGroup.set(key, { id: item.id, updatedMs })
+    }
+  }
+
+  const out: Array<T> = []
+  for (const item of nonArchived) {
+    const isActive = activeId !== null && activeId.length > 0 && item.id === activeId
+    const isPinned = item.pinned === true
+    const isRunning =
+      item.running === true ||
+      (item.activeTurnId !== undefined && item.activeTurnId !== null && item.activeTurnId.length > 0)
+    const keepAlways = isActive || isPinned || isRunning
+
+    if (isRoutineSourceDevice(item.sourceDevice) && !keepAlways) {
+      continue
+    }
+
+    const key = groupKeyFor(item)
+    if (key !== null && (dupGroupCounts.get(key) ?? 0) >= 2 && !keepAlways) {
+      if (newestByGroup.get(key)?.id !== item.id) {
+        continue
+      }
+    }
+
+    out.push(item)
+  }
+  return out
+}

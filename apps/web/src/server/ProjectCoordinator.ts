@@ -434,7 +434,8 @@ export class ProjectCoordinator extends Context.Service<
       accountId: string,
       projectId: string,
       req: SpawnProjectThreadRequest,
-      ctx?: SessionContext | undefined
+      ctx?: SessionContext | undefined,
+      sourceDevice: string = "web"
     ): Effect.Effect<ProjectThreadSummary, ProjectCoordinatorError> =>
       Effect.gen(function*() {
         const bundle = yield* workspaceStore
@@ -587,7 +588,7 @@ export class ProjectCoordinator extends Context.Service<
         yield* eventStore
           .ensureConversation(accountId, spawned.conversationId, {
             title: spawned.title,
-            sourceDevice: "web",
+            sourceDevice,
             projectId: project.id,
             ...(coordId ? { parentSessionId: coordId } : {}),
             ...(project.teamId ? { teamId: project.teamId } : {}),
@@ -826,6 +827,23 @@ export class ProjectCoordinator extends Context.Service<
             projectId,
             routineId: routine.id
           })
+          // Archive prior non-working runs of this same routine so recurring schedules
+          // never flood the user's conversation list with dozens of duplicate threads.
+          const priorRoutineThreads = bundle.threads.filter(
+            (t) =>
+              t.title === routine.name &&
+              t.triageState !== "working" &&
+              t.conversationId !== routine.lastSpawnedConversationId
+          )
+          const archiveNowMs = Date.now()
+          for (const prior of priorRoutineThreads) {
+            yield* eventStore
+              .updateConversationMeta(accountId, prior.conversationId, {
+                archived: true,
+                archivedAtMs: archiveNowMs
+              })
+              .pipe(Effect.ignore)
+          }
           const thread = yield* spawnAndStartThreadImpl(
             accountId,
             projectId,
@@ -835,7 +853,8 @@ export class ProjectCoordinator extends Context.Service<
               autoStart: !bundle.project.paused,
               goalSpec: routineGoalSpec
             },
-            ctx
+            ctx,
+            "routine"
           )
           yield* workspaceStore
             .recordRoutineRun(accountId, projectId, routineId, {

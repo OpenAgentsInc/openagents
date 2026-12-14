@@ -58,6 +58,7 @@ import {
   ResetCloudSyncCommand,
   UpdateConversationMetaCommand
 } from "./commands/SessionCommands.ts"
+import { filterSidebarConversations } from "@openagentsinc/shared/workspace-flags.ts"
 import {
   formatSidebarRelativeAge,
   renderSidebarThreadList,
@@ -2007,9 +2008,10 @@ export const App = AppSpec.make({
       AsyncResult.isSuccess(mentionConvsRes) && Array.isArray(mentionConvsRes.value?.conversations)
         ? mentionConvsRes.value.conversations
         : []
-    const inboxThreads: Array<LiveInboxThreadItem<AppMessage>> = rawInboxConversations
-      .filter((conv) => !conv.archived)
-      .map((conv) => {
+    const inboxThreads: Array<LiveInboxThreadItem<AppMessage>> = filterSidebarConversations(
+      rawInboxConversations,
+      { activeId: model.sessionId }
+    ).map((conv) => {
         const isCurrent = conv.id === model.sessionId
         const isSnoozed = conv.snoozedUntilMs !== undefined && conv.snoozedUntilMs > nowMs
         const isSettled = conv.settledAtMs !== undefined

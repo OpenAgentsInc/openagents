@@ -13,6 +13,7 @@ import {
 import { AppUpdateState } from "@openagentsinc/shared/app-update.ts"
 import { UsageSummary } from "@openagentsinc/shared/usage.ts"
 import {
+  filterSidebarConversations,
   OLDER_CHATS_PAGE_SIZE,
   partitionRecentChats
 } from "@openagentsinc/shared/workspace-flags.ts"
@@ -617,8 +618,9 @@ export const Sidebar = Html.component({
       }
     }
 
-    const pinnedConvs = filtered.filter((c) => c.pinned)
-    const unpinnedConvs = filtered.filter((c) => !c.pinned)
+    const visibleConvs = filterSidebarConversations(filtered, { activeId })
+    const pinnedConvs = visibleConvs.filter((c) => c.pinned)
+    const unpinnedConvs = visibleConvs.filter((c) => !c.pinned)
 
     const activeProjectIdSet = new Set(projects.map((p) => p.id))
     const expandedSet = new Set(model.expandedProjectIds)

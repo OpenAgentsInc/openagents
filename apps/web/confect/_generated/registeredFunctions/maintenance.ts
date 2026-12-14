@@ -14,4 +14,5 @@ export default {
 ["cleanupEmptyDraftConversations"]: RegisteredConvexFunction.register({ ...definitions["cleanupEmptyDraftConversations"], handler: forward(definitions["cleanupEmptyDraftConversations"].handler) }),
 ["cleanupExpiredWebhookState"]: RegisteredConvexFunction.register({ ...definitions["cleanupExpiredWebhookState"], handler: forward(definitions["cleanupExpiredWebhookState"].handler) }),
 ["cleanupExpiredMcpCredentials"]: RegisteredConvexFunction.register({ ...definitions["cleanupExpiredMcpCredentials"], handler: forward(definitions["cleanupExpiredMcpCredentials"].handler) }),
+["cleanupDuplicateRoutineConversations"]: RegisteredConvexFunction.register({ ...definitions["cleanupDuplicateRoutineConversations"], handler: forward(definitions["cleanupDuplicateRoutineConversations"].handler) }),
 } as RegisteredFunctions.RegisteredFunctionsForGroupSpec<typeof import("../../maintenance.spec")["default"]>;

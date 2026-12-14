@@ -1,5 +1,6 @@
 import registeredFunctions from "../confect/_generated/registeredFunctions/maintenance";
 
+export const cleanupDuplicateRoutineConversations = registeredFunctions.cleanupDuplicateRoutineConversations;
 export const cleanupEmptyDraftConversations = registeredFunctions.cleanupEmptyDraftConversations;
 export const cleanupExpiredMcpCredentials = registeredFunctions.cleanupExpiredMcpCredentials;
 export const cleanupExpiredSyncOperations = registeredFunctions.cleanupExpiredSyncOperations;

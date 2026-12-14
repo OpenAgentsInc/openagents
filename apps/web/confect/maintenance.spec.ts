@@ -112,4 +112,13 @@ export default GroupSpec.make()
       }),
       returns: () => CleanupBatchResultSchema,
     }),
+  )
+  .addFunction(
+    FunctionSpec.internalMutation({
+      name: "cleanupDuplicateRoutineConversations",
+      args: () => ({
+        dryRun: Schema.optional(Schema.Boolean),
+      }),
+      returns: () => CleanupBatchResultSchema,
+    }),
   );

@@ -991,6 +991,73 @@ const cleanupExpiredMcpCredentials = FunctionImpl.make(
     }),
 );
 
+/**
+ * Safely archives duplicate recurring routine-run conversations (keeping only
+ * the single newest unarchived run per `(accountId, projectId, title, branchName)`
+ * where `branchName` starts with `oa/` and there are >= 2 unarchived runs, or
+ * older `sourceDevice === "routine"` runs). Never touches pinned or actively
+ * running conversations.
+ */
+const cleanupDuplicateRoutineConversations = FunctionImpl.make(
+  schema,
+  maintenanceSpec,
+  "cleanupDuplicateRoutineConversations",
+  ({ dryRun }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const writer = yield* DatabaseWriter;
+      const isDryRun = dryRun === true;
+      const now = Date.now();
+
+      const allConvs = yield* reader
+        .table("conversations")
+        .index("by_creation_time")
+        .collect()
+        .pipe(Effect.orDie);
+
+      const groups = new Map<string, Array<(typeof allConvs)[number]>>();
+      for (const conv of allConvs) {
+        if (conv.archived === true) continue;
+        const projectId = conv.projectId?.trim() ?? "";
+        const branch = conv.branchName?.trim() ?? "";
+        const title = conv.title.trim();
+        const isRoutineTag =
+          conv.sourceDevice === "routine" || conv.sourceDevice === "project-routine";
+        if (!isRoutineTag && (projectId.length === 0 || title.length === 0 || !branch.startsWith("oa/"))) {
+          continue;
+        }
+        const key = `${conv.accountId}\0${projectId}\0${title}\0${branch}`;
+        const list = groups.get(key) ?? [];
+        list.push(conv);
+        groups.set(key, list);
+      }
+
+      let archivedCount = 0;
+      for (const list of groups.values()) {
+        if (list.length < 2) continue;
+        list.sort((a, b) => b.updatedMs - a.updatedMs);
+        // Keep index 0 (newest); archive all older unpinned, non-running duplicates.
+        for (const conv of list.slice(1)) {
+          if (conv.pinned === true) continue;
+          if (conv.activeTurnId && conv.activeTurnId.trim().length > 0) continue;
+          if (!isDryRun) {
+            yield* writer
+              .table("conversations")
+              .patch(conv._id, {
+                archived: true,
+                archivedAtMs: now,
+                updatedMs: now,
+              })
+              .pipe(Effect.orDie);
+          }
+          archivedCount += 1;
+        }
+      }
+
+      return { deletedCount: archivedCount, hasMore: false };
+    }),
+);
+
 export default GroupImpl.make(schema, maintenanceSpec).pipe(
   Layer.provide(cleanupExpiredSyncOperations),
   Layer.provide(cleanupStaleRevokedSessions),
@@ -999,5 +1066,6 @@ export default GroupImpl.make(schema, maintenanceSpec).pipe(
   Layer.provide(cleanupEmptyDraftConversations),
   Layer.provide(cleanupExpiredWebhookState),
   Layer.provide(cleanupExpiredMcpCredentials),
+  Layer.provide(cleanupDuplicateRoutineConversations),
   GroupImpl.finalize,
 );
