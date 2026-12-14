@@ -121,6 +121,7 @@ export const isPrereleaseBypassPath = (pathname: string): boolean => {
   if (
     pathname === "/health" ||
     pathname === "/api/health" ||
+    pathname.startsWith("/update/api/") ||
     pathname.startsWith("/api/webhooks/") ||
     pathname === "/api/stripe/webhook" ||
     pathname === "/api/slack/events"
