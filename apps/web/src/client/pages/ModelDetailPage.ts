@@ -1,7 +1,14 @@
 import { Effect, Schema, Stream } from "effect"
 import { Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
-import { CodeBlock, CopyButton, ExternalLink, Icon, RingGlyph } from "@openagentsinc/ui"
+import {
+  CodeBlock,
+  CopyButton,
+  ExternalLink,
+  Icon,
+  RingGlyph,
+  SegmentedControl
+} from "@openagentsinc/ui"
 import { BlogFigure } from "@openagentsinc/ui/docs"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
 import landerContent from "../content/lander.json" with { type: "json" }
@@ -52,11 +59,21 @@ interface ModelCheckpointMetadata {
   readonly nullspace: string
 }
 
+interface ModelStreamSeedGuide {
+  readonly id: string
+  readonly label: string
+  readonly language: string
+  readonly code: string
+}
+
 const getSwarmMetadata = (entry: ModelEntry): ModelSwarmMetadata | null =>
   "swarm" in entry && entry.swarm !== undefined ? entry.swarm : null
 
 const getCheckpointMetadata = (entry: ModelEntry): ModelCheckpointMetadata | null =>
   "checkpoint" in entry && entry.checkpoint !== undefined ? entry.checkpoint : null
+
+const getStreamAndSeedGuides = (entry: ModelEntry): ReadonlyArray<ModelStreamSeedGuide> =>
+  "streamAndSeed" in entry && Array.isArray(entry.streamAndSeed) ? entry.streamAndSeed : []
 
 export const findModelBySlug = (slug: string): ModelEntry | null => {
   const normalized = slug.trim().toLowerCase()
@@ -183,7 +200,8 @@ const ModelDetailModelSchema = Schema.Struct({
   hydratedSha256: Schema.NullOr(Schema.String),
   liveListed: Schema.NullOr(Schema.Boolean),
   liveSeeders: Schema.NullOr(Schema.Number),
-  liveBtmh: Schema.NullOr(Schema.String)
+  liveBtmh: Schema.NullOr(Schema.String),
+  selectedGuideId: Schema.NullOr(Schema.String)
 })
 
 const ModelDetailMessage = UiSchema.TaggedEnum({
@@ -192,6 +210,9 @@ const ModelDetailMessage = UiSchema.TaggedEnum({
     listed: Schema.NullOr(Schema.Boolean),
     seeders: Schema.NullOr(Schema.Number),
     btmh: Schema.NullOr(Schema.String)
+  },
+  SelectedGuide: {
+    guideId: Schema.String
   }
 })
 
@@ -218,7 +239,8 @@ export const ModelDetailPage = Html.component({
     hydratedSha256: null,
     liveListed: null,
     liveSeeders: null,
-    liveBtmh: null
+    liveBtmh: null,
+    selectedGuideId: null
   }),
   subscriptions: ({ model, props }) => {
     if (typeof window === "undefined") return []
@@ -248,6 +270,10 @@ export const ModelDetailPage = Html.component({
         liveListed: listed,
         liveSeeders: seeders,
         liveBtmh: btmh
+      }),
+    SelectedGuide: ($, { guideId }) =>
+      $.evolve({
+        selectedGuideId: guideId
       })
   },
   view: (h, model) => {
@@ -305,6 +331,11 @@ export const ModelDetailPage = Html.component({
     const checkpoint = getCheckpointMetadata(entry)
     const isPq4a = entry.slug === "pq4a"
     const swarm = getSwarmMetadata(entry)
+    const streamAndSeedGuides = getStreamAndSeedGuides(entry)
+    const activeGuide =
+      streamAndSeedGuides.find((g) => g.id === model.selectedGuideId) ??
+      streamAndSeedGuides[0] ??
+      null
     const resolvedBtmh =
       swarm !== null && model.hydratedSha256 === swarm.sha256 && model.liveBtmh !== null
         ? model.liveBtmh
@@ -737,6 +768,41 @@ export const ModelDetailPage = Html.component({
                         })
                         .children(modelsContent.ui.downloadDesktopLabel)
                     )
+                  )
+              : null,
+            activeGuide !== null
+              ? h.section
+                  .class("oa-models-section")
+                  .attrs({
+                    id: "stream-and-seed",
+                    "data-testid": "model-stream-seed-section"
+                  })
+                  .children(
+                    h.div.class("flex flex-wrap items-center justify-between gap-3 mb-5").children(
+                      h.h2
+                        .class("oa-models-section-heading m-0")
+                        .children(modelsContent.ui.streamAndSeedHeading),
+                      SegmentedControl(h, {
+                        key: `model-stream-seed-tabs-${entry.slug}`,
+                        value: activeGuide.id,
+                        ariaLabel: modelsContent.ui.streamAndSeedHeading,
+                        size: "sm",
+                        pill: true,
+                        testId: "model-stream-seed-tabs",
+                        options: streamAndSeedGuides.map((g) => ({
+                          value: g.id,
+                          label: g.label
+                        })),
+                        onChange: (value) =>
+                          ModelDetailMessage.SelectedGuide({ guideId: value })
+                      })
+                    ),
+                    CodeBlock(h, {
+                      code: activeGuide.code,
+                      language: activeGuide.language,
+                      keyPrefix: `model-stream-seed-${entry.slug}-${activeGuide.id}`,
+                      showCopyButton: true
+                    })
                   )
               : null,
             h.section.class("oa-models-section").children(

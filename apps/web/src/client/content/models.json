@@ -14,6 +14,7 @@
     "detailsLabel": "Details",
     "specsHeading": "Specifications",
     "benchmarksHeading": "Benchmarks",
+    "streamAndSeedHeading": "Stream and seed",
     "usageHeading": "Quick usage",
     "variantsHeading": "Deployments and variants",
     "deploymentsHeading": "Deployment modes",
@@ -139,6 +140,32 @@
         "language": "ts",
         "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"confidential/psionic-qwen4\",\n  messages: [\n    { role: \"user\", content: \"Audit this SQL migration for locking hazards.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
       },
+      "streamAndSeed": [
+        {
+          "id": "pirateface",
+          "label": "PirateFace",
+          "language": "bash",
+          "code": "# Fetch & BEP 52 Merkle-verify PQ4A v24_L11_24 from PirateFace + NostrFace trackers\nopenagents-swarm fetch \\\n  --magnet \"magnet:?xt=urn:btih:e85a8f83597430e0506076ca35678d2302d04f1f&xt=urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c&dn=psionic-qwen4-abliterated&tr=udp%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=http%3A%2F%2Ftracker.pirateface.co%3A6969%2Fannounce&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337%2Fannounce\" \\\n  --pieces-root f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215 \\\n  --btmh 83c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c \\\n  --sha256 50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a \\\n  --expected-bytes 90470232 \\\n  --gate safetensors \\\n  --out ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors \\\n  --final\n\n# Seed back zero-copy (O_RDONLY) to the swarm, or click \"Seed LoRA\" in OpenAgents Desktop\nopenagents-swarm seed \\\n  ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors"
+        },
+        {
+          "id": "nostrface",
+          "label": "NostrFace",
+          "language": "bash",
+          "code": "# Discover live signed NIP-35 (kind:2003) listing from wss://relay.nostrface.co\n# Event ID: 6c575f3834f241ab1fae1c84f6fcaf6da129d18b7a71ecdb9ab6d56736786c07\ncurl -sS \"https://openagents.com/api/mesh/pirateface/by-sha256?sha256=50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a\"\n\n# Verify the BIP-340 Schnorr signature with Coax #authority verifier\nopenagents-swarm nostr-inspect \\\n  ~/.openagents/torrents/submissions/OpenAgents_psionic-qwen4-abliterated.kind2003.json --json\n\n# Cross-seed existing local weights with 0-byte symlinks (identical btih/btmh)\nopenagents-swarm cross-seed \\\n  --event ~/.openagents/torrents/submissions/OpenAgents_psionic-qwen4-abliterated.kind2003.json \\\n  --dir ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora --json"
+        },
+        {
+          "id": "huggingface",
+          "label": "Hugging Face",
+          "language": "python",
+          "code": "# hf download OpenAgents/psionic-qwen4-abliterated --local-dir ./pq4a-lora\n# cd ./pq4a-lora && shasum -a 256 -c SHA256SUMS\n# pip install -U transformers peft torch safetensors tiktoken xgrammar\n\nimport torch\nfrom transformers import AutoModelForImageTextToText, AutoTokenizer\nfrom peft import PeftModel\n\nbase_id = \"Qwen/Qwen4-35B-A3B\"\nadapter_id = \"OpenAgents/psionic-qwen4-abliterated\"\n\n# Or zero-extra-deps Jinja compat: AutoTokenizer.from_pretrained(base_id, subfolder=\"tokenizer-compat\")\ntokenizer = AutoTokenizer.from_pretrained(base_id, trust_remote_code=True)\nbase_model = AutoModelForImageTextToText.from_pretrained(\n    base_id,\n    dtype=torch.bfloat16,\n    device_map=\"auto\",\n)\nmodel = PeftModel.from_pretrained(base_model, adapter_id)"
+        },
+        {
+          "id": "stream",
+          "label": "Stream API",
+          "language": "ts",
+          "code": "import OpenAI from \"openai\"\n\n// Hosted Confidential TEE: \"confidential/psionic-qwen4\" · Cloud TPU: \"psionic-qwen4\"\n// Local Psionic: baseURL \"http://127.0.0.1:8080/v1\" after starting:\n//   psionic-qwen4-serve --model ~/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf \\\n//     --lora ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst stream = await client.chat.completions.create({\n  model: \"confidential/psionic-qwen4\",\n  stream: true,\n  messages: [\n    { role: \"user\", content: \"Audit this SQL migration for locking hazards.\" }\n  ]\n})\n\nfor await (const chunk of stream) {\n  process.stdout.write(chunk.choices[0]?.delta?.content ?? \"\")\n}"
+        }
+      ],
       "variants": {
         "columns": ["Variant", "Target", "Memory / Size", "Notes"],
         "rows": [

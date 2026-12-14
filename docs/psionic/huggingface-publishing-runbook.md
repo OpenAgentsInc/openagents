@@ -265,8 +265,8 @@ model = PeftModel.from_pretrained(base_model, adapter_id)
 
 ```sh
 psionic-qwen4-serve \
-  --model-dir ~/.openagents/models/qwen4-35b-a3b \
-  --lora /tmp/pq4a-verify
+  --model ~/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf \
+  --lora /tmp/pq4a-verify/adapter_model.safetensors
 ```
 
 ---

@@ -249,6 +249,32 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
             .expect(Locator.testId("model-bep52-btmh"))
             .toHaveText(/urn:btmh:1220a70bc880/)
 
+          // Stream and seed segmented instructions (PirateFace, NostrFace, Hugging Face, Stream API)
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/openagents-swarm fetch/)
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/openagents-swarm seed/)
+          yield* play.click(Locator.testId("model-stream-seed-tabs-nostrface"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/openagents-swarm nostr-inspect/)
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/openagents-swarm cross-seed/)
+          yield* play.click(Locator.testId("model-stream-seed-tabs-huggingface"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/AutoModelForImageTextToText/)
+          yield* play.click(Locator.testId("model-stream-seed-tabs-stream"))
+          yield* TestHost.settle
+          yield* play
+            .expect(Locator.testId("model-stream-seed-section"))
+            .toHaveText(/stream: true/)
+
           const pageText = play.root.text()
           assert.notMatch(pageText, FORBIDDEN_V1_CRYPTO_RE)
         } finally {
