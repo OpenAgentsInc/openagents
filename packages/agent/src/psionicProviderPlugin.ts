@@ -39,15 +39,19 @@ import {
 } from "./providers/openAiCompatiblePlugin.ts"
 import {
   buildPsionicQwen4WorkspaceContextPayload,
+  buildPsionicSpecContextSnippets,
   createQwen4WorkspaceContextTracker,
   deriveLocalPsionicSessionTitle,
   extractQwen4ToolWorkspaceSnippet,
   forwardPsionicQwen4WorkspaceContext,
   MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
+  normalizeOpenAiPredictionField,
   pushQwen4WorkspaceContext,
   resolvePsionicQwen4ChatCompletionsUrl,
   resolvePsionicQwen4PrefixPrewarmUrl,
   resolvePsionicQwen4WorkspaceContextUrl,
+  type NormalizedOpenAiPrediction,
+  type PsionicSpecContextSnippetItem,
   type Qwen4WorkspaceContextPushResult,
   type Qwen4WorkspaceContextSnippet
 } from "./providers/qwen4WorkspaceContext.ts"
@@ -65,12 +69,15 @@ import {
 
 export {
   buildPsionicQwen4WorkspaceContextPayload,
+  buildPsionicSpecContextSnippets,
   coerceQwen4XmlParameterValue,
+  createQwen4WorkspaceContextTracker,
   deriveLocalPsionicSessionTitle,
   extractQwen4ToolParamTypes,
   extractQwen4ToolWorkspaceSnippet,
   forwardPsionicQwen4WorkspaceContext,
   MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
+  normalizeOpenAiPredictionField,
   normalizePsionicQwen4ChatCompletionPayload,
   parsePsionicQwen4XmlToolCalls,
   pushQwen4WorkspaceContext,
@@ -78,8 +85,10 @@ export {
   resolvePsionicQwen4PrefixPrewarmUrl,
   resolvePsionicQwen4WorkspaceContextUrl,
   wrapPsionicQwen4ResponseForToolCalls,
+  type NormalizedOpenAiPrediction,
   type ParsedQwen4XmlToolCall,
   type ParseQwen4XmlToolCallsResult,
+  type PsionicSpecContextSnippetItem,
   type Qwen4ParamPrimitiveType,
   type Qwen4ToolParamSchemaMap,
   type Qwen4WorkspaceContextPushResult,
@@ -749,9 +758,32 @@ export const normalizePsionicRequestBody = (
     readonly reasoningEffort: "low" | "medium" | "high"
     readonly deterministic: boolean
     readonly repeatSamplingBump?: boolean | 0 | 1 | 2 | undefined
+    readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
+    readonly predictedOutput?: string | undefined
   }
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...bodyObj }
+
+  if ("prediction" in next || options.predictedOutput !== undefined) {
+    const normPred = normalizeOpenAiPredictionField(next["prediction"] ?? options.predictedOutput)
+    if (normPred !== undefined) {
+      next["prediction"] = normPred
+    } else {
+      delete next["prediction"]
+    }
+  }
+
+  if (
+    next["spec_context_snippets"] === undefined &&
+    next["speculation_corpus_hints"] === undefined &&
+    options.workspaceSnippets &&
+    options.workspaceSnippets.length > 0
+  ) {
+    const packed = buildPsionicSpecContextSnippets(options.workspaceSnippets)
+    if (packed.length > 0) {
+      next["spec_context_snippets"] = packed
+    }
+  }
 
   const rawTemp = next["temperature"]
   const hasExplicitPositiveTemp =
@@ -1180,7 +1212,11 @@ export const createPsionicProviderPlugin = (
                   const normalized = normalizePsionicRequestBody(parsedBody, {
                     reasoningEffort: toInklingReasoningEffort(options.getReasoningEffort?.()),
                     deterministic: psionicEnv.deterministic,
-                    repeatSamplingBump: repeatBump
+                    repeatSamplingBump: repeatBump,
+                    workspaceSnippets:
+                      !isAuxiliaryKind && event.sessionID
+                        ? workspaceTracker.getSnippets(event.sessionID)
+                        : undefined
                   })
                   bodyText = JSON.stringify(normalized)
                 }

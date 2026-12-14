@@ -234,6 +234,94 @@ export const buildPsionicQwen4WorkspaceContextPayload = (
   return Buffer.byteLength(currentJson, "utf8") <= hardCap ? currentJson : null
 }
 
+export interface PsionicSpecContextSnippetItem {
+  readonly path: string
+  readonly content: string
+}
+
+export interface NormalizedOpenAiPrediction {
+  readonly type: "content"
+  readonly content: string | ReadonlyArray<{ readonly type: "text"; readonly text: string }>
+}
+
+/**
+ * Normalizes an OpenAI Predicted Outputs `prediction` parameter (`psionic#1260` RC-10F),
+ * accepting bare strings, `{ type: "content", content: "..." }`, or content-part arrays
+ * `{ type: "content", content: [{ type: "text", text: "..." }] }`.
+ */
+export const normalizeOpenAiPredictionField = (
+  raw: unknown
+): NormalizedOpenAiPrediction | undefined => {
+  if (typeof raw === "string") {
+    return raw.length > 0 ? { type: "content", content: utf8SliceToMaxBytes(raw, 48 * 1024) } : undefined
+  }
+  if (Array.isArray(raw)) {
+    const parts: Array<{ readonly type: "text"; readonly text: string }> = []
+    let usedBytes = 0
+    for (const item of raw) {
+      if (usedBytes >= 48 * 1024) break
+      if (typeof item === "string" && item.length > 0) {
+        const sliced = utf8SliceToMaxBytes(item, 48 * 1024 - usedBytes)
+        if (sliced.length > 0) {
+          parts.push({ type: "text", text: sliced })
+          usedBytes += Buffer.byteLength(sliced, "utf8")
+        }
+      } else if (typeof item === "object" && item !== null && !Array.isArray(item)) {
+        const rec = item as Record<string, unknown>
+        const txt = typeof rec["text"] === "string" ? rec["text"] : typeof rec["input_text"] === "string" ? rec["input_text"] : ""
+        if (txt.length > 0) {
+          const sliced = utf8SliceToMaxBytes(txt, 48 * 1024 - usedBytes)
+          if (sliced.length > 0) {
+            parts.push({ type: "text", text: sliced })
+            usedBytes += Buffer.byteLength(sliced, "utf8")
+          }
+        }
+      }
+    }
+    return parts.length > 0 ? { type: "content", content: parts } : undefined
+  }
+  if (typeof raw === "object" && raw !== null) {
+    const rec = raw as Record<string, unknown>
+    if ("content" in rec) {
+      return normalizeOpenAiPredictionField(rec["content"])
+    }
+  }
+  return undefined
+}
+
+/**
+ * Packs active workspace `read` / `edit` / `write` snippets into bounded `{ path, content }`
+ * items (`<= 48 KiB`, `0` prompt token overhead) for `psionic-inkling-serve` `spec_context_snippets` (`psionic#1260`).
+ */
+export const buildPsionicSpecContextSnippets = (
+  snippets: ReadonlyArray<Qwen4WorkspaceContextSnippet>,
+  maxBytes: number = 48 * 1024
+): ReadonlyArray<PsionicSpecContextSnippetItem> => {
+  const hardCap = Math.max(256, Math.min(MAX_QWEN4_WORKSPACE_CONTEXT_BYTES, Math.floor(maxBytes)))
+  if (snippets.length === 0) return []
+  const sorted = [...snippets]
+    .filter((s) => s.path.trim().length > 0 && s.content.trim().length > 0)
+    .sort((a, b) => (b.updatedAtMs ?? 0) - (a.updatedAtMs ?? 0))
+  const seen = new Set<string>()
+  const out: Array<PsionicSpecContextSnippetItem> = []
+  let usedBytes = 0
+  for (const item of sorted) {
+    const cleanPath = item.path.trim()
+    if (seen.has(cleanPath)) continue
+    seen.add(cleanPath)
+    const cleaned = item.action === "read" ? stripReadOutputDecorations(item.content) : item.content.trim()
+    if (!cleaned) continue
+    const rem = hardCap - usedBytes - Buffer.byteLength(cleanPath, "utf8") - 32
+    if (rem < 64) break
+    const sliced = utf8SliceToMaxBytes(cleaned, Math.min(20 * 1024, rem))
+    if (!sliced) continue
+    out.push({ path: cleanPath, content: sliced })
+    usedBytes += Buffer.byteLength(cleanPath, "utf8") + Buffer.byteLength(sliced, "utf8") + 32
+    if (out.length >= 8) break
+  }
+  return out
+}
+
 export interface Qwen4WorkspaceContextPushResult {
   readonly sent: boolean
   readonly status?: number | undefined
@@ -389,13 +477,14 @@ export const extractQwen4ToolWorkspaceSnippet = (event: {
   readonly result?: unknown
 }): Qwen4WorkspaceContextSnippet | null => {
   const toolName = String(event.tool ?? "").trim().toLowerCase()
-  if (
-    toolName !== "read" &&
-    toolName !== "edit" &&
-    toolName !== "multi_edit" &&
-    toolName !== "multiedit" &&
-    toolName !== "write"
-  ) {
+  const isRead = toolName === "read" || toolName === "read_file"
+  const isWrite = toolName === "write" || toolName === "write_file"
+  const isEdit =
+    toolName === "edit" ||
+    toolName === "edit_file" ||
+    toolName === "multi_edit" ||
+    toolName === "multiedit"
+  if (!isRead && !isWrite && !isEdit) {
     return null
   }
   const inp =
@@ -405,41 +494,52 @@ export const extractQwen4ToolWorkspaceSnippet = (event: {
   const rawPath =
     typeof inp["path"] === "string"
       ? inp["path"]
-      : typeof inp["filePath"] === "string"
-        ? inp["filePath"]
-        : typeof inp["file_path"] === "string"
-          ? inp["file_path"]
-          : ""
+      : typeof inp["Path"] === "string"
+        ? inp["Path"]
+        : typeof inp["filePath"] === "string"
+          ? inp["filePath"]
+          : typeof inp["file_path"] === "string"
+            ? inp["file_path"]
+            : ""
   const cleanPath = rawPath.trim()
   if (!cleanPath) return null
 
   let snippetContent = ""
   let action: "read" | "edit" | "write" = "read"
-  if (toolName === "read") {
+  if (isRead) {
     action = "read"
-    const resRec =
-      typeof event.result === "object" && event.result !== null
-        ? (event.result as Record<string, unknown>)
-        : {}
-    if (typeof resRec["content"] === "string") {
-      snippetContent = resRec["content"]
-    } else if (Array.isArray(resRec["content"])) {
-      const chunks: Array<string> = []
-      for (const part of resRec["content"]) {
-        if (typeof part === "object" && part !== null && !Array.isArray(part)) {
-          const p = part as Record<string, unknown>
-          if (p["type"] === "text" && typeof p["text"] === "string") {
-            chunks.push(p["text"])
+    if (typeof event.result === "string") {
+      snippetContent = event.result
+    } else {
+      const resRec =
+        typeof event.result === "object" && event.result !== null
+          ? (event.result as Record<string, unknown>)
+          : {}
+      if (typeof resRec["content"] === "string") {
+        snippetContent = resRec["content"]
+      } else if (Array.isArray(resRec["content"])) {
+        const chunks: Array<string> = []
+        for (const part of resRec["content"]) {
+          if (typeof part === "object" && part !== null && !Array.isArray(part)) {
+            const p = part as Record<string, unknown>
+            if (p["type"] === "text" && typeof p["text"] === "string") {
+              chunks.push(p["text"])
+            }
           }
         }
+        snippetContent = chunks.join("\n")
+      } else if (typeof resRec["output"] === "string") {
+        snippetContent = resRec["output"]
       }
-      snippetContent = chunks.join("\n")
-    } else if (typeof resRec["output"] === "string") {
-      snippetContent = resRec["output"]
     }
-  } else if (toolName === "write") {
+  } else if (isWrite) {
     action = "write"
-    snippetContent = typeof inp["content"] === "string" ? inp["content"] : ""
+    snippetContent =
+      typeof inp["content"] === "string"
+        ? inp["content"]
+        : typeof inp["Content"] === "string"
+          ? inp["Content"]
+          : ""
   } else {
     action = "edit"
     const parts: Array<string> = []
@@ -503,6 +603,10 @@ export const createQwen4WorkspaceContextTracker = (opts?: {
           lastDigestByTarget.delete(k)
         }
       }
+    },
+    getSnippets(sessionID: string): ReadonlyArray<Qwen4WorkspaceContextSnippet> {
+      if (!sessionID) return []
+      return snippetsBySession.get(sessionID) ?? []
     },
     schedulePush(
       rawBaseUrl: string,
