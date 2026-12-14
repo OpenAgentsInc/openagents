@@ -19,6 +19,7 @@ import {
   WorkspaceDashboard
 } from "@openagentsinc/ui"
 import { OAComposer } from "@openagentsinc/ui/composer/prosemirror"
+import { getComposerHandle } from "@openagentsinc/ui/composer"
 import {
   streamLivePlaygroundCompletion,
   type PlaygroundChatMessage
@@ -31,6 +32,36 @@ import {
   PSIONIC_QWEN4_TEE_MODEL,
   resolveReadyHostedModels
 } from "./projectUiShared.ts"
+
+const focusDashboardComposer = (): void => {
+  if (typeof document === "undefined") return
+  const focusNow = () => {
+    const handle = getComposerHandle("dashboard-composer-input")
+    if (handle !== null) {
+      handle.focus()
+      return
+    }
+    const el = document.querySelector<HTMLElement>(
+      '[data-testid="dashboard-composer-input"], [data-testid="dashboard-oa-composer"] [contenteditable="true"], [data-testid="dashboard-oa-composer"] textarea'
+    )
+    el?.focus()
+  }
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(focusNow)
+  } else {
+    queueMicrotask(focusNow)
+  }
+}
+
+const FocusDashboardComposerCommand = Command.make(
+  "dashboard/FocusComposer",
+  { args: {}, mode: "switch" },
+  () =>
+    Effect.sync(() => {
+      focusDashboardComposer()
+      return Component.noop
+    })
+)
 
 const firstNameFromLabel = (label: string | undefined): string => {
   const cleaned = (label ?? "").trim()
@@ -789,7 +820,7 @@ export const DashboardPage = Html.component({
             messages: [],
             streaming: false,
             activeAssistantId: null
-          })
+          }).run(FocusDashboardComposerCommand.make({}))
         : $.run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
@@ -894,7 +925,7 @@ export const DashboardPage = Html.component({
         messages: [],
         streaming: false,
         activeAssistantId: null
-      }),
+      }).run(FocusDashboardComposerCommand.make({})),
     ReceivedHeaders: ($, msg) => {
       if (msg.runId !== $.model.activeRunId) return $.model
       return $.evolve({

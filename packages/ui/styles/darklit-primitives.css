@@ -5761,6 +5761,20 @@
     color: var(--_ink-muted);
     font-size: var(--_text-micro);
     font-variant-numeric: tabular-nums;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--_dur-fast) var(--_ease);
+  }
+  .oa-dash-msg-assistant:hover .oa-dash-msg-meta,
+  .oa-dash-msg-assistant:focus-within .oa-dash-msg-meta {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  @media (hover: none) {
+    .oa-dash-msg-meta {
+      opacity: 1;
+      pointer-events: auto;
+    }
   }
   .oa-dash-welcome-stage {
     display: flex;

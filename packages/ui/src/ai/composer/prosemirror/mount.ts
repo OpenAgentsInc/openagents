@@ -617,9 +617,26 @@ export const AttachProseMirrorEditor = Mount.makeStream(
         if (hadPreMountFocus) {
           view.focus()
         } else if (initialArgs.autoFocus) {
-          queueMicrotask(() => {
-            if (!disposed && !view.isDestroyed) view.focus()
-          })
+          const focusIfIdle = () => {
+            if (disposed || view.isDestroyed || currentArgs.readOnly) return
+            const active = document.activeElement
+            const activeTag = active?.tagName
+            const activeIsOtherInput =
+              active !== null &&
+              active !== view.dom &&
+              !view.dom.contains(active) &&
+              (activeTag === "INPUT" ||
+                activeTag === "TEXTAREA" ||
+                activeTag === "SELECT" ||
+                (active instanceof HTMLElement && active.isContentEditable))
+            if (!activeIsOtherInput) {
+              view.focus()
+            }
+          }
+          queueMicrotask(focusIfIdle)
+          if (typeof requestAnimationFrame === "function") {
+            requestAnimationFrame(focusIfIdle)
+          }
         }
 
         // Reactive args sync via `changes` Stream (no plugin teardown!)
