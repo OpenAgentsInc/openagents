@@ -22,6 +22,7 @@ import type { AuthPrincipal } from "./Auth.ts"
 export interface PrereleaseGateConfigData {
   readonly prereleaseDefault: boolean
   readonly apiConsoleDefault: boolean
+  readonly simpleDec14LaunchDefault: boolean
 }
 
 export class PrereleaseGateConfig extends Context.Service<
@@ -31,10 +32,12 @@ export class PrereleaseGateConfig extends Context.Service<
   static readonly layer = (config: {
     readonly prereleaseDefault?: boolean | undefined
     readonly apiConsoleDefault?: boolean | undefined
+    readonly simpleDec14LaunchDefault?: boolean | undefined
   }): Layer.Layer<PrereleaseGateConfig> =>
     Layer.succeed(PrereleaseGateConfig, {
       prereleaseDefault: config.prereleaseDefault === true,
-      apiConsoleDefault: config.apiConsoleDefault === true
+      apiConsoleDefault: config.apiConsoleDefault === true,
+      simpleDec14LaunchDefault: config.simpleDec14LaunchDefault === true
     })
 }
 
@@ -100,14 +103,26 @@ export const isApiConsolePublicEnabled = (
   return defaultEnabled
 }
 
+export const isSimpleDec14LaunchEnabled = (
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  defaultEnabled = false
+): boolean => {
+  const raw = (env["OA_SIMPLE_DEC14_LAUNCH"] ?? "").trim().toLowerCase()
+  if (raw === "0" || raw === "false" || raw === "off") return false
+  if (raw === "1" || raw === "true" || raw === "on") return true
+  return defaultEnabled
+}
+
 export const resolvePrereleaseSurfaceState = (options: {
   readonly principal: AuthPrincipal | null
   readonly env?: Readonly<Record<string, string | undefined>> | undefined
   readonly prereleaseDefault?: boolean | undefined
   readonly apiConsoleDefault?: boolean | undefined
+  readonly simpleDec14LaunchDefault?: boolean | undefined
 }): {
   readonly prereleaseActive: boolean
   readonly apiConsoleLaunch: boolean
+  readonly simpleDec14Launch: boolean
   readonly fullPreviewApproved: boolean
   readonly apiConsoleOnly: boolean
 } => {
@@ -115,10 +130,15 @@ export const resolvePrereleaseSurfaceState = (options: {
   const prereleaseActive = isPrereleaseModeEnabled(env, options.prereleaseDefault === true)
   const apiConsoleLaunch =
     prereleaseActive && isApiConsolePublicEnabled(env, options.apiConsoleDefault === true)
+  const simpleDec14Launch = isSimpleDec14LaunchEnabled(
+    env,
+    options.simpleDec14LaunchDefault === true
+  )
   const fullPreviewApproved = isPrereleaseApprovedPrincipal(options.principal, env)
   return {
     prereleaseActive,
     apiConsoleLaunch,
+    simpleDec14Launch,
     fullPreviewApproved,
     apiConsoleOnly: apiConsoleLaunch && !fullPreviewApproved
   }

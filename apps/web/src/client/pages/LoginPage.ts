@@ -364,7 +364,8 @@ export const LoginPage = Html.component({
       const authStatus = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
       const defaultApiConsoleDest =
         $.model.nextPath === "/" &&
-        (authStatus?.apiConsoleOnly === true ||
+        (authStatus?.simpleDec14Launch === true ||
+          authStatus?.apiConsoleOnly === true ||
           (authStatus?.apiConsoleLaunch === true && authStatus?.isAdmin !== true))
           ? "/console"
           : $.model.nextPath
@@ -529,7 +530,8 @@ export const LoginPage = Html.component({
     const rawDest = model.nextPath || "/"
     const useConsoleDest =
       rawDest === "/" &&
-      (authStatus?.apiConsoleOnly === true ||
+      (authStatus?.simpleDec14Launch === true ||
+        authStatus?.apiConsoleOnly === true ||
         (authStatus?.apiConsoleLaunch === true && authStatus?.isAdmin !== true))
     const dest = useConsoleDest ? "/console" : rawDest
     const encodedDest = encodeURIComponent(dest)

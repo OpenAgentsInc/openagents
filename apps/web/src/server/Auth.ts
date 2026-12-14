@@ -33,10 +33,26 @@ export interface MeshApiKeyVerifier {
   readonly verifyBearerToken: (rawToken: string) => Effect.Effect<MeshApiKeyAuthRecord | null>
 }
 
+export type SessionAuthProvider = "magic" | "google" | "apple" | "github" | "nostr"
+
+const normalizeSessionAuthProvider = (raw: unknown): SessionAuthProvider | undefined => {
+  if (
+    raw === "magic" ||
+    raw === "google" ||
+    raw === "apple" ||
+    raw === "github" ||
+    raw === "nostr"
+  ) {
+    return raw
+  }
+  return undefined
+}
+
 export interface AuthPrincipal {
   readonly accountId: string
   readonly kind: "person" | "dev"
   readonly authMethod: "session_cookie" | "bearer" | "nip98" | "dev_local"
+  readonly authProvider?: SessionAuthProvider | undefined
   readonly label: string
   readonly sessionId?: string | undefined
   readonly workosUserId?: string | undefined
@@ -114,6 +130,7 @@ export interface SignedSessionPayload {
   readonly org?: string | undefined
   readonly npub?: string | undefined
   readonly npk?: string | undefined
+  readonly ap?: SessionAuthProvider | undefined
   readonly iat: number
   readonly exp: number
 }
@@ -130,6 +147,7 @@ const signDomainToken = (
     | "organizationId"
     | "npub"
     | "nostrPubkey"
+    | "authProvider"
   >,
   secret: string,
   domain: string,
@@ -154,6 +172,7 @@ const signDomainToken = (
     ...(principal.organizationId ? { org: principal.organizationId } : {}),
     ...(principal.npub ? { npub: principal.npub } : {}),
     ...(principal.nostrPubkey ? { npk: principal.nostrPubkey } : {}),
+    ...(principal.authProvider ? { ap: principal.authProvider } : {}),
     iat: nowSec,
     exp: nowSec + ttl
   }
@@ -214,7 +233,10 @@ const verifyDomainToken = (
       ...(typeof parsed.email === "string" && parsed.email.length > 0 ? { email: parsed.email } : {}),
       ...(typeof parsed.org === "string" && parsed.org.length > 0 ? { organizationId: parsed.org } : {}),
       ...(typeof parsed.npub === "string" && parsed.npub.length > 0 ? { npub: parsed.npub } : {}),
-      ...(typeof parsed.npk === "string" && parsed.npk.length > 0 ? { nostrPubkey: parsed.npk } : {})
+      ...(typeof parsed.npk === "string" && parsed.npk.length > 0 ? { nostrPubkey: parsed.npk } : {}),
+      ...(normalizeSessionAuthProvider(parsed.ap) !== undefined
+        ? { authProvider: normalizeSessionAuthProvider(parsed.ap) }
+        : {})
     }
   } catch {
     return null
@@ -233,6 +255,7 @@ export const signSessionToken = (
     | "organizationId"
     | "npub"
     | "nostrPubkey"
+    | "authProvider"
   >,
   secret: string,
   opts?: { readonly nowMs?: number | undefined; readonly ttlSeconds?: number | undefined }
@@ -360,6 +383,7 @@ export interface OAuthStatePayload {
   readonly label?: string | undefined
   readonly nativeRedirectUri?: string | undefined
   readonly agentRegistrationId?: string | undefined
+  readonly oauthProvider?: "google" | "apple" | "github" | undefined
 }
 
 export const signOAuthState = (
@@ -379,6 +403,7 @@ export const signOAuthState = (
     ...(data.label ? { label: data.label } : {}),
     ...(data.nativeRedirectUri ? { nativeRedirectUri: data.nativeRedirectUri } : {}),
     ...(data.agentRegistrationId ? { agentRegistrationId: data.agentRegistrationId } : {}),
+    ...(data.oauthProvider ? { oauthProvider: data.oauthProvider } : {}),
     exp: Math.floor(nowMs / 1000) + 600
   }
   const encoded = b64urlEncode(JSON.stringify(payload))
@@ -417,6 +442,7 @@ export const verifyOAuthState = (
       label?: unknown
       nativeRedirectUri?: unknown
       agentRegistrationId?: unknown
+      oauthProvider?: unknown
       exp?: unknown
     }
     if (
@@ -455,6 +481,11 @@ export const verifyOAuthState = (
       ...(typeof parsed.agentRegistrationId === "string" &&
       parsed.agentRegistrationId.trim().length > 0
         ? { agentRegistrationId: parsed.agentRegistrationId.trim() }
+        : {}),
+      ...(parsed.oauthProvider === "google" ||
+      parsed.oauthProvider === "apple" ||
+      parsed.oauthProvider === "github"
+        ? { oauthProvider: parsed.oauthProvider }
         : {})
     }
   } catch {

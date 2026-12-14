@@ -17,6 +17,7 @@ import {
   AgentSelfRegistrationService
 } from "../AgentSelfRegistrationService.ts"
 import { isProductionEnvironment, signOAuthState, verifyOAuthState } from "../Auth.ts"
+import { appendQueryParam, claimLaunchV1StarterCredit } from "../launchStarterCredits.ts"
 import {
   renderAgentGitHubHtmlPage,
   renderAgentGitHubLinkedResponse
@@ -251,6 +252,7 @@ export const GithubAuthRoutes = HttpRouter.addAll(
       auth,
       ghStore,
       workos,
+      creditLedger,
       authenticate,
       resolveGitHubStatus,
       resolveCreditStatusForPrincipal,
@@ -545,6 +547,24 @@ export const GithubAuthRoutes = HttpRouter.addAll(
           `github.callback connected account=${targetPrincipal.accountId} login=${profile.login} scopes=${exchanged.scopes.join(",")}`
         )
 
+        const ghExternalId = (profile.id || profile.login || "").trim()
+        let nextReturnTo = returnTo
+        if (ghExternalId.length > 0) {
+          const ghClaim = yield* claimLaunchV1StarterCredit({
+            creditLedger,
+            accountId: targetPrincipal.accountId,
+            provider: "github",
+            externalId: ghExternalId,
+            githubLogin: profile.login || undefined
+          })
+          yield* Effect.logInfo(
+            `github.callback launch_starter status=${ghClaim.status} account=${targetPrincipal.accountId} gh=${profile.login || ghExternalId}`
+          )
+          if (ghClaim.status === "already_claimed_other") {
+            nextReturnTo = appendQueryParam(nextReturnTo, "credit", "already_claimed")
+          }
+        }
+
         const nativeTarget = isAllowedNativeGitHubCallback(verifiedState.nativeRedirectUri)
         if (nativeTarget) {
           const cbUrl = new URL(nativeTarget)
@@ -556,7 +576,9 @@ export const GithubAuthRoutes = HttpRouter.addAll(
         const bounceOrigin = sanitizeLoopbackOrigin(verifiedState.returnOrigin)
         const currentOrigin = resolveRequestOrigin(req)
         const finalRedirect =
-          bounceOrigin && bounceOrigin !== currentOrigin ? `${bounceOrigin}${returnTo}` : returnTo
+          bounceOrigin && bounceOrigin !== currentOrigin
+            ? `${bounceOrigin}${nextReturnTo}`
+            : nextReturnTo
         return redirectResponse(finalRedirect, [clearGhState])
       }).pipe(Effect.catch(mapAnyError))
 

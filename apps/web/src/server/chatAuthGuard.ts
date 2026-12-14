@@ -13,6 +13,7 @@ import {
   isPrereleaseApprovedPrincipal,
   isPrereleaseBypassPath,
   isPrereleaseModeEnabled,
+  isSimpleDec14LaunchEnabled,
   renderPrereleaseSplashHtml
 } from "./prereleaseGate.ts"
 import { SessionEventStore } from "./SessionEventStore.ts"
@@ -101,6 +102,7 @@ const isRetiredStandaloneRedirectPath = (pathname: string): boolean =>
 export const makeChatAuthGuard = (options?: {
   readonly prereleaseDefault?: boolean | undefined
   readonly apiConsoleDefault?: boolean | undefined
+  readonly simpleDec14LaunchDefault?: boolean | undefined
 }) =>
   HttpRouter.use((router) =>
   Effect.gen(function*() {
@@ -302,6 +304,14 @@ export const makeChatAuthGuard = (options?: {
             })
           }
           if (isProtectedChatPagePath(url.pathname)) {
+            const simpleDec14 = isSimpleDec14LaunchEnabled(
+              process.env,
+              options?.simpleDec14LaunchDefault === true
+            )
+            const isConsoleRoute = url.pathname === "/console" || url.pathname === "/console/"
+            if (simpleDec14 && isConsoleRoute) {
+              return yield* httpEffect
+            }
             const principal = yield* resolveActivePrincipal(req.headers, "GET")
             if (auth.mode === "required" && principal === null) {
               const hasCookie = auth.readCookie(req.headers, "oa_session") !== null

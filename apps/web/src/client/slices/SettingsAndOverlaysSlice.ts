@@ -26,6 +26,7 @@ import {
   SettingsPage,
   settingsNavFromRoute
 } from "../pages/SettingsPage.ts"
+import { SimpleDec14ConsolePage } from "../pages/SimpleDec14ConsolePage.ts"
 import { SwarmShowcasePage } from "../pages/SwarmShowcasePage.ts"
 import { buildPlaygroundDeepLink, isMeshPlaygroundAlias } from "./MeshSlice.ts"
 import { renderPublicRouteIfMatched } from "../app/views/publicRouteViews.ts"
@@ -193,6 +194,24 @@ export const renderEarlyPublicOrAuthRoute = (
     readonly effectiveActiveTeamId: string | null
   }
 ) => {
+  const isSimpleDec14Surface =
+    opts.authStatus?.simpleDec14Launch === true &&
+    !opts.isDesktop &&
+    !opts.isMobileNative &&
+    (model.route._tag === "Home" || model.route._tag === "Console")
+
+  if (isSimpleDec14Surface) {
+    return ThemeProvider(h, {
+      theme: "dark",
+      className: "fixed inset-0 h-dvh w-full overflow-y-auto overscroll-none bg-surface"
+    }).children(
+      SimpleDec14ConsolePage(h, {
+        key: "simple-dec14-console",
+        props: { initialSignedIn: opts.authStatus?.signedIn === true }
+      })
+    )
+  }
+
   const isWebHome =
     (model.route._tag === "Home" || model.route._tag === "Dashboard") &&
     !opts.isDesktop &&

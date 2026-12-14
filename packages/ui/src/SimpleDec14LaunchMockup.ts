@@ -1,6 +1,7 @@
 import type { Html } from "effect/ui/html"
+import { Alert } from "./Alert.ts"
 import { AuthProviderDivider } from "./AuthScreen.ts"
-import { Button, CopyButton } from "./Button.ts"
+import { Button, ButtonLink, CopyButton } from "./Button.ts"
 import { CodeBlock } from "./CodeBlock.ts"
 import { Icon } from "./Icon.ts"
 import { AppleMark, GoogleMark, OpenAgentsMark } from "./icons/index.ts"
@@ -63,18 +64,18 @@ const CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
   { id: "google/gemini-4-neon", rate: "$2.50/1M" }
 ]
 
-interface MockApiKey {
+export interface SimpleDec14KeyItem {
   readonly id: string
   readonly name: string
   readonly prefix: string
 }
 
-const ACTIVE_MOCK_KEYS: ReadonlyArray<MockApiKey> = [
+const ACTIVE_MOCK_KEYS: ReadonlyArray<SimpleDec14KeyItem> = [
   { id: "prod", name: "Production", prefix: "oa_live_9f2a…4c1e" },
   { id: "staging", name: "Staging", prefix: "oa_live_3b8d…7e09" }
 ]
 
-const CREATED_MOCK_KEY: MockApiKey = {
+const CREATED_MOCK_KEY: SimpleDec14KeyItem = {
   id: "minted",
   name: "Production",
   prefix: "oa_live_7f9a…3c9e"
@@ -83,9 +84,34 @@ const CREATED_MOCK_KEY: MockApiKey = {
 const DOC_LINKS = [
   { label: "Docs", href: "/docs" },
   { label: "Models", href: "/models" },
+  { label: "Status", href: "/status" },
   { label: "AGENTS.md", href: "/AGENTS.md" },
   { label: "skill.md", href: "/skill.md" }
 ] as const
+
+export interface SimpleDec14UsageStats {
+  readonly lifetimeTokens: string
+  readonly lifetimeDetail: string
+  readonly todayTokens: string
+  readonly todayDetail: string
+  readonly lifetimeRequests: string
+  readonly requestsDetail: string
+  readonly throughput: string
+  readonly statusDetail: string
+  readonly live: boolean
+}
+
+export const DEFAULT_SIMPLE_DEC14_USAGE_STATS: SimpleDec14UsageStats = {
+  lifetimeTokens: "142.8M",
+  lifetimeDetail: "98.1M in · 44.7M out",
+  todayTokens: "4.2M",
+  todayDetail: "$14.20 billed",
+  lifetimeRequests: "89,412",
+  requestsDetail: "12/14 online",
+  throughput: "412 tok/s",
+  statusDetail: "Operational",
+  live: true
+}
 
 export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly stage: SimpleDec14Stage
@@ -103,6 +129,22 @@ export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly revokedProd: boolean
   readonly revokedStaging: boolean
   readonly showFlowBar?: boolean | undefined
+  readonly usageStats?: SimpleDec14UsageStats | undefined
+  readonly keys?: ReadonlyArray<SimpleDec14KeyItem> | undefined
+  readonly balanceText?: string | undefined
+  readonly mintedKey?: { readonly label: string; readonly secret: string } | null | undefined
+  readonly oauthHrefs?: {
+    readonly google: string
+    readonly apple: string
+    readonly github: string
+  } | undefined
+  readonly error?: string | null | undefined
+  readonly notice?: string | null | undefined
+  readonly authBusy?: boolean | undefined
+  readonly keyBusy?: boolean | undefined
+  readonly checkoutBusy?: boolean | undefined
+  readonly revokingKeyId?: string | null | undefined
+  readonly rootTestId?: string | undefined
   readonly keyPrefix?: string | undefined
   readonly onSelectStage: (stage: SimpleDec14Stage) => Msg
   readonly onSelectPath: (path: SimpleDec14Path) => Msg
@@ -115,10 +157,13 @@ export interface SimpleDec14LaunchMockupOptions<Msg> {
   readonly onSubmitTopUp: (amount: number) => Msg
   readonly onChangeEmail: (value: string) => Msg
   readonly onChangeCode: (value: string) => Msg
+  readonly onSubmitEmail?: Msg | undefined
+  readonly onSubmitCode?: Msg | undefined
   readonly onToggleCreateKey: (open: boolean) => Msg
   readonly onChangeNewKeyName: (value: string) => Msg
   readonly onSubmitCreateKey: Msg
   readonly onDismissMintedKey: Msg
+  readonly onRevokeKey?: ((keyId: string) => Msg) | undefined
   readonly onRevokeProd: Msg
   readonly onRevokeStaging: Msg
   readonly onLogout: Msg
@@ -215,11 +260,9 @@ export const SimpleDec14LaunchMockup = <Msg>(
   const isKeyCreated = options.stage === "key-created"
   const isActive = options.stage === "console-active"
 
-  const balanceText = isAlreadyClaimedGate
-    ? "$0.00"
-    : isActive
-      ? "$4.82"
-      : "$5.00"
+  const balanceText =
+    options.balanceText ??
+    (isAlreadyClaimedGate ? "$0.00" : isActive ? "$4.82" : "$5.00")
 
   const parsedCustom = options.customTopUpDraft.trim().length > 0
     ? Math.trunc(Number(options.customTopUpDraft.trim()))
@@ -229,26 +272,56 @@ export const SimpleDec14LaunchMockup = <Msg>(
       ? parsedCustom
       : options.selectedTopUpUsd
 
-  const visibleKeys: ReadonlyArray<MockApiKey> = isActive
-    ? ACTIVE_MOCK_KEYS.filter((entry) =>
-        entry.id === "prod" ? !options.revokedProd : !options.revokedStaging
-      )
-    : isKeyCreated
-      ? (options.revokedProd
-          ? []
-          : [
-              {
-                ...CREATED_MOCK_KEY,
-                name: options.newKeyName.trim().length > 0 ? options.newKeyName.trim() : "Production"
-              }
-            ])
-      : []
+  const visibleKeys: ReadonlyArray<SimpleDec14KeyItem> =
+    options.keys !== undefined
+      ? options.keys
+      : isActive
+        ? ACTIVE_MOCK_KEYS.filter((entry) =>
+            entry.id === "prod" ? !options.revokedProd : !options.revokedStaging
+          )
+        : isKeyCreated
+          ? (options.revokedProd
+              ? []
+              : [
+                  {
+                    ...CREATED_MOCK_KEY,
+                    name: options.newKeyName.trim().length > 0 ? options.newKeyName.trim() : "Production"
+                  }
+                ])
+          : []
+
+  const activeMinted =
+    options.mintedKey !== undefined
+      ? options.mintedKey
+      : isKeyCreated
+        ? {
+            label: options.newKeyName.trim().length > 0 ? options.newKeyName.trim() : "Production",
+            secret: SIMPLE_DEC14_MINTED_SECRET
+          }
+        : null
 
   const snippet = buildQuickstartSnippet(
     options.language,
     options.selectedModel,
-    isKeyCreated ? SIMPLE_DEC14_MINTED_SECRET : null
+    activeMinted !== null ? activeMinted.secret : null
   )
+
+  const feedbackBanner =
+    options.error !== null && options.error !== undefined && options.error.trim().length > 0
+      ? Alert(h, {
+          color: "danger",
+          variant: "soft",
+          description: options.error,
+          attrs: { "data-testid": "s14-error-alert" }
+        })
+      : options.notice !== null && options.notice !== undefined && options.notice.trim().length > 0
+        ? Alert(h, {
+            color: "success",
+            variant: "soft",
+            description: options.notice,
+            attrs: { "data-testid": "s14-notice-alert" }
+          })
+        : null
 
   const flowBar =
     options.showFlowBar === true
@@ -343,6 +416,24 @@ export const SimpleDec14LaunchMockup = <Msg>(
         )
     )
 
+  const renderProviderBtn = (spec: {
+    readonly href?: string | undefined
+    readonly onClick: Msg
+    readonly label: string
+    readonly ariaLabel: string
+    readonly testId: string
+    readonly primary?: boolean | undefined
+    readonly mark: ReturnType<typeof GoogleMark<Msg>>
+  }) => {
+    const color = spec.primary ? ("primary" as const) : ("secondary" as const)
+    const variant = spec.primary ? ("solid" as const) : ("outline" as const)
+    const attrs = { "aria-label": spec.ariaLabel, "data-testid": spec.testId }
+    const children = [spec.mark, h.span(spec.label)]
+    return spec.href
+      ? ButtonLink(h, { href: spec.href, native: true, color, variant, size: "lg", block: true, attrs, children })
+      : Button(h, { color, variant, size: "lg", block: true, attrs, onClick: spec.onClick, children })
+  }
+
   const unauthedColumn = h.section
     .class("oa-s14-col")
     .attrs({ "aria-label": "Log in", "data-testid": "s14-unauthed-col" })
@@ -356,6 +447,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
           h.span.class("oa-s14-muted").children("$5.00 credit")
         )
       ),
+      feedbackBanner,
       options.stage === "email-code"
         ? h.div.class("oa-s14-stack").attrs({ "data-testid": "s14-email-code-form" }).children(
             Input(h, {
@@ -365,18 +457,25 @@ export const SimpleDec14LaunchMockup = <Msg>(
               name: "code",
               variant: "outline",
               size: "lg",
+              disabled: options.authBusy === true,
               ariaLabel: "6-digit verification code",
               testId: "s14-code-input",
-              attrs: { inputmode: "numeric", maxlength: "6" },
-              onInput: options.onChangeCode
+              attrs: { autocomplete: "one-time-code", inputmode: "numeric", maxlength: "6" },
+              onInput: options.onChangeCode,
+              onKeyDown: (ev) =>
+                ev.key === "Enter" && !ev.composing
+                  ? (options.onSubmitCode ?? options.onSelectStage("link-gate"))
+                  : undefined
             }),
             Button(h, {
               color: "primary",
               variant: "solid",
               size: "lg",
               block: true,
+              loading: options.authBusy === true,
+              disabled: options.authBusy === true,
               attrs: { "data-testid": "s14-verify-code-btn" },
-              onClick: options.onSelectStage("link-gate"),
+              onClick: options.onSubmitCode ?? options.onSelectStage("link-gate"),
               children: "Verify code"
             }),
             h.div.class("oa-s14-inline-aux").children(
@@ -384,6 +483,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
                 color: "secondary",
                 variant: "ghost",
                 size: "xs",
+                disabled: options.authBusy === true,
                 attrs: { "data-testid": "s14-change-email-btn" },
                 onClick: options.onSelectStage("login"),
                 children: "Change email"
@@ -392,35 +492,21 @@ export const SimpleDec14LaunchMockup = <Msg>(
           )
         : h.div.class("oa-s14-stack").attrs({ "data-testid": "s14-login-form" }).children(
             h.div.class("oa-s14-oauth-grid").children(
-              Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "lg",
-                block: true,
-                attrs: {
-                  "aria-label": "Log in with Google",
-                  "data-testid": "s14-login-google"
-                },
+              renderProviderBtn({
+                href: options.oauthHrefs?.google,
                 onClick: options.onSelectStage("console-empty"),
-                children: [
-                  GoogleMark(h, { className: "oa-s14-provider-mark" }),
-                  h.span("Google")
-                ]
+                label: "Google",
+                ariaLabel: "Log in with Google",
+                testId: "s14-login-google",
+                mark: GoogleMark(h, { className: "oa-s14-provider-mark" })
               }),
-              Button(h, {
-                color: "secondary",
-                variant: "outline",
-                size: "lg",
-                block: true,
-                attrs: {
-                  "aria-label": "Log in with Apple",
-                  "data-testid": "s14-login-apple"
-                },
+              renderProviderBtn({
+                href: options.oauthHrefs?.apple,
                 onClick: options.onSelectStage("console-empty"),
-                children: [
-                  AppleMark(h, { className: "oa-s14-provider-mark" }),
-                  h.span("Apple")
-                ]
+                label: "Apple",
+                ariaLabel: "Log in with Apple",
+                testId: "s14-login-apple",
+                mark: AppleMark(h, { className: "oa-s14-provider-mark" })
               })
             ),
             AuthProviderDivider(h, "or"),
@@ -431,17 +517,25 @@ export const SimpleDec14LaunchMockup = <Msg>(
               name: "email",
               variant: "outline",
               size: "lg",
+              disabled: options.authBusy === true,
               ariaLabel: "Email address",
               testId: "s14-email-input",
-              onInput: options.onChangeEmail
+              attrs: { autocomplete: "email", inputmode: "email" },
+              onInput: options.onChangeEmail,
+              onKeyDown: (ev) =>
+                ev.key === "Enter" && !ev.composing
+                  ? (options.onSubmitEmail ?? options.onSelectStage("email-code"))
+                  : undefined
             }),
             Button(h, {
               color: "primary",
               variant: "solid",
               size: "lg",
               block: true,
+              loading: options.authBusy === true,
+              disabled: options.authBusy === true,
               attrs: { "data-testid": "s14-login-email-btn" },
-              onClick: options.onSelectStage("email-code"),
+              onClick: options.onSubmitEmail ?? options.onSelectStage("email-code"),
               children: "Log in"
             }),
             h.p
@@ -461,68 +555,56 @@ export const SimpleDec14LaunchMockup = <Msg>(
           h.h1.class("oa-s14-title").children("Unlock $5.00 credit")
         )
       ),
+      feedbackBanner,
       h.p.class("oa-s14-rule-note").children("Link GitHub, Google, or Apple."),
       h.div.class("oa-s14-stack").children(
-        Button(h, {
-          color: "primary",
-          variant: "solid",
-          size: "lg",
-          block: true,
-          attrs: {
-            "aria-label": "Link GitHub account",
-            "data-testid": "s14-link-github"
-          },
+        renderProviderBtn({
+          href: options.oauthHrefs?.github,
           onClick: options.onSelectStage("console-empty"),
-          children: [Icon(h, { name: "git-branch", size: 16 }), h.span("GitHub")]
+          label: "GitHub",
+          ariaLabel: "Link GitHub account",
+          testId: "s14-link-github",
+          primary: true,
+          mark: Icon(h, { name: "git-branch", size: 16 })
         }),
         h.div.class("oa-s14-oauth-grid").children(
-          Button(h, {
-            color: "secondary",
-            variant: "outline",
-            size: "lg",
-            block: true,
-            attrs: {
-              "aria-label": "Link Google account",
-              "data-testid": "s14-link-google"
-            },
+          renderProviderBtn({
+            href: options.oauthHrefs?.google,
             onClick: options.onSelectStage("console-empty"),
-            children: [
-              GoogleMark(h, { className: "oa-s14-provider-mark" }),
-              h.span("Google")
-            ]
+            label: "Google",
+            ariaLabel: "Link Google account",
+            testId: "s14-link-google",
+            mark: GoogleMark(h, { className: "oa-s14-provider-mark" })
           }),
-          Button(h, {
-            color: "secondary",
-            variant: "outline",
-            size: "lg",
-            block: true,
-            attrs: {
-              "aria-label": "Link Apple account",
-              "data-testid": "s14-link-apple"
-            },
+          renderProviderBtn({
+            href: options.oauthHrefs?.apple,
             onClick: options.onSelectStage("console-empty"),
-            children: [
-              AppleMark(h, { className: "oa-s14-provider-mark" }),
-              h.span("Apple")
-            ]
+            label: "Apple",
+            ariaLabel: "Link Apple account",
+            testId: "s14-link-apple",
+            mark: AppleMark(h, { className: "oa-s14-provider-mark" })
           })
         )
       ),
-      h.div.class("oa-s14-rule"),
-      h.div.class("oa-s14-locked-keys").children(
-        h.span.class("oa-s14-status-inline oa-s14-muted").children(
-          RingGlyph(h, { state: "idle", size: 10, decorative: true }),
-          h.span("API keys")
-        ),
-        Button(h, {
-          color: "secondary",
-          variant: "ghost",
-          size: "xs",
-          attrs: { "data-testid": "s14-toggle-already-claimed" },
-          onClick: options.onToggleAlreadyClaimed(true),
-          children: "Already claimed"
-        })
-      )
+      options.oauthHrefs
+        ? null
+        : h.div.class("oa-s14-rule"),
+      options.oauthHrefs
+        ? null
+        : h.div.class("oa-s14-locked-keys").children(
+            h.span.class("oa-s14-status-inline oa-s14-muted").children(
+              RingGlyph(h, { state: "idle", size: 10, decorative: true }),
+              h.span("API keys")
+            ),
+            Button(h, {
+              color: "secondary",
+              variant: "ghost",
+              size: "xs",
+              attrs: { "data-testid": "s14-toggle-already-claimed" },
+              onClick: options.onToggleAlreadyClaimed(true),
+              children: "Already claimed"
+            })
+          )
     )
 
   const addFundsSheet = options.addFundsOpen
@@ -561,6 +643,8 @@ export const SimpleDec14LaunchMockup = <Msg>(
               variant: "solid",
               color: "primary",
               size: "sm",
+              loading: options.checkoutBusy === true,
+              disabled: options.checkoutBusy === true,
               attrs: { "data-testid": "s14-pay-btn" },
               onClick: options.onSubmitTopUp(effectiveTopUpUsd),
               children: `Pay $${effectiveTopUpUsd}`
@@ -581,6 +665,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
       isBlockedGate
         ? linkGateBlock
         : h.div.class("oa-s14-block-stack").children(
+            feedbackBanner,
             isAlreadyClaimedGate
               ? h.div
                   .class("oa-s14-claimed-line")
@@ -657,27 +742,30 @@ export const SimpleDec14LaunchMockup = <Msg>(
                             testId: "s14-new-key-input",
                             onInput: options.onChangeNewKeyName
                           }),
-                          Button(h, {
-                            variant: "solid",
-                            color: "primary",
-                            size: "sm",
-                            attrs: { "data-testid": "s14-submit-key-btn" },
-                            onClick: options.onSubmitCreateKey,
-                            children: "Create"
-                          }),
-                          Button(h, {
-                            variant: "ghost",
-                            color: "secondary",
-                            size: "sm",
-                            attrs: { "data-testid": "s14-cancel-key-btn" },
-                            onClick: options.onToggleCreateKey(false),
-                            children: "Cancel"
-                          })
+                            Button(h, {
+                              variant: "solid",
+                              color: "primary",
+                              size: "sm",
+                              loading: options.keyBusy === true,
+                              disabled: options.keyBusy === true,
+                              attrs: { "data-testid": "s14-submit-key-btn" },
+                              onClick: options.onSubmitCreateKey,
+                              children: "Create"
+                            }),
+                            Button(h, {
+                              variant: "ghost",
+                              color: "secondary",
+                              size: "sm",
+                              disabled: options.keyBusy === true,
+                              attrs: { "data-testid": "s14-cancel-key-btn" },
+                              onClick: options.onToggleCreateKey(false),
+                              children: "Cancel"
+                            })
+                          )
                         )
-                      )
-                  : null,
+                    : null,
 
-                isKeyCreated
+                activeMinted !== null
                   ? h.div
                       .class("oa-console-secret-card")
                       .attrs({ "data-testid": "s14-minted-key-card" })
@@ -690,18 +778,14 @@ export const SimpleDec14LaunchMockup = <Msg>(
                               size: 10,
                               decorative: true
                             }),
-                            h.span.class("oa-console-label").children(
-                              options.newKeyName.trim().length > 0
-                                ? options.newKeyName.trim()
-                                : "Production"
-                            ),
+                            h.span.class("oa-console-label").children(activeMinted.label),
                             h.span.class("oa-s14-muted").children("Shown once")
                           ),
                           h.div.class("oa-console-inline-actions").children(
                             CopyButton(h, {
                               key: `${keyPrefix}-copy-minted`,
                               props: {
-                                copyValue: SIMPLE_DEC14_MINTED_SECRET,
+                                copyValue: activeMinted.secret,
                                 label: "Copy",
                                 copiedLabel: "Copied",
                                 size: "xs",
@@ -726,7 +810,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
                             "data-testid": "s14-minted-key-value",
                             "data-words": "skip"
                           })
-                          .children(SIMPLE_DEC14_MINTED_SECRET)
+                          .children(activeMinted.secret)
                       )
                   : null,
 
@@ -752,9 +836,13 @@ export const SimpleDec14LaunchMockup = <Msg>(
                             variant: "ghost",
                             color: "danger",
                             size: "xs",
+                            loading: options.revokingKeyId === entry.id,
+                            disabled:
+                              options.revokingKeyId !== null && options.revokingKeyId !== undefined,
                             attrs: { "data-testid": `s14-revoke-${entry.id}` },
-                            onClick:
-                              entry.id === "staging"
+                            onClick: options.onRevokeKey
+                              ? options.onRevokeKey(entry.id)
+                              : entry.id === "staging"
                                 ? options.onRevokeStaging
                                 : options.onRevokeProd,
                             children: "Revoke"
@@ -844,10 +932,68 @@ export const SimpleDec14LaunchMockup = <Msg>(
       )
     )
 
+  const stats = options.usageStats ?? DEFAULT_SIMPLE_DEC14_USAGE_STATS
+  const usageStrip = h.section
+    .class("oa-s14-usage-strip")
+    .attrs({
+      "aria-label": "Network usage",
+      "data-testid": "s14-usage-strip",
+      "data-words": "skip"
+    })
+    .children(
+      h.div.class("oa-s14-usage-cell").children(
+        h.span.class("oa-s14-usage-label").children("Network tokens"),
+        h.span
+          .class("oa-s14-usage-value")
+          .attrs({ "data-testid": "s14-usage-lifetime-tokens" })
+          .children(stats.lifetimeTokens),
+        h.span.class("oa-s14-usage-sub").children(stats.lifetimeDetail)
+      ),
+      h.div.class("oa-s14-usage-cell").children(
+        h.span.class("oa-s14-usage-label").children("Today"),
+        h.span
+          .class("oa-s14-usage-value")
+          .attrs({ "data-testid": "s14-usage-today-tokens" })
+          .children(stats.todayTokens),
+        h.span.class("oa-s14-usage-sub").children(stats.todayDetail)
+      ),
+      h.div.class("oa-s14-usage-cell").children(
+        h.span.class("oa-s14-usage-label").children("Requests"),
+        h.span
+          .class("oa-s14-usage-value")
+          .attrs({ "data-testid": "s14-usage-requests" })
+          .children(stats.lifetimeRequests),
+        h.span.class("oa-s14-usage-sub").children(stats.requestsDetail)
+      ),
+      h.a
+        .class("oa-s14-usage-cell oa-s14-usage-link")
+        .attrs({
+          href: "/status",
+          "data-native-nav": "true",
+          "data-testid": "s14-usage-status-link"
+        })
+        .children(
+          h.span.class("oa-s14-usage-label oa-s14-status-inline").children(
+            RingGlyph(h, {
+              state: stats.live ? "semantic" : "idle",
+              ...(stats.live ? { tone: "ok" as const } : {}),
+              size: 10,
+              decorative: true
+            }),
+            h.span("Throughput")
+          ),
+          h.span
+            .class("oa-s14-usage-value")
+            .attrs({ "data-testid": "s14-usage-throughput" })
+            .children(stats.throughput),
+          h.span.class("oa-s14-usage-sub").children(stats.statusDetail)
+        )
+    )
+
   return h.div
     .class("oa-s14-shell")
     .attrs({
-      "data-testid": "simple-dec14-launch",
+      "data-testid": options.rootTestId ?? "simple-dec14-launch",
       "data-stage": options.stage,
       "data-auth": isUnauthed ? "unauthed" : "authed"
     })
@@ -858,7 +1004,8 @@ export const SimpleDec14LaunchMockup = <Msg>(
         h.div.class("oa-s14-grid").children(
           isUnauthed ? unauthedColumn : authedColumn,
           integrateColumn
-        )
+        ),
+        usageStrip
       )
     )
 }

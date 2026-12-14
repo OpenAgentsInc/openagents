@@ -3,6 +3,7 @@ import { HttpRouter, HttpServerResponse } from "effect/http"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import { UpsertEnvironmentRequest } from "@openagentsinc/shared/environments.ts"
 import { PrereleaseGateConfig, resolvePrereleaseSurfaceState } from "./prereleaseGate.ts"
+import { resolveLaunchV1CreditGateState } from "./launchStarterCredits.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -43,7 +44,11 @@ const CoreApiRoutes = HttpRouter.addAll(
     const prereleaseCfg =
       prereleaseCfgOpt._tag === "Some"
         ? prereleaseCfgOpt.value
-        : { prereleaseDefault: false, apiConsoleDefault: false }
+        : {
+            prereleaseDefault: false,
+            apiConsoleDefault: false,
+            simpleDec14LaunchDefault: false
+          }
 
     return [
       HttpRouter.route(
@@ -137,19 +142,38 @@ const CoreApiRoutes = HttpRouter.addAll(
             const surface = resolvePrereleaseSurfaceState({
               principal,
               prereleaseDefault: prereleaseCfg.prereleaseDefault,
-              apiConsoleDefault: prereleaseCfg.apiConsoleDefault
+              apiConsoleDefault: prereleaseCfg.apiConsoleDefault,
+              simpleDec14LaunchDefault: prereleaseCfg.simpleDec14LaunchDefault
             })
             const github = yield* resolveGitHubStatus(principal)
             const creditSummary =
               signedIn && principal
                 ? yield* creditLedger.getAccountSummary(principal.accountId)
                 : null
+            const launchGate =
+              signedIn && principal
+                ? yield* resolveLaunchV1CreditGateState({
+                    principal,
+                    githubConnected: github.connected,
+                    balanceUsdMicros: creditSummary?.balanceUsdMicros ?? 0,
+                    creditLedger
+                  })
+                : {
+                    launchStarterClaimed: false,
+                    thirdPartyLinked: false,
+                    needsThirdPartyLink: false,
+                    linkedProvider: null
+                  }
             return yield* jsonResponse({
               authenticated,
               signedIn,
               isAdmin,
               apiConsoleOnly: surface.apiConsoleOnly,
               apiConsoleLaunch: surface.apiConsoleLaunch,
+              simpleDec14Launch: surface.simpleDec14Launch,
+              launchStarterClaimed: launchGate.launchStarterClaimed,
+              thirdPartyLinked: launchGate.thirdPartyLinked,
+              needsThirdPartyLink: launchGate.needsThirdPartyLink,
               mode: auth.mode,
               workosEnabled: workos.enabled,
               principal,

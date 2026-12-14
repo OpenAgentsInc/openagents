@@ -97,6 +97,7 @@ export * from "./ConsoleApiKeysPanel.ts"
 export * from "./ConsoleUsagePanel.ts"
 export * from "./ConsoleOrgSettingsPanel.ts"
 export * from "./ConsoleHomeQuickstart.ts"
+export * from "./SimpleDec14LaunchMockup.ts"
 export * from "./PricingCard.ts"
 export * from "./SiteFooter.ts"
 export {

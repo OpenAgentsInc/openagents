@@ -23,6 +23,17 @@ export const AGENT_GITHUB_CREDIT_EXPIRY_MS =
 export const AGENT_GITHUB_GRANT_TYPE = "agent_github_onboarding_5" as const
 export const agentGitHubGrantId = (githubUserId: string): string =>
   `agent_github_5_gh_${githubUserId.trim()}`
+export const LAUNCH_V1_STARTER_DOLLARS = 5
+export const LAUNCH_V1_STARTER_MICROS = LAUNCH_V1_STARTER_DOLLARS * USD_MICROS_PER_DOLLAR
+export const LAUNCH_V1_STARTER_EXPIRY_DAYS = 90
+export const LAUNCH_V1_STARTER_EXPIRY_MS =
+  LAUNCH_V1_STARTER_EXPIRY_DAYS * 24 * 60 * 60 * 1000
+export const LAUNCH_V1_STARTER_GRANT_TYPE = "launch_v1_starter_5" as const
+export type LaunchV1StarterProvider = "google" | "apple" | "github"
+export const launchV1StarterGrantId = (
+  provider: LaunchV1StarterProvider,
+  externalId: string
+): string => `launch_v1_starter_5:${provider}:${externalId.trim().toLowerCase()}`
 export const TEAM_CREDIT_ACCOUNT_PREFIX = "team:" as const
 
 /**

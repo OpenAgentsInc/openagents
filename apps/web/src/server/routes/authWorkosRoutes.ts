@@ -22,6 +22,7 @@ import {
   verifySessionToken
 } from "../Auth.ts"
 import { formatRateLimitHeaders } from "../RateLimitService.ts"
+import { appendQueryParam, claimLaunchV1StarterCredit } from "../launchStarterCredits.ts"
 import { PrereleaseGateConfig, resolvePrereleaseSurfaceState } from "../prereleaseGate.ts"
 import { WorkOSError } from "../WorkOSContract.ts"
 import {
@@ -245,7 +246,11 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
     const prereleaseCfg =
       prereleaseCfgOpt._tag === "Some"
         ? prereleaseCfgOpt.value
-        : { prereleaseDefault: false, apiConsoleDefault: false }
+        : {
+            prereleaseDefault: false,
+            apiConsoleDefault: false,
+            simpleDec14LaunchDefault: false
+          }
 
     return [
       declareRoute(
@@ -303,7 +308,18 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               }
             }
             const nonce = randomBytes(16).toString("hex")
-            const state = signOAuthState({ nonce, returnTo }, auth.sessionSecret)
+            const oauthProvider =
+              provider === "GoogleOAuth"
+                ? ("google" as const)
+                : provider === "AppleOAuth"
+                  ? ("apple" as const)
+                  : provider === "GitHubOAuth"
+                    ? ("github" as const)
+                    : undefined
+            const state = signOAuthState(
+              { nonce, returnTo, ...(oauthProvider ? { oauthProvider } : {}) },
+              auth.sessionSecret
+            )
             const authorizeUrl = yield* workos.getAuthKitUrl({
               provider,
               redirectUri,
@@ -482,6 +498,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             const principalData = {
               accountId: `wos_${user.id}`,
               kind: "person" as const,
+              authProvider: "magic" as const,
               label: fullName || user.email,
               sessionId: generateSessionId(),
               workosUserId: user.id,
@@ -502,9 +519,10 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             const magicSurface = resolvePrereleaseSurfaceState({
               principal: { ...principalData, authMethod: "session_cookie" },
               prereleaseDefault: prereleaseCfg.prereleaseDefault,
-              apiConsoleDefault: prereleaseCfg.apiConsoleDefault
+              apiConsoleDefault: prereleaseCfg.apiConsoleDefault,
+              simpleDec14LaunchDefault: prereleaseCfg.simpleDec14LaunchDefault
             })
-            if (magicSurface.apiConsoleOnly && nextPath === "/") {
+            if ((magicSurface.apiConsoleOnly || magicSurface.simpleDec14Launch) && nextPath === "/") {
               nextPath = "/console"
             }
             const res = yield* jsonResponse(
@@ -873,6 +891,41 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               yield* Effect.logInfo(
                 `workos.pipes_callback ok next=${targetNext} native=${Boolean(nativeTarget)}`
               )
+              let pipesRedirectTarget = targetNext
+              const pipesAccountId =
+                verifiedPkce.accountId ??
+                principal?.accountId ??
+                (resolvedWorkosUserId ? `wos_${resolvedWorkosUserId}` : undefined)
+              if (!nativeTarget && pipesAccountId && resolvedWorkosUserId) {
+                const ghCreds = yield* workos
+                  .getGitHubCredentials({
+                    userId: resolvedWorkosUserId,
+                    organizationId: verifiedPkce.organizationId ?? principal?.organizationId,
+                    fallbackName: verifiedPkce.label ?? principal?.label,
+                    fallbackEmail: verifiedPkce.email ?? principal?.email
+                  })
+                  .pipe(Effect.orElseSucceed(() => null))
+                const ghExternalId = (ghCreds?.id ?? ghCreds?.login ?? "").trim()
+                if (ghExternalId.length > 0) {
+                  const claim = yield* claimLaunchV1StarterCredit({
+                    creditLedger,
+                    accountId: pipesAccountId,
+                    provider: "github",
+                    externalId: ghExternalId,
+                    githubLogin: ghCreds?.login || undefined
+                  })
+                  yield* Effect.logInfo(
+                    `workos.pipes_callback launch_starter status=${claim.status} account=${pipesAccountId} gh=${ghCreds?.login ?? ghExternalId}`
+                  )
+                  if (claim.status === "already_claimed_other") {
+                    pipesRedirectTarget = appendQueryParam(
+                      pipesRedirectTarget,
+                      "credit",
+                      "already_claimed"
+                    )
+                  }
+                }
+              }
               if (nativeTarget) {
                 let claimed = false
                 let login: string | null = null
@@ -898,7 +951,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
                   cookies: [clearGhPkce]
                 })
               }
-              return redirectResponse(targetNext, [clearGhPkce])
+              return redirectResponse(pipesRedirectTarget, [clearGhPkce])
             }
 
             // Handle RFC 8252 native desktop loopback OAuth bridge (Linux / Windows).
@@ -966,16 +1019,27 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               .filter((p): p is string => typeof p === "string" && p.trim().length > 0)
               .join(" ")
             const accountId = `wos_${user.id}`
+            const oauthProvider = verifiedState.oauthProvider ?? "google"
             const token = signSessionToken(
               {
                 accountId,
                 kind: "person",
+                authProvider: oauthProvider,
                 label: fullName || user.email,
                 workosUserId: user.id,
                 email: user.email,
                 organizationId: user.organizationId ?? undefined
               },
               auth.sessionSecret
+            )
+            const oauthClaim = yield* claimLaunchV1StarterCredit({
+              creditLedger,
+              accountId,
+              provider: oauthProvider,
+              externalId: user.id
+            })
+            yield* Effect.logInfo(
+              `workos.callback launch_starter status=${oauthClaim.status} provider=${oauthProvider} account=${accountId}`
             )
             let redirectTarget = sanitizeReturnTo(verifiedState.returnTo, "/")
             const isClaimRedirect =
@@ -987,6 +1051,7 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               principal: {
                 accountId,
                 kind: "person",
+                authProvider: oauthProvider,
                 label: fullName || user.email,
                 workosUserId: user.id,
                 email: user.email,
@@ -994,10 +1059,17 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
                 authMethod: "session_cookie"
               },
               prereleaseDefault: prereleaseCfg.prereleaseDefault,
-              apiConsoleDefault: prereleaseCfg.apiConsoleDefault
+              apiConsoleDefault: prereleaseCfg.apiConsoleDefault,
+              simpleDec14LaunchDefault: prereleaseCfg.simpleDec14LaunchDefault
             })
-            if (callbackSurface.apiConsoleOnly && redirectTarget === "/") {
+            if (
+              (callbackSurface.apiConsoleOnly || callbackSurface.simpleDec14Launch) &&
+              redirectTarget === "/"
+            ) {
               redirectTarget = "/console"
+            }
+            if (oauthClaim.status === "already_claimed_other") {
+              redirectTarget = appendQueryParam(redirectTarget, "credit", "already_claimed")
             }
             yield* Effect.logInfo(`workos.callback ok userId=${user.id} next=${redirectTarget}`)
             return redirectResponse(redirectTarget, [

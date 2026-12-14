@@ -69,6 +69,7 @@ import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
 import { makeChatAuthGuard } from "./chatAuthGuard.ts"
 import { PrereleaseGateConfig, resolvePrereleaseSurfaceState } from "./prereleaseGate.ts"
+import { resolveLaunchV1CreditGateState } from "./launchStarterCredits.ts"
 import { ChatControlToolService } from "./ChatControlToolService.ts"
 import { CompanyAlignmentLoraService } from "./CompanyAlignmentLoraService.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
@@ -243,6 +244,7 @@ export interface OpenAgentsServerOverrides {
   readonly sarahBrokerLayer?: Layer.Layer<SarahHostedBroker> | undefined
   readonly prereleaseDefault?: boolean | undefined
   readonly apiConsoleDefault?: boolean | undefined
+  readonly simpleDec14LaunchDefault?: boolean | undefined
 }
 
 /**
@@ -684,7 +686,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     TestTimeCapabilityServiceLive,
     PrereleaseGateConfig.layer({
       prereleaseDefault: overrides.prereleaseDefault,
-      apiConsoleDefault: overrides.apiConsoleDefault
+      apiConsoleDefault: overrides.apiConsoleDefault,
+      simpleDec14LaunchDefault: overrides.simpleDec14LaunchDefault
     })
   ).pipe(
     Layer.provideMerge(
@@ -702,7 +705,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         const surface = resolvePrereleaseSurfaceState({
           principal: null,
           prereleaseDefault: overrides.prereleaseDefault,
-          apiConsoleDefault: overrides.apiConsoleDefault
+          apiConsoleDefault: overrides.apiConsoleDefault,
+          simpleDec14LaunchDefault: overrides.simpleDec14LaunchDefault
         })
         return () =>
           Effect.succeed({
@@ -714,6 +718,10 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
             workosEnabled: workos.enabled,
             apiConsoleOnly: surface.apiConsoleOnly,
             apiConsoleLaunch: surface.apiConsoleLaunch,
+            simpleDec14Launch: surface.simpleDec14Launch,
+            launchStarterClaimed: false,
+            thirdPartyLinked: false,
+            needsThirdPartyLink: false,
             label: "",
             email: null,
             githubConnected: false,
@@ -937,8 +945,32 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
           const surface = resolvePrereleaseSurfaceState({
             principal: resolvedPrincipal,
             prereleaseDefault: overrides.prereleaseDefault,
-            apiConsoleDefault: overrides.apiConsoleDefault
+            apiConsoleDefault: overrides.apiConsoleDefault,
+            simpleDec14LaunchDefault: overrides.simpleDec14LaunchDefault
           })
+          const ssrGithubConnected =
+            githubConn !== null || workosGithubStatus?.connected === true
+          const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
+          const ssrCreditBalance =
+            isSignedIn && creditLedgerOpt._tag === "Some"
+              ? (yield* creditLedgerOpt.value
+                  .getAccountSummary(resolvedPrincipal.accountId)
+                  .pipe(Effect.orElseSucceed(() => null)))?.balanceUsdMicros ?? 0
+              : 0
+          const ssrLaunchGate =
+            isSignedIn && creditLedgerOpt._tag === "Some"
+              ? yield* resolveLaunchV1CreditGateState({
+                  principal: resolvedPrincipal,
+                  githubConnected: ssrGithubConnected,
+                  balanceUsdMicros: ssrCreditBalance,
+                  creditLedger: creditLedgerOpt.value
+                })
+              : {
+                  launchStarterClaimed: false,
+                  thirdPartyLinked: false,
+                  needsThirdPartyLink: false,
+                  linkedProvider: null
+                }
           const authStatusForRequest = {
             checked: true,
             authenticated: isSignedIn,
@@ -948,10 +980,14 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
             workosEnabled: workos.enabled,
             apiConsoleOnly: surface.apiConsoleOnly,
             apiConsoleLaunch: surface.apiConsoleLaunch,
+            simpleDec14Launch: surface.simpleDec14Launch,
+            launchStarterClaimed: ssrLaunchGate.launchStarterClaimed,
+            thirdPartyLinked: ssrLaunchGate.thirdPartyLinked,
+            needsThirdPartyLink: ssrLaunchGate.needsThirdPartyLink,
             ...(isSignedIn ? { accountId: resolvedPrincipal.accountId } : {}),
             label: isSignedIn ? resolvedPrincipal.label : "",
             email: isSignedIn ? (resolvedPrincipal.email ?? null) : null,
-            githubConnected: githubConn !== null || workosGithubStatus?.connected === true,
+            githubConnected: ssrGithubConnected,
             githubNeedsReauth: workosGithubStatus?.needsReauth === true,
             githubLogin: githubConn?.login ?? workosGithubStatus?.login ?? null,
             githubScopes: [...(githubConn?.scopes ?? workosGithubStatus?.scopes ?? [])]
@@ -980,7 +1016,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     AgentReadyRoutes,
     makeChatAuthGuard({
       prereleaseDefault: overrides.prereleaseDefault,
-      apiConsoleDefault: overrides.apiConsoleDefault
+      apiConsoleDefault: overrides.apiConsoleDefault,
+      simpleDec14LaunchDefault: overrides.simpleDec14LaunchDefault
     }),
     HomeSsrRoute,
     ApiRoutes,
