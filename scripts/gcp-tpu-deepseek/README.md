@@ -1,6 +1,6 @@
 # DeepSeek-V4.1-Flash Cloud TPU Ops (`Plane 2`)
 
-Zero-Python Psionic OpenXLA PJRT deployment scripts for serving `deepseek-ai/DeepSeek-V4.1-Flash-1214` (`openagents/psionic-deepseek-v41` / `psionic-deepseek-v41`, pinned `8108c1f477ea07125394e8be834696f6f9b13cfe`, `510.31 GB` / 48 shards / 96,085 tensors) on OpenAgents Plane 2 Cloud TPU slices.
+Zero-Python Psionic OpenXLA PJRT deployment scripts for serving `deepseek-ai/DeepSeek-V4.1-Flash-1214` (`openagents/psionic-deepseek-v41-1214` / `psionic-deepseek-v41-1214`, pinned `8108c1f477ea07125394e8be834696f6f9b13cfe`, `510.31 GB` / 48 shards / 96,085 tensors) on OpenAgents Plane 2 Cloud TPU slices.
 
 ## Supported Topologies
 
@@ -58,4 +58,4 @@ Set these environment variables on the OpenAgents control plane (`oa-fleet-route
 
 ## Plane 2 Privacy Isolation Contract
 
-`psionic-deepseek-v41` runs strictly on **Plane 2 (`PLANE_2_CLOUD_TPU`)**. It is **not** hardware-attested Confidential TEE: `oa-fleet-router` and `runtime/gateway/fleet-router-policy.coax` fail closed (`422 min_tier_unsatisfied` / `404 private_host_unavailable`) if `--zdr`, `@tier:tee`, or `@private` is requested.
+`openagents/psionic-deepseek-v41-1214` runs strictly on **Plane 2 (`PLANE_2_CLOUD_TPU`)**. It is **not** hardware-attested Confidential TEE: `oa-fleet-router` and `runtime/gateway/fleet-router-policy.coax` fail closed (`422 min_tier_unsatisfied` / `404 private_host_unavailable`) if `--zdr`, `@tier:tee`, or `@private` is requested.

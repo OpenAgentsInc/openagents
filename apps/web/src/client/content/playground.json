@@ -56,8 +56,8 @@
       "supportsReasoning": true
     },
     {
-      "id": "openagents/psionic-deepseek-v41",
-      "name": "openagents/psionic-deepseek-v41",
+      "id": "openagents/psionic-deepseek-v41-1214",
+      "name": "openagents/psionic-deepseek-v41-1214",
       "source": "base",
       "mode": "chat",
       "provider": "OpenAgents Cloud TPU",

@@ -70,17 +70,23 @@ describe("shared/gateway pricing, rate-lock, and ceilings (GW-02 / GW-04)", () =
       "openagents/inkling-2-mini-64k"
     )
     expect(findGatewayCatalogModel("inkling-2-mini-64k")?.id).toBe("openagents/inkling-2-mini-64k")
+    expect(findGatewayCatalogModel("openagents/psionic-deepseek-v41-1214")?.id).toBe(
+      "openagents/psionic-deepseek-v41-1214"
+    )
+    expect(findGatewayCatalogModel("psionic-deepseek-v41-1214")?.id).toBe(
+      "openagents/psionic-deepseek-v41-1214"
+    )
     expect(findGatewayCatalogModel("openagents/psionic-deepseek-v41")?.id).toBe(
-      "openagents/psionic-deepseek-v41"
+      "openagents/psionic-deepseek-v41-1214"
     )
     expect(findGatewayCatalogModel("psionic-deepseek-v41")?.id).toBe(
-      "openagents/psionic-deepseek-v41"
+      "openagents/psionic-deepseek-v41-1214"
     )
     expect(findGatewayCatalogModel("deepseek-v4.1-flash-1214")?.id).toBe(
-      "openagents/psionic-deepseek-v41"
+      "openagents/psionic-deepseek-v41-1214"
     )
     expect(findGatewayCatalogModel("deepseek-v4.1-flash-1017")?.id).toBe(
-      "openagents/psionic-deepseek-v41"
+      "openagents/psionic-deepseek-v41-1214"
     )
   })
 

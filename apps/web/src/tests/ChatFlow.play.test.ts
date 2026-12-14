@@ -302,7 +302,7 @@ describe("ChatFlow Play & SSR", () => {
       assert.isTrue(result.html.includes("Open frontier intelligence"))
       assert.isTrue(result.html.includes("Open models, agent workspaces, and developer infrastructure."))
       assert.isTrue(result.html.includes("DeepSeek V4.1 Flash 1214 live in Playground"))
-      assert.isTrue(result.html.includes("/playground?model=openagents%2Fpsionic-deepseek-v41"))
+      assert.isTrue(result.html.includes("/playground?model=openagents%2Fpsionic-deepseek-v41-1214"))
       // No stale screenshots.
       assert.isFalse(result.html.includes("/landing/"))
       // No forced OAuth sign-in wall on /

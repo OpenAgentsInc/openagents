@@ -5,7 +5,7 @@
 #   1. GET /health (ok, ready, model_family=deepseek_v41, HBM/RAM/DSpark telemetry)
 #   2. GET /metrics (Prometheus exposition)
 #   3. Bearer auth enforcement (401 without/wrong token, 200 with valid token on /v1/models)
-#   4. Streaming POST /v1/chat/completions (`model: "psionic-deepseek-v41"`, temperature=0.0)
+#   4. Streaming POST /v1/chat/completions (`model: "deepseek-v4.1-flash-1214"`, temperature=0.0)
 #      - verifies SSE delta chunks, [DONE], usage, TTFT, decode tok/s, and 0% <think>/DSML leakage
 #   5. Multi-turn OpenAI tool calling (turn 1 -> valid tool_calls JSON; turn 2 -> grounded answer)
 #   6. Optional `--dspark-parity-url URL` comparing bit-exact greedy parity (`temperature=0.0`)
@@ -27,7 +27,7 @@ PROFILE="v5p-8"
 REMOTE_PORT="8092"
 LOCAL_TUNNEL_PORT="18092"
 AUTH_TOKEN="${OA_TPU_DEEPSEEK_TOKEN:-}"
-MODEL_ID="psionic-deepseek-v41"
+MODEL_ID="deepseek-v4.1-flash-1214"
 DRY_RUN="0"
 
 usage() {
@@ -44,7 +44,7 @@ Options:
   --port PORT                 Remote serve port for SSH tunnel (default: 8092)
   --local-port PORT           Local tunnel port (default: 18092)
   --token TOKEN               Bearer auth token (default: $OA_TPU_DEEPSEEK_TOKEN)
-  --model ID                  Model ID to request (default: psionic-deepseek-v41)
+  --model ID                  Model ID to request (default: deepseek-v4.1-flash-1214)
   --dspark-parity-url URL     Optional `--no-dspark` URL to assert bit-exact greedy parity
   --dry-run                   Print planned checks without executing network calls
   -h, --help                  Show this help

@@ -6,7 +6,7 @@ import { StatusSnapshotSchema, type StatusSnapshot } from "@openagentsinc/shared
 
 export const PSIONIC_QWEN4_TEE_MODEL = "openagents/pq4a-confidential"
 export const PSIONIC_QWEN4_TPU_MODEL = "openagents/pq4a"
-export const PSIONIC_DEEPSEEK_V41_TPU_MODEL = "psionic-deepseek-v41"
+export const PSIONIC_DEEPSEEK_V41_TPU_MODEL = "openagents/psionic-deepseek-v41-1214"
 export const PSIONIC_INKLING_2_MINI_MODEL = "inkling-2-mini"
 
 const QWEN4_LABEL = "Psionic Qwen 4 Abliterated"

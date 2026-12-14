@@ -17,7 +17,7 @@
   "releasePill": {
     "tag": "New",
     "label": "DeepSeek V4.1 Flash 1214 live in Playground",
-    "href": "/playground?model=openagents%2Fpsionic-deepseek-v41"
+    "href": "/playground?model=openagents%2Fpsionic-deepseek-v41-1214"
   },
   "bentos": [
     {

@@ -34,7 +34,7 @@ export const CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP =
 export const PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP =
   "Psionic DeepSeek V4.1 Flash is text-only."
 export const CONFIDENTIAL_QWEN4_MODEL_ID = "openagents/pq4a-confidential"
-export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41"
+export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214"
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
@@ -61,7 +61,10 @@ export const isPsionicDeepseekCloudModel = (modelId: string): boolean => {
   const lower = modelId.trim().toLowerCase()
   return (
     lower === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
+    lower === "psionic-deepseek-v41-1214" ||
     lower === "openagents/psionic-deepseek-v41" ||
+    lower === "psionic-deepseek-v41" ||
+    lower === "cloud/psionic-deepseek-v41-1214" ||
     lower === "cloud/psionic-deepseek-v41" ||
     lower === "psionic/deepseek-v4.1-flash-1214" ||
     lower === "deepseek-v4.1-flash-1214" ||

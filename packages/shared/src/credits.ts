@@ -444,6 +444,16 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 0,
     cachedInputPerMillion: 0
   },
+  "openagents/psionic-deepseek-v41-1214": {
+    inputPerMillion: 400_000,
+    outputPerMillion: 1_600_000,
+    cachedInputPerMillion: 100_000
+  },
+  "psionic-deepseek-v41-1214": {
+    inputPerMillion: 400_000,
+    outputPerMillion: 1_600_000,
+    cachedInputPerMillion: 100_000
+  },
   "openagents/psionic-deepseek-v41": {
     inputPerMillion: 400_000,
     outputPerMillion: 1_600_000,

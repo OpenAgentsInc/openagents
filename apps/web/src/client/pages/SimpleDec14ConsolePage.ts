@@ -294,6 +294,8 @@ const SimpleDec14ConsoleMessage = UiSchema.TaggedEnum({
 const resolveSimpleDec14UrlModel = (raw: string): typeof CloudModelIdSchema.Type | null => {
   const clean = raw.trim().toLowerCase()
   if (
+    clean === "openagents/psionic-deepseek-v41-1214" ||
+    clean === "psionic-deepseek-v41-1214" ||
     clean === "openagents/psionic-deepseek-v41" ||
     clean === "psionic-deepseek-v41" ||
     clean === "deepseek-v4.1-flash-1214" ||
@@ -302,7 +304,7 @@ const resolveSimpleDec14UrlModel = (raw: string): typeof CloudModelIdSchema.Type
     clean === "deepseek-v41-flash" ||
     clean === "deepseek-v41"
   ) {
-    return "openagents/psionic-deepseek-v41"
+    return "openagents/psionic-deepseek-v41-1214"
   }
   if (clean === "openagents/pq4a-confidential" || clean === "pq4a-confidential" || clean === "confidential/pq4a") {
     return "openagents/pq4a-confidential"

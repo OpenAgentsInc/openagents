@@ -97,6 +97,8 @@ export const parseFleetModelFamily = (raw: unknown): FleetModelFamily | undefine
     norm === "deepseek-v4.1-flash" ||
     norm === "deepseek-v4.1-flash-1214" ||
     norm === "deepseek-v4.1-flash-1017" ||
+    norm === "openagents/psionic-deepseek-v41-1214" ||
+    norm === "psionic-deepseek-v41-1214" ||
     norm === "openagents/psionic-deepseek-v41" ||
     norm === "psionic-deepseek-v41" ||
     norm === "deepseek_v41_flash"

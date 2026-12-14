@@ -47,7 +47,7 @@ export class InferenceGatewayError extends Data.TaggedError("InferenceGatewayErr
 export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "openagents/pq4a-confidential" as const
 export const PSIONIC_QWEN4_FLEET_MODEL_ID = "openagents/pq4a" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
-export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41" as const
+export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "openagents/psionic-deepseek-v41-1214" as const
 export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1214" as const
 
 export const isConfidentialPsionicModel = (model: string): boolean => {
@@ -66,7 +66,10 @@ export const isPsionicDeepseekModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
   return (
     clean === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
+    clean === "psionic-deepseek-v41-1214" ||
+    clean === "cloud/psionic-deepseek-v41-1214" ||
     clean === "openagents/psionic-deepseek-v41" ||
+    clean === "psionic-deepseek-v41" ||
     clean === "cloud/psionic-deepseek-v41" ||
     clean === "psionic/deepseek-v4.1-flash-1214" ||
     clean === PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL ||
@@ -183,6 +186,9 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "psionic/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "openagents/psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "cloud/psionic-deepseek-v41-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "openagents/psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "cloud/psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,

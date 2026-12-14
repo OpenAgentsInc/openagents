@@ -1754,7 +1754,7 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
   )
 
   it.runIf(Boolean(process.env["OA_LIVE_TPU_DEEPSEEK_URL"]))(
-    "streams live psionic-deepseek-v41 with OpenAI tools through oa-fleet-router Plane 2, refuses --zdr/@tier:tee/@private, and reports live /status telemetry",
+    "streams live openagents/psionic-deepseek-v41-1214 with OpenAI tools through oa-fleet-router Plane 2, refuses --zdr/@tier:tee/@private, and reports live /status telemetry",
     async () => {
       const liveUrl = (process.env["OA_LIVE_TPU_DEEPSEEK_URL"] ?? "").trim()
       const liveToken = (process.env["OA_LIVE_TPU_DEEPSEEK_TOKEN"] ?? "").trim()
@@ -1831,7 +1831,7 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
             method: "POST",
             headers: { "content-type": "application/json", authorization: bearer },
             body: JSON.stringify({
-              model: "psionic-deepseek-v41",
+              model: "openagents/psionic-deepseek-v41-1214",
               stream: true,
               temperature: 0.0,
               max_tokens: 160,
@@ -1873,7 +1873,7 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
             method: "POST",
             headers: { "content-type": "application/json", authorization: bearer },
             body: JSON.stringify({
-              model: "psionic-deepseek-v41",
+              model: "openagents/psionic-deepseek-v41-1214",
               zdr: true,
               messages: [{ role: "user", content: "hi" }]
             })
@@ -1888,7 +1888,7 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
             method: "POST",
             headers: { "content-type": "application/json", authorization: bearer },
             body: JSON.stringify({
-              model: "psionic-deepseek-v41@tier:tee",
+              model: "openagents/psionic-deepseek-v41-1214@tier:tee",
               messages: [{ role: "user", content: "hi" }]
             })
           })
@@ -1900,7 +1900,7 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
             method: "POST",
             headers: { "content-type": "application/json", authorization: bearer },
             body: JSON.stringify({
-              model: "psionic-deepseek-v41@private",
+              model: "openagents/psionic-deepseek-v41-1214@private",
               messages: [{ role: "user", content: "hi" }]
             })
           })

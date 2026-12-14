@@ -204,7 +204,7 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
-    id: "openagents/psionic-deepseek-v41",
+    id: "openagents/psionic-deepseek-v41-1214",
     upstreamModel: "deepseek-v4.1-flash-1214",
     providerName: "OpenAgents Psionic",
     label: "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
@@ -216,6 +216,8 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "/api/v1/responses"
     ],
     aliases: [
+      "psionic-deepseek-v41-1214",
+      "openagents/psionic-deepseek-v41",
       "psionic-deepseek-v41",
       "deepseek-v4.1-flash-1214",
       "psionic/deepseek-v4.1-flash-1214",

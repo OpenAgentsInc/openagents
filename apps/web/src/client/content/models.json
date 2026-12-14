@@ -182,10 +182,10 @@
     },
     {
       "slug": "deepseek-v41-flash",
-      "aliases": ["psionic-deepseek-v41", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v41"],
+      "aliases": ["psionic-deepseek-v41-1214", "psionic-deepseek-v41", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v41"],
       "name": "DeepSeek V4.1 Flash 1214",
       "category": "Reasoning · Open weights",
-      "primaryId": "openagents/psionic-deepseek-v41",
+      "primaryId": "openagents/psionic-deepseek-v41-1214",
       "tagline": "Open-weight DeepSeek-V4.1-Flash-1214 MoE served natively by zero-Python Psionic on the OpenAgents Cloud TPU fleet with DSpark MTP speculative decoding, FlashMLA, and conditional Engram memory.",
       "summary": "DeepSeek V4.1 Flash 1214 pairs Multi-Head Latent Attention (MLA), conditional 202.8 GB Engram N-gram memory, and 3-step DSpark MTP speculative drafting inside a pure Coax/C++ OpenXLA PJRT runtime with prompt-injection-safe special-token span encoding.",
       "highlights": [
@@ -194,13 +194,13 @@
         { "label": "Hosted rate", "value": "$0.40 / $1.60 per 1M" }
       ],
       "actions": [
-        { "label": "Try in Playground", "href": "/playground?model=openagents%2Fpsionic-deepseek-v41", "primary": true },
+        { "label": "Try in Playground", "href": "/playground?model=openagents%2Fpsionic-deepseek-v41-1214", "primary": true },
         { "label": "Hugging Face", "href": "https://huggingface.co/deepseek-ai/DeepSeek-V4.1-Flash-1214", "external": true },
         { "label": "REST API v1", "href": "/docs/api", "native": true }
       ],
       "specs": [
-        { "label": "Primary API ID", "value": "openagents/psionic-deepseek-v41", "mono": true },
-        { "label": "Short alias", "value": "psionic-deepseek-v41", "mono": true },
+        { "label": "Primary API ID", "value": "openagents/psionic-deepseek-v41-1214", "mono": true },
+        { "label": "Short alias", "value": "psionic-deepseek-v41-1214", "mono": true },
         { "label": "Upstream checkpoint", "value": "deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4)", "mono": true },
         { "label": "Architecture", "value": "MLA + Routed/Shared MoE + Conditional Engram + 3-head DSpark MTP" },
         { "label": "Context window", "value": "131,072 tokens (16,384 max output)" },
@@ -209,12 +209,12 @@
       ],
       "usage": {
         "language": "ts",
-        "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"openagents/psionic-deepseek-v41\",\n  messages: [\n    { role: \"user\", content: \"Prove why online softmax avoids overflow in tiled attention.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
+        "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"openagents/psionic-deepseek-v41-1214\",\n  messages: [\n    { role: \"user\", content: \"Prove why online softmax avoids overflow in tiled attention.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
       },
       "variants": {
         "columns": ["Variant", "Target", "Memory / Size", "Notes"],
         "rows": [
-          ["openagents/psionic-deepseek-v41", "Cloud TPU Fleet (Plane 2)", "Hosted · 128K", "DSpark MTP + BF16 FlashMLA + MXFP4/INT8 experts"],
+          ["openagents/psionic-deepseek-v41-1214", "Cloud TPU Fleet (Plane 2)", "Hosted · 128K", "DSpark MTP + BF16 FlashMLA + MXFP4/INT8 experts"],
           ["deepseek-ai/DeepSeek-V4.1-Flash-1214", "Safetensors (48 shards)", "510.3 GB · 96,085 tensors", "Pinned revision 8108c1f477ea07125394e8be834696f6f9b13cfe"]
         ]
       }

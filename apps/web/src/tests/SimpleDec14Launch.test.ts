@@ -187,7 +187,7 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.include(rendered.html, "https://openagents.com/api/v1")
       assert.include(rendered.html, "openagents/pq4a-confidential")
       assert.include(rendered.html, "openagents/pq4a")
-      assert.include(rendered.html, "openagents/psionic-deepseek-v41")
+      assert.include(rendered.html, "openagents/psionic-deepseek-v41-1214")
       assert.include(rendered.html, "$0.027/$0.162 /1M")
       assert.include(rendered.html, "$0.0216/$0.1296 /1M")
       assert.include(rendered.html, "$0.40/$1.60 /1M")
@@ -348,16 +348,23 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.include(html, 'data-testid="pg-nav-models"')
       assert.include(html, 'data-testid="pg-nav-status"')
       const deepseekHydrated = parsePlaygroundUrlQuery(
-        "?model=psionic-deepseek-v41",
+        "?model=psionic-deepseek-v41-1214",
         playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
       )
-      assert.strictEqual(deepseekHydrated.selectedModelId, "openagents/psionic-deepseek-v41")
+      assert.strictEqual(deepseekHydrated.selectedModelId, "openagents/psionic-deepseek-v41-1214")
+      assert.strictEqual(
+        parsePlaygroundUrlQuery(
+          "?model=psionic-deepseek-v41",
+          playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
+        ).selectedModelId,
+        "openagents/psionic-deepseek-v41-1214"
+      )
       assert.strictEqual(
         parsePlaygroundUrlQuery(
           "?model=deepseek-v4.1-flash-1214",
           playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
         ).selectedModelId,
-        "openagents/psionic-deepseek-v41"
+        "openagents/psionic-deepseek-v41-1214"
       )
       assert.notInclude(html, "/settings/billing")
       assert.notInclude(html, "/settings/api-keys")

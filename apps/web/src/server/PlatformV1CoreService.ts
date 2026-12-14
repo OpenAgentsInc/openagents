@@ -203,7 +203,7 @@ const DEFAULT_PLATFORM_MODELS = [
     max_output_tokens: 32_768
   },
   {
-    id: "openagents/psionic-deepseek-v41",
+    id: "openagents/psionic-deepseek-v41-1214",
     type: "model",
     display_name: "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
     created_at: "2026-12-14T00:00:00Z",
@@ -211,7 +211,7 @@ const DEFAULT_PLATFORM_MODELS = [
     max_output_tokens: 16_384
   },
   {
-    id: "psionic-deepseek-v41",
+    id: "psionic-deepseek-v41-1214",
     type: "model",
     display_name: "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
     created_at: "2026-12-14T00:00:00Z",
