@@ -9,10 +9,12 @@
  *   - SSE stream emits coalesced snapshots every 2s with a hard 150-frame (5m) serverless cap
  *     and clean client `retry: 3000` reconnect.
  */
-import { Duration, Effect, Schedule, Stream } from "effect"
+import { Duration, Effect, Option, Schedule, Stream } from "effect"
 import { HttpRouter, HttpServerResponse, type HttpServerRequest } from "effect/http"
 import { parseStatusWindow } from "@openagentsinc/shared/status.ts"
+import { normalizeUsageTimeZone, type NetworkUsageSummary } from "@openagentsinc/shared/usage.ts"
 import { Auth } from "../Auth.ts"
+import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { jsonResponse } from "../http/apiRouteHelpers.ts"
 import { StatusTelemetryService } from "../StatusTelemetryService.ts"
 import {
@@ -48,6 +50,12 @@ export const StatusRoutes = HttpRouter.addAll(
   Effect.gen(function*() {
     const auth = yield* Auth
     const statusService = yield* StatusTelemetryService
+    const creditLedgerOpt = yield* Effect.serviceOption(CreditLedgerService)
+    const cachedNetworkUsageByTz = new Map<
+      string,
+      { readonly atMs: number; readonly payload: NetworkUsageSummary }
+    >()
+    const USAGE_CACHE_TTL_MS = 15_000
 
     const resolveOptionalAccountId = (req: HttpServerRequest.HttpServerRequest) =>
       auth
@@ -106,6 +114,55 @@ export const StatusRoutes = HttpRouter.addAll(
               "x-accel-buffering": "no",
               ...(viewerAccountId !== null ? { vary: "Cookie" } : {})
             }
+          })
+        })
+      ),
+
+      declareRoute(STATUS_ROUTE_AUTH_SPECS.usage, (req) =>
+        Effect.gen(function*() {
+          const nowMs = Date.now()
+          let rawTz = ""
+          try {
+            const parsed = new URL(req.url, "http://localhost")
+            rawTz = (parsed.searchParams.get("tz") ?? parsed.searchParams.get("timeZone") ?? "").trim()
+          } catch {
+            rawTz = ""
+          }
+          const timeZone = normalizeUsageTimeZone(rawTz)
+          const cached = cachedNetworkUsageByTz.get(timeZone)
+          if (cached !== undefined && nowMs - cached.atMs < USAGE_CACHE_TTL_MS) {
+            return yield* jsonResponse(cached.payload, 200, {
+              "cache-control": "public, max-age=10, stale-while-revalidate=30"
+            })
+          }
+          const agg =
+            Option.isSome(creditLedgerOpt) && creditLedgerOpt.value.getNetworkUsageSummary
+              ? yield* creditLedgerOpt.value.getNetworkUsageSummary(nowMs, timeZone)
+              : null
+          const payload: NetworkUsageSummary = {
+            updatedAtMs: nowMs,
+            activeAccounts: agg?.activeAccounts ?? 0,
+            todayTokens: agg?.todayTokens ?? 0,
+            todayInputTokens: agg?.todayInputTokens ?? 0,
+            todayOutputTokens: agg?.todayOutputTokens ?? 0,
+            todayCachedTokens: agg?.todayCachedTokens ?? 0,
+            todayReasoningTokens: agg?.todayReasoningTokens ?? 0,
+            todayUsdMicros: agg?.todayUsdMicros ?? 0,
+            monthUsdMicros: agg?.monthUsdMicros ?? 0,
+            lifetimeTokens: agg?.lifetimeTokens ?? agg?.todayTokens ?? 0,
+            lifetimeInputTokens: agg?.lifetimeInputTokens ?? agg?.todayInputTokens ?? 0,
+            lifetimeOutputTokens: agg?.lifetimeOutputTokens ?? agg?.todayOutputTokens ?? 0,
+            lifetimeCachedTokens: agg?.lifetimeCachedTokens ?? agg?.todayCachedTokens ?? 0,
+            lifetimeReasoningTokens:
+              agg?.lifetimeReasoningTokens ?? agg?.todayReasoningTokens ?? 0,
+            lifetimeRequests: agg?.lifetimeRequests ?? 0,
+            lifetimeUsdMicros: agg?.lifetimeUsdMicros ?? agg?.monthUsdMicros ?? 0,
+            hourlySeries: [...(agg?.hourlySeries ?? [])],
+            dailySeries: [...(agg?.dailySeries ?? [])]
+          }
+          cachedNetworkUsageByTz.set(timeZone, { atMs: nowMs, payload })
+          return yield* jsonResponse(payload, 200, {
+            "cache-control": "public, max-age=10, stale-while-revalidate=30"
           })
         })
       )

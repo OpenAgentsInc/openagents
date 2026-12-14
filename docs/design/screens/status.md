@@ -17,6 +17,10 @@
 | List stage device | `status-list-device-*` | Selects a device in List stage and opens Layer-1 inspector (optional) | List stage |
 | Clear surface filter | `status-clear-surface-filter` | Clears active API/product conduit filter (optional) | Throughput section header |
 | Surface throughput row | `status-surface-*` | Filters topology conduits by API or product surface (optional) | API and products list |
+| Network usage chart metric | `usage-chart-metric-*` | Switches network usage chart between Tokens, Spend, and Requests (optional) | Network usage section |
+| Network usage chart period | `usage-chart-period-*` | Switches network usage chart between 24h, 7d, 30d, and 90d (optional) | Network usage section |
+| Network usage chart bar | `usage-chart-bar-*` | Focuses a single hour or day bucket in the network usage chart (optional) | Network usage section |
+| Network usage timezone | `status-usage-tz-select` | Sets display and day-rollover timezone for network usage totals and charts (optional) | Network usage section |
 | Pressure hotspot row | `status-hotspot-*` | Focuses an overwhelmed, under-provisioned, or degraded device (optional) | Pressure hotspots list |
 | Device pressure filter | `status-device-filter*` | Filters device directory by All, Overwhelmed, Tight, Balanced, Standby, or Offline (optional) | Devices section header |
 | Device directory row | `status-device-*` | Selects a device and opens Layer-1 inspector (optional) | Devices directory |

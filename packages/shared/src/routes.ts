@@ -11,6 +11,7 @@ export const AppRoute = Route.union({
   Playground: Route.make("/playground"),
   Swarm: Route.make("/swarm"),
   Status: Route.make("/status"),
+  Stats: Route.make("/stats"),
   Download: Route.make("/download"),
   Changelog: Route.make("/changelog"),
   BlogIndex: Route.make("/blog"),

@@ -10,6 +10,7 @@
  *   - `List`: Accessible plane & device directory
  */
 import { Effect, Queue, Schema, Stream } from "effect"
+import { AsyncResult } from "effect/reactivity"
 import { Mount, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
@@ -19,11 +20,21 @@ import {
   InspectorCard,
   RingGlyph,
   SegmentedControl,
+  UsageTimeChart,
   type RingGlyphOptions,
   type RingGlyphSize
 } from "@openagentsinc/ui"
 import { LandingFooter, LandingHeader } from "@openagentsinc/ui/showcase"
+import { formatUsdCredits } from "@openagentsinc/shared/credits.ts"
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
+import {
+  formatCompactTokens,
+  readStoredUsageTimeZonePreference,
+  resolveActiveUsageTimeZone,
+  USAGE_TIME_ZONE_OPTIONS,
+  writeStoredUsageTimeZonePreference
+} from "@openagentsinc/shared/usage.ts"
+import { NetworkUsageQuery } from "../queries/WorkspaceQueries.ts"
 import {
   formatCompactTps,
   formatPlaneProvisioningLabel,
@@ -65,6 +76,8 @@ const StatusDeviceFilterSchema = Schema.Literals([
 type StatusDeviceFilter = typeof StatusDeviceFilterSchema.Type
 
 const StatusBackendLabelSchema = Schema.Literals(["pending", "webgpu", "canvas2d", "headless"])
+const StatusUsagePeriodSchema = Schema.Literals(["24h", "7d", "30d", "90d"])
+const StatusUsageMetricSchema = Schema.Literals(["tokens", "spend", "requests"])
 
 const StatusPageModel = Schema.Struct({
   viewMode: StatusViewModeSchema,
@@ -79,7 +92,12 @@ const StatusPageModel = Schema.Struct({
   loading: Schema.Boolean,
   error: Schema.NullOr(Schema.String),
   snapshot: Schema.NullOr(StatusSnapshotSchema),
-  advancedOpen: Schema.Boolean
+  advancedOpen: Schema.Boolean,
+  usagePeriod: StatusUsagePeriodSchema,
+  usageMetric: StatusUsageMetricSchema,
+  selectedUsageBucketMs: Schema.NullOr(Schema.Number),
+  timeZonePref: Schema.String,
+  usageRefresh: Schema.Number
 })
 
 const StatusPageMessage = UiSchema.TaggedEnum({
@@ -95,7 +113,11 @@ const StatusPageMessage = UiSchema.TaggedEnum({
   FailedSnapshot: { message: Schema.String },
   StreamStatusChanged: { connected: Schema.Boolean },
   SceneBackendReady: { backend: Schema.Literals(["webgpu", "canvas2d", "headless"]) },
-  SceneFallbackToVector: {}
+  SceneFallbackToVector: {},
+  SetUsagePeriod: { period: StatusUsagePeriodSchema },
+  SetUsageMetric: { metric: StatusUsageMetricSchema },
+  SelectUsageBucket: { bucketStartMs: Schema.NullOr(Schema.Number) },
+  ChangeTimeZone: { timeZone: Schema.String }
 })
 type StatusPageMessage = typeof StatusPageMessage.Type
 
@@ -272,7 +294,16 @@ export const StatusPage = Html.component({
   name: "StatusPage",
   props: Schema.Struct({}),
   model: StatusPageModel,
-  message: StatusPageMessage
+  message: StatusPageMessage,
+  queries: {
+    networkUsage: {
+      query: NetworkUsageQuery,
+      args: ({ model }) => ({
+        refresh: model.usageRefresh,
+        timeZone: resolveActiveUsageTimeZone(model.timeZonePref)
+      })
+    }
+  }
 }).make({
   init: () => ({
     viewMode: defaultViewMode(),
@@ -287,7 +318,12 @@ export const StatusPage = Html.component({
     loading: true,
     error: null,
     snapshot: null,
-    advancedOpen: false
+    advancedOpen: false,
+    usagePeriod: "7d" as const,
+    usageMetric: "tokens" as const,
+    selectedUsageBucketMs: null,
+    timeZonePref: readStoredUsageTimeZonePreference(),
+    usageRefresh: 0
   }),
 
   subscriptions: ({ model }) => {
@@ -383,11 +419,37 @@ export const StatusPage = Html.component({
       $.evolve({
         viewMode: "vector" as const,
         backendKind: "pending" as const
+      }),
+
+    SetUsagePeriod: ($, { period }) =>
+      $.evolve({ usagePeriod: period, selectedUsageBucketMs: null }),
+
+    SetUsageMetric: ($, { metric }) => $.evolve({ usageMetric: metric }),
+
+    SelectUsageBucket: ($, { bucketStartMs }) =>
+      $.evolve({ selectedUsageBucketMs: bucketStartMs }),
+
+    ChangeTimeZone: ($, { timeZone }) => {
+      const stored = writeStoredUsageTimeZonePreference(timeZone)
+      return $.evolve({
+        timeZonePref: stored,
+        selectedUsageBucketMs: null,
+        usageRefresh: $.model.usageRefresh + 1
       })
+    }
   },
 
   view: (h, model) => {
     const snap = model.snapshot
+    const netUsage = AsyncResult.isSuccess(h.queries.networkUsage)
+      ? h.queries.networkUsage.value
+      : null
+    const activeTimeZone = resolveActiveUsageTimeZone(model.timeZonePref)
+    const timeZoneSelectOptions = USAGE_TIME_ZONE_OPTIONS.some(
+      (opt) => opt.value === model.timeZonePref
+    )
+      ? USAGE_TIME_ZONE_OPTIONS
+      : [...USAGE_TIME_ZONE_OPTIONS, { value: model.timeZonePref, label: model.timeZonePref }]
     const selectedDevice =
       snap !== null && model.selectedNodeId !== null
         ? (snap.devices.find((d) => d.nodeId === model.selectedNodeId) ?? null)
@@ -830,6 +892,88 @@ export const StatusPage = Html.component({
                     )
                   )
               : null,
+
+            // Section 2b: Network-Wide Usage Over Time (24h / 7d / 30d / 90d, live reactive)
+            h.section
+              .class("oa-status-col")
+              .attrs({ "data-testid": "status-network-usage-section" })
+              .children(
+                h.div.class("oa-status-section-head").children(
+                  h.h2.class("oa-status-heading").children("Network usage"),
+                  h.select
+                    .class("oa-usage-tz-select")
+                    .attrs({
+                      "aria-label": "Timezone",
+                      "data-testid": "status-usage-tz-select",
+                      value: model.timeZonePref
+                    })
+                    .on("change", (ev) =>
+                      StatusPageMessage.ChangeTimeZone({ timeZone: ev.value || "auto" })
+                    )
+                    .children(
+                      ...timeZoneSelectOptions.map((opt) =>
+                        h.option
+                          .key(opt.value)
+                          .attrs({
+                            value: opt.value,
+                            selected: model.timeZonePref === opt.value ? "true" : undefined
+                          })
+                          .children(
+                            opt.value === "auto" ? `Auto (${activeTimeZone})` : opt.label
+                          )
+                      )
+                    )
+                ),
+                h.div.class("oa-usage-stats").children(
+                  h.div.class("oa-usage-stat-card").children(
+                    h.span.class("oa-usage-stat-label").children("Network tokens"),
+                    h.span
+                      .class("oa-usage-stat-value")
+                      .attrs({ "data-testid": "status-usage-lifetime-tokens" })
+                      .children((netUsage?.lifetimeTokens ?? 0).toLocaleString()),
+                    h.span
+                      .class("oa-usage-stat-sub")
+                      .children(
+                        `${formatCompactTokens(netUsage?.lifetimeInputTokens ?? 0)} in · ${formatCompactTokens(netUsage?.lifetimeOutputTokens ?? 0)} out`
+                      )
+                  ),
+                  h.div.class("oa-usage-stat-card").children(
+                    h.span.class("oa-usage-stat-label").children("Today"),
+                    h.span
+                      .class("oa-usage-stat-value")
+                      .attrs({ "data-testid": "status-usage-today-tokens" })
+                      .children((netUsage?.todayTokens ?? 0).toLocaleString()),
+                    h.span
+                      .class("oa-usage-stat-sub")
+                      .children(`${formatUsdCredits(netUsage?.todayUsdMicros ?? 0)} billed`)
+                  ),
+                  h.div.class("oa-usage-stat-card").children(
+                    h.span.class("oa-usage-stat-label").children("Requests"),
+                    h.span
+                      .class("oa-usage-stat-value")
+                      .attrs({ "data-testid": "status-usage-lifetime-requests" })
+                      .children((netUsage?.lifetimeRequests ?? 0).toLocaleString()),
+                    h.span
+                      .class("oa-usage-stat-sub")
+                      .children(
+                        `${formatUsdCredits(netUsage?.monthUsdMicros ?? 0)} this month`
+                      )
+                  )
+                ),
+                UsageTimeChart(h, {
+                  hourlySeries: netUsage?.hourlySeries ?? [],
+                  dailySeries: netUsage?.dailySeries ?? [],
+                  period: model.usagePeriod,
+                  metric: model.usageMetric,
+                  timeZone: activeTimeZone,
+                  selectedBucketMs: model.selectedUsageBucketMs,
+                  onSelectPeriod: (period) => StatusPageMessage.SetUsagePeriod({ period }),
+                  onSelectMetric: (metric) => StatusPageMessage.SetUsageMetric({ metric }),
+                  onSelectBucket: (bucketStartMs) =>
+                    StatusPageMessage.SelectUsageBucket({ bucketStartMs }),
+                  testId: "status-usage-time-chart"
+                })
+              ),
 
             // Section 3: Capacity & Provisioning (Planes + Overwhelmed/Under-Provisioned Hotspots)
             snap !== null

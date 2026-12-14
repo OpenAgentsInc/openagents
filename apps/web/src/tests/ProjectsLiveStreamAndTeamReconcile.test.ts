@@ -175,7 +175,7 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
           }),
           UsageSummaryQuery.toLayer(({ teamId }) => {
             usageTeamIds.push(teamId)
-            return Effect.succeed({
+            return Stream.succeed({
               updatedAtMs: 0,
               source: "cloud",
               todayTokens: 0,
@@ -333,7 +333,7 @@ describe("Projects live stream + stale activeTeamId reconciliation", () => {
           ),
           UsageSummaryQuery.toLayer(({ teamId }) => {
             usageTeamIds.push(teamId)
-            return Effect.succeed({
+            return Stream.succeed({
               updatedAtMs: 0,
               source: "cloud",
               todayTokens: 0,

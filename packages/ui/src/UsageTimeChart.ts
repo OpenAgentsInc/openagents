@@ -28,6 +28,7 @@ export interface UsageTimeChartOptions<Msg> {
   readonly dailySeries: ReadonlyArray<UsageTimeBucketPoint>
   readonly period: UsageChartPeriod
   readonly metric: UsageChartMetric
+  readonly timeZone?: string | undefined
   readonly selectedBucketMs?: number | null | undefined
   readonly onSelectPeriod?: ((period: UsageChartPeriod) => Msg) | undefined
   readonly onSelectMetric?: ((metric: UsageChartMetric) => Msg) | undefined
@@ -87,26 +88,75 @@ const formatCompactUsd = (micros: number): string => {
   return `$${dollars.toFixed(2)}`
 }
 
-const formatBucketTick = (bucketStartMs: number, period: UsageChartPeriod, isLast: boolean): string => {
+const resolveChartTimeZone = (raw: string | undefined): string => {
+  const candidate = (raw ?? "").trim()
+  if (candidate.length > 0 && candidate.toLowerCase() !== "auto") {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: candidate }).format(0)
+      return candidate
+    } catch {
+      // fall through
+    }
+  }
+  try {
+    const local = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (typeof local === "string" && local.trim().length > 0) return local
+  } catch {
+    // fall through
+  }
+  return "America/Chicago"
+}
+
+const formatBucketTick = (
+  bucketStartMs: number,
+  period: UsageChartPeriod,
+  isLast: boolean,
+  timeZone: string
+): string => {
   const d = new Date(bucketStartMs)
   if (period === "24h") {
     if (isLast) return "Now"
-    const hh = String(d.getUTCHours()).padStart(2, "0")
-    return `${hh}:00`
+    const parts = new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      hour: "numeric",
+      hour12: true
+    }).formatToParts(d)
+    const hr = parts.find((p) => p.type === "hour")?.value ?? "0"
+    const dp = (parts.find((p) => p.type === "dayPeriod")?.value ?? "").toLowerCase()
+    return `${hr}${dp}`
   }
-  const mon = MONTHS_SHORT[d.getUTCMonth()] ?? ""
-  return `${mon} ${d.getUTCDate()}`
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "short",
+    day: "numeric"
+  }).formatToParts(d)
+  const mon = parts.find((p) => p.type === "month")?.value ?? MONTHS_SHORT[d.getUTCMonth()] ?? ""
+  const day = parts.find((p) => p.type === "day")?.value ?? String(d.getUTCDate())
+  return `${mon} ${day}`
 }
 
-const formatBucketLong = (bucketStartMs: number, period: UsageChartPeriod): string => {
+const formatBucketLong = (
+  bucketStartMs: number,
+  period: UsageChartPeriod,
+  timeZone: string
+): string => {
   const d = new Date(bucketStartMs)
-  const mon = MONTHS_SHORT[d.getUTCMonth()] ?? ""
-  const day = d.getUTCDate()
   if (period === "24h") {
-    const hh = String(d.getUTCHours()).padStart(2, "0")
-    return `${mon} ${day}, ${hh}:00 UTC`
+    return new Intl.DateTimeFormat("en-US", {
+      timeZone,
+      month: "short",
+      day: "numeric",
+      hour: "numeric",
+      minute: "2-digit",
+      timeZoneName: "short"
+    }).format(d)
   }
-  return `${mon} ${day}, ${d.getUTCFullYear()}`
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    month: "short",
+    day: "numeric",
+    year: "numeric"
+  }).format(d)
 }
 
 const bucketMetricValue = (b: UsageTimeBucketPoint, metric: UsageChartMetric): number => {
@@ -143,6 +193,7 @@ export const selectUsageSeriesForPeriod = (
 
 export const UsageTimeChart = <Msg>(h: Html.H<Msg>, options: UsageTimeChartOptions<Msg>) => {
   const { period, metric } = options
+  const timeZone = resolveChartTimeZone(options.timeZone)
   const periodMeta = PERIOD_OPTIONS.find((p) => p.id === period) ?? PERIOD_OPTIONS[1]!
   const buckets = selectUsageSeriesForPeriod(options.hourlySeries, options.dailySeries, period)
 
@@ -167,7 +218,7 @@ export const UsageTimeChart = <Msg>(h: Html.H<Msg>, options: UsageTimeChartOptio
       : formatMetricWithUnit(totalValue, metric)
   const activeSubLabel =
     selectedBucket !== null
-      ? formatBucketLong(selectedBucket.bucketStartMs, period)
+      ? formatBucketLong(selectedBucket.bucketStartMs, period, timeZone)
       : periodMeta.rangeLabel
 
   const activeInput = selectedBucket !== null ? selectedBucket.inputTokens : totalInput
@@ -490,7 +541,9 @@ export const UsageTimeChart = <Msg>(h: Html.H<Msg>, options: UsageTimeChartOptio
                               ? "end"
                               : "middle"
                     })
-                    .children(formatBucketTick(bucket.bucketStartMs, period, idx === count - 1))
+                    .children(
+                      formatBucketTick(bucket.bucketStartMs, period, idx === count - 1, timeZone)
+                    )
                 : null
             )
           })
@@ -504,7 +557,7 @@ export const UsageTimeChart = <Msg>(h: Html.H<Msg>, options: UsageTimeChartOptio
             h.li
               .key(String(b.bucketStartMs))
               .children(
-                `${formatBucketLong(b.bucketStartMs, period)}: ${formatMetricWithUnit(bucketMetricValue(b, metric), metric)}`
+                `${formatBucketLong(b.bucketStartMs, period, timeZone)}: ${formatMetricWithUnit(bucketMetricValue(b, metric), metric)}`
               )
           )
       )

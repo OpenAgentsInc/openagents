@@ -51,7 +51,10 @@
   .oa-auth-screen,
   .oa-auth-showcase,
   .oa-auth-divider,
-  .oa-dash-shell {
+  .oa-dash-shell,
+  .oa-usage-stats,
+  .oa-usage-chart-card,
+  .oa-usage-tz-select {
     --_void: var(--oa-void, #000000);
     --_surface-0: var(--oa-surface-0, #09090b);
     --_surface-1: var(--oa-surface-1, #0e0e11);
@@ -6030,6 +6033,22 @@
   }
   .oa-usage-chart-bar-clickable {
     cursor: pointer;
+  }
+  .oa-usage-tz-select {
+    height: 28px;
+    padding: 0 10px;
+    border: 1px solid var(--_hairline);
+    border-radius: var(--_radius-control);
+    background: var(--_surface-1);
+    color: var(--_ink-primary);
+    font-family: var(--_font);
+    font-size: var(--_text-micro);
+    font-weight: 450;
+    cursor: pointer;
+  }
+  .oa-usage-tz-select:focus-visible {
+    outline: 1px solid var(--_hairline-strong);
+    outline-offset: 1px;
   }
   @container oa-dash (max-width: 720px) {
     .oa-usage-stats {

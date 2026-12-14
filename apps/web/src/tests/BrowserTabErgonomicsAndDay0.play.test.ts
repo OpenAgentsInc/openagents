@@ -33,6 +33,7 @@ import {
   ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
+  NetworkUsageQuery,
   UsageSummaryQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
@@ -357,6 +358,7 @@ const makeAppPlayLayer = (url = "/chat/thread_alpha") =>
     ProjectWorkflowsQuery.layerSsr,
     AccountBalancesQuery.layerSsr,
     UsageSummaryQuery.layerSsr,
+    NetworkUsageQuery.layerSsr,
     IntrospectQuery.layerSsr,
     DesktopHostsQuery.layerSsr,
     WorkspaceDiffQuery.toLayer(({ sessionId }) =>

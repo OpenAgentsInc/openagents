@@ -178,7 +178,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
           SessionCommandsNoop,
           SessionStream.toLayer(() => Stream.succeed(sampleSnapshot)),
           DesktopHostStateQuery.toLayer(() => Effect.succeed(null)),
-          UsageSummaryQuery.toLayer(() => Effect.succeed(sampleUsage))
+          UsageSummaryQuery.toLayer(() => Stream.succeed(sampleUsage))
         )
 
         yield* Effect.gen(function* () {
@@ -219,7 +219,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
               githubScopes: ["repo"]
             })
           ),
-          UsageSummaryQuery.toLayer(() => Effect.succeed(sampleUsage))
+          UsageSummaryQuery.toLayer(() => Stream.succeed(sampleUsage))
         )
         yield* Effect.gen(function* () {
           const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
@@ -271,7 +271,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
             })
           ),
           UsageSummaryQuery.toLayer(() =>
-            Effect.succeed({
+            Stream.succeed({
               updatedAtMs: 1_795_900_000_000,
               source: "cloud",
               todayTokens: 1_900_000,
@@ -336,7 +336,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
             })
           ),
           UsageSummaryQuery.toLayer(() =>
-            Effect.succeed({
+            Stream.succeed({
               ...sampleUsage,
               usdCreditsMicros: 100_000_000,
               creditsExpiresAtMs: Date.now() + 86_400_000 * 30
@@ -386,7 +386,7 @@ describe("Quiet Sidebar Footer & /settings/usage page breakdown", () => {
             })
           ),
           UsageSummaryQuery.toLayer(() =>
-            Effect.succeed({
+            Stream.succeed({
               ...sampleUsage,
               usdCreditsMicros: 48_990_000
             })

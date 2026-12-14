@@ -177,6 +177,50 @@ export const AccountUsageSummaryResult = Schema.Struct({
   dailySeries: Schema.Array(UsageTimeBucketResult),
 });
 
+export const PublicUsageSummaryResult = Schema.Struct({
+  updatedAtMs: Schema.Number,
+  todayTokens: Schema.Number,
+  todayInputTokens: Schema.Number,
+  todayOutputTokens: Schema.Number,
+  todayCachedTokens: Schema.Number,
+  todayReasoningTokens: Schema.Number,
+  todayUsdMicros: Schema.Number,
+  monthUsdMicros: Schema.Number,
+  lifetimeTokens: Schema.Number,
+  lifetimeInputTokens: Schema.Number,
+  lifetimeOutputTokens: Schema.Number,
+  lifetimeCachedTokens: Schema.Number,
+  lifetimeReasoningTokens: Schema.Number,
+  lifetimeRequests: Schema.Number,
+  lifetimeUsdMicros: Schema.Number,
+  hourlySeries: Schema.Array(UsageTimeBucketResult),
+  dailySeries: Schema.Array(UsageTimeBucketResult),
+  usdCreditsMicros: Schema.Number,
+  creditsExpiresAtMs: Schema.NullOr(Schema.Number),
+  starterClaimed: Schema.Boolean,
+  starterCapReached: Schema.Boolean,
+});
+
+export const NetworkUsageSummaryResult = Schema.Struct({
+  activeAccounts: Schema.Number,
+  todayTokens: Schema.Number,
+  todayInputTokens: Schema.Number,
+  todayOutputTokens: Schema.Number,
+  todayCachedTokens: Schema.Number,
+  todayReasoningTokens: Schema.Number,
+  todayUsdMicros: Schema.Number,
+  monthUsdMicros: Schema.Number,
+  lifetimeTokens: Schema.Number,
+  lifetimeInputTokens: Schema.Number,
+  lifetimeOutputTokens: Schema.Number,
+  lifetimeCachedTokens: Schema.Number,
+  lifetimeReasoningTokens: Schema.Number,
+  lifetimeRequests: Schema.Number,
+  lifetimeUsdMicros: Schema.Number,
+  hourlySeries: Schema.Array(UsageTimeBucketResult),
+  dailySeries: Schema.Array(UsageTimeBucketResult),
+});
+
 export default GroupSpec.make()
   .addFunction(
     FunctionSpec.publicQuery({
@@ -361,13 +405,43 @@ export default GroupSpec.make()
     }),
   )
   .addFunction(
+    FunctionSpec.publicQuery({
+      name: "getUsageSummary",
+      args: () => ({
+        teamId: Schema.optional(Schema.String),
+        timeZone: Schema.optional(Schema.String),
+      }),
+      returns: () => Schema.NullOr(PublicUsageSummaryResult),
+    }).middleware(RequireAccount),
+  )
+  .addFunction(
+    FunctionSpec.publicQuery({
+      name: "getNetworkUsageSummary",
+      args: () => ({
+        timeZone: Schema.optional(Schema.String),
+      }),
+      returns: () => NetworkUsageSummaryResult,
+    }),
+  )
+  .addFunction(
     FunctionSpec.internalQuery({
       name: "getUsageSummaryInternal",
       args: () => ({
         accountId: Schema.String,
         nowMs: Schema.optional(Schema.Number),
+        timeZone: Schema.optional(Schema.String),
       }),
       returns: () => AccountUsageSummaryResult,
+    }),
+  )
+  .addFunction(
+    FunctionSpec.internalQuery({
+      name: "getNetworkUsageSummaryInternal",
+      args: () => ({
+        nowMs: Schema.optional(Schema.Number),
+        timeZone: Schema.optional(Schema.String),
+      }),
+      returns: () => NetworkUsageSummaryResult,
     }),
   )
   .addFunction(

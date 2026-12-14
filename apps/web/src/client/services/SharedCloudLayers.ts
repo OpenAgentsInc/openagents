@@ -102,6 +102,7 @@ import {
   EnvironmentsQuery,
   HealthQuery,
   IntrospectQuery,
+  NetworkUsageQuery,
   ProjectMcpStateQuery,
   ProjectsQuery,
   ProjectWorkflowsQuery,
@@ -422,7 +423,8 @@ export const makeWebMobileClientLayers = (opts: WebMobileClientLayerOptions) => 
     WorkspaceFileQuery.layerBrowser,
     WorkspaceDiffQuery.layerBrowser,
     AccountBalancesQuery.layerConvex,
-    UsageSummaryQuery.layerBrowser,
+    UsageSummaryQuery.layerConvex,
+    NetworkUsageQuery.layerConvex,
     IntrospectQuery.layerBrowser,
     opts.surface === "desktop" ? DesktopQueriesDesktop : DesktopQueriesWeb,
     opts.surface === "desktop"

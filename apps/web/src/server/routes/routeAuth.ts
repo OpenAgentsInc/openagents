@@ -1392,6 +1392,12 @@ export const STATUS_ROUTE_AUTH_SPECS = {
     path: "/api/status/stream",
     authScope: "public",
     summary: "Stream 2-second coalesced public network status snapshots over SSE"
+  },
+  usage: {
+    method: "GET",
+    path: "/api/status/usage",
+    authScope: "public",
+    summary: "Fetch sanitized network-wide token, request, and spend usage time-series across 24h, 7d, 30d, and 90d"
   }
 } as const satisfies Record<string, DeclaredRouteSpec>
 

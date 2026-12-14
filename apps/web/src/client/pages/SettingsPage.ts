@@ -1,9 +1,15 @@
-import { Schema, Stream } from "effect"
+import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { Command, Component, Router, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
 import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
+import {
+  readStoredUsageTimeZonePreference,
+  resolveActiveUsageTimeZone,
+  USAGE_TIME_ZONE_OPTIONS,
+  writeStoredUsageTimeZonePreference
+} from "@openagentsinc/shared/usage.ts"
 import {
   Button,
   ButtonLink,
@@ -131,7 +137,8 @@ const SettingsPageModel = Schema.Struct({
   connectingGithub: Schema.Boolean,
   usageChartPeriod: UsageChartPeriodSchema,
   usageChartMetric: UsageChartMetricSchema,
-  selectedUsageBucketMs: Schema.NullOr(Schema.Number)
+  selectedUsageBucketMs: Schema.NullOr(Schema.Number),
+  timeZonePref: Schema.String
 })
 
 const SettingsPageMessage = UiSchema.TaggedEnum({
@@ -147,7 +154,8 @@ const SettingsPageMessage = UiSchema.TaggedEnum({
   ClickedConnectGitHub: {},
   SelectedUsagePeriod: { period: UsageChartPeriodSchema },
   SelectedUsageMetric: { metric: UsageChartMetricSchema },
-  SelectedUsageBucket: { bucketStartMs: Schema.NullOr(Schema.Number) }
+  SelectedUsageBucket: { bucketStartMs: Schema.NullOr(Schema.Number) },
+  ChangedTimeZone: { timeZone: Schema.String }
 })
 
 const SettingsPageEmit = UiSchema.TaggedEnum({
@@ -199,7 +207,11 @@ export const SettingsPage = Html.component({
       query: UsageSummaryQuery,
       args: ({ model, props }) =>
         props.activeNav === "usage"
-          ? { refresh: model.balanceRefresh, teamId: props.activeTeamId ?? null }
+          ? {
+              refresh: model.balanceRefresh,
+              teamId: props.activeTeamId ?? null,
+              timeZone: resolveActiveUsageTimeZone(model.timeZonePref)
+            }
           : undefined
     },
     personalUsage: {
@@ -208,7 +220,11 @@ export const SettingsPage = Html.component({
         props.activeNav === "usage" &&
         props.activeTeamId !== null &&
         props.activeTeamId !== undefined
-          ? { refresh: model.balanceRefresh, teamId: null }
+          ? {
+              refresh: model.balanceRefresh,
+              teamId: null,
+              timeZone: resolveActiveUsageTimeZone(model.timeZonePref)
+            }
           : undefined
     }
   }
@@ -223,18 +239,45 @@ export const SettingsPage = Html.component({
     connectingGithub: false,
     usageChartPeriod: "7d" as const,
     usageChartMetric: "tokens" as const,
-    selectedUsageBucketMs: null
+    selectedUsageBucketMs: null,
+    timeZonePref: readStoredUsageTimeZonePreference()
   }),
   subscriptions: ({ model, props }) => {
-    if (typeof window === "undefined" || props.activeNav !== "usage" || model.balanceRefresh > 0) {
+    if (typeof window === "undefined" || props.activeNav !== "usage") {
       return []
     }
-    return [
-      Subscription.make(
-        "settings/usage-mount-refresh",
-        Stream.make(SettingsPageMessage.RefreshedBalance())
+    const subs: Array<Subscription.Subscription<typeof SettingsPageMessage.Type>> = []
+    if (model.balanceRefresh === 0) {
+      subs.push(
+        Subscription.make(
+          "settings/usage-mount-refresh",
+          Stream.make(SettingsPageMessage.RefreshedBalance())
+        )
       )
-    ]
+    }
+    subs.push(
+      Subscription.make(
+        "settings/usage-focus-refresh",
+        Stream.callback<typeof SettingsPageMessage.Type>((queue) =>
+          Effect.acquireRelease(
+            Effect.sync(() => {
+              const onWake = () => {
+                if (typeof document !== "undefined" && document.visibilityState === "hidden") return
+                Queue.offerUnsafe(queue, SettingsPageMessage.RefreshedBalance())
+              }
+              window.addEventListener("focus", onWake)
+              document.addEventListener("visibilitychange", onWake)
+              return () => {
+                window.removeEventListener("focus", onWake)
+                document.removeEventListener("visibilitychange", onWake)
+              }
+            }),
+            (cleanup) => Effect.sync(cleanup)
+          )
+        )
+      )
+    )
+    return subs
   },
   update: {
     ToggledSidebar: ($) =>
@@ -261,7 +304,15 @@ export const SettingsPage = Html.component({
     SelectedUsageMetric: ($, { metric }) =>
       $.evolve({ usageChartMetric: metric }),
     SelectedUsageBucket: ($, { bucketStartMs }) =>
-      $.evolve({ selectedUsageBucketMs: bucketStartMs })
+      $.evolve({ selectedUsageBucketMs: bucketStartMs }),
+    ChangedTimeZone: ($, { timeZone }) => {
+      const stored = writeStoredUsageTimeZonePreference(timeZone)
+      return $.evolve({
+        timeZonePref: stored,
+        selectedUsageBucketMs: null,
+        balanceRefresh: ++nextUsageRefreshToken
+      })
+    }
   },
   view: (h, model) => {
     const props = h.props
@@ -338,6 +389,40 @@ export const SettingsPage = Html.component({
     const displayAccountId = auth?.accountId ?? props.accountId ?? "—"
     const githubConnected = auth?.checked ? auth.githubConnected : props.githubConnected === true
     const githubLogin = auth?.checked ? auth.githubLogin : (props.githubLogin ?? null)
+
+    const activeTimeZone = resolveActiveUsageTimeZone(model.timeZonePref)
+    const timeZoneSelectOptions = USAGE_TIME_ZONE_OPTIONS.some(
+      (opt) => opt.value === model.timeZonePref
+    )
+      ? USAGE_TIME_ZONE_OPTIONS
+      : [
+          ...USAGE_TIME_ZONE_OPTIONS,
+          { value: model.timeZonePref, label: model.timeZonePref }
+        ]
+    const renderTimeZoneControl = (testId: string) =>
+      h.select
+        .class("oa-usage-tz-select")
+        .attrs({
+          "aria-label": "Timezone",
+          "data-testid": testId,
+          value: model.timeZonePref
+        })
+        .on("change", (ev) =>
+          SettingsPageMessage.ChangedTimeZone({ timeZone: ev.value || "auto" })
+        )
+        .children(
+          ...timeZoneSelectOptions.map((opt) =>
+            h.option
+              .key(opt.value)
+              .attrs({
+                value: opt.value,
+                selected: model.timeZonePref === opt.value ? "true" : undefined
+              })
+              .children(
+                opt.value === "auto" ? `Auto (${activeTimeZone})` : opt.label
+              )
+          )
+        )
 
     const content =
       props.activeNav === "connectors"
@@ -453,6 +538,7 @@ export const SettingsPage = Html.component({
                   dailySeries: usage?.dailySeries ?? [],
                   period: model.usageChartPeriod,
                   metric: model.usageChartMetric,
+                  timeZone: activeTimeZone,
                   selectedBucketMs: model.selectedUsageBucketMs,
                   onSelectPeriod: (period) => SettingsPageMessage.SelectedUsagePeriod({ period }),
                   onSelectMetric: (metric) => SettingsPageMessage.SelectedUsageMetric({ metric }),
@@ -554,6 +640,14 @@ export const SettingsPage = Html.component({
                         onClick: SettingsPageMessage.RefreshedBalance(),
                         children: "Refresh"
                       })
+                    }),
+                    SettingsRow(h, {
+                      key: "usage-timezone",
+                      pair: {
+                        primary: "Timezone",
+                        muted: activeTimeZone
+                      },
+                      control: renderTimeZoneControl("settings-usage-timezone-select")
                     }),
                     SettingsRow(h, {
                       key: "workspace-billing",
@@ -681,6 +775,11 @@ export const SettingsPage = Html.component({
                         SettingsRow(h, {
                           key: "workspace",
                           pair: { primary: "Workspace", muted: workspaceName }
+                        }),
+                        SettingsRow(h, {
+                          key: "timezone",
+                          pair: { primary: "Timezone", muted: activeTimeZone },
+                          control: renderTimeZoneControl("settings-timezone-select")
                         }),
                         SettingsRow(h, {
                           key: "session",

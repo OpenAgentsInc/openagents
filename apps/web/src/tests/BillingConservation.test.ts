@@ -540,6 +540,61 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         expect(futureMonthUsage.dailySeries).toHaveLength(90)
         expect(futureMonthUsage.dailySeries[89]!.totalTokens).toBe(0)
         expect(futureMonthUsage.dailySeries[89 - 45]!.totalTokens).toBe(afterThinking.lifetimeTokens)
+
+        // Timezone rollover check: 7:01 PM ET on Dec 13 (= 00:01 UTC Dec 14) must stay on Dec 13 in America/New_York & America/Chicago!
+        const dec13AfternoonUtc = Date.UTC(2026, 11, 13, 18, 0, 0) // 1:00 PM ET / 12:00 PM CT
+        const dec13EveningEtUtc = Date.UTC(2026, 11, 14, 0, 1, 0) // 7:01 PM ET / 6:01 PM CT
+        const tzAcct = "wos_tz_test_user"
+        yield* testConfect.mutation(refs.internal.accounts.grantCreditsInternal, {
+          accountId: tzAcct,
+          grantId: "tz_test_grant",
+          amountMicros: 10_000_000,
+          expiresAtMs: dec13EveningEtUtc + 86_400_000,
+          nowMs: dec13AfternoonUtc - 1_000
+        })
+        yield* testConfect.mutation(refs.internal.accounts.deductCreditsInternal, {
+          accountId: tzAcct,
+          amountMicros: 500,
+          reason: "inference:confidential/psionic-qwen4",
+          inputTokens: 1_000,
+          outputTokens: 100,
+          nowMs: dec13AfternoonUtc
+        })
+        yield* testConfect.mutation(refs.internal.accounts.deductCreditsInternal, {
+          accountId: tzAcct,
+          amountMicros: 500,
+          reason: "inference:confidential/psionic-qwen4",
+          inputTokens: 400,
+          outputTokens: 50,
+          nowMs: dec13EveningEtUtc
+        })
+        const etSummary = yield* testConfect.query(refs.internal.accounts.getUsageSummaryInternal, {
+          accountId: tzAcct,
+          nowMs: dec13EveningEtUtc,
+          timeZone: "America/New_York"
+        })
+        const utcSummary = yield* testConfect.query(refs.internal.accounts.getUsageSummaryInternal, {
+          accountId: tzAcct,
+          nowMs: dec13EveningEtUtc,
+          timeZone: "UTC"
+        })
+        expect(etSummary.todayTokens).toBe(1_550)
+        expect(etSummary.dailySeries[89]!.totalTokens).toBe(1_550)
+        expect(utcSummary.todayTokens).toBe(450)
+
+        // Network-wide usage aggregates across ALL accounts (identity.subject + tzAcct)
+        const netSummary = yield* testConfect.query(
+          refs.internal.accounts.getNetworkUsageSummaryInternal,
+          {
+            nowMs: dec13EveningEtUtc,
+            timeZone: "America/Chicago"
+          }
+        )
+        expect(netSummary.activeAccounts).toBe(2)
+        expect(netSummary.lifetimeTokens).toBe(afterThinking.lifetimeTokens + 1_550)
+        expect(netSummary.lifetimeRequests).toBe(6)
+        expect(netSummary.hourlySeries).toHaveLength(24)
+        expect(netSummary.dailySeries).toHaveLength(90)
       }).pipe(Effect.provide(makeConfectTestLayer()))
   )
 

@@ -74,6 +74,7 @@ export const renderPublicRouteIfMatched = <Msg>(
       }).children(SwarmShowcasePage(h, { key: "swarm-showcase", props: {} }))
 
     case "Status":
+    case "Stats":
       return ThemeProvider(h, {
         theme: "dark",
         className: "min-h-screen bg-surface"

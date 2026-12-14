@@ -41,6 +41,7 @@ import {
   EnvironmentsQuery,
   HealthQuery,
   IntrospectQuery,
+  NetworkUsageQuery,
   ProjectMcpStateQuery,
   ProjectsQuery,
   ProjectWorkflowsQuery,
@@ -477,6 +478,7 @@ export const makeScreenTestLayer = (opts: {
       })
     ),
     UsageSummaryQuery.layerSsr,
+    NetworkUsageQuery.layerSsr,
     IntrospectQuery.layerSsr,
     DesktopHostsQuery.layerSsr,
     WorkspaceDiffQuery.toLayer(() =>

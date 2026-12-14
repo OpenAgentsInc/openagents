@@ -88,6 +88,7 @@ describe("UsageTimeChart", () => {
         dailySeries: daily,
         period: "7d",
         metric: "tokens",
+        timeZone: "UTC",
         selectedBucketMs: target.bucketStartMs
       })
     )

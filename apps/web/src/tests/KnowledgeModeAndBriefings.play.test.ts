@@ -40,6 +40,7 @@ import {
   ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
+  NetworkUsageQuery,
   UsageSummaryQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
@@ -1135,6 +1136,7 @@ describe("ADE-4 @effect/ui HtmlPlay: Knowledge/Reader Mode & Briefings Sidebar S
         ProjectWorkflowsQuery.layerSsr,
         AccountBalancesQuery.layerSsr,
         UsageSummaryQuery.layerSsr,
+        NetworkUsageQuery.layerSsr,
         IntrospectQuery.layerSsr,
         DesktopHostsQuery.layerSsr,
         WorkspaceDiffQuery.layerSsr,

@@ -625,3 +625,7 @@ export interface AccountUsageSummarySnapshot {
   readonly hourlySeries?: ReadonlyArray<UsageTimeBucketSnapshot> | undefined
   readonly dailySeries?: ReadonlyArray<UsageTimeBucketSnapshot> | undefined
 }
+
+export interface NetworkUsageSummarySnapshot extends AccountUsageSummarySnapshot {
+  readonly activeAccounts: number
+}

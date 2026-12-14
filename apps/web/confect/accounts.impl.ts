@@ -774,9 +774,93 @@ const listCreditLedgerInternal = FunctionImpl.make(
 );
 
 const USAGE_HOUR_MS = 3_600_000;
-const USAGE_DAY_MS = 86_400_000;
 const USAGE_HOURLY_BUCKETS = 24;
 const USAGE_DAILY_BUCKETS = 90;
+const DEFAULT_USAGE_TIME_ZONE = "America/Chicago";
+
+const resolveSafeTimeZone = (raw: string | undefined): string => {
+  const candidate = (raw ?? "").trim();
+  if (candidate.length === 0 || candidate.toLowerCase() === "auto") {
+    return DEFAULT_USAGE_TIME_ZONE;
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate }).format(0);
+    return candidate;
+  } catch {
+    return DEFAULT_USAGE_TIME_ZONE;
+  }
+};
+
+const pad2 = (n: number): string => String(n).padStart(2, "0");
+
+const makeDateKey = (year: number, month: number, day: number): string =>
+  `${year}-${pad2(month)}-${pad2(day)}`;
+
+const makeZonedCalendarHelpers = (timeZone: string) => {
+  const dateFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  });
+  const dateTimeFmt = new Intl.DateTimeFormat("en-US", {
+    timeZone,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  });
+
+  const dateParts = (ms: number): { year: number; month: number; day: number } => {
+    const parts = dateFmt.formatToParts(ms);
+    let year = 1970;
+    let month = 1;
+    let day = 1;
+    for (const p of parts) {
+      if (p.type === "year") year = Number(p.value);
+      else if (p.type === "month") month = Number(p.value);
+      else if (p.type === "day") day = Number(p.value);
+    }
+    return { year, month, day };
+  };
+
+  const dayKey = (ms: number): string => {
+    const p = dateParts(ms);
+    return makeDateKey(p.year, p.month, p.day);
+  };
+
+  const offsetAt = (ms: number): number => {
+    const parts = dateTimeFmt.formatToParts(ms);
+    let year = 1970;
+    let month = 1;
+    let day = 1;
+    let hour = 0;
+    let minute = 0;
+    let second = 0;
+    for (const p of parts) {
+      if (p.type === "year") year = Number(p.value);
+      else if (p.type === "month") month = Number(p.value);
+      else if (p.type === "day") day = Number(p.value);
+      else if (p.type === "hour") hour = Number(p.value) % 24;
+      else if (p.type === "minute") minute = Number(p.value);
+      else if (p.type === "second") second = Number(p.value);
+    }
+    return Date.UTC(year, month - 1, day, hour, minute, second) - ms;
+  };
+
+  const midnightUtcMs = (year: number, month: number, day: number): number => {
+    const guess = Date.UTC(year, month - 1, day, 0, 0, 0);
+    const off1 = offsetAt(guess);
+    const adjusted = guess - off1;
+    const off2 = offsetAt(adjusted);
+    return guess - off2;
+  };
+
+  return { dateParts, dayKey, midnightUtcMs };
+};
 
 const makeEmptyUsageSeries = (startMs: number, stepMs: number, count: number) =>
   Array.from({ length: count }, (_, idx) => ({
@@ -790,53 +874,164 @@ const makeEmptyUsageSeries = (startMs: number, stepMs: number, count: number) =>
     usdMicros: 0,
   }));
 
+interface UsageLedgerRowLike {
+  readonly accountId: string;
+  readonly kind: string;
+  readonly amountMicros: number;
+  readonly inputTokens?: number | undefined;
+  readonly outputTokens?: number | undefined;
+  readonly cachedTokens?: number | undefined;
+  readonly reasoningTokens?: number | undefined;
+  readonly createdAtMs: number;
+}
+
+const aggregateUsageLedgerRows = (
+  rows: ReadonlyArray<UsageLedgerRowLike>,
+  now: number,
+  rawTimeZone?: string | undefined,
+) => {
+  const timeZone = resolveSafeTimeZone(rawTimeZone);
+  const cal = makeZonedCalendarHelpers(timeZone);
+  const todayParts = cal.dateParts(now);
+  const todayKey = makeDateKey(todayParts.year, todayParts.month, todayParts.day);
+  const monthPrefix = `${todayParts.year}-${pad2(todayParts.month)}`;
+
+  const currentHourStartMs = Math.floor(now / USAGE_HOUR_MS) * USAGE_HOUR_MS;
+  const hourlyWindowStartMs =
+    currentHourStartMs - (USAGE_HOURLY_BUCKETS - 1) * USAGE_HOUR_MS;
+  const hourlySeries = makeEmptyUsageSeries(
+    hourlyWindowStartMs,
+    USAGE_HOUR_MS,
+    USAGE_HOURLY_BUCKETS,
+  );
+
+  const dailyIndexByKey = new Map<string, number>();
+  const dailySeries = Array.from({ length: USAGE_DAILY_BUCKETS }, (_, idx) => {
+    const daysAgo = USAGE_DAILY_BUCKETS - 1 - idx;
+    const calDate = new Date(
+      Date.UTC(todayParts.year, todayParts.month - 1, todayParts.day - daysAgo),
+    );
+    const y = calDate.getUTCFullYear();
+    const m = calDate.getUTCMonth() + 1;
+    const d = calDate.getUTCDate();
+    dailyIndexByKey.set(makeDateKey(y, m, d), idx);
+    return {
+      bucketStartMs: cal.midnightUtcMs(y, m, d),
+      inputTokens: 0,
+      outputTokens: 0,
+      cachedTokens: 0,
+      reasoningTokens: 0,
+      totalTokens: 0,
+      requests: 0,
+      usdMicros: 0,
+    };
+  });
+
+  let todayInputTokens = 0;
+  let todayOutputTokens = 0;
+  let todayCachedTokens = 0;
+  let todayReasoningTokens = 0;
+  let todayUsdMicros = 0;
+  let monthUsdMicros = 0;
+  let lifetimeInputTokens = 0;
+  let lifetimeOutputTokens = 0;
+  let lifetimeCachedTokens = 0;
+  let lifetimeReasoningTokens = 0;
+  let lifetimeRequests = 0;
+  let lifetimeUsdMicros = 0;
+  const activeAccounts = new Set<string>();
+
+  for (const row of rows) {
+    if (row.kind !== "debit") continue;
+    if (row.accountId.trim().length > 0) activeAccounts.add(row.accountId.trim());
+    const spend = Math.max(0, Math.trunc(row.amountMicros));
+    const inp = Math.max(0, Math.trunc(row.inputTokens ?? 0));
+    const reasoning = Math.max(0, Math.trunc(row.reasoningTokens ?? 0));
+    const outAndReason = Math.max(0, Math.trunc(row.outputTokens ?? 0)) + reasoning;
+    const cached = Math.max(0, Math.trunc(row.cachedTokens ?? 0));
+    const total = inp + outAndReason;
+
+    lifetimeInputTokens += inp;
+    lifetimeOutputTokens += outAndReason;
+    lifetimeCachedTokens += cached;
+    lifetimeReasoningTokens += reasoning;
+    lifetimeRequests += 1;
+    lifetimeUsdMicros += spend;
+
+    const hourIdx = Math.floor((row.createdAtMs - hourlyWindowStartMs) / USAGE_HOUR_MS);
+    if (hourIdx >= 0 && hourIdx < USAGE_HOURLY_BUCKETS) {
+      const b = hourlySeries[hourIdx]!;
+      b.inputTokens += inp;
+      b.outputTokens += outAndReason;
+      b.cachedTokens += cached;
+      b.reasoningTokens += reasoning;
+      b.totalTokens += total;
+      b.requests += 1;
+      b.usdMicros += spend;
+    }
+
+    const rowDayKey = cal.dayKey(row.createdAtMs);
+    const dayIdx = dailyIndexByKey.get(rowDayKey);
+    if (dayIdx !== undefined) {
+      const b = dailySeries[dayIdx]!;
+      b.inputTokens += inp;
+      b.outputTokens += outAndReason;
+      b.cachedTokens += cached;
+      b.reasoningTokens += reasoning;
+      b.totalTokens += total;
+      b.requests += 1;
+      b.usdMicros += spend;
+    }
+
+    if (rowDayKey.startsWith(monthPrefix)) {
+      monthUsdMicros += spend;
+    }
+    if (rowDayKey === todayKey) {
+      todayUsdMicros += spend;
+      todayInputTokens += inp;
+      todayOutputTokens += outAndReason;
+      todayCachedTokens += cached;
+      todayReasoningTokens += reasoning;
+    }
+  }
+
+  return {
+    activeAccounts: activeAccounts.size,
+    todayTokens: todayInputTokens + todayOutputTokens,
+    todayInputTokens,
+    todayOutputTokens,
+    todayCachedTokens,
+    todayReasoningTokens,
+    todayUsdMicros,
+    monthUsdMicros,
+    lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
+    lifetimeInputTokens,
+    lifetimeOutputTokens,
+    lifetimeCachedTokens,
+    lifetimeReasoningTokens,
+    lifetimeRequests,
+    lifetimeUsdMicros,
+    hourlySeries,
+    dailySeries,
+  };
+};
+
 const getUsageSummaryInternal = FunctionImpl.make(
   schema,
   accountsSpec,
   "getUsageSummaryInternal",
-  ({ accountId, nowMs }) =>
+  ({ accountId, nowMs, timeZone }) =>
     Effect.gen(function* () {
       const reader = yield* DatabaseReader;
       const cleanAccount = accountId.trim();
       const now = nowMs ?? Date.now();
-      const d = new Date(now);
-      const todayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-      const monthStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
-      const currentHourStartMs = Math.floor(now / USAGE_HOUR_MS) * USAGE_HOUR_MS;
-      const hourlyWindowStartMs =
-        currentHourStartMs - (USAGE_HOURLY_BUCKETS - 1) * USAGE_HOUR_MS;
-      const dailyWindowStartMs =
-        todayStartMs - (USAGE_DAILY_BUCKETS - 1) * USAGE_DAY_MS;
-      const hourlySeries = makeEmptyUsageSeries(
-        hourlyWindowStartMs,
-        USAGE_HOUR_MS,
-        USAGE_HOURLY_BUCKETS,
-      );
-      const dailySeries = makeEmptyUsageSeries(
-        dailyWindowStartMs,
-        USAGE_DAY_MS,
-        USAGE_DAILY_BUCKETS,
-      );
-
       if (cleanAccount.length === 0) {
-        return {
-          todayTokens: 0,
-          todayInputTokens: 0,
-          todayOutputTokens: 0,
-          todayCachedTokens: 0,
-          todayReasoningTokens: 0,
-          todayUsdMicros: 0,
-          monthUsdMicros: 0,
-          lifetimeTokens: 0,
-          lifetimeInputTokens: 0,
-          lifetimeOutputTokens: 0,
-          lifetimeCachedTokens: 0,
-          lifetimeReasoningTokens: 0,
-          lifetimeRequests: 0,
-          lifetimeUsdMicros: 0,
-          hourlySeries,
-          dailySeries,
-        };
+        const { activeAccounts: _unused, ...empty } = aggregateUsageLedgerRows(
+          [],
+          now,
+          timeZone,
+        );
+        return empty;
       }
 
       const rows = yield* reader
@@ -849,88 +1044,92 @@ const getUsageSummaryInternal = FunctionImpl.make(
         .collect()
         .pipe(Effect.orDie);
 
-      let todayInputTokens = 0;
-      let todayOutputTokens = 0;
-      let todayCachedTokens = 0;
-      let todayReasoningTokens = 0;
-      let todayUsdMicros = 0;
-      let monthUsdMicros = 0;
-      let lifetimeInputTokens = 0;
-      let lifetimeOutputTokens = 0;
-      let lifetimeCachedTokens = 0;
-      let lifetimeReasoningTokens = 0;
-      let lifetimeRequests = 0;
-      let lifetimeUsdMicros = 0;
+      const { activeAccounts: _unused, ...summary } = aggregateUsageLedgerRows(
+        rows,
+        now,
+        timeZone,
+      );
+      return summary;
+    }),
+);
 
-      for (const row of rows) {
-        if (row.kind !== "debit") continue;
-        const spend = Math.max(0, Math.trunc(row.amountMicros));
-        const inp = Math.max(0, Math.trunc(row.inputTokens ?? 0));
-        const reasoning = Math.max(0, Math.trunc(row.reasoningTokens ?? 0));
-        const outAndReason = Math.max(0, Math.trunc(row.outputTokens ?? 0)) + reasoning;
-        const cached = Math.max(0, Math.trunc(row.cachedTokens ?? 0));
-        const total = inp + outAndReason;
+const getNetworkUsageSummaryInternal = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "getNetworkUsageSummaryInternal",
+  ({ nowMs, timeZone }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const now = nowMs ?? Date.now();
+      const rows = yield* reader
+        .table("creditLedger")
+        .index("by_creation_time")
+        .collect()
+        .pipe(Effect.orDie);
+      return aggregateUsageLedgerRows(rows, now, timeZone);
+    }),
+);
 
-        lifetimeInputTokens += inp;
-        lifetimeOutputTokens += outAndReason;
-        lifetimeCachedTokens += cached;
-        lifetimeReasoningTokens += reasoning;
-        lifetimeRequests += 1;
-        lifetimeUsdMicros += spend;
-
-        const hourIdx = Math.floor((row.createdAtMs - hourlyWindowStartMs) / USAGE_HOUR_MS);
-        if (hourIdx >= 0 && hourIdx < USAGE_HOURLY_BUCKETS) {
-          const b = hourlySeries[hourIdx]!;
-          b.inputTokens += inp;
-          b.outputTokens += outAndReason;
-          b.cachedTokens += cached;
-          b.reasoningTokens += reasoning;
-          b.totalTokens += total;
-          b.requests += 1;
-          b.usdMicros += spend;
+const getUsageSummary = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "getUsageSummary",
+  ({ teamId, timeZone }) =>
+    Effect.gen(function* () {
+      const account = yield* CurrentAccount;
+      const reader = yield* DatabaseReader;
+      const now = Date.now();
+      const cleanTeamId = (teamId ?? "").trim();
+      let targetAccountId = account.accountId;
+      if (cleanTeamId.length > 0) {
+        const membership = yield* findTeamMembership(account.accountId, cleanTeamId);
+        if (Option.isNone(membership)) {
+          return null;
         }
-
-        const dayIdx = Math.floor((row.createdAtMs - dailyWindowStartMs) / USAGE_DAY_MS);
-        if (dayIdx >= 0 && dayIdx < USAGE_DAILY_BUCKETS) {
-          const b = dailySeries[dayIdx]!;
-          b.inputTokens += inp;
-          b.outputTokens += outAndReason;
-          b.cachedTokens += cached;
-          b.reasoningTokens += reasoning;
-          b.totalTokens += total;
-          b.requests += 1;
-          b.usdMicros += spend;
-        }
-
-        if (row.createdAtMs < monthStartMs) continue;
-        monthUsdMicros += spend;
-        if (row.createdAtMs >= todayStartMs) {
-          todayUsdMicros += spend;
-          todayInputTokens += inp;
-          todayOutputTokens += outAndReason;
-          todayCachedTokens += cached;
-          todayReasoningTokens += reasoning;
-        }
+        targetAccountId = teamCreditAccountId(cleanTeamId);
       }
-
+      const [rows, creditStatus] = yield* Effect.all([
+        reader
+          .table("creditLedger")
+          .index(
+            "by_account_created",
+            (q) => q.eq("accountId", targetAccountId),
+            "asc",
+          )
+          .collect()
+          .pipe(Effect.orDie),
+        readAccountCreditStatus(targetAccountId, now),
+      ]);
+      const { activeAccounts: _unused, ...summary } = aggregateUsageLedgerRows(
+        rows,
+        now,
+        timeZone,
+      );
       return {
-        todayTokens: todayInputTokens + todayOutputTokens,
-        todayInputTokens,
-        todayOutputTokens,
-        todayCachedTokens,
-        todayReasoningTokens,
-        todayUsdMicros,
-        monthUsdMicros,
-        lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
-        lifetimeInputTokens,
-        lifetimeOutputTokens,
-        lifetimeCachedTokens,
-        lifetimeReasoningTokens,
-        lifetimeRequests,
-        lifetimeUsdMicros,
-        hourlySeries,
-        dailySeries,
+        updatedAtMs: now,
+        ...summary,
+        usdCreditsMicros: creditStatus.balanceUsdMicros,
+        creditsExpiresAtMs: creditStatus.nearestExpiryMs,
+        starterClaimed: creditStatus.starterClaimed,
+        starterCapReached: creditStatus.starterCapReached,
       };
+    }),
+);
+
+const getNetworkUsageSummary = FunctionImpl.make(
+  schema,
+  accountsSpec,
+  "getNetworkUsageSummary",
+  ({ timeZone }) =>
+    Effect.gen(function* () {
+      const reader = yield* DatabaseReader;
+      const now = Date.now();
+      const rows = yield* reader
+        .table("creditLedger")
+        .index("by_creation_time")
+        .collect()
+        .pipe(Effect.orDie);
+      return aggregateUsageLedgerRows(rows, now, timeZone);
     }),
 );
 
@@ -1152,7 +1351,10 @@ export default GroupImpl.make(schema, accountsSpec)
     Layer.provide(grantTeamCreditsInternal),
     Layer.provide(deductCreditsInternal),
     Layer.provide(listCreditLedgerInternal),
+    Layer.provide(getUsageSummary),
+    Layer.provide(getNetworkUsageSummary),
     Layer.provide(getUsageSummaryInternal),
+    Layer.provide(getNetworkUsageSummaryInternal),
     Layer.provide(checkSessionRevoked),
     Layer.provide(revokeSessionInternal),
     Layer.provide(upsertBalanceInternal),

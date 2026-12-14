@@ -4,6 +4,7 @@ import {
   computeActiveBalanceFromRecords,
   type CreditLedgerEntrySnapshot,
   type CreditLedgerPage,
+  type NetworkUsageSummarySnapshot,
   evaluateGitHubAccountAge,
   formatUsdCredits,
   isStarterGrantType,
@@ -19,6 +20,7 @@ import {
   teamCreditAccountId,
   type StarterCreditGrantSnapshot
 } from "@openagentsinc/shared/credits.ts"
+import { normalizeUsageTimeZone } from "@openagentsinc/shared/usage.ts"
 import {
   ConvexAdminClient,
   type ConvexAdminClientApi,
@@ -184,8 +186,13 @@ export interface CreditLedgerServiceApi {
   ) => Effect.Effect<CreditLedgerPage>
   readonly getUsageSummary: (
     accountId: string,
-    nowMs?: number
+    nowMs?: number,
+    timeZone?: string
   ) => Effect.Effect<AccountUsageSummarySnapshot>
+  readonly getNetworkUsageSummary?: (
+    nowMs?: number,
+    timeZone?: string
+  ) => Effect.Effect<NetworkUsageSummarySnapshot>
 }
 
 export const buildPublicCreditStatus = (input: {
@@ -792,23 +799,94 @@ export class CreditLedgerService extends Context.Service<
           }
         }),
 
-      getUsageSummary: (accountId, nowMs) =>
+      getUsageSummary: (accountId, nowMs, rawTimeZone) =>
         Effect.sync(() => {
           const cleanAccount = accountId.trim()
           const now = nowMs ?? Date.now()
-          const d = new Date(now)
-          const todayStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate())
-          const monthStartMs = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
+          const timeZone = normalizeUsageTimeZone(rawTimeZone)
+          const dateFmt = new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+          })
+          const dateTimeFmt = new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23"
+          })
+          const pad2 = (n: number) => String(n).padStart(2, "0")
+          const partsOf = (ms: number) => {
+            let year = 1970,
+              month = 1,
+              day = 1
+            for (const p of dateFmt.formatToParts(ms)) {
+              if (p.type === "year") year = Number(p.value)
+              else if (p.type === "month") month = Number(p.value)
+              else if (p.type === "day") day = Number(p.value)
+            }
+            return { year, month, day }
+          }
+          const keyOf = (ms: number) => {
+            const p = partsOf(ms)
+            return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`
+          }
+          const offsetAt = (ms: number) => {
+            let year = 1970,
+              month = 1,
+              day = 1,
+              hour = 0,
+              minute = 0,
+              second = 0
+            for (const p of dateTimeFmt.formatToParts(ms)) {
+              if (p.type === "year") year = Number(p.value)
+              else if (p.type === "month") month = Number(p.value)
+              else if (p.type === "day") day = Number(p.value)
+              else if (p.type === "hour") hour = Number(p.value) % 24
+              else if (p.type === "minute") minute = Number(p.value)
+              else if (p.type === "second") second = Number(p.value)
+            }
+            return Date.UTC(year, month - 1, day, hour, minute, second) - ms
+          }
+          const midnightUtcMs = (y: number, m: number, d: number) => {
+            const guess = Date.UTC(y, m - 1, d, 0, 0, 0)
+            const off1 = offsetAt(guess)
+            const off2 = offsetAt(guess - off1)
+            return guess - off2
+          }
+          const todayP = partsOf(now)
+          const todayKey = `${todayP.year}-${pad2(todayP.month)}-${pad2(todayP.day)}`
+          const monthPrefix = `${todayP.year}-${pad2(todayP.month)}`
           const HOUR_MS = 3_600_000
-          const DAY_MS = 86_400_000
           const HOURLY_BUCKETS = 24
           const DAILY_BUCKETS = 90
           const currentHourStartMs = Math.floor(now / HOUR_MS) * HOUR_MS
           const hourlyWindowStartMs = currentHourStartMs - (HOURLY_BUCKETS - 1) * HOUR_MS
-          const dailyWindowStartMs = todayStartMs - (DAILY_BUCKETS - 1) * DAY_MS
-          const makeBuckets = (startMs: number, stepMs: number, count: number) =>
-            Array.from({ length: count }, (_, idx) => ({
-              bucketStartMs: startMs + idx * stepMs,
+          const hourlySeries = Array.from({ length: HOURLY_BUCKETS }, (_, idx) => ({
+            bucketStartMs: hourlyWindowStartMs + idx * HOUR_MS,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 0,
+            requests: 0,
+            usdMicros: 0
+          }))
+          const dailyIndexByKey = new Map<string, number>()
+          const dailySeries = Array.from({ length: DAILY_BUCKETS }, (_, idx) => {
+            const daysAgo = DAILY_BUCKETS - 1 - idx
+            const calDate = new Date(Date.UTC(todayP.year, todayP.month - 1, todayP.day - daysAgo))
+            const y = calDate.getUTCFullYear()
+            const m = calDate.getUTCMonth() + 1
+            const d = calDate.getUTCDate()
+            dailyIndexByKey.set(`${y}-${pad2(m)}-${pad2(d)}`, idx)
+            return {
+              bucketStartMs: midnightUtcMs(y, m, d),
               inputTokens: 0,
               outputTokens: 0,
               cachedTokens: 0,
@@ -816,9 +894,8 @@ export class CreditLedgerService extends Context.Service<
               totalTokens: 0,
               requests: 0,
               usdMicros: 0
-            }))
-          const hourlySeries = makeBuckets(hourlyWindowStartMs, HOUR_MS, HOURLY_BUCKETS)
-          const dailySeries = makeBuckets(dailyWindowStartMs, DAY_MS, DAILY_BUCKETS)
+            }
+          })
           let todayInputTokens = 0
           let todayOutputTokens = 0
           let todayCachedTokens = 0
@@ -852,8 +929,9 @@ export class CreditLedgerService extends Context.Service<
               b.requests += 1
               b.usdMicros += entry.amountMicros
             }
-            const dayIdx = Math.floor((entry.createdAtMs - dailyWindowStartMs) / DAY_MS)
-            if (dayIdx >= 0 && dayIdx < DAILY_BUCKETS) {
+            const rowDayKey = keyOf(entry.createdAtMs)
+            const dayIdx = dailyIndexByKey.get(rowDayKey)
+            if (dayIdx !== undefined) {
               const b = dailySeries[dayIdx]!
               b.inputTokens += entry.inputTokens
               b.outputTokens += outAndReason
@@ -863,9 +941,10 @@ export class CreditLedgerService extends Context.Service<
               b.requests += 1
               b.usdMicros += entry.amountMicros
             }
-            if (entry.createdAtMs < monthStartMs) continue
-            monthUsdMicros += entry.amountMicros
-            if (entry.createdAtMs >= todayStartMs) {
+            if (rowDayKey.startsWith(monthPrefix)) {
+              monthUsdMicros += entry.amountMicros
+            }
+            if (rowDayKey === todayKey) {
               todayUsdMicros += entry.amountMicros
               todayInputTokens += entry.inputTokens
               todayOutputTokens += outAndReason
@@ -874,6 +953,183 @@ export class CreditLedgerService extends Context.Service<
             }
           }
           return {
+            todayTokens: todayInputTokens + todayOutputTokens,
+            todayInputTokens,
+            todayOutputTokens,
+            todayCachedTokens,
+            todayReasoningTokens,
+            todayUsdMicros,
+            monthUsdMicros,
+            lifetimeTokens: lifetimeInputTokens + lifetimeOutputTokens,
+            lifetimeInputTokens,
+            lifetimeOutputTokens,
+            lifetimeCachedTokens,
+            lifetimeReasoningTokens,
+            lifetimeRequests,
+            lifetimeUsdMicros,
+            hourlySeries,
+            dailySeries
+          }
+        }),
+
+      getNetworkUsageSummary: (nowMs, rawTimeZone) =>
+        Effect.sync(() => {
+          const now = nowMs ?? Date.now()
+          const timeZone = normalizeUsageTimeZone(rawTimeZone)
+          const dateFmt = new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit"
+          })
+          const dateTimeFmt = new Intl.DateTimeFormat("en-US", {
+            timeZone,
+            year: "numeric",
+            month: "2-digit",
+            day: "2-digit",
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hourCycle: "h23"
+          })
+          const pad2 = (n: number) => String(n).padStart(2, "0")
+          const partsOf = (ms: number) => {
+            let year = 1970,
+              month = 1,
+              day = 1
+            for (const p of dateFmt.formatToParts(ms)) {
+              if (p.type === "year") year = Number(p.value)
+              else if (p.type === "month") month = Number(p.value)
+              else if (p.type === "day") day = Number(p.value)
+            }
+            return { year, month, day }
+          }
+          const keyOf = (ms: number) => {
+            const p = partsOf(ms)
+            return `${p.year}-${pad2(p.month)}-${pad2(p.day)}`
+          }
+          const offsetAt = (ms: number) => {
+            let year = 1970,
+              month = 1,
+              day = 1,
+              hour = 0,
+              minute = 0,
+              second = 0
+            for (const p of dateTimeFmt.formatToParts(ms)) {
+              if (p.type === "year") year = Number(p.value)
+              else if (p.type === "month") month = Number(p.value)
+              else if (p.type === "day") day = Number(p.value)
+              else if (p.type === "hour") hour = Number(p.value) % 24
+              else if (p.type === "minute") minute = Number(p.value)
+              else if (p.type === "second") second = Number(p.value)
+            }
+            return Date.UTC(year, month - 1, day, hour, minute, second) - ms
+          }
+          const midnightUtcMs = (y: number, m: number, d: number) => {
+            const guess = Date.UTC(y, m - 1, d, 0, 0, 0)
+            const off1 = offsetAt(guess)
+            const off2 = offsetAt(guess - off1)
+            return guess - off2
+          }
+          const todayP = partsOf(now)
+          const todayKey = `${todayP.year}-${pad2(todayP.month)}-${pad2(todayP.day)}`
+          const monthPrefix = `${todayP.year}-${pad2(todayP.month)}`
+          const HOUR_MS = 3_600_000
+          const HOURLY_BUCKETS = 24
+          const DAILY_BUCKETS = 90
+          const currentHourStartMs = Math.floor(now / HOUR_MS) * HOUR_MS
+          const hourlyWindowStartMs = currentHourStartMs - (HOURLY_BUCKETS - 1) * HOUR_MS
+          const hourlySeries = Array.from({ length: HOURLY_BUCKETS }, (_, idx) => ({
+            bucketStartMs: hourlyWindowStartMs + idx * HOUR_MS,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedTokens: 0,
+            reasoningTokens: 0,
+            totalTokens: 0,
+            requests: 0,
+            usdMicros: 0
+          }))
+          const dailyIndexByKey = new Map<string, number>()
+          const dailySeries = Array.from({ length: DAILY_BUCKETS }, (_, idx) => {
+            const daysAgo = DAILY_BUCKETS - 1 - idx
+            const calDate = new Date(Date.UTC(todayP.year, todayP.month - 1, todayP.day - daysAgo))
+            const y = calDate.getUTCFullYear()
+            const m = calDate.getUTCMonth() + 1
+            const d = calDate.getUTCDate()
+            dailyIndexByKey.set(`${y}-${pad2(m)}-${pad2(d)}`, idx)
+            return {
+              bucketStartMs: midnightUtcMs(y, m, d),
+              inputTokens: 0,
+              outputTokens: 0,
+              cachedTokens: 0,
+              reasoningTokens: 0,
+              totalTokens: 0,
+              requests: 0,
+              usdMicros: 0
+            }
+          })
+          const activeAccounts = new Set<string>()
+          let todayInputTokens = 0
+          let todayOutputTokens = 0
+          let todayCachedTokens = 0
+          let todayReasoningTokens = 0
+          let todayUsdMicros = 0
+          let monthUsdMicros = 0
+          let lifetimeInputTokens = 0
+          let lifetimeOutputTokens = 0
+          let lifetimeCachedTokens = 0
+          let lifetimeReasoningTokens = 0
+          let lifetimeRequests = 0
+          let lifetimeUsdMicros = 0
+          for (const [acct, entries] of ledgerByAccount.entries()) {
+            for (const entry of entries) {
+              if (entry.kind !== "debit") continue
+              if (acct.trim().length > 0) activeAccounts.add(acct.trim())
+              const outAndReason = entry.outputTokens + entry.reasoningTokens
+              const total = entry.inputTokens + outAndReason
+              lifetimeInputTokens += entry.inputTokens
+              lifetimeOutputTokens += outAndReason
+              lifetimeCachedTokens += entry.cachedTokens
+              lifetimeReasoningTokens += entry.reasoningTokens
+              lifetimeRequests += 1
+              lifetimeUsdMicros += entry.amountMicros
+              const hourIdx = Math.floor((entry.createdAtMs - hourlyWindowStartMs) / HOUR_MS)
+              if (hourIdx >= 0 && hourIdx < HOURLY_BUCKETS) {
+                const b = hourlySeries[hourIdx]!
+                b.inputTokens += entry.inputTokens
+                b.outputTokens += outAndReason
+                b.cachedTokens += entry.cachedTokens
+                b.reasoningTokens += entry.reasoningTokens
+                b.totalTokens += total
+                b.requests += 1
+                b.usdMicros += entry.amountMicros
+              }
+              const rowDayKey = keyOf(entry.createdAtMs)
+              const dayIdx = dailyIndexByKey.get(rowDayKey)
+              if (dayIdx !== undefined) {
+                const b = dailySeries[dayIdx]!
+                b.inputTokens += entry.inputTokens
+                b.outputTokens += outAndReason
+                b.cachedTokens += entry.cachedTokens
+                b.reasoningTokens += entry.reasoningTokens
+                b.totalTokens += total
+                b.requests += 1
+                b.usdMicros += entry.amountMicros
+              }
+              if (rowDayKey.startsWith(monthPrefix)) {
+                monthUsdMicros += entry.amountMicros
+              }
+              if (rowDayKey === todayKey) {
+                todayUsdMicros += entry.amountMicros
+                todayInputTokens += entry.inputTokens
+                todayOutputTokens += outAndReason
+                todayCachedTokens += entry.cachedTokens
+                todayReasoningTokens += entry.reasoningTokens
+              }
+            }
+          }
+          return {
+            activeAccounts: activeAccounts.size,
             todayTokens: todayInputTokens + todayOutputTokens,
             todayInputTokens,
             todayOutputTokens,
@@ -1118,14 +1374,43 @@ export class CreditLedgerService extends Context.Service<
             }))
           ),
 
-      getUsageSummary: (accountId, nowMs) =>
+      getUsageSummary: (accountId, nowMs, timeZone) =>
         convex
           .query<AccountUsageSummarySnapshot>("accounts:getUsageSummaryInternal", {
             accountId,
-            ...(nowMs !== undefined ? { nowMs } : {})
+            ...(nowMs !== undefined ? { nowMs } : {}),
+            ...(timeZone !== undefined && timeZone.trim().length > 0 ? { timeZone } : {})
           })
           .pipe(
             Effect.orElseSucceed(() => ({
+              todayTokens: 0,
+              todayInputTokens: 0,
+              todayOutputTokens: 0,
+              todayCachedTokens: 0,
+              todayReasoningTokens: 0,
+              todayUsdMicros: 0,
+              monthUsdMicros: 0,
+              lifetimeTokens: 0,
+              lifetimeInputTokens: 0,
+              lifetimeOutputTokens: 0,
+              lifetimeCachedTokens: 0,
+              lifetimeReasoningTokens: 0,
+              lifetimeRequests: 0,
+              lifetimeUsdMicros: 0,
+              hourlySeries: [],
+              dailySeries: []
+            }))
+          ),
+
+      getNetworkUsageSummary: (nowMs, timeZone) =>
+        convex
+          .query<NetworkUsageSummarySnapshot>("accounts:getNetworkUsageSummaryInternal", {
+            ...(nowMs !== undefined ? { nowMs } : {}),
+            ...(timeZone !== undefined && timeZone.trim().length > 0 ? { timeZone } : {})
+          })
+          .pipe(
+            Effect.orElseSucceed(() => ({
+              activeAccounts: 0,
               todayTokens: 0,
               todayInputTokens: 0,
               todayOutputTokens: 0,

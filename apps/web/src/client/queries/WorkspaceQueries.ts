@@ -50,6 +50,8 @@ import {
 } from "@openagentsinc/shared/introspect.ts"
 import {
   emptyUsageSummary,
+  NetworkUsageSummary,
+  resolveActiveUsageTimeZone,
   UsageSummary
 } from "@openagentsinc/shared/usage.ts"
 import {
@@ -1323,32 +1325,201 @@ export class AccountBalancesQuery extends Query.StreamService<AccountBalancesQue
   )
 }
 
-export class UsageSummaryQuery extends Query.Service<UsageSummaryQuery>()(
+const emptyNetworkUsageSummary = (): NetworkUsageSummary => ({
+  updatedAtMs: 0,
+  activeAccounts: 0,
+  todayTokens: 0,
+  todayInputTokens: 0,
+  todayOutputTokens: 0,
+  todayCachedTokens: 0,
+  todayReasoningTokens: 0,
+  todayUsdMicros: 0,
+  monthUsdMicros: 0,
+  lifetimeTokens: 0,
+  lifetimeInputTokens: 0,
+  lifetimeOutputTokens: 0,
+  lifetimeCachedTokens: 0,
+  lifetimeReasoningTokens: 0,
+  lifetimeRequests: 0,
+  lifetimeUsdMicros: 0,
+  hourlySeries: [],
+  dailySeries: []
+})
+
+const fetchUsageSummaryRest = (
+  teamId?: string | null | undefined,
+  timeZone?: string | undefined
+): Effect.Effect<UsageSummary, WorkspaceQueryError> => {
+  const cleanTeam = typeof teamId === "string" && teamId.trim().length > 0 ? teamId.trim() : ""
+  const resolvedTz = resolveActiveUsageTimeZone(timeZone)
+  const params = new URLSearchParams()
+  if (cleanTeam.length > 0) params.set("teamId", cleanTeam)
+  if (resolvedTz.length > 0) params.set("tz", resolvedTz)
+  const qs = params.size > 0 ? `?${params.toString()}` : ""
+  return fetchJson(`/api/v1/usage/summary${qs}`, UsageSummary).pipe(
+    Effect.catch((err) =>
+      err.status === 401 || (err.status !== undefined && err.status >= 500)
+        ? Effect.fail(err)
+        : Effect.succeed(emptyUsageSummary("cloud"))
+    )
+  )
+}
+
+export class UsageSummaryQuery extends Query.StreamService<UsageSummaryQuery>()(
   "openagents/UsageSummaryQuery",
   {
     args: {
       refresh: Schema.Number,
-      teamId: Schema.optional(Schema.NullOr(Schema.String))
+      teamId: Schema.optional(Schema.NullOr(Schema.String)),
+      timeZone: Schema.optional(Schema.String)
     },
     success: UsageSummary,
     error: WorkspaceQueryError,
-    staleTime: "0 millis"
+    idleTimeToLive: "0 millis"
   }
 ) {
-  static readonly layerBrowser = this.toLayer(({ teamId }) => {
-    const cleanTeam = typeof teamId === "string" && teamId.trim().length > 0 ? teamId.trim() : ""
-    const qs = cleanTeam.length > 0 ? `?teamId=${encodeURIComponent(cleanTeam)}` : ""
-    return fetchJson(`/api/v1/usage/summary${qs}`, UsageSummary).pipe(
-      Effect.catch((err) =>
-        err.status === 401 || (err.status !== undefined && err.status >= 500)
-          ? Effect.fail(err)
-          : Effect.succeed(emptyUsageSummary("cloud"))
-      )
+  static readonly layerConvex: Layer.Layer<UsageSummaryQuery, never, ConvexBrowserClient> =
+    this.toLayer(
+      Effect.gen(function*() {
+        const convex = yield* ConvexBrowserClient
+        return ({ teamId, timeZone }) => {
+          const cleanTeam =
+            typeof teamId === "string" && teamId.trim().length > 0 ? teamId.trim() : undefined
+          const resolvedTz = resolveActiveUsageTimeZone(timeZone)
+          const restBootstrap = Stream.fromEffect(fetchUsageSummaryRest(cleanTeam, resolvedTz)).pipe(
+            Stream.catch(() => Stream.empty)
+          )
+          const liveConvex = Stream.unwrap(
+            Effect.gen(function*() {
+              const conn = yield* convex.getClient()
+              if (conn === null) return Stream.empty
+              return conn.client
+                .reactiveQuery(refs.public.accounts.getUsageSummary, {
+                  ...(cleanTeam !== undefined ? { teamId: cleanTeam } : {}),
+                  timeZone: resolvedTz
+                })
+                .pipe(
+                  Stream.filter((doc): doc is NonNullable<typeof doc> => doc !== null),
+                  Stream.map((doc): UsageSummary => ({
+                    updatedAtMs: doc.updatedAtMs,
+                    source: "cloud",
+                    todayTokens: doc.todayTokens,
+                    todayInputTokens: doc.todayInputTokens,
+                    todayOutputTokens: doc.todayOutputTokens,
+                    todayCachedTokens: doc.todayCachedTokens,
+                    todayReasoningTokens: doc.todayReasoningTokens,
+                    todayUsdMicros: doc.todayUsdMicros,
+                    monthUsdMicros: doc.monthUsdMicros,
+                    lifetimeTokens: doc.lifetimeTokens,
+                    lifetimeInputTokens: doc.lifetimeInputTokens,
+                    lifetimeOutputTokens: doc.lifetimeOutputTokens,
+                    lifetimeCachedTokens: doc.lifetimeCachedTokens,
+                    lifetimeReasoningTokens: doc.lifetimeReasoningTokens,
+                    lifetimeRequests: doc.lifetimeRequests,
+                    lifetimeUsdMicros: doc.lifetimeUsdMicros,
+                    hourlySeries: [...doc.hourlySeries],
+                    dailySeries: [...doc.dailySeries],
+                    usdCreditsMicros: doc.usdCreditsMicros,
+                    creditsExpiresAtMs: doc.creditsExpiresAtMs,
+                    starterClaimed: doc.starterClaimed,
+                    starterCapReached: doc.starterCapReached,
+                    activeRuns: 0,
+                    activeSessionContextPct: 0,
+                    providers: []
+                  })),
+                  Stream.catch(() => Stream.empty)
+                )
+            })
+          )
+          return Stream.merge(restBootstrap, liveConvex)
+        }
+      })
     )
-  })
+
+  static readonly layerBrowser = this.toLayer(({ teamId, timeZone }) =>
+    Stream.fromEffect(fetchUsageSummaryRest(teamId, timeZone))
+  )
 
   static readonly layerSsr = this.toLayer(() =>
-    Effect.succeed(emptyUsageSummary("cloud"))
+    Stream.succeed(emptyUsageSummary("cloud"))
+  )
+}
+
+const fetchNetworkUsageRest = (
+  timeZone?: string | undefined
+): Effect.Effect<NetworkUsageSummary, WorkspaceQueryError> => {
+  const resolvedTz = resolveActiveUsageTimeZone(timeZone)
+  const qs = resolvedTz.length > 0 ? `?tz=${encodeURIComponent(resolvedTz)}` : ""
+  return fetchJson(`/api/status/usage${qs}`, NetworkUsageSummary).pipe(
+    Effect.catch(() => Effect.succeed(emptyNetworkUsageSummary()))
+  )
+}
+
+export class NetworkUsageQuery extends Query.StreamService<NetworkUsageQuery>()(
+  "openagents/NetworkUsageQuery",
+  {
+    args: {
+      refresh: Schema.Number,
+      timeZone: Schema.optional(Schema.String)
+    },
+    success: NetworkUsageSummary,
+    error: WorkspaceQueryError,
+    idleTimeToLive: "0 millis"
+  }
+) {
+  static readonly layerConvex: Layer.Layer<NetworkUsageQuery, never, ConvexBrowserClient> =
+    this.toLayer(
+      Effect.gen(function*() {
+        const convex = yield* ConvexBrowserClient
+        return ({ timeZone }) => {
+          const resolvedTz = resolveActiveUsageTimeZone(timeZone)
+          const restBootstrap = Stream.fromEffect(fetchNetworkUsageRest(resolvedTz)).pipe(
+            Stream.catch(() => Stream.empty)
+          )
+          const liveConvex = Stream.unwrap(
+            Effect.gen(function*() {
+              const conn = yield* convex.getClient()
+              if (conn === null) return Stream.empty
+              return conn.client
+                .reactiveQuery(refs.public.accounts.getNetworkUsageSummary, {
+                  timeZone: resolvedTz
+                })
+                .pipe(
+                  Stream.map((doc): NetworkUsageSummary => ({
+                    updatedAtMs: Date.now(),
+                    activeAccounts: doc.activeAccounts,
+                    todayTokens: doc.todayTokens,
+                    todayInputTokens: doc.todayInputTokens,
+                    todayOutputTokens: doc.todayOutputTokens,
+                    todayCachedTokens: doc.todayCachedTokens,
+                    todayReasoningTokens: doc.todayReasoningTokens,
+                    todayUsdMicros: doc.todayUsdMicros,
+                    monthUsdMicros: doc.monthUsdMicros,
+                    lifetimeTokens: doc.lifetimeTokens,
+                    lifetimeInputTokens: doc.lifetimeInputTokens,
+                    lifetimeOutputTokens: doc.lifetimeOutputTokens,
+                    lifetimeCachedTokens: doc.lifetimeCachedTokens,
+                    lifetimeReasoningTokens: doc.lifetimeReasoningTokens,
+                    lifetimeRequests: doc.lifetimeRequests,
+                    lifetimeUsdMicros: doc.lifetimeUsdMicros,
+                    hourlySeries: [...doc.hourlySeries],
+                    dailySeries: [...doc.dailySeries]
+                  })),
+                  Stream.catch(() => Stream.empty)
+                )
+            })
+          )
+          return Stream.merge(restBootstrap, liveConvex)
+        }
+      })
+    )
+
+  static readonly layerBrowser = this.toLayer(({ timeZone }) =>
+    Stream.fromEffect(fetchNetworkUsageRest(timeZone))
+  )
+
+  static readonly layerSsr = this.toLayer(() =>
+    Stream.succeed(emptyNetworkUsageSummary())
   )
 }
 
@@ -2042,6 +2213,7 @@ export const WorkspaceQueriesBrowser = Layer.mergeAll(
   ProjectWorkflowsQuery.layerBrowser,
   AccountBalancesQuery.layerBrowser,
   UsageSummaryQuery.layerBrowser,
+  NetworkUsageQuery.layerBrowser,
   IntrospectQuery.layerBrowser,
   DesktopQueriesWeb,
   DiagnosticsQueriesBrowser,
@@ -2069,7 +2241,8 @@ export const WorkspaceQueriesConvexBrowser = Layer.mergeAll(
   ProjectMcpStateQuery.layerBrowser,
   ProjectWorkflowsQuery.layerBrowser,
   AccountBalancesQuery.layerConvex,
-  UsageSummaryQuery.layerBrowser,
+  UsageSummaryQuery.layerConvex,
+  NetworkUsageQuery.layerConvex,
   IntrospectQuery.layerBrowser,
   DesktopQueriesWeb,
   DiagnosticsQueriesBrowser,
@@ -2101,6 +2274,7 @@ export const WorkspaceQueriesSsr = Layer.mergeAll(
   ProjectWorkflowsQuery.layerSsr,
   AccountBalancesQuery.layerSsr,
   UsageSummaryQuery.layerSsr,
+  NetworkUsageQuery.layerSsr,
   IntrospectQuery.layerSsr,
   DesktopQueriesWeb,
   DiagnosticsQueriesSsr,

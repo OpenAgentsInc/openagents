@@ -1176,6 +1176,7 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             const nowMs = Date.now()
             const url = new URL(req.url, "http://localhost")
             const rawTeamId = (url.searchParams.get("teamId") ?? url.searchParams.get("team_id") ?? "").trim()
+            const rawTimeZone = (url.searchParams.get("tz") ?? url.searchParams.get("timeZone") ?? "").trim()
             let billingAccountId = principal.accountId
             let activeTeamId: string | undefined
             if (rawTeamId.length > 0) {
@@ -1200,7 +1201,11 @@ export const ConversationSyncRoutes = HttpRouter.addAll(
             }
             const [creditSummary, usageAgg] = yield* Effect.all([
               creditLedger.getAccountSummary(billingAccountId, nowMs),
-              creditLedger.getUsageSummary(billingAccountId, nowMs)
+              creditLedger.getUsageSummary(
+                billingAccountId,
+                nowMs,
+                rawTimeZone.length > 0 ? rawTimeZone : undefined
+              )
             ])
             return yield* jsonResponse(
               {

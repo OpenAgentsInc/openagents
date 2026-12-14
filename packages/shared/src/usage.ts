@@ -8,6 +8,91 @@ import type { ChatMessage } from "./wire.ts"
  * appear anywhere in OpenAgents v1.0 UI.
  */
 
+export const DEFAULT_USAGE_TIME_ZONE = "America/Chicago" as const
+export const USAGE_TIME_ZONE_STORAGE_KEY = "oa.usage.timeZone" as const
+
+export interface UsageTimeZoneOption {
+  readonly value: string
+  readonly label: string
+}
+
+export const USAGE_TIME_ZONE_OPTIONS: ReadonlyArray<UsageTimeZoneOption> = [
+  { value: "auto", label: "Auto (local)" },
+  { value: "America/Chicago", label: "US Central (CT)" },
+  { value: "America/New_York", label: "US Eastern (ET)" },
+  { value: "America/Denver", label: "US Mountain (MT)" },
+  { value: "America/Los_Angeles", label: "US Pacific (PT)" },
+  { value: "UTC", label: "UTC" },
+  { value: "Europe/London", label: "London (GMT/BST)" },
+  { value: "Europe/Berlin", label: "Central Europe (CET)" },
+  { value: "Asia/Tokyo", label: "Tokyo (JST)" },
+  { value: "Australia/Sydney", label: "Sydney (AET)" }
+]
+
+export const normalizeUsageTimeZone = (raw: string | null | undefined): string => {
+  const candidate = (raw ?? "").trim()
+  if (candidate.length === 0 || candidate.toLowerCase() === "auto") {
+    return DEFAULT_USAGE_TIME_ZONE
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: candidate }).format(0)
+    return candidate
+  } catch {
+    return DEFAULT_USAGE_TIME_ZONE
+  }
+}
+
+export const detectBrowserTimeZone = (): string => {
+  try {
+    const resolved = Intl.DateTimeFormat().resolvedOptions().timeZone
+    if (typeof resolved === "string" && resolved.trim().length > 0) {
+      return normalizeUsageTimeZone(resolved)
+    }
+  } catch {
+    // Fall through to US Central Time default.
+  }
+  return DEFAULT_USAGE_TIME_ZONE
+}
+
+export const readStoredUsageTimeZonePreference = (): string => {
+  try {
+    if (typeof window === "undefined" || !window.localStorage) return "auto"
+    const raw = (window.localStorage.getItem(USAGE_TIME_ZONE_STORAGE_KEY) ?? "").trim()
+    if (raw.length === 0 || raw.toLowerCase() === "auto") return "auto"
+    return normalizeUsageTimeZone(raw)
+  } catch {
+    return "auto"
+  }
+}
+
+export const writeStoredUsageTimeZonePreference = (pref: string): string => {
+  const clean = pref.trim()
+  const normalized =
+    clean.length === 0 || clean.toLowerCase() === "auto"
+      ? "auto"
+      : normalizeUsageTimeZone(clean)
+  try {
+    if (typeof window !== "undefined" && window.localStorage) {
+      if (normalized === "auto") {
+        window.localStorage.removeItem(USAGE_TIME_ZONE_STORAGE_KEY)
+      } else {
+        window.localStorage.setItem(USAGE_TIME_ZONE_STORAGE_KEY, normalized)
+      }
+    }
+  } catch {
+    // Ignore storage quota / private mode failures.
+  }
+  return normalized
+}
+
+export const resolveActiveUsageTimeZone = (pref?: string | null | undefined): string => {
+  const clean = (pref ?? readStoredUsageTimeZonePreference()).trim()
+  if (clean.length === 0 || clean.toLowerCase() === "auto") {
+    return detectBrowserTimeZone()
+  }
+  return normalizeUsageTimeZone(clean)
+}
+
 export const QuotaTone = Schema.Literals(["normal", "warn", "critical"])
 export type QuotaTone = typeof QuotaTone.Type
 
@@ -50,6 +135,28 @@ export const UsageTimeBucket = Schema.Struct({
   usdMicros: Schema.Number
 })
 export type UsageTimeBucket = typeof UsageTimeBucket.Type
+
+export const NetworkUsageSummary = Schema.Struct({
+  updatedAtMs: Schema.Number,
+  activeAccounts: Schema.Number,
+  todayTokens: Schema.Number,
+  todayInputTokens: Schema.Number,
+  todayOutputTokens: Schema.Number,
+  todayCachedTokens: Schema.Number,
+  todayReasoningTokens: Schema.Number,
+  todayUsdMicros: Schema.Number,
+  monthUsdMicros: Schema.Number,
+  lifetimeTokens: Schema.Number,
+  lifetimeInputTokens: Schema.Number,
+  lifetimeOutputTokens: Schema.Number,
+  lifetimeCachedTokens: Schema.Number,
+  lifetimeReasoningTokens: Schema.Number,
+  lifetimeRequests: Schema.Number,
+  lifetimeUsdMicros: Schema.Number,
+  hourlySeries: Schema.Array(UsageTimeBucket),
+  dailySeries: Schema.Array(UsageTimeBucket)
+})
+export type NetworkUsageSummary = typeof NetworkUsageSummary.Type
 
 export const UsageSummary = Schema.Struct({
   updatedAtMs: Schema.Number,

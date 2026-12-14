@@ -36,6 +36,7 @@ import {
   ProjectWorkspaceQuery,
   TeamDetailsQuery,
   TeamsQuery,
+  NetworkUsageQuery,
   UsageSummaryQuery
 } from "../client/queries/WorkspaceQueries.ts"
 import { WorkspaceDiffQuery, WorkspaceFileQuery, WorkspaceTreeQuery } from "../client/queries/WorkspaceFileQueries.ts"
@@ -256,6 +257,7 @@ const makePolishAppLayer = (opts?: {
     ProjectWorkflowsQuery.layerSsr,
     AccountBalancesQuery.layerSsr,
     UsageSummaryQuery.layerSsr,
+    NetworkUsageQuery.layerSsr,
     IntrospectQuery.layerSsr,
     DesktopHostsQuery.toLayer(() =>
       Effect.succeed({
