@@ -29,6 +29,10 @@ import {
   StatusTelemetryService,
   StatusTelemetryServiceLive
 } from "../server/StatusTelemetryService.ts"
+import { formatRelativeStaleAge } from "../client/pages/StatusPage.ts"
+import { ConvexAdminClient } from "../server/ConvexAdminClient.ts"
+import { DesktopHostHub } from "../server/DesktopHostHub.ts"
+import { Layer } from "effect"
 
 const makeTestSnapshot = (): StatusSnapshot => {
   const nowMs = 1_750_000_000_000
@@ -388,5 +392,96 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
     expect(computeReadyHostedModelIds(noneSnap)).toEqual([])
     expect(resolveReadyHostedModels([])).toEqual([])
     expect(resolveReadyHostedModels(null)).toEqual([])
+  })
+
+  it("ignores offline 11-day-old devices when computing global telemetry freshness", async () => {
+    const nowMs = Date.now()
+    const elevenDaysAgoMs = nowMs - 971_316 * 1000
+    const mockConvex = Layer.succeed(ConvexAdminClient, {
+      url: "https://convex.test",
+      query: (fn: string) => {
+        if (fn === "mesh:listFleetBackendHealthInternal") {
+          return Effect.succeed([
+            {
+              backendId: "tee-h100-us-1",
+              healthy: true,
+              activeSlots: 1,
+              maxSlots: 8,
+              queueDepth: 0,
+              checkedAtMs: nowMs - 1_500
+            },
+            {
+              backendId: "retired-gpu-old",
+              healthy: false,
+              activeSlots: 0,
+              maxSlots: 8,
+              queueDepth: 0,
+              checkedAtMs: elevenDaysAgoMs
+            }
+          ])
+        }
+        if (fn === "mesh:getFleetTcoWakeupStateInternal") {
+          return Effect.succeed(null)
+        }
+        return Effect.succeed([])
+      },
+      mutation: () => Effect.succeed(null),
+      action: () => Effect.succeed(null)
+    } as never)
+
+    const mockDesktopHub = Layer.succeed(DesktopHostHub, {
+      listAllHostsSnapshot: () =>
+        Effect.succeed([
+          {
+            accountId: "acct_1",
+            host: {
+              hostId: "host_online",
+              label: "Active Mac",
+              platform: "darwin",
+              online: true,
+              lastSeenMs: nowMs - 2_000,
+              capabilities: []
+            }
+          },
+          {
+            accountId: "acct_1",
+            host: {
+              hostId: "host_old_offline",
+              label: "Old Laptop",
+              platform: "darwin",
+              online: false,
+              lastSeenMs: elevenDaysAgoMs,
+              capabilities: []
+            }
+          }
+        ])
+    } as never)
+
+    const prevFixture = process.env["OA_STATUS_DEV_FIXTURE"]
+    delete process.env["OA_STATUS_DEV_FIXTURE"]
+    try {
+      const snap = await Effect.runPromise(
+        Effect.gen(function* () {
+          const svc = yield* StatusTelemetryService
+          return yield* svc.getSnapshot("live", null)
+        }).pipe(
+          Effect.provide(
+            StatusTelemetryServiceLive.pipe(Layer.provide(Layer.merge(mockConvex, mockDesktopHub)))
+          )
+        )
+      )
+      expect(snap.dataFreshness.stale).toBe(false)
+      expect(snap.dataFreshness.oldestSourceAgeMs).toBeLessThan(10_000)
+      expect(snap.posture).not.toBe("stale")
+      expect(snap.totals.devicesOnline).toBe(2)
+      expect(snap.totals.devicesTotal).toBe(4)
+    } finally {
+      if (prevFixture !== undefined) process.env["OA_STATUS_DEV_FIXTURE"] = prevFixture
+    }
+
+    expect(formatRelativeStaleAge(12_000)).toBe("12s ago")
+    expect(formatRelativeStaleAge(240_000)).toBe("4m ago")
+    expect(formatRelativeStaleAge(7_200_000)).toBe("2h ago")
+    expect(formatRelativeStaleAge(971_316_000)).toBe("11d ago")
   })
 })

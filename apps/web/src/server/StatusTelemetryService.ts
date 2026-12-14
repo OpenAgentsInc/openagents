@@ -1246,7 +1246,7 @@ export const StatusTelemetryServiceLive = Layer.effect(
               : null
           const tokPerSec = isOnline && typeof tel.inferTokPerSec === "number" ? tel.inferTokPerSec : 0
           plane0LocalTps += tokPerSec
-          if (host.lastSeenMs < oldestHeartbeatMs) oldestHeartbeatMs = host.lastSeenMs
+          if (isOnline && host.lastSeenMs < oldestHeartbeatMs) oldestHeartbeatMs = host.lastSeenMs
 
           devices.push(
             sanitizeStatusNodeForPublic({
@@ -1404,9 +1404,12 @@ export const StatusTelemetryServiceLive = Layer.effect(
           const rawRegion = envMatch?.zone ?? meta.rawRegion
           const ordinal = plane === 2 ? ++plane2Ord : ++plane1Ord
           const fresh = nowMs - row.checkedAtMs <= STATUS_THRESHOLDS.FLEET_BACKEND_STALE_MS
-          if (row.checkedAtMs < oldestHeartbeatMs) oldestHeartbeatMs = row.checkedAtMs
-
           const metricsState = envBackendMetricsById.get(row.backendId)
+          const effectiveHeartbeatMs = Math.max(row.checkedAtMs, metricsState?.scrapedAtMs ?? 0)
+          const isOnline = fresh && row.healthy
+          if (isOnline && effectiveHeartbeatMs < oldestHeartbeatMs) {
+            oldestHeartbeatMs = effectiveHeartbeatMs
+          }
           const recentDeltas = metricsState
             ? metricsState.deltas.filter((d) => nowMs - d.atMs <= 10_000)
             : []
@@ -1464,7 +1467,9 @@ export const StatusTelemetryServiceLive = Layer.effect(
         for (const pylon of swarmPylonRows) {
           plane3Ord += 1
           const isOnline = pylon.healthy && pylon.expiresAtMs > nowMs
-          if (pylon.updatedAtMs < oldestHeartbeatMs) oldestHeartbeatMs = pylon.updatedAtMs
+          if (isOnline && pylon.updatedAtMs < oldestHeartbeatMs) {
+            oldestHeartbeatMs = pylon.updatedAtMs
+          }
           const prefill = pylon.prefillTps ?? 0
 
           devices.push(
@@ -1549,10 +1554,11 @@ export const StatusTelemetryServiceLive = Layer.effect(
           (d) => d.pressure === "under_provisioned"
         ).length
         const devicesDegraded = onlineDevices.filter((d) => d.pressure === "degraded").length
-        const oldestSourceAgeMs = Math.max(0, nowMs - oldestHeartbeatMs)
+        const oldestSourceAgeMs =
+          onlineDevices.length > 0 ? Math.max(0, nowMs - oldestHeartbeatMs) : 0
         const stale =
           degradedSources.length > 0 ||
-          (devices.length > 0 && oldestSourceAgeMs > STATUS_THRESHOLDS.GLOBAL_DATA_STALE_MS)
+          (onlineDevices.length > 0 && oldestSourceAgeMs > STATUS_THRESHOLDS.GLOBAL_DATA_STALE_MS)
 
         const { posture, headline } = computeNetworkPosture({
           stale,

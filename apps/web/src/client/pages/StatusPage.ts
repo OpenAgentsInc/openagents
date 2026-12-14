@@ -79,6 +79,14 @@ const StatusBackendLabelSchema = Schema.Literals(["pending", "webgpu", "canvas2d
 const StatusUsagePeriodSchema = Schema.Literals(["24h", "7d", "30d", "90d"])
 const StatusUsageMetricSchema = Schema.Literals(["tokens", "spend", "requests"])
 
+export const formatRelativeStaleAge = (ageMs: number): string => {
+  const secs = Math.max(0, Math.round(ageMs / 1000))
+  if (secs < 60) return `${secs}s ago`
+  if (secs < 3600) return `${Math.round(secs / 60)}m ago`
+  if (secs < 86_400) return `${Math.round(secs / 3600)}h ago`
+  return `${Math.round(secs / 86_400)}d ago`
+}
+
 const StatusPageModel = Schema.Struct({
   viewMode: StatusViewModeSchema,
   window: StatusWindowSchema,
@@ -585,7 +593,7 @@ export const StatusPage = Html.component({
                         : snap.dataFreshness.stale
                           ? InlinePair(h, {
                               primary: "Stale",
-                              muted: `${Math.round(snap.dataFreshness.oldestSourceAgeMs / 1000)}s ago`
+                              muted: formatRelativeStaleAge(snap.dataFreshness.oldestSourceAgeMs)
                             })
                           : InlinePair(h, {
                               primary: model.frozen
