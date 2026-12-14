@@ -1295,28 +1295,29 @@ const renderLiveInboxRow = <Msg, R = never>(
       "data-testid": item.testId
     })
     .children(
+      primitiveButton(h)
+        .class("oa-inbox-row-hit")
+        .attrs({
+          type: "button",
+          "aria-label": item.title,
+          "aria-current": active ? "page" : undefined,
+          "data-testid": item.testId !== undefined ? `${item.testId}-hit` : undefined
+        })
+        .on("click", item.onSelect),
       h.div
         .class(opts.rowKind === "hybrid" ? "oa-inbox-hybrid-inner" : "oa-inbox-folder-inner")
         .children(
           h.div.class("oa-inbox-top-line").children(
-            primitiveButton(h)
-              .class("oa-inbox-row-hit")
-              .attrs({
-                type: "button",
-                "aria-current": active ? "page" : undefined,
-                "data-testid": item.testId !== undefined ? `${item.testId}-hit` : undefined
-              })
-              .on("click", item.onSelect)
-              .children(
-                RingGlyph(h, ringOptsFor(item.status, active)),
-                h.span
-                  .class("oa-inbox-title")
-                  .attrs({ "data-unread": item.unread ? "true" : undefined })
-                  .children(item.title),
-                isPinned
-                  ? h.span.class("oa-inbox-pin-mark").children(Icon(h, { name: "pin", size: 14 }))
-                  : null
-              ),
+            h.div.class("oa-inbox-top-left").children(
+              RingGlyph(h, ringOptsFor(item.status, active)),
+              h.span
+                .class("oa-inbox-title")
+                .attrs({ "data-unread": item.unread ? "true" : undefined })
+                .children(item.title),
+              isPinned
+                ? h.span.class("oa-inbox-pin-mark").children(Icon(h, { name: "pin", size: 14 }))
+                : null
+            ),
             statusText.length > 0 || hasActions
               ? h.span
                   .class("oa-inbox-status-slot")

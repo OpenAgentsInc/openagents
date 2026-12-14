@@ -118,6 +118,7 @@ export default GroupSpec.make()
       name: "cleanupDuplicateRoutineConversations",
       args: () => ({
         dryRun: Schema.optional(Schema.Boolean),
+        archiveAll: Schema.optional(Schema.Boolean),
       }),
       returns: () => CleanupBatchResultSchema,
     }),

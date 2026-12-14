@@ -1002,11 +1002,12 @@ const cleanupDuplicateRoutineConversations = FunctionImpl.make(
   schema,
   maintenanceSpec,
   "cleanupDuplicateRoutineConversations",
-  ({ dryRun }) =>
+  ({ dryRun, archiveAll }) =>
     Effect.gen(function* () {
       const reader = yield* DatabaseReader;
       const writer = yield* DatabaseWriter;
       const isDryRun = dryRun === true;
+      const shouldArchiveAll = archiveAll === true;
       const now = Date.now();
 
       const allConvs = yield* reader
@@ -1035,10 +1036,10 @@ const cleanupDuplicateRoutineConversations = FunctionImpl.make(
 
       let archivedCount = 0;
       for (const list of groups.values()) {
-        if (list.length < 2) continue;
+        if (!shouldArchiveAll && list.length < 2) continue;
         list.sort((a, b) => b.updatedMs - a.updatedMs);
-        // Keep index 0 (newest); archive all older unpinned, non-running duplicates.
-        for (const conv of list.slice(1)) {
+        const toArchive = shouldArchiveAll ? list : list.slice(1);
+        for (const conv of toArchive) {
           if (conv.pinned === true) continue;
           if (conv.activeTurnId && conv.activeTurnId.trim().length > 0) continue;
           if (!isDryRun) {

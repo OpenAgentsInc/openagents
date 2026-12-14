@@ -3032,19 +3032,16 @@
     min-width: 0;
   }
   .oa-inbox-row-hit {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    flex: 1 1 auto;
-    min-width: 0;
+    position: absolute;
+    inset: 0;
+    z-index: 1;
+    width: 100%;
+    height: 100%;
     padding: 0;
     border: 0;
+    border-radius: inherit;
     background: transparent;
-    color: inherit;
-    font-family: inherit;
-    text-align: left;
     cursor: pointer;
-    overflow: hidden;
   }
   .oa-inbox-row-hit:focus-visible {
     outline: none;
@@ -3052,6 +3049,15 @@
   .oa-inbox-row:has(.oa-inbox-row-hit:focus-visible) {
     outline: 1px solid var(--oa-hairline-strong);
     outline-offset: -1px;
+  }
+  .oa-inbox-row:has(.oa-inbox-row-hit) > .oa-inbox-hybrid-inner,
+  .oa-inbox-row:has(.oa-inbox-row-hit) > .oa-inbox-folder-inner {
+    pointer-events: none;
+  }
+  .oa-inbox-row:has(.oa-inbox-row-hit):hover .oa-inbox-status-actions,
+  .oa-inbox-row:has(.oa-inbox-row-hit) .oa-inbox-status-slot:has(:focus-visible) .oa-inbox-status-actions {
+    position: relative;
+    z-index: 2;
   }
   .oa-inbox-status-slot:not([data-has-actions="true"]) .oa-inbox-status-rest {
     position: static;
