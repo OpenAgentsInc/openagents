@@ -48,4 +48,27 @@ describe("WorkspaceSettingsShell", () => {
     expect(footerHtml).toContain("Back to chat")
     expect(footerHtml).not.toContain("settings-logout-btn")
   })
+
+  it("renders settings nav items, Back to chat, and credits as real anchor links even when SPA handlers are passed", async () => {
+    const html = await renderView((h) =>
+      WorkspaceSettingsShell(h, {
+        activeNav: "usage",
+        pageTitle: "Usage",
+        sidebarOpen: true,
+        creditsLabel: "$501.45",
+        onBack: { _tag: "Back" },
+        onSelectNav: (nav) => ({ _tag: "Nav", nav }),
+        children: h.p("Usage body")
+      })
+    )
+    expect(html).toMatch(/<a[^>]*href="\/settings"[^>]*data-testid="settings-nav-general"/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/accounts"[^>]*data-testid="settings-nav-accounts"/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/usage"[^>]*data-testid="settings-nav-usage"/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/notifications"[^>]*data-testid="settings-nav-notifications"/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/connectors"[^>]*data-testid="settings-nav-connectors"/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/keybindings"[^>]*data-testid="settings-nav-keybindings"/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/diagnostics"[^>]*data-testid="settings-nav-diagnostics"/)
+    expect(html).toMatch(/<a[^>]*href="\/"[^>]*data-testid="settings-back-btn"/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/usage"[^>]*>\$501\.45<\/a>/)
+  })
 })

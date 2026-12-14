@@ -154,7 +154,12 @@ export const ButtonLink = <Msg, C extends UiChild<Msg>>(
     })
 
   if (options.onClick !== undefined && !options.disabled) {
-    el = el.on("click", options.onClick)
+    const msg = options.onClick
+    el = el.on(
+      "click",
+      (ev) => (ev.button === 0 && !ev.meta && !ev.ctrl && !ev.shift && !ev.alt ? msg : undefined),
+      { preventDefault: true }
+    )
   }
 
   return el.children(h.span.class("oa-btn-inner").children(options.children))

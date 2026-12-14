@@ -127,9 +127,10 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly id: WorkspaceDashboardNavId
   readonly label: string
   readonly icon: IconName
+  readonly href: string
 }> = [
-  { id: "home", label: "Home", icon: "home" },
-  { id: "projects", label: "Projects", icon: "briefcase" }
+  { id: "home", label: "Home", icon: "home", href: "/" },
+  { id: "projects", label: "Projects", icon: "briefcase", href: "/projects" }
 ]
 
 export const DashboardActionCard = <Msg>(
@@ -340,29 +341,20 @@ export const WorkspaceDashboard = <Msg>(
                     : {}),
                   children: Icon(h, { name: "search", size: 16 })
                 }),
-                options.onNewChat !== undefined
-                  ? Button(h, {
-                      variant: "ghost",
-                      color: "secondary",
-                      size: "xs",
-                      className: "oa-dash-icon-btn",
-                      attrs: {
-                        "aria-label": "New chat",
-                        title: "New chat",
-                        "data-testid": "dashboard-new-chat"
-                      },
-                      onClick: options.onNewChat,
-                      children: Icon(h, { name: "square-pen", size: 16 })
-                    })
-                  : ButtonLink(h, {
-                      href: "/chat",
-                      variant: "ghost",
-                      color: "secondary",
-                      size: "xs",
-                      className: "oa-dash-icon-btn",
-                      attrs: { "aria-label": "New chat" },
-                      children: Icon(h, { name: "square-pen", size: 16 })
-                    }),
+                ButtonLink(h, {
+                  href: "/",
+                  variant: "ghost",
+                  color: "secondary",
+                  size: "xs",
+                  className: "oa-dash-icon-btn",
+                  attrs: {
+                    "aria-label": "New chat",
+                    title: "New chat",
+                    "data-testid": "dashboard-new-chat"
+                  },
+                  ...(options.onNewChat !== undefined ? { onClick: options.onNewChat } : {}),
+                  children: Icon(h, { name: "square-pen", size: 16 })
+                }),
                 Button(h, {
                   variant: "ghost",
                   color: "secondary",
@@ -382,8 +374,8 @@ export const WorkspaceDashboard = <Msg>(
 
             h.nav.class("oa-dash-nav").attrs({ "aria-label": "Primary" }).children(
               ...NAV_ITEMS.map((item) =>
-                Button(h, {
-                  key: item.id,
+                ButtonLink(h, {
+                  href: item.href,
                   variant: "ghost",
                   color: "secondary",
                   size: "sm",
@@ -396,7 +388,7 @@ export const WorkspaceDashboard = <Msg>(
                     ? { onClick: options.onSelectNav(item.id) }
                     : {}),
                   children: [Icon(h, { name: item.icon, size: 16 }), h.span(item.label)]
-                })
+                }).key(item.id)
               )
             ),
 
@@ -490,7 +482,10 @@ export const WorkspaceDashboard = <Msg>(
                 children: [Icon(h, { name: "settings", size: 14 }), h.span("Settings")]
               }),
               options.creditsLabel !== undefined
-                ? h.span.class("oa-dash-footer-credits").children(options.creditsLabel)
+                ? h.a
+                    .class("oa-dash-footer-credits")
+                    .attrs({ href: "/settings/usage" })
+                    .children(options.creditsLabel)
                 : null
             )
           ),

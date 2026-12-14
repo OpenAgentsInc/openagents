@@ -951,6 +951,7 @@ export const ProjectWorkspacePage = Html.component({
         pair: { primary: thread.title, muted: metaParts.slice(0, 2).join(" · ") },
         ring: ringForTriage(thread.triageState),
         size: "settings",
+        href: `/chat/${encodeURIComponent(thread.conversationId)}`,
         onSelect: ProjectWorkspaceMessage.OpenedConversation({
           conversationId: thread.conversationId
         }),

@@ -5659,6 +5659,11 @@
     color: var(--_ink-muted);
     font-size: var(--_text-micro);
     font-variant-numeric: tabular-nums;
+    text-decoration: none;
+    transition: color var(--_dur-fast) var(--_ease);
+  }
+  .oa-dash-footer-credits:hover {
+    color: var(--_ink-primary);
   }
   .oa-dash-main {
     position: relative;

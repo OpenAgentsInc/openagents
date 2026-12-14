@@ -49,7 +49,7 @@ export interface RowOptions<Msg, R = never> {
   readonly expanded?: boolean | undefined
   /** The id of the fold this row opens. */
   readonly controls?: string | undefined
-  /** Makes the label side a link. Ignored when `onSelect` is set. */
+  /** Makes the label side a link. When paired with `onSelect`, renders `<a href>` with plain-left-click SPA dispatch so right-click and Cmd/Ctrl+click open in a new tab natively. */
   readonly href?: string | undefined
   /** The id of the hint that explains this row. */
   readonly describedBy?: string | undefined
@@ -116,7 +116,27 @@ export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>)
   ]
   const hint = options.hint
   const describedBy = options.describedBy ?? hint?.id
-  const main = options.onSelect !== undefined
+  const main = options.href !== undefined && !disabled
+    ? (() => {
+      let anchor = h.a
+        .class("oa-row-main")
+        .attrs({
+          href: options.href,
+          "aria-current": selected ? "page" : undefined,
+          "aria-describedby": describedBy,
+          "data-testid": options.mainTestId
+        })
+      if (options.onSelect !== undefined) {
+        const msg = options.onSelect
+        anchor = anchor.on(
+          "click",
+          (ev) => (ev.button === 0 && !ev.meta && !ev.ctrl && !ev.shift && !ev.alt ? msg : undefined),
+          { preventDefault: true }
+        )
+      }
+      return anchor.children(...content)
+    })()
+    : options.onSelect !== undefined
     ? h.button
       .class("oa-row-main")
       .attrs({
@@ -133,16 +153,6 @@ export const Row = <Msg, R = never>(h: Html.H<Msg>, options: RowOptions<Msg, R>)
         "data-testid": options.mainTestId
       })
       .on("click", options.onSelect)
-      .children(...content)
-    : options.href !== undefined && !disabled
-    ? h.a
-      .class("oa-row-main")
-      .attrs({
-        href: options.href,
-        "aria-current": selected ? "page" : undefined,
-        "aria-describedby": describedBy,
-        "data-testid": options.mainTestId
-      })
       .children(...content)
     : h.div
       .class("oa-row-main")

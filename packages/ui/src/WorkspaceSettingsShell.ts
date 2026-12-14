@@ -130,32 +130,21 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
                     const className = active
                       ? "oa-dash-nav-item oa-dash-nav-item-active"
                       : "oa-dash-nav-item"
-                    return options.onSelectNav !== undefined
-                      ? Button(h, {
-                          key: item.id,
-                          variant: "ghost",
-                          color: "secondary",
-                          size: "sm",
-                          className,
-                          onClick: options.onSelectNav(item.id),
-                          attrs: {
-                            "aria-current": active ? "page" : undefined,
-                            "data-testid": `settings-nav-${item.id}`
-                          },
-                          children: [Icon(h, { name: item.icon, size: 16 }), h.span(item.label)]
-                        })
-                      : ButtonLink(h, {
-                          href: item.href,
-                          variant: "ghost",
-                          color: "secondary",
-                          size: "sm",
-                          className,
-                          attrs: {
-                            "aria-current": active ? "page" : undefined,
-                            "data-testid": `settings-nav-${item.id}`
-                          },
-                          children: [Icon(h, { name: item.icon, size: 16 }), h.span(item.label)]
-                        }).key(item.id)
+                    return ButtonLink(h, {
+                      href: item.href,
+                      variant: "ghost",
+                      color: "secondary",
+                      size: "sm",
+                      className,
+                      ...(options.onSelectNav !== undefined
+                        ? { onClick: options.onSelectNav(item.id) }
+                        : {}),
+                      attrs: {
+                        "aria-current": active ? "page" : undefined,
+                        "data-testid": `settings-nav-${item.id}`
+                      },
+                      children: [Icon(h, { name: item.icon, size: 16 }), h.span(item.label)]
+                    }).key(item.id)
                   })
                 )
               ),
@@ -183,27 +172,21 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
             ),
 
           h.div.class("oa-dash-sidebar-footer").children(
-            options.onBack !== undefined
-              ? Button(h, {
-                  variant: "ghost",
-                  color: "secondary",
-                  size: "xs",
-                  className: "oa-dash-footer-link",
-                  onClick: options.onBack,
-                  attrs: { "data-testid": "settings-back-btn" },
-                  children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
-                })
-              : ButtonLink(h, {
-                  href: backHref,
-                  variant: "ghost",
-                  color: "secondary",
-                  size: "xs",
-                  className: "oa-dash-footer-link",
-                  attrs: { "data-testid": "settings-back-btn" },
-                  children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
-                }),
+            ButtonLink(h, {
+              href: backHref,
+              variant: "ghost",
+              color: "secondary",
+              size: "xs",
+              className: "oa-dash-footer-link",
+              ...(options.onBack !== undefined ? { onClick: options.onBack } : {}),
+              attrs: { "data-testid": "settings-back-btn" },
+              children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
+            }),
             options.creditsLabel !== undefined
-              ? h.span.class("oa-dash-footer-credits").children(options.creditsLabel)
+              ? h.a
+                  .class("oa-dash-footer-credits")
+                  .attrs({ href: "/settings/usage" })
+                  .children(options.creditsLabel)
               : null
           )
         ),

@@ -148,6 +148,30 @@ describe("WorkspaceDashboard & DashboardActionCard", () => {
     expect(html).not.toContain("dashboard-welcome-stage")
   })
 
+  it("renders sidebar nav, new chat, settings, and credits as real anchor links even with SPA handlers", async () => {
+    const html = await renderView((h) =>
+      WorkspaceDashboard(h, {
+        layout: "welcome",
+        greetingLead: "Welcome",
+        greetingName: "Chris",
+        summaryLead: "Let's get started.",
+        summaryCountLine: "",
+        sidebarOpen: true,
+        activeNav: "home",
+        queueItems: [],
+        projects: [],
+        creditsLabel: "$501.45",
+        onNewChat: { _tag: "NewChat" },
+        onSelectNav: (nav) => ({ _tag: "Nav", nav })
+      })
+    )
+    expect(html).toMatch(/<a[^>]*href="\/"[^>]*>.*Home/)
+    expect(html).toMatch(/<a[^>]*href="\/projects"[^>]*>.*Projects/)
+    expect(html).toMatch(/<a[^>]*href="\/settings"[^>]*>.*Settings/)
+    expect(html).toMatch(/<a[^>]*href="\/settings\/usage"[^>]*>\$501\.45<\/a>/)
+    expect(html).toMatch(/<a[^>]*href="\/"[^>]*data-testid="dashboard-new-chat"/)
+  })
+
   it("formats selected model chips using user-facing shortLabel abbreviations when provided", () => {
     expect(
       formatComposerModelLabel(

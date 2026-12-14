@@ -750,6 +750,7 @@ export const ProjectsPage = Html.component({
                   state: project.archived || project.paused ? "idle" : "active"
                 },
                 size: "settings",
+                href: `/projects/${encodeURIComponent(project.id)}`,
                 onSelect: ProjectsPageMessage.OpenedProject({ projectId: project.id }),
                 testId: `project-card-${project.id}`,
                 control: h.div.class("oa-proj-row-actions").children(
