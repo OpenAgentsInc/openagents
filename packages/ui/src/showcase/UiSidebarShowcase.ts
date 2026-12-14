@@ -307,7 +307,7 @@ export const UiSidebarShowcase = Html.component({
             ServiceRailButton(h, {
               icon: "palette",
               label: "Design System",
-              href: AppRoute.print(AppRoute.Ui())
+              href: AppRoute.print(AppRoute.Library())
             })
           ]
         }),
@@ -455,7 +455,7 @@ export const UiSidebarShowcase = Html.component({
               ),
               h.div.class("flex items-center gap-1.5").children(
                 ButtonLink(h, {
-                  href: AppRoute.print(AppRoute.Ui()),
+                  href: AppRoute.print(AppRoute.Library()),
                   color: "secondary",
                   variant: "ghost",
                   size: "xs",

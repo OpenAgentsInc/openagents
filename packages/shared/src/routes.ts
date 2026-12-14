@@ -72,17 +72,6 @@ export const AppRoute = Route.union({
   SettingsKeybindings: Route.make("/settings/keybindings"),
   SettingsDiagnostics: Route.make("/settings/diagnostics"),
   SettingsCatchAll: Route.make("/settings/*"),
-  Ui: Route.make("/ui"),
-  UiSidebar: Route.make("/ui/sidebar"),
-  UiComposer: Route.make("/ui/composer"),
-  UiDesktopKit: Route.make("/ui/desktop-kit"),
-  UiMultiplayer: Route.make("/ui/multiplayer"),
-  UiGpuTopia: Route.make("/ui/gputopia"),
-  Experimental: Route.make("/experimental"),
-  ExperimentalConversation: Route.make("/experimental/:id", {
-    params: { id: Schema.String }
-  }),
-  ExperimentalMock: Route.make("/experimental-mock"),
   Library: Route.make("/library"),
   LibraryGroup: Route.make("/library/:group", { params: { group: Schema.String } }),
   LibraryComponent: Route.make("/library/:group/:component", {

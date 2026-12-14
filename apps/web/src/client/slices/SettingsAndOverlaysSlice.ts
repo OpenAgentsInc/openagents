@@ -13,15 +13,6 @@ import {
   ButtonLink,
   UndoToast
 } from "@openagentsinc/ui/primitives"
-import {
-  UiComposerPage,
-  UiDesktopKitPage,
-  UiGpuTopiaShowcase,
-  UiMultiplayerRoomShowcase,
-  UiShowcase,
-  UiSidebarShowcase
-} from "@openagentsinc/ui/showcase"
-import { ExperimentalChatPage } from "@openagentsinc/ui/experimental"
 import { LibraryShell } from "@openagentsinc/ui/library"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
 import { ActivateDevicePage } from "../pages/ActivateDevicePage.ts"
@@ -198,7 +189,10 @@ export const renderEarlyPublicOrAuthRoute = (
     readonly effectiveActiveTeamId: string | null
   }
 ) => {
-  const isWebHome = model.route._tag === "Home" && !opts.isDesktop && !opts.isMobileNative
+  const isWebHome =
+    (model.route._tag === "Home" || model.route._tag === "Dashboard") &&
+    !opts.isDesktop &&
+    !opts.isMobileNative
 
   if (isWebHome) {
     if (opts.authStatus === null || !opts.authStatus.checked) {
@@ -365,52 +359,6 @@ export const renderEarlyPublicOrAuthRoute = (
     )
   }
 
-  if (model.route._tag === "Dashboard") {
-    return ThemeProvider(h, {
-      theme: "dark",
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(
-      DashboardPage(h, {
-        key: "dashboard-page",
-        props: {
-          signedIn: opts.authStatus?.signedIn === true,
-          sidebarOpen: model.sidebarOpen,
-          activeTeamId: opts.effectiveActiveTeamId,
-          userName:
-            opts.authStatus !== null && opts.authStatus.signedIn && opts.authStatus.label.length > 0
-              ? opts.authStatus.label
-              : "Chris",
-          ...(opts.authStatus !== null && opts.authStatus.email !== null
-            ? { userEmail: opts.authStatus.email }
-            : {}),
-          githubConnected: opts.authStatus?.githubConnected === true
-        },
-        onEmit: {
-          ToggledSidebar: () => AppMessage.ToggledSidebar(),
-          OpenedCommandPalette: () =>
-            AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
-          SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
-          SelectedConversation: ({ id }) => AppMessage.SelectedConversation({ id }),
-          SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
-          OpenedTeams: () => AppMessage.OpenedTeams(),
-          OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
-          RequestedSignOut: () => AppMessage.RequestedSignOut()
-        }
-      }),
-      renderCommandPaletteOverlay(h, model, {
-        onChatScreen: false,
-        githubConnected: opts.authStatus?.githubConnected === true
-      })
-    )
-  }
-
-  if (model.route._tag === "ExperimentalMock") {
-    return ThemeProvider(h, {
-      theme: "dark",
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(ExperimentalChatPage(h, { key: "experimental-mock-chat-page" }))
-  }
-
   if (model.route._tag === "Login") {
     const initialNextPath = model.route.search.next ?? model.route.search.return_to
     const initialError = model.route.search.error
@@ -535,25 +483,6 @@ export const renderEarlyPublicOrAuthRoute = (
       ? window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
       : true)
 
-  if (import.meta.env.DEV && model.route._tag === "UiMultiplayer" && isLocalhostDev) {
-    return UiMultiplayerRoomShowcase(h, {
-      key: "ui-multiplayer-room-showcase",
-      props: { theme: model.theme }
-    })
-  }
-
-  if (import.meta.env.DEV && model.route._tag === "UiGpuTopia" && !uiRouteBlocked) {
-    return ThemeProvider(h, {
-      theme: "dark",
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(
-      UiGpuTopiaShowcase(h, {
-        key: "ui-gputopia-showcase",
-        props: { theme: "dark" }
-      })
-    )
-  }
-
   // The component library: dev-only route, kept out of production bundles.
   if (import.meta.env.DEV && isLibraryRoute(model.route) && !uiRouteBlocked) {
     return ThemeProvider(h, {
@@ -563,18 +492,6 @@ export const renderEarlyPublicOrAuthRoute = (
       LibraryShell(h, {
         key: "library-shell",
         props: libraryPropsFromRoute(model.route)
-      })
-    )
-  }
-
-  if (import.meta.env.DEV && model.route._tag === "UiSidebar" && !uiRouteBlocked) {
-    return ThemeProvider(h, {
-      theme: model.theme,
-      className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
-    }).children(
-      UiSidebarShowcase(h, {
-        key: "ui-sidebar-showcase",
-        props: { theme: model.theme }
       })
     )
   }
@@ -600,108 +517,29 @@ export const renderEarlyPublicOrAuthRoute = (
 
 export const renderUiShowcaseOrNotFoundView = (
   h: AppViewH,
-  model: AppModel,
-  authStatus: AuthStatusResult | null
-) => {
-  const isAdmin = Boolean(authStatus?.isAdmin || isAdminEmail(authStatus?.email))
-  const uiRouteBlocked =
-    !import.meta.env.DEV ||
-    (authStatus !== null && authStatus.checked && authStatus.authRequired && !isAdmin)
-  const isUiRoute = import.meta.env.DEV && model.route._tag === "Ui" && !uiRouteBlocked
-  const isUiComposerRoute = import.meta.env.DEV && model.route._tag === "UiComposer" && !uiRouteBlocked
-  const isUiDesktopKitRoute = import.meta.env.DEV && model.route._tag === "UiDesktopKit" && !uiRouteBlocked
-  const isNotFound =
-    !import.meta.env.DEV ||
-    model.route._tag === "NotFound" ||
-    (isUiShowcaseRoute(model.route) && uiRouteBlocked)
-  const isScrollableUiShowcase = isUiRoute || isUiComposerRoute || isUiDesktopKitRoute
-
+  _model: AppModel,
+  _authStatus: AuthStatusResult | null
+) =>
   // 404: the public header and footer around one ring, two words and one link.
-  if (isNotFound) {
-    return ThemeProvider(h, { theme: "dark", className: "oa-lp-shell" }).children(
-      SiteHeader(h, ""),
-      h.main.class("oa-lp-main oa-lp-notfound").attrs({ "data-testid": "not-found" }).children(
-        h.h1.class("oa-lp-notfound-line").children(
-          RingGlyph(h, { state: "idle", size: 12 }),
-          h.span("Not found")
-        ),
-        ButtonLink(h, {
-          href: AppRoute.print(AppRoute.Home()),
-          native: true,
-          color: "primary",
-          variant: "solid",
-          size: "md",
-          attrs: { "data-native-nav": "true" },
-          children: "Home"
-        })
+  ThemeProvider(h, { theme: "dark", className: "oa-lp-shell" }).children(
+    SiteHeader(h, ""),
+    h.main.class("oa-lp-main oa-lp-notfound").attrs({ "data-testid": "not-found" }).children(
+      h.h1.class("oa-lp-notfound-line").children(
+        RingGlyph(h, { state: "idle", size: 12 }),
+        h.span("Not found")
       ),
-      SiteFooter(h, "")
-    )
-  }
-
-  return ThemeProvider(h, {
-    theme: model.theme,
-    className: isScrollableUiShowcase ? "flex min-h-screen flex-col" : "flex h-screen flex-col"
-  }).children(
-    h.header
-      .class(
-        "flex h-12 shrink-0 items-center justify-between gap-2 border-b border-default bg-surface px-3"
-      )
-      .children(
-        h.div.class("flex items-center gap-2 min-w-0").children(
-          Icon(h, { name: isScrollableUiShowcase ? "palette" : "terminal", size: 16 }),
-          h.h1.class("truncate text-sm font-medium text-primary").children("OpenAgents")
-        ),
-        h.div.class("flex items-center gap-1.5").children(
-          isScrollableUiShowcase
-            ? ButtonLink(h, {
-                href: AppRoute.print(AppRoute.UiDesktopKit()),
-                color: "secondary",
-                variant: isUiDesktopKitRoute ? "soft" : "ghost",
-                size: "xs",
-                pill: true,
-                children: [Icon(h, { name: "monitor", size: 14 }), h.span("Desktop Kit")]
-              })
-            : null,
-          isScrollableUiShowcase
-            ? ButtonLink(h, {
-                href: AppRoute.print(AppRoute.UiSidebar()),
-                color: "secondary",
-                variant: "ghost",
-                size: "xs",
-                pill: true,
-                children: [Icon(h, { name: "panel-left", size: 14 }), h.span("Sidebar")]
-              })
-            : null,
-          ButtonLink(h, {
-            href: AppRoute.print(AppRoute.ChatIndex()),
-            color: "secondary",
-            variant: "soft",
-            size: "xs",
-            pill: true,
-            attrs: { "data-testid": "nav-chat-link" },
-            children: [Icon(h, { name: "terminal", size: 14 }), h.span("Chat")]
-          })
-        )
-      ),
-    import.meta.env.DEV && isUiRoute
-      ? UiShowcase(h, {
-          key: "ui-showcase",
-          props: { theme: model.theme }
-        })
-      : import.meta.env.DEV && isUiComposerRoute
-        ? UiComposerPage(h, {
-            key: "ui-composer-page",
-            props: { theme: model.theme }
-          })
-        : import.meta.env.DEV && isUiDesktopKitRoute
-          ? UiDesktopKitPage(h, {
-              key: "ui-desktop-kit-page",
-              props: { theme: model.theme }
-            })
-          : null
+      ButtonLink(h, {
+        href: AppRoute.print(AppRoute.Home()),
+        native: true,
+        color: "primary",
+        variant: "solid",
+        size: "md",
+        attrs: { "data-native-nav": "true" },
+        children: "Home"
+      })
+    ),
+    SiteFooter(h, "")
   )
-}
 
 export const renderCommandPaletteOverlay = (
   h: AppViewH,

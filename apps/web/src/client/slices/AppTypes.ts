@@ -557,14 +557,10 @@ export type AppMessage = typeof AppMessage.Type
 
 export const FALLBACK_ENVIRONMENTS: ReadonlyArray<SandboxEnvironment> = builtInEnvironments(0)
 
-export const isExperimentalRoute = (route: AppRoute): boolean =>
-  route._tag === "Experimental" || route._tag === "ExperimentalConversation"
-
 export const isChatRoute = (route: AppRoute): boolean =>
   route._tag === "ChatIndex" ||
   route._tag === "Conversation" ||
-  route._tag === "LegacyConversation" ||
-  isExperimentalRoute(route)
+  route._tag === "LegacyConversation"
 
 export const isSettingsRoute = (route: AppRoute): boolean =>
   route._tag === "Settings" ||
@@ -595,14 +591,7 @@ export const isChatWorkspaceRoute = (route: AppRoute): boolean =>
   isProjectsRoute(route) ||
   isLegacyRetiredWorkspaceRoute(route)
 
-export const isUiShowcaseRoute = (route: AppRoute): boolean =>
-  route._tag === "Ui" ||
-  route._tag === "UiSidebar" ||
-  route._tag === "UiComposer" ||
-  route._tag === "UiDesktopKit" ||
-  route._tag === "UiMultiplayer" ||
-  route._tag === "UiGpuTopia" ||
-  isLibraryRoute(route)
+export const isUiShowcaseRoute = (route: AppRoute): boolean => isLibraryRoute(route)
 
 export const isMeshRoute = (route: AppRoute): boolean =>
   route._tag === "Mesh" || route._tag === "MeshTab" || route._tag === "Earn"
@@ -631,9 +620,7 @@ export const libraryPropsFromRoute = (
 }
 
 export const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
-  (route._tag === "Conversation" ||
-    route._tag === "LegacyConversation" ||
-    route._tag === "ExperimentalConversation") &&
+  (route._tag === "Conversation" || route._tag === "LegacyConversation") &&
   route.params.id.length > 0
     ? route.params.id
     : fallback
@@ -641,11 +628,7 @@ export const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
 export const authRedirectPathForRoute = (route: AppRoute): string =>
   route._tag === "Activate"
     ? AppRoute.print(route)
-    : route._tag === "Experimental"
-      ? "/experimental"
-      : route._tag === "ExperimentalConversation"
-        ? `/experimental/${encodeURIComponent(route.params.id)}`
-        : route._tag === "Conversation"
+    : route._tag === "Conversation"
     ? `/chat/${encodeURIComponent(route.params.id)}`
     : route._tag === "LegacyConversation"
       ? `/c/${encodeURIComponent(route.params.id)}`

@@ -472,41 +472,6 @@ export const renderActiveSessionChatMain = (
                   )
                 : null,
 
-              !isEmptyChat && model.sessionId.trim().length > 0
-                ? (() => {
-                    const substrateProjectId =
-                      (effectiveProject?.id ?? snapshot?.projectId ?? "").trim()
-                    const cleanAccountId = (ctx.accountId ?? "").trim()
-                    const substrateScope: "account" | "team" | "project" =
-                      substrateProjectId.length > 0 ? "project" : "account"
-                    const substrateScopeId =
-                      substrateProjectId.length > 0 ? substrateProjectId : cleanAccountId
-                    return h.div.key("chat-waiting-queue-wrap").class("mx-auto w-full max-w-3xl px-3").children(
-                      h.div.class("mb-1.5 flex items-center justify-end").children(
-                        Button(h, {
-                          variant: model.approvalsDrawerOpen ? "soft" : "ghost",
-                          color: model.approvalsDrawerOpen ? "primary" : "secondary",
-                          size: "xs",
-                          attrs: { "data-testid": "approvals-drawer-toggle" },
-                          onClick: AppMessage.ToggledApprovalsDrawer(),
-                          children: "Approvals"
-                        })
-                      ),
-                      substrateScopeId.length > 0
-                        ? ChatWaitingQueueBar(h, {
-                            key: `waiting-queue-${model.sessionId}`,
-                            props: {
-                              sessionId: model.sessionId,
-                              scope: substrateScope,
-                              scopeId: substrateScopeId,
-                              streaming: running
-                            }
-                          })
-                        : null
-                    )
-                  })()
-                : null,
-
               Composer(h, {
                 key: `composer-${model.sessionId}`,
                 props: {
@@ -679,36 +644,9 @@ export const renderActiveSessionChatMain = (
 
     )
 
-  const approvalsPaneNode = model.approvalsDrawerOpen
-    ? (() => {
-        const substrateProjectId = (effectiveProject?.id ?? snapshot?.projectId ?? "").trim()
-        const substrateScope: "account" | "team" | "project" =
-          substrateProjectId.length > 0 ? "project" : "account"
-        const substrateScopeId =
-          substrateProjectId.length > 0
-            ? substrateProjectId
-            : (ctx.accountId ?? "").trim() || "acct_local_dev"
-        return h.div
-          .key("chat-governance-approvals-pane")
-          .class("w-[360px] shrink-0 overflow-hidden")
-          .children(
-            GovernanceApprovalsDrawer(h, {
-              key: `chat-approvals-${substrateScope}-${substrateScopeId}`,
-              props: {
-                scope: substrateScope,
-                scopeId: substrateScopeId
-              },
-              onEmit: {
-                Closed: () => AppMessage.ToggledApprovalsDrawer()
-              }
-            })
-          )
-      })()
-    : null
-
   return {
     center: primaryMain,
-    rightPanel: approvalsPaneNode,
-    rightPaneMode: model.approvalsDrawerOpen ? ("approvals" as const) : ("closed" as const)
+    rightPanel: null,
+    rightPaneMode: "closed" as const
   }
 }
