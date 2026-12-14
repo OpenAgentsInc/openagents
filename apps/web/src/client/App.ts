@@ -1,9 +1,8 @@
-import { Command, Component, Mount, Router, Subscription } from "effect/ui"
+import { Command, Component, Router, Subscription } from "effect/ui"
 import { HtmlSubscription } from "effect/ui/html"
 import { Effect, Queue, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { UpdateTeamDocCommand } from "./queries/TeamDocsQueries.ts"
-import { formatAppVersionLabel } from "@openagentsinc/shared/app-update.ts"
 import {
   buildPromptHistoryEntries,
   readLocalDispatchMode,
@@ -64,9 +63,7 @@ import {
   renderSidebarThreadList,
   type LiveInboxThreadItem
 } from "@openagentsinc/ui/workbench"
-import { buildComposerModelOptions } from "@openagentsinc/ui/composer"
 import { ThemeProvider } from "@openagentsinc/ui/tokens"
-import { HOME_RELEASE_VERSION } from "./pages/HomePage.ts"
 import { PickLocalFolderCommand } from "./queries/DesktopQueries.ts"
 import { isDesktopHost, subscribeDesktopEvents } from "./services/DesktopBridge.ts"
 import {
@@ -97,7 +94,6 @@ import {
   isChatWorkspaceRoute,
   isLegacyRetiredWorkspaceRoute,
   isSettingsRoute,
-  isTeamContextResolved,
   makeInitialAppModel,
   mintFreshSessionId,
   QueryInvalidations,
@@ -342,23 +338,6 @@ const mobileBridgeEventsSubscription = Subscription.make(
     )
   )
 )
-
-const resolveWebFallbackAppVersion = (): string | null => {
-  const env = (import.meta as unknown as { readonly env?: Record<string, unknown> }).env
-  const version =
-    typeof env?.["VITE_OA_BUILD_VERSION"] === "string" &&
-    env["VITE_OA_BUILD_VERSION"].trim().length > 0
-      ? env["VITE_OA_BUILD_VERSION"].trim()
-      : HOME_RELEASE_VERSION
-  const commit =
-    typeof env?.["VITE_OA_BUILD_COMMIT"] === "string" ? env["VITE_OA_BUILD_COMMIT"].trim() : ""
-  const channel =
-    typeof env?.["VITE_OA_BUILD_CHANNEL"] === "string" ? env["VITE_OA_BUILD_CHANNEL"].trim() : ""
-  const isTestEnv = env?.["MODE"] === "test" || env?.["VITEST"] === true
-  const isDevBuild =
-    env?.["VITE_OA_IS_DEV_BUILD"] === "true" || (!isTestEnv && env?.["DEV"] === true)
-  return formatAppVersionLabel({ version, channel, commit, isDevBuild })
-}
 
 const resolveProjectChatSessionId = (
   projects: ReadonlyArray<{
@@ -1261,28 +1240,34 @@ export const App = AppSpec.make({
       $.evolve({
         invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
       }).run(
-        UpdateConversationMetaCommand({ id, pinned: !pinned }),
-        () => AppMessage.RefreshedProjects({})
+        Command.map(
+          UpdateConversationMetaCommand.make({ id, pinned: !pinned }),
+          () => AppMessage.RefreshedProjects({})
+        )
       ),
     ToggledInboxSnooze: ($, { id, snoozed }) =>
       $.evolve({
         invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
       }).run(
-        UpdateConversationMetaCommand({
-          id,
-          snoozedUntilMs: snoozed ? null : Date.now() + 2 * 60 * 60 * 1000
-        }),
-        () => AppMessage.RefreshedProjects({})
+        Command.map(
+          UpdateConversationMetaCommand.make({
+            id,
+            snoozedUntilMs: snoozed ? null : Date.now() + 2 * 60 * 60 * 1000
+          }),
+          () => AppMessage.RefreshedProjects({})
+        )
       ),
     ToggledInboxSettle: ($, { id, settled }) =>
       $.evolve({
         invalidations: invalidateQueryDomains($.model.invalidations, ["sidebar"])
       }).run(
-        UpdateConversationMetaCommand({
-          id,
-          settledAtMs: settled ? null : Date.now()
-        }),
-        () => AppMessage.RefreshedProjects({})
+        Command.map(
+          UpdateConversationMetaCommand.make({
+            id,
+            settledAtMs: settled ? null : Date.now()
+          }),
+          () => AppMessage.RefreshedProjects({})
+        )
       ),
     SelectedConversation: ($, { id, archived }) => {
       const auth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
@@ -1394,7 +1379,6 @@ export const App = AppSpec.make({
     )
     const teamsResult = h.queries.teams
     const teams = AsyncResult.isSuccess(teamsResult) ? teamsResult.value.teams : []
-    const teamContextResolved = isTeamContextResolved(model, teamsResult, queryResult)
     const desiredTeamId = resolveDesiredTeamId(model, snapshot)
     const activeTeam =
       desiredTeamId !== null
@@ -1537,8 +1521,6 @@ export const App = AppSpec.make({
       creditsBalanceLoaded &&
       effectiveCreditsMicros <= 0 &&
       paidMsat <= 0
-    const creditsBadge =
-      effectiveCreditsMicros > 0 ? formatUsdCredits(effectiveCreditsMicros) : null
 
     const baseMessages = snapshot?.messages ?? []
     const showOptimistic =
@@ -1637,11 +1619,6 @@ export const App = AppSpec.make({
 
     const status = showOptimistic ? "running" : (snapshot?.status ?? "starting")
     const running = status === "running" || status === "waiting_approval"
-    const activeSessionRunning = showOptimistic
-      ? true
-      : snapshot !== null && snapshot.sessionId === model.sessionId
-        ? running
-        : null
     const stats = snapshot?.stats ?? null
     const sessionContextPct = estimateSessionContextPct(displayMessages, model.model)
     const mentionTreeRes = h.queries.mentionWorkspaceTree

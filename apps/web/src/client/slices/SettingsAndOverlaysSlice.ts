@@ -8,7 +8,6 @@ import { CONNECTOR_CATALOG } from "@openagentsinc/shared/project-connectors.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import type { SessionSnapshot } from "@openagentsinc/shared/wire.ts"
 import { ThreadActivityAnnouncer } from "@openagentsinc/ui/ai"
-import { Icon } from "@openagentsinc/ui/icons"
 import {
   ButtonLink,
   UndoToast
@@ -43,7 +42,6 @@ import {
   isLibraryRoute,
   isMeshRoute,
   isSettingsRoute,
-  isUiShowcaseRoute,
   libraryPropsFromRoute
 } from "./AppTypes.ts"
 
@@ -483,12 +481,6 @@ export const renderEarlyPublicOrAuthRoute = (
       opts.authStatus.checked &&
       opts.authStatus.authRequired &&
       !isAdmin)
-
-  const isLocalhostDev =
-    import.meta.env.DEV &&
-    (typeof window !== "undefined"
-      ? window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
-      : true)
 
   // The component library: dev-only route, kept out of production bundles.
   if (import.meta.env.DEV && isLibraryRoute(model.route) && !uiRouteBlocked) {

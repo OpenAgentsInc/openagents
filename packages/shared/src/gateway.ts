@@ -710,6 +710,7 @@ export const evaluateGatewayPriceCeiling = (input: {
 }
 
 import type { GatewayBillingReceipt } from "./gateway-translators.ts"
+export type { GatewayBillingReceipt } from "./gateway-translators.ts"
 
 export const computeGatewayBillingReceipt = (input: {
   readonly model: string

@@ -20,6 +20,7 @@ import {
   InspectorCard,
   RingGlyph,
   SegmentedControl,
+  Select,
   UsageTimeChart,
   type RingGlyphOptions,
   type RingGlyphSize
@@ -818,7 +819,7 @@ export const StatusPage = Html.component({
                           "aria-label": "Loading network topology"
                         })
                         .children(
-                          RingGlyph(h, { state: "working", size: 16, decorative: true }),
+                          RingGlyph(h, { state: "working", size: 14, decorative: true }),
                           h.span.class("oa-status-ink-muted").children("Loading topology")
                         )
                     )
@@ -940,29 +941,25 @@ export const StatusPage = Html.component({
               .children(
                 h.div.class("oa-status-section-head").children(
                   h.h2.class("oa-status-heading").children("Network usage"),
-                  h.select
-                    .class("oa-usage-tz-select")
-                    .attrs({
-                      "aria-label": "Timezone",
-                      "data-testid": "status-usage-tz-select",
-                      value: model.timeZonePref
-                    })
-                    .on("change", (ev) =>
-                      StatusPageMessage.ChangeTimeZone({ timeZone: ev.value || "auto" })
-                    )
-                    .children(
-                      ...timeZoneSelectOptions.map((opt) =>
-                        h.option
-                          .key(opt.value)
-                          .attrs({
-                            value: opt.value,
-                            selected: model.timeZonePref === opt.value ? "true" : undefined
-                          })
-                          .children(
-                            opt.value === "auto" ? `Auto (${activeTimeZone})` : opt.label
-                          )
-                      )
-                    )
+                  Select(h, {
+                    key: "status-usage-tz-select",
+                    props: {
+                      value: model.timeZonePref,
+                      items: timeZoneSelectOptions.map((opt) => ({
+                        value: opt.value,
+                        label: opt.value === "auto" ? `Auto (${activeTimeZone})` : opt.label
+                      })),
+                      variant: "ghost",
+                      size: "xs",
+                      ariaLabel: "Timezone",
+                      testId: "status-usage-tz-select",
+                      className: "oa-usage-tz-select"
+                    },
+                    onEmit: {
+                      Picked: ({ value }) =>
+                        StatusPageMessage.ChangeTimeZone({ timeZone: value || "auto" })
+                    }
+                  })
                 ),
                 h.div.class("oa-usage-stats").children(
                   h.div.class("oa-usage-stat-card").children(

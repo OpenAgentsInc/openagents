@@ -1,5 +1,5 @@
 {
-  "routeCount": 694,
+  "routeCount": 700,
   "tags": [
     {
       "name": "Action Bus",
@@ -11,7 +11,7 @@
     },
     {
       "name": "Billing & Usage",
-      "count": 7
+      "count": 12
     },
     {
       "name": "Briefings",
@@ -63,7 +63,7 @@
     },
     {
       "name": "System",
-      "count": 4
+      "count": 5
     },
     {
       "name": "Teams & Docs",
@@ -394,6 +394,38 @@
       "tag": "Auth",
       "summary": "Verify and process WorkOS webhook events",
       "source": "apps/web/src/server/routes/authWorkosRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/billing/history",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "List billing history (credit grants and usage debits) as JSON or CSV export",
+      "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/billing/portal",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Create a Stripe Customer Billing Portal session to manage payment methods and invoices",
+      "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/billing/profile",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Fetch consolidated USD credit balance, plan, auto-recharge, billing email/address, payment method, rate limits, and history",
+      "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
+    },
+    {
+      "method": "PATCH",
+      "path": "/api/billing/profile",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Update account or workspace billing email, billing address, spend cap, display name, and privacy defaults",
+      "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
     },
     {
       "method": "GET",
@@ -737,6 +769,14 @@
       "authScope": "authenticated",
       "tag": "Billing & Usage",
       "summary": "Create a real Stripe Checkout session to top up Pro USD credits (fail-closed when Stripe is not configured)",
+      "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
+    },
+    {
+      "method": "POST",
+      "path": "/api/credits/redeem",
+      "authScope": "authenticated",
+      "tag": "Billing & Usage",
+      "summary": "Validate and idempotently redeem a promotional USD credit code",
       "source": "apps/web/src/server/routes/stripeCreditsRoutes.ts"
     },
     {
@@ -3273,6 +3313,14 @@
       "authScope": "public",
       "tag": "System",
       "summary": "Stream 2-second coalesced public network status snapshots over SSE",
+      "source": "apps/web/src/server/routes/routeAuth.ts"
+    },
+    {
+      "method": "GET",
+      "path": "/api/status/usage",
+      "authScope": "public",
+      "tag": "System",
+      "summary": "Fetch sanitized network-wide token, request, and spend usage time-series across 24h, 7d, 30d, and 90d",
       "source": "apps/web/src/server/routes/routeAuth.ts"
     },
     {

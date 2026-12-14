@@ -88,7 +88,7 @@ export interface DashboardActionCardOptions<Msg> {
   readonly onReopen?: Msg | undefined
 }
 
-export interface WorkspaceDashboardOptions<Msg> {
+export interface WorkspaceDashboardOptions<Msg, R = never> {
   readonly layout?: WorkspaceDashboardLayout | undefined
   readonly greetingLead: string
   readonly greetingName: string
@@ -103,17 +103,17 @@ export interface WorkspaceDashboardOptions<Msg> {
   readonly activeProjects?: ReadonlyArray<DashboardProjectItem> | undefined
   readonly creditsLabel?: string | undefined
   readonly quickActions?: ReadonlyArray<DashboardQuickAction> | undefined
-  readonly teamSwitcher?: UiSlot<Msg> | undefined
+  readonly teamSwitcher?: UiSlot<Msg, R> | undefined
   readonly emptyCard?: DashboardEmptyCardOptions<Msg> | undefined
   readonly emptyProjectsLabel?: string | undefined
   readonly emptyProjectsDetail?: string | undefined
-  readonly composer?: UiSlot<Msg> | undefined
-  readonly welcomeFooter?: UiSlot<Msg> | undefined
-  readonly thread?: UiSlot<Msg> | undefined
-  readonly content?: UiSlot<Msg> | undefined
+  readonly composer?: UiSlot<Msg, R> | undefined
+  readonly welcomeFooter?: UiSlot<Msg, R> | undefined
+  readonly thread?: UiSlot<Msg, R> | undefined
+  readonly content?: UiSlot<Msg, R> | undefined
   /** Optional slot replacing the scrollable sidebar body between the nav and footer. */
-  readonly sidebarBody?: UiSlot<Msg> | undefined
-  readonly viewport?: UiSlot<Msg> | undefined
+  readonly sidebarBody?: UiSlot<Msg, R> | undefined
+  readonly viewport?: UiSlot<Msg, R> | undefined
   readonly hideComposer?: boolean | undefined
   readonly composerDraft?: string | undefined
   readonly composerPlaceholder?: string | undefined
@@ -278,9 +278,9 @@ export const DashboardActionCard = <Msg>(
     )
 }
 
-export const WorkspaceDashboard = <Msg>(
+export const WorkspaceDashboard = <Msg, R = never>(
   h: Html.H<Msg>,
-  options: WorkspaceDashboardOptions<Msg>
+  options: WorkspaceDashboardOptions<Msg, R>
 ) => {
   const resolved = options.resolved ?? {}
   const remainingCount = options.queueItems.filter((item) => resolved[item.id] === undefined).length

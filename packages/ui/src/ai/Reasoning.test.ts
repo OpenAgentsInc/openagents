@@ -5,6 +5,7 @@ import { HtmlPlay } from "effect/ui/html/testing"
 import { Locator, TestHost } from "effect/ui/testing"
 import { UiSchema } from "effect/ui"
 import { describe, expect, it } from "vitest"
+import { Button } from "../Button.ts"
 import { Reasoning } from "./Reasoning.ts"
 
 const renderReasoningHtml = async (props: {
@@ -76,10 +77,13 @@ describe("Reasoning expanded streaming + 2s delayed fade-collapse", () => {
       },
       view: (h, model) =>
         h.div.children(
-          h.button
-            .attrs({ type: "button", "data-testid": "finish-thinking" })
-            .on("click", Msg.Finish())
-            .children("Finish"),
+          Button(h, {
+            variant: "ghost",
+            size: "xs",
+            attrs: { "data-testid": "finish-thinking" },
+            onClick: Msg.Finish(),
+            children: "Finish"
+          }),
           Reasoning(h, {
             key: "live-reasoning",
             props: {

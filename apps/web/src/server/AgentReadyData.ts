@@ -2280,6 +2280,22 @@ export const buildOpenApiSpec = (origin: string) => {
                 }
               }
             },
+            byModel: {
+              type: "array",
+              items: {
+                type: "object",
+                properties: {
+                  model: { type: "string" },
+                  inputTokens: { type: "integer" },
+                  outputTokens: { type: "integer" },
+                  cachedTokens: { type: "integer" },
+                  reasoningTokens: { type: "integer" },
+                  totalTokens: { type: "integer" },
+                  requests: { type: "integer" },
+                  usdMicros: { type: "integer" }
+                }
+              }
+            },
             usdCreditsMicros: { type: "integer" },
             creditsExpiresAtMs: { type: ["integer", "null"] },
             starterClaimed: { type: "boolean" },

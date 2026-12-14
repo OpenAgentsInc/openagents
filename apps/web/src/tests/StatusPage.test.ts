@@ -510,7 +510,7 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
       const snap = await Effect.runPromise(
         Effect.gen(function* () {
           const svc = yield* StatusTelemetryService
-          return yield* svc.getSnapshot("live", null)
+          return yield* svc.getSnapshot({ window: "live", viewerAccountId: null })
         }).pipe(
           Effect.provide(
             StatusTelemetryServiceLive.pipe(Layer.provide(Layer.merge(mockConvex, mockDesktopHub)))

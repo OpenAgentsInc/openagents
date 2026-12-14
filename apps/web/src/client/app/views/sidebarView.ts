@@ -87,7 +87,7 @@ export const renderAppSidebar = (
       title,
       state: appSidebarThreadState(model, conv.id, isBusy),
       current: conv.id === model.conversationId && model.activeView === "chat",
-      timeAgo: formatSidebarRelativeAge(conv.updatedAtMs, nowMs),
+      timeAgo: formatSidebarRelativeAge(conv.updatedMs, nowMs),
       projectName: conv.projectId ? (projectNameById.get(conv.projectId) ?? null) : null,
       environment: conv.workspace && conv.workspace !== "default" ? conv.workspace : null,
       ...(conv.workspace && conv.workspace !== "default" ? { environmentKind: "local" as const } : {}),

@@ -38,7 +38,7 @@ describe("Component library route /library (#14429)", () => {
     })
     assert.isTrue(isLibraryRoute(story))
     assert.isTrue(isUiShowcaseRoute(AppRoute.Library()))
-    assert.isFalse(isLibraryRoute(AppRoute.Ui()))
+    assert.isFalse(isLibraryRoute(AppRoute.Home()))
   })
 
   it.effect("renders /library via SSR inside the app, in a fixed viewport with no page scroll", () =>
@@ -84,9 +84,10 @@ describe("Component library route /library (#14429)", () => {
       assert.include(result.html, "data-story=\"primitives/badge/matrix\"")
     }))
 
-  it.effect("keeps the old showcase routes working until every section is ported", () =>
+  it.effect("renders 404 Not Found for retired /ui route after showcase removal", () =>
     Effect.gen(function*() {
       const result = yield* ssr(App, Router.props(AppRoute)).pipe(Effect.provide(layerAt("/ui")))
-      assert.include(result.html, "data-testid=\"ui-showcase\"")
+      assert.notInclude(result.html, "data-testid=\"ui-showcase\"")
+      assert.include(result.html, "Not found")
     }))
 })

@@ -52,7 +52,7 @@ describe("entry.client #state parsing and hydration fallback recovery", () => {
   it("hydrates cleanly when SSR #state is valid", async () => {
     const rendered = await Effect.runPromise(
       HtmlServer.renderToHtml(App, Router.props(AppRoute), { budget: 0 }).pipe(
-        Effect.provide(makeClientDomLayer("/ui"))
+        Effect.provide(makeClientDomLayer("/library"))
       )
     )
     const rawStateText = HtmlServer.serializeState(rendered.state)
@@ -78,10 +78,10 @@ describe("entry.client #state parsing and hydration fallback recovery", () => {
                 warnings.push({ message, cause })
               }
             })
-            expect(rootEl.textContent).toContain("OpenAgents UI System")
+            expect(rootEl.textContent).toContain("Surface blueprints")
             return out
           })
-        ).pipe(Effect.provide(makeClientDomLayer("/ui")))
+        ).pipe(Effect.provide(makeClientDomLayer("/library")))
       )
 
       expect(mode).toBe("hydrated")
@@ -94,7 +94,7 @@ describe("entry.client #state parsing and hydration fallback recovery", () => {
   it("logs a warning and falls back to BrowserHost.mountEffect on malformed JSON, schema-skewed #state, or hydrateEffect defects", async () => {
     const rendered = await Effect.runPromise(
       HtmlServer.renderToHtml(App, Router.props(AppRoute), { budget: 0 }).pipe(
-        Effect.provide(makeClientDomLayer("/ui"))
+        Effect.provide(makeClientDomLayer("/library"))
       )
     )
 
@@ -159,10 +159,10 @@ describe("entry.client #state parsing and hydration fallback recovery", () => {
                 }
               })
               expect(rootEl.querySelector("[data-stale-ssr]"), testCase.label).toBeNull()
-              expect(rootEl.textContent, testCase.label).toContain("OpenAgents UI System")
+              expect(rootEl.textContent, testCase.label).toContain("Surface blueprints")
               return out
             })
-          ).pipe(Effect.provide(makeClientDomLayer("/ui")))
+          ).pipe(Effect.provide(makeClientDomLayer("/library")))
         )
 
         expect(mode, testCase.label).toBe("mounted")

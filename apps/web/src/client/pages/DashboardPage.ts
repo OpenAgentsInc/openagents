@@ -886,24 +886,30 @@ export const DashboardPage = Html.component({
     },
     ToggledInboxPin: ($, { id, pinned }) =>
       $.run(
-        UpdateConversationMetaCommand({ id, pinned: !pinned }),
-        () => DashboardMessage.RefreshedSidebar()
+        Command.map(
+          UpdateConversationMetaCommand.make({ id, pinned: !pinned }),
+          () => DashboardMessage.RefreshedSidebar()
+        )
       ),
     ToggledInboxSnooze: ($, { id, snoozed }) =>
       $.run(
-        UpdateConversationMetaCommand({
-          id,
-          snoozedUntilMs: snoozed ? null : Date.now() + 2 * 60 * 60 * 1000
-        }),
-        () => DashboardMessage.RefreshedSidebar()
+        Command.map(
+          UpdateConversationMetaCommand.make({
+            id,
+            snoozedUntilMs: snoozed ? null : Date.now() + 2 * 60 * 60 * 1000
+          }),
+          () => DashboardMessage.RefreshedSidebar()
+        )
       ),
     ToggledInboxSettle: ($, { id, settled }) =>
       $.run(
-        UpdateConversationMetaCommand({
-          id,
-          settledAtMs: settled ? null : Date.now()
-        }),
-        () => DashboardMessage.RefreshedSidebar()
+        Command.map(
+          UpdateConversationMetaCommand.make({
+            id,
+            settledAtMs: settled ? null : Date.now()
+          }),
+          () => DashboardMessage.RefreshedSidebar()
+        )
       ),
     RefreshedSidebar: ($) => $.evolve({ sidebarRefresh: $.model.sidebarRefresh + 1 }),
     SelectedNav: ($, { nav }) => {
