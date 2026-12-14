@@ -1606,20 +1606,26 @@ export class OaFleetRouter {
           ? "Inkling 2 Mini Base"
           : input.modelFamily === "inkling2_mini"
             ? "Inkling 2 Mini"
-            : input.modelFamily && input.modelFamily !== "qwen4"
-              ? `Psionic "${input.modelFamily}"`
-              : "Confidential Cloud Psionic Qwen 4 Abliterated"
+            : input.modelFamily === "deepseek_v41"
+              ? "Psionic DeepSeek V4.1 Flash"
+              : input.modelFamily && input.modelFamily !== "qwen4"
+                ? `Psionic "${input.modelFamily}"`
+                : "Confidential Cloud Psionic Qwen 4 Abliterated"
       const missingBackendHint =
         input.modelFamily === "inkling2_mini_base"
           ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_BASE_URL or OA_INKLING_BASE_URL to a running psionic-inkling-serve --base-model endpoint).`
           : input.modelFamily === "inkling2_mini"
             ? `${familyLabel} backend is not configured (set PSIONIC_INKLING_URL / OA_INKLING_URL or PSIONIC_INKLING_MINI_URL / OA_INKLING_MINI_URL to a running psionic-inkling-serve endpoint).`
-            : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
+            : input.modelFamily === "deepseek_v41"
+              ? `${familyLabel} backend is not configured (set OA_TPU_DEEPSEEK_URL or OA_TPU_DEEPSEEK_URLS to a running psionic-deepseek-tpu-serve endpoint; Plane 2 Cloud TPU does not serve --zdr / @tier:tee).`
+              : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
       return this.failPlan(
         hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
         hasNonQualifyingPeers ? 422 : 503,
         hasNonQualifyingPeers
-          ? `${familyLabel} or AtLevel=4 TEE Pylon is required.`
+          ? input.modelFamily === "deepseek_v41"
+            ? `${familyLabel} runs on Plane 2 Cloud TPU (non-TEE) and cannot satisfy --zdr or @tier:tee.`
+            : `${familyLabel} or AtLevel=4 TEE Pylon is required.`
           : missingBackendHint
       )
     }
@@ -1755,9 +1761,11 @@ export class OaFleetRouter {
     return this.failPlan(
       "inference_not_configured",
       503,
-      input.modelFamily && input.modelFamily !== "qwen4"
-        ? `No Psionic fleet upstreams are configured for model family "${input.modelFamily}".`
-        : "Psionic fleet upstreams are not configured on this control plane."
+      input.modelFamily === "deepseek_v41"
+        ? "Psionic DeepSeek V4.1 Flash TPU backend is not configured (set OA_TPU_DEEPSEEK_URL or OA_TPU_DEEPSEEK_URLS)."
+        : input.modelFamily && input.modelFamily !== "qwen4"
+          ? `No Psionic fleet upstreams are configured for model family "${input.modelFamily}".`
+          : "Psionic fleet upstreams are not configured on this control plane."
     )
   }
 

@@ -314,12 +314,28 @@ export const INFERENCE_ROUTE_SPECS: ReadonlyArray<DeclaredRouteSpec> = [
 export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "confidential/psionic-qwen4" as const
 export const PSIONIC_QWEN4_FLEET_MODEL_ID = "psionic-qwen4" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
+export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41" as const
+export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1017" as const
 
 export const isConfidentialPsionicModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
   return (
     clean === CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID ||
     clean === "confidential/psionic-qwen4-35b-a3b"
+  )
+}
+
+export const isPsionicDeepseekModel = (model: string): boolean => {
+  const clean = model.trim().toLowerCase()
+  return (
+    clean === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
+    clean === "openagents/psionic-deepseek-v41" ||
+    clean === "cloud/psionic-deepseek-v41" ||
+    clean === "psionic/deepseek-v4.1-flash-1017" ||
+    clean === PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL ||
+    clean === "deepseek-ai/deepseek-v4.1-flash-1017" ||
+    clean === "deepseek-v4.1-flash" ||
+    clean === "deepseek-v41"
   )
 }
 
@@ -351,6 +367,7 @@ export const isPsionicFleetModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
   return (
     isConfidentialPsionicModel(clean) ||
+    isPsionicDeepseekModel(clean) ||
     isInklingModel(clean) ||
     isCheckpointModelSlug(clean) ||
     clean === PSIONIC_QWEN4_FLEET_MODEL_ID ||
@@ -413,6 +430,14 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "psionic/mesh-moa": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "openagents/psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "cloud/psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "psionic/deepseek-v4.1-flash-1017": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-v4.1-flash-1017": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-ai/deepseek-v4.1-flash-1017": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-v4.1-flash": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "inkling-2-mini-64k": INKLING_2_MINI_64K_MODEL_ID,
   "inkling-2-mini": INKLING_2_MINI_MODEL_ID,
   "inkling-2-mini-1m": INKLING_2_MINI_MODEL_ID,
@@ -723,6 +748,28 @@ const resolveModelDescriptor = (input: {
       maxOutputTokens: 16_384,
       isFreeTier: false,
       forceZdr: true,
+      supportsVision: false
+    }
+  }
+
+  if (mapped === PSIONIC_DEEPSEEK_V41_MODEL_ID) {
+    if (input.endpointKind === "completions") {
+      return {
+        ok: false,
+        status: 400,
+        code: "unsupported_model",
+        error: `Model "${mapped}" does not support raw /api/v1/completions.`
+      }
+    }
+    return {
+      ok: true,
+      canonicalModel: PSIONIC_DEEPSEEK_V41_MODEL_ID,
+      upstreamModelName: PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL,
+      modelFamily: "deepseek_v41",
+      maxCtxTokens: 131_072,
+      maxOutputTokens: 16_384,
+      isFreeTier: false,
+      forceZdr: false,
       supportsVision: false
     }
   }

@@ -190,6 +190,45 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
+    id: "psionic-deepseek-v41",
+    upstreamModel: "deepseek-v4.1-flash-1017",
+    providerName: "OpenAgents Psionic",
+    label: "Psionic DeepSeek V4.1 Flash (TPU Fleet)",
+    modelType: "text",
+    endpoint: "/api/v1/chat/completions",
+    supportedEndpoints: [
+      "/api/v1/chat/completions",
+      "/api/v1/messages",
+      "/api/v1/responses"
+    ],
+    aliases: [
+      "deepseek-v4.1-flash-1017",
+      "psionic/deepseek-v4.1-flash-1017",
+      "openagents/psionic-deepseek-v41"
+    ],
+    contextLength: 131_072,
+    maxOutputTokens: 16_384,
+    inputPerMillionMicros: 400_000,
+    outputPerMillionMicros: 1_600_000,
+    cacheReadPerMillionMicros: 100_000,
+    cacheWritePerMillionMicros: 400_000,
+    referenceInputPerMillionMicros: 1_000_000,
+    referenceOutputPerMillionMicros: 4_000_000,
+    zdr: false,
+    zdrRoute: "none",
+    atLevel: 1,
+    verifiedQuantizations: ["int8", "bf16"],
+    modelMerkleRoot: "bep52:psionic-deepseek-v41-flash-1017-v1",
+    promptCacheVerified: true,
+    planes: [2],
+    supportsVision: false,
+    supportsReasoning: true,
+    supportsStreaming: true,
+    supportsTools: true,
+    byokSupported: false,
+    updatedAtIso: CATALOG_UPDATED_ISO
+  },
+  {
     id: "inkling-2-mini-64k",
     upstreamModel: "inkling-2-mini-64k",
     providerName: "OpenAgents Psionic",

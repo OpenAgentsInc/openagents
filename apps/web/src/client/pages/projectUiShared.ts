@@ -6,9 +6,11 @@ import { StatusSnapshotSchema, type StatusSnapshot } from "@openagentsinc/shared
 
 export const PSIONIC_QWEN4_TEE_MODEL = "confidential/psionic-qwen4"
 export const PSIONIC_QWEN4_TPU_MODEL = "psionic-qwen4"
+export const PSIONIC_DEEPSEEK_V41_TPU_MODEL = "psionic-deepseek-v41"
 export const PSIONIC_INKLING_2_MINI_MODEL = "inkling-2-mini"
 
 const QWEN4_LABEL = "Psionic Qwen 4 Abliterated"
+const DEEPSEEK_V41_LABEL = "Psionic DeepSeek V4.1 Flash"
 const INKLING_2_MINI_LABEL = "Psionic Inkling 2 Mini"
 
 export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
@@ -27,6 +29,14 @@ export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [
     provider: "Cloud TPU",
     providerIcon: "sparkles",
     badge: "Cloud TPU · 1M"
+  },
+  {
+    id: PSIONIC_DEEPSEEK_V41_TPU_MODEL,
+    label: DEEPSEEK_V41_LABEL,
+    shortLabel: "DS 4.1 TPU",
+    provider: "Cloud TPU",
+    providerIcon: "sparkles",
+    badge: "Cloud TPU · 128K"
   },
   {
     id: PSIONIC_INKLING_2_MINI_MODEL,
@@ -60,6 +70,13 @@ export const computeReadyHostedModelIds = (snapshot: StatusSnapshot): ReadonlyAr
   )
   if (hasQwen4Tpu) {
     ready.push(PSIONIC_QWEN4_TPU_MODEL)
+  }
+
+  const hasDeepseekV41Tpu = onlineDevices.some(
+    (d) => d.modelFamily === "deepseek_v41" && d.plane === 2
+  )
+  if (hasDeepseekV41Tpu) {
+    ready.push(PSIONIC_DEEPSEEK_V41_TPU_MODEL)
   }
 
   const hasInkling2Mini = onlineDevices.some(

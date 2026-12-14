@@ -102,6 +102,13 @@ export const inferStatusModelFamily = (rawModel: string | undefined | null): Sta
   const norm = (rawModel ?? "").trim().toLowerCase()
   if (norm.includes("inkling") && norm.includes("base")) return "inkling2_mini_base"
   if (norm.includes("inkling")) return "inkling2_mini"
+  if (
+    norm.includes("deepseek-v4.1") ||
+    norm.includes("deepseek_v41") ||
+    norm.includes("psionic-deepseek")
+  ) {
+    return "deepseek_v41"
+  }
   if (norm.includes("qwen") || norm.includes("psionic")) return "qwen4"
   return "routed_external"
 }

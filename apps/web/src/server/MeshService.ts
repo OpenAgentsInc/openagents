@@ -246,6 +246,7 @@ interface MemoryMeshState {
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
   { id: "confidential/psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Confidential Psionic Qwen 4 Abliterated (TEE)", minTier: "tee", contextWindow: 1_048_576 },
   { id: "psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Psionic Qwen 4 Abliterated (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "psionic-deepseek-v41", upstreamModel: "deepseek-v4.1-flash-1017", label: "Psionic DeepSeek V4.1 Flash (TPU Fleet)", minTier: "private", contextWindow: 131_072 },
   { id: "inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
   { id: "inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
   { id: "inkling-2-mini-base", upstreamModel: "inkling-2-mini-base", label: "Inkling 2 Mini Base (/v1/completions)", minTier: "private", contextWindow: 524_288 },
@@ -298,6 +299,16 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     plane: 2,
     status: "offline",
     models: ["psionic-qwen4", "openagents"]
+  },
+  {
+    pylonId: "oa-serve-deepseek",
+    label: "Cloud TPU Fleet DeepSeek V4.1",
+    region: "us-east5-a",
+    hardware: "Cloud TPU v5p-8 / v6e-16 (Plane 2)",
+    privacyTier: "private",
+    plane: 2,
+    status: "offline",
+    models: ["psionic-deepseek-v41"]
   }
 ]
 
@@ -309,15 +320,19 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
       ? backend.gpuProfile === "g4-sev"
         ? "g4-standard-48 RTX PRO 6000 CC (Plane 1)"
         : "Intel TDX + H100 CC (Plane 1)"
-      : "Cloud TPU v6e-8 (Plane 2)"
+      : backend.modelFamily === "deepseek_v41"
+        ? "Cloud TPU DeepSeek V4.1 (Plane 2)"
+        : "Cloud TPU v6e-8 (Plane 2)"
   const models: ReadonlyArray<string> =
     backend.modelFamily === "inkling2_mini_base"
       ? ["inkling-2-mini-base"]
       : backend.modelFamily === "inkling2_mini"
         ? ["inkling-2-mini-64k", "inkling-2-mini-1m"]
-        : plane === 1
-          ? ["confidential/psionic-qwen4", "psionic-qwen4"]
-          : ["psionic-qwen4", "openagents"]
+        : backend.modelFamily === "deepseek_v41"
+          ? ["psionic-deepseek-v41"]
+          : plane === 1
+            ? ["confidential/psionic-qwen4", "psionic-qwen4"]
+            : ["psionic-qwen4", "openagents"]
   const label =
     plane === 1
       ? backend.gpuProfile === "g4-sev"
@@ -364,6 +379,9 @@ const FLEET_ENV_CONFIG_KEYS: ReadonlyArray<string> = [
   "OA_TPU_ASIA_URLS",
   "OA_TPU_ASIA_URL",
   "OA_TPU_ASIA_TOKEN",
+  "OA_TPU_DEEPSEEK_URLS",
+  "OA_TPU_DEEPSEEK_URL",
+  "OA_TPU_DEEPSEEK_TOKEN",
   "OA_TPU_TOKEN",
   "OA_TPU_MAX_CTX_TOKENS",
   "OPENAGENTS_ROLLOUT_SHARD_DIR",

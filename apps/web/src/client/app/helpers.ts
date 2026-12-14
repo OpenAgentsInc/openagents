@@ -31,7 +31,10 @@ export const QWEN4_VISION_REQUIRED_TOOLTIP =
   "Install the Qwen4 Vision Encoder companion (0.90 GB) in Local Models settings to attach images."
 export const CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP =
   "Psionic Qwen 4 Abliterated is text-only."
+export const PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP =
+  "Psionic DeepSeek V4.1 Flash is text-only."
 export const CONFIDENTIAL_QWEN4_MODEL_ID = "confidential/psionic-qwen4"
+export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41"
 export const QWEN4_LOCAL_MODEL_ID = "psionic/qwen4-35b-a3b"
 export const ERGO_MODEL_ID = "psionic/ergo-1.1t"
 export const SUBQ_MODEL_ID = "subq/subq-savant-latest"
@@ -46,6 +49,17 @@ export const isConfidentialCloudModel = (modelId: string): boolean => {
     lower === "confidential/psionic-qwen4-35b-a3b" ||
     lower === "psionic-qwen4" ||
     lower.startsWith("confidential/")
+  )
+}
+
+export const isPsionicDeepseekCloudModel = (modelId: string): boolean => {
+  const lower = modelId.trim().toLowerCase()
+  return (
+    lower === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
+    lower === "openagents/psionic-deepseek-v41" ||
+    lower === "cloud/psionic-deepseek-v41" ||
+    lower === "psionic/deepseek-v4.1-flash-1017" ||
+    lower === "deepseek-v4.1-flash-1017"
   )
 }
 
@@ -194,7 +208,7 @@ export const isAppModelTextOnly = (
   if (isAgentQModel(modelId)) {
     return lm != null && Boolean(lm.qwen4?.installed) && !isQwen4VisionReady(lm)
   }
-  if (isConfidentialCloudModel(modelId)) {
+  if (isConfidentialCloudModel(modelId) || isPsionicDeepseekCloudModel(modelId)) {
     return true
   }
   return (
@@ -207,7 +221,9 @@ export const isAppModelTextOnly = (
 export const psionicTextOnlyTooltip = (modelId: string): string =>
   isConfidentialCloudModel(modelId)
     ? CONFIDENTIAL_QWEN4_TEXT_ONLY_TOOLTIP
-    : isPsionicQwen4Model(modelId) || isAgentQModel(modelId)
+    : isPsionicDeepseekCloudModel(modelId)
+      ? PSIONIC_DEEPSEEK_TEXT_ONLY_TOOLTIP
+      : isPsionicQwen4Model(modelId) || isAgentQModel(modelId)
     ? QWEN4_VISION_REQUIRED_TOOLTIP
     : isPsionicErgoLocalModel(modelId)
       ? ERGO_LOCAL_MODEL_TEXT_ONLY_TOOLTIP
@@ -223,6 +239,7 @@ export const formatAppModelDisplayName = (rawModel: string | undefined): string 
   if (clean.length === 0) return undefined
   if (isAgentQModel(clean)) return "Agent Q"
   if (isConfidentialCloudModel(clean)) return "Psionic Qwen 4 Abliterated"
+  if (isPsionicDeepseekCloudModel(clean)) return "Psionic DeepSeek V4.1 Flash"
   if (isSubqModel(clean)) return "SubQ Savant"
   if (isFireworksModel(clean)) {
     const lowerFw = clean.toLowerCase()
@@ -305,7 +322,9 @@ export const formatAppMessageMetricsText = (msg: AppMessage): string | undefined
   const providerLabel =
     rawModel && isConfidentialCloudModel(rawModel)
       ? "Confidential Cloud"
-      : rawModel && isSubqModel(rawModel)
+      : rawModel && isPsionicDeepseekCloudModel(rawModel)
+        ? "Cloud TPU"
+        : rawModel && isSubqModel(rawModel)
       ? "SubQ"
       : rawModel && isFireworksModel(rawModel)
         ? "Fireworks"
@@ -893,6 +912,36 @@ export const buildAppModelPickerOptions = (model: AppModel): Array<ModelPickerOp
         supportsTools: true,
         supportsReasoning: true,
         searchTokens: ["ergo", "amazon", "1.1t", "psionic", "dspark", "moe", "a100", "tpu"]
+      }
+    }
+
+    if (isPsionicDeepseekCloudModel(m.id)) {
+      return {
+        id: m.id,
+        name: m.name || "Psionic DeepSeek V4.1 Flash",
+        providerId: "openagents",
+        providerName: "Cloud TPU",
+        contextLimit: m.contextLimit ?? 131_072,
+        outputLimit: m.outputLimit ?? 16_384,
+        local: false,
+        ready: true,
+        supported: true,
+        statusBadge: "Cloud TPU",
+        statusTone: "success",
+        detailNote: "Plane 2 Cloud TPU · DSpark",
+        supportsImages: false,
+        supportsTools: true,
+        supportsReasoning: true,
+        searchTokens: [
+          "deepseek",
+          "v4.1",
+          "v41",
+          "flash",
+          "psionic",
+          "tpu",
+          "cloud",
+          "dspark"
+        ]
       }
     }
 

@@ -16,6 +16,7 @@ import {
 } from "@openagentsinc/shared/status.ts"
 import {
   computeReadyHostedModelIds,
+  PSIONIC_DEEPSEEK_V41_TPU_MODEL,
   PSIONIC_INKLING_2_MINI_MODEL,
   PSIONIC_QWEN4_TEE_MODEL,
   PSIONIC_QWEN4_TPU_MODEL,
@@ -429,6 +430,54 @@ describe("StatusTelemetryService & 3D StatusVizScene (#14690)", () => {
     expect(resolveReadyHostedModels(allThreeIds).map((m) => m.id)).toEqual([
       PSIONIC_QWEN4_TEE_MODEL,
       PSIONIC_QWEN4_TPU_MODEL,
+      PSIONIC_INKLING_2_MINI_MODEL
+    ])
+
+    const withDeepseekSnap: StatusSnapshot = {
+      ...withInklingSnap,
+      devices: [
+        ...withInklingSnap.devices,
+        sanitizeStatusNodeForPublic({
+          plane: 2,
+          ordinal: 2,
+          archetype: "cloud",
+          hardwareClass: "TPU v5p-8",
+          rawRegion: "us-east",
+          privacyTier: "bare-metal",
+          atLevel: 1,
+          modelFamily: "deepseek_v41",
+          warmLoraCount: 0,
+          online: true,
+          healthy: true,
+          activeSlots: 1,
+          maxSlots: 4,
+          queueDepth: 0,
+          totalTps: 120,
+          prefillTps: 60,
+          decodeTps: 60,
+          p95TtftMs: 140,
+          p99ItlMs: 16,
+          gpuUtilPct: null,
+          memFreePct: 52,
+          diskFreeGb: null,
+          waking: false,
+          draining: false,
+          strikes: 0,
+          lastHeartbeatMs: fullSnap.generatedAtMs - 1_000
+        })
+      ]
+    }
+    const allFourIds = computeReadyHostedModelIds(withDeepseekSnap)
+    expect(allFourIds).toEqual([
+      PSIONIC_QWEN4_TEE_MODEL,
+      PSIONIC_QWEN4_TPU_MODEL,
+      PSIONIC_DEEPSEEK_V41_TPU_MODEL,
+      PSIONIC_INKLING_2_MINI_MODEL
+    ])
+    expect(resolveReadyHostedModels(allFourIds).map((m) => m.id)).toEqual([
+      PSIONIC_QWEN4_TEE_MODEL,
+      PSIONIC_QWEN4_TPU_MODEL,
+      PSIONIC_DEEPSEEK_V41_TPU_MODEL,
       PSIONIC_INKLING_2_MINI_MODEL
     ])
 

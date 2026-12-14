@@ -100,6 +100,10 @@ export const TCO_HARDWARE_SKU_RATES_MICROS_PER_HR: Readonly<
   "rtx-pro-6000-96gb-sev": { label: "Confidential RTX PRO 6000 Blackwell 96GB (g4-standard-48 Flex SEV+CC)", plane: "PLANE_1_CLOUD_TEE", hourlyUsdMicros: 2_550_000, tee: true, defaultMaxSlots: 32 },
   "tpu-v5litepod-8": { label: "Cloud TPU v5litepod-8 (oa-serve-us, TP=8, 128GiB HBM)", plane: "PLANE_2_CLOUD_TPU", hourlyUsdMicros: 11_330_000, tee: false, defaultMaxSlots: 128 },
   "tpu-v6e-8": { label: "Cloud TPU v6e-8 Trillium (oa-serve-asia, TP=8, 256GiB HBM)", plane: "PLANE_2_CLOUD_TPU", hourlyUsdMicros: 25_920_000, tee: false, defaultMaxSlots: 128 },
+  "tpu-v5p-8": { label: "Cloud TPU v5p-8 (oa-serve-deepseek, TP=4/EP=4, 380GiB HBM2e)", plane: "PLANE_2_CLOUD_TPU", hourlyUsdMicros: 16_800_000, tee: false, defaultMaxSlots: 16 },
+  "tpu-v6e-16": { label: "Cloud TPU v6e-16 Trillium (oa-serve-deepseek, TP=8/EP=16, 512GiB HBM)", plane: "PLANE_2_CLOUD_TPU", hourlyUsdMicros: 25_920_000, tee: false, defaultMaxSlots: 32 },
+  "tpu-v5litepod-64": { label: "Cloud TPU v5litepod-64 (oa-serve-deepseek, TP=4/EP=64, 1024GiB HBM)", plane: "PLANE_2_CLOUD_TPU", hourlyUsdMicros: 23_040_000, tee: false, defaultMaxSlots: 64 },
+  "tpu-v7x-4": { label: "Cloud TPU v7x-4 Ironwood (oa-serve-deepseek, TP=8/EP=8, 768GiB HBM3E)", plane: "PLANE_2_CLOUD_TPU", hourlyUsdMicros: 18_000_000, tee: false, defaultMaxSlots: 16 },
   "pylon-swarm-node": { label: "Verified Pylon Swarm Node ($0.00/hr idle floor, marginal per-token payout)", plane: "PLANE_3_PYLON_SWARM", hourlyUsdMicros: 0, tee: false, defaultMaxSlots: 8 }
 }
 

@@ -42,6 +42,7 @@ export const STATUS_SURFACE_LABELS: Readonly<Record<StatusSurface, string>> = {
 
 export const STATUS_MODEL_FAMILIES = [
   "qwen4",
+  "deepseek_v41",
   "inkling2_mini",
   "inkling2_mini_base",
   "routed_external"
@@ -51,6 +52,7 @@ export type StatusModelFamily = typeof StatusModelFamilySchema.Type
 
 export const STATUS_MODEL_LABELS: Readonly<Record<StatusModelFamily, string>> = {
   qwen4: "Qwen 4",
+  deepseek_v41: "DeepSeek V4.1 Flash",
   inkling2_mini: "Inkling 2 Mini",
   inkling2_mini_base: "Inkling 2 Mini Base",
   routed_external: "Routed Frontier"

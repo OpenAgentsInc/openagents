@@ -12,6 +12,7 @@ import { BehavioralSurgeryMarketplaceService } from "../BehavioralSurgeryMarketp
 import { CreditLedgerService } from "../CreditLedgerService.ts"
 import { DesktopHostHub } from "../DesktopHostHub.ts"
 import { MeshService } from "../MeshService.ts"
+import { StatusTelemetryService, StatusTelemetryServiceLive } from "../StatusTelemetryService.ts"
 import { SwarmXpRewardsService } from "../SwarmXpRewardsService.ts"
 import { makeInferenceRoutes } from "../routes/inferenceRoutes.ts"
 import {
@@ -1222,6 +1223,112 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
     expect(qwenPlan.candidates.map((c) => c.backend.id)).toEqual(["oa-conf-h100-us-1"])
   })
 
+  it("routes deepseek_v41 strictly to Plane 2 Cloud TPU and fails closed on --zdr, @tier:tee, and @private", () => {
+    const backends = buildFleetBackendsFromEnv({
+      OA_CONFIDENTIAL_QWEN4_URL: "http://127.0.0.1:8091",
+      OA_CONFIDENTIAL_QWEN4_TOKEN: "tok-conf",
+      OA_TPU_US_URL: "http://127.0.0.1:8093",
+      OA_TPU_DEEPSEEK_URL: "http://127.0.0.1:8092",
+      OA_TPU_DEEPSEEK_TOKEN: "tok-ds41f",
+      OA_TPU_TOKEN: "tok-fallback"
+    })
+    const ds = backends.find((b) => b.modelFamily === "deepseek_v41")
+    expect(ds).toBeDefined()
+    expect(ds?.id).toBe("oa-serve-deepseek")
+    expect(ds?.tier).toBe("tpu_us")
+    expect(ds?.token).toBe("tok-ds41f")
+    expect(ds?.supportsCompletions).toBe(false)
+    expect(ds?.supportsVision).toBe(false)
+    expect(ds?.supportsDynamicLora).toBe(false)
+
+    // Fallback to OA_TPU_TOKEN when OA_TPU_DEEPSEEK_TOKEN is omitted
+    const fallbackBackends = buildFleetBackendsFromEnv({
+      OA_TPU_DEEPSEEK_URLS: "oa-serve-deepseek-v5p=http://127.0.0.1:8092@zone=us-east5-a@slots=8",
+      OA_TPU_TOKEN: "tok-shared-tpu"
+    })
+    expect(fallbackBackends[0]?.id).toBe("oa-serve-deepseek-v5p")
+    expect(fallbackBackends[0]?.token).toBe("tok-shared-tpu")
+    expect(fallbackBackends[0]?.maxSlots).toBe(8)
+    expect(fallbackBackends[0]?.modelFamily).toBe("deepseek_v41")
+
+    const parsedHealth = parsePsionicHealthPayload(
+      200,
+      JSON.stringify({
+        ok: true,
+        ready: true,
+        model_family: "deepseek_v41",
+        supports_completions: false,
+        supports_vision: false,
+        supports_dynamic_lora: false,
+        active_slots: 1,
+        max_slots: 4,
+        queue_depth: 0
+      })
+    )
+    expect(parsedHealth.healthy).toBe(true)
+    expect(parsedHealth.modelFamily).toBe("deepseek_v41")
+    expect(parsedHealth.supportsCompletions).toBe(false)
+
+    const router = new OaFleetRouter({ backends })
+    for (const b of backends) {
+      router.applyHealthSnapshot(b.id, { healthy: true, activeSlots: 0, maxSlots: b.maxSlots })
+    }
+
+    // Standard Plane 2 routing succeeds and isolates from Qwen4 TPU/TEE nodes
+    const okPlan = router.selectRoutePlan({
+      requireTee: false,
+      requireZdr: false,
+      effectiveMinTier: "private",
+      estimatedPromptTokens: 2_048,
+      affinityKey: "ds41f-turn-1",
+      modelFamily: "deepseek_v41"
+    })
+    expect(okPlan.ok).toBe(true)
+    expect(okPlan.candidates).toHaveLength(1)
+    expect(okPlan.candidates[0]?.plane).toBe(2)
+    expect(okPlan.candidates[0]?.backend.id).toBe("oa-serve-deepseek")
+
+    // --zdr MUST fail closed (422 min_tier_unsatisfied), NEVER route to Plane 2
+    const zdrPlan = router.selectRoutePlan({
+      requireTee: false,
+      requireZdr: true,
+      effectiveMinTier: "private",
+      estimatedPromptTokens: 1_024,
+      affinityKey: "ds41f-zdr",
+      modelFamily: "deepseek_v41"
+    })
+    expect(zdrPlan.ok).toBe(false)
+    expect(zdrPlan.errorStatus).toBe(422)
+    expect(zdrPlan.errorCode).toBe("min_tier_unsatisfied")
+
+    // @tier:tee MUST fail closed (422 min_tier_unsatisfied), NEVER route to Plane 2
+    const teePlan = router.selectRoutePlan({
+      requireTee: true,
+      requireZdr: false,
+      effectiveMinTier: "tee",
+      estimatedPromptTokens: 1_024,
+      affinityKey: "ds41f-tee",
+      modelFamily: "deepseek_v41"
+    })
+    expect(teePlan.ok).toBe(false)
+    expect(teePlan.errorStatus).toBe(422)
+    expect(teePlan.errorCode).toBe("min_tier_unsatisfied")
+
+    // @private MUST fail closed (404 private_host_unavailable), NEVER route to Plane 2
+    const privPlan = router.selectRoutePlan({
+      isPrivate: true,
+      requireTee: false,
+      requireZdr: false,
+      effectiveMinTier: "private",
+      estimatedPromptTokens: 1_024,
+      affinityKey: "ds41f-priv",
+      modelFamily: "deepseek_v41"
+    })
+    expect(privPlan.ok).toBe(false)
+    expect(privPlan.errorStatus).toBe(404)
+    expect(privPlan.errorCode).toBe("private_host_unavailable")
+  })
+
   it("enforces Mode S2 physics-gated splits (<15ms P0, <80ms batch, >=70B, uniform AtLevel) and refuses 150ms WAN dense_split fail-closed (OO-11)", () => {
     const makeStagePeer = (
       id: string,
@@ -1644,5 +1751,188 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
       }
     },
     20_000
+  )
+
+  it.runIf(Boolean(process.env["OA_LIVE_TPU_DEEPSEEK_URL"]))(
+    "streams live psionic-deepseek-v41 with OpenAI tools through oa-fleet-router Plane 2, refuses --zdr/@tier:tee/@private, and reports live /status telemetry",
+    async () => {
+      const liveUrl = (process.env["OA_LIVE_TPU_DEEPSEEK_URL"] ?? "").trim()
+      const liveToken = (process.env["OA_LIVE_TPU_DEEPSEEK_TOKEN"] ?? "").trim()
+      const prevUrl = process.env["OA_TPU_DEEPSEEK_URL"]
+      const prevTok = process.env["OA_TPU_DEEPSEEK_TOKEN"]
+      const prevUp = process.env["OA_STATUS_UPSTREAM_URL"]
+      process.env["OA_TPU_DEEPSEEK_URL"] = liveUrl
+      process.env["OA_TPU_DEEPSEEK_TOKEN"] = liveToken
+      process.env["OA_STATUS_UPSTREAM_URL"] = "off"
+
+      const env: Record<string, string | undefined> = {
+        OA_TPU_DEEPSEEK_URL: liveUrl,
+        OA_TPU_DEEPSEEK_TOKEN: liveToken,
+        OA_STATUS_UPSTREAM_URL: "off",
+        OA_PSIONIC_SALT_SECRET: "live-ds41f-e2e-salt-secret-2026"
+      }
+      const backends = buildFleetBackendsFromEnv(env)
+      const fleetRouter = new OaFleetRouter({ backends })
+      const pooled = createPooledUpstreamClient()
+      const creditLedger = CreditLedgerService.makeMemory({ enforceBalance: true })
+      const swarmXp = SwarmXpRewardsService.make(creditLedger)
+      const desktopHostHub = DesktopHostHub.makeMemory()
+      const surgeryLayer = BehavioralSurgeryMarketplaceService.layerFromEnv.pipe(
+        Layer.provideMerge(ActionInvokeService.layerMemory)
+      )
+      const meshService = await Effect.runPromise(
+        Effect.gen(function*() {
+          const surgeryMarketplace = yield* BehavioralSurgeryMarketplaceService
+          return yield* MeshService.makeEffect({
+            creditLedger,
+            swarmXp,
+            desktopHostHub,
+            surgeryMarketplace
+          })
+        }).pipe(Effect.provide(surgeryLayer))
+      )
+      const authLayer = Layer.succeed(
+        Auth,
+        Auth.make({
+          mode: "required",
+          sessionSecret: SECRET,
+          apiTokens: new Map(),
+          defaultDevAccount: "dev_local",
+          meshApiKeyVerifier: meshService.asApiKeyVerifier()
+        })
+      )
+      const sharedDeps = Layer.mergeAll(
+        authLayer,
+        Layer.succeed(MeshService, meshService),
+        Layer.succeed(CreditLedgerService, creditLedger),
+        Layer.succeed(DesktopHostHub, desktopHostHub)
+      )
+      const routerLayer = Layer.mergeAll(
+        makeInferenceRoutes({ env, pooledClient: pooled, fleetRouter }),
+        HttpServer.layerServices
+      ).pipe(Layer.provide(sharedDeps))
+      const { handler, dispose } = HttpRouter.toWebHandler(routerLayer)
+
+      try {
+        await Effect.runPromise(
+          creditLedger.grantCredits!({
+            accountId: "wos_ds41f_e2e",
+            grantId: "grant_ds41f_e2e",
+            amountMicros: 25_000_000,
+            expiresAtMs: Date.now() + 86_400_000,
+            reason: "live_tpu_e2e"
+          })
+        )
+        const bearer = makeWorkOsBearer("wos_ds41f_e2e")
+
+        // 1. Streaming POST /api/v1/chat/completions with OpenAI tools -> Plane 2 TPU
+        const streamRes = await handler(
+          new Request("https://openagents.test/api/v1/chat/completions", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: bearer },
+            body: JSON.stringify({
+              model: "psionic-deepseek-v41",
+              stream: true,
+              temperature: 0.0,
+              max_tokens: 160,
+              reasoning_effort: "none",
+              tools: [
+                {
+                  type: "function",
+                  function: {
+                    name: "get_weather",
+                    description: "Get weather for a city",
+                    parameters: {
+                      type: "object",
+                      properties: { city: { type: "string" } },
+                      required: ["city"]
+                    }
+                  }
+                }
+              ],
+              messages: [{ role: "user", content: "Call get_weather for Austin, Texas right now." }]
+            })
+          })
+        )
+        const xBackend = streamRes.headers.get("x-oa-backend") ?? ""
+        const xTiming = streamRes.headers.get("x-oa-timing") ?? ""
+        const sseText = await streamRes.text()
+        expect(streamRes.status).toBe(200)
+        expect(xBackend).toContain("oa-serve-deepseek")
+        expect(xTiming).toContain("plane=2")
+        expect(sseText).toContain("data: [DONE]")
+        expect(sseText).toContain("get_weather")
+        expect(sseText).not.toContain("｜DSML｜")
+        expect(sseText).not.toContain("<think>")
+        // eslint-disable-next-line no-console
+        console.info(`[live-gateway-e2e] PASS SSE: X-OA-Backend=${xBackend} X-OA-Timing=${xTiming}`)
+
+        // 2. Plane 2 non-TEE isolation refusals (--zdr, @tier:tee, @private)
+        const zdrRes = await handler(
+          new Request("https://openagents.test/api/v1/chat/completions", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: bearer },
+            body: JSON.stringify({
+              model: "psionic-deepseek-v41",
+              zdr: true,
+              messages: [{ role: "user", content: "hi" }]
+            })
+          })
+        )
+        const zdrBody = await zdrRes.text()
+        expect(zdrRes.status).toBe(503)
+        expect(zdrBody).toContain("zdr_unavailable")
+
+        const teeRes = await handler(
+          new Request("https://openagents.test/api/v1/chat/completions", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: bearer },
+            body: JSON.stringify({
+              model: "psionic-deepseek-v41@tier:tee",
+              messages: [{ role: "user", content: "hi" }]
+            })
+          })
+        )
+        expect(teeRes.status).toBe(422)
+
+        const privRes = await handler(
+          new Request("https://openagents.test/api/v1/chat/completions", {
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: bearer },
+            body: JSON.stringify({
+              model: "psionic-deepseek-v41@private",
+              messages: [{ role: "user", content: "hi" }]
+            })
+          })
+        )
+        expect(privRes.status).toBe(404)
+
+        // 3. /status live telemetry snapshot
+        const snap = await Effect.runPromise(
+          Effect.gen(function*() {
+            const svc = yield* StatusTelemetryService
+            return yield* svc.getSnapshot({ window: "live", viewerAccountId: "wos_ds41f_e2e" })
+          }).pipe(Effect.provide(StatusTelemetryServiceLive.pipe(Layer.provide(sharedDeps))))
+        )
+        const dsDev = snap.devices.find((d) => d.modelFamily === "deepseek_v41" && d.plane === 2)
+        expect(dsDev).toBeDefined()
+        expect(dsDev?.online).toBe(true)
+        expect(dsDev?.hardwareClass).toContain("TPU")
+        // eslint-disable-next-line no-console
+        console.info(
+          `[live-gateway-e2e] PASS /status: nodeId=${dsDev?.nodeId} plane=${dsDev?.plane} hw=${dsDev?.hardwareClass} family=${dsDev?.modelFamily} online=${dsDev?.online} slots=${dsDev?.activeSlots}/${dsDev?.maxSlots}`
+        )
+      } finally {
+        if (prevUrl === undefined) delete process.env["OA_TPU_DEEPSEEK_URL"]
+        else process.env["OA_TPU_DEEPSEEK_URL"] = prevUrl
+        if (prevTok === undefined) delete process.env["OA_TPU_DEEPSEEK_TOKEN"]
+        else process.env["OA_TPU_DEEPSEEK_TOKEN"] = prevTok
+        if (prevUp === undefined) delete process.env["OA_STATUS_UPSTREAM_URL"]
+        else process.env["OA_STATUS_UPSTREAM_URL"] = prevUp
+        await dispose()
+        await pooled.close()
+      }
+    },
+    120_000
   )
 })

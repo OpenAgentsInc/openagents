@@ -318,6 +318,60 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
       "Right-sized 4-chip Trillium v6e-4 (128 GiB HBM) INT8 MoE Qwen4-35B-A3B serving $/1M benchmark (us-east5-b)",
     triggerMode: "queue_only"
   },
+  {
+    id: "tpu-v5p8-ue5a-deepseek",
+    displayName: "Cloud TPU v5p-8 DeepSeek-V4.1 Flash (us-east5-a, 380 GiB HBM)",
+    zone: "us-east5-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v5p-8",
+    tpuAcceleratorType: "v5p-8",
+    tpuRuntimeVersion: "v2-alpha-tpuv5",
+    acceleratorSummary: "4x TPU v5p chips (8 cores, 380 GiB HBM2e, 448 GiB DDR5, TP=4/EP=4)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 16.8,
+    estMaxCostUsd: 33.6,
+    rsiLoopId: "P2-deepseek-serve",
+    rsiObjective:
+      "Single-host Cloud TPU v5p-8 zero-Python Psionic DeepSeek-V4.1-Flash-1017 serving with DSpark speculative decoding",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e16-uc1a-deepseek",
+    displayName: "Cloud TPU Trillium v6e-16 DeepSeek-V4.1 Flash (us-central1-a, 512 GiB HBM)",
+    zone: "us-central1-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v6e-16",
+    tpuAcceleratorType: "v6e-16",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "16x Trillium v6e chips (4 hosts, 512 GiB HBM, TP=8/EP=16, co-located with GCS)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 25.92,
+    estMaxCostUsd: 51.84,
+    rsiLoopId: "P2-deepseek-serve",
+    rsiObjective:
+      "Multi-host Trillium v6e-16 zero-Python Psionic DeepSeek-V4.1-Flash-1017 serving with sharded host-RAM Engram & DSpark",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v5litepod64-uc1a-deepseek",
+    displayName: "Cloud TPU v5litepod-64 DeepSeek-V4.1 Flash (us-central1-a, 1024 GiB HBM)",
+    zone: "us-central1-a",
+    resourceKind: "tpu_queued_resource",
+    machineType: "v5litepod-64",
+    tpuAcceleratorType: "v5litepod-64",
+    tpuRuntimeVersion: "v2-alpha-tpuv5-lite",
+    acceleratorSummary: "64x v5e chips (16 hosts, 1024 GiB HBM, TP=4/EP=64)",
+    maxRunSeconds: 7_200,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 23.04,
+    estMaxCostUsd: 46.08,
+    rsiLoopId: "P2-deepseek-serve",
+    rsiObjective:
+      "16-host Cloud TPU v5litepod-64 zero-Python Psionic DeepSeek-V4.1-Flash-1017 serving with sharded Engram & high-concurrency DEP",
+    triggerMode: "queue_only"
+  },
 
   // ---- 3. GPU Profiles (RTX PRO 6000 Blackwell & H100) ----
   {

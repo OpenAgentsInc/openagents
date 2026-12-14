@@ -552,6 +552,34 @@ export const SILICON_ROOFLINE_SPECS = {
     min_decode_bw_pct: 60.0,
     pp4096_floor_tps: 22000,
   },
+  "tpu-v5p-8": {
+    arch: "tpu",
+    cc_dram_bw_gbps: 11060,
+    active_bytes_per_token: 16.0e9,
+    min_decode_bw_pct: 50.0,
+    pp4096_floor_tps: 16000,
+  },
+  "tpu-v6e-16": {
+    arch: "tpu",
+    cc_dram_bw_gbps: 25600,
+    active_bytes_per_token: 16.0e9,
+    min_decode_bw_pct: 50.0,
+    pp4096_floor_tps: 24000,
+  },
+  "tpu-v5litepod-64": {
+    arch: "tpu",
+    cc_dram_bw_gbps: 52416,
+    active_bytes_per_token: 16.0e9,
+    min_decode_bw_pct: 40.0,
+    pp4096_floor_tps: 28000,
+  },
+  "tpu-v7x-4": {
+    arch: "tpu",
+    cc_dram_bw_gbps: 29480,
+    active_bytes_per_token: 16.0e9,
+    min_decode_bw_pct: 50.0,
+    pp4096_floor_tps: 32000,
+  },
   tpu: {
     arch: "tpu",
     cc_dram_bw_gbps: 3272,
@@ -573,6 +601,16 @@ export function resolveRooflineSpec(hardwareSku = "h100-sxm-80gb-cc") {
   if (SILICON_ROOFLINE_SPECS[key]) return SILICON_ROOFLINE_SPECS[key];
   if (key.includes("pro-6000") || key.includes("pro6000") || key.includes("g4")) {
     return SILICON_ROOFLINE_SPECS["rtx-pro-6000-96gb-sev"];
+  }
+  if (key.includes("v7x") || key.includes("tpu7x") || key.includes("ironwood")) {
+    return SILICON_ROOFLINE_SPECS["tpu-v7x-4"];
+  }
+  if (key.includes("v5p")) return SILICON_ROOFLINE_SPECS["tpu-v5p-8"];
+  if (key.includes("v6e-16") || key.includes("v6e16")) {
+    return SILICON_ROOFLINE_SPECS["tpu-v6e-16"];
+  }
+  if (key.includes("v5litepod-64") || key.includes("v5e-64")) {
+    return SILICON_ROOFLINE_SPECS["tpu-v5litepod-64"];
   }
   if (key.includes("v6e")) return SILICON_ROOFLINE_SPECS["tpu-v6e-8"];
   if (key.includes("tpu") || key.includes("v5")) return SILICON_ROOFLINE_SPECS["tpu-v5litepod-8"];

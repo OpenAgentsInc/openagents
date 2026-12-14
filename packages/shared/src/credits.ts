@@ -375,6 +375,11 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     inputPerMillion: 500_000,
     outputPerMillion: 2_000_000,
     cachedInputPerMillion: 125_000
+  },
+  "psionic-deepseek-v41": {
+    inputPerMillion: 400_000,
+    outputPerMillion: 1_600_000,
+    cachedInputPerMillion: 100_000
   }
 }
 

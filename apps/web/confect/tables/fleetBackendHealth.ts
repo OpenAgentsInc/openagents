@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 export const FleetBackendModelFamilySchema = Schema.Literals([
   "qwen4",
+  "deepseek_v41",
   "inkling2_mini",
   "inkling2_mini_base",
 ]);

@@ -37,6 +37,30 @@ export const HARDWARE_SKUS = {
     tee: false,
     vram_gib: 256,
   },
+  "tpu-v5p-8": {
+    label: "Cloud TPU v5p-8 (oa-serve-deepseek, TP=4/EP=4, 380GiB HBM2e)",
+    hourly_usd: 16.8,
+    tee: false,
+    vram_gib: 380,
+  },
+  "tpu-v6e-16": {
+    label: "Cloud TPU v6e-16 Trillium (oa-serve-deepseek, TP=8/EP=16, 512GiB HBM)",
+    hourly_usd: 25.92,
+    tee: false,
+    vram_gib: 512,
+  },
+  "tpu-v5litepod-64": {
+    label: "Cloud TPU v5litepod-64 (oa-serve-deepseek, TP=4/EP=64, 1024GiB HBM)",
+    hourly_usd: 23.04,
+    tee: false,
+    vram_gib: 1024,
+  },
+  "tpu-v7x-4": {
+    label: "Cloud TPU v7x-4 Ironwood (oa-serve-deepseek, TP=8/EP=8, 768GiB HBM3E)",
+    hourly_usd: 18.0,
+    tee: false,
+    vram_gib: 768,
+  },
   "l4-24gb": {
     label: "NVIDIA L4 24GB (g2-standard-8 Voice/Embeddings)",
     hourly_usd: 0.7,

@@ -196,6 +196,13 @@ const probeBackendMetricsEffect = (
   })
 
 const estimateBackendTotalVramBytes = (backend: FleetBackendConfig): number | null => {
+  if (backend.modelFamily === "deepseek_v41") {
+    const lower = backend.id.toLowerCase()
+    if (lower.includes("v5litepod-64") || lower.includes("v5e-64")) return 1024 * 1024 * 1024 * 1024
+    if (lower.includes("v7x") || lower.includes("ironwood")) return 768 * 1024 * 1024 * 1024
+    if (lower.includes("v6e-16") || lower.includes("v6e16")) return 512 * 1024 * 1024 * 1024
+    return 380 * 1024 * 1024 * 1024
+  }
   if (backend.tier === "tpu_asia") return 256 * 1024 * 1024 * 1024
   if (backend.tier === "tpu_us") return 128 * 1024 * 1024 * 1024
   if (backend.gpuProfile === "g4-sev") return 96 * 1024 * 1024 * 1024
@@ -331,7 +338,23 @@ const classifyBackendPlaneAndHardware = (
   readonly rawRegion: string
 } => {
   const lower = backendId.toLowerCase()
-  if (lower.includes("tpu") || lower.includes("v5") || lower.includes("v6")) {
+  if (lower.includes("deepseek")) {
+    const hardwareClass = lower.includes("v7x") || lower.includes("ironwood")
+      ? "TPU v7x-4 Ironwood"
+      : lower.includes("v6e")
+        ? "TPU v6e-16 Trillium"
+        : lower.includes("v5litepod") || lower.includes("v5e")
+          ? "TPU v5litepod-64"
+          : "TPU v5p-8"
+    return {
+      plane: 2,
+      hardwareClass,
+      privacyTier: "bare-metal",
+      defaultMaxSlots: 16,
+      rawRegion: "us-east"
+    }
+  }
+  if (lower.includes("tpu") || lower.includes("v5") || lower.includes("v6") || lower.includes("v7")) {
     const isAsia = lower.includes("asia") || lower.includes("v6")
     return {
       plane: 2,
@@ -360,7 +383,12 @@ const classifyBackendPlaneAndHardware = (
 }
 
 const mapRawModelFamily = (raw: string | undefined): StatusModelFamily | null => {
-  if (raw === "qwen4" || raw === "inkling2_mini" || raw === "inkling2_mini_base") {
+  if (
+    raw === "qwen4" ||
+    raw === "deepseek_v41" ||
+    raw === "inkling2_mini" ||
+    raw === "inkling2_mini_base"
+  ) {
     return raw
   }
   return null
@@ -993,6 +1021,7 @@ const aggregateBucketsIntoTelemetry = (
   }
   const modelTokens: Record<StatusModelFamily, number> = {
     qwen4: 0,
+    deepseek_v41: 0,
     inkling2_mini: 0,
     inkling2_mini_base: 0,
     routed_external: 0
@@ -1080,6 +1109,7 @@ const aggregateBucketsIntoTelemetry = (
 
   const modelTps: Record<StatusModelFamily, number> = {
     qwen4: Math.round(modelTokens.qwen4 / liveWindowSec),
+    deepseek_v41: Math.round(modelTokens.deepseek_v41 / liveWindowSec),
     inkling2_mini: Math.round(modelTokens.inkling2_mini / liveWindowSec),
     inkling2_mini_base: Math.round(modelTokens.inkling2_mini_base / liveWindowSec),
     routed_external: Math.round(modelTokens.routed_external / liveWindowSec)

@@ -201,6 +201,14 @@ const DEFAULT_PLATFORM_MODELS = [
     created_at: "2026-11-01T00:00:00Z",
     max_input_tokens: 262_144,
     max_output_tokens: 32_768
+  },
+  {
+    id: "psionic-deepseek-v41",
+    type: "model",
+    display_name: "Psionic DeepSeek V4.1 Flash (TPU Fleet)",
+    created_at: "2026-12-14T00:00:00Z",
+    max_input_tokens: 131_072,
+    max_output_tokens: 16_384
   }
 ] as const
 

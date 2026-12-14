@@ -57,7 +57,7 @@ export const MeshAnnouncePylonRequestSchema = Schema.Struct({
   loraSha256: Schema.optional(Schema.NullOr(Schema.String)),
   warmLoras: Schema.optional(Schema.Array(Schema.String)),
   modelFamily: Schema.optional(
-    Schema.Literals(["qwen4", "inkling2_mini", "inkling2_mini_base"])
+    Schema.Literals(["qwen4", "deepseek_v41", "inkling2_mini", "inkling2_mini_base"])
   ),
   supportsCompletions: Schema.optional(Schema.Boolean),
   supportsVision: Schema.optional(Schema.Boolean),
