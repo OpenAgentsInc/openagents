@@ -193,24 +193,28 @@
 
   .oa-composer-main {
     display: flex;
-    align-items: flex-end;
-    gap: 2px;
-    padding: 0 5px;
+    flex-direction: column;
+    padding: 0;
     border-radius: 0;
   }
 
-  .oa-composer-editor-wrap {
-    flex: 1 1 auto;
+  .oa-composer-body {
+    width: 100%;
     min-width: 0;
   }
 
-  /* 13/18 text with 14px above and below makes the 46px inner row. Eight
+  .oa-composer-editor-wrap {
+    width: 100%;
+    min-width: 0;
+  }
+
+  /* 13/18 text with full-width typing body above the controls footer. Eight
      lines is the most it grows to. */
   .oa-composer-textarea,
   .oa-pm-editor,
   .oa-pm-editor.ProseMirror {
-    min-height: 46px;
-    padding: 14px 6px;
+    min-height: 44px;
+    padding: 12px 16px 6px;
     font-family: var(--font-sans);
     font-size: var(--text-ui);
     line-height: 18px;
@@ -219,7 +223,7 @@
   }
   .oa-composer-textarea,
   .oa-composer-pm-host {
-    min-height: 46px;
+    min-height: 44px;
     max-height: 244px;
   }
   .oa-composer-textarea::placeholder,
@@ -227,17 +231,35 @@
     color: var(--oa-ink-muted);
   }
   .oa-composer-ghost-overlay {
-    padding: 14px 6px;
+    padding: 12px 16px 6px;
     font-size: var(--text-ui);
     line-height: 18px;
     color: var(--oa-ink-muted);
   }
-  /* When the attach button precedes the editor, its 36px hit target already
-     carries 10px of inner right slack plus the 2px flex gap; keep the distance
-     from the "+" glyph to the text equal to its distance from the left edge. */
-  :is(.oa-composer-attach, .oa-composer-attach-wrap) + .oa-composer-editor-wrap
-    :is(.oa-composer-textarea, .oa-pm-editor, .oa-pm-editor.ProseMirror, .oa-composer-ghost-overlay) {
-    padding-inline-start: 2px;
+
+  .oa-composer-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-width: 0;
+    padding: 2px 8px 6px;
+  }
+
+  .oa-composer-footer-left {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    flex: none;
+  }
+
+  .oa-composer-footer-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    flex: 1 1 auto;
+    min-width: 0;
   }
 
   .oa-composer-actions {
@@ -245,7 +267,7 @@
     flex: none;
     align-items: center;
     gap: 2px;
-    height: 46px;
+    height: 36px;
   }
 
   .oa-composer-mode-wrap {
@@ -253,7 +275,7 @@
     flex: none;
     align-items: center;
     height: 36px;
-    margin: 5px 4px 5px 0;
+    margin: 0 4px 0 0;
     padding: 0 8px 0 4px;
     border-right: 1px solid var(--oa-hairline);
   }
@@ -281,7 +303,7 @@
     justify-content: center;
     width: 36px;
     height: 36px;
-    margin: 5px 0;
+    margin: 0;
     padding: 0;
     border: 0;
     border-radius: var(--oa-radius-control);
@@ -353,7 +375,7 @@
     align-items: center;
     flex: none;
     height: 36px;
-    margin: 5px 4px 5px 0;
+    margin: 0 2px 0 0;
   }
   .oa-composer-model-btn,
   .oa-composer-tools-btn {
@@ -1312,7 +1334,7 @@
     .oa-composer-textarea,
     .oa-pm-editor,
     .oa-pm-editor.ProseMirror {
-      padding: 12px 6px;
+      padding: 12px 14px 6px;
       font-size: 16px;
       line-height: 22px;
     }
@@ -1321,19 +1343,21 @@
       max-height: 200px;
     }
     .oa-composer-ghost-overlay {
-      padding: 12px 6px;
+      padding: 12px 14px 6px;
       font-size: 16px;
       line-height: 22px;
     }
-    :is(.oa-composer-attach, .oa-composer-attach-wrap) + .oa-composer-editor-wrap
-      :is(.oa-composer-textarea, .oa-pm-editor, .oa-pm-editor.ProseMirror, .oa-composer-ghost-overlay) {
-      padding-inline-start: 2px;
+    .oa-composer-footer {
+      padding: 2px 6px 6px;
+    }
+    .oa-composer-actions {
+      height: 44px;
     }
     .oa-composer-attach,
     .oa-composer-voice {
       width: 44px;
       height: 44px;
-      margin: 1px 0;
+      margin: 0;
     }
     .oa-composer-send-btn::after {
       inset: -9px;

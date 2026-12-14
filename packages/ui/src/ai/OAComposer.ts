@@ -2145,75 +2145,95 @@ export const OAComposer = Html.component({
                 })
               : null,
 
-            // Strictly 4 controls: + attach, text input, waveform voice, ↑/■ send/stop.
+            // Two-row stacked layout: full-width editor body on top, controls footer line below.
             h.div
               .key("composer-main")
               .class("oa-composer-main")
               .attrs({ "data-chat-composer-main-surface": "true" })
               .children(
-                renderComposerAttach(h, controls),
                 h.div
-                  .key("composer-editor-wrap")
-                  .class("oa-composer-editor-wrap")
-                  .attrs({
-                    "data-text-notch": props.compactNotch ? "true" : undefined
-                  })
+                  .key("composer-body")
+                  .class("oa-composer-body")
+                  .attrs({ "data-chat-composer-body": "true" })
                   .children(
-                    activeSuggestion !== null
-                      ? h.div
-                          .key("composer-ghost-overlay")
-                          .class("oa-composer-ghost-overlay text-tertiary")
-                          .attrs({
-                            "aria-hidden": "true",
-                            "data-prompt-suggestion-ghost": "true",
-                            "data-testid": "oa-prompt-suggestion-ghost",
-                            "data-suggestion-index": String(activeSuggestionIndex),
-                            "data-suggestion-count": String(rawSuggestions.length)
-                          })
-                          .children(activeSuggestion)
-                      : null,
-                    editorEngine === "textarea"
-                      ? renderTextareaEditor(h, {
-                          prompt: model.prompt,
-                          computedRows,
-                          placeholder,
-                          ariaLabel: props.ariaLabel ?? "Prompt input",
-                          testId: handleKey,
-                          autoFocus: Boolean(props.autoFocus),
-                          readOnly: submitting,
-                          onInput: (value) => OAComposerMessage.UpdatedPrompt({ value }),
-                          onKeyDown: handleSharedKeyDown,
-                          onPortEvent: handlePortEvent
-                        })
-                      : renderProseMirrorEditor(h, {
-                          prompt: model.prompt,
-                          promptSyncVersion: model.promptSyncVersion,
-                          placeholder,
-                          ariaLabel: props.ariaLabel ?? "Prompt input",
-                          testId: handleKey,
-                          autoFocus: Boolean(props.autoFocus),
-                          readOnly: submitting,
-                          running,
-                          dispatchMode,
-                          isEditingQueued,
-                          mentionPopoverOpen: showMentionPopover,
-                          hasPromptHistory: (props.promptHistory?.length ?? 0) > 0,
-                          historyActive: model.historyPosition !== null,
-                          activeGhostSuggestion: activeSuggestion,
-                          ghostSuggestionCount: rawSuggestions.length,
-                          isDictating,
-                          voicePartial,
-                          onFallbackInput: (value) =>
-                            OAComposerMessage.UpdatedPrompt({ value }),
-                          onFallbackKeyDown: handleSharedKeyDown,
-                          onPortEvent: handlePortEvent
-                        })
+                    h.div
+                      .key("composer-editor-wrap")
+                      .class("oa-composer-editor-wrap")
+                      .attrs({
+                        "data-text-notch": props.compactNotch ? "true" : undefined
+                      })
+                      .children(
+                        activeSuggestion !== null
+                          ? h.div
+                              .key("composer-ghost-overlay")
+                              .class("oa-composer-ghost-overlay text-tertiary")
+                              .attrs({
+                                "aria-hidden": "true",
+                                "data-prompt-suggestion-ghost": "true",
+                                "data-testid": "oa-prompt-suggestion-ghost",
+                                "data-suggestion-index": String(activeSuggestionIndex),
+                                "data-suggestion-count": String(rawSuggestions.length)
+                              })
+                              .children(activeSuggestion)
+                          : null,
+                        editorEngine === "textarea"
+                          ? renderTextareaEditor(h, {
+                              prompt: model.prompt,
+                              computedRows,
+                              placeholder,
+                              ariaLabel: props.ariaLabel ?? "Prompt input",
+                              testId: handleKey,
+                              autoFocus: Boolean(props.autoFocus),
+                              readOnly: submitting,
+                              onInput: (value) => OAComposerMessage.UpdatedPrompt({ value }),
+                              onKeyDown: handleSharedKeyDown,
+                              onPortEvent: handlePortEvent
+                            })
+                          : renderProseMirrorEditor(h, {
+                              prompt: model.prompt,
+                              promptSyncVersion: model.promptSyncVersion,
+                              placeholder,
+                              ariaLabel: props.ariaLabel ?? "Prompt input",
+                              testId: handleKey,
+                              autoFocus: Boolean(props.autoFocus),
+                              readOnly: submitting,
+                              running,
+                              dispatchMode,
+                              isEditingQueued,
+                              mentionPopoverOpen: showMentionPopover,
+                              hasPromptHistory: (props.promptHistory?.length ?? 0) > 0,
+                              historyActive: model.historyPosition !== null,
+                              activeGhostSuggestion: activeSuggestion,
+                              ghostSuggestionCount: rawSuggestions.length,
+                              isDictating,
+                              voicePartial,
+                              onFallbackInput: (value) =>
+                                OAComposerMessage.UpdatedPrompt({ value }),
+                              onFallbackKeyDown: handleSharedKeyDown,
+                              onPortEvent: handlePortEvent
+                            })
+                      )
                   ),
-                renderComposerToolsPicker(h, controls),
-                renderComposerModelPicker(h, controls),
-                renderComposerModeSwitcher(h, controls),
-                renderComposerVoiceButton(h, controls),
-                renderComposerActions(h, controls)
+                h.div
+                  .key("composer-footer")
+                  .class("oa-composer-footer")
+                  .attrs({ "data-chat-composer-footer": "true" })
+                  .children(
+                    h.div
+                      .key("composer-footer-left")
+                      .class("oa-composer-footer-left")
+                      .children(renderComposerAttach(h, controls)),
+                    h.div
+                      .key("composer-footer-right")
+                      .class("oa-composer-footer-right")
+                      .children(
+                        renderComposerToolsPicker(h, controls),
+                        renderComposerModelPicker(h, controls),
+                        renderComposerModeSwitcher(h, controls),
+                        renderComposerVoiceButton(h, controls),
+                        renderComposerActions(h, controls)
+                      )
+                  )
               )
           )
       )
