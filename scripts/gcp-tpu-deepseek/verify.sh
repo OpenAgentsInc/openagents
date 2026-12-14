@@ -220,7 +220,10 @@ async function runStreamChat(url, body, headers) {
   const modelsJson = await modelsRes.json();
   const ids = (modelsJson.data || []).map((m) => m.id);
   assert(ids.includes("psionic-deepseek-v41"), `/v1/models missing psionic-deepseek-v41: ${JSON.stringify(ids)}`);
-  assert(ids.includes("deepseek-v4.1-flash-1017"), `/v1/models missing deepseek-v4.1-flash-1017: ${JSON.stringify(ids)}`);
+  assert(
+    ids.includes("deepseek-v4.1-flash-1214") || ids.includes("deepseek-v4.1-flash-1017"),
+    `/v1/models missing deepseek-v4.1-flash-1214: ${JSON.stringify(ids)}`
+  );
   console.log(`[verify] /v1/models PASS: ${ids.join(", ")}`);
 
   // 4. Streaming chat completion (coding prompt, temperature=0.0)

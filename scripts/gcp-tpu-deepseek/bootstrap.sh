@@ -23,13 +23,13 @@ PSIONIC_DIR="${PSIONIC_DIR:-$REPO_ROOT/vendor/psionic}"
 COAX_BIN="${COAX_BIN:-$REPO_ROOT/vendor/coax/coax/bin/coax}"
 COAX_LIB="${COAX_LIB:-$REPO_ROOT/vendor/coax/coax/lib}"
 
-MODEL_DIR="gs://openagentsgemini-psionic-ergo-us/deepseek-v41-flash-1017"
+MODEL_DIR="gs://openagentsgemini-psionic-mirror-us-east5/deepseek-v41-flash-1214"
 SERVE_PORT="8092"
 COORD_PORT="29500"
 BIND_HOST="127.0.0.1"
 TP_WAYS=""
 EP_WAYS=""
-DPA_WAYS="1"
+DPA_WAYS=""
 MAX_SLOTS=""
 MAX_SEQ="8192"
 MAX_COMP_SEQ="8192"
@@ -63,7 +63,7 @@ Options:
   --project PROJECT            GCP project (default: openagentsgemini)
   --profile PROFILE            v5p-8 | v6e-16 | v5litepod-64 | v7x-4 (default: v5p-8)
   --psionic-dir PATH           Local psionic checkout (default: vendor/psionic)
-  --model-dir URI              GCS or local checkpoint dir (default: gs://openagentsgemini-psionic-ergo-us/deepseek-v41-flash-1017)
+  --model-dir URI              GCS or local checkpoint dir (default: gs://openagentsgemini-psionic-mirror-us-east5/deepseek-v41-flash-1214)
   --port PORT                  HTTP listen port on worker 0 (default: 8092)
   --coord-port PORT            Multi-host coordinator TCP port (default: 29500)
   --bind-host HOST             HTTP bind address (default: 127.0.0.1; set 0.0.0.0 if no Caddy)
@@ -146,6 +146,7 @@ case "$PROFILE" in
   v5p-8)
     NUM_NODES="1"
     TP_WAYS="${TP_WAYS:-4}"
+    DPA_WAYS="${DPA_WAYS:-1}"
     EP_WAYS="${EP_WAYS:-4}"
     MAX_SLOTS="${MAX_SLOTS:-4}"
     SHARDED_ENGRAM="${SHARDED_ENGRAM:-0}"
@@ -154,6 +155,7 @@ case "$PROFILE" in
   v6e-16)
     NUM_NODES="4"
     TP_WAYS="${TP_WAYS:-8}"
+    DPA_WAYS="${DPA_WAYS:-2}"
     EP_WAYS="${EP_WAYS:-16}"
     MAX_SLOTS="${MAX_SLOTS:-8}"
     SHARDED_ENGRAM="${SHARDED_ENGRAM:-1}"
@@ -162,14 +164,16 @@ case "$PROFILE" in
   v5litepod-64)
     NUM_NODES="16"
     TP_WAYS="${TP_WAYS:-4}"
+    DPA_WAYS="${DPA_WAYS:-16}"
     EP_WAYS="${EP_WAYS:-64}"
-    MAX_SLOTS="${MAX_SLOTS:-8}"
+    MAX_SLOTS="${MAX_SLOTS:-16}"
     SHARDED_ENGRAM="${SHARDED_ENGRAM:-1}"
     CHIP_HOURLY_CENTS="${CHIP_HOURLY_CENTS:-36}"
     ;;
   v7x-4)
     NUM_NODES="1"
     TP_WAYS="${TP_WAYS:-8}"
+    DPA_WAYS="${DPA_WAYS:-1}"
     EP_WAYS="${EP_WAYS:-8}"
     MAX_SLOTS="${MAX_SLOTS:-4}"
     SHARDED_ENGRAM="${SHARDED_ENGRAM:-0}"
@@ -432,21 +436,42 @@ else
   echo "[remote] Installed \${UNIT} on \$(hostname) (--no-start)"
 fi
 
-# Optional Caddy HTTPS reverse proxy on coordinator (worker 0)
+# Optional Caddy HTTPS reverse proxy on coordinator (worker 0) — zero apt/dpkg lock
 if [ "\$NODE_ID" = "0" ] && [ -n "${DOMAIN}" ]; then
   if ! command -v caddy >/dev/null 2>&1; then
-    sudo apt-get update -qq && sudo apt-get install -y -qq debian-keyring debian-archive-keyring apt-transport-https curl
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/gpg.key' | sudo gpg --dearmor -o /usr/share/keyrings/caddy-stable-archive-keyring.gpg --yes
-    curl -1sLf 'https://dl.cloudsmith.io/public/caddy/stable/debian.deb.txt' | sudo tee /etc/apt/sources.list.d/caddy-stable.list >/dev/null
-    sudo apt-get update -qq && sudo apt-get install -y -qq caddy
+    curl -fsSL "https://caddyserver.com/api/download?os=linux&arch=amd64" -o /tmp/oa-caddy
+    chmod +x /tmp/oa-caddy
+    sudo mv /tmp/oa-caddy /usr/local/bin/caddy
   fi
+  sudo mkdir -p /etc/caddy
   sudo tee /etc/caddy/Caddyfile >/dev/null <<CADDYEOF
 ${DOMAIN} {
   reverse_proxy 127.0.0.1:${SERVE_PORT} {
+    header_up Host 127.0.0.1:${SERVE_PORT}
     flush_interval -1
   }
 }
 CADDYEOF
+  if [ ! -f /etc/systemd/system/caddy.service ] && [ ! -f /lib/systemd/system/caddy.service ]; then
+    sudo tee /etc/systemd/system/caddy.service >/dev/null <<CADDYUNITEOF
+[Unit]
+Description=Caddy HTTPS Reverse Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
+ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile
+Restart=always
+RestartSec=2
+LimitNOFILE=1048576
+
+[Install]
+WantedBy=multi-user.target
+CADDYUNITEOF
+    sudo systemctl daemon-reload
+  fi
   sudo systemctl enable caddy >/dev/null 2>&1 || true
   sudo systemctl restart caddy
   echo "[remote] Caddy TLS configured: https://${DOMAIN} -> 127.0.0.1:${SERVE_PORT}"

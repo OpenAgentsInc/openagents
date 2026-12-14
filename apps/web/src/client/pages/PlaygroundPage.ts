@@ -42,6 +42,7 @@ const MAX_PLAYGROUND_IMAGE_BYTES = 10 * 1024 * 1024
 const SIMPLE_DEC14_PLAYGROUND_MODEL_IDS = new Set<string>([
   "openagents/pq4a-confidential",
   "openagents/pq4a",
+  "openagents/psionic-deepseek-v41",
   "openagents/inkling-2-mini-64k"
 ])
 
@@ -51,6 +52,12 @@ const PLAYGROUND_MODEL_URL_ALIASES: Readonly<Record<string, string>> = {
   "confidential/psionic-qwen4": "openagents/pq4a-confidential",
   pq4a: "openagents/pq4a",
   "psionic-qwen4": "openagents/pq4a",
+  "psionic-deepseek-v41": "openagents/psionic-deepseek-v41",
+  "deepseek-v4.1-flash-1214": "openagents/psionic-deepseek-v41",
+  "deepseek-v4.1-flash-1017": "openagents/psionic-deepseek-v41",
+  "deepseek-v4.1-flash": "openagents/psionic-deepseek-v41",
+  "deepseek-v41-flash": "openagents/psionic-deepseek-v41",
+  "deepseek-v41": "openagents/psionic-deepseek-v41",
   "inkling-2-mini-64k": "openagents/inkling-2-mini-64k"
 }
 
@@ -594,12 +601,17 @@ export const PlaygroundPage = Html.component({
         error: null
       })
     },
-    SelectModel: ($, { id }) =>
-      $.evolve({
+    SelectModel: ($, { id }) => {
+      const idLower = id.trim().toLowerCase()
+      const isPlane2OnlyTpu =
+        idLower === "openagents/psionic-deepseek-v41" || idLower === "psionic-deepseek-v41"
+      return $.evolve({
         selectedModelId: id,
+        ...(isPlane2OnlyTpu && $.model.plane === "tee" ? { plane: "auto" as const } : {}),
         modelMenuOpen: false,
         error: null
-      }),
+      })
+    },
     SetPlane: ($, { plane }) =>
       $.evolve({
         plane,

@@ -48,7 +48,7 @@ export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "openagents/pq4a-confidential
 export const PSIONIC_QWEN4_FLEET_MODEL_ID = "openagents/pq4a" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41" as const
-export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1017" as const
+export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1214" as const
 
 export const isConfidentialPsionicModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
@@ -68,10 +68,14 @@ export const isPsionicDeepseekModel = (model: string): boolean => {
     clean === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
     clean === "openagents/psionic-deepseek-v41" ||
     clean === "cloud/psionic-deepseek-v41" ||
-    clean === "psionic/deepseek-v4.1-flash-1017" ||
+    clean === "psionic/deepseek-v4.1-flash-1214" ||
     clean === PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL ||
+    clean === "deepseek-ai/deepseek-v4.1-flash-1214" ||
+    clean === "psionic/deepseek-v4.1-flash-1017" ||
+    clean === "deepseek-v4.1-flash-1017" ||
     clean === "deepseek-ai/deepseek-v4.1-flash-1017" ||
     clean === "deepseek-v4.1-flash" ||
+    clean === "deepseek-v41-flash" ||
     clean === "deepseek-v41"
   )
 }
@@ -182,10 +186,14 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "openagents/psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "cloud/psionic-deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "psionic/deepseek-v4.1-flash-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-v4.1-flash-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-ai/deepseek-v4.1-flash-1214": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "psionic/deepseek-v4.1-flash-1017": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "deepseek-v4.1-flash-1017": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "deepseek-ai/deepseek-v4.1-flash-1017": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "deepseek-v4.1-flash": PSIONIC_DEEPSEEK_V41_MODEL_ID,
+  "deepseek-v41-flash": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "deepseek-v41": PSIONIC_DEEPSEEK_V41_MODEL_ID,
   "openagents/inkling-2-mini-64k": INKLING_2_MINI_64K_MODEL_ID,
   "inkling-2-mini-64k": INKLING_2_MINI_64K_MODEL_ID,

@@ -109,6 +109,11 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
     const pq4aLora = filterSwarmCatalogEntries(all, "Adapters", "122083c7d4d1")
     assert.strictEqual(pq4aLora.length, 1)
     assert.strictEqual(pq4aLora[0]?.id, "pq4a-v24-lora")
+    for (const dsSlug of ["deepseek-v41-flash", "psionic-deepseek-v41", "deepseek-v4.1-flash-1214"]) {
+      const dsEntry = findModelBySlug(dsSlug)
+      assert.isNotNull(dsEntry, `Expected model entry for slug "${dsSlug}"`)
+      assert.strictEqual(dsEntry?.primaryId, "openagents/psionic-deepseek-v41")
+    }
     const pq4aEntry = findModelBySlug("pq4a")
     assert.isNotNull(pq4aEntry)
     assert.isTrue(

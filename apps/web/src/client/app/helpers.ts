@@ -63,8 +63,11 @@ export const isPsionicDeepseekCloudModel = (modelId: string): boolean => {
     lower === PSIONIC_DEEPSEEK_V41_MODEL_ID ||
     lower === "openagents/psionic-deepseek-v41" ||
     lower === "cloud/psionic-deepseek-v41" ||
+    lower === "psionic/deepseek-v4.1-flash-1214" ||
+    lower === "deepseek-v4.1-flash-1214" ||
     lower === "psionic/deepseek-v4.1-flash-1017" ||
-    lower === "deepseek-v4.1-flash-1017"
+    lower === "deepseek-v4.1-flash-1017" ||
+    lower === "deepseek-v4.1-flash"
   )
 }
 

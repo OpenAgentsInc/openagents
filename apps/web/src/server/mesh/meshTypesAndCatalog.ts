@@ -170,7 +170,7 @@ export interface MemoryMeshState {
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
   { id: "openagents/pq4a-confidential", upstreamModel: "qwen4-35b-a3b", label: "Confidential PQ4A (TEE)", minTier: "tee", contextWindow: 1_048_576 },
   { id: "openagents/pq4a", upstreamModel: "qwen4-35b-a3b", label: "PQ4A (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
-  { id: "psionic-deepseek-v41", upstreamModel: "deepseek-v4.1-flash-1017", label: "Psionic DeepSeek V4.1 Flash (TPU Fleet)", minTier: "private", contextWindow: 131_072 },
+  { id: "openagents/psionic-deepseek-v41", upstreamModel: "deepseek-v4.1-flash-1214", label: "DeepSeek V4.1 Flash 1214 (TPU Fleet)", minTier: "private", contextWindow: 131_072 },
   { id: "openagents/inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
   { id: "openagents/inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
   { id: "openagents/inkling-2-mini-base", upstreamModel: "inkling-2-mini-base", label: "Inkling 2 Mini Base (/v1/completions)", minTier: "private", contextWindow: 524_288 },
@@ -232,7 +232,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "private",
     plane: 2,
     status: "offline",
-    models: ["psionic-deepseek-v41"]
+    models: ["openagents/psionic-deepseek-v41", "psionic-deepseek-v41"]
   }
 ]
 
@@ -253,7 +253,7 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
       : backend.modelFamily === "inkling2_mini"
         ? ["openagents/inkling-2-mini-64k", "openagents/inkling-2-mini-1m"]
         : backend.modelFamily === "deepseek_v41"
-          ? ["psionic-deepseek-v41"]
+          ? ["openagents/psionic-deepseek-v41", "psionic-deepseek-v41"]
           : plane === 1
             ? ["openagents/pq4a-confidential", "openagents/pq4a"]
             : ["openagents/pq4a", "openagents"]

@@ -56,6 +56,19 @@
       "supportsReasoning": true
     },
     {
+      "id": "openagents/psionic-deepseek-v41",
+      "name": "openagents/psionic-deepseek-v41",
+      "source": "base",
+      "mode": "chat",
+      "provider": "OpenAgents Cloud TPU",
+      "subtitle": "128K · DeepSeek V4.1 Flash 1214",
+      "context": "128K",
+      "price": "$0.40 / $1.60",
+      "inputs": "Text",
+      "speed": "DSpark TPU",
+      "supportsReasoning": true
+    },
+    {
       "id": "openagents/inkling-2-mini-64k",
       "name": "openagents/inkling-2-mini-64k",
       "source": "base",

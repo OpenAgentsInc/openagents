@@ -642,7 +642,12 @@ describe("playgroundStream", () => {
       expect(m.inputs.toLowerCase()).not.toBe("audio")
       expect(m.id).not.toBe("parakeet-tdt-0.6b-v3")
       expect(INFERENCE_MODEL_MAP[m.id.toLowerCase()]).toBeDefined()
-      if (m.mode === "completions" || m.id === "inkling-2-mini-base") {
+      if (
+        m.mode === "completions" ||
+        m.id === "inkling-2-mini-base" ||
+        m.id === "openagents/psionic-deepseek-v41" ||
+        m.id === "psionic-deepseek-v41"
+      ) {
         expect(m.inputs).toBe("Text")
       } else {
         expect(m.inputs).toBe("Text · Image")

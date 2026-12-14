@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Stream-mirror pinned `deepseek-ai/DeepSeek-V4.1-Flash-1017` (MIT, 48 shards, 510.31 GB)
+# Stream-mirror pinned `deepseek-ai/DeepSeek-V4.1-Flash-1214` (MIT, 48 shards, 510.31 GB)
 # from HuggingFace directly to GCS (zero local disk usage; idempotent skip of existing objects).
 # Files > 16 GiB (such as the two 94.5 GiB Host-RAM Engram shards 47 & 48) are streamed via
 # 16-way parallel HTTP Range chunks and atomically joined with `gcloud storage objects compose`.
 #
 # Run on a GCP VM / Cloud TPU worker for multi-GB/s GCP-internal GCS ingress:
-#   scripts/gcp-tpu-deepseek/seed-gcs.sh --dest gs://openagentsgemini-psionic-ergo-us/deepseek-v41-flash-1017
+#   scripts/gcp-tpu-deepseek/seed-gcs.sh --dest gs://openagentsgemini-psionic-mirror-us-east5/deepseek-v41-flash-1214
 set -euo pipefail
 
 export SSH_CONNECTION=1
 
-REPO="deepseek-ai/DeepSeek-V4.1-Flash-1017"
-REV="08c8657f02291e11b6f6b63e0e16014f8e748518"
-DEST="gs://openagentsgemini-psionic-ergo-us/deepseek-v41-flash-1017"
+REPO="deepseek-ai/DeepSeek-V4.1-Flash-1214"
+REV="8108c1f477ea07125394e8be834696f6f9b13cfe"
+DEST="gs://openagentsgemini-psionic-mirror-us-east5/deepseek-v41-flash-1214"
 CONCURRENCY="12"
 RANGE_PARTS="16"
 DRY_RUN="0"

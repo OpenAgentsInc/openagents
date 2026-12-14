@@ -12,6 +12,9 @@ import {
 import { Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { App } from "../client/App.ts"
+import { parsePlaygroundUrlQuery } from "../client/pages/PlaygroundPage.ts"
+import playgroundContent from "../client/content/playground.json" with { type: "json" }
+import type { PlaygroundModelSpec } from "@openagentsinc/ui/showcase"
 import { SessionCommandsNoop } from "../client/commands/SessionCommands.ts"
 import { SessionStream } from "../client/queries/SessionStream.ts"
 import { AuthStatusQuery, WorkspaceQueriesSsr } from "../client/queries/WorkspaceQueries.ts"
@@ -184,8 +187,10 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.include(rendered.html, "https://openagents.com/api/v1")
       assert.include(rendered.html, "openagents/pq4a-confidential")
       assert.include(rendered.html, "openagents/pq4a")
+      assert.include(rendered.html, "openagents/psionic-deepseek-v41")
       assert.include(rendered.html, "$0.027/$0.162 /1M")
       assert.include(rendered.html, "$0.0216/$0.1296 /1M")
+      assert.include(rendered.html, "$0.40/$1.60 /1M")
       assert.include(rendered.html, "openagents/inkling-2-mini-64k")
       assert.notInclude(rendered.html, "google/gemini-4-neon")
       assert.include(rendered.html, "Log in to chat")
@@ -342,6 +347,18 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.include(html, 'data-testid="pg-nav-playground"')
       assert.include(html, 'data-testid="pg-nav-models"')
       assert.include(html, 'data-testid="pg-nav-status"')
+      const deepseekHydrated = parsePlaygroundUrlQuery(
+        "?model=psionic-deepseek-v41",
+        playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
+      )
+      assert.strictEqual(deepseekHydrated.selectedModelId, "openagents/psionic-deepseek-v41")
+      assert.strictEqual(
+        parsePlaygroundUrlQuery(
+          "?model=deepseek-v4.1-flash-1214",
+          playgroundContent.models as ReadonlyArray<PlaygroundModelSpec>
+        ).selectedModelId,
+        "openagents/psionic-deepseek-v41"
+      )
       assert.notInclude(html, "/settings/billing")
       assert.notInclude(html, "/settings/api-keys")
       assert.notInclude(html, "/mesh/forge")

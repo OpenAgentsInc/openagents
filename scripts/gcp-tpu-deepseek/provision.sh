@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Provision a Google Cloud TPU slice (or Ironwood v7x-4 GCE VM) for zero-Python
-# Psionic DeepSeek-V4.1-Flash-1017 inference (`psionic-deepseek-tpu-serve`, Plane 2).
+# Psionic DeepSeek-V4.1-Flash-1214 inference (`psionic-deepseek-tpu-serve`, Plane 2).
 #
 # Supports strict sequential multi-zone fallback (zero duplicate slices) across:
 #   - v5p-8        : 1 host, 4 chips (8 cores), 380 GiB HBM2e, 448 GiB DDR5 (TP=4, EP=4)
@@ -22,7 +22,7 @@ PROFILE="v5p-8"
 SLICE_NAME=""
 ZONES_OVERRIDE=""
 PROVISIONING_MODEL="SPOT" # SPOT | FLEX_START | ON_DEMAND
-MAX_RUN_DURATION="7200s"
+MAX_RUN_DURATION="604800s"
 VALID_UNTIL_DURATION="120s"
 NETWORK_TAGS="oa-tpu-deepseek-https"
 BOOT_DISK_SIZE="250GB"
@@ -42,7 +42,7 @@ Options:
   --profile PROFILE            v5p-8 | v6e-16 | v5litepod-64 | v7x-4 | auto (default: v5p-8)
   --zones "z1 z2 ..."          Space-separated zone list override
   --provisioning-model MODEL   SPOT | FLEX_START | ON_DEMAND (default: SPOT)
-  --max-run-duration DUR       FLEX_START lifetime cap (default: 7200s)
+  --max-run-duration DUR       FLEX_START lifetime cap (default: 604800s = 7 days)
   --valid-until-duration DUR   FLEX_START queue wait per zone (default: 120s)
   --tags TAGS                  Comma-separated network tags (default: oa-tpu-deepseek-https; "none" to omit)
   --boot-disk-size SIZE        Boot disk size for v7x-4 GCE VM (default: 250GB)

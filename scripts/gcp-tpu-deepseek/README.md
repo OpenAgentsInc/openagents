@@ -1,6 +1,6 @@
 # DeepSeek-V4.1-Flash Cloud TPU Ops (`Plane 2`)
 
-Zero-Python Psionic OpenXLA PJRT deployment scripts for serving `deepseek-ai/DeepSeek-V4.1-Flash-1017` (`psionic-deepseek-v41`, `510.31 GB` / 48 shards / 96,085 tensors) on OpenAgents Plane 2 Cloud TPU slices.
+Zero-Python Psionic OpenXLA PJRT deployment scripts for serving `deepseek-ai/DeepSeek-V4.1-Flash-1214` (`openagents/psionic-deepseek-v41` / `psionic-deepseek-v41`, pinned `8108c1f477ea07125394e8be834696f6f9b13cfe`, `510.31 GB` / 48 shards / 96,085 tensors) on OpenAgents Plane 2 Cloud TPU slices.
 
 ## Supported Topologies
 
@@ -14,7 +14,7 @@ Zero-Python Psionic OpenXLA PJRT deployment scripts for serving `deepseek-ai/Dee
 Canonical GCS mirror (project `openagentsgemini`):
 
 ```text
-gs://openagentsgemini-psionic-ergo-us/deepseek-v41-flash-1017
+gs://openagentsgemini-psionic-mirror-us-east5/deepseek-v41-flash-1214
 ```
 
 ## Quickstart

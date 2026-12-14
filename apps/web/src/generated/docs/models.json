@@ -16,9 +16,9 @@
       "contextWindow": 1048576
     },
     {
-      "id": "psionic-deepseek-v41",
-      "upstreamModel": "deepseek-v4.1-flash-1017",
-      "label": "Psionic DeepSeek V4.1 Flash (TPU Fleet)",
+      "id": "openagents/psionic-deepseek-v41",
+      "upstreamModel": "deepseek-v4.1-flash-1214",
+      "label": "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
       "minTier": "private",
       "contextWindow": 131072
     },

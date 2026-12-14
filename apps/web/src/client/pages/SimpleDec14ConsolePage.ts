@@ -256,7 +256,8 @@ const SimpleDec14ConsoleMessage = UiSchema.TaggedEnum({
   ReadUrlState: {
     alreadyClaimed: Schema.Boolean,
     notice: Schema.NullOr(Schema.String),
-    error: Schema.NullOr(Schema.String)
+    error: Schema.NullOr(Schema.String),
+    model: Schema.NullOr(CloudModelIdSchema)
   },
   LoadedConsoleData: { snapshot: LiveConsoleSnapshot },
   LoadedTelemetry: { telemetry: LiveTelemetrySchema },
@@ -290,6 +291,31 @@ const SimpleDec14ConsoleMessage = UiSchema.TaggedEnum({
   ReceivedChatEvent: { runId: Schema.Number, event: ChatStreamEventSchema }
 })
 
+const resolveSimpleDec14UrlModel = (raw: string): typeof CloudModelIdSchema.Type | null => {
+  const clean = raw.trim().toLowerCase()
+  if (
+    clean === "openagents/psionic-deepseek-v41" ||
+    clean === "psionic-deepseek-v41" ||
+    clean === "deepseek-v4.1-flash-1214" ||
+    clean === "deepseek-v4.1-flash-1017" ||
+    clean === "deepseek-v4.1-flash" ||
+    clean === "deepseek-v41-flash" ||
+    clean === "deepseek-v41"
+  ) {
+    return "openagents/psionic-deepseek-v41"
+  }
+  if (clean === "openagents/pq4a-confidential" || clean === "pq4a-confidential" || clean === "confidential/pq4a") {
+    return "openagents/pq4a-confidential"
+  }
+  if (clean === "openagents/pq4a" || clean === "pq4a" || clean === "psionic-qwen4") {
+    return "openagents/pq4a"
+  }
+  if (clean === "openagents/inkling-2-mini-64k" || clean === "inkling-2-mini-64k") {
+    return "openagents/inkling-2-mini-64k"
+  }
+  return null
+}
+
 const readUrlSub = Subscription.make(
   "simple-dec14/url-state",
   Stream.fromEffect(
@@ -298,20 +324,23 @@ const readUrlSub = Subscription.make(
         return SimpleDec14ConsoleMessage.ReadUrlState({
           alreadyClaimed: false,
           notice: null,
-          error: null
+          error: null,
+          model: null
         })
       }
       const params = new URLSearchParams(window.location.search)
       const credit = (params.get("credit") ?? "").trim()
       const topup = (params.get("topup") ?? "").trim()
       const errCode = (params.get("error") ?? "").trim()
+      const modelParam = resolveSimpleDec14UrlModel(params.get("model") ?? "")
       const notice =
         topup === "success" ? "Credits added" : credit === "granted" ? "$5.00 unlocked" : null
       const error = errCode.length > 0 ? ERR_AUTH : null
       return SimpleDec14ConsoleMessage.ReadUrlState({
         alreadyClaimed: credit === "already_claimed",
         notice,
-        error
+        error,
+        model: modelParam
       })
     })
   )
@@ -531,11 +560,12 @@ export const SimpleDec14ConsolePage = Html.component({
   update: {
     Noop: ($) => $.model,
 
-    ReadUrlState: ($, { alreadyClaimed, notice, error }) =>
+    ReadUrlState: ($, { alreadyClaimed, notice, error, model }) =>
       $.evolve({
         authRefresh: $.model.authRefresh === 0 ? 1 : $.model.authRefresh,
         dataRefresh: $.model.dataRefresh === 0 ? 1 : $.model.dataRefresh,
         alreadyClaimedFromUrl: alreadyClaimed,
+        ...(model !== null ? { selectedModel: model } : {}),
         ...(notice !== null ? { notice } : {}),
         ...(error !== null ? { error } : {})
       }),

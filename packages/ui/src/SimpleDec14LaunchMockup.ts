@@ -41,6 +41,7 @@ export type SimpleDec14Language = (typeof simpleDec14Languages)[number]
 export const simpleDec14Models = [
   "openagents/pq4a-confidential",
   "openagents/pq4a",
+  "openagents/psionic-deepseek-v41",
   "openagents/inkling-2-mini-64k"
 ] as const
 export type SimpleDec14ModelId = (typeof simpleDec14Models)[number]
@@ -59,6 +60,7 @@ interface CloudModelSpec {
 const CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
   { id: "openagents/pq4a-confidential", rate: "$0.027/$0.162" },
   { id: "openagents/pq4a", rate: "$0.0216/$0.1296" },
+  { id: "openagents/psionic-deepseek-v41", rate: "$0.40/$1.60" },
   { id: "openagents/inkling-2-mini-64k" }
 ]
 

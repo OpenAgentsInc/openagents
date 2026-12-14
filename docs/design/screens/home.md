@@ -9,7 +9,7 @@
 | Pricing link | `landing-nav-pricing` | Navigates to `/pricing` | Top header nav |
 | Download link | `landing-nav-download` | Navigates to `/download` | Top header nav |
 | Log in button | `landing-login` | Navigates to `/login` | Top header nav right |
-| Blog pill | `landing-release-pill` | Opens `/blog/introducing-psionic-qwen-4-abliterated` | Above hero headline |
+| Release pill | `landing-release-pill` | Opens `/playground?model=openagents%2Fpsionic-deepseek-v41` | Above hero headline |
 | Get started CTA | `landing-cta-primary` | Opens `/chat` workspace | Hero CTA left |
 | API CTA | `landing-cta-secondary` | Opens `/docs/api` reference | Hero CTA right |
 | Models link | `landing-footer-models` | Opens `/models` model catalog | Footer Platform column |

@@ -15,9 +15,9 @@
   "secondaryCtaHref": "/docs/api",
   "secondaryCtaNative": true,
   "releasePill": {
-    "tag": "Blog",
-    "label": "Introducing Psionic Qwen 4 Abliterated",
-    "href": "/blog/introducing-psionic-qwen-4-abliterated"
+    "tag": "New",
+    "label": "DeepSeek V4.1 Flash 1214 live in Playground",
+    "href": "/playground?model=openagents%2Fpsionic-deepseek-v41"
   },
   "bentos": [
     {
@@ -183,10 +183,16 @@
           "key": "models",
           "eyebrow": "Models",
           "title": "Open frontier weights",
-          "summary": "Serve Psionic Qwen 4 Abliterated with 1M context on confidential GPUs or your own hardware.",
+          "summary": "Stream DeepSeek V4.1 Flash 1214 and PQ4A on Cloud TPU or confidential GPUs.",
           "media": {
             "kind": "feed",
             "items": [
+              {
+                "label": "DeepSeek V4.1 Flash 1214",
+                "detail": "128K context, DSpark Cloud TPU",
+                "meta": "live",
+                "ring": { "state": "semantic", "tone": "ok" }
+              },
               {
                 "label": "Psionic Qwen 4 Abliterated",
                 "detail": "1M context, 14-layer surgical removal",
@@ -198,12 +204,6 @@
                 "detail": "64K–1M context, open weights",
                 "meta": "ready",
                 "ring": { "state": "semantic", "tone": "ok" }
-              },
-              {
-                "label": "Local runtime",
-                "detail": "Apple Silicon and CUDA",
-                "meta": "offline",
-                "ring": { "state": "semantic", "tone": "info" }
               }
             ]
           }

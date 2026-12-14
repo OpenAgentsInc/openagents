@@ -10,7 +10,7 @@ export const PSIONIC_DEEPSEEK_V41_TPU_MODEL = "psionic-deepseek-v41"
 export const PSIONIC_INKLING_2_MINI_MODEL = "inkling-2-mini"
 
 const QWEN4_LABEL = "Psionic Qwen 4 Abliterated"
-const DEEPSEEK_V41_LABEL = "Psionic DeepSeek V4.1 Flash"
+const DEEPSEEK_V41_LABEL = "DeepSeek V4.1 Flash 1214"
 const INKLING_2_MINI_LABEL = "Psionic Inkling 2 Mini"
 
 export const HOSTED_QWEN4_MODELS: ReadonlyArray<OAModelOption> = [

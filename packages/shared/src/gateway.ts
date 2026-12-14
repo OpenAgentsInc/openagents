@@ -204,10 +204,10 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     updatedAtIso: CATALOG_UPDATED_ISO
   },
   {
-    id: "psionic-deepseek-v41",
-    upstreamModel: "deepseek-v4.1-flash-1017",
+    id: "openagents/psionic-deepseek-v41",
+    upstreamModel: "deepseek-v4.1-flash-1214",
     providerName: "OpenAgents Psionic",
-    label: "Psionic DeepSeek V4.1 Flash (TPU Fleet)",
+    label: "DeepSeek V4.1 Flash 1214 (TPU Fleet)",
     modelType: "text",
     endpoint: "/api/v1/chat/completions",
     supportedEndpoints: [
@@ -216,9 +216,14 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
       "/api/v1/responses"
     ],
     aliases: [
+      "psionic-deepseek-v41",
+      "deepseek-v4.1-flash-1214",
+      "psionic/deepseek-v4.1-flash-1214",
+      "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+      "deepseek-v4.1-flash",
+      "deepseek-v41",
       "deepseek-v4.1-flash-1017",
-      "psionic/deepseek-v4.1-flash-1017",
-      "openagents/psionic-deepseek-v41"
+      "psionic/deepseek-v4.1-flash-1017"
     ],
     contextLength: 131_072,
     maxOutputTokens: 16_384,
@@ -231,8 +236,8 @@ export const GATEWAY_MODEL_CATALOG: ReadonlyArray<GatewayCatalogModel> = [
     zdr: false,
     zdrRoute: "none",
     atLevel: 1,
-    verifiedQuantizations: ["int8", "bf16"],
-    modelMerkleRoot: "bep52:psionic-deepseek-v41-flash-1017-v1",
+    verifiedQuantizations: ["mxfp4", "int8", "bf16"],
+    modelMerkleRoot: "bep52:psionic-deepseek-v41-flash-1214-v1",
     promptCacheVerified: true,
     planes: [2],
     supportsVision: false,
