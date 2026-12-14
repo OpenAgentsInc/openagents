@@ -1,0 +1,12 @@
+node_modules/
+.alchemy/
+*.test.ts
+alchemy.run.ts
+alchemy.config.ts
+alchemy.sh
+deploy.sh
+package.json
+pnpm-lock.yaml
+pnpm-workspace.yaml
+tsconfig.json
+README.md

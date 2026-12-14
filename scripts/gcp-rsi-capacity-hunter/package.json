@@ -1,0 +1,25 @@
+{
+  "name": "@openagentsinc/gcp-rsi-capacity-hunter",
+  "private": true,
+  "type": "module",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "test": "node --experimental-strip-types --test hunter.test.ts",
+    "plan": "alchemy plan --config alchemy.run.ts",
+    "deploy": "alchemy deploy --config alchemy.run.ts",
+    "drift": "alchemy drift --config alchemy.run.ts",
+    "destroy": "alchemy destroy --config alchemy.run.ts"
+  },
+  "dependencies": {
+    "@alchemy.run/gcp": "2.0.0-beta.88",
+    "@effect/platform-node": "4.2.0",
+    "alchemy": "2.0.0-beta.88",
+    "effect": "4.2.0"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "typescript": "^5.9.0"
+  }
+}

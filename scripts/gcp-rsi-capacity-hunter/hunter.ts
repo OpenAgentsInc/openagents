@@ -272,7 +272,7 @@ export function buildFlexStartInstanceBody(opts: {
     runId,
     bucket,
     prefix,
-    job
+    ...(job !== undefined ? { job } : {})
   })
 
   const sanitizeLabel = (s: string) =>
@@ -716,49 +716,77 @@ async function sendResendEmail(opts: {
     return { sent: false, error: `HTTP ${res.status}: ${await res.text()}` }
   }
   const json = (await res.json()) as { id?: string }
-  return { sent: true, id: json.id }
+  return json.id !== undefined ? { sent: true, id: json.id } : { sent: true }
 }
 
-function loadConfigFromEnv(argv: ReadonlyArray<string>): HunterConfig {
+export function loadConfigFromEnv(
+  argv: ReadonlyArray<string>,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): HunterConfig {
   const hasFlag = (flag: string) => argv.includes(flag)
   const flagVal = (flag: string): string | null => {
     const idx = argv.indexOf(flag)
     return idx >= 0 && argv[idx + 1] ? argv[idx + 1]! : null
   }
+  const rawMaxActive = env["MAX_ACTIVE_VMS"]
+  const parsedMaxActive =
+    rawMaxActive !== undefined && rawMaxActive.trim() !== ""
+      ? Number(rawMaxActive)
+      : Number.NaN
+  const maxActiveVms =
+    Number.isFinite(parsedMaxActive) && parsedMaxActive >= 0
+      ? Math.floor(parsedMaxActive)
+      : 1
+
+  const rawMaxMonthly = env["MAX_MONTHLY_USD"]
+  const parsedMaxMonthly =
+    rawMaxMonthly !== undefined && rawMaxMonthly.trim() !== ""
+      ? Number(rawMaxMonthly)
+      : Number.NaN
+  const maxMonthlyUsd =
+    Number.isFinite(parsedMaxMonthly) && parsedMaxMonthly >= 0
+      ? parsedMaxMonthly
+      : 300
+
+  const rawCooldown = env["PROFILE_COOLDOWN_HOURS"]
+  const parsedCooldown =
+    rawCooldown !== undefined && rawCooldown.trim() !== ""
+      ? Number(rawCooldown)
+      : Number.NaN
+  const profileCooldownHours =
+    Number.isFinite(parsedCooldown) && parsedCooldown >= 0 ? parsedCooldown : 12
+
   return {
-    project: (process.env["GCP_PROJECT"] ?? "openagentsgemini").trim(),
-    bucket: (process.env["HUNTER_GCS_BUCKET"] ?? DEFAULT_GCS_BUCKET).trim(),
-    prefix: (process.env["HUNTER_GCS_PREFIX"] ?? DEFAULT_HUNTER_PREFIX).trim(),
+    project: (env["GCP_PROJECT"] ?? "openagentsgemini").trim(),
+    bucket: (env["HUNTER_GCS_BUCKET"] ?? DEFAULT_GCS_BUCKET).trim(),
+    prefix: (env["HUNTER_GCS_PREFIX"] ?? DEFAULT_HUNTER_PREFIX).trim(),
     serviceAccountEmail: (
-      process.env["HUNTER_VM_SERVICE_ACCOUNT"] ??
+      env["HUNTER_VM_SERVICE_ACCOUNT"] ??
       "oa-mvp-automation@openagentsgemini.iam.gserviceaccount.com"
     ).trim(),
-    notifyEmail: (process.env["HUNTER_NOTIFY_EMAIL"] ?? "chris@openagents.com").trim(),
+    notifyEmail: (env["HUNTER_NOTIFY_EMAIL"] ?? "chris@openagents.com").trim(),
     fromEmail: (
-      process.env["HUNTER_FROM_EMAIL"] ?? "OpenAgents RSI <no-reply@openagents.com>"
+      env["HUNTER_FROM_EMAIL"] ?? "OpenAgents RSI <no-reply@openagents.com>"
     ).trim(),
     resendApiKey: (
-      process.env["RESEND_API_KEY"] ??
-      process.env["OA_RESEND_API_KEY"] ??
+      env["RESEND_API_KEY"] ??
+      env["OA_RESEND_API_KEY"] ??
       ""
     ).trim(),
-    enabled: (process.env["HUNTER_ENABLED"] ?? "true").toLowerCase() !== "false",
-    dryRun: hasFlag("--dry-run") || process.env["HUNTER_DRY_RUN"] === "true",
-    maxActiveVms: Math.max(1, Number(process.env["MAX_ACTIVE_VMS"] ?? "1") || 1),
-    maxMonthlyUsd: Math.max(10, Number(process.env["MAX_MONTHLY_USD"] ?? "300") || 300),
-    profileCooldownHours: Math.max(
-      0,
-      Number(process.env["PROFILE_COOLDOWN_HOURS"] ?? "12") || 12
-    ),
-    forceProfileId: flagVal("--force-profile") ?? (process.env["FORCE_PROFILE_ID"]?.trim() || null),
-    sendTestEmail: hasFlag("--send-test-email") || process.env["SEND_TEST_EMAIL"] === "true"
+    enabled: (env["HUNTER_ENABLED"] ?? "true").toLowerCase() !== "false",
+    dryRun: hasFlag("--dry-run") || env["HUNTER_DRY_RUN"] === "true",
+    maxActiveVms,
+    maxMonthlyUsd,
+    profileCooldownHours,
+    forceProfileId: flagVal("--force-profile") ?? (env["FORCE_PROFILE_ID"]?.trim() || null),
+    sendTestEmail: hasFlag("--send-test-email") || env["SEND_TEST_EMAIL"] === "true"
   }
 }
 
 export async function runHunterTick(config: HunterConfig): Promise<void> {
   const now = new Date()
   console.log(
-    `[oa-rsi-capacity-hunter] tick at ${now.toISOString()} project=${config.project} dryRun=${config.dryRun} maxActive=${config.maxActiveVms} budget=$${config.maxMonthlyUsd}/mo`
+    `[oa-rsi-capacity-hunter] tick at ${now.toISOString()} project=${config.project} dryRun=${config.dryRun} maxActive=${config.maxActiveVms} budget=$${config.maxMonthlyUsd}/mo resendKeyLoaded=${config.resendApiKey.length > 0} state=gs://${config.bucket}/${config.prefix}/state.json`
   )
 
   if (config.sendTestEmail) {
@@ -816,16 +844,19 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
   const liveQrs = await listHunterTpuQueuedResources(token, config.project, tpuQrZones)
 
   // 1. Reap any TERMINATED hunter GCE tombstones or FAILED/SUSPENDED TPU QueuedResources cleanly.
-  for (const vm of liveVms.filter((v) => v.status === "TERMINATED" || v.status === "STOPPED")) {
-    console.log(`[oa-rsi-capacity-hunter] Reaping terminated VM ${vm.name} (${vm.zone})`)
-    if (!config.dryRun) {
-      await deleteInstance(token, config.project, vm.zone, vm.name)
+  // Skip project-wide reaping when MAX_ACTIVE_VMS === 0 (isolated non-prod dry-run stages).
+  if (config.maxActiveVms > 0) {
+    for (const vm of liveVms.filter((v) => v.status === "TERMINATED" || v.status === "STOPPED")) {
+      console.log(`[oa-rsi-capacity-hunter] Reaping terminated VM ${vm.name} (${vm.zone})`)
+      if (!config.dryRun) {
+        await deleteInstance(token, config.project, vm.zone, vm.name)
+      }
     }
-  }
-  for (const qr of liveQrs.filter((q) => q.state === "FAILED" || q.state === "SUSPENDED")) {
-    console.log(`[oa-rsi-capacity-hunter] Reaping ${qr.state} TPU QueuedResource ${qr.qrId} (${qr.zone})`)
-    if (!config.dryRun) {
-      await deleteTpuQueuedResource(token, config.project, qr.zone, qr.qrId)
+    for (const qr of liveQrs.filter((q) => q.state === "FAILED" || q.state === "SUSPENDED")) {
+      console.log(`[oa-rsi-capacity-hunter] Reaping ${qr.state} TPU QueuedResource ${qr.qrId} (${qr.zone})`)
+      if (!config.dryRun) {
+        await deleteTpuQueuedResource(token, config.project, qr.zone, qr.qrId)
+      }
     }
   }
   const runningVms = [
@@ -998,7 +1029,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
           serviceAccountEmail: config.serviceAccountEmail,
           bucket: config.bucket,
           prefix: config.prefix,
-          job: cand.job
+          ...(cand.job !== undefined ? { job: cand.job } : {})
         })
       : buildFlexStartInstanceBody({
           project: config.project,
@@ -1008,7 +1039,7 @@ export async function runHunterTick(config: HunterConfig): Promise<void> {
           serviceAccountEmail: config.serviceAccountEmail,
           bucket: config.bucket,
           prefix: config.prefix,
-          job: cand.job
+          ...(cand.job !== undefined ? { job: cand.job } : {})
         })
 
     if (config.dryRun) {

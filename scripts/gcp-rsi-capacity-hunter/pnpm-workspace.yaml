@@ -1,0 +1,27 @@
+packages:
+  - "."
+
+allowBuilds:
+  esbuild: true
+
+minimumReleaseAgeExclude:
+  - "alchemy@2.0.0-beta.88"
+  - "@alchemy.run/gcp@2.0.0-beta.88"
+  - "@alchemy.run/docker@2.0.0-beta.88"
+  - "@alchemy.run/kubernetes@2.0.0-beta.88"
+  - "@alchemy.run/node-utils@2.0.0-beta.88"
+  - "@alchemy.run/redis@2.0.0-beta.88"
+  - "@alchemy.run/sigil@0.1.0-alpha.5"
+  - "@alchemy.run/sql@2.0.0-beta.88"
+  - "@distilled.cloud/aws@1.0.0-rc.23"
+  - "@distilled.cloud/aws4signer@1.0.0-rc.23"
+  - "@distilled.cloud/core@1.0.0-rc.23"
+  - "@distilled.cloud/gcp@1.0.0-rc.23"
+  - "@effect/platform-node-shared@4.2.0"
+  - "@effect/platform-node@4.2.0"
+  - "effect@4.2.0"
+
+overrides:
+  effect: "4.2.0"
+  "@effect/platform-node": "4.2.0"
+  "@effect/platform-node-shared": "4.2.0"

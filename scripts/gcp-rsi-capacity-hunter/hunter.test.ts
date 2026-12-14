@@ -1,10 +1,20 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  ALCHEMY_GCP_REGION,
+  ALCHEMY_STATE_BUCKET,
+  ALCHEMY_STATE_PREFIX,
+  buildHunterContainerEnv,
+  buildRunJobRunUri,
+  parseHunterImageMode,
+  resolveHunterStageConfig
+} from "./alchemy.config.ts"
+import {
   buildFlexStartInstanceBody,
   buildGrabNotificationEmail,
   buildTpuQueuedResourceBody,
   evaluateProfileGuard,
+  loadConfigFromEnv,
   makeInitialState,
   rolloverMonthIfNeeded,
   selectCandidates
@@ -234,4 +244,100 @@ test("Cloud TPU v2alpha1 QueuedResource Flex-Start profiles and expanded tpu7x z
   const node = spec["node"] as Record<string, unknown>
   assert.equal(node["acceleratorType"], "v5p-8")
   assert.equal(node["runtimeVersion"], "v2-alpha-tpuv5")
+})
+
+test("Alchemy stage config isolates dev vs prod resources and enforces MAX_ACTIVE_VMS, MAX_MONTHLY_USD, and RESEND_API_KEY secretKeyRef (#14679)", () => {
+  const dev = resolveHunterStageConfig("dev")
+  assert.equal(dev.isProd, false)
+  assert.equal(dev.jobId, "oa-rsi-capacity-hunter-dev")
+  assert.equal(dev.schedulerJobId, "oa-rsi-capacity-hunter-15m-dev")
+  assert.equal(dev.schedulerAccountId, "oa-rsi-sched-dev")
+  assert.equal(dev.runnerAccountId, "oa-rsi-hunter-dev")
+  assert.equal(dev.manageRunnerSa, true)
+  assert.equal(dev.maxActiveVms, 0)
+  assert.equal(dev.maxMonthlyUsd, 10)
+  assert.equal(dev.hunterGcsPrefix, "rsi-capacity-hunter-dev")
+  assert.equal(dev.taskCount, 1)
+  assert.equal(dev.maxRetries, 0)
+  assert.equal(dev.timeout, "180s")
+  assert.deepEqual(dev.limits, { cpu: "1", memory: "512Mi" })
+  assert.equal(dev.schedule, "*/15 * * * *")
+  assert.equal(dev.timeZone, "America/Chicago")
+  assert.deepEqual(dev.state, {
+    bucketName: ALCHEMY_STATE_BUCKET,
+    prefix: ALCHEMY_STATE_PREFIX,
+    location: ALCHEMY_GCP_REGION
+  })
+
+  const devEnv = buildHunterContainerEnv(dev, dev.resendSecretId)
+  const devEnvByName = new Map(devEnv.map((entry) => [entry.name, entry]))
+  assert.equal(devEnvByName.get("MAX_ACTIVE_VMS")?.value, "0")
+  assert.equal(devEnvByName.get("MAX_MONTHLY_USD")?.value, "10")
+  assert.equal(devEnvByName.get("HUNTER_GCS_PREFIX")?.value, "rsi-capacity-hunter-dev")
+  assert.deepEqual(devEnvByName.get("RESEND_API_KEY")?.valueSource, {
+    secretKeyRef: {
+      secret: "openagents-resend-api-key",
+      version: "latest"
+    }
+  })
+  assert.equal(devEnvByName.get("RESEND_API_KEY")?.value, undefined)
+
+  const prod = resolveHunterStageConfig("prod")
+  assert.equal(prod.isProd, true)
+  assert.equal(prod.jobId, "oa-rsi-capacity-hunter")
+  assert.equal(prod.schedulerJobId, "oa-rsi-capacity-hunter-15m")
+  assert.equal(prod.schedulerAccountId, "oa-rsi-sched-prod")
+  assert.equal(prod.manageRunnerSa, false)
+  assert.equal(prod.maxActiveVms, 1)
+  assert.equal(prod.maxMonthlyUsd, 300)
+  assert.equal(prod.hunterGcsPrefix, "rsi-capacity-hunter")
+
+  const prodEnv = buildHunterContainerEnv(prod, prod.resendSecretId)
+  const prodEnvByName = new Map(prodEnv.map((entry) => [entry.name, entry]))
+  assert.equal(prodEnvByName.get("MAX_ACTIVE_VMS")?.value, "1")
+  assert.equal(prodEnvByName.get("MAX_MONTHLY_USD")?.value, "300")
+  assert.equal(prodEnvByName.get("HUNTER_ENABLED")?.value, "true")
+  assert.deepEqual(prodEnvByName.get("RESEND_API_KEY")?.valueSource, {
+    secretKeyRef: {
+      secret: "openagents-resend-api-key",
+      version: "latest"
+    }
+  })
+
+  assert.equal(
+    buildRunJobRunUri({
+      location: prod.location,
+      project: prod.project,
+      jobId: prod.jobId
+    }),
+    "https://us-central1-run.googleapis.com/apis/run.googleapis.com/v1/namespaces/openagentsgemini/jobs/oa-rsi-capacity-hunter:run"
+  )
+
+  assert.equal(parseHunterImageMode(undefined), "prebuilt")
+  assert.equal(parseHunterImageMode("local"), "local")
+  assert.throws(() => parseHunterImageMode("invalid"), /Invalid HUNTER_IMAGE_MODE/)
+  assert.throws(() => resolveHunterStageConfig("prod", { maxMonthlyUsd: 5000 }), /Invalid MAX_MONTHLY_USD/)
+  assert.throws(() => resolveHunterStageConfig("prod", { maxActiveVms: 9 }), /Invalid MAX_ACTIVE_VMS/)
+})
+
+test("loadConfigFromEnv honors MAX_ACTIVE_VMS=0 dry-run stage cap without clamping back to 1 (#14679)", () => {
+  const parsedZero = loadConfigFromEnv([], {
+    GCP_PROJECT: "openagentsgemini",
+    HUNTER_GCS_PREFIX: "rsi-capacity-hunter-dev",
+    MAX_ACTIVE_VMS: "0",
+    MAX_MONTHLY_USD: "10",
+    RESEND_API_KEY: "re_test_nonempty"
+  })
+  assert.equal(parsedZero.maxActiveVms, 0)
+  assert.equal(parsedZero.maxMonthlyUsd, 10)
+  assert.equal(parsedZero.prefix, "rsi-capacity-hunter-dev")
+  assert.equal(parsedZero.resendApiKey, "re_test_nonempty")
+
+  const candidates = selectCandidates({
+    state: makeInitialState(new Date("2026-12-14T08:00:00Z")),
+    queuedJobs: [],
+    activeVmCount: 0,
+    config: parsedZero
+  })
+  assert.equal(candidates.length, 0)
 })
