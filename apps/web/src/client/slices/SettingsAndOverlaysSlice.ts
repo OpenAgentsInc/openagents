@@ -330,7 +330,23 @@ export const renderEarlyPublicOrAuthRoute = (
   }
 
   if (isSettingsRoute(model.route)) {
+    if (
+      !opts.platform.local.offlineLocalChat &&
+      !opts.platform.local.nativeMobileBridge &&
+      opts.authStatus !== null &&
+      opts.authStatus.checked &&
+      opts.authStatus.authRequired &&
+      !opts.authStatus.authenticated
+    ) {
+      const nextPath = authRedirectPathForRoute(model.route)
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(RedirectToLogin(h, { key: `settings-auth-redirect-${nextPath}`, props: { nextPath } }))
+    }
     const activeNav = settingsNavFromRoute(model.route)
+    const apiConsoleOnly = opts.authStatus?.apiConsoleOnly === true
+    const apiConsoleLaunch = opts.authStatus?.apiConsoleLaunch === true
     return ThemeProvider(h, {
       theme: "dark",
       className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
@@ -341,6 +357,8 @@ export const renderEarlyPublicOrAuthRoute = (
           activeNav,
           sidebarOpen: model.sidebarOpen,
           activeTeamId: opts.effectiveActiveTeamId,
+          apiConsoleOnly,
+          apiConsoleLaunch,
           ...(opts.authStatus !== null && opts.authStatus.label.length > 0
             ? { userName: opts.authStatus.label }
             : {}),
@@ -359,7 +377,8 @@ export const renderEarlyPublicOrAuthRoute = (
       }),
       renderCommandPaletteOverlay(h, model, {
         onChatScreen: false,
-        githubConnected: opts.authStatus?.githubConnected === true
+        githubConnected: opts.authStatus?.githubConnected === true,
+        apiConsoleOnly: apiConsoleOnly || activeNav === "console"
       })
     )
   }
@@ -546,6 +565,7 @@ export const renderCommandPaletteOverlay = (
   opts: {
     readonly onChatScreen: boolean
     readonly githubConnected?: boolean | undefined
+    readonly apiConsoleOnly?: boolean | undefined
   }
 ) => {
   if (!model.paletteOpen) return null
@@ -576,21 +596,25 @@ export const renderCommandPaletteOverlay = (
   const paletteItems: ReadonlyArray<CommandItem> = [
     ...(!opts.onChatScreen
       ? [
-          {
-            value: "setup:connectors",
-            label: "Manage connectors",
-            group: "setup",
-            icon: "plug" as const,
-            keywords: connectorKeywords,
-            testId: "command-manage-connectors"
-          },
-          {
-            value: "setup:local",
-            label: "Run locally",
-            group: "setup",
-            icon: "laptop" as const,
-            keywords: ["desktop", "local", "download", "mac", "app"]
-          },
+          ...(opts.apiConsoleOnly !== true
+            ? [
+                {
+                  value: "setup:connectors",
+                  label: "Manage connectors",
+                  group: "setup",
+                  icon: "plug" as const,
+                  keywords: connectorKeywords,
+                  testId: "command-manage-connectors"
+                },
+                {
+                  value: "setup:local",
+                  label: "Run locally",
+                  group: "setup",
+                  icon: "laptop" as const,
+                  keywords: ["desktop", "local", "download", "mac", "app"]
+                }
+              ]
+            : []),
           {
             value: "setup:credits",
             label: "Add credits",
@@ -609,14 +633,18 @@ export const renderCommandPaletteOverlay = (
             testId: "command-manage-connectors"
           }
         ]),
-    {
-      value: "action:new-chat",
-      label: "New chat",
-      group: "actions",
-      icon: "plus",
-      shortcut: "⌘N",
-      keywords: ["create", "thread", "conversation"]
-    },
+    ...(opts.apiConsoleOnly !== true
+      ? [
+          {
+            value: "action:new-chat",
+            label: "New chat",
+            group: "actions",
+            icon: "plus" as const,
+            shortcut: "⌘N",
+            keywords: ["create", "thread", "conversation"]
+          }
+        ]
+      : []),
     ...(opts.onChatScreen
       ? [
           {

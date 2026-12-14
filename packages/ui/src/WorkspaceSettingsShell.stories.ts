@@ -4,6 +4,8 @@ import { WorkspaceSettingsShell, type SettingsNavId } from "./WorkspaceSettingsS
 import { SettingsRow, SettingsSection } from "./workbench/SettingsSection.ts"
 
 const TITLES: Record<SettingsNavId, string> = {
+  console: "Console",
+  playground: "Playground",
   general: "Overview",
   "api-keys": "API keys",
   usage: "Usage",
@@ -36,6 +38,8 @@ export default defineStories({
   args: {
     section: control.select(
       [
+        "console",
+        "playground",
         "general",
         "api-keys",
         "usage",

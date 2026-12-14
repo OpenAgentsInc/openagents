@@ -68,6 +68,7 @@ import { BriefingService } from "./BriefingService.ts"
 import { BrowserSessionVault } from "./BrowserSessionVault.ts"
 import { CapabilityGrantService } from "./CapabilityGrantService.ts"
 import { makeChatAuthGuard } from "./chatAuthGuard.ts"
+import { PrereleaseGateConfig, resolvePrereleaseSurfaceState } from "./prereleaseGate.ts"
 import { ChatControlToolService } from "./ChatControlToolService.ts"
 import { CompanyAlignmentLoraService } from "./CompanyAlignmentLoraService.ts"
 import { ConsumerOAuthService } from "./ConsumerOAuthService.ts"
@@ -241,6 +242,7 @@ export interface OpenAgentsServerOverrides {
   readonly catalogOverlayLayer?: Layer.Layer<HostedCatalogOverlay> | undefined
   readonly sarahBrokerLayer?: Layer.Layer<SarahHostedBroker> | undefined
   readonly prereleaseDefault?: boolean | undefined
+  readonly apiConsoleDefault?: boolean | undefined
 }
 
 /**
@@ -679,7 +681,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       )
     ),
     CompanyAlignmentLoraService.layerFromEnv.pipe(Layer.provideMerge(BaseStores)),
-    TestTimeCapabilityServiceLive
+    TestTimeCapabilityServiceLive,
+    PrereleaseGateConfig.layer({
+      prereleaseDefault: overrides.prereleaseDefault,
+      apiConsoleDefault: overrides.apiConsoleDefault
+    })
   ).pipe(
     Layer.provideMerge(
       PreviewService.layerFromEnv.pipe(
@@ -693,6 +699,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       Effect.gen(function*() {
         const auth = yield* Auth
         const workos = yield* WorkOSService
+        const surface = resolvePrereleaseSurfaceState({
+          principal: null,
+          prereleaseDefault: overrides.prereleaseDefault,
+          apiConsoleDefault: overrides.apiConsoleDefault
+        })
         return () =>
           Effect.succeed({
             checked: false,
@@ -701,6 +712,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
             isAdmin: false,
             authRequired: auth.mode === "required",
             workosEnabled: workos.enabled,
+            apiConsoleOnly: surface.apiConsoleOnly,
+            apiConsoleLaunch: surface.apiConsoleLaunch,
             label: "",
             email: null,
             githubConnected: false,
@@ -921,6 +934,11 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
                   .pipe(Effect.orElseSucceed(() => null))
               : null
 
+          const surface = resolvePrereleaseSurfaceState({
+            principal: resolvedPrincipal,
+            prereleaseDefault: overrides.prereleaseDefault,
+            apiConsoleDefault: overrides.apiConsoleDefault
+          })
           const authStatusForRequest = {
             checked: true,
             authenticated: isSignedIn,
@@ -928,6 +946,8 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
             isAdmin: isSignedIn ? isAdminEmail(resolvedPrincipal.email ?? null) : false,
             authRequired: auth.mode === "required",
             workosEnabled: workos.enabled,
+            apiConsoleOnly: surface.apiConsoleOnly,
+            apiConsoleLaunch: surface.apiConsoleLaunch,
             ...(isSignedIn ? { accountId: resolvedPrincipal.accountId } : {}),
             label: isSignedIn ? resolvedPrincipal.label : "",
             email: isSignedIn ? (resolvedPrincipal.email ?? null) : null,
@@ -958,7 +978,10 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
   return Layer.mergeAll(
     DevSeedFixtureLayer,
     AgentReadyRoutes,
-    makeChatAuthGuard({ prereleaseDefault: overrides.prereleaseDefault }),
+    makeChatAuthGuard({
+      prereleaseDefault: overrides.prereleaseDefault,
+      apiConsoleDefault: overrides.apiConsoleDefault
+    }),
     HomeSsrRoute,
     ApiRoutes,
     AuthWorkosRoutes,

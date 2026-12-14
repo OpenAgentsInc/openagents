@@ -121,6 +121,7 @@ export const PlaygroundStarterSchema = Schema.Struct({
 
 export const PlaygroundPropsSchema = Schema.Struct({
   orgLabel: Schema.String,
+  orgHref: Schema.optional(Schema.String),
   title: Schema.String,
   ephemeralNote: Schema.String,
   emptyHeading: Schema.String,
@@ -1248,7 +1249,7 @@ export const ModelPlaygroundView = <Msg>(
   return PlatformConsoleShell(h, {
     testId: "model-playground",
     orgLabel: props.orgLabel,
-    orgHref: "/",
+    orgHref: props.orgHref ?? "/",
     title: props.title,
     titleNote: props.ephemeralNote,
     leftOpen: model.leftOpen,

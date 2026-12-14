@@ -15,8 +15,28 @@
  *   - Authenticated users NOT on the allowlist see a clean Darklit "Private preview" gate
  *     with a Log out control (and `403` on API calls).
  */
+import { Context, Layer } from "effect"
 import { ADMIN_EMAIL, isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import type { AuthPrincipal } from "./Auth.ts"
+
+export interface PrereleaseGateConfigData {
+  readonly prereleaseDefault: boolean
+  readonly apiConsoleDefault: boolean
+}
+
+export class PrereleaseGateConfig extends Context.Service<
+  PrereleaseGateConfig,
+  PrereleaseGateConfigData
+>()("openagents/PrereleaseGateConfig") {
+  static readonly layer = (config: {
+    readonly prereleaseDefault?: boolean | undefined
+    readonly apiConsoleDefault?: boolean | undefined
+  }): Layer.Layer<PrereleaseGateConfig> =>
+    Layer.succeed(PrereleaseGateConfig, {
+      prereleaseDefault: config.prereleaseDefault === true,
+      apiConsoleDefault: config.apiConsoleDefault === true
+    })
+}
 
 /** Default public launch target: Monday, December 14, 2026 at 2:00 PM CT (CST, UTC-6). */
 export const DEFAULT_PRERELEASE_LAUNCH_AT_ISO = "2026-12-14T20:00:00Z"
@@ -50,6 +70,58 @@ export const isPrereleaseModeEnabled = (
   if (raw === "0" || raw === "false" || raw === "off") return false
   if (raw === "1" || raw === "true" || raw === "on") return true
   return defaultEnabled
+}
+
+/**
+ * When enabled alongside Prerelease Mode (`OA_API_CONSOLE_LAUNCH=1` or `apiConsoleDefault: true`
+ * unless `OA_API_CONSOLE_LAUNCH=0` explicitly disables it):
+ *   - `/` remains the Darklit v2 countdown splash ("Opening soon") for unauthenticated and
+ *     non-admin visitors.
+ *   - Any authenticated user can directly access the API Console (`/console`, `/playground`,
+ *     `/settings`, `/settings/api-keys`, `/settings/usage`, `/settings/billing`,
+ *     `/settings/rate-limits`, `/settings/members`, `/settings/workspaces`, `/settings/privacy`,
+ *     `/settings/accounts`, plus console-linked docs/models/pricing/status) and its backend APIs
+ *     (including `/api/v1/*`, `/v1/*`, `/api/billing/*`, `/api/credits/*`, `/api/mesh/api-keys*`,
+ *     and workspace/member `/api/teams*` CRUD). Unauthenticated visitors to any API Console URL
+ *     are redirected `302` to `/login?next=<encoded path>`.
+ *   - Project chat & workspace threads (`/chat`, `/c`, `/projects`, `/inbox`, `/environments`,
+ *     `/dashboard`, `/settings/connectors`, `/api/conversations*`, `/api/projects*`, etc.)
+ *     stay strictly gated behind the prerelease allowlist.
+ */
+export const isApiConsolePublicEnabled = (
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  defaultEnabled = false
+): boolean => {
+  const raw = (env["OA_API_CONSOLE_LAUNCH"] ?? env["OA_PRERELEASE_API_CONSOLE"] ?? "")
+    .trim()
+    .toLowerCase()
+  if (raw === "0" || raw === "false" || raw === "off") return false
+  if (raw === "1" || raw === "true" || raw === "on") return true
+  return defaultEnabled
+}
+
+export const resolvePrereleaseSurfaceState = (options: {
+  readonly principal: AuthPrincipal | null
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly prereleaseDefault?: boolean | undefined
+  readonly apiConsoleDefault?: boolean | undefined
+}): {
+  readonly prereleaseActive: boolean
+  readonly apiConsoleLaunch: boolean
+  readonly fullPreviewApproved: boolean
+  readonly apiConsoleOnly: boolean
+} => {
+  const env = options.env ?? process.env
+  const prereleaseActive = isPrereleaseModeEnabled(env, options.prereleaseDefault === true)
+  const apiConsoleLaunch =
+    prereleaseActive && isApiConsolePublicEnabled(env, options.apiConsoleDefault === true)
+  const fullPreviewApproved = isPrereleaseApprovedPrincipal(options.principal, env)
+  return {
+    prereleaseActive,
+    apiConsoleLaunch,
+    fullPreviewApproved,
+    apiConsoleOnly: apiConsoleLaunch && !fullPreviewApproved
+  }
 }
 
 const parseCsvSet = (raw: string | undefined): ReadonlySet<string> => {
@@ -160,6 +232,118 @@ export const isPrereleaseApiPath = (pathname: string): boolean =>
   pathname.startsWith("/.well-known/") ||
   pathname === "/openapi.json"
 
+const normalizePath = (pathname: string): string =>
+  pathname.length > 1 ? pathname.replace(/\/+$/, "") : pathname
+
+/**
+ * Legal reference pages linked directly from `/login` footer — readable without login
+ * while API Console Launch is active.
+ */
+export const isApiConsoleLegalPath = (pathname: string): boolean => {
+  const p = normalizePath(pathname)
+  return p === "/terms" || p === "/terms.md" || p === "/privacy" || p === "/privacy.md"
+}
+
+const API_CONSOLE_EXACT_PAGES = new Set<string>([
+  "/console",
+  "/playground",
+  "/settings",
+  "/settings/api-keys",
+  "/settings/usage",
+  "/settings/billing",
+  "/settings/rate-limits",
+  "/settings/members",
+  "/settings/workspaces",
+  "/settings/privacy",
+  "/settings/accounts",
+  "/pricing",
+  "/pricing.md",
+  "/status",
+  "/docs",
+  "/docs.md",
+  "/models"
+])
+
+/**
+ * Authenticated UI & reference pages opened by API Console Launch (`OA_API_CONSOLE_LAUNCH=1`).
+ * Unauthenticated requests redirect `302` to `/login?next=<path>`; project chat (`/chat`,
+ * `/c`, `/projects`, `/dashboard`, `/inbox`, `/environments`, `/settings/connectors`, etc.)
+ * is intentionally excluded and stays gated.
+ */
+export const isApiConsolePagePath = (pathname: string): boolean => {
+  const p = normalizePath(pathname)
+  if (API_CONSOLE_EXACT_PAGES.has(p)) return true
+  if (p.startsWith("/docs/") || p.startsWith("/models/")) return true
+  return false
+}
+
+const TEAM_WORKSPACE_API_RE =
+  /^\/api\/teams(?:\/[^/]+(?:\/members(?:\/[^/]+)?)?|\/invitations\/[^/]+(?:\/accept)?)?$/
+
+/**
+ * Authenticated backend APIs required by the API Console UI and OpenAI/Anthropic SDK inference.
+ * Explicitly excludes chat/project/conversation/environment/sandbox/connector/forge APIs.
+ */
+export const isApiConsoleApiPath = (pathname: string): boolean => {
+  const p = normalizePath(pathname)
+  if (
+    p === "/api/mode" ||
+    p === "/openapi.json" ||
+    p === "/api/credits/checkout" ||
+    p === "/api/credits/redeem" ||
+    p === "/api/credits/status" ||
+    p === "/api/mesh/api-keys" ||
+    p.startsWith("/api/mesh/api-keys/") ||
+    p === "/api/mesh/v1/chat/completions" ||
+    p === "/api/billing/profile" ||
+    p === "/api/billing/history" ||
+    p === "/api/billing/portal" ||
+    p === "/api/status/snapshot" ||
+    p === "/api/status/stream" ||
+    p === "/v1" ||
+    p.startsWith("/v1/")
+  ) {
+    return true
+  }
+
+  if (
+    p === "/api/v1/chat/completions" ||
+    p === "/api/v1/completions" ||
+    p === "/api/v1/messages" ||
+    p.startsWith("/api/v1/messages/") ||
+    p === "/api/v1/responses" ||
+    p.startsWith("/api/v1/responses/") ||
+    p === "/api/v1/embeddings" ||
+    p === "/api/v1/inference" ||
+    p === "/api/v1/models" ||
+    p.startsWith("/api/v1/models/") ||
+    p === "/api/v1/pricing/changes" ||
+    p === "/api/v1/checkpoints" ||
+    p === "/api/v1/openapi.json" ||
+    p === "/api/v1/account/balance" ||
+    p === "/api/v1/account/auto-recharge" ||
+    p.startsWith("/api/v1/usage/") ||
+    p === "/api/v1/credits/ledger" ||
+    p.startsWith("/api/v1/keys/") ||
+    p === "/api/v1/experiments" ||
+    p.startsWith("/api/v1/experiments/") ||
+    p === "/api/v1/feedback" ||
+    p === "/api/v1/files" ||
+    p.startsWith("/api/v1/files/") ||
+    p === "/api/v1/batches" ||
+    p.startsWith("/api/v1/batches/")
+  ) {
+    return true
+  }
+
+  // Only core workspace/member/invitation CRUD on /api/teams (excludes /docs, /slack, /operators, /alignment).
+  if (TEAM_WORKSPACE_API_RE.test(p)) {
+    return true
+  }
+
+  return false
+}
+
 const escapeHtml = (raw: string): string =>
   raw
     .replaceAll("&", "&amp;")
@@ -172,9 +356,11 @@ export const renderPrereleaseSplashHtml = (options?: {
   readonly signedInEmail?: string | null | undefined
   readonly launchAtMs?: number | undefined
   readonly nowMs?: number | undefined
+  readonly consoleHref?: string | null | undefined
 }): string => {
   const email = (options?.signedInEmail ?? "").trim()
   const isRestrictedSignedIn = email.length > 0
+  const consoleHref = (options?.consoleHref ?? "").trim()
   const targetMs = options?.launchAtMs ?? resolvePrereleaseLaunchAtMs(process.env)
   const nowMs = options?.nowMs ?? Date.now()
   const initialCountdown = formatPrereleaseCountdown(targetMs - nowMs)
@@ -188,9 +374,15 @@ export const renderPrereleaseSplashHtml = (options?: {
     <p>${escapeHtml(email)} does not have access yet.</p>`
     : `<time id="oa-countdown" class="countdown" datetime="${targetIso}" data-target-ms="${targetMs}" aria-label="Launch countdown">${initialCountdown}</time>`
 
+  const consoleBtnHtml =
+    isRestrictedSignedIn && consoleHref.startsWith("/")
+      ? `<a href="${escapeHtml(consoleHref)}" class="btn-primary">API Console</a>`
+      : ""
+
   const actionHtml = isRestrictedSignedIn
     ? `<div class="actions">
-        <button id="oa-logout-btn" type="button" class="btn-primary">Log out</button>
+        ${consoleBtnHtml}
+        <button id="oa-logout-btn" type="button" class="${consoleBtnHtml ? "btn-secondary" : "btn-primary"}">Log out</button>
       </div>
       <script>
         document.getElementById("oa-logout-btn")?.addEventListener("click", async () => {
@@ -315,6 +507,23 @@ export const renderPrereleaseSplashHtml = (options?: {
       border: 1px solid var(--oa-ink-primary);
       background: var(--oa-ink-primary);
       color: var(--oa-void);
+      font-family: inherit;
+      font-size: 13px;
+      font-weight: 500;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-secondary {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 36px;
+      padding: 0 18px;
+      border-radius: 9999px;
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: transparent;
+      color: var(--oa-ink-primary);
       font-family: inherit;
       font-size: 13px;
       font-weight: 500;

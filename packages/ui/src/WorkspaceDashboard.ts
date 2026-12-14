@@ -15,13 +15,7 @@ import type { UiSlot } from "./types.ts"
  *     command approvals, questions, decisions, and PR reviews.
  */
 
-export type WorkspaceDashboardNavId =
-  | "home"
-  | "projects"
-  | "playground"
-  | "api-keys"
-  | "usage"
-  | "billing"
+export type WorkspaceDashboardNavId = "home" | "projects"
 export type WorkspaceDashboardLayout = "briefing" | "welcome"
 export type DashboardCardKind = "setup" | "command" | "question" | "decision" | "pr"
 
@@ -139,11 +133,7 @@ const NAV_ITEMS: ReadonlyArray<{
   readonly href: string
 }> = [
   { id: "home", label: "Home", icon: "home", href: "/" },
-  { id: "projects", label: "Projects", icon: "briefcase", href: "/projects" },
-  { id: "playground", label: "Playground", icon: "terminal", href: "/playground" },
-  { id: "api-keys", label: "API keys", icon: "key", href: "/settings/api-keys" },
-  { id: "usage", label: "Usage", icon: "gauge", href: "/settings/usage" },
-  { id: "billing", label: "Billing", icon: "credit-card", href: "/settings/billing" }
+  { id: "projects", label: "Projects", icon: "briefcase", href: "/projects" }
 ]
 
 export const DashboardActionCard = <Msg>(
@@ -491,21 +481,6 @@ export const WorkspaceDashboard = <Msg, R = never>(
             ),
 
             h.div.class("oa-dash-sidebar-footer").children(
-              options.creditsLabel !== undefined
-                ? h.a
-                    .class("oa-dash-balance-card")
-                    .attrs({
-                      href: "/settings/billing",
-                      "data-testid": "dashboard-balance-card"
-                    })
-                    .children(
-                      h.span.class("oa-dash-balance-label").children("Balance"),
-                      h.span
-                        .class("oa-dash-balance-amount")
-                        .attrs({ "data-testid": "sidebar-credits-amount" })
-                        .children(options.creditsLabel)
-                    )
-                : null,
               h.div.class("oa-dash-footer-row").children(
                 ButtonLink(h, {
                   href: "/settings",
@@ -515,7 +490,16 @@ export const WorkspaceDashboard = <Msg, R = never>(
                   className: "oa-dash-footer-link",
                   attrs: { "data-testid": "dashboard-settings-link" },
                   children: [Icon(h, { name: "settings", size: 14 }), h.span("Settings")]
-                })
+                }),
+                options.creditsLabel !== undefined
+                  ? h.a
+                      .class("oa-dash-footer-credits")
+                      .attrs({
+                        href: "/settings/usage",
+                        "data-testid": "dashboard-credits-link"
+                      })
+                      .children(options.creditsLabel)
+                  : null
               )
             )
           ),

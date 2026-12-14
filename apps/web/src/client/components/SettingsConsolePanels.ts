@@ -19,6 +19,7 @@ import { Stream } from "effect"
 import { Subscription } from "effect/ui"
 import { Html } from "effect/ui/html"
 import {
+  AcceptInvitationCmd,
   buildBillingAddressDraft,
   CreateApiKeyCmd,
   CreateCreditsCheckoutCmd,
@@ -144,6 +145,8 @@ export const SettingsConsolePanel = Html.component({
     savingWorkspaceName: false,
     members: [],
     invitations: [],
+    pendingWorkspaceInvitations: [],
+    acceptingInviteId: null,
     inviteEmailDraft: "",
     inviteRoleDraft: "member" as const,
     invitingMember: false,
@@ -229,11 +232,12 @@ export const SettingsConsolePanel = Html.component({
     SettledUsageExtrasLoad: ($, { byModel, savedUsdMicros }) =>
       $.evolve({ loading: false, fetchedByModel: [...byModel], savedUsdMicros }),
 
-    SettledTeamLoad: ($, { members, invitations, teams, error }) =>
+    SettledTeamLoad: ($, { members, invitations, pendingWorkspaceInvitations, teams, error }) =>
       $.evolve({
         loading: false,
         members: [...members],
         invitations: [...invitations],
+        pendingWorkspaceInvitations: [...pendingWorkspaceInvitations],
         fetchedTeams: [...teams],
         error
       }),
@@ -312,6 +316,7 @@ export const SettingsConsolePanel = Html.component({
     SettledWorkspaceCreated: ($, { teamId, notice, error }) => {
       const next = $.evolve({
         creatingWorkspace: false,
+        acceptingInviteId: null,
         newWorkspaceName: error === null ? "" : $.model.newWorkspaceName,
         notice,
         error,
@@ -604,6 +609,10 @@ export const SettingsConsolePanel = Html.component({
       )
     },
     SelectedWorkspace: ($, { teamId }) => $.emit(SettingsConsoleEmit.SelectedTeam({ teamId })),
+    ClickedAcceptInvitation: ($, { inviteId }) =>
+      $.evolve({ acceptingInviteId: inviteId, error: null, notice: null }).run(
+        AcceptInvitationCmd.make({ inviteId })
+      ),
 
     ChangedBudgetDraft: ($, { value }) => $.evolve({ budgetDraftUsd: value }),
     SavedBudget: ($) => {
@@ -893,6 +902,8 @@ export const SettingsConsolePanel = Html.component({
             active: props.activeTeamId === t.id
           }))
         ],
+        pendingInvitations: model.pendingWorkspaceInvitations,
+        acceptingInviteId: model.acceptingInviteId,
         newWorkspaceName: model.newWorkspaceName,
         creatingWorkspace: model.creatingWorkspace,
         notice: model.notice,
@@ -900,7 +911,9 @@ export const SettingsConsolePanel = Html.component({
         onChangeNewWorkspaceName: (value) =>
           SettingsConsoleMessage.ChangedNewWorkspaceName({ value }),
         onSubmitCreateWorkspace: SettingsConsoleMessage.SubmittedCreateWorkspace(),
-        onSelectWorkspace: (teamId) => SettingsConsoleMessage.SelectedWorkspace({ teamId })
+        onSelectWorkspace: (teamId) => SettingsConsoleMessage.SelectedWorkspace({ teamId }),
+        onAcceptInvitation: (inviteId) =>
+          SettingsConsoleMessage.ClickedAcceptInvitation({ inviteId })
       })
     }
 

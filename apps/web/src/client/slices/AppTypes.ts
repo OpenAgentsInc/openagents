@@ -571,6 +571,7 @@ export const isChatRoute = (route: AppRoute): boolean =>
   route._tag === "LegacyConversation"
 
 export const isSettingsRoute = (route: AppRoute): boolean =>
+  route._tag === "Console" ||
   route._tag === "Settings" ||
   route._tag === "SettingsApiKeys" ||
   route._tag === "SettingsBilling" ||
@@ -640,8 +641,12 @@ export const sessionIdFromRoute = (route: AppRoute, fallback: string): string =>
     : fallback
 
 export const authRedirectPathForRoute = (route: AppRoute): string =>
-  route._tag === "Activate"
-    ? AppRoute.print(route)
+  route._tag === "Console"
+    ? "/console"
+    : route._tag === "Playground"
+      ? "/playground"
+      : route._tag === "Activate"
+        ? AppRoute.print(route)
     : route._tag === "Conversation"
     ? `/chat/${encodeURIComponent(route.params.id)}`
     : route._tag === "LegacyConversation"
@@ -848,7 +853,7 @@ export const AppSpec = Html.component({
     environments: {
       query: EnvironmentsQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route)
+        isChatWorkspaceRoute(model.route) && !isSettingsRoute(model.route)
           ? { refresh: invalidationToken(model.invalidations, "environments") }
           : undefined
     },
@@ -870,7 +875,7 @@ export const AppSpec = Html.component({
     projects: {
       query: ProjectsQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route)
+        isChatWorkspaceRoute(model.route) && !isSettingsRoute(model.route)
           ? {
               refresh: invalidationToken(model.invalidations, "projects"),
               teamId: verifiedTeamIdForQueries(model)
@@ -882,6 +887,8 @@ export const AppSpec = Html.component({
       args: ({ model }) =>
         model.route._tag === "Home" ||
         model.route._tag === "Dashboard" ||
+        model.route._tag === "Console" ||
+        model.route._tag === "Playground" ||
         isSettingsRoute(model.route) ||
         isChatWorkspaceRoute(model.route) ||
         isUiShowcaseRoute(model.route) ||
@@ -914,7 +921,7 @@ export const AppSpec = Html.component({
     introspect: {
       query: IntrospectQuery,
       args: ({ model }) =>
-        isChatWorkspaceRoute(model.route)
+        isChatWorkspaceRoute(model.route) && !isSettingsRoute(model.route)
           ? { refresh: invalidationToken(model.invalidations, "introspect") }
           : undefined
     },

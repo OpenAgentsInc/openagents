@@ -1,6 +1,8 @@
 import { Effect, Schema, Stream } from "effect"
+import { AsyncResult } from "effect/reactivity"
 import { Command, Subscription, UiSchema } from "effect/ui"
 import { Html } from "effect/ui/html"
+import { AuthStatusQuery } from "../queries/WorkspaceQueries.ts"
 import {
   ModelPlaygroundView,
   PLAYGROUND_MAX_TOKEN_LEVELS,
@@ -298,7 +300,13 @@ export const PlaygroundPage = Html.component({
   name: "PlaygroundPage",
   props: Schema.Struct({}),
   model: PlaygroundPageModelSchema,
-  message: PlaygroundPageMessage
+  message: PlaygroundPageMessage,
+  queries: {
+    auth: {
+      query: AuthStatusQuery,
+      args: () => ({ refresh: 0 })
+    }
+  }
 }).make({
   init: () => {
     const isNarrowViewport =
@@ -724,8 +732,70 @@ export const PlaygroundPage = Html.component({
     }
   },
   view: (h, model) => {
+    const auth = AsyncResult.isSuccess(h.queries.auth) ? h.queries.auth.value : null
+    const useApiConsoleNav = auth?.apiConsoleOnly === true || auth?.apiConsoleLaunch === true
+    const consoleNavItems = useApiConsoleNav
+      ? [
+          {
+            label: "Home",
+            href: "/console",
+            icon: "home",
+            section: "Console",
+            testId: "pg-nav-home"
+          },
+          {
+            label: "Playground",
+            href: "/playground",
+            icon: "terminal",
+            active: true,
+            section: "Console",
+            testId: "pg-nav-playground"
+          },
+          {
+            label: "API Keys",
+            href: "/settings/api-keys",
+            icon: "key",
+            section: "Console",
+            testId: "pg-nav-api-keys"
+          },
+          {
+            label: "Usage",
+            href: "/settings/usage",
+            icon: "gauge",
+            section: "Console",
+            testId: "pg-nav-usage"
+          },
+          {
+            label: "Billing",
+            href: "/settings/billing",
+            icon: "credit-card",
+            section: "Console",
+            testId: "pg-nav-credits"
+          },
+          {
+            label: "Rate limits",
+            href: "/settings/rate-limits",
+            icon: "activity",
+            section: "Console",
+            testId: "pg-nav-rate-limits"
+          },
+          {
+            label: "Settings",
+            href: "/settings",
+            icon: "settings",
+            section: "Console",
+            testId: "pg-nav-settings"
+          }
+        ]
+      : PLAYGROUND_PROPS.navItems
+    const consoleBottomLinks = useApiConsoleNav
+      ? PLAYGROUND_PROPS.bottomLinks.filter((item) => item.href !== "/chat")
+      : PLAYGROUND_PROPS.bottomLinks
     const mergedProps: PlaygroundProps = {
       ...PLAYGROUND_PROPS,
+      orgHref: useApiConsoleNav ? "/console" : "/",
+      navItems: consoleNavItems,
+      bottomLinks: consoleBottomLinks,
       models: mergePlaygroundCheckpoints(PLAYGROUND_PROPS.models, model.liveCheckpoints)
     }
     return ModelPlaygroundView(h, {

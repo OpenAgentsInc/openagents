@@ -194,19 +194,62 @@ describe("Pro Console Dashboard & Settings UI", () => {
     })
   )
 
-  it.effect("renders signed-in Dashboard home with console sidebar links, Balance card, and Quickstart strip", () =>
+  it.effect("keeps signed-in Chat Dashboard separate from API Console (no console cards or console nav in chat)", () =>
     Effect.gen(function* () {
       const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
       yield* TestHost.settle
       yield* play.expect(Locator.testId("dashboard-page")).toExist()
-      yield* play.expect(Locator.testId("dashboard-nav-playground")).toExist()
-      yield* play.expect(Locator.testId("dashboard-nav-api-keys")).toExist()
-      yield* play.expect(Locator.testId("dashboard-nav-usage")).toExist()
-      yield* play.expect(Locator.testId("dashboard-nav-billing")).toExist()
-      yield* play.expect(Locator.testId("dashboard-balance-card")).toExist()
+      yield* play.expect(Locator.testId("dashboard-oa-composer")).toExist()
+      expect(document.querySelector('[data-testid="console-home-quickstart"]')).toBeNull()
+      expect(document.querySelector('[data-testid="dashboard-nav-playground"]')).toBeNull()
+      expect(document.querySelector('[data-testid="dashboard-nav-api-keys"]')).toBeNull()
+      expect(document.querySelector('[data-testid="dashboard-balance-card"]')).toBeNull()
+    }).pipe(Effect.provide(makeAuthedLayer("/")))
+  )
+
+  it.effect("renders standalone /console API Console home with Console nav, Balance card, and Quickstart strip (zero chat)", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+      yield* TestHost.settle
       yield* play.expect(Locator.testId("console-home-quickstart")).toExist()
       yield* play.expect(Locator.testId("qs-balance")).toHaveText("$25.00")
-    }).pipe(Effect.provide(makeAuthedLayer("/")))
+      yield* play.expect(Locator.testId("settings-nav-console")).toExist()
+      yield* play.expect(Locator.testId("settings-nav-playground")).toExist()
+      yield* play.expect(Locator.testId("settings-nav-api-keys")).toExist()
+      yield* play.expect(Locator.testId("settings-nav-usage")).toExist()
+      yield* play.expect(Locator.testId("settings-nav-billing")).toExist()
+      yield* play.expect(Locator.testId("settings-nav-rate-limits")).toExist()
+      yield* play.expect(Locator.testId("settings-balance-card")).toExist()
+      expect(document.querySelector('[data-testid="dashboard-oa-composer"]')).toBeNull()
+      expect(document.querySelector('[data-testid="settings-back-btn"]')).toBeNull()
+    }).pipe(Effect.provide(makeAuthedLayer("/console")))
+  )
+
+  it.effect("renders /playground with pure API Console nav (no Chat, Forge, Swarm, or Earn) in API Console Launch mode", () =>
+    Effect.gen(function* () {
+      const play = yield* HtmlPlay.make(App, Router.props(AppRoute))
+      yield* TestHost.settle
+      yield* play.expect(Locator.testId("model-playground")).toExist()
+      yield* play.expect(Locator.testId("pg-nav-home")).toHaveAttribute("href", "/console")
+      yield* play.expect(Locator.testId("pg-nav-rate-limits")).toExist()
+      expect(document.querySelector('[data-testid="pg-nav-forge"]')).toBeNull()
+      expect(document.querySelector('[data-testid="pg-nav-swarm"]')).toBeNull()
+      expect(document.querySelector('[data-testid="pg-nav-earn"]')).toBeNull()
+      expect(document.querySelector('a[href="/chat"]')).toBeNull()
+    }).pipe(
+      Effect.provide(
+        Layer.mergeAll(
+          makeAuthedLayer("/playground"),
+          AuthStatusQuery.toLayer(() =>
+            Effect.succeed({
+              ...signedInAuth,
+              apiConsoleOnly: true,
+              apiConsoleLaunch: true
+            })
+          )
+        )
+      )
+    )
   )
 
   it.effect("executes live billing profile fetch, email edit, redeem code, and API key creation against HTTP responses", () =>

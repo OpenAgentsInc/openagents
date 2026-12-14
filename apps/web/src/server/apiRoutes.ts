@@ -2,6 +2,7 @@ import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServerResponse } from "effect/http"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import { UpsertEnvironmentRequest } from "@openagentsinc/shared/environments.ts"
+import { PrereleaseGateConfig, resolvePrereleaseSurfaceState } from "./prereleaseGate.ts"
 import {
   ApiRouteSharedContext,
   ApiRouteSharedContextLive,
@@ -38,6 +39,11 @@ const CoreApiRoutes = HttpRouter.addAll(
       authenticate,
       resolveGitHubStatus
     } = yield* ApiRouteSharedContext
+    const prereleaseCfgOpt = yield* Effect.serviceOption(PrereleaseGateConfig)
+    const prereleaseCfg =
+      prereleaseCfgOpt._tag === "Some"
+        ? prereleaseCfgOpt.value
+        : { prereleaseDefault: false, apiConsoleDefault: false }
 
     return [
       HttpRouter.route(
@@ -128,6 +134,11 @@ const CoreApiRoutes = HttpRouter.addAll(
                 (principal.workosUserId || principal.npub)
             )
             const isAdmin = Boolean(principal && isAdminEmail(principal.email))
+            const surface = resolvePrereleaseSurfaceState({
+              principal,
+              prereleaseDefault: prereleaseCfg.prereleaseDefault,
+              apiConsoleDefault: prereleaseCfg.apiConsoleDefault
+            })
             const github = yield* resolveGitHubStatus(principal)
             const creditSummary =
               signedIn && principal
@@ -137,6 +148,8 @@ const CoreApiRoutes = HttpRouter.addAll(
               authenticated,
               signedIn,
               isAdmin,
+              apiConsoleOnly: surface.apiConsoleOnly,
+              apiConsoleLaunch: surface.apiConsoleLaunch,
               mode: auth.mode,
               workosEnabled: workos.enabled,
               principal,

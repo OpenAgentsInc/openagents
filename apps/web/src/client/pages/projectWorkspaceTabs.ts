@@ -161,7 +161,7 @@ export const ProjectWorkspaceMessage = UiSchema.TaggedEnum({
   ToggledSidebar: {},
   OpenedCommandPalette: {},
   SelectedNav: {
-    nav: Schema.Literals(["home", "projects", "playground", "api-keys", "usage", "billing"])
+    nav: Schema.Literals(["home", "projects"])
   },
   StartedNewChat: {},
   PickedTeam: { teamId: Schema.NullOr(Schema.String) },

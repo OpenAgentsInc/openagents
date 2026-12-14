@@ -5,7 +5,6 @@ import { Html } from "effect/ui/html"
 import { formatUsdCredits, resolveEffectiveCredits } from "@openagentsinc/shared/credits.ts"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import {
-  ConsoleHomeQuickstart,
   CopyButton,
   ExecutionRail,
   Icon,
@@ -105,14 +104,7 @@ export const DashboardPageProps = Schema.Struct({
   githubLogin: Schema.optional(Schema.NullOr(Schema.String))
 })
 
-const DashboardNavSchema = Schema.Literals([
-  "home",
-  "projects",
-  "playground",
-  "api-keys",
-  "usage",
-  "billing"
-])
+const DashboardNavSchema = Schema.Literals(["home", "projects"])
 
 const DashboardModel = Schema.Struct({
   sidebarOpen: Schema.Boolean,
@@ -512,27 +504,15 @@ export const DashboardPage = Html.component({
         )
       ),
     RefreshedSidebar: ($) => $.evolve({ sidebarRefresh: $.model.sidebarRefresh + 1 }),
-    SelectedNav: ($, { nav }) => {
-      if (nav === "home") {
-        return $.evolve({
-          activeNav: nav,
-          messages: [],
-          streaming: false,
-          activeAssistantId: null
-        }).run(FocusDashboardComposerCommand.make({}))
-      }
-      const target =
-        nav === "playground"
-          ? AppRoute.Playground()
-          : nav === "api-keys"
-            ? AppRoute.SettingsApiKeys()
-            : nav === "usage"
-              ? AppRoute.SettingsUsage()
-              : nav === "billing"
-                ? AppRoute.SettingsBilling()
-                : AppRoute.Projects()
-      return $.run(Command.map(Router.push(AppRoute, target), () => Component.noop))
-    },
+    SelectedNav: ($, { nav }) =>
+      nav === "home"
+        ? $.evolve({
+            activeNav: nav,
+            messages: [],
+            streaming: false,
+            activeAssistantId: null
+          }).run(FocusDashboardComposerCommand.make({}))
+        : $.run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
         DashboardEmit.SelectedTeam({ teamId })
@@ -1063,16 +1043,6 @@ export const DashboardPage = Html.component({
           })
         : undefined
 
-    const welcomeFooter =
-      model.messages.length === 0
-        ? ConsoleHomeQuickstart(h, {
-            planLabel: effectiveCreditsMicros > 0 || activeTeamId !== null ? "Pro" : "Free / Local",
-            creditsMicros: effectiveCreditsMicros,
-            todayTokens: usage?.todayTokens ?? 0,
-            todayUsdMicros: usage?.todayUsdMicros ?? 0
-          })
-        : undefined
-
     return WorkspaceDashboard(h, {
       layout: "welcome",
       greetingLead: "Welcome",
@@ -1084,7 +1054,6 @@ export const DashboardPage = Html.component({
       queueItems: [],
       projects: [],
       ...(sidebarBody !== undefined ? { sidebarBody } : {}),
-      ...(welcomeFooter !== undefined ? { welcomeFooter } : {}),
       creditsLabel: resolvedCreditsLabel,
       teamSwitcher,
       thread,

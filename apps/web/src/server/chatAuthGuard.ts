@@ -5,6 +5,10 @@ import { isAdminEmail, isAdminUiPath } from "@openagentsinc/shared/admin.ts"
 import { AGENT_PLAYBOOKS } from "./AgentOnboardingDocs.ts"
 import { Auth, resolvePrincipalSessionId } from "./Auth.ts"
 import {
+  isApiConsoleApiPath,
+  isApiConsoleLegalPath,
+  isApiConsolePagePath,
+  isApiConsolePublicEnabled,
   isPrereleaseApiPath,
   isPrereleaseApprovedPrincipal,
   isPrereleaseBypassPath,
@@ -47,6 +51,8 @@ const decodeSegmentSafe = (raw: string): string => {
 }
 
 export const isProtectedChatPagePath = (pathname: string): boolean =>
+  pathname === "/console" ||
+  pathname === "/console/" ||
   pathname === "/claim" ||
   pathname.startsWith("/claim/") ||
   pathname === "/activate" ||
@@ -94,6 +100,7 @@ const isRetiredStandaloneRedirectPath = (pathname: string): boolean =>
  */
 export const makeChatAuthGuard = (options?: {
   readonly prereleaseDefault?: boolean | undefined
+  readonly apiConsoleDefault?: boolean | undefined
 }) =>
   HttpRouter.use((router) =>
   Effect.gen(function*() {
@@ -125,9 +132,91 @@ export const makeChatAuthGuard = (options?: {
           isPrereleaseModeEnabled(process.env, options?.prereleaseDefault === true) &&
           !isPrereleaseBypassPath(url.pathname)
         ) {
+          const apiConsolePublic = isApiConsolePublicEnabled(
+            process.env,
+            options?.apiConsoleDefault === true
+          )
           const principal = yield* resolveActivePrincipal(req.headers, req.method)
           const isApproved = isPrereleaseApprovedPrincipal(principal, process.env)
           if (!isApproved) {
+            if (apiConsolePublic) {
+              // Keep `/` as the countdown homepage for both unauthenticated and non-admin visitors.
+              if (
+                (req.method === "GET" || req.method === "HEAD") &&
+                (url.pathname === "/" || url.pathname === "")
+              ) {
+                return HttpServerResponse.text(renderPrereleaseSplashHtml(), {
+                  status: 200,
+                  contentType: "text/html; charset=utf-8",
+                  headers: {
+                    "cache-control": "no-store",
+                    "x-robots-tag": "noindex, nofollow",
+                    vary: "Cookie"
+                  }
+                })
+              }
+
+              // Allow legal pages linked from `/login` without auth.
+              if (
+                (req.method === "GET" || req.method === "HEAD") &&
+                isApiConsoleLegalPath(url.pathname)
+              ) {
+                return yield* httpEffect
+              }
+
+              // Route workspace invitation email links (`/teams?tab=invitations&invite=...`)
+              // cleanly into the API Console Workspaces panel.
+              if (
+                (req.method === "GET" || req.method === "HEAD") &&
+                (url.pathname === "/teams" || url.pathname === "/teams/") &&
+                (url.searchParams.has("invite") || url.searchParams.get("tab") === "invitations")
+              ) {
+                return HttpServerResponse.empty({
+                  status: 302,
+                  headers: {
+                    location: `/settings/workspaces${url.search}`,
+                    "cache-control": "no-store"
+                  }
+                })
+              }
+
+              // API Console UI pages: require authentication (redirect to /login?next=...) and allow any signed-in user.
+              if (
+                (req.method === "GET" || req.method === "HEAD") &&
+                isApiConsolePagePath(url.pathname)
+              ) {
+                if (principal === null) {
+                  const next = `${url.pathname}${url.search}`
+                  return HttpServerResponse.empty({
+                    status: 302,
+                    headers: {
+                      location: `/login?next=${encodeURIComponent(next)}`,
+                      "cache-control": "no-store"
+                    }
+                  })
+                }
+                return yield* httpEffect
+              }
+
+              // API Console & OpenAI/Anthropic inference endpoints: require authentication.
+              if (isApiConsoleApiPath(url.pathname)) {
+                if (req.method === "OPTIONS" || principal !== null) {
+                  return yield* httpEffect
+                }
+                return HttpServerResponse.text(
+                  JSON.stringify({
+                    code: "unauthenticated",
+                    error: "Authentication required."
+                  }),
+                  {
+                    status: 401,
+                    contentType: "application/json",
+                    headers: { "cache-control": "no-store" }
+                  }
+                )
+              }
+            }
+
             if (isPrereleaseApiPath(url.pathname) || (req.method !== "GET" && req.method !== "HEAD")) {
               return HttpServerResponse.text(
                 JSON.stringify({
@@ -146,7 +235,10 @@ export const makeChatAuthGuard = (options?: {
             }
             if (principal !== null && principal.authMethod !== "dev_local") {
               return HttpServerResponse.text(
-                renderPrereleaseSplashHtml({ signedInEmail: principal.email ?? principal.label }),
+                renderPrereleaseSplashHtml({
+                  signedInEmail: principal.email ?? principal.label,
+                  ...(apiConsolePublic ? { consoleHref: "/console" } : {})
+                }),
                 {
                   status: 403,
                   contentType: "text/html; charset=utf-8",

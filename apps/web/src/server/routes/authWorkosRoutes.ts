@@ -22,6 +22,7 @@ import {
   verifySessionToken
 } from "../Auth.ts"
 import { formatRateLimitHeaders } from "../RateLimitService.ts"
+import { PrereleaseGateConfig, resolvePrereleaseSurfaceState } from "../prereleaseGate.ts"
 import { WorkOSError } from "../WorkOSContract.ts"
 import {
   ApiRouteSharedContext,
@@ -240,6 +241,11 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
       authenticate,
       autoClaimStarterForNative
     } = yield* ApiRouteSharedContext
+    const prereleaseCfgOpt = yield* Effect.serviceOption(PrereleaseGateConfig)
+    const prereleaseCfg =
+      prereleaseCfgOpt._tag === "Some"
+        ? prereleaseCfgOpt.value
+        : { prereleaseDefault: false, apiConsoleDefault: false }
 
     return [
       declareRoute(
@@ -492,6 +498,14 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
             const isClaimTarget = nextPath === "/claim" || nextPath.startsWith("/claim?")
             if (isClaimTarget) {
               nextPath = "/"
+            }
+            const magicSurface = resolvePrereleaseSurfaceState({
+              principal: { ...principalData, authMethod: "session_cookie" },
+              prereleaseDefault: prereleaseCfg.prereleaseDefault,
+              apiConsoleDefault: prereleaseCfg.apiConsoleDefault
+            })
+            if (magicSurface.apiConsoleOnly && nextPath === "/") {
+              nextPath = "/console"
             }
             const res = yield* jsonResponse(
               {
@@ -968,6 +982,22 @@ export const AuthWorkosRoutes = HttpRouter.addAll(
               redirectTarget === "/claim" || redirectTarget.startsWith("/claim?")
             if (isClaimRedirect) {
               redirectTarget = "/"
+            }
+            const callbackSurface = resolvePrereleaseSurfaceState({
+              principal: {
+                accountId,
+                kind: "person",
+                label: fullName || user.email,
+                workosUserId: user.id,
+                email: user.email,
+                organizationId: user.organizationId ?? undefined,
+                authMethod: "session_cookie"
+              },
+              prereleaseDefault: prereleaseCfg.prereleaseDefault,
+              apiConsoleDefault: prereleaseCfg.apiConsoleDefault
+            })
+            if (callbackSurface.apiConsoleOnly && redirectTarget === "/") {
+              redirectTarget = "/console"
             }
             yield* Effect.logInfo(`workos.callback ok userId=${user.id} next=${redirectTarget}`)
             return redirectResponse(redirectTarget, [

@@ -511,8 +511,16 @@ export interface ConsoleWorkspaceItem {
   readonly active: boolean
 }
 
+export interface ConsolePendingWorkspaceInvitation {
+  readonly id: string
+  readonly teamName: string
+  readonly role: "owner" | "admin" | "member" | "viewer"
+}
+
 export interface ConsoleWorkspacesPanelOptions<Msg> {
   readonly workspaces: ReadonlyArray<ConsoleWorkspaceItem>
+  readonly pendingInvitations?: ReadonlyArray<ConsolePendingWorkspaceInvitation> | undefined
+  readonly acceptingInviteId?: string | null | undefined
   readonly newWorkspaceName: string
   readonly creatingWorkspace?: boolean | undefined
   readonly notice?: string | null | undefined
@@ -522,6 +530,7 @@ export interface ConsoleWorkspacesPanelOptions<Msg> {
   readonly onChangeNewWorkspaceName?: ((value: string) => Msg) | undefined
   readonly onSubmitCreateWorkspace?: Msg | undefined
   readonly onSelectWorkspace?: ((teamId: string | null) => Msg) | undefined
+  readonly onAcceptInvitation?: ((inviteId: string) => Msg) | undefined
 }
 
 export const ConsoleWorkspacesPanel = <Msg>(
@@ -563,6 +572,36 @@ export const ConsoleWorkspacesPanel = <Msg>(
           })
         )
       ),
+
+      options.pendingInvitations !== undefined && options.pendingInvitations.length > 0
+        ? SettingsSection(h, {
+            key: "workspaces-pending-invitations",
+            title: "Invites",
+            rows: options.pendingInvitations.map((inv) =>
+              SettingsRow(h, {
+                key: inv.id,
+                ring: { state: "semantic", tone: "warn", size: 10 },
+                pair: {
+                  primary: inv.teamName,
+                  muted: inv.role
+                },
+                control:
+                  options.onAcceptInvitation !== undefined
+                    ? Button(h, {
+                        variant: "solid",
+                        color: "primary",
+                        size: "xs",
+                        loading: options.acceptingInviteId === inv.id,
+                        disabled: options.acceptingInviteId === inv.id,
+                        attrs: { "data-testid": `workspace-accept-invite-${inv.id}` },
+                        onClick: options.onAcceptInvitation(inv.id),
+                        children: "Accept"
+                      })
+                    : undefined
+              })
+            )
+          })
+        : null,
 
       SettingsSection(h, {
         key: "workspaces-directory",

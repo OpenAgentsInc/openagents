@@ -10,10 +10,6 @@
 | Toggle sidebar | `dashboard-sidebar-toggle` | Hides or shows the left sidebar | Top right of sidebar (or collapsed rail) |
 | Home | `dashboard-nav-home` | Navigates to Home (`/`) | Primary sidebar navigation |
 | Projects | `dashboard-nav-projects` | Navigates to Projects (`/projects`) | Primary sidebar navigation |
-| Playground | `dashboard-nav-playground` | Navigates to Playground (`/playground`) | Primary sidebar navigation |
-| API keys | `dashboard-nav-api-keys` | Navigates to API keys settings (`/settings/api-keys`) | Primary sidebar navigation |
-| Usage | `dashboard-nav-usage` | Navigates to Usage settings (`/settings/usage`) | Primary sidebar navigation |
-| Billing | `dashboard-nav-billing` | Navigates to Billing settings (`/settings/billing`) | Primary sidebar navigation |
 | Project folder | `sidebar-folder-*` | Expands or collapses a project's chats (optional) | Sidebar thread inbox |
 | New chat in project | `sidebar-folder-new-*` | Starts a new chat scoped to that project (optional) | Right end of project folder row |
 | Inbox shelf | `sidebar-shelf-*` | Expands or collapses Pinned / Threads / Snoozed / Settled shelf (optional) | Sidebar thread inbox |
@@ -22,9 +18,9 @@
 | Snooze thread | `sidebar-row-snooze-*` | Snoozes or wakes that thread (optional) | Thread row hover actions |
 | Settle thread | `sidebar-row-settle-*` | Marks thread settled (optional) | Thread row hover actions |
 | Restore thread | `sidebar-row-restore-*` | Restores settled thread back to active shelf (optional) | Settled thread row hover actions |
-| USD balance card | `dashboard-balance-card` | Displays USD credits balance and links to `/settings/billing` (optional) | Sidebar footer |
 | Settings | `dashboard-settings-link` | Navigates to Settings (`/settings`) | Sidebar footer |
+| USD credits | `dashboard-credits-link` | Displays USD credits balance and links to `/settings/usage` (optional) | Sidebar footer |
 
 ## Findings
 
-- Unified onto `WorkspaceDashboard` + `renderSidebarThreadList` (`ef6ace8213`, `5ff3543e21`): top bar holds `SidebarTeamSwitcher` (`dashboard-team-switcher`), `⌘K` search trigger, New chat (`/`), and sidebar toggle; primary nav links cover Home, Projects, Playground, API keys, Usage, and Billing; scrollable body renders Pinned / Threads / Snoozed / Settled shelves with inline Pin / Snooze / Settle / Restore actions; footer shows USD Balance card and Settings link.
+- Chat sidebar stays focused on chat & projects (`Home`, `Projects`, thread shelves, quiet `Settings` + USD credits footer); the standalone API Console (`Home`, `Playground`, `API keys`, `Usage`, `Billing`, `Rate limits`, workspace settings) lives separately under `/console`, `/playground`, and `/settings/*`.

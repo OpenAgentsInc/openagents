@@ -906,14 +906,22 @@ export const StripeCreditsRoutes = HttpRouter.addAll(
             )
           }
           const publicOrigin = (yield* readOptCfg("OA_PUBLIC_ORIGIN", "https://openagents.com")).trim()
+          const portalConfigId = (yield* readOptCfg("OA_STRIPE_PORTAL_CONFIG_ID")).trim()
+          const rawReturnPath =
+            typeof raw?.["returnPath"] === "string" && raw["returnPath"].trim().startsWith("/")
+              ? raw["returnPath"].trim()
+              : "/settings/billing"
           const returnUrl = resolveSafeRedirectUrl(
             typeof raw?.["returnUrl"] === "string" ? raw["returnUrl"] : undefined,
             publicOrigin,
-            "/settings/billing"
+            rawReturnPath
           )
           const form = new URLSearchParams()
           form.set("customer", customerId)
           form.set("return_url", returnUrl)
+          if (portalConfigId.length > 0) {
+            form.set("configuration", portalConfigId)
+          }
           const resp = yield* effectFetchText("https://api.stripe.com/v1/billing_portal/sessions", {
             method: "POST",
             headers: {

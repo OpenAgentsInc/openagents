@@ -10,8 +10,10 @@ import {
   writeStoredUsageTimeZonePreference
 } from "@openagentsinc/shared/usage.ts"
 import {
+  API_CONSOLE_NAV_GROUPS,
   Button,
   ButtonLink,
+  ConsoleHomeQuickstart,
   SettingsRow,
   SettingsSection,
   Switch,
@@ -32,6 +34,8 @@ import {
 } from "../queries/WorkspaceQueries.ts"
 
 const SettingsNavSchema = Schema.Literals([
+  "console",
+  "playground",
   "general",
   "api-keys",
   "usage",
@@ -49,6 +53,10 @@ const SettingsNavSchema = Schema.Literals([
 
 export const settingsNavFromRoute = (route: AppRoute): SettingsNavId => {
   switch (route._tag) {
+    case "Console":
+      return "console"
+    case "Playground":
+      return "playground"
     case "SettingsApiKeys":
       return "api-keys"
     case "SettingsBilling":
@@ -80,6 +88,10 @@ export const settingsNavFromRoute = (route: AppRoute): SettingsNavId => {
 
 export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
   switch (nav) {
+    case "console":
+      return AppRoute.Console()
+    case "playground":
+      return AppRoute.Playground()
     case "api-keys":
       return AppRoute.SettingsApiKeys()
     case "billing":
@@ -110,6 +122,8 @@ export const routeForSettingsNav = (nav: SettingsNavId): AppRoute => {
 }
 
 const PAGE_TITLES: Record<SettingsNavId, string> = {
+  console: "Console",
+  playground: "Playground",
   general: "Overview",
   "api-keys": "API keys",
   usage: "Usage",
@@ -124,6 +138,19 @@ const PAGE_TITLES: Record<SettingsNavId, string> = {
   keybindings: "Shortcuts",
   diagnostics: "Diagnostics"
 }
+
+const isApiConsoleTab = (nav: SettingsNavId): boolean =>
+  nav === "console" ||
+  nav === "playground" ||
+  nav === "general" ||
+  nav === "api-keys" ||
+  nav === "usage" ||
+  nav === "billing" ||
+  nav === "rate-limits" ||
+  nav === "members" ||
+  nav === "workspaces" ||
+  nav === "privacy" ||
+  nav === "accounts"
 
 const isConsoleSection = (
   nav: SettingsNavId
@@ -163,6 +190,8 @@ export const SettingsPageProps = Schema.Struct({
   activeNav: SettingsNavSchema,
   sidebarOpen: Schema.optional(Schema.Boolean),
   activeTeamId: Schema.optional(Schema.NullOr(Schema.String)),
+  apiConsoleOnly: Schema.optional(Schema.Boolean),
+  apiConsoleLaunch: Schema.optional(Schema.Boolean),
   userName: Schema.optional(Schema.String),
   userEmail: Schema.optional(Schema.String),
   accountId: Schema.optional(Schema.String),
@@ -406,8 +435,25 @@ export const SettingsPage = Html.component({
     const githubConnected = auth?.checked ? auth.githubConnected : props.githubConnected === true
     const githubLogin = auth?.checked ? auth.githubLogin : (props.githubLogin ?? null)
     const activeTimeZone = resolveActiveUsageTimeZone(model.timeZonePref)
+    const apiConsoleOnly = props.apiConsoleOnly === true || auth?.apiConsoleOnly === true
+    const apiConsoleLaunch = props.apiConsoleLaunch === true || auth?.apiConsoleLaunch === true
+    const useConsoleShell =
+      props.activeNav === "console" ||
+      apiConsoleOnly ||
+      (apiConsoleLaunch && isApiConsoleTab(props.activeNav))
 
-    const content = isConsoleSection(props.activeNav)
+    const content =
+      props.activeNav === "console"
+        ? ConsoleHomeQuickstart(h, {
+            planLabel:
+              creditsMicros > 0 || (props.activeTeamId !== null && props.activeTeamId !== undefined)
+                ? "Pro"
+                : "Free / Local",
+            creditsMicros,
+            todayTokens: usage?.todayTokens ?? 0,
+            todayUsdMicros: usage?.todayUsdMicros ?? 0
+          })
+        : isConsoleSection(props.activeNav)
       ? SettingsConsolePanel(h, {
           key: `settings-console-${props.activeNav}`,
           props: {
@@ -501,21 +547,25 @@ export const SettingsPage = Html.component({
                           : "Connect"
                     })
                   }),
-                  SettingsRow(h, {
-                    key: "desktop",
-                    icon: "laptop",
-                    pair: {
-                      primary: "Local runtime",
-                      muted: "Desktop app"
-                    },
-                    control: ButtonLink(h, {
-                      href: "/download",
-                      variant: "outline",
-                      color: "secondary",
-                      size: "xs",
-                      children: "Download"
-                    })
-                  })
+                  ...(!apiConsoleOnly
+                    ? [
+                        SettingsRow(h, {
+                          key: "desktop",
+                          icon: "laptop",
+                          pair: {
+                            primary: "Local runtime",
+                            muted: "Desktop app"
+                          },
+                          control: ButtonLink(h, {
+                            href: "/download",
+                            variant: "outline",
+                            color: "secondary",
+                            size: "xs",
+                            children: "Download"
+                          })
+                        })
+                      ]
+                    : [])
                 ]
               })
             )
@@ -608,6 +658,7 @@ export const SettingsPage = Html.component({
                 )
 
     const isWide =
+      props.activeNav === "console" ||
       props.activeNav === "billing" ||
       props.activeNav === "api-keys" ||
       props.activeNav === "usage"
@@ -616,6 +667,13 @@ export const SettingsPage = Html.component({
       activeNav: props.activeNav,
       pageTitle: PAGE_TITLES[props.activeNav],
       sidebarOpen: props.sidebarOpen ?? model.sidebarOpen,
+      ...(useConsoleShell
+        ? {
+            brandLabel: "API Console",
+            navGroups: API_CONSOLE_NAV_GROUPS,
+            hideBackLink: true
+          }
+        : {}),
       wide: isWide,
       creditsLabel,
       standalone: true,

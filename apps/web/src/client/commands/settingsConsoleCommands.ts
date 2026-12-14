@@ -60,6 +60,13 @@ export const ConsoleInviteRowSchema = Schema.Struct({
 })
 export type ConsoleInviteRow = typeof ConsoleInviteRowSchema.Type
 
+export const ConsolePendingWorkspaceInviteSchema = Schema.Struct({
+  id: Schema.String,
+  teamName: Schema.String,
+  role: TeamRole
+})
+export type ConsolePendingWorkspaceInvite = typeof ConsolePendingWorkspaceInviteSchema.Type
+
 export const SettingsConsolePanelProps = Schema.Struct({
   section: ConsoleSectionSchema,
   activeTeamId: Schema.NullOr(Schema.String),
@@ -169,6 +176,8 @@ export const SettingsConsoleModel = Schema.Struct({
   savingWorkspaceName: Schema.Boolean,
   members: Schema.Array(ConsoleMemberRowSchema),
   invitations: Schema.Array(ConsoleInviteRowSchema),
+  pendingWorkspaceInvitations: Schema.Array(ConsolePendingWorkspaceInviteSchema),
+  acceptingInviteId: Schema.NullOr(Schema.String),
   inviteEmailDraft: Schema.String,
   inviteRoleDraft: Schema.Literals(["admin", "member", "viewer"]),
   invitingMember: Schema.Boolean,
@@ -204,6 +213,7 @@ export const SettingsConsoleMessage = UiSchema.TaggedEnum({
     key: Schema.String,
     members: Schema.Array(ConsoleMemberRowSchema),
     invitations: Schema.Array(ConsoleInviteRowSchema),
+    pendingWorkspaceInvitations: Schema.Array(ConsolePendingWorkspaceInviteSchema),
     teams: Schema.Array(ConsoleTeamOptionSchema),
     error: Schema.NullOr(Schema.String)
   },
@@ -328,6 +338,7 @@ export const SettingsConsoleMessage = UiSchema.TaggedEnum({
   ChangedNewWorkspaceName: { value: Schema.String },
   SubmittedCreateWorkspace: {},
   SelectedWorkspace: { teamId: Schema.NullOr(Schema.String) },
+  ClickedAcceptInvitation: { inviteId: Schema.String },
 
   ChangedBudgetDraft: { value: Schema.String },
   SavedBudget: {},
@@ -987,6 +998,7 @@ export const LoadTeamConsoleCmd = Command.make(
             : Promise.resolve(null)
         ])
         const teams: Array<ConsoleTeamOption> = []
+        const pendingWorkspaceInvitations: Array<ConsolePendingWorkspaceInvite> = []
         if (teamsRes.ok) {
           const data = await readJsonObject(teamsRes)
           const rawTeams = Array.isArray(data["teams"]) ? data["teams"] : []
@@ -1000,6 +1012,28 @@ export const LoadTeamConsoleCmd = Command.make(
                 plan: typeof rec["plan"] === "string" ? rec["plan"] : "pro",
                 memberCount: typeof rec["memberCount"] === "number" ? rec["memberCount"] : 1,
                 role: typeof rec["role"] === "string" ? rec["role"] : "member"
+              })
+            }
+          }
+          const rawPending = Array.isArray(data["pendingInvitations"])
+            ? data["pendingInvitations"]
+            : []
+          for (const item of rawPending) {
+            if (!item || typeof item !== "object") continue
+            const rec = item as Record<string, unknown>
+            const roleOpt = Schema.decodeUnknownOption(TeamRole)(rec["role"])
+            if (
+              typeof rec["id"] === "string" &&
+              roleOpt._tag === "Some" &&
+              (rec["status"] === undefined || rec["status"] === "pending")
+            ) {
+              pendingWorkspaceInvitations.push({
+                id: rec["id"],
+                teamName:
+                  typeof rec["teamName"] === "string" && rec["teamName"].trim().length > 0
+                    ? rec["teamName"].trim()
+                    : "Workspace",
+                role: roleOpt.value
               })
             }
           }
@@ -1050,6 +1084,7 @@ export const LoadTeamConsoleCmd = Command.make(
           key,
           members,
           invitations,
+          pendingWorkspaceInvitations,
           teams,
           error: null
         })
@@ -1058,6 +1093,7 @@ export const LoadTeamConsoleCmd = Command.make(
           key,
           members: [],
           invitations: [],
+          pendingWorkspaceInvitations: [],
           teams: [],
           error: err instanceof Error ? err.message : "Failed to load workspace."
         })
@@ -1294,6 +1330,44 @@ export const RevokeInvitationCmd = Command.make(
         return SettingsConsoleMessage.SettledOrgMutation({
           notice: null,
           error: err instanceof Error ? err.message : "Revoke failed."
+        })
+      }
+    })
+)
+
+export const AcceptInvitationCmd = Command.make(
+  "openagents/SettingsConsoleAcceptInvitation",
+  {
+    args: { inviteId: Schema.String },
+    mode: "queue"
+  },
+  ({ inviteId }) =>
+    Effect.promise<SettingsConsoleMessage>(async () => {
+      try {
+        const res = await defaultApiHttpBoundary.fetch(
+          `/api/teams/invitations/${encodeURIComponent(inviteId)}/accept`,
+          { method: "POST", credentials: "same-origin", timeoutMs: 12_000 }
+        )
+        const data = await readJsonObject(res)
+        if (!res.ok) {
+          return SettingsConsoleMessage.SettledWorkspaceCreated({
+            teamId: null,
+            notice: null,
+            error: typeof data["error"] === "string" ? data["error"] : `Accept failed (${res.status}).`
+          })
+        }
+        const team = data["team"] as Record<string, unknown> | undefined
+        const teamId = typeof team?.["id"] === "string" ? team["id"] : null
+        return SettingsConsoleMessage.SettledWorkspaceCreated({
+          teamId,
+          notice: "Joined workspace.",
+          error: null
+        })
+      } catch (err) {
+        return SettingsConsoleMessage.SettledWorkspaceCreated({
+          teamId: null,
+          notice: null,
+          error: err instanceof Error ? err.message : "Accept failed."
         })
       }
     })

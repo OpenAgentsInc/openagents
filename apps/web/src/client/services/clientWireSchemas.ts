@@ -32,6 +32,8 @@ export const AuthMeWireSchema = Schema.Struct({
   authenticated: Schema.optional(Schema.Boolean),
   signedIn: Schema.optional(Schema.Boolean),
   isAdmin: Schema.optional(Schema.Boolean),
+  apiConsoleOnly: Schema.optional(Schema.Boolean),
+  apiConsoleLaunch: Schema.optional(Schema.Boolean),
   mode: Schema.optional(Schema.String),
   workosEnabled: Schema.optional(Schema.Boolean),
   principal: Schema.optional(

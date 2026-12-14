@@ -178,21 +178,13 @@ export const ProjectWorkspacePage = Html.component({
     ToggledSidebar: ($) =>
       $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(ProjectWorkspaceEmit.ToggledSidebar()),
     OpenedCommandPalette: ($) => $.emit(ProjectWorkspaceEmit.OpenedCommandPalette()),
-    SelectedNav: ($, { nav }) => {
-      const target =
-        nav === "home"
-          ? AppRoute.Home()
-          : nav === "playground"
-            ? AppRoute.Playground()
-            : nav === "api-keys"
-              ? AppRoute.SettingsApiKeys()
-              : nav === "usage"
-                ? AppRoute.SettingsUsage()
-                : nav === "billing"
-                  ? AppRoute.SettingsBilling()
-                  : AppRoute.Projects()
-      return $.run(Command.map(Router.push(AppRoute, target), () => Component.noop))
-    },
+    SelectedNav: ($, { nav }) =>
+      $.run(
+        Command.map(
+          Router.push(AppRoute, nav === "home" ? AppRoute.Home() : AppRoute.Projects()),
+          () => Component.noop
+        )
+      ),
     StartedNewChat: ($) =>
       $.run(Command.map(Router.push(AppRoute, AppRoute.Home()), () => Component.noop)),
     PickedTeam: ($, { teamId }) =>

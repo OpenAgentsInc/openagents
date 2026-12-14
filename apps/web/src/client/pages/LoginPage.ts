@@ -361,6 +361,13 @@ export const LoginPage = Html.component({
         })
       }
       const email = ($.model.sentEmail || $.model.email).trim().toLowerCase()
+      const authStatus = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const defaultApiConsoleDest =
+        $.model.nextPath === "/" &&
+        (authStatus?.apiConsoleOnly === true ||
+          (authStatus?.apiConsoleLaunch === true && authStatus?.isAdmin !== true))
+          ? "/console"
+          : $.model.nextPath
       return $.evolve({
         busy: true,
         error: null,
@@ -370,7 +377,7 @@ export const LoginPage = Html.component({
           VerifyMagicAuthCommand.make({
             email,
             code: digits,
-            next: $.model.nextPath
+            next: defaultApiConsoleDest
           }),
           (result) => LoginPageMessage.SettledVerifyMagic({ result })
         )
@@ -465,13 +472,20 @@ export const LoginPage = Html.component({
 
     ClickedNostrSignIn: ($) => {
       if ($.model.busy) return $.model
+      const authStatus = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const nostrNext =
+        $.model.nextPath === "/" &&
+        (authStatus?.apiConsoleOnly === true ||
+          (authStatus?.apiConsoleLaunch === true && authStatus?.isAdmin !== true))
+          ? "/console"
+          : $.model.nextPath
       return $.evolve({
         busy: true,
         error: null,
         info: null
       }).run(
         Command.map(
-          SignInWithNostrCommand.make({ next: $.model.nextPath }),
+          SignInWithNostrCommand.make({ next: nostrNext }),
           (result) => LoginPageMessage.SettledNostrSignIn({ result })
         )
       )
@@ -512,7 +526,12 @@ export const LoginPage = Html.component({
     const authResult = h.queries.auth
     const authStatus = AsyncResult.isSuccess(authResult) ? authResult.value : null
     const isSignedIn = Boolean(authStatus?.signedIn) && !model.loggedOutLocally
-    const dest = model.nextPath || "/"
+    const rawDest = model.nextPath || "/"
+    const useConsoleDest =
+      rawDest === "/" &&
+      (authStatus?.apiConsoleOnly === true ||
+        (authStatus?.apiConsoleLaunch === true && authStatus?.isAdmin !== true))
+    const dest = useConsoleDest ? "/console" : rawDest
     const encodedDest = encodeURIComponent(dest)
 
     const heading = isSignedIn

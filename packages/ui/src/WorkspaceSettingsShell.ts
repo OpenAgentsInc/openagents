@@ -13,6 +13,8 @@ import type { UiSlot } from "./types.ts"
  */
 
 export type SettingsNavId =
+  | "console"
+  | "playground"
   | "general"
   | "api-keys"
   | "usage"
@@ -75,13 +77,44 @@ export const DEFAULT_SETTINGS_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = 
   }
 ]
 
+export const API_CONSOLE_NAV_GROUPS: ReadonlyArray<SettingsNavGroupSpec> = [
+  {
+    label: "Console",
+    items: [
+      { id: "console", label: "Home", icon: "home", href: "/console" },
+      { id: "playground", label: "Playground", icon: "terminal", href: "/playground" }
+    ]
+  },
+  {
+    label: "API & Billing",
+    items: [
+      { id: "api-keys", label: "API keys", icon: "key", href: "/settings/api-keys" },
+      { id: "usage", label: "Usage", icon: "gauge", href: "/settings/usage" },
+      { id: "billing", label: "Billing", icon: "credit-card", href: "/settings/billing" },
+      { id: "rate-limits", label: "Rate limits", icon: "activity", href: "/settings/rate-limits" }
+    ]
+  },
+  {
+    label: "Workspace",
+    items: [
+      { id: "general", label: "Overview", icon: "user", href: "/settings" },
+      { id: "members", label: "Members", icon: "users", href: "/settings/members" },
+      { id: "workspaces", label: "Workspaces", icon: "layers", href: "/settings/workspaces" },
+      { id: "privacy", label: "Data & privacy", icon: "shield", href: "/settings/privacy" },
+      { id: "accounts", label: "Accounts", icon: "git-branch", href: "/settings/accounts" }
+    ]
+  }
+]
+
 export interface WorkspaceSettingsShellOptions<Msg> {
   readonly activeNav: SettingsNavId
   readonly pageTitle: string
   readonly sidebarOpen: boolean
+  readonly brandLabel?: string | undefined
   readonly navGroups?: ReadonlyArray<SettingsNavGroupSpec> | undefined
   readonly backLabel?: string | undefined
   readonly backHref?: string | undefined
+  readonly hideBackLink?: boolean | undefined
   readonly creditsLabel?: string | undefined
   readonly wide?: boolean | undefined
   readonly standalone?: boolean | undefined
@@ -95,6 +128,7 @@ export interface WorkspaceSettingsShellOptions<Msg> {
 
 export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSettingsShellOptions<Msg>) => {
   const groups = options.navGroups ?? DEFAULT_SETTINGS_NAV_GROUPS
+  const brandLabel = options.brandLabel ?? "Settings"
   const backLabel = options.backLabel ?? "Back to chat"
   const backHref = options.backHref ?? "/"
 
@@ -115,8 +149,8 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
         .children(
           h.div.class("oa-dash-sidebar-top").children(
             h.div.class("oa-dash-brand").children(
-              Icon(h, { name: "settings", size: 16 }),
-              h.span.class("oa-dash-brand-name").children("Settings")
+              Icon(h, { name: options.brandLabel ? "terminal" : "settings", size: 16 }),
+              h.span.class("oa-dash-brand-name").children(brandLabel)
             ),
             h.div.class("oa-dash-sidebar-top-actions").children(
               Button(h, {
@@ -205,18 +239,20 @@ export const WorkspaceSettingsShell = <Msg>(h: Html.H<Msg>, options: WorkspaceSe
                       .children(options.creditsLabel)
                   )
               : null,
-            h.div.class("oa-dash-footer-row").children(
-              ButtonLink(h, {
-                href: backHref,
-                variant: "ghost",
-                color: "secondary",
-                size: "xs",
-                className: "oa-dash-footer-link",
-                ...(options.onBack !== undefined ? { onClick: options.onBack } : {}),
-                attrs: { "data-testid": "settings-back-btn" },
-                children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
-              })
-            )
+            options.hideBackLink === true
+              ? null
+              : h.div.class("oa-dash-footer-row").children(
+                  ButtonLink(h, {
+                    href: backHref,
+                    variant: "ghost",
+                    color: "secondary",
+                    size: "xs",
+                    className: "oa-dash-footer-link",
+                    ...(options.onBack !== undefined ? { onClick: options.onBack } : {}),
+                    attrs: { "data-testid": "settings-back-btn" },
+                    children: [Icon(h, { name: "chevron-left", size: 14 }), h.span(backLabel)]
+                  })
+                )
           )
         ),
 
