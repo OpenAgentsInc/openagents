@@ -184,6 +184,7 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.include(rendered.html, "$0.0216/$0.1296 /1M")
       assert.include(rendered.html, "$1.35/$6.75 /1M")
       assert.include(rendered.html, "openagents/inkling-2-mini-64k")
+      assert.include(rendered.html, "Log in to chat")
       assert.include(rendered.html, "data-testid=\"s14-usage-strip\"")
       assert.include(rendered.html, "Network tokens")
       assert.notInclude(rendered.html, "Auto-recharge")

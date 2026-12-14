@@ -929,6 +929,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
   const chatMessages = options.chatMessages ?? []
   const chatDraft = options.chatDraft ?? ""
   const chatStreaming = options.chatStreaming === true
+  const chatLocked = isUnauthed || isBlockedGate
   const chatError =
     options.chatError !== null && options.chatError !== undefined && options.chatError.trim().length > 0
       ? options.chatError.trim()
@@ -1032,16 +1033,18 @@ export const SimpleDec14LaunchMockup = <Msg>(
             ),
           h.div.class("oa-s14-chat-composer").children(
             Input(h, {
-              value: chatDraft,
-              placeholder: "Ask anything",
+              value: chatLocked ? "" : chatDraft,
+              placeholder: chatLocked ? "Log in to chat" : "Ask anything",
               type: "text",
               name: "playground-prompt",
               variant: "outline",
               size: "sm",
+              disabled: chatLocked,
               ariaLabel: "Message model",
               testId: "s14-chat-input",
-              onInput: options.onChangeChatDraft,
+              onInput: chatLocked ? undefined : options.onChangeChatDraft,
               onKeyDown: (ev) =>
+                !chatLocked &&
                 ev.key === "Enter" &&
                 !ev.shift &&
                 !ev.composing &&
@@ -1063,7 +1066,11 @@ export const SimpleDec14LaunchMockup = <Msg>(
                   variant: "solid",
                   color: "primary",
                   size: "sm",
-                  disabled: chatStreaming || chatDraft.trim().length === 0 || options.onSendChat === undefined,
+                  disabled:
+                    chatLocked ||
+                    chatStreaming ||
+                    chatDraft.trim().length === 0 ||
+                    options.onSendChat === undefined,
                   attrs: { "data-testid": "s14-chat-send-btn" },
                   onClick: options.onSendChat,
                   children: "Send"
