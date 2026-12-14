@@ -20,6 +20,7 @@ int64_t cxswarm_sha256_path(coax_v_u8 path, coax_v_u8 out32);
 int64_t cxswarm_lstat_regular_owned(coax_v_u8 path);
 int64_t cxswarm_realpath(coax_v_u8 path, coax_v_u8 out);
 int64_t cxswarm_symlink(coax_v_u8 target, coax_v_u8 link_path);
+int64_t cxswarm_unix_now_s(void);
 #ifdef __cplusplus
 }
 #endif

@@ -22,6 +22,7 @@ cxswarm_sha256_path :: (path: [] u8, out32: [] u8) -> int #foreign #effects(all)
 cxswarm_lstat_regular_owned :: (path: [] u8) -> int #foreign #effects(all);
 cxswarm_realpath :: (path: [] u8, out: [] u8) -> int #foreign #effects(all);
 cxswarm_symlink :: (target: [] u8, link_path: [] u8) -> int #foreign #effects(all);
+cxswarm_unix_now_s :: () -> int #foreign #effects(all);
 
 oa_symlink :: (target: string, link_path: string) -> bool #effects(all) {
   if target.count < 1 || target.count > 4095 || link_path.count < 1 || link_path.count > 4095 { return false; }

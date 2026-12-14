@@ -223,7 +223,7 @@
         "color": "var(--oa-ink-primary)",
         "details": {
           "lines": ["Null-space SGMV adapters and MTP speculative heads"],
-          "topModels": ["Inkling-2-Mini-Uncensored-LoRA", "DSpark-MTP"]
+          "topModels": ["PQ4A-v24-Surgical-LoRA", "Inkling-2-Mini-Uncensored-LoRA", "DSpark-MTP"]
         }
       }
     ],
@@ -308,6 +308,20 @@
         "modelHref": "/models/inkling-2-mini-base",
         "playgroundHref": "/playground?model=inkling-2-mini-base",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:12207bd0deeda4cb5707672b8e696c427e10c8322bae8c56b416ff1fd32b68335351&name=Inkling-2-Mini-Base"
+      },
+      {
+        "id": "pq4a-v24-lora",
+        "name": "PQ4A v24 Surgical LoRA",
+        "category": "Adapters",
+        "summary": "14-layer L11-L24 refusal-removed PEFT adapter with 26 outer layers bit-exact 0.0.",
+        "fileName": "adapter_model.safetensors",
+        "sizeLabel": "86.3 MB",
+        "quantLabel": "L11-L24 LoRA",
+        "btmh": "urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c",
+        "sha256": "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a",
+        "modelHref": "/models/pq4a#checkpoint",
+        "playgroundHref": "/playground?model=psionic-qwen4",
+        "seedHref": "openagents://swarm/seed?btmh=urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c&btih=e85a8f83597430e0506076ca35678d2302d04f1f&name=PQ4A-v24-LoRA"
       },
       {
         "id": "inkling-2-mini-uncensored-lora",

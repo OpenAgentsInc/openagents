@@ -646,7 +646,34 @@ export const QWEN4_MMPROJ_BF16_COMPANION: PsionicCompanionFile = {
   installDirName: QWEN4_MODEL_DIR_NAME,
 };
 
+/** Optional PQ4A v24_L11_24 surgical refusal-removed LoRA adapter stored in `~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/`. */
+export const QWEN4_PQ4A_LORA_COMPANION: PsionicCompanionFile = {
+  id: "qwen4-pq4a-v24-lora",
+  name: "PQ4A Surgical LoRA (v24_L11_24)",
+  baseVariantId: QWEN4_35B_A3B_Q4KM.id,
+  fileName: "adapter_model.safetensors",
+  downloadURL:
+    "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/b9e0072b376e3b4fb2f41ab5e9b87cf934539c63/adapter_model.safetensors",
+  sourceURL: "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated",
+  bytes: 90_470_232,
+  expectedBytes: 90_470_232,
+  sha256: "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a",
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  description:
+    "Surgical 14-layer (L11-L24) PEFT LoRA adapter for Psionic Qwen 4 Abliterated (+86.3 MiB, 26 outer layers bit-exact 0.0).",
+  optional: true,
+  modelFamily: "qwen4-35b-a3b",
+  installDirName: `${QWEN4_MODEL_DIR_NAME}/psionic-surgical-lora`,
+  swarm: {
+    piecesRoot: "f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215",
+    infohashV2: "83c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c",
+    repoInfohashV1: "e85a8f83597430e0506076ca35678d2302d04f1f",
+    pathInRepoTorrent: "adapter_model.safetensors",
+  },
+};
+
 export const QWEN4_COMPANIONS: readonly PsionicCompanionFile[] = [
+  QWEN4_PQ4A_LORA_COMPANION,
   QWEN4_MTP_Q4KM_COMPANION,
   QWEN4_MMPROJ_BF16_COMPANION,
 ];

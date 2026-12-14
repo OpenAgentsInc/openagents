@@ -376,3 +376,70 @@ When ready to flip a private release (such as `OpenAgents/psionic-qwen4-ablitera
    ```
 5. Check the rendered page at `https://huggingface.co/OpenAgents/psionic-qwen4-abliterated` to confirm the `Adapter` badge (`Qwen/Qwen4-35B-A3B`), `PEFT` tag, `Apache-2.0` license badge, and `model-index` evaluation table all render cleanly.
 6. Update `https://openagents.com/models/pq4a` and release links to point to the public repo URL.
+
+---
+
+## 8. Simultaneous PirateFace + NostrFace BEP 52 Torrent Publishing & Sync
+
+Every OpenAgents release published on Hugging Face MUST also be packed under **PACKING_SPEC v1** (hybrid BitTorrent v1+v2 / BEP 52), submitted to **PirateFace** (`https://pirateface.co`), published as a signed **NostrFace NIP-35 `kind:2003`** event (`wss://relay.nostrface.co`), seeded locally via `openagents-swarm`, and synced into our catalogs.
+
+### 8.1 Build `openagents-swarm` & Stage Dereferenced Weights
+
+```sh
+# Rebuild latest pure-Coax openagents-swarm (includes PACKING_SPEC v1 + NostrFace NIP-35)
+bash runtime/local/swarm-build.sh runtime/local/build
+cp runtime/local/build/openagents-swarm ~/.openagents/bin/openagents-swarm
+
+# Stage dereferenced files into Desktop's auto-seeded model path
+# (for PQ4A: ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/)
+```
+
+### 8.2 Dual-Publish to PirateFace + Sign NostrFace NIP-35 `kind:2003`
+
+`openagents-swarm submit --publish-nostrface` builds one deterministic hybrid v1+v2 `.torrent` with combined PirateFace + NostrFace trackers (identical `btih` and `btmh`), verifies LFS SHA-256 against Hugging Face, submits to `https://pirateface.co/api/community-torrents` using `~/.config/pirateface/key`, and signs a BIP-340 Schnorr NIP-35 `kind:2003` event with `OA_NOSTR_PRIVKEY_HEX`:
+
+```sh
+export OA_NOSTR_PRIVKEY_HEX="$(tr -d '[:space:]' < ~/.openagents/nostr/secret.key)"
+export HF_TOKEN="$(uv run --with huggingface_hub python3 -c 'from huggingface_hub import get_token; print(get_token() or "")')"
+
+~/.openagents/bin/openagents-swarm submit \
+  --repo OpenAgents/psionic-qwen4-abliterated \
+  ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora \
+  --license apache-2.0 \
+  --revision <40_CHAR_HF_COMMIT_SHA> \
+  --title "Psionic Qwen 4 Abliterated (PQ4A v24_L11_24)" \
+  --upstream "https://huggingface.co/Qwen/Qwen4-35B-A3B" \
+  --flat-webseed "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/<40_CHAR_HF_COMMIT_SHA>/" \
+  --publish-nostrface \
+  --nostr-event-out ~/.openagents/torrents/submissions/OpenAgents_psionic-qwen4-abliterated.kind2003.json \
+  --out ~/.openagents/torrents/submissions/OpenAgents_psionic-qwen4-abliterated.torrent \
+  --json
+
+# Verify BIP-340 signature with Coax #authority verifier:
+~/.openagents/bin/openagents-swarm nostr-inspect \
+  ~/.openagents/torrents/submissions/OpenAgents_psionic-qwen4-abliterated.kind2003.json --json
+```
+
+Publish the signed `kind:2003` JSON to `wss://relay.nostrface.co` and `wss://relay2.nostrface.co` via `makeNostrRelayPublisher` (`apps/web/src/server/lib/nostrRelayPublisher.ts`) and verify live round-trip discovery via `queryNostrFaceRelays` (`apps/web/src/server/lib/nostrfaceDiscovery.ts`).
+
+### 8.3 Compute Per-File Single-Torrent `btmh` & Verify P2P Transfer
+
+Desktop `openagents-swarm seed` announces the per-file BEP 52 `btmh` (different from the multi-file repo `btmh`, while sharing the exact same per-file `piecesRoot`). Measure both and verify a pure-P2P `--swarm-only` round-trip:
+
+- **Safetensors LoRAs/checkpoints** use `--gate safetensors` (`--gate lora` is strictly for GGUF LoRA files).
+- **Verified `v24_L11_24` PQ4A Locators:**
+  - Repo hybrid `btih`: `e85a8f83597430e0506076ca35678d2302d04f1f`
+  - Repo hybrid `btmh`: `urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c`
+  - `adapter_model.safetensors` `piecesRoot`: `f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215`
+  - `adapter_model.safetensors` single-file `btmh`: `urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c`
+
+### 8.4 Catalog Files to Sync on Every New Checkpoint
+
+Keep all five locations aligned to the new `sha256`, `piecesRoot`, `infohashV2` (`btmh`), and `repoInfohashV1` (`btih`):
+
+1. `packages/agent/src/sidecars/catalog.ts` (`QWEN4_PQ4A_LORA_COMPANION.swarm`)
+2. `apps/web/src/server/mesh/meshTypesAndCatalog.ts` (`PIRATEFACE_PINNED_CATALOG` `pq4a-v24-lora`)
+3. `apps/web/src/client/content/models.json` (`pq4a.checkpoint.{btmh,repoBtih,repoBtmh,piecesRoot,magnet,seedHref}`)
+4. `apps/web/src/client/content/swarm.json` (`catalog.entries` `pq4a-v24-lora`)
+5. `apps/web/content/docs/models/psionic-qwen-4.md` & Hugging Face `README.md`
+

@@ -344,7 +344,8 @@ const querySingleRelay = (
           JSON.stringify([
             "REQ",
             subId,
-            { kinds: [NOSTRFACE_MODEL_KIND, NOSTRFACE_HEALTH_KIND], limit }
+            { kinds: [NOSTRFACE_MODEL_KIND], limit },
+            { kinds: [NOSTRFACE_HEALTH_KIND], limit }
           ])
         )
       } catch {

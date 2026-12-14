@@ -158,9 +158,14 @@ describe("Simultaneous PirateFace + NostrFace NIP-35 Interop (#14704)", () => {
     expect(inspected.trackers).toHaveLength(6)
     expect(inspected.files).toHaveLength(3)
 
-    // 4. Verify the exact same JSON parses via TypeScript `parseNostrFaceModelEvent`
+    // 4. Verify the exact same JSON parses via TypeScript `parseNostrFaceModelEvent`,
+    //    stamps real Unix wall-clock epoch seconds (not monotonic uptime),
     //    and carries `["category", "pirateface"]` for NostrFace's `isPirateFace` fast path:
-    const rawEvent = JSON.parse(fs.readFileSync(evOut, "utf8")) as { tags: string[][] }
+    const rawEvent = JSON.parse(fs.readFileSync(evOut, "utf8")) as {
+      created_at: number
+      tags: string[][]
+    }
+    expect(rawEvent.created_at).toBeGreaterThan(1_700_000_000)
     expect(rawEvent.tags).toContainEqual(["category", "pirateface"])
     const tsParsed = parseNostrFaceModelEvent(rawEvent)
     expect(tsParsed).not.toBeNull()

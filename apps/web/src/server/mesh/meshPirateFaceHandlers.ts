@@ -13,7 +13,7 @@ import {
   type MeshPirateFaceSearchItem,
   type MeshPirateFaceSearchResponse
 } from "@openagentsinc/shared/mesh.ts"
-import { queryNostrFaceRelays } from "../lib/nostrfaceDiscovery.ts"
+import { DEFAULT_NOSTRFACE_RELAYS, queryNostrFaceRelays } from "../lib/nostrfaceDiscovery.ts"
 import {
   buildFallbackPyramidCategories,
   buildMagnetForPiecesRoot,
@@ -298,10 +298,14 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
         typeof item["magnet"] === "string" && item["magnet"].trim().length > 0
           ? sanitizePirateFaceMagnet(item["magnet"], piecesRoot)
           : buildMagnetForPiecesRoot(piecesRoot, name)
+      const isOpenAgentsRepo = (repo: string): boolean => {
+        const lower = repo.toLowerCase()
+        return lower.startsWith("openagentsinc/") || lower.startsWith("openagents/")
+      }
       const psigVerified =
         item["psigVerified"] === true ||
         item["manifestKind"] === "psionic-tensor-manifest-v1" ||
-        repoId.toLowerCase().startsWith("openagentsinc/")
+        isOpenAgentsRepo(repoId)
       out.push({
         id:
           typeof item["id"] === "string" && item["id"].trim().length > 0
@@ -508,7 +512,9 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
                 seeders,
                 listed: true,
                 psigVerified:
-                  row["psigVerified"] === true || repoId.toLowerCase().startsWith("openagentsinc/")
+                  row["psigVerified"] === true ||
+                  repoId.toLowerCase().startsWith("openagentsinc/") ||
+                  repoId.toLowerCase().startsWith("openagents/")
               })
             }
           }
@@ -520,12 +526,14 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
       const missingHashes = normalizedHashes.filter((sha) => (results[sha]?.length ?? 0) === 0)
       const configuredNfRelays =
         deps.nostrfaceRelays ??
-        (effectiveFleetEnv["OA_NOSTRFACE_RELAYS"]
+        (effectiveFleetEnv["OA_NOSTRFACE_RELAYS"] !== undefined
           ? effectiveFleetEnv["OA_NOSTRFACE_RELAYS"]
               .split(",")
               .map((s) => s.trim())
-              .filter((s) => s.length > 0)
-          : [])
+              .filter((s) => s.length > 0 && s.toLowerCase() !== "off")
+          : deps.piratefaceFetch === undefined
+            ? DEFAULT_NOSTRFACE_RELAYS
+            : [])
       if (missingHashes.length > 0 && configuredNfRelays.length > 0) {
         const nfSnapshot = yield* queryNostrFaceRelays({
           relays: configuredNfRelays,
@@ -541,16 +549,19 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
                 if (file.sha256 !== sha) continue
                 const health = nfSnapshot.healthByBtih.get(listing.btih)
                 const rootHex = file.piecesRoot ?? listing.btmh ?? sha
+                const btmhHex = listing.btmh ?? rootHex
                 nfMatches.push({
                   repoId: redactPirateFaceText(listing.repoId),
                   path: redactPirateFaceText(file.path),
                   length: file.length,
                   piecesRoot: rootHex,
-                  btmh: `urn:btmh:1220${rootHex}`,
+                  btmh: `urn:btmh:1220${btmhHex}`,
                   sha256: sha,
                   seeders: health ? health.report.seeders : 0,
                   listed: true,
-                  psigVerified: listing.repoId.toLowerCase().startsWith("openagentsinc/")
+                  psigVerified:
+                    listing.repoId.toLowerCase().startsWith("openagentsinc/") ||
+                    listing.repoId.toLowerCase().startsWith("openagents/")
                 })
               }
             }
@@ -570,14 +581,17 @@ export const createMeshPirateFaceAndControlHandlers = (ctx: {
         }
         if (results[sha]!.length === 0) {
           const pinned = combinedCatalog.filter(
-            (entry) => entry.sha256.toLowerCase() === sha || entry.btmh.toLowerCase() === sha
+            (entry) =>
+              entry.sha256.toLowerCase() === sha ||
+              entry.btmh.toLowerCase() === sha ||
+              entry.piecesRoot?.toLowerCase() === sha
           )
           for (const entry of pinned) {
             results[sha]!.push({
               repoId: entry.repoId,
-              path: `${entry.id}.gguf`,
+              path: entry.fileName ?? `${entry.id}.gguf`,
               length: entry.expectedBytes,
-              piecesRoot: entry.btmh.toLowerCase(),
+              piecesRoot: (entry.piecesRoot ?? entry.btmh).toLowerCase(),
               btmh: `urn:btmh:1220${entry.btmh.toLowerCase()}`,
               sha256: sha,
               seeders: 0,

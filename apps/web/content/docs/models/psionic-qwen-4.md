@@ -19,6 +19,8 @@ Psionic Qwen 4 Abliterated ([`/models/pq4a`]({{origin}}/models/pq4a)) is a 35B-A
 - **LoRA archive (`49.2 MB` `.tar.gz`, `86.3 MB` safetensors):** [`psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz`](https://github.com/OpenAgentsInc/psionic/releases/download/v0.4.1/psionic-qwen4-35b-a3b-v24-L11-24-lora.tar.gz)
 - **`adapter_model.safetensors` SHA-256:** `50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a`
 - **Archive SHA-256:** `d4ad17c95f9215fa30316037be937da996832e3983e1d3d7e142563dd90ff4d1`
+- **BEP 52 BitTorrent v2 (`adapter_model.safetensors`):** `urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c` (`piecesRoot: f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215`)
+- **Hybrid Repo Torrent (`OpenAgents/psionic-qwen4-abliterated`, PirateFace + NostrFace NIP-35):** `btih: e85a8f83597430e0506076ca35678d2302d04f1f` · `urn:btmh:1220a967dd67d8b66e37c3e8b8f2f40f02c8ff0f6d58d71702f7028a4410b735fa0c`
 
 ## Model IDs
 

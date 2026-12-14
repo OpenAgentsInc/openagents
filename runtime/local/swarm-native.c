@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #if defined(_WIN32)
 #include <io.h>
 #include <sys/stat.h>
@@ -364,4 +365,9 @@ int64_t cxswarm_symlink(coax_v_u8 target, coax_v_u8 link_path) {
   unlink(lbuf);
   return symlink(tbuf, lbuf) == 0 ? 0 : -1;
 #endif
+}
+
+int64_t cxswarm_unix_now_s(void) {
+  time_t now = time(NULL);
+  return now > 0 ? (int64_t)now : 0;
 }

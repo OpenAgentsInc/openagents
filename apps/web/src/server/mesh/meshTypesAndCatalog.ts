@@ -142,6 +142,8 @@ export interface PirateFaceCatalogEntry {
   readonly repoId: string
   readonly category: "reasoning" | "coding" | "voice" | "adapters"
   readonly btmh: string
+  readonly piecesRoot?: string | undefined
+  readonly fileName?: string | undefined
   readonly sha256: string
   readonly expectedBytes: number
   readonly seeders: number
@@ -370,15 +372,33 @@ const PIRATEFACE_PYRAMID_COLORS = {
 export const PIRATEFACE_PINNED_CATALOG: ReadonlyArray<PirateFaceCatalogEntry> = [
   {
     id: "qwen4-35b-a3b-q4",
-    name: "Qwen4-35B-A3B v15_L11_24 Q4_K_M",
-    repoId: "OpenAgentsInc/Qwen4-35B-A3B-v15-GGUF",
+    name: "Psionic Qwen 4 Abliterated (PQ4A) Q4_K_M",
+    repoId: "OpenAgents/psionic-qwen4-abliterated",
     category: "reasoning",
     btmh: "a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
+    piecesRoot: "4ed7fffbcfad2109049cc95793d623f4616a538e3900d0d7421fc8d84ab7f3ac",
+    fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
     sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
     expectedBytes: 36_007_915_136,
     seeders: 0,
     leechers: 0,
     quants: ["Q4_K_M", "UD-IQ2_XS"],
+    psigVerified: true,
+    manifestKind: "psionic-tensor-manifest-v1"
+  },
+  {
+    id: "pq4a-v24-lora",
+    name: "PQ4A v24_L11_24 Surgical LoRA",
+    repoId: "OpenAgents/psionic-qwen4-abliterated",
+    category: "adapters",
+    btmh: "83c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c",
+    piecesRoot: "f6ffa31b9c0af088746d0aeaa7a626aeca7a63201011f2521dfce3759527c215",
+    fileName: "adapter_model.safetensors",
+    sha256: "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a",
+    expectedBytes: 90_470_232,
+    seeders: 0,
+    leechers: 0,
+    quants: ["F32-LoRA", "L11-L24"],
     psigVerified: true,
     manifestKind: "psionic-tensor-manifest-v1"
   },
@@ -483,7 +503,7 @@ export const catalogEntryToSearchItem = (entry: PirateFaceCatalogEntry): MeshPir
   name: redactPirateFaceText(entry.name),
   repoId: redactPirateFaceText(entry.repoId),
   category: entry.category,
-  piecesRoot: entry.btmh.toLowerCase(),
+  piecesRoot: (entry.piecesRoot ?? entry.btmh).toLowerCase(),
   btmh: `urn:btmh:1220${entry.btmh.toLowerCase()}`,
   magnet: buildMagnetForPiecesRoot(entry.btmh, entry.name),
   sizeLabel: formatByteSize(entry.expectedBytes),

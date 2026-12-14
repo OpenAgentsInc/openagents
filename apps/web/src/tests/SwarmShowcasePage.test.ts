@@ -99,13 +99,26 @@ describe("SWUI-04: Unified Public Top Nav, /swarm Showcase & /models/:slug BEP 5
 
   it("filters BEP 52 catalog entries by category and btmh substring", () => {
     const all = swarmContent.catalog.entries
-    assert.strictEqual(filterSwarmCatalogEntries(all, "all", "").length, 5)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "all", "").length, 6)
     assert.strictEqual(filterSwarmCatalogEntries(all, "Reasoning", "").length, 1)
     assert.strictEqual(filterSwarmCatalogEntries(all, "Coding", "").length, 2)
-    assert.strictEqual(filterSwarmCatalogEntries(all, "Adapters", "").length, 2)
+    assert.strictEqual(filterSwarmCatalogEntries(all, "Adapters", "").length, 3)
     const byBtmh = filterSwarmCatalogEntries(all, "all", "1220a70bc880")
     assert.strictEqual(byBtmh.length, 1)
     assert.strictEqual(byBtmh[0]?.id, "qwen4-35b-a3b")
+    const pq4aLora = filterSwarmCatalogEntries(all, "Adapters", "122083c7d4d1")
+    assert.strictEqual(pq4aLora.length, 1)
+    assert.strictEqual(pq4aLora[0]?.id, "pq4a-v24-lora")
+    const pq4aEntry = findModelBySlug("pq4a")
+    assert.isNotNull(pq4aEntry)
+    assert.isTrue(
+      pq4aEntry !== null &&
+        "checkpoint" in pq4aEntry &&
+        pq4aEntry.checkpoint !== undefined &&
+        pq4aEntry.checkpoint.btmh ===
+          "urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c" &&
+        pq4aEntry.checkpoint.magnet.startsWith("magnet:?xt=urn:btih:e85a8f83")
+    )
   })
 
   it.effect(

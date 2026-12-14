@@ -42,6 +42,12 @@ interface ModelCheckpointMetadata {
   readonly sizeLabel: string
   readonly adapterSha256: string
   readonly archiveSha256: string
+  readonly btmh?: string | undefined
+  readonly repoBtih?: string | undefined
+  readonly repoBtmh?: string | undefined
+  readonly piecesRoot?: string | undefined
+  readonly magnet?: string | undefined
+  readonly seedHref?: string | undefined
   readonly layers: string
   readonly nullspace: string
 }
@@ -331,7 +337,7 @@ export const ModelDetailPage = Html.component({
             checkpoint !== null
               ? h.section
                   .class("oa-models-section")
-                  .attrs({ "data-testid": "model-checkpoint-strip" })
+                  .attrs({ id: "checkpoint", "data-testid": "model-checkpoint-strip" })
                   .children(
                     h.div.class("flex flex-wrap items-center justify-between gap-3 mb-5").children(
                       h.div.class("inline-flex items-center gap-2").children(
@@ -431,7 +437,37 @@ export const ModelDetailPage = Html.component({
                           .class("oa-models-spec-label")
                           .children(modelsContent.ui.checkpointNullspaceLabel),
                         h.dd.class("oa-models-spec-value").children(checkpoint.nullspace)
-                      )
+                      ),
+                      checkpoint.btmh !== undefined && checkpoint.magnet !== undefined
+                        ? h.div.key("ckpt-torrent").class("oa-models-spec-row").children(
+                            h.dt
+                              .class("oa-models-spec-label")
+                              .children(modelsContent.ui.checkpointTorrentLabel),
+                            h.dd
+                              .class("oa-models-spec-value flex flex-wrap items-center gap-2")
+                              .children(
+                                h.code
+                                  .class("oa-models-code-pill")
+                                  .attrs({
+                                    title: checkpoint.repoBtmh ?? checkpoint.btmh,
+                                    "data-testid": "model-checkpoint-btmh"
+                                  })
+                                  .children(shortBtmh(checkpoint.btmh)),
+                                CopyButton(h, {
+                                  key: `copy-ckpt-magnet-${entry.slug}`,
+                                  props: {
+                                    copyValue: checkpoint.magnet,
+                                    label: modelsContent.ui.checkpointCopyMagnetLabel,
+                                    copiedLabel: modelsContent.ui.swarmCopiedLabel,
+                                    size: "sm",
+                                    variant: "outline",
+                                    ariaLabel: "Copy BEP 52 magnet",
+                                    testId: "model-copy-checkpoint-magnet"
+                                  }
+                                })
+                              )
+                          )
+                        : null
                     ),
                     h.div.class("oa-models-actions").children(
                       h.a
@@ -443,6 +479,16 @@ export const ModelDetailPage = Html.component({
                           "data-testid": "model-checkpoint-download"
                         })
                         .children(modelsContent.ui.checkpointDownloadLabel),
+                      checkpoint.seedHref !== undefined
+                        ? h.a
+                            .class("oa-landing-btn-secondary")
+                            .attrs({
+                              href: checkpoint.seedHref,
+                              "data-native-nav": "true",
+                              "data-testid": "model-checkpoint-seed"
+                            })
+                            .children(modelsContent.ui.checkpointSeedLabel)
+                        : null,
                       h.a
                         .class("oa-landing-btn-secondary")
                         .attrs({

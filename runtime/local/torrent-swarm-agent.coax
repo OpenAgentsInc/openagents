@@ -1532,7 +1532,7 @@ oa_cmd_submit :: (a: [] Args) -> int #effects(all) {
         sha256_hex = cast(string) summaries[fi].sha256_hex[..]
       };
     }
-    now_s := cxsock_now_ms() / 1000;
+    now_s := cxswarm_unix_now_s();
     if now_s < 0 { now_s = 0; }
     nf_spec := NfModelBuild.{
       repo = repo,

@@ -458,7 +458,7 @@ nf_parse_kind2005_health :: (
   return res;
 }
 
-#test "NostrFace kind:2003 BIP-340 sign + verify roundtrip and refusal checks" {
+#test "NostrFace kind:2003 BIP-340 sign + verify roundtrip and refusal checks" #steps 250000000 {
   // Deterministic non-zero test private key (scalar = 3) and aux:
   sk: [32] u8;
   sk[31] = 3;
@@ -537,7 +537,7 @@ nf_parse_kind2005_health :: (
   #assert nf_sign_kind2003_event(spec, files[..], trs[..], zero_sk[..], aux[..], ev_buf[..], id_hex[..]) == -1;
 }
 
-#test "NostrFace kind:2005 tracker-scrape health parser and refusals" {
+#test "NostrFace kind:2005 tracker-scrape health parser and refusals" #steps 250000000 {
   // Build & sign a real kind:2005 event inline to verify `nf_parse_kind2005_health`:
   sk: [32] u8; sk[31] = 5;
   aux: [32] u8; aux[0] = 9;
