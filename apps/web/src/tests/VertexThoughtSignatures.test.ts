@@ -484,4 +484,80 @@ describe("Lineage-tagged Gemini thought signatures (#14253)", () => {
       psionicServer.close()
     }
   }, 30_000)
+
+  it("splits inline <think> blocks from non-streaming Gemini 4 Neon replies so message.content is always populated", () => {
+    const rawWithThoughtFlag = JSON.stringify({
+      id: "chatcmpl-neon-1",
+      model: "google/gemini-4-neon",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: "<think>The user greeted me. Reply politely.</think>\nHello! How can I help you today?",
+            extra_content: {
+              google: {
+                thought: true,
+                thought_signature: "SIG_NEON_INLINE_THINK"
+              }
+            }
+          },
+          finish_reason: "stop"
+        }
+      ]
+    })
+    const out1 = JSON.parse(
+      rewriteVertexThoughtJsonPayload(rawWithThoughtFlag, { modelId: "google/gemini-4-neon" })
+    ) as { choices: Array<{ message: Record<string, unknown> }> }
+    expect(out1.choices[0]!.message["content"]).toBe("Hello! How can I help you today?")
+    expect(out1.choices[0]!.message["reasoning_content"]).toBe(
+      "The user greeted me. Reply politely."
+    )
+    expect(
+      ((out1.choices[0]!.message["extra_content"] as Record<string, unknown>)["google"] as Record<
+        string,
+        unknown
+      >)["thought"]
+    ).toBeUndefined()
+
+    const rawOnlyReasoningField = JSON.stringify({
+      id: "chatcmpl-neon-2",
+      model: "google/gemini-4-neon",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            reasoning_content: "<think>Check greeting.</think>Hello! How can I help you today?"
+          },
+          finish_reason: "stop"
+        }
+      ]
+    })
+    const out2 = JSON.parse(
+      rewriteVertexThoughtJsonPayload(rawOnlyReasoningField, { modelId: "google/gemini-4-neon" })
+    ) as { choices: Array<{ message: Record<string, unknown> }> }
+    expect(out2.choices[0]!.message["content"]).toBe("Hello! How can I help you today?")
+    expect(out2.choices[0]!.message["reasoning_content"]).toBe("Check greeting.")
+
+    const rawWithoutFlag = JSON.stringify({
+      id: "chatcmpl-neon-3",
+      model: "google/gemini-4-neon",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: "<think>Internal reasoning</think>\n\nFinal answer."
+          },
+          finish_reason: "stop"
+        }
+      ]
+    })
+    const out3 = JSON.parse(
+      rewriteVertexThoughtJsonPayload(rawWithoutFlag, { modelId: "google/gemini-4-neon" })
+    ) as { choices: Array<{ message: Record<string, unknown> }> }
+    expect(out3.choices[0]!.message["content"]).toBe("Final answer.")
+    expect(out3.choices[0]!.message["reasoning_content"]).toBe("Internal reasoning")
+  })
 })

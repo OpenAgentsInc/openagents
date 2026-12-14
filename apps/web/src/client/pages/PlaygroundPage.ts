@@ -52,7 +52,7 @@ export const parsePlaygroundUrlQuery = (
   search: string,
   models: ReadonlyArray<PlaygroundModelSpec>
 ): PlaygroundUrlHydration => {
-  const defaultModelId = models[0]?.id ?? "confidential/psionic-qwen4"
+  const defaultModelId = models[0]?.id ?? "confidential/pq4a"
   const params = new URLSearchParams(search)
   const rawModel = params.get("model")?.trim() ?? ""
   const rawTier = params.get("tier") ?? params.get("plane")

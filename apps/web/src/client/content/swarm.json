@@ -67,7 +67,7 @@
         ],
         "summary": "Hardware-attested TDX and H100 CC.",
         "actionLabel": "Open Playground",
-        "actionHref": "/playground?model=confidential%2Fpsionic-qwen4"
+        "actionHref": "/playground?model=confidential%2Fpq4a"
       }
     },
     {
@@ -85,7 +85,7 @@
         ],
         "summary": "High-throughput 1M context fleet.",
         "actionLabel": "Open Playground",
-        "actionHref": "/playground?model=psionic-qwen4"
+        "actionHref": "/playground?model=pq4a"
       }
     },
     {
@@ -278,7 +278,7 @@
         "btmh": "urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
         "sha256": "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
         "modelHref": "/models/pq4a",
-        "playgroundHref": "/playground?model=confidential%2Fpsionic-qwen4",
+        "playgroundHref": "/playground?model=confidential%2Fpq4a",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
       },
       {
@@ -320,7 +320,7 @@
         "btmh": "urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c",
         "sha256": "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a",
         "modelHref": "/models/pq4a#checkpoint",
-        "playgroundHref": "/playground?model=psionic-qwen4",
+        "playgroundHref": "/playground?model=pq4a",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:122083c7d4d1b7ead2946fe14d65f3878fc3a9c390078cdc19bd6efbfdd46444850c&btih=e85a8f83597430e0506076ca35678d2302d04f1f&name=PQ4A-v24-LoRA"
       },
       {

@@ -107,15 +107,16 @@ const DEFAULT_MODEL_RATE: ModelMicrosRate = {
 };
 
 const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
+  // Gemini 4 Neon: 10% below OpenRouter's lowest tier ($1.50/$7.50/$0.075 Flex; 55% below $3/$15 Standard)
   "google/gemini-4-neon": {
-    inputPerMillion: 2_500_000,
-    outputPerMillion: 10_000_000,
-    cachedInputPerMillion: 625_000,
+    inputPerMillion: 1_350_000,
+    outputPerMillion: 6_750_000,
+    cachedInputPerMillion: 67_500,
   },
   "gemini-4-neon": {
-    inputPerMillion: 2_500_000,
-    outputPerMillion: 10_000_000,
-    cachedInputPerMillion: 625_000,
+    inputPerMillion: 1_350_000,
+    outputPerMillion: 6_750_000,
+    cachedInputPerMillion: 67_500,
   },
   "google/gemini-4-carbon": {
     inputPerMillion: 3_000_000,
@@ -137,15 +138,48 @@ const MODEL_RATES: Readonly<Record<string, ModelMicrosRate>> = {
     outputPerMillion: 2_000_000,
     cachedInputPerMillion: 125_000,
   },
+  // Confidential PQ4A (TEE): slightly above non-TEE pq4a, still below Chutes ($0.029/$0.175) & all major OpenRouter providers
+  "confidential/pq4a": {
+    inputPerMillion: 27_000,
+    outputPerMillion: 162_000,
+    cachedInputPerMillion: 1_350,
+  },
   "confidential/psionic-qwen4": {
-    inputPerMillion: 500_000,
-    outputPerMillion: 2_000_000,
-    cachedInputPerMillion: 125_000,
+    inputPerMillion: 27_000,
+    outputPerMillion: 162_000,
+    cachedInputPerMillion: 1_350,
+  },
+  // PQ4A (non-TEE): 10% below OpenRouter's lowest provider (Darkbloom $0.024/$0.144/$0.0012)
+  pq4a: {
+    inputPerMillion: 21_600,
+    outputPerMillion: 129_600,
+    cachedInputPerMillion: 1_080,
   },
   "psionic-qwen4": {
-    inputPerMillion: 500_000,
-    outputPerMillion: 2_000_000,
-    cachedInputPerMillion: 125_000,
+    inputPerMillion: 21_600,
+    outputPerMillion: 129_600,
+    cachedInputPerMillion: 1_080,
+  },
+  // Inkling 2 Mini: free for launch
+  "inkling-2-mini-64k": {
+    inputPerMillion: 0,
+    outputPerMillion: 0,
+    cachedInputPerMillion: 0,
+  },
+  "inkling-2-mini-1m": {
+    inputPerMillion: 0,
+    outputPerMillion: 0,
+    cachedInputPerMillion: 0,
+  },
+  "inkling-2-mini-base": {
+    inputPerMillion: 0,
+    outputPerMillion: 0,
+    cachedInputPerMillion: 0,
+  },
+  "inkling-2-mini": {
+    inputPerMillion: 0,
+    outputPerMillion: 0,
+    cachedInputPerMillion: 0,
   },
   "psionic-deepseek-v41": {
     inputPerMillion: 400_000,
@@ -204,6 +238,7 @@ export const computeInferenceCostMicros = (input: {
   if (safeInput === 0 && safeOutput === 0) return 0;
 
   const normalizedModel = (input.model ?? "").trim().toLowerCase();
+  if (normalizedModel.includes("inkling")) return 0;
   const rate = MODEL_RATES[normalizedModel] ?? DEFAULT_MODEL_RATE;
 
   const rawMicros =

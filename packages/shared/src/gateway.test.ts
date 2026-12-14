@@ -40,19 +40,19 @@ describe("shared/gateway pricing, rate-lock, and ceilings (GW-02 / GW-04)", () =
     expect(computeEffectiveGatewayRateMicros(800_000, 2_000_000, 400_000)).toBe(400_000)
 
     const receipt = computeGatewayBillingReceipt({
-      model: "psionic-qwen4",
+      model: "pq4a",
       inputTokens: 1_000_000,
       outputTokens: 500_000,
-      admittedInputPerMillionMicros: 350_000,
-      admittedOutputPerMillionMicros: 1_400_000,
-      fallbackInputPerMillionMicros: 1_900_000,
-      fallbackOutputPerMillionMicros: 7_000_000
+      admittedInputPerMillionMicros: 21_600,
+      admittedOutputPerMillionMicros: 129_600,
+      fallbackInputPerMillionMicros: 55_000,
+      fallbackOutputPerMillionMicros: 300_000
     })
-    // Pricier fallback absorbed by rate-lock: 350k + 700k = 1.05M micros = $1.050000
-    expect(receipt.billed_cost_usd).toBe("1.050000")
-    // List: 2.00 + 4.00 = $6.000000 -> saved $4.950000
-    expect(receipt.list_cost_usd).toBe("6.000000")
-    expect(receipt.saved_usd).toBe("4.950000")
+    // Pricier fallback absorbed by rate-lock: 21.6k + 64.8k = 86.4k micros = $0.086400
+    expect(receipt.billed_cost_usd).toBe("0.086400")
+    // List: $0.06 + $0.18 = $0.240000 -> saved $0.153600
+    expect(receipt.list_cost_usd).toBe("0.240000")
+    expect(receipt.saved_usd).toBe("0.153600")
   })
 
   it("enforces Plane-0 local / BYOK zero-charge receipts", () => {

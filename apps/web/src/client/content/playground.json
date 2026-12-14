@@ -31,7 +31,7 @@
   ],
   "models": [
     {
-      "id": "confidential/psionic-qwen4",
+      "id": "confidential/pq4a",
       "name": "Psionic Qwen 4 Abliterated",
       "source": "base",
       "provider": "OpenAgents Confidential Cloud",
@@ -43,7 +43,7 @@
       "supportsReasoning": true
     },
     {
-      "id": "psionic-qwen4",
+      "id": "pq4a",
       "name": "Psionic Qwen 4 Abliterated (TPU Fleet)",
       "source": "base",
       "mode": "chat",

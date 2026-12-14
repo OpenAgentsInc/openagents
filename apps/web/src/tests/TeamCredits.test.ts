@@ -193,8 +193,8 @@ describe("Team Credits — schema, isolation, ACID turn billing, and HTTP routes
         model: "google/gemini-4-neon",
         stopReason: "finished"
       })
-      // Expected cost: 200k * $2.50/1M ($0.50) + 50k * $10/1M ($0.50) = $1.00 = 1_000_000 micros.
-      const expectedTurnCost = 1_000_000
+      // Expected cost: 200k * $1.35/1M ($0.27) + 50k * $6.75/1M ($0.3375) = $0.6075 = 607_500 micros.
+      const expectedTurnCost = 607_500
 
       const chrisPersonalAfter = yield* asChris.query(refs.public.accounts.getBalance, {})
       const teamAfter = yield* asJordan.query(refs.public.accounts.getBalance, { teamId })

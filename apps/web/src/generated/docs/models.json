@@ -2,16 +2,16 @@
   "modelCount": 13,
   "models": [
     {
-      "id": "confidential/psionic-qwen4",
+      "id": "confidential/pq4a",
       "upstreamModel": "qwen4-35b-a3b",
-      "label": "Confidential Psionic Qwen 4 Abliterated (TEE)",
+      "label": "Confidential PQ4A (TEE)",
       "minTier": "tee",
       "contextWindow": 1048576
     },
     {
-      "id": "psionic-qwen4",
+      "id": "pq4a",
       "upstreamModel": "qwen4-35b-a3b",
-      "label": "Psionic Qwen 4 Abliterated (TPU Fleet)",
+      "label": "PQ4A (TPU Fleet)",
       "minTier": "private",
       "contextWindow": 1048576
     },

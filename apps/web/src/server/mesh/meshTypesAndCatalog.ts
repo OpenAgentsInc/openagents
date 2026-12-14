@@ -168,8 +168,8 @@ export interface MemoryMeshState {
 }
 
 export const MESH_SUPPORTED_MODELS: ReadonlyArray<MeshSupportedModel> = [
-  { id: "confidential/psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Confidential Psionic Qwen 4 Abliterated (TEE)", minTier: "tee", contextWindow: 1_048_576 },
-  { id: "psionic-qwen4", upstreamModel: "qwen4-35b-a3b", label: "Psionic Qwen 4 Abliterated (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
+  { id: "confidential/pq4a", upstreamModel: "qwen4-35b-a3b", label: "Confidential PQ4A (TEE)", minTier: "tee", contextWindow: 1_048_576 },
+  { id: "pq4a", upstreamModel: "qwen4-35b-a3b", label: "PQ4A (TPU Fleet)", minTier: "private", contextWindow: 1_048_576 },
   { id: "psionic-deepseek-v41", upstreamModel: "deepseek-v4.1-flash-1017", label: "Psionic DeepSeek V4.1 Flash (TPU Fleet)", minTier: "private", contextWindow: 131_072 },
   { id: "inkling-2-mini-64k", upstreamModel: "inkling-2-mini-64k", label: "Inkling 2 Mini 64K", minTier: "private", contextWindow: 65_536 },
   { id: "inkling-2-mini-1m", upstreamModel: "inkling-2-mini-1m", label: "Inkling 2 Mini 1M", minTier: "private", contextWindow: 1_048_576 },
@@ -192,7 +192,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "tee",
     plane: 1,
     status: "offline",
-    models: ["confidential/psionic-qwen4", "psionic-qwen4"]
+    models: ["confidential/pq4a", "pq4a"]
   },
   {
     pylonId: "oa-conf-g4-us-1",
@@ -212,7 +212,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "private",
     plane: 2,
     status: "offline",
-    models: ["psionic-qwen4", "openagents"]
+    models: ["pq4a", "openagents"]
   },
   {
     pylonId: "oa-serve-asia",
@@ -222,7 +222,7 @@ const CANONICAL_4PLANE_CLOUD_BACKENDS: ReadonlyArray<MeshHostedPylon> = [
     privacyTier: "private",
     plane: 2,
     status: "offline",
-    models: ["psionic-qwen4", "openagents"]
+    models: ["pq4a", "openagents"]
   },
   {
     pylonId: "oa-serve-deepseek",
@@ -255,8 +255,8 @@ const projectFleetBackendToPylon = (backend: FleetBackendConfig): MeshHostedPylo
         : backend.modelFamily === "deepseek_v41"
           ? ["psionic-deepseek-v41"]
           : plane === 1
-            ? ["confidential/psionic-qwen4", "psionic-qwen4"]
-            : ["psionic-qwen4", "openagents"]
+            ? ["confidential/pq4a", "pq4a"]
+            : ["pq4a", "openagents"]
   const label =
     plane === 1
       ? backend.gpuProfile === "g4-sev"

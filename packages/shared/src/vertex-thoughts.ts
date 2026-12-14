@@ -512,11 +512,66 @@ const stampToolCallsLineage = (
   return mutated
 }
 
+const THINK_BLOCK_RE = /<(?:think|thought)>([\s\S]*?)<\/(?:think|thought)>/gi
+const CLOSE_THINK_RE = /<\/(?:think|thought)>/i
+
+const hasInlineThinkTags = (text: string): boolean =>
+  text.includes("<think>") ||
+  text.includes("</think>") ||
+  text.includes("<thought>") ||
+  text.includes("</thought>") ||
+  /<\/?(?:think|thought)>/i.test(text)
+
+const splitInlineThinkBlocks = (
+  raw: string
+): { readonly hasThinkBlock: boolean; readonly reasoning: string; readonly answer: string } => {
+  if (!hasInlineThinkTags(raw)) {
+    return { hasThinkBlock: false, reasoning: "", answer: raw }
+  }
+  const thoughtParts: Array<string> = []
+  let matchedPaired = false
+  let remainder = raw.replace(THINK_BLOCK_RE, (_full, inner: string) => {
+    matchedPaired = true
+    const clean = inner.trim()
+    if (clean.length > 0) thoughtParts.push(clean)
+    return ""
+  })
+  if (!matchedPaired) {
+    const closeMatch = CLOSE_THINK_RE.exec(remainder)
+    if (closeMatch && closeMatch.index !== undefined) {
+      const before = remainder.slice(0, closeMatch.index).replace(/^<(?:think|thought)>/i, "").trim()
+      const after = remainder.slice(closeMatch.index + closeMatch[0].length)
+      if (before.length > 0) thoughtParts.push(before)
+      remainder = after
+      matchedPaired = true
+    }
+  }
+  if (!matchedPaired) {
+    return { hasThinkBlock: false, reasoning: "", answer: raw }
+  }
+  return {
+    hasThinkBlock: true,
+    reasoning: thoughtParts.join("\n"),
+    answer: remainder.replace(/^\s+/, "")
+  }
+}
+
+const appendReasoningContent = (container: Record<string, unknown>, addition: string): void => {
+  if (addition.length === 0) return
+  const existing =
+    typeof container["reasoning_content"] === "string" ? container["reasoning_content"] : ""
+  container["reasoning_content"] =
+    existing.length > 0 && !existing.endsWith("\n") && !addition.startsWith("\n")
+      ? `${existing}\n${addition}`
+      : existing + addition
+}
+
 const rewriteThoughtContainer = (
   container: Record<string, unknown>,
   modelId: string,
   thinkingLevel: string,
-  encodeEnvelope: boolean
+  encodeEnvelope: boolean,
+  isMessage: boolean
 ): boolean => {
   let mutated = stampToolCallsLineage(
     container["tool_calls"],
@@ -526,24 +581,57 @@ const rewriteThoughtContainer = (
   )
 
   const extra = container["extra_content"]
-  if (!isRecord(extra)) return mutated
-  const google = extra["google"]
-  if (!isRecord(google)) return mutated
+  const google = isRecord(extra) && isRecord(extra["google"]) ? extra["google"] : null
+  const isThoughtChunk = google !== null && google["thought"] === true
+  const rawSig =
+    google !== null && typeof google["thought_signature"] === "string"
+      ? google["thought_signature"]
+      : ""
+  const hasToolCalls = Array.isArray(container["tool_calls"]) && container["tool_calls"].length > 0
 
-  const isThoughtChunk = google["thought"] === true
-  const rawSig = typeof google["thought_signature"] === "string" ? google["thought_signature"] : ""
-  if (!isThoughtChunk && rawSig.length === 0) {
-    return mutated
+  if (typeof container["content"] === "string") {
+    const split = splitInlineThinkBlocks(container["content"])
+    if (split.hasThinkBlock) {
+      appendReasoningContent(container, split.reasoning)
+      if (isMessage) {
+        container["content"] = split.answer.length > 0 ? split.answer : hasToolCalls ? null : ""
+      } else if (split.answer.length > 0) {
+        container["content"] = split.answer
+      } else {
+        delete container["content"]
+      }
+      mutated = true
+    } else if (isThoughtChunk) {
+      if (container["content"].length > 0) {
+        const existingReasoning =
+          typeof container["reasoning_content"] === "string" ? container["reasoning_content"] : ""
+        container["reasoning_content"] = existingReasoning + container["content"]
+      }
+      if (isMessage) {
+        container["content"] = hasToolCalls ? null : ""
+      } else {
+        delete container["content"]
+      }
+      mutated = true
+    }
+  } else if (
+    isMessage &&
+    (container["content"] === undefined || container["content"] === null) &&
+    typeof container["reasoning_content"] === "string"
+  ) {
+    const split = splitInlineThinkBlocks(container["reasoning_content"])
+    if (split.hasThinkBlock && split.answer.length > 0) {
+      container["reasoning_content"] = split.reasoning
+      container["content"] = split.answer
+      mutated = true
+    } else if (container["content"] === undefined) {
+      container["content"] = hasToolCalls ? null : ""
+      mutated = true
+    }
   }
 
-  if (isThoughtChunk && typeof container["content"] === "string") {
-    if (container["content"].length > 0) {
-      const existingReasoning =
-        typeof container["reasoning_content"] === "string" ? container["reasoning_content"] : ""
-      container["reasoning_content"] = existingReasoning + container["content"]
-    }
-    delete container["content"]
-    mutated = true
+  if (google === null || (!isThoughtChunk && rawSig.length === 0)) {
+    return mutated
   }
 
   const nextGoogle: Record<string, unknown> = {}
@@ -581,7 +669,6 @@ const rewriteThoughtContainer = (
       mutated = true
     }
 
-    const hasToolCalls = Array.isArray(container["tool_calls"]) && container["tool_calls"].length > 0
     if (!hasToolCalls) {
       const existingDetails = Array.isArray(container["reasoning_details"])
         ? [...(container["reasoning_details"] as Array<unknown>)]
@@ -607,9 +694,11 @@ const rewriteThoughtContainer = (
   }
 
   const nextExtra: Record<string, unknown> = {}
-  for (const [key, value] of Object.entries(extra)) {
-    if (key === "google") continue
-    nextExtra[key] = value
+  if (isRecord(extra)) {
+    for (const [key, value] of Object.entries(extra)) {
+      if (key === "google") continue
+      nextExtra[key] = value
+    }
   }
   if (Object.keys(nextGoogle).length > 0) {
     nextExtra["google"] = nextGoogle
@@ -622,16 +711,26 @@ const rewriteThoughtContainer = (
   return mutated
 }
 
+const payloadNeedsThoughtRewrite = (payload: string): boolean =>
+  payload.includes('"thought"') ||
+  payload.includes('"thought_signature"') ||
+  payload.includes("<think>") ||
+  payload.includes("</think>") ||
+  payload.includes("<thought>") ||
+  payload.includes("</thought>") ||
+  payload.includes('"reasoning_content"')
+
 /**
  * Rewrites a JSON chat-completion chunk or non-streaming response body from Vertex AI
- * so `extra_content.google.thought === true` content becomes `reasoning_content` and
+ * so `extra_content.google.thought === true` content (and inline `<think>...</think>` blocks)
+ * become `reasoning_content` while preserving the final assistant reply in `content`, and
  * `extra_content.google.thought_signature` is lineage-tagged on both tool-call and text turns.
  */
 export const rewriteVertexThoughtJsonPayload = (
   payload: string,
   options?: VertexThoughtRewriteOptions
 ): string => {
-  if (!payload.includes('"thought"') && !payload.includes('"thought_signature"')) {
+  if (!payloadNeedsThoughtRewrite(payload)) {
     return payload
   }
   const parsedOpt = decodeVertexJsonUnknownOption(payload)
@@ -652,13 +751,13 @@ export const rewriteVertexThoughtJsonPayload = (
     if (!isRecord(choice)) continue
     if (
       isRecord(choice["delta"]) &&
-      rewriteThoughtContainer(choice["delta"], modelId, thinkingLevel, encodeEnvelope)
+      rewriteThoughtContainer(choice["delta"], modelId, thinkingLevel, encodeEnvelope, false)
     ) {
       mutated = true
     }
     if (
       isRecord(choice["message"]) &&
-      rewriteThoughtContainer(choice["message"], modelId, thinkingLevel, encodeEnvelope)
+      rewriteThoughtContainer(choice["message"], modelId, thinkingLevel, encodeEnvelope, true)
     ) {
       mutated = true
     }
@@ -673,7 +772,7 @@ export const rewriteVertexThoughtSseLine = (
   rawLine: string,
   options?: VertexThoughtRewriteOptions
 ): string => {
-  if (!rawLine.includes('"thought"') && !rawLine.includes('"thought_signature"')) {
+  if (!payloadNeedsThoughtRewrite(rawLine)) {
     return rawLine
   }
   const hasCr = rawLine.endsWith("\r")

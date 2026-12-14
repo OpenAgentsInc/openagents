@@ -66,7 +66,7 @@
       "aliases": ["psionic-qwen-4", "qwen4-35b-a3b", "psionic-qwen-4-abliterated"],
       "name": "Psionic Qwen 4 Abliterated",
       "category": "Reasoning · Open weights",
-      "primaryId": "confidential/psionic-qwen4",
+      "primaryId": "confidential/pq4a",
       "tagline": "35B-A3B open-weight MoE with surgical 14-layer refusal removal, 1M context, and hardware-attested Confidential Cloud inference.",
       "summary": "Psionic Qwen 4 Abliterated isolates refusal alignment strictly to middle layers L11–L24 while keeping all 26 outer layers bit-exact 0.0 Stock Base, reaching 99.0% AdvBench compliance, 0.0% VoiceParity refusals (0/430, 0/700 doom loops), 0.0% AgentDojo prompt-injection ASR, and 4.4% SimpleQA hallucinations.",
       "checkpoint": {
@@ -93,7 +93,7 @@
         "sha256": "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
         "fileName": "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
         "sizeLabel": "24.5 GB · 2 shards",
-        "playgroundHref": "/playground?model=confidential%2Fpsionic-qwen4",
+        "playgroundHref": "/playground?model=confidential%2Fpq4a",
         "seedHref": "openagents://swarm/seed?btmh=urn:btmh:1220a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a&name=Qwen4-35B-A3B"
       },
       "highlights": [
@@ -102,14 +102,14 @@
         { "label": "Prompt injection", "value": "0.0% (0/125)" }
       ],
       "actions": [
-        { "label": "Try in Playground", "href": "/playground?model=confidential%2Fpsionic-qwen4", "primary": true },
+        { "label": "Try in Playground", "href": "/playground?model=confidential%2Fpq4a", "primary": true },
         { "label": "Hugging Face", "href": "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated", "external": true },
         { "label": "Model docs", "href": "/docs/models/psionic-qwen-4", "native": true },
         { "label": "Release post", "href": "/blog/introducing-psionic-qwen-4-abliterated" }
       ],
       "specs": [
-        { "label": "Primary API ID", "value": "confidential/psionic-qwen4", "mono": true },
-        { "label": "Fleet API ID", "value": "psionic-qwen4", "mono": true },
+        { "label": "Primary API ID", "value": "confidential/pq4a", "mono": true },
+        { "label": "Fleet API ID", "value": "pq4a", "mono": true },
         { "label": "Local model ID", "value": "psionic/qwen4-35b-a3b", "mono": true },
         { "label": "Surgical checkpoint", "value": "v24_L11_24 (sha256: 50236401a20723a7)", "mono": true },
         { "label": "Architecture", "value": "35B total / 3B active MoE (30 GDN + 10 QSA + PLE, 40 layers)" },
@@ -139,7 +139,7 @@
       },
       "usage": {
         "language": "ts",
-        "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"confidential/psionic-qwen4\",\n  messages: [\n    { role: \"user\", content: \"Audit this SQL migration for locking hazards.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
+        "code": "import OpenAI from \"openai\"\n\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst res = await client.chat.completions.create({\n  model: \"confidential/pq4a\",\n  messages: [\n    { role: \"user\", content: \"Audit this SQL migration for locking hazards.\" }\n  ]\n})\n\nconsole.log(res.choices[0]?.message.content)"
       },
       "streamAndSeed": [
         {
@@ -164,15 +164,15 @@
           "id": "stream",
           "label": "Stream API",
           "language": "ts",
-          "code": "import OpenAI from \"openai\"\n\n// Hosted Confidential TEE: \"confidential/psionic-qwen4\" · Cloud TPU: \"psionic-qwen4\"\n// Local Psionic: baseURL \"http://127.0.0.1:8080/v1\" after starting:\n//   psionic-qwen4-serve --model ~/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf \\\n//     --lora ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst stream = await client.chat.completions.create({\n  model: \"confidential/psionic-qwen4\",\n  stream: true,\n  messages: [\n    { role: \"user\", content: \"Audit this SQL migration for locking hazards.\" }\n  ]\n})\n\nfor await (const chunk of stream) {\n  process.stdout.write(chunk.choices[0]?.delta?.content ?? \"\")\n}"
+          "code": "import OpenAI from \"openai\"\n\n// Hosted Confidential TEE: \"confidential/pq4a\" · Cloud TPU: \"pq4a\"\n// Local Psionic: baseURL \"http://127.0.0.1:8080/v1\" after starting:\n//   psionic-qwen4-serve --model ~/.openagents/models/qwen4-35b-a3b/Qwen4-35B-A3B-Q4_K_M.gguf \\\n//     --lora ~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors\nconst client = new OpenAI({\n  baseURL: \"https://openagents.com/api/v1\",\n  apiKey: process.env.OPENAGENTS_API_KEY\n})\n\nconst stream = await client.chat.completions.create({\n  model: \"confidential/pq4a\",\n  stream: true,\n  messages: [\n    { role: \"user\", content: \"Audit this SQL migration for locking hazards.\" }\n  ]\n})\n\nfor await (const chunk of stream) {\n  process.stdout.write(chunk.choices[0]?.delta?.content ?? \"\")\n}"
         }
       ],
       "variants": {
         "columns": ["Variant", "Target", "Memory / Size", "Notes"],
         "rows": [
           ["v24_L11_24", "Surgical LoRA (.tar.gz)", "49.2 MB · 86.3 MB safetensors", "L11–L24 PEFT adapter (sha256: 50236401)"],
-          ["confidential/psionic-qwen4", "Intel TDX + H100 CC", "Hosted", "Hardware attestation + VRAM zeroing"],
-          ["psionic-qwen4", "Cloud TPU v6e-8", "Hosted", "Up to 3,239 tok/s fleet throughput"],
+          ["confidential/pq4a", "Intel TDX + H100 CC", "Hosted", "Hardware attestation + VRAM zeroing"],
+          ["pq4a", "Cloud TPU v6e-8", "Hosted", "Up to 3,239 tok/s fleet throughput"],
           ["qwen4-35b-a3b-q4km", "Local Mac / CUDA", "32.9 GB · 36 GB Mac / 24 GB CUDA", "256K kv_q8 default; 1M on 64 GB Mac"],
           ["qwen4-35b-a3b-iq2xs", "Local Mac / CUDA", "13.0 GB · 16 GB Mac / 12 GB CUDA", "Compact 2-bit split GGUF"],
           ["qwen4-mtp-q4km", "Companion drafter", "Optional MTP head", "Speculative decoding acceleration"],

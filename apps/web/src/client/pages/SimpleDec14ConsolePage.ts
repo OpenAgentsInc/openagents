@@ -397,7 +397,7 @@ export const SimpleDec14ConsolePage = Html.component({
     customTopUpDraft: "",
     checkoutBusy: false,
     language: "curl" as const,
-    selectedModel: "confidential/psionic-qwen4" as const,
+    selectedModel: "confidential/pq4a" as const,
     telemetry: null,
     error: null,
     notice: null

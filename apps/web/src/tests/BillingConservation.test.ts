@@ -181,7 +181,7 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
     expect(s1!.output_tokens).toBe(5)
     expect(s1!.cache_read_tokens).toBe(0)
     expect(s1!.cached_tokens).toBe(0)
-    expect(s1!.cost_usd_micros).toBe(Math.floor((7329 * 2.5) + (5 * 10)))
+    expect(s1!.cost_usd_micros).toBe(Math.floor((7329 * 1.35) + (5 * 6.75)))
 
     // Duplicate cumulative snapshot emits nothing (zero double-counting)
     expect(
@@ -226,8 +226,8 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
     expect(s3!.cache_read_tokens).toBe(5500)
     expect(s3!.cached_tokens).toBe(5500)
     expect(s3!.output_tokens).toBe(20)
-    // Cost reflects cache discount: 2206 * 2.5 + 5500 * 0.625 + 20 * 10 = 9152.5 -> 9152 micros
-    expect(s3!.cost_usd_micros).toBe(9152)
+    // Cost reflects cache discount: 2206 * 1.35 + 5500 * 0.0675 + 20 * 6.75 = 3484.35 -> 3484 micros
+    expect(s3!.cost_usd_micros).toBe(3484)
 
     // Turn 2, step 3: +2101 uncached + 5600 cached = 7701 total prompt tokens, +21 output
     const s4 = track({
@@ -297,9 +297,9 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
           usage: { input: 10_000, output: 1_000, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
           createdMs: now + 1_000
         })
-        // 10k * 2.5 + 1k * 10 = 35_000 micros == 35_000 msat at $100k/BTC
-        expect(u1.costMsat).toBe(35_000)
-        expect(u1.usage?.costUsdMicros).toBe(35_000)
+        // 10k * 1.35 + 1k * 6.75 = 20_250 micros == 20_250 msat at $100k/BTC
+        expect(u1.costMsat).toBe(20_250)
+        expect(u1.usage?.costUsdMicros).toBe(20_250)
 
         const c1 = yield* asAlice.mutation(refs.public.events.appendEvent, {
           conversationId: "conv_conserve_1",
@@ -311,7 +311,7 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
           stopReason: "finished",
           createdMs: now + 2_000
         })
-        expect(c1.costMsat).toBe(35_000)
+        expect(c1.costMsat).toBe(20_250)
 
         // 3. Multi-tool 2-step turn with prompt cache hits via snapshots:applySyncInternal
         const syncMulti = yield* testConfect.mutation(
@@ -352,11 +352,11 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
           }
         )
         expect(syncMulti.ok).toBe(true)
-        // Step 1: 8000*2.5 + 200*10 = 22_000; Step 2: 2400*2.5 + 6000*0.625 + 400*10 = 6000 + 3750 + 4000 = 13_750; Total = 35_750
+        // Step 1: 8000*1.35 + 200*6.75 = 12_150; Step 2: 2400*1.35 + 6000*0.0675 + 400*6.75 = 3240 + 405 + 2700 = 6_345; Total = 18_495
         const multiUsageEvents = syncMulti.events.filter((e) => e.kind === "usage")
         expect(multiUsageEvents).toHaveLength(2)
-        expect(multiUsageEvents[0]!.costMsat).toBe(22_000)
-        expect(multiUsageEvents[1]!.costMsat).toBe(13_750)
+        expect(multiUsageEvents[0]!.costMsat).toBe(12_150)
+        expect(multiUsageEvents[1]!.costMsat).toBe(6_345)
 
         // 4. Cancelled mid-stream turn with streamed text_delta and ZERO caller usage events ->
         //    Convex MUST synthesize an auditable `usage` event before `cancelled`!
@@ -379,8 +379,8 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
           stopReason: "stopped",
           createdMs: now + 5_500
         })
-        // estOut = 1000, estIn = max(128, 0 + 2000) = 2000 => 2000*2.5 + 1000*10 = 15_000 micros
-        expect(cancelEv.costMsat).toBe(15_000)
+        // estOut = 1000, estIn = max(128, 0 + 2000) = 2000 => 2000*1.35 + 1000*6.75 = 9_450 micros
+        expect(cancelEv.costMsat).toBe(9_450)
 
         const allEvents = yield* asAlice.query(refs.public.events.listEvents, {
           conversationId: "conv_conserve_1",
@@ -392,8 +392,8 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         expect(cancelUsage).toBeDefined()
         expect(cancelTerminal).toBeDefined()
         expect(cancelUsage!.sequence).toBeLessThan(cancelTerminal!.sequence)
-        expect(cancelUsage!.costMsat).toBe(15_000)
-        expect(cancelUsage!.usage?.costUsdMicros).toBe(15_000)
+        expect(cancelUsage!.costMsat).toBe(9_450)
+        expect(cancelUsage!.usage?.costUsdMicros).toBe(9_450)
         expect(cancelUsage!.stopReason).toBe("stopped")
 
         // 5. Cancelled immediately with zero tokens and zero streamed text -> $0 charge, zero usage event
@@ -430,7 +430,7 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
           }
         )
 
-        const expectedTotalDebit = 35_000 + 35_750 + 15_000 // 85_750 micros
+        const expectedTotalDebit = 20_250 + 18_495 + 9_450 // 48_195 micros
         expect(STARTER_CREDIT_MICROS - status.balanceUsdMicros).toBe(expectedTotalDebit)
 
         const ledgerGrants = ledgerPage.entries.filter((e) => e.kind === "grant")
@@ -740,7 +740,7 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         })
       )
       expect(cancelCbRes.status).toBe(200)
-      // estOut = 200, estIn = 400 => 400*2.5 + 200*10 = 3_000 micros
+      // estOut = 200, estIn = 400 => 400*1.35 + 200*6.75 = 1_890 micros
 
       // 3. GET /api/v1/usage/summary returns exact non-zero tokens & spend matching balance delta!
       const summaryRes = await handler(
@@ -759,7 +759,7 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
         readonly monthUsdMicros: number
         readonly usdCreditsMicros: number
       }
-      const expectedSpend = 27_500 + 3_000 // 30_500 micros
+      const expectedSpend = 14_445 + 1_890 // 16_335 micros
       expect(summary.todayUsdMicros).toBe(expectedSpend)
       expect(summary.monthUsdMicros).toBe(expectedSpend)
       expect(summary.usdCreditsMicros).toBe(STARTER_CREDIT_MICROS - expectedSpend)
@@ -797,7 +797,7 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
       expect(netDelta).toBe(ledgerJson.balanceUsdMicros)
       const cancelLedger = ledgerJson.entries.find((e) => e.turnId === "trn_http_cancel_1")
       expect(cancelLedger).toBeDefined()
-      expect(cancelLedger!.amountMicros).toBe(3_000)
+      expect(cancelLedger!.amountMicros).toBe(1_890)
       expect(cancelLedger!.conversationId).toBe("conv_http_cancel")
       expect(cancelLedger!.stopReason).toBe("stopped")
 
@@ -819,8 +819,8 @@ describe("Issue #14229 — Billing & Accounting Conservation", () => {
       }
       const usageRow = evJson.events.find((e) => e.kind === "usage")
       expect(usageRow).toBeDefined()
-      expect(usageRow!.costMsat).toBe(3_000)
-      expect(usageRow!.usage?.costUsdMicros).toBe(3_000)
+      expect(usageRow!.costMsat).toBe(1_890)
+      expect(usageRow!.usage?.costUsdMicros).toBe(1_890)
       expect(usageRow!.stopReason).toBe("stopped")
     } finally {
       if (prevBridgeTok === undefined) delete process.env["OA_SANDBOX_BRIDGE_TOKEN"]

@@ -51,7 +51,7 @@ const thumbs: ReadonlyArray<Thumb> = [
   ["API", "api-platform", (h, host) =>
     ApiPlatformScreen(h, host, {
       tab: "inference",
-      selectedModel: "psionic-qwen4",
+      selectedModel: "pq4a",
       selectedKey: "prod-inference",
       creditAmount: "25",
       autoReload: true,

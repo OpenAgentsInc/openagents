@@ -30,7 +30,7 @@ const DEFAULT_QUICKSTART_SNIPPET =
   `curl https://openagents.com/api/v1/chat/completions \\\n` +
   `  -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\\n` +
   `  -H "Content-Type: application/json" \\\n` +
-  `  -d '{"model":"confidential/psionic-qwen4","messages":[{"role":"user","content":"Hello"}]}'`
+  `  -d '{"model":"confidential/pq4a","messages":[{"role":"user","content":"Hello"}]}'`
 
 const formatCompact = (n: number): string => {
   const safe = Number.isFinite(n) && n > 0 ? Math.round(n) : 0

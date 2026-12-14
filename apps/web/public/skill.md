@@ -125,7 +125,7 @@ curl -sS https://openagents.com/api/v1/chat/completions \
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "psionic-qwen4",
+    "model": "pq4a",
     "messages": [
       {"role": "user", "content": "Hello from an autonomous OpenAgents client."}
     ]

@@ -150,7 +150,7 @@ export const buildTranslatedChatRequest = (input: {
   const requestedModel =
     typeof input.originalBody["model"] === "string" && input.originalBody["model"].trim().length > 0
       ? input.originalBody["model"].trim()
-      : "psionic-qwen4"
+      : "pq4a"
   const isStream = Boolean(input.originalBody["stream"])
 
   const forwardHeaders = new Headers()

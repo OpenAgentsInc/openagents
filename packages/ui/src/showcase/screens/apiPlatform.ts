@@ -14,7 +14,7 @@ import { type ScreenHost, ScreenLabel, ScreenMeta, type ScreenNode, ScreenText }
 export const apiPlatformTabs = ["inference", "credits", "keys"] as const
 export type ApiPlatformTab = (typeof apiPlatformTabs)[number]
 
-export const apiModelIds = ["psionic-qwen4", "psionic-qwen4-mini", "gemini-4-neon", "psionic-vision"] as const
+export const apiModelIds = ["pq4a", "pq4a-mini", "gemini-4-neon", "psionic-vision"] as const
 export type ApiModelId = (typeof apiModelIds)[number]
 
 export const apiKeyIds = ["prod-inference", "staging-evals", "billing-export", "old-ci"] as const
@@ -50,17 +50,17 @@ interface ApiKeyEntry {
 
 const models: ReadonlyArray<InferenceModel> = [
   {
-    id: "psionic-qwen4",
-    name: "Psionic Qwen 4 Abliterated",
-    inputPrice: "$0.35 / 1M",
+    id: "pq4a",
+    name: "PQ4A",
+    inputPrice: "$0.0216 / 1M",
     outputPrice: "$1.20 / 1M",
     context: "256k",
     speed: "184 tok/s",
     status: "live"
   },
   {
-    id: "psionic-qwen4-mini",
-    name: "Psionic Qwen 4 Mini",
+    id: "pq4a-mini",
+    name: "PQ4A Mini",
     inputPrice: "$0.08 / 1M",
     outputPrice: "$0.25 / 1M",
     context: "128k",
@@ -70,7 +70,7 @@ const models: ReadonlyArray<InferenceModel> = [
   {
     id: "gemini-4-neon",
     name: "Gemini 4 Neon",
-    inputPrice: "$1.50 / 1M",
+    inputPrice: "$1.35 / 1M",
     outputPrice: "$6.00 / 1M",
     context: "1M",
     speed: "142 tok/s",
@@ -135,9 +135,9 @@ const keys: ReadonlyArray<ApiKeyEntry> = [
 ]
 
 const usageByModel = [
-  { id: "psionic-qwen4", name: "Psionic Qwen 4 Abliterated", tokens: "14.8M tokens", cost: "$11.40" },
+  { id: "pq4a", name: "PQ4A", tokens: "14.8M tokens", cost: "$11.40" },
   { id: "gemini-4-neon", name: "Gemini 4 Neon", tokens: "1.9M tokens", cost: "$5.80" },
-  { id: "psionic-qwen4-mini", name: "Psionic Qwen 4 Mini", tokens: "8.2M tokens", cost: "$1.20" }
+  { id: "pq4a-mini", name: "PQ4A Mini", tokens: "8.2M tokens", cost: "$1.20" }
 ] as const
 
 const receipts = [

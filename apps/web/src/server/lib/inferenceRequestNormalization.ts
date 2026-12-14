@@ -44,8 +44,8 @@ export class InferenceGatewayError extends Data.TaggedError("InferenceGatewayErr
   readonly message: string
 }> {}
 
-export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "confidential/psionic-qwen4" as const
-export const PSIONIC_QWEN4_FLEET_MODEL_ID = "psionic-qwen4" as const
+export const CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID = "confidential/pq4a" as const
+export const PSIONIC_QWEN4_FLEET_MODEL_ID = "pq4a" as const
 export const CONFIDENTIAL_PSIONIC_QWEN4_UPSTREAM_MODEL = "qwen4-35b-a3b" as const
 export const PSIONIC_DEEPSEEK_V41_MODEL_ID = "psionic-deepseek-v41" as const
 export const PSIONIC_DEEPSEEK_V41_UPSTREAM_MODEL = "deepseek-v4.1-flash-1017" as const
@@ -54,6 +54,8 @@ export const isConfidentialPsionicModel = (model: string): boolean => {
   const clean = model.trim().toLowerCase()
   return (
     clean === CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID ||
+    clean === "pq4a-tee" ||
+    clean === "confidential/psionic-qwen4" ||
     clean === "confidential/psionic-qwen4-35b-a3b"
   )
 }
@@ -104,6 +106,9 @@ export const isPsionicFleetModel = (model: string): boolean => {
     isInklingModel(clean) ||
     isCheckpointModelSlug(clean) ||
     clean === PSIONIC_QWEN4_FLEET_MODEL_ID ||
+    clean === "openagents/pq4a" ||
+    clean === "cloud/pq4a" ||
+    clean === "psionic-qwen4" ||
     clean === "openagents/psionic-qwen4" ||
     clean === "cloud/psionic-qwen4" ||
     clean === "psionic/qwen4-35b-a3b" ||
@@ -148,8 +153,13 @@ export const INFERENCE_MODEL_MAP: Readonly<Record<string, string>> = {
   "gemini-4-argon": "google/gemini-4-argon",
   "google/gemini-3.8-flash": "google/gemini-3.8-flash",
   "gemini-3.8-flash": "google/gemini-3.8-flash",
+  "confidential/pq4a": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
+  "pq4a-tee": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   "confidential/psionic-qwen4": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
   "confidential/psionic-qwen4-35b-a3b": CONFIDENTIAL_PSIONIC_QWEN4_MODEL_ID,
+  pq4a: PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "openagents/pq4a": PSIONIC_QWEN4_FLEET_MODEL_ID,
+  "cloud/pq4a": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "openagents/psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
   "cloud/psionic-qwen4": PSIONIC_QWEN4_FLEET_MODEL_ID,
@@ -999,7 +1009,7 @@ export const loadCompanyAlignmentCheckpoints = (
           id: cleanId,
           orgId: pin.teamId,
           name: `${pin.operatorId} (${pin.objectiveProfile})`,
-          baseModel: baseSpec?.canonicalBaseModel ?? "psionic-qwen4",
+          baseModel: baseSpec?.canonicalBaseModel ?? "pq4a",
           modelFamily: baseSpec?.modelFamily ?? "qwen4",
           mode: baseSpec?.defaultMode ?? "chat",
           rank: 32,

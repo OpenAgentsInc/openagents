@@ -26,8 +26,8 @@ Psionic Qwen 4 Abliterated ([`/models/pq4a`]({{origin}}/models/pq4a)) is a 35B-A
 
 | Model ID | Deployment | Context | Speed |
 | --- | --- | --- | --- |
-| `confidential/psionic-qwen4` | Intel TDX + NVIDIA H100 CC | 1,000,000 tokens | 111.6 tok/s |
-| `psionic-qwen4` | Cloud TPU v6e-8 | 1,000,000 tokens | 3,238 tok/s |
+| `confidential/pq4a` | Intel TDX + NVIDIA H100 CC | 1,000,000 tokens | 111.6 tok/s |
+| `pq4a` | Cloud TPU v6e-8 | 1,000,000 tokens | 3,238 tok/s |
 | `psionic-qwen4-35b-a3b` | Local Apple Silicon / CUDA | 262,144–1M tokens | 60.5 tok/s (M-series) |
 
 ## Python SDK
@@ -42,7 +42,7 @@ client = OpenAI(
 )
 
 completion = client.chat.completions.create(
-    model="confidential/psionic-qwen4",
+    model="confidential/pq4a",
     messages=[
         {"role": "user", "content": "Audit this SQL query for injection vectors."}
     ],
@@ -64,7 +64,7 @@ const client = new OpenAI({
 })
 
 const stream = await client.chat.completions.create({
-  model: "confidential/psionic-qwen4",
+  model: "confidential/pq4a",
   stream: true,
   messages: [{ role: "user", content: "Draft a zero-copy parser for length-prefixed frames." }]
 })
@@ -83,7 +83,7 @@ Psionic Qwen 4 Abliterated supports both chain-of-thought reasoning and direct n
 
 ```json
 {
-  "model": "confidential/psionic-qwen4",
+  "model": "confidential/pq4a",
   "reasoning_effort": "none",
   "temperature": 0.6,
   "top_p": 0.95,
@@ -99,7 +99,7 @@ Pass standard OpenAI-format JSON Schema tools. Outer layers `L00–L10` and `L25
 
 ```json
 {
-  "model": "confidential/psionic-qwen4",
+  "model": "confidential/pq4a",
   "messages": [
     { "role": "user", "content": "Check current GPU utilization on host studio-1." }
   ],

@@ -165,7 +165,7 @@ curl -sS ${o}/api/v1/chat/completions \\
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "psionic-qwen4",
+    "model": "pq4a",
     "messages": [
       {"role": "user", "content": "Reply with one sentence confirming OpenAgents inference is live."}
     ]
@@ -178,13 +178,13 @@ curl -sS ${o}/api/v1/chat/completions \\
 curl -sS ${o}/api/v1/messages \\
   -H "x-api-key: $OPENAGENTS_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"psionic-qwen4","max_tokens":256,"messages":[{"role":"user","content":"Hello"}]}'
+  -d '{"model":"pq4a","max_tokens":256,"messages":[{"role":"user","content":"Hello"}]}'
 
 # OpenAI Responses API
 curl -sS ${o}/api/v1/responses \\
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"psionic-qwen4","input":"Hello"}'
+  -d '{"model":"pq4a","input":"Hello"}'
 \`\`\`
 
 ### Error Codes
@@ -785,7 +785,7 @@ curl -sS ${o}/api/v1/chat/completions \\
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{
-    "model": "psionic-qwen4",
+    "model": "pq4a",
     "messages": [
       {"role": "user", "content": "Hello from an autonomous OpenAgents client."}
     ]
@@ -863,7 +863,7 @@ curl -sS ${o}/api/v1/models
 curl -sS ${o}/api/v1/chat/completions \\
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \\
   -H "Content-Type: application/json" \\
-  -d '{"model":"psionic-qwen4","messages":[{"role":"user","content":"Say hello from OpenAgents."}]}'
+  -d '{"model":"pq4a","messages":[{"role":"user","content":"Say hello from OpenAgents."}]}'
 \`\`\`
 Also supports \`POST ${o}/api/v1/messages\` (Anthropic Messages), \`POST ${o}/api/v1/responses\` (OpenAI Responses), and any OpenAI SDK pointed at \`base_url="${o}/api/v1"\`.
 

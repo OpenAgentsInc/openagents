@@ -39,8 +39,8 @@ export const simpleDec14Languages = ["curl", "typescript", "python"] as const
 export type SimpleDec14Language = (typeof simpleDec14Languages)[number]
 
 export const simpleDec14Models = [
-  "confidential/psionic-qwen4",
-  "psionic-qwen4",
+  "confidential/pq4a",
+  "pq4a",
   "inkling-2-mini-64k",
   "google/gemini-4-neon"
 ] as const
@@ -54,14 +54,14 @@ export const SIMPLE_DEC14_MINTED_SECRET = "oa_live_7f9a3c2e8b1d4a6f0e5c9a2b8d4e1
 
 interface CloudModelSpec {
   readonly id: SimpleDec14ModelId
-  readonly rate: string
+  readonly rate?: string | undefined
 }
 
 const CLOUD_MODELS: ReadonlyArray<CloudModelSpec> = [
-  { id: "confidential/psionic-qwen4", rate: "$0.50/1M" },
-  { id: "psionic-qwen4", rate: "$0.50/1M" },
-  { id: "inkling-2-mini-64k", rate: "$0.25/1M" },
-  { id: "google/gemini-4-neon", rate: "$2.50/1M" }
+  { id: "confidential/pq4a", rate: "$0.027/$0.162" },
+  { id: "pq4a", rate: "$0.0216/$0.1296" },
+  { id: "inkling-2-mini-64k" },
+  { id: "google/gemini-4-neon", rate: "$1.35/$6.75" }
 ]
 
 export interface SimpleDec14KeyItem {
@@ -896,7 +896,10 @@ export const SimpleDec14LaunchMockup = <Msg>(
               ring: selected
                 ? { state: "semantic", tone: "ok", size: 10 }
                 : { state: "idle", size: 10 },
-              pair: { primary: model.id, muted: model.rate, separator: "·" },
+              pair:
+                model.rate !== undefined
+                  ? { primary: model.id, muted: `${model.rate} /1M`, separator: "·" }
+                  : { primary: model.id },
               onSelect: options.onSelectModel(model.id),
               testId: `s14-model-${model.id.replace(/[^a-z0-9]+/g, "-")}`
             })

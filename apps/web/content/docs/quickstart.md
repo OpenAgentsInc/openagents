@@ -11,7 +11,7 @@ keywords: quickstart, getting started, api key, sdk, desktop, setup
 ---
 # Quickstart
 
-Go from zero to your first completion on `confidential/psionic-qwen4` or a local coding agent in 60 seconds.
+Go from zero to your first completion on `confidential/pq4a` or a local coding agent in 60 seconds.
 
 > [!TIP]
 > Local Agent Q on OpenAgents Desktop requires zero cloud account and costs `$0.00`. Create an API key only when calling hosted Confidential Cloud or Cloud TPU models.
@@ -39,7 +39,7 @@ const client = new OpenAI({
 })
 
 const response = await client.chat.completions.create({
-  model: "confidential/psionic-qwen4",
+  model: "confidential/pq4a",
   messages: [
     { role: "system", content: "You are a concise systems engineer." },
     { role: "user", content: "Explain how Intel TDX protects inference prompts." }
@@ -58,7 +58,7 @@ curl -sN {{origin}}/api/v1/chat/completions \
   -H "Authorization: Bearer $OPENAGENTS_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
-    "model": "confidential/psionic-qwen4",
+    "model": "confidential/pq4a",
     "stream": true,
     "messages": [{ "role": "user", "content": "List three properties of lock-free ring buffers." }]
   }'

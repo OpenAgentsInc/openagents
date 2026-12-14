@@ -20,7 +20,7 @@ export default defineStories({
   layout: "fill",
   args: {
     tab: control.select(apiPlatformTabs, "inference"),
-    selectedModel: control.select(apiModelIds, "psionic-qwen4"),
+    selectedModel: control.select(apiModelIds, "pq4a"),
     selectedKey: control.select(apiKeyIds, "prod-inference"),
     creditAmount: control.select(creditPresets, "25"),
     autoReload: control.boolean(true),
@@ -62,7 +62,7 @@ export default defineStories({
     Inference: {
       play: ({ play, Locator }) =>
         Effect.gen(function*() {
-          yield* play.expect(Locator.testId("api-model-psionic-qwen4")).toHaveAttribute("data-selected", "true")
+          yield* play.expect(Locator.testId("api-model-pq4a")).toHaveAttribute("data-selected", "true")
           yield* play.expect(Locator.testId("api-curl-snippet")).toExist()
         })
     },

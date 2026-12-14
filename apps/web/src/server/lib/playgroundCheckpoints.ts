@@ -70,7 +70,7 @@ export const STOCK_PLAYGROUND_CHECKPOINTS: ReadonlyArray<PlaygroundCheckpointRec
     orgId: "stock",
     name: "Qwen4-35B-A3B v15 Abliterated",
     description: "Surgical multi-turn coding & tool-use LoRA verified on Confidential H100/G4.",
-    baseModel: "psionic-qwen4",
+    baseModel: "pq4a",
     modelFamily: "qwen4",
     mode: "chat",
     rank: 32,
@@ -184,6 +184,8 @@ export const resolveBaseModelFamily = (
     }
   }
   if (
+    clean === "pq4a" ||
+    clean === "confidential/pq4a" ||
     clean === "psionic-qwen4" ||
     clean === "confidential/psionic-qwen4" ||
     clean === "qwen4-35b-a3b" ||
@@ -194,7 +196,7 @@ export const resolveBaseModelFamily = (
     clean === "qwen4-35b-a3b-q8_0"
   ) {
     return {
-      canonicalBaseModel: "psionic-qwen4",
+      canonicalBaseModel: "pq4a",
       modelFamily: "qwen4",
       defaultMode: "chat",
       maxCtxTokens: FLEET_GPU_MAX_CTX_TOKENS,
@@ -479,7 +481,7 @@ export class PlaygroundCheckpointRegistry {
         ok: false,
         status: 400,
         code: "unsupported_base_model",
-        error: `Unsupported checkpoint baseModel "${String(input.baseModel ?? "")}". Expected inkling-2-mini, inkling-2-mini-base, or psionic-qwen4.`
+        error: `Unsupported checkpoint baseModel "${String(input.baseModel ?? "")}". Expected inkling-2-mini, inkling-2-mini-base, or pq4a.`
       }
     }
     const gcsUri = typeof input.gcsUri === "string" ? input.gcsUri.trim() : ""

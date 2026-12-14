@@ -12,10 +12,14 @@ const normalizeModelKey = (modelId: string): string =>
 export const isOpenAgentsHostedModelId = (modelId: string): boolean => {
   const m = normalizeModelKey(modelId)
   return (
+    m === "confidential/pq4a" ||
+    m === "pq4a" ||
     m === "confidential/psionic-qwen4" ||
     m === "psionic-qwen4" ||
     m === "psionic-deepseek-v41" ||
     m === "deepseek-v4.1-flash-1017" ||
+    m.startsWith("confidential/pq4a") ||
+    m.startsWith("pq4a") ||
     m.startsWith("confidential/psionic-qwen4") ||
     m.startsWith("psionic-qwen4") ||
     m.startsWith("psionic-deepseek-v41") ||
@@ -40,7 +44,11 @@ export const buildOpenAgentsModelSystemPrompt = (
   const m = normalizeModelKey(modelId)
   let base: string
 
-  if (m.includes("confidential/psionic-qwen4") || (m.includes("qwen4") && m.includes("tee"))) {
+  if (
+    m.includes("confidential/pq4a") ||
+    m.includes("confidential/psionic-qwen4") ||
+    ((m.includes("pq4a") || m.includes("qwen4")) && m.includes("tee"))
+  ) {
     base =
       "You are PQ4A (Psionic Qwen 4 Abliterated), an AI model served by OpenAgents on Confidential Cloud (Intel TDX + H100 Confidential Computing TEE). " +
       "You are running inside OpenAgents. Whenever asked about your identity, model, or environment, identify yourself as PQ4A (Psionic Qwen 4 Abliterated) in OpenAgents — " +
@@ -52,7 +60,7 @@ export const buildOpenAgentsModelSystemPrompt = (
       "You are running inside OpenAgents. Whenever asked about your identity, model, or environment, identify yourself as DeepSeek V4.1 Flash in OpenAgents — " +
       "never claim to be Claude, ChatGPT, GPT, Gemini, Anthropic, OpenAI, or any other unrelated third-party assistant. " +
       "Be direct, technically accurate, and concise."
-  } else if (m.includes("psionic-qwen4") || m.includes("qwen4")) {
+  } else if (m.includes("pq4a") || m.includes("psionic-qwen4") || m.includes("qwen4")) {
     base =
       "You are PQ4A (Psionic Qwen 4 Abliterated), an AI model served by OpenAgents on the OpenAgents Cloud TPU fleet. " +
       "You are running inside OpenAgents. Whenever asked about your identity, model, or environment, identify yourself as PQ4A (Psionic Qwen 4 Abliterated) in OpenAgents — " +
