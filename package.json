@@ -12,6 +12,7 @@
     "dev:web:devtools": "EFFECT_UI_DEVTOOLS=1 pnpm --dir apps/web dev",
     "dev:desktop": "pnpm --dir apps/desktop dev",
     "dev:gamebuilder": "pnpm --dir apps/gamebuilder dev:web",
+    "dev:psionic-code": "pnpm --dir apps/psionic-code dev",
     "build:packages": "pnpm --dir packages/ui build && pnpm --dir packages/effect-acp build && pnpm --dir packages/effect-3d build && pnpm --dir packages/voice build",
     "build:web": "pnpm build:packages && pnpm --dir apps/web build",
     "build:mobile": "pnpm --dir packages/voice build && pnpm --dir apps/web build:mobile",

@@ -16,13 +16,17 @@
   "scripts": {
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
-    "start": "node --experimental-strip-types src/cli.ts"
+    "dev": "bun src/cli.ts",
+    "dev:fullscreen": "bun src/cli.ts --fullscreen",
+    "start": "bun src/cli.ts"
   },
   "dependencies": {
     "@effect/platform-node": "catalog:effect",
     "@openagentsinc/agent": "workspace:*",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
+    "@opentui/core": "0.8.1",
+    "@opentui/keymap": "0.8.1",
     "effect": "catalog:effect"
   },
   "devDependencies": {

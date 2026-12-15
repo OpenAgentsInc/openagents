@@ -1,0 +1,91 @@
+/**
+ * Layer 8 — Headless streaming print mode (`psionic-code -p "..." [--json]`).
+ *
+ * Runs cleanly under both Node 24+ and Bun 1.4+ without importing `@opentui/core`.
+ */
+import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import { ChatTurnEvent, DEFAULT_SYSTEM_PROMPT, resolveChatEndpoint } from "../chat/provider.ts"
+import { ChatSession } from "../chat/session.ts"
+
+export interface HeadlessRunOptions {
+  readonly prompt: string
+  readonly baseUrl?: string | undefined
+  readonly model?: string | undefined
+  readonly apiKey?: string | undefined
+  readonly systemPrompt?: string | undefined
+  readonly json?: boolean | undefined
+  readonly writeStdout?: ((chunk: string) => void) | undefined
+  readonly writeStderr?: ((chunk: string) => void) | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+}
+
+export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<number> {
+  const writeStdout = options.writeStdout ?? ((chunk: string) => process.stdout.write(chunk))
+  const writeStderr = options.writeStderr ?? ((chunk: string) => process.stderr.write(chunk))
+
+  const resolved = await Effect.runPromise(
+    resolveChatEndpoint({
+      baseUrl: options.baseUrl,
+      model: options.model,
+      apiKey: options.apiKey,
+      fetchImpl: options.fetchImpl
+    }).pipe(
+      Effect.match({
+        onSuccess: (endpoint) => ({ ok: true as const, endpoint }),
+        onFailure: (error) => ({ ok: false as const, error })
+      })
+    )
+  )
+
+  if (!resolved.ok) {
+    writeStderr(`${resolved.error.message}\n`)
+    return 1
+  }
+
+  const session = new ChatSession(resolved.endpoint, options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT)
+
+  if (options.json) {
+    writeStdout(
+      `${JSON.stringify({
+        type: "session",
+        provider: resolved.endpoint.provider,
+        model: resolved.endpoint.model,
+        baseUrl: resolved.endpoint.baseUrl
+      })}\n`
+    )
+  }
+
+  let wroteText = false
+
+  const exit = await Effect.runPromise(
+    session.streamTurn(options.prompt, { fetchImpl: options.fetchImpl }).pipe(
+      Stream.runForEach((event: ChatTurnEvent) =>
+        Effect.sync(() => {
+          if (options.json) {
+            writeStdout(`${JSON.stringify(event)}\n`)
+            return
+          }
+          if (ChatTurnEvent.guards.Delta(event)) {
+            wroteText = true
+            writeStdout(event.text)
+          }
+        })
+      ),
+      Effect.match({
+        onSuccess: () => ({ ok: true as const }),
+        onFailure: (error) => ({ ok: false as const, error })
+      })
+    )
+  )
+
+  if (!exit.ok) {
+    writeStderr(`${exit.error.message}\n`)
+    return 1
+  }
+
+  if (!options.json && wroteText) {
+    writeStdout("\n")
+  }
+  return 0
+}
