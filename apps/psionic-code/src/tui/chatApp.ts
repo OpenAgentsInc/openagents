@@ -12,7 +12,9 @@
  *   user message bands, animated spinner row, edge-to-edge top/bottom `───` composer
  *   rules, and a split two-column bottom footer.
  */
+import * as fs from "node:fs"
 import * as os from "node:os"
+import * as path from "node:path"
 import {
   BoxRenderable,
   ScrollBoxRenderable,
@@ -22,6 +24,7 @@ import {
   bold,
   createCliRenderer,
   fg,
+  setRenderLibPath,
   t,
   type CliRenderer,
   type KeyEvent,
@@ -175,7 +178,35 @@ async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
   await renderer.closed.catch(() => {})
 }
 
+function configureBundledOpenTuiRenderLib(): void {
+  const libFileName =
+    process.platform === "darwin"
+      ? "libopentui.dylib"
+      : process.platform === "win32"
+        ? "opentui.dll"
+        : "libopentui.so"
+  const candidates: Array<string> = []
+  const bundledDir = process.env["OA_PSIONIC_BUNDLED_BIN_DIR"]?.trim()
+  if (bundledDir) {
+    candidates.push(path.join(bundledDir, libFileName))
+  }
+  if (process.execPath) {
+    candidates.push(path.join(path.dirname(process.execPath), libFileName))
+  }
+  for (const candidate of candidates) {
+    try {
+      if (fs.statSync(candidate).isFile()) {
+        setRenderLibPath(candidate)
+        return
+      }
+    } catch {
+      // ignore missing candidate or already-resolved render lib
+    }
+  }
+}
+
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
+  configureBundledOpenTuiRenderLib()
   const systemPrompt = options.systemPrompt
   const initialSavedPrefs = readStoredPreferences()
   const resolvedTheme = resolveThemePreset(options.themeName ?? initialSavedPrefs?.theme)

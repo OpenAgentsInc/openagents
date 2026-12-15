@@ -2,12 +2,13 @@
 /**
  * Build publishable npm packages for Psionic Code:
  *   1. `@openagentsinc/psionic-code-<os>-<arch>` — platform optionalDependency bundling
- *      compiled Bun CLI binary + Psionic inference binaries + kernels + `openagents-swarm`
+ *      compiled Bun CLI binary + `@opentui/core` native FFI library (`libopentui.*`)
+ *      + Psionic inference binaries + kernels + `openagents-swarm`
  *   2. `@openagentsinc/psionic-code` — meta-package with Node 18+-compatible `bin/psionic-code.js`
  *   3. `psionic-code` — unscoped npm alias wrapper (`npx psionic-code`, `npm i -g psionic-code`)
  *
  * Usage:
- *   bun apps/psionic-code/scripts/build-npm.ts [--out-dir dist/npm] [--bin-dir ~/.openagents/bin] [--pack]
+ *   bun apps/psionic-code/scripts/build-npm.ts [--out-dir dist/npm] [--bin-dir ~/.openagents/bin] [--all-targets] [--pack]
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
@@ -21,27 +22,44 @@ const PKG_JSON = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), 
   readonly version: string
   readonly license: string
   readonly description: string
+  readonly dependencies: Readonly<Record<string, string>>
 }
+const OPENTUI_VERSION = PKG_JSON.dependencies["@opentui/core"] ?? "0.8.1"
 
-interface PlatformTargetSpec {
+export interface PlatformTargetSpec {
   readonly slug: string
   readonly os: NodeJS.Platform
   readonly cpu: string
   readonly npmName: string
   readonly exeExt: string
+  readonly opentuiPkg: string
+  readonly opentuiLibFile: string
   readonly nativeFiles: readonly string[]
   readonly optionalNativeFiles: readonly string[]
 }
 
-const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
+export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
   {
     slug: "darwin-arm64",
     os: "darwin",
     cpu: "arm64",
     npmName: "@openagentsinc/psionic-code-darwin-arm64",
     exeExt: "",
+    opentuiPkg: "@opentui/core-darwin-arm64",
+    opentuiLibFile: "libopentui.dylib",
     nativeFiles: ["psionic-qwen4-serve", "qwen4-kernels.metal", "openagents-swarm"],
     optionalNativeFiles: ["psionic-inkling-serve", "inkling-kernels.metal"]
+  },
+  {
+    slug: "darwin-x64",
+    os: "darwin",
+    cpu: "x64",
+    npmName: "@openagentsinc/psionic-code-darwin-x64",
+    exeExt: "",
+    opentuiPkg: "@opentui/core-darwin-x64",
+    opentuiLibFile: "libopentui.dylib",
+    nativeFiles: [],
+    optionalNativeFiles: ["openagents-swarm"]
   },
   {
     slug: "linux-x64",
@@ -49,6 +67,8 @@ const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     cpu: "x64",
     npmName: "@openagentsinc/psionic-code-linux-x64",
     exeExt: "",
+    opentuiPkg: "@opentui/core-linux-x64",
+    opentuiLibFile: "libopentui.so",
     nativeFiles: ["openagents-swarm"],
     optionalNativeFiles: [
       "psionic-qwen4-serve",
@@ -63,6 +83,8 @@ const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     cpu: "arm64",
     npmName: "@openagentsinc/psionic-code-linux-arm64",
     exeExt: "",
+    opentuiPkg: "@opentui/core-linux-arm64",
+    opentuiLibFile: "libopentui.so",
     nativeFiles: ["openagents-swarm"],
     optionalNativeFiles: [
       "psionic-qwen4-serve",
@@ -77,6 +99,8 @@ const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     cpu: "x64",
     npmName: "@openagentsinc/psionic-code-win32-x64",
     exeExt: ".exe",
+    opentuiPkg: "@opentui/core-win32-x64",
+    opentuiLibFile: "opentui.dll",
     nativeFiles: [],
     optionalNativeFiles: [
       "psionic-qwen4-serve.exe",
@@ -85,15 +109,6 @@ const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
       "inkling-kernels-cuda.ptxb",
       "openagents-swarm.exe"
     ]
-  },
-  {
-    slug: "darwin-x64",
-    os: "darwin",
-    cpu: "x64",
-    npmName: "@openagentsinc/psionic-code-darwin-x64",
-    exeExt: "",
-    nativeFiles: [],
-    optionalNativeFiles: []
   }
 ]
 
@@ -199,6 +214,79 @@ function copyIfPresent(src: string, dest: string, executable: boolean): boolean 
   return true
 }
 
+/**
+ * Resolve or download the exact target's `@opentui/core-<os>-<arch>` native FFI library
+ * (`libopentui.dylib`, `libopentui.so`, or `opentui.dll`) so compiled standalone binaries
+ * never need `node_modules/@opentui` at runtime.
+ */
+function resolveOpenTuiNativeLib(spec: PlatformTargetSpec): string {
+  const localCandidates = [
+    path.join(APP_DIR, "node_modules", spec.opentuiPkg, spec.opentuiLibFile),
+    path.join(APP_DIR, "node_modules", "@opentui", "core", "node_modules", spec.opentuiPkg, spec.opentuiLibFile),
+    path.resolve(APP_DIR, "..", "..", "node_modules", spec.opentuiPkg, spec.opentuiLibFile)
+  ]
+  for (const cand of localCandidates) {
+    if (fs.existsSync(cand)) return cand
+  }
+
+  const cacheDir = path.join(
+    os.homedir(),
+    ".cache",
+    "openagents",
+    "opentui-native",
+    OPENTUI_VERSION,
+    spec.slug
+  )
+  const cachedLib = path.join(cacheDir, spec.opentuiLibFile)
+  if (fs.existsSync(cachedLib) && fs.statSync(cachedLib).size > 0) {
+    return cachedLib
+  }
+
+  fs.mkdirSync(cacheDir, { recursive: true })
+  const shortPkg = spec.opentuiPkg.replace(/^@opentui\//, "")
+  const tgzUrl = `https://registry.npmjs.org/${spec.opentuiPkg}/-/${shortPkg}-${OPENTUI_VERSION}.tgz`
+  const tmpTgz = path.join(cacheDir, `${shortPkg}-${OPENTUI_VERSION}.tgz`)
+  const tmpExtract = path.join(cacheDir, "extract")
+  fs.rmSync(tmpExtract, { recursive: true, force: true })
+  fs.mkdirSync(tmpExtract, { recursive: true })
+
+  try {
+    console.log(`[build-npm] fetching ${spec.opentuiPkg}@${OPENTUI_VERSION} native FFI lib…`)
+    execFileSync("curl", ["-fsSL", "--retry", "2", "--max-time", "60", "-o", tmpTgz, tgzUrl], {
+      stdio: "inherit"
+    })
+    execFileSync("tar", ["-C", tmpExtract, "-xzf", tmpTgz], { stdio: "inherit" })
+    const extracted = path.join(tmpExtract, "package", spec.opentuiLibFile)
+    if (!fs.existsSync(extracted)) {
+      throw new Error(`Expected ${spec.opentuiLibFile} inside ${tgzUrl}`)
+    }
+    fs.copyFileSync(extracted, cachedLib)
+    return cachedLib
+  } finally {
+    fs.rmSync(tmpTgz, { force: true })
+    fs.rmSync(tmpExtract, { recursive: true, force: true })
+  }
+}
+
+function resolveNativeSidecarPath(
+  spec: PlatformTargetSpec,
+  binDir: string,
+  fileName: string
+): string | null {
+  const hostSlug = `${process.platform}-${process.arch}`
+  const candidates = [
+    path.join(binDir, spec.slug, fileName),
+    path.join(APP_DIR, "..", "..", "runtime", "local", "build", `stage-${spec.slug}`, fileName),
+    ...(spec.slug === hostSlug ? [path.join(binDir, fileName)] : [])
+  ]
+  for (const cand of candidates) {
+    if (fs.existsSync(cand) && fs.statSync(cand).size > 0) {
+      return cand
+    }
+  }
+  return null
+}
+
 function buildPlatformPackage(
   spec: PlatformTargetSpec,
   outDir: string,
@@ -212,15 +300,41 @@ function buildPlatformPackage(
 
   const outExe = path.join(targetBinDir, `psionic-code${spec.exeExt}`)
   const bunTarget = `bun-${spec.os === "win32" ? "windows" : spec.os}-${spec.cpu}`
-  execFileSync(
-    "bun",
-    ["build", "--compile", `--target=${bunTarget}`, path.join(APP_DIR, "src", "cli.ts"), "--outfile", outExe],
-    { cwd: APP_DIR, stdio: "inherit" }
-  )
+  const externalOpenTuiNativePkgs = [
+    "@opentui/core-darwin-arm64",
+    "@opentui/core-darwin-x64",
+    "@opentui/core-linux-x64",
+    "@opentui/core-linux-arm64",
+    "@opentui/core-linux-x64-musl",
+    "@opentui/core-linux-arm64-musl",
+    "@opentui/core-win32-x64",
+    "@opentui/core-win32-arm64"
+  ]
+  const compileArgs = [
+    "build",
+    "--compile",
+    `--target=${bunTarget}`,
+    ...externalOpenTuiNativePkgs.flatMap((pkg) => ["--external", pkg]),
+    path.join(APP_DIR, "src", "cli.ts"),
+    "--outfile",
+    outExe
+  ]
+  execFileSync("bun", compileArgs, { cwd: APP_DIR, stdio: "inherit" })
 
   const staged: string[] = [`psionic-code${spec.exeExt}`]
+
+  // Stage target-matched @opentui/core native FFI library (`libopentui.{dylib,so,dll}`)
+  const opentuiLibSrc = resolveOpenTuiNativeLib(spec)
+  const opentuiLibDest = path.join(targetBinDir, spec.opentuiLibFile)
+  fs.copyFileSync(opentuiLibSrc, opentuiLibDest)
+  if (spec.os !== "win32") {
+    fs.chmodSync(opentuiLibDest, 0o755)
+  }
+  staged.push(spec.opentuiLibFile)
+
   for (const file of [...spec.nativeFiles, ...spec.optionalNativeFiles]) {
-    const src = path.join(binDir, file)
+    const src = resolveNativeSidecarPath(spec, binDir, file)
+    if (!src) continue
     const isKernel = file.endsWith(".metal") || file.endsWith(".ptxb") || file.endsWith(".cu")
     if (copyIfPresent(src, path.join(targetBinDir, file), !isKernel)) {
       staged.push(file)
@@ -231,7 +345,7 @@ function buildPlatformPackage(
     name: spec.npmName,
     version,
     license: PKG_JSON.license,
-    description: `Native platform binary + Psionic Metal/CUDA & BEP 52 swarm sidecars for Psionic Code (${spec.slug}).`,
+    description: `Native platform binary + OpenTUI FFI + Psionic/swarm sidecars for Psionic Code (${spec.slug}).`,
     os: [spec.os],
     cpu: [spec.cpu],
     files: ["bin/"],
@@ -332,26 +446,31 @@ function buildUnscopedAliasPackage(outDir: string, version: string): string {
   return pkgDir
 }
 
-const opts = parseArgs(process.argv.slice(2))
-fs.mkdirSync(opts.outDir, { recursive: true })
+const isDirectExecution =
+  process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 
-const currentSlug = `${process.platform}-${process.arch}`
-const targets = opts.currentOnly
-  ? PLATFORM_TARGETS.filter((t) => t.slug === currentSlug)
-  : PLATFORM_TARGETS
+if (isDirectExecution) {
+  const opts = parseArgs(process.argv.slice(2))
+  fs.mkdirSync(opts.outDir, { recursive: true })
 
-const builtDirs: string[] = []
-for (const spec of targets) {
-  builtDirs.push(buildPlatformPackage(spec, opts.outDir, opts.binDir, PKG_JSON.version))
-}
-builtDirs.push(buildMetaPackage(opts.outDir, PKG_JSON.version))
-builtDirs.push(buildUnscopedAliasPackage(opts.outDir, PKG_JSON.version))
+  const currentSlug = `${process.platform}-${process.arch}`
+  const targets = opts.currentOnly
+    ? PLATFORM_TARGETS.filter((t) => t.slug === currentSlug)
+    : PLATFORM_TARGETS
 
-if (opts.pack) {
-  for (const dir of builtDirs) {
-    execFileSync("npm", ["pack", "--pack-destination", opts.outDir], {
-      cwd: dir,
-      stdio: "inherit"
-    })
+  const builtDirs: string[] = []
+  for (const spec of targets) {
+    builtDirs.push(buildPlatformPackage(spec, opts.outDir, opts.binDir, PKG_JSON.version))
+  }
+  builtDirs.push(buildMetaPackage(opts.outDir, PKG_JSON.version))
+  builtDirs.push(buildUnscopedAliasPackage(opts.outDir, PKG_JSON.version))
+
+  if (opts.pack) {
+    for (const dir of builtDirs) {
+      execFileSync("npm", ["pack", "--pack-destination", opts.outDir], {
+        cwd: dir,
+        stdio: "inherit"
+      })
+    }
   }
 }
