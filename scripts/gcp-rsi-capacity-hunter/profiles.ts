@@ -192,6 +192,43 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
       "EP8 long-context (seq_len=1024) Sarah-Soul + Qwen4-35B-A3B multi-cartridge Behavioral Surgery (us-east5-a)",
     triggerMode: "scarce_autograb"
   },
+  {
+    id: "tpu7x-4t-dq4a-deepseek-surgery",
+    displayName: "Ironwood TPU7x 4-chip DQ4A Surgery (us-central1-c, 768 GiB HBM3E)",
+    zone: "us-central1-c",
+    resourceKind: "gce_instance",
+    machineType: "tpu7x-standard-4t",
+    acceleratorSummary: "4x Ironwood TPU7x (8 PJRT cores, 768 GiB HBM3E)",
+    bootDiskSizeGb: 350,
+    bootDiskType: "hyperdisk-balanced",
+    sourceImage: TPU7X_IMAGE,
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 18.0,
+    estMaxCostUsd: 54.0,
+    rsiLoopId: "D6-dq4a",
+    rsiObjective:
+      "DQ4A DeepSeek-V4.1-Flash-1214 (8108c1f4) L15..L42 MLA Bounded-IPO Surgical LoRA (frozen 256+1 MoE & 202.8 GB Engram, DSpark MTP >= 0.72)",
+    triggerMode: "queue_only"
+  },
+  {
+    id: "tpu-v6e8-dq4a-deepseek-flex",
+    displayName: "Cloud TPU v6e-8 DQ4A Flex-Start (us-east5-b, 256 GiB HBM3e)",
+    zone: "us-east5-b",
+    resourceKind: "tpu_queued_resource",
+    machineType: "ct6e-standard-8t",
+    tpuAcceleratorType: "v6e-8",
+    tpuRuntimeVersion: "v2-alpha-tpuv6e",
+    acceleratorSummary: "8x Trillium TPU v6e (256 GiB HBM3e)",
+    maxRunSeconds: 10_800,
+    requestValidForSeconds: 840,
+    estHourlyUsd: 10.8,
+    estMaxCostUsd: 32.4,
+    rsiLoopId: "D6-dq4a",
+    rsiObjective:
+      "DQ4A tenant-specific L-F deepseek_v41 MLA Surgical LoRA (q_a/q_b/kv_a/kv_b/o on L15..L42, var_keep >= 0.85)",
+    triggerMode: "queue_only"
+  },
 
   // ---- 2. Cloud TPU v2alpha1 QueuedResource Flex-Start Profiles (Empirically Verified ACCEPTED) ----
   // NOTE: Excludes unsupported zone/type pairs (v6e in us-east1-d/us-central1-b/us-west1-c; v5p-8 in europe-west4-b).
@@ -438,6 +475,26 @@ export const CAPACITY_PROFILES: ReadonlyArray<CapacityProfile> = [
 
 export function findProfile(id: string): CapacityProfile | undefined {
   return CAPACITY_PROFILES.find((p) => p.id === id)
+}
+
+export function resolvePreferredSurgeryProfiles(modelFamily: string): ReadonlyArray<string> {
+  const norm = modelFamily.trim().toLowerCase()
+  if (
+    norm === "deepseek_v41" ||
+    norm === "deepseek-v4.1" ||
+    norm === "deepseek-v4.1-flash-1214" ||
+    norm === "psionic-deepseek-v41-1214" ||
+    norm === "openagents/psionic-deepseek-v41-1214" ||
+    norm === "dq4a" ||
+    norm === "openagents/dq4a"
+  ) {
+    return ["tpu7x-4t-dq4a-deepseek-surgery", "tpu-v6e8-dq4a-deepseek-flex"]
+  }
+  return [
+    "tpu7x-1t-sarah-surgery",
+    "tpu7x-1t-uc1b-surgery",
+    "tpu7x-1t-ue5a-surgery"
+  ]
 }
 
 export function isTpuQueuedResourceProfile(profile: CapacityProfile): boolean {

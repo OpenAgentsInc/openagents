@@ -9,6 +9,7 @@ import { Effect, Option, Schema } from "effect"
 import {
   BEHAVIORAL_SURGERY_CONTRACT,
   type Gate7ColleagueAlignmentMetrics,
+  isDeepSeekV41SurgeryFamily,
   isValidNonZeroSha256Hex,
   normalizeSha256Hex,
   type SurgeryAdapterFormat,
@@ -32,6 +33,7 @@ import {
 import type { evaluateRsiConfirmGate } from "@openagentsinc/shared/rsi-service.ts"
 import type { ActionInvokeServiceApi } from "./ActionInvokeService.ts"
 import { canonicalJsonString, sha256Hex } from "./RsiBenchmarkSynthesizer.ts"
+import type { SubstratePersistenceAdapter } from "./substrateSqliteStore.ts"
 
 type RsiConfirmGateResult = ReturnType<typeof evaluateRsiConfirmGate>
 
@@ -317,6 +319,7 @@ export interface BehavioralSurgeryMarketplaceServiceOptions {
   readonly checkerPrivateKeyHex?: string | undefined
   readonly publisherPrivateKeyHex?: string | undefined
   readonly actionInvoke?: ActionInvokeServiceApi | undefined
+  readonly persistence?: SubstratePersistenceAdapter | undefined
 }
 
 export interface BehavioralSurgeryMarketplaceServiceApi {
@@ -587,10 +590,25 @@ export const toSurgeryForgeShiftReceipt = (
 
 export const buildDefaultCleanAttentionModules = (
   rank = 32,
-  layerCount = 8
+  layerCount = 8,
+  modelFamily = "qwen4"
 ): ReadonlyArray<SurgeryEditedModuleEntry> => {
   const out: Array<SurgeryEditedModuleEntry> = []
-  for (let l = 0; l < layerCount; l += 1) {
+  if (isDeepSeekV41SurgeryFamily(modelFamily)) {
+    const clamped = Math.max(1, Math.min(28, Math.trunc(layerCount)))
+    for (let i = 0; i < clamped; i += 1) {
+      const l = 15 + i
+      out.push({ key: `layers.${l}.self_attn.q_a_proj`, rank, relDelta: 0.0074 })
+      out.push({ key: `layers.${l}.self_attn.q_b_proj`, rank, relDelta: 0.0081 })
+      out.push({ key: `layers.${l}.self_attn.kv_a_proj_with_mqa`, rank, relDelta: 0.0069 })
+      out.push({ key: `layers.${l}.self_attn.kv_b_proj`, rank, relDelta: 0.0078 })
+      out.push({ key: `layers.${l}.self_attn.o_proj`, rank, relDelta: 0.0085 })
+    }
+    return out
+  }
+  const clamped = Math.max(1, Math.min(14, Math.trunc(layerCount)))
+  for (let i = 0; i < clamped; i += 1) {
+    const l = 11 + i
     out.push({ key: `blk.${l}.attn_q.weight`, rank, relDelta: 0.0082 })
     out.push({ key: `blk.${l}.attn_k.weight`, rank, relDelta: 0.0079 })
     out.push({ key: `blk.${l}.attn_v.weight`, rank, relDelta: 0.0086 })

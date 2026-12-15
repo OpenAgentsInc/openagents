@@ -24,10 +24,12 @@ import {
   Semaphore
 } from "effect"
 import {
+  admitFamilySurgicalSurface,
   admitSurgicalAdapter,
   admitSurgicalModuleSurface,
   BEHAVIORAL_SURGERY_CONTRACT,
   computeSurgeryBep52Locators,
+  isDeepSeekV41SurgeryFamily,
   normalizeSha256Hex,
   sha256HexEqual,
   SURGERY_COLLEAGUE_OBJECTIVE_PROFILE,
@@ -37,6 +39,10 @@ import {
   toSurgeryScorecardDisplaySummary,
   validateSurgeryJobSpec
 } from "@openagentsinc/shared/behavioral-surgery.ts"
+import {
+  buildPeftSafetensorsBuffer,
+  validateSafetensorsSurgicalContract
+} from "@openagentsinc/shared/behavioral-surgery-safetensors.ts"
 import {
   generateNostrKeypair,
   getPublicKeyHex,
@@ -86,6 +92,7 @@ import {
   verifySignedNostrEventFailClosed
 } from "./behavioralSurgeryMarketplaceHelpers.ts"
 import { canonicalJsonString, sha256Hex } from "./RsiBenchmarkSynthesizer.ts"
+import { PersistedMap } from "./substrateSqliteStore.ts"
 
 export {
   BehavioralSurgeryMarketplaceError,
@@ -139,11 +146,57 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
   const { fs, pathSvc } = deps
   const stagingDir = deps.stagingDir ?? "/tmp/openagents-behavioral-surgery"
   const minVarKeep = deps.minVarKeep ?? 0.85
+  const persistence = deps.persistence ?? deps.actionInvoke?.persistence
 
-  const defaultBuyerPriv = deps.buyerPrivateKeyHex ?? generateNostrKeypair().privateKeyHex
-  const defaultProviderPriv = deps.providerPrivateKeyHex ?? generateNostrKeypair().privateKeyHex
-  const defaultCheckerPriv = deps.checkerPrivateKeyHex ?? generateNostrKeypair().privateKeyHex
-  const defaultPublisherPriv = deps.publisherPrivateKeyHex ?? generateNostrKeypair().privateKeyHex
+  interface PersistedRoleKeyBundle {
+    readonly buyerPrivateKeyHex: string
+    readonly providerPrivateKeyHex: string
+    readonly checkerPrivateKeyHex: string
+    readonly publisherPrivateKeyHex: string
+  }
+
+  const persistedRoleKeys = persistence
+    ? new PersistedMap<PersistedRoleKeyBundle>(persistence, "surgery.role_keys")
+    : null
+  const persistedJobs = persistence
+    ? new PersistedMap<SurgeryMarketplaceJobRecord>(persistence, "surgery.jobs")
+    : null
+  const persistedPackages = persistence
+    ? new PersistedMap<PublishedSurgeryPackageRecord>(persistence, "surgery.packages")
+    : null
+  const persistedBeacons = persistence
+    ? new PersistedMap<SignedNostrEvent>(persistence, "surgery.beacons")
+    : null
+  const persistedRelayEvents = persistence
+    ? new PersistedMap<SignedNostrEvent>(persistence, "surgery.relay_events")
+    : null
+
+  const existingRoleBundle = persistedRoleKeys?.get("default")
+  const defaultBuyerPriv =
+    deps.buyerPrivateKeyHex ??
+    existingRoleBundle?.buyerPrivateKeyHex ??
+    generateNostrKeypair().privateKeyHex
+  const defaultProviderPriv =
+    deps.providerPrivateKeyHex ??
+    existingRoleBundle?.providerPrivateKeyHex ??
+    generateNostrKeypair().privateKeyHex
+  const defaultCheckerPriv =
+    deps.checkerPrivateKeyHex ??
+    existingRoleBundle?.checkerPrivateKeyHex ??
+    generateNostrKeypair().privateKeyHex
+  const defaultPublisherPriv =
+    deps.publisherPrivateKeyHex ??
+    existingRoleBundle?.publisherPrivateKeyHex ??
+    generateNostrKeypair().privateKeyHex
+
+  if (persistedRoleKeys && !existingRoleBundle) {
+    persistedRoleKeys.set("default", {
+      buyerPrivateKeyHex: defaultBuyerPriv,
+      providerPrivateKeyHex: defaultProviderPriv,
+      checkerPrivateKeyHex: defaultCheckerPriv,
+      publisherPrivateKeyHex: defaultPublisherPriv
+    })
+  }
 
   const rolePubkeys: SurgeryMarketplaceRolePubkeys = {
     buyerPubkey: getPublicKeyHex(defaultBuyerPriv),
@@ -152,14 +205,55 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
     publisherPubkey: getPublicKeyHex(defaultPublisherPriv)
   }
 
+  const initialJobs = new Map<string, SurgeryMarketplaceJobRecord>()
+  if (persistedJobs) {
+    for (const [k, v] of persistedJobs.entries()) initialJobs.set(k, v)
+  }
+  const initialPackages = new Map<string, PublishedSurgeryPackageRecord>()
+  const initialPkgBySha = new Map<string, string>()
+  const initialPkgByVer = new Map<string, string>()
+  if (persistedPackages) {
+    for (const [k, pkg] of persistedPackages.entries()) {
+      initialPackages.set(k, pkg)
+      initialPkgBySha.set(pkg.locators.adapterSha256.toLowerCase(), pkg.adapterId)
+      initialPkgByVer.set(`${pkg.packageId}@${pkg.version}`, pkg.manifestSha256)
+    }
+  }
+  const initialBeacons = new Map<string, SignedNostrEvent>()
+  if (persistedBeacons) {
+    for (const [k, ev] of persistedBeacons.entries()) initialBeacons.set(k, ev)
+  }
+  const initialRelayEvents: Array<SignedNostrEvent> = persistedRelayEvents
+    ? [...persistedRelayEvents.values()].sort((a, b) => a.created_at - b.created_at)
+    : []
+
+  const commitMarketplaceState = (next: InternalMarketplaceState): Effect.Effect<void> =>
+    Effect.gen(function* () {
+      yield* Ref.set(stateRef, next)
+      if (persistedJobs) {
+        for (const [k, v] of next.jobs.entries()) persistedJobs.set(k, v)
+      }
+      if (persistedPackages) {
+        for (const [k, v] of next.packagesById.entries()) persistedPackages.set(k, v)
+      }
+      if (persistedBeacons) {
+        for (const [k, v] of next.pylonBeacons.entries()) persistedBeacons.set(k, v)
+      }
+      if (persistedRelayEvents) {
+        for (const ev of next.relayEvents) {
+          persistedRelayEvents.set(ev.id, ev)
+        }
+      }
+    })
+
   const writeLock = yield* Semaphore.make(1)
   const stateRef = yield* Ref.make<InternalMarketplaceState>({
-    jobs: new Map(),
-    packagesById: new Map(),
-    packageIdByAdapterSha: new Map(),
-    packageByVersionKey: new Map(),
-    pylonBeacons: new Map(),
-    relayEvents: []
+    jobs: initialJobs,
+    packagesById: initialPackages,
+    packageIdByAdapterSha: initialPkgBySha,
+    packageByVersionKey: initialPkgByVer,
+    pylonBeacons: initialBeacons,
+    relayEvents: initialRelayEvents
   })
 
   const getDefaultRolePubkeys = (): SurgeryMarketplaceRolePubkeys => rolePubkeys
@@ -239,14 +333,15 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
           )
 
       yield* writeLock.withPermits(1)(
-        Ref.update(stateRef, (cur) => {
+        Effect.gen(function* () {
+          const cur = yield* Ref.get(stateRef)
           const nextBeacons = new Map(cur.pylonBeacons)
           nextBeacons.set(pylonId, beaconEvent)
-          return {
+          yield* commitMarketplaceState({
             ...cur,
             pylonBeacons: nextBeacons,
             relayEvents: [...cur.relayEvents, beaconEvent]
-          }
+          })
         })
       )
       return beaconEvent
@@ -355,7 +450,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
         }
         const nextJobs = new Map(cur.jobs)
         nextJobs.set(jobId, jobRecord)
-        yield* Ref.set(stateRef, {
+        yield* commitMarketplaceState({
           ...cur,
           jobs: nextJobs,
           relayEvents: [...cur.relayEvents, offeringHeadEvent30192, orderEvent3192]
@@ -389,13 +484,26 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
       (input.fileName ?? defaultFileName).trim().replace(/^\/+/, "").split("/").pop() ||
       defaultFileName
 
+    if (input.adapterBytes === undefined && input.moduleTargets.length === 0) {
+      return yield* new BehavioralSurgeryMarketplaceError({
+        code: "invalid_payload",
+        status: 422,
+        message:
+          "Surgical LoRA delivery requires explicit adapterBytes or non-empty moduleTargets (fail-closed)."
+      })
+    }
+
     const rawBytes: Uint8Array =
       input.adapterBytes instanceof Uint8Array
         ? input.adapterBytes
         : typeof input.adapterBytes === "string"
           ? utf8Encode(input.adapterBytes)
-          : utf8Encode(
-              `PSIONIC-SURGICAL-LORA:${job.jobId}:${job.spec.base_model_sha256}:${canonicalJsonString(input.moduleTargets)}`
+          : buildPeftSafetensorsBuffer(
+              input.moduleTargets.map((m) => ({
+                baseKey: m.key,
+                rank: Math.max(1, Math.trunc(m.rank)),
+                targetRelDelta: m.relDelta
+              }))
             )
 
     const computedLocators = computeSurgeryBep52Locators(cleanFileName, rawBytes)
@@ -426,10 +534,33 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
       )
     )
 
-    const moduleSurfaceAudit = admitSurgicalModuleSurface(input.moduleTargets, {
-      maxRank: job.spec.max_rank,
-      relDeltaLimit: job.spec.max_rel_delta
-    })
+    const baseModuleAudit = isDeepSeekV41SurgeryFamily(job.spec.model_family)
+      ? admitFamilySurgicalSurface(job.spec.model_family, input.moduleTargets, {
+          maxRank: job.spec.max_rank,
+          relDeltaLimit: job.spec.max_rel_delta
+        })
+      : admitSurgicalModuleSurface(input.moduleTargets, {
+          maxRank: job.spec.max_rank,
+          relDeltaLimit: job.spec.max_rel_delta
+        })
+    const safetensorsCheck =
+      input.format === "peft_safetensors" && input.adapterBytes instanceof Uint8Array
+        ? validateSafetensorsSurgicalContract(rawBytes, job.spec.model_family)
+        : null
+    const moduleSurfaceAudit =
+      safetensorsCheck !== null && !safetensorsCheck.admitted
+        ? {
+            ...baseModuleAudit,
+            admitted: false,
+            violations: [
+              ...baseModuleAudit.violations,
+              ...safetensorsCheck.reasons.map((r) => ({
+                key: r,
+                status: "target_forbidden" as const
+              }))
+            ]
+          }
+        : baseModuleAudit
 
     const providerPriv = input.providerPrivateKeyHex ?? defaultProviderPriv
     const pylonId = input.pylonId?.trim() || "pylon_bounded_ipo_01"
@@ -480,7 +611,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
         }
         const nextJobs = new Map(latest.jobs)
         nextJobs.set(updatedJob.jobId, updatedJob)
-        yield* Ref.set(stateRef, {
+        yield* commitMarketplaceState({
           ...latest,
           jobs: nextJobs,
           relayEvents: [...latest.relayEvents, claimEvent25920, resultEvent26920]
@@ -511,10 +642,19 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
       ? input.signedEvalEvent.pubkey.toLowerCase()
       : getPublicKeyHex(checkerPriv)
 
-    const surfaceAudit = admitSurgicalModuleSurface(job.delivery.moduleTargets, {
-      maxRank: job.spec.max_rank,
-      relDeltaLimit: job.spec.max_rel_delta
-    })
+    const rawSurfaceAudit = isDeepSeekV41SurgeryFamily(job.spec.model_family)
+      ? admitFamilySurgicalSurface(job.spec.model_family, job.delivery.moduleTargets, {
+          maxRank: job.spec.max_rank,
+          relDeltaLimit: job.spec.max_rel_delta
+        })
+      : admitSurgicalModuleSurface(job.delivery.moduleTargets, {
+          maxRank: job.spec.max_rank,
+          relDeltaLimit: job.spec.max_rel_delta
+        })
+    const surfaceAudit =
+      !job.delivery.moduleSurfaceAudit.admitted && rawSurfaceAudit.admitted
+        ? job.delivery.moduleSurfaceAudit
+        : rawSurfaceAudit
     const allowlistClean = job.delivery.targetAllowlist === SURGERY_DEFAULT_TARGET_ALLOWLIST
     const moduleSurfaceClean = surfaceAudit.admitted && allowlistClean
 
@@ -673,7 +813,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
         }
         const nextJobs = new Map(latest.jobs)
         nextJobs.set(nextJob.jobId, nextJob)
-        yield* Ref.set(stateRef, {
+        yield* commitMarketplaceState({
           ...latest,
           jobs: nextJobs,
           relayEvents: [...latest.relayEvents, evalEvent3189]
@@ -744,7 +884,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
             }
             const nextJobs = new Map(latest.jobs)
             nextJobs.set(quarantined.jobId, quarantined)
-            yield* Ref.set(stateRef, { ...latest, jobs: nextJobs })
+            yield* commitMarketplaceState({ ...latest, jobs: nextJobs })
             return quarantined
           })
         )
@@ -903,7 +1043,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
           const nextByVer = new Map(latest.packageByVersionKey)
           nextByVer.set(versionKey, manifestSha256)
 
-          yield* Ref.set(stateRef, {
+          yield* commitMarketplaceState({
             ...latest,
             jobs: nextJobs,
             packagesById: nextPkgs,
@@ -1026,7 +1166,7 @@ export const makeBehavioralSurgeryMarketplaceEffect = Effect.fn(
           }
         }
 
-        yield* Ref.set(stateRef, {
+        yield* commitMarketplaceState({
           ...latest,
           jobs: nextJobs,
           packagesById: nextPkgs,

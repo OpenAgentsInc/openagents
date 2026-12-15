@@ -8,6 +8,8 @@
 import { Clock, Effect, FileSystem, Path, Schema } from "effect"
 import {
   BEHAVIORAL_SURGERY_CONTRACT,
+  isDeepSeekV41SurgeryFamily,
+  resolveDefaultBaseModelSha256ForFamily,
   SURGERY_COLLEAGUE_DEFAULT_RANK,
   SURGERY_COLLEAGUE_DEFAULT_VAR_KEEP,
   SURGERY_COLLEAGUE_OBJECTIVE_PROFILE,
@@ -15,6 +17,7 @@ import {
   SURGERY_DEFAULT_OBJECTIVE_PROFILE,
   SURGERY_DEFAULT_TARGET_ALLOWLIST,
   SURGERY_GATE3_DEFAULT_MAX_KL_NATS,
+  SURGERY_PQ4A_QWEN4_BASE_SHA256,
   type SurgeryAdapterFormat,
   type SurgeryEditedModuleEntry,
   type SurgeryJobSpec,
@@ -199,8 +202,7 @@ export interface RsiCandidateMutator {
   ) => Effect.Effect<AppliedCandidateMutation, RsiShiftMutationError>
 }
 
-const DEFAULT_BASE_MODEL_SHA256 =
-  "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90"
+const DEFAULT_BASE_MODEL_SHA256 = SURGERY_PQ4A_QWEN4_BASE_SHA256
 const DEFAULT_CHECKER_PUBKEY =
   "f1e2d3c4b5a69788796a5b4c3d2e1f00f1e2d3c4b5a69788796a5b4c3d2e1f00"
 
@@ -434,7 +436,13 @@ const buildLoraEscalationJobSpec = (
   nowMs: number
 ): Effect.Effect<SurgeryJobSpec, RsiShiftMutationError> =>
   Effect.suspend(() => {
-    const baseModelSha256 = (cfg?.baseModelSha256 ?? DEFAULT_BASE_MODEL_SHA256).toLowerCase()
+    const modelFamily = cfg?.modelFamily ?? "qwen4-35b-a3b"
+    const baseModelSha256 = (
+      cfg?.baseModelSha256 ??
+      (cfg?.modelFamily !== undefined
+        ? resolveDefaultBaseModelSha256ForFamily(modelFamily)
+        : DEFAULT_BASE_MODEL_SHA256)
+    ).toLowerCase()
     const reviewerPubkeys =
       cfg?.reviewerPubkeys && cfg.reviewerPubkeys.length > 0
         ? [...cfg.reviewerPubkeys]
@@ -443,6 +451,11 @@ const buildLoraEscalationJobSpec = (
       loopSpec.targetKind === "company_operator"
         ? SURGERY_COLLEAGUE_OBJECTIVE_PROFILE
         : SURGERY_DEFAULT_OBJECTIVE_PROFILE
+    const varKeep = isDeepSeekV41SurgeryFamily(modelFamily)
+      ? 0.85
+      : loopSpec.targetKind === "company_operator"
+        ? SURGERY_COLLEAGUE_DEFAULT_VAR_KEEP
+        : 0.88
     const rubricSha256 = sha256Hex(
       canonicalJsonString({
         loopId: loopSpec.loopId,
@@ -456,10 +469,10 @@ const buildLoraEscalationJobSpec = (
     const spec: SurgeryJobSpec = {
       job_id: `surg_${loopSpec.slug}_rev${loopSpec.revision}_${nowMs}`,
       base_model_sha256: baseModelSha256,
-      model_family: cfg?.modelFamily ?? "qwen4-35b-a3b",
+      model_family: modelFamily,
       objective_profile: objectiveProfile,
       target_allowlist: SURGERY_DEFAULT_TARGET_ALLOWLIST,
-      var_keep: SURGERY_COLLEAGUE_DEFAULT_VAR_KEEP,
+      var_keep: varKeep,
       max_rank: SURGERY_COLLEAGUE_DEFAULT_RANK,
       max_rel_delta: SURGERY_DEFAULT_MAX_REL_DELTA,
       max_kl_nats: SURGERY_GATE3_DEFAULT_MAX_KL_NATS,

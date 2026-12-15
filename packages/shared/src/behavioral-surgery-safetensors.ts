@@ -6,6 +6,7 @@ export const SURGERY_MODEL_FAMILIES = [
   "inkling2",
   "ergo",
   "deepseek",
+  "deepseek_v41",
   "gemma4"
 ] as const
 export type SurgeryModelFamily = (typeof SURGERY_MODEL_FAMILIES)[number]
@@ -17,6 +18,8 @@ export interface SurgeryModelFamilySpec {
   readonly totalParamsLabel: string
   readonly activeParamsLabel: string
   readonly trunkLayers: number
+  readonly surgicalLayerMin: number
+  readonly surgicalLayerMax: number
   readonly totalTensors: number
   readonly editedAttentionModules: number
   readonly routedExperts: number
@@ -35,19 +38,21 @@ export const SURGERY_MODEL_FAMILY_SPECS: Readonly<
 > = {
   qwen4: {
     slug: "qwen4",
-    displayName: "Qwen4 35B-A3B",
+    displayName: "Qwen4 35B-A3B (PQ4A)",
     totalParamsLabel: "35B",
     activeParamsLabel: "3B",
     trunkLayers: 40,
+    surgicalLayerMin: 11,
+    surgicalLayerMax: 24,
     totalTensors: 882,
     editedAttentionModules: 100,
     routedExperts: 256,
     hasSharedExpert: true,
     hasMtpHead: true,
     attentionTargets: ["in_proj_qkv", "out_proj", "q_proj", "k_proj", "v_proj", "o_proj"],
-    frozenSurfaceLabel: "256+1 MoE, routers, gate_proj, PLE, 27L vision, MTP blk.40",
+    frozenSurfaceLabel: "256+1 MoE, routers, gate_proj, PLE, 27L vision, L0..L10 & L25..L39 outer trunk, MTP blk.40",
     defaultRank: 32,
-    defaultVarKeep: 0.85,
+    defaultVarKeep: 0.88,
     defaultMaxKlNats: 0.05,
     layerKindAt: (i) => (i >= 40 ? "mtp" : (i + 1) % 4 === 0 ? "qsa" : "gdn")
   },
@@ -57,6 +62,8 @@ export const SURGERY_MODEL_FAMILY_SPECS: Readonly<
     totalParamsLabel: "26.4B",
     activeParamsLabel: "3.2B",
     trunkLayers: 30,
+    surgicalLayerMin: 6,
+    surgicalLayerMax: 17,
     totalTensors: 640,
     editedAttentionModules: 96,
     routedExperts: 128,
@@ -75,6 +82,8 @@ export const SURGERY_MODEL_FAMILY_SPECS: Readonly<
     totalParamsLabel: "32B",
     activeParamsLabel: "4B",
     trunkLayers: 36,
+    surgicalLayerMin: 12,
+    surgicalLayerMax: 34,
     totalTensors: 756,
     editedAttentionModules: 144,
     routedExperts: 128,
@@ -93,6 +102,8 @@ export const SURGERY_MODEL_FAMILY_SPECS: Readonly<
     totalParamsLabel: "671B",
     activeParamsLabel: "37B",
     trunkLayers: 61,
+    surgicalLayerMin: 15,
+    surgicalLayerMax: 42,
     totalTensors: 1280,
     editedAttentionModules: 244,
     routedExperts: 256,
@@ -105,12 +116,34 @@ export const SURGERY_MODEL_FAMILY_SPECS: Readonly<
     defaultMaxKlNats: 0.08,
     layerKindAt: (i) => (i >= 61 ? "mtp" : "mla")
   },
+  deepseek_v41: {
+    slug: "deepseek_v41",
+    displayName: "DeepSeek V4.1 Flash 1214 (DQ4A)",
+    totalParamsLabel: "671B",
+    activeParamsLabel: "37B",
+    trunkLayers: 61,
+    surgicalLayerMin: 15,
+    surgicalLayerMax: 42,
+    totalTensors: 1280,
+    editedAttentionModules: 140,
+    routedExperts: 256,
+    hasSharedExpert: true,
+    hasMtpHead: true,
+    attentionTargets: ["q_a_proj", "q_b_proj", "kv_a_proj_with_mqa", "kv_b_proj", "o_proj"],
+    frozenSurfaceLabel: "256+1 MoE experts, routers, 202.8 GB Engram memory, L0..L14 & L43..L60 outer trunk, DSpark MTP",
+    defaultRank: 32,
+    defaultVarKeep: 0.85,
+    defaultMaxKlNats: 0.1,
+    layerKindAt: (i) => (i >= 61 ? "mtp" : "mla")
+  },
   gemma4: {
     slug: "gemma4",
     displayName: "Gemma 4",
     totalParamsLabel: "27B",
     activeParamsLabel: "27B",
     trunkLayers: 46,
+    surgicalLayerMin: 11,
+    surgicalLayerMax: 29,
     totalTensors: 512,
     editedAttentionModules: 184,
     routedExperts: 0,
@@ -153,6 +186,9 @@ export interface SafetensorsParsedLoRaInspection {
   readonly rank: number
   readonly hasMoeOrGateEdits: boolean
   readonly offendingKeys: ReadonlyArray<string>
+  readonly outOfWindowLayers: ReadonlyArray<number>
+  readonly nonFamilyTargetKeys: ReadonlyArray<string>
+  readonly admittedForFamily: boolean
   readonly layers: ReadonlyArray<SurgeryLayerDelta>
   readonly meanRelDelta: number
   readonly maxRelDelta: number
@@ -167,7 +203,7 @@ export interface SafetensorsLoRaParseFailure {
 
 const LAYER_KEY_RE = /(?:layers|blk)\.(\d+)\.([a-zA-Z0-9_.]+)/
 const FORBIDDEN_SURFACE_RE =
-  /(?:\.experts\.|ffn_.*exps|shared_expert|router|gate_proj|in_proj_a|in_proj_b|in_proj_z|mlp\.)/i
+  /(?:\.experts\.|ffn_.*exps|shared_expert|router|gate_proj|in_proj_a|in_proj_b|in_proj_z|mlp\.|engram|cond_mem|\.mtp\.|nextn|lm_head|embed_tokens)/i
 
 const f16ToF32 = (bits: number): number => {
   const sign = (bits & 0x8000) !== 0 ? -1 : 1
@@ -357,8 +393,29 @@ export function parseSafetensorsLoRaHeaderAndDeltas(
   let maxRel = 0
   let pairCount = 0
 
+  const outOfWindowSet = new Set<number>()
+  const nonFamilyTargetKeys: string[] = []
+  const allowedModuleSet = new Set<string>([
+    ...familySpec.attentionTargets,
+    "attn_q",
+    "attn_k",
+    "attn_v",
+    "attn_output",
+    ...(family === "qwen4" ? ["attn_qkv", "ssm_out"] : [])
+  ])
+
   for (const pair of pairs.values()) {
     pairCount += 1
+    if (
+      pair.layerIndex < familySpec.surgicalLayerMin ||
+      pair.layerIndex > familySpec.surgicalLayerMax
+    ) {
+      outOfWindowSet.add(pair.layerIndex)
+    }
+    const normalizedMod = pair.moduleName.replace(/\.weight$/, "")
+    if (!allowedModuleSet.has(pair.moduleName) && !allowedModuleSet.has(normalizedMod)) {
+      nonFamilyTargetKeys.push(pair.tensorKey)
+    }
     const effectiveNorm =
       pair.hasWeights && pair.normA > 0 && pair.normB > 0
         ? (pair.normA * pair.normB) / Math.sqrt(Math.max(1, pair.rank))
@@ -402,6 +459,7 @@ export function parseSafetensorsLoRaHeaderAndDeltas(
     })
   }
 
+  const outOfWindowLayers = [...outOfWindowSet].sort((a, b) => a - b)
   return {
     ok: true,
     totalEntries,
@@ -409,10 +467,169 @@ export function parseSafetensorsLoRaHeaderAndDeltas(
     rank: maxRank || familySpec.defaultRank,
     hasMoeOrGateEdits: offendingKeys.length > 0,
     offendingKeys,
+    outOfWindowLayers,
+    nonFamilyTargetKeys,
+    admittedForFamily:
+      pairCount > 0 &&
+      offendingKeys.length === 0 &&
+      outOfWindowLayers.length === 0 &&
+      nonFamilyTargetKeys.length === 0,
     layers,
     meanRelDelta: pairCount > 0 ? Number((sumRel / pairCount).toFixed(5)) : 0,
     maxRelDelta: Number(maxRel.toFixed(5)),
     bytesInspected: bytes.byteLength,
     normsComputedFromWeights
   }
+}
+
+export function resolveSafetensorsFamilySlug(rawFamily: string): SurgeryModelFamily {
+  const norm = rawFamily.trim().toLowerCase()
+  if (
+    norm === "deepseek_v41" ||
+    norm === "deepseek-v4.1" ||
+    norm === "deepseek-v4.1-flash-1214" ||
+    norm === "psionic-deepseek-v41-1214" ||
+    norm === "openagents/psionic-deepseek-v41-1214" ||
+    norm === "dq4a" ||
+    norm === "openagents/dq4a"
+  ) {
+    return "deepseek_v41"
+  }
+  if (norm === "deepseek") return "deepseek"
+  if (norm.startsWith("inkling")) return "inkling2"
+  if (norm === "ergo") return "ergo"
+  if (norm.startsWith("gemma")) return "gemma4"
+  return "qwen4"
+}
+
+export interface SafetensorsContractValidationResult {
+  readonly admitted: boolean
+  readonly family: SurgeryModelFamily
+  readonly reasons: ReadonlyArray<string>
+  readonly inspection: SafetensorsParsedLoRaInspection | null
+}
+
+/**
+ * Fail-closed PEFT `.safetensors` binary contract check for `qwen4` (`PQ4A`) and
+ * `deepseek_v41` (`DQ4A`), rejecting MoE/router/Engram contamination, non-family
+ * attention leaves, and outer-layer edits outside `[surgicalLayerMin..surgicalLayerMax]`.
+ */
+export function validateSafetensorsSurgicalContract(
+  bytes: Uint8Array,
+  rawFamily: string,
+  opts?: { readonly enforceSurgicalWindow?: boolean | undefined } | undefined
+): SafetensorsContractValidationResult {
+  const family = resolveSafetensorsFamilySlug(rawFamily)
+  const parsed = parseSafetensorsLoRaHeaderAndDeltas(bytes, family)
+  if (!parsed.ok) {
+    return { admitted: false, family, reasons: [parsed.error], inspection: null }
+  }
+  const reasons: string[] = []
+  if (parsed.pairCount < 1) {
+    reasons.push("safetensors_empty_lora_pairs")
+  }
+  if (parsed.hasMoeOrGateEdits) {
+    reasons.push(`gate5_non_attention_surface:${parsed.offendingKeys.join(",")}`)
+  }
+  if (parsed.nonFamilyTargetKeys.length > 0) {
+    reasons.push(`gate5_family_target_mismatch:${parsed.nonFamilyTargetKeys.join(",")}`)
+  }
+  if ((opts?.enforceSurgicalWindow ?? true) && parsed.outOfWindowLayers.length > 0) {
+    const spec = SURGERY_MODEL_FAMILY_SPECS[family]
+    reasons.push(
+      `gate5_outer_layer_edited:L${parsed.outOfWindowLayers.join(",L")} outside [L${spec.surgicalLayerMin}..L${spec.surgicalLayerMax}]`
+    )
+  }
+  return {
+    admitted: reasons.length === 0,
+    family,
+    reasons,
+    inspection: parsed
+  }
+}
+
+export interface PeftSafetensorsPairInput {
+  readonly baseKey: string
+  readonly rank: number
+  readonly inFeatures?: number | undefined
+  readonly outFeatures?: number | undefined
+  readonly targetRelDelta?: number | undefined
+}
+
+/**
+ * Encodes a real Hugging Face PEFT `adapter_model.safetensors` binary buffer (8-byte LE header
+ * length + UTF-8 JSON header + `F32` `lora_A`/`lora_B` weight slices) for deterministic tests and
+ * structured LoRA serialization.
+ */
+export function buildPeftSafetensorsBuffer(
+  pairs: ReadonlyArray<PeftSafetensorsPairInput>
+): Uint8Array {
+  const headerObj: Record<string, unknown> = {
+    __metadata__: { format: "pt", contract: "behavioral-surgery-v1" }
+  }
+  const chunks: Uint8Array[] = []
+  let byteCursor = 0
+
+  for (const item of pairs) {
+    const r = Math.max(1, Math.min(128, Math.trunc(item.rank)))
+    const dIn = Math.max(4, Math.trunc(item.inFeatures ?? 8))
+    const dOut = Math.max(4, Math.trunc(item.outFeatures ?? 8))
+    const rel = Math.max(0.001, Math.min(0.14, item.targetRelDelta ?? 0.01))
+    // Effective norm = (normA * normB) / sqrt(r), scaled against refScale = 12.0
+    const targetEffectiveNorm = rel * 12.0
+    const perMatrixNorm = Math.sqrt(targetEffectiveNorm * Math.sqrt(r))
+
+    const countA = r * dIn
+    const valA = perMatrixNorm / Math.sqrt(countA)
+    const f32A = new Float32Array(countA)
+    f32A.fill(valA)
+    const bytesA = new Uint8Array(f32A.buffer)
+
+    const countB = dOut * r
+    const valB = perMatrixNorm / Math.sqrt(countB)
+    const f32B = new Float32Array(countB)
+    f32B.fill(valB)
+    const bytesB = new Uint8Array(f32B.buffer)
+
+    const cleanBase = item.baseKey.replace(/\.weight$/, "")
+    const keyA = `base_model.model.${cleanBase}.lora_A.weight`
+    const keyB = `base_model.model.${cleanBase}.lora_B.weight`
+
+    headerObj[keyA] = {
+      dtype: "F32",
+      shape: [r, dIn],
+      data_offsets: [byteCursor, byteCursor + bytesA.byteLength]
+    }
+    byteCursor += bytesA.byteLength
+    chunks.push(bytesA)
+
+    headerObj[keyB] = {
+      dtype: "F32",
+      shape: [dOut, r],
+      data_offsets: [byteCursor, byteCursor + bytesB.byteLength]
+    }
+    byteCursor += bytesB.byteLength
+    chunks.push(bytesB)
+  }
+
+  const rawJsonBytes = new TextEncoder().encode(JSON.stringify(headerObj))
+  const padLen = (8 - (rawJsonBytes.byteLength % 8)) % 8
+  const headerBytes = new Uint8Array(rawJsonBytes.byteLength + padLen)
+  headerBytes.set(rawJsonBytes, 0)
+  for (let i = 0; i < padLen; i += 1) {
+    headerBytes[rawJsonBytes.byteLength + i] = 0x20
+  }
+
+  const totalLen = 8 + headerBytes.byteLength + byteCursor
+  const out = new Uint8Array(totalLen)
+  const dv = new DataView(out.buffer)
+  dv.setUint32(0, headerBytes.byteLength >>> 0, true)
+  dv.setUint32(4, Math.floor(headerBytes.byteLength / 4294967296) >>> 0, true)
+  out.set(headerBytes, 8)
+  let pos = 8 + headerBytes.byteLength
+  for (const chunk of chunks) {
+    out.set(chunk, pos)
+    pos += chunk.byteLength
+  }
+  return out
 }

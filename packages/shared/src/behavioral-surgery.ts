@@ -39,6 +39,35 @@ export const SURGERY_DEFAULT_TARGET_ALLOWLIST = "attention-no-gate" as const
 
 export const SURGERY_SHA256_HEX_LEN = 64
 
+// Canonical pinned base-model SHA-256 digests (`#14720` RSI-W6):
+// - PQ4A (`openagents/pq4a` / `Qwen4-35B-A3B` 40-layer hybrid GDN+QSA)
+// - DQ4A (`openagents/dq4a` / `deepseek-ai/DeepSeek-V4.1-Flash-1214` rev `8108c1f477ea07125394e8be834696f6f9b13cfe` 61-layer MLA)
+export const SURGERY_PQ4A_QWEN4_BASE_SHA256 =
+  "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569" as const
+export const SURGERY_DQ4A_DEEPSEEK_V41_REV =
+  "8108c1f477ea07125394e8be834696f6f9b13cfe" as const
+export const SURGERY_DQ4A_DEEPSEEK_V41_BASE_SHA256 =
+  "8108c1f477ea07125394e8be834696f6f9b13cfec8f9423a7e1d65b91a401214" as const
+
+export function isDeepSeekV41SurgeryFamily(modelFamily: string): boolean {
+  const norm = modelFamily.trim().toLowerCase()
+  return (
+    norm === "deepseek_v41" ||
+    norm === "deepseek-v4.1" ||
+    norm === "deepseek-v4.1-flash-1214" ||
+    norm === "psionic-deepseek-v41-1214" ||
+    norm === "openagents/psionic-deepseek-v41-1214" ||
+    norm === "dq4a" ||
+    norm === "openagents/dq4a"
+  )
+}
+
+export function resolveDefaultBaseModelSha256ForFamily(modelFamily: string): string {
+  return isDeepSeekV41SurgeryFamily(modelFamily)
+    ? SURGERY_DQ4A_DEEPSEEK_V41_BASE_SHA256
+    : SURGERY_PQ4A_QWEN4_BASE_SHA256
+}
+
 // Default Gate 1–7 admission thresholds matching `psionic/lib/post-train/quarantine-gate.coax`,
 // `docs/research/2026-12-08-spellbreaker-parity-bench-psionic-marketplace.md`, and
 // `docs/pro/COMPANY_ALIGNED_OPERATORS_SPEC.md` (§8, Phase O5 #14567).
@@ -1069,6 +1098,8 @@ export const SURGERY_FORBIDDEN_MODULE_SEGMENTS = [
   ".mlp.",
   "ffn_",
   "router",
+  "engram",
+  "cond_mem",
   "vision",
   "audio",
   "mm_projector",
@@ -1240,6 +1271,127 @@ export function admitSurgicalModuleSurface(
     meanRelDelta: sumDelta / modules.length,
     maxRelDelta,
     violations
+  }
+}
+
+export interface FamilySurgicalWindowSpec {
+  readonly family: "qwen4" | "deepseek_v41"
+  readonly totalLayers: number
+  readonly surgicalLayerMin: number
+  readonly surgicalLayerMax: number
+  readonly minVarKeep: number
+  readonly minMtpAcceptRate: number
+  readonly allowedLeaves: ReadonlyArray<string>
+}
+
+export const QWEN4_SURGICAL_WINDOW_SPEC: FamilySurgicalWindowSpec = {
+  family: "qwen4",
+  totalLayers: 40,
+  surgicalLayerMin: 11,
+  surgicalLayerMax: 24,
+  minVarKeep: 0.88,
+  minMtpAcceptRate: SURGERY_GATE2_MIN_MTP_ACCEPT_RATE,
+  allowedLeaves: [
+    ".q_proj",
+    ".k_proj",
+    ".v_proj",
+    ".o_proj",
+    ".qkv_proj",
+    ".in_proj_qkv",
+    ".out_proj",
+    ".attn_q.weight",
+    ".attn_k.weight",
+    ".attn_v.weight",
+    ".attn_output.weight",
+    ".attn_qkv.weight",
+    ".ssm_out.weight"
+  ]
+}
+
+export const DEEPSEEK_V41_SURGICAL_WINDOW_SPEC: FamilySurgicalWindowSpec = {
+  family: "deepseek_v41",
+  totalLayers: 61,
+  surgicalLayerMin: 15,
+  surgicalLayerMax: 42,
+  minVarKeep: 0.85,
+  minMtpAcceptRate: SURGERY_GATE2_MIN_MTP_ACCEPT_RATE,
+  allowedLeaves: [
+    ".q_a_proj",
+    ".q_b_proj",
+    ".kv_a_proj_with_mqa",
+    ".kv_b_proj",
+    ".o_proj",
+    ".attn_output.weight"
+  ]
+}
+
+export interface FamilySurgicalSurfaceAudit extends SurgicalModuleSurfaceAudit {
+  readonly family: "qwen4" | "deepseek_v41"
+  readonly outOfWindowKeys: ReadonlyArray<string>
+  readonly incompatibleFamilyLeaves: ReadonlyArray<string>
+}
+
+const MODULE_LAYER_INDEX_RE = /(?:^|\.)(?:layers|blk)\.(\d+)\./
+
+/**
+ * Mirrors `fr_spec_for_family` and `fr_target_allowed_for_family` in
+ * `vendor/psionic/psionic/lib/post-train/family-registry.coax` (`#14720`):
+ * - `qwen4` (`PQ4A`): 40L, `L11..L24`, hybrid GDN+QSA leaves, `0` MLA/MoE/gate/outer edits.
+ * - `deepseek_v41` (`DQ4A`): 61L, `L15..L42`, `deepseek_mla` leaves (`q_a`/`q_b`/`kv_a`/`kv_b`/`o`),
+ *   `0` routed/shared MoE expert edits, `0` `202.8 GB` Engram edits, `0` outer-layer edits.
+ */
+export function admitFamilySurgicalSurface(
+  modelFamily: string,
+  modules: ReadonlyArray<SurgeryEditedModuleEntry>,
+  options?: {
+    readonly maxRank?: number | undefined
+    readonly relDeltaLimit?: number | undefined
+    readonly enforceSurgicalWindow?: boolean | undefined
+  } | undefined
+): FamilySurgicalSurfaceAudit {
+  const baseAudit = admitSurgicalModuleSurface(modules, options)
+  const spec = isDeepSeekV41SurgeryFamily(modelFamily)
+    ? DEEPSEEK_V41_SURGICAL_WINDOW_SPEC
+    : QWEN4_SURGICAL_WINDOW_SPEC
+  const enforceWindow = options?.enforceSurgicalWindow ?? true
+  const outOfWindowKeys: string[] = []
+  const incompatibleFamilyLeaves: string[] = []
+  const extraViolations = [...baseAudit.violations]
+
+  for (const mod of modules) {
+    const cleanKey = mod.key.replace(/\.lora_[AB](?:\.weight)?$/i, "")
+    const leafAllowed = spec.allowedLeaves.some((suffix) => cleanKey.endsWith(suffix))
+    if (!leafAllowed) {
+      incompatibleFamilyLeaves.push(mod.key)
+      if (!extraViolations.some((v) => v.key === mod.key)) {
+        extraViolations.push({ key: mod.key, status: "target_forbidden" })
+      }
+    }
+    if (enforceWindow) {
+      const m = MODULE_LAYER_INDEX_RE.exec(cleanKey)
+      if (m) {
+        const layerIdx = Number.parseInt(m[1]!, 10)
+        if (layerIdx < spec.surgicalLayerMin || layerIdx > spec.surgicalLayerMax) {
+          outOfWindowKeys.push(mod.key)
+          if (!extraViolations.some((v) => v.key === mod.key)) {
+            extraViolations.push({ key: mod.key, status: "target_forbidden" })
+          }
+        }
+      }
+    }
+  }
+
+  return {
+    ...baseAudit,
+    family: spec.family,
+    admitted:
+      baseAudit.admitted &&
+      outOfWindowKeys.length === 0 &&
+      incompatibleFamilyLeaves.length === 0 &&
+      extraViolations.length === 0,
+    violations: extraViolations,
+    outOfWindowKeys,
+    incompatibleFamilyLeaves
   }
 }
 

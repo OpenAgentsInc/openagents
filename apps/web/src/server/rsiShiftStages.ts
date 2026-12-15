@@ -10,9 +10,10 @@ import { spawn } from "node:child_process"
 import { Duration, Effect, type FileSystem, Option, type Path, Ref, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type { CutoffDecisionKind } from "@openagentsinc/shared/autonomous-substrate.ts"
-import type {
-  SurgeryJobSpec,
-  SurgeryScorecardDisplaySummary
+import {
+  isDeepSeekV41SurgeryFamily,
+  type SurgeryJobSpec,
+  type SurgeryScorecardDisplaySummary
 } from "@openagentsinc/shared/behavioral-surgery.ts"
 import {
   computeRsiExpectedLossMicros,
@@ -69,6 +70,7 @@ import {
   type SurgeryForgeShiftReceipt,
   toSurgeryForgeShiftReceipt
 } from "./BehavioralSurgeryMarketplaceService.ts"
+import type { OaFleetRouter } from "./lib/oaFleetRouter.ts"
 import type { SessionEventStoreApi } from "./SessionEventStore.ts"
 
 const DEFAULT_GOLDEN_TIMEOUT_MS = 30_000
@@ -79,6 +81,7 @@ export const decodeCaseArrayOption = Schema.decodeUnknownOption(CaseArrayJsonSch
 
 export type RsiShiftOutcomeKind =
   | "promoted"
+  | "awaiting_forge_capacity"
   | "rolled_back_rung0"
   | "rolled_back_sprt_bailout"
   | "rolled_back_dev_plateau"
@@ -114,6 +117,8 @@ export interface RsiShiftRunReport {
   readonly reanchorFit: ReAnchorFitResult | null
   readonly surgeryJobSpec: SurgeryJobSpec | null
   readonly surgeryForgeReceipt?: SurgeryForgeShiftReceipt | null | undefined
+  readonly queuedHunterJobPath?: string | null | undefined
+  readonly warmLoraBackendIds?: ReadonlyArray<string> | undefined
   readonly refineryDelivery?: RsiRefineryDeliveryResult | null | undefined
   readonly promotionReceipt: RsiPromotionReceipt | null
   readonly chatEventAppended: boolean
@@ -417,6 +422,7 @@ export interface ExecuteStages4And5Input {
   readonly githubRepo?: string | undefined
   readonly sessionEvents: SessionEventStoreApi | undefined
   readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
+  readonly fleetRouter?: OaFleetRouter | undefined
   readonly loraEscalation?: RsiLoraEscalationConfig | undefined
   readonly callAction: (
     caller: ActionCallerContext,
@@ -472,18 +478,103 @@ export const executeShiftStages4And5Effect = (
     // -------------------------------------------------------------------------
     let activeSurgeryJobId: string | null = null
     if (applied.surgeryJobSpec !== null && surgeryMarketplace !== undefined) {
-      const forgePreStage = yield* Effect.gen(function* () {
-        const jobSpecForClaim: SurgeryJobSpec = {
-          ...applied.surgeryJobSpec!,
-          job_id: `surg_${rec.spec.slug}_${claimId}`
+      const jobSpecForClaim: SurgeryJobSpec = {
+        ...applied.surgeryJobSpec,
+        job_id: `surg_${rec.spec.slug}_${claimId}`
+      }
+      const hasExplicitForgeArtifact =
+        loraEscalation?.adapterBytes !== undefined ||
+        (loraEscalation?.moduleTargets !== undefined && loraEscalation.moduleTargets.length > 0)
+
+      if (!hasExplicitForgeArtifact) {
+        const posted = yield* surgeryMarketplace
+          .postOrder({
+            spec: jobSpecForClaim,
+            ownerAccountId: rec.spec.ownerAccountId
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+            )
+          )
+        const preferredProfiles = isDeepSeekV41SurgeryFamily(jobSpecForClaim.model_family)
+          ? ["tpu7x-4t-dq4a-deepseek-surgery", "tpu-v6e8-dq4a-deepseek-flex"]
+          : ["tpu7x-1t-sarah-surgery", "tpu7x-1t-uc1b-surgery", "tpu7x-1t-ue5a-surgery"]
+        const queueDir = pathSvc.join(
+          workspaceDir ?? "/tmp/openagents-rsi-hunter",
+          ".openagents",
+          "rsi",
+          "capacity-hunter-queue"
+        )
+        const queuedHunterJobPath = pathSvc.join(queueDir, `${posted.jobId}.json`)
+        const queuedHunterPayload = canonicalJsonString({
+          jobId: posted.jobId,
+          loopId: rec.spec.loopId,
+          title: `${rec.spec.title} (${jobSpecForClaim.model_family} L-F Surgical LoRA)`,
+          preferredProfiles,
+          maxRunSeconds: 10_800,
+          extraEnv: {
+            OA_SURGERY_JOB_ID: posted.jobId,
+            OA_SURGERY_MODEL_FAMILY: jobSpecForClaim.model_family,
+            OA_SURGERY_BASE_MODEL_SHA256: jobSpecForClaim.base_model_sha256,
+            OA_SURGERY_OBJECTIVE_PROFILE: jobSpecForClaim.objective_profile,
+            OA_SURGERY_VAR_KEEP: String(jobSpecForClaim.var_keep),
+            OA_SURGERY_MAX_RANK: String(jobSpecForClaim.max_rank)
+          }
+        })
+        yield* fs
+          .makeDirectory(queueDir, { recursive: true })
+          .pipe(Effect.flatMap(() => fs.writeFileString(queuedHunterJobPath, queuedHunterPayload)))
+          .pipe(Effect.ignore)
+        yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
+        rec.activeExperimentId = null
+        rec.activeRung = null
+
+        return {
+          loopId: rec.spec.loopId,
+          slug: rec.spec.slug,
+          fencingEpoch,
+          outcome: "awaiting_forge_capacity",
+          shiftState: rec.spec.status,
+          promoted: false,
+          claimId,
+          lever: applied.lever,
+          optimizerId: applied.optimizerId,
+          failureCodeAutopsied: autopsy.failureCode,
+          firstBadSeq: autopsy.firstBadSeq,
+          cutoffDecision: budgetGate.cutoff,
+          conserving85: budgetGate.conserving85,
+          scheduleCadenceMultiplier: budgetGate.scheduleCadenceMultiplier,
+          canaryPairsEvaluated: 0,
+          canaryTotalCases: bundle.splits.canaryCaseIds.length,
+          sprtBailedOutEarly: false,
+          confirmAbbaPairsEvaluated: 0,
+          debitedUsdMicros: shiftDebitedMicros,
+          debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+          tokenUsage: currentTokenUsage(),
+          compiledArtifact,
+          reanchorFit: applied.reanchorFit,
+          surgeryJobSpec: jobSpecForClaim,
+          surgeryForgeReceipt: toSurgeryForgeShiftReceipt(posted),
+          queuedHunterJobPath,
+          promotionReceipt: null,
+          chatEventAppended: false,
+          errorReason: null
         }
+      }
+
+      const forgePreStage = yield* Effect.gen(function* () {
         const posted = yield* surgeryMarketplace.postOrder({
           spec: jobSpecForClaim,
           ownerAccountId: rec.spec.ownerAccountId
         })
+        const hardwareClass = isDeepSeekV41SurgeryFamily(jobSpecForClaim.model_family)
+          ? "tpu7x-standard-4t"
+          : "tpu-v6e-8"
         yield* surgeryMarketplace.registerPylonBeacon({
           pylonId: "pylon_rsi_lora_auto_01",
-          hardwareClass: "tpu-v6e-8"
+          hardwareClass
         })
         yield* surgeryMarketplace.deliverAdapter({
           jobId: posted.jobId,
@@ -494,7 +585,11 @@ export const executeShiftStages4And5Effect = (
             : {}),
           moduleTargets:
             loraEscalation?.moduleTargets ??
-            buildDefaultCleanAttentionModules(applied.surgeryJobSpec!.max_rank),
+            buildDefaultCleanAttentionModules(
+              applied.surgeryJobSpec!.max_rank,
+              8,
+              jobSpecForClaim.model_family
+            ),
           ...(loraEscalation?.targetAllowlistOverride !== undefined
             ? { targetAllowlistOverride: loraEscalation.targetAllowlistOverride }
             : {}),
@@ -1152,6 +1247,15 @@ export const executeShiftStages4And5Effect = (
           )
         settledSurgeryReceipt = toSurgeryForgeShiftReceipt(settledJob)
       }
+      const warmLoraBackendIds =
+        settledSurgeryReceipt?.admitted &&
+        settledSurgeryReceipt.adapterSha256 &&
+        ctx.fleetRouter !== undefined
+          ? ctx.fleetRouter.registerWarmLora(
+              settledSurgeryReceipt.adapterSha256,
+              applied.surgeryJobSpec?.model_family
+            )
+          : undefined
 
       yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.candidateSnapshot).pipe(
         Effect.mapError(
@@ -1309,6 +1413,7 @@ export const executeShiftStages4And5Effect = (
           reanchorFit: applied.reanchorFit,
           surgeryJobSpec: applied.surgeryJobSpec,
           surgeryForgeReceipt: settledSurgeryReceipt,
+          ...(warmLoraBackendIds !== undefined ? { warmLoraBackendIds } : {}),
           refineryDelivery,
           promotionReceipt: receipt,
           chatEventAppended: chatSent,

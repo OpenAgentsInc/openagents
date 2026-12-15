@@ -283,15 +283,17 @@ const serializeLoraEscalation = (raw: unknown): RsiPersistedLoraEscalationSpec |
   const targetRelPath = pickString(rec, "target_rel_path", "targetRelPath")
   const formatRaw = pickString(rec, "format")
   const format =
-    formatRaw === "gguf_lora_v3" || formatRaw === "safetensors_peft_v1"
+    formatRaw === "gguf_lora_v3" || formatRaw === "peft_safetensors"
       ? (formatRaw as SurgeryAdapterFormat)
-      : undefined
+      : formatRaw === "safetensors_peft_v1"
+        ? ("peft_safetensors" as SurgeryAdapterFormat)
+        : undefined
   const rawBytes = rec["adapter_bytes"] ?? rec["adapterBytes"]
   const adapterBytes =
     typeof rawBytes === "string"
       ? rawBytes
       : rawBytes instanceof Uint8Array
-        ? Buffer.from(rawBytes).toString("utf8")
+        ? `base64:${Buffer.from(rawBytes).toString("base64")}`
         : undefined
   const moduleTargets = Array.isArray(rec["module_targets"] ?? rec["moduleTargets"])
     ? ((rec["module_targets"] ?? rec["moduleTargets"]) as ReadonlyArray<SurgeryEditedModuleEntry>)
@@ -500,9 +502,14 @@ const deserializeLoraEscalation = (
   persisted: RsiPersistedLoraEscalationSpec | undefined
 ): RsiLoraEscalationConfig | undefined => {
   if (!persisted) return undefined
-  const { checkerScorecardOverrides, ...rest } = persisted
+  const { checkerScorecardOverrides, adapterBytes, ...rest } = persisted
+  const decodedBytes: Uint8Array | string | undefined =
+    typeof adapterBytes === "string" && adapterBytes.startsWith("base64:")
+      ? new Uint8Array(Buffer.from(adapterBytes.slice("base64:".length), "base64"))
+      : adapterBytes
   return {
     ...rest,
+    ...(decodedBytes !== undefined ? { adapterBytes: decodedBytes } : {}),
     ...(checkerScorecardOverrides !== undefined
       ? { checkerScorecardOverrides: checkerScorecardOverrides as CheckerScorecardInput }
       : {})

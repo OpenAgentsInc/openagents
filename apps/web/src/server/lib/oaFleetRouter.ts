@@ -7,7 +7,7 @@
  * strictly zero external third-party `Mesh-LLM` integration).
  */
 import crypto from "node:crypto"
-import { Duration, Effect, Scope } from "effect"
+import { Context, Duration, Effect, Scope } from "effect"
 import { MESH_PRIVACY_TIER_RANK, type MeshPrivacyTier } from "@openagentsinc/shared/mesh.ts"
 import {
   DEFAULT_FLEET_HEALTH_MAX_STALE_MS,
@@ -267,6 +267,43 @@ export class OaFleetRouter {
       if (b.supportsDynamicLora !== undefined) st.supportsDynamicLora = b.supportsDynamicLora
       this.states.set(b.id, st)
     }
+  }
+
+  /**
+   * Registers a verified `behavioral-surgery-v1` `adapter_sha256` into `warmLoras` across
+   * matching dynamic-LoRA fleet backends (`PQ4A` `qwen4` or `DQ4A` `deepseek_v41`, `#14720`).
+   */
+  registerWarmLora(adapterSha256: string, modelFamily?: string | undefined): ReadonlyArray<string> {
+    const cleanSha = adapterSha256.trim().toLowerCase()
+    if (!/^[0-9a-f]{64}$/.test(cleanSha) || cleanSha === "0".repeat(64)) {
+      return []
+    }
+    const wantDeepSeek =
+      modelFamily !== undefined &&
+      (modelFamily.toLowerCase().includes("deepseek") || modelFamily.toLowerCase().includes("dq4a"))
+    const updatedBackendIds: Array<string> = []
+    for (const b of this.backends) {
+      const st = this.states.get(b.id)
+      if (!st) continue
+      const supportsLora = (st.supportsDynamicLora ?? b.supportsDynamicLora) !== false
+      if (!supportsLora) continue
+      const backendFamily = (st.modelFamily ?? b.modelFamily ?? "").toLowerCase()
+      const familyMatches =
+        modelFamily === undefined ||
+        backendFamily.length === 0 ||
+        (wantDeepSeek
+          ? backendFamily.includes("deepseek") || backendFamily.includes("dq4a")
+          : backendFamily.includes("qwen4") || backendFamily.includes("pq4a"))
+      if (!familyMatches) continue
+      st.warmLoras.add(cleanSha)
+      updatedBackendIds.push(b.id)
+    }
+    return updatedBackendIds
+  }
+
+  getBackendWarmLoras(backendId: string): ReadonlyArray<string> {
+    const st = this.states.get(backendId)
+    return st ? [...st.warmLoras] : []
   }
 
   getBackends(): ReadonlyArray<FleetBackendConfig> {
@@ -1724,3 +1761,8 @@ export class OaFleetRouter {
     )
   }
 }
+
+export class SharedOaFleetRouterService extends Context.Service<
+  SharedOaFleetRouterService,
+  OaFleetRouter
+>()("openagents/server/SharedOaFleetRouterService") {}

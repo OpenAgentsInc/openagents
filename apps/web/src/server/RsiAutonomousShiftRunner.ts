@@ -44,6 +44,10 @@ import {
   BehavioralSurgeryMarketplaceService,
   type BehavioralSurgeryMarketplaceServiceApi
 } from "./BehavioralSurgeryMarketplaceService.ts"
+import {
+  type OaFleetRouter,
+  SharedOaFleetRouterService
+} from "./lib/oaFleetRouter.ts"
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import {
   canonicalJsonString,
@@ -146,6 +150,7 @@ export interface MakeRsiAutonomousShiftRunnerDeps {
   readonly creditLedger?: CreditLedgerServiceApi | undefined
   readonly sessionEvents?: SessionEventStoreApi | undefined
   readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
+  readonly fleetRouter?: OaFleetRouter | undefined
   readonly scorerRunner?: RsiScorerRunnerApi | undefined
   readonly llmRubricJudge?: RsiLlmRubricJudgeHook | undefined
   readonly llmPrincipalEngine?: RsiLlmPrincipalEngineApi | undefined
@@ -947,6 +952,7 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         githubRepo: request.githubRepo,
         sessionEvents,
         surgeryMarketplace,
+        fleetRouter: deps.fleetRouter,
         loraEscalation: mergedTargetCfg.loraEscalation,
         callAction
       })
@@ -1253,6 +1259,7 @@ export class RsiAutonomousShiftRunner extends Context.Service<
     readonly scorerRunner?: RsiScorerRunnerApi | undefined
     readonly defaultMutator?: RsiCandidateMutator | undefined
     readonly maxConcurrentEvalShifts?: number | undefined
+    readonly fleetRouter?: OaFleetRouter | undefined
   }): Layer.Layer<
     RsiAutonomousShiftRunner,
     never,
@@ -1276,6 +1283,8 @@ export class RsiAutonomousShiftRunner extends Context.Service<
           BehavioralSurgeryMarketplaceService
         )
         const llmEngineOpt = yield* Effect.serviceOption(RsiLlmPrincipalEngine)
+        const fleetRouterOpt = yield* Effect.serviceOption(SharedOaFleetRouterService)
+        const resolvedFleetRouter = opts?.fleetRouter ?? Option.getOrUndefined(fleetRouterOpt)
         return yield* makeRsiAutonomousShiftRunnerEffect({
           actionInvoke,
           rsiLoops,
@@ -1286,6 +1295,7 @@ export class RsiAutonomousShiftRunner extends Context.Service<
           sessionEvents: Option.getOrUndefined(sessionEventsOpt),
           surgeryMarketplace: Option.getOrUndefined(surgeryMarketplaceOpt),
           llmPrincipalEngine: Option.getOrUndefined(llmEngineOpt),
+          ...(resolvedFleetRouter !== undefined ? { fleetRouter: resolvedFleetRouter } : {}),
           ...(opts?.scorerRunner !== undefined ? { scorerRunner: opts.scorerRunner } : {}),
           ...(opts?.defaultMutator !== undefined ? { defaultMutator: opts.defaultMutator } : {}),
           ...(opts?.maxConcurrentEvalShifts !== undefined
