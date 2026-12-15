@@ -29,6 +29,7 @@ import projectPrimitives from "../projectPrimitives.spec";
 import projectWorkspace from "../projectWorkspace.spec";
 import projects from "../projects.spec";
 import providerAccounts from "../providerAccounts.spec";
+import rsi from "../rsi.spec";
 import scopedConnectors from "../scopedConnectors.spec";
 import slackAgent from "../slackAgent.spec";
 import snapshots from "../snapshots.spec";
@@ -72,6 +73,7 @@ const spec: Spec.Spec<{
   readonly projectWorkspace: GroupSpec.NamedAt<typeof projectWorkspace, "projectWorkspace">;
   readonly projects: GroupSpec.NamedAt<typeof projects, "projects">;
   readonly providerAccounts: GroupSpec.NamedAt<typeof providerAccounts, "providerAccounts">;
+  readonly rsi: GroupSpec.NamedAt<typeof rsi, "rsi">;
   readonly scopedConnectors: GroupSpec.NamedAt<typeof scopedConnectors, "scopedConnectors">;
   readonly slackAgent: GroupSpec.NamedAt<typeof slackAgent, "slackAgent">;
   readonly snapshots: GroupSpec.NamedAt<typeof snapshots, "snapshots">;
@@ -114,6 +116,7 @@ const spec: Spec.Spec<{
   ["projectWorkspace"]: projectWorkspace,
   ["projects"]: projects,
   ["providerAccounts"]: providerAccounts,
+  ["rsi"]: rsi,
   ["scopedConnectors"]: scopedConnectors,
   ["slackAgent"]: slackAgent,
   ["snapshots"]: snapshots,

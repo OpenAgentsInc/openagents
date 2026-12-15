@@ -595,9 +595,25 @@ export const mergeRsiLoopSnapshotWithOverride = (
 }
 
 const clientLoopOverrides = new Map<string, RsiClientLoopOverride>()
+const convexLoopSnapshots = new Map<string, RsiChatInfoLoopSnapshot>()
+const convexRsiLoopsListeners = new Set<
+  (snapshots: ReadonlyArray<RsiChatInfoLoopSnapshot>) => void
+>()
 
 export const getRsiClientLoopOverride = (loopId: string): RsiClientLoopOverride | undefined =>
   clientLoopOverrides.get(loopId)
+
+export const getConvexRsiLoopSnapshot = (loopId: string): RsiChatInfoLoopSnapshot | undefined =>
+  convexLoopSnapshots.get(loopId)
+
+export const onConvexRsiLoopsUpdated = (
+  listener: (snapshots: ReadonlyArray<RsiChatInfoLoopSnapshot>) => void
+): (() => void) => {
+  convexRsiLoopsListeners.add(listener)
+  return () => {
+    convexRsiLoopsListeners.delete(listener)
+  }
+}
 
 export const patchRsiClientLoopOverride = (
   loopId: string,
@@ -615,6 +631,169 @@ export const patchRsiClientLoopOverride = (
 
 export const resetRsiClientLoopOverrides = (): void => {
   clientLoopOverrides.clear()
+  convexLoopSnapshots.clear()
+}
+
+/**
+ * Projects a reactive Convex `rsiLoops` document + matching `rsiPromotions` documents
+ * (`apps/web/confect/rsi.spec.ts`) into an `RsiChatInfoLoopSnapshot` for `ChatInfoSidebar` (#14719).
+ *
+ * Enforces v1 USD-only credits (`spentUsdMicros`, `monthlyCapUsdMicros`; `0` sats/crypto terms).
+ */
+export const projectConvexRsiLoopSnapshot = (
+  rawLoopDoc: unknown,
+  rawPromotions: ReadonlyArray<unknown> = []
+): RsiChatInfoLoopSnapshot | null => {
+  if (!isPlainRecord(rawLoopDoc)) return null
+  const loopId = strVal(rawLoopDoc, "loopId", "loop_id")
+  if (!loopId) return null
+  const slug = strVal(rawLoopDoc, "slug")
+  const title = strVal(rawLoopDoc, "title") ?? slug ?? loopId
+  const statusOpt = decodeStatusOption(strVal(rawLoopDoc, "status"))
+  const status: RsiLoopStatus = Option.isSome(statusOpt) ? statusOpt.value : "draft"
+
+  const benchmark = isPlainRecord(rawLoopDoc["benchmark"]) ? rawLoopDoc["benchmark"] : {}
+  const budget = isPlainRecord(rawLoopDoc["budget"]) ? rawLoopDoc["budget"] : {}
+  const unitLabel = strVal(benchmark, "unitLabel", "unit_label")
+  const direction = strVal(benchmark, "direction") === "minimize" ? "minimize" : "maximize"
+
+  const baselineBps = numVal(rawLoopDoc, "baselineScoreBps", "baseline_score_bps")
+  const championBps = numVal(rawLoopDoc, "championScoreBps", "champion_score_bps")
+  const baselineFormatted =
+    baselineBps !== undefined ? formatBpsValue(baselineBps, unitLabel) : "0%"
+  const championFormatted =
+    championBps !== undefined
+      ? formatBpsValue(championBps, unitLabel)
+      : baselineFormatted
+  const signedDeltaBps =
+    baselineBps !== undefined && championBps !== undefined
+      ? direction === "minimize"
+        ? baselineBps - championBps
+        : championBps - baselineBps
+      : undefined
+  const deltaFormatted =
+    signedDeltaBps !== undefined && signedDeltaBps !== 0
+      ? formatDeltaBps(signedDeltaBps)
+      : undefined
+
+  const activeExperimentId = strVal(rawLoopDoc, "activeExperimentId", "active_experiment_id")
+  const activeRung = strVal(rawLoopDoc, "activeRung", "active_rung")
+  const pausedLike = status === "paused_user" || status === "paused_cutoff"
+  const activeShift: RsiActiveShiftInfo | null =
+    !pausedLike && activeExperimentId !== undefined && activeRung !== undefined
+      ? {
+          rungLabel: formatRungDisplayLabel(activeRung),
+          experimentId: activeExperimentId
+        }
+      : null
+
+  const promotedOutputs: Array<RsiPromotedOutputItem> = []
+  const seenPromoIds = new Set<string>()
+  for (const rawPromo of rawPromotions) {
+    if (!isPlainRecord(rawPromo)) continue
+    const promoLoopId = strVal(rawPromo, "loopId", "loop_id")
+    if (promoLoopId !== undefined && promoLoopId !== loopId) continue
+    const promoDeltaBps = numVal(rawPromo, "confirmDeltaBps", "confirm_delta_bps")
+    const promoDeltaFmt =
+      promoDeltaBps !== undefined && promoDeltaBps !== 0
+        ? formatDeltaBps(promoDeltaBps)
+        : undefined
+    const inferred = inferPromotedOutputFromReceipt(
+      {
+        ...rawPromo,
+        promotedArtifactRef:
+          strVal(rawPromo, "artifactRef", "artifact_ref", "promotedArtifactRef") ??
+          strVal(rawPromo, "experimentId", "experiment_id", "promotionId")
+      },
+      promoDeltaFmt
+    )
+    if (inferred !== null && !seenPromoIds.has(inferred.id)) {
+      seenPromoIds.add(inferred.id)
+      promotedOutputs.push(inferred)
+    }
+  }
+
+  const totalPromotions = Math.max(
+    promotedOutputs.length,
+    Math.round(numVal(rawLoopDoc, "totalPromotions", "total_promotions") ?? 0)
+  )
+  const totalExperiments = Math.max(
+    totalPromotions,
+    Math.round(numVal(rawLoopDoc, "totalExperiments", "total_experiments") ?? 0)
+  )
+  const spentUsdMicros = Math.max(
+    0,
+    Math.round(numVal(rawLoopDoc, "periodSpendUsdMicros", "period_spend_usd_micros") ?? 0)
+  )
+  const monthlyCapUsdMicros = Math.max(
+    0,
+    Math.round(numVal(budget, "monthlyCapUsdMicros", "monthly_cap_usd_micros") ?? 40_000_000)
+  )
+
+  return {
+    loopId,
+    title,
+    status,
+    ...(unitLabel !== undefined && unitLabel !== "bps" ? { metricLabel: unitLabel } : {}),
+    baselineFormatted,
+    championFormatted,
+    ...(deltaFormatted !== undefined ? { deltaFormatted } : {}),
+    promotionsCount: totalPromotions,
+    totalRunsCount: totalExperiments,
+    activeShift,
+    spentUsdMicros,
+    monthlyCapUsdMicros,
+    promotedOutputs,
+    lessonsCount: Math.max(0, Math.round(numVal(rawLoopDoc, "lessonsCount", "lessons_count") ?? 0))
+  }
+}
+
+/**
+ * Ingests a reactive Convex `rsi:listRsiLoopsByAccount`, `rsi:listRsiLoopsByProject`,
+ * or `rsi:getRsiLoopByIdOrSlug` payload into the client-side `rsiSidebarBridge` store
+ * so `ChatInfoSidebar` reflects live shift rungs, promotions, and USD spend without polling.
+ */
+export const syncConvexRsiLoopsToClientStore = (
+  rawPayload: unknown
+): ReadonlyArray<RsiChatInfoLoopSnapshot> => {
+  let rawLoops: ReadonlyArray<unknown> = []
+  let rawPromotions: ReadonlyArray<unknown> = []
+
+  if (Array.isArray(rawPayload)) {
+    rawLoops = rawPayload
+  } else if (isPlainRecord(rawPayload)) {
+    if (Array.isArray(rawPayload["loops"])) {
+      rawLoops = rawPayload["loops"]
+    } else if (isPlainRecord(rawPayload["loop"])) {
+      rawLoops = [rawPayload["loop"]]
+    }
+    if (Array.isArray(rawPayload["promotions"])) {
+      rawPromotions = rawPayload["promotions"]
+    }
+  } else {
+    return []
+  }
+
+  const projected: Array<RsiChatInfoLoopSnapshot> = []
+  for (const item of rawLoops) {
+    const snap = projectConvexRsiLoopSnapshot(item, rawPromotions)
+    if (!snap) continue
+    convexLoopSnapshots.set(snap.loopId, snap)
+    patchRsiClientLoopOverride(snap.loopId, {
+      status: snap.status,
+      monthlyCapUsdMicros: snap.monthlyCapUsdMicros,
+      spentUsdMicros: snap.spentUsdMicros,
+      snapshot: snap
+    })
+    projected.push(snap)
+  }
+
+  if (projected.length > 0) {
+    for (const listener of convexRsiLoopsListeners) {
+      listener(projected)
+    }
+  }
+  return projected
 }
 
 export interface DeriveConversationRsiOptions {

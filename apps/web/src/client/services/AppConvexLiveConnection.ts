@@ -141,6 +141,12 @@ const DESKTOP_LIST_HOSTS_QUERY = makeFunctionReference<
   ReadonlyArray<unknown>
 >("desktop:listHosts")
 
+const RSI_LIST_LOOPS_BY_ACCOUNT_QUERY = makeFunctionReference<
+  "query",
+  { readonly promotionLimit?: number },
+  unknown
+>("rsi:listRsiLoopsByAccount")
+
 export interface AppConvexLiveConnectionOptions {
   readonly syncClient: AppConvexSyncClientLike
   readonly onConversations: (
@@ -177,6 +183,9 @@ export interface AppConvexLiveConnectionOptions {
     | undefined
   readonly onDesktopHosts?:
     | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
+    | undefined
+  readonly onRsiLoops?:
+    | ((accountId: string, rawPayload: unknown) => void)
     | undefined
 }
 
@@ -218,6 +227,9 @@ export class AppConvexLiveConnection {
   private readonly onDesktopHosts:
     | ((accountId: string, rawHosts: ReadonlyArray<unknown>) => void)
     | undefined
+  private readonly onRsiLoops:
+    | ((accountId: string, rawPayload: unknown) => void)
+    | undefined
   private accountId = ""
   private watchedConversationId = ""
   private watchedProjectsTeamId: string | null = null
@@ -235,6 +247,7 @@ export class AppConvexLiveConnection {
   private unsubGitHubStatus: (() => void) | null = null
   private unsubAccountProfile: (() => void) | null = null
   private unsubDesktopHosts: (() => void) | null = null
+  private unsubRsiLoops: (() => void) | null = null
   private unsubWriteSettled: (() => void) | null = null
   private pollFiber: Fiber.Fiber<unknown, never> | null = null
   private startGen = 0
@@ -258,6 +271,7 @@ export class AppConvexLiveConnection {
     this.onGitHubStatus = opts.onGitHubStatus
     this.onAccountProfile = opts.onAccountProfile
     this.onDesktopHosts = opts.onDesktopHosts
+    this.onRsiLoops = opts.onRsiLoops
   }
 
   start(accountId: string): void {
@@ -524,7 +538,8 @@ export class AppConvexLiveConnection {
       this.unsubProjectWorkspace,
       this.unsubGitHubStatus,
       this.unsubAccountProfile,
-      this.unsubDesktopHosts
+      this.unsubDesktopHosts,
+      this.unsubRsiLoops
     ]
     this.unsubSnapshot = null
     this.unsubConversations = null
@@ -537,6 +552,7 @@ export class AppConvexLiveConnection {
     this.unsubGitHubStatus = null
     this.unsubAccountProfile = null
     this.unsubDesktopHosts = null
+    this.unsubRsiLoops = null
     for (const unsub of unsubs) {
       if (unsub !== null) {
         try {
@@ -732,6 +748,21 @@ export class AppConvexLiveConnection {
         },
         () => {
           // Recovered by ConvexClient + focus refresh.
+        }
+      )
+    }
+
+    if (this.onRsiLoops) {
+      this.unsubRsiLoops = client.onUpdate(
+        RSI_LIST_LOOPS_BY_ACCOUNT_QUERY,
+        { promotionLimit: 30 },
+        (rawPayload) => {
+          if (this.accountId !== accountId) return
+          this.wsConnected = true
+          this.onRsiLoops?.(accountId, rawPayload)
+        },
+        () => {
+          // Safe fallback when Convex RSI functions are not yet deployed or token refreshes.
         }
       )
     }

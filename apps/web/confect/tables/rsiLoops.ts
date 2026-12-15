@@ -1,7 +1,7 @@
 import { Table } from "@confect/core";
 import * as Schema from "effect/Schema";
 
-const RsiTargetKindSchema = Schema.Literals([
+export const RsiTargetKindSchema = Schema.Literals([
   "codebase",
   "coding_agent",
   "support_ops",
@@ -11,7 +11,7 @@ const RsiTargetKindSchema = Schema.Literals([
   "custom",
 ]);
 
-const RsiLeverKindSchema = Schema.Literals([
+export const RsiLeverKindSchema = Schema.Literals([
   "L-A_prompt_context",
   "L-B_skill_tool_recipe",
   "L-C_repo_code_harness",
@@ -20,7 +20,7 @@ const RsiLeverKindSchema = Schema.Literals([
   "L-F_sovereign_lora",
 ]);
 
-const RsiLoopStatusSchema = Schema.Literals([
+export const RsiLoopStatusSchema = Schema.Literals([
   "draft",
   "calibrating",
   "ready",
@@ -32,13 +32,13 @@ const RsiLoopStatusSchema = Schema.Literals([
   "archived",
 ]);
 
-const RsiPromotionModeSchema = Schema.Literals([
+export const RsiPromotionModeSchema = Schema.Literals([
   "draft_pr_human_merge",
   "refinery_auto_merge",
   "artifact_auto_activate",
 ]);
 
-const RsiConfidentialityTierSchema = Schema.Literals([
+export const RsiConfidentialityTierSchema = Schema.Literals([
   "standard_zdr",
   "hardened_os",
   "measured_bare_metal",
@@ -46,7 +46,7 @@ const RsiConfidentialityTierSchema = Schema.Literals([
   "local_enrolled_only",
 ]);
 
-const RsiRungIdSchema = Schema.Literals([
+export const RsiRungIdSchema = Schema.Literals([
   "rung_0_preflight",
   "rung_0_5_fast_screen",
   "rung_1_canary",
@@ -55,7 +55,7 @@ const RsiRungIdSchema = Schema.Literals([
   "rung_4_vault_audit",
 ]);
 
-const RsiBenchmarkContractSchema = Schema.Struct({
+export const RsiBenchmarkContractSchema = Schema.Struct({
   benchmarkId: Schema.String,
   scaffoldId: Schema.String,
   direction: Schema.Literals(["maximize", "minimize"]),
@@ -72,7 +72,7 @@ const RsiBenchmarkContractSchema = Schema.Struct({
   forbiddenPathGlobs: Schema.Array(Schema.String),
 });
 
-const RsiBudgetPolicySchema = Schema.Struct({
+export const RsiBudgetPolicySchema = Schema.Struct({
   systemTag: Schema.String,
   monthlyCapUsdMicros: Schema.Number,
   minAccountFloorUsdMicros: Schema.Number,

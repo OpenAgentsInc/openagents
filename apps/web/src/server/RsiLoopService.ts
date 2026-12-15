@@ -57,6 +57,13 @@ import {
 } from "./RsiBenchmarkSynthesizer.ts"
 import { makeManagedTemplateScorerRunner } from "./RsiManagedTemplateScorer.ts"
 import {
+  convexRowToPromotionReceipt,
+  convexRowToRsiLoopSpec,
+  type HydratedRsiLoopBundle,
+  RsiConvexControlStore,
+  type RsiConvexControlStoreApi
+} from "./RsiConvexControlStore.ts"
+import {
   buildSimulatedCalibrateScorerRunner,
   buildTurnkeyDefaultMutatorSpec,
   createJudgeServiceAccountEffect,
@@ -149,12 +156,14 @@ export interface RsiLoopServiceApi {
     ActionInvokeError
   >
   readonly reconcileToppedUpLoops: () => Effect.Effect<number>
+  readonly flushConvexMirror: () => Effect.Effect<void>
 }
 
 export interface MakeRsiLoopServiceDeps {
   readonly actionInvoke: ActionInvokeServiceApi
   readonly benchmarkSynthesizer: RsiBenchmarkSynthesizerApi
   readonly creditLedger?: CreditLedgerServiceApi | undefined
+  readonly convexControlStore?: RsiConvexControlStoreApi | undefined
   readonly persistence?: SubstratePersistenceAdapter | undefined
   readonly config?: RsiServerConfigShape | undefined
 }
@@ -200,11 +209,12 @@ const asRecord = (value: unknown): Readonly<Record<string, unknown>> =>
 export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(function* (
   deps: MakeRsiLoopServiceDeps
 ): Effect.fn.Return<RsiLoopServiceApi, never, Scope.Scope> {
-  const { actionInvoke, benchmarkSynthesizer, creditLedger } = deps
+  const { actionInvoke, benchmarkSynthesizer, creditLedger, convexControlStore } = deps
   const config = deps.config ?? DEFAULT_RSI_CONFIG
   const store = deps.persistence ?? actionInvoke.persistence
 
   const evalMutex = yield* Semaphore.make(1)
+  const convexMirrorMutex = yield* Semaphore.make(1)
   const activeShifts = yield* FiberMap.make<string>()
   const events = yield* PubSub.bounded<RsiLoopEvent>(256)
   const syncedBalanceOverridesRef = yield* Ref.make<ReadonlyMap<string, number>>(new Map())
@@ -216,13 +226,47 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     "rsi.synthesized_benchmarks"
   )
   const appliedDebitKeys = new PersistedSet(store, "rsi.debit_idempotency")
+  const syncedConvexPromoIds = new PersistedSet(store, "rsi.convex_synced_promotions")
   const ctxServices = yield* Effect.context<never>()
   const runFork = Effect.runForkWith(ctxServices)
+
+  const pendingConvexMirrors = new Map<string, StoredRsiLoopRecord>()
+
+  const drainPendingConvexMirrorsEffect = (): Effect.Effect<void> => {
+    if (!convexControlStore) return Effect.void
+    return convexMirrorMutex.withPermits(1)(
+      Effect.gen(function* () {
+        while (pendingConvexMirrors.size > 0) {
+          const batch = [...pendingConvexMirrors.values()]
+          pendingConvexMirrors.clear()
+          for (const rec of batch) {
+            yield* convexControlStore.upsertLoop(rec.spec, {
+              periodSpendUsdMicros: rec.periodSpendUsdMicros,
+              totalPromotions: rec.totalPromotions,
+              totalExperiments: rec.totalExperiments,
+              highGapStreak: rec.highGapStreak,
+              activeExperimentId: rec.activeExperimentId,
+              activeRung: rec.activeRung
+            })
+            for (const promo of rec.promotions) {
+              if (!syncedConvexPromoIds.has(promo.promotionId)) {
+                yield* convexControlStore.recordPromotion(rec.spec, promo)
+                syncedConvexPromoIds.add(promo.promotionId)
+              }
+            }
+          }
+        }
+      }).pipe(Effect.ignore)
+    )
+  }
+
+  const flushConvexMirror = (): Effect.Effect<void> => drainPendingConvexMirrorsEffect()
 
   const emitEvent = Effect.fn("RsiLoopService.emitEvent")(function* (
     loopId: string,
     kind: RsiLoopLifecycleEventKind
   ) {
+    yield* drainPendingConvexMirrorsEffect()
     const timestampMs = yield* Clock.currentTimeMillis
     return yield* PubSub.publish(events, { loopId, kind, timestampMs })
   })
@@ -264,40 +308,189 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     return undefined
   }
 
+  const hydrateBundleIntoScopeEffect = Effect.fn("RsiLoopService.hydrateBundleIntoScope")(
+    function* (scope: ActionScopeKind, scopeId: string, bundle: HydratedRsiLoopBundle) {
+      const existing = findLoopRecord(scope, scopeId, bundle.loop.loopId)
+      const spec = convexRowToRsiLoopSpec(bundle.loop)
+      const promotions = [...bundle.promotions]
+        .sort((a, b) => a.createdAtMs - b.createdAtMs)
+        .map((row) => convexRowToPromotionReceipt(row, spec.promotionMode))
+      for (const p of promotions) {
+        syncedConvexPromoIds.add(p.promotionId)
+      }
+      if (existing) {
+        if (spec.revision >= existing.spec.revision) {
+          existing.spec = spec
+          existing.periodSpendUsdMicros = Math.max(
+            existing.periodSpendUsdMicros,
+            bundle.loop.periodSpendUsdMicros
+          )
+          existing.totalPromotions = Math.max(
+            existing.totalPromotions,
+            bundle.loop.totalPromotions,
+            promotions.length
+          )
+          existing.totalExperiments = Math.max(
+            existing.totalExperiments,
+            bundle.loop.totalExperiments
+          )
+          existing.highGapStreak = bundle.loop.highGapStreak
+          existing.activeExperimentId = bundle.loop.activeExperimentId
+          existing.activeRung = bundle.loop.activeRung
+          const havePromoIds = new Set(existing.promotions.map((p) => p.promotionId))
+          for (const p of promotions) {
+            if (!havePromoIds.has(p.promotionId)) {
+              existing.promotions.push(p)
+            }
+          }
+          loops.set(`${scope}:${scopeId}:${spec.loopId}`, existing)
+        }
+        return existing
+      }
+
+      const slug = spec.slug
+      const databaseSlug = makeRsiDatabaseSlug(slug, spec.loopId)
+      const principals: RsiPrincipalBundle = {
+        explorerPrincipalId: `sa_rsi_${slug}_explorer_hydrated`,
+        explorerCredentialId: `cred_rsi_${slug}_explorer_hydrated`,
+        explorerToken: "",
+        proposerPrincipalId: `sa_rsi_${slug}_proposer_hydrated`,
+        proposerCredentialId: `cred_rsi_${slug}_proposer_hydrated`,
+        proposerToken: "",
+        judgePrincipalId: `sa_rsi_${slug}_judge_hydrated`,
+        judgeCredentialId: `cred_rsi_${slug}_judge_hydrated`,
+        judgeToken: "",
+        refineryPrincipalId: `sa_rsi_${slug}_refinery_hydrated`,
+        refineryCredentialId: `cred_rsi_${slug}_refinery_hydrated`,
+        refineryToken: ""
+      }
+      const files: RsiHoldoutFileRefs = {
+        devPath: `/workspace/rsi/${slug}/dev.jsonl`,
+        devFileId: `file_rsi_${slug}_dev_hydrated`,
+        confirmPath: `/workspace/rsi/${slug}/confirm.jsonl`,
+        confirmFileId: `file_rsi_${slug}_confirm_hydrated`,
+        vaultPath: `/workspace/rsi/${slug}/vault.jsonl`,
+        vaultFileId: `file_rsi_${slug}_vault_hydrated`,
+        lessonsPath: `/workspace/rsi/${slug}/lessons.md`,
+        lessonsFileId: `file_rsi_${slug}_lessons_hydrated`
+      }
+      const hydrated: StoredRsiLoopRecord = {
+        spec,
+        scope,
+        scopeId,
+        databaseSlug,
+        databaseId: databaseSlug,
+        principals,
+        files,
+        forbidPolicyIds: [],
+        conversationId: null,
+        workspaceDir: null,
+        autonomousMutatorSpec: null,
+        synthesizedBundle: null,
+        scheduleId: null,
+        scheduleRevision: 0,
+        schedulePaused: spec.status === "paused_user" || spec.status === "paused_cutoff",
+        topupWorkflowId: null,
+        waitingTopupRunId: null,
+        periodSpendUsdMicros: bundle.loop.periodSpendUsdMicros,
+        totalPromotions: Math.max(bundle.loop.totalPromotions, promotions.length),
+        totalExperiments: bundle.loop.totalExperiments,
+        highGapStreak: bundle.loop.highGapStreak,
+        generalizationGapBps: 0,
+        devPlateauStreak: 0,
+        lastLever: promotions.length > 0 ? promotions[promotions.length - 1]!.lever : null,
+        leverPlateauStreak: 0,
+        textPolicyPlateauStreak: 0,
+        plateauEscalationLimit: RSI_TEXT_POLICY_PLATEAU_LIMIT,
+        lastFailureCode: null,
+        activeExperimentId: bundle.loop.activeExperimentId,
+        activeRung: bundle.loop.activeRung,
+        lessonsCount: 0,
+        lastCalibrationReceipt: null,
+        experiments: {},
+        promotions
+      }
+
+      const ownerCaller = makeOwnerCaller(spec.ownerAccountId)
+      yield* callAction(ownerCaller, scope, scopeId, "openagents.guard.configure_cutoff", {
+        tag: spec.budget.systemTag,
+        tag_monthly_cap_usd_micros: spec.budget.monthlyCapUsdMicros,
+        min_balance_floor_usd_micros: spec.budget.minAccountFloorUsdMicros,
+        max_consecutive_failures: spec.budget.maxConsecutiveFailures,
+        reset: true
+      }).pipe(Effect.ignore)
+      if (bundle.loop.periodSpendUsdMicros > 0) {
+        yield* callAction(ownerCaller, scope, scopeId, "openagents.billing.record_tag_usage", {
+          tag: spec.budget.systemTag,
+          amount_usd_micros: bundle.loop.periodSpendUsdMicros
+        }).pipe(Effect.ignore)
+      }
+
+      loops.set(`${scope}:${scopeId}:${spec.loopId}`, hydrated)
+      return hydrated
+    }
+  )
+
+  const hydrateLookupScopeFilters = (
+    scope: ActionScopeKind,
+    scopeId: string
+  ): { readonly ownerAccountId?: string; readonly projectId?: string } =>
+    scope === "project"
+      ? { projectId: scopeId }
+      : scope === "account"
+        ? { ownerAccountId: scopeId }
+        : {}
+
+  const findOrHydrateLoopRecordEffect = Effect.fn("RsiLoopService.findOrHydrateLoopRecord")(
+    function* (scope: ActionScopeKind, scopeId: string, key: string) {
+      const local = findLoopRecord(scope, scopeId, key)
+      if (local) return local
+      if (!convexControlStore) return undefined
+      yield* flushConvexMirror()
+      const remote = yield* convexControlStore.getLoopWithPromotions({
+        loopIdOrSlug: key,
+        ...hydrateLookupScopeFilters(scope, scopeId)
+      })
+      if (!remote) return undefined
+      return yield* hydrateBundleIntoScopeEffect(scope, scopeId, remote)
+    }
+  )
+
   const requireLoopRecord = (
     scope: ActionScopeKind,
     scopeId: string,
     rawKey: string | undefined,
     caller?: ActionCallerContext | undefined
-  ): Effect.Effect<StoredRsiLoopRecord, ActionInvokeError> => {
-    const key = (rawKey ?? "").trim()
-    if (key.length === 0) {
-      return Effect.fail(
-        new ActionInvokeError({
+  ): Effect.Effect<StoredRsiLoopRecord, ActionInvokeError> =>
+    Effect.gen(function* () {
+      const key = (rawKey ?? "").trim()
+      if (key.length === 0) {
+        return yield* new ActionInvokeError({
           status: 400,
           code: "invalid_input",
           message: "'loop_id' (or 'slug') is required."
         })
-      )
-    }
-    const found = findLoopRecord(scope, scopeId, key)
-    if (!found) {
-      return Effect.fail(
-        new ActionInvokeError({
+      }
+      const found = yield* findOrHydrateLoopRecordEffect(scope, scopeId, key)
+      if (!found) {
+        return yield* new ActionInvokeError({
           status: 404,
           code: "loop_not_found",
           message: `RSI loop '${key}' was not found in ${scope}:${scopeId}.`
         })
-      )
-    }
-    if (caller !== undefined) {
-      return assertLoopCallerAuthorized(found, caller).pipe(Effect.as(found))
-    }
-    return Effect.succeed(found)
-  }
+      }
+      if (caller !== undefined) {
+        yield* assertLoopCallerAuthorized(found, caller)
+      }
+      return found
+    })
 
   const saveLoopRecord = (rec: StoredRsiLoopRecord): void => {
     loops.set(`${rec.scope}:${rec.scopeId}:${rec.spec.loopId}`, rec)
+    if (convexControlStore) {
+      pendingConvexMirrors.set(`${rec.scope}:${rec.scopeId}:${rec.spec.loopId}`, rec)
+      runFork(drainPendingConvexMirrorsEffect())
+    }
   }
 
   const resolveEffectiveAccountBalanceMicros = Effect.fn(
@@ -1331,6 +1524,15 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     scope: ActionScopeKind,
     scopeId: string
   ) {
+    if (convexControlStore) {
+      yield* flushConvexMirror()
+      const remoteList = yield* convexControlStore.listLoopsWithPromotions(
+        hydrateLookupScopeFilters(scope, scopeId)
+      )
+      for (const bundle of remoteList) {
+        yield* hydrateBundleIntoScopeEffect(scope, scopeId, bundle)
+      }
+    }
     const out: Array<RsiLoopSpec> = []
     for (const rec of loops.values()) {
       if (rec.scope === scope && rec.scopeId === scopeId) out.push(rec.spec)
@@ -1344,7 +1546,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     scopeId: string,
     loopIdOrSlug: string
   ) {
-    return findLoopRecord(scope, scopeId, loopIdOrSlug)?.spec ?? null
+    const found = yield* findOrHydrateLoopRecordEffect(scope, scopeId, loopIdOrSlug)
+    return found?.spec ?? null
   })
 
   const getLoopRecordInternal = Effect.fn("RsiLoopService.getLoopRecordInternal")(function* (
@@ -1352,12 +1555,26 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     scopeId: string,
     loopIdOrSlugOrScheduleId: string
   ) {
-    return findLoopRecord(scope, scopeId, loopIdOrSlugOrScheduleId) ?? null
+    const found = yield* findOrHydrateLoopRecordEffect(scope, scopeId, loopIdOrSlugOrScheduleId)
+    return found ?? null
   })
 
   const listOwnerLoopRecords = Effect.fn("RsiLoopService.listOwnerLoopRecords")(function* (
     ownerAccountId: string
   ) {
+    if (convexControlStore) {
+      yield* flushConvexMirror()
+      const remoteList = yield* convexControlStore.listLoopsWithPromotions({ ownerAccountId })
+      for (const bundle of remoteList) {
+        const inferredScope: ActionScopeKind =
+          bundle.loop.projectId.length > 0 && bundle.loop.projectId !== "prj_default"
+            ? "project"
+            : "account"
+        const inferredScopeId =
+          inferredScope === "project" ? bundle.loop.projectId : bundle.loop.ownerAccountId
+        yield* hydrateBundleIntoScopeEffect(inferredScope, inferredScopeId, bundle)
+      }
+    }
     const out: Array<StoredRsiLoopRecord> = []
     for (const rec of loops.values()) {
       if (rec.spec.ownerAccountId === ownerAccountId) out.push(rec)
@@ -1440,7 +1657,8 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     persistLoopTargetConfig,
     linkConversation,
     runShiftTick,
-    reconcileToppedUpLoops
+    reconcileToppedUpLoops,
+    flushConvexMirror
   }
 })
 
@@ -1460,10 +1678,12 @@ export class RsiLoopService extends Context.Service<RsiLoopService, RsiLoopServi
       const actionInvoke = yield* ActionInvokeService
       const benchmarkSynthesizer = yield* RsiBenchmarkSynthesizer
       const creditLedger = yield* CreditLedgerService
+      const convexStoreOpt = yield* Effect.serviceOption(RsiConvexControlStore)
       return yield* makeRsiLoopServiceEffect({
         actionInvoke,
         benchmarkSynthesizer,
         creditLedger,
+        convexControlStore: Option.getOrUndefined(convexStoreOpt),
         config
       })
     })

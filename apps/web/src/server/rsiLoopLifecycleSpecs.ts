@@ -182,7 +182,7 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     )
     const spendMicros =
       typeof sumRes["period_spend_usd_micros"] === "number"
-        ? Math.trunc(sumRes["period_spend_usd_micros"])
+        ? Math.max(rec.periodSpendUsdMicros, Math.trunc(sumRes["period_spend_usd_micros"]))
         : rec.periodSpendUsdMicros
     rec.periodSpendUsdMicros = spendMicros
 
@@ -559,7 +559,7 @@ export const buildRsiLifecycleHandlers = (deps: RsiLifecycleDeps) => {
     )
     const spendMicros =
       typeof sumRes["period_spend_usd_micros"] === "number"
-        ? Math.trunc(sumRes["period_spend_usd_micros"])
+        ? Math.max(rec.periodSpendUsdMicros, Math.trunc(sumRes["period_spend_usd_micros"]))
         : rec.periodSpendUsdMicros
     rec.periodSpendUsdMicros = spendMicros
 
