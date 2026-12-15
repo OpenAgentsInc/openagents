@@ -5,11 +5,12 @@ import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBrea
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
+import * as Queue from "effect/Queue"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { parseSlashCommand } from "../contracts/command.ts"
-import type { ToolExecutionContext } from "../contracts/tool.ts"
+import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
 import {
   createDefaultWorkspaceTools,
   toWireToolDefinitions,
@@ -31,6 +32,7 @@ import {
   type ExecutionMode,
   streamChatTurn
 } from "./provider.ts"
+import { AGENT_TOOL_NAME, createSubagentTool, isSubagentTool } from "./subagent.ts"
 import type { SessionTranscriptWriter } from "./transcript.ts"
 
 const MAX_TOOL_ROUNDS = 8
@@ -106,15 +108,24 @@ export type SlashActionResult =
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
+export interface ChatSessionOptions {
+  readonly depth?: number | undefined
+  readonly maxToolRounds?: number | undefined
+  readonly enableSubagents?: boolean | undefined
+}
+
 export class ChatSession {
   private endpoint: ChatEndpoint
   private readonly explicitSystemPrompt: string | undefined
   private catalog: ReadonlyArray<AvailableModelOption>
   private mode: ExecutionMode
   private cloudAuth: OpenAgentsStoredAuth | undefined
+  private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
   private readonly cwd: string
   private readonly transcript: SessionTranscriptWriter | undefined
+  private readonly depth: number
+  private readonly maxToolRounds: number
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -128,7 +139,8 @@ export class ChatSession {
     cloudAuth?: OpenAgentsStoredAuth,
     tools: ReadonlyArray<WorkspaceTool> = createDefaultWorkspaceTools(),
     cwd: string = process.cwd(),
-    transcript?: SessionTranscriptWriter
+    transcript?: SessionTranscriptWriter,
+    sessionOptions?: ChatSessionOptions
   ) {
     this.endpoint = endpoint
     this.cwd = cwd
@@ -136,8 +148,45 @@ export class ChatSession {
     this.catalog = catalog
     this.mode = mode
     this.cloudAuth = cloudAuth
-    this.tools = tools
+    this.baseTools = tools
     this.transcript = transcript
+    this.depth = sessionOptions?.depth ?? 0
+    this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
+
+    const shouldAttachAgent =
+      this.depth === 0 &&
+      sessionOptions?.enableSubagents !== false &&
+      !tools.some((tool) => tool.name === AGENT_TOOL_NAME)
+
+    if (shouldAttachAgent) {
+      const subagentTool = createSubagentTool({
+        getEndpoint: () => this.endpoint,
+        getCatalog: () => this.catalog,
+        getMode: () => this.mode,
+        getBaseTools: () => this.baseTools,
+        getCwd: () => this.cwd,
+        getDepth: () => this.depth,
+        createChildSession: (input) =>
+          new ChatSession(
+            input.endpoint,
+            input.systemPrompt,
+            input.catalog,
+            input.mode,
+            this.cloudAuth,
+            input.tools,
+            input.cwd,
+            undefined,
+            {
+              depth: input.depth,
+              maxToolRounds: input.maxToolRounds,
+              enableSubagents: false
+            }
+          )
+      })
+      this.tools = assembleToolPool([...tools, subagentTool])
+    } else {
+      this.tools = assembleToolPool(tools)
+    }
   }
 
   private getActiveModelLabel(): string | undefined {
@@ -445,6 +494,19 @@ export class ChatSession {
           ].join("\n")
         }
 
+      case "agents":
+        return {
+          kind: "output",
+          text: [
+            "Built-in subagent profiles (via the `agent` tool, parallelizable):",
+            "  explore  Read-only codebase researcher (`read`, `list`, `glob`, `grep`, `env_info`)",
+            "  plan     Read-only architecture & implementation planner",
+            "  general  Autonomous worker with full read/write/shell workspace tools",
+            "",
+            "Ask Psionic Code to delegate research, planning, or parallel subtasks to subagents."
+          ].join("\n")
+        }
+
       case "help":
         return {
           kind: "output",
@@ -455,7 +517,8 @@ export class ChatSession {
             "  /whoami            Show logged-in OpenAgents account and credits",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
-            "  /tools             List active workspace tools (read, write, edit, bash)",
+            "  /tools             List active workspace tools (read, write, edit, bash, agent)",
+            "  /agents            List built-in subagent profiles (explore, plan, general)",
             "  /log               Show path to this session's JSONL transcript",
             "  /status            Show active mode, account, provider, and endpoint",
             "  /usage             Show session token counts",
@@ -639,194 +702,220 @@ export class ChatSession {
           return tool ? tool.isConcurrencySafe() : false
         })
 
-        const executeTools = Effect.forEach(
-          done.toolCalls,
-          (call) =>
-            Effect.gen(function* () {
-              const started = Date.now()
-              const tool = toolMap.get(call.name)
-              const summary = tool ? tool.summarizeArgs(call.arguments) : ""
-              const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
-              const grepMeta = call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
+        let nextForceNoTools = round + 1 >= this.maxToolRounds
+        const transcript = this.transcript
 
-              if (executedCalls.has(dedupeKey)) {
-                const durationMs = Date.now() - started
-                return {
-                  call,
-                  summary,
-                  deduped: true,
-                  mutated: false,
-                  ok: false,
-                  preview: "duplicate skipped",
-                  durationMs,
-                  content:
-                    `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
-                    "Do not repeat identical calls — use the previous result or give your final answer now.",
-                  event: ChatTurnEvent.cases.ToolCallResult.make({
-                    id: call.id,
-                    name: call.name,
-                    summary,
-                    preview: "duplicate skipped",
-                    ok: false,
-                    durationMs
-                  })
+        const toolExecutionStream: Stream.Stream<ChatTurnEvent, ChatProviderError> =
+          Stream.callback<ChatTurnEvent, ChatProviderError>((queue) =>
+            Effect.forkScoped(
+              Effect.gen(function* () {
+                for (const startEvent of startEvents) {
+                  Queue.offerUnsafe(queue, startEvent)
                 }
-              }
 
-              // If an unfiltered grep(pattern) already exhaustively returned all matches (< max limit),
-              // any narrower extension/path-filtered grep for the same query is strictly redundant.
-              if (grepMeta && !grepMeta.isUnfiltered) {
-                const priorSummary = exhaustiveUnfilteredGreps.get(grepMeta.query)
-                if (priorSummary !== undefined) {
-                  const durationMs = Date.now() - started
-                  return {
-                    call,
-                    summary,
-                    deduped: true,
-                    mutated: false,
-                    ok: false,
-                    preview: "already searched all files",
-                    durationMs,
+                const results = yield* Effect.forEach(
+                  done.toolCalls,
+                  (call) =>
+                    Effect.gen(function* () {
+                      const started = Date.now()
+                      const tool = toolMap.get(call.name)
+                      const summary = tool ? tool.summarizeArgs(call.arguments) : ""
+                      const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
+                      const grepMeta =
+                        call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
+
+                      if (executedCalls.has(dedupeKey)) {
+                        const durationMs = Date.now() - started
+                        const event = ChatTurnEvent.cases.ToolCallResult.make({
+                          id: call.id,
+                          name: call.name,
+                          summary,
+                          preview: "duplicate skipped",
+                          ok: false,
+                          durationMs
+                        })
+                        Queue.offerUnsafe(queue, event)
+                        return {
+                          call,
+                          summary,
+                          deduped: true,
+                          mutated: false,
+                          ok: false,
+                          preview: "duplicate skipped",
+                          durationMs,
+                          content:
+                            `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
+                            "Do not repeat identical calls — use the previous result or give your final answer now."
+                        }
+                      }
+
+                      // If an unfiltered grep(pattern) already exhaustively returned all matches (< max limit),
+                      // any narrower extension/path-filtered grep for the same query is strictly redundant.
+                      if (grepMeta && !grepMeta.isUnfiltered) {
+                        const priorSummary = exhaustiveUnfilteredGreps.get(grepMeta.query)
+                        if (priorSummary !== undefined) {
+                          const durationMs = Date.now() - started
+                          const event = ChatTurnEvent.cases.ToolCallResult.make({
+                            id: call.id,
+                            name: call.name,
+                            summary,
+                            preview: "already searched all files",
+                            ok: false,
+                            durationMs
+                          })
+                          Queue.offerUnsafe(queue, event)
+                          return {
+                            call,
+                            summary,
+                            deduped: true,
+                            mutated: false,
+                            ok: false,
+                            preview: "already searched all files",
+                            durationMs,
+                            content:
+                              `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${toolContext.cwd} (${priorSummary}). ` +
+                              "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout)."
+                          }
+                        }
+                      }
+
+                      executedCalls.add(dedupeKey)
+
+                      if (!tool) {
+                        const msg = `Unknown tool '${call.name}'.`
+                        const durationMs = Date.now() - started
+                        const event = ChatTurnEvent.cases.ToolCallResult.make({
+                          id: call.id,
+                          name: call.name,
+                          summary,
+                          preview: "unknown tool",
+                          ok: false,
+                          durationMs
+                        })
+                        Queue.offerUnsafe(queue, event)
+                        return {
+                          call,
+                          summary,
+                          deduped: false,
+                          mutated: false,
+                          ok: false,
+                          preview: "unknown tool",
+                          durationMs,
+                          content: msg
+                        }
+                      }
+
+                      const output = isSubagentTool(tool)
+                        ? yield* tool.executeWithHooks(call.arguments, toolContext, {
+                            signal: options.signal,
+                            fetchImpl: options.fetchImpl,
+                            onProgress: (detail) => {
+                              Queue.offerUnsafe(
+                                queue,
+                                ChatTurnEvent.cases.ToolCallProgress.make({
+                                  id: call.id,
+                                  name: call.name,
+                                  detail
+                                })
+                              )
+                            }
+                          })
+                        : yield* tool.executeRaw(call.arguments, toolContext)
+
+                      const durationMs = Date.now() - started
+                      let content = output.content
+
+                      // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash/subagent)
+                      if (output.mutated) {
+                        executedCalls.clear()
+                        zeroMatchQueries.clear()
+                        exhaustiveUnfilteredGreps.clear()
+                      }
+
+                      if (grepMeta) {
+                        if (grepMeta.isUnfiltered && output.ok) {
+                          const matchCount = Number.parseInt(output.preview, 10)
+                          if (Number.isFinite(matchCount) && matchCount < 20) {
+                            exhaustiveUnfilteredGreps.set(grepMeta.query, output.preview)
+                          }
+                        }
+                        if (output.preview === "0 matches") {
+                          const count = (zeroMatchQueries.get(grepMeta.query) ?? 0) + 1
+                          zeroMatchQueries.set(grepMeta.query, count)
+                          if (count >= ZERO_MATCH_WARN_THRESHOLD) {
+                            content +=
+                              `\nNote: '${grepMeta.query}' returned 0 matches across ${count} searches in ${toolContext.cwd}. ` +
+                              "Stop repeating this search and report what you found (or that it is absent from this checkout)."
+                          }
+                        }
+                      }
+
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: call.id,
+                        name: call.name,
+                        summary,
+                        preview: output.preview,
+                        ok: output.ok,
+                        durationMs,
+                        mutated: output.mutated === true
+                      })
+                      Queue.offerUnsafe(queue, event)
+
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: output.mutated === true,
+                        ok: output.ok,
+                        preview: output.preview,
+                        durationMs,
+                        content
+                      }
+                    }),
+                  { concurrency: allConcurrencySafe ? "unbounded" : 1 }
+                )
+
+                const allDeduped = results.length > 0 && results.every((r) => r.deduped)
+                if (allDeduped) {
+                  nextForceNoTools = true
+                }
+                for (const r of results) {
+                  transcript?.recordToolCall({
+                    turn: turnNumber,
+                    round: round + 1,
+                    id: r.call.id,
+                    name: r.call.name,
+                    arguments: r.call.arguments,
+                    summary: r.summary,
+                    deduped: r.deduped,
+                    ok: r.ok,
+                    preview: r.preview,
+                    durationMs: r.durationMs
+                  })
+                  const toolMsg: ChatMessage = {
+                    role: "tool",
+                    content: r.content,
+                    toolCallId: r.call.id,
+                    toolName: r.call.name
+                  }
+                  turnMessages.push(toolMsg)
+                  newHistoryEntries.push(toolMsg)
+                }
+                if (nextForceNoTools) {
+                  turnMessages.push({
+                    role: "user",
                     content:
-                      `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${toolContext.cwd} (${priorSummary}). ` +
-                      "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout).",
-                    event: ChatTurnEvent.cases.ToolCallResult.make({
-                      id: call.id,
-                      name: call.name,
-                      summary,
-                      preview: "already searched all files",
-                      ok: false,
-                      durationMs
-                    })
-                  }
-                }
-              }
-
-              executedCalls.add(dedupeKey)
-
-              if (!tool) {
-                const msg = `Unknown tool '${call.name}'.`
-                const durationMs = Date.now() - started
-                return {
-                  call,
-                  summary,
-                  deduped: false,
-                  mutated: false,
-                  ok: false,
-                  preview: "unknown tool",
-                  durationMs,
-                  content: msg,
-                  event: ChatTurnEvent.cases.ToolCallResult.make({
-                    id: call.id,
-                    name: call.name,
-                    summary,
-                    preview: "unknown tool",
-                    ok: false,
-                    durationMs
+                      "Tool budget reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
                   })
                 }
-              }
-
-              const output = yield* tool.executeRaw(call.arguments, toolContext)
-              const durationMs = Date.now() - started
-              let content = output.content
-
-              // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash)
-              if (output.mutated) {
-                executedCalls.clear()
-                zeroMatchQueries.clear()
-                exhaustiveUnfilteredGreps.clear()
-              }
-
-              if (grepMeta) {
-                if (grepMeta.isUnfiltered && output.ok) {
-                  const matchCount = Number.parseInt(output.preview, 10)
-                  if (Number.isFinite(matchCount) && matchCount < 20) {
-                    exhaustiveUnfilteredGreps.set(grepMeta.query, output.preview)
-                  }
-                }
-                if (output.preview === "0 matches") {
-                  const count = (zeroMatchQueries.get(grepMeta.query) ?? 0) + 1
-                  zeroMatchQueries.set(grepMeta.query, count)
-                  if (count >= ZERO_MATCH_WARN_THRESHOLD) {
-                    content +=
-                      `\nNote: '${grepMeta.query}' returned 0 matches across ${count} searches in ${toolContext.cwd}. ` +
-                      "Stop repeating this search and report what you found (or that it is absent from this checkout)."
-                  }
-                }
-              }
-
-              return {
-                call,
-                summary,
-                deduped: false,
-                mutated: output.mutated === true,
-                ok: output.ok,
-                preview: output.preview,
-                durationMs,
-                content,
-                event: ChatTurnEvent.cases.ToolCallResult.make({
-                  id: call.id,
-                  name: call.name,
-                  summary,
-                  preview: output.preview,
-                  ok: output.ok,
-                  durationMs
-                })
-              }
-            }),
-          { concurrency: allConcurrencySafe ? "unbounded" : 1 }
-        )
-
-        let nextForceNoTools = round + 1 >= MAX_TOOL_ROUNDS
-
-        const toolResultStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.unwrap(
-          executeTools.pipe(
-            Effect.map((results) => {
-              const allDeduped = results.length > 0 && results.every((r) => r.deduped)
-              if (allDeduped) {
-                nextForceNoTools = true
-              }
-              for (const r of results) {
-                this.transcript?.recordToolCall({
-                  turn: turnNumber,
-                  round: round + 1,
-                  id: r.call.id,
-                  name: r.call.name,
-                  arguments: r.call.arguments,
-                  summary: r.summary,
-                  deduped: r.deduped,
-                  ok: r.ok,
-                  preview: r.preview,
-                  durationMs: r.durationMs
-                })
-                const toolMsg: ChatMessage = {
-                  role: "tool",
-                  content: r.content,
-                  toolCallId: r.call.id,
-                  toolName: r.call.name
-                }
-                turnMessages.push(toolMsg)
-                newHistoryEntries.push(toolMsg)
-              }
-              if (nextForceNoTools) {
-                turnMessages.push({
-                  role: "user",
-                  content:
-                    "Tool budget reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
-                })
-              }
-              return Stream.fromIterable(results.map((r) => r.event))
-            })
+                Queue.endUnsafe(queue)
+              })
+            )
           )
-        )
 
         return Stream.concat(
-          Stream.fromIterable(startEvents),
-          Stream.concat(
-            toolResultStream,
-            Stream.suspend(() => runRound(round + 1, nextForceNoTools))
-          )
+          toolExecutionStream,
+          Stream.suspend(() => runRound(round + 1, nextForceNoTools))
         )
       })
 

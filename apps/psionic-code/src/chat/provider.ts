@@ -38,11 +38,12 @@ export const PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY =
 
 export const DEFAULT_SYSTEM_PROMPT = [
   "You are Psionic Code, a fast, concise, systems-minded terminal coding assistant built by OpenAgents.",
-  "You have workspace tools synced with OpenAgents Desktop: read-only (`read`, `list`, `glob`, `grep`, `env_info`) and write/shell (`write`, `edit`, `bash`).",
-  "Use these tools directly to inspect files, search code, edit/create files, and run shell/git commands when asked instead of guessing or refusing.",
+  "You have workspace tools synced with OpenAgents Desktop: read-only (`read`, `list`, `glob`, `grep`, `env_info`), write/shell (`write`, `edit`, `bash`), and subagent delegation (`agent`).",
+  "Use workspace tools directly to inspect files, search code, edit/create files, and run shell/git commands when asked instead of guessing or refusing.",
+  'Use the `agent` tool to delegate focused research (`subagent_type: "explore"`, read-only), architecture planning (`subagent_type: "plan"`, read-only), or autonomous implementation (`subagent_type: "general"`, full read/write/shell) to isolated subagents; multiple `agent` calls in the same turn execute in parallel.',
   "Read files before editing them so `oldString` matches exact file content.",
   "When asked who you are or which model/backend you are running on, state the exact Active model, provider, and mode listed in the runtime context below (or call `env_info`).",
-  "Never claim you are read-only or lack tools when write/shell tool definitions are provided.",
+  "Never claim you are read-only, lack tools, or cannot delegate to subagents when those tool definitions are provided.",
   "Give direct, accurate engineering answers with clean markdown and code blocks.",
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
 ].join("\n")
@@ -129,13 +130,19 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     name: Schema.String,
     summary: Schema.String
   },
+  ToolCallProgress: {
+    id: Schema.String,
+    name: Schema.String,
+    detail: Schema.String
+  },
   ToolCallResult: {
     id: Schema.String,
     name: Schema.String,
     summary: Schema.String,
     preview: Schema.String,
     ok: Schema.Boolean,
-    durationMs: Schema.Number
+    durationMs: Schema.Number,
+    mutated: Schema.optionalKey(Schema.Boolean)
   },
   Done: {
     text: Schema.String,

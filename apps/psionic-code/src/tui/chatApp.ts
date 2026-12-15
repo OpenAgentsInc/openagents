@@ -1103,13 +1103,28 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                 ToolCallStart: ({ id, name, summary }) => {
                   resetRoundBlocksForNextStep()
                   appendToolTree(id, name, summary, theme.text.accent, "Running…", theme.text.muted)
-                  updateSpinnerVerb(`Running ${name}…`)
+                  updateSpinnerVerb(
+                    name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
+                  )
+                  renderer.requestRender()
+                },
+                ToolCallProgress: ({ id, name, detail }) => {
+                  const existing = toolRowMap.get(id)
+                  if (existing) {
+                    existing.result.content = detail
+                    existing.result.fg = theme.text.muted
+                  }
+                  if (name === "agent") {
+                    updateSpinnerVerb(`Subagent · ${detail}`)
+                  }
                   renderer.requestRender()
                 },
                 ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
                   const dotColor = ok ? theme.feedback.success : theme.feedback.error
                   const resultColor = ok ? theme.text.secondary : theme.feedback.error
-                  const resultLabel = `${preview} · ${durationMs}ms`
+                  const timing =
+                    durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
+                  const resultLabel = `${preview} · ${timing}`
                   const existing = toolRowMap.get(id)
                   if (existing) {
                     existing.dot.fg = dotColor
