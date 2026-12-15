@@ -1,7 +1,7 @@
-// #authority admission & bounds rules for Sovereign Agent FROSTR signing and threshold ECDH
-// (#14724, #14725, #14726).
+// #authority admission & bounds rules for Sovereign Agent FROSTR signing, threshold ECDH,
+// interactive Pedersen DKG, and proactive Lagrangian share resharing (#14724, #14725, #14726, #14727).
 //
-// Separated from the WASM FFI struct-marshalling adapter (sovereign-core.coax) so
+// Separated from the WASM/C11 FFI struct-marshalling adapter (sovereign-core.coax) so
 // coax mutate runs in < 1s with zero surviving mutants.
 #authority;
 
@@ -13,12 +13,17 @@ SOV_CORE_VERIFY_ERR  :: -4;
 SOV_CORE_PEER_ERR    :: -5;
 SOV_CORE_NIP44_ERR   :: -6;
 SOV_CORE_SIGN_ERR    :: -7;
+SOV_CORE_RESHARE_ERR :: -8;
 
 SOV_CORE_MAX_SIGNERS :: 16;
 SOV_CORE_FR_MAX      :: 128;
 
 sov_bounds_deal_ok :: (n: int, t: int, taproot_pk_len: int) -> bool #effects(all) {
   return n >= 2 && n <= SOV_CORE_MAX_SIGNERS && t >= 2 && t <= n && taproot_pk_len == 32;
+}
+
+sov_bounds_dkg_ok :: (n: int, t: int, index: int) -> bool #effects(all) {
+  return n >= 2 && n <= SOV_CORE_MAX_SIGNERS && t >= 2 && t <= n && index >= 0 && index < n;
 }
 
 sov_bounds_ecdh_ids_ok :: (
@@ -42,15 +47,27 @@ sov_bounds_ecdh_ids_ok :: (
   return found;
 }
 
+sov_bounds_reshare_ok :: (old_ids: [] int, signer_id: int, new_n: int, new_t: int) -> bool #effects(all) {
+  if new_n < 2 || new_n > SOV_CORE_MAX_SIGNERS || new_t < 2 || new_t > new_n {
+    return false;
+  }
+  return sov_bounds_ecdh_ids_ok(32, 32, 33, signer_id, old_ids);
+}
+
 sov_bounds_combine_ok :: (partials_len: int, conv_len: int) -> bool #effects(all) {
   return partials_len >= 66 && partials_len % 33 == 0 && conv_len == 32;
 }
 
-#test "deal, ECDH signer set, and combine bounds kill every boundary mutant" {
+#test "deal, DKG, reshare, ECDH signer set, and combine bounds kill every boundary mutant" {
   #assert sov_bounds_deal_ok(2, 2, 32) && sov_bounds_deal_ok(16, 2, 32) && sov_bounds_deal_ok(3, 3, 32);
   #assert !sov_bounds_deal_ok(1, 2, 32) && !sov_bounds_deal_ok(17, 2, 32);
   #assert !sov_bounds_deal_ok(3, 1, 32) && !sov_bounds_deal_ok(3, 4, 32);
   #assert !sov_bounds_deal_ok(3, 2, 31) && !sov_bounds_deal_ok(3, 2, 33);
+
+  #assert sov_bounds_dkg_ok(2, 2, 0) && sov_bounds_dkg_ok(16, 16, 15);
+  #assert !sov_bounds_dkg_ok(1, 2, 0) && !sov_bounds_dkg_ok(17, 2, 0);
+  #assert !sov_bounds_dkg_ok(3, 1, 0) && !sov_bounds_dkg_ok(3, 4, 0);
+  #assert !sov_bounds_dkg_ok(3, 2, -1) && !sov_bounds_dkg_ok(3, 2, 3);
 
   ids := [2] int.[0, 127];
   #assert sov_bounds_ecdh_ids_ok(32, 32, 33, 0, ids[..]) && sov_bounds_ecdh_ids_ok(32, 32, 33, 127, ids[..]);
@@ -65,6 +82,11 @@ sov_bounds_combine_ok :: (partials_len: int, conv_len: int) -> bool #effects(all
   s17: [17] int; for i: 0..<17 { s17[i] = i; }
   #assert sov_bounds_ecdh_ids_ok(32, 32, 33, 15, s16[..]);
   #assert !sov_bounds_ecdh_ids_ok(32, 32, 33, 0, s17[..]);
+
+  #assert sov_bounds_reshare_ok(ids[..], 0, 2, 2) && sov_bounds_reshare_ok(ids[..], 127, 16, 16);
+  #assert !sov_bounds_reshare_ok(ids[..], 0, 1, 2) && !sov_bounds_reshare_ok(ids[..], 0, 17, 2);
+  #assert !sov_bounds_reshare_ok(ids[..], 0, 3, 1) && !sov_bounds_reshare_ok(ids[..], 0, 3, 4);
+  #assert !sov_bounds_reshare_ok(ids[..], 9, 3, 2) && !sov_bounds_reshare_ok(dup[..], 4, 3, 2);
 
   #assert sov_bounds_combine_ok(66, 32) && sov_bounds_combine_ok(99, 32);
   #assert !sov_bounds_combine_ok(33, 32) && !sov_bounds_combine_ok(65, 32) && !sov_bounds_combine_ok(67, 32);

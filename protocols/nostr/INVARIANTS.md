@@ -100,23 +100,30 @@ Check: JSON Schema validation across `protocols/nostr/nips/openagents/schemas/*.
 `runtime/cloud/rsi-loop-policy.coax` (`#authority`, 0 surviving mutants), and
 the `@coax/nostr/{sov,opt,eval,pol,auto}` `#authority` suites in `OpenAgentsInc/coax`.
 
-## FROSTR threshold custody, relay-encrypted state, and paid NIP-90 compute
+## FROSTR threshold custody, relay-encrypted state, Spark leaves, and paid NIP-90 compute
 
 Sovereign agents never materialize a complete private key or persist plaintext
-state on a runner's disk (`#14724`, `#14725`, `#14726`, Epic `#14728`). A
-`t-of-n` BIP-445 FROST keyset (`bfgroup1...`, `bfshare1...`) splits signing and
-decryption across independent shares (`Share 1` stateless runner, `Share 2`
-`#authority` policy/treasury signer, `Share 3` guardian recovery) coordinating
-over NIP-44-encrypted Nostr relay events (`kind: 3188` Bifrost). Share 2
-verifies exact NIP-01 preimages on untweaked Nostr events, enforces
-`sov_core_treasury_reserve_admit` (`sovereign-core.wasm`) and exact UTXO/change
-sighashes before co-signing BIP-341 Taproot (`bc1p...` / `bcrt1p...`) spends,
-and enforces immediate runner revocation plus `Share 3 + Share 2` guardian
-recovery sweeps. NIP-90 compute providers (`kind: 5050` -> `7000` -> `6050`)
-verify both the 64-byte BIP-340 Taproot spend signature and the signed
-`openagents.sovereign-treasury-receipt.v2` before running inference.
+state on a runner's disk (`#14724`, `#14725`, `#14726`, `#14727`, Epic `#14728`).
+A `t-of-n` BIP-445 FROST keyset (`bfgroup1...`, `bfshare1...`) is generated via
+interactive Pedersen DKG (`kind: 38006` + `kind: 3188` `oa:artifact:v1`, zero
+trusted dealer) or deterministic dealing, and splits signing and decryption
+across independent shares (`Share 1` stateless runner, `Share 2` `#authority`
+policy/treasury signer, `Share 3` guardian recovery) coordinating over
+NIP-44-encrypted Nostr relay events (`kind: 3188` Bifrost). Proactive Lagrangian
+resharing (`kind: 38007` + `kind: 3188`) rotates share cohorts without changing
+the agent's `npub` or `bc1p...` Taproot address while invalidating old shares.
+Share 2 verifies exact NIP-01 preimages on untweaked Nostr events, enforces
+`sov_core_treasury_reserve_admit` (`sovereign-core.wasm` / `liboa_sovereign_core.a`)
+and exact UTXO/change sighashes before co-signing BIP-341 Taproot (`bc1p...` /
+`bcrt1p...`) spends or `NIP-VAULT` (`kind: 38005`) 2-of-3 FROST Spark leaf
+transfers + decremented-timelock refund branches, and enforces immediate runner
+revocation plus `Share 3 + Share 2` guardian recovery sweeps. NIP-90 compute
+providers (`kind: 5050` -> `7000` -> `6050`) verify both the 64-byte BIP-340
+Taproot spend signature and the signed `openagents.sovereign-treasury-receipt.v2`
+before running inference.
 
-Check: `runtime/agent/sovereign-bounds.coax` (`#authority`, 56/56 mutants
-killed), `runtime/agent/sovereign-core.coax` (`sovereign-core.wasm`),
-`packages/agent/tests/sovereign-agent-e2e.test.ts`, and
+Check: `runtime/agent/sovereign-bounds.coax` (`#authority`, 86/86 mutants
+killed), `runtime/agent/sovereign-core.coax` (`sovereign-core.wasm` +
+`sovereign-core-parity`), `packages/agent/tests/sovereign-agent-e2e.test.ts`,
+`packages/agent/tests/sovereign-dkg-reshare-spark.test.ts`, and
 `./scripts/oa-sovereign.sh run-mvp-e2e`.

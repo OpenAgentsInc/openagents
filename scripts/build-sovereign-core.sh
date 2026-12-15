@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Build unified #authority Coax Sovereign Agent core (runtime/agent/sovereign-core.coax)
-# into packages/agent/generated/sovereign-core.wasm (wasm32 reactor module).
+# into BOTH:
+#   1. packages/agent/generated/sovereign-core.wasm  (wasm32 reactor module)
+#   2. packages/agent/build/liboa_sovereign_core.a + sovereign-core.h (native C11)
+#   3. packages/agent/build/sovereign-core-parity    (native C11 parity oracle)
+# Usage: scripts/build-sovereign-core.sh [--skip-native]
 set -euo pipefail
 
 repo="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,6 +23,7 @@ fi
 build_dir="$repo/packages/agent/build"
 gen_dir="$repo/packages/agent/generated"
 face="$repo/packages/agent/native/sovereign-core-wasm-face.c"
+parity_src="$repo/packages/agent/native/sovereign-core-parity.c"
 
 mkdir -p "$build_dir" "$gen_dir"
 
@@ -47,6 +52,7 @@ fi
 "$wasm_clang" "${wasm_flags[@]}" -c "$face" -o "$build_dir/sovereign-core-wasm-face.wasm.o"
 "$wasm_clang" "${wasm_flags[@]}" \
   -mexec-model=reactor \
+  -Wl,-z,stack-size=1048576 \
   -Wl,--no-entry \
   -Wl,--strip-debug \
   "$build_dir/sovereign-core.wasm.o" \
@@ -55,3 +61,11 @@ fi
 
 wasm_bytes="$(wc -c < "$gen_dir/sovereign-core.wasm" | tr -d ' ')"
 echo "sovereign-core: built $gen_dir/sovereign-core.wasm ($wasm_bytes bytes)"
+
+if [[ "${1:-}" != "--skip-native" ]]; then
+  host_cc="${CC:-cc}"
+  "$host_cc" -O2 -std=c11 -Wno-unused-function -Wno-unused-parameter -I"$build_dir" -c "$build_dir/sovereign-core.c" -o "$build_dir/sovereign-core.native.o"
+  ar rcs "$build_dir/liboa_sovereign_core.a" "$build_dir/sovereign-core.native.o"
+  "$host_cc" -O2 -std=c11 -I"$build_dir" "$parity_src" "$build_dir/liboa_sovereign_core.a" -lm -o "$build_dir/sovereign-core-parity"
+  echo "sovereign-core: built $build_dir/liboa_sovereign_core.a + sovereign-core-parity"
+fi

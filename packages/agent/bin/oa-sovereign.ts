@@ -10,12 +10,15 @@ import {
   deploySovereignAgent,
   guardianRevokeRunnerAndSweep,
   makeOpenAiCompatibleBackend,
+  mintRelaySparkVaultRootLeaf,
   Nip90ComputeDvm,
   NostrRelayClient,
   PolicyTreasurySigner,
+  rotateSovereignAgentKeyShares,
   runStatelessSovereignTick,
   SovereignCoreEngine,
   startEmbeddedNostrRelay,
+  transferSparkLeafStateless,
   type SovereignBitcoinNetwork
 } from "../src/sovereign/index.ts"
 
@@ -174,6 +177,7 @@ async function main(): Promise<void> {
       goals: [goal],
       network,
       initialBalanceSats,
+      usePedersenDkg: argv.includes("--dkg"),
       policy: {
         allowanceSats,
         perOperationCapSats,
@@ -311,7 +315,16 @@ async function main(): Promise<void> {
         relayUrl = `ws://127.0.0.1:${relayPort}`
         relayChild = spawn(
           nativeRelayBin,
-          ["--listen", "127.0.0.1", "--port", String(relayPort), "--url", relayUrl],
+          [
+            "--listen",
+            "127.0.0.1",
+            "--port",
+            String(relayPort),
+            "--url",
+            relayUrl,
+            "--rate",
+            "5000,5000,5000"
+          ],
           { stdio: ["ignore", "pipe", "pipe"] }
         )
         await waitForWsReady(relayUrl, core, 10_000)
@@ -359,6 +372,7 @@ async function main(): Promise<void> {
       dvm.start()
 
       const nowSec = Math.floor(Date.now() / 1000)
+      const usePedersenDkg = !argv.includes("--trusted-dealer")
       const deployed = await deploySovereignAgent({
         relayUrl,
         name: "Sovereign-Genesis-01",
@@ -368,6 +382,7 @@ async function main(): Promise<void> {
         ],
         network: "mainnet",
         initialBalanceSats: 10_000,
+        usePedersenDkg,
         policy: {
           allowanceSats: 5_000,
           perOperationCapSats: 600,
@@ -395,10 +410,45 @@ async function main(): Promise<void> {
       }
       const tick1 = JSON.parse(tick1Proc.stdout)
 
-      // Cold Stateless Process #2 (fresh process resuming encrypted state from relay!)
-      const tick2Proc = await runSubprocessStatelessTick({
+      // Native FROST Spark Leaf Vault (#14727): mint relay NIP-VAULT root leaf + stateless off-chain transfer
+      await mintRelaySparkVaultRootLeaf({
+        relayUrl,
+        runnerShareCredential: deployed.bundle.runnerShareCredential,
+        core
+      })
+      const recipientSparkAddr = core.dealThresholdKeyset({
+        threshold: 2,
+        totalSigners: 2,
+        network: "mainnet"
+      }).taprootAddress
+      const sparkTransfer = await transferSparkLeafStateless({
+        relayUrl,
+        runnerShareCredential: deployed.bundle.runnerShareCredential,
+        recipientAddress: recipientSparkAddr,
+        amountSats: 300,
+        feeSats: 0,
+        reason: "spark_offchain_settlement",
+        core
+      })
+
+      // Proactive Share Resharing (#14727): Share 2 + Share 3 issue fresh shares, invalidating old Share 1
+      const rotated = await rotateSovereignAgentKeyShares({
+        relayUrl,
+        policySigner,
+        coSignerShareCredential: deployed.bundle.guardianShareCredential,
+        core
+      })
+      policyRelay = policySigner.currentRelay
+
+      const oldShareAfterReshareProc = await runSubprocessStatelessTick({
         relayUrl,
         runnerShare: deployed.bundle.runnerShareCredential
+      })
+
+      // Cold Stateless Process #2 using reshared Share 1' (resumes encrypted state seamlessly!)
+      const tick2Proc = await runSubprocessStatelessTick({
+        relayUrl,
+        runnerShare: rotated.runnerShareCredential
       })
       if (tick2Proc.exitCode !== 0 || tick2Proc.filesWritten !== 0) {
         throw new Error(
@@ -407,7 +457,7 @@ async function main(): Promise<void> {
       }
       const tick2 = JSON.parse(tick2Proc.stdout)
 
-      // Guardian revokes Share 1 and sweeps remaining Bitcoin with Share 3 + Share 2
+      // Guardian revokes reshared Share 1' and sweeps remaining Bitcoin with Share 3' + Share 2'
       const guardianAddr = core.dealThresholdKeyset({
         threshold: 2,
         totalSigners: 2,
@@ -416,16 +466,16 @@ async function main(): Promise<void> {
       const sweep = await guardianRevokeRunnerAndSweep({
         relayUrl,
         policySigner,
-        guardianShareCredential: deployed.bundle.guardianShareCredential,
+        guardianShareCredential: rotated.guardianShareCredential,
         sweepToAddress: guardianAddr,
         feeSats: 10,
         core
       })
 
-      // Revoked Runner Share 1 can no longer decrypt state or run a tick!
+      // Revoked Runner Share 1' can no longer decrypt state or run a tick!
       const revokedProc = await runSubprocessStatelessTick({
         relayUrl,
-        runnerShare: deployed.bundle.runnerShareCredential
+        runnerShare: rotated.runnerShareCredential
       })
 
       console.log(
@@ -435,6 +485,7 @@ async function main(): Promise<void> {
             relayKind,
             relayUrl,
             llmModel: modelId,
+            keyGenerationMode: deployed.bundle.keyGenerationMode,
             agent: {
               npub: deployed.bundle.npub,
               agentPubkeyHex: deployed.bundle.agentPubkeyHex,
@@ -451,7 +502,20 @@ async function main(): Promise<void> {
               publishedNoteEventId: tick1.publishedNoteEventId,
               trajectoryEventId: tick1.trajectoryEventId
             },
-            tick2: {
+            sparkVaultTransfer: {
+              transferId: sparkTransfer.transferPackage.transferId,
+              amountSats: sparkTransfer.transferPackage.amountSats,
+              changeLeafValueSats: sparkTransfer.transferPackage.changeLeaf?.valueSats ?? 0,
+              vaultRevision: sparkTransfer.updatedVaultState.revision,
+              updatedVaultEventId: sparkTransfer.updatedVaultEventId
+            },
+            proactiveReshare: {
+              preservedAgentPubkey: rotated.agentPubkeyHex === deployed.bundle.agentPubkeyHex,
+              preservedTaprootAddress: rotated.taprootAddress === deployed.bundle.taprootAddress,
+              oldRunnerBlockedAfterReshare: oldShareAfterReshareProc.exitCode !== 0,
+              updatedProfileEventId: rotated.updatedProfileEventId
+            },
+            tick2AfterReshare: {
               tickNumber: tick2.tickNumber,
               spentSats: tick2.spentSats,
               feeSats: tick2.feeSats,

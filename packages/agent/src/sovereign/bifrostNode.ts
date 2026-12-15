@@ -18,7 +18,7 @@ import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 export const BIFROST_TRANSPORT_KIND = 3188
 
 export interface BifrostSignContext {
-  readonly kind: "nostr_event" | "taproot_spend" | "guardian_sweep"
+  readonly kind: "nostr_event" | "taproot_spend" | "guardian_sweep" | "spark_refund_branch"
   /** Optional unsigned Nostr event being signed (so Share 2 verifies exact event ID preimage). */
   readonly unsignedEvent?: UnsignedNostrEvent
   /** Required when kind === "taproot_spend": treasury spend authorization metadata. */
@@ -36,6 +36,14 @@ export interface BifrostSignContext {
     readonly toAddress: string
     readonly amountSats: number
     readonly feeSats: number
+  }
+  /** Required when kind === "spark_refund_branch": decremented-timelock Spark refund branch leaf. */
+  readonly sparkRefundRequest?: {
+    readonly transferId: string
+    readonly sourceLeafId: string
+    readonly recipient: string
+    readonly amountSats: number
+    readonly nextTimelockBlocks: number
   }
 }
 
@@ -85,6 +93,12 @@ export type BifrostWireMessage =
       readonly treasuryReceiptJson?: string
     }
   | {
+      readonly type: "/sign/result"
+      readonly sessionId: string
+      readonly fromIndex: number
+      readonly sig64Hex: string
+    }
+  | {
       readonly type: "/sign/error"
       readonly sessionId: string
       readonly fromIndex: number
@@ -104,6 +118,12 @@ export type BifrostWireMessage =
       readonly sessionId: string
       readonly fromIndex: number
       readonly partial33Hex: string
+    }
+  | {
+      readonly type: "/ecdh/result"
+      readonly sessionId: string
+      readonly fromIndex: number
+      readonly ok: true
     }
   | {
       readonly type: "/ecdh/error"
@@ -162,6 +182,7 @@ interface RetainedNonce {
 }
 
 export interface ThresholdSignOutcome {
+  readonly sessionId: string
   readonly sig64Hex: string
   readonly treasuryReceiptsJson: ReadonlyArray<string>
 }
@@ -182,6 +203,8 @@ export class BifrostNode {
   private sub: NostrSubscriptionHandle | null = null
   private readonly seenEventIds = new Set<string>()
   private readonly pendingNonces = new Map<string, RetainedNonce>()
+  private readonly completedSignResults = new Map<string, string>()
+  private readonly completedEcdhSessions = new Set<string>()
   private readonly sessionWaiters = new Map<
     string,
     (msg: BifrostWireMessage, senderIndex: number) => void
@@ -328,9 +351,27 @@ export class BifrostNode {
       return
     }
 
+    if (msg.type === "/sign/result") {
+      this.completedSignResults.set(msg.sessionId, msg.sig64Hex)
+      return
+    }
+
+    if (msg.type === "/ecdh/result") {
+      this.completedEcdhSessions.add(msg.sessionId)
+      return
+    }
+
     if (msg.type === "/ecdh/req") {
       await this.handleEcdhReq(sender.index, msg)
     }
+  }
+
+  getReceivedSignResult(sessionId: string): string | undefined {
+    return this.completedSignResults.get(sessionId)
+  }
+
+  hasReceivedEcdhResult(sessionId: string): boolean {
+    return this.completedEcdhSessions.has(sessionId)
   }
 
   private async handleCommitReq(
@@ -622,6 +663,7 @@ export class BifrostNode {
     readonly peerIndices: ReadonlyArray<number>
     readonly taprootTweaked: boolean
     readonly context?: BifrostSignContext
+    readonly broadcastResult?: boolean
     readonly timeoutMs?: number
   }): Promise<ThresholdSignOutcome> {
     const timeoutMs = opts.timeoutMs ?? 8_000
@@ -737,7 +779,18 @@ export class BifrostNode {
       msg32Hex: opts.msg32Hex
     })
 
-    return { sig64Hex, treasuryReceiptsJson }
+    if (opts.broadcastResult) {
+      for (const peerIdx of opts.peerIndices) {
+        await this.sendToPeer(peerIdx, {
+          type: "/sign/result",
+          sessionId: commitSessionId,
+          fromIndex: this.share.index,
+          sig64Hex
+        })
+      }
+    }
+
+    return { sessionId: commitSessionId, sig64Hex, treasuryReceiptsJson }
   }
 
   async thresholdSignNostrEvent(
@@ -782,6 +835,7 @@ export class BifrostNode {
     readonly peerPubkeyX32Hex: string
     readonly peerIndices: ReadonlyArray<number>
     readonly purpose: string
+    readonly broadcastResult?: boolean
     readonly timeoutMs?: number
   }): Promise<string> {
     const timeoutMs = opts.timeoutMs ?? 8_000
@@ -825,7 +879,18 @@ export class BifrostNode {
       partialsById.set(peerIdx, res.partial33Hex)
     }
     const orderedPartials = signerIds.map((id) => partialsById.get(id)!)
-    return this.core.ecdhCombineConversationKey(orderedPartials)
+    const convKey = this.core.ecdhCombineConversationKey(orderedPartials)
+    if (opts.broadcastResult) {
+      for (const peerIdx of opts.peerIndices) {
+        await this.sendToPeer(peerIdx, {
+          type: "/ecdh/result",
+          sessionId,
+          fromIndex: this.share.index,
+          ok: true
+        })
+      }
+    }
+    return convKey
   }
 
   async thresholdEncryptNip44(opts: {

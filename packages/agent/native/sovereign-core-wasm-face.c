@@ -1,10 +1,5 @@
-/* Zero-allocation wasm32 trampoline face for runtime/agent/sovereign-core.coax (#14724, #14725, #14726).
- *
- * Exposes static linear-memory scratch buffers + flat scalar/offset exports so
- * Node.js / Effect v4 services invoke Coax #authority FROSTR (2-of-3 BIP-445 FROST
- * signing, BIP-341 Taproot key-path signing, threshold ECDH + NIP-44 v2 state
- * encryption/decryption) and NIP-SOV 4-tripwire treasury admission synchronously
- * via WebAssembly.Instance with zero heap allocation.
+/* Zero-allocation wasm32 trampoline face for runtime/agent/sovereign-core.coax
+ * (#14724, #14725, #14726, #14727).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -87,6 +82,162 @@ int32_t oa_sov_deal(
   coax_v_u8 secs = { .data = g_scratch + secshares_off, .count = 32 * n };
   coax_v_u8 pubs = { .data = g_scratch + pubshares_off, .count = 33 * n };
   return (int32_t)sov_core_deal(sec, n, t, net, tpk, tap, addr, secs, pubs);
+}
+
+OA_EXPORT("oa_sov_dkg_round1")
+int32_t oa_sov_dkg_round1(
+    int32_t seed32_off,
+    int32_t index,
+    int32_t n,
+    int32_t t,
+    int32_t ctx_off,
+    int32_t ctx_len,
+    int32_t commit_off,
+    int32_t pop64_off,
+    int32_t shares_off) {
+  if (n < 2 || n > OA_SOV_IDS_CAP || t < 2 || t > n) return -1;
+  if (!check_span(seed32_off, 32) || !check_span(ctx_off, ctx_len) ||
+      !check_span(commit_off, 33 * t) || !check_span(pop64_off, 64) ||
+      !check_span(shares_off, 32 * n)) {
+    return -1;
+  }
+  coax_v_u8 seed = { .data = g_scratch + seed32_off, .count = 32 };
+  coax_v_u8 ctx = { .data = g_scratch + ctx_off, .count = ctx_len };
+  coax_v_u8 com = { .data = g_scratch + commit_off, .count = 33 * t };
+  coax_v_u8 pop = { .data = g_scratch + pop64_off, .count = 64 };
+  coax_v_u8 sh = { .data = g_scratch + shares_off, .count = 32 * n };
+  return (int32_t)sov_core_dkg_round1(seed, index, n, t, ctx, com, pop, sh);
+}
+
+OA_EXPORT("oa_sov_dkg_check")
+int32_t oa_sov_dkg_check(
+    int32_t commit_off,
+    int32_t t,
+    int32_t pop64_off,
+    int32_t ctx_off,
+    int32_t ctx_len,
+    int32_t sender_index,
+    int32_t share32_off,
+    int32_t receiver_index) {
+  if (t < 2 || t > OA_SOV_IDS_CAP) return -1;
+  if (!check_span(commit_off, 33 * t) || !check_span(pop64_off, 64) ||
+      !check_span(ctx_off, ctx_len) || !check_span(share32_off, 32)) {
+    return -1;
+  }
+  coax_v_u8 com = { .data = g_scratch + commit_off, .count = 33 * t };
+  coax_v_u8 pop = { .data = g_scratch + pop64_off, .count = 64 };
+  coax_v_u8 ctx = { .data = g_scratch + ctx_off, .count = ctx_len };
+  coax_v_u8 sh = { .data = g_scratch + share32_off, .count = 32 };
+  return (int32_t)sov_core_dkg_check(com, pop, ctx, sender_index, sh, receiver_index);
+}
+
+OA_EXPORT("oa_sov_dkg_finish")
+int32_t oa_sov_dkg_finish(
+    int32_t recv_shares_off,
+    int32_t all_commits_off,
+    int32_t n,
+    int32_t t,
+    int32_t net,
+    int32_t secshare32_off,
+    int32_t tpk33_off,
+    int32_t tap32_off,
+    int32_t addr_off,
+    int32_t addr_cap,
+    int32_t pubshares_off) {
+  if (n < 2 || n > OA_SOV_IDS_CAP || t < 2 || t > n) return -1;
+  if (!check_span(recv_shares_off, 32 * n) ||
+      !check_span(all_commits_off, 33 * t * n) ||
+      !check_span(secshare32_off, 32) || !check_span(tpk33_off, 33) ||
+      !check_span(tap32_off, 32) || !check_span(addr_off, addr_cap) ||
+      !check_span(pubshares_off, 33 * n)) {
+    return -1;
+  }
+  coax_v_u8 rcv = { .data = g_scratch + recv_shares_off, .count = 32 * n };
+  coax_v_u8 coms = { .data = g_scratch + all_commits_off, .count = 33 * t * n };
+  coax_v_u8 ss = { .data = g_scratch + secshare32_off, .count = 32 };
+  coax_v_u8 tpk = { .data = g_scratch + tpk33_off, .count = 33 };
+  coax_v_u8 tap = { .data = g_scratch + tap32_off, .count = 32 };
+  coax_v_u8 addr = { .data = g_scratch + addr_off, .count = addr_cap };
+  coax_v_u8 pubs = { .data = g_scratch + pubshares_off, .count = 33 * n };
+  return (int32_t)sov_core_dkg_finish(rcv, coms, n, t, net, ss, tpk, tap, addr, pubs);
+}
+
+OA_EXPORT("oa_sov_reshare_deal")
+int32_t oa_sov_reshare_deal(
+    int32_t old_secshare32_off,
+    int32_t rand32_off,
+    int32_t signer_id,
+    int32_t u,
+    int32_t new_n,
+    int32_t new_t,
+    int32_t commit_off,
+    int32_t subshares_off) {
+  if (u < 2 || u > OA_SOV_IDS_CAP || new_n < 2 || new_n > OA_SOV_IDS_CAP || new_t < 2 || new_t > new_n) {
+    return -1;
+  }
+  if (!check_span(old_secshare32_off, 32) || !check_span(rand32_off, 32) ||
+      !check_span(commit_off, 33 * new_t) || !check_span(subshares_off, 32 * new_n)) {
+    return -1;
+  }
+  coax_v_u8 oss = { .data = g_scratch + old_secshare32_off, .count = 32 };
+  coax_v_u8 rnd = { .data = g_scratch + rand32_off, .count = 32 };
+  coax_v_s64 old_ids = { .data = g_ids, .count = u };
+  coax_v_u8 com = { .data = g_scratch + commit_off, .count = 33 * new_t };
+  coax_v_u8 subs = { .data = g_scratch + subshares_off, .count = 32 * new_n };
+  return (int32_t)sov_core_reshare_deal(oss, rnd, signer_id, old_ids, new_n, new_t, com, subs);
+}
+
+OA_EXPORT("oa_sov_reshare_check")
+int32_t oa_sov_reshare_check(
+    int32_t commit_off,
+    int32_t old_pubshare33_off,
+    int32_t sender_old_id,
+    int32_t u,
+    int32_t subshare32_off,
+    int32_t receiver_index,
+    int32_t new_n,
+    int32_t new_t) {
+  if (u < 2 || u > OA_SOV_IDS_CAP || new_n < 2 || new_n > OA_SOV_IDS_CAP || new_t < 2 || new_t > new_n) {
+    return -1;
+  }
+  if (!check_span(commit_off, 33 * new_t) || !check_span(old_pubshare33_off, 33) ||
+      !check_span(subshare32_off, 32)) {
+    return -1;
+  }
+  coax_v_u8 com = { .data = g_scratch + commit_off, .count = 33 * new_t };
+  coax_v_u8 ops = { .data = g_scratch + old_pubshare33_off, .count = 33 };
+  coax_v_s64 old_ids = { .data = g_ids, .count = u };
+  coax_v_u8 sub = { .data = g_scratch + subshare32_off, .count = 32 };
+  return (int32_t)sov_core_reshare_check(
+      com, ops, sender_old_id, old_ids, sub, receiver_index, new_n, new_t);
+}
+
+OA_EXPORT("oa_sov_reshare_finish")
+int32_t oa_sov_reshare_finish(
+    int32_t recv_subshares_off,
+    int32_t all_commits_off,
+    int32_t u,
+    int32_t new_n,
+    int32_t new_t,
+    int32_t expected_tpk33_off,
+    int32_t new_secshare32_off,
+    int32_t new_pubshares_off) {
+  if (u < 2 || u > OA_SOV_IDS_CAP || new_n < 2 || new_n > OA_SOV_IDS_CAP || new_t < 2 || new_t > new_n) {
+    return -1;
+  }
+  if (!check_span(recv_subshares_off, 32 * u) ||
+      !check_span(all_commits_off, 33 * new_t * u) ||
+      !check_span(expected_tpk33_off, 33) ||
+      !check_span(new_secshare32_off, 32) ||
+      !check_span(new_pubshares_off, 33 * new_n)) {
+    return -1;
+  }
+  coax_v_u8 rcv = { .data = g_scratch + recv_subshares_off, .count = 32 * u };
+  coax_v_u8 coms = { .data = g_scratch + all_commits_off, .count = 33 * new_t * u };
+  coax_v_u8 tpk = { .data = g_scratch + expected_tpk33_off, .count = 33 };
+  coax_v_u8 nss = { .data = g_scratch + new_secshare32_off, .count = 32 };
+  coax_v_u8 npubs = { .data = g_scratch + new_pubshares_off, .count = 33 * new_n };
+  return (int32_t)sov_core_reshare_finish(rcv, coms, u, new_n, new_t, tpk, nss, npubs);
 }
 
 OA_EXPORT("oa_sov_nonce_gen")
@@ -305,6 +456,34 @@ int32_t oa_sov_schnorr_sign_oneshot(
   coax_v_u8 pub = { .data = g_scratch + pub32_off, .count = 32 };
   coax_v_u8 sig = { .data = g_scratch + sig64_off, .count = 64 };
   return (int32_t)sov_core_schnorr_sign_oneshot(sec, aux, msg, pub, sig);
+}
+
+OA_EXPORT("oa_sov_nostr_event_sign")
+int32_t oa_sov_nostr_event_sign(
+    int32_t secret32_off,
+    int32_t aux32_off,
+    int64_t created_at,
+    int32_t kind,
+    int32_t tags_off,
+    int32_t tags_len,
+    int32_t content_off,
+    int32_t content_len,
+    int32_t scratch_off,
+    int32_t scratch_len,
+    int32_t out_off,
+    int32_t out_len) {
+  if (!check_span(secret32_off, 32) || !check_span(aux32_off, 32) ||
+      !check_span(tags_off, tags_len) || !check_span(content_off, content_len) ||
+      !check_span(scratch_off, scratch_len) || !check_span(out_off, out_len)) {
+    return -1;
+  }
+  coax_v_u8 sec = { .data = g_scratch + secret32_off, .count = 32 };
+  coax_v_u8 aux = { .data = g_scratch + aux32_off, .count = 32 };
+  coax_string tags = { .data = (const char *)(g_scratch + tags_off), .count = tags_len };
+  coax_string content = { .data = (const char *)(g_scratch + content_off), .count = content_len };
+  coax_v_u8 scr = { .data = g_scratch + scratch_off, .count = scratch_len };
+  coax_v_u8 out = { .data = g_scratch + out_off, .count = out_len };
+  return (int32_t)sov_core_nostr_event_sign(sec, aux, created_at, kind, tags, content, scr, out);
 }
 
 OA_EXPORT("oa_sov_schnorr_verify")

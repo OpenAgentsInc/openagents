@@ -34,6 +34,10 @@ import {
   SovereignCoreEngine,
   type SovereignBitcoinNetwork
 } from "./sovereignCoreWasm.ts"
+import {
+  runRelayPedersenDkgCeremony,
+  runRelayProactiveReshare
+} from "./relayDkgAndReshare.ts"
 
 export interface SovereignAgentProfilePayload {
   readonly schema: "openagents.sovereign-profile.v2"
@@ -67,6 +71,7 @@ export interface SovereignAgentStatePayload {
 }
 
 export interface DeployedSovereignAgentBundle {
+  readonly keyGenerationMode: "pedersen_dkg" | "trusted_dealer"
   readonly agentPubkeyHex: string
   readonly npub: string
   readonly taprootPubkeyHex: string
@@ -126,6 +131,7 @@ export async function deploySovereignAgent(opts: {
   readonly initialBalanceSats: number
   readonly heartbeatSeconds?: number
   readonly policy: SovereignTreasuryPolicyConfig
+  readonly usePedersenDkg?: boolean
   readonly core?: SovereignCoreEngine
 }): Promise<{
   readonly bundle: DeployedSovereignAgentBundle
@@ -133,11 +139,20 @@ export async function deploySovereignAgent(opts: {
   readonly policyRelay: NostrRelayClient
 }> {
   const core = opts.core ?? SovereignCoreEngine.loadSync()
-  const keyset = core.dealThresholdKeyset({
-    threshold: 2,
-    totalSigners: 3,
-    network: opts.network
-  })
+  const keyGenerationMode = opts.usePedersenDkg ? "pedersen_dkg" : "trusted_dealer"
+  const keyset = opts.usePedersenDkg
+    ? await runRelayPedersenDkgCeremony({
+        relayUrl: opts.relayUrl,
+        threshold: 2,
+        totalSigners: 3,
+        network: opts.network,
+        core
+      })
+    : core.dealThresholdKeyset({
+        threshold: 2,
+        totalSigners: 3,
+        network: opts.network
+      })
 
   const runnerShareCredential = keyset.shareCredentials[0]!
   const policyShareCredential = keyset.shareCredentials[1]!
@@ -262,6 +277,7 @@ export async function deploySovereignAgent(opts: {
 
     return {
       bundle: {
+        keyGenerationMode,
         agentPubkeyHex: keyset.agentPubkeyHex,
         npub: keyset.npub,
         taprootPubkeyHex: keyset.taprootPubkeyHex,
@@ -739,5 +755,104 @@ export async function guardianRevokeRunnerAndSweep(opts: {
   } finally {
     guardianNode.stop()
     guardianRelay.close()
+  }
+}
+
+/**
+ * Proactively reshares an existing Sovereign Agent's 2-of-3 FROSTR keyset over the Nostr relay
+ * (`#14727`) using any threshold quorum (e.g. Share 2 Policy + Share 3 Guardian), rotates the live
+ * `PolicyTreasurySigner`, and publishes the updated `kind: 38000` `bfgroup1...` profile while
+ * preserving the exact `npub` and `bc1p...` Taproot address.
+ */
+export async function rotateSovereignAgentKeyShares(opts: {
+  readonly relayUrl: string
+  readonly policySigner: PolicyTreasurySigner
+  readonly coSignerShareCredential: string
+  readonly core?: SovereignCoreEngine
+}): Promise<{
+  readonly agentPubkeyHex: string
+  readonly taprootAddress: string
+  readonly newGroupCredential: string
+  readonly runnerShareCredential: string
+  readonly policyShareCredential: string
+  readonly guardianShareCredential: string
+  readonly updatedProfileEventId: string
+}> {
+  const core = opts.core ?? SovereignCoreEngine.loadSync()
+  const reshared = await runRelayProactiveReshare({
+    relayUrl: opts.relayUrl,
+    oldGroup: opts.policySigner.group,
+    participatingOldShares: [opts.policySigner.share, opts.coSignerShareCredential],
+    newThreshold: opts.policySigner.group.threshold,
+    newTotalSigners: opts.policySigner.group.totalSigners,
+    core
+  })
+
+  await opts.policySigner.rotateCredentials({
+    relayUrl: opts.relayUrl,
+    newGroup: reshared.newGroup,
+    newPolicyShare: reshared.newShares[1]!
+  })
+
+  const runnerRelay = await NostrRelayClient.connect(opts.relayUrl, core, {
+    authSecretHex: reshared.newShares[0]!.transportSecretHex
+  })
+  const runnerNode = new BifrostNode({
+    core,
+    relay: runnerRelay,
+    group: reshared.newGroup,
+    share: reshared.newShares[0]!
+  })
+  runnerNode.start()
+
+  try {
+    const prevProfiles = await runnerRelay.queryEvents([
+      { authors: [reshared.newGroup.agentPubkeyHex], kinds: [SOV_KIND_PROFILE] }
+    ])
+    const prevProfEv = newestReplaceable(prevProfiles)
+    if (!prevProfEv) {
+      throw new Error("Missing prior Sovereign Agent profile on relay during reshare")
+    }
+    const prevPayload = JSON.parse(prevProfEv.content) as SovereignAgentProfilePayload
+    const nextCreatedAt = Math.max(Math.floor(Date.now() / 1000), prevProfEv.created_at + 1)
+    const nextPayload: SovereignAgentProfilePayload = {
+      ...prevPayload,
+      groupCredential: reshared.newGroupCredential
+    }
+    const nextProfEv = await runnerNode.thresholdSignNostrEvent(
+      {
+        created_at: nextCreatedAt,
+        kind: SOV_KIND_PROFILE,
+        tags: [
+          ["d", "profile"],
+          [
+            "threshold",
+            String(reshared.newGroup.threshold),
+            String(reshared.newGroup.totalSigners)
+          ],
+          ["taproot", prevPayload.taprootAddress],
+          ["signer", reshared.newGroup.members[1]!.transportPubkeyHex, "policy_treasury"],
+          ["signer", reshared.newGroup.members[2]!.transportPubkeyHex, "guardian"]
+        ],
+        content: JSON.stringify(nextPayload)
+      },
+      [1]
+    )
+    const pub = await runnerRelay.publishEvent(nextProfEv)
+    if (!pub.accepted) {
+      throw new Error(`Relay rejected reshared profile update: ${pub.message}`)
+    }
+    return {
+      agentPubkeyHex: reshared.newGroup.agentPubkeyHex,
+      taprootAddress: prevPayload.taprootAddress,
+      newGroupCredential: reshared.newGroupCredential,
+      runnerShareCredential: reshared.newShareCredentials[0]!,
+      policyShareCredential: reshared.newShareCredentials[1]!,
+      guardianShareCredential: reshared.newShareCredentials[2]!,
+      updatedProfileEventId: nextProfEv.id
+    }
+  } finally {
+    runnerNode.stop()
+    runnerRelay.close()
   }
 }

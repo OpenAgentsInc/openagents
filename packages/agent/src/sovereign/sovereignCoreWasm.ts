@@ -38,6 +38,84 @@ interface RawSovereignWasmExports extends WebAssembly.Exports {
     secsharesOff: number,
     pubsharesOff: number
   ) => number
+  readonly oa_sov_dkg_round1: (
+    seed32Off: number,
+    index: number,
+    n: number,
+    t: number,
+    ctxOff: number,
+    ctxLen: number,
+    commitOff: number,
+    pop64Off: number,
+    sharesOff: number
+  ) => number
+  readonly oa_sov_dkg_check: (
+    commitOff: number,
+    t: number,
+    pop64Off: number,
+    ctxOff: number,
+    ctxLen: number,
+    senderIndex: number,
+    share32Off: number,
+    receiverIndex: number
+  ) => number
+  readonly oa_sov_dkg_finish: (
+    recvSharesOff: number,
+    allCommitsOff: number,
+    n: number,
+    t: number,
+    net: number,
+    secshare32Off: number,
+    tpk33Off: number,
+    tap32Off: number,
+    addrOff: number,
+    addrCap: number,
+    pubsharesOff: number
+  ) => number
+  readonly oa_sov_reshare_deal: (
+    oldSecshare32Off: number,
+    rand32Off: number,
+    signerId: number,
+    u: number,
+    newN: number,
+    newT: number,
+    commitOff: number,
+    subsharesOff: number
+  ) => number
+  readonly oa_sov_reshare_check: (
+    commitOff: number,
+    oldPubshare33Off: number,
+    senderOldId: number,
+    u: number,
+    subshare32Off: number,
+    receiverIndex: number,
+    newN: number,
+    newT: number
+  ) => number
+  readonly oa_sov_reshare_finish: (
+    recvSubsharesOff: number,
+    allCommitsOff: number,
+    u: number,
+    newN: number,
+    newT: number,
+    expectedTpk33Off: number,
+    newSecshare32Off: number,
+    newPubsharesOff: number
+  ) => number
+  readonly oa_sov_nostr_event_sign: (
+    secret32Off: number,
+    aux32Off: number,
+    createdAt: bigint,
+    kind: number,
+    tagsOff: number,
+    tagsLen: number,
+    contentOff: number,
+    contentLen: number,
+    scratchOff: number,
+    scratchLen: number,
+    outOff: number,
+    outLen: number
+  ) => number
   readonly oa_sov_nonce_gen: (
     randOff: number,
     secshareOff: number,
@@ -240,7 +318,7 @@ export class SovereignCoreEngine {
       }
     })
     const engine = new SovereignCoreEngine(inst.exports as RawSovereignWasmExports)
-    if (engine.version() !== 1) {
+    if (engine.version() !== 2) {
       throw new Error(`Unexpected sovereign-core.wasm version ${engine.version()}`)
     }
     if (wasmPath === defaultWasmPath()) {
@@ -694,8 +772,46 @@ export class SovereignCoreEngine {
 
   signNostrEventSingleKey(
     secret32Hex: string,
-    template: Omit<UnsignedNostrEvent, "pubkey">
+    template: Omit<UnsignedNostrEvent, "pubkey">,
+    aux32Hex?: string
   ): SignedNostrEvent {
+    const aux = aux32Hex ? hexToBytes(aux32Hex) : new Uint8Array(crypto.randomBytes(32))
+    const tagsBytes = new Uint8Array(Buffer.from(JSON.stringify(template.tags), "utf8"))
+    const contentBytes = new Uint8Array(Buffer.from(template.content, "utf8"))
+    if (tagsBytes.length + contentBytes.length < 48_000) {
+      const secOff = 0
+      const auxOff = 32
+      const tagsOff = 64
+      const contentOff = tagsOff + tagsBytes.length
+      const scratchOff = contentOff + contentBytes.length + 16
+      const scratchLen = 98_304
+      const outOff = scratchOff + scratchLen
+      const outLen = this.scratchCap - outOff
+      this.writeScratch(secOff, hexToBytes(secret32Hex))
+      this.writeScratch(auxOff, aux)
+      this.writeScratch(tagsOff, tagsBytes)
+      this.writeScratch(contentOff, contentBytes)
+      const written = this.exports.oa_sov_nostr_event_sign(
+        secOff,
+        auxOff,
+        BigInt(template.created_at),
+        template.kind,
+        tagsOff,
+        tagsBytes.length,
+        contentOff,
+        contentBytes.length,
+        scratchOff,
+        scratchLen,
+        outOff,
+        outLen
+      )
+      if (written > 0) {
+        const jsonStr = Buffer.from(this.readScratch(outOff, written)).toString("utf8")
+        this.zeroScratch(0, outOff + written)
+        return JSON.parse(jsonStr) as SignedNostrEvent
+      }
+      this.zeroScratch(0, scratchOff)
+    }
     const { pubkeyHex } = this.deriveKeypairFromSecret(secret32Hex)
     const unsigned: UnsignedNostrEvent = {
       pubkey: pubkeyHex,
@@ -705,8 +821,325 @@ export class SovereignCoreEngine {
       content: template.content
     }
     const { idHex } = computeNostrEventId(unsigned)
-    const { sig64Hex } = this.signSchnorr(secret32Hex, idHex)
+    const { sig64Hex } = this.signSchnorr(secret32Hex, idHex, bytesToHex(aux))
     return { ...unsigned, id: idHex, sig: sig64Hex }
+  }
+
+  dkgRound1(opts: {
+    readonly index: number
+    readonly totalSigners: number
+    readonly threshold: number
+    readonly contextUtf8: string
+    readonly seed32Hex?: string
+  }): {
+    readonly commitHex: string
+    readonly pop64Hex: string
+    readonly shares32Hex: ReadonlyArray<string>
+  } {
+    const { index, totalSigners, threshold } = opts
+    const seed = opts.seed32Hex
+      ? hexToBytes(opts.seed32Hex)
+      : new Uint8Array(crypto.randomBytes(32))
+    const ctx = new Uint8Array(Buffer.from(opts.contextUtf8, "utf8"))
+    const seedOff = 0
+    const ctxOff = 32
+    const commitOff = ctxOff + ctx.length + 8
+    const commitLen = 33 * threshold
+    const popOff = commitOff + commitLen
+    const sharesOff = popOff + 64
+    const sharesLen = 32 * totalSigners
+    this.writeScratch(seedOff, seed)
+    this.writeScratch(ctxOff, ctx)
+    const rc = this.exports.oa_sov_dkg_round1(
+      seedOff,
+      index,
+      totalSigners,
+      threshold,
+      ctxOff,
+      ctx.length,
+      commitOff,
+      popOff,
+      sharesOff
+    )
+    const commit = this.readScratch(commitOff, commitLen)
+    const pop = this.readScratch(popOff, 64)
+    const sharesBuf = this.readScratch(sharesOff, sharesLen)
+    this.zeroScratch(0, sharesOff + sharesLen)
+    seed.fill(0)
+    if (rc !== 0) {
+      sharesBuf.fill(0)
+      throw new Error(`oa_sov_dkg_round1 failed (${rc})`)
+    }
+    const shares32Hex: Array<string> = []
+    for (let j = 0; j < totalSigners; j++) {
+      shares32Hex.push(bytesToHex(sharesBuf.subarray(32 * j, 32 * (j + 1))))
+    }
+    sharesBuf.fill(0)
+    return {
+      commitHex: bytesToHex(commit),
+      pop64Hex: bytesToHex(pop),
+      shares32Hex
+    }
+  }
+
+  dkgCheck(opts: {
+    readonly commitHex: string
+    readonly threshold: number
+    readonly pop64Hex: string
+    readonly contextUtf8: string
+    readonly senderIndex: number
+    readonly share32Hex: string
+    readonly receiverIndex: number
+  }): boolean {
+    const commit = hexToBytes(opts.commitHex)
+    const pop = hexToBytes(opts.pop64Hex)
+    const ctx = new Uint8Array(Buffer.from(opts.contextUtf8, "utf8"))
+    const sh = hexToBytes(opts.share32Hex)
+    const commitOff = 0
+    const popOff = commit.length
+    const ctxOff = popOff + 64
+    const shOff = ctxOff + ctx.length
+    this.writeScratch(commitOff, commit)
+    this.writeScratch(popOff, pop)
+    this.writeScratch(ctxOff, ctx)
+    this.writeScratch(shOff, sh)
+    const rc = this.exports.oa_sov_dkg_check(
+      commitOff,
+      opts.threshold,
+      popOff,
+      ctxOff,
+      ctx.length,
+      opts.senderIndex,
+      shOff,
+      opts.receiverIndex
+    )
+    this.zeroScratch(0, shOff + 32)
+    return rc === 0
+  }
+
+  dkgFinish(opts: {
+    readonly receivedShares32Hex: ReadonlyArray<string>
+    readonly allCommitsHex: ReadonlyArray<string>
+    readonly totalSigners: number
+    readonly threshold: number
+    readonly network: SovereignBitcoinNetwork
+  }): {
+    readonly secshare32Hex: string
+    readonly threshPk33Hex: string
+    readonly agentPubkeyHex: string
+    readonly npub: string
+    readonly taprootPubkeyHex: string
+    readonly taprootAddress: string
+    readonly pubshares33Hex: ReadonlyArray<string>
+  } {
+    const n = opts.totalSigners
+    const t = opts.threshold
+    let off = 0
+    const recvOff = off
+    for (let i = 0; i < n; i++) {
+      this.writeScratch(off, hexToBytes(opts.receivedShares32Hex[i]!))
+      off += 32
+    }
+    const comsOff = off
+    for (let i = 0; i < n; i++) {
+      const c = hexToBytes(opts.allCommitsHex[i]!)
+      this.writeScratch(off, c)
+      off += c.length
+    }
+    const ssOff = off
+    off += 32
+    const tpkOff = off
+    off += 33
+    const tapOff = off
+    off += 32
+    const addrOff = off
+    const addrCap = 96
+    off += addrCap
+    const pubsOff = off
+    off += 33 * n
+
+    const addrLen = this.exports.oa_sov_dkg_finish(
+      recvOff,
+      comsOff,
+      n,
+      t,
+      NET_TO_SW[opts.network],
+      ssOff,
+      tpkOff,
+      tapOff,
+      addrOff,
+      addrCap,
+      pubsOff
+    )
+    const ss = this.readScratch(ssOff, 32)
+    const tpk = this.readScratch(tpkOff, 33)
+    const tap = this.readScratch(tapOff, 32)
+    const addrBytes = addrLen > 0 ? this.readScratch(addrOff, addrLen) : new Uint8Array(0)
+    const pubs = this.readScratch(pubsOff, 33 * n)
+    this.zeroScratch(0, off)
+    if (addrLen <= 0) {
+      ss.fill(0)
+      throw new Error(`oa_sov_dkg_finish failed (${addrLen})`)
+    }
+    const threshPk33Hex = bytesToHex(tpk)
+    const agentPubkeyHex = bytesToHex(tpk.subarray(1, 33))
+    const pubshares33Hex: Array<string> = []
+    for (let j = 0; j < n; j++) {
+      pubshares33Hex.push(bytesToHex(pubs.subarray(33 * j, 33 * (j + 1))))
+    }
+    const secshare32Hex = bytesToHex(ss)
+    ss.fill(0)
+    return {
+      secshare32Hex,
+      threshPk33Hex,
+      agentPubkeyHex,
+      npub: encodeNpub(agentPubkeyHex),
+      taprootPubkeyHex: bytesToHex(tap),
+      taprootAddress: Buffer.from(addrBytes).toString("utf8"),
+      pubshares33Hex
+    }
+  }
+
+  reshareDeal(opts: {
+    readonly oldSecshare32Hex: string
+    readonly signerOldIndex: number
+    readonly oldSignerIds: ReadonlyArray<number>
+    readonly newTotalSigners: number
+    readonly newThreshold: number
+    readonly rand32Hex?: string
+  }): {
+    readonly commitHex: string
+    readonly subshares32Hex: ReadonlyArray<string>
+  } {
+    const u = opts.oldSignerIds.length
+    this.setIds(opts.oldSignerIds)
+    const rnd = opts.rand32Hex
+      ? hexToBytes(opts.rand32Hex)
+      : new Uint8Array(crypto.randomBytes(32))
+    const ossOff = 0
+    const rndOff = 32
+    const commitOff = 64
+    const commitLen = 33 * opts.newThreshold
+    const subsOff = commitOff + commitLen
+    const subsLen = 32 * opts.newTotalSigners
+    this.writeScratch(ossOff, hexToBytes(opts.oldSecshare32Hex))
+    this.writeScratch(rndOff, rnd)
+    const rc = this.exports.oa_sov_reshare_deal(
+      ossOff,
+      rndOff,
+      opts.signerOldIndex,
+      u,
+      opts.newTotalSigners,
+      opts.newThreshold,
+      commitOff,
+      subsOff
+    )
+    const commit = this.readScratch(commitOff, commitLen)
+    const subsBuf = this.readScratch(subsOff, subsLen)
+    this.zeroScratch(0, subsOff + subsLen)
+    rnd.fill(0)
+    if (rc !== 0) {
+      subsBuf.fill(0)
+      throw new Error(`oa_sov_reshare_deal failed (${rc})`)
+    }
+    const subshares32Hex: Array<string> = []
+    for (let j = 0; j < opts.newTotalSigners; j++) {
+      subshares32Hex.push(bytesToHex(subsBuf.subarray(32 * j, 32 * (j + 1))))
+    }
+    subsBuf.fill(0)
+    return { commitHex: bytesToHex(commit), subshares32Hex }
+  }
+
+  reshareCheck(opts: {
+    readonly commitHex: string
+    readonly oldPubshare33Hex: string
+    readonly senderOldIndex: number
+    readonly oldSignerIds: ReadonlyArray<number>
+    readonly subshare32Hex: string
+    readonly receiverNewIndex: number
+    readonly newTotalSigners: number
+    readonly newThreshold: number
+  }): boolean {
+    const u = opts.oldSignerIds.length
+    this.setIds(opts.oldSignerIds)
+    const com = hexToBytes(opts.commitHex)
+    const ops = hexToBytes(opts.oldPubshare33Hex)
+    const sub = hexToBytes(opts.subshare32Hex)
+    const comOff = 0
+    const opsOff = com.length
+    const subOff = opsOff + 33
+    this.writeScratch(comOff, com)
+    this.writeScratch(opsOff, ops)
+    this.writeScratch(subOff, sub)
+    const rc = this.exports.oa_sov_reshare_check(
+      comOff,
+      opsOff,
+      opts.senderOldIndex,
+      u,
+      subOff,
+      opts.receiverNewIndex,
+      opts.newTotalSigners,
+      opts.newThreshold
+    )
+    this.zeroScratch(0, subOff + 32)
+    return rc === 0
+  }
+
+  reshareFinish(opts: {
+    readonly receivedSubshares32Hex: ReadonlyArray<string>
+    readonly allDealerCommitsHex: ReadonlyArray<string>
+    readonly newTotalSigners: number
+    readonly newThreshold: number
+    readonly expectedThreshPk33Hex: string
+  }): {
+    readonly newSecshare32Hex: string
+    readonly newPubshares33Hex: ReadonlyArray<string>
+  } {
+    const u = opts.receivedSubshares32Hex.length
+    let off = 0
+    const rcvOff = off
+    for (let m = 0; m < u; m++) {
+      this.writeScratch(off, hexToBytes(opts.receivedSubshares32Hex[m]!))
+      off += 32
+    }
+    const comsOff = off
+    for (let m = 0; m < u; m++) {
+      const c = hexToBytes(opts.allDealerCommitsHex[m]!)
+      this.writeScratch(off, c)
+      off += c.length
+    }
+    const tpkOff = off
+    this.writeScratch(tpkOff, hexToBytes(opts.expectedThreshPk33Hex))
+    off += 33
+    const nssOff = off
+    off += 32
+    const npubsOff = off
+    off += 33 * opts.newTotalSigners
+
+    const rc = this.exports.oa_sov_reshare_finish(
+      rcvOff,
+      comsOff,
+      u,
+      opts.newTotalSigners,
+      opts.newThreshold,
+      tpkOff,
+      nssOff,
+      npubsOff
+    )
+    const nss = this.readScratch(nssOff, 32)
+    const npubs = this.readScratch(npubsOff, 33 * opts.newTotalSigners)
+    this.zeroScratch(0, off)
+    if (rc !== 0) {
+      nss.fill(0)
+      throw new Error(`oa_sov_reshare_finish failed (${rc})`)
+    }
+    const newPubshares33Hex: Array<string> = []
+    for (let j = 0; j < opts.newTotalSigners; j++) {
+      newPubshares33Hex.push(bytesToHex(npubs.subarray(33 * j, 33 * (j + 1))))
+    }
+    const newSecshare32Hex = bytesToHex(nss)
+    nss.fill(0)
+    return { newSecshare32Hex, newPubshares33Hex }
   }
 
   verifyNostrEvent(ev: SignedNostrEvent): boolean {

@@ -1,8 +1,7 @@
 // WASM/C11 FFI bridge for Sovereign Agent FROSTR signing, threshold ECDH + NIP-44 v2,
-// and NIP-SOV treasury admission (#14724, #14725, #14726).
-//
-// Delegates all #authority policy & bounds decisions to runtime/agent/sovereign-bounds.coax
-// and verified @coax/{bitcoin,crypto,nostr} #authority modules.
+// NIP-01 event signing (@coax/nostr/event_sign.coax), interactive Pedersen DKG,
+// proactive Lagrangian share resharing, and NIP-SOV treasury admission
+// (#14724, #14725, #14726, #14727).
 #run_steps 250000000;
 #load "sovereign-bounds.coax";
 #load "@coax/bitcoin/frost.coax";
@@ -10,6 +9,7 @@
 #load "@coax/crypto/schnorr.coax";
 #load "@coax/crypto/schnorr_sign.coax";
 #load "@coax/crypto/ecdh.coax";
+#load "@coax/nostr/event_sign.coax";
 #load "@coax/nostr/nip44-key.coax";
 #load "@coax/nostr/nip44.coax";
 #load "@coax/nostr/sov/custody.coax";
@@ -17,7 +17,7 @@
 #load "../tests/sovereign_core_fixtures.coax";
 
 sov_core_version :: () -> int #export_c #effects(all) {
-  return 1;
+  return 2;
 }
 
 sov_core_taproot_key :: (thresh_pk33: [] u8, tweak32_out: [] u8, xonly32_out: [] u8) -> int #effects(all) {
@@ -60,6 +60,234 @@ sov_core_deal :: (
     return SOV_CORE_ADDR_ERR;
   }
   return addr_len;
+}
+
+// Interactive Pedersen DKG Round 1 (zero trusted dealer; #14727).
+sov_core_dkg_round1 :: (
+  seed32: [] u8,
+  index: int,
+  n: int,
+  t: int,
+  context: [] u8,
+  commit_out: [] u8,
+  pop64_out: [] u8,
+  shares_out: [] u8
+) -> int #export_c #effects(all) {
+  if !sov_bounds_dkg_ok(n, t, index) {
+    return SOV_CORE_BAD_ARGS;
+  }
+  w: [1] FrDkgWork;
+  if fr_dkg_round1(seed32, index, n, t, context, commit_out, pop64_out, shares_out, w[..]) != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  return SOV_CORE_OK;
+}
+
+// Interactive Pedersen DKG verification of sender_index's commitment, PoP, and private share for receiver_index.
+sov_core_dkg_check :: (
+  commit: [] u8,
+  pop64: [] u8,
+  context: [] u8,
+  sender_index: int,
+  share32: [] u8,
+  receiver_index: int
+) -> int #export_c #effects(all) {
+  if fr_dkg_check_vartime(commit, pop64, context, sender_index, share32, receiver_index) != FR_OK {
+    return SOV_CORE_VERIFY_ERR;
+  }
+  return SOV_CORE_OK;
+}
+
+// Interactive Pedersen DKG finish: combines n verified shares + commitments into secshare32,
+// thresh_pk33, pubshares, and BIP-341 Taproot output key + Bech32m address (returns addr_len > 0).
+sov_core_dkg_finish :: (
+  received_shares: [] u8,
+  all_commits: [] u8,
+  n: int,
+  t: int,
+  net: int,
+  secshare32_out: [] u8,
+  thresh_pk33_out: [] u8,
+  taproot_pk32_out: [] u8,
+  taproot_addr_out: [] u8,
+  pubshares_out: [] u8
+) -> int #export_c #effects(all) {
+  if !sov_bounds_deal_ok(n, t, taproot_pk32_out.count) {
+    return SOV_CORE_BAD_ARGS;
+  }
+  if fr_dkg_finish(received_shares, all_commits, n, t, secshare32_out, thresh_pk33_out, pubshares_out) != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  tweak32: [32] u8;
+  if sov_core_taproot_key(thresh_pk33_out, tweak32[..], taproot_pk32_out) != SOV_CORE_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  addr_len := segwit_encode_vartime(net, 1, taproot_pk32_out, taproot_addr_out);
+  if addr_len < 0 {
+    return SOV_CORE_ADDR_ERR;
+  }
+  return addr_len;
+}
+
+// Proactive Shamir/FROST resharing (#14727):
+// Old shareholder `signer_id` in `old_ids` deals a fresh degree-(new_t - 1) polynomial whose
+// constant term is z_i = lambda_i(0) * old_secshare32 mod n, mixed with fresh `rand32` for higher
+// coefficients, emitting Feldman commitments `commit_out` (33 * new_t bytes) and `subshares_out`
+// (32 * new_n bytes) without reconstructing the group secret.
+sov_core_reshare_deal :: (
+  old_secshare32: [] u8,
+  rand32: [] u8,
+  signer_id: int,
+  old_ids: [] int,
+  new_n: int,
+  new_t: int,
+  commit_out: [] u8,
+  subshares_out: [] u8
+) -> int #export_c #effects(all) {
+  if !sov_bounds_reshare_ok(old_ids, signer_id, new_n, new_t) {
+    return SOV_CORE_BAD_ARGS;
+  }
+  if rand32.count != 32 || commit_out.count != 33 * new_t || subshares_out.count != 32 * new_n {
+    return SOV_CORE_BAD_ARGS;
+  }
+  w: [1] FrDealWork;
+  #assert ss_key(old_secshare32, w[0].key[..], false);
+  if !ec_declassify(w[0].key[0].valid) {
+    return fr_deal_clear(w[..], SOV_CORE_FROST_ERR);
+  }
+  lam := fr_lambda_vartime(old_ids, signer_id);
+  w[0].c[0] = sc_mul(lam, w[0].key[0].safe);
+  if !ec_declassify(ec_nonzero(w[0].c[0])) {
+    return fr_deal_clear(w[..], SOV_CORE_FROST_ERR);
+  }
+  w[0].valid = 1;
+  for k: 1..<new_t {
+    ms_tag(w[0].sha[..], "FROSTR/reshare/poly");
+    ms_add(w[0].sha[..], rand32);
+    ms_add_length(w[0].sha[..], signer_id, 4);
+    ms_add_length(w[0].sha[..], new_t - k, 4);
+    ms_end(w[0].sha[..], w[0].h[..]);
+    #assert ss_key(w[0].h[..], w[0].key[..], false);
+    w[0].valid &= w[0].key[0].valid;
+    w[0].c[k] = w[0].key[0].safe;
+  }
+  if !ec_declassify(w[0].valid) {
+    return fr_deal_clear(w[..], SOV_CORE_FROST_ERR);
+  }
+  for k: 0..<new_t {
+    ms_nonce_point(w[0].c[k], w[0].point[..], commit_out[33*k..<33*(k+1)]);
+  }
+  for j: 0..<new_n {
+    w[0].y = fr_poly_at(w[..], new_t, j + 1);
+    if !ec_declassify(ec_nonzero(w[0].y)) {
+      return fr_deal_clear(w[..], SOV_CORE_FROST_ERR);
+    }
+    #assert ss_write(w[0].y, subshares_out[32*j..<32*(j+1)]);
+  }
+  return fr_deal_clear(w[..], SOV_CORE_OK);
+}
+
+// Verifies a proactive reshare dealer's Feldman commitment & subshare for `receiver_index`:
+//   1. C_{i,0} == lambda_i(0) * old_pubshare33 (proves dealer committed its exact Lagrangian share!)
+//   2. subshare32 * G == sum_{k=0..<new_t} (receiver_index + 1)^k * C_{i,k}
+sov_core_reshare_check :: (
+  commit: [] u8,
+  old_pubshare33: [] u8,
+  sender_old_id: int,
+  old_ids: [] int,
+  subshare32: [] u8,
+  receiver_index: int,
+  new_n: int,
+  new_t: int
+) -> int #export_c #effects(all) {
+  if !sov_bounds_reshare_ok(old_ids, sender_old_id, new_n, new_t) {
+    return SOV_CORE_BAD_ARGS;
+  }
+  if commit.count != 33 * new_t || old_pubshare33.count != 33 || subshare32.count != 32 || receiver_index < 0 || receiver_index >= new_n {
+    return SOV_CORE_BAD_ARGS;
+  }
+  for k: 0..<new_t {
+    if !ms_cpoint_vartime(commit[33*k..<33*(k+1)]).ok {
+      return SOV_CORE_RESHARE_ERR;
+    }
+  }
+  old_pt := ms_cpoint_vartime(old_pubshare33);
+  if !old_pt.ok { return SOV_CORE_RESHARE_ERR; }
+  lam := fr_lambda_vartime(old_ids, sender_old_id);
+  want_c0 := fg_ecmult_point_vartime(sc_small(0), old_pt.value, lam).value;
+  if !ms_finite_vartime(want_c0) { return SOV_CORE_RESHARE_ERR; }
+  want_c0_bytes: [33] u8;
+  ms_cbytes_vartime(want_c0, want_c0_bytes[..]);
+  if !bt_same(want_c0_bytes[..], commit[0..<33]) {
+    return SOV_CORE_RESHARE_ERR;
+  }
+  want_sub := fr_dkg_point_vartime(commit, receiver_index);
+  sk: [1] SignScalar; sp: [1] SignPoint; got33: [33] u8; expect33: [33] u8;
+  #assert ss_key(subshare32, sk[..], false);
+  ok := ec_declassify(sk[0].valid);
+  ms_nonce_point(sk[0].safe, sp[..], got33[..]);
+  fresh: SignScalar; sk[0] = fresh;
+  ms_cbytes_vartime(want_sub, expect33[..]);
+  if !ok || !bt_same(got33[..], expect33[..]) {
+    return SOV_CORE_RESHARE_ERR;
+  }
+  return SOV_CORE_OK;
+}
+
+// Aggregates `u` verified reshare sub-shares & dealer commitments into a new secret share (32B)
+// and all `new_n` new public shares (33 * new_n B), verifying sum(C_{m,0}) == expected_thresh_pk33.
+sov_core_reshare_finish :: (
+  received_subshares: [] u8,
+  all_commits: [] u8,
+  u: int,
+  new_n: int,
+  new_t: int,
+  expected_thresh_pk33: [] u8,
+  new_secshare32_out: [] u8,
+  new_pubshares_out: [] u8
+) -> int #export_c #effects(all) {
+  if u < 2 || u > SOV_CORE_MAX_SIGNERS || new_n < 2 || new_n > SOV_CORE_MAX_SIGNERS || new_t < 2 || new_t > new_n {
+    return SOV_CORE_BAD_ARGS;
+  }
+  if received_subshares.count != 32 * u || all_commits.count != 33 * new_t * u || expected_thresh_pk33.count != 33 || new_secshare32_out.count != 32 || new_pubshares_out.count != 33 * new_n {
+    return SOV_CORE_BAD_ARGS;
+  }
+  sk: [1] SignScalar; acc: ScScalar;
+  for m: 0..<u {
+    #assert ss_key(received_subshares[32*m..<32*(m+1)], sk[..], false);
+    if !ec_declassify(sk[0].valid) {
+      fresh: SignScalar; sk[0] = fresh;
+      return SOV_CORE_RESHARE_ERR;
+    }
+    acc = sc_add(acc, sk[0].safe);
+  }
+  fresh: SignScalar; sk[0] = fresh;
+  if !ec_declassify(ec_nonzero(acc)) { return SOV_CORE_RESHARE_ERR; }
+  #assert ss_write(acc, new_secshare32_out);
+
+  q := sg_infinity();
+  for m: 0..<u {
+    for k: 0..<new_t {
+      c := ms_cpoint_vartime(all_commits[33*(new_t*m + k)..<33*(new_t*m + k + 1)]);
+      if !c.ok { return SOV_CORE_RESHARE_ERR; }
+      if k == 0 { q = sg_add(q, c.value).value; }
+    }
+  }
+  if !ms_finite_vartime(q) { return SOV_CORE_RESHARE_ERR; }
+  got_tpk: [33] u8;
+  ms_cbytes_vartime(q, got_tpk[..]);
+  if !bt_same(got_tpk[..], expected_thresh_pk33) {
+    return SOV_CORE_RESHARE_ERR;
+  }
+  for j: 0..<new_n {
+    pj := sg_infinity();
+    for m: 0..<u {
+      pj = sg_add(pj, fr_dkg_point_vartime(all_commits[33*new_t*m..<33*new_t*(m+1)], j)).value;
+    }
+    if !ms_finite_vartime(pj) { return SOV_CORE_RESHARE_ERR; }
+    ms_cbytes_vartime(pj, new_pubshares_out[33*j..<33*(j+1)]);
+  }
+  return SOV_CORE_OK;
 }
 
 sov_core_nonce_gen :: (
@@ -278,6 +506,26 @@ sov_core_schnorr_sign_oneshot :: (
   return SOV_CORE_OK;
 }
 
+// Oneshot NIP-01 JSON event signing via @coax/nostr/event_sign.coax (#14724).
+sov_core_nostr_event_sign :: (
+  secret32: [] u8,
+  aux32: [] u8,
+  created_at: int,
+  kind: int,
+  tags_json: string,
+  content: string,
+  scratch: [] u8,
+  out: [] u8
+) -> int #export_c #effects(all) {
+  work: [1] NostrSignWork;
+  st := EVENT_MORE;
+  while st == EVENT_MORE {
+    st = nostr_event_sign_step(secret32, aux32, created_at, kind, tags_json, content, work[..], scratch, out, false);
+  }
+  if st < 0 { return SOV_CORE_SIGN_ERR; }
+  return st;
+}
+
 sov_core_schnorr_verify :: (msg32: [] u8, pub32: [] u8, sig64: [] u8) -> bool #export_c #effects(all) {
   return schnorr_verify_vartime(msg32, pub32, sig64);
 }
@@ -349,36 +597,88 @@ sov_core_treasury_reserve_admit :: (
   return cast(int) code;
 }
 
-#test "2-of-3 FROST deal, Nostr sign, Taproot sign, and threshold ECDH + NIP-44 parity" #steps 150000000 {
-  #assert sov_core_version() == 1;
-  peer_sec := SC_T_PEER_SECRET; aux := SC_T_RAND_A; rb := SC_T_RAND_B; msg := SC_T_MSG32;
-  peer_pk: [32] u8; peer_sig: [64] u8;
-  #assert sov_core_schnorr_sign_oneshot(peer_sec[..], aux[..], msg[..], peer_pk[..], peer_sig[..]) == SOV_CORE_OK;
-  #assert sov_core_schnorr_verify(msg[..], peer_pk[..], peer_sig[..]);
+#test "Pedersen DKG, proactive Lagrangian reshare preserving npub + bc1p, Taproot FROST, ECDH, and event_sign" #steps 250000000 {
+  #assert sov_core_version() == 2;
+  ctx := [7] u8.['d', 'k', 'g', '-', 'v', '0', '1'];
+  s0 := SC_T_SECRET_EVEN; s1 := SC_T_SECRET_ODD; s2 := SC_T_PEER_SECRET;
+  ra := SC_T_RAND_A; rb := SC_T_RAND_B; msg := SC_T_MSG32;
 
-  for parity_case: 0..<2 {
-    sec := ifx parity_case == 0 then SC_T_SECRET_EVEN else SC_T_SECRET_ODD;
-    tpk: [33] u8; tap_pk: [32] u8; addr: [90] u8; secshares: [96] u8; pubshares: [99] u8;
-    #assert sov_core_deal(sec[..], 3, 2, SW_MAINNET, tpk[..], tap_pk[..], addr[..], secshares[..], pubshares[..]) == 62;
-    #assert cast(string) addr[0..<4] == "bc1p";
+  // 1) 3-party interactive Pedersen DKG (2-of-3, zero dealer)
+  commits: [198] u8; // 3 * (33 * 2)
+  pop0: [64] u8; pop1: [64] u8; pop2: [64] u8;
+  sh0: [96] u8; sh1: [96] u8; sh2: [96] u8;
+  #assert sov_core_dkg_round1(s0[..], 0, 3, 2, ctx[..], commits[0..<66], pop0[..], sh0[..]) == SOV_CORE_OK;
+  #assert sov_core_dkg_round1(s1[..], 1, 3, 2, ctx[..], commits[66..<132], pop1[..], sh1[..]) == SOV_CORE_OK;
+  #assert sov_core_dkg_round1(s2[..], 2, 3, 2, ctx[..], commits[132..<198], pop2[..], sh2[..]) == SOV_CORE_OK;
 
-    ids := [2] int.[0, 1]; sn0: [64] u8; pn0: [66] u8; sn1: [64] u8; pn1: [66] u8; pns: [132] u8; agg: [66] u8;
-    ps0: [32] u8; ps1: [32] u8; psigs: [64] u8; sig64: [64] u8;
-    #assert sov_core_nonce_gen(aux[..], secshares[0..<32], 0, pubshares[0..<33], tpk[..], true, msg[..], sn0[..], pn0[..]) == SOV_CORE_OK;
-    #assert sov_core_nonce_gen(rb[..], secshares[32..<64], 1, pubshares[33..<66], tpk[..], true, msg[..], sn1[..], pn1[..]) == SOV_CORE_OK;
-    for i: 0..<66 { pns[i] = pn0[i]; pns[66 + i] = pn1[i]; }
-    #assert sov_core_nonce_agg(pns[..], agg[..]) == SOV_CORE_OK;
-    #assert sov_core_partial_sign(sn0[..], secshares[0..<32], 0, 3, 2, ids[..], pubshares[0..<66], tpk[..], agg[..], true, msg[..], ps0[..]) == SOV_CORE_OK;
-    #assert sov_core_partial_sign(sn1[..], secshares[32..<64], 1, 3, 2, ids[..], pubshares[0..<66], tpk[..], agg[..], true, msg[..], ps1[..]) == SOV_CORE_OK;
-    for i: 0..<32 { psigs[i] = ps0[i]; psigs[32 + i] = ps1[i]; }
-    #assert sov_core_partial_verify_and_agg(psigs[..], pns[..], 3, 2, ids[..], pubshares[0..<66], tpk[..], true, msg[..], sig64[..]) == SOV_CORE_OK;
-    #assert sov_core_schnorr_verify(msg[..], tap_pk[..], sig64[..]);
-
-    want_ck: [32] u8; got_ck: [32] u8; parts: [66] u8;
-    #assert sov_core_single_conv_key(sec[..], tpk[1..<33], want_ck[..]) == SOV_CORE_OK;
-    #assert sov_core_ecdh_partial(secshares[0..<32], 0, ids[..], tpk[1..<33], parts[0..<33]) == SOV_CORE_OK;
-    #assert sov_core_ecdh_partial(secshares[32..<64], 1, ids[..], tpk[1..<33], parts[33..<66]) == SOV_CORE_OK;
-    #assert sov_core_ecdh_combine_conv_key(parts[..], got_ck[..]) == SOV_CORE_OK;
-    #assert bt_same(got_ck[..], want_ck[..]);
+  for rcv: 0..<3 {
+    #assert sov_core_dkg_check(commits[0..<66], pop0[..], ctx[..], 0, sh0[32*rcv..<32*(rcv+1)], rcv) == SOV_CORE_OK;
+    #assert sov_core_dkg_check(commits[66..<132], pop1[..], ctx[..], 1, sh1[32*rcv..<32*(rcv+1)], rcv) == SOV_CORE_OK;
+    #assert sov_core_dkg_check(commits[132..<198], pop2[..], ctx[..], 2, sh2[32*rcv..<32*(rcv+1)], rcv) == SOV_CORE_OK;
   }
+
+  dkg_sec: [96] u8; tpk: [33] u8; tap_pk: [32] u8; addr: [90] u8; pubshares: [99] u8;
+  for rcv: 0..<3 {
+    recv_buf: [96] u8;
+    for b: 0..<32 {
+      recv_buf[b] = sh0[32*rcv + b];
+      recv_buf[32 + b] = sh1[32*rcv + b];
+      recv_buf[64 + b] = sh2[32*rcv + b];
+    }
+    tpk_r: [33] u8; tap_r: [32] u8; addr_r: [90] u8; pubs_r: [99] u8;
+    alen := sov_core_dkg_finish(recv_buf[..], commits[..], 3, 2, SW_MAINNET, dkg_sec[32*rcv..<32*(rcv+1)], tpk_r[..], tap_r[..], addr_r[..], pubs_r[..]);
+    #assert alen == 62 && cast(string) addr_r[0..<4] == "bc1p";
+    if rcv == 0 {
+      tpk = tpk_r; tap_pk = tap_r; addr = addr_r; pubshares = pubs_r;
+    } else {
+      #assert bt_same(tpk[..], tpk_r[..]) && bt_same(tap_pk[..], tap_r[..]) && bt_same(pubshares[..], pubs_r[..]);
+    }
+  }
+
+  // 2) Proactive resharing from quorum {1, 2} -> 3 brand-new shares while preserving tpk + tap_pk + bc1p!
+  old_ids := [2] int.[1, 2];
+  rcommits: [132] u8; // 2 * (33 * 2)
+  rsub1: [96] u8; rsub2: [96] u8;
+  #assert sov_core_reshare_deal(dkg_sec[32..<64], ra[..], 1, old_ids[..], 3, 2, rcommits[0..<66], rsub1[..]) == SOV_CORE_OK;
+  #assert sov_core_reshare_deal(dkg_sec[64..<96], rb[..], 2, old_ids[..], 3, 2, rcommits[66..<132], rsub2[..]) == SOV_CORE_OK;
+
+  new_sec: [96] u8; new_pubs: [99] u8;
+  for rcv: 0..<3 {
+    #assert sov_core_reshare_check(rcommits[0..<66], pubshares[33..<66], 1, old_ids[..], rsub1[32*rcv..<32*(rcv+1)], rcv, 3, 2) == SOV_CORE_OK;
+    #assert sov_core_reshare_check(rcommits[66..<132], pubshares[66..<99], 2, old_ids[..], rsub2[32*rcv..<32*(rcv+1)], rcv, 3, 2) == SOV_CORE_OK;
+    rbuf: [64] u8;
+    for b: 0..<32 { rbuf[b] = rsub1[32*rcv + b]; rbuf[32 + b] = rsub2[32*rcv + b]; }
+    np_r: [99] u8;
+    #assert sov_core_reshare_finish(rbuf[..], rcommits[..], 2, 3, 2, tpk[..], new_sec[32*rcv..<32*(rcv+1)], np_r[..]) == SOV_CORE_OK;
+    if rcv == 0 { new_pubs = np_r; } else { #assert bt_same(new_pubs[..], np_r[..]); }
+  }
+  // New shares differ from old shares, yet sign a valid BIP-341 Taproot signature under the EXACT SAME tap_pk!
+  #assert !bt_same(new_sec[0..<32], dkg_sec[0..<32]);
+  sign_ids := [2] int.[0, 1];
+  sn0: [64] u8; pn0: [66] u8; sn1: [64] u8; pn1: [66] u8; pns: [132] u8; agg: [66] u8;
+  ps0: [32] u8; ps1: [32] u8; psigs: [64] u8; sig64: [64] u8;
+  #assert sov_core_nonce_gen(ra[..], new_sec[0..<32], 0, new_pubs[0..<33], tpk[..], true, msg[..], sn0[..], pn0[..]) == SOV_CORE_OK;
+  #assert sov_core_nonce_gen(rb[..], new_sec[32..<64], 1, new_pubs[33..<66], tpk[..], true, msg[..], sn1[..], pn1[..]) == SOV_CORE_OK;
+  for i: 0..<66 { pns[i] = pn0[i]; pns[66 + i] = pn1[i]; }
+  #assert sov_core_nonce_agg(pns[..], agg[..]) == SOV_CORE_OK;
+  #assert sov_core_partial_sign(sn0[..], new_sec[0..<32], 0, 3, 2, sign_ids[..], new_pubs[0..<66], tpk[..], agg[..], true, msg[..], ps0[..]) == SOV_CORE_OK;
+  #assert sov_core_partial_sign(sn1[..], new_sec[32..<64], 1, 3, 2, sign_ids[..], new_pubs[0..<66], tpk[..], agg[..], true, msg[..], ps1[..]) == SOV_CORE_OK;
+  for i: 0..<32 { psigs[i] = ps0[i]; psigs[32 + i] = ps1[i]; }
+  #assert sov_core_partial_verify_and_agg(psigs[..], pns[..], 3, 2, sign_ids[..], new_pubs[0..<66], tpk[..], true, msg[..], sig64[..]) == SOV_CORE_OK;
+  #assert sov_core_schnorr_verify(msg[..], tap_pk[..], sig64[..]);
+
+  // 3) Threshold ECDH with reshared {0, 2} equals original group ECDH!
+  ecdh_ids := [2] int.[0, 2]; old_parts: [66] u8; new_parts: [66] u8; ck_old: [32] u8; ck_new: [32] u8;
+  #assert sov_core_ecdh_partial(dkg_sec[0..<32], 0, ecdh_ids[..], tpk[1..<33], old_parts[0..<33]) == SOV_CORE_OK;
+  #assert sov_core_ecdh_partial(dkg_sec[64..<96], 2, ecdh_ids[..], tpk[1..<33], old_parts[33..<66]) == SOV_CORE_OK;
+  #assert sov_core_ecdh_combine_conv_key(old_parts[..], ck_old[..]) == SOV_CORE_OK;
+  #assert sov_core_ecdh_partial(new_sec[0..<32], 0, ecdh_ids[..], tpk[1..<33], new_parts[0..<33]) == SOV_CORE_OK;
+  #assert sov_core_ecdh_partial(new_sec[64..<96], 2, ecdh_ids[..], tpk[1..<33], new_parts[33..<66]) == SOV_CORE_OK;
+  #assert sov_core_ecdh_combine_conv_key(new_parts[..], ck_new[..]) == SOV_CORE_OK;
+  #assert bt_same(ck_old[..], ck_new[..]);
+
+  // 4) NIP-01 event_sign oneshot
+  ev_scratch: [1024] u8; ev_out: [1024] u8;
+  ev_n := sov_core_nostr_event_sign(s0[..], ra[..], 1790000000, 1, "[[\"t\",\"sov\"]]", "hello", ev_scratch[..], ev_out[..]);
+  #assert ev_n > 100;
 }

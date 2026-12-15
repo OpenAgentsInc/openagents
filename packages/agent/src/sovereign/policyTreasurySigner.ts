@@ -15,7 +15,7 @@ import {
   type FrostrShareCredential,
   type SignedNostrEvent
 } from "./credentials.ts"
-import type { NostrRelayClient } from "./nostrRelayClient.ts"
+import { NostrRelayClient } from "./nostrRelayClient.ts"
 import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 
 /** Addressable Nostr event kinds for Sovereign Agent relay-native records. */
@@ -131,6 +131,27 @@ export function computeGuardianSweepSighash(opts: {
   return bytesToHex(sha256Bytes(canonical))
 }
 
+export function computeSparkRefundBranchSighash(opts: {
+  readonly transferId: string
+  readonly sourceLeafId: string
+  readonly recipient: string
+  readonly amountSats: number
+  readonly nextTimelockBlocks: number
+}): string {
+  return bytesToHex(
+    sha256Bytes(
+      JSON.stringify([
+        "Spark/FROST/RefundBranch/v1",
+        opts.transferId,
+        opts.sourceLeafId,
+        opts.recipient,
+        opts.amountSats,
+        opts.nextTimelockBlocks
+      ])
+    )
+  )
+}
+
 /**
  * Independent Share 2 Policy & Treasury Signer daemon:
  * - Holds Share 2 (`bfshare1...`) and coordinates over Nostr relays via Bifrost.
@@ -142,15 +163,15 @@ export function computeGuardianSweepSighash(opts: {
  * - Enforces immediate Share 1 runner revocation and Share 3 + Share 2 guardian sweep.
  */
 export class PolicyTreasurySigner {
-  readonly group: FrostrGroupCredential
-  readonly share: FrostrShareCredential
+  private _group: FrostrGroupCredential
+  private _share: FrostrShareCredential
   readonly taprootPubkeyHex: string
   readonly taprootAddress: string
   readonly policy: SovereignTreasuryPolicyConfig
   readonly guardianIndex: number
   private readonly core: SovereignCoreEngine
-  private readonly relay: NostrRelayClient
-  private readonly bifrost: BifrostNode
+  private relay: NostrRelayClient
+  private bifrost: BifrostNode
 
   private balanceSats: number
   private settledSats = 0
@@ -160,6 +181,19 @@ export class PolicyTreasurySigner {
   private lastStatementSec = 0
   private readonly revokedShareIndices = new Set<number>()
   private readonly completedPurchases = new Map<string, SovereignTreasuryReceiptV2>()
+  private readonly signedSparkRefunds = new Set<string>()
+
+  get group(): FrostrGroupCredential {
+    return this._group
+  }
+
+  get share(): FrostrShareCredential {
+    return this._share
+  }
+
+  get currentRelay(): NostrRelayClient {
+    return this.relay
+  }
 
   constructor(opts: {
     readonly core: SovereignCoreEngine
@@ -175,28 +209,65 @@ export class PolicyTreasurySigner {
   }) {
     this.core = opts.core
     this.relay = opts.relay
-    this.group =
+    this._group =
       typeof opts.group === "string" ? decodeGroupCredential(opts.group) : opts.group
-    this.share =
+    this._share =
       typeof opts.share === "string" ? decodeShareCredential(opts.share) : opts.share
     this.taprootPubkeyHex = opts.taprootPubkeyHex
     this.taprootAddress = opts.taprootAddress
     this.balanceSats = opts.initialBalanceSats
-    this.currentUtxoId = opts.initialUtxoId ?? `utxo:${this.group.agentPubkeyHex.slice(0, 16)}:0`
+    this.currentUtxoId = opts.initialUtxoId ?? `utxo:${this._group.agentPubkeyHex.slice(0, 16)}:0`
     this.policy = opts.policy
     this.guardianIndex = opts.guardianIndex ?? 2
 
-    this.bifrost = new BifrostNode({
+    this.bifrost = this.buildBifrostNode()
+  }
+
+  private buildBifrostNode(): BifrostNode {
+    return new BifrostNode({
       core: this.core,
       relay: this.relay,
-      group: this.group,
-      share: this.share,
+      group: this._group,
+      share: this._share,
       hooks: {
         authorizeSignCommit: (req) => this.authorizeSign(req, false),
         authorizeSignPackage: (req) => this.authorizeSign(req, true),
         authorizeEcdh: (req) => this.authorizeEcdh(req)
       }
     })
+  }
+
+  /**
+   * Atomically rotates Share 2 onto proactively reshared FROSTR credentials (`#14727`),
+   * re-authenticating NIP-42 with the new transport secret while preserving treasury ledger state.
+   */
+  async rotateCredentials(opts: {
+    readonly relayUrl: string
+    readonly newGroup: FrostrGroupCredential | string
+    readonly newPolicyShare: FrostrShareCredential | string
+  }): Promise<SignedNostrEvent> {
+    const nextGroup =
+      typeof opts.newGroup === "string" ? decodeGroupCredential(opts.newGroup) : opts.newGroup
+    const nextShare =
+      typeof opts.newPolicyShare === "string"
+        ? decodeShareCredential(opts.newPolicyShare)
+        : opts.newPolicyShare
+    if (nextGroup.agentPubkeyHex !== this._group.agentPubkeyHex) {
+      throw new Error("Reshared group changed agentPubkeyHex")
+    }
+    const nextRelay = await NostrRelayClient.connect(opts.relayUrl, this.core, {
+      authSecretHex: nextShare.transportSecretHex
+    })
+    const prevRelay = this.relay
+    this.bifrost.stop()
+    this._group = nextGroup
+    this._share = nextShare
+    this.relay = nextRelay
+    this.revokedShareIndices.clear()
+    this.bifrost = this.buildBifrostNode()
+    this.bifrost.start()
+    prevRelay.close()
+    return await this.publishStatement()
   }
 
   start(): void {
@@ -513,6 +584,50 @@ export class PolicyTreasurySigner {
         allowed: true,
         treasuryReceiptJson: JSON.stringify(signedReceiptEvent)
       }
+    }
+
+    // 4. Decremented-timelock Spark refund branch leaf for an already-settled Spark leaf transfer (#14727)
+    if (ctx.kind === "spark_refund_branch") {
+      if (!req.taprootTweaked || !ctx.sparkRefundRequest) {
+        return {
+          allowed: false,
+          code: "invalid_spark_refund_context",
+          message: "spark_refund_branch requires taprootTweaked=true and sparkRefundRequest"
+        }
+      }
+      const sr = ctx.sparkRefundRequest
+      if (this.signedSparkRefunds.has(sr.transferId)) {
+        return {
+          allowed: false,
+          code: "duplicate_spark_refund",
+          message: `Spark refund branch for ${sr.transferId} was already signed`
+        }
+      }
+      const approved = this.completedPurchases.get(sr.transferId)
+      if (
+        !approved ||
+        approved.amountSats !== sr.amountSats ||
+        approved.destination !== sr.recipient ||
+        sr.nextTimelockBlocks < 100
+      ) {
+        return {
+          allowed: false,
+          code: "unapproved_spark_transfer",
+          message: "Spark refund branch does not match an approved treasury transfer"
+        }
+      }
+      const expectedRefundHash = computeSparkRefundBranchSighash(sr)
+      if (expectedRefundHash !== req.msg32Hex) {
+        return {
+          allowed: false,
+          code: "spark_refund_sighash_mismatch",
+          message: "Spark refund branch sighash mismatch"
+        }
+      }
+      if (commitSettlement) {
+        this.signedSparkRefunds.add(sr.transferId)
+      }
+      return { allowed: true }
     }
 
     return {
