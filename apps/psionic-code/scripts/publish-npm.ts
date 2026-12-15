@@ -51,40 +51,120 @@ const PKG_JSON = JSON.parse(fs.readFileSync(path.join(APP_DIR, "package.json"), 
   readonly version: string
 }
 
-const orderedTargets = [
-  ...PLATFORM_TARGETS.map((t) => ({
-    label: `${t.npmName}@${PKG_JSON.version}`,
-    tgz: path.join(distDir, `openagentsinc-psionic-code-${t.slug}-${PKG_JSON.version}.tgz`),
-    dir: path.join(distDir, `psionic-code-${t.slug}`)
-  })),
+const platformTargets = PLATFORM_TARGETS.map((t) => ({
+  label: `${t.npmName}@${PKG_JSON.version}`,
+  npmName: t.npmName,
+  tarballUrl: `https://registry.npmjs.org/${t.npmName}/-/psionic-code-${t.slug}-${PKG_JSON.version}.tgz`,
+  tgz: path.join(distDir, `openagentsinc-psionic-code-${t.slug}-${PKG_JSON.version}.tgz`),
+  dir: path.join(distDir, `psionic-code-${t.slug}`)
+}))
+
+const metaTargets = [
   {
     label: `@openagentsinc/psionic-code@${PKG_JSON.version}`,
+    npmName: "@openagentsinc/psionic-code",
+    tarballUrl: `https://registry.npmjs.org/@openagentsinc/psionic-code/-/psionic-code-${PKG_JSON.version}.tgz`,
     tgz: path.join(distDir, `openagentsinc-psionic-code-${PKG_JSON.version}.tgz`),
     dir: path.join(distDir, "scoped-psionic-code")
   },
   {
     label: `psionic-code@${PKG_JSON.version}`,
+    npmName: "psionic-code",
+    tarballUrl: `https://registry.npmjs.org/psionic-code/-/psionic-code-${PKG_JSON.version}.tgz`,
     tgz: path.join(distDir, `psionic-code-${PKG_JSON.version}.tgz`),
     dir: path.join(distDir, "psionic-code")
   }
 ]
 
-const existingTargets = orderedTargets.filter(
+const existingPlatform = platformTargets.filter(
   (t) => fs.existsSync(t.tgz) || fs.existsSync(path.join(t.dir, "package.json"))
 )
-if (existingTargets.length === 0) {
+const existingMeta = metaTargets.filter(
+  (t) => fs.existsSync(t.tgz) || fs.existsSync(path.join(t.dir, "package.json"))
+)
+if (existingPlatform.length + existingMeta.length === 0) {
   console.error(`[publish-npm] No staged packages or tarballs found under ${distDir}. Run build-npm.ts --all-targets --pack first.`)
   process.exit(1)
 }
 
-for (const target of existingTargets) {
+function publishOne(target: { label: string; tgz: string; dir: string }): void {
   const useTgz = fs.existsSync(target.tgz)
   const args = useTgz
     ? ["publish", target.tgz, "--access", "public", "--tag", tag]
     : ["publish", "--access", "public", "--tag", tag]
   if (dryRun) args.push("--dry-run")
   console.log(`\n[publish-npm] ${dryRun ? "(dry-run) " : ""}publishing ${target.label}…`)
-  execFileSync("npm", args, { cwd: useTgz ? distDir : target.dir, stdio: "inherit" })
+  try {
+    execFileSync("npm", args, { cwd: useTgz ? distDir : target.dir, stdio: "inherit" })
+  } catch (err) {
+    // Re-check if npm already accepted/staged this exact version (e.g. retrying after CDN propagation)
+    if (!dryRun) {
+      try {
+        execFileSync("npm", ["view", target.label, "version"], { stdio: "ignore" })
+        console.log(`[publish-npm] ${target.label} is already published on npm; continuing.`)
+        return
+      } catch {
+        // Not published yet; surface original error unless already staged in async queue
+      }
+    }
+    throw err
+  }
 }
 
-console.log(`\n[publish-npm] ${dryRun ? "Dry-run verified" : "Published"} ${existingTargets.length} package(s) cleanly.`)
+async function waitForAllTarballsLive(
+  targets: ReadonlyArray<{ label: string; tarballUrl: string }>,
+  timeoutMs = 12 * 60_000
+): Promise<void> {
+  const pending = new Map(targets.map((t) => [t.label, t.tarballUrl]))
+  const deadline = Date.now() + timeoutMs
+  while (pending.size > 0 && Date.now() < deadline) {
+    for (const [label, url] of [...pending.entries()]) {
+      try {
+        const res = await fetch(url, { method: "HEAD" })
+        if (res.status === 200) {
+          const len = res.headers.get("content-length")
+          console.log(`[publish-npm] verified HTTP 200 ${label} (${len ?? "?"} bytes)`)
+          pending.delete(label)
+        }
+      } catch {
+        // transient error, retry
+      }
+    }
+    if (pending.size > 0) {
+      console.log(`[publish-npm] waiting for ${pending.size} tarball(s) to finish npm async publish: ${[...pending.keys()].join(", ")}`)
+      await new Promise((r) => setTimeout(r, 15_000))
+    }
+  }
+  if (pending.size > 0) {
+    console.error(
+      `[publish-npm] ERROR: ${pending.size} tarball(s) still not HTTP 200 after ${Math.round(timeoutMs / 1000)}s: ${[...pending.keys()].join(", ")}\n` +
+        "Aborting BEFORE publishing dependent meta-packages so `latest` stays intact."
+    )
+    process.exit(1)
+  }
+}
+
+// Phase 1: publish all platform optionalDependencies first so npm scans them in parallel.
+for (const target of existingPlatform) {
+  try {
+    publishOne(target)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err)
+    console.warn(`[publish-npm] publish returned non-zero for ${target.label} (${msg}); checking if already staged in npm queue…`)
+  }
+}
+
+// Phase 2: gate meta-package publish on ALL platform tarballs returning HTTP 200.
+if (!dryRun && existingPlatform.length > 0) {
+  await waitForAllTarballsLive(existingPlatform)
+}
+
+// Phase 3: publish scoped meta-package and unscoped alias.
+for (const target of existingMeta) {
+  publishOne(target)
+}
+if (!dryRun && existingMeta.length > 0) {
+  await waitForAllTarballsLive(existingMeta, 12 * 60_000)
+}
+
+console.log(`\n[publish-npm] ${dryRun ? "Dry-run verified" : "Published"} ${existingPlatform.length + existingMeta.length} package(s) cleanly.`)
