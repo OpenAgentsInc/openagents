@@ -20,6 +20,7 @@ import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import { normalizeThoughtSignatureModelId } from "@openagentsinc/shared/vertex-thoughts.ts"
 import { loadValidOpenAgentsAuth, type OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import {
   discoverInstalledLocalPsionicModels,
@@ -125,7 +126,9 @@ export function buildDefaultSystemPrompt(
 export const ChatToolCall = Schema.Struct({
   id: Schema.NonEmptyString,
   name: Schema.NonEmptyString,
-  arguments: Schema.String
+  arguments: Schema.String,
+  thoughtSignature: Schema.optionalKey(Schema.String),
+  thoughtSignatureModelId: Schema.optionalKey(Schema.String)
 })
 export type ChatToolCall = typeof ChatToolCall.Type
 
@@ -136,6 +139,8 @@ export const ChatMessage = Schema.Struct({
   role: ChatRole,
   content: Schema.String,
   reasoningContent: Schema.optionalKey(Schema.String),
+  thoughtSignature: Schema.optionalKey(Schema.String),
+  thoughtSignatureModelId: Schema.optionalKey(Schema.String),
   toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
   toolCallId: Schema.optionalKey(Schema.String),
   toolName: Schema.optionalKey(Schema.String)
@@ -227,7 +232,9 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     reasoning: Schema.String,
     usage: Schema.optionalKey(ChatUsage),
     metrics: Schema.optionalKey(ChatTurnMetrics),
-    toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall))
+    toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
+    thoughtSignature: Schema.optionalKey(Schema.String),
+    thoughtSignatureModelId: Schema.optionalKey(Schema.String)
   }
 })
 export type ChatTurnEvent = typeof ChatTurnEvent.Type
@@ -415,10 +422,25 @@ const OpenAiModelsPayload = Schema.Struct({
   data: Schema.optionalKey(Schema.Array(OpenAiModelItemSchema))
 })
 
+const OpenAiGoogleExtraSchema = Schema.Struct({
+  thought: Schema.optionalKey(Schema.NullOr(Schema.Boolean)),
+  thought_signature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  thoughtSignature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  thoughtSignatureModelId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  thought_signature_model_id: Schema.optionalKey(Schema.NullOr(Schema.String))
+})
+
+const OpenAiExtraContentSchema = Schema.Struct({
+  google: Schema.optionalKey(Schema.NullOr(OpenAiGoogleExtraSchema))
+})
+
 const OpenAiToolCallDeltaSchema = Schema.Struct({
   index: Schema.optionalKey(Schema.Number),
   id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   type: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  thought_signature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  thoughtSignature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  extra_content: Schema.optionalKey(Schema.NullOr(OpenAiExtraContentSchema)),
   function: Schema.optionalKey(
     Schema.Struct({
       name: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -450,6 +472,9 @@ const OpenAiSsePayload = Schema.Struct({
             content: Schema.optionalKey(Schema.NullOr(Schema.String)),
             reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
             reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
+            thought_signature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+            thoughtSignature: Schema.optionalKey(Schema.NullOr(Schema.String)),
+            extra_content: Schema.optionalKey(Schema.NullOr(OpenAiExtraContentSchema)),
             tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(OpenAiToolCallDeltaSchema)))
           })
         )
@@ -1182,11 +1207,15 @@ export interface ParsedToolCallDelta {
   readonly id?: string | undefined
   readonly name?: string | undefined
   readonly argumentsDelta?: string | undefined
+  readonly thoughtSignature?: string | undefined
+  readonly thoughtSignatureModelId?: string | undefined
 }
 
 export interface ParsedSseChunk {
   readonly delta?: string | undefined
   readonly reasoningDelta?: string | undefined
+  readonly thoughtSignature?: string | undefined
+  readonly thoughtSignatureModelId?: string | undefined
   readonly toolCallDeltas?: ReadonlyArray<ParsedToolCallDelta> | undefined
   readonly usage?: ChatUsage | undefined
   readonly serverTokPerSec?: number | undefined
@@ -1194,6 +1223,22 @@ export interface ParsedSseChunk {
   readonly serverAvgAccept?: number | undefined
   readonly harness?: ChatHarnessMetrics | undefined
   readonly done?: boolean | undefined
+}
+
+function nonEmptyString(value: string | null | undefined): string | undefined {
+  if (typeof value !== "string") return undefined
+  return value.length > 0 ? value : undefined
+}
+
+export function isGeminiThoughtSignatureEndpoint(
+  endpoint: Pick<ChatEndpoint, "model" | "baseUrl">
+): boolean {
+  const normalizedModel = normalizeThoughtSignatureModelId(endpoint.model)
+  if (normalizedModel.startsWith("google/gemini-") || normalizedModel.includes("gemini")) {
+    return true
+  }
+  const lowerUrl = endpoint.baseUrl.toLowerCase()
+  return lowerUrl.includes("googleapis.com")
 }
 
 /**
@@ -1268,26 +1313,56 @@ export function parseSseDataPayload(
   if (Option.isNone(decoded)) return undefined
   const payload = decoded.value
   const delta = payload.choices?.[0]?.delta
-  const text = typeof delta?.content === "string" ? delta.content : undefined
+  const deltaGoogle = delta?.extra_content?.google ?? undefined
+  const isGoogleThoughtDelta = deltaGoogle?.thought === true
+  const rawContentText = typeof delta?.content === "string" ? delta.content : undefined
+  const text = isGoogleThoughtDelta ? undefined : rawContentText
   const reasoning =
     typeof delta?.reasoning_content === "string"
       ? delta.reasoning_content
       : typeof delta?.reasoning === "string"
         ? delta.reasoning
-        : undefined
+        : isGoogleThoughtDelta
+          ? rawContentText
+          : undefined
+  const deltaThoughtSignature = nonEmptyString(
+    deltaGoogle?.thought_signature ??
+      deltaGoogle?.thoughtSignature ??
+      delta?.thought_signature ??
+      delta?.thoughtSignature
+  )
+  const deltaThoughtSignatureModelId = nonEmptyString(
+    deltaGoogle?.thoughtSignatureModelId ?? deltaGoogle?.thought_signature_model_id
+  )
   const rawToolCalls = delta?.tool_calls
   const toolCallDeltas: ReadonlyArray<ParsedToolCallDelta> | undefined =
     rawToolCalls && rawToolCalls.length > 0
-      ? rawToolCalls.map((tc, idx) => ({
-          index: tc.index ?? idx,
-          id: typeof tc.id === "string" && tc.id.length > 0 ? tc.id : undefined,
-          name:
-            typeof tc.function?.name === "string" && tc.function.name.length > 0
-              ? tc.function.name
-              : undefined,
-          argumentsDelta:
-            typeof tc.function?.arguments === "string" ? tc.function.arguments : undefined
-        }))
+      ? rawToolCalls.map((tc, idx) => {
+          const tcGoogle = tc.extra_content?.google ?? undefined
+          const tcSignature =
+            nonEmptyString(
+              tcGoogle?.thought_signature ??
+                tcGoogle?.thoughtSignature ??
+                tc.thought_signature ??
+                tc.thoughtSignature
+            ) ?? (idx === 0 ? deltaThoughtSignature : undefined)
+          const tcSignatureModelId =
+            nonEmptyString(
+              tcGoogle?.thoughtSignatureModelId ?? tcGoogle?.thought_signature_model_id
+            ) ?? deltaThoughtSignatureModelId
+          return {
+            index: tc.index ?? idx,
+            id: typeof tc.id === "string" && tc.id.length > 0 ? tc.id : undefined,
+            name:
+              typeof tc.function?.name === "string" && tc.function.name.length > 0
+                ? tc.function.name
+                : undefined,
+            argumentsDelta:
+              typeof tc.function?.arguments === "string" ? tc.function.arguments : undefined,
+            thoughtSignature: tcSignature,
+            thoughtSignatureModelId: tcSignatureModelId
+          }
+        })
       : undefined
   const rawUsage = payload.usage
   let usage: ChatUsage | undefined
@@ -1351,6 +1426,7 @@ export function parseSseDataPayload(
   if (
     text === undefined &&
     reasoning === undefined &&
+    deltaThoughtSignature === undefined &&
     toolCallDeltas === undefined &&
     usage === undefined &&
     serverTokPerSec === undefined &&
@@ -1361,6 +1437,8 @@ export function parseSseDataPayload(
   return {
     delta: text,
     reasoningDelta: reasoning,
+    thoughtSignature: deltaThoughtSignature,
+    thoughtSignatureModelId: deltaThoughtSignatureModelId,
     toolCallDeltas,
     usage,
     serverTokPerSec,
@@ -1458,39 +1536,130 @@ interface OpenAiAssistantToolCallMessage {
   readonly role: "assistant"
   readonly content: string | null
   reasoning_content?: string
+  extra_content?: {
+    readonly google: {
+      readonly thought_signature: string
+    }
+  }
   readonly tool_calls: ReadonlyArray<object>
 }
 
-function serializeOpenAiMessages(
+interface OpenAiWireToolCall {
+  readonly id: string
+  readonly type: "function"
+  readonly function: {
+    readonly name: string
+    readonly arguments: string
+  }
+  extra_content?: {
+    readonly google: {
+      readonly thought_signature: string
+    }
+  }
+}
+
+function shouldReplayThoughtSignature(
+  signature: string | undefined,
+  signatureModelId: string | undefined,
+  isGeminiTarget: boolean,
+  targetModelId: string
+): signature is string {
+  if (!isGeminiTarget || !signature || signature.length === 0) return false
+  if (!signatureModelId || signatureModelId.length === 0) return true
+  const normalizedSigModel = normalizeThoughtSignatureModelId(signatureModelId)
+  if (!normalizedSigModel || !targetModelId) return true
+  return normalizedSigModel === targetModelId
+}
+
+export function serializeOpenAiMessages(
   messages: ReadonlyArray<ChatMessage>,
-  preserveReasoning: boolean
+  preserveReasoning: boolean,
+  targetEndpoint?: Pick<ChatEndpoint, "model" | "baseUrl">
 ): ReadonlyArray<object> {
+  const isGeminiTarget =
+    targetEndpoint !== undefined && isGeminiThoughtSignatureEndpoint(targetEndpoint)
+  const targetModelId = targetEndpoint
+    ? normalizeThoughtSignatureModelId(targetEndpoint.model)
+    : ""
+
   return messages.map((m) => {
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
-      const base: OpenAiAssistantToolCallMessage = {
-        role: "assistant",
-        content: m.content.length > 0 ? m.content : null,
-        tool_calls: m.toolCalls.map((tc) => ({
+      const wireToolCalls: ReadonlyArray<OpenAiWireToolCall> = m.toolCalls.map((tc) => {
+        const wireCall: OpenAiWireToolCall = {
           id: tc.id,
           type: "function",
           function: { name: tc.name, arguments: tc.arguments }
-        }))
+        }
+        if (
+          shouldReplayThoughtSignature(
+            tc.thoughtSignature,
+            tc.thoughtSignatureModelId,
+            isGeminiTarget,
+            targetModelId
+          )
+        ) {
+          wireCall.extra_content = {
+            google: {
+              thought_signature: tc.thoughtSignature
+            }
+          }
+        }
+        return wireCall
+      })
+      const base: OpenAiAssistantToolCallMessage = {
+        role: "assistant",
+        content: m.content.length > 0 ? m.content : null,
+        tool_calls: wireToolCalls
       }
       if (preserveReasoning && m.reasoningContent && m.reasoningContent.length > 0) {
         base.reasoning_content = m.reasoningContent
       }
+      if (
+        shouldReplayThoughtSignature(
+          m.thoughtSignature,
+          m.thoughtSignatureModelId,
+          isGeminiTarget,
+          targetModelId
+        )
+      ) {
+        base.extra_content = {
+          google: {
+            thought_signature: m.thoughtSignature
+          }
+        }
+      }
       return base
     }
-    if (
-      m.role === "assistant" &&
-      preserveReasoning &&
-      m.reasoningContent &&
-      m.reasoningContent.length > 0
-    ) {
-      return {
-        role: "assistant",
-        content: m.content,
-        reasoning_content: m.reasoningContent
+    if (m.role === "assistant") {
+      const hasReasoning =
+        preserveReasoning && m.reasoningContent !== undefined && m.reasoningContent.length > 0
+      const hasSig = shouldReplayThoughtSignature(
+        m.thoughtSignature,
+        m.thoughtSignatureModelId,
+        isGeminiTarget,
+        targetModelId
+      )
+      if (hasReasoning || hasSig) {
+        const msg: {
+          readonly role: "assistant"
+          readonly content: string
+          reasoning_content?: string
+          extra_content?: { readonly google: { readonly thought_signature: string } }
+        } = {
+          role: "assistant",
+          content: m.content
+        }
+        if (hasReasoning && m.reasoningContent) {
+          msg.reasoning_content = m.reasoningContent
+        }
+        if (hasSig) {
+          msg.extra_content = {
+            google: {
+              thought_signature: m.thoughtSignature
+            }
+          }
+        }
+        return msg
       }
     }
     if (m.role === "tool") {
@@ -1601,6 +1770,8 @@ interface MutableToolCallAccumulator {
   id: string
   name: string
   arguments: string
+  thoughtSignature?: string | undefined
+  thoughtSignatureModelId?: string | undefined
 }
 
 async function* iterateSseEvents(
@@ -1668,7 +1839,7 @@ async function* iterateSseEvents(
       max_tokens: isLocalQwen4 ? 8192 : 4096,
       stream: true,
       stream_options: { include_usage: true },
-      messages: serializeOpenAiMessages(messages, isLocalQwen4)
+      messages: serializeOpenAiMessages(messages, isLocalQwen4, endpoint)
     }
     if (tools.length > 0) {
       openAiPayload.tools = tools.map((t) => ({
@@ -1751,6 +1922,8 @@ async function* iterateSseEvents(
   let buffer = ""
   let fullText = ""
   let fullReasoning = ""
+  let turnThoughtSignature: string | undefined
+  let turnThoughtSignatureModelId: string | undefined
   let latestUsage: ChatUsage | undefined
   let serverTokPerSec: number | undefined
   let serverTtftMs: number | undefined
@@ -1780,6 +1953,12 @@ async function* iterateSseEvents(
         if (!chunk) continue
 
         if (chunk.usage) latestUsage = chunk.usage
+        if (chunk.thoughtSignature) {
+          turnThoughtSignature = chunk.thoughtSignature
+          if (chunk.thoughtSignatureModelId) {
+            turnThoughtSignatureModelId = chunk.thoughtSignatureModelId
+          }
+        }
         if (chunk.serverTokPerSec !== undefined) serverTokPerSec = chunk.serverTokPerSec
         if (chunk.serverTtftMs !== undefined) serverTtftMs = chunk.serverTtftMs
         if (chunk.serverAvgAccept !== undefined) serverAvgAccept = chunk.serverAvgAccept
@@ -1809,6 +1988,10 @@ async function* iterateSseEvents(
             const nameJustArrived = prev === undefined || (existing.name.length === 0 && Boolean(tc.name))
             if (tc.id) existing.id = tc.id
             if (tc.name) existing.name = tc.name
+            if (tc.thoughtSignature) existing.thoughtSignature = tc.thoughtSignature
+            if (tc.thoughtSignatureModelId) {
+              existing.thoughtSignatureModelId = tc.thoughtSignatureModelId
+            }
             const argDeltaLen = tc.argumentsDelta ? tc.argumentsDelta.length : 0
             if (tc.argumentsDelta) existing.arguments += tc.argumentsDelta
             toolCallAccumulators.set(tc.index, existing)
@@ -1871,13 +2054,28 @@ async function* iterateSseEvents(
     }
   }
 
+  const endpointNormalizedModel = normalizeThoughtSignatureModelId(endpoint.model) || endpoint.model
   const collectedToolCalls: ReadonlyArray<ChatToolCall> = [...toolCallAccumulators.entries()]
     .sort((a, b) => a[0] - b[0])
-    .map(([, acc]) => ({
-      id: acc.id,
-      name: acc.name,
-      arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}"
-    }))
+    .map(([, acc]) => {
+      const baseCall: {
+        id: string
+        name: string
+        arguments: string
+        thoughtSignature?: string
+        thoughtSignatureModelId?: string
+      } = {
+        id: acc.id,
+        name: acc.name,
+        arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}"
+      }
+      if (acc.thoughtSignature) {
+        baseCall.thoughtSignature = acc.thoughtSignature
+        baseCall.thoughtSignatureModelId =
+          acc.thoughtSignatureModelId ?? endpointNormalizedModel
+      }
+      return baseCall
+    })
     .filter((tc) => tc.name.length > 0)
 
   const endedAt = performance.now()
@@ -1927,6 +2125,8 @@ async function* iterateSseEvents(
     usage?: ChatUsage
     metrics?: ChatTurnMetrics
     toolCalls?: ReadonlyArray<ChatToolCall>
+    thoughtSignature?: string
+    thoughtSignatureModelId?: string
   }
   const doneFields: MutableDoneFields = {
     text: fullText,
@@ -1935,6 +2135,11 @@ async function* iterateSseEvents(
   if (latestUsage) doneFields.usage = latestUsage
   if (metrics) doneFields.metrics = metrics
   if (collectedToolCalls.length > 0) doneFields.toolCalls = collectedToolCalls
+  if (turnThoughtSignature) {
+    doneFields.thoughtSignature = turnThoughtSignature
+    doneFields.thoughtSignatureModelId =
+      turnThoughtSignatureModelId ?? endpointNormalizedModel
+  }
   yield ChatTurnEvent.cases.Done.make(doneFields)
 }
 

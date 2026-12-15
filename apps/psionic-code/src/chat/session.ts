@@ -2301,6 +2301,8 @@ export class ChatSession {
             readonly text: string
             readonly reasoning: string
             readonly toolCalls: ReadonlyArray<ChatToolCall>
+            readonly thoughtSignature?: string | undefined
+            readonly thoughtSignatureModelId?: string | undefined
             readonly usage?: ChatUsage | undefined
             readonly metrics?: ChatTurnMetrics | undefined
           }
@@ -2353,6 +2355,8 @@ export class ChatSession {
               text: event.text,
               reasoning: event.reasoning,
               toolCalls: synthesisMode === "hard-none" ? [] : (event.toolCalls ?? []),
+              thoughtSignature: event.thoughtSignature,
+              thoughtSignatureModelId: event.thoughtSignatureModelId,
               usage: event.usage,
               metrics: event.metrics
             }
@@ -2391,10 +2395,15 @@ export class ChatSession {
 
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
           const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
-          const assistantEntry: ChatMessage =
-            done.reasoning.length > 0
-              ? { role: "assistant", content: finalText, reasoningContent: done.reasoning }
-              : { role: "assistant", content: finalText }
+          const assistantEntry: ChatMessage = {
+            role: "assistant",
+            content: finalText,
+            ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
+            ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+            ...(done.thoughtSignatureModelId
+              ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+              : {})
+          }
           newHistoryEntries.push(assistantEntry)
           this.history.push(...newHistoryEntries)
           this.turns += 1
@@ -2458,19 +2467,16 @@ export class ChatSession {
           return Stream.suspend(() => runRound(round + 1, "hard-none"))
         }
 
-        const assistantWithCalls: ChatMessage =
-          done.reasoning.length > 0
-            ? {
-                role: "assistant",
-                content: done.text,
-                reasoningContent: done.reasoning,
-                toolCalls: done.toolCalls
-              }
-            : {
-                role: "assistant",
-                content: done.text,
-                toolCalls: done.toolCalls
-              }
+        const assistantWithCalls: ChatMessage = {
+          role: "assistant",
+          content: done.text,
+          toolCalls: done.toolCalls,
+          ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
+          ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+          ...(done.thoughtSignatureModelId
+            ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+            : {})
+        }
         turnMessages.push(assistantWithCalls)
         newHistoryEntries.push(assistantWithCalls)
 

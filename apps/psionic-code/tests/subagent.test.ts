@@ -22,6 +22,8 @@ import {
   formatMainPanelLine,
   formatPanelDuration,
   formatSubagentPanelLine,
+  isGeminiThoughtSignatureEndpoint,
+  parseSseDataPayload,
   parseSubagentSummaryOutput,
   readStoredPreferences,
   resolveChatSelection,
@@ -31,6 +33,7 @@ import {
   saveStoredPreferences,
   selectSubagentSummaryEndpoint,
   selectSubagentTools,
+  serializeOpenAiMessages,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatTurnEvent,
@@ -1183,5 +1186,121 @@ describe("Psionic Code subagent delegation", () => {
     })
     expect(record.purposeSummary).toBe("Audit workspace package deps")
     summarizer.stop()
+  })
+
+  it("parses and round-trips Gemini 4 Neon/Carbon thought_signature on tool calls without leaking across models", () => {
+    // 1. Parse live OpenAgents Cloud / Vertex AI SSE chunk with tool_calls[*].extra_content.google.thought_signature
+    const neonChunk = parseSseDataPayload(
+      "openai",
+      JSON.stringify({
+        choices: [
+          {
+            delta: {
+              role: "assistant",
+              tool_calls: [
+                {
+                  index: 0,
+                  id: "call_neon_1",
+                  type: "function",
+                  extra_content: {
+                    google: {
+                      thought_signature: "sig_neon_abc123==",
+                      thoughtSignatureModelId: "google/gemini-4-neon"
+                    }
+                  },
+                  function: { name: "read", arguments: '{"path":"README.md"}' }
+                }
+              ]
+            }
+          }
+        ]
+      })
+    )
+    expect(neonChunk?.toolCallDeltas?.[0]).toMatchObject({
+      index: 0,
+      id: "call_neon_1",
+      name: "read",
+      thoughtSignature: "sig_neon_abc123==",
+      thoughtSignatureModelId: "google/gemini-4-neon"
+    })
+
+    // 2. Parse Google thought-tagged content delta into reasoningDelta
+    const thoughtChunk = parseSseDataPayload(
+      "openai",
+      JSON.stringify({
+        choices: [
+          {
+            delta: {
+              content: "Let me inspect README.md first.",
+              extra_content: { google: { thought: true } }
+            }
+          }
+        ]
+      })
+    )
+    expect(thoughtChunk?.delta).toBeUndefined()
+    expect(thoughtChunk?.reasoningDelta).toBe("Let me inspect README.md first.")
+
+    // 3. Serialize messages: replay thought_signature ONLY on matching Gemini model lineage
+    const messages = [
+      { role: "user" as const, content: "Read README.md" },
+      {
+        role: "assistant" as const,
+        content: "",
+        toolCalls: [
+          {
+            id: "call_neon_1",
+            name: "read",
+            arguments: '{"path":"README.md"}',
+            thoughtSignature: "sig_neon_abc123==",
+            thoughtSignatureModelId: "google/gemini-4-neon"
+          }
+        ]
+      },
+      { role: "tool" as const, toolCallId: "call_neon_1", content: "# OpenAgents" }
+    ]
+
+    const neonEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: OPENAGENTS_NEON_MODEL_ID
+    }
+    const carbonEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: OPENAGENTS_CARBON_MODEL_ID
+    }
+    const pq4aEndpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+
+    expect(isGeminiThoughtSignatureEndpoint(neonEndpoint)).toBe(true)
+    expect(isGeminiThoughtSignatureEndpoint(carbonEndpoint)).toBe(true)
+    expect(isGeminiThoughtSignatureEndpoint(pq4aEndpoint)).toBe(false)
+
+    // Matching Neon -> preserves extra_content.google.thought_signature
+    const neonWire = serializeOpenAiMessages(messages, false, neonEndpoint) as Array<{
+      tool_calls?: Array<{ extra_content?: { google?: { thought_signature?: string } } }>
+    }>
+    expect(neonWire[1]?.tool_calls?.[0]?.extra_content?.google?.thought_signature).toBe(
+      "sig_neon_abc123=="
+    )
+
+    // Switched to Carbon -> strips foreign Neon signature
+    const carbonWire = serializeOpenAiMessages(messages, false, carbonEndpoint) as Array<{
+      tool_calls?: Array<{ extra_content?: unknown }>
+    }>
+    expect(carbonWire[1]?.tool_calls?.[0]?.extra_content).toBeUndefined()
+
+    // Switched to Local PQ4A -> strips Google extra_content completely
+    const pq4aWire = serializeOpenAiMessages(messages, true, pq4aEndpoint) as Array<{
+      tool_calls?: Array<{ extra_content?: unknown }>
+    }>
+    expect(pq4aWire[1]?.tool_calls?.[0]?.extra_content).toBeUndefined()
   })
 })

@@ -387,7 +387,8 @@ export async function runSubagentSummaryInference(options: {
 }): Promise<SubagentSummaryResult | undefined> {
   const { endpoint, messages, refinePurpose } = options
   const fetchImpl = options.fetchImpl ?? fetch
-  const timeoutMs = options.timeoutMs ?? (isLocalPsionicQwen4Endpoint(endpoint) ? 4_500 : 6_000)
+  const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
+  const timeoutMs = options.timeoutMs ?? (isLocalQwen4 ? 4_500 : 15_000)
 
   const controller = new AbortController()
   const onParentAbort = (): void => controller.abort()
@@ -424,18 +425,19 @@ export async function runSubagentSummaryInference(options: {
         .map((m) => ({ role: "user" as const, content: m.content }))
       body = JSON.stringify({
         model: endpoint.model,
-        max_tokens: refinePurpose ? 48 : 32,
+        max_tokens: refinePurpose ? 96 : 64,
         temperature: 0,
         stream: false,
         ...(system.length > 0 ? { system } : {}),
         messages: userMessages
       })
     } else {
-      const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
       const payload: Record<string, unknown> = {
         model: endpoint.model,
         stream: false,
-        max_tokens: refinePurpose ? 48 : 32,
+        // Cloud reasoning models (e.g. Gemini 4 Carbon) need headroom above ~32 tokens
+        // for any minimal internal reasoning before emitting the 5-word summary.
+        max_tokens: isLocalQwen4 ? (refinePurpose ? 48 : 32) : 160,
         temperature: 0,
         messages
       }
