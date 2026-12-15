@@ -940,9 +940,14 @@ export async function downloadUrlToPartFileWithSwarm(
 
     // If a previous swarm run left a sparse-preallocated `.part` + `.part.state.json` and we are
     // handing off to contiguous HTTP Range streaming, clear both so streaming starts cleanly.
-    const cleanupSparseSwarmPart = async (): Promise<void> => {
+    // Note: when `forcePartUnlink` is true (after `runSwarmFetchFn` has already executed and
+    // touched `opts.partPath`), ALWAYS remove `opts.partPath` even if `.part.state.json` was not
+    // flushed yet — `openagents-swarm` sparse-preallocates `.part` to `expectedBytes` on startup
+    // before writing `.state.json`, which would otherwise fool contiguous HTTP Range resume into
+    // treating an all-zero sparse file as 100% downloaded (bad GGUF magic / SHA-256 mismatch).
+    const cleanupSparseSwarmPart = async (forcePartUnlink: boolean): Promise<void> => {
       const statePath = `${opts.partPath}.state.json`;
-      if (fs.existsSync(statePath)) {
+      if (forcePartUnlink || fs.existsSync(statePath)) {
         await fsp.rm(opts.partPath, { force: true }).catch((e) => {
           recordNonFatalError("sidecars/storeIo", e);
         });
@@ -957,7 +962,7 @@ export async function downloadUrlToPartFileWithSwarm(
     const skipSwarmForDirectHttp = canStreamFastHttp && (hfFirst || !resolvedSwarm);
 
     if (skipSwarmForDirectHttp) {
-      await cleanupSparseSwarmPart();
+      await cleanupSparseSwarmPart(false);
     } else {
       const swarmAbort = new AbortController();
       const onParentAbort = (): void => {
@@ -1078,22 +1083,17 @@ export async function downloadUrlToPartFileWithSwarm(
           throw err;
         }
         if (handedOffToFastHttp) {
-          await cleanupSparseSwarmPart();
+          await cleanupSparseSwarmPart(true);
         } else {
           const msg = err instanceof Error ? err.message : String(err);
           if (msg.includes("piece-0 header gate")) {
-            await fsp.rm(opts.partPath, { force: true }).catch((e) => {
-              recordNonFatalError("sidecars/storeIo", e);
-            });
-            await fsp.rm(`${opts.partPath}.state.json`, { force: true }).catch((e) => {
-              recordNonFatalError("sidecars/storeIo", e);
-            });
+            await cleanupSparseSwarmPart(true);
             throw err;
           }
           if (!opts.downloadURL.startsWith("http")) {
             throw err;
           }
-          await cleanupSparseSwarmPart();
+          await cleanupSparseSwarmPart(true);
         }
       } finally {
         if (handoffTimer) clearTimeout(handoffTimer);

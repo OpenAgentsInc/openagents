@@ -374,4 +374,69 @@ describe("PQ4A Swarm Locators, Model Packs, NostrFace Client & Shared Paths", ()
       fs.rmSync(tmp, { recursive: true, force: true });
     }
   });
+
+  it("unlinks sparse expectedBytes-sized .part even when swarm never wrote .part.state.json before handoff", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-swarm-sparse-nostate-"));
+    try {
+      const partPath = path.join(tmp, "model.gguf.part");
+      const expectedBytes = 5 * 1024 * 1024;
+      const payload = Buffer.from("GGUF-real-streamed-bytes");
+      let httpCalled = 0;
+
+      await downloadUrlToPartFileWithSwarm({
+        id: "test-sparse-nostate",
+        name: "Test Sparse Model",
+        fileName: "model.gguf",
+        downloadURL: "https://huggingface.co/example/repo/resolve/main/model.gguf",
+        expectedBytes,
+        sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        swarm: {
+          piecesRoot: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          infohashV2: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        },
+        diskHeadroomBytes: 0,
+        requiresHFToken: false,
+        httpRangeEnd: null,
+        dir: tmp,
+        partPath,
+        signal: new AbortController().signal,
+        hfToken: null,
+        swarmBinaryPath: "/usr/bin/fake-openagents-swarm",
+        hasCustomFetchFn: true,
+        explicitSwarmBinary: true,
+        env: { OPENAGENTS_SWARM_NO_PEER_HANDOFF_MS: "50" },
+        fetchFn: (async () => {
+          httpCalled += 1;
+          return new Response(payload, {
+            status: 200,
+            headers: { "content-length": String(payload.length) },
+          });
+        }) as unknown as typeof fetch,
+        freeDiskBytesFn: () => 100 * 1024 ** 3,
+        maxRetries: 0,
+        retryDelayMs: 10,
+        progressIntervalMs: 10,
+        runSwarmFetchFn: async (swarmOpts) => {
+          // Simulate openagents-swarm ftruncate-preallocating .part to expectedBytes BEFORE .state.json exists
+          const fd = fs.openSync(partPath, "w");
+          fs.ftruncateSync(fd, expectedBytes);
+          fs.closeSync(fd);
+          await new Promise<void>((_, reject) => {
+            swarmOpts.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+              once: true,
+            });
+          });
+          return { lastEvent: null };
+        },
+        onProgress: () => {},
+      }).catch((err: Error) => {
+        expect(err.message).toContain("Download truncated");
+      });
+
+      expect(httpCalled).toBe(1);
+      expect(fs.readFileSync(partPath).equals(payload)).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
 });
