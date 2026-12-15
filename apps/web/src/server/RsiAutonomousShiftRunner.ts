@@ -54,6 +54,11 @@ import {
   sha256Hex
 } from "./RsiBenchmarkSynthesizer.ts"
 import {
+  RsiLlmPrincipalEngine,
+  type RsiLlmPrincipalEngineApi,
+  resolveRsiModelFamily
+} from "./RsiLlmPrincipalEngine.ts"
+import {
   makeManagedTemplateScorerRunner,
   type RsiLlmRubricJudgeHook
 } from "./RsiManagedTemplateScorer.ts"
@@ -107,6 +112,8 @@ export interface RsiRunShiftRequest {
   readonly timeoutMs?: number | undefined
   readonly callerOrigin?: string | undefined
   readonly suppressAutoChatTurn?: boolean | undefined
+  readonly explicitRefineryReviewerModel?: string | undefined
+  readonly githubRepo?: string | undefined
   readonly targetConfigOverride?: Partial<RsiLoopShiftTargetConfig> | undefined
 }
 
@@ -141,6 +148,7 @@ export interface MakeRsiAutonomousShiftRunnerDeps {
   readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
   readonly scorerRunner?: RsiScorerRunnerApi | undefined
   readonly llmRubricJudge?: RsiLlmRubricJudgeHook | undefined
+  readonly llmPrincipalEngine?: RsiLlmPrincipalEngineApi | undefined
   readonly defaultMutator?: RsiCandidateMutator | undefined
   readonly maxConcurrentEvalShifts?: number | undefined
 }
@@ -211,7 +219,9 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
       surgeryMarketplace
     } = deps
     const explicitScorerRunner = deps.scorerRunner
-    const defaultMutator = deps.defaultMutator ?? makeDefaultRsiCandidateMutator(fs, pathSvc)
+    const llmPrincipalEngine = deps.llmPrincipalEngine
+    const defaultMutator =
+      deps.defaultMutator ?? makeDefaultRsiCandidateMutator(fs, pathSvc, llmPrincipalEngine)
     const globalEvalSemaphore = yield* Semaphore.make(
       Math.max(1, Math.trunc(deps.maxConcurrentEvalShifts ?? 4))
     )
@@ -613,7 +623,33 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
           .filter((s) => s.length > 0)
       )
 
-      const autopsy = inferExplorerFailureTaxonomy(rec, deadEndRows)
+      const fallbackAutopsy = inferExplorerFailureTaxonomy(rec, deadEndRows)
+      const llmAutopsyOpt = llmPrincipalEngine?.enabled
+        ? yield* llmPrincipalEngine
+            .autopsyFailures({
+              loopSpec: rec.spec,
+              devCases,
+              lessonsMarkdown,
+              deadEndRows,
+              workspaceCandidateRelPaths: [
+                ...(mergedTargetCfg.boundedReflection?.targetRelPath
+                  ? [mergedTargetCfg.boundedReflection.targetRelPath]
+                  : []),
+                ...(mergedTargetCfg.reanchor?.targetRelPath
+                  ? [mergedTargetCfg.reanchor.targetRelPath]
+                  : []),
+                `.openagents/rsi/${rec.spec.slug}-playbook.md`
+              ]
+            })
+            .pipe(Effect.option)
+        : Option.none()
+
+      const autopsy = Option.isSome(llmAutopsyOpt)
+        ? {
+            failureCode: llmAutopsyOpt.value.failureCode,
+            firstBadSeq: llmAutopsyOpt.value.firstBadSeq
+          }
+        : fallbackAutopsy
       const leverDecision = resolveRecommendedLeverWithPlateau({
         rec,
         cutoff: budgetGate.blockLora ? "soft_tier_85_conserve" : budgetGate.cutoff,
@@ -624,11 +660,17 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         rec.spec.allowedLevers.find((l) => l !== "L-F_sovereign_lora") ??
         rec.spec.allowedLevers[0] ??
         "L-A_prompt_context"
+      const preferredLever =
+        Option.isSome(llmAutopsyOpt) &&
+        rec.spec.allowedLevers.includes(llmAutopsyOpt.value.recommendedLever) &&
+        !leverDecision.escalated
+          ? llmAutopsyOpt.value.recommendedLever
+          : leverDecision.lever
       const selectedLever: RsiLeverKind =
-        leverDecision.lever !== null &&
-        rec.spec.allowedLevers.includes(leverDecision.lever) &&
-        !(budgetGate.blockLora && leverDecision.lever === "L-F_sovereign_lora")
-          ? leverDecision.lever
+        preferredLever !== null &&
+        rec.spec.allowedLevers.includes(preferredLever) &&
+        !(budgetGate.blockLora && preferredLever === "L-F_sovereign_lora")
+          ? preferredLever
           : nonLoraFallback
 
       // Stage 3 — `Proposer` Single-Causal Candidate Generation & DSE Invariants
@@ -703,6 +745,14 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
           workspaceDir: workspaceDir ?? null,
           targetConfig: mergedTargetCfg,
           extraForbiddenGlobs: scorerRelGlobs,
+          ...(Option.isSome(llmAutopsyOpt)
+            ? {
+                autopsyHypothesisSummary: llmAutopsyOpt.value.hypothesisSummary,
+                autopsyTargetRelPaths: llmAutopsyOpt.value.targetRelPaths,
+                priorUsageSteps: [llmAutopsyOpt.value.usageStep]
+              }
+            : {}),
+          plateauStreak: rec.devPlateauStreak + (rec.textPolicyPlateauStreak ?? 0),
           readWorkspaceFileAsProposer
         })
         .pipe(Effect.result)
@@ -817,6 +867,19 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         }).pipe(Effect.ignore)
       }
 
+      const authorFam =
+        applied.authorFamily ??
+        (applied.authorModel !== undefined ? resolveRsiModelFamily(applied.authorModel) : "qwen4")
+      const canaryJudgeHook =
+        deps.llmRubricJudge ??
+        (llmPrincipalEngine?.enabled
+          ? llmPrincipalEngine.makeRubricJudgeHook({
+              loopSpec: rec.spec,
+              phase: "canary_or_dev",
+              authorFamily: authorFam
+            })
+          : undefined)
+
       // Delegate Stages 4 & 5 (`Rung 0..3` + `promote_or_rollback` + live chat delivery)
       return yield* executeShiftStages4And5Effect({
         scope,
@@ -852,8 +915,36 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
             caller: judgeCaller,
             scope,
             scopeId,
-            llmRubricJudge: deps.llmRubricJudge
+            llmRubricJudge: canaryJudgeHook
           }),
+        ...(explicitScorerRunner === undefined
+          ? {
+              buildConfirmScorerRunner: (confirmCases) =>
+                makeManagedTemplateScorerRunner({
+                  fs,
+                  pathSvc,
+                  bundle,
+                  extraCases: [...devCases, ...confirmCases],
+                  direction: rec.spec.benchmark.direction,
+                  actionInvoke,
+                  caller: judgeCaller,
+                  scope,
+                  scopeId,
+                  llmRubricJudge:
+                    deps.llmRubricJudge ??
+                    (llmPrincipalEngine?.enabled
+                      ? llmPrincipalEngine.makeRubricJudgeHook({
+                          loopSpec: rec.spec,
+                          phase: "confirm_abba",
+                          authorFamily: authorFam
+                        })
+                      : undefined)
+                })
+            }
+          : {}),
+        llmPrincipalEngine,
+        explicitRefineryReviewerModel: request.explicitRefineryReviewerModel,
+        githubRepo: request.githubRepo,
         sessionEvents,
         surgeryMarketplace,
         loraEscalation: mergedTargetCfg.loraEscalation,
@@ -1184,6 +1275,7 @@ export class RsiAutonomousShiftRunner extends Context.Service<
         const surgeryMarketplaceOpt = yield* Effect.serviceOption(
           BehavioralSurgeryMarketplaceService
         )
+        const llmEngineOpt = yield* Effect.serviceOption(RsiLlmPrincipalEngine)
         return yield* makeRsiAutonomousShiftRunnerEffect({
           actionInvoke,
           rsiLoops,
@@ -1193,6 +1285,7 @@ export class RsiAutonomousShiftRunner extends Context.Service<
           creditLedger: Option.getOrUndefined(creditLedgerOpt),
           sessionEvents: Option.getOrUndefined(sessionEventsOpt),
           surgeryMarketplace: Option.getOrUndefined(surgeryMarketplaceOpt),
+          llmPrincipalEngine: Option.getOrUndefined(llmEngineOpt),
           ...(opts?.scorerRunner !== undefined ? { scorerRunner: opts.scorerRunner } : {}),
           ...(opts?.defaultMutator !== undefined ? { defaultMutator: opts.defaultMutator } : {}),
           ...(opts?.maxConcurrentEvalShifts !== undefined

@@ -39,6 +39,7 @@ import {
   type ActionInvokeServiceApi,
   type RegisteredActionHandlerSpec
 } from "./ActionInvokeService.ts"
+import { parseFleetModelFamily } from "./lib/inferenceUpstreamDispatch.ts"
 import {
   buildClaimDseEvidenceFromInput,
   evaluateRsiDseGateForPromotion,
@@ -1027,9 +1028,21 @@ export const buildRsiActionSpecs = (
         { change_id: refineryChangeId, approved: reviewerApproved }
       )
       independentReviewPassed = reviewRes["review_approved"] === true
+      const rawAuthorModel = pickString(input, "author_model", "authorModel")
+      const rawReviewerModel = pickString(input, "reviewer_model", "reviewerModel")
+      const authorFamily =
+        rawAuthorModel !== undefined ? parseFleetModelFamily(rawAuthorModel) : undefined
+      const reviewerFamily =
+        rawReviewerModel !== undefined ? parseFleetModelFamily(rawReviewerModel) : undefined
+      const sameModelFamilyCollusion =
+        rec.spec.confidentialityTier === "standard_zdr" &&
+        authorFamily !== undefined &&
+        reviewerFamily !== undefined &&
+        authorFamily === reviewerFamily
       reviewerSameAsAuthor =
+        sameModelFamilyCollusion ||
         String(reviewRes["reviewer_account_id"] ?? "") ===
-        String(submitRes["author_account_id"] ?? "")
+          String(submitRes["author_account_id"] ?? "")
     }
 
     const promotionDecision = dseGate.decision.admitted

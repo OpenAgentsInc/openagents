@@ -16,6 +16,7 @@ import type {
 } from "@openagentsinc/shared/behavioral-surgery.ts"
 import {
   computeRsiExpectedLossMicros,
+  computeRsiUsageStepCostMicros,
   evaluateRsiCanarySprt,
   evaluateRsiConfirmGate,
   formatRsiUsdCredits,
@@ -47,6 +48,10 @@ import {
   pickString,
   type StoredRsiLoopRecord
 } from "./rsiLoopState.ts"
+import {
+  type RsiLlmPrincipalEngineApi,
+  type RsiRefineryDeliveryResult
+} from "./RsiLlmPrincipalEngine.ts"
 import {
   type CompiledCandidateArtifactReceipt,
   type ReAnchorFitResult,
@@ -109,6 +114,7 @@ export interface RsiShiftRunReport {
   readonly reanchorFit: ReAnchorFitResult | null
   readonly surgeryJobSpec: SurgeryJobSpec | null
   readonly surgeryForgeReceipt?: SurgeryForgeShiftReceipt | null | undefined
+  readonly refineryDelivery?: RsiRefineryDeliveryResult | null | undefined
   readonly promotionReceipt: RsiPromotionReceipt | null
   readonly chatEventAppended: boolean
   readonly errorReason: string | null
@@ -403,6 +409,12 @@ export interface ExecuteStages4And5Input {
   readonly fs: FileSystem.FileSystem
   readonly pathSvc: Path.Path
   readonly scorerRunner: RsiScorerRunnerApi
+  readonly buildConfirmScorerRunner?:
+    | ((confirmCases: ReadonlyArray<RsiSynthesizedCase>) => RsiScorerRunnerApi)
+    | undefined
+  readonly llmPrincipalEngine?: RsiLlmPrincipalEngineApi | undefined
+  readonly explicitRefineryReviewerModel?: string | undefined
+  readonly githubRepo?: string | undefined
   readonly sessionEvents: SessionEventStoreApi | undefined
   readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
   readonly loraEscalation?: RsiLoraEscalationConfig | undefined
@@ -595,7 +607,8 @@ export const executeShiftStages4And5Effect = (
     const runSingleArmProbe = (
       arm: "champion" | "candidate",
       caseIds: ReadonlyArray<string>,
-      trialIndex: number
+      trialIndex: number,
+      runnerOverride?: RsiScorerRunnerApi | undefined
     ) =>
       Effect.gen(function* () {
         const snap = arm === "champion" ? applied.championSnapshot : applied.candidateSnapshot
@@ -604,7 +617,8 @@ export const executeShiftStages4And5Effect = (
             (e) => new ActionInvokeError({ status: 500, code: e.code, message: e.message })
           )
         )
-        const res = yield* scorerRunner
+        const activeRunner = runnerOverride ?? scorerRunner
+        const res = yield* activeRunner
           .runProbe({
             benchmarkId: bundle.benchmarkId,
             slug: bundle.slug,
@@ -1031,6 +1045,9 @@ export const executeShiftStages4And5Effect = (
         )
       )
 
+      const confirmRunner = ctx.buildConfirmScorerRunner
+        ? ctx.buildConfirmScorerRunner(confirmCases)
+        : scorerRunner
       const trialsPerCase = Math.max(1, Math.min(5, rec.spec.benchmark.confirmTrialsPerCase))
       const taskBaseBps: Array<number> = []
       const taskCandBps: Array<number> = []
@@ -1045,8 +1062,8 @@ export const executeShiftStages4And5Effect = (
         for (let t = 0; t < trialsPerCase; t += 1) {
           const abFirst = (i + t) % 2 === 0
           if (abFirst) {
-            const resA = yield* runSingleArmProbe("champion", [cc.caseId], t)
-            const resB = yield* runSingleArmProbe("candidate", [cc.caseId], t)
+            const resA = yield* runSingleArmProbe("champion", [cc.caseId], t, confirmRunner)
+            const resB = yield* runSingleArmProbe("candidate", [cc.caseId], t, confirmRunner)
             caseBaseSum += resA.scoreBps
             caseCandSum += resB.scoreBps
             confirmSpentMicros +=
@@ -1055,8 +1072,8 @@ export const executeShiftStages4And5Effect = (
             if (resB.goldenRegressed) confirmGoldenRegressed = true
             confirmHarnessErrors += resB.harnessErrors
           } else {
-            const resB = yield* runSingleArmProbe("candidate", [cc.caseId], t)
-            const resA = yield* runSingleArmProbe("champion", [cc.caseId], t)
+            const resB = yield* runSingleArmProbe("candidate", [cc.caseId], t, confirmRunner)
+            const resA = yield* runSingleArmProbe("champion", [cc.caseId], t, confirmRunner)
             caseBaseSum += resA.scoreBps
             caseCandSum += resB.scoreBps
             confirmSpentMicros +=
@@ -1168,6 +1185,48 @@ export const executeShiftStages4And5Effect = (
         settledSurgeryReceipt.bep52InfohashV2
           ? `lora:${settledSurgeryReceipt.adapterSha256.slice(0, 12)}@bep52:${settledSurgeryReceipt.bep52InfohashV2.slice(0, 12)}`
           : undefined
+      let refineryDelivery: RsiRefineryDeliveryResult | null = null
+      if (ctx.llmPrincipalEngine?.enabled) {
+        const diffLines: Array<string> = []
+        const champEntries = applied.championSnapshot?.entries ?? []
+        const candEntries = applied.candidateSnapshot?.entries ?? []
+        for (let idx = 0; idx < candEntries.length; idx += 1) {
+          const ce = candEntries[idx]!
+          const pe = champEntries[idx]
+          diffLines.push(
+            `--- a/${ce.relPath}\n+++ b/${ce.relPath}\n-${(pe?.content ?? "").slice(0, 1_500)}\n+${ce.content.slice(0, 1_500)}`
+          )
+        }
+        const refineryRes = yield* ctx.llmPrincipalEngine
+          .reviewAndDeliverPromotion(fs, pathSvc, {
+            loopSpec: rec.spec,
+            claimId,
+            lever: applied.lever,
+            hypothesisSummary: applied.hypothesisSummary,
+            authorModel: applied.authorModel ?? "openagents/pq4a",
+            touchedPaths: applied.touchedPaths,
+            unifiedDiffSummary: diffLines.join("\n\n"),
+            forbiddenPathGlobs: rec.spec.benchmark.forbiddenPathGlobs,
+            workspaceDir,
+            explicitReviewerModelOverride: ctx.explicitRefineryReviewerModel,
+            githubRepo: ctx.githubRepo
+          })
+          .pipe(
+            Effect.mapError(
+              (err) =>
+                new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+            )
+          )
+        refineryDelivery = refineryRes
+        collectedUsageSteps.push(refineryRes.usageStep)
+        shiftDebitedMicros += computeRsiUsageStepCostMicros(refineryRes.usageStep)
+      }
+
+      const effectiveArtifactRef =
+        loraArtifactRef ??
+        (refineryDelivery?.gitCommitSha !== null && refineryDelivery?.gitCommitSha !== undefined
+          ? `commit:${refineryDelivery.gitCommitSha}`
+          : undefined)
       const promoRes = yield* callAction(
         ownerCaller,
         scope,
@@ -1183,10 +1242,25 @@ export const executeShiftStages4And5Effect = (
           train_split_sha256: devSplitSha256,
           holdout_split_sha256: confirmEvaluation.confirmSplitSha256,
           optimizer_kind: resolveHonestOptimizerForLever(applied.lever, applied.optimizerId),
+          ...(goldenGateCmd !== undefined && goldenGateCmd.trim().length > 0
+            ? {
+                verify_command:
+                  workspaceDir && workspaceDir.trim().length > 0
+                    ? `cd ${JSON.stringify(workspaceDir)} && (${goldenGateCmd.trim()})`
+                    : goldenGateCmd.trim()
+              }
+            : {}),
+          ...(refineryDelivery !== null
+            ? {
+                reviewer_approved: refineryDelivery.approved,
+                author_model: refineryDelivery.authorModel,
+                reviewer_model: refineryDelivery.reviewerModel
+              }
+            : {}),
           ...(settledSurgeryReceipt !== null
             ? { surgery_gates_1_to_7_passed: settledSurgeryReceipt.admitted }
             : {}),
-          ...(loraArtifactRef !== undefined ? { artifact_ref: loraArtifactRef } : {}),
+          ...(effectiveArtifactRef !== undefined ? { artifact_ref: effectiveArtifactRef } : {}),
           cost_evidence: {
             champion_expected_loss_micros: championExpectedLossMicros,
             candidate_expected_loss_micros: candidateExpectedLossMicros
@@ -1235,6 +1309,7 @@ export const executeShiftStages4And5Effect = (
           reanchorFit: applied.reanchorFit,
           surgeryJobSpec: applied.surgeryJobSpec,
           surgeryForgeReceipt: settledSurgeryReceipt,
+          refineryDelivery,
           promotionReceipt: receipt,
           chatEventAppended: chatSent,
           errorReason: null

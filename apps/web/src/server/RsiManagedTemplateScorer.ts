@@ -22,6 +22,10 @@ import { randomUUID } from "node:crypto"
 import { tmpdir } from "node:os"
 import { Clock, Effect, type FileSystem, Option, type Path, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
+import {
+  computeRsiUsageStepCostMicros,
+  type RsiInferenceUsageStep
+} from "@openagentsinc/shared/rsi-service.ts"
 import type { ActionCallerContext, ActionInvokeServiceApi } from "./ActionInvokeService.ts"
 import {
   defaultSubprocessScorerRunner,
@@ -44,7 +48,11 @@ export interface RsiLlmRubricJudgeHook {
     readonly scorerKind: "support_ops_grader" | "company_operator_replay"
     readonly benchCase: RsiSynthesizedCase
     readonly candidateArtifactText: string
-  }) => Effect.Effect<{ readonly scoreBps: number; readonly costUsdMicros: number } | null>
+  }) => Effect.Effect<{
+    readonly scoreBps: number
+    readonly costUsdMicros: number
+    readonly usageStep?: RsiInferenceUsageStep | undefined
+  } | null>
 }
 
 export interface MakeManagedTemplateScorerOptions {
@@ -89,14 +97,28 @@ const readWorkspaceArtifactTexts = (
     if (!cwd || cwd.trim().length === 0) {
       return { combinedText: "", decisionSettings: null, recipeJson: null }
     }
+    const rsiSubdir = pathSvc.join(cwd, ".openagents/rsi")
+    const rsiDirExists = yield* fs.exists(rsiSubdir).pipe(Effect.orElseSucceed(() => false))
+    const dynamicRsiPaths: Array<string> = []
+    if (rsiDirExists) {
+      const entries = yield* fs.readDirectory(rsiSubdir).pipe(Effect.orElseSucceed(() => [] as Array<string>))
+      for (const name of [...entries].sort()) {
+        if (name.endsWith(".md") || name.endsWith(".json")) {
+          dynamicRsiPaths.push(`.openagents/rsi/${name}`)
+        }
+      }
+    }
     const candidateRelPaths = [
-      `.openagents/rsi/${slug}-playbook.md`,
-      `.openagents/rsi/playbook.md`,
-      `SUPPORT_PLAYBOOK.md`,
-      `AGENTS.md`,
-      `SOUL.md`,
-      `policy/decision-settings.json`,
-      `.openagents/rsi/${slug}-recipe.json`
+      ...new Set([
+        `.openagents/rsi/${slug}-playbook.md`,
+        `.openagents/rsi/playbook.md`,
+        ...dynamicRsiPaths,
+        `SUPPORT_PLAYBOOK.md`,
+        `AGENTS.md`,
+        `SOUL.md`,
+        `policy/decision-settings.json`,
+        `.openagents/rsi/${slug}-recipe.json`
+      ])
     ]
     const chunks: Array<string> = []
     let decisionSettings: Readonly<Record<string, unknown>> | null = null
@@ -724,6 +746,7 @@ export const makeManagedTemplateScorerRunner = (
         let llmSum = 0
         let llmCount = 0
         let llmCostMicros = 0
+        const judgeUsageSteps: Array<RsiInferenceUsageStep> = []
         for (const c of cases) {
           const judged = yield* options.llmRubricJudge.scoreCaseRubricBps({
             slug: req.slug,
@@ -734,7 +757,16 @@ export const makeManagedTemplateScorerRunner = (
           if (judged !== null) {
             llmSum += judged.scoreBps
             llmCount += 1
-            llmCostMicros += judged.costUsdMicros
+            const stepCost =
+              judged.costUsdMicros > 0
+                ? judged.costUsdMicros
+                : judged.usageStep !== undefined
+                  ? computeRsiUsageStepCostMicros(judged.usageStep)
+                  : 0
+            llmCostMicros += stepCost
+            if (judged.usageStep !== undefined) {
+              judgeUsageSteps.push(judged.usageStep)
+            }
           }
         }
         if (llmCount === cases.length && llmCount > 0) {
@@ -747,7 +779,8 @@ export const makeManagedTemplateScorerRunner = (
             harnessErrors: 0,
             metrics: { llm_judged_cases: llmCount },
             durationMs: Math.max(1, finishedMs - startedMs),
-            costUsdMicros: llmCostMicros
+            costUsdMicros: llmCostMicros,
+            ...(judgeUsageSteps.length > 0 ? { usageSteps: judgeUsageSteps } : {})
           }
         }
       }

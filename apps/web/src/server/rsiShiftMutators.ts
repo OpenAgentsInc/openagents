@@ -39,6 +39,7 @@ import {
   type RsiCandidatePatchRecipe,
   type RsiPersistedBoundedReflectionSpec
 } from "./rsiLoopState.ts"
+import type { RsiLlmPrincipalEngineApi, RsiModelFamily } from "./RsiLlmPrincipalEngine.ts"
 import {
   BOUNDED_REFLECTION_OPTIMIZER_ID,
   decodeJsonRecordEffect,
@@ -177,12 +178,18 @@ export interface AppliedCandidateMutation {
   readonly reanchorFit: ReAnchorFitResult | null
   readonly surgeryJobSpec: SurgeryJobSpec | null
   readonly surgeryContractId: typeof BEHAVIORAL_SURGERY_CONTRACT | null
+  readonly authorModel?: string | undefined
+  readonly authorFamily?: RsiModelFamily | undefined
   readonly usageSteps?: ReadonlyArray<RsiInferenceUsageStep> | undefined
 }
 
 export interface RsiCandidateMutatorContext extends RsiProposerCallbackContext {
   readonly targetConfig: RsiLoopShiftTargetConfig
   readonly extraForbiddenGlobs: ReadonlyArray<string>
+  readonly autopsyHypothesisSummary?: string | undefined
+  readonly autopsyTargetRelPaths?: ReadonlyArray<string> | undefined
+  readonly plateauStreak?: number | undefined
+  readonly priorUsageSteps?: ReadonlyArray<RsiInferenceUsageStep> | undefined
 }
 
 export interface RsiCandidateMutator {
@@ -488,7 +495,8 @@ const buildLoraEscalationJobSpec = (
  */
 export const makeDefaultRsiCandidateMutator = (
   fs: FileSystem.FileSystem,
-  pathSvc: Path.Path
+  pathSvc: Path.Path,
+  llmPrincipalEngine?: RsiLlmPrincipalEngineApi | undefined
 ): RsiCandidateMutator => ({
   id: "openagents_composite_mutator_v1",
   proposeAndApply: (ctx) =>
@@ -934,6 +942,121 @@ export const makeDefaultRsiCandidateMutator = (
           surgeryJobSpec: null,
           surgeryContractId: null
         } satisfies AppliedCandidateMutation
+      }
+
+      // 4b. Live `P2` LLM Proposer (`RsiLlmPrincipalEngine` on PQ4A + DeepSeek V4.1 Flash 1214, `#14717`)
+      if (llmPrincipalEngine?.enabled) {
+        const defaultTargetRelPath =
+          ctx.targetConfig.boundedReflection?.targetRelPath ??
+          `.openagents/rsi/${ctx.loopSpec.slug}-playbook.md`
+        const llmProposedOpt = yield* llmPrincipalEngine
+          .proposeMutation({
+            loopSpec: ctx.loopSpec,
+            selectedLever: ctx.selectedLever,
+            autopsy: {
+              failureCode: ctx.failureCode,
+              firstBadSeq: ctx.firstBadSeq,
+              hypothesisSummary: ctx.autopsyHypothesisSummary,
+              targetRelPaths: ctx.autopsyTargetRelPaths
+            },
+            plateauStreak: ctx.plateauStreak ?? 0,
+            devCases: ctx.devCases,
+            lessonsMarkdown: ctx.lessonsMarkdown,
+            deadEndSignatures: ctx.deadEndSignatures,
+            defaultTargetRelPath,
+            workspaceDir: ctx.workspaceDir,
+            fs,
+            pathSvc,
+            extraForbiddenGlobs: ctx.extraForbiddenGlobs,
+            readWorkspaceFileAsProposer: ctx.readWorkspaceFileAsProposer
+          })
+          .pipe(
+            Effect.map((v) => v as typeof v | null),
+            Effect.catchTag("RsiLlmEngineError", () => Effect.succeed(null))
+          )
+
+        if (llmProposedOpt !== null) {
+          const relPaths = llmProposedOpt.edits.map((e) => e.relPath)
+          const admission = admitRsiCandidateMutation({
+            lever: llmProposedOpt.lever,
+            touchedPaths: relPaths,
+            forbiddenPathGlobs: forbiddenGlobs
+          })
+          if (!admission.admitted) {
+            return yield* new RsiShiftMutationError({
+              code:
+                admission.reason === "holdout_boundary_violated"
+                  ? "holdout_boundary_violated"
+                  : "forbidden_path_modified",
+              status: 403,
+              message: `P2 Proposer (${llmProposedOpt.authorModel}) rejected (${admission.reason}) on [${relPaths.join(", ")}].`,
+              attemptedPaths: relPaths
+            })
+          }
+          const normSig = normalizeHypothesisSignature(llmProposedOpt.signatureKey)
+          if (!ctx.deadEndSignatures.has(normSig)) {
+            let championSnap: WorkspaceTreeSnapshot | null = null
+            let candidateSnap: WorkspaceTreeSnapshot | null = null
+            if (ctx.workspaceDir) {
+              championSnap = yield* captureWorkspaceSnapshot(fs, pathSvc, ctx.workspaceDir, relPaths)
+              for (const ed of llmProposedOpt.edits) {
+                const resolved = yield* assertSafeRelativeWorkspacePath(
+                  pathSvc,
+                  ctx.workspaceDir,
+                  ed.relPath
+                )
+                yield* fs.makeDirectory(pathSvc.dirname(resolved.absPath), { recursive: true }).pipe(
+                  Effect.flatMap(() => fs.writeFileString(resolved.absPath, ed.content)),
+                  Effect.mapError(
+                    (e) =>
+                      new RsiShiftMutationError({
+                        code: "workspace_io_failed",
+                        status: 500,
+                        message: `Failed writing P2 Proposer edit "${ed.relPath}": ${e.message}`
+                      })
+                  )
+                )
+              }
+              candidateSnap = yield* captureWorkspaceSnapshot(
+                fs,
+                pathSvc,
+                ctx.workspaceDir,
+                relPaths
+              )
+            }
+            const combinedSteps: ReadonlyArray<RsiInferenceUsageStep> = [
+              ...(ctx.priorUsageSteps ?? []),
+              llmProposedOpt.usageStep
+            ]
+            const proposerCostUsdMicros = Math.max(
+              1,
+              summarizeRsiUsageSteps(combinedSteps).totalInferenceCostUsdMicros
+            )
+            const patchDigest = sha256Hex(canonicalJsonString(llmProposedOpt.edits))
+            return {
+              optimizerId: llmProposedOpt.optimizerId,
+              lever: llmProposedOpt.lever,
+              failureCode: ctx.failureCode,
+              hypothesisSummary: llmProposedOpt.hypothesisSummary,
+              rawSignatureKey: llmProposedOpt.signatureKey,
+              normalizedDeadEndSignature: normSig,
+              touchedPaths: relPaths,
+              proposerCostUsdMicros,
+              efficiencyGainBps: llmProposedOpt.efficiencyGainBps,
+              authorityMutantsSurvived: 0,
+              artifactPayloadDigest: patchDigest,
+              settingsOrPatchDigest: patchDigest,
+              championSnapshot: championSnap,
+              candidateSnapshot: candidateSnap,
+              reanchorFit: null,
+              surgeryJobSpec: null,
+              surgeryContractId: null,
+              authorModel: llmProposedOpt.authorModel,
+              authorFamily: llmProposedOpt.authorFamily,
+              usageSteps: combinedSteps
+            } satisfies AppliedCandidateMutation
+          }
+        }
       }
 
       // 5. Declarative `boundedReflection` (`bounded_reflection.v1`) Prompt/Rule Candidates

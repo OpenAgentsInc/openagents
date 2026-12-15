@@ -52,6 +52,7 @@ import { AcpRegistryService } from "./AcpRegistryService.ts"
 import { ActionInvokeService } from "./ActionInvokeService.ts"
 import { RsiAutonomousShiftRunner } from "./RsiAutonomousShiftRunner.ts"
 import { RsiBenchmarkSynthesizer } from "./RsiBenchmarkSynthesizer.ts"
+import { RsiLlmPrincipalEngine } from "./RsiLlmPrincipalEngine.ts"
 import { RsiLoopService } from "./RsiLoopService.ts"
 import { RsiSlashCommandDispatcher } from "./rsiSlashCommandDispatcher.ts"
 import { AgentDeviceAuthService } from "./AgentDeviceAuthService.ts"
@@ -546,6 +547,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       Layer.mergeAll(ActionInvokeServiceLive, CoreControlPlane, RsiLoopServiceLive)
     )
   )
+  const RsiLlmPrincipalEngineLive = RsiLlmPrincipalEngine.HttpLive.pipe(
+    Layer.provide(ApiHttpClientFetchLayer)
+  )
   const RsiAutonomousShiftRunnerLive = RsiAutonomousShiftRunner.layerFromEnv.pipe(
     Layer.provideMerge(
       Layer.mergeAll(
@@ -553,6 +557,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
         RsiLoopServiceLive,
         RsiBenchmarkSynthesizerLive,
         BehavioralSurgeryMarketplaceServiceLive,
+        RsiLlmPrincipalEngineLive,
         BaseStores
       )
     )
@@ -623,6 +628,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
     DogfoodSystemsServiceLive,
     BehavioralSurgeryMarketplaceServiceLive,
     RsiBenchmarkSynthesizerLive,
+    RsiLlmPrincipalEngineLive,
     RsiLoopServiceLive,
     RsiAutonomousShiftRunnerLive,
     RsiSlashCommandDispatcherLive,
