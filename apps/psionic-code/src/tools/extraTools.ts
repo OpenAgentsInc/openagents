@@ -23,9 +23,12 @@ export const TodoItemSchema = Schema.Struct({
 })
 export type TodoItem = typeof TodoItemSchema.Type
 
+const TodoListSchema = Schema.Array(TodoItemSchema)
+const TodoListFromJsonString = Schema.fromJsonString(TodoListSchema)
+
 const TodoWriteArgsJson = Schema.fromJsonString(
   Schema.Struct({
-    todos: Schema.Array(TodoItemSchema)
+    todos: Schema.Union([TodoListSchema, TodoListFromJsonString])
   })
 )
 

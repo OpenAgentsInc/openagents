@@ -71,6 +71,21 @@ describe("Round 4 parity — todos, webfetch, permission modes, and git checkpoi
     expect(readRes.ok).toBe(true)
     expect(readRes.content).toContain("✓ Wire MCP client [high]")
     expect(readRes.content).toContain("◐ Add checkpoints")
+
+    // Also accept JSON-encoded string `todos` (models obeying `{ type: "string" }` JSON schema)
+    const stringWriteRes = await Effect.runPromise(
+      todowrite!.executeRaw(
+        JSON.stringify({
+          todos: JSON.stringify([
+            { id: "t1", content: "Wire MCP client", status: "completed", priority: "high" },
+            { id: "t2", content: "Add checkpoints", status: "completed" }
+          ])
+        }),
+        ctx
+      )
+    )
+    expect(stringWriteRes.ok).toBe(true)
+    expect(stringWriteRes.preview).toBe("2/2 done")
   })
 
   it("blocks private SSRF hosts in webfetch and converts public HTML cleanly to Markdown", async () => {
