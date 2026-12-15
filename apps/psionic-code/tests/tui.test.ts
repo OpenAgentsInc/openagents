@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest"
 import {
+  COMPOSER_KEY_BINDINGS,
   DARKLIT_PSIONIC_THEME,
+  MAX_COMPOSER_LINES,
+  MIN_COMPOSER_LINES,
   PSIONIC_EMBLEM_LINES,
   PSIONIC_GLYPHS,
   formatDisplayPath,
@@ -96,6 +99,7 @@ describe("Psionic Code TUI layout & hierarchy", () => {
       })
     ).toBe("local/pq4a · auto · cloud · 2,514 tok")
 
+    expect(formatFooterRight(false)).toContain("shift+enter")
     expect(formatFooterRight(false)).toContain("/help")
     expect(formatFooterRight(true)).toContain("esc interrupt")
 
@@ -107,5 +111,22 @@ describe("Psionic Code TUI layout & hierarchy", () => {
         estimated: false
       })
     ).toBe("81.4 tok/s · 211 tok · 3.6s")
+  })
+
+  it("binds Enter to submit and Shift+Enter / Option+Enter / LF to newline for scrollable multiline input", () => {
+    expect(MIN_COMPOSER_LINES).toBe(1)
+    expect(MAX_COMPOSER_LINES).toBeGreaterThanOrEqual(6)
+
+    const plainEnter = COMPOSER_KEY_BINDINGS.find(
+      (b) => b.name === "return" && !b.shift && !b.meta && !b.ctrl
+    )
+    const shiftEnter = COMPOSER_KEY_BINDINGS.find((b) => b.name === "return" && b.shift === true)
+    const metaEnter = COMPOSER_KEY_BINDINGS.find((b) => b.name === "return" && b.meta === true)
+    const linefeed = COMPOSER_KEY_BINDINGS.find((b) => b.name === "linefeed")
+
+    expect(plainEnter?.action).toBe("submit")
+    expect(shiftEnter?.action).toBe("newline")
+    expect(metaEnter?.action).toBe("newline")
+    expect(linefeed?.action).toBe("newline")
   })
 })

@@ -15,12 +15,11 @@
 import * as os from "node:os"
 import {
   BoxRenderable,
-  InputRenderable,
-  InputRenderableEvents,
   MarkdownRenderable,
   ScrollBoxRenderable,
   TextAttributes,
   TextRenderable,
+  TextareaRenderable,
   bold,
   createCliRenderer,
   fg,
@@ -51,6 +50,9 @@ import { ChatSession } from "../chat/session.ts"
 import { createSessionTranscript } from "../chat/transcript.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
+  COMPOSER_KEY_BINDINGS,
+  MAX_COMPOSER_LINES,
+  MIN_COMPOSER_LINES,
   PSIONIC_EMBLEM_LINES,
   PSIONIC_GLYPHS,
   formatDisplayPath,
@@ -251,16 +253,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   spinnerRow.add(activityText)
 
   // PromptInput.tsx: edge-to-edge top & bottom single horizontal rules, transparent ground.
+  // Grows from 1..MAX_COMPOSER_LINES on Shift+Enter / wrapped lines and scrolls internally beyond that.
   const inputBox = new BoxRenderable(renderer, {
     id: "psionic-input-box",
     width: "100%",
-    height: 3,
     border: ["top", "bottom"],
     borderStyle: "single",
     borderColor: theme.border.prompt,
     backgroundColor: theme.surface.input,
     flexDirection: "row",
-    alignItems: "center",
+    alignItems: "flex-start",
     paddingLeft: 1,
     paddingRight: 1
   })
@@ -274,15 +276,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     height: 1
   })
 
-  const input = new InputRenderable(renderer, {
+  const input = new TextareaRenderable(renderer, {
     id: "psionic-input",
     flexGrow: 1,
+    minHeight: MIN_COMPOSER_LINES,
+    maxHeight: MAX_COMPOSER_LINES,
+    wrapMode: "word",
+    scrollMargin: 1,
     placeholder: 'Try "explain this codebase" or /help',
     placeholderColor: theme.text.muted,
     textColor: theme.text.primary,
     focusedTextColor: theme.text.primary,
     backgroundColor: theme.surface.input,
-    focusedBackgroundColor: theme.surface.input
+    focusedBackgroundColor: theme.surface.input,
+    keyBindings: [...COMPOSER_KEY_BINDINGS]
   })
 
   inputBox.add(promptGlyph)
@@ -322,7 +329,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const bottomDock = new BoxRenderable(renderer, {
     id: "psionic-dock",
     width: "100%",
-    height: 5,
     flexShrink: 0,
     flexDirection: "column"
   })
@@ -1175,13 +1181,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
-  input.on(InputRenderableEvents.ENTER, (submittedValue: string) => {
-    const value = submittedValue.length > 0 ? submittedValue : input.value
+  input.onContentChange = () => {
+    renderer.requestRender()
+  }
+
+  input.onSubmit = () => {
+    if (isStreaming) return
+    const value = input.plainText
     if (value.trim().length === 0) return
-    input.value = ""
+    input.clear()
     renderer.requestRender()
     void runPrompt(value)
-  })
+  }
 
   renderer.keyInput.on("keypress", (key: KeyEvent) => {
     if (key.name === "pageup") {
@@ -1212,8 +1223,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         lastCtrlCAt = Date.now()
         return
       }
-      if (input.value.length > 0) {
-        input.value = ""
+      if (input.plainText.length > 0) {
+        input.clear()
         stopSpinner("Cleared input. Press Ctrl+C again to exit.", theme.feedback.warning)
         lastCtrlCAt = Date.now()
         return

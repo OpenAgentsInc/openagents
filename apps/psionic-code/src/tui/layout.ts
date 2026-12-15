@@ -2,7 +2,27 @@
  * Layer 7 — Pure layout geometry constants and text formatters for Psionic Code's
  * Claude Code-structured fullscreen TUI.
  */
+import type { KeyBinding } from "@opentui/core"
 import type { ChatEndpoint, ChatTurnMetrics, ExecutionMode } from "../chat/provider.ts"
+
+export const MIN_COMPOSER_LINES = 1
+export const MAX_COMPOSER_LINES = 8
+
+/**
+ * Chat composer bindings: Enter submits; Shift+Enter (Kitty & modifyOtherKeys),
+ * Option/Alt+Enter, Ctrl+Enter, and Ctrl+J / LF insert a newline for multiline
+ * editing and vertical scrolling inside the composer.
+ */
+export const COMPOSER_KEY_BINDINGS: readonly KeyBinding[] = [
+  { name: "return", action: "submit" },
+  { name: "kpenter", action: "submit" },
+  { name: "return", shift: true, action: "newline" },
+  { name: "kpenter", shift: true, action: "newline" },
+  { name: "return", meta: true, action: "newline" },
+  { name: "kpenter", meta: true, action: "newline" },
+  { name: "return", ctrl: true, action: "newline" },
+  { name: "linefeed", action: "newline" }
+]
 
 /**
  * Exact glyph vocabulary mirroring Claude Code's `constants/figures.ts`,
@@ -92,5 +112,5 @@ export function formatFooterRight(isStreaming: boolean): string {
   if (isStreaming) {
     return "esc interrupt · pgup/pgdn scroll"
   }
-  return "? /help · /model · ctrl+c ×2 exit"
+  return "shift+enter newline · /help · ctrl+c ×2 exit"
 }
