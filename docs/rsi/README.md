@@ -1,12 +1,13 @@
 # OpenAgents RSI — Recursive Self-Improvement as a Service
 
-- **Date:** 2026-12-09
-- **Status:** Implemented, Dogfooded & Shipped (`Phases R0–R9` & `Launch L1–L3` Live on `origin/main`: `b68d420c0e`, `9c90cc80aa`, `9d117b0c19`, `a355bd1acb`, `e4e29aa712`, `4dd52001f7`, `#14596`, `#14618`, `#14619`, `#14620`)
+- **Date:** 2026-12-09 (Audited & Updated 2026-12-14)
+- **Status:** Deterministic Spine, `#authority` Policy, CLI/MCP/SDK & 4-Primitive UI Shipped (`Phases R0–R9` & `Launch L1–L3`: `b68d420c0e`..`4dd52001f7`, `#14587`–`#14620`); Live `PQ4A` (`DQ4A`) + `DeepSeek V4.1 Flash 1214` Autonomous Principal, Scorer & Convex Wiring Audited in [`../audits/2026-12-14-rsi-as-a-service-audit.md`](../audits/2026-12-14-rsi-as-a-service-audit.md) (`W1–W8`)
 - **Scope:** `docs/rsi`, `docs/pro`, `packages/shared`, `packages/ui`, `packages/agent`, `apps/web/src/server`, `apps/web/confect`, `apps/desktop`, `apps/ios`, `apps/android`, `apps/cli`, `runtime/cloud`, `runtime/gbench`, `runtime/pay`, `evals/*`, `vendor/psionic`, `protocols/proto`
 - **Companion Specifications:**
   - [`MASTER_SPEC.md`](MASTER_SPEC.md) — **Unified Master Architecture & Implementation Specification (`Phases R0–R5`)**
   - [`ONBOARDING_AND_BENCHMARKS_GUIDE.md`](ONBOARDING_AND_BENCHMARKS_GUIDE.md) — **Dirt-Simple Customer Onboarding & Turnkey Benchmark Authoring Guide**
   - [`DOGFOODING_CATALOG.md`](DOGFOODING_CATALOG.md) — **OpenAgents Internal 24/7 RSI Dogfooding Catalog (`Loops D1–D10`)**
+  - [`../audits/2026-12-14-rsi-as-a-service-audit.md`](../audits/2026-12-14-rsi-as-a-service-audit.md) — **2026-12-14 Forensic Code Audit & `PQ4A` (`DQ4A`) + `DeepSeek V4.1 Flash 1214` Completion Plan (`Workstreams W1–W8`)**
   - [`../pro/README.md`](../pro/README.md) · [`../pro/COMPANY_ALIGNED_OPERATORS_SPEC.md`](../pro/COMPANY_ALIGNED_OPERATORS_SPEC.md) · [`../pro/SLACK_AGENT_SPEC.md`](../pro/SLACK_AGENT_SPEC.md) (*OpenAgents Pro & Company-Aligned Operators*)
   - [`../agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md`](../agent-q/TERMINAL_BENCH_HILLCLIMBING_SPEC.md) · [`../agent-q/MASTER_SPEC.md`](../agent-q/MASTER_SPEC.md) (*Agent Q Scientific Hillclimbing & 5-Layer Full-Stack Co-Design*)
   - [`../audits/2026-12-08-ui-simplification-audit.md`](../audits/2026-12-08-ui-simplification-audit.md) (*4-Primitive Chat-Centric UI Architecture*)
@@ -101,6 +102,7 @@ flowchart TB
 | **[`MASTER_SPEC.md`](MASTER_SPEC.md)** | **Authoritative engineering specification:** system architecture, 6-lever escalation ladder, non-colluding principal topology, 5-rung statistical promotion funnel, Cloud USD credit & cutoff math, `openagents.rsi.*` Action Bus & Confect schemas, `#authority` `rsi-loop-policy.coax` rules, Effect v4.2.0 service blueprint, threat model, and `Phases R0–R5` execution roadmap. |
 | **[`ONBOARDING_AND_BENCHMARKS_GUIDE.md`](ONBOARDING_AND_BENCHMARKS_GUIDE.md)** | **Product & onboarding playbook:** step-by-step conversational onboarding in the 4-primitive UI, how we synthesize benchmarks for users starting from raw repos/tickets/chats, 6 turnkey benchmark templates, inline OAuth/calibration/budget cards, and CLI/SDK/`/v1` API headless quickstart. |
 | **[`DOGFOODING_CATALOG.md`](DOGFOODING_CATALOG.md)** | **Internal operations & dogfood reference:** how OpenAgents runs 10 continuous RSI loops (`D1–D10`) on its own codebase, models, docs, UI, support inbox, and fleet—dogfooding the exact customer service in production. |
+| **[`../audits/2026-12-14-rsi-as-a-service-audit.md`](../audits/2026-12-14-rsi-as-a-service-audit.md)** | **Forensic code audit & completion roadmap (`2026-12-14`):** subsystem-by-subsystem readiness matrix (`origin/main` @ `267fa54ff2`), shims vs. real verification paths, and `W1–W8` engineering plan to finish RSI-as-a-Service on `PQ4A` (`DQ4A`) and `DeepSeek V4.1 Flash 1214`. |
 
 ---
 
