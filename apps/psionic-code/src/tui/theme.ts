@@ -1,6 +1,12 @@
 /**
  * Layer 7 — Effect Schema semantic theme tokens for Psionic Code's OpenTUI renderer.
  *
+ * Preserves OpenAgents Darklit v2 (`#000000` ground + Psionic blue accent) while
+ * encoding the exact 5-tier intensity and surface hierarchy from Claude Code's
+ * fullscreen TUI (`text` > `accent` > `secondary` > `muted` > `subtle`, with a
+ * subtle elevated band strictly for submitted user prompts and medium-contrast
+ * horizontal prompt rules).
+ *
  * Components reference tokens strictly by semantic role (never raw hex literals).
  */
 import { SyntaxStyle, type NativeResourceOwner } from "@opentui/core"
@@ -9,19 +15,22 @@ import * as Schema from "effect/Schema"
 export const PsionicThemeTokens = Schema.Struct({
   surface: Schema.Struct({
     ground: Schema.NonEmptyString,
-    panel: Schema.NonEmptyString,
-    input: Schema.NonEmptyString,
-    inputFocused: Schema.NonEmptyString
+    userMessage: Schema.NonEmptyString,
+    code: Schema.NonEmptyString,
+    input: Schema.NonEmptyString
   }),
   border: Schema.Struct({
-    subtle: Schema.NonEmptyString,
-    focused: Schema.NonEmptyString
+    prompt: Schema.NonEmptyString,
+    promptActive: Schema.NonEmptyString,
+    subtle: Schema.NonEmptyString
   }),
   text: Schema.Struct({
     primary: Schema.NonEmptyString,
     secondary: Schema.NonEmptyString,
     muted: Schema.NonEmptyString,
+    subtle: Schema.NonEmptyString,
     accent: Schema.NonEmptyString,
+    accentShimmer: Schema.NonEmptyString,
     userPrompt: Schema.NonEmptyString
   }),
   feedback: Schema.Struct({
@@ -42,24 +51,32 @@ export const PsionicThemeTokens = Schema.Struct({
 export type PsionicThemeTokens = typeof PsionicThemeTokens.Type
 
 /**
- * Darklit v2 high-contrast terminal palette aligned with OpenAgents design discipline.
+ * Darklit v2 terminal palette mapped onto Claude Code's 5-tier intensity hierarchy:
+ * - Tier 1 (`#ffffff` / `#f4f4f6`): primary prose, bold headers/tool names, user text, `⏺` reply bullet
+ * - Tier 2 (`#60a5fa` / `#93c5fd`): Psionic brand emblem, live animated spinner, running tool dot
+ * - Tier 3 (`#34d399` / `#fbbf24` / `#f87171`): semantic tool success, warnings, errors
+ * - Tier 4 (`#a4a4b2`): secondary args, tool results, thinking body
+ * - Tier 5 (`#7a7a88` / `#585866`): prompt horizontal rules, `∴` header, `❯` history gutter, `⎿` connector, footer hints
  */
 export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(PsionicThemeTokens)({
   surface: {
     ground: "#000000",
-    panel: "#0b0b0d",
-    input: "#111114",
-    inputFocused: "#141418"
+    userMessage: "#1f1f24",
+    code: "#0b0b0e",
+    input: "#000000"
   },
   border: {
-    subtle: "#2c2c34",
-    focused: "#e4e4ec"
+    prompt: "#7a7a88",
+    promptActive: "#9898a8",
+    subtle: "#34343e"
   },
   text: {
     primary: "#f4f4f6",
-    secondary: "#b8b8c4",
-    muted: "#747482",
+    secondary: "#a4a4b2",
+    muted: "#7a7a88",
+    subtle: "#585866",
     accent: "#60a5fa",
+    accentShimmer: "#93c5fd",
     userPrompt: "#ffffff"
   },
   feedback: {
@@ -91,7 +108,7 @@ export function createPsionicSyntaxStyle(
       "markup.heading.3": { fg: theme.syntax.heading, bold: true },
       "markup.strong": { fg: theme.text.primary, bold: true },
       "markup.italic": { fg: theme.text.secondary, italic: true },
-      "markup.raw": { fg: theme.syntax.code, bg: theme.surface.panel },
+      "markup.raw": { fg: theme.syntax.code, bg: theme.surface.code },
       "markup.link": { fg: theme.syntax.link, underline: true },
       "markup.link.url": { fg: theme.text.muted },
       "markup.list": { fg: theme.text.accent },

@@ -1,18 +1,30 @@
 /**
  * Layer 7 — Interactive fullscreen `@opentui/core` chat application for Psionic Code.
  *
- * Runs in alternate-screen mode (`screenMode: "alternate-screen"`) with a scrollable
- * transcript (`ScrollBoxRenderable`), live streaming `MarkdownRenderable` updates,
- * and a pinned composer & status dock.
+ * Mirrors Claude Code's exact fullscreen screen geometry and 5-tier intensity hierarchy
+ * on OpenAgents' Darklit v2 (`#000000`) palette:
+ * - No persistent top header bar — scrollable transcript opens with a 3-line Condensed
+ *   Welcome Header (Psionic `Ψ` emblem + bold title/muted version, model/mode, cwd).
+ * - Strict 2-column vertical alignment rail: every glyph (`❯`, `∴`, `⏺`, `✻`) sits on
+ *   column 1 and every content block starts on column 3.
+ * - Borderless `∴` thinking blocks, 2-row `⏺ tool(args)` + `  ⎿  result` trees, `⏺`
+ *   assistant markdown responses with right-aligned `tok/s` footers, full-width subtle
+ *   user message bands, animated spinner row, edge-to-edge top/bottom `───` composer
+ *   rules, and a split two-column bottom footer.
  */
+import * as os from "node:os"
 import {
   BoxRenderable,
   InputRenderable,
   InputRenderableEvents,
   MarkdownRenderable,
   ScrollBoxRenderable,
+  TextAttributes,
   TextRenderable,
+  bold,
   createCliRenderer,
+  fg,
+  t,
   type CliRenderer,
   type KeyEvent,
   type SyntaxStyle
@@ -33,17 +45,28 @@ import {
   ChatTurnEvent,
   resolveChatSelection,
   type ChatEndpoint,
-  type ChatTurnMetrics,
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
 import { createSessionTranscript } from "../chat/transcript.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
+  PSIONIC_EMBLEM_LINES,
+  PSIONIC_GLYPHS,
+  formatDisplayPath,
+  formatElapsedSeconds,
+  formatFooterLeft,
+  formatFooterRight,
+  formatTurnMetrics,
+  formatWelcomeSubtitle
+} from "./layout.ts"
+import {
   DARKLIT_PSIONIC_THEME,
   createPsionicSyntaxStyle,
   type PsionicThemeTokens
 } from "./theme.ts"
+
+export { formatTurnMetrics }
 
 export interface LaunchChatTuiOptions {
   readonly mode?: ExecutionMode | undefined
@@ -54,20 +77,14 @@ export interface LaunchChatTuiOptions {
   readonly theme?: PsionicThemeTokens | undefined
 }
 
+interface ToolTreeRow {
+  readonly dot: TextRenderable
+  readonly result: TextRenderable
+}
+
 const CTRL_C_EXIT_WINDOW_MS = 1800
 const PAGE_SCROLL_LINES = 10
-
-function formatElapsedSeconds(ms: number): string {
-  const seconds = Math.max(0.1, ms / 1000)
-  return `${seconds.toFixed(1)}s`
-}
-
-export function formatTurnMetrics(metrics: ChatTurnMetrics): string {
-  const prefix = metrics.estimated ? "~" : ""
-  const tps = metrics.tokensPerSecond.toFixed(1)
-  const tok = `${prefix}${metrics.outputTokens} tok`
-  return `${prefix}${tps} tok/s · ${tok} · ${formatElapsedSeconds(metrics.elapsedMs)}`
-}
+const SPINNER_INTERVAL_MS = 120
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
   if (renderer.isDestroyed) {
@@ -88,6 +105,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const systemPrompt = options.systemPrompt
   const initialSavedPrefs = readStoredPreferences()
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
+  const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
 
   const renderer = await createCliRenderer({
     screenMode: "alternate-screen",
@@ -105,97 +123,28 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let lastCtrlCAt = 0
   let closing = false
   let turnCounter = 0
+  let lastCatalogCounts: { readonly cloud: number; readonly local: number } | undefined
+
+  // Animated Claude Code-style spinner state for the row directly above the composer rule.
+  let spinnerTimer: ReturnType<typeof setInterval> | undefined
+  let spinnerFrameIndex = 0
+  let spinnerVerb = ""
+  let spinnerStartedAt: number | undefined
+  let spinnerShowInterrupt = false
 
   let resolveExit!: () => void
   const exitPromise = new Promise<void>((resolve) => {
     resolveExit = resolve
   })
 
-  // --- Shared Footer / Composer UI ---
-  const statusText = new TextRenderable(renderer, {
-    id: "psionic-status",
-    content: `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION} · connecting…`,
-    fg: theme.text.secondary,
-    truncate: true,
-    width: "100%",
-    height: 1
-  })
-
-  const activityText = new TextRenderable(renderer, {
-    id: "psionic-activity",
-    content: "Ready — type a message or /help",
-    fg: theme.text.muted,
-    truncate: true,
-    width: "100%",
-    height: 1
-  })
-
-  const inputBox = new BoxRenderable(renderer, {
-    id: "psionic-input-box",
-    width: "100%",
-    height: 3,
-    border: true,
-    borderStyle: "rounded",
-    borderColor: theme.border.focused,
-    backgroundColor: theme.surface.inputFocused,
-    flexDirection: "row",
-    alignItems: "center",
-    paddingLeft: 1,
-    paddingRight: 1,
-    gap: 1
-  })
-
-  const promptGlyph = new TextRenderable(renderer, {
-    id: "psionic-prompt-glyph",
-    content: "›",
-    fg: theme.text.accent,
-    width: 1,
-    height: 1
-  })
-
-  const input = new InputRenderable(renderer, {
-    id: "psionic-input",
-    flexGrow: 1,
-    placeholder: "Ask Psionic Code anything… (/help, /model, /clear, /exit)",
-    placeholderColor: theme.text.muted,
-    textColor: theme.text.primary,
-    focusedTextColor: theme.text.primary,
-    backgroundColor: theme.surface.input,
-    focusedBackgroundColor: theme.surface.inputFocused
-  })
-
-  inputBox.add(promptGlyph)
-  inputBox.add(input)
-
-  const hintsText = new TextRenderable(renderer, {
-    id: "psionic-hints",
-    content: "Enter send · Esc cancel · PgUp/PgDn scroll · /help commands · Ctrl+C ×2 exit",
-    fg: theme.text.muted,
-    truncate: true,
-    width: "100%",
-    height: 1
-  })
-
-  // --- Fullscreen Transcript Canvas ---
+  // --- Fullscreen Shell (no persistent top header bar, exact FullscreenLayout.tsx structure) ---
   const shell = new BoxRenderable(renderer, {
     id: "psionic-shell",
     width: "100%",
     height: "100%",
     flexDirection: "column",
-    backgroundColor: theme.surface.ground,
-    paddingLeft: 1,
-    paddingRight: 1,
-    paddingTop: 1
+    backgroundColor: theme.surface.ground
   })
-
-  const headerBar = new BoxRenderable(renderer, {
-    id: "psionic-header",
-    width: "100%",
-    height: 1,
-    flexDirection: "row",
-    marginBottom: 1
-  })
-  headerBar.add(statusText)
 
   const scrollBox = new ScrollBoxRenderable(renderer, {
     id: "psionic-transcript",
@@ -206,39 +155,270 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     scrollY: true,
     flexDirection: "column",
     gap: 1,
+    paddingTop: 1,
     paddingBottom: 1
   })
+
+  // --- Condensed Welcome Header at Top of Transcript (LogoV2/CondensedLogo.tsx) ---
+  let welcomeSubtitleText: TextRenderable | undefined
+
+  const appendWelcomeHeader = (): void => {
+    const welcomeRow = new BoxRenderable(renderer, {
+      id: `psionic-welcome-${turnCounter}`,
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "center",
+      gap: 2,
+      paddingLeft: 1,
+      paddingRight: 1,
+      marginBottom: 1
+    })
+
+    const emblemBox = new BoxRenderable(renderer, {
+      width: 7,
+      flexShrink: 0,
+      flexDirection: "column"
+    })
+    for (const line of PSIONIC_EMBLEM_LINES) {
+      emblemBox.add(
+        new TextRenderable(renderer, {
+          content: line,
+          fg: theme.text.accent,
+          width: 7,
+          height: 1
+        })
+      )
+    }
+
+    const metaBox = new BoxRenderable(renderer, {
+      flexGrow: 1,
+      flexDirection: "column"
+    })
+    const titleLine = new TextRenderable(renderer, {
+      content: t`${bold(fg(theme.text.primary)(PSIONIC_CODE_NAME))} ${fg(theme.text.muted)(`v${PSIONIC_CODE_VERSION}`)}`,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+    const subtitle = new TextRenderable(renderer, {
+      content: formatWelcomeSubtitle({
+        endpoint: session?.getEndpoint(),
+        mode: session?.getMode() ?? activeMode,
+        cloudCount: lastCatalogCounts?.cloud,
+        localCount: lastCatalogCounts?.local,
+        cloudSignedIn: Boolean(session?.getCloudAuth())
+      }),
+      fg: theme.text.muted,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+    welcomeSubtitleText = subtitle
+
+    const cwdLine = new TextRenderable(renderer, {
+      content: displayCwd,
+      fg: theme.text.muted,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+
+    metaBox.add(titleLine)
+    metaBox.add(subtitle)
+    metaBox.add(cwdLine)
+    welcomeRow.add(emblemBox)
+    welcomeRow.add(metaBox)
+    scrollBox.add(welcomeRow)
+  }
+
+  // --- Bottom Pinned Dock: Spinner Row + Horizontal-Rule Composer + Split Two-Side Footer ---
+  const spinnerRow = new BoxRenderable(renderer, {
+    id: "psionic-spinner-row",
+    width: "100%",
+    height: 1,
+    flexDirection: "row",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+  const activityText = new TextRenderable(renderer, {
+    id: "psionic-activity",
+    content: "",
+    fg: theme.text.muted,
+    truncate: true,
+    width: "100%",
+    height: 1
+  })
+  spinnerRow.add(activityText)
+
+  // PromptInput.tsx: edge-to-edge top & bottom single horizontal rules, transparent ground.
+  const inputBox = new BoxRenderable(renderer, {
+    id: "psionic-input-box",
+    width: "100%",
+    height: 3,
+    border: ["top", "bottom"],
+    borderStyle: "single",
+    borderColor: theme.border.prompt,
+    backgroundColor: theme.surface.input,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+
+  const promptGlyph = new TextRenderable(renderer, {
+    id: "psionic-prompt-glyph",
+    content: PSIONIC_GLYPHS.pointer,
+    fg: theme.text.primary,
+    width: 2,
+    flexShrink: 0,
+    height: 1
+  })
+
+  const input = new InputRenderable(renderer, {
+    id: "psionic-input",
+    flexGrow: 1,
+    placeholder: 'Try "explain this codebase" or /help',
+    placeholderColor: theme.text.muted,
+    textColor: theme.text.primary,
+    focusedTextColor: theme.text.primary,
+    backgroundColor: theme.surface.input,
+    focusedBackgroundColor: theme.surface.input
+  })
+
+  inputBox.add(promptGlyph)
+  inputBox.add(input)
+
+  // PromptInputFooter.tsx: two-column split footer (left = model/mode/tokens, right = shortcuts).
+  const footerBar = new BoxRenderable(renderer, {
+    id: "psionic-footer",
+    width: "100%",
+    height: 1,
+    flexDirection: "row",
+    justifyContent: "space-between",
+    paddingLeft: 2,
+    paddingRight: 2
+  })
+
+  const footerLeftText = new TextRenderable(renderer, {
+    id: "psionic-footer-left",
+    content: formatFooterLeft({ mode: activeMode }),
+    fg: theme.text.muted,
+    truncate: true,
+    flexShrink: 1,
+    height: 1
+  })
+
+  const footerRightText = new TextRenderable(renderer, {
+    id: "psionic-footer-right",
+    content: formatFooterRight(false),
+    fg: theme.text.muted,
+    flexShrink: 0,
+    height: 1
+  })
+
+  footerBar.add(footerLeftText)
+  footerBar.add(footerRightText)
 
   const bottomDock = new BoxRenderable(renderer, {
     id: "psionic-dock",
     width: "100%",
     height: 5,
+    flexShrink: 0,
     flexDirection: "column"
   })
-  bottomDock.add(activityText)
+  bottomDock.add(spinnerRow)
   bottomDock.add(inputBox)
-  bottomDock.add(hintsText)
+  bottomDock.add(footerBar)
 
-  shell.add(headerBar)
   shell.add(scrollBox)
   shell.add(bottomDock)
   renderer.root.add(shell)
 
-  const updateStatusBar = (endpoint?: ChatEndpoint, extra?: string): void => {
-    const active = endpoint ?? session?.getEndpoint()
-    const modeLabel = session?.getMode() ?? activeMode
-    if (!active) {
-      statusText.content = `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION} · mode:${modeLabel}${extra ? ` · ${extra}` : ""}`
-      renderer.requestRender()
+  // --- Chrome & Spinner Helpers ---
+  const renderSpinnerFrame = (): void => {
+    if (closing || spinnerStartedAt === undefined) return
+    const frames = PSIONIC_GLYPHS.spinnerFrames
+    const frame = frames[spinnerFrameIndex % frames.length] ?? "✻"
+    const glyphColor = spinnerFrameIndex % 2 === 0 ? theme.text.accent : theme.text.accentShimmer
+    const elapsed = formatElapsedSeconds(Date.now() - spinnerStartedAt)
+    const hint = spinnerShowInterrupt ? ` (${elapsed} · esc to interrupt)` : ` (${elapsed})`
+    activityText.content = t`${fg(glyphColor)(frame)} ${fg(theme.text.accent)(spinnerVerb)}${fg(theme.text.muted)(hint)}`
+    renderer.requestRender()
+  }
+
+  const startSpinner = (verb: string, showInterrupt = true): void => {
+    spinnerVerb = verb
+    spinnerShowInterrupt = showInterrupt
+    if (spinnerStartedAt === undefined) {
+      spinnerStartedAt = Date.now()
+      spinnerFrameIndex = 0
+    }
+    if (!spinnerTimer) {
+      spinnerTimer = setInterval(() => {
+        spinnerFrameIndex += 1
+        renderSpinnerFrame()
+      }, SPINNER_INTERVAL_MS)
+    }
+    renderSpinnerFrame()
+  }
+
+  const updateSpinnerVerb = (verb: string): void => {
+    spinnerVerb = verb
+    if (spinnerStartedAt === undefined) {
+      startSpinner(verb, true)
       return
     }
+    renderSpinnerFrame()
+  }
+
+  const stopSpinner = (notice?: string, color: string = theme.text.muted): void => {
+    if (spinnerTimer) {
+      clearInterval(spinnerTimer)
+      spinnerTimer = undefined
+    }
+    spinnerStartedAt = undefined
+    spinnerVerb = ""
+    spinnerShowInterrupt = false
+    if (notice && notice.length > 0) {
+      activityText.content = t`${fg(color)(notice)}`
+    } else {
+      activityText.content = ""
+    }
+    renderer.requestRender()
+  }
+
+  const setComposerBusy = (busy: boolean): void => {
+    isStreaming = busy
+    promptGlyph.fg = busy ? theme.text.subtle : theme.text.primary
+    inputBox.borderColor = busy ? theme.border.subtle : theme.border.prompt
+    footerRightText.content = formatFooterRight(busy)
+    renderer.requestRender()
+  }
+
+  const updateChrome = (endpoint?: ChatEndpoint): void => {
+    const active = endpoint ?? session?.getEndpoint()
+    const modeLabel = session?.getMode() ?? activeMode
     const stats = session?.getStats()
-    const tokenPart =
-      stats && (stats.totalInputTokens > 0 || stats.totalOutputTokens > 0)
-        ? ` · ${stats.totalInputTokens + stats.totalOutputTokens} tok`
-        : ""
-    const authLabel = session?.getCloudAuth() ? " · cloud:signed-in" : ""
-    statusText.content = `${PSIONIC_CODE_NAME} · ${active.model} (${active.provider} · ${modeLabel}${authLabel})${tokenPart}${extra ? ` · ${extra}` : ""}`
+    const totalTokens = stats ? stats.totalInputTokens + stats.totalOutputTokens : 0
+    const cloudSignedIn = Boolean(session?.getCloudAuth())
+
+    footerLeftText.content = formatFooterLeft({
+      endpoint: active,
+      mode: modeLabel,
+      totalTokens,
+      cloudSignedIn
+    })
+    footerRightText.content = formatFooterRight(isStreaming)
+
+    if (welcomeSubtitleText) {
+      welcomeSubtitleText.content = formatWelcomeSubtitle({
+        endpoint: active,
+        mode: modeLabel,
+        cloudCount: lastCatalogCounts?.cloud,
+        localCount: lastCatalogCounts?.local,
+        cloudSignedIn
+      })
+    }
     renderer.requestRender()
   }
 
@@ -247,7 +427,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const box = new BoxRenderable(renderer, {
       width: "100%",
       flexDirection: "column",
-      paddingLeft: 1,
+      paddingLeft: 3,
       paddingRight: 1
     })
     for (const line of lines) {
@@ -264,35 +444,48 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  // UserPromptMessage.tsx + HighlightedThinkingText.tsx: full-width subtle band, subtle `❯` gutter, white text.
   const appendUserMessage = (text: string): void => {
-    const box = new BoxRenderable(renderer, {
+    const row = new BoxRenderable(renderer, {
       width: "100%",
-      backgroundColor: theme.surface.panel,
+      marginTop: 1,
+      backgroundColor: theme.surface.userMessage,
       paddingLeft: 1,
-      paddingRight: 1
+      paddingRight: 1,
+      flexDirection: "row",
+      alignItems: "flex-start"
     })
-    box.add(
-      new TextRenderable(renderer, {
-        content: `› ${text}`,
-        fg: theme.text.userPrompt,
-        width: "100%",
-        wrapMode: "word"
-      })
-    )
-    scrollBox.add(box)
+    const gutter = new TextRenderable(renderer, {
+      content: PSIONIC_GLYPHS.pointer,
+      fg: theme.text.subtle,
+      width: 2,
+      flexShrink: 0,
+      height: 1
+    })
+    const body = new TextRenderable(renderer, {
+      content: text,
+      fg: theme.text.userPrompt,
+      flexGrow: 1,
+      wrapMode: "word"
+    })
+    row.add(gutter)
+    row.add(body)
+    scrollBox.add(row)
     renderer.requestRender()
   }
 
   const finishAndExit = async (): Promise<void> => {
     if (closing) return
     closing = true
+    stopSpinner()
     activeAbort?.abort()
     await shutdownRenderer(renderer)
     resolveExit()
   }
 
   // Paint immediately before resolving the endpoint (deferred paint-before-connect boot).
-  appendNotice(`${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}  (@opentui/core)`, theme.text.accent)
+  appendWelcomeHeader()
+  startSpinner("Connecting…", false)
   input.focus()
   renderer.requestRender()
 
@@ -306,9 +499,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         apiKey: options.apiKey,
         onProgress: (msg) => {
           if (closing) return
-          activityText.content = msg
-          activityText.fg = theme.feedback.info
-          renderer.requestRender()
+          updateSpinnerVerb(msg)
         }
       }).pipe(
         Effect.match({
@@ -320,6 +511,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (closing) return
     if (resolved.ok) {
       const { endpoint, catalog, cloudAuth } = resolved.selection
+      const cloudCount = catalog.filter((m) => m.status === "cloud").length
+      const localCount = catalog.length - cloudCount
+      lastCatalogCounts = { cloud: cloudCount, local: localCount }
+
       if (session) {
         session.updateSelection({ endpoint, catalog, mode: nextMode, cloudAuth })
       } else {
@@ -335,20 +530,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           transcript
         )
       }
-      updateStatusBar(endpoint)
-      const cloudCount = catalog.filter((m) => m.status === "cloud").length
-      const localCount = catalog.length - cloudCount
-      const summary = `${cloudCount} cloud · ${localCount} local (/model${cloudAuth ? "" : ", /login"})`
-      activityText.content = `Connected: ${endpoint.model} · ${summary}`
-      activityText.fg = theme.feedback.success
-      appendNotice(
-        `Connected: ${endpoint.model} via ${endpoint.provider} (${endpoint.baseUrl}) · ${summary}`,
-        theme.text.muted
-      )
+      updateChrome(endpoint)
+      stopSpinner()
     } else {
-      updateStatusBar(undefined, "no endpoint")
-      activityText.content = "Run /login for OpenAgents Cloud or /mode local for local Psionic"
-      activityText.fg = theme.feedback.error
+      updateChrome(undefined)
+      stopSpinner(
+        "Run /login for OpenAgents Cloud or /mode local for local Psionic",
+        theme.feedback.error
+      )
       appendNotice(resolved.error.message, theme.feedback.error)
     }
     renderer.requestRender()
@@ -360,10 +549,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     action: ReturnType<ChatSession["handleInput"]>
   ): Promise<boolean> => {
     if (action.kind === "login-browser") {
-      isStreaming = true
-      activityText.content = "Starting OpenAgents browser login…"
-      activityText.fg = theme.feedback.info
-      renderer.requestRender()
+      setComposerBusy(true)
+      startSpinner("Starting OpenAgents browser login…", false)
       try {
         const auth = await Effect.runPromise(
           loginWithBrowserOAuth({
@@ -375,8 +562,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   : `Open this URL in your browser to log in:\n${url}\nWaiting for browser approval…`,
                 theme.feedback.info
               )
-              activityText.content = "Waiting for browser approval…"
-              renderer.requestRender()
+              updateSpinnerVerb("Waiting for browser approval…")
             }
           })
         )
@@ -388,10 +574,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Login failed: ${message}`, theme.feedback.error)
-        activityText.content = "Login failed."
-        activityText.fg = theme.feedback.error
+        stopSpinner("Login failed.", theme.feedback.error)
       } finally {
-        isStreaming = false
+        setComposerBusy(false)
         input.focus()
         renderer.requestRender()
       }
@@ -399,23 +584,24 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     if (action.kind === "login-email-start") {
-      isStreaming = true
-      activityText.content = `Sending 6-digit login code to ${action.email}…`
-      activityText.fg = theme.feedback.info
-      renderer.requestRender()
+      setComposerBusy(true)
+      startSpinner(`Sending 6-digit login code to ${action.email}…`, false)
       try {
         await Effect.runPromise(startMagicEmailLogin(action.email))
         appendNotice(
           `Sent 6-digit login code to ${action.email}.\nFinish with: /login code ${action.email} <6-digits>`,
           theme.feedback.success
         )
-        activityText.content = `Check ${action.email}, then run /login code ${action.email} <6-digits>`
-        activityText.fg = theme.feedback.success
+        stopSpinner(
+          `Check ${action.email}, then run /login code ${action.email} <6-digits>`,
+          theme.feedback.success
+        )
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Email login failed: ${message}`, theme.feedback.error)
+        stopSpinner("Email login failed.", theme.feedback.error)
       } finally {
-        isStreaming = false
+        setComposerBusy(false)
         input.focus()
         renderer.requestRender()
       }
@@ -423,10 +609,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     if (action.kind === "login-email-verify") {
-      isStreaming = true
-      activityText.content = "Verifying 6-digit login code…"
-      activityText.fg = theme.feedback.info
-      renderer.requestRender()
+      setComposerBusy(true)
+      startSpinner("Verifying 6-digit login code…", false)
       try {
         const auth = await Effect.runPromise(verifyMagicEmailLogin(action.email, action.code))
         appendNotice(
@@ -437,8 +621,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Code verification failed: ${message}`, theme.feedback.error)
+        stopSpinner("Code verification failed.", theme.feedback.error)
       } finally {
-        isStreaming = false
+        setComposerBusy(false)
         input.focus()
         renderer.requestRender()
       }
@@ -446,10 +631,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     if (action.kind === "login-api-key") {
-      isStreaming = true
-      activityText.content = "Validating OpenAgents API key…"
-      activityText.fg = theme.feedback.info
-      renderer.requestRender()
+      setComposerBusy(true)
+      startSpinner("Validating OpenAgents API key…", false)
       try {
         const auth = await Effect.runPromise(loginWithApiKey(action.apiKey))
         appendNotice(
@@ -460,8 +643,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`API key login failed: ${message}`, theme.feedback.error)
+        stopSpinner("API key login failed.", theme.feedback.error)
       } finally {
-        isStreaming = false
+        setComposerBusy(false)
         input.focus()
         renderer.requestRender()
       }
@@ -469,7 +653,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     if (action.kind === "logout") {
-      isStreaming = true
+      setComposerBusy(true)
+      startSpinner("Logging out…", false)
       try {
         const removed = await logoutOpenAgents()
         appendNotice(
@@ -478,7 +663,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         )
         await refreshSelection(activeMode === "cloud" ? "auto" : activeMode)
       } finally {
-        isStreaming = false
+        setComposerBusy(false)
         input.focus()
         renderer.requestRender()
       }
@@ -504,15 +689,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     if (action.kind === "switch-mode") {
-      isStreaming = true
+      setComposerBusy(true)
       saveStoredPreferences({ mode: action.mode })
-      activityText.content = `Switching to ${action.mode} mode…`
-      activityText.fg = theme.feedback.info
-      renderer.requestRender()
+      startSpinner(`Switching to ${action.mode} mode…`, false)
       try {
         await refreshSelection(action.mode)
       } finally {
-        isStreaming = false
+        setComposerBusy(false)
         input.focus()
         renderer.requestRender()
       }
@@ -530,7 +713,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       await endpointPromise
     }
 
-    // Allow /login, /logout, /whoami, /mode, /help, /exit even before an endpoint connects (e.g. `psi --cloud` when logged out).
     const activeSession =
       session ??
       new ChatSession(
@@ -568,8 +750,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       for (const child of [...scrollBox.getChildren()]) {
         scrollBox.remove(child)
       }
-      appendNotice(action.text, theme.feedback.info)
-      updateStatusBar()
+      appendWelcomeHeader()
+      stopSpinner()
+      updateChrome()
       return
     }
     if (action.kind === "output") {
@@ -581,19 +764,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         })
       }
       appendNotice(action.text, theme.text.secondary)
-      updateStatusBar()
+      updateChrome()
       return
     }
     if (action.kind === "boot-local-psionic") {
-      isStreaming = true
-      activityText.content = `Booting ${action.spec.label}…`
-      activityText.fg = theme.feedback.info
-      renderer.requestRender()
+      setComposerBusy(true)
+      startSpinner(`Booting ${action.spec.label}…`, false)
       try {
         const baseUrl = await ensureLocalPsionicServer(action.spec, {
           onProgress: (msg) => {
-            activityText.content = msg
-            renderer.requestRender()
+            updateSpinnerVerb(msg)
           }
         })
         const nextProvider = localPsionicProviderName(action.spec.kind)
@@ -613,16 +793,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           `Started & switched to ${action.spec.label} (${baseUrl}).`,
           theme.feedback.success
         )
-        activityText.content = `Ready · ${action.spec.label}`
-        activityText.fg = theme.feedback.success
-        updateStatusBar()
+        stopSpinner()
+        updateChrome()
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Failed to boot ${action.spec.label}: ${message}`, theme.feedback.error)
-        activityText.content = `Failed to boot ${action.spec.label}.`
-        activityText.fg = theme.feedback.error
+        stopSpinner(`Failed to boot ${action.spec.label}.`, theme.feedback.error)
       } finally {
-        isStreaming = false
+        setComposerBusy(false)
         input.focus()
         renderer.requestRender()
       }
@@ -632,20 +810,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
 
-    isStreaming = true
+    setComposerBusy(true)
     turnCounter += 1
     const turnId = turnCounter
     activeAbort = new AbortController()
     const signal = activeAbort.signal
 
     appendUserMessage(action.prompt)
-    updateStatusBar(undefined, "working…")
-    activityText.content = "Working…"
-    activityText.fg = theme.text.muted
+    startSpinner("Working…", true)
 
     const turnBox = new BoxRenderable(renderer, {
       id: `psionic-turn-${turnId}`,
       width: "100%",
+      marginTop: 1,
       flexDirection: "column"
     })
     const turnContent = new BoxRenderable(renderer, {
@@ -661,7 +838,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       flexDirection: "row",
       justifyContent: "flex-end",
       paddingLeft: 1,
-      paddingRight: 1
+      paddingRight: 2
     })
     const metricsText = new TextRenderable(renderer, {
       id: `psionic-turn-metrics-${turnId}`,
@@ -680,8 +857,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     let replyBox: BoxRenderable | undefined
     let liveMarkdown: MarkdownRenderable | undefined
     let stepIndex = 0
-    const toolRowMap = new Map<string, TextRenderable>()
+    const toolRowMap = new Map<string, ToolTreeRow>()
 
+    // AssistantThinkingMessage.tsx: borderless italic muted `∴ Thinking…` + 2-col indented body.
     const ensureThinkingBlock = (): TextRenderable => {
       if (thinkingBody) return thinkingBody
       stepIndex += 1
@@ -689,18 +867,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         id: `psionic-thinking-${turnId}-${stepIndex}`,
         width: "100%",
         flexDirection: "column",
-        border: ["left"],
-        borderColor: theme.border.subtle,
         paddingLeft: 1,
-        paddingRight: 1,
-        marginLeft: 1
+        paddingRight: 1
       })
       thinkingHeader = new TextRenderable(renderer, {
         id: `psionic-thinking-header-${turnId}-${stepIndex}`,
-        content: "Thinking…",
+        content: `${PSIONIC_GLYPHS.thinking} Thinking…`,
         fg: theme.text.muted,
+        attributes: TextAttributes.ITALIC,
         width: "100%",
         height: 1
+      })
+      const bodyWrap = new BoxRenderable(renderer, {
+        width: "100%",
+        paddingLeft: 2
       })
       const body = new TextRenderable(renderer, {
         id: `psionic-thinking-body-${turnId}-${stepIndex}`,
@@ -709,21 +889,36 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         width: "100%",
         wrapMode: "word"
       })
+      bodyWrap.add(body)
       thinkingBody = body
       thinkingBox.add(thinkingHeader)
-      thinkingBox.add(body)
+      thinkingBox.add(bodyWrap)
       turnContent.add(thinkingBox)
       return body
     }
 
+    // AssistantTextMessage.tsx: `⏺` in bright primary text at col 1 + markdown prose at col 3.
     const ensureReplyBlock = (): MarkdownRenderable => {
       if (liveMarkdown) return liveMarkdown
       stepIndex += 1
       replyBox = new BoxRenderable(renderer, {
         id: `psionic-reply-${turnId}-${stepIndex}`,
         width: "100%",
+        flexDirection: "row",
+        alignItems: "flex-start",
         paddingLeft: 1,
         paddingRight: 1
+      })
+      const bullet = new TextRenderable(renderer, {
+        content: PSIONIC_GLYPHS.bullet,
+        fg: theme.text.primary,
+        width: 2,
+        flexShrink: 0,
+        height: 1
+      })
+      const bodyCol = new BoxRenderable(renderer, {
+        flexGrow: 1,
+        flexDirection: "column"
       })
       liveMarkdown = new MarkdownRenderable(renderer, {
         id: `psionic-reply-md-${turnId}-${stepIndex}`,
@@ -732,9 +927,80 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         fg: theme.text.primary,
         width: "100%"
       })
-      replyBox.add(liveMarkdown)
+      bodyCol.add(liveMarkdown)
+      replyBox.add(bullet)
+      replyBox.add(bodyCol)
       turnContent.add(replyBox)
       return liveMarkdown
+    }
+
+    // AssistantToolUseMessage.tsx + MessageResponse.tsx:
+    // Row 1: `⏺ ` (accent/success/error) + bold tool name + secondary `(args)`
+    // Row 2: `  ⎿  ` (subtle) + secondary result preview · timing
+    const appendToolTree = (
+      id: string,
+      name: string,
+      summary: string,
+      dotColor: string,
+      resultLabel: string,
+      resultColor: string
+    ): ToolTreeRow => {
+      const toolBox = new BoxRenderable(renderer, {
+        id: `psionic-tool-${turnId}-${toolRowMap.size + 1}`,
+        width: "100%",
+        flexDirection: "column",
+        paddingLeft: 1,
+        paddingRight: 1
+      })
+      const headerRow = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "row",
+        alignItems: "flex-start"
+      })
+      const dot = new TextRenderable(renderer, {
+        content: PSIONIC_GLYPHS.bullet,
+        fg: dotColor,
+        width: 2,
+        flexShrink: 0,
+        height: 1
+      })
+      const argsPart = summary.length > 0 ? `(${summary})` : "()"
+      const callText = new TextRenderable(renderer, {
+        content: t`${bold(fg(theme.text.primary)(name))}${fg(theme.text.secondary)(argsPart)}`,
+        flexGrow: 1,
+        wrapMode: "word"
+      })
+      headerRow.add(dot)
+      headerRow.add(callText)
+
+      const resultRow = new BoxRenderable(renderer, {
+        width: "100%",
+        flexDirection: "row",
+        alignItems: "flex-start"
+      })
+      const connector = new TextRenderable(renderer, {
+        content: PSIONIC_GLYPHS.resultConnector,
+        fg: theme.text.subtle,
+        width: 5,
+        flexShrink: 0,
+        height: 1
+      })
+      const result = new TextRenderable(renderer, {
+        content: resultLabel,
+        fg: resultColor,
+        flexGrow: 1,
+        wrapMode: "word"
+      })
+      resultRow.add(connector)
+      resultRow.add(result)
+
+      toolBox.add(headerRow)
+      toolBox.add(resultRow)
+      turnContent.add(toolBox)
+
+      const entry: ToolTreeRow = { dot, result }
+      toolRowMap.set(id, entry)
+      return entry
     }
 
     let accumulated = ""
@@ -762,7 +1028,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (!thinkingHeader || reasoningFinalized) return
       reasoningFinalized = true
       const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : 0
-      thinkingHeader.content = `Thought for ${formatElapsedSeconds(elapsedMs)}`
+      thinkingHeader.content = `${PSIONIC_GLYPHS.thinking} Thought for ${formatElapsedSeconds(elapsedMs)}`
       if (thinkingBody && accumulatedReasoning.length > 0) {
         thinkingBody.content = accumulatedReasoning.trim()
       }
@@ -796,7 +1062,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   const firstChunk = reasoningStartedAt === undefined
                   if (firstChunk) {
                     reasoningStartedAt = now
-                    updateStatusBar(undefined, "thinking…")
+                    updateSpinnerVerb("Thinking…")
                   }
                   ensureThinkingBlock()
                   accumulatedReasoning += text
@@ -807,8 +1073,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       thinkingBody.content = accumulatedReasoning
                     }
                     updateLiveMetrics(now)
-                    activityText.content = "Thinking…"
-                    activityText.fg = theme.text.muted
                     renderer.requestRender()
                   }
                 },
@@ -818,9 +1082,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   if (!enteredResponse) {
                     enteredResponse = true
                     finalizeThinkingHeader()
-                    updateStatusBar(undefined, "streaming…")
-                    activityText.content = "Streaming…"
-                    activityText.fg = theme.text.muted
+                    updateSpinnerVerb("Streaming…")
                   }
                   const md = ensureReplyBlock()
                   accumulated += text
@@ -834,42 +1096,23 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                 },
                 ToolCallStart: ({ id, name, summary }) => {
                   resetRoundBlocksForNextStep()
-                  const callLabel = summary.length > 0 ? `${name}(${summary})` : `${name}()`
-                  const row = new TextRenderable(renderer, {
-                    id: `psionic-tool-${turnId}-${toolRowMap.size + 1}`,
-                    content: `  ○ ${callLabel}  running…`,
-                    fg: theme.text.accent,
-                    width: "100%",
-                    wrapMode: "word"
-                  })
-                  toolRowMap.set(id, row)
-                  turnContent.add(row)
-                  updateStatusBar(undefined, `tool: ${name}`)
-                  activityText.content = `Running ${callLabel}…`
-                  activityText.fg = theme.feedback.info
+                  appendToolTree(id, name, summary, theme.text.accent, "Running…", theme.text.muted)
+                  updateSpinnerVerb(`Running ${name}…`)
                   renderer.requestRender()
                 },
                 ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
-                  const callLabel = summary.length > 0 ? `${name}(${summary})` : `${name}()`
-                  const statusGlyph = ok ? "●" : "✕"
-                  const line = `  ${statusGlyph} ${callLabel}  ${preview} · ${durationMs}ms`
+                  const dotColor = ok ? theme.feedback.success : theme.feedback.error
+                  const resultColor = ok ? theme.text.secondary : theme.feedback.error
+                  const resultLabel = `${preview} · ${durationMs}ms`
                   const existing = toolRowMap.get(id)
                   if (existing) {
-                    existing.content = line
-                    existing.fg = ok ? theme.feedback.success : theme.feedback.error
+                    existing.dot.fg = dotColor
+                    existing.result.content = resultLabel
+                    existing.result.fg = resultColor
                   } else {
-                    turnContent.add(
-                      new TextRenderable(renderer, {
-                        content: line,
-                        fg: ok ? theme.feedback.success : theme.feedback.error,
-                        width: "100%",
-                        wrapMode: "word"
-                      })
-                    )
+                    appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
                   }
-                  updateStatusBar(undefined, "working…")
-                  activityText.content = "Working…"
-                  activityText.fg = theme.text.muted
+                  updateSpinnerVerb("Working…")
                   renderer.requestRender()
                 },
                 Done: ({ text, reasoning, metrics }) => {
@@ -888,9 +1131,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   if (metrics) {
                     metricsText.content = formatTurnMetrics(metrics)
                   }
-                  activityText.content = "Ready"
-                  activityText.fg = theme.text.muted
-                  updateStatusBar()
+                  stopSpinner()
+                  updateChrome()
                 }
               })
             })
@@ -905,24 +1147,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         }
         const md = ensureReplyBlock()
         md.content = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
-        activityText.content = "Cancelled turn."
-        activityText.fg = theme.feedback.warning
-        updateStatusBar()
+        stopSpinner("Interrupted.", theme.feedback.warning)
+        updateChrome()
       } else {
-        if (accumulated.length === 0 && accumulatedReasoning.length === 0) {
+        if (
+          accumulated.length === 0 &&
+          accumulatedReasoning.length === 0 &&
+          toolRowMap.size === 0
+        ) {
           scrollBox.remove(turnBox)
         } else if (replyBox && accumulated.length === 0) {
           turnContent.remove(replyBox)
         }
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Error: ${message}`, theme.feedback.error)
-        activityText.content = "Turn failed."
-        activityText.fg = theme.feedback.error
-        updateStatusBar(undefined, "error")
+        stopSpinner("Turn failed.", theme.feedback.error)
+        updateChrome()
       }
     } finally {
       activeAbort = undefined
-      isStreaming = false
+      if (spinnerTimer) {
+        stopSpinner()
+      }
+      setComposerBusy(false)
       input.focus()
       renderer.requestRender()
     }
@@ -961,18 +1208,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       key.preventDefault()
       if (isStreaming && activeAbort) {
         activeAbort.abort()
-        activityText.content = "Cancelled stream. Press Ctrl+C again to exit."
-        activityText.fg = theme.feedback.warning
+        stopSpinner("Interrupted. Press Ctrl+C again to exit.", theme.feedback.warning)
         lastCtrlCAt = Date.now()
-        renderer.requestRender()
         return
       }
       if (input.value.length > 0) {
         input.value = ""
-        activityText.content = "Cleared input. Press Ctrl+C again to exit."
-        activityText.fg = theme.feedback.warning
+        stopSpinner("Cleared input. Press Ctrl+C again to exit.", theme.feedback.warning)
         lastCtrlCAt = Date.now()
-        renderer.requestRender()
         return
       }
       const now = Date.now()
@@ -981,9 +1224,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
       lastCtrlCAt = now
-      activityText.content = "Press Ctrl+C again to exit Psionic Code."
-      activityText.fg = theme.feedback.warning
-      renderer.requestRender()
+      stopSpinner("Press Ctrl+C again to exit Psionic Code.", theme.feedback.warning)
     }
   })
 
