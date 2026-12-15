@@ -18,6 +18,19 @@ import { promisify } from "node:util"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  resolveBundledPsionicBinDirs,
+  resolveExecutableInDirs
+} from "@openagentsinc/agent/sidecars/binaryResolver.ts"
+import {
+  QWEN4_PQ4A_LORA_COMPANION,
+  type PsionicCompanionFile
+} from "@openagentsinc/agent/sidecars/catalog.ts"
+import { tryReuseLocalModelBlob } from "@openagentsinc/agent/sidecars/modelCacheReuse.ts"
+import type { PlannedLocalModelPack } from "@openagentsinc/agent/sidecars/modelPacks.ts"
+import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
+import { PsionicModelStore, type PsionicDownloadProgress } from "@openagentsinc/agent/sidecars/store.ts"
+import { resolveSwarmBinaryPath } from "@openagentsinc/agent/sidecars/swarmSeedManager.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -115,40 +128,41 @@ export function isPq4aLoraPath(loraPath: string | undefined): boolean {
 }
 
 /**
- * Discover installed local Psionic Metal models ready to boot on demand.
+ * Discover installed local Psionic models ready to boot on demand.
+ * Shares cross-platform Metal/CUDA binary, multi-shard GGUF, MTP (`Q4_0`/`Q4_K_M`),
+ * MMPROJ (`Q8_0`/`BF16`), DFlash2, and PQ4A LoRA resolution with `@openagentsinc/agent`.
  */
 export function discoverInstalledLocalPsionicModels(
-  homeDir: string = os.homedir()
+  homeDir: string = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env
 ): ReadonlyArray<InstalledLocalPsionicModel> {
+  const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
   const binDir = path.join(homeDir, ".openagents", "bin")
   const modelsDir = path.join(homeDir, ".openagents", "models")
   const found: Array<InstalledLocalPsionicModel> = []
 
-  const qwen4Bin = path.join(binDir, "psionic-qwen4-serve")
-  const qwen4Dir = path.join(modelsDir, "qwen4-35b-a3b")
-  const qwen4Model = findFirstGguf(qwen4Dir, ["mtp-", "mmproj-"])
-  if (isExecutableFile(qwen4Bin) && qwen4Model) {
-    const kernelsPath = existingFile(path.join(binDir, "qwen4-kernels.metal"))
-    const mtpPath = existingFile(path.join(qwen4Dir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf"))
-    const dflashCandidate = path.join(qwen4Dir, "dflash2")
-    const dflashDir = existingFile(path.join(dflashCandidate, "model.safetensors"))
-      ? dflashCandidate
-      : undefined
-    const mmprojPath = existingFile(path.join(qwen4Dir, "mmproj-Qwen4-35B-A3B-BF16.gguf"))
-    const pq4aLoraPath = path.join(qwen4Dir, "psionic-surgical-lora", "adapter_model.safetensors")
-    const pq4aInstalled = existingFile(pq4aLoraPath) !== undefined
+  const qwen4 = resolveSharedQwen4Paths({
+    homeDir,
+    env,
+    bundledBinDirs
+  })
+  if (qwen4.binaryPath && isExecutableFile(qwen4.binaryPath) && qwen4.modelPath) {
+    const pq4aLoraPath =
+      qwen4.pq4aLoraPath ??
+      path.join(modelsDir, "qwen4-35b-a3b", "psionic-surgical-lora", "adapter_model.safetensors")
+    const pq4aInstalled = qwen4.pq4aLoraPresent
 
     found.push({
       id: "local/pq4a",
       label: pq4aInstalled
-        ? "PQ4A — Psionic Qwen 4 Abliterated (Local Metal · v24_L11_24)"
-        : "PQ4A — Psionic Qwen 4 Abliterated (Local Metal · downloads 86 MB LoRA)",
-      binaryPath: qwen4Bin,
-      kernelsPath,
-      modelPath: qwen4Model,
-      mtpPath,
-      dflashDir,
-      mmprojPath,
+        ? "PQ4A — Psionic Qwen 4 Abliterated (Local · v24_L11_24)"
+        : "PQ4A — Psionic Qwen 4 Abliterated (Local · downloads 86 MB LoRA)",
+      binaryPath: qwen4.binaryPath,
+      kernelsPath: qwen4.kernelsPath ?? undefined,
+      modelPath: qwen4.modelPath,
+      mtpPath: qwen4.mtpPath ?? undefined,
+      dflashDir: qwen4.dflashDir ?? undefined,
+      mmprojPath: qwen4.mmprojPath ?? undefined,
       loraPath: pq4aLoraPath,
       loraInstalled: pq4aInstalled,
       loraDownloadUrl: PQ4A_LORA_DOWNLOAD_URL,
@@ -159,13 +173,13 @@ export function discoverInstalledLocalPsionicModels(
 
     found.push({
       id: "local/psionic-qwen4-35b-a3b",
-      label: "Qwen4 35B-A3B Stock Base (Local Psionic Metal)",
-      binaryPath: qwen4Bin,
-      kernelsPath,
-      modelPath: qwen4Model,
-      mtpPath,
-      dflashDir,
-      mmprojPath,
+      label: "Qwen4 35B-A3B Stock Base (Local Psionic)",
+      binaryPath: qwen4.binaryPath,
+      kernelsPath: qwen4.kernelsPath ?? undefined,
+      modelPath: qwen4.modelPath,
+      mtpPath: qwen4.mtpPath ?? undefined,
+      dflashDir: qwen4.dflashDir ?? undefined,
+      mmprojPath: qwen4.mmprojPath ?? undefined,
       loraPath: undefined,
       loraInstalled: false,
       port: 8093,
@@ -173,15 +187,24 @@ export function discoverInstalledLocalPsionicModels(
     })
   }
 
-  const inklingBin = path.join(binDir, "psionic-inkling-serve")
+  const inklingBinName =
+    process.platform === "win32" ? "psionic-inkling-serve.exe" : "psionic-inkling-serve"
+  const inklingBin =
+    resolveExecutableInDirs(inklingBinName, [binDir, ...bundledBinDirs]) ??
+    path.join(binDir, inklingBinName)
   const inklingDir = path.join(modelsDir, "inkling-2-mini")
   const inklingModel = findFirstGguf(inklingDir, ["mtp-", "mmproj-"])
   if (isExecutableFile(inklingBin) && inklingModel) {
+    const inklingKernelName =
+      process.platform === "darwin" ? "inkling-kernels.metal" : "inkling-kernels-cuda.ptxb"
+    const inklingKernels =
+      existingFile(path.join(path.dirname(inklingBin), inklingKernelName)) ??
+      existingFile(path.join(binDir, inklingKernelName))
     found.push({
       id: "local/psionic-inkling-2-mini",
-      label: "Inkling 2 Mini (Local Psionic Metal)",
+      label: "Inkling 2 Mini (Local Psionic)",
       binaryPath: inklingBin,
-      kernelsPath: existingFile(path.join(binDir, "inkling-kernels.metal")),
+      kernelsPath: inklingKernels,
       modelPath: inklingModel,
       mtpPath: undefined,
       mmprojPath: undefined,
@@ -193,6 +216,133 @@ export function discoverInstalledLocalPsionicModels(
   }
 
   return found
+}
+
+export interface LocalPackDownloadProgress {
+  readonly stage: "reuse-check" | "base" | "companion" | "verifying" | "done"
+  readonly itemLabel: string
+  readonly itemIndex: number
+  readonly itemTotal: number
+  readonly progress?: PsionicDownloadProgress | undefined
+  readonly reusedFrom?: string | undefined
+}
+
+/**
+ * Download and verify a complete `PlannedLocalModelPack` (base shards + LoRA + DFlash2)
+ * into `~/.openagents/models/` via `PsionicModelStore` + `openagents-swarm` (PirateFace +
+ * NostrFace 6-tracker BEP 52 swarm with Hugging Face HTTP Range fallback and zero-copy
+ * local cache reuse).
+ */
+export async function downloadLocalModelPack(
+  planned: PlannedLocalModelPack,
+  options: {
+    readonly homeDir?: string | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly signal?: AbortSignal | undefined
+    readonly onProgress?: ((ev: LocalPackDownloadProgress) => void) | undefined
+  } = {}
+): Promise<void> {
+  const homeDir = options.homeDir ?? os.homedir()
+  const env = options.env ?? process.env
+  const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
+  const swarmBinName = process.platform === "win32" ? "openagents-swarm.exe" : "openagents-swarm"
+  const swarmBinaryPath =
+    resolveExecutableInDirs(swarmBinName, bundledBinDirs) ??
+    resolveSwarmBinaryPath({ env })
+
+  const store = new PsionicModelStore({
+    homeDir,
+    env,
+    ...(options.fetchImpl ? { fetchFn: options.fetchImpl } : {}),
+    swarmBinaryPath
+  })
+
+  const totalItems = 1 + planned.companions.length
+
+  // 1. Check zero-copy local blob reuse (Ollama / HF cache) for base shards
+  options.onProgress?.({
+    stage: "reuse-check",
+    itemLabel: `Checking local model caches for ${planned.baseVariant.name}…`,
+    itemIndex: 1,
+    itemTotal: totalItems
+  })
+  const baseShards = planned.baseVariant.shards ?? [
+    {
+      fileName: planned.baseVariant.fileName,
+      downloadURL: planned.baseVariant.downloadURL,
+      expectedBytes: planned.baseVariant.expectedBytes,
+      sha256: planned.baseVariant.sha256
+    }
+  ]
+  for (const shard of baseShards) {
+    if (options.signal?.aborted) throw new Error("Download aborted.")
+    const dest = path.join(store.variantDir(planned.baseVariant), shard.fileName)
+    const reused = await tryReuseLocalModelBlob({
+      destPath: dest,
+      sha256: shard.sha256,
+      expectedBytes: shard.expectedBytes,
+      homeDir
+    })
+    if (reused) {
+      options.onProgress?.({
+        stage: "reuse-check",
+        itemLabel: `Reused ${shard.fileName} from ${reused.sourceKind} cache (0 B downloaded)`,
+        itemIndex: 1,
+        itemTotal: totalItems,
+        reusedFrom: reused.sourcePath
+      })
+    }
+  }
+
+  let activeItemIndex = 1
+  let activeItemLabel = planned.baseVariant.name
+  let activeStage: LocalPackDownloadProgress["stage"] = "base"
+
+  const onStoreProgress = (progress: PsionicDownloadProgress): void => {
+    options.onProgress?.({
+      stage: progress.phase === "verifying" ? "verifying" : activeStage,
+      itemLabel: activeItemLabel,
+      itemIndex: activeItemIndex,
+      itemTotal: totalItems,
+      progress
+    })
+  }
+  store.on("progress", onStoreProgress)
+
+  const onAbort = (): void => {
+    store.pause()
+  }
+  options.signal?.addEventListener("abort", onAbort, { once: true })
+
+  try {
+    const baseStatus = store.getStatus(planned.baseVariant.id)
+    if (!baseStatus.installed) {
+      await store.download(planned.baseVariant.id)
+    }
+
+    for (let i = 0; i < planned.companions.length; i += 1) {
+      if (options.signal?.aborted) throw new Error("Download aborted.")
+      const comp: PsionicCompanionFile = planned.companions[i]!
+      activeItemIndex = i + 2
+      activeItemLabel = comp.name
+      activeStage = "companion"
+      const compStatus = store.getCompanionStatus(comp)
+      if (!compStatus.installed) {
+        await store.downloadCompanion(comp)
+      }
+    }
+
+    options.onProgress?.({
+      stage: "done",
+      itemLabel: `${planned.pack.shortName} verified and ready`,
+      itemIndex: totalItems,
+      itemTotal: totalItems
+    })
+  } finally {
+    options.signal?.removeEventListener("abort", onAbort)
+    store.off("progress", onStoreProgress)
+  }
 }
 
 const managedChildren = new Map<string, ChildProcess>()
@@ -267,6 +417,8 @@ async function ensureLoraFileOnDisk(
   options: {
     readonly onProgress?: ((msg: string) => void) | undefined
     readonly fetchImpl: typeof fetch
+    readonly homeDir: string
+    readonly customFetchProvided: boolean
   }
 ): Promise<string> {
   if (!spec.loraPath) {
@@ -277,6 +429,34 @@ async function ensureLoraFileOnDisk(
   }
   if (!spec.loraDownloadUrl) {
     throw new Error(`Missing LoRA adapter at ${spec.loraPath}`)
+  }
+
+  // Use shared PsionicModelStore + openagents-swarm (PirateFace + NostrFace BEP 52)
+  // for real downloads; fall back to direct fetch only when a custom test fetchImpl is injected.
+  if (!options.customFetchProvided && spec.kind === "pq4a") {
+    const bundledBinDirs = resolveBundledPsionicBinDirs()
+    const swarmBinName = process.platform === "win32" ? "openagents-swarm.exe" : "openagents-swarm"
+    const swarmBinaryPath =
+      resolveExecutableInDirs(swarmBinName, bundledBinDirs) ?? resolveSwarmBinaryPath()
+    const store = new PsionicModelStore({
+      homeDir: options.homeDir,
+      swarmBinaryPath
+    })
+    const onProgress = (ev: PsionicDownloadProgress): void => {
+      const pct =
+        ev.totalBytes > 0 ? Math.min(100, Math.round((ev.downloadedBytes / ev.totalBytes) * 100)) : 0
+      const src = ev.source ? ` · ${ev.source}` : ""
+      options.onProgress?.(`Downloading PQ4A surgical LoRA (${pct}%${src})…`)
+    }
+    store.on("progress", onProgress)
+    try {
+      await store.downloadCompanion(QWEN4_PQ4A_LORA_COMPANION)
+      if (existingFile(spec.loraPath)) {
+        return spec.loraPath
+      }
+    } finally {
+      store.off("progress", onProgress)
+    }
   }
 
   options.onProgress?.(`Downloading PQ4A surgical LoRA (86.3 MB) from Hugging Face…`)
@@ -385,7 +565,12 @@ export async function ensureLocalPsionicServer(
   }
 
   const resolvedLoraPath = spec.loraPath
-    ? await ensureLoraFileOnDisk(spec, { onProgress: options.onProgress, fetchImpl })
+    ? await ensureLoraFileOnDisk(spec, {
+        onProgress: options.onProgress,
+        fetchImpl,
+        homeDir,
+        customFetchProvided: options.fetchImpl !== undefined
+      })
     : undefined
 
   const args: Array<string> = [

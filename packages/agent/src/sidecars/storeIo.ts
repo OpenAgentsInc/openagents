@@ -25,6 +25,7 @@ import {
   type PsionicModelShard,
   type PsionicModelVariant,
 } from "./catalog.ts";
+import { resolveSwarmLocatorWithFallback } from "./nostrfaceClient.ts";
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
 export type ExpectedGgufArchitecture = "inkling2_loop" | "qwen4exp";
@@ -894,6 +895,16 @@ export async function downloadUrlToPartFileWithSwarm(
       opts.env["OPENAGENTS_HF_FIRST"] === "true";
 
     try {
+      const resolvedSwarm =
+        opts.swarm ??
+        (opts.sha256 && !opts.hasCustomFetchFn
+          ? await resolveSwarmLocatorWithFallback({
+              sha256: opts.sha256,
+              env: opts.env,
+              fetchFn: opts.fetchFn,
+              timeoutMs: 2_000,
+            })
+          : undefined);
       await opts.runSwarmFetchFn({
         binaryPath: opts.swarmBinaryPath,
         id: opts.id,
@@ -901,7 +912,7 @@ export async function downloadUrlToPartFileWithSwarm(
         partPath: opts.partPath,
         expectedBytes: opts.expectedBytes,
         sha256: opts.sha256,
-        swarm: opts.swarm,
+        swarm: resolvedSwarm,
         httpRangeEnd: opts.httpRangeEnd,
         gateTarget: opts.gateTarget,
         hfToken: opts.hfToken,

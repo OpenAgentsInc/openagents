@@ -42,7 +42,9 @@ export const PsionicPreferences = Schema.Struct({
   baseUrl: Schema.optionalKey(Schema.String),
   decoderHarness: Schema.optionalKey(DecoderHarnessProfile),
   theme: Schema.optionalKey(PreferenceThemeName),
-  reasoningEffort: Schema.optionalKey(ReasoningEffortProfile)
+  reasoningEffort: Schema.optionalKey(ReasoningEffortProfile),
+  onboardingCompleted: Schema.optionalKey(Schema.Boolean),
+  swarmSeeding: Schema.optionalKey(Schema.Boolean)
 })
 export type PsionicPreferences = typeof PsionicPreferences.Type
 
@@ -91,6 +93,8 @@ interface MutablePreferencesDraft {
   decoderHarness?: DecoderHarnessProfile
   theme?: PreferenceThemeName
   reasoningEffort?: ReasoningEffortProfile
+  onboardingCompleted?: boolean
+  swarmSeeding?: boolean
 }
 
 function buildMergedPreferences(
@@ -108,6 +112,8 @@ function buildMergedPreferences(
   const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
   const theme = patch.theme ?? existing.theme
   const reasoningEffort = patch.reasoningEffort ?? existing.reasoningEffort
+  const onboardingCompleted = patch.onboardingCompleted ?? existing.onboardingCompleted
+  const swarmSeeding = patch.swarmSeeding ?? existing.swarmSeeding
 
   const raw: MutablePreferencesDraft = {}
   if (mode !== undefined) raw.mode = mode
@@ -123,5 +129,7 @@ function buildMergedPreferences(
   if (decoderHarness !== undefined) raw.decoderHarness = decoderHarness
   if (theme !== undefined) raw.theme = theme
   if (reasoningEffort !== undefined) raw.reasoningEffort = reasoningEffort
+  if (onboardingCompleted !== undefined) raw.onboardingCompleted = onboardingCompleted
+  if (swarmSeeding !== undefined) raw.swarmSeeding = swarmSeeding
   return Schema.decodeSync(PsionicPreferences)(raw)
 }

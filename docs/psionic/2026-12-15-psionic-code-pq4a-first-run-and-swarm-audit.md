@@ -313,8 +313,10 @@ During **Step 4 (Live Download)**:
 
 ---
 
-## 8. Open Decisions to Confirm Before Phase 4 Publish
+## 8. Confirmed Decisions (2026-12-15)
 
-1. **Public npm package name:** `@openagentsinc/psionic-code` (matches workspace scope) vs. unscoped `psionic-code` (shorter `npx psionic-code` UX; can publish `psionic-code` as an alias wrapper around `@openagentsinc/psionic-code`).
-2. **Default DFlash2 inclusion in PQ4A first-run pack:** Recommended **ON by default** (`+754 MB`, only `2.3%` of the `32.9 GB` Q4_K_M download, for a **`3–4×`** local coding speed boost). Requires publishing a pinned `OpenAgents/psionic-qwen4-dflash2` (or `RadixArk` pinned commit) checkpoint to Hugging Face + PirateFace + NostrFace with a verified SHA-256.
-3. **Always-on OpenAgents seeders for Day-1 swarm health:** To guarantee `immortal` (`>= 10` seeders or high-bandwidth webseed + dedicated seed boxes) on Day 1 of npm launch, seed the exact pinned `Q4_K_M`, `UD-IQ2_XS`, `PQ4A LoRA`, and `DFlash2` hybrid torrents from OpenAgents infrastructure alongside Hugging Face HTTP `Range` backup.
+1. **Public npm package name + alias (`CONFIRMED`):** Ship `@openagentsinc/psionic-code` (core meta-package + OS/arch `optionalDependencies`) **and** an unscoped `psionic-code` alias wrapper package so users can run `npx psionic-code` or `npm i -g psionic-code` directly.
+2. **DFlash2 (`+754 MB`) ON by default in PQ4A first-run pack (`CONFIRMED`):** Pinned to `RadixArk/Qwen4-35B-A3B-Dflash2` commit `162f0a55c9d0649a91eaf7d4514df15f6c5c95c8` in `packages/agent/src/sidecars/catalog.ts` (`QWEN4_DFLASH2_COMPANION` + `QWEN4_DFLASH2_CONFIG_COMPANION`):
+   - `model.safetensors`: `790,326,352 B`, SHA-256 `50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d`, BEP 52 `piecesRoot` `147a5a34ecdf99585b12101a430e0a7714df0beb0db49b9132b29c87832014ab`, `infohashV2` `df76c82cd14915557aa45f4905718ec3ad945d92ff005f78f4b84d0bd1f162e1`, `repoInfohashV1` `78ae91b989aee46f0dab00c0107e70cb76096379`.
+   - `config.json`: `2,072 B`, SHA-256 `62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f`.
+3. **Pin & seed all PQ4A swarm artifacts (`CONFIRMED`):** Pinned verified PirateFace + NostrFace BEP 52 `SwarmLocator` entries in `packages/agent/src/sidecars/catalog.ts` for `Q4_K_M` (3 shards), `UD-IQ2_XS` (2 shards), `Q8_0` (3 shards), `PQ4A LoRA`, `DFlash2`, `MTP Q4_0`, and `MMPROJ Q8_0`, backed by `scripts/seed-pq4a-swarm.sh` for always-on OpenAgents seeders alongside Hugging Face HTTP `Range` co-scheduling.

@@ -5,6 +5,7 @@
 // 3. Disk-backed BEP 52 multi-peer + HTTP Range co-scheduler supporting piece_length up to 64 MiB
 #load "@coax/sys/tool.coax";
 #load "pirateface-http.coax";
+#load "nostrface-policy.coax";
 #load "torrent-telemetry-policy.coax";
 #load "pylon-swarm-discovery.coax";
 #load "torrent-co-scheduler-io.coax";
@@ -2157,7 +2158,22 @@ oa_seed_init_trackers :: (d: [] SwarmSeedDaemon) #effects(all) {
   body_buf: [4096] u8;
   tmp_urls: [8] string;
   nt := pf_http_trackers(pf_client[..], d[0].http_work[..], pf_key, body_buf[..], tmp_urls[..]);
-  if nt <= 0 { nt = pf_default_trackers(tmp_urls[..]); }
+  if nt <= 0 { nt = nf_combined_trackers(tmp_urls[..]); }
+  else {
+    nf_urls: [4] string;
+    nf_n := nf_default_trackers(nf_urls[..]);
+    for ni: 0..<nf_n {
+      if nt >= 8 { break; }
+      dup := false;
+      for ei: 0..<nt {
+        if tmp_urls[ei] == nf_urls[ni] { dup = true; break; }
+      }
+      if !dup {
+        tmp_urls[nt] = nf_urls[ni];
+        nt += 1;
+      }
+    }
+  }
 
   aused := [1] int.[0];
   for i: 0..<nt {
@@ -2325,7 +2341,7 @@ oa_seed_announce_entry :: (d: [] SwarmSeedDaemon, slot: int, event_code: int, no
   if !d[0].trackers_enabled || !d[0].entries[slot].used { return; }
   fallback: [8] string;
   nt := d[0].tracker_count;
-  if nt <= 0 { nt = pf_default_trackers(fallback[..]); }
+  if nt <= 0 { nt = nf_combined_trackers(fallback[..]); }
   peers_sink: [64] UdpEndpoint;
   wall_ms := pf_http_now_ms();
   best_iv_s := 900;
@@ -2898,7 +2914,7 @@ oa_seed_add_file :: (d: [] SwarmSeedDaemon, path: string, emit_json: bool) -> bo
   if ro_fd < 0 { return false; }
 
   trackers: [8] string;
-  nt := pf_default_trackers(trackers[..]);
+  nt := nf_combined_trackers(trackers[..]);
   tlen := oa_load_or_build_v2_torrent(
     path,
     ro_fd,
@@ -6024,7 +6040,7 @@ oa_fetch_discover_swarm :: (s: [] SwarmFetchSession, opts: SwarmFetchOpts) #effe
             num_want = 32,
             port = s[0].listen_port
           };
-          ar := bt_udp_tracker_announce_live(turl, req, 2000, found[..]);
+          ar := bt_udp_tracker_announce_live(turl, req, 1000, found[..]);
           if ar.ok && !ar.is_error {
             iv := ifx ar.interval_s > 0 then ar.interval_s else 900;
             if ar.seeders > s[0].seeders_hint { s[0].seeders_hint = ar.seeders; }

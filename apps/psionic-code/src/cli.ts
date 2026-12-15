@@ -33,9 +33,13 @@ export interface ParsedCliArgs {
     | "logout"
     | "whoami"
     | "export"
+    | "setup"
+    | "models"
     | "error"
   readonly executionMode: ExecutionMode
   readonly explicitMode: boolean
+  readonly modelsSubcommand?: string | undefined
+  readonly modelsPackId?: string | undefined
   readonly prompt?: string | undefined
   readonly model?: string | undefined
   readonly subagentModel?: string | undefined
@@ -77,6 +81,8 @@ export function formatHelp(): string {
     "",
     "Usage:",
     `  ${PSIONIC_CODE_BIN} [options]                      Start interactive @opentui/core chat`,
+    `  ${PSIONIC_CODE_BIN} setup                          Run local PQ4A / Cloud first-run setup wizard`,
+    `  ${PSIONIC_CODE_BIN} models [list|install <pack>]   List or install local Psionic model packs (e.g. pq4a)`,
     `  ${PSIONIC_CODE_BIN} resume [id|file.atif.json]     Resume a saved session or import an ATIF trajectory`,
     `  ${PSIONIC_CODE_BIN} export [id] [options]          Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)`,
     `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
@@ -162,14 +168,18 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let noBrowser = false
   let json = false
   let printRequested = false
-  let subcommand: "login" | "logout" | "whoami" | "export" | undefined
+  let subcommand: "login" | "logout" | "whoami" | "export" | "setup" | "models" | undefined
+  let modelsSubcommand: string | undefined
+  let modelsPackId: string | undefined
 
   let startIndex = 0
   if (
     args[0] === "login" ||
     args[0] === "logout" ||
     args[0] === "whoami" ||
-    args[0] === "export"
+    args[0] === "export" ||
+    args[0] === "setup" ||
+    args[0] === "models"
   ) {
     subcommand = args[0]
     startIndex = 1
@@ -178,6 +188,17 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       if (next && !next.startsWith("-")) {
         exportSelector = next
         startIndex = 2
+      }
+    } else if (args[0] === "models") {
+      const next = args[1]
+      if (next && !next.startsWith("-")) {
+        modelsSubcommand = next
+        startIndex = 2
+        const packArg = args[2]
+        if (packArg && !packArg.startsWith("-")) {
+          modelsPackId = packArg
+          startIndex = 3
+        }
       }
     }
   } else if (args[0] === "resume") {
@@ -645,6 +666,8 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       mode: subcommand,
       executionMode,
       explicitMode,
+      modelsSubcommand,
+      modelsPackId,
       email,
       oauthProvider,
       apiKey,
@@ -789,6 +812,21 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       json: parsed.json
     })
   }
+  if (parsed.mode === "setup") {
+    const { runFirstRunOnboarding } = await import("./modes/setupCli.ts")
+    const outcome = await runFirstRunOnboarding({
+      force: true,
+      requestedMode: parsed.explicitMode ? parsed.executionMode : undefined
+    })
+    return outcome.action === "cancelled" ? 1 : 0
+  }
+  if (parsed.mode === "models") {
+    const { runModelsCli } = await import("./modes/setupCli.ts")
+    return runModelsCli({
+      subcommand: parsed.modelsSubcommand,
+      packId: parsed.modelsPackId
+    })
+  }
   if (parsed.mode === "print") {
     const { runHeadlessPrompt } = await import("./modes/headless.ts")
     return runHeadlessPrompt({
@@ -822,11 +860,38 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     return 2
   }
 
+  let effectiveMode: ExecutionMode | undefined = parsed.explicitMode
+    ? parsed.executionMode
+    : undefined
+  let effectiveModel: string | undefined = parsed.model
+
+  const { needsFirstRunOnboarding, runFirstRunOnboarding } = await import("./modes/setupCli.ts")
+  if (
+    needsFirstRunOnboarding({
+      explicitMode: parsed.explicitMode,
+      executionMode: parsed.executionMode,
+      baseUrl: parsed.baseUrl
+    })
+  ) {
+    const onboarding = await runFirstRunOnboarding({
+      requestedMode: parsed.explicitMode ? parsed.executionMode : undefined
+    })
+    if (onboarding.action === "cancelled") {
+      return 0
+    }
+    if (onboarding.mode && !effectiveMode) {
+      effectiveMode = onboarding.mode
+    }
+    if (onboarding.model && !effectiveModel) {
+      effectiveModel = onboarding.model
+    }
+  }
+
   const { launchChatTui } = await import("./tui/chatApp.ts")
   await launchChatTui({
-    mode: parsed.explicitMode ? parsed.executionMode : undefined,
+    mode: effectiveMode,
     baseUrl: parsed.baseUrl,
-    model: parsed.model,
+    model: effectiveModel,
     subagentModel: parsed.subagentModel,
     systemPrompt: parsed.systemPrompt,
     decoderHarness: parsed.decoderHarness,
