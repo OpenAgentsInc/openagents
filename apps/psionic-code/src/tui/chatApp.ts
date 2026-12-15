@@ -110,11 +110,12 @@ import {
   PSIONIC_GLYPHS,
   formatDisplayPath,
   formatElapsedSeconds,
+  formatEndpointBackend,
   formatFooterLeft,
   formatFooterRight,
   formatHarnessBadge,
-  formatTurnMetrics,
-  formatWelcomeSubtitle
+  formatModelDisplayName,
+  formatTurnMetrics
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
 import { renderSubagentChat, renderSubagentPanel } from "./subagentView.ts"
@@ -252,7 +253,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let lastCtrlCAt = 0
   let closing = false
   let turnCounter = 0
-  let lastCatalogCounts: { readonly cloud: number; readonly local: number } | undefined
 
   // Animated Claude Code-style spinner state for the row directly above the composer rule.
   let spinnerTimer: ReturnType<typeof setInterval> | undefined
@@ -361,15 +361,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       height: 1,
       truncate: true
     })
+    const renderWelcomeSubtitleContent = (endpoint?: ChatEndpoint) =>
+      endpoint
+        ? t`${bold(fg(theme.text.secondary)(formatModelDisplayName(endpoint)))} ${fg(theme.text.muted)(`· ${formatEndpointBackend(endpoint)}`)}`
+        : t`${fg(theme.text.muted)("Connecting…")}`
+
     const subtitle = new TextRenderable(renderer, {
-      content: formatWelcomeSubtitle({
-        endpoint: session?.getEndpoint(),
-        mode: session?.getMode() ?? activeMode,
-        cloudCount: lastCatalogCounts?.cloud,
-        localCount: lastCatalogCounts?.local,
-        cloudSignedIn: Boolean(session?.getCloudAuth())
-      }),
-      fg: theme.text.muted,
+      content: renderWelcomeSubtitleContent(session?.getEndpoint()),
       width: "100%",
       height: 1,
       truncate: true
@@ -739,13 +737,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     footerRightText.content = getFooterRightText()
 
     if (welcomeSubtitleText) {
-      welcomeSubtitleText.content = formatWelcomeSubtitle({
-        endpoint: active,
-        mode: modeLabel,
-        cloudCount: lastCatalogCounts?.cloud,
-        localCount: lastCatalogCounts?.local,
-        cloudSignedIn
-      })
+      welcomeSubtitleText.content = active
+        ? t`${bold(fg(theme.text.secondary)(formatModelDisplayName(active)))} ${fg(theme.text.muted)(`· ${formatEndpointBackend(active)}`)}`
+        : t`${fg(theme.text.muted)("Connecting…")}`
     }
     renderer.requestRender()
   }
@@ -1002,10 +996,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (closing) return
     if (resolved.ok) {
       const { endpoint, catalog, cloudAuth } = resolved.selection
-      const cloudCount = catalog.filter((m) => m.status === "cloud").length
-      const localCount = catalog.length - cloudCount
-      lastCatalogCounts = { cloud: cloudCount, local: localCount }
-
       if (session) {
         session.updateSelection({ endpoint, catalog, mode: nextMode, cloudAuth })
       } else {

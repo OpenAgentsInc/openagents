@@ -89,6 +89,67 @@ export function formatDisplayPath(cwd: string, homeDir?: string, maxLength = 56)
   return `…${display.slice(display.length - keepTail)}`
 }
 
+export function formatModelDisplayName(
+  endpoint: Pick<ChatEndpoint, "model" | "provider">
+): string {
+  const raw = endpoint.model.trim()
+  const lower = raw.toLowerCase()
+  if (lower === "local/pq4a" || lower === "openagents/pq4a" || lower === "pq4a") {
+    return "PQ4A"
+  }
+  if (lower.includes("qwen4-35b") || lower.includes("qwen-4-35b")) {
+    return "Qwen 4 35B"
+  }
+  if (lower.includes("inkling-2-mini")) {
+    return "Inkling 2 Mini"
+  }
+  if (lower === "google/gemini-4-neon" || lower === "neon") {
+    return "Gemini 4 Neon"
+  }
+  if (lower === "google/gemini-4-carbon" || lower === "carbon") {
+    return "Gemini 4 Carbon"
+  }
+  if (lower.includes("deepseek-v4.1-flash")) {
+    return "DeepSeek V4.1 Flash"
+  }
+  if (lower.includes("deepseek-v4.1")) {
+    return "DeepSeek V4.1"
+  }
+  if (lower.startsWith("local/")) {
+    return raw.slice("local/".length)
+  }
+  if (lower.startsWith("openagents/")) {
+    return raw.slice("openagents/".length)
+  }
+  return raw
+}
+
+export function formatEndpointBackend(
+  endpoint: Pick<ChatEndpoint, "model" | "provider">
+): string {
+  const provider = endpoint.provider.trim().toLowerCase()
+  if (
+    provider === "psionic-pq4a" ||
+    provider === "psionic-qwen4" ||
+    provider === "psionic-inkling" ||
+    provider === "psionic-local" ||
+    provider === "psionic-pylon"
+  ) {
+    return "Local Metal"
+  }
+  if (provider === "openagents") {
+    return "OpenAgents Cloud"
+  }
+  if (provider === "anthropic") return "Anthropic"
+  if (provider === "openai") return "OpenAI"
+  if (provider === "openrouter") return "OpenRouter"
+  if (provider === "fireworks") return "Fireworks"
+  if (provider === "ollama" || provider === "lmstudio" || provider === "local") {
+    return "Local"
+  }
+  return endpoint.provider
+}
+
 export function formatWelcomeSubtitle(options: {
   readonly endpoint?: ChatEndpoint | undefined
   readonly mode: ExecutionMode
@@ -97,16 +158,11 @@ export function formatWelcomeSubtitle(options: {
   readonly cloudSignedIn?: boolean | undefined
 }): string {
   if (!options.endpoint) {
-    return `Connecting… · ${options.mode}`
+    return "Connecting…"
   }
-  const parts: string[] = [options.endpoint.model, options.endpoint.provider, options.mode]
-  if (options.cloudCount !== undefined && options.localCount !== undefined) {
-    parts.push(`${options.cloudCount} cloud · ${options.localCount} local`)
-  }
-  if (options.cloudSignedIn) {
-    parts.push("signed in")
-  }
-  return parts.join(" · ")
+  const modelName = formatModelDisplayName(options.endpoint)
+  const backend = formatEndpointBackend(options.endpoint)
+  return `${modelName} · ${backend}`
 }
 
 export function formatFooterLeft(options: {
@@ -121,9 +177,12 @@ export function formatFooterLeft(options: {
   readonly rsiBadge?: string | undefined
 }): string {
   if (!options.endpoint) {
-    return `connecting · ${options.mode}`
+    return "connecting…"
   }
-  const parts: string[] = [options.endpoint.model, options.mode]
+  const parts: string[] = [formatModelDisplayName(options.endpoint)]
+  if (options.mode !== "auto") {
+    parts.push(options.mode)
+  }
   if (options.persistentMode) {
     parts.push("persistent")
   }
@@ -135,9 +194,6 @@ export function formatFooterLeft(options: {
   }
   if (options.permissionMode && options.permissionMode !== "auto") {
     parts.push(`perm:${options.permissionMode}`)
-  }
-  if (options.cloudSignedIn) {
-    parts.push("cloud")
   }
   if (options.todoSummary) {
     parts.push(options.todoSummary)

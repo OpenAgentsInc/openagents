@@ -69,7 +69,7 @@ describe("Psionic Code TUI layout & hierarchy", () => {
   })
 
   it("formats welcome subtitle, split footer, and turn metrics concisely", () => {
-    expect(formatWelcomeSubtitle({ mode: "auto" })).toBe("Connecting… · auto")
+    expect(formatWelcomeSubtitle({ mode: "auto" })).toBe("Connecting…")
     expect(
       formatWelcomeSubtitle({
         endpoint: {
@@ -83,7 +83,20 @@ describe("Psionic Code TUI layout & hierarchy", () => {
         localCount: 4,
         cloudSignedIn: false
       })
-    ).toBe("local/pq4a · psionic-pq4a · auto · 0 cloud · 4 local")
+    ).toBe("PQ4A · Local Metal")
+
+    expect(
+      formatWelcomeSubtitle({
+        endpoint: {
+          provider: "openagents",
+          protocol: "openai",
+          baseUrl: "https://openagents.com/api/v1",
+          model: "google/gemini-4-neon"
+        },
+        mode: "cloud",
+        cloudSignedIn: true
+      })
+    ).toBe("Gemini 4 Neon · OpenAgents Cloud")
 
     expect(
       formatFooterLeft({
@@ -97,7 +110,7 @@ describe("Psionic Code TUI layout & hierarchy", () => {
         totalTokens: 2514,
         cloudSignedIn: true
       })
-    ).toBe("local/pq4a · auto · cloud · 2,514 tok")
+    ).toBe("PQ4A · 2,514 tok")
 
     expect(formatFooterRight(false)).toContain("shift+enter")
     expect(formatFooterRight(false)).toContain("/help")
