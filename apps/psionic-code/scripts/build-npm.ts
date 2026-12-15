@@ -82,8 +82,13 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     exeExt: "",
     opentuiPkg: "@opentui/core-linux-arm64",
     opentuiLibFile: "libopentui.so",
-    nativeFiles: ["openagents-swarm", "psionic-qwen4-serve", "qwen4-kernels-cuda.ptxb"],
-    optionalNativeFiles: ["psionic-inkling-serve", "inkling-kernels-cuda.ptxb"]
+    nativeFiles: ["openagents-swarm"],
+    optionalNativeFiles: [
+      "psionic-qwen4-serve",
+      "qwen4-kernels-cuda.ptxb",
+      "psionic-inkling-serve",
+      "inkling-kernels-cuda.ptxb"
+    ]
   },
   {
     slug: "win32-x64",
