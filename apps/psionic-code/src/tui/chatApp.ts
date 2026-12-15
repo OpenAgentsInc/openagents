@@ -54,9 +54,11 @@ import {
 } from "../chat/permissions.ts"
 import {
   DEFAULT_DECODER_HARNESS_PROFILE,
+  DEFAULT_REASONING_EFFORT,
   readStoredPreferences,
   saveStoredPreferences,
-  type DecoderHarnessProfile
+  type DecoderHarnessProfile,
+  type ReasoningEffortProfile
 } from "../chat/preferences.ts"
 import {
   ChatTurnEvent,
@@ -120,6 +122,7 @@ export interface LaunchChatTuiOptions {
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly resume?: string | undefined
   readonly themeName?: ThemePresetName | undefined
   readonly theme?: PsionicThemeTokens | undefined
@@ -172,6 +175,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     options.decoderHarness ?? initialSavedPrefs?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE
   if (options.decoderHarness !== undefined) {
     saveStoredPreferences({ decoderHarness: options.decoderHarness })
+  }
+  let activeEffort: ReasoningEffortProfile =
+    options.reasoningEffort ?? initialSavedPrefs?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
+  if (options.reasoningEffort !== undefined) {
+    saveStoredPreferences({ reasoningEffort: options.reasoningEffort })
   }
 
   const renderer = await createCliRenderer({
@@ -955,8 +963,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           undefined,
           process.cwd(),
           transcript,
-          activeHarness
+          { decoderHarness: activeHarness, reasoningEffort: activeEffort }
         )
+        session.prewarmPrefix()
         unsubscribeSubagents?.()
         unsubscribeSubagents = session.getSubagentRegistry().subscribe(() => {
           if (closing) return
@@ -1203,6 +1212,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           activeHarness = action.switchedHarness
           saveStoredPreferences({ decoderHarness: action.switchedHarness })
         }
+        if (action.switchedEffort) {
+          activeEffort = action.switchedEffort
+          saveStoredPreferences({ reasoningEffort: action.switchedEffort })
+        }
         appendNotice(action.text, theme.text.secondary)
         return
       }
@@ -1233,10 +1246,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           provider: action.switchedEndpoint.provider,
           baseUrl: action.switchedEndpoint.baseUrl
         })
+        session.prewarmPrefix()
       }
       if (action.switchedHarness) {
         activeHarness = action.switchedHarness
         saveStoredPreferences({ decoderHarness: action.switchedHarness })
+      }
+      if (action.switchedEffort) {
+        activeEffort = action.switchedEffort
+        saveStoredPreferences({ reasoningEffort: action.switchedEffort })
       }
       appendNotice(action.text, theme.text.secondary)
       updateChrome()

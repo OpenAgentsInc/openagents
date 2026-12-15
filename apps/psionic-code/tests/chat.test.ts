@@ -430,7 +430,9 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
           model_id: "qwen4-35b-a3b",
           active_lora_id: "pq4a-v24",
           active_lora_path: "/models/psionic-surgical-lora/adapter_model.safetensors",
-          decoder_harness: true
+          decoder_harness: true,
+          dflash_ready: true,
+          draft_k: 7
         }),
         { status: 200, headers: { "content-type": "application/json" } }
       )
@@ -439,7 +441,9 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
       modelId: "qwen4-35b-a3b",
       activeLoraId: "pq4a-v24",
       activeLoraPath: "/models/psionic-surgical-lora/adapter_model.safetensors",
-      decoderHarness: true
+      decoderHarness: true,
+      dflashReady: true,
+      draftK: 7
     })
 
     const withoutHarness: typeof fetch = async () =>
@@ -449,6 +453,40 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
       })
     const legacyProps = await probePsionicServerProps(8093, withoutHarness)
     expect(legacyProps?.decoderHarness).toBe(false)
+    expect(legacyProps?.dflashReady).toBe(false)
+  })
+
+  it("handles /effort slash command, --effort CLI flag, and persists reasoningEffort", () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-effort-prefs-"))
+    try {
+      const parsed = parseCliArgs(["--effort", "medium", "-p", "hello"])
+      expect(parsed.mode).toBe("print")
+      expect(parsed.reasoningEffort).toBe("medium")
+
+      const invalid = parseCliArgs(["--effort", "turbo"])
+      expect(invalid.mode).toBe("error")
+
+      const endpoint: ChatEndpoint = {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      }
+      const session = new ChatSession(endpoint)
+      expect(session.getReasoningEffort()).toBe("low")
+
+      const setRes = session.handleInput("/effort high")
+      expect(setRes.kind).toBe("output")
+      if (setRes.kind === "output") {
+        expect(setRes.switchedEffort).toBe("high")
+      }
+      expect(session.getReasoningEffort()).toBe("high")
+
+      saveStoredPreferences({ reasoningEffort: "high" }, tmpHome)
+      expect(readStoredPreferences(tmpHome)?.reasoningEffort).toBe("high")
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
   })
 
   it("handles /harness slash command and persists decoderHarness preference", () => {

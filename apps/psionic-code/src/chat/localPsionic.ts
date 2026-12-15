@@ -33,6 +33,7 @@ export interface InstalledLocalPsionicModel {
   readonly kernelsPath: string | undefined
   readonly modelPath: string
   readonly mtpPath: string | undefined
+  readonly dflashDir?: string | undefined
   readonly mmprojPath: string | undefined
   readonly loraPath: string | undefined
   readonly loraInstalled: boolean
@@ -47,7 +48,9 @@ const PsionicServerPropsSchema = Schema.Struct({
   model_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  decoder_harness: Schema.optionalKey(Schema.Boolean)
+  decoder_harness: Schema.optionalKey(Schema.Boolean),
+  dflash_ready: Schema.optionalKey(Schema.Boolean),
+  draft_k: Schema.optionalKey(Schema.Number)
 })
 
 const PsionicServerPropsJson = Schema.fromJsonString(PsionicServerPropsSchema)
@@ -57,6 +60,8 @@ export interface PsionicServerProps {
   readonly activeLoraId: string | undefined
   readonly activeLoraPath: string | undefined
   readonly decoderHarness: boolean
+  readonly dflashReady: boolean
+  readonly draftK: number | undefined
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -125,6 +130,10 @@ export function discoverInstalledLocalPsionicModels(
   if (isExecutableFile(qwen4Bin) && qwen4Model) {
     const kernelsPath = existingFile(path.join(binDir, "qwen4-kernels.metal"))
     const mtpPath = existingFile(path.join(qwen4Dir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf"))
+    const dflashCandidate = path.join(qwen4Dir, "dflash2")
+    const dflashDir = existingFile(path.join(dflashCandidate, "model.safetensors"))
+      ? dflashCandidate
+      : undefined
     const mmprojPath = existingFile(path.join(qwen4Dir, "mmproj-Qwen4-35B-A3B-BF16.gguf"))
     const pq4aLoraPath = path.join(qwen4Dir, "psionic-surgical-lora", "adapter_model.safetensors")
     const pq4aInstalled = existingFile(pq4aLoraPath) !== undefined
@@ -138,6 +147,7 @@ export function discoverInstalledLocalPsionicModels(
       kernelsPath,
       modelPath: qwen4Model,
       mtpPath,
+      dflashDir,
       mmprojPath,
       loraPath: pq4aLoraPath,
       loraInstalled: pq4aInstalled,
@@ -154,6 +164,7 @@ export function discoverInstalledLocalPsionicModels(
       kernelsPath,
       modelPath: qwen4Model,
       mtpPath,
+      dflashDir,
       mmprojPath,
       loraPath: undefined,
       loraInstalled: false,
@@ -203,7 +214,9 @@ export async function probePsionicServerProps(
       modelId: decoded.value.model_id ?? undefined,
       activeLoraId: decoded.value.active_lora_id ?? undefined,
       activeLoraPath: decoded.value.active_lora_path ?? undefined,
-      decoderHarness: decoded.value.decoder_harness === true
+      decoderHarness: decoded.value.decoder_harness === true,
+      dflashReady: decoded.value.dflash_ready === true,
+      draftK: decoded.value.draft_k
     }
   } catch {
     return undefined
@@ -387,7 +400,12 @@ export async function ensureLocalPsionicServer(
     args.push("--kernels", spec.kernelsPath)
   }
   if (spec.kind === "qwen4" || spec.kind === "pq4a") {
-    if (spec.mtpPath) args.push("--mtp", spec.mtpPath)
+    if (spec.dflashDir) {
+      // Prefer DFlash2 B=8 (K=7) in single-slot mode for 3-4x faster local coding decode.
+      args.push("--dflash2", spec.dflashDir, "--max-slots", "1")
+    } else if (spec.mtpPath) {
+      args.push("--mtp", spec.mtpPath, "--max-slots", "1")
+    }
     if (spec.mmprojPath) args.push("--mmproj", spec.mmprojPath)
     if (resolvedLoraPath) args.push("--lora", resolvedLoraPath)
     args.push("--auto-prefix-cache")

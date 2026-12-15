@@ -2,6 +2,7 @@
  * Layer 2 — In-memory chat session state and Cloud + Local slash-command controller.
  */
 import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
+import { createQwen4WorkspaceContextTracker } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -48,9 +49,13 @@ import {
   ChatProviderError,
   ChatTurnEvent,
   DEFAULT_DECODER_HARNESS_PROFILE,
+  DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
+  isLocalPsionicQwen4Endpoint,
   matchCatalogModel,
   optionToEndpoint,
+  prewarmPsionicQwen4Prefix,
+  ReasoningEffortProfile,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatHarnessMetrics,
@@ -188,6 +193,7 @@ export type SlashActionResult =
       readonly text: string
       readonly switchedEndpoint?: ChatEndpoint | undefined
       readonly switchedHarness?: DecoderHarnessProfile | undefined
+      readonly switchedEffort?: ReasoningEffortProfile | undefined
     }
   | { readonly kind: "clear"; readonly text: string }
   | {
@@ -229,6 +235,7 @@ export interface ChatSessionOptions {
   readonly maxToolRounds?: number | undefined
   readonly enableSubagents?: boolean | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
 }
 
 export class ChatSession {
@@ -237,6 +244,7 @@ export class ChatSession {
   private catalog: ReadonlyArray<AvailableModelOption>
   private mode: ExecutionMode
   private decoderHarness: DecoderHarnessProfile
+  private reasoningEffort: ReasoningEffortProfile
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
@@ -252,6 +260,8 @@ export class ChatSession {
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
   private readonly skills: ReadonlyArray<DiscoveredSkillEntry>
   private readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
+  private readonly workspaceContext = createQwen4WorkspaceContextTracker()
+  private readonly workspaceSessionId: string
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -274,15 +284,19 @@ export class ChatSession {
       typeof sessionOptionsOrHarness === "string"
         ? sessionOptionsOrHarness
         : (sessionOptions?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE)
+    const reasoningEffort: ReasoningEffortProfile =
+      sessionOptions?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
     this.endpoint = endpoint
     this.cwd = cwd
     this.explicitSystemPrompt = systemPrompt
     this.catalog = catalog
     this.mode = mode
     this.decoderHarness = decoderHarness
+    this.reasoningEffort = reasoningEffort
     this.cloudAuth = cloudAuth
     this.baseTools = tools
     this.transcript = transcript
+    this.workspaceSessionId = transcript?.sessionId ?? "psionic-session"
     this.depth = sessionOptions?.depth ?? 0
     this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
     this.subagents = new SubagentRegistry()
@@ -425,6 +439,24 @@ export class ChatSession {
     this.decoderHarness = profile
   }
 
+  getReasoningEffort(): ReasoningEffortProfile {
+    return this.reasoningEffort
+  }
+
+  setReasoningEffort(effort: ReasoningEffortProfile): void {
+    this.reasoningEffort = effort
+  }
+
+  prewarmPrefix(fetchImpl?: typeof fetch): void {
+    if (!isLocalPsionicQwen4Endpoint(this.endpoint)) return
+    void prewarmPsionicQwen4Prefix(
+      this.endpoint,
+      this.getSystemPrompt(),
+      toWireToolDefinitions(this.tools),
+      fetchImpl
+    )
+  }
+
   getCloudAuth(): OpenAgentsStoredAuth | undefined {
     return this.cloudAuth
   }
@@ -469,6 +501,7 @@ export class ChatSession {
 
   clear(): void {
     this.history = []
+    this.workspaceContext.clearSession(this.workspaceSessionId)
   }
 
   getEstimatedContextTokens(): number {
@@ -735,6 +768,39 @@ export class ChatSession {
         }
       }
 
+      case "effort": {
+        const target = parsed.args.trim().toLowerCase()
+        if (target.length === 0) {
+          return {
+            kind: "output",
+            text: [
+              `Reasoning effort: ${this.reasoningEffort}`,
+              "Applies to local Psionic Qwen4 / PQ4A endpoints (preserves KV prefix via IR6).",
+              "  off     No <think> tokens (fastest direct coding)",
+              "  low     256-token concise thinking (default for fast coding)",
+              "  medium  1024-token balanced thinking",
+              "  high    4096-token deep reasoning",
+              "  xhigh   8192-token maximum reasoning",
+              "  auto    Server-routed effort (escalates on tool errors)",
+              "Usage: /effort <off|low|medium|high|xhigh|auto>"
+            ].join("\n")
+          }
+        }
+        const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(target)
+        if (Option.isSome(decoded)) {
+          this.setReasoningEffort(decoded.value)
+          return {
+            kind: "output",
+            text: `Switched reasoning effort to ${decoded.value}.`,
+            switchedEffort: decoded.value
+          }
+        }
+        return {
+          kind: "output",
+          text: `Invalid reasoning effort '${target}'. Usage: /effort off | low | medium | high | xhigh | auto`
+        }
+      }
+
       case "model":
       case "models": {
         if (parsed.args.length === 0) {
@@ -800,6 +866,7 @@ export class ChatSession {
           `Endpoint: ${this.endpoint.baseUrl}`,
           `Model:    ${this.endpoint.model}`,
           `Harness:  ${this.decoderHarness}`,
+          `Effort:   ${this.reasoningEffort}`,
           `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
           `Messages: ${this.history.length}`
         ]
@@ -972,6 +1039,7 @@ export class ChatSession {
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
+            "  /effort [level]    Inspect or switch PQ4A reasoning effort (off|low|medium|high|xhigh|auto)",
             "  /tools             List active workspace tools (read, write, edit, bash, agent, mcp)",
             "  /agents            List built-in subagent profiles (explore, plan, general)",
             "  /login [email|key] Log in to OpenAgents Cloud (unlocks all remote models)",
@@ -1063,6 +1131,8 @@ export class ChatSession {
     const exhaustiveUnfilteredGreps = new Map<string, string>()
 
     let totalInput = 0
+    let totalCachedInput = 0
+    let sawCachedInput = false
     let totalOutput = 0
     let sawUsage = false
     let latestMetrics: ChatTurnMetrics | undefined
@@ -1095,10 +1165,21 @@ export class ChatSession {
         Match.when("normal", () => undefined),
         Match.exhaustive
       )
+      // Escalate from "low" to "medium" automatically after a tool error via IR6 in-place effort
+      // (preserves 100% of the resident GDN+QSA prefix cache).
+      const effectiveEffort: ReasoningEffortProfile =
+        consecutiveToolErrors >= 1 && this.reasoningEffort === "low"
+          ? "medium"
+          : this.reasoningEffort
+      const workspaceSnippets = isLocalPsionicQwen4Endpoint(this.endpoint)
+        ? this.workspaceContext.getSnippets(this.workspaceSessionId)
+        : undefined
       const modelStream = streamChatTurn(this.endpoint, turnMessages, {
         tools: wireTools,
         toolChoice,
         decoderHarness: this.decoderHarness,
+        reasoningEffort: effectiveEffort,
+        workspaceSnippets,
         signal: options.signal,
         fetchImpl: options.fetchImpl
       }).pipe(
@@ -1129,6 +1210,10 @@ export class ChatSession {
           sawUsage = true
           totalInput += done.usage.inputTokens
           totalOutput += done.usage.outputTokens
+          if (done.usage.cachedInputTokens !== undefined) {
+            sawCachedInput = true
+            totalCachedInput += done.usage.cachedInputTokens
+          }
         }
         if (done.metrics) {
           if (done.metrics.harness) {
@@ -1142,7 +1227,10 @@ export class ChatSession {
 
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
           const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
-          const assistantEntry: ChatMessage = { role: "assistant", content: finalText }
+          const assistantEntry: ChatMessage =
+            done.reasoning.length > 0
+              ? { role: "assistant", content: finalText, reasoningContent: done.reasoning }
+              : { role: "assistant", content: finalText }
           newHistoryEntries.push(assistantEntry)
           this.history.push(...newHistoryEntries)
           this.turns += 1
@@ -1161,7 +1249,13 @@ export class ChatSession {
             reasoning: done.reasoning
           }
           if (sawUsage) {
-            finalDone.usage = { inputTokens: totalInput, outputTokens: totalOutput }
+            finalDone.usage = sawCachedInput
+              ? {
+                  inputTokens: totalInput,
+                  outputTokens: totalOutput,
+                  cachedInputTokens: totalCachedInput
+                }
+              : { inputTokens: totalInput, outputTokens: totalOutput }
           }
           if (latestMetrics) {
             finalDone.metrics = latestMetrics
@@ -1196,11 +1290,19 @@ export class ChatSession {
           return Stream.suspend(() => runRound(round + 1, "hard-none"))
         }
 
-        const assistantWithCalls: ChatMessage = {
-          role: "assistant",
-          content: done.text,
-          toolCalls: done.toolCalls
-        }
+        const assistantWithCalls: ChatMessage =
+          done.reasoning.length > 0
+            ? {
+                role: "assistant",
+                content: done.text,
+                reasoningContent: done.reasoning,
+                toolCalls: done.toolCalls
+              }
+            : {
+                role: "assistant",
+                content: done.text,
+                toolCalls: done.toolCalls
+              }
         turnMessages.push(assistantWithCalls)
         newHistoryEntries.push(assistantWithCalls)
 
@@ -1227,6 +1329,9 @@ export class ChatSession {
         const transcript = this.transcript
         const currentPermMode = this.permissionMode
         const approvedForSession = this.sessionApprovedTools
+        const workspaceContext = this.workspaceContext
+        const workspaceSessionId = this.workspaceSessionId
+        const activeEndpoint = this.endpoint
 
         const toolExecutionStream: Stream.Stream<ChatTurnEvent, ChatProviderError> =
           Stream.callback<ChatTurnEvent, ChatProviderError>((queue) =>
@@ -1470,6 +1575,28 @@ export class ChatSession {
                   let resultContent = r.content
                   if (r.ok) {
                     consecutiveToolErrors = 0
+                    if (
+                      isLocalPsionicQwen4Endpoint(activeEndpoint) &&
+                      (r.call.name === "read" || r.call.name === "edit" || r.call.name === "write")
+                    ) {
+                      let parsedInput: unknown
+                      try {
+                        parsedInput = JSON.parse(r.call.arguments)
+                      } catch {
+                        parsedInput = undefined
+                      }
+                      if (
+                        workspaceContext.recordToolCompletion(workspaceSessionId, {
+                          tool: r.call.name,
+                          input: parsedInput,
+                          result: r.content
+                        })
+                      ) {
+                        workspaceContext.schedulePush(activeEndpoint.baseUrl, workspaceSessionId, {
+                          fetchImpl: options.fetchImpl
+                        })
+                      }
+                    }
                   } else {
                     consecutiveToolErrors += 1
                     if (consecutiveToolErrors >= 2) {

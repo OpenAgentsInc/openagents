@@ -31,13 +31,26 @@ import {
 } from "./localPsionic.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
+  buildPsionicCoaxSymbols,
+  resolvePsionicQwen4PrefixPrewarmUrl,
+  type PsionicCoaxSymbolsPayload,
+  type Qwen4WorkspaceContextSnippet
+} from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
+import {
   DEFAULT_DECODER_HARNESS_PROFILE,
+  DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
+  ReasoningEffortProfile,
   readStoredPreferences
 } from "./preferences.ts"
 import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
 
-export { DEFAULT_DECODER_HARNESS_PROFILE, DecoderHarnessProfile }
+export {
+  DEFAULT_DECODER_HARNESS_PROFILE,
+  DEFAULT_REASONING_EFFORT,
+  DecoderHarnessProfile,
+  ReasoningEffortProfile
+}
 
 export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: string }): boolean {
   return endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4"
@@ -103,6 +116,7 @@ export type ChatRole = typeof ChatRole.Type
 export const ChatMessage = Schema.Struct({
   role: ChatRole,
   content: Schema.String,
+  reasoningContent: Schema.optionalKey(Schema.String),
   toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
   toolCallId: Schema.optionalKey(Schema.String),
   toolName: Schema.optionalKey(Schema.String)
@@ -123,7 +137,8 @@ export type ChatEndpoint = typeof ChatEndpoint.Type
 
 export const ChatUsage = Schema.Struct({
   inputTokens: Schema.Number,
-  outputTokens: Schema.Number
+  outputTokens: Schema.Number,
+  cachedInputTokens: Schema.optionalKey(Schema.Number)
 })
 export type ChatUsage = typeof ChatUsage.Type
 
@@ -147,6 +162,7 @@ export const ChatTurnMetrics = Schema.Struct({
   outputTokens: Schema.Number,
   elapsedMs: Schema.Number,
   ttftMs: Schema.optionalKey(Schema.Number),
+  avgAccept: Schema.optionalKey(Schema.Number),
   estimated: Schema.Boolean,
   harness: Schema.optionalKey(ChatHarnessMetrics)
 })
@@ -360,7 +376,14 @@ const OpenAiSsePayload = Schema.Struct({
     Schema.NullOr(
       Schema.Struct({
         prompt_tokens: Schema.optionalKey(Schema.Number),
-        completion_tokens: Schema.optionalKey(Schema.Number)
+        completion_tokens: Schema.optionalKey(Schema.Number),
+        prompt_tokens_details: Schema.optionalKey(
+          Schema.NullOr(
+            Schema.Struct({
+              cached_tokens: Schema.optionalKey(Schema.Number)
+            })
+          )
+        )
       })
     )
   ),
@@ -369,7 +392,8 @@ const OpenAiSsePayload = Schema.Struct({
       Schema.Struct({
         decodeTokPerSec: Schema.optionalKey(Schema.Number),
         ttftMs: Schema.optionalKey(Schema.Number),
-        decodeMs: Schema.optionalKey(Schema.Number)
+        decodeMs: Schema.optionalKey(Schema.Number),
+        avgAccept: Schema.optionalKey(Schema.Number)
       })
     )
   ),
@@ -985,6 +1009,7 @@ export interface ParsedSseChunk {
   readonly usage?: ChatUsage | undefined
   readonly serverTokPerSec?: number | undefined
   readonly serverTtftMs?: number | undefined
+  readonly serverAvgAccept?: number | undefined
   readonly harness?: ChatHarnessMetrics | undefined
   readonly done?: boolean | undefined
 }
@@ -1083,17 +1108,30 @@ export function parseSseDataPayload(
         }))
       : undefined
   const rawUsage = payload.usage
-  const usage: ChatUsage | undefined =
-    rawUsage && rawUsage.prompt_tokens !== undefined && rawUsage.completion_tokens !== undefined
-      ? {
-          inputTokens: rawUsage.prompt_tokens,
-          outputTokens: rawUsage.completion_tokens
-        }
-      : undefined
+  let usage: ChatUsage | undefined
+  if (
+    rawUsage &&
+    rawUsage.prompt_tokens !== undefined &&
+    rawUsage.completion_tokens !== undefined
+  ) {
+    const cachedTokens = rawUsage.prompt_tokens_details?.cached_tokens
+    usage =
+      cachedTokens !== undefined
+        ? {
+            inputTokens: rawUsage.prompt_tokens,
+            outputTokens: rawUsage.completion_tokens,
+            cachedInputTokens: cachedTokens
+          }
+        : {
+            inputTokens: rawUsage.prompt_tokens,
+            outputTokens: rawUsage.completion_tokens
+          }
+  }
 
   const serverTokPerSec =
     payload.psionic_metrics?.decodeTokPerSec ?? payload.timings?.predicted_per_second
   const serverTtftMs = payload.psionic_metrics?.ttftMs
+  const serverAvgAccept = payload.psionic_metrics?.avgAccept
   const rawHarness = payload.psionic_harness
   let harness: ChatHarnessMetrics | undefined
   if (rawHarness && typeof rawHarness.profile === "string" && rawHarness.profile.length > 0) {
@@ -1145,6 +1183,7 @@ export function parseSseDataPayload(
     usage,
     serverTokPerSec,
     serverTtftMs,
+    serverAvgAccept,
     harness
   } satisfies ParsedSseChunk
 }
@@ -1233,10 +1272,20 @@ export function createThinkTagSplitter(): ThinkTagSplitter {
   }
 }
 
-function serializeOpenAiMessages(messages: ReadonlyArray<ChatMessage>): ReadonlyArray<object> {
+interface OpenAiAssistantToolCallMessage {
+  readonly role: "assistant"
+  readonly content: string | null
+  reasoning_content?: string
+  readonly tool_calls: ReadonlyArray<object>
+}
+
+function serializeOpenAiMessages(
+  messages: ReadonlyArray<ChatMessage>,
+  preserveReasoning: boolean
+): ReadonlyArray<object> {
   return messages.map((m) => {
     if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
-      return {
+      const base: OpenAiAssistantToolCallMessage = {
         role: "assistant",
         content: m.content.length > 0 ? m.content : null,
         tool_calls: m.toolCalls.map((tc) => ({
@@ -1244,6 +1293,22 @@ function serializeOpenAiMessages(messages: ReadonlyArray<ChatMessage>): Readonly
           type: "function",
           function: { name: tc.name, arguments: tc.arguments }
         }))
+      }
+      if (preserveReasoning && m.reasoningContent && m.reasoningContent.length > 0) {
+        base.reasoning_content = m.reasoningContent
+      }
+      return base
+    }
+    if (
+      m.role === "assistant" &&
+      preserveReasoning &&
+      m.reasoningContent &&
+      m.reasoningContent.length > 0
+    ) {
+      return {
+        role: "assistant",
+        content: m.content,
+        reasoning_content: m.reasoningContent
       }
     }
     if (m.role === "tool") {
@@ -1297,6 +1362,18 @@ interface OpenAiRequestBody {
   readonly messages: ReadonlyArray<object>
   tools?: ReadonlyArray<OpenAiWireTool>
   tool_choice?: "auto" | "none"
+  temperature?: number
+  top_k?: number
+  top_p?: number
+  repeat_penalty?: number
+  presence_penalty?: number
+  frequency_penalty?: number
+  cache_prompt?: boolean
+  preserve_thinking?: boolean
+  reasoning_effort?: ReasoningEffortProfile
+  in_place_effort?: boolean
+  anchor_effort?: ReasoningEffortProfile
+  coax_symbols?: PsionicCoaxSymbolsPayload
   decoder_harness?: DecoderHarnessProfile
 }
 
@@ -1350,6 +1427,8 @@ async function* iterateSseEvents(
   tools: ReadonlyArray<ToolWireDefinition>,
   toolChoice: "auto" | "none" | undefined,
   decoderHarness: DecoderHarnessProfile | undefined,
+  reasoningEffort: ReasoningEffortProfile | undefined,
+  workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   signal: AbortSignal,
   fetchImpl: typeof fetch
 ): AsyncGenerator<ChatTurnEvent> {
@@ -1398,12 +1477,13 @@ async function* iterateSseEvents(
     }
     body = JSON.stringify(payload)
   } else {
+    const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
     const openAiPayload: OpenAiRequestBody = {
       model: endpoint.model,
       max_tokens: 4096,
       stream: true,
       stream_options: { include_usage: true },
-      messages: serializeOpenAiMessages(messages)
+      messages: serializeOpenAiMessages(messages, isLocalQwen4)
     }
     if (tools.length > 0) {
       openAiPayload.tools = tools.map((t) => ({
@@ -1418,8 +1498,30 @@ async function* iterateSseEvents(
         openAiPayload.tool_choice = toolChoice
       }
     }
-    if (isLocalPsionicQwen4Endpoint(endpoint) && decoderHarness !== undefined) {
-      openAiPayload.decoder_harness = decoderHarness
+    if (isLocalQwen4) {
+      // Coding-optimized local PQ4A/Qwen4 settings:
+      // - Greedy temp=0 + top_k=40 maximizes lossless DFlash2 B=8 & AST N-gram acceptance.
+      // - cache_prompt + preserve_thinking + IR6 in_place_effort keep 95-100% GDN+QSA prefix cache hits across tool rounds.
+      openAiPayload.cache_prompt = true
+      openAiPayload.preserve_thinking = true
+      openAiPayload.temperature = 0
+      openAiPayload.top_k = 40
+      openAiPayload.top_p = 0.95
+      openAiPayload.repeat_penalty = 1.0
+      openAiPayload.presence_penalty = 0
+      openAiPayload.frequency_penalty = 0
+      openAiPayload.reasoning_effort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
+      openAiPayload.in_place_effort = true
+      openAiPayload.anchor_effort = "medium"
+      if (decoderHarness !== undefined) {
+        openAiPayload.decoder_harness = decoderHarness
+      }
+      if (workspaceSnippets && workspaceSnippets.length > 0) {
+        const coaxSymbols = buildPsionicCoaxSymbols(workspaceSnippets)
+        if (coaxSymbols !== undefined) {
+          openAiPayload.coax_symbols = coaxSymbols
+        }
+      }
     }
     body = JSON.stringify(openAiPayload)
   }
@@ -1459,6 +1561,7 @@ async function* iterateSseEvents(
   let latestUsage: ChatUsage | undefined
   let serverTokPerSec: number | undefined
   let serverTtftMs: number | undefined
+  let serverAvgAccept: number | undefined
   let latestHarness: ChatHarnessMetrics | undefined
 
   const markFirstToken = (): void => {
@@ -1486,6 +1589,7 @@ async function* iterateSseEvents(
         if (chunk.usage) latestUsage = chunk.usage
         if (chunk.serverTokPerSec !== undefined) serverTokPerSec = chunk.serverTokPerSec
         if (chunk.serverTtftMs !== undefined) serverTtftMs = chunk.serverTtftMs
+        if (chunk.serverAvgAccept !== undefined) serverAvgAccept = chunk.serverAvgAccept
         if (chunk.harness !== undefined) latestHarness = chunk.harness
         if (chunk.toolCallDeltas) {
           for (const tc of chunk.toolCallDeltas) {
@@ -1567,6 +1671,7 @@ async function* iterateSseEvents(
       outputTokens: number
       elapsedMs: number
       ttftMs?: number
+      avgAccept?: number
       estimated: boolean
       harness?: ChatHarnessMetrics
     }
@@ -1577,6 +1682,9 @@ async function* iterateSseEvents(
       estimated
     }
     if (ttftMs !== undefined) baseMetrics.ttftMs = Math.round(ttftMs)
+    if (serverAvgAccept !== undefined) {
+      baseMetrics.avgAccept = Math.round(serverAvgAccept * 100) / 100
+    }
     if (latestHarness !== undefined) baseMetrics.harness = latestHarness
     metrics = baseMetrics
   }
@@ -1608,6 +1716,8 @@ export function streamChatTurn(
     readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
     readonly toolChoice?: "auto" | "none" | undefined
     readonly decoderHarness?: DecoderHarnessProfile | undefined
+    readonly reasoningEffort?: ReasoningEffortProfile | undefined
+    readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
@@ -1631,6 +1741,8 @@ export function streamChatTurn(
       tools,
       options.toolChoice,
       options.decoderHarness,
+      options.reasoningEffort,
+      options.workspaceSnippets,
       controller.signal,
       fetchImpl
     ),
@@ -1648,4 +1760,51 @@ export function streamChatTurn(
       })
     )
   )
+}
+
+/**
+ * Best-effort non-blocking Snapshot A prewarm (`POST /v1/prefix-prewarm`) for local
+ * Psionic Qwen4/PQ4A servers so Turn-1 TTFT drops from ~1-2s to <150ms.
+ */
+export async function prewarmPsionicQwen4Prefix(
+  endpoint: ChatEndpoint,
+  systemPrompt: string,
+  tools: ReadonlyArray<ToolWireDefinition>,
+  fetchImpl: typeof fetch = fetch
+): Promise<void> {
+  if (!isLocalPsionicQwen4Endpoint(endpoint)) return
+  let url: string
+  try {
+    url = resolvePsionicQwen4PrefixPrewarmUrl(endpoint.baseUrl)
+  } catch {
+    return
+  }
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), 5_000)
+  try {
+    const wireTools = tools.map((t) => ({
+      type: "function",
+      function: {
+        name: t.name,
+        description: t.description,
+        parameters: t.parameters
+      }
+    }))
+    await fetchImpl(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        model: endpoint.model,
+        system_only: true,
+        reasoning_effort: "medium",
+        messages: [{ role: "system", content: systemPrompt }],
+        tools: wireTools
+      }),
+      signal: controller.signal
+    })
+  } catch {
+    // Best-effort prewarm only; never surface startup noise.
+  } finally {
+    clearTimeout(timer)
+  }
 }

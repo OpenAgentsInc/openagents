@@ -206,8 +206,18 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       }
 
       const seenRequests: Array<string> = []
+      const workspaceContextPushes: Array<string> = []
       let callCount = 0
-      const mockFetch: typeof fetch = async (_input, init) => {
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.endsWith("/v1/workspace-context")) {
+          workspaceContextPushes.push(typeof init?.body === "string" ? init.body : "")
+          return new Response(JSON.stringify({ status: "ok" }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
         callCount += 1
         seenRequests.push(typeof init?.body === "string" ? init.body : "")
         if (callCount === 1) {
@@ -260,6 +270,28 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
 
       expect(callCount).toBe(4)
       expect(seenRequests[3]).toContain("secret_code=1234")
+      // Verify local PQ4A coding accelerators: preserve_thinking + reasoning_content + greedy + workspace-context push
+      const round2Body = JSON.parse(seenRequests[1] ?? "{}") as {
+        readonly preserve_thinking?: boolean
+        readonly cache_prompt?: boolean
+        readonly temperature?: number
+        readonly in_place_effort?: boolean
+        readonly messages?: ReadonlyArray<{
+          readonly role: string
+          readonly reasoning_content?: string
+        }>
+      }
+      expect(round2Body.preserve_thinking).toBe(true)
+      expect(round2Body.cache_prompt).toBe(true)
+      expect(round2Body.temperature).toBe(0)
+      expect(round2Body.in_place_effort).toBe(true)
+      expect(
+        round2Body.messages?.some(
+          (m) =>
+            m.role === "assistant" && m.reasoning_content === "Let me read and update note.txt."
+        )
+      ).toBe(true)
+      expect(workspaceContextPushes.length).toBeGreaterThanOrEqual(1)
       const done = events.find((e) => e._tag === "Done")
       expect(done?._tag === "Done" && done.text).toBe("Updated note.txt to 1234.")
       expect(done?._tag === "Done" && done.metrics?.tokensPerSecond).toBe(82.5)
@@ -463,7 +495,15 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
 
       const sentToolMessages: Array<Array<{ readonly role: string; readonly content: string }>> = []
       let step = 0
-      const mockFetch: typeof fetch = async (_input, init) => {
+      const mockFetch: typeof fetch = async (input, init) => {
+        const url =
+          typeof input === "string" ? input : input instanceof URL ? input.href : input.url
+        if (url.endsWith("/v1/workspace-context")) {
+          return new Response(JSON.stringify({ status: "ok" }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
         step += 1
         const body = JSON.parse(String(init?.body ?? "{}")) as {
           readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>
