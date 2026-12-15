@@ -537,10 +537,140 @@ async function stopExistingPsionicOnPort(
   }
 }
 
+export interface LocalPsionicLaunchPlan {
+  readonly label: string
+  readonly args: ReadonlyArray<string>
+}
+
+const binaryHelpCache = new Map<string, string | undefined>()
+
+async function probeBinaryHelpText(binaryPath: string): Promise<string | undefined> {
+  let cacheKey = binaryPath
+  try {
+    const st = fs.statSync(binaryPath)
+    cacheKey = `${binaryPath}:${st.mtimeMs}:${st.size}`
+  } catch {
+    // fallback to path-only key
+  }
+  if (binaryHelpCache.has(cacheKey)) {
+    return binaryHelpCache.get(cacheKey)
+  }
+
+  let helpText: string | undefined
+  try {
+    const res = await execFileAsync(binaryPath, ["--help"], {
+      timeout: 2_000,
+      maxBuffer: 256 * 1024
+    })
+    const combined = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim()
+    helpText = combined.length > 0 ? combined : undefined
+  } catch (err) {
+    const e = err as { readonly stdout?: string | Buffer; readonly stderr?: string | Buffer }
+    const out = typeof e.stdout === "string" ? e.stdout : (e.stdout?.toString("utf8") ?? "")
+    const errOut = typeof e.stderr === "string" ? e.stderr : (e.stderr?.toString("utf8") ?? "")
+    const combined = `${out}\n${errOut}`.trim()
+    helpText = combined.length > 0 ? combined : undefined
+  }
+  binaryHelpCache.set(cacheKey, helpText)
+  return helpText
+}
+
 /**
- * Ensure a discovered local Psionic Metal server is running with the exact requested
+ * Build ordered, deduplicated CLI argument plans for `psionic-qwen4-serve` /
+ * `psionic-inkling-serve` so newer binaries get DFlash2 + single-slot max speed while
+ * older installed `~/.openagents/bin/psionic-qwen4-serve` binaries gracefully omit
+ * unsupported flags (`--dflash2`, `--max-slots`, etc.) instead of exiting with code 2.
+ */
+export function buildLocalPsionicLaunchPlans(
+  spec: InstalledLocalPsionicModel,
+  resolvedLoraPath: string | undefined,
+  helpText?: string | undefined
+): ReadonlyArray<LocalPsionicLaunchPlan> {
+  const supports = (flag: string): boolean => helpText === undefined || helpText.includes(flag)
+  const baseArgs: Array<string> = [
+    "--model",
+    spec.modelPath,
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(spec.port)
+  ]
+  if (spec.kernelsPath) {
+    baseArgs.push("--kernels", spec.kernelsPath)
+  }
+
+  const candidates: Array<LocalPsionicLaunchPlan> = []
+  if (spec.kind === "qwen4" || spec.kind === "pq4a") {
+    const optimal = [...baseArgs]
+    if (spec.dflashDir && supports("--dflash2")) {
+      // Prefer DFlash2 B=8 (K=7) in single-slot mode for 3-4x faster local coding decode.
+      optimal.push("--dflash2", spec.dflashDir, "--max-slots", "1")
+    } else if (spec.mtpPath && supports("--mtp")) {
+      optimal.push("--mtp", spec.mtpPath, "--max-slots", "1")
+    }
+    if (spec.mmprojPath && supports("--mmproj")) optimal.push("--mmproj", spec.mmprojPath)
+    if (resolvedLoraPath && supports("--lora")) optimal.push("--lora", resolvedLoraPath)
+    if (supports("--auto-prefix-cache")) optimal.push("--auto-prefix-cache")
+    candidates.push({ label: "optimal", args: optimal })
+
+    // Compatibility plan: drop `--dflash2` and `--max-slots` (older psionic-qwen4-serve
+    // binaries reject one or both with exit code 2), keeping MTP, vision, LoRA, and prefix cache.
+    const compat = [...baseArgs]
+    if (spec.mtpPath && supports("--mtp")) compat.push("--mtp", spec.mtpPath)
+    if (spec.mmprojPath && supports("--mmproj")) compat.push("--mmproj", spec.mmprojPath)
+    if (resolvedLoraPath && supports("--lora")) compat.push("--lora", resolvedLoraPath)
+    if (supports("--auto-prefix-cache")) compat.push("--auto-prefix-cache")
+    candidates.push({ label: "compat", args: compat })
+
+    // Minimal core plan: model + kernels + LoRA only.
+    const minimal = [...baseArgs]
+    if (resolvedLoraPath && supports("--lora")) minimal.push("--lora", resolvedLoraPath)
+    candidates.push({ label: "minimal", args: minimal })
+
+    // Bare fallback: model + kernels only.
+    candidates.push({ label: "bare", args: [...baseArgs] })
+  } else {
+    candidates.push({ label: "default", args: [...baseArgs, "--idle-exit-s", "600"] })
+    candidates.push({ label: "minimal", args: [...baseArgs] })
+  }
+
+  const deduped: Array<LocalPsionicLaunchPlan> = []
+  const seen = new Set<string>()
+  for (const plan of candidates) {
+    const key = plan.args.join("\0")
+    if (seen.has(key)) continue
+    seen.add(key)
+    deduped.push(plan)
+  }
+  return deduped
+}
+
+export function isCliUsageFailure(exitCode: number | null, logContent: string): boolean {
+  if (exitCode === 2) return true
+  return /\bUsage:\s|\bunknown (?:argument|option|flag)\b|\bunrecognized (?:argument|option|flag)\b/i.test(
+    logContent
+  )
+}
+
+export function formatProcessFailureLog(logContent: string): string {
+  const trimmed = logContent.trim()
+  if (!trimmed) return ""
+  const lines = trimmed
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0)
+  const diagnosticLines = lines.filter((line) => !/^Usage:\s/i.test(line))
+  if (diagnosticLines.length > 0) {
+    const joined = diagnosticLines.slice(-4).join(" | ")
+    return joined.length > 400 ? joined.slice(-400) : joined
+  }
+  return trimmed.length > 320 ? `${trimmed.slice(0, 320)}…` : trimmed
+}
+
+/**
+ * Ensure a discovered local Psionic Metal/CUDA server is running with the exact requested
  * base / LoRA variant on its loopback port. Spawns detached with logs in
- * `~/.openagents/psionic-code/logs/` so the warm Metal server stays loaded across `psi` restarts.
+ * `~/.openagents/psionic-code/logs/` so the warm server stays loaded across `psi` restarts.
  */
 export async function ensureLocalPsionicServer(
   spec: InstalledLocalPsionicModel,
@@ -560,7 +690,7 @@ export async function ensureLocalPsionicServer(
     if (propsMatchRequestedLora(props, spec.loraPath)) {
       return baseUrl
     }
-    options.onProgress?.(`Switching local Metal server on port ${spec.port} to ${spec.label}…`)
+    options.onProgress?.(`Switching local Psionic server on port ${spec.port} to ${spec.label}…`)
     await stopExistingPsionicOnPort(spec.port, homeDir, fetchImpl)
   }
 
@@ -573,86 +703,91 @@ export async function ensureLocalPsionicServer(
       })
     : undefined
 
-  const args: Array<string> = [
-    "--model",
-    spec.modelPath,
-    "--host",
-    "127.0.0.1",
-    "--port",
-    String(spec.port)
-  ]
-  if (spec.kernelsPath) {
-    args.push("--kernels", spec.kernelsPath)
-  }
-  if (spec.kind === "qwen4" || spec.kind === "pq4a") {
-    if (spec.dflashDir) {
-      // Prefer DFlash2 B=8 (K=7) in single-slot mode for 3-4x faster local coding decode.
-      args.push("--dflash2", spec.dflashDir, "--max-slots", "1")
-    } else if (spec.mtpPath) {
-      args.push("--mtp", spec.mtpPath, "--max-slots", "1")
-    }
-    if (spec.mmprojPath) args.push("--mmproj", spec.mmprojPath)
-    if (resolvedLoraPath) args.push("--lora", resolvedLoraPath)
-    args.push("--auto-prefix-cache")
-  } else {
-    args.push("--idle-exit-s", "600")
-  }
+  const displayLabel = resolvedLoraPath
+    ? spec.label.replace(" · downloads 86 MB LoRA", "")
+    : spec.label
+
+  const helpText = await probeBinaryHelpText(spec.binaryPath)
+  const plans = buildLocalPsionicLaunchPlans(spec, resolvedLoraPath, helpText)
 
   const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
   const pidDir = path.join(homeDir, ".openagents", "psionic-code", "pids")
   fs.mkdirSync(logDir, { recursive: true, mode: 0o700 })
   fs.mkdirSync(pidDir, { recursive: true, mode: 0o700 })
   const logPath = path.join(logDir, `${spec.kind}.log`)
-  const logFd = fs.openSync(logPath, "w")
 
-  options.onProgress?.(`Booting ${spec.label} on 127.0.0.1:${spec.port}…`)
-  let child: ChildProcess
-  try {
-    child = spawn(spec.binaryPath, args, {
-      detached: true,
-      stdio: ["ignore", "ignore", logFd]
-    })
-  } finally {
-    fs.closeSync(logFd)
-  }
-  managedChildren.set(spec.id, child)
-  if (child.pid !== undefined) {
+  const readFullLog = (): string => {
     try {
-      fs.writeFileSync(path.join(pidDir, `port-${spec.port}.pid`), `${child.pid}\n`, {
-        mode: 0o600
-      })
-    } catch {
-      // non-fatal
-    }
-  }
-
-  const readLogTail = (): string => {
-    try {
-      return fs.readFileSync(logPath, "utf8").slice(-400).trim()
+      return fs.readFileSync(logPath, "utf8")
     } catch {
       return ""
     }
   }
 
   const deadline = Date.now() + (options.timeoutMs ?? 60_000)
-  while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      managedChildren.delete(spec.id)
-      const tail = readLogTail()
-      throw new Error(`${spec.label} exited with code ${child.exitCode}${tail ? `: ${tail}` : ""}`)
+
+  for (let planIdx = 0; planIdx < plans.length; planIdx += 1) {
+    const plan = plans[planIdx]!
+    const logFd = fs.openSync(logPath, "w")
+
+    options.onProgress?.(
+      planIdx === 0
+        ? `Booting ${displayLabel} on 127.0.0.1:${spec.port}…`
+        : `Retrying ${displayLabel} in ${plan.label} mode on 127.0.0.1:${spec.port}…`
+    )
+    let child: ChildProcess
+    try {
+      child = spawn(spec.binaryPath, plan.args, {
+        detached: true,
+        stdio: ["ignore", "ignore", logFd]
+      })
+    } finally {
+      fs.closeSync(logFd)
     }
-    if (await isServerHealthy(spec.port, fetchImpl)) {
-      child.unref()
-      return baseUrl
+    managedChildren.set(spec.id, child)
+    if (child.pid !== undefined) {
+      try {
+        fs.writeFileSync(path.join(pidDir, `port-${spec.port}.pid`), `${child.pid}\n`, {
+          mode: 0o600
+        })
+      } catch {
+        // non-fatal
+      }
     }
-    await new Promise<void>((resolve) => {
-      setTimeout(resolve, 350)
-    })
+
+    let exitedEarly = false
+    while (Date.now() < deadline) {
+      if (child.exitCode !== null) {
+        managedChildren.delete(spec.id)
+        const rawLog = readFullLog()
+        if (planIdx + 1 < plans.length && isCliUsageFailure(child.exitCode, rawLog)) {
+          exitedEarly = true
+          break
+        }
+        const summary = formatProcessFailureLog(rawLog)
+        throw new Error(
+          `${displayLabel} exited with code ${child.exitCode}${summary ? `: ${summary}` : ""}`
+        )
+      }
+      if (await isServerHealthy(spec.port, fetchImpl)) {
+        child.unref()
+        return baseUrl
+      }
+      await new Promise<void>((resolve) => {
+        setTimeout(resolve, 250)
+      })
+    }
+
+    if (exitedEarly) {
+      continue
+    }
+
+    child.kill("SIGTERM")
+    managedChildren.delete(spec.id)
+    throw new Error(`Timed out waiting for ${displayLabel} on 127.0.0.1:${spec.port}`)
   }
 
-  child.kill("SIGTERM")
-  managedChildren.delete(spec.id)
-  throw new Error(`Timed out waiting for ${spec.label} on 127.0.0.1:${spec.port}`)
+  throw new Error(`Failed to start ${displayLabel} on 127.0.0.1:${spec.port}`)
 }
 
 export function stopManagedPsionicServers(): void {
