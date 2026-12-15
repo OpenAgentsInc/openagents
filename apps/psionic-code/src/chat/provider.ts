@@ -79,6 +79,8 @@ export interface RuntimeIdentityContext {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly subagentModel?: string | undefined
+  readonly availableCloudSubagentModels?: ReadonlyArray<string> | undefined
 }
 
 export function buildDefaultSystemPrompt(
@@ -99,6 +101,14 @@ export function buildDefaultSystemPrompt(
     )
     if (isLocalPsionicQwen4Endpoint(identity) && identity.decoderHarness !== undefined) {
       lines.push(`Decoder harness: ${identity.decoderHarness}`)
+    }
+    if (identity.subagentModel) {
+      lines.push(`Default subagent model: ${identity.subagentModel}`)
+    }
+    if (identity.availableCloudSubagentModels && identity.availableCloudSubagentModels.length > 0) {
+      lines.push(
+        `Available OpenAgents Cloud models for main & subagents: ${identity.availableCloudSubagentModels.join(", ")}`
+      )
     }
   }
   return lines.join("\n")
@@ -294,11 +304,64 @@ const NON_CHAT_MODEL_PATTERNS: ReadonlyArray<RegExp> = [
   /^smart-turn/i
 ]
 
+export const OPENAGENTS_NEON_MODEL_ID = "google/gemini-4-neon" as const
+export const OPENAGENTS_CARBON_MODEL_ID = "google/gemini-4-carbon" as const
+
+export interface OpenAgentsCoreCloudModel {
+  readonly id: string
+  readonly label: string
+  readonly aliases: ReadonlyArray<string>
+}
+
+export const OPENAGENTS_CLOUD_CORE_MODELS: ReadonlyArray<OpenAgentsCoreCloudModel> = [
+  {
+    id: OPENAGENTS_NEON_MODEL_ID,
+    label: "Gemini 4 Neon",
+    aliases: ["neon", "gemini-4-neon", "gemini-neon", "openagents/neon"]
+  },
+  {
+    id: OPENAGENTS_CARBON_MODEL_ID,
+    label: "Gemini 4 Carbon",
+    aliases: ["carbon", "gemini-4-carbon", "gemini-carbon", "openagents/carbon"]
+  },
+  {
+    id: "openagents/pq4a",
+    label: "PQ4A (TPU & Swarm)",
+    aliases: ["openagents/psionic-qwen4", "psionic-qwen4"]
+  }
+]
+
+export function resolveKnownCloudModel(query: string): OpenAgentsCoreCloudModel | undefined {
+  const lower = query.trim().toLowerCase()
+  if (lower.length === 0) return undefined
+  return OPENAGENTS_CLOUD_CORE_MODELS.find(
+    (m) => m.id.toLowerCase() === lower || m.aliases.some((a) => a.toLowerCase() === lower)
+  )
+}
+
+export function buildOpenAgentsCloudEndpoint(
+  cloudAuth: OpenAgentsStoredAuth,
+  modelId: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): ChatEndpoint {
+  const baseUrl = normalizeBaseUrl(
+    readEnv(env, "OPENAGENTS_BASE_URL") ?? `${cloudAuth.origin}/api/v1`
+  )
+  return {
+    provider: "openagents",
+    protocol: "openai",
+    baseUrl,
+    model: modelId,
+    apiKey: cloudAuth.accessToken
+  }
+}
+
 const OPENAGENTS_PREFERRED_MODELS: ReadonlyArray<string> = [
   "openagents/pq4a",
   "openagents/pq4a-confidential",
   "openagents/psionic-deepseek-v41-1214",
-  "google/gemini-4-neon",
+  OPENAGENTS_NEON_MODEL_ID,
+  OPENAGENTS_CARBON_MODEL_ID,
   "openagents/inkling-2-mini-64k",
   "openagents"
 ]
@@ -634,17 +697,38 @@ export async function discoverAvailableModelsDetailed(
         readEnv(env, "OPENAGENTS_BASE_URL") ?? `${cloudAuth.origin}/api/v1`
       )
       const oaModels = await probeOpenAiModels(oaBaseUrl, cloudAuth.accessToken, fetchImpl, 3500)
-      for (const m of oaModels) {
-        catalog.push({
-          id: m.id,
-          label: m.label,
-          provider: "openagents",
-          protocol: "openai",
-          baseUrl: oaBaseUrl,
-          apiKey: cloudAuth.accessToken,
-          status: "cloud",
-          aliases: m.aliases
-        })
+      if (oaModels.length > 0) {
+        for (const m of oaModels) {
+          const coreMatch = OPENAGENTS_CLOUD_CORE_MODELS.find((c) => c.id === m.id)
+          const mergedAliases = coreMatch
+            ? [...new Set([...m.aliases, ...coreMatch.aliases])]
+            : m.aliases
+          catalog.push({
+            id: m.id,
+            label: m.label,
+            provider: "openagents",
+            protocol: "openai",
+            baseUrl: oaBaseUrl,
+            apiKey: cloudAuth.accessToken,
+            status: "cloud",
+            aliases: mergedAliases
+          })
+        }
+      } else {
+        // Fallback to guaranteed OpenAgents Cloud flagship models (Neon, Carbon, PQ4A)
+        // when the user is authenticated but `/api/v1/models` timed out or returned empty.
+        for (const core of OPENAGENTS_CLOUD_CORE_MODELS) {
+          catalog.push({
+            id: core.id,
+            label: core.label,
+            provider: "openagents",
+            protocol: "openai",
+            baseUrl: oaBaseUrl,
+            apiKey: cloudAuth.accessToken,
+            status: "cloud",
+            aliases: core.aliases
+          })
+        }
       }
     }
 
@@ -906,6 +990,23 @@ export const resolveChatSelection = (
           return bootAndReturn(matched)
         }
         if (explicitModel) {
+          const knownCloud = resolveKnownCloudModel(explicitModel)
+          if (knownCloud) {
+            if (cloudAuth && mode !== "local") {
+              return {
+                mode,
+                cloudAuth,
+                endpoint: buildOpenAgentsCloudEndpoint(cloudAuth, knownCloud.id, env),
+                catalog
+              }
+            }
+            throw new ChatProviderError({
+              message:
+                mode === "local"
+                  ? `Model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in --local mode. Re-run with --cloud or --mode auto.`
+                  : `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run \`psi login\` (or \`/login\` in chat) or set OPENAGENTS_TOKEN.`
+            })
+          }
           const firstLive = catalog.find((c) => c.status !== "local-installed")
           if (firstLive) {
             return {

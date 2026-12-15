@@ -36,6 +36,7 @@ export const DEFAULT_REASONING_EFFORT: ReasoningEffortProfile = "auto"
 export const PsionicPreferences = Schema.Struct({
   mode: Schema.optionalKey(PreferenceExecutionMode),
   model: Schema.optionalKey(Schema.NonEmptyString),
+  subagentModel: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
   baseUrl: Schema.optionalKey(Schema.String),
   decoderHarness: Schema.optionalKey(DecoderHarnessProfile),
@@ -82,6 +83,7 @@ export function saveStoredPreferences(
 interface MutablePreferencesDraft {
   mode?: PreferenceExecutionMode
   model?: string
+  subagentModel?: string
   provider?: string
   baseUrl?: string
   decoderHarness?: DecoderHarnessProfile
@@ -95,6 +97,8 @@ function buildMergedPreferences(
 ): PsionicPreferences {
   const mode = patch.mode ?? existing.mode
   const model = patch.model ?? existing.model
+  const subagentModel =
+    patch.subagentModel !== undefined ? patch.subagentModel.trim() : existing.subagentModel
   const provider = patch.provider ?? existing.provider
   const baseUrl = patch.baseUrl ?? existing.baseUrl
   const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
@@ -104,6 +108,9 @@ function buildMergedPreferences(
   const raw: MutablePreferencesDraft = {}
   if (mode !== undefined) raw.mode = mode
   if (model !== undefined) raw.model = model
+  if (subagentModel !== undefined && subagentModel.length > 0) {
+    raw.subagentModel = subagentModel
+  }
   if (provider !== undefined) raw.provider = provider
   if (baseUrl !== undefined) raw.baseUrl = baseUrl
   if (decoderHarness !== undefined) raw.decoderHarness = decoderHarness

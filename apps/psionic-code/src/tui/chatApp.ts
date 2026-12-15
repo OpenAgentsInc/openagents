@@ -119,6 +119,7 @@ export interface LaunchChatTuiOptions {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
+  readonly subagentModel?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
@@ -181,6 +182,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     options.reasoningEffort ?? initialSavedPrefs?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
   if (options.reasoningEffort !== undefined) {
     saveStoredPreferences({ reasoningEffort: options.reasoningEffort })
+  }
+  let activeSubagentModel: string | undefined =
+    options.subagentModel ?? initialSavedPrefs?.subagentModel
+  if (options.subagentModel !== undefined) {
+    const normalized =
+      options.subagentModel.trim().toLowerCase() === "inherit" ? "" : options.subagentModel.trim()
+    activeSubagentModel = normalized.length > 0 ? normalized : undefined
+    saveStoredPreferences({ subagentModel: normalized })
   }
 
   const renderer = await createCliRenderer({
@@ -966,7 +975,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           undefined,
           process.cwd(),
           transcript,
-          { decoderHarness: activeHarness, reasoningEffort: activeEffort }
+          {
+            decoderHarness: activeHarness,
+            reasoningEffort: activeEffort,
+            subagentModel: activeSubagentModel
+          }
         )
         session.prewarmPrefix()
         unsubscribeSubagents?.()
@@ -1250,6 +1263,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           baseUrl: action.switchedEndpoint.baseUrl
         })
         session.prewarmPrefix()
+      }
+      if (action.switchedSubagentModel !== undefined) {
+        activeSubagentModel =
+          action.switchedSubagentModel.length > 0 ? action.switchedSubagentModel : undefined
+        saveStoredPreferences({ subagentModel: action.switchedSubagentModel })
       }
       if (action.switchedHarness) {
         activeHarness = action.switchedHarness

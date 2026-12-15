@@ -18,6 +18,7 @@ import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
+import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 import type {
   WorkspaceTool,
@@ -27,8 +28,10 @@ import type {
 import {
   ChatTurnEvent,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+  buildOpenAgentsCloudEndpoint,
   matchCatalogModel,
   optionToEndpoint,
+  resolveKnownCloudModel,
   type AvailableModelOption,
   type ChatEndpoint,
   type ExecutionMode
@@ -226,6 +229,8 @@ export interface SubagentToolDeps {
   readonly getEndpoint: () => ChatEndpoint
   readonly getCatalog: () => ReadonlyArray<AvailableModelOption>
   readonly getMode: () => ExecutionMode
+  readonly getCloudAuth?: (() => OpenAgentsStoredAuth | undefined) | undefined
+  readonly getDefaultSubagentModel?: (() => string | undefined) | undefined
   readonly getBaseTools: () => ReadonlyArray<WorkspaceTool>
   readonly getCwd: () => string
   readonly getDepth: () => number
@@ -291,15 +296,33 @@ export function buildSubagentSystemPrompt(options: {
   ].join("\n")
 }
 
+export interface ResolveSubagentEndpointOptions {
+  readonly defaultSubagentModel?: string | undefined
+  readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+}
+
 export function resolveSubagentEndpoint(
   requestedModel: string | undefined,
   parentEndpoint: ChatEndpoint,
-  catalog: ReadonlyArray<AvailableModelOption>
+  catalog: ReadonlyArray<AvailableModelOption>,
+  options: ResolveSubagentEndpointOptions = {}
 ):
   | { readonly ok: true; readonly endpoint: ChatEndpoint }
   | { readonly ok: false; readonly error: string } {
-  const trimmed = requestedModel?.trim()
-  if (!trimmed || trimmed.length === 0) {
+  const explicitTrimmed = requestedModel?.trim()
+  if (explicitTrimmed?.toLowerCase() === "inherit") {
+    return { ok: true, endpoint: parentEndpoint }
+  }
+  const defaultTrimmed = options.defaultSubagentModel?.trim()
+  const trimmed =
+    explicitTrimmed && explicitTrimmed.length > 0
+      ? explicitTrimmed
+      : defaultTrimmed && defaultTrimmed.length > 0 && defaultTrimmed.toLowerCase() !== "inherit"
+        ? defaultTrimmed
+        : undefined
+  if (!trimmed) {
     return { ok: true, endpoint: parentEndpoint }
   }
   const matched = matchCatalogModel(catalog, trimmed)
@@ -311,6 +334,22 @@ export function resolveSubagentEndpoint(
       }
     }
     return { ok: true, endpoint: optionToEndpoint(matched) }
+  }
+  const knownCloud = resolveKnownCloudModel(trimmed)
+  if (knownCloud) {
+    if (options.cloudAuth && options.mode !== "local") {
+      return {
+        ok: true,
+        endpoint: buildOpenAgentsCloudEndpoint(options.cloudAuth, knownCloud.id, options.env)
+      }
+    }
+    return {
+      ok: false,
+      error:
+        options.mode === "local"
+          ? `Subagent model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in --local mode. Switch mode with /mode auto or /mode cloud.`
+          : `Subagent model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
+    }
   }
   if (trimmed === parentEndpoint.model) {
     return { ok: true, endpoint: parentEndpoint }
@@ -630,7 +669,12 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       const resolvedEndpoint = resolveSubagentEndpoint(
         args.model,
         parentEndpoint,
-        deps.getCatalog()
+        deps.getCatalog(),
+        {
+          defaultSubagentModel: deps.getDefaultSubagentModel?.(),
+          cloudAuth: deps.getCloudAuth?.(),
+          mode: deps.getMode()
+        }
       )
       if (!resolvedEndpoint.ok) {
         return {
@@ -759,7 +803,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         model: {
           type: "string",
           description:
-            "Optional model override from the active catalog (omit to inherit the parent model)."
+            "Optional model override from the active catalog or OpenAgents Cloud (e.g. 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit', or any catalog model ID). Omit to use the configured default subagent model or inherit the parent model."
         },
         max_turns: {
           type: "number",

@@ -26,6 +26,7 @@ export interface ParsedCliArgs {
   readonly explicitMode: boolean
   readonly prompt?: string | undefined
   readonly model?: string | undefined
+  readonly subagentModel?: string | undefined
   readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
@@ -60,7 +61,8 @@ export function formatHelp(): string {
     "  --cloud                 Force Cloud mode (OpenAgents Gateway / BYOK providers only)",
     "  --local                 Force Local mode (local Psionic Metal / loopback servers only)",
     "  --mode auto|cloud|local Select execution mode (default: auto — discovers both)",
-    "  -m, --model MODEL       Select model ID or alias (e.g. openagents/pq4a, neon, local/qwen4)",
+    "  -m, --model MODEL       Select model ID or alias (e.g. neon, carbon, openagents/pq4a, local/pq4a)",
+    "  --subagent-model MODEL  Default model for subagents (e.g. neon, carbon, inherit)",
     "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
     "  --harness PROFILE       PQ4A decoder harness profile: off, fast, balanced, peak, auto",
     "  --effort LEVEL          PQ4A reasoning effort: off, low, medium, high, xhigh, auto",
@@ -92,6 +94,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let explicitMode = false
   let prompt: string | undefined
   let model: string | undefined
+  let subagentModel: string | undefined
   let baseUrl: string | undefined
   let systemPrompt: string | undefined
   let decoderHarness: DecoderHarnessProfile | undefined
@@ -253,6 +256,22 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       i += 1
       continue
     }
+    if (arg === "--subagent-model") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing value for --subagent-model"
+        }
+      }
+      subagentModel = next
+      i += 1
+      continue
+    }
     if (arg === "--base-url") {
       const next = args[i + 1]
       if (!next) {
@@ -389,6 +408,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       explicitMode,
       prompt,
       model,
+      subagentModel,
       baseUrl,
       systemPrompt,
       decoderHarness,
@@ -404,6 +424,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     explicitMode,
     prompt,
     model,
+    subagentModel,
     baseUrl,
     systemPrompt,
     decoderHarness,
@@ -478,6 +499,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       prompt: parsed.prompt ?? "",
       baseUrl: parsed.baseUrl,
       model: parsed.model,
+      subagentModel: parsed.subagentModel,
       systemPrompt: parsed.systemPrompt,
       decoderHarness: parsed.decoderHarness,
       reasoningEffort: parsed.reasoningEffort,
@@ -499,6 +521,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     mode: parsed.explicitMode ? parsed.executionMode : undefined,
     baseUrl: parsed.baseUrl,
     model: parsed.model,
+    subagentModel: parsed.subagentModel,
     systemPrompt: parsed.systemPrompt,
     decoderHarness: parsed.decoderHarness,
     reasoningEffort: parsed.reasoningEffort,

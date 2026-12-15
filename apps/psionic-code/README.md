@@ -19,9 +19,10 @@ psi --local          # Local Psionic Metal / loopback chat servers only
 psi --theme light    # Theme presets: dark | light | none (respects PSIONIC_THEME / NO_COLOR)
 psi resume [id]      # Resume latest (or specific) saved session for this folder
 
-# Headless streaming chat
+# Headless streaming chat (supports Neon & Carbon via OpenAgents Cloud for main + subagents)
 psi -p "Explain Effect Fiber interruption in 3 bullets"
-psi --cloud -m google/gemini-4-neon -p "Hello"
+psi --cloud -m neon -p "Hello"
+psi --cloud -m carbon --subagent-model neon -p "Analyze this repo"
 psi --local -p "Hello" --json
 ```
 
@@ -43,7 +44,7 @@ psi --local -p "Hello" --json
 - `/login` — Open browser OAuth (or `/login email <addr>`, `/login code <addr> <6-digits>`, `/login key <token>`)
 - `/logout` & `/whoami` — Manage OpenAgents Cloud session and view USD credits
 - `/mode [auto|cloud|local]` — Switch between unified, Cloud-only, and Local-only mode live
-- `/model [id|#]` — View grouped **Cloud** and **Local** models and switch (local Psionic Metal models auto-boot)
+- `/model [id|#]` — View grouped **Cloud** (`google/gemini-4-neon` / `neon`, `google/gemini-4-carbon` / `carbon`, `openagents/pq4a`, …) and **Local** models and switch (local Psionic Metal models auto-boot)
 - `/harness [profile]` — Switch PQ4A decoder harness profile
 - `/perm [auto|plan|ask]` — Switch permission mode (`auto`, read-only `plan`, or interactive `ask`)
 - `/theme [dark|light|none]` — Switch terminal color theme live
@@ -60,7 +61,7 @@ psi --local -p "Hello" --json
 ### Tools, Subagents, MCP & Skills
 
 - `/tools` — List active workspace tools (`read`, `list`, `glob`, `grep`, `env_info`, `write`, `edit`, `bash`, `agent`, `skill`, `todoread`, `todowrite`, `webfetch`, plus connected MCP tools)
-- `/agents` — List built-in parallel subagent profiles (`explore`, `plan`, `general`)
+- `/agents [model <neon|carbon|id|inherit>]` — List built-in parallel subagent profiles (`explore`, `plan`, `general`) or configure the persisted default subagent model (e.g. `/agents model carbon`, `/agents model neon`, or `inherit`)
 - `/todos` — Inspect the current session todo checklist
 - `/mcp [status|connect|disconnect|refresh]` — Discover and connect `stdio` and Streamable `http` MCP servers across `.mcp.json`, `~/.openagents/psionic-code/mcp.json`, Claude, Cursor, Codex, and Gemini configs
 - `/skills` & `/<skill-name> [args]` — Discover and invoke workspace/global `SKILL.md` skills and custom `.agents/commands/*.md` slash commands

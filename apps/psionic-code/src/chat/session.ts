@@ -49,6 +49,7 @@ import {
 } from "./permissions.ts"
 import {
   buildDefaultSystemPrompt,
+  buildOpenAgentsCloudEndpoint,
   ChatProviderError,
   ChatTurnEvent,
   DEFAULT_DECODER_HARNESS_PROFILE,
@@ -56,9 +57,12 @@ import {
   DecoderHarnessProfile,
   isLocalPsionicQwen4Endpoint,
   matchCatalogModel,
+  OPENAGENTS_CARBON_MODEL_ID,
+  OPENAGENTS_NEON_MODEL_ID,
   optionToEndpoint,
   prewarmPsionicQwen4Prefix,
   ReasoningEffortProfile,
+  resolveKnownCloudModel,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatHarnessMetrics,
@@ -73,7 +77,8 @@ import {
   AGENT_TOOL_NAME,
   SubagentRegistry,
   createSubagentTool,
-  isSubagentTool
+  isSubagentTool,
+  resolveSubagentEndpoint
 } from "./subagent.ts"
 import {
   listSavedSessions,
@@ -195,6 +200,7 @@ export type SlashActionResult =
       readonly kind: "output"
       readonly text: string
       readonly switchedEndpoint?: ChatEndpoint | undefined
+      readonly switchedSubagentModel?: string | undefined
       readonly switchedHarness?: DecoderHarnessProfile | undefined
       readonly switchedEffort?: ReasoningEffortProfile | undefined
     }
@@ -274,6 +280,7 @@ export interface ChatSessionOptions {
   readonly enableSubagents?: boolean | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly subagentModel?: string | undefined
 }
 
 export class ChatSession {
@@ -283,6 +290,7 @@ export class ChatSession {
   private mode: ExecutionMode
   private decoderHarness: DecoderHarnessProfile
   private reasoningEffort: ReasoningEffortProfile
+  private subagentModel: string | undefined
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
@@ -331,6 +339,13 @@ export class ChatSession {
     this.mode = mode
     this.decoderHarness = decoderHarness
     this.reasoningEffort = reasoningEffort
+    const normalizedSubagent = sessionOptions?.subagentModel?.trim()
+    this.subagentModel =
+      normalizedSubagent &&
+      normalizedSubagent.length > 0 &&
+      normalizedSubagent.toLowerCase() !== "inherit"
+        ? normalizedSubagent
+        : undefined
     this.cloudAuth = cloudAuth
     this.baseTools = tools
     this.transcript = transcript
@@ -367,6 +382,8 @@ export class ChatSession {
         getEndpoint: () => this.endpoint,
         getCatalog: () => this.catalog,
         getMode: () => this.mode,
+        getCloudAuth: () => this.cloudAuth,
+        getDefaultSubagentModel: () => this.subagentModel,
         getBaseTools: () => this.baseTools,
         getCwd: () => this.cwd,
         getDepth: () => this.depth,
@@ -405,6 +422,26 @@ export class ChatSession {
     return undefined
   }
 
+  private getAvailableCloudSubagentModels(): ReadonlyArray<string> {
+    if (this.mode === "local") return []
+    const cloudModels = this.catalog.filter(
+      (m) => m.status === "cloud" && m.provider === "openagents"
+    )
+    const ids = new Set<string>()
+    for (const m of cloudModels) {
+      if (m.id === OPENAGENTS_NEON_MODEL_ID) {
+        ids.add(`${OPENAGENTS_NEON_MODEL_ID} (alias: neon)`)
+      } else if (m.id === OPENAGENTS_CARBON_MODEL_ID) {
+        ids.add(`${OPENAGENTS_CARBON_MODEL_ID} (alias: carbon)`)
+      }
+    }
+    if (ids.size === 0 && this.cloudAuth) {
+      ids.add(`${OPENAGENTS_NEON_MODEL_ID} (alias: neon)`)
+      ids.add(`${OPENAGENTS_CARBON_MODEL_ID} (alias: carbon)`)
+    }
+    return [...ids]
+  }
+
   private getSystemPrompt(): string {
     if (this.explicitSystemPrompt !== undefined) {
       return this.explicitSystemPrompt
@@ -415,7 +452,9 @@ export class ChatSession {
       label: this.getActiveModelLabel(),
       mode: this.mode,
       baseUrl: this.endpoint.baseUrl,
-      decoderHarness: this.decoderHarness
+      decoderHarness: this.decoderHarness,
+      subagentModel: this.subagentModel,
+      availableCloudSubagentModels: this.getAvailableCloudSubagentModels()
     })
     const instructionsBlock = formatWorkspaceInstructionsBlock(this.workspaceInstructions)
     return instructionsBlock.length > 0 ? `${base}\n\n${instructionsBlock}` : base
@@ -467,6 +506,16 @@ export class ChatSession {
 
   getMode(): ExecutionMode {
     return this.mode
+  }
+
+  getSubagentModel(): string | undefined {
+    return this.subagentModel
+  }
+
+  setSubagentModel(model: string | undefined): void {
+    const trimmed = model?.trim()
+    this.subagentModel =
+      trimmed && trimmed.length > 0 && trimmed.toLowerCase() !== "inherit" ? trimmed : undefined
   }
 
   getDecoderHarness(): DecoderHarnessProfile {
@@ -681,7 +730,7 @@ export class ChatSession {
         }
       } else {
         lines.push(
-          "  (not logged in — run /login or 'psi login' to unlock OpenAgents Cloud models)"
+          "  (not logged in — run /login or 'psi login' to unlock OpenAgents Cloud models including Neon & Carbon)"
         )
       }
     }
@@ -861,6 +910,25 @@ export class ChatSession {
             switchedEndpoint: nextEndpoint
           }
         }
+        const knownCloud = resolveKnownCloudModel(parsed.args)
+        if (knownCloud) {
+          if (this.cloudAuth && this.mode !== "local") {
+            const nextEndpoint = buildOpenAgentsCloudEndpoint(this.cloudAuth, knownCloud.id)
+            this.setEndpoint(nextEndpoint)
+            return {
+              kind: "output",
+              text: `Switched to ${knownCloud.id} (${knownCloud.label} · openagents · ${nextEndpoint.baseUrl}).`,
+              switchedEndpoint: nextEndpoint
+            }
+          }
+          return {
+            kind: "output",
+            text:
+              this.mode === "local"
+                ? `Model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in local mode. Switch with /mode auto or /mode cloud first.`
+                : `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
+          }
+        }
         this.setModel(parsed.args)
         return {
           kind: "output",
@@ -903,6 +971,7 @@ export class ChatSession {
           `Provider: ${this.endpoint.provider} (${this.endpoint.protocol})`,
           `Endpoint: ${this.endpoint.baseUrl}`,
           `Model:    ${this.endpoint.model}`,
+          `Subagents:${this.subagentModel ? ` ${this.subagentModel}` : ` inherit (${this.endpoint.model})`}`,
           `Harness:  ${this.decoderHarness}`,
           `Effort:   ${this.reasoningEffort}`,
           `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
@@ -971,7 +1040,50 @@ export class ChatSession {
           ].join("\n")
         }
 
-      case "agents":
+      case "agents": {
+        const parts = parsed.args
+          .trim()
+          .split(/\s+/)
+          .filter((p) => p.length > 0)
+        const sub = parts[0]?.toLowerCase()
+        if (sub === "model" || sub === "models") {
+          const target = parts.slice(1).join(" ").trim()
+          if (target.length === 0) {
+            return {
+              kind: "output",
+              text: [
+                `Default subagent model: ${this.subagentModel ?? `inherit (${this.endpoint.model})`}`,
+                "Usage: /agents model <neon | carbon | model-id | inherit>"
+              ].join("\n")
+            }
+          }
+          if (target.toLowerCase() === "inherit" || target.toLowerCase() === "default") {
+            this.setSubagentModel(undefined)
+            return {
+              kind: "output",
+              text: `Subagents now inherit the active main model (${this.endpoint.model}).`,
+              switchedSubagentModel: ""
+            }
+          }
+          const check = resolveSubagentEndpoint(target, this.endpoint, this.catalog, {
+            cloudAuth: this.cloudAuth,
+            mode: this.mode
+          })
+          if (!check.ok) {
+            return { kind: "output", text: check.error }
+          }
+          this.setSubagentModel(check.endpoint.model)
+          return {
+            kind: "output",
+            text: `Default subagent model set to ${check.endpoint.model} (${check.endpoint.provider} · ${check.endpoint.baseUrl}).`,
+            switchedSubagentModel: check.endpoint.model
+          }
+        }
+        const cloudSubModels = this.getAvailableCloudSubagentModels()
+        const cloudLine =
+          cloudSubModels.length > 0
+            ? `Cloud models ready for subagents: ${cloudSubModels.join(", ")}`
+            : "Cloud subagent models (Neon & Carbon): run /login to unlock via OpenAgents Cloud"
         return {
           kind: "output",
           text: [
@@ -980,9 +1092,12 @@ export class ChatSession {
             "  plan     Read-only architecture & implementation planner",
             "  general  Autonomous worker with full read/write/shell workspace tools",
             "",
-            "Ask Psionic Code to delegate research, planning, or parallel subtasks to subagents."
+            `Default subagent model: ${this.subagentModel ?? `inherit (${this.endpoint.model})`}`,
+            cloudLine,
+            "Configure with: /agents model <neon | carbon | model-id | inherit>"
           ].join("\n")
         }
+      }
 
       case "mcp": {
         const parts = parsed.args

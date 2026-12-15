@@ -12,7 +12,7 @@ import {
   type DecoderHarnessProfile,
   type ReasoningEffortProfile
 } from "../chat/preferences.ts"
-import { ChatTurnEvent, resolveChatEndpoint, type ExecutionMode } from "../chat/provider.ts"
+import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
 
 export interface HeadlessRunOptions {
@@ -20,6 +20,7 @@ export interface HeadlessRunOptions {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
+  readonly subagentModel?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
@@ -36,7 +37,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   const writeStderr = options.writeStderr ?? ((chunk: string) => process.stderr.write(chunk))
 
   const resolved = await Effect.runPromise(
-    resolveChatEndpoint({
+    resolveChatSelection({
       mode: options.mode,
       baseUrl: options.baseUrl,
       model: options.model,
@@ -45,7 +46,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       fetchImpl: options.fetchImpl
     }).pipe(
       Effect.match({
-        onSuccess: (endpoint) => ({ ok: true as const, endpoint }),
+        onSuccess: (selection) => ({ ok: true as const, selection }),
         onFailure: (error) => ({ ok: false as const, error })
       })
     )
@@ -56,31 +57,34 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     return 1
   }
 
+  const { endpoint, catalog, cloudAuth, mode } = resolved.selection
   const storedPrefs = readStoredPreferences(options.homeDir)
   const decoderHarness: DecoderHarnessProfile =
     options.decoderHarness ?? storedPrefs?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE
   const reasoningEffort: ReasoningEffortProfile =
     options.reasoningEffort ?? storedPrefs?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
+  const subagentModel = options.subagentModel ?? storedPrefs?.subagentModel
 
   const session = new ChatSession(
-    resolved.endpoint,
+    endpoint,
     options.systemPrompt,
-    [],
-    options.mode ?? "auto",
-    undefined,
+    catalog,
+    mode,
+    cloudAuth,
     undefined,
     process.cwd(),
     undefined,
-    { decoderHarness, reasoningEffort }
+    { decoderHarness, reasoningEffort, subagentModel }
   )
 
   if (options.json) {
     writeStdout(
       `${JSON.stringify({
         type: "session",
-        provider: resolved.endpoint.provider,
-        model: resolved.endpoint.model,
-        baseUrl: resolved.endpoint.baseUrl,
+        provider: endpoint.provider,
+        model: endpoint.model,
+        subagentModel: session.getSubagentModel() ?? "inherit",
+        baseUrl: endpoint.baseUrl,
         decoderHarness,
         reasoningEffort
       })}\n`

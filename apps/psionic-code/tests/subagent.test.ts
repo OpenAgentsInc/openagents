@@ -4,19 +4,28 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { parseCliArgs } from "../src/cli.ts"
 import {
   AGENT_TOOL_NAME,
   ChatSession,
+  OPENAGENTS_CARBON_MODEL_ID,
+  OPENAGENTS_NEON_MODEL_ID,
   createDefaultWorkspaceTools,
   createSubagentTool,
   formatFooterRight,
   formatMainPanelLine,
   formatPanelDuration,
   formatSubagentPanelLine,
+  readStoredPreferences,
+  resolveChatSelection,
+  resolveSubagentEndpoint,
+  saveStoredPreferences,
   selectSubagentTools,
+  type AvailableModelOption,
   type ChatEndpoint,
   type ChatTurnEvent
 } from "../src/index.ts"
+import type { OpenAgentsStoredAuth } from "../src/auth/openagentsAuth.ts"
 
 const mockEndpoint: ChatEndpoint = {
   provider: "mock-local",
@@ -342,5 +351,278 @@ describe("Psionic Code subagent delegation", () => {
     expect(formatFooterRight(false, { hasSubagents: true })).toContain("↓ agents")
     expect(formatFooterRight(false, { panelSelected: true })).toContain("enter view")
     expect(formatFooterRight(false, { viewingSubagent: true })).toContain("↓ main")
+  })
+
+  it("supports Neon and Carbon via OpenAgents Cloud for both main and subagents (per-call, default /agents model, fallback, and auth guard)", async () => {
+    const cloudAuth: OpenAgentsStoredAuth = {
+      origin: "https://openagents.com",
+      accountId: "acct_1",
+      email: "user@openagents.com",
+      label: "User",
+      accessToken: "oa_live_cloud_token",
+      authKind: "api-key"
+    }
+
+    // 1. Live /api/v1/models enriches short aliases `neon` and `carbon` for exact matching
+    const liveModelsFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url === "https://openagents.com/api/v1/models") {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: OPENAGENTS_NEON_MODEL_ID, label: "Gemini 4 Neon", aliases: ["gemini-4-neon"] },
+              {
+                id: OPENAGENTS_CARBON_MODEL_ID,
+                label: "Gemini 4 Carbon",
+                aliases: ["gemini-4-carbon"]
+              }
+            ]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      throw new Error("offline")
+    }
+
+    const neonMain = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "cloud",
+        model: "neon",
+        env: { OPENAGENTS_TOKEN: "oa_live_cloud_token" },
+        homeDir: "/nonexistent-home-for-test",
+        fetchImpl: liveModelsFetch
+      })
+    )
+    expect(neonMain.endpoint).toEqual({
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: OPENAGENTS_NEON_MODEL_ID,
+      apiKey: "oa_live_cloud_token"
+    })
+
+    const carbonMain = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "cloud",
+        model: "carbon",
+        env: { OPENAGENTS_TOKEN: "oa_live_cloud_token" },
+        homeDir: "/nonexistent-home-for-test",
+        fetchImpl: liveModelsFetch
+      })
+    )
+    expect(carbonMain.endpoint.model).toBe(OPENAGENTS_CARBON_MODEL_ID)
+    expect(carbonMain.endpoint.provider).toBe("openagents")
+    expect(carbonMain.endpoint.baseUrl).toBe("https://openagents.com/api/v1")
+
+    // 2. Transient /api/v1/models failure while authenticated still falls back to core Neon & Carbon catalog
+    const offlineModelsFetch: typeof fetch = async () => {
+      throw new Error("network timeout")
+    }
+    const fallbackCarbon = await Effect.runPromise(
+      resolveChatSelection({
+        mode: "cloud",
+        model: "carbon",
+        env: { OPENAGENTS_TOKEN: "oa_live_cloud_token" },
+        homeDir: "/nonexistent-home-for-test",
+        fetchImpl: offlineModelsFetch
+      })
+    )
+    expect(fallbackCarbon.endpoint.model).toBe(OPENAGENTS_CARBON_MODEL_ID)
+    expect(fallbackCarbon.catalog.map((m) => m.id)).toContain(OPENAGENTS_NEON_MODEL_ID)
+    expect(fallbackCarbon.catalog.map((m) => m.id)).toContain(OPENAGENTS_CARBON_MODEL_ID)
+
+    // 3. Unauthenticated request for Neon/Carbon returns actionable login error instead of routing to local
+    const noAuthFail = await Effect.runPromise(
+      resolveChatSelection({
+        model: "carbon",
+        env: {},
+        homeDir: "/nonexistent-home-for-test",
+        fetchImpl: offlineModelsFetch
+      }).pipe(Effect.flip)
+    )
+    expect(noAuthFail.message).toContain(OPENAGENTS_CARBON_MODEL_ID)
+    expect(noAuthFail.message).toContain("psi login")
+
+    // 4. Hybrid delegation: local main model -> cloud Neon & Carbon subagents (both explicit and default /agents model)
+    const cloudCatalog: ReadonlyArray<AvailableModelOption> = [
+      {
+        id: OPENAGENTS_NEON_MODEL_ID,
+        label: "Gemini 4 Neon",
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        apiKey: cloudAuth.accessToken,
+        status: "cloud",
+        aliases: ["neon", "gemini-4-neon"]
+      },
+      {
+        id: OPENAGENTS_CARBON_MODEL_ID,
+        label: "Gemini 4 Carbon",
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        apiKey: cloudAuth.accessToken,
+        status: "cloud",
+        aliases: ["carbon", "gemini-4-carbon"]
+      }
+    ]
+
+    const resolvedNeonSub = resolveSubagentEndpoint("neon", mockEndpoint, cloudCatalog, {
+      cloudAuth,
+      mode: "auto"
+    })
+    expect(resolvedNeonSub).toEqual({
+      ok: true,
+      endpoint: {
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        model: OPENAGENTS_NEON_MODEL_ID,
+        apiKey: cloudAuth.accessToken
+      }
+    })
+
+    const resolvedDefaultCarbon = resolveSubagentEndpoint(undefined, mockEndpoint, cloudCatalog, {
+      defaultSubagentModel: "carbon",
+      cloudAuth,
+      mode: "auto"
+    })
+    expect(resolvedDefaultCarbon).toEqual({
+      ok: true,
+      endpoint: {
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        model: OPENAGENTS_CARBON_MODEL_ID,
+        apiKey: cloudAuth.accessToken
+      }
+    })
+
+    const resolvedInheritOverride = resolveSubagentEndpoint("inherit", mockEndpoint, cloudCatalog, {
+      defaultSubagentModel: "carbon",
+      cloudAuth,
+      mode: "auto"
+    })
+    expect(resolvedInheritOverride).toEqual({ ok: true, endpoint: mockEndpoint })
+
+    const blockedNoAuthSub = resolveSubagentEndpoint("neon", mockEndpoint, [], { mode: "auto" })
+    expect(blockedNoAuthSub.ok).toBe(false)
+    if (!blockedNoAuthSub.ok) {
+      expect(blockedNoAuthSub.error).toContain("OpenAgents Cloud login")
+    }
+
+    // 5. End-to-end ChatSession with `/agents model carbon` + explicit `model: "neon"` routes real HTTP requests to OpenAgents Cloud
+    const observedSubagentRequests: Array<{
+      readonly url: string
+      readonly auth: string | null
+      readonly model: string
+    }> = []
+
+    const hybridFetch: typeof fetch = async (input, init) => {
+      const url = String(input)
+      const headers = new Headers(init?.headers)
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+        model?: string
+        messages?: Array<{ role: string; content: string }>
+      }
+      const messages = body.messages ?? []
+      if (url.startsWith("https://openagents.com/api/v1/")) {
+        observedSubagentRequests.push({
+          url,
+          auth: headers.get("authorization"),
+          model: body.model ?? ""
+        })
+        return makeSseResponse([
+          JSON.stringify({
+            choices: [{ delta: { content: `Answered from ${body.model ?? "unknown"}` } }],
+            usage: { prompt_tokens: 20, completion_tokens: 8 }
+          })
+        ])
+      }
+      const toolResults = messages.filter((m) => m.role === "tool")
+      if (toolResults.length === 0) {
+        return makeSseResponse([
+          JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call-default-carbon",
+                      function: {
+                        name: "agent",
+                        arguments: JSON.stringify({
+                          subagent_type: "explore",
+                          description: "Check with default Carbon",
+                          prompt: "Inspect repo layout."
+                        })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "call-explicit-neon",
+                      function: {
+                        name: "agent",
+                        arguments: JSON.stringify({
+                          subagent_type: "plan",
+                          description: "Plan with Neon",
+                          prompt: "Outline architecture.",
+                          model: "neon"
+                        })
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        ])
+      }
+      return makeSseResponse([
+        JSON.stringify({
+          choices: [{ delta: { content: "Both cloud subagents finished." } }],
+          usage: { prompt_tokens: 50, completion_tokens: 10 }
+        })
+      ])
+    }
+
+    const session = new ChatSession(mockEndpoint, undefined, cloudCatalog, "auto", cloudAuth)
+    const setSub = session.handleInput("/agents model carbon")
+    expect(setSub.kind).toBe("output")
+    if (setSub.kind === "output") {
+      expect(setSub.switchedSubagentModel).toBe(OPENAGENTS_CARBON_MODEL_ID)
+    }
+
+    await Effect.runPromise(
+      session
+        .streamTurn("Delegate to Carbon and Neon", { fetchImpl: hybridFetch })
+        .pipe(Stream.runDrain)
+    )
+
+    expect(observedSubagentRequests).toHaveLength(2)
+    expect(observedSubagentRequests.map((r) => r.model).sort()).toEqual([
+      OPENAGENTS_CARBON_MODEL_ID,
+      OPENAGENTS_NEON_MODEL_ID
+    ])
+    for (const req of observedSubagentRequests) {
+      expect(req.url).toBe("https://openagents.com/api/v1/chat/completions")
+      expect(req.auth).toBe("Bearer oa_live_cloud_token")
+    }
+
+    // 6. CLI `--subagent-model` + preferences persistence round-trip
+    const parsedCli = parseCliArgs(["--cloud", "-m", "neon", "--subagent-model", "carbon"])
+    expect(parsedCli.model).toBe("neon")
+    expect(parsedCli.subagentModel).toBe("carbon")
+
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-prefs-subagent-"))
+    try {
+      saveStoredPreferences({ subagentModel: OPENAGENTS_CARBON_MODEL_ID }, tmpHome)
+      expect(readStoredPreferences(tmpHome)?.subagentModel).toBe(OPENAGENTS_CARBON_MODEL_ID)
+      saveStoredPreferences({ subagentModel: "" }, tmpHome)
+      expect(readStoredPreferences(tmpHome)?.subagentModel).toBeUndefined()
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
   })
 })

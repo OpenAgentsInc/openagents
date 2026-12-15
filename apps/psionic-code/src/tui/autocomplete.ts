@@ -34,7 +34,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
   { name: "theme", argsHint: "<dark|light|none>", description: "Switch TUI color theme" },
   { name: "harness", argsHint: "[profile]", description: "Switch PQ4A decoder harness profile" },
   { name: "tools", description: "List active workspace tools", submitImmediately: true },
-  { name: "agents", description: "List built-in subagent profiles", submitImmediately: true },
+  {
+    name: "agents",
+    argsHint: "[model <neon|carbon|id|inherit>]",
+    description: "List subagents or set default subagent model",
+    submitImmediately: true
+  },
   { name: "mcp", argsHint: "[connect|disconnect]", description: "Manage MCP servers & tools" },
   {
     name: "skills",
