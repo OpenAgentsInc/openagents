@@ -639,8 +639,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const signal = activeAbort.signal
 
     appendUserMessage(action.prompt)
-    updateStatusBar(undefined, "thinking…")
-    activityText.content = "Thinking…"
+    updateStatusBar(undefined, "working…")
+    activityText.content = "Working…"
     activityText.fg = theme.text.muted
 
     const turnBox = new BoxRenderable(renderer, {
@@ -796,6 +796,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   const firstChunk = reasoningStartedAt === undefined
                   if (firstChunk) {
                     reasoningStartedAt = now
+                    updateStatusBar(undefined, "thinking…")
                   }
                   ensureThinkingBlock()
                   accumulatedReasoning += text
@@ -866,7 +867,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       })
                     )
                   }
-                  activityText.content = "Thinking…"
+                  updateStatusBar(undefined, "working…")
+                  activityText.content = "Working…"
                   activityText.fg = theme.text.muted
                   renderer.requestRender()
                 },
