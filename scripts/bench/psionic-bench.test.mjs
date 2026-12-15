@@ -350,4 +350,64 @@ test("RC-12 --assert-roofline enforces >= 60% CC DRAM T=1 bandwidth and pp4096 p
   );
   assert.equal(passCli.status, 0);
   assert.match(passCli.stdout, /Silicon Roofline Floor Gates/);
+
+  // 4. Bearer authToken + `: oa-status` silicon prefill_tps + >= 3,500-char pp4096 prompt
+  let sawAuthHeader = false;
+  let probeUserChars = 0;
+  const authSrv = await new Promise((resolve, reject) => {
+    const srv = http.createServer(async (req, res) => {
+      if (req.headers.authorization !== "Bearer secret-tee-tok") {
+        res.writeHead(401, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "Unauthorized" }));
+        return;
+      }
+      sawAuthHeader = true;
+      if (req.url === "/health") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ status: "ok", dram_bw_utilization_pct: 64.0 }));
+        return;
+      }
+      if (req.url === "/metrics") {
+        res.writeHead(200, { "content-type": "text/plain" });
+        res.end("psionic_requests_total 2\n");
+        return;
+      }
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      const userMsg = String(body.messages?.find((m) => m.role === "user")?.content || "");
+      if (body.simulated_isl_tokens === 4096) probeUserChars = userMsg.length;
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(
+        `: oa-status ${JSON.stringify({ phase: "Prefilling prompt…", prompt_tokens: 4112, cached_tokens: 0, prefill_done: 4112, prefill_total: 4112, prefill_tps: 16250.4 })}\n\n`,
+      );
+      await new Promise((r) => setTimeout(r, 80));
+      res.write(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" } }], usage: { prompt_tokens: 4112, completion_tokens: 16, prompt_tokens_details: { cached_tokens: 0 } } })}\n\n`,
+      );
+      res.write("data: [DONE]\n\n");
+      res.end();
+    });
+    srv.once("error", reject);
+    srv.listen(19828, "127.0.0.1", () =>
+      resolve({
+        baseUrl: "http://127.0.0.1:19828",
+        close: () => new Promise((done) => srv.close(() => done())),
+      }),
+    );
+  });
+  servers.push(authSrv);
+
+  const authRun = await runPsionicBench({
+    baseUrl: authSrv.baseUrl,
+    profile: "A",
+    scale: "quick",
+    hardwareSku: "rtx-pro-6000-96gb-sev",
+    assertRoofline: true,
+    authToken: "secret-tee-tok",
+  });
+  assert.equal(sawAuthHeader, true);
+  assert.ok(probeUserChars >= 3800, `expected >= 3.8 KB pp4096 prompt, got ${probeUserChars}`);
+  assert.equal(authRun.receipt.roofline_probe.pp4096_prefill_tps, 16250.4);
+  assert.equal(authRun.receipt.roofline_gate.overall_pass, true);
 });

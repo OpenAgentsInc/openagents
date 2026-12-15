@@ -82,9 +82,25 @@ function parsePrometheusMetrics(rawText) {
   return out;
 }
 
-async function safeGetJson(url, timeoutMs = 5000) {
+let defaultAuthToken = "";
+
+function buildAuthHeaders(explicitToken) {
+  const tok = String(
+    explicitToken ||
+      defaultAuthToken ||
+      process.env.OA_PSIONIC_BENCH_TOKEN ||
+      process.env.OA_CONFIDENTIAL_QWEN4_TOKEN ||
+      "",
+  ).trim();
+  return tok ? { Authorization: `Bearer ${tok}` } : {};
+}
+
+async function safeGetJson(url, timeoutMs = 5000, authToken = undefined) {
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(url, {
+      headers: buildAuthHeaders(authToken),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!res.ok) return null;
     return await res.json();
   } catch {
@@ -92,9 +108,12 @@ async function safeGetJson(url, timeoutMs = 5000) {
   }
 }
 
-async function safeGetMetrics(baseUrl, timeoutMs = 5000) {
+async function safeGetMetrics(baseUrl, timeoutMs = 5000, authToken = undefined) {
   try {
-    const res = await fetch(`${baseUrl}/metrics`, { signal: AbortSignal.timeout(timeoutMs) });
+    const res = await fetch(`${baseUrl}/metrics`, {
+      headers: buildAuthHeaders(authToken),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
     if (!res.ok) return {};
     return parsePrometheusMetrics(await res.text());
   } catch {
@@ -112,15 +131,21 @@ export async function streamChatRequest(baseUrl, payload, headers = {}, timeoutM
   let completionTokens = 0;
   let cachedTokens = 0;
   let chunkTokens = 0;
+  let serverPrefillTps = 0;
 
   try {
     const res = await fetch(`${baseUrl}/v1/chat/completions`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
+        ...buildAuthHeaders(),
         ...headers,
       },
-      body: JSON.stringify({ ...payload, stream: true }),
+      body: JSON.stringify({
+        stream_options: { include_usage: true },
+        ...payload,
+        stream: true,
+      }),
       signal: AbortSignal.timeout(timeoutMs),
     });
 
@@ -139,6 +164,27 @@ export async function streamChatRequest(baseUrl, payload, headers = {}, timeoutM
         idx = buffer.indexOf("\n\n");
 
         for (const line of eventBlock.split("\n")) {
+          if (line.startsWith(": oa-status ")) {
+            try {
+              const st = JSON.parse(line.slice(": oa-status ".length).trim());
+              if (
+                Number(st.prefill_done) > 0 &&
+                Number(st.prefill_done) === Number(st.prefill_total) &&
+                Number(st.prefill_tps) > 0
+              ) {
+                serverPrefillTps = Number(st.prefill_tps);
+              }
+              if (Number(st.prompt_tokens) > 0 && promptTokens === 0) {
+                promptTokens = Number(st.prompt_tokens);
+              }
+              if (Number.isFinite(Number(st.cached_tokens)) && cachedTokens === 0) {
+                cachedTokens = Number(st.cached_tokens);
+              }
+            } catch {
+              // ignore non-JSON SSE comments
+            }
+            continue;
+          }
           if (!line.startsWith("data:")) continue;
           const dataStr = line.slice(5).trim();
           if (!dataStr || dataStr === "[DONE]") continue;
@@ -181,7 +227,8 @@ export async function streamChatRequest(baseUrl, payload, headers = {}, timeoutM
       promptTokens: inTok,
       completionTokens: outTok,
       cachedTokens,
-      prefillTps: (inTok - cachedTokens) / prefillWindowSec,
+      prefillTps: serverPrefillTps > 0 ? serverPrefillTps : (inTok - cachedTokens) / prefillWindowSec,
+      wallPrefillTps: (inTok - cachedTokens) / prefillWindowSec,
       decodeTps: outTok / decodeWindowSec,
       text,
     };
@@ -618,26 +665,35 @@ export function resolveRooflineSpec(hardwareSku = "h100-sxm-80gb-cc") {
   return SILICON_ROOFLINE_SPECS["h100-sxm-80gb-cc"];
 }
 
-export async function runRooflineProbe(baseUrl) {
+function buildRooflinePp4096Prompt(salt) {
+  const lines = Array.from(
+    { length: 122 },
+    (_, idx) => `export const rc12SlotRule_${idx} = (${idx} * 17 + 3) ^ 0x5a3c;`,
+  ).join("\n");
+  return `${lines}\n// Salt: ${salt}\nSummarize rc12SlotRule_0 through rc12SlotRule_3 in concise TypeScript.`;
+}
+
+export async function runRooflineProbe(baseUrl, authToken = undefined) {
   const salt = `roofline-pp4096-${crypto.randomUUID().slice(0, 12)}`;
   const res = await streamChatRequest(
     baseUrl,
     {
       messages: [
         { role: "system", content: "Psionic RC-12 cold pp4096 + T=1 silicon roofline verification probe." },
-        { role: "user", content: "Verify cold prefill and single-stream decode bandwidth. ".repeat(128) },
+        { role: "user", content: buildRooflinePp4096Prompt(salt) },
       ],
       max_tokens: 64,
       temperature: 0.0,
       simulated_isl_tokens: 4096,
       simulated_cached_tokens: 0,
     },
-    { "X-Psionic-Cache-Salt": salt },
+    { "X-Psionic-Cache-Salt": salt, ...buildAuthHeaders(authToken) },
   );
   if (!res.ok) {
     return {
       ok: false,
       error: res.error || "roofline_probe_failed",
+      prompt_tokens: 0,
       pp4096_prefill_tps: 0,
       t1_decode_tps: 0,
       ttft_ms: 0,
@@ -645,7 +701,9 @@ export async function runRooflineProbe(baseUrl) {
   }
   return {
     ok: true,
+    prompt_tokens: res.promptTokens,
     pp4096_prefill_tps: Number(res.prefillTps.toFixed(2)),
+    wall_pp4096_prefill_tps: Number((res.wallPrefillTps ?? res.prefillTps).toFixed(2)),
     t1_decode_tps: Number(res.decodeTps.toFixed(2)),
     ttft_ms: Number(res.ttftMs.toFixed(3)),
   };
@@ -784,42 +842,48 @@ export async function runPsionicBench(options) {
     assertRoofline = false,
     includeRooflineProbe = false,
     rooflineOverrides = {},
+    authToken = "",
   } = options;
 
   if (options.zdrCustomerTraffic) {
     throw new Error("Refusing benchmark: customer --zdr traffic replay is strictly prohibited.");
   }
 
-  const rng = mulberry32(Number(seed) || 42);
-  const serverHealth = await safeGetJson(`${baseUrl}/health`);
-  const metricsBefore = await safeGetMetrics(baseUrl);
+  const prevToken = defaultAuthToken;
+  defaultAuthToken = String(authToken || defaultAuthToken || "");
+  try {
+    const rng = mulberry32(Number(seed) || 42);
+    const serverHealth = await safeGetJson(`${baseUrl}/health`, 5000, defaultAuthToken);
+    const metricsBefore = await safeGetMetrics(baseUrl, 5000, defaultAuthToken);
 
-  const selected =
-    profile === "all"
-      ? ["A", "B", "C", "D", "E"]
-      : String(profile)
-          .toUpperCase()
-          .split(",")
-          .map((s) => s.trim());
+    const selected =
+      profile === "all"
+        ? ["A", "B", "C", "D", "E"]
+        : String(profile)
+            .toUpperCase()
+            .split(",")
+            .map((s) => s.trim());
 
-  const profiles = [];
-  for (const p of selected) {
-    if (p === "A") profiles.push(await runProfileA(baseUrl, rng, scale));
-    else if (p === "B") profiles.push(await runProfileB(baseUrl, scale));
-    else if (p === "C") profiles.push(await runProfileC(baseUrl, scale));
-    else if (p === "D") profiles.push(await runProfileD(baseUrl, scale));
-    else if (p === "E") profiles.push(await runProfileE(baseUrl, scale));
-    else throw new Error(`Unknown profile '${p}' (expected A, B, C, D, E, or all)`);
-  }
+    const profiles = [];
+    for (const p of selected) {
+      if (p === "A") profiles.push(await runProfileA(baseUrl, rng, scale));
+      else if (p === "B") profiles.push(await runProfileB(baseUrl, scale));
+      else if (p === "C") profiles.push(await runProfileC(baseUrl, scale));
+      else if (p === "D") profiles.push(await runProfileD(baseUrl, scale));
+      else if (p === "E") profiles.push(await runProfileE(baseUrl, scale));
+      else throw new Error(`Unknown profile '${p}' (expected A, B, C, D, E, or all)`);
+    }
 
-  if (replayJsonl) {
-    profiles.push(await runReplayTrace(baseUrl, replayJsonl));
-  }
+    if (replayJsonl) {
+      profiles.push(await runReplayTrace(baseUrl, replayJsonl));
+    }
 
-  const rooflineProbe =
-    assertRoofline || includeRooflineProbe ? await runRooflineProbe(baseUrl) : null;
+    const rooflineProbe =
+      assertRoofline || includeRooflineProbe
+        ? await runRooflineProbe(baseUrl, defaultAuthToken)
+        : null;
 
-  const metricsAfter = await safeGetMetrics(baseUrl);
+    const metricsAfter = await safeGetMetrics(baseUrl, 5000, defaultAuthToken);
   const metricsDelta = {};
   for (const [k, v] of Object.entries(metricsAfter)) {
     metricsDelta[k] = k.endsWith("_total") ? v - (metricsBefore[k] || 0) : v;
@@ -853,14 +917,17 @@ export async function runPsionicBench(options) {
     fs.mkdirSync(path.dirname(outMdPath), { recursive: true });
     fs.writeFileSync(outMdPath, markdown);
   }
-  if (assertRoofline && !receipt.roofline_gate.overall_pass) {
-    const err = new Error(
-      `Silicon roofline gate failed for ${hardwareSku}: ${receipt.roofline_gate.failures.join("; ")}`,
-    );
-    err.receipt = receipt;
-    throw err;
+    if (assertRoofline && !receipt.roofline_gate.overall_pass) {
+      const err = new Error(
+        `Silicon roofline gate failed for ${hardwareSku}: ${receipt.roofline_gate.failures.join("; ")}`,
+      );
+      err.receipt = receipt;
+      throw err;
+    }
+    return { receipt, markdown };
+  } finally {
+    defaultAuthToken = prevToken;
   }
-  return { receipt, markdown };
 }
 
 function parseCliArgs(argv) {
@@ -910,6 +977,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       outJsonPath: args["out-json"] ? String(args["out-json"]) : "",
       outMdPath: args["out-md"] ? String(args["out-md"]) : "",
       assertRoofline: Boolean(args["assert-roofline"]),
+      authToken: args.token ? String(args.token) : "",
       rooflineOverrides,
     });
     console.log(
