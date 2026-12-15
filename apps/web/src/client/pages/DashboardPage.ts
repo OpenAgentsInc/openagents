@@ -101,7 +101,8 @@ export const DashboardPageProps = Schema.Struct({
   userEmail: Schema.optional(Schema.String),
   creditsLabel: Schema.optional(Schema.String),
   githubConnected: Schema.optional(Schema.Boolean),
-  githubLogin: Schema.optional(Schema.NullOr(Schema.String))
+  githubLogin: Schema.optional(Schema.NullOr(Schema.String)),
+  simpleDec14Launch: Schema.optional(Schema.Boolean)
 })
 
 const DashboardNavSchema = Schema.Literals(["home", "projects"])
@@ -565,7 +566,8 @@ export const DashboardPage = Html.component({
         : $.model,
     ChangedModel: ($, { model }) => {
       const ready = resolveReadyHostedModels($.model.readyModelIds)
-      return ready.some((m) => m.id === model) ? $.evolve({ selectedModel: model }) : $.model
+      const allowed = ready.length > 0 ? ready : DASHBOARD_MODELS
+      return allowed.some((m) => m.id === model) ? $.evolve({ selectedModel: model }) : $.model
     },
     LoadedReadyModels: ($, { readyIds }) => {
       const nextSelected =
@@ -953,11 +955,14 @@ export const DashboardPage = Html.component({
       source: "GitHub"
     }))
 
-    const availableModels = resolveReadyHostedModels(model.readyModelIds)
+    const readyModels = resolveReadyHostedModels(model.readyModelIds)
+    const availableModels = readyModels.length > 0 ? readyModels : DASHBOARD_MODELS
     const activeModelOption =
       availableModels.find((m) => m.id === model.selectedModel) ??
       availableModels[0] ??
       DASHBOARD_MODELS[0]!
+    const emptyPromptPlaceholder = "What are you trying to accomplish?"
+    const simpleDec14 = props.simpleDec14Launch === true
     const composer = OAComposer(h, {
       key: "dashboard-prosemirror-composer",
       props: {
@@ -967,7 +972,7 @@ export const DashboardPage = Html.component({
         showModelPicker: availableModels.length > 0,
         showToolsPicker: props.signedIn === true,
         tools: composerTools,
-        connectorsHref: "/settings/connectors",
+        connectorsHref: simpleDec14 ? "/" : "/settings/connectors",
         running: model.streaming,
         showModeSwitcher: false,
         showVoice: false,
@@ -979,8 +984,8 @@ export const DashboardPage = Html.component({
         placeholder:
           model.messages.length > 0
             ? `Message ${activeModelOption.label}…`
-            : "What are you trying to accomplish?",
-        ariaLabel: "What are you trying to accomplish?",
+            : emptyPromptPlaceholder,
+        ariaLabel: emptyPromptPlaceholder,
         textareaTestId: "dashboard-composer-input",
         sendTestId: "dashboard-composer-send",
         testId: "dashboard-oa-composer"
@@ -1059,6 +1064,15 @@ export const DashboardPage = Html.component({
       thread,
       composer,
       standalone: true,
+      ...(simpleDec14
+        ? {
+            newChatHref: "/chat",
+            homeHref: "/chat",
+            hideProjectsNav: true,
+            settingsHref: "/",
+            creditsHref: "/"
+          }
+        : {}),
       testId: "dashboard-page",
       onToggleSidebar: DashboardMessage.ToggledSidebar(),
       onOpenCommandPalette: DashboardMessage.OpenedCommandPalette(),

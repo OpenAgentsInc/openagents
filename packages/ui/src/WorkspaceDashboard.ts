@@ -113,6 +113,11 @@ export interface WorkspaceDashboardOptions<Msg, R = never> {
   readonly composerPlaceholder?: string | undefined
   readonly lastPrompt?: string | null | undefined
   readonly standalone?: boolean | undefined
+  readonly newChatHref?: string | undefined
+  readonly homeHref?: string | undefined
+  readonly hideProjectsNav?: boolean | undefined
+  readonly settingsHref?: string | undefined
+  readonly creditsHref?: string | undefined
   readonly testId?: string | undefined
   readonly onToggleSidebar?: Msg | undefined
   readonly onOpenCommandPalette?: Msg | undefined
@@ -345,7 +350,7 @@ export const WorkspaceDashboard = <Msg, R = never>(
                   children: Icon(h, { name: "search", size: 16 })
                 }),
                 ButtonLink(h, {
-                  href: "/",
+                  href: options.newChatHref ?? "/",
                   variant: "ghost",
                   color: "secondary",
                   size: "xs",
@@ -376,9 +381,12 @@ export const WorkspaceDashboard = <Msg, R = never>(
             ),
 
             h.nav.class("oa-dash-nav").attrs({ "aria-label": "Primary" }).children(
-              ...NAV_ITEMS.map((item) =>
+              ...(options.hideProjectsNav === true
+                ? NAV_ITEMS.filter((item) => item.id !== "projects")
+                : NAV_ITEMS
+              ).map((item) =>
                 ButtonLink(h, {
-                  href: item.href,
+                  href: item.id === "home" ? (options.homeHref ?? item.href) : item.href,
                   variant: "ghost",
                   color: "secondary",
                   size: "sm",
@@ -483,7 +491,7 @@ export const WorkspaceDashboard = <Msg, R = never>(
             h.div.class("oa-dash-sidebar-footer").children(
               h.div.class("oa-dash-footer-row").children(
                 ButtonLink(h, {
-                  href: "/settings",
+                  href: options.settingsHref ?? "/settings",
                   variant: "ghost",
                   color: "secondary",
                   size: "xs",
@@ -495,7 +503,7 @@ export const WorkspaceDashboard = <Msg, R = never>(
                   ? h.a
                       .class("oa-dash-footer-credits")
                       .attrs({
-                        href: "/settings/usage",
+                        href: options.creditsHref ?? "/settings/usage",
                         "data-testid": "dashboard-credits-link"
                       })
                       .children(options.creditsLabel)

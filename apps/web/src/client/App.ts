@@ -336,10 +336,16 @@ export const App = AppSpec.make({
         $.model.route._tag === "MeshTab" &&
         $.model.route.params.tab.trim().toLowerCase() === "wallet" &&
         !isDevWalletUiEnabled()
+      const hydratedAuth = AsyncResult.isSuccess($.queries.auth) ? $.queries.auth.value : null
+      const stayOnDashboardChat =
+        $.model.route._tag === "ChatIndex" &&
+        (hydratedAuth?.simpleDec14Launch === true ||
+          (typeof document !== "undefined" &&
+            document.querySelector('[data-testid="dashboard-page"]') !== null))
       let nextSessionId = $.model.sessionId
       let mintedFresh = false
       if (
-        ($.model.route._tag === "ChatIndex" || redirectedFromRetired) &&
+        (($.model.route._tag === "ChatIndex" && !stayOnDashboardChat) || redirectedFromRetired) &&
         (!$.model.sessionId || $.model.sessionId === "demo")
       ) {
         nextSessionId = mintFreshSessionId()

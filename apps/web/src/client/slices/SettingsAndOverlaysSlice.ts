@@ -215,6 +215,64 @@ export const renderEarlyPublicOrAuthRoute = (
     )
   }
 
+  const isSimpleDec14Chat =
+    opts.authStatus?.simpleDec14Launch === true &&
+    !opts.isDesktop &&
+    !opts.isMobileNative &&
+    model.route._tag === "ChatIndex"
+
+  if (isSimpleDec14Chat) {
+    if (opts.authStatus === null || !opts.authStatus.checked) {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "fixed inset-0 flex h-dvh w-full items-center justify-center bg-surface"
+      }).children(
+        h.div
+          .attrs({
+            role: "status",
+            "aria-label": "Loading workspace",
+            "data-testid": "home-auth-loading"
+          })
+          .children(RingGlyph(h, { state: "working", size: 14 }))
+      )
+    }
+    if (opts.authStatus.signedIn || !opts.authStatus.authRequired) {
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
+      }).children(
+        DashboardPage(h, {
+          key: `chat-dashboard-page-${model.dashboardResetNonce ?? 0}`,
+          props: {
+            signedIn: opts.authStatus.signedIn,
+            simpleDec14Launch: true,
+            sidebarOpen: model.sidebarOpen,
+            activeTeamId: opts.effectiveActiveTeamId,
+            ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
+            ...(opts.authStatus.email !== null ? { userEmail: opts.authStatus.email } : {}),
+            githubConnected: opts.authStatus.githubConnected,
+            githubLogin: opts.authStatus.githubLogin
+          },
+          onEmit: {
+            ToggledSidebar: () => AppMessage.ToggledSidebar(),
+            OpenedCommandPalette: () =>
+              AppMessage.DispatchedKeybindingCommand({ command: "commandPalette.toggle" }),
+            SubmittedPrompt: ({ prompt }) => AppMessage.OpenedChatWithPrompt({ prompt }),
+            SelectedConversation: ({ id }) => AppMessage.SelectedConversation({ id }),
+            SelectedTeam: ({ teamId }) => AppMessage.SelectedTeam({ teamId }),
+            OpenedTeams: () => AppMessage.OpenedTeams(),
+            OpenedSettings: () => AppMessage.OpenedSettings({ section: "general" }),
+            RequestedSignOut: () => AppMessage.RequestedSignOut()
+          }
+        }),
+        renderCommandPaletteOverlay(h, model, {
+          onChatScreen: false,
+          githubConnected: opts.authStatus.githubConnected
+        })
+      )
+    }
+  }
+
   const isWebHome =
     (model.route._tag === "Home" || model.route._tag === "Dashboard") &&
     !opts.isDesktop &&

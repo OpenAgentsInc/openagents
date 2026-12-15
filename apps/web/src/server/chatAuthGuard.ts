@@ -101,7 +101,11 @@ export const isSimpleDec14AllowedPath = (pathname: string): boolean => {
 }
 
 export const isSimpleDec14SignedInOnlyPath = (pathname: string): boolean =>
-  pathname === "/playground" || pathname === "/playground/"
+  pathname === "/playground" ||
+  pathname === "/playground/" ||
+  pathname === "/chat" ||
+  pathname === "/chat/" ||
+  pathname.startsWith("/chat/")
 
 export const isProtectedChatPagePath = (pathname: string): boolean =>
   pathname === "/console" ||
@@ -427,7 +431,7 @@ export const makeChatAuthGuard = (options?: {
                 })
               }
 
-              if (url.pathname === "/chat" || url.pathname === "/chat/") {
+              if (!simpleDec14 && (url.pathname === "/chat" || url.pathname === "/chat/")) {
                 const targetId = yield* resolveCanonicalUuid(url.searchParams.get("new") === "1")
                 return HttpServerResponse.empty({
                   status: 302,

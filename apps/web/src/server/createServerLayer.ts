@@ -3,7 +3,7 @@ import { HtmlServer } from "effect/ui/html"
 import { layerHttp } from "effect/ui/html/HtmlServerHttp"
 import { Router } from "effect/ui"
 import { Context, Effect, Layer, Scope, Stream } from "effect"
-import { HttpRouter, HttpServer, HttpServerResponse } from "effect/http"
+import { HttpRouter, HttpServer, type HttpServerRequest, HttpServerResponse } from "effect/http"
 import { isAdminEmail } from "@openagentsinc/shared/admin.ts"
 import { document } from "virtual:effect/ui/document"
 import { App } from "../client/App.ts"
@@ -912,7 +912,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
       const baseServices = Context.omit(Scope.Scope)(yield* Effect.context<any>())
       const renderHome = HtmlServer.renderToHtml(App, Router.props(AppRoute))
 
-      yield* router.add("GET", "/", (request) =>
+      const renderAuthedSsrRequest = (request: HttpServerRequest.HttpServerRequest) =>
         Effect.gen(function*() {
           const resolvedPrincipal = yield* auth.resolveHeaders(request.headers, "GET").pipe(
             Effect.map((principal) => {
@@ -1014,7 +1014,9 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
                 : { vary: "Cookie" }
           })
         })
-      )
+
+      yield* router.add("GET", "/", renderAuthedSsrRequest)
+      yield* router.add("GET", "/chat", renderAuthedSsrRequest)
     })
   ).pipe(Layer.provide([SessionStream.layerSsr, WorkspaceQueriesServer, SessionCommandsNoop]))
 

@@ -411,6 +411,17 @@ export const SimpleDec14LaunchMockup = <Msg>(
         .children(
           !isUnauthed
             ? h.a
+                .key("/chat")
+                .class("oa-s14-nav-link")
+                .attrs({
+                  href: "/chat",
+                  "data-native-nav": "true",
+                  "data-testid": "s14-link-chat"
+                })
+                .children("Chat")
+            : null,
+          !isUnauthed
+            ? h.a
                 .key("/playground")
                 .class("oa-s14-nav-link")
                 .attrs({
@@ -465,13 +476,14 @@ export const SimpleDec14LaunchMockup = <Msg>(
       : Button(h, { color, variant, size: "lg", block: true, attrs, onClick: spec.onClick, children })
   }
 
+  const loginLabel = "Log in"
   const unauthedColumn = h.section
     .class("oa-s14-col")
-    .attrs({ "aria-label": "Log in", "data-testid": "s14-unauthed-col" })
+    .attrs({ "aria-label": loginLabel, "data-testid": "s14-unauthed-col" })
     .children(
       h.div.class("oa-s14-section-head").children(
         h.h1.class("oa-s14-title").children(
-          options.stage === "email-code" ? "Check inbox" : "Log in"
+          options.stage === "email-code" ? "Check inbox" : loginLabel
         ),
         h.span.class("oa-s14-status-inline").children(
           RingGlyph(h, { state: "semantic", tone: "ok", size: 10, decorative: true }),
@@ -567,7 +579,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
               disabled: options.authBusy === true,
               attrs: { "data-testid": "s14-login-email-btn" },
               onClick: options.onSubmitEmail ?? options.onSelectStage("email-code"),
-              children: "Log in"
+              children: loginLabel
             }),
             h.p
               .class("oa-s14-rule-note")
@@ -755,7 +767,7 @@ export const SimpleDec14LaunchMockup = <Msg>(
                     onClick: options.creatingKey
                       ? options.onSubmitCreateKey
                       : options.onToggleCreateKey(true),
-                    children: [Icon(h, { name: "plus", size: 14 }), h.span("Create API key")]
+                    children: [Icon(h, { name: "plus", size: 14 }), h.span("Create key")]
                   })
                 ),
 

@@ -281,8 +281,10 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
 
       assert.isTrue(isSimpleDec14SignedInOnlyPath("/playground"))
       assert.isTrue(isSimpleDec14SignedInOnlyPath("/playground/"))
+      assert.isTrue(isSimpleDec14SignedInOnlyPath("/chat"))
+      assert.isTrue(isSimpleDec14SignedInOnlyPath("/chat/"))
+      assert.isTrue(isSimpleDec14SignedInOnlyPath("/chat/11111111-1111-4111-8111-111111111111"))
       assert.isFalse(isSimpleDec14SignedInOnlyPath("/pricing"))
-      assert.isFalse(isSimpleDec14SignedInOnlyPath("/chat"))
 
       const ledger = CreditLedgerService.makeMemory({ enforceBalance: true })
       const nowMs = Date.now()
@@ -372,5 +374,51 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.notInclude(html, 'href="/chat"')
       assert.notInclude(html, "gemini-4-neon")
       assert.notInclude(html, 'data-testid="pg-source-tab"')
+    }))
+
+  it.effect("renders previous homepage DashboardPage chat UI at /chat for signed-in SIMPLEDEC14LAUNCH users", () =>
+    Effect.gen(function*() {
+      const { html } = yield* ssr(App, Router.props(AppRoute)).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            TestHost.layer(),
+            Router.memory({ routes: AppRoute, url: "/chat" }),
+            SessionStream.layerSsr,
+            WorkspaceQueriesSsr,
+            SessionCommandsNoop,
+            AuthStatusQuery.toLayer(() =>
+              Effect.succeed({
+                checked: true,
+                authenticated: true,
+                signedIn: true,
+                isAdmin: false,
+                authRequired: true,
+                workosEnabled: true,
+                apiConsoleOnly: false,
+                apiConsoleLaunch: true,
+                simpleDec14Launch: true,
+                launchStarterClaimed: true,
+                thirdPartyLinked: true,
+                needsThirdPartyLink: false,
+                accountId: "wos_user_chat_1",
+                label: "Chris David",
+                email: "dev@example.com",
+                githubConnected: true,
+                githubNeedsReauth: false,
+                githubLogin: "octocat",
+                githubScopes: ["repo"]
+              })
+            )
+          )
+        )
+      )
+      assert.include(html, 'data-testid="dashboard-page"')
+      assert.include(html, 'data-testid="dashboard-oa-composer"')
+      assert.include(html, 'data-testid="dashboard-new-chat"')
+      assert.include(html, 'data-testid="dashboard-settings-link"')
+      assert.include(html, 'href="/chat"')
+      assert.notInclude(html, 'data-testid="dashboard-nav-projects"')
+      assert.notInclude(html, 'href="/settings/usage"')
+      assert.notInclude(html, 'href="/settings/connectors"')
     }))
 })
