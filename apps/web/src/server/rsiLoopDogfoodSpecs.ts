@@ -523,7 +523,22 @@ export const buildRsiActionSpecs = (
         const rawPairedTrials = input["paired_trials"] ?? input["pairedTrials"]
 
         if (rung === "rung_0_preflight" || rung === "rung_0_5_fast_screen") {
-          if (touchedForbidden || goldenRegressed || harnessErrors > 0) {
+          const mutantsSurvived = Math.max(
+            0,
+            Math.trunc(
+              pickNumber(input, "authority_mutants_survived", "authorityMutantsSurvived") ?? 0
+            )
+          )
+          const memoryFloorOk =
+            pickBoolean(input, "retrieval_beats_simple_search", "retrievalBeatsSimpleSearch") ??
+            true
+          if (
+            touchedForbidden ||
+            goldenRegressed ||
+            harnessErrors > 0 ||
+            mutantsSurvived > 0 ||
+            !memoryFloorOk
+          ) {
             passed = false
             stopReason = "preflight_failed"
           }

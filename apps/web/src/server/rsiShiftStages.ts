@@ -7,6 +7,8 @@
  * `0` `*Unsafe`, `0` `new Promise`, `0` `setTimeout`/`setInterval`, `0` `JSON.parse`).
  */
 import { spawn } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import os from "node:os"
 import { Duration, Effect, type FileSystem, Option, type Path, Ref, Schema } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
 import type { CutoffDecisionKind } from "@openagentsinc/shared/autonomous-substrate.ts"
@@ -62,7 +64,8 @@ import {
   type AppliedCandidateMutation,
   restoreWorkspaceSnapshot,
   type RsiCandidatePatchRecipe,
-  type RsiLoraEscalationConfig
+  type RsiLoraEscalationConfig,
+  type WorkspaceTreeSnapshot
 } from "./rsiShiftMutators.ts"
 import {
   type BehavioralSurgeryMarketplaceServiceApi,
@@ -83,6 +86,7 @@ export type RsiShiftOutcomeKind =
   | "promoted"
   | "awaiting_forge_capacity"
   | "rolled_back_rung0"
+  | "rolled_back_rung0_5"
   | "rolled_back_sprt_bailout"
   | "rolled_back_dev_plateau"
   | "rolled_back_surgery_gates"
@@ -119,6 +123,9 @@ export interface RsiShiftRunReport {
   readonly surgeryForgeReceipt?: SurgeryForgeShiftReceipt | null | undefined
   readonly queuedHunterJobPath?: string | null | undefined
   readonly warmLoraBackendIds?: ReadonlyArray<string> | undefined
+  readonly ablationPrunedPaths?: ReadonlyArray<string> | undefined
+  readonly effectiveTouchedPaths?: ReadonlyArray<string> | undefined
+  readonly confirmJudgeIsolated?: boolean | undefined
   readonly refineryDelivery?: RsiRefineryDeliveryResult | null | undefined
   readonly promotionReceipt: RsiPromotionReceipt | null
   readonly chatEventAppended: boolean
@@ -165,6 +172,91 @@ export const runGoldenShellCommand = (params: {
         : { exitCode: 124, timedOut: true }
     )
   )
+
+const runShellCaptureCommand = (params: {
+  readonly command: string
+  readonly cwd?: string | undefined
+  readonly timeoutMs: number
+}): Effect.Effect<{ readonly exitCode: number; readonly output: string; readonly timedOut: boolean }> =>
+  Effect.callback<{ readonly exitCode: number; readonly output: string }, never>((resume) => {
+    let settled = false
+    let captured = ""
+    const appendChunk = (chunk: Uint8Array | string) => {
+      if (captured.length >= 32_768) return
+      const str = typeof chunk === "string" ? chunk : Buffer.from(chunk).toString("utf8")
+      captured += str.slice(0, 32_768 - captured.length)
+    }
+    const child = spawn("/bin/sh", ["-c", params.command], {
+      ...(params.cwd !== undefined ? { cwd: params.cwd } : {}),
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+    child.stdout?.on("data", appendChunk)
+    child.stderr?.on("data", appendChunk)
+    child.on("error", () => {
+      if (settled) return
+      settled = true
+      resume(Effect.succeed({ exitCode: 127, output: captured }))
+    })
+    child.on("close", (code) => {
+      if (settled) return
+      settled = true
+      resume(Effect.succeed({ exitCode: code ?? 1, output: captured }))
+    })
+    return Effect.sync(() => {
+      if (!settled && !child.killed) {
+        settled = true
+        child.kill("SIGKILL")
+      }
+    })
+  }).pipe(
+    Effect.timeoutOption(Duration.millis(Math.max(100, params.timeoutMs))),
+    Effect.map((opt) =>
+      Option.isSome(opt)
+        ? { exitCode: opt.value.exitCode, output: opt.value.output, timedOut: false }
+        : { exitCode: 124, output: "", timedOut: true }
+    )
+  )
+
+const copyWorkspaceToIsolatedJudgeDir = (
+  fs: FileSystem.FileSystem,
+  pathSvc: Path.Path,
+  srcDir: string,
+  dstDir: string
+): Effect.Effect<void> =>
+  Effect.gen(function* () {
+    yield* fs.makeDirectory(dstDir, { recursive: true }).pipe(Effect.ignore)
+    const names = yield* fs.readDirectory(srcDir).pipe(Effect.orElseSucceed(() => [] as string[]))
+    for (const name of names) {
+      if (name === ".git" || name === "node_modules" || name === ".shots") continue
+      const srcChild = pathSvc.join(srcDir, name)
+      const dstChild = pathSvc.join(dstDir, name)
+      const statOpt = yield* fs.stat(srcChild).pipe(Effect.option)
+      if (Option.isNone(statOpt)) continue
+      if (statOpt.value.type === "Directory") {
+        yield* copyWorkspaceToIsolatedJudgeDir(fs, pathSvc, srcChild, dstChild)
+      } else if (statOpt.value.type === "File") {
+        const bytesOpt = yield* fs.readFile(srcChild).pipe(Effect.option)
+        if (Option.isSome(bytesOpt)) {
+          yield* fs.writeFile(dstChild, bytesOpt.value).pipe(Effect.ignore)
+        }
+      }
+    }
+  })
+
+const remapSnapshotToDirectory = (
+  pathSvc: Path.Path,
+  snap: WorkspaceTreeSnapshot | null,
+  targetDir: string
+): WorkspaceTreeSnapshot | null => {
+  if (!snap) return null
+  return {
+    workspaceDir: targetDir,
+    entries: snap.entries.map((entry) => ({
+      ...entry,
+      absPath: pathSvc.join(targetDir, entry.relPath)
+    }))
+  }
+}
 
 export const parseInlineCandidateRecipes = (
   raw: unknown
@@ -851,6 +943,149 @@ export const executeShiftStages4And5Effect = (
     }
 
     // -------------------------------------------------------------------------
+    // Rung 0.5: Domain Fast Screen (`coax mutate` on `.coax` + `SimpleChronologicalSearchHarness` floor)
+    // -------------------------------------------------------------------------
+    const touchedCoaxPaths = applied.touchedPaths.filter((p) => p.toLowerCase().endsWith(".coax"))
+    const touchesMemorySurface =
+      (applied.lever === "L-A_prompt_context" || applied.lever === "L-D_operator_policy") &&
+      applied.touchedPaths.some((p) =>
+        /(?:memory|retriev|recall|chronological|search[-_]?policy)/i.test(p)
+      )
+    let observedMutantsSurvived = applied.authorityMutantsSurvived
+    let retrievalBeatsSimpleSearch = true
+    let fastScreenCostMicros = 0
+
+    if (touchedCoaxPaths.length > 0 && workspaceDir) {
+      const candidateCoaxBins = [
+        pathSvc.join(workspaceDir, "vendor/coax/coax/bin/coax"),
+        pathSvc.resolve("vendor/coax/coax/bin/coax"),
+        pathSvc.resolve("../..", "vendor/coax/coax/bin/coax")
+      ]
+      let resolvedCoaxBin: string | null = null
+      for (const candidateBin of candidateCoaxBins) {
+        const binExists = yield* fs.exists(candidateBin).pipe(Effect.orElseSucceed(() => false))
+        if (binExists) {
+          resolvedCoaxBin = candidateBin
+          break
+        }
+      }
+      if (resolvedCoaxBin !== null) {
+        for (const relCoax of touchedCoaxPaths) {
+          const mutCmd = `${JSON.stringify(resolvedCoaxBin)} test ${JSON.stringify(relCoax)} && ${JSON.stringify(resolvedCoaxBin)} mutate ${JSON.stringify(relCoax)} --root-only`
+          const mutRes = yield* runShellCaptureCommand({
+            command: mutCmd,
+            cwd: workspaceDir,
+            timeoutMs: 60_000
+          })
+          const survMatch = /(\d+)\s+survived/i.exec(mutRes.output)
+          if (survMatch?.[1]) {
+            observedMutantsSurvived = Math.max(
+              observedMutantsSurvived,
+              Number.parseInt(survMatch[1], 10)
+            )
+          } else if (mutRes.exitCode !== 0 && observedMutantsSurvived === 0) {
+            observedMutantsSurvived = 1
+          }
+        }
+      }
+    }
+
+    if (touchesMemorySurface && devCases.length > 0) {
+      const fastScreenCaseIds = devCases
+        .slice(0, Math.min(4, devCases.length))
+        .map((c) => c.caseId)
+      const baseScreen = yield* runSingleArmProbe("champion", fastScreenCaseIds, 0)
+      const candScreen = yield* runSingleArmProbe("candidate", fastScreenCaseIds, 0)
+      fastScreenCostMicros +=
+        (baseScreen.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS) +
+        (candScreen.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS)
+      const floorRegressed =
+        rec.spec.benchmark.direction === "minimize"
+          ? candScreen.scoreBps > baseScreen.scoreBps
+          : candScreen.scoreBps < baseScreen.scoreBps
+      if (floorRegressed || candScreen.goldenRegressed || candScreen.harnessErrors > 0) {
+        retrievalBeatsSimpleSearch = false
+      }
+    }
+
+    if (
+      touchedCoaxPaths.length > 0 ||
+      applied.lever === "L-E_exact_authority_core" ||
+      touchesMemorySurface ||
+      observedMutantsSurvived > 0
+    ) {
+      const rung05Res = yield* callAction(
+        proposerCaller,
+        scope,
+        scopeId,
+        "openagents.rsi.evaluate_rung",
+        {
+          loop_id: rec.spec.loopId,
+          claim_id: claimId,
+          rung: "rung0_5",
+          passed: observedMutantsSurvived === 0 && retrievalBeatsSimpleSearch,
+          authority_mutants_survived: observedMutantsSurvived,
+          retrieval_beats_simple_search: retrievalBeatsSimpleSearch,
+          touched_paths: applied.touchedPaths,
+          spent_usd_micros: fastScreenCostMicros
+        }
+      )
+      shiftDebitedMicros += fastScreenCostMicros
+      const rung05Verdict = asRecord(rung05Res["verdict"]) as unknown as RsiRungVerdict
+      if (!rung05Verdict.passed) {
+        const refundedSurgery = yield* settlePendingSurgeryAsRefunded()
+        yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
+        const fastFailReason =
+          observedMutantsSurvived > 0
+            ? "authority_mutants_survived"
+            : "memory_below_simple_search_floor"
+        const fastFailCode: RsiFailureCode =
+          observedMutantsSurvived > 0 ? "F3_EXACT_CALC_CFG" : "F5_EPOCH_MEMORY_LOSS"
+        yield* callAction(ownerCaller, scope, scopeId, "openagents.rsi.promote_or_rollback", {
+          loop_id: rec.spec.loopId,
+          claim_id: claimId,
+          force_rollback: true,
+          authority_mutants_survived: observedMutantsSurvived,
+          touched_memory: touchesMemorySurface,
+          retrieval_beats_simple_search: retrievalBeatsSimpleSearch,
+          first_bad_seq: 0,
+          failure_code: fastFailCode,
+          reason: `Rung 0.5 fast screen failed (${fastFailReason}); workspace cleanly rolled back before Canary spend.`
+        })
+        return {
+          loopId: rec.spec.loopId,
+          slug: rec.spec.slug,
+          fencingEpoch,
+          outcome: "rolled_back_rung0_5",
+          shiftState: rec.spec.status,
+          promoted: false,
+          claimId,
+          lever: applied.lever,
+          optimizerId: applied.optimizerId,
+          failureCodeAutopsied: fastFailCode,
+          firstBadSeq: 0,
+          cutoffDecision: budgetGate.cutoff,
+          conserving85: budgetGate.conserving85,
+          scheduleCadenceMultiplier: budgetGate.scheduleCadenceMultiplier,
+          canaryPairsEvaluated: 0,
+          canaryTotalCases: bundle.splits.canaryCaseIds.length,
+          sprtBailedOutEarly: false,
+          confirmAbbaPairsEvaluated: 0,
+          debitedUsdMicros: shiftDebitedMicros,
+          debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+          tokenUsage: currentTokenUsage(),
+          compiledArtifact,
+          reanchorFit: applied.reanchorFit,
+          surgeryJobSpec: applied.surgeryJobSpec,
+          surgeryForgeReceipt: refundedSurgery,
+          promotionReceipt: null,
+          chatEventAppended: false,
+          errorReason: fastFailReason
+        }
+      }
+    }
+
+    // -------------------------------------------------------------------------
     // Rung 1: Canary Split + Wald SPRT Early Futility Bailout
     // -------------------------------------------------------------------------
     const canaryIds =
@@ -1106,8 +1341,103 @@ export const executeShiftStages4And5Effect = (
     }
 
     // -------------------------------------------------------------------------
-    // Rung 3: Blind `Judge`-Only Paired `ABBA` on Sealed `Confirm` Split
+    // Rung 2b: Leave-One-Out Multi-File Component Ablation (`>= 2` touched files)
     // -------------------------------------------------------------------------
+    let effectiveCandidateSnapshot: WorkspaceTreeSnapshot | null = applied.candidateSnapshot
+    let effectiveTouchedPaths: Array<string> = [...applied.touchedPaths]
+    let effectiveCompiledArtifact: CompiledCandidateArtifactReceipt = compiledArtifact
+    let effectiveArtifactPayloadDigest = applied.artifactPayloadDigest
+    const ablationPrunedPaths: Array<string> = []
+
+    if (
+      effectiveTouchedPaths.length >= 2 &&
+      applied.championSnapshot !== null &&
+      effectiveCandidateSnapshot !== null &&
+      workspaceDir
+    ) {
+      let activeDevCandMean = devCandMean
+      const champByRel = new Map(applied.championSnapshot.entries.map((e) => [e.relPath, e]))
+
+      for (const dropPath of [...effectiveTouchedPaths]) {
+        if (effectiveTouchedPaths.length < 2) break
+        const champEntry = champByRel.get(dropPath)
+        if (!champEntry) continue
+        const withoutPathSnapshot: WorkspaceTreeSnapshot = {
+          workspaceDir: effectiveCandidateSnapshot.workspaceDir,
+          entries: effectiveCandidateSnapshot.entries.map((entry) =>
+            entry.relPath === dropPath ? champEntry : entry
+          )
+        }
+        yield* restoreWorkspaceSnapshot(fs, pathSvc, withoutPathSnapshot).pipe(
+          Effect.mapError(
+            (e) => new ActionInvokeError({ status: 500, code: e.code, message: e.message })
+          )
+        )
+
+        let ablatedSum = 0
+        let ablatedGoldenRegressed = false
+        let ablatedHarnessErrors = 0
+        for (let idx = 0; idx < devCases.length; idx += 1) {
+          const dc = devCases[idx]!
+          const ablatedRes = yield* scorerRunner
+            .runProbe({
+              benchmarkId: bundle.benchmarkId,
+              slug: bundle.slug,
+              probeMode: "baseline_trial",
+              trialIndex: idx,
+              scorerSpec: bundle.scorerSpec,
+              caseIds: [dc.caseId],
+              timeoutMs: trialTimeoutMs,
+              cwd: workspaceDir
+            })
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+              )
+            )
+          if (ablatedRes.usageSteps) {
+            collectedUsageSteps.push(...ablatedRes.usageSteps)
+          }
+          ablatedSum += ablatedRes.scoreBps
+          if (ablatedRes.goldenRegressed) ablatedGoldenRegressed = true
+          ablatedHarnessErrors += ablatedRes.harnessErrors
+        }
+
+        const ablatedMean = devCases.length > 0 ? Math.round(ablatedSum / devCases.length) : 0
+        const preservesOrImproves =
+          rec.spec.benchmark.direction === "minimize"
+            ? ablatedMean <= activeDevCandMean
+            : ablatedMean >= activeDevCandMean
+
+        if (preservesOrImproves && !ablatedGoldenRegressed && ablatedHarnessErrors === 0) {
+          ablationPrunedPaths.push(dropPath)
+          effectiveTouchedPaths = effectiveTouchedPaths.filter((p) => p !== dropPath)
+          effectiveCandidateSnapshot = withoutPathSnapshot
+          activeDevCandMean = ablatedMean
+          const prunedDigest = sha256Hex(
+            canonicalJsonString(
+              effectiveCandidateSnapshot.entries
+                .filter((e) => effectiveTouchedPaths.includes(e.relPath))
+                .map((e) => ({ relPath: e.relPath, content: e.content }))
+            )
+          )
+          effectiveArtifactPayloadDigest = prunedDigest
+          effectiveCompiledArtifact = {
+            ...effectiveCompiledArtifact,
+            compileArtifactSha256: prunedDigest
+          }
+        }
+      }
+      yield* restoreWorkspaceSnapshot(fs, pathSvc, effectiveCandidateSnapshot).pipe(Effect.ignore)
+    }
+
+    // -------------------------------------------------------------------------
+    // Rung 3: Blind `Judge`-Only Paired `ABBA` on Sealed `Confirm` Split (Isolated Judge Sandbox)
+    // -------------------------------------------------------------------------
+    // Restore Proposer's `workspaceDir` to Champion BEFORE Judge executes `Confirm` (`Judge Channel-Break`)
+    yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
+
     const confirmEvaluation = yield* Effect.gen(function* () {
       const confirmFile = yield* callAction(judgeCaller, scope, scopeId, "openagents.file.read", {
         path: rec.files.confirmPath,
@@ -1121,7 +1451,7 @@ export const executeShiftStages4And5Effect = (
       const confirmSplitSha256 = sha256Hex(confirmRawText)
       yield* validateDseCandidateInvariants({
         optimizerId: applied.optimizerId,
-        artifactPayloadDigest: applied.artifactPayloadDigest,
+        artifactPayloadDigest: effectiveArtifactPayloadDigest,
         settingsOrPatchDigest: applied.settingsOrPatchDigest,
         casesSha256: rec.spec.benchmark.casesSha256,
         scorerSha256: rec.spec.benchmark.scorerSha256,
@@ -1144,61 +1474,132 @@ export const executeShiftStages4And5Effect = (
         ? ctx.buildConfirmScorerRunner(confirmCases)
         : scorerRunner
       const trialsPerCase = Math.max(1, Math.min(5, rec.spec.benchmark.confirmTrialsPerCase))
-      const taskBaseBps: Array<number> = []
-      const taskCandBps: Array<number> = []
-      let confirmSpentMicros = 0
-      let confirmGoldenRegressed = false
-      let confirmHarnessErrors = 0
+      const judgeSandboxDir =
+        workspaceDir && workspaceDir.trim().length > 0
+          ? pathSvc.join(
+              os.tmpdir(),
+              `oa-rsi-judge-${claimId}-${randomBytes(6).toString("hex")}`
+            )
+          : undefined
 
-      for (let i = 0; i < confirmCases.length; i += 1) {
-        const cc = confirmCases[i]!
-        let caseBaseSum = 0
-        let caseCandSum = 0
-        for (let t = 0; t < trialsPerCase; t += 1) {
-          const abFirst = (i + t) % 2 === 0
-          if (abFirst) {
-            const resA = yield* runSingleArmProbe("champion", [cc.caseId], t, confirmRunner)
-            const resB = yield* runSingleArmProbe("candidate", [cc.caseId], t, confirmRunner)
-            caseBaseSum += resA.scoreBps
-            caseCandSum += resB.scoreBps
-            confirmSpentMicros +=
-              (resA.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS) +
-              (resB.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS)
-            if (resB.goldenRegressed) confirmGoldenRegressed = true
-            confirmHarnessErrors += resB.harnessErrors
-          } else {
-            const resB = yield* runSingleArmProbe("candidate", [cc.caseId], t, confirmRunner)
-            const resA = yield* runSingleArmProbe("champion", [cc.caseId], t, confirmRunner)
-            caseBaseSum += resA.scoreBps
-            caseCandSum += resB.scoreBps
-            confirmSpentMicros +=
-              (resA.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS) +
-              (resB.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS)
-            if (resB.goldenRegressed) confirmGoldenRegressed = true
-            confirmHarnessErrors += resB.harnessErrors
+      if (judgeSandboxDir !== undefined && workspaceDir !== undefined) {
+        yield* copyWorkspaceToIsolatedJudgeDir(fs, pathSvc, workspaceDir, judgeSandboxDir)
+      }
+
+      const judgeChampSnap =
+        judgeSandboxDir !== undefined
+          ? remapSnapshotToDirectory(pathSvc, applied.championSnapshot, judgeSandboxDir)
+          : applied.championSnapshot
+      const judgeCandSnap =
+        judgeSandboxDir !== undefined
+          ? remapSnapshotToDirectory(pathSvc, effectiveCandidateSnapshot, judgeSandboxDir)
+          : effectiveCandidateSnapshot
+      const confirmCwd = judgeSandboxDir ?? workspaceDir
+
+      const runIsolatedConfirmArm = (
+        arm: "champion" | "candidate",
+        caseIds: ReadonlyArray<string>,
+        trialIndex: number
+      ) =>
+        Effect.gen(function* () {
+          const snap = arm === "champion" ? judgeChampSnap : judgeCandSnap
+          yield* restoreWorkspaceSnapshot(fs, pathSvc, snap).pipe(
+            Effect.mapError(
+              (e) => new ActionInvokeError({ status: 500, code: e.code, message: e.message })
+            )
+          )
+          const res = yield* confirmRunner
+            .runProbe({
+              benchmarkId: bundle.benchmarkId,
+              slug: bundle.slug,
+              probeMode: "baseline_trial",
+              trialIndex,
+              scorerSpec: bundle.scorerSpec,
+              caseIds,
+              timeoutMs: trialTimeoutMs,
+              cwd: confirmCwd
+            })
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+              )
+            )
+          if (res.usageSteps) {
+            collectedUsageSteps.push(...res.usageSteps)
           }
-        }
-        taskBaseBps.push(Math.round(caseBaseSum / trialsPerCase))
-        taskCandBps.push(Math.round(caseCandSum / trialsPerCase))
-      }
+          // Numeric-only Judge Channel-Break: strip rawStdout / prompt text before returning!
+          return {
+            scoreBps: res.scoreBps,
+            costUsdMicros: res.costUsdMicros,
+            goldenRegressed: res.goldenRegressed,
+            harnessErrors: res.harnessErrors
+          }
+        })
 
-      return {
-        gate: evaluateRsiConfirmGate({
-          direction: rec.spec.benchmark.direction,
-          taskBaseBps,
-          taskCandBps,
-          goldenRegressed: confirmGoldenRegressed,
-          harnessErrors: confirmHarnessErrors,
-          efficiencyGainBps: applied.efficiencyGainBps,
-          bootstrapIterations: 10_000
+      return yield* Effect.ensuring(
+        Effect.gen(function* () {
+          const taskBaseBps: Array<number> = []
+          const taskCandBps: Array<number> = []
+          let confirmSpentMicros = 0
+          let confirmGoldenRegressed = false
+          let confirmHarnessErrors = 0
+
+          for (let i = 0; i < confirmCases.length; i += 1) {
+            const cc = confirmCases[i]!
+            let caseBaseSum = 0
+            let caseCandSum = 0
+            for (let t = 0; t < trialsPerCase; t += 1) {
+              const abFirst = (i + t) % 2 === 0
+              if (abFirst) {
+                const resA = yield* runIsolatedConfirmArm("champion", [cc.caseId], t)
+                const resB = yield* runIsolatedConfirmArm("candidate", [cc.caseId], t)
+                caseBaseSum += resA.scoreBps
+                caseCandSum += resB.scoreBps
+                confirmSpentMicros +=
+                  (resA.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS) +
+                  (resB.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS)
+                if (resB.goldenRegressed) confirmGoldenRegressed = true
+                confirmHarnessErrors += resB.harnessErrors
+              } else {
+                const resB = yield* runIsolatedConfirmArm("candidate", [cc.caseId], t)
+                const resA = yield* runIsolatedConfirmArm("champion", [cc.caseId], t)
+                caseBaseSum += resA.scoreBps
+                caseCandSum += resB.scoreBps
+                confirmSpentMicros +=
+                  (resA.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS) +
+                  (resB.costUsdMicros ?? DEFAULT_PROBE_COST_USD_MICROS)
+                if (resB.goldenRegressed) confirmGoldenRegressed = true
+                confirmHarnessErrors += resB.harnessErrors
+              }
+            }
+            taskBaseBps.push(Math.round(caseBaseSum / trialsPerCase))
+            taskCandBps.push(Math.round(caseCandSum / trialsPerCase))
+          }
+
+          return {
+            gate: evaluateRsiConfirmGate({
+              direction: rec.spec.benchmark.direction,
+              taskBaseBps,
+              taskCandBps,
+              goldenRegressed: confirmGoldenRegressed,
+              harnessErrors: confirmHarnessErrors,
+              efficiencyGainBps: applied.efficiencyGainBps,
+              bootstrapIterations: 10_000
+            }),
+            confirmSplitSha256,
+            taskBaseBps,
+            taskCandBps,
+            confirmSpentMicros,
+            confirmGoldenRegressed,
+            confirmHarnessErrors,
+            confirmJudgeIsolated: judgeSandboxDir !== undefined
+          }
         }),
-        confirmSplitSha256,
-        taskBaseBps,
-        taskCandBps,
-        confirmSpentMicros,
-        confirmGoldenRegressed,
-        confirmHarnessErrors
-      }
+        judgeSandboxDir !== undefined
+          ? fs.remove(judgeSandboxDir, { recursive: true, force: true }).pipe(Effect.ignore)
+          : Effect.void
+      )
     })
 
     const rung3Res = yield* callAction(
@@ -1257,7 +1658,7 @@ export const executeShiftStages4And5Effect = (
             )
           : undefined
 
-      yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.candidateSnapshot).pipe(
+      yield* restoreWorkspaceSnapshot(fs, pathSvc, effectiveCandidateSnapshot).pipe(
         Effect.mapError(
           (e) => new ActionInvokeError({ status: 500, code: e.code, message: e.message })
         )
@@ -1293,10 +1694,12 @@ export const executeShiftStages4And5Effect = (
       if (ctx.llmPrincipalEngine?.enabled) {
         const diffLines: Array<string> = []
         const champEntries = applied.championSnapshot?.entries ?? []
-        const candEntries = applied.candidateSnapshot?.entries ?? []
+        const candEntries = (effectiveCandidateSnapshot?.entries ?? []).filter((e) =>
+          effectiveTouchedPaths.includes(e.relPath)
+        )
         for (let idx = 0; idx < candEntries.length; idx += 1) {
           const ce = candEntries[idx]!
-          const pe = champEntries[idx]
+          const pe = champEntries.find((x) => x.relPath === ce.relPath)
           diffLines.push(
             `--- a/${ce.relPath}\n+++ b/${ce.relPath}\n-${(pe?.content ?? "").slice(0, 1_500)}\n+${ce.content.slice(0, 1_500)}`
           )
@@ -1308,7 +1711,7 @@ export const executeShiftStages4And5Effect = (
             lever: applied.lever,
             hypothesisSummary: applied.hypothesisSummary,
             authorModel: applied.authorModel ?? "openagents/pq4a",
-            touchedPaths: applied.touchedPaths,
+            touchedPaths: effectiveTouchedPaths,
             unifiedDiffSummary: diffLines.join("\n\n"),
             forbiddenPathGlobs: rec.spec.benchmark.forbiddenPathGlobs,
             workspaceDir,
@@ -1339,10 +1742,12 @@ export const executeShiftStages4And5Effect = (
         {
           loop_id: rec.spec.loopId,
           claim_id: claimId,
-          authority_mutants_survived: applied.authorityMutantsSurvived,
-          compiled_artifact_id: compiledArtifact.compileArtifactSha256,
+          authority_mutants_survived: observedMutantsSurvived,
+          touched_memory: touchesMemorySurface,
+          retrieval_beats_simple_search: retrievalBeatsSimpleSearch,
+          compiled_artifact_id: effectiveCompiledArtifact.compileArtifactSha256,
           covers_full_artifact: true,
-          dataset_rev: compiledArtifact.casesSha256,
+          dataset_rev: effectiveCompiledArtifact.casesSha256,
           train_split_sha256: devSplitSha256,
           holdout_split_sha256: confirmEvaluation.confirmSplitSha256,
           optimizer_kind: resolveHonestOptimizerForLever(applied.lever, applied.optimizerId),
@@ -1409,11 +1814,14 @@ export const executeShiftStages4And5Effect = (
           debitedUsdMicros: shiftDebitedMicros,
           debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
           tokenUsage: currentTokenUsage(),
-          compiledArtifact,
+          compiledArtifact: effectiveCompiledArtifact,
           reanchorFit: applied.reanchorFit,
           surgeryJobSpec: applied.surgeryJobSpec,
           surgeryForgeReceipt: settledSurgeryReceipt,
           ...(warmLoraBackendIds !== undefined ? { warmLoraBackendIds } : {}),
+          ablationPrunedPaths,
+          effectiveTouchedPaths,
+          confirmJudgeIsolated: confirmEvaluation.confirmJudgeIsolated,
           refineryDelivery,
           promotionReceipt: receipt,
           chatEventAppended: chatSent,
