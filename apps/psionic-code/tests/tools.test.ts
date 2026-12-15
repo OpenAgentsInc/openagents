@@ -86,9 +86,20 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
       expect(grepRes.ok).toBe(true)
       expect(grepRes.content).toContain("src/hello.ts:1:export const magic = 42")
 
-      const envRes = await Effect.runPromise(tools.get("env_info")!.executeRaw("{}", ctx))
+      const envRes = await Effect.runPromise(
+        tools.get("env_info")!.executeRaw("{}", {
+          ...ctx,
+          model: "local/pq4a",
+          modelLabel: "PQ4A — Psionic Qwen 4 Abliterated (Local Metal · v24_L11_24)",
+          provider: "psionic-pq4a",
+          mode: "local",
+          endpointBaseUrl: "http://127.0.0.1:8093/v1"
+        })
+      )
       expect(envRes.ok).toBe(true)
       expect(envRes.content).toContain(tmpDir)
+      expect(envRes.content).toContain("local/pq4a")
+      expect(envRes.content).toContain("psionic-pq4a")
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }

@@ -18,6 +18,11 @@ export interface ToolExecutionContext {
   readonly cwd: string
   readonly sessionId: string
   readonly agentId: string
+  readonly model?: string | undefined
+  readonly modelLabel?: string | undefined
+  readonly provider?: string | undefined
+  readonly mode?: string | undefined
+  readonly endpointBaseUrl?: string | undefined
 }
 
 export interface ToolContract<

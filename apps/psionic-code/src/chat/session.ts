@@ -137,8 +137,28 @@ export class ChatSession {
     this.transcript = transcript
   }
 
+  private getActiveModelLabel(): string | undefined {
+    const hit = this.catalog.find(
+      (opt) => opt.id === this.endpoint.model && opt.baseUrl === this.endpoint.baseUrl
+    )
+    if (hit) return hit.label
+    if (this.endpoint.provider === "psionic-pq4a" || this.endpoint.model === "local/pq4a") {
+      return "PQ4A — Psionic Qwen 4 Abliterated (35B-A3B MoE + v24_L11_24 surgical LoRA on local Apple Silicon Metal)"
+    }
+    return undefined
+  }
+
   private getSystemPrompt(): string {
-    return this.explicitSystemPrompt ?? buildDefaultSystemPrompt(this.cwd, this.endpoint)
+    return (
+      this.explicitSystemPrompt ??
+      buildDefaultSystemPrompt(this.cwd, {
+        model: this.endpoint.model,
+        provider: this.endpoint.provider,
+        label: this.getActiveModelLabel(),
+        mode: this.mode,
+        baseUrl: this.endpoint.baseUrl
+      })
+    )
   }
 
   getTranscriptPath(): string | undefined {
@@ -457,8 +477,13 @@ export class ChatSession {
     const toolMap = new Map(this.tools.map((t) => [t.name, t]))
     const toolContext: ToolExecutionContext = {
       cwd: this.cwd,
-      sessionId: "psionic-session",
-      agentId: "psionic-main"
+      sessionId: this.transcript?.sessionId ?? "psionic-session",
+      agentId: "psionic-main",
+      model: this.endpoint.model,
+      modelLabel: this.getActiveModelLabel(),
+      provider: this.endpoint.provider,
+      mode: this.mode,
+      endpointBaseUrl: this.endpoint.baseUrl
     }
 
     return this.streamMultiStepTurn(userPrompt, wireTools, toolMap, toolContext, options)

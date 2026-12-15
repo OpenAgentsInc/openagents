@@ -558,7 +558,7 @@ const gitStatusTool = makeRegisteredTool({
 const envInfoTool = makeRegisteredTool({
   name: "env_info",
   description:
-    "Return read-only environment details: current working directory, OS/architecture, runtime versions, and git HEAD/branch (never exposes secrets).",
+    "Return read-only runtime & environment details: active model/provider/mode, current working directory, OS/architecture, runtime versions, and git HEAD/branch (never exposes secrets).",
   parameters: {
     type: "object",
     properties: {},
@@ -588,17 +588,28 @@ const envInfoTool = makeRegisteredTool({
 
     const runtime =
       "Bun" in globalThis ? `Bun ${process.versions["bun"] ?? ""}` : `Node ${process.versions.node}`
-    const info = [
+    const modelLine = ctx.model
+      ? `${ctx.model}${ctx.modelLabel && ctx.modelLabel !== ctx.model ? ` — ${ctx.modelLabel}` : ""}`
+      : undefined
+    const lines: Array<string> = []
+    if (modelLine) lines.push(`model:     ${modelLine}`)
+    if (ctx.provider) {
+      lines.push(`provider:  ${ctx.provider}${ctx.mode ? ` (mode: ${ctx.mode})` : ""}`)
+    }
+    if (ctx.endpointBaseUrl) lines.push(`endpoint:  ${ctx.endpointBaseUrl}`)
+    lines.push(
       `cwd:       ${ctx.cwd}`,
       `platform:  ${process.platform} (${os.release()}) · ${process.arch}`,
       `cpus:      ${os.cpus().length}`,
       `runtime:   ${runtime.trim()}`,
       `git:       ${gitBranch}${gitHead ? ` @ ${gitHead}` : ""}`
-    ].join("\n")
+    )
 
     return {
-      content: info,
-      preview: `${process.platform}/${process.arch}`,
+      content: lines.join("\n"),
+      preview: ctx.model
+        ? `${ctx.model} · ${process.platform}/${process.arch}`
+        : `${process.platform}/${process.arch}`,
       ok: true
     }
   }

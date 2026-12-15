@@ -29,6 +29,7 @@ import {
   probePsionicServerProps,
   type InstalledLocalPsionicModel
 } from "./localPsionic.ts"
+import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import { readStoredPreferences } from "./preferences.ts"
 import type { ToolWireDefinition } from "../tools/readOnlyTools.ts"
 
@@ -36,20 +37,41 @@ export const PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY =
   "__PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY__" as const
 
 export const DEFAULT_SYSTEM_PROMPT = [
-  "You are Psionic Code, a fast, concise, systems-minded terminal coding assistant.",
+  "You are Psionic Code, a fast, concise, systems-minded terminal coding assistant built by OpenAgents.",
   "You have read-only workspace tools (`read_file`, `list_dir`, `glob_files`, `grep_search`, `git_status`, `env_info`).",
   "Use these tools to inspect the workspace, files, git status, and environment directly instead of guessing.",
-  "Never claim you lack access to read-only tools when tool definitions are provided.",
+  "When asked who you are or which model/backend you are running on, state the exact Active model, provider, and mode listed in the runtime context below (or call `env_info`).",
+  "Never claim you lack access to read-only tools or cannot identify your active model when those facts are provided below.",
   "Give direct, accurate engineering answers with clean markdown and code blocks.",
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
 ].join("\n")
 
+export interface RuntimeIdentityContext {
+  readonly model: string
+  readonly provider: string
+  readonly label?: string | undefined
+  readonly mode?: ExecutionMode | undefined
+  readonly baseUrl?: string | undefined
+}
+
 export function buildDefaultSystemPrompt(
   cwd: string = process.cwd(),
-  endpoint?: Pick<ChatEndpoint, "model" | "provider">
+  identity?: RuntimeIdentityContext
 ): string {
-  const modelLine = endpoint ? `\nActive model: ${endpoint.model} (${endpoint.provider})` : ""
-  return `${DEFAULT_SYSTEM_PROMPT}\nWorkspace root: ${cwd}${modelLine}`
+  const lines = [
+    DEFAULT_SYSTEM_PROMPT,
+    `Application: ${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}`,
+    `Workspace root: ${cwd}`
+  ]
+  if (identity) {
+    const labelSuffix =
+      identity.label && identity.label !== identity.model ? ` — ${identity.label}` : ""
+    lines.push(`Active model: ${identity.model}${labelSuffix}`)
+    lines.push(
+      `Provider: ${identity.provider}${identity.mode ? ` (mode: ${identity.mode})` : ""}${identity.baseUrl ? ` · ${identity.baseUrl}` : ""}`
+    )
+  }
+  return lines.join("\n")
 }
 
 export const ChatToolCall = Schema.Struct({
