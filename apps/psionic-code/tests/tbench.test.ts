@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest"
 import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
 import {
   ChatSession,
   PsionicTBenchController,
   computeAutocompleteItems,
   createDefaultWorkspaceTools,
   formatFooterLeft,
+  isLikelyReadOnlyContainerBash,
   parseTBenchSlashCommand,
   wrapWorkspaceToolsForContainer,
-  type ChatEndpoint
+  type ChatEndpoint,
+  type ChatTurnEvent
 } from "../src/index.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 
@@ -142,5 +145,113 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
     expect(envOut.ok).toBe(true)
     expect(envOut.content).toContain("oa-tbench-test-fake")
     expect(envOut.content).toContain("fix-git")
+  })
+
+  it("classifies read-only vs mutating container bash commands accurately", () => {
+    expect(isLikelyReadOnlyContainerBash("ls -la /app && find /app -type f 2>/dev/null")).toBe(true)
+    expect(isLikelyReadOnlyContainerBash("git status && git log --oneline -n 5 2>&1")).toBe(true)
+    expect(isLikelyReadOnlyContainerBash("python3 -c 'import bs4; print(bs4.__version__)'")).toBe(true)
+    expect(
+      isLikelyReadOnlyContainerBash('python3 -c "if 2 > 1 and 3 >= 2: print(\'ok\')"')
+    ).toBe(true)
+    expect(
+      isLikelyReadOnlyContainerBash("python3 - <<'EOF'\nfor x in [1, 2]:\n  if x > 0: print(x)\nEOF")
+    ).toBe(true)
+    expect(isLikelyReadOnlyContainerBash("echo hello > /app/out.txt")).toBe(false)
+    expect(isLikelyReadOnlyContainerBash("cat << 'EOF' > /app/filter.py\nprint(1)\nEOF")).toBe(false)
+    expect(isLikelyReadOnlyContainerBash("rm -rf /app/tmp")).toBe(false)
+    expect(isLikelyReadOnlyContainerBash("pip install lxml")).toBe(false)
+    expect(
+      isLikelyReadOnlyContainerBash("python3 -c \"open('/app/a.py', 'w').write('x')\"")
+    ).toBe(false)
+  })
+
+  it("auto-retries truncated empty SSE streams and continues zero-write container prose plans", async () => {
+    const encoder = new TextEncoder()
+    const sse = (lines: ReadonlyArray<string>): Response =>
+      new Response(
+        new ReadableStream({
+          start(controller) {
+            for (const line of lines) {
+              controller.enqueue(encoder.encode(`${line}\n\n`))
+            }
+            controller.close()
+          }
+        }),
+        { status: 200, headers: { "content-type": "text/event-stream" } }
+      )
+
+    const session = new ChatSession(
+      {
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        model: "google/gemini-4-neon",
+        apiKey: "tok"
+      },
+      undefined,
+      [],
+      "cloud",
+      undefined,
+      createDefaultWorkspaceTools(),
+      "/tmp",
+      undefined,
+      { reasoningEffort: "medium" }
+    )
+    session.bindContainer({
+      containerName: "oa-tbench-test-retry",
+      dockerBin: "docker",
+      dockerHost: null,
+      containerWorkdir: "/app",
+      hostMirrorDir: "/tmp/oa-tbench-retry-mirror",
+      launcherDir: "/tmp/oa-tbench-retry-launcher",
+      taskSlug: "session-window-debug"
+    })
+
+    let callCount = 0
+    const seenEfforts: Array<unknown> = []
+    const mockFetch: typeof fetch = async (_input, init) => {
+      callCount += 1
+      if (typeof init?.body === "string") {
+        const parsed = JSON.parse(init.body) as Record<string, unknown>
+        seenEfforts.push(parsed["reasoning_effort"])
+      }
+      if (callCount === 1) {
+        // Call 1: unexpected SSE EOF mid-reasoning (no [DONE], no finish_reason, empty text)
+        return sse(['data: {"choices":[{"delta":{"reasoning_content":"Thinking..."}}]}'])
+      }
+      if (callCount === 2) {
+        // Call 2: prose-only plan with 0 writes -> triggers zero-write continuation nudge
+        return sse([
+          'data: {"choices":[{"delta":{"content":"Let me design the fix first."},"finish_reason":"stop"}]}',
+          "data: [DONE]"
+        ])
+      }
+      // Call 3: completes cleanly after nudges
+      return sse([
+        'data: {"choices":[{"delta":{"content":"Implemented and verified."},"finish_reason":"stop"}]}',
+        "data: [DONE]"
+      ])
+    }
+
+    const events: Array<ChatTurnEvent> = []
+    await Effect.runPromise(
+      session.streamTurn("Fix the bug", { fetchImpl: mockFetch }).pipe(
+        Stream.runForEach((ev) =>
+          Effect.sync(() => {
+            events.push(ev)
+          })
+        )
+      )
+    )
+
+    expect(callCount).toBe(4) // 1 truncated retry + 2 zero-write continuations + final answer
+    expect(seenEfforts[0]).toBe("medium")
+    expect(seenEfforts[1]).toBe("low") // stepped down after truncated SSE retry
+    const doneEvent = events.find((e) => e._tag === "Done")
+    expect(doneEvent?._tag).toBe("Done")
+    if (doneEvent && doneEvent._tag === "Done") {
+      expect(doneEvent.text).toContain("Implemented and verified.")
+    }
   })
 })

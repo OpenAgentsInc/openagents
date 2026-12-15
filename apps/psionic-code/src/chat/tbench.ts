@@ -35,6 +35,7 @@ import type {
   TBenchVerificationResult
 } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import { execInContainer } from "../tools/containerTools.ts"
 
 export { parseTBenchSlashCommand, type ParsedTBenchSlashCommand, type ComposerTBenchTaskOption }
 
@@ -42,9 +43,77 @@ function formatDurationSec(ms: number): string {
   return `${(Math.max(0, ms) / 1000).toFixed(1)}s`
 }
 
+const STEP_ZERO_BRIEFING_SCRIPT = [
+  'wd="$1"',
+  'cd "$wd" 2>/dev/null || exit 0',
+  'echo "=== RUNTIMES ==="',
+  'for cmd in python3 node npm cargo rustc g++ gcc pytest; do',
+  '  if command -v "$cmd" >/dev/null 2>&1; then',
+  '    ver=$("$cmd" --version 2>&1 | head -n 1)',
+  '    echo "$cmd: $ver"',
+  '  fi',
+  'done',
+  'echo "=== FILES ==="',
+  'files=$(find . -maxdepth 3 \\( -name .git -o -name node_modules -o -name __pycache__ -o -name .venv -o -name target \\) -prune -o -type f -print 2>/dev/null | sed "s|^\\./||" | sort)',
+  'total_files=$(printf "%s\\n" "$files" | sed "/^$/d" | wc -l | tr -d " ")',
+  'echo "count=$total_files"',
+  'printf "%s\\n" "$files" | head -n 60 | while IFS= read -r f; do',
+  '  [ -n "$f" ] || continue',
+  '  sz=$(wc -c < "$f" 2>/dev/null | tr -d " ")',
+  '  ln=$(wc -l < "$f" 2>/dev/null | tr -d " ")',
+  '  echo "  $f (${ln}L, ${sz}B)"',
+  'done',
+  'if [ "$total_files" -gt 0 ] && [ "$total_files" -le 12 ]; then',
+  '  total_bytes=0',
+  '  total_lines=0',
+  '  all_text=1',
+  '  for f in $files; do',
+  '    case "$f" in *.png|*.jpg|*.jpeg|*.gif|*.pdf|*.zip|*.tar*|*.gz|*.bin|*.so|*.o|*.pyc|*.xlsx|*.FCStd|*.db|*.sqlite*) all_text=0 ;; esac',
+  '    sz=$(wc -c < "$f" 2>/dev/null | tr -d " ")',
+  '    ln=$(wc -l < "$f" 2>/dev/null | tr -d " ")',
+  '    total_bytes=$((total_bytes + sz))',
+  '    total_lines=$((total_lines + ln))',
+  '  done',
+  '  if [ "$all_text" -eq 1 ] && [ "$total_bytes" -le 24000 ] && [ "$total_lines" -le 450 ]; then',
+  '    echo "=== INLINE_SOURCE ==="',
+  '    for f in $files; do',
+  '      echo "--- FILE: $wd/$f ---"',
+  '      nl -ba "$f" 2>/dev/null || cat "$f"',
+  '    done',
+  '  fi',
+  'fi'
+].join("\n")
+
+export async function collectStepZeroContainerBriefing(
+  binding: SessionContainerBinding
+): Promise<string | undefined> {
+  try {
+    const res = await execInContainer({
+      binding,
+      args: [
+        "exec",
+        binding.containerName,
+        "/bin/sh",
+        "-c",
+        STEP_ZERO_BRIEFING_SCRIPT,
+        "sh",
+        binding.containerWorkdir
+      ],
+      timeoutMs: 5_000
+    })
+    if (res.exitCode !== 0 || res.timedOut) return undefined
+    const text = res.stdout.toString("utf8").trim()
+    if (!text) return undefined
+    return text.length > 26_000 ? `${text.slice(0, 26_000)}\n... [briefing truncated]` : text
+  } catch {
+    return undefined
+  }
+}
+
 export function buildPsionicTBenchPrompt(
   session: TBenchActiveContainerSession,
-  extraPrompt?: string
+  extraPrompt?: string,
+  stepZeroBriefing?: string
 ): string {
   const blocks = [
     "[Terminal-Bench Practice Environment]",
@@ -52,11 +121,14 @@ export function buildPsionicTBenchPrompt(
     `- Container: \`${session.containerName}\` (\`${session.imageTag}\`)`,
     `- Working directory inside container: \`${session.containerWorkdir}\``,
     "- All workspace tools (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep`) execute directly inside this Linux container.",
-    "- Complete the task end-to-end inside the container and verify your work thoroughly before finishing.",
+    "- Official verifier tests are NOT mounted in this container (do not search `/` for tests). Write a reusable self-test script under `/tmp` to verify all requirements and edge cases, keep `/app` clean of stray temp files, and move promptly from reading to writing/editing target files.",
     "",
     "Task Instruction:",
     session.task.instruction
   ]
+  if (stepZeroBriefing && stepZeroBriefing.trim().length > 0) {
+    blocks.push("", "[Step-0 Container Snapshot]", "```", stepZeroBriefing.trim(), "```")
+  }
   if (extraPrompt && extraPrompt.trim().length > 0) {
     blocks.push("", "Additional Operator Guidance:", extraPrompt.trim())
   }
@@ -536,7 +608,7 @@ export class PsionicTBenchController {
         progress
       })
       this.activeSession = containerSession
-      this.onBindContainer({
+      const binding: SessionContainerBinding = {
         containerName: containerSession.containerName,
         dockerBin: runtime.dockerBin,
         dockerHost: runtime.dockerHost,
@@ -544,7 +616,8 @@ export class PsionicTBenchController {
         hostMirrorDir: containerSession.hostMirrorDir,
         launcherDir: containerSession.launcherDir,
         taskSlug: task.slug
-      })
+      }
+      this.onBindContainer(binding)
 
       const shouldOnlyLoad =
         parsed.subcommand === "load" ||
@@ -574,6 +647,8 @@ export class PsionicTBenchController {
         }
       }
 
+      const stepZeroBriefing = await collectStepZeroContainerBriefing(binding)
+
       return {
         kind: "run-turn",
         ok: true,
@@ -584,7 +659,7 @@ export class PsionicTBenchController {
           `### Terminal-Bench Practice: \`${task.name}\` (${task.suiteLabel} · ${task.category} · ${task.difficulty})`,
           `- **Container:** \`${containerSession.containerName}\` (\`${containerSession.imageTag}\`) mounted at \`${containerSession.containerWorkdir}\``
         ].join("\n"),
-        agentPrompt: buildPsionicTBenchPrompt(containerSession, parsed.extraPrompt),
+        agentPrompt: buildPsionicTBenchPrompt(containerSession, parsed.extraPrompt, stepZeroBriefing),
         shouldAutoVerify: !parsed.noVerify && task.hasVerifyScript
       }
     } catch (error) {

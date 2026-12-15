@@ -26,8 +26,8 @@ import type {
 } from "./workspaceTools.ts"
 
 const MAX_OUTPUT_CHARS = 18_000
-const DEFAULT_BASH_TIMEOUT_MS = 30_000
-const MAX_BASH_TIMEOUT_MS = 180_000
+const DEFAULT_BASH_TIMEOUT_MS = 90_000
+const MAX_BASH_TIMEOUT_MS = 300_000
 
 const JsonObjectSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
@@ -51,8 +51,42 @@ function pickNum(rec: Record<string, unknown>, key: string): number | undefined 
 
 function truncateOutput(text: string, maxChars: number = MAX_OUTPUT_CHARS): string {
   if (text.length <= maxChars) return text
-  const omitted = text.length - maxChars
-  return `${text.slice(0, maxChars)}\n... [${omitted} chars truncated]`
+  const headChars = Math.floor(maxChars * 0.65)
+  const tailChars = Math.max(0, maxChars - headChars)
+  const omitted = text.length - headChars - tailChars
+  return `${text.slice(0, headChars)}\n... [${omitted} chars truncated] ...\n${text.slice(text.length - tailChars)}`
+}
+
+const SHELL_MUTATION_RE =
+  /(?:^|[\s;|&(])(?:rm|mv|cp|mkdir|rmdir|touch|chmod|chown|chgrp|ln|tee|install|patch|dd|truncate|shred|tar|unzip|zip|gzip|gunzip|sed\s+-i|perl\s+-i|apt|apt-get|dpkg|pip\s+install|pip3\s+install|uv\s+(?:pip|sync|add)|npm\s+(?:install|i|ci|run\s+build)|pnpm\s+(?:install|add|build)|cargo\s+(?:build|install|add)|make\b|cmake\b|gcc\b|g\+\+|clang|rustc\b|git\s+(?:add|commit|checkout|reset|revert|merge|rebase|apply|stash|clean|rm|mv|init|clone|pull|push))\b/i
+
+const PYTHON_WRITE_TOKEN_RE =
+  /(?:open\s*\([^)]*['"][wax+]|write_text\s*\(|write_bytes\s*\(|to_csv\s*\(|to_json\s*\(|to_excel\s*\(|shutil\.(?:copy|move|rmtree)|os\.(?:remove|unlink|rename|replace|makedirs|mkdir)|\.save\s*\(|sqlite3\.connect)/i
+
+/**
+ * Classifies container `bash` commands that strictly inspect state without mutating
+ * workspace files, so read-only probes do not wipe read deduplication or falsely
+ * count as file edits during Terminal-Bench sessions.
+ */
+export function isLikelyReadOnlyContainerBash(command: string): boolean {
+  const trimmed = command.trim()
+  if (trimmed.length === 0) return true
+  // For heredocs (`<< 'EOF' ...`), only inspect the shell command header line(s) for
+  // file redirections and shell mutators; inspect the full body for Python write calls.
+  const heredocMatch = trimmed.match(/^([^\n]*?)<<-?\s*['"]?([A-Za-z0-9_]+)['"]?([^\n]*)\n([\s\S]*)$/)
+  const shellHeader = heredocMatch ? `${heredocMatch[1] ?? ""} ${heredocMatch[3] ?? ""}` : trimmed
+  // Strip quoted strings (e.g., `python3 -c "if a > b: print(a)"`) and harmless stderr redirections
+  // before testing for shell output redirections (`>` / `>>`).
+  const withoutQuotesAndStdRedir = shellHeader
+    .replace(/'[^']*'/g, "''")
+    .replace(/"(?:\\.|[^"\\])*"/g, '""')
+    .replace(/\b2>\s*\/dev\/null\b/g, "")
+    .replace(/\b2>&1\b/g, "")
+    .replace(/\b1>&2\b/g, "")
+  if (/(?:^|[^-])>>?/.test(withoutQuotesAndStdRedir)) return false
+  if (SHELL_MUTATION_RE.test(withoutQuotesAndStdRedir)) return false
+  if (/\bpython3?\b/.test(withoutQuotesAndStdRedir) && PYTHON_WRITE_TOKEN_RE.test(trimmed)) return false
+  return true
 }
 
 export type DockerExecResult = ContainerDockerExecResult
@@ -463,6 +497,14 @@ async function runContainerBash(
     binding,
     args: [
       "exec",
+      "-e",
+      "DEBIAN_FRONTEND=noninteractive",
+      "-e",
+      "CI=1",
+      "-e",
+      "GIT_TERMINAL_PROMPT=0",
+      "-e",
+      "TERM=dumb",
       "-w",
       containerCwd,
       binding.containerName,
@@ -487,7 +529,7 @@ async function runContainerBash(
     : `[container ${binding.containerName} @ ${containerCwd}] exit ${res.exitCode}`
   return {
     ok: !res.timedOut && res.exitCode === 0,
-    mutated: true,
+    mutated: !isLikelyReadOnlyContainerBash(command),
     preview,
     content: truncateOutput(combined.length > 0 ? `${header}\n${combined}` : header)
   }

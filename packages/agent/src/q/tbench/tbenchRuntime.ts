@@ -812,16 +812,40 @@ export const ensureTBenchTaskImage = async (options: {
   const buildLabel = `[tbench 3/5] docker build -t ${builtTag} environment/`
   progress?.onStatus?.(`Building task container ${builtTag}…`, `${task.suiteLabel} · ${task.category}`)
   progress?.onStepStart?.(stepId, buildLabel)
-  const buildRes = await runStreamingCommand({
-    bin: runtime.dockerBin,
-    args: ["build", "-t", builtTag, envDir],
-    env: buildDockerEnv(runtime.dockerHost),
-    timeoutMs: task.buildTimeoutSec * 1000,
-    onLine: (line) => {
-      progress?.onStepOutput?.(stepId, line)
-      progress?.onStatus?.(`Building ${task.slug} container…`, line.slice(0, 110))
-    }
-  })
+  const dockerEnv = buildDockerEnv(runtime.dockerHost)
+  const runTaskBuild = () =>
+    runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: ["build", "-t", builtTag, envDir],
+      env: dockerEnv,
+      timeoutMs: task.buildTimeoutSec * 1000,
+      onLine: (line) => {
+        progress?.onStepOutput?.(stepId, line)
+        progress?.onStatus?.(`Building ${task.slug} container…`, line.slice(0, 110))
+      }
+    })
+  let buildRes = await runTaskBuild()
+  if (
+    buildRes.exitCode !== 0 &&
+    /no space left on device|ENOSPC|invalid signature|Could not create temporary file/i.test(
+      buildRes.combined
+    )
+  ) {
+    progress?.onStatus?.("Reclaiming Docker build cache after disk exhaustion…", task.slug)
+    await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: ["builder", "prune", "-f"],
+      env: dockerEnv,
+      timeoutMs: 30_000
+    })
+    await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: ["image", "prune", "-f"],
+      env: dockerEnv,
+      timeoutMs: 30_000
+    })
+    buildRes = await runTaskBuild()
+  }
   progress?.onStepFinish?.(stepId, {
     commandLabel: buildLabel,
     exitCode: buildRes.exitCode,
@@ -1208,16 +1232,39 @@ export const verifyTBenchContainerSession = async (
         const cachedVer = await imageExistsLocally(runtime, resolvedVerImage)
         if (!cachedVer) {
           progress?.onStatus?.(`Building verifier sandbox image (${task.slug})…`, "tests/Dockerfile")
-          const buildVer = await runStreamingCommand({
-            bin: runtime.dockerBin,
-            args: ["build", "-t", resolvedVerImage, testsDir],
-            env,
-            timeoutMs: task.buildTimeoutSec * 1000,
-            onLine: (line) => {
-              progress?.onStepOutput?.(stepId, `[verifier-build] ${line}`)
-              progress?.onStatus?.(`Building verifier image (${task.slug})…`, line.slice(0, 100))
-            }
-          })
+          const runVerifierBuild = () =>
+            runStreamingCommand({
+              bin: runtime.dockerBin,
+              args: ["build", "-t", resolvedVerImage, testsDir],
+              env,
+              timeoutMs: task.buildTimeoutSec * 1000,
+              onLine: (line) => {
+                progress?.onStepOutput?.(stepId, `[verifier-build] ${line}`)
+                progress?.onStatus?.(`Building verifier image (${task.slug})…`, line.slice(0, 100))
+              }
+            })
+          let buildVer = await runVerifierBuild()
+          if (
+            buildVer.exitCode !== 0 &&
+            /no space left on device|ENOSPC|invalid signature|Could not create temporary file/i.test(
+              buildVer.combined
+            )
+          ) {
+            progress?.onStatus?.("Reclaiming Docker build cache for verifier image…", task.slug)
+            await runStreamingCommand({
+              bin: runtime.dockerBin,
+              args: ["builder", "prune", "-f"],
+              env,
+              timeoutMs: 30_000
+            })
+            await runStreamingCommand({
+              bin: runtime.dockerBin,
+              args: ["image", "prune", "-f"],
+              env,
+              timeoutMs: 30_000
+            })
+            buildVer = await runVerifierBuild()
+          }
           if (buildVer.exitCode !== 0) {
             throw new Error(
               `Failed to build separate verifier image for ${task.slug}: ${buildVer.combined.trim().slice(-800)}`

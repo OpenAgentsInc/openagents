@@ -692,7 +692,8 @@ export class ChatSession {
           "[Active Terminal-Bench Container]",
           `- Container: ${this.containerBinding.containerName}${this.containerBinding.taskSlug ? ` (task: ${this.containerBinding.taskSlug})` : ""}`,
           `- Workdir: ${this.containerBinding.containerWorkdir}`,
-          "- All workspace tools (`bash`, `read`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container."
+          "- All workspace tools (`bash`, `read`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container.",
+          "- The official verifier tests are NOT mounted inside this container — do not search `/` for hidden test files. Move promptly from inspection to writing/editing target files, and verify with a reusable self-test script under `/tmp` (leave `/app` clean of temporary files)."
         ].join("\n")
       )
     }
@@ -2253,10 +2254,15 @@ export class ChatSession {
       persistentActive: this.persistentMode,
       depth: this.depth
     })
-    const filterReadOnly = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> =>
-      this.permissionMode === "plan" ? list.filter((t) => t.readOnly) : list
-    const visibleTools = filterReadOnly(partition.alwaysVisible)
-    const dynamicToolCandidates = filterReadOnly(partition.dynamicCandidates)
+    const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
+      let filtered = this.permissionMode === "plan" ? list.filter((t) => t.readOnly) : list
+      if (this.containerBinding !== null) {
+        filtered = filtered.filter((t) => t.name !== "web_fetch")
+      }
+      return filtered
+    }
+    const visibleTools = filterForSession(partition.alwaysVisible)
+    const dynamicToolCandidates = filterForSession(partition.dynamicCandidates)
     const wireTools = toWireToolDefinitions(visibleTools)
     const toolMap = new Map(allActive.map((t) => [t.name, t]))
     const toolContext: ToolExecutionContext = {
@@ -2325,6 +2331,19 @@ export class ChatSession {
     let limitNoticeSent = false
     let activeTurnEndpoint = this.endpoint
     let routedEffortOverride: ReasoningEffortProfile | undefined
+    let truncatedRetries = 0
+    let zeroWriteContinuations = 0
+    let containerFileWrites = 0
+    let consecutiveReadOnlyRounds = 0
+    let retryEffortOverride: ReasoningEffortProfile | undefined
+
+    const stepDownEffort = (
+      current: ReasoningEffortProfile | undefined
+    ): ReasoningEffortProfile => {
+      if (current === "xhigh") return "high"
+      if (current === "high") return "medium"
+      return "low"
+    }
 
     const runRound = (
       round: number,
@@ -2339,6 +2358,8 @@ export class ChatSession {
             readonly thoughtSignatureModelId?: string | undefined
             readonly usage?: ChatUsage | undefined
             readonly metrics?: ChatTurnMetrics | undefined
+            readonly finishReason?: string | undefined
+            readonly truncated?: boolean | undefined
           }
         | undefined
 
@@ -2352,25 +2373,30 @@ export class ChatSession {
         Match.when("normal", () => undefined),
         Match.exhaustive
       )
-      // Round-aware IR6 in-place effort for local PQ4A/Qwen4; for cloud models (Neon, Carbon,
-      // etc.), honor explicit effort levels verbatim and leave `auto` to the cloud gateway default.
+      // Round-aware IR6 in-place effort for local PQ4A/Qwen4; inside Terminal-Bench containers keep
+      // `auto` at fast `"low"` on read/normal rounds so PQ4A doesn't burn 20s thinking per read,
+      // escalating to `"medium"`/`"high"` only on errors. For cloud models, honor explicit effort
+      // unless stepping down after a truncated SSE timeout retry.
       const isLocalQwen4 = isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
-      const effectiveEffort: ReasoningEffortProfile | undefined = isLocalQwen4
-        ? resolveRoundReasoningEffort({
-            baseEffort:
-              this.reasoningEffort === "auto" && routedEffortOverride !== undefined
-                ? routedEffortOverride
-                : this.reasoningEffort,
-            round,
-            synthesisMode,
-            consecutiveToolErrors,
-            lastRoundHadReadOrSearch,
-            lastRoundMutated,
-            lastRoundBashFailed
-          })
-        : this.reasoningEffort === "auto"
-          ? routedEffortOverride
-          : this.reasoningEffort
+      const isContainerBound = this.containerBinding !== null
+      const effectiveEffort: ReasoningEffortProfile | undefined = retryEffortOverride
+        ? retryEffortOverride
+        : isLocalQwen4
+          ? resolveRoundReasoningEffort({
+              baseEffort:
+                this.reasoningEffort === "auto" && routedEffortOverride !== undefined
+                  ? routedEffortOverride
+                  : this.reasoningEffort,
+              round,
+              synthesisMode,
+              consecutiveToolErrors,
+              lastRoundHadReadOrSearch: isContainerBound ? false : lastRoundHadReadOrSearch,
+              lastRoundMutated,
+              lastRoundBashFailed
+            })
+          : this.reasoningEffort === "auto"
+            ? routedEffortOverride
+            : this.reasoningEffort
       const workspaceSnippets = isLocalQwen4
         ? this.workspaceContext.getSnippets(this.workspaceSessionId)
         : undefined
@@ -2392,7 +2418,9 @@ export class ChatSession {
               thoughtSignature: event.thoughtSignature,
               thoughtSignatureModelId: event.thoughtSignatureModelId,
               usage: event.usage,
-              metrics: event.metrics
+              metrics: event.metrics,
+              finishReason: event.finishReason,
+              truncated: event.truncated
             }
             return false
           }
@@ -2428,6 +2456,55 @@ export class ChatSession {
         }
 
         if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
+          // L1 recovery (LAW-TB-007): if the upstream SSE connection closed before `[DONE]` / `finish_reason`
+          // with zero text and zero tool calls (e.g., mid-reasoning cloud gateway timeout), retry up to 2x
+          // stepping down reasoning effort so the model emits a concrete tool call instead of silently ending.
+          if (
+            done.truncated === true &&
+            done.toolCalls.length === 0 &&
+            done.text.trim().length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            truncatedRetries < 2
+          ) {
+            truncatedRetries += 1
+            retryEffortOverride = stepDownEffort(effectiveEffort)
+            turnMessages.push({
+              role: "user",
+              content:
+                "Your previous response stream was interrupted mid-reasoning before emitting any output or tool call. Keep reasoning brief and invoke the next concrete tool call (or write/edit target files) immediately."
+            })
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+          // F6 recovery (DEAD-TB-007): inside a Terminal-Bench container, if the model ended a turn with
+          // prose planning and zero workspace mutations, automatically nudge it to implement and test.
+          if (
+            this.containerBinding !== null &&
+            done.toolCalls.length === 0 &&
+            synthesisMode === "normal" &&
+            !options.signal?.aborted &&
+            containerFileWrites === 0 &&
+            zeroWriteContinuations < 2
+          ) {
+            zeroWriteContinuations += 1
+            if (done.text.trim().length > 0) {
+              const planMsg: ChatMessage = {
+                role: "assistant",
+                content: done.text.slice(0, 3_000)
+              }
+              turnMessages.push(planMsg)
+              newHistoryEntries.push(planMsg)
+            }
+            const nudgeMsg: ChatMessage = {
+              role: "user",
+              content:
+                "No workspace files have been written or edited yet. Do not stop with a prose plan — use `write` or `edit` right now to implement the solution and run a self-test script in `bash`."
+            }
+            turnMessages.push(nudgeMsg)
+            newHistoryEntries.push(nudgeMsg)
+            return Stream.suspend(() => runRound(round + 1, "normal"))
+          }
+
           const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
           const assistantEntry: ChatMessage = {
             role: "assistant",
@@ -2480,12 +2557,16 @@ export class ChatSession {
           return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
         }
 
+        // Clear one-shot retry effort step-down once a round successfully emits tool calls.
+        retryEffortOverride = undefined
         // Guard: if the model still returned tool calls after the native budget notice (or at max rounds),
         // do NOT execute more tools — run one final fallback round with `toolChoice: "none"`.
         const effectiveMaxRounds =
-          this.rsiStore.getLoop()?.status === "active" || this.containerBinding !== null
-            ? Math.max(this.maxToolRounds, 24)
-            : this.maxToolRounds
+          this.containerBinding !== null
+            ? Math.max(this.maxToolRounds, 60)
+            : this.rsiStore.getLoop()?.status === "active"
+              ? Math.max(this.maxToolRounds, 24)
+              : this.maxToolRounds
         if (limitNoticeSent || round >= effectiveMaxRounds) {
           const fallbackReminder =
             "Tool calls are disabled for this final response. Write your concise final answer now using only the evidence gathered above."
@@ -2936,6 +3017,29 @@ export class ChatSession {
                 lastRoundHadReadOrSearch = roundHadReadOrSearch
                 lastRoundMutated = roundMutated
                 lastRoundBashFailed = roundBashFailed
+                if (roundMutated) {
+                  containerFileWrites += 1
+                  consecutiveReadOnlyRounds = 0
+                } else {
+                  consecutiveReadOnlyRounds += 1
+                }
+                if (
+                  sessionSelf.containerBinding !== null &&
+                  containerFileWrites === 0 &&
+                  (consecutiveReadOnlyRounds === 6 || consecutiveReadOnlyRounds === 12) &&
+                  turnMessages.length > 0
+                ) {
+                  const lastIdx = turnMessages.length - 1
+                  const prevMsg = turnMessages[lastIdx]
+                  if (prevMsg && prevMsg.role === "tool") {
+                    turnMessages[lastIdx] = {
+                      ...prevMsg,
+                      content:
+                        `${prevMsg.content}\n\n[Container Checkpoint] ${consecutiveReadOnlyRounds} tool rounds elapsed with 0 file edits/writes. ` +
+                        "Stop exploratory probing, write or edit the target files now, and verify with a single reusable test script in /tmp."
+                    }
+                  }
+                }
                 if (workspaceDirty) {
                   const snippets = workspaceContext.getSnippets(workspaceSessionId)
                   if (snippets.length > 0) {

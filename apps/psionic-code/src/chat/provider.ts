@@ -234,7 +234,9 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     metrics: Schema.optionalKey(ChatTurnMetrics),
     toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
     thoughtSignature: Schema.optionalKey(Schema.String),
-    thoughtSignatureModelId: Schema.optionalKey(Schema.String)
+    thoughtSignatureModelId: Schema.optionalKey(Schema.String),
+    finishReason: Schema.optionalKey(Schema.String),
+    truncated: Schema.optionalKey(Schema.Boolean)
   }
 })
 export type ChatTurnEvent = typeof ChatTurnEvent.Type
@@ -467,6 +469,7 @@ const OpenAiSsePayload = Schema.Struct({
   choices: Schema.optionalKey(
     Schema.Array(
       Schema.Struct({
+        finish_reason: Schema.optionalKey(Schema.NullOr(Schema.String)),
         delta: Schema.optionalKey(
           Schema.Struct({
             content: Schema.optionalKey(Schema.NullOr(Schema.String)),
@@ -1222,6 +1225,7 @@ export interface ParsedSseChunk {
   readonly serverTtftMs?: number | undefined
   readonly serverAvgAccept?: number | undefined
   readonly harness?: ChatHarnessMetrics | undefined
+  readonly finishReason?: string | undefined
   readonly done?: boolean | undefined
 }
 
@@ -1312,7 +1316,9 @@ export function parseSseDataPayload(
   const decoded = Schema.decodeUnknownOption(OpenAiSsePayload)(rawJson)
   if (Option.isNone(decoded)) return undefined
   const payload = decoded.value
-  const delta = payload.choices?.[0]?.delta
+  const choice0 = payload.choices?.[0]
+  const finishReason = nonEmptyString(choice0?.finish_reason)
+  const delta = choice0?.delta
   const deltaGoogle = delta?.extra_content?.google ?? undefined
   const isGoogleThoughtDelta = deltaGoogle?.thought === true
   const rawContentText = typeof delta?.content === "string" ? delta.content : undefined
@@ -1429,6 +1435,7 @@ export function parseSseDataPayload(
     deltaThoughtSignature === undefined &&
     toolCallDeltas === undefined &&
     usage === undefined &&
+    finishReason === undefined &&
     serverTokPerSec === undefined &&
     harness === undefined
   ) {
@@ -1441,6 +1448,7 @@ export function parseSseDataPayload(
     thoughtSignatureModelId: deltaThoughtSignatureModelId,
     toolCallDeltas,
     usage,
+    finishReason,
     serverTokPerSec,
     serverTtftMs,
     serverAvgAccept,
@@ -1836,7 +1844,7 @@ async function* iterateSseEvents(
     const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
     const openAiPayload: OpenAiRequestBody = {
       model: endpoint.model,
-      max_tokens: isLocalQwen4 ? 8192 : 4096,
+      max_tokens: isLocalQwen4 ? 8192 : 16384,
       stream: true,
       stream_options: { include_usage: true },
       messages: serializeOpenAiMessages(messages, isLocalQwen4, endpoint)
@@ -1888,14 +1896,52 @@ async function* iterateSseEvents(
     body = JSON.stringify(openAiPayload)
   }
 
-  const response = await fetchImpl(url, {
-    method: "POST",
-    headers,
-    body,
-    signal
-  })
+  const requestAbort = new AbortController()
+  let idleTimedOut = false
+  const idleTimeoutMs = isLocalPsionicQwen4Endpoint(endpoint) ? 120_000 : 65_000
+  let idleTimer: ReturnType<typeof setTimeout> | undefined
+  const resetIdleTimer = (): void => {
+    if (idleTimer !== undefined) clearTimeout(idleTimer)
+    idleTimer = setTimeout(() => {
+      idleTimedOut = true
+      requestAbort.abort()
+    }, idleTimeoutMs)
+  }
+  const onParentAbort = (): void => {
+    requestAbort.abort()
+  }
+  if (signal.aborted) {
+    requestAbort.abort()
+  } else {
+    signal.addEventListener("abort", onParentAbort, { once: true })
+  }
+  resetIdleTimer()
+
+  let response: Response
+  try {
+    response = await fetchImpl(url, {
+      method: "POST",
+      headers,
+      body,
+      signal: requestAbort.signal
+    })
+  } catch (err) {
+    if (idleTimer !== undefined) clearTimeout(idleTimer)
+    signal.removeEventListener("abort", onParentAbort)
+    if (idleTimedOut && !signal.aborted) {
+      yield ChatTurnEvent.cases.Done.make({
+        text: "",
+        reasoning: "",
+        truncated: true
+      })
+      return
+    }
+    throw err
+  }
 
   if (!response.ok) {
+    if (idleTimer !== undefined) clearTimeout(idleTimer)
+    signal.removeEventListener("abort", onParentAbort)
     const errorText = await response.text().catch(() => "")
     throw new ChatProviderError({
       provider: endpoint.provider,
@@ -1905,6 +1951,8 @@ async function* iterateSseEvents(
   }
 
   if (!response.body) {
+    if (idleTimer !== undefined) clearTimeout(idleTimer)
+    signal.removeEventListener("abort", onParentAbort)
     throw new ChatProviderError({
       provider: endpoint.provider,
       message: `${endpoint.provider} returned an empty response body.`
@@ -1929,6 +1977,8 @@ async function* iterateSseEvents(
   let serverTtftMs: number | undefined
   let serverAvgAccept: number | undefined
   let latestHarness: ChatHarnessMetrics | undefined
+  let latestFinishReason: string | undefined
+  let sawTerminalSignal = false
 
   const markFirstToken = (): void => {
     if (firstTokenAt === undefined) {
@@ -1938,8 +1988,19 @@ async function* iterateSseEvents(
 
   try {
     while (true) {
-      const { value, done } = await reader.read()
+      resetIdleTimer()
+      let readRes: { readonly value?: Uint8Array | undefined; readonly done: boolean }
+      try {
+        readRes = await reader.read()
+      } catch (err) {
+        if (idleTimedOut && !signal.aborted) {
+          break
+        }
+        throw err
+      }
+      const { value, done } = readRes
       if (done) break
+      if (!value) continue
       buffer += decoder.decode(value, { stream: true })
 
       let newlineIndex = buffer.indexOf("\n")
@@ -1953,6 +2014,13 @@ async function* iterateSseEvents(
         if (!chunk) continue
 
         if (chunk.usage) latestUsage = chunk.usage
+        if (chunk.finishReason) {
+          latestFinishReason = chunk.finishReason
+          sawTerminalSignal = true
+        }
+        if (chunk.done) {
+          sawTerminalSignal = true
+        }
         if (chunk.thoughtSignature) {
           turnThoughtSignature = chunk.thoughtSignature
           if (chunk.thoughtSignatureModelId) {
@@ -2046,6 +2114,8 @@ async function* iterateSseEvents(
       }
     }
   } finally {
+    if (idleTimer !== undefined) clearTimeout(idleTimer)
+    signal.removeEventListener("abort", onParentAbort)
     reader.releaseLock()
     // The real turn itself warms the server KV cache; record it so redundant
     // prewarm HTTP calls within the 60s TTL are skipped for followup turns.
@@ -2127,6 +2197,8 @@ async function* iterateSseEvents(
     toolCalls?: ReadonlyArray<ChatToolCall>
     thoughtSignature?: string
     thoughtSignatureModelId?: string
+    finishReason?: string
+    truncated?: boolean
   }
   const doneFields: MutableDoneFields = {
     text: fullText,
@@ -2139,6 +2211,19 @@ async function* iterateSseEvents(
     doneFields.thoughtSignature = turnThoughtSignature
     doneFields.thoughtSignatureModelId =
       turnThoughtSignatureModelId ?? endpointNormalizedModel
+  }
+  if (latestFinishReason) {
+    doneFields.finishReason = latestFinishReason
+  }
+  if (
+    (!sawTerminalSignal ||
+      idleTimedOut ||
+      (latestFinishReason === "length" &&
+        fullText.trim().length === 0 &&
+        collectedToolCalls.length === 0)) &&
+    !signal.aborted
+  ) {
+    doneFields.truncated = true
   }
   yield ChatTurnEvent.cases.Done.make(doneFields)
 }
