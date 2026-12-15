@@ -1,0 +1,384 @@
+// WASM/C11 FFI bridge for Sovereign Agent FROSTR signing, threshold ECDH + NIP-44 v2,
+// and NIP-SOV treasury admission (#14724, #14725, #14726).
+//
+// Delegates all #authority policy & bounds decisions to runtime/agent/sovereign-bounds.coax
+// and verified @coax/{bitcoin,crypto,nostr} #authority modules.
+#run_steps 250000000;
+#load "sovereign-bounds.coax";
+#load "@coax/bitcoin/frost.coax";
+#load "@coax/bitcoin/segwit.coax";
+#load "@coax/crypto/schnorr.coax";
+#load "@coax/crypto/schnorr_sign.coax";
+#load "@coax/crypto/ecdh.coax";
+#load "@coax/nostr/nip44-key.coax";
+#load "@coax/nostr/nip44.coax";
+#load "@coax/nostr/sov/custody.coax";
+#load "@coax/nostr/sov/treasury.coax";
+#load "../tests/sovereign_core_fixtures.coax";
+
+sov_core_version :: () -> int #export_c #effects(all) {
+  return 1;
+}
+
+sov_core_taproot_key :: (thresh_pk33: [] u8, tweak32_out: [] u8, xonly32_out: [] u8) -> int #effects(all) {
+  if xonly32_out.count != 32 { return SOV_CORE_BAD_ARGS; }
+  empty_merkle: [1] u8;
+  if fr_taproot_tweak_vartime(thresh_pk33, empty_merkle[0..<0], tweak32_out) != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  xo := [1] bool.[true];
+  tw := fr_tweaks_vartime(thresh_pk33, tweak32_out, xo[..]);
+  if tw.code != FR_OK { return SOV_CORE_FROST_ERR; }
+  ms_xbytes_vartime(tw.q, xonly32_out);
+  return SOV_CORE_OK;
+}
+
+sov_core_deal :: (
+  secret32: [] u8,
+  n: int,
+  t: int,
+  net: int,
+  thresh_pk33_out: [] u8,
+  taproot_pk32_out: [] u8,
+  taproot_addr_out: [] u8,
+  secshares_out: [] u8,
+  pubshares_out: [] u8
+) -> int #export_c #effects(all) {
+  if !sov_bounds_deal_ok(n, t, taproot_pk32_out.count) {
+    return SOV_CORE_BAD_ARGS;
+  }
+  w: [1] FrDealWork;
+  if fr_dealer(secret32, n, t, thresh_pk33_out, secshares_out, pubshares_out, w[..]) != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  tweak32: [32] u8;
+  if sov_core_taproot_key(thresh_pk33_out, tweak32[..], taproot_pk32_out) != SOV_CORE_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  addr_len := segwit_encode_vartime(net, 1, taproot_pk32_out, taproot_addr_out);
+  if addr_len < 0 {
+    return SOV_CORE_ADDR_ERR;
+  }
+  return addr_len;
+}
+
+sov_core_nonce_gen :: (
+  rand32: [] u8,
+  secshare32: [] u8,
+  signer_id: int,
+  pubshare33: [] u8,
+  thresh_pk33: [] u8,
+  taproot_tweaked: bool,
+  msg32: [] u8,
+  secnonce64_out: [] u8,
+  pubnonce66_out: [] u8
+) -> int #export_c #effects(all) {
+  if thresh_pk33.count != 33 || msg32.count != 32 || secshare32.count != 32 || pubshare33.count != 33 {
+    return SOV_CORE_BAD_ARGS;
+  }
+  xonly32: [32] u8;
+  tweak32: [32] u8;
+  if taproot_tweaked {
+    if sov_core_taproot_key(thresh_pk33, tweak32[..], xonly32[..]) != SOV_CORE_OK {
+      return SOV_CORE_FROST_ERR;
+    }
+  } else {
+    p := ms_cpoint_vartime(thresh_pk33);
+    if !p.ok { return SOV_CORE_FROST_ERR; }
+    ms_xbytes_vartime(p.value, xonly32[..]);
+  }
+  extra: [1] u8;
+  nw: [1] MsNonceWork;
+  if fr_nonce_gen(rand32, secshare32, signer_id, pubshare33, xonly32[..], msg32, true, extra[0..<0], secnonce64_out, pubnonce66_out, nw[..]) != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  return SOV_CORE_OK;
+}
+
+sov_core_nonce_agg :: (pubnonces: [] u8, aggnonce66_out: [] u8) -> int #export_c #effects(all) {
+  if fr_nonce_agg_vartime(pubnonces, aggnonce66_out).code != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  return SOV_CORE_OK;
+}
+
+sov_core_partial_sign :: (
+  secnonce64: [] u8,
+  secshare32: [] u8,
+  signer_id: int,
+  n: int,
+  t: int,
+  ids: [] int,
+  pubshares: [] u8,
+  thresh_pk33: [] u8,
+  aggnonce66: [] u8,
+  taproot_tweaked: bool,
+  msg32: [] u8,
+  psig32_out: [] u8
+) -> int #export_c #effects(all) {
+  if msg32.count != 32 || thresh_pk33.count != 33 {
+    return SOV_CORE_BAD_ARGS;
+  }
+  s := FrSigners.{n=n, t=t, ids=ids, pubshares=pubshares, has_pubshares=true, thresh_pk=thresh_pk33};
+  sw: [1] MsSignWork;
+  tweak32: [32] u8;
+  xonly_tmp: [32] u8;
+  if taproot_tweaked {
+    if sov_core_taproot_key(thresh_pk33, tweak32[..], xonly_tmp[..]) != SOV_CORE_OK {
+      return SOV_CORE_FROST_ERR;
+    }
+    xo := [1] bool.[true];
+    if fr_sign(secnonce64, secshare32, signer_id, s, aggnonce66, tweak32[..], xo[..], msg32, psig32_out, sw[..]).code != FR_OK {
+      return SOV_CORE_FROST_ERR;
+    }
+    return SOV_CORE_OK;
+  }
+  no_tw: [1] u8;
+  no_xo: [1] bool;
+  if fr_sign(secnonce64, secshare32, signer_id, s, aggnonce66, no_tw[0..<0], no_xo[0..<0], msg32, psig32_out, sw[..]).code != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  return SOV_CORE_OK;
+}
+
+sov_core_partial_verify_and_agg :: (
+  psigs: [] u8,
+  pubnonces: [] u8,
+  n: int,
+  t: int,
+  ids: [] int,
+  pubshares: [] u8,
+  thresh_pk33: [] u8,
+  taproot_tweaked: bool,
+  msg32: [] u8,
+  sig64_out: [] u8
+) -> int #export_c #effects(all) {
+  u := ids.count;
+  if u < 1 || msg32.count != 32 || thresh_pk33.count != 33 || psigs.count != 32 * u || sig64_out.count != 64 {
+    return SOV_CORE_BAD_ARGS;
+  }
+  aggnonce66: [66] u8;
+  if fr_nonce_agg_vartime(pubnonces, aggnonce66[..]).code != FR_OK {
+    return SOV_CORE_FROST_ERR;
+  }
+  s := FrSigners.{n=n, t=t, ids=ids, pubshares=pubshares, has_pubshares=true, thresh_pk=thresh_pk33};
+  tweak_buf: [32] u8;
+  xonly_tmp: [32] u8;
+  xo_true := [1] bool.[true];
+  no_tw: [1] u8;
+  no_xo: [1] bool;
+  if taproot_tweaked {
+    if sov_core_taproot_key(thresh_pk33, tweak_buf[..], xonly_tmp[..]) != SOV_CORE_OK {
+      return SOV_CORE_FROST_ERR;
+    }
+  }
+  tweaks := ifx taproot_tweaked then tweak_buf[..] else no_tw[0..<0];
+  xonly := ifx taproot_tweaked then xo_true[..] else no_xo[0..<0];
+  for i: 0..<u {
+    if fr_partial_verify_vartime(psigs[32*i..<32*i+32], pubnonces, s, tweaks, xonly, msg32, i).code != FR_OK {
+      return -(100 + i);
+    }
+  }
+  sess := fr_session_vartime(s, aggnonce66[..], tweaks, xonly, msg32);
+  if fr_partial_agg_vartime(psigs, sess, u, sig64_out).code != FR_OK { return SOV_CORE_FROST_ERR; }
+  pk_x32: [32] u8;
+  ms_xbytes_vartime(sess.q, pk_x32[..]);
+  if !schnorr_verify_vartime(msg32, pk_x32[..], sig64_out) { return SOV_CORE_VERIFY_ERR; }
+  return SOV_CORE_OK;
+}
+
+sov_core_ecdh_partial :: (
+  secshare32: [] u8,
+  signer_id: int,
+  ids: [] int,
+  peer_x32: [] u8,
+  partial33_out: [] u8
+) -> int #export_c #effects(all) {
+  if !sov_bounds_ecdh_ids_ok(secshare32.count, peer_x32.count, partial33_out.count, signer_id, ids) {
+    return SOV_CORE_BAD_ARGS;
+  }
+  cpeer: [33] u8;
+  cpeer[0] = 2;
+  for i: 0..<32 { cpeer[1 + i] = peer_x32[i]; }
+  peer_pt := ms_cpoint_vartime(cpeer[..]);
+  if !peer_pt.ok { return SOV_CORE_PEER_ERR; }
+  d: [1] SignScalar;
+  #assert ss_key(secshare32, d[..], false);
+  if !ec_declassify(d[0].valid) {
+    fresh: SignScalar; d[0] = fresh;
+    return SOV_CORE_FROST_ERR;
+  }
+  lam := fr_lambda_vartime(ids, signer_id);
+  weighted := sc_mul(lam, d[0].safe);
+  prod := sg32_to_point(ecdh_multiply_admitted(weighted, peer_pt.value));
+  fresh_d: SignScalar; d[0] = fresh_d;
+  fresh_s: ScScalar; weighted = fresh_s;
+  if !ms_finite_vartime(prod) { return SOV_CORE_PEER_ERR; }
+  ms_cbytes_vartime(prod, partial33_out);
+  return SOV_CORE_OK;
+}
+
+sov_core_ecdh_combine_conv_key :: (partials33: [] u8, conv_key32_out: [] u8) -> int #export_c #effects(all) {
+  if !sov_bounds_combine_ok(partials33.count, conv_key32_out.count) {
+    return SOV_CORE_BAD_ARGS;
+  }
+  u := partials33.count / 33;
+  sum := sg_infinity();
+  for i: 0..<u {
+    p := ms_cpoint_vartime(partials33[33*i..<33*i+33]);
+    if !p.ok { return SOV_CORE_PEER_ERR; }
+    sum = sg_add(sum, p.value).value;
+  }
+  if !ms_finite_vartime(sum) { return SOV_CORE_PEER_ERR; }
+  shared_x: [32] u8;
+  ms_xbytes_vartime(sum, shared_x[..]);
+  st := nip44_conversation_key_checked(shared_x[..], conv_key32_out, false);
+  for i: 0..<32 { shared_x[i] = 0; }
+  if st != NIP44_OK { return SOV_CORE_NIP44_ERR; }
+  return SOV_CORE_OK;
+}
+
+sov_core_single_conv_key :: (secret32: [] u8, peer_x32: [] u8, conv_key32_out: [] u8) -> int #export_c #effects(all) {
+  if conv_key32_out.count != 32 { return SOV_CORE_BAD_ARGS; }
+  work: [1] EcdhScratch;
+  if nip44_conversation_key_from_keys_checked(secret32, peer_x32, work[..], conv_key32_out, false) != NIP44_OK {
+    return SOV_CORE_NIP44_ERR;
+  }
+  return SOV_CORE_OK;
+}
+
+sov_core_nip44_encrypt :: (conv_key32: [] u8, nonce32: [] u8, plaintext: [] u8, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  r := nip44_encrypt_checked(NIP44_COMPAT, conv_key32, nonce32, plaintext, work, out, false);
+  if r.error != NIP44_OK { return SOV_CORE_NIP44_ERR; }
+  return r.written;
+}
+
+sov_core_nip44_decrypt :: (conv_key32: [] u8, payload: string, work: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  r := nip44_decrypt_checked(NIP44_COMPAT, conv_key32, payload, work, out, false);
+  if r.error != NIP44_OK { return SOV_CORE_NIP44_ERR; }
+  return r.written;
+}
+
+sov_core_schnorr_sign_oneshot :: (
+  secret32: [] u8,
+  aux32: [] u8,
+  msg32: [] u8,
+  pub32_out: [] u8,
+  sig64_out: [] u8
+) -> int #export_c #effects(all) {
+  if pub32_out.count != 32 || sig64_out.count != 64 { return SOV_CORE_BAD_ARGS; }
+  work: [1] SignWork;
+  st := schnorr_sign_step(secret32, aux32, msg32, work[..], sig64_out, false);
+  if st != SIGN_MORE { return SOV_CORE_SIGN_ERR; }
+  for i: 0..<32 { pub32_out[i] = work[0].prep[0].public_key[i]; }
+  while st == SIGN_MORE {
+    st = schnorr_sign_step(secret32, aux32, msg32, work[..], sig64_out, false);
+  }
+  if st != SIGN_DONE { return SOV_CORE_SIGN_ERR; }
+  return SOV_CORE_OK;
+}
+
+sov_core_schnorr_verify :: (msg32: [] u8, pub32: [] u8, sig64: [] u8) -> bool #export_c #effects(all) {
+  return schnorr_verify_vartime(msg32, pub32, sig64);
+}
+
+sov_core_treasury_reserve_admit :: (
+  unit: int,
+  per_op_microunits: int,
+  fee_ceiling_microunits: int,
+  allowance_microunits: int,
+  reserve_floor_microunits: int,
+  warn_at_bps: int,
+  conserve_at_bps: int,
+  spender_cap_microunits: int,
+  spender_spent_microunits: int,
+  replenished_microunits: int,
+  settled_microunits: int,
+  held_microunits: int,
+  unknown_microunits: int,
+  consecutive_failures: int,
+  amount_microunits: int,
+  fee_microunits: int,
+  balance_microunits: int,
+  now: int,
+  starts_at: int,
+  expires_at: int,
+  out_s64: [] int
+) -> int #export_c #effects(all) {
+  if out_s64.count < 2 { return SOV_CORE_BAD_ARGS; }
+  prof := ifx unit == ST_UNIT_MSAT then ST_PROF_X402_LN else ST_PROF_CLOUD_USD;
+  net := ifx unit == ST_UNIT_MSAT then ST_NET_MAINNET else ST_NET_CLOUD;
+  spenders: [1] SovSpenderCap;
+  spenders[0] = SovSpenderCap.{
+    principal = SC_T_CUST_PK_HEX,
+    cap_microunits = spender_cap_microunits,
+    spent_microunits = spender_spent_microunits
+  };
+  pol := SovTreasuryPolicy.{
+    agent = SC_T_AGENT_PK_HEX,
+    profile = prof,
+    network = net,
+    unit = unit,
+    per_operation_microunits = per_op_microunits,
+    fee_ceiling_microunits = fee_ceiling_microunits,
+    allowance_microunits = allowance_microunits,
+    period_seconds = 86400,
+    reserve_floor_microunits = reserve_floor_microunits,
+    warn_at_bps = warn_at_bps,
+    conserve_at_bps = conserve_at_bps,
+    max_consecutive_failures = 3,
+    auto_resume_on_topup = true,
+    income_mode = ST_INCOME_REPLENISH,
+    income_max_microunits = allowance_microunits,
+    spenders = spenders[..],
+    starts_at = starts_at,
+    expires_at = expires_at
+  };
+  st: [1] SovTreasuryState;
+  st[0] = SovTreasuryState.{
+    replenished_microunits = replenished_microunits,
+    settled_microunits = settled_microunits,
+    held_microunits = held_microunits,
+    unknown_microunits = unknown_microunits,
+    consecutive_failures = consecutive_failures,
+    paused_cutoff = false
+  };
+  code := sov_treasury_reserve(pol, st[..], SC_T_CUST_PK_HEX, amount_microunits, fee_microunits, balance_microunits, now);
+  out_s64[0] = st[0].held_microunits;
+  out_s64[1] = sov_treasury_cutoff(pol, st[0], balance_microunits);
+  return cast(int) code;
+}
+
+#test "2-of-3 FROST deal, Nostr sign, Taproot sign, and threshold ECDH + NIP-44 parity" #steps 150000000 {
+  #assert sov_core_version() == 1;
+  peer_sec := SC_T_PEER_SECRET; aux := SC_T_RAND_A; rb := SC_T_RAND_B; msg := SC_T_MSG32;
+  peer_pk: [32] u8; peer_sig: [64] u8;
+  #assert sov_core_schnorr_sign_oneshot(peer_sec[..], aux[..], msg[..], peer_pk[..], peer_sig[..]) == SOV_CORE_OK;
+  #assert sov_core_schnorr_verify(msg[..], peer_pk[..], peer_sig[..]);
+
+  for parity_case: 0..<2 {
+    sec := ifx parity_case == 0 then SC_T_SECRET_EVEN else SC_T_SECRET_ODD;
+    tpk: [33] u8; tap_pk: [32] u8; addr: [90] u8; secshares: [96] u8; pubshares: [99] u8;
+    #assert sov_core_deal(sec[..], 3, 2, SW_MAINNET, tpk[..], tap_pk[..], addr[..], secshares[..], pubshares[..]) == 62;
+    #assert cast(string) addr[0..<4] == "bc1p";
+
+    ids := [2] int.[0, 1]; sn0: [64] u8; pn0: [66] u8; sn1: [64] u8; pn1: [66] u8; pns: [132] u8; agg: [66] u8;
+    ps0: [32] u8; ps1: [32] u8; psigs: [64] u8; sig64: [64] u8;
+    #assert sov_core_nonce_gen(aux[..], secshares[0..<32], 0, pubshares[0..<33], tpk[..], true, msg[..], sn0[..], pn0[..]) == SOV_CORE_OK;
+    #assert sov_core_nonce_gen(rb[..], secshares[32..<64], 1, pubshares[33..<66], tpk[..], true, msg[..], sn1[..], pn1[..]) == SOV_CORE_OK;
+    for i: 0..<66 { pns[i] = pn0[i]; pns[66 + i] = pn1[i]; }
+    #assert sov_core_nonce_agg(pns[..], agg[..]) == SOV_CORE_OK;
+    #assert sov_core_partial_sign(sn0[..], secshares[0..<32], 0, 3, 2, ids[..], pubshares[0..<66], tpk[..], agg[..], true, msg[..], ps0[..]) == SOV_CORE_OK;
+    #assert sov_core_partial_sign(sn1[..], secshares[32..<64], 1, 3, 2, ids[..], pubshares[0..<66], tpk[..], agg[..], true, msg[..], ps1[..]) == SOV_CORE_OK;
+    for i: 0..<32 { psigs[i] = ps0[i]; psigs[32 + i] = ps1[i]; }
+    #assert sov_core_partial_verify_and_agg(psigs[..], pns[..], 3, 2, ids[..], pubshares[0..<66], tpk[..], true, msg[..], sig64[..]) == SOV_CORE_OK;
+    #assert sov_core_schnorr_verify(msg[..], tap_pk[..], sig64[..]);
+
+    want_ck: [32] u8; got_ck: [32] u8; parts: [66] u8;
+    #assert sov_core_single_conv_key(sec[..], tpk[1..<33], want_ck[..]) == SOV_CORE_OK;
+    #assert sov_core_ecdh_partial(secshares[0..<32], 0, ids[..], tpk[1..<33], parts[0..<33]) == SOV_CORE_OK;
+    #assert sov_core_ecdh_partial(secshares[32..<64], 1, ids[..], tpk[1..<33], parts[33..<66]) == SOV_CORE_OK;
+    #assert sov_core_ecdh_combine_conv_key(parts[..], got_ck[..]) == SOV_CORE_OK;
+    #assert bt_same(got_ck[..], want_ck[..]);
+  }
+}

@@ -1,0 +1,524 @@
+import crypto from "node:crypto"
+import {
+  BifrostNode,
+  type BifrostSignContext,
+  type EcdhAuthorizationVerdict,
+  type SignAuthorizationVerdict
+} from "./bifrostNode.ts"
+import {
+  bytesToHex,
+  computeNostrEventId,
+  decodeGroupCredential,
+  decodeShareCredential,
+  sha256Bytes,
+  type FrostrGroupCredential,
+  type FrostrShareCredential,
+  type SignedNostrEvent
+} from "./credentials.ts"
+import type { NostrRelayClient } from "./nostrRelayClient.ts"
+import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
+
+/** Addressable Nostr event kinds for Sovereign Agent relay-native records. */
+export const SOV_KIND_PROFILE = 38000
+export const SOV_KIND_STATE = 38001
+export const SOV_KIND_SCHEDULE = 38002
+export const SOV_KIND_TREASURY = 38004
+export const SOV_KIND_TRAJECTORY = 38030
+
+export interface SovereignTreasuryPolicyConfig {
+  readonly allowanceSats: number
+  readonly perOperationCapSats: number
+  readonly feeCeilingSats: number
+  readonly reserveFloorSats: number
+  readonly warnAtBps: number
+  readonly conserveAtBps: number
+  readonly startsAtSec: number
+  readonly expiresAtSec: number
+}
+
+export interface SovereignTaprootSpendIntent {
+  readonly purchaseId: string
+  readonly prevUtxoId: string
+  readonly inputBalanceSats: number
+  readonly destination: string
+  readonly amountSats: number
+  readonly feeSats: number
+  readonly changeTaprootAddress: string
+  readonly changeSats: number
+  readonly reason: string
+  readonly dvmJobEventId?: string
+}
+
+export interface SovereignTreasuryReceiptV2 {
+  readonly schema: "openagents.sovereign-treasury-receipt.v2"
+  readonly purchaseId: string
+  readonly agentPubkeyHex: string
+  readonly taprootPubkeyHex: string
+  readonly taprootAddress: string
+  readonly destination: string
+  readonly amountSats: number
+  readonly feeSats: number
+  readonly remainingBalanceSats: number
+  readonly settledTotalSats: number
+  readonly cutoffTier: number
+  readonly spendSighashHex: string
+  readonly dvmJobEventId?: string
+  readonly settledAtSec: number
+  readonly policySignerPubkeyHex: string
+}
+
+export interface SovereignTreasuryStatementV2 {
+  readonly schema: "openagents.sovereign-treasury-statement.v2"
+  readonly agentPubkeyHex: string
+  readonly taprootPubkeyHex: string
+  readonly taprootAddress: string
+  readonly currentUtxoId: string
+  readonly balanceSats: number
+  readonly settledSats: number
+  readonly replenishedSats: number
+  readonly cutoffTier: number
+  readonly revokedShareIndices: ReadonlyArray<number>
+  readonly policy: SovereignTreasuryPolicyConfig
+  readonly updatedAtSec: number
+}
+
+/**
+ * Deterministic 32-byte tagged sighash binding every field of a Sovereign Taproot spend
+ * so Share 2 (Policy Signer) verifies the exact outputs/amounts before co-signing.
+ */
+export function computeSovereignTaprootSighash(intent: SovereignTaprootSpendIntent): string {
+  if (
+    intent.amountSats <= 0 ||
+    intent.feeSats < 0 ||
+    intent.changeSats < 0 ||
+    intent.amountSats + intent.feeSats + intent.changeSats !== intent.inputBalanceSats
+  ) {
+    throw new Error(
+      `Invalid Taproot spend conservation: ${intent.amountSats} + ${intent.feeSats} + ${intent.changeSats} !== ${intent.inputBalanceSats}`
+    )
+  }
+  const canonical = JSON.stringify([
+    "BIP0341/TapSighash/sovereign-v1",
+    intent.purchaseId,
+    intent.prevUtxoId,
+    intent.inputBalanceSats,
+    intent.destination,
+    intent.amountSats,
+    intent.feeSats,
+    intent.changeTaprootAddress,
+    intent.changeSats,
+    intent.reason,
+    intent.dvmJobEventId ?? ""
+  ])
+  return bytesToHex(sha256Bytes(canonical))
+}
+
+export function computeGuardianSweepSighash(opts: {
+  readonly sweepId: string
+  readonly prevUtxoId: string
+  readonly toAddress: string
+  readonly amountSats: number
+  readonly feeSats: number
+}): string {
+  const canonical = JSON.stringify([
+    "BIP0341/TapSighash/guardian-sweep-v1",
+    opts.sweepId,
+    opts.prevUtxoId,
+    opts.toAddress,
+    opts.amountSats,
+    opts.feeSats
+  ])
+  return bytesToHex(sha256Bytes(canonical))
+}
+
+/**
+ * Independent Share 2 Policy & Treasury Signer daemon:
+ * - Holds Share 2 (`bfshare1...`) and coordinates over Nostr relays via Bifrost.
+ * - Never holds the full private key; never allows raw unchecked digest signing.
+ * - Verifies NIP-01 event preimages for untweaked Nostr signatures.
+ * - Enforces `#authority` `sov_core_treasury_reserve_admit` (WASM) on every Bitcoin spend
+ *   before releasing its Round-1 nonce or Round-2 partial FROST signature.
+ * - Publishes signed `sovereign-treasury-statement.v2` (`kind: 38004`) to the Nostr relay.
+ * - Enforces immediate Share 1 runner revocation and Share 3 + Share 2 guardian sweep.
+ */
+export class PolicyTreasurySigner {
+  readonly group: FrostrGroupCredential
+  readonly share: FrostrShareCredential
+  readonly taprootPubkeyHex: string
+  readonly taprootAddress: string
+  readonly policy: SovereignTreasuryPolicyConfig
+  readonly guardianIndex: number
+  private readonly core: SovereignCoreEngine
+  private readonly relay: NostrRelayClient
+  private readonly bifrost: BifrostNode
+
+  private balanceSats: number
+  private settledSats = 0
+  private replenishedSats = 0
+  private currentUtxoId: string
+  private lastCutoffTier = 0
+  private lastStatementSec = 0
+  private readonly revokedShareIndices = new Set<number>()
+  private readonly completedPurchases = new Map<string, SovereignTreasuryReceiptV2>()
+
+  constructor(opts: {
+    readonly core: SovereignCoreEngine
+    readonly relay: NostrRelayClient
+    readonly group: FrostrGroupCredential | string
+    readonly share: FrostrShareCredential | string
+    readonly taprootPubkeyHex: string
+    readonly taprootAddress: string
+    readonly initialBalanceSats: number
+    readonly initialUtxoId?: string
+    readonly policy: SovereignTreasuryPolicyConfig
+    readonly guardianIndex?: number
+  }) {
+    this.core = opts.core
+    this.relay = opts.relay
+    this.group =
+      typeof opts.group === "string" ? decodeGroupCredential(opts.group) : opts.group
+    this.share =
+      typeof opts.share === "string" ? decodeShareCredential(opts.share) : opts.share
+    this.taprootPubkeyHex = opts.taprootPubkeyHex
+    this.taprootAddress = opts.taprootAddress
+    this.balanceSats = opts.initialBalanceSats
+    this.currentUtxoId = opts.initialUtxoId ?? `utxo:${this.group.agentPubkeyHex.slice(0, 16)}:0`
+    this.policy = opts.policy
+    this.guardianIndex = opts.guardianIndex ?? 2
+
+    this.bifrost = new BifrostNode({
+      core: this.core,
+      relay: this.relay,
+      group: this.group,
+      share: this.share,
+      hooks: {
+        authorizeSignCommit: (req) => this.authorizeSign(req, false),
+        authorizeSignPackage: (req) => this.authorizeSign(req, true),
+        authorizeEcdh: (req) => this.authorizeEcdh(req)
+      }
+    })
+  }
+
+  start(): void {
+    this.bifrost.start()
+  }
+
+  stop(): void {
+    this.bifrost.stop()
+  }
+
+  revokeShareIndex(index: number): void {
+    if (index === this.share.index) {
+      throw new Error("Policy signer cannot revoke its own share index")
+    }
+    this.revokedShareIndices.add(index)
+  }
+
+  async topUpSats(addedSats: number): Promise<SignedNostrEvent> {
+    if (addedSats <= 0) throw new Error("topUpSats requires positive sats")
+    this.balanceSats += addedSats
+    this.replenishedSats += addedSats
+    this.currentUtxoId = `utxo:topup-${crypto.randomUUID().slice(0, 12)}:0`
+    return await this.publishStatement()
+  }
+
+  getStatement(): SovereignTreasuryStatementV2 {
+    return {
+      schema: "openagents.sovereign-treasury-statement.v2",
+      agentPubkeyHex: this.group.agentPubkeyHex,
+      taprootPubkeyHex: this.taprootPubkeyHex,
+      taprootAddress: this.taprootAddress,
+      currentUtxoId: this.currentUtxoId,
+      balanceSats: this.balanceSats,
+      settledSats: this.settledSats,
+      replenishedSats: this.replenishedSats,
+      cutoffTier: this.lastCutoffTier,
+      revokedShareIndices: Array.from(this.revokedShareIndices).sort((a, b) => a - b),
+      policy: this.policy,
+      updatedAtSec: Math.floor(Date.now() / 1000)
+    }
+  }
+
+  async publishStatement(): Promise<SignedNostrEvent> {
+    const nowSec = Math.max(Math.floor(Date.now() / 1000), this.lastStatementSec + 1)
+    this.lastStatementSec = nowSec
+    const stmt: SovereignTreasuryStatementV2 = {
+      ...this.getStatement(),
+      updatedAtSec: nowSec
+    }
+    const ev = this.core.signNostrEventSingleKey(this.share.transportSecretHex, {
+      created_at: nowSec,
+      kind: SOV_KIND_TREASURY,
+      tags: [
+        ["d", `treasury:${this.group.agentPubkeyHex}`],
+        ["p", this.group.agentPubkeyHex],
+        ["taproot", this.taprootAddress],
+        ["balance_sats", String(this.balanceSats)]
+      ],
+      content: JSON.stringify(stmt)
+    })
+    const res = await this.relay.publishEvent(ev)
+    if (!res.accepted) {
+      throw new Error(`Failed to publish treasury statement: ${res.message}`)
+    }
+    return ev
+  }
+
+  private authorizeEcdh(req: {
+    readonly requesterIndex: number
+    readonly signerIds: ReadonlyArray<number>
+    readonly purpose: string
+  }): EcdhAuthorizationVerdict {
+    for (const id of req.signerIds) {
+      if (this.revokedShareIndices.has(id)) {
+        return {
+          allowed: false,
+          code: "share_revoked",
+          message: `Share index ${id} has been revoked by guardian/policy`
+        }
+      }
+    }
+    if (req.purpose === "rsi_holdout" && req.requesterIndex === 0) {
+      return {
+        allowed: false,
+        code: "holdout_forbidden",
+        message: "NIP-SOV v2 forbids runner/explorer holdout decryption"
+      }
+    }
+    return { allowed: true }
+  }
+
+  private async authorizeSign(
+    req: {
+      readonly requesterIndex: number
+      readonly signerIds: ReadonlyArray<number>
+      readonly msg32Hex: string
+      readonly taprootTweaked: boolean
+      readonly context?: BifrostSignContext
+    },
+    commitSettlement: boolean
+  ): Promise<SignAuthorizationVerdict> {
+    for (const id of req.signerIds) {
+      if (this.revokedShareIndices.has(id)) {
+        return {
+          allowed: false,
+          code: "share_revoked",
+          message: `Share index ${id} has been revoked`
+        }
+      }
+    }
+
+    const ctx = req.context
+    if (!ctx) {
+      return {
+        allowed: false,
+        code: "missing_context",
+        message: "Policy signer requires explicit BifrostSignContext"
+      }
+    }
+
+    // 1. Untweaked Nostr event signature: verify exact NIP-01 preimage & non-tweaked mode
+    if (ctx.kind === "nostr_event") {
+      if (req.taprootTweaked || !ctx.unsignedEvent) {
+        return {
+          allowed: false,
+          code: "invalid_nostr_context",
+          message: "nostr_event signing cannot use taprootTweaked=true"
+        }
+      }
+      if (ctx.unsignedEvent.pubkey !== this.group.agentPubkeyHex) {
+        return {
+          allowed: false,
+          code: "wrong_pubkey",
+          message: "Unsigned Nostr event pubkey does not match group pubkey"
+        }
+      }
+      const { idHex } = computeNostrEventId(ctx.unsignedEvent)
+      if (idHex !== req.msg32Hex) {
+        return {
+          allowed: false,
+          code: "event_id_mismatch",
+          message: "Unsigned Nostr event preimage does not match msg32Hex"
+        }
+      }
+      return { allowed: true }
+    }
+
+    // 2. Guardian sweep (Share 3 + Share 2 co-signing Taproot recovery spend)
+    if (ctx.kind === "guardian_sweep") {
+      if (!req.taprootTweaked || !ctx.sweepRequest) {
+        return {
+          allowed: false,
+          code: "invalid_sweep_context",
+          message: "guardian_sweep requires taprootTweaked=true and sweepRequest"
+        }
+      }
+      if (!req.signerIds.includes(this.guardianIndex)) {
+        return {
+          allowed: false,
+          code: "guardian_required",
+          message: "guardian_sweep requires Guardian Share participation"
+        }
+      }
+      const sw = ctx.sweepRequest
+      if (sw.amountSats + sw.feeSats !== this.balanceSats || sw.amountSats <= 0) {
+        return {
+          allowed: false,
+          code: "sweep_amount_mismatch",
+          message: `Sweep ${sw.amountSats}+${sw.feeSats} must equal current balance ${this.balanceSats}`
+        }
+      }
+      const expectedHash = computeGuardianSweepSighash({
+        sweepId: sw.sweepId,
+        prevUtxoId: this.currentUtxoId,
+        toAddress: sw.toAddress,
+        amountSats: sw.amountSats,
+        feeSats: sw.feeSats
+      })
+      if (expectedHash !== req.msg32Hex) {
+        return {
+          allowed: false,
+          code: "sweep_sighash_mismatch",
+          message: "Guardian sweep sighash mismatch"
+        }
+      }
+      if (commitSettlement) {
+        this.balanceSats = 0
+        this.currentUtxoId = `swept:${sw.sweepId}`
+        await this.publishStatement()
+      }
+      return { allowed: true }
+    }
+
+    // 3. Autonomous Runner Bitcoin Taproot spend: enforce #authority sov_core_treasury_reserve_admit
+    if (ctx.kind === "taproot_spend") {
+      if (!req.taprootTweaked || !ctx.spendRequest) {
+        return {
+          allowed: false,
+          code: "invalid_spend_context",
+          message: "taproot_spend requires taprootTweaked=true and spendRequest"
+        }
+      }
+      const sp = ctx.spendRequest
+      const existing = this.completedPurchases.get(sp.purchaseId)
+      if (existing) {
+        return {
+          allowed: false,
+          code: "duplicate_purchase_id",
+          message: `Purchase ${sp.purchaseId} was already settled`
+        }
+      }
+      const changeSats = this.balanceSats - sp.amountSats - sp.feeSats
+      if (changeSats < 0) {
+        return {
+          allowed: false,
+          code: "insufficient_balance",
+          message: `Spend ${sp.amountSats}+${sp.feeSats} exceeds balance ${this.balanceSats}`
+        }
+      }
+      const expectedHash = computeSovereignTaprootSighash({
+        purchaseId: sp.purchaseId,
+        prevUtxoId: this.currentUtxoId,
+        inputBalanceSats: this.balanceSats,
+        destination: sp.destination,
+        amountSats: sp.amountSats,
+        feeSats: sp.feeSats,
+        changeTaprootAddress: this.taprootAddress,
+        changeSats,
+        reason: sp.reason,
+        ...(sp.dvmJobEventId ? { dvmJobEventId: sp.dvmJobEventId } : {})
+      })
+      if (expectedHash !== req.msg32Hex) {
+        return {
+          allowed: false,
+          code: "spend_sighash_mismatch",
+          message: "Runner Taproot sighash does not match authoritative UTXO/balance/change"
+        }
+      }
+
+      const nowSec = Math.floor(Date.now() / 1000)
+      const check = this.core.treasuryReserveAdmit({
+        unit: "msat",
+        perOpMicrounits: this.policy.perOperationCapSats * 1000,
+        feeCeilingMicrounits: this.policy.feeCeilingSats * 1000,
+        allowanceMicrounits: this.policy.allowanceSats * 1000,
+        reserveFloorMicrounits: this.policy.reserveFloorSats * 1000,
+        warnAtBps: this.policy.warnAtBps,
+        conserveAtBps: this.policy.conserveAtBps,
+        spenderCapMicrounits: this.policy.allowanceSats * 1000,
+        spenderSpentMicrounits: this.settledSats * 1000,
+        replenishedMicrounits: this.replenishedSats * 1000,
+        settledMicrounits: this.settledSats * 1000,
+        heldMicrounits: 0,
+        unknownMicrounits: 0,
+        consecutiveFailures: 0,
+        amountMicrounits: sp.amountSats * 1000,
+        feeMicrounits: sp.feeSats * 1000,
+        balanceMicrounits: this.balanceSats * 1000,
+        nowSec,
+        startsAtSec: this.policy.startsAtSec,
+        expiresAtSec: this.policy.expiresAtSec
+      })
+      if (!check.allowed) {
+        return {
+          allowed: false,
+          code: `treasury_refused_${check.code}`,
+          message: `#authority sov_treasury_reserve refused spend (code=${check.code}, cutoff=${check.cutoffTier})`
+        }
+      }
+
+      if (!commitSettlement) {
+        return { allowed: true }
+      }
+
+      this.balanceSats = changeSats
+      this.settledSats += sp.amountSats + sp.feeSats
+      this.lastCutoffTier = check.cutoffTier
+      this.currentUtxoId = `utxo:${req.msg32Hex.slice(0, 16)}:1`
+
+      const receipt: SovereignTreasuryReceiptV2 = {
+        schema: "openagents.sovereign-treasury-receipt.v2",
+        purchaseId: sp.purchaseId,
+        agentPubkeyHex: this.group.agentPubkeyHex,
+        taprootPubkeyHex: this.taprootPubkeyHex,
+        taprootAddress: this.taprootAddress,
+        destination: sp.destination,
+        amountSats: sp.amountSats,
+        feeSats: sp.feeSats,
+        remainingBalanceSats: this.balanceSats,
+        settledTotalSats: this.settledSats,
+        cutoffTier: this.lastCutoffTier,
+        spendSighashHex: req.msg32Hex,
+        ...(sp.dvmJobEventId ? { dvmJobEventId: sp.dvmJobEventId } : {}),
+        settledAtSec: nowSec,
+        policySignerPubkeyHex: this.bifrost.transportPubkeyHex
+      }
+      this.completedPurchases.set(sp.purchaseId, receipt)
+      await this.publishStatement()
+      const signedReceiptEvent = this.core.signNostrEventSingleKey(
+        this.share.transportSecretHex,
+        {
+          created_at: nowSec,
+          kind: 3190,
+          tags: [
+            ["p", this.group.agentPubkeyHex],
+            ["d", `receipt:${sp.purchaseId}`],
+            ...(sp.dvmJobEventId ? [["e", sp.dvmJobEventId]] : [])
+          ],
+          content: JSON.stringify(receipt)
+        }
+      )
+      await this.relay.publishEvent(signedReceiptEvent)
+      return {
+        allowed: true,
+        treasuryReceiptJson: JSON.stringify(signedReceiptEvent)
+      }
+    }
+
+    return {
+      allowed: false,
+      code: "unknown_context",
+      message: "Unsupported BifrostSignContext"
+    }
+  }
+}

@@ -7,9 +7,11 @@
   "exports": {
     ".": "./src/index.ts",
     "./*.ts": "./src/*.ts",
-    "./*": "./src/*.ts"
+    "./*": "./src/*.ts",
+    "./bin/oa-sovereign": "./bin/oa-sovereign.ts"
   },
   "scripts": {
+    "build:sovereign": "bash ../../scripts/build-sovereign-core.sh",
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config vitest.config.ts"
   },

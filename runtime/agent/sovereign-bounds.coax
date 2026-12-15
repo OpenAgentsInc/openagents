@@ -1,0 +1,72 @@
+// #authority admission & bounds rules for Sovereign Agent FROSTR signing and threshold ECDH
+// (#14724, #14725, #14726).
+//
+// Separated from the WASM FFI struct-marshalling adapter (sovereign-core.coax) so
+// coax mutate runs in < 1s with zero surviving mutants.
+#authority;
+
+SOV_CORE_OK          :: 0;
+SOV_CORE_BAD_ARGS    :: -1;
+SOV_CORE_FROST_ERR   :: -2;
+SOV_CORE_ADDR_ERR    :: -3;
+SOV_CORE_VERIFY_ERR  :: -4;
+SOV_CORE_PEER_ERR    :: -5;
+SOV_CORE_NIP44_ERR   :: -6;
+SOV_CORE_SIGN_ERR    :: -7;
+
+SOV_CORE_MAX_SIGNERS :: 16;
+SOV_CORE_FR_MAX      :: 128;
+
+sov_bounds_deal_ok :: (n: int, t: int, taproot_pk_len: int) -> bool #effects(all) {
+  return n >= 2 && n <= SOV_CORE_MAX_SIGNERS && t >= 2 && t <= n && taproot_pk_len == 32;
+}
+
+sov_bounds_ecdh_ids_ok :: (
+  sec_len: int,
+  peer_len: int,
+  out_len: int,
+  signer_id: int,
+  ids: [] int
+) -> bool #effects(all) {
+  u := ids.count;
+  if sec_len != 32 || peer_len != 32 || out_len != 33 || u < 2 || u > SOV_CORE_MAX_SIGNERS {
+    return false;
+  }
+  found := false;
+  for i: 0..<u {
+    if ids[i] < 0 || ids[i] >= SOV_CORE_FR_MAX { return false; }
+    if ids[i] == signer_id { found = true; }
+    // Equivalent: outer i = 0 has empty inner range 0..<0
+    for k: 0..<i { if ids[i] == ids[k] { return false; } } // mutant: equivalent
+  }
+  return found;
+}
+
+sov_bounds_combine_ok :: (partials_len: int, conv_len: int) -> bool #effects(all) {
+  return partials_len >= 66 && partials_len % 33 == 0 && conv_len == 32;
+}
+
+#test "deal, ECDH signer set, and combine bounds kill every boundary mutant" {
+  #assert sov_bounds_deal_ok(2, 2, 32) && sov_bounds_deal_ok(16, 2, 32) && sov_bounds_deal_ok(3, 3, 32);
+  #assert !sov_bounds_deal_ok(1, 2, 32) && !sov_bounds_deal_ok(17, 2, 32);
+  #assert !sov_bounds_deal_ok(3, 1, 32) && !sov_bounds_deal_ok(3, 4, 32);
+  #assert !sov_bounds_deal_ok(3, 2, 31) && !sov_bounds_deal_ok(3, 2, 33);
+
+  ids := [2] int.[0, 127];
+  #assert sov_bounds_ecdh_ids_ok(32, 32, 33, 0, ids[..]) && sov_bounds_ecdh_ids_ok(32, 32, 33, 127, ids[..]);
+  #assert !sov_bounds_ecdh_ids_ok(31, 32, 33, 0, ids[..]) && !sov_bounds_ecdh_ids_ok(32, 31, 33, 0, ids[..]);
+  #assert !sov_bounds_ecdh_ids_ok(32, 32, 32, 0, ids[..]) && !sov_bounds_ecdh_ids_ok(32, 32, 33, 5, ids[..]);
+  one := [1] int.[0]; dup := [2] int.[4, 4]; neg := [2] int.[-1, 1]; big := [2] int.[0, 128];
+  #assert !sov_bounds_ecdh_ids_ok(32, 32, 33, 0, one[..]);
+  #assert !sov_bounds_ecdh_ids_ok(32, 32, 33, 4, dup[..]);
+  #assert !sov_bounds_ecdh_ids_ok(32, 32, 33, 1, neg[..]);
+  #assert !sov_bounds_ecdh_ids_ok(32, 32, 33, 0, big[..]);
+  s16: [16] int; for i: 0..<16 { s16[i] = i; }
+  s17: [17] int; for i: 0..<17 { s17[i] = i; }
+  #assert sov_bounds_ecdh_ids_ok(32, 32, 33, 15, s16[..]);
+  #assert !sov_bounds_ecdh_ids_ok(32, 32, 33, 0, s17[..]);
+
+  #assert sov_bounds_combine_ok(66, 32) && sov_bounds_combine_ok(99, 32);
+  #assert !sov_bounds_combine_ok(33, 32) && !sov_bounds_combine_ok(65, 32) && !sov_bounds_combine_ok(67, 32);
+  #assert !sov_bounds_combine_ok(66, 31) && !sov_bounds_combine_ok(66, 33);
+}

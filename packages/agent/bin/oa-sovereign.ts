@@ -1,0 +1,489 @@
+#!/usr/bin/env node
+import { spawn, type ChildProcess } from "node:child_process"
+import fs from "node:fs"
+import net from "node:net"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import {
+  decodeShareCredential,
+  deploySovereignAgent,
+  guardianRevokeRunnerAndSweep,
+  makeOpenAiCompatibleBackend,
+  Nip90ComputeDvm,
+  NostrRelayClient,
+  PolicyTreasurySigner,
+  runStatelessSovereignTick,
+  SovereignCoreEngine,
+  startEmbeddedNostrRelay,
+  type SovereignBitcoinNetwork
+} from "../src/sovereign/index.ts"
+
+function flag(args: ReadonlyArray<string>, name: string): string | undefined {
+  const i = args.indexOf(name)
+  return i >= 0 && i + 1 < args.length ? args[i + 1] : undefined
+}
+
+function intFlag(args: ReadonlyArray<string>, name: string, fallback: number): number {
+  const raw = flag(args, name)
+  if (raw === undefined) return fallback
+  const v = Number(raw)
+  return Number.isSafeInteger(v) ? v : fallback
+}
+
+async function allocateFreePort(): Promise<number> {
+  return await new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.once("error", reject)
+    srv.listen(0, "127.0.0.1", () => {
+      const addr = srv.address()
+      const port = typeof addr === "object" && addr ? addr.port : 0
+      srv.close(() => resolve(port))
+    })
+  })
+}
+
+async function waitForHttpOk(url: string, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(1_500) })
+      if (res.ok) return
+    } catch {
+      // retry until ready
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  throw new Error(`Timed out waiting for ${url} after ${timeoutMs}ms`)
+}
+
+async function waitForWsReady(wsUrl: string, core: SovereignCoreEngine, timeoutMs: number): Promise<void> {
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    try {
+      const c = await NostrRelayClient.connect(wsUrl, core, 1_000)
+      c.close()
+      return
+    } catch {
+      await new Promise((r) => setTimeout(r, 150))
+    }
+  }
+  throw new Error(`Timed out waiting for Nostr relay ${wsUrl} after ${timeoutMs}ms`)
+}
+
+async function runSubprocessStatelessTick(opts: {
+  readonly relayUrl: string
+  readonly runnerShare: string
+  readonly maxBidSats?: number
+}): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly filesWritten: number }> {
+  const scriptPath = fileURLToPath(import.meta.url)
+  const emptyWorkdir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-sov-zero-disk-"))
+  try {
+    const cliArgs = [
+      "--experimental-strip-types",
+      "--no-warnings",
+      scriptPath,
+      "tick",
+      "--relay",
+      opts.relayUrl,
+      "--share",
+      opts.runnerShare
+    ]
+    if (opts.maxBidSats !== undefined) {
+      cliArgs.push("--max-bid-sats", String(opts.maxBidSats))
+    }
+    const res = await new Promise<{ exitCode: number; stdout: string; stderr: string }>(
+      (resolve, reject) => {
+        const child = spawn(process.execPath, cliArgs, {
+          cwd: emptyWorkdir,
+          env: {
+            PATH: process.env["PATH"] ?? "",
+            HOME: emptyWorkdir,
+            TMPDIR: emptyWorkdir
+          },
+          stdio: ["ignore", "pipe", "pipe"]
+        })
+        const timer = setTimeout(() => {
+          child.kill("SIGKILL")
+          reject(new Error("Stateless tick subprocess timed out after 45s"))
+        }, 45_000)
+        let stdout = ""
+        let stderr = ""
+        child.stdout.on("data", (d: Buffer) => {
+          stdout += d.toString("utf8")
+        })
+        child.stderr.on("data", (d: Buffer) => {
+          stderr += d.toString("utf8")
+        })
+        child.on("error", (err) => {
+          clearTimeout(timer)
+          reject(err)
+        })
+        child.on("close", (code) => {
+          clearTimeout(timer)
+          resolve({ exitCode: code ?? 1, stdout: stdout.trim(), stderr: stderr.trim() })
+        })
+      }
+    )
+    const entries = fs.readdirSync(emptyWorkdir)
+    return { ...res, filesWritten: entries.length }
+  } finally {
+    fs.rmSync(emptyWorkdir, { recursive: true, force: true })
+  }
+}
+
+async function main(): Promise<void> {
+  const argv = process.argv.slice(2)
+  const verb = argv[0]
+
+  if (!verb || verb === "--help" || verb === "-h") {
+    console.log(
+      [
+        "Usage: oa-sovereign <command> [options]",
+        "",
+        "Commands:",
+        "  deploy          Deploy 2-of-3 FROSTR Sovereign Agent onto a Nostr relay",
+        "  policy-signer   Run headless Share 2 Bifrost + #authority Treasury Signer",
+        "  compute-dvm     Run headless NIP-90 Paid Compute DVM (5050 -> 7000 -> 6050)",
+        "  tick            Run ONE zero-disk stateless tick (--relay URL --share bfshare1...)",
+        "  run-mvp-e2e     Full live E2E: Coax Nostr relay + live local LLM + 2 cold ticks + sweep"
+      ].join("\n")
+    )
+    return
+  }
+
+  const core = SovereignCoreEngine.loadSync()
+
+  if (verb === "deploy") {
+    const relayUrl = flag(argv, "--relay")
+    if (!relayUrl) throw new Error("--relay ws://... is required")
+    const name = flag(argv, "--name") ?? "SovereignAlpha"
+    const about = flag(argv, "--about") ?? "Autonomous FROSTR Sovereign Agent"
+    const goal = flag(argv, "--goal") ?? "Research Bitcoin + Nostr protocol improvements and publish concise findings"
+    const network = (flag(argv, "--network") ?? "mainnet") as SovereignBitcoinNetwork
+    const initialBalanceSats = intFlag(argv, "--balance-sats", 10_000)
+    const allowanceSats = intFlag(argv, "--allowance-sats", 5_000)
+    const perOperationCapSats = intFlag(argv, "--per-op-sats", 1_000)
+    const reserveFloorSats = intFlag(argv, "--reserve-sats", 1_000)
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    const { bundle, policySigner, policyRelay } = await deploySovereignAgent({
+      relayUrl,
+      name,
+      about,
+      goals: [goal],
+      network,
+      initialBalanceSats,
+      policy: {
+        allowanceSats,
+        perOperationCapSats,
+        feeCeilingSats: 100,
+        reserveFloorSats,
+        warnAtBps: 5000,
+        conserveAtBps: 8500,
+        startsAtSec: nowSec - 60,
+        expiresAtSec: nowSec + 86_400
+      },
+      core
+    })
+    console.log(JSON.stringify(bundle, null, 2))
+    if (!argv.includes("--keep-signer")) {
+      policySigner.stop()
+      policyRelay.close()
+    }
+    return
+  }
+
+  if (verb === "policy-signer") {
+    const relayUrl = flag(argv, "--relay")
+    const group = flag(argv, "--group")
+    const share = flag(argv, "--share")
+    const taprootPk = flag(argv, "--taproot-pk")
+    const taprootAddr = flag(argv, "--taproot-addr")
+    if (!relayUrl || !group || !share || !taprootPk || !taprootAddr) {
+      throw new Error("policy-signer requires --relay, --group, --share, --taproot-pk, --taproot-addr")
+    }
+    const nowSec = Math.floor(Date.now() / 1000)
+    const decodedShare = decodeShareCredential(share)
+    const relay = await NostrRelayClient.connect(relayUrl, core, {
+      authSecretHex: decodedShare.transportSecretHex
+    })
+    const signer = new PolicyTreasurySigner({
+      core,
+      relay,
+      group,
+      share,
+      taprootPubkeyHex: taprootPk,
+      taprootAddress: taprootAddr,
+      initialBalanceSats: intFlag(argv, "--balance-sats", 10_000),
+      policy: {
+        allowanceSats: intFlag(argv, "--allowance-sats", 5_000),
+        perOperationCapSats: intFlag(argv, "--per-op-sats", 1_000),
+        feeCeilingSats: intFlag(argv, "--fee-cap-sats", 100),
+        reserveFloorSats: intFlag(argv, "--reserve-sats", 1_000),
+        warnAtBps: 5000,
+        conserveAtBps: 8500,
+        startsAtSec: nowSec - 60,
+        expiresAtSec: nowSec + 86_400
+      }
+    })
+    signer.start()
+    await signer.publishStatement()
+    console.log(JSON.stringify({ status: "listening", statement: signer.getStatement() }))
+    await new Promise(() => {})
+    return
+  }
+
+  if (verb === "compute-dvm") {
+    const relayUrl = flag(argv, "--relay")
+    const llmUrl = flag(argv, "--llm-url") ?? "http://127.0.0.1:8091"
+    const modelId = flag(argv, "--model") ?? "Qwen3.5-0.8B"
+    const priceSats = intFlag(argv, "--price-sats", 250)
+    if (!relayUrl) throw new Error("compute-dvm requires --relay ws://...")
+    const relay = await NostrRelayClient.connect(relayUrl, core)
+    const dvm = new Nip90ComputeDvm({
+      core,
+      relay,
+      backend: makeOpenAiCompatibleBackend({ baseUrl: llmUrl, modelId }),
+      priceSats
+    })
+    dvm.start()
+    console.log(
+      JSON.stringify({
+        status: "listening",
+        dvmPubkeyHex: dvm.dvmPubkeyHex,
+        priceSats: dvm.priceSats,
+        paymentDestination: dvm.paymentDestination,
+        modelId
+      })
+    )
+    await new Promise(() => {})
+    return
+  }
+
+  if (verb === "tick") {
+    const relayUrl = flag(argv, "--relay")
+    const share = flag(argv, "--share")
+    if (!relayUrl || !share) {
+      throw new Error("tick requires ONLY --relay ws://... and --share bfshare1...")
+    }
+    const maxBid = flag(argv, "--max-bid-sats")
+    const res = await runStatelessSovereignTick({
+      relayUrl,
+      runnerShareCredential: share,
+      ...(maxBid !== undefined ? { maxBidSats: Number(maxBid) } : {}),
+      core
+    })
+    console.log(JSON.stringify(res, null, 2))
+    return
+  }
+
+  if (verb === "run-mvp-e2e") {
+    const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..")
+    const nativeRelayBin =
+      flag(argv, "--relay-bin") ?? path.join(repoRoot, "protocols", "nostr", "relay", "bin", "relay")
+    const llamaBin =
+      flag(argv, "--llama-bin") ?? path.join(os.homedir(), ".openagents", "bin", "llama-server")
+    const modelPath =
+      flag(argv, "--model-path") ??
+      path.join(
+        os.homedir(),
+        ".openagents",
+        "models",
+        "inkling-2-mini",
+        "Inkling-2-Mini-IQ4_NL.gguf"
+      )
+    const explicitLlmUrl = flag(argv, "--llm-url")
+
+    let relayChild: ChildProcess | null = null
+    let embeddedRelay: Awaited<ReturnType<typeof startEmbeddedNostrRelay>> | null = null
+    let llamaChild: ChildProcess | null = null
+    let dvmRelay: NostrRelayClient | null = null
+    let dvm: Nip90ComputeDvm | null = null
+    let policyRelay: NostrRelayClient | null = null
+    let policySigner: PolicyTreasurySigner | null = null
+
+    try {
+      let relayUrl: string
+      let relayKind: "coax-native-relay" | "embedded-relay"
+      if (fs.existsSync(nativeRelayBin)) {
+        const relayPort = await allocateFreePort()
+        relayUrl = `ws://127.0.0.1:${relayPort}`
+        relayChild = spawn(
+          nativeRelayBin,
+          ["--listen", "127.0.0.1", "--port", String(relayPort), "--url", relayUrl],
+          { stdio: ["ignore", "pipe", "pipe"] }
+        )
+        await waitForWsReady(relayUrl, core, 10_000)
+        relayKind = "coax-native-relay"
+      } else {
+        embeddedRelay = await startEmbeddedNostrRelay({ core })
+        relayUrl = embeddedRelay.url
+        relayKind = "embedded-relay"
+      }
+
+      let llmUrl = explicitLlmUrl
+      let modelId = flag(argv, "--model") ?? "Inkling-2-Mini"
+      if (!llmUrl) {
+        if (!fs.existsSync(llamaBin) || !fs.existsSync(modelPath)) {
+          throw new Error(
+            `Real LLM binary/model missing (${llamaBin}, ${modelPath}); pass --llm-url`
+          )
+        }
+        const llmPort = await allocateFreePort()
+        llmUrl = `http://127.0.0.1:${llmPort}`
+        llamaChild = spawn(
+          llamaBin,
+          [
+            "-m",
+            modelPath,
+            "--host",
+            "127.0.0.1",
+            "--port",
+            String(llmPort),
+            "-c",
+            "2048"
+          ],
+          { stdio: ["ignore", "pipe", "pipe"] }
+        )
+        await waitForHttpOk(`${llmUrl}/health`, 60_000)
+      }
+
+      dvmRelay = await NostrRelayClient.connect(relayUrl, core)
+      dvm = new Nip90ComputeDvm({
+        core,
+        relay: dvmRelay,
+        backend: makeOpenAiCompatibleBackend({ baseUrl: llmUrl, modelId }),
+        priceSats: 250
+      })
+      dvm.start()
+
+      const nowSec = Math.floor(Date.now() / 1000)
+      const deployed = await deploySovereignAgent({
+        relayUrl,
+        name: "Sovereign-Genesis-01",
+        about: "First zero-disk FROSTR Sovereign Agent buying NIP-90 compute with Bitcoin",
+        goals: [
+          "Coordinate threshold-signed research updates on Nostr while conserving sovereign Bitcoin treasury"
+        ],
+        network: "mainnet",
+        initialBalanceSats: 10_000,
+        policy: {
+          allowanceSats: 5_000,
+          perOperationCapSats: 600,
+          feeCeilingSats: 50,
+          reserveFloorSats: 1_000,
+          warnAtBps: 5000,
+          conserveAtBps: 8500,
+          startsAtSec: nowSec - 60,
+          expiresAtSec: nowSec + 86_400
+        },
+        core
+      })
+      policySigner = deployed.policySigner
+      policyRelay = deployed.policyRelay
+
+      // Cold Stateless Process #1 (empty cwd/HOME, ONLY --relay and --share)
+      const tick1Proc = await runSubprocessStatelessTick({
+        relayUrl,
+        runnerShare: deployed.bundle.runnerShareCredential
+      })
+      if (tick1Proc.exitCode !== 0 || tick1Proc.filesWritten !== 0) {
+        throw new Error(
+          `Tick #1 subprocess failed (exit=${tick1Proc.exitCode}, files=${tick1Proc.filesWritten}): ${tick1Proc.stderr}`
+        )
+      }
+      const tick1 = JSON.parse(tick1Proc.stdout)
+
+      // Cold Stateless Process #2 (fresh process resuming encrypted state from relay!)
+      const tick2Proc = await runSubprocessStatelessTick({
+        relayUrl,
+        runnerShare: deployed.bundle.runnerShareCredential
+      })
+      if (tick2Proc.exitCode !== 0 || tick2Proc.filesWritten !== 0) {
+        throw new Error(
+          `Tick #2 subprocess failed (exit=${tick2Proc.exitCode}, files=${tick2Proc.filesWritten}): ${tick2Proc.stderr}`
+        )
+      }
+      const tick2 = JSON.parse(tick2Proc.stdout)
+
+      // Guardian revokes Share 1 and sweeps remaining Bitcoin with Share 3 + Share 2
+      const guardianAddr = core.dealThresholdKeyset({
+        threshold: 2,
+        totalSigners: 2,
+        network: "mainnet"
+      }).taprootAddress
+      const sweep = await guardianRevokeRunnerAndSweep({
+        relayUrl,
+        policySigner,
+        guardianShareCredential: deployed.bundle.guardianShareCredential,
+        sweepToAddress: guardianAddr,
+        feeSats: 10,
+        core
+      })
+
+      // Revoked Runner Share 1 can no longer decrypt state or run a tick!
+      const revokedProc = await runSubprocessStatelessTick({
+        relayUrl,
+        runnerShare: deployed.bundle.runnerShareCredential
+      })
+
+      console.log(
+        JSON.stringify(
+          {
+            ok: true,
+            relayKind,
+            relayUrl,
+            llmModel: modelId,
+            agent: {
+              npub: deployed.bundle.npub,
+              agentPubkeyHex: deployed.bundle.agentPubkeyHex,
+              taprootAddress: deployed.bundle.taprootAddress,
+              profileEventId: deployed.bundle.profileEventId
+            },
+            tick1: {
+              tickNumber: tick1.tickNumber,
+              spentSats: tick1.spentSats,
+              feeSats: tick1.feeSats,
+              remainingBalanceSats: tick1.remainingBalanceSats,
+              filesWrittenToDisk: tick1Proc.filesWritten,
+              dvmResponseText: tick1.dvmResponseText,
+              publishedNoteEventId: tick1.publishedNoteEventId,
+              trajectoryEventId: tick1.trajectoryEventId
+            },
+            tick2: {
+              tickNumber: tick2.tickNumber,
+              spentSats: tick2.spentSats,
+              feeSats: tick2.feeSats,
+              remainingBalanceSats: tick2.remainingBalanceSats,
+              filesWrittenToDisk: tick2Proc.filesWritten,
+              dvmResponseText: tick2.dvmResponseText,
+              publishedNoteEventId: tick2.publishedNoteEventId,
+              trajectoryEventId: tick2.trajectoryEventId
+            },
+            guardianSweep: sweep,
+            revokedRunnerBlocked: revokedProc.exitCode !== 0
+          },
+          null,
+          2
+        )
+      )
+    } finally {
+      dvm?.stop()
+      dvmRelay?.close()
+      policySigner?.stop()
+      policyRelay?.close()
+      if (llamaChild) llamaChild.kill("SIGTERM")
+      if (relayChild) relayChild.kill("SIGTERM")
+      if (embeddedRelay) await embeddedRelay.close()
+    }
+    return
+  }
+
+  throw new Error(`Unknown oa-sovereign command: ${verb}`)
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.stack ?? err.message : String(err))
+  process.exit(1)
+})
