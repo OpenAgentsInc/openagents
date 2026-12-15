@@ -26,6 +26,8 @@ import {
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
+import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+import { wrapWorkspaceToolsForContainer } from "../tools/containerTools.ts"
 import { TodoStore, createTodoTools, createWebFetchTool } from "../tools/extraTools.ts"
 import {
   createDefaultWorkspaceTools,
@@ -303,6 +305,7 @@ export type SlashActionResult =
   | { readonly kind: "whoami" }
   | { readonly kind: "switch-mode"; readonly mode: ExecutionMode }
   | { readonly kind: "resume"; readonly selector?: string | undefined }
+  | { readonly kind: "tbench"; readonly rawCommand: string }
   | { readonly kind: "compact"; readonly focus?: string | undefined }
   | { readonly kind: "diff"; readonly staged: boolean }
   | { readonly kind: "fork" }
@@ -430,6 +433,7 @@ export class ChatSession {
   private subagentModel: string | undefined
   private subagentEffort: ReasoningEffortProfile | undefined
   private cloudAuth: OpenAgentsStoredAuth | undefined
+  private containerBinding: SessionContainerBinding | null = null
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
   private dynamicTools: ReadonlyArray<WorkspaceTool> = []
@@ -500,7 +504,8 @@ export class ChatSession {
         : undefined
     this.subagentEffort = sessionOptions?.subagentEffort
     this.cloudAuth = cloudAuth
-    this.baseTools = tools
+    const wrappedTools = wrapWorkspaceToolsForContainer(tools, () => this.containerBinding)
+    this.baseTools = wrappedTools
     this.transcript = transcript
     this.workspaceSessionId = transcript?.sessionId ?? "psionic-session"
     this.depth = sessionOptions?.depth ?? 0
@@ -608,7 +613,7 @@ export class ChatSession {
       extraBuiltins.push(subagentTool)
     }
 
-    this.tools = assembleToolPool([...tools, ...extraBuiltins])
+    this.tools = assembleToolPool([...wrappedTools, ...extraBuiltins])
   }
 
   private getActiveModelLabel(): string | undefined {
@@ -681,6 +686,16 @@ export class ChatSession {
     if (activeRsi && activeRsi.status !== "complete") {
       sections.push(buildActiveRsiSystemContext(activeRsi))
     }
+    if (this.containerBinding) {
+      sections.push(
+        [
+          "[Active Terminal-Bench Container]",
+          `- Container: ${this.containerBinding.containerName}${this.containerBinding.taskSlug ? ` (task: ${this.containerBinding.taskSlug})` : ""}`,
+          `- Workdir: ${this.containerBinding.containerWorkdir}`,
+          "- All workspace tools (`bash`, `read`, `list`, `glob`, `grep`, `write`, `edit`) execute directly inside this isolated Linux container."
+        ].join("\n")
+      )
+    }
     return sections.join("\n\n")
   }
 
@@ -694,6 +709,18 @@ export class ChatSession {
 
   getTranscriptSessionId(): string | undefined {
     return this.transcript?.sessionId
+  }
+
+  bindContainer(binding: SessionContainerBinding): void {
+    this.containerBinding = binding
+  }
+
+  unbindContainer(): void {
+    this.containerBinding = null
+  }
+
+  getContainerBinding(): SessionContainerBinding | null {
+    return this.containerBinding
   }
 
   getTools(): ReadonlyArray<WorkspaceTool> {
@@ -1557,6 +1584,12 @@ export class ChatSession {
         return { kind: "resume", selector: selector.length > 0 ? selector : undefined }
       }
 
+      case "bench":
+      case "tbench":
+      case "tb":
+      case "terminal-bench":
+        return { kind: "tbench", rawCommand: raw.trim() }
+
       case "fork":
         return { kind: "fork" }
 
@@ -2154,6 +2187,7 @@ export class ChatSession {
             "  /diff [--staged]   Show colored git diff for the current workspace",
             "  /export [path]     Export the current session as ATIF-v1.8 (--atif|--jsonl|--md, --no-redact)",
             "  /rsi [objective]   Recursive Self-Improvement loop (status|scorecard|run-shift|pause|resume|cap|mine)",
+            "  /bench [task|cmd]  Load & run Terminal-Bench tasks live in Docker (list|random|load|verify|status|reset|stop|sync)",
             "  /goal [objective]  Autonomous multi-turn thread goal (--budget <n>|edit|pause|resume|clear)",
             "  /persistent [mode] Toggle persistent multi-turn execution mode (on|off|status)",
             "  /theme <name>      Switch color theme (dark, light, or none)",
@@ -2449,7 +2483,7 @@ export class ChatSession {
         // Guard: if the model still returned tool calls after the native budget notice (or at max rounds),
         // do NOT execute more tools — run one final fallback round with `toolChoice: "none"`.
         const effectiveMaxRounds =
-          this.rsiStore.getLoop()?.status === "active"
+          this.rsiStore.getLoop()?.status === "active" || this.containerBinding !== null
             ? Math.max(this.maxToolRounds, 24)
             : this.maxToolRounds
         if (limitNoticeSent || round >= effectiveMaxRounds) {

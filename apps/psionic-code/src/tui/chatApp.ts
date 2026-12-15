@@ -88,7 +88,12 @@ import {
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
+import type { TBenchProgressCallbacks } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
 import { runSubagentFollowUp } from "../chat/subagent.ts"
+import {
+  PsionicTBenchController,
+  type ComposerTBenchTaskOption
+} from "../chat/tbench.ts"
 import {
   createSessionTranscript,
   listSavedSessions,
@@ -613,6 +618,24 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  let tbenchAutocompleteTasks: ReadonlyArray<ComposerTBenchTaskOption> = []
+  const tbenchController = new PsionicTBenchController({
+    onBindContainer: (binding) => {
+      session?.bindContainer(binding)
+    },
+    onUnbindContainer: () => {
+      session?.unbindContainer()
+    },
+    onCatalogUpdated: (tasks) => {
+      tbenchAutocompleteTasks = tasks
+    }
+  })
+  try {
+    tbenchAutocompleteTasks = tbenchController.listAutocompleteTasks()
+  } catch {
+    tbenchAutocompleteTasks = []
+  }
+
   const refreshAutocomplete = (): void => {
     if (panelSelectedIndex !== undefined || isStreaming) {
       closeAutocomplete()
@@ -622,7 +645,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const dynamicCommands = session ? session.getDynamicSlashCommands() : []
     const next = computeAutocompleteItems(text, {
       commands: [...BUILTIN_SLASH_COMMANDS, ...dynamicCommands],
-      workspaceFiles: text.includes("@") ? workspaceFileIndex.getFiles() : undefined
+      workspaceFiles: text.includes("@") ? workspaceFileIndex.getFiles() : undefined,
+      tbenchTasks: tbenchAutocompleteTasks
     })
     autocompleteItems = next
     autocompleteIndex = next.length > 0 ? Math.min(autocompleteIndex, next.length - 1) : 0
@@ -1013,7 +1037,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       todoSummary,
       persistentMode: session?.isPersistentMode(),
       goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal()),
-      rsiBadge: formatRsiFooterBadge(session?.getRsiStore().getLoop())
+      rsiBadge: formatRsiFooterBadge(session?.getRsiStore().getLoop()),
+      tbenchBadge: tbenchController.getFooterBadge()
     })
     footerRightText.content = getFooterRightText()
 
@@ -1045,6 +1070,125 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     scrollBox.add(box)
     renderer.requestRender()
+  }
+
+  const appendMarkdownBlock = (markdown: string): void => {
+    const row = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "row",
+      alignItems: "flex-start",
+      paddingLeft: 1,
+      paddingRight: 1
+    })
+    row.add(
+      new TextRenderable(renderer, {
+        content: PSIONIC_GLYPHS.bullet,
+        fg: theme.text.primary,
+        width: 2,
+        flexShrink: 0,
+        height: 1
+      })
+    )
+    const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
+    bodyCol.add(
+      createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+        content: markdown,
+        streaming: false
+      })
+    )
+    row.add(bodyCol)
+    scrollBox.add(row)
+    renderer.requestRender()
+  }
+
+  const createTBenchProgressCallbacks = (): TBenchProgressCallbacks => {
+    const stepRows = new Map<string, ToolTreeRow>()
+    return {
+      onStatus: (phase, detail) => {
+        if (closing) return
+        updateSpinnerVerb(detail ? `${phase} (${detail})` : phase)
+      },
+      onStepStart: (stepId, commandLabel) => {
+        if (closing) return
+        const box = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "column",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        const headerRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        const dot = new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.bullet,
+          fg: theme.text.accent,
+          width: 2,
+          flexShrink: 0,
+          height: 1
+        })
+        headerRow.add(dot)
+        headerRow.add(
+          new TextRenderable(renderer, {
+            content: t`${bold(fg(theme.text.primary)(commandLabel))}`,
+            flexGrow: 1,
+            wrapMode: "word"
+          })
+        )
+        const resultRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        resultRow.add(
+          new TextRenderable(renderer, {
+            content: PSIONIC_GLYPHS.resultConnector,
+            fg: theme.text.subtle,
+            width: 5,
+            flexShrink: 0,
+            height: 1
+          })
+        )
+        const result = new TextRenderable(renderer, {
+          content: "Running…",
+          fg: theme.text.muted,
+          flexGrow: 1,
+          wrapMode: "word"
+        })
+        resultRow.add(result)
+        box.add(headerRow)
+        box.add(resultRow)
+        const row: ToolTreeRow = { box, dot, result }
+        stepRows.set(stepId, row)
+        scrollBox.add(row.box)
+        renderer.requestRender()
+      },
+      onStepFinish: (stepId, result) => {
+        if (closing) return
+        const row = stepRows.get(stepId)
+        stepRows.delete(stepId)
+        const ok = result.exitCode === 0 && !result.timedOut
+        const firstLine =
+          result.output
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.length > 0) ?? (ok ? "ok" : `exit ${result.exitCode}`)
+        const preview = firstLine.length > 110 ? `${firstLine.slice(0, 109)}…` : firstLine
+        if (row) {
+          row.dot.fg = ok ? theme.feedback.success : theme.feedback.error
+          row.result.content = result.timedOut ? `timed out · ${preview}` : preview
+          row.result.fg = ok ? theme.text.secondary : theme.feedback.error
+        } else {
+          appendNotice(`${result.commandLabel}: ${preview}`, ok ? theme.text.secondary : theme.feedback.error)
+        }
+        renderer.requestRender()
+      },
+      onMarkdownNotice: (md) => {
+        if (closing) return
+        appendMarkdownBlock(md)
+      }
+    }
   }
 
   // UserPromptMessage.tsx + HighlightedThinkingText.tsx: full-width subtle band, subtle `❯` gutter, white text.
@@ -1090,6 +1234,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     unsubscribeSubagents = undefined
     mcpManager.disconnectAll()
     activeAbort?.abort()
+    await tbenchController.stopActiveSession().catch(() => {})
     await shutdownRenderer(renderer)
     resolveExit()
   }
@@ -1641,6 +1786,58 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       appendNotice(action.text, theme.text.secondary)
       updateChrome()
       return
+    }
+    if (action.kind === "tbench") {
+      setComposerBusy(true)
+      startSpinner("Running Terminal-Bench…", false)
+      const progress = createTBenchProgressCallbacks()
+      try {
+        const result = await tbenchController.executeSlashCommand(action.rawCommand, {
+          conversationId: session.getTranscriptSessionId(),
+          progress
+        })
+        updateChrome()
+        if (result.kind === "error") {
+          stopSpinner("Terminal-Bench command failed.", theme.feedback.error)
+          appendNotice(result.error, theme.feedback.error)
+          return
+        }
+        if (result.kind === "markdown") {
+          stopSpinner()
+          appendMarkdownBlock(result.markdown)
+          return
+        }
+        // `run-turn`: show banner, release composer lock so `runPrompt` streams the live agent turn,
+        // and auto-run the official Terminal-Bench verifier once the agent finishes!
+        stopSpinner()
+        appendMarkdownBlock(result.headerMarkdown)
+        setComposerBusy(false)
+        await runPrompt(result.agentPrompt)
+        if (!closing && result.shouldAutoVerify && tbenchController.getActiveSession() !== null) {
+          setComposerBusy(true)
+          startSpinner(`Verifying ${result.task.slug}…`, false)
+          try {
+            const verified = await tbenchController.verifyActiveSession(
+              createTBenchProgressCallbacks()
+            )
+            stopSpinner()
+            if (verified) {
+              appendMarkdownBlock(verified.markdown)
+            }
+          } finally {
+            setComposerBusy(false)
+            updateChrome()
+            input.focus()
+            renderer.requestRender()
+          }
+        }
+        return
+      } finally {
+        setComposerBusy(false)
+        updateChrome()
+        input.focus()
+        renderer.requestRender()
+      }
     }
     if (action.kind === "resume") {
       if (!action.selector) {

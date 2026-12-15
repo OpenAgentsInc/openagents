@@ -175,6 +175,7 @@ export function formatFooterLeft(options: {
   readonly persistentMode?: boolean | undefined
   readonly goalBadge?: string | undefined
   readonly rsiBadge?: string | undefined
+  readonly tbenchBadge?: string | undefined
 }): string {
   if (!options.endpoint) {
     return "connecting…"
@@ -191,6 +192,9 @@ export function formatFooterLeft(options: {
   }
   if (options.rsiBadge) {
     parts.push(options.rsiBadge)
+  }
+  if (options.tbenchBadge) {
+    parts.push(options.tbenchBadge)
   }
   if (options.permissionMode && options.permissionMode !== "auto") {
     parts.push(`perm:${options.permissionMode}`)

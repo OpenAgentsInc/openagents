@@ -28,7 +28,7 @@ export interface ParsedTBenchSlashCommand {
   readonly extraPrompt: string
 }
 
-const TBENCH_COMMAND_RE = /^\/(?:tbench|tb|terminal-bench)(?:\s+([\s\S]*))?$/i
+const TBENCH_COMMAND_RE = /^\/(?:tbench|bench|tb|terminal-bench)(?:\s+([\s\S]*))?$/i
 
 const tokenizeFirstLineArgs = (raw: string): ReadonlyArray<string> => {
   const out: Array<string> = []
@@ -504,7 +504,7 @@ export const BUILTIN_TBENCH_AUTOCOMPLETE_TASKS: ReadonlyArray<ComposerTBenchTask
 ]
 
 const TBENCH_ARG_TRIGGER_RE =
-  /^\s*(\/(?:tbench|tb|terminal-bench)[ \t]+(?:(?:--(?:tb4|tb41|tb2|legacy|load-only|no-run|container-only|no-verify|skip-verify|rebuild|build|pull)[ \t]+)*(?:(run|start|load|list|ls|tasks)[ \t]+)?))([^\s]*)$/i
+  /^\s*(\/(?:tbench|bench|tb|terminal-bench)[ \t]+(?:(?:--(?:tb4|tb41|tb2|legacy|load-only|no-run|container-only|no-verify|skip-verify|rebuild|build|pull)[ \t]+)*(?:(run|start|load|list|ls|tasks)[ \t]+)?))([^\s]*)$/i
 
 export interface DetectedTBenchArgTrigger {
   readonly query: string

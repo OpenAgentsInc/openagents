@@ -5,6 +5,11 @@
 import fs from "node:fs"
 import path from "node:path"
 import { BoxRenderable, TextRenderable, bold, fg, t, type CliRenderer } from "@opentui/core"
+import {
+  buildTBenchArgPopoverItems,
+  detectTBenchArgTrigger,
+  type ComposerTBenchTaskOption
+} from "@openagentsinc/shared/composer-tbench.ts"
 import { PSIONIC_GLYPHS } from "./layout.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
@@ -34,6 +39,16 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
     argsHint: "[--staged]",
     description: "Show colored workspace git diff",
     submitImmediately: true
+  },
+  {
+    name: "bench",
+    argsHint: "[task|list|random|load|verify|status|reset|stop|sync]",
+    description: "Run Terminal-Bench tasks live in Docker (alias: /tbench)"
+  },
+  {
+    name: "tbench",
+    argsHint: "[task|list|random|load|verify|status|reset|stop|sync]",
+    description: "Run Terminal-Bench tasks live in Docker (TB 4.1 & TB 2.0)"
   },
   {
     name: "rsi",
@@ -187,11 +202,42 @@ export function computeAutocompleteItems(
   options: {
     readonly commands?: ReadonlyArray<SlashCommandDescriptor> | undefined
     readonly workspaceFiles?: ReadonlyArray<string> | undefined
+    readonly tbenchTasks?: ReadonlyArray<ComposerTBenchTaskOption> | undefined
     readonly limit?: number | undefined
   } = {}
 ): ReadonlyArray<AutocompleteItem> {
   const limit = options.limit ?? 7
   const commands = options.commands ?? BUILTIN_SLASH_COMMANDS
+
+  // Mode 0: Terminal-Bench task/subcommand argument completion (`/bench fix`, `/tbench load db`)
+  const tbenchTrigger = detectTBenchArgTrigger(inputText)
+  if (tbenchTrigger) {
+    const scoreFn = (candidate: string, rawQuery: string): number | null => {
+      const score = fuzzyScore(candidate, rawQuery)
+      return score > 0 ? 100 - score : null
+    }
+    const items = buildTBenchArgPopoverItems({
+      query: tbenchTrigger.query,
+      suiteFilter: tbenchTrigger.suiteFilter,
+      taskOnly: tbenchTrigger.taskOnly,
+      tbenchTasks: options.tbenchTasks,
+      limit,
+      scoreFn
+    })
+    return items.map((item) => {
+      const token = item.kind === "tbench-task" ? item.slug : item.subcommand
+      const trailingSpace = item.kind === "tbench-subcommand" && item.trailingSpace === true
+      return {
+        kind: "slash" as const,
+        label: item.label,
+        detail: item.detail,
+        replacement: trailingSpace ? `${token} ` : token,
+        replaceStart: tbenchTrigger.rangeStart,
+        replaceEnd: tbenchTrigger.rangeEnd,
+        submitImmediately: !trailingSpace
+      }
+    })
+  }
 
   // Mode 1: Slash command completion at start of single-line input (`/comp`)
   if (inputText.startsWith("/") && !inputText.includes("\n") && !inputText.includes(" ")) {

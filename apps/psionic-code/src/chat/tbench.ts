@@ -1,0 +1,582 @@
+/**
+ * Layer 2/3 — Terminal-Bench `/bench` & `/tbench` practice controller for Psionic Code.
+ *
+ * Ports OpenAgents Desktop's `TBenchPracticeCoordinator` onto Psionic Code's native
+ * `ChatSession` + container-routed workspace tools, reusing the canonical catalog,
+ * Docker/Colima runtime, container lifecycle, and official verifier from
+ * `@openagentsinc/agent/q/tbench/*` and `@openagentsinc/shared/composer-tbench.ts`.
+ */
+import {
+  parseTBenchSlashCommand,
+  type ComposerTBenchTaskOption,
+  type ParsedTBenchSlashCommand
+} from "@openagentsinc/shared/composer-tbench.ts"
+import {
+  discoverTBenchCatalog,
+  ensureTBenchCatalogSynced,
+  filterTBenchTasks,
+  resolveManagedTBenchRepoDir,
+  resolveTBenchTask
+} from "@openagentsinc/agent/q/tbench/tbenchCatalog.ts"
+import {
+  ensureTBenchContainerRuntime,
+  ensureTBenchTaskImage,
+  runStreamingCommand,
+  startTBenchTaskContainer,
+  stopTBenchContainerSession,
+  verifyTBenchContainerSession
+} from "@openagentsinc/agent/q/tbench/tbenchRuntime.ts"
+import type {
+  TBenchActiveContainerSession,
+  TBenchCatalogOptions,
+  TBenchProgressCallbacks,
+  TBenchTaskDescriptor,
+  TBenchVerificationResult
+} from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
+import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
+
+export { parseTBenchSlashCommand, type ParsedTBenchSlashCommand, type ComposerTBenchTaskOption }
+
+function formatDurationSec(ms: number): string {
+  return `${(Math.max(0, ms) / 1000).toFixed(1)}s`
+}
+
+export function buildPsionicTBenchPrompt(
+  session: TBenchActiveContainerSession,
+  extraPrompt?: string
+): string {
+  const blocks = [
+    "[Terminal-Bench Practice Environment]",
+    `- Task: \`${session.task.name}\` (${session.task.suiteLabel} · ${session.task.category} · ${session.task.difficulty})`,
+    `- Container: \`${session.containerName}\` (\`${session.imageTag}\`)`,
+    `- Working directory inside container: \`${session.containerWorkdir}\``,
+    "- All workspace tools (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep`) execute directly inside this Linux container.",
+    "- Complete the task end-to-end inside the container and verify your work thoroughly before finishing.",
+    "",
+    "Task Instruction:",
+    session.task.instruction
+  ]
+  if (extraPrompt && extraPrompt.trim().length > 0) {
+    blocks.push("", "Additional Operator Guidance:", extraPrompt.trim())
+  }
+  return blocks.join("\n")
+}
+
+export function formatPsionicTBenchHelpMarkdown(): string {
+  return [
+    "### `/bench` (or `/tbench`) — Terminal-Bench Live Practice",
+    "",
+    "- `/bench` or `/bench list [tb2 | tb4 | <filter>]` — Browse local Terminal-Bench tasks (`TB 4.1` & `TB 2.0`)",
+    "- `/bench <task>` — Boot container, route tools inside `/app`, watch the agent solve it live, and run the official verifier",
+    "- `/bench random [tb2 | tb4 | <category>]` — Pick a random matching task and start a live practice run",
+    "- `/bench load <task>` (or `--load-only`) — Boot & attach the task container without auto-submitting the prompt",
+    "- `/bench <task> --no-verify` — Run the agent without auto-running the verifier at turn end",
+    "- `/bench <task> --rebuild` — Force rebuild of `environment/Dockerfile`",
+    "- `/bench sync` — Download or update Terminal-Bench (`TB 4.1` + `TB 2.0`) inside `~/.openagents/tbench/terminal-bench`",
+    "- `/bench verify` — Run the official Terminal-Bench verifier (`tests/test.sh`) on a clean snapshot of the active container",
+    "- `/bench status` — Inspect active container, image, uptime, and latest verifier reward",
+    "- `/bench reset [task]` — Reset the active task to a fresh `/app` container",
+    "- `/bench stop` — Stop and remove the active Terminal-Bench container and restore host tools"
+  ].join("\n")
+}
+
+export function formatPsionicTBenchTaskListMarkdown(
+  allTasks: ReadonlyArray<TBenchTaskDescriptor>,
+  filtered: ReadonlyArray<TBenchTaskDescriptor>,
+  filterLabel: string
+): string {
+  const tb4Count = allTasks.filter((t) => t.suite === "tb4").length
+  const tb2Count = allTasks.filter((t) => t.suite === "tb2").length
+  const shown = filtered.slice(0, 24)
+
+  const lines: Array<string> = [
+    `### Terminal-Bench Catalog (${filtered.length} matching / ${allTasks.length} total · TB 4.1: ${tb4Count}, TB 2.0: ${tb2Count})`,
+    filterLabel ? `Filter: \`${filterLabel}\`` : ""
+  ].filter(Boolean)
+
+  if (shown.length === 0) {
+    lines.push(
+      "",
+      "No tasks matched that filter. Try `/bench list`, `/bench list tb2`, `/bench list tb4`, or `/bench list security`."
+    )
+    return lines.join("\n")
+  }
+
+  lines.push("", "| Task | Suite | Category | Difficulty | Env |", "| --- | --- | --- | --- | --- |")
+  for (const t of shown) {
+    const envKind = t.dockerImage ? "image + Dockerfile" : "Dockerfile"
+    lines.push(
+      `| \`${t.slug}\` | ${t.suiteLabel} | ${t.category} | ${t.difficulty} | ${envKind} |`
+    )
+  }
+  if (filtered.length > shown.length) {
+    lines.push(
+      "",
+      `*Showing ${shown.length} of ${filtered.length} tasks. Narrow with \`/bench list <keyword>\`.*`
+    )
+  }
+  lines.push(
+    "",
+    "**Quick start:** `/bench fix-git`, `/bench regex-log`, `/bench html-js-filter`, `/bench random tb2`, or `/bench load db-wal-recovery`."
+  )
+  return lines.join("\n")
+}
+
+export function formatPsionicTBenchVerificationMarkdown(
+  task: TBenchTaskDescriptor,
+  v: TBenchVerificationResult,
+  containerName: string
+): string {
+  const badge = v.passed ? "PASS" : "FAIL"
+  const lines: Array<string> = [
+    `### Terminal-Bench Verifier: **${badge}** (\`reward = ${v.reward}\`)`,
+    `- **Task:** \`${task.name}\` (${task.suiteLabel}) · **Verifier Mode:** \`${v.mode}\` · **Duration:** ${formatDurationSec(v.durationMs)}`
+  ]
+  if (v.testsTotal > 0) {
+    lines.push(`- **Criteria:** \`${v.testsPassed}/${v.testsTotal}\` passed`)
+    for (const c of v.criteria.slice(0, 12)) {
+      const icon = c.status === "passed" ? "PASS" : c.status === "failed" ? "FAIL" : "INFO"
+      const msg = c.message ? ` — ${c.message.replace(/\s+/g, " ").slice(0, 140)}` : ""
+      lines.push(`  - \`[${icon}]\` \`${c.name}\`${msg}`)
+    }
+  }
+  lines.push(
+    `- **Live Container:** \`${containerName}\` remains attached at \`/app\` — send a follow-up prompt to keep iterating, or run \`/bench verify\`, \`/bench reset\`, or \`/bench stop\`.`
+  )
+  return lines.join("\n")
+}
+
+export type PsionicTBenchActionResult =
+  | {
+      readonly kind: "markdown"
+      readonly ok: boolean
+      readonly subcommand: ParsedTBenchSlashCommand["subcommand"]
+      readonly markdown: string
+      readonly verification?: TBenchVerificationResult | undefined
+    }
+  | {
+      readonly kind: "run-turn"
+      readonly ok: true
+      readonly subcommand: ParsedTBenchSlashCommand["subcommand"]
+      readonly task: TBenchTaskDescriptor
+      readonly containerSession: TBenchActiveContainerSession
+      readonly headerMarkdown: string
+      readonly agentPrompt: string
+      readonly shouldAutoVerify: boolean
+    }
+  | {
+      readonly kind: "error"
+      readonly ok: false
+      readonly subcommand: ParsedTBenchSlashCommand["subcommand"]
+      readonly error: string
+    }
+
+export interface PsionicTBenchControllerOptions {
+  readonly onBindContainer: (binding: SessionContainerBinding) => void
+  readonly onUnbindContainer: () => void
+  readonly onCatalogUpdated?: ((tasks: ReadonlyArray<ComposerTBenchTaskOption>) => void) | undefined
+  readonly catalogOptions?: TBenchCatalogOptions | undefined
+  readonly trialsRootDir?: string | undefined
+}
+
+export class PsionicTBenchController {
+  private readonly onBindContainer: (binding: SessionContainerBinding) => void
+  private readonly onUnbindContainer: () => void
+  private readonly onCatalogUpdated:
+    | ((tasks: ReadonlyArray<ComposerTBenchTaskOption>) => void)
+    | undefined
+  private readonly catalogOptions: TBenchCatalogOptions | undefined
+  private readonly trialsRootDir: string | undefined
+
+  private activeSession: TBenchActiveContainerSession | null = null
+  private cachedCatalog: {
+    readonly atMs: number
+    readonly tasks: ReadonlyArray<TBenchTaskDescriptor>
+  } | null = null
+
+  constructor(options: PsionicTBenchControllerOptions) {
+    this.onBindContainer = options.onBindContainer
+    this.onUnbindContainer = options.onUnbindContainer
+    this.onCatalogUpdated = options.onCatalogUpdated
+    this.catalogOptions = options.catalogOptions
+    this.trialsRootDir = options.trialsRootDir
+  }
+
+  getActiveSession(): TBenchActiveContainerSession | null {
+    return this.activeSession
+  }
+
+  getFooterBadge(): string | undefined {
+    return this.activeSession ? `tbench:${this.activeSession.task.slug}` : undefined
+  }
+
+  private getCachedCatalog(forceRefresh = false): ReadonlyArray<TBenchTaskDescriptor> {
+    const now = Date.now()
+    if (!forceRefresh && this.cachedCatalog && now - this.cachedCatalog.atMs < 15_000) {
+      return this.cachedCatalog.tasks
+    }
+    const tasks = discoverTBenchCatalog(this.catalogOptions)
+    this.cachedCatalog = { atMs: now, tasks }
+    return tasks
+  }
+
+  listAutocompleteTasks(forceRefresh = false): ReadonlyArray<ComposerTBenchTaskOption> {
+    return this.getCachedCatalog(forceRefresh).map((t) => ({
+      slug: t.slug,
+      suite: t.suite,
+      suiteLabel: t.suiteLabel,
+      ...(t.category.length > 0 ? { category: t.category } : {}),
+      ...(t.difficulty.length > 0 ? { difficulty: t.difficulty } : {}),
+      ...(t.description.length > 0 ? { description: t.description } : {}),
+      hasPrebuiltImage: Boolean(t.dockerImage)
+    }))
+  }
+
+  async ensureCatalogReady(options?: {
+    readonly forceUpdate?: boolean | undefined
+    readonly progress?: TBenchProgressCallbacks | undefined
+  }): Promise<ReadonlyArray<TBenchTaskDescriptor>> {
+    const syncRes = await ensureTBenchCatalogSynced({
+      catalogOptions: this.catalogOptions,
+      forceUpdate: options?.forceUpdate,
+      progress: options?.progress
+    })
+    this.cachedCatalog = { atMs: Date.now(), tasks: syncRes.tasks }
+    if (syncRes.tasks.length > 0) {
+      this.onCatalogUpdated?.(this.listAutocompleteTasks())
+    }
+    return syncRes.tasks
+  }
+
+  async stopActiveSession(): Promise<TBenchActiveContainerSession | null> {
+    const existing = this.activeSession
+    this.activeSession = null
+    this.onUnbindContainer()
+    if (!existing) return null
+    await stopTBenchContainerSession(existing)
+    return existing
+  }
+
+  async verifyActiveSession(
+    progress?: TBenchProgressCallbacks
+  ): Promise<{ readonly markdown: string; readonly verification: TBenchVerificationResult } | null> {
+    const active = this.activeSession
+    if (!active) return null
+    const verification = await verifyTBenchContainerSession(active, progress)
+    return {
+      verification,
+      markdown: formatPsionicTBenchVerificationMarkdown(active.task, verification, active.containerName)
+    }
+  }
+
+  async executeSlashCommand(
+    commandText: string,
+    options: {
+      readonly conversationId?: string | undefined
+      readonly progress?: TBenchProgressCallbacks | undefined
+    } = {}
+  ): Promise<PsionicTBenchActionResult> {
+    const parsed =
+      parseTBenchSlashCommand(commandText) ?? parseTBenchSlashCommand(`/bench ${commandText}`)
+    if (!parsed) {
+      return {
+        kind: "error",
+        ok: false,
+        subcommand: "help",
+        error: "Invalid `/bench` command. Run `/bench help` for usage."
+      }
+    }
+
+    const progress = options.progress
+    const convId = options.conversationId?.trim() || "psionic-code"
+
+    try {
+      if (parsed.subcommand === "help") {
+        return {
+          kind: "markdown",
+          ok: true,
+          subcommand: "help",
+          markdown: formatPsionicTBenchHelpMarkdown()
+        }
+      }
+
+      if (parsed.subcommand === "sync") {
+        const synced = await this.ensureCatalogReady({ forceUpdate: true, progress })
+        const tb4Count = synced.filter((t) => t.suite === "tb4").length
+        const tb2Count = synced.filter((t) => t.suite === "tb2").length
+        const repoDir = resolveManagedTBenchRepoDir(this.catalogOptions)
+        return {
+          kind: "markdown",
+          ok: synced.length > 0,
+          subcommand: "sync",
+          markdown: [
+            `### Synced Terminal-Bench Catalog (\`${synced.length}\` tasks)`,
+            `- **Location:** \`${repoDir}\``,
+            `- **Suites:** TB 4.1 (\`${tb4Count}\`) · TB 2.0 (\`${tb2Count}\`)`,
+            "- `/bench ` and `/tbench ` autocomplete has been refreshed."
+          ].join("\n")
+        }
+      }
+
+      if (parsed.subcommand === "list") {
+        let all = discoverTBenchCatalog(this.catalogOptions)
+        if (all.length === 0) {
+          all = await this.ensureCatalogReady({ progress })
+        }
+        this.cachedCatalog = { atMs: Date.now(), tasks: all }
+        this.onCatalogUpdated?.(this.listAutocompleteTasks())
+        const filtered = filterTBenchTasks(all, {
+          suite: parsed.suite,
+          filter: parsed.filter
+        })
+        const filterLabel = [parsed.suite !== "auto" ? parsed.suite : "", parsed.filter]
+          .filter(Boolean)
+          .join(" ")
+        return {
+          kind: "markdown",
+          ok: true,
+          subcommand: "list",
+          markdown: formatPsionicTBenchTaskListMarkdown(all, filtered, filterLabel)
+        }
+      }
+
+      if (parsed.subcommand === "status") {
+        const active = this.activeSession
+        if (!active) {
+          return {
+            kind: "markdown",
+            ok: true,
+            subcommand: "status",
+            markdown:
+              "No Terminal-Bench container is currently attached. Run `/bench <task>` or `/bench list` to start one."
+          }
+        }
+        const stepId = "tbench-status"
+        progress?.onStepStart?.(stepId, `[tbench status] Inspect ${active.containerName}`)
+        const inspectRes = await runStreamingCommand({
+          bin: active.runtime.dockerBin,
+          args: [
+            "inspect",
+            "--format",
+            "running={{.State.Running}} status={{.State.Status}} startedAt={{.State.StartedAt}}",
+            active.containerName
+          ],
+          env: active.runtime.dockerHost
+            ? { ...process.env, DOCKER_HOST: active.runtime.dockerHost }
+            : process.env,
+          timeoutMs: 6_000
+        })
+        progress?.onStepFinish?.(stepId, {
+          commandLabel: `[tbench status] Inspect ${active.containerName}`,
+          exitCode: inspectRes.exitCode,
+          output: inspectRes.combined.trim() || "inspected"
+        })
+        const uptimeSec = Math.round((Date.now() - active.startedAtMs) / 1000)
+        const lastVer = active.lastVerification
+          ? `${active.lastVerification.passed ? "PASS" : "FAIL"} (reward=${active.lastVerification.reward})`
+          : "not run yet (`/bench verify`)"
+        return {
+          kind: "markdown",
+          ok: true,
+          subcommand: "status",
+          markdown: [
+            `### Active Terminal-Bench Session: \`${active.task.name}\``,
+            `- **Suite:** ${active.task.suiteLabel} · **Category:** ${active.task.category} · **Difficulty:** ${active.task.difficulty}`,
+            `- **Container:** \`${active.containerName}\` (\`${active.imageTag}\`) · **Workdir:** \`${active.containerWorkdir}\``,
+            `- **Runtime:** ${active.runtime.endpointLabel} · **Uptime:** ${uptimeSec}s`,
+            `- **Latest Verifier Result:** ${lastVer}`
+          ].join("\n")
+        }
+      }
+
+      if (parsed.subcommand === "stop") {
+        const active = this.activeSession
+        if (!active) {
+          return {
+            kind: "markdown",
+            ok: true,
+            subcommand: "stop",
+            markdown: "No active Terminal-Bench container to stop."
+          }
+        }
+        const stepId = "tbench-stop"
+        progress?.onStepStart?.(stepId, `[tbench stop] docker rm -f ${active.containerName}`)
+        await this.stopActiveSession()
+        progress?.onStepFinish?.(stepId, {
+          commandLabel: `[tbench stop] docker rm -f ${active.containerName}`,
+          exitCode: 0,
+          output: `Stopped and removed ${active.containerName} (${active.task.slug}).`
+        })
+        return {
+          kind: "markdown",
+          ok: true,
+          subcommand: "stop",
+          markdown: `Stopped Terminal-Bench container \`${active.containerName}\` (\`${active.task.name}\`) and restored host workspace tool routing.`
+        }
+      }
+
+      if (parsed.subcommand === "verify") {
+        const verified = await this.verifyActiveSession(progress)
+        if (!verified) {
+          return {
+            kind: "error",
+            ok: false,
+            subcommand: "verify",
+            error:
+              "No active Terminal-Bench container is attached. Load a task first with `/bench <task>`."
+          }
+        }
+        return {
+          kind: "markdown",
+          ok: true,
+          subcommand: "verify",
+          markdown: verified.markdown,
+          verification: verified.verification
+        }
+      }
+
+      // `run`, `load`, `random`, or `reset`
+      const effectiveQuery =
+        parsed.subcommand === "reset" && parsed.taskQuery.trim().length === 0
+          ? (this.activeSession?.task.id ?? "")
+          : parsed.subcommand === "random"
+            ? parsed.filter
+            : parsed.taskQuery
+
+      if (parsed.subcommand === "reset" && effectiveQuery.length === 0) {
+        return {
+          kind: "error",
+          ok: false,
+          subcommand: "reset",
+          error: "No active Terminal-Bench task to reset. Run `/bench <task>` first."
+        }
+      }
+
+      if (discoverTBenchCatalog(this.catalogOptions).length === 0) {
+        await this.ensureCatalogReady({ progress })
+      }
+
+      // Phase 1: Resolve task
+      const resolveStepId = "tbench-resolve"
+      progress?.onStatus?.("Resolving Terminal-Bench task…", effectiveQuery || "random")
+      progress?.onStepStart?.(
+        resolveStepId,
+        `[tbench 1/5] Resolve task ${effectiveQuery || "(random)"}`
+      )
+      const resolved = resolveTBenchTask({
+        query: effectiveQuery,
+        suite: parsed.suite,
+        random: parsed.subcommand === "random",
+        catalogOptions: this.catalogOptions
+      })
+      if (!resolved.task) {
+        const errMsg = resolved.error ?? `Task "${effectiveQuery}" not found.`
+        progress?.onStepFinish?.(resolveStepId, {
+          commandLabel: `[tbench 1/5] Resolve task ${effectiveQuery || "(random)"}`,
+          exitCode: 1,
+          output: errMsg
+        })
+        return {
+          kind: "error",
+          ok: false,
+          subcommand: parsed.subcommand,
+          error: errMsg
+        }
+      }
+      const task = resolved.task
+      progress?.onStepFinish?.(resolveStepId, {
+        commandLabel: `[tbench 1/5] Resolved ${task.name} (${task.suiteLabel})`,
+        exitCode: 0,
+        output: `${task.name} · ${task.suiteLabel} · ${task.category} · ${task.difficulty}`
+      })
+
+      // Phase 2: Ensure container runtime (auto-detects Docker / Colima)
+      const runtime = await ensureTBenchContainerRuntime(progress)
+
+      // Phase 3: Build or pull task image
+      const preparedImage = await ensureTBenchTaskImage({
+        task,
+        runtime,
+        rebuild: parsed.rebuild,
+        pullImage: parsed.pullImage,
+        progress
+      })
+
+      // Stop any previously attached container
+      if (this.activeSession) {
+        await this.stopActiveSession()
+      }
+
+      // Phase 4: Start isolated container & bind Psionic Code workspace tools into `/app`
+      const containerSession = await startTBenchTaskContainer({
+        conversationId: convId,
+        task,
+        runtime,
+        imageTag: preparedImage.imageTag,
+        imageSource: preparedImage.source,
+        trialsRootDir: this.trialsRootDir,
+        progress
+      })
+      this.activeSession = containerSession
+      this.onBindContainer({
+        containerName: containerSession.containerName,
+        dockerBin: runtime.dockerBin,
+        dockerHost: runtime.dockerHost,
+        containerWorkdir: containerSession.containerWorkdir,
+        hostMirrorDir: containerSession.hostMirrorDir,
+        launcherDir: containerSession.launcherDir,
+        taskSlug: task.slug
+      })
+
+      const shouldOnlyLoad =
+        parsed.subcommand === "load" ||
+        parsed.loadOnly ||
+        (parsed.subcommand === "reset" && parsed.extraPrompt.trim().length === 0)
+
+      if (shouldOnlyLoad) {
+        const initialList =
+          containerSession.initialFiles.length > 0
+            ? containerSession.initialFiles.map((f) => `\`${f}\``).join(", ")
+            : "*(empty)*"
+        return {
+          kind: "markdown",
+          ok: true,
+          subcommand: parsed.subcommand,
+          markdown: [
+            `### Loaded Terminal-Bench Container: \`${task.name}\` (${task.suiteLabel})`,
+            `- **Container:** \`${containerSession.containerName}\` (\`${containerSession.imageTag}\`)`,
+            `- **Workdir:** \`${containerSession.containerWorkdir}\` · **Initial files:** ${initialList}`,
+            "- **Container Tool Routing:** Active (`bash`, `read`, `list`, `write`, `edit`, `glob`, `grep` execute inside `/app`).",
+            "",
+            "#### Task Instruction",
+            task.instruction,
+            "",
+            "*Send any prompt to watch the agent practice in this container, or run `/bench verify` / `/bench reset` / `/bench stop`.*"
+          ].join("\n")
+        }
+      }
+
+      return {
+        kind: "run-turn",
+        ok: true,
+        subcommand: parsed.subcommand,
+        task,
+        containerSession,
+        headerMarkdown: [
+          `### Terminal-Bench Practice: \`${task.name}\` (${task.suiteLabel} · ${task.category} · ${task.difficulty})`,
+          `- **Container:** \`${containerSession.containerName}\` (\`${containerSession.imageTag}\`) mounted at \`${containerSession.containerWorkdir}\``
+        ].join("\n"),
+        agentPrompt: buildPsionicTBenchPrompt(containerSession, parsed.extraPrompt),
+        shouldAutoVerify: !parsed.noVerify && task.hasVerifyScript
+      }
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error)
+      return {
+        kind: "error",
+        ok: false,
+        subcommand: parsed.subcommand,
+        error: `Terminal-Bench error: ${msg}`
+      }
+    }
+  }
+}

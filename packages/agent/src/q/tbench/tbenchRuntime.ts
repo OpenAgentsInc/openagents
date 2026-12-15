@@ -97,6 +97,24 @@ export interface SpawnCommandResult {
   readonly combined: string
 }
 
+const ensureColimaSafeDockerConfigDir = (): string | null => {
+  try {
+    const userCfgPath = path.join(os.homedir(), ".docker", "config.json")
+    if (!fs.existsSync(userCfgPath)) return null
+    const raw = fs.readFileSync(userCfgPath, "utf8")
+    if (!/"credsStore"\s*:\s*"desktop"/.test(raw)) return null
+    const anonDir = path.join(resolveOpenAgentsHomeDir(), "tbench", "docker-config")
+    const anonCfg = path.join(anonDir, "config.json")
+    if (!fs.existsSync(anonCfg)) {
+      fs.mkdirSync(anonDir, { recursive: true })
+      fs.writeFileSync(anonCfg, "{}\n", "utf8")
+    }
+    return anonDir
+  } catch {
+    return null
+  }
+}
+
 const buildDockerEnv = (
   dockerHost: string | null,
   extraEnv?: Record<string, string>
@@ -116,8 +134,16 @@ const buildDockerEnv = (
     ...extraEnv
   })
   if (dockerHost && dockerHost.trim().length > 0) {
-    base["DOCKER_HOST"] = dockerHost.trim()
+    const trimmedHost = dockerHost.trim()
+    base["DOCKER_HOST"] = trimmedHost
     base["DOCKER_CONTEXT"] = "default"
+    // Avoid hanging on `docker-credential-desktop` when Docker Desktop is stopped and Colima is active.
+    if (trimmedHost.includes(".colima") && !base["DOCKER_CONFIG"]) {
+      const safeDir = ensureColimaSafeDockerConfigDir()
+      if (safeDir) {
+        base["DOCKER_CONFIG"] = safeDir
+      }
+    }
   }
   return base
 }
