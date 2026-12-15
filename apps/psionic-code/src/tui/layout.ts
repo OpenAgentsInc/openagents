@@ -36,6 +36,10 @@ export const COMPOSER_KEY_BINDINGS: readonly KeyBinding[] = [
 export const PSIONIC_GLYPHS = {
   pointer: "❯",
   bullet: "⏺",
+  circle: "○",
+  play: "▶",
+  pause: "⏸",
+  arrowDown: "↓",
   thinking: "∴",
   resultConnector: "  ⎿  ",
   spinnerFrames: ["·", "✢", "✳", "✶", "✻", "✽"] as const
@@ -124,9 +128,91 @@ export function formatFooterLeft(options: {
   return parts.join(" · ")
 }
 
-export function formatFooterRight(isStreaming: boolean): string {
+export interface FooterRightOptions {
+  readonly hasSubagents?: boolean | undefined
+  readonly panelSelected?: boolean | undefined
+  readonly viewingSubagent?: boolean | undefined
+}
+
+export function formatFooterRight(isStreaming: boolean, options: FooterRightOptions = {}): string {
+  if (options.panelSelected) {
+    return "↑/↓ select · enter view · x stop/clear · esc back"
+  }
   if (isStreaming) {
-    return "esc interrupt · pgup/pgdn scroll"
+    return options.hasSubagents
+      ? "↓ agents · esc interrupt · pgup/pgdn scroll"
+      : "esc interrupt · pgup/pgdn scroll"
+  }
+  if (options.viewingSubagent) {
+    return "↓ main · esc back · shift+enter newline"
+  }
+  if (options.hasSubagents) {
+    return "↓ agents · shift+enter newline · /help"
   }
   return "shift+enter newline · /help · ctrl+c ×2 exit"
+}
+
+export function formatPanelDuration(ms: number): string {
+  const safeMs = Math.max(0, ms)
+  if (safeMs < 10_000) {
+    return `${Math.max(0.1, safeMs / 1000).toFixed(1)}s`
+  }
+  const totalSeconds = Math.floor(safeMs / 1000)
+  if (totalSeconds < 60) {
+    return `${totalSeconds}s`
+  }
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  return `${minutes}m ${seconds}s`
+}
+
+export function formatMainPanelLine(options: {
+  readonly isSelected: boolean
+  readonly isViewed: boolean
+}): string {
+  const prefix = options.isSelected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
+  const bullet = options.isViewed ? PSIONIC_GLYPHS.bullet : PSIONIC_GLYPHS.circle
+  return `${prefix}${bullet} main`
+}
+
+export interface SubagentPanelLineParts {
+  readonly prefix: string
+  readonly bullet: string
+  readonly namePart: string
+  readonly description: string
+  readonly suffix: string
+  readonly hint: string
+}
+
+export function formatSubagentPanelLine(options: {
+  readonly subagentType: string
+  readonly description: string
+  readonly isRunning: boolean
+  readonly elapsedMs: number
+  readonly tokenCount: number
+  readonly isSelected: boolean
+  readonly isViewed: boolean
+  readonly maxWidth: number
+}): SubagentPanelLineParts {
+  const prefix = options.isSelected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
+  const bullet = options.isViewed ? PSIONIC_GLYPHS.bullet : PSIONIC_GLYPHS.circle
+  const namePart = `${options.subagentType}: `
+  const sep = options.isRunning ? PSIONIC_GLYPHS.play : PSIONIC_GLYPHS.pause
+  const elapsed = formatPanelDuration(options.elapsedMs)
+  const tokenText =
+    options.tokenCount > 0
+      ? ` · ${PSIONIC_GLYPHS.arrowDown} ${options.tokenCount.toLocaleString("en-US")} tokens`
+      : ""
+  const hint =
+    options.isSelected && !options.isViewed ? ` · x to ${options.isRunning ? "stop" : "clear"}` : ""
+  const suffix = ` ${sep} ${elapsed}${tokenText}`
+
+  const reserved =
+    prefix.length + bullet.length + 1 + namePart.length + suffix.length + hint.length + 2
+  const available = Math.max(8, options.maxWidth - reserved)
+  const rawDesc = options.description.replace(/\s+/g, " ").trim()
+  const description =
+    rawDesc.length > available ? `${rawDesc.slice(0, Math.max(1, available - 1))}…` : rawDesc
+
+  return { prefix, bullet, namePart, description, suffix, hint }
 }

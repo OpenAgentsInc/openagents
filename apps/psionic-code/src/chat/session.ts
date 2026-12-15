@@ -35,7 +35,12 @@ import {
   type ExecutionMode,
   streamChatTurn
 } from "./provider.ts"
-import { AGENT_TOOL_NAME, createSubagentTool, isSubagentTool } from "./subagent.ts"
+import {
+  AGENT_TOOL_NAME,
+  SubagentRegistry,
+  createSubagentTool,
+  isSubagentTool
+} from "./subagent.ts"
 import type { SessionTranscriptWriter } from "./transcript.ts"
 
 const MAX_TOOL_ROUNDS = 8
@@ -190,6 +195,7 @@ export class ChatSession {
   private readonly transcript: SessionTranscriptWriter | undefined
   private readonly depth: number
   private readonly maxToolRounds: number
+  private readonly subagents: SubagentRegistry
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -223,6 +229,7 @@ export class ChatSession {
     this.transcript = transcript
     this.depth = sessionOptions?.depth ?? 0
     this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
+    this.subagents = new SubagentRegistry()
 
     const shouldAttachAgent =
       this.depth === 0 &&
@@ -237,6 +244,7 @@ export class ChatSession {
         getBaseTools: () => this.baseTools,
         getCwd: () => this.cwd,
         getDepth: () => this.depth,
+        registry: this.subagents,
         createChildSession: (input) =>
           new ChatSession(
             input.endpoint,
@@ -291,6 +299,10 @@ export class ChatSession {
 
   getTools(): ReadonlyArray<WorkspaceTool> {
     return this.tools
+  }
+
+  getSubagentRegistry(): SubagentRegistry {
+    return this.subagents
   }
 
   getEndpoint(): ChatEndpoint {

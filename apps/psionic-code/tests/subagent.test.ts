@@ -9,6 +9,10 @@ import {
   ChatSession,
   createDefaultWorkspaceTools,
   createSubagentTool,
+  formatFooterRight,
+  formatMainPanelLine,
+  formatPanelDuration,
+  formatSubagentPanelLine,
   selectSubagentTools,
   type ChatEndpoint,
   type ChatTurnEvent
@@ -283,8 +287,60 @@ describe("Psionic Code subagent delegation", () => {
       for (const toolSet of observedChildToolSets) {
         expect(toolSet).not.toContain(AGENT_TOOL_NAME)
       }
+
+      // Live SubagentRegistry recorded both subagents and their full transcripts
+      const visible = session.getSubagentRegistry().listVisible()
+      expect(visible).toHaveLength(2)
+      expect(visible[0]?.subagentType).toBe("explore")
+      expect(visible[0]?.status).toBe("completed")
+      expect(visible[0]?.entries.some((e) => e.kind === "prompt")).toBe(true)
+      expect(visible[0]?.entries.some((e) => e.kind === "tool" && e.name === "read")).toBe(true)
+      expect(visible[0]?.entries.some((e) => e.kind === "reply")).toBe(true)
+
+      // Dismissing a completed subagent hides it from the under-input panel
+      expect(session.getSubagentRegistry().stopOrDismiss(visible[0]!.id)).toBe("dismissed")
+      expect(session.getSubagentRegistry().listVisible()).toHaveLength(1)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it("formats Claude Code-style under-input panel rows and footer navigation hints", () => {
+    expect(formatMainPanelLine({ isSelected: false, isViewed: true })).toBe("  ⏺ main")
+    expect(formatMainPanelLine({ isSelected: true, isViewed: false })).toBe("❯ ○ main")
+
+    const runningRow = formatSubagentPanelLine({
+      subagentType: "explore",
+      description: "Read package.json name/version",
+      isRunning: true,
+      elapsedMs: 2500,
+      tokenCount: 1420,
+      isSelected: true,
+      isViewed: false,
+      maxWidth: 100
+    })
+    expect(runningRow.prefix).toBe("❯ ")
+    expect(runningRow.bullet).toBe("○")
+    expect(runningRow.namePart).toBe("explore: ")
+    expect(runningRow.suffix).toContain("▶ 2.5s · ↓ 1,420 tokens")
+    expect(runningRow.hint).toBe(" · x to stop")
+
+    const doneRow = formatSubagentPanelLine({
+      subagentType: "general",
+      description: "Write unit tests",
+      isRunning: false,
+      elapsedMs: 64_000,
+      tokenCount: 0,
+      isSelected: true,
+      isViewed: false,
+      maxWidth: 100
+    })
+    expect(doneRow.suffix).toBe(" ⏸ 1m 4s")
+    expect(doneRow.hint).toBe(" · x to clear")
+    expect(formatPanelDuration(500)).toBe("0.5s")
+    expect(formatPanelDuration(15_000)).toBe("15s")
+    expect(formatFooterRight(false, { hasSubagents: true })).toContain("↓ agents")
+    expect(formatFooterRight(false, { panelSelected: true })).toContain("enter view")
+    expect(formatFooterRight(false, { viewingSubagent: true })).toContain("↓ main")
   })
 })

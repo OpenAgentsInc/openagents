@@ -52,6 +52,7 @@ import {
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
+import { runSubagentFollowUp } from "../chat/subagent.ts"
 import { createSessionTranscript } from "../chat/transcript.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
@@ -69,6 +70,7 @@ import {
   formatWelcomeSubtitle
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
+import { renderSubagentChat, renderSubagentPanel } from "./subagentView.ts"
 import {
   DARKLIT_PSIONIC_THEME,
   createPsionicSyntaxStyle,
@@ -147,6 +149,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let spinnerStartedAt: number | undefined
   let spinnerShowInterrupt = false
 
+  // Claude Code CoordinatorTaskPanel state (lines below input bar + active chat view)
+  let viewingSubagentId: string | undefined
+  let panelSelectedIndex: number | undefined
+  let panelTickTimer: ReturnType<typeof setInterval> | undefined
+  let unsubscribeSubagents: (() => void) | undefined
+
+  const DEFAULT_PLACEHOLDER = 'Try "explain this codebase" or /help'
+
   let resolveExit!: () => void
   const exitPromise = new Promise<void>((resolve) => {
     resolveExit = resolve
@@ -161,6 +171,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     backgroundColor: theme.surface.ground
   })
 
+  const viewportBox = new BoxRenderable(renderer, {
+    id: "psionic-viewport",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column"
+  })
+
   const scrollBox = new ScrollBoxRenderable(renderer, {
     id: "psionic-transcript",
     flexGrow: 1,
@@ -173,6 +190,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     paddingTop: 1,
     paddingBottom: 1
   })
+
+  const subagentScrollBox = new ScrollBoxRenderable(renderer, {
+    id: "psionic-subagent-transcript",
+    flexGrow: 1,
+    width: "100%",
+    stickyScroll: true,
+    stickyStart: "bottom",
+    scrollY: true,
+    flexDirection: "column",
+    paddingTop: 1,
+    paddingBottom: 1
+  })
+
+  viewportBox.add(scrollBox)
 
   // --- Condensed Welcome Header at Top of Transcript (LogoV2/CondensedLogo.tsx) ---
   let welcomeSubtitleText: TextRenderable | undefined
@@ -339,6 +370,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   footerBar.add(footerLeftText)
   footerBar.add(footerRightText)
 
+  const agentPanelBox = new BoxRenderable(renderer, {
+    id: "psionic-agent-panel",
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+
   const bottomDock = new BoxRenderable(renderer, {
     id: "psionic-dock",
     width: "100%",
@@ -348,8 +387,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   bottomDock.add(spinnerRow)
   bottomDock.add(inputBox)
   bottomDock.add(footerBar)
+  bottomDock.add(agentPanelBox)
 
-  shell.add(scrollBox)
+  shell.add(viewportBox)
   shell.add(bottomDock)
   renderer.root.add(shell)
 
@@ -406,11 +446,98 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  const getVisibleSubagents = () => session?.getSubagentRegistry().listVisible() ?? []
+
+  const getFooterRightText = (): string =>
+    formatFooterRight(isStreaming, {
+      hasSubagents: getVisibleSubagents().length > 0,
+      panelSelected: panelSelectedIndex !== undefined,
+      viewingSubagent: viewingSubagentId !== undefined
+    })
+
+  const syncPanelTickTimer = (): void => {
+    const running = session?.getSubagentRegistry().hasRunning() ?? false
+    if (running && !panelTickTimer && !closing) {
+      panelTickTimer = setInterval(() => {
+        if (closing) return
+        refreshAgentPanel()
+      }, 1000)
+    } else if (!running && panelTickTimer) {
+      clearInterval(panelTickTimer)
+      panelTickTimer = undefined
+    }
+  }
+
+  const syncActiveViewport = (): void => {
+    const targetBox = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
+    const children = viewportBox.getChildren()
+    if (children.length !== 1 || children[0] !== targetBox) {
+      for (const child of [...children]) {
+        viewportBox.remove(child)
+      }
+      viewportBox.add(targetBox)
+    }
+    if (viewingSubagentId !== undefined) {
+      const record = session?.getSubagentRegistry().get(viewingSubagentId)
+      if (record) {
+        renderSubagentChat(renderer, subagentScrollBox, syntaxStyle, theme, record)
+        input.placeholder = `Message ${record.subagentType} subagent… (Esc to return to main)`
+      } else {
+        viewingSubagentId = undefined
+        syncActiveViewport()
+        return
+      }
+    } else {
+      input.placeholder = DEFAULT_PLACEHOLDER
+    }
+  }
+
+  const setViewedSubagent = (id: string | undefined): void => {
+    viewingSubagentId = id
+    panelSelectedIndex = undefined
+    syncActiveViewport()
+    refreshAgentPanel()
+    input.focus()
+    renderer.requestRender()
+  }
+
+  const refreshAgentPanel = (): void => {
+    if (closing) return
+    const records = getVisibleSubagents()
+    if (records.length === 0) {
+      panelSelectedIndex = undefined
+      if (viewingSubagentId !== undefined) {
+        viewingSubagentId = undefined
+        syncActiveViewport()
+      }
+    } else if (panelSelectedIndex !== undefined && panelSelectedIndex > records.length) {
+      panelSelectedIndex = records.length
+    }
+
+    const terminalCols =
+      typeof renderer.width === "number" && renderer.width > 20 ? renderer.width : 100
+    renderSubagentPanel(renderer, agentPanelBox, theme, {
+      records,
+      selectedIndex: panelSelectedIndex,
+      viewingSubagentId,
+      maxWidth: terminalCols - 2,
+      onSelectMain: () => {
+        setViewedSubagent(undefined)
+      },
+      onSelectSubagent: (id) => {
+        setViewedSubagent(id)
+      }
+    })
+    footerRightText.content = getFooterRightText()
+    syncPanelTickTimer()
+    renderer.requestRender()
+  }
+
   const setComposerBusy = (busy: boolean): void => {
     isStreaming = busy
     promptGlyph.fg = busy ? theme.text.subtle : theme.text.primary
     inputBox.borderColor = busy ? theme.border.subtle : theme.border.prompt
-    footerRightText.content = formatFooterRight(busy)
+    footerRightText.content = getFooterRightText()
     renderer.requestRender()
   }
 
@@ -427,7 +554,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       totalTokens,
       cloudSignedIn
     })
-    footerRightText.content = formatFooterRight(isStreaming)
+    footerRightText.content = getFooterRightText()
 
     if (welcomeSubtitleText) {
       welcomeSubtitleText.content = formatWelcomeSubtitle({
@@ -497,6 +624,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (closing) return
     closing = true
     stopSpinner()
+    if (panelTickTimer) {
+      clearInterval(panelTickTimer)
+      panelTickTimer = undefined
+    }
+    unsubscribeSubagents?.()
+    unsubscribeSubagents = undefined
     activeAbort?.abort()
     await shutdownRenderer(renderer)
     resolveExit()
@@ -553,6 +686,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           transcript,
           activeHarness
         )
+        unsubscribeSubagents?.()
+        unsubscribeSubagents = session.getSubagentRegistry().subscribe(() => {
+          if (closing) return
+          refreshAgentPanel()
+          if (viewingSubagentId !== undefined) {
+            const record = session?.getSubagentRegistry().get(viewingSubagentId)
+            if (record) {
+              renderSubagentChat(renderer, subagentScrollBox, syntaxStyle, theme, record)
+              renderer.requestRender()
+            }
+          }
+        })
       }
       updateChrome(endpoint)
       stopSpinner()
@@ -780,10 +925,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "clear") {
+      session.getSubagentRegistry().clearAll()
+      viewingSubagentId = undefined
+      panelSelectedIndex = undefined
+      syncActiveViewport()
       for (const child of [...scrollBox.getChildren()]) {
         scrollBox.remove(child)
       }
       appendWelcomeHeader()
+      refreshAgentPanel()
       stopSpinner()
       updateChrome()
       return
@@ -845,6 +995,44 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (action.kind !== "prompt") {
       return
+    }
+
+    // If the user is currently viewing a subagent's chat, send the follow-up directly to that subagent.
+    if (viewingSubagentId !== undefined) {
+      const registry = session.getSubagentRegistry()
+      const targetRecord = registry.get(viewingSubagentId)
+      if (targetRecord) {
+        if (targetRecord.status === "running") {
+          stopSpinner(
+            "Subagent is still running. Press x in the panel to stop it.",
+            theme.feedback.warning
+          )
+          return
+        }
+        setComposerBusy(true)
+        activeAbort = new AbortController()
+        startSpinner(`Messaging ${targetRecord.subagentType} subagent…`, true)
+        try {
+          await Effect.runPromise(
+            runSubagentFollowUp(targetRecord, action.prompt, registry, {
+              signal: activeAbort.signal,
+              onProgress: (detail) => {
+                updateSpinnerVerb(`Subagent · ${detail}`)
+              }
+            })
+          )
+          stopSpinner()
+        } finally {
+          activeAbort = undefined
+          if (spinnerTimer) {
+            stopSpinner()
+          }
+          setComposerBusy(false)
+          input.focus()
+          renderer.requestRender()
+        }
+        return
+      }
     }
 
     setComposerBusy(true)
@@ -1235,6 +1423,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   input.onSubmit = () => {
+    if (panelSelectedIndex !== undefined) return
     if (isStreaming) return
     const value = input.plainText
     if (value.trim().length === 0) return
@@ -1244,24 +1433,126 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   renderer.keyInput.on("keypress", (key: KeyEvent) => {
+    const activeScroll = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
+
     if (key.name === "pageup") {
-      scrollBox.scrollBy(-PAGE_SCROLL_LINES)
+      activeScroll.scrollBy(-PAGE_SCROLL_LINES)
       renderer.requestRender()
       key.preventDefault()
       return
     }
 
     if (key.name === "pagedown") {
-      scrollBox.scrollBy(PAGE_SCROLL_LINES)
+      activeScroll.scrollBy(PAGE_SCROLL_LINES)
       renderer.requestRender()
       key.preventDefault()
       return
     }
 
-    if (key.name === "escape" && isStreaming && activeAbort) {
-      activeAbort.abort()
+    // --- Claude Code CoordinatorTaskPanel under-input navigation ---
+    const visibleSubagents = getVisibleSubagents()
+
+    if (panelSelectedIndex !== undefined) {
+      if (key.name === "down") {
+        key.preventDefault()
+        if (panelSelectedIndex < visibleSubagents.length) {
+          panelSelectedIndex += 1
+          refreshAgentPanel()
+        }
+        return
+      }
+
+      if (key.name === "up") {
+        key.preventDefault()
+        if (panelSelectedIndex > 0) {
+          panelSelectedIndex -= 1
+          refreshAgentPanel()
+        } else {
+          panelSelectedIndex = undefined
+          refreshAgentPanel()
+          input.focus()
+        }
+        return
+      }
+
+      if (key.name === "return" || key.name === "kpenter") {
+        key.preventDefault()
+        if (panelSelectedIndex === 0) {
+          setViewedSubagent(undefined)
+        } else {
+          const target = visibleSubagents[panelSelectedIndex - 1]
+          if (target) {
+            setViewedSubagent(target.id)
+          }
+        }
+        return
+      }
+
+      if (key.name === "escape") {
+        key.preventDefault()
+        panelSelectedIndex = undefined
+        refreshAgentPanel()
+        input.focus()
+        return
+      }
+
+      if (key.name === "x" && !key.ctrl && !key.meta && panelSelectedIndex >= 1) {
+        const target = visibleSubagents[panelSelectedIndex - 1]
+        if (target && target.id !== viewingSubagentId) {
+          key.preventDefault()
+          const outcome = session?.getSubagentRegistry().stopOrDismiss(target.id)
+          if (outcome === "dismissed") {
+            const remaining = getVisibleSubagents().length
+            panelSelectedIndex =
+              remaining === 0 ? undefined : Math.min(panelSelectedIndex, remaining)
+            if (panelSelectedIndex === undefined) {
+              input.focus()
+            }
+          }
+          refreshAgentPanel()
+          return
+        }
+      }
+
+      // Any regular character exits panel selection back into the composer
+      if (
+        !key.ctrl &&
+        !key.meta &&
+        key.sequence &&
+        key.sequence.length === 1 &&
+        key.sequence >= " "
+      ) {
+        panelSelectedIndex = undefined
+        refreshAgentPanel()
+        input.focus()
+      }
+    } else if (
+      key.name === "down" &&
+      !key.shift &&
+      !key.ctrl &&
+      !key.meta &&
+      visibleSubagents.length > 0 &&
+      input.logicalCursor.row >= Math.max(0, input.lineCount - 1)
+    ) {
+      // Pressing ↓ from the bottom line of the input bar enters the under-input subagent list
       key.preventDefault()
+      input.blur()
+      panelSelectedIndex = viewingSubagentId === undefined ? 1 : 0
+      refreshAgentPanel()
       return
+    }
+
+    if (key.name === "escape") {
+      if (isStreaming && activeAbort) {
+        activeAbort.abort()
+        key.preventDefault()
+        return
+      }
+      if (viewingSubagentId !== undefined) {
+        key.preventDefault()
+        setViewedSubagent(undefined)
+        return
+      }
     }
 
     if (key.ctrl && key.name === "c") {
