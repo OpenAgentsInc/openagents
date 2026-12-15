@@ -35,6 +35,7 @@ MAX_SEQ="8192"
 MAX_COMP_SEQ="8192"
 ENABLE_DSPARK="1"
 SHARDED_ENGRAM=""
+SKIP_ADMIT=""
 L3_CACHE_DIR=""
 L3_MAX_GIB="64"
 BUDGET_USD_CENTS="2500"
@@ -76,6 +77,8 @@ Options:
   --dspark / --no-dspark       Enable/disable DSpark speculative decoding (default: --dspark)
   --sharded-engram / --no-sharded-engram
                                Shard 202.8 GB host-RAM Engram across workers (default: --sharded-engram)
+  --skip-admit / --no-skip-admit
+                               Bypass conservative FP8 HBM admission check when runtime repacks FP4 (default: on for v5litepod-64)
   --l3-cache-dir DIR           Optional NVMe L3 KV prefix cache directory
   --l3-max-gib N               L3 cache cap in GiB (default: 64)
   --budget-usd-cents CENTS     Hard session spend guardrail in cents (default: 2500 = $25)
@@ -116,6 +119,8 @@ while [[ $# -gt 0 ]]; do
     --no-dspark)          ENABLE_DSPARK="0"; shift ;;
     --sharded-engram)     SHARDED_ENGRAM="1"; shift ;;
     --no-sharded-engram)  SHARDED_ENGRAM="0"; shift ;;
+    --skip-admit)         SKIP_ADMIT="1"; shift ;;
+    --no-skip-admit)      SKIP_ADMIT="0"; shift ;;
     --l3-cache-dir)       L3_CACHE_DIR="$2"; shift 2 ;;
     --l3-max-gib)         L3_MAX_GIB="$2"; shift 2 ;;
     --budget-usd-cents)   BUDGET_USD_CENTS="$2"; shift 2 ;;
@@ -155,19 +160,21 @@ case "$PROFILE" in
   v6e-16)
     NUM_NODES="4"
     TP_WAYS="${TP_WAYS:-8}"
-    DPA_WAYS="${DPA_WAYS:-2}"
+    DPA_WAYS="${DPA_WAYS:-1}"
     EP_WAYS="${EP_WAYS:-16}"
     MAX_SLOTS="${MAX_SLOTS:-8}"
     SHARDED_ENGRAM="${SHARDED_ENGRAM:-1}"
+    SKIP_ADMIT="${SKIP_ADMIT:-0}"
     CHIP_HOURLY_CENTS="${CHIP_HOURLY_CENTS:-81}"
     ;;
   v5litepod-64)
     NUM_NODES="16"
     TP_WAYS="${TP_WAYS:-4}"
-    DPA_WAYS="${DPA_WAYS:-16}"
+    DPA_WAYS="${DPA_WAYS:-1}"
     EP_WAYS="${EP_WAYS:-64}"
-    MAX_SLOTS="${MAX_SLOTS:-16}"
+    MAX_SLOTS="${MAX_SLOTS:-8}"
     SHARDED_ENGRAM="${SHARDED_ENGRAM:-1}"
+    SKIP_ADMIT="${SKIP_ADMIT:-1}"
     CHIP_HOURLY_CENTS="${CHIP_HOURLY_CENTS:-36}"
     ;;
   v7x-4)
@@ -211,6 +218,9 @@ if [[ "$SHARDED_ENGRAM" == "1" ]]; then
   COMMON_FLAGS+=("--sharded-engram")
 else
   COMMON_FLAGS+=("--no-sharded-engram")
+fi
+if [[ "${SKIP_ADMIT:-0}" == "1" ]]; then
+  COMMON_FLAGS+=("--skip-admit")
 fi
 if [[ -n "$L3_CACHE_DIR" ]]; then
   COMMON_FLAGS+=("--l3-cache-dir" "$L3_CACHE_DIR" "--l3-max-gib" "$L3_MAX_GIB")
