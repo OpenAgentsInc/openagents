@@ -1,6 +1,7 @@
 /**
  * Layer 2 — In-memory chat session state and Cloud + Local slash-command controller.
  */
+import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -10,10 +11,10 @@ import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { parseSlashCommand } from "../contracts/command.ts"
 import type { ToolExecutionContext } from "../contracts/tool.ts"
 import {
-  createDefaultReadOnlyTools,
+  createDefaultWorkspaceTools,
   toWireToolDefinitions,
-  type RegisteredReadOnlyTool
-} from "../tools/readOnlyTools.ts"
+  type WorkspaceTool
+} from "../tools/workspaceTools.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
   buildDefaultSystemPrompt,
@@ -37,7 +38,9 @@ const ZERO_MATCH_WARN_THRESHOLD = 3
 
 const GrepArgsMetaJson = Schema.fromJsonString(
   Schema.Struct({
+    pattern: Schema.optionalKey(Schema.String),
     query: Schema.optionalKey(Schema.String),
+    include: Schema.optionalKey(Schema.String),
     glob: Schema.optionalKey(Schema.String),
     path: Schema.optionalKey(Schema.String),
     case_sensitive: Schema.optionalKey(Schema.Boolean)
@@ -46,13 +49,12 @@ const GrepArgsMetaJson = Schema.fromJsonString(
 
 const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
 
-function canonicalizeToolArgs(raw: string): string {
+function canonicalizeToolArgs(toolName: string, raw: string): string {
   const trimmed = raw.trim()
   if (trimmed.length === 0) return "{}"
   const decoded = Schema.decodeOption(JsonRecordSchema)(trimmed)
   if (Option.isNone(decoded)) return trimmed
-  const sortedEntries = Object.entries(decoded.value).sort(([a], [b]) => a.localeCompare(b))
-  return JSON.stringify(Object.fromEntries(sortedEntries))
+  return canonicalizeToolCallInput(toolName, decoded.value)
 }
 
 interface ParsedGrepMeta {
@@ -63,9 +65,10 @@ interface ParsedGrepMeta {
 function parseGrepMeta(raw: string): ParsedGrepMeta | undefined {
   const decoded = Schema.decodeOption(GrepArgsMetaJson)(raw.trim() || "{}")
   if (Option.isNone(decoded)) return undefined
-  const q = decoded.value.query?.trim().toLowerCase()
+  const q = (decoded.value.pattern ?? decoded.value.query)?.trim().toLowerCase()
   if (!q || q.length === 0) return undefined
-  const hasGlob = Boolean(decoded.value.glob && decoded.value.glob.trim().length > 0)
+  const filter = decoded.value.include ?? decoded.value.glob
+  const hasGlob = Boolean(filter && filter.trim().length > 0)
   const hasSubpath = Boolean(
     decoded.value.path && decoded.value.path.trim().length > 0 && decoded.value.path.trim() !== "."
   )
@@ -109,7 +112,7 @@ export class ChatSession {
   private catalog: ReadonlyArray<AvailableModelOption>
   private mode: ExecutionMode
   private cloudAuth: OpenAgentsStoredAuth | undefined
-  private readonly tools: ReadonlyArray<RegisteredReadOnlyTool>
+  private readonly tools: ReadonlyArray<WorkspaceTool>
   private readonly cwd: string
   private readonly transcript: SessionTranscriptWriter | undefined
   private history: Array<ChatMessage> = []
@@ -123,7 +126,7 @@ export class ChatSession {
     catalog: ReadonlyArray<AvailableModelOption> = [],
     mode: ExecutionMode = "auto",
     cloudAuth?: OpenAgentsStoredAuth,
-    tools: ReadonlyArray<RegisteredReadOnlyTool> = createDefaultReadOnlyTools(),
+    tools: ReadonlyArray<WorkspaceTool> = createDefaultWorkspaceTools(),
     cwd: string = process.cwd(),
     transcript?: SessionTranscriptWriter
   ) {
@@ -165,7 +168,7 @@ export class ChatSession {
     return this.transcript?.filePath
   }
 
-  getTools(): ReadonlyArray<RegisteredReadOnlyTool> {
+  getTools(): ReadonlyArray<WorkspaceTool> {
     return this.tools
   }
 
@@ -390,7 +393,10 @@ export class ChatSession {
         if (this.tools.length === 0) {
           return { kind: "output", text: "No tools enabled in this session." }
         }
-        const rows = this.tools.map((t) => `  • ${t.name} (read-only) — ${t.description}`)
+        const rows = this.tools.map(
+          (t) =>
+            `  • ${t.name} (${t.isReadOnly() ? "read-only" : "write/shell"}) — ${t.description}`
+        )
         return {
           kind: "output",
           text: [`Workspace tools (${this.cwd}):`, ...rows].join("\n")
@@ -449,7 +455,7 @@ export class ChatSession {
             "  /whoami            Show logged-in OpenAgents account and credits",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
-            "  /tools             List active read-only workspace tools",
+            "  /tools             List active workspace tools (read, write, edit, bash)",
             "  /log               Show path to this session's JSONL transcript",
             "  /status            Show active mode, account, provider, and endpoint",
             "  /usage             Show session token counts",
@@ -492,7 +498,7 @@ export class ChatSession {
   private streamMultiStepTurn(
     userPrompt: string,
     wireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>,
-    toolMap: ReadonlyMap<string, RegisteredReadOnlyTool>,
+    toolMap: ReadonlyMap<string, WorkspaceTool>,
     toolContext: ToolExecutionContext,
     options: {
       readonly signal?: AbortSignal | undefined
@@ -628,6 +634,11 @@ export class ChatSession {
           })
         })
 
+        const allConcurrencySafe = done.toolCalls.every((call) => {
+          const tool = toolMap.get(call.name)
+          return tool ? tool.isConcurrencySafe() : false
+        })
+
         const executeTools = Effect.forEach(
           done.toolCalls,
           (call) =>
@@ -635,9 +646,8 @@ export class ChatSession {
               const started = Date.now()
               const tool = toolMap.get(call.name)
               const summary = tool ? tool.summarizeArgs(call.arguments) : ""
-              const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.arguments)}`
-              const grepMeta =
-                call.name === "grep_search" ? parseGrepMeta(call.arguments) : undefined
+              const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
+              const grepMeta = call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
 
               if (executedCalls.has(dedupeKey)) {
                 const durationMs = Date.now() - started
@@ -645,11 +655,12 @@ export class ChatSession {
                   call,
                   summary,
                   deduped: true,
+                  mutated: false,
                   ok: false,
                   preview: "duplicate skipped",
                   durationMs,
                   content:
-                    `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn. ` +
+                    `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
                     "Do not repeat identical calls — use the previous result or give your final answer now.",
                   event: ChatTurnEvent.cases.ToolCallResult.make({
                     id: call.id,
@@ -662,7 +673,7 @@ export class ChatSession {
                 }
               }
 
-              // If an unfiltered grep_search(query) already exhaustively returned all matches (< max limit),
+              // If an unfiltered grep(pattern) already exhaustively returned all matches (< max limit),
               // any narrower extension/path-filtered grep for the same query is strictly redundant.
               if (grepMeta && !grepMeta.isUnfiltered) {
                 const priorSummary = exhaustiveUnfilteredGreps.get(grepMeta.query)
@@ -672,11 +683,12 @@ export class ChatSession {
                     call,
                     summary,
                     deduped: true,
+                    mutated: false,
                     ok: false,
                     preview: "already searched all files",
                     durationMs,
                     content:
-                      `Skipped redundant filtered search: an unfiltered grep_search("${grepMeta.query}") already searched ALL files in ${toolContext.cwd} (${priorSummary}). ` +
+                      `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${toolContext.cwd} (${priorSummary}). ` +
                       "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout).",
                     event: ChatTurnEvent.cases.ToolCallResult.make({
                       id: call.id,
@@ -699,6 +711,7 @@ export class ChatSession {
                   call,
                   summary,
                   deduped: false,
+                  mutated: false,
                   ok: false,
                   preview: "unknown tool",
                   durationMs,
@@ -717,6 +730,13 @@ export class ChatSession {
               const output = yield* tool.executeRaw(call.arguments, toolContext)
               const durationMs = Date.now() - started
               let content = output.content
+
+              // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash)
+              if (output.mutated) {
+                executedCalls.clear()
+                zeroMatchQueries.clear()
+                exhaustiveUnfilteredGreps.clear()
+              }
 
               if (grepMeta) {
                 if (grepMeta.isUnfiltered && output.ok) {
@@ -740,6 +760,7 @@ export class ChatSession {
                 call,
                 summary,
                 deduped: false,
+                mutated: output.mutated === true,
                 ok: output.ok,
                 preview: output.preview,
                 durationMs,
@@ -754,7 +775,7 @@ export class ChatSession {
                 })
               }
             }),
-          { concurrency: "unbounded" }
+          { concurrency: allConcurrencySafe ? "unbounded" : 1 }
         )
 
         let nextForceNoTools = round + 1 >= MAX_TOOL_ROUNDS

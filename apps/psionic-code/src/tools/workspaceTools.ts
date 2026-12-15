@@ -1,0 +1,37 @@
+/**
+ * Layer 3 — Thin Psionic Code adapter over the canonical `@openagentsinc/agent` workspace tools.
+ *
+ * Zero duplicate file/search/shell tool implementations: re-exports the canonical OpenAgents
+ * Desktop tool suite (`read`, `list`, `glob`, `grep`, `env_info`, `write`, `edit`, `bash`)
+ * ordered through Layer 1 `assembleToolPool()`.
+ */
+import {
+  createWorkspaceTools,
+  resolveWorkspacePath,
+  toWireToolDefinitions,
+  type CreateWorkspaceToolsOptions,
+  type ToolWireDefinition,
+  type WorkspaceTool,
+  type WorkspaceToolContext,
+  type WorkspaceToolOutput
+} from "@openagentsinc/agent/tools/workspaceTools.ts"
+import { assembleToolPool } from "../contracts/tool.ts"
+
+export {
+  resolveWorkspacePath,
+  toWireToolDefinitions,
+  type CreateWorkspaceToolsOptions,
+  type ToolWireDefinition,
+  type WorkspaceTool,
+  type WorkspaceToolContext,
+  type WorkspaceToolOutput
+}
+
+/**
+ * Deterministic, prompt-cache-stable workspace tool pool synced with OpenAgents Desktop.
+ */
+export function createDefaultWorkspaceTools(
+  options: CreateWorkspaceToolsOptions = {}
+): ReadonlyArray<WorkspaceTool> {
+  return assembleToolPool(createWorkspaceTools(options))
+}

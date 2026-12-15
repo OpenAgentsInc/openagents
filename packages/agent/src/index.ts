@@ -1368,4 +1368,17 @@ export {
   type VerifiedGitHubTokenProfile
 } from "./tools/githubTools.ts"
 
+export {
+  createWorkspaceTools,
+  resolveWorkspacePath,
+  toWireToolDefinitions,
+  type CreateWorkspaceToolsOptions,
+  type ToolWireDefinition,
+  type WorkspaceTool,
+  type WorkspaceToolContext,
+  type WorkspaceToolJsonProperty,
+  type WorkspaceToolOutput,
+  type WorkspaceToolParameters
+} from "./tools/workspaceTools.ts"
+
 export * from "./sovereign/index.ts"

@@ -7,7 +7,7 @@ import { describe, expect, it } from "vitest"
 import { parseSseDataPayload, type ChatEndpoint, type ChatTurnEvent } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
 import { createSessionTranscript } from "../src/chat/transcript.ts"
-import { createDefaultReadOnlyTools, resolveWorkspacePath } from "../src/tools/readOnlyTools.ts"
+import { createDefaultWorkspaceTools, resolveWorkspacePath } from "../src/tools/workspaceTools.ts"
 
 function createMockSseResponse(lines: ReadonlyArray<string>): Response {
   const encoder = new TextEncoder()
@@ -24,25 +24,36 @@ function createMockSseResponse(lines: ReadonlyArray<string>): Response {
   })
 }
 
-describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
-  it("assembles deterministic read-only tool pool with fail-closed safety properties", () => {
-    const tools = createDefaultReadOnlyTools()
+describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop", () => {
+  it("assembles deterministic Desktop-synced read + write/shell tool pool with safety flags", () => {
+    const tools = createDefaultWorkspaceTools()
     expect(tools.map((t) => t.name)).toEqual([
+      "bash",
+      "edit",
       "env_info",
-      "git_status",
-      "glob_files",
-      "grep_search",
-      "list_dir",
-      "read_file"
+      "glob",
+      "grep",
+      "list",
+      "read",
+      "write"
     ])
     for (const tool of tools) {
-      expect(tool.contract.isReadOnly({})).toBe(true)
-      expect(tool.contract.isConcurrencySafe({})).toBe(true)
-      expect(tool.contract.isDestructive({})).toBe(false)
+      const isRead =
+        tool.name === "env_info" ||
+        tool.name === "glob" ||
+        tool.name === "grep" ||
+        tool.name === "list" ||
+        tool.name === "read"
+      expect(tool.isReadOnly()).toBe(isRead)
+      expect(tool.isConcurrencySafe()).toBe(isRead)
+      expect(tool.isDestructive()).toBe(!isRead)
     }
+
+    const readOnlyPool = createDefaultWorkspaceTools({ readOnly: true })
+    expect(readOnlyPool.map((t) => t.name)).toEqual(["env_info", "glob", "grep", "list", "read"])
   })
 
-  it("enforces workspace confinement and executes read_file, list_dir, glob_files, grep_search, and env_info", async () => {
+  it("enforces workspace/TCC confinement and executes read, list, glob, grep, write, edit, bash, and env_info", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-tools-test-"))
     try {
       fs.mkdirSync(path.join(tmpDir, "src"), { recursive: true })
@@ -51,37 +62,38 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
 
       expect(() => resolveWorkspacePath(tmpDir, "../etc/passwd")).toThrow(/escapes workspace root/)
 
-      const tools = new Map(createDefaultReadOnlyTools().map((t) => [t.name, t]))
+      const tools = new Map(createDefaultWorkspaceTools().map((t) => [t.name, t]))
       const ctx = { cwd: tmpDir, sessionId: "s1", agentId: "a1" }
 
-      const listRes = await Effect.runPromise(tools.get("list_dir")!.executeRaw("{}", ctx))
+      // Read-only tools
+      const listRes = await Effect.runPromise(tools.get("list")!.executeRaw("{}", ctx))
       expect(listRes.ok).toBe(true)
       expect(listRes.content).toContain("[dir]  src/")
       expect(listRes.content).toContain("[file] README.md")
 
       const readRes = await Effect.runPromise(
         tools
-          .get("read_file")!
-          .executeRaw(JSON.stringify({ path: "README.md", start_line: 1, end_line: 2 }), ctx)
+          .get("read")!
+          .executeRaw(JSON.stringify({ filePath: "README.md", offset: 1, limit: 2 }), ctx)
       )
       expect(readRes.ok).toBe(true)
       expect(readRes.content).toContain("1 | # Psionic")
       expect(readRes.content).toContain("2 | Line two")
 
       const escapeRes = await Effect.runPromise(
-        tools.get("read_file")!.executeRaw(JSON.stringify({ path: "../../etc/passwd" }), ctx)
+        tools.get("read")!.executeRaw(JSON.stringify({ filePath: "../../etc/passwd" }), ctx)
       )
       expect(escapeRes.ok).toBe(false)
-      expect(escapeRes.content).toContain("escapes workspace root")
+      expect(escapeRes.content).toMatch(/escapes|Refused/)
 
       const globRes = await Effect.runPromise(
-        tools.get("glob_files")!.executeRaw(JSON.stringify({ pattern: "**/*.ts" }), ctx)
+        tools.get("glob")!.executeRaw(JSON.stringify({ pattern: "**/*.ts" }), ctx)
       )
       expect(globRes.ok).toBe(true)
       expect(globRes.content).toContain("src/hello.ts")
 
       const grepRes = await Effect.runPromise(
-        tools.get("grep_search")!.executeRaw(JSON.stringify({ query: "magic" }), ctx)
+        tools.get("grep")!.executeRaw(JSON.stringify({ pattern: "magic" }), ctx)
       )
       expect(grepRes.ok).toBe(true)
       expect(grepRes.content).toContain("src/hello.ts:1:export const magic = 42")
@@ -100,22 +112,85 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
       expect(envRes.content).toContain(tmpDir)
       expect(envRes.content).toContain("local/pq4a")
       expect(envRes.content).toContain("psionic-pq4a")
+
+      // Write tool + Desktop checkEditIntegrity syntax grounding
+      const writeRes = await Effect.runPromise(
+        tools
+          .get("write")!
+          .executeRaw(
+            JSON.stringify({ filePath: "src/created.ts", content: "export const ok = 1\n" }),
+            ctx
+          )
+      )
+      expect(writeRes.ok).toBe(true)
+      expect(writeRes.mutated).toBe(true)
+      expect(fs.readFileSync(path.join(tmpDir, "src", "created.ts"), "utf8")).toBe(
+        "export const ok = 1\n"
+      )
+
+      const badJsonRes = await Effect.runPromise(
+        tools
+          .get("write")!
+          .executeRaw(JSON.stringify({ filePath: "broken.json", content: "{bad json" }), ctx)
+      )
+      expect(badJsonRes.ok).toBe(true)
+      expect(badJsonRes.content).toContain("Edit Integrity WARNING")
+
+      // Edit tool (fail-closed missing target + clean unique replacement)
+      const missingEdit = await Effect.runPromise(
+        tools
+          .get("edit")!
+          .executeRaw(
+            JSON.stringify({ filePath: "src/created.ts", oldString: "nope", newString: "yes" }),
+            ctx
+          )
+      )
+      expect(missingEdit.ok).toBe(false)
+
+      const goodEdit = await Effect.runPromise(
+        tools.get("edit")!.executeRaw(
+          JSON.stringify({
+            filePath: "src/created.ts",
+            oldString: "export const ok = 1",
+            newString: "export const ok = 2"
+          }),
+          ctx
+        )
+      )
+      expect(goodEdit.ok).toBe(true)
+      expect(goodEdit.mutated).toBe(true)
+      expect(fs.readFileSync(path.join(tmpDir, "src", "created.ts"), "utf8")).toBe(
+        "export const ok = 2\n"
+      )
+
+      // Bash tool + TCC global scan guard
+      const bashRes = await Effect.runPromise(
+        tools.get("bash")!.executeRaw(JSON.stringify({ command: "echo hello-bash" }), ctx)
+      )
+      expect(bashRes.ok).toBe(true)
+      expect(bashRes.content).toContain("hello-bash")
+
+      const tccBlocked = await Effect.runPromise(
+        tools.get("bash")!.executeRaw(JSON.stringify({ command: "find ~ -name foo" }), ctx)
+      )
+      expect(tccBlocked.ok).toBe(false)
+      expect(tccBlocked.content).toContain("Refused:")
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 
-  it("parses OpenAI & Anthropic tool-call SSE deltas and runs a multi-step tool turn end-to-end", async () => {
+  it("parses OpenAI tool-call SSE deltas and resets dedupe cache after write/edit", async () => {
     const parsedOpenAi = parseSseDataPayload(
       "openai",
-      '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\\"path\\":\\"note.txt\\"}"}}]}}]}'
+      '{"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\\"filePath\\":\\"note.txt\\"}"}}]}}]}'
     )
     expect(parsedOpenAi?.toolCallDeltas).toEqual([
       {
         index: 0,
         id: "call_1",
-        name: "read_file",
-        argumentsDelta: '{"path":"note.txt"}'
+        name: "read",
+        argumentsDelta: '{"filePath":"note.txt"}'
       }
     ])
 
@@ -124,10 +199,10 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
       fs.writeFileSync(path.join(tmpDir, "note.txt"), "secret_code=9981\n", "utf8")
 
       const endpoint: ChatEndpoint = {
-        provider: "psionic-qwen4",
+        provider: "psionic-pq4a",
         protocol: "openai",
         baseUrl: "http://127.0.0.1:8093/v1",
-        model: "qwen4-35b-a3b"
+        model: "local/pq4a"
       }
 
       const seenRequests: Array<string> = []
@@ -137,15 +212,29 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
         seenRequests.push(typeof init?.body === "string" ? init.body : "")
         if (callCount === 1) {
           return createMockSseResponse([
-            'data: {"choices":[{"delta":{"reasoning_content":"Let me read note.txt."}}]}',
-            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read_file","arguments":"{\\"path\\":"}}]}}]}',
-            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"arguments":"\\"note.txt\\"}"}}]}}]}',
-            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}],"usage":{"prompt_tokens":100,"completion_tokens":20}}',
+            'data: {"choices":[{"delta":{"reasoning_content":"Let me read and update note.txt."}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"read","arguments":"{\\"filePath\\":\\"note.txt\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        if (callCount === 2) {
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_2","type":"function","function":{"name":"edit","arguments":"{\\"filePath\\":\\"note.txt\\",\\"oldString\\":\\"9981\\",\\"newString\\":\\"1234\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        if (callCount === 3) {
+          // Re-reading note.txt AFTER edit must NOT be blocked as a duplicate!
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_3","type":"function","function":{"name":"read","arguments":"{\\"filePath\\":\\"note.txt\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
             "data: [DONE]"
           ])
         }
         return createMockSseResponse([
-          'data: {"choices":[{"delta":{"content":"The code in note.txt is 9981."}}]}',
+          'data: {"choices":[{"delta":{"content":"Updated note.txt to 1234."}}]}',
           'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":150,"completion_tokens":12},"psionic_metrics":{"decodeTokPerSec":82.5}}',
           "data: [DONE]"
         ])
@@ -157,33 +246,29 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
         [],
         "local",
         undefined,
-        createDefaultReadOnlyTools(),
+        createDefaultWorkspaceTools(),
         tmpDir
       )
 
       const events = Array.from(
         await Effect.runPromise(
-          Stream.runCollect(session.streamTurn("What is in note.txt?", { fetchImpl: mockFetch }))
+          Stream.runCollect(
+            session.streamTurn("Change 9981 to 1234 in note.txt", { fetchImpl: mockFetch })
+          )
         )
       ) as Array<ChatTurnEvent>
 
-      expect(callCount).toBe(2)
-      expect(seenRequests[0]).toContain('"read_file"')
-      expect(seenRequests[1]).toContain("secret_code=9981")
-
-      expect(events.some((e) => e._tag === "ToolCallStart" && e.name === "read_file")).toBe(true)
-      expect(
-        events.some((e) => e._tag === "ToolCallResult" && e.name === "read_file" && e.ok)
-      ).toBe(true)
+      expect(callCount).toBe(4)
+      expect(seenRequests[3]).toContain("secret_code=1234")
       const done = events.find((e) => e._tag === "Done")
-      expect(done?._tag === "Done" && done.text).toBe("The code in note.txt is 9981.")
+      expect(done?._tag === "Done" && done.text).toBe("Updated note.txt to 1234.")
       expect(done?._tag === "Done" && done.metrics?.tokensPerSecond).toBe(82.5)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 
-  it("stops repeated duplicate tool calls, forces final synthesis (no empty response), and records JSONL transcript", async () => {
+  it("stops repeated duplicate tool calls, forces final synthesis with tool_choice:none, and records JSONL transcript", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-loop-guard-"))
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-transcript-home-"))
     try {
@@ -194,10 +279,12 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
         model: "local/pq4a"
       }
 
-      const tools = createDefaultReadOnlyTools()
-      const grepTool = tools.find((t) => t.name === "grep_search")!
+      const tools = createDefaultWorkspaceTools()
+      const grepTool = tools.find((t) => t.name === "grep")!
       expect(
-        grepTool.summarizeArgs(JSON.stringify({ query: "env_info", glob: "*.ts", path: "apps" }))
+        grepTool.summarizeArgs(
+          JSON.stringify({ pattern: "env_info", include: "*.ts", path: "apps" })
+        )
       ).toBe('"env_info", *.ts, in apps')
 
       const transcript = createSessionTranscript({ cwd: tmpDir, endpoint, homeDir: tmpHome })
@@ -210,15 +297,13 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
         const body = typeof init?.body === "string" ? init.body : ""
         requestBodies.push(body)
 
-        // Round 1 & Round 2: model repeats the EXACT same grep_search call!
         if (step === 1 || step === 2) {
           return createMockSseResponse([
-            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_dup","type":"function","function":{"name":"grep_search","arguments":"{\\"query\\":\\"missing_symbol\\",\\"glob\\":\\"*.ts\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_dup","type":"function","function":{"name":"grep","arguments":"{\\"pattern\\":\\"missing_symbol\\",\\"include\\":\\"*.ts\\"}"}}]}}]}',
             'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
             "data: [DONE]"
           ])
         }
-        // Round 3: forced tool-less synthesis (no "tools" field in request!)
         return createMockSseResponse([
           'data: {"choices":[{"delta":{"content":"missing_symbol was not found in this checkout."}}]}',
           'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
@@ -243,15 +328,12 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
         )
       ) as Array<ChatTurnEvent>
 
-      // Should break out right after round 2's duplicate call into round 3 synthesis with tool_choice:"none" (preserving KV prefix!)
       expect(step).toBe(3)
       expect(requestBodies[2]).toContain('"tool_choice":"none"')
       expect(
         events.some(
           (e) =>
-            e._tag === "ToolCallResult" &&
-            e.name === "grep_search" &&
-            e.preview === "duplicate skipped"
+            e._tag === "ToolCallResult" && e.name === "grep" && e.preview === "duplicate skipped"
         )
       ).toBe(true)
 
@@ -260,7 +342,6 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
         "missing_symbol was not found in this checkout."
       )
 
-      // Verify JSONL transcript was recorded
       const logLines = fs
         .readFileSync(transcript!.filePath, "utf8")
         .trim()
