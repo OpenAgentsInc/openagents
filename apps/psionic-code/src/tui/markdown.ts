@@ -11,11 +11,6 @@ import {
   BoxRenderable,
   CodeRenderable,
   MarkdownRenderable,
-  StyledText,
-  TextRenderable,
-  bg,
-  bold,
-  fg,
   type BoxOptions,
   type CliRenderer,
   type CodeOptions,
@@ -24,7 +19,6 @@ import {
   type Renderable,
   type SyntaxStyle
 } from "@opentui/core"
-import * as Match from "effect/Match"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 const LANGUAGE_ALIASES = new Map<string, string>([
@@ -110,30 +104,8 @@ export function createPsionicTableOptions(theme: PsionicThemeTokens): MarkdownTa
   }
 }
 
-function headingColorForDepth(depth: number, theme: PsionicThemeTokens): string {
-  return Match.value(depth).pipe(
-    Match.when(1, () => theme.syntax.heading),
-    Match.when(2, () => theme.syntax.heading),
-    Match.when(3, () => theme.syntax.keyword),
-    Match.orElse(() => theme.text.secondary)
-  )
-}
-
-function buildHeadingStyledText(
-  rawText: string,
-  color: string,
-  theme: PsionicThemeTokens
-): StyledText {
-  // Strip outer bold/italic wrappers if a model wrote `## **Heading**` and highlight inline `code`.
-  const cleaned = rawText.replace(/^\*\*(.+)\*\*$/, "$1").trim()
-  const parts = cleaned.split(/(`[^`]+`)/g).filter((part) => part.length > 0)
-  const chunks = parts.map((part) => {
-    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
-      return bold(bg(theme.surface.inlineCode)(fg(theme.syntax.code)(part.slice(1, -1))))
-    }
-    return bold(fg(color)(part))
-  })
-  return new StyledText(chunks)
+type CodeBlockOnlyNodeRenderer = NonNullable<MarkdownOptions["renderNode"]> & {
+  codeBlockOnly?: boolean
 }
 
 export function createPsionicMarkdownNodeRenderer(
@@ -141,79 +113,65 @@ export function createPsionicMarkdownNodeRenderer(
   syntaxStyle: SyntaxStyle,
   theme: PsionicThemeTokens
 ): NonNullable<MarkdownOptions["renderNode"]> {
-  return (token): Renderable | undefined => {
-    if (token.type === "hr") {
-      return new BoxRenderable(renderer, {
-        width: "100%",
-        height: 1,
-        border: ["top"],
-        borderStyle: "single",
-        borderColor: theme.border.subtle
-      })
+  // Tagging the custom renderer with `codeBlockOnly = true` lets OpenTUI's
+  // `MarkdownRenderable` keep its unified `space`-preserving prose/heading/list/hr
+  // layout (exact 1 blank line above and below headings, paragraphs, lists, and
+  // rules — avoiding the legacy `tokens.filter(t => t.type !== "space")` branch
+  // that caused 0 lines above headings and 2 lines below them), while still
+  // wrapping closed fenced code blocks in rounded Darklit v2 framed cards.
+  const renderNode: CodeBlockOnlyNodeRenderer = (token): Renderable | undefined => {
+    if (token.type !== "code") {
+      return undefined
     }
 
-    if (token.type === "heading") {
-      const depth = "depth" in token && typeof token.depth === "number" ? token.depth : 2
-      const headingText = "text" in token && typeof token.text === "string" ? token.text : ""
-      const color = headingColorForDepth(depth, theme)
-
-      return new TextRenderable(renderer, {
-        content: buildHeadingStyledText(headingText, color, theme),
-        width: "100%",
-        wrapMode: "word"
-      })
+    // While a fenced code block is still streaming (closing fence not yet received),
+    // delegate to MarkdownRenderable's native `canUpdateInPlace: true` CodeRenderable so
+    // it updates incrementally in-place with zero destroy/remount flicker. Once closed,
+    // wrap it once in our rounded Darklit v2 code card on pure `#000000` ground.
+    if (typeof token.raw === "string" && !isClosedCodeFence(token.raw)) {
+      return undefined
     }
 
-    if (token.type === "code") {
-      // While a fenced code block is still streaming (closing fence not yet received),
-      // delegate to MarkdownRenderable's native `canUpdateInPlace: true` CodeRenderable so
-      // it updates incrementally in-place with zero destroy/remount flicker. Once closed,
-      // wrap it once in our rounded Darklit v2 code card on pure `#000000` ground.
-      if (typeof token.raw === "string" && !isClosedCodeFence(token.raw)) {
-        return undefined
-      }
+    const rawCode = "text" in token && typeof token.text === "string" ? token.text : ""
+    const rawLang = "lang" in token && typeof token.lang === "string" ? token.lang : undefined
+    const filetype = normalizeCodeLanguage(rawLang)
 
-      const rawCode = "text" in token && typeof token.text === "string" ? token.text : ""
-      const rawLang = "lang" in token && typeof token.lang === "string" ? token.lang : undefined
-      const filetype = normalizeCodeLanguage(rawLang)
-
-      const cardOptions: BoxOptions = {
-        width: "100%",
-        flexDirection: "column",
-        backgroundColor: theme.surface.ground,
-        border: true,
-        borderStyle: "rounded",
-        borderColor: theme.border.subtle,
-        titleColor: theme.text.muted,
-        titleAlignment: "left",
-        paddingLeft: 1,
-        paddingRight: 1,
-        marginBottom: 1
-      }
-      if (filetype) {
-        cardOptions.title = ` ${filetype} `
-      }
-      const card = new BoxRenderable(renderer, cardOptions)
-
-      const codeOptions: CodeOptions = {
-        content: rawCode,
-        syntaxStyle,
-        fg: theme.syntax.code,
-        bg: theme.surface.ground,
-        conceal: false,
-        drawUnstyledText: true,
-        wrapMode: "word",
-        width: "100%"
-      }
-      if (filetype) {
-        codeOptions.filetype = filetype
-      }
-      card.add(new CodeRenderable(renderer, codeOptions))
-      return card
+    const cardOptions: BoxOptions = {
+      width: "100%",
+      flexDirection: "column",
+      backgroundColor: theme.surface.ground,
+      border: true,
+      borderStyle: "rounded",
+      borderColor: theme.border.subtle,
+      titleColor: theme.text.muted,
+      titleAlignment: "left",
+      paddingLeft: 1,
+      paddingRight: 1,
+      marginBottom: 1
     }
+    if (filetype) {
+      cardOptions.title = ` ${filetype} `
+    }
+    const card = new BoxRenderable(renderer, cardOptions)
 
-    return undefined
+    const codeOptions: CodeOptions = {
+      content: rawCode,
+      syntaxStyle,
+      fg: theme.syntax.code,
+      bg: theme.surface.ground,
+      conceal: false,
+      drawUnstyledText: true,
+      wrapMode: "word",
+      width: "100%"
+    }
+    if (filetype) {
+      codeOptions.filetype = filetype
+    }
+    card.add(new CodeRenderable(renderer, codeOptions))
+    return card
   }
+  renderNode.codeBlockOnly = true
+  return renderNode
 }
 
 export function createPsionicMarkdownRenderable(

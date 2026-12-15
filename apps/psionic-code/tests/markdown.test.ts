@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest"
+import type { CliRenderer, SyntaxStyle } from "@opentui/core"
 import {
   DARKLIT_PSIONIC_THEME,
   THINKING_AUTO_COLLAPSE_DELAY_MS,
@@ -6,6 +7,7 @@ import {
   THINKING_CHEVRON_OPEN,
   computeCollapseAnimationHeights,
   computeExpandAnimationHeights,
+  createPsionicMarkdownNodeRenderer,
   createPsionicTableOptions,
   estimateThinkingBodyLines,
   formatThinkingHeaderLabel,
@@ -85,5 +87,26 @@ describe("Psionic Code Markdown helpers", () => {
     expect(formatThinkingHeaderLabel({ finalized: true, open: false })).toBe(
       `∴ Thought ${THINKING_CHEVRON_CLOSED}`
     )
+  })
+
+  it("marks renderNode as codeBlockOnly so OpenTUI preserves balanced 1-line heading spacing", () => {
+    const fakeRenderer = {} as unknown as CliRenderer
+    const fakeSyntaxStyle = {} as unknown as SyntaxStyle
+    const renderNode = createPsionicMarkdownNodeRenderer(
+      fakeRenderer,
+      fakeSyntaxStyle,
+      DARKLIT_PSIONIC_THEME
+    ) as ((token: { readonly type: string; readonly raw?: string }) => unknown) & {
+      codeBlockOnly?: boolean
+    }
+
+    // Critical invariant: `codeBlockOnly = true` keeps OpenTUI MarkdownRenderable on its
+    // unified `space`-preserving prose/heading path (1 blank line above & below headings)
+    // instead of the legacy branch that strips space tokens (0 above, 2 below headings).
+    expect(renderNode.codeBlockOnly).toBe(true)
+    expect(renderNode({ type: "heading", raw: "### What I found\n\n" })).toBeUndefined()
+    expect(renderNode({ type: "hr", raw: "---\n" })).toBeUndefined()
+    expect(renderNode({ type: "paragraph", raw: "Hello" })).toBeUndefined()
+    expect(renderNode({ type: "code", raw: "```ts\nconst x = 1\n" })).toBeUndefined()
   })
 })
