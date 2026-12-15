@@ -13,7 +13,9 @@ import {
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
-  type WorkspaceToolOutput
+  type WorkspaceToolJsonProperty,
+  type WorkspaceToolOutput,
+  type WorkspaceToolParameters
 } from "@openagentsinc/agent/tools/workspaceTools.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 
@@ -24,7 +26,9 @@ export {
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
-  type WorkspaceToolOutput
+  type WorkspaceToolJsonProperty,
+  type WorkspaceToolOutput,
+  type WorkspaceToolParameters
 }
 
 /**

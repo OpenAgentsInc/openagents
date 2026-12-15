@@ -12,6 +12,17 @@ import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { parseSlashCommand } from "../contracts/command.ts"
 import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
 import {
+  buildDynamicSlashDescriptors,
+  createSkillTool,
+  discoverAllSkills,
+  discoverCustomSlashCommands,
+  expandCustomCommandPrompt,
+  expandSkillPrompt,
+  formatSkillsAndCommandsList,
+  type DiscoveredCustomCommand,
+  type DiscoveredSkillEntry
+} from "../skills/discovery.ts"
+import {
   createDefaultWorkspaceTools,
   toWireToolDefinitions,
   type WorkspaceTool
@@ -190,6 +201,11 @@ export type SlashActionResult =
   | { readonly kind: "fork" }
   | { readonly kind: "export"; readonly outputPath?: string | undefined }
   | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" }
+  | {
+      readonly kind: "mcp"
+      readonly action: "status" | "connect" | "disconnect" | "refresh"
+      readonly target?: string | undefined
+    }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
@@ -209,12 +225,15 @@ export class ChatSession {
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
+  private dynamicTools: ReadonlyArray<WorkspaceTool> = []
   private readonly cwd: string
   private transcript: SessionTranscriptWriter | undefined
   private readonly depth: number
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
+  private readonly skills: ReadonlyArray<DiscoveredSkillEntry>
+  private readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -251,6 +270,13 @@ export class ChatSession {
     this.subagents = new SubagentRegistry()
     this.workspaceInstructions =
       this.depth === 0 && systemPrompt === undefined ? discoverWorkspaceInstructions(this.cwd) : []
+    this.skills = this.depth === 0 ? discoverAllSkills(this.cwd) : []
+    this.customCommands = this.depth === 0 ? discoverCustomSlashCommands(this.cwd) : []
+
+    const extraBuiltins: Array<WorkspaceTool> = []
+    if (this.depth === 0 && this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
+      extraBuiltins.push(createSkillTool(this.skills))
+    }
 
     const shouldAttachAgent =
       this.depth === 0 &&
@@ -283,10 +309,10 @@ export class ChatSession {
             }
           )
       })
-      this.tools = assembleToolPool([...tools, subagentTool])
-    } else {
-      this.tools = assembleToolPool(tools)
+      extraBuiltins.push(subagentTool)
     }
+
+    this.tools = assembleToolPool([...tools, ...extraBuiltins])
   }
 
   private getActiveModelLabel(): string | undefined {
@@ -325,7 +351,16 @@ export class ChatSession {
   }
 
   getTools(): ReadonlyArray<WorkspaceTool> {
-    return this.tools
+    if (this.dynamicTools.length === 0) return this.tools
+    return [...this.tools, ...this.dynamicTools]
+  }
+
+  setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void {
+    this.dynamicTools = [...tools].sort((a, b) => a.name.localeCompare(b.name))
+  }
+
+  getDynamicSlashCommands() {
+    return buildDynamicSlashDescriptors(this.skills, this.customCommands)
   }
 
   getSubagentRegistry(): SubagentRegistry {
@@ -802,6 +837,36 @@ export class ChatSession {
           ].join("\n")
         }
 
+      case "mcp": {
+        const parts = parsed.args
+          .trim()
+          .split(/\s+/)
+          .filter((p) => p.length > 0)
+        const sub = parts[0]?.toLowerCase()
+        if (!sub || sub === "status" || sub === "list") {
+          return { kind: "mcp", action: "status" }
+        }
+        if (sub === "connect" || sub === "reconnect") {
+          return { kind: "mcp", action: "connect", target: parts[1] ?? "all" }
+        }
+        if (sub === "disconnect" || sub === "stop") {
+          return { kind: "mcp", action: "disconnect", target: parts[1] ?? "all" }
+        }
+        if (sub === "refresh" || sub === "reload") {
+          return { kind: "mcp", action: "refresh" }
+        }
+        return {
+          kind: "output",
+          text: "Usage: /mcp [status | connect <name|all> | disconnect <name|all> | refresh]"
+        }
+      }
+
+      case "skills":
+        return {
+          kind: "output",
+          text: formatSkillsAndCommandsList(this.skills, this.customCommands)
+        }
+
       case "help":
         return {
           kind: "output",
@@ -815,10 +880,12 @@ export class ChatSession {
             "  /diff [--staged]   Show colored git diff for the current workspace",
             "  /export [path]     Export the current session to a Markdown file",
             "  /theme <name>      Switch color theme (dark, light, or none)",
+            "  /mcp [action]      Inspect, connect, or disconnect MCP servers & tools",
+            "  /skills            List discovered skills and custom slash commands",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
-            "  /tools             List active workspace tools (read, write, edit, bash, agent)",
+            "  /tools             List active workspace tools (read, write, edit, bash, agent, mcp)",
             "  /agents            List built-in subagent profiles (explore, plan, general)",
             "  /login [email|key] Log in to OpenAgents Cloud (unlocks all remote models)",
             "  /logout            Log out of OpenAgents Cloud",
@@ -831,11 +898,26 @@ export class ChatSession {
           ].join("\n")
         }
 
-      default:
+      default: {
+        const customCmd = this.customCommands.find((c) => c.name === parsed.name)
+        if (customCmd) {
+          const expanded = expandCustomCommandPrompt(customCmd, parsed.args)
+          if (expanded) {
+            return { kind: "prompt", prompt: expanded }
+          }
+        }
+        const matchedSkill = this.skills.find((s) => s.name.toLowerCase() === parsed.name)
+        if (matchedSkill) {
+          const expanded = expandSkillPrompt(matchedSkill, parsed.args)
+          if (expanded) {
+            return { kind: "prompt", prompt: expanded }
+          }
+        }
         return {
           kind: "output",
           text: `Unknown command '/${parsed.name}'. Type /help for available commands.`
         }
+      }
     }
   }
 
@@ -846,8 +928,9 @@ export class ChatSession {
       readonly fetchImpl?: typeof fetch | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
-    const wireTools = toWireToolDefinitions(this.tools)
-    const toolMap = new Map(this.tools.map((t) => [t.name, t]))
+    const activeTools = this.getTools()
+    const wireTools = toWireToolDefinitions(activeTools)
+    const toolMap = new Map(activeTools.map((t) => [t.name, t]))
     const toolContext: ToolExecutionContext = {
       cwd: this.cwd,
       sessionId: this.transcript?.sessionId ?? "psionic-session",

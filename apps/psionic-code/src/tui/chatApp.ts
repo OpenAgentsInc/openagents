@@ -62,6 +62,7 @@ import {
   openExistingSessionTranscript,
   type LoadedSession
 } from "../chat/transcript.ts"
+import { McpManager } from "../mcp/client.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   BUILTIN_SLASH_COMMANDS,
@@ -146,6 +147,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
   const workspaceFileIndex = new WorkspaceFileIndex(process.cwd())
+  const mcpManager = new McpManager({ cwd: process.cwd() })
   let showThinking = true
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
   let autocompleteIndex = 0
@@ -449,8 +451,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     const text = input.plainText
+    const dynamicCommands = session ? session.getDynamicSlashCommands() : []
     const next = computeAutocompleteItems(text, {
-      commands: BUILTIN_SLASH_COMMANDS,
+      commands: [...BUILTIN_SLASH_COMMANDS, ...dynamicCommands],
       workspaceFiles: text.includes("@") ? workspaceFileIndex.getFiles() : undefined
     })
     autocompleteItems = next
@@ -717,6 +720,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     unsubscribeSubagents?.()
     unsubscribeSubagents = undefined
+    mcpManager.disconnectAll()
     activeAbort?.abort()
     await shutdownRenderer(renderer)
     resolveExit()
@@ -1299,6 +1303,68 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         renderer.requestRender()
       }
       return
+    }
+    if (action.kind === "mcp") {
+      if (action.action === "refresh") {
+        mcpManager.refreshDiscovery()
+        appendNotice(mcpManager.formatStatus(), theme.text.secondary)
+        return
+      }
+      if (action.action === "status") {
+        appendNotice(mcpManager.formatStatus(), theme.text.secondary)
+        return
+      }
+      if (action.action === "disconnect") {
+        const target = action.target ?? "all"
+        if (target === "all") {
+          mcpManager.disconnectAll()
+          session.setDynamicTools([])
+          appendNotice("Disconnected all MCP servers.", theme.feedback.info)
+        } else {
+          const ok = mcpManager.disconnectServer(target)
+          session.setDynamicTools(mcpManager.getWorkspaceTools())
+          appendNotice(
+            ok ? `Disconnected MCP server '${target}'.` : `Unknown MCP server '${target}'.`,
+            ok ? theme.feedback.info : theme.feedback.warning
+          )
+        }
+        return
+      }
+      if (action.action === "connect") {
+        const target = action.target ?? "all"
+        setComposerBusy(true)
+        startSpinner(`Connecting MCP (${target})…`, false)
+        try {
+          const targets =
+            target === "all"
+              ? mcpManager
+                  .listServers()
+                  .filter((s) => !s.spec.disabled)
+                  .map((s) => s.spec.name)
+              : [target]
+          if (targets.length === 0) {
+            appendNotice(
+              "No enabled MCP servers discovered. Add `.mcp.json` or `~/.openagents/psionic-code/mcp.json`.",
+              theme.feedback.warning
+            )
+          } else {
+            const results: Array<string> = []
+            for (const serverName of targets) {
+              updateSpinnerVerb(`Connecting MCP '${serverName}'…`)
+              const res = await mcpManager.connectServer(serverName)
+              results.push(res.message)
+            }
+            session.setDynamicTools(mcpManager.getWorkspaceTools())
+            appendNotice(results.join("\n"), theme.feedback.success)
+          }
+          stopSpinner()
+        } finally {
+          setComposerBusy(false)
+          input.focus()
+          renderer.requestRender()
+        }
+        return
+      }
     }
     if (action.kind === "theme") {
       saveStoredPreferences({ theme: action.name })

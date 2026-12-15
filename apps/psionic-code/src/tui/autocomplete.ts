@@ -35,6 +35,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
   { name: "harness", argsHint: "[profile]", description: "Switch PQ4A decoder harness profile" },
   { name: "tools", description: "List active workspace tools", submitImmediately: true },
   { name: "agents", description: "List built-in subagent profiles", submitImmediately: true },
+  { name: "mcp", argsHint: "[connect|disconnect]", description: "Manage MCP servers & tools" },
+  {
+    name: "skills",
+    description: "List discovered skills & custom commands",
+    submitImmediately: true
+  },
   { name: "login", argsHint: "[email|key]", description: "Log in to OpenAgents Cloud" },
   { name: "logout", description: "Log out of OpenAgents Cloud", submitImmediately: true },
   { name: "whoami", description: "Show account and credits", submitImmediately: true },
@@ -165,7 +171,7 @@ export function computeAutocompleteItems(
   }
 
   // Mode 2: `@path` file mention at the tail of input
-  const mentionMatch = /(?:^|[\s([{"'])(@([A-Za-z0-9._/\-]*))$/.exec(inputText)
+  const mentionMatch = /(?:^|[\s([{"'])(@([A-Za-z0-9._/-]*))$/.exec(inputText)
   if (mentionMatch && options.workspaceFiles && options.workspaceFiles.length > 0) {
     const token = mentionMatch[1] ?? ""
     const query = mentionMatch[2] ?? ""
