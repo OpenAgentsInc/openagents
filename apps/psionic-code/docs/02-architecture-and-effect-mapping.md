@@ -9,12 +9,13 @@ Psionic Code adopts the same **9-layer bottom-up dependency discipline** proven 
 ```text
 +-----------------------------------------------------------------------------+
 | LAYER 8: CLI ENTRYPOINTS, COLD START & WIRE PROTOCOLS                       |
-| src/cli.ts (zero-heavy-import --version/--help) -> dynamic mode dispatch    |
-| Interactive TUI REPL | Headless Print/NDJSON (-p) | ACP & MCP Server Modes  |
+| effect/cli Spec + Lazy Dynamic Handlers (instant --version/--help)          |
+| Managed Server / --standalone / --server | Headless (-p) | ACP & MCP Server |
 +-----------------------------------------------------------------------------+
-| LAYER 7: ZERO-REACT EFFECT TERMINAL UI & INPUT ENGINE                       |
-| 2D Cell Screen Buffer + ANSI Diff Flush | Scrollback Virtualization         |
-| Streaming Markdown/Diffs | Tool Timelines | Permission Modals | Keybindings |
+| LAYER 7: ZERO-REACT OPENTUI TERMINAL UI & INPUT ENGINE                      |
+| @opentui/core split-footer (native scrollback + sticky interactive footer)  |
+| Optional Fullscreen Alt-Screen | @opentui/keymap Layers | Effect Theme API  |
+| Streaming Markdown/Tree-Sitter Diffs | Permission Footer | Live Storybook   |
 +-----------------------------------------------------------------------------+
 | LAYER 6: CONCURRENCY, BACKGROUND TASKS, SUBAGENTS & WORKFLOWS               |
 | Scoped Effect Fibers | Disk-Tailed Task Outputs | Cache-Sharing Fork Agents |
@@ -65,21 +66,29 @@ Eight months of production evolution in modern coding agents showed that **data 
 
 ---
 
-## 3. Terminal UI Architecture (Layer 7): Zero-React Effect TUI
+## 3. Terminal UI Architecture (Layer 7): Zero-React `@opentui/core` + Effect v4
+
+_(Updated after studying `anomalyco/opencode` — full analysis in [05-opencode-study-and-adaptations.md](05-opencode-study-and-adaptations.md).)_
 
 ### Why NOT React/Ink Inside This Monorepo
 
 - Root [`vite.config.ts`](../../../vite.config.ts) intentionally strips React/JSX lint plugins because OpenAgents standardizes on pure TypeScript / Effect v4 without React.
 - Pulling React + `react-reconciler` + a forked Ink runtime adds ~90+ files of reconciliation complexity, memoization traps, and cold-start overhead.
 
-### Recommended Psionic Code TUI Architecture
+### Recommended Psionic Code TUI Architecture (`@opentui/core` + Effect)
 
-Build a lean, purpose-built **Effect-native ANSI cell renderer** (`src/tui/`):
+Rather than hand-rolling a 2D cell buffer, wide-Unicode width engine, Kitty keyboard parser, and Tree-sitter syntax renderer from scratch, adopt **`@opentui/core`** and **`@opentui/keymap`** (MIT, proven in `anomalyco/opencode`) driven by our Effect v4 runtime:
 
-1. **State source:** A single `SubscriptionRef<ReplViewState>` updated by the turn `Stream`, background task registry, and terminal input fiber.
-2. **2D Cell Screen Buffer (`src/tui/screen.ts`):** Pure-TS `Screen` (`width × height` cells with graphemes, wide-char width, fg/bg RGB/ANSI styles) + double-buffered diff emitter that writes minimal synchronized-output (`CSI ? 2026 h/l`) ANSI patches at ≤60 FPS (coalescing streaming text deltas every 33–100 ms to avoid CPU burn).
-3. **Alt-Screen + Classic Modes:** Fullscreen flicker-free alt-screen with virtualized scrollback by default, with a `--classic` / `/tui classic` fallback for dumb terminals or piped sessions.
-4. **Input Engine (`src/tui/input.ts`):** Raw-mode stdin parser handling CSI/SS3/Kitty keyboard protocols, bracketed paste, mouse wheel/selection, contextual keybindings, and a pure-functional Vim motion state machine (`src/tui/vim.ts`).
-5. **Layout & Styling:** Clean monochrome/darklit terminal aesthetic matching Psionic Code's high-contrast palette (`#000000` / terminal native background, crisp borders, dim metadata, semantic diff greens/reds, compact tool-call rows, zero third-party branding).
-
-If full flexbox layout ever proves necessary beyond vertical/split panes, pure-TS box constraints (flex-column, fixed header/footer, weighted split panes) cover 100% of a coding agent TUI in <300 lines without needing Yoga WASM.
+1. **Thin Client / Managed Server Boundary:** Following OpenCode's strict DAG (`Schema` → `Core`/`Protocol` → `Server`; `Client` depends only on `Schema` & `Protocol`), the TUI never imports engine internals directly. It connects to a local managed server (`--standalone` for private runs, `--server <url>` for remote attach) over typed Effect RPC / ACP / SSE, with transparent reconnect.
+2. **Primary Mode — Native-Scrollback Split-Footer (`screenMode: "split-footer"`):**
+   - Uses `@opentui/core`'s `ScrollbackSurface`, `MarkdownRenderable`, `CodeRenderable` (Tree-sitter), and `ImageRenderable` so completed markdown blocks and tool outputs commit straight into the terminal's **native scrollback** (`commitRows()`), preserving native copy/paste and scrollback search.
+   - Keeps a live sticky interactive footer (`prompt`, `permission`, `command` autocomplete, `form`, `subagent` picker) pinned to the bottom rows.
+   - Uses **deferred paint-before-connect boot**: renders the entry splash and ready composer immediately while resolving the session, model catalog, and Psionic backend asynchronously.
+   - Works in plain `.ts` with **zero JSX** required.
+3. **Secondary Mode — Fullscreen Alt-Screen (`/tui fullscreen`):**
+   - Optional multi-tab sessions, mouse-draggable split panes, and command palette built with `@opentui/core` renderables (or package-scoped `@opentui/solid` JSX isolated to `apps/psionic-code/tsconfig.json`, still zero React).
+4. **Effect-Schema Semantic Theme Tokens & Layered Keymaps:**
+   - Define themes in Effect `Schema` by semantic role (`text.feedback`, `background.feedback`, `formfield`, `action`, `diff`, `markdown`, `syntax`, `surface`) with OKLCH helpers and automatic light/dark palette detection — zero raw color literals in components.
+   - Manage keyboard shortcuts as declarative `@opentui/keymap` layers (`global`, `composer`, `permission`, `dialog`) that auto-populate the help overlay and command palette.
+5. **Live TUI Storybook & Headless Simulation:**
+   - Ship fixture-driven `PSIONIC_STORY=<id>` stories rendering real production components plus a deterministic headless simulation harness alongside `@anomaly/tear` model tests.

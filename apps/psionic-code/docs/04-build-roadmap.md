@@ -37,10 +37,11 @@ Build Psionic Code strictly **bottom-up** so each phase delivers a real, verifie
 **Goal:** Deliver the **first end-to-end working coding agent** over headless CLI (`psionic-code -p "..."`), powered by Psionic and `@openagentsinc/agent`.
 
 - **Build:**
-  1. `src/engine/toolBatcher.ts` — Concurrent-read / serial-write `StreamingToolExecutor` using Effect `Scope` + `Fiber`, emitting results in strict tool-call arrival order while executing read-only tools as soon as their `tool_use` blocks stream in.
-  2. `src/engine/sessionService.ts` — Thin Effect `Context.Service` wrapping `@openagentsinc/agent` (`OpenAgentsEngine.ts`, `psionicProviderPlugin.ts`, `prefixStability.ts`, `loopBreaker.ts`, `streamLoopGuard.ts`) into a clean `Stream<TurnEvent, TurnError>` with explicit `TurnTerminal` reasons.
-  3. `src/runtime/transcript.ts` — Append-only JSONL session persistence (`~/.openagents/psionic-code/sessions/<id>.jsonl`) recording `parentUuid` chains and exact prompt/tool snapshots for cache-preserving `--resume`.
-  4. `src/modes/headless.ts` — Wire `-p` / `--print` with plain text and `--output-format stream-json` NDJSON streaming (`control_request` / `control_response` / `stream_event`).
+  1. `src/cli/{spec,runtime}.ts` — Upgrade `src/cli.ts` to OpenCode's lazy `effect/cli` `Spec` + `Runtime.handlers` pattern (`() => import(...)` per subcommand), global `--standalone` / `--server` / `--print-logs` flags, `NO_PROXY` loopback guard, and `ShutdownDeadline` finalizers.
+  2. `src/engine/toolBatcher.ts` — Concurrent-read / serial-write `StreamingToolExecutor` using Effect `Scope` + `Fiber`, emitting results in strict tool-call arrival order while executing read-only tools as soon as their `tool_use` blocks stream in.
+  3. `src/engine/sessionService.ts` & `src/modes/server.ts` — Thin Effect `Context.Service` wrapping `@openagentsinc/agent` (`OpenAgentsEngine.ts`, `psionicProviderPlugin.ts`, `prefixStability.ts`, `loopBreaker.ts`, `streamLoopGuard.ts`) into a clean `Stream<TurnEvent, TurnError>` with explicit `TurnTerminal` reasons, plus managed-daemon / `--standalone` / `--server` connection resolution so Layer 7 stays a strict thin client.
+  4. `src/runtime/transcript.ts` — Append-only JSONL session persistence (`~/.openagents/psionic-code/sessions/<id>.jsonl`) recording `parentUuid` chains and exact prompt/tool snapshots for cache-preserving `--resume`.
+  5. `src/modes/headless.ts` — Wire `-p` / `--print` with plain text and `--output-format stream-json` NDJSON streaming (`control_request` / `control_response` / `stream_event`).
 - **Verification:**
   - `@anomaly/tear` model test driving `toolBatcher` + `sessionService` across concurrent rounds, aborts, and hook rewrites.
   - **Real E2E:** Run `psionic-code -p "inspect package.json and summarize scripts"` against a live Psionic (or configured cloud) endpoint in a scratch repo and verify streaming output, tool execution, JSONL persistence, and `--resume`.
@@ -60,18 +61,19 @@ Build Psionic Code strictly **bottom-up** so each phase delivers a real, verifie
 
 ---
 
-## Phase 4 — Zero-React Effect Terminal UI & Interactive REPL (Layer 7)
+## Phase 4 — Zero-React `@opentui/core` Terminal UI & Interactive REPL (Layer 7)
 
-**Goal:** Deliver the signature interactive terminal experience—fast, flicker-free, keyboard-first, and visually crisp.
+**Goal:** Deliver the signature interactive terminal experience—fast, flicker-free, keyboard-first, and native-scrollback friendly—adapting the strongest patterns from `anomalyco/opencode` ([05-opencode-study-and-adaptations.md](05-opencode-study-and-adaptations.md)).
 
-- **Build:**
-  1. `src/tui/screen.ts` & `src/tui/diff.ts` — 2D grapheme cell buffer, double-buffered ANSI diff writer, synchronized output (`CSI ? 2026 h/l`), alt-screen + `/tui classic` fallback, 33–100 ms stream coalescing.
-  2. `src/tui/input.ts` & `src/tui/vim.ts` — Raw-mode keypress parser (CSI/Kitty/bracketed paste/mouse scroll), contextual keybinding map, and pure-functional Vim editor mode.
-  3. `src/tui/components/` — Multi-line composer with slash-command & `@file` autocomplete, streaming markdown & syntax-highlighted unified diffs, collapsible tool-call & thinking timelines, inline permission approval modals (Allow Once / Allow Always / Deny / Edit Mode), and status bar (active model, Psionic backend, context %, prompt-cache hit rate, USD credit cost).
-  4. `src/tui/repl.ts` — Wire `SubscriptionRef<ReplViewState>` to `PsionicSessionService`, queued prompts during active turns, Ctrl-C abort-stream-vs-exit choreography, and all built-in slash commands (`/model`, `/compact`, `/permissions`, `/resume`, `/rewind`, `/mcp`, `/usage`, `/status`).
+- **Build (Phase 4a — Split-Footer Native Scrollback, zero JSX):**
+  1. `src/tui/theme.ts` & `src/tui/keymap.ts` — Effect `Schema` semantic theme tokens (`text.feedback`, `formfield`, `action`, `diff`, `markdown`, `syntax`, `surface`) with OKLCH helpers and auto light/dark palette detection, plus declarative `@opentui/keymap` layers (`global`, `composer`, `permission`, `dialog`).
+  2. `src/tui/lifecycle.ts` & `src/tui/scrollback.ts` — `@opentui/core` `CliRenderer` in `screenMode: "split-footer"`, deferred paint-before-connect entry splash, `ScrollbackSurface` with streaming `MarkdownRenderable` + Tree-sitter `CodeRenderable` (`commitRows()` into native terminal scrollback), and ordered shutdown (`passthrough` → `main-screen` → `destroy`).
+  3. `src/tui/footer/` — Sticky interactive footer panels: multi-line composer with slash-command & `@file` autocomplete, inline permission approval bar (Allow Once / Allow Always / Deny / Edit Mode), subagent selector, status line (active model, Psionic backend, context %, prompt-cache hit rate, USD credit cost), and pure-functional Vim motion state machine (`src/tui/vim.ts`).
+  4. `src/tui/repl.ts` & `src/tui/storybook/` — Thin TUI client subscribed to `PsionicSessionService` over SSE/RPC, queued prompts during active turns, two-press Ctrl-C abort-draft-vs-exit choreography, all built-in slash commands (`/model`, `/compact`, `/permissions`, `/resume`, `/rewind`, `/mcp`, `/usage`, `/status`), and fixture-driven `PSIONIC_STORY=<id>` live Storybook stories.
+- **Build (Phase 4b — Optional Fullscreen Alt-Screen):** 5. `/tui fullscreen` shell with multi-tab sessions, resizable split panes, copy-on-select, OSC link clicks, and slot-based TUI plugin mounts (using `@opentui/core` renderables or package-scoped `@opentui/solid` JSX).
 - **Verification:**
-  - Deterministic cell-buffer snapshot tests for layout, wrapping, wide Unicode, diff rendering, and Vim motions.
-  - **Real E2E:** Drive the real interactive binary inside a PTY (`node-pty` / `script`) at `80×24` and `140×40`, exercising typing, slash autocomplete, streaming turn, permission modal keypress, resize (`SIGWINCH`), and clean exit.
+  - Headless TUI simulation tests (deterministic fixture recording/replay covering narrow `80×24` and wide `140×40` layouts, streaming markdown commits, permission footer flows, and Vim motions) + live Storybook inspection.
+  - **Real E2E:** Drive the real interactive binary inside a PTY (`node-pty` / `script`), exercising deferred paint-before-connect boot, typing, slash autocomplete, streaming turn, permission keypress, resize (`SIGWINCH`), and clean exit with restored terminal state.
 
 ---
 

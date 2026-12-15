@@ -4,12 +4,13 @@ This folder captures the architectural assessment, Effect v4 system design, mono
 
 ## Reading Order
 
-| Document                                                                       | Purpose                                                                                                                                                                       |
-| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [01-assessment-fork-vs-fresh.md](01-assessment-fork-vs-fresh.md)               | Decision record: why Psionic Code is built clean-room on Effect v4 + `@openagentsinc/agent` instead of forking the Claude Code source snapshot                                |
-| [02-architecture-and-effect-mapping.md](02-architecture-and-effect-mapping.md) | 9-layer Effect v4 stack, mapping durable agent-harness seams to native Effect v4 primitives, and the zero-React terminal UI design                                            |
-| [03-reuse-and-adaptation-matrix.md](03-reuse-and-adaptation-matrix.md)         | Exact file-by-file matrix of what to reuse directly, wrap, or build fresh across `packages/agent`, `packages/shared`, `packages/effect-acp`, `vendor/psionic`, and `apps/cli` |
-| [04-build-roadmap.md](04-build-roadmap.md)                                     | Ordered 6-phase implementation plan (Phase 0 → Phase 5) with concrete deliverables, Vitest / `@anomaly/tear` gates, and real E2E verification criteria                        |
+| Document                                                                       | Purpose                                                                                                                                                                                                                          |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [01-assessment-fork-vs-fresh.md](01-assessment-fork-vs-fresh.md)               | Decision record: why Psionic Code is built clean-room on Effect v4 + `@openagentsinc/agent` instead of forking the Claude Code source snapshot                                                                                   |
+| [02-architecture-and-effect-mapping.md](02-architecture-and-effect-mapping.md) | 9-layer Effect v4 stack, mapping durable agent-harness seams to native Effect v4 primitives, and the zero-React terminal UI design                                                                                               |
+| [03-reuse-and-adaptation-matrix.md](03-reuse-and-adaptation-matrix.md)         | Exact file-by-file matrix of what to reuse directly, wrap, or build fresh across `packages/agent`, `packages/shared`, `packages/effect-acp`, OpenCode (MIT), `vendor/psionic`, and `apps/cli`                                    |
+| [04-build-roadmap.md](04-build-roadmap.md)                                     | Ordered 6-phase implementation plan (Phase 0 → Phase 5) with concrete deliverables, Vitest / `@anomaly/tear` gates, and real E2E verification criteria                                                                           |
+| [05-opencode-study-and-adaptations.md](05-opencode-study-and-adaptations.md)   | Study of `anomalyco/opencode` (MIT): `@opentui/core` split-footer + fullscreen modes, lazy `effect/cli` handlers, thin-client/managed-server split, semantic Effect-Schema themes, layered keymaps, and TUI Storybook/simulation |
 
 ## Design Non-Negotiables
 
