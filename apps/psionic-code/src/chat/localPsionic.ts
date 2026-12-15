@@ -1,14 +1,30 @@
 /**
- * Layer 2 — Local Psionic Metal sidecar discovery & on-demand launcher.
+ * Layer 2 — Local Psionic Metal sidecar discovery, PQ4A surgical LoRA support & on-demand launcher.
  *
  * Discovers installed Psionic servers in `~/.openagents/bin/` and models in
- * `~/.openagents/models/` (`psionic-qwen4-serve` + Qwen4-35B-A3B,
- * `psionic-inkling-serve` + Inkling-2-Mini) and launches them cleanly on demand.
+ * `~/.openagents/models/`:
+ * - `local/pq4a`: `psionic-qwen4-serve` + Qwen4-35B-A3B + PQ4A v24_L11_24 surgical LoRA
+ *   (`~/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors`,
+ *   auto-downloaded & SHA-256 verified from `OpenAgents/psionic-qwen4-abliterated` if missing)
+ * - `local/psionic-qwen4-35b-a3b`: `psionic-qwen4-serve` + stock Qwen4-35B-A3B base
+ * - `local/psionic-inkling-2-mini`: `psionic-inkling-serve` + Inkling-2-Mini
  */
-import { spawn, type ChildProcess } from "node:child_process"
+import { execFile, spawn, type ChildProcess } from "node:child_process"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { promisify } from "node:util"
+import * as Match from "effect/Match"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+
+const execFileAsync = promisify(execFile)
+
+export const PQ4A_LORA_DOWNLOAD_URL =
+  "https://huggingface.co/OpenAgents/psionic-qwen4-abliterated/resolve/b9e0072b376e3b4fb2f41ab5e9b87cf934539c63/adapter_model.safetensors" as const
+export const PQ4A_LORA_SHA256 =
+  "50236401a20723a7291ce830ea0a22357ec8625dd26fcc4dd7a0a45b0184a62a" as const
 
 export interface InstalledLocalPsionicModel {
   readonly id: string
@@ -18,8 +34,27 @@ export interface InstalledLocalPsionicModel {
   readonly modelPath: string
   readonly mtpPath: string | undefined
   readonly mmprojPath: string | undefined
+  readonly loraPath: string | undefined
+  readonly loraInstalled: boolean
+  readonly loraDownloadUrl?: string | undefined
+  readonly loraSha256?: string | undefined
   readonly port: number
-  readonly kind: "qwen4" | "inkling"
+  readonly kind: "pq4a" | "qwen4" | "inkling"
+}
+
+const PsionicServerPropsSchema = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  model_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  active_lora_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String))
+})
+
+const PsionicServerPropsJson = Schema.fromJsonString(PsionicServerPropsSchema)
+
+export interface PsionicServerProps {
+  readonly modelId: string | undefined
+  readonly activeLoraId: string | undefined
+  readonly activeLoraPath: string | undefined
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -57,6 +92,21 @@ function existingFile(filePath: string): string | undefined {
   }
 }
 
+export function localPsionicProviderName(kind: InstalledLocalPsionicModel["kind"]): string {
+  return Match.value(kind).pipe(
+    Match.when("pq4a", () => "psionic-pq4a"),
+    Match.when("qwen4", () => "psionic-qwen4"),
+    Match.when("inkling", () => "psionic-inkling"),
+    Match.exhaustive
+  )
+}
+
+export function isPq4aLoraPath(loraPath: string | undefined): boolean {
+  if (!loraPath) return false
+  const lower = loraPath.toLowerCase()
+  return lower.includes("psionic-surgical-lora") || lower.includes("pq4a")
+}
+
 /**
  * Discover installed local Psionic Metal models ready to boot on demand.
  */
@@ -71,14 +121,40 @@ export function discoverInstalledLocalPsionicModels(
   const qwen4Dir = path.join(modelsDir, "qwen4-35b-a3b")
   const qwen4Model = findFirstGguf(qwen4Dir, ["mtp-", "mmproj-"])
   if (isExecutableFile(qwen4Bin) && qwen4Model) {
+    const kernelsPath = existingFile(path.join(binDir, "qwen4-kernels.metal"))
+    const mtpPath = existingFile(path.join(qwen4Dir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf"))
+    const mmprojPath = existingFile(path.join(qwen4Dir, "mmproj-Qwen4-35B-A3B-BF16.gguf"))
+    const pq4aLoraPath = path.join(qwen4Dir, "psionic-surgical-lora", "adapter_model.safetensors")
+    const pq4aInstalled = existingFile(pq4aLoraPath) !== undefined
+
+    found.push({
+      id: "local/pq4a",
+      label: pq4aInstalled
+        ? "PQ4A — Psionic Qwen 4 Abliterated (Local Metal · v24_L11_24)"
+        : "PQ4A — Psionic Qwen 4 Abliterated (Local Metal · downloads 86 MB LoRA)",
+      binaryPath: qwen4Bin,
+      kernelsPath,
+      modelPath: qwen4Model,
+      mtpPath,
+      mmprojPath,
+      loraPath: pq4aLoraPath,
+      loraInstalled: pq4aInstalled,
+      loraDownloadUrl: PQ4A_LORA_DOWNLOAD_URL,
+      loraSha256: PQ4A_LORA_SHA256,
+      port: 8093,
+      kind: "pq4a"
+    })
+
     found.push({
       id: "local/psionic-qwen4-35b-a3b",
-      label: "Qwen4 35B-A3B (Local Psionic Metal)",
+      label: "Qwen4 35B-A3B Stock Base (Local Psionic Metal)",
       binaryPath: qwen4Bin,
-      kernelsPath: existingFile(path.join(binDir, "qwen4-kernels.metal")),
+      kernelsPath,
       modelPath: qwen4Model,
-      mtpPath: existingFile(path.join(qwen4Dir, "mtp-Qwen4-35B-A3B-Q4_K_M.gguf")),
-      mmprojPath: existingFile(path.join(qwen4Dir, "mmproj-Qwen4-35B-A3B-BF16.gguf")),
+      mtpPath,
+      mmprojPath,
+      loraPath: undefined,
+      loraInstalled: false,
       port: 8093,
       kind: "qwen4"
     })
@@ -96,6 +172,8 @@ export function discoverInstalledLocalPsionicModels(
       modelPath: inklingModel,
       mtpPath: undefined,
       mmprojPath: undefined,
+      loraPath: undefined,
+      loraInstalled: false,
       port: 18794,
       kind: "inkling"
     })
@@ -105,6 +183,31 @@ export function discoverInstalledLocalPsionicModels(
 }
 
 const managedChildren = new Map<string, ChildProcess>()
+
+export async function probePsionicServerProps(
+  port: number,
+  fetchImpl: typeof fetch = fetch,
+  timeoutMs = 700
+): Promise<PsionicServerProps | undefined> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetchImpl(`http://127.0.0.1:${port}/props`, { signal: controller.signal })
+    if (!res.ok) return undefined
+    const text = await res.text()
+    const decoded = Schema.decodeOption(PsionicServerPropsJson)(text)
+    if (Option.isNone(decoded)) return undefined
+    return {
+      modelId: decoded.value.model_id ?? undefined,
+      activeLoraId: decoded.value.active_lora_id ?? undefined,
+      activeLoraPath: decoded.value.active_lora_path ?? undefined
+    }
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+  }
+}
 
 async function isServerHealthy(port: number, fetchImpl: typeof fetch): Promise<boolean> {
   const controller = new AbortController()
@@ -123,10 +226,125 @@ async function isServerHealthy(port: number, fetchImpl: typeof fetch): Promise<b
   }
 }
 
+function normalizeOptionalPath(value: string | undefined): string | undefined {
+  if (!value || value.trim().length === 0) return undefined
+  try {
+    return fs.realpathSync(value)
+  } catch {
+    return path.resolve(value)
+  }
+}
+
+function propsMatchRequestedLora(
+  props: PsionicServerProps | undefined,
+  requestedLoraPath: string | undefined
+): boolean {
+  if (!props) return requestedLoraPath === undefined
+  const active = normalizeOptionalPath(props.activeLoraPath)
+  const wanted = normalizeOptionalPath(requestedLoraPath)
+  if (wanted === undefined) return active === undefined
+  return active === wanted
+}
+
+async function ensureLoraFileOnDisk(
+  spec: InstalledLocalPsionicModel,
+  options: {
+    readonly onProgress?: ((msg: string) => void) | undefined
+    readonly fetchImpl: typeof fetch
+  }
+): Promise<string> {
+  if (!spec.loraPath) {
+    throw new Error(`No LoRA path defined for ${spec.id}`)
+  }
+  if (existingFile(spec.loraPath)) {
+    return spec.loraPath
+  }
+  if (!spec.loraDownloadUrl) {
+    throw new Error(`Missing LoRA adapter at ${spec.loraPath}`)
+  }
+
+  options.onProgress?.(`Downloading PQ4A surgical LoRA (86.3 MB) from Hugging Face…`)
+  const res = await options.fetchImpl(spec.loraDownloadUrl)
+  if (!res.ok) {
+    throw new Error(`Failed to download PQ4A LoRA (HTTP ${res.status})`)
+  }
+  const buf = Buffer.from(await res.arrayBuffer())
+  if (spec.loraSha256) {
+    const gotHash = createHash("sha256").update(buf).digest("hex")
+    if (gotHash !== spec.loraSha256) {
+      throw new Error(
+        `PQ4A LoRA SHA-256 mismatch (expected ${spec.loraSha256.slice(0, 12)}…, got ${gotHash.slice(0, 12)}…)`
+      )
+    }
+  }
+  fs.mkdirSync(path.dirname(spec.loraPath), { recursive: true, mode: 0o755 })
+  const tmpPath = `${spec.loraPath}.${process.pid}.tmp`
+  fs.writeFileSync(tmpPath, buf)
+  fs.renameSync(tmpPath, spec.loraPath)
+  return spec.loraPath
+}
+
+async function stopExistingPsionicOnPort(
+  port: number,
+  homeDir: string,
+  fetchImpl: typeof fetch
+): Promise<void> {
+  const pids = new Set<number>()
+  const pidFile = path.join(homeDir, ".openagents", "psionic-code", "pids", `port-${port}.pid`)
+  try {
+    const raw = fs.readFileSync(pidFile, "utf8").trim()
+    const parsed = Number.parseInt(raw, 10)
+    if (Number.isInteger(parsed) && parsed > 1) pids.add(parsed)
+  } catch {
+    // ignore missing pid file
+  }
+
+  try {
+    const { stdout } = await execFileAsync("lsof", ["-ti", `tcp:${port}`, "-sTCP:LISTEN"], {
+      timeout: 3000
+    })
+    for (const line of stdout.split(/\r?\n/)) {
+      const pid = Number.parseInt(line.trim(), 10)
+      if (!Number.isInteger(pid) || pid <= 1) continue
+      try {
+        const commRes = await execFileAsync("ps", ["-p", String(pid), "-o", "comm="], {
+          timeout: 2000
+        })
+        const comm = commRes.stdout.trim()
+        if (comm.includes("psionic-qwen4-serve") || comm.includes("psionic-inkling-serve")) {
+          pids.add(pid)
+        }
+      } catch {
+        // ignore vanished pid
+      }
+    }
+  } catch {
+    // lsof not found or port not listening
+  }
+
+  for (const pid of pids) {
+    try {
+      process.kill(pid, "SIGTERM")
+    } catch {
+      // already exited
+    }
+  }
+
+  const deadline = Date.now() + 8_000
+  while (Date.now() < deadline) {
+    if (!(await isServerHealthy(port, fetchImpl))) {
+      return
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 250)
+    })
+  }
+}
+
 /**
- * Ensure a discovered local Psionic Metal server is running and healthy on its loopback port.
- * Spawns detached with logs in `~/.openagents/psionic-code/logs/` so the warm Metal server
- * stays loaded across `psi` restarts and reconnects in milliseconds.
+ * Ensure a discovered local Psionic Metal server is running with the exact requested
+ * base / LoRA variant on its loopback port. Spawns detached with logs in
+ * `~/.openagents/psionic-code/logs/` so the warm Metal server stays loaded across `psi` restarts.
  */
 export async function ensureLocalPsionicServer(
   spec: InstalledLocalPsionicModel,
@@ -140,9 +358,19 @@ export async function ensureLocalPsionicServer(
   const fetchImpl = options.fetchImpl ?? fetch
   const homeDir = options.homeDir ?? os.homedir()
   const baseUrl = `http://127.0.0.1:${spec.port}/v1`
+
   if (await isServerHealthy(spec.port, fetchImpl)) {
-    return baseUrl
+    const props = await probePsionicServerProps(spec.port, fetchImpl)
+    if (propsMatchRequestedLora(props, spec.loraPath)) {
+      return baseUrl
+    }
+    options.onProgress?.(`Switching local Metal server on port ${spec.port} to ${spec.label}…`)
+    await stopExistingPsionicOnPort(spec.port, homeDir, fetchImpl)
   }
+
+  const resolvedLoraPath = spec.loraPath
+    ? await ensureLoraFileOnDisk(spec, { onProgress: options.onProgress, fetchImpl })
+    : undefined
 
   const args: Array<string> = [
     "--model",
@@ -155,16 +383,19 @@ export async function ensureLocalPsionicServer(
   if (spec.kernelsPath) {
     args.push("--kernels", spec.kernelsPath)
   }
-  if (spec.kind === "qwen4") {
+  if (spec.kind === "qwen4" || spec.kind === "pq4a") {
     if (spec.mtpPath) args.push("--mtp", spec.mtpPath)
     if (spec.mmprojPath) args.push("--mmproj", spec.mmprojPath)
+    if (resolvedLoraPath) args.push("--lora", resolvedLoraPath)
     args.push("--auto-prefix-cache")
   } else {
     args.push("--idle-exit-s", "600")
   }
 
   const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
+  const pidDir = path.join(homeDir, ".openagents", "psionic-code", "pids")
   fs.mkdirSync(logDir, { recursive: true, mode: 0o700 })
+  fs.mkdirSync(pidDir, { recursive: true, mode: 0o700 })
   const logPath = path.join(logDir, `${spec.kind}.log`)
   const logFd = fs.openSync(logPath, "w")
 
@@ -179,6 +410,15 @@ export async function ensureLocalPsionicServer(
     fs.closeSync(logFd)
   }
   managedChildren.set(spec.id, child)
+  if (child.pid !== undefined) {
+    try {
+      fs.writeFileSync(path.join(pidDir, `port-${spec.port}.pid`), `${child.pid}\n`, {
+        mode: 0o600
+      })
+    } catch {
+      // non-fatal
+    }
+  }
 
   const readLogTail = (): string => {
     try {

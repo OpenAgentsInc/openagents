@@ -27,7 +27,7 @@ import {
   startMagicEmailLogin,
   verifyMagicEmailLogin
 } from "../auth/openagentsAuth.ts"
-import { ensureLocalPsionicServer } from "../chat/localPsionic.ts"
+import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../chat/preferences.ts"
 import {
   buildDefaultSystemPrompt,
@@ -586,7 +586,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             renderer.requestRender()
           }
         })
-        const nextProvider = action.spec.kind === "qwen4" ? "psionic-qwen4" : "psionic-inkling"
+        const nextProvider = localPsionicProviderName(action.spec.kind)
         session.setEndpoint({
           provider: nextProvider,
           protocol: "openai",
@@ -598,6 +598,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           provider: nextProvider,
           baseUrl
         })
+        await refreshSelection(activeMode)
         appendNotice(
           `Started & switched to ${action.spec.label} (${baseUrl}).`,
           theme.feedback.success

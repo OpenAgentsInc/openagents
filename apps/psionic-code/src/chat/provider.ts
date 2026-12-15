@@ -16,6 +16,7 @@
  */
 import os from "node:os"
 import * as Effect from "effect/Effect"
+import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
@@ -23,6 +24,9 @@ import { loadValidOpenAgentsAuth, type OpenAgentsStoredAuth } from "../auth/open
 import {
   discoverInstalledLocalPsionicModels,
   ensureLocalPsionicServer,
+  isPq4aLoraPath,
+  localPsionicProviderName,
+  probePsionicServerProps,
   type InstalledLocalPsionicModel
 } from "./localPsionic.ts"
 import { readStoredPreferences } from "./preferences.ts"
@@ -473,20 +477,39 @@ export async function discoverAvailableModelsDetailed(
   const includeCloud = mode !== "local"
   const catalog: Array<AvailableModelOption> = []
 
-  // 1. Already-running flagship local Psionic servers (8093 Qwen4, 18794 Inkling, 8091/8090/8081)
+  // 1. Already-running flagship local Psionic servers (8093 PQ4A/Qwen4, 18794 Inkling, 8091/8090/8081)
   if (includeLocal) {
     const flagshipResults = await Promise.all(
-      FLAGSHIP_PSIONIC_PROBES.map(async (probe) => ({
-        probe,
-        models: await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
-      }))
+      FLAGSHIP_PSIONIC_PROBES.map(async (probe) => {
+        const models = await probeOpenAiModels(probe.baseUrl, undefined, fetchImpl, 900)
+        const props =
+          probe.provider === "psionic-qwen4" && models.length > 0
+            ? await probePsionicServerProps(8093, fetchImpl, 500)
+            : undefined
+        return { probe, models, props }
+      })
     )
-    for (const { probe, models } of flagshipResults) {
+    for (const { probe, models, props } of flagshipResults) {
       for (const m of models) {
+        if (probe.provider === "psionic-qwen4" && isPq4aLoraPath(props?.activeLoraPath)) {
+          catalog.push({
+            id: "local/pq4a",
+            label: "PQ4A — Psionic Qwen 4 Abliterated (Local Metal · v24_L11_24)",
+            provider: "psionic-pq4a",
+            protocol: "openai",
+            baseUrl: probe.baseUrl,
+            status: "live",
+            aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a"]
+          })
+          continue
+        }
         const mergedAliases = [...(m.aliases ?? []), ...(probe.aliases ?? [])]
         catalog.push({
           id: m.id,
-          label: m.label,
+          label:
+            probe.provider === "psionic-qwen4"
+              ? "Qwen4 35B-A3B Stock Base (Local Psionic Metal)"
+              : m.label,
           provider: probe.provider,
           protocol: "openai",
           baseUrl: probe.baseUrl,
@@ -599,19 +622,37 @@ export async function discoverAvailableModelsDetailed(
     // 4. Installed local Psionic Metal models ready to boot on demand (~/.openagents/bin + models)
     const installedLocal = discoverInstalledLocalPsionicModels(homeDir)
     for (const spec of installedLocal) {
-      const alreadyLive = catalog.some((c) => c.baseUrl === `http://127.0.0.1:${spec.port}/v1`)
+      const targetUrl = `http://127.0.0.1:${spec.port}/v1`
+      const alreadyLive = Match.value(spec.kind).pipe(
+        Match.when("pq4a", () =>
+          catalog.some((c) => c.baseUrl === targetUrl && c.provider === "psionic-pq4a")
+        ),
+        Match.when("qwen4", () =>
+          catalog.some((c) => c.baseUrl === targetUrl && c.provider === "psionic-qwen4")
+        ),
+        Match.when("inkling", () => catalog.some((c) => c.baseUrl === targetUrl)),
+        Match.exhaustive
+      )
       if (alreadyLive) continue
+      const specAliases = Match.value(spec.kind).pipe(
+        Match.when("pq4a", () => [
+          "pq4a-local",
+          "local/psionic-pq4a",
+          "local/psionic-qwen4-abliterated",
+          "pq4a"
+        ]),
+        Match.when("qwen4", () => ["local/qwen4", "qwen4-local", "qwen4-35b-a3b"]),
+        Match.when("inkling", () => ["local/inkling", "inkling-local", "inkling-2-mini"]),
+        Match.exhaustive
+      )
       catalog.push({
         id: spec.id,
         label: spec.label,
-        provider: "psionic-local",
+        provider: spec.kind === "pq4a" ? "psionic-pq4a" : "psionic-local",
         protocol: "openai",
-        baseUrl: `http://127.0.0.1:${spec.port}/v1`,
+        baseUrl: targetUrl,
         status: "local-installed",
-        aliases:
-          spec.kind === "qwen4"
-            ? ["local/qwen4", "qwen4-local", "qwen4-35b-a3b"]
-            : ["local/inkling", "inkling-local", "inkling-2-mini"],
+        aliases: specAliases,
         localPsionic: spec
       })
     }
@@ -725,9 +766,9 @@ export const resolveChatSelection = (
             homeDir
           })
           const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
-          const liveId = liveModels[0]?.id ?? matched.id
-          const provider =
-            matched.localPsionic.kind === "qwen4" ? "psionic-qwen4" : "psionic-inkling"
+          const liveId =
+            matched.localPsionic.kind === "pq4a" ? "local/pq4a" : (liveModels[0]?.id ?? matched.id)
+          const provider = localPsionicProviderName(matched.localPsionic.kind)
           const updatedCatalog = catalog.map((item) =>
             item.id === matched.id
               ? {

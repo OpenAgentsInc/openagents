@@ -305,6 +305,40 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       expect(selected.endpoint.provider).toBe("psionic-qwen4")
       expect(selected.endpoint.model).toBe("qwen4-35b-a3b")
       expect(selected.endpoint.baseUrl).toBe("http://127.0.0.1:8093/v1")
+
+      // When port 8093 /props reports PQ4A surgical LoRA active, discovery identifies it as local/pq4a
+      const pq4aFetch: typeof fetch = async (input) => {
+        const url = String(input)
+        if (url === "http://127.0.0.1:8093/v1/models") {
+          return new Response(JSON.stringify({ data: [{ id: "qwen4-35b-a3b" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        if (url === "http://127.0.0.1:8093/props") {
+          return new Response(
+            JSON.stringify({
+              ok: true,
+              model_id: "qwen4-35b-a3b",
+              active_lora_path:
+                "/Users/test/.openagents/models/qwen4-35b-a3b/psionic-surgical-lora/adapter_model.safetensors"
+            }),
+            { status: 200, headers: { "content-type": "application/json" } }
+          )
+        }
+        return new Response("not found", { status: 404 })
+      }
+
+      saveStoredPreferences({ model: "local/pq4a", provider: "psionic-pq4a" }, tmpHome)
+      const pq4aSelected = await Effect.runPromise(
+        resolveChatSelection({
+          env: {},
+          homeDir: tmpHome,
+          fetchImpl: pq4aFetch
+        })
+      )
+      expect(pq4aSelected.endpoint.provider).toBe("psionic-pq4a")
+      expect(pq4aSelected.endpoint.model).toBe("local/pq4a")
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
     }
