@@ -4,7 +4,6 @@
  */
 import {
   BoxRenderable,
-  TextAttributes,
   TextRenderable,
   bold,
   fg,
@@ -23,6 +22,7 @@ import {
   formatSubagentPanelLine
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
+import { createPsionicThinkingBlock } from "./thinkingBlock.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export interface RenderSubagentPanelOptions {
@@ -159,7 +159,8 @@ export function renderSubagentChat(
   scrollBox: ScrollBoxRenderable,
   syntaxStyle: SyntaxStyle,
   theme: PsionicThemeTokens,
-  record: SubagentRecord
+  record: SubagentRecord,
+  thinkingSyntaxStyle: SyntaxStyle = syntaxStyle
 ): void {
   clearBoxChildren(scrollBox)
 
@@ -238,39 +239,15 @@ export function renderSubagentChat(
     }
 
     if (entry.kind === "thinking") {
-      const thinkingBox = new BoxRenderable(renderer, {
-        width: "100%",
-        marginTop: 1,
-        flexDirection: "column",
-        paddingLeft: 1,
-        paddingRight: 1
+      const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
+        content: entry.text.trim(),
+        streaming: !entry.finalized,
+        finalized: entry.finalized,
+        elapsedMs: entry.elapsedMs ?? 100,
+        initialOpen: !entry.finalized,
+        marginTop: 1
       })
-      const headerLabel = entry.finalized
-        ? `${PSIONIC_GLYPHS.thinking} Thought for ${formatElapsedSeconds(entry.elapsedMs ?? 100)}`
-        : `${PSIONIC_GLYPHS.thinking} Thinking…`
-      thinkingBox.add(
-        new TextRenderable(renderer, {
-          content: headerLabel,
-          fg: theme.text.muted,
-          attributes: TextAttributes.ITALIC,
-          width: "100%",
-          height: 1
-        })
-      )
-      const bodyWrap = new BoxRenderable(renderer, {
-        width: "100%",
-        paddingLeft: 2
-      })
-      bodyWrap.add(
-        new TextRenderable(renderer, {
-          content: entry.text,
-          fg: theme.text.secondary,
-          width: "100%",
-          wrapMode: "word"
-        })
-      )
-      thinkingBox.add(bodyWrap)
-      scrollBox.add(thinkingBox)
+      scrollBox.add(block.box)
       continue
     }
 

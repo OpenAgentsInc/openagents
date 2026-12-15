@@ -19,7 +19,6 @@ import {
   BoxRenderable,
   ScrollBoxRenderable,
   StyledText,
-  TextAttributes,
   TextRenderable,
   TextareaRenderable,
   bold,
@@ -127,8 +126,10 @@ import {
   renderPsionicInlineSegments
 } from "./psionicLoader.ts"
 import { renderSubagentChat, renderSubagentPanel } from "./subagentView.ts"
+import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "./thinkingBlock.ts"
 import {
   createPsionicSyntaxStyle,
+  createPsionicThinkingSyntaxStyle,
   resolveThemePreset,
   type PsionicThemeTokens,
   type ThemePresetName
@@ -282,6 +283,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   })
 
   let syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
+  let thinkingSyntaxStyle: SyntaxStyle = createPsionicThinkingSyntaxStyle(
+    renderer.nativeScene,
+    theme
+  )
+  const thinkingBlocks: Array<ThinkingBlockHandle> = []
+  const disposeThinkingBlocks = (): void => {
+    for (const block of thinkingBlocks) {
+      block.dispose()
+    }
+    thinkingBlocks.length = 0
+  }
 
   let session: ChatSession | undefined
   let activeAbort: AbortController | undefined
@@ -581,6 +593,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     activeThemeName = nextResolved.name
     theme = nextResolved.tokens
     syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
+    thinkingSyntaxStyle = createPsionicThinkingSyntaxStyle(renderer.nativeScene, theme)
     shell.backgroundColor = theme.surface.ground
     inputBox.backgroundColor = theme.surface.input
     inputBox.borderColor = isStreaming ? theme.border.subtle : theme.border.prompt
@@ -690,7 +703,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (viewingSubagentId !== undefined) {
       const record = session?.getSubagentRegistry().get(viewingSubagentId)
       if (record) {
-        renderSubagentChat(renderer, subagentScrollBox, syntaxStyle, theme, record)
+        renderSubagentChat(
+          renderer,
+          subagentScrollBox,
+          syntaxStyle,
+          theme,
+          record,
+          thinkingSyntaxStyle
+        )
         input.placeholder = `Message ${record.subagentType} subagent… (Esc to return to main)`
       } else {
         viewingSubagentId = undefined
@@ -840,6 +860,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (closing) return
     closing = true
     stopSpinner()
+    disposeThinkingBlocks()
     if (panelTickTimer) {
       clearInterval(panelTickTimer)
       panelTickTimer = undefined
@@ -856,6 +877,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     viewingSubagentId = undefined
     panelSelectedIndex = undefined
     syncActiveViewport()
+    disposeThinkingBlocks()
     for (const child of [...scrollBox.getChildren()]) {
       scrollBox.remove(child)
     }
@@ -873,32 +895,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         gap: 1
       })
       if (turn.reasoning.trim().length > 0) {
-        const thinkingBox = new BoxRenderable(renderer, {
-          width: "100%",
-          flexDirection: "column",
-          paddingLeft: 1,
-          paddingRight: 1
+        const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
+          content: turn.reasoning.trim(),
+          streaming: false,
+          finalized: true,
+          initialOpen: false
         })
-        thinkingBox.add(
-          new TextRenderable(renderer, {
-            content: `${PSIONIC_GLYPHS.thinking} Thought`,
-            fg: theme.text.muted,
-            attributes: TextAttributes.ITALIC,
-            width: "100%",
-            height: 1
-          })
-        )
-        const bodyWrap = new BoxRenderable(renderer, { width: "100%", paddingLeft: 2 })
-        bodyWrap.add(
-          new TextRenderable(renderer, {
-            content: turn.reasoning.trim(),
-            fg: theme.text.secondary,
-            width: "100%",
-            wrapMode: "word"
-          })
-        )
-        thinkingBox.add(bodyWrap)
-        turnBox.add(thinkingBox)
+        thinkingBlocks.push(block)
+        turnBox.add(block.box)
       }
       for (const tool of turn.tools) {
         const toolBox = new BoxRenderable(renderer, {
@@ -1073,7 +1077,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           if (viewingSubagentId !== undefined) {
             const record = session?.getSubagentRegistry().get(viewingSubagentId)
             if (record) {
-              renderSubagentChat(renderer, subagentScrollBox, syntaxStyle, theme, record)
+              renderSubagentChat(
+          renderer,
+          subagentScrollBox,
+          syntaxStyle,
+          theme,
+          record,
+          thinkingSyntaxStyle
+        )
               renderer.requestRender()
             }
           }
@@ -1359,6 +1370,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       viewingSubagentId = undefined
       panelSelectedIndex = undefined
       syncActiveViewport()
+      disposeThinkingBlocks()
       for (const child of [...scrollBox.getChildren()]) {
         scrollBox.remove(child)
       }
@@ -1844,50 +1856,28 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       scrollBox.add(turnBox)
       renderer.requestRender()
 
-      let thinkingHeader: TextRenderable | undefined
-      let thinkingBody: TextRenderable | undefined
+      let thinkingBlock: ThinkingBlockHandle | undefined
       let replyBox: BoxRenderable | undefined
       let liveMarkdown: MarkdownRenderable | undefined
       let stepIndex = 0
       const toolRowMap = new Map<string, ToolTreeRow>()
       const toolRawArgsMap = new Map<string, string>()
 
-      // AssistantThinkingMessage.tsx: borderless italic muted `∴ Thinking…` + 2-col indented body.
-      const ensureThinkingBlock = (): TextRenderable => {
-        if (thinkingBody) return thinkingBody
+      // Collapsible Markdown-highlighted `∴ Thinking… ▾` block matching OpenAgents Web (`Reasoning.ts`):
+      // streams expanded with syntax-highlighted Markdown, holds 2s after finishing, then animates closed.
+      const ensureThinkingBlock = (): ThinkingBlockHandle => {
+        if (thinkingBlock) return thinkingBlock
         stepIndex += 1
-        const thinkingBox = new BoxRenderable(renderer, {
-          id: `psionic-thinking-${turnId}-${stepIndex}`,
-          width: "100%",
-          flexDirection: "column",
-          paddingLeft: 1,
-          paddingRight: 1
-        })
-        thinkingHeader = new TextRenderable(renderer, {
-          id: `psionic-thinking-header-${turnId}-${stepIndex}`,
-          content: `${PSIONIC_GLYPHS.thinking} Thinking…`,
-          fg: theme.text.muted,
-          attributes: TextAttributes.ITALIC,
-          width: "100%",
-          height: 1
-        })
-        const bodyWrap = new BoxRenderable(renderer, {
-          width: "100%",
-          paddingLeft: 2
-        })
-        const body = new TextRenderable(renderer, {
-          id: `psionic-thinking-body-${turnId}-${stepIndex}`,
+        const block = createPsionicThinkingBlock(renderer, thinkingSyntaxStyle, theme, {
+          idPrefix: `psionic-thinking-${turnId}-${stepIndex}`,
           content: "",
-          fg: theme.text.secondary,
-          width: "100%",
-          wrapMode: "word"
+          streaming: true,
+          initialOpen: true
         })
-        bodyWrap.add(body)
-        thinkingBody = body
-        thinkingBox.add(thinkingHeader)
-        thinkingBox.add(bodyWrap)
-        turnContent.add(thinkingBox)
-        return body
+        thinkingBlocks.push(block)
+        thinkingBlock = block
+        turnContent.add(block.box)
+        return block
       }
 
       // AssistantTextMessage.tsx: `⏺` in bright primary text at col 1 + markdown prose at col 3.
@@ -2016,13 +2006,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
 
       const finalizeThinkingHeader = (): void => {
-        if (!thinkingHeader || reasoningFinalized) return
+        if (!thinkingBlock || reasoningFinalized) return
         reasoningFinalized = true
         const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : 0
-        thinkingHeader.content = `${PSIONIC_GLYPHS.thinking} Thought for ${formatElapsedSeconds(elapsedMs)}`
-        if (thinkingBody && accumulatedReasoning.length > 0) {
-          thinkingBody.content = accumulatedReasoning.trim()
-        }
+        thinkingBlock.finalize(elapsedMs, accumulatedReasoning)
       }
 
       const resetRoundBlocksForNextStep = (): void => {
@@ -2033,8 +2020,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           }
           liveMarkdown.streaming = false
         }
-        thinkingHeader = undefined
-        thinkingBody = undefined
+        thinkingBlock = undefined
         replyBox = undefined
         liveMarkdown = undefined
         accumulated = ""
@@ -2083,8 +2069,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       totalStreamedChars += text.length
                       if (firstChunk || now - lastRenderAt >= 45) {
                         lastRenderAt = now
-                        if (showThinking && thinkingBody) {
-                          thinkingBody.content = accumulatedReasoning
+                        if (showThinking && thinkingBlock) {
+                          thinkingBlock.setContent(accumulatedReasoning)
                         }
                         updateLiveMetrics(now)
                         renderer.requestRender()
@@ -2173,12 +2159,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                         showThinking &&
                         reasoning.length > 0 &&
                         (accumulatedReasoning.length > 0 ||
-                          (!thinkingBody && toolRowMap.size === 0))
+                          (!thinkingBlock && toolRowMap.size === 0))
                       ) {
                         accumulatedReasoning = reasoning
-                        const body = ensureThinkingBlock()
+                        const block = ensureThinkingBlock()
+                        block.setContent(accumulatedReasoning.trim())
                         finalizeThinkingHeader()
-                        body.content = accumulatedReasoning.trim()
                       }
                       accumulated = text
                       turnFinalText = text
@@ -2199,8 +2185,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } catch (error) {
         if (signal.aborted) {
           wasInterrupted = true
-          if (thinkingBody && accumulatedReasoning.length > 0) {
-            thinkingBody.content = accumulatedReasoning.trim()
+          if (thinkingBlock && accumulatedReasoning.length > 0) {
+            thinkingBlock.setContent(accumulatedReasoning.trim())
             finalizeThinkingHeader()
           }
           const md = ensureReplyBlock()
@@ -2379,10 +2365,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (key.ctrl && key.name === "o") {
       key.preventDefault()
       showThinking = !showThinking
+      for (const block of thinkingBlocks) {
+        block.setOpen(showThinking, true)
+      }
       stopSpinner(
         showThinking
-          ? "Thinking traces visible (Ctrl+O to hide)"
-          : "Thinking traces hidden (Ctrl+O to show)",
+          ? "Thinking traces expanded (Ctrl+O to collapse)"
+          : "Thinking traces collapsed (Ctrl+O to expand)",
         theme.text.muted
       )
       return

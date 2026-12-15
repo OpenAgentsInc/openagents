@@ -289,3 +289,80 @@ export function createPsionicSyntaxStyle(
     owner
   )
 }
+
+/**
+ * Muted Darklit v2 SyntaxStyle for model thinking traces.
+ * Preserves full Markdown & code syntax highlighting (concealing raw `**`, `` ` ``, `#`)
+ * while keeping thinking body prose visually quieter (`theme.text.secondary`) than
+ * primary assistant replies (`theme.text.primary`).
+ */
+export function createPsionicThinkingSyntaxStyle(
+  owner: NativeResourceOwner,
+  theme: PsionicThemeTokens = DARKLIT_PSIONIC_THEME
+): SyntaxStyle {
+  return SyntaxStyle.fromStyles(
+    {
+      default: { fg: theme.text.secondary },
+      // Markdown scopes (muted hierarchy for reasoning traces)
+      "markup.heading": { fg: theme.text.primary, bold: true },
+      "markup.heading.1": { fg: theme.text.primary, bold: true },
+      "markup.heading.2": { fg: theme.text.primary, bold: true },
+      "markup.heading.3": { fg: theme.syntax.keyword, bold: true },
+      "markup.heading.4": { fg: theme.text.secondary, bold: true },
+      "markup.heading.5": { fg: theme.text.secondary, bold: true },
+      "markup.heading.6": { fg: theme.text.muted, bold: true },
+      "markup.strong": { fg: theme.text.primary, bold: true },
+      "markup.italic": { fg: theme.text.secondary, italic: true },
+      "markup.strikethrough": { fg: theme.text.muted, dim: true },
+      "markup.raw": { fg: theme.syntax.code },
+      "markup.raw.inline": { fg: theme.syntax.code, bg: theme.surface.inlineCode },
+      "markup.raw.block": { fg: theme.syntax.code },
+      "markup.link": { fg: theme.syntax.link, underline: true },
+      "markup.link.label": { fg: theme.syntax.link, underline: true },
+      "markup.link.url": { fg: theme.text.muted },
+      "string.special.url": { fg: theme.syntax.link, underline: true },
+      "markup.list": { fg: theme.text.muted },
+      "markup.list.checked": { fg: theme.feedback.success },
+      "markup.list.unchecked": { fg: theme.text.muted },
+      "markup.quote": { fg: theme.text.muted, italic: true },
+      conceal: { fg: theme.border.subtle },
+
+      // Tree-sitter code scopes inside reasoning code fences
+      keyword: { fg: theme.syntax.keyword, bold: true },
+      "keyword.function": { fg: theme.syntax.keyword, bold: true },
+      "keyword.return": { fg: theme.syntax.keyword, bold: true },
+      "keyword.operator": { fg: theme.syntax.keyword },
+      "keyword.import": { fg: theme.syntax.keyword },
+      "keyword.control": { fg: theme.syntax.keyword, bold: true },
+      string: { fg: theme.syntax.string },
+      "string.escape": { fg: theme.syntax.number },
+      "string.special": { fg: theme.syntax.type },
+      comment: { fg: theme.syntax.comment, italic: true },
+      number: { fg: theme.syntax.number },
+      float: { fg: theme.syntax.number },
+      boolean: { fg: theme.syntax.number, bold: true },
+      constant: { fg: theme.syntax.number },
+      "constant.builtin": { fg: theme.syntax.number },
+      function: { fg: theme.syntax.fn },
+      "function.call": { fg: theme.syntax.fn },
+      "function.method": { fg: theme.syntax.fn },
+      "function.builtin": { fg: theme.syntax.fn },
+      type: { fg: theme.syntax.type },
+      "type.builtin": { fg: theme.syntax.type },
+      variable: { fg: theme.syntax.code },
+      "variable.parameter": { fg: theme.text.secondary },
+      "variable.member": { fg: theme.syntax.property },
+      property: { fg: theme.syntax.property },
+      operator: { fg: theme.syntax.operator },
+      punctuation: { fg: theme.syntax.punctuation },
+      "punctuation.bracket": { fg: theme.syntax.punctuation },
+      "punctuation.delimiter": { fg: theme.syntax.punctuation },
+      tag: { fg: theme.syntax.keyword },
+      attribute: { fg: theme.syntax.type },
+      module: { fg: theme.syntax.type },
+      "diff.plus": { fg: theme.feedback.success },
+      "diff.minus": { fg: theme.feedback.error }
+    },
+    owner
+  )
+}

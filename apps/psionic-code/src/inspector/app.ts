@@ -291,7 +291,7 @@ const InspectorApp = Html.component({
                       modelLabel: detail?.modelLabel,
                       providerLabel: detail?.providerLabel,
                       lastStats: (detail?.lastStats ?? null) as InferenceStats | null,
-                      activityLogMode: "expanded"
+                      activityLogMode: "show_all"
                     }
                   )
                 )

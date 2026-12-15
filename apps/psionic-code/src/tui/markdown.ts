@@ -224,12 +224,13 @@ export function createPsionicMarkdownRenderable(
     readonly id?: string | undefined
     readonly content?: string | undefined
     readonly streaming?: boolean | undefined
+    readonly fg?: string | undefined
   } = {}
 ): MarkdownRenderable {
   const mdOptions: MarkdownOptions = {
     content: options.content ?? "",
     syntaxStyle,
-    fg: theme.text.primary,
+    fg: options.fg ?? theme.text.primary,
     conceal: true,
     concealCode: false,
     streaming: options.streaming ?? true,
@@ -241,4 +242,20 @@ export function createPsionicMarkdownRenderable(
     mdOptions.id = options.id
   }
   return new MarkdownRenderable(renderer, mdOptions)
+}
+
+export function createPsionicThinkingMarkdownRenderable(
+  renderer: CliRenderer,
+  thinkingSyntaxStyle: SyntaxStyle,
+  theme: PsionicThemeTokens,
+  options: {
+    readonly id?: string | undefined
+    readonly content?: string | undefined
+    readonly streaming?: boolean | undefined
+  } = {}
+): MarkdownRenderable {
+  return createPsionicMarkdownRenderable(renderer, thinkingSyntaxStyle, theme, {
+    ...options,
+    fg: theme.text.secondary
+  })
 }

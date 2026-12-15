@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest"
 import {
   DARKLIT_PSIONIC_THEME,
+  THINKING_AUTO_COLLAPSE_DELAY_MS,
+  THINKING_CHEVRON_CLOSED,
+  THINKING_CHEVRON_OPEN,
+  computeCollapseAnimationHeights,
+  computeExpandAnimationHeights,
   createPsionicTableOptions,
+  estimateThinkingBodyLines,
+  formatThinkingHeaderLabel,
   isClosedCodeFence,
   normalizeCodeLanguage
 } from "../src/index.ts"
@@ -41,5 +48,42 @@ describe("Psionic Code Markdown helpers", () => {
     expect(opts.columnFitter).toBe("balanced")
     expect(opts.wrapMode).toBe("word")
     expect(opts.cellPaddingX).toBe(1)
+  })
+
+  it("computes strictly monotonic collapse and expand animation height frames for thinking traces", () => {
+    expect(THINKING_AUTO_COLLAPSE_DELAY_MS).toBe(2_000)
+
+    const collapse = computeCollapseAnimationHeights(12)
+    expect(collapse.length).toBeGreaterThanOrEqual(3)
+    expect(collapse[collapse.length - 1]).toBe(0)
+    for (let i = 1; i < collapse.length; i += 1) {
+      expect(collapse[i]!).toBeLessThan(collapse[i - 1]!)
+    }
+
+    const expand = computeExpandAnimationHeights(12)
+    expect(expand.length).toBeGreaterThanOrEqual(3)
+    expect(expand[expand.length - 1]).toBe(12)
+    for (let i = 1; i < expand.length; i += 1) {
+      expect(expand[i]!).toBeGreaterThan(expand[i - 1]!)
+    }
+
+    expect(computeCollapseAnimationHeights(1)).toEqual([0])
+    expect(computeCollapseAnimationHeights(0)).toEqual([0])
+    expect(estimateThinkingBodyLines("Line 1 with `inline_code`\n\n- **Bullet** item", 80)).toBe(3)
+  })
+
+  it("formats collapsible thinking trace header labels with open/closed chevrons matching web parity", () => {
+    expect(formatThinkingHeaderLabel({ finalized: false, open: true })).toBe(
+      `∴ Thinking… ${THINKING_CHEVRON_OPEN}`
+    )
+    expect(formatThinkingHeaderLabel({ finalized: true, open: true, elapsedMs: 1900 })).toBe(
+      `∴ Thought for 1.9s ${THINKING_CHEVRON_OPEN}`
+    )
+    expect(formatThinkingHeaderLabel({ finalized: true, open: false, elapsedMs: 1900 })).toBe(
+      `∴ Thought for 1.9s ${THINKING_CHEVRON_CLOSED}`
+    )
+    expect(formatThinkingHeaderLabel({ finalized: true, open: false })).toBe(
+      `∴ Thought ${THINKING_CHEVRON_CLOSED}`
+    )
   })
 })
