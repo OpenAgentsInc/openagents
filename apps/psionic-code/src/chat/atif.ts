@@ -27,6 +27,7 @@ import {
   type ParsedAtifTrace
 } from "@openagentsinc/shared/atif-traces.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
+import type { DecisionAuditReceipt } from "./decisionGate.ts"
 import type { ThreadGoal } from "./goalMode.ts"
 import type { ChatMessage, ExecutionMode, ReasoningEffortProfile } from "./provider.ts"
 import type { SubagentRecord } from "./subagent.ts"
@@ -134,6 +135,7 @@ export interface BuildAtifDocumentOptions {
   readonly subagents?: ReadonlyArray<SubagentRecord> | undefined
   readonly goal?: ThreadGoal | undefined
   readonly persistentMode?: boolean | undefined
+  readonly decisionReceipts?: ReadonlyArray<DecisionAuditReceipt> | undefined
   readonly gitBranch?: string | undefined
   readonly redact?: boolean | undefined
 }
@@ -878,6 +880,9 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifDocume
       ended_at: exportedAt.toISOString(),
       state,
       ...(options.persistentMode ? { persistent: true } : {}),
+      ...(options.decisionReceipts && options.decisionReceipts.length > 0
+        ? { decision_receipts: options.decisionReceipts }
+        : {}),
       ...(options.goal
         ? {
             goal: {

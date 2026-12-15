@@ -43,6 +43,11 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
   { name: "theme", argsHint: "<dark|light|none>", description: "Switch TUI color theme" },
   { name: "harness", argsHint: "[profile]", description: "Switch PQ4A decoder harness profile" },
   {
+    name: "decision",
+    argsHint: "[status|on|off|layout|url|receipts]",
+    description: "Configure Nemotron-3.5-Decision safety & routing gate"
+  },
+  {
     name: "effort",
     argsHint: "[off|low|medium|high|xhigh|auto]",
     description: "Set reasoning level for cloud & local models"

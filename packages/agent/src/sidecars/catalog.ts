@@ -1136,3 +1136,86 @@ export function selectRecommendedLocalVariant(
   return null;
 }
 
+export interface PsionicDecisionModelSpec {
+  readonly id: string;
+  readonly name: string;
+  readonly modelId: string;
+  readonly revision: string;
+  readonly precision: "BF16" | "NVFP4";
+  readonly architecture: string;
+  readonly license: string;
+  readonly totalBytes: number;
+  readonly minRamGB: number;
+  readonly minVramGB: number;
+  readonly defaultPort: number;
+  readonly shards: ReadonlyArray<{
+    readonly name: string;
+    readonly bytes: number;
+    readonly sha256: string;
+  }>;
+  readonly tokenizerSha256: string;
+  readonly sourceURL: string;
+}
+
+export const NEMOTRON_3_5_DECISION_8B_BF16_SPEC: PsionicDecisionModelSpec = {
+  id: "nemotron-3.5-decision-8b-bf16",
+  name: "NVIDIA Nemotron 3.5 Decision 8B (BF16)",
+  modelId: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+  revision: "23d5cfcfa6df559b92b1d4be81c7d980055f829e",
+  precision: "BF16",
+  architecture: "Ministral 3 8.49B dense Transformer, bidirectional / packed decision attention",
+  license: "OpenMDW-1.1",
+  totalBytes: 16_979_143_792,
+  minRamGB: 32,
+  minVramGB: 24,
+  defaultPort: 8094,
+  shards: [
+    {
+      name: "model-00001-of-00004.safetensors",
+      bytes: 4_999_723_728,
+      sha256: "ac1ec6b8189f867d27614747c03dbcc537b47fe6b0c0d7377e0e37b0e96d1cb7",
+    },
+    {
+      name: "model-00002-of-00004.safetensors",
+      bytes: 4_999_819_336,
+      sha256: "165a2e1be3da6ce8e32feb0e30506bbb605f59eabb3d003e1910d5d94ac9137b",
+    },
+    {
+      name: "model-00003-of-00004.safetensors",
+      bytes: 4_915_916_168,
+      sha256: "d79962cd5fb59efe2e18ff2b024877c270950877785af9edf55463a6506b9248",
+    },
+    {
+      name: "model-00004-of-00004.safetensors",
+      bytes: 2_063_684_560,
+      sha256: "48624310c2c413eff054fda2bd1cdb0dc27ce65b820d31c1c554879332499c55",
+    },
+  ],
+  tokenizerSha256: "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+  sourceURL: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+};
+
+export const NEMOTRON_3_5_DECISION_8B_NVFP4_SPEC: PsionicDecisionModelSpec = {
+  id: "nemotron-3.5-decision-8b-nvfp4",
+  name: "NVIDIA Nemotron 3.5 Decision 8B (NVFP4)",
+  modelId: "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4",
+  revision: "ef1a265d1bb1cf78685ef48cf249a9e3e0b28535",
+  precision: "NVFP4",
+  architecture: "Ministral 3 8.49B dense Transformer (FP8+NVFP4), bidirectional / packed decision attention",
+  license: "OpenMDW-1.1",
+  totalBytes: 7_090_089_840,
+  minRamGB: 16,
+  minVramGB: 12,
+  defaultPort: 8094,
+  shards: [
+    {
+      name: "model.safetensors",
+      bytes: 7_090_089_840,
+      sha256: "a2da22b9a29275b583ada99ddbf7022c9d8c142c37a917c53ad1d7fb4db2c443",
+    },
+  ],
+  tokenizerSha256: "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+  sourceURL: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4",
+};
+
+

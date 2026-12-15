@@ -36,6 +36,18 @@ import { parseExportArgs, type ExportFormat } from "./atif.ts"
 import type { CompactionResult } from "./compaction.ts"
 import { estimateHistoryTokens } from "./compaction.ts"
 import {
+  DECISION_USAGE,
+  DEFAULT_DECISION_GATE_SETTINGS,
+  DecisionAuditStore,
+  evaluateEscalationDecision,
+  evaluateToolSafetyDecision,
+  formatDecisionStatus,
+  resolveActiveDecisionEndpoint,
+  type DecisionAuditReceipt,
+  type DecisionGateSettings
+} from "./decisionGate.ts"
+import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import {
   buildActiveGoalSystemContext,
   buildGoalBudgetLimitPrompt,
   buildGoalContinuationPrompt,
@@ -369,6 +381,7 @@ export interface ChatSessionOptions {
   readonly maxGoalContinuations?: number | undefined
   readonly homeDir?: string | undefined
   readonly persistGoal?: boolean | undefined
+  readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
 }
 
 export class ChatSession {
@@ -396,6 +409,9 @@ export class ChatSession {
   private readonly todoStore: TodoStore
   private readonly goalStore: GoalStore
   private readonly rsiStore: RsiLoopStore
+  private readonly decisionStore: DecisionAuditStore
+  private decisionSettings: DecisionGateSettings
+  private lastDecisionEndpoint: DecisionEndpoint | undefined
   private permissionMode: AgentPermissionMode = "auto"
   private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
@@ -463,6 +479,11 @@ export class ChatSession {
       homeDir: sessionOptions?.homeDir,
       persist: this.depth === 0 && sessionOptions?.persistGoal !== false && transcript !== undefined
     })
+    this.decisionStore = new DecisionAuditStore()
+    this.decisionSettings = {
+      ...DEFAULT_DECISION_GATE_SETTINGS,
+      ...sessionOptions?.decisionSettings
+    }
     if (
       this.goalStore.getGoal()?.status === "active" ||
       this.rsiStore.getLoop()?.status === "active"
@@ -674,6 +695,22 @@ export class ChatSession {
 
   getRsiStore(): RsiLoopStore {
     return this.rsiStore
+  }
+
+  getDecisionSettings(): DecisionGateSettings {
+    return this.decisionSettings
+  }
+
+  setDecisionSettings(patch: Partial<DecisionGateSettings>): DecisionGateSettings {
+    this.decisionSettings = { ...this.decisionSettings, ...patch }
+    if (patch.explicitBaseUrl !== undefined) {
+      this.lastDecisionEndpoint = undefined
+    }
+    return this.decisionSettings
+  }
+
+  getDecisionReceipts(): ReadonlyArray<DecisionAuditReceipt> {
+    return this.decisionStore.getReceipts()
   }
 
   isPersistentMode(): boolean {
@@ -1813,6 +1850,72 @@ export class ChatSession {
       case "todos":
         return { kind: "output", text: this.todoStore.formatList() }
 
+      case "decision": {
+        const raw = parsed.args.trim()
+        const parts = raw.length > 0 ? raw.split(/\s+/) : []
+        const sub = (parts[0] ?? "status").toLowerCase()
+        if (sub === "status") {
+          return {
+            kind: "output",
+            text: formatDecisionStatus(
+              this.decisionSettings,
+              this.lastDecisionEndpoint,
+              this.decisionStore.getReceipts()
+            )
+          }
+        }
+        if (sub === "on" || sub === "enable") {
+          this.decisionSettings = { ...this.decisionSettings, enabled: true }
+          return { kind: "output", text: "Nemotron-3.5-Decision gate enabled." }
+        }
+        if (sub === "off" || sub === "disable") {
+          this.decisionSettings = { ...this.decisionSettings, enabled: false }
+          return { kind: "output", text: "Nemotron-3.5-Decision gate disabled." }
+        }
+        if (sub === "layout") {
+          const arg = (parts[1] ?? "").toLowerCase()
+          if (arg === "accuracy" || arg === "state_sees_own_question") {
+            this.decisionSettings = { ...this.decisionSettings, layout: "state_sees_own_question" }
+            return { kind: "output", text: "Decision layout set to accuracy (state_sees_own_question)." }
+          }
+          if (arg === "throughput" || arg === "packed" || arg === "state_sees_no_questions") {
+            this.decisionSettings = { ...this.decisionSettings, layout: "state_sees_no_questions" }
+            return { kind: "output", text: "Decision layout set to throughput (state_sees_no_questions)." }
+          }
+          if (arg === "all" || arg === "state_sees_all_questions") {
+            this.decisionSettings = { ...this.decisionSettings, layout: "state_sees_all_questions" }
+            return { kind: "output", text: "Decision layout set to all (state_sees_all_questions)." }
+          }
+          return { kind: "output", text: DECISION_USAGE }
+        }
+        if (sub === "url") {
+          const targetUrl = parts[1]?.trim()
+          if (!targetUrl) return { kind: "output", text: DECISION_USAGE }
+          if (targetUrl.toLowerCase() === "clear" || targetUrl.toLowerCase() === "auto") {
+            this.decisionSettings = { ...this.decisionSettings, explicitBaseUrl: undefined }
+            this.lastDecisionEndpoint = undefined
+            return { kind: "output", text: "Cleared explicit decision URL (will auto-discover)." }
+          }
+          this.decisionSettings = { ...this.decisionSettings, explicitBaseUrl: targetUrl }
+          this.lastDecisionEndpoint = undefined
+          return { kind: "output", text: `Decision endpoint URL set to ${targetUrl}.` }
+        }
+        if (sub === "receipts") {
+          const receipts = this.decisionStore.getReceipts()
+          if (receipts.length === 0) {
+            return { kind: "output", text: "No decision receipts recorded in this session yet." }
+          }
+          const lines = receipts
+            .slice(-12)
+            .map(
+              (r) =>
+                `${r.id} · ${r.kind} -> ${r.verdict} (${r.fallback ? "fallback" : `${r.model} · ${r.layout} · ${Math.round(r.latencyMs)}ms`})`
+            )
+          return { kind: "output", text: lines.join("\n") }
+        }
+        return { kind: "output", text: DECISION_USAGE }
+      }
+
       case "perm":
       case "permission":
       case "permissions": {
@@ -2193,6 +2296,20 @@ export class ChatSession {
         const workspaceContext = this.workspaceContext
         const workspaceSessionId = this.workspaceSessionId
         const activeEndpoint = this.endpoint
+        const decisionSettings = this.decisionSettings
+        const decisionStore = this.decisionStore
+        const decisionCwd = this.cwd
+        const cloudApiKey = this.cloudAuth?.accessToken
+        const recentUserPrompt = userPrompt
+        const setLastDecisionEndpoint = (ep: DecisionEndpoint | undefined): void => {
+          this.lastDecisionEndpoint = ep
+        }
+        const escalateEffortInPlace = (): void => {
+          if (this.reasoningEffort !== "high" && this.reasoningEffort !== "xhigh") {
+            this.reasoningEffort = "high"
+          }
+        }
+        const currentEffortForGate = this.reasoningEffort
 
         const toolExecutionStream: Stream.Stream<ChatTurnEvent, ChatProviderError> =
           Stream.callback<ChatTurnEvent, ChatProviderError>((queue) =>
@@ -2200,6 +2317,20 @@ export class ChatSession {
               Effect.gen(function* () {
                 for (const startEvent of startEvents) {
                   Queue.offerUnsafe(queue, startEvent)
+                }
+
+                const hasMutatingCall = done.toolCalls.some((call) => {
+                  const t = toolMap.get(call.name)
+                  return t ? isMutatingToolName(t.name, t.readOnly) : false
+                })
+                const activeDecisionEndpoint =
+                  decisionSettings.enabled && (hasMutatingCall || consecutiveToolErrors >= 1)
+                    ? yield* resolveActiveDecisionEndpoint(decisionSettings, {
+                        cloudApiKey
+                      })
+                    : undefined
+                if (activeDecisionEndpoint) {
+                  setLastDecisionEndpoint(activeDecisionEndpoint)
                 }
 
                 const results = yield* Effect.forEach(
@@ -2318,12 +2449,47 @@ export class ChatSession {
                             content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
                           }
                         }
+                        const safetyDecision = yield* evaluateToolSafetyDecision(
+                          activeDecisionEndpoint,
+                          {
+                            cwd: decisionCwd,
+                            permissionMode: currentPermMode,
+                            toolName: tool.name,
+                            summary,
+                            rawArgs: call.arguments,
+                            recentUserPrompt
+                          },
+                          decisionSettings,
+                          decisionStore
+                        )
+                        if (safetyDecision.action === "block") {
+                          const durationMs = Date.now() - started
+                          const event = ChatTurnEvent.cases.ToolCallResult.make({
+                            id: call.id,
+                            name: call.name,
+                            summary,
+                            preview: "blocked (decision gate)",
+                            ok: false,
+                            durationMs
+                          })
+                          Queue.offerUnsafe(queue, event)
+                          return {
+                            call,
+                            summary,
+                            deduped: false,
+                            mutated: false,
+                            ok: false,
+                            preview: "blocked (decision gate)",
+                            durationMs,
+                            content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
+                          }
+                        }
+
                         const approvalRequest = options.onApprovalRequest
-                        if (
-                          currentPermMode === "ask" &&
-                          !approvedForSession.has(tool.name) &&
-                          approvalRequest
-                        ) {
+                        const needsApproval =
+                          (currentPermMode === "ask" && !approvedForSession.has(tool.name)) ||
+                          safetyDecision.action === "prompt_user"
+                        if (needsApproval && approvalRequest) {
                           const decision = yield* Effect.promise(() =>
                             approvalRequest({
                               toolName: tool.name,
@@ -2478,6 +2644,28 @@ export class ChatSession {
                     consecutiveToolErrors += 1
                     if (consecutiveToolErrors >= 2) {
                       resultContent += TWO_CONSECUTIVE_TOOL_ERRORS_NOTE
+                      if (decisionSettings.enabled && activeDecisionEndpoint) {
+                        const escDecision = yield* evaluateEscalationDecision(
+                          activeDecisionEndpoint,
+                          {
+                            consecutiveErrors: consecutiveToolErrors,
+                            currentEffort: currentEffortForGate,
+                            recentToolName: r.call.name,
+                            recentToolError: resultContent,
+                            userPrompt: recentUserPrompt
+                          },
+                          decisionSettings,
+                          decisionStore
+                        )
+                        if (escDecision.action === "escalate_effort_inplace") {
+                          escalateEffortInPlace()
+                          resultContent +=
+                            "\nNote (Nemotron Decision): Escalated reasoning effort to 'high' in-place while preserving resident prefix cache."
+                        } else if (escDecision.action === "compact_and_handoff") {
+                          resultContent +=
+                            "\nNote (Nemotron Decision): Repeated failures detected — summarize a concise diagnostic brief or escalate to a specialist model / user."
+                        }
+                      }
                     }
                   }
                   transcript?.recordToolCall({

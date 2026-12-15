@@ -1,0 +1,393 @@
+/**
+ * Effect v4 client for the `openagents.systemone.v1` decision model contract
+ * (`POST /v1/systemone`, alias `/v1/decisions`), targeting local
+ * `psionic-decision-serve` (NVIDIA-Nemotron-3.5-Decision-8B BF16/NVFP4 on
+ * Metal/CUDA/CPU) or hosted OpenAgents / vLLM / SGLang SystemOne endpoints.
+ */
+import * as Data from "effect/Data"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+
+export const NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID =
+  "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16" as const
+export const NEMOTRON_3_5_DECISION_8B_NVFP4_MODEL_ID =
+  "nvidia/NVIDIA-Nemotron-3.5-Decision-8B-NVFP4" as const
+export const DEFAULT_PSIONIC_DECISION_PORT = 8094 as const
+export const DEFAULT_DECISION_TIMEOUT_MS = 4_000 as const
+
+export const DecisionAttentionLayout = Schema.Literals([
+  "state_sees_own_question",
+  "state_sees_no_questions",
+  "state_sees_all_questions"
+])
+export type DecisionAttentionLayout = typeof DecisionAttentionLayout.Type
+
+export const SystemOneChoiceQuestion = Schema.Struct({
+  type: Schema.Literal("choice"),
+  instructions: Schema.String,
+  criteria: Schema.Record(Schema.String, Schema.Unknown)
+})
+export type SystemOneChoiceQuestion = typeof SystemOneChoiceQuestion.Type
+
+export const SystemOneNoulQuestion = Schema.Struct({
+  type: Schema.Literal("noul"),
+  instructions: Schema.String,
+  criteria: Schema.optionalKey(
+    Schema.Struct({
+      false: Schema.optionalKey(Schema.String),
+      true: Schema.optionalKey(Schema.String)
+    })
+  )
+})
+export type SystemOneNoulQuestion = typeof SystemOneNoulQuestion.Type
+
+export const SystemOneScoreQuestion = Schema.Struct({
+  type: Schema.Literal("score"),
+  instructions: Schema.String,
+  criteria: Schema.Array(Schema.Unknown)
+})
+export type SystemOneScoreQuestion = typeof SystemOneScoreQuestion.Type
+
+export const SystemOneQuestion = Schema.Union([
+  SystemOneChoiceQuestion,
+  SystemOneNoulQuestion,
+  SystemOneScoreQuestion
+])
+export type SystemOneQuestion = typeof SystemOneQuestion.Type
+
+export const SystemOneRequest = Schema.Struct({
+  model: Schema.optionalKey(Schema.String),
+  state: Schema.Unknown,
+  questions: Schema.Record(Schema.String, SystemOneQuestion),
+  read_kwargs: Schema.optionalKey(
+    Schema.Struct({
+      decision_attention_layout: Schema.optionalKey(DecisionAttentionLayout)
+    })
+  )
+})
+export type SystemOneRequest = typeof SystemOneRequest.Type
+
+export const SystemOneChoiceAnswer = Schema.Struct({
+  type: Schema.optionalKey(Schema.Literal("choice")),
+  choice: Schema.String,
+  confidence: Schema.optionalKey(Schema.Number),
+  probabilities: Schema.Record(Schema.String, Schema.Number)
+})
+export type SystemOneChoiceAnswer = typeof SystemOneChoiceAnswer.Type
+
+export const SystemOneNoulAnswer = Schema.Struct({
+  type: Schema.optionalKey(Schema.Literal("noul")),
+  noul: Schema.Number,
+  confidence: Schema.optionalKey(Schema.Number),
+  probabilities: Schema.optionalKey(Schema.Record(Schema.String, Schema.Number))
+})
+export type SystemOneNoulAnswer = typeof SystemOneNoulAnswer.Type
+
+export const SystemOneScoreAnswer = Schema.Struct({
+  type: Schema.optionalKey(Schema.Literal("score")),
+  score: Schema.Number,
+  confidence: Schema.optionalKey(Schema.Number),
+  legend: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
+  probabilities: Schema.Record(Schema.String, Schema.Number)
+})
+export type SystemOneScoreAnswer = typeof SystemOneScoreAnswer.Type
+
+export const SystemOneAnswer = Schema.Union([
+  SystemOneChoiceAnswer,
+  SystemOneNoulAnswer,
+  SystemOneScoreAnswer
+])
+export type SystemOneAnswer = typeof SystemOneAnswer.Type
+
+export const SystemOneResponse = Schema.Struct({
+  model: Schema.optionalKey(Schema.String),
+  answers: Schema.Record(Schema.String, SystemOneAnswer),
+  layout: Schema.optionalKey(Schema.String),
+  latency_ms: Schema.optionalKey(Schema.Number),
+  usage: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        input_tokens: Schema.optionalKey(Schema.Number),
+        output_tokens: Schema.optionalKey(Schema.Number)
+      })
+    )
+  ),
+  service: Schema.optionalKey(
+    Schema.Struct({
+      door: Schema.optionalKey(Schema.String),
+      version: Schema.optionalKey(Schema.String),
+      backend: Schema.optionalKey(Schema.String),
+      device: Schema.optionalKey(Schema.String),
+      identity: Schema.optionalKey(Schema.String)
+    })
+  )
+})
+export type SystemOneResponse = typeof SystemOneResponse.Type
+
+const SystemOneResponseJson = Schema.fromJsonString(SystemOneResponse)
+
+const DecisionHealthSchema = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  status: Schema.optionalKey(Schema.String),
+  backend: Schema.optionalKey(Schema.String),
+  model: Schema.optionalKey(Schema.String)
+})
+const DecisionHealthJson = Schema.fromJsonString(DecisionHealthSchema)
+
+const DecisionPropsSchema = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  model_id: Schema.optionalKey(Schema.String),
+  backend: Schema.optionalKey(Schema.String),
+  device: Schema.optionalKey(Schema.String),
+  default_layout: Schema.optionalKey(Schema.String),
+  hidden_size: Schema.optionalKey(Schema.Number),
+  layers: Schema.optionalKey(Schema.Number),
+  vocab_size: Schema.optionalKey(Schema.Number),
+  decision: Schema.optionalKey(Schema.Boolean)
+})
+const DecisionPropsJson = Schema.fromJsonString(DecisionPropsSchema)
+
+export interface DecisionEndpoint {
+  readonly baseUrl: string
+  readonly model: string
+  readonly apiKey?: string | undefined
+  readonly source: "env" | "local" | "cloud" | "explicit"
+  readonly backend?: string | undefined
+  readonly device?: string | undefined
+}
+
+export class SystemOneDecisionError extends Data.TaggedError("SystemOneDecisionError")<{
+  readonly message: string
+  readonly status?: number | undefined
+}> {}
+
+function normalizeBaseUrl(raw: string): string {
+  return raw.trim().replace(/\/+$/, "").replace(/\/v1\/(systemone|decisions)$/, "")
+}
+
+export function isChoiceAnswer(ans: SystemOneAnswer | undefined): ans is SystemOneChoiceAnswer {
+  return ans !== undefined && "choice" in ans && typeof ans.choice === "string"
+}
+
+export function isNoulAnswer(ans: SystemOneAnswer | undefined): ans is SystemOneNoulAnswer {
+  return ans !== undefined && "noul" in ans && typeof ans.noul === "number"
+}
+
+export function isScoreAnswer(ans: SystemOneAnswer | undefined): ans is SystemOneScoreAnswer {
+  return ans !== undefined && "score" in ans && typeof ans.score === "number"
+}
+
+export interface DecisionProbeResult {
+  readonly ok: boolean
+  readonly baseUrl: string
+  readonly model?: string | undefined
+  readonly backend?: string | undefined
+  readonly device?: string | undefined
+  readonly defaultLayout?: string | undefined
+}
+
+export const probeDecisionEndpoint = (
+  rawBaseUrl: string,
+  timeoutMs: number = 800
+): Effect.Effect<DecisionProbeResult> =>
+  Effect.promise(async () => {
+    const baseUrl = normalizeBaseUrl(rawBaseUrl)
+    try {
+      const propsRes = await fetch(`${baseUrl}/props`, {
+        method: "GET",
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      if (propsRes.ok) {
+        const text = await propsRes.text()
+        const decoded = Schema.decodeOption(DecisionPropsJson)(text)
+        if (Option.isSome(decoded) && decoded.value.decision === true) {
+          return {
+            ok: true,
+            baseUrl,
+            model: decoded.value.model_id,
+            backend: decoded.value.backend,
+            device: decoded.value.device,
+            defaultLayout: decoded.value.default_layout
+          }
+        }
+      }
+    } catch {
+      // Fall through to /health
+    }
+    try {
+      const healthRes = await fetch(`${baseUrl}/health`, {
+        method: "GET",
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      if (healthRes.ok) {
+        const text = await healthRes.text()
+        const decoded = Schema.decodeOption(DecisionHealthJson)(text)
+        if (
+          Option.isSome(decoded) &&
+          (decoded.value.ok === true || decoded.value.status === "ok")
+        ) {
+          return {
+            ok: true,
+            baseUrl,
+            model: decoded.value.model,
+            backend: decoded.value.backend
+          }
+        }
+      }
+    } catch {
+      // Unreachable
+    }
+    return { ok: false, baseUrl }
+  })
+
+export interface ResolveDecisionEndpointOptions {
+  readonly explicitBaseUrl?: string | undefined
+  readonly model?: string | undefined
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly cloudOrigin?: string | undefined
+  readonly cloudApiKey?: string | undefined
+  readonly allowCloudFallback?: boolean | undefined
+  readonly probeTimeoutMs?: number | undefined
+}
+
+/**
+ * Resolve the active SystemOne decision endpoint in priority order:
+ * 1. Explicit baseUrl override
+ * 2. Environment (`OA_PSIONIC_DECISION_URL` or `PSIONIC_DECISION_URL`)
+ * 3. Running local `psionic-decision-serve` on `http://127.0.0.1:8094`
+ * 4. Optional OpenAgents Cloud Gateway (`<cloudOrigin>/api`) when authenticated
+ */
+export const resolveDecisionEndpoint = (
+  options: ResolveDecisionEndpointOptions = {}
+): Effect.Effect<DecisionEndpoint | undefined> =>
+  Effect.gen(function* () {
+    const env = options.env ?? process.env
+    const defaultModel =
+      options.model ??
+      env.OA_PSIONIC_DECISION_MODEL?.trim() ??
+      NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID
+    const probeTimeoutMs = options.probeTimeoutMs ?? 500
+
+    if (options.explicitBaseUrl && options.explicitBaseUrl.trim().length > 0) {
+      const baseUrl = normalizeBaseUrl(options.explicitBaseUrl)
+      const probe = yield* probeDecisionEndpoint(baseUrl, probeTimeoutMs)
+      return {
+        baseUrl,
+        model: probe.model ?? defaultModel,
+        source: "explicit",
+        backend: probe.backend,
+        device: probe.device
+      }
+    }
+
+    const envUrl =
+      env.OA_PSIONIC_DECISION_URL?.trim() || env.PSIONIC_DECISION_URL?.trim()
+    if (envUrl) {
+      const baseUrl = normalizeBaseUrl(envUrl)
+      const probe = yield* probeDecisionEndpoint(baseUrl, probeTimeoutMs)
+      return {
+        baseUrl,
+        model: probe.model ?? defaultModel,
+        source: "env",
+        backend: probe.backend,
+        device: probe.device
+      }
+    }
+
+    const localPort = Number.parseInt(env.OA_PSIONIC_DECISION_PORT ?? "", 10)
+    const port =
+      Number.isFinite(localPort) && localPort > 0
+        ? localPort
+        : DEFAULT_PSIONIC_DECISION_PORT
+    const localBase = `http://127.0.0.1:${port}`
+    const localProbe = yield* probeDecisionEndpoint(localBase, probeTimeoutMs)
+    if (localProbe.ok) {
+      return {
+        baseUrl: localBase,
+        model: localProbe.model ?? defaultModel,
+        source: "local",
+        backend: localProbe.backend,
+        device: localProbe.device
+      }
+    }
+
+    if (
+      options.allowCloudFallback &&
+      options.cloudOrigin &&
+      options.cloudApiKey &&
+      options.cloudApiKey.trim().length > 0
+    ) {
+      return {
+        baseUrl: `${normalizeBaseUrl(options.cloudOrigin)}/api`,
+        model: NEMOTRON_3_5_DECISION_8B_NVFP4_MODEL_ID,
+        apiKey: options.cloudApiKey,
+        source: "cloud"
+      }
+    }
+
+    return undefined
+  })
+
+export interface RequestSystemOneOptions {
+  readonly timeoutMs?: number | undefined
+  readonly layout?: DecisionAttentionLayout | undefined
+}
+
+export const requestSystemOneDecision = (
+  endpoint: DecisionEndpoint,
+  request: SystemOneRequest,
+  options: RequestSystemOneOptions = {}
+): Effect.Effect<SystemOneResponse, SystemOneDecisionError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const url = `${normalizeBaseUrl(endpoint.baseUrl)}/v1/systemone`
+      const timeoutMs = options.timeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS
+      const layout =
+        options.layout ?? request.read_kwargs?.decision_attention_layout
+      const payload: SystemOneRequest = layout
+        ? {
+            model: request.model ?? endpoint.model,
+            state: request.state,
+            questions: request.questions,
+            read_kwargs: { decision_attention_layout: layout }
+          }
+        : {
+            model: request.model ?? endpoint.model,
+            state: request.state,
+            questions: request.questions
+          }
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json"
+      }
+      if (endpoint.apiKey) {
+        headers.Authorization = `Bearer ${endpoint.apiKey}`
+      }
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(timeoutMs)
+      })
+      const rawText = await res.text()
+      if (!res.ok) {
+        throw new SystemOneDecisionError({
+          message: `SystemOne HTTP ${res.status}: ${rawText.slice(0, 240)}`,
+          status: res.status
+        })
+      }
+      const decoded = Schema.decodeOption(SystemOneResponseJson)(rawText)
+      if (Option.isNone(decoded)) {
+        throw new SystemOneDecisionError({
+          message: `SystemOne response did not match schema: ${rawText.slice(0, 240)}`
+        })
+      }
+      return decoded.value
+    },
+    catch: (err) =>
+      err instanceof SystemOneDecisionError
+        ? err
+        : new SystemOneDecisionError({
+            message: err instanceof Error ? err.message : String(err)
+          })
+  })

@@ -1500,6 +1500,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             subagents: session.getSubagentRegistry().listAll(),
             goal: session.getGoalStore().getGoal(),
             persistentMode: session.isPersistentMode(),
+            decisionReceipts: session.getDecisionReceipts(),
             format: action.format,
             outputPath: action.outputPath,
             redact: action.redact,

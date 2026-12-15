@@ -663,3 +663,97 @@ export function stopManagedPsionicServers(): void {
   }
   managedChildren.clear()
 }
+
+export interface InstalledLocalDecisionServer {
+  readonly id: "local/nemotron-3.5-decision-8b"
+  readonly label: string
+  readonly binaryPath: string
+  readonly shaderPath: string | undefined
+  readonly modelDir: string
+  readonly port: number
+}
+
+export function discoverInstalledLocalDecisionServer(
+  homeDir: string = os.homedir(),
+  env: NodeJS.ProcessEnv = process.env
+): InstalledLocalDecisionServer | undefined {
+  const bundledBinDirs = resolveBundledPsionicBinDirs({ env })
+  const binDir = path.join(homeDir, ".openagents", "bin")
+  const binaryPath = resolveExecutableInDirs("psionic-decision-serve", [...bundledBinDirs, binDir])
+  if (!binaryPath || !isExecutableFile(binaryPath)) return undefined
+
+  const candidateDirs = [
+    env.OA_PSIONIC_DECISION_MODEL_DIR?.trim(),
+    path.join(homeDir, ".openagents", "models", "nemotron-3.5-decision-8b"),
+    path.join(homeDir, ".openagents", "models", "NVIDIA-Nemotron-3.5-Decision-8B-BF16")
+  ].filter((d): d is string => Boolean(d && d.length > 0))
+
+  const modelDir = candidateDirs.find((dir) => existingFile(path.join(dir, "config.json")) !== undefined)
+  if (!modelDir) return undefined
+
+  const shaderPath =
+    existingFile(path.join(path.dirname(binaryPath), "decision-metal.metal")) ??
+    existingFile(path.join(binDir, "decision-metal.metal"))
+  const parsedPort = Number.parseInt(env.OA_PSIONIC_DECISION_PORT ?? "", 10)
+  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 8094
+
+  return {
+    id: "local/nemotron-3.5-decision-8b",
+    label: "NVIDIA Nemotron 3.5 Decision 8B (Local Psionic)",
+    binaryPath,
+    shaderPath,
+    modelDir,
+    port
+  }
+}
+
+export async function ensureLocalDecisionServer(
+  spec: InstalledLocalDecisionServer,
+  options: {
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly timeoutMs?: number | undefined
+    readonly layout?: string | undefined
+    readonly cpuOnly?: boolean | undefined
+  } = {}
+): Promise<string> {
+  const fetchImpl = options.fetchImpl ?? fetch
+  const baseUrl = `http://127.0.0.1:${spec.port}`
+  if (await isServerHealthy(spec.port, fetchImpl)) {
+    return baseUrl
+  }
+  const args: Array<string> = [
+    "--model-dir",
+    spec.modelDir,
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(spec.port)
+  ]
+  if (spec.shaderPath) args.push("--shader", spec.shaderPath)
+  if (options.layout) args.push("--layout", options.layout)
+  if (options.cpuOnly) args.push("--cpu")
+
+  const child = spawn(spec.binaryPath, args, {
+    stdio: "ignore",
+    detached: false
+  })
+  managedChildren.set(spec.id, child)
+
+  const deadline = Date.now() + (options.timeoutMs ?? 20_000)
+  while (Date.now() < deadline) {
+    if (child.exitCode !== null) {
+      managedChildren.delete(spec.id)
+      throw new Error(`${spec.label} exited with code ${child.exitCode}`)
+    }
+    if (await isServerHealthy(spec.port, fetchImpl)) {
+      child.unref()
+      return baseUrl
+    }
+    await new Promise<void>((resolve) => {
+      setTimeout(resolve, 150)
+    })
+  }
+  child.kill("SIGTERM")
+  managedChildren.delete(spec.id)
+  throw new Error(`Timed out waiting for ${spec.label} on 127.0.0.1:${spec.port}`)
+}
