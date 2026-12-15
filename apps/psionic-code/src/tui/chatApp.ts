@@ -61,7 +61,12 @@ import {
   invokeOpenAgentsRsiAction
 } from "../chat/rsiMode.ts"
 import { PromptHistoryController } from "../chat/history.ts"
-import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
+import {
+  discoverInstalledLocalDecisionServer,
+  ensureLocalDecisionServer,
+  ensureLocalPsionicServer,
+  localPsionicProviderName
+} from "../chat/localPsionic.ts"
 import {
   formatPermissionModeLabel,
   nextPermissionMode,
@@ -1144,6 +1149,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           }
         )
         session.prewarmPrefix()
+        if (
+          !process.env["OA_PSIONIC_DECISION_URL"]?.trim() &&
+          !process.env["PSIONIC_DECISION_URL"]?.trim()
+        ) {
+          const decisionSpec = discoverInstalledLocalDecisionServer()
+          if (decisionSpec) {
+            void ensureLocalDecisionServer(decisionSpec).catch(() => {
+              // Non-fatal: decisionGate falls back deterministically if local decision server fails to boot.
+            })
+          }
+        }
         unsubscribeSubagents?.()
         unsubscribeSubagents = session.getSubagentRegistry().subscribe(() => {
           if (closing) return

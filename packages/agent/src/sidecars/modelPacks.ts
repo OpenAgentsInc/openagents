@@ -9,6 +9,10 @@
 import {
   DSPARK_MTP_COMPANION,
   INKLING_MODEL_CATALOG,
+  NEMOTRON_3_5_DECISION_8B_BF16_VARIANT,
+  NEMOTRON_DECISION_CONFIG_COMPANION,
+  NEMOTRON_DECISION_MODEL_CATALOG,
+  NEMOTRON_DECISION_TOKENIZER_COMPANION,
   PSIONIC_COMPANION_CATALOG,
   QWEN4_35B_A3B_IQ2XS,
   QWEN4_35B_A3B_Q4KM,
@@ -32,7 +36,7 @@ export interface LocalModelPack {
   readonly shortName: string;
   readonly tagline: string;
   readonly defaultRecommended: boolean;
-  readonly engineBinary: "psionic-qwen4-serve" | "psionic-inkling-serve";
+  readonly engineBinary: "psionic-qwen4-serve" | "psionic-inkling-serve" | "psionic-decision-serve";
   readonly cloudEquivalentModelId: string;
   readonly requiredCompanionIds: readonly string[];
   readonly defaultCompanionIds: readonly string[];
@@ -55,12 +59,14 @@ export type FirstRunLocalRecommendation =
   | {
       readonly tier: "pq4a-ready";
       readonly primary: PlannedLocalModelPack;
+      readonly decisionPack?: PlannedLocalModelPack | undefined;
       readonly alternatives: readonly PlannedLocalModelPack[];
       readonly summary: string;
     }
   | {
       readonly tier: "compact-only";
       readonly primary: PlannedLocalModelPack;
+      readonly decisionPack?: PlannedLocalModelPack | undefined;
       readonly alternatives: readonly PlannedLocalModelPack[];
       readonly reasonPq4aSkipped: string;
       readonly summary: string;
@@ -117,8 +123,45 @@ export const INKLING_2_MINI_MODEL_PACK: LocalModelPack = {
   selectBaseVariant: (hw) => selectRecommendedLocalVariant(hw, INKLING_MODEL_CATALOG),
 };
 
+export const NEMOTRON_DECISION_8B_MODEL_PACK: LocalModelPack = {
+  id: "nemotron-decision-8b",
+  displayName: "NVIDIA Nemotron 3.5 Decision 8B (SystemOne)",
+  shortName: "Decision 8B",
+  tagline: "Local SystemOne tool-safety, escalation & audit control plane ($0.00)",
+  defaultRecommended: true,
+  engineBinary: "psionic-decision-serve",
+  cloudEquivalentModelId: "openagents/nemotron-3.5-decision-8b",
+  requiredCompanionIds: [
+    NEMOTRON_DECISION_CONFIG_COMPANION.id,
+    NEMOTRON_DECISION_TOKENIZER_COMPANION.id,
+  ],
+  defaultCompanionIds: [],
+  optionalCompanionIds: [],
+  selectBaseVariant: (hw) => {
+    // Decision-8B runs on Apple Silicon Metal (>= 32 GB RAM) or Linux/Windows CPU/CUDA (>= 32 GB RAM or >= 24 GB VRAM).
+    const diskOk =
+      hw.freeDiskBytes <= 0 ||
+      hw.freeDiskBytes >=
+        NEMOTRON_3_5_DECISION_8B_BF16_VARIANT.expectedBytes + FIRST_RUN_DISK_HEADROOM_BYTES;
+    if (!diskOk) return null;
+    if (hw.platform === "darwin" && hw.arch === "arm64") {
+      return hw.systemRamGB >= NEMOTRON_3_5_DECISION_8B_BF16_VARIANT.minRamGB
+        ? NEMOTRON_3_5_DECISION_8B_BF16_VARIANT
+        : null;
+    }
+    if (hw.platform === "linux") {
+      return hw.systemRamGB >= NEMOTRON_3_5_DECISION_8B_BF16_VARIANT.minRamGB ||
+        hw.gpuVramTotalGB >= NEMOTRON_3_5_DECISION_8B_BF16_VARIANT.minVramGB
+        ? NEMOTRON_3_5_DECISION_8B_BF16_VARIANT
+        : null;
+    }
+    return selectRecommendedLocalVariant(hw, NEMOTRON_DECISION_MODEL_CATALOG);
+  },
+};
+
 export const LOCAL_MODEL_PACKS: readonly LocalModelPack[] = [
   PQ4A_MODEL_PACK,
+  NEMOTRON_DECISION_8B_MODEL_PACK,
   INKLING_2_MINI_MODEL_PACK,
 ];
 
@@ -128,6 +171,16 @@ export function getLocalModelPack(id: string): LocalModelPack | undefined {
     return PQ4A_MODEL_PACK;
   }
   if (
+    lower === "local/nemotron-3.5-decision-8b" ||
+    lower === "nemotron-3.5-decision-8b" ||
+    lower === "nemotron-decision-8b" ||
+    lower === "decision-8b" ||
+    lower === "decision" ||
+    lower === "nemotron"
+  ) {
+    return NEMOTRON_DECISION_8B_MODEL_PACK;
+  }
+  if (
     lower === "local/psionic-inkling-2-mini" ||
     lower === "inkling" ||
     lower === "inkling-2-mini"
@@ -135,6 +188,23 @@ export function getLocalModelPack(id: string): LocalModelPack | undefined {
     return INKLING_2_MINI_MODEL_PACK;
   }
   return LOCAL_MODEL_PACKS.find((p) => p.id === lower);
+}
+
+/**
+ * Plan the optional local Nemotron-3.5-Decision-8B SystemOne companion pack when the host
+ * has enough memory AND enough remaining free disk space alongside `alongsideBytes`.
+ */
+export function planDecisionModelPack(
+  hw: PsionicHardwareSelectionReport,
+  alongsideBytes = 0,
+): PlannedLocalModelPack | undefined {
+  const base = NEMOTRON_DECISION_8B_MODEL_PACK.selectBaseVariant(hw);
+  if (!base) return undefined;
+  const planned = buildPlannedPack(NEMOTRON_DECISION_8B_MODEL_PACK, base);
+  if (hw.freeDiskBytes > 0 && hw.freeDiskBytes < alongsideBytes + planned.requiredDiskBytes) {
+    return undefined;
+  }
+  return planned;
 }
 
 export function resolvePackCompanions(
@@ -220,9 +290,11 @@ export function planFirstRunLocalPack(
     if (inklingBase) {
       alternatives.push(buildPlannedPack(INKLING_2_MINI_MODEL_PACK, inklingBase));
     }
+    const decisionPack = planDecisionModelPack(hw, primary.totalBytes);
     return {
       tier: "pq4a-ready",
       primary,
+      ...(decisionPack ? { decisionPack } : {}),
       alternatives,
       summary: `${primary.baseVariant.quantization} (${formatGiB(primary.totalBytes)})`,
     };
@@ -230,10 +302,12 @@ export function planFirstRunLocalPack(
 
   if (inklingBase) {
     const primary = buildPlannedPack(INKLING_2_MINI_MODEL_PACK, inklingBase);
+    const decisionPack = planDecisionModelPack(hw, primary.totalBytes);
     const reasonPq4aSkipped = describePq4aConstraint(hw);
     return {
       tier: "compact-only",
       primary,
+      ...(decisionPack ? { decisionPack } : {}),
       alternatives: [],
       reasonPq4aSkipped,
       summary: `${inklingBase.quantization} (${formatGiB(primary.totalBytes)})`,

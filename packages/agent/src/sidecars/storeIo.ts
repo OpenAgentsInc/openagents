@@ -28,7 +28,7 @@ import {
 import { resolveSwarmLocatorWithFallback } from "./nostrfaceClient.ts";
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 
-export type ExpectedGgufArchitecture = "inkling2_loop" | "qwen4exp";
+export type ExpectedGgufArchitecture = "inkling2_loop" | "qwen4exp" | "nemotron_decision";
 
 /**
  * Validates a GGUF v3 checkpoint (magic `"GGUF"`, version 3, `general.architecture` matching
@@ -50,6 +50,14 @@ export async function validateGGUFHeader(
 
     if (head.length < 24) {
       return `${baseName} is too small to be a valid GGUF file.`;
+    }
+
+    if (expectedArch === "nemotron_decision") {
+      const headerLen = head.readBigUInt64LE(0);
+      if (headerLen < 2n || headerLen > 67_108_864n || head[8] !== 0x7b) {
+        return `${baseName} is not a valid safetensors checkpoint (bad header).`;
+      }
+      return null;
     }
 
     if (expectOverlay && filePath.toLowerCase().endsWith(".safetensors")) {
@@ -140,7 +148,10 @@ export async function validateGGUFHeader(
 export function expectedArchitectureForVariant(
   variant: Pick<PsionicModelVariant, "id" | "modelFamily">,
 ): ExpectedGgufArchitecture {
-  return resolveVariantModelFamily(variant) === "qwen4-35b-a3b" ? "qwen4exp" : "inkling2_loop";
+  const family = resolveVariantModelFamily(variant);
+  if (family === "qwen4-35b-a3b") return "qwen4exp";
+  if (family === "nemotron-3.5-decision-8b") return "nemotron_decision";
+  return "inkling2_loop";
 }
 
 export function readVerifiedCompanionManifestFromDisk(opts: {

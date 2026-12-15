@@ -6,10 +6,12 @@
  * hatch (`s` / Cloud) to skip local download and log in to OpenAgents Cloud instead.
  */
 import os from "node:os"
+import path from "node:path"
 import readline from "node:readline/promises"
 import {
   ensurePsionicReleaseBinaries,
-  resolveBundledPsionicBinDirs
+  resolveBundledPsionicBinDirs,
+  resolveExecutableInDirs
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
 import { type PsionicHardwareSelectionReport } from "@openagentsinc/agent/sidecars/catalog.ts"
 import { probeHardware } from "@openagentsinc/agent/sidecars/hardware.ts"
@@ -26,6 +28,7 @@ import {
 import { resolveSharedQwen4Paths } from "@openagentsinc/agent/sidecars/qwen4LocalPaths.ts"
 import { loadValidOpenAgentsAuth } from "../auth/openagentsAuth.ts"
 import {
+  discoverInstalledLocalDecisionServer,
   discoverInstalledLocalPsionicModels,
   downloadLocalModelPack,
   type LocalPackDownloadProgress
@@ -272,7 +275,14 @@ async function installPlannedPack(
     bundledBinDirs
   })
 
-  if (planned.pack.engineBinary === "psionic-qwen4-serve" && (!paths.binaryPath || !paths.kernelsPath)) {
+  const userBinDir = path.join(options.homeDir, ".openagents", "bin")
+  const needsQwen4Binaries =
+    planned.pack.engineBinary === "psionic-qwen4-serve" && (!paths.binaryPath || !paths.kernelsPath)
+  const needsDecisionBinary =
+    planned.pack.engineBinary === "psionic-decision-serve" &&
+    resolveExecutableInDirs("psionic-decision-serve", [...bundledBinDirs, userBinDir]) === null
+
+  if (needsQwen4Binaries || needsDecisionBinary) {
     const loader = new PsionicTerminalLoader({
       writeOut: options.writeOut,
       color: supportsAnsiColor(options.env),
@@ -331,20 +341,26 @@ async function installPlannedPack(
         options.writeOut(renderDownloadProgressLine(ev, progressFrame, useColor))
       }
     })
-    options.writeOut("\n\n  ✓ Local model verified and ready ($0.00).\n")
-    options.writeOut(
-      "    Verified weights contribute to the PirateFace + NostrFace mesh while active.\n\n"
-    )
-    const modelId = planned.pack.id === "pq4a" ? "local/pq4a" : "local/psionic-inkling-2-mini"
-    saveStoredPreferences(
-      {
-        mode: "auto",
-        model: modelId,
-        onboardingCompleted: true,
-        swarmSeeding: true
-      },
-      options.homeDir
-    )
+    options.writeOut(`\n\n  ✓ ${planned.pack.displayName} verified and ready ($0.00).\n`)
+    if (planned.pack.engineBinary === "psionic-decision-serve") {
+      options.writeOut(
+        "    Psionic Code will auto-start psionic-decision-serve on 127.0.0.1:8094 (/v1/systemone).\n\n"
+      )
+    } else {
+      options.writeOut(
+        "    Verified weights contribute to the PirateFace + NostrFace mesh while active.\n\n"
+      )
+      const modelId = planned.pack.id === "pq4a" ? "local/pq4a" : "local/psionic-inkling-2-mini"
+      saveStoredPreferences(
+        {
+          mode: "auto",
+          model: modelId,
+          onboardingCompleted: true,
+          swarmSeeding: true
+        },
+        options.homeDir
+      )
+    }
     return true
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err)
@@ -416,16 +432,31 @@ export async function runFirstRunOnboarding(
 
     if (rec.tier === "pq4a-ready") {
       writeOut("  Set up your default model:\n\n")
-      writeOut(`    [1] Download PQ4A locally (Recommended · $0.00)\n`)
-      writeOut(`        ${formatPackSummary(rec.primary)}\n`)
-      writeOut("        PirateFace + NostrFace P2P swarm with Hugging Face resume\n\n")
-      if (rec.alternatives.length > 0) {
-        writeOut("    [2] Choose another local model\n")
+      if (rec.decisionPack) {
+        writeOut(`    [1] Download PQ4A + Nemotron 3.5 Decision 8B locally (Recommended · $0.00)\n`)
+        writeOut(`        ${formatPackSummary(rec.primary)}\n`)
         writeOut(
-          `        ${rec.alternatives.map((a) => `${a.pack.shortName} ${a.baseVariant.quantization} (${formatGiB(a.totalBytes)})`).join(" · ")}\n\n`
+          `        + Decision 8B ${rec.decisionPack.baseVariant.quantization} (${formatGiB(rec.decisionPack.totalBytes)}) — local SystemOne tool-safety & audit gate\n`
         )
+        writeOut("        PirateFace + NostrFace P2P swarm with Hugging Face resume\n\n")
+      } else {
+        writeOut(`    [1] Download PQ4A locally (Recommended · $0.00)\n`)
+        writeOut(`        ${formatPackSummary(rec.primary)}\n`)
+        writeOut("        PirateFace + NostrFace P2P swarm with Hugging Face resume\n\n")
       }
-      const skipNum = rec.alternatives.length > 0 ? "3" : "2"
+      const hasOption2 = rec.alternatives.length > 0 || rec.decisionPack !== undefined
+      if (hasOption2) {
+        writeOut("    [2] Choose another local model\n")
+        const altParts: Array<string> = []
+        if (rec.decisionPack) {
+          altParts.push(`PQ4A only (${formatGiB(rec.primary.totalBytes)})`)
+        }
+        for (const a of rec.alternatives) {
+          altParts.push(`${a.pack.shortName} ${a.baseVariant.quantization} (${formatGiB(a.totalBytes)})`)
+        }
+        writeOut(`        ${altParts.join(" · ")}\n\n`)
+      }
+      const skipNum = hasOption2 ? "3" : "2"
       writeOut(`    [${skipNum}] Skip local download — use OpenAgents Cloud\n`)
       writeOut("        Hosted PQ4A, Gemini 4 Neon, and Gemini 4 Carbon\n\n")
 
@@ -439,7 +470,9 @@ export async function runFirstRunOnboarding(
       }
 
       let chosen: PlannedLocalModelPack = rec.primary
-      if (raw === "2" && rec.alternatives.length > 0) {
+      let includeDecision = rec.decisionPack !== undefined
+      if (raw === "2" && hasOption2) {
+        includeDecision = false
         writeOut("\n  Available local models for this machine:\n")
         const allOptions = [rec.primary, ...rec.alternatives]
         for (let i = 0; i < allOptions.length; i += 1) {
@@ -462,6 +495,23 @@ export async function runFirstRunOnboarding(
         ensureBinariesFn
       })
       if (!ok) return { action: "cancelled" }
+
+      if (includeDecision && rec.decisionPack) {
+        const decisionOk = await installPlannedPack(rec.decisionPack, {
+          homeDir,
+          env,
+          writeOut,
+          writeErr,
+          downloadPackFn,
+          ensureBinariesFn
+        })
+        if (!decisionOk) {
+          writeOut(
+            "  Continuing with PQ4A ready — run `psionic-code models install decision-8b` anytime to finish Decision 8B.\n\n"
+          )
+        }
+      }
+
       return {
         action: "local-ready",
         mode: "auto",
@@ -521,10 +571,11 @@ export async function runModelsCli(options: {
 
   if (action === "list") {
     const installed = discoverInstalledLocalPsionicModels(homeDir, env)
+    const installedDecision = discoverInstalledLocalDecisionServer(homeDir, env)
     const hw = await probeHardware({ homeDir, env })
     writeOut(`${PSIONIC_CODE_NAME} Local Models (${formatHardwareLine(hw)})\n\n`)
     writeOut("Installed:\n")
-    if (installed.length === 0) {
+    if (installed.length === 0 && !installedDecision) {
       writeOut("  (none) — run `psionic-code setup` or `psionic-code models install pq4a`\n")
     } else {
       for (const m of installed) {
@@ -536,6 +587,11 @@ export async function runModelsCli(options: {
           .filter(Boolean)
           .join(", ")
         writeOut(`  • ${m.id} — ${m.label}${extras ? ` [${extras}]` : ""}\n`)
+      }
+      if (installedDecision) {
+        writeOut(
+          `  • ${installedDecision.id} — ${installedDecision.label} [SystemOne :${installedDecision.port}]\n`
+        )
       }
     }
     writeOut("\nAvailable Packs (PirateFace + NostrFace BEP 52 swarm):\n")

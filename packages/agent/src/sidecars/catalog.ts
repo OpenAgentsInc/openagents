@@ -317,7 +317,7 @@ export function selectDefaultVariant(
 }
 
 
-export type PsionicModelFamily = "inkling-2-mini" | "qwen4-35b-a3b";
+export type PsionicModelFamily = "inkling-2-mini" | "qwen4-35b-a3b" | "nemotron-3.5-decision-8b";
 
 export interface PsionicModelShard {
   readonly fileName: string;
@@ -393,6 +393,7 @@ export interface PsionicCompanionFile {
 }
 
 export const QWEN4_MODEL_DIR_NAME = "qwen4-35b-a3b";
+export const NEMOTRON_DECISION_MODEL_DIR_NAME = "nemotron-3.5-decision-8b";
 
 export const QWEN4_35B_A3B_Q4KM_SHARDS: readonly PsionicModelShard[] = [
   {
@@ -638,9 +639,69 @@ export const QWEN4_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   QWEN4_35B_A3B_CUSTOM,
 ];
 
+const NEMOTRON_DECISION_BF16_REV = "23d5cfcfa6df559b92b1d4be81c7d980055f829e";
+const NEMOTRON_DECISION_BF16_BASE_URL =
+  `https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16/resolve/${NEMOTRON_DECISION_BF16_REV}`;
+
+export const NEMOTRON_3_5_DECISION_8B_BF16_SHARDS: readonly PsionicModelShard[] = [
+  {
+    fileName: "model-00001-of-00004.safetensors",
+    downloadURL: `${NEMOTRON_DECISION_BF16_BASE_URL}/model-00001-of-00004.safetensors`,
+    expectedBytes: 4_999_723_728,
+    sha256: "ac1ec6b8189f867d27614747c03dbcc537b47fe6b0c0d7377e0e37b0e96d1cb7",
+  },
+  {
+    fileName: "model-00002-of-00004.safetensors",
+    downloadURL: `${NEMOTRON_DECISION_BF16_BASE_URL}/model-00002-of-00004.safetensors`,
+    expectedBytes: 4_999_819_336,
+    sha256: "165a2e1be3da6ce8e32feb0e30506bbb605f59eabb3d003e1910d5d94ac9137b",
+  },
+  {
+    fileName: "model-00003-of-00004.safetensors",
+    downloadURL: `${NEMOTRON_DECISION_BF16_BASE_URL}/model-00003-of-00004.safetensors`,
+    expectedBytes: 4_915_916_168,
+    sha256: "d79962cd5fb59efe2e18ff2b024877c270950877785af9edf55463a6506b9248",
+  },
+  {
+    fileName: "model-00004-of-00004.safetensors",
+    downloadURL: `${NEMOTRON_DECISION_BF16_BASE_URL}/model-00004-of-00004.safetensors`,
+    expectedBytes: 2_063_684_560,
+    sha256: "48624310c2c413eff054fda2bd1cdb0dc27ce65b820d31c1c554879332499c55",
+  },
+];
+
+export const NEMOTRON_3_5_DECISION_8B_BF16_VARIANT: PsionicModelVariant = {
+  id: "nemotron-3.5-decision-8b-bf16",
+  name: "NVIDIA Nemotron 3.5 Decision 8B (BF16)",
+  shortLabel: "Decision 8B BF16",
+  architecture: "Ministral 3 8.49B dense Transformer, bidirectional / packed decision attention",
+  quantization: "BF16",
+  fileName: "model-00001-of-00004.safetensors",
+  downloadURL: NEMOTRON_3_5_DECISION_8B_BF16_SHARDS[0]!.downloadURL,
+  expectedBytes: 16_979_143_792,
+  sha256: NEMOTRON_3_5_DECISION_8B_BF16_SHARDS[0]!.sha256,
+  diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
+  minRamGB: 32,
+  minVramGB: 24,
+  sourceURL: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+  isCustom: false,
+  baseVariantId: null,
+  requiresHFToken: false,
+  httpRangeEnd: null,
+  overlayKind: null,
+  modelFamily: "nemotron-3.5-decision-8b",
+  installDirName: NEMOTRON_DECISION_MODEL_DIR_NAME,
+  shards: NEMOTRON_3_5_DECISION_8B_BF16_SHARDS,
+};
+
+export const NEMOTRON_DECISION_MODEL_CATALOG: readonly PsionicModelVariant[] = [
+  NEMOTRON_3_5_DECISION_8B_BF16_VARIANT,
+];
+
 export const PSIONIC_MODEL_CATALOG: readonly PsionicModelVariant[] = [
   ...INKLING_MODEL_CATALOG,
   ...QWEN4_MODEL_CATALOG,
+  ...NEMOTRON_DECISION_MODEL_CATALOG,
 ];
 
 export const DSPARK_MTP_COMPANION: PsionicCompanionFile = AGENT_DSPARK_MTP_COMPANION;
@@ -775,9 +836,49 @@ export const QWEN4_COMPANIONS: readonly PsionicCompanionFile[] = [
   QWEN4_MMPROJ_BF16_COMPANION,
 ];
 
+export const NEMOTRON_DECISION_CONFIG_COMPANION: PsionicCompanionFile = {
+  id: "nemotron-decision-config",
+  name: "Nemotron 3.5 Decision 8B Config",
+  baseVariantId: NEMOTRON_3_5_DECISION_8B_BF16_VARIANT.id,
+  fileName: "config.json",
+  downloadURL: `${NEMOTRON_DECISION_BF16_BASE_URL}/config.json`,
+  sourceURL: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+  bytes: 1_210,
+  expectedBytes: 1_210,
+  sha256: "5a1132b6eaa1476b613a368d2a5e2f90c0026c287b5234d119434ecc36c8404c",
+  diskHeadroomBytes: 1_048_576,
+  description: "Nemotron-3.5-Decision-8B architecture configuration (1.2 KB).",
+  optional: true,
+  modelFamily: "nemotron-3.5-decision-8b",
+  installDirName: NEMOTRON_DECISION_MODEL_DIR_NAME,
+};
+
+export const NEMOTRON_DECISION_TOKENIZER_COMPANION: PsionicCompanionFile = {
+  id: "nemotron-decision-tokenizer",
+  name: "Nemotron 3.5 Decision 8B Tekken Tokenizer",
+  baseVariantId: NEMOTRON_3_5_DECISION_8B_BF16_VARIANT.id,
+  fileName: "tokenizer.json",
+  downloadURL: `${NEMOTRON_DECISION_BF16_BASE_URL}/tokenizer.json`,
+  sourceURL: "https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Decision-8B-BF16",
+  bytes: 17_077_484,
+  expectedBytes: 17_077_484,
+  sha256: "623c34567aebb18582765289fbe23d901c62704d6518d71866e0e58db892b5b7",
+  diskHeadroomBytes: 32 * 1024 * 1024,
+  description: "Tekken ByteLevel BPE tokenizer with 256 single-token decision labels (16.3 MB).",
+  optional: true,
+  modelFamily: "nemotron-3.5-decision-8b",
+  installDirName: NEMOTRON_DECISION_MODEL_DIR_NAME,
+};
+
+export const NEMOTRON_DECISION_COMPANIONS: readonly PsionicCompanionFile[] = [
+  NEMOTRON_DECISION_CONFIG_COMPANION,
+  NEMOTRON_DECISION_TOKENIZER_COMPANION,
+];
+
 export const PSIONIC_COMPANION_CATALOG: readonly PsionicCompanionFile[] = [
   DSPARK_MTP_COMPANION,
   ...QWEN4_COMPANIONS,
+  ...NEMOTRON_DECISION_COMPANIONS,
 ];
 
 export function resolveVariantModelFamily(
@@ -785,7 +886,9 @@ export function resolveVariantModelFamily(
 ): PsionicModelFamily {
   if (!variant) return "inkling-2-mini";
   if (variant.modelFamily) return variant.modelFamily;
-  return variant.id.startsWith("qwen4-") ? "qwen4-35b-a3b" : "inkling-2-mini";
+  if (variant.id.startsWith("qwen4-")) return "qwen4-35b-a3b";
+  if (variant.id.startsWith("nemotron-")) return "nemotron-3.5-decision-8b";
+  return "inkling-2-mini";
 }
 
 export function getVariantById(

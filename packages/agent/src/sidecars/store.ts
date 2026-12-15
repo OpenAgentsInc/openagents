@@ -607,7 +607,10 @@ export class PsionicModelStore extends EffectPubSubEmitter {
         });
       }
       const firstShardPath = this.shardWeightsPath(variant, variant.shards[0]!);
-      const ggufMeta = await inspectManifestGgufMetaOnDisk(firstShardPath);
+      const ggufMeta =
+        expectedArchitectureForVariant(variant) === "nemotron_decision"
+          ? undefined
+          : await inspectManifestGgufMetaOnDisk(firstShardPath);
       const primaryMtime = manifestShards[0]?.mtime ?? verifiedAt;
       const primarySha = (manifestShards[0]?.sha256 ?? sha256).toLowerCase();
       const manifest: PsionicManifest = {
@@ -1112,14 +1115,17 @@ export class PsionicModelStore extends EffectPubSubEmitter {
     const pPath = this.partPath(variant);
     const wPath = this.weightsPath(variant);
 
+    const variantArch = expectedArchitectureForVariant(variant);
     const gateTarget =
       variant.overlayKind === "maple"
         ? "maple"
         : variant.overlayKind === "lora"
           ? "lora"
-          : expectedArchitectureForVariant(variant) === "qwen4exp"
-            ? "qwen4"
-            : "inkling2";
+          : variantArch === "nemotron_decision"
+            ? "safetensors"
+            : variantArch === "qwen4exp"
+              ? "qwen4"
+              : "inkling2";
 
     await this.downloadUrlToPartFile({
       id: variant.id,
@@ -1229,7 +1235,11 @@ export class PsionicModelStore extends EffectPubSubEmitter {
           expectedBytes: shard.expectedBytes,
           sha256: shard.sha256,
           swarm: shard.swarm,
-          gateTarget: completedOffsetBytes === 0 ? "qwen4" : "raw",
+          gateTarget: shard.fileName.toLowerCase().endsWith(".safetensors")
+            ? "safetensors"
+            : completedOffsetBytes === 0
+              ? "qwen4"
+              : "raw",
           diskHeadroomBytes: 0,
           requiresHFToken: variant.requiresHFToken,
           httpRangeEnd: null,

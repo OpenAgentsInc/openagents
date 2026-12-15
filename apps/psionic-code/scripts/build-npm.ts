@@ -49,7 +49,13 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     exeExt: "",
     opentuiPkg: "@opentui/core-darwin-arm64",
     opentuiLibFile: "libopentui.dylib",
-    nativeFiles: ["psionic-qwen4-serve", "qwen4-kernels.metal", "openagents-swarm"],
+    nativeFiles: [
+      "psionic-qwen4-serve",
+      "qwen4-kernels.metal",
+      "openagents-swarm",
+      "psionic-decision-serve",
+      "decision-metal.metal"
+    ],
     optionalNativeFiles: ["psionic-inkling-serve", "inkling-kernels.metal"]
   },
   {
@@ -71,7 +77,12 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     exeExt: "",
     opentuiPkg: "@opentui/core-linux-x64",
     opentuiLibFile: "libopentui.so",
-    nativeFiles: ["openagents-swarm", "psionic-qwen4-serve", "qwen4-kernels-cuda.ptxb"],
+    nativeFiles: [
+      "openagents-swarm",
+      "psionic-qwen4-serve",
+      "qwen4-kernels-cuda.ptxb",
+      "psionic-decision-serve"
+    ],
     optionalNativeFiles: ["psionic-inkling-serve", "inkling-kernels-cuda.ptxb"]
   },
   {
@@ -82,7 +93,7 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     exeExt: "",
     opentuiPkg: "@opentui/core-linux-arm64",
     opentuiLibFile: "libopentui.so",
-    nativeFiles: ["openagents-swarm"],
+    nativeFiles: ["openagents-swarm", "psionic-decision-serve"],
     optionalNativeFiles: [
       "psionic-qwen4-serve",
       "qwen4-kernels-cuda.ptxb",

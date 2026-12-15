@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest"
 import type { PsionicHardwareSelectionReport } from "@openagentsinc/agent/sidecars/catalog.ts"
 import {
   buildLocalPsionicLaunchPlans,
+  computeLoraPoolVramMb,
+  discoverInstalledLocalDecisionServer,
   ensureLocalPsionicServer,
   formatProcessFailureLog,
   stopManagedPsionicServers,
@@ -65,12 +67,12 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
     }
   })
 
-  it("prompts capable users to download PQ4A + DFlash2 locally first and saves preferences", async () => {
+  it("prompts capable users to download PQ4A + DFlash2 + Nemotron 3.5 Decision 8B locally first and saves preferences", async () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-onboard-pq4a-"))
     try {
       let out = ""
-      let downloadedPackId = ""
-      let downloadedCompanionIds: readonly string[] = []
+      const downloadedPackIds: Array<string> = []
+      const downloadedCompanionIds: Array<string> = []
       const outcome = await runFirstRunOnboarding({
         homeDir: tmp,
         env: {},
@@ -84,22 +86,24 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
         },
         ensureBinariesFn: async () => ({ installed: true, binDir: path.join(tmp, ".openagents", "bin") }),
         downloadPackFn: async (planned, opts) => {
-          downloadedPackId = planned.pack.id
-          downloadedCompanionIds = planned.companions.map((c) => c.id)
+          downloadedPackIds.push(planned.pack.id)
+          downloadedCompanionIds.push(...planned.companions.map((c) => c.id))
           opts?.onProgress?.({
             stage: "done",
-            itemLabel: "PQ4A verified and ready",
-            itemIndex: 4,
-            itemTotal: 4
+            itemLabel: `${planned.pack.shortName} verified and ready`,
+            itemIndex: 1,
+            itemTotal: 1
           })
         }
       })
 
       expect(outcome).toEqual({ action: "local-ready", mode: "auto", model: "local/pq4a" })
-      expect(downloadedPackId).toBe("pq4a")
+      expect(downloadedPackIds).toEqual(["pq4a", "nemotron-decision-8b"])
       expect(downloadedCompanionIds).toContain("qwen4-pq4a-v24-lora")
       expect(downloadedCompanionIds).toContain("qwen4-dflash2-b8")
-      expect(out).toContain("Download PQ4A locally (Recommended")
+      expect(downloadedCompanionIds).toContain("nemotron-decision-config")
+      expect(downloadedCompanionIds).toContain("nemotron-decision-tokenizer")
+      expect(out).toContain("Download PQ4A + Nemotron 3.5 Decision 8B locally (Recommended")
       expect(out).toContain("PirateFace + NostrFace")
 
       const prefs = readStoredPreferences(tmp)
@@ -252,6 +256,44 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
       expect(progress.some((m) => m.includes("compat mode"))).toBe(true)
     } finally {
       stopManagedPsionicServers()
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+
+  it("sizes QWEN4_LORA_VRAM_MB >= 128 MiB for PQ4A LoRA and validates complete Decision-8B downloads", () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-lora-decision-"))
+    try {
+      const loraPath = path.join(tmp, "adapter_model.safetensors")
+      // Sparse 90,439,680-byte file matching the exact PQ4A v24_L11_24 LoRA size
+      const fd = fs.openSync(loraPath, "w")
+      fs.ftruncateSync(fd, 90_439_680)
+      fs.closeSync(fd)
+
+      expect(computeLoraPoolVramMb(loraPath, {})).toBe("128")
+      expect(computeLoraPoolVramMb(loraPath, { QWEN4_LORA_VRAM_MB: "64" })).toBe("128")
+      expect(computeLoraPoolVramMb(loraPath, { QWEN4_LORA_VRAM_MB: "256" })).toBe("256")
+      expect(computeLoraPoolVramMb(undefined, {})).toBeUndefined()
+
+      // Decision-8B discovery must reject half-downloaded directories (config.json only)
+      const binDir = path.join(tmp, ".openagents", "bin")
+      const modelDir = path.join(tmp, ".openagents", "models", "nemotron-3.5-decision-8b")
+      fs.mkdirSync(binDir, { recursive: true })
+      fs.mkdirSync(modelDir, { recursive: true })
+      fs.writeFileSync(path.join(binDir, "psionic-decision-serve"), "#!/bin/sh\n", { mode: 0o755 })
+      fs.writeFileSync(path.join(modelDir, "config.json"), "{}")
+      expect(discoverInstalledLocalDecisionServer(tmp, {})).toBeUndefined()
+
+      fs.writeFileSync(path.join(modelDir, "tokenizer.json"), "{}")
+      fs.writeFileSync(path.join(modelDir, "model-00001-of-00004.safetensors"), "x")
+      expect(discoverInstalledLocalDecisionServer(tmp, {})).toBeUndefined()
+
+      for (const n of ["00002", "00003", "00004"]) {
+        fs.writeFileSync(path.join(modelDir, `model-${n}-of-00004.safetensors`), "x")
+      }
+      const found = discoverInstalledLocalDecisionServer(tmp, {})
+      expect(found?.id).toBe("local/nemotron-3.5-decision-8b")
+      expect(found?.modelDir).toBe(modelDir)
+    } finally {
       fs.rmSync(tmp, { recursive: true, force: true })
     }
   })
