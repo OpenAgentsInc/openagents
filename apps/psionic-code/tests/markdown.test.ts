@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 import {
   DARKLIT_PSIONIC_THEME,
   createPsionicTableOptions,
+  isClosedCodeFence,
   normalizeCodeLanguage
 } from "../src/index.ts"
 
@@ -19,7 +20,18 @@ describe("Psionic Code Markdown helpers", () => {
     expect(normalizeCodeLanguage(undefined)).toBeUndefined()
   })
 
-  it("configures rounded Darklit v2 grid tables with balanced word wrapping", () => {
+  it("detects unclosed vs closed code fences so streaming code blocks update in-place without flicker", () => {
+    expect(isClosedCodeFence("```markdown")).toBe(false)
+    expect(isClosedCodeFence("```markdown\n| Name | Role |\n| --- | --- |\n")).toBe(false)
+    expect(isClosedCodeFence("```markdown\n| Name | Role |\n```")).toBe(true)
+    expect(isClosedCodeFence("```markdown\n| Name | Role |\n```\n")).toBe(true)
+    expect(isClosedCodeFence("~~~ts\nconst x = 1\n~~~")).toBe(true)
+    expect(isClosedCodeFence("~~~ts\nconst x = 1\n")).toBe(false)
+    expect(isClosedCodeFence("    indented()\n")).toBe(true)
+  })
+
+  it("configures rounded Darklit v2 grid tables with balanced word wrapping and pure black code ground", () => {
+    expect(DARKLIT_PSIONIC_THEME.surface.code).toBe("#000000")
     const opts = createPsionicTableOptions(DARKLIT_PSIONIC_THEME)
     expect(opts.style).toBe("grid")
     expect(opts.borders).toBe(true)

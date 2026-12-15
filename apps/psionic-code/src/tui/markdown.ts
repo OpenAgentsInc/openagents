@@ -75,6 +75,25 @@ export function normalizeCodeLanguage(lang?: string): string | undefined {
   return LANGUAGE_ALIASES.get(token) ?? token
 }
 
+export function isClosedCodeFence(raw: string): boolean {
+  const trimmed = raw.trimEnd()
+  const openMatch = /^ {0,3}(`{3,}|~{3,})/.exec(trimmed)
+  if (!openMatch) return true
+  const fence = openMatch[1]
+  if (!fence) return true
+  const fenceChar = fence[0]
+  const fenceLen = fence.length
+  const firstNewline = trimmed.indexOf("\n")
+  if (firstNewline === -1) return false
+  const lastNewline = trimmed.lastIndexOf("\n")
+  const lastLine = trimmed.slice(lastNewline + 1).trim()
+  if (lastLine.length < fenceLen) return false
+  for (let i = 0; i < lastLine.length; i += 1) {
+    if (lastLine[i] !== fenceChar) return false
+  }
+  return true
+}
+
 export function createPsionicTableOptions(theme: PsionicThemeTokens): MarkdownTableOptions {
   return {
     style: "grid",
@@ -146,6 +165,14 @@ export function createPsionicMarkdownNodeRenderer(
     }
 
     if (token.type === "code") {
+      // While a fenced code block is still streaming (closing fence not yet received),
+      // delegate to MarkdownRenderable's native `canUpdateInPlace: true` CodeRenderable so
+      // it updates incrementally in-place with zero destroy/remount flicker. Once closed,
+      // wrap it once in our rounded Darklit v2 code card on pure `#000000` ground.
+      if (typeof token.raw === "string" && !isClosedCodeFence(token.raw)) {
+        return undefined
+      }
+
       const rawCode = "text" in token && typeof token.text === "string" ? token.text : ""
       const rawLang = "lang" in token && typeof token.lang === "string" ? token.lang : undefined
       const filetype = normalizeCodeLanguage(rawLang)
@@ -153,7 +180,7 @@ export function createPsionicMarkdownNodeRenderer(
       const cardOptions: BoxOptions = {
         width: "100%",
         flexDirection: "column",
-        backgroundColor: theme.surface.code,
+        backgroundColor: theme.surface.ground,
         border: true,
         borderStyle: "rounded",
         borderColor: theme.border.subtle,
@@ -172,7 +199,7 @@ export function createPsionicMarkdownNodeRenderer(
         content: rawCode,
         syntaxStyle,
         fg: theme.syntax.code,
-        bg: theme.surface.code,
+        bg: theme.surface.ground,
         conceal: false,
         drawUnstyledText: true,
         wrapMode: "word",

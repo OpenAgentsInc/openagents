@@ -69,7 +69,7 @@ export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(Psion
   surface: {
     ground: "#000000",
     userMessage: "#1f1f24",
-    code: "#0e0e13",
+    code: "#000000",
     inlineCode: "#181820",
     input: "#000000"
   },
@@ -127,9 +127,9 @@ export function createPsionicSyntaxStyle(
       "markup.strong": { fg: theme.syntax.heading, bold: true },
       "markup.italic": { fg: theme.text.secondary, italic: true },
       "markup.strikethrough": { fg: theme.text.muted, dim: true },
-      "markup.raw": { fg: theme.syntax.code, bg: theme.surface.inlineCode },
+      "markup.raw": { fg: theme.syntax.code },
       "markup.raw.inline": { fg: theme.syntax.code, bg: theme.surface.inlineCode },
-      "markup.raw.block": { fg: theme.syntax.code, bg: theme.surface.code },
+      "markup.raw.block": { fg: theme.syntax.code },
       "markup.link": { fg: theme.syntax.link, underline: true },
       "markup.link.label": { fg: theme.syntax.link, underline: true },
       "markup.link.url": { fg: theme.text.muted },
