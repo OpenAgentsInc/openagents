@@ -176,8 +176,17 @@ describe("Psionic Code TUI layout & hierarchy", () => {
     const barPlain = renderPsionicConduitBar(50, 2, 20, false)
     expect(barPlain).toBe("⟨━━━━━━━━━━··········⟩")
 
-    const segs = renderPsionicInlineSegments(2, "Booting PQ4A…", " (1.2s)")
-    expect(segs.some((s) => s.text === "Ψ" && s.color === PSIONIC_BLUE_SPECTRUM.core)).toBe(true)
-    expect(segs.map((s) => s.text).join("")).toContain("Booting PQ4A… (1.2s)")
+    // Every inline spinner frame must be strictly 1 narrow column wide (zero horizontal jitter)
+    for (const f of PSIONIC_INLINE_WARP_FRAMES) {
+      expect(Array.from(f)).toHaveLength(1)
+      expect(f).not.toMatch(/[《》〈〉]/)
+    }
+
+    const segs = renderPsionicInlineSegments(4, "Booting PQ4A…", " (1.2s)")
+    expect(segs[0]?.text).toBe(PSIONIC_INLINE_WARP_FRAMES[4])
+    expect(segs[0]?.color).toBe(PSIONIC_BLUE_SPECTRUM.core)
+    expect(segs.map((s) => s.text).join("")).toBe(
+      `${PSIONIC_INLINE_WARP_FRAMES[4]} Booting PQ4A… (1.2s)`
+    )
   })
 })

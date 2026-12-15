@@ -95,17 +95,19 @@ export const PSIONIC_PYLON_FRAMES: readonly (readonly [string, string, string, s
 ] as const
 
 /**
- * 8-frame compact single-line warp-field spinner for inline status & composer rows.
+ * 8-frame compact single-cell spinner for inline status & composer rows.
+ * Strictly 1 terminal column wide on every frame (zero CJK/ambiguous wide glyphs)
+ * so the verb text never shifts horizontally and stays locked to the 2-column rail.
  */
 export const PSIONIC_INLINE_WARP_FRAMES: readonly string[] = [
-  "·‹◇Ψ◇›·",
-  "‹«◈Ψ◈»›",
-  "«═✦Ψ✦═»",
-  "═《✧Ψ✧》═",
-  "«═◈Ψ◈═»",
-  "‹«✦Ψ✦»›",
-  "·‹◈Ψ◈›·",
-  " ·◇Ψ◇· "
+  "·",
+  "✢",
+  "✳",
+  "✶",
+  "✻",
+  "✽",
+  "✻",
+  "✶"
 ] as const
 
 export interface PsionicStyledSegment {
@@ -286,25 +288,18 @@ export function renderPsionicInlineSegments(
   }
 
   const segments: PsionicStyledSegment[] = []
-  const glyphChars = Array.from(glyphFrame)
-  for (let i = 0; i < glyphChars.length; i += 1) {
-    const ch = glyphChars[i]!
-    const centerDist = Math.abs(i - (glyphChars.length - 1) / 2)
-    let color: string = PSIONIC_BLUE_SPECTRUM.sapphire
-    let bold = false
-    if (ch === "Ψ") {
-      color = PSIONIC_BLUE_SPECTRUM.core
-      bold = true
-    } else if (centerDist <= 1.2) {
-      color = frameIndex % 2 === 0 ? PSIONIC_BLUE_SPECTRUM.plasma : PSIONIC_BLUE_SPECTRUM.cyan
-      bold = true
-    } else if (centerDist <= 2.2) {
-      color = PSIONIC_BLUE_SPECTRUM.cyan
-    } else {
-      color = PSIONIC_BLUE_SPECTRUM.electric
-    }
-    segments.push({ text: ch, color, bold })
-  }
+  const pulsePalette: readonly string[] = [
+    PSIONIC_BLUE_SPECTRUM.sapphire,
+    PSIONIC_BLUE_SPECTRUM.electric,
+    PSIONIC_BLUE_SPECTRUM.cyan,
+    PSIONIC_BLUE_SPECTRUM.plasma,
+    PSIONIC_BLUE_SPECTRUM.core,
+    PSIONIC_BLUE_SPECTRUM.core,
+    PSIONIC_BLUE_SPECTRUM.plasma,
+    PSIONIC_BLUE_SPECTRUM.cyan
+  ]
+  const glyphColor = pulsePalette[idx] ?? PSIONIC_BLUE_SPECTRUM.cyan
+  segments.push({ text: glyphFrame, color: glyphColor, bold: idx >= 3 && idx <= 6 })
 
   segments.push({ text: " ", color: PSIONIC_BLUE_SPECTRUM.cyan })
 
