@@ -8,6 +8,9 @@ import { parseCliArgs } from "../src/cli.ts"
 import {
   AGENT_TOOL_NAME,
   ChatSession,
+  SUBAGENT_FADE_DURATION_MS,
+  SubagentFadeTracker,
+  blendHexOpacity,
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
   createDefaultWorkspaceTools,
@@ -925,5 +928,57 @@ describe("Psionic Code subagent delegation", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
+  })
+
+  it("fades completed subagents 10%/s over 10s, holds at 100% while selected/viewed, and restarts fade on blur", () => {
+    expect(SUBAGENT_FADE_DURATION_MS).toBe(10_000)
+    expect(blendHexOpacity("#ffffff", "#000000", 1)).toBe("#ffffff")
+    expect(blendHexOpacity("#ffffff", "#000000", 0.5)).toBe("#808080")
+    expect(blendHexOpacity("#ffffff", "#000000", 0)).toBe("#000000")
+
+    const tracker = new SubagentFadeTracker()
+    const t0 = 100_000
+    const records = [
+      { id: "sub-run", status: "running" as const, endTime: undefined },
+      { id: "sub-done", status: "completed" as const, endTime: t0 }
+    ]
+
+    // Immediately on completion: running=1.0, completed=1.0 (starts fading)
+    let state = tracker.evaluate(records, { viewingSubagentId: undefined, selectedIndex: undefined }, t0)
+    expect(state.opacities.get("sub-run")).toBe(1)
+    expect(state.opacities.get("sub-done")).toBe(1)
+    expect(state.expiredIds).toEqual([])
+    expect(state.hasFading).toBe(true)
+
+    // After 1s -> 90%, after 6s -> 40%
+    state = tracker.evaluate(records, { viewingSubagentId: undefined, selectedIndex: undefined }, t0 + 1_000)
+    expect(state.opacities.get("sub-done")).toBeCloseTo(0.9, 5)
+    state = tracker.evaluate(records, { viewingSubagentId: undefined, selectedIndex: undefined }, t0 + 6_000)
+    expect(state.opacities.get("sub-done")).toBeCloseTo(0.4, 5)
+    expect(state.expiredIds).toEqual([])
+
+    // User selects sub-done at t0+6s -> snaps back to 100% and never expires even past t0+20s
+    state = tracker.evaluate(records, { viewingSubagentId: "sub-done", selectedIndex: 2 }, t0 + 6_000)
+    expect(state.opacities.get("sub-done")).toBe(1)
+    expect(state.hasFading).toBe(false)
+    state = tracker.evaluate(records, { viewingSubagentId: "sub-done", selectedIndex: undefined }, t0 + 20_000)
+    expect(state.opacities.get("sub-done")).toBe(1)
+    expect(state.expiredIds).toEqual([])
+
+    // User clicks away at t0+20s -> restarts a fresh 10-second fade from 100%
+    state = tracker.evaluate(records, { viewingSubagentId: undefined, selectedIndex: 0 }, t0 + 20_000)
+    expect(state.opacities.get("sub-done")).toBe(1)
+    expect(state.hasFading).toBe(true)
+    expect(state.expiredIds).toEqual([])
+
+    // 5s later (t0+25s) -> 50% opacity
+    state = tracker.evaluate(records, { viewingSubagentId: undefined, selectedIndex: 0 }, t0 + 25_000)
+    expect(state.opacities.get("sub-done")).toBeCloseTo(0.5, 5)
+    expect(state.expiredIds).toEqual([])
+
+    // 10s after clicking away (t0+30s) -> 0% opacity and auto-dismisses
+    state = tracker.evaluate(records, { viewingSubagentId: undefined, selectedIndex: 0 }, t0 + 30_000)
+    expect(state.opacities.get("sub-done")).toBe(0)
+    expect(state.expiredIds).toEqual(["sub-done"])
   })
 })

@@ -125,7 +125,12 @@ import {
   PSIONIC_LOADER_INTERVAL_MS,
   renderPsionicInlineSegments
 } from "./psionicLoader.ts"
-import { renderSubagentChat, renderSubagentPanel } from "./subagentView.ts"
+import {
+  SUBAGENT_FADE_TICK_MS,
+  SubagentFadeTracker,
+  renderSubagentChat,
+  renderSubagentPanel
+} from "./subagentView.ts"
 import { createPsionicThinkingBlock, type ThinkingBlockHandle } from "./thinkingBlock.ts"
 import {
   createPsionicSyntaxStyle,
@@ -313,6 +318,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let viewingSubagentId: string | undefined
   let panelSelectedIndex: number | undefined
   let panelTickTimer: ReturnType<typeof setInterval> | undefined
+  let panelTickIntervalMs = 0
+  const subagentFadeTracker = new SubagentFadeTracker()
   let unsubscribeSubagents: (() => void) | undefined
   let appliedInitialResume = false
   let appliedInitialGoal = false
@@ -685,16 +692,24 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       viewingSubagent: viewingSubagentId !== undefined
     })
 
-  const syncPanelTickTimer = (): void => {
+  const syncPanelTickTimer = (hasFading: boolean = false): void => {
     const running = session?.getSubagentRegistry().hasRunning() ?? false
-    if (running && !panelTickTimer && !closing) {
+    const desiredIntervalMs = hasFading ? SUBAGENT_FADE_TICK_MS : running ? 1000 : 0
+    if (desiredIntervalMs > 0 && !closing) {
+      if (panelTickTimer && panelTickIntervalMs === desiredIntervalMs) return
+      if (panelTickTimer) {
+        clearInterval(panelTickTimer)
+        panelTickTimer = undefined
+      }
+      panelTickIntervalMs = desiredIntervalMs
       panelTickTimer = setInterval(() => {
         if (closing) return
         refreshAgentPanel()
-      }, 1000)
-    } else if (!running && panelTickTimer) {
+      }, desiredIntervalMs)
+    } else if (panelTickTimer) {
       clearInterval(panelTickTimer)
       panelTickTimer = undefined
+      panelTickIntervalMs = 0
     }
   }
 
@@ -753,7 +768,44 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const refreshAgentPanel = (): void => {
     if (closing) return
-    const records = getVisibleSubagents()
+    let records = getVisibleSubagents()
+    let fadeState = subagentFadeTracker.evaluate(records, {
+      viewingSubagentId,
+      selectedIndex: panelSelectedIndex
+    })
+
+    if (fadeState.expiredIds.length > 0) {
+      const selectedRecordId =
+        panelSelectedIndex !== undefined && panelSelectedIndex >= 1
+          ? records[panelSelectedIndex - 1]?.id
+          : undefined
+      const wasInPanel = panelSelectedIndex !== undefined
+      const registry = session?.getSubagentRegistry()
+      if (registry) {
+        for (const expiredId of fadeState.expiredIds) {
+          const rec = registry.get(expiredId)
+          if (rec && rec.status !== "running") {
+            rec.dismissed = true
+          }
+        }
+      }
+      records = getVisibleSubagents()
+      if (records.length === 0) {
+        panelSelectedIndex = undefined
+        if (wasInPanel) input.focus()
+      } else if (selectedRecordId !== undefined) {
+        const nextIdx = records.findIndex((r) => r.id === selectedRecordId)
+        panelSelectedIndex =
+          nextIdx >= 0
+            ? nextIdx + 1
+            : Math.min(panelSelectedIndex ?? 0, records.length)
+      }
+      fadeState = subagentFadeTracker.evaluate(records, {
+        viewingSubagentId,
+        selectedIndex: panelSelectedIndex
+      })
+    }
+
     if (records.length === 0) {
       panelSelectedIndex = undefined
       if (viewingSubagentId !== undefined) {
@@ -770,6 +822,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       records,
       selectedIndex: panelSelectedIndex,
       viewingSubagentId,
+      opacities: fadeState.opacities,
       maxWidth: terminalCols - 2,
       onSelectMain: () => {
         setViewedSubagent(undefined, { selectedIndex: 0 })
@@ -780,7 +833,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     })
     footerRightText.content = getFooterRightText()
-    syncPanelTickTimer()
+    syncPanelTickTimer(fadeState.hasFading)
     renderer.requestRender()
   }
 

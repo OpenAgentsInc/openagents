@@ -25,10 +25,133 @@ import { createPsionicMarkdownRenderable } from "./markdown.ts"
 import { createPsionicThinkingBlock } from "./thinkingBlock.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
+export const SUBAGENT_FADE_DURATION_MS = 10_000
+export const SUBAGENT_FADE_TICK_MS = 200
+
+function parseHexColor(hex: string): readonly [number, number, number] {
+  const clean = hex.startsWith("#") ? hex.slice(1) : hex
+  if (clean.length !== 6) return [255, 255, 255]
+  return [
+    Number.parseInt(clean.slice(0, 2), 16) || 0,
+    Number.parseInt(clean.slice(2, 4), 16) || 0,
+    Number.parseInt(clean.slice(4, 6), 16) || 0
+  ]
+}
+
+function toHexByte(n: number): string {
+  return Math.max(0, Math.min(255, Math.round(n)))
+    .toString(16)
+    .padStart(2, "0")
+}
+
+/**
+ * Blend a foreground hex color toward a background hex color by `opacity` (`0..1`)
+ * for truecolor terminal text opacity fade-outs.
+ */
+export function blendHexOpacity(fgHex: string, bgHex: string, opacity: number): string {
+  const alpha = Math.max(0, Math.min(1, opacity))
+  if (alpha >= 0.999) return fgHex
+  if (alpha <= 0.001) return bgHex
+  const [fr, fgC, fb] = parseHexColor(fgHex)
+  const [br, bgC, bb] = parseHexColor(bgHex)
+  return `#${toHexByte(br + (fr - br) * alpha)}${toHexByte(bgC + (fgC - bgC) * alpha)}${toHexByte(bb + (fb - bb) * alpha)}`
+}
+
+export interface SubagentFadeEvaluation {
+  readonly opacities: ReadonlyMap<string, number>
+  readonly expiredIds: ReadonlyArray<string>
+  readonly hasFading: boolean
+}
+
+/**
+ * Tracks per-subagent 10-second (10%/sec) completion fade-out timers:
+ * - Completed subagents begin fading immediately (`100% -> 0%` over 10s), then auto-dismiss.
+ * - While a subagent is selected (`selectedIndex`) or viewed (`viewingSubagentId`), its opacity
+ *   stays pinned at `100%` and it never dismisses.
+ * - Moving/clicking away restarts a fresh 10-second fade-out from `100%`.
+ */
+export class SubagentFadeTracker {
+  private readonly fadeStartedAt = new Map<string, number>()
+  private readonly engagedCompletedIds = new Set<string>()
+
+  reset(): void {
+    this.fadeStartedAt.clear()
+    this.engagedCompletedIds.clear()
+  }
+
+  evaluate(
+    records: ReadonlyArray<Pick<SubagentRecord, "id" | "status" | "endTime">>,
+    selection: {
+      readonly viewingSubagentId: string | undefined
+      readonly selectedIndex: number | undefined
+    },
+    now: number = Date.now()
+  ): SubagentFadeEvaluation {
+    const activeIds = new Set(records.map((r) => r.id))
+    for (const id of this.fadeStartedAt.keys()) {
+      if (!activeIds.has(id)) this.fadeStartedAt.delete(id)
+    }
+    for (const id of this.engagedCompletedIds) {
+      if (!activeIds.has(id)) this.engagedCompletedIds.delete(id)
+    }
+
+    const opacities = new Map<string, number>()
+    const expiredIds: Array<string> = []
+    let hasFading = false
+
+    for (let i = 0; i < records.length; i += 1) {
+      const record = records[i]!
+      const isRunning = record.status === "running"
+      const isSelected = selection.selectedIndex === i + 1
+      const isViewed = selection.viewingSubagentId === record.id
+      const isEngaged = isSelected || isViewed
+
+      if (isRunning) {
+        this.fadeStartedAt.delete(record.id)
+        this.engagedCompletedIds.delete(record.id)
+        opacities.set(record.id, 1)
+        continue
+      }
+
+      if (isEngaged) {
+        this.fadeStartedAt.delete(record.id)
+        this.engagedCompletedIds.add(record.id)
+        opacities.set(record.id, 1)
+        continue
+      }
+
+      let startAt = this.fadeStartedAt.get(record.id)
+      if (this.engagedCompletedIds.has(record.id)) {
+        // User just clicked/arrowed away from this completed subagent: restart fresh 10s fade.
+        this.engagedCompletedIds.delete(record.id)
+        startAt = now
+        this.fadeStartedAt.set(record.id, startAt)
+      } else if (startAt === undefined) {
+        startAt = record.endTime ?? now
+        this.fadeStartedAt.set(record.id, startAt)
+      }
+
+      const elapsedMs = Math.max(0, now - startAt)
+      if (elapsedMs >= SUBAGENT_FADE_DURATION_MS) {
+        this.fadeStartedAt.delete(record.id)
+        opacities.set(record.id, 0)
+        expiredIds.push(record.id)
+      } else {
+        const opacity = Math.max(0, Math.min(1, 1 - elapsedMs / SUBAGENT_FADE_DURATION_MS))
+        opacities.set(record.id, opacity)
+        hasFading = true
+      }
+    }
+
+    return { opacities, expiredIds, hasFading }
+  }
+}
+
 export interface RenderSubagentPanelOptions {
   readonly records: ReadonlyArray<SubagentRecord>
   readonly selectedIndex: number | undefined
   readonly viewingSubagentId: string | undefined
+  readonly opacities?: ReadonlyMap<string, number> | undefined
   readonly maxWidth: number
   readonly onSelectMain: () => void
   readonly onSelectSubagent: (id: string) => void
@@ -104,22 +227,25 @@ export function renderSubagentPanel(
       maxWidth: options.maxWidth
     })
 
-    const prefixColor = isSelected ? theme.text.accent : theme.text.muted
-    let bulletColor = theme.text.muted
+    const opacity = options.opacities?.get(record.id) ?? 1
+    const fade = (hex: string): string => blendHexOpacity(hex, theme.surface.ground, opacity)
+
+    const prefixColor = fade(isSelected ? theme.text.accent : theme.text.muted)
+    let rawBulletColor = theme.text.muted
     if (isViewed || isSelected) {
-      bulletColor = theme.text.primary
+      rawBulletColor = theme.text.primary
     } else if (isRunning) {
-      bulletColor = theme.text.accent
+      rawBulletColor = theme.text.accent
     }
-    const textColor = isSelected || isViewed ? theme.text.primary : theme.text.muted
-    const nameStyled =
-      isSelected || isViewed
-        ? bold(fg(theme.text.primary)(parts.namePart))
-        : bold(fg(theme.text.secondary)(parts.namePart))
+    const bulletColor = fade(rawBulletColor)
+    const textColor = fade(isSelected || isViewed ? theme.text.primary : theme.text.muted)
+    const nameColor = fade(isSelected || isViewed ? theme.text.primary : theme.text.secondary)
+    const nameStyled = bold(fg(nameColor)(parts.namePart))
     const descStyled = isViewed
       ? bold(fg(textColor)(parts.description))
       : fg(textColor)(parts.description)
-    const suffixColor = isRunning ? theme.text.accent : theme.text.muted
+    const suffixColor = fade(isRunning ? theme.text.accent : theme.text.muted)
+    const hintColor = fade(theme.text.muted)
 
     const row = new BoxRenderable(renderer, {
       width: "100%",
@@ -131,7 +257,7 @@ export function renderSubagentPanel(
     })
     row.add(
       new TextRenderable(renderer, {
-        content: t`${fg(prefixColor)(parts.prefix)}${fg(bulletColor)(`${parts.bullet} `)}${nameStyled}${descStyled}${fg(suffixColor)(parts.suffix)}${fg(theme.text.muted)(parts.hint)}`,
+        content: t`${fg(prefixColor)(parts.prefix)}${fg(bulletColor)(`${parts.bullet} `)}${nameStyled}${descStyled}${fg(suffixColor)(parts.suffix)}${fg(hintColor)(parts.hint)}`,
         width: "100%",
         height: 1,
         truncate: true
