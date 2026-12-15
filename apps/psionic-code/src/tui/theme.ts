@@ -17,6 +17,7 @@ export const PsionicThemeTokens = Schema.Struct({
     ground: Schema.NonEmptyString,
     userMessage: Schema.NonEmptyString,
     code: Schema.NonEmptyString,
+    inlineCode: Schema.NonEmptyString,
     input: Schema.NonEmptyString
   }),
   border: Schema.Struct({
@@ -45,7 +46,13 @@ export const PsionicThemeTokens = Schema.Struct({
     comment: Schema.NonEmptyString,
     heading: Schema.NonEmptyString,
     code: Schema.NonEmptyString,
-    link: Schema.NonEmptyString
+    link: Schema.NonEmptyString,
+    fn: Schema.NonEmptyString,
+    type: Schema.NonEmptyString,
+    number: Schema.NonEmptyString,
+    property: Schema.NonEmptyString,
+    operator: Schema.NonEmptyString,
+    punctuation: Schema.NonEmptyString
   })
 })
 export type PsionicThemeTokens = typeof PsionicThemeTokens.Type
@@ -62,7 +69,8 @@ export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(Psion
   surface: {
     ground: "#000000",
     userMessage: "#1f1f24",
-    code: "#0b0b0e",
+    code: "#0e0e13",
+    inlineCode: "#181820",
     input: "#000000"
   },
   border: {
@@ -91,7 +99,13 @@ export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(Psion
     comment: "#71717a",
     heading: "#ffffff",
     code: "#e2e8f0",
-    link: "#60a5fa"
+    link: "#60a5fa",
+    fn: "#c4b5fd",
+    type: "#67e8f9",
+    number: "#fcd34d",
+    property: "#cbd5e1",
+    operator: "#94a3b8",
+    punctuation: "#7a7a88"
   }
 })
 
@@ -102,21 +116,65 @@ export function createPsionicSyntaxStyle(
   return SyntaxStyle.fromStyles(
     {
       default: { fg: theme.text.primary },
+      // Markdown scopes
       "markup.heading": { fg: theme.syntax.heading, bold: true },
       "markup.heading.1": { fg: theme.syntax.heading, bold: true },
       "markup.heading.2": { fg: theme.syntax.heading, bold: true },
-      "markup.heading.3": { fg: theme.syntax.heading, bold: true },
-      "markup.strong": { fg: theme.text.primary, bold: true },
+      "markup.heading.3": { fg: theme.syntax.keyword, bold: true },
+      "markup.heading.4": { fg: theme.text.primary, bold: true },
+      "markup.heading.5": { fg: theme.text.secondary, bold: true },
+      "markup.heading.6": { fg: theme.text.secondary, bold: true },
+      "markup.strong": { fg: theme.syntax.heading, bold: true },
       "markup.italic": { fg: theme.text.secondary, italic: true },
-      "markup.raw": { fg: theme.syntax.code, bg: theme.surface.code },
+      "markup.strikethrough": { fg: theme.text.muted, dim: true },
+      "markup.raw": { fg: theme.syntax.code, bg: theme.surface.inlineCode },
+      "markup.raw.inline": { fg: theme.syntax.code, bg: theme.surface.inlineCode },
+      "markup.raw.block": { fg: theme.syntax.code, bg: theme.surface.code },
       "markup.link": { fg: theme.syntax.link, underline: true },
+      "markup.link.label": { fg: theme.syntax.link, underline: true },
       "markup.link.url": { fg: theme.text.muted },
+      "string.special.url": { fg: theme.syntax.link, underline: true },
       "markup.list": { fg: theme.text.accent },
+      "markup.list.checked": { fg: theme.feedback.success },
+      "markup.list.unchecked": { fg: theme.text.muted },
       "markup.quote": { fg: theme.text.secondary, italic: true },
+      conceal: { fg: theme.border.subtle },
+
+      // Tree-sitter code scopes
       keyword: { fg: theme.syntax.keyword, bold: true },
+      "keyword.function": { fg: theme.syntax.keyword, bold: true },
+      "keyword.return": { fg: theme.syntax.keyword, bold: true },
+      "keyword.operator": { fg: theme.syntax.keyword },
+      "keyword.import": { fg: theme.syntax.keyword },
+      "keyword.control": { fg: theme.syntax.keyword, bold: true },
       string: { fg: theme.syntax.string },
+      "string.escape": { fg: theme.syntax.number },
+      "string.special": { fg: theme.syntax.type },
       comment: { fg: theme.syntax.comment, italic: true },
-      conceal: { fg: theme.text.muted }
+      number: { fg: theme.syntax.number },
+      float: { fg: theme.syntax.number },
+      boolean: { fg: theme.syntax.number, bold: true },
+      constant: { fg: theme.syntax.number },
+      "constant.builtin": { fg: theme.syntax.number },
+      function: { fg: theme.syntax.fn },
+      "function.call": { fg: theme.syntax.fn },
+      "function.method": { fg: theme.syntax.fn },
+      "function.builtin": { fg: theme.syntax.fn },
+      type: { fg: theme.syntax.type },
+      "type.builtin": { fg: theme.syntax.type },
+      variable: { fg: theme.syntax.code },
+      "variable.parameter": { fg: theme.text.primary },
+      "variable.member": { fg: theme.syntax.property },
+      property: { fg: theme.syntax.property },
+      operator: { fg: theme.syntax.operator },
+      punctuation: { fg: theme.syntax.punctuation },
+      "punctuation.bracket": { fg: theme.syntax.punctuation },
+      "punctuation.delimiter": { fg: theme.syntax.punctuation },
+      tag: { fg: theme.syntax.keyword },
+      attribute: { fg: theme.syntax.type },
+      module: { fg: theme.syntax.type },
+      "diff.plus": { fg: theme.feedback.success },
+      "diff.minus": { fg: theme.feedback.error }
     },
     owner
   )

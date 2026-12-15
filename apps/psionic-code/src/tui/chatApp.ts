@@ -15,7 +15,6 @@
 import * as os from "node:os"
 import {
   BoxRenderable,
-  MarkdownRenderable,
   ScrollBoxRenderable,
   TextAttributes,
   TextRenderable,
@@ -26,6 +25,7 @@ import {
   t,
   type CliRenderer,
   type KeyEvent,
+  type MarkdownRenderable,
   type SyntaxStyle
 } from "@opentui/core"
 import * as Effect from "effect/Effect"
@@ -62,6 +62,7 @@ import {
   formatTurnMetrics,
   formatWelcomeSubtitle
 } from "./layout.ts"
+import { createPsionicMarkdownRenderable } from "./markdown.ts"
 import {
   DARKLIT_PSIONIC_THEME,
   createPsionicSyntaxStyle,
@@ -926,12 +927,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         flexGrow: 1,
         flexDirection: "column"
       })
-      liveMarkdown = new MarkdownRenderable(renderer, {
+      liveMarkdown = createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
         id: `psionic-reply-md-${turnId}-${stepIndex}`,
         content: "",
-        syntaxStyle,
-        fg: theme.text.primary,
-        width: "100%"
+        streaming: true
       })
       bodyCol.add(liveMarkdown)
       replyBox.add(bullet)
@@ -1042,8 +1041,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     const resetRoundBlocksForNextStep = (): void => {
       finalizeThinkingHeader()
-      if (liveMarkdown && accumulated.length > 0) {
-        liveMarkdown.content = accumulated
+      if (liveMarkdown) {
+        if (accumulated.length > 0) {
+          liveMarkdown.content = accumulated
+        }
+        liveMarkdown.streaming = false
       }
       thinkingHeader = undefined
       thinkingBody = undefined
@@ -1149,6 +1151,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   accumulated = text
                   const md = ensureReplyBlock()
                   md.content = accumulated.length > 0 ? accumulated : "(empty response)"
+                  md.streaming = false
                   if (metrics) {
                     metricsText.content = formatTurnMetrics(metrics)
                   }
@@ -1168,6 +1171,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         }
         const md = ensureReplyBlock()
         md.content = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
+        md.streaming = false
         stopSpinner("Interrupted.", theme.feedback.warning)
         updateChrome()
       } else {
