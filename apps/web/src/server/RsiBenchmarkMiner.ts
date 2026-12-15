@@ -302,6 +302,7 @@ export const mineFromGitHistoryEffect = (
 
       const diffRes = yield* runBoundedGit(repoDir, [
         "diff",
+        "--diff-filter=AM",
         parentSha,
         commitSha,
         "--",

@@ -164,6 +164,7 @@ export interface RsiLlmPrincipalEngineApi {
     readonly lessonsMarkdown: string
     readonly deadEndSignatures: ReadonlySet<string>
     readonly defaultTargetRelPath: string
+    readonly discoveredWorkspaceRelPaths?: ReadonlyArray<string> | undefined
     readonly workspaceDir?: string | null | undefined
     readonly fs?: FileSystem.FileSystem | undefined
     readonly pathSvc?: Path.Path | undefined
@@ -213,12 +214,35 @@ const OpenAiChatResponseSchema = Schema.Struct({
   )
 })
 
+const VALID_FAILURE_CODES: ReadonlyArray<RsiFailureCode> = [
+  "F1_PREMISE_DRIFT",
+  "F2_BLIND_MUTATION",
+  "F3_EXACT_CALC_CFG",
+  "F4_TOOL_GRAMMAR_TRUNC",
+  "F5_EPOCH_MEMORY_LOSS",
+  "F6_PREMATURE_FINISH",
+  "F7_DEAD_END_THRASH",
+  "F8_THINKING_TIMEOUT_BURN",
+  "F9_DOMAIN_TOOLCHAIN_GAP",
+  "F10_INFRA_ENV_FAULT"
+]
+
+const normalizeFailureCode = (raw: string): RsiFailureCode => {
+  const upper = raw.trim().toUpperCase()
+  const exact = VALID_FAILURE_CODES.find((c) => c === upper)
+  if (exact) return exact
+  const prefix = VALID_FAILURE_CODES.find(
+    (c) => upper.startsWith(`${c.split("_")[0]}_`) || upper === c.split("_")[0]
+  )
+  return prefix ?? "F3_EXACT_CALC_CFG"
+}
+
 const ExplorerAutopsyPayloadSchema = Schema.Struct({
-  failure_code: RsiFailureCode,
-  first_bad_seq: Schema.Number,
+  failure_code: Schema.String,
+  first_bad_seq: Schema.optional(Schema.Number),
   hypothesis_summary: Schema.String,
-  target_rel_paths: Schema.Array(Schema.String),
-  recommended_lever: RsiLeverKind
+  target_rel_paths: Schema.optional(Schema.Array(Schema.String)),
+  recommended_lever: Schema.optional(Schema.String)
 })
 
 const ProposerEditItemSchema = Schema.Struct({
@@ -233,7 +257,7 @@ const ProposerEditItemSchema = Schema.Struct({
 })
 
 const ProposerPayloadSchema = Schema.Struct({
-  hypothesis_summary: Schema.String,
+  hypothesis_summary: Schema.optional(Schema.String),
   signature_key: Schema.optional(Schema.String),
   efficiency_gain_bps: Schema.optional(Schema.Number),
   probe_paths: Schema.optional(Schema.Array(Schema.String)),
@@ -247,7 +271,8 @@ const JudgeRubricPayloadSchema = Schema.Struct({
 
 const RefineryReviewPayloadSchema = Schema.Struct({
   approved: Schema.Boolean,
-  rationale: Schema.String
+  rationale: Schema.optional(Schema.String),
+  summary: Schema.optional(Schema.String)
 })
 
 const GitHubPrResponseSchema = Schema.Struct({
@@ -278,8 +303,11 @@ const decodeGitHubPrResponseOption = Schema.decodeUnknownOption(
  * responses from both `PQ4A` and `DeepSeek V4.1 Flash 1214` decode reliably.
  */
 export const extractCleanJsonObjectText = (rawContent: string): string => {
-  const withoutThink = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim()
-  const fenced = /```(?:json)?\s*([\s\S]*?)```/i.exec(withoutThink)
+  const withoutClosedThink = rawContent.replace(/<think>[\s\S]*?<\/think>/gi, "").trim()
+  const withoutThink = withoutClosedThink.replace(/^<think>[\s\S]*$/i, "").trim()
+  const fenced = withoutThink.startsWith("```")
+    ? /^```(?:json)?\s*([\s\S]*?)```\s*$/i.exec(withoutThink)
+    : null
   const candidate = (fenced ? fenced[1]! : withoutThink).trim()
   const firstBrace = candidate.indexOf("{")
   const lastBrace = candidate.lastIndexOf("}")
@@ -475,11 +503,20 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
   )(function* (params) {
     const policy = resolveRsiConfidentialityModelPolicy(params.loopSpec.confidentialityTier)
     const explorerModel = policy.explorerModel
-    const sampleDev = params.devCases.slice(0, 8).map((c) => ({
-      caseId: c.caseId,
-      category: c.category,
-      prompt: c.prompt.slice(0, 360)
-    }))
+    const extractDevExpectedHint = (c: RsiSynthesizedCase): string | undefined => {
+      const vp = c.verifierPayload
+      const raw = vp["verifiedResolution"] ?? vp["expectedOutput"] ?? vp["expected"]
+      return typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+    }
+    const sampleDev = params.devCases.slice(0, 8).map((c) => {
+      const exp = extractDevExpectedHint(c)
+      return {
+        caseId: c.caseId,
+        category: c.category,
+        prompt: c.prompt.slice(0, 360),
+        ...(exp !== undefined ? { expectedOutput: exp.slice(0, 240) } : {})
+      }
+    })
     const deadEndSummary = params.deadEndRows.slice(0, 8).map((r) => ({
       signature: r["signature"],
       lever: r["lever"],
@@ -490,28 +527,33 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
     const systemPrompt = [
       "You are Principal P1 (Autopsist / Explorer) of OpenAgents RSI-as-a-Service.",
       "Inspect ONLY the Dev split cases, lessons.md, and falsified dead-ends.",
-      "Classify the dominant failure mode into F1_PREMISE_DRIFT..F10_INFRA_ENV_FAULT,",
+      `Classify the dominant failure mode into one of [${VALID_FAILURE_CODES.join(", ")}],`,
       "identify first_bad_seq (>= 1), recommend an allowed lever, and output strict JSON:",
-      '{"failure_code":"F1_PREMISE_DRIFT","first_bad_seq":1,"hypothesis_summary":"...","target_rel_paths":["..."],"recommended_lever":"L-A_prompt_context"}'
+      '{"failure_code":"F3_EXACT_CALC_CFG","first_bad_seq":1,"hypothesis_summary":"...","target_rel_paths":["..."],"recommended_lever":"L-C_repo_code_harness"}'
     ].join(" ")
 
-    const userPrompt = JSON.stringify({
-      loop_slug: params.loopSpec.slug,
-      goal: params.loopSpec.goalStatement,
-      target_kind: params.loopSpec.targetKind,
-      allowed_levers: params.loopSpec.allowedLevers,
-      candidate_workspace_files: params.workspaceCandidateRelPaths,
-      lessons_excerpt: params.lessonsMarkdown.slice(0, 1_800),
-      dead_ends: deadEndSummary,
-      dev_cases_sample: sampleDev
-    })
+    const userPrompt = [
+      `Loop: ${params.loopSpec.slug}`,
+      `Goal: ${params.loopSpec.goalStatement}`,
+      `Target kind: ${params.loopSpec.targetKind}`,
+      `Allowed levers: ${JSON.stringify(params.loopSpec.allowedLevers)}`,
+      `Candidate workspace files: ${JSON.stringify(params.workspaceCandidateRelPaths)}`,
+      params.lessonsMarkdown.trim().length > 0
+        ? `Lessons excerpt:\n${params.lessonsMarkdown.slice(0, 1_400)}`
+        : "",
+      deadEndSummary.length > 0 ? `Falsified dead-ends: ${JSON.stringify(deadEndSummary)}` : "",
+      `Dev split cases:\n${sampleDev.map((c) => `- [${c.caseId}] (${c.category}): ${c.prompt}${c.expectedOutput ? ` -> expected: ${c.expectedOutput}` : ""}`).join("\n")}`,
+      'Return JSON: {"failure_code":"F3_EXACT_CALC_CFG","first_bad_seq":1,"hypothesis_summary":"...","target_rel_paths":["..."],"recommended_lever":"L-C_repo_code_harness"}'
+    ]
+      .filter((s) => s.length > 0)
+      .join("\n\n")
 
     const completion = yield* transport({
       principal: "P1_explorer",
       model: explorerModel,
       systemPrompt,
       userPrompt,
-      maxTokens: 512
+      maxTokens: 1_024
     })
     const cleaned = extractCleanJsonObjectText(completion.content)
     const decoded = yield* decodeExplorerAutopsy(cleaned).pipe(
@@ -524,15 +566,20 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
           })
       )
     )
-    const recommendedLever = params.loopSpec.allowedLevers.includes(decoded.recommended_lever)
-      ? decoded.recommended_lever
-      : (params.loopSpec.allowedLevers[0] ?? "L-A_prompt_context")
+    const recommendedLever =
+      decoded.recommended_lever !== undefined &&
+      (params.loopSpec.allowedLevers as ReadonlyArray<string>).includes(decoded.recommended_lever)
+        ? (decoded.recommended_lever as RsiLeverKind)
+        : (params.loopSpec.allowedLevers[0] ?? "L-A_prompt_context")
 
     return {
-      failureCode: decoded.failure_code,
-      firstBadSeq: Math.max(1, Math.trunc(decoded.first_bad_seq)),
+      failureCode: normalizeFailureCode(decoded.failure_code),
+      firstBadSeq: Math.max(1, Math.trunc(decoded.first_bad_seq ?? 1)),
       hypothesisSummary: decoded.hypothesis_summary.trim(),
-      targetRelPaths: decoded.target_rel_paths,
+      targetRelPaths:
+        decoded.target_rel_paths && decoded.target_rel_paths.length > 0
+          ? decoded.target_rel_paths
+          : params.workspaceCandidateRelPaths.slice(0, 2),
       recommendedLever,
       explorerModel,
       usageStep: {
@@ -561,10 +608,17 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
         : policy.proposerFastModel
     const authorFamily = resolveRsiModelFamily(authorModel)
 
-    const candidatePaths =
-      params.autopsy.targetRelPaths && params.autopsy.targetRelPaths.length > 0
-        ? params.autopsy.targetRelPaths.slice(0, 3)
-        : [params.defaultTargetRelPath]
+    const candidatePaths = [
+      ...new Set(
+        [
+          ...(params.autopsy.targetRelPaths ?? []).slice(0, 3),
+          params.defaultTargetRelPath,
+          ...(params.discoveredWorkspaceRelPaths ?? []).slice(0, 4)
+        ]
+          .map((p) => p.trim().replace(/^\.\//, ""))
+          .filter((p) => p.length > 0)
+      )
+    ].slice(0, 5)
 
     const forbiddenGlobs = [
       ...params.loopSpec.benchmark.forbiddenPathGlobs,
@@ -618,33 +672,47 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
       "You are Principal P2 (Proposer / Builder) of OpenAgents RSI-as-a-Service.",
       "Propose a single-causal mutation grounded in P1's autopsy that avoids all dead_end_signatures",
       "and never touches forbidden_path_globs or sealed Confirm/Vault splits.",
-      "Output strict JSON:",
-      '{"hypothesis_summary":"...","signature_key":"...","efficiency_gain_bps":0,"edits":[{"rel_path":"...","content":"..."}]}'
+      "Output a JSON object with keys hypothesis_summary, signature_key, efficiency_gain_bps, and edits (non-empty array of { rel_path, content } containing the complete updated file text)."
     ].join(" ")
 
-    const userPrompt = JSON.stringify({
-      loop_slug: params.loopSpec.slug,
-      goal: params.loopSpec.goalStatement,
-      selected_lever: params.selectedLever,
-      failure_code: params.autopsy.failureCode,
-      autopsy_hypothesis: params.autopsy.hypothesisSummary ?? "",
-      forbidden_path_globs: params.loopSpec.benchmark.forbiddenPathGlobs,
-      dead_end_signatures: [...params.deadEndSignatures].slice(0, 16),
-      lessons_excerpt: params.lessonsMarkdown.slice(0, 1_600),
-      dev_cases_sample: params.devCases.slice(0, 6).map((c) => ({
-        caseId: c.caseId,
-        category: c.category,
-        prompt: c.prompt.slice(0, 300)
-      })),
-      current_files: currentFiles
-    })
+    const fileSections = Object.entries(currentFiles).map(
+      ([relPath, text]) => `Current file \`${relPath}\`:\n\`\`\`\n${text}\n\`\`\``
+    )
+    const devSamplesText = params.devCases
+      .slice(0, 6)
+      .map((c) => {
+        const vp = c.verifierPayload
+        const raw = vp["verifiedResolution"] ?? vp["expectedOutput"] ?? vp["expected"]
+        const exp = typeof raw === "string" && raw.trim().length > 0 ? raw.trim() : undefined
+        return `- [${c.caseId}] (${c.category}): ${c.prompt.slice(0, 300)}${exp ? ` -> expected: ${exp.slice(0, 180)}` : ""}`
+      })
+      .join("\n")
+
+    const userPrompt = [
+      `Loop: ${params.loopSpec.slug}`,
+      `Goal: ${params.loopSpec.goalStatement}`,
+      `Selected lever: ${params.selectedLever}`,
+      `Autopsy (${params.autopsy.failureCode}): ${params.autopsy.hypothesisSummary ?? "Fix failing Dev split cases."}`,
+      `Forbidden path globs (DO NOT TOUCH): ${JSON.stringify(forbiddenGlobs)}`,
+      params.deadEndSignatures.size > 0
+        ? `Falsified dead-end signatures (AVOID): ${JSON.stringify([...params.deadEndSignatures].slice(0, 16))}`
+        : "",
+      params.lessonsMarkdown.trim().length > 0
+        ? `Lessons excerpt:\n${params.lessonsMarkdown.slice(0, 1_200)}`
+        : "",
+      devSamplesText.length > 0 ? `Dev split cases:\n${devSamplesText}` : "",
+      ...fileSections,
+      'Return JSON: {"hypothesis_summary":"...","signature_key":"...","efficiency_gain_bps":0,"edits":[{"rel_path":"...","content":"..."}]}'
+    ]
+      .filter((section) => section.length > 0)
+      .join("\n\n")
 
     const completion = yield* transport({
       principal: "P2_proposer",
       model: authorModel,
       systemPrompt,
       userPrompt,
-      maxTokens: 1_536
+      maxTokens: 4_096
     })
     const cleaned = extractCleanJsonObjectText(completion.content)
     const decoded = yield* decodeProposerPayload(cleaned).pipe(
@@ -653,7 +721,7 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
           new RsiLlmEngineError({
             code: "llm_invalid_json",
             status: 422,
-            message: `P2 Proposer (${authorModel}) returned malformed edit JSON: ${String(err)}`
+            message: `P2 Proposer (${authorModel}) returned malformed edit JSON: ${String(err)} [preview=${JSON.stringify(completion.content.slice(0, 180))}]`
           })
       )
     )
@@ -676,7 +744,8 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
           ))
         nextContent = prior.replace(ed.search_replace.find, ed.search_replace.replace)
       }
-      materializedEdits.push({ relPath: ed.rel_path, content: nextContent })
+      const cleanRelPath = ed.rel_path.trim().replace(/^\.\//, "")
+      materializedEdits.push({ relPath: cleanRelPath, content: nextContent })
     }
     if (materializedEdits.length === 0) {
       return yield* new RsiLlmEngineError({
@@ -692,14 +761,20 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
         ? "workspace_patch_recipe.v1"
         : "bounded_reflection.v1"
 
+    const hypothesisSummary = (
+      decoded.hypothesis_summary ??
+      params.autopsy.hypothesisSummary ??
+      `Single-causal ${params.selectedLever} edit on ${materializedEdits.map((e) => e.relPath).join(",")}`
+    ).trim()
+
     return {
       authorModel,
       authorFamily,
       lever: params.selectedLever,
-      hypothesisSummary: decoded.hypothesis_summary.trim(),
+      hypothesisSummary,
       signatureKey:
         decoded.signature_key?.trim() ||
-        `${params.selectedLever}:${authorModel}:${decoded.hypothesis_summary.trim()}`,
+        `${params.selectedLever}:${authorModel}:${hypothesisSummary}`,
       edits: materializedEdits,
       efficiencyGainBps: Math.max(0, Math.trunc(decoded.efficiency_gain_bps ?? 0)),
       optimizerId,
@@ -800,19 +875,18 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
         systemPrompt: [
           `You are Principal P4 (Release Refinery Hop-2 Independent Reviewer, model=${reviewerModel}).`,
           "Audit the candidate diff for benchmark hardcoding, forbidden path tampering, secret leaks, or regressions.",
-          'Output strict JSON: {"approved":true,"rationale":"..."}'
+          'Output a JSON object: {"approved":true,"rationale":"..."}'
         ].join(" "),
-        userPrompt: JSON.stringify({
-          loop_slug: input.loopSpec.slug,
-          claim_id: input.claimId,
-          lever: input.lever,
-          author_model: input.authorModel,
-          hypothesis_summary: input.hypothesisSummary,
-          touched_paths: input.touchedPaths,
-          forbidden_path_globs: input.forbiddenPathGlobs,
-          diff_summary: input.unifiedDiffSummary.slice(0, 8_000)
-        }),
-        maxTokens: 384
+        userPrompt: [
+          `Loop: ${input.loopSpec.slug} (claim ${input.claimId})`,
+          `Lever: ${input.lever} | Author model: ${input.authorModel}`,
+          `Hypothesis: ${input.hypothesisSummary}`,
+          `Touched paths: ${JSON.stringify(input.touchedPaths)}`,
+          `Forbidden path globs: ${JSON.stringify(input.forbiddenPathGlobs)}`,
+          `Unified diff:\n\`\`\`diff\n${input.unifiedDiffSummary.slice(0, 6_000)}\n\`\`\``,
+          'Return JSON: {"approved":true,"rationale":"..."}'
+        ].join("\n\n"),
+        maxTokens: 1_024
       })
 
       const decoded = yield* decodeRefineryReview(
@@ -923,7 +997,7 @@ export const makeRsiLlmPrincipalEngineFromTransport = (options: {
         reviewerModel,
         reviewerFamily,
         crossFamilyVerified: requiresCrossFamily ? reviewerFamily !== authorFamily : true,
-        rationale: decoded.rationale.trim(),
+        rationale: (decoded.rationale ?? decoded.summary ?? "Reviewed by Release Refinery.").trim(),
         gitBranch,
         gitCommitSha,
         pullRequestUrl,
@@ -1012,11 +1086,14 @@ export class RsiLlmPrincipalEngine extends Context.Service<
             }
             const headers: Record<string, string> = {
               "content-type": "application/json",
-              "x-oa-rsi-principal": req.principal
+              "x-oa-rsi-principal": req.principal,
+              "x-oa-priority": "P3_offline_eval_rsi"
             }
             if (endpoint.bearer) {
               headers["authorization"] = `Bearer ${endpoint.bearer}`
             }
+            const isGatewayEndpoint =
+              Option.isSome(cfg.gatewayUrl) && cfg.gatewayUrl.value.trim().length > 0
 
             const res = yield* http
               .request({
@@ -1025,10 +1102,9 @@ export class RsiLlmPrincipalEngine extends Context.Service<
                 headers,
                 jsonBody: {
                   model: endpoint.upstreamModel,
-                  temperature: 0.0,
-                  max_tokens: req.maxTokens ?? 1_024,
-                  priority: "P3_offline_eval_rsi",
-                  response_format: { type: "json_object" },
+                  temperature: 0.2,
+                  max_tokens: req.maxTokens ?? (req.principal === "P2_proposer" ? 4_096 : 1_536),
+                  ...(isGatewayEndpoint ? { priority: "P3_offline_eval_rsi" } : {}),
                   messages: [
                     { role: "system", content: req.systemPrompt },
                     { role: "user", content: req.userPrompt }

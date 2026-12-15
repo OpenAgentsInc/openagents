@@ -1,7 +1,7 @@
 # OpenAgents RSI — Recursive Self-Improvement as a Service
 
-- **Date:** 2026-12-09 (Audited & Updated 2026-12-14)
-- **Status:** Deterministic Spine, `#authority` Policy, CLI/MCP/SDK & 4-Primitive UI Shipped (`Phases R0–R9` & `Launch L1–L3`: `b68d420c0e`..`4dd52001f7`, `#14587`–`#14620`); Live `PQ4A` (`DQ4A`) + `DeepSeek V4.1 Flash 1214` Autonomous Principal, Scorer & Convex Wiring Audited in [`../audits/2026-12-14-rsi-as-a-service-audit.md`](../audits/2026-12-14-rsi-as-a-service-audit.md) (`W1–W8`)
+- **Date:** 2026-12-09 (Audited & Shipped `W1–W8` 2026-12-14)
+- **Status:** Deterministic Spine, `#authority` Policy, CLI/MCP/SDK, 4-Primitive UI, Real `T1–T6` Scorers (`W1` `#14715`), `oa-fleet-router` `P3_offline_eval_rsi` Admission & Token Billing (`W2` `#14716`), Live `RsiLlmPrincipalEngine` (`W3` `#14717`), Git/ATIF/Support Benchmark Miners (`W4` `#14718`), Confect `rsiLoops`/`rsiPromotions` Multi-Replica Sync (`W5` `#14719`), Durable `PQ4A`/`DQ4A` Surgical LoRA Factory (`W6` `#14720`), Rung 0.5 + Rung 2 Ablation + Isolated Judge Sandbox (`W7` `#14721`), and Unscripted Live `PQ4A` Confidential TEE Dogfood Run #4 Promotion (`W8` `#14722`, [`baselines/dogfood-run4-pq4a-deepseek1214-receipt.json`](baselines/dogfood-run4-pq4a-deepseek1214-receipt.json)) Shipped; Live `OA_TPU_DEEPSEEK_URL` Rerun Pending `cd-v5p8-ue5a-s` TPU Preemption Recovery (`#14722` / `#14723`)
 - **Scope:** `docs/rsi`, `docs/pro`, `packages/shared`, `packages/ui`, `packages/agent`, `apps/web/src/server`, `apps/web/confect`, `apps/desktop`, `apps/ios`, `apps/android`, `apps/cli`, `runtime/cloud`, `runtime/gbench`, `runtime/pay`, `evals/*`, `vendor/psionic`, `protocols/proto`
 - **Companion Specifications:**
   - [`MASTER_SPEC.md`](MASTER_SPEC.md) — **Unified Master Architecture & Implementation Specification (`Phases R0–R5`)**

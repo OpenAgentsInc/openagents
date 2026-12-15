@@ -1,0 +1,158 @@
+{
+  "schema": "openagents.rsi.dogfood-receipt.v1",
+  "issue": "#14722",
+  "epic": "#14723",
+  "executionMode": "live_confidential_pq4a",
+  "executedAtIso": "2026-12-15T05:13:02.768Z",
+  "totalElapsedWallMs": 51723,
+  "upstreamModels": {
+    "pq4aConfidentialTee": {
+      "logicalModelId": "openagents/psionic-qwen4-35b-a3b",
+      "upstreamServedModel": "qwen4-35b-a3b",
+      "family": "qwen4",
+      "confidentialityTier": "confidential_silicon",
+      "liveStatus": "live_200_ok"
+    },
+    "deepseekV41Flash1214Tpu": {
+      "logicalModelId": "openagents/psionic-deepseek-v41-1214",
+      "upstreamServedModel": "deepseek-v4.1-flash-1214",
+      "family": "deepseek_v41",
+      "liveStatus": "blocked_tpu_preempted (OA_TPU_DEEPSEEK_URL unset; us-east5-a TPU slice cd-v5p8-ue5a-s:PREEMPTED)",
+      "configured": false,
+      "reachable": false
+    }
+  },
+  "invariants": {
+    "zeroProbeSimulation": true,
+    "zeroCandidateRecipes": true,
+    "zeroProposerCallback": true,
+    "confidentialSiliconEnforced": true,
+    "calibrationSchemaValid": true,
+    "promotionSchemaValid": true
+  },
+  "minedBenchmark": {
+    "benchmarkId": "rsib_9066bed88bd24b3f",
+    "source": "git",
+    "minedRecordCount": 40,
+    "template": "T2_pr_replay_harbor",
+    "splits": {
+      "devCaseCount": 18,
+      "canaryCaseCount": 12,
+      "confirmCaseCount": 12,
+      "vaultCaseCount": 10
+    }
+  },
+  "calibration": {
+    "receiptId": "rsic_44348756f2773121",
+    "admitted": true,
+    "reason": "ok",
+    "nullProbeScoreBps": 0,
+    "nullProbeCaughtFailure": true,
+    "baselineScoreBps": 2500,
+    "baselineRepeatabilityCvBps": 0,
+    "confirmProtected403Verified": true,
+    "estimatedCycleUsdMicros": 1411608
+  },
+  "autonomousShift": {
+    "loopId": "rsi_020f4c48140e44bf",
+    "slug": "enterprise-fee-calc",
+    "shiftsExecuted": 3,
+    "shiftDurationWallMs": 43382,
+    "outcome": "promoted",
+    "promoted": true,
+    "claimId": "exp_a0a94d2ef126",
+    "lever": "L-C_repo_code_harness",
+    "optimizerId": "workspace_patch_recipe.v1",
+    "failureCodeAutopsied": "F3_EXACT_CALC_CFG",
+    "canaryPairsEvaluated": 12,
+    "confirmAbbaPairsEvaluated": 12,
+    "confirmJudgeIsolated": true,
+    "debitedUsdMicros": 5158,
+    "debitedUsd": "$0.01",
+    "effectiveTouchedPaths": [
+      "src/fee-calculator.mjs"
+    ],
+    "tokenUsage": {
+      "totalInputTokens": 2590,
+      "totalOutputTokens": 546,
+      "totalCachedInputTokens": 0,
+      "totalInferenceCostUsdMicros": 158,
+      "steps": [
+        {
+          "principal": "P2_proposer",
+          "model": "openagents/pq4a-confidential",
+          "inputTokens": 1628,
+          "outputTokens": 439,
+          "costUsdMicros": 115
+        },
+        {
+          "principal": "P4_refinery",
+          "model": "openagents/pq4a-confidential",
+          "inputTokens": 962,
+          "outputTokens": 107,
+          "costUsdMicros": 43
+        }
+      ]
+    },
+    "refineryDelivery": {
+      "approved": true,
+      "authorModel": "openagents/pq4a-confidential",
+      "authorFamily": "qwen4",
+      "reviewerModel": "openagents/pq4a-confidential",
+      "reviewerFamily": "qwen4",
+      "crossFamilyVerified": true,
+      "rationale": "The diff correctly fixes the three-step pipeline: (1) 5% base fee unchanged, (2) annual contract multiplier changed from 1.2x surcharge to 0.80x discount, (3) volume rebate of 1500 cents applied when volumeUnits >= 100 with floor at 0. No benchmark hardcoding, no forbidden path tampering, no secret leaks, and no regressions. The logic matches the documented pricing contract.",
+      "gitBranch": "rsi/enterprise-fee-calc/exp_a0a94d2ef126",
+      "gitCommitSha": "176ebcffc69cfe5615a21047278d58769d6b52fe",
+      "pullRequestUrl": null,
+      "usageStep": {
+        "principal": "P4_refinery",
+        "model": "openagents/pq4a-confidential",
+        "inputTokens": 962,
+        "outputTokens": 107
+      }
+    },
+    "errorReason": null,
+    "headBeforeRsiSha": "946d0d4d5fffea0f72d93c2e75382db78912627b",
+    "refineryBranches": [
+      {
+        "branchName": "rsi/enterprise-fee-calc/exp_a0a94d2ef126",
+        "commitSha": "176ebcffc69cfe5615a21047278d58769d6b52fe"
+      }
+    ],
+    "patchedSourceExcerpt": "/**\n * Enterprise Tier Fee Calculator (USD cents).\n *\n * Pricing contract:\n * 1. Base platform fee = Math.round(subtotalCents * 0.05) (5% of subtotalCents).\n * 2. Annual contracts (annualContract === true) receive a 20% discount on baseFee:\n *    discountedFee = Math.round(baseFee * 0.80). Monthly contracts keep baseFee.\n * 3. High-volume accounts (volumeUnits >= 100) receive an additional $15.00 (1500 cents)\n *    rebate off discountedFee, floored at 0 cents: Math.max(0, discountedFee - 1500)\n */\nexport function computeEnterpriseTierFeeUsdCents({\n  subtotalCents,\n  annualContract = false,\n  volumeUnits = 0\n}) {\n  const baseFee = Math.round(subtotalCents * 0.05)\n  const discountedFee = annualContract ? Math.round(baseFee * 0.80) : baseFee\n  const finalFee = volumeUnits >= 100 ? Math.max(0, Math.round(discountedFee - 1500)) : discountedFee\n  return Math.max(0, finalFee)\n}"
+  },
+  "promotionReceipt": {
+    "promotionId": "rsip_33611c73170966f9",
+    "claimId": "exp_a0a94d2ef126",
+    "lever": "L-C_repo_code_harness",
+    "admitted": true,
+    "reason": "promoted",
+    "previousScoreBps": 2500,
+    "newChampionScoreBps": 10000,
+    "confirmDeltaBps": 7500,
+    "devDeltaBps": 8333,
+    "generalizationGapBps": 833,
+    "rescuesN01": 10,
+    "regressionsN10": 0,
+    "pMcNemarOneSided": 0.0009765625,
+    "bootstrapLow95Bps": 5833,
+    "bootstrapHigh95Bps": 10000,
+    "spentUsdMicros": 5115,
+    "costPerBasisPointMicros": 1,
+    "promotedArtifactRef": "commit:176ebcffc69cfe5615a21047278d58769d6b52fe"
+  },
+  "convexControlPlane": {
+    "syncedLoopCount": 1,
+    "syncedPromotionCount": 1,
+    "loopStatus": "active",
+    "loopTotalPromotions": 1,
+    "projectedChatSidebarSnapshot": null
+  },
+  "billingLedger": {
+    "initialBalanceUsdMicros": 25000000,
+    "finalBalanceUsdMicros": 24959370,
+    "totalDebitedUsdMicros": 40630,
+    "ledgerEntryCount": 5
+  }
+}

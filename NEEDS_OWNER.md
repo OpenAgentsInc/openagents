@@ -2,6 +2,10 @@
 
 > Historical entries from 2026-10-29 through 2026-11-02 (95 sections) were archived verbatim to [docs/archive/needs-owner-2026-11.md](docs/archive/needs-owner-2026-11.md) (#13845).
 
+## Restart preempted `cd-v5p8-ue5a-s` TPU slice (`us-east5-a`) for live `DeepSeek V4.1 Flash 1214` RSI Dogfood Run #4 leg (`#14722`, `#14723`, 2026-12-14)
+
+- [ ] Workstreams `RSI-W1`–`RSI-W7` (`#14715`–`#14721`) and the live unscripted `PQ4A` Confidential TEE leg of `RSI-W8` (`#14722`, `2,500 -> 10,000 bps`, McNemar `p = 0.0009765625`, receipt in `docs/rsi/baselines/dogfood-run4-pq4a-deepseek1214-receipt.json`) are shipped and verified on `origin/main`. GCP TPU VM `cd-v5p8-ue5a-s` (`us-east5-a`, serving `psionic-deepseek-tpu-serve` for `openagents/psionic-deepseek-v41-1214`) is currently in state `PREEMPTED`. Once `cd-v5p8-ue5a-s` (or an alternate `v5p-8` / `v6e-16` slice) is restarted and `OA_TPU_DEEPSEEK_URL` is set, re-run `node scripts/run-rsi-dogfood-run4.ts` to record the live `DeepSeek V4.1 Flash 1214` cross-family TPU receipt and close `#14722` & `#14723`.
+
 ## Update Staging GitHub OAuth App (`Ov23livP949cstZlapGy`) callback URL for WorkOS Staging Pipes (2026-12-13)
 
 - [ ] Production (`Ov23lirHI1DWTzZ1zT1u`) already points at WorkOS Pipes' callback (`680154b`), and localhost (`http://localhost:5179`) now uses `github-oauth-local.json` (`Ov23li4imIdgVaij3d5x`) with an automatic `:4301` → `:5179` loopback callback bridge. For `staging.openagents.com` WorkOS Staging Pipes (`data_integration_01M8E14BHRJMT1S8Z62WN1AXXT`), update the **Authorization callback URL** on GitHub OAuth App `Ov23livP949cstZlapGy` from `https://staging.openagents.com/auth/github/callback` to `https://api.workos.com/data-integrations/github/hpXqIr60sYzAiqKVak066sjKo/callback`.

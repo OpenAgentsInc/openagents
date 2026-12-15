@@ -30,6 +30,7 @@ import {
 import type { CutoffDecisionKind } from "@openagentsinc/shared/autonomous-substrate.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import {
+  admitRsiCandidateMutation,
   evaluateRsiBudgetGate,
   type RsiFailureCode,
   type RsiLeverKind
@@ -210,6 +211,79 @@ const inferExplorerFailureTaxonomy = (
       return { failureCode: "F5_EPOCH_MEMORY_LOSS", firstBadSeq: 1 }
   }
 }
+
+const IGNORED_WORKSPACE_SCAN_DIRS = new Set([
+  ".git",
+  "node_modules",
+  ".openagents",
+  "dist",
+  "build",
+  "coverage",
+  ".next",
+  ".turbo"
+])
+
+const discoverEditableWorkspaceRelPathsEffect = (params: {
+  readonly fs: FileSystem.FileSystem
+  readonly pathSvc: Path.Path
+  readonly workspaceDir: string
+  readonly allowedLevers: ReadonlyArray<RsiLeverKind>
+  readonly forbiddenPathGlobs: ReadonlyArray<string>
+}): Effect.Effect<ReadonlyArray<string>> =>
+  Effect.gen(function* () {
+    const { fs, pathSvc, workspaceDir, allowedLevers, forbiddenPathGlobs } = params
+    const rootAbs = pathSvc.resolve(workspaceDir)
+    const found: Array<string> = []
+
+    const walk = (absDir: string, depth: number): Effect.Effect<void> =>
+      Effect.gen(function* () {
+        if (depth > 3 || found.length >= 20) return
+        const entries = yield* fs
+          .readDirectory(absDir)
+          .pipe(Effect.orElseSucceed(() => [] as ReadonlyArray<string>))
+        const sorted = [...entries].sort((a, b) => a.localeCompare(b))
+        for (const name of sorted) {
+          if (found.length >= 20) return
+          if (IGNORED_WORKSPACE_SCAN_DIRS.has(name)) continue
+          const childAbs = pathSvc.join(absDir, name)
+          const infoOpt = yield* fs.stat(childAbs).pipe(Effect.option)
+          if (Option.isNone(infoOpt)) continue
+          if (infoOpt.value.type === "Directory") {
+            yield* walk(childAbs, depth + 1)
+          } else if (infoOpt.value.type === "File" && Number(infoOpt.value.size) <= 65_536) {
+            const rel = pathSvc.relative(rootAbs, childAbs).replace(/\\/g, "/")
+            if (
+              rel.length > 0 &&
+              !rel.startsWith("..") &&
+              allowedLevers.some(
+                (lever) =>
+                  admitRsiCandidateMutation({
+                    lever,
+                    touchedPaths: [rel],
+                    forbiddenPathGlobs
+                  }).admitted
+              )
+            ) {
+              found.push(rel)
+            }
+          }
+        }
+      })
+
+    yield* walk(rootAbs, 0)
+    const rankRelPath = (rel: string): number => {
+      if (rel === "package.json" || rel === "tsconfig.json" || rel.endsWith(".lock")) return 30
+      if (rel.startsWith("tests/") || rel.startsWith("test/") || /\.test\.|\.spec\./i.test(rel)) {
+        return 20
+      }
+      if (rel.startsWith("src/") || rel.startsWith("lib/") || rel.startsWith("app/")) return 0
+      return 10
+    }
+    return [...found].sort((a, b) => {
+      const rankDiff = rankRelPath(a) - rankRelPath(b)
+      return rankDiff !== 0 ? rankDiff : a.localeCompare(b)
+    })
+  })
 
 export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftRunner.make")(
   function* (deps: MakeRsiAutonomousShiftRunnerDeps): Effect.fn.Return<RsiAutonomousShiftRunnerApi> {
@@ -628,6 +702,61 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
           .filter((s) => s.length > 0)
       )
 
+      const bundle = rec.synthesizedBundle
+        ? rec.synthesizedBundle
+        : yield* benchmarkSynthesizer
+            .getBenchmark(rec.spec.benchmark.benchmarkId)
+            .pipe(
+              Effect.mapError(
+                (err) =>
+                  new ActionInvokeError({
+                    status: err.status,
+                    code: err.code,
+                    message: err.message
+                  })
+              )
+            )
+
+      const scorerRelGlobs: Array<string> = [...(mergedTargetCfg.scorerExecutablePaths ?? [])]
+      if (workspaceDir) {
+        const wsRoot = pathSvc.resolve(workspaceDir)
+        for (const arg of [bundle.scorerSpec.executable, ...bundle.scorerSpec.args]) {
+          if (arg.startsWith(wsRoot)) {
+            const rel = pathSvc.relative(wsRoot, arg).replace(/\\/g, "/")
+            if (rel.length > 0) scorerRelGlobs.push(rel)
+          }
+        }
+      }
+
+      const combinedForbiddenGlobs = [
+        ...rec.spec.benchmark.forbiddenPathGlobs,
+        ...scorerRelGlobs
+      ]
+      const discoveredWorkspaceRelPaths = workspaceDir
+        ? yield* discoverEditableWorkspaceRelPathsEffect({
+            fs,
+            pathSvc,
+            workspaceDir,
+            allowedLevers: rec.spec.allowedLevers,
+            forbiddenPathGlobs: combinedForbiddenGlobs
+          })
+        : []
+      const includePlaybookFallback =
+        rec.spec.allowedLevers.includes("L-A_prompt_context") ||
+        discoveredWorkspaceRelPaths.length === 0
+      const workspaceCandidateRelPaths = [
+        ...new Set([
+          ...(mergedTargetCfg.boundedReflection?.targetRelPath
+            ? [mergedTargetCfg.boundedReflection.targetRelPath]
+            : []),
+          ...(mergedTargetCfg.reanchor?.targetRelPath
+            ? [mergedTargetCfg.reanchor.targetRelPath]
+            : []),
+          ...discoveredWorkspaceRelPaths,
+          ...(includePlaybookFallback ? [`.openagents/rsi/${rec.spec.slug}-playbook.md`] : [])
+        ])
+      ]
+
       const fallbackAutopsy = inferExplorerFailureTaxonomy(rec, deadEndRows)
       const llmAutopsyOpt = llmPrincipalEngine?.enabled
         ? yield* llmPrincipalEngine
@@ -636,15 +765,7 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
               devCases,
               lessonsMarkdown,
               deadEndRows,
-              workspaceCandidateRelPaths: [
-                ...(mergedTargetCfg.boundedReflection?.targetRelPath
-                  ? [mergedTargetCfg.boundedReflection.targetRelPath]
-                  : []),
-                ...(mergedTargetCfg.reanchor?.targetRelPath
-                  ? [mergedTargetCfg.reanchor.targetRelPath]
-                  : []),
-                `.openagents/rsi/${rec.spec.slug}-playbook.md`
-              ]
+              workspaceCandidateRelPaths
             })
             .pipe(Effect.option)
         : Option.none()
@@ -679,31 +800,6 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
           : nonLoraFallback
 
       // Stage 3 — `Proposer` Single-Causal Candidate Generation & DSE Invariants
-      const bundle = rec.synthesizedBundle
-        ? rec.synthesizedBundle
-        : yield* benchmarkSynthesizer
-            .getBenchmark(rec.spec.benchmark.benchmarkId)
-            .pipe(
-              Effect.mapError(
-                (err) =>
-                  new ActionInvokeError({
-                    status: err.status,
-                    code: err.code,
-                    message: err.message
-                  })
-              )
-            )
-
-      const scorerRelGlobs: Array<string> = [...(mergedTargetCfg.scorerExecutablePaths ?? [])]
-      if (workspaceDir) {
-        const wsRoot = pathSvc.resolve(workspaceDir)
-        for (const arg of [bundle.scorerSpec.executable, ...bundle.scorerSpec.args]) {
-          if (arg.startsWith(wsRoot)) {
-            const rel = pathSvc.relative(wsRoot, arg).replace(/\\/g, "/")
-            if (rel.length > 0) scorerRelGlobs.push(rel)
-          }
-        }
-      }
 
       const readWorkspaceFileAsProposer = (
         targetPath: string,
@@ -750,6 +846,7 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
           workspaceDir: workspaceDir ?? null,
           targetConfig: mergedTargetCfg,
           extraForbiddenGlobs: scorerRelGlobs,
+          discoveredWorkspaceRelPaths,
           ...(Option.isSome(llmAutopsyOpt)
             ? {
                 autopsyHypothesisSummary: llmAutopsyOpt.value.hypothesisSummary,

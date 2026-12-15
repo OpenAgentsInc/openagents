@@ -64,6 +64,7 @@ Every dogfood loop writes auditable, machine-readable receipts in-repo or in Sub
   - `RsiDogfoodRun1.test.ts` (`#14596` — Dogfood Run #1 receipt schema, DSE 6-invariant gate, paired `ABBA` `Confirm` wins, `< $10.00` spend cap, and `0` holdout leakage)
   - `RsiDogfoodRun2.test.ts` (`#14620` — Dogfood Run #2 One Router `ReAnchor`, SQLite restart-safe `oa-pro rsi`, `< 45` UI bloat words ceiling, and `0`-LLM docs preflight)
   - `RsiDogfoodRun3Sarah.test.ts` — Dogfood Run #3 (`rsi:sarah-ep289-launch`) Episode 289 Composable General Agent `/sarah` + `/quantum` separation, 5-fold group-CV `ReAnchor` policy parity, DSE invariants, and `0` Confirm holdout leakage
+  - `RsiDogfoodRun4.test.ts` (`#14722` — Dogfood Run #4 live unscripted `PQ4A` Confidential TEE promotion over 40 mined git PR commits, `0` `probe_simulation`, `0` `candidateRecipes`, Judge sandbox isolation, real git branch commit, Convex `rsiLoops`/`rsiPromotions` sync, and cross-family `PQ4A` + `DeepSeek V4.1 Flash 1214` HTTP E2E)
 
 ### 3.2 Dogfood Run #1 — Live Production Receipts (`#14596`)
 
@@ -91,6 +92,14 @@ Persisted in [`docs/rsi/baselines/dogfood-run3-sarah-289-receipt.json`](baseline
 | Loop (`Project` System Tag) | Template & Lever | Day-Zero Calibration (`Dev / Confirm / Vault`) | Shift 1 (Recorded Dead-End & Rollback) | Shift 2 (Blind `Confirm` Paired `ABBA` Promotion) | Shipped Artifact Impact & USD Spend |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`rsi:sarah-ep289-launch`** (`D2`/`D9`) | `T6_custom_scorer` · `L-D_operator_policy` (`reanchor_coord_cv.v1`) | `29 / 19 / 16` Episode 289 `/sarah` turns (`8` routes + `/quantum` PQC boundary) · `Null = 0 bps` · `Baseline = 7,500 bps` · `CV = 0 bps` · `403` verified | `plugin_synthesis_prob = 0.05` tripped Rung 1 Wald SPRT bailout -> rolled back cleanly (`$0.14`), `lessons.md` recorded | **`7,500 -> 10,000 bps`** (`+2,500 bps`) · **`rescues = 8, regressions = 0`** · McNemar **`p = 0.00390625`** · 95% CI **`[+2,105, +6,316] bps`** · all 6 DSE invariants `ok` · Rung 4 Vault `passed` | Launched Episode 289 Composable General Agent Sarah at `/sarah`, moved Post-Quantum funnel cleanly to `/quantum`, calibrated 4 separated cutoffs (`route_sure: 0.67`, `plugin_synthesis: 0.44`, `rsi_launch: 0.445`, `quantum_handoff: 0.665`) at **`$0.00` LLM tokens** across SQLite cold restart · **`$1.17 / $10.00`** |
+
+### 3.5 Dogfood Run #4 — Live Unscripted `PQ4A` Confidential TEE Autonomous Hillclimb (`#14722`)
+
+Persisted in [`docs/rsi/baselines/dogfood-run4-pq4a-deepseek1214-receipt.json`](baselines/dogfood-run4-pq4a-deepseek1214-receipt.json) (`openagents.rsi.dogfood-receipt.v1`), reproducible via `node scripts/run-rsi-dogfood-run4.ts` (live `PQ4A` TEE) or `node scripts/run-rsi-dogfood-run4.ts --dry-run`:
+
+| Loop (`Project` System Tag) | Template & Lever | Day-Zero Calibration (`Dev / Confirm / Vault`) | Unscripted Autonomous Shifts (`0` `candidateRecipes`, `0` `probe_simulation`) | Blind Judge-Isolated `Confirm` `ABBA` & `P4` Refinery | Shipped Artifact Impact & USD Spend |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| **`rsi:enterprise-fee-calc`** (`D3`/`D9`) | `T2_pr_replay_harbor` (mined from `40` git PR commits) · `L-C_repo_code_harness` (`workspace_patch_recipe.v1`) · `confidential_silicon` (`openagents/pq4a-confidential`) | `18 / 12 / 10` Harbor git cases · `Null = 0 bps` · `Baseline = 2,500 bps` · `CV = 0 bps` · `403` verified | Live `PQ4A` (`qwen4-35b-a3b` TEE) autopsied `F3_EXACT_CALC_CFG` and synthesized complete JS fix in `src/fee-calculator.mjs` (`2,590` in / `546` out tokens) | **`2,500 -> 10,000 bps`** (`+7,500 bps`) · **`rescues = 10, regressions = 0`** · McNemar **`p = 0.0009765625`** · 95% CI **`[+5,833, +10,000] bps`** · `confirmJudgeIsolated = true` · `P4` Refinery `approved = true` | Committed `176ebcffc69cfe5615a21047278d58769d6b52fe` on `rsi/enterprise-fee-calc/exp_a0a94d2ef126`, synced `rsiLoops` (`1`) + `rsiPromotions` (`1`) to Confect/Convex · **`$0.04` total ledger debit** *(Note: live `DeepSeek V4.1 Flash 1214` leg recorded `blocked_tpu_preempted` while `cd-v5p8-ue5a-s` in `us-east5-a` is `PREEMPTED`)* |
 
 ---
 

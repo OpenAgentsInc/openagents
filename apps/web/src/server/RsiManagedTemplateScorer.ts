@@ -500,14 +500,19 @@ export const makeManagedTemplateScorerRunner = (
           }
         }
 
-        const hasGitRepo =
+        const hasWorkspaceDir =
           req.cwd !== undefined && req.cwd.trim().length > 0
+            ? yield* options.fs.exists(req.cwd).pipe(Effect.orElseSucceed(() => false))
+            : false
+        const hasGitRepo =
+          hasWorkspaceDir && req.cwd !== undefined
             ? yield* options.fs
                 .exists(options.pathSvc.join(req.cwd, ".git"))
                 .pipe(Effect.orElseSucceed(() => false))
             : false
         const hasRunnableHarborCases =
-          hasGitRepo &&
+          hasWorkspaceDir &&
+          (hasGitRepo || req.probeMode !== "null_probe") &&
           cases.length > 0 &&
           cases.every((c) => {
             const v = isRecord(c.verifierPayload["verifier"]) ? c.verifierPayload["verifier"] : {}
@@ -557,6 +562,7 @@ export const makeManagedTemplateScorerRunner = (
                       })
                   )
                 )
+                const ensureGitStep = `if [ ! -d .git ]; then git init -q >/dev/null 2>&1; fi && `
                 const checkoutStep =
                   req.probeMode === "null_probe" && baseSha.length >= 7
                     ? `if git rev-parse --verify "${baseSha}^{commit}" >/dev/null 2>&1; then git checkout -f "${baseSha}" >/dev/null 2>&1; fi && `
@@ -564,7 +570,9 @@ export const makeManagedTemplateScorerRunner = (
                 const script = [
                   `cp -R "${repoDir}/." "${verifyDir}/" &&`,
                   `cd "${verifyDir}" &&`,
-                  checkoutStep + `git apply --whitespace=nowarn .oa-harbor-verifier.patch >/dev/null 2>&1 &&`,
+                  ensureGitStep +
+                    checkoutStep +
+                    `git apply --whitespace=nowarn .oa-harbor-verifier.patch >/dev/null 2>&1 &&`,
                   `(${testCmd}) >/dev/null 2>&1`,
                   `&& printf '{"passed":true,"score_bps":10000}\\n' || printf '{"passed":false,"score_bps":0}\\n'`
                 ].join(" ")

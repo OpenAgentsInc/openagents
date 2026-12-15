@@ -189,6 +189,7 @@ export interface AppliedCandidateMutation {
 export interface RsiCandidateMutatorContext extends RsiProposerCallbackContext {
   readonly targetConfig: RsiLoopShiftTargetConfig
   readonly extraForbiddenGlobs: ReadonlyArray<string>
+  readonly discoveredWorkspaceRelPaths?: ReadonlyArray<string> | undefined
   readonly autopsyHypothesisSummary?: string | undefined
   readonly autopsyTargetRelPaths?: ReadonlyArray<string> | undefined
   readonly plateauStreak?: number | undefined
@@ -958,9 +959,17 @@ export const makeDefaultRsiCandidateMutator = (
       }
 
       // 4b. Live `P2` LLM Proposer (`RsiLlmPrincipalEngine` on PQ4A + DeepSeek V4.1 Flash 1214, `#14717`)
+      let lastLlmProposerError: string | null = null
       if (llmPrincipalEngine?.enabled) {
         const defaultTargetRelPath =
           ctx.targetConfig.boundedReflection?.targetRelPath ??
+          ctx.discoveredWorkspaceRelPaths?.find((rel) =>
+            admitRsiCandidateMutation({
+              lever: ctx.selectedLever,
+              touchedPaths: [rel],
+              forbiddenPathGlobs: forbiddenGlobs
+            }).admitted
+          ) ??
           `.openagents/rsi/${ctx.loopSpec.slug}-playbook.md`
         const llmProposedOpt = yield* llmPrincipalEngine
           .proposeMutation({
@@ -977,6 +986,7 @@ export const makeDefaultRsiCandidateMutator = (
             lessonsMarkdown: ctx.lessonsMarkdown,
             deadEndSignatures: ctx.deadEndSignatures,
             defaultTargetRelPath,
+            discoveredWorkspaceRelPaths: ctx.discoveredWorkspaceRelPaths,
             workspaceDir: ctx.workspaceDir,
             fs,
             pathSvc,
@@ -985,7 +995,10 @@ export const makeDefaultRsiCandidateMutator = (
           })
           .pipe(
             Effect.map((v) => v as typeof v | null),
-            Effect.catchTag("RsiLlmEngineError", () => Effect.succeed(null))
+            Effect.catchTag("RsiLlmEngineError", (err) => {
+              lastLlmProposerError = `${err.code}: ${err.message}`
+              return Effect.succeed(null)
+            })
           )
 
         if (llmProposedOpt !== null) {
@@ -1173,7 +1186,7 @@ export const makeDefaultRsiCandidateMutator = (
       return yield* new RsiShiftMutationError({
         code: "no_viable_candidate_left",
         status: 409,
-        message: `All configured candidate hypotheses on loop "${ctx.loopSpec.slug}" were already falsified or exhausted.`
+        message: `All configured candidate hypotheses on loop "${ctx.loopSpec.slug}" were already falsified or exhausted.${lastLlmProposerError ? ` (P2 LLM error: ${lastLlmProposerError})` : ""}`
       })
     })
 })

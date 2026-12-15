@@ -331,6 +331,9 @@ export const isApiConsoleApiPath = (pathname: string): boolean => {
     p === "/api/billing/portal" ||
     p === "/api/status/snapshot" ||
     p === "/api/status/stream" ||
+    p === "/api/v1/invoke" ||
+    p === "/mcp" ||
+    p.startsWith("/mcp/") ||
     p === "/v1" ||
     p.startsWith("/v1/")
   ) {

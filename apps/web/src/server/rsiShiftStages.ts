@@ -1700,9 +1700,17 @@ export const executeShiftStages4And5Effect = (
         for (let idx = 0; idx < candEntries.length; idx += 1) {
           const ce = candEntries[idx]!
           const pe = champEntries.find((x) => x.relPath === ce.relPath)
-          diffLines.push(
-            `--- a/${ce.relPath}\n+++ b/${ce.relPath}\n-${(pe?.content ?? "").slice(0, 1_500)}\n+${ce.content.slice(0, 1_500)}`
-          )
+          const oldPrefixed = (pe?.content ?? "")
+            .slice(0, 2_000)
+            .split("\n")
+            .map((line) => `-${line}`)
+            .join("\n")
+          const newPrefixed = ce.content
+            .slice(0, 2_000)
+            .split("\n")
+            .map((line) => `+${line}`)
+            .join("\n")
+          diffLines.push(`--- a/${ce.relPath}\n+++ b/${ce.relPath}\n@@\n${oldPrefixed}\n${newPrefixed}`)
         }
         const refineryRes = yield* ctx.llmPrincipalEngine
           .reviewAndDeliverPromotion(fs, pathSvc, {
@@ -1828,6 +1836,40 @@ export const executeShiftStages4And5Effect = (
           errorReason: null
         }
       }
+
+      yield* restoreWorkspaceSnapshot(fs, pathSvc, applied.championSnapshot).pipe(Effect.ignore)
+      return {
+        loopId: rec.spec.loopId,
+        slug: rec.spec.slug,
+        fencingEpoch,
+        outcome: "rolled_back_confirm_or_refinery",
+        shiftState: rec.spec.status,
+        promoted: false,
+        claimId,
+        lever: applied.lever,
+        optimizerId: applied.optimizerId,
+        failureCodeAutopsied: applied.failureCode ?? autopsy.failureCode,
+        firstBadSeq: 3,
+        cutoffDecision: budgetGate.cutoff,
+        conserving85: budgetGate.conserving85,
+        scheduleCadenceMultiplier: budgetGate.scheduleCadenceMultiplier,
+        canaryPairsEvaluated: pairedCanaryTrials.length,
+        canaryTotalCases: canaryIds.length,
+        sprtBailedOutEarly: false,
+        confirmAbbaPairsEvaluated: confirmEvaluation.gate.completedPairs,
+        confirmJudgeIsolated: confirmEvaluation.confirmJudgeIsolated,
+        debitedUsdMicros: shiftDebitedMicros,
+        debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+        tokenUsage: currentTokenUsage(),
+        compiledArtifact: effectiveCompiledArtifact,
+        reanchorFit: applied.reanchorFit,
+        surgeryJobSpec: applied.surgeryJobSpec,
+        surgeryForgeReceipt: settledSurgeryReceipt,
+        refineryDelivery,
+        promotionReceipt: null,
+        chatEventAppended: false,
+        errorReason: String(promoRes["reason"] ?? "refinery_rejected")
+      }
     }
 
     const refundedConfirmSurgery = yield* settlePendingSurgeryAsRefunded()
@@ -1862,14 +1904,16 @@ export const executeShiftStages4And5Effect = (
       canaryTotalCases: canaryIds.length,
       sprtBailedOutEarly: false,
       confirmAbbaPairsEvaluated: confirmEvaluation.gate.completedPairs,
+      confirmJudgeIsolated: confirmEvaluation.confirmJudgeIsolated,
       debitedUsdMicros: shiftDebitedMicros,
       debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
-      compiledArtifact,
+      tokenUsage: currentTokenUsage(),
+      compiledArtifact: effectiveCompiledArtifact,
       reanchorFit: applied.reanchorFit,
       surgeryJobSpec: applied.surgeryJobSpec,
       surgeryForgeReceipt: refundedConfirmSurgery,
       promotionReceipt: null,
       chatEventAppended: false,
-      errorReason: "confirm_quarantined"
+      errorReason: `confirm_quarantined (rescues=${confirmEvaluation.gate.rescuesN01}, regressions=${confirmEvaluation.gate.regressionsN10}, p=${confirmEvaluation.gate.pMcNemarOneSided.toFixed(4)})`
     }
   })
