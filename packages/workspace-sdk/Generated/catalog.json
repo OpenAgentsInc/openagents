@@ -1,6 +1,6 @@
 {
   "catalogMode": "all",
-  "count": 315,
+  "count": 316,
   "actions": [
     {
       "description": "Cancel an unconsumed access request made by this credential.",
@@ -26586,6 +26586,59 @@
       "version": 1
     },
     {
+      "description": "Cold-start mine a stratified 3-split RSI benchmark directly from git commit history (`source: 'git'`), ATIF-v1.8 friction sessions (`source: 'atif'`), or chronological support/Slack exports (`source: 'support'`), enforcing fail-closed secret scrubbing (`scanMemoryWriteForSecrets`), `ts < target_ts` temporal cutoffs, and sealed Confirm/Vault holdouts.",
+      "digest": "sha256:c0a83f62696ed1eece2befa3e8162e8af5469c8e748a23c31281a9543d8c5c16",
+      "effect": "create",
+      "idempotency": "idempotency_key",
+      "inputSchema": {
+        "additionalProperties": true,
+        "properties": {
+          "atif_path": {
+            "type": "string"
+          },
+          "export_path": {
+            "type": "string"
+          },
+          "repo_dir": {
+            "type": "string"
+          },
+          "repo_slug": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "git",
+              "atif",
+              "support"
+            ],
+            "type": "string"
+          },
+          "target_template": {
+            "enum": [
+              "T3_support_ops",
+              "T4_company_operator"
+            ],
+            "type": "string"
+          },
+          "test_command": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "type": "object"
+      },
+      "mcpName": "openagents--rsi--mine_benchmark",
+      "name": "openagents.rsi.mine_benchmark",
+      "namespace": "openagents.rsi",
+      "publisher": "openagents",
+      "version": 1
+    },
+    {
       "description": "Pause an active RSI loop's RRULE shift schedule (CAS `expected_revision`).",
       "digest": "sha256:a90ac6b567bc37f021e915e9dd3d9cc45930aa5ada0c4ac19aceae3d6b4b0e42",
       "effect": "write",
@@ -26786,7 +26839,7 @@
     },
     {
       "description": "Synthesize an RSI benchmark (T1-T6), provision 4 non-colluding principals with 403 holdouts, run Day-Zero Null/CV calibration, and return a Darklit _card: 'rsi_calibration' confirmation payload.",
-      "digest": "sha256:821161854e7e3c0ea1701497635fca5ec9965b9eec31b6191c143a715843c944",
+      "digest": "sha256:20832cefdc46ceb0a34e05f3e49f7ad4c79e189540c840004f3fbdadfda8a23e",
       "effect": "create",
       "idempotency": "idempotency_key",
       "inputSchema": {
@@ -26802,6 +26855,20 @@
             "type": "string"
           },
           "goalStatement": {
+            "type": "string"
+          },
+          "mineAtifPath": {
+            "type": "string"
+          },
+          "mineSource": {
+            "enum": [
+              "git",
+              "atif",
+              "support"
+            ],
+            "type": "string"
+          },
+          "mineSupportPath": {
             "type": "string"
           },
           "monthlyCapUsdMicros": {

@@ -12,6 +12,25 @@ import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
 import { scanMemorySecret, scanMemoryWriteForSecrets } from "@openagentsinc/shared/memory-ledger.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import type { RsiInferenceUsageStep } from "@openagentsinc/shared/rsi-service.ts"
+import {
+  type MineAtifSessionsRequest,
+  type MineBenchmarkRequest,
+  mineBenchmarkEffect,
+  type MineBenchmarkResult,
+  mineFromAtifSessionsEffect,
+  mineFromGitHistoryEffect,
+  mineFromSupportExportEffect,
+  type MineGitHistoryRequest,
+  type MineSupportExportRequest
+} from "./RsiBenchmarkMiner.ts"
+
+export type {
+  MineAtifSessionsRequest,
+  MineBenchmarkRequest,
+  MineBenchmarkResult,
+  MineGitHistoryRequest,
+  MineSupportExportRequest
+}
 
 export const RSI_MAX_SCORER_TIMEOUT_SECONDS = 900
 export const RSI_DEFAULT_SCORER_TIMEOUT_SECONDS = 300
@@ -1151,6 +1170,10 @@ export interface RsiBenchmarkSynthesizerApi {
   readonly loadSynthesizedBenchmark: (outputDir: string) => Effect.Effect<SynthesizedBenchmarkBundle, RsiBenchmarkSynthError>
   readonly calibrateBenchmark: (request: CalibrateBenchmarkRequest) => Effect.Effect<BenchmarkCalibrationReceipt, RsiBenchmarkSynthError>
   readonly getBenchmark: (benchmarkId: string) => Effect.Effect<SynthesizedBenchmarkBundle, RsiBenchmarkSynthError>
+  readonly mineFromGitHistory: (request: Omit<MineGitHistoryRequest, "source">) => Effect.Effect<MineBenchmarkResult, RsiBenchmarkSynthError>
+  readonly mineFromAtifSessions: (request: Omit<MineAtifSessionsRequest, "source">) => Effect.Effect<MineBenchmarkResult, RsiBenchmarkSynthError>
+  readonly mineFromSupportExport: (request: Omit<MineSupportExportRequest, "source">) => Effect.Effect<MineBenchmarkResult, RsiBenchmarkSynthError>
+  readonly mineBenchmark: (request: MineBenchmarkRequest) => Effect.Effect<MineBenchmarkResult, RsiBenchmarkSynthError>
 }
 
 export interface RsiBenchmarkSynthesizerLayerOptions {
@@ -1467,7 +1490,35 @@ export class RsiBenchmarkSynthesizer extends Context.Service<
           return found ? found : yield* synthErr("benchmark_not_found", 404, `Synthesized benchmark "${benchmarkId}" was not found.`)
         })
 
-        return { sanitizeBenchmarkText, assertCleanBenchmarkCases, synthesizeBenchmark, loadSynthesizedBenchmark, calibrateBenchmark, getBenchmark }
+        const mineFromGitHistory = Effect.fn("RsiBenchmarkSynthesizer.mineFromGitHistory")(
+          (request: Omit<MineGitHistoryRequest, "source">) =>
+            mineFromGitHistoryEffect(fs, pathSvc, synthesizeBenchmark, { source: "git", ...request })
+        )
+        const mineFromAtifSessions = Effect.fn("RsiBenchmarkSynthesizer.mineFromAtifSessions")(
+          (request: Omit<MineAtifSessionsRequest, "source">) =>
+            mineFromAtifSessionsEffect(fs, pathSvc, synthesizeBenchmark, { source: "atif", ...request })
+        )
+        const mineFromSupportExport = Effect.fn("RsiBenchmarkSynthesizer.mineFromSupportExport")(
+          (request: Omit<MineSupportExportRequest, "source">) =>
+            mineFromSupportExportEffect(fs, pathSvc, synthesizeBenchmark, { source: "support", ...request })
+        )
+        const mineBenchmark = Effect.fn("RsiBenchmarkSynthesizer.mineBenchmark")(
+          (request: MineBenchmarkRequest) =>
+            mineBenchmarkEffect(fs, pathSvc, synthesizeBenchmark, request)
+        )
+
+        return {
+          sanitizeBenchmarkText,
+          assertCleanBenchmarkCases,
+          synthesizeBenchmark,
+          loadSynthesizedBenchmark,
+          calibrateBenchmark,
+          getBenchmark,
+          mineFromGitHistory,
+          mineFromAtifSessions,
+          mineFromSupportExport,
+          mineBenchmark
+        }
       })
     )
 

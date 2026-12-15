@@ -51,7 +51,8 @@ const printRsiUsage = (write: (s: string) => void) =>
       "Usage: oa-pro rsi <subcommand> [options]",
       "",
       "Subcommands:",
-      "  onboard     Synthesize benchmark, verify 403 holdouts & run Day-Zero calibration (--goal <text> [--slug <s>] [--template <T1..T6>] [--cap-usd <dollars>] [--workspace <dir>] [--json])",
+      "  onboard     Synthesize or mine benchmark, verify 403 holdouts & run Day-Zero calibration (--goal <text> [--mine-git [dir]] [--mine-atif <path>] [--mine-support <path>] [--workspace <dir>] [--json])",
+      "  mine        Cold-start mine an RSI benchmark from git history, ATIF sessions, or support exports (--source git|atif|support [--workspace <dir>] [--path <file>] [--json])",
       "  calibrate   Run Day-Zero Null/Oracle/CV calibration (--loop <id|slug> [--json])",
       "  start       Arm autonomous shift schedule (--loop <id|slug> [--cap-usd <dollars>] [--json])",
       "  run-shift   Execute one bounded 5-stage RSI shift (--loop <id|slug> [--workspace <dir>] [--json])",
@@ -229,6 +230,18 @@ export const runRsiCommand = async (deps: RsiCliDeps): Promise<number> => {
     const direction = parsed.getOne("direction")
     const unitLabel = parsed.getOne("unit")
     const workspaceRaw = parsed.getOne("workspace")
+    const mineGitArg = parsed.getOne("mine-git")
+    const mineGitBool = parsed.bools.has("mine-git") || mineGitArg !== undefined
+    const mineAtifRaw = parsed.getOne("mine-atif")
+    const mineSupportRaw = parsed.getOne("mine-support")
+    const effectiveWorkspace =
+      mineGitArg !== undefined
+        ? path.resolve(defaultCwd, mineGitArg)
+        : workspaceRaw !== undefined
+          ? path.resolve(defaultCwd, workspaceRaw)
+          : mineGitBool
+            ? defaultCwd
+            : undefined
     const realScorer = parsed.bools.has("real-scorer")
     const mutatorSpecRaw = parsed.getOne("mutator-spec")
     let mutatorSpecObj: Record<string, unknown> | undefined
@@ -249,8 +262,11 @@ export const runRsiCommand = async (deps: RsiCliDeps): Promise<number> => {
       ...(direction ? { direction } : {}),
       ...(unitLabel ? { unitLabel } : {}),
       ...(realScorer ? { realScorer: true } : {}),
+      ...(mineGitBool ? { mineSource: "git", mineGit: true } : {}),
+      ...(mineAtifRaw ? { mineSource: "atif", mineAtifPath: path.resolve(defaultCwd, mineAtifRaw) } : {}),
+      ...(mineSupportRaw ? { mineSource: "support", mineSupportPath: path.resolve(defaultCwd, mineSupportRaw) } : {}),
       ...(cap.micros !== undefined ? { monthlyCapUsdMicros: cap.micros } : {}),
-      ...(workspaceRaw ? { workspaceDir: path.resolve(defaultCwd, workspaceRaw) } : {}),
+      ...(effectiveWorkspace ? { workspaceDir: effectiveWorkspace } : {}),
       ...(mutatorSpecObj ? { autonomousMutatorSpec: mutatorSpecObj } : {})
     })
     if (!res.ok) {
@@ -267,6 +283,33 @@ export const runRsiCommand = async (deps: RsiCliDeps): Promise<number> => {
         `  Baseline:    ${asString(r["baselineFormatted"], "—")} (Noise CV: ${asString(r["noiseCv"], "0.0%")})`,
         `  Monthly Cap: ${asString(r["monthlyCapUsd"], "$25.00")} USD (Reserve floor: ${asString(r["reserveFloorUsd"], "$5.00")} USD)`
       ].join("\n")
+    )
+  }
+
+  if (verb === "mine") {
+    const source = (parsed.getOne("source") ?? "git").trim().toLowerCase()
+    const slug = parsed.getOne("slug")
+    const workspaceRaw = parsed.getOne("workspace") ?? parsed.getOne("repo-dir")
+    const filePathRaw = parsed.getOne("path")
+    const targetTemplate = normalizeRsiTemplateArg(parsed.getOne("template"))
+    const res = await invokeAction("openagents.rsi.mine_benchmark", {
+      source,
+      ...(slug ? { slug } : {}),
+      ...(workspaceRaw ? { repo_dir: path.resolve(defaultCwd, workspaceRaw) } : { repo_dir: defaultCwd }),
+      ...(filePathRaw
+        ? source === "atif"
+          ? { atif_path: path.resolve(defaultCwd, filePathRaw) }
+          : { export_path: path.resolve(defaultCwd, filePathRaw) }
+        : {}),
+      ...(targetTemplate ? { target_template: targetTemplate } : {})
+    })
+    if (!res.ok) {
+      emitErr(`oa-pro rsi mine failed: ${res.error}\n`)
+      return mapRpcExitCode(res.status)
+    }
+    return printJsonOrLine(
+      res.result,
+      `Mined RSI Benchmark ${asString(res.result["benchmark_id"], "rsib_?")} (source=${asString(res.result["source"], source)}, records=${String(res.result["mined_record_count"] ?? 0)}, template=${asString(res.result["template"], "T2_pr_replay_harbor")})`
     )
   }
 

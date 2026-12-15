@@ -6802,7 +6802,8 @@ var printRsiUsage = (write) => write([
 	"Usage: oa-pro rsi <subcommand> [options]",
 	"",
 	"Subcommands:",
-	"  onboard     Synthesize benchmark, verify 403 holdouts & run Day-Zero calibration (--goal <text> [--slug <s>] [--template <T1..T6>] [--cap-usd <dollars>] [--workspace <dir>] [--json])",
+	"  onboard     Synthesize or mine benchmark, verify 403 holdouts & run Day-Zero calibration (--goal <text> [--mine-git [dir]] [--mine-atif <path>] [--mine-support <path>] [--workspace <dir>] [--json])",
+	"  mine        Cold-start mine an RSI benchmark from git history, ATIF sessions, or support exports (--source git|atif|support [--workspace <dir>] [--path <file>] [--json])",
 	"  calibrate   Run Day-Zero Null/Oracle/CV calibration (--loop <id|slug> [--json])",
 	"  start       Arm autonomous shift schedule (--loop <id|slug> [--cap-usd <dollars>] [--json])",
 	"  run-shift   Execute one bounded 5-stage RSI shift (--loop <id|slug> [--workspace <dir>] [--json])",
@@ -6988,6 +6989,11 @@ var runRsiCommand = async (deps) => {
 		const direction = parsed.getOne("direction");
 		const unitLabel = parsed.getOne("unit");
 		const workspaceRaw = parsed.getOne("workspace");
+		const mineGitArg = parsed.getOne("mine-git");
+		const mineGitBool = parsed.bools.has("mine-git") || mineGitArg !== void 0;
+		const mineAtifRaw = parsed.getOne("mine-atif");
+		const mineSupportRaw = parsed.getOne("mine-support");
+		const effectiveWorkspace = mineGitArg !== void 0 ? node_path.default.resolve(defaultCwd, mineGitArg) : workspaceRaw !== void 0 ? node_path.default.resolve(defaultCwd, workspaceRaw) : mineGitBool ? defaultCwd : void 0;
 		const realScorer = parsed.bools.has("real-scorer");
 		const mutatorSpecRaw = parsed.getOne("mutator-spec");
 		let mutatorSpecObj;
@@ -7008,8 +7014,20 @@ var runRsiCommand = async (deps) => {
 			...direction ? { direction } : {},
 			...unitLabel ? { unitLabel } : {},
 			...realScorer ? { realScorer: true } : {},
+			...mineGitBool ? {
+				mineSource: "git",
+				mineGit: true
+			} : {},
+			...mineAtifRaw ? {
+				mineSource: "atif",
+				mineAtifPath: node_path.default.resolve(defaultCwd, mineAtifRaw)
+			} : {},
+			...mineSupportRaw ? {
+				mineSource: "support",
+				mineSupportPath: node_path.default.resolve(defaultCwd, mineSupportRaw)
+			} : {},
 			...cap.micros !== void 0 ? { monthlyCapUsdMicros: cap.micros } : {},
-			...workspaceRaw ? { workspaceDir: node_path.default.resolve(defaultCwd, workspaceRaw) } : {},
+			...effectiveWorkspace ? { workspaceDir: effectiveWorkspace } : {},
 			...mutatorSpecObj ? { autonomousMutatorSpec: mutatorSpecObj } : {}
 		});
 		if (!res.ok) {
@@ -7024,6 +7042,25 @@ var runRsiCommand = async (deps) => {
 			`  Baseline:    ${asString(r["baselineFormatted"], "—")} (Noise CV: ${asString(r["noiseCv"], "0.0%")})`,
 			`  Monthly Cap: ${asString(r["monthlyCapUsd"], "$25.00")} USD (Reserve floor: ${asString(r["reserveFloorUsd"], "$5.00")} USD)`
 		].join("\n"));
+	}
+	if (verb === "mine") {
+		const source = (parsed.getOne("source") ?? "git").trim().toLowerCase();
+		const slug = parsed.getOne("slug");
+		const workspaceRaw = parsed.getOne("workspace") ?? parsed.getOne("repo-dir");
+		const filePathRaw = parsed.getOne("path");
+		const targetTemplate = normalizeRsiTemplateArg(parsed.getOne("template"));
+		const res = await invokeAction("openagents.rsi.mine_benchmark", {
+			source,
+			...slug ? { slug } : {},
+			...workspaceRaw ? { repo_dir: node_path.default.resolve(defaultCwd, workspaceRaw) } : { repo_dir: defaultCwd },
+			...filePathRaw ? source === "atif" ? { atif_path: node_path.default.resolve(defaultCwd, filePathRaw) } : { export_path: node_path.default.resolve(defaultCwd, filePathRaw) } : {},
+			...targetTemplate ? { target_template: targetTemplate } : {}
+		});
+		if (!res.ok) {
+			emitErr(`oa-pro rsi mine failed: ${res.error}\n`);
+			return mapRpcExitCode(res.status);
+		}
+		return printJsonOrLine(res.result, `Mined RSI Benchmark ${asString(res.result["benchmark_id"], "rsib_?")} (source=${asString(res.result["source"], source)}, records=${String(res.result["mined_record_count"] ?? 0)}, template=${asString(res.result["template"], "T2_pr_replay_harbor")})`);
 	}
 	if (verb === "calibrate") {
 		const loopRef = requireLoopFlag("calibrate");

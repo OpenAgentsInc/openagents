@@ -136,6 +136,9 @@ export interface RsiRuntimeBridge {
   readonly handleSynthesizeBenchmark: (
     params: RsiActionHandlerInput
   ) => Effect.Effect<{ readonly benchmark_id: string } & Record<string, unknown>, ActionInvokeError>
+  readonly handleMineBenchmark: (
+    params: RsiActionHandlerInput
+  ) => Effect.Effect<{ readonly benchmark_id: string } & Record<string, unknown>, ActionInvokeError>
   readonly createLoopInternal: (
     params: RsiActionHandlerInput
   ) => Effect.Effect<{ readonly loop: RsiLoopSpec } & Record<string, unknown>, ActionInvokeError>
@@ -1340,6 +1343,26 @@ export const buildRsiActionSpecs = (
       }),
       invoke: ({ caller, input, scope, scopeId }) =>
         rt.handleSynthesizeBenchmark({ caller, input, scope, scopeId })
+    },
+    {
+      name: "openagents.rsi.mine_benchmark",
+      version: 1,
+      description:
+        "Cold-start mine a stratified 3-split RSI benchmark directly from git commit history (`source: 'git'`), ATIF-v1.8 friction sessions (`source: 'atif'`), or chronological support/Slack exports (`source: 'support'`), enforcing fail-closed secret scrubbing (`scanMemoryWriteForSecrets`), `ts < target_ts` temporal cutoffs, and sealed Confirm/Vault holdouts.",
+      effect: "create",
+      idempotency: "idempotency_key",
+      inputSchema: objSchema(["source"], {
+        source: { type: "string", enum: ["git", "atif", "support"] },
+        slug: { type: "string" },
+        repo_dir: { type: "string" },
+        repo_slug: { type: "string" },
+        test_command: { type: "string" },
+        atif_path: { type: "string" },
+        export_path: { type: "string" },
+        target_template: { type: "string", enum: ["T3_support_ops", "T4_company_operator"] }
+      }),
+      invoke: ({ caller, input, scope, scopeId }) =>
+        rt.handleMineBenchmark({ caller, input, scope, scopeId })
     },
     {
       name: "openagents.rsi.create_loop",

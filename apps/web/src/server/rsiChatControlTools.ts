@@ -219,6 +219,9 @@ export const buildRsiChatControlToolSpecs = (
         reserveFloorUsdMicros: { type: "integer" },
         conversationId: { type: "string" },
         workspaceDir: { type: "string" },
+        mineSource: { type: "string", enum: ["git", "atif", "support"] },
+        mineAtifPath: { type: "string" },
+        mineSupportPath: { type: "string" },
         autonomousMutatorSpec: { type: "object" }
       }),
       invoke: ({ caller, input, scope, scopeId }) =>
@@ -237,6 +240,50 @@ export const buildRsiChatControlToolSpecs = (
 
           let benchmarkId = parsed.benchmarkId
           let benchmarkName = `${resolvedSlug} (${parsed.template ?? "T1_repo_performance"})`
+          const workspaceDirOpt = strOpt(input, "workspaceDir", "workspace_dir")
+          const explicitMineSource = strOpt(input, "mineSource", "mine_source")?.toLowerCase()
+          const mineGitFlag = input["mineGit"] === true || input["mine_git"] === true
+          const mineAtifPath = strOpt(input, "mineAtifPath", "mine_atif_path", "atifPath", "atif_path")
+          const mineSupportPath = strOpt(input, "mineSupportPath", "mine_support_path", "exportPath", "export_path")
+          const hasExplicitSynthPayload =
+            Array.isArray(input["cases"]) ||
+            Array.isArray(input["records"]) ||
+            Array.isArray(input["fixtures"]) ||
+            parsed.template !== undefined
+
+          if (!benchmarkId) {
+            const effectiveMineSource =
+              explicitMineSource ??
+              (mineGitFlag ? "git" : undefined) ??
+              (mineAtifPath !== undefined ? "atif" : undefined) ??
+              (mineSupportPath !== undefined ? "support" : undefined)
+
+            if (effectiveMineSource !== undefined) {
+              const minedRes = yield* invokeSubAction(caller, scope, scopeId, "openagents.rsi.mine_benchmark", {
+                ...input,
+                source: effectiveMineSource,
+                slug: resolvedSlug,
+                ...(workspaceDirOpt !== undefined ? { repo_dir: workspaceDirOpt } : {}),
+                ...(parsed.repoSlug !== undefined ? { repo_slug: parsed.repoSlug } : {}),
+                ...(mineAtifPath !== undefined ? { atif_path: mineAtifPath } : {}),
+                ...(mineSupportPath !== undefined ? { export_path: mineSupportPath } : {})
+              })
+              benchmarkId = strOpt(minedRes, "benchmark_id", "benchmarkId")
+              benchmarkName = `${strOpt(minedRes, "slug") ?? resolvedSlug} (${strOpt(minedRes, "template") ?? "mined"})`
+            } else if (workspaceDirOpt !== undefined && !hasExplicitSynthPayload) {
+              // Auto-mine real git commit history when onboarding against a real git repo without explicit records!
+              const autoGitOpt = yield* invokeSubAction(caller, scope, scopeId, "openagents.rsi.mine_benchmark", {
+                source: "git",
+                slug: resolvedSlug,
+                repo_dir: workspaceDirOpt,
+                ...(parsed.repoSlug !== undefined ? { repo_slug: parsed.repoSlug } : {})
+              }).pipe(Effect.option)
+              if (autoGitOpt._tag === "Some") {
+                benchmarkId = strOpt(autoGitOpt.value, "benchmark_id", "benchmarkId")
+                benchmarkName = `${strOpt(autoGitOpt.value, "slug") ?? resolvedSlug} (${strOpt(autoGitOpt.value, "template") ?? "T2_pr_replay_harbor"})`
+              }
+            }
+          }
 
           if (!benchmarkId) {
             const template = parsed.template ?? "T1_repo_performance"
@@ -264,7 +311,6 @@ export const buildRsiChatControlToolSpecs = (
 
           const monthlyCapUsdMicros = Math.max(100_000, Math.trunc(parsed.monthlyCapUsdMicros ?? DEFAULT_MONTHLY_CAP_MICROS))
           const reserveFloorUsdMicros = Math.max(0, Math.trunc(parsed.reserveFloorUsdMicros ?? DEFAULT_RESERVE_FLOOR_MICROS))
-          const workspaceDirOpt = strOpt(input, "workspaceDir", "workspace_dir")
           const rawMutatorSpec = input["autonomousMutatorSpec"] ?? input["autonomous_mutator_spec"]
           const created = yield* invokeSubAction(caller, scope, scopeId, "openagents.rsi.create_loop", {
             benchmark_id: benchmarkId,

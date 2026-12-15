@@ -60,6 +60,7 @@ import {
   buildSimulatedCalibrateScorerRunner,
   buildTurnkeyDefaultMutatorSpec,
   createJudgeServiceAccountEffect,
+  mineRsiBenchmarkWorkspaceEffect,
   parsePersistedMutatorSpecFromInput,
   type RsiPersistedMutatorSpec,
   synthesizeRsiBenchmarkWorkspaceEffect,
@@ -497,6 +498,21 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     params: RsiActionHandlerInput
   ) {
     return yield* synthesizeRsiBenchmarkWorkspaceEffect({
+      ...params,
+      actionInvoke,
+      benchmarkSynthesizer,
+      bundlesCacheRef,
+      saveSynthesizedMeta: (key, meta) => synthesizedBenchMeta.set(key, meta),
+      makeOwnerCaller,
+      makeServiceAccountCaller: makeServiceAccountInternalCaller,
+      callAction
+    })
+  })
+
+  const handleMineBenchmark = Effect.fn("RsiLoopService.mineBenchmark")(function* (
+    params: RsiActionHandlerInput
+  ) {
+    return yield* mineRsiBenchmarkWorkspaceEffect({
       ...params,
       actionInvoke,
       benchmarkSynthesizer,
@@ -1299,6 +1315,7 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       ensureTopupWaitWorkflowParked,
       debitLoopCreditsAndTag,
       handleSynthesizeBenchmark,
+      handleMineBenchmark,
       createLoopInternal,
       handleCalibrate,
       handleStart: lifecycle.handleStart,

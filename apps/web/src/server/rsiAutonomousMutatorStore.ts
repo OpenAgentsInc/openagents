@@ -20,6 +20,7 @@ import {
 import type { CheckerScorecardInput } from "./behavioralSurgeryMarketplaceHelpers.ts"
 import {
   canonicalJsonString,
+  type MineBenchmarkRequest,
   type RsiBenchmarkSynthesizerApi,
   type RsiScorerProbeRequest,
   type RsiScorerProbeResult,
@@ -847,6 +848,188 @@ export const synthesizeRsiBenchmarkWorkspaceEffect = (params: {
 
     return {
       benchmark_id: bundle.benchmarkId,
+      slug: bundle.slug,
+      template: bundle.template,
+      target_kind: bundle.targetKind,
+      recommended_levers: bundle.recommendedLevers,
+      contract: bundle.contract,
+      sanitization: bundle.sanitization,
+      splits: {
+        dev_path: splitFiles.devPath,
+        dev_file_id: splitFiles.devFileId,
+        confirm_path: splitFiles.confirmPath,
+        confirm_file_id: splitFiles.confirmFileId,
+        vault_path: splitFiles.vaultPath,
+        vault_file_id: splitFiles.vaultFileId,
+        canary_case_ids: bundle.splits.canaryCaseIds
+      }
+    }
+  })
+
+const parseMineBenchmarkInput = (
+  input: Readonly<Record<string, unknown>>
+): MineBenchmarkRequest | null => {
+  const rawSource = pickString(input, "source", "mine_source", "mineSource")?.toLowerCase()
+  const slug = pickString(input, "slug")
+  const confirmTrialsPerCase = pickNumber(input, "confirm_trials_per_case", "confirmTrialsPerCase")
+  const secretModeRaw = pickString(asRecord(input["sanitization"]), "secretMode", "secret_mode")
+  const sanitization: { readonly secretMode: "fail_closed" | "redact" } | undefined =
+    secretModeRaw === "redact"
+      ? { secretMode: "redact" }
+      : secretModeRaw === "fail_closed"
+        ? { secretMode: "fail_closed" }
+        : undefined
+
+  if (rawSource === "git") {
+    const repoDir = pickString(input, "repo_dir", "repoDir", "workspace_dir", "workspaceDir") ?? ""
+    return {
+      source: "git",
+      repoDir,
+      repoSlug: pickString(input, "repo_slug", "repoSlug"),
+      slug,
+      maxCommits: pickNumber(input, "max_commits", "maxCommits"),
+      minRecords: pickNumber(input, "min_records", "minRecords"),
+      testCommand: pickString(input, "test_command", "testCommand"),
+      confirmTrialsPerCase,
+      sanitization
+    }
+  }
+  if (rawSource === "atif") {
+    const rawPaths = input["atif_paths"] ?? input["atifPaths"]
+    const singlePath = pickString(input, "atif_path", "atifPath")
+    const atifPaths = Array.isArray(rawPaths)
+      ? rawPaths.filter((p): p is string => typeof p === "string" && p.trim().length > 0)
+      : singlePath
+        ? [singlePath]
+        : undefined
+    return {
+      source: "atif",
+      slug,
+      atifPaths,
+      atifJsonlText: pickString(input, "atif_jsonl_text", "atifJsonlText", "text"),
+      scorerCommand: pickString(input, "scorer_command", "scorerCommand"),
+      confirmTrialsPerCase,
+      sanitization
+    }
+  }
+  if (rawSource === "support") {
+    const tplRaw = pickString(input, "target_template", "targetTemplate", "template")
+    const targetTemplate =
+      tplRaw === "T4_company_operator" ? "T4_company_operator" : "T3_support_ops"
+    return {
+      source: "support",
+      slug,
+      targetTemplate,
+      workspaceId: pickString(input, "workspace_id", "workspaceId"),
+      exportPath: pickString(input, "export_path", "exportPath", "path"),
+      exportText: pickString(input, "export_text", "exportText", "text"),
+      strictTemporalCheck: pickBoolean(input, "strict_temporal_check", "strictTemporalCheck"),
+      confirmTrialsPerCase,
+      sanitization
+    }
+  }
+  return null
+}
+
+export const mineRsiBenchmarkWorkspaceEffect = (params: {
+  readonly caller: ActionCallerContext
+  readonly input: Readonly<Record<string, unknown>>
+  readonly scope: ActionScopeKind
+  readonly scopeId: string
+  readonly actionInvoke: ActionInvokeServiceApi
+  readonly benchmarkSynthesizer: RsiBenchmarkSynthesizerApi
+  readonly bundlesCacheRef: Ref.Ref<ReadonlyMap<string, SynthesizedBenchmarkBundle>>
+  readonly saveSynthesizedMeta: (key: string, meta: StoredSynthesizedBenchmarkMeta) => void
+  readonly makeOwnerCaller: (ownerAccountId: string, origin?: string) => ActionCallerContext
+  readonly makeServiceAccountCaller: (
+    principalId: string,
+    label: string,
+    origin?: string
+  ) => ActionCallerContext
+  readonly callAction: (
+    caller: ActionCallerContext,
+    scope: ActionScopeKind,
+    scopeId: string,
+    action: string,
+    input: Readonly<Record<string, unknown>>
+  ) => Effect.Effect<Readonly<Record<string, unknown>>, ActionInvokeError>
+}) =>
+  Effect.gen(function* () {
+    const { caller, input, scope, scopeId } = params
+    const parsedReq = parseMineBenchmarkInput(input)
+    if (!parsedReq) {
+      return yield* new ActionInvokeError({
+        status: 400,
+        code: "invalid_input",
+        message:
+          "Unsupported or missing 'source' for openagents.rsi.mine_benchmark (expected 'git', 'atif', or 'support')."
+      })
+    }
+
+    const mined = yield* params.benchmarkSynthesizer.mineBenchmark(parsedReq).pipe(
+      Effect.mapError(
+        (err) => new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
+      )
+    )
+    const { bundle } = mined
+
+    yield* Ref.update(params.bundlesCacheRef, (prev) => {
+      const next = new Map(prev)
+      next.set(bundle.benchmarkId, bundle)
+      return next
+    })
+
+    const ownerCaller = params.makeOwnerCaller(caller.accountId, caller.origin)
+    const { judgePrincipalId } = yield* createJudgeServiceAccountEffect({
+      callAction: params.callAction,
+      ownerCaller,
+      scope,
+      scopeId,
+      slug: bundle.slug
+    })
+    const splitFiles = yield* writeBenchmarkSplitsToWorkspaceEffect({
+      actionInvoke: params.actionInvoke,
+      callAction: params.callAction,
+      makeServiceAccountCaller: params.makeServiceAccountCaller,
+      ownerCaller,
+      scope,
+      scopeId,
+      slug: bundle.slug,
+      judgePrincipalId,
+      bundle
+    })
+
+    yield* params.callAction(ownerCaller, scope, scopeId, "openagents.policy.grant_protected", {
+      resource_type: "file",
+      resource_id: splitFiles.confirmFileId,
+      assignee_principal_id: judgePrincipalId
+    })
+    yield* params.callAction(ownerCaller, scope, scopeId, "openagents.policy.grant_protected", {
+      resource_type: "file",
+      resource_id: splitFiles.vaultFileId,
+      assignee_principal_id: judgePrincipalId
+    })
+
+    const nowMs = yield* Clock.currentTimeMillis
+    params.saveSynthesizedMeta(`${scope}:${scopeId}:${bundle.benchmarkId}`, {
+      benchmarkId: bundle.benchmarkId,
+      scope,
+      scopeId,
+      slug: bundle.slug,
+      ownerAccountId: caller.accountId,
+      judgePrincipalId,
+      ...splitFiles,
+      synthesizedBundle: bundle,
+      createdAtMs: nowMs
+    })
+
+    return {
+      benchmark_id: bundle.benchmarkId,
+      source: mined.source,
+      mined_record_count: mined.minedRecordCount,
+      ...(mined.detectedTestCommand !== undefined
+        ? { detected_test_command: mined.detectedTestCommand }
+        : {}),
       slug: bundle.slug,
       template: bundle.template,
       target_kind: bundle.targetKind,

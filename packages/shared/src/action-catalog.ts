@@ -413,6 +413,7 @@ export type CatalogDocsReadInput = typeof CatalogDocsReadInputSchema.Type
 
 export const RSI_RUN_SHIFT_ACTION = "openagents.rsi.run_shift" as const
 export const RSI_CONFIGURE_MUTATOR_ACTION = "openagents.rsi.configure_mutator" as const
+export const RSI_MINE_BENCHMARK_ACTION = "openagents.rsi.mine_benchmark" as const
 
 export const OPENAGENTS_RSI_ACTION_NAMES = [
   "openagents.rsi.bootstrap_dogfood",
@@ -422,6 +423,7 @@ export const OPENAGENTS_RSI_ACTION_NAMES = [
   "openagents.rsi.create_loop",
   "openagents.rsi.evaluate_rung",
   "openagents.rsi.ledger",
+  RSI_MINE_BENCHMARK_ACTION,
   "openagents.rsi.pause",
   "openagents.rsi.promote_or_rollback",
   "openagents.rsi.resume",
