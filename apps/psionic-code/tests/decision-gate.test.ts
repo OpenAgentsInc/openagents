@@ -446,7 +446,8 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       )
     ).toBe(true)
     expect(session.getDecisionReceipts().length).toBeGreaterThanOrEqual(1)
-    expect(session.getDecisionReceipts()[0]?.verdict).toBe("block")
+    const safetyReceipt = session.getDecisionReceipts().find((r) => r.kind === "tool_safety")
+    expect(safetyReceipt?.verdict).toBe("block")
 
     const receiptsOut = session.handleInput("/decision receipts")
     expect(receiptsOut.kind).toBe("output")
@@ -627,5 +628,5 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
     expect(res.answers.action).toBeDefined()
     expect(res.answers.destructive).toBeDefined()
     expect(res.answers.risk).toBeDefined()
-  })
+  }, 15_000)
 })

@@ -619,6 +619,9 @@ function streamIntoSubagentRecord(
                 summarizer?.noteActivity()
                 emitProgress(detail)
               },
+              SystemOneNotice: ({ summary }) => {
+                emitProgress(summary)
+              },
               ToolCallResult: ({ id, name, summary, preview, ok, durationMs, mutated: m }) => {
                 turnTools += 1
                 record.toolCount += 1

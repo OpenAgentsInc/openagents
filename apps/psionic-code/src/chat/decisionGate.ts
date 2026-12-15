@@ -35,10 +35,16 @@ import type { AgentPermissionMode } from "./permissions.ts"
 import { RsiFailureMode } from "./rsiMode.ts"
 
 export const DecisionGateKind = Schema.Literals([
+  "turn_briefing",
+  "tool_select",
   "tool_safety",
+  "task_route",
   "escalation",
   "skill_select",
+  "compaction",
   "goal_audit",
+  "verify_judge",
+  "monitor_signal",
   "rsi_classify"
 ])
 export type DecisionGateKind = typeof DecisionGateKind.Type

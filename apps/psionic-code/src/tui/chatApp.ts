@@ -2289,6 +2289,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       }
                       renderer.requestRender()
                     },
+                    SystemOneNotice: ({ summary }) => {
+                      appendNotice(summary, theme.text.muted)
+                      renderer.requestRender()
+                    },
                     ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
                       const dotColor = ok ? theme.feedback.success : theme.feedback.error
                       const resultColor = ok ? theme.text.secondary : theme.feedback.error

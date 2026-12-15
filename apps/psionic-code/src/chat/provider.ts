@@ -216,6 +216,12 @@ export const ChatTurnEvent = Schema.TaggedUnion({
     durationMs: Schema.Number,
     mutated: Schema.optionalKey(Schema.Boolean)
   },
+  SystemOneNotice: {
+    component: Schema.String,
+    summary: Schema.String,
+    latencyMs: Schema.Number,
+    fallback: Schema.Boolean
+  },
   Done: {
     text: Schema.String,
     reasoning: Schema.String,

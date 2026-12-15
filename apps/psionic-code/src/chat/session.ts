@@ -47,6 +47,7 @@ import {
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import { buildTurnBriefing, type TurnBriefingResult } from "../systemone/turnBriefing.ts"
 import {
   buildActiveGoalSystemContext,
   buildGoalBudgetLimitPrompt,
@@ -106,6 +107,7 @@ import {
   OPENAGENTS_NEON_MODEL_ID,
   optionToEndpoint,
   prewarmPsionicQwen4Prefix,
+  PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
   ReasoningEffortProfile,
   resolveKnownCloudModel,
   type AvailableModelOption,
@@ -412,6 +414,7 @@ export class ChatSession {
   private readonly decisionStore: DecisionAuditStore
   private decisionSettings: DecisionGateSettings
   private lastDecisionEndpoint: DecisionEndpoint | undefined
+  private lastTurnBriefing: TurnBriefingResult | undefined
   private permissionMode: AgentPermissionMode = "auto"
   private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
@@ -711,6 +714,10 @@ export class ChatSession {
 
   getDecisionReceipts(): ReadonlyArray<DecisionAuditReceipt> {
     return this.decisionStore.getReceipts()
+  }
+
+  getLastTurnBriefing(): TurnBriefingResult | undefined {
+    return this.lastTurnBriefing
   }
 
   isPersistentMode(): boolean {
@@ -2727,7 +2734,62 @@ export class ChatSession {
       return Stream.concat(modelStream, afterModel)
     }
 
-    return runRound(0, "normal").pipe(
+    const shouldBriefTurn =
+      this.depth === 0 &&
+      this.decisionSettings.enabled &&
+      (turnNumber === 1 || this.history.length === 0)
+    const sessionSelf = this
+
+    const turnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = shouldBriefTurn
+      ? Stream.unwrap(
+          Effect.gen(function* () {
+            const endpoint = yield* resolveActiveDecisionEndpoint(sessionSelf.decisionSettings, {
+              cloudOrigin: sessionSelf.cloudAuth?.origin,
+              cloudApiKey: sessionSelf.cloudAuth?.accessToken
+            })
+            if (endpoint) {
+              sessionSelf.lastDecisionEndpoint = endpoint
+            }
+            const briefing = yield* buildTurnBriefing(
+              endpoint,
+              {
+                cwd: sessionSelf.cwd,
+                userPrompt,
+                skills: sessionSelf.skills
+              },
+              sessionSelf.decisionSettings,
+              sessionSelf.decisionStore
+            )
+            sessionSelf.lastTurnBriefing = briefing
+            if (briefing.briefingBlock.length > 0 && turnMessages[0]) {
+              const currentSystem = turnMessages[0].content
+              const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+                ? "\n\n"
+                : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+              turnMessages[0] = {
+                role: "system",
+                content: `${currentSystem}${separator}${briefing.briefingBlock}`
+              }
+            }
+            if (!briefing.fallback && briefing.notice.length > 0) {
+              return Stream.concat(
+                Stream.make(
+                  ChatTurnEvent.cases.SystemOneNotice.make({
+                    component: "turn_briefing",
+                    summary: briefing.notice,
+                    latencyMs: briefing.latencyMs,
+                    fallback: briefing.fallback
+                  })
+                ),
+                runRound(0, "normal")
+              )
+            }
+            return runRound(0, "normal")
+          })
+        )
+      : runRound(0, "normal")
+
+    return turnStream.pipe(
       Stream.tapError((error) =>
         Effect.sync(() => {
           this.transcript?.recordError(turnNumber, error.message)
