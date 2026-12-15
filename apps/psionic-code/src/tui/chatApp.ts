@@ -499,6 +499,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   inputBox.add(promptGlyph)
   inputBox.add(input)
+  inputBox.onMouseDown = () => {
+    if (panelSelectedIndex !== undefined) {
+      panelSelectedIndex = undefined
+      refreshAgentPanel()
+      input.focus()
+    }
+  }
 
   // PromptInputFooter.tsx: two-column split footer (left = model/mode/tokens, right = shortcuts).
   const footerBar = new BoxRenderable(renderer, {
@@ -722,12 +729,25 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
-  const setViewedSubagent = (id: string | undefined): void => {
+  const setViewedSubagent = (
+    id: string | undefined,
+    options: {
+      readonly keepPanelSelection?: boolean | undefined
+      readonly selectedIndex?: number | undefined
+    } = {}
+  ): void => {
     viewingSubagentId = id
-    panelSelectedIndex = undefined
+    if (options.selectedIndex !== undefined) {
+      panelSelectedIndex = options.selectedIndex
+      input.blur()
+    } else if (!options.keepPanelSelection) {
+      panelSelectedIndex = undefined
+    }
     syncActiveViewport()
     refreshAgentPanel()
-    input.focus()
+    if (panelSelectedIndex === undefined) {
+      input.focus()
+    }
     renderer.requestRender()
   }
 
@@ -752,10 +772,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       viewingSubagentId,
       maxWidth: terminalCols - 2,
       onSelectMain: () => {
-        setViewedSubagent(undefined)
+        setViewedSubagent(undefined, { selectedIndex: 0 })
       },
       onSelectSubagent: (id) => {
-        setViewedSubagent(id)
+        const idx = records.findIndex((r) => r.id === id)
+        setViewedSubagent(id, { selectedIndex: idx >= 0 ? idx + 1 : undefined })
       }
     })
     footerRightText.content = getFooterRightText()
@@ -2476,11 +2497,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (key.name === "return" || key.name === "kpenter") {
         key.preventDefault()
         if (panelSelectedIndex === 0) {
-          setViewedSubagent(undefined)
+          setViewedSubagent(undefined, { keepPanelSelection: true })
         } else {
           const target = visibleSubagents[panelSelectedIndex - 1]
           if (target) {
-            setViewedSubagent(target.id)
+            setViewedSubagent(target.id, { keepPanelSelection: true })
           }
         }
         return
