@@ -76,6 +76,7 @@ if [ ! -d /opt/openagents-tbench/terminal-bench/.git ]; then
 fi
 git -C /opt/openagents-tbench/terminal-bench fetch --depth 1 origin tag v4.1.0
 git -C /opt/openagents-tbench/terminal-bench checkout -f 4070d6cef56a7d20cb5dc98d5e10ada88a6b9440
+git config --system --add safe.directory '*'
 chmod -R a+rX /opt/openagents /opt/openagents-tbench
 
 # 4. Self-test runner import & TypeScript stripping before signaling readiness

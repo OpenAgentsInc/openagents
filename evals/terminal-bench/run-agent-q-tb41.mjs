@@ -137,7 +137,7 @@ const parseArgs = (argv) => {
 
 const gitShortHead = (dir) => {
   try {
-    return execFileSync("git", ["-C", dir, "rev-parse", "--short", "HEAD"], {
+    return execFileSync("git", ["-c", "safe.directory=*", "-C", dir, "rev-parse", "--short", "HEAD"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"]
     }).trim()
@@ -153,17 +153,22 @@ const verifyUpstreamPin = (manifest, skipCheck) => {
     return { ok: true, actualCommit: "unmanaged" }
   }
   try {
-    const actual = execFileSync("git", ["-C", repoDir, "rev-parse", "HEAD"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"]
-    }).trim()
+    const actual = execFileSync(
+      "git",
+      ["-c", "safe.directory=*", "-C", repoDir, "rev-parse", "HEAD"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"]
+      }
+    ).trim()
     return {
       ok: actual === manifest.upstreamCommit,
       actualCommit: actual,
       expectedCommit: manifest.upstreamCommit
     }
-  } catch {
-    return { ok: false, actualCommit: "error", expectedCommit: manifest.upstreamCommit }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message.split("\n")[0] : String(err)
+    return { ok: false, actualCommit: `error(${msg})`, expectedCommit: manifest.upstreamCommit }
   }
 }
 
