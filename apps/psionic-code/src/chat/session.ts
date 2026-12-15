@@ -22,6 +22,7 @@ import {
   type DiscoveredCustomCommand,
   type DiscoveredSkillEntry
 } from "../skills/discovery.ts"
+import { TodoStore, createTodoTools, createWebFetchTool } from "../tools/extraTools.ts"
 import {
   createDefaultWorkspaceTools,
   toWireToolDefinitions,
@@ -36,6 +37,12 @@ import {
   type DiscoveredInstructionFile
 } from "./instructions.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
+import {
+  AgentPermissionMode,
+  formatPermissionModeLabel,
+  isMutatingToolName,
+  type ToolApprovalHandler
+} from "./permissions.ts"
 import {
   buildDefaultSystemPrompt,
   ChatProviderError,
@@ -206,6 +213,14 @@ export type SlashActionResult =
       readonly action: "status" | "connect" | "disconnect" | "refresh"
       readonly target?: string | undefined
     }
+  | { readonly kind: "checkpoint-save"; readonly label?: string | undefined }
+  | { readonly kind: "checkpoint-list" }
+  | { readonly kind: "checkpoint-undo"; readonly checkpointId?: string | undefined }
+  | {
+      readonly kind: "permission-changed"
+      readonly mode: AgentPermissionMode
+      readonly text: string
+    }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
@@ -231,6 +246,9 @@ export class ChatSession {
   private readonly depth: number
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
+  private readonly todoStore: TodoStore
+  private permissionMode: AgentPermissionMode = "auto"
+  private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
   private readonly skills: ReadonlyArray<DiscoveredSkillEntry>
   private readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
@@ -268,14 +286,23 @@ export class ChatSession {
     this.depth = sessionOptions?.depth ?? 0
     this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
     this.subagents = new SubagentRegistry()
+    this.todoStore = new TodoStore()
     this.workspaceInstructions =
       this.depth === 0 && systemPrompt === undefined ? discoverWorkspaceInstructions(this.cwd) : []
     this.skills = this.depth === 0 ? discoverAllSkills(this.cwd) : []
     this.customCommands = this.depth === 0 ? discoverCustomSlashCommands(this.cwd) : []
 
     const extraBuiltins: Array<WorkspaceTool> = []
-    if (this.depth === 0 && this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
-      extraBuiltins.push(createSkillTool(this.skills))
+    if (this.depth === 0) {
+      if (!tools.some((t) => t.name === "todowrite")) {
+        extraBuiltins.push(...createTodoTools(this.todoStore))
+      }
+      if (!tools.some((t) => t.name === "webfetch")) {
+        extraBuiltins.push(createWebFetchTool())
+      }
+      if (this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
+        extraBuiltins.push(createSkillTool(this.skills))
+      }
     }
 
     const shouldAttachAgent =
@@ -365,6 +392,21 @@ export class ChatSession {
 
   getSubagentRegistry(): SubagentRegistry {
     return this.subagents
+  }
+
+  getTodoStore(): TodoStore {
+    return this.todoStore
+  }
+
+  getPermissionMode(): AgentPermissionMode {
+    return this.permissionMode
+  }
+
+  setPermissionMode(mode: AgentPermissionMode): void {
+    this.permissionMode = mode
+    if (mode !== "ask") {
+      this.sessionApprovedTools.clear()
+    }
   }
 
   getEndpoint(): ChatEndpoint {
@@ -861,6 +903,47 @@ export class ChatSession {
         }
       }
 
+      case "todos":
+        return { kind: "output", text: this.todoStore.formatList() }
+
+      case "perm":
+      case "permission":
+      case "permissions": {
+        const target = parsed.args.trim().toLowerCase()
+        if (target.length === 0) {
+          return {
+            kind: "output",
+            text: `Permission mode: ${formatPermissionModeLabel(this.permissionMode)}\nUsage: /perm auto | plan | ask   (or press Shift+Tab)`
+          }
+        }
+        const decoded = Schema.decodeUnknownOption(AgentPermissionMode)(target)
+        if (Option.isSome(decoded)) {
+          this.setPermissionMode(decoded.value)
+          return {
+            kind: "permission-changed",
+            mode: decoded.value,
+            text: `Permission mode set to ${formatPermissionModeLabel(decoded.value)}.`
+          }
+        }
+        return {
+          kind: "output",
+          text: `Invalid permission mode '${target}'. Use: /perm auto | plan | ask`
+        }
+      }
+
+      case "checkpoint": {
+        const label = parsed.args.trim()
+        return { kind: "checkpoint-save", label: label.length > 0 ? label : undefined }
+      }
+
+      case "checkpoints":
+        return { kind: "checkpoint-list" }
+
+      case "undo": {
+        const id = parsed.args.trim()
+        return { kind: "checkpoint-undo", checkpointId: id.length > 0 ? id : undefined }
+      }
+
       case "skills":
         return {
           kind: "output",
@@ -882,6 +965,10 @@ export class ChatSession {
             "  /theme <name>      Switch color theme (dark, light, or none)",
             "  /mcp [action]      Inspect, connect, or disconnect MCP servers & tools",
             "  /skills            List discovered skills and custom slash commands",
+            "  /todos             Show current session todo checklist",
+            "  /perm [mode]       Switch permission mode: auto, plan (read-only), or ask (Shift+Tab)",
+            "  /checkpoint [lbl]  Save a git workspace checkpoint (/checkpoints to list)",
+            "  /undo [id]         Restore workspace files from a saved git checkpoint",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
@@ -926,11 +1013,14 @@ export class ChatSession {
     options: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
+      readonly onApprovalRequest?: ToolApprovalHandler | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
-    const activeTools = this.getTools()
-    const wireTools = toWireToolDefinitions(activeTools)
-    const toolMap = new Map(activeTools.map((t) => [t.name, t]))
+    const allActive = this.getTools()
+    const visibleTools =
+      this.permissionMode === "plan" ? allActive.filter((t) => t.readOnly) : allActive
+    const wireTools = toWireToolDefinitions(visibleTools)
+    const toolMap = new Map(allActive.map((t) => [t.name, t]))
     const toolContext: ToolExecutionContext = {
       cwd: this.cwd,
       sessionId: this.transcript?.sessionId ?? "psionic-session",
@@ -953,6 +1043,7 @@ export class ChatSession {
     options: {
       readonly signal?: AbortSignal | undefined
       readonly fetchImpl?: typeof fetch | undefined
+      readonly onApprovalRequest?: ToolApprovalHandler | undefined
     }
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const turnNumber = this.turns + 1
@@ -1124,14 +1215,18 @@ export class ChatSession {
           })
         })
 
-        const allConcurrencySafe = done.toolCalls.every((call) => {
-          const tool = toolMap.get(call.name)
-          return tool ? tool.isConcurrencySafe() : false
-        })
+        const allConcurrencySafe =
+          this.permissionMode !== "ask" &&
+          done.toolCalls.every((call) => {
+            const tool = toolMap.get(call.name)
+            return tool ? tool.isConcurrencySafe() : false
+          })
 
         let nextSynthesisMode: "normal" | "notice" =
           round + 1 >= this.maxToolRounds ? "notice" : "normal"
         const transcript = this.transcript
+        const currentPermMode = this.permissionMode
+        const approvedForSession = this.sessionApprovedTools
 
         const toolExecutionStream: Stream.Stream<ChatTurnEvent, ChatProviderError> =
           Stream.callback<ChatTurnEvent, ChatProviderError>((queue) =>
@@ -1230,6 +1325,70 @@ export class ChatSession {
                           preview: "unknown tool",
                           durationMs,
                           content: msg
+                        }
+                      }
+
+                      // Enforce permission modes (`plan` read-only / `ask` interactive approval)
+                      if (isMutatingToolName(tool.name, tool.readOnly)) {
+                        if (currentPermMode === "plan") {
+                          const durationMs = Date.now() - started
+                          const event = ChatTurnEvent.cases.ToolCallResult.make({
+                            id: call.id,
+                            name: call.name,
+                            summary,
+                            preview: "blocked (plan mode)",
+                            ok: false,
+                            durationMs
+                          })
+                          Queue.offerUnsafe(queue, event)
+                          return {
+                            call,
+                            summary,
+                            deduped: false,
+                            mutated: false,
+                            ok: false,
+                            preview: "blocked (plan mode)",
+                            durationMs,
+                            content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                          }
+                        }
+                        const approvalRequest = options.onApprovalRequest
+                        if (
+                          currentPermMode === "ask" &&
+                          !approvedForSession.has(tool.name) &&
+                          approvalRequest
+                        ) {
+                          const decision = yield* Effect.promise(() =>
+                            approvalRequest({
+                              toolName: tool.name,
+                              summary,
+                              rawArgs: call.arguments
+                            })
+                          )
+                          if (decision === "allow-session") {
+                            approvedForSession.add(tool.name)
+                          } else if (decision === "deny") {
+                            const durationMs = Date.now() - started
+                            const event = ChatTurnEvent.cases.ToolCallResult.make({
+                              id: call.id,
+                              name: call.name,
+                              summary,
+                              preview: "denied by user",
+                              ok: false,
+                              durationMs
+                            })
+                            Queue.offerUnsafe(queue, event)
+                            return {
+                              call,
+                              summary,
+                              deduped: false,
+                              mutated: false,
+                              ok: false,
+                              preview: "denied by user",
+                              durationMs,
+                              content: `User denied execution of '${tool.name}(${summary})'. Do not retry this call unless asked.`
+                            }
+                          }
                         }
                       }
 

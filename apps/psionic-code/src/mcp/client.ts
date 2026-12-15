@@ -89,6 +89,10 @@ function isJsonObject(value: Schema.Json | undefined): value is JsonObject {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Schema.Json> {
+  return Array.isArray(value)
+}
+
 function convertMcpInputSchema(raw: JsonObject | undefined): WorkspaceToolParameters {
   const properties: Record<string, WorkspaceToolJsonProperty> = {}
   const required: Array<string> = []
@@ -134,7 +138,7 @@ function extractMcpToolCallText(result: Schema.Json | undefined): McpExtractedTe
   }
   const isError = result.isError === true
   const content = result.content
-  if (Array.isArray(content)) {
+  if (isJsonArray(content)) {
     const parts: Array<string> = []
     for (const block of content) {
       if (isJsonObject(block) && typeof block.text === "string") {
@@ -553,7 +557,7 @@ export class McpManager {
       })
       await conn.notify("notifications/initialized")
       const listRes = await conn.request("tools/list")
-      const rawTools = isJsonObject(listRes) && Array.isArray(listRes.tools) ? listRes.tools : []
+      const rawTools = isJsonObject(listRes) && isJsonArray(listRes.tools) ? listRes.tools : []
       const tools: Array<McpToolSchema> = []
       for (const item of rawTools) {
         if (!isJsonObject(item) || typeof item.name !== "string") continue

@@ -28,6 +28,11 @@ import {
   type MarkdownRenderable,
   type SyntaxStyle
 } from "@opentui/core"
+import {
+  listGitCheckpoints,
+  restoreGitCheckpoint,
+  saveGitCheckpoint
+} from "@openagentsinc/agent/checkpoints/gitCheckpointer.ts"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
@@ -41,6 +46,12 @@ import {
 import { compactConversationHistory } from "../chat/compaction.ts"
 import { PromptHistoryController } from "../chat/history.ts"
 import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
+import {
+  formatPermissionModeLabel,
+  nextPermissionMode,
+  type ToolApprovalDecision,
+  type ToolApprovalRequest
+} from "../chat/permissions.ts"
 import {
   DEFAULT_DECODER_HARNESS_PROFILE,
   readStoredPreferences,
@@ -151,6 +162,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let showThinking = true
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
   let autocompleteIndex = 0
+  let pendingApproval:
+    | {
+        readonly request: ToolApprovalRequest
+        readonly resolve: (decision: ToolApprovalDecision) => void
+      }
+    | undefined
   let activeHarness: DecoderHarnessProfile =
     options.decoderHarness ?? initialSavedPrefs?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE
   if (options.decoderHarness !== undefined) {
@@ -637,12 +654,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const stats = session?.getStats()
     const totalTokens = stats ? stats.totalInputTokens + stats.totalOutputTokens : 0
     const cloudSignedIn = Boolean(session?.getCloudAuth())
+    const todoCounts = session?.getTodoStore().getSummaryCounts()
+    const todoSummary =
+      todoCounts && todoCounts.total > 0
+        ? `${todoCounts.completed}/${todoCounts.total} todos`
+        : undefined
 
     footerLeftText.content = formatFooterLeft({
       endpoint: active,
       mode: modeLabel,
       totalTokens,
-      cloudSignedIn
+      cloudSignedIn,
+      permissionMode: session?.getPermissionMode(),
+      todoSummary
     })
     footerRightText.content = getFooterRightText()
 
@@ -1304,6 +1328,65 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       return
     }
+    if (action.kind === "permission-changed") {
+      appendNotice(action.text, theme.feedback.info)
+      updateChrome()
+      return
+    }
+    if (action.kind === "checkpoint-save") {
+      const label = action.label ?? `manual-${Date.now()}`
+      const saved = await saveGitCheckpoint({ cwd: process.cwd(), checkpointId: label })
+      if (saved.ok) {
+        appendNotice(
+          `Saved git checkpoint '${saved.checkpointId}' (${saved.refName})`,
+          theme.feedback.success
+        )
+      } else {
+        appendNotice(`Checkpoint failed: ${saved.error ?? "unknown error"}`, theme.feedback.error)
+      }
+      return
+    }
+    if (action.kind === "checkpoint-list") {
+      const list = await listGitCheckpoints(process.cwd())
+      if (list.length === 0) {
+        appendNotice(
+          "No git checkpoints saved for this repository. Create one with `/checkpoint [label]`.",
+          theme.text.secondary
+        )
+      } else {
+        const lines = [
+          `Saved git checkpoints (${list.length}):`,
+          ...list
+            .slice(0, 15)
+            .map(
+              (c, idx) =>
+                `  ${String(idx + 1).padStart(2, " ")}. ${c.checkpointId} (${c.commitSha.slice(0, 8)})`
+            ),
+          "",
+          "Restore with: /undo [checkpoint-id]"
+        ]
+        appendNotice(lines.join("\n"), theme.text.secondary)
+      }
+      return
+    }
+    if (action.kind === "checkpoint-undo") {
+      const list = await listGitCheckpoints(process.cwd())
+      const targetId = action.checkpointId ?? list[0]?.checkpointId
+      if (!targetId) {
+        appendNotice("No git checkpoints available to undo to.", theme.feedback.warning)
+        return
+      }
+      const restored = await restoreGitCheckpoint({ cwd: process.cwd(), checkpointId: targetId })
+      if (restored.ok) {
+        appendNotice(
+          `Restored workspace to checkpoint '${restored.checkpointId}'.`,
+          theme.feedback.success
+        )
+      } else {
+        appendNotice(`Undo failed: ${restored.error ?? "unknown error"}`, theme.feedback.error)
+      }
+      return
+    }
     if (action.kind === "mcp") {
       if (action.action === "refresh") {
         mcpManager.refreshDiscovery()
@@ -1704,128 +1787,153 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       enteredResponse = false
     }
 
+    const requestToolApproval = (request: ToolApprovalRequest): Promise<ToolApprovalDecision> =>
+      new Promise<ToolApprovalDecision>((resolve) => {
+        pendingApproval = { request, resolve }
+        const callLabel =
+          request.summary.length > 0
+            ? `${request.toolName}(${request.summary})`
+            : `${request.toolName}()`
+        stopSpinner(
+          `Allow ${callLabel}?  [y] Yes · [a] Always for ${request.toolName} · [n] No`,
+          theme.feedback.warning
+        )
+      })
+
     try {
       await Effect.runPromise(
-        session.streamTurn(action.prompt, { signal }).pipe(
-          Stream.runForEach((event) =>
-            Effect.sync(() => {
-              ChatTurnEvent.match(event, {
-                ReasoningDelta: ({ text }) => {
-                  const now = Date.now()
-                  if (firstTokenAt === undefined) firstTokenAt = now
-                  const firstChunk = reasoningStartedAt === undefined
-                  if (firstChunk) {
-                    reasoningStartedAt = now
-                    updateSpinnerVerb("Thinking…")
-                  }
-                  if (showThinking) {
-                    ensureThinkingBlock()
-                  }
-                  accumulatedReasoning += text
-                  totalStreamedChars += text.length
-                  if (firstChunk || now - lastRenderAt >= 45) {
-                    lastRenderAt = now
-                    if (showThinking && thinkingBody) {
-                      thinkingBody.content = accumulatedReasoning
+        session
+          .streamTurn(action.prompt, {
+            signal,
+            onApprovalRequest: requestToolApproval
+          })
+          .pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                ChatTurnEvent.match(event, {
+                  ReasoningDelta: ({ text }) => {
+                    const now = Date.now()
+                    if (firstTokenAt === undefined) firstTokenAt = now
+                    const firstChunk = reasoningStartedAt === undefined
+                    if (firstChunk) {
+                      reasoningStartedAt = now
+                      updateSpinnerVerb("Thinking…")
                     }
-                    updateLiveMetrics(now)
+                    if (showThinking) {
+                      ensureThinkingBlock()
+                    }
+                    accumulatedReasoning += text
+                    totalStreamedChars += text.length
+                    if (firstChunk || now - lastRenderAt >= 45) {
+                      lastRenderAt = now
+                      if (showThinking && thinkingBody) {
+                        thinkingBody.content = accumulatedReasoning
+                      }
+                      updateLiveMetrics(now)
+                      renderer.requestRender()
+                    }
+                  },
+                  Delta: ({ text }) => {
+                    const now = Date.now()
+                    if (firstTokenAt === undefined) firstTokenAt = now
+                    if (!enteredResponse) {
+                      enteredResponse = true
+                      finalizeThinkingHeader()
+                      updateSpinnerVerb("Streaming…")
+                    }
+                    const md = ensureReplyBlock()
+                    accumulated += text
+                    totalStreamedChars += text.length
+                    if (now - lastRenderAt >= 45) {
+                      lastRenderAt = now
+                      md.content = accumulated
+                      updateLiveMetrics(now)
+                      renderer.requestRender()
+                    }
+                  },
+                  ToolCallStart: ({ id, name, summary, rawArgs }) => {
+                    resetRoundBlocksForNextStep()
+                    if (rawArgs !== undefined) {
+                      toolRawArgsMap.set(id, rawArgs)
+                    }
+                    appendToolTree(
+                      id,
+                      name,
+                      summary,
+                      theme.text.accent,
+                      "Running…",
+                      theme.text.muted
+                    )
+                    updateSpinnerVerb(
+                      name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
+                    )
                     renderer.requestRender()
-                  }
-                },
-                Delta: ({ text }) => {
-                  const now = Date.now()
-                  if (firstTokenAt === undefined) firstTokenAt = now
-                  if (!enteredResponse) {
-                    enteredResponse = true
-                    finalizeThinkingHeader()
-                    updateSpinnerVerb("Streaming…")
-                  }
-                  const md = ensureReplyBlock()
-                  accumulated += text
-                  totalStreamedChars += text.length
-                  if (now - lastRenderAt >= 45) {
-                    lastRenderAt = now
-                    md.content = accumulated
-                    updateLiveMetrics(now)
+                  },
+                  ToolCallProgress: ({ id, name, detail }) => {
+                    const existing = toolRowMap.get(id)
+                    if (existing) {
+                      existing.result.content = detail
+                      existing.result.fg = theme.text.muted
+                    }
+                    if (name === "agent") {
+                      updateSpinnerVerb(`Subagent · ${detail}`)
+                    }
                     renderer.requestRender()
-                  }
-                },
-                ToolCallStart: ({ id, name, summary, rawArgs }) => {
-                  resetRoundBlocksForNextStep()
-                  if (rawArgs !== undefined) {
-                    toolRawArgsMap.set(id, rawArgs)
-                  }
-                  appendToolTree(id, name, summary, theme.text.accent, "Running…", theme.text.muted)
-                  updateSpinnerVerb(
-                    name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
-                  )
-                  renderer.requestRender()
-                },
-                ToolCallProgress: ({ id, name, detail }) => {
-                  const existing = toolRowMap.get(id)
-                  if (existing) {
-                    existing.result.content = detail
-                    existing.result.fg = theme.text.muted
-                  }
-                  if (name === "agent") {
-                    updateSpinnerVerb(`Subagent · ${detail}`)
-                  }
-                  renderer.requestRender()
-                },
-                ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
-                  const dotColor = ok ? theme.feedback.success : theme.feedback.error
-                  const resultColor = ok ? theme.text.secondary : theme.feedback.error
-                  const timing =
-                    durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
-                  const resultLabel = `${preview} · ${timing}`
-                  const existing = toolRowMap.get(id)
-                  const targetRow = existing
-                    ? existing
-                    : appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
-                  if (existing) {
-                    existing.dot.fg = dotColor
-                    existing.result.content = resultLabel
-                    existing.result.fg = resultColor
-                  }
-                  if (ok && (name === "edit" || name === "write")) {
-                    const rawArgs = toolRawArgsMap.get(id)
-                    if (rawArgs) {
-                      const diffLines = buildInlineDiffFromToolArgs(name, rawArgs)
-                      if (diffLines.length > 0) {
-                        targetRow.box.add(
-                          createDiffBlockRenderable(renderer, theme, diffLines, { indentLeft: 5 })
-                        )
+                  },
+                  ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
+                    const dotColor = ok ? theme.feedback.success : theme.feedback.error
+                    const resultColor = ok ? theme.text.secondary : theme.feedback.error
+                    const timing =
+                      durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
+                    const resultLabel = `${preview} · ${timing}`
+                    const existing = toolRowMap.get(id)
+                    const targetRow = existing
+                      ? existing
+                      : appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
+                    if (existing) {
+                      existing.dot.fg = dotColor
+                      existing.result.content = resultLabel
+                      existing.result.fg = resultColor
+                    }
+                    if (ok && (name === "edit" || name === "write")) {
+                      const rawArgs = toolRawArgsMap.get(id)
+                      if (rawArgs) {
+                        const diffLines = buildInlineDiffFromToolArgs(name, rawArgs)
+                        if (diffLines.length > 0) {
+                          targetRow.box.add(
+                            createDiffBlockRenderable(renderer, theme, diffLines, { indentLeft: 5 })
+                          )
+                        }
                       }
                     }
+                    updateSpinnerVerb("Working…")
+                    renderer.requestRender()
+                  },
+                  Done: ({ text, reasoning, metrics }) => {
+                    if (
+                      showThinking &&
+                      reasoning.length > 0 &&
+                      (accumulatedReasoning.length > 0 || (!thinkingBody && toolRowMap.size === 0))
+                    ) {
+                      accumulatedReasoning = reasoning
+                      const body = ensureThinkingBlock()
+                      finalizeThinkingHeader()
+                      body.content = accumulatedReasoning.trim()
+                    }
+                    accumulated = text
+                    const md = ensureReplyBlock()
+                    md.content = accumulated.length > 0 ? accumulated : "(empty response)"
+                    md.streaming = false
+                    if (metrics) {
+                      metricsText.content = formatTurnMetrics(metrics)
+                    }
+                    stopSpinner()
+                    updateChrome()
                   }
-                  updateSpinnerVerb("Working…")
-                  renderer.requestRender()
-                },
-                Done: ({ text, reasoning, metrics }) => {
-                  if (
-                    showThinking &&
-                    reasoning.length > 0 &&
-                    (accumulatedReasoning.length > 0 || (!thinkingBody && toolRowMap.size === 0))
-                  ) {
-                    accumulatedReasoning = reasoning
-                    const body = ensureThinkingBlock()
-                    finalizeThinkingHeader()
-                    body.content = accumulatedReasoning.trim()
-                  }
-                  accumulated = text
-                  const md = ensureReplyBlock()
-                  md.content = accumulated.length > 0 ? accumulated : "(empty response)"
-                  md.streaming = false
-                  if (metrics) {
-                    metricsText.content = formatTurnMetrics(metrics)
-                  }
-                  stopSpinner()
-                  updateChrome()
-                }
+                })
               })
-            })
+            )
           )
-        )
       )
     } catch (error) {
       if (signal.aborted) {
@@ -1901,6 +2009,44 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   renderer.keyInput.on("keypress", (key: KeyEvent) => {
     const activeScroll = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
+
+    // Interactive tool approval bar (`ask` permission mode)
+    if (pendingApproval) {
+      const current = pendingApproval
+      if (key.name === "y" || key.name === "return") {
+        key.preventDefault()
+        pendingApproval = undefined
+        startSpinner(`Running ${current.request.toolName}…`, true)
+        current.resolve("allow")
+        return
+      }
+      if (key.name === "a") {
+        key.preventDefault()
+        pendingApproval = undefined
+        startSpinner(`Running ${current.request.toolName}…`, true)
+        current.resolve("allow-session")
+        return
+      }
+      if (key.name === "n" || key.name === "escape") {
+        key.preventDefault()
+        pendingApproval = undefined
+        startSpinner("Working…", true)
+        current.resolve("deny")
+        return
+      }
+      key.preventDefault()
+      return
+    }
+
+    // Shift+Tab cycles permission mode (`auto` -> `plan` -> `ask`)
+    if (key.name === "tab" && key.shift && session && !isStreaming) {
+      key.preventDefault()
+      const next = nextPermissionMode(session.getPermissionMode())
+      session.setPermissionMode(next)
+      stopSpinner(`Permission mode: ${formatPermissionModeLabel(next)}`, theme.feedback.info)
+      updateChrome()
+      return
+    }
 
     // Quick ergonomic keybinds (OpenCode & Claude Code parity)
     if (key.ctrl && key.name === "o") {

@@ -41,6 +41,11 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
     description: "List discovered skills & custom commands",
     submitImmediately: true
   },
+  { name: "todos", description: "Show current session todo checklist", submitImmediately: true },
+  { name: "perm", argsHint: "[auto|plan|ask]", description: "Switch permission mode (Shift+Tab)" },
+  { name: "checkpoint", argsHint: "[label]", description: "Save a git workspace checkpoint" },
+  { name: "checkpoints", description: "List saved git checkpoints", submitImmediately: true },
+  { name: "undo", argsHint: "[id]", description: "Restore workspace to latest git checkpoint" },
   { name: "login", argsHint: "[email|key]", description: "Log in to OpenAgents Cloud" },
   { name: "logout", description: "Log out of OpenAgents Cloud", submitImmediately: true },
   { name: "whoami", description: "Show account and credits", submitImmediately: true },

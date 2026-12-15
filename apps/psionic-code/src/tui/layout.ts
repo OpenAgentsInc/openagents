@@ -114,13 +114,21 @@ export function formatFooterLeft(options: {
   readonly mode: ExecutionMode
   readonly totalTokens?: number | undefined
   readonly cloudSignedIn?: boolean | undefined
+  readonly permissionMode?: string | undefined
+  readonly todoSummary?: string | undefined
 }): string {
   if (!options.endpoint) {
     return `connecting · ${options.mode}`
   }
   const parts: string[] = [options.endpoint.model, options.mode]
+  if (options.permissionMode && options.permissionMode !== "auto") {
+    parts.push(`perm:${options.permissionMode}`)
+  }
   if (options.cloudSignedIn) {
     parts.push("cloud")
+  }
+  if (options.todoSummary) {
+    parts.push(options.todoSummary)
   }
   if (options.totalTokens !== undefined && options.totalTokens > 0) {
     parts.push(`${options.totalTokens.toLocaleString("en-US")} tok`)
