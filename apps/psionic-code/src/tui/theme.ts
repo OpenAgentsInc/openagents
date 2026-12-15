@@ -109,6 +109,116 @@ export const DARKLIT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(Psion
   }
 })
 
+export const ThemePresetName = Schema.Literals(["dark", "light", "none"])
+export type ThemePresetName = typeof ThemePresetName.Type
+
+export const LIGHT_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(PsionicThemeTokens)({
+  surface: {
+    ground: "#fafafa",
+    userMessage: "#e8e8ee",
+    code: "#fafafa",
+    inlineCode: "#ececf2",
+    input: "#fafafa"
+  },
+  border: {
+    prompt: "#888894",
+    promptActive: "#52525c",
+    subtle: "#c8c8d4"
+  },
+  text: {
+    primary: "#111116",
+    secondary: "#3f3f4a",
+    muted: "#6b6b78",
+    subtle: "#8e8e9c",
+    accent: "#2563eb",
+    accentShimmer: "#3b82f6",
+    userPrompt: "#000000"
+  },
+  feedback: {
+    info: "#2563eb",
+    success: "#059669",
+    warning: "#b45309",
+    error: "#dc2626"
+  },
+  syntax: {
+    keyword: "#1d4ed8",
+    string: "#15803d",
+    comment: "#6b7280",
+    heading: "#000000",
+    code: "#1e293b",
+    link: "#2563eb",
+    fn: "#6d28d9",
+    type: "#0e7490",
+    number: "#b45309",
+    property: "#334155",
+    operator: "#475569",
+    punctuation: "#64748b"
+  }
+})
+
+export const MONO_PSIONIC_THEME: PsionicThemeTokens = Schema.decodeSync(PsionicThemeTokens)({
+  surface: {
+    ground: "#000000",
+    userMessage: "#141414",
+    code: "#000000",
+    inlineCode: "#181818",
+    input: "#000000"
+  },
+  border: {
+    prompt: "#767676",
+    promptActive: "#a8a8a8",
+    subtle: "#444444"
+  },
+  text: {
+    primary: "#eeeeee",
+    secondary: "#b2b2b2",
+    muted: "#767676",
+    subtle: "#585858",
+    accent: "#ffffff",
+    accentShimmer: "#d0d0d0",
+    userPrompt: "#ffffff"
+  },
+  feedback: {
+    info: "#d0d0d0",
+    success: "#eeeeee",
+    warning: "#d0d0d0",
+    error: "#ffffff"
+  },
+  syntax: {
+    keyword: "#ffffff",
+    string: "#d0d0d0",
+    comment: "#767676",
+    heading: "#ffffff",
+    code: "#e4e4e4",
+    link: "#ffffff",
+    fn: "#e4e4e4",
+    type: "#d0d0d0",
+    number: "#d0d0d0",
+    property: "#c6c6c6",
+    operator: "#9e9e9e",
+    punctuation: "#767676"
+  }
+})
+
+export interface ResolvedThemePreset {
+  readonly name: ThemePresetName
+  readonly tokens: PsionicThemeTokens
+}
+
+export function resolveThemePreset(
+  explicit?: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): ResolvedThemePreset {
+  const raw = (explicit ?? env.PSIONIC_THEME ?? env.CODER_THEME ?? "").trim().toLowerCase()
+  if (raw === "light") return { name: "light", tokens: LIGHT_PSIONIC_THEME }
+  if (raw === "none" || raw === "mono") return { name: "none", tokens: MONO_PSIONIC_THEME }
+  if (raw === "dark") return { name: "dark", tokens: DARKLIT_PSIONIC_THEME }
+  if (env.NO_COLOR !== undefined && env.NO_COLOR !== "") {
+    return { name: "none", tokens: MONO_PSIONIC_THEME }
+  }
+  return { name: "dark", tokens: DARKLIT_PSIONIC_THEME }
+}
+
 export function createPsionicSyntaxStyle(
   owner: NativeResourceOwner,
   theme: PsionicThemeTokens = DARKLIT_PSIONIC_THEME

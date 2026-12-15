@@ -6,7 +6,7 @@
  * modules so startup latency stays near zero.
  */
 import { pathToFileURL } from "node:url"
-import type { DecoderHarnessProfile } from "./chat/preferences.ts"
+import type { DecoderHarnessProfile, PreferenceThemeName } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
@@ -26,6 +26,7 @@ export interface ParsedCliArgs {
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly resume?: string | undefined
+  readonly themeName?: PreferenceThemeName | undefined
   readonly email?: string | undefined
   readonly oauthProvider?: string | undefined
   readonly apiKey?: string | undefined
@@ -57,6 +58,7 @@ export function formatHelp(): string {
     "  -m, --model MODEL       Select model ID or alias (e.g. openagents/pq4a, neon, local/qwen4)",
     "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
     "  --harness PROFILE       PQ4A decoder harness profile: off, fast, balanced, peak, auto",
+    "  --theme NAME            Color theme: dark (default), light, or none",
     "  --system TEXT           Override system prompt",
     "",
     "Output Options:",
@@ -88,6 +90,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let systemPrompt: string | undefined
   let decoderHarness: DecoderHarnessProfile | undefined
   let resume: string | undefined
+  let themeName: PreferenceThemeName | undefined
   let email: string | undefined
   let oauthProvider: string | undefined
   let apiKey: string | undefined
@@ -275,6 +278,22 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       i += 1
       continue
     }
+    if (arg === "--theme") {
+      const next = args[i + 1]?.toLowerCase()
+      if (next !== "dark" && next !== "light" && next !== "none") {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Invalid --theme value. Expected: dark, light, or none."
+        }
+      }
+      themeName = next
+      i += 1
+      continue
+    }
     if (arg === "--harness") {
       const next = args[i + 1]?.toLowerCase()
       if (
@@ -358,6 +377,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     systemPrompt,
     decoderHarness,
     resume,
+    themeName,
     noBrowser,
     json
   }
@@ -448,7 +468,8 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     model: parsed.model,
     systemPrompt: parsed.systemPrompt,
     decoderHarness: parsed.decoderHarness,
-    resume: parsed.resume
+    resume: parsed.resume,
+    themeName: parsed.themeName
   })
   return 0
 }

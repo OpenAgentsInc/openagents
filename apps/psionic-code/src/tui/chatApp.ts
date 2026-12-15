@@ -64,6 +64,14 @@ import {
 } from "../chat/transcript.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
+  BUILTIN_SLASH_COMMANDS,
+  WorkspaceFileIndex,
+  applyAutocompleteItem,
+  computeAutocompleteItems,
+  renderAutocompletePopup,
+  type AutocompleteItem
+} from "./autocomplete.ts"
+import {
   buildInlineDiffFromToolArgs,
   createDiffBlockRenderable,
   readWorkspaceGitDiff
@@ -85,9 +93,10 @@ import {
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
 import { renderSubagentChat, renderSubagentPanel } from "./subagentView.ts"
 import {
-  DARKLIT_PSIONIC_THEME,
   createPsionicSyntaxStyle,
-  type PsionicThemeTokens
+  resolveThemePreset,
+  type PsionicThemeTokens,
+  type ThemePresetName
 } from "./theme.ts"
 
 export { formatHarnessBadge, formatTurnMetrics }
@@ -100,6 +109,7 @@ export interface LaunchChatTuiOptions {
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly resume?: string | undefined
+  readonly themeName?: ThemePresetName | undefined
   readonly theme?: PsionicThemeTokens | undefined
 }
 
@@ -128,11 +138,17 @@ async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
 }
 
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
-  const theme = options.theme ?? DARKLIT_PSIONIC_THEME
   const systemPrompt = options.systemPrompt
   const initialSavedPrefs = readStoredPreferences()
+  const resolvedTheme = resolveThemePreset(options.themeName ?? initialSavedPrefs?.theme)
+  let theme = options.theme ?? resolvedTheme.tokens
+  let activeThemeName: ThemePresetName = resolvedTheme.name
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
+  const workspaceFileIndex = new WorkspaceFileIndex(process.cwd())
+  let showThinking = true
+  let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
+  let autocompleteIndex = 0
   let activeHarness: DecoderHarnessProfile =
     options.decoderHarness ?? initialSavedPrefs?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE
   if (options.decoderHarness !== undefined) {
@@ -147,7 +163,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     useMouse: true
   })
 
-  const syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
+  let syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
 
   let session: ChatSession | undefined
   let activeAbort: AbortController | undefined
@@ -395,6 +411,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     paddingRight: 1
   })
 
+  const autocompleteBox = new BoxRenderable(renderer, {
+    id: "psionic-autocomplete",
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+
   const bottomDock = new BoxRenderable(renderer, {
     id: "psionic-dock",
     width: "100%",
@@ -402,6 +426,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     flexDirection: "column"
   })
   bottomDock.add(spinnerRow)
+  bottomDock.add(autocompleteBox)
   bottomDock.add(inputBox)
   bottomDock.add(footerBar)
   bottomDock.add(agentPanelBox)
@@ -409,6 +434,51 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   shell.add(viewportBox)
   shell.add(bottomDock)
   renderer.root.add(shell)
+
+  const closeAutocomplete = (): void => {
+    if (autocompleteItems.length === 0) return
+    autocompleteItems = []
+    autocompleteIndex = 0
+    renderAutocompletePopup(renderer, autocompleteBox, theme, autocompleteItems, autocompleteIndex)
+    renderer.requestRender()
+  }
+
+  const refreshAutocomplete = (): void => {
+    if (panelSelectedIndex !== undefined || isStreaming) {
+      closeAutocomplete()
+      return
+    }
+    const text = input.plainText
+    const next = computeAutocompleteItems(text, {
+      commands: BUILTIN_SLASH_COMMANDS,
+      workspaceFiles: text.includes("@") ? workspaceFileIndex.getFiles() : undefined
+    })
+    autocompleteItems = next
+    autocompleteIndex = next.length > 0 ? Math.min(autocompleteIndex, next.length - 1) : 0
+    renderAutocompletePopup(renderer, autocompleteBox, theme, autocompleteItems, autocompleteIndex)
+    renderer.requestRender()
+  }
+
+  const applyThemeTokensLive = (nextName: ThemePresetName): void => {
+    const nextResolved = resolveThemePreset(nextName)
+    activeThemeName = nextResolved.name
+    theme = nextResolved.tokens
+    syntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
+    shell.backgroundColor = theme.surface.ground
+    inputBox.backgroundColor = theme.surface.input
+    inputBox.borderColor = isStreaming ? theme.border.subtle : theme.border.prompt
+    promptGlyph.fg = isStreaming ? theme.text.subtle : theme.text.primary
+    input.textColor = theme.text.primary
+    input.focusedTextColor = theme.text.primary
+    input.placeholderColor = theme.text.muted
+    input.backgroundColor = theme.surface.input
+    input.focusedBackgroundColor = theme.surface.input
+    footerLeftText.fg = theme.text.muted
+    footerRightText.fg = theme.text.muted
+    refreshAgentPanel()
+    refreshAutocomplete()
+    renderer.requestRender()
+  }
 
   // --- Chrome & Spinner Helpers ---
   const renderSpinnerFrame = (): void => {
@@ -1230,6 +1300,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       return
     }
+    if (action.kind === "theme") {
+      saveStoredPreferences({ theme: action.name })
+      applyThemeTokensLive(action.name)
+      appendNotice(`Switched theme to '${activeThemeName}'.`, theme.feedback.success)
+      return
+    }
     if (action.kind === "diff") {
       const diffResult = await readWorkspaceGitDiff(process.cwd(), { staged: action.staged })
       appendNotice(diffResult.summary, diffResult.ok ? theme.text.secondary : theme.feedback.error)
@@ -1576,12 +1652,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     reasoningStartedAt = now
                     updateSpinnerVerb("Thinking…")
                   }
-                  ensureThinkingBlock()
+                  if (showThinking) {
+                    ensureThinkingBlock()
+                  }
                   accumulatedReasoning += text
                   totalStreamedChars += text.length
                   if (firstChunk || now - lastRenderAt >= 45) {
                     lastRenderAt = now
-                    if (thinkingBody) {
+                    if (showThinking && thinkingBody) {
                       thinkingBody.content = accumulatedReasoning
                     }
                     updateLiveMetrics(now)
@@ -1659,6 +1737,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                 },
                 Done: ({ text, reasoning, metrics }) => {
                   if (
+                    showThinking &&
                     reasoning.length > 0 &&
                     (accumulatedReasoning.length > 0 || (!thinkingBody && toolRowMap.size === 0))
                   ) {
@@ -1720,14 +1799,34 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   input.onContentChange = () => {
+    refreshAutocomplete()
     renderer.requestRender()
   }
 
   input.onSubmit = () => {
     if (panelSelectedIndex !== undefined) return
+    if (autocompleteItems.length > 0) {
+      const selected = autocompleteItems[autocompleteIndex]
+      if (selected) {
+        const nextText = applyAutocompleteItem(input.plainText, selected)
+        closeAutocomplete()
+        if (selected.submitImmediately) {
+          promptHistory.push(nextText)
+          input.clear()
+          renderer.requestRender()
+          void runPrompt(nextText)
+        } else {
+          input.setText(nextText)
+          input.gotoBufferEnd()
+          renderer.requestRender()
+        }
+        return
+      }
+    }
     if (isStreaming) return
     const value = input.plainText
     if (value.trim().length === 0) return
+    closeAutocomplete()
     promptHistory.push(value)
     input.clear()
     renderer.requestRender()
@@ -1736,6 +1835,74 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   renderer.keyInput.on("keypress", (key: KeyEvent) => {
     const activeScroll = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
+
+    // Quick ergonomic keybinds (OpenCode & Claude Code parity)
+    if (key.ctrl && key.name === "o") {
+      key.preventDefault()
+      showThinking = !showThinking
+      stopSpinner(
+        showThinking
+          ? "Thinking traces visible (Ctrl+O to hide)"
+          : "Thinking traces hidden (Ctrl+O to show)",
+        theme.text.muted
+      )
+      return
+    }
+
+    if (key.ctrl && key.name === "l" && !isStreaming) {
+      key.preventDefault()
+      closeAutocomplete()
+      void runPrompt("/clear")
+      return
+    }
+
+    // Autocomplete popup navigation (`/command` and `@file`)
+    if (autocompleteItems.length > 0 && panelSelectedIndex === undefined) {
+      if (key.name === "down") {
+        key.preventDefault()
+        autocompleteIndex = (autocompleteIndex + 1) % autocompleteItems.length
+        renderAutocompletePopup(
+          renderer,
+          autocompleteBox,
+          theme,
+          autocompleteItems,
+          autocompleteIndex
+        )
+        renderer.requestRender()
+        return
+      }
+      if (key.name === "up") {
+        key.preventDefault()
+        autocompleteIndex =
+          (autocompleteIndex - 1 + autocompleteItems.length) % autocompleteItems.length
+        renderAutocompletePopup(
+          renderer,
+          autocompleteBox,
+          theme,
+          autocompleteItems,
+          autocompleteIndex
+        )
+        renderer.requestRender()
+        return
+      }
+      if (key.name === "tab") {
+        key.preventDefault()
+        const selected = autocompleteItems[autocompleteIndex]
+        if (selected) {
+          const nextText = applyAutocompleteItem(input.plainText, selected)
+          closeAutocomplete()
+          input.setText(nextText)
+          input.gotoBufferEnd()
+          renderer.requestRender()
+        }
+        return
+      }
+      if (key.name === "escape") {
+        key.preventDefault()
+        closeAutocomplete()
+        return
+      }
+    }
 
     if (key.name === "pageup") {
       activeScroll.scrollBy(-PAGE_SCROLL_LINES)

@@ -18,6 +18,12 @@ import {
 } from "../tools/workspaceTools.ts"
 import type { CompactionResult } from "./compaction.ts"
 import { estimateHistoryTokens } from "./compaction.ts"
+import {
+  discoverWorkspaceInstructions,
+  expandPromptFileMentions,
+  formatWorkspaceInstructionsBlock,
+  type DiscoveredInstructionFile
+} from "./instructions.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
   buildDefaultSystemPrompt,
@@ -183,6 +189,7 @@ export type SlashActionResult =
   | { readonly kind: "diff"; readonly staged: boolean }
   | { readonly kind: "fork" }
   | { readonly kind: "export"; readonly outputPath?: string | undefined }
+  | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
@@ -207,6 +214,7 @@ export class ChatSession {
   private readonly depth: number
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
+  private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -241,6 +249,8 @@ export class ChatSession {
     this.depth = sessionOptions?.depth ?? 0
     this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
     this.subagents = new SubagentRegistry()
+    this.workspaceInstructions =
+      this.depth === 0 && systemPrompt === undefined ? discoverWorkspaceInstructions(this.cwd) : []
 
     const shouldAttachAgent =
       this.depth === 0 &&
@@ -291,17 +301,23 @@ export class ChatSession {
   }
 
   private getSystemPrompt(): string {
-    return (
-      this.explicitSystemPrompt ??
-      buildDefaultSystemPrompt(this.cwd, {
-        model: this.endpoint.model,
-        provider: this.endpoint.provider,
-        label: this.getActiveModelLabel(),
-        mode: this.mode,
-        baseUrl: this.endpoint.baseUrl,
-        decoderHarness: this.decoderHarness
-      })
-    )
+    if (this.explicitSystemPrompt !== undefined) {
+      return this.explicitSystemPrompt
+    }
+    const base = buildDefaultSystemPrompt(this.cwd, {
+      model: this.endpoint.model,
+      provider: this.endpoint.provider,
+      label: this.getActiveModelLabel(),
+      mode: this.mode,
+      baseUrl: this.endpoint.baseUrl,
+      decoderHarness: this.decoderHarness
+    })
+    const instructionsBlock = formatWorkspaceInstructionsBlock(this.workspaceInstructions)
+    return instructionsBlock.length > 0 ? `${base}\n\n${instructionsBlock}` : base
+  }
+
+  getWorkspaceInstructionFiles(): ReadonlyArray<DiscoveredInstructionFile> {
+    return this.workspaceInstructions
   }
 
   getTranscriptPath(): string | undefined {
@@ -746,6 +762,17 @@ export class ChatSession {
       case "find":
         return { kind: "output", text: this.searchTranscript(parsed.args) }
 
+      case "theme": {
+        const target = parsed.args.trim().toLowerCase()
+        if (target === "dark" || target === "light" || target === "none") {
+          return { kind: "theme", name: target }
+        }
+        return {
+          kind: "output",
+          text: "Usage: /theme dark | light | none"
+        }
+      }
+
       case "diff": {
         const staged = parsed.args.trim() === "--staged" || parsed.args.trim() === "staged"
         return { kind: "diff", staged }
@@ -787,6 +814,7 @@ export class ChatSession {
             "  /find <text>       Search lines in the current session transcript",
             "  /diff [--staged]   Show colored git diff for the current workspace",
             "  /export [path]     Export the current session to a Markdown file",
+            "  /theme <name>      Switch color theme (dark, light, or none)",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
@@ -846,13 +874,16 @@ export class ChatSession {
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const turnNumber = this.turns + 1
     this.transcript?.recordUserPrompt(turnNumber, userPrompt)
+    const expanded = expandPromptFileMentions(userPrompt, this.cwd)
 
     const turnMessages: Array<ChatMessage> = [
       { role: "system", content: this.getSystemPrompt() },
       ...this.history,
-      { role: "user", content: userPrompt }
+      { role: "user", content: expanded.promptForModel }
     ]
-    const newHistoryEntries: Array<ChatMessage> = [{ role: "user", content: userPrompt }]
+    const newHistoryEntries: Array<ChatMessage> = [
+      { role: "user", content: expanded.promptForModel }
+    ]
     const executedCalls = new Set<string>()
     const zeroMatchQueries = new Map<string, number>()
     const exhaustiveUnfilteredGreps = new Map<string, string>()

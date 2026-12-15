@@ -16,6 +16,9 @@ export type PreferenceExecutionMode = typeof PreferenceExecutionMode.Type
 export const DecoderHarnessProfile = Schema.Literals(["off", "fast", "balanced", "peak", "auto"])
 export type DecoderHarnessProfile = typeof DecoderHarnessProfile.Type
 
+export const PreferenceThemeName = Schema.Literals(["dark", "light", "none"])
+export type PreferenceThemeName = typeof PreferenceThemeName.Type
+
 export const DEFAULT_DECODER_HARNESS_PROFILE: DecoderHarnessProfile = "auto"
 
 export const PsionicPreferences = Schema.Struct({
@@ -23,7 +26,8 @@ export const PsionicPreferences = Schema.Struct({
   model: Schema.optionalKey(Schema.NonEmptyString),
   provider: Schema.optionalKey(Schema.String),
   baseUrl: Schema.optionalKey(Schema.String),
-  decoderHarness: Schema.optionalKey(DecoderHarnessProfile)
+  decoderHarness: Schema.optionalKey(DecoderHarnessProfile),
+  theme: Schema.optionalKey(PreferenceThemeName)
 })
 export type PsionicPreferences = typeof PsionicPreferences.Type
 
@@ -68,6 +72,7 @@ interface MutablePreferencesDraft {
   provider?: string
   baseUrl?: string
   decoderHarness?: DecoderHarnessProfile
+  theme?: PreferenceThemeName
 }
 
 function buildMergedPreferences(
@@ -79,6 +84,7 @@ function buildMergedPreferences(
   const provider = patch.provider ?? existing.provider
   const baseUrl = patch.baseUrl ?? existing.baseUrl
   const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
+  const theme = patch.theme ?? existing.theme
 
   const raw: MutablePreferencesDraft = {}
   if (mode !== undefined) raw.mode = mode
@@ -86,5 +92,6 @@ function buildMergedPreferences(
   if (provider !== undefined) raw.provider = provider
   if (baseUrl !== undefined) raw.baseUrl = baseUrl
   if (decoderHarness !== undefined) raw.decoderHarness = decoderHarness
+  if (theme !== undefined) raw.theme = theme
   return Schema.decodeSync(PsionicPreferences)(raw)
 }
