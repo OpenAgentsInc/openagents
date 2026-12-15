@@ -10,24 +10,31 @@ import {
   ChatSession,
   SUBAGENT_FADE_DURATION_MS,
   SubagentFadeTracker,
+  SubagentLiveSummarizer,
   blendHexOpacity,
+  condensePurposeSummary,
   OPENAGENTS_CARBON_MODEL_ID,
   OPENAGENTS_NEON_MODEL_ID,
   createDefaultWorkspaceTools,
   createSubagentTool,
   formatFooterRight,
+  formatInstantToolActivity,
   formatMainPanelLine,
   formatPanelDuration,
   formatSubagentPanelLine,
+  parseSubagentSummaryOutput,
   readStoredPreferences,
   resolveChatSelection,
   resolveSubagentEndpoint,
   resolveSubagentReasoningEffort,
+  sanitizeActivitySummary,
   saveStoredPreferences,
+  selectSubagentSummaryEndpoint,
   selectSubagentTools,
   type AvailableModelOption,
   type ChatEndpoint,
-  type ChatTurnEvent
+  type ChatTurnEvent,
+  type SubagentRecord
 } from "../src/index.ts"
 import type { OpenAgentsStoredAuth } from "../src/auth/openagentsAuth.ts"
 
@@ -980,5 +987,201 @@ describe("Psionic Code subagent delegation", () => {
     state = tracker.evaluate(records, { viewingSubagentId: undefined, selectedIndex: 0 }, t0 + 30_000)
     expect(state.opacities.get("sub-done")).toBe(0)
     expect(state.expiredIds).toEqual(["sub-done"])
+  })
+
+  it("condenses persistent <=5-word purpose, splits right-aligned metrics, and drives side-inference live summaries", async () => {
+    // Persistent <= 5-word purpose condensation
+    expect(condensePurposeSummary("Delegation smoke test")).toBe("Delegation smoke test")
+    expect(
+      condensePurposeSummary(
+        "Please audit the Convex deployment scripts and verify production schema lockstep"
+      )
+    ).toBe("audit the Convex deployment scripts")
+    expect(condensePurposeSummary("Inspect all files in the repo")).toBe("Inspect all files")
+    expect(condensePurposeSummary("", "Check git hooks in vendor/coax. Return findings.")).toBe(
+      "Check git hooks in vendor/coax"
+    )
+    expect(formatInstantToolActivity("read", "package.json")).toBe("Reading package.json")
+    expect(sanitizeActivitySummary('<think>hmm</think> "Reading package.json and apps/."')).toBe(
+      "Reading package.json and apps/"
+    )
+    expect(
+      parseSubagentSummaryOutput(
+        "PURPOSE: Audit Convex deploy pipeline\nNOW: Reading schema.ts and deploy scripts.",
+        true
+      )
+    ).toEqual({
+      purpose: "Audit Convex deploy pipeline",
+      activity: "Reading schema.ts and deploy scripts"
+    })
+
+    // Right-aligned layout parts separate persistent purpose + live activity (left) from metrics + hint (right)
+    const row = formatSubagentPanelLine({
+      subagentType: "explore",
+      description: "Map repo layout",
+      activity: "Reading package.json and apps/",
+      isRunning: true,
+      elapsedMs: 8400,
+      tokenCount: 12480,
+      isSelected: true,
+      isViewed: false,
+      maxWidth: 110
+    })
+    expect(row.purpose).toBe("Map repo layout")
+    expect(row.activitySeparator).toBe(" — ")
+    expect(row.activity).toBe("Reading package.json and apps/")
+    expect(row.rightMetrics).toBe("▶ 8.4s · ↓ 12,480 tokens")
+    expect(row.hint).toBe(" · x to stop")
+
+    // Smart side-inference endpoint selection avoids single-slot PQ4A contention when possible
+    const pq4aEndpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+    const inklingOption: AvailableModelOption = {
+      id: "local/psionic-inkling-2-mini",
+      label: "Inkling 2 Mini",
+      provider: "psionic-inkling",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18794/v1",
+      status: "live"
+    }
+    const cloudAuth: OpenAgentsStoredAuth = {
+      origin: "https://openagents.com",
+      accountId: "acct_1",
+      email: "user@openagents.com",
+      label: "User",
+      accessToken: "oa_tok",
+      authKind: "api-key"
+    }
+    const withInkling = selectSubagentSummaryEndpoint({
+      subagentEndpoint: pq4aEndpoint,
+      catalog: [inklingOption],
+      mode: "local"
+    })
+    expect(withInkling.singleSlotLocal).toBe(false)
+    expect(withInkling.endpoint.baseUrl).toBe("http://127.0.0.1:18794/v1")
+
+    const withCloud = selectSubagentSummaryEndpoint({
+      subagentEndpoint: pq4aEndpoint,
+      catalog: [],
+      mode: "auto",
+      cloudAuth
+    })
+    expect(withCloud.singleSlotLocal).toBe(false)
+    expect(withCloud.endpoint.model).toBe(OPENAGENTS_CARBON_MODEL_ID)
+
+    const pureLocal = selectSubagentSummaryEndpoint({
+      subagentEndpoint: pq4aEndpoint,
+      catalog: [],
+      mode: "local"
+    })
+    expect(pureLocal.singleSlotLocal).toBe(true)
+    expect(pureLocal.endpoint.baseUrl).toBe(pq4aEndpoint.baseUrl)
+
+    // Live side-inference summarizer refines >5-word purpose once and refreshes activity on thinking/tool boundaries
+    const abortController = new AbortController()
+    const record: SubagentRecord = {
+      id: "sub-sum-1",
+      subagentType: "explore",
+      description: "Inspect every single workspace package and report dependency graph issues",
+      purposeSummary: condensePurposeSummary(
+        "Inspect every single workspace package and report dependency graph issues"
+      ),
+      activitySummary: "Starting up",
+      prompt: "List packages/ and read each package.json to inspect workspace deps.",
+      model: "local/pq4a",
+      startTime: Date.now(),
+      status: "running",
+      progressSummary: "Working…",
+      toolCount: 0,
+      tokenCount: 0,
+      dismissed: false,
+      entries: [
+        {
+          kind: "thinking",
+          text: "Let me list packages/ and inspect @openagentsinc/ui and @openagentsinc/agent.",
+          startedAt: Date.now(),
+          finalized: true
+        },
+        {
+          kind: "tool",
+          id: "t1",
+          name: "list",
+          summary: "packages",
+          status: "ok",
+          preview: "9 entries"
+        }
+      ],
+      abortController,
+      session: {
+        streamTurn: () => Stream.empty
+      }
+    }
+
+    let summaryCallCount = 0
+    const receivedPayloads: Array<Record<string, unknown>> = []
+    const summaryFetch: typeof fetch = async (_input, init) => {
+      summaryCallCount += 1
+      const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      receivedPayloads.push(body)
+      const content =
+        summaryCallCount === 1
+          ? "PURPOSE: Audit workspace package deps\nNOW: Listing packages/ and reading manifests"
+          : "Checking @openagentsinc/ui peer dependencies"
+      return new Response(
+        JSON.stringify({ choices: [{ message: { role: "assistant", content } }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    }
+
+    const updates: Array<{ purpose?: string | undefined; activity?: string | undefined }> = []
+    const summarizer = new SubagentLiveSummarizer({
+      record,
+      endpoint: pq4aEndpoint,
+      singleSlotLocal: true,
+      signal: abortController.signal,
+      fetchImpl: summaryFetch,
+      initialDelayMs: 0,
+      minIntervalMs: 0,
+      intervalMs: 60_000,
+      onUpdate: (update) => {
+        updates.push(update)
+        if (update.purpose) record.purposeSummary = update.purpose
+        if (update.activity) record.activitySummary = update.activity
+      }
+    })
+
+    summarizer.onThinkingFinalized()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(updates).toHaveLength(1)
+    expect(updates[0]).toEqual({
+      purpose: "Audit workspace package deps",
+      activity: "Listing packages/ and reading manifests"
+    })
+    expect(receivedPayloads[0]?.cache_prompt).toBe(false)
+    expect(receivedPayloads[0]?.reasoning_effort).toBe("off")
+
+    // Second trigger on tool completion passes previous summary and only updates activity (purpose stays persistent)
+    record.entries.push({
+      kind: "tool",
+      id: "t2",
+      name: "read",
+      summary: "packages/ui/package.json",
+      status: "ok",
+      preview: "60 lines"
+    })
+    summarizer.onToolCompleted()
+    await new Promise((resolve) => setTimeout(resolve, 30))
+
+    expect(updates).toHaveLength(2)
+    expect(updates[1]).toEqual({
+      activity: "Checking @openagentsinc/ui peer dependencies"
+    })
+    expect(record.purposeSummary).toBe("Audit workspace package deps")
+    summarizer.stop()
   })
 })

@@ -38,6 +38,12 @@ import {
   type ChatEndpoint,
   type ExecutionMode
 } from "./provider.ts"
+import {
+  SubagentLiveSummarizer,
+  condensePurposeSummary,
+  formatInstantToolActivity,
+  selectSubagentSummaryEndpoint
+} from "./subagentSummary.ts"
 
 export const AGENT_TOOL_NAME = "agent" as const
 export const DEFAULT_SUBAGENT_MAX_TURNS = 6
@@ -75,6 +81,10 @@ export interface SubagentRecord {
   readonly id: string
   readonly subagentType: SubagentType
   readonly description: string
+  /** Persistent <= 5-word explanation of why this subagent was created. */
+  purposeSummary?: string | undefined
+  /** Live one-line summary of what this subagent is currently doing (side-inference + instant tool fallback). */
+  activitySummary?: string | undefined
   readonly prompt: string
   readonly model: string
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
@@ -88,6 +98,9 @@ export interface SubagentRecord {
   readonly entries: Array<SubagentTranscriptEntry>
   abortController: AbortController
   readonly session: SubagentSessionLike
+  /** Resolved endpoint for asynchronous side-inference progress summaries. */
+  readonly summaryEndpoint?: ChatEndpoint | undefined
+  readonly summarySingleSlot?: boolean | undefined
 }
 
 export class SubagentRegistry {
@@ -128,6 +141,7 @@ export class SubagentRegistry {
     if (record.status === "running") {
       record.status = "stopped"
       record.endTime = Date.now()
+      record.activitySummary = undefined
       record.progressSummary = "Stopped"
       record.abortController.abort()
       this.notify()
@@ -162,6 +176,7 @@ export class SubagentRegistry {
   ): SubagentRecord {
     const record: SubagentRecord = {
       ...input,
+      purposeSummary: input.purposeSummary ?? condensePurposeSummary(input.description, input.prompt),
       toolCount: 0,
       tokenCount: 0,
       dismissed: false,
@@ -485,6 +500,7 @@ function streamIntoSubagentRecord(
       activeThinking.finalized = true
       activeThinking.elapsedMs = Date.now() - activeThinking.startedAt
       activeThinking.text = activeThinking.text.trim()
+      summarizer?.onThinkingFinalized()
     }
 
     const finalizeReply = (): void => {
@@ -492,14 +508,42 @@ function streamIntoSubagentRecord(
       activeReply.streaming = false
     }
 
+    let hasAiSummary = false
     const toolPrefix = (): string => (turnTools > 0 ? `${formatToolCount(turnTools)} · ` : "")
-    const emitProgress = (detail: string): void => {
+    const emitProgress = (detail: string, instantActivity?: string): void => {
       record.progressSummary = detail
+      if (instantActivity !== undefined && !hasAiSummary) {
+        record.activitySummary = instantActivity
+      }
       hooks.onProgress?.(detail)
       notify(true)
     }
 
-    emitProgress(`${record.subagentType} · Working…`)
+    const summarizer = record.summaryEndpoint
+      ? new SubagentLiveSummarizer({
+          record,
+          endpoint: record.summaryEndpoint,
+          singleSlotLocal: record.summarySingleSlot ?? false,
+          signal: childAbort.signal,
+          fetchImpl: hooks.fetchImpl,
+          onUpdate: (update) => {
+            if (update.purpose) {
+              record.purposeSummary = update.purpose
+            }
+            if (update.activity) {
+              hasAiSummary = true
+              record.activitySummary = update.activity
+              record.progressSummary = `${toolPrefix()}${update.activity}`
+              hooks.onProgress?.(record.progressSummary)
+            }
+            notify(true)
+          }
+        })
+      : undefined
+
+    record.purposeSummary =
+      record.purposeSummary ?? condensePurposeSummary(record.description, record.prompt)
+    emitProgress(`${record.subagentType} · Working…`, "Starting up")
 
     const outcome = yield* record.session
       .streamTurn(prompt, {
@@ -519,9 +563,10 @@ function streamIntoSubagentRecord(
                     finalized: false
                   }
                   record.entries.push(activeThinking)
-                  emitProgress(`${toolPrefix()}Thinking…`)
+                  emitProgress(`${toolPrefix()}Thinking…`, "Thinking…")
                 }
                 activeThinking.text += text
+                summarizer?.noteActivity()
                 notify(false)
               },
               Delta: ({ text }) => {
@@ -529,9 +574,10 @@ function streamIntoSubagentRecord(
                   finalizeThinking()
                   activeReply = { kind: "reply", text: "", streaming: true }
                   record.entries.push(activeReply)
-                  emitProgress(`${toolPrefix()}Streaming…`)
+                  emitProgress(`${toolPrefix()}Streaming…`, "Drafting response")
                 }
                 activeReply.text += text
+                summarizer?.noteActivity()
                 notify(false)
               },
               ToolCallDraft: ({ name }) => {
@@ -558,6 +604,11 @@ function streamIntoSubagentRecord(
                 toolEntries.set(id, entry)
                 record.entries.push(entry)
                 const label = summary.length > 0 ? `${name}(${summary})` : `${name}()`
+                const instant = formatInstantToolActivity(name, summary)
+                if (!hasAiSummary) {
+                  record.activitySummary = instant
+                }
+                summarizer?.noteActivity()
                 emitProgress(`${toolPrefix()}running ${label}…`)
               },
               ToolCallProgress: ({ id, detail }) => {
@@ -565,6 +616,7 @@ function streamIntoSubagentRecord(
                 if (entry) {
                   entry.preview = detail
                 }
+                summarizer?.noteActivity()
                 emitProgress(detail)
               },
               ToolCallResult: ({ id, name, summary, preview, ok, durationMs, mutated: m }) => {
@@ -589,6 +641,7 @@ function streamIntoSubagentRecord(
                     durationMs
                   })
                 }
+                summarizer?.onToolCompleted()
                 emitProgress(`${formatToolCount(turnTools)} · Working…`)
               },
               Done: ({ text, reasoning, usage }) => {
@@ -628,6 +681,8 @@ function streamIntoSubagentRecord(
         })
       )
 
+    summarizer?.stop()
+
     if (hooks.signal) {
       hooks.signal.removeEventListener("abort", onParentAbort)
     }
@@ -635,6 +690,7 @@ function streamIntoSubagentRecord(
     finalizeThinking()
     finalizeReply()
     record.endTime = Date.now()
+    record.activitySummary = undefined
 
     if (!outcome.ok) {
       if (childAbort.signal.aborted) {
@@ -763,23 +819,36 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       })
 
       const startedAt = Date.now()
+      const purposeSummary = condensePurposeSummary(args.description, args.prompt)
+      const selectedSummary = selectSubagentSummaryEndpoint({
+        subagentEndpoint: resolvedEndpoint.endpoint,
+        catalog: deps.getCatalog(),
+        mode,
+        cloudAuth: deps.getCloudAuth?.()
+      })
       const record: SubagentRecord = deps.registry
         ? deps.registry.createRecord({
             id: subagentId,
             subagentType,
             description: args.description,
+            purposeSummary,
+            activitySummary: "Starting up",
             prompt: args.prompt,
             model: resolvedEndpoint.endpoint.model,
             reasoningEffort: effectiveEffort,
             startTime: startedAt,
             status: "running",
             progressSummary: args.description,
-            session: childSession
+            session: childSession,
+            summaryEndpoint: selectedSummary.endpoint,
+            summarySingleSlot: selectedSummary.singleSlotLocal
           })
         : {
             id: subagentId,
             subagentType,
             description: args.description,
+            purposeSummary,
+            activitySummary: "Starting up",
             prompt: args.prompt,
             model: resolvedEndpoint.endpoint.model,
             reasoningEffort: effectiveEffort,
@@ -791,7 +860,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             dismissed: false,
             entries: [],
             abortController: createChildAbortController(),
-            session: childSession
+            session: childSession,
+            summaryEndpoint: selectedSummary.endpoint,
+            summarySingleSlot: selectedSummary.singleSlotLocal
           }
 
       const runResult = yield* streamIntoSubagentRecord(record, args.prompt, deps.registry, hooks)

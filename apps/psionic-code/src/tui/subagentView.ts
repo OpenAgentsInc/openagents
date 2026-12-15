@@ -14,6 +14,7 @@ import {
 } from "@opentui/core"
 import * as Match from "effect/Match"
 import type { SubagentRecord, SubagentStatus } from "../chat/subagent.ts"
+import { condensePurposeSummary } from "../chat/subagentSummary.ts"
 import {
   PSIONIC_GLYPHS,
   formatElapsedSeconds,
@@ -202,7 +203,8 @@ export function renderSubagentPanel(
   )
   panelBox.add(mainRow)
 
-  // Rows 1..N: AgentLine (`❯ ○ explore: Read package.json ▶ 2.5s · ↓ 2,559 tokens · x to stop`)
+  // Rows 1..N: Left = persistent <=5-word purpose + live side-inference summary;
+  // Right = right-aligned timing, token count & selection hint.
   for (let i = 0; i < options.records.length; i += 1) {
     const record = options.records[i]
     if (!record) continue
@@ -213,12 +215,20 @@ export function renderSubagentPanel(
       ? Math.max(0, now - record.startTime)
       : Math.max(0, (record.endTime ?? record.startTime) - record.startTime)
 
-    const displayDesc =
-      isRunning && record.progressSummary.length > 0 ? record.progressSummary : record.description
+    const persistentPurpose =
+      record.purposeSummary && record.purposeSummary.trim().length > 0
+        ? record.purposeSummary
+        : condensePurposeSummary(record.description, record.prompt)
+    const liveActivity = isRunning
+      ? record.activitySummary && record.activitySummary.trim().length > 0
+        ? record.activitySummary
+        : record.progressSummary
+      : undefined
 
     const parts = formatSubagentPanelLine({
       subagentType: record.subagentType,
-      description: displayDesc,
+      description: persistentPurpose,
+      activity: liveActivity,
       isRunning,
       elapsedMs,
       tokenCount: record.tokenCount,
@@ -238,12 +248,16 @@ export function renderSubagentPanel(
       rawBulletColor = theme.text.accent
     }
     const bulletColor = fade(rawBulletColor)
-    const textColor = fade(isSelected || isViewed ? theme.text.primary : theme.text.muted)
     const nameColor = fade(isSelected || isViewed ? theme.text.primary : theme.text.secondary)
+    const purposeColor = fade(
+      isSelected || isViewed || isRunning ? theme.text.primary : theme.text.secondary
+    )
+    const activitySepColor = fade(theme.text.subtle)
+    const activityColor = fade(isSelected || isViewed ? theme.text.secondary : theme.text.muted)
     const nameStyled = bold(fg(nameColor)(parts.namePart))
-    const descStyled = isViewed
-      ? bold(fg(textColor)(parts.description))
-      : fg(textColor)(parts.description)
+    const purposeStyled = isViewed
+      ? bold(fg(purposeColor)(parts.purpose))
+      : fg(purposeColor)(parts.purpose)
     const suffixColor = fade(isRunning ? theme.text.accent : theme.text.muted)
     const hintColor = fade(theme.text.muted)
 
@@ -251,16 +265,26 @@ export function renderSubagentPanel(
       width: "100%",
       height: 1,
       flexDirection: "row",
+      justifyContent: "space-between",
+      gap: 2,
       onMouseDown: () => {
         options.onSelectSubagent(record.id)
       }
     })
     row.add(
       new TextRenderable(renderer, {
-        content: t`${fg(prefixColor)(parts.prefix)}${fg(bulletColor)(`${parts.bullet} `)}${nameStyled}${descStyled}${fg(suffixColor)(parts.suffix)}${fg(hintColor)(parts.hint)}`,
-        width: "100%",
+        content: t`${fg(prefixColor)(parts.prefix)}${fg(bulletColor)(`${parts.bullet} `)}${nameStyled}${purposeStyled}${fg(activitySepColor)(parts.activitySeparator)}${fg(activityColor)(parts.activity)}`,
+        flexGrow: 1,
+        flexShrink: 1,
         height: 1,
         truncate: true
+      })
+    )
+    row.add(
+      new TextRenderable(renderer, {
+        content: t`${fg(suffixColor)(parts.rightMetrics)}${fg(hintColor)(parts.hint)}`,
+        flexShrink: 0,
+        height: 1
       })
     )
     panelBox.add(row)
@@ -311,9 +335,18 @@ export function renderSubagentChat(
     borderStyle: "single",
     borderColor: theme.border.subtle
   })
+  const headerPurpose =
+    record.purposeSummary && record.purposeSummary.trim().length > 0
+      ? record.purposeSummary
+      : condensePurposeSummary(record.description, record.prompt)
+  const headerActivity =
+    record.status === "running" && record.activitySummary && record.activitySummary.trim().length > 0
+      ? ` · ${record.activitySummary}`
+      : ""
+
   headerBox.add(
     new TextRenderable(renderer, {
-      content: t`${fg(badge.color)(`${PSIONIC_GLYPHS.bullet} `)}${bold(fg(theme.text.primary)(`${record.subagentType} › ${record.description}`))}`,
+      content: t`${fg(badge.color)(`${PSIONIC_GLYPHS.bullet} `)}${bold(fg(theme.text.primary)(`${record.subagentType} › ${headerPurpose}`))}`,
       width: "100%",
       height: 1,
       truncate: true
@@ -321,7 +354,7 @@ export function renderSubagentChat(
   )
   headerBox.add(
     new TextRenderable(renderer, {
-      content: t`  ${fg(badge.color)(badge.label)}${fg(theme.text.muted)(` · ${meta} · esc to return to main`)}`,
+      content: t`  ${fg(badge.color)(badge.label)}${fg(theme.text.secondary)(headerActivity)}${fg(theme.text.muted)(` · ${meta} · esc to return to main`)}`,
       width: "100%",
       height: 1,
       truncate: true

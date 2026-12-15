@@ -255,14 +255,27 @@ export interface SubagentPanelLineParts {
   readonly prefix: string
   readonly bullet: string
   readonly namePart: string
+  readonly purpose: string
+  readonly activitySeparator: string
+  readonly activity: string
   readonly description: string
+  /** Right-aligned timing and token count (`▶ 2.5s · ↓ 1,420 tokens`). */
+  readonly rightMetrics: string
   readonly suffix: string
   readonly hint: string
+}
+
+function truncateLineEnd(text: string, maxLen: number): string {
+  if (maxLen <= 0) return ""
+  if (text.length <= maxLen) return text
+  if (maxLen === 1) return "…"
+  return `${text.slice(0, maxLen - 1)}…`
 }
 
 export function formatSubagentPanelLine(options: {
   readonly subagentType: string
   readonly description: string
+  readonly activity?: string | undefined
   readonly isRunning: boolean
   readonly elapsedMs: number
   readonly tokenCount: number
@@ -281,14 +294,50 @@ export function formatSubagentPanelLine(options: {
       : ""
   const hint =
     options.isSelected && !options.isViewed ? ` · x to ${options.isRunning ? "stop" : "clear"}` : ""
-  const suffix = ` ${sep} ${elapsed}${tokenText}`
+  const rightMetrics = `${sep} ${elapsed}${tokenText}`
+  const suffix = ` ${rightMetrics}`
 
-  const reserved =
-    prefix.length + bullet.length + 1 + namePart.length + suffix.length + hint.length + 2
-  const available = Math.max(8, options.maxWidth - reserved)
-  const rawDesc = options.description.replace(/\s+/g, " ").trim()
-  const description =
-    rawDesc.length > available ? `${rawDesc.slice(0, Math.max(1, available - 1))}…` : rawDesc
+  const leftFixed = prefix.length + bullet.length + 1 + namePart.length
+  const rightTotal = rightMetrics.length + hint.length
+  const gapWidth = 2
+  const available = Math.max(8, options.maxWidth - leftFixed - rightTotal - gapWidth)
 
-  return { prefix, bullet, namePart, description, suffix, hint }
+  const rawPurpose = options.description.replace(/\s+/g, " ").trim()
+  const rawActivity = (options.activity ?? "").replace(/\s+/g, " ").trim()
+  const showDistinctActivity =
+    rawActivity.length > 0 && rawActivity.toLowerCase() !== rawPurpose.toLowerCase()
+
+  const separator = " — "
+  let purpose = rawPurpose
+  let activitySeparator = ""
+  let activity = ""
+
+  if (showDistinctActivity) {
+    // Keep persistent <=5-word purpose intact while reserving space for live activity.
+    const maxPurposeLen = Math.min(rawPurpose.length, Math.max(12, Math.floor(available * 0.45)))
+    purpose = truncateLineEnd(rawPurpose, Math.min(available, maxPurposeLen))
+    const remainingForActivity = available - purpose.length - separator.length
+    if (remainingForActivity >= 8) {
+      activitySeparator = separator
+      activity = truncateLineEnd(rawActivity, remainingForActivity)
+    } else {
+      purpose = truncateLineEnd(rawPurpose, available)
+    }
+  } else {
+    purpose = truncateLineEnd(rawPurpose, available)
+  }
+
+  const description = `${purpose}${activitySeparator}${activity}`
+  return {
+    prefix,
+    bullet,
+    namePart,
+    purpose,
+    activitySeparator,
+    activity,
+    description,
+    rightMetrics,
+    suffix,
+    hint
+  }
 }
