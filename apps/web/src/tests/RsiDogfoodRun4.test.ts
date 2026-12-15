@@ -55,7 +55,8 @@ describe("RSI-W8 Dogfood Run #4 Live PQ4A Receipt & Cross-Family PQ4A + DeepSeek
     const receipt = JSON.parse(raw) as Record<string, any>
     expect(receipt["schema"]).toBe("openagents.rsi.dogfood-receipt.v1")
     expect(receipt["issue"]).toBe("#14722")
-    expect(receipt["executionMode"]).toBe("live_confidential_pq4a")
+    expect(receipt["executionMode"]).toBe("live_pq4a_and_deepseek_v41_1214")
+    expect(receipt["upstreamModels"]["deepseekV41Flash1214Tpu"]["reachable"]).toBe(true)
 
     expect(receipt["invariants"]["zeroProbeSimulation"]).toBe(true)
     expect(receipt["invariants"]["zeroCandidateRecipes"]).toBe(true)
@@ -101,10 +102,27 @@ describe("RSI-W8 Dogfood Run #4 Live PQ4A Receipt & Cross-Family PQ4A + DeepSeek
     expect(promo["regressionsN10"]).toBe(0)
     expect(promo["promotedArtifactRef"]).toMatch(/^commit:[0-9a-f]{40}$/)
 
+    const cross = receipt["crossFamilyDeepSeekLoop"]
+    expect(cross).not.toBeNull()
+    expect(cross["promoted"]).toBe(true)
+    expect(cross["outcome"]).toBe("promoted")
+    expect(cross["confirmJudgeIsolated"]).toBe(true)
+    expect(cross["refineryDelivery"]["approved"]).toBe(true)
+    expect(cross["refineryDelivery"]["authorModel"]).toBe("openagents/psionic-deepseek-v41-1214")
+    expect(cross["refineryDelivery"]["authorFamily"]).toBe("deepseek_v41")
+    expect(cross["refineryDelivery"]["reviewerModel"]).toBe("openagents/pq4a")
+    expect(cross["refineryDelivery"]["reviewerFamily"]).toBe("qwen4")
+    expect(cross["refineryDelivery"]["crossFamilyVerified"]).toBe(true)
+    expect(cross["refineryDelivery"]["gitBranch"]).toMatch(/^rsi\/cross-family-fee-calc\//)
+    expect(cross["refineryDelivery"]["gitCommitSha"]).toMatch(/^[0-9a-f]{40}$/)
+    expect(cross["promotionReceipt"]["admitted"]).toBe(true)
+    expect(cross["promotionReceipt"]["pMcNemarOneSided"]).toBeLessThanOrEqual(0.05)
+    expect(cross["tokenUsage"]["totalInputTokens"]).toBeGreaterThan(0)
+    expect(cross["tokenUsage"]["totalOutputTokens"]).toBeGreaterThan(0)
+
     const convex = receipt["convexControlPlane"]
-    expect(convex["syncedLoopCount"]).toBe(1)
-    expect(convex["syncedPromotionCount"]).toBe(1)
-    expect(convex["loopTotalPromotions"]).toBe(1)
+    expect(convex["syncedLoopCount"]).toBe(2)
+    expect(convex["syncedPromotionCount"]).toBe(2)
     const snapJson = JSON.stringify(convex)
     expect(FORBIDDEN_CRYPTO_TERMS.test(snapJson)).toBe(false)
   })

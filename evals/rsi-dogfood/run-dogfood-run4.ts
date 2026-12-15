@@ -589,7 +589,7 @@ export const runRsiDogfoodRun4 = async (opts?: RunDogfoodRun4Options) => {
             yield* creditLedger.grantCredits({
               accountId: dogfoodRun4Caller.accountId,
               grantId: "grant_dogfood_run4_init",
-              amountMicros: 25_000_000, // $25.00 USD credits
+              amountMicros: 50_000_000, // $50.00 USD credits across Confidential PQ4A + Cross-Family DeepSeek loops
               expiresAtMs: 4_102_444_800_000,
               grantType: "topup",
               reason: "OpenAgents Dogfood Run #4 Live PQ4A Credits"
@@ -829,6 +829,124 @@ export const runRsiDogfoodRun4 = async (opts?: RunDogfoodRun4Options) => {
               return { branchName: branchName ?? "", commitSha: commitSha ?? "" }
             })
 
+          // 4b. Live Cross-Family Loop (`standard_zdr`: P1=PQ4A -> P2=DeepSeek V4.1 Flash 1214 -> P3 Confirm ABBA -> P4=PQ4A)
+          let crossFamilyDeepSeekLoop: Record<string, unknown> | null = null
+          if (deepseekTpuStatus.reachable) {
+            const crossRepoDir = path.join(tmpDir, "cross-family-fee-repo")
+            const { headBeforeRsiSha: crossHeadBeforeSha } = createEnterpriseFeeGitRepo(crossRepoDir)
+
+            const crossMined = yield* invoke(dogfoodRun4Caller, "openagents.rsi.mine_benchmark", {
+              source: "git",
+              repo_dir: crossRepoDir,
+              slug: "cross-family-fee-calc",
+              repo_slug: "OpenAgentsInc/cross-family-fee-calc",
+              max_commits: 120,
+              min_records: 36,
+              forbidden_path_globs: ["**/tests/**", "**/package.json"]
+            })
+            const crossBenchId = String(crossMined["benchmark_id"])
+
+            const crossCreated = yield* invoke(dogfoodRun4Caller, "openagents.rsi.create_loop", {
+              slug: "cross-family-fee-calc",
+              title: "Cross-Family PQ4A + DeepSeek V4.1 1214 Fee Accuracy",
+              goal_statement:
+                "Fix src/fee-calculator.mjs so computeEnterpriseTierFeeUsdCents applies 5% base fee, 20% annual contract discount (0.80x baseFee), and $15.00 (1500 cents) rebate when volumeUnits >= 100 floored at 0 cents.",
+              benchmark_id: crossBenchId,
+              workspace_dir: crossRepoDir,
+              confidentiality_tier: "standard_zdr",
+              promotion_mode: "refinery_auto_merge",
+              allowed_levers: ["L-C_repo_code_harness"],
+              use_turnkey_mutator_defaults: false,
+              conversation_id: "conv_dogfood_run4_crossfam",
+              monthly_cap_usd_micros: 10_000_000,
+              min_account_floor_usd_micros: 5_000_000,
+              max_experiment_usd_micros: 2_000_000
+            })
+            const crossLoopId = String((crossCreated["loop"] as { readonly loopId: string }).loopId)
+
+            const crossCalibRes = yield* invoke(dogfoodRun4Caller, "openagents.rsi.calibrate", {
+              loop_id: crossLoopId,
+              workspace_dir: crossRepoDir,
+              calibration_trials: 2,
+              calibration_usd_micros: 25_000
+            })
+            const crossCalibration = crossCalibRes["receipt"] as RsiCalibrationReceipt
+
+            yield* invoke(dogfoodRun4Caller, "openagents.rsi.start", {
+              loop_id: crossLoopId,
+              rrule: "FREQ=MINUTELY;INTERVAL=15"
+            })
+
+            const crossStartWallMs = Date.now()
+            let crossShiftReport: RsiShiftRunReport | null = null
+            let crossShiftsExecuted = 0
+            for (let attempt = 1; attempt <= 3; attempt += 1) {
+              crossShiftsExecuted = attempt
+              const env = yield* invoke(dogfoodRun4Caller, "openagents.rsi.run_shift", {
+                loop_id: crossLoopId,
+                workspace_dir: crossRepoDir,
+                conversation_id: "conv_dogfood_run4_crossfam"
+              })
+              crossShiftReport = env["shift"] as RsiShiftRunReport
+              if (crossShiftReport.promoted) {
+                break
+              }
+            }
+            const crossDurationWallMs = Math.max(1, Date.now() - crossStartWallMs)
+            const crossBranchesOut = runGit(crossRepoDir, [
+              "for-each-ref",
+              "--format=%(refname:short) %(objectname)",
+              "refs/heads/rsi/"
+            ])
+            const crossRefineryBranches = crossBranchesOut
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .filter((l) => l.length > 0)
+              .map((line) => {
+                const [branchName, commitSha] = line.split(/\s+/)
+                return { branchName: branchName ?? "", commitSha: commitSha ?? "" }
+              })
+            const crossPatchedSource = fs.readFileSync(
+              path.join(crossRepoDir, "src/fee-calculator.mjs"),
+              "utf8"
+            )
+
+            if (crossShiftReport) {
+              crossFamilyDeepSeekLoop = {
+                loopId: crossLoopId,
+                slug: "cross-family-fee-calc",
+                confidentialityTier: "standard_zdr",
+                shiftsExecuted: crossShiftsExecuted,
+                shiftDurationWallMs: crossDurationWallMs,
+                calibration: {
+                  receiptId: crossCalibration.receiptId,
+                  admitted: crossCalibration.admitted,
+                  nullProbeScoreBps: crossCalibration.nullProbeScoreBps,
+                  baselineScoreBps: crossCalibration.baselineScoreBps,
+                  confirmProtected403Verified: crossCalibration.confirmProtected403Verified
+                },
+                outcome: crossShiftReport.outcome,
+                promoted: crossShiftReport.promoted,
+                claimId: crossShiftReport.claimId,
+                lever: crossShiftReport.lever,
+                optimizerId: crossShiftReport.optimizerId,
+                failureCodeAutopsied: crossShiftReport.failureCodeAutopsied,
+                canaryPairsEvaluated: crossShiftReport.canaryPairsEvaluated,
+                confirmAbbaPairsEvaluated: crossShiftReport.confirmAbbaPairsEvaluated,
+                confirmJudgeIsolated: crossShiftReport.confirmJudgeIsolated ?? false,
+                debitedUsdMicros: crossShiftReport.debitedUsdMicros,
+                debitedUsd: crossShiftReport.debitedUsd,
+                tokenUsage: crossShiftReport.tokenUsage ?? null,
+                refineryDelivery: crossShiftReport.refineryDelivery ?? null,
+                promotionReceipt: crossShiftReport.promotionReceipt,
+                headBeforeRsiSha: crossHeadBeforeSha,
+                refineryBranches: crossRefineryBranches,
+                patchedSourceExcerpt: crossPatchedSource.trim(),
+                errorReason: crossShiftReport.errorReason
+              }
+            }
+          }
+
           // 5. Verify Convex Control-Plane (`rsiLoops` & `rsiPromotions`) + Sidebar Projection (`RSI-W5`)
           const accountConvexState = yield* ownerConfect.query(
             refs.public.rsi.listRsiLoopsByAccount,
@@ -854,7 +972,11 @@ export const runRsiDogfoodRun4 = async (opts?: RunDogfoodRun4Options) => {
             schema: RSI_DOGFOOD_RECEIPT_SCHEMA_ID,
             issue: "#14722",
             epic: "#14723",
-            executionMode: dryRun ? "dry_run_loopback" : "live_confidential_pq4a",
+            executionMode: dryRun
+              ? "dry_run_loopback"
+              : deepseekTpuStatus.reachable
+                ? "live_pq4a_and_deepseek_v41_1214"
+                : "live_confidential_pq4a",
             executedAtIso: new Date().toISOString(),
             totalElapsedWallMs: Math.max(1, Date.now() - startedAtWallMs),
             upstreamModels: {
@@ -957,6 +1079,7 @@ export const runRsiDogfoodRun4 = async (opts?: RunDogfoodRun4Options) => {
                   promotedArtifactRef: promotionReceipt.promotedArtifactRef
                 }
               : null,
+            crossFamilyDeepSeekLoop,
             convexControlPlane: {
               syncedLoopCount: convexLoops.length,
               syncedPromotionCount: convexPromotions.length,

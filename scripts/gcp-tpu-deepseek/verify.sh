@@ -99,7 +99,14 @@ if [[ -z "$BASE_URL" ]]; then
       -- -N -L "127.0.0.1:${LOCAL_TUNNEL_PORT}:127.0.0.1:${REMOTE_PORT}" -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 &
   else
     gcloud compute tpus tpu-vm ssh "$SLICE_NAME" --project="$PROJECT" --zone="$ZONE" --worker=0 --quiet \
-      -- -N -L "127.0.0.1:${LOCAL_TUNNEL_PORT}:127.0.0.1:${REMOTE_PORT}" -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 &
+      --ssh-flag="-n" \
+      --ssh-flag="-N" \
+      --ssh-flag="-L" \
+      --ssh-flag="127.0.0.1:${LOCAL_TUNNEL_PORT}:127.0.0.1:${REMOTE_PORT}" \
+      --ssh-flag="-o" \
+      --ssh-flag="ExitOnForwardFailure=yes" \
+      --ssh-flag="-o" \
+      --ssh-flag="ServerAliveInterval=15" </dev/null &
   fi
   TUNNEL_PID="$!"
   BASE_URL="http://127.0.0.1:${LOCAL_TUNNEL_PORT}"

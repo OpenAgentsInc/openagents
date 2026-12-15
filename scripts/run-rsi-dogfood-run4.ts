@@ -96,7 +96,15 @@ if (isMain) {
         tokenUsage: receipt.autonomousShift.tokenUsage,
         convexLoops: receipt.convexControlPlane.syncedLoopCount,
         convexPromotions: receipt.convexControlPlane.syncedPromotionCount,
-        deepseekStatus: receipt.upstreamModels.deepseekV41Flash1214Tpu.liveStatus
+        deepseekStatus: receipt.upstreamModels.deepseekV41Flash1214Tpu.liveStatus,
+        crossFamilyDeepSeekLoop: receipt.crossFamilyDeepSeekLoop
+          ? {
+              outcome: receipt.crossFamilyDeepSeekLoop["outcome"],
+              promoted: receipt.crossFamilyDeepSeekLoop["promoted"],
+              refineryDelivery: receipt.crossFamilyDeepSeekLoop["refineryDelivery"],
+              tokenUsage: receipt.crossFamilyDeepSeekLoop["tokenUsage"]
+            }
+          : null
       },
       null,
       2
