@@ -382,7 +382,7 @@ export function loadPolicyManifestFile(filePath: string): {
   }
 }
 
-export function makeTraceSpanId(): string {
+export function nextTraceSpanId(): string {
   return `span_${crypto.randomBytes(4).toString("hex")}`
 }
 

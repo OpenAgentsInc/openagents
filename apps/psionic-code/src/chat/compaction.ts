@@ -307,8 +307,7 @@ export function compactConversationWithDecision(
 
     if (settings.enabled && decisionEndpoint) {
       const questions: Record<string, SystemOneQuestion> = {}
-      for (let i = 0; i < scorable.length; i++) {
-        const msg = scorable[i]!
+      for (const [i, msg] of scorable.entries()) {
         questions[`chunk_${i}`] = {
           type: "score",
           instructions: `Rate how important history message #${i} (${msg.role}) is to retain for the active task/focus.`,
@@ -361,8 +360,7 @@ export function compactConversationWithDecision(
     const retainedMessages: Array<ChatMessage> = []
     const condensedLines: Array<string> = []
 
-    for (let i = 0; i < older.length; i++) {
-      const msg = older[i]!
+    for (const [i, msg] of older.entries()) {
       const immune = isCompactionImmuneMessage(msg)
       let score = rawScores.get(i)
       if (score === undefined) {
@@ -387,8 +385,7 @@ export function compactConversationWithDecision(
       }
     }
 
-    for (let i = 0; i < recent.length; i++) {
-      const msg = recent[i]!
+    for (const [i, msg] of recent.entries()) {
       chunks.push({
         index: splitIdx + i,
         message: msg,

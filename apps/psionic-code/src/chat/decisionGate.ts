@@ -36,7 +36,7 @@ import { RsiFailureMode } from "./rsiMode.ts"
 import {
   buildDefaultPolicyManifest,
   getComponentPin,
-  makeTraceSpanId,
+  nextTraceSpanId,
   type ComponentTraceSpan,
   type PolicyManifest
 } from "../systemone/manifest.ts"
@@ -123,7 +123,7 @@ export class DecisionAuditStore {
     }
     const pin = getComponentPin(this.manifest, receipt.kind)
     this.recordSpan({
-      spanId: makeTraceSpanId(),
+      spanId: nextTraceSpanId(),
       componentId: pin?.id ?? `so.${receipt.kind}.v1`,
       kind: receipt.kind,
       implDigest: pin?.implDigest ?? "unpinned",

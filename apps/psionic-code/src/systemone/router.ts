@@ -412,11 +412,11 @@ export const routeTaskExecution = (
       if (cloudFrontierOpt && cloudFrontierOpt !== cloudStandardOpt) {
         options.push({ tier: "cloud_frontier", endpoint: optionToEndpoint(cloudFrontierOpt) })
       }
-      if (options.length > 0) {
-        let best = options[0]!
+      const firstOpt = options[0]
+      if (firstOpt) {
+        let best = firstOpt
         let bestCost = computeEffectiveCostUsd(best.tier, profile.complexity, lambdaTime)
-        for (let i = 1; i < options.length; i++) {
-          const cand = options[i]!
+        for (const cand of options.slice(1)) {
           const cost = computeEffectiveCostUsd(cand.tier, profile.complexity, lambdaTime)
           if (cost < bestCost) {
             best = cand

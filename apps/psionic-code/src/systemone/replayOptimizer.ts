@@ -51,17 +51,40 @@ export interface PolicyReplayReport {
   >
 }
 
+export interface CalibrationLoraState {
+  readonly turn_number: number
+  readonly verdict: string
+  readonly probabilities: Readonly<Record<string, number>>
+  readonly fallback: boolean
+}
+
 export interface CalibrationLoraRow {
   readonly trace_file: string
   readonly span_id: string
   readonly component_id: string
   readonly kind: string
-  readonly state: Readonly<Record<string, unknown>>
+  readonly state: CalibrationLoraState
   readonly question: string
   readonly label: "true" | "false"
   readonly probability: number
   readonly manifest_digest: string
 }
+
+export interface LoadedReplaySpans {
+  readonly filesScanned: number
+  readonly baselineDigest: string
+  readonly items: ReadonlyArray<ReplayTraceSpanItem>
+}
+
+const ReplayAtifExtraSchema = Schema.Struct({
+  policy_manifest_digest: Schema.optionalKey(Schema.String),
+  component_spans: Schema.optionalKey(Schema.Array(ComponentTraceSpan)),
+  replay_labels: Schema.optionalKey(Schema.Record(Schema.String, Schema.Boolean))
+})
+
+const ReplayAtifDocSchema = Schema.Struct({
+  extra: Schema.optionalKey(ReplayAtifExtraSchema)
+})
 
 export interface NipOptRecord {
   readonly kind: "NIP-OPT"
@@ -95,11 +118,7 @@ function collectAtifFiles(targetPath: string): ReadonlyArray<string> {
   return found
 }
 
-export function loadSpansFromAtifPath(targetPath: string): {
-  readonly filesScanned: number
-  readonly baselineDigest: string
-  readonly items: ReadonlyArray<ReplayTraceSpanItem>
-} {
+export function loadSpansFromAtifPath(targetPath: string): LoadedReplaySpans {
   const files = collectAtifFiles(targetPath)
   const items: Array<ReplayTraceSpanItem> = []
   let baselineDigest = buildDefaultPolicyManifest().manifestDigest
@@ -111,32 +130,24 @@ export function loadSpansFromAtifPath(targetPath: string): {
     } catch {
       continue
     }
-    if (typeof parsed !== "object" || parsed === null) continue
-    const extra = (parsed as { readonly extra?: Record<string, unknown> }).extra
-    if (!extra || typeof extra !== "object") continue
-    if (typeof extra.policy_manifest_digest === "string" && extra.policy_manifest_digest.length === 64) {
+    const decodedDoc = Schema.decodeUnknownOption(ReplayAtifDocSchema)(parsed)
+    if (Option.isNone(decodedDoc)) continue
+    const extra = decodedDoc.value.extra
+    if (!extra) continue
+    if (extra.policy_manifest_digest && extra.policy_manifest_digest.length === 64) {
       baselineDigest = extra.policy_manifest_digest
     }
-    const rawSpans = extra.component_spans
-    if (!Array.isArray(rawSpans)) continue
-    const groundTruthMap =
-      typeof extra.replay_labels === "object" && extra.replay_labels !== null
-        ? (extra.replay_labels as Record<string, boolean>)
-        : {}
+    const spans = extra.component_spans
+    if (!spans) continue
+    const groundTruthMap = extra.replay_labels ?? {}
 
-    for (const raw of rawSpans) {
-      const decoded = Schema.decodeUnknownOption(ComponentTraceSpan)(raw)
-      if (Option.isSome(decoded)) {
-        const span = decoded.value
-        items.push({
-          traceFile: path.basename(file),
-          span,
-          groundTruthPositive:
-            typeof groundTruthMap[span.spanId] === "boolean"
-              ? groundTruthMap[span.spanId]
-              : undefined
-        })
-      }
+    for (const span of spans) {
+      const label = groundTruthMap[span.spanId]
+      items.push({
+        traceFile: path.basename(file),
+        span,
+        groundTruthPositive: typeof label === "boolean" ? label : undefined
+      })
     }
   }
 
