@@ -23,6 +23,7 @@ import {
   type NostrFaceWebSocketLike,
 } from "../src/sidecars/nostrfaceClient.ts";
 import { resolveSharedQwen4Paths } from "../src/sidecars/qwen4LocalPaths.ts";
+import { downloadUrlToPartFileWithSwarm } from "../src/sidecars/storeIo.ts";
 
 function makeMacHw(ramGB: number, freeDiskGB = 120): PsionicHardwareSelectionReport {
   return {
@@ -252,6 +253,86 @@ describe("PQ4A Swarm Locators, Model Packs, NostrFace Client & Shared Paths", ()
       expect(ready.mmprojPresent).toBe(true);
       expect(ready.dflashPresent).toBe(true);
       expect(ready.pq4aLoraPresent).toBe(true);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("hands off to fast persistent HTTP streaming when swarm has 0 peers (and clears sparse .part)", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-swarm-handoff-"));
+    try {
+      const partPath = path.join(tmp, "model.gguf.part");
+      const payload = Buffer.from("fast-http-streamed-payload-ok");
+      let swarmCalled = 0;
+      let httpCalled = 0;
+
+      await downloadUrlToPartFileWithSwarm({
+        id: "test-handoff",
+        name: "Test Model",
+        fileName: "model.gguf",
+        downloadURL: "https://huggingface.co/example/repo/resolve/main/model.gguf",
+        expectedBytes: 8 * 1024 * 1024, // >= 4 MiB triggers no-peer handoff
+        sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        swarm: {
+          piecesRoot: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          infohashV2: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        },
+        diskHeadroomBytes: 0,
+        requiresHFToken: false,
+        httpRangeEnd: null,
+        dir: tmp,
+        partPath,
+        signal: new AbortController().signal,
+        hfToken: null,
+        swarmBinaryPath: "/usr/bin/fake-openagents-swarm",
+        hasCustomFetchFn: true,
+        explicitSwarmBinary: true,
+        env: { OPENAGENTS_SWARM_NO_PEER_HANDOFF_MS: "50" },
+        fetchFn: (async () => {
+          httpCalled += 1;
+          return new Response(payload, {
+            status: 200,
+            headers: { "content-length": String(payload.length) },
+          });
+        }) as unknown as typeof fetch,
+        freeDiskBytesFn: () => 100 * 1024 ** 3,
+        maxRetries: 0,
+        retryDelayMs: 10,
+        progressIntervalMs: 10,
+        runSwarmFetchFn: async (swarmOpts) => {
+          swarmCalled += 1;
+          // Simulate openagents-swarm sparse-preallocating .part + .part.state.json with 0 peers
+          fs.writeFileSync(partPath, Buffer.alloc(1024));
+          fs.writeFileSync(`${partPath}.state.json`, "{}");
+          swarmOpts.onProgress?.({
+            phase: "downloading",
+            downloadedBytes: 0,
+            totalBytes: 8 * 1024 * 1024,
+            bytesPerSec: 0,
+            source: "huggingface",
+            connectedPeers: 0,
+            lanPeers: 0,
+            seeders: 0,
+            swarmBytes: 0,
+            hfBytes: 0,
+          });
+          await new Promise<void>((_, reject) => {
+            swarmOpts.signal?.addEventListener("abort", () => reject(new Error("aborted")), {
+              once: true,
+            });
+          });
+          return { lastEvent: null };
+        },
+        onProgress: () => {},
+      }).catch((err: Error) => {
+        // payload.length < 8 MiB triggers truncation check AFTER fast HTTP ran; assert HTTP took over cleanly
+        expect(err.message).toContain("Download truncated");
+      });
+
+      expect(swarmCalled).toBe(1);
+      expect(httpCalled).toBe(1);
+      expect(fs.existsSync(`${partPath}.state.json`)).toBe(false);
+      expect(fs.readFileSync(partPath).equals(payload)).toBe(true);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }

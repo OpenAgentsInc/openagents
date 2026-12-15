@@ -905,70 +905,152 @@ export async function downloadUrlToPartFileWithSwarm(
       opts.env["OPENAGENTS_HF_FIRST"] === "1" ||
       opts.env["OPENAGENTS_HF_FIRST"] === "true";
 
-    try {
-      const resolvedSwarm =
-        opts.swarm ??
-        (opts.sha256 && !opts.hasCustomFetchFn
-          ? await resolveSwarmLocatorWithFallback({
-              sha256: opts.sha256,
-              env: opts.env,
-              fetchFn: opts.fetchFn,
-              timeoutMs: 2_000,
-            })
-          : undefined);
-      await opts.runSwarmFetchFn({
-        binaryPath: opts.swarmBinaryPath,
-        id: opts.id,
-        downloadURL: opts.downloadURL,
-        partPath: opts.partPath,
-        expectedBytes: opts.expectedBytes,
-        sha256: opts.sha256,
-        swarm: resolvedSwarm,
-        httpRangeEnd: opts.httpRangeEnd,
-        gateTarget: opts.gateTarget,
-        hfToken: opts.hfToken,
-        hfFirst,
-        extraPeers: opts.swarmExtraPeers,
-        disableLsd: opts.swarmDisableLsd,
-        disableDht: opts.swarmDisableDht,
-        swarmGraceMs: opts.swarmGraceMs,
-        env: opts.env,
-        signal: opts.signal,
-        onProgress: (ev) => {
-          const dl = (opts.aggregateOffsetBytes ?? 0) + ev.downloadedBytes;
-          const tot = opts.aggregateTotalBytes ?? ev.totalBytes;
-          const rem = Math.max(0, tot - dl);
-          const etaSeconds = ev.bytesPerSec > 0 ? Math.ceil(rem / ev.bytesPerSec) : null;
-          opts.onProgress({
-            variantId: opts.id,
-            phase: "downloading",
-            downloadedBytes: dl,
-            totalBytes: tot,
-            bytesPerSec: ev.bytesPerSec,
-            etaSeconds,
-            verifyPct: 0,
-            source: ev.source,
-            connectedPeers: ev.connectedPeers,
-            lanPeers: ev.lanPeers,
-            seeders: ev.seeders,
-            swarmBytes: ev.swarmBytes,
-            hfBytes: ev.hfBytes,
-          });
-        },
-      });
-      return;
-    } catch (err) {
+    const hasExplicitPeers = Boolean(opts.swarmExtraPeers && opts.swarmExtraPeers.length > 0);
+    const canStreamFastHttp =
+      opts.downloadURL.startsWith("http") &&
+      !isPlainLoopbackHttpUrl(opts.downloadURL) &&
+      !hasExplicitPeers &&
+      opts.env["OPENAGENTS_SWARM_NO_HANDOFF"] !== "1";
+
+    const resolvedSwarm =
+      opts.swarm ??
+      (opts.sha256 && !opts.hasCustomFetchFn
+        ? await resolveSwarmLocatorWithFallback({
+            sha256: opts.sha256,
+            env: opts.env,
+            fetchFn: opts.fetchFn,
+            timeoutMs: 2_000,
+          })
+        : undefined);
+
+    // If a previous swarm run left a sparse-preallocated `.part` + `.part.state.json` and we are
+    // handing off to contiguous HTTP Range streaming, clear both so streaming starts cleanly.
+    const cleanupSparseSwarmPart = async (): Promise<void> => {
+      const statePath = `${opts.partPath}.state.json`;
+      if (fs.existsSync(statePath)) {
+        await fsp.rm(opts.partPath, { force: true }).catch((e) => {
+          recordNonFatalError("sidecars/storeIo", e);
+        });
+        await fsp.rm(statePath, { force: true }).catch((e) => {
+          recordNonFatalError("sidecars/storeIo", e);
+        });
+      }
+    };
+
+    // When no BEP 52 swarm locator exists (e.g. safetensors Decision-8B shards) or HF-first is
+    // requested, stream directly over persistent HTTP instead of 1 MiB TLS-per-chunk polling.
+    const skipSwarmForDirectHttp = canStreamFastHttp && (hfFirst || !resolvedSwarm);
+
+    if (skipSwarmForDirectHttp) {
+      await cleanupSparseSwarmPart();
+    } else {
+      const swarmAbort = new AbortController();
+      const onParentAbort = (): void => {
+        swarmAbort.abort();
+      };
       if (opts.signal.aborted) {
-        throw err;
+        swarmAbort.abort();
+      } else {
+        opts.signal.addEventListener("abort", onParentAbort, { once: true });
       }
-      const msg = err instanceof Error ? err.message : String(err);
-      if (msg.includes("piece-0 header gate")) {
-        await fsp.rm(opts.partPath, { force: true }).catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
-        await fsp.rm(`${opts.partPath}.state.json`, { force: true }).catch((err) => { recordNonFatalError("sidecars/storeIo", err) });
-        throw err;
-      }
-      if (!opts.downloadURL.startsWith("http")) {
-        throw err;
+
+      const rawHandoffEnv = Number.parseInt(
+        opts.env["OPENAGENTS_SWARM_NO_PEER_HANDOFF_MS"]?.trim() ?? "",
+        10,
+      );
+      const handoffMs =
+        Number.isFinite(rawHandoffEnv) && rawHandoffEnv > 0
+          ? rawHandoffEnv
+          : Math.max(4_000, (opts.swarmGraceMs ?? 1_500) + 3_500);
+      const enableNoPeerHandoff =
+        canStreamFastHttp && opts.expectedBytes >= 4 * 1024 * 1024;
+
+      let sawSwarmPeer = false;
+      let handedOffToFastHttp = false;
+      const handoffTimer: ReturnType<typeof setTimeout> | null = enableNoPeerHandoff
+        ? setTimeout(() => {
+            if (!sawSwarmPeer && !opts.signal.aborted) {
+              handedOffToFastHttp = true;
+              swarmAbort.abort();
+            }
+          }, handoffMs)
+        : null;
+
+      try {
+        await opts.runSwarmFetchFn({
+          binaryPath: opts.swarmBinaryPath,
+          id: opts.id,
+          downloadURL: opts.downloadURL,
+          partPath: opts.partPath,
+          expectedBytes: opts.expectedBytes,
+          sha256: opts.sha256,
+          swarm: resolvedSwarm,
+          httpRangeEnd: opts.httpRangeEnd,
+          gateTarget: opts.gateTarget,
+          hfToken: opts.hfToken,
+          hfFirst,
+          extraPeers: opts.swarmExtraPeers,
+          disableLsd: opts.swarmDisableLsd,
+          disableDht: opts.swarmDisableDht,
+          swarmGraceMs: opts.swarmGraceMs,
+          env: opts.env,
+          signal: swarmAbort.signal,
+          onProgress: (ev) => {
+            if (
+              (ev.connectedPeers ?? 0) > 0 ||
+              (ev.lanPeers ?? 0) > 0 ||
+              (ev.swarmBytes ?? 0) > 0
+            ) {
+              sawSwarmPeer = true;
+              if (handoffTimer) clearTimeout(handoffTimer);
+            }
+            const dl = (opts.aggregateOffsetBytes ?? 0) + ev.downloadedBytes;
+            const tot = opts.aggregateTotalBytes ?? ev.totalBytes;
+            const rem = Math.max(0, tot - dl);
+            const etaSeconds = ev.bytesPerSec > 0 ? Math.ceil(rem / ev.bytesPerSec) : null;
+            opts.onProgress({
+              variantId: opts.id,
+              phase: "downloading",
+              downloadedBytes: dl,
+              totalBytes: tot,
+              bytesPerSec: ev.bytesPerSec,
+              etaSeconds,
+              verifyPct: 0,
+              source: ev.source,
+              connectedPeers: ev.connectedPeers,
+              lanPeers: ev.lanPeers,
+              seeders: ev.seeders,
+              swarmBytes: ev.swarmBytes,
+              hfBytes: ev.hfBytes,
+            });
+          },
+        });
+        return;
+      } catch (err) {
+        if (opts.signal.aborted) {
+          throw err;
+        }
+        if (handedOffToFastHttp) {
+          await cleanupSparseSwarmPart();
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (msg.includes("piece-0 header gate")) {
+            await fsp.rm(opts.partPath, { force: true }).catch((e) => {
+              recordNonFatalError("sidecars/storeIo", e);
+            });
+            await fsp.rm(`${opts.partPath}.state.json`, { force: true }).catch((e) => {
+              recordNonFatalError("sidecars/storeIo", e);
+            });
+            throw err;
+          }
+          if (!opts.downloadURL.startsWith("http")) {
+            throw err;
+          }
+          await cleanupSparseSwarmPart();
+        }
+      } finally {
+        if (handoffTimer) clearTimeout(handoffTimer);
+        opts.signal.removeEventListener("abort", onParentAbort);
       }
     }
   }
