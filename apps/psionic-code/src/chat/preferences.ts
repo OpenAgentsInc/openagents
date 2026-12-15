@@ -1,0 +1,81 @@
+/**
+ * Layer 2 — Persisted user preferences (`~/.openagents/psionic-code/preferences.json`).
+ *
+ * Remembers the user's chosen model and execution mode across `psi` sessions so
+ * restarting never reverts to a tiny fallback model.
+ */
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+
+export const PreferenceExecutionMode = Schema.Literals(["auto", "cloud", "local"])
+export type PreferenceExecutionMode = typeof PreferenceExecutionMode.Type
+
+export const PsionicPreferences = Schema.Struct({
+  mode: Schema.optionalKey(PreferenceExecutionMode),
+  model: Schema.optionalKey(Schema.NonEmptyString),
+  provider: Schema.optionalKey(Schema.String),
+  baseUrl: Schema.optionalKey(Schema.String)
+})
+export type PsionicPreferences = typeof PsionicPreferences.Type
+
+const PsionicPreferencesJson = Schema.fromJsonString(PsionicPreferences)
+
+export function resolvePreferencesFilePath(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "psionic-code", "preferences.json")
+}
+
+export function readStoredPreferences(
+  homeDir: string = os.homedir()
+): PsionicPreferences | undefined {
+  const filePath = resolvePreferencesFilePath(homeDir)
+  try {
+    const raw = fs.readFileSync(filePath, "utf8")
+    const decoded = Schema.decodeOption(PsionicPreferencesJson)(raw)
+    return Option.isSome(decoded) ? decoded.value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function saveStoredPreferences(
+  patch: PsionicPreferences,
+  homeDir: string = os.homedir()
+): PsionicPreferences {
+  const existing = readStoredPreferences(homeDir) ?? {}
+  const merged = buildMergedPreferences(existing, patch)
+
+  const filePath = resolvePreferencesFilePath(homeDir)
+  const dir = path.dirname(filePath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.${process.pid}.tmp`
+  fs.writeFileSync(tmpPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 })
+  fs.renameSync(tmpPath, filePath)
+  return merged
+}
+
+interface MutablePreferencesDraft {
+  mode?: PreferenceExecutionMode
+  model?: string
+  provider?: string
+  baseUrl?: string
+}
+
+function buildMergedPreferences(
+  existing: PsionicPreferences,
+  patch: PsionicPreferences
+): PsionicPreferences {
+  const mode = patch.mode ?? existing.mode
+  const model = patch.model ?? existing.model
+  const provider = patch.provider ?? existing.provider
+  const baseUrl = patch.baseUrl ?? existing.baseUrl
+
+  const raw: MutablePreferencesDraft = {}
+  if (mode !== undefined) raw.mode = mode
+  if (model !== undefined) raw.model = model
+  if (provider !== undefined) raw.provider = provider
+  if (baseUrl !== undefined) raw.baseUrl = baseUrl
+  return Schema.decodeSync(PsionicPreferences)(raw)
+}

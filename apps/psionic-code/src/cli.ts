@@ -18,6 +18,7 @@ export interface CliResult {
 export interface ParsedCliArgs {
   readonly mode: "version" | "help" | "print" | "tui" | "login" | "logout" | "whoami" | "error"
   readonly executionMode: ExecutionMode
+  readonly explicitMode: boolean
   readonly prompt?: string | undefined
   readonly model?: string | undefined
   readonly baseUrl?: string | undefined
@@ -75,6 +76,7 @@ export function formatHelp(): string {
 export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   const args = argv[0] === "--" ? argv.slice(1) : argv
   let executionMode: ExecutionMode = "auto"
+  let explicitMode = false
   let prompt: string | undefined
   let model: string | undefined
   let baseUrl: string | undefined
@@ -98,17 +100,19 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     if (arg === undefined) continue
 
     if (arg === "--version" || arg === "-v" || arg === "-V") {
-      return { mode: "version", executionMode, noBrowser: false, json: false }
+      return { mode: "version", executionMode, explicitMode: false, noBrowser: false, json: false }
     }
     if (arg === "--help" || arg === "-h") {
-      return { mode: "help", executionMode, noBrowser: false, json: false }
+      return { mode: "help", executionMode, explicitMode: false, noBrowser: false, json: false }
     }
     if (arg === "--cloud") {
       executionMode = "cloud"
+      explicitMode = true
       continue
     }
     if (arg === "--local") {
       executionMode = "local"
+      explicitMode = true
       continue
     }
     if (arg === "--mode") {
@@ -117,12 +121,14 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         return {
           mode: "error",
           executionMode,
+          explicitMode,
           noBrowser,
           json,
           error: "Invalid --mode value. Expected: auto, cloud, or local."
         }
       }
       executionMode = next
+      explicitMode = true
       i += 1
       continue
     }
@@ -144,6 +150,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         return {
           mode: "error",
           executionMode,
+          explicitMode,
           noBrowser,
           json,
           error: "Missing value for --email"
@@ -159,6 +166,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         return {
           mode: "error",
           executionMode,
+          explicitMode,
           noBrowser,
           json,
           error: "Missing value for --provider"
@@ -174,6 +182,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         return {
           mode: "error",
           executionMode,
+          explicitMode,
           noBrowser,
           json,
           error: "Missing value for --api-key"
@@ -198,6 +207,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         return {
           mode: "error",
           executionMode,
+          explicitMode,
           noBrowser,
           json,
           error: `Missing value for ${arg}`
@@ -213,6 +223,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         return {
           mode: "error",
           executionMode,
+          explicitMode,
           noBrowser,
           json,
           error: "Missing value for --base-url"
@@ -228,6 +239,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         return {
           mode: "error",
           executionMode,
+          explicitMode,
           noBrowser,
           json,
           error: "Missing value for --system"
@@ -241,6 +253,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       return {
         mode: "error",
         executionMode,
+        explicitMode,
         noBrowser,
         json,
         error: `Unknown option: ${arg}`
@@ -253,6 +266,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     return {
       mode: subcommand,
       executionMode,
+      explicitMode,
       email,
       oauthProvider,
       apiKey,
@@ -266,6 +280,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       return {
         mode: "error",
         executionMode,
+        explicitMode,
         noBrowser,
         json,
         error: 'Missing prompt text for -p/--print. Example: psionic-code -p "hello"'
@@ -274,6 +289,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     return {
       mode: "print",
       executionMode,
+      explicitMode,
       prompt,
       model,
       baseUrl,
@@ -286,6 +302,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   return {
     mode: "tui",
     executionMode,
+    explicitMode,
     prompt,
     model,
     baseUrl,
@@ -354,7 +371,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
   if (parsed.mode === "print") {
     const { runHeadlessPrompt } = await import("./modes/headless.ts")
     return runHeadlessPrompt({
-      mode: parsed.executionMode,
+      mode: parsed.explicitMode ? parsed.executionMode : undefined,
       prompt: parsed.prompt ?? "",
       baseUrl: parsed.baseUrl,
       model: parsed.model,
@@ -374,7 +391,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
 
   const { launchChatTui } = await import("./tui/chatApp.ts")
   await launchChatTui({
-    mode: parsed.executionMode,
+    mode: parsed.explicitMode ? parsed.executionMode : undefined,
     baseUrl: parsed.baseUrl,
     model: parsed.model,
     systemPrompt: parsed.systemPrompt

@@ -27,7 +27,8 @@ import {
   startMagicEmailLogin,
   verifyMagicEmailLogin
 } from "../auth/openagentsAuth.ts"
-import { ensureLocalPsionicServer, stopManagedPsionicServers } from "../chat/localPsionic.ts"
+import { ensureLocalPsionicServer } from "../chat/localPsionic.ts"
+import { readStoredPreferences, saveStoredPreferences } from "../chat/preferences.ts"
 import {
   ChatTurnEvent,
   DEFAULT_SYSTEM_PROMPT,
@@ -85,7 +86,8 @@ async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
   const theme = options.theme ?? DARKLIT_PSIONIC_THEME
   const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT
-  let activeMode: ExecutionMode = options.mode ?? "auto"
+  const initialSavedPrefs = readStoredPreferences()
+  let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
 
   const renderer = await createCliRenderer({
     screenMode: "alternate-screen",
@@ -285,7 +287,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (closing) return
     closing = true
     activeAbort?.abort()
-    stopManagedPsionicServers()
     await shutdownRenderer(renderer)
     resolveExit()
   }
@@ -494,6 +495,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     if (action.kind === "switch-mode") {
       isStreaming = true
+      saveStoredPreferences({ mode: action.mode })
       activityText.content = `Switching to ${action.mode} mode…`
       activityText.fg = theme.feedback.info
       renderer.requestRender()
@@ -561,6 +563,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "output") {
+      if (action.switchedEndpoint) {
+        saveStoredPreferences({
+          model: action.switchedEndpoint.model,
+          provider: action.switchedEndpoint.provider,
+          baseUrl: action.switchedEndpoint.baseUrl
+        })
+      }
       appendNotice(action.text, theme.text.secondary)
       updateStatusBar()
       return
@@ -577,11 +586,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             renderer.requestRender()
           }
         })
+        const nextProvider = action.spec.kind === "qwen4" ? "psionic-qwen4" : "psionic-inkling"
         session.setEndpoint({
-          provider: "psionic-local",
+          provider: nextProvider,
           protocol: "openai",
           baseUrl,
           model: action.spec.id
+        })
+        saveStoredPreferences({
+          model: action.spec.id,
+          provider: nextProvider,
+          baseUrl
         })
         appendNotice(
           `Started & switched to ${action.spec.label} (${baseUrl}).`,

@@ -25,6 +25,7 @@ import {
   ensureLocalPsionicServer,
   type InstalledLocalPsionicModel
 } from "./localPsionic.ts"
+import { readStoredPreferences } from "./preferences.ts"
 
 export const PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY =
   "__PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY__" as const
@@ -130,9 +131,18 @@ export interface ResolveEndpointOptions {
 const FLAGSHIP_PSIONIC_PROBES: ReadonlyArray<{
   readonly provider: string
   readonly baseUrl: string
+  readonly aliases?: ReadonlyArray<string> | undefined
 }> = [
-  { provider: "psionic-qwen4", baseUrl: "http://127.0.0.1:8093/v1" },
-  { provider: "psionic-inkling", baseUrl: "http://127.0.0.1:18794/v1" },
+  {
+    provider: "psionic-qwen4",
+    baseUrl: "http://127.0.0.1:8093/v1",
+    aliases: ["local/psionic-qwen4-35b-a3b", "local/qwen4", "qwen4-local"]
+  },
+  {
+    provider: "psionic-inkling",
+    baseUrl: "http://127.0.0.1:18794/v1",
+    aliases: ["local/psionic-inkling-2-mini", "local/inkling", "inkling-local"]
+  },
   { provider: "psionic-ergo", baseUrl: "http://127.0.0.1:8091/v1" },
   { provider: "psionic-local", baseUrl: "http://127.0.0.1:8090/v1" },
   { provider: "psionic-serve", baseUrl: "http://127.0.0.1:8081/v1" }
@@ -419,6 +429,7 @@ export async function discoverAvailableModelsDetailed(
     )
     for (const { probe, models } of flagshipResults) {
       for (const m of models) {
+        const mergedAliases = [...(m.aliases ?? []), ...(probe.aliases ?? [])]
         catalog.push({
           id: m.id,
           label: m.label,
@@ -426,7 +437,7 @@ export async function discoverAvailableModelsDetailed(
           protocol: "openai",
           baseUrl: probe.baseUrl,
           status: "live",
-          aliases: m.aliases
+          aliases: mergedAliases.length > 0 ? mergedAliases : undefined
         })
       }
     }
@@ -545,8 +556,8 @@ export async function discoverAvailableModelsDetailed(
         status: "local-installed",
         aliases:
           spec.kind === "qwen4"
-            ? ["local/qwen4", "qwen4-local"]
-            : ["local/inkling", "inkling-local"],
+            ? ["local/qwen4", "qwen4-local", "qwen4-35b-a3b"]
+            : ["local/inkling", "inkling-local", "inkling-2-mini"],
         localPsionic: spec
       })
     }
@@ -591,9 +602,11 @@ export const resolveChatSelection = (
 ): Effect.Effect<ResolvedChatSelection, ChatProviderError> =>
   Effect.tryPromise({
     try: async (): Promise<ResolvedChatSelection> => {
-      const mode: ExecutionMode = options.mode ?? "auto"
       const env = options.env ?? process.env
+      const homeDir = options.homeDir ?? os.homedir()
       const fetchImpl = options.fetchImpl ?? fetch
+      const savedPrefs = readStoredPreferences(homeDir)
+      const mode: ExecutionMode = options.mode ?? savedPrefs?.mode ?? "auto"
 
       const explicitUrl =
         options.baseUrl ??
@@ -640,40 +653,67 @@ export const resolveChatSelection = (
         return { mode, endpoint, catalog }
       }
 
-      const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed(options)
-      const requestedModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
+      const { models: catalog, cloudAuth } = await discoverAvailableModelsDetailed({
+        ...options,
+        mode,
+        homeDir
+      })
+      const explicitModel = options.model ?? readEnv(env, "PSIONIC_MODEL")
+      const preferredModel = explicitModel ?? savedPrefs?.model
 
-      if (requestedModel) {
-        const matched = matchCatalogModel(catalog, requestedModel)
-        if (matched) {
-          if (matched.localPsionic && matched.status === "local-installed") {
-            const baseUrl = await ensureLocalPsionicServer(matched.localPsionic, {
-              onProgress: options.onProgress,
-              fetchImpl
-            })
-            const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
-            const liveId = liveModels[0]?.id ?? matched.id
-            return {
-              mode,
-              cloudAuth,
-              endpoint: {
-                provider: matched.provider,
-                protocol: "openai",
-                baseUrl,
-                model: liveId
-              },
-              catalog
-            }
-          }
-          return { mode, cloudAuth, endpoint: optionToEndpoint(matched), catalog }
-        }
-        const firstLive = catalog.find((c) => c.status !== "local-installed")
-        if (firstLive) {
+      const bootAndReturn = async (
+        matched: AvailableModelOption
+      ): Promise<ResolvedChatSelection> => {
+        if (matched.localPsionic && matched.status === "local-installed") {
+          const baseUrl = await ensureLocalPsionicServer(matched.localPsionic, {
+            onProgress: options.onProgress,
+            fetchImpl,
+            homeDir
+          })
+          const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
+          const liveId = liveModels[0]?.id ?? matched.id
+          const provider =
+            matched.localPsionic.kind === "qwen4" ? "psionic-qwen4" : "psionic-inkling"
+          const updatedCatalog = catalog.map((item) =>
+            item.id === matched.id
+              ? {
+                  ...item,
+                  id: liveId,
+                  provider,
+                  status: "live" as const,
+                  aliases: [...(item.aliases ?? []), matched.id]
+                }
+              : item
+          )
           return {
             mode,
             cloudAuth,
-            endpoint: { ...optionToEndpoint(firstLive), model: requestedModel },
-            catalog
+            endpoint: {
+              provider,
+              protocol: "openai",
+              baseUrl,
+              model: liveId
+            },
+            catalog: updatedCatalog
+          }
+        }
+        return { mode, cloudAuth, endpoint: optionToEndpoint(matched), catalog }
+      }
+
+      if (preferredModel) {
+        const matched = matchCatalogModel(catalog, preferredModel)
+        if (matched) {
+          return bootAndReturn(matched)
+        }
+        if (explicitModel) {
+          const firstLive = catalog.find((c) => c.status !== "local-installed")
+          if (firstLive) {
+            return {
+              mode,
+              cloudAuth,
+              endpoint: { ...optionToEndpoint(firstLive), model: explicitModel },
+              catalog
+            }
           }
         }
       }
@@ -716,7 +756,14 @@ export const resolveChatSelection = (
         }
       }
 
-      // 4. Already-running local Pylon Psionic Metal server (18197) or other chat-capable local server
+      // 4. Installed flagship local Psionic Metal models (Qwen4 35B-A3B > Inkling 2 Mini)
+      //    auto-booted on demand — preferred over tiny fallback Pylon models (e.g. 0.8B Qwen3.5).
+      const firstInstalled = catalog.find((m) => m.localPsionic !== undefined)
+      if (firstInstalled) {
+        return bootAndReturn(firstInstalled)
+      }
+
+      // 5. Fallback to running local Pylon server (18197) or any other chat-capable local server
       const runningPylon = catalog.find(
         (m) => m.status === "live" && m.provider === "psionic-pylon"
       )
@@ -726,27 +773,6 @@ export const resolveChatSelection = (
 
       const anyLive = catalog.find((m) => m.status === "live")
       if (anyLive) return { mode, cloudAuth, endpoint: optionToEndpoint(anyLive), catalog }
-
-      // 5. Boot first installed local Psionic Metal server on demand
-      const firstInstalled = catalog.find((m) => m.localPsionic !== undefined)
-      if (firstInstalled?.localPsionic) {
-        const baseUrl = await ensureLocalPsionicServer(firstInstalled.localPsionic, {
-          onProgress: options.onProgress,
-          fetchImpl
-        })
-        const liveModels = await probeOpenAiModels(baseUrl, undefined, fetchImpl, 2000)
-        return {
-          mode,
-          cloudAuth,
-          endpoint: {
-            provider: "psionic-local",
-            protocol: "openai",
-            baseUrl,
-            model: liveModels[0]?.id ?? firstInstalled.id
-          },
-          catalog
-        }
-      }
 
       throw new ChatProviderError({
         message:

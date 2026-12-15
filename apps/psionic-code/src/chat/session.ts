@@ -28,7 +28,11 @@ export interface ChatSessionStats {
 }
 
 export type SlashActionResult =
-  | { readonly kind: "output"; readonly text: string }
+  | {
+      readonly kind: "output"
+      readonly text: string
+      readonly switchedEndpoint?: ChatEndpoint | undefined
+    }
   | { readonly kind: "clear"; readonly text: string }
   | {
       readonly kind: "boot-local-psionic"
@@ -271,16 +275,19 @@ export class ChatSession {
               spec: matched.localPsionic
             }
           }
-          this.setEndpoint(optionToEndpoint(matched))
+          const nextEndpoint = optionToEndpoint(matched)
+          this.setEndpoint(nextEndpoint)
           return {
             kind: "output",
-            text: `Switched to ${matched.id} (${matched.provider} · ${matched.baseUrl}).`
+            text: `Switched to ${matched.id} (${matched.provider} · ${matched.baseUrl}).`,
+            switchedEndpoint: nextEndpoint
           }
         }
         this.setModel(parsed.args)
         return {
           kind: "output",
-          text: `Switched active model to ${this.endpoint.model} (${this.endpoint.provider}).`
+          text: `Switched active model to ${this.endpoint.model} (${this.endpoint.provider}).`,
+          switchedEndpoint: this.endpoint
         }
       }
 

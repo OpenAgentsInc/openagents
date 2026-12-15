@@ -125,6 +125,8 @@ async function isServerHealthy(port: number, fetchImpl: typeof fetch): Promise<b
 
 /**
  * Ensure a discovered local Psionic Metal server is running and healthy on its loopback port.
+ * Spawns detached with logs in `~/.openagents/psionic-code/logs/` so the warm Metal server
+ * stays loaded across `psi` restarts and reconnects in milliseconds.
  */
 export async function ensureLocalPsionicServer(
   spec: InstalledLocalPsionicModel,
@@ -132,9 +134,11 @@ export async function ensureLocalPsionicServer(
     readonly onProgress?: ((msg: string) => void) | undefined
     readonly fetchImpl?: typeof fetch | undefined
     readonly timeoutMs?: number | undefined
+    readonly homeDir?: string | undefined
   } = {}
 ): Promise<string> {
   const fetchImpl = options.fetchImpl ?? fetch
+  const homeDir = options.homeDir ?? os.homedir()
   const baseUrl = `http://127.0.0.1:${spec.port}/v1`
   if (await isServerHealthy(spec.port, fetchImpl)) {
     return baseUrl
@@ -159,26 +163,40 @@ export async function ensureLocalPsionicServer(
     args.push("--idle-exit-s", "600")
   }
 
+  const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
+  fs.mkdirSync(logDir, { recursive: true, mode: 0o700 })
+  const logPath = path.join(logDir, `${spec.kind}.log`)
+  const logFd = fs.openSync(logPath, "w")
+
   options.onProgress?.(`Booting ${spec.label} on 127.0.0.1:${spec.port}…`)
-  const child = spawn(spec.binaryPath, args, {
-    stdio: ["ignore", "ignore", "pipe"]
-  })
+  let child: ChildProcess
+  try {
+    child = spawn(spec.binaryPath, args, {
+      detached: true,
+      stdio: ["ignore", "ignore", logFd]
+    })
+  } finally {
+    fs.closeSync(logFd)
+  }
   managedChildren.set(spec.id, child)
 
-  let stderrTail = ""
-  child.stderr?.on("data", (chunk: Buffer) => {
-    stderrTail = (stderrTail + chunk.toString("utf8")).slice(-400)
-  })
+  const readLogTail = (): string => {
+    try {
+      return fs.readFileSync(logPath, "utf8").slice(-400).trim()
+    } catch {
+      return ""
+    }
+  }
 
   const deadline = Date.now() + (options.timeoutMs ?? 60_000)
   while (Date.now() < deadline) {
     if (child.exitCode !== null) {
       managedChildren.delete(spec.id)
-      throw new Error(
-        `${spec.label} exited with code ${child.exitCode}${stderrTail ? `: ${stderrTail.trim()}` : ""}`
-      )
+      const tail = readLogTail()
+      throw new Error(`${spec.label} exited with code ${child.exitCode}${tail ? `: ${tail}` : ""}`)
     }
     if (await isServerHealthy(spec.port, fetchImpl)) {
+      child.unref()
       return baseUrl
     }
     await new Promise<void>((resolve) => {

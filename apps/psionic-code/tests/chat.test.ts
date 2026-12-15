@@ -1,6 +1,10 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import {
   createThinkTagSplitter,
   isChatCapableModel,
@@ -202,9 +206,10 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
       totalOutputTokens: 5
     })
 
-    expect(session.handleInput("/model clef-flash:latest")).toEqual({
+    expect(session.handleInput("/model clef-flash:latest")).toMatchObject({
       kind: "output",
-      text: "Switched active model to clef-flash:latest (psionic)."
+      text: "Switched active model to clef-flash:latest (psionic).",
+      switchedEndpoint: { model: "clef-flash:latest" }
     })
     expect(session.getEndpoint().model).toBe("clef-flash:latest")
     expect(session.handleInput("/clear").kind).toBe("clear")
@@ -257,6 +262,53 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
     expect(session.getEndpoint().baseUrl).toBe("http://127.0.0.1:18197/v1")
     expect(session.getEndpoint().model).toBe("Qwen3.5-0.8B-Q8_0.gguf")
   })
+
+  it("persists model & mode preferences and restores Qwen4 over tiny fallback models", async () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-prefs-test-"))
+    try {
+      saveStoredPreferences(
+        { model: "local/psionic-qwen4-35b-a3b", provider: "psionic-qwen4" },
+        tmpHome
+      )
+      saveStoredPreferences({ mode: "local" }, tmpHome)
+      expect(readStoredPreferences(tmpHome)).toEqual({
+        mode: "local",
+        model: "local/psionic-qwen4-35b-a3b",
+        provider: "psionic-qwen4"
+      })
+
+      const mockFetch: typeof fetch = async (input) => {
+        const url = String(input)
+        if (url === "http://127.0.0.1:8093/v1/models") {
+          return new Response(JSON.stringify({ data: [{ id: "qwen4-35b-a3b" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        if (url === "http://127.0.0.1:18197/v1/models") {
+          return new Response(JSON.stringify({ data: [{ id: "Qwen3.5-0.8B-Q8_0.gguf" }] }), {
+            status: 200,
+            headers: { "content-type": "application/json" }
+          })
+        }
+        return new Response("not found", { status: 404 })
+      }
+
+      const selected = await Effect.runPromise(
+        resolveChatSelection({
+          env: {},
+          homeDir: tmpHome,
+          fetchImpl: mockFetch
+        })
+      )
+      expect(selected.mode).toBe("local")
+      expect(selected.endpoint.provider).toBe("psionic-qwen4")
+      expect(selected.endpoint.model).toBe("qwen4-35b-a3b")
+      expect(selected.endpoint.baseUrl).toBe("http://127.0.0.1:8093/v1")
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
 })
 
 describe("Layer 8 — CLI Parsing & Headless Mode", () => {
@@ -276,6 +328,7 @@ describe("Layer 8 — CLI Parsing & Headless Mode", () => {
     ).toEqual({
       mode: "print",
       executionMode: "cloud",
+      explicitMode: true,
       prompt: "say hi",
       json: true,
       noBrowser: false,
@@ -284,9 +337,12 @@ describe("Layer 8 — CLI Parsing & Headless Mode", () => {
       systemPrompt: undefined
     })
 
-    expect(parseCliArgs([]).mode).toBe("tui")
+    expect(parseCliArgs([])).toMatchObject({ mode: "tui", explicitMode: false })
     expect(parseCliArgs(["--fullscreen"]).mode).toBe("tui")
-    expect(parseCliArgs(["--local"]).executionMode).toBe("local")
+    expect(parseCliArgs(["--local"])).toMatchObject({
+      executionMode: "local",
+      explicitMode: true
+    })
     expect(parseCliArgs(["login", "--email", "dev@example.com"])).toMatchObject({
       mode: "login",
       email: "dev@example.com"
