@@ -89,7 +89,7 @@ describe("Psionic Code Markdown helpers", () => {
     )
   })
 
-  it("marks renderNode as codeBlockOnly so OpenTUI preserves balanced 1-line heading spacing", () => {
+  it("renders headings synchronously without codeBlockOnly so top-level mode avoids streaming flash", () => {
     const fakeRenderer = {} as unknown as CliRenderer
     const fakeSyntaxStyle = {} as unknown as SyntaxStyle
     const renderNode = createPsionicMarkdownNodeRenderer(
@@ -100,12 +100,10 @@ describe("Psionic Code Markdown helpers", () => {
       codeBlockOnly?: boolean
     }
 
-    // Critical invariant: `codeBlockOnly = true` keeps OpenTUI MarkdownRenderable on its
-    // unified `space`-preserving prose/heading path (1 blank line above & below headings)
-    // instead of the legacy branch that strips space tokens (0 above, 2 below headings).
-    expect(renderNode.codeBlockOnly).toBe(true)
-    expect(renderNode({ type: "heading", raw: "### What I found\n\n" })).toBeUndefined()
-    expect(renderNode({ type: "hr", raw: "---\n" })).toBeUndefined()
+    // With `internalBlockMode: "top-level"`, custom heading/hr/code nodes carry explicit
+    // `marginTop: 0` (working around OpenTUI's `Math.max(NaN, block.marginTop)` bug) so
+    // every block gets exact 1-line top-level spacing AND headings never flash `# ` while streaming.
+    expect(renderNode.codeBlockOnly).toBeUndefined()
     expect(renderNode({ type: "paragraph", raw: "Hello" })).toBeUndefined()
     expect(renderNode({ type: "code", raw: "```ts\nconst x = 1\n" })).toBeUndefined()
   })

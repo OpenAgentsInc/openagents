@@ -11,6 +11,11 @@ import {
   BoxRenderable,
   CodeRenderable,
   MarkdownRenderable,
+  StyledText,
+  TextRenderable,
+  bg,
+  bold,
+  fg,
   type BoxOptions,
   type CliRenderer,
   type CodeOptions,
@@ -19,6 +24,7 @@ import {
   type Renderable,
   type SyntaxStyle
 } from "@opentui/core"
+import * as Match from "effect/Match"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 const LANGUAGE_ALIASES = new Map<string, string>([
@@ -104,8 +110,30 @@ export function createPsionicTableOptions(theme: PsionicThemeTokens): MarkdownTa
   }
 }
 
-type CodeBlockOnlyNodeRenderer = NonNullable<MarkdownOptions["renderNode"]> & {
-  codeBlockOnly?: boolean
+function headingColorForDepth(depth: number, theme: PsionicThemeTokens): string {
+  return Match.value(depth).pipe(
+    Match.when(1, () => theme.syntax.heading),
+    Match.when(2, () => theme.syntax.heading),
+    Match.when(3, () => theme.syntax.keyword),
+    Match.orElse(() => theme.text.secondary)
+  )
+}
+
+function buildHeadingStyledText(
+  rawText: string,
+  color: string,
+  theme: PsionicThemeTokens
+): StyledText {
+  // Strip outer bold wrappers if a model wrote `## **Heading**` and highlight inline `code`.
+  const cleaned = rawText.replace(/^\*\*(.+)\*\*$/, "$1").trim()
+  const parts = cleaned.split(/(`[^`]+`)/g).filter((part) => part.length > 0)
+  const chunks = parts.map((part) => {
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return bold(bg(theme.surface.inlineCode)(fg(theme.syntax.code)(part.slice(1, -1))))
+    }
+    return bold(fg(color)(part))
+  })
+  return new StyledText(chunks)
 }
 
 export function createPsionicMarkdownNodeRenderer(
@@ -113,13 +141,34 @@ export function createPsionicMarkdownNodeRenderer(
   syntaxStyle: SyntaxStyle,
   theme: PsionicThemeTokens
 ): NonNullable<MarkdownOptions["renderNode"]> {
-  // Tagging the custom renderer with `codeBlockOnly = true` lets OpenTUI's
-  // `MarkdownRenderable` keep its unified `space`-preserving prose/heading/list/hr
-  // layout (exact 1 blank line above and below headings, paragraphs, lists, and
-  // rules — avoiding the legacy `tokens.filter(t => t.type !== "space")` branch
-  // that caused 0 lines above headings and 2 lines below them), while still
-  // wrapping closed fenced code blocks in rounded Darklit v2 framed cards.
-  const renderNode: CodeBlockOnlyNodeRenderer = (token): Renderable | undefined => {
+  // Used with `internalBlockMode: "top-level"` so OpenTUI freezes each completed
+  // top-level block (zero re-highlight flash on headings/paragraphs while streaming)
+  // AND computes exact 1-line `marginTop` / `0` `marginBottom` between every block.
+  return (token): Renderable | undefined => {
+    if (token.type === "hr") {
+      return new BoxRenderable(renderer, {
+        width: "100%",
+        height: 1,
+        marginTop: 0,
+        border: ["top"],
+        borderStyle: "single",
+        borderColor: theme.border.subtle
+      })
+    }
+
+    if (token.type === "heading") {
+      const depth = "depth" in token && typeof token.depth === "number" ? token.depth : 2
+      const headingText = "text" in token && typeof token.text === "string" ? token.text : ""
+      const color = headingColorForDepth(depth, theme)
+
+      return new TextRenderable(renderer, {
+        content: buildHeadingStyledText(headingText, color, theme),
+        marginTop: 0,
+        width: "100%",
+        wrapMode: "word"
+      })
+    }
+
     if (token.type !== "code") {
       return undefined
     }
@@ -139,6 +188,7 @@ export function createPsionicMarkdownNodeRenderer(
     const cardOptions: BoxOptions = {
       width: "100%",
       flexDirection: "column",
+      marginTop: 0,
       backgroundColor: theme.surface.ground,
       border: true,
       borderStyle: "rounded",
@@ -146,8 +196,7 @@ export function createPsionicMarkdownNodeRenderer(
       titleColor: theme.text.muted,
       titleAlignment: "left",
       paddingLeft: 1,
-      paddingRight: 1,
-      marginBottom: 1
+      paddingRight: 1
     }
     if (filetype) {
       cardOptions.title = ` ${filetype} `
@@ -170,8 +219,6 @@ export function createPsionicMarkdownNodeRenderer(
     card.add(new CodeRenderable(renderer, codeOptions))
     return card
   }
-  renderNode.codeBlockOnly = true
-  return renderNode
 }
 
 export function createPsionicMarkdownRenderable(
@@ -192,6 +239,7 @@ export function createPsionicMarkdownRenderable(
     conceal: true,
     concealCode: false,
     streaming: options.streaming ?? true,
+    internalBlockMode: "top-level",
     tableOptions: createPsionicTableOptions(theme),
     renderNode: createPsionicMarkdownNodeRenderer(renderer, syntaxStyle, theme),
     width: "100%"
