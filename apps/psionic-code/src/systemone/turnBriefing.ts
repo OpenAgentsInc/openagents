@@ -278,7 +278,7 @@ export const runHostProbeBattery = (
   Effect.gen(function* () {
     const started = Date.now()
     const timeoutMs = options.timeoutMs ?? DEFAULT_PROBE_TIMEOUT_MS
-    const maxCandidates = options.maxCandidates ?? 12
+    const maxCandidates = options.maxCandidates ?? 6
     const identifiers = extractPromptIdentifiers(userPrompt)
     const rgTerms = identifiers.slice(0, 3)
 
@@ -511,20 +511,20 @@ export const buildTurnBriefing = (
 
     const probes =
       input.probeSnapshot ?? (yield* runHostProbeBattery(input.cwd, input.userPrompt))
-    const candidateSkills = input.skills.slice(0, 8)
+    const candidateSkills = input.skills.slice(0, 5)
 
     const availableProbes: Array<{ readonly key: string; readonly summary: string }> = []
     if (probes.gitStatus.length > 0) {
-      availableProbes.push({ key: "git_status", summary: probes.gitStatus.slice(0, 320) })
+      availableProbes.push({ key: "git_status", summary: probes.gitStatus.slice(0, 180) })
     }
     if (probes.gitDiffStat.length > 0) {
-      availableProbes.push({ key: "git_diff_stat", summary: probes.gitDiffStat.slice(0, 320) })
+      availableProbes.push({ key: "git_diff_stat", summary: probes.gitDiffStat.slice(0, 180) })
     }
     if (probes.gitLog.length > 0) {
-      availableProbes.push({ key: "git_log", summary: probes.gitLog.slice(0, 320) })
+      availableProbes.push({ key: "git_log", summary: probes.gitLog.slice(0, 180) })
     }
     if (probes.rgSeed.length > 0) {
-      availableProbes.push({ key: "rg_seed", summary: probes.rgSeed.slice(0, 480) })
+      availableProbes.push({ key: "rg_seed", summary: probes.rgSeed.slice(0, 240) })
     }
 
     if (
@@ -668,7 +668,7 @@ export const buildTurnBriefing = (
         },
         questions
       },
-      { timeoutMs: settings.timeoutMs, layout: "state_sees_no_questions" }
+      { timeoutMs: Math.max(settings.timeoutMs, 8_000), layout: "state_sees_no_questions" }
     ).pipe(Effect.option)
 
     if (Option.isNone(response)) {
