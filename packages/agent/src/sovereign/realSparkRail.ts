@@ -46,6 +46,7 @@ export interface SovereignSettlementRail {
     readonly claimedPaymentIds: Set<string>
     readonly timeoutMs: number
   }) => Promise<VerifiedIncomingRealPayment>
+  readonly listCompletedReceivePaymentIds?: () => Promise<ReadonlyArray<string>>
   readonly disconnect: () => Promise<void>
 }
 
@@ -130,9 +131,12 @@ export async function connectRealSparkSettlementRail(opts: {
     preferSparkOverLightning: true
   })
 
-  const tempDir =
-    opts.storageDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "oa-sov-spark-mem-"))
-  fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 })
+  const tempDir = useInMemory
+    ? (opts.storageDir ?? os.tmpdir())
+    : (opts.storageDir ?? fs.mkdtempSync(path.join(os.tmpdir(), "oa-sov-spark-")))
+  if (!useInMemory) {
+    fs.mkdirSync(tempDir, { recursive: true, mode: 0o700 })
+  }
 
   const sdk = await breez.connect({
     config,
@@ -157,8 +161,7 @@ export async function connectRealSparkSettlementRail(opts: {
               void sdk
                 .claimDeposit({
                   txid,
-                  vout,
-                  maxFee: { type: "rate", satPerVbyte: 25 }
+                  vout
                 })
                 .catch(() => {})
             }
@@ -244,7 +247,7 @@ export async function connectRealSparkSettlementRail(opts: {
       const dest = req.destination.trim()
       const hasAmount = bolt11HasEmbeddedAmount(dest)
       const prepareReq: Record<string, unknown> = {
-        paymentRequest: dest,
+        paymentRequest: { type: "input", input: dest },
         ...(!hasAmount && req.amountSats !== undefined ? { amount: BigInt(req.amountSats) } : {})
       }
       const prepareResponse = await sdk.prepareSendPayment(prepareReq)
@@ -259,6 +262,20 @@ export async function connectRealSparkSettlementRail(opts: {
         feeSats: toNum(sent.payment.fees, 0),
         method: String(sent.payment.method ?? "spark")
       }
+    },
+
+    listCompletedReceivePaymentIds: async () => {
+      try {
+        await sdk.syncWallet({})
+      } catch {
+        // continue with cached state
+      }
+      const listed = await sdk.listPayments({
+        typeFilter: ["receive"],
+        statusFilter: ["completed"],
+        limit: 100
+      })
+      return listed.payments.map((p) => p.id)
     },
 
     waitForIncomingPayment: async (req) => {

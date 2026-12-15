@@ -383,7 +383,7 @@ export const makeSparkDriverNodeEffectLayer = (
           Effect.tryPromise({
             try: async () => {
               const prepared = await sdk.prepareSendPayment({
-                paymentRequest: req.destination,
+                paymentRequest: { type: "input", input: req.destination },
                 ...(req.amountSats !== undefined ? { amount: BigInt(req.amountSats) } : {})
               })
               const quoteId = crypto.randomUUID()

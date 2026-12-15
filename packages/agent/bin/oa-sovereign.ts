@@ -129,8 +129,8 @@ async function runSubprocessStatelessTick(opts: {
         })
         const timer = setTimeout(() => {
           child.kill("SIGKILL")
-          reject(new Error("Stateless tick subprocess timed out after 60s"))
-        }, 60_000)
+          reject(new Error("Stateless tick subprocess timed out after 90s"))
+        }, 90_000)
         let stdout = ""
         let stderr = ""
         child.stdout.on("data", (d: Buffer) => {
@@ -415,22 +415,37 @@ async function main(): Promise<void> {
           console.error(line)
         },
         executeTick: async (req) => {
-          const proc = await runSubprocessStatelessTick({
+          if (argv.includes("--subprocess-ticks")) {
+            const proc = await runSubprocessStatelessTick({
+              relayUrl: req.relayUrl,
+              runnerShare: req.runnerShareCredential,
+              dvmPubkeyHex: req.dvmPubkeyHex,
+              ...(req.mentionPubkeysHex ? { mentionPubkeysHex: req.mentionPubkeysHex } : {}),
+              ...(req.replyToEventId ? { replyToEventId: req.replyToEventId } : {}),
+              ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {})
+            })
+            if (proc.exitCode !== 0 || proc.filesWritten !== 0) {
+              throw new Error(
+                `Zero-disk stateless tick subprocess failed (exit=${proc.exitCode}, files=${proc.filesWritten}): ${proc.stderr}`
+              )
+            }
+            return {
+              tick: JSON.parse(proc.stdout) as StatelessTickResult,
+              filesWrittenToDisk: proc.filesWritten
+            }
+          }
+          const tick = await runStatelessSovereignTick({
             relayUrl: req.relayUrl,
-            runnerShare: req.runnerShareCredential,
+            runnerShareCredential: req.runnerShareCredential,
             dvmPubkeyHex: req.dvmPubkeyHex,
             ...(req.mentionPubkeysHex ? { mentionPubkeysHex: req.mentionPubkeysHex } : {}),
             ...(req.replyToEventId ? { replyToEventId: req.replyToEventId } : {}),
-            ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {})
+            ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {}),
+            core
           })
-          if (proc.exitCode !== 0 || proc.filesWritten !== 0) {
-            throw new Error(
-              `Zero-disk stateless tick subprocess failed (exit=${proc.exitCode}, files=${proc.filesWritten}): ${proc.stderr}`
-            )
-          }
           return {
-            tick: JSON.parse(proc.stdout) as StatelessTickResult,
-            filesWrittenToDisk: proc.filesWritten
+            tick,
+            filesWrittenToDisk: 0
           }
         },
         core
@@ -506,6 +521,8 @@ async function main(): Promise<void> {
         requiredFundingSats: fundSats,
         dvmPriceSats,
         fundingWaitTimeoutMs: waitSec * 1_000,
+        resume: argv.includes("--resume"),
+        fresh: argv.includes("--fresh"),
         onFundingReady: (ticket) => {
           console.log(`FUNDING_TICKET_JSON:${JSON.stringify(ticket)}`)
         },
@@ -513,22 +530,37 @@ async function main(): Promise<void> {
           console.error(line)
         },
         executeTick: async (req) => {
-          const proc = await runSubprocessStatelessTick({
+          if (argv.includes("--subprocess-ticks")) {
+            const proc = await runSubprocessStatelessTick({
+              relayUrl: req.relayUrl,
+              runnerShare: req.runnerShareCredential,
+              dvmPubkeyHex: req.dvmPubkeyHex,
+              ...(req.mentionPubkeysHex ? { mentionPubkeysHex: req.mentionPubkeysHex } : {}),
+              ...(req.replyToEventId ? { replyToEventId: req.replyToEventId } : {}),
+              ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {})
+            })
+            if (proc.exitCode !== 0 || proc.filesWritten !== 0) {
+              throw new Error(
+                `Zero-disk stateless tick subprocess failed (exit=${proc.exitCode}, files=${proc.filesWritten}): ${proc.stderr}`
+              )
+            }
+            return {
+              tick: JSON.parse(proc.stdout) as StatelessTickResult,
+              filesWrittenToDisk: proc.filesWritten
+            }
+          }
+          const tick = await runStatelessSovereignTick({
             relayUrl: req.relayUrl,
-            runnerShare: req.runnerShareCredential,
+            runnerShareCredential: req.runnerShareCredential,
             dvmPubkeyHex: req.dvmPubkeyHex,
             ...(req.mentionPubkeysHex ? { mentionPubkeysHex: req.mentionPubkeysHex } : {}),
             ...(req.replyToEventId ? { replyToEventId: req.replyToEventId } : {}),
-            ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {})
+            ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {}),
+            core
           })
-          if (proc.exitCode !== 0 || proc.filesWritten !== 0) {
-            throw new Error(
-              `Zero-disk stateless tick subprocess failed (exit=${proc.exitCode}, files=${proc.filesWritten}): ${proc.stderr}`
-            )
-          }
           return {
-            tick: JSON.parse(proc.stdout) as StatelessTickResult,
-            filesWrittenToDisk: proc.filesWritten
+            tick,
+            filesWrittenToDisk: 0
           }
         },
         core

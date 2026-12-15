@@ -462,6 +462,12 @@ export class PolicyTreasurySigner {
       return await this.publishStatement()
     }
     const realBal = await this.settlementRail.syncAndGetBalanceSats()
+    if (this.settlementRail.listCompletedReceivePaymentIds) {
+      const existingIds = await this.settlementRail.listCompletedReceivePaymentIds()
+      for (const pid of existingIds) {
+        this.claimedRealPaymentIds.add(pid)
+      }
+    }
     const expectedBal = this.initialDepositBaselineSats + this.replenishedSats - this.settledSats
     if (realBal > expectedBal) {
       if (this.initialDepositBaselineSats === 0 && this.replenishedSats === 0 && this.settledSats === 0) {

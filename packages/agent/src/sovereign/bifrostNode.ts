@@ -666,7 +666,8 @@ export class BifrostNode {
     readonly broadcastResult?: boolean
     readonly timeoutMs?: number
   }): Promise<ThresholdSignOutcome> {
-    const timeoutMs = opts.timeoutMs ?? 8_000
+    const timeoutMs =
+      opts.timeoutMs ?? (opts.context?.kind === "taproot_spend" ? 45_000 : 12_000)
     const signerIds = [this.share.index, ...opts.peerIndices].sort((a, b) => a - b)
     if (signerIds.length < this.group.threshold) {
       throw new SovereignBifrostError({
@@ -838,7 +839,7 @@ export class BifrostNode {
     readonly broadcastResult?: boolean
     readonly timeoutMs?: number
   }): Promise<string> {
-    const timeoutMs = opts.timeoutMs ?? 8_000
+    const timeoutMs = opts.timeoutMs ?? 12_000
     const signerIds = [this.share.index, ...opts.peerIndices].sort((a, b) => a - b)
     if (signerIds.length < this.group.threshold) {
       throw new SovereignBifrostError({

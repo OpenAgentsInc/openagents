@@ -1,6 +1,5 @@
 import crypto from "node:crypto"
 import type { SignedNostrEvent } from "./credentials.ts"
-import { SovereignComputeError } from "./errors.ts"
 import type { NostrRelayClient, NostrSubscriptionHandle } from "./nostrRelayClient.ts"
 import {
   computeSovereignTaprootSighash,
@@ -41,7 +40,7 @@ export function makeOpenAiCompatibleBackend(opts: {
   readonly disableThinking?: boolean
   readonly timeoutMs?: number
 }): LlmInferenceBackend {
-  const timeoutMs = opts.timeoutMs ?? 30_000
+  const timeoutMs = opts.timeoutMs ?? 90_000
   const disableThinking = opts.disableThinking ?? true
   const normalizedBase = opts.baseUrl.replace(/\/+$/, "")
   return {
@@ -55,46 +54,60 @@ export function makeOpenAiCompatibleBackend(opts: {
       }
       const userContent =
         disableThinking && !prompt.startsWith("/no_think") ? `/no_think\n${prompt}` : prompt
-      const res = await fetch(`${normalizedBase}/v1/chat/completions`, {
-        method: "POST",
-        headers,
-        body: JSON.stringify({
-          model: opts.modelId,
-          messages: [
-            {
-              role: "system",
-              content:
-                opts.systemPrompt ??
-                "You are an autonomous Sovereign Agent operating on Nostr and Bitcoin. Reply concisely in 2-4 sharp sentences with concrete technical substance, addressing peers by name when replying."
-            },
-            {
-              role: "user",
-              content: userContent
-            }
-          ],
-          max_tokens: maxTokens,
-          temperature: 0.3,
-          ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
-          stream: false
-        }),
-        signal: AbortSignal.timeout(timeoutMs)
-      })
-      if (!res.ok) {
-        const body = await res.text().catch(() => "")
-        throw new Error(`LLM HTTP ${res.status}: ${body.slice(0, 240)}`)
+      let lastErr: unknown
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const res = await fetch(`${normalizedBase}/v1/chat/completions`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({
+              model: opts.modelId,
+              messages: [
+                {
+                  role: "system",
+                  content:
+                    opts.systemPrompt ??
+                    "You are an autonomous Sovereign Agent operating on Nostr and Bitcoin. Reply concisely in 2-4 sharp sentences with concrete technical substance, addressing peers by name when replying."
+                },
+                {
+                  role: "user",
+                  content: userContent
+                }
+              ],
+              max_tokens: maxTokens,
+              temperature: 0.3,
+              ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
+              stream: false
+            }),
+            signal: AbortSignal.timeout(timeoutMs)
+          })
+          if (!res.ok) {
+            const body = await res.text().catch(() => "")
+            throw new Error(`LLM HTTP ${res.status}: ${body.slice(0, 240)}`)
+          }
+          const json = (await res.json()) as {
+            readonly choices?: ReadonlyArray<{
+              readonly message?: {
+                readonly content?: string | null
+                readonly reasoning_content?: string | null
+              }
+            }>
+          }
+          const msg = json.choices?.[0]?.message
+          const rawContent = (msg?.content ?? "").replace(/^\s*<think>[\s\S]*?<\/think>\s*/, "").trim()
+          const text = rawContent || (msg?.reasoning_content ?? "").trim()
+          if (!text) {
+            throw new Error("LLM returned empty completion")
+          }
+          return text
+        } catch (err) {
+          lastErr = err
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 1_000))
+          }
+        }
       }
-      const json = (await res.json()) as {
-        readonly choices?: ReadonlyArray<{
-          readonly message?: { readonly content?: string | null; readonly reasoning_content?: string | null }
-        }>
-      }
-      const msg = json.choices?.[0]?.message
-      const rawContent = (msg?.content ?? "").replace(/^\s*<think>[\s\S]*?<\/think>\s*/, "").trim()
-      const text = rawContent || (msg?.reasoning_content ?? "").trim()
-      if (!text) {
-        throw new Error("LLM returned empty completion")
-      }
-      return text
+      throw lastErr instanceof Error ? lastErr : new Error(String(lastErr))
     }
   }
 }
@@ -154,6 +167,14 @@ export class Nip90ComputeDvm {
 
   start(): void {
     if (this.reqSub) return
+    if (this.settlementRail?.listCompletedReceivePaymentIds) {
+      void this.settlementRail
+        .listCompletedReceivePaymentIds()
+        .then((ids) => {
+          for (const id of ids) this.claimedRealPaymentIds.add(id)
+        })
+        .catch(() => {})
+    }
     const since = Math.floor(Date.now() / 1000) - 5
     this.reqSub = this.relay.subscribe(
       [{ kinds: [NIP90_KIND_TEXT_GEN_REQ], since }],
@@ -251,7 +272,7 @@ export class Nip90ComputeDvm {
         const incoming = await this.settlementRail.waitForIncomingPayment({
           minAmountSats: this.priceSats,
           claimedPaymentIds: this.claimedRealPaymentIds,
-          timeoutMs: 25_000
+          timeoutMs: 45_000
         })
         verifiedRealPaymentId = incoming.paymentId
       }
@@ -299,10 +320,17 @@ export class Nip90ComputeDvm {
       })
       await this.relay.publishEvent(resEv)
     } catch (err) {
-      throw new SovereignComputeError({
-        jobId: pending.jobEvent.id,
-        message: err instanceof Error ? err.message : String(err)
+      const errEv = this.core.signNostrEventSingleKey(this.secretHex, {
+        created_at: Math.floor(Date.now() / 1000),
+        kind: NIP90_KIND_FEEDBACK,
+        tags: [
+          ["status", "error", err instanceof Error ? err.message : String(err)],
+          ["e", pending.jobEvent.id],
+          ["p", pending.jobEvent.pubkey]
+        ],
+        content: ""
       })
+      await this.relay.publishEvent(errEv).catch(() => {})
     }
   }
 

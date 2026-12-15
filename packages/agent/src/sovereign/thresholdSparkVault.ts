@@ -16,6 +16,7 @@ import {
   SOV_KIND_TREASURY,
   type SovereignSparkDeliveryPayload,
   type SovereignTaprootSpendIntent,
+  type SovereignTreasuryReceiptV2,
   type SovereignTreasuryStatementV2
 } from "./policyTreasurySigner.ts"
 
@@ -442,6 +443,7 @@ export async function sendPeerSparkPayment(opts: {
   readonly recipientTaprootAddress: string
   readonly amountSats: number
   readonly senderRemainingBalanceSats: number
+  readonly realPaymentId?: string
 }> {
   const core = opts.core ?? SovereignCoreEngine.loadSync()
   const senderShare = decodeShareCredential(opts.senderRunnerShareCredential)
@@ -518,6 +520,15 @@ export async function sendPeerSparkPayment(opts: {
     }
 
     const senderRemainingBalanceSats = xfer.transferPackage.changeLeaf?.valueSats ?? 0
+    let realPaymentId: string | undefined
+    try {
+      const parsedReceipt = JSON.parse(
+        xfer.transferPackage.policyReceiptEvent.content
+      ) as SovereignTreasuryReceiptV2
+      realPaymentId = parsedReceipt.realPaymentId
+    } catch {
+      // optional receipt metadata
+    }
     return {
       deliveryEventId: deliveryEv.id,
       transferId: xfer.transferPackage.transferId,
@@ -525,7 +536,8 @@ export async function sendPeerSparkPayment(opts: {
       recipientAgentPubkeyHex: opts.recipientAgentPubkeyHex,
       recipientTaprootAddress: destinationAddress,
       amountSats: opts.amountSats,
-      senderRemainingBalanceSats
+      senderRemainingBalanceSats,
+      ...(realPaymentId ? { realPaymentId } : {})
     }
   } finally {
     node?.stop()

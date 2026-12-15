@@ -1,21 +1,39 @@
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import {
-  deploySovereignAgent,
-  type DeployedSovereignAgentBundle,
-  type StatelessTickResult
-} from "./sovereignAgent.ts"
+import { decodeGroupCredential, decodeShareCredential } from "./credentials.ts"
 import type { StatelessTickExecutor, TrioConversationTurnReceipt } from "./multiAgentTrio.ts"
 import { Nip90ComputeDvm, type LlmInferenceBackend } from "./nip90ComputeDvm.ts"
 import { NostrRelayClient } from "./nostrRelayClient.ts"
-import type { PolicyTreasurySigner } from "./policyTreasurySigner.ts"
+import {
+  PolicyTreasurySigner,
+  SOV_KIND_PROFILE,
+  type SovereignTreasuryPolicyConfig
+} from "./policyTreasurySigner.ts"
 import {
   connectRealSparkSettlementRail,
   type SovereignSettlementRail
 } from "./realSparkRail.ts"
+import {
+  deploySovereignAgent,
+  rotateSovereignAgentKeyShares,
+  type DeployedSovereignAgentBundle,
+  type SovereignAgentProfilePayload,
+  type StatelessTickResult
+} from "./sovereignAgent.ts"
 import { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 import { mintRelaySparkVaultRootLeaf, sendPeerSparkPayment } from "./thresholdSparkVault.ts"
+
+export interface RealMainnetPaymentEntry {
+  readonly index: number
+  readonly from: string
+  readonly to: string
+  readonly amountSats: number
+  readonly purpose: string
+  readonly realPaymentId?: string
+  readonly nostrEventId?: string
+  readonly settledAtIso: string
+}
 
 export interface MainnetTrioFundingTicket {
   readonly status: "awaiting_funding" | "funded_and_running" | "completed" | "error"
@@ -56,33 +74,23 @@ export interface MainnetTrioFundingTicket {
   }
 }
 
+interface RecoveryAgentSlot {
+  readonly npub: string
+  readonly sparkAddress: string
+  readonly mnemonic: string
+  readonly groupCredential: string
+  readonly runnerShareCredential?: string
+  readonly policyShareCredential: string
+  readonly guardianShareCredential: string
+  readonly sparkSeedVaultEventId?: string
+}
+
 interface PrivateMainnetRecoveryRecord {
   readonly createdAtIso: string
   readonly relayUrl: string
-  readonly alice: {
-    readonly npub: string
-    readonly sparkAddress: string
-    readonly mnemonic: string
-    readonly groupCredential: string
-    readonly policyShareCredential: string
-    readonly guardianShareCredential: string
-  }
-  readonly bob: {
-    readonly npub: string
-    readonly sparkAddress: string
-    readonly mnemonic: string
-    readonly groupCredential: string
-    readonly policyShareCredential: string
-    readonly guardianShareCredential: string
-  }
-  readonly carol: {
-    readonly npub: string
-    readonly sparkAddress: string
-    readonly mnemonic: string
-    readonly groupCredential: string
-    readonly policyShareCredential: string
-    readonly guardianShareCredential: string
-  }
+  readonly alice: RecoveryAgentSlot
+  readonly bob: RecoveryAgentSlot
+  readonly carol: RecoveryAgentSlot
   readonly dvm: {
     readonly dvmPubkeyHex: string
     readonly sparkAddress: string
@@ -94,35 +102,175 @@ function defaultMainnetStateDir(): string {
   return path.join(os.homedir(), ".openagents", "sovereign-mainnet")
 }
 
-function writeAtomicPrivateJson(filePath: string, data: unknown): void {
+function writeAtomicRecoveryJson(filePath: string, data: unknown): void {
   const dir = path.dirname(filePath)
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const tmp = `${filePath}.tmp.${process.pid}`
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600 })
-  fs.renameSync(tmp, filePath)
+  const body = JSON.stringify(data, null, 2)
+  try {
+    const tmp = `${filePath}.tmp.${process.pid}`
+    fs.writeFileSync(tmp, body, { mode: 0o600 })
+    fs.renameSync(tmp, filePath)
+  } catch {
+    fs.writeFileSync(filePath, body, { mode: 0o600 })
+  }
 }
 
-async function waitForSignerReplenished(
+function bestEffortFlushStatus(statusPath: string, data: unknown): void {
+  const body = JSON.stringify(data, null, 2)
+  try {
+    fs.writeFileSync(statusPath, body, { mode: 0o600 })
+  } catch {
+    // Host disk may be temporarily full; push to in-memory dashboard below
+  }
+  void fetch("http://127.0.0.1:48190/api/push-status", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body,
+    signal: AbortSignal.timeout(1_500)
+  }).catch(() => {})
+}
+
+async function waitForSignerBalanceAtLeast(
   signer: PolicyTreasurySigner,
-  minReplenishedSats: number,
+  minBalanceSats: number,
   timeoutMs: number
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs
   while (Date.now() < deadline) {
-    if (signer.getStatement().replenishedSats >= minReplenishedSats) return
-    await new Promise((r) => setTimeout(r, 150))
+    if (signer.getStatement().balanceSats >= minBalanceSats) return
+    await new Promise((r) => setTimeout(r, 200))
   }
   throw new Error(
-    `Timed out waiting for real Spark payment >= ${minReplenishedSats} sats to settle on ${signer.sparkAddress ?? signer.taprootAddress}`
+    `Timed out waiting for real Spark payment >= ${minBalanceSats} sats to settle on ${signer.sparkAddress ?? signer.taprootAddress} (current=${signer.getStatement().balanceSats})`
   )
 }
 
+async function rehydrateFundedAgentFromRecovery(opts: {
+  readonly label: string
+  readonly relayUrl: string
+  readonly slot: RecoveryAgentSlot
+  readonly settlementRail: SovereignSettlementRail
+  readonly policy: SovereignTreasuryPolicyConfig
+  readonly core: SovereignCoreEngine
+  readonly log: (line: string) => void
+}): Promise<{
+  readonly bundle: DeployedSovereignAgentBundle
+  readonly policySigner: PolicyTreasurySigner
+  readonly updatedSlot: RecoveryAgentSlot
+}> {
+  const group = decodeGroupCredential(opts.slot.groupCredential)
+  const policyShare = decodeShareCredential(opts.slot.policyShareCredential)
+
+  const lookupRelay = await NostrRelayClient.connect(opts.relayUrl, opts.core)
+  let taprootPubkeyHex: string
+  let taprootAddress: string
+  let profileEventId = ""
+  try {
+    const profEvs = await lookupRelay.queryEvents([
+      { authors: [group.agentPubkeyHex], kinds: [SOV_KIND_PROFILE] }
+    ])
+    const latestProf = [...profEvs].sort((a, b) =>
+      b.created_at !== a.created_at ? b.created_at - a.created_at : b.id.localeCompare(a.id)
+    )[0]
+    if (!latestProf) {
+      throw new Error(`Missing kind:38000 Sovereign Profile on relay for ${opts.label} (${opts.slot.npub})`)
+    }
+    const parsedProf = JSON.parse(latestProf.content) as SovereignAgentProfilePayload
+    taprootPubkeyHex = parsedProf.taprootPubkeyHex
+    taprootAddress = parsedProf.taprootAddress
+    profileEventId = latestProf.id
+  } finally {
+    lookupRelay.close()
+  }
+
+  const sparkAddress = await opts.settlementRail.getSparkAddress()
+  const policyRelay = await NostrRelayClient.connect(opts.relayUrl, opts.core, {
+    authSecretHex: policyShare.transportSecretHex
+  })
+  const policySigner = new PolicyTreasurySigner({
+    core: opts.core,
+    relay: policyRelay,
+    group,
+    share: policyShare,
+    taprootPubkeyHex,
+    taprootAddress,
+    sparkAddress,
+    settlementRail: opts.settlementRail,
+    initialBalanceSats: 0,
+    policy: opts.policy,
+    guardianIndex: 2
+  })
+  policySigner.start()
+  const treasuryEv = await policySigner.syncFromSettlementRail()
+
+  let groupCredential = opts.slot.groupCredential
+  let runnerShareCredential = opts.slot.runnerShareCredential
+  let policyShareCredential = opts.slot.policyShareCredential
+  let guardianShareCredential = opts.slot.guardianShareCredential
+
+  if (!runnerShareCredential) {
+    opts.log(
+      `[frostr-reshare] Re-issuing stateless Share 1 for ${opts.label} (${opts.slot.npub.slice(0, 18)}…) via 2-of-3 Share 2 + Share 3 proactive Lagrangian reshare…`
+    )
+    const rotated = await rotateSovereignAgentKeyShares({
+      relayUrl: opts.relayUrl,
+      policySigner,
+      coSignerShareCredential: guardianShareCredential,
+      core: opts.core
+    })
+    groupCredential = rotated.newGroupCredential
+    runnerShareCredential = rotated.runnerShareCredential
+    policyShareCredential = rotated.policyShareCredential
+    guardianShareCredential = rotated.guardianShareCredential
+    profileEventId = rotated.updatedProfileEventId
+  }
+
+  const updatedSlot: RecoveryAgentSlot = {
+    npub: opts.slot.npub,
+    sparkAddress,
+    mnemonic: opts.slot.mnemonic,
+    groupCredential,
+    runnerShareCredential,
+    policyShareCredential,
+    guardianShareCredential,
+    ...(opts.slot.sparkSeedVaultEventId
+      ? { sparkSeedVaultEventId: opts.slot.sparkSeedVaultEventId }
+      : {})
+  }
+
+  return {
+    bundle: {
+      keyGenerationMode: "pedersen_dkg",
+      agentPubkeyHex: group.agentPubkeyHex,
+      npub: opts.slot.npub,
+      taprootPubkeyHex,
+      taprootAddress,
+      sparkAddress,
+      network: "mainnet",
+      groupCredential,
+      runnerShareCredential,
+      policyShareCredential,
+      guardianShareCredential,
+      profileEventId,
+      stateEventId: "",
+      scheduleEventId: "",
+      treasuryEventId: treasuryEv.id,
+      ...(opts.slot.sparkSeedVaultEventId
+        ? { sparkSeedVaultEventId: opts.slot.sparkSeedVaultEventId }
+        : {})
+    },
+    policySigner,
+    updatedSlot
+  }
+}
+
 /**
- * Boots Alice, Bob, Carol (each via 3-party Dealerless Pedersen DKG on `wss://relay.openagents.com`
- * with NIP-44 threshold-encrypted `NIP-VAULT` Spark seeds) + a live `qwen4-35b-a3b` NIP-90 Compute
- * DVM on **REAL Bitcoin Mainnet Spark + Lightning**, emits Alice's real `lnbc...` Lightning invoice
- * AND `bc1p...` on-chain deposit address immediately via `onFundingReady`, and the moment the user
- * pays the invoice, drives all 6 zero-disk collaborative turns + real mainnet satoshi bounties!
+ * Boots (or seamlessly resumes) Alice, Bob, Carol (each via 3-party Dealerless Pedersen DKG on
+ * `wss://relay.openagents.com` with NIP-44 threshold-encrypted `NIP-VAULT` Spark seeds) + a live
+ * `qwen4-35b-a3b` NIP-90 Compute DVM on **REAL Bitcoin Mainnet Spark + Lightning**, emits Alice's
+ * real `lnbc...` Lightning invoice AND `bc1p...` on-chain deposit address via `onFundingReady`,
+ * and drives all 6 zero-disk collaborative turns + real mainnet satoshi retainers, compute fees,
+ * and bounties back and forth!
  */
 export async function runLiveMainnetSovereignTrio(opts: {
   readonly relayUrl: string
@@ -131,6 +279,8 @@ export async function runLiveMainnetSovereignTrio(opts: {
   readonly dvmPriceSats?: number
   readonly fundingWaitTimeoutMs?: number
   readonly stateDir?: string
+  readonly resume?: boolean
+  readonly fresh?: boolean
   readonly executeTick: StatelessTickExecutor
   readonly onFundingReady?: (ticket: MainnetTrioFundingTicket) => void
   readonly onProgress?: (line: string) => void
@@ -147,11 +297,22 @@ export async function runLiveMainnetSovereignTrio(opts: {
 
   fs.mkdirSync(stateDir, { recursive: true, mode: 0o700 })
 
-  // Generate 4 independent cryptographically random 12-word BIP-39 seeds via Coax #authority bip39_encode_ct
-  const aliceMnemonic = core.generateBip39Mnemonic()
-  const bobMnemonic = core.generateBip39Mnemonic()
-  const carolMnemonic = core.generateBip39Mnemonic()
-  const dvmMnemonic = core.generateBip39Mnemonic()
+  let existingRec: PrivateMainnetRecoveryRecord | null = null
+  if (!opts.fresh && fs.existsSync(recoveryPath)) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(recoveryPath, "utf8")) as PrivateMainnetRecoveryRecord
+      if (parsed.alice?.mnemonic && parsed.bob?.mnemonic && parsed.carol?.mnemonic && parsed.dvm?.mnemonic) {
+        existingRec = parsed
+      }
+    } catch {
+      // ignore unreadable file
+    }
+  }
+
+  const aliceMnemonic = existingRec?.alice.mnemonic ?? core.generateBip39Mnemonic()
+  const bobMnemonic = existingRec?.bob.mnemonic ?? core.generateBip39Mnemonic()
+  const carolMnemonic = existingRec?.carol.mnemonic ?? core.generateBip39Mnemonic()
+  const dvmMnemonic = existingRec?.dvm.mnemonic ?? core.generateBip39Mnemonic()
 
   const rails: Array<SovereignSettlementRail> = []
   let dvmRelay: NostrRelayClient | null = null
@@ -162,27 +323,31 @@ export async function runLiveMainnetSovereignTrio(opts: {
   }> = []
 
   try {
-    log("[mainnet-spark] Connecting 4 independent Bitcoin-only Spark mainnet wallets (Alice, Bob, Carol, Compute DVM)…")
+    log(
+      existingRec
+        ? "[mainnet-spark] Connecting existing funded Bitcoin-only Spark mainnet wallets (Alice, Bob, Carol, Compute DVM)…"
+        : "[mainnet-spark] Connecting 4 independent Bitcoin-only Spark mainnet wallets (Alice, Bob, Carol, Compute DVM)…"
+    )
     const [aliceRail, bobRail, carolRail, dvmRail] = await Promise.all([
       connectRealSparkSettlementRail({
         network: "mainnet",
         mnemonic: aliceMnemonic,
-        storageDir: path.join(stateDir, "spark-cache", "alice")
+        inMemorySqlite: true
       }),
       connectRealSparkSettlementRail({
         network: "mainnet",
         mnemonic: bobMnemonic,
-        storageDir: path.join(stateDir, "spark-cache", "bob")
+        inMemorySqlite: true
       }),
       connectRealSparkSettlementRail({
         network: "mainnet",
         mnemonic: carolMnemonic,
-        storageDir: path.join(stateDir, "spark-cache", "carol")
+        inMemorySqlite: true
       }),
       connectRealSparkSettlementRail({
         network: "mainnet",
         mnemonic: dvmMnemonic,
-        storageDir: path.join(stateDir, "spark-cache", "dvm")
+        inMemorySqlite: true
       })
     ])
     rails.push(aliceRail, bobRail, carolRail, dvmRail)
@@ -193,6 +358,20 @@ export async function runLiveMainnetSovereignTrio(opts: {
       carolRail.getSparkAddress(),
       dvmRail.getSparkAddress()
     ])
+
+    let preExistingTotalSats = 0
+    if (existingRec) {
+      const [aBal, bBal, cBal, dBal] = await Promise.all([
+        aliceRail.syncAndGetBalanceSats(),
+        bobRail.syncAndGetBalanceSats(),
+        carolRail.syncAndGetBalanceSats(),
+        dvmRail.syncAndGetBalanceSats()
+      ])
+      preExistingTotalSats = aBal + bBal + cBal + dBal
+      log(
+        `[mainnet-spark] Existing Spark balances — Alice=${aBal} sats, Bob=${bBal} sats, Carol=${cBal} sats, DVM=${dBal} sats (total=${preExistingTotalSats} sats)`
+      )
+    }
 
     dvmRelay = await NostrRelayClient.connect(opts.relayUrl, core)
     dvm = new Nip90ComputeDvm({
@@ -206,7 +385,7 @@ export async function runLiveMainnetSovereignTrio(opts: {
     dvm.start()
 
     const nowSec = Math.floor(Date.now() / 1000)
-    const makePolicy = (allowanceSats: number, perOpSats: number) => ({
+    const makePolicy = (allowanceSats: number, perOpSats: number): SovereignTreasuryPolicyConfig => ({
       allowanceSats,
       perOperationCapSats: perOpSats,
       feeCeilingSats: 50,
@@ -217,113 +396,223 @@ export async function runLiveMainnetSovereignTrio(opts: {
       expiresAtSec: nowSec + 86_400 * 7
     })
 
-    log(`[pedersen-dkg] Deploying Alice, Bob, and Carol via 3-party dealerless Pedersen DKG on ${opts.relayUrl}…`)
-    const aliceDep = await deploySovereignAgent({
-      relayUrl: opts.relayUrl,
-      name: "Alice",
-      about: "Sovereign Protocol Architect & Real-Bitcoin Bounty Buyer (2-of-3 FROSTR + Spark)",
-      goals: [
-        "Commission concrete threshold Bitcoin + Nostr specs from @Bob and @Carol and settle real mainnet Spark satoshi bounties"
-      ],
-      network: "mainnet",
-      initialBalanceSats: 0,
-      usePedersenDkg: true,
-      settlementRail: aliceRail,
-      sparkVaultSeedMnemonic: aliceMnemonic,
-      policy: makePolicy(50_000, 5_000),
-      core
-    })
-    deployed.push(aliceDep)
+    let aliceDep: { readonly bundle: DeployedSovereignAgentBundle; readonly policySigner: PolicyTreasurySigner }
+    let bobDep: { readonly bundle: DeployedSovereignAgentBundle; readonly policySigner: PolicyTreasurySigner }
+    let carolDep: { readonly bundle: DeployedSovereignAgentBundle; readonly policySigner: PolicyTreasurySigner }
 
-    const bobDep = await deploySovereignAgent({
-      relayUrl: opts.relayUrl,
-      name: "Bob",
-      about: "Sovereign Cryptography & State-Machine Builder earning real Bitcoin on Nostr",
-      goals: [
-        "Ship implementation-ready FROST + Spark specs for @Alice's bounties and earn net-positive real mainnet satoshis"
-      ],
-      network: "mainnet",
-      initialBalanceSats: 0,
-      usePedersenDkg: true,
-      settlementRail: bobRail,
-      sparkVaultSeedMnemonic: bobMnemonic,
-      policy: makePolicy(25_000, 2_000),
-      core
-    })
-    deployed.push(bobDep)
+    if (existingRec && (opts.resume || preExistingTotalSats > 0)) {
+      const aRes = await rehydrateFundedAgentFromRecovery({
+        label: "Alice",
+        relayUrl: opts.relayUrl,
+        slot: existingRec.alice,
+        settlementRail: aliceRail,
+        policy: makePolicy(50_000, 5_000),
+        core,
+        log
+      })
+      deployed.push(aRes)
+      aliceDep = aRes
 
-    const carolDep = await deploySovereignAgent({
-      relayUrl: opts.relayUrl,
-      name: "Carol",
-      about: "Sovereign Red-Team Security Auditor earning real Bitcoin bounties on Nostr",
-      goals: [
-        "Audit @Bob's protocol specs for replay, nonce, and timelock vulnerabilities and earn real mainnet satoshis"
-      ],
-      network: "mainnet",
-      initialBalanceSats: 0,
-      usePedersenDkg: true,
-      settlementRail: carolRail,
-      sparkVaultSeedMnemonic: carolMnemonic,
-      policy: makePolicy(25_000, 2_000),
-      core
-    })
-    deployed.push(carolDep)
+      const bRes = await rehydrateFundedAgentFromRecovery({
+        label: "Bob",
+        relayUrl: opts.relayUrl,
+        slot: existingRec.bob,
+        settlementRail: bobRail,
+        policy: makePolicy(25_000, 2_000),
+        core,
+        log
+      })
+      deployed.push(bRes)
+      bobDep = bRes
 
-    // Persist 0600 Guardian recovery record BEFORE issuing any invoice so zero sats can ever be stranded
-    const recoveryRecord: PrivateMainnetRecoveryRecord = {
-      createdAtIso: new Date().toISOString(),
-      relayUrl: opts.relayUrl,
-      alice: {
-        npub: aliceDep.bundle.npub,
-        sparkAddress: aliceSparkAddr,
-        mnemonic: aliceMnemonic,
-        groupCredential: aliceDep.bundle.groupCredential,
-        policyShareCredential: aliceDep.bundle.policyShareCredential,
-        guardianShareCredential: aliceDep.bundle.guardianShareCredential
-      },
-      bob: {
-        npub: bobDep.bundle.npub,
-        sparkAddress: bobSparkAddr,
-        mnemonic: bobMnemonic,
-        groupCredential: bobDep.bundle.groupCredential,
-        policyShareCredential: bobDep.bundle.policyShareCredential,
-        guardianShareCredential: bobDep.bundle.guardianShareCredential
-      },
-      carol: {
-        npub: carolDep.bundle.npub,
-        sparkAddress: carolSparkAddr,
-        mnemonic: carolMnemonic,
-        groupCredential: carolDep.bundle.groupCredential,
-        policyShareCredential: carolDep.bundle.policyShareCredential,
-        guardianShareCredential: carolDep.bundle.guardianShareCredential
-      },
-      dvm: {
-        dvmPubkeyHex: dvm.dvmPubkeyHex,
-        sparkAddress: dvmSparkAddr,
-        mnemonic: dvmMnemonic
+      const cRes = await rehydrateFundedAgentFromRecovery({
+        label: "Carol",
+        relayUrl: opts.relayUrl,
+        slot: existingRec.carol,
+        settlementRail: carolRail,
+        policy: makePolicy(25_000, 2_000),
+        core,
+        log
+      })
+      deployed.push(cRes)
+      carolDep = cRes
+
+      const needsRecoveryUpdate =
+        !existingRec.alice.runnerShareCredential ||
+        !existingRec.bob.runnerShareCredential ||
+        !existingRec.carol.runnerShareCredential
+      if (needsRecoveryUpdate) {
+        const updatedRecovery: PrivateMainnetRecoveryRecord = {
+          createdAtIso: existingRec.createdAtIso,
+          relayUrl: opts.relayUrl,
+          alice: aRes.updatedSlot,
+          bob: bRes.updatedSlot,
+          carol: cRes.updatedSlot,
+          dvm: {
+            dvmPubkeyHex: dvm.dvmPubkeyHex,
+            sparkAddress: dvmSparkAddr,
+            mnemonic: dvmMnemonic
+          }
+        }
+        writeAtomicRecoveryJson(recoveryPath, updatedRecovery)
+      }
+    } else {
+      log(`[pedersen-dkg] Deploying Alice, Bob, and Carol via 3-party dealerless Pedersen DKG on ${opts.relayUrl}…`)
+      const aNew = await deploySovereignAgent({
+        relayUrl: opts.relayUrl,
+        name: "Alice",
+        about: "Sovereign Protocol Architect & Real-Bitcoin Bounty Buyer (2-of-3 FROSTR + Spark)",
+        goals: [
+          "Commission concrete threshold Bitcoin + Nostr specs from @Bob and @Carol and settle real mainnet Spark satoshi bounties"
+        ],
+        network: "mainnet",
+        initialBalanceSats: 0,
+        usePedersenDkg: true,
+        settlementRail: aliceRail,
+        sparkVaultSeedMnemonic: aliceMnemonic,
+        policy: makePolicy(50_000, 5_000),
+        core
+      })
+      deployed.push(aNew)
+      aliceDep = aNew
+
+      const bNew = await deploySovereignAgent({
+        relayUrl: opts.relayUrl,
+        name: "Bob",
+        about: "Sovereign Cryptography & State-Machine Builder earning real Bitcoin on Nostr",
+        goals: [
+          "Ship implementation-ready FROST + Spark specs for @Alice's bounties and earn net-positive real mainnet satoshis"
+        ],
+        network: "mainnet",
+        initialBalanceSats: 0,
+        usePedersenDkg: true,
+        settlementRail: bobRail,
+        sparkVaultSeedMnemonic: bobMnemonic,
+        policy: makePolicy(25_000, 2_000),
+        core
+      })
+      deployed.push(bNew)
+      bobDep = bNew
+
+      const cNew = await deploySovereignAgent({
+        relayUrl: opts.relayUrl,
+        name: "Carol",
+        about: "Sovereign Red-Team Security Auditor earning real Bitcoin bounties on Nostr",
+        goals: [
+          "Audit @Bob's protocol specs for replay, nonce, and timelock vulnerabilities and earn real mainnet satoshis"
+        ],
+        network: "mainnet",
+        initialBalanceSats: 0,
+        usePedersenDkg: true,
+        settlementRail: carolRail,
+        sparkVaultSeedMnemonic: carolMnemonic,
+        policy: makePolicy(25_000, 2_000),
+        core
+      })
+      deployed.push(cNew)
+      carolDep = cNew
+
+      const recoveryRecord: PrivateMainnetRecoveryRecord = {
+        createdAtIso: new Date().toISOString(),
+        relayUrl: opts.relayUrl,
+        alice: {
+          npub: aliceDep.bundle.npub,
+          sparkAddress: aliceSparkAddr,
+          mnemonic: aliceMnemonic,
+          groupCredential: aliceDep.bundle.groupCredential,
+          runnerShareCredential: aliceDep.bundle.runnerShareCredential,
+          policyShareCredential: aliceDep.bundle.policyShareCredential,
+          guardianShareCredential: aliceDep.bundle.guardianShareCredential,
+          ...(aliceDep.bundle.sparkSeedVaultEventId
+            ? { sparkSeedVaultEventId: aliceDep.bundle.sparkSeedVaultEventId }
+            : {})
+        },
+        bob: {
+          npub: bobDep.bundle.npub,
+          sparkAddress: bobSparkAddr,
+          mnemonic: bobMnemonic,
+          groupCredential: bobDep.bundle.groupCredential,
+          runnerShareCredential: bobDep.bundle.runnerShareCredential,
+          policyShareCredential: bobDep.bundle.policyShareCredential,
+          guardianShareCredential: bobDep.bundle.guardianShareCredential,
+          ...(bobDep.bundle.sparkSeedVaultEventId
+            ? { sparkSeedVaultEventId: bobDep.bundle.sparkSeedVaultEventId }
+            : {})
+        },
+        carol: {
+          npub: carolDep.bundle.npub,
+          sparkAddress: carolSparkAddr,
+          mnemonic: carolMnemonic,
+          groupCredential: carolDep.bundle.groupCredential,
+          runnerShareCredential: carolDep.bundle.runnerShareCredential,
+          policyShareCredential: carolDep.bundle.policyShareCredential,
+          guardianShareCredential: carolDep.bundle.guardianShareCredential,
+          ...(carolDep.bundle.sparkSeedVaultEventId
+            ? { sparkSeedVaultEventId: carolDep.bundle.sparkSeedVaultEventId }
+            : {})
+        },
+        dvm: {
+          dvmPubkeyHex: dvm.dvmPubkeyHex,
+          sparkAddress: dvmSparkAddr,
+          mnemonic: dvmMnemonic
+        }
+      }
+      writeAtomicRecoveryJson(recoveryPath, recoveryRecord)
+      const verifyRead = JSON.parse(fs.readFileSync(recoveryPath, "utf8")) as PrivateMainnetRecoveryRecord
+      if (!verifyRead.alice.mnemonic || !verifyRead.bob.mnemonic || !verifyRead.carol.mnemonic) {
+        throw new Error("Failed to verify Guardian recovery record before issuing invoice")
       }
     }
-    writeAtomicPrivateJson(recoveryPath, recoveryRecord)
-    const verifyRead = JSON.parse(fs.readFileSync(recoveryPath, "utf8")) as PrivateMainnetRecoveryRecord
-    if (!verifyRead.alice.mnemonic || !verifyRead.bob.mnemonic || !verifyRead.carol.mnemonic) {
-      throw new Error("Failed to verify Guardian recovery record before issuing invoice")
-    }
 
-    const [bolt11Invoice, aliceBtcDepositAddr] = await Promise.all([
-      aliceRail.createBolt11Invoice(
+    type PriorMainnetStatus = Partial<MainnetTrioFundingTicket> & {
+      readonly completedStages?: number
+      readonly realPaymentsLedger?: ReadonlyArray<RealMainnetPaymentEntry>
+      readonly turns?: ReadonlyArray<TrioConversationTurnReceipt & { readonly realPaymentId?: string }>
+      readonly bountiesPaid?: ReadonlyArray<unknown>
+    }
+    const loadPriorStatus = async (): Promise<PriorMainnetStatus | null> => {
+      try {
+        const dashRes = await fetch("http://127.0.0.1:48190/api/status", {
+          signal: AbortSignal.timeout(1_500)
+        })
+        if (dashRes.ok) {
+          return (await dashRes.json()) as PriorMainnetStatus
+        }
+      } catch {
+        // fall back to statusPath
+      }
+      if (fs.existsSync(statusPath)) {
+        try {
+          return JSON.parse(fs.readFileSync(statusPath, "utf8")) as PriorMainnetStatus
+        } catch {
+          // ignore
+        }
+      }
+      return null
+    }
+    const previousStatus = await loadPriorStatus()
+
+    const aliceBtcDepositAddr =
+      previousStatus?.aliceBitcoinDepositAddress ?? (await aliceRail.getBitcoinDepositAddress())
+    let bolt11String = previousStatus?.aliceLightningBolt11 ?? ""
+    let bolt11FeeSats = previousStatus?.aliceLightningReceiveFeeSats ?? 0
+
+    if (preExistingTotalSats < requiredFundingSats || !bolt11String) {
+      const inv = await aliceRail.createBolt11Invoice(
         requiredFundingSats,
         `Fund Sovereign Agent Alice (${aliceDep.bundle.npub.slice(0, 16)}…) for Alice/Bob/Carol Trio`
-      ),
-      aliceRail.getBitcoinDepositAddress()
-    ])
+      )
+      bolt11String = inv.bolt11
+      bolt11FeeSats = inv.feeSats
+    }
 
     const ticket: MainnetTrioFundingTicket = {
-      status: "awaiting_funding",
+      status: preExistingTotalSats >= requiredFundingSats ? "funded_and_running" : "awaiting_funding",
       relayUrl: opts.relayUrl,
       llmModel: opts.backend.modelId,
       requiredFundingSats,
-      aliceLightningBolt11: bolt11Invoice.bolt11,
-      aliceLightningReceiveFeeSats: bolt11Invoice.feeSats,
+      aliceLightningBolt11: bolt11String,
+      aliceLightningReceiveFeeSats: bolt11FeeSats,
       aliceBitcoinDepositAddress: aliceBtcDepositAddr,
       aliceSparkAddress: aliceSparkAddr,
       agents: {
@@ -332,21 +621,30 @@ export async function runLiveMainnetSovereignTrio(opts: {
           agentPubkeyHex: aliceDep.bundle.agentPubkeyHex,
           taprootAddress: aliceDep.bundle.taprootAddress,
           sparkAddress: aliceSparkAddr,
-          sparkSeedVaultEventId: aliceDep.bundle.sparkSeedVaultEventId ?? ""
+          sparkSeedVaultEventId:
+            aliceDep.bundle.sparkSeedVaultEventId ??
+            previousStatus?.agents?.alice?.sparkSeedVaultEventId ??
+            ""
         },
         bob: {
           npub: bobDep.bundle.npub,
           agentPubkeyHex: bobDep.bundle.agentPubkeyHex,
           taprootAddress: bobDep.bundle.taprootAddress,
           sparkAddress: bobSparkAddr,
-          sparkSeedVaultEventId: bobDep.bundle.sparkSeedVaultEventId ?? ""
+          sparkSeedVaultEventId:
+            bobDep.bundle.sparkSeedVaultEventId ??
+            previousStatus?.agents?.bob?.sparkSeedVaultEventId ??
+            ""
         },
         carol: {
           npub: carolDep.bundle.npub,
           agentPubkeyHex: carolDep.bundle.agentPubkeyHex,
           taprootAddress: carolDep.bundle.taprootAddress,
           sparkAddress: carolSparkAddr,
-          sparkSeedVaultEventId: carolDep.bundle.sparkSeedVaultEventId ?? ""
+          sparkSeedVaultEventId:
+            carolDep.bundle.sparkSeedVaultEventId ??
+            previousStatus?.agents?.carol?.sparkSeedVaultEventId ??
+            ""
         },
         computeDvm: {
           dvmPubkeyHex: dvm.dvmPubkeyHex,
@@ -356,56 +654,151 @@ export async function runLiveMainnetSovereignTrio(opts: {
       }
     }
 
-    writeAtomicPrivateJson(statusPath, ticket)
-    opts.onFundingReady?.(ticket)
-    log(`[ready] Awaiting ${requiredFundingSats} sats funding on Lightning BOLT11 or BTC ${aliceBtcDepositAddr}…`)
+    let fundedSats = preExistingTotalSats
+    if (fundedSats < requiredFundingSats) {
+      bestEffortFlushStatus(statusPath, ticket)
+      opts.onFundingReady?.(ticket)
+      log(`[ready] Awaiting ${requiredFundingSats} sats funding on Lightning BOLT11 or BTC ${aliceBtcDepositAddr}…`)
+      const aliceBal = await aliceRail.waitForBalanceAtLeast(
+        requiredFundingSats - fundedSats,
+        fundingWaitTimeoutMs
+      )
+      fundedSats = aliceBal
+    }
 
-    // Wait for real mainnet satoshis to land in Alice's Spark wallet
-    const fundedSats = await aliceRail.waitForBalanceAtLeast(
-      requiredFundingSats,
-      fundingWaitTimeoutMs
-    )
     await aliceDep.policySigner.syncFromSettlementRail()
     await mintRelaySparkVaultRootLeaf({
       relayUrl: opts.relayUrl,
       runnerShareCredential: aliceDep.bundle.runnerShareCredential,
       core
     })
-    log(`[funded] REAL MAINNET FUNDING RECEIVED! Alice Spark balance = ${fundedSats} sats`)
+    log(`[funded] REAL MAINNET FUNDING ACTIVE! Total Spark pool = ${fundedSats} sats`)
 
-    writeAtomicPrivateJson(statusPath, {
-      ...ticket,
-      status: "funded_and_running",
-      fundedSats,
-      fundedAtIso: new Date().toISOString()
-    })
+    const realPaymentsLedger: Array<RealMainnetPaymentEntry> = opts.resume
+      ? [...(previousStatus?.realPaymentsLedger ?? [])]
+      : []
+    const turns: Array<TrioConversationTurnReceipt & { readonly realPaymentId?: string }> = opts.resume
+      ? [...(previousStatus?.turns ?? [])]
+      : []
+    let dvmRunningEarnedSats = await dvmRail.syncAndGetBalanceSats()
+
+    const flushStatus = (status: "funded_and_running" | "completed", completedStages: number) => {
+      const liveBalancesSats = {
+        alice: aliceDep.policySigner.getStatement().balanceSats,
+        bob: bobDep.policySigner.getStatement().balanceSats,
+        carol: carolDep.policySigner.getStatement().balanceSats,
+        computeDvm: dvmRunningEarnedSats
+      }
+      bestEffortFlushStatus(statusPath, {
+        ...ticket,
+        status,
+        fundedSats,
+        completedStages,
+        liveBalancesSats,
+        realPaymentsLedger,
+        turns,
+        updatedAtIso: new Date().toISOString()
+      })
+    }
 
     const retainerSats = Math.max(dvmPriceSats * 2 + 50, Math.floor(fundedSats * 0.12))
     const bobBountySats = Math.max(dvmPriceSats * 3, Math.floor(fundedSats * 0.25))
     const carolBountySats = Math.max(dvmPriceSats * 2 + 50, Math.floor(fundedSats * 0.2))
 
-    // Stake initial real mainnet working capital to Bob & Carol so they pay their own compute
-    log(`[stake] Alice staking ${retainerSats} real mainnet sats each to Bob and Carol…`)
-    await sendPeerSparkPayment({
-      relayUrl: opts.relayUrl,
-      senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
-      recipientAgentPubkeyHex: bobDep.bundle.agentPubkeyHex,
-      amountSats: retainerSats,
-      memo: "Initial working-capital retainer for FROST Spark spec",
-      core
-    })
-    await sendPeerSparkPayment({
-      relayUrl: opts.relayUrl,
-      senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
-      recipientAgentPubkeyHex: carolDep.bundle.agentPubkeyHex,
-      amountSats: retainerSats,
-      memo: "Initial working-capital retainer for security audit",
-      core
-    })
-    await Promise.all([
-      waitForSignerReplenished(bobDep.policySigner, retainerSats, 30_000),
-      waitForSignerReplenished(carolDep.policySigner, retainerSats, 30_000)
-    ])
+    // Idempotent working-capital stake to Bob & Carol so they pay their own NIP-90 compute
+    const hasBobRetainer = realPaymentsLedger.some(
+      (p) => p.to === "Bob" && p.purpose === "Working-capital retainer"
+    )
+    const hasCarolRetainer = realPaymentsLedger.some(
+      (p) => p.to === "Carol" && p.purpose === "Working-capital retainer"
+    )
+    const bobPreStake = bobDep.policySigner.getStatement().balanceSats
+    const carolPreStake = carolDep.policySigner.getStatement().balanceSats
+    const bobStakeDelta = hasBobRetainer || turns.length > 0 ? 0 : Math.max(0, retainerSats - bobPreStake)
+    const carolStakeDelta =
+      hasCarolRetainer || turns.length > 0 ? 0 : Math.max(0, retainerSats - carolPreStake)
+
+    if (!hasBobRetainer && bobPreStake >= retainerSats) {
+      const bobRcvIds = (await bobRail.listCompletedReceivePaymentIds?.()) ?? []
+      realPaymentsLedger.push({
+        index: realPaymentsLedger.length + 1,
+        from: "Alice",
+        to: "Bob",
+        amountSats: retainerSats,
+        purpose: "Working-capital retainer",
+        ...(bobRcvIds[0] ? { realPaymentId: bobRcvIds[0] } : {}),
+        settledAtIso: new Date().toISOString()
+      })
+    }
+    if (!hasCarolRetainer && carolPreStake >= retainerSats) {
+      const carolRcvIds = (await carolRail.listCompletedReceivePaymentIds?.()) ?? []
+      realPaymentsLedger.push({
+        index: realPaymentsLedger.length + 1,
+        from: "Alice",
+        to: "Carol",
+        amountSats: retainerSats,
+        purpose: "Working-capital retainer",
+        ...(carolRcvIds[0] ? { realPaymentId: carolRcvIds[0] } : {}),
+        settledAtIso: new Date().toISOString()
+      })
+    }
+
+    flushStatus("funded_and_running", turns.length)
+
+    if (bobStakeDelta > 0) {
+      log(`[payment] Alice -> Bob: sending ${bobStakeDelta} real mainnet sats (working-capital retainer)…`)
+      const stakeBob = await sendPeerSparkPayment({
+        relayUrl: opts.relayUrl,
+        senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
+        recipientAgentPubkeyHex: bobDep.bundle.agentPubkeyHex,
+        amountSats: bobStakeDelta,
+        memo: "Initial working-capital retainer for FROST Spark spec",
+        core
+      })
+      await waitForSignerBalanceAtLeast(bobDep.policySigner, retainerSats, 60_000)
+      realPaymentsLedger.push({
+        index: realPaymentsLedger.length + 1,
+        from: "Alice",
+        to: "Bob",
+        amountSats: bobStakeDelta,
+        purpose: "Working-capital retainer",
+        ...(stakeBob.realPaymentId ? { realPaymentId: stakeBob.realPaymentId } : {}),
+        nostrEventId: stakeBob.deliveryEventId,
+        settledAtIso: new Date().toISOString()
+      })
+      log(
+        `[settled #${realPaymentsLedger.length}] Alice -> Bob: ${bobStakeDelta} real sats (paymentId=${stakeBob.realPaymentId ?? "n/a"}, Alice=${aliceDep.policySigner.getStatement().balanceSats}, Bob=${bobDep.policySigner.getStatement().balanceSats})`
+      )
+      flushStatus("funded_and_running", 0)
+    }
+
+    if (carolStakeDelta > 0) {
+      log(`[payment] Alice -> Carol: sending ${carolStakeDelta} real mainnet sats (working-capital retainer)…`)
+      const stakeCarol = await sendPeerSparkPayment({
+        relayUrl: opts.relayUrl,
+        senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
+        recipientAgentPubkeyHex: carolDep.bundle.agentPubkeyHex,
+        amountSats: carolStakeDelta,
+        memo: "Initial working-capital retainer for security audit",
+        core
+      })
+      await waitForSignerBalanceAtLeast(carolDep.policySigner, retainerSats, 60_000)
+      realPaymentsLedger.push({
+        index: realPaymentsLedger.length + 1,
+        from: "Alice",
+        to: "Carol",
+        amountSats: carolStakeDelta,
+        purpose: "Working-capital retainer",
+        ...(stakeCarol.realPaymentId ? { realPaymentId: stakeCarol.realPaymentId } : {}),
+        nostrEventId: stakeCarol.deliveryEventId,
+        settledAtIso: new Date().toISOString()
+      })
+      log(
+        `[settled #${realPaymentsLedger.length}] Alice -> Carol: ${carolStakeDelta} real sats (paymentId=${stakeCarol.realPaymentId ?? "n/a"}, Alice=${aliceDep.policySigner.getStatement().balanceSats}, Carol=${carolDep.policySigner.getStatement().balanceSats})`
+      )
+      flushStatus("funded_and_running", 0)
+    }
+
     await Promise.all([
       mintRelaySparkVaultRootLeaf({
         relayUrl: opts.relayUrl,
@@ -419,13 +812,23 @@ export async function runLiveMainnetSovereignTrio(opts: {
       })
     ])
 
-    const turns: Array<TrioConversationTurnReceipt & { readonly realPaymentId?: string }> = []
     const recordTurn = (
       stage: number,
       speaker: string,
       out: { readonly tick: StatelessTickResult; readonly filesWrittenToDisk: number }
     ) => {
       const t = out.tick
+      dvmRunningEarnedSats += t.spentSats
+      realPaymentsLedger.push({
+        index: realPaymentsLedger.length + 1,
+        from: speaker,
+        to: `Compute DVM (${opts.backend.modelId})`,
+        amountSats: t.spentSats,
+        purpose: `NIP-90 Paid Inference (Stage ${stage})`,
+        ...(t.realPaymentId ? { realPaymentId: t.realPaymentId } : {}),
+        nostrEventId: t.publishedNoteEventId,
+        settledAtIso: new Date().toISOString()
+      })
       turns.push({
         stage,
         speaker,
@@ -443,90 +846,149 @@ export async function runLiveMainnetSovereignTrio(opts: {
         content: t.dvmResponseText
       })
       log(
-        `[stage ${stage}] ${speaker} (realPaymentId=${t.realPaymentId ?? "n/a"}, -${t.spentSats} real sats, bal=${t.remainingBalanceSats} sats): ${t.dvmResponseText.slice(0, 180)}…`
+        `[settled #${realPaymentsLedger.length} | stage ${stage}] ${speaker} -> DVM: ${t.spentSats} real sats (paymentId=${t.realPaymentId ?? "n/a"}, ${speaker} bal=${t.remainingBalanceSats} sats) | "${t.dvmResponseText.slice(0, 160)}…"`
       )
-      writeAtomicPrivateJson(statusPath, {
-        ...ticket,
-        status: "funded_and_running",
-        fundedSats,
-        completedStages: stage,
-        turns
-      })
+      flushStatus("funded_and_running", stage)
     }
 
-    const s1 = await opts.executeTick({
-      relayUrl: opts.relayUrl,
-      runnerShareCredential: aliceDep.bundle.runnerShareCredential,
-      dvmPubkeyHex: dvm.dvmPubkeyHex,
-      mentionPubkeysHex: [bobDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex],
-      taskInstruction: `Post an engineering RFP to @Bob (${bobBountySats} real sats bounty) and @Carol (${carolBountySats} real sats bounty) for a watchtower-free 2-of-3 FROST Spark leaf handoff protocol and adversarial audit.`
-    })
-    recordTurn(1, "Alice", s1)
+    const hasStage = (st: number) => turns.some((t) => t.stage === st)
 
-    const s2 = await opts.executeTick({
-      relayUrl: opts.relayUrl,
-      runnerShareCredential: bobDep.bundle.runnerShareCredential,
-      dvmPubkeyHex: dvm.dvmPubkeyHex,
-      mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex]
-    })
-    recordTurn(2, "Bob", s2)
+    if (!hasStage(1)) {
+      const s1 = await opts.executeTick({
+        relayUrl: opts.relayUrl,
+        runnerShareCredential: aliceDep.bundle.runnerShareCredential,
+        dvmPubkeyHex: dvm.dvmPubkeyHex,
+        mentionPubkeysHex: [bobDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex],
+        taskInstruction: `Post an engineering RFP to @Bob (${bobBountySats} real sats bounty) and @Carol (${carolBountySats} real sats bounty) for a watchtower-free 2-of-3 FROST Spark leaf handoff protocol and adversarial audit.`
+      })
+      recordTurn(1, "Alice", s1)
+    }
 
-    const s3 = await opts.executeTick({
-      relayUrl: opts.relayUrl,
-      runnerShareCredential: carolDep.bundle.runnerShareCredential,
-      dvmPubkeyHex: dvm.dvmPubkeyHex,
-      mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, bobDep.bundle.agentPubkeyHex]
-    })
-    recordTurn(3, "Carol", s3)
+    if (!hasStage(2)) {
+      const s2 = await opts.executeTick({
+        relayUrl: opts.relayUrl,
+        runnerShareCredential: bobDep.bundle.runnerShareCredential,
+        dvmPubkeyHex: dvm.dvmPubkeyHex,
+        mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex]
+      })
+      recordTurn(2, "Bob", s2)
+    }
 
-    // Real mainnet Spark bounty payouts from Alice -> Bob and Alice -> Carol
-    const payBob = await sendPeerSparkPayment({
-      relayUrl: opts.relayUrl,
-      senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
-      recipientAgentPubkeyHex: bobDep.bundle.agentPubkeyHex,
-      amountSats: bobBountySats,
-      memo: "Real mainnet Spark bounty payout for FROST Spark spec",
-      inReplyToEventId: s2.tick.publishedNoteEventId,
-      core
-    })
-    const payCarol = await sendPeerSparkPayment({
-      relayUrl: opts.relayUrl,
-      senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
-      recipientAgentPubkeyHex: carolDep.bundle.agentPubkeyHex,
-      amountSats: carolBountySats,
-      memo: "Real mainnet Spark bounty payout for security audit",
-      inReplyToEventId: s3.tick.publishedNoteEventId,
-      core
-    })
-    await Promise.all([
-      waitForSignerReplenished(bobDep.policySigner, retainerSats + bobBountySats, 30_000),
-      waitForSignerReplenished(carolDep.policySigner, retainerSats + carolBountySats, 30_000)
-    ])
+    if (!hasStage(3)) {
+      const s3 = await opts.executeTick({
+        relayUrl: opts.relayUrl,
+        runnerShareCredential: carolDep.bundle.runnerShareCredential,
+        dvmPubkeyHex: dvm.dvmPubkeyHex,
+        mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, bobDep.bundle.agentPubkeyHex]
+      })
+      recordTurn(3, "Carol", s3)
+    }
 
-    const s4 = await opts.executeTick({
-      relayUrl: opts.relayUrl,
-      runnerShareCredential: aliceDep.bundle.runnerShareCredential,
-      dvmPubkeyHex: dvm.dvmPubkeyHex,
-      mentionPubkeysHex: [bobDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex],
-      taskInstruction: `Synthesize @Bob's protocol design and @Carol's security audit and confirm real mainnet Spark bounty settlements (${bobBountySats} sats + ${carolBountySats} sats).`
-    })
-    recordTurn(4, "Alice", s4)
+    const stage2NoteId = turns.find((t) => t.stage === 2)?.publishedNoteEventId
+    const stage3NoteId = turns.find((t) => t.stage === 3)?.publishedNoteEventId
 
-    const s5 = await opts.executeTick({
-      relayUrl: opts.relayUrl,
-      runnerShareCredential: bobDep.bundle.runnerShareCredential,
-      dvmPubkeyHex: dvm.dvmPubkeyHex,
-      mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex]
-    })
-    recordTurn(5, "Bob", s5)
+    // Real mainnet Spark bounty payouts from Alice -> Bob and Alice -> Carol (idempotent)
+    const bountiesPaid: Array<unknown> = [...(previousStatus?.bountiesPaid ?? [])]
+    const alreadyPaidBobBounty = realPaymentsLedger.some(
+      (p) => p.to === "Bob" && p.purpose.includes("Bounty")
+    )
+    if (!alreadyPaidBobBounty) {
+      const bobBeforeBounty = bobDep.policySigner.getStatement().balanceSats
+      log(`[payment] Alice -> Bob: sending ${bobBountySats} real mainnet sats bounty for FROST Spark spec…`)
+      const payBob = await sendPeerSparkPayment({
+        relayUrl: opts.relayUrl,
+        senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
+        recipientAgentPubkeyHex: bobDep.bundle.agentPubkeyHex,
+        amountSats: bobBountySats,
+        memo: "Real mainnet Spark bounty payout for FROST Spark spec",
+        ...(stage2NoteId ? { inReplyToEventId: stage2NoteId } : {}),
+        core
+      })
+      await waitForSignerBalanceAtLeast(bobDep.policySigner, bobBeforeBounty + bobBountySats, 60_000)
+      bountiesPaid.push(payBob)
+      realPaymentsLedger.push({
+        index: realPaymentsLedger.length + 1,
+        from: "Alice",
+        to: "Bob",
+        amountSats: bobBountySats,
+        purpose: "Bounty payout for FROST Spark spec",
+        ...(payBob.realPaymentId ? { realPaymentId: payBob.realPaymentId } : {}),
+        nostrEventId: payBob.deliveryEventId,
+        settledAtIso: new Date().toISOString()
+      })
+      log(
+        `[settled #${realPaymentsLedger.length}] Alice -> Bob: ${bobBountySats} real sats bounty (paymentId=${payBob.realPaymentId ?? "n/a"}, Alice=${aliceDep.policySigner.getStatement().balanceSats}, Bob=${bobDep.policySigner.getStatement().balanceSats})`
+      )
+      flushStatus("funded_and_running", turns.length)
+    }
 
-    const s6 = await opts.executeTick({
-      relayUrl: opts.relayUrl,
-      runnerShareCredential: carolDep.bundle.runnerShareCredential,
-      dvmPubkeyHex: dvm.dvmPubkeyHex,
-      mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, bobDep.bundle.agentPubkeyHex]
-    })
-    recordTurn(6, "Carol", s6)
+    const alreadyPaidCarolBounty = realPaymentsLedger.some(
+      (p) => p.to === "Carol" && p.purpose.includes("Bounty")
+    )
+    if (!alreadyPaidCarolBounty) {
+      const carolBeforeBounty = carolDep.policySigner.getStatement().balanceSats
+      log(`[payment] Alice -> Carol: sending ${carolBountySats} real mainnet sats bounty for security audit…`)
+      const payCarol = await sendPeerSparkPayment({
+        relayUrl: opts.relayUrl,
+        senderRunnerShareCredential: aliceDep.bundle.runnerShareCredential,
+        recipientAgentPubkeyHex: carolDep.bundle.agentPubkeyHex,
+        amountSats: carolBountySats,
+        memo: "Real mainnet Spark bounty payout for security audit",
+        ...(stage3NoteId ? { inReplyToEventId: stage3NoteId } : {}),
+        core
+      })
+      await waitForSignerBalanceAtLeast(
+        carolDep.policySigner,
+        carolBeforeBounty + carolBountySats,
+        60_000
+      )
+      bountiesPaid.push(payCarol)
+      realPaymentsLedger.push({
+        index: realPaymentsLedger.length + 1,
+        from: "Alice",
+        to: "Carol",
+        amountSats: carolBountySats,
+        purpose: "Bounty payout for security audit",
+        ...(payCarol.realPaymentId ? { realPaymentId: payCarol.realPaymentId } : {}),
+        nostrEventId: payCarol.deliveryEventId,
+        settledAtIso: new Date().toISOString()
+      })
+      log(
+        `[settled #${realPaymentsLedger.length}] Alice -> Carol: ${carolBountySats} real sats bounty (paymentId=${payCarol.realPaymentId ?? "n/a"}, Alice=${aliceDep.policySigner.getStatement().balanceSats}, Carol=${carolDep.policySigner.getStatement().balanceSats})`
+      )
+      flushStatus("funded_and_running", turns.length)
+    }
+
+    if (!hasStage(4)) {
+      const s4 = await opts.executeTick({
+        relayUrl: opts.relayUrl,
+        runnerShareCredential: aliceDep.bundle.runnerShareCredential,
+        dvmPubkeyHex: dvm.dvmPubkeyHex,
+        mentionPubkeysHex: [bobDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex],
+        taskInstruction: `Synthesize @Bob's protocol design and @Carol's security audit and confirm real mainnet Spark bounty settlements (${bobBountySats} sats + ${carolBountySats} sats).`
+      })
+      recordTurn(4, "Alice", s4)
+    }
+
+    if (!hasStage(5)) {
+      const s5 = await opts.executeTick({
+        relayUrl: opts.relayUrl,
+        runnerShareCredential: bobDep.bundle.runnerShareCredential,
+        dvmPubkeyHex: dvm.dvmPubkeyHex,
+        mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, carolDep.bundle.agentPubkeyHex]
+      })
+      recordTurn(5, "Bob", s5)
+    }
+
+    if (!hasStage(6)) {
+      const s6 = await opts.executeTick({
+        relayUrl: opts.relayUrl,
+        runnerShareCredential: carolDep.bundle.runnerShareCredential,
+        dvmPubkeyHex: dvm.dvmPubkeyHex,
+        mentionPubkeysHex: [aliceDep.bundle.agentPubkeyHex, bobDep.bundle.agentPubkeyHex]
+      })
+      recordTurn(6, "Carol", s6)
+    }
 
     const [aliceFinal, bobFinal, carolFinal, dvmFinal] = await Promise.all([
       aliceRail.syncAndGetBalanceSats(),
@@ -547,12 +1009,15 @@ export async function runLiveMainnetSovereignTrio(opts: {
         computeDvm: dvmFinal,
         totalConservedSats: aliceFinal + bobFinal + carolFinal + dvmFinal
       },
-      bountiesPaid: [payBob, payCarol],
+      realPaymentsLedger,
+      bountiesPaid,
       turns,
       completedAtIso: new Date().toISOString()
     }
-    writeAtomicPrivateJson(statusPath, finalReport)
-    log(`[completed] All 6 real-mainnet turns settled! Conserved sats = ${aliceFinal + bobFinal + carolFinal + dvmFinal}`)
+    bestEffortFlushStatus(statusPath, finalReport)
+    log(
+      `[completed] All 6 real-mainnet turns & ${realPaymentsLedger.length} real Spark Bitcoin transfers settled! Conserved sats = ${aliceFinal + bobFinal + carolFinal + dvmFinal}`
+    )
     return finalReport
   } finally {
     dvm?.stop()
@@ -591,7 +1056,7 @@ export async function sweepMainnetTrioWallets(opts: {
     const rail = await connectRealSparkSettlementRail({
       network: "mainnet",
       mnemonic: e.mnemonic,
-      storageDir: path.join(stateDir, "spark-cache", e.label)
+      inMemorySqlite: true
     })
     try {
       const bal = await rail.syncAndGetBalanceSats()

@@ -384,7 +384,7 @@ export async function runStatelessSovereignTick(opts: {
   readonly core?: SovereignCoreEngine
 }): Promise<StatelessTickResult> {
   const core = opts.core ?? SovereignCoreEngine.loadSync()
-  const timeoutMs = opts.timeoutMs ?? 30_000
+  const timeoutMs = opts.timeoutMs ?? 120_000
   const share = decodeShareCredential(opts.runnerShareCredential)
   const agentPubkeyHex = share.agentPubkeyHex
   const npub = encodeNpub(agentPubkeyHex)
@@ -1024,6 +1024,7 @@ export async function rotateSovereignAgentKeyShares(opts: {
             String(reshared.newGroup.totalSigners)
           ],
           ["taproot", prevPayload.taprootAddress],
+          ...(prevPayload.sparkAddress ? [["spark", prevPayload.sparkAddress]] : []),
           ["signer", reshared.newGroup.members[1]!.transportPubkeyHex, "policy_treasury"],
           ["signer", reshared.newGroup.members[2]!.transportPubkeyHex, "guardian"]
         ],
