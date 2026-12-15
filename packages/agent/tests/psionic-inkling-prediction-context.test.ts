@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest"
 import {
+  buildPsionicCoaxSymbols,
   buildPsionicSpecContextSnippets,
   createQwen4WorkspaceContextTracker,
   normalizeOpenAiPredictionField,
+  normalizePsionicQwen4RequestBody,
   normalizePsionicRequestBody
 } from "../src/index.ts"
 
@@ -100,5 +102,68 @@ describe("Psionic Inkling RC-10F prediction & spec_context_snippets wiring (psio
     const totalBytes = Buffer.byteLength(JSON.stringify(packed), "utf8")
     expect(packed.length).toBeGreaterThanOrEqual(1)
     expect(totalBytes).toBeLessThanOrEqual(16 * 1024 + 64)
+  })
+
+  it("extracts bounded coax_symbols from .coax workspace snippets and attaches them to Qwen4/PQ4A requests (psionic#1262)", () => {
+    const coaxSnippets = [
+      {
+        path: "runtime/pay/fee_mod.coax",
+        action: "read" as const,
+        content: [
+          '#module "fee_mod";',
+          "#export FeeBand, sat_clamp_i64, band_bps;",
+          "FeeBand :: enum u8 { tier_zero; tier_std; tier_vip; }",
+          "Vec2 :: struct { x: int = 0; y: f32 = 1.0f32; }"
+        ].join("\n"),
+        updatedAtMs: 100
+      },
+      {
+        path: "runtime/pay/quote.coax",
+        action: "edit" as const,
+        content: '#load "fee_mod.coax" as fm;\nquote :: () -> int { return 0; }\n',
+        updatedAtMs: 200
+      },
+      {
+        path: "src/ignore.ts",
+        action: "read" as const,
+        content: "export interface Ignored { a: number }",
+        updatedAtMs: 300
+      }
+    ]
+
+    expect(buildPsionicCoaxSymbols([coaxSnippets[2]!])).toBeUndefined()
+    expect(buildPsionicCoaxSymbols(coaxSnippets)).toEqual({
+      structs: { Vec2: ["x", "y"] },
+      enums: { FeeBand: ["tier_zero", "tier_std", "tier_vip"] },
+      modules: { fm: ["FeeBand", "sat_clamp_i64", "band_bps"] }
+    })
+
+    const req = normalizePsionicQwen4RequestBody(
+      {
+        model: "qwen4-35b-a3b",
+        messages: [{ role: "user", content: "Write quote_fee_bps" }],
+        response_format: { type: "grammar", grammar: "coax-v1" }
+      },
+      {
+        deterministic: true,
+        workspaceSnippets: coaxSnippets
+      }
+    )
+    expect(req["coax_symbols"]).toEqual({
+      structs: { Vec2: ["x", "y"] },
+      enums: { FeeBand: ["tier_zero", "tier_std", "tier_vip"] },
+      modules: { fm: ["FeeBand", "sat_clamp_i64", "band_bps"] }
+    })
+
+    // Preserves explicit caller-provided coax_symbols without overwriting
+    const explicit = normalizePsionicQwen4RequestBody(
+      {
+        model: "qwen4-35b-a3b",
+        messages: [{ role: "user", content: "hi" }],
+        coax_symbols: { modules: { custom: ["only_me"] } }
+      },
+      { deterministic: true, workspaceSnippets: coaxSnippets }
+    )
+    expect(explicit["coax_symbols"]).toEqual({ modules: { custom: ["only_me"] } })
   })
 })

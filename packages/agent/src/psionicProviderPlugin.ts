@@ -38,6 +38,7 @@ import {
   type ProviderTurnTelemetry
 } from "./providers/openAiCompatiblePlugin.ts"
 import {
+  buildPsionicCoaxSymbols,
   buildPsionicSpecContextSnippets,
   createQwen4WorkspaceContextTracker,
   DEFAULT_ERGO_CONTEXT_TOKENS, DEFAULT_ERGO_LOCAL_BASE_URL, DEFAULT_ERGO_LOCAL_CONTEXT_TOKENS,
@@ -487,11 +488,23 @@ export const normalizePsionicQwen4RequestBody = (
     readonly deterministic?: boolean | undefined
     readonly visionReady?: boolean | undefined
     readonly repeatSamplingBump?: boolean | 0 | 1 | 2 | undefined
+    readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
   }
 ): Record<string, unknown> => {
   const next: Record<string, unknown> = { ...bodyObj }
   next["model"] = PSIONIC_QWEN4_MODEL_ID
   ensureStreamIncludeUsage(next)
+
+  if (
+    next["coax_symbols"] === undefined &&
+    options?.workspaceSnippets &&
+    options.workspaceSnippets.length > 0
+  ) {
+    const coaxSymbols = buildPsionicCoaxSymbols(options.workspaceSnippets)
+    if (coaxSymbols !== undefined) {
+      next["coax_symbols"] = coaxSymbols
+    }
+  }
 
   const deterministic = options?.deterministic === true
   const rawTemp = next["temperature"]
@@ -1028,12 +1041,17 @@ export const createPsionicProviderPlugin = (
                   const rawBump = options.shouldBumpSampling?.(event.sessionID)
                   const repeatBump: boolean | 0 | 1 | 2 =
                     rawBump === true || rawBump === 1 || rawBump === 2 ? rawBump : 0
+                  const qwen4Snippets =
+                    !isAuxiliaryKind && event.sessionID
+                      ? workspaceTracker.getSnippets(event.sessionID)
+                      : undefined
                   bodyText = JSON.stringify(
                     normalizePsionicQwen4RequestBody(parsedBody, {
                       reasoningEffort: options.getReasoningEffort?.() ?? "medium",
                       deterministic: psionicEnv.deterministic,
                       visionReady: options.isQwen4VisionReady?.() === true,
-                      repeatSamplingBump: repeatBump
+                      repeatSamplingBump: repeatBump,
+                      workspaceSnippets: qwen4Snippets
                     })
                   )
                 }

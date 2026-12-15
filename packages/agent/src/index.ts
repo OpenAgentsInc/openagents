@@ -220,6 +220,7 @@ export {
   MAX_QWEN4_CONTEXT_TOKENS,
   MAX_QWEN4_GPU_TOP_K,
   MAX_QWEN4_WORKSPACE_CONTEXT_BYTES,
+  buildPsionicCoaxSymbols,
   buildPsionicSpecContextSnippets,
   createQwen4WorkspaceContextTracker,
   normalizeOpenAiPredictionField,

@@ -322,6 +322,132 @@ export const buildPsionicSpecContextSnippets = (
   return out
 }
 
+export interface PsionicCoaxSymbolsPayload {
+  readonly structs?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+  readonly enums?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+  readonly modules?: Readonly<Record<string, ReadonlyArray<string>>> | undefined
+}
+
+const MAX_PSIONIC_COAX_NS = 16
+const MAX_PSIONIC_COAX_MEMBERS = 16
+
+const isCoaxSnippetPath = (filePath: string): boolean => filePath.trim().toLowerCase().endsWith(".coax")
+
+const stripCoaxComments = (src: string): string =>
+  src.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/[^\n]*/g, "")
+
+/**
+ * Extracts bounded request-scoped `coax_symbols` (`structs`, `enums`, `#load ... as alias` `modules`)
+ * from active `.coax` workspace snippets (`0` prompt token overhead, `--zdr`-safe) for
+ * `psionic-qwen4-serve` Tier-3 Coax Code Mode (`OpenAgentsInc/psionic#1262`).
+ */
+export const buildPsionicCoaxSymbols = (
+  snippets: ReadonlyArray<Qwen4WorkspaceContextSnippet>
+): PsionicCoaxSymbolsPayload | undefined => {
+  const coaxSnippets = snippets.filter(
+    (s) => isCoaxSnippetPath(s.path) && s.content.trim().length > 0
+  )
+  if (coaxSnippets.length === 0) return undefined
+
+  const structs: Record<string, Array<string>> = {}
+  const enums: Record<string, Array<string>> = {}
+  const modules: Record<string, Array<string>> = {}
+  const exportsByBasename = new Map<string, Array<string>>()
+  const aliasToBasename = new Map<string, string>()
+
+  const countNs = (): number =>
+    Object.keys(structs).length + Object.keys(enums).length + Object.keys(modules).length
+
+  for (const snippet of coaxSnippets) {
+    const clean = stripCoaxComments(
+      snippet.action === "read" ? stripReadOutputDecorations(snippet.content) : snippet.content
+    )
+    const baseName = snippet.path.trim().replace(/\\/g, "/").split("/").pop() ?? ""
+
+    // Harvest `#export a, b, c;` for module files
+    const expNames: Array<string> = []
+    for (const m of clean.matchAll(/#export\s+([A-Za-z_][A-Za-z0-9_,\s]*);/g)) {
+      const rawList = m[1] ?? ""
+      for (const tok of rawList.split(",")) {
+        const name = tok.trim()
+        if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(name) && !expNames.includes(name)) {
+          expNames.push(name)
+          if (expNames.length >= MAX_PSIONIC_COAX_MEMBERS) break
+        }
+      }
+    }
+    if (baseName.length > 0 && expNames.length > 0) {
+      exportsByBasename.set(baseName, expNames)
+    }
+
+    // Harvest `#load ".../foo.coax" as alias;`
+    for (const m of clean.matchAll(/#load\s+"([^"]+)"\s+as\s+([A-Za-z_][A-Za-z0-9_]*)\s*;/g)) {
+      const targetBase = (m[1] ?? "").replace(/\\/g, "/").split("/").pop() ?? ""
+      const alias = m[2] ?? ""
+      if (targetBase.length > 0 && alias.length > 0) {
+        aliasToBasename.set(alias, targetBase)
+      }
+    }
+
+    // Harvest `Name :: struct ... { field: Type; ... }`
+    for (const m of clean.matchAll(
+      /\b([A-Za-z_][A-Za-z0-9_]*)\s*::\s*struct\b[^{]*\{([^{}]*)\}/g
+    )) {
+      const name = m[1] ?? ""
+      const body = m[2] ?? ""
+      if (!name || structs[name] || countNs() >= MAX_PSIONIC_COAX_NS) continue
+      const fields: Array<string> = []
+      for (const stmt of body.split(";")) {
+        const f = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*:/.exec(stmt)
+        const fn = f?.[1] ?? ""
+        if (fn && fn !== "else" && !fields.includes(fn)) {
+          fields.push(fn)
+          if (fields.length >= MAX_PSIONIC_COAX_MEMBERS) break
+        }
+      }
+      if (fields.length > 0) structs[name] = fields
+    }
+
+    // Harvest `Name :: enum T { m1; m2 = 1; }`
+    for (const m of clean.matchAll(
+      /\b([A-Za-z_][A-Za-z0-9_]*)\s*::\s*enum\b[^{]*\{([^{}]*)\}/g
+    )) {
+      const name = m[1] ?? ""
+      const body = m[2] ?? ""
+      if (!name || enums[name] || countNs() >= MAX_PSIONIC_COAX_NS) continue
+      const members: Array<string> = []
+      for (const stmt of body.split(";")) {
+        const e = /^\s*([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|$)/.exec(stmt)
+        const mn = e?.[1] ?? ""
+        if (mn && !members.includes(mn)) {
+          members.push(mn)
+          if (members.length >= MAX_PSIONIC_COAX_MEMBERS) break
+        }
+      }
+      if (members.length > 0) enums[name] = members
+    }
+  }
+
+  for (const [alias, targetBase] of aliasToBasename.entries()) {
+    if (modules[alias] || countNs() >= MAX_PSIONIC_COAX_NS) continue
+    const exps = exportsByBasename.get(targetBase)
+    if (exps && exps.length > 0) {
+      modules[alias] = exps.slice(0, MAX_PSIONIC_COAX_MEMBERS)
+    }
+  }
+
+  const hasStructs = Object.keys(structs).length > 0
+  const hasEnums = Object.keys(enums).length > 0
+  const hasModules = Object.keys(modules).length > 0
+  if (!hasStructs && !hasEnums && !hasModules) return undefined
+
+  return {
+    ...(hasStructs ? { structs } : {}),
+    ...(hasEnums ? { enums } : {}),
+    ...(hasModules ? { modules } : {})
+  }
+}
+
 export interface Qwen4WorkspaceContextPushResult {
   readonly sent: boolean
   readonly status?: number | undefined
