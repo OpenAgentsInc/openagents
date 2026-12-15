@@ -30,8 +30,8 @@ import {
 import { ensureLocalPsionicServer } from "../chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../chat/preferences.ts"
 import {
+  buildDefaultSystemPrompt,
   ChatTurnEvent,
-  DEFAULT_SYSTEM_PROMPT,
   resolveChatSelection,
   type ChatEndpoint,
   type ChatTurnMetrics,
@@ -85,7 +85,7 @@ async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
 
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
   const theme = options.theme ?? DARKLIT_PSIONIC_THEME
-  const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT
+  const systemPrompt = options.systemPrompt ?? buildDefaultSystemPrompt(process.cwd())
   const initialSavedPrefs = readStoredPreferences()
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
 
@@ -668,11 +668,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     let thinkingBody: TextRenderable | undefined
     let replyBox: BoxRenderable | undefined
     let liveMarkdown: MarkdownRenderable | undefined
+    let stepIndex = 0
+    const toolRowMap = new Map<string, TextRenderable>()
 
-    const ensureThinkingBlock = (): void => {
-      if (thinkingBody) return
+    const ensureThinkingBlock = (): TextRenderable => {
+      if (thinkingBody) return thinkingBody
+      stepIndex += 1
       const thinkingBox = new BoxRenderable(renderer, {
-        id: `psionic-thinking-${turnId}`,
+        id: `psionic-thinking-${turnId}-${stepIndex}`,
         width: "100%",
         flexDirection: "column",
         border: ["left"],
@@ -682,34 +685,37 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         marginLeft: 1
       })
       thinkingHeader = new TextRenderable(renderer, {
-        id: `psionic-thinking-header-${turnId}`,
+        id: `psionic-thinking-header-${turnId}-${stepIndex}`,
         content: "Thinking…",
         fg: theme.text.muted,
         width: "100%",
         height: 1
       })
-      thinkingBody = new TextRenderable(renderer, {
-        id: `psionic-thinking-body-${turnId}`,
+      const body = new TextRenderable(renderer, {
+        id: `psionic-thinking-body-${turnId}-${stepIndex}`,
         content: "",
         fg: theme.text.secondary,
         width: "100%",
         wrapMode: "word"
       })
+      thinkingBody = body
       thinkingBox.add(thinkingHeader)
-      thinkingBox.add(thinkingBody)
+      thinkingBox.add(body)
       turnContent.add(thinkingBox)
+      return body
     }
 
     const ensureReplyBlock = (): MarkdownRenderable => {
       if (liveMarkdown) return liveMarkdown
+      stepIndex += 1
       replyBox = new BoxRenderable(renderer, {
-        id: `psionic-reply-${turnId}`,
+        id: `psionic-reply-${turnId}-${stepIndex}`,
         width: "100%",
         paddingLeft: 1,
         paddingRight: 1
       })
       liveMarkdown = new MarkdownRenderable(renderer, {
-        id: `psionic-reply-md-${turnId}`,
+        id: `psionic-reply-md-${turnId}-${stepIndex}`,
         content: "",
         syntaxStyle,
         fg: theme.text.primary,
@@ -722,6 +728,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     let accumulated = ""
     let accumulatedReasoning = ""
+    let totalStreamedChars = 0
     let firstTokenAt: number | undefined
     let reasoningStartedAt: number | undefined
     let reasoningFinalized = false
@@ -734,10 +741,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (now - lastMetricsAt < 120) return
       const decodeMs = now - firstTokenAt
       if (decodeMs < 80) return
-      const estTokens = Math.max(
-        1,
-        Math.round((accumulated.length + accumulatedReasoning.length) / 4)
-      )
+      const estTokens = Math.max(1, Math.round(totalStreamedChars / 4))
       const tps = estTokens / (decodeMs / 1000)
       lastMetricsAt = now
       metricsText.content = `~${tps.toFixed(1)} tok/s`
@@ -751,6 +755,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (thinkingBody && accumulatedReasoning.length > 0) {
         thinkingBody.content = accumulatedReasoning.trim()
       }
+    }
+
+    const resetRoundBlocksForNextStep = (): void => {
+      finalizeThinkingHeader()
+      if (liveMarkdown && accumulated.length > 0) {
+        liveMarkdown.content = accumulated
+      }
+      thinkingHeader = undefined
+      thinkingBody = undefined
+      replyBox = undefined
+      liveMarkdown = undefined
+      accumulated = ""
+      accumulatedReasoning = ""
+      reasoningStartedAt = undefined
+      reasoningFinalized = false
+      enteredResponse = false
     }
 
     try {
@@ -768,6 +788,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   }
                   ensureThinkingBlock()
                   accumulatedReasoning += text
+                  totalStreamedChars += text.length
                   if (firstChunk || now - lastRenderAt >= 45) {
                     lastRenderAt = now
                     if (thinkingBody) {
@@ -791,6 +812,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   }
                   const md = ensureReplyBlock()
                   accumulated += text
+                  totalStreamedChars += text.length
                   if (now - lastRenderAt >= 45) {
                     lastRenderAt = now
                     md.content = accumulated
@@ -798,14 +820,54 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     renderer.requestRender()
                   }
                 },
+                ToolCallStart: ({ id, name, summary }) => {
+                  resetRoundBlocksForNextStep()
+                  const callLabel = summary.length > 0 ? `${name}(${summary})` : `${name}()`
+                  const row = new TextRenderable(renderer, {
+                    id: `psionic-tool-${turnId}-${toolRowMap.size + 1}`,
+                    content: `  ○ ${callLabel}  running…`,
+                    fg: theme.text.accent,
+                    width: "100%",
+                    wrapMode: "word"
+                  })
+                  toolRowMap.set(id, row)
+                  turnContent.add(row)
+                  updateStatusBar(undefined, `tool: ${name}`)
+                  activityText.content = `Running ${callLabel}…`
+                  activityText.fg = theme.feedback.info
+                  renderer.requestRender()
+                },
+                ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
+                  const callLabel = summary.length > 0 ? `${name}(${summary})` : `${name}()`
+                  const statusGlyph = ok ? "●" : "✕"
+                  const line = `  ${statusGlyph} ${callLabel}  ${preview} · ${durationMs}ms`
+                  const existing = toolRowMap.get(id)
+                  if (existing) {
+                    existing.content = line
+                    existing.fg = ok ? theme.feedback.success : theme.feedback.error
+                  } else {
+                    turnContent.add(
+                      new TextRenderable(renderer, {
+                        content: line,
+                        fg: ok ? theme.feedback.success : theme.feedback.error,
+                        width: "100%",
+                        wrapMode: "word"
+                      })
+                    )
+                  }
+                  activityText.content = "Thinking…"
+                  activityText.fg = theme.text.muted
+                  renderer.requestRender()
+                },
                 Done: ({ text, reasoning, metrics }) => {
-                  if (reasoning.length > 0) {
+                  if (
+                    reasoning.length > 0 &&
+                    (accumulatedReasoning.length > 0 || (!thinkingBody && toolRowMap.size === 0))
+                  ) {
                     accumulatedReasoning = reasoning
-                    ensureThinkingBlock()
+                    const body = ensureThinkingBlock()
                     finalizeThinkingHeader()
-                    if (thinkingBody) {
-                      thinkingBody.content = accumulatedReasoning.trim()
-                    }
+                    body.content = accumulatedReasoning.trim()
                   }
                   accumulated = text
                   const md = ensureReplyBlock()

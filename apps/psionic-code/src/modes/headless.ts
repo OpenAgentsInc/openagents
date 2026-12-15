@@ -6,8 +6,8 @@
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
+  buildDefaultSystemPrompt,
   ChatTurnEvent,
-  DEFAULT_SYSTEM_PROMPT,
   resolveChatEndpoint,
   type ExecutionMode
 } from "../chat/provider.ts"
@@ -50,7 +50,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     return 1
   }
 
-  const session = new ChatSession(resolved.endpoint, options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT)
+  const session = new ChatSession(
+    resolved.endpoint,
+    options.systemPrompt ?? buildDefaultSystemPrompt(process.cwd())
+  )
 
   if (options.json) {
     writeStdout(

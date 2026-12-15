@@ -26,22 +26,40 @@ import {
   type InstalledLocalPsionicModel
 } from "./localPsionic.ts"
 import { readStoredPreferences } from "./preferences.ts"
+import type { ToolWireDefinition } from "../tools/readOnlyTools.ts"
 
 export const PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY =
   "__PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY__" as const
 
 export const DEFAULT_SYSTEM_PROMPT = [
   "You are Psionic Code, a fast, concise, systems-minded terminal coding assistant.",
+  "You have read-only workspace tools (`read_file`, `list_dir`, `glob_files`, `grep_search`, `git_status`, `env_info`).",
+  "Use these tools to inspect the workspace, files, git status, and environment directly instead of guessing.",
+  "Never claim you lack access to read-only tools when tool definitions are provided.",
   "Give direct, accurate engineering answers with clean markdown and code blocks.",
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
 ].join("\n")
 
-export const ChatRole = Schema.Literals(["system", "user", "assistant"])
+export function buildDefaultSystemPrompt(cwd: string = process.cwd()): string {
+  return `${DEFAULT_SYSTEM_PROMPT}\nWorkspace root: ${cwd}`
+}
+
+export const ChatToolCall = Schema.Struct({
+  id: Schema.NonEmptyString,
+  name: Schema.NonEmptyString,
+  arguments: Schema.String
+})
+export type ChatToolCall = typeof ChatToolCall.Type
+
+export const ChatRole = Schema.Literals(["system", "user", "assistant", "tool"])
 export type ChatRole = typeof ChatRole.Type
 
 export const ChatMessage = Schema.Struct({
   role: ChatRole,
-  content: Schema.String
+  content: Schema.String,
+  toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall)),
+  toolCallId: Schema.optionalKey(Schema.String),
+  toolName: Schema.optionalKey(Schema.String)
 })
 export type ChatMessage = typeof ChatMessage.Type
 
@@ -75,11 +93,25 @@ export type ChatTurnMetrics = typeof ChatTurnMetrics.Type
 export const ChatTurnEvent = Schema.TaggedUnion({
   Delta: { text: Schema.String },
   ReasoningDelta: { text: Schema.String },
+  ToolCallStart: {
+    id: Schema.String,
+    name: Schema.String,
+    summary: Schema.String
+  },
+  ToolCallResult: {
+    id: Schema.String,
+    name: Schema.String,
+    summary: Schema.String,
+    preview: Schema.String,
+    ok: Schema.Boolean,
+    durationMs: Schema.Number
+  },
   Done: {
     text: Schema.String,
     reasoning: Schema.String,
     usage: Schema.optionalKey(ChatUsage),
-    metrics: Schema.optionalKey(ChatTurnMetrics)
+    metrics: Schema.optionalKey(ChatTurnMetrics),
+    toolCalls: Schema.optionalKey(Schema.Array(ChatToolCall))
   }
 })
 export type ChatTurnEvent = typeof ChatTurnEvent.Type
@@ -214,6 +246,18 @@ const OpenAiModelsPayload = Schema.Struct({
   data: Schema.optionalKey(Schema.Array(OpenAiModelItemSchema))
 })
 
+const OpenAiToolCallDeltaSchema = Schema.Struct({
+  index: Schema.optionalKey(Schema.Number),
+  id: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  type: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  function: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.optionalKey(Schema.NullOr(Schema.String)),
+      arguments: Schema.optionalKey(Schema.NullOr(Schema.String))
+    })
+  )
+})
+
 const OpenAiSsePayload = Schema.Struct({
   choices: Schema.optionalKey(
     Schema.Array(
@@ -222,7 +266,8 @@ const OpenAiSsePayload = Schema.Struct({
           Schema.Struct({
             content: Schema.optionalKey(Schema.NullOr(Schema.String)),
             reasoning_content: Schema.optionalKey(Schema.NullOr(Schema.String)),
-            reasoning: Schema.optionalKey(Schema.NullOr(Schema.String))
+            reasoning: Schema.optionalKey(Schema.NullOr(Schema.String)),
+            tool_calls: Schema.optionalKey(Schema.NullOr(Schema.Array(OpenAiToolCallDeltaSchema)))
           })
         )
       })
@@ -256,11 +301,20 @@ const OpenAiSsePayload = Schema.Struct({
 
 const AnthropicSsePayload = Schema.Struct({
   type: Schema.optionalKey(Schema.String),
+  index: Schema.optionalKey(Schema.Number),
+  content_block: Schema.optionalKey(
+    Schema.Struct({
+      type: Schema.optionalKey(Schema.String),
+      id: Schema.optionalKey(Schema.String),
+      name: Schema.optionalKey(Schema.String)
+    })
+  ),
   delta: Schema.optionalKey(
     Schema.Struct({
       type: Schema.optionalKey(Schema.String),
       text: Schema.optionalKey(Schema.String),
-      thinking: Schema.optionalKey(Schema.String)
+      thinking: Schema.optionalKey(Schema.String),
+      partial_json: Schema.optionalKey(Schema.String)
     })
   ),
   usage: Schema.optionalKey(
@@ -796,9 +850,17 @@ export const resolveChatEndpoint = (
 ): Effect.Effect<ChatEndpoint, ChatProviderError> =>
   resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
 
+export interface ParsedToolCallDelta {
+  readonly index: number
+  readonly id?: string | undefined
+  readonly name?: string | undefined
+  readonly argumentsDelta?: string | undefined
+}
+
 export interface ParsedSseChunk {
   readonly delta?: string | undefined
   readonly reasoningDelta?: string | undefined
+  readonly toolCallDeltas?: ReadonlyArray<ParsedToolCallDelta> | undefined
   readonly usage?: ChatUsage | undefined
   readonly serverTokPerSec?: number | undefined
   readonly serverTtftMs?: number | undefined
@@ -827,12 +889,38 @@ export function parseSseDataPayload(
     const decoded = Schema.decodeUnknownOption(AnthropicSsePayload)(rawJson)
     if (Option.isNone(decoded)) return undefined
     const payload = decoded.value
+    if (
+      payload.type === "content_block_start" &&
+      payload.content_block?.type === "tool_use" &&
+      payload.content_block.id &&
+      payload.content_block.name
+    ) {
+      return {
+        toolCallDeltas: [
+          {
+            index: payload.index ?? 0,
+            id: payload.content_block.id,
+            name: payload.content_block.name
+          }
+        ]
+      }
+    }
     if (payload.type === "content_block_delta") {
       if (payload.delta?.type === "text_delta" && payload.delta.text !== undefined) {
         return { delta: payload.delta.text }
       }
       if (payload.delta?.type === "thinking_delta" && payload.delta.thinking !== undefined) {
         return { reasoningDelta: payload.delta.thinking }
+      }
+      if (payload.delta?.type === "input_json_delta" && payload.delta.partial_json !== undefined) {
+        return {
+          toolCallDeltas: [
+            {
+              index: payload.index ?? 0,
+              argumentsDelta: payload.delta.partial_json
+            }
+          ]
+        }
       }
     }
     if (payload.type === "message_delta" && payload.usage?.output_tokens !== undefined) {
@@ -858,6 +946,20 @@ export function parseSseDataPayload(
       : typeof delta?.reasoning === "string"
         ? delta.reasoning
         : undefined
+  const rawToolCalls = delta?.tool_calls
+  const toolCallDeltas: ReadonlyArray<ParsedToolCallDelta> | undefined =
+    rawToolCalls && rawToolCalls.length > 0
+      ? rawToolCalls.map((tc, idx) => ({
+          index: tc.index ?? idx,
+          id: typeof tc.id === "string" && tc.id.length > 0 ? tc.id : undefined,
+          name:
+            typeof tc.function?.name === "string" && tc.function.name.length > 0
+              ? tc.function.name
+              : undefined,
+          argumentsDelta:
+            typeof tc.function?.arguments === "string" ? tc.function.arguments : undefined
+        }))
+      : undefined
   const rawUsage = payload.usage
   const usage: ChatUsage | undefined =
     rawUsage && rawUsage.prompt_tokens !== undefined && rawUsage.completion_tokens !== undefined
@@ -874,6 +976,7 @@ export function parseSseDataPayload(
   if (
     text === undefined &&
     reasoning === undefined &&
+    toolCallDeltas === undefined &&
     usage === undefined &&
     serverTokPerSec === undefined
   ) {
@@ -882,6 +985,7 @@ export function parseSseDataPayload(
   return {
     delta: text,
     reasoningDelta: reasoning,
+    toolCallDeltas,
     usage,
     serverTokPerSec,
     serverTtftMs
@@ -972,9 +1076,117 @@ export function createThinkTagSplitter(): ThinkTagSplitter {
   }
 }
 
+function serializeOpenAiMessages(messages: ReadonlyArray<ChatMessage>): ReadonlyArray<object> {
+  return messages.map((m) => {
+    if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+      return {
+        role: "assistant",
+        content: m.content.length > 0 ? m.content : null,
+        tool_calls: m.toolCalls.map((tc) => ({
+          id: tc.id,
+          type: "function",
+          function: { name: tc.name, arguments: tc.arguments }
+        }))
+      }
+    }
+    if (m.role === "tool") {
+      return {
+        role: "tool",
+        tool_call_id: m.toolCallId ?? "call_0",
+        content: m.content
+      }
+    }
+    return { role: m.role, content: m.content }
+  })
+}
+
+const ToolInputRecordJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
+
+function parseToolInputRecord(raw: string): Readonly<Record<string, Schema.Json>> {
+  const decoded = Schema.decodeOption(ToolInputRecordJson)(raw)
+  return Option.isSome(decoded) ? decoded.value : {}
+}
+
+interface AnthropicWireTool {
+  readonly name: string
+  readonly description: string
+  readonly input_schema: ToolWireDefinition["parameters"]
+}
+
+interface AnthropicRequestBody {
+  readonly model: string
+  readonly max_tokens: number
+  readonly stream: boolean
+  readonly messages: ReadonlyArray<object>
+  system?: string
+  tools?: ReadonlyArray<AnthropicWireTool>
+}
+
+interface OpenAiWireTool {
+  readonly type: "function"
+  readonly function: {
+    readonly name: string
+    readonly description: string
+    readonly parameters: ToolWireDefinition["parameters"]
+  }
+}
+
+interface OpenAiRequestBody {
+  readonly model: string
+  readonly stream: boolean
+  readonly stream_options: { readonly include_usage: boolean }
+  readonly messages: ReadonlyArray<object>
+  tools?: ReadonlyArray<OpenAiWireTool>
+}
+
+function serializeAnthropicMessages(messages: ReadonlyArray<ChatMessage>): ReadonlyArray<object> {
+  const out: Array<object> = []
+  for (const m of messages) {
+    if (m.role === "system") continue
+    if (m.role === "assistant" && m.toolCalls && m.toolCalls.length > 0) {
+      const blocks: Array<object> = []
+      if (m.content.length > 0) {
+        blocks.push({ type: "text", text: m.content })
+      }
+      for (const tc of m.toolCalls) {
+        blocks.push({
+          type: "tool_use",
+          id: tc.id,
+          name: tc.name,
+          input: parseToolInputRecord(tc.arguments)
+        })
+      }
+      out.push({ role: "assistant", content: blocks })
+      continue
+    }
+    if (m.role === "tool") {
+      out.push({
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: m.toolCallId ?? "call_0",
+            content: m.content
+          }
+        ]
+      })
+      continue
+    }
+    out.push({ role: m.role, content: m.content })
+  }
+  return out
+}
+
+interface MutableToolCallAccumulator {
+  id: string
+  name: string
+  arguments: string
+}
+
 async function* iterateSseEvents(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
+  tools: ReadonlyArray<ToolWireDefinition>,
   signal: AbortSignal,
   fetchImpl: typeof fetch
 ): AsyncGenerator<ChatTurnEvent> {
@@ -995,41 +1207,48 @@ async function* iterateSseEvents(
   }
 
   const systemParts: Array<string> = []
-  const conversationMessages: Array<{ readonly role: ChatRole; readonly content: string }> = []
   for (const m of messages) {
     if (m.role === "system") {
       systemParts.push(m.content)
-    } else {
-      conversationMessages.push({ role: m.role, content: m.content })
     }
   }
   const systemMessages = systemParts.join("\n\n")
 
   let body: string
   if (isAnthropic) {
-    body = JSON.stringify(
-      systemMessages.length > 0
-        ? {
-            model: endpoint.model,
-            max_tokens: 4096,
-            stream: true,
-            system: systemMessages,
-            messages: conversationMessages
-          }
-        : {
-            model: endpoint.model,
-            max_tokens: 4096,
-            stream: true,
-            messages: conversationMessages
-          }
-    )
+    const anthropicMessages = serializeAnthropicMessages(messages)
+    const anthropicTools: ReadonlyArray<AnthropicWireTool> = tools.map((t) => ({
+      name: t.name,
+      description: t.description,
+      input_schema: t.parameters
+    }))
+    const payload: AnthropicRequestBody = {
+      model: endpoint.model,
+      max_tokens: 4096,
+      stream: true,
+      messages: anthropicMessages
+    }
+    if (systemMessages.length > 0) payload.system = systemMessages
+    if (anthropicTools.length > 0) payload.tools = anthropicTools
+    body = JSON.stringify(payload)
   } else {
-    body = JSON.stringify({
+    const openAiPayload: OpenAiRequestBody = {
       model: endpoint.model,
       stream: true,
       stream_options: { include_usage: true },
-      messages: messages.map((m) => ({ role: m.role, content: m.content }))
-    })
+      messages: serializeOpenAiMessages(messages)
+    }
+    if (tools.length > 0) {
+      openAiPayload.tools = tools.map((t) => ({
+        type: "function",
+        function: {
+          name: t.name,
+          description: t.description,
+          parameters: t.parameters
+        }
+      }))
+    }
+    body = JSON.stringify(openAiPayload)
   }
 
   const response = await fetchImpl(url, {
@@ -1058,6 +1277,7 @@ async function* iterateSseEvents(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   const thinkSplitter = createThinkTagSplitter()
+  const toolCallAccumulators = new Map<number, MutableToolCallAccumulator>()
   const startedAt = performance.now()
   let firstTokenAt: number | undefined
   let buffer = ""
@@ -1092,6 +1312,20 @@ async function* iterateSseEvents(
         if (chunk.usage) latestUsage = chunk.usage
         if (chunk.serverTokPerSec !== undefined) serverTokPerSec = chunk.serverTokPerSec
         if (chunk.serverTtftMs !== undefined) serverTtftMs = chunk.serverTtftMs
+        if (chunk.toolCallDeltas) {
+          for (const tc of chunk.toolCallDeltas) {
+            markFirstToken()
+            const existing = toolCallAccumulators.get(tc.index) ?? {
+              id: tc.id ?? `call_${tc.index}`,
+              name: tc.name ?? "",
+              arguments: ""
+            }
+            if (tc.id) existing.id = tc.id
+            if (tc.name) existing.name = tc.name
+            if (tc.argumentsDelta) existing.arguments += tc.argumentsDelta
+            toolCallAccumulators.set(tc.index, existing)
+          }
+        }
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
           markFirstToken()
           fullReasoning += chunk.reasoningDelta
@@ -1126,11 +1360,21 @@ async function* iterateSseEvents(
     reader.releaseLock()
   }
 
+  const collectedToolCalls: ReadonlyArray<ChatToolCall> = [...toolCallAccumulators.entries()]
+    .sort((a, b) => a[0] - b[0])
+    .map(([, acc]) => ({
+      id: acc.id,
+      name: acc.name,
+      arguments: acc.arguments.trim().length > 0 ? acc.arguments : "{}"
+    }))
+    .filter((tc) => tc.name.length > 0)
+
   const endedAt = performance.now()
   const elapsedMs = Math.max(1, endedAt - startedAt)
   const decodeMs = Math.max(10, endedAt - (firstTokenAt ?? startedAt))
   const totalChars = fullText.length + fullReasoning.length
-  const hasOutput = totalChars > 0 || (latestUsage?.outputTokens ?? 0) > 0
+  const hasOutput =
+    totalChars > 0 || (latestUsage?.outputTokens ?? 0) > 0 || collectedToolCalls.length > 0
   const exactOutputTokens =
     latestUsage && latestUsage.outputTokens > 0 ? latestUsage.outputTokens : undefined
   const outputTokens = exactOutputTokens ?? Math.max(1, Math.round(totalChars / 4))
@@ -1152,31 +1396,21 @@ async function* iterateSseEvents(
     metrics = ttftMs !== undefined ? { ...baseMetrics, ttftMs: Math.round(ttftMs) } : baseMetrics
   }
 
-  if (latestUsage && metrics) {
-    yield ChatTurnEvent.cases.Done.make({
-      text: fullText,
-      reasoning: fullReasoning,
-      usage: latestUsage,
-      metrics
-    })
-  } else if (latestUsage) {
-    yield ChatTurnEvent.cases.Done.make({
-      text: fullText,
-      reasoning: fullReasoning,
-      usage: latestUsage
-    })
-  } else if (metrics) {
-    yield ChatTurnEvent.cases.Done.make({
-      text: fullText,
-      reasoning: fullReasoning,
-      metrics
-    })
-  } else {
-    yield ChatTurnEvent.cases.Done.make({
-      text: fullText,
-      reasoning: fullReasoning
-    })
+  interface MutableDoneFields {
+    text: string
+    reasoning: string
+    usage?: ChatUsage
+    metrics?: ChatTurnMetrics
+    toolCalls?: ReadonlyArray<ChatToolCall>
   }
+  const doneFields: MutableDoneFields = {
+    text: fullText,
+    reasoning: fullReasoning
+  }
+  if (latestUsage) doneFields.usage = latestUsage
+  if (metrics) doneFields.metrics = metrics
+  if (collectedToolCalls.length > 0) doneFields.toolCalls = collectedToolCalls
+  yield ChatTurnEvent.cases.Done.make(doneFields)
 }
 
 /**
@@ -1186,11 +1420,13 @@ export function streamChatTurn(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
   options: {
+    readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
 ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
   const fetchImpl = options.fetchImpl ?? fetch
+  const tools = options.tools ?? []
   const controller = new AbortController()
 
   if (options.signal) {
@@ -1202,7 +1438,7 @@ export function streamChatTurn(
   }
 
   return Stream.fromAsyncIterable(
-    iterateSseEvents(endpoint, messages, controller.signal, fetchImpl),
+    iterateSseEvents(endpoint, messages, tools, controller.signal, fetchImpl),
     (error) =>
       error instanceof ChatProviderError
         ? error

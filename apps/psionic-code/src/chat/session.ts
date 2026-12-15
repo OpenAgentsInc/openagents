@@ -6,20 +6,30 @@ import * as Match from "effect/Match"
 import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { parseSlashCommand } from "../contracts/command.ts"
+import type { ToolExecutionContext } from "../contracts/tool.ts"
+import {
+  createDefaultReadOnlyTools,
+  toWireToolDefinitions,
+  type RegisteredReadOnlyTool
+} from "../tools/readOnlyTools.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
+  buildDefaultSystemPrompt,
+  ChatProviderError,
   ChatTurnEvent,
-  DEFAULT_SYSTEM_PROMPT,
   matchCatalogModel,
   optionToEndpoint,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatMessage,
-  type ChatProviderError,
+  type ChatToolCall,
+  type ChatTurnMetrics,
   type ChatUsage,
   type ExecutionMode,
   streamChatTurn
 } from "./provider.ts"
+
+const MAX_TOOL_ROUNDS = 8
 
 export interface ChatSessionStats {
   readonly turns: number
@@ -55,6 +65,8 @@ export class ChatSession {
   private catalog: ReadonlyArray<AvailableModelOption>
   private mode: ExecutionMode
   private cloudAuth: OpenAgentsStoredAuth | undefined
+  private readonly tools: ReadonlyArray<RegisteredReadOnlyTool>
+  private readonly cwd: string
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -62,16 +74,24 @@ export class ChatSession {
 
   constructor(
     endpoint: ChatEndpoint,
-    systemPrompt: string = DEFAULT_SYSTEM_PROMPT,
+    systemPrompt?: string,
     catalog: ReadonlyArray<AvailableModelOption> = [],
     mode: ExecutionMode = "auto",
-    cloudAuth?: OpenAgentsStoredAuth
+    cloudAuth?: OpenAgentsStoredAuth,
+    tools: ReadonlyArray<RegisteredReadOnlyTool> = createDefaultReadOnlyTools(),
+    cwd: string = process.cwd()
   ) {
     this.endpoint = endpoint
-    this.systemPrompt = systemPrompt
+    this.cwd = cwd
+    this.systemPrompt = systemPrompt ?? buildDefaultSystemPrompt(cwd)
     this.catalog = catalog
     this.mode = mode
     this.cloudAuth = cloudAuth
+    this.tools = tools
+  }
+
+  getTools(): ReadonlyArray<RegisteredReadOnlyTool> {
+    return this.tools
   }
 
   getEndpoint(): ChatEndpoint {
@@ -291,6 +311,17 @@ export class ChatSession {
         }
       }
 
+      case "tools": {
+        if (this.tools.length === 0) {
+          return { kind: "output", text: "No tools enabled in this session." }
+        }
+        const rows = this.tools.map((t) => `  • ${t.name} (read-only) — ${t.description}`)
+        return {
+          kind: "output",
+          text: [`Workspace tools (${this.cwd}):`, ...rows].join("\n")
+        }
+      }
+
       case "status": {
         const accountLine = this.cloudAuth
           ? `${this.cloudAuth.email || this.cloudAuth.label} (${this.cloudAuth.origin})`
@@ -329,6 +360,7 @@ export class ChatSession {
             "  /whoami            Show logged-in OpenAgents account and credits",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
+            "  /tools             List active read-only workspace tools",
             "  /status            Show active mode, account, provider, and endpoint",
             "  /usage             Show session token counts",
             "  /clear             Clear conversation history",
@@ -351,26 +383,199 @@ export class ChatSession {
       readonly fetchImpl?: typeof fetch | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
-    const messages: ReadonlyArray<ChatMessage> = [
+    const wireTools = toWireToolDefinitions(this.tools)
+    const toolMap = new Map(this.tools.map((t) => [t.name, t]))
+    const toolContext: ToolExecutionContext = {
+      cwd: this.cwd,
+      sessionId: "psionic-session",
+      agentId: "psionic-main"
+    }
+
+    return this.streamMultiStepTurn(userPrompt, wireTools, toolMap, toolContext, options)
+  }
+
+  private streamMultiStepTurn(
+    userPrompt: string,
+    wireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>,
+    toolMap: ReadonlyMap<string, RegisteredReadOnlyTool>,
+    toolContext: ToolExecutionContext,
+    options: {
+      readonly signal?: AbortSignal | undefined
+      readonly fetchImpl?: typeof fetch | undefined
+    }
+  ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+    const turnMessages: Array<ChatMessage> = [
       { role: "system", content: this.systemPrompt },
       ...this.history,
       { role: "user", content: userPrompt }
     ]
+    const newHistoryEntries: Array<ChatMessage> = [{ role: "user", content: userPrompt }]
 
-    return streamChatTurn(this.endpoint, messages, options).pipe(
-      Stream.tap((event) =>
-        Effect.sync(() => {
-          if (!ChatTurnEvent.guards.Done(event)) return
-          this.history.push({ role: "user", content: userPrompt })
-          this.history.push({ role: "assistant", content: event.text })
-          this.turns += 1
-          const usage: ChatUsage | undefined = event.usage
-          if (usage) {
-            this.totalInputTokens += usage.inputTokens
-            this.totalOutputTokens += usage.outputTokens
+    let totalInput = 0
+    let totalOutput = 0
+    let sawUsage = false
+    let latestMetrics: ChatTurnMetrics | undefined
+
+    const runRound = (round: number): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+      let roundDone:
+        | {
+            readonly text: string
+            readonly reasoning: string
+            readonly toolCalls: ReadonlyArray<ChatToolCall>
+            readonly usage?: ChatUsage | undefined
+            readonly metrics?: ChatTurnMetrics | undefined
           }
+        | undefined
+
+      const modelStream = streamChatTurn(this.endpoint, turnMessages, {
+        tools: wireTools,
+        signal: options.signal,
+        fetchImpl: options.fetchImpl
+      }).pipe(
+        Stream.filter((event) => {
+          if (ChatTurnEvent.guards.Done(event)) {
+            roundDone = {
+              text: event.text,
+              reasoning: event.reasoning,
+              toolCalls: event.toolCalls ?? [],
+              usage: event.usage,
+              metrics: event.metrics
+            }
+            return false
+          }
+          return true
         })
       )
-    )
+
+      const afterModel: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.suspend(() => {
+        const done = roundDone
+        if (!done) {
+          return Stream.empty
+        }
+        if (done.usage) {
+          sawUsage = true
+          totalInput += done.usage.inputTokens
+          totalOutput += done.usage.outputTokens
+        }
+        if (done.metrics) {
+          latestMetrics = done.metrics
+        }
+
+        if (done.toolCalls.length === 0 || round + 1 >= MAX_TOOL_ROUNDS) {
+          const assistantEntry: ChatMessage = { role: "assistant", content: done.text }
+          newHistoryEntries.push(assistantEntry)
+          this.history.push(...newHistoryEntries)
+          this.turns += 1
+          if (sawUsage) {
+            this.totalInputTokens += totalInput
+            this.totalOutputTokens += totalOutput
+          }
+          interface FinalDoneFields {
+            text: string
+            reasoning: string
+            usage?: ChatUsage
+            metrics?: ChatTurnMetrics
+          }
+          const finalDone: FinalDoneFields = {
+            text: done.text,
+            reasoning: done.reasoning
+          }
+          if (sawUsage) {
+            finalDone.usage = { inputTokens: totalInput, outputTokens: totalOutput }
+          }
+          if (latestMetrics) {
+            finalDone.metrics = latestMetrics
+          }
+          return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
+        }
+
+        const assistantWithCalls: ChatMessage = {
+          role: "assistant",
+          content: done.text,
+          toolCalls: done.toolCalls
+        }
+        turnMessages.push(assistantWithCalls)
+        newHistoryEntries.push(assistantWithCalls)
+
+        const startEvents: ReadonlyArray<ChatTurnEvent> = done.toolCalls.map((call) => {
+          const tool = toolMap.get(call.name)
+          const summary = tool ? tool.summarizeArgs(call.arguments) : ""
+          return ChatTurnEvent.cases.ToolCallStart.make({
+            id: call.id,
+            name: call.name,
+            summary
+          })
+        })
+
+        const executeTools = Effect.forEach(
+          done.toolCalls,
+          (call) =>
+            Effect.gen(function* () {
+              const started = Date.now()
+              const tool = toolMap.get(call.name)
+              const summary = tool ? tool.summarizeArgs(call.arguments) : ""
+              if (!tool) {
+                const msg = `Unknown tool '${call.name}'.`
+                return {
+                  call,
+                  content: msg,
+                  event: ChatTurnEvent.cases.ToolCallResult.make({
+                    id: call.id,
+                    name: call.name,
+                    summary,
+                    preview: "unknown tool",
+                    ok: false,
+                    durationMs: Date.now() - started
+                  })
+                }
+              }
+              const output = yield* tool.executeRaw(call.arguments, toolContext)
+              return {
+                call,
+                content: output.content,
+                event: ChatTurnEvent.cases.ToolCallResult.make({
+                  id: call.id,
+                  name: call.name,
+                  summary,
+                  preview: output.preview,
+                  ok: output.ok,
+                  durationMs: Date.now() - started
+                })
+              }
+            }),
+          { concurrency: "unbounded" }
+        )
+
+        const toolResultStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.unwrap(
+          executeTools.pipe(
+            Effect.map((results) => {
+              for (const r of results) {
+                const toolMsg: ChatMessage = {
+                  role: "tool",
+                  content: r.content,
+                  toolCallId: r.call.id,
+                  toolName: r.call.name
+                }
+                turnMessages.push(toolMsg)
+                newHistoryEntries.push(toolMsg)
+              }
+              return Stream.fromIterable(results.map((r) => r.event))
+            })
+          )
+        )
+
+        return Stream.concat(
+          Stream.fromIterable(startEvents),
+          Stream.concat(
+            toolResultStream,
+            Stream.suspend(() => runRound(round + 1))
+          )
+        )
+      })
+
+      return Stream.concat(modelStream, afterModel)
+    }
+
+    return runRound(0)
   }
 }
