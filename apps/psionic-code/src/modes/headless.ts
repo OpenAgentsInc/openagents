@@ -333,6 +333,39 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       continue
     }
 
+    if (nextStep.kind === "stop") {
+      const activeGoalObj = session.getGoalStore().getGoal()
+      const activeRsiObj = session.getRsiStore().getLoop()
+      const verifyObjective = activeGoalObj?.objective ?? activeRsiObj?.objective
+      if (verifyObjective && (activeGoalObj?.status === "complete" || activeRsiObj?.status === "complete")) {
+        const verification = await Effect.runPromise(
+          session.evaluatePostTurnVerification({
+            objective: verifyObjective,
+            assistantReply: turnText,
+            allowCommands: true,
+            benchmarkCmd: activeRsiObj?.benchmarkCmd
+          })
+        )
+        if (verification.shouldRepair && verification.repairPrompt) {
+          if (options.json) {
+            writeStdout(
+              `${JSON.stringify({
+                type: "verification_repair",
+                failedCount: verification.failedRequirements.length,
+                verdict: verification.receipt.verdict
+              })}\n`
+            )
+          } else {
+            writeStderr(
+              `[system one verification: ${verification.failedRequirements.length} unmet requirement(s) — running 1 bounded repair pass]\n`
+            )
+          }
+          currentPrompt = verification.repairPrompt
+          continue
+        }
+      }
+    }
+
     if (options.json && session.getGoalStore().getGoal()) {
       writeStdout(
         `${JSON.stringify({

@@ -59,6 +59,11 @@ import {
 } from "../systemone/manifest.ts"
 import { routeTaskExecution, type TaskRouteDecision } from "../systemone/router.ts"
 import {
+  DEFAULT_MAX_REPAIR_PASSES,
+  judgeRequirementsDecision,
+  type VerificationJudgeResult
+} from "../systemone/verification.ts"
+import {
   buildHeadlessSystemPrompt,
   discoverSubdirectoryGotchas,
   formatCompactionImmuneGotchasBlock,
@@ -440,6 +445,7 @@ export class ChatSession {
   private lastDecisionEndpoint: DecisionEndpoint | undefined
   private lastTurnBriefing: TurnBriefingResult | undefined
   private lastTaskRoute: TaskRouteDecision | undefined
+  private verificationRepairCount = 0
   private toolSurfaceMode: ToolSurfaceMode = "lean"
   private readonly headlessMode: boolean
   private pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile> = []
@@ -788,6 +794,46 @@ export class ChatSession {
 
   getLastTaskRoute(): TaskRouteDecision | undefined {
     return this.lastTaskRoute
+  }
+
+  resetVerificationRepairCount(): void {
+    this.verificationRepairCount = 0
+  }
+
+  evaluatePostTurnVerification(input: {
+    readonly objective: string
+    readonly assistantReply: string
+    readonly allowCommands?: boolean | undefined
+    readonly benchmarkCmd?: string | undefined
+    readonly maxRepairPasses?: number | undefined
+  }): Effect.Effect<VerificationJudgeResult> {
+    const self = this
+    return Effect.gen(function* () {
+      const endpoint = self.decisionSettings.enabled
+        ? yield* resolveActiveDecisionEndpoint(self.decisionSettings, {
+            cloudOrigin: self.cloudAuth?.origin,
+            cloudApiKey: self.cloudAuth?.accessToken
+          })
+        : undefined
+      const result = yield* judgeRequirementsDecision(
+        endpoint,
+        {
+          objective: input.objective,
+          cwd: self.cwd,
+          assistantReply: input.assistantReply,
+          allowCommands: input.allowCommands,
+          benchmarkCmd: input.benchmarkCmd,
+          repairAttemptsUsed: self.verificationRepairCount,
+          maxRepairPasses: input.maxRepairPasses ?? DEFAULT_MAX_REPAIR_PASSES
+        },
+        self.decisionSettings,
+        self.decisionStore
+      )
+      if (result.shouldRepair) {
+        self.verificationRepairCount += 1
+      }
+      return result
+    })
   }
 
   compactHistoryWithDecision(
