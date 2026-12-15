@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import {
+  createThinkTagSplitter,
   isChatCapableModel,
   parseSseDataPayload,
   resolveChatEndpoint,
@@ -56,6 +57,28 @@ describe("Layer 2 — SSE Parser & Provider Resolution", () => {
         '{"type":"content_block_delta","delta":{"type":"text_delta","text":"hi"}}'
       )
     ).toEqual({ delta: "hi" })
+  })
+
+  it("extracts inline <think>...</think> spans split across arbitrary SSE chunks", () => {
+    const splitter = createThinkTagSplitter()
+    const parts = [
+      ...splitter.push("<th"),
+      ...splitter.push("ink>First step. "),
+      ...splitter.push("Second step.</thi"),
+      ...splitter.push("nk>Final answer."),
+      ...splitter.flush()
+    ]
+    const reasoning = parts
+      .filter((p) => p.kind === "reasoning")
+      .map((p) => p.text)
+      .join("")
+    const delta = parts
+      .filter((p) => p.kind === "delta")
+      .map((p) => p.text)
+      .join("")
+
+    expect(reasoning).toBe("First step. Second step.")
+    expect(delta).toBe("Final answer.")
   })
 
   it("resolves explicit base-url and probes /v1/models", async () => {

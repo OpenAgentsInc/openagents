@@ -819,6 +819,90 @@ export function parseSseDataPayload(
   return { delta: text, reasoningDelta: reasoning, usage }
 }
 
+const OPEN_THINK_TAG = "<think>"
+const CLOSE_THINK_TAG = "</think>"
+
+function trailingTagPrefixLength(text: string, tag: string): number {
+  const maxCheck = Math.min(text.length, tag.length - 1)
+  for (let len = maxCheck; len > 0; len -= 1) {
+    if (text.endsWith(tag.slice(0, len))) return len
+  }
+  return 0
+}
+
+export interface ThinkSplitPart {
+  readonly kind: "delta" | "reasoning"
+  readonly text: string
+}
+
+export interface ThinkTagSplitter {
+  readonly push: (chunk: string) => ReadonlyArray<ThinkSplitPart>
+  readonly flush: () => ReadonlyArray<ThinkSplitPart>
+}
+
+/**
+ * Stateful streaming splitter that extracts inline `<think>...</think>` spans
+ * from `delta.content` chunks even when tags are split across SSE boundaries.
+ */
+export function createThinkTagSplitter(): ThinkTagSplitter {
+  let inThink = false
+  let pending = ""
+
+  return {
+    push(chunk: string): ReadonlyArray<ThinkSplitPart> {
+      const out: Array<ThinkSplitPart> = []
+      pending += chunk
+
+      while (pending.length > 0) {
+        if (!inThink) {
+          const openIdx = pending.indexOf(OPEN_THINK_TAG)
+          if (openIdx !== -1) {
+            if (openIdx > 0) {
+              out.push({ kind: "delta", text: pending.slice(0, openIdx) })
+            }
+            pending = pending.slice(openIdx + OPEN_THINK_TAG.length)
+            inThink = true
+            continue
+          }
+          const keep = trailingTagPrefixLength(pending, OPEN_THINK_TAG)
+          const safeLen = pending.length - keep
+          if (safeLen > 0) {
+            out.push({ kind: "delta", text: pending.slice(0, safeLen) })
+            pending = pending.slice(safeLen)
+          }
+          break
+        }
+
+        const closeIdx = pending.indexOf(CLOSE_THINK_TAG)
+        if (closeIdx !== -1) {
+          if (closeIdx > 0) {
+            out.push({ kind: "reasoning", text: pending.slice(0, closeIdx) })
+          }
+          pending = pending.slice(closeIdx + CLOSE_THINK_TAG.length)
+          inThink = false
+          continue
+        }
+        const keep = trailingTagPrefixLength(pending, CLOSE_THINK_TAG)
+        const safeLen = pending.length - keep
+        if (safeLen > 0) {
+          out.push({ kind: "reasoning", text: pending.slice(0, safeLen) })
+          pending = pending.slice(safeLen)
+        }
+        break
+      }
+
+      return out
+    },
+
+    flush(): ReadonlyArray<ThinkSplitPart> {
+      if (pending.length === 0) return []
+      const text = pending
+      pending = ""
+      return [{ kind: inThink ? "reasoning" : "delta", text }]
+    }
+  }
+}
+
 async function* iterateSseEvents(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -904,6 +988,7 @@ async function* iterateSseEvents(
 
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
+  const thinkSplitter = createThinkTagSplitter()
   let buffer = ""
   let fullText = ""
   let fullReasoning = ""
@@ -931,10 +1016,26 @@ async function* iterateSseEvents(
           yield ChatTurnEvent.cases.ReasoningDelta.make({ text: chunk.reasoningDelta })
         }
         if (chunk.delta && chunk.delta.length > 0) {
-          fullText += chunk.delta
-          yield ChatTurnEvent.cases.Delta.make({ text: chunk.delta })
+          for (const part of thinkSplitter.push(chunk.delta)) {
+            if (part.kind === "reasoning") {
+              fullReasoning += part.text
+              yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
+            } else {
+              fullText += part.text
+              yield ChatTurnEvent.cases.Delta.make({ text: part.text })
+            }
+          }
         }
         if (chunk.done) break
+      }
+    }
+    for (const part of thinkSplitter.flush()) {
+      if (part.kind === "reasoning") {
+        fullReasoning += part.text
+        yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
+      } else {
+        fullText += part.text
+        yield ChatTurnEvent.cases.Delta.make({ text: part.text })
       }
     }
   } finally {

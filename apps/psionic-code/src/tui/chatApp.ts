@@ -55,10 +55,9 @@ export interface LaunchChatTuiOptions {
 const CTRL_C_EXIT_WINDOW_MS = 1800
 const PAGE_SCROLL_LINES = 10
 
-function compactPreview(text: string, maxChars = 88): string {
-  const collapsed = text.replace(/\s+/g, " ").trim()
-  if (collapsed.length <= maxChars) return collapsed
-  return `…${collapsed.slice(collapsed.length - maxChars + 1)}`
+function formatElapsedSeconds(ms: number): string {
+  const seconds = Math.max(0.1, ms / 1000)
+  return `${seconds.toFixed(1)}s`
 }
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
@@ -112,8 +111,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     height: 1
   })
 
-  const streamPreviewText = new TextRenderable(renderer, {
-    id: "psionic-stream-preview",
+  const activityText = new TextRenderable(renderer, {
+    id: "psionic-activity",
     content: "Ready — type a message or /help",
     fg: theme.text.muted,
     truncate: true,
@@ -206,7 +205,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     height: 5,
     flexDirection: "column"
   })
-  bottomDock.add(streamPreviewText)
+  bottomDock.add(activityText)
   bottomDock.add(inputBox)
   bottomDock.add(hintsText)
 
@@ -298,8 +297,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         apiKey: options.apiKey,
         onProgress: (msg) => {
           if (closing) return
-          streamPreviewText.content = msg
-          streamPreviewText.fg = theme.feedback.info
+          activityText.content = msg
+          activityText.fg = theme.feedback.info
           renderer.requestRender()
         }
       }).pipe(
@@ -321,16 +320,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const cloudCount = catalog.filter((m) => m.status === "cloud").length
       const localCount = catalog.length - cloudCount
       const summary = `${cloudCount} cloud · ${localCount} local (/model${cloudAuth ? "" : ", /login"})`
-      streamPreviewText.content = `Connected: ${endpoint.model} · ${summary}`
-      streamPreviewText.fg = theme.feedback.success
+      activityText.content = `Connected: ${endpoint.model} · ${summary}`
+      activityText.fg = theme.feedback.success
       appendNotice(
         `Connected: ${endpoint.model} via ${endpoint.provider} (${endpoint.baseUrl}) · ${summary}`,
         theme.text.muted
       )
     } else {
       updateStatusBar(undefined, "no endpoint")
-      streamPreviewText.content = "Run /login for OpenAgents Cloud or /mode local for local Psionic"
-      streamPreviewText.fg = theme.feedback.error
+      activityText.content = "Run /login for OpenAgents Cloud or /mode local for local Psionic"
+      activityText.fg = theme.feedback.error
       appendNotice(resolved.error.message, theme.feedback.error)
     }
     renderer.requestRender()
@@ -343,8 +342,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   ): Promise<boolean> => {
     if (action.kind === "login-browser") {
       isStreaming = true
-      streamPreviewText.content = "Starting OpenAgents browser login…"
-      streamPreviewText.fg = theme.feedback.info
+      activityText.content = "Starting OpenAgents browser login…"
+      activityText.fg = theme.feedback.info
       renderer.requestRender()
       try {
         const auth = await Effect.runPromise(
@@ -357,7 +356,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   : `Open this URL in your browser to log in:\n${url}\nWaiting for browser approval…`,
                 theme.feedback.info
               )
-              streamPreviewText.content = "Waiting for browser approval…"
+              activityText.content = "Waiting for browser approval…"
               renderer.requestRender()
             }
           })
@@ -370,8 +369,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Login failed: ${message}`, theme.feedback.error)
-        streamPreviewText.content = `Login failed: ${compactPreview(message, 68)}`
-        streamPreviewText.fg = theme.feedback.error
+        activityText.content = "Login failed."
+        activityText.fg = theme.feedback.error
       } finally {
         isStreaming = false
         input.focus()
@@ -382,8 +381,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     if (action.kind === "login-email-start") {
       isStreaming = true
-      streamPreviewText.content = `Sending 6-digit login code to ${action.email}…`
-      streamPreviewText.fg = theme.feedback.info
+      activityText.content = `Sending 6-digit login code to ${action.email}…`
+      activityText.fg = theme.feedback.info
       renderer.requestRender()
       try {
         await Effect.runPromise(startMagicEmailLogin(action.email))
@@ -391,8 +390,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           `Sent 6-digit login code to ${action.email}.\nFinish with: /login code ${action.email} <6-digits>`,
           theme.feedback.success
         )
-        streamPreviewText.content = `Check ${action.email}, then run /login code ${action.email} <6-digits>`
-        streamPreviewText.fg = theme.feedback.success
+        activityText.content = `Check ${action.email}, then run /login code ${action.email} <6-digits>`
+        activityText.fg = theme.feedback.success
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Email login failed: ${message}`, theme.feedback.error)
@@ -406,8 +405,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     if (action.kind === "login-email-verify") {
       isStreaming = true
-      streamPreviewText.content = "Verifying 6-digit login code…"
-      streamPreviewText.fg = theme.feedback.info
+      activityText.content = "Verifying 6-digit login code…"
+      activityText.fg = theme.feedback.info
       renderer.requestRender()
       try {
         const auth = await Effect.runPromise(verifyMagicEmailLogin(action.email, action.code))
@@ -429,8 +428,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     if (action.kind === "login-api-key") {
       isStreaming = true
-      streamPreviewText.content = "Validating OpenAgents API key…"
-      streamPreviewText.fg = theme.feedback.info
+      activityText.content = "Validating OpenAgents API key…"
+      activityText.fg = theme.feedback.info
       renderer.requestRender()
       try {
         const auth = await Effect.runPromise(loginWithApiKey(action.apiKey))
@@ -487,8 +486,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     if (action.kind === "switch-mode") {
       isStreaming = true
-      streamPreviewText.content = `Switching to ${action.mode} mode…`
-      streamPreviewText.fg = theme.feedback.info
+      activityText.content = `Switching to ${action.mode} mode…`
+      activityText.fg = theme.feedback.info
       renderer.requestRender()
       try {
         await refreshSelection(action.mode)
@@ -560,13 +559,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (action.kind === "boot-local-psionic") {
       isStreaming = true
-      streamPreviewText.content = `Booting ${action.spec.label}…`
-      streamPreviewText.fg = theme.feedback.info
+      activityText.content = `Booting ${action.spec.label}…`
+      activityText.fg = theme.feedback.info
       renderer.requestRender()
       try {
         const baseUrl = await ensureLocalPsionicServer(action.spec, {
           onProgress: (msg) => {
-            streamPreviewText.content = msg
+            activityText.content = msg
             renderer.requestRender()
           }
         })
@@ -580,14 +579,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           `Started & switched to ${action.spec.label} (${baseUrl}).`,
           theme.feedback.success
         )
-        streamPreviewText.content = `Ready · ${action.spec.label}`
-        streamPreviewText.fg = theme.feedback.success
+        activityText.content = `Ready · ${action.spec.label}`
+        activityText.fg = theme.feedback.success
         updateStatusBar()
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Failed to boot ${action.spec.label}: ${message}`, theme.feedback.error)
-        streamPreviewText.content = `Boot failed: ${compactPreview(message, 68)}`
-        streamPreviewText.fg = theme.feedback.error
+        activityText.content = `Failed to boot ${action.spec.label}.`
+        activityText.fg = theme.feedback.error
       } finally {
         isStreaming = false
         input.focus()
@@ -606,30 +605,91 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const signal = activeAbort.signal
 
     appendUserMessage(action.prompt)
-    updateStatusBar(undefined, "streaming…")
-    streamPreviewText.content = "Thinking…"
-    streamPreviewText.fg = theme.feedback.info
+    updateStatusBar(undefined, "thinking…")
+    activityText.content = "Thinking…"
+    activityText.fg = theme.text.muted
 
-    const replyBox = new BoxRenderable(renderer, {
-      id: `psionic-reply-${turnId}`,
+    const turnBox = new BoxRenderable(renderer, {
+      id: `psionic-turn-${turnId}`,
       width: "100%",
-      paddingLeft: 1,
-      paddingRight: 1
+      flexDirection: "column",
+      gap: 1
     })
-    const liveMarkdown = new MarkdownRenderable(renderer, {
-      id: `psionic-reply-md-${turnId}`,
-      content: "…",
-      syntaxStyle,
-      fg: theme.text.primary,
-      width: "100%"
-    })
-    replyBox.add(liveMarkdown)
-    scrollBox.add(replyBox)
+    scrollBox.add(turnBox)
     renderer.requestRender()
 
+    let thinkingHeader: TextRenderable | undefined
+    let thinkingBody: TextRenderable | undefined
+    let replyBox: BoxRenderable | undefined
+    let liveMarkdown: MarkdownRenderable | undefined
+
+    const ensureThinkingBlock = (): void => {
+      if (thinkingBody) return
+      const thinkingBox = new BoxRenderable(renderer, {
+        id: `psionic-thinking-${turnId}`,
+        width: "100%",
+        flexDirection: "column",
+        border: ["left"],
+        borderColor: theme.border.subtle,
+        paddingLeft: 1,
+        paddingRight: 1,
+        marginLeft: 1
+      })
+      thinkingHeader = new TextRenderable(renderer, {
+        id: `psionic-thinking-header-${turnId}`,
+        content: "Thinking…",
+        fg: theme.text.muted,
+        width: "100%",
+        height: 1
+      })
+      thinkingBody = new TextRenderable(renderer, {
+        id: `psionic-thinking-body-${turnId}`,
+        content: "",
+        fg: theme.text.secondary,
+        width: "100%",
+        wrapMode: "word"
+      })
+      thinkingBox.add(thinkingHeader)
+      thinkingBox.add(thinkingBody)
+      turnBox.add(thinkingBox)
+    }
+
+    const ensureReplyBlock = (): MarkdownRenderable => {
+      if (liveMarkdown) return liveMarkdown
+      replyBox = new BoxRenderable(renderer, {
+        id: `psionic-reply-${turnId}`,
+        width: "100%",
+        paddingLeft: 1,
+        paddingRight: 1
+      })
+      liveMarkdown = new MarkdownRenderable(renderer, {
+        id: `psionic-reply-md-${turnId}`,
+        content: "",
+        syntaxStyle,
+        fg: theme.text.primary,
+        width: "100%"
+      })
+      replyBox.add(liveMarkdown)
+      turnBox.add(replyBox)
+      return liveMarkdown
+    }
+
     let accumulated = ""
-    let reasoningChars = 0
+    let accumulatedReasoning = ""
+    let reasoningStartedAt: number | undefined
+    let reasoningFinalized = false
+    let enteredResponse = false
     let lastRenderAt = 0
+
+    const finalizeThinkingHeader = (): void => {
+      if (!thinkingHeader || reasoningFinalized) return
+      reasoningFinalized = true
+      const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : 0
+      thinkingHeader.content = `Thought for ${formatElapsedSeconds(elapsedMs)}`
+      if (thinkingBody && accumulatedReasoning.length > 0) {
+        thinkingBody.content = accumulatedReasoning.trim()
+      }
+    }
 
     try {
       await Effect.runPromise(
@@ -638,30 +698,54 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             Effect.sync(() => {
               ChatTurnEvent.match(event, {
                 ReasoningDelta: ({ text }) => {
-                  reasoningChars += text.length
+                  const firstChunk = reasoningStartedAt === undefined
+                  if (firstChunk) {
+                    reasoningStartedAt = Date.now()
+                  }
+                  ensureThinkingBlock()
+                  accumulatedReasoning += text
                   const now = Date.now()
-                  if (now - lastRenderAt >= 60) {
+                  if (firstChunk || now - lastRenderAt >= 45) {
                     lastRenderAt = now
-                    streamPreviewText.content = `Thinking (${reasoningChars} chars)…`
+                    if (thinkingBody) {
+                      thinkingBody.content = accumulatedReasoning
+                    }
+                    activityText.content = "Thinking…"
+                    activityText.fg = theme.text.muted
                     renderer.requestRender()
                   }
                 },
                 Delta: ({ text }) => {
+                  if (!enteredResponse) {
+                    enteredResponse = true
+                    finalizeThinkingHeader()
+                    updateStatusBar(undefined, "streaming…")
+                    activityText.content = "Streaming…"
+                    activityText.fg = theme.text.muted
+                  }
+                  const md = ensureReplyBlock()
                   accumulated += text
                   const now = Date.now()
                   if (now - lastRenderAt >= 45) {
                     lastRenderAt = now
-                    streamPreviewText.content = compactPreview(accumulated)
-                    streamPreviewText.fg = theme.text.secondary
-                    liveMarkdown.content = accumulated
+                    md.content = accumulated
                     renderer.requestRender()
                   }
                 },
-                Done: ({ text }) => {
+                Done: ({ text, reasoning }) => {
+                  if (reasoning.length > 0) {
+                    accumulatedReasoning = reasoning
+                    ensureThinkingBlock()
+                    finalizeThinkingHeader()
+                    if (thinkingBody) {
+                      thinkingBody.content = accumulatedReasoning.trim()
+                    }
+                  }
                   accumulated = text
-                  liveMarkdown.content = accumulated.length > 0 ? accumulated : "(empty response)"
-                  streamPreviewText.content = "Done"
-                  streamPreviewText.fg = theme.feedback.success
+                  const md = ensureReplyBlock()
+                  md.content = accumulated.length > 0 ? accumulated : "(empty response)"
+                  activityText.content = "Ready"
+                  activityText.fg = theme.text.muted
                   updateStatusBar()
                 }
               })
@@ -671,19 +755,25 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       )
     } catch (error) {
       if (signal.aborted) {
-        liveMarkdown.content =
-          accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
-        streamPreviewText.content = "Cancelled turn."
-        streamPreviewText.fg = theme.feedback.warning
+        if (thinkingBody && accumulatedReasoning.length > 0) {
+          thinkingBody.content = accumulatedReasoning.trim()
+          finalizeThinkingHeader()
+        }
+        const md = ensureReplyBlock()
+        md.content = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
+        activityText.content = "Cancelled turn."
+        activityText.fg = theme.feedback.warning
         updateStatusBar()
       } else {
-        if (accumulated.length === 0) {
-          scrollBox.remove(replyBox)
+        if (accumulated.length === 0 && accumulatedReasoning.length === 0) {
+          scrollBox.remove(turnBox)
+        } else if (replyBox && accumulated.length === 0) {
+          turnBox.remove(replyBox)
         }
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Error: ${message}`, theme.feedback.error)
-        streamPreviewText.content = `Error: ${compactPreview(message, 72)}`
-        streamPreviewText.fg = theme.feedback.error
+        activityText.content = "Turn failed."
+        activityText.fg = theme.feedback.error
         updateStatusBar(undefined, "error")
       }
     } finally {
@@ -727,16 +817,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       key.preventDefault()
       if (isStreaming && activeAbort) {
         activeAbort.abort()
-        streamPreviewText.content = "Cancelled stream. Press Ctrl+C again to exit."
-        streamPreviewText.fg = theme.feedback.warning
+        activityText.content = "Cancelled stream. Press Ctrl+C again to exit."
+        activityText.fg = theme.feedback.warning
         lastCtrlCAt = Date.now()
         renderer.requestRender()
         return
       }
       if (input.value.length > 0) {
         input.value = ""
-        streamPreviewText.content = "Cleared input. Press Ctrl+C again to exit."
-        streamPreviewText.fg = theme.feedback.warning
+        activityText.content = "Cleared input. Press Ctrl+C again to exit."
+        activityText.fg = theme.feedback.warning
         lastCtrlCAt = Date.now()
         renderer.requestRender()
         return
@@ -747,8 +837,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
       lastCtrlCAt = now
-      streamPreviewText.content = "Press Ctrl+C again to exit Psionic Code."
-      streamPreviewText.fg = theme.feedback.warning
+      activityText.content = "Press Ctrl+C again to exit Psionic Code."
+      activityText.fg = theme.feedback.warning
       renderer.requestRender()
     }
   })
