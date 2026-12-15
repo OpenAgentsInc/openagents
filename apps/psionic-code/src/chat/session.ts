@@ -32,6 +32,7 @@ import {
   toWireToolDefinitions,
   type WorkspaceTool
 } from "../tools/workspaceTools.ts"
+import { parseExportArgs, type ExportFormat } from "./atif.ts"
 import type { CompactionResult } from "./compaction.ts"
 import { estimateHistoryTokens } from "./compaction.ts"
 import {
@@ -248,7 +249,14 @@ export type SlashActionResult =
   | { readonly kind: "compact"; readonly focus?: string | undefined }
   | { readonly kind: "diff"; readonly staged: boolean }
   | { readonly kind: "fork" }
-  | { readonly kind: "export"; readonly outputPath?: string | undefined }
+  | {
+      readonly kind: "export"
+      readonly outputPath?: string | undefined
+      readonly format?: ExportFormat | undefined
+      readonly redact: boolean
+      readonly allSubagents: boolean
+      readonly force: boolean
+    }
   | { readonly kind: "theme"; readonly name: "dark" | "light" | "none" }
   | {
       readonly kind: "mcp"
@@ -1210,8 +1218,18 @@ export class ChatSession {
         return { kind: "fork" }
 
       case "export": {
-        const out = parsed.args.trim()
-        return { kind: "export", outputPath: out.length > 0 ? out : undefined }
+        const exportArgs = parseExportArgs(parsed.args)
+        if (exportArgs.error) {
+          return { kind: "output", text: exportArgs.error }
+        }
+        return {
+          kind: "export",
+          outputPath: exportArgs.outputPath,
+          format: exportArgs.format,
+          redact: exportArgs.redact,
+          allSubagents: exportArgs.allSubagents,
+          force: exportArgs.force
+        }
       }
 
       case "compact": {
@@ -1556,7 +1574,7 @@ export class ChatSession {
             "  /compact [focus]   Condense conversation history to save context tokens",
             "  /find <text>       Search lines in the current session transcript",
             "  /diff [--staged]   Show colored git diff for the current workspace",
-            "  /export [path]     Export the current session to a Markdown file",
+            "  /export [path]     Export the current session as ATIF-v1.8 (--atif|--jsonl|--md, --no-redact)",
             "  /theme <name>      Switch color theme (dark, light, or none)",
             "  /mcp [action]      Inspect, connect, or disconnect MCP servers & tools",
             "  /skills            List discovered skills and custom slash commands",

@@ -6,6 +6,7 @@
  * modules so startup latency stays near zero.
  */
 import { pathToFileURL } from "node:url"
+import type { ExportFormat } from "./chat/atif.ts"
 import { parseGoalBudget } from "./chat/goalMode.ts"
 import type {
   DecoderHarnessProfile,
@@ -22,7 +23,16 @@ export interface CliResult {
 }
 
 export interface ParsedCliArgs {
-  readonly mode: "version" | "help" | "print" | "tui" | "login" | "logout" | "whoami" | "error"
+  readonly mode:
+    | "version"
+    | "help"
+    | "print"
+    | "tui"
+    | "login"
+    | "logout"
+    | "whoami"
+    | "export"
+    | "error"
   readonly executionMode: ExecutionMode
   readonly explicitMode: boolean
   readonly prompt?: string | undefined
@@ -34,6 +44,11 @@ export interface ParsedCliArgs {
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly resume?: string | undefined
+  readonly exportSelector?: string | undefined
+  readonly exportOutput?: string | undefined
+  readonly exportFormat?: ExportFormat | undefined
+  readonly exportRedact?: boolean | undefined
+  readonly exportForce?: boolean | undefined
   readonly themeName?: PreferenceThemeName | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
@@ -57,7 +72,8 @@ export function formatHelp(): string {
     "",
     "Usage:",
     `  ${PSIONIC_CODE_BIN} [options]                      Start interactive @opentui/core chat`,
-    `  ${PSIONIC_CODE_BIN} resume [id]                    Resume this folder's latest (or specific) session`,
+    `  ${PSIONIC_CODE_BIN} resume [id|file.atif.json]     Resume a saved session or import an ATIF trajectory`,
+    `  ${PSIONIC_CODE_BIN} export [id] [options]          Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)`,
     `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
     `  ${PSIONIC_CODE_BIN} logout                         Log out of OpenAgents Cloud`,
     `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`,
@@ -80,9 +96,14 @@ export function formatHelp(): string {
     "  --persistent            Start session in persistent mode (Codex /persistent parity)",
     "  --system TEXT           Override system prompt",
     "",
-    "Output Options:",
+    "Output & Export Options:",
     "  -p, --print TEXT        Run a non-interactive streaming prompt to stdout",
-    "  --json                  Emit NDJSON events in -p headless mode",
+    "  --json                  Emit NDJSON events in -p headless mode (or JSON metadata in export)",
+    "  -o, --output PATH       Output file path for `psionic-code export`",
+    "  -f, --format FMT        Export format: atif (default .atif.json), jsonl (.atif.jsonl), or md",
+    "  --atif | --jsonl | --md Export format shorthand flags",
+    "  --no-redact, --raw      Skip default secret redaction on `psionic-code export`",
+    "  --force                 Overwrite an existing file at an explicit `--output` path",
     "",
     "Login Options (`psionic-code login ...`):",
     "  --email ADDR            Headless 6-digit WorkOS Magic Auth email login",
@@ -112,6 +133,11 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let reasoningEffort: ReasoningEffortProfile | undefined
   let subagentEffort: ReasoningEffortProfile | "inherit" | undefined
   let resume: string | undefined
+  let exportSelector: string | undefined
+  let exportOutput: string | undefined
+  let exportFormat: ExportFormat | undefined
+  let exportRedact = true
+  let exportForce = false
   let themeName: PreferenceThemeName | undefined
   let goal: string | undefined
   let goalBudget: number | undefined
@@ -123,12 +149,24 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let noBrowser = false
   let json = false
   let printRequested = false
-  let subcommand: "login" | "logout" | "whoami" | undefined
+  let subcommand: "login" | "logout" | "whoami" | "export" | undefined
 
   let startIndex = 0
-  if (args[0] === "login" || args[0] === "logout" || args[0] === "whoami") {
+  if (
+    args[0] === "login" ||
+    args[0] === "logout" ||
+    args[0] === "whoami" ||
+    args[0] === "export"
+  ) {
     subcommand = args[0]
     startIndex = 1
+    if (args[0] === "export") {
+      const next = args[1]
+      if (next && !next.startsWith("-")) {
+        exportSelector = next
+        startIndex = 2
+      }
+    }
   } else if (args[0] === "resume") {
     const next = args[1]
     if (next && !next.startsWith("-")) {
@@ -189,6 +227,63 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
     if (arg === "--fullscreen") {
       // Fullscreen is now the only interactive TUI mode; accept silently as a no-op alias.
+      continue
+    }
+    if (arg === "--atif") {
+      exportFormat = "atif"
+      continue
+    }
+    if (arg === "--jsonl" || arg === "--atif-jsonl") {
+      exportFormat = "jsonl"
+      continue
+    }
+    if (arg === "--md" || arg === "--markdown") {
+      exportFormat = "markdown"
+      continue
+    }
+    if (arg === "--no-redact" || arg === "--raw") {
+      exportRedact = false
+      continue
+    }
+    if (arg === "--force") {
+      exportForce = true
+      continue
+    }
+    if (arg === "-o" || arg === "--output") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Missing value for ${arg}`
+        }
+      }
+      exportOutput = next
+      i += 1
+      continue
+    }
+    if (arg === "-f" || arg === "--format") {
+      const next = args[i + 1]?.toLowerCase()
+      if (next === "atif" || next === "json") {
+        exportFormat = "atif"
+      } else if (next === "jsonl" || next === "atif-jsonl") {
+        exportFormat = "jsonl"
+      } else if (next === "md" || next === "markdown") {
+        exportFormat = "markdown"
+      } else {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid ${arg} value '${next ?? ""}'. Expected: atif, jsonl, or md.`
+        }
+      }
+      i += 1
       continue
     }
     if (arg === "--json") {
@@ -486,6 +581,11 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       email,
       oauthProvider,
       apiKey,
+      exportSelector,
+      exportOutput,
+      exportFormat,
+      exportRedact,
+      exportForce,
       noBrowser,
       json
     }
@@ -602,6 +702,17 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
   if (parsed.mode === "whoami") {
     const { runWhoamiCli } = await import("./modes/authCli.ts")
     return runWhoamiCli()
+  }
+  if (parsed.mode === "export") {
+    const { runExportCli } = await import("./modes/exportCli.ts")
+    return runExportCli({
+      selector: parsed.exportSelector,
+      outputPath: parsed.exportOutput,
+      format: parsed.exportFormat,
+      redact: parsed.exportRedact,
+      force: parsed.exportForce,
+      json: parsed.json
+    })
   }
   if (parsed.mode === "print") {
     const { runHeadlessPrompt } = await import("./modes/headless.ts")

@@ -43,6 +43,14 @@ import {
   startMagicEmailLogin,
   verifyMagicEmailLogin
 } from "../auth/openagentsAuth.ts"
+import {
+  copyPathToClipboard,
+  exportSession,
+  exportSubagentAtif,
+  formatExportNotice,
+  importAtifFile,
+  resolveAtifFilePath
+} from "../chat/atif.ts"
 import { compactConversationHistory } from "../chat/compaction.ts"
 import { formatGoalFooterBadge } from "../chat/goalMode.ts"
 import { PromptHistoryController } from "../chat/history.ts"
@@ -71,7 +79,6 @@ import { ChatSession } from "../chat/session.ts"
 import { runSubagentFollowUp } from "../chat/subagent.ts"
 import {
   createSessionTranscript,
-  exportConversationMarkdown,
   loadSavedSession,
   openExistingSessionTranscript,
   type LoadedSession
@@ -1032,15 +1039,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       if (options.resume && !appliedInitialResume && session) {
         appliedInitialResume = true
-        const loaded = loadSavedSession(options.resume, { cwd: process.cwd() })
+        const atifFile = resolveAtifFilePath(options.resume, process.cwd())
+        let loaded: LoadedSession | undefined
+        if (atifFile) {
+          try {
+            loaded = importAtifFile(atifFile)
+          } catch (error) {
+            const msg = error instanceof Error ? error.message : String(error)
+            appendNotice(`Could not import ATIF trajectory ${atifFile}: ${msg}`, theme.feedback.error)
+          }
+        } else {
+          loaded = loadSavedSession(options.resume, { cwd: process.cwd() })
+        }
         if (loaded) {
-          const writer = openExistingSessionTranscript(
-            loaded.summary.filePath,
-            loaded.summary.sessionId
-          )
+          const writer = atifFile
+            ? createSessionTranscript({
+                cwd: process.cwd(),
+                endpoint: session.getEndpoint(),
+                decoderHarness: session.getDecoderHarness()
+              })
+            : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
           session.restoreLoadedSession(loaded, writer)
           replayRestoredSession(loaded)
-        } else {
+        } else if (!atifFile) {
           appendNotice(
             `No saved session matched '${options.resume}' for ${process.cwd()}. Started a fresh session.`,
             theme.feedback.warning
@@ -1326,7 +1347,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "resume") {
-      const loaded = loadSavedSession(action.selector, { cwd: process.cwd() })
+      const atifFile = resolveAtifFilePath(action.selector, process.cwd())
+      let loaded: LoadedSession | undefined
+      if (atifFile) {
+        try {
+          loaded = importAtifFile(atifFile)
+        } catch (error) {
+          const msg = error instanceof Error ? error.message : String(error)
+          appendNotice(`Could not import ATIF trajectory ${atifFile}: ${msg}`, theme.feedback.error)
+          return
+        }
+      } else {
+        loaded = loadSavedSession(action.selector, { cwd: process.cwd() })
+      }
       if (!loaded) {
         appendNotice(
           `No saved session matched '${action.selector ?? "latest"}'. Run /sessions to list saved sessions.`,
@@ -1335,10 +1368,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
       session.getSubagentRegistry().clearAll()
-      const writer = openExistingSessionTranscript(
-        loaded.summary.filePath,
-        loaded.summary.sessionId
-      )
+      const writer = atifFile
+        ? createSessionTranscript({
+            cwd: process.cwd(),
+            endpoint: session.getEndpoint(),
+            decoderHarness: session.getDecoderHarness()
+          })
+        : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
       session.restoreLoadedSession(loaded, writer)
       replayRestoredSession(loaded)
       refreshAgentPanel()
@@ -1362,18 +1398,52 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (action.kind === "export") {
       try {
-        const exported = exportConversationMarkdown({
-          sessionId: session.getSessionId(),
-          cwd: process.cwd(),
-          model: session.getEndpoint().model,
-          provider: session.getEndpoint().provider,
-          history: session.getHistory(),
-          outputPath: action.outputPath
-        })
-        appendNotice(
-          `Exported session (${exported.bytes.toLocaleString("en-US")} bytes) to ${exported.filePath}`,
-          theme.feedback.success
-        )
+        const viewedSubagent =
+          viewingSubagentId !== undefined && !action.allSubagents && action.format !== "markdown"
+            ? session.getSubagentRegistry().get(viewingSubagentId)
+            : undefined
+        if (viewedSubagent) {
+          const exported = exportSubagentAtif({
+            record: viewedSubagent,
+            cwd: process.cwd(),
+            provider: session.getEndpoint().provider,
+            format: action.format === "jsonl" ? "jsonl" : action.format === "atif" ? "atif" : undefined,
+            outputPath: action.outputPath,
+            redact: action.redact,
+            force: action.force
+          })
+          const copied = copyPathToClipboard(exported.filePath)
+          appendNotice(
+            formatExportNotice(exported, {
+              copied,
+              subagentLabel: `${viewedSubagent.subagentType} (${viewedSubagent.id})`
+            }),
+            theme.feedback.success
+          )
+        } else {
+          const stats = session.getStats()
+          const exported = exportSession({
+            sessionId: session.getSessionId(),
+            cwd: process.cwd(),
+            model: session.getEndpoint().model,
+            provider: session.getEndpoint().provider,
+            history: session.getHistory(),
+            executionMode: session.getMode(),
+            reasoningEffort: session.getReasoningEffort(),
+            totalInputTokens: stats.totalInputTokens,
+            totalOutputTokens: stats.totalOutputTokens,
+            state: isStreaming ? "interrupted" : "ended",
+            subagents: session.getSubagentRegistry().listAll(),
+            goal: session.getGoalStore().getGoal(),
+            persistentMode: session.isPersistentMode(),
+            format: action.format,
+            outputPath: action.outputPath,
+            redact: action.redact,
+            force: action.force
+          })
+          const copied = copyPathToClipboard(exported.filePath)
+          appendNotice(formatExportNotice(exported, { copied }), theme.feedback.success)
+        }
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Export failed: ${message}`, theme.feedback.error)

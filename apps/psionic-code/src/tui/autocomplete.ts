@@ -30,7 +30,11 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
     description: "Show colored workspace git diff",
     submitImmediately: true
   },
-  { name: "export", argsHint: "[path]", description: "Export session to Markdown" },
+  {
+    name: "export",
+    argsHint: "[path] [--atif|--jsonl|--md]",
+    description: "Export session as ATIF-v1.8 (or JSONL / Markdown)"
+  },
   { name: "theme", argsHint: "<dark|light|none>", description: "Switch TUI color theme" },
   { name: "harness", argsHint: "[profile]", description: "Switch PQ4A decoder harness profile" },
   {

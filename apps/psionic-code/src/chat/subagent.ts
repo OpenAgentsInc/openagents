@@ -109,6 +109,10 @@ export class SubagentRegistry {
       .sort((a, b) => a.startTime - b.startTime)
   }
 
+  listAll(): ReadonlyArray<SubagentRecord> {
+    return [...this.records.values()].sort((a, b) => a.startTime - b.startTime)
+  }
+
   hasRunning(): boolean {
     for (const record of this.records.values()) {
       if (!record.dismissed && record.status === "running") {

@@ -54,11 +54,11 @@ psi --local -p "Hello" --json
 
 ### Sessions, History & Inspection
 
-- `/sessions`, `/resume [id|#]`, `/fork` — Browse, visually replay, or branch saved JSONL sessions
+- `/sessions`, `/resume [id|#|file.atif.json]`, `/fork` — Browse, visually replay, branch saved JSONL sessions, or import an ATIF-v1.8 trajectory
 - `/compact [focus]` — Summarize and compress conversation context to reclaim token budget
 - `/find <text>` — Search matching lines in the current session transcript
 - `/diff [--staged]` — Display colored unified git working-tree diff (plus automatic inline diffs under `edit`/`write` calls)
-- `/export [path]` — Export current conversation to Markdown
+- `/export [path] [--atif|--jsonl|--md] [--no-redact] [--all] [--force]` — Export current conversation (or active subagent chat) as a validated, secret-redacted `ATIF-v1.8` trajectory (`.atif.json` default in `~/.openagents/exports/`, `.atif.jsonl`, or Markdown) with `subagent_trajectories` and clipboard path copy; also available as `psionic-code export [id]`
 - `/checkpoint [label]`, `/checkpoints`, `/undo [id]` — Save, list, and restore git workspace checkpoints
 
 ### Tools, Subagents, MCP & Skills
