@@ -1099,12 +1099,12 @@ export function buildActiveRsiSystemContext(loop: RsiSessionLoop): string {
     ...(loop.cloudLoopId ? [`Linked Cloud RSI Loop: \`${loop.cloudLoopId}\``] : []),
     "",
     "OpenAgents RSI 5-Stage Shift Discipline (anti-Goodhart scientific hillclimbing):",
-    "1. **Baseline & 3-Split Hygiene:** Establish a reproducible Baseline first (`Dev / Confirm / Vault` holdouts — never memorize or overfit to a holdout split). Record Baseline with `rsi_record_experiment(is_baseline: true)`.",
-    "2. **Explorer Autopsy (`first_bad_seq` + `F1..F8`):** Inspect real failing cases before mutating anything. Identify the earliest failure step (`first_bad_seq`) and classify its failure mode (`F1_premise_drift`, `F2_blind_mutation`, `F3_exact_calc_cfg`, `F4_tool_grammar_trunc`, `F5_epoch_memory_loss`, `F6_premature_finish`, `F7_dead_end_thrash`, `F8_thinking_timeout_burn`).",
-    "3. **Single-Causal Challenger Mutation (`L-A..L-F`):** Make ONE targeted, reversible change per shift on the active lever (`L-A` prompt/context, `L-B` skill/tool recipe, `L-C` repo code/harness, `L-D` operator policy, `L-E` exact authority core, `L-F` sovereign LoRA). Escalate levers only after consecutive plateaus.",
-    "4. **Paired Evaluation & Statistical Promotion Gate:** Run the exact same benchmark command against the Challenger and record paired scores via `rsi_record_experiment` (exact one-sided McNemar `p <= 0.05` + paired bootstrap 95% CI, zero golden regressions).",
-    "5. **Promote or Roll Back Cleanly:** If `verdict === 'promoted'`, keep the new Champion. If `verdict === 'rolled_back'` or `'aborted'`, revert the Challenger mutation cleanly with git/edit so the workspace always stays at the verified Champion!",
-    "6. **Completion:** Call `rsi_update_loop(status: 'complete')` only after the objective is verified with real benchmark evidence, or `status: 'blocked'` if an external blocker requires the user.",
+    "1. **Baseline & 3-Split Hygiene:** Establish a reproducible Baseline first (`Dev / Confirm / Vault` holdouts — never memorize or overfit to a holdout split, and NEVER weaken or modify the benchmark script). Run the benchmark ONCE synchronously via `bash` with `timeoutMs: 120000` (do NOT pipe through `tail` or repeat 3-4 times; never background-poll it) and immediately record Baseline with `rsi_record_experiment(is_baseline: true)`.",
+    "2. **Explorer Autopsy (`first_bad_seq` + `F1..F8`):** Inspect real failing/slow cases before mutating anything. Use parallel `read`/`grep` calls (never waste sequential rounds running `bash sed -n` slices). Identify the earliest failure/bottleneck (`first_bad_seq`) and classify its failure mode (`F1_premise_drift`, `F2_blind_mutation`, `F3_exact_calc_cfg`, `F4_tool_grammar_trunc`, `F5_epoch_memory_loss`, `F6_premature_finish`, `F7_dead_end_thrash`, `F8_thinking_timeout_burn`).",
+    "3. **Single-Causal Challenger Mutation (`L-A..L-F`):** Make ONE targeted, reversible `edit` per shift on the active lever (`L-A` prompt/context, `L-B` skill/tool recipe, `L-C` repo code/harness, `L-D` operator policy, `L-E` exact authority core, `L-F` sovereign LoRA) within your first 5 tool rounds so there is plenty of budget left to test and benchmark in the same shift.",
+    "4. **Paired Evaluation & Statistical Promotion Gate:** Run unit tests (directly without `| tail`, so exit codes are never masked) AND the exact same benchmark command (`bash` with `timeoutMs: 120000`) ONCE against the Challenger, then call `rsi_record_experiment` passing paired `task_base_bps` and `task_cand_bps` arrays (exact one-sided McNemar `p <= 0.05` + paired bootstrap 95% CI, zero regressions).",
+    "5. **Promote or Roll Back Cleanly:** If `verdict === 'promoted'`, keep the new Champion. If `verdict === 'rolled_back'` or `'aborted'`, revert the Challenger mutation cleanly with `git checkout -- <file>` so the workspace always stays at the verified Champion!",
+    "6. **Completion:** Call `rsi_update_loop(status: 'complete')` only after real, statistically verified benchmark gains are promoted and tests pass, or `status: 'blocked'` if an external blocker requires the user.",
     "</rsi_loop>"
   ]
   return lines.join("\n")
@@ -1129,12 +1129,16 @@ export function buildRsiContinuationPrompt(loop: RsiSessionLoop): string {
   const lastExp = loop.experiments[loop.experiments.length - 1]
   const lastSummary = lastExp
     ? `Last experiment: ${lastExp.experimentId} [${lastExp.verdict}] (${formatScoreBps(lastExp.candidateScoreBps)}, ${formatDeltaBps(lastExp.deltaBps)}, p=${lastExp.pMcNemarOneSided.toFixed(4)}) — ${lastExp.hypothesis}`
-    : "No baseline recorded yet — establish and record Baseline first."
+    : "No baseline recorded yet — run the benchmark synchronously (`bash` with `timeoutMs: 120000`) and call `rsi_record_experiment(is_baseline: true)` FIRST."
+  const benchLine = loop.benchmarkCmd
+    ? `Benchmark command (run with \`bash\` \`timeoutMs: 120000\`): \`${loop.benchmarkCmd}\``
+    : "Use the established reproducible benchmark command with `bash` `timeoutMs: 120000`."
   return [
     `[RSI Shift ${loop.shiftCount + 1} — ${loop.loopId}] Continue recursive self-improvement toward: ${loop.objective}`,
     `Current Champion: ${formatScoreBps(loop.championScoreBps)} (Baseline: ${formatScoreBps(loop.baselineScoreBps)}, Lever: ${loop.activeLever}, Plateau: ${loop.plateauStreak}/${RSI_PLATEAU_STREAK_FOR_LORA}).`,
     lastSummary,
-    "Run the next bounded 5-stage RSI shift: (1) Explorer autopsy on remaining failures (`first_bad_seq`, `F1..F8`), (2) single-causal Challenger change, (3) run paired benchmark, (4) call `rsi_record_experiment`, (5) keep Champion or revert rollback cleanly. Call `rsi_update_loop(status: 'complete')` only when the target is met with verified receipts."
+    benchLine,
+    "Complete this full 5-stage shift IN THIS TURN: (1) use batched `read`/`grep` (no sequential `sed` loops) to confirm root cause, (2) apply ONE concrete single-causal `edit` before tool round 6, (3) run unit tests + benchmark (`timeoutMs: 120000`), (4) call `rsi_record_experiment` with paired `task_base_bps` & `task_cand_bps`, (5) keep Champion or `git checkout --` on rollback. Call `rsi_update_loop(status: 'complete')` once verified gains are promoted."
   ].join("\n")
 }
 

@@ -620,6 +620,38 @@ export class ChatSession {
     return [...this.tools, ...this.dynamicTools]
   }
 
+  /**
+   * Tools actually sent on the wire (system prompt + tool definitions) for a turn.
+   *
+   * Filters out ONLY inactive goal tools (get_goal/create_goal/update_goal when
+   * neither persistent mode nor an active goal) and inactive RSI tools
+   * (rsi_loop_state/rsi_record_experiment/rsi_update_loop/rsi_cloud when no loop
+   * is active). All core tools (read, list, glob, grep, write, edit, bash,
+   * env_info, agent, todowrite, todoread, webfetch, skill) stay always visible.
+   *
+   * This cuts ~5,641 chars (~1,500 tokens ≈ 25% of every prompt & KV cache) on
+   * sessions without an active goal/RSI loop, while `getTools()` still returns
+   * ALL tools so every unit test and toolMap lookup keeps working.
+   */
+  private getVisibleTools(): ReadonlyArray<WorkspaceTool> {
+    const all = this.getTools()
+    const goalInactive = !this.persistentMode && this.goalStore.getGoal() === undefined
+    const rsiInactive = this.rsiStore.getLoop() === undefined
+    if (!goalInactive && !rsiInactive) return all
+    const GOAL_TOOLS = new Set(["get_goal", "create_goal", "update_goal"])
+    const RSI_TOOLS = new Set([
+      "rsi_loop_state",
+      "rsi_record_experiment",
+      "rsi_update_loop",
+      "rsi_cloud"
+    ])
+    return all.filter((t) => {
+      if (goalInactive && GOAL_TOOLS.has(t.name)) return false
+      if (rsiInactive && RSI_TOOLS.has(t.name)) return false
+      return true
+    })
+  }
+
   setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void {
     this.dynamicTools = [...tools].sort((a, b) => a.name.localeCompare(b.name))
   }
@@ -853,7 +885,7 @@ export class ChatSession {
     void prewarmPsionicQwen4Prefix(
       this.endpoint,
       this.getSystemPrompt(),
-      toWireToolDefinitions(this.tools),
+      toWireToolDefinitions(this.getVisibleTools()),
       fetchImpl
     )
   }
@@ -1896,8 +1928,9 @@ export class ChatSession {
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const allActive = this.getTools()
+    const activeVisible = this.getVisibleTools()
     const visibleTools =
-      this.permissionMode === "plan" ? allActive.filter((t) => t.readOnly) : allActive
+      this.permissionMode === "plan" ? activeVisible.filter((t) => t.readOnly) : activeVisible
     const wireTools = toWireToolDefinitions(visibleTools)
     const toolMap = new Map(allActive.map((t) => [t.name, t]))
     const toolContext: ToolExecutionContext = {
@@ -2099,7 +2132,11 @@ export class ChatSession {
 
         // Guard: if the model still returned tool calls after the native budget notice (or at max rounds),
         // do NOT execute more tools — run one final fallback round with `toolChoice: "none"`.
-        if (limitNoticeSent || round >= MAX_TOOL_ROUNDS) {
+        const effectiveMaxRounds =
+          this.rsiStore.getLoop()?.status === "active"
+            ? Math.max(this.maxToolRounds, 24)
+            : this.maxToolRounds
+        if (limitNoticeSent || round >= effectiveMaxRounds) {
           const fallbackReminder =
             "Tool calls are disabled for this final response. Write your concise final answer now using only the evidence gathered above."
           const lastMsg = turnMessages[turnMessages.length - 1]
@@ -2149,7 +2186,7 @@ export class ChatSession {
           })
 
         let nextSynthesisMode: "normal" | "notice" =
-          round + 1 >= this.maxToolRounds ? "notice" : "normal"
+          round + 1 >= effectiveMaxRounds ? "notice" : "normal"
         const transcript = this.transcript
         const currentPermMode = this.permissionMode
         const approvedForSession = this.sessionApprovedTools

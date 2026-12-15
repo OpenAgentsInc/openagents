@@ -411,6 +411,8 @@ describe("Psionic Code /rsi mode — local hillclimbing & OpenAgents Cloud RSI",
     expect(exitCode).toBe(0)
     const output = lines.join("")
     expect(output).toContain('"type":"rsi_continuation"')
+    expect(output).toContain('"continuationTurn":1')
+    expect(output).toContain('"type":"rsi_finished"')
     expect(output).toContain("Promoted new Champion at 86.00%")
   })
 })

@@ -16,7 +16,7 @@ import {
   type DecoderHarnessProfile
 } from "../chat/preferences.ts"
 import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
-import { buildRsiStartPrompt } from "../chat/rsiMode.ts"
+import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
 
 export interface HeadlessRunOptions {
@@ -36,6 +36,7 @@ export interface HeadlessRunOptions {
   readonly rsiBench?: string | undefined
   readonly rsiCapUsdMicros?: number | undefined
   readonly rsiCloud?: boolean | undefined
+  readonly persistRsi?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
   readonly cwd?: string | undefined
@@ -109,7 +110,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       persistentMode,
       maxGoalContinuations: options.maxContinuations,
       homeDir: options.homeDir,
-      persistGoal: false
+      persistGoal: options.rsi !== undefined && options.persistRsi !== false
     }
   )
 
@@ -267,12 +268,13 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           `${JSON.stringify({
             type: "rsi_continuation",
             shift: nextStep.loop.shiftCount + 1,
+            continuationTurn: nextStep.loop.continuationTurns,
             loop: nextStep.loop
           })}\n`
         )
       } else {
         writeStderr(
-          `[rsi shift #${nextStep.loop.shiftCount + 1} · ${nextStep.loop.tokensUsed.toLocaleString("en-US")} tok]\n`
+          `[rsi shift #${nextStep.loop.shiftCount + 1} · turn #${nextStep.loop.continuationTurns} · ${nextStep.loop.tokensUsed.toLocaleString("en-US")} tok]\n`
         )
       }
       currentPrompt = nextStep.prompt
@@ -322,6 +324,17 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           type: "goal_finished",
           reason: nextStep.reason,
           goal: session.getGoalStore().getGoal()
+        })}\n`
+      )
+    }
+    if (options.json && session.getRsiStore().getLoop()) {
+      const finalLoop = session.getRsiStore().getLoop()!
+      writeStdout(
+        `${JSON.stringify({
+          type: "rsi_finished",
+          reason: nextStep.reason,
+          loop: finalLoop,
+          scorecard: formatRsiScorecard(finalLoop)
         })}\n`
       )
     }

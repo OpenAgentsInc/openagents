@@ -7,10 +7,13 @@ import { describe, expect, it } from "vitest"
 import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import {
+  abortInFlightPsionicPrewarm,
   buildDefaultSystemPrompt,
   createThinkTagSplitter,
   isChatCapableModel,
+  markPsionicPrefixWarmed,
   parseSseDataPayload,
+  prewarmPsionicQwen4Prefix,
   resolveChatEndpoint,
   resolveChatSelection,
   streamChatTurn,
@@ -828,5 +831,85 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
         closeNudges: 1
       })
     ).toBe("harness:peak · 2 rewinds")
+  })
+
+  it("debounces full-prefix PQ4A prewarm (system_only:false), cancels on turn start, and dedupes warmed prefixes", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18093/v1",
+      model: "local/pq4a"
+    }
+    const prewarmCalls: Array<{ readonly system_only?: boolean; readonly tools?: ReadonlyArray<unknown> }> = []
+    const mockFetch: typeof fetch = async (_input, init) => {
+      prewarmCalls.push(JSON.parse(String(init?.body ?? "{}")) as { readonly system_only?: boolean; readonly tools?: ReadonlyArray<unknown> })
+      return new Response(JSON.stringify({ status: "ok" }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      })
+    }
+    const sampleTools = [
+      { name: "read", description: "Read file", parameters: { type: "object" as const, properties: {}, required: [] } }
+    ]
+
+    // 1. Aborting during debounce cancels the HTTP call completely (zero single-slot Metal stall).
+    const cancelledPrewarm = prewarmPsionicQwen4Prefix(endpoint, "sys-cancel", sampleTools, mockFetch, 80)
+    abortInFlightPsionicPrewarm(endpoint.baseUrl)
+    await cancelledPrewarm
+    expect(prewarmCalls).toHaveLength(0)
+
+    // 2. Completing debounce sends system_only:false with full tools and dedupes subsequent calls.
+    await prewarmPsionicQwen4Prefix(endpoint, "sys-warm", sampleTools, mockFetch, 10)
+    expect(prewarmCalls).toHaveLength(1)
+    expect(prewarmCalls[0]?.system_only).toBe(false)
+    expect(prewarmCalls[0]?.tools).toHaveLength(1)
+
+    await prewarmPsionicQwen4Prefix(endpoint, "sys-warm", sampleTools, mockFetch, 10)
+    expect(prewarmCalls).toHaveLength(1)
+
+    // 3. markPsionicPrefixWarmed also suppresses redundant prewarms for the same key.
+    markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, "sys-turn-warmed", sampleTools)
+    await prewarmPsionicQwen4Prefix(endpoint, "sys-turn-warmed", sampleTools, mockFetch, 10)
+    expect(prewarmCalls).toHaveLength(1)
+  })
+
+  it("filters inactive goal/RSI schemas out of wire tools while keeping getTools() complete", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18094/v1",
+      model: "local/pq4a"
+    }
+    const seenToolNames: Array<ReadonlyArray<string>> = []
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body ?? "{}")) as {
+        readonly tools?: ReadonlyArray<{ readonly function: { readonly name: string } }>
+      }
+      seenToolNames.push((body.tools ?? []).map((t) => t.function.name))
+      return createMockSseResponse([
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "ok" }, finish_reason: "stop" }], usage: { prompt_tokens: 10, completion_tokens: 2 } })}`,
+        "data: [DONE]"
+      ])
+    }
+
+    const session = new ChatSession(endpoint, undefined, [], "local", undefined, undefined, process.cwd(), undefined, {
+      persistGoal: false
+    })
+    // Full tool registry remains intact for unit tests and dynamic activation
+    expect(session.getTools().map((t) => t.name)).toContain("rsi_record_experiment")
+    expect(session.getTools().map((t) => t.name)).toContain("create_goal")
+
+    // Ordinary turn omits the 7 inactive goal/RSI schemas (~1,500 tokens saved)
+    await Effect.runPromise(Stream.runDrain(session.streamTurn("hi", { fetchImpl: mockFetch })))
+    expect(seenToolNames[0]).toContain("read")
+    expect(seenToolNames[0]).toContain("agent")
+    expect(seenToolNames[0]).not.toContain("rsi_record_experiment")
+    expect(seenToolNames[0]).not.toContain("create_goal")
+
+    // Activating /rsi immediately exposes RSI tools on the wire
+    session.handleInput("/rsi Speed up parser")
+    await Effect.runPromise(Stream.runDrain(session.streamTurn("go", { fetchImpl: mockFetch })))
+    expect(seenToolNames[1]).toContain("rsi_record_experiment")
+    expect(seenToolNames[1]).toContain("rsi_loop_state")
   })
 })

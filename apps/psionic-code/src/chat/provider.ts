@@ -1602,6 +1602,9 @@ async function* iterateSseEvents(
   signal: AbortSignal,
   fetchImpl: typeof fetch
 ): AsyncGenerator<ChatTurnEvent> {
+  // Synchronously cancel any pending/in-flight prefix prewarm so the real turn
+  // never competes with it for the single-slot Metal server.
+  abortInFlightPsionicPrewarm(endpoint.baseUrl)
   const isAnthropic = endpoint.protocol === "anthropic"
   const url = isAnthropic
     ? `${normalizeBaseUrl(endpoint.baseUrl)}/messages`
@@ -1813,6 +1816,11 @@ async function* iterateSseEvents(
     }
   } finally {
     reader.releaseLock()
+    // The real turn itself warms the server KV cache; record it so redundant
+    // prewarm HTTP calls within the 60s TTL are skipped for followup turns.
+    if (isLocalPsionicQwen4Endpoint(endpoint)) {
+      markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, systemMessages, tools)
+    }
   }
 
   const collectedToolCalls: ReadonlyArray<ChatToolCall> = [...toolCallAccumulators.entries()]
@@ -1939,14 +1947,86 @@ export function streamChatTurn(
 }
 
 /**
+ * Per-baseUrl debounce state for PQ4A prefix prewarm.
+ *
+ * - `prewarmTimers`: pending 350ms debounce timers (cancelled when a real turn
+ *   starts via `abortInFlightPsionicPrewarm`, so single-slot Metal never stalls
+ *   2-4.5s on fast Turn 1).
+ * - `prewarmControllers`: in-flight prewarm AbortControllers (aborted synchronously
+ *   at the top of `iterateSseEvents` so the real request owns the server slot).
+ * - `completedPrewarmTtl`: 60s-TTL dedupe of completed prewarms keyed by
+ *   `baseUrl|model|systemPrompt|JSON.stringify(wireTools)` so repeated
+ *   `prewarmPrefix()` calls within 60s skip the redundant HTTP round-trip.
+ */
+interface PendingPrewarmDebounce {
+  readonly timer: ReturnType<typeof setTimeout>
+  readonly cancel: () => void
+}
+
+const prewarmTimers = new Map<string, PendingPrewarmDebounce>()
+const prewarmControllers = new Map<string, AbortController>()
+const completedPrewarmTtl = new Map<string, number>()
+const PREWARM_DEBOUNCE_MS = 350
+const PREWARM_COMPLETED_TTL_MS = 60_000
+
+function buildPsionicPrewarmKey(
+  baseUrl: string,
+  model: string,
+  systemPrompt: string,
+  tools: ReadonlyArray<ToolWireDefinition>
+): string {
+  return `${normalizeBaseUrl(baseUrl)}|${model}|${systemPrompt}|${JSON.stringify(tools)}`
+}
+
+/**
+ * Synchronously abort any in-flight (or pending-debounce) PQ4A prefix prewarm for
+ * `baseUrl`. Called at the top of `iterateSseEvents()` so a real turn never
+ * competes with a prewarm for the single-slot Metal server.
+ */
+export function abortInFlightPsionicPrewarm(baseUrl: string): void {
+  const key = normalizeBaseUrl(baseUrl)
+  const pending = prewarmTimers.get(key)
+  if (pending !== undefined) {
+    prewarmTimers.delete(key)
+    pending.cancel()
+  }
+  const controller = prewarmControllers.get(key)
+  if (controller !== undefined && !controller.signal.aborted) {
+    controller.abort()
+    prewarmControllers.delete(key)
+  }
+}
+
+/**
+ * Record that a prefix (system + tools) for `baseUrl` is now warm in the server's
+ * KV cache, suppressing redundant prewarm HTTP calls for `PREWARM_COMPLETED_TTL_MS`.
+ * Called both on prewarm completion AND in the `iterateSseEvents()` finally block
+ * for local Qwen4 turns (the real turn itself warms the cache).
+ */
+export function markPsionicPrefixWarmed(
+  baseUrl: string,
+  model: string,
+  systemPrompt: string,
+  wireTools: ReadonlyArray<ToolWireDefinition>
+): void {
+  const key = buildPsionicPrewarmKey(baseUrl, model, systemPrompt, wireTools)
+  completedPrewarmTtl.set(key, Date.now() + PREWARM_COMPLETED_TTL_MS)
+}
+
+/**
  * Best-effort non-blocking Snapshot A prewarm (`POST /v1/prefix-prewarm`) for local
  * Psionic Qwen4/PQ4A servers so Turn-1 TTFT drops from ~1-2s to <150ms.
+ *
+ * Debounced 350ms per baseUrl: on fast Turn 1 the timer is cancelled before HTTP
+ * send (via `abortInFlightPsionicPrewarm`), while interactive users who pause get
+ * a full-prefix cache (`system_only: false` caches 99.8% of the prompt incl. tools).
  */
 export async function prewarmPsionicQwen4Prefix(
   endpoint: ChatEndpoint,
   systemPrompt: string,
   tools: ReadonlyArray<ToolWireDefinition>,
-  fetchImpl: typeof fetch = fetch
+  fetchImpl: typeof fetch = fetch,
+  debounceMs: number = PREWARM_DEBOUNCE_MS
 ): Promise<void> {
   if (!isLocalPsionicQwen4Endpoint(endpoint)) return
   let url: string
@@ -1955,32 +2035,81 @@ export async function prewarmPsionicQwen4Prefix(
   } catch {
     return
   }
+  const baseKey = normalizeBaseUrl(endpoint.baseUrl)
+  const key = buildPsionicPrewarmKey(endpoint.baseUrl, endpoint.model, systemPrompt, tools)
+  const now = Date.now()
+  const expiresAt = completedPrewarmTtl.get(key)
+  if (expiresAt !== undefined) {
+    if (now < expiresAt) return // Dedupe: prefix already warm within 60s TTL.
+    completedPrewarmTtl.delete(key)
+  }
+  for (const [k, exp] of completedPrewarmTtl) {
+    if (now >= exp) completedPrewarmTtl.delete(k)
+  }
+
+  // Debounce: cancel any pending timer for this baseUrl, then schedule a new one.
+  const existing = prewarmTimers.get(baseKey)
+  if (existing !== undefined) {
+    prewarmTimers.delete(baseKey)
+    existing.cancel()
+  }
+  if (debounceMs > 0) {
+    const cancelled = await new Promise<boolean>((resolve) => {
+      let settled = false
+      const timer = setTimeout(() => {
+        if (settled) return
+        settled = true
+        if (prewarmTimers.get(baseKey)?.timer === timer) {
+          prewarmTimers.delete(baseKey)
+        }
+        resolve(false)
+      }, debounceMs)
+      prewarmTimers.set(baseKey, {
+        timer,
+        cancel: () => {
+          if (settled) return
+          settled = true
+          clearTimeout(timer)
+          resolve(true)
+        }
+      })
+    })
+    if (cancelled) return
+  }
+
+  const wireTools = tools.map((t) => ({
+    type: "function",
+    function: {
+      name: t.name,
+      description: t.description,
+      parameters: t.parameters
+    }
+  }))
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), 5_000)
+  prewarmControllers.set(baseKey, controller)
+  const timer = setTimeout(() => controller.abort(), 15_000)
   try {
-    const wireTools = tools.map((t) => ({
-      type: "function",
-      function: {
-        name: t.name,
-        description: t.description,
-        parameters: t.parameters
-      }
-    }))
-    await fetchImpl(url, {
+    const res = await fetchImpl(url, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         model: endpoint.model,
-        system_only: true,
+        system_only: false,
         reasoning_effort: "medium",
         messages: [{ role: "system", content: systemPrompt }],
         tools: wireTools
       }),
       signal: controller.signal
     })
+    if (res.ok) {
+      markPsionicPrefixWarmed(endpoint.baseUrl, endpoint.model, systemPrompt, tools)
+    }
   } catch {
     // Best-effort prewarm only; never surface startup noise.
   } finally {
     clearTimeout(timer)
+    if (prewarmControllers.get(baseKey) === controller) {
+      prewarmControllers.delete(baseKey)
+    }
   }
 }
