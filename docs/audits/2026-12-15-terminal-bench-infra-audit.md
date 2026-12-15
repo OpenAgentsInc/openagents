@@ -320,4 +320,27 @@ Following this audit, the remediation roadmap and 51-way parallel GCP Terminal-B
 | **TB-08** | **Resolved** | Added `[environment] gpus` / `gpu_types` parsing, host NVIDIA runtime probing + `--gpus all` / `TBenchGpuRequiredError` (`skipped_gpu_required`), raised verifier timeout cap to `3600 s`, fixed `passed = !execVer.timedOut && reward >= 0.999`, cleaned up `trialDir` on stop, and deduplicated per-`(containerName, containerCwd)` shell launcher scripts in `containerToolRouter.ts`. |
 | **TB-09** | **Resolved** | Exported shared `execDockerPipe`, `buildContainerDockerEnv` (with Colima `credsStore` isolation), `syncContainerMirrorIfUnderWorkdir`, and `globPatternToRegExp` from `@openagentsinc/agent/sandbox/containerToolRouter.ts` and refactored `apps/psionic-code/src/tools/containerTools.ts` (`-144` LOC duplication). |
 | **TB-10** | **Resolved** | Updated stale links in `NIP-EVAL.md`, `NIP-XP.md`, and `docs/transcripts/README.md`, and clarified synthetic Class-E micro-check comments in `evals/executor-h7-qual.coax`. |
+| **TB-11** | **Tracked (Follow-Up)** | **11 of 51 TB 4.1 tasks** (`ctr-optimization`, `cumulative-layout-shift`, `freight-dispatch-shift`, `heat-pump-warranty`, `intrastat-meldung`, `kv-live-surgery`, `legacy-utility-triage`, `live-database-cutover`, `medical-claims-processing`, `nextjs-performance`, `payments-pipeline-fix`) ship multi-service `environment/docker-compose.yaml` + `[[verifier.collect]]` sidecars. The remaining **40 of 51 TB 4.1 tasks** are single-container `Dockerfile` tasks verified natively by `tbenchRuntime.ts`; multi-service tasks require a `docker compose` runtime branch (or Harbor Compose driver) before full 51-task scoring. |
+
+---
+
+## 8. Live GCP Parallel E2E Verification Receipt (`2026-12-15`, `8522e4bd6b`)
+
+Verified end-to-end on GCP project `openagentsgemini` (`us-central1-a`) using real TB `v4.1.0` (`4070d6cef56a7d20cb5dc98d5e10ada88a6b9440`) task containers and `separate` verifiers:
+
+1. **Artifact Registry image bake (`bake-images.sh`, `c3d-highcpu-60` Spot, 7m23s, auto-deleted):**
+   - Built and pushed 8 real TB `v4.1.0` images to `us-central1-docker.pkg.dev/openagentsgemini/openagents/tbench/`:
+     - `env-{html-js-filter,interleaved-vigenere,payments-pipeline-fix,vf2-speedup-networkx}:v4.1.0`
+     - `verifier-{html-js-filter,interleaved-vigenere,payments-pipeline-fix,vf2-speedup-networkx}:v4.1.0`
+2. **2-worker parallel distributed Day-0 calibration (`oa-tb-e2e2212-w1` & `oa-tb-e2e2212-w2`, `2× c3d-highcpu-60` Spot, `--max-run-duration=2400s --instance-termination-action=DELETE`, `trap` auto-deleted):**
+   - **Provision + bootstrap:** 10 s GCE create; workers ready in 110 s & 164 s (Node 24, `pnpm@12.14.0`, pinned `v4.1.0` checkout, runner self-test).
+   - **Cold Artifact Registry pull (`--mode calibrate-null`, 3 single-container tasks):** **`Pass@1 = 0.0%` (`0/3`)**, `3` active, `0` infra faults, **53 s** wall time, `meanTSetupSec = 14.92 s`.
+   - **Warm Docker cache (`--mode calibrate-oracle`, 3 single-container tasks):** **`Pass@1 = 100.0%` (`3/3`)**, `3` active, `0` infra faults, **`meanTSetupSec = 0.309 s`**, `L(pi) = 42` (`html-js-filter` Playwright Chromium separate verifier PASS, `interleaved-vigenere` separate verifier PASS, `vf2-speedup-networkx` compiled Cython/C extension + geomean speedup separate verifier PASS).
+3. **Production defects caught & fixed by live E2E (`6e4c770581`, `ec6833a8b0`, `5cf36c2f83`, `8522e4bd6b`):**
+   - Upgraded `worker-startup.sh` from Node 22/`pnpm@10` to Node 24 + `pnpm@12.14.0` (matching `package.json` `engines`/`packageManager`) and added a pre-ready runner smoke test.
+   - Fixed silent remote-shard error swallowing in `run-agent-q-tb41.mjs` (now surfaces stderr/stdout, passes `--worker-id`, and synthesizes `infra_fault` records for any missing shard trials).
+   - Added `-c safe.directory=*` and system `safe.directory` for non-root `gcloud compute ssh` verification of root-cloned `/opt/openagents-tbench/terminal-bench`.
+   - Fixed `calibrate-oracle` to mount the full `solution/` directory at `/solution` (instead of copying only `solve.sh`) and fail loudly on non-zero exit codes.
+   - Fixed separate-verifier trailing-slash directory artifact double-nesting in `tbenchRuntime.ts` (`resolveSeparateVerifierArtifactCopySpec`: `artifacts = ["/app/"]` now populates `/app/*` instead of `/app/app/*`), covered by unit tests in `packages/agent/tests/tbench-batch-and-fleet.test.ts` (8/8 passing).
+
 
