@@ -51,6 +51,17 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
     description: "List discovered skills & custom commands",
     submitImmediately: true
   },
+  {
+    name: "goal",
+    argsHint: "[<objective>|edit|pause|resume|clear]",
+    description: "Run an autonomous multi-turn thread goal (Codex parity)"
+  },
+  {
+    name: "persistent",
+    argsHint: "[on|off|status]",
+    description: "Toggle persistent proactivity & continuation mode",
+    submitImmediately: true
+  },
   { name: "todos", description: "Show current session todo checklist", submitImmediately: true },
   { name: "perm", argsHint: "[auto|plan|ask]", description: "Switch permission mode (Shift+Tab)" },
   { name: "checkpoint", argsHint: "[label]", description: "Save a git workspace checkpoint" },

@@ -44,6 +44,7 @@ import {
   verifyMagicEmailLogin
 } from "../auth/openagentsAuth.ts"
 import { compactConversationHistory } from "../chat/compaction.ts"
+import { formatGoalFooterBadge } from "../chat/goalMode.ts"
 import { PromptHistoryController } from "../chat/history.ts"
 import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
 import {
@@ -128,6 +129,10 @@ export interface LaunchChatTuiOptions {
   readonly resume?: string | undefined
   readonly themeName?: ThemePresetName | undefined
   readonly theme?: PsionicThemeTokens | undefined
+  readonly goal?: string | undefined
+  readonly goalBudget?: number | undefined
+  readonly maxContinuations?: number | undefined
+  readonly persistent?: boolean | undefined
 }
 
 interface ToolTreeRow {
@@ -247,6 +252,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let panelTickTimer: ReturnType<typeof setInterval> | undefined
   let unsubscribeSubagents: (() => void) | undefined
   let appliedInitialResume = false
+  let appliedInitialGoal = false
   const promptHistory = new PromptHistoryController()
 
   const DEFAULT_PLACEHOLDER = 'Try "explain this codebase" or /help'
@@ -710,7 +716,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       totalTokens,
       cloudSignedIn,
       permissionMode: session?.getPermissionMode(),
-      todoSummary
+      todoSummary,
+      persistentMode: session?.isPersistentMode(),
+      goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal())
     })
     footerRightText.content = getFooterRightText()
 
@@ -1003,7 +1011,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             decoderHarness: activeHarness,
             reasoningEffort: activeEffort,
             subagentModel: activeSubagentModel,
-            subagentEffort: activeSubagentEffort
+            subagentEffort: activeSubagentEffort,
+            persistentMode: options.persistent === true || options.goal !== undefined,
+            maxGoalContinuations: options.maxContinuations
           }
         )
         session.prewarmPrefix()
@@ -1039,6 +1049,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       updateChrome(endpoint)
       stopSpinner()
+      if (options.goal && !appliedInitialGoal && session) {
+        appliedInitialGoal = true
+        const budgetPart = options.goalBudget !== undefined ? `--budget ${options.goalBudget} ` : ""
+        void runPrompt(`/goal ${budgetPart}${options.goal}`)
+      }
     } else {
       updateChrome(undefined)
       stopSpinner(
@@ -1571,7 +1586,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       return
     }
-    if (action.kind !== "prompt") {
+    if (action.kind === "persistent-changed") {
+      appendNotice(action.text, action.enabled ? theme.feedback.success : theme.text.secondary)
+      updateChrome()
+      return
+    }
+    if (action.kind === "goal-run") {
+      appendNotice(action.notice, theme.feedback.info)
+      updateChrome()
+    }
+    if (action.kind !== "prompt" && action.kind !== "goal-run") {
       return
     }
 
@@ -1613,431 +1637,495 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
 
-    setComposerBusy(true)
-    turnCounter += 1
-    const turnId = turnCounter
-    activeAbort = new AbortController()
-    const signal = activeAbort.signal
-
-    appendUserMessage(action.prompt)
-    startSpinner("Working…", true)
-
-    const turnBox = new BoxRenderable(renderer, {
-      id: `psionic-turn-${turnId}`,
-      width: "100%",
-      marginTop: 1,
-      flexDirection: "column"
-    })
-    const turnContent = new BoxRenderable(renderer, {
-      id: `psionic-turn-content-${turnId}`,
-      width: "100%",
-      flexDirection: "column",
-      gap: 1
-    })
-    const turnFooter = new BoxRenderable(renderer, {
-      id: `psionic-turn-footer-${turnId}`,
-      width: "100%",
-      height: 1,
-      flexDirection: "row",
-      justifyContent: "flex-end",
-      paddingLeft: 1,
-      paddingRight: 2
-    })
-    const metricsText = new TextRenderable(renderer, {
-      id: `psionic-turn-metrics-${turnId}`,
-      content: "",
-      fg: theme.text.muted,
-      height: 1
-    })
-    turnFooter.add(metricsText)
-    turnBox.add(turnContent)
-    turnBox.add(turnFooter)
-    scrollBox.add(turnBox)
-    renderer.requestRender()
-
-    let thinkingHeader: TextRenderable | undefined
-    let thinkingBody: TextRenderable | undefined
-    let replyBox: BoxRenderable | undefined
-    let liveMarkdown: MarkdownRenderable | undefined
-    let stepIndex = 0
-    const toolRowMap = new Map<string, ToolTreeRow>()
-    const toolRawArgsMap = new Map<string, string>()
-
-    // AssistantThinkingMessage.tsx: borderless italic muted `∴ Thinking…` + 2-col indented body.
-    const ensureThinkingBlock = (): TextRenderable => {
-      if (thinkingBody) return thinkingBody
-      stepIndex += 1
-      const thinkingBox = new BoxRenderable(renderer, {
-        id: `psionic-thinking-${turnId}-${stepIndex}`,
-        width: "100%",
-        flexDirection: "column",
-        paddingLeft: 1,
-        paddingRight: 1
-      })
-      thinkingHeader = new TextRenderable(renderer, {
-        id: `psionic-thinking-header-${turnId}-${stepIndex}`,
-        content: `${PSIONIC_GLYPHS.thinking} Thinking…`,
-        fg: theme.text.muted,
-        attributes: TextAttributes.ITALIC,
-        width: "100%",
-        height: 1
-      })
-      const bodyWrap = new BoxRenderable(renderer, {
-        width: "100%",
-        paddingLeft: 2
-      })
-      const body = new TextRenderable(renderer, {
-        id: `psionic-thinking-body-${turnId}-${stepIndex}`,
-        content: "",
-        fg: theme.text.secondary,
-        width: "100%",
-        wrapMode: "word"
-      })
-      bodyWrap.add(body)
-      thinkingBody = body
-      thinkingBox.add(thinkingHeader)
-      thinkingBox.add(bodyWrap)
-      turnContent.add(thinkingBox)
-      return body
+    if (action.kind !== "goal-run") {
+      appendUserMessage(action.prompt)
     }
 
-    // AssistantTextMessage.tsx: `⏺` in bright primary text at col 1 + markdown prose at col 3.
-    const ensureReplyBlock = (): MarkdownRenderable => {
-      if (liveMarkdown) return liveMarkdown
-      stepIndex += 1
-      replyBox = new BoxRenderable(renderer, {
-        id: `psionic-reply-${turnId}-${stepIndex}`,
+    let nextLoopPrompt: string | undefined = action.prompt
+    while (nextLoopPrompt !== undefined && !closing) {
+      const promptToSend = nextLoopPrompt
+      nextLoopPrompt = undefined
+      const turnStartedAt = Date.now()
+      const statsBefore = session.getStats()
+      let wasInterrupted = false
+      let hadError = false
+      let turnFinalText = ""
+
+      setComposerBusy(true)
+      turnCounter += 1
+      const turnId = turnCounter
+      activeAbort = new AbortController()
+      const signal = activeAbort.signal
+
+      startSpinner(
+        session.getGoalStore().getGoal()?.status === "active" ? "Pursuing goal…" : "Working…",
+        true
+      )
+
+      const turnBox = new BoxRenderable(renderer, {
+        id: `psionic-turn-${turnId}`,
         width: "100%",
-        flexDirection: "row",
-        alignItems: "flex-start",
-        paddingLeft: 1,
-        paddingRight: 1
-      })
-      const bullet = new TextRenderable(renderer, {
-        content: PSIONIC_GLYPHS.bullet,
-        fg: theme.text.primary,
-        width: 2,
-        flexShrink: 0,
-        height: 1
-      })
-      const bodyCol = new BoxRenderable(renderer, {
-        flexGrow: 1,
+        marginTop: 1,
         flexDirection: "column"
       })
-      liveMarkdown = createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
-        id: `psionic-reply-md-${turnId}-${stepIndex}`,
-        content: "",
-        streaming: true
-      })
-      bodyCol.add(liveMarkdown)
-      replyBox.add(bullet)
-      replyBox.add(bodyCol)
-      turnContent.add(replyBox)
-      return liveMarkdown
-    }
-
-    // AssistantToolUseMessage.tsx + MessageResponse.tsx:
-    // Row 1: `⏺ ` (accent/success/error) + bold tool name + secondary `(args)`
-    // Row 2: `  ⎿  ` (subtle) + secondary result preview · timing
-    const appendToolTree = (
-      id: string,
-      name: string,
-      summary: string,
-      dotColor: string,
-      resultLabel: string,
-      resultColor: string
-    ): ToolTreeRow => {
-      const toolBox = new BoxRenderable(renderer, {
-        id: `psionic-tool-${turnId}-${toolRowMap.size + 1}`,
+      const turnContent = new BoxRenderable(renderer, {
+        id: `psionic-turn-content-${turnId}`,
         width: "100%",
         flexDirection: "column",
+        gap: 1
+      })
+      const turnFooter = new BoxRenderable(renderer, {
+        id: `psionic-turn-footer-${turnId}`,
+        width: "100%",
+        height: 1,
+        flexDirection: "row",
+        justifyContent: "flex-end",
         paddingLeft: 1,
-        paddingRight: 1
+        paddingRight: 2
       })
-      const headerRow = new BoxRenderable(renderer, {
-        width: "100%",
-        flexDirection: "row",
-        alignItems: "flex-start"
-      })
-      const dot = new TextRenderable(renderer, {
-        content: PSIONIC_GLYPHS.bullet,
-        fg: dotColor,
-        width: 2,
-        flexShrink: 0,
+      const metricsText = new TextRenderable(renderer, {
+        id: `psionic-turn-metrics-${turnId}`,
+        content: "",
+        fg: theme.text.muted,
         height: 1
       })
-      const argsPart = summary.length > 0 ? `(${summary})` : "()"
-      const callText = new TextRenderable(renderer, {
-        content: t`${bold(fg(theme.text.primary)(name))}${fg(theme.text.secondary)(argsPart)}`,
-        flexGrow: 1,
-        wrapMode: "word"
-      })
-      headerRow.add(dot)
-      headerRow.add(callText)
+      turnFooter.add(metricsText)
+      turnBox.add(turnContent)
+      turnBox.add(turnFooter)
+      scrollBox.add(turnBox)
+      renderer.requestRender()
 
-      const resultRow = new BoxRenderable(renderer, {
-        width: "100%",
-        flexDirection: "row",
-        alignItems: "flex-start"
-      })
-      const connector = new TextRenderable(renderer, {
-        content: PSIONIC_GLYPHS.resultConnector,
-        fg: theme.text.subtle,
-        width: 5,
-        flexShrink: 0,
-        height: 1
-      })
-      const result = new TextRenderable(renderer, {
-        content: resultLabel,
-        fg: resultColor,
-        flexGrow: 1,
-        wrapMode: "word"
-      })
-      resultRow.add(connector)
-      resultRow.add(result)
+      let thinkingHeader: TextRenderable | undefined
+      let thinkingBody: TextRenderable | undefined
+      let replyBox: BoxRenderable | undefined
+      let liveMarkdown: MarkdownRenderable | undefined
+      let stepIndex = 0
+      const toolRowMap = new Map<string, ToolTreeRow>()
+      const toolRawArgsMap = new Map<string, string>()
 
-      toolBox.add(headerRow)
-      toolBox.add(resultRow)
-      turnContent.add(toolBox)
-
-      const entry: ToolTreeRow = { box: toolBox, dot, result }
-      toolRowMap.set(id, entry)
-      return entry
-    }
-
-    let accumulated = ""
-    let accumulatedReasoning = ""
-    let totalStreamedChars = 0
-    let firstTokenAt: number | undefined
-    let reasoningStartedAt: number | undefined
-    let reasoningFinalized = false
-    let enteredResponse = false
-    let lastRenderAt = 0
-    let lastMetricsAt = 0
-
-    const updateLiveMetrics = (now: number): void => {
-      if (firstTokenAt === undefined) return
-      if (now - lastMetricsAt < 120) return
-      const decodeMs = now - firstTokenAt
-      if (decodeMs < 80) return
-      const estTokens = Math.max(1, Math.round(totalStreamedChars / 4))
-      const tps = estTokens / (decodeMs / 1000)
-      lastMetricsAt = now
-      metricsText.content = `~${tps.toFixed(1)} tok/s`
-    }
-
-    const finalizeThinkingHeader = (): void => {
-      if (!thinkingHeader || reasoningFinalized) return
-      reasoningFinalized = true
-      const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : 0
-      thinkingHeader.content = `${PSIONIC_GLYPHS.thinking} Thought for ${formatElapsedSeconds(elapsedMs)}`
-      if (thinkingBody && accumulatedReasoning.length > 0) {
-        thinkingBody.content = accumulatedReasoning.trim()
+      // AssistantThinkingMessage.tsx: borderless italic muted `∴ Thinking…` + 2-col indented body.
+      const ensureThinkingBlock = (): TextRenderable => {
+        if (thinkingBody) return thinkingBody
+        stepIndex += 1
+        const thinkingBox = new BoxRenderable(renderer, {
+          id: `psionic-thinking-${turnId}-${stepIndex}`,
+          width: "100%",
+          flexDirection: "column",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        thinkingHeader = new TextRenderable(renderer, {
+          id: `psionic-thinking-header-${turnId}-${stepIndex}`,
+          content: `${PSIONIC_GLYPHS.thinking} Thinking…`,
+          fg: theme.text.muted,
+          attributes: TextAttributes.ITALIC,
+          width: "100%",
+          height: 1
+        })
+        const bodyWrap = new BoxRenderable(renderer, {
+          width: "100%",
+          paddingLeft: 2
+        })
+        const body = new TextRenderable(renderer, {
+          id: `psionic-thinking-body-${turnId}-${stepIndex}`,
+          content: "",
+          fg: theme.text.secondary,
+          width: "100%",
+          wrapMode: "word"
+        })
+        bodyWrap.add(body)
+        thinkingBody = body
+        thinkingBox.add(thinkingHeader)
+        thinkingBox.add(bodyWrap)
+        turnContent.add(thinkingBox)
+        return body
       }
-    }
 
-    const resetRoundBlocksForNextStep = (): void => {
-      finalizeThinkingHeader()
-      if (liveMarkdown) {
-        if (accumulated.length > 0) {
-          liveMarkdown.content = accumulated
-        }
-        liveMarkdown.streaming = false
+      // AssistantTextMessage.tsx: `⏺` in bright primary text at col 1 + markdown prose at col 3.
+      const ensureReplyBlock = (): MarkdownRenderable => {
+        if (liveMarkdown) return liveMarkdown
+        stepIndex += 1
+        replyBox = new BoxRenderable(renderer, {
+          id: `psionic-reply-${turnId}-${stepIndex}`,
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        const bullet = new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.bullet,
+          fg: theme.text.primary,
+          width: 2,
+          flexShrink: 0,
+          height: 1
+        })
+        const bodyCol = new BoxRenderable(renderer, {
+          flexGrow: 1,
+          flexDirection: "column"
+        })
+        liveMarkdown = createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+          id: `psionic-reply-md-${turnId}-${stepIndex}`,
+          content: "",
+          streaming: true
+        })
+        bodyCol.add(liveMarkdown)
+        replyBox.add(bullet)
+        replyBox.add(bodyCol)
+        turnContent.add(replyBox)
+        return liveMarkdown
       }
-      thinkingHeader = undefined
-      thinkingBody = undefined
-      replyBox = undefined
-      liveMarkdown = undefined
-      accumulated = ""
-      accumulatedReasoning = ""
-      reasoningStartedAt = undefined
-      reasoningFinalized = false
-      enteredResponse = false
-    }
 
-    const requestToolApproval = (request: ToolApprovalRequest): Promise<ToolApprovalDecision> =>
-      new Promise<ToolApprovalDecision>((resolve) => {
-        pendingApproval = { request, resolve }
-        const callLabel =
-          request.summary.length > 0
-            ? `${request.toolName}(${request.summary})`
-            : `${request.toolName}()`
-        stopSpinner(
-          `Allow ${callLabel}?  [y] Yes · [a] Always for ${request.toolName} · [n] No`,
-          theme.feedback.warning
-        )
-      })
+      // AssistantToolUseMessage.tsx + MessageResponse.tsx:
+      // Row 1: `⏺ ` (accent/success/error) + bold tool name + secondary `(args)`
+      // Row 2: `  ⎿  ` (subtle) + secondary result preview · timing
+      const appendToolTree = (
+        id: string,
+        name: string,
+        summary: string,
+        dotColor: string,
+        resultLabel: string,
+        resultColor: string
+      ): ToolTreeRow => {
+        const toolBox = new BoxRenderable(renderer, {
+          id: `psionic-tool-${turnId}-${toolRowMap.size + 1}`,
+          width: "100%",
+          flexDirection: "column",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        const headerRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        const dot = new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.bullet,
+          fg: dotColor,
+          width: 2,
+          flexShrink: 0,
+          height: 1
+        })
+        const argsPart = summary.length > 0 ? `(${summary})` : "()"
+        const callText = new TextRenderable(renderer, {
+          content: t`${bold(fg(theme.text.primary)(name))}${fg(theme.text.secondary)(argsPart)}`,
+          flexGrow: 1,
+          wrapMode: "word"
+        })
+        headerRow.add(dot)
+        headerRow.add(callText)
 
-    try {
-      await Effect.runPromise(
-        session
-          .streamTurn(action.prompt, {
-            signal,
-            onApprovalRequest: requestToolApproval
-          })
-          .pipe(
-            Stream.runForEach((event) =>
-              Effect.sync(() => {
-                ChatTurnEvent.match(event, {
-                  ReasoningDelta: ({ text }) => {
-                    const now = Date.now()
-                    if (firstTokenAt === undefined) firstTokenAt = now
-                    const firstChunk = reasoningStartedAt === undefined
-                    if (firstChunk) {
-                      reasoningStartedAt = now
-                      updateSpinnerVerb("Thinking…")
-                    }
-                    if (showThinking) {
-                      ensureThinkingBlock()
-                    }
-                    accumulatedReasoning += text
-                    totalStreamedChars += text.length
-                    if (firstChunk || now - lastRenderAt >= 45) {
-                      lastRenderAt = now
-                      if (showThinking && thinkingBody) {
-                        thinkingBody.content = accumulatedReasoning
-                      }
-                      updateLiveMetrics(now)
-                      renderer.requestRender()
-                    }
-                  },
-                  Delta: ({ text }) => {
-                    const now = Date.now()
-                    if (firstTokenAt === undefined) firstTokenAt = now
-                    if (!enteredResponse) {
-                      enteredResponse = true
-                      finalizeThinkingHeader()
-                      updateSpinnerVerb("Streaming…")
-                    }
-                    const md = ensureReplyBlock()
-                    accumulated += text
-                    totalStreamedChars += text.length
-                    if (now - lastRenderAt >= 45) {
-                      lastRenderAt = now
-                      md.content = accumulated
-                      updateLiveMetrics(now)
-                      renderer.requestRender()
-                    }
-                  },
-                  ToolCallStart: ({ id, name, summary, rawArgs }) => {
-                    resetRoundBlocksForNextStep()
-                    if (rawArgs !== undefined) {
-                      toolRawArgsMap.set(id, rawArgs)
-                    }
-                    appendToolTree(
-                      id,
-                      name,
-                      summary,
-                      theme.text.accent,
-                      "Running…",
-                      theme.text.muted
-                    )
-                    updateSpinnerVerb(
-                      name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
-                    )
-                    renderer.requestRender()
-                  },
-                  ToolCallProgress: ({ id, name, detail }) => {
-                    const existing = toolRowMap.get(id)
-                    if (existing) {
-                      existing.result.content = detail
-                      existing.result.fg = theme.text.muted
-                    }
-                    if (name === "agent") {
-                      updateSpinnerVerb(`Subagent · ${detail}`)
-                    }
-                    renderer.requestRender()
-                  },
-                  ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
-                    const dotColor = ok ? theme.feedback.success : theme.feedback.error
-                    const resultColor = ok ? theme.text.secondary : theme.feedback.error
-                    const timing =
-                      durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
-                    const resultLabel = `${preview} · ${timing}`
-                    const existing = toolRowMap.get(id)
-                    const targetRow = existing
-                      ? existing
-                      : appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
-                    if (existing) {
-                      existing.dot.fg = dotColor
-                      existing.result.content = resultLabel
-                      existing.result.fg = resultColor
-                    }
-                    if (ok && (name === "edit" || name === "write")) {
-                      const rawArgs = toolRawArgsMap.get(id)
-                      if (rawArgs) {
-                        const diffLines = buildInlineDiffFromToolArgs(name, rawArgs)
-                        if (diffLines.length > 0) {
-                          targetRow.box.add(
-                            createDiffBlockRenderable(renderer, theme, diffLines, { indentLeft: 5 })
-                          )
-                        }
-                      }
-                    }
-                    updateSpinnerVerb("Working…")
-                    renderer.requestRender()
-                  },
-                  Done: ({ text, reasoning, metrics }) => {
-                    if (
-                      showThinking &&
-                      reasoning.length > 0 &&
-                      (accumulatedReasoning.length > 0 || (!thinkingBody && toolRowMap.size === 0))
-                    ) {
-                      accumulatedReasoning = reasoning
-                      const body = ensureThinkingBlock()
-                      finalizeThinkingHeader()
-                      body.content = accumulatedReasoning.trim()
-                    }
-                    accumulated = text
-                    const md = ensureReplyBlock()
-                    md.content = accumulated.length > 0 ? accumulated : "(empty response)"
-                    md.streaming = false
-                    if (metrics) {
-                      metricsText.content = formatTurnMetrics(metrics)
-                    }
-                    stopSpinner()
-                    updateChrome()
-                  }
-                })
-              })
-            )
-          )
-      )
-    } catch (error) {
-      if (signal.aborted) {
+        const resultRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        const connector = new TextRenderable(renderer, {
+          content: PSIONIC_GLYPHS.resultConnector,
+          fg: theme.text.subtle,
+          width: 5,
+          flexShrink: 0,
+          height: 1
+        })
+        const result = new TextRenderable(renderer, {
+          content: resultLabel,
+          fg: resultColor,
+          flexGrow: 1,
+          wrapMode: "word"
+        })
+        resultRow.add(connector)
+        resultRow.add(result)
+
+        toolBox.add(headerRow)
+        toolBox.add(resultRow)
+        turnContent.add(toolBox)
+
+        const entry: ToolTreeRow = { box: toolBox, dot, result }
+        toolRowMap.set(id, entry)
+        return entry
+      }
+
+      let accumulated = ""
+      let accumulatedReasoning = ""
+      let totalStreamedChars = 0
+      let firstTokenAt: number | undefined
+      let reasoningStartedAt: number | undefined
+      let reasoningFinalized = false
+      let enteredResponse = false
+      let lastRenderAt = 0
+      let lastMetricsAt = 0
+
+      const updateLiveMetrics = (now: number): void => {
+        if (firstTokenAt === undefined) return
+        if (now - lastMetricsAt < 120) return
+        const decodeMs = now - firstTokenAt
+        if (decodeMs < 80) return
+        const estTokens = Math.max(1, Math.round(totalStreamedChars / 4))
+        const tps = estTokens / (decodeMs / 1000)
+        lastMetricsAt = now
+        metricsText.content = `~${tps.toFixed(1)} tok/s`
+      }
+
+      const finalizeThinkingHeader = (): void => {
+        if (!thinkingHeader || reasoningFinalized) return
+        reasoningFinalized = true
+        const elapsedMs = reasoningStartedAt ? Date.now() - reasoningStartedAt : 0
+        thinkingHeader.content = `${PSIONIC_GLYPHS.thinking} Thought for ${formatElapsedSeconds(elapsedMs)}`
         if (thinkingBody && accumulatedReasoning.length > 0) {
           thinkingBody.content = accumulatedReasoning.trim()
-          finalizeThinkingHeader()
         }
-        const md = ensureReplyBlock()
-        md.content = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
-        md.streaming = false
-        stopSpinner("Interrupted.", theme.feedback.warning)
-        updateChrome()
-      } else {
-        if (
-          accumulated.length === 0 &&
-          accumulatedReasoning.length === 0 &&
-          toolRowMap.size === 0
-        ) {
-          scrollBox.remove(turnBox)
-        } else if (replyBox && accumulated.length === 0) {
-          turnContent.remove(replyBox)
+      }
+
+      const resetRoundBlocksForNextStep = (): void => {
+        finalizeThinkingHeader()
+        if (liveMarkdown) {
+          if (accumulated.length > 0) {
+            liveMarkdown.content = accumulated
+          }
+          liveMarkdown.streaming = false
         }
-        const message = error instanceof Error ? error.message : String(error)
-        appendNotice(`Error: ${message}`, theme.feedback.error)
-        stopSpinner("Turn failed.", theme.feedback.error)
-        updateChrome()
+        thinkingHeader = undefined
+        thinkingBody = undefined
+        replyBox = undefined
+        liveMarkdown = undefined
+        accumulated = ""
+        accumulatedReasoning = ""
+        reasoningStartedAt = undefined
+        reasoningFinalized = false
+        enteredResponse = false
       }
-    } finally {
-      activeAbort = undefined
-      if (spinnerTimer) {
-        stopSpinner()
+
+      const requestToolApproval = (request: ToolApprovalRequest): Promise<ToolApprovalDecision> =>
+        new Promise<ToolApprovalDecision>((resolve) => {
+          pendingApproval = { request, resolve }
+          const callLabel =
+            request.summary.length > 0
+              ? `${request.toolName}(${request.summary})`
+              : `${request.toolName}()`
+          stopSpinner(
+            `Allow ${callLabel}?  [y] Yes · [a] Always for ${request.toolName} · [n] No`,
+            theme.feedback.warning
+          )
+        })
+
+      try {
+        await Effect.runPromise(
+          session
+            .streamTurn(promptToSend, {
+              signal,
+              onApprovalRequest: requestToolApproval
+            })
+            .pipe(
+              Stream.runForEach((event) =>
+                Effect.sync(() => {
+                  ChatTurnEvent.match(event, {
+                    ReasoningDelta: ({ text }) => {
+                      const now = Date.now()
+                      if (firstTokenAt === undefined) firstTokenAt = now
+                      const firstChunk = reasoningStartedAt === undefined
+                      if (firstChunk) {
+                        reasoningStartedAt = now
+                        updateSpinnerVerb("Thinking…")
+                      }
+                      if (showThinking) {
+                        ensureThinkingBlock()
+                      }
+                      accumulatedReasoning += text
+                      totalStreamedChars += text.length
+                      if (firstChunk || now - lastRenderAt >= 45) {
+                        lastRenderAt = now
+                        if (showThinking && thinkingBody) {
+                          thinkingBody.content = accumulatedReasoning
+                        }
+                        updateLiveMetrics(now)
+                        renderer.requestRender()
+                      }
+                    },
+                    Delta: ({ text }) => {
+                      const now = Date.now()
+                      if (firstTokenAt === undefined) firstTokenAt = now
+                      if (!enteredResponse) {
+                        enteredResponse = true
+                        finalizeThinkingHeader()
+                        updateSpinnerVerb("Streaming…")
+                      }
+                      const md = ensureReplyBlock()
+                      accumulated += text
+                      totalStreamedChars += text.length
+                      if (now - lastRenderAt >= 45) {
+                        lastRenderAt = now
+                        md.content = accumulated
+                        updateLiveMetrics(now)
+                        renderer.requestRender()
+                      }
+                    },
+                    ToolCallStart: ({ id, name, summary, rawArgs }) => {
+                      resetRoundBlocksForNextStep()
+                      if (rawArgs !== undefined) {
+                        toolRawArgsMap.set(id, rawArgs)
+                      }
+                      appendToolTree(
+                        id,
+                        name,
+                        summary,
+                        theme.text.accent,
+                        "Running…",
+                        theme.text.muted
+                      )
+                      updateSpinnerVerb(
+                        name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
+                      )
+                      renderer.requestRender()
+                    },
+                    ToolCallProgress: ({ id, name, detail }) => {
+                      const existing = toolRowMap.get(id)
+                      if (existing) {
+                        existing.result.content = detail
+                        existing.result.fg = theme.text.muted
+                      }
+                      if (name === "agent") {
+                        updateSpinnerVerb(`Subagent · ${detail}`)
+                      }
+                      renderer.requestRender()
+                    },
+                    ToolCallResult: ({ id, name, summary, preview, ok, durationMs }) => {
+                      const dotColor = ok ? theme.feedback.success : theme.feedback.error
+                      const resultColor = ok ? theme.text.secondary : theme.feedback.error
+                      const timing =
+                        durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
+                      const resultLabel = `${preview} · ${timing}`
+                      const existing = toolRowMap.get(id)
+                      const targetRow = existing
+                        ? existing
+                        : appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
+                      if (existing) {
+                        existing.dot.fg = dotColor
+                        existing.result.content = resultLabel
+                        existing.result.fg = resultColor
+                      }
+                      if (ok && (name === "edit" || name === "write")) {
+                        const rawArgs = toolRawArgsMap.get(id)
+                        if (rawArgs) {
+                          const diffLines = buildInlineDiffFromToolArgs(name, rawArgs)
+                          if (diffLines.length > 0) {
+                            targetRow.box.add(
+                              createDiffBlockRenderable(renderer, theme, diffLines, {
+                                indentLeft: 5
+                              })
+                            )
+                          }
+                        }
+                      }
+                      updateSpinnerVerb("Working…")
+                      renderer.requestRender()
+                    },
+                    Done: ({ text, reasoning, metrics }) => {
+                      if (
+                        showThinking &&
+                        reasoning.length > 0 &&
+                        (accumulatedReasoning.length > 0 ||
+                          (!thinkingBody && toolRowMap.size === 0))
+                      ) {
+                        accumulatedReasoning = reasoning
+                        const body = ensureThinkingBlock()
+                        finalizeThinkingHeader()
+                        body.content = accumulatedReasoning.trim()
+                      }
+                      accumulated = text
+                      turnFinalText = text
+                      const md = ensureReplyBlock()
+                      md.content = accumulated.length > 0 ? accumulated : "(empty response)"
+                      md.streaming = false
+                      if (metrics) {
+                        metricsText.content = formatTurnMetrics(metrics)
+                      }
+                      stopSpinner()
+                      updateChrome()
+                    }
+                  })
+                })
+              )
+            )
+        )
+      } catch (error) {
+        if (signal.aborted) {
+          wasInterrupted = true
+          if (thinkingBody && accumulatedReasoning.length > 0) {
+            thinkingBody.content = accumulatedReasoning.trim()
+            finalizeThinkingHeader()
+          }
+          const md = ensureReplyBlock()
+          md.content = accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
+          md.streaming = false
+          stopSpinner("Interrupted.", theme.feedback.warning)
+          updateChrome()
+        } else {
+          hadError = true
+          if (
+            accumulated.length === 0 &&
+            accumulatedReasoning.length === 0 &&
+            toolRowMap.size === 0
+          ) {
+            scrollBox.remove(turnBox)
+          } else if (replyBox && accumulated.length === 0) {
+            turnContent.remove(replyBox)
+          }
+          const message = error instanceof Error ? error.message : String(error)
+          appendNotice(`Error: ${message}`, theme.feedback.error)
+          stopSpinner("Turn failed.", theme.feedback.error)
+          updateChrome()
+        }
+      } finally {
+        activeAbort = undefined
+        if (spinnerTimer) {
+          stopSpinner()
+        }
       }
-      setComposerBusy(false)
-      input.focus()
-      renderer.requestRender()
+
+      if (closing) break
+      if (hadError) {
+        if (session.getGoalStore().getGoal()?.status === "active") {
+          session.getGoalStore().setStatus("blocked")
+          updateChrome()
+        }
+        break
+      }
+
+      const statsAfter = session.getStats()
+      const tokensDelta =
+        statsAfter.totalInputTokens +
+        statsAfter.totalOutputTokens -
+        (statsBefore.totalInputTokens + statsBefore.totalOutputTokens)
+      const elapsedSeconds = Math.max(0, Math.round((Date.now() - turnStartedAt) / 1000))
+
+      const continuation = session.evaluatePostTurnContinuation({
+        tokensDelta,
+        elapsedSeconds,
+        emptyResponse: turnFinalText.trim().length === 0,
+        wasInterrupted
+      })
+      updateChrome()
+
+      if (continuation.kind === "goal-continuation") {
+        appendNotice(
+          `Goal continuation #${continuation.goal.continuationTurns} · ${continuation.goal.tokensUsed.toLocaleString("en-US")} tok (esc to pause)`,
+          theme.text.muted
+        )
+        nextLoopPrompt = continuation.prompt
+      } else if (continuation.kind === "goal-budget-wrapup") {
+        appendNotice("Goal reached token budget — wrapping up…", theme.feedback.warning)
+        nextLoopPrompt = continuation.prompt
+      } else if (continuation.kind === "persistent-followup") {
+        appendNotice("Persistent mode follow-up — closing remaining open todos…", theme.text.muted)
+        nextLoopPrompt = continuation.prompt
+      } else if (session.getGoalStore().getGoal() && continuation.reason !== "Turn finished.") {
+        appendNotice(continuation.reason, theme.feedback.info)
+      }
     }
+
+    setComposerBusy(false)
+    input.focus()
+    renderer.requestRender()
   }
 
   input.onContentChange = () => {

@@ -116,11 +116,19 @@ export function formatFooterLeft(options: {
   readonly cloudSignedIn?: boolean | undefined
   readonly permissionMode?: string | undefined
   readonly todoSummary?: string | undefined
+  readonly persistentMode?: boolean | undefined
+  readonly goalBadge?: string | undefined
 }): string {
   if (!options.endpoint) {
     return `connecting · ${options.mode}`
   }
   const parts: string[] = [options.endpoint.model, options.mode]
+  if (options.persistentMode) {
+    parts.push("persistent")
+  }
+  if (options.goalBadge) {
+    parts.push(options.goalBadge)
+  }
   if (options.permissionMode && options.permissionMode !== "auto") {
     parts.push(`perm:${options.permissionMode}`)
   }

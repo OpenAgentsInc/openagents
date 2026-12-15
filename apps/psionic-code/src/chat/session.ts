@@ -35,6 +35,22 @@ import {
 import type { CompactionResult } from "./compaction.ts"
 import { estimateHistoryTokens } from "./compaction.ts"
 import {
+  buildActiveGoalSystemContext,
+  buildGoalBudgetLimitPrompt,
+  buildGoalContinuationPrompt,
+  buildGoalObjectiveUpdatedPrompt,
+  buildPersistentFollowUpPrompt,
+  buildPersistentModeInstructions,
+  createGoalTools,
+  DEFAULT_MAX_GOAL_CONTINUATIONS,
+  formatGoalStatusLabel,
+  formatGoalSummary,
+  GOAL_USAGE,
+  GoalStore,
+  parseGoalBudget,
+  type ThreadGoal
+} from "./goalMode.ts"
+import {
   discoverWorkspaceInstructions,
   expandPromptFileMentions,
   formatWorkspaceInstructionsBlock,
@@ -189,6 +205,16 @@ function parseGrepMeta(raw: string): ParsedGrepMeta | undefined {
   }
 }
 
+export interface EnablePersistentResult {
+  readonly enabled: boolean
+  readonly changed: boolean
+}
+
+export interface DisablePersistentResult {
+  readonly enabled: boolean
+  readonly restoredEffort?: ReasoningEffortProfile | undefined
+}
+
 export interface ChatSessionStats {
   readonly turns: number
   readonly totalInputTokens: number
@@ -237,8 +263,25 @@ export type SlashActionResult =
       readonly mode: AgentPermissionMode
       readonly text: string
     }
+  | {
+      readonly kind: "goal-run"
+      readonly prompt: string
+      readonly goal: ThreadGoal
+      readonly notice: string
+    }
+  | {
+      readonly kind: "persistent-changed"
+      readonly enabled: boolean
+      readonly text: string
+    }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
+
+export type AutonomousContinuationStep =
+  | { readonly kind: "stop"; readonly reason: string }
+  | { readonly kind: "goal-continuation"; readonly prompt: string; readonly goal: ThreadGoal }
+  | { readonly kind: "goal-budget-wrapup"; readonly prompt: string; readonly goal: ThreadGoal }
+  | { readonly kind: "persistent-followup"; readonly prompt: string }
 
 export interface RoundEffortState {
   readonly baseEffort: ReasoningEffortProfile
@@ -283,6 +326,10 @@ export interface ChatSessionOptions {
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentModel?: string | undefined
   readonly subagentEffort?: ReasoningEffortProfile | undefined
+  readonly persistentMode?: boolean | undefined
+  readonly maxGoalContinuations?: number | undefined
+  readonly homeDir?: string | undefined
+  readonly persistGoal?: boolean | undefined
 }
 
 export class ChatSession {
@@ -292,6 +339,10 @@ export class ChatSession {
   private mode: ExecutionMode
   private decoderHarness: DecoderHarnessProfile
   private reasoningEffort: ReasoningEffortProfile
+  private effortBeforePersistent: ReasoningEffortProfile | undefined
+  private persistentMode: boolean
+  private readonly maxGoalContinuations: number
+  private persistentFollowUpTurns = 0
   private subagentModel: string | undefined
   private subagentEffort: ReasoningEffortProfile | undefined
   private cloudAuth: OpenAgentsStoredAuth | undefined
@@ -304,6 +355,7 @@ export class ChatSession {
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
   private readonly todoStore: TodoStore
+  private readonly goalStore: GoalStore
   private permissionMode: AgentPermissionMode = "auto"
   private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
@@ -342,6 +394,9 @@ export class ChatSession {
     this.mode = mode
     this.decoderHarness = decoderHarness
     this.reasoningEffort = reasoningEffort
+    this.persistentMode = sessionOptions?.persistentMode === true
+    this.maxGoalContinuations =
+      sessionOptions?.maxGoalContinuations ?? DEFAULT_MAX_GOAL_CONTINUATIONS
     const normalizedSubagent = sessionOptions?.subagentModel?.trim()
     this.subagentModel =
       normalizedSubagent &&
@@ -358,6 +413,14 @@ export class ChatSession {
     this.maxToolRounds = sessionOptions?.maxToolRounds ?? MAX_TOOL_ROUNDS
     this.subagents = new SubagentRegistry()
     this.todoStore = new TodoStore()
+    this.goalStore = new GoalStore({
+      sessionId: this.workspaceSessionId,
+      homeDir: sessionOptions?.homeDir,
+      persist: this.depth === 0 && sessionOptions?.persistGoal !== false && transcript !== undefined
+    })
+    if (this.goalStore.getGoal()?.status === "active") {
+      this.persistentMode = true
+    }
     this.workspaceInstructions =
       this.depth === 0 && systemPrompt === undefined ? discoverWorkspaceInstructions(this.cwd) : []
     this.skills = this.depth === 0 ? discoverAllSkills(this.cwd) : []
@@ -370,6 +433,9 @@ export class ChatSession {
       }
       if (!tools.some((t) => t.name === "webfetch")) {
         extraBuiltins.push(createWebFetchTool())
+      }
+      if (!tools.some((t) => t.name === "get_goal")) {
+        extraBuiltins.push(...createGoalTools(this.goalStore, () => this.persistentMode))
       }
       if (this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
         extraBuiltins.push(createSkillTool(this.skills))
@@ -465,8 +531,19 @@ export class ChatSession {
       subagentEffort: this.subagentEffort,
       availableCloudSubagentModels: this.getAvailableCloudSubagentModels()
     })
+    const sections: Array<string> = [base]
     const instructionsBlock = formatWorkspaceInstructionsBlock(this.workspaceInstructions)
-    return instructionsBlock.length > 0 ? `${base}\n\n${instructionsBlock}` : base
+    if (instructionsBlock.length > 0) {
+      sections.push(instructionsBlock)
+    }
+    if (this.persistentMode) {
+      sections.push(buildPersistentModeInstructions())
+    }
+    const activeGoal = this.goalStore.getGoal()
+    if (activeGoal && activeGoal.status !== "complete") {
+      sections.push(buildActiveGoalSystemContext(activeGoal))
+    }
+    return sections.join("\n\n")
   }
 
   getWorkspaceInstructionFiles(): ReadonlyArray<DiscoveredInstructionFile> {
@@ -496,6 +573,110 @@ export class ChatSession {
 
   getTodoStore(): TodoStore {
     return this.todoStore
+  }
+
+  getGoalStore(): GoalStore {
+    return this.goalStore
+  }
+
+  isPersistentMode(): boolean {
+    return this.persistentMode
+  }
+
+  enablePersistentMode(): EnablePersistentResult {
+    if (this.persistentMode) {
+      return { enabled: true, changed: false }
+    }
+    this.effortBeforePersistent = this.reasoningEffort
+    this.persistentMode = true
+    this.persistentFollowUpTurns = 0
+    return { enabled: true, changed: true }
+  }
+
+  disablePersistentMode(): DisablePersistentResult {
+    if (!this.persistentMode) {
+      return { enabled: false }
+    }
+    this.persistentMode = false
+    this.persistentFollowUpTurns = 0
+    const restored = this.effortBeforePersistent
+    this.effortBeforePersistent = undefined
+    if (restored !== undefined) {
+      this.reasoningEffort = restored
+    }
+    return { enabled: false, restoredEffort: restored }
+  }
+
+  evaluatePostTurnContinuation(delta: {
+    readonly tokensDelta: number
+    readonly elapsedSeconds: number
+    readonly emptyResponse: boolean
+    readonly wasInterrupted: boolean
+  }): AutonomousContinuationStep {
+    const currentGoal = this.goalStore.getGoal()
+    if (currentGoal) {
+      if (delta.wasInterrupted) {
+        if (currentGoal.status === "active") {
+          this.goalStore.setStatus("paused")
+        }
+        return { kind: "stop", reason: "Goal paused by user interrupt." }
+      }
+      const accounted = this.goalStore.accountTurnUsage({
+        tokensDelta: delta.tokensDelta,
+        elapsedSeconds: delta.elapsedSeconds,
+        emptyResponse: delta.emptyResponse
+      })
+      const updated = accounted.goal
+      if (!updated) {
+        return { kind: "stop", reason: "Goal cleared." }
+      }
+      if (accounted.transitionedToBudgetLimited) {
+        return {
+          kind: "goal-budget-wrapup",
+          prompt: buildGoalBudgetLimitPrompt(updated),
+          goal: updated
+        }
+      }
+      if (accounted.transitionedToBlockedOnEmpty) {
+        return {
+          kind: "stop",
+          reason: "Goal marked stalled after consecutive empty responses."
+        }
+      }
+      if (updated.status !== "active") {
+        return {
+          kind: "stop",
+          reason: `Goal ${formatGoalStatusLabel(updated.status)}.`
+        }
+      }
+      if (updated.continuationTurns >= this.maxGoalContinuations) {
+        this.goalStore.setStatus("paused")
+        return {
+          kind: "stop",
+          reason: `Goal paused after reaching max continuation limit (${this.maxGoalContinuations}). Resume with /goal resume.`
+        }
+      }
+      return {
+        kind: "goal-continuation",
+        prompt: buildGoalContinuationPrompt(updated),
+        goal: updated
+      }
+    }
+
+    if (this.persistentMode && !delta.wasInterrupted && !delta.emptyResponse) {
+      const openTodos = this.todoStore
+        .list()
+        .filter((item) => item.status === "pending" || item.status === "in_progress")
+      if (openTodos.length > 0 && this.persistentFollowUpTurns < this.maxGoalContinuations) {
+        this.persistentFollowUpTurns += 1
+        return {
+          kind: "persistent-followup",
+          prompt: buildPersistentFollowUpPrompt(openTodos.map((item) => item.content))
+        }
+      }
+    }
+    this.persistentFollowUpTurns = 0
+    return { kind: "stop", reason: "Turn finished." }
   }
 
   getPermissionMode(): AgentPermissionMode {
@@ -623,12 +804,17 @@ export class ChatSession {
     this.totalOutputTokens = loaded.totalOutputTokens
     if (nextTranscript) {
       this.transcript = nextTranscript
+      this.goalStore.rebindSession(nextTranscript.sessionId, true)
+      if (this.goalStore.getGoal()?.status === "active") {
+        this.persistentMode = true
+      }
     }
   }
 
   forkToTranscript(nextTranscript: SessionTranscriptWriter | undefined): void {
     this.transcript = nextTranscript
     if (!nextTranscript) return
+    this.goalStore.rebindSession(nextTranscript.sessionId, false)
     let turnNum = 0
     for (const msg of this.history) {
       if (msg.role === "user") {
@@ -982,17 +1168,23 @@ export class ChatSession {
         const accountLine = this.cloudAuth
           ? `${this.cloudAuth.email || this.cloudAuth.label} (${this.cloudAuth.origin})`
           : "not logged in (/login)"
+        const activeGoal = this.goalStore.getGoal()
+        const goalLine = activeGoal
+          ? `${formatGoalStatusLabel(activeGoal.status)} — ${activeGoal.objective}`
+          : "none (/goal <objective>)"
         const lines = [
-          `Mode:     ${this.mode}`,
-          `Account:  ${accountLine}`,
-          `Provider: ${this.endpoint.provider} (${this.endpoint.protocol})`,
-          `Endpoint: ${this.endpoint.baseUrl}`,
-          `Model:    ${this.endpoint.model}`,
-          `Subagents:${this.subagentModel ? ` ${this.subagentModel}` : ` inherit (${this.endpoint.model})`}${this.subagentEffort ? ` · effort: ${this.subagentEffort}` : ""}`,
-          `Harness:  ${this.decoderHarness}`,
-          `Effort:   ${this.reasoningEffort}`,
-          `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
-          `Messages: ${this.history.length}`
+          `Mode:       ${this.mode}`,
+          `Persistent: ${this.persistentMode ? "on" : "off"} (/persistent)`,
+          `Goal:       ${goalLine}`,
+          `Account:    ${accountLine}`,
+          `Provider:   ${this.endpoint.provider} (${this.endpoint.protocol})`,
+          `Endpoint:   ${this.endpoint.baseUrl}`,
+          `Model:      ${this.endpoint.model}`,
+          `Subagents:  ${this.subagentModel ? `${this.subagentModel}` : `inherit (${this.endpoint.model})`}${this.subagentEffort ? ` · effort: ${this.subagentEffort}` : ""}`,
+          `Harness:    ${this.decoderHarness}`,
+          `Effort:     ${this.reasoningEffort}`,
+          `Catalog:    ${this.catalog.length} chat model(s) (/model)`,
+          `Messages:   ${this.history.length}`
         ]
         if (this.transcript) {
           lines.push(`Log:      ${this.transcript.filePath}`)
@@ -1147,6 +1339,138 @@ export class ChatSession {
             cloudLine,
             "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
           ].join("\n")
+        }
+      }
+
+      case "persistent": {
+        const arg = parsed.args.trim().toLowerCase()
+        if (arg === "status") {
+          return {
+            kind: "output",
+            text: `Persistent mode is ${this.persistentMode ? "ON" : "OFF"}. Toggle with /persistent.`
+          }
+        }
+        const shouldEnable =
+          arg === "on" || arg === "enable"
+            ? true
+            : arg === "off" || arg === "disable"
+              ? false
+              : !this.persistentMode
+        if (shouldEnable) {
+          this.enablePersistentMode()
+          return {
+            kind: "persistent-changed",
+            enabled: true,
+            text: "Persistent mode enabled — agent will proactively close open loops, verify results, and continue across turns. Run /persistent again to disable."
+          }
+        }
+        const res = this.disablePersistentMode()
+        const restoredSuffix =
+          res.restoredEffort !== undefined ? ` (restored effort: ${res.restoredEffort})` : ""
+        return {
+          kind: "persistent-changed",
+          enabled: false,
+          text: `Persistent mode disabled${restoredSuffix}.`
+        }
+      }
+
+      case "goal": {
+        const rawArgs = parsed.args.trim()
+        if (rawArgs.length === 0 || rawArgs.toLowerCase() === "status") {
+          const existing = this.goalStore.getGoal()
+          return {
+            kind: "output",
+            text: existing ? formatGoalSummary(existing) : `No active goal.\n${GOAL_USAGE}`
+          }
+        }
+        const lower = rawArgs.toLowerCase()
+        if (lower === "clear") {
+          const cleared = this.goalStore.clearGoal()
+          return {
+            kind: "output",
+            text: cleared ? "Cleared thread goal." : "No thread goal to clear."
+          }
+        }
+        if (lower === "pause") {
+          const existing = this.goalStore.getGoal()
+          if (!existing) {
+            return { kind: "output", text: "No active goal to pause." }
+          }
+          if (existing.status === "budget_limited") {
+            return {
+              kind: "output",
+              text: "Goal is already budget_limited (takes precedence over paused)."
+            }
+          }
+          this.goalStore.setStatus("paused")
+          return { kind: "output", text: `Paused goal: ${existing.objective}` }
+        }
+        if (lower === "resume") {
+          const existing = this.goalStore.getGoal()
+          if (!existing) {
+            return { kind: "output", text: "No goal to resume. Start one with /goal <objective>." }
+          }
+          this.enablePersistentMode()
+          const resumed = this.goalStore.setStatus("active") ?? existing
+          return {
+            kind: "goal-run",
+            prompt: buildGoalContinuationPrompt(resumed),
+            goal: resumed,
+            notice: `Resumed goal (${resumed.goalId}): ${resumed.objective}`
+          }
+        }
+        if (lower === "edit" || lower.startsWith("edit ")) {
+          const nextObjective = rawArgs.slice(4).trim()
+          if (nextObjective.length === 0) {
+            return { kind: "output", text: "Usage: /goal edit <new objective>" }
+          }
+          const updated = this.goalStore.editObjective(nextObjective)
+          if (!updated) {
+            return {
+              kind: "output",
+              text: "No goal exists to edit. Start one with /goal <objective>."
+            }
+          }
+          if (updated.status === "active") {
+            this.enablePersistentMode()
+            return {
+              kind: "goal-run",
+              prompt: buildGoalObjectiveUpdatedPrompt(updated),
+              goal: updated,
+              notice: `Updated goal objective: ${updated.objective}`
+            }
+          }
+          return { kind: "output", text: `Updated goal objective: ${updated.objective}` }
+        }
+
+        // Parse optional leading `--budget <tokens>` flag before objective text
+        let tokenBudget: number | undefined
+        let objectiveText = rawArgs
+        const budgetMatch = /^--budget\s+(\S+)\s+([\s\S]+)$/.exec(rawArgs)
+        if (budgetMatch) {
+          const parsedBudget = parseGoalBudget(budgetMatch[1])
+          if (parsedBudget === undefined) {
+            return {
+              kind: "output",
+              text: `Invalid goal token budget '${budgetMatch[1]}'. Example: /goal --budget 200k Fix failing tests`
+            }
+          }
+          tokenBudget = parsedBudget
+          objectiveText = (budgetMatch[2] ?? "").trim()
+        }
+
+        // Match Codex: `/goal` enables persistent mode, while only `/persistent` turns it off.
+        this.enablePersistentMode()
+        const created = this.goalStore.createGoal(objectiveText, tokenBudget)
+        const budgetSuffix =
+          created.tokenBudget !== undefined
+            ? ` · budget: ${created.tokenBudget.toLocaleString("en-US")} tok`
+            : ""
+        return {
+          kind: "goal-run",
+          prompt: `Pursue and verify the following thread goal until every requirement is proven complete, then call \`update_goal({ status: "complete" })\`:\n\n<goal_objective>\n${created.objective}\n</goal_objective>`,
+          goal: created,
+          notice: `Goal started (${created.goalId}${budgetSuffix}): ${created.objective}`
         }
       }
 

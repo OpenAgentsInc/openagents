@@ -1,5 +1,6 @@
 /**
- * Layer 8 — Headless streaming print mode (`psionic-code -p "..." [--json]`).
+ * Layer 8 — Headless streaming print mode (`psionic-code -p "..." [--json]`)
+ * with full autonomous `/goal` and `/persistent` continuation loops.
  *
  * Runs cleanly under both Node 24+ and Bun 1.4+ without importing `@opentui/core`.
  */
@@ -28,6 +29,11 @@ export interface HeadlessRunOptions {
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
+  readonly goal?: string | undefined
+  readonly goalBudget?: number | undefined
+  readonly maxContinuations?: number | undefined
+  readonly persistent?: boolean | undefined
+  readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
   readonly json?: boolean | undefined
   readonly writeStdout?: ((chunk: string) => void) | undefined
@@ -79,6 +85,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     ? decodedSubagentEffort.value
     : undefined
 
+  const persistentMode = options.persistent === true || options.goal !== undefined
   const session = new ChatSession(
     endpoint,
     options.systemPrompt,
@@ -86,12 +93,31 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     mode,
     cloudAuth,
     undefined,
-    process.cwd(),
+    options.cwd ?? process.cwd(),
     undefined,
-    { decoderHarness, reasoningEffort, subagentModel, subagentEffort }
+    {
+      decoderHarness,
+      reasoningEffort,
+      subagentModel,
+      subagentEffort,
+      persistentMode,
+      maxGoalContinuations: options.maxContinuations,
+      homeDir: options.homeDir,
+      persistGoal: false
+    }
   )
 
+  let initialPrompt = options.prompt
+  if (options.goal) {
+    const created = session.getGoalStore().createGoal(options.goal, options.goalBudget)
+    initialPrompt =
+      options.prompt.trim().length > 0 && options.prompt.trim() !== options.goal.trim()
+        ? `${options.prompt.trim()}\n\n<goal_objective>\n${created.objective}\n</goal_objective>`
+        : `Pursue and verify the following thread goal until every requirement is proven complete, then call \`update_goal({ status: "complete" })\`:\n\n<goal_objective>\n${created.objective}\n</goal_objective>`
+  }
+
   if (options.json) {
+    const activeGoal = session.getGoalStore().getGoal()
     writeStdout(
       `${JSON.stringify({
         type: "session",
@@ -99,6 +125,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         model: endpoint.model,
         subagentModel: session.getSubagentModel() ?? "inherit",
         subagentEffort: session.getSubagentEffort() ?? "inherit",
+        persistentMode: session.isPersistentMode(),
+        goal: activeGoal ?? null,
         baseUrl: endpoint.baseUrl,
         decoderHarness,
         reasoningEffort
@@ -106,36 +134,134 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     )
   }
 
+  let currentPrompt: string | undefined = initialPrompt
   let wroteText = false
 
-  const exit = await Effect.runPromise(
-    session.streamTurn(options.prompt, { fetchImpl: options.fetchImpl }).pipe(
-      Stream.runForEach((event: ChatTurnEvent) =>
-        Effect.sync(() => {
-          if (options.json) {
-            writeStdout(`${JSON.stringify(event)}\n`)
-            return
-          }
-          if (ChatTurnEvent.guards.Delta(event)) {
-            wroteText = true
-            writeStdout(event.text)
-          }
+  while (currentPrompt !== undefined) {
+    const turnStartedAt = Date.now()
+    const statsBefore = session.getStats()
+    let turnText = ""
+
+    const exit = await Effect.runPromise(
+      session.streamTurn(currentPrompt, { fetchImpl: options.fetchImpl }).pipe(
+        Stream.runForEach((event: ChatTurnEvent) =>
+          Effect.sync(() => {
+            if (ChatTurnEvent.guards.Delta(event)) {
+              turnText += event.text
+            } else if (ChatTurnEvent.guards.Done(event)) {
+              turnText = event.text
+            }
+            if (options.json) {
+              writeStdout(`${JSON.stringify(event)}\n`)
+              return
+            }
+            if (ChatTurnEvent.guards.Delta(event)) {
+              wroteText = true
+              writeStdout(event.text)
+            }
+          })
+        ),
+        Effect.match({
+          onSuccess: () => ({ ok: true as const }),
+          onFailure: (error) => ({ ok: false as const, error })
         })
-      ),
-      Effect.match({
-        onSuccess: () => ({ ok: true as const }),
-        onFailure: (error) => ({ ok: false as const, error })
-      })
+      )
     )
-  )
 
-  if (!exit.ok) {
-    writeStderr(`${exit.error.message}\n`)
-    return 1
+    if (!exit.ok) {
+      if (session.getGoalStore().getGoal()?.status === "active") {
+        session.getGoalStore().setStatus("blocked")
+      }
+      writeStderr(`${exit.error.message}\n`)
+      return 1
+    }
+
+    if (!options.json && wroteText) {
+      writeStdout("\n")
+      wroteText = false
+    }
+
+    const statsAfter = session.getStats()
+    const tokensDelta =
+      statsAfter.totalInputTokens +
+      statsAfter.totalOutputTokens -
+      (statsBefore.totalInputTokens + statsBefore.totalOutputTokens)
+    const elapsedSeconds = Math.max(0, Math.round((Date.now() - turnStartedAt) / 1000))
+
+    const nextStep = session.evaluatePostTurnContinuation({
+      tokensDelta,
+      elapsedSeconds,
+      emptyResponse: turnText.trim().length === 0,
+      wasInterrupted: false
+    })
+
+    if (nextStep.kind === "goal-continuation") {
+      if (options.json) {
+        writeStdout(
+          `${JSON.stringify({
+            type: "goal_continuation",
+            turn: nextStep.goal.continuationTurns,
+            goal: nextStep.goal
+          })}\n`
+        )
+      } else {
+        writeStderr(
+          `[goal continuation #${nextStep.goal.continuationTurns} · ${nextStep.goal.tokensUsed.toLocaleString("en-US")} tok]\n`
+        )
+      }
+      currentPrompt = nextStep.prompt
+      continue
+    }
+
+    if (nextStep.kind === "goal-budget-wrapup") {
+      if (options.json) {
+        writeStdout(`${JSON.stringify({ type: "goal_budget_limited", goal: nextStep.goal })}\n`)
+      } else {
+        writeStderr(`[goal budget_limited — running wrap-up summary]\n`)
+      }
+      // Run one final wrap-up turn and exit cleanly.
+      await Effect.runPromise(
+        session.streamTurn(nextStep.prompt, { fetchImpl: options.fetchImpl }).pipe(
+          Stream.runForEach((event: ChatTurnEvent) =>
+            Effect.sync(() => {
+              if (options.json) {
+                writeStdout(`${JSON.stringify(event)}\n`)
+                return
+              }
+              if (ChatTurnEvent.guards.Delta(event)) {
+                writeStdout(event.text)
+              }
+            })
+          ),
+          Effect.ignore
+        )
+      )
+      if (!options.json) writeStdout("\n")
+      currentPrompt = undefined
+      continue
+    }
+
+    if (nextStep.kind === "persistent-followup") {
+      if (options.json) {
+        writeStdout(`${JSON.stringify({ type: "persistent_followup" })}\n`)
+      } else {
+        writeStderr(`[persistent mode follow-up]\n`)
+      }
+      currentPrompt = nextStep.prompt
+      continue
+    }
+
+    if (options.json && session.getGoalStore().getGoal()) {
+      writeStdout(
+        `${JSON.stringify({
+          type: "goal_finished",
+          reason: nextStep.reason,
+          goal: session.getGoalStore().getGoal()
+        })}\n`
+      )
+    }
+    currentPrompt = undefined
   }
 
-  if (!options.json && wroteText) {
-    writeStdout("\n")
-  }
   return 0
 }

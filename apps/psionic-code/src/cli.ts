@@ -6,6 +6,7 @@
  * modules so startup latency stays near zero.
  */
 import { pathToFileURL } from "node:url"
+import { parseGoalBudget } from "./chat/goalMode.ts"
 import type {
   DecoderHarnessProfile,
   PreferenceThemeName,
@@ -34,6 +35,10 @@ export interface ParsedCliArgs {
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly resume?: string | undefined
   readonly themeName?: PreferenceThemeName | undefined
+  readonly goal?: string | undefined
+  readonly goalBudget?: number | undefined
+  readonly maxContinuations?: number | undefined
+  readonly persistent?: boolean | undefined
   readonly email?: string | undefined
   readonly oauthProvider?: string | undefined
   readonly apiKey?: string | undefined
@@ -69,6 +74,10 @@ export function formatHelp(): string {
     "  --effort LEVEL          Reasoning level (cloud & local): off, low, medium, high, xhigh, auto",
     "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh, auto, inherit",
     "  --theme NAME            Color theme: dark (default), light, or none",
+    "  --goal OBJECTIVE        Start an autonomous multi-turn thread goal (Codex /goal parity)",
+    "  --goal-budget TOKENS    Optional token budget for --goal (e.g. 200k, 1m)",
+    "  --max-continuations N   Max automatic continuation turns for --goal / --persistent (default: 16)",
+    "  --persistent            Start session in persistent mode (Codex /persistent parity)",
     "  --system TEXT           Override system prompt",
     "",
     "Output Options:",
@@ -104,6 +113,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let subagentEffort: ReasoningEffortProfile | "inherit" | undefined
   let resume: string | undefined
   let themeName: PreferenceThemeName | undefined
+  let goal: string | undefined
+  let goalBudget: number | undefined
+  let maxContinuations: number | undefined
+  let persistent: boolean | undefined
   let email: string | undefined
   let oauthProvider: string | undefined
   let apiKey: string | undefined
@@ -180,6 +193,65 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
     if (arg === "--json") {
       json = true
+      continue
+    }
+    if (arg === "--headless") {
+      printRequested = true
+      continue
+    }
+    if (arg === "--persistent") {
+      persistent = true
+      continue
+    }
+    if (arg === "--goal") {
+      const next = args[i + 1]
+      if (!next || next.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing objective for --goal"
+        }
+      }
+      goal = next.trim()
+      persistent = true
+      i += 1
+      continue
+    }
+    if (arg === "--goal-budget") {
+      const next = args[i + 1]
+      const parsedBudget = parseGoalBudget(next)
+      if (parsedBudget === undefined) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --goal-budget value '${next ?? ""}'. Expected e.g. 200k or 1m.`
+        }
+      }
+      goalBudget = parsedBudget
+      i += 1
+      continue
+    }
+    if (arg === "--max-continuations") {
+      const next = args[i + 1]
+      const n = next ? Number.parseInt(next, 10) : Number.NaN
+      if (!Number.isFinite(n) || n < 1 || n > 200) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Invalid --max-continuations value. Expected integer 1..200."
+        }
+      }
+      maxContinuations = n
+      i += 1
       continue
     }
     if (arg === "--no-browser") {
@@ -419,8 +491,9 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
   }
 
-  if (printRequested) {
-    if (!prompt || prompt.trim().length === 0) {
+  if (printRequested || (json && goal !== undefined)) {
+    const effectivePrompt = prompt && prompt.trim().length > 0 ? prompt : goal
+    if (!effectivePrompt || effectivePrompt.trim().length === 0) {
       return {
         mode: "error",
         executionMode,
@@ -434,7 +507,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       mode: "print",
       executionMode,
       explicitMode,
-      prompt,
+      prompt: effectivePrompt,
       model,
       subagentModel,
       baseUrl,
@@ -442,6 +515,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       decoderHarness,
       reasoningEffort,
       subagentEffort,
+      goal,
+      goalBudget,
+      maxContinuations,
+      persistent,
       noBrowser,
       json
     }
@@ -461,6 +538,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     subagentEffort,
     resume,
     themeName,
+    goal,
+    goalBudget,
+    maxContinuations,
+    persistent,
     noBrowser,
     json
   }
@@ -534,6 +615,10 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       decoderHarness: parsed.decoderHarness,
       reasoningEffort: parsed.reasoningEffort,
       subagentEffort: parsed.subagentEffort,
+      goal: parsed.goal,
+      goalBudget: parsed.goalBudget,
+      maxContinuations: parsed.maxContinuations,
+      persistent: parsed.persistent,
       json: parsed.json
     })
   }
@@ -558,7 +643,11 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     reasoningEffort: parsed.reasoningEffort,
     subagentEffort: parsed.subagentEffort,
     resume: parsed.resume,
-    themeName: parsed.themeName
+    themeName: parsed.themeName,
+    goal: parsed.goal,
+    goalBudget: parsed.goalBudget,
+    maxContinuations: parsed.maxContinuations,
+    persistent: parsed.persistent
   })
   return 0
 }
