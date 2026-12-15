@@ -94,6 +94,32 @@ export function isClosedCodeFence(raw: string): boolean {
   return true
 }
 
+/**
+ * While a fenced code block is still streaming (closing fence not yet complete),
+ * hide a trailing partial closing fence line (e.g. `\n\`` or `\n\`\``) so stray
+ * backticks never flash inside the code card right before the closing fence completes.
+ */
+export function stripTrailingPartialCodeFence(codeText: string, raw?: string): string {
+  if (!raw || isClosedCodeFence(raw)) return codeText
+  const openMatch = /^ {0,3}(`{3,}|~{3,})/.exec(raw)
+  const fence = openMatch?.[1]
+  if (!fence) return codeText
+  const fenceChar = fence[0]
+  if (!fenceChar) return codeText
+  const fenceLen = fence.length
+
+  const lastNewline = codeText.lastIndexOf("\n")
+  const lastLine = lastNewline === -1 ? codeText : codeText.slice(lastNewline + 1)
+  const trimmedLeading = lastLine.replace(/^ {0,3}/, "")
+  if (trimmedLeading.length === 0 || trimmedLeading.length >= fenceLen) {
+    return codeText
+  }
+  for (let i = 0; i < trimmedLeading.length; i += 1) {
+    if (trimmedLeading[i] !== fenceChar) return codeText
+  }
+  return lastNewline === -1 ? "" : codeText.slice(0, lastNewline)
+}
+
 export function createPsionicTableOptions(theme: PsionicThemeTokens): MarkdownTableOptions {
   return {
     style: "grid",
@@ -136,14 +162,149 @@ function buildHeadingStyledText(
   return new StyledText(chunks)
 }
 
-export function createPsionicMarkdownNodeRenderer(
+interface MarkdownCodeBlockToken {
+  readonly type: "code"
+  readonly raw?: string | undefined
+  readonly text?: string | undefined
+  readonly lang?: string | undefined
+}
+
+interface MarkdownCodeBlockHooks {
+  createCodeRenderable: (
+    token: MarkdownCodeBlockToken,
+    id: string,
+    marginBottom?: number
+  ) => Renderable
+  applyCodeBlockRenderable: (
+    renderable: Renderable,
+    token: MarkdownCodeBlockToken,
+    marginBottom: number
+  ) => void
+}
+
+function resolveCodeCardFiletype(
+  token: MarkdownCodeBlockToken,
+  streaming: boolean
+): string | undefined {
+  const rawLang = typeof token.lang === "string" ? token.lang : undefined
+  if (!rawLang) return undefined
+  // While streaming, wait until the opening fence line terminates with `\n` before
+  // applying the language title/filetype so partial tokens like `ty` / `typ` don't
+  // flash in the box header or trigger bogus tree-sitter parser lookups.
+  if (streaming && typeof token.raw === "string" && !token.raw.includes("\n")) {
+    return undefined
+  }
+  return normalizeCodeLanguage(rawLang)
+}
+
+function buildCodeCardRenderable(
   renderer: CliRenderer,
   syntaxStyle: SyntaxStyle,
+  theme: PsionicThemeTokens,
+  token: MarkdownCodeBlockToken,
+  id: string,
+  marginBottom: number,
+  streaming: boolean
+): BoxRenderable {
+  const rawCode = typeof token.text === "string" ? token.text : ""
+  const displayCode = streaming
+    ? stripTrailingPartialCodeFence(rawCode, token.raw)
+    : rawCode
+  const filetype = resolveCodeCardFiletype(token, streaming)
+
+  const cardOptions: BoxOptions = {
+    id,
+    width: "100%",
+    flexDirection: "column",
+    marginTop: 0,
+    marginBottom,
+    backgroundColor: theme.surface.ground,
+    border: true,
+    borderStyle: "rounded",
+    borderColor: theme.border.subtle,
+    titleColor: theme.text.muted,
+    titleAlignment: "left",
+    paddingLeft: 1,
+    paddingRight: 1
+  }
+  if (filetype) {
+    cardOptions.title = ` ${filetype} `
+  }
+  const card = new BoxRenderable(renderer, cardOptions)
+
+  const codeOptions: CodeOptions = {
+    id: `${id}-code`,
+    content: displayCode,
+    syntaxStyle,
+    fg: theme.syntax.code,
+    bg: theme.surface.ground,
+    conceal: false,
+    drawUnstyledText: true,
+    streaming,
+    wrapMode: "word",
+    width: "100%"
+  }
+  if (filetype) {
+    codeOptions.filetype = filetype
+  }
+  card.add(new CodeRenderable(renderer, codeOptions))
+  return card
+}
+
+function updateCodeCardRenderable(
+  renderable: Renderable,
+  syntaxStyle: SyntaxStyle,
+  theme: PsionicThemeTokens,
+  token: MarkdownCodeBlockToken,
+  marginBottom: number,
+  streaming: boolean
+): void {
+  if (!(renderable instanceof BoxRenderable)) {
+    return
+  }
+  const rawCode = typeof token.text === "string" ? token.text : ""
+  const displayCode = streaming
+    ? stripTrailingPartialCodeFence(rawCode, token.raw)
+    : rawCode
+  const filetype = resolveCodeCardFiletype(token, streaming)
+  const nextTitle = filetype ? ` ${filetype} ` : undefined
+  if (renderable.title !== nextTitle) {
+    renderable.title = nextTitle
+  }
+  if (renderable.marginBottom !== marginBottom) {
+    renderable.marginBottom = marginBottom
+  }
+
+  const child = renderable.getChildren()[0]
+  if (!(child instanceof CodeRenderable)) {
+    return
+  }
+  child.syntaxStyle = syntaxStyle
+  if (child.filetype !== filetype) {
+    child.filetype = filetype
+  }
+  child.fg = theme.syntax.code
+  child.bg = theme.surface.ground
+  child.conceal = false
+  child.drawUnstyledText = true
+  child.streaming = streaming
+  if (child.content !== displayCode) {
+    child.content = displayCode
+  }
+}
+
+export function createPsionicMarkdownNodeRenderer(
+  renderer: CliRenderer,
+  _syntaxStyle: SyntaxStyle,
   theme: PsionicThemeTokens
 ): NonNullable<MarkdownOptions["renderNode"]> {
   // Used with `internalBlockMode: "top-level"` so OpenTUI freezes each completed
   // top-level block (zero re-highlight flash on headings/paragraphs while streaming)
   // AND computes exact 1-line `marginTop` / `0` `marginBottom` between every block.
+  // Fenced `code` blocks intentionally return `undefined` here so `MarkdownRenderable`
+  // routes them through our `canUpdateInPlace: true` boxed-card hooks installed in
+  // `createPsionicMarkdownRenderable` — rendering the rounded card immediately on the
+  // opening fence and updating its inner `CodeRenderable` in-place with zero flicker.
   return (token): Renderable | undefined => {
     if (token.type === "hr") {
       return new BoxRenderable(renderer, {
@@ -169,55 +330,7 @@ export function createPsionicMarkdownNodeRenderer(
       })
     }
 
-    if (token.type !== "code") {
-      return undefined
-    }
-
-    // While a fenced code block is still streaming (closing fence not yet received),
-    // delegate to MarkdownRenderable's native `canUpdateInPlace: true` CodeRenderable so
-    // it updates incrementally in-place with zero destroy/remount flicker. Once closed,
-    // wrap it once in our rounded Darklit v2 code card on pure `#000000` ground.
-    if (typeof token.raw === "string" && !isClosedCodeFence(token.raw)) {
-      return undefined
-    }
-
-    const rawCode = "text" in token && typeof token.text === "string" ? token.text : ""
-    const rawLang = "lang" in token && typeof token.lang === "string" ? token.lang : undefined
-    const filetype = normalizeCodeLanguage(rawLang)
-
-    const cardOptions: BoxOptions = {
-      width: "100%",
-      flexDirection: "column",
-      marginTop: 0,
-      backgroundColor: theme.surface.ground,
-      border: true,
-      borderStyle: "rounded",
-      borderColor: theme.border.subtle,
-      titleColor: theme.text.muted,
-      titleAlignment: "left",
-      paddingLeft: 1,
-      paddingRight: 1
-    }
-    if (filetype) {
-      cardOptions.title = ` ${filetype} `
-    }
-    const card = new BoxRenderable(renderer, cardOptions)
-
-    const codeOptions: CodeOptions = {
-      content: rawCode,
-      syntaxStyle,
-      fg: theme.syntax.code,
-      bg: theme.surface.ground,
-      conceal: false,
-      drawUnstyledText: true,
-      wrapMode: "word",
-      width: "100%"
-    }
-    if (filetype) {
-      codeOptions.filetype = filetype
-    }
-    card.add(new CodeRenderable(renderer, codeOptions))
-    return card
+    return undefined
   }
 }
 
@@ -232,8 +345,9 @@ export function createPsionicMarkdownRenderable(
     readonly fg?: string | undefined
   } = {}
 ): MarkdownRenderable {
+  const initialContent = options.content ?? ""
   const mdOptions: MarkdownOptions = {
-    content: options.content ?? "",
+    content: "",
     syntaxStyle,
     fg: options.fg ?? theme.text.primary,
     conceal: true,
@@ -247,7 +361,31 @@ export function createPsionicMarkdownRenderable(
   if (options.id !== undefined) {
     mdOptions.id = options.id
   }
-  return new MarkdownRenderable(renderer, mdOptions)
+  const md = new MarkdownRenderable(renderer, mdOptions)
+  const hooks = md as unknown as MarkdownCodeBlockHooks
+  hooks.createCodeRenderable = (token, id, marginBottom = 0) =>
+    buildCodeCardRenderable(
+      renderer,
+      md.syntaxStyle ?? syntaxStyle,
+      theme,
+      token,
+      id,
+      marginBottom,
+      md.streaming
+    )
+  hooks.applyCodeBlockRenderable = (renderable, token, marginBottom) =>
+    updateCodeCardRenderable(
+      renderable,
+      md.syntaxStyle ?? syntaxStyle,
+      theme,
+      token,
+      marginBottom,
+      md.streaming
+    )
+  if (initialContent.length > 0) {
+    md.content = initialContent
+  }
+  return md
 }
 
 export function createPsionicThinkingMarkdownRenderable(

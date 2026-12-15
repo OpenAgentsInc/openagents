@@ -12,7 +12,8 @@ import {
   estimateThinkingBodyLines,
   formatThinkingHeaderLabel,
   isClosedCodeFence,
-  normalizeCodeLanguage
+  normalizeCodeLanguage,
+  stripTrailingPartialCodeFence
 } from "../src/index.ts"
 
 describe("Psionic Code Markdown helpers", () => {
@@ -87,6 +88,30 @@ describe("Psionic Code Markdown helpers", () => {
     expect(formatThinkingHeaderLabel({ finalized: true, open: false })).toBe(
       `∴ Thought ${THINKING_CHEVRON_CLOSED}`
     )
+  })
+
+  it("strips partial trailing closing fences while streaming without touching real code lines", () => {
+    expect(
+      stripTrailingPartialCodeFence("agent(\n  a: 1\n)\n`", "```ts\nagent(\n  a: 1\n)\n`")
+    ).toBe("agent(\n  a: 1\n)")
+    expect(
+      stripTrailingPartialCodeFence("agent(\n  a: 1\n)\n``", "```ts\nagent(\n  a: 1\n)\n``")
+    ).toBe("agent(\n  a: 1\n)")
+    expect(
+      stripTrailingPartialCodeFence("agent(\n  a: 1\n)\n  ``", "```ts\nagent(\n  a: 1\n)\n  ``")
+    ).toBe("agent(\n  a: 1\n)")
+    // Closed fence preserves text untouched.
+    expect(
+      stripTrailingPartialCodeFence("agent(\n  a: 1\n)", "```ts\nagent(\n  a: 1\n)\n```")
+    ).toBe("agent(\n  a: 1\n)")
+    // Inline backticks inside real code lines are never stripped.
+    expect(
+      stripTrailingPartialCodeFence("const s = `hi`", "```ts\nconst s = `hi`")
+    ).toBe("const s = `hi`")
+    // Matching tilde fences also strip partial closing tildes.
+    expect(
+      stripTrailingPartialCodeFence("echo hi\n~~", "~~~sh\necho hi\n~~")
+    ).toBe("echo hi")
   })
 
   it("renders headings synchronously without codeBlockOnly so top-level mode avoids streaming flash", () => {
