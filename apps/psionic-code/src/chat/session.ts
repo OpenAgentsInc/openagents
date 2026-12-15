@@ -33,8 +33,12 @@ import {
   type WorkspaceTool
 } from "../tools/workspaceTools.ts"
 import { parseExportArgs, type ExportFormat } from "./atif.ts"
-import type { CompactionResult } from "./compaction.ts"
-import { estimateHistoryTokens } from "./compaction.ts"
+import {
+  compactConversationWithDecision,
+  estimateHistoryTokens,
+  type CompactionResult,
+  type DecisionCompactionResult
+} from "./compaction.ts"
 import {
   DECISION_USAGE,
   DEFAULT_DECISION_GATE_SETTINGS,
@@ -53,6 +57,7 @@ import {
   type ComponentTraceSpan,
   type PolicyManifest
 } from "../systemone/manifest.ts"
+import { routeTaskExecution, type TaskRouteDecision } from "../systemone/router.ts"
 import {
   buildHeadlessSystemPrompt,
   discoverSubdirectoryGotchas,
@@ -434,6 +439,7 @@ export class ChatSession {
   private decisionSettings: DecisionGateSettings
   private lastDecisionEndpoint: DecisionEndpoint | undefined
   private lastTurnBriefing: TurnBriefingResult | undefined
+  private lastTaskRoute: TaskRouteDecision | undefined
   private toolSurfaceMode: ToolSurfaceMode = "lean"
   private readonly headlessMode: boolean
   private pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile> = []
@@ -564,6 +570,15 @@ export class ChatSession {
         getBaseTools: () => this.baseTools,
         getCwd: () => this.cwd,
         getDepth: () => this.depth,
+        getEvidenceBriefing: () => {
+          const parts: Array<string> = []
+          if (this.lastTurnBriefing && this.lastTurnBriefing.briefingBlock.length > 0) {
+            parts.push(this.lastTurnBriefing.briefingBlock)
+          }
+          const gotchas = formatCompactionImmuneGotchasBlock(this.pinnedGotchas)
+          if (gotchas.length > 0) parts.push(gotchas)
+          return parts.length > 0 ? parts.join("\n\n") : undefined
+        },
         registry: this.subagents,
         createChildSession: (input) =>
           new ChatSession(
@@ -769,6 +784,35 @@ export class ChatSession {
 
   getLastTurnBriefing(): TurnBriefingResult | undefined {
     return this.lastTurnBriefing
+  }
+
+  getLastTaskRoute(): TaskRouteDecision | undefined {
+    return this.lastTaskRoute
+  }
+
+  compactHistoryWithDecision(
+    focus?: string,
+    options: {
+      readonly signal?: AbortSignal | undefined
+      readonly fetchImpl?: typeof fetch | undefined
+    } = {}
+  ): Effect.Effect<DecisionCompactionResult> {
+    const self = this
+    return Effect.gen(function* () {
+      const decisionEp = yield* resolveActiveDecisionEndpoint(self.decisionSettings, {
+        cloudOrigin: self.cloudAuth?.origin,
+        cloudApiKey: self.cloudAuth?.accessToken
+      })
+      const result = yield* compactConversationWithDecision(self.endpoint, decisionEp, self.history, {
+        focus,
+        decisionSettings: self.decisionSettings,
+        store: self.decisionStore,
+        signal: options.signal,
+        fetchImpl: options.fetchImpl
+      })
+      self.applyCompaction(result)
+      return result
+    })
   }
 
   isPersistentMode(): boolean {
@@ -2198,6 +2242,8 @@ export class ChatSession {
     let lastRoundMutated = false
     let lastRoundBashFailed = false
     let limitNoticeSent = false
+    let activeTurnEndpoint = this.endpoint
+    let routedEffortOverride: ReasoningEffortProfile | undefined
 
     const runRound = (
       round: number,
@@ -2225,10 +2271,13 @@ export class ChatSession {
       )
       // Round-aware IR6 in-place effort for local PQ4A/Qwen4; for cloud models (Neon, Carbon,
       // etc.), honor explicit effort levels verbatim and leave `auto` to the cloud gateway default.
-      const isLocalQwen4 = isLocalPsionicQwen4Endpoint(this.endpoint)
+      const isLocalQwen4 = isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
       const effectiveEffort: ReasoningEffortProfile | undefined = isLocalQwen4
         ? resolveRoundReasoningEffort({
-            baseEffort: this.reasoningEffort,
+            baseEffort:
+              this.reasoningEffort === "auto" && routedEffortOverride !== undefined
+                ? routedEffortOverride
+                : this.reasoningEffort,
             round,
             synthesisMode,
             consecutiveToolErrors,
@@ -2237,12 +2286,12 @@ export class ChatSession {
             lastRoundBashFailed
           })
         : this.reasoningEffort === "auto"
-          ? undefined
+          ? routedEffortOverride
           : this.reasoningEffort
       const workspaceSnippets = isLocalQwen4
         ? this.workspaceContext.getSnippets(this.workspaceSessionId)
         : undefined
-      const modelStream = streamChatTurn(this.endpoint, turnMessages, {
+      const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: wireTools,
         toolChoice,
         decoderHarness: this.decoderHarness,
@@ -2839,9 +2888,7 @@ export class ChatSession {
       this.depth === 0 &&
       this.decisionSettings.enabled &&
       (turnNumber === 1 || this.history.length === 0)
-    const shouldPrepareSystemOne =
-      this.depth === 0 &&
-      (shouldBriefTurn || dynamicToolCandidates.length > 0)
+    const shouldPrepareSystemOne = this.depth === 0
     const sessionSelf = this
 
     const turnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = shouldPrepareSystemOne
@@ -2859,6 +2906,45 @@ export class ChatSession {
 
             const preEvents: Array<ChatTurnEvent> = []
             let touchedPaths: ReadonlyArray<string> = [...expanded.attachedPaths]
+
+            // Security-aware per-task profiler & effective-cost router (SO-05)
+            // Always runs fail-closed secret/PII detection even when Decision-8B is offline!
+            const route = yield* routeTaskExecution(
+              endpoint,
+              {
+                userPrompt,
+                attachedContext:
+                  expanded.attachedPaths.length > 0 ? expanded.promptForModel : undefined,
+                mode: sessionSelf.mode,
+                currentEndpoint: sessionSelf.endpoint,
+                catalog: sessionSelf.catalog
+              },
+              sessionSelf.decisionSettings,
+              sessionSelf.decisionStore
+            )
+            sessionSelf.lastTaskRoute = route
+            if (route.blockedCloudEgress) {
+              return Stream.fail(
+                new ChatProviderError({
+                  message: route.reason,
+                  provider: "systemone-security-wall"
+                })
+              )
+            }
+            activeTurnEndpoint = route.selectedEndpoint
+            if (sessionSelf.reasoningEffort === "auto" && !route.profile.fallback) {
+              routedEffortOverride = route.recommendedEffort
+            }
+            if (route.localOnlyWall && route.selectedEndpoint.baseUrl !== sessionSelf.endpoint.baseUrl) {
+              preEvents.push(
+                ChatTurnEvent.cases.SystemOneNotice.make({
+                  component: "task_route",
+                  summary: route.reason,
+                  latencyMs: route.profile.latencyMs,
+                  fallback: route.profile.fallback
+                })
+              )
+            }
 
             if (shouldBriefTurn) {
               const briefing = yield* buildTurnBriefing(

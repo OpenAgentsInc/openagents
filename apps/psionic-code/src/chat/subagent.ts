@@ -271,6 +271,7 @@ export interface SubagentToolDeps {
   readonly getBaseTools: () => ReadonlyArray<WorkspaceTool>
   readonly getCwd: () => string
   readonly getDepth: () => number
+  readonly getEvidenceBriefing?: (() => string | undefined) | undefined
   readonly registry?: SubagentRegistry | undefined
   readonly createChildSession: (input: SubagentSessionFactoryInput) => SubagentSessionLike
 }
@@ -301,6 +302,7 @@ export function buildSubagentSystemPrompt(options: {
   readonly mode: ExecutionMode
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly tools: ReadonlyArray<WorkspaceTool>
+  readonly evidenceBriefing?: string | undefined
 }): string {
   const roleDirective = Match.value(options.subagentType).pipe(
     Match.when(
@@ -322,7 +324,7 @@ export function buildSubagentSystemPrompt(options: {
   )
 
   const toolNames = options.tools.map((t) => t.name).join(", ")
-  return [
+  const lines = [
     roleDirective,
     `Available tools: ${toolNames.length > 0 ? toolNames : "(none)"}.`,
     "You cannot spawn further subagents. Complete your assigned brief directly and return a clear, self-contained final report for the parent agent.",
@@ -332,7 +334,13 @@ export function buildSubagentSystemPrompt(options: {
     `Active model: ${options.endpoint.model}`,
     `Provider: ${options.endpoint.provider} (mode: ${options.mode})`,
     `Reasoning effort: ${options.reasoningEffort ?? DEFAULT_REASONING_EFFORT}`
-  ].join("\n")
+  ]
+  if (options.evidenceBriefing && options.evidenceBriefing.trim().length > 0) {
+    lines.push(
+      `<parent_evidence_briefing>\n${options.evidenceBriefing.trim().slice(0, 1_800)}\n</parent_evidence_briefing>`
+    )
+  }
+  return lines.join("\n")
 }
 
 export function resolveSubagentReasoningEffort(
@@ -806,7 +814,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         endpoint: resolvedEndpoint.endpoint,
         mode,
         reasoningEffort: effectiveEffort,
-        tools: childTools
+        tools: childTools,
+        evidenceBriefing: deps.getEvidenceBriefing?.()
       })
 
       const childSession = deps.createChildSession({
