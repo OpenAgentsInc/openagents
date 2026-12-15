@@ -257,7 +257,7 @@ describe("catalog", () => {
       QWEN4_35B_A3B_IQ2XS.shards?.reduce((sum, s) => sum + s.expectedBytes, 0),
     ).toBe(QWEN4_35B_A3B_IQ2XS.expectedBytes);
     expect(QWEN4_35B_A3B_IQ2XS.shards?.[0]?.sha256).toBe(
-      "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+      "790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155",
     );
     expect(QWEN4_35B_A3B_IQ2XS.shards?.[1]?.sha256).toBe(
       "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",

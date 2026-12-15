@@ -471,20 +471,14 @@ export const QWEN4_35B_A3B_IQ2XS_SHARDS: readonly PsionicModelShard[] = [
   {
     fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
     downloadURL:
-      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
+      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
     expectedBytes: 12_954_108_000,
-    sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
-    swarm: {
-      piecesRoot: "4ed7fffbcfad2109049cc95793d623f4616a538e3900d0d7421fc8d84ab7f3ac",
-      infohashV2: "a70bc8803d3c66faea0e7fded0aa36fb9efcfa61523eeecc06fb1ff6c026560a",
-      repoInfohashV1: "235f158a6f230d3447e7b7563e952997c712fccb",
-      pathInRepoTorrent: "UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
-    },
+    sha256: "790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155",
   },
   {
     fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
     downloadURL:
-      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/main/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
+      "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/3260a77d6f04ad2a5b227b1915b6a1d148140fad/UD-IQ2_XS/Qwen4-35B-A3B-UD-IQ2_XS-00002-of-00002.gguf",
     expectedBytes: 11_520_258_240,
     sha256: "419b93856e79a6f2338160d98d3b6b75042c57786af92c3010405b7b808dc4b4",
     swarm: {
@@ -505,7 +499,7 @@ export const QWEN4_35B_A3B_IQ2XS: PsionicModelVariant = {
   fileName: "Qwen4-35B-A3B-UD-IQ2_XS-00001-of-00002.gguf",
   downloadURL: QWEN4_35B_A3B_IQ2XS_SHARDS[0]!.downloadURL,
   expectedBytes: 12_954_108_000 + 11_520_258_240,
-  sha256: "cce1a248ac223b741c02c8acb73d50686ce45b9fd2f6ee803a97900217272569",
+  sha256: "790e2aa968be66f52fd0a0c0d34d41f7f4c1695e63bdb6e72212027076a2b155",
   diskHeadroomBytes: DEFAULT_DISK_HEADROOM_BYTES,
   minRamGB: 24,
   minVramGB: 16,
