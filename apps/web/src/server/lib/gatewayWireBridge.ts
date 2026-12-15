@@ -171,6 +171,17 @@ export const buildTranslatedChatRequest = (input: {
   forwardHeaders.set("content-type", "application/json")
   forwardHeaders.set("x-oa-wire-dialect", input.dialect)
 
+  // Map Claude Code session IDs to sticky KV prompt-cache sessions when caller didn't set one explicitly
+  if (
+    input.dialect === "anthropic_messages" &&
+    !forwardHeaders.has("x-oa-prompt-cache-session")
+  ) {
+    const claudeSessionId = forwardHeaders.get("x-claude-code-session-id")?.trim()
+    if (claudeSessionId && claudeSessionId.length > 0) {
+      forwardHeaders.set("x-oa-prompt-cache-session", claudeSessionId)
+    }
+  }
+
   const reqUrl = new URL(input.originalReq.url, "https://openagents.com")
   reqUrl.pathname = "/api/v1/chat/completions"
 
@@ -219,11 +230,78 @@ export const translateLiveChatHttpResponse = (input: {
       makeGatewayRequestId()
     passthroughHeaders["x-request-id"] = requestId
 
-    // Pass error responses straight through without synthetic wrapping
+    // Format error responses in the caller's wire dialect
     if (webRes.status >= 400) {
       const errText = yield* Effect.tryPromise(() => webRes.text()).pipe(
         Effect.orElseSucceed(() => JSON.stringify({ error: "Upstream inference error." }))
       )
+      if (input.dialect === "anthropic_messages") {
+        let parsedErr: Record<string, unknown> | null = null
+        try {
+          const raw = JSON.parse(errText)
+          if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+            parsedErr = raw as Record<string, unknown>
+          }
+        } catch {
+          parsedErr = null
+        }
+        if (parsedErr?.["type"] === "error" && typeof parsedErr["error"] === "object") {
+          return HttpServerResponse.text(errText, {
+            status: webRes.status,
+            contentType: "application/json; charset=utf-8",
+            headers: passthroughHeaders
+          })
+        }
+        const errObj =
+          typeof parsedErr?.["error"] === "object" && parsedErr["error"] !== null
+            ? (parsedErr["error"] as Record<string, unknown>)
+            : null
+        const message =
+          typeof errObj?.["message"] === "string"
+            ? errObj["message"]
+            : typeof parsedErr?.["error"] === "string"
+              ? parsedErr["error"]
+              : typeof parsedErr?.["message"] === "string"
+                ? parsedErr["message"]
+                : errText || "Upstream inference error."
+        const errorType =
+          webRes.status === 400
+            ? "invalid_request_error"
+            : webRes.status === 401
+              ? "authentication_error"
+              : webRes.status === 403
+                ? "permission_error"
+                : webRes.status === 404
+                  ? "not_found_error"
+                  : webRes.status === 413
+                    ? "request_too_large"
+                    : webRes.status === 429
+                      ? "rate_limit_error"
+                      : webRes.status === 503 || webRes.status === 529
+                        ? "overloaded_error"
+                        : "api_error"
+        const code =
+          typeof parsedErr?.["code"] === "string"
+            ? parsedErr["code"]
+            : typeof errObj?.["code"] === "string"
+              ? errObj["code"]
+              : undefined
+        return yield* HttpServerResponse.json(
+          {
+            type: "error",
+            error: {
+              type: errorType,
+              message
+            },
+            request_id: requestId,
+            ...(code ? { code } : {})
+          },
+          {
+            status: webRes.status,
+            headers: passthroughHeaders
+          }
+        ).pipe(Effect.orDie)
+      }
       return HttpServerResponse.text(errText, {
         status: webRes.status,
         contentType: webRes.headers.get("content-type") ?? "application/json; charset=utf-8",

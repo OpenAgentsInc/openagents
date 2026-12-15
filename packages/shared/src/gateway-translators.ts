@@ -22,12 +22,27 @@ export const estimateAnthropicInputTokens = (body: Readonly<Record<string, unkno
   return Math.max(1, Math.ceil(serialized.length / 4))
 }
 
+const sanitizeAnthropicToolId = (rawId: unknown, fallback: string): string => {
+  if (typeof rawId === "string" && rawId.trim().length > 0) {
+    const cleaned = rawId.trim().replace(/[^a-zA-Z0-9_-]/g, "_")
+    if (cleaned.length > 0) return cleaned
+  }
+  return fallback
+}
+
 const stringifyAnthropicContentBlock = (block: unknown): string => {
   if (typeof block === "string") return block
+  if (Array.isArray(block)) {
+    return block.map(stringifyAnthropicContentBlock).filter(Boolean).join("\n")
+  }
   if (typeof block !== "object" || block === null) return ""
   const b = block as Record<string, unknown>
   if (typeof b["text"] === "string") return b["text"]
   if (typeof b["thinking"] === "string") return b["thinking"]
+  if (b["type"] === "tool_reference" && typeof b["tool_name"] === "string") {
+    return `[Loaded tool: ${b["tool_name"]}]`
+  }
+  if (b["type"] === "image") return "[image]"
   if (typeof b["content"] === "string") return b["content"]
   if (Array.isArray(b["content"])) {
     return b["content"].map(stringifyAnthropicContentBlock).filter(Boolean).join("\n")
@@ -38,29 +53,58 @@ const stringifyAnthropicContentBlock = (block: unknown): string => {
 export const translateAnthropicMessagesToChat = (
   body: Readonly<Record<string, unknown>>
 ): Record<string, unknown> => {
-  const messages: Array<Record<string, unknown>> = []
+  const systemParts: Array<string> = []
 
   // System prompt (string or array of content blocks)
   const rawSystem = body["system"]
   if (typeof rawSystem === "string" && rawSystem.trim().length > 0) {
-    messages.push({ role: "system", content: rawSystem })
+    systemParts.push(rawSystem)
   } else if (Array.isArray(rawSystem)) {
     const sysText = rawSystem.map(stringifyAnthropicContentBlock).filter(Boolean).join("\n\n")
     if (sysText.length > 0) {
-      messages.push({ role: "system", content: sysText })
+      systemParts.push(sysText)
     }
   }
 
   // Conversation messages
+  // Note: Claude Code sends initial environment/skills blocks as `role: "system"` entries
+  // inside `messages` (often after the first user turn). Hoisting any pre-assistant `system`
+  // entries into the leading OpenAI `role: "system"` message keeps the user's prompt last
+  // and preserves KV prefix cache stability across turns.
+  const conversationMessages: Array<Record<string, unknown>> = []
+  let seenAssistant = false
   const rawMessages = Array.isArray(body["messages"]) ? body["messages"] : []
   for (const item of rawMessages) {
     if (typeof item !== "object" || item === null) continue
     const msg = item as Record<string, unknown>
-    const role = msg["role"] === "assistant" ? "assistant" : "user"
+    const rawRole = typeof msg["role"] === "string" ? msg["role"] : "user"
     const content = msg["content"]
 
+    if (rawRole === "system" || rawRole === "developer") {
+      const sysChunk =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content.map(stringifyAnthropicContentBlock).filter(Boolean).join("\n\n")
+            : ""
+      if (sysChunk.trim().length > 0) {
+        if (!seenAssistant) {
+          systemParts.push(sysChunk)
+        } else {
+          conversationMessages.push({
+            role: "user",
+            content: `<system-reminder>\n${sysChunk}\n</system-reminder>`
+          })
+        }
+      }
+      continue
+    }
+
+    const role = rawRole === "assistant" ? "assistant" : "user"
+    if (role === "assistant") seenAssistant = true
+
     if (typeof content === "string") {
-      messages.push({ role, content })
+      conversationMessages.push({ role, content })
       continue
     }
     if (!Array.isArray(content)) continue
@@ -74,19 +118,22 @@ export const translateAnthropicMessagesToChat = (
         if (b["type"] === "text" && typeof b["text"] === "string") {
           textParts.push(b["text"])
         } else if (b["type"] === "tool_use") {
+          const rawInput = b["input"]
+          const serializedArgs =
+            typeof rawInput === "string" ? rawInput : JSON.stringify(rawInput ?? {})
           toolCalls.push({
-            id: typeof b["id"] === "string" ? b["id"] : `call_${toolCalls.length + 1}`,
+            id: sanitizeAnthropicToolId(b["id"], `call_${toolCalls.length + 1}`),
             type: "function",
             function: {
               name: typeof b["name"] === "string" ? b["name"] : "tool",
-              arguments: JSON.stringify(b["input"] ?? {})
+              arguments: serializedArgs
             }
           })
         }
       }
-      messages.push({
+      conversationMessages.push({
         role: "assistant",
-        content: textParts.length > 0 ? textParts.join("\n") : null,
+        content: textParts.length > 0 ? textParts.join("\n") : toolCalls.length > 0 ? null : "",
         ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {})
       })
     } else {
@@ -100,10 +147,18 @@ export const translateAnthropicMessagesToChat = (
         if (typeof block !== "object" || block === null) continue
         const b = block as Record<string, unknown>
         if (b["type"] === "tool_result") {
-          messages.push({
+          const rawToolContent = stringifyAnthropicContentBlock(b["content"])
+          const isError = b["is_error"] === true
+          const toolContent =
+            isError && rawToolContent.trim().length === 0
+              ? "Tool execution failed."
+              : isError && !/^(error|<tool_use_error>)/i.test(rawToolContent.trim())
+                ? `Error: ${rawToolContent}`
+                : rawToolContent
+          conversationMessages.push({
             role: "tool",
-            tool_call_id: typeof b["tool_use_id"] === "string" ? b["tool_use_id"] : "call_1",
-            content: stringifyAnthropicContentBlock(b["content"])
+            tool_call_id: sanitizeAnthropicToolId(b["tool_use_id"], "call_1"),
+            content: toolContent
           })
         } else if (b["type"] === "text" && typeof b["text"] === "string") {
           userParts.push({ type: "text", text: b["text"] })
@@ -127,23 +182,44 @@ export const translateAnthropicMessagesToChat = (
           }
         }
       }
-      if (userParts.length === 1 && userParts[0]?.["type"] === "text") {
-        messages.push({ role: "user", content: userParts[0]["text"] })
+      const allTextParts =
+        userParts.length > 0 &&
+        userParts.every((p) => p["type"] === "text" && typeof p["text"] === "string")
+      if (allTextParts) {
+        conversationMessages.push({
+          role: "user",
+          content: userParts.map((p) => String(p["text"])).join("\n\n")
+        })
       } else if (userParts.length > 0) {
-        messages.push({ role: "user", content: userParts })
+        conversationMessages.push({ role: "user", content: userParts })
       }
     }
   }
 
-  // Tools
+  const messages: Array<Record<string, unknown>> = [
+    ...(systemParts.length > 0 ? [{ role: "system", content: systemParts.join("\n\n") }] : []),
+    ...conversationMessages
+  ]
+
+  // Tools (skip Anthropic server-only built-in declarations that have a non-custom type and no input_schema)
   const rawTools = Array.isArray(body["tools"]) ? body["tools"] : null
   const tools = rawTools
     ? rawTools
-        .filter((t): t is Record<string, unknown> => typeof t === "object" && t !== null)
+        .filter((t): t is Record<string, unknown> => {
+          if (typeof t !== "object" || t === null) return false
+          const rec = t as Record<string, unknown>
+          const hasSchema =
+            typeof rec["input_schema"] === "object" && rec["input_schema"] !== null
+          const rawType = typeof rec["type"] === "string" ? rec["type"] : ""
+          if (!hasSchema && rawType.length > 0 && rawType !== "custom" && rawType !== "function") {
+            return false
+          }
+          return typeof rec["name"] === "string" && rec["name"].trim().length > 0
+        })
         .map((t) => ({
           type: "function",
           function: {
-            name: typeof t["name"] === "string" ? t["name"] : "tool",
+            name: String(t["name"]),
             ...(typeof t["description"] === "string" ? { description: t["description"] } : {}),
             parameters: t["input_schema"] ?? { type: "object", properties: {} }
           }
@@ -239,7 +315,7 @@ export const translateChatResponseToAnthropicMessage = (input: {
     }
     contentBlocks.push({
       type: "tool_use",
-      id: typeof tc["id"] === "string" ? tc["id"] : `toolu_${contentBlocks.length + 1}`,
+      id: sanitizeAnthropicToolId(tc["id"], `toolu_${contentBlocks.length + 1}`),
       name: typeof fn["name"] === "string" ? fn["name"] : "tool",
       input: parsedInput
     })
@@ -262,13 +338,17 @@ export const translateChatResponseToAnthropicMessage = (input: {
   const cacheRead =
     typeof promptDetails["cached_tokens"] === "number" ? promptDetails["cached_tokens"] : 0
 
+  const mappedStop = mapFinishReasonToAnthropicStop(first["finish_reason"])
+  const effectiveStopReason =
+    toolCalls.length > 0 && mappedStop === "end_turn" ? "tool_use" : mappedStop
+
   return {
     id: `msg_${input.requestId.replace(/^req_/, "")}`,
     type: "message",
     role: "assistant",
     model: input.requestedModel,
     content: contentBlocks,
-    stop_reason: mapFinishReasonToAnthropicStop(first["finish_reason"]),
+    stop_reason: effectiveStopReason,
     stop_sequence: null,
     usage: {
       input_tokens: inputTokens,
@@ -293,6 +373,22 @@ export interface TranslatedSseController {
 const formatSseEvent = (event: string, data: unknown): string =>
   `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`
 
+interface AnthropicSseToolState {
+  readonly openaiIndex: number
+  id: string
+  name: string
+  blockIndex: number
+  started: boolean
+  closed: boolean
+  bufferedArgs: string
+  emittedAnyArgs: boolean
+}
+
+type AnthropicActiveBlock =
+  | { readonly kind: "thinking"; readonly index: number }
+  | { readonly kind: "text"; readonly index: number }
+  | { readonly kind: "tool"; readonly openaiIndex: number; readonly index: number }
+
 /** Stateful translator: OpenAI Chat Completions SSE -> Anthropic Messages SSE. */
 export const createAnthropicSseTranslator = (input: {
   readonly requestedModel: string
@@ -300,15 +396,17 @@ export const createAnthropicSseTranslator = (input: {
   readonly whiteLabel?: boolean | undefined
 }): TranslatedSseController => {
   const msgId = `msg_${input.requestId.replace(/^req_/, "")}`
+  const toolIdPrefix = msgId.replace(/^msg_/, "").slice(0, 12) || "oa"
   let started = false
   let closed = false
-  let textBlockOpen = false
-  let textBlockIndex = -1
+  let activeBlock: AnthropicActiveBlock | null = null
   let nextBlockIndex = 0
   let stopReason = "end_turn"
   let inputTokens = 0
   let outputTokens = 0
   let cachedInputTokens = 0
+  const toolStates = new Map<number, AnthropicSseToolState>()
+  let syntheticToolSeq = 0
 
   const ensureStart = (out: Array<string>) => {
     if (started) return
@@ -328,6 +426,80 @@ export const createAnthropicSseTranslator = (input: {
         }
       })
     )
+  }
+
+  const closeActiveBlock = (out: Array<string>) => {
+    if (activeBlock === null) return
+    if (activeBlock.kind === "tool") {
+      const state = toolStates.get(activeBlock.openaiIndex)
+      if (state) {
+        if (!state.emittedAnyArgs) {
+          out.push(
+            formatSseEvent("content_block_delta", {
+              type: "content_block_delta",
+              index: activeBlock.index,
+              delta: { type: "input_json_delta", partial_json: "{}" }
+            })
+          )
+          state.emittedAnyArgs = true
+        }
+        state.closed = true
+      }
+    }
+    out.push(
+      formatSseEvent("content_block_stop", {
+        type: "content_block_stop",
+        index: activeBlock.index
+      })
+    )
+    activeBlock = null
+  }
+
+  const startToolBlock = (state: AnthropicSseToolState, out: Array<string>) => {
+    closeActiveBlock(out)
+    state.blockIndex = nextBlockIndex++
+    state.started = true
+    const toolId = sanitizeAnthropicToolId(
+      state.id,
+      `toolu_${toolIdPrefix}_${state.blockIndex}`
+    )
+    state.id = toolId
+    const toolName = state.name.trim().length > 0 ? state.name.trim() : "tool"
+    state.name = toolName
+    out.push(
+      formatSseEvent("content_block_start", {
+        type: "content_block_start",
+        index: state.blockIndex,
+        content_block: {
+          type: "tool_use",
+          id: toolId,
+          name: toolName,
+          input: {}
+        }
+      })
+    )
+    activeBlock = { kind: "tool", openaiIndex: state.openaiIndex, index: state.blockIndex }
+    if (state.bufferedArgs.length > 0) {
+      out.push(
+        formatSseEvent("content_block_delta", {
+          type: "content_block_delta",
+          index: state.blockIndex,
+          delta: { type: "input_json_delta", partial_json: state.bufferedArgs }
+        })
+      )
+      state.emittedAnyArgs = true
+      state.bufferedArgs = ""
+    }
+  }
+
+  const flushPendingToolBlocks = (out: Array<string>) => {
+    const pending = [...toolStates.values()]
+      .filter((s) => !s.started)
+      .sort((a, b) => a.openaiIndex - b.openaiIndex)
+    for (const state of pending) {
+      startToolBlock(state, out)
+      closeActiveBlock(out)
+    }
   }
 
   const pushChatSseLine = (line: string): ReadonlyArray<string> => {
@@ -373,15 +545,44 @@ export const createAnthropicSseTranslator = (input: {
         ? (first["delta"] as Record<string, unknown>)
         : {}
 
-    const contentDelta = typeof delta["content"] === "string" ? delta["content"] : ""
-    if (contentDelta.length > 0) {
-      if (!textBlockOpen) {
-        textBlockOpen = true
-        textBlockIndex = nextBlockIndex++
+    const reasoningDelta =
+      typeof delta["reasoning_content"] === "string"
+        ? delta["reasoning_content"]
+        : typeof delta["reasoning"] === "string"
+          ? delta["reasoning"]
+          : ""
+    if (reasoningDelta.length > 0) {
+      if (activeBlock?.kind !== "thinking") {
+        closeActiveBlock(out)
+        const idx = nextBlockIndex++
+        activeBlock = { kind: "thinking", index: idx }
         out.push(
           formatSseEvent("content_block_start", {
             type: "content_block_start",
-            index: textBlockIndex,
+            index: idx,
+            content_block: { type: "thinking", thinking: "" }
+          })
+        )
+      }
+      out.push(
+        formatSseEvent("content_block_delta", {
+          type: "content_block_delta",
+          index: activeBlock.index,
+          delta: { type: "thinking_delta", thinking: reasoningDelta }
+        })
+      )
+    }
+
+    const contentDelta = typeof delta["content"] === "string" ? delta["content"] : ""
+    if (contentDelta.length > 0) {
+      if (activeBlock?.kind !== "text") {
+        closeActiveBlock(out)
+        const idx = nextBlockIndex++
+        activeBlock = { kind: "text", index: idx }
+        out.push(
+          formatSseEvent("content_block_start", {
+            type: "content_block_start",
+            index: idx,
             content_block: { type: "text", text: "" }
           })
         )
@@ -389,10 +590,74 @@ export const createAnthropicSseTranslator = (input: {
       out.push(
         formatSseEvent("content_block_delta", {
           type: "content_block_delta",
-          index: textBlockIndex,
+          index: activeBlock.index,
           delta: { type: "text_delta", text: contentDelta }
         })
       )
+    }
+
+    const rawToolCalls = Array.isArray(delta["tool_calls"]) ? delta["tool_calls"] : []
+    for (const rawTc of rawToolCalls) {
+      if (typeof rawTc !== "object" || rawTc === null) continue
+      const tc = rawTc as Record<string, unknown>
+      const openaiIndex =
+        typeof tc["index"] === "number" && Number.isInteger(tc["index"]) && tc["index"] >= 0
+          ? tc["index"]
+          : syntheticToolSeq++
+      let state = toolStates.get(openaiIndex)
+      if (!state) {
+        state = {
+          openaiIndex,
+          id: "",
+          name: "",
+          blockIndex: -1,
+          started: false,
+          closed: false,
+          bufferedArgs: "",
+          emittedAnyArgs: false
+        }
+        toolStates.set(openaiIndex, state)
+      }
+      if (typeof tc["id"] === "string" && tc["id"].trim().length > 0) {
+        state.id = tc["id"].trim()
+      }
+      const fn =
+        typeof tc["function"] === "object" && tc["function"] !== null
+          ? (tc["function"] as Record<string, unknown>)
+          : null
+      if (fn) {
+        if (typeof fn["name"] === "string" && fn["name"].length > 0 && !state.started) {
+          state.name = state.name.length === 0 ? fn["name"] : state.name + fn["name"]
+        }
+        const argDelta = typeof fn["arguments"] === "string" ? fn["arguments"] : ""
+        if (
+          state.started &&
+          !state.closed &&
+          activeBlock?.kind === "tool" &&
+          activeBlock.openaiIndex === openaiIndex
+        ) {
+          if (argDelta.length > 0) {
+            out.push(
+              formatSseEvent("content_block_delta", {
+                type: "content_block_delta",
+                index: state.blockIndex,
+                delta: { type: "input_json_delta", partial_json: argDelta }
+              })
+            )
+            state.emittedAnyArgs = true
+          }
+        } else if (argDelta.length > 0) {
+          state.bufferedArgs += argDelta
+        }
+      }
+
+      if (
+        !state.started &&
+        state.name.trim().length > 0 &&
+        (activeBlock === null || activeBlock.kind !== "tool")
+      ) {
+        startToolBlock(state, out)
+      }
     }
 
     if (first["finish_reason"] !== null && first["finish_reason"] !== undefined) {
@@ -407,19 +672,14 @@ export const createAnthropicSseTranslator = (input: {
     closed = true
     const out: Array<string> = []
     ensureStart(out)
-    if (textBlockOpen) {
-      out.push(
-        formatSseEvent("content_block_stop", {
-          type: "content_block_stop",
-          index: textBlockIndex
-        })
-      )
-      textBlockOpen = false
-    }
+    closeActiveBlock(out)
+    flushPendingToolBlocks(out)
+    const effectiveStopReason =
+      toolStates.size > 0 && stopReason === "end_turn" ? "tool_use" : stopReason
     out.push(
       formatSseEvent("message_delta", {
         type: "message_delta",
-        delta: { stop_reason: stopReason, stop_sequence: null },
+        delta: { stop_reason: effectiveStopReason, stop_sequence: null },
         usage: {
           input_tokens: inputTokens,
           output_tokens: outputTokens,

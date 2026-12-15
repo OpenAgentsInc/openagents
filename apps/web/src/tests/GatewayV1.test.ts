@@ -62,6 +62,20 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
             "content-type": "text/event-stream; charset=utf-8",
             "cache-control": "no-cache"
           })
+          if (Array.isArray(parsed["tools"]) && parsed["tools"].length > 0) {
+            res.write(
+              `data: ${JSON.stringify({ id: "cmpl_t1", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "Using Bash." }, finish_reason: null }] })}\n\n`
+            )
+            res.write(
+              `data: ${JSON.stringify({ id: "cmpl_t1", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { tool_calls: [{ index: 0, id: "call_gw_0", type: "function", function: { name: "Bash", arguments: "{\"command\":\"echo ok\"}" } }] }, finish_reason: null }] })}\n\n`
+            )
+            res.write(
+              `data: ${JSON.stringify({ id: "cmpl_t1", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 1200, completion_tokens: 45, prompt_tokens_details: { cached_tokens: 900 } } })}\n\n`
+            )
+            res.write("data: [DONE]\n\n")
+            res.end()
+            return
+          }
           res.write(
             `data: ${JSON.stringify({ id: "cmpl_s1", object: "chat.completion.chunk", model, choices: [{ index: 0, delta: { role: "assistant", content: "Hello " }, finish_reason: null }] })}\n\n`
           )
@@ -339,6 +353,66 @@ describe("OpenAgents Discount Inference Gateway E2E (GW-01..GW-07, #14712)", () 
     expect(msgSseText).toContain("from live 4-plane!")
     expect(msgSseText).toContain("event: message_delta")
     expect(msgSseText).toContain("event: message_stop")
+
+    // 4b. Anthropic Messages live SSE streaming tool_use (Claude Code ?beta=true + session header)
+    const msgToolStreamRes = await handler(
+      new Request("https://openagents.com/api/v1/messages?beta=true", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${fullKeySecret}`,
+          "x-claude-code-session-id": "cc-sess-e2e-1",
+          "anthropic-version": "2023-06-01",
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          model: "openagents/pq4a-confidential",
+          max_tokens: 256,
+          stream: true,
+          system: [{ type: "text", text: "You are a coding assistant." }],
+          tools: [
+            {
+              name: "Bash",
+              description: "Run a shell command",
+              input_schema: {
+                type: "object",
+                properties: { command: { type: "string" } },
+                required: ["command"]
+              }
+            }
+          ],
+          messages: [
+            { role: "user", content: [{ type: "text", text: "Run echo ok" }] },
+            { role: "system", content: [{ type: "text", text: "# Environment\nShell: zsh" }] }
+          ]
+        })
+      })
+    )
+    expect(msgToolStreamRes.status).toBe(200)
+    const msgToolSseText = await msgToolStreamRes.text()
+    expect(msgToolSseText).toContain("\"type\":\"thinking_delta\"")
+    expect(msgToolSseText).toContain("\"type\":\"tool_use\",\"id\":\"call_gw_0\",\"name\":\"Bash\",\"input\":{}")
+    expect(msgToolSseText).toContain("\"type\":\"input_json_delta\"")
+    expect(msgToolSseText).toContain("\"stop_reason\":\"tool_use\"")
+
+    // 4c. Anthropic Messages error envelope formatting
+    const msgErrRes = await handler(
+      new Request("https://openagents.com/api/v1/messages", {
+        method: "POST",
+        headers: {
+          authorization: `Bearer ${fullKeySecret}`,
+          "content-type": "application/json"
+        },
+        body: JSON.stringify({
+          model: "openagents/pq4a-confidential",
+          max_tokens: 128,
+          messages: []
+        })
+      })
+    )
+    expect(msgErrRes.status).toBe(400)
+    const msgErrJson = (await msgErrRes.json()) as Record<string, unknown>
+    expect(msgErrJson["type"]).toBe("error")
+    expect((msgErrJson["error"] as Record<string, unknown>)["type"]).toBe("invalid_request_error")
 
     // 5. OpenAI Responses buffered + live SSE streaming
     const respRes = await handler(

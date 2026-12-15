@@ -364,6 +364,189 @@ describe("shared/gateway Anthropic Messages & OpenAI Responses bridges (GW-01)",
     expect(end.some((s) => s.includes("event: message_stop"))).toBe(true)
   })
 
+  it("translates Claude Code streaming tool_use (single, incremental, parallel, zero-arg), thinking blocks, system hoisting, and tool_reference results", () => {
+    // 1. Pre-assistant role:"system" message inside messages[] is hoisted into leading system prompt
+    const req = translateAnthropicMessagesToChat({
+      model: "openagents/pq4a-confidential",
+      system: [{ type: "text", text: "Base system prompt." }],
+      max_tokens: 4096,
+      stream: true,
+      tools: [
+        {
+          name: "Bash",
+          description: "Run shell commands",
+          input_schema: { type: "object", properties: { command: { type: "string" } }, required: ["command"] }
+        },
+        {
+          // Anthropic server-only built-in declaration without input_schema must be skipped
+          type: "advisor_20260301",
+          name: "advisor"
+        }
+      ],
+      messages: [
+        {
+          role: "user",
+          content: [
+            { type: "text", text: "<system-reminder>Repo rules</system-reminder>" },
+            { type: "text", text: "Run echo hi" }
+          ]
+        },
+        {
+          role: "system",
+          content: [{ type: "text", text: "# Environment\nPlatform: darwin" }]
+        },
+        {
+          role: "assistant",
+          content: [
+            { type: "thinking", thinking: "Need to run Bash" },
+            { type: "tool_use", id: "call_1", name: "Bash", input: { command: "echo hi" } }
+          ]
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "tool_result",
+              tool_use_id: "call_1",
+              content: [{ type: "tool_reference", tool_name: "Bash" }]
+            },
+            {
+              type: "tool_result",
+              tool_use_id: "call_2",
+              is_error: true,
+              content: "command not found"
+            }
+          ]
+        },
+        {
+          role: "system",
+          content: "Late reminder"
+        }
+      ]
+    })
+    const msgs = req["messages"] as Array<Record<string, unknown>>
+    expect(msgs.map((m) => m["role"])).toEqual(["system", "user", "assistant", "tool", "tool", "user"])
+    expect(String(msgs[0]?.["content"])).toContain("Base system prompt.")
+    expect(String(msgs[0]?.["content"])).toContain("# Environment")
+    expect(msgs[1]?.["content"]).toBe("<system-reminder>Repo rules</system-reminder>\n\nRun echo hi")
+    expect(msgs[3]?.["content"]).toBe("[Loaded tool: Bash]")
+    expect(msgs[4]?.["content"]).toBe("Error: command not found")
+    expect(String(msgs[5]?.["content"])).toContain("Late reminder")
+    const translatedTools = req["tools"] as Array<Record<string, unknown>>
+    expect(translatedTools.length).toBe(1)
+    expect((translatedTools[0]?.["function"] as Record<string, unknown>)["name"]).toBe("Bash")
+
+    // 2. Streaming SSE: thinking -> text -> incremental tool_use + parallel zero-arg tool_use
+    const sse = createAnthropicSseTranslator({
+      requestedModel: "openagents/pq4a-confidential",
+      requestId: "req_cc_1"
+    })
+    const events: Array<string> = []
+    events.push(
+      ...sse.pushChatSseLine(
+        `data: ${JSON.stringify({ choices: [{ delta: { role: "assistant", reasoning_content: "Planning..." }, finish_reason: null }] })}`
+      )
+    )
+    events.push(
+      ...sse.pushChatSseLine(
+        `data: ${JSON.stringify({ choices: [{ delta: { content: "Running command." }, finish_reason: null }] })}`
+      )
+    )
+    events.push(
+      ...sse.pushChatSseLine(
+        `data: ${JSON.stringify({
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  { index: 0, id: "call_100_0", type: "function", function: { name: "Bash", arguments: "{\"command\":" } }
+                ]
+              },
+              finish_reason: null
+            }
+          ]
+        })}`
+      )
+    )
+    events.push(
+      ...sse.pushChatSseLine(
+        `data: ${JSON.stringify({
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  { index: 0, function: { arguments: " \"echo hi\"}" } },
+                  { index: 1, id: "call_100_1", type: "function", function: { name: "ListAgents", arguments: "" } }
+                ]
+              },
+              finish_reason: null
+            }
+          ]
+        })}`
+      )
+    )
+    events.push(
+      ...sse.pushChatSseLine(
+        `data: ${JSON.stringify({
+          choices: [{ delta: {}, finish_reason: "stop" }],
+          usage: {
+            prompt_tokens: 500,
+            completion_tokens: 40,
+            prompt_tokens_details: { cached_tokens: 450 }
+          }
+        })}`
+      )
+    )
+    events.push(...sse.finish())
+
+    const parsedEvents = events.map((raw) => {
+      const dataLine = raw
+        .split("\n")
+        .find((l) => l.startsWith("data: "))
+      return JSON.parse((dataLine ?? "data: {}").slice(6)) as Record<string, unknown>
+    })
+
+    // Strict sequential blocks: 0=thinking, 1=text, 2=Bash tool_use, 3=ListAgents tool_use
+    const starts = parsedEvents.filter((e) => e["type"] === "content_block_start")
+    expect(starts.map((e) => [e["index"], (e["content_block"] as Record<string, unknown>)["type"]])).toEqual([
+      [0, "thinking"],
+      [1, "text"],
+      [2, "tool_use"],
+      [3, "tool_use"]
+    ])
+    const stops = parsedEvents.filter((e) => e["type"] === "content_block_stop")
+    expect(stops.map((e) => e["index"])).toEqual([0, 1, 2, 3])
+
+    // Bash tool_use streamed incremental input_json_delta chunks
+    const bashDeltas = parsedEvents
+      .filter(
+        (e) =>
+          e["type"] === "content_block_delta" &&
+          e["index"] === 2 &&
+          (e["delta"] as Record<string, unknown>)["type"] === "input_json_delta"
+      )
+      .map((e) => String((e["delta"] as Record<string, unknown>)["partial_json"]))
+      .join("")
+    expect(JSON.parse(bashDeltas)).toEqual({ command: "echo hi" })
+
+    // Zero-arg parallel tool_use emits valid "{}" input_json_delta
+    const listDeltas = parsedEvents
+      .filter(
+        (e) =>
+          e["type"] === "content_block_delta" &&
+          e["index"] === 3 &&
+          (e["delta"] as Record<string, unknown>)["type"] === "input_json_delta"
+      )
+      .map((e) => String((e["delta"] as Record<string, unknown>)["partial_json"]))
+      .join("")
+    expect(JSON.parse(listDeltas)).toEqual({})
+
+    // Even when upstream sent finish_reason="stop", stop_reason is forced to "tool_use"
+    const msgDelta = parsedEvents.find((e) => e["type"] === "message_delta")
+    expect((msgDelta?.["delta"] as Record<string, unknown>)?.["stop_reason"]).toBe("tool_use")
+    expect((msgDelta?.["usage"] as Record<string, unknown>)?.["cache_read_input_tokens"]).toBe(450)
+  })
+
   it("translates OpenAI Responses requests, buffered replies, and SSE streams", () => {
     const chatReq = translateResponsesToChat({
       model: "psionic-qwen4",
