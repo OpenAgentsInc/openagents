@@ -11,6 +11,7 @@ This folder captures the architectural assessment, Effect v4 system design, mono
 | [03-reuse-and-adaptation-matrix.md](03-reuse-and-adaptation-matrix.md)         | Exact file-by-file matrix of what to reuse directly, wrap, or build fresh across `packages/agent`, `packages/shared`, `packages/effect-acp`, OpenCode (MIT), `vendor/psionic`, and `apps/cli`                                    |
 | [04-build-roadmap.md](04-build-roadmap.md)                                     | Ordered 6-phase implementation plan (Phase 0 → Phase 5) with concrete deliverables, Vitest / `@anomaly/tear` gates, and real E2E verification criteria                                                                           |
 | [05-opencode-study-and-adaptations.md](05-opencode-study-and-adaptations.md)   | Study of `anomalyco/opencode` (MIT): `@opentui/core` split-footer + fullscreen modes, lazy `effect/cli` handlers, thin-client/managed-server split, semantic Effect-Schema themes, layered keymaps, and TUI Storybook/simulation |
+| [PQ4A First-Run, Packaging & Swarm Audit](../../../docs/psionic/2026-12-15-psionic-code-pq4a-first-run-and-swarm-audit.md) | Full audit of PQ4A local loading, PirateFace + NostrFace BEP 52 torrenting, npm `optionalDependencies` binary packaging vs. on-the-fly model downloads, and the local-PQ4A-first onboarding experience with Cloud skip |
 
 ## Design Non-Negotiables
 
