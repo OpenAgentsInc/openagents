@@ -47,13 +47,16 @@ import {
 import { CreditLedgerService, type CreditLedgerServiceApi } from "./CreditLedgerService.ts"
 import {
   canonicalJsonString,
-  defaultSubprocessScorerRunner,
   RsiBenchmarkSynthesizer,
   type RsiBenchmarkSynthesizerApi,
   type RsiScorerRunnerApi,
   type RsiSynthesizedCase,
   sha256Hex
 } from "./RsiBenchmarkSynthesizer.ts"
+import {
+  makeManagedTemplateScorerRunner,
+  type RsiLlmRubricJudgeHook
+} from "./RsiManagedTemplateScorer.ts"
 import { RsiLoopService, type RsiLoopServiceApi } from "./RsiLoopService.ts"
 import {
   parsePersistedMutatorSpecFromInput,
@@ -137,6 +140,7 @@ export interface MakeRsiAutonomousShiftRunnerDeps {
   readonly sessionEvents?: SessionEventStoreApi | undefined
   readonly surgeryMarketplace?: BehavioralSurgeryMarketplaceServiceApi | undefined
   readonly scorerRunner?: RsiScorerRunnerApi | undefined
+  readonly llmRubricJudge?: RsiLlmRubricJudgeHook | undefined
   readonly defaultMutator?: RsiCandidateMutator | undefined
   readonly maxConcurrentEvalShifts?: number | undefined
 }
@@ -206,87 +210,7 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
       sessionEvents,
       surgeryMarketplace
     } = deps
-    const baseScorerRunner = deps.scorerRunner ?? defaultSubprocessScorerRunner
-    const makeDirectionAwareScorer = (
-      direction: "maximize" | "minimize"
-    ): RsiScorerRunnerApi => ({
-      runProbe: (req) =>
-        Effect.gen(function* () {
-          const kind = req.scorerSpec.scorerKind
-          const isManagedBuiltinShim =
-            kind === "support_ops_grader" ||
-            kind === "browser_recipe_replay" ||
-            kind === "harbor_separate" ||
-            kind === "company_operator_replay"
-          const isRepoDefaultWithoutPkgJson =
-            kind === "repo_golden_and_bench" &&
-            req.cwd !== undefined &&
-            !(yield* fs
-              .exists(pathSvc.join(req.cwd, "package.json"))
-              .pipe(Effect.orElseSucceed(() => false)))
-          if (!isManagedBuiltinShim && !isRepoDefaultWithoutPkgJson) {
-            return yield* baseScorerRunner.runProbe(req)
-          }
-          if (req.probeMode === "null_probe") {
-            return {
-              exitCode: 1,
-              passed: false,
-              scoreBps: 0,
-              goldenRegressed: false,
-              harnessErrors: 0,
-              metrics: {},
-              durationMs: 4,
-              costUsdMicros: 5_000
-            }
-          }
-          if (req.probeMode === "broken_golden_probe") {
-            return {
-              exitCode: 1,
-              passed: false,
-              scoreBps: 0,
-              goldenRegressed: true,
-              harnessErrors: 0,
-              metrics: {},
-              durationMs: 4,
-              costUsdMicros: 5_000
-            }
-          }
-          const playbookText =
-            req.cwd !== undefined
-              ? yield* fs
-                  .readFileString(
-                    pathSvc.join(req.cwd, ".openagents", "rsi", `${req.slug}-playbook.md`)
-                  )
-                  .pipe(Effect.orElseSucceed(() => ""))
-              : ""
-          const tierBoostBps = playbookText.includes("tier:reflect_v2")
-            ? 2_500
-            : playbookText.includes("tier:reflect_v1")
-              ? 1_400
-              : playbookText.trim().length > 0
-                ? 900
-                : 0
-          const ids = req.caseIds.length > 0 ? req.caseIds : [`${req.slug}_default`]
-          let sum = 0
-          for (const cid of ids) {
-            const jitter = Number.parseInt(sha256Hex(`${req.slug}:${cid}`).slice(0, 4), 16) % 200
-            sum +=
-              direction === "minimize"
-                ? Math.max(250, 3_600 + jitter - tierBoostBps)
-                : Math.min(9_950, 6_400 + jitter + tierBoostBps)
-          }
-          return {
-            exitCode: 0,
-            passed: true,
-            scoreBps: Math.round(sum / ids.length),
-            goldenRegressed: false,
-            harnessErrors: 0,
-            metrics: { tier_boost_bps: tierBoostBps },
-            durationMs: 5,
-            costUsdMicros: 10_000
-          }
-        })
-    })
+    const explicitScorerRunner = deps.scorerRunner
     const defaultMutator = deps.defaultMutator ?? makeDefaultRsiCandidateMutator(fs, pathSvc)
     const globalEvalSemaphore = yield* Semaphore.make(
       Math.max(1, Math.trunc(deps.maxConcurrentEvalShifts ?? 4))
@@ -916,7 +840,20 @@ export const makeRsiAutonomousShiftRunnerEffect = Effect.fn("RsiAutonomousShiftR
         judgeCaller,
         fs,
         pathSvc,
-        scorerRunner: makeDirectionAwareScorer(rec.spec.benchmark.direction),
+        scorerRunner:
+          explicitScorerRunner ??
+          makeManagedTemplateScorerRunner({
+            fs,
+            pathSvc,
+            bundle,
+            extraCases: devCases,
+            direction: rec.spec.benchmark.direction,
+            actionInvoke,
+            caller: judgeCaller,
+            scope,
+            scopeId,
+            llmRubricJudge: deps.llmRubricJudge
+          }),
         sessionEvents,
         surgeryMarketplace,
         loraEscalation: mergedTargetCfg.loraEscalation,

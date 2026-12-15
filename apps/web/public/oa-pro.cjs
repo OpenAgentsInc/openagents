@@ -7024,28 +7024,10 @@ var runRsiCommand = async (deps) => {
 		const trialsRaw = parsed.getOne("trials");
 		const trials = trialsRaw !== void 0 ? Number.parseInt(trialsRaw, 10) : void 0;
 		const workspaceRaw = parsed.getOne("workspace");
-		const statusProbe = await invokeAction("openagents.rsi.status", { loop_id: loopRef });
-		const probeLoop = statusProbe.ok && isRecord(statusProbe.result["loop"]) ? statusProbe.result["loop"] : {};
-		const probeBench = isRecord(probeLoop["benchmark"]) ? probeLoop["benchmark"] : {};
-		const scaffoldId = asString(probeBench["scaffoldId"] ?? probeBench["scaffold_id"], "");
-		const isCustomOrRealScorer = parsed.bools.has("real-scorer") || scaffoldId.startsWith("rsi_t6_") || asString(probeBench["template"], "") === "T6_custom_scorer";
-		const baseBps = Math.max(100, Math.trunc(asNum(probeLoop["baselineScoreBps"]) ?? 6800));
 		const res = await invokeAction("openagents.rsi.calibrate", {
 			loop_id: loopRef,
 			...workspaceRaw ? { workspace_dir: node_path.default.resolve(defaultCwd, workspaceRaw) } : {},
-			...trials !== void 0 && Number.isInteger(trials) && trials > 0 ? { calibration_trials: trials } : {},
-			...!isCustomOrRealScorer ? { probe_simulation: {
-				null_passed: false,
-				null_score_bps: 0,
-				broken_golden_caught: true,
-				trial_scores_bps: [
-					Math.max(1, baseBps - 15),
-					baseBps,
-					baseBps + 15
-				],
-				trial_cost_usd_micros: 5e4,
-				harness_errors: 0
-			} } : {}
+			...trials !== void 0 && Number.isInteger(trials) && trials > 0 ? { calibration_trials: trials } : {}
 		});
 		if (!res.ok) {
 			emitErr(`oa-pro rsi calibrate failed: ${res.error}\n`);

@@ -336,7 +336,7 @@ export type SynthesizeBenchmarkRequest =
 
 export const RsiScorerStdoutLineSchema = Schema.Struct({
   schema: Schema.optional(Schema.String),
-  passed: Schema.Boolean,
+  passed: Schema.optional(Schema.Boolean),
   score_bps: Schema.Number,
   golden_regressed: Schema.optional(Schema.Boolean),
   harness_errors: Schema.optional(Schema.Number),
@@ -683,6 +683,7 @@ interface RawSubprocessOutput {
 const runBoundedSubprocess = (input: {
   readonly executable: string; readonly args: ReadonlyArray<string>
   readonly cwd?: string | undefined; readonly stdinText: string
+  readonly probeMode?: RsiScorerProbeMode | undefined
 }): Effect.Effect<RawSubprocessOutput, RsiBenchmarkSynthError> =>
   Effect.callback<RawSubprocessOutput, RsiBenchmarkSynthError>((resume) => {
     let settled = false
@@ -739,7 +740,7 @@ export const defaultSubprocessScorerRunner: RsiScorerRunnerApi = {
     const startedMs = yield* Clock.currentTimeMillis
     const maybeRaw = yield* runBoundedSubprocess({
       executable: request.scorerSpec.executable, args: request.scorerSpec.args,
-      cwd: request.cwd, stdinText: `${stdinPayload}\n`
+      cwd: request.cwd, stdinText: `${stdinPayload}\n`, probeMode: request.probeMode
     }).pipe(Effect.timeoutOption(Duration.millis(boundedTimeoutMs)))
     const finishedMs = yield* Clock.currentTimeMillis
     const durationMs = Math.max(1, finishedMs - startedMs)
@@ -775,7 +776,7 @@ export const defaultSubprocessScorerRunner: RsiScorerRunnerApi = {
     }
     return {
       exitCode: raw.exitCode,
-      passed: raw.exitCode === 0 ? decoded.passed : false,
+      passed: raw.exitCode === 0 ? (decoded.passed ?? true) : false,
       scoreBps: Math.round(decoded.score_bps),
       goldenRegressed: decoded.golden_regressed ?? false,
       harnessErrors: Math.max(0, Math.round(decoded.harness_errors ?? 0)),

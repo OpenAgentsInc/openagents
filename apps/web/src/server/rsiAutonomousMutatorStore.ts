@@ -419,18 +419,18 @@ export const buildTurnkeyDefaultMutatorSpec = (spec: RsiLoopSpec): RsiPersistedM
       lever: reflectLever,
       candidateTemplates: [
         {
-          id: "reflect_v1_premise_grounding",
+          id: "rubric_v1_premise_and_citation",
           lever: reflectLever,
-          hypothesisSummary: `Anchor ${spec.slug} resolution rubric with cited premise & runbook checks`,
-          content: `# ${spec.title} — Playbook v1 (tier:reflect_v1)\n\n1. Verify account & ticket premise before acting.\n2. Cite canonical runbook section and confirm resolution criteria.\n`,
+          hypothesisSummary: `Anchor ${spec.slug} resolution rubric with verified request premise & runbook citation`,
+          content: `# ${spec.title} — Operational Rubric v1\n\n1. Verify request premise, account scope, and context facts before acting.\n2. Cite canonical runbook section or source reference for every claim.\n`,
           estimatedProposerCostUsdMicros: 15_000,
           efficiencyGainBps: 1_800
         },
         {
-          id: "reflect_v2_escalation_verification",
+          id: "rubric_v2_escalation_and_checklist",
           lever: reflectLever,
-          hypothesisSummary: `Add calibrated escalation precision & post-action verification checklist for ${spec.slug}`,
-          content: `# ${spec.title} — Playbook v2 (tier:reflect_v2)\n\n1. Verify account & ticket premise before acting.\n2. Cite canonical runbook section and confirm resolution criteria.\n3. Enforce post-resolution verification check and precision-bounded escalation.\n`,
+          hypothesisSummary: `Add precision-bounded escalation threshold & post-resolution validation checklist for ${spec.slug}`,
+          content: `# ${spec.title} — Operational Rubric v2\n\n1. Verify request premise, account scope, and context facts before acting.\n2. Cite canonical runbook section or source reference for every claim.\n3. Enforce precision-bounded escalation (>= 85% confidence threshold) on ambiguous requests.\n4. Complete post-resolution validation checklist to prevent regressions.\n`,
           estimatedProposerCostUsdMicros: 15_000,
           efficiencyGainBps: 2_400
         }

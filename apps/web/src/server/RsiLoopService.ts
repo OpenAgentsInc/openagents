@@ -20,13 +20,17 @@ import {
   Context,
   Effect,
   FiberMap,
+  FileSystem,
   Layer,
+  Option,
+  Path,
   PubSub,
   Ref,
   Scope,
   Semaphore
 } from "effect"
 import type { ActionScopeKind } from "@openagentsinc/shared/action-catalog.ts"
+import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
 import {
   admitRsiCalibration,
   encodeRsiCalibrationReceiptJsonEffect,
@@ -51,6 +55,7 @@ import {
   type RsiBenchmarkSynthesizerApi,
   type SynthesizedBenchmarkBundle
 } from "./RsiBenchmarkSynthesizer.ts"
+import { makeManagedTemplateScorerRunner } from "./RsiManagedTemplateScorer.ts"
 import {
   buildSimulatedCalibrateScorerRunner,
   buildTurnkeyDefaultMutatorSpec,
@@ -1084,6 +1089,13 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
     const customRunner = buildSimulatedCalibrateScorerRunner(
       input["probe_simulation"] ?? input["probeSimulation"]
     )
+    const baselineAnchorBps = pickNumber(
+      input,
+      "baseline_anchor_bps",
+      "baselineAnchorBps",
+      "baseline_score_bps",
+      "baselineScoreBps"
+    )
     const explicitCwd = pickString(input, "workspace_dir", "workspaceDir", "cwd")
     const resolvedCwd =
       explicitCwd && explicitCwd.trim().length > 0
@@ -1095,6 +1107,42 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
       rec.workspaceDir = explicitCwd.trim()
       saveLoopRecord(rec)
     }
+
+    const effectiveRunner =
+      customRunner !== undefined
+        ? customRunner
+        : yield* Effect.gen(function* () {
+            const fsOpt = yield* Effect.serviceOption(FileSystem.FileSystem)
+            const pathOpt = yield* Effect.serviceOption(Path.Path)
+            if (Option.isSome(fsOpt) && Option.isSome(pathOpt)) {
+              return makeManagedTemplateScorerRunner({
+                fs: fsOpt.value,
+                pathSvc: pathOpt.value,
+                bundle,
+                direction: rec.spec.benchmark.direction,
+                baselineAnchorBps,
+                actionInvoke,
+                caller: ownerCaller,
+                scope,
+                scopeId
+              })
+            }
+            return yield* Effect.gen(function* () {
+              const fs = yield* FileSystem.FileSystem
+              const pathSvc = yield* Path.Path
+              return makeManagedTemplateScorerRunner({
+                fs,
+                pathSvc,
+                bundle,
+                direction: rec.spec.benchmark.direction,
+                baselineAnchorBps,
+                actionInvoke,
+                caller: ownerCaller,
+                scope,
+                scopeId
+              })
+            }).pipe(Effect.provide(NodePersistenceLayer))
+          })
 
     const calibReq: CalibrateBenchmarkRequest = {
       bundle,
@@ -1114,7 +1162,7 @@ export const makeRsiLoopServiceEffect = Effect.fn("RsiLoopService.make")(functio
             )
           }
         : {}),
-      ...(customRunner !== undefined ? { scorerRunner: customRunner } : {})
+      scorerRunner: effectiveRunner
     }
 
     const synthCalibResult = yield* benchmarkSynthesizer
