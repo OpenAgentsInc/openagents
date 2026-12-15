@@ -26,7 +26,7 @@ import { formatElapsedSeconds } from "./metrics.ts"
 import type { PsionicThemeTokens } from "./theme.ts"
 
 export const THINKING_AUTO_COLLAPSE_DELAY_MS = 2_000
-export const THINKING_ANIMATION_FRAME_MS = 38
+export const THINKING_ANIMATION_FRAME_MS = 18
 export const THINKING_ANIMATION_STEPS = 6
 const MAX_ANIMATED_LINES = 24
 
