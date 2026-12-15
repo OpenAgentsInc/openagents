@@ -32,7 +32,8 @@ export type TBenchBatchMode =
 export interface TBenchWorkerNodeSpec {
   readonly id: string
   readonly host: string
-  readonly transport: "local" | "ssh"
+  readonly transport: "local" | "ssh" | "gcloud-ssh"
+  readonly project?: string | undefined
   readonly zone?: string | undefined
   readonly machineType?: string | undefined
   readonly vcpus: number

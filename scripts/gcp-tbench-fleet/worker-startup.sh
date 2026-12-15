@@ -59,7 +59,7 @@ if [ ! -d /opt/openagents/.git ]; then
 fi
 git -C /opt/openagents fetch --depth 1 origin "$REPO_SHA" || true
 git -C /opt/openagents checkout -f FETCH_HEAD || true
-(cd /opt/openagents && pnpm install --prefer-offline --frozen-lockfile || pnpm install)
+(cd /opt/openagents && (pnpm install --prefer-offline --frozen-lockfile || pnpm install) && pnpm --dir packages/effect-acp build)
 
 mkdir -p /root/.openagents/tbench
 if [ ! -d /root/.openagents/tbench/terminal-bench/.git ]; then

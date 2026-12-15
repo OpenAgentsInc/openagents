@@ -28,24 +28,48 @@ node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" plan "
 node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" fleet-json "${FLEET_ARGS[@]}" --json-out "$FLEET_JSON" >/dev/null
 cat "$OUT_DIR/plan.json" | head -n 40
 
+SNAP_FLAG=()
+if gcloud compute snapshots describe oa-tbench-v410-docker-snap --project="$PROJECT" >/dev/null 2>&1; then
+  echo "[dispatch] Detected pre-baked Docker snapshot oa-tbench-v410-docker-snap (<2s T_setup enabled!)"
+  SNAP_FLAG=(--docker-snapshot-exists)
+fi
+
 if [ "$DRY_RUN" = "1" ]; then
   echo "=== [DRY RUN] Provision commands ==="
-  node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" up "${FLEET_ARGS[@]}" --dry-run
+  node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" up "${FLEET_ARGS[@]}" "${SNAP_FLAG[@]}" --dry-run
   echo "=== [DRY RUN] Teardown commands ==="
   node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" down "${FLEET_ARGS[@]}" --dry-run
   exit 0
 fi
 
 cleanup() {
-  echo "=== [4/4] Tearing down ephemeral GCP sandbox VMs ($RUN_TAG) ==="
+  echo "=== [5/5] Tearing down ephemeral GCP sandbox VMs ($RUN_TAG) ==="
   node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" down "${FLEET_ARGS[@]}" || true
 }
 trap cleanup EXIT
 
-echo "=== [2/4] Provisioning sandbox workers ==="
-node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" up "${FLEET_ARGS[@]}"
+echo "=== [2/5] Provisioning sandbox workers ==="
+node --experimental-strip-types "$REPO/scripts/gcp-tbench-fleet/fleet.ts" up "${FLEET_ARGS[@]}" "${SNAP_FLAG[@]}"
 
-echo "=== [3/4] Running distributed Agent Q TB 4.1 sweep ($EXP_ID) ==="
+echo "=== [3/5] Waiting for worker readiness (/var/run/oa-tbench-worker.ready, 600s deadline) ==="
+WORKER_IDS=($(node --input-type=module -e "import fs from 'node:fs'; const f = JSON.parse(fs.readFileSync('$FLEET_JSON','utf8')); console.log(f.workers.map(w => w.id).join(' '));"))
+DEADLINE=$(( $(date +%s) + 600 ))
+for wid in "${WORKER_IDS[@]}"; do
+  while true; do
+    if gcloud compute ssh "$wid" --project="$PROJECT" --zone="$ZONE" --quiet --command="test -f /var/run/oa-tbench-worker.ready" >/dev/null 2>&1; then
+      echo "  [ready] $wid"
+      break
+    fi
+    if [ "$(date +%s)" -ge "$DEADLINE" ]; then
+      echo "error: timed out waiting for worker $wid readiness" >&2
+      exit 1
+    fi
+    sleep 8
+  done
+done
+
+echo "=== [4/5] Running distributed Agent Q TB 4.1 sweep ($EXP_ID) ==="
+export OA_TBENCH_AR_PREFIX="us-central1-docker.pkg.dev/${PROJECT}/openagents/tbench"
 RUNNER_ARGS=(
   --split "$SPLIT"
   --mode eval

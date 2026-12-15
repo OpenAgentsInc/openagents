@@ -417,29 +417,39 @@ export const buildGcloudTeardownCommands = (
 
 export const exportRunnerFleetManifest = (
   plan: GcpTBenchFleetPlan,
-  resolvedIpByWorkerId: Readonly<Record<string, string>> = {}
+  options?: {
+    readonly resolvedIpByWorkerId?: Readonly<Record<string, string>> | undefined
+    readonly transport?: "gcloud-ssh" | "ssh" | undefined
+  }
 ): {
   readonly schema: "openagents.tbench-workers.v1"
+  readonly project: string
   readonly runTag: string
   readonly inferenceReplicas: ReadonlyArray<TBenchInferenceReplicaSpec>
   readonly workers: ReadonlyArray<TBenchWorkerNodeSpec>
-} => ({
-  schema: "openagents.tbench-workers.v1",
-  runTag: plan.runTag,
-  inferenceReplicas: plan.inferenceReplicas,
-  workers: plan.workers.map((w) => ({
-    id: w.id,
-    host: resolvedIpByWorkerId[w.id] ?? w.id,
-    transport: "ssh",
-    zone: w.zone,
-    machineType: w.machineType,
-    vcpus: w.vcpus,
-    memoryGb: w.memoryGb,
-    gpus: w.gpus,
-    gpuModel: w.gpuModel,
-    workdir: "/opt/openagents"
-  }))
-})
+} => {
+  const transport = options?.transport ?? "gcloud-ssh"
+  const ipMap = options?.resolvedIpByWorkerId ?? {}
+  return {
+    schema: "openagents.tbench-workers.v1",
+    project: plan.project,
+    runTag: plan.runTag,
+    inferenceReplicas: plan.inferenceReplicas,
+    workers: plan.workers.map((w) => ({
+      id: w.id,
+      host: ipMap[w.id] ?? w.id,
+      transport,
+      project: plan.project,
+      zone: w.zone,
+      machineType: w.machineType,
+      vcpus: w.vcpus,
+      memoryGb: w.memoryGb,
+      gpus: w.gpus,
+      gpuModel: w.gpuModel,
+      workdir: "/opt/openagents"
+    }))
+  }
+}
 
 // ---- CLI Entrypoint ----
 
@@ -458,6 +468,8 @@ if (isDirectEntrypoint) {
   let project = DEFAULT_GCP_PROJECT
   let maxRunSeconds = 3_600
   let dryRun = false
+  let dockerSnapshotExists = false
+  let transport: "gcloud-ssh" | "ssh" = "gcloud-ssh"
   let jsonOut = ""
   let endpoints: Array<string> = []
 
@@ -477,6 +489,8 @@ if (isDirectEntrypoint) {
         .map((s) => s.trim())
         .filter(Boolean)
     else if (a === "--dry-run") dryRun = true
+    else if (a === "--docker-snapshot-exists") dockerSnapshotExists = true
+    else if (a === "--transport") transport = next() === "ssh" ? "ssh" : "gcloud-ssh"
     else if (a === "--json-out") jsonOut = next()
   }
 
@@ -497,7 +511,7 @@ if (isDirectEntrypoint) {
   if (cmd === "plan") {
     console.log(JSON.stringify(plan, null, 2))
   } else if (cmd === "fleet-json") {
-    const manifest = exportRunnerFleetManifest(plan)
+    const manifest = exportRunnerFleetManifest(plan, { transport })
     const body = `${JSON.stringify(manifest, null, 2)}\n`
     if (jsonOut) {
       fs.mkdirSync(path.dirname(path.resolve(jsonOut)), { recursive: true })
@@ -505,7 +519,7 @@ if (isDirectEntrypoint) {
     }
     console.log(body)
   } else if (cmd === "up") {
-    const cmds = buildGcloudProvisionCommands(plan, { startupScriptPath })
+    const cmds = buildGcloudProvisionCommands(plan, { startupScriptPath, dockerSnapshotExists })
     for (const c of cmds) {
       if (dryRun) {
         console.log(c.join(" "))

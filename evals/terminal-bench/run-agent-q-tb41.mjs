@@ -167,11 +167,13 @@ const verifyUpstreamPin = (manifest, skipCheck) => {
 
 const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
   new Promise((resolve) => {
-    const target = worker.sshUser ? `${worker.sshUser}@${worker.host}` : worker.host
-    const remoteDir = worker.workdir || "~/openagents"
+    const remoteDir = worker.workdir || "/opt/openagents"
+    const arEnv = process.env["OA_TBENCH_AR_PREFIX"]
+      ? `OA_TBENCH_AR_PREFIX=${JSON.stringify(process.env["OA_TBENCH_AR_PREFIX"])} `
+      : ""
     const cmdParts = [
       `cd ${remoteDir} &&`,
-      "node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs",
+      `${arEnv}node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs`,
       "--worker-shard",
       `--tasks ${shardTasks.join(",")}`,
       `--mode ${opts.mode}`,
@@ -185,20 +187,33 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       "--json"
     ].filter(Boolean)
 
-    const child = spawn(
-      "ssh",
-      [
-        "-o",
-        "BatchMode=yes",
-        "-o",
-        "StrictHostKeyChecking=accept-new",
-        "-o",
-        "ConnectTimeout=15",
-        target,
-        cmdParts.join(" ")
-      ],
-      { stdio: ["ignore", "pipe", "pipe"] }
-    )
+    const remoteCommand = cmdParts.join(" ")
+    const isGcloudSsh = worker.transport === "gcloud-ssh"
+    const spawnBin = isGcloudSsh ? "gcloud" : "ssh"
+    const target = worker.sshUser ? `${worker.sshUser}@${worker.host}` : worker.host
+    const spawnArgs = isGcloudSsh
+      ? [
+          "compute",
+          "ssh",
+          worker.id,
+          ...(worker.project ? [`--project=${worker.project}`] : []),
+          ...(worker.zone ? [`--zone=${worker.zone}`] : []),
+          "--quiet",
+          "--command",
+          remoteCommand
+        ]
+      : [
+          "-o",
+          "BatchMode=yes",
+          "-o",
+          "StrictHostKeyChecking=accept-new",
+          "-o",
+          "ConnectTimeout=15",
+          target,
+          remoteCommand
+        ]
+
+    const child = spawn(spawnBin, spawnArgs, { stdio: ["ignore", "pipe", "pipe"] })
     let stdout = ""
     let stderr = ""
     child.stdout.on("data", (d) => {
@@ -297,11 +312,11 @@ const executeSingleLocalTrial = async ({
         throw new Error(`Oracle solve.sh timed out after ${opts.timeoutSec}s`)
       }
     } else {
-      // Live Agent Q turn routed directly inside the isolated Linux container
-      const prevEndpoint = process.env["OA_PSIONIC_BASE_URL"]
-      if (assignment.inferenceBaseUrl && assignment.inferenceBaseUrl !== "local") {
-        process.env["OA_PSIONIC_BASE_URL"] = assignment.inferenceBaseUrl
-      }
+      // Live Agent Q turn routed directly inside the isolated Linux container (race-free per-trial sticky replica URL)
+      const qwen4BaseUrl =
+        assignment.inferenceBaseUrl && assignment.inferenceBaseUrl !== "local"
+          ? assignment.inferenceBaseUrl
+          : process.env["OA_QWEN4_BASE_URL"]?.trim() || "http://127.0.0.1:8093"
       const prevDisabled = process.env["OA_AGENT_Q_DISABLE_PLUGINS"]
       if (opts.disablePlugin) {
         process.env["OA_AGENT_Q_DISABLE_PLUGINS"] = opts.disablePlugin
@@ -312,10 +327,17 @@ const executeSingleLocalTrial = async ({
         import("../../packages/agent/src/q/tbench/tbenchCoordinator.ts")
       ])
       const handle = await createProgrammaticAgentQ({
-        cwd: session.hostMirrorDir
+        cwd: session.hostMirrorDir,
+        qwen4BaseUrl,
+        mode: "psionic-qwen4"
       })
       try {
-        handle.engine.bindConversationContainer(assignment.trialId, {
+        const createdSession = await handle.client.createSession({
+          cwd: session.hostMirrorDir,
+          title: `tbench:${task.slug}:${assignment.trialId}`,
+          syncUi: false
+        })
+        handle.engine.bindConversationContainer(createdSession.id, {
           containerName: session.containerName,
           dockerBin: runtime.dockerBin,
           dockerHost: runtime.dockerHost,
@@ -325,29 +347,26 @@ const executeSingleLocalTrial = async ({
           taskSlug: task.slug
         })
         const prompt = buildTBenchAgentPrompt(session)
-        const turnResult = await Promise.race([
-          handle.client.runTurn({
-            conversationId: assignment.trialId,
-            prompt,
-            cwd: session.hostMirrorDir,
-            syncUi: false
-          }),
-          new Promise((_, reject) =>
-            setTimeout(
-              () => reject(new Error(`Agent Q trial timed out after ${opts.timeoutSec}s`)),
-              opts.timeoutSec * 1000
-            )
-          )
-        ])
-        turns = Math.max(1, Number(turnResult?.turns ?? turnResult?.activities?.length ?? 1))
-        promptTokens = Number(turnResult?.usage?.promptTokens ?? 0)
-        decodeTokens = Number(turnResult?.usage?.completionTokens ?? 0)
-        snapshotBInvalidations = Number(turnResult?.diagnostics?.prefixInvalidations ?? 0)
+        const turnResult = await handle.client.runTurn({
+          conversationId: createdSession.id,
+          prompt,
+          cwd: session.hostMirrorDir,
+          timeoutMs: opts.timeoutSec * 1000,
+          bypassFastPath: true,
+          syncUi: false
+        })
+        if (!turnResult.ok && turnResult.errorText) {
+          throw new Error(`Agent Q turn error (${turnResult.ending}): ${turnResult.errorText}`)
+        }
+        turns = Math.max(1, turnResult.activities?.length ?? 1)
+        const st = turnResult.stats ?? {}
+        promptTokens = Number(st.inputTokens ?? st.promptTokens ?? 0)
+        decodeTokens = Number(st.outputTokens ?? st.completionTokens ?? 0)
+        const diag = turnResult.diagnostics ?? {}
+        snapshotBInvalidations = Number(diag.prefixInvalidations ?? 0)
       } finally {
         tAgentSec = (Date.now() - agentStart) / 1000
         await handle.close().catch(() => {})
-        if (prevEndpoint === undefined) delete process.env["OA_PSIONIC_BASE_URL"]
-        else process.env["OA_PSIONIC_BASE_URL"] = prevEndpoint
         if (prevDisabled === undefined) delete process.env["OA_AGENT_Q_DISABLE_PLUGINS"]
         else process.env["OA_AGENT_Q_DISABLE_PLUGINS"] = prevDisabled
       }
@@ -559,7 +578,9 @@ async function main() {
       : null
 
   try {
-    const hasRemoteWorkers = workers.some((w) => w.transport === "ssh")
+    const hasRemoteWorkers = workers.some(
+      (w) => w.transport === "ssh" || w.transport === "gcloud-ssh"
+    )
     if (hasRemoteWorkers && !opts.workerShardMode) {
       // Fan out shards across all remote GCE/SSH workers simultaneously!
       const endpointsCsv = inferenceReplicas.map((r) => r.baseUrl).join(",")

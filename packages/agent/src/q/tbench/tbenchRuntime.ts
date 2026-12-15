@@ -685,6 +685,40 @@ export const ensureTBenchTaskImage = async (options: {
     ? await runWithNodeFs(computeDirectoryHash12Effect(envDir))
     : "prebuilt"
   const builtTag = `oa-tbench/${task.slug}:${localHash}`
+  const arPrefix = process.env["OA_TBENCH_AR_PREFIX"]?.trim().replace(/\/+$/, "") || ""
+  const arEnvTag = arPrefix.length > 0 ? `${arPrefix}/env-${task.slug}:v4.1.0` : null
+
+  // 0. Check pre-baked GCP Artifact Registry image when OA_TBENCH_AR_PREFIX is configured (unless `--rebuild`).
+  if (arEnvTag && !options.rebuild) {
+    const cachedAr = await imageExistsLocally(runtime, arEnvTag)
+    if (cachedAr) {
+      progress?.onStepStart?.(stepId, `[tbench 3/5] Cached pre-baked image ${arEnvTag}`)
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: `[tbench 3/5] Cached pre-baked image ${arEnvTag}`,
+        exitCode: 0,
+        output: `Using warm pre-baked image ${arEnvTag}\nDigest: ${cachedAr}`
+      })
+      return { imageTag: arEnvTag, source: "cached" }
+    }
+    const arPullLabel = `[tbench 3/5] docker pull ${arEnvTag}`
+    progress?.onStatus?.(`Pulling pre-baked image ${arEnvTag}…`, task.suiteLabel)
+    progress?.onStepStart?.(stepId, arPullLabel)
+    const arPull = await runStreamingCommand({
+      bin: runtime.dockerBin,
+      args: ["pull", arEnvTag],
+      env: buildDockerEnv(runtime.dockerHost),
+      timeoutMs: task.buildTimeoutSec * 1000,
+      onLine: (line) => progress?.onStepOutput?.(stepId, line)
+    })
+    if (arPull.exitCode === 0) {
+      progress?.onStepFinish?.(stepId, {
+        commandLabel: arPullLabel,
+        exitCode: 0,
+        output: arPull.combined.trim().slice(-1200) || `Pulled ${arEnvTag}`
+      })
+      return { imageTag: arEnvTag, source: "pulled" }
+    }
+  }
 
   // 1. Check cached prebuilt image or cached local build first (unless `--rebuild` was passed).
   if (!options.rebuild) {
@@ -1111,27 +1145,51 @@ export const verifyTBenchContainerSession = async (
     let verifierWorkdir = session.containerWorkdir
 
     if (task.verifierEnvironmentMode === "separate" && task.hasSeparateVerifierDockerfile) {
-      const verHash = await runWithNodeFs(computeDirectoryHash12Effect(testsDir))
-      verifierImage = `oa-tbench-verifier/${sanitizeDockerToken(task.slug)}:${verHash}`
-      const cachedVer = await imageExistsLocally(runtime, verifierImage)
-      if (!cachedVer) {
-        progress?.onStatus?.(`Building verifier sandbox image (${task.slug})…`, "tests/Dockerfile")
-        const buildVer = await runStreamingCommand({
-          bin: runtime.dockerBin,
-          args: ["build", "-t", verifierImage, testsDir],
-          env,
-          timeoutMs: task.buildTimeoutSec * 1000,
-          onLine: (line) => {
-            progress?.onStepOutput?.(stepId, `[verifier-build] ${line}`)
-            progress?.onStatus?.(`Building verifier image (${task.slug})…`, line.slice(0, 100))
+      const arPrefix = process.env["OA_TBENCH_AR_PREFIX"]?.trim().replace(/\/+$/, "") || ""
+      const arVerTag = arPrefix.length > 0 ? `${arPrefix}/verifier-${task.slug}:v4.1.0` : null
+      let resolvedVerImage = ""
+
+      if (arVerTag) {
+        const cachedArVer = await imageExistsLocally(runtime, arVerTag)
+        if (cachedArVer) {
+          resolvedVerImage = arVerTag
+        } else {
+          const pullArVer = await runStreamingCommand({
+            bin: runtime.dockerBin,
+            args: ["pull", arVerTag],
+            env,
+            timeoutMs: task.buildTimeoutSec * 1000
+          })
+          if (pullArVer.exitCode === 0) {
+            resolvedVerImage = arVerTag
           }
-        })
-        if (buildVer.exitCode !== 0) {
-          throw new Error(
-            `Failed to build separate verifier image for ${task.slug}: ${buildVer.combined.trim().slice(-800)}`
-          )
         }
       }
+
+      if (!resolvedVerImage) {
+        const verHash = await runWithNodeFs(computeDirectoryHash12Effect(testsDir))
+        resolvedVerImage = `oa-tbench-verifier/${sanitizeDockerToken(task.slug)}:${verHash}`
+        const cachedVer = await imageExistsLocally(runtime, resolvedVerImage)
+        if (!cachedVer) {
+          progress?.onStatus?.(`Building verifier sandbox image (${task.slug})…`, "tests/Dockerfile")
+          const buildVer = await runStreamingCommand({
+            bin: runtime.dockerBin,
+            args: ["build", "-t", resolvedVerImage, testsDir],
+            env,
+            timeoutMs: task.buildTimeoutSec * 1000,
+            onLine: (line) => {
+              progress?.onStepOutput?.(stepId, `[verifier-build] ${line}`)
+              progress?.onStatus?.(`Building verifier image (${task.slug})…`, line.slice(0, 100))
+            }
+          })
+          if (buildVer.exitCode !== 0) {
+            throw new Error(
+              `Failed to build separate verifier image for ${task.slug}: ${buildVer.combined.trim().slice(-800)}`
+            )
+          }
+        }
+      }
+      verifierImage = resolvedVerImage
       verifierWorkdir = "/tests"
 
       const bootVer = await runStreamingCommand({
