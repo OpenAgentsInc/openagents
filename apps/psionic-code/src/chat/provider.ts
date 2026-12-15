@@ -62,13 +62,23 @@ export const ChatUsage = Schema.Struct({
 })
 export type ChatUsage = typeof ChatUsage.Type
 
+export const ChatTurnMetrics = Schema.Struct({
+  tokensPerSecond: Schema.Number,
+  outputTokens: Schema.Number,
+  elapsedMs: Schema.Number,
+  ttftMs: Schema.optionalKey(Schema.Number),
+  estimated: Schema.Boolean
+})
+export type ChatTurnMetrics = typeof ChatTurnMetrics.Type
+
 export const ChatTurnEvent = Schema.TaggedUnion({
   Delta: { text: Schema.String },
   ReasoningDelta: { text: Schema.String },
   Done: {
     text: Schema.String,
     reasoning: Schema.String,
-    usage: Schema.optionalKey(ChatUsage)
+    usage: Schema.optionalKey(ChatUsage),
+    metrics: Schema.optionalKey(ChatTurnMetrics)
   }
 })
 export type ChatTurnEvent = typeof ChatTurnEvent.Type
@@ -213,6 +223,22 @@ const OpenAiSsePayload = Schema.Struct({
       Schema.Struct({
         prompt_tokens: Schema.optionalKey(Schema.Number),
         completion_tokens: Schema.optionalKey(Schema.Number)
+      })
+    )
+  ),
+  psionic_metrics: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        decodeTokPerSec: Schema.optionalKey(Schema.Number),
+        ttftMs: Schema.optionalKey(Schema.Number),
+        decodeMs: Schema.optionalKey(Schema.Number)
+      })
+    )
+  ),
+  timings: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        predicted_per_second: Schema.optionalKey(Schema.Number)
       })
     )
   )
@@ -748,6 +774,8 @@ export interface ParsedSseChunk {
   readonly delta?: string | undefined
   readonly reasoningDelta?: string | undefined
   readonly usage?: ChatUsage | undefined
+  readonly serverTokPerSec?: number | undefined
+  readonly serverTtftMs?: number | undefined
   readonly done?: boolean | undefined
 }
 
@@ -813,10 +841,25 @@ export function parseSseDataPayload(
         }
       : undefined
 
-  if (text === undefined && reasoning === undefined && usage === undefined) {
+  const serverTokPerSec =
+    payload.psionic_metrics?.decodeTokPerSec ?? payload.timings?.predicted_per_second
+  const serverTtftMs = payload.psionic_metrics?.ttftMs
+
+  if (
+    text === undefined &&
+    reasoning === undefined &&
+    usage === undefined &&
+    serverTokPerSec === undefined
+  ) {
     return undefined
   }
-  return { delta: text, reasoningDelta: reasoning, usage }
+  return {
+    delta: text,
+    reasoningDelta: reasoning,
+    usage,
+    serverTokPerSec,
+    serverTtftMs
+  } satisfies ParsedSseChunk
 }
 
 const OPEN_THINK_TAG = "<think>"
@@ -989,10 +1032,20 @@ async function* iterateSseEvents(
   const reader = response.body.getReader()
   const decoder = new TextDecoder()
   const thinkSplitter = createThinkTagSplitter()
+  const startedAt = performance.now()
+  let firstTokenAt: number | undefined
   let buffer = ""
   let fullText = ""
   let fullReasoning = ""
   let latestUsage: ChatUsage | undefined
+  let serverTokPerSec: number | undefined
+  let serverTtftMs: number | undefined
+
+  const markFirstToken = (): void => {
+    if (firstTokenAt === undefined) {
+      firstTokenAt = performance.now()
+    }
+  }
 
   try {
     while (true) {
@@ -1011,12 +1064,16 @@ async function* iterateSseEvents(
         if (!chunk) continue
 
         if (chunk.usage) latestUsage = chunk.usage
+        if (chunk.serverTokPerSec !== undefined) serverTokPerSec = chunk.serverTokPerSec
+        if (chunk.serverTtftMs !== undefined) serverTtftMs = chunk.serverTtftMs
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
+          markFirstToken()
           fullReasoning += chunk.reasoningDelta
           yield ChatTurnEvent.cases.ReasoningDelta.make({ text: chunk.reasoningDelta })
         }
         if (chunk.delta && chunk.delta.length > 0) {
           for (const part of thinkSplitter.push(chunk.delta)) {
+            markFirstToken()
             if (part.kind === "reasoning") {
               fullReasoning += part.text
               yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
@@ -1030,6 +1087,7 @@ async function* iterateSseEvents(
       }
     }
     for (const part of thinkSplitter.flush()) {
+      markFirstToken()
       if (part.kind === "reasoning") {
         fullReasoning += part.text
         yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
@@ -1042,16 +1100,57 @@ async function* iterateSseEvents(
     reader.releaseLock()
   }
 
-  yield latestUsage
-    ? ChatTurnEvent.cases.Done.make({
-        text: fullText,
-        reasoning: fullReasoning,
-        usage: latestUsage
-      })
-    : ChatTurnEvent.cases.Done.make({
-        text: fullText,
-        reasoning: fullReasoning
-      })
+  const endedAt = performance.now()
+  const elapsedMs = Math.max(1, endedAt - startedAt)
+  const decodeMs = Math.max(10, endedAt - (firstTokenAt ?? startedAt))
+  const totalChars = fullText.length + fullReasoning.length
+  const hasOutput = totalChars > 0 || (latestUsage?.outputTokens ?? 0) > 0
+  const exactOutputTokens =
+    latestUsage && latestUsage.outputTokens > 0 ? latestUsage.outputTokens : undefined
+  const outputTokens = exactOutputTokens ?? Math.max(1, Math.round(totalChars / 4))
+  const estimated = serverTokPerSec === undefined && exactOutputTokens === undefined
+  const computedTps =
+    serverTokPerSec !== undefined && serverTokPerSec > 0
+      ? serverTokPerSec
+      : outputTokens / Math.max(0.01, decodeMs / 1000)
+  const ttftMs = serverTtftMs ?? (firstTokenAt !== undefined ? firstTokenAt - startedAt : undefined)
+
+  let metrics: ChatTurnMetrics | undefined
+  if (hasOutput) {
+    const baseMetrics: ChatTurnMetrics = {
+      tokensPerSecond: Math.round(computedTps * 10) / 10,
+      outputTokens,
+      elapsedMs: Math.round(elapsedMs),
+      estimated
+    }
+    metrics = ttftMs !== undefined ? { ...baseMetrics, ttftMs: Math.round(ttftMs) } : baseMetrics
+  }
+
+  if (latestUsage && metrics) {
+    yield ChatTurnEvent.cases.Done.make({
+      text: fullText,
+      reasoning: fullReasoning,
+      usage: latestUsage,
+      metrics
+    })
+  } else if (latestUsage) {
+    yield ChatTurnEvent.cases.Done.make({
+      text: fullText,
+      reasoning: fullReasoning,
+      usage: latestUsage
+    })
+  } else if (metrics) {
+    yield ChatTurnEvent.cases.Done.make({
+      text: fullText,
+      reasoning: fullReasoning,
+      metrics
+    })
+  } else {
+    yield ChatTurnEvent.cases.Done.make({
+      text: fullText,
+      reasoning: fullReasoning
+    })
+  }
 }
 
 /**

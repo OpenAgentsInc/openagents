@@ -41,12 +41,14 @@ describe("Layer 2 — SSE Parser & Provider Resolution", () => {
     expect(
       parseSseDataPayload(
         "openai",
-        '{"choices":[{"delta":{"reasoning_content":"step 1"}}],"usage":{"prompt_tokens":10,"completion_tokens":4}}'
+        '{"choices":[{"delta":{"reasoning_content":"step 1"}}],"usage":{"prompt_tokens":10,"completion_tokens":4},"psionic_metrics":{"decodeTokPerSec":80.02,"ttftMs":208.8}}'
       )
     ).toEqual({
       delta: undefined,
       reasoningDelta: "step 1",
-      usage: { inputTokens: 10, outputTokens: 4 }
+      usage: { inputTokens: 10, outputTokens: 4 },
+      serverTokPerSec: 80.02,
+      serverTtftMs: 208.8
     })
 
     expect(parseSseDataPayload("openai", "[DONE]")).toEqual({ done: true })

@@ -33,6 +33,7 @@ import {
   DEFAULT_SYSTEM_PROMPT,
   resolveChatSelection,
   type ChatEndpoint,
+  type ChatTurnMetrics,
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
@@ -58,6 +59,13 @@ const PAGE_SCROLL_LINES = 10
 function formatElapsedSeconds(ms: number): string {
   const seconds = Math.max(0.1, ms / 1000)
   return `${seconds.toFixed(1)}s`
+}
+
+export function formatTurnMetrics(metrics: ChatTurnMetrics): string {
+  const prefix = metrics.estimated ? "~" : ""
+  const tps = metrics.tokensPerSecond.toFixed(1)
+  const tok = `${prefix}${metrics.outputTokens} tok`
+  return `${prefix}${tps} tok/s · ${tok} · ${formatElapsedSeconds(metrics.elapsedMs)}`
 }
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
@@ -612,9 +620,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     const turnBox = new BoxRenderable(renderer, {
       id: `psionic-turn-${turnId}`,
       width: "100%",
+      flexDirection: "column"
+    })
+    const turnContent = new BoxRenderable(renderer, {
+      id: `psionic-turn-content-${turnId}`,
+      width: "100%",
       flexDirection: "column",
       gap: 1
     })
+    const turnFooter = new BoxRenderable(renderer, {
+      id: `psionic-turn-footer-${turnId}`,
+      width: "100%",
+      height: 1,
+      flexDirection: "row",
+      justifyContent: "flex-end",
+      paddingLeft: 1,
+      paddingRight: 1
+    })
+    const metricsText = new TextRenderable(renderer, {
+      id: `psionic-turn-metrics-${turnId}`,
+      content: "",
+      fg: theme.text.muted,
+      height: 1
+    })
+    turnFooter.add(metricsText)
+    turnBox.add(turnContent)
+    turnBox.add(turnFooter)
     scrollBox.add(turnBox)
     renderer.requestRender()
 
@@ -651,7 +682,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       })
       thinkingBox.add(thinkingHeader)
       thinkingBox.add(thinkingBody)
-      turnBox.add(thinkingBox)
+      turnContent.add(thinkingBox)
     }
 
     const ensureReplyBlock = (): MarkdownRenderable => {
@@ -670,16 +701,32 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         width: "100%"
       })
       replyBox.add(liveMarkdown)
-      turnBox.add(replyBox)
+      turnContent.add(replyBox)
       return liveMarkdown
     }
 
     let accumulated = ""
     let accumulatedReasoning = ""
+    let firstTokenAt: number | undefined
     let reasoningStartedAt: number | undefined
     let reasoningFinalized = false
     let enteredResponse = false
     let lastRenderAt = 0
+    let lastMetricsAt = 0
+
+    const updateLiveMetrics = (now: number): void => {
+      if (firstTokenAt === undefined) return
+      if (now - lastMetricsAt < 120) return
+      const decodeMs = now - firstTokenAt
+      if (decodeMs < 80) return
+      const estTokens = Math.max(
+        1,
+        Math.round((accumulated.length + accumulatedReasoning.length) / 4)
+      )
+      const tps = estTokens / (decodeMs / 1000)
+      lastMetricsAt = now
+      metricsText.content = `~${tps.toFixed(1)} tok/s`
+    }
 
     const finalizeThinkingHeader = (): void => {
       if (!thinkingHeader || reasoningFinalized) return
@@ -698,24 +745,28 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             Effect.sync(() => {
               ChatTurnEvent.match(event, {
                 ReasoningDelta: ({ text }) => {
+                  const now = Date.now()
+                  if (firstTokenAt === undefined) firstTokenAt = now
                   const firstChunk = reasoningStartedAt === undefined
                   if (firstChunk) {
-                    reasoningStartedAt = Date.now()
+                    reasoningStartedAt = now
                   }
                   ensureThinkingBlock()
                   accumulatedReasoning += text
-                  const now = Date.now()
                   if (firstChunk || now - lastRenderAt >= 45) {
                     lastRenderAt = now
                     if (thinkingBody) {
                       thinkingBody.content = accumulatedReasoning
                     }
+                    updateLiveMetrics(now)
                     activityText.content = "Thinking…"
                     activityText.fg = theme.text.muted
                     renderer.requestRender()
                   }
                 },
                 Delta: ({ text }) => {
+                  const now = Date.now()
+                  if (firstTokenAt === undefined) firstTokenAt = now
                   if (!enteredResponse) {
                     enteredResponse = true
                     finalizeThinkingHeader()
@@ -725,14 +776,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   }
                   const md = ensureReplyBlock()
                   accumulated += text
-                  const now = Date.now()
                   if (now - lastRenderAt >= 45) {
                     lastRenderAt = now
                     md.content = accumulated
+                    updateLiveMetrics(now)
                     renderer.requestRender()
                   }
                 },
-                Done: ({ text, reasoning }) => {
+                Done: ({ text, reasoning, metrics }) => {
                   if (reasoning.length > 0) {
                     accumulatedReasoning = reasoning
                     ensureThinkingBlock()
@@ -744,6 +795,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                   accumulated = text
                   const md = ensureReplyBlock()
                   md.content = accumulated.length > 0 ? accumulated : "(empty response)"
+                  if (metrics) {
+                    metricsText.content = formatTurnMetrics(metrics)
+                  }
                   activityText.content = "Ready"
                   activityText.fg = theme.text.muted
                   updateStatusBar()
@@ -768,7 +822,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         if (accumulated.length === 0 && accumulatedReasoning.length === 0) {
           scrollBox.remove(turnBox)
         } else if (replyBox && accumulated.length === 0) {
-          turnBox.remove(replyBox)
+          turnContent.remove(replyBox)
         }
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Error: ${message}`, theme.feedback.error)
