@@ -23,9 +23,11 @@ import {
   PolicyTreasurySigner,
   SOV_KIND_PROFILE,
   SOV_KIND_SCHEDULE,
+  SOV_KIND_SPARK_DELIVERY,
   SOV_KIND_STATE,
   SOV_KIND_TRAJECTORY,
   SOV_KIND_TREASURY,
+  type SovereignSparkDeliveryPayload,
   type SovereignTaprootSpendIntent,
   type SovereignTreasuryPolicyConfig,
   type SovereignTreasuryStatementV2
@@ -66,6 +68,9 @@ export interface SovereignAgentStatePayload {
   }>
   readonly tickCount: number
   readonly totalSpentSats: number
+  readonly totalEarnedSats?: number
+  readonly processedInboxIds?: ReadonlyArray<string>
+  readonly processedDeliveryIds?: ReadonlyArray<string>
   readonly lastBalanceSats: number
   readonly lastUpdatedSec: number
 }
@@ -91,6 +96,7 @@ export interface DeployedSovereignAgentBundle {
 }
 
 export interface StatelessTickResult {
+  readonly agentName: string
   readonly agentPubkeyHex: string
   readonly npub: string
   readonly tickNumber: number
@@ -101,6 +107,9 @@ export interface StatelessTickResult {
   readonly updatedStateEventId: string
   readonly spentSats: number
   readonly feeSats: number
+  readonly earnedSatsThisTick: number
+  readonly inboxMessagesRead: number
+  readonly repliedToEventId?: string
   readonly remainingBalanceSats: number
   readonly taprootSpendSighashHex: string
   readonly taprootSig64Hex: string
@@ -317,6 +326,9 @@ export async function runStatelessSovereignTick(opts: {
   readonly maxBidSats?: number
   readonly feeSats?: number
   readonly dvmPubkeyHex?: string
+  readonly taskInstruction?: string
+  readonly mentionPubkeysHex?: ReadonlyArray<string>
+  readonly replyToEventId?: string
   readonly timeoutMs?: number
   readonly core?: SovereignCoreEngine
 }): Promise<StatelessTickResult> {
@@ -335,12 +347,18 @@ export async function runStatelessSovereignTick(opts: {
   let dvmSub = null as NostrSubscriptionHandle | null
 
   try {
-    // 1. Fetch Profile (38000), State (38001), and Treasury Statement (38004) from relay
-    const [profileEvents, stateEvents, treasuryEvents] = await Promise.all([
-      relay.queryEvents([{ authors: [agentPubkeyHex], kinds: [SOV_KIND_PROFILE] }], timeoutMs),
-      relay.queryEvents([{ authors: [agentPubkeyHex], kinds: [SOV_KIND_STATE] }], timeoutMs),
-      relay.queryEvents([{ kinds: [SOV_KIND_TREASURY], "#p": [agentPubkeyHex] }], timeoutMs)
-    ])
+    // 1. Fetch Profile (38000), State (38001), Treasury (38004), Mentions (1), and Spark Deliveries (3191)
+    const [profileEvents, stateEvents, treasuryEvents, mentionEvents, deliveryEvents] =
+      await Promise.all([
+        relay.queryEvents([{ authors: [agentPubkeyHex], kinds: [SOV_KIND_PROFILE] }], timeoutMs),
+        relay.queryEvents([{ authors: [agentPubkeyHex], kinds: [SOV_KIND_STATE] }], timeoutMs),
+        relay.queryEvents([{ kinds: [SOV_KIND_TREASURY], "#p": [agentPubkeyHex] }], timeoutMs),
+        relay.queryEvents([{ kinds: [1], "#p": [agentPubkeyHex], limit: 24 }], timeoutMs),
+        relay.queryEvents(
+          [{ kinds: [SOV_KIND_SPARK_DELIVERY], "#p": [agentPubkeyHex], limit: 24 }],
+          timeoutMs
+        )
+      ])
 
     const profileEv = newestReplaceable(profileEvents)
     const stateEv = newestReplaceable(stateEvents)
@@ -375,17 +393,104 @@ export async function runStatelessSovereignTick(opts: {
     const prevState = JSON.parse(statePlaintext) as SovereignAgentStatePayload
     const nextTick = prevState.tickCount + 1
 
+    const seenInboxIds = new Set(prevState.processedInboxIds ?? [])
+    const seenDeliveryIds = new Set(prevState.processedDeliveryIds ?? [])
+
+    const unreadMentions = mentionEvents
+      .filter((ev) => ev.pubkey !== agentPubkeyHex && !seenInboxIds.has(ev.id))
+      .sort((a, b) => (a.created_at !== b.created_at ? a.created_at - b.created_at : a.id.localeCompare(b.id)))
+
+    const unreadDeliveries: Array<{ readonly ev: SignedNostrEvent; readonly payload: SovereignSparkDeliveryPayload }> = []
+    for (const ev of deliveryEvents) {
+      if (seenDeliveryIds.has(ev.id)) continue
+      try {
+        const parsed = JSON.parse(ev.content) as SovereignSparkDeliveryPayload
+        if (
+          parsed.schema === "openagents.spark-frost-delivery.v1" &&
+          parsed.recipientAgentPubkeyHex === agentPubkeyHex
+        ) {
+          unreadDeliveries.push({ ev, payload: parsed })
+        }
+      } catch {
+        // ignore malformed delivery
+      }
+    }
+
+    // Resolve human-readable peer names from relay kind:38000 profiles
+    const peerPubkeysToLookup = Array.from(
+      new Set([
+        ...unreadMentions.map((m) => m.pubkey),
+        ...unreadDeliveries.map((d) => d.payload.senderAgentPubkeyHex),
+        ...(opts.mentionPubkeysHex ?? [])
+      ])
+    ).filter((pk) => pk !== agentPubkeyHex)
+
+    const peerNames = new Map<string, string>()
+    if (peerPubkeysToLookup.length > 0) {
+      const peerProfEvs = await relay.queryEvents(
+        [{ authors: peerPubkeysToLookup, kinds: [SOV_KIND_PROFILE] }],
+        timeoutMs
+      )
+      for (const pk of peerPubkeysToLookup) {
+        const latest = newestReplaceable(peerProfEvs.filter((e) => e.pubkey === pk))
+        if (latest) {
+          try {
+            const p = JSON.parse(latest.content) as SovereignAgentProfilePayload
+            if (p.name) peerNames.set(pk, p.name)
+          } catch {
+            // ignore
+          }
+        }
+      }
+    }
+    const labelForPeer = (pk: string) => peerNames.get(pk) ?? encodeNpub(pk).slice(0, 16)
+
+    const earnedSatsThisTick = unreadDeliveries.reduce((acc, d) => acc + d.payload.amountSats, 0)
     const maxBidSats = opts.maxBidSats ?? treasuryStmt.policy.perOperationCapSats
-    const prompt = [
-      `Agent: ${profile.name} (${npub})`,
+
+    const promptLines: Array<string> = [
+      `Agent: ${profile.name} (${npub}) — ${profile.about}`,
       `Tick: #${nextTick}`,
-      `Treasury Balance: ${treasuryStmt.balanceSats} sats at ${profile.taprootAddress}`,
-      `Active Goals: ${prevState.goals.join(" | ")}`,
+      `Treasury Balance: ${treasuryStmt.balanceSats} sats (earned: ${treasuryStmt.replenishedSats} sats, spent: ${treasuryStmt.settledSats} sats) at ${profile.taprootAddress}`,
+      `Active Goals: ${prevState.goals.join(" | ")}`
+    ]
+    if (unreadDeliveries.length > 0) {
+      promptLines.push(
+        `Incoming FROST Spark Bitcoin Payments Received:`,
+        ...unreadDeliveries.map(
+          (d) =>
+            `  - +${d.payload.amountSats} sats from @${labelForPeer(d.payload.senderAgentPubkeyHex)}: "${d.payload.memo}"`
+        )
+      )
+    }
+    if (unreadMentions.length > 0) {
+      promptLines.push(
+        `Unread Nostr Mentions from Peer Sovereign Agents:`,
+        ...unreadMentions.map(
+          (m) => `  - @${labelForPeer(m.pubkey)} (event ${m.id.slice(0, 10)}): ${m.content}`
+        )
+      )
+    }
+    if (peerPubkeysToLookup.length > 0) {
+      promptLines.push(
+        `Collaborating Peers on Relay: ${peerPubkeysToLookup.map((pk) => `@${labelForPeer(pk)}`).join(", ")}`
+      )
+    }
+    promptLines.push(
       prevState.memory.length > 0
         ? `Previous Tick Summary: ${prevState.memory[prevState.memory.length - 1]!.summary}`
-        : "Previous Tick Summary: (cold boot — first autonomous tick)",
-      `Produce a concise status update advancing the active goals.`
-    ].join("\n")
+        : "Previous Tick Summary: (cold boot — first autonomous tick)"
+    )
+    if (opts.taskInstruction) {
+      promptLines.push(`Current Task Directive: ${opts.taskInstruction}`)
+    } else if (unreadMentions.length > 0) {
+      promptLines.push(
+        `Respond directly and substantively to your peers' Nostr messages while advancing your active goals.`
+      )
+    } else {
+      promptLines.push(`Produce a concise status update advancing the active goals.`)
+    }
+    const prompt = promptLines.join("\n")
 
     // 3. Subscribe to NIP-90 feedback (7000) & result (6050) BEFORE publishing 5050 job request
     let jobEventId = ""
@@ -535,7 +640,7 @@ export async function runStatelessSovereignTick(opts: {
           const tags: Array<Array<string>> = [
             ["i", prompt, "text"],
             ["bid", String(maxBidSats * 1000)],
-            ["param", "max_tokens", "320"]
+            ["param", "max_tokens", "480"]
           ]
           if (opts.dvmPubkeyHex) {
             tags.push(["p", opts.dvmPubkeyHex])
@@ -567,15 +672,30 @@ export async function runStatelessSovereignTick(opts: {
 
     // 4. Threshold-sign public Nostr note (kind: 1) + verifiable Trajectory Session (kind: 38030)
     const nowAfterSec = Math.max(Math.floor(Date.now() / 1000), stateEv.created_at + 1)
+    const replyTargetId =
+      opts.replyToEventId ??
+      (unreadMentions.length > 0 ? unreadMentions[unreadMentions.length - 1]!.id : undefined)
+    const recipientPeers = Array.from(
+      new Set([
+        ...(opts.mentionPubkeysHex ?? []),
+        ...unreadMentions.map((m) => m.pubkey)
+      ])
+    ).filter((pk) => pk !== agentPubkeyHex)
+
+    const noteTags: Array<Array<string>> = [
+      ["t", "sovereign-agent"],
+      ["agent_name", profile.name],
+      ["tick", String(nextTick)],
+      ...(replyTargetId ? [["e", replyTargetId, opts.relayUrl, "reply"]] : []),
+      ["e", jobEventId, "", "mention"],
+      ...recipientPeers.map((pk) => ["p", pk])
+    ]
+
     const noteEv = await runnerNode.thresholdSignNostrEvent(
       {
         created_at: nowAfterSec,
         kind: 1,
-        tags: [
-          ["t", "sovereign-agent"],
-          ["tick", String(nextTick)],
-          ["e", jobEventId]
-        ],
+        tags: noteTags,
         content: dvmResponseText
       },
       [policyIndex],
@@ -614,6 +734,12 @@ export async function runStatelessSovereignTick(opts: {
     await relay.publishEvent(trajEv, timeoutMs)
 
     // 5. Re-encrypt updated AgentState via 2-of-3 Bifrost ECDH and publish to relay
+    const mergedInboxIds = Array.from(
+      new Set([...seenInboxIds, ...unreadMentions.map((m) => m.id)])
+    )
+    const mergedDeliveryIds = Array.from(
+      new Set([...seenDeliveryIds, ...unreadDeliveries.map((d) => d.ev.id)])
+    )
     const nextState: SovereignAgentStatePayload = {
       schema: "openagents.sovereign-state.v1",
       goals: prevState.goals,
@@ -630,6 +756,9 @@ export async function runStatelessSovereignTick(opts: {
       ],
       tickCount: nextTick,
       totalSpentSats: prevState.totalSpentSats + spentSats + feeSats,
+      totalEarnedSats: (prevState.totalEarnedSats ?? 0) + earnedSatsThisTick,
+      processedInboxIds: mergedInboxIds,
+      processedDeliveryIds: mergedDeliveryIds,
       lastBalanceSats: remainingBalanceSats,
       lastUpdatedSec: nowAfterSec
     }
@@ -657,6 +786,7 @@ export async function runStatelessSovereignTick(opts: {
     await relay.publishEvent(nextStateEv, timeoutMs)
 
     return {
+      agentName: profile.name,
       agentPubkeyHex,
       npub,
       tickNumber: nextTick,
@@ -667,6 +797,9 @@ export async function runStatelessSovereignTick(opts: {
       updatedStateEventId: nextStateEv.id,
       spentSats,
       feeSats,
+      earnedSatsThisTick,
+      inboxMessagesRead: unreadMentions.length,
+      ...(replyTargetId ? { repliedToEventId: replyTargetId } : {}),
       remainingBalanceSats,
       taprootSpendSighashHex,
       taprootSig64Hex

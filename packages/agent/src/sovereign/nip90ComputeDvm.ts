@@ -36,9 +36,12 @@ export function makeOpenAiCompatibleBackend(opts: {
   readonly baseUrl: string
   readonly modelId: string
   readonly apiKey?: string
+  readonly systemPrompt?: string
+  readonly disableThinking?: boolean
   readonly timeoutMs?: number
 }): LlmInferenceBackend {
-  const timeoutMs = opts.timeoutMs ?? 25_000
+  const timeoutMs = opts.timeoutMs ?? 30_000
+  const disableThinking = opts.disableThinking ?? true
   const normalizedBase = opts.baseUrl.replace(/\/+$/, "")
   return {
     modelId: opts.modelId,
@@ -49,6 +52,8 @@ export function makeOpenAiCompatibleBackend(opts: {
       if (opts.apiKey) {
         headers["Authorization"] = `Bearer ${opts.apiKey}`
       }
+      const userContent =
+        disableThinking && !prompt.startsWith("/no_think") ? `/no_think\n${prompt}` : prompt
       const res = await fetch(`${normalizedBase}/v1/chat/completions`, {
         method: "POST",
         headers,
@@ -58,16 +63,17 @@ export function makeOpenAiCompatibleBackend(opts: {
             {
               role: "system",
               content:
-                "You are an autonomous Sovereign Agent operating on Nostr and Bitcoin. Reply concisely in 1-2 sentences with concrete next action or insight."
+                opts.systemPrompt ??
+                "You are an autonomous Sovereign Agent operating on Nostr and Bitcoin. Reply concisely in 2-4 sharp sentences with concrete technical substance, addressing peers by name when replying."
             },
             {
               role: "user",
-              content: prompt
+              content: userContent
             }
           ],
           max_tokens: maxTokens,
-          temperature: 0.2,
-          chat_template_kwargs: { enable_thinking: false },
+          temperature: 0.3,
+          ...(disableThinking ? { chat_template_kwargs: { enable_thinking: false } } : {}),
           stream: false
         }),
         signal: AbortSignal.timeout(timeoutMs)
@@ -117,6 +123,7 @@ export class Nip90ComputeDvm {
   >()
   private readonly settledPurchaseIds = new Set<string>()
   private readonly spentUtxos = new Set<string>()
+  private generationTail: Promise<void> = Promise.resolve()
 
   constructor(opts: {
     readonly core: SovereignCoreEngine
@@ -195,7 +202,7 @@ export class Nip90ComputeDvm {
     }
 
     const maxTokTag = ev.tags.find((t) => t[0] === "param" && t[1] === "max_tokens")
-    const maxTokens = maxTokTag?.[2] ? Math.min(512, Math.max(16, Number(maxTokTag[2]))) : 128
+    const maxTokens = maxTokTag?.[2] ? Math.min(768, Math.max(16, Number(maxTokTag[2]))) : 256
 
     this.pendingJobs.set(ev.id, { jobEvent: ev, prompt, maxTokens })
 
@@ -251,7 +258,9 @@ export class Nip90ComputeDvm {
     this.spentUtxos.add(proof.spendIntent.prevUtxoId)
 
     try {
-      const completion = await this.backend.generate(pending.prompt, pending.maxTokens)
+      const completion = await this.enqueueGeneration(() =>
+        this.backend.generate(pending.prompt, pending.maxTokens)
+      )
       const resEv = this.core.signNostrEventSingleKey(this.secretHex, {
         created_at: Math.floor(Date.now() / 1000),
         kind: NIP90_KIND_TEXT_GEN_RES,
@@ -271,6 +280,20 @@ export class Nip90ComputeDvm {
         jobId: pending.jobEvent.id,
         message: err instanceof Error ? err.message : String(err)
       })
+    }
+  }
+
+  private async enqueueGeneration<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.generationTail
+    let release!: () => void
+    this.generationTail = new Promise<void>((r) => {
+      release = r
+    })
+    await prev.catch(() => {})
+    try {
+      return await fn()
+    } finally {
+      release()
     }
   }
 

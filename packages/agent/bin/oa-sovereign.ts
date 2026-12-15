@@ -7,6 +7,7 @@ import path from "node:path"
 import { fileURLToPath } from "node:url"
 import {
   decodeShareCredential,
+  deployAndRunSovereignTrio,
   deploySovereignAgent,
   guardianRevokeRunnerAndSweep,
   makeOpenAiCompatibleBackend,
@@ -16,10 +17,12 @@ import {
   PolicyTreasurySigner,
   rotateSovereignAgentKeyShares,
   runStatelessSovereignTick,
+  sendPeerSparkPayment,
   SovereignCoreEngine,
   startEmbeddedNostrRelay,
   transferSparkLeafStateless,
-  type SovereignBitcoinNetwork
+  type SovereignBitcoinNetwork,
+  type StatelessTickResult
 } from "../src/sovereign/index.ts"
 
 function flag(args: ReadonlyArray<string>, name: string): string | undefined {
@@ -78,6 +81,10 @@ async function runSubprocessStatelessTick(opts: {
   readonly relayUrl: string
   readonly runnerShare: string
   readonly maxBidSats?: number
+  readonly dvmPubkeyHex?: string
+  readonly mentionPubkeysHex?: ReadonlyArray<string>
+  readonly replyToEventId?: string
+  readonly taskInstruction?: string
 }): Promise<{ readonly exitCode: number; readonly stdout: string; readonly stderr: string; readonly filesWritten: number }> {
   const scriptPath = fileURLToPath(import.meta.url)
   const emptyWorkdir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-sov-zero-disk-"))
@@ -95,6 +102,18 @@ async function runSubprocessStatelessTick(opts: {
     if (opts.maxBidSats !== undefined) {
       cliArgs.push("--max-bid-sats", String(opts.maxBidSats))
     }
+    if (opts.dvmPubkeyHex) {
+      cliArgs.push("--dvm-pubkey", opts.dvmPubkeyHex)
+    }
+    if (opts.mentionPubkeysHex && opts.mentionPubkeysHex.length > 0) {
+      cliArgs.push("--mention", opts.mentionPubkeysHex.join(","))
+    }
+    if (opts.replyToEventId) {
+      cliArgs.push("--reply-to", opts.replyToEventId)
+    }
+    if (opts.taskInstruction) {
+      cliArgs.push("--instruction", opts.taskInstruction)
+    }
     const res = await new Promise<{ exitCode: number; stdout: string; stderr: string }>(
       (resolve, reject) => {
         const child = spawn(process.execPath, cliArgs, {
@@ -108,8 +127,8 @@ async function runSubprocessStatelessTick(opts: {
         })
         const timer = setTimeout(() => {
           child.kill("SIGKILL")
-          reject(new Error("Stateless tick subprocess timed out after 45s"))
-        }, 45_000)
+          reject(new Error("Stateless tick subprocess timed out after 60s"))
+        }, 60_000)
         let stdout = ""
         let stderr = ""
         child.stdout.on("data", (d: Buffer) => {
@@ -149,6 +168,8 @@ async function main(): Promise<void> {
         "  policy-signer   Run headless Share 2 Bifrost + #authority Treasury Signer",
         "  compute-dvm     Run headless NIP-90 Paid Compute DVM (5050 -> 7000 -> 6050)",
         "  tick            Run ONE zero-disk stateless tick (--relay URL --share bfshare1...)",
+        "  pay-peer        Send 2-of-3 FROST Spark Bitcoin leaf to a peer agent (--to <pubkey>)",
+        "  run-trio        Deploy Alice, Bob, and Carol via Pedersen DKG and run live collaboration",
         "  run-mvp-e2e     Full live E2E: Coax Nostr relay + live local LLM + 2 cold ticks + sweep"
       ].join("\n")
     )
@@ -272,13 +293,150 @@ async function main(): Promise<void> {
       throw new Error("tick requires ONLY --relay ws://... and --share bfshare1...")
     }
     const maxBid = flag(argv, "--max-bid-sats")
+    const dvmPubkeyHex = flag(argv, "--dvm-pubkey")
+    const mentionRaw = flag(argv, "--mention")
+    const replyToEventId = flag(argv, "--reply-to")
+    const taskInstruction = flag(argv, "--instruction")
+    const mentionPubkeysHex = mentionRaw
+      ? mentionRaw
+          .split(",")
+          .map((x) => x.trim())
+          .filter((x) => x.length > 0)
+      : undefined
     const res = await runStatelessSovereignTick({
       relayUrl,
       runnerShareCredential: share,
       ...(maxBid !== undefined ? { maxBidSats: Number(maxBid) } : {}),
+      ...(dvmPubkeyHex ? { dvmPubkeyHex } : {}),
+      ...(mentionPubkeysHex ? { mentionPubkeysHex } : {}),
+      ...(replyToEventId ? { replyToEventId } : {}),
+      ...(taskInstruction ? { taskInstruction } : {}),
       core
     })
     console.log(JSON.stringify(res, null, 2))
+    return
+  }
+
+  if (verb === "pay-peer") {
+    const relayUrl = flag(argv, "--relay") ?? "wss://relay.openagents.com"
+    const share = flag(argv, "--share")
+    const recipientAgentPubkeyHex = flag(argv, "--to")
+    const amountSats = intFlag(argv, "--sats", 0)
+    const memo = flag(argv, "--memo") ?? "Sovereign peer Spark payment"
+    const inReplyToEventId = flag(argv, "--reply-to")
+    if (!share || !recipientAgentPubkeyHex || amountSats <= 0) {
+      throw new Error("pay-peer requires --share <bfshare1...>, --to <agent_pubkey_hex>, --sats <N>")
+    }
+    const out = await sendPeerSparkPayment({
+      relayUrl,
+      senderRunnerShareCredential: share,
+      recipientAgentPubkeyHex,
+      amountSats,
+      memo,
+      ...(inReplyToEventId ? { inReplyToEventId } : {}),
+      core
+    })
+    console.log(JSON.stringify(out, null, 2))
+    return
+  }
+
+  if (verb === "run-trio") {
+    const useLocalRelay = argv.includes("--local-relay")
+    let embeddedRelay: Awaited<ReturnType<typeof startEmbeddedNostrRelay>> | null = null
+    let llamaChild: ChildProcess | null = null
+
+    try {
+      let relayUrl: string
+      if (useLocalRelay) {
+        embeddedRelay = await startEmbeddedNostrRelay({ core })
+        relayUrl = embeddedRelay.url
+      } else {
+        relayUrl = flag(argv, "--relay") ?? "wss://relay.openagents.com"
+      }
+
+      let llmUrl = flag(argv, "--llm-url")
+      let modelId = flag(argv, "--model")
+
+      if (!llmUrl) {
+        // Prefer live local Psionic Qwen4-35B-A3B Metal server when available
+        try {
+          const probe = await fetch("http://127.0.0.1:8093/v1/models", {
+            signal: AbortSignal.timeout(1_500)
+          })
+          if (probe.ok) {
+            const j = (await probe.json()) as { readonly data?: ReadonlyArray<{ readonly id?: string }> }
+            const discovered = j.data?.[0]?.id
+            if (discovered) {
+              llmUrl = "http://127.0.0.1:8093"
+              modelId = modelId ?? discovered
+            }
+          }
+        } catch {
+          // fall through to Inkling-2-Mini llama-server
+        }
+      }
+
+      if (!llmUrl) {
+        const llamaBin =
+          flag(argv, "--llama-bin") ?? path.join(os.homedir(), ".openagents", "bin", "llama-server")
+        const modelPath =
+          flag(argv, "--model-path") ??
+          path.join(
+            os.homedir(),
+            ".openagents",
+            "models",
+            "inkling-2-mini",
+            "Inkling-2-Mini-IQ4_NL.gguf"
+          )
+        const llmPort = await allocateFreePort()
+        llmUrl = `http://127.0.0.1:${llmPort}`
+        modelId = modelId ?? "Inkling-2-Mini"
+        llamaChild = spawn(
+          llamaBin,
+          ["-m", modelPath, "--host", "127.0.0.1", "--port", String(llmPort), "-c", "4096"],
+          { stdio: ["ignore", "pipe", "pipe"] }
+        )
+        await waitForHttpOk(`${llmUrl}/health`, 60_000)
+      }
+
+      const keepAliveSec = intFlag(argv, "--keep-alive-sec", 0)
+      const summary = await deployAndRunSovereignTrio({
+        relayUrl,
+        backend: makeOpenAiCompatibleBackend({
+          baseUrl: llmUrl,
+          modelId: modelId ?? "qwen4-35b-a3b"
+        }),
+        keepAliveMs: keepAliveSec * 1_000,
+        onProgress: (line) => {
+          console.error(line)
+        },
+        executeTick: async (req) => {
+          const proc = await runSubprocessStatelessTick({
+            relayUrl: req.relayUrl,
+            runnerShare: req.runnerShareCredential,
+            dvmPubkeyHex: req.dvmPubkeyHex,
+            ...(req.mentionPubkeysHex ? { mentionPubkeysHex: req.mentionPubkeysHex } : {}),
+            ...(req.replyToEventId ? { replyToEventId: req.replyToEventId } : {}),
+            ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {})
+          })
+          if (proc.exitCode !== 0 || proc.filesWritten !== 0) {
+            throw new Error(
+              `Zero-disk stateless tick subprocess failed (exit=${proc.exitCode}, files=${proc.filesWritten}): ${proc.stderr}`
+            )
+          }
+          return {
+            tick: JSON.parse(proc.stdout) as StatelessTickResult,
+            filesWrittenToDisk: proc.filesWritten
+          }
+        },
+        core
+      })
+
+      console.log(JSON.stringify(summary, null, 2))
+    } finally {
+      if (llamaChild) llamaChild.kill("SIGTERM")
+      if (embeddedRelay) await embeddedRelay.close()
+    }
     return
   }
 

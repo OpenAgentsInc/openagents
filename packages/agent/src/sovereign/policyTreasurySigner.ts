@@ -15,7 +15,7 @@ import {
   type FrostrShareCredential,
   type SignedNostrEvent
 } from "./credentials.ts"
-import { NostrRelayClient } from "./nostrRelayClient.ts"
+import { NostrRelayClient, type NostrSubscriptionHandle } from "./nostrRelayClient.ts"
 import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 
 /** Addressable Nostr event kinds for Sovereign Agent relay-native records. */
@@ -24,6 +24,7 @@ export const SOV_KIND_STATE = 38001
 export const SOV_KIND_SCHEDULE = 38002
 export const SOV_KIND_TREASURY = 38004
 export const SOV_KIND_TRAJECTORY = 38030
+export const SOV_KIND_SPARK_DELIVERY = 3191
 
 export interface SovereignTreasuryPolicyConfig {
   readonly allowanceSats: number
@@ -80,6 +81,26 @@ export interface SovereignTreasuryStatementV2 {
   readonly revokedShareIndices: ReadonlyArray<number>
   readonly policy: SovereignTreasuryPolicyConfig
   readonly updatedAtSec: number
+}
+
+export interface SovereignSparkDeliveryPayload {
+  readonly schema: "openagents.spark-frost-delivery.v1"
+  readonly transferId: string
+  readonly senderAgentPubkeyHex: string
+  readonly senderTaprootPubkeyHex: string
+  readonly senderTaprootAddress: string
+  readonly recipientAgentPubkeyHex: string
+  readonly recipientTaprootAddress: string
+  readonly amountSats: number
+  readonly feeSats: number
+  readonly nextTimelockBlocks: number
+  readonly memo: string
+  readonly inReplyToEventId?: string
+  readonly spendIntent: SovereignTaprootSpendIntent
+  readonly transferLeafSig64Hex: string
+  readonly refundBranchSig64Hex: string
+  readonly policyReceiptEvent: SignedNostrEvent
+  readonly deliveredAtSec: number
 }
 
 /**
@@ -182,6 +203,8 @@ export class PolicyTreasurySigner {
   private readonly revokedShareIndices = new Set<number>()
   private readonly completedPurchases = new Map<string, SovereignTreasuryReceiptV2>()
   private readonly signedSparkRefunds = new Set<string>()
+  private readonly claimedSparkTransferIds = new Set<string>()
+  private deliverySub: NostrSubscriptionHandle | null = null
 
   get group(): FrostrGroupCredential {
     return this._group
@@ -259,23 +282,130 @@ export class PolicyTreasurySigner {
       authSecretHex: nextShare.transportSecretHex
     })
     const prevRelay = this.relay
+    this.deliverySub?.close()
+    this.deliverySub = null
     this.bifrost.stop()
     this._group = nextGroup
     this._share = nextShare
     this.relay = nextRelay
     this.revokedShareIndices.clear()
     this.bifrost = this.buildBifrostNode()
-    this.bifrost.start()
+    this.start()
     prevRelay.close()
     return await this.publishStatement()
   }
 
   start(): void {
     this.bifrost.start()
+    if (!this.deliverySub) {
+      const since = Math.floor(Date.now() / 1000) - 10
+      this.deliverySub = this.relay.subscribe(
+        [
+          {
+            kinds: [SOV_KIND_SPARK_DELIVERY],
+            "#p": [this._group.agentPubkeyHex],
+            since
+          }
+        ],
+        (ev) => {
+          void this.ingestSparkDeliveryEvent(ev).catch(() => {})
+        }
+      )
+    }
   }
 
   stop(): void {
+    this.deliverySub?.close()
+    this.deliverySub = null
     this.bifrost.stop()
+  }
+
+  /**
+   * Cryptographically verifies an incoming peer-to-peer 2-of-3 FROST Spark leaf delivery
+   * (`kind: 3191`) — checking both BIP-340 Schnorr leaf + refund signatures and the sender's
+   * Policy Signer treasury receipt — and credits the recipient's autonomous treasury.
+   */
+  async ingestSparkDeliveryEvent(ev: SignedNostrEvent): Promise<boolean> {
+    if (ev.kind !== SOV_KIND_SPARK_DELIVERY) return false
+    if (!this.core.verifyNostrEvent(ev)) return false
+    let payload: SovereignSparkDeliveryPayload
+    try {
+      payload = JSON.parse(ev.content) as SovereignSparkDeliveryPayload
+    } catch {
+      return false
+    }
+    if (payload.schema !== "openagents.spark-frost-delivery.v1") return false
+    if (ev.pubkey !== payload.senderAgentPubkeyHex) return false
+    if (
+      payload.recipientAgentPubkeyHex !== this._group.agentPubkeyHex ||
+      payload.recipientTaprootAddress !== this.taprootAddress ||
+      payload.spendIntent.destination !== this.taprootAddress ||
+      payload.spendIntent.amountSats !== payload.amountSats ||
+      payload.amountSats <= 0
+    ) {
+      return false
+    }
+    if (this.claimedSparkTransferIds.has(payload.transferId)) {
+      return false
+    }
+
+    let expectedTransferHash: string
+    try {
+      expectedTransferHash = computeSovereignTaprootSighash(payload.spendIntent)
+    } catch {
+      return false
+    }
+    if (
+      !this.core.verifySchnorr(
+        expectedTransferHash,
+        payload.senderTaprootPubkeyHex,
+        payload.transferLeafSig64Hex
+      )
+    ) {
+      return false
+    }
+
+    const expectedRefundHash = computeSparkRefundBranchSighash({
+      transferId: payload.transferId,
+      sourceLeafId: payload.spendIntent.prevUtxoId,
+      recipient: this.taprootAddress,
+      amountSats: payload.amountSats,
+      nextTimelockBlocks: payload.nextTimelockBlocks
+    })
+    if (
+      !this.core.verifySchnorr(
+        expectedRefundHash,
+        payload.senderTaprootPubkeyHex,
+        payload.refundBranchSig64Hex
+      )
+    ) {
+      return false
+    }
+
+    if (!this.core.verifyNostrEvent(payload.policyReceiptEvent)) {
+      return false
+    }
+    let senderReceipt: SovereignTreasuryReceiptV2
+    try {
+      senderReceipt = JSON.parse(payload.policyReceiptEvent.content) as SovereignTreasuryReceiptV2
+    } catch {
+      return false
+    }
+    if (
+      senderReceipt.schema !== "openagents.sovereign-treasury-receipt.v2" ||
+      senderReceipt.agentPubkeyHex !== payload.senderAgentPubkeyHex ||
+      senderReceipt.spendSighashHex !== expectedTransferHash ||
+      senderReceipt.amountSats !== payload.amountSats
+    ) {
+      return false
+    }
+
+    this.claimedSparkTransferIds.add(payload.transferId)
+    this.balanceSats += payload.amountSats
+    this.replenishedSats += payload.amountSats
+    this.currentUtxoId = `utxo:spark-${payload.transferId.slice(0, 12)}:0`
+    await this.publishStatement()
+    return true
   }
 
   revokeShareIndex(index: number): void {

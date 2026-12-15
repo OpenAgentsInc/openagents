@@ -28,6 +28,7 @@ export class NostrRelayClient {
   private readonly connAuthSecretHex: string
   private ws: WebSocket | null = null
   private authPromise: Promise<void> | null = null
+  private onAuthChallengeArrived: (() => void) | null = null
   private readonly okWaiters = new Map<
     string,
     {
@@ -61,12 +62,28 @@ export class NostrRelayClient {
       typeof optsOrTimeout === "object" ? optsOrTimeout.authSecretHex : undefined
     const client = new NostrRelayClient(relayUrl, core, authSecretHex)
     await client.open(timeoutMs)
-    // Allow immediate post-101 NIP-42 ["AUTH", challenge] frame (as Coax R1 sends) to settle
-    await new Promise((r) => setTimeout(r, 40))
+    const isLocal =
+      relayUrl.startsWith("ws://127.0.0.1") || relayUrl.startsWith("ws://localhost")
+    await client.waitForInitialAuthChallenge(isLocal ? 35 : 600)
     if (client.authPromise) {
       await client.authPromise
     }
     return client
+  }
+
+  private async waitForInitialAuthChallenge(maxWaitMs: number): Promise<void> {
+    if (this.authPromise) return
+    await new Promise<void>((resolve) => {
+      const timer = setTimeout(() => {
+        this.onAuthChallengeArrived = null
+        resolve()
+      }, maxWaitMs)
+      this.onAuthChallengeArrived = () => {
+        clearTimeout(timer)
+        this.onAuthChallengeArrived = null
+        resolve()
+      }
+    })
   }
 
   private async open(timeoutMs: number): Promise<void> {
@@ -139,6 +156,7 @@ export class NostrRelayClient {
     if (verb === "AUTH" && typeof parsed[1] === "string") {
       const challenge = parsed[1]
       this.authPromise = this.respondNip42Auth(challenge)
+      this.onAuthChallengeArrived?.()
       return
     }
     if (verb === "OK" && typeof parsed[1] === "string") {

@@ -100,7 +100,9 @@ describe("Sovereign Core C11 Parity + Live Coax R1 Relay DKG, Reshare & Spark Va
     }
   })
 
-  it("matches native C11 liboa_sovereign_core.a bit-for-bit across deal, FROST Taproot sign, ECDH, and Pedersen DKG", () => {
+  it(
+    "matches native C11 liboa_sovereign_core.a bit-for-bit across deal, FROST Taproot sign, ECDH, and Pedersen DKG",
+    () => {
     const parityBin = path.join(REPO_ROOT, "packages/agent/build/sovereign-core-parity")
     if (!fs.existsSync(parityBin)) {
       execFileSync("bash", [path.join(REPO_ROOT, "scripts/build-sovereign-core.sh")], {
@@ -256,9 +258,11 @@ describe("Sovereign Core C11 Parity + Live Coax R1 Relay DKG, Reshare & Spark Va
       ],
       content: "hello\t\"coax\"\nnostr\\event_sign"
     })
-    expect(ev.id).toBe(computeNostrEventId(ev).idHex)
-    expect(core.verifyNostrEvent(ev)).toBe(true)
-  })
+      expect(ev.id).toBe(computeNostrEventId(ev).idHex)
+      expect(core.verifyNostrEvent(ev)).toBe(true)
+    },
+    60_000
+  )
 
   it("executes Bifrost /ping->/pong, /sign/result, and /ecdh/result over live compiled protocols/nostr/relay", async () => {
     const dealt = core.dealThresholdKeyset({

@@ -12,7 +12,10 @@ import {
   computeSovereignTaprootSighash,
   computeSparkRefundBranchSighash,
   SOV_KIND_PROFILE,
+  SOV_KIND_SPARK_DELIVERY,
   SOV_KIND_TREASURY,
+  type SovereignSparkDeliveryPayload,
+  type SovereignTaprootSpendIntent,
   type SovereignTreasuryStatementV2
 } from "./policyTreasurySigner.ts"
 
@@ -175,8 +178,11 @@ export async function transferSparkLeafStateless(opts: {
   readonly feeSats?: number
   readonly reason?: string
   readonly core?: SovereignCoreEngine
-}): Promise<{
+  }): Promise<{
   readonly transferPackage: SignedSparkTransferPackage
+  readonly spendIntent: SovereignTaprootSpendIntent
+  readonly nextTimelockBlocks: number
+  readonly senderProfile: SovereignAgentProfilePayload
   readonly updatedVaultState: SparkVaultStateV1
   readonly updatedVaultEventId: string
 }> {
@@ -197,8 +203,8 @@ export async function transferSparkLeafStateless(opts: {
     const profEv = newestVaultEvent(profEvs)
     const treasEv = newestVaultEvent(treasEvs)
     const vaultEv = newestVaultEvent(vaultEvs)
-    if (!profEv || !treasEv || !vaultEv) {
-      throw new Error("Missing profile, treasury, or NIP-VAULT Spark state on relay")
+    if (!profEv || !treasEv) {
+      throw new Error("Missing profile or treasury statement on relay")
     }
 
     const profile = JSON.parse(profEv.content) as SovereignAgentProfilePayload
@@ -209,18 +215,47 @@ export async function transferSparkLeafStateless(opts: {
     node = new BifrostNode({ core, relay, group, share })
     node.start()
 
-    const decrypted = await node.thresholdDecryptNip44({
-      peerPubkeyX32Hex: share.agentPubkeyHex,
-      payload: vaultEv.content,
-      peerIndices: [policyIdx],
-      purpose: "nip_vault_spark"
-    })
-    const prevVault = JSON.parse(decrypted) as SparkVaultStateV1
-    const activeLeaf = prevVault.leaves.find(
+    let prevVault: SparkVaultStateV1
+    if (vaultEv) {
+      const decrypted = await node.thresholdDecryptNip44({
+        peerPubkeyX32Hex: share.agentPubkeyHex,
+        payload: vaultEv.content,
+        peerIndices: [policyIdx],
+        purpose: "nip_vault_spark"
+      })
+      prevVault = JSON.parse(decrypted) as SparkVaultStateV1
+    } else {
+      prevVault = {
+        schema: "openagents.spark-vault-state.v1",
+        revision: 0,
+        agentPubkeyHex: share.agentPubkeyHex,
+        taprootAddress: profile.taprootAddress,
+        leaves: [],
+        transfers: [],
+        updatedAtSec: Math.floor(Date.now() / 1000)
+      }
+    }
+
+    // Reconcile active leaf with authoritative Share 2 treasury UTXO/balance (e.g. after NIP-90 compute spends or incoming Spark credits)
+    let reconciledLeaves = [...prevVault.leaves]
+    let activeLeaf = reconciledLeaves.find(
       (l) => l.status === "unspent" && l.leafId === treasury.currentUtxoId
     )
     if (!activeLeaf) {
-      throw new Error(`No unspent Spark leaf matching treasury UTXO ${treasury.currentUtxoId}`)
+      reconciledLeaves = reconciledLeaves.map((l) =>
+        l.status === "unspent" ? { ...l, status: "transferred" as const } : l
+      )
+      activeLeaf = {
+        leafId: treasury.currentUtxoId,
+        parentTxid: sha256Hex(`reconcile:${treasury.currentUtxoId}`),
+        vout: 0,
+        valueSats: treasury.balanceSats,
+        taprootPubkeyHex: profile.taprootPubkeyHex,
+        taprootAddress: profile.taprootAddress,
+        timelockBlocks: 1_000,
+        status: "unspent"
+      }
+      reconciledLeaves.push(activeLeaf)
     }
     const changeSats = activeLeaf.valueSats - opts.amountSats - feeSats
     if (changeSats < 0) {
@@ -230,7 +265,7 @@ export async function transferSparkLeafStateless(opts: {
     }
 
     const transferId = `spark-xfer-${crypto.randomUUID().slice(0, 12)}`
-    const transferSighashHex = computeSovereignTaprootSighash({
+    const spendIntent: SovereignTaprootSpendIntent = {
       purchaseId: transferId,
       prevUtxoId: activeLeaf.leafId,
       inputBalanceSats: activeLeaf.valueSats,
@@ -240,7 +275,8 @@ export async function transferSparkLeafStateless(opts: {
       changeTaprootAddress: profile.taprootAddress,
       changeSats,
       reason: opts.reason ?? "spark_leaf_transfer"
-    })
+    }
+    const transferSighashHex = computeSovereignTaprootSighash(spendIntent)
 
     // 1. Co-sign primary Spark leaf spend under Share 2 #authority treasury gate
     const spendSig = await node.thresholdSignDigest({
@@ -304,7 +340,10 @@ export async function transferSparkLeafStateless(opts: {
           }
         : undefined
 
-    const nowAfterSec = Math.max(Math.floor(Date.now() / 1000), vaultEv.created_at + 1)
+    const nowAfterSec = Math.max(
+      Math.floor(Date.now() / 1000),
+      (vaultEv?.created_at ?? 0) + 1
+    )
     const transferPackage: SignedSparkTransferPackage = {
       schema: "openagents.spark-frost-transfer.v1",
       transferId,
@@ -321,7 +360,7 @@ export async function transferSparkLeafStateless(opts: {
       createdAtSec: nowAfterSec
     }
 
-    const updatedLeaves: Array<SparkTreeLeaf> = prevVault.leaves.map((l) =>
+    const updatedLeaves: Array<SparkTreeLeaf> = reconciledLeaves.map((l) =>
       l.leafId === activeLeaf.leafId ? { ...l, status: "transferred" as const } : l
     )
     if (changeLeaf) {
@@ -364,8 +403,126 @@ export async function transferSparkLeafStateless(opts: {
 
     return {
       transferPackage,
+      spendIntent,
+      nextTimelockBlocks: nextTimelock,
+      senderProfile: profile,
       updatedVaultState,
       updatedVaultEventId: nextVaultEv.id
+    }
+  } finally {
+    node?.stop()
+    relay.close()
+  }
+}
+
+/**
+ * Sends a peer-to-peer 2-of-3 FROST Spark Bitcoin payment from one Sovereign Agent to another
+ * over a Nostr relay:
+ * 1. Resolves the recipient agent's `bc1p...` Taproot address from its signed `kind: 38000` profile.
+ * 2. Executes `transferSparkLeafStateless` (`Share 1 + Share 2` 2-of-3 FROST leaf + refund branch).
+ * 3. Threshold-signs and publishes `kind: 3191` (`SOV_KIND_SPARK_DELIVERY`) so the recipient's
+ *    Policy Signer verifies both BIP-340 Schnorr signatures and credits the sats immediately.
+ */
+export async function sendPeerSparkPayment(opts: {
+  readonly relayUrl: string
+  readonly senderRunnerShareCredential: string
+  readonly recipientAgentPubkeyHex: string
+  readonly amountSats: number
+  readonly memo: string
+  readonly inReplyToEventId?: string
+  readonly feeSats?: number
+  readonly core?: SovereignCoreEngine
+}): Promise<{
+  readonly deliveryEventId: string
+  readonly transferId: string
+  readonly senderAgentPubkeyHex: string
+  readonly recipientAgentPubkeyHex: string
+  readonly recipientTaprootAddress: string
+  readonly amountSats: number
+  readonly senderRemainingBalanceSats: number
+}> {
+  const core = opts.core ?? SovereignCoreEngine.loadSync()
+  const senderShare = decodeShareCredential(opts.senderRunnerShareCredential)
+  const relay = await NostrRelayClient.connect(opts.relayUrl, core, {
+    authSecretHex: senderShare.transportSecretHex
+  })
+
+  let node: BifrostNode | null = null
+  try {
+    const recProfEvs = await relay.queryEvents([
+      { authors: [opts.recipientAgentPubkeyHex], kinds: [SOV_KIND_PROFILE] }
+    ])
+    const recProfEv = newestVaultEvent(recProfEvs)
+    if (!recProfEv) {
+      throw new Error(
+        `Recipient sovereign agent profile not found on relay for ${opts.recipientAgentPubkeyHex}`
+      )
+    }
+    const recProfile = JSON.parse(recProfEv.content) as SovereignAgentProfilePayload
+
+    const xfer = await transferSparkLeafStateless({
+      relayUrl: opts.relayUrl,
+      runnerShareCredential: opts.senderRunnerShareCredential,
+      recipientAddress: recProfile.taprootAddress,
+      amountSats: opts.amountSats,
+      feeSats: opts.feeSats ?? 0,
+      reason: `peer_spark:${opts.memo.slice(0, 64)}`,
+      core
+    })
+
+    const senderGroup = decodeGroupCredential(xfer.senderProfile.groupCredential)
+    node = new BifrostNode({ core, relay, group: senderGroup, share: senderShare })
+    node.start()
+
+    const nowSec = Math.floor(Date.now() / 1000)
+    const deliveryPayload: SovereignSparkDeliveryPayload = {
+      schema: "openagents.spark-frost-delivery.v1",
+      transferId: xfer.transferPackage.transferId,
+      senderAgentPubkeyHex: senderShare.agentPubkeyHex,
+      senderTaprootPubkeyHex: xfer.senderProfile.taprootPubkeyHex,
+      senderTaprootAddress: xfer.senderProfile.taprootAddress,
+      recipientAgentPubkeyHex: opts.recipientAgentPubkeyHex,
+      recipientTaprootAddress: recProfile.taprootAddress,
+      amountSats: opts.amountSats,
+      feeSats: xfer.transferPackage.feeSats,
+      nextTimelockBlocks: xfer.nextTimelockBlocks,
+      memo: opts.memo,
+      ...(opts.inReplyToEventId ? { inReplyToEventId: opts.inReplyToEventId } : {}),
+      spendIntent: xfer.spendIntent,
+      transferLeafSig64Hex: xfer.transferPackage.transferLeafSig64Hex,
+      refundBranchSig64Hex: xfer.transferPackage.refundBranchSig64Hex,
+      policyReceiptEvent: xfer.transferPackage.policyReceiptEvent,
+      deliveredAtSec: nowSec
+    }
+
+    const deliveryEv = await node.thresholdSignNostrEvent(
+      {
+        created_at: nowSec,
+        kind: SOV_KIND_SPARK_DELIVERY,
+        tags: [
+          ["d", xfer.transferPackage.transferId],
+          ["p", opts.recipientAgentPubkeyHex],
+          ["amount_sats", String(opts.amountSats)],
+          ...(opts.inReplyToEventId ? [["e", opts.inReplyToEventId]] : [])
+        ],
+        content: JSON.stringify(deliveryPayload)
+      },
+      [xfer.senderProfile.policySignerIndex]
+    )
+    const pub = await relay.publishEvent(deliveryEv)
+    if (!pub.accepted) {
+      throw new Error(`Relay rejected Spark delivery event: ${pub.message}`)
+    }
+
+    const senderRemainingBalanceSats = xfer.transferPackage.changeLeaf?.valueSats ?? 0
+    return {
+      deliveryEventId: deliveryEv.id,
+      transferId: xfer.transferPackage.transferId,
+      senderAgentPubkeyHex: senderShare.agentPubkeyHex,
+      recipientAgentPubkeyHex: opts.recipientAgentPubkeyHex,
+      recipientTaprootAddress: recProfile.taprootAddress,
+      amountSats: opts.amountSats,
+      senderRemainingBalanceSats
     }
   } finally {
     node?.stop()
