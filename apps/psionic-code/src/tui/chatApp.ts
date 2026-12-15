@@ -1,11 +1,9 @@
 /**
- * Layer 7 — Interactive `@opentui/core` chat application for Psionic Code.
+ * Layer 7 — Interactive fullscreen `@opentui/core` chat application for Psionic Code.
  *
- * Supports two OpenTUI modes:
- * - Default (`split-footer`): Native terminal scrollback (`writeToScrollback`) paired with a
- *   pinned live interactive composer & status footer (`screenMode: "split-footer"`).
- * - Fullscreen (`--fullscreen`): Alternate-screen scrollable transcript (`ScrollBoxRenderable`)
- *   with live in-place streaming `MarkdownRenderable` updates (`screenMode: "alternate-screen"`).
+ * Runs in alternate-screen mode (`screenMode: "alternate-screen"`) with a scrollable
+ * transcript (`ScrollBoxRenderable`), live streaming `MarkdownRenderable` updates,
+ * and a pinned composer & status dock.
  */
 import {
   BoxRenderable,
@@ -51,12 +49,11 @@ export interface LaunchChatTuiOptions {
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
-  readonly fullscreen?: boolean | undefined
   readonly theme?: PsionicThemeTokens | undefined
 }
 
-const SPLIT_FOOTER_HEIGHT = 7
 const CTRL_C_EXIT_WINDOW_MS = 1800
+const PAGE_SCROLL_LINES = 10
 
 function compactPreview(text: string, maxChars = 88): string {
   const collapsed = text.replace(/\s+/g, " ").trim()
@@ -72,43 +69,23 @@ async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
   if (renderer.externalOutputMode === "capture-stdout") {
     renderer.externalOutputMode = "passthrough"
   }
-  if (renderer.screenMode === "split-footer") {
-    renderer.screenMode = "main-screen"
-  }
   if (!renderer.isDestroyed) {
     renderer.destroy()
   }
   await renderer.closed.catch(() => {})
 }
 
-function writeScrollbackBlock(
-  renderer: CliRenderer,
-  build: (ctx: {
-    readonly renderContext: CliRenderer["root"]["ctx"]
-    readonly width: number
-  }) => BoxRenderable
-): void {
-  renderer.writeToScrollback(({ renderContext, width }) => ({
-    root: build({ renderContext, width }),
-    startOnNewLine: true,
-    trailingNewline: true
-  }))
-}
-
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
   const theme = options.theme ?? DARKLIT_PSIONIC_THEME
-  const fullscreen = options.fullscreen === true
   const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT
   let activeMode: ExecutionMode = options.mode ?? "auto"
 
   const renderer = await createCliRenderer({
-    screenMode: fullscreen ? "alternate-screen" : "split-footer",
-    ...(fullscreen
-      ? { backgroundColor: theme.surface.ground }
-      : { footerHeight: SPLIT_FOOTER_HEIGHT }),
+    screenMode: "alternate-screen",
+    backgroundColor: theme.surface.ground,
     exitOnCtrlC: false,
     useKittyKeyboard: { disambiguate: true, alternateKeys: true },
-    useMouse: fullscreen
+    useMouse: true
   })
 
   const syntaxStyle: SyntaxStyle = createPsionicSyntaxStyle(renderer.nativeScene, theme)
@@ -183,79 +160,60 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const hintsText = new TextRenderable(renderer, {
     id: "psionic-hints",
-    content: "Enter send · Esc cancel · /help commands · Ctrl+C ×2 exit",
+    content: "Enter send · Esc cancel · PgUp/PgDn scroll · /help commands · Ctrl+C ×2 exit",
     fg: theme.text.muted,
     truncate: true,
     width: "100%",
     height: 1
   })
 
-  // --- Optional Fullscreen Transcript Canvas ---
-  let scrollBox: ScrollBoxRenderable | undefined
+  // --- Fullscreen Transcript Canvas ---
+  const shell = new BoxRenderable(renderer, {
+    id: "psionic-shell",
+    width: "100%",
+    height: "100%",
+    flexDirection: "column",
+    backgroundColor: theme.surface.ground,
+    paddingLeft: 1,
+    paddingRight: 1,
+    paddingTop: 1
+  })
 
-  if (fullscreen) {
-    const shell = new BoxRenderable(renderer, {
-      id: "psionic-shell",
-      width: "100%",
-      height: "100%",
-      flexDirection: "column",
-      backgroundColor: theme.surface.ground,
-      paddingLeft: 1,
-      paddingRight: 1,
-      paddingTop: 1
-    })
+  const headerBar = new BoxRenderable(renderer, {
+    id: "psionic-header",
+    width: "100%",
+    height: 1,
+    flexDirection: "row",
+    marginBottom: 1
+  })
+  headerBar.add(statusText)
 
-    const headerBar = new BoxRenderable(renderer, {
-      id: "psionic-header",
-      width: "100%",
-      height: 1,
-      flexDirection: "row",
-      marginBottom: 1
-    })
-    headerBar.add(statusText)
+  const scrollBox = new ScrollBoxRenderable(renderer, {
+    id: "psionic-transcript",
+    flexGrow: 1,
+    width: "100%",
+    stickyScroll: true,
+    stickyStart: "bottom",
+    scrollY: true,
+    flexDirection: "column",
+    gap: 1,
+    paddingBottom: 1
+  })
 
-    scrollBox = new ScrollBoxRenderable(renderer, {
-      id: "psionic-transcript",
-      flexGrow: 1,
-      width: "100%",
-      stickyScroll: true,
-      stickyStart: "bottom",
-      scrollY: true,
-      flexDirection: "column",
-      gap: 1,
-      paddingBottom: 1
-    })
+  const bottomDock = new BoxRenderable(renderer, {
+    id: "psionic-dock",
+    width: "100%",
+    height: 5,
+    flexDirection: "column"
+  })
+  bottomDock.add(streamPreviewText)
+  bottomDock.add(inputBox)
+  bottomDock.add(hintsText)
 
-    const bottomDock = new BoxRenderable(renderer, {
-      id: "psionic-dock",
-      width: "100%",
-      height: 5,
-      flexDirection: "column"
-    })
-    bottomDock.add(streamPreviewText)
-    bottomDock.add(inputBox)
-    bottomDock.add(hintsText)
-
-    shell.add(headerBar)
-    shell.add(scrollBox)
-    shell.add(bottomDock)
-    renderer.root.add(shell)
-  } else {
-    const footerRoot = new BoxRenderable(renderer, {
-      id: "psionic-footer",
-      width: "100%",
-      height: SPLIT_FOOTER_HEIGHT,
-      flexDirection: "column",
-      paddingLeft: 1,
-      paddingRight: 1,
-      paddingTop: 1
-    })
-    footerRoot.add(statusText)
-    footerRoot.add(streamPreviewText)
-    footerRoot.add(inputBox)
-    footerRoot.add(hintsText)
-    renderer.root.add(footerRoot)
-  }
+  shell.add(headerBar)
+  shell.add(scrollBox)
+  shell.add(bottomDock)
+  renderer.root.add(shell)
 
   const updateStatusBar = (endpoint?: ChatEndpoint, extra?: string): void => {
     const active = endpoint ?? session?.getEndpoint()
@@ -277,115 +235,43 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const appendNotice = (text: string, color: string = theme.text.secondary): void => {
     const lines = text.split("\n")
-    if (fullscreen && scrollBox) {
-      const box = new BoxRenderable(renderer, {
-        width: "100%",
-        flexDirection: "column",
-        paddingLeft: 1
-      })
-      for (const line of lines) {
-        box.add(
-          new TextRenderable(renderer, {
-            content: line.length > 0 ? line : " ",
-            fg: color,
-            width: "100%",
-            height: 1
-          })
-        )
-      }
-      scrollBox.add(box)
-      renderer.requestRender()
-      return
-    }
-
-    writeScrollbackBlock(renderer, ({ renderContext, width }) => {
-      const innerWidth = Math.max(10, width - 2)
-      const box = new BoxRenderable(renderContext, {
-        width,
-        height: lines.length,
-        flexDirection: "column",
-        paddingLeft: 1
-      })
-      for (const line of lines) {
-        box.add(
-          new TextRenderable(renderContext, {
-            content: line.length > 0 ? line : " ",
-            fg: color,
-            width: innerWidth,
-            height: 1
-          })
-        )
-      }
-      return box
+    const box = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "column",
+      paddingLeft: 1,
+      paddingRight: 1
     })
+    for (const line of lines) {
+      box.add(
+        new TextRenderable(renderer, {
+          content: line.length > 0 ? line : " ",
+          fg: color,
+          width: "100%",
+          wrapMode: "word"
+        })
+      )
+    }
+    scrollBox.add(box)
+    renderer.requestRender()
   }
 
   const appendUserMessage = (text: string): void => {
-    if (fullscreen && scrollBox) {
-      const box = new BoxRenderable(renderer, {
-        width: "100%",
-        backgroundColor: theme.surface.panel,
-        paddingLeft: 1,
-        paddingRight: 1
-      })
-      box.add(
-        new TextRenderable(renderer, {
-          content: `› ${text}`,
-          fg: theme.text.userPrompt,
-          width: "100%"
-        })
-      )
-      scrollBox.add(box)
-      renderer.requestRender()
-      return
-    }
-
-    writeScrollbackBlock(renderer, ({ renderContext, width }) => {
-      const box = new BoxRenderable(renderContext, {
-        width,
-        backgroundColor: theme.surface.panel,
-        paddingLeft: 1,
-        paddingRight: 1
-      })
-      box.add(
-        new TextRenderable(renderContext, {
-          content: `› ${text}`,
-          fg: theme.text.userPrompt,
-          width: Math.max(10, width - 2)
-        })
-      )
-      return box
+    const box = new BoxRenderable(renderer, {
+      width: "100%",
+      backgroundColor: theme.surface.panel,
+      paddingLeft: 1,
+      paddingRight: 1
     })
-  }
-
-  const commitAssistantMarkdown = async (markdown: string): Promise<void> => {
-    const surface = renderer.createScrollbackSurface({ startOnNewLine: true })
-    try {
-      const scrollbackSyntax = createPsionicSyntaxStyle(surface.renderContext.nativeScene, theme)
-      const box = new BoxRenderable(surface.renderContext, {
-        width: surface.width,
-        paddingLeft: 1,
-        paddingRight: 1,
-        paddingBottom: 1
+    box.add(
+      new TextRenderable(renderer, {
+        content: `› ${text}`,
+        fg: theme.text.userPrompt,
+        width: "100%",
+        wrapMode: "word"
       })
-      box.add(
-        new MarkdownRenderable(surface.renderContext, {
-          content: markdown,
-          syntaxStyle: scrollbackSyntax,
-          fg: theme.text.primary,
-          width: Math.max(10, surface.width - 2)
-        })
-      )
-      surface.root.add(box)
-      surface.render()
-      await surface.settle(2000)
-      surface.render()
-      if (surface.height > 0) {
-        surface.commitRows(0, surface.height, { trailingNewline: true })
-      }
-    } finally {
-      surface.destroy()
-    }
+    )
+    scrollBox.add(box)
+    renderer.requestRender()
   }
 
   const finishAndExit = async (): Promise<void> => {
@@ -398,10 +284,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   // Paint immediately before resolving the endpoint (deferred paint-before-connect boot).
-  appendNotice(
-    `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}  (${fullscreen ? "fullscreen" : "split-footer"} · @opentui/core)`,
-    theme.text.accent
-  )
+  appendNotice(`${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}  (@opentui/core)`, theme.text.accent)
   input.focus()
   renderer.requestRender()
 
@@ -663,10 +546,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "clear") {
-      if (fullscreen && scrollBox) {
-        for (const child of [...scrollBox.getChildren()]) {
-          scrollBox.remove(child)
-        }
+      for (const child of [...scrollBox.getChildren()]) {
+        scrollBox.remove(child)
       }
       appendNotice(action.text, theme.feedback.info)
       updateStatusBar()
@@ -729,30 +610,26 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     streamPreviewText.content = "Thinking…"
     streamPreviewText.fg = theme.feedback.info
 
-    let liveMarkdown: MarkdownRenderable | undefined
-    if (fullscreen && scrollBox) {
-      const replyBox = new BoxRenderable(renderer, {
-        id: `psionic-reply-${turnId}`,
-        width: "100%",
-        paddingLeft: 1,
-        paddingRight: 1
-      })
-      liveMarkdown = new MarkdownRenderable(renderer, {
-        id: `psionic-reply-md-${turnId}`,
-        content: "…",
-        syntaxStyle,
-        fg: theme.text.primary,
-        width: "100%"
-      })
-      replyBox.add(liveMarkdown)
-      scrollBox.add(replyBox)
-      renderer.requestRender()
-    }
+    const replyBox = new BoxRenderable(renderer, {
+      id: `psionic-reply-${turnId}`,
+      width: "100%",
+      paddingLeft: 1,
+      paddingRight: 1
+    })
+    const liveMarkdown = new MarkdownRenderable(renderer, {
+      id: `psionic-reply-md-${turnId}`,
+      content: "…",
+      syntaxStyle,
+      fg: theme.text.primary,
+      width: "100%"
+    })
+    replyBox.add(liveMarkdown)
+    scrollBox.add(replyBox)
+    renderer.requestRender()
 
     let accumulated = ""
     let reasoningChars = 0
     let lastRenderAt = 0
-    let completedText: string | undefined
 
     try {
       await Effect.runPromise(
@@ -776,18 +653,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     lastRenderAt = now
                     streamPreviewText.content = compactPreview(accumulated)
                     streamPreviewText.fg = theme.text.secondary
-                    if (liveMarkdown) {
-                      liveMarkdown.content = accumulated
-                    }
+                    liveMarkdown.content = accumulated
                     renderer.requestRender()
                   }
                 },
                 Done: ({ text }) => {
                   accumulated = text
-                  completedText = text
-                  if (liveMarkdown) {
-                    liveMarkdown.content = accumulated.length > 0 ? accumulated : "(empty response)"
-                  }
+                  liveMarkdown.content = accumulated.length > 0 ? accumulated : "(empty response)"
                   streamPreviewText.content = "Done"
                   streamPreviewText.fg = theme.feedback.success
                   updateStatusBar()
@@ -797,23 +669,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           )
         )
       )
-      if (!liveMarkdown && completedText !== undefined) {
-        await commitAssistantMarkdown(
-          completedText.length > 0 ? completedText : "_(empty response)_"
-        )
-      }
     } catch (error) {
       if (signal.aborted) {
-        if (!fullscreen && accumulated.length > 0) {
-          await commitAssistantMarkdown(`${accumulated}\n\n_[cancelled]_`)
-        } else if (liveMarkdown) {
-          liveMarkdown.content =
-            accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
-        }
+        liveMarkdown.content =
+          accumulated.length > 0 ? `${accumulated}\n\n_[cancelled]_` : "_[cancelled]_"
         streamPreviewText.content = "Cancelled turn."
         streamPreviewText.fg = theme.feedback.warning
         updateStatusBar()
       } else {
+        if (accumulated.length === 0) {
+          scrollBox.remove(replyBox)
+        }
         const message = error instanceof Error ? error.message : String(error)
         appendNotice(`Error: ${message}`, theme.feedback.error)
         streamPreviewText.content = `Error: ${compactPreview(message, 72)}`
@@ -837,6 +703,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   })
 
   renderer.keyInput.on("keypress", (key: KeyEvent) => {
+    if (key.name === "pageup") {
+      scrollBox.scrollBy(-PAGE_SCROLL_LINES)
+      renderer.requestRender()
+      key.preventDefault()
+      return
+    }
+
+    if (key.name === "pagedown") {
+      scrollBox.scrollBy(PAGE_SCROLL_LINES)
+      renderer.requestRender()
+      key.preventDefault()
+      return
+    }
+
     if (key.name === "escape" && isStreaming && activeAbort) {
       activeAbort.abort()
       key.preventDefault()

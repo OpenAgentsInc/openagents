@@ -12,11 +12,10 @@ psi login --api-key oa_live_...
 psi whoami
 psi logout
 
-# Start interactive @opentui/core chat (auto-discovers BOTH Cloud + Local models)
+# Start interactive fullscreen @opentui/core chat (auto-discovers BOTH Cloud + Local models)
 psi
 psi --cloud          # OpenAgents Cloud Gateway / BYOK providers only
 psi --local          # Local Psionic Metal / loopback chat servers only
-psi --fullscreen     # Alternate-screen fullscreen TUI mode
 
 # Headless streaming chat
 psi -p "Explain Effect Fiber interruption in 3 bullets"

@@ -26,7 +26,6 @@ export interface ParsedCliArgs {
   readonly oauthProvider?: string | undefined
   readonly apiKey?: string | undefined
   readonly noBrowser: boolean
-  readonly fullscreen: boolean
   readonly json: boolean
   readonly error?: string | undefined
 }
@@ -54,8 +53,7 @@ export function formatHelp(): string {
     "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
     "  --system TEXT           Override system prompt",
     "",
-    "UI & Output Options:",
-    "  --fullscreen            Launch @opentui/core in alternate-screen fullscreen mode",
+    "Output Options:",
     "  -p, --print TEXT        Run a non-interactive streaming prompt to stdout",
     "  --json                  Emit NDJSON events in -p headless mode",
     "",
@@ -85,7 +83,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let oauthProvider: string | undefined
   let apiKey: string | undefined
   let noBrowser = false
-  let fullscreen = false
   let json = false
   let printRequested = false
   let subcommand: "login" | "logout" | "whoami" | undefined
@@ -101,10 +98,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     if (arg === undefined) continue
 
     if (arg === "--version" || arg === "-v" || arg === "-V") {
-      return { mode: "version", executionMode, noBrowser: false, fullscreen: false, json: false }
+      return { mode: "version", executionMode, noBrowser: false, json: false }
     }
     if (arg === "--help" || arg === "-h") {
-      return { mode: "help", executionMode, noBrowser: false, fullscreen: false, json: false }
+      return { mode: "help", executionMode, noBrowser: false, json: false }
     }
     if (arg === "--cloud") {
       executionMode = "cloud"
@@ -121,7 +118,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
           mode: "error",
           executionMode,
           noBrowser,
-          fullscreen,
           json,
           error: "Invalid --mode value. Expected: auto, cloud, or local."
         }
@@ -131,7 +127,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       continue
     }
     if (arg === "--fullscreen") {
-      fullscreen = true
+      // Fullscreen is now the only interactive TUI mode; accept silently as a no-op alias.
       continue
     }
     if (arg === "--json") {
@@ -149,7 +145,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
           mode: "error",
           executionMode,
           noBrowser,
-          fullscreen,
           json,
           error: "Missing value for --email"
         }
@@ -165,7 +160,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
           mode: "error",
           executionMode,
           noBrowser,
-          fullscreen,
           json,
           error: "Missing value for --provider"
         }
@@ -181,7 +175,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
           mode: "error",
           executionMode,
           noBrowser,
-          fullscreen,
           json,
           error: "Missing value for --api-key"
         }
@@ -206,7 +199,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
           mode: "error",
           executionMode,
           noBrowser,
-          fullscreen,
           json,
           error: `Missing value for ${arg}`
         }
@@ -222,7 +214,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
           mode: "error",
           executionMode,
           noBrowser,
-          fullscreen,
           json,
           error: "Missing value for --base-url"
         }
@@ -238,7 +229,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
           mode: "error",
           executionMode,
           noBrowser,
-          fullscreen,
           json,
           error: "Missing value for --system"
         }
@@ -252,7 +242,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         mode: "error",
         executionMode,
         noBrowser,
-        fullscreen,
         json,
         error: `Unknown option: ${arg}`
       }
@@ -268,7 +257,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       oauthProvider,
       apiKey,
       noBrowser,
-      fullscreen,
       json
     }
   }
@@ -279,7 +267,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         mode: "error",
         executionMode,
         noBrowser,
-        fullscreen,
         json,
         error: 'Missing prompt text for -p/--print. Example: psionic-code -p "hello"'
       }
@@ -292,7 +279,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       baseUrl,
       systemPrompt,
       noBrowser,
-      fullscreen,
       json
     }
   }
@@ -305,7 +291,6 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     baseUrl,
     systemPrompt,
     noBrowser,
-    fullscreen,
     json
   }
 }
@@ -392,8 +377,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     mode: parsed.executionMode,
     baseUrl: parsed.baseUrl,
     model: parsed.model,
-    systemPrompt: parsed.systemPrompt,
-    fullscreen: parsed.fullscreen
+    systemPrompt: parsed.systemPrompt
   })
   return 0
 }

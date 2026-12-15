@@ -235,7 +235,7 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
 })
 
 describe("Layer 8 — CLI Parsing & Headless Mode", () => {
-  it("parses print, fullscreen, model, and base-url flags", () => {
+  it("parses print, mode, auth, model, and base-url flags", () => {
     expect(
       parseCliArgs([
         "--",
@@ -254,13 +254,13 @@ describe("Layer 8 — CLI Parsing & Headless Mode", () => {
       prompt: "say hi",
       json: true,
       noBrowser: false,
-      fullscreen: false,
       model: "openagents/pq4a",
       baseUrl: "http://127.0.0.1:18197/v1",
       systemPrompt: undefined
     })
 
-    expect(parseCliArgs(["--fullscreen"]).fullscreen).toBe(true)
+    expect(parseCliArgs([]).mode).toBe("tui")
+    expect(parseCliArgs(["--fullscreen"]).mode).toBe("tui")
     expect(parseCliArgs(["--local"]).executionMode).toBe("local")
     expect(parseCliArgs(["login", "--email", "dev@example.com"])).toMatchObject({
       mode: "login",

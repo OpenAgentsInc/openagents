@@ -17,7 +17,6 @@
     "check": "tsc --noEmit -p tsconfig.json",
     "test": "vitest run --config vitest.config.ts",
     "dev": "bun src/cli.ts",
-    "dev:fullscreen": "bun src/cli.ts --fullscreen",
     "start": "bun src/cli.ts"
   },
   "dependencies": {
