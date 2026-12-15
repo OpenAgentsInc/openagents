@@ -1,0 +1,684 @@
+#!/usr/bin/env node
+// Firm reason: 6 (Approved evals/ TypeScript/Node ESM workspace runner — Canonical parallel & distributed Agent Q Terminal-Bench 4.1 / 2.0 batch evaluator with Ch 247 firewall, Day-0 Null/Oracle calibration, sticky Snapshot-B replica routing, multi-VM SSH fan-out, and Wald SPRT early stopping).
+/**
+ * Canonical Parallel & Distributed Agent Q Terminal-Bench 4.1 Batch Runner
+ * (`evals/terminal-bench/run-agent-q-tb41.mjs`).
+ *
+ * Usage:
+ *   node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs \
+ *     --split tb41_dev_canary8 --mode plan --json
+ *
+ *   node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs \
+ *     --split tb41_all --mode eval --workers-file fleet.json \
+ *     --inference-endpoints http://10.128.0.56:8093,http://10.128.0.80:8093 \
+ *     --timeout-sec 420 --json-out ~/.openagents/tbench/runs/exp-01/summary.json
+ */
+import { execFileSync, spawn } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import { fileURLToPath } from "node:url"
+import { acquireGpuLock } from "../fastpath-bench/stats.mjs"
+import {
+  LiveTBenchSprtController,
+  buildExperimentLedgerV2Entry,
+  buildParallelExecutionPlan,
+  resolveSplitTaskSlugs,
+  shouldForceBlindMode,
+  summarizeTBenchBatchRecords
+} from "../../packages/agent/src/q/tbench/tbenchBatchRunner.ts"
+import {
+  discoverTBenchCatalog,
+  ensureTBenchCatalogSynced,
+  loadTBenchSplitsManifest,
+  resolveManagedTBenchRepoDir
+} from "../../packages/agent/src/q/tbench/tbenchCatalog.ts"
+import {
+  TBenchGpuRequiredError,
+  ensureTBenchContainerRuntime,
+  ensureTBenchTaskImage,
+  runStreamingCommand,
+  startTBenchTaskContainer,
+  stopTBenchContainerSession,
+  verifyTBenchContainerSession
+} from "../../packages/agent/src/q/tbench/tbenchRuntime.ts"
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = path.resolve(__dirname, "..", "..")
+
+const parseArgs = (argv) => {
+  const opts = {
+    split: "tb41_dev_canary8",
+    tasks: [],
+    mode: "eval",
+    k: 1,
+    concurrency: 0,
+    timeoutSec: 420,
+    inferenceEndpoints: [],
+    workersFile: "",
+    gpuLock: false,
+    sprt: true,
+    blind: false,
+    skipCommitCheck: false,
+    disablePlugin: "",
+    expId: `exp-${new Date().toISOString().replace(/[-:T]/g, "").slice(0, 12)}-tb41`,
+    hardwareTier: process.env["OA_TBENCH_HARDWARE_TIER"] || `${os.platform()}-${os.arch()}`,
+    json: false,
+    jsonOut: "",
+    appendLedger: false,
+    hypothesis: "Parallel Agent Q Terminal-Bench 4.1 sweep",
+    targetLayer: "L1-L5",
+    failureClass: "GENERAL",
+    workerShardMode: false
+  }
+  for (let i = 0; i < argv.length; i += 1) {
+    const a = argv[i]
+    const next = () => argv[++i] ?? ""
+    if (a === "--split") opts.split = next()
+    else if (a === "--tasks")
+      opts.tasks = next()
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    else if (a === "--mode") opts.mode = next()
+    else if (a === "--k") opts.k = Math.max(1, Number(next()) || 1)
+    else if (a === "--concurrency") opts.concurrency = Math.max(0, Number(next()) || 0)
+    else if (a === "--timeout-sec") opts.timeoutSec = Math.max(60, Number(next()) || 420)
+    else if (a === "--inference-endpoints")
+      opts.inferenceEndpoints = next()
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean)
+    else if (a === "--workers-file") opts.workersFile = next()
+    else if (a === "--gpu-lock") opts.gpuLock = true
+    else if (a === "--no-sprt") opts.sprt = false
+    else if (a === "--sprt") opts.sprt = true
+    else if (a === "--blind") opts.blind = true
+    else if (a === "--skip-commit-check") opts.skipCommitCheck = true
+    else if (a === "--disable-plugin") opts.disablePlugin = next()
+    else if (a === "--exp-id") opts.expId = next()
+    else if (a === "--hardware-tier") opts.hardwareTier = next()
+    else if (a === "--json") opts.json = true
+    else if (a === "--json-out") opts.jsonOut = next()
+    else if (a === "--append-ledger") opts.appendLedger = true
+    else if (a === "--hypothesis") opts.hypothesis = next()
+    else if (a === "--target-layer") opts.targetLayer = next()
+    else if (a === "--failure-class") opts.failureClass = next()
+    else if (a === "--worker-shard") opts.workerShardMode = true
+    else if (a === "--help" || a === "-h") {
+      console.log(
+        [
+          "Usage: run-agent-q-tb41.mjs [options]",
+          "  --split <tb41_dev_canary8|tb41_dev|tb41_confirm|tb41_vault|tb41_all|tb2_anchor12_dev|tb2_vault10_holdout>",
+          "  --tasks <slug1,slug2,...>             Override split with explicit task slugs",
+          "  --mode <eval|paired-abba|calibrate-null|calibrate-oracle|plan>",
+          "  --k <int>                             Replicates per task (default: 1; use 3 for Rung 3)",
+          "  --concurrency <int>                   Max parallel local containers (default: auto by vCPUs)",
+          "  --timeout-sec <int>                   Per-trial agent timeout seconds (default: 420)",
+          "  --inference-endpoints <u1,u2,...>     Sticky Snapshot-B inference replica base URLs",
+          "  --workers-file <fleet.json>           Distributed GCP/SSH worker pool manifest",
+          "  --gpu-lock                            Acquire ~/.openagents/tbench/scheduler/gpu-eval.lock",
+          "  --blind                               Force Ch 247 anti-spoiler output redaction",
+          "  --no-sprt                             Disable Wald SPRT early futility bailout",
+          "  --skip-commit-check                   Allow unpinned terminal-bench checkout",
+          "  --disable-plugin <plugin-id>          Leave-one-out ablation flag",
+          "  --exp-id <id>                         Experiment identifier",
+          "  --json / --json-out <path>            Emit machine-readable JSON summary",
+          "  --append-ledger                       Append openagents.agent-q.experiment-ledger.v2 row"
+        ].join("\n")
+      )
+      process.exit(0)
+    }
+  }
+  return opts
+}
+
+const gitShortHead = (dir) => {
+  try {
+    return execFileSync("git", ["-C", dir, "rev-parse", "--short", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim()
+  } catch {
+    return "unknown"
+  }
+}
+
+const verifyUpstreamPin = (manifest, skipCheck) => {
+  if (skipCheck) return { ok: true, actualCommit: "skipped" }
+  const repoDir = resolveManagedTBenchRepoDir()
+  if (!fs.existsSync(path.join(repoDir, ".git"))) {
+    return { ok: true, actualCommit: "unmanaged" }
+  }
+  try {
+    const actual = execFileSync("git", ["-C", repoDir, "rev-parse", "HEAD"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"]
+    }).trim()
+    return {
+      ok: actual === manifest.upstreamCommit,
+      actualCommit: actual,
+      expectedCommit: manifest.upstreamCommit
+    }
+  } catch {
+    return { ok: false, actualCommit: "error", expectedCommit: manifest.upstreamCommit }
+  }
+}
+
+const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
+  new Promise((resolve) => {
+    const target = worker.sshUser ? `${worker.sshUser}@${worker.host}` : worker.host
+    const remoteDir = worker.workdir || "~/openagents"
+    const cmdParts = [
+      `cd ${remoteDir} &&`,
+      "node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs",
+      "--worker-shard",
+      `--tasks ${shardTasks.join(",")}`,
+      `--mode ${opts.mode}`,
+      `--k ${opts.k}`,
+      `--timeout-sec ${opts.timeoutSec}`,
+      `--exp-id ${opts.expId}`,
+      opts.blind ? "--blind" : "",
+      opts.skipCommitCheck ? "--skip-commit-check" : "",
+      opts.disablePlugin ? `--disable-plugin ${opts.disablePlugin}` : "",
+      endpointsCsv ? `--inference-endpoints ${endpointsCsv}` : "",
+      "--json"
+    ].filter(Boolean)
+
+    const child = spawn(
+      "ssh",
+      [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "ConnectTimeout=15",
+        target,
+        cmdParts.join(" ")
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] }
+    )
+    let stdout = ""
+    let stderr = ""
+    child.stdout.on("data", (d) => {
+      stdout += d.toString("utf8")
+    })
+    child.stderr.on("data", (d) => {
+      stderr += d.toString("utf8")
+    })
+    child.on("close", (code) => {
+      try {
+        const lastJsonLine = stdout
+          .trim()
+          .split(/\r?\n/)
+          .reverse()
+          .find((l) => l.trim().startsWith("{"))
+        const parsed = lastJsonLine ? JSON.parse(lastJsonLine) : null
+        resolve({
+          ok: code === 0 && parsed !== null,
+          workerId: worker.id,
+          records: parsed?.records ?? [],
+          stderr: stderr.slice(-1500)
+        })
+      } catch (err) {
+        resolve({
+          ok: false,
+          workerId: worker.id,
+          records: [],
+          stderr: `${err instanceof Error ? err.message : String(err)}\n${stderr.slice(-1000)}`
+        })
+      }
+    })
+  })
+
+const executeSingleLocalTrial = async ({
+  assignment,
+  task,
+  runtime,
+  opts,
+  runDir
+}) => {
+  const t0 = Date.now()
+  let session = null
+  try {
+    const setupStart = Date.now()
+    const prepared = await ensureTBenchTaskImage({ task, runtime })
+    session = await startTBenchTaskContainer({
+      conversationId: assignment.trialId,
+      task,
+      runtime,
+      imageTag: prepared.imageTag,
+      imageSource: prepared.source,
+      trialsRootDir: path.join(runDir, "trials")
+    })
+    const tSetupSec = (Date.now() - setupStart) / 1000
+
+    let turns = 0
+    let promptTokens = 0
+    let decodeTokens = 0
+    let snapshotBInvalidations = 0
+    let tAgentSec = 0
+
+    if (opts.mode === "calibrate-null") {
+      // Zero agent mutations — verifies non-vacuous verifier (`reward == 0.0`)
+      tAgentSec = 0
+    } else if (opts.mode === "calibrate-oracle") {
+      const solvePath = path.join(task.taskDir, "solution", "solve.sh")
+      if (!fs.existsSync(solvePath)) {
+        throw new Error(`Missing solution/solve.sh for oracle calibration on ${task.slug}`)
+      }
+      const agentStart = Date.now()
+      await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["cp", solvePath, `${session.containerName}:/tmp/.oa_oracle_solve.sh`],
+        timeoutMs: 15_000
+      })
+      const oracleRes = await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: [
+          "exec",
+          "-w",
+          session.containerWorkdir,
+          session.containerName,
+          "/bin/bash",
+          "/tmp/.oa_oracle_solve.sh"
+        ],
+        timeoutMs: opts.timeoutSec * 1000
+      })
+      await runStreamingCommand({
+        bin: runtime.dockerBin,
+        args: ["exec", session.containerName, "rm", "-f", "/tmp/.oa_oracle_solve.sh"],
+        timeoutMs: 8_000
+      })
+      tAgentSec = (Date.now() - agentStart) / 1000
+      turns = 1
+      if (oracleRes.timedOut) {
+        throw new Error(`Oracle solve.sh timed out after ${opts.timeoutSec}s`)
+      }
+    } else {
+      // Live Agent Q turn routed directly inside the isolated Linux container
+      const prevEndpoint = process.env["OA_PSIONIC_BASE_URL"]
+      if (assignment.inferenceBaseUrl && assignment.inferenceBaseUrl !== "local") {
+        process.env["OA_PSIONIC_BASE_URL"] = assignment.inferenceBaseUrl
+      }
+      const prevDisabled = process.env["OA_AGENT_Q_DISABLE_PLUGINS"]
+      if (opts.disablePlugin) {
+        process.env["OA_AGENT_Q_DISABLE_PLUGINS"] = opts.disablePlugin
+      }
+      const agentStart = Date.now()
+      const [{ createProgrammaticAgentQ }, { buildTBenchAgentPrompt }] = await Promise.all([
+        import("../../packages/agent/src/q/programmaticClient.ts"),
+        import("../../packages/agent/src/q/tbench/tbenchCoordinator.ts")
+      ])
+      const handle = await createProgrammaticAgentQ({
+        cwd: session.hostMirrorDir
+      })
+      try {
+        handle.engine.bindConversationContainer(assignment.trialId, {
+          containerName: session.containerName,
+          dockerBin: runtime.dockerBin,
+          dockerHost: runtime.dockerHost,
+          containerWorkdir: session.containerWorkdir,
+          hostMirrorDir: session.hostMirrorDir,
+          launcherDir: session.launcherDir,
+          taskSlug: task.slug
+        })
+        const prompt = buildTBenchAgentPrompt(session)
+        const turnResult = await Promise.race([
+          handle.client.runTurn({
+            conversationId: assignment.trialId,
+            prompt,
+            cwd: session.hostMirrorDir,
+            syncUi: false
+          }),
+          new Promise((_, reject) =>
+            setTimeout(
+              () => reject(new Error(`Agent Q trial timed out after ${opts.timeoutSec}s`)),
+              opts.timeoutSec * 1000
+            )
+          )
+        ])
+        turns = Math.max(1, Number(turnResult?.turns ?? turnResult?.activities?.length ?? 1))
+        promptTokens = Number(turnResult?.usage?.promptTokens ?? 0)
+        decodeTokens = Number(turnResult?.usage?.completionTokens ?? 0)
+        snapshotBInvalidations = Number(turnResult?.diagnostics?.prefixInvalidations ?? 0)
+      } finally {
+        tAgentSec = (Date.now() - agentStart) / 1000
+        await handle.close().catch(() => {})
+        if (prevEndpoint === undefined) delete process.env["OA_PSIONIC_BASE_URL"]
+        else process.env["OA_PSIONIC_BASE_URL"] = prevEndpoint
+        if (prevDisabled === undefined) delete process.env["OA_AGENT_Q_DISABLE_PLUGINS"]
+        else process.env["OA_AGENT_Q_DISABLE_PLUGINS"] = prevDisabled
+      }
+    }
+
+    const ver = await verifyTBenchContainerSession(session)
+    return {
+      trialId: assignment.trialId,
+      taskSlug: task.slug,
+      category: task.category,
+      replicate: assignment.replicate,
+      arm: assignment.arm,
+      status: ver.passed ? "passed" : "failed",
+      reward: ver.reward,
+      passed: ver.passed,
+      turns,
+      promptTokens,
+      decodeTokens,
+      tAgentSec,
+      tSetupSec,
+      verifierDurationSec: ver.durationMs / 1000,
+      costUsd: 0,
+      snapshotBInvalidations,
+      workerId: assignment.workerId,
+      inferenceReplicaId: assignment.inferenceReplicaId
+    }
+  } catch (err) {
+    const isGpuSkip = err instanceof TBenchGpuRequiredError || err?.code === "skipped_gpu_required"
+    return {
+      trialId: assignment.trialId,
+      taskSlug: task.slug,
+      category: task.category,
+      replicate: assignment.replicate,
+      arm: assignment.arm,
+      status: isGpuSkip ? "skipped_gpu_required" : "infra_fault",
+      reward: 0,
+      passed: false,
+      turns: 0,
+      promptTokens: 0,
+      decodeTokens: 0,
+      tAgentSec: (Date.now() - t0) / 1000,
+      tSetupSec: 0,
+      verifierDurationSec: 0,
+      costUsd: 0,
+      snapshotBInvalidations: 0,
+      workerId: assignment.workerId,
+      inferenceReplicaId: assignment.inferenceReplicaId,
+      error: err instanceof Error ? err.message : String(err)
+    }
+  } finally {
+    if (session) {
+      await stopTBenchContainerSession(session, { cleanupTrialDir: true }).catch(() => {})
+    }
+  }
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2))
+  const splitsPath = path.join(REPO_ROOT, "docs", "agent-q", "splits", "tb41-splits.json")
+  const manifest = loadTBenchSplitsManifest({ splitsFilePath: splitsPath })
+  if (!manifest) {
+    console.error(`Error: failed to load splits manifest at ${splitsPath}`)
+    process.exit(2)
+  }
+
+  let targetSlugs = opts.tasks
+  let splitMustBeBlind = false
+  let splitSuite = "tb4"
+  if (targetSlugs.length === 0) {
+    const resolved = resolveSplitTaskSlugs(manifest, opts.split)
+    targetSlugs = [...resolved.slugs]
+    splitSuite = resolved.suite
+    splitMustBeBlind = resolved.mustBeBlind
+  }
+
+  // Build inference replica list
+  const inferenceReplicas =
+    opts.inferenceEndpoints.length > 0
+      ? opts.inferenceEndpoints.map((url, idx) => ({
+          id: `replica-${idx + 1}`,
+          baseUrl: url,
+          maxConcurrentSlots: 32
+        }))
+      : [
+          {
+            id: "local-psionic-0",
+            baseUrl: process.env["OA_PSIONIC_BASE_URL"] || "local",
+            maxConcurrentSlots: 8
+          }
+        ]
+
+  // Build worker pool (from fleet.json or local host)
+  let workers
+  if (opts.workersFile) {
+    const rawFleet = JSON.parse(fs.readFileSync(path.resolve(opts.workersFile), "utf8"))
+    workers = Array.isArray(rawFleet) ? rawFleet : rawFleet.workers
+  } else {
+    workers = [
+      {
+        id: "local-host",
+        host: "127.0.0.1",
+        transport: "local",
+        vcpus: Math.max(2, os.cpus().length),
+        memoryGb: Math.max(4, Math.round(os.totalmem() / 1024 ** 3)),
+        gpus: 0
+      }
+    ]
+  }
+
+  // In `--mode plan`, we can produce the exact 51-way LPT bin-packed GCP plan even without Docker/catalog synced!
+  if (opts.mode === "plan") {
+    const planTasks = targetSlugs.map((slug) => {
+      const meta = manifest.tasks[slug]
+      return {
+        slug,
+        suite: meta ? "tb4" : splitSuite,
+        category: meta?.category ?? "TB2",
+        cpus: meta?.cpus ?? 2,
+        gpus: meta?.gpus ?? 0
+      }
+    })
+    const plan = buildParallelExecutionPlan({
+      tasks: planTasks,
+      workers,
+      inferenceReplicas,
+      mode: "eval",
+      kTrials: opts.k
+    })
+    const output = {
+      ok: true,
+      mode: "plan",
+      split: opts.tasks.length > 0 ? "custom" : opts.split,
+      blindMode: opts.blind || splitMustBeBlind,
+      totalTasks: planTasks.length,
+      totalTrials: plan.assignments.length,
+      totalVcpusRequired: planTasks.reduce((s, t) => s + t.cpus, 0),
+      totalGpusRequired: planTasks.reduce((s, t) => s + t.gpus, 0),
+      inferenceReplicas,
+      workerLoadSummary: plan.workerLoadSummary,
+      unroutableGpuTasks: plan.unroutableGpuTasks,
+      assignments: opts.blind || splitMustBeBlind ? [] : plan.assignments
+    }
+    if (opts.json) {
+      console.log(JSON.stringify(output, null, 2))
+    } else {
+      console.log(
+        `TB 4.1 Parallel Plan: ${output.totalTasks} tasks (${output.totalTrials} trials), ${output.totalVcpusRequired} vCPUs, ${output.totalGpusRequired} GPUs across ${workers.length} worker(s) & ${inferenceReplicas.length} inference replica(s).`
+      )
+      for (const w of plan.workerLoadSummary) {
+        console.log(
+          `  - ${w.workerId}: ${w.assignedTrials} trials, ${w.assignedVcpus}/${w.capacityVcpus} vCPUs, ${w.assignedGpus}/${w.capacityGpus} GPUs`
+        )
+      }
+      if (plan.unroutableGpuTasks.length > 0) {
+        console.log(`  ! Unroutable GPU tasks (add GPU worker): ${plan.unroutableGpuTasks.join(", ")}`)
+      }
+    }
+    return
+  }
+
+  // Ensure catalog & check commit pin
+  let catalog = discoverTBenchCatalog({ splitsFilePath: splitsPath })
+  if (catalog.length === 0) {
+    const synced = await ensureTBenchCatalogSynced({
+      catalogOptions: { splitsFilePath: splitsPath }
+    })
+    catalog = synced.tasks
+  }
+  const pin = verifyUpstreamPin(manifest, opts.skipCommitCheck)
+  if (!pin.ok) {
+    console.error(
+      `Error: ~/.openagents/tbench/terminal-bench is at ${pin.actualCommit}, expected pinned v4.1.0 commit ${pin.expectedCommit}. Checkout pinned commit or pass --skip-commit-check.`
+    )
+    process.exit(2)
+  }
+
+  const taskBySlug = new Map(catalog.map((t) => [t.slug, t]))
+  const selectedTasks = targetSlugs
+    .map((slug) => taskBySlug.get(slug))
+    .filter((t) => Boolean(t))
+
+  if (selectedTasks.length === 0) {
+    console.error(`Error: none of the requested ${targetSlugs.length} task(s) were found in local catalog.`)
+    process.exit(2)
+  }
+
+  const blindMode = shouldForceBlindMode(selectedTasks, opts.blind || splitMustBeBlind)
+  const plan = buildParallelExecutionPlan({
+    tasks: selectedTasks,
+    workers,
+    inferenceReplicas,
+    mode: opts.mode,
+    kTrials: opts.k
+  })
+
+  const runDir = path.join(os.homedir(), ".openagents", "tbench", "runs", opts.expId)
+  fs.mkdirSync(runDir, { recursive: true })
+
+  let releaseGpuLock = null
+  if (opts.gpuLock) {
+    const lockPath = path.join(os.homedir(), ".openagents", "tbench", "scheduler", "gpu-eval.lock")
+    releaseGpuLock = acquireGpuLock(lockPath, opts.expId, opts.hardwareTier, "gpu-0")
+  }
+
+  const allRecords = []
+  const sprt =
+    opts.sprt && opts.mode === "paired-abba"
+      ? new LiveTBenchSprtController({ maxTasks: selectedTasks.length })
+      : null
+
+  try {
+    const hasRemoteWorkers = workers.some((w) => w.transport === "ssh")
+    if (hasRemoteWorkers && !opts.workerShardMode) {
+      // Fan out shards across all remote GCE/SSH workers simultaneously!
+      const endpointsCsv = inferenceReplicas.map((r) => r.baseUrl).join(",")
+      const byWorker = new Map()
+      for (const a of plan.assignments) {
+        const list = byWorker.get(a.workerId) ?? []
+        if (!list.includes(a.taskSlug)) list.push(a.taskSlug)
+        byWorker.set(a.workerId, list)
+      }
+      const workerResults = await Promise.all(
+        workers
+          .filter((w) => (byWorker.get(w.id)?.length ?? 0) > 0)
+          .map((w) => runRemoteWorkerShard(w, byWorker.get(w.id), opts, endpointsCsv))
+      )
+      for (const wr of workerResults) {
+        allRecords.push(...wr.records)
+      }
+    } else {
+      const runtime = await ensureTBenchContainerRuntime()
+      const maxParallel =
+        opts.concurrency > 0
+          ? opts.concurrency
+          : Math.max(1, Math.min(plan.assignments.length, Math.floor(os.cpus().length / 2)))
+
+      let cursor = 0
+      const pendingPaired = new Map()
+      const runNext = async () => {
+        while (cursor < plan.assignments.length) {
+          if (sprt?.shouldAbortEarly()) break
+          const idx = cursor++
+          const assignment = plan.assignments[idx]
+          const task = taskBySlug.get(assignment.taskSlug)
+          if (!task) continue
+          const rec = await executeSingleLocalTrial({
+            assignment,
+            task,
+            runtime,
+            opts,
+            runDir
+          })
+          allRecords.push(rec)
+
+          if (sprt && (rec.status === "passed" || rec.status === "failed")) {
+            const pairKey = `${rec.taskSlug}::r${rec.replicate}`
+            const existing = pendingPaired.get(pairKey) ?? {}
+            existing[rec.arm] = rec.passed
+            pendingPaired.set(pairKey, existing)
+            if (typeof existing.champion === "boolean" && typeof existing.candidate === "boolean") {
+              sprt.recordPairedOutcome({
+                taskSlug: pairKey,
+                championPassed: existing.champion,
+                candidatePassed: existing.candidate
+              })
+            }
+          }
+        }
+      }
+
+      await Promise.all(Array.from({ length: maxParallel }, () => runNext()))
+    }
+  } finally {
+    if (releaseGpuLock) releaseGpuLock()
+  }
+
+  const sprtSnap = sprt?.getSnapshot()
+  const summary = summarizeTBenchBatchRecords({
+    expId: opts.expId,
+    mode: opts.mode,
+    split: opts.tasks.length > 0 ? "custom" : opts.split,
+    blindMode,
+    kTrials: opts.k,
+    totalTasksPlanned: selectedTasks.length,
+    records: allRecords,
+    sprt: sprtSnap
+      ? {
+          stoppedEarly: sprtSnap.stoppedEarly,
+          decision: sprtSnap.stopReason,
+          dockerRolloutsSaved: Math.max(0, selectedTasks.length - sprtSnap.tasksEvaluated)
+        }
+      : undefined
+  })
+
+  if (opts.jsonOut) {
+    fs.mkdirSync(path.dirname(path.resolve(opts.jsonOut)), { recursive: true })
+    fs.writeFileSync(path.resolve(opts.jsonOut), `${JSON.stringify(summary, null, 2)}\n`, "utf8")
+  }
+
+  if (opts.appendLedger) {
+    const ledgerPath = path.join(REPO_ROOT, "docs", "agent-q", "baselines", "experiment_ledger.jsonl")
+    const headSha = gitShortHead(REPO_ROOT)
+    const row = buildExperimentLedgerV2Entry({
+      summary,
+      agentId: process.env["OA_AGENT_ID"] || "antigravity-batch-runner",
+      hardwareTier: opts.hardwareTier,
+      championCommit: headSha,
+      candidateCommit: headSha,
+      tbGitCommit: manifest.upstreamCommit,
+      failureClassTargeted: opts.failureClass,
+      targetLayer: opts.targetLayer,
+      hypothesis: opts.hypothesis,
+      changedSurface: "evals/terminal-bench/run-agent-q-tb41.mjs",
+      holdoutVerdict: summary.sprtStoppedEarly ? "rejected_sprt_futility" : "recorded",
+      committedOrRolledBack: "committed"
+    })
+    fs.appendFileSync(ledgerPath, `${JSON.stringify(row)}\n`, "utf8")
+  }
+
+  if (opts.workerShardMode) {
+    console.log(JSON.stringify({ ok: true, records: allRecords }))
+  } else if (opts.json) {
+    console.log(JSON.stringify(summary, null, 2))
+  } else {
+    console.log(
+      `[tbench-batch] ${summary.expId} (${summary.split}, blind=${summary.blindMode}): Pass@1=${(summary.passAt1 * 100).toFixed(1)}% (${summary.activeTasks} active, ${summary.infraFaults} infra, ${summary.skippedGpuTasks} gpu-skip), meanTurns=${summary.meanTurns.toFixed(2)}, meanT_agent=${summary.meanTAgentSec.toFixed(1)}s, L(pi)=${summary.candLossUnits}`
+    )
+  }
+}
+
+main().catch((err) => {
+  console.error(err instanceof Error ? err.stack || err.message : String(err))
+  process.exit(1)
+})

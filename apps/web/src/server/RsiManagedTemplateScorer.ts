@@ -524,6 +524,7 @@ export const makeManagedTemplateScorerRunner = (
         if (hasRunnableHarborCases && req.cwd) {
           const repoDir = req.cwd
           let passedCases = 0
+          let dockerIsolatedCases = 0
           for (const c of cases) {
             const v = isRecord(c.verifierPayload["verifier"]) ? c.verifierPayload["verifier"] : {}
             const postMergeDiff = String(v["postMergeTestDiff"])
@@ -567,15 +568,21 @@ export const makeManagedTemplateScorerRunner = (
                   req.probeMode === "null_probe" && baseSha.length >= 7
                     ? `if git rev-parse --verify "${baseSha}^{commit}" >/dev/null 2>&1; then git checkout -f "${baseSha}" >/dev/null 2>&1; fi && `
                     : ""
-                const script = [
-                  `cp -R "${repoDir}/." "${verifyDir}/" &&`,
-                  `cd "${verifyDir}" &&`,
+                const useDockerIsolation = process.env["OA_RSI_HARBOR_DOCKER"] === "1"
+                const dockerImage = process.env["OA_RSI_HARBOR_IMAGE"] || "node:22-bookworm-slim"
+                const innerCmd = [
                   ensureGitStep +
                     checkoutStep +
                     `git apply --whitespace=nowarn .oa-harbor-verifier.patch >/dev/null 2>&1 &&`,
                   `(${testCmd}) >/dev/null 2>&1`,
                   `&& printf '{"passed":true,"score_bps":10000}\\n' || printf '{"passed":false,"score_bps":0}\\n'`
                 ].join(" ")
+                const script = useDockerIsolation
+                  ? [
+                      `cp -R "${repoDir}/." "${verifyDir}/" &&`,
+                      `docker run --rm --network none -v "${verifyDir}:/workspace" -w /workspace "${dockerImage}" /bin/sh -c '${innerCmd.replace(/'/g, "'\\''")}'`
+                    ].join(" ")
+                  : [`cp -R "${repoDir}/." "${verifyDir}/" &&`, `cd "${verifyDir}" &&`, innerCmd].join(" ")
                 const res = yield* baseRunner.runProbe({
                   ...req,
                   cwd: verifyDir,
@@ -585,13 +592,18 @@ export const makeManagedTemplateScorerRunner = (
                     args: ["-c", script]
                   }
                 })
-                return res.passed && res.scoreBps > 0
+                return {
+                  passed: res.passed && res.scoreBps > 0,
+                  dockerIsolated: useDockerIsolation
+                }
               })
             )
-            if (casePassed) passedCases += 1
+            if (casePassed.passed) passedCases += 1
+            if (casePassed.dockerIsolated) dockerIsolatedCases += 1
           }
 
           const finishedMs = yield* Clock.currentTimeMillis
+          const harborDockerIsolated = dockerIsolatedCases === cases.length && cases.length > 0 ? 1 : 0
           if (req.probeMode === "null_probe") {
             const vacuous = passedCases > 0
             return {
@@ -600,7 +612,11 @@ export const makeManagedTemplateScorerRunner = (
               scoreBps: vacuous ? Math.round((passedCases / cases.length) * 10_000) : 0,
               goldenRegressed: false,
               harnessErrors: 0,
-              metrics: { harbor_cases: cases.length, harbor_null_passed: passedCases },
+              metrics: {
+                harbor_cases: cases.length,
+                harbor_null_passed: passedCases,
+                harbor_docker_isolated: harborDockerIsolated
+              },
               durationMs: Math.max(1, finishedMs - startedMs),
               costUsdMicros: 0
             }
@@ -612,7 +628,11 @@ export const makeManagedTemplateScorerRunner = (
             scoreBps,
             goldenRegressed: false,
             harnessErrors: 0,
-            metrics: { harbor_cases: cases.length, harbor_passed_cases: passedCases },
+            metrics: {
+              harbor_cases: cases.length,
+              harbor_passed_cases: passedCases,
+              harbor_docker_isolated: harborDockerIsolated
+            },
             durationMs: Math.max(1, finishedMs - startedMs),
             costUsdMicros: 0
           }

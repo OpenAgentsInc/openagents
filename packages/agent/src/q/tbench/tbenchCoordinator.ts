@@ -11,6 +11,7 @@ import {
   discoverTBenchCatalog,
   ensureTBenchCatalogSynced,
   filterTBenchTasks,
+  isSealedTBenchSplit,
   resolveManagedTBenchRepoDir,
   resolveTBenchTask
 } from "./tbenchCatalog.ts"
@@ -129,7 +130,7 @@ const formatTaskListMarkdown = (
   }
   lines.push(
     "",
-    "**Quick start:** `/tbench fix-git`, `/tbench regex-log`, `/tbench html-js-filter`, `/tbench random tb2`, or `/tbench load db-wal-recovery`."
+    "**Quick start (Ch 247 Dev/Anchor splits):** `/tbench db-wal-recovery`, `/tbench nginx-request-logging`, `/tbench payments-pipeline-fix`, `/tbench html-js-filter`, `/tbench random tb2`, or `/tbench load vf2-speedup-networkx`."
   )
   return lines.join("\n")
 }
@@ -539,6 +540,25 @@ export class TBenchPracticeCoordinator {
       }
 
       const task = resolved.task
+      if (isSealedTBenchSplit(task.ch247Split) && !parsed.allowSealedHoldout) {
+        const blockedMsg = [
+          `Blocked by Ch 247 Split Firewall: \`${task.slug}\` belongs to sealed split \`${task.ch247Split}\` (\`docs/agent-q/splits/tb41-splits.json\`).`,
+          "Interactive inspection would burn this blind/vault task out of holdout evaluation.",
+          "Pick a `tb41_dev` or `tb2_anchor12_dev` task instead (e.g., `/tbench payments-pipeline-fix`, `/tbench db-wal-recovery`), or pass `--allow-sealed-holdout` if you are intentionally executing a Milestone/Judge run and will record any exposure in `burnedToInSample`."
+        ].join(" ")
+        progress.onStepFinish?.(resolveStepId, {
+          commandLabel: `[tbench 1/5] Ch 247 firewall blocked ${task.slug} (${task.ch247Split})`,
+          exitCode: 1,
+          output: blockedMsg
+        })
+        this.emitEvent({ kind: "ended", ending: "error", text: blockedMsg, ...convField })
+        return {
+          ok: false,
+          subcommand: parsed.subcommand,
+          conversationId: rawConvId,
+          error: blockedMsg
+        }
+      }
       progress.onStepFinish?.(resolveStepId, {
         commandLabel: `[tbench 1/5] Resolved ${task.name} (${task.suiteLabel})`,
         exitCode: 0,

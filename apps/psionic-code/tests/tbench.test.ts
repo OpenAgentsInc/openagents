@@ -74,9 +74,9 @@ describe("Psionic Code Terminal-Bench /bench & /tbench integration", () => {
     const slashItems = computeAutocompleteItems("/ben")
     expect(slashItems.some((item) => item.label.startsWith("/bench"))).toBe(true)
 
-    const argItems = computeAutocompleteItems("/bench fix")
+    const argItems = computeAutocompleteItems("/bench db-wal")
     expect(argItems.length).toBeGreaterThan(0)
-    expect(argItems[0]?.label).toBe("fix-git")
+    expect(argItems[0]?.label).toBe("db-wal-recovery")
 
     const subItems = computeAutocompleteItems("/bench ver")
     expect(subItems.some((item) => item.label === "verify")).toBe(true)

@@ -271,7 +271,7 @@ object:
 The index is the discovery path for HTTP readers, which don't speak to a
 relay: the publisher commits the signed event as NIP-01 JSON at
 `signatures/<digest>.json` beside `index.json` in the publication
-(`bench/terminal-bench/published/` in the OpenAgents repository), after the
+(`docs/agent-q/baselines/` in the OpenAgents repository; historically `bench/terminal-bench/published/` pre-Nuke), after the
 leaderboard lands. A publisher MAY also send the same event to a relay; a
 relay reader selects it with `{"kinds": [3195], "authors": [<publisher>],
 "#x": [<digest>]}`. Signing the same leaderboard again produces another

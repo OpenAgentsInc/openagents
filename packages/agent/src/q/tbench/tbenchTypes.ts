@@ -3,6 +3,43 @@ import type { TBenchSuiteFilter } from "@openagentsinc/shared/composer.ts"
 
 export type TBenchSuiteId = "tb4" | "tb2" | "custom"
 
+export type TBenchCh247SplitId =
+  | "tb41_dev"
+  | "tb41_confirm"
+  | "tb41_vault"
+  | "tb2_anchor12_dev"
+  | "tb2_vault10_holdout"
+  | "unassigned"
+
+export interface TBenchSplitsTaskMeta {
+  readonly name: string
+  readonly digest: string
+  readonly category: string
+  readonly split: "tb41_dev" | "tb41_confirm" | "tb41_vault"
+  readonly gpus: number
+  readonly cpus: number
+  readonly verifierMode: string
+  readonly historicalInSample: boolean
+}
+
+export interface TBenchSplitsManifest {
+  readonly schema: string
+  readonly sealedAt: string
+  readonly upstreamRepo: string
+  readonly upstreamTag: string
+  readonly upstreamCommit: string
+  readonly totalTb41Tasks: number
+  readonly splits: {
+    readonly tb41_dev: ReadonlyArray<string>
+    readonly tb41_dev_canary8: ReadonlyArray<string>
+    readonly tb41_confirm: ReadonlyArray<string>
+    readonly tb41_vault: ReadonlyArray<string>
+    readonly tb2_anchor12_dev: ReadonlyArray<string>
+    readonly tb2_vault10_holdout: ReadonlyArray<string>
+  }
+  readonly tasks: Readonly<Record<string, TBenchSplitsTaskMeta>>
+}
+
 export interface TBenchTaskDescriptor {
   readonly id: string
   readonly slug: string
@@ -23,10 +60,13 @@ export interface TBenchTaskDescriptor {
   readonly hasSeparateVerifierDockerfile: boolean
   readonly hasVerifyScript: boolean
   readonly cpus: number
+  readonly gpus: number
+  readonly gpuTypes: ReadonlyArray<string>
   readonly memoryMb: number
   readonly buildTimeoutSec: number
   readonly agentTimeoutSec: number
   readonly verifierTimeoutSec: number
+  readonly ch247Split?: TBenchCh247SplitId | undefined
   readonly instruction: string
 }
 
@@ -37,6 +77,7 @@ export interface TBenchRuntimeInfo {
   readonly serverVersion: string
   readonly osArch: string
   readonly startedColimaProfile: string | null
+  readonly hasNvidiaGpu?: boolean | undefined
 }
 
 export interface TBenchTestCriterionResult {
@@ -69,6 +110,7 @@ export interface TBenchActiveContainerSession {
   readonly containerName: string
   readonly containerId: string
   readonly containerWorkdir: string
+  readonly trialDir?: string | undefined
   readonly hostMirrorDir: string
   readonly launcherDir: string
   readonly initialFiles: ReadonlyArray<string>
@@ -100,6 +142,7 @@ export interface TBenchCatalogOptions {
   }> | undefined
   readonly homeDir?: string | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
+  readonly splitsFilePath?: string | undefined
 }
 
 export interface ResolveTBenchTaskInput {

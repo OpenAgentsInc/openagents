@@ -259,7 +259,7 @@ export async function runAgentQTBenchPackagedE2E(
 ): Promise<AgentQTBenchPackagedE2EResult> {
   const smokeEnv = getDesktopSmokeEnv()
   const videoPath = smokeEnv.tbenchVideoPath
-  const taskSlug = smokeEnv.tbenchTask || "fix-git"
+  const taskSlug = smokeEnv.tbenchTask || "db-wal-recovery"
   const isVideoMode = Boolean(videoPath)
   const recorder = videoPath ? startOffscreenWindowVideoRecorder(win, videoPath) : null
 

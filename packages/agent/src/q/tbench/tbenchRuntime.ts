@@ -454,15 +454,34 @@ export const discoverColimaBootProfile = (homeDir = os.homedir()): string =>
     discoverColimaBootProfileEffect(homeDir).pipe(Effect.provide(SyncCompatPersistenceLayer))
   )
 
+export class TBenchGpuRequiredError extends Error {
+  readonly code = "skipped_gpu_required" as const
+  readonly taskSlug: string
+  readonly requiredGpus: number
+  readonly gpuTypes: ReadonlyArray<string>
+
+  constructor(task: Pick<TBenchTaskDescriptor, "slug" | "gpus" | "gpuTypes">) {
+    const types = task.gpuTypes.length > 0 ? ` (${task.gpuTypes.join(", ")})` : ""
+    super(
+      `Task "${task.slug}" requires ${task.gpus} GPU(s)${types}, but the active Docker runtime has no NVIDIA GPU passthrough (status: skipped_gpu_required). Route to a CUDA host (e.g., coderos-4080 or GCP L4/H100 worker).`
+    )
+    this.name = "TBenchGpuRequiredError"
+    this.taskSlug = task.slug
+    this.requiredGpus = task.gpus
+    this.gpuTypes = task.gpuTypes
+  }
+}
+
 const probeDockerDaemon = async (
   dockerBin: string,
   dockerHost: string | null,
   endpointLabel: string
 ): Promise<TBenchRuntimeInfo | null> => {
+  const env = buildDockerEnv(dockerHost)
   const res = await runStreamingCommand({
     bin: dockerBin,
     args: ["version", "--format", "{{.Server.Version}}|{{.Server.Os}}/{{.Server.Arch}}"],
-    env: buildDockerEnv(dockerHost),
+    env,
     timeoutMs: 6_000
   })
   if (res.exitCode !== 0) return null
@@ -470,13 +489,28 @@ const probeDockerDaemon = async (
   if (firstLine.length === 0) return null
   const [serverVersion = "unknown", osArch = "linux"] = firstLine.split("|")
   if (!serverVersion || serverVersion.trim().length === 0) return null
+
+  let hasNvidiaGpu = false
+  if (process.platform === "linux") {
+    const infoRes = await runStreamingCommand({
+      bin: dockerBin,
+      args: ["info", "--format", "{{json .Runtimes}}"],
+      env,
+      timeoutMs: 4_000
+    })
+    if (infoRes.exitCode === 0 && /"nvidia"/i.test(infoRes.stdout)) {
+      hasNvidiaGpu = true
+    }
+  }
+
   return {
     dockerBin,
     dockerHost,
     endpointLabel,
     serverVersion: serverVersion.trim(),
     osArch: osArch.trim(),
-    startedColimaProfile: null
+    startedColimaProfile: null,
+    hasNvidiaGpu
   }
 }
 
@@ -776,7 +810,8 @@ const sanitizeDockerToken = (raw: string): string =>
     .slice(0, 28) || "default"
 
 export const stopTBenchContainerSession = async (
-  session: Pick<TBenchActiveContainerSession, "containerName" | "runtime">
+  session: Pick<TBenchActiveContainerSession, "containerName" | "runtime" | "trialDir">,
+  options?: { readonly cleanupTrialDir?: boolean | undefined }
 ): Promise<void> => {
   await runStreamingCommand({
     bin: session.runtime.dockerBin,
@@ -786,6 +821,22 @@ export const stopTBenchContainerSession = async (
   }).catch((err) => {
     recordNonFatalError("tbenchRuntime.stopContainerSession", err, session.containerName)
   })
+  if (options?.cleanupTrialDir !== false && session.trialDir && session.trialDir.trim().length > 0) {
+    const resolvedTrialDir = path.resolve(session.trialDir)
+    if (resolvedTrialDir.includes(`${path.sep}trials${path.sep}`)) {
+      await runWithNodeFs(
+        Effect.gen(function* () {
+          const fileSys = yield* FileSystem.FileSystem
+          yield* fileSys.remove(resolvedTrialDir, { recursive: true, force: true })
+        }).pipe(
+          Effect.catch((err) => {
+            recordNonFatalError("tbenchRuntime.cleanupTrialDir", err, resolvedTrialDir)
+            return Effect.void
+          })
+        )
+      )
+    }
+  }
 }
 
 export const startTBenchTaskContainer = async (options: {
@@ -831,6 +882,16 @@ export const startTBenchTaskContainer = async (options: {
   const rawWorkdir = inspectWd.exitCode === 0 ? inspectWd.stdout.trim() : ""
   const containerWorkdir = rawWorkdir.length > 0 ? rawWorkdir : "/app"
 
+  if (task.gpus > 0 && runtime.hasNvidiaGpu !== true) {
+    const gpuErr = new TBenchGpuRequiredError(task)
+    progress?.onStepFinish?.(stepId, {
+      commandLabel: `[tbench 4/5] Start isolated container ${containerName}`,
+      exitCode: 1,
+      output: gpuErr.message
+    })
+    throw gpuErr
+  }
+
   const runArgs = [
     "run",
     "-d",
@@ -846,6 +907,7 @@ export const startTBenchTaskContainer = async (options: {
     String(task.cpus),
     "--memory",
     `${task.memoryMb}m`,
+    ...(task.gpus > 0 ? ["--gpus", "all"] : []),
     "-w",
     containerWorkdir,
     imageTag,
@@ -934,6 +996,7 @@ export const startTBenchTaskContainer = async (options: {
     containerName,
     containerId,
     containerWorkdir,
+    trialDir,
     hostMirrorDir,
     launcherDir,
     initialFiles,
@@ -942,7 +1005,36 @@ export const startTBenchTaskContainer = async (options: {
   }
 }
 
-const parseCtrfCriteria = (rawJson: string): {
+export const parseTBenchRewardOutput = (
+  rawStdout: string,
+  verifierExitCode: number,
+  verifierTimedOut: boolean
+): number => {
+  const rawReward = rawStdout.trim()
+  if (rawReward.startsWith("{")) {
+    try {
+      const rj = JSON.parse(rawReward) as Record<string, unknown>
+      if (typeof rj["reward"] === "number" && Number.isFinite(rj["reward"])) {
+        return rj["reward"]
+      }
+    } catch (err) {
+      recordNonFatalError("tbenchRuntime.parseRewardJson", err)
+      return 0
+    }
+    return 0
+  }
+  if (rawReward.length > 0) {
+    const parsedNum = Number(rawReward.split(/\s+/)[0])
+    if (Number.isFinite(parsedNum)) return parsedNum
+    return 0
+  }
+  if (verifierExitCode === 0 && !verifierTimedOut) {
+    return 1
+  }
+  return 0
+}
+
+export const parseCtrfCriteria = (rawJson: string): {
   readonly passed: number
   readonly total: number
   readonly criteria: ReadonlyArray<TBenchTestCriterionResult>
@@ -1151,7 +1243,7 @@ export const verifyTBenchContainerSession = async (
       }
     }
 
-    const timeoutMs = Math.min(Math.max(60, task.verifierTimeoutSec), 360) * 1000
+    const timeoutMs = Math.min(Math.max(60, task.verifierTimeoutSec), 3_600) * 1000
     const execVer = await runStreamingCommand({
       bin: runtime.dockerBin,
       args: [
@@ -1195,27 +1287,10 @@ export const verifyTBenchContainerSession = async (
       timeoutMs: 8_000
     })
 
-    let reward = 0
-    const rawReward = rewardProbe.stdout.trim()
-    if (rawReward.startsWith("{")) {
-      try {
-        const rj = JSON.parse(rawReward) as Record<string, unknown>
-        if (typeof rj["reward"] === "number" && Number.isFinite(rj["reward"])) {
-          reward = rj["reward"]
-        }
-      } catch (err) {
-        recordNonFatalError("tbenchRuntime.parseRewardJson", err)
-        reward = 0
-      }
-    } else if (rawReward.length > 0) {
-      const parsedNum = Number(rawReward.split(/\s+/)[0])
-      if (Number.isFinite(parsedNum)) reward = parsedNum
-    } else if (execVer.exitCode === 0 && !execVer.timedOut) {
-      reward = 1
-    }
+    const reward = parseTBenchRewardOutput(rewardProbe.stdout, execVer.exitCode, execVer.timedOut)
 
     const ctrf = parseCtrfCriteria(ctrfProbe.stdout.trim())
-    const passed = reward >= 1 || (reward >= 0.999 && !execVer.timedOut)
+    const passed = !execVer.timedOut && reward >= 0.999
     const durationMs = Math.max(1, Date.now() - startedMs)
     const outputTail = [
       `Verdict: ${passed ? "PASS" : "FAIL"} · reward = ${reward} · duration = ${(durationMs / 1000).toFixed(1)}s`,

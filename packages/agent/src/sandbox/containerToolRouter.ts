@@ -78,7 +78,26 @@ export const translateContainerPathForHostMirror = (
   return rawPath
 }
 
-const buildContainerDockerEnv = (dockerHost: string | null): NodeJS.ProcessEnv => {
+const ensureColimaSafeDockerConfigDir = (): string | null => {
+  try {
+    const userCfgPath = path.join(os.homedir(), ".docker", "config.json")
+    if (!fs.existsSync(userCfgPath)) return null
+    const raw = fs.readFileSync(userCfgPath, "utf8")
+    if (!/"credsStore"\s*:\s*"desktop"/.test(raw)) return null
+    const oaHome = process.env["OPENAGENTS_HOME"]?.trim() || path.join(os.homedir(), ".openagents")
+    const anonDir = path.join(oaHome, "tbench", "docker-config")
+    const anonCfg = path.join(anonDir, "config.json")
+    if (!fs.existsSync(anonCfg)) {
+      fs.mkdirSync(anonDir, { recursive: true })
+      fs.writeFileSync(anonCfg, "{}\n", "utf8")
+    }
+    return anonDir
+  } catch {
+    return null
+  }
+}
+
+export const buildContainerDockerEnv = (dockerHost: string | null): NodeJS.ProcessEnv => {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: [
@@ -93,21 +112,36 @@ const buildContainerDockerEnv = (dockerHost: string | null): NodeJS.ProcessEnv =
       .join(":")
   }
   if (dockerHost && dockerHost.trim().length > 0) {
-    env["DOCKER_HOST"] = dockerHost.trim()
+    const trimmedHost = dockerHost.trim()
+    env["DOCKER_HOST"] = trimmedHost
     env["DOCKER_CONTEXT"] = "default"
+    if (trimmedHost.includes(".colima") && !env["DOCKER_CONFIG"]) {
+      const safeDir = ensureColimaSafeDockerConfigDir()
+      if (safeDir) {
+        env["DOCKER_CONFIG"] = safeDir
+      }
+    }
   }
   return env
 }
 
-const execDockerPipe = (options: {
+export interface ContainerDockerExecResult {
+  readonly exitCode: number
+  readonly timedOut: boolean
+  readonly stdout: Buffer
+  readonly stderr: string
+}
+
+export const execDockerPipe = (options: {
   readonly binding: SessionContainerBinding
   readonly args: ReadonlyArray<string>
   readonly stdinBuffer?: Buffer | undefined
   readonly timeoutMs?: number | undefined
-}): Promise<{ readonly exitCode: number; readonly stdout: Buffer; readonly stderr: string }> =>
+}): Promise<ContainerDockerExecResult> =>
   new Promise((resolve) => {
     const outChunks: Array<Buffer> = []
     let stderr = ""
+    let timedOut = false
     let settled = false
     let child: ReturnType<typeof spawn>
     try {
@@ -118,6 +152,7 @@ const execDockerPipe = (options: {
     } catch (err) {
       resolve({
         exitCode: 127,
+        timedOut: false,
         stdout: Buffer.alloc(0),
         stderr: err instanceof Error ? err.message : String(err)
       })
@@ -125,18 +160,26 @@ const execDockerPipe = (options: {
     }
 
     const timer = setTimeout(() => {
+      timedOut = true
       try {
-        child.kill("SIGKILL")
+        child.kill("SIGTERM")
       } catch {
         // ignore
       }
-    }, options.timeoutMs ?? 30_000)
+      setTimeout(() => {
+        try {
+          child.kill("SIGKILL")
+        } catch {
+          // ignore
+        }
+      }, 1_500).unref?.()
+    }, Math.max(1_000, options.timeoutMs ?? 30_000))
     timer.unref?.()
 
     child.stdout?.on("data", (chunk: Buffer) => outChunks.push(chunk))
     child.stderr?.on("data", (chunk: Buffer) => {
       stderr += chunk.toString("utf8")
-      if (stderr.length > 16_000) stderr = stderr.slice(-16_000)
+      if (stderr.length > 32_000) stderr = stderr.slice(-32_000)
     })
 
     if (options.stdinBuffer !== undefined) {
@@ -150,6 +193,7 @@ const execDockerPipe = (options: {
       clearTimeout(timer)
       resolve({
         exitCode: code,
+        timedOut,
         stdout: Buffer.concat(outChunks),
         stderr
       })
@@ -158,7 +202,7 @@ const execDockerPipe = (options: {
       stderr += `\n${err.message}`
       done(127)
     })
-    child.on("close", (code) => done(typeof code === "number" ? code : 1))
+    child.on("close", (code) => done(typeof code === "number" ? code : timedOut ? 124 : 1))
   })
 
 /**
@@ -206,7 +250,7 @@ export const isForbiddenTBenchContainerPath = (containerPosixPath: string): bool
   )
 }
 
-const syncMirrorIfUnderWorkdir = (
+export const syncContainerMirrorIfUnderWorkdir = (
   binding: SessionContainerBinding,
   containerPosixPath: string,
   content: Buffer
@@ -243,41 +287,49 @@ export const wrapContainerShellInvocation = (
 ): void => {
   fs.mkdirSync(binding.launcherDir, { recursive: true })
   const containerCwd = resolveContainerPosixPath(invocation.cwd, binding)
-  const tag = `${Date.now()}-${crypto.randomBytes(3).toString("hex")}`
-  const scriptPath = path.join(binding.launcherDir, `exec-${tag}.sh`)
+  // Reuse one deterministic launcher script per `(containerName, containerCwd)` so long
+  // multi-turn sessions do not accumulate unbounded `exec-*.sh` files in `launcherDir`.
+  const cwdHash = crypto
+    .createHash("sha256")
+    .update(`${binding.containerName}\0${containerCwd}\0${binding.dockerHost ?? ""}`)
+    .digest("hex")
+    .slice(0, 12)
+  const scriptPath = path.join(binding.launcherDir, `exec-${cwdHash}.sh`)
   const sq = (s: string): string => `'${s.replace(/'/g, `'\\''`)}'`
 
-  const lines = [
-    "#!/bin/sh",
-    `export PATH=${sq(
-      [
-        process.env["PATH"] ?? "",
-        "/opt/homebrew/bin",
-        "/usr/local/bin",
-        "/usr/bin",
-        "/bin"
-      ]
-        .filter(Boolean)
-        .join(":")
-    )}`
-  ]
-  if (binding.dockerHost && binding.dockerHost.trim().length > 0) {
-    lines.push(`export DOCKER_HOST=${sq(binding.dockerHost.trim())}`)
-    lines.push("export DOCKER_CONTEXT='default'")
-  }
-  lines.push(
-    `exec ${sq(binding.dockerBin)} exec -i -w ${sq(containerCwd)} ${sq(
-      binding.containerName
-    )} /bin/sh -c 'if [ -x /bin/bash ]; then exec /bin/bash "$@"; else exec /bin/sh "$@"; fi' sh "$@"`
-  )
+  if (!fs.existsSync(scriptPath)) {
+    const lines = [
+      "#!/bin/sh",
+      `export PATH=${sq(
+        [
+          process.env["PATH"] ?? "",
+          "/opt/homebrew/bin",
+          "/usr/local/bin",
+          "/usr/bin",
+          "/bin"
+        ]
+          .filter(Boolean)
+          .join(":")
+      )}`
+    ]
+    if (binding.dockerHost && binding.dockerHost.trim().length > 0) {
+      lines.push(`export DOCKER_HOST=${sq(binding.dockerHost.trim())}`)
+      lines.push("export DOCKER_CONTEXT='default'")
+    }
+    lines.push(
+      `exec ${sq(binding.dockerBin)} exec -i -w ${sq(containerCwd)} ${sq(
+        binding.containerName
+      )} /bin/sh -c 'if [ -x /bin/bash ]; then exec /bin/bash "$@"; else exec /bin/sh "$@"; fi' sh "$@"`
+    )
 
-  fs.writeFileSync(scriptPath, `${lines.join("\n")}\n`, { encoding: "utf8", mode: 0o755 })
-  fs.chmodSync(scriptPath, 0o755)
+    fs.writeFileSync(scriptPath, `${lines.join("\n")}\n`, { encoding: "utf8", mode: 0o755 })
+    fs.chmodSync(scriptPath, 0o755)
+  }
   invocation.cwd = binding.hostMirrorDir
   invocation.shell = scriptPath
 }
 
-const globPatternToRegExp = (pattern: string): RegExp => {
+export const globPatternToRegExp = (pattern: string): RegExp => {
   const norm = pattern.replace(/\\/g, "/").replace(/^\.\//, "")
   let regexStr = "^"
   for (let i = 0; i < norm.length; i += 1) {
@@ -475,7 +527,7 @@ export const buildContainerProxiedTools = (
             })
           )
         }
-        syncMirrorIfUnderWorkdir(binding, target, buf)
+        syncContainerMirrorIfUnderWorkdir(binding, target, buf)
         return {
           content: [
             {
@@ -563,7 +615,7 @@ export const buildContainerProxiedTools = (
                 new Tool.Error({ message: `Failed creating ${target}: ${createRes.stderr.trim()}` })
               )
             }
-            syncMirrorIfUnderWorkdir(binding, target, buf)
+            syncContainerMirrorIfUnderWorkdir(binding, target, buf)
             return {
               content: [{ type: "text" as const, text: `Created ${target} (${buf.byteLength} bytes).` }]
             }
@@ -624,7 +676,7 @@ export const buildContainerProxiedTools = (
             new Tool.Error({ message: `Failed writing ${target}: ${writeRes.stderr.trim()}` })
           )
         }
-        syncMirrorIfUnderWorkdir(binding, target, outBuf)
+        syncContainerMirrorIfUnderWorkdir(binding, target, outBuf)
         return {
           content: [
             {

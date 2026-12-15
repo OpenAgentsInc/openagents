@@ -25,6 +25,7 @@ export interface ParsedTBenchSlashCommand {
   readonly noVerify: boolean
   readonly rebuild: boolean
   readonly pullImage: boolean
+  readonly allowSealedHoldout: boolean
   readonly extraPrompt: string
 }
 
@@ -85,6 +86,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify: false,
       rebuild: false,
       pullImage: false,
+      allowSealedHoldout: false,
       extraPrompt: ""
     }
   }
@@ -99,6 +101,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
   let noVerify = false
   let rebuild = false
   let pullImage = false
+  let allowSealedHoldout = false
   const positional: Array<string> = []
 
   for (let i = 0; i < rawTokens.length; i += 1) {
@@ -118,6 +121,10 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     }
     if (lower === "--pull") {
       pullImage = true
+      continue
+    }
+    if (lower === "--allow-sealed-holdout" || lower === "--allow-holdout") {
+      allowSealedHoldout = true
       continue
     }
     if (lower === "--tb4" || lower === "--tb41") {
@@ -156,6 +163,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -170,6 +178,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -186,6 +195,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -200,6 +210,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -214,6 +225,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -228,6 +240,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify: false,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -242,6 +255,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -258,6 +272,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: trailingLines
     }
   }
@@ -275,6 +290,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: combinedExtra
     }
   }
@@ -292,6 +308,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: combinedExtra
     }
   }
@@ -310,6 +327,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
       noVerify,
       rebuild,
       pullImage,
+      allowSealedHoldout,
       extraPrompt: combinedExtra
     }
   }
@@ -324,6 +342,7 @@ export const parseTBenchSlashCommand = (prompt: string): ParsedTBenchSlashComman
     noVerify,
     rebuild,
     pullImage,
+    allowSealedHoldout,
     extraPrompt: combinedExtra
   }
 }
@@ -393,61 +412,17 @@ export const BUILTIN_TBENCH_SUBCOMMAND_OPTIONS: ReadonlyArray<TBenchSubcommandAu
 /**
  * Built-in fallback Terminal-Bench run catalog used before Electron `ideGetState` hydrates
  * the live host catalog (or in standalone web/test environments).
+ *
+ * Strictly restricted to Ch 247 Dev/Anchor splits (`tb41_dev` and `tb2_anchor12_dev` in
+ * `docs/agent-q/splits/tb41-splits.json`) so blind `tb41_confirm` and sealed `tb41_vault` /
+ * `tb2_vault10_holdout` tasks are never surfaced by default autocomplete.
  */
 export const BUILTIN_TBENCH_AUTOCOMPLETE_TASKS: ReadonlyArray<ComposerTBenchTaskOption> = [
-  {
-    slug: "fix-git",
-    suite: "tb2",
-    suiteLabel: "TB 2.0",
-    category: "software-engineering",
-    difficulty: "easy",
-    hasPrebuiltImage: true
-  },
-  {
-    slug: "regex-log",
-    suite: "tb2",
-    suiteLabel: "TB 2.0",
-    category: "data-processing",
-    difficulty: "easy",
-    hasPrebuiltImage: true
-  },
-  {
-    slug: "html-js-filter",
-    suite: "tb2",
-    suiteLabel: "TB 2.0",
-    category: "security",
-    difficulty: "medium",
-    hasPrebuiltImage: true
-  },
   {
     slug: "db-wal-recovery",
     suite: "tb2",
     suiteLabel: "TB 2.0",
     category: "databases",
-    difficulty: "medium",
-    hasPrebuiltImage: true
-  },
-  {
-    slug: "git-multibranch",
-    suite: "tb2",
-    suiteLabel: "TB 2.0",
-    category: "software-engineering",
-    difficulty: "medium",
-    hasPrebuiltImage: true
-  },
-  {
-    slug: "openssl-selfsigned-cert",
-    suite: "tb2",
-    suiteLabel: "TB 2.0",
-    category: "security",
-    difficulty: "easy",
-    hasPrebuiltImage: true
-  },
-  {
-    slug: "sqlite-with-gcov",
-    suite: "tb2",
-    suiteLabel: "TB 2.0",
-    category: "software-engineering",
     difficulty: "medium",
     hasPrebuiltImage: true
   },
@@ -460,51 +435,113 @@ export const BUILTIN_TBENCH_AUTOCOMPLETE_TASKS: ReadonlyArray<ComposerTBenchTask
     hasPrebuiltImage: true
   },
   {
-    slug: "atrx-vep-crispr",
-    suite: "tb4",
-    suiteLabel: "TB 4.1",
-    category: "Science",
-    difficulty: "tb4.1"
+    slug: "sqlite-with-gcov",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "software-engineering",
+    difficulty: "medium",
+    hasPrebuiltImage: true
   },
   {
-    slug: "batched-eval-parity",
-    suite: "tb4",
-    suiteLabel: "TB 4.1",
-    category: "ML",
-    difficulty: "tb4.1"
+    slug: "configure-git-webserver",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "software-engineering",
+    difficulty: "medium",
+    hasPrebuiltImage: true
   },
   {
-    slug: "bun-sourcemap-leak",
+    slug: "filter-js-from-html",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "security",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "git-leak-recovery",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "security",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "pypi-server",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "system-administration",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "query-optimize",
+    suite: "tb2",
+    suiteLabel: "TB 2.0",
+    category: "databases",
+    difficulty: "medium",
+    hasPrebuiltImage: true
+  },
+  {
+    slug: "payments-pipeline-fix",
     suite: "tb4",
     suiteLabel: "TB 4.1",
     category: "Software",
     difficulty: "tb4.1"
   },
   {
-    slug: "cad-model",
+    slug: "vf2-speedup-networkx",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Software",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "html-js-filter",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Security",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "freecad-impeller",
     suite: "tb4",
     suiteLabel: "TB 4.1",
     category: "Hardware",
     difficulty: "tb4.1"
   },
   {
-    slug: "cargo-flight-dispatch",
+    slug: "production-planning",
     suite: "tb4",
     suiteLabel: "TB 4.1",
     category: "Operations",
     difficulty: "tb4.1"
   },
   {
-    slug: "coq-block-bound",
+    slug: "gsea-proteomics",
     suite: "tb4",
     suiteLabel: "TB 4.1",
     category: "Science",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "vllm-deepseek-streaming",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "ML",
+    difficulty: "tb4.1"
+  },
+  {
+    slug: "layout-config-recreation",
+    suite: "tb4",
+    suiteLabel: "TB 4.1",
+    category: "Media",
     difficulty: "tb4.1"
   }
 ]
 
 const TBENCH_ARG_TRIGGER_RE =
-  /^\s*(\/(?:tbench|bench|tb|terminal-bench)[ \t]+(?:(?:--(?:tb4|tb41|tb2|legacy|load-only|no-run|container-only|no-verify|skip-verify|rebuild|build|pull)[ \t]+)*(?:(run|start|load|list|ls|tasks)[ \t]+)?))([^\s]*)$/i
+  /^\s*(\/(?:tbench|bench|tb|terminal-bench)[ \t]+(?:(?:--(?:tb4|tb41|tb2|legacy|load-only|no-run|container-only|no-verify|skip-verify|rebuild|build|pull|allow-sealed-holdout|allow-holdout)[ \t]+)*(?:(run|start|load|list|ls|tasks)[ \t]+)?))([^\s]*)$/i
 
 export interface DetectedTBenchArgTrigger {
   readonly query: string

@@ -821,11 +821,12 @@ export const DOGFOOD_RSI_LOOP_PRESETS: ReadonlyArray<DogfoodRsiLoopPreset> = [
     monthlyCapUsdMicros: 250_000_000,
     minAccountFloorUsdMicros: 5_000_000,
     maxExperimentUsdMicros: 5_000_000,
-    baselineScoreBps: 5_690,
+    // Champion #0 verified receipt (`docs/agent-q/baselines/tb41-scorecard.md`: 0/23 tb41_dev, 0/13 tb41_confirm).
+    baselineScoreBps: 0,
     baselineCvBps: 180,
     repoSlug: "OpenAgentsInc/openagents",
     goldenTestCmd: "pnpm test:packages",
-    benchCmd: "evals/tbench/run-canary-json.sh"
+    benchCmd: "evals/terminal-bench/run-canary-json.sh"
   },
   {
     slug: "transcript-friction",

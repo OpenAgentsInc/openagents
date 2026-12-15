@@ -16,7 +16,9 @@ import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesyst
 import type {
   ResolveTBenchTaskInput,
   TBenchCatalogOptions,
+  TBenchCh247SplitId,
   TBenchProgressCallbacks,
+  TBenchSplitsManifest,
   TBenchSuiteId,
   TBenchTaskDescriptor
 } from "./tbenchTypes.ts"
@@ -87,6 +89,69 @@ const SyncCompatPersistenceLayer: Layer.Layer<FileSystem.FileSystem | Path.Path>
 export const DEFAULT_TBENCH_UPSTREAM_REPO_URL =
   "https://github.com/harbor-framework/terminal-bench.git"
 export const DEFAULT_TBENCH_UPSTREAM_REF = "main"
+
+export const isSealedTBenchSplit = (split: TBenchCh247SplitId | undefined): boolean =>
+  split === "tb41_confirm" || split === "tb41_vault" || split === "tb2_vault10_holdout"
+
+export const classifyTBenchTaskSplit = (
+  slug: string,
+  suite: TBenchSuiteId,
+  manifest: TBenchSplitsManifest | null
+): TBenchCh247SplitId => {
+  if (!manifest) return "unassigned"
+  const norm = slug.trim().toLowerCase()
+  if (suite !== "tb2") {
+    const taskMeta = manifest.tasks[norm]
+    if (taskMeta) return taskMeta.split
+    if (manifest.splits.tb41_confirm.includes(norm)) return "tb41_confirm"
+    if (manifest.splits.tb41_vault.includes(norm)) return "tb41_vault"
+    if (manifest.splits.tb41_dev.includes(norm)) return "tb41_dev"
+  }
+  if (suite !== "tb4") {
+    if (manifest.splits.tb2_vault10_holdout.includes(norm)) return "tb2_vault10_holdout"
+    if (manifest.splits.tb2_anchor12_dev.includes(norm)) return "tb2_anchor12_dev"
+  }
+  return "unassigned"
+}
+
+const resolveDefaultSplitsFilePath = (opts?: TBenchCatalogOptions): string | null => {
+  const env = opts?.env ?? process.env
+  const candidates = [
+    opts?.splitsFilePath?.trim(),
+    env["TBENCH_SPLITS_FILE"]?.trim(),
+    path.resolve(process.cwd(), "docs", "agent-q", "splits", "tb41-splits.json"),
+    path.resolve(process.cwd(), "..", "..", "docs", "agent-q", "splits", "tb41-splits.json"),
+    path.join(resolveOpenAgentsHomeDir(opts), "tbench", "tb41-splits.json")
+  ].filter((p): p is string => Boolean(p && p.length > 0))
+  for (const cand of candidates) {
+    if (syncStatOrNull(cand)?.isFile()) return cand
+  }
+  return null
+}
+
+export const loadTBenchSplitsManifest = (
+  opts?: TBenchCatalogOptions
+): TBenchSplitsManifest | null => {
+  const filePath = resolveDefaultSplitsFilePath(opts)
+  if (!filePath) return null
+  try {
+    const raw = fs.readFileSync(filePath, "utf8")
+    const parsed = JSON.parse(raw) as TBenchSplitsManifest
+    if (
+      typeof parsed === "object" &&
+      parsed !== null &&
+      typeof parsed.splits === "object" &&
+      parsed.splits !== null &&
+      typeof parsed.tasks === "object" &&
+      parsed.tasks !== null
+    ) {
+      return parsed
+    }
+    return null
+  } catch {
+    return null
+  }
+}
 
 export const resolveOpenAgentsHomeDir = (opts?: TBenchCatalogOptions): string => {
   const env = opts?.env ?? process.env
@@ -323,7 +388,8 @@ export const resolveTBenchSuiteRoots = (
 export const loadTBenchTaskFromDirectoryEffect = (
   taskDir: string,
   suite: TBenchSuiteId = "custom",
-  suiteLabel = "Custom TB"
+  suiteLabel = "Custom TB",
+  splitsManifest?: TBenchSplitsManifest | null
 ): Effect.Effect<TBenchTaskDescriptor | null, never, FileSystem.FileSystem | Path.Path> =>
   Effect.gen(function*() {
     const fileSys = yield* FileSystem.FileSystem
@@ -379,6 +445,15 @@ export const loadTBenchTaskFromDirectoryEffect = (
     const instruction = stripTBenchCanaryComments(rawInstructionOpt.value)
     if (instruction.length === 0) return null
 
+    const rawGpus = envSec["gpus"]
+    const gpus =
+      typeof rawGpus === "number" && Number.isFinite(rawGpus) && rawGpus > 0
+        ? Math.min(8, Math.round(rawGpus))
+        : 0
+    const gpuTypes = arr(envSec["gpu_types"])
+    const resolvedManifest = splitsManifest !== undefined ? splitsManifest : loadTBenchSplitsManifest()
+    const ch247Split = classifyTBenchTaskSplit(slug, suite, resolvedManifest)
+
     return {
       id: `${suite}/${slug}`,
       slug,
@@ -398,11 +473,14 @@ export const loadTBenchTaskFromDirectoryEffect = (
       verifierEnvironmentMode,
       hasSeparateVerifierDockerfile,
       hasVerifyScript,
-      cpus: Math.max(1, Math.min(8, Math.round(num(envSec["cpus"], 2)))),
-      memoryMb: Math.max(512, Math.min(16_384, Math.round(num(envSec["memory_mb"], 4096)))),
+      cpus: Math.max(1, Math.min(16, Math.round(num(envSec["cpus"], 2)))),
+      gpus,
+      gpuTypes,
+      memoryMb: Math.max(512, Math.min(32_768, Math.round(num(envSec["memory_mb"], 4096)))),
       buildTimeoutSec: Math.max(60, Math.round(num(envSec["build_timeout_sec"], 600))),
       agentTimeoutSec: Math.max(60, Math.round(num(agentSec["timeout_sec"], 900))),
       verifierTimeoutSec: Math.max(60, Math.round(num(verSec["timeout_sec"], 600))),
+      ...(ch247Split !== "unassigned" ? { ch247Split } : {}),
       instruction
     }
   })
@@ -425,6 +503,7 @@ export const discoverTBenchCatalogEffect = (
     const fileSys = yield* FileSystem.FileSystem
     const pathSvc = yield* Path.Path
     const roots = yield* resolveTBenchSuiteRootsEffect(opts)
+    const splitsManifest = loadTBenchSplitsManifest(opts)
     const tasks: Array<TBenchTaskDescriptor> = []
     const seenDirs = new Set<string>()
 
@@ -441,7 +520,8 @@ export const discoverTBenchCatalogEffect = (
         const loaded = yield* loadTBenchTaskFromDirectoryEffect(
           taskDir,
           root.suite,
-          root.suiteLabel
+          root.suiteLabel,
+          splitsManifest
         )
         if (loaded) {
           seenDirs.add(taskDir)

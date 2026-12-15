@@ -6,16 +6,17 @@
  * Reuses `SessionContainerBinding`, `resolveContainerPosixPath`, and
  * `isForbiddenTBenchContainerPath` from `@openagentsinc/agent/sandbox/containerToolRouter.ts`.
  */
-import { spawn } from "node:child_process"
-import fs from "node:fs"
-import os from "node:os"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
+  execDockerPipe,
+  globPatternToRegExp,
   isForbiddenTBenchContainerPath,
   resolveContainerPosixPath,
+  syncContainerMirrorIfUnderWorkdir,
+  type ContainerDockerExecResult,
   type SessionContainerBinding
 } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import type {
@@ -54,157 +55,12 @@ function truncateOutput(text: string, maxChars: number = MAX_OUTPUT_CHARS): stri
   return `${text.slice(0, maxChars)}\n... [${omitted} chars truncated]`
 }
 
-function buildDockerEnv(dockerHost: string | null): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    PATH: [
-      process.env["PATH"] ?? "",
-      "/opt/homebrew/bin",
-      "/usr/local/bin",
-      "/usr/bin",
-      "/bin",
-      path.join(os.homedir(), ".local", "bin")
-    ]
-      .filter(Boolean)
-      .join(":")
-  }
-  if (dockerHost && dockerHost.trim().length > 0) {
-    env["DOCKER_HOST"] = dockerHost.trim()
-    env["DOCKER_CONTEXT"] = "default"
-  }
-  return env
-}
+export type DockerExecResult = ContainerDockerExecResult
 
-export interface DockerExecResult {
-  readonly exitCode: number
-  readonly timedOut: boolean
-  readonly stdout: Buffer
-  readonly stderr: string
-}
+export const execInContainer = execDockerPipe
 
-export function execInContainer(options: {
-  readonly binding: SessionContainerBinding
-  readonly args: ReadonlyArray<string>
-  readonly stdinBuffer?: Buffer | undefined
-  readonly timeoutMs?: number | undefined
-}): Promise<DockerExecResult> {
-  return new Promise((resolve) => {
-    const stdoutChunks: Array<Buffer> = []
-    let stderr = ""
-    let timedOut = false
-    let settled = false
-
-    let child: ReturnType<typeof spawn>
-    try {
-      child = spawn(options.binding.dockerBin, [...options.args], {
-        env: buildDockerEnv(options.binding.dockerHost),
-        stdio: ["pipe", "pipe", "pipe"]
-      })
-    } catch (err) {
-      resolve({
-        exitCode: 127,
-        timedOut: false,
-        stdout: Buffer.alloc(0),
-        stderr: err instanceof Error ? err.message : String(err)
-      })
-      return
-    }
-
-    const timer = setTimeout(() => {
-      timedOut = true
-      try {
-        child.kill("SIGTERM")
-      } catch {
-        // ignore
-      }
-      setTimeout(() => {
-        try {
-          child.kill("SIGKILL")
-        } catch {
-          // ignore
-        }
-      }, 1500).unref?.()
-    }, Math.max(1_000, options.timeoutMs ?? DEFAULT_BASH_TIMEOUT_MS))
-    timer.unref?.()
-
-    child.stdout?.on("data", (chunk: Buffer) => stdoutChunks.push(chunk))
-    child.stderr?.on("data", (chunk: Buffer) => {
-      stderr += chunk.toString("utf8")
-      if (stderr.length > 32_000) stderr = stderr.slice(-32_000)
-    })
-
-    if (options.stdinBuffer !== undefined) {
-      child.stdin?.write(options.stdinBuffer)
-    }
-    child.stdin?.end()
-
-    const finish = (code: number): void => {
-      if (settled) return
-      settled = true
-      clearTimeout(timer)
-      resolve({
-        exitCode: code,
-        timedOut,
-        stdout: Buffer.concat(stdoutChunks),
-        stderr
-      })
-    }
-
-    child.on("error", (err) => {
-      stderr += `\n${err.message}`
-      finish(127)
-    })
-    child.on("close", (code) => {
-      finish(typeof code === "number" ? code : timedOut ? 124 : 1)
-    })
-  })
-}
-
-function syncHostMirror(
-  binding: SessionContainerBinding,
-  containerPosixPath: string,
-  content: Buffer
-): void {
-  const wd = path.posix.normalize(binding.containerWorkdir || "/app")
-  const norm = path.posix.normalize(containerPosixPath)
-  if (norm !== wd && !norm.startsWith(wd === "/" ? "/" : `${wd}/`)) return
-  const rel = path.posix.relative(wd, norm)
-  if (!rel || rel.startsWith("..") || path.isAbsolute(rel)) return
-  try {
-    const mirrorPath = path.join(binding.hostMirrorDir, ...rel.split("/"))
-    fs.mkdirSync(path.dirname(mirrorPath), { recursive: true })
-    fs.writeFileSync(mirrorPath, content)
-  } catch {
-    // best-effort host mirror sync
-  }
-}
-
-function globToRegExp(pattern: string): RegExp {
-  const norm = pattern.replace(/\\/g, "/").replace(/^\.\//, "")
-  let out = "^"
-  for (let i = 0; i < norm.length; i += 1) {
-    const ch = norm[i]!
-    if (ch === "*") {
-      if (norm[i + 1] === "*") {
-        if (norm[i + 2] === "/") {
-          out += "(?:.*/)?"
-          i += 2
-        } else {
-          out += ".*"
-          i += 1
-        }
-      } else {
-        out += "[^/]*"
-      }
-    } else if (ch === "?") {
-      out += "[^/]"
-    } else {
-      out += ch.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    }
-  }
-  out += "$"
-  return new RegExp(out)
-}
+const syncHostMirror = syncContainerMirrorIfUnderWorkdir
+const globToRegExp = globPatternToRegExp
 
 async function runContainerRead(
   rawArgs: string,

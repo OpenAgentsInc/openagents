@@ -47,30 +47,13 @@ const STATE_FILE = process.env["Q6_AB_STATE_FILE"] ?? "/tmp/oa-q6-docker-ab-stat
 // Use `~/.openagents/tbench/q6-ab-scratch` so Colima VirtioFS ($HOME) mounts `/workspace` and `/oracle` directly!
 const DOCKER_SCRATCH_ROOT = path.join(os.homedir(), ".openagents", "tbench", "q6-ab-scratch")
 
-// Known held-out Terminal-Bench 2.0 & 4.1 task IDs for Ch 247 decontamination verification
+// Load canonical Ch 247 held-out Terminal-Bench 2.0 & 4.1 task IDs directly from docs/agent-q/splits/tb41-splits.json
+const TB41_SPLITS_PATH = path.resolve(REPO_ROOT, "docs", "agent-q", "splits", "tb41-splits.json")
+const TB41_SPLITS = JSON.parse(fs.readFileSync(TB41_SPLITS_PATH, "utf8"))
 const HELDOUT_TBENCH_IDS = new Set([
-  "build-pmars",
-  "fix-code-vulnerability",
-  "fix-git",
-  "log-summary-date-ranges",
-  "openssl-selfsigned-cert",
-  "cancel-async-tasks",
-  "build-cython-ext",
-  "git-multibranch",
-  "regex-log",
-  "sanitize-git-repo",
-  "atrx-vep-crispr",
-  "batched-eval-parity",
-  "biped-contact-dynamics",
-  "bun-sourcemap-leak",
-  "cargo-flight-dispatch",
-  "coq-block-bound",
-  "ctr-optimization",
-  "distributed-dedup",
-  "formal-crypto",
-  "fp8-rmsnorm-gemm",
-  "jax-speedrun-gpu",
-  "kv-live-surgery"
+  ...(TB41_SPLITS.splits?.tb41_confirm ?? []),
+  ...(TB41_SPLITS.splits?.tb41_vault ?? []),
+  ...(TB41_SPLITS.splits?.tb2_vault10_holdout ?? [])
 ])
 
 // 25 Ch 247-clean coding tasks across 5 engineering categories

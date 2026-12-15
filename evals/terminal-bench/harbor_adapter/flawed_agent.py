@@ -1,4 +1,4 @@
-# Firm reason: 6 (Harbor Python BaseInstalledAgent SDK — has no C API; all Flawed agent loop, tools, compaction, SSE streaming, and prompts live in Coax coder/tui/flawedworker.coax & flawed/*.coax).
+# Firm reason: 6 (Harbor Python BaseInstalledAgent SDK — has no C API; all Flawed agent loop, tools, compaction, SSE streaming, and prompts live in Coax runtime/agent/runtime/oa-worker.coax).
 """First-class Harbor BaseInstalledAgent running OpenAgents Flawed natively inside Terminal-Bench containers."""
 
 from __future__ import annotations

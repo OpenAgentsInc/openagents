@@ -15,6 +15,7 @@ import {
   discoverTBenchCatalog,
   ensureTBenchCatalogSynced,
   filterTBenchTasks,
+  isSealedTBenchSplit,
   resolveManagedTBenchRepoDir,
   resolveTBenchTask
 } from "@openagentsinc/agent/q/tbench/tbenchCatalog.ts"
@@ -117,7 +118,7 @@ export function formatPsionicTBenchTaskListMarkdown(
   }
   lines.push(
     "",
-    "**Quick start:** `/bench fix-git`, `/bench regex-log`, `/bench html-js-filter`, `/bench random tb2`, or `/bench load db-wal-recovery`."
+    "**Quick start (Ch 247 Dev/Anchor splits):** `/bench db-wal-recovery`, `/bench nginx-request-logging`, `/bench payments-pipeline-fix`, `/bench html-js-filter`, `/bench random tb2`, or `/bench load vf2-speedup-networkx`."
   )
   return lines.join("\n")
 }
@@ -484,6 +485,23 @@ export class PsionicTBenchController {
         }
       }
       const task = resolved.task
+      if (isSealedTBenchSplit(task.ch247Split) && !parsed.allowSealedHoldout) {
+        const blockedMsg =
+          `Blocked by Ch 247 Split Firewall: \`${task.slug}\` belongs to sealed split \`${task.ch247Split}\`. ` +
+          "Pick a `tb41_dev` or `tb2_anchor12_dev` task (e.g., `/bench payments-pipeline-fix`, `/bench db-wal-recovery`), " +
+          "or pass `--allow-sealed-holdout` for an explicit Milestone/Judge run."
+        progress?.onStepFinish?.(resolveStepId, {
+          commandLabel: `[tbench 1/5] Ch 247 firewall blocked ${task.slug} (${task.ch247Split})`,
+          exitCode: 1,
+          output: blockedMsg
+        })
+        return {
+          kind: "error",
+          ok: false,
+          subcommand: parsed.subcommand,
+          error: blockedMsg
+        }
+      }
       progress?.onStepFinish?.(resolveStepId, {
         commandLabel: `[tbench 1/5] Resolved ${task.name} (${task.suiteLabel})`,
         exitCode: 0,

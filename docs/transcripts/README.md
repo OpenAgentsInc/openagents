@@ -326,7 +326,7 @@ it does not establish the proposed five-to-ten-second iteration target or a
 new comparative coding win. This continues the early inspectability theme by
 making the speed of finding and understanding failure an engineering objective.
 Current outcomes belong in the
-[Terminal-Bench results index](../terminal-bench/README.md), not in a timeless
+[Terminal-Bench scorecard](../agent-q/baselines/tb41-scorecard.md), not in a timeless
 claim that the archive proves Coder is universally better.
 
 ## Theme finder
@@ -385,7 +385,7 @@ the intervening implementation work.
 | How did the operator interface become Coder? | [111](111.md) → [170](170.md) → [189](189.md) → [196](196.md) → [249](249.md) → [251](251.md) → [262](262.md) → [275](275.md) → [281](281.md) |
 | What does the game-like direction mean? | [116](116.md) → [176](176.md) → [189](189.md) → [240](240.md) → [249](249.md) → [283](283.md) → [284](284.md) → [290](290.md) → [292](292.md) → [293](293.md) → [297](297.md) |
 | How did mobile and voice develop? | [139](139.md) → [145](145.md) → [151](151.md) → [152](152.md) → [187](187.md) → [191](191.md) → [193](193.md) → [270](270.md) → [281](281.md) |
-| What changed in the latest algorithm work? | [285](285.md) → [286](286.md) → [287](287.md) → [288 prep](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md), then the [current results](../terminal-bench/README.md) and [Coder design index](../coder/design/README.md) |
+| What changed in the latest algorithm work? | [285](285.md) → [286](286.md) → [287](287.md) → [288 prep](https://github.com/OpenAgentsInc/openagents/blob/1ebd5e20f7/docs/transcripts/288-prep.md), then the [current results](../agent-q/baselines/tb41-scorecard.md) and [Agent Q index](../agent-q/README.md) |
 
 ## Complete episode index
 
@@ -861,7 +861,7 @@ context, not current installation or purchasing guidance.
 | Coder architecture and its several product surfaces | [Coder documentation](../coder/README.md) and [TypeSafe product-suite analysis](../coder/design/typesafe-product-suite.md). |
 | Episodes 275–289: terminal, cloud, trusted devices, productive worlds, and the general agent | [Terminal workbench roadmap](../terminal/workbench-roadmap.md): Grid and standalone MVP, Everglade integration, shared sessions, paid cloud placement, and product panes. Historical announcements remain distinct from current support. |
 | Network effects, reusable components, and evidence of generalization | [Networked Coder plan](../coder/design/networked-coder-plan.md) and [knowledge-base design](../coder/design/knowledge-base.md). |
-| Traces, experiment inspection, and benchmark claims | [Trace contract](../coder/runtime/traces.md), [Gym overview](../gym.md), and [Terminal-Bench results](../terminal-bench/README.md). |
+| Traces, experiment inspection, and benchmark claims | [Session history evals](../coder/session-history-evals-spec.md), [Terminal-Bench audit](../audits/2026-12-15-terminal-bench-infra-audit.md), and [Terminal-Bench scorecard](../agent-q/baselines/tb41-scorecard.md). |
 | Nostr interoperability and the cross-client/market boundary | [NIP index](../../nostr/nips/README.md) and [OpenAgents coverage review](../protocol/2026-09-26-openagents-gap-review.md). New specifications are not evidence of implemented runtime support. |
 | Agent labor and the wider economic vision | [Market infrastructure plan](../agents/market-infrastructure.md) and [general-agent roadmap](../agents/roadmap.md). |
 | What remains active after the repository changes | [Repository README](../../README.md), [roadmap](../roadmap.md), and [glossary](../glossary.md). |

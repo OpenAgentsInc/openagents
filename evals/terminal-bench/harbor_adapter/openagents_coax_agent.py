@@ -1,9 +1,10 @@
-# Firm reason: 6 (Harbor Python BaseAgent SDK — has no C API; all Microcoder agent loop logic, LLM HTTP calls, Executor Network W2.2 guards, live Desktop GPU chat events, and ATIF-v1.8 export live in Coax coax/lib/tbench/agent.coax and coder/tui/tbench-run.coax).
-"""Thin Harbor BaseAgent bridge delegating Terminal-Bench execution to Coax `tbench-run agent-loop` or host-bridged Antigravity CLI (`agy`)."""
+# Firm reason: 6 (Harbor Python BaseAgent SDK — has no C API; bridges Harbor Docker environments to host-side Antigravity CLI `agy://` or Agent Q programmatic HTTP `agentq://`).
+"""Thin Harbor BaseAgent bridge delegating Terminal-Bench execution to host-bridged Antigravity CLI (`agy://`) or Agent Q programmatic HTTP."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 import json
 import os
 import secrets
@@ -201,15 +202,19 @@ sys.exit(int(res.get("exit", 1)))
         final_response = ""
         ok_flag = False
         err_note = ""
+        now_iso = datetime.now(timezone.utc).isoformat()
         atif_steps: list[dict[str, Any]] = [
-            {"step_id": 1, "timestamp": "2026-11-21T00:00:00Z", "source": "user", "message": instruction, "model_name": self.model_name or "antigravity"}
+            {"step_id": 1, "timestamp": now_iso, "source": "user", "message": instruction, "model_name": self.model_name or "antigravity"}
         ]
         raw_stream_lines: list[str] = []
 
         try:
+            child_env = dict(os.environ)
+            child_env.setdefault("SSH_CONNECTION", "1")
             proc = await asyncio.create_subprocess_exec(
                 *argv,
                 cwd=str(scratch_dir),
+                env=child_env,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 limit=4 * 1024 * 1024,
@@ -256,10 +261,11 @@ sys.exit(int(res.get("exit", 1)))
 
         (self.logs_dir / "agy-stream.jsonl").write_text("\n".join(raw_stream_lines) + "\n", encoding="utf-8")
 
+        step_ts = datetime.now(timezone.utc).isoformat()
         for idx, item in enumerate(exec_log, start=2):
             atif_steps.append({
                 "step_id": idx,
-                "timestamp": "2026-11-21T00:00:00Z",
+                "timestamp": step_ts,
                 "source": "agent",
                 "message": "",
                 "model_name": self.model_name or "antigravity",
@@ -268,7 +274,7 @@ sys.exit(int(res.get("exit", 1)))
             })
         atif_steps.append({
             "step_id": len(atif_steps) + 1,
-            "timestamp": "2026-11-21T00:00:00Z",
+            "timestamp": step_ts,
             "source": "agent",
             "message": final_response,
             "model_name": self.model_name or "antigravity",
@@ -328,7 +334,11 @@ sys.exit(int(res.get("exit", 1)))
             return
 
         if not self._coax_bin or not os.path.isfile(self._coax_bin):
-            raise RuntimeError(f"OpenAgentsCoaxAgent: tbench-run binary not found: {self._coax_bin!r}")
+            raise RuntimeError(
+                f"OpenAgentsCoaxAgent: legacy Coax tbench-run binary not found ({self._coax_bin!r}). "
+                "The legacy coder/tui/tbench-run.coax shell was retired; use --endpoint agy:// for Antigravity "
+                "or run Agent Q natively via evals/terminal-bench/run-agent-q-tb41.mjs."
+            )
 
         argv = [
             self._coax_bin,

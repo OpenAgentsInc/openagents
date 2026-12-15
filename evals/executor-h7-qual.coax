@@ -2,7 +2,8 @@
 // Pylon DiLoCo Training Harness (Hypothesis H7, Executor W6.3, GitHub #13928).
 //
 // Seals a Ch 239 three-digest frozen held-out suite of 16 real coding/verification
-// tasks (8 real OpenAgents multi-file repository edit tasks + 8 Terminal-Bench-style
+// tasks (8 real OpenAgents multi-file repository edit tasks + 8 synthetic Class-E
+// deterministic replay micro-checks, not live Harbor Terminal-Bench trials)
 // Class-E schema/DAG/budget/linked verification tasks), enforces Ch 247 exposure-ledger
 // decontamination against W6.2 redacted ATIF-v1.8 training shards, runs 3 genuine
 // multi-Pylon W5.1-W5.3 DiLoCo rounds (4 honest Pylons + Byzantine filtering +
@@ -309,7 +310,7 @@ h7_eval_checkpoint :: (
         }
       }
     } else {
-      // Terminal-Bench-style deterministic verification tasks (schema, DAG cycle/ready, arithmetic budget, OOB diff)
+      // Synthetic Class-E deterministic verification micro-checks (schema, DAG cycle/ready, arithmetic budget, OOB diff; not live Harbor Terminal-Bench trials)
       if !use_modules {
         e_att = 1;
         e_fail = ifx route_ok then 0 else 1;
@@ -419,7 +420,7 @@ tool_main :: () -> int #export_c #effects(all) {
   r3_dir_b: [600] u8; r3_dir := fs_join(out_dir, "run-round3", r3_dir_b[..]);
   _ = fs_mkdir_all(tasks_dir); _ = fs_mkdir_all(r0_dir); _ = fs_mkdir_all(r1_dir); _ = fs_mkdir_all(r3_dir);
 
-  // 1. Define the 32 frozen held-out tasks (16 real OpenAgents repo edit/trap tasks + 16 Terminal-Bench-style Class-E tasks)
+  // 1. Define the 32 frozen held-out tasks (16 real OpenAgents repo edit/trap tasks + 16 synthetic Class-E deterministic replay tasks)
   tasks := [H7_TASKS] H7TaskDef.[
     H7TaskDef.{id="h7_01_repo_edit_desktop", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/executor-desktop.coax", file_name="executor-desktop.coax", old_text="EXEC_REQUIRED_MODULES :: 4;", new_text="EXEC_REQUIRED_MODULES :: 4; // h7", seed=9000},
     H7TaskDef.{id="h7_02_repo_edit_hybrid", bucket="A_repo_multifile_edit", kind=0, repo_file="psionic/lib/hybrid-exec-policy.coax", file_name="hybrid-exec-policy.coax", old_text="HX_MAX_ARGS :: 16;", new_text="HX_MAX_ARGS :: 16; // h7", seed=9001},

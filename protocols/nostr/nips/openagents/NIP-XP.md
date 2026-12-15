@@ -137,7 +137,7 @@ The body (illustrative values):
     "label": "Fable 5.1 low, cheapest winning run",
     "usd": 0.21,
     "seconds": 312,
-    "source": "bench/terminal-bench/results/…"
+    "source": "docs/agent-q/baselines/experiment_ledger.jsonl"
   },
   "award": {"author": 6, "runner": 4},
   "completions": "first"
