@@ -104,7 +104,7 @@ export const buildTierBlueprints = (
           vcpus: 60,
           memoryGb: 120,
           gpus: 0,
-          localSsdCount: 1,
+          localSsdCount: 0,
           estHourlyUsd: 0.48
         })),
         {
@@ -118,7 +118,7 @@ export const buildTierBlueprints = (
           gpus: 2,
           gpuModel: "nvidia-l4",
           acceleratorType: "nvidia-l4",
-          localSsdCount: 1,
+          localSsdCount: 0,
           estHourlyUsd: 2.15
         }
       ],
@@ -149,7 +149,7 @@ export const buildTierBlueprints = (
           vcpus: 180,
           memoryGb: 360,
           gpus: 0,
-          localSsdCount: 2,
+          localSsdCount: 0,
           estHourlyUsd: 1.44
         })),
         {
@@ -163,7 +163,7 @@ export const buildTierBlueprints = (
           gpus: 1,
           gpuModel: "nvidia-h100-80gb",
           acceleratorType: "nvidia-h100-80gb",
-          localSsdCount: 1,
+          localSsdCount: 0,
           estHourlyUsd: 5.23
         }
       ],
@@ -194,7 +194,7 @@ export const buildTierBlueprints = (
         vcpus: 96,
         memoryGb: 192,
         gpus: 0,
-        localSsdCount: 2,
+        localSsdCount: 0,
         estHourlyUsd: 1.05
       })),
       ...Array.from({ length: 2 }, (_, i) => ({
@@ -208,7 +208,7 @@ export const buildTierBlueprints = (
         gpus: 1,
         gpuModel: "nvidia-h100-80gb",
         acceleratorType: "nvidia-h100-80gb",
-        localSsdCount: 1,
+        localSsdCount: 0,
         estHourlyUsd: 5.23
       }))
     ],
@@ -354,7 +354,7 @@ export const buildGcloudProvisionCommands = (
       "--instance-termination-action=DELETE",
       "--image-project=ubuntu-os-cloud",
       "--image-family=ubuntu-2404-lts-amd64",
-      "--boot-disk-size=100GB",
+      "--boot-disk-size=150GB",
       "--boot-disk-type=hyperdisk-balanced",
       "--scopes=cloud-platform",
       `--labels=openagents-role=tbench-worker,openagents-tier=${plan.tier},openagents-run=${plan.runTag}`

@@ -5,6 +5,7 @@ set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 LOG="/var/log/oa-tbench-worker-startup.log"
 exec > >(tee -a "$LOG") 2>&1
+trap 'echo "[oa-tbench-worker] FAILED at line $LINENO" >&2; touch /var/run/oa-tbench-worker.failed' ERR
 
 echo "[oa-tbench-worker] Bootstrapping Terminal-Bench 4.1 sandbox worker..."
 
@@ -23,10 +24,10 @@ if [ -b /dev/disk/by-id/google-tbench-docker ]; then
   mkdir -p /mnt/tbench-store/docker /mnt/tbench-store/containerd
   mount --bind /mnt/tbench-store/docker /var/lib/docker
   mount --bind /mnt/tbench-store/containerd /var/lib/containerd
-elif [ -b /dev/nvme0n1 ] && ! mountpoint -q /mnt/tbench-store; then
-  echo "[oa-tbench-worker] Formatting NVMe Local SSD for Docker + containerd..."
-  mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0 /dev/nvme0n1
-  mount -o discard,defaults,noatime /dev/nvme0n1 /mnt/tbench-store
+elif [ -b /dev/disk/by-id/google-local-nvme-ssd-0 ] && ! mountpoint -q /mnt/tbench-store; then
+  echo "[oa-tbench-worker] Formatting GCP NVMe Local SSD for Docker + containerd..."
+  mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0 /dev/disk/by-id/google-local-nvme-ssd-0
+  mount -o discard,defaults,noatime /dev/disk/by-id/google-local-nvme-ssd-0 /mnt/tbench-store
   mkdir -p /mnt/tbench-store/docker /mnt/tbench-store/containerd
   mount --bind /mnt/tbench-store/docker /var/lib/docker
   mount --bind /mnt/tbench-store/containerd /var/lib/containerd

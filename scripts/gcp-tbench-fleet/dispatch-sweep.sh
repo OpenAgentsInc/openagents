@@ -56,9 +56,15 @@ WORKER_IDS=($(node --input-type=module -e "import fs from 'node:fs'; const f = J
 DEADLINE=$(( $(date +%s) + 600 ))
 for wid in "${WORKER_IDS[@]}"; do
   while true; do
-    if gcloud compute ssh "$wid" --project="$PROJECT" --zone="$ZONE" --quiet --command="test -f /var/run/oa-tbench-worker.ready" >/dev/null 2>&1; then
+    STATE="$(gcloud compute ssh "$wid" --project="$PROJECT" --zone="$ZONE" --quiet --command="if [ -f /var/run/oa-tbench-worker.ready ]; then echo READY; elif [ -f /var/run/oa-tbench-worker.failed ]; then echo FAILED; else echo PENDING; fi" 2>/dev/null || echo PENDING)"
+    if [ "$STATE" = "READY" ]; then
       echo "  [ready] $wid"
       break
+    fi
+    if [ "$STATE" = "FAILED" ]; then
+      echo "error: worker $wid bootstrap failed:" >&2
+      gcloud compute ssh "$wid" --project="$PROJECT" --zone="$ZONE" --quiet --command="tail -n 40 /var/log/oa-tbench-worker-startup.log" || true
+      exit 1
     fi
     if [ "$(date +%s)" -ge "$DEADLINE" ]; then
       echo "error: timed out waiting for worker $wid readiness" >&2
