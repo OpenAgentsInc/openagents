@@ -24,11 +24,11 @@ import {
 const execFileAsync = promisify(execFile)
 
 const MAX_READ_LINES = 250
-const MAX_READ_BYTES = 24 * 1024
+const MAX_READ_BYTES = 12 * 1024
 const MAX_LIST_ENTRIES = 120
-const MAX_GLOB_RESULTS = 100
-const MAX_GREP_RESULTS = 50
-const MAX_TOOL_OUTPUT_CHARS = 16_000
+const MAX_GLOB_RESULTS = 80
+const MAX_GREP_RESULTS = 20
+const MAX_TOOL_OUTPUT_CHARS = 4_500
 const SKIP_DIRS = new Set([
   ".git",
   "node_modules",
@@ -435,19 +435,28 @@ const grepSearchTool = makeRegisteredTool({
     required: ["query"]
   },
   inputSchema: GrepSearchInput,
-  summarize: (i) => (i.path ? `"${i.query}" in ${i.path}` : `"${i.query}"`),
+  summarize: (i) => {
+    const parts = [`"${i.query}"`]
+    if (i.glob && i.glob.trim().length > 0) parts.push(i.glob.trim())
+    if (i.path && i.path.trim().length > 0 && i.path.trim() !== ".")
+      parts.push(`in ${i.path.trim()}`)
+    return parts.join(", ")
+  },
   run: async (input, ctx) => {
     const rootReal = fs.realpathSync(ctx.cwd)
     const searchTarget = resolveWorkspacePath(ctx.cwd, input.path)
-    const maxResults = Math.max(1, Math.min(MAX_GREP_RESULTS, Math.floor(input.max_results ?? 50)))
+    const maxResults = Math.max(1, Math.min(MAX_GREP_RESULTS, Math.floor(input.max_results ?? 20)))
 
     const args: Array<string> = [
       "--line-number",
       "--no-heading",
       "--color",
       "never",
+      "--max-columns",
+      "200",
+      "--max-columns-preview",
       "--max-count",
-      String(maxResults),
+      "5",
       "--glob",
       "!.git",
       "--glob",

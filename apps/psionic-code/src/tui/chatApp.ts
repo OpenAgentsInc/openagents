@@ -30,7 +30,6 @@ import {
 import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../chat/preferences.ts"
 import {
-  buildDefaultSystemPrompt,
   ChatTurnEvent,
   resolveChatSelection,
   type ChatEndpoint,
@@ -38,6 +37,7 @@ import {
   type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
+import { createSessionTranscript } from "../chat/transcript.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   DARKLIT_PSIONIC_THEME,
@@ -85,7 +85,7 @@ async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
 
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
   const theme = options.theme ?? DARKLIT_PSIONIC_THEME
-  const systemPrompt = options.systemPrompt ?? buildDefaultSystemPrompt(process.cwd())
+  const systemPrompt = options.systemPrompt
   const initialSavedPrefs = readStoredPreferences()
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
 
@@ -323,7 +323,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (session) {
         session.updateSelection({ endpoint, catalog, mode: nextMode, cloudAuth })
       } else {
-        session = new ChatSession(endpoint, systemPrompt, catalog, nextMode, cloudAuth)
+        const transcript = createSessionTranscript({ cwd: process.cwd(), endpoint })
+        session = new ChatSession(
+          endpoint,
+          systemPrompt,
+          catalog,
+          nextMode,
+          cloudAuth,
+          undefined,
+          process.cwd(),
+          transcript
+        )
       }
       updateStatusBar(endpoint)
       const cloudCount = catalog.filter((m) => m.status === "cloud").length

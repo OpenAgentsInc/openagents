@@ -3,6 +3,8 @@
  */
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { parseSlashCommand } from "../contracts/command.ts"
@@ -28,8 +30,50 @@ import {
   type ExecutionMode,
   streamChatTurn
 } from "./provider.ts"
+import type { SessionTranscriptWriter } from "./transcript.ts"
 
 const MAX_TOOL_ROUNDS = 8
+const ZERO_MATCH_WARN_THRESHOLD = 3
+
+const GrepArgsMetaJson = Schema.fromJsonString(
+  Schema.Struct({
+    query: Schema.optionalKey(Schema.String),
+    glob: Schema.optionalKey(Schema.String),
+    path: Schema.optionalKey(Schema.String),
+    case_sensitive: Schema.optionalKey(Schema.Boolean)
+  })
+)
+
+const JsonRecordSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Json))
+
+function canonicalizeToolArgs(raw: string): string {
+  const trimmed = raw.trim()
+  if (trimmed.length === 0) return "{}"
+  const decoded = Schema.decodeOption(JsonRecordSchema)(trimmed)
+  if (Option.isNone(decoded)) return trimmed
+  const sortedEntries = Object.entries(decoded.value).sort(([a], [b]) => a.localeCompare(b))
+  return JSON.stringify(Object.fromEntries(sortedEntries))
+}
+
+interface ParsedGrepMeta {
+  readonly query: string
+  readonly isUnfiltered: boolean
+}
+
+function parseGrepMeta(raw: string): ParsedGrepMeta | undefined {
+  const decoded = Schema.decodeOption(GrepArgsMetaJson)(raw.trim() || "{}")
+  if (Option.isNone(decoded)) return undefined
+  const q = decoded.value.query?.trim().toLowerCase()
+  if (!q || q.length === 0) return undefined
+  const hasGlob = Boolean(decoded.value.glob && decoded.value.glob.trim().length > 0)
+  const hasSubpath = Boolean(
+    decoded.value.path && decoded.value.path.trim().length > 0 && decoded.value.path.trim() !== "."
+  )
+  return {
+    query: q,
+    isUnfiltered: !hasGlob && !hasSubpath && decoded.value.case_sensitive !== true
+  }
+}
 
 export interface ChatSessionStats {
   readonly turns: number
@@ -61,12 +105,13 @@ export type SlashActionResult =
 
 export class ChatSession {
   private endpoint: ChatEndpoint
-  private readonly systemPrompt: string
+  private readonly explicitSystemPrompt: string | undefined
   private catalog: ReadonlyArray<AvailableModelOption>
   private mode: ExecutionMode
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private readonly tools: ReadonlyArray<RegisteredReadOnlyTool>
   private readonly cwd: string
+  private readonly transcript: SessionTranscriptWriter | undefined
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -79,15 +124,25 @@ export class ChatSession {
     mode: ExecutionMode = "auto",
     cloudAuth?: OpenAgentsStoredAuth,
     tools: ReadonlyArray<RegisteredReadOnlyTool> = createDefaultReadOnlyTools(),
-    cwd: string = process.cwd()
+    cwd: string = process.cwd(),
+    transcript?: SessionTranscriptWriter
   ) {
     this.endpoint = endpoint
     this.cwd = cwd
-    this.systemPrompt = systemPrompt ?? buildDefaultSystemPrompt(cwd)
+    this.explicitSystemPrompt = systemPrompt
     this.catalog = catalog
     this.mode = mode
     this.cloudAuth = cloudAuth
     this.tools = tools
+    this.transcript = transcript
+  }
+
+  private getSystemPrompt(): string {
+    return this.explicitSystemPrompt ?? buildDefaultSystemPrompt(this.cwd, this.endpoint)
+  }
+
+  getTranscriptPath(): string | undefined {
+    return this.transcript?.filePath
   }
 
   getTools(): ReadonlyArray<RegisteredReadOnlyTool> {
@@ -322,21 +377,35 @@ export class ChatSession {
         }
       }
 
+      case "log":
+      case "transcript": {
+        return {
+          kind: "output",
+          text: this.transcript
+            ? `Session transcript: ${this.transcript.filePath}`
+            : "Transcript recording is not enabled for this session."
+        }
+      }
+
       case "status": {
         const accountLine = this.cloudAuth
           ? `${this.cloudAuth.email || this.cloudAuth.label} (${this.cloudAuth.origin})`
           : "not logged in (/login)"
+        const lines = [
+          `Mode:     ${this.mode}`,
+          `Account:  ${accountLine}`,
+          `Provider: ${this.endpoint.provider} (${this.endpoint.protocol})`,
+          `Endpoint: ${this.endpoint.baseUrl}`,
+          `Model:    ${this.endpoint.model}`,
+          `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
+          `Messages: ${this.history.length}`
+        ]
+        if (this.transcript) {
+          lines.push(`Log:      ${this.transcript.filePath}`)
+        }
         return {
           kind: "output",
-          text: [
-            `Mode:     ${this.mode}`,
-            `Account:  ${accountLine}`,
-            `Provider: ${this.endpoint.provider} (${this.endpoint.protocol})`,
-            `Endpoint: ${this.endpoint.baseUrl}`,
-            `Model:    ${this.endpoint.model}`,
-            `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
-            `Messages: ${this.history.length}`
-          ].join("\n")
+          text: lines.join("\n")
         }
       }
 
@@ -361,6 +430,7 @@ export class ChatSession {
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
             "  /tools             List active read-only workspace tools",
+            "  /log               Show path to this session's JSONL transcript",
             "  /status            Show active mode, account, provider, and endpoint",
             "  /usage             Show session token counts",
             "  /clear             Clear conversation history",
@@ -404,19 +474,29 @@ export class ChatSession {
       readonly fetchImpl?: typeof fetch | undefined
     }
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+    const turnNumber = this.turns + 1
+    this.transcript?.recordUserPrompt(turnNumber, userPrompt)
+
     const turnMessages: Array<ChatMessage> = [
-      { role: "system", content: this.systemPrompt },
+      { role: "system", content: this.getSystemPrompt() },
       ...this.history,
       { role: "user", content: userPrompt }
     ]
     const newHistoryEntries: Array<ChatMessage> = [{ role: "user", content: userPrompt }]
+    const executedCalls = new Set<string>()
+    const zeroMatchQueries = new Map<string, number>()
+    const exhaustiveUnfilteredGreps = new Map<string, string>()
 
     let totalInput = 0
     let totalOutput = 0
     let sawUsage = false
     let latestMetrics: ChatTurnMetrics | undefined
+    let lastNonEmptyText = ""
 
-    const runRound = (round: number): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+    const runRound = (
+      round: number,
+      forceNoTools: boolean
+    ): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
       let roundDone:
         | {
             readonly text: string
@@ -427,8 +507,11 @@ export class ChatSession {
           }
         | undefined
 
+      // Keep the identical `tools` array on forced synthesis rounds and pass `toolChoice: "none"`
+      // so local Psionic `--auto-prefix-cache` preserves 100% of the KV prefix instead of cold-prefilling!
       const modelStream = streamChatTurn(this.endpoint, turnMessages, {
         tools: wireTools,
+        toolChoice: forceNoTools ? "none" : undefined,
         signal: options.signal,
         fetchImpl: options.fetchImpl
       }).pipe(
@@ -437,7 +520,7 @@ export class ChatSession {
             roundDone = {
               text: event.text,
               reasoning: event.reasoning,
-              toolCalls: event.toolCalls ?? [],
+              toolCalls: forceNoTools ? [] : (event.toolCalls ?? []),
               usage: event.usage,
               metrics: event.metrics
             }
@@ -452,6 +535,9 @@ export class ChatSession {
         if (!done) {
           return Stream.empty
         }
+        if (done.text.trim().length > 0) {
+          lastNonEmptyText = done.text
+        }
         if (done.usage) {
           sawUsage = true
           totalInput += done.usage.inputTokens
@@ -461,8 +547,9 @@ export class ChatSession {
           latestMetrics = done.metrics
         }
 
-        if (done.toolCalls.length === 0 || round + 1 >= MAX_TOOL_ROUNDS) {
-          const assistantEntry: ChatMessage = { role: "assistant", content: done.text }
+        if (done.toolCalls.length === 0 || forceNoTools) {
+          const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
+          const assistantEntry: ChatMessage = { role: "assistant", content: finalText }
           newHistoryEntries.push(assistantEntry)
           this.history.push(...newHistoryEntries)
           this.turns += 1
@@ -477,7 +564,7 @@ export class ChatSession {
             metrics?: ChatTurnMetrics
           }
           const finalDone: FinalDoneFields = {
-            text: done.text,
+            text: finalText,
             reasoning: done.reasoning
           }
           if (sawUsage) {
@@ -486,6 +573,15 @@ export class ChatSession {
           if (latestMetrics) {
             finalDone.metrics = latestMetrics
           }
+          this.transcript?.recordAssistantTurn({
+            turn: turnNumber,
+            text: finalText,
+            reasoning: done.reasoning,
+            rounds: round + 1,
+            forcedSynthesis: forceNoTools,
+            usage: finalDone.usage,
+            metrics: finalDone.metrics
+          })
           return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
         }
 
@@ -514,10 +610,73 @@ export class ChatSession {
               const started = Date.now()
               const tool = toolMap.get(call.name)
               const summary = tool ? tool.summarizeArgs(call.arguments) : ""
-              if (!tool) {
-                const msg = `Unknown tool '${call.name}'.`
+              const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.arguments)}`
+              const grepMeta =
+                call.name === "grep_search" ? parseGrepMeta(call.arguments) : undefined
+
+              if (executedCalls.has(dedupeKey)) {
+                const durationMs = Date.now() - started
                 return {
                   call,
+                  summary,
+                  deduped: true,
+                  ok: false,
+                  preview: "duplicate skipped",
+                  durationMs,
+                  content:
+                    `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn. ` +
+                    "Do not repeat identical calls — use the previous result or give your final answer now.",
+                  event: ChatTurnEvent.cases.ToolCallResult.make({
+                    id: call.id,
+                    name: call.name,
+                    summary,
+                    preview: "duplicate skipped",
+                    ok: false,
+                    durationMs
+                  })
+                }
+              }
+
+              // If an unfiltered grep_search(query) already exhaustively returned all matches (< max limit),
+              // any narrower extension/path-filtered grep for the same query is strictly redundant.
+              if (grepMeta && !grepMeta.isUnfiltered) {
+                const priorSummary = exhaustiveUnfilteredGreps.get(grepMeta.query)
+                if (priorSummary !== undefined) {
+                  const durationMs = Date.now() - started
+                  return {
+                    call,
+                    summary,
+                    deduped: true,
+                    ok: false,
+                    preview: "already searched all files",
+                    durationMs,
+                    content:
+                      `Skipped redundant filtered search: an unfiltered grep_search("${grepMeta.query}") already searched ALL files in ${toolContext.cwd} (${priorSummary}). ` +
+                      "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout).",
+                    event: ChatTurnEvent.cases.ToolCallResult.make({
+                      id: call.id,
+                      name: call.name,
+                      summary,
+                      preview: "already searched all files",
+                      ok: false,
+                      durationMs
+                    })
+                  }
+                }
+              }
+
+              executedCalls.add(dedupeKey)
+
+              if (!tool) {
+                const msg = `Unknown tool '${call.name}'.`
+                const durationMs = Date.now() - started
+                return {
+                  call,
+                  summary,
+                  deduped: false,
+                  ok: false,
+                  preview: "unknown tool",
+                  durationMs,
                   content: msg,
                   event: ChatTurnEvent.cases.ToolCallResult.make({
                     id: call.id,
@@ -525,31 +684,76 @@ export class ChatSession {
                     summary,
                     preview: "unknown tool",
                     ok: false,
-                    durationMs: Date.now() - started
+                    durationMs
                   })
                 }
               }
+
               const output = yield* tool.executeRaw(call.arguments, toolContext)
+              const durationMs = Date.now() - started
+              let content = output.content
+
+              if (grepMeta) {
+                if (grepMeta.isUnfiltered && output.ok) {
+                  const matchCount = Number.parseInt(output.preview, 10)
+                  if (Number.isFinite(matchCount) && matchCount < 20) {
+                    exhaustiveUnfilteredGreps.set(grepMeta.query, output.preview)
+                  }
+                }
+                if (output.preview === "0 matches") {
+                  const count = (zeroMatchQueries.get(grepMeta.query) ?? 0) + 1
+                  zeroMatchQueries.set(grepMeta.query, count)
+                  if (count >= ZERO_MATCH_WARN_THRESHOLD) {
+                    content +=
+                      `\nNote: '${grepMeta.query}' returned 0 matches across ${count} searches in ${toolContext.cwd}. ` +
+                      "Stop repeating this search and report what you found (or that it is absent from this checkout)."
+                  }
+                }
+              }
+
               return {
                 call,
-                content: output.content,
+                summary,
+                deduped: false,
+                ok: output.ok,
+                preview: output.preview,
+                durationMs,
+                content,
                 event: ChatTurnEvent.cases.ToolCallResult.make({
                   id: call.id,
                   name: call.name,
                   summary,
                   preview: output.preview,
                   ok: output.ok,
-                  durationMs: Date.now() - started
+                  durationMs
                 })
               }
             }),
           { concurrency: "unbounded" }
         )
 
+        let nextForceNoTools = round + 1 >= MAX_TOOL_ROUNDS
+
         const toolResultStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.unwrap(
           executeTools.pipe(
             Effect.map((results) => {
+              const allDeduped = results.length > 0 && results.every((r) => r.deduped)
+              if (allDeduped) {
+                nextForceNoTools = true
+              }
               for (const r of results) {
+                this.transcript?.recordToolCall({
+                  turn: turnNumber,
+                  round: round + 1,
+                  id: r.call.id,
+                  name: r.call.name,
+                  arguments: r.call.arguments,
+                  summary: r.summary,
+                  deduped: r.deduped,
+                  ok: r.ok,
+                  preview: r.preview,
+                  durationMs: r.durationMs
+                })
                 const toolMsg: ChatMessage = {
                   role: "tool",
                   content: r.content,
@@ -558,6 +762,13 @@ export class ChatSession {
                 }
                 turnMessages.push(toolMsg)
                 newHistoryEntries.push(toolMsg)
+              }
+              if (nextForceNoTools) {
+                turnMessages.push({
+                  role: "user",
+                  content:
+                    "Tool budget reached for this turn. Using only the evidence gathered above, write your concise final answer now without calling more tools."
+                })
               }
               return Stream.fromIterable(results.map((r) => r.event))
             })
@@ -568,7 +779,7 @@ export class ChatSession {
           Stream.fromIterable(startEvents),
           Stream.concat(
             toolResultStream,
-            Stream.suspend(() => runRound(round + 1))
+            Stream.suspend(() => runRound(round + 1, nextForceNoTools))
           )
         )
       })
@@ -576,6 +787,12 @@ export class ChatSession {
       return Stream.concat(modelStream, afterModel)
     }
 
-    return runRound(0)
+    return runRound(0, false).pipe(
+      Stream.tapError((error) =>
+        Effect.sync(() => {
+          this.transcript?.recordError(turnNumber, error.message)
+        })
+      )
+    )
   }
 }

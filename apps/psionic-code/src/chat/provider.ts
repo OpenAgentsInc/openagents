@@ -44,8 +44,12 @@ export const DEFAULT_SYSTEM_PROMPT = [
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY
 ].join("\n")
 
-export function buildDefaultSystemPrompt(cwd: string = process.cwd()): string {
-  return `${DEFAULT_SYSTEM_PROMPT}\nWorkspace root: ${cwd}`
+export function buildDefaultSystemPrompt(
+  cwd: string = process.cwd(),
+  endpoint?: Pick<ChatEndpoint, "model" | "provider">
+): string {
+  const modelLine = endpoint ? `\nActive model: ${endpoint.model} (${endpoint.provider})` : ""
+  return `${DEFAULT_SYSTEM_PROMPT}\nWorkspace root: ${cwd}${modelLine}`
 }
 
 export const ChatToolCall = Schema.Struct({
@@ -1161,6 +1165,7 @@ interface AnthropicRequestBody {
   readonly messages: ReadonlyArray<object>
   system?: string
   tools?: ReadonlyArray<AnthropicWireTool>
+  tool_choice?: { readonly type: "none" | "auto" }
 }
 
 interface OpenAiWireTool {
@@ -1174,10 +1179,12 @@ interface OpenAiWireTool {
 
 interface OpenAiRequestBody {
   readonly model: string
+  readonly max_tokens: number
   readonly stream: boolean
   readonly stream_options: { readonly include_usage: boolean }
   readonly messages: ReadonlyArray<object>
   tools?: ReadonlyArray<OpenAiWireTool>
+  tool_choice?: "auto" | "none"
 }
 
 function serializeAnthropicMessages(messages: ReadonlyArray<ChatMessage>): ReadonlyArray<object> {
@@ -1228,6 +1235,7 @@ async function* iterateSseEvents(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ToolWireDefinition>,
+  toolChoice: "auto" | "none" | undefined,
   signal: AbortSignal,
   fetchImpl: typeof fetch
 ): AsyncGenerator<ChatTurnEvent> {
@@ -1270,11 +1278,15 @@ async function* iterateSseEvents(
       messages: anthropicMessages
     }
     if (systemMessages.length > 0) payload.system = systemMessages
-    if (anthropicTools.length > 0) payload.tools = anthropicTools
+    if (anthropicTools.length > 0) {
+      payload.tools = anthropicTools
+      if (toolChoice === "none") payload.tool_choice = { type: "none" }
+    }
     body = JSON.stringify(payload)
   } else {
     const openAiPayload: OpenAiRequestBody = {
       model: endpoint.model,
+      max_tokens: 4096,
       stream: true,
       stream_options: { include_usage: true },
       messages: serializeOpenAiMessages(messages)
@@ -1288,6 +1300,9 @@ async function* iterateSseEvents(
           parameters: t.parameters
         }
       }))
+      if (toolChoice !== undefined) {
+        openAiPayload.tool_choice = toolChoice
+      }
     }
     body = JSON.stringify(openAiPayload)
   }
@@ -1462,6 +1477,7 @@ export function streamChatTurn(
   messages: ReadonlyArray<ChatMessage>,
   options: {
     readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
+    readonly toolChoice?: "auto" | "none" | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
@@ -1479,7 +1495,7 @@ export function streamChatTurn(
   }
 
   return Stream.fromAsyncIterable(
-    iterateSseEvents(endpoint, messages, tools, controller.signal, fetchImpl),
+    iterateSseEvents(endpoint, messages, tools, options.toolChoice, controller.signal, fetchImpl),
     (error) =>
       error instanceof ChatProviderError
         ? error

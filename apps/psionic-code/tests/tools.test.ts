@@ -6,6 +6,7 @@ import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import { parseSseDataPayload, type ChatEndpoint, type ChatTurnEvent } from "../src/chat/provider.ts"
 import { ChatSession } from "../src/chat/session.ts"
+import { createSessionTranscript } from "../src/chat/transcript.ts"
 import { createDefaultReadOnlyTools, resolveWorkspacePath } from "../src/tools/readOnlyTools.ts"
 
 function createMockSseResponse(lines: ReadonlyArray<string>): Response {
@@ -168,6 +169,103 @@ describe("Layer 3 — Read-Only Workspace Tools & Agentic Tool Loop", () => {
       expect(done?._tag === "Done" && done.metrics?.tokensPerSecond).toBe(82.5)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("stops repeated duplicate tool calls, forces final synthesis (no empty response), and records JSONL transcript", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-loop-guard-"))
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-transcript-home-"))
+    try {
+      const endpoint: ChatEndpoint = {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      }
+
+      const tools = createDefaultReadOnlyTools()
+      const grepTool = tools.find((t) => t.name === "grep_search")!
+      expect(
+        grepTool.summarizeArgs(JSON.stringify({ query: "env_info", glob: "*.ts", path: "apps" }))
+      ).toBe('"env_info", *.ts, in apps')
+
+      const transcript = createSessionTranscript({ cwd: tmpDir, endpoint, homeDir: tmpHome })
+      expect(transcript).toBeDefined()
+
+      const requestBodies: Array<string> = []
+      let step = 0
+      const mockFetch: typeof fetch = async (_input, init) => {
+        step += 1
+        const body = typeof init?.body === "string" ? init.body : ""
+        requestBodies.push(body)
+
+        // Round 1 & Round 2: model repeats the EXACT same grep_search call!
+        if (step === 1 || step === 2) {
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_dup","type":"function","function":{"name":"grep_search","arguments":"{\\"query\\":\\"missing_symbol\\",\\"glob\\":\\"*.ts\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        // Round 3: forced tool-less synthesis (no "tools" field in request!)
+        return createMockSseResponse([
+          'data: {"choices":[{"delta":{"content":"missing_symbol was not found in this checkout."}}]}',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          "data: [DONE]"
+        ])
+      }
+
+      const session = new ChatSession(
+        endpoint,
+        undefined,
+        [],
+        "local",
+        undefined,
+        tools,
+        tmpDir,
+        transcript
+      )
+
+      const events = Array.from(
+        await Effect.runPromise(
+          Stream.runCollect(session.streamTurn("Find missing_symbol", { fetchImpl: mockFetch }))
+        )
+      ) as Array<ChatTurnEvent>
+
+      // Should break out right after round 2's duplicate call into round 3 synthesis with tool_choice:"none" (preserving KV prefix!)
+      expect(step).toBe(3)
+      expect(requestBodies[2]).toContain('"tool_choice":"none"')
+      expect(
+        events.some(
+          (e) =>
+            e._tag === "ToolCallResult" &&
+            e.name === "grep_search" &&
+            e.preview === "duplicate skipped"
+        )
+      ).toBe(true)
+
+      const done = events.find((e) => e._tag === "Done")
+      expect(done?._tag === "Done" && done.text).toBe(
+        "missing_symbol was not found in this checkout."
+      )
+
+      // Verify JSONL transcript was recorded
+      const logLines = fs
+        .readFileSync(transcript!.filePath, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as { readonly type: string; readonly deduped?: boolean })
+      expect(logLines.map((l) => l.type)).toEqual([
+        "session_start",
+        "user_prompt",
+        "tool_call",
+        "tool_call",
+        "assistant_turn"
+      ])
+      expect(logLines[3]?.deduped).toBe(true)
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+      fs.rmSync(tmpHome, { recursive: true, force: true })
     }
   })
 })
