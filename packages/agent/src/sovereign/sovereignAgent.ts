@@ -30,8 +30,10 @@ import {
   type SovereignSparkDeliveryPayload,
   type SovereignTaprootSpendIntent,
   type SovereignTreasuryPolicyConfig,
+  type SovereignTreasuryReceiptV2,
   type SovereignTreasuryStatementV2
 } from "./policyTreasurySigner.ts"
+import type { SovereignSettlementRail } from "./realSparkRail.ts"
 import {
   SovereignCoreEngine,
   type SovereignBitcoinNetwork
@@ -40,6 +42,7 @@ import {
   runRelayPedersenDkgCeremony,
   runRelayProactiveReshare
 } from "./relayDkgAndReshare.ts"
+import { SOV_KIND_SPARK_VAULT } from "./thresholdSparkVault.ts"
 
 export interface SovereignAgentProfilePayload {
   readonly schema: "openagents.sovereign-profile.v2"
@@ -50,6 +53,7 @@ export interface SovereignAgentProfilePayload {
   readonly groupCredential: string
   readonly taprootPubkeyHex: string
   readonly taprootAddress: string
+  readonly sparkAddress?: string
   readonly policySignerIndex: number
   readonly guardianIndex: number
   readonly createdAtSec: number
@@ -81,6 +85,7 @@ export interface DeployedSovereignAgentBundle {
   readonly npub: string
   readonly taprootPubkeyHex: string
   readonly taprootAddress: string
+  readonly sparkAddress?: string
   readonly network: SovereignBitcoinNetwork
   readonly groupCredential: string
   /** Share 1 (index 0): given ONLY to stateless ephemeral runners. */
@@ -93,6 +98,7 @@ export interface DeployedSovereignAgentBundle {
   readonly stateEventId: string
   readonly scheduleEventId: string
   readonly treasuryEventId: string
+  readonly sparkSeedVaultEventId?: string
 }
 
 export interface StatelessTickResult {
@@ -107,6 +113,8 @@ export interface StatelessTickResult {
   readonly updatedStateEventId: string
   readonly spentSats: number
   readonly feeSats: number
+  readonly realPaymentId?: string
+  readonly realBitcoinMoved?: boolean
   readonly earnedSatsThisTick: number
   readonly inboxMessagesRead: number
   readonly repliedToEventId?: string
@@ -141,6 +149,8 @@ export async function deploySovereignAgent(opts: {
   readonly heartbeatSeconds?: number
   readonly policy: SovereignTreasuryPolicyConfig
   readonly usePedersenDkg?: boolean
+  readonly settlementRail?: SovereignSettlementRail
+  readonly sparkVaultSeedMnemonic?: string
   readonly core?: SovereignCoreEngine
 }): Promise<{
   readonly bundle: DeployedSovereignAgentBundle
@@ -167,6 +177,9 @@ export async function deploySovereignAgent(opts: {
   const policyShareCredential = keyset.shareCredentials[1]!
   const guardianShareCredential = keyset.shareCredentials[2]!
 
+  const sparkAddress = opts.settlementRail
+    ? await opts.settlementRail.getSparkAddress()
+    : undefined
   const policyRelay = await NostrRelayClient.connect(opts.relayUrl, core, {
     authSecretHex: keyset.shares[1]!.transportSecretHex
   })
@@ -177,6 +190,8 @@ export async function deploySovereignAgent(opts: {
     share: keyset.shares[1]!,
     taprootPubkeyHex: keyset.taprootPubkeyHex,
     taprootAddress: keyset.taprootAddress,
+    ...(sparkAddress ? { sparkAddress } : {}),
+    ...(opts.settlementRail ? { settlementRail: opts.settlementRail } : {}),
     initialBalanceSats: opts.initialBalanceSats,
     policy: opts.policy,
     guardianIndex: 2
@@ -206,6 +221,7 @@ export async function deploySovereignAgent(opts: {
       groupCredential: keyset.groupCredential,
       taprootPubkeyHex: keyset.taprootPubkeyHex,
       taprootAddress: keyset.taprootAddress,
+      ...(sparkAddress ? { sparkAddress } : {}),
       policySignerIndex: 1,
       guardianIndex: 2,
       createdAtSec: nowSec
@@ -219,6 +235,7 @@ export async function deploySovereignAgent(opts: {
           ["d", "profile"],
           ["threshold", "2", "3"],
           ["taproot", keyset.taprootAddress],
+          ...(sparkAddress ? [["spark", sparkAddress]] : []),
           ["signer", keyset.group.members[1]!.transportPubkeyHex, "policy_treasury"],
           ["signer", keyset.group.members[2]!.transportPubkeyHex, "guardian"]
         ],
@@ -284,6 +301,38 @@ export async function deploySovereignAgent(opts: {
       throw new Error(`Relay rejected sovereign state: ${stPub.message}`)
     }
 
+    let sparkSeedVaultEventId: string | undefined
+    if (opts.sparkVaultSeedMnemonic) {
+      const sealedSeed = await deployNode.thresholdEncryptNip44({
+        peerPubkeyX32Hex: keyset.agentPubkeyHex,
+        plaintext: JSON.stringify({
+          schema: "openagents.spark-seed-vault.v1",
+          agentPubkeyHex: keyset.agentPubkeyHex,
+          ...(sparkAddress ? { sparkAddress } : {}),
+          mnemonic: opts.sparkVaultSeedMnemonic
+        }),
+        peerIndices: [1],
+        purpose: "nip_vault_spark_seed"
+      })
+      const seedVaultEv = await deployNode.thresholdSignNostrEvent(
+        {
+          created_at: nowSec,
+          kind: SOV_KIND_SPARK_VAULT,
+          tags: [
+            ["d", "spark-seed-vault"],
+            ["encrypted", "nip44-frostr-vault-v1"]
+          ],
+          content: sealedSeed
+        },
+        [1]
+      )
+      const svPub = await deployRelay.publishEvent(seedVaultEv)
+      if (!svPub.accepted) {
+        throw new Error(`Relay rejected NIP-VAULT Spark seed backup: ${svPub.message}`)
+      }
+      sparkSeedVaultEventId = seedVaultEv.id
+    }
+
     return {
       bundle: {
         keyGenerationMode,
@@ -291,6 +340,7 @@ export async function deploySovereignAgent(opts: {
         npub: keyset.npub,
         taprootPubkeyHex: keyset.taprootPubkeyHex,
         taprootAddress: keyset.taprootAddress,
+        ...(sparkAddress ? { sparkAddress } : {}),
         network: opts.network,
         groupCredential: keyset.groupCredential,
         runnerShareCredential,
@@ -299,7 +349,8 @@ export async function deploySovereignAgent(opts: {
         profileEventId: profileEv.id,
         stateEventId: stateEv.id,
         scheduleEventId: scheduleEv.id,
-        treasuryEventId: treasuryEv.id
+        treasuryEventId: treasuryEv.id,
+        ...(sparkSeedVaultEventId ? { sparkSeedVaultEventId } : {})
       },
       policySigner,
       policyRelay
@@ -334,7 +385,6 @@ export async function runStatelessSovereignTick(opts: {
 }): Promise<StatelessTickResult> {
   const core = opts.core ?? SovereignCoreEngine.loadSync()
   const timeoutMs = opts.timeoutMs ?? 30_000
-  const feeSats = opts.feeSats ?? 10
   const share = decodeShareCredential(opts.runnerShareCredential)
   const agentPubkeyHex = share.agentPubkeyHex
   const npub = encodeNpub(agentPubkeyHex)
@@ -373,6 +423,7 @@ export async function runStatelessSovereignTick(opts: {
     const group = decodeGroupCredential(profile.groupCredential)
     const treasuryStmt = JSON.parse(treasuryEv.content) as SovereignTreasuryStatementV2
     const policyIndex = profile.policySignerIndex
+    const feeSats = opts.feeSats ?? (treasuryStmt.realBitcoinBacked ? 0 : 10)
 
     runnerNode = new BifrostNode({
       core,
@@ -499,6 +550,8 @@ export async function runStatelessSovereignTick(opts: {
     let remainingBalanceSats = treasuryStmt.balanceSats
     let taprootSpendSighashHex = ""
     let taprootSig64Hex = ""
+    let realPaymentId: string | undefined
+    let realBitcoinMoved: boolean | undefined
 
     const completionPromise = new Promise<string>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -591,10 +644,15 @@ export async function runStatelessSovereignTick(opts: {
                     throw new Error("Policy signer did not return signed treasury receipt")
                   }
                   const policyReceiptEvent = JSON.parse(receiptJson) as SignedNostrEvent
+                  const parsedReceipt = JSON.parse(
+                    policyReceiptEvent.content
+                  ) as SovereignTreasuryReceiptV2
                   spentSats = priceSats
-                  remainingBalanceSats = changeSats
+                  remainingBalanceSats = parsedReceipt.remainingBalanceSats
                   taprootSpendSighashHex = sighashHex
                   taprootSig64Hex = spendOutcome.sig64Hex
+                  realPaymentId = parsedReceipt.realPaymentId
+                  realBitcoinMoved = parsedReceipt.realBitcoinMoved
 
                   const proofPayload: SovereignPaymentProofPayload = {
                     schema: "openagents.sovereign-nip90-payment.v1",
@@ -797,6 +855,8 @@ export async function runStatelessSovereignTick(opts: {
       updatedStateEventId: nextStateEv.id,
       spentSats,
       feeSats,
+      ...(realPaymentId ? { realPaymentId } : {}),
+      ...(realBitcoinMoved !== undefined ? { realBitcoinMoved } : {}),
       earnedSatsThisTick,
       inboxMessagesRead: unreadMentions.length,
       ...(replyTargetId ? { repliedToEventId: replyTargetId } : {}),

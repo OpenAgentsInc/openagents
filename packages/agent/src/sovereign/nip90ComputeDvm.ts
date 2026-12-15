@@ -7,6 +7,7 @@ import {
   type SovereignTaprootSpendIntent,
   type SovereignTreasuryReceiptV2
 } from "./policyTreasurySigner.ts"
+import type { SovereignSettlementRail } from "./realSparkRail.ts"
 import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 
 export const NIP90_KIND_TEXT_GEN_REQ = 5050
@@ -123,6 +124,8 @@ export class Nip90ComputeDvm {
   >()
   private readonly settledPurchaseIds = new Set<string>()
   private readonly spentUtxos = new Set<string>()
+  private readonly claimedRealPaymentIds = new Set<string>()
+  private readonly settlementRail: SovereignSettlementRail | undefined
   private generationTail: Promise<void> = Promise.resolve()
 
   constructor(opts: {
@@ -131,6 +134,7 @@ export class Nip90ComputeDvm {
     readonly backend: LlmInferenceBackend
     readonly priceSats: number
     readonly paymentDestination?: string
+    readonly settlementRail?: SovereignSettlementRail
     readonly secretHex?: string
     readonly trustedPolicySignerPubkeys?: ReadonlyArray<string>
   }) {
@@ -138,6 +142,7 @@ export class Nip90ComputeDvm {
     this.relay = opts.relay
     this.backend = opts.backend
     this.priceSats = opts.priceSats
+    this.settlementRail = opts.settlementRail
     const kp = this.core.deriveKeypairFromSecret(opts.secretHex)
     this.secretHex = kp.secretHex
     this.dvmPubkeyHex = kp.pubkeyHex
@@ -236,8 +241,20 @@ export class Nip90ComputeDvm {
     const pending = this.pendingJobs.get(proof.jobEventId)
     if (!pending) return
 
+    let verifiedRealPaymentId: string | undefined
     try {
-      this.verifyPaymentProofOrThrow(proof, pending.jobEvent)
+      const receipt = this.verifyPaymentProofOrThrow(proof, pending.jobEvent)
+      if (this.settlementRail) {
+        if (!receipt.realBitcoinMoved || !receipt.realPaymentId) {
+          throw new Error("DVM requires real Bitcoin/Spark payment settlement")
+        }
+        const incoming = await this.settlementRail.waitForIncomingPayment({
+          minAmountSats: this.priceSats,
+          claimedPaymentIds: this.claimedRealPaymentIds,
+          timeoutMs: 25_000
+        })
+        verifiedRealPaymentId = incoming.paymentId
+      }
     } catch (err) {
       const rejectEv = this.core.signNostrEventSingleKey(this.secretHex, {
         created_at: Math.floor(Date.now() / 1000),
@@ -270,7 +287,13 @@ export class Nip90ComputeDvm {
           ["p", pending.jobEvent.pubkey],
           ["amount", String(this.priceSats * 1000)],
           ["model", this.backend.modelId],
-          ["settlement_sighash", computeSovereignTaprootSighash(proof.spendIntent)]
+          ["settlement_sighash", computeSovereignTaprootSighash(proof.spendIntent)],
+          ...(verifiedRealPaymentId
+            ? [
+                ["real_payment_id", verifiedRealPaymentId],
+                ["real_bitcoin_moved", "true"]
+              ]
+            : [])
         ],
         content: completion
       })
@@ -300,7 +323,7 @@ export class Nip90ComputeDvm {
   private verifyPaymentProofOrThrow(
     proof: SovereignPaymentProofPayload,
     jobEvent: SignedNostrEvent
-  ): void {
+  ): SovereignTreasuryReceiptV2 {
     const sp = proof.spendIntent
     if (this.settledPurchaseIds.has(sp.purchaseId)) {
       throw new Error(`Duplicate purchaseId ${sp.purchaseId}`)
@@ -342,5 +365,6 @@ export class Nip90ComputeDvm {
     ) {
       throw new Error("Treasury receipt fields do not match verified Taproot spend")
     }
+    return receipt
   }
 }

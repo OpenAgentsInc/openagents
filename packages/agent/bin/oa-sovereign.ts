@@ -16,10 +16,12 @@ import {
   NostrRelayClient,
   PolicyTreasurySigner,
   rotateSovereignAgentKeyShares,
+  runLiveMainnetSovereignTrio,
   runStatelessSovereignTick,
   sendPeerSparkPayment,
   SovereignCoreEngine,
   startEmbeddedNostrRelay,
+  sweepMainnetTrioWallets,
   transferSparkLeafStateless,
   type SovereignBitcoinNetwork,
   type StatelessTickResult
@@ -170,6 +172,8 @@ async function main(): Promise<void> {
         "  tick            Run ONE zero-disk stateless tick (--relay URL --share bfshare1...)",
         "  pay-peer        Send 2-of-3 FROST Spark Bitcoin leaf to a peer agent (--to <pubkey>)",
         "  run-trio        Deploy Alice, Bob, and Carol via Pedersen DKG and run live collaboration",
+        "  fund-and-run-trio  Deploy Alice/Bob/Carol on REAL Mainnet Spark/Lightning & emit BOLT11/BTC",
+        "  sweep-mainnet   Sweep all real mainnet satoshis from Alice/Bob/Carol/DVM (--to <bolt11|spark>)",
         "  run-mvp-e2e     Full live E2E: Coax Nostr relay + live local LLM + 2 cold ticks + sweep"
       ].join("\n")
     )
@@ -438,6 +442,113 @@ async function main(): Promise<void> {
       if (embeddedRelay) await embeddedRelay.close()
     }
     return
+  }
+
+  if (verb === "fund-and-run-trio") {
+    const relayUrl = flag(argv, "--relay") ?? "wss://relay.openagents.com"
+    const fundSats = intFlag(argv, "--fund-sats", 2_000)
+    const dvmPriceSats = intFlag(argv, "--dvm-price-sats", 100)
+    const waitSec = intFlag(argv, "--wait-sec", 3_600)
+
+    let llmUrl = flag(argv, "--llm-url")
+    let modelId = flag(argv, "--model")
+    if (!llmUrl) {
+      try {
+        const probe = await fetch("http://127.0.0.1:8093/v1/models", {
+          signal: AbortSignal.timeout(1_500)
+        })
+        if (probe.ok) {
+          const j = (await probe.json()) as {
+            readonly data?: ReadonlyArray<{ readonly id?: string }>
+          }
+          const discovered = j.data?.[0]?.id
+          if (discovered) {
+            llmUrl = "http://127.0.0.1:8093"
+            modelId = modelId ?? discovered
+          }
+        }
+      } catch {
+        // fall through
+      }
+    }
+
+    let llamaChild: ChildProcess | null = null
+    try {
+      if (!llmUrl) {
+        const llamaBin =
+          flag(argv, "--llama-bin") ?? path.join(os.homedir(), ".openagents", "bin", "llama-server")
+        const modelPath =
+          flag(argv, "--model-path") ??
+          path.join(
+            os.homedir(),
+            ".openagents",
+            "models",
+            "inkling-2-mini",
+            "Inkling-2-Mini-IQ4_NL.gguf"
+          )
+        const llmPort = await allocateFreePort()
+        llmUrl = `http://127.0.0.1:${llmPort}`
+        modelId = modelId ?? "Inkling-2-Mini"
+        llamaChild = spawn(
+          llamaBin,
+          ["-m", modelPath, "--host", "127.0.0.1", "--port", String(llmPort), "-c", "4096"],
+          { stdio: ["ignore", "pipe", "pipe"] }
+        )
+        await waitForHttpOk(`${llmUrl}/health`, 60_000)
+      }
+
+      const finalReport = await runLiveMainnetSovereignTrio({
+        relayUrl,
+        backend: makeOpenAiCompatibleBackend({
+          baseUrl: llmUrl,
+          modelId: modelId ?? "qwen4-35b-a3b"
+        }),
+        requiredFundingSats: fundSats,
+        dvmPriceSats,
+        fundingWaitTimeoutMs: waitSec * 1_000,
+        onFundingReady: (ticket) => {
+          console.log(`FUNDING_TICKET_JSON:${JSON.stringify(ticket)}`)
+        },
+        onProgress: (line) => {
+          console.error(line)
+        },
+        executeTick: async (req) => {
+          const proc = await runSubprocessStatelessTick({
+            relayUrl: req.relayUrl,
+            runnerShare: req.runnerShareCredential,
+            dvmPubkeyHex: req.dvmPubkeyHex,
+            ...(req.mentionPubkeysHex ? { mentionPubkeysHex: req.mentionPubkeysHex } : {}),
+            ...(req.replyToEventId ? { replyToEventId: req.replyToEventId } : {}),
+            ...(req.taskInstruction ? { taskInstruction: req.taskInstruction } : {})
+          })
+          if (proc.exitCode !== 0 || proc.filesWritten !== 0) {
+            throw new Error(
+              `Zero-disk stateless tick subprocess failed (exit=${proc.exitCode}, files=${proc.filesWritten}): ${proc.stderr}`
+            )
+          }
+          return {
+            tick: JSON.parse(proc.stdout) as StatelessTickResult,
+            filesWrittenToDisk: proc.filesWritten
+          }
+        },
+        core
+      })
+
+      console.log(JSON.stringify(finalReport, null, 2))
+    } finally {
+      if (llamaChild) llamaChild.kill("SIGTERM")
+    }
+    process.exit(0)
+  }
+
+  if (verb === "sweep-mainnet") {
+    const dest = flag(argv, "--to")
+    if (!dest) {
+      throw new Error("sweep-mainnet requires --to <lnbc... | spark1p...>")
+    }
+    const res = await sweepMainnetTrioWallets({ destination: dest })
+    console.log(JSON.stringify(res, null, 2))
+    process.exit(0)
   }
 
   if (verb === "run-mvp-e2e") {

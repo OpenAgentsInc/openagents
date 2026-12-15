@@ -670,6 +670,9 @@ importers:
       '@openagentsinc/shared':
         specifier: workspace:*
         version: link:../shared
+      '@openagentsinc/wallet':
+        specifier: workspace:*
+        version: link:../wallet
       '@opencode/client':
         specifier: 2.4.3
         version: 2.4.3(effect@4.2.0)

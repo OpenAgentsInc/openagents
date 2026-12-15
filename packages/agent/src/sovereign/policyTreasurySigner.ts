@@ -16,6 +16,7 @@ import {
   type SignedNostrEvent
 } from "./credentials.ts"
 import { NostrRelayClient, type NostrSubscriptionHandle } from "./nostrRelayClient.ts"
+import type { SovereignSettlementRail } from "./realSparkRail.ts"
 import type { SovereignCoreEngine } from "./sovereignCoreWasm.ts"
 
 /** Addressable Nostr event kinds for Sovereign Agent relay-native records. */
@@ -64,6 +65,8 @@ export interface SovereignTreasuryReceiptV2 {
   readonly cutoffTier: number
   readonly spendSighashHex: string
   readonly dvmJobEventId?: string
+  readonly realPaymentId?: string
+  readonly realBitcoinMoved?: boolean
   readonly settledAtSec: number
   readonly policySignerPubkeyHex: string
 }
@@ -73,6 +76,8 @@ export interface SovereignTreasuryStatementV2 {
   readonly agentPubkeyHex: string
   readonly taprootPubkeyHex: string
   readonly taprootAddress: string
+  readonly sparkAddress?: string
+  readonly realBitcoinBacked?: boolean
   readonly currentUtxoId: string
   readonly balanceSats: number
   readonly settledSats: number
@@ -188,12 +193,15 @@ export class PolicyTreasurySigner {
   private _share: FrostrShareCredential
   readonly taprootPubkeyHex: string
   readonly taprootAddress: string
+  readonly sparkAddress: string | undefined
   readonly policy: SovereignTreasuryPolicyConfig
   readonly guardianIndex: number
   private readonly core: SovereignCoreEngine
+  private readonly settlementRail: SovereignSettlementRail | undefined
   private relay: NostrRelayClient
   private bifrost: BifrostNode
 
+  private initialDepositBaselineSats: number
   private balanceSats: number
   private settledSats = 0
   private replenishedSats = 0
@@ -204,7 +212,9 @@ export class PolicyTreasurySigner {
   private readonly completedPurchases = new Map<string, SovereignTreasuryReceiptV2>()
   private readonly signedSparkRefunds = new Set<string>()
   private readonly claimedSparkTransferIds = new Set<string>()
+  private readonly claimedRealPaymentIds = new Set<string>()
   private deliverySub: NostrSubscriptionHandle | null = null
+  private ingestTail: Promise<void> = Promise.resolve()
 
   get group(): FrostrGroupCredential {
     return this._group
@@ -225,6 +235,8 @@ export class PolicyTreasurySigner {
     readonly share: FrostrShareCredential | string
     readonly taprootPubkeyHex: string
     readonly taprootAddress: string
+    readonly sparkAddress?: string
+    readonly settlementRail?: SovereignSettlementRail
     readonly initialBalanceSats: number
     readonly initialUtxoId?: string
     readonly policy: SovereignTreasuryPolicyConfig
@@ -238,6 +250,9 @@ export class PolicyTreasurySigner {
       typeof opts.share === "string" ? decodeShareCredential(opts.share) : opts.share
     this.taprootPubkeyHex = opts.taprootPubkeyHex
     this.taprootAddress = opts.taprootAddress
+    this.sparkAddress = opts.sparkAddress
+    this.settlementRail = opts.settlementRail
+    this.initialDepositBaselineSats = opts.initialBalanceSats
     this.balanceSats = opts.initialBalanceSats
     this.currentUtxoId = opts.initialUtxoId ?? `utxo:${this._group.agentPubkeyHex.slice(0, 16)}:0`
     this.policy = opts.policy
@@ -326,6 +341,20 @@ export class PolicyTreasurySigner {
    * Policy Signer treasury receipt — and credits the recipient's autonomous treasury.
    */
   async ingestSparkDeliveryEvent(ev: SignedNostrEvent): Promise<boolean> {
+    const prev = this.ingestTail
+    let release!: () => void
+    this.ingestTail = new Promise<void>((r) => {
+      release = r
+    })
+    await prev.catch(() => {})
+    try {
+      return await this.ingestSparkDeliveryEventLocked(ev)
+    } finally {
+      release()
+    }
+  }
+
+  private async ingestSparkDeliveryEventLocked(ev: SignedNostrEvent): Promise<boolean> {
     if (ev.kind !== SOV_KIND_SPARK_DELIVERY) return false
     if (!this.core.verifyNostrEvent(ev)) return false
     let payload: SovereignSparkDeliveryPayload
@@ -336,10 +365,13 @@ export class PolicyTreasurySigner {
     }
     if (payload.schema !== "openagents.spark-frost-delivery.v1") return false
     if (ev.pubkey !== payload.senderAgentPubkeyHex) return false
+    const validDest =
+      payload.spendIntent.destination === this.taprootAddress ||
+      (this.sparkAddress !== undefined && payload.spendIntent.destination === this.sparkAddress)
     if (
       payload.recipientAgentPubkeyHex !== this._group.agentPubkeyHex ||
       payload.recipientTaprootAddress !== this.taprootAddress ||
-      payload.spendIntent.destination !== this.taprootAddress ||
+      !validDest ||
       payload.spendIntent.amountSats !== payload.amountSats ||
       payload.amountSats <= 0
     ) {
@@ -368,7 +400,7 @@ export class PolicyTreasurySigner {
     const expectedRefundHash = computeSparkRefundBranchSighash({
       transferId: payload.transferId,
       sourceLeafId: payload.spendIntent.prevUtxoId,
-      recipient: this.taprootAddress,
+      recipient: payload.spendIntent.destination,
       amountSats: payload.amountSats,
       nextTimelockBlocks: payload.nextTimelockBlocks
     })
@@ -400,12 +432,47 @@ export class PolicyTreasurySigner {
       return false
     }
 
+    if (this.settlementRail) {
+      if (!senderReceipt.realBitcoinMoved || !senderReceipt.realPaymentId) {
+        return false
+      }
+      await this.settlementRail.waitForIncomingPayment({
+        minAmountSats: payload.amountSats,
+        claimedPaymentIds: this.claimedRealPaymentIds,
+        timeoutMs: 25_000
+      })
+      this.balanceSats = await this.settlementRail.syncAndGetBalanceSats()
+    } else {
+      this.balanceSats += payload.amountSats
+    }
+
     this.claimedSparkTransferIds.add(payload.transferId)
-    this.balanceSats += payload.amountSats
     this.replenishedSats += payload.amountSats
     this.currentUtxoId = `utxo:spark-${payload.transferId.slice(0, 12)}:0`
     await this.publishStatement()
     return true
+  }
+
+  /**
+   * Synchronizes authoritative balance from the live Spark/Lightning wallet (e.g. after an
+   * external user Lightning invoice or Bitcoin deposit funds the agent) and publishes `kind: 38004`.
+   */
+  async syncFromSettlementRail(): Promise<SignedNostrEvent> {
+    if (!this.settlementRail) {
+      return await this.publishStatement()
+    }
+    const realBal = await this.settlementRail.syncAndGetBalanceSats()
+    const expectedBal = this.initialDepositBaselineSats + this.replenishedSats - this.settledSats
+    if (realBal > expectedBal) {
+      if (this.initialDepositBaselineSats === 0 && this.replenishedSats === 0 && this.settledSats === 0) {
+        this.initialDepositBaselineSats = realBal
+      } else {
+        this.replenishedSats += realBal - expectedBal
+      }
+      this.currentUtxoId = `utxo:real-spark-${crypto.randomUUID().slice(0, 12)}:0`
+    }
+    this.balanceSats = realBal
+    return await this.publishStatement()
   }
 
   revokeShareIndex(index: number): void {
@@ -429,6 +496,8 @@ export class PolicyTreasurySigner {
       agentPubkeyHex: this.group.agentPubkeyHex,
       taprootPubkeyHex: this.taprootPubkeyHex,
       taprootAddress: this.taprootAddress,
+      ...(this.sparkAddress ? { sparkAddress: this.sparkAddress } : {}),
+      ...(this.settlementRail ? { realBitcoinBacked: true } : {}),
       currentUtxoId: this.currentUtxoId,
       balanceSats: this.balanceSats,
       settledSats: this.settledSats,
@@ -584,7 +653,16 @@ export class PolicyTreasurySigner {
         }
       }
       if (commitSettlement) {
-        this.balanceSats = 0
+        if (this.settlementRail) {
+          await this.settlementRail.sendPayment({
+            destination: sw.toAddress,
+            amountSats: sw.amountSats,
+            idempotencyKey: sw.sweepId
+          })
+          this.balanceSats = await this.settlementRail.syncAndGetBalanceSats()
+        } else {
+          this.balanceSats = 0
+        }
         this.currentUtxoId = `swept:${sw.sweepId}`
         await this.publishStatement()
       }
@@ -672,8 +750,21 @@ export class PolicyTreasurySigner {
         return { allowed: true }
       }
 
-      this.balanceSats = changeSats
-      this.settledSats += sp.amountSats + sp.feeSats
+      let realPaymentId: string | undefined
+      let actualFeeSats = sp.feeSats
+      if (this.settlementRail) {
+        const paid = await this.settlementRail.sendPayment({
+          destination: sp.destination,
+          amountSats: sp.amountSats,
+          idempotencyKey: sp.purchaseId
+        })
+        realPaymentId = paid.paymentId
+        actualFeeSats = paid.feeSats
+        this.balanceSats = await this.settlementRail.syncAndGetBalanceSats()
+      } else {
+        this.balanceSats = changeSats
+      }
+      this.settledSats += sp.amountSats + actualFeeSats
       this.lastCutoffTier = check.cutoffTier
       this.currentUtxoId = `utxo:${req.msg32Hex.slice(0, 16)}:1`
 
@@ -685,12 +776,13 @@ export class PolicyTreasurySigner {
         taprootAddress: this.taprootAddress,
         destination: sp.destination,
         amountSats: sp.amountSats,
-        feeSats: sp.feeSats,
+        feeSats: actualFeeSats,
         remainingBalanceSats: this.balanceSats,
         settledTotalSats: this.settledSats,
         cutoffTier: this.lastCutoffTier,
         spendSighashHex: req.msg32Hex,
         ...(sp.dvmJobEventId ? { dvmJobEventId: sp.dvmJobEventId } : {}),
+        ...(realPaymentId ? { realPaymentId, realBitcoinMoved: true } : {}),
         settledAtSec: nowSec,
         policySignerPubkeyHex: this.bifrost.transportPubkeyHex
       }

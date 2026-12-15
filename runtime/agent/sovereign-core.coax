@@ -6,6 +6,7 @@
 #load "sovereign-bounds.coax";
 #load "@coax/bitcoin/frost.coax";
 #load "@coax/bitcoin/segwit.coax";
+#load "@coax/crypto/bip39.coax";
 #load "@coax/crypto/schnorr.coax";
 #load "@coax/crypto/schnorr_sign.coax";
 #load "@coax/crypto/ecdh.coax";
@@ -530,6 +531,12 @@ sov_core_schnorr_verify :: (msg32: [] u8, pub32: [] u8, sig64: [] u8) -> bool #e
   return schnorr_verify_vartime(msg32, pub32, sig64);
 }
 
+// Constant-time BIP-39 phrase encoding via @coax/crypto/bip39.coax (16 or 32 entropy bytes -> 12 or 24 words).
+sov_core_bip39_encode :: (entropy: [] u8, out: [] u8) -> int #export_c #effects(all) {
+  work: [BIP39_WORK_BYTES] u8;
+  return bip39_encode_ct(entropy, work[..], out);
+}
+
 sov_core_treasury_reserve_admit :: (
   unit: int,
   per_op_microunits: int,
@@ -677,8 +684,11 @@ sov_core_treasury_reserve_admit :: (
   #assert sov_core_ecdh_combine_conv_key(new_parts[..], ck_new[..]) == SOV_CORE_OK;
   #assert bt_same(ck_old[..], ck_new[..]);
 
-  // 4) NIP-01 event_sign oneshot
+  // 4) NIP-01 event_sign oneshot + BIP-39 constant-time phrase encode
   ev_scratch: [1024] u8; ev_out: [1024] u8;
   ev_n := sov_core_nostr_event_sign(s0[..], ra[..], 1790000000, 1, "[[\"t\",\"sov\"]]", "hello", ev_scratch[..], ev_out[..]);
   #assert ev_n > 100;
+  b39_out: [256] u8;
+  b39_n := sov_core_bip39_encode(ra[0..<16], b39_out[..]);
+  #assert b39_n > 40;
 }

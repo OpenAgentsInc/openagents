@@ -501,6 +501,20 @@ int32_t oa_sov_schnorr_verify(
   return sov_core_schnorr_verify(msg, pub, sig) ? 1 : 0;
 }
 
+OA_EXPORT("oa_sov_bip39_encode")
+int32_t oa_sov_bip39_encode(
+    int32_t entropy_off,
+    int32_t entropy_len,
+    int32_t out_off,
+    int32_t out_len) {
+  if (!check_span(entropy_off, entropy_len) || !check_span(out_off, out_len)) {
+    return -1;
+  }
+  coax_v_u8 ent = { .data = g_scratch + entropy_off, .count = entropy_len };
+  coax_v_u8 out = { .data = g_scratch + out_off, .count = out_len };
+  return (int32_t)sov_core_bip39_encode(ent, out);
+}
+
 OA_EXPORT("oa_sov_treasury_reserve_admit")
 int32_t oa_sov_treasury_reserve_admit(
     int32_t unit,

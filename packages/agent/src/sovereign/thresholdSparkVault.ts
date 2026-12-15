@@ -198,7 +198,9 @@ export async function transferSparkLeafStateless(opts: {
     const [profEvs, treasEvs, vaultEvs] = await Promise.all([
       relay.queryEvents([{ authors: [share.agentPubkeyHex], kinds: [SOV_KIND_PROFILE] }]),
       relay.queryEvents([{ kinds: [SOV_KIND_TREASURY], "#p": [share.agentPubkeyHex] }]),
-      relay.queryEvents([{ authors: [share.agentPubkeyHex], kinds: [SOV_KIND_SPARK_VAULT] }])
+      relay.queryEvents([
+        { authors: [share.agentPubkeyHex], kinds: [SOV_KIND_SPARK_VAULT], "#d": ["spark-vault"] }
+      ])
     ])
     const profEv = newestVaultEvent(profEvs)
     const treasEv = newestVaultEvent(treasEvs)
@@ -459,11 +461,12 @@ export async function sendPeerSparkPayment(opts: {
       )
     }
     const recProfile = JSON.parse(recProfEv.content) as SovereignAgentProfilePayload
+    const destinationAddress = recProfile.sparkAddress ?? recProfile.taprootAddress
 
     const xfer = await transferSparkLeafStateless({
       relayUrl: opts.relayUrl,
       runnerShareCredential: opts.senderRunnerShareCredential,
-      recipientAddress: recProfile.taprootAddress,
+      recipientAddress: destinationAddress,
       amountSats: opts.amountSats,
       feeSats: opts.feeSats ?? 0,
       reason: `peer_spark:${opts.memo.slice(0, 64)}`,
@@ -520,7 +523,7 @@ export async function sendPeerSparkPayment(opts: {
       transferId: xfer.transferPackage.transferId,
       senderAgentPubkeyHex: senderShare.agentPubkeyHex,
       recipientAgentPubkeyHex: opts.recipientAgentPubkeyHex,
-      recipientTaprootAddress: recProfile.taprootAddress,
+      recipientTaprootAddress: destinationAddress,
       amountSats: opts.amountSats,
       senderRemainingBalanceSats
     }

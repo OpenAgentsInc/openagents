@@ -1,12 +1,14 @@
 import crypto from "node:crypto"
 import os from "node:os"
 import { Context, Effect, FileSystem, Layer, Option, Path, Redacted } from "effect"
+import { DEFAULT_BREEZ_SPARK_API_KEY } from "./breezDefaultKey.ts"
 import { SeedCustody } from "./custody.ts"
 import {
   WalletNotSentError,
   WalletOutcomeUnknownError,
   type WalletSeedCustodyError
 } from "./errors.ts"
+import { installBetterSqliteNodeCompat } from "./nodeSqliteCompat.ts"
 import { NodePersistenceLayer, sparkApiKeyConfig } from "./persistence.ts"
 import type {
   BalanceObservation,
@@ -189,6 +191,11 @@ function isDefinitelyNotSentError(msg: string): boolean {
  * Runs identically on macOS, Linux, Windows Electron Main, CLI, Pylon, and Cloud servers.
  * Scoped via `Effect.acquireRelease` so `sdk.disconnect()` always runs on shutdown.
  */
+export const loadBreezSparkNodeModule = async (): Promise<Record<string, unknown>> => {
+  installBetterSqliteNodeCompat()
+  return (await import("@breeztech/breez-sdk-spark/nodejs")) as unknown as Record<string, unknown>
+}
+
 export const makeSparkDriverNodeEffectLayer = (
   options: Omit<SparkDriverNodeOptions, "persistenceLayer">
 ): Layer.Layer<
@@ -206,6 +213,8 @@ export const makeSparkDriverNodeEffectLayer = (
       const storageDir =
         options.storageDir ??
         pathService.join(os.homedir(), ".openagents", "spark", options.network)
+
+      installBetterSqliteNodeCompat()
 
       const breez = yield* Effect.tryPromise({
         try: async () =>
@@ -227,7 +236,9 @@ export const makeSparkDriverNodeEffectLayer = (
       )
       const resolvedApiKey =
         options.apiKey?.trim() ||
-        (Option.isSome(configuredApiKey) ? Redacted.value(configuredApiKey.value) : undefined)
+        (Option.isSome(configuredApiKey)
+          ? Redacted.value(configuredApiKey.value)
+          : DEFAULT_BREEZ_SPARK_API_KEY)
 
       const factory =
         options.serverMode && breez.defaultServerConfig

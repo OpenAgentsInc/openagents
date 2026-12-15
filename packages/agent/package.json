@@ -20,6 +20,7 @@
     "@effect/platform-node": "catalog:effect",
     "@openagentsinc/effect-acp": "workspace:*",
     "@openagentsinc/shared": "workspace:*",
+    "@openagentsinc/wallet": "workspace:*",
     "@opencode/client": "2.4.3",
     "@opencode/codemode": "2.4.3",
     "@opencode/plugin": "2.4.3",

@@ -206,6 +206,12 @@ interface RawSovereignWasmExports extends WebAssembly.Exports {
     pub32Off: number,
     sig64Off: number
   ) => number
+  readonly oa_sov_bip39_encode: (
+    entropyOff: number,
+    entropyLen: number,
+    outOff: number,
+    outLen: number
+  ) => number
   readonly oa_sov_treasury_reserve_admit: (
     unit: number,
     perOpMicrounits: bigint,
@@ -1146,6 +1152,31 @@ export class SovereignCoreEngine {
     const { idHex } = computeNostrEventId(ev)
     if (idHex !== ev.id) return false
     return this.verifySchnorr(ev.id, ev.pubkey, ev.sig)
+  }
+
+  /**
+   * Generates a 12-word (16B entropy) or 24-word (32B entropy) BIP-39 phrase using
+   * Coax `#authority` constant-time `bip39_encode_ct` (`@coax/crypto/bip39.coax`),
+   * zeroing all scratch memory immediately before returning.
+   */
+  generateBip39Mnemonic(entropyHex?: string): string {
+    const ent = entropyHex ? hexToBytes(entropyHex) : new Uint8Array(crypto.randomBytes(16))
+    if (ent.length !== 16 && ent.length !== 32) {
+      throw new Error("BIP-39 entropy must be 16 bytes (12 words) or 32 bytes (24 words)")
+    }
+    this.writeScratch(0, ent)
+    const outOff = 64
+    const outCap = 256
+    const written = this.exports.oa_sov_bip39_encode(0, ent.length, outOff, outCap)
+    if (written <= 0) {
+      this.zeroScratch(0, outOff + outCap)
+      ent.fill(0)
+      throw new Error(`oa_sov_bip39_encode failed (${written})`)
+    }
+    const phrase = Buffer.from(this.readScratch(outOff, written)).toString("utf8")
+    this.zeroScratch(0, outOff + outCap)
+    ent.fill(0)
+    return phrase
   }
 
   treasuryReserveAdmit(input: TreasuryReserveCheckInput): TreasuryReserveCheckResult {
