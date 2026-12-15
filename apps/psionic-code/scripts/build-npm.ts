@@ -11,10 +11,12 @@
  *   bun apps/psionic-code/scripts/build-npm.ts [--out-dir dist/npm] [--bin-dir ~/.openagents/bin] [--all-targets] [--pack]
  */
 import { execFileSync } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import { PSIONIC_SIDECAR_RELEASE } from "../../../packages/agent/src/sidecars/binaryResolver.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
@@ -69,13 +71,8 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     exeExt: "",
     opentuiPkg: "@opentui/core-linux-x64",
     opentuiLibFile: "libopentui.so",
-    nativeFiles: ["openagents-swarm"],
-    optionalNativeFiles: [
-      "psionic-qwen4-serve",
-      "qwen4-kernels-cuda.ptxb",
-      "psionic-inkling-serve",
-      "inkling-kernels-cuda.ptxb"
-    ]
+    nativeFiles: ["openagents-swarm", "psionic-qwen4-serve", "qwen4-kernels-cuda.ptxb"],
+    optionalNativeFiles: ["psionic-inkling-serve", "inkling-kernels-cuda.ptxb"]
   },
   {
     slug: "linux-arm64",
@@ -85,13 +82,8 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
     exeExt: "",
     opentuiPkg: "@opentui/core-linux-arm64",
     opentuiLibFile: "libopentui.so",
-    nativeFiles: ["openagents-swarm"],
-    optionalNativeFiles: [
-      "psionic-qwen4-serve",
-      "qwen4-kernels-cuda.ptxb",
-      "psionic-inkling-serve",
-      "inkling-kernels-cuda.ptxb"
-    ]
+    nativeFiles: ["openagents-swarm", "psionic-qwen4-serve", "qwen4-kernels-cuda.ptxb"],
+    optionalNativeFiles: ["psionic-inkling-serve", "inkling-kernels-cuda.ptxb"]
   },
   {
     slug: "win32-x64",
@@ -268,6 +260,45 @@ function resolveOpenTuiNativeLib(spec: PlatformTargetSpec): string {
   }
 }
 
+function resolvePinnedPsionicReleaseDir(spec: PlatformTargetSpec): string | null {
+  const asset = PSIONIC_SIDECAR_RELEASE.assets[spec.slug]
+  if (!asset) return null
+  const cacheDir = path.join(
+    os.homedir(),
+    ".cache",
+    "openagents",
+    "psionic-release",
+    PSIONIC_SIDECAR_RELEASE.tag,
+    spec.slug
+  )
+  const stampFile = path.join(cacheDir, ".sha256")
+  if (fs.existsSync(stampFile) && fs.readFileSync(stampFile, "utf8").trim() === asset.sha256) {
+    return cacheDir
+  }
+
+  fs.rmSync(cacheDir, { recursive: true, force: true })
+  fs.mkdirSync(cacheDir, { recursive: true })
+  const url = `https://github.com/${PSIONIC_SIDECAR_RELEASE.repo}/releases/download/${PSIONIC_SIDECAR_RELEASE.tag}/${asset.filename}`
+  const tmpTgz = path.join(cacheDir, asset.filename)
+  try {
+    console.log(`[build-npm] fetching ${PSIONIC_SIDECAR_RELEASE.tag} sidecar bundle (${spec.slug})…`)
+    execFileSync("curl", ["-fsSL", "--retry", "2", "--max-time", "120", "-o", tmpTgz, url], {
+      stdio: "inherit"
+    })
+    const actualSha = crypto.createHash("sha256").update(fs.readFileSync(tmpTgz)).digest("hex")
+    if (actualSha !== asset.sha256) {
+      throw new Error(
+        `SHA-256 mismatch for ${asset.filename} (expected ${asset.sha256}, got ${actualSha})`
+      )
+    }
+    execFileSync("tar", ["-C", cacheDir, "-xzf", tmpTgz], { stdio: "inherit" })
+    fs.writeFileSync(stampFile, `${asset.sha256}\n`)
+    return cacheDir
+  } finally {
+    fs.rmSync(tmpTgz, { force: true })
+  }
+}
+
 function resolveNativeSidecarPath(
   spec: PlatformTargetSpec,
   binDir: string,
@@ -282,6 +313,13 @@ function resolveNativeSidecarPath(
   for (const cand of candidates) {
     if (fs.existsSync(cand) && fs.statSync(cand).size > 0) {
       return cand
+    }
+  }
+  const releaseDir = resolvePinnedPsionicReleaseDir(spec)
+  if (releaseDir) {
+    const fromRelease = path.join(releaseDir, fileName)
+    if (fs.existsSync(fromRelease) && fs.statSync(fromRelease).size > 0) {
+      return fromRelease
     }
   }
   return null
@@ -332,9 +370,17 @@ function buildPlatformPackage(
   }
   staged.push(spec.opentuiLibFile)
 
+  const requiredSet = new Set(spec.nativeFiles)
   for (const file of [...spec.nativeFiles, ...spec.optionalNativeFiles]) {
     const src = resolveNativeSidecarPath(spec, binDir, file)
-    if (!src) continue
+    if (!src) {
+      if (requiredSet.has(file)) {
+        throw new Error(
+          `[build-npm] missing required native sidecar '${file}' for ${spec.slug} (checked ${path.join(binDir, spec.slug)} and pinned release ${PSIONIC_SIDECAR_RELEASE.tag})`
+        )
+      }
+      continue
+    }
     const isKernel = file.endsWith(".metal") || file.endsWith(".ptxb") || file.endsWith(".cu")
     if (copyIfPresent(src, path.join(targetBinDir, file), !isKernel)) {
       staged.push(file)

@@ -19,6 +19,7 @@ import * as Match from "effect/Match"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
+  ensurePsionicReleaseBinaries,
   resolveBundledPsionicBinDirs,
   resolveExecutableInDirs
 } from "@openagentsinc/agent/sidecars/binaryResolver.ts"
@@ -707,7 +708,34 @@ export async function ensureLocalPsionicServer(
     ? spec.label.replace(" · downloads 86 MB LoRA", "")
     : spec.label
 
-  const helpText = await probeBinaryHelpText(spec.binaryPath)
+  let helpText = await probeBinaryHelpText(spec.binaryPath)
+
+  // If the resolved `psionic-qwen4-serve` lives in `~/.openagents/bin/` (not the bundled npm
+  // platform package) and predates `--dflash2`, force-upgrade `~/.openagents/bin/` from the
+  // pinned SHA-256-verified `OpenAgentsInc/psionic` GitHub Release so users always get the
+  // matched current binary + kernels instead of running a stale legacy server.
+  const userBinDir = path.resolve(homeDir, ".openagents", "bin")
+  const resolvedBinDir = path.resolve(path.dirname(spec.binaryPath))
+  if (
+    (spec.kind === "qwen4" || spec.kind === "pq4a") &&
+    options.fetchImpl === undefined &&
+    resolvedBinDir === userBinDir &&
+    helpText !== undefined &&
+    !helpText.includes("--dflash2")
+  ) {
+    try {
+      const upgraded = await ensurePsionicReleaseBinaries({
+        homeDir,
+        onProgress: options.onProgress
+      })
+      if (upgraded.installed) {
+        helpText = await probeBinaryHelpText(spec.binaryPath)
+      }
+    } catch {
+      // Offline or release unavailable; fall through to compatible launch plans below.
+    }
+  }
+
   const plans = buildLocalPsionicLaunchPlans(spec, resolvedLoraPath, helpText)
 
   const logDir = path.join(homeDir, ".openagents", "psionic-code", "logs")
