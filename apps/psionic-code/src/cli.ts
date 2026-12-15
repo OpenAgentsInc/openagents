@@ -6,6 +6,7 @@
  * modules so startup latency stays near zero.
  */
 import { pathToFileURL } from "node:url"
+import type { ExecutionMode } from "./chat/provider.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
 export interface CliResult {
@@ -15,11 +16,16 @@ export interface CliResult {
 }
 
 export interface ParsedCliArgs {
-  readonly mode: "version" | "help" | "print" | "tui" | "error"
+  readonly mode: "version" | "help" | "print" | "tui" | "login" | "logout" | "whoami" | "error"
+  readonly executionMode: ExecutionMode
   readonly prompt?: string | undefined
   readonly model?: string | undefined
   readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly email?: string | undefined
+  readonly oauthProvider?: string | undefined
+  readonly apiKey?: string | undefined
+  readonly noBrowser: boolean
   readonly fullscreen: boolean
   readonly json: boolean
   readonly error?: string | undefined
@@ -34,25 +40,34 @@ export function formatHelp(): string {
     `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}`,
     "",
     "Usage:",
-    `  ${PSIONIC_CODE_BIN} [options]`,
-    `  ${PSIONIC_CODE_BIN} -p "your prompt" [--json]`,
+    `  ${PSIONIC_CODE_BIN} [options]                      Start interactive @opentui/core chat`,
+    `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
+    `  ${PSIONIC_CODE_BIN} logout                         Log out of OpenAgents Cloud`,
+    `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`,
+    `  ${PSIONIC_CODE_BIN} -p "your prompt" [--json]      Run headless streaming chat turn`,
     "",
-    "Options:",
-    "  -v, --version           Print version and exit (zero-heavy-import fast path)",
-    "  -h, --help              Print this help message and exit",
-    "  -p, --print TEXT        Run a non-interactive streaming prompt to stdout",
-    "  --json                  Emit NDJSON events in -p headless mode",
-    "  --fullscreen            Launch @opentui/core in alternate-screen fullscreen mode",
-    "  -m, --model MODEL       Override active model ID",
-    "  --base-url URL          OpenAI-compatible / Psionic base URL (e.g. http://127.0.0.1:11434/v1)",
+    "Mode & Model Options:",
+    "  --cloud                 Force Cloud mode (OpenAgents Gateway / BYOK providers only)",
+    "  --local                 Force Local mode (local Psionic Metal / loopback servers only)",
+    "  --mode auto|cloud|local Select execution mode (default: auto — discovers both)",
+    "  -m, --model MODEL       Select model ID or alias (e.g. openagents/pq4a, neon, local/qwen4)",
+    "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
     "  --system TEXT           Override system prompt",
     "",
-    "Environment:",
-    "  PSIONIC_BASE_URL        Explicit Psionic / OpenAI-compatible server URL",
-    "  PSIONIC_MODEL           Default model ID override",
-    "  ANTHROPIC_API_KEY       Use Anthropic /v1/messages streaming",
-    "  OPENAI_API_KEY          Use OpenAI /v1/chat/completions streaming",
-    "  (Auto-probes local servers on 127.0.0.1:8090, 8091, 8081, 11434, 1234 if unset)",
+    "UI & Output Options:",
+    "  --fullscreen            Launch @opentui/core in alternate-screen fullscreen mode",
+    "  -p, --print TEXT        Run a non-interactive streaming prompt to stdout",
+    "  --json                  Emit NDJSON events in -p headless mode",
+    "",
+    "Login Options (`psionic-code login ...`):",
+    "  --email ADDR            Headless 6-digit WorkOS Magic Auth email login",
+    "  --provider NAME         OAuth provider: authkit (default), google, or apple",
+    "  --api-key KEY           Save an OpenAgents API key (oa_live_... / oa_at_...)",
+    "  --no-browser            Print the login URL without auto-opening a browser",
+    "",
+    "General:",
+    "  -v, --version           Print version and exit",
+    "  -h, --help              Print this help message and exit",
     "",
     "Docs:",
     "  apps/psionic-code/docs/README.md"
@@ -61,23 +76,59 @@ export function formatHelp(): string {
 
 export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   const args = argv[0] === "--" ? argv.slice(1) : argv
+  let executionMode: ExecutionMode = "auto"
   let prompt: string | undefined
   let model: string | undefined
   let baseUrl: string | undefined
   let systemPrompt: string | undefined
+  let email: string | undefined
+  let oauthProvider: string | undefined
+  let apiKey: string | undefined
+  let noBrowser = false
   let fullscreen = false
   let json = false
   let printRequested = false
+  let subcommand: "login" | "logout" | "whoami" | undefined
 
-  for (let i = 0; i < args.length; i += 1) {
+  let startIndex = 0
+  if (args[0] === "login" || args[0] === "logout" || args[0] === "whoami") {
+    subcommand = args[0]
+    startIndex = 1
+  }
+
+  for (let i = startIndex; i < args.length; i += 1) {
     const arg = args[i]
     if (arg === undefined) continue
 
     if (arg === "--version" || arg === "-v" || arg === "-V") {
-      return { mode: "version", fullscreen: false, json: false }
+      return { mode: "version", executionMode, noBrowser: false, fullscreen: false, json: false }
     }
     if (arg === "--help" || arg === "-h") {
-      return { mode: "help", fullscreen: false, json: false }
+      return { mode: "help", executionMode, noBrowser: false, fullscreen: false, json: false }
+    }
+    if (arg === "--cloud") {
+      executionMode = "cloud"
+      continue
+    }
+    if (arg === "--local") {
+      executionMode = "local"
+      continue
+    }
+    if (arg === "--mode") {
+      const next = args[i + 1]?.toLowerCase()
+      if (next !== "auto" && next !== "cloud" && next !== "local") {
+        return {
+          mode: "error",
+          executionMode,
+          noBrowser,
+          fullscreen,
+          json,
+          error: "Invalid --mode value. Expected: auto, cloud, or local."
+        }
+      }
+      executionMode = next
+      i += 1
+      continue
     }
     if (arg === "--fullscreen") {
       fullscreen = true
@@ -85,6 +136,58 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
     if (arg === "--json") {
       json = true
+      continue
+    }
+    if (arg === "--no-browser") {
+      noBrowser = true
+      continue
+    }
+    if (arg === "--email") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          noBrowser,
+          fullscreen,
+          json,
+          error: "Missing value for --email"
+        }
+      }
+      email = next
+      i += 1
+      continue
+    }
+    if (arg === "--provider") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          noBrowser,
+          fullscreen,
+          json,
+          error: "Missing value for --provider"
+        }
+      }
+      oauthProvider = next
+      i += 1
+      continue
+    }
+    if (arg === "--api-key") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          noBrowser,
+          fullscreen,
+          json,
+          error: "Missing value for --api-key"
+        }
+      }
+      apiKey = next
+      i += 1
       continue
     }
     if (arg === "-p" || arg === "--print") {
@@ -99,7 +202,14 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     if (arg === "-m" || arg === "--model") {
       const next = args[i + 1]
       if (!next) {
-        return { mode: "error", fullscreen, json, error: `Missing value for ${arg}` }
+        return {
+          mode: "error",
+          executionMode,
+          noBrowser,
+          fullscreen,
+          json,
+          error: `Missing value for ${arg}`
+        }
       }
       model = next
       i += 1
@@ -108,7 +218,14 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     if (arg === "--base-url") {
       const next = args[i + 1]
       if (!next) {
-        return { mode: "error", fullscreen, json, error: "Missing value for --base-url" }
+        return {
+          mode: "error",
+          executionMode,
+          noBrowser,
+          fullscreen,
+          json,
+          error: "Missing value for --base-url"
+        }
       }
       baseUrl = next
       i += 1
@@ -117,31 +234,80 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     if (arg === "--system") {
       const next = args[i + 1]
       if (!next) {
-        return { mode: "error", fullscreen, json, error: "Missing value for --system" }
+        return {
+          mode: "error",
+          executionMode,
+          noBrowser,
+          fullscreen,
+          json,
+          error: "Missing value for --system"
+        }
       }
       systemPrompt = next
       i += 1
       continue
     }
     if (arg.startsWith("-")) {
-      return { mode: "error", fullscreen, json, error: `Unknown option: ${arg}` }
+      return {
+        mode: "error",
+        executionMode,
+        noBrowser,
+        fullscreen,
+        json,
+        error: `Unknown option: ${arg}`
+      }
     }
     prompt = prompt ? `${prompt} ${arg}` : arg
+  }
+
+  if (subcommand) {
+    return {
+      mode: subcommand,
+      executionMode,
+      email,
+      oauthProvider,
+      apiKey,
+      noBrowser,
+      fullscreen,
+      json
+    }
   }
 
   if (printRequested) {
     if (!prompt || prompt.trim().length === 0) {
       return {
         mode: "error",
+        executionMode,
+        noBrowser,
         fullscreen,
         json,
         error: 'Missing prompt text for -p/--print. Example: psionic-code -p "hello"'
       }
     }
-    return { mode: "print", prompt, model, baseUrl, systemPrompt, fullscreen, json }
+    return {
+      mode: "print",
+      executionMode,
+      prompt,
+      model,
+      baseUrl,
+      systemPrompt,
+      noBrowser,
+      fullscreen,
+      json
+    }
   }
 
-  return { mode: "tui", prompt, model, baseUrl, systemPrompt, fullscreen, json }
+  return {
+    mode: "tui",
+    executionMode,
+    prompt,
+    model,
+    baseUrl,
+    systemPrompt,
+    noBrowser,
+    fullscreen,
+    json
+  }
 }
 
 /**
@@ -183,9 +349,27 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     process.stderr.write(`${parsed.error ?? "Invalid arguments"}\n`)
     return 2
   }
+  if (parsed.mode === "login") {
+    const { runLoginCli } = await import("./modes/authCli.ts")
+    return runLoginCli({
+      email: parsed.email,
+      provider: parsed.oauthProvider,
+      apiKey: parsed.apiKey,
+      noBrowser: parsed.noBrowser
+    })
+  }
+  if (parsed.mode === "logout") {
+    const { runLogoutCli } = await import("./modes/authCli.ts")
+    return runLogoutCli()
+  }
+  if (parsed.mode === "whoami") {
+    const { runWhoamiCli } = await import("./modes/authCli.ts")
+    return runWhoamiCli()
+  }
   if (parsed.mode === "print") {
     const { runHeadlessPrompt } = await import("./modes/headless.ts")
     return runHeadlessPrompt({
+      mode: parsed.executionMode,
       prompt: parsed.prompt ?? "",
       baseUrl: parsed.baseUrl,
       model: parsed.model,
@@ -205,6 +389,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
 
   const { launchChatTui } = await import("./tui/chatApp.ts")
   await launchChatTui({
+    mode: parsed.executionMode,
     baseUrl: parsed.baseUrl,
     model: parsed.model,
     systemPrompt: parsed.systemPrompt,

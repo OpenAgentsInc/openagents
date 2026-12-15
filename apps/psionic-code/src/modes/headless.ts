@@ -5,11 +5,17 @@
  */
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
-import { ChatTurnEvent, DEFAULT_SYSTEM_PROMPT, resolveChatEndpoint } from "../chat/provider.ts"
+import {
+  ChatTurnEvent,
+  DEFAULT_SYSTEM_PROMPT,
+  resolveChatEndpoint,
+  type ExecutionMode
+} from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
 
 export interface HeadlessRunOptions {
   readonly prompt: string
+  readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
@@ -26,6 +32,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
 
   const resolved = await Effect.runPromise(
     resolveChatEndpoint({
+      mode: options.mode,
       baseUrl: options.baseUrl,
       model: options.model,
       apiKey: options.apiKey,

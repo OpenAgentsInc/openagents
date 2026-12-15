@@ -22,10 +22,20 @@ import {
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import {
+  fetchOpenAgentsWhoami,
+  loginWithApiKey,
+  loginWithBrowserOAuth,
+  logoutOpenAgents,
+  startMagicEmailLogin,
+  verifyMagicEmailLogin
+} from "../auth/openagentsAuth.ts"
+import { ensureLocalPsionicServer, stopManagedPsionicServers } from "../chat/localPsionic.ts"
+import {
   ChatTurnEvent,
   DEFAULT_SYSTEM_PROMPT,
-  resolveChatEndpoint,
-  type ChatEndpoint
+  resolveChatSelection,
+  type ChatEndpoint,
+  type ExecutionMode
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
@@ -36,6 +46,7 @@ import {
 } from "./theme.ts"
 
 export interface LaunchChatTuiOptions {
+  readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
@@ -88,6 +99,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const theme = options.theme ?? DARKLIT_PSIONIC_THEME
   const fullscreen = options.fullscreen === true
   const systemPrompt = options.systemPrompt ?? DEFAULT_SYSTEM_PROMPT
+  let activeMode: ExecutionMode = options.mode ?? "auto"
 
   const renderer = await createCliRenderer({
     screenMode: fullscreen ? "alternate-screen" : "split-footer",
@@ -247,8 +259,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const updateStatusBar = (endpoint?: ChatEndpoint, extra?: string): void => {
     const active = endpoint ?? session?.getEndpoint()
+    const modeLabel = session?.getMode() ?? activeMode
     if (!active) {
-      statusText.content = `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}${extra ? ` · ${extra}` : ""}`
+      statusText.content = `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION} · mode:${modeLabel}${extra ? ` · ${extra}` : ""}`
       renderer.requestRender()
       return
     }
@@ -257,40 +270,52 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       stats && (stats.totalInputTokens > 0 || stats.totalOutputTokens > 0)
         ? ` · ${stats.totalInputTokens + stats.totalOutputTokens} tok`
         : ""
-    statusText.content = `${PSIONIC_CODE_NAME} · ${active.model} (${active.provider})${tokenPart}${extra ? ` · ${extra}` : ""}`
+    const authLabel = session?.getCloudAuth() ? " · cloud:signed-in" : ""
+    statusText.content = `${PSIONIC_CODE_NAME} · ${active.model} (${active.provider} · ${modeLabel}${authLabel})${tokenPart}${extra ? ` · ${extra}` : ""}`
     renderer.requestRender()
   }
 
   const appendNotice = (text: string, color: string = theme.text.secondary): void => {
+    const lines = text.split("\n")
     if (fullscreen && scrollBox) {
       const box = new BoxRenderable(renderer, {
         width: "100%",
+        flexDirection: "column",
         paddingLeft: 1
       })
-      box.add(
-        new TextRenderable(renderer, {
-          content: text,
-          fg: color,
-          width: "100%"
-        })
-      )
+      for (const line of lines) {
+        box.add(
+          new TextRenderable(renderer, {
+            content: line.length > 0 ? line : " ",
+            fg: color,
+            width: "100%",
+            height: 1
+          })
+        )
+      }
       scrollBox.add(box)
       renderer.requestRender()
       return
     }
 
     writeScrollbackBlock(renderer, ({ renderContext, width }) => {
+      const innerWidth = Math.max(10, width - 2)
       const box = new BoxRenderable(renderContext, {
         width,
+        height: lines.length,
+        flexDirection: "column",
         paddingLeft: 1
       })
-      box.add(
-        new TextRenderable(renderContext, {
-          content: text,
-          fg: color,
-          width: Math.max(10, width - 2)
-        })
-      )
+      for (const line of lines) {
+        box.add(
+          new TextRenderable(renderContext, {
+            content: line.length > 0 ? line : " ",
+            fg: color,
+            width: innerWidth,
+            height: 1
+          })
+        )
+      }
       return box
     })
   }
@@ -367,6 +392,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (closing) return
     closing = true
     activeAbort?.abort()
+    stopManagedPsionicServers()
     await shutdownRenderer(renderer)
     resolveExit()
   }
@@ -379,38 +405,220 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   input.focus()
   renderer.requestRender()
 
-  const endpointPromise = Effect.runPromise(
-    resolveChatEndpoint({
-      baseUrl: options.baseUrl,
-      model: options.model,
-      apiKey: options.apiKey
-    }).pipe(
-      Effect.match({
-        onSuccess: (endpoint) => ({ ok: true as const, endpoint }),
-        onFailure: (error) => ({ ok: false as const, error })
-      })
+  const refreshSelection = async (nextMode: ExecutionMode): Promise<void> => {
+    activeMode = nextMode
+    const resolved = await Effect.runPromise(
+      resolveChatSelection({
+        mode: nextMode,
+        baseUrl: options.baseUrl,
+        model: options.model,
+        apiKey: options.apiKey,
+        onProgress: (msg) => {
+          if (closing) return
+          streamPreviewText.content = msg
+          streamPreviewText.fg = theme.feedback.info
+          renderer.requestRender()
+        }
+      }).pipe(
+        Effect.match({
+          onSuccess: (selection) => ({ ok: true as const, selection }),
+          onFailure: (error) => ({ ok: false as const, error })
+        })
+      )
     )
-  ).then((resolved) => {
-    if (closing) return resolved
+    if (closing) return
     if (resolved.ok) {
-      session = new ChatSession(resolved.endpoint, systemPrompt)
-      updateStatusBar(resolved.endpoint)
-      streamPreviewText.content = `Connected to ${resolved.endpoint.baseUrl} · ${resolved.endpoint.model}`
+      const { endpoint, catalog, cloudAuth } = resolved.selection
+      if (session) {
+        session.updateSelection({ endpoint, catalog, mode: nextMode, cloudAuth })
+      } else {
+        session = new ChatSession(endpoint, systemPrompt, catalog, nextMode, cloudAuth)
+      }
+      updateStatusBar(endpoint)
+      const cloudCount = catalog.filter((m) => m.status === "cloud").length
+      const localCount = catalog.length - cloudCount
+      const summary = `${cloudCount} cloud · ${localCount} local (/model${cloudAuth ? "" : ", /login"})`
+      streamPreviewText.content = `Connected: ${endpoint.model} · ${summary}`
       streamPreviewText.fg = theme.feedback.success
       appendNotice(
-        `Connected: ${resolved.endpoint.model} via ${resolved.endpoint.provider} (${resolved.endpoint.baseUrl})`,
+        `Connected: ${endpoint.model} via ${endpoint.provider} (${endpoint.baseUrl}) · ${summary}`,
         theme.text.muted
       )
     } else {
       updateStatusBar(undefined, "no endpoint")
-      streamPreviewText.content =
-        "No inference endpoint detected — pass --base-url or set an API key"
+      streamPreviewText.content = "Run /login for OpenAgents Cloud or /mode local for local Psionic"
       streamPreviewText.fg = theme.feedback.error
       appendNotice(resolved.error.message, theme.feedback.error)
     }
     renderer.requestRender()
-    return resolved
-  })
+  }
+
+  const endpointPromise = refreshSelection(activeMode)
+
+  const handleAuthAndModeAction = async (
+    action: ReturnType<ChatSession["handleInput"]>
+  ): Promise<boolean> => {
+    if (action.kind === "login-browser") {
+      isStreaming = true
+      streamPreviewText.content = "Starting OpenAgents browser login…"
+      streamPreviewText.fg = theme.feedback.info
+      renderer.requestRender()
+      try {
+        const auth = await Effect.runPromise(
+          loginWithBrowserOAuth({
+            provider: action.provider,
+            onUrlReady: (url, opened) => {
+              appendNotice(
+                opened
+                  ? `Opened OpenAgents login in your browser.\nURL: ${url}\nWaiting for browser approval…`
+                  : `Open this URL in your browser to log in:\n${url}\nWaiting for browser approval…`,
+                theme.feedback.info
+              )
+              streamPreviewText.content = "Waiting for browser approval…"
+              renderer.requestRender()
+            }
+          })
+        )
+        appendNotice(
+          `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
+          theme.feedback.success
+        )
+        await refreshSelection(activeMode === "local" ? "auto" : activeMode)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        appendNotice(`Login failed: ${message}`, theme.feedback.error)
+        streamPreviewText.content = `Login failed: ${compactPreview(message, 68)}`
+        streamPreviewText.fg = theme.feedback.error
+      } finally {
+        isStreaming = false
+        input.focus()
+        renderer.requestRender()
+      }
+      return true
+    }
+
+    if (action.kind === "login-email-start") {
+      isStreaming = true
+      streamPreviewText.content = `Sending 6-digit login code to ${action.email}…`
+      streamPreviewText.fg = theme.feedback.info
+      renderer.requestRender()
+      try {
+        await Effect.runPromise(startMagicEmailLogin(action.email))
+        appendNotice(
+          `Sent 6-digit login code to ${action.email}.\nFinish with: /login code ${action.email} <6-digits>`,
+          theme.feedback.success
+        )
+        streamPreviewText.content = `Check ${action.email}, then run /login code ${action.email} <6-digits>`
+        streamPreviewText.fg = theme.feedback.success
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        appendNotice(`Email login failed: ${message}`, theme.feedback.error)
+      } finally {
+        isStreaming = false
+        input.focus()
+        renderer.requestRender()
+      }
+      return true
+    }
+
+    if (action.kind === "login-email-verify") {
+      isStreaming = true
+      streamPreviewText.content = "Verifying 6-digit login code…"
+      streamPreviewText.fg = theme.feedback.info
+      renderer.requestRender()
+      try {
+        const auth = await Effect.runPromise(verifyMagicEmailLogin(action.email, action.code))
+        appendNotice(
+          `Logged in to ${auth.origin} as ${auth.email || auth.label}. Refreshing cloud models…`,
+          theme.feedback.success
+        )
+        await refreshSelection(activeMode === "local" ? "auto" : activeMode)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        appendNotice(`Code verification failed: ${message}`, theme.feedback.error)
+      } finally {
+        isStreaming = false
+        input.focus()
+        renderer.requestRender()
+      }
+      return true
+    }
+
+    if (action.kind === "login-api-key") {
+      isStreaming = true
+      streamPreviewText.content = "Validating OpenAgents API key…"
+      streamPreviewText.fg = theme.feedback.info
+      renderer.requestRender()
+      try {
+        const auth = await Effect.runPromise(loginWithApiKey(action.apiKey))
+        appendNotice(
+          `Saved API key for ${auth.origin} (${auth.email || auth.label}). Refreshing cloud models…`,
+          theme.feedback.success
+        )
+        await refreshSelection(activeMode === "local" ? "auto" : activeMode)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        appendNotice(`API key login failed: ${message}`, theme.feedback.error)
+      } finally {
+        isStreaming = false
+        input.focus()
+        renderer.requestRender()
+      }
+      return true
+    }
+
+    if (action.kind === "logout") {
+      isStreaming = true
+      try {
+        const removed = await logoutOpenAgents()
+        appendNotice(
+          removed ? "Logged out of OpenAgents Cloud." : "Not currently logged in.",
+          theme.feedback.info
+        )
+        await refreshSelection(activeMode === "cloud" ? "auto" : activeMode)
+      } finally {
+        isStreaming = false
+        input.focus()
+        renderer.requestRender()
+      }
+      return true
+    }
+
+    if (action.kind === "whoami") {
+      const whoami = await fetchOpenAgentsWhoami()
+      if (!whoami.loggedIn) {
+        appendNotice(
+          `Not logged in to ${whoami.origin}. Run /login (or /login email <you@domain.com>).`,
+          theme.text.secondary
+        )
+      } else {
+        const credits =
+          whoami.usdCredits !== undefined ? `\nCredits: $${whoami.usdCredits.toFixed(2)}` : ""
+        appendNotice(
+          `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${whoami.origin}\nMode:    ${activeMode}${credits}`,
+          theme.feedback.success
+        )
+      }
+      return true
+    }
+
+    if (action.kind === "switch-mode") {
+      isStreaming = true
+      streamPreviewText.content = `Switching to ${action.mode} mode…`
+      streamPreviewText.fg = theme.feedback.info
+      renderer.requestRender()
+      try {
+        await refreshSelection(action.mode)
+      } finally {
+        isStreaming = false
+        input.focus()
+        renderer.requestRender()
+      }
+      return true
+    }
+
+    return false
+  }
 
   const runPrompt = async (raw: string): Promise<void> => {
     const trimmed = raw.trim()
@@ -419,21 +627,39 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (!session) {
       await endpointPromise
     }
+
+    // Allow /login, /logout, /whoami, /mode, /help, /exit even before an endpoint connects (e.g. `psi --cloud` when logged out).
+    const activeSession =
+      session ??
+      new ChatSession(
+        {
+          provider: "unconnected",
+          protocol: "openai",
+          baseUrl: "https://openagents.com/api/v1",
+          model: "none"
+        },
+        systemPrompt,
+        [],
+        activeMode
+      )
+
+    const action = activeSession.handleInput(trimmed)
+    if (action.kind === "exit") {
+      await finishAndExit()
+      return
+    }
+    if (await handleAuthAndModeAction(action)) {
+      return
+    }
     if (!session) {
-      if (trimmed === "/exit" || trimmed === "/quit" || trimmed === "/q") {
-        await finishAndExit()
+      if (action.kind === "output") {
+        appendNotice(action.text, theme.text.secondary)
         return
       }
       appendNotice(
-        "No inference endpoint connected. Restart with --base-url <url> or set PSIONIC_BASE_URL / ANTHROPIC_API_KEY / OPENAI_API_KEY.",
+        "No inference endpoint connected yet. Run /login for OpenAgents Cloud or /mode local for local Psionic.",
         theme.feedback.error
       )
-      return
-    }
-
-    const action = session.handleInput(trimmed)
-    if (action.kind === "exit") {
-      await finishAndExit()
       return
     }
     if (action.kind === "clear") {
@@ -449,6 +675,46 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (action.kind === "output") {
       appendNotice(action.text, theme.text.secondary)
       updateStatusBar()
+      return
+    }
+    if (action.kind === "boot-local-psionic") {
+      isStreaming = true
+      streamPreviewText.content = `Booting ${action.spec.label}…`
+      streamPreviewText.fg = theme.feedback.info
+      renderer.requestRender()
+      try {
+        const baseUrl = await ensureLocalPsionicServer(action.spec, {
+          onProgress: (msg) => {
+            streamPreviewText.content = msg
+            renderer.requestRender()
+          }
+        })
+        session.setEndpoint({
+          provider: "psionic-local",
+          protocol: "openai",
+          baseUrl,
+          model: action.spec.id
+        })
+        appendNotice(
+          `Started & switched to ${action.spec.label} (${baseUrl}).`,
+          theme.feedback.success
+        )
+        streamPreviewText.content = `Ready · ${action.spec.label}`
+        streamPreviewText.fg = theme.feedback.success
+        updateStatusBar()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        appendNotice(`Failed to boot ${action.spec.label}: ${message}`, theme.feedback.error)
+        streamPreviewText.content = `Boot failed: ${compactPreview(message, 68)}`
+        streamPreviewText.fg = theme.feedback.error
+      } finally {
+        isStreaming = false
+        input.focus()
+        renderer.requestRender()
+      }
+      return
+    }
+    if (action.kind !== "prompt") {
       return
     }
 

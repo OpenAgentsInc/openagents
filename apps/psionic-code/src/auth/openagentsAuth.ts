@@ -1,0 +1,785 @@
+/**
+ * Layer 4/8 — OpenAgents Cloud authentication for Psionic Code.
+ *
+ * Supports three live production login flows against `https://openagents.com`:
+ * 1. Browser PKCE OAuth (`loginWithBrowserOAuth`) — WorkOS AuthKit (`provider=authkit`,
+ *    Google, or Apple) with RFC 8252 `127.0.0.1` loopback callback (`oa_loopback:<port>:<nonce>`)
+ *    -> `POST /api/auth/workos/exchange` -> `oa_at_*` + `oa_rt_*` tokens.
+ * 2. Headless Email Magic Code (`startMagicEmailLogin` + `verifyMagicEmailLogin`) —
+ *    `POST /api/auth/workos/magic/start` + `POST /api/auth/workos/magic/verify`.
+ * 3. Direct API key (`loginWithApiKey`) — `oa_live_*` / `oa_at_*` validated via `GET /api/auth/me`.
+ *
+ * Tokens are stored at `~/.openagents/psionic-code/auth.json` with `0600` permissions and
+ * auto-rotated via `POST /api/auth/refresh` when expiring within 90 seconds.
+ */
+import { execFile } from "node:child_process"
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto"
+import fs from "node:fs"
+import http from "node:http"
+import os from "node:os"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
+
+export const DEFAULT_OPENAGENTS_ORIGIN = "https://openagents.com" as const
+const WORKOS_ORIGIN = "https://api.workos.com" as const
+const DEFAULT_OAUTH_TIMEOUT_MS = 5 * 60 * 1000
+const REFRESH_LEAD_MS = 90 * 1000
+
+export const OpenAgentsAuthKind = Schema.Literals(["workos", "api-key"])
+export type OpenAgentsAuthKind = typeof OpenAgentsAuthKind.Type
+
+export const OpenAgentsStoredAuth = Schema.Struct({
+  origin: Schema.NonEmptyString,
+  accountId: Schema.String,
+  email: Schema.String,
+  label: Schema.String,
+  accessToken: Schema.NonEmptyString,
+  refreshToken: Schema.optionalKey(Schema.String),
+  expiresAtMs: Schema.optionalKey(Schema.Number),
+  authKind: OpenAgentsAuthKind
+})
+export type OpenAgentsStoredAuth = typeof OpenAgentsStoredAuth.Type
+
+declare const OpenAgentsAuthErrorBrand: unique symbol
+
+export class OpenAgentsAuthError extends Schema.TaggedError<
+  OpenAgentsAuthError,
+  { readonly [OpenAgentsAuthErrorBrand]: typeof OpenAgentsAuthErrorBrand }
+>()("OpenAgentsAuthError", {
+  message: Schema.String,
+  status: Schema.optionalKey(Schema.Number)
+}) {}
+
+const WorkosConfigResponse = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  client_id: Schema.optionalKey(Schema.String)
+})
+
+const AuthTokenResponse = Schema.Struct({
+  ok: Schema.optionalKey(Schema.Boolean),
+  access_token: Schema.optionalKey(Schema.String),
+  refresh_token: Schema.optionalKey(Schema.String),
+  account: Schema.optionalKey(Schema.String),
+  expires_in: Schema.optionalKey(Schema.Number),
+  usd_credits_micros: Schema.optionalKey(Schema.Number),
+  error: Schema.optionalKey(Schema.String),
+  detail: Schema.optionalKey(Schema.String),
+  message: Schema.optionalKey(Schema.String),
+  user: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.optionalKey(Schema.String),
+      email: Schema.optionalKey(Schema.String),
+      label: Schema.optionalKey(Schema.String)
+    })
+  )
+})
+
+const AuthMeResponse = Schema.Struct({
+  authenticated: Schema.optionalKey(Schema.Boolean),
+  account: Schema.optionalKey(Schema.String),
+  accountId: Schema.optionalKey(Schema.String),
+  email: Schema.optionalKey(Schema.String),
+  label: Schema.optionalKey(Schema.String),
+  usd_credits_micros: Schema.optionalKey(Schema.Number),
+  user: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.optionalKey(Schema.String),
+      email: Schema.optionalKey(Schema.String),
+      label: Schema.optionalKey(Schema.String)
+    })
+  )
+})
+
+const WorkosConfigJson = Schema.fromJsonString(WorkosConfigResponse)
+const AuthTokenJson = Schema.fromJsonString(AuthTokenResponse)
+const AuthMeJson = Schema.fromJsonString(AuthMeResponse)
+
+const OAUTH_DONE_HTML = `<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Psionic Code — Logged in</title></head>
+<body style="background:#000;color:#f4f4f6;font-family:-apple-system,BlinkMacSystemFont,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
+  <div style="text-align:center;max-width:420px;padding:32px;border:1px solid #2c2c34;border-radius:12px;background:#0b0b0d">
+    <h1 style="font-size:18px;margin:0 0 8px">Psionic Code logged in</h1>
+    <p style="color:#a1a1aa;font-size:14px;margin:0">You can close this tab and return to your terminal.</p>
+  </div>
+</body>
+</html>`
+
+function base64Url(buf: Buffer): string {
+  return buf.toString("base64").replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "")
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  const ab = Buffer.from(a, "utf8")
+  const bb = Buffer.from(b, "utf8")
+  return ab.length > 0 && ab.length === bb.length && timingSafeEqual(ab, bb)
+}
+
+export function resolveOpenAgentsOrigin(
+  env: Readonly<Record<string, string | undefined>> = process.env
+): string {
+  const raw = env["OPENAGENTS_API_ORIGIN"]?.trim().replace(/\/+$/, "")
+  if (
+    raw === "https://staging.openagents.com" ||
+    raw?.startsWith("http://127.0.0.1:") ||
+    raw?.startsWith("http://localhost:")
+  ) {
+    return raw
+  }
+  return DEFAULT_OPENAGENTS_ORIGIN
+}
+
+export function resolveAuthFilePath(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "psionic-code", "auth.json")
+}
+
+export function readStoredOpenAgentsAuth(
+  homeDir: string = os.homedir()
+): OpenAgentsStoredAuth | undefined {
+  const filePath = resolveAuthFilePath(homeDir)
+  try {
+    const raw = fs.readFileSync(filePath, "utf8")
+    const decoded = Schema.decodeUnknownOption(OpenAgentsStoredAuth)(JSON.parse(raw))
+    if (Option.isSome(decoded)) return decoded.value
+  } catch {
+    // Fall through to check shared `openagents login --workos` token file
+  }
+
+  const cliTokenPath = path.join(homeDir, ".openagents", "cli", "tokens", "default")
+  try {
+    const raw = fs.readFileSync(cliTokenPath, "utf8")
+    const decoded = Schema.decodeUnknownOption(AuthTokenResponse)(JSON.parse(raw))
+    if (Option.isSome(decoded) && decoded.value.access_token) {
+      const accessToken = decoded.value.access_token.trim()
+      if (accessToken.length > 0) {
+        const base: OpenAgentsStoredAuth = {
+          origin: DEFAULT_OPENAGENTS_ORIGIN,
+          accountId: decoded.value.account ?? "",
+          email: "",
+          label: decoded.value.account ?? "OpenAgents CLI",
+          accessToken,
+          authKind: "workos"
+        }
+        if (decoded.value.refresh_token) {
+          return { ...base, refreshToken: decoded.value.refresh_token }
+        }
+        return base
+      }
+    }
+  } catch {
+    return undefined
+  }
+
+  return undefined
+}
+
+export function saveStoredOpenAgentsAuth(
+  auth: OpenAgentsStoredAuth,
+  homeDir: string = os.homedir()
+): void {
+  const filePath = resolveAuthFilePath(homeDir)
+  const dir = path.dirname(filePath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.tmp.${process.pid}.${Date.now()}`
+  fs.writeFileSync(tmpPath, `${JSON.stringify(auth, null, 2)}\n`, { mode: 0o600 })
+  fs.chmodSync(tmpPath, 0o600)
+  fs.renameSync(tmpPath, filePath)
+}
+
+export function clearStoredOpenAgentsAuth(homeDir: string = os.homedir()): void {
+  const filePath = resolveAuthFilePath(homeDir)
+  try {
+    fs.rmSync(filePath, { force: true })
+  } catch {
+    // ignore missing file
+  }
+}
+
+export function openUrlInBrowser(
+  url: string,
+  env: Readonly<Record<string, string | undefined>> = process.env
+): boolean {
+  if (env["SSH_CONNECTION"] || env["SSH_TTY"]) return false
+  try {
+    if (process.platform === "darwin") {
+      execFile("open", [url], () => {})
+      return true
+    }
+    if (process.platform === "linux") {
+      execFile("xdg-open", [url], () => {})
+      return true
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+export function normalizeOAuthProvider(input?: string): string {
+  const lower = (input ?? "authkit").trim().toLowerCase()
+  if (lower === "google" || lower === "googleoauth") return "GoogleOAuth"
+  if (lower === "apple" || lower === "appleoauth") return "AppleOAuth"
+  return "authkit"
+}
+
+function extractApiError(text: string, fallback: string): string {
+  const decoded = Schema.decodeOption(AuthTokenJson)(text)
+  if (Option.isSome(decoded)) {
+    const candidate = decoded.value.error ?? decoded.value.detail ?? decoded.value.message
+    if (candidate && candidate.trim().length > 0) return candidate.trim()
+  }
+  return fallback
+}
+
+async function fetchText(
+  url: string,
+  init: RequestInit,
+  fetchImpl: typeof fetch,
+  timeoutMs = 15_000
+): Promise<{ readonly status: number; readonly text: string }> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    const res = await fetchImpl(url, { ...init, signal: controller.signal })
+    const text = await res.text().catch(() => "")
+    return { status: res.status, text }
+  } catch {
+    return { status: 0, text: "" }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function decodeAuthTokenPayload(
+  text: string,
+  origin: string,
+  fallbackEmail: string
+): OpenAgentsStoredAuth | undefined {
+  const decoded = Schema.decodeOption(AuthTokenJson)(text)
+  if (Option.isNone(decoded)) return undefined
+  const payload = decoded.value
+  const accessToken = payload.access_token?.trim()
+  if (!accessToken) return undefined
+  const email = payload.user?.email?.trim() || fallbackEmail
+  const label = payload.user?.label?.trim() || email || payload.account?.trim() || "OpenAgents User"
+  const expiresIn = payload.expires_in ?? 3600
+  const base: OpenAgentsStoredAuth = {
+    origin,
+    accountId: payload.account?.trim() ?? "",
+    email,
+    label,
+    accessToken,
+    expiresAtMs: Date.now() + expiresIn * 1000,
+    authKind: "workos"
+  }
+  if (payload.refresh_token && payload.refresh_token.trim().length > 0) {
+    return { ...base, refreshToken: payload.refresh_token.trim() }
+  }
+  return base
+}
+
+/**
+ * Load a valid OpenAgents auth session (env override or stored `~/.openagents/psionic-code/auth.json`),
+ * automatically rotating expiring WorkOS `oa_at_*` tokens via `POST /api/auth/refresh`.
+ */
+export async function loadValidOpenAgentsAuth(
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Promise<OpenAgentsStoredAuth | undefined> {
+  const env = options.env ?? process.env
+  const homeDir = options.homeDir ?? os.homedir()
+  const fetchImpl = options.fetchImpl ?? fetch
+  const origin = resolveOpenAgentsOrigin(env)
+
+  const envToken = env["OPENAGENTS_TOKEN"]?.trim() || env["OPENAGENTS_API_KEY"]?.trim()
+  if (envToken) {
+    return {
+      origin,
+      accountId: "env",
+      email: "",
+      label: "Environment Token",
+      accessToken: envToken,
+      authKind: "api-key"
+    }
+  }
+
+  const stored = readStoredOpenAgentsAuth(homeDir)
+  if (!stored) return undefined
+
+  if (
+    stored.authKind === "workos" &&
+    stored.refreshToken &&
+    stored.expiresAtMs !== undefined &&
+    stored.expiresAtMs <= Date.now() + REFRESH_LEAD_MS
+  ) {
+    const res = await fetchText(
+      `${stored.origin}/api/auth/refresh`,
+      {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json"
+        },
+        body: JSON.stringify({ refresh_token: stored.refreshToken })
+      },
+      fetchImpl
+    )
+    if (res.status >= 400 && res.status < 500) {
+      clearStoredOpenAgentsAuth(homeDir)
+      return undefined
+    }
+    if (res.status >= 200 && res.status < 300) {
+      const refreshed = decodeAuthTokenPayload(res.text, stored.origin, stored.email)
+      if (refreshed) {
+        const merged: OpenAgentsStoredAuth = {
+          ...refreshed,
+          accountId: refreshed.accountId || stored.accountId,
+          email: refreshed.email || stored.email,
+          label: refreshed.label || stored.label,
+          refreshToken: refreshed.refreshToken ?? stored.refreshToken
+        }
+        saveStoredOpenAgentsAuth(merged, homeDir)
+        return merged
+      }
+    }
+  }
+
+  return stored
+}
+
+export interface OpenAgentsWhoamiResult {
+  readonly loggedIn: boolean
+  readonly origin: string
+  readonly accountId?: string | undefined
+  readonly email?: string | undefined
+  readonly label?: string | undefined
+  readonly authKind?: OpenAgentsAuthKind | undefined
+  readonly usdCredits?: number | undefined
+}
+
+/**
+ * Inspect current OpenAgents Cloud login state and USD credit balance via `GET /api/auth/me`.
+ */
+export async function fetchOpenAgentsWhoami(
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Promise<OpenAgentsWhoamiResult> {
+  const env = options.env ?? process.env
+  const fetchImpl = options.fetchImpl ?? fetch
+  const origin = resolveOpenAgentsOrigin(env)
+  const auth = await loadValidOpenAgentsAuth(options)
+  if (!auth) {
+    return { loggedIn: false, origin }
+  }
+
+  const res = await fetchText(
+    `${auth.origin}/api/auth/me`,
+    {
+      method: "GET",
+      headers: {
+        accept: "application/json",
+        authorization: `Bearer ${auth.accessToken}`
+      }
+    },
+    fetchImpl,
+    8000
+  )
+
+  if (res.status >= 200 && res.status < 300) {
+    const decoded = Schema.decodeOption(AuthMeJson)(res.text)
+    if (Option.isSome(decoded)) {
+      const me = decoded.value
+      const email = me.user?.email ?? me.email ?? auth.email
+      const label = me.user?.label ?? me.label ?? auth.label
+      const accountId = me.account ?? me.accountId ?? auth.accountId
+      const usdCredits =
+        me.usd_credits_micros !== undefined ? me.usd_credits_micros / 1_000_000 : undefined
+      return {
+        loggedIn: me.authenticated !== false,
+        origin: auth.origin,
+        accountId,
+        email,
+        label,
+        authKind: auth.authKind,
+        usdCredits
+      }
+    }
+  }
+
+  return {
+    loggedIn: true,
+    origin: auth.origin,
+    accountId: auth.accountId,
+    email: auth.email,
+    label: auth.label,
+    authKind: auth.authKind
+  }
+}
+
+export interface BrowserLoginOptions {
+  readonly provider?: string | undefined
+  readonly emailHint?: string | undefined
+  readonly openBrowser?: boolean | undefined
+  readonly timeoutMs?: number | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly homeDir?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly onUrlReady?: ((url: string, openedBrowser: boolean) => void) | undefined
+}
+
+/**
+ * Interactive WorkOS PKCE browser login with `127.0.0.1` loopback callback.
+ * Opens AuthKit in the browser (and always reports the URL so SSH / copy-paste works too).
+ */
+export const loginWithBrowserOAuth = (
+  options: BrowserLoginOptions = {}
+): Effect.Effect<OpenAgentsStoredAuth, OpenAgentsAuthError> =>
+  Effect.tryPromise({
+    try: async (): Promise<OpenAgentsStoredAuth> => {
+      const env = options.env ?? process.env
+      const homeDir = options.homeDir ?? os.homedir()
+      const fetchImpl = options.fetchImpl ?? fetch
+      const origin = resolveOpenAgentsOrigin(env)
+      const provider = normalizeOAuthProvider(options.provider)
+
+      const cfgRes = await fetchText(
+        `${origin}/api/auth/workos/config`,
+        { method: "GET", headers: { accept: "application/json" } },
+        fetchImpl
+      )
+      const cfg = Schema.decodeOption(WorkosConfigJson)(cfgRes.text)
+      if (
+        cfgRes.status < 200 ||
+        cfgRes.status >= 300 ||
+        Option.isNone(cfg) ||
+        cfg.value.enabled !== true ||
+        !cfg.value.client_id
+      ) {
+        throw new OpenAgentsAuthError({
+          status: cfgRes.status,
+          message: `OpenAgents WorkOS login is unavailable at ${origin}.`
+        })
+      }
+
+      const clientId = cfg.value.client_id
+      const verifier = base64Url(randomBytes(32))
+      const challenge = base64Url(createHash("sha256").update(verifier).digest())
+      const nonce = base64Url(randomBytes(24))
+
+      let port = 0
+      let resolveCallback!: (url: URL | null) => void
+      const callbackPromise = new Promise<URL | null>((resolve) => {
+        resolveCallback = resolve
+      })
+
+      const server = http.createServer((req, res) => {
+        const reqUrl = new URL(req.url ?? "/", `http://127.0.0.1:${port}`)
+        if (reqUrl.pathname === "/favicon.ico") {
+          res.writeHead(204, { "cache-control": "no-store" })
+          res.end()
+          return
+        }
+        const isCallbackPath =
+          reqUrl.pathname === "/auth/callback" || reqUrl.pathname === "/callback"
+        const hasCodeOrError =
+          Boolean(reqUrl.searchParams.get("code")?.trim()) ||
+          Boolean(reqUrl.searchParams.get("error")?.trim())
+        if (!isCallbackPath || !hasCodeOrError) {
+          res.writeHead(400, { "content-type": "text/plain; charset=utf-8" })
+          res.end("Ignored non-callback request.")
+          return
+        }
+        res.writeHead(200, {
+          "content-type": "text/html; charset=utf-8",
+          "cache-control": "no-store"
+        })
+        res.end(OAUTH_DONE_HTML)
+        resolveCallback(reqUrl)
+      })
+
+      await new Promise<void>((resolve, reject) => {
+        server.once("error", reject)
+        server.listen(0, "127.0.0.1", () => {
+          server.removeListener("error", reject)
+          resolve()
+        })
+      })
+      const addr = server.address()
+      if (!addr || typeof addr === "string") {
+        server.close()
+        throw new OpenAgentsAuthError({ message: "Could not determine local OAuth callback port." })
+      }
+      port = addr.port
+
+      const state = `oa_loopback:${port}:${nonce}`
+      const redirectUri = `${origin}/api/auth/workos/callback`
+      const authorizeUrl = new URL(`${WORKOS_ORIGIN}/user_management/authorize`)
+      authorizeUrl.searchParams.set("client_id", clientId)
+      authorizeUrl.searchParams.set("redirect_uri", redirectUri)
+      authorizeUrl.searchParams.set("response_type", "code")
+      authorizeUrl.searchParams.set("code_challenge", challenge)
+      authorizeUrl.searchParams.set("code_challenge_method", "S256")
+      authorizeUrl.searchParams.set("state", state)
+      authorizeUrl.searchParams.set("provider", provider)
+      const hint = options.emailHint?.trim()
+      if (hint) authorizeUrl.searchParams.set("login_hint", hint)
+
+      const urlString = authorizeUrl.toString()
+      const opened = options.openBrowser !== false ? openUrlInBrowser(urlString, env) : false
+      options.onUrlReady?.(urlString, opened)
+
+      const timeoutMs = options.timeoutMs ?? DEFAULT_OAUTH_TIMEOUT_MS
+      const timeoutHandle = setTimeout(() => resolveCallback(null), timeoutMs)
+
+      let callbackUrl: URL | null
+      try {
+        callbackUrl = await callbackPromise
+      } finally {
+        clearTimeout(timeoutHandle)
+        server.close()
+      }
+
+      if (!callbackUrl) {
+        throw new OpenAgentsAuthError({
+          message: "Login timed out or was cancelled before browser approval."
+        })
+      }
+
+      const errParam = callbackUrl.searchParams.get("error")
+      if (errParam) {
+        throw new OpenAgentsAuthError({
+          message: callbackUrl.searchParams.get("error_description") ?? `Login denied: ${errParam}`
+        })
+      }
+
+      const gotState = callbackUrl.searchParams.get("state") ?? ""
+      if (!constantTimeEqual(gotState, state)) {
+        throw new OpenAgentsAuthError({
+          message: "Login state mismatch — please try again."
+        })
+      }
+
+      const code = callbackUrl.searchParams.get("code")?.trim() ?? ""
+      if (code.length === 0) {
+        throw new OpenAgentsAuthError({
+          message: "Callback did not include an authorization code."
+        })
+      }
+
+      const exRes = await fetchText(
+        `${origin}/api/auth/workos/exchange`,
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            accept: "application/json"
+          },
+          body: JSON.stringify({
+            client: "app",
+            code,
+            code_verifier: verifier,
+            redirect_uri: redirectUri
+          })
+        },
+        fetchImpl
+      )
+
+      const session =
+        exRes.status >= 200 && exRes.status < 300
+          ? decodeAuthTokenPayload(exRes.text, origin, hint ?? "")
+          : undefined
+
+      if (!session) {
+        throw new OpenAgentsAuthError({
+          status: exRes.status,
+          message: extractApiError(exRes.text, `Login exchange failed (HTTP ${exRes.status}).`)
+        })
+      }
+
+      saveStoredOpenAgentsAuth(session, homeDir)
+      return session
+    },
+    catch: (error) =>
+      error instanceof OpenAgentsAuthError
+        ? error
+        : new OpenAgentsAuthError({
+            message: error instanceof Error ? error.message : String(error)
+          })
+  })
+
+/**
+ * Step 1 of headless email login: sends a 6-digit WorkOS Magic Auth code to `email`.
+ */
+export const startMagicEmailLogin = (
+  email: string,
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<void, OpenAgentsAuthError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const origin = resolveOpenAgentsOrigin(options.env)
+      const fetchImpl = options.fetchImpl ?? fetch
+      const res = await fetchText(
+        `${origin}/api/auth/workos/magic/start`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ email: email.trim() })
+        },
+        fetchImpl
+      )
+      if (res.status < 200 || res.status >= 300) {
+        throw new OpenAgentsAuthError({
+          status: res.status,
+          message: extractApiError(res.text, `Could not send login code (HTTP ${res.status}).`)
+        })
+      }
+    },
+    catch: (error) =>
+      error instanceof OpenAgentsAuthError
+        ? error
+        : new OpenAgentsAuthError({
+            message: error instanceof Error ? error.message : String(error)
+          })
+  })
+
+/**
+ * Step 2 of headless email login: verifies the 6-digit code and persists `oa_at_*` + `oa_rt_*`.
+ */
+export const verifyMagicEmailLogin = (
+  email: string,
+  code: string,
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<OpenAgentsStoredAuth, OpenAgentsAuthError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const origin = resolveOpenAgentsOrigin(options.env)
+      const homeDir = options.homeDir ?? os.homedir()
+      const fetchImpl = options.fetchImpl ?? fetch
+      const res = await fetchText(
+        `${origin}/api/auth/workos/magic/verify`,
+        {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ email: email.trim(), code: code.trim() })
+        },
+        fetchImpl
+      )
+      const session =
+        res.status >= 200 && res.status < 300
+          ? decodeAuthTokenPayload(res.text, origin, email.trim())
+          : undefined
+      if (!session) {
+        throw new OpenAgentsAuthError({
+          status: res.status,
+          message: extractApiError(res.text, `Invalid or expired login code (HTTP ${res.status}).`)
+        })
+      }
+      saveStoredOpenAgentsAuth(session, homeDir)
+      return session
+    },
+    catch: (error) =>
+      error instanceof OpenAgentsAuthError
+        ? error
+        : new OpenAgentsAuthError({
+            message: error instanceof Error ? error.message : String(error)
+          })
+  })
+
+/**
+ * Save and verify an explicit OpenAgents API key (`oa_live_*` or `oa_at_*`).
+ */
+export const loginWithApiKey = (
+  apiKey: string,
+  options: {
+    readonly env?: Readonly<Record<string, string | undefined>> | undefined
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Effect.Effect<OpenAgentsStoredAuth, OpenAgentsAuthError> =>
+  Effect.tryPromise({
+    try: async () => {
+      const trimmed = apiKey.trim()
+      if (trimmed.length === 0) {
+        throw new OpenAgentsAuthError({ message: "API key cannot be empty." })
+      }
+      const origin = resolveOpenAgentsOrigin(options.env)
+      const homeDir = options.homeDir ?? os.homedir()
+      const fetchImpl = options.fetchImpl ?? fetch
+      const res = await fetchText(
+        `${origin}/api/auth/me`,
+        {
+          method: "GET",
+          headers: { accept: "application/json", authorization: `Bearer ${trimmed}` }
+        },
+        fetchImpl
+      )
+      if (res.status === 401 || res.status === 403) {
+        throw new OpenAgentsAuthError({
+          status: res.status,
+          message: "OpenAgents rejected that API key (HTTP 401)."
+        })
+      }
+      const decoded = Schema.decodeOption(AuthMeJson)(res.text)
+      const me = Option.isSome(decoded) ? decoded.value : undefined
+      const auth: OpenAgentsStoredAuth = {
+        origin,
+        accountId: me?.account ?? me?.accountId ?? "api-key",
+        email: me?.user?.email ?? me?.email ?? "",
+        label: me?.user?.label ?? me?.label ?? "OpenAgents API Key",
+        accessToken: trimmed,
+        authKind: "api-key"
+      }
+      saveStoredOpenAgentsAuth(auth, homeDir)
+      return auth
+    },
+    catch: (error) =>
+      error instanceof OpenAgentsAuthError
+        ? error
+        : new OpenAgentsAuthError({
+            message: error instanceof Error ? error.message : String(error)
+          })
+  })
+
+/**
+ * Best-effort revoke current OpenAgents session and remove `~/.openagents/psionic-code/auth.json`.
+ */
+export async function logoutOpenAgents(
+  options: {
+    readonly homeDir?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+  } = {}
+): Promise<boolean> {
+  const homeDir = options.homeDir ?? os.homedir()
+  const fetchImpl = options.fetchImpl ?? fetch
+  const stored = readStoredOpenAgentsAuth(homeDir)
+  if (!stored) return false
+
+  await fetchText(
+    `${stored.origin}/api/auth/revoke`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json", accept: "application/json" },
+      body: JSON.stringify({ token: stored.refreshToken ?? stored.accessToken })
+    },
+    fetchImpl,
+    5000
+  ).catch(() => {})
+
+  clearStoredOpenAgentsAuth(homeDir)
+  return true
+}

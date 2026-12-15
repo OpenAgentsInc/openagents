@@ -1,16 +1,23 @@
 /**
- * Layer 2 — In-memory chat session state and slash-command controller.
+ * Layer 2 — In-memory chat session state and Cloud + Local slash-command controller.
  */
 import * as Effect from "effect/Effect"
+import * as Match from "effect/Match"
 import * as Stream from "effect/Stream"
+import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
 import { parseSlashCommand } from "../contracts/command.ts"
+import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
   ChatTurnEvent,
   DEFAULT_SYSTEM_PROMPT,
+  matchCatalogModel,
+  optionToEndpoint,
+  type AvailableModelOption,
   type ChatEndpoint,
   type ChatMessage,
   type ChatProviderError,
   type ChatUsage,
+  type ExecutionMode,
   streamChatTurn
 } from "./provider.ts"
 
@@ -23,24 +30,76 @@ export interface ChatSessionStats {
 export type SlashActionResult =
   | { readonly kind: "output"; readonly text: string }
   | { readonly kind: "clear"; readonly text: string }
+  | {
+      readonly kind: "boot-local-psionic"
+      readonly option: AvailableModelOption
+      readonly spec: InstalledLocalPsionicModel
+    }
+  | { readonly kind: "login-browser"; readonly provider?: string | undefined }
+  | { readonly kind: "login-email-start"; readonly email: string }
+  | { readonly kind: "login-email-verify"; readonly email: string; readonly code: string }
+  | { readonly kind: "login-api-key"; readonly apiKey: string }
+  | { readonly kind: "logout" }
+  | { readonly kind: "whoami" }
+  | { readonly kind: "switch-mode"; readonly mode: ExecutionMode }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
 export class ChatSession {
   private endpoint: ChatEndpoint
   private readonly systemPrompt: string
+  private catalog: ReadonlyArray<AvailableModelOption>
+  private mode: ExecutionMode
+  private cloudAuth: OpenAgentsStoredAuth | undefined
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
   private totalOutputTokens = 0
 
-  constructor(endpoint: ChatEndpoint, systemPrompt: string = DEFAULT_SYSTEM_PROMPT) {
+  constructor(
+    endpoint: ChatEndpoint,
+    systemPrompt: string = DEFAULT_SYSTEM_PROMPT,
+    catalog: ReadonlyArray<AvailableModelOption> = [],
+    mode: ExecutionMode = "auto",
+    cloudAuth?: OpenAgentsStoredAuth
+  ) {
     this.endpoint = endpoint
     this.systemPrompt = systemPrompt
+    this.catalog = catalog
+    this.mode = mode
+    this.cloudAuth = cloudAuth
   }
 
   getEndpoint(): ChatEndpoint {
     return this.endpoint
+  }
+
+  getMode(): ExecutionMode {
+    return this.mode
+  }
+
+  getCloudAuth(): OpenAgentsStoredAuth | undefined {
+    return this.cloudAuth
+  }
+
+  getCatalog(): ReadonlyArray<AvailableModelOption> {
+    return this.catalog
+  }
+
+  updateSelection(input: {
+    readonly endpoint: ChatEndpoint
+    readonly catalog: ReadonlyArray<AvailableModelOption>
+    readonly mode: ExecutionMode
+    readonly cloudAuth?: OpenAgentsStoredAuth | undefined
+  }): void {
+    this.endpoint = input.endpoint
+    this.catalog = input.catalog
+    this.mode = input.mode
+    this.cloudAuth = input.cloudAuth
+  }
+
+  setEndpoint(endpoint: ChatEndpoint): void {
+    this.endpoint = endpoint
   }
 
   setModel(model: string): void {
@@ -65,6 +124,69 @@ export class ChatSession {
     this.history = []
   }
 
+  private formatModelRow(opt: AvailableModelOption, index: number): string {
+    const isCurrent = opt.id === this.endpoint.model && opt.baseUrl === this.endpoint.baseUrl
+    const marker = isCurrent ? "*" : " "
+    const tag = Match.value(opt.status).pipe(
+      Match.when("local-installed", () => "[local · auto-boot]"),
+      Match.when("live", () => `[${opt.provider} · live]`),
+      Match.when("cloud", () => `[${opt.provider}]`),
+      Match.exhaustive
+    )
+    const labelPart = opt.label !== opt.id ? ` — ${opt.label}` : ""
+    return `${marker} ${String(index + 1).padStart(2, " ")}. ${opt.id}${labelPart} ${tag}`
+  }
+
+  private formatModelList(): string {
+    const lines: Array<string> = [
+      `Active: ${this.endpoint.model} (${this.endpoint.provider} · mode: ${this.mode})`
+    ]
+
+    const cloudIndices: Array<number> = []
+    const localIndices: Array<number> = []
+    for (let i = 0; i < this.catalog.length; i += 1) {
+      const opt = this.catalog[i]
+      if (!opt) continue
+      if (opt.status === "cloud") {
+        cloudIndices.push(i)
+      } else {
+        localIndices.push(i)
+      }
+    }
+
+    if (this.mode !== "local") {
+      lines.push("")
+      lines.push("Cloud models:")
+      if (cloudIndices.length > 0) {
+        for (const i of cloudIndices) {
+          const opt = this.catalog[i]
+          if (opt) lines.push(this.formatModelRow(opt, i))
+        }
+      } else {
+        lines.push(
+          "  (not logged in — run /login or 'psi login' to unlock OpenAgents Cloud models)"
+        )
+      }
+    }
+
+    if (this.mode !== "cloud") {
+      lines.push("")
+      lines.push("Local models:")
+      if (localIndices.length > 0) {
+        for (const i of localIndices) {
+          const opt = this.catalog[i]
+          if (opt) lines.push(this.formatModelRow(opt, i))
+        }
+      } else {
+        lines.push("  (no local Psionic or OpenAI-compatible chat models detected)")
+      }
+    }
+
+    lines.push("")
+    lines.push("Switch with: /model <number|id|name>   ·   Mode: /mode <auto|cloud|local>")
+    return lines.join("\n")
+  }
+
   handleInput(raw: string): SlashActionResult {
     const parsed = parseSlashCommand(raw)
     if (!parsed) {
@@ -81,30 +203,104 @@ export class ChatSession {
         this.clear()
         return { kind: "clear", text: "Cleared conversation history." }
 
-      case "model": {
-        if (parsed.args.length === 0) {
+      case "login": {
+        const parts = parsed.args.split(/\s+/).filter((p) => p.length > 0)
+        const sub = parts[0]?.toLowerCase()
+        if (!sub) {
+          return { kind: "login-browser" }
+        }
+        if (sub === "google" || sub === "apple" || sub === "authkit") {
+          return { kind: "login-browser", provider: sub }
+        }
+        if (sub === "email" && parts[1]) {
+          return { kind: "login-email-start", email: parts[1] }
+        }
+        if (sub === "code" && parts[1] && parts[2]) {
+          return { kind: "login-email-verify", email: parts[1], code: parts[2] }
+        }
+        if ((sub === "key" || sub === "token") && parts[1]) {
+          return { kind: "login-api-key", apiKey: parts[1] }
+        }
+        return {
+          kind: "output",
+          text: [
+            "Login usage:",
+            "  /login                          Open browser to log in to OpenAgents",
+            "  /login google | apple           Open Google or Apple WorkOS login",
+            "  /login email <you@domain.com>   Send a 6-digit email login code",
+            "  /login code <email> <6-digits>  Verify your 6-digit email login code",
+            "  /login key <oa_live_...>        Save an OpenAgents API key"
+          ].join("\n")
+        }
+      }
+
+      case "logout":
+        return { kind: "logout" }
+
+      case "whoami":
+        return { kind: "whoami" }
+
+      case "mode": {
+        const target = parsed.args.trim().toLowerCase()
+        if (target.length === 0) {
           return {
             kind: "output",
-            text: `Active model: ${this.endpoint.model} (${this.endpoint.provider} · ${this.endpoint.baseUrl})\nUsage: /model <model-id>`
+            text: `Current mode: ${this.mode}\nUsage: /mode auto | cloud | local`
+          }
+        }
+        if (target === "auto" || target === "cloud" || target === "local") {
+          return { kind: "switch-mode", mode: target }
+        }
+        return {
+          kind: "output",
+          text: `Invalid mode '${target}'. Use: /mode auto | cloud | local`
+        }
+      }
+
+      case "model":
+      case "models": {
+        if (parsed.args.length === 0) {
+          return { kind: "output", text: this.formatModelList() }
+        }
+        const matched = matchCatalogModel(this.catalog, parsed.args)
+        if (matched) {
+          if (matched.localPsionic && matched.status === "local-installed") {
+            return {
+              kind: "boot-local-psionic",
+              option: matched,
+              spec: matched.localPsionic
+            }
+          }
+          this.setEndpoint(optionToEndpoint(matched))
+          return {
+            kind: "output",
+            text: `Switched to ${matched.id} (${matched.provider} · ${matched.baseUrl}).`
           }
         }
         this.setModel(parsed.args)
         return {
           kind: "output",
-          text: `Switched active model to ${this.endpoint.model}.`
+          text: `Switched active model to ${this.endpoint.model} (${this.endpoint.provider}).`
         }
       }
 
-      case "status":
+      case "status": {
+        const accountLine = this.cloudAuth
+          ? `${this.cloudAuth.email || this.cloudAuth.label} (${this.cloudAuth.origin})`
+          : "not logged in (/login)"
         return {
           kind: "output",
           text: [
+            `Mode:     ${this.mode}`,
+            `Account:  ${accountLine}`,
             `Provider: ${this.endpoint.provider} (${this.endpoint.protocol})`,
             `Endpoint: ${this.endpoint.baseUrl}`,
             `Model:    ${this.endpoint.model}`,
+            `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
             `Messages: ${this.history.length}`
           ].join("\n")
         }
+      }
 
       case "usage":
         return {
@@ -121,9 +317,12 @@ export class ChatSession {
           kind: "output",
           text: [
             "Available commands:",
-            "  /help              Show commands and shortcuts",
-            "  /model [id]        Show or switch active model",
-            "  /status            Show active provider and endpoint",
+            "  /login [email|key] Log in to OpenAgents Cloud (unlocks all remote models)",
+            "  /logout            Log out of OpenAgents Cloud",
+            "  /whoami            Show logged-in OpenAgents account and credits",
+            "  /mode [mode]       Switch between auto, cloud, and local modes",
+            "  /model [id|#]      List or switch across Cloud and Local Psionic models",
+            "  /status            Show active mode, account, provider, and endpoint",
             "  /usage             Show session token counts",
             "  /clear             Clear conversation history",
             "  /exit              Quit Psionic Code"

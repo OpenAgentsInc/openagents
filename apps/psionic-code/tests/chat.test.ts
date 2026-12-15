@@ -2,8 +2,11 @@ import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
 import {
+  isChatCapableModel,
   parseSseDataPayload,
   resolveChatEndpoint,
+  resolveChatSelection,
+  type AvailableModelOption,
   type ChatEndpoint,
   type ChatTurnEvent
 } from "../src/chat/provider.ts"
@@ -82,6 +85,57 @@ describe("Layer 2 — SSE Parser & Provider Resolution", () => {
       model: "psionic-qwen4"
     })
   })
+
+  it("filters out non-chat models (clef, embeddings, ASR, completions-only) and prefers openagents/pq4a", async () => {
+    expect(isChatCapableModel({ id: "clef:latest" })).toBe(false)
+    expect(isChatCapableModel({ id: "clef-flash:latest" })).toBe(false)
+    expect(isChatCapableModel({ id: "bge-small-en-v1.5" })).toBe(false)
+    expect(isChatCapableModel({ id: "nomic-embed-text-v1.5" })).toBe(false)
+    expect(
+      isChatCapableModel({
+        id: "openagents/inkling-2-mini-base",
+        endpoint: "/api/v1/completions",
+        supportedEndpoints: ["/api/v1/completions"]
+      })
+    ).toBe(false)
+    expect(isChatCapableModel({ id: "openagents/pq4a" })).toBe(true)
+    expect(isChatCapableModel({ id: "Qwen3.5-0.8B-Q8_0.gguf" })).toBe(true)
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = String(input)
+      if (url === "https://openagents.com/api/v1/models") {
+        return new Response(
+          JSON.stringify({
+            data: [
+              { id: "openagents/inkling-2-mini-base", endpoint: "/api/v1/completions" },
+              { id: "openagents/pq4a", label: "PQ4A (TPU & Swarm)" },
+              { id: "google/gemini-4-neon", label: "Gemini 4 Neon" }
+            ]
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      if (url === "http://127.0.0.1:11434/v1/models") {
+        return new Response(
+          JSON.stringify({ data: [{ id: "clef:latest" }, { id: "clef-flash:latest" }] }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      }
+      throw new Error("offline")
+    }
+
+    const selection = await Effect.runPromise(
+      resolveChatSelection({
+        env: { OPENAGENTS_TOKEN: "test-token" },
+        homeDir: "/nonexistent-home-for-test",
+        fetchImpl: mockFetch
+      })
+    )
+
+    expect(selection.endpoint.provider).toBe("openagents")
+    expect(selection.endpoint.model).toBe("openagents/pq4a")
+    expect(selection.catalog.map((m) => m.id)).toEqual(["openagents/pq4a", "google/gemini-4-neon"])
+  })
 })
 
 describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
@@ -125,12 +179,58 @@ describe("Layer 2 — ChatSession Streaming & Slash Commands", () => {
 
     expect(session.handleInput("/model clef-flash:latest")).toEqual({
       kind: "output",
-      text: "Switched active model to clef-flash:latest."
+      text: "Switched active model to clef-flash:latest (psionic)."
     })
     expect(session.getEndpoint().model).toBe("clef-flash:latest")
     expect(session.handleInput("/clear").kind).toBe("clear")
     expect(session.getHistory()).toHaveLength(0)
     expect(session.handleInput("/exit")).toEqual({ kind: "exit" })
+  })
+
+  it("switches both model and endpoint across the discovered catalog via /model", () => {
+    const catalog: ReadonlyArray<AvailableModelOption> = [
+      {
+        id: "openagents/pq4a",
+        label: "PQ4A",
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        apiKey: "tok",
+        status: "cloud"
+      },
+      {
+        id: "Qwen3.5-0.8B-Q8_0.gguf",
+        label: "Qwen3.5 0.8B (Local Psionic Metal)",
+        provider: "psionic-pylon",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:18197/v1",
+        status: "live"
+      }
+    ]
+    const session = new ChatSession(
+      {
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        model: "openagents/pq4a",
+        apiKey: "tok"
+      },
+      undefined,
+      catalog
+    )
+
+    const listRes = session.handleInput("/model")
+    expect(listRes.kind).toBe("output")
+    if (listRes.kind === "output") {
+      expect(listRes.text).toContain("openagents/pq4a")
+      expect(listRes.text).toContain("Qwen3.5-0.8B-Q8_0.gguf")
+    }
+
+    const switchRes = session.handleInput("/model 2")
+    expect(switchRes.kind).toBe("output")
+    expect(session.getEndpoint().provider).toBe("psionic-pylon")
+    expect(session.getEndpoint().baseUrl).toBe("http://127.0.0.1:18197/v1")
+    expect(session.getEndpoint().model).toBe("Qwen3.5-0.8B-Q8_0.gguf")
   })
 })
 
@@ -142,22 +242,32 @@ describe("Layer 8 — CLI Parsing & Headless Mode", () => {
         "-p",
         "say hi",
         "--json",
+        "--cloud",
         "-m",
-        "clef:latest",
+        "openagents/pq4a",
         "--base-url",
-        "http://127.0.0.1:11434/v1"
+        "http://127.0.0.1:18197/v1"
       ])
     ).toEqual({
       mode: "print",
+      executionMode: "cloud",
       prompt: "say hi",
       json: true,
+      noBrowser: false,
       fullscreen: false,
-      model: "clef:latest",
-      baseUrl: "http://127.0.0.1:11434/v1",
+      model: "openagents/pq4a",
+      baseUrl: "http://127.0.0.1:18197/v1",
       systemPrompt: undefined
     })
 
     expect(parseCliArgs(["--fullscreen"]).fullscreen).toBe(true)
+    expect(parseCliArgs(["--local"]).executionMode).toBe("local")
+    expect(parseCliArgs(["login", "--email", "dev@example.com"])).toMatchObject({
+      mode: "login",
+      email: "dev@example.com"
+    })
+    expect(parseCliArgs(["logout"]).mode).toBe("logout")
+    expect(parseCliArgs(["whoami"]).mode).toBe("whoami")
     expect(parseCliArgs(["-p"]).mode).toBe("error")
   })
 

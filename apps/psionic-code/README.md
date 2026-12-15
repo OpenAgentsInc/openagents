@@ -1,29 +1,36 @@
 # Psionic Code (`apps/psionic-code`)
 
-Clean-room **Effect v4** + **`@opentui/core`** terminal coding agent built on [`@openagentsinc/agent`](../../packages/agent/package.json), [`@openagentsinc/shared`](../../packages/shared/package.json), [`@openagentsinc/effect-acp`](../../packages/effect-acp/package.json), and **Psionic** local/mesh inference.
+Clean-room **Effect v4** + **`@opentui/core`** terminal coding agent with **both OpenAgents Cloud mode and Local Psionic Metal mode**.
 
-## Quick Start (Test Chat in Your Terminal)
+## Quick Start (Cloud + Local)
 
 ```sh
-# 1. Interactive OpenTUI chat (default split-footer native scrollback — uses Bun >=1.3.14)
-pnpm dev:psionic-code
+# Log in to OpenAgents Cloud (browser OAuth via WorkOS AuthKit, or headless email code)
+psi login
+psi login --email you@domain.com
+psi login --api-key oa_live_...
+psi whoami
+psi logout
 
-# 2. Interactive OpenTUI chat in fullscreen alternate-screen mode
-pnpm --dir apps/psionic-code dev:fullscreen
+# Start interactive @opentui/core chat (auto-discovers BOTH Cloud + Local models)
+psi
+psi --cloud          # OpenAgents Cloud Gateway / BYOK providers only
+psi --local          # Local Psionic Metal / loopback chat servers only
+psi --fullscreen     # Alternate-screen fullscreen TUI mode
 
-# 3. Point at a specific Psionic / OpenAI-compatible server & model
-pnpm --dir apps/psionic-code dev -- --base-url http://127.0.0.1:11434/v1 --model clef:latest
-
-# 4. Headless streaming chat turn (works on Node 24 or Bun)
-pnpm --dir apps/psionic-code start -- -p "Explain Effect Fiber interruption in 3 bullets"
-
-# 5. Headless NDJSON stream
-pnpm --dir apps/psionic-code start -- -p "Hello" --json
+# Headless streaming chat
+psi -p "Explain Effect Fiber interruption in 3 bullets"
+psi --cloud -m google/gemini-4-neon -p "Hello"
+psi --local -p "Hello" --json
 ```
 
-If no `--base-url` or cloud API key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `FIREWORKS_API_KEY`) is set, Psionic Code automatically probes local loopback servers (`127.0.0.1:8090`, `8091`, `8081`, `11434`, `1234`) via `/v1/models`.
+### In-Chat Slash Commands
 
-In-chat slash commands: `/help`, `/model [id]`, `/status`, `/usage`, `/clear`, `/exit`. Press `Esc` to cancel a live stream or `Ctrl+C` twice to quit.
+- `/login` — Open browser OAuth (or `/login email <addr>`, `/login code <addr> <6-digits>`, `/login key <token>`)
+- `/logout` & `/whoami` — Manage OpenAgents Cloud session and view USD credits
+- `/mode [auto|cloud|local]` — Switch between unified, Cloud-only, and Local-only mode live
+- `/model [id|#]` — View grouped **Cloud** and **Local** models and switch (selecting `local/psionic-qwen4-35b-a3b` or `local/psionic-inkling-2-mini` auto-boots the local Psionic Metal server!)
+- `/status`, `/usage`, `/clear`, `/help`, `/exit`
 
 ## Documentation & Build Plan
 
@@ -33,7 +40,7 @@ Start in [`docs/README.md`](docs/README.md):
 2. [`docs/02-architecture-and-effect-mapping.md`](docs/02-architecture-and-effect-mapping.md) — 9-layer Effect v4 architecture, Claude Code → Effect v4 crosswalk, and `@opentui/core` TUI design.
 3. [`docs/03-reuse-and-adaptation-matrix.md`](docs/03-reuse-and-adaptation-matrix.md) — Concrete file-by-file inventory of what to reuse directly, wrap, or build new across this monorepo and OpenCode.
 4. [`docs/04-build-roadmap.md`](docs/04-build-roadmap.md) — Ordered 6-phase build plan with acceptance criteria, Vitest + `@anomaly/tear` gates, and real E2E verification requirements.
-5. [`docs/05-opencode-study-and-adaptations.md`](docs/05-opencode-study-and-adaptations.md) — Findings from studying `anomalyco/opencode` (MIT): `@opentui/core` split-footer scrollback, lazy `effect/cli`, thin-client/managed-server split, semantic theme tokens, and live TUI Storybook.
+5. [`docs/05-opencode-study-and-adaptations.md`](docs/05-opencode-study-and-adaptations.md) — Findings from studying `anomalyco/opencode` (MIT).
 
 ## Verification Commands
 
