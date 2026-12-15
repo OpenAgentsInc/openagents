@@ -25,6 +25,7 @@ export interface ParsedCliArgs {
   readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly resume?: string | undefined
   readonly email?: string | undefined
   readonly oauthProvider?: string | undefined
   readonly apiKey?: string | undefined
@@ -43,6 +44,7 @@ export function formatHelp(): string {
     "",
     "Usage:",
     `  ${PSIONIC_CODE_BIN} [options]                      Start interactive @opentui/core chat`,
+    `  ${PSIONIC_CODE_BIN} resume [id]                    Resume this folder's latest (or specific) session`,
     `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
     `  ${PSIONIC_CODE_BIN} logout                         Log out of OpenAgents Cloud`,
     `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`,
@@ -85,6 +87,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let baseUrl: string | undefined
   let systemPrompt: string | undefined
   let decoderHarness: DecoderHarnessProfile | undefined
+  let resume: string | undefined
   let email: string | undefined
   let oauthProvider: string | undefined
   let apiKey: string | undefined
@@ -97,6 +100,15 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   if (args[0] === "login" || args[0] === "logout" || args[0] === "whoami") {
     subcommand = args[0]
     startIndex = 1
+  } else if (args[0] === "resume") {
+    const next = args[1]
+    if (next && !next.startsWith("-")) {
+      resume = next
+      startIndex = 2
+    } else {
+      resume = "latest"
+      startIndex = 1
+    }
   }
 
   for (let i = startIndex; i < args.length; i += 1) {
@@ -134,6 +146,16 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       executionMode = next
       explicitMode = true
       i += 1
+      continue
+    }
+    if (arg === "--resume") {
+      const next = args[i + 1]
+      if (next && !next.startsWith("-")) {
+        resume = next
+        i += 1
+      } else {
+        resume = "latest"
+      }
       continue
     }
     if (arg === "--fullscreen") {
@@ -335,6 +357,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     baseUrl,
     systemPrompt,
     decoderHarness,
+    resume,
     noBrowser,
     json
   }
@@ -424,7 +447,8 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     baseUrl: parsed.baseUrl,
     model: parsed.model,
     systemPrompt: parsed.systemPrompt,
-    decoderHarness: parsed.decoderHarness
+    decoderHarness: parsed.decoderHarness,
+    resume: parsed.resume
   })
   return 0
 }

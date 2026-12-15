@@ -158,7 +158,8 @@ export const ChatTurnEvent = Schema.TaggedUnion({
   ToolCallStart: {
     id: Schema.String,
     name: Schema.String,
-    summary: Schema.String
+    summary: Schema.String,
+    rawArgs: Schema.optionalKey(Schema.String)
   },
   ToolCallProgress: {
     id: Schema.String,

@@ -38,6 +38,8 @@ import {
   startMagicEmailLogin,
   verifyMagicEmailLogin
 } from "../auth/openagentsAuth.ts"
+import { compactConversationHistory } from "../chat/compaction.ts"
+import { PromptHistoryController } from "../chat/history.ts"
 import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
 import {
   DEFAULT_DECODER_HARNESS_PROFILE,
@@ -53,8 +55,19 @@ import {
 } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
 import { runSubagentFollowUp } from "../chat/subagent.ts"
-import { createSessionTranscript } from "../chat/transcript.ts"
+import {
+  createSessionTranscript,
+  exportConversationMarkdown,
+  loadSavedSession,
+  openExistingSessionTranscript,
+  type LoadedSession
+} from "../chat/transcript.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
+import {
+  buildInlineDiffFromToolArgs,
+  createDiffBlockRenderable,
+  readWorkspaceGitDiff
+} from "./diff.ts"
 import {
   COMPOSER_KEY_BINDINGS,
   MAX_COMPOSER_LINES,
@@ -86,10 +99,12 @@ export interface LaunchChatTuiOptions {
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly resume?: string | undefined
   readonly theme?: PsionicThemeTokens | undefined
 }
 
 interface ToolTreeRow {
+  readonly box: BoxRenderable
   readonly dot: TextRenderable
   readonly result: TextRenderable
 }
@@ -154,6 +169,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let panelSelectedIndex: number | undefined
   let panelTickTimer: ReturnType<typeof setInterval> | undefined
   let unsubscribeSubagents: (() => void) | undefined
+  let appliedInitialResume = false
+  const promptHistory = new PromptHistoryController()
 
   const DEFAULT_PLACEHOLDER = 'Try "explain this codebase" or /help'
 
@@ -635,6 +652,162 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     resolveExit()
   }
 
+  const replayRestoredSession = (loaded: LoadedSession): void => {
+    viewingSubagentId = undefined
+    panelSelectedIndex = undefined
+    syncActiveViewport()
+    for (const child of [...scrollBox.getChildren()]) {
+      scrollBox.remove(child)
+    }
+    appendWelcomeHeader()
+    appendNotice(
+      `Resumed session ${loaded.summary.sessionId} (${loaded.summary.turns} turn${loaded.summary.turns === 1 ? "" : "s"} · ${loaded.summary.model}).`,
+      theme.feedback.info
+    )
+    for (const turn of loaded.restoredTurns) {
+      appendUserMessage(turn.prompt)
+      const turnBox = new BoxRenderable(renderer, {
+        width: "100%",
+        marginTop: 1,
+        flexDirection: "column",
+        gap: 1
+      })
+      if (turn.reasoning.trim().length > 0) {
+        const thinkingBox = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "column",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        thinkingBox.add(
+          new TextRenderable(renderer, {
+            content: `${PSIONIC_GLYPHS.thinking} Thought`,
+            fg: theme.text.muted,
+            attributes: TextAttributes.ITALIC,
+            width: "100%",
+            height: 1
+          })
+        )
+        const bodyWrap = new BoxRenderable(renderer, { width: "100%", paddingLeft: 2 })
+        bodyWrap.add(
+          new TextRenderable(renderer, {
+            content: turn.reasoning.trim(),
+            fg: theme.text.secondary,
+            width: "100%",
+            wrapMode: "word"
+          })
+        )
+        thinkingBox.add(bodyWrap)
+        turnBox.add(thinkingBox)
+      }
+      for (const tool of turn.tools) {
+        const toolBox = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "column",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        const hRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        hRow.add(
+          new TextRenderable(renderer, {
+            content: PSIONIC_GLYPHS.bullet,
+            fg: tool.ok ? theme.feedback.success : theme.feedback.error,
+            width: 2,
+            flexShrink: 0,
+            height: 1
+          })
+        )
+        const argsPart = tool.summary.length > 0 ? `(${tool.summary})` : "()"
+        hRow.add(
+          new TextRenderable(renderer, {
+            content: t`${bold(fg(theme.text.primary)(tool.name))}${fg(theme.text.secondary)(argsPart)}`,
+            flexGrow: 1,
+            wrapMode: "word"
+          })
+        )
+        const rRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start"
+        })
+        rRow.add(
+          new TextRenderable(renderer, {
+            content: PSIONIC_GLYPHS.resultConnector,
+            fg: theme.text.subtle,
+            width: 5,
+            flexShrink: 0,
+            height: 1
+          })
+        )
+        const timing =
+          tool.durationMs >= 1000 ? formatElapsedSeconds(tool.durationMs) : `${tool.durationMs}ms`
+        rRow.add(
+          new TextRenderable(renderer, {
+            content: `${tool.preview} · ${timing}`,
+            fg: tool.ok ? theme.text.secondary : theme.feedback.error,
+            flexGrow: 1,
+            wrapMode: "word"
+          })
+        )
+        toolBox.add(hRow)
+        toolBox.add(rRow)
+        turnBox.add(toolBox)
+      }
+      if (turn.reply.trim().length > 0) {
+        const replyRow = new BoxRenderable(renderer, {
+          width: "100%",
+          flexDirection: "row",
+          alignItems: "flex-start",
+          paddingLeft: 1,
+          paddingRight: 1
+        })
+        replyRow.add(
+          new TextRenderable(renderer, {
+            content: PSIONIC_GLYPHS.bullet,
+            fg: theme.text.primary,
+            width: 2,
+            flexShrink: 0,
+            height: 1
+          })
+        )
+        const bodyCol = new BoxRenderable(renderer, { flexGrow: 1, flexDirection: "column" })
+        bodyCol.add(
+          createPsionicMarkdownRenderable(renderer, syntaxStyle, theme, {
+            content: turn.reply,
+            streaming: false
+          })
+        )
+        replyRow.add(bodyCol)
+        turnBox.add(replyRow)
+      }
+      if (turn.metrics) {
+        const fRow = new BoxRenderable(renderer, {
+          width: "100%",
+          height: 1,
+          flexDirection: "row",
+          justifyContent: "flex-end",
+          paddingLeft: 1,
+          paddingRight: 2
+        })
+        fRow.add(
+          new TextRenderable(renderer, {
+            content: formatTurnMetrics(turn.metrics),
+            fg: theme.text.muted,
+            height: 1
+          })
+        )
+        turnBox.add(fRow)
+      }
+      scrollBox.add(turnBox)
+    }
+    updateChrome()
+    renderer.requestRender()
+  }
+
   // Paint immediately before resolving the endpoint (deferred paint-before-connect boot).
   appendWelcomeHeader()
   startSpinner("Connecting…", false)
@@ -698,6 +871,23 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             }
           }
         })
+      }
+      if (options.resume && !appliedInitialResume && session) {
+        appliedInitialResume = true
+        const loaded = loadSavedSession(options.resume, { cwd: process.cwd() })
+        if (loaded) {
+          const writer = openExistingSessionTranscript(
+            loaded.summary.filePath,
+            loaded.summary.sessionId
+          )
+          session.restoreLoadedSession(loaded, writer)
+          replayRestoredSession(loaded)
+        } else {
+          appendNotice(
+            `No saved session matched '${options.resume}' for ${process.cwd()}. Started a fresh session.`,
+            theme.feedback.warning
+          )
+        }
       }
       updateChrome(endpoint)
       stopSpinner()
@@ -954,6 +1144,101 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       updateChrome()
       return
     }
+    if (action.kind === "resume") {
+      const loaded = loadSavedSession(action.selector, { cwd: process.cwd() })
+      if (!loaded) {
+        appendNotice(
+          `No saved session matched '${action.selector ?? "latest"}'. Run /sessions to list saved sessions.`,
+          theme.feedback.warning
+        )
+        return
+      }
+      session.getSubagentRegistry().clearAll()
+      const writer = openExistingSessionTranscript(
+        loaded.summary.filePath,
+        loaded.summary.sessionId
+      )
+      session.restoreLoadedSession(loaded, writer)
+      replayRestoredSession(loaded)
+      refreshAgentPanel()
+      return
+    }
+    if (action.kind === "fork") {
+      const forkedWriter = createSessionTranscript({
+        cwd: process.cwd(),
+        endpoint: session.getEndpoint(),
+        decoderHarness: session.getDecoderHarness()
+      })
+      session.forkToTranscript(forkedWriter)
+      appendNotice(
+        forkedWriter
+          ? `Forked session into ${forkedWriter.sessionId} (${forkedWriter.filePath}).`
+          : "Forked session in memory.",
+        theme.feedback.success
+      )
+      updateChrome()
+      return
+    }
+    if (action.kind === "export") {
+      try {
+        const exported = exportConversationMarkdown({
+          sessionId: session.getSessionId(),
+          cwd: process.cwd(),
+          model: session.getEndpoint().model,
+          provider: session.getEndpoint().provider,
+          history: session.getHistory(),
+          outputPath: action.outputPath
+        })
+        appendNotice(
+          `Exported session (${exported.bytes.toLocaleString("en-US")} bytes) to ${exported.filePath}`,
+          theme.feedback.success
+        )
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        appendNotice(`Export failed: ${message}`, theme.feedback.error)
+      }
+      return
+    }
+    if (action.kind === "compact") {
+      setComposerBusy(true)
+      activeAbort = new AbortController()
+      startSpinner("Compacting conversation context…", true)
+      try {
+        const result = await Effect.runPromise(
+          compactConversationHistory(session.getEndpoint(), session.getHistory(), {
+            focus: action.focus,
+            signal: activeAbort.signal
+          })
+        )
+        if (result.beforeMessages === 0) {
+          appendNotice(result.summary, theme.text.secondary)
+        } else {
+          session.applyCompaction(result)
+          appendNotice(
+            `Compacted ${result.beforeMessages} messages → ${result.afterMessages} (~${result.beforeTokens.toLocaleString("en-US")} → ~${result.afterTokens.toLocaleString("en-US")} est. tok)${result.usedModel ? "" : " [local summary]"}.\n\n${result.summary}`,
+            theme.feedback.success
+          )
+        }
+        stopSpinner()
+        updateChrome()
+      } finally {
+        activeAbort = undefined
+        if (spinnerTimer) stopSpinner()
+        setComposerBusy(false)
+        input.focus()
+        renderer.requestRender()
+      }
+      return
+    }
+    if (action.kind === "diff") {
+      const diffResult = await readWorkspaceGitDiff(process.cwd(), { staged: action.staged })
+      appendNotice(diffResult.summary, diffResult.ok ? theme.text.secondary : theme.feedback.error)
+      if (diffResult.lines.length > 0) {
+        scrollBox.add(createDiffBlockRenderable(renderer, theme, diffResult.lines))
+        renderer.requestRender()
+      }
+      return
+    }
     if (action.kind === "boot-local-psionic") {
       setComposerBusy(true)
       startSpinner(`Booting ${action.spec.label}…`, false)
@@ -1083,6 +1368,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     let liveMarkdown: MarkdownRenderable | undefined
     let stepIndex = 0
     const toolRowMap = new Map<string, ToolTreeRow>()
+    const toolRawArgsMap = new Map<string, string>()
 
     // AssistantThinkingMessage.tsx: borderless italic muted `∴ Thinking…` + 2-col indented body.
     const ensureThinkingBlock = (): TextRenderable => {
@@ -1221,7 +1507,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       toolBox.add(resultRow)
       turnContent.add(toolBox)
 
-      const entry: ToolTreeRow = { dot, result }
+      const entry: ToolTreeRow = { box: toolBox, dot, result }
       toolRowMap.set(id, entry)
       return entry
     }
@@ -1320,8 +1606,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     renderer.requestRender()
                   }
                 },
-                ToolCallStart: ({ id, name, summary }) => {
+                ToolCallStart: ({ id, name, summary, rawArgs }) => {
                   resetRoundBlocksForNextStep()
+                  if (rawArgs !== undefined) {
+                    toolRawArgsMap.set(id, rawArgs)
+                  }
                   appendToolTree(id, name, summary, theme.text.accent, "Running…", theme.text.muted)
                   updateSpinnerVerb(
                     name === "agent" ? "Delegating to subagent…" : `Running ${name}…`
@@ -1346,12 +1635,24 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                     durationMs >= 1000 ? formatElapsedSeconds(durationMs) : `${durationMs}ms`
                   const resultLabel = `${preview} · ${timing}`
                   const existing = toolRowMap.get(id)
+                  const targetRow = existing
+                    ? existing
+                    : appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
                   if (existing) {
                     existing.dot.fg = dotColor
                     existing.result.content = resultLabel
                     existing.result.fg = resultColor
-                  } else {
-                    appendToolTree(id, name, summary, dotColor, resultLabel, resultColor)
+                  }
+                  if (ok && (name === "edit" || name === "write")) {
+                    const rawArgs = toolRawArgsMap.get(id)
+                    if (rawArgs) {
+                      const diffLines = buildInlineDiffFromToolArgs(name, rawArgs)
+                      if (diffLines.length > 0) {
+                        targetRow.box.add(
+                          createDiffBlockRenderable(renderer, theme, diffLines, { indentLeft: 5 })
+                        )
+                      }
+                    }
                   }
                   updateSpinnerVerb("Working…")
                   renderer.requestRender()
@@ -1427,6 +1728,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (isStreaming) return
     const value = input.plainText
     if (value.trim().length === 0) return
+    promptHistory.push(value)
     input.clear()
     renderer.requestRender()
     void runPrompt(value)
@@ -1527,19 +1829,45 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         input.focus()
       }
     } else if (
+      key.name === "up" &&
+      !key.shift &&
+      !key.ctrl &&
+      !key.meta &&
+      input.logicalCursor.row === 0
+    ) {
+      const previous = promptHistory.previous(input.plainText)
+      if (previous !== undefined) {
+        key.preventDefault()
+        input.setText(previous)
+        input.gotoBufferEnd()
+        renderer.requestRender()
+        return
+      }
+    } else if (
       key.name === "down" &&
       !key.shift &&
       !key.ctrl &&
       !key.meta &&
-      visibleSubagents.length > 0 &&
       input.logicalCursor.row >= Math.max(0, input.lineCount - 1)
     ) {
-      // Pressing ↓ from the bottom line of the input bar enters the under-input subagent list
-      key.preventDefault()
-      input.blur()
-      panelSelectedIndex = viewingSubagentId === undefined ? 1 : 0
-      refreshAgentPanel()
-      return
+      if (promptHistory.isBrowsing()) {
+        const nextEntry = promptHistory.next()
+        if (nextEntry !== undefined) {
+          key.preventDefault()
+          input.setText(nextEntry)
+          input.gotoBufferEnd()
+          renderer.requestRender()
+          return
+        }
+      }
+      if (visibleSubagents.length > 0) {
+        // Pressing ↓ from the bottom line of the input bar enters the under-input subagent list
+        key.preventDefault()
+        input.blur()
+        panelSelectedIndex = viewingSubagentId === undefined ? 1 : 0
+        refreshAgentPanel()
+        return
+      }
     }
 
     if (key.name === "escape") {

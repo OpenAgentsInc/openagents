@@ -16,6 +16,8 @@ import {
   toWireToolDefinitions,
   type WorkspaceTool
 } from "../tools/workspaceTools.ts"
+import type { CompactionResult } from "./compaction.ts"
+import { estimateHistoryTokens } from "./compaction.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
   buildDefaultSystemPrompt,
@@ -41,7 +43,11 @@ import {
   createSubagentTool,
   isSubagentTool
 } from "./subagent.ts"
-import type { SessionTranscriptWriter } from "./transcript.ts"
+import {
+  listSavedSessions,
+  type LoadedSession,
+  type SessionTranscriptWriter
+} from "./transcript.ts"
 
 const MAX_TOOL_ROUNDS = 8
 const ZERO_MATCH_WARN_THRESHOLD = 3
@@ -172,6 +178,11 @@ export type SlashActionResult =
   | { readonly kind: "logout" }
   | { readonly kind: "whoami" }
   | { readonly kind: "switch-mode"; readonly mode: ExecutionMode }
+  | { readonly kind: "resume"; readonly selector?: string | undefined }
+  | { readonly kind: "compact"; readonly focus?: string | undefined }
+  | { readonly kind: "diff"; readonly staged: boolean }
+  | { readonly kind: "fork" }
+  | { readonly kind: "export"; readonly outputPath?: string | undefined }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
@@ -192,7 +203,7 @@ export class ChatSession {
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
   private readonly cwd: string
-  private readonly transcript: SessionTranscriptWriter | undefined
+  private transcript: SessionTranscriptWriter | undefined
   private readonly depth: number
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
@@ -365,6 +376,105 @@ export class ChatSession {
 
   clear(): void {
     this.history = []
+  }
+
+  getEstimatedContextTokens(): number {
+    return estimateHistoryTokens(this.history)
+  }
+
+  getSessionId(): string {
+    return this.transcript?.sessionId ?? "psionic-session"
+  }
+
+  restoreLoadedSession(loaded: LoadedSession, nextTranscript?: SessionTranscriptWriter): void {
+    this.history = [...loaded.history]
+    this.turns = loaded.summary.turns
+    this.totalInputTokens = loaded.totalInputTokens
+    this.totalOutputTokens = loaded.totalOutputTokens
+    if (nextTranscript) {
+      this.transcript = nextTranscript
+    }
+  }
+
+  forkToTranscript(nextTranscript: SessionTranscriptWriter | undefined): void {
+    this.transcript = nextTranscript
+    if (!nextTranscript) return
+    let turnNum = 0
+    for (const msg of this.history) {
+      if (msg.role === "user") {
+        turnNum += 1
+        nextTranscript.recordUserPrompt(turnNum, msg.content)
+      } else if (msg.role === "assistant") {
+        nextTranscript.recordAssistantTurn({
+          turn: Math.max(1, turnNum),
+          text: msg.content,
+          reasoning: "",
+          rounds: 1,
+          forcedSynthesis: false
+        })
+      }
+    }
+  }
+
+  applyCompaction(result: CompactionResult): void {
+    this.history = [...result.compactedMessages]
+    this.transcript?.recordCompaction?.({
+      beforeMessages: result.beforeMessages,
+      afterMessages: result.afterMessages,
+      beforeTokens: result.beforeTokens,
+      afterTokens: result.afterTokens,
+      summary: result.summary
+    })
+  }
+
+  searchTranscript(query: string): string {
+    const needle = query.trim().toLowerCase()
+    if (needle.length === 0) {
+      return "Usage: /find <text>"
+    }
+    const hits: Array<string> = []
+    let turnNum = 0
+    for (const msg of this.history) {
+      if (msg.role === "user") turnNum += 1
+      const label = `#${Math.max(1, turnNum)} [${msg.role}]`
+      for (const rawLine of msg.content.split("\n")) {
+        if (rawLine.toLowerCase().includes(needle)) {
+          const compact = rawLine.trim().slice(0, 140)
+          hits.push(`  ${label} ${compact}`)
+        }
+      }
+    }
+    if (hits.length === 0) {
+      return `No matches for "${query.trim()}" in ${this.history.length} session message(s).`
+    }
+    const tail = hits.slice(-20)
+    const header =
+      hits.length > tail.length
+        ? `Found ${hits.length} matches for "${query.trim()}" (showing last ${tail.length}):`
+        : `Found ${hits.length} match${hits.length === 1 ? "" : "es"} for "${query.trim()}":`
+    return [header, ...tail].join("\n")
+  }
+
+  formatSavedSessionsList(homeDir?: string): string {
+    const sessions = listSavedSessions({ cwd: this.cwd, homeDir, limit: 12 })
+    if (sessions.length === 0) {
+      return `No saved sessions found for ${this.cwd}.`
+    }
+    const lines: Array<string> = [`Saved sessions for ${this.cwd}:`]
+    for (let i = 0; i < sessions.length; i += 1) {
+      const s = sessions[i]
+      if (!s) continue
+      const current = this.transcript?.sessionId === s.sessionId ? "*" : " "
+      const shortId = s.sessionId.slice(-8)
+      const tokPart = s.totalTokens > 0 ? ` · ${s.totalTokens.toLocaleString("en-US")} tok` : ""
+      const promptPart = s.firstPrompt.length > 0 ? ` — "${s.firstPrompt}"` : ""
+      lines.push(
+        `${current} ${String(i + 1).padStart(2, " ")}. ${shortId} (${s.turns}t · ${s.model}${tokPart})${promptPart}`
+      )
+    }
+    lines.push("")
+    lines.push("Resume with: /resume <number|id|latest>   ·   CLI: psi resume [id]")
+    return lines.join("\n")
   }
 
   private formatModelRow(opt: AvailableModelOption, index: number): string {
@@ -609,13 +719,46 @@ export class ChatSession {
         }
       }
 
+      case "sessions":
+        return { kind: "output", text: this.formatSavedSessionsList() }
+
+      case "resume": {
+        const selector = parsed.args.trim()
+        if (selector.length === 0) {
+          return { kind: "output", text: this.formatSavedSessionsList() }
+        }
+        return { kind: "resume", selector }
+      }
+
+      case "fork":
+        return { kind: "fork" }
+
+      case "export": {
+        const out = parsed.args.trim()
+        return { kind: "export", outputPath: out.length > 0 ? out : undefined }
+      }
+
+      case "compact": {
+        const focus = parsed.args.trim()
+        return { kind: "compact", focus: focus.length > 0 ? focus : undefined }
+      }
+
+      case "find":
+        return { kind: "output", text: this.searchTranscript(parsed.args) }
+
+      case "diff": {
+        const staged = parsed.args.trim() === "--staged" || parsed.args.trim() === "staged"
+        return { kind: "diff", staged }
+      }
+
       case "usage":
         return {
           kind: "output",
           text: [
-            `Turns:         ${this.turns}`,
-            `Input tokens:  ${this.totalInputTokens}`,
-            `Output tokens: ${this.totalOutputTokens}`
+            `Turns:           ${this.turns}`,
+            `Messages:        ${this.history.length} (~${this.getEstimatedContextTokens().toLocaleString("en-US")} est. context tok)`,
+            `Input tokens:    ${this.totalInputTokens.toLocaleString("en-US")}`,
+            `Output tokens:   ${this.totalOutputTokens.toLocaleString("en-US")}`
           ].join("\n")
         }
 
@@ -637,17 +780,24 @@ export class ChatSession {
           kind: "output",
           text: [
             "Available commands:",
-            "  /login [email|key] Log in to OpenAgents Cloud (unlocks all remote models)",
-            "  /logout            Log out of OpenAgents Cloud",
-            "  /whoami            Show logged-in OpenAgents account and credits",
-            "  /mode [mode]       Switch between auto, cloud, and local modes",
+            "  /resume [id|#]     List or resume saved sessions for this workspace",
+            "  /sessions          List saved sessions for this workspace",
+            "  /fork              Fork the current conversation into a new session file",
+            "  /compact [focus]   Condense conversation history to save context tokens",
+            "  /find <text>       Search lines in the current session transcript",
+            "  /diff [--staged]   Show colored git diff for the current workspace",
+            "  /export [path]     Export the current session to a Markdown file",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
+            "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
             "  /tools             List active workspace tools (read, write, edit, bash, agent)",
             "  /agents            List built-in subagent profiles (explore, plan, general)",
+            "  /login [email|key] Log in to OpenAgents Cloud (unlocks all remote models)",
+            "  /logout            Log out of OpenAgents Cloud",
+            "  /whoami            Show logged-in OpenAgents account and credits",
             "  /log               Show path to this session's JSONL transcript",
             "  /status            Show active mode, account, provider, and endpoint",
-            "  /usage             Show session token counts",
+            "  /usage             Show session & estimated context token counts",
             "  /clear             Clear conversation history",
             "  /exit              Quit Psionic Code"
           ].join("\n")
@@ -855,7 +1005,8 @@ export class ChatSession {
           return ChatTurnEvent.cases.ToolCallStart.make({
             id: call.id,
             name: call.name,
-            summary
+            summary,
+            rawArgs: call.arguments
           })
         })
 
