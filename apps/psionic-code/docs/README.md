@@ -1,0 +1,20 @@
+# Psionic Code — Architecture & Build Documentation
+
+This folder captures the architectural assessment, Effect v4 system design, monorepo reuse inventory, and phased implementation roadmap for **Psionic Code** (`apps/psionic-code/`).
+
+## Reading Order
+
+| Document                                                                       | Purpose                                                                                                                                                                       |
+| ------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [01-assessment-fork-vs-fresh.md](01-assessment-fork-vs-fresh.md)               | Decision record: why Psionic Code is built clean-room on Effect v4 + `@openagentsinc/agent` instead of forking the Claude Code source snapshot                                |
+| [02-architecture-and-effect-mapping.md](02-architecture-and-effect-mapping.md) | 9-layer Effect v4 stack, mapping durable agent-harness seams to native Effect v4 primitives, and the zero-React terminal UI design                                            |
+| [03-reuse-and-adaptation-matrix.md](03-reuse-and-adaptation-matrix.md)         | Exact file-by-file matrix of what to reuse directly, wrap, or build fresh across `packages/agent`, `packages/shared`, `packages/effect-acp`, `vendor/psionic`, and `apps/cli` |
+| [04-build-roadmap.md](04-build-roadmap.md)                                     | Ordered 6-phase implementation plan (Phase 0 → Phase 5) with concrete deliverables, Vitest / `@anomaly/tear` gates, and real E2E verification criteria                        |
+
+## Design Non-Negotiables
+
+- **Clean-room Apache-2.0 IP:** zero copied code, assets, prompts, or third-party branding.
+- **Effect v4 first:** `Effect.gen`, `Context.Service` / `Layer`, `Schema` (zero Zod), `Stream`, `Fiber`/`Scope`, `Schedule`, `SubscriptionRef`, and `@anomaly/tear` model tests.
+- **One shared agent engine:** share provider plugins, harness guards, compaction, MCP, LSP, and session persistence with OpenAgents Desktop and Web via `@openagentsinc/agent` instead of maintaining a second divergent engine.
+- **Psionic-native speed:** cold-start fast paths, local Psionic inference as a first-class default alongside cloud BYOK/gateway providers, and prompt-cache prefix stability on every turn.
+- **Done means the real CLI/TUI works end-to-end:** verify real PTY sessions, live streaming turns, permission prompts, and headless NDJSON flows before declaring any phase complete.

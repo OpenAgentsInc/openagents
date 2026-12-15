@@ -285,6 +285,7 @@ metaverse/gamebuilder/web/credits/
 /node_modules/
 /packages/*/node_modules/
 /packages/*/dist/
+/apps/*/node_modules/
 /apps/web/node_modules/
 /apps/web/dist/
 /apps/web/.convex/
