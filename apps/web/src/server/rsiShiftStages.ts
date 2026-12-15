@@ -21,10 +21,13 @@ import {
   formatRsiUsdCredits,
   type RsiBudgetGateDecision,
   type RsiFailureCode,
+  type RsiInferenceUsageStep,
   type RsiLeverKind,
   type RsiLoopStatus,
   type RsiPromotionReceipt,
-  type RsiRungVerdict
+  type RsiRungVerdict,
+  type RsiShiftUsageSummary,
+  summarizeRsiUsageSteps
 } from "@openagentsinc/shared/rsi-service.ts"
 import {
   type ActionCallerContext,
@@ -101,6 +104,7 @@ export interface RsiShiftRunReport {
   readonly confirmAbbaPairsEvaluated: number
   readonly debitedUsdMicros: number
   readonly debitedUsd: string
+  readonly tokenUsage?: RsiShiftUsageSummary | undefined
   readonly compiledArtifact: CompiledCandidateArtifactReceipt | null
   readonly reanchorFit: ReAnchorFitResult | null
   readonly surgeryJobSpec: SurgeryJobSpec | null
@@ -214,6 +218,7 @@ export const appendPromotionChatTurnEffect = (params: {
   readonly hypothesisSummary: string
   readonly workspaceDir: string | undefined
   readonly surgeryScorecard?: SurgeryScorecardDisplaySummary | null | undefined
+  readonly tokenUsage?: RsiShiftUsageSummary | undefined
 }): Effect.Effect<boolean> => {
   if (!params.sessionEvents) return Effect.succeed(false)
   const {
@@ -223,7 +228,8 @@ export const appendPromotionChatTurnEffect = (params: {
     receipt,
     hypothesisSummary,
     workspaceDir,
-    surgeryScorecard
+    surgeryScorecard,
+    tokenUsage
   } = params
   const accountId = rec.spec.ownerAccountId
   const turnId = `turn_rsi_promo_${receipt.promotionId}`
@@ -239,7 +245,8 @@ export const appendPromotionChatTurnEffect = (params: {
     promotionsCount: rec.totalPromotions,
     totalRunsCount: rec.totalExperiments,
     lessonsCount: rec.lessonsCount,
-    ...(surgeryScorecard ? { surgeryScorecard } : {})
+    ...(surgeryScorecard ? { surgeryScorecard } : {}),
+    ...(tokenUsage ? { tokenUsage } : {})
   })
   const summaryLine = `Promoted ${receipt.claimId} (${hypothesisSummary}) — Confirm McNemar p = ${receipt.pMcNemarOneSided.toFixed(4)}, marginal spend ${formatRsiUsdCredits(receipt.spentUsdMicros)}.`
 
@@ -441,6 +448,11 @@ export const executeShiftStages4And5Effect = (
     } = ctx
 
     let shiftDebitedMicros = 0
+    const collectedUsageSteps: Array<RsiInferenceUsageStep> = [
+      ...(applied.usageSteps ?? [])
+    ]
+    const currentTokenUsage = (): RsiShiftUsageSummary =>
+      summarizeRsiUsageSteps(collectedUsageSteps)
     const trialTimeoutMs = Math.min(60_000, Math.max(500, bundle.scorerSpec.timeoutSeconds * 1_000))
 
     // -------------------------------------------------------------------------
@@ -548,6 +560,7 @@ export const executeShiftStages4And5Effect = (
           confirmAbbaPairsEvaluated: 0,
           debitedUsdMicros: shiftDebitedMicros,
           debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+          tokenUsage: currentTokenUsage(),
           compiledArtifact,
           reanchorFit: applied.reanchorFit,
           surgeryJobSpec: applied.surgeryJobSpec,
@@ -591,7 +604,7 @@ export const executeShiftStages4And5Effect = (
             (e) => new ActionInvokeError({ status: 500, code: e.code, message: e.message })
           )
         )
-        return yield* scorerRunner
+        const res = yield* scorerRunner
           .runProbe({
             benchmarkId: bundle.benchmarkId,
             slug: bundle.slug,
@@ -608,6 +621,10 @@ export const executeShiftStages4And5Effect = (
                 new ActionInvokeError({ status: err.status, code: err.code, message: err.message })
             )
           )
+        if (res.usageSteps) {
+          collectedUsageSteps.push(...res.usageSteps)
+        }
+        return res
       })
 
     // -------------------------------------------------------------------------
@@ -651,9 +668,15 @@ export const executeShiftStages4And5Effect = (
       } else {
         if (preflightProbe.value.goldenRegressed) rung0GoldenRegressed = true
         rung0HarnessErrors = preflightProbe.value.harnessErrors
+        if (preflightProbe.value.usageSteps) {
+          collectedUsageSteps.push(...preflightProbe.value.usageSteps)
+        }
       }
     }
 
+    const preflightProbeCost =
+      !rung0GoldenRegressed && rung0HarnessErrors === 0 ? DEFAULT_PROBE_COST_USD_MICROS : DEFAULT_PROBE_COST_USD_MICROS
+    void preflightProbeCost
     const rung0CostMicros = applied.proposerCostUsdMicros + DEFAULT_PROBE_COST_USD_MICROS
     const rung0Res = yield* callAction(
       proposerCaller,
@@ -707,6 +730,7 @@ export const executeShiftStages4And5Effect = (
         confirmAbbaPairsEvaluated: 0,
         debitedUsdMicros: shiftDebitedMicros,
         debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+        tokenUsage: currentTokenUsage(),
         compiledArtifact,
         reanchorFit: applied.reanchorFit,
         surgeryJobSpec: applied.surgeryJobSpec,
@@ -846,6 +870,7 @@ export const executeShiftStages4And5Effect = (
         confirmAbbaPairsEvaluated: 0,
         debitedUsdMicros: shiftDebitedMicros,
         debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+        tokenUsage: currentTokenUsage(),
         compiledArtifact,
         reanchorFit: applied.reanchorFit,
         surgeryJobSpec: applied.surgeryJobSpec,
@@ -960,6 +985,7 @@ export const executeShiftStages4And5Effect = (
         confirmAbbaPairsEvaluated: 0,
         debitedUsdMicros: shiftDebitedMicros,
         debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+        tokenUsage: currentTokenUsage(),
         compiledArtifact,
         reanchorFit: applied.reanchorFit,
         surgeryJobSpec: applied.surgeryJobSpec,
@@ -1178,7 +1204,8 @@ export const executeShiftStages4And5Effect = (
                 receipt,
                 hypothesisSummary: applied.hypothesisSummary,
                 workspaceDir,
-                surgeryScorecard: settledSurgeryReceipt?.scorecardSummary ?? null
+                surgeryScorecard: settledSurgeryReceipt?.scorecardSummary ?? null,
+                tokenUsage: currentTokenUsage()
               })
             : false
 
@@ -1203,6 +1230,7 @@ export const executeShiftStages4And5Effect = (
           confirmAbbaPairsEvaluated: confirmEvaluation.gate.completedPairs,
           debitedUsdMicros: shiftDebitedMicros,
           debitedUsd: formatRsiUsdCredits(shiftDebitedMicros),
+          tokenUsage: currentTokenUsage(),
           compiledArtifact,
           reanchorFit: applied.reanchorFit,
           surgeryJobSpec: applied.surgeryJobSpec,

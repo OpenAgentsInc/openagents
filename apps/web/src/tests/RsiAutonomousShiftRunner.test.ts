@@ -1232,6 +1232,59 @@ describe("RSI Phase R7: Self-Driving RsiAutonomousShiftRunner + SubstrateSchedul
       if (trainAsHoldoutRes._tag === "Failure") {
         expect(trainAsHoldoutRes.failure.code).toBe("train_substituted_for_holdout")
       }
+
+      // 3f. Exact token usage & `computeInferenceCostMicros` USD-micro charges recorded on shift receipt (#14716)
+      await Effect.runPromise(
+        h.shiftRunner.configureLoopTarget("project", h.projectId, loopId, {
+          workspaceDir: h.workspaceDir,
+          proposerCallback: () =>
+            Effect.succeed({
+              hypothesisSummary: "Lower escalation threshold to 0.30 via DeepSeek V4.1 1214 patch",
+              lever: "L-D_operator_policy",
+              edits: [
+                {
+                  relPath: "policy.json",
+                  content: JSON.stringify(
+                    {
+                      model_identity: "elephant-1-b3f8a934",
+                      decision: { thresholds: { needs_escalation: 0.3 } }
+                    },
+                    null,
+                    2
+                  )
+                }
+              ],
+              usageSteps: [
+                {
+                  principal: "P1_explorer",
+                  model: "openagents/pq4a",
+                  inputTokens: 100_000,
+                  outputTokens: 10_000
+                },
+                {
+                  principal: "P2_proposer",
+                  model: "openagents/psionic-deepseek-v41-1214",
+                  inputTokens: 50_000,
+                  outputTokens: 5_000
+                }
+              ]
+            })
+        })
+      )
+      const meteredShift = await Effect.runPromise(
+        h.shiftRunner.runShift({
+          scope: "project",
+          scopeId: h.projectId,
+          loopIdOrSlug: loopId
+        })
+      )
+      expect(meteredShift.promoted).toBe(true)
+      expect(meteredShift.tokenUsage).toBeDefined()
+      expect(meteredShift.tokenUsage?.totalInputTokens).toBe(150_000)
+      expect(meteredShift.tokenUsage?.totalOutputTokens).toBe(15_000)
+      // pq4a: 100k*$0.0216 + 10k*$0.1296 = 2160 + 1296 = 3456 micros; deepseek-v41-1214: 50k*$0.40 + 5k*$1.60 = 28000 micros -> 31,456 micros
+      expect(meteredShift.tokenUsage?.totalInferenceCostUsdMicros).toBe(31_456)
+      expect(meteredShift.debitedUsdMicros).toBeGreaterThanOrEqual(31_456)
     } finally {
       h.cleanup()
     }

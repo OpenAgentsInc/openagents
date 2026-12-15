@@ -23,6 +23,7 @@ import {
   DEFAULT_US_QUEUE_SPILLOVER_THRESHOLD,
   FLEET_P0_SWARM_MAX_TTFT_MS,
   FLEET_P0_SWARM_MIN_XP_LEVEL,
+  FLEET_RSI_MAX_IDLE_LOAD_PCT,
   FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT,
   HSM_BATCH_MAX_RTT_MS,
   HSM_MIN_SPLIT_PARAMS_B,
@@ -33,6 +34,7 @@ import {
   PYLON_PROD_SPARSE_EXPERT,
   US_SUSTAINED_HIGH_LOAD_SEC,
   admitModeS2SplitTopology,
+  admitRsiIdleEval,
   computeReplicaWaitMs,
   fleetNodeAdmitsRequest,
   fleetPlaneAdmitsV2,
@@ -162,6 +164,7 @@ export {
   DEFAULT_US_QUEUE_SPILLOVER_THRESHOLD,
   FLEET_P0_SWARM_MAX_TTFT_MS,
   FLEET_P0_SWARM_MIN_XP_LEVEL,
+  FLEET_RSI_MAX_IDLE_LOAD_PCT,
   FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT,
   HSM_BATCH_MAX_RTT_MS,
   HSM_MIN_SPLIT_PARAMS_B,
@@ -172,6 +175,7 @@ export {
   PYLON_PROD_SPARSE_EXPERT,
   US_SUSTAINED_HIGH_LOAD_SEC,
   admitModeS2SplitTopology,
+  admitRsiIdleEval,
   computeReplicaWaitMs,
   fleetNodeAdmitsRequest,
   fleetPlaneAdmitsV2,
@@ -766,6 +770,345 @@ export class OaFleetRouter {
     }
   }
 
+  private selectRsiIdleEvalPlan(params: {
+    readonly input: FleetRouterSelectInput
+    readonly now: number
+    readonly isPrivate: boolean
+    readonly reqRequireZdr: boolean
+    readonly reqMinAtLevel: FleetAtLevel
+    readonly explicitMode: FleetSwarmMode | null
+    readonly expectedMerkle: string | undefined
+  }): FleetRoutePlan {
+    const { input, now, isPrivate, reqRequireZdr, reqMinAtLevel, explicitMode, expectedMerkle } = params
+    let sawBusyEligible = false
+
+    const ownedMaterialized = this.materializeOwnedConfigs(input.ownedNodes, input.targetPrivateHostId)
+    const admittedOwned = ownedMaterialized.eligible.filter((b) => {
+      if (!this.backendMatchesCapabilities(b, input)) return false
+      const st = this.states.get(b.id)!
+      const verdict = admitRsiIdleEval({
+        nodeTier: "owned",
+        healthy: st.healthy,
+        reqIsPrivate: isPrivate,
+        reqRequireZdr,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: b.maxCtxTokens ?? FLEET_TPU_MAX_CTX_TOKENS,
+        nodeLoadPct: this.computeLoadPct(b, st),
+        queueDepth: st.reportedQueueDepth,
+        wakingFromBackfill: st.wakingFromBackfill,
+        ownerAllowlisted: true,
+        peerAtLevel: 4,
+        peerZdrCapable: true,
+        peerStrikes: 0
+      })
+      if (verdict === "refuse_rsi_busy" && st.healthy) sawBusyEligible = true
+      return verdict === "ok"
+    })
+
+    if (isPrivate) {
+      if (admittedOwned.length > 0) {
+        return {
+          ok: true,
+          candidates: this.rankPool(admittedOwned, input, now, "owned_private"),
+          asiaMode: this.asiaMode,
+          spilloverActive: false
+        }
+      }
+      if (sawBusyEligible) {
+        return this.failPlan(
+          "priority_rejected",
+          429,
+          `Priority "P3_offline_eval_rsi" backed off: PLANE_0_OWNED host load >= ${FLEET_RSI_MAX_IDLE_LOAD_PCT}% or queue > 0.`
+        )
+      }
+      return ownedMaterialized.sawScopeRefusal
+        ? this.failPlan(
+            "private_scope_refused",
+            403,
+            "Forbidden: target @private node is not in this account's PLANE_0_OWNED allowlist."
+          )
+        : this.failPlan(
+            "private_host_unavailable",
+            404,
+            "No online, capable PLANE_0_OWNED host is available for @private routing."
+          )
+    }
+
+    const swarmConfigs = this.materializeSwarmConfigs(input.swarmPylons).filter((b) =>
+      this.backendMatchesCapabilities(b, input)
+    )
+    const idleSwarm = swarmConfigs.filter((b) => {
+      const meta = b.pylonMeta!
+      const st = this.states.get(b.id)!
+      const peerMode = inferSwarmModeOfCandidate(meta)
+      if (explicitMode === "S3_moa") {
+        if (peerMode === "S2_split") return false
+      } else if (explicitMode !== null && peerMode !== explicitMode) {
+        return false
+      } else if (explicitMode === null && peerMode === "S2_split") {
+        return false
+      }
+      const merkleOk =
+        expectedMerkle === undefined ||
+        expectedMerkle.length === 0 ||
+        meta.modelMerkleRoot === expectedMerkle
+      if (!merkleOk || meta.estimatedTtftMs < 0) return false
+
+      const planeCheck = fleetPlaneAdmitsV2({
+        nodeTier: "pylon_swarm",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: meta.maxCtxTokens,
+        priority: "P0_interactive_paid",
+        ownerAllowlisted: false,
+        peerAtLevel: meta.atLevel,
+        peerZdrCapable: meta.zdrCapable,
+        peerStrikes: meta.strikes
+      })
+      if (planeCheck !== "ok") return false
+
+      const verdict = admitRsiIdleEval({
+        nodeTier: "pylon_swarm",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: meta.maxCtxTokens,
+        nodeLoadPct: this.computeLoadPct(b, st),
+        queueDepth: st.reportedQueueDepth,
+        wakingFromBackfill: st.wakingFromBackfill,
+        ownerAllowlisted: false,
+        peerAtLevel: meta.atLevel,
+        peerZdrCapable: meta.zdrCapable,
+        peerStrikes: meta.strikes
+      })
+      if (verdict === "refuse_rsi_busy") sawBusyEligible = true
+      return verdict === "ok"
+    })
+
+    const eligibleTee = this.backends.filter((b) => {
+      if (b.tier !== "tee_gpu" || !this.backendMatchesCapabilities(b, input)) return false
+      const st = this.states.get(b.id)!
+      const planeCheck = fleetPlaneAdmitsV2({
+        nodeTier: "tee_gpu",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: b.maxCtxTokens ?? FLEET_GPU_MAX_CTX_TOKENS,
+        priority: "P0_interactive_paid",
+        ownerAllowlisted: false,
+        peerAtLevel: 4,
+        peerZdrCapable: true,
+        peerStrikes: 0
+      })
+      if (planeCheck !== "ok") return false
+      const verdict = admitRsiIdleEval({
+        nodeTier: "tee_gpu",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: b.maxCtxTokens ?? FLEET_GPU_MAX_CTX_TOKENS,
+        nodeLoadPct: this.computeLoadPct(b, st),
+        queueDepth: st.reportedQueueDepth,
+        wakingFromBackfill: st.wakingFromBackfill,
+        ownerAllowlisted: false,
+        peerAtLevel: 4,
+        peerZdrCapable: true,
+        peerStrikes: 0
+      })
+      if (verdict === "refuse_rsi_busy") sawBusyEligible = true
+      return verdict === "ok"
+    })
+
+    const rankedPreferredOwned =
+      input.preferOwned === true && admittedOwned.length > 0
+        ? this.rankPool(admittedOwned, input, now, "owned_preferred")
+        : []
+
+    if (explicitMode !== null) {
+      if (idleSwarm.length > 0) {
+        return {
+          ok: true,
+          candidates: this.rankPool(idleSwarm, input, now, "pylon_explicit_mode"),
+          asiaMode: this.asiaMode,
+          spilloverActive: false
+        }
+      }
+      if (sawBusyEligible) {
+        return this.failPlan(
+          "priority_rejected",
+          429,
+          `Priority "P3_offline_eval_rsi" backed off: PLANE_3_PYLON_SWARM peers are >= ${FLEET_RSI_MAX_IDLE_LOAD_PCT}% load or queued.`
+        )
+      }
+      return this.failPlan(
+        "min_tier_unsatisfied",
+        422,
+        `No idle PLANE_3_PYLON_SWARM peers satisfy explicit swarm mode "${explicitMode}".`
+      )
+    }
+
+    const mustAvoidTpu =
+      reqRequireZdr ||
+      reqMinAtLevel >= 2 ||
+      input.requireTee ||
+      input.estimatedPromptTokens > this.tpuMaxCtxTokens
+
+    if (mustAvoidTpu) {
+      const strictCandidates = [
+        ...rankedPreferredOwned,
+        ...this.rankPool(eligibleTee, input, now, "tee_least_loaded"),
+        ...this.rankPool(idleSwarm, input, now, "pylon_sovereign_tier")
+      ]
+      if (strictCandidates.length > 0) {
+        return {
+          ok: true,
+          candidates: strictCandidates,
+          asiaMode: this.asiaMode,
+          spilloverActive: false
+        }
+      }
+      if (sawBusyEligible) {
+        return this.failPlan(
+          "priority_rejected",
+          429,
+          `Priority "P3_offline_eval_rsi" backed off: eligible TEE/Swarm replicas have load >= ${FLEET_RSI_MAX_IDLE_LOAD_PCT}% or queue > 0.`
+        )
+      }
+      const hasNonQualifyingPeers =
+        this.backends.some(
+          (b) =>
+            this.backendMatchesCapabilities(b, input) &&
+            (b.tier === "tpu_us" || b.tier === "tpu_asia")
+        ) || swarmConfigs.length > 0
+      return this.failPlan(
+        hasNonQualifyingPeers ? "min_tier_unsatisfied" : "inference_not_configured",
+        hasNonQualifyingPeers ? 422 : 503,
+        hasNonQualifyingPeers
+          ? input.modelFamily === "deepseek_v41"
+            ? "Psionic DeepSeek V4.1 Flash runs on Plane 2 Cloud TPU (non-TEE) and cannot satisfy --zdr or @tier:tee."
+            : "Confidential Cloud TEE or qualifying Sovereign Pylon is required for this RSI confidentiality tier."
+          : "No idle Confidential Cloud TEE or Sovereign Pylon backend is configured."
+      )
+    }
+
+    const eligibleUs = this.backends.filter((b) => {
+      if (b.tier !== "tpu_us" || !this.backendMatchesCapabilities(b, input)) return false
+      const st = this.states.get(b.id)!
+      const planeCheck = fleetPlaneAdmitsV2({
+        nodeTier: "tpu_us",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr: false,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: b.maxCtxTokens ?? this.tpuMaxCtxTokens,
+        priority: "P0_interactive_paid",
+        ownerAllowlisted: false,
+        peerAtLevel: 1,
+        peerZdrCapable: false,
+        peerStrikes: 0
+      })
+      if (planeCheck !== "ok") return false
+      const verdict = admitRsiIdleEval({
+        nodeTier: "tpu_us",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr: false,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: b.maxCtxTokens ?? this.tpuMaxCtxTokens,
+        nodeLoadPct: this.computeLoadPct(b, st),
+        queueDepth: st.reportedQueueDepth,
+        wakingFromBackfill: st.wakingFromBackfill,
+        ownerAllowlisted: false,
+        peerAtLevel: 1,
+        peerZdrCapable: false,
+        peerStrikes: 0
+      })
+      if (verdict === "refuse_rsi_busy") sawBusyEligible = true
+      return verdict === "ok"
+    })
+
+    const eligibleAsia = this.backends.filter((b) => {
+      if (b.tier !== "tpu_asia" || !this.backendMatchesCapabilities(b, input)) return false
+      const st = this.states.get(b.id)!
+      if (!st.asiaServeReady) return false
+      const planeCheck = fleetPlaneAdmitsV2({
+        nodeTier: "tpu_asia",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr: false,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: b.maxCtxTokens ?? this.tpuMaxCtxTokens,
+        priority: "P0_interactive_paid",
+        ownerAllowlisted: false,
+        peerAtLevel: 1,
+        peerZdrCapable: false,
+        peerStrikes: 0
+      })
+      if (planeCheck !== "ok") return false
+      const verdict = admitRsiIdleEval({
+        nodeTier: "tpu_asia",
+        healthy: st.healthy,
+        reqIsPrivate: false,
+        reqRequireZdr: false,
+        reqMinAtLevel,
+        estimatedCtx: input.estimatedPromptTokens,
+        nodeMaxCtx: b.maxCtxTokens ?? this.tpuMaxCtxTokens,
+        nodeLoadPct: this.computeLoadPct(b, st),
+        queueDepth: st.reportedQueueDepth,
+        wakingFromBackfill: st.wakingFromBackfill,
+        ownerAllowlisted: false,
+        peerAtLevel: 1,
+        peerZdrCapable: false,
+        peerStrikes: 0
+      })
+      if (verdict === "refuse_rsi_busy") sawBusyEligible = true
+      return verdict === "ok"
+    })
+
+    const ordered: Array<SelectedFleetCandidate> = [
+      ...rankedPreferredOwned,
+      ...this.rankPool(eligibleUs, input, now, "tpu_us_primary"),
+      ...this.rankPool(eligibleAsia, input, now, "tpu_asia_spillover"),
+      ...this.rankPool(idleSwarm, input, now, "pylon_swarm_overflow"),
+      ...this.rankPool(eligibleTee, input, now, "tee_wake_absorption")
+    ]
+    if (ordered.length > 0) {
+      return {
+        ok: true,
+        candidates: ordered,
+        asiaMode: this.asiaMode,
+        spilloverActive: eligibleUs.length === 0 && eligibleAsia.length > 0
+      }
+    }
+    if (sawBusyEligible) {
+      return this.failPlan(
+        "priority_rejected",
+        429,
+        `Priority "P3_offline_eval_rsi" backed off: interactive fleet load >= ${FLEET_RSI_MAX_IDLE_LOAD_PCT}% or queue > 0.`
+      )
+    }
+    return this.failPlan(
+      "inference_not_configured",
+      503,
+      input.modelFamily === "deepseek_v41"
+        ? "Psionic DeepSeek V4.1 Flash TPU backend is not configured (set OA_TPU_DEEPSEEK_URL or OA_TPU_DEEPSEEK_URLS)."
+        : "No idle Psionic fleet upstreams are available for P3_offline_eval_rsi."
+    )
+  }
+
   selectRoutePlan(input: FleetRouterSelectInput): FleetRoutePlan {
     const priority = input.priority ?? "P0_interactive_paid"
     const isPrivate = input.isPrivate === true
@@ -775,13 +1118,6 @@ export class OaFleetRouter {
     const explicitMode = input.explicitSwarmMode ?? null
     const expectedMerkle = input.expectedModelMerkleRoot ?? this.defaultModelMerkleRoot
 
-    if (priority === "P3_offline_eval_rsi") {
-      return this.failPlan(
-        "priority_rejected",
-        429,
-        `Priority "${priority}" cannot be scheduled onto serving routes.`
-      )
-    }
     if (input.estimatedPromptTokens > FLEET_GPU_MAX_CTX_TOKENS) {
       return this.failPlan(
         "context_exceeded",
@@ -803,6 +1139,18 @@ export class OaFleetRouter {
       }
     }
     this.recomputeSupervisorState(0)
+
+    if (priority === "P3_offline_eval_rsi") {
+      return this.selectRsiIdleEvalPlan({
+        input,
+        now,
+        isPrivate,
+        reqRequireZdr,
+        reqMinAtLevel,
+        explicitMode,
+        expectedMerkle
+      })
+    }
 
     const ownedMaterialized = this.materializeOwnedConfigs(input.ownedNodes, input.targetPrivateHostId)
     const admittedOwned = ownedMaterialized.eligible.filter(

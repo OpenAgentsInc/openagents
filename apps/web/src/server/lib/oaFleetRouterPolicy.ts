@@ -28,6 +28,7 @@ export const DEFAULT_HEALTH_POLL_INTERVAL_MS = 5_000
 export const ASIA_CALM_DRAIN_HYSTERESIS_SEC = 600
 export const US_SUSTAINED_HIGH_LOAD_SEC = 60
 export const FLEET_TPU_SWARM_OVERFLOW_LOAD_PCT = 80
+export const FLEET_RSI_MAX_IDLE_LOAD_PCT = 65
 export const FLEET_P0_SWARM_MIN_XP_LEVEL = 2
 export const FLEET_P0_SWARM_MAX_TTFT_MS = 600
 export const HSM_STAGES_MIN = 2
@@ -85,6 +86,7 @@ export type FleetAdmitVerdict =
   | "refuse_peer_strikes"
   | "refuse_swarm_latency_or_mode"
   | "refuse_invalid_plane"
+  | "refuse_rsi_busy"
 
 export interface FleetBackendRuntimeState {
   healthy: boolean
@@ -229,6 +231,52 @@ export const fleetPlaneAdmitsV2 = (input: {
     return input.estimatedCtx <= input.nodeMaxCtx ? "ok" : "refuse_context"
   }
   return "refuse_invalid_plane"
+}
+
+/**
+ * Pure TypeScript mirror of `#authority` `fr_admit_rsi_idle_eval` in
+ * `runtime/gateway/fleet-router-policy.coax` (`#14716`).
+ * Admits `P3_offline_eval_rsi` ONLY onto idle (`loadPct < 65`, `queueDepth === 0`,
+ * `!wakingFromBackfill`) backends while preserving all 4-plane Zero Downgrade invariants.
+ */
+export const admitRsiIdleEval = (input: {
+  readonly nodeTier: FleetBackendTier
+  readonly healthy: boolean
+  readonly reqIsPrivate: boolean
+  readonly reqRequireZdr: boolean
+  readonly reqMinAtLevel: number
+  readonly estimatedCtx: number
+  readonly nodeMaxCtx: number
+  readonly nodeLoadPct: number
+  readonly queueDepth: number
+  readonly wakingFromBackfill: boolean
+  readonly ownerAllowlisted: boolean
+  readonly peerAtLevel: number
+  readonly peerZdrCapable: boolean
+  readonly peerStrikes: number
+}): FleetAdmitVerdict => {
+  if (
+    input.nodeLoadPct < 0 ||
+    input.nodeLoadPct >= FLEET_RSI_MAX_IDLE_LOAD_PCT ||
+    input.queueDepth !== 0 ||
+    input.wakingFromBackfill
+  ) {
+    return "refuse_rsi_busy"
+  }
+  return fleetPlaneAdmitsV2({
+    nodeTier: input.nodeTier,
+    healthy: input.healthy,
+    reqIsPrivate: input.reqIsPrivate,
+    reqRequireZdr: input.reqRequireZdr,
+    reqMinAtLevel: input.reqMinAtLevel,
+    estimatedCtx: input.estimatedCtx,
+    nodeMaxCtx: input.nodeMaxCtx,
+    priority: "P0_interactive_paid",
+    ownerAllowlisted: input.ownerAllowlisted,
+    peerAtLevel: input.peerAtLevel,
+    peerZdrCapable: input.peerZdrCapable,
+    peerStrikes: input.peerStrikes
+  })
 }
 
 export const shouldTpuOverflowToSwarm = (input: {

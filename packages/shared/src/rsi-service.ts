@@ -13,6 +13,7 @@
  */
 import { Effect, Option, Schema } from "effect"
 import type { CutoffDecisionKind } from "./autonomous-substrate.ts"
+import { computeInferenceCostMicros } from "./credits.ts"
 
 // ---------------------------------------------------------------------------
 // Canonical Wire Schema Identifiers (`protocols/proto/registry.json`)
@@ -1392,6 +1393,183 @@ export const computeRsiExpectedLossMicros = (input: {
   const latTerm = latMs * latMicrosPerMs
   const missTerm = ((10_000 - clampedScore) * missCostMicros) / 10_000
   return Math.round(costTerm + latTerm + missTerm)
+}
+
+// ---------------------------------------------------------------------------
+// Confidentiality Model Routing Policy & Exact Token Billing (`#14716`)
+// ---------------------------------------------------------------------------
+
+export const RsiInferencePrincipalKind = Schema.Literals([
+  "P1_explorer",
+  "P2_proposer",
+  "P3_judge",
+  "P4_refinery",
+  "scorer"
+])
+export type RsiInferencePrincipalKind = typeof RsiInferencePrincipalKind.Type
+
+export interface RsiInferenceUsageStep {
+  readonly principal: RsiInferencePrincipalKind
+  readonly model: string
+  readonly inputTokens: number
+  readonly outputTokens: number
+  readonly cachedInputTokens?: number | undefined
+}
+
+export interface RsiComputedUsageStep extends RsiInferenceUsageStep {
+  readonly costUsdMicros: number
+}
+
+export interface RsiShiftUsageSummary {
+  readonly totalInputTokens: number
+  readonly totalOutputTokens: number
+  readonly totalCachedInputTokens: number
+  readonly totalInferenceCostUsdMicros: number
+  readonly steps: ReadonlyArray<RsiComputedUsageStep>
+}
+
+export const computeRsiUsageStepCostMicros = (step: RsiInferenceUsageStep): number =>
+  computeInferenceCostMicros({
+    model: step.model,
+    inputTokens: step.inputTokens,
+    outputTokens: step.outputTokens,
+    cachedInputTokens: step.cachedInputTokens
+  })
+
+export const summarizeRsiUsageSteps = (
+  steps: ReadonlyArray<RsiInferenceUsageStep>
+): RsiShiftUsageSummary => {
+  let totalInputTokens = 0
+  let totalOutputTokens = 0
+  let totalCachedInputTokens = 0
+  let totalInferenceCostUsdMicros = 0
+  const computed: Array<RsiComputedUsageStep> = []
+
+  for (const s of steps) {
+    const inp = Math.max(0, Math.trunc(Number.isFinite(s.inputTokens) ? s.inputTokens : 0))
+    const out = Math.max(0, Math.trunc(Number.isFinite(s.outputTokens) ? s.outputTokens : 0))
+    const cached = Math.min(
+      inp,
+      Math.max(0, Math.trunc(Number.isFinite(s.cachedInputTokens ?? 0) ? (s.cachedInputTokens ?? 0) : 0))
+    )
+    const costUsdMicros = computeInferenceCostMicros({
+      model: s.model,
+      inputTokens: inp,
+      outputTokens: out,
+      cachedInputTokens: cached
+    })
+    totalInputTokens += inp
+    totalOutputTokens += out
+    totalCachedInputTokens += cached
+    totalInferenceCostUsdMicros += costUsdMicros
+    computed.push({
+      principal: s.principal,
+      model: s.model,
+      inputTokens: inp,
+      outputTokens: out,
+      ...(cached > 0 ? { cachedInputTokens: cached } : {}),
+      costUsdMicros
+    })
+  }
+
+  return {
+    totalInputTokens,
+    totalOutputTokens,
+    totalCachedInputTokens,
+    totalInferenceCostUsdMicros,
+    steps: computed
+  }
+}
+
+export interface RsiConfidentialityModelPolicy {
+  readonly confidentialityTier: RsiConfidentialityTier
+  readonly explorerModel: string
+  readonly proposerFastModel: string
+  readonly proposerDeepModel: string
+  readonly judgeConfirmModel: string
+  readonly refineryReviewModel: string
+  readonly allowPlane2NonTee: boolean
+  readonly requireTee: boolean
+  readonly requireZdr: boolean
+  readonly isPrivate: boolean
+  readonly minAtLevel: 1 | 2 | 3 | 4
+}
+
+/**
+ * Resolves the strict Zero Downgrade model & fleet routing policy for an RSI loop's
+ * `confidentialityTier` (`#14716`):
+ * - `confidential_silicon`: strictly TEE (`openagents/pq4a-confidential` on Plane 1 TDX+H100 CC
+ *   or Plane 3 `AtLevel == 4` ZDR Pylons; NEVER routes to Plane 2 `psionic-deepseek-v41-1214`).
+ * - `local_enrolled_only`: strictly Plane 0 (`openagents/pq4a@private`).
+ * - `hardened_os` / `measured_bare_metal`: `AtLevel >= 2 / 3` (`allowPlane2NonTee: false`).
+ * - `standard_zdr`: cross-family `openagents/pq4a` + `openagents/psionic-deepseek-v41-1214`.
+ */
+export const resolveRsiConfidentialityModelPolicy = (
+  confidentialityTier: RsiConfidentialityTier
+): RsiConfidentialityModelPolicy => {
+  if (confidentialityTier === "confidential_silicon") {
+    return {
+      confidentialityTier,
+      explorerModel: "openagents/pq4a-confidential",
+      proposerFastModel: "openagents/pq4a-confidential",
+      proposerDeepModel: "openagents/pq4a-confidential",
+      judgeConfirmModel: "openagents/pq4a-confidential",
+      refineryReviewModel: "openagents/pq4a-confidential",
+      allowPlane2NonTee: false,
+      requireTee: true,
+      requireZdr: true,
+      isPrivate: false,
+      minAtLevel: 4
+    }
+  }
+  if (confidentialityTier === "local_enrolled_only") {
+    return {
+      confidentialityTier,
+      explorerModel: "openagents/pq4a@private",
+      proposerFastModel: "openagents/pq4a@private",
+      proposerDeepModel: "openagents/pq4a@private",
+      judgeConfirmModel: "openagents/pq4a@private",
+      refineryReviewModel: "openagents/pq4a@private",
+      allowPlane2NonTee: false,
+      requireTee: false,
+      requireZdr: false,
+      isPrivate: true,
+      minAtLevel: 1
+    }
+  }
+  if (confidentialityTier === "hardened_os" || confidentialityTier === "measured_bare_metal") {
+    const minAtLevel = confidentialityTier === "measured_bare_metal" ? 3 : 2
+    const suffix =
+      confidentialityTier === "measured_bare_metal"
+        ? "@tier:measured-bare-metal"
+        : "@tier:hardened-os"
+    return {
+      confidentialityTier,
+      explorerModel: `openagents/pq4a${suffix}`,
+      proposerFastModel: `openagents/pq4a${suffix}`,
+      proposerDeepModel: "openagents/pq4a-confidential",
+      judgeConfirmModel: "openagents/pq4a-confidential",
+      refineryReviewModel: "openagents/pq4a-confidential",
+      allowPlane2NonTee: false,
+      requireTee: false,
+      requireZdr: false,
+      isPrivate: false,
+      minAtLevel
+    }
+  }
+  return {
+    confidentialityTier: "standard_zdr",
+    explorerModel: "openagents/pq4a",
+    proposerFastModel: "openagents/pq4a",
+    proposerDeepModel: "openagents/psionic-deepseek-v41-1214",
+    judgeConfirmModel: "openagents/psionic-deepseek-v41-1214",
+    refineryReviewModel: "openagents/psionic-deepseek-v41-1214",
+    allowPlane2NonTee: true,
+    requireTee: false,
+    requireZdr: false,
+    isPrivate: false,
+    minAtLevel: 1
+  }
 }
 
 // ---------------------------------------------------------------------------

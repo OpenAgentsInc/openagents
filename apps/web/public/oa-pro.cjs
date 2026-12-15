@@ -6767,6 +6767,13 @@ TaggedError()("RsiLoopError", {
 decodeUnknownOption(RsiScoreOutputV1Json);
 decodeUnknownOption(RsiCalibrationReceiptJson);
 decodeUnknownOption(RsiPromotionReceiptJson);
+Literals([
+	"P1_explorer",
+	"P2_proposer",
+	"P3_judge",
+	"P4_refinery",
+	"scorer"
+]);
 // src/standalone/oa-pro-rsi.ts
 var TEMPLATE_SHORTHAND_MAP = {
 	t1: "T1_repo_performance",

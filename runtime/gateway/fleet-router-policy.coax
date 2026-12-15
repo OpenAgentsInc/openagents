@@ -56,6 +56,7 @@ FR_SWARM_MODE_S2_SPLIT :: 2;
 FR_SWARM_MODE_S3_MOA :: 3;
 
 FR_TPU_SWARM_OVERFLOW_LOAD_PCT :: 80;
+FR_RSI_MAX_IDLE_LOAD_PCT :: 65;
 FR_P0_SWARM_MIN_XP_LEVEL :: 2;
 FR_P0_SWARM_MAX_TTFT_MS :: 600;
 
@@ -80,6 +81,7 @@ FR_REFUSE_ZDR_OR_TIER :: 5;
 FR_REFUSE_PEER_STRIKES :: 6;
 FR_REFUSE_SWARM_LATENCY_OR_MODE :: 7;
 FR_REFUSE_INVALID_PLANE :: 8;
+FR_REFUSE_RSI_BUSY :: 9;
 
 #test "TEE and >32K prompts never admit onto non-TEE TPU tiers, and P2/P3 batch jobs never enter interactive slots" {
   #assert fr_node_admits(FR_TIER_TEE_GPU, true, true, 0, FR_PRIO_P0_INTERACTIVE);
@@ -477,4 +479,85 @@ fr_replica_wait_ms :: (inflight_prefill_tok: int, prefill_tps: int, active_decod
 fr_prefer_sticky :: (sticky_eligible: bool, sticky_load_pct: int, sticky_wait_ms: int, best_wait_ms: int, max_affinity_wait_ms: int) -> bool #export_c #effects(all) {
   if !sticky_eligible || sticky_load_pct >= 95 { return false; }
   return sticky_wait_ms - best_wait_ms <= max_affinity_wait_ms;
+}
+
+#test "P3_offline_eval_rsi idle admission requires load < 65%, queue_depth == 0, !waking_from_backfill, and full 4-plane Zero Downgrade isolation" {
+  // Idle boundary checks on PLANE_1_CLOUD_TEE and PLANE_2_CLOUD_TPU
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_1_CLOUD_TEE, true, false, true, FR_AT_LEVEL_TEE_GPU, 4096, FR_GPU_MAX_CTX, 0, 0, false, false, 4, true, 0) == FR_ADMIT_OK;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4096, FR_TPU_MAX_CTX, 64, 0, false, false, 1, false, 0) == FR_ADMIT_OK;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4096, FR_TPU_MAX_CTX, 65, 0, false, false, 1, false, 0) == FR_REFUSE_RSI_BUSY;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4096, FR_TPU_MAX_CTX, -1, 0, false, false, 1, false, 0) == FR_REFUSE_RSI_BUSY;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4096, FR_TPU_MAX_CTX, 20, 1, false, false, 1, false, 0) == FR_REFUSE_RSI_BUSY;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4096, FR_TPU_MAX_CTX, 20, -1, false, false, 1, false, 0) == FR_REFUSE_RSI_BUSY;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4096, FR_TPU_MAX_CTX, 20, 0, true, false, 1, false, 0) == FR_REFUSE_RSI_BUSY;
+
+  // Forwarded 4-plane Zero Downgrade & @private isolation checks
+  #assert fr_admit_rsi_idle_eval(-1, true, false, false, FR_AT_LEVEL_OPEN, 1024, 32768, 10, 0, false, true, 4, true, 0) == FR_REFUSE_INVALID_PLANE;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_0_OWNED, true, true, true, FR_AT_LEVEL_TEE_GPU, 4096, 65536, 15, 0, false, true, 4, true, 0) == FR_ADMIT_OK;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_0_OWNED, true, true, false, FR_AT_LEVEL_OPEN, 4096, 65536, 15, 0, false, false, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_1_CLOUD_TEE, false, false, false, FR_AT_LEVEL_OPEN, 1024, FR_GPU_MAX_CTX, 10, 0, false, false, 4, true, 0) == FR_REFUSE_UNHEALTHY;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_1_CLOUD_TEE, true, true, false, FR_AT_LEVEL_OPEN, 1024, FR_GPU_MAX_CTX, 10, 0, false, true, 4, true, 0) == FR_REFUSE_PRIVATE_SCOPE;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, true, FR_AT_LEVEL_OPEN, 1024, FR_TPU_MAX_CTX, 10, 0, false, false, 1, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_TEE_GPU, 1024, FR_TPU_MAX_CTX, 10, 0, false, false, 1, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4097, 4096, 10, 0, false, false, 1, false, 0) == FR_REFUSE_CONTEXT;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_2_CLOUD_TPU, true, false, false, FR_AT_LEVEL_OPEN, 4096, 4096, 10, 0, false, false, 1, false, 0) == FR_ADMIT_OK;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_3_PYLON_SWARM, true, false, true, FR_AT_LEVEL_TEE_GPU, 2048, 65536, 30, 0, false, false, FR_AT_LEVEL_TEE_GPU, true, 0) == FR_ADMIT_OK;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_3_PYLON_SWARM, true, false, true, FR_AT_LEVEL_TEE_GPU, 2048, 65536, 30, 0, false, false, FR_AT_LEVEL_TEE_GPU, false, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_MEASURED_BARE_METAL, 2048, 65536, 30, 0, false, false, FR_AT_LEVEL_HARDENED_OS, true, 0) == FR_REFUSE_ZDR_OR_TIER;
+  #assert fr_admit_rsi_idle_eval(FR_PLANE_3_PYLON_SWARM, true, false, false, FR_AT_LEVEL_OPEN, 2048, 65536, 30, 0, false, false, FR_AT_LEVEL_TEE_GPU, true, 1) == FR_REFUSE_PEER_STRIKES;
+}
+
+#forall "P3_offline_eval_rsi never admits busy nodes or violates Zero Downgrade / @private isolation across all planes" plane: 0..<5, req_priv: bool, req_zdr: bool, min_lvl: 1..<5 #steps 100000000 {
+  for load_pct: [4] int . [-1, 0, 64, 65] {
+    for q_depth: [2] int . [0, 1] {
+      for waking: [2] bool . [false, true] {
+        v := fr_admit_rsi_idle_eval(plane, true, req_priv, req_zdr, min_lvl, 4096, FR_TPU_MAX_CTX, load_pct, q_depth, waking, true, FR_AT_LEVEL_TEE_GPU, true, 0);
+        if load_pct < 0 || load_pct >= FR_RSI_MAX_IDLE_LOAD_PCT || q_depth != 0 || waking {
+          #assert v == FR_REFUSE_RSI_BUSY;
+        }
+        if req_priv && plane != FR_PLANE_0_OWNED {
+          #assert v != FR_ADMIT_OK;
+        }
+        if (plane == FR_PLANE_2_CLOUD_TPU || plane == FR_PLANE_2_CLOUD_TPU_ASIA) && (req_zdr || req_priv || min_lvl > FR_AT_LEVEL_OPEN) {
+          #assert v != FR_ADMIT_OK;
+        }
+      }
+    }
+  }
+}
+
+fr_admit_rsi_idle_eval :: (
+  node_plane: int,
+  healthy: bool,
+  req_is_private: bool,
+  req_require_zdr: bool,
+  req_min_at_level: int,
+  estimated_ctx: int,
+  node_max_ctx: int,
+  node_load_pct: int,
+  queue_depth: int,
+  waking_from_backfill: bool,
+  owner_allowlisted: bool,
+  peer_at_level: int,
+  peer_zdr_capable: bool,
+  peer_strikes: int
+) -> int #export_c #effects(all) {
+  if node_load_pct < 0 || node_load_pct >= FR_RSI_MAX_IDLE_LOAD_PCT || queue_depth != 0 || waking_from_backfill {
+    return FR_REFUSE_RSI_BUSY;
+  }
+  // fr_plane_admits_v2 evaluates identical bounds for FR_PRIO_P0_INTERACTIVE (0) and FR_PRIO_P1_SPILLOVER (1) on every plane.
+  return fr_plane_admits_v2(
+    node_plane,
+    healthy,
+    req_is_private,
+    req_require_zdr,
+    req_min_at_level,
+    estimated_ctx,
+    node_max_ctx,
+    FR_PRIO_P0_INTERACTIVE, // mutant: equivalent
+    owner_allowlisted,
+    peer_at_level,
+    peer_zdr_capable,
+    peer_strikes
+  );
 }

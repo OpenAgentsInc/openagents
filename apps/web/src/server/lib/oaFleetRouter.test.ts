@@ -6,6 +6,11 @@ import { promisify } from "node:util"
 import { Effect, Layer } from "effect"
 import { HttpRouter, HttpServer } from "effect/http"
 import { afterEach, describe, expect, it } from "vitest"
+import {
+  resolveRsiConfidentialityModelPolicy,
+  summarizeRsiUsageSteps
+} from "@openagentsinc/shared/rsi-service.ts"
+import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
 import { ActionInvokeService } from "../ActionInvokeService.ts"
 import { Auth, signNativeAccessToken } from "../Auth.ts"
 import { BehavioralSurgeryMarketplaceService } from "../BehavioralSurgeryMarketplaceService.ts"
@@ -17,6 +22,7 @@ import { SwarmXpRewardsService } from "../SwarmXpRewardsService.ts"
 import { makeInferenceRoutes } from "../routes/inferenceRoutes.ts"
 import {
   admitModeS2SplitTopology,
+  admitRsiIdleEval,
   admitSignedCacheAffinity,
   buildFleetBackendsFromEnv,
   computePrefixAffinityKey,
@@ -1935,4 +1941,221 @@ describe("Unified 4-Plane oa-fleet-router v2 (OO-01 / IE-13 / DM-01 — openagen
     },
     120_000
   )
+
+  it("admits P3_offline_eval_rsi onto idle (<65% load, queueDepth=0) PQ4A, PQ4A-Confidential, and DeepSeek V4.1 1214 planes, backs off with 429 when busy, blocks confidential_silicon from Plane 2, and computes exact USD-micro token charges (#14716)", () => {
+    const env = {
+      OA_CONFIDENTIAL_QWEN4_URLS: "oa-conf-h100=http://127.0.0.1:19801/v1/chat/completions",
+      OA_CONFIDENTIAL_QWEN4_TOKEN: "conf_tok",
+      OA_TPU_US_URLS: "oa-serve-us=http://127.0.0.1:19802/v1/chat/completions",
+      OA_TPU_DEEPSEEK_URLS: "oa-serve-deepseek=http://127.0.0.1:19803/v1/chat/completions",
+      OA_TPU_TOKEN: "tpu_tok",
+      OA_PSIONIC_MODEL_MERKLE_ROOT: CANONICAL_MERKLE_ROOT
+    }
+    const router = new OaFleetRouter({
+      backends: buildFleetBackendsFromEnv(env),
+      expectedModelMerkleRoot: CANONICAL_MERKLE_ROOT
+    })
+
+    // 1. Mark all three planes healthy & idle (load < 65%, queueDepth == 0)
+    router.applyHealthSnapshot("oa-conf-h100", {
+      healthy: true,
+      activeSlots: 10,
+      maxSlots: 100,
+      queueDepth: 0,
+      wakingFromBackfill: false
+    })
+    router.applyHealthSnapshot("oa-serve-us", {
+      healthy: true,
+      activeSlots: 64,
+      maxSlots: 100,
+      queueDepth: 0,
+      wakingFromBackfill: false
+    })
+    router.applyHealthSnapshot("oa-serve-deepseek", {
+      healthy: true,
+      activeSlots: 30,
+      maxSlots: 100,
+      queueDepth: 0,
+      wakingFromBackfill: false,
+      modelFamily: "deepseek_v41"
+    })
+
+    // 1a. `openagents/pq4a` (`standard_zdr`) routes cleanly at 64% TPU load (`< 65%`)
+    const idlePq4a = router.selectRoutePlan({
+      requireTee: false,
+      effectiveMinTier: "auto",
+      estimatedPromptTokens: 4_096,
+      affinityKey: "rsi-p1-explorer",
+      modelFamily: "qwen4",
+      priority: "P3_offline_eval_rsi"
+    })
+    expect(idlePq4a.ok).toBe(true)
+    expect(idlePq4a.candidates[0]?.backend.id).toBe("oa-serve-us")
+    expect(idlePq4a.candidates[0]?.plane).toBe(2)
+
+    // 1b. `openagents/pq4a-confidential` (`confidential_silicon`) routes cleanly to Plane 1 TEE GPU
+    const confPolicy = resolveRsiConfidentialityModelPolicy("confidential_silicon")
+    expect(confPolicy.allowPlane2NonTee).toBe(false)
+    expect(confPolicy.explorerModel).toBe("openagents/pq4a-confidential")
+    expect(confPolicy.proposerDeepModel).toBe("openagents/pq4a-confidential")
+
+    const idlePq4aConf = router.selectRoutePlan({
+      requireTee: confPolicy.requireTee,
+      requireZdr: confPolicy.requireZdr,
+      effectiveMinTier: "tee",
+      minAtLevel: confPolicy.minAtLevel,
+      estimatedPromptTokens: 8_192,
+      affinityKey: "rsi-conf-proposer",
+      modelFamily: "qwen4",
+      priority: "P3_offline_eval_rsi"
+    })
+    expect(idlePq4aConf.ok).toBe(true)
+    expect(idlePq4aConf.candidates.every((c) => c.plane === 1)).toBe(true)
+    expect(idlePq4aConf.candidates[0]?.backend.id).toBe("oa-conf-h100")
+
+    // 1c. `openagents/psionic-deepseek-v41-1214` (`standard_zdr`) routes cleanly to Plane 2 DeepSeek TPU
+    const stdPolicy = resolveRsiConfidentialityModelPolicy("standard_zdr")
+    expect(stdPolicy.allowPlane2NonTee).toBe(true)
+    expect(stdPolicy.proposerDeepModel).toBe("openagents/psionic-deepseek-v41-1214")
+
+    const idleDeepSeek = router.selectRoutePlan({
+      requireTee: false,
+      effectiveMinTier: "auto",
+      estimatedPromptTokens: 8_192,
+      affinityKey: "rsi-p2-deepseek",
+      modelFamily: "deepseek_v41",
+      priority: "P3_offline_eval_rsi"
+    })
+    expect(idleDeepSeek.ok).toBe(true)
+    expect(idleDeepSeek.candidates[0]?.backend.id).toBe("oa-serve-deepseek")
+    expect(idleDeepSeek.candidates[0]?.plane).toBe(2)
+
+    // 2. `confidential_silicon` (`requireTee` / `requireZdr`) NEVER routes onto Plane 2 `psionic-deepseek-v41-1214`
+    const forbiddenDeepSeekOnConf = router.selectRoutePlan({
+      requireTee: confPolicy.requireTee,
+      requireZdr: confPolicy.requireZdr,
+      effectiveMinTier: "tee",
+      minAtLevel: confPolicy.minAtLevel,
+      estimatedPromptTokens: 4_096,
+      affinityKey: "rsi-conf-ds-attempt",
+      modelFamily: "deepseek_v41",
+      priority: "P3_offline_eval_rsi"
+    })
+    expect(forbiddenDeepSeekOnConf.ok).toBe(false)
+    expect(forbiddenDeepSeekOnConf.errorStatus).toBe(422)
+    expect(forbiddenDeepSeekOnConf.errorCode).toBe("min_tier_unsatisfied")
+
+    // 3. High interactive load (>= 65%) or non-zero queueDepth triggers 429 priority_rejected backoff
+    router.applyHealthSnapshot("oa-conf-h100", {
+      healthy: true,
+      activeSlots: 65,
+      maxSlots: 100,
+      queueDepth: 0,
+      wakingFromBackfill: false
+    })
+    router.applyHealthSnapshot("oa-serve-us", {
+      healthy: true,
+      activeSlots: 70,
+      maxSlots: 100,
+      queueDepth: 0,
+      wakingFromBackfill: false
+    })
+    router.applyHealthSnapshot("oa-serve-deepseek", {
+      healthy: true,
+      activeSlots: 20,
+      maxSlots: 100,
+      queueDepth: 2,
+      wakingFromBackfill: false,
+      modelFamily: "deepseek_v41"
+    })
+
+    const busyPq4a = router.selectRoutePlan({
+      requireTee: false,
+      effectiveMinTier: "auto",
+      estimatedPromptTokens: 4_096,
+      affinityKey: "rsi-busy-pq4a",
+      modelFamily: "qwen4",
+      priority: "P3_offline_eval_rsi"
+    })
+    expect(busyPq4a.ok).toBe(false)
+    expect(busyPq4a.errorStatus).toBe(429)
+    expect(busyPq4a.errorCode).toBe("priority_rejected")
+
+    const busyDeepSeek = router.selectRoutePlan({
+      requireTee: false,
+      effectiveMinTier: "auto",
+      estimatedPromptTokens: 4_096,
+      affinityKey: "rsi-queued-ds",
+      modelFamily: "deepseek_v41",
+      priority: "P3_offline_eval_rsi"
+    })
+    expect(busyDeepSeek.ok).toBe(false)
+    expect(busyDeepSeek.errorStatus).toBe(429)
+    expect(busyDeepSeek.errorCode).toBe("priority_rejected")
+
+    expect(
+      admitRsiIdleEval({
+        nodeTier: "tpu_us",
+        healthy: true,
+        reqIsPrivate: false,
+        reqRequireZdr: false,
+        reqMinAtLevel: 1,
+        estimatedCtx: 4_096,
+        nodeMaxCtx: 32_768,
+        nodeLoadPct: 20,
+        queueDepth: 0,
+        wakingFromBackfill: true,
+        ownerAllowlisted: false,
+        peerAtLevel: 1,
+        peerZdrCapable: false,
+        peerStrikes: 0
+      })
+    ).toBe("refuse_rsi_busy")
+
+    // 4. Exact `computeInferenceCostMicros` & `summarizeRsiUsageSteps` USD-micro shift billing
+    const summary = summarizeRsiUsageSteps([
+      {
+        principal: "P1_explorer",
+        model: "openagents/pq4a",
+        inputTokens: 100_000,
+        outputTokens: 10_000,
+        cachedInputTokens: 50_000
+      },
+      {
+        principal: "P2_proposer",
+        model: "openagents/psionic-deepseek-v41-1214",
+        inputTokens: 50_000,
+        outputTokens: 5_000
+      },
+      {
+        principal: "P3_judge",
+        model: "openagents/pq4a-confidential",
+        inputTokens: 100_000,
+        outputTokens: 5_000
+      }
+    ])
+    const expectedPq4a = computeInferenceCostMicros({
+      model: "openagents/pq4a",
+      inputTokens: 100_000,
+      outputTokens: 10_000,
+      cachedInputTokens: 50_000
+    })
+    const expectedDeepSeek = computeInferenceCostMicros({
+      model: "openagents/psionic-deepseek-v41-1214",
+      inputTokens: 50_000,
+      outputTokens: 5_000
+    })
+    const expectedConf = computeInferenceCostMicros({
+      model: "openagents/pq4a-confidential",
+      inputTokens: 100_000,
+      outputTokens: 5_000
+    })
+    expect(expectedPq4a).toBe(2_430) // 50k*$0.0216 + 50k*$0.00108 + 10k*$0.1296 = 1080 + 54 + 1296 = 2430 micros
+    expect(expectedDeepSeek).toBe(28_000) // 50k*$0.40 + 5k*$1.60 = 20000 + 8000 = 28000 micros
+    expect(expectedConf).toBe(3_510) // 100k*$0.027 + 5k*$0.162 = 2700 + 810 = 3510 micros
+    expect(summary.totalInferenceCostUsdMicros).toBe(33_940)
+    expect(summary.totalInputTokens).toBe(250_000)
+    expect(summary.totalOutputTokens).toBe(20_000)
+    expect(summary.totalCachedInputTokens).toBe(50_000)
+  })
 })

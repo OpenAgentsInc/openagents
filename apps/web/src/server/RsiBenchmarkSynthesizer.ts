@@ -8,8 +8,10 @@
 import { spawn } from "node:child_process"
 import { createHash } from "node:crypto"
 import { Clock, Context, Duration, Effect, FileSystem, Layer, Option, Path, Ref, Schema } from "effect"
+import { computeInferenceCostMicros } from "@openagentsinc/shared/credits.ts"
 import { scanMemorySecret, scanMemoryWriteForSecrets } from "@openagentsinc/shared/memory-ledger.ts"
 import { NodePersistenceLayer } from "@openagentsinc/shared/node/effect-filesystem.ts"
+import type { RsiInferenceUsageStep } from "@openagentsinc/shared/rsi-service.ts"
 
 export const RSI_MAX_SCORER_TIMEOUT_SECONDS = 900
 export const RSI_DEFAULT_SCORER_TIMEOUT_SECONDS = 300
@@ -340,7 +342,12 @@ export const RsiScorerStdoutLineSchema = Schema.Struct({
   score_bps: Schema.Number,
   golden_regressed: Schema.optional(Schema.Boolean),
   harness_errors: Schema.optional(Schema.Number),
-  metrics: Schema.optional(Schema.Record(Schema.String, Schema.Number))
+  metrics: Schema.optional(Schema.Record(Schema.String, Schema.Number)),
+  model: Schema.optional(Schema.String),
+  input_tokens: Schema.optional(Schema.Number),
+  output_tokens: Schema.optional(Schema.Number),
+  cached_input_tokens: Schema.optional(Schema.Number),
+  cost_usd_micros: Schema.optional(Schema.Number)
 })
 export type RsiScorerStdoutLine = typeof RsiScorerStdoutLineSchema.Type
 
@@ -365,6 +372,7 @@ export interface RsiScorerProbeResult {
   readonly goldenRegressed: boolean; readonly harnessErrors: number
   readonly metrics: Readonly<Record<string, number>>; readonly durationMs: number
   readonly costUsdMicros?: number | undefined
+  readonly usageSteps?: ReadonlyArray<RsiInferenceUsageStep> | undefined
 }
 
 export interface RsiScorerRunnerApi {
@@ -774,6 +782,32 @@ export const defaultSubprocessScorerRunner: RsiScorerRunnerApi = {
     if (request.scorerSpec.expectedSchemaId !== undefined && decoded.schema !== request.scorerSpec.expectedSchemaId) {
       return yield* synthErr("scorer_schema_mismatch", 422, `Scorer schema tag "${decoded.schema ?? "<missing>"}" did not match expected "${request.scorerSpec.expectedSchemaId}".`)
     }
+    const hasTokenUsage =
+      (decoded.input_tokens !== undefined && decoded.input_tokens > 0) ||
+      (decoded.output_tokens !== undefined && decoded.output_tokens > 0)
+    const tokenStep: RsiInferenceUsageStep | undefined = hasTokenUsage
+      ? {
+          principal: "scorer",
+          model: decoded.model ?? "openagents/pq4a",
+          inputTokens: Math.max(0, Math.trunc(decoded.input_tokens ?? 0)),
+          outputTokens: Math.max(0, Math.trunc(decoded.output_tokens ?? 0)),
+          ...(decoded.cached_input_tokens !== undefined
+            ? { cachedInputTokens: Math.max(0, Math.trunc(decoded.cached_input_tokens)) }
+            : {})
+        }
+      : undefined
+    const computedCostUsdMicros =
+      decoded.cost_usd_micros !== undefined
+        ? Math.max(0, Math.trunc(decoded.cost_usd_micros))
+        : tokenStep !== undefined
+          ? computeInferenceCostMicros({
+              model: tokenStep.model,
+              inputTokens: tokenStep.inputTokens,
+              outputTokens: tokenStep.outputTokens,
+              cachedInputTokens: tokenStep.cachedInputTokens
+            })
+          : undefined
+
     return {
       exitCode: raw.exitCode,
       passed: raw.exitCode === 0 ? (decoded.passed ?? true) : false,
@@ -781,7 +815,9 @@ export const defaultSubprocessScorerRunner: RsiScorerRunnerApi = {
       goldenRegressed: decoded.golden_regressed ?? false,
       harnessErrors: Math.max(0, Math.round(decoded.harness_errors ?? 0)),
       metrics: decoded.metrics ?? {},
-      durationMs
+      durationMs,
+      ...(computedCostUsdMicros !== undefined ? { costUsdMicros: computedCostUsdMicros } : {}),
+      ...(tokenStep !== undefined ? { usageSteps: [tokenStep] } : {})
     }
   })
 }

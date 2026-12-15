@@ -24,8 +24,10 @@ import type { CheckerScorecardInput } from "./behavioralSurgeryMarketplaceHelper
 import {
   admitRsiCandidateMutation,
   type RsiFailureCode,
+  type RsiInferenceUsageStep,
   type RsiLeverKind,
-  type RsiLoopSpec
+  type RsiLoopSpec,
+  summarizeRsiUsageSteps
 } from "@openagentsinc/shared/rsi-service.ts"
 import {
   canonicalJsonString,
@@ -136,6 +138,7 @@ export interface RsiProposerCallbackOutput {
   readonly lever?: RsiLeverKind | undefined
   readonly edits: ReadonlyArray<{ readonly relPath: string; readonly content: string }>
   readonly proposerCostUsdMicros?: number | undefined
+  readonly usageSteps?: ReadonlyArray<RsiInferenceUsageStep> | undefined
   readonly efficiencyGainBps?: number | undefined
   readonly authorityMutantsSurvived?: number | undefined
   readonly optimizerLabelOverride?: string | undefined
@@ -174,6 +177,7 @@ export interface AppliedCandidateMutation {
   readonly reanchorFit: ReAnchorFitResult | null
   readonly surgeryJobSpec: SurgeryJobSpec | null
   readonly surgeryContractId: typeof BEHAVIORAL_SURGERY_CONTRACT | null
+  readonly usageSteps?: ReadonlyArray<RsiInferenceUsageStep> | undefined
 }
 
 export interface RsiCandidateMutatorContext extends RsiProposerCallbackContext {
@@ -805,6 +809,10 @@ export const makeDefaultRsiCandidateMutator = (
         }
 
         const combinedDigest = sha256Hex(canonicalJsonString(proposed.edits))
+        const usageDerivedCost =
+          proposed.usageSteps !== undefined && proposed.usageSteps.length > 0
+            ? summarizeRsiUsageSteps(proposed.usageSteps).totalInferenceCostUsdMicros
+            : undefined
         return {
           optimizerId: proposed.optimizerLabelOverride ?? PROPOSER_CALLBACK_OPTIMIZER_ID,
           lever,
@@ -813,7 +821,10 @@ export const makeDefaultRsiCandidateMutator = (
           rawSignatureKey: sigRaw,
           normalizedDeadEndSignature: normSig,
           touchedPaths: relPaths,
-          proposerCostUsdMicros: Math.max(0, Math.trunc(proposed.proposerCostUsdMicros ?? 15_000)),
+          proposerCostUsdMicros: Math.max(
+            0,
+            Math.trunc(proposed.proposerCostUsdMicros ?? usageDerivedCost ?? 15_000)
+          ),
           efficiencyGainBps: Math.trunc(proposed.efficiencyGainBps ?? 0),
           authorityMutantsSurvived: Math.max(0, Math.trunc(proposed.authorityMutantsSurvived ?? 0)),
           artifactPayloadDigest: combinedDigest,
@@ -822,7 +833,8 @@ export const makeDefaultRsiCandidateMutator = (
           candidateSnapshot: candidateSnap,
           reanchorFit: null,
           surgeryJobSpec: null,
-          surgeryContractId: null
+          surgeryContractId: null,
+          ...(proposed.usageSteps !== undefined ? { usageSteps: proposed.usageSteps } : {})
         } satisfies AppliedCandidateMutation
       }
 
