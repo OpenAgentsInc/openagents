@@ -410,3 +410,298 @@ export const dashboardThreadScrollPinSubscription = Subscription.make(
     )
   )
 )
+
+export const mintDashboardConversationId = (): string => {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID()
+  }
+  const bytes = new Uint8Array(16)
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    crypto.getRandomValues(bytes)
+  } else {
+    for (let i = 0; i < 16; i += 1) bytes[i] = Math.floor(Math.random() * 256)
+  }
+  bytes[6] = (bytes[6]! & 0x0f) | 0x40
+  bytes[8] = (bytes[8]! & 0x3f) | 0x80
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+export const deriveDashboardConversationTitle = (prompt: string): string => {
+  const clean = prompt.trim().replace(/\s+/g, " ")
+  if (clean.length === 0) return "New Session"
+  return clean.length > 72 ? `${clean.slice(0, 71)}…` : clean
+}
+
+export const DashboardSyncEventSchema = Schema.Struct({
+  kind: Schema.Literals([
+    "started",
+    "user_message",
+    "text_delta",
+    "thinking_delta",
+    "tool_call",
+    "tool_result",
+    "completed",
+    "failed",
+    "cancelled"
+  ]),
+  text: Schema.optional(Schema.String),
+  toolId: Schema.optional(Schema.String),
+  toolName: Schema.optional(Schema.String),
+  toolArgs: Schema.optional(Schema.String),
+  failed: Schema.optional(Schema.Boolean),
+  stopReason: Schema.optional(Schema.String)
+})
+export type DashboardSyncEvent = typeof DashboardSyncEventSchema.Type
+
+export const persistDashboardTurnToCloud = (input: {
+  readonly operation: string
+  readonly conversationId: string
+  readonly turnId: string
+  readonly title: string
+  readonly model: string
+  readonly teamId?: string | null | undefined
+  readonly events: ReadonlyArray<DashboardSyncEvent>
+}): Effect.Effect<boolean> =>
+  Effect.tryPromise({
+    try: async (signal) => {
+      if (typeof fetch !== "function" || input.events.length === 0) return false
+      const res = await defaultApiHttpBoundary.fetch("/api/v1/sync", {
+        method: "POST",
+        credentials: "same-origin",
+        headers: {
+          "content-type": "application/json",
+          accept: "application/json"
+        },
+        body: JSON.stringify({
+          operation: input.operation,
+          conversation: input.conversationId,
+          turn: input.turnId,
+          title: input.title,
+          compute: "cloud",
+          model: input.model,
+          sourceDevice: "web",
+          ...(input.teamId && input.teamId.trim().length > 0
+            ? { teamId: input.teamId.trim() }
+            : {}),
+          events: input.events
+        }),
+        signal,
+        timeoutMs: 15_000
+      })
+      return res.ok
+    },
+    catch: () => false
+  }).pipe(Effect.orElseSucceed(() => false))
+
+export const reconstructDashboardTurnsFromEvents = (
+  rawEvents: ReadonlyArray<Record<string, unknown>>
+): Array<DashboardTurn> => {
+  const turns: Array<DashboardTurn> = []
+  let activeAssistant: {
+    id: string
+    text: string
+    reasoning: string
+    toolCalls: Array<DashboardToolCall>
+    error?: string
+  } | null = null
+  let seq = 0
+
+  const flushAssistant = () => {
+    if (activeAssistant === null) return
+    if (
+      activeAssistant.text.length > 0 ||
+      activeAssistant.reasoning.length > 0 ||
+      activeAssistant.toolCalls.length > 0 ||
+      activeAssistant.error !== undefined
+    ) {
+      turns.push({
+        id: activeAssistant.id,
+        role: "assistant",
+        text: activeAssistant.text,
+        reasoning: activeAssistant.reasoning,
+        reasoningActive: false,
+        toolCalls: activeAssistant.toolCalls,
+        streaming: false,
+        ...(activeAssistant.error !== undefined ? { error: activeAssistant.error } : {})
+      })
+    }
+    activeAssistant = null
+  }
+
+  const ensureAssistant = () => {
+    if (activeAssistant === null) {
+      seq += 1
+      activeAssistant = {
+        id: `loaded-asst-${seq}`,
+        text: "",
+        reasoning: "",
+        toolCalls: []
+      }
+    }
+    return activeAssistant
+  }
+
+  for (const ev of rawEvents) {
+    const kind = typeof ev["kind"] === "string" ? ev["kind"] : ""
+    const text = typeof ev["text"] === "string" ? ev["text"] : ""
+    if (kind === "user_message") {
+      flushAssistant()
+      if (text.trim().length > 0) {
+        seq += 1
+        turns.push({
+          id: `loaded-user-${seq}`,
+          role: "user",
+          text,
+          reasoning: "",
+          toolCalls: [],
+          streaming: false
+        })
+      }
+    } else if (kind === "thinking_delta") {
+      if (text.length > 0) {
+        const asst = ensureAssistant()
+        asst.reasoning += text
+      }
+    } else if (kind === "text_delta") {
+      if (text.length > 0) {
+        const asst = ensureAssistant()
+        asst.text += text
+      }
+    } else if (kind === "tool_call") {
+      const asst = ensureAssistant()
+      const callId =
+        typeof ev["toolId"] === "string" && ev["toolId"].trim().length > 0
+          ? ev["toolId"].trim()
+          : `tc-${asst.toolCalls.length + 1}`
+      const name = typeof ev["toolName"] === "string" ? ev["toolName"] : "tool"
+      const argumentsJson = typeof ev["toolArgs"] === "string" ? ev["toolArgs"] : "{}"
+      asst.toolCalls.push({
+        id: callId,
+        name,
+        argumentsJson,
+        status: "done",
+        output: "",
+        expanded: false
+      })
+    } else if (kind === "tool_result") {
+      const asst = ensureAssistant()
+      const callId = typeof ev["toolId"] === "string" ? ev["toolId"].trim() : ""
+      const failed = ev["failed"] === true
+      const existingIdx =
+        callId.length > 0 ? asst.toolCalls.findIndex((tc) => tc.id === callId) : -1
+      if (existingIdx >= 0) {
+        const existing = asst.toolCalls[existingIdx]!
+        asst.toolCalls[existingIdx] = {
+          ...existing,
+          output: text,
+          status: failed ? "failed" : "done"
+        }
+      }
+    } else if (kind === "failed") {
+      if (text.trim().length > 0) {
+        const asst = ensureAssistant()
+        asst.error = text.trim()
+      }
+      flushAssistant()
+    } else if (kind === "completed" || kind === "cancelled") {
+      flushAssistant()
+    }
+  }
+  flushAssistant()
+  return turns
+}
+
+export interface LoadedDashboardConversationPayload {
+  readonly id: string
+  readonly title: string
+  readonly model: string | null
+  readonly turns: ReadonlyArray<DashboardTurn>
+}
+
+export const loadDashboardConversation = (
+  conversationId: string
+): Effect.Effect<LoadedDashboardConversationPayload> =>
+  Effect.tryPromise({
+    try: async (signal): Promise<LoadedDashboardConversationPayload> => {
+      const encoded = encodeURIComponent(conversationId)
+      const [convRes, eventsRes] = await Promise.all([
+        defaultApiHttpBoundary.fetch(`/api/v1/conversations/${encoded}`, {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { accept: "application/json" },
+          signal,
+          timeoutMs: 10_000
+        }),
+        defaultApiHttpBoundary.fetch(`/api/v1/conversations/${encoded}/events?after=0`, {
+          credentials: "same-origin",
+          cache: "no-store",
+          headers: { accept: "application/json" },
+          signal,
+          timeoutMs: 10_000
+        })
+      ])
+      let title = ""
+      let model: string | null = null
+      if (convRes.ok) {
+        const convJson = (await convRes.json().catch(() => null)) as Record<string, unknown> | null
+        const conv =
+          convJson !== null && typeof convJson["conversation"] === "object" && convJson["conversation"] !== null
+            ? (convJson["conversation"] as Record<string, unknown>)
+            : convJson
+        if (conv !== null) {
+          if (typeof conv["title"] === "string") title = conv["title"].trim()
+          if (typeof conv["model"] === "string" && conv["model"].trim().length > 0) {
+            model = conv["model"].trim()
+          }
+        }
+      }
+      let rawEvents: Array<Record<string, unknown>> = []
+      if (eventsRes.ok) {
+        const evJson = (await eventsRes.json().catch(() => null)) as Record<string, unknown> | null
+        if (evJson !== null && Array.isArray(evJson["events"])) {
+          rawEvents = evJson["events"].filter(
+            (item): item is Record<string, unknown> =>
+              typeof item === "object" && item !== null && !Array.isArray(item)
+          )
+        }
+      }
+      const turns = reconstructDashboardTurnsFromEvents(rawEvents)
+      if (title.length === 0) {
+        const firstUser = turns.find((t) => t.role === "user")
+        if (firstUser !== undefined) {
+          title = deriveDashboardConversationTitle(firstUser.text)
+        }
+      }
+      return { id: conversationId, title, model, turns }
+    },
+    catch: () => ({ id: conversationId, title: "", model: null, turns: [] })
+  }).pipe(
+    Effect.orElseSucceed(
+      (): LoadedDashboardConversationPayload => ({
+        id: conversationId,
+        title: "",
+        model: null,
+        turns: []
+      })
+    )
+  )
+
+export const fetchDashboardCreditsBalanceMicros = (): Effect.Effect<number | null> =>
+  Effect.tryPromise({
+    try: async (signal): Promise<number | null> => {
+      if (typeof fetch !== "function") return null
+      const res = await defaultApiHttpBoundary.fetch("/api/credits/status", {
+        credentials: "same-origin",
+        cache: "no-store",
+        headers: { accept: "application/json" },
+        signal,
+        timeoutMs: 10_000
+      })
+      if (!res.ok) return null
+      const raw = (await res.json().catch(() => null)) as Record<string, unknown> | null
+      const bal = raw !== null ? raw["balanceUsdMicros"] : null
+      return typeof bal === "number" && Number.isFinite(bal) ? Math.max(0, Math.trunc(bal)) : null
+    },
+    catch: () => null
+  }).pipe(Effect.orElseSucceed(() => null))

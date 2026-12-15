@@ -1021,6 +1021,7 @@ export const createOpenAgentsServerLayer = (overrides: OpenAgentsServerOverrides
 
       yield* router.add("GET", "/", renderAuthedSsrRequest)
       yield* router.add("GET", "/chat", renderAuthedSsrRequest)
+      yield* router.add("GET", "/chat/:id", renderAuthedSsrRequest)
     })
   ).pipe(Layer.provide([SessionStream.layerSsr, WorkspaceQueriesServer, SessionCommandsNoop]))
 

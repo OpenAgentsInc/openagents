@@ -29,18 +29,25 @@ import {
 } from "../queries/WorkspaceQueries.ts"
 import {
   buildOutgoingMessages,
+  DashboardSyncEventSchema,
   DashboardTurnSchema,
   dashboardThreadScrollPinSubscription,
   DEFAULT_GITHUB_TOOL_NAMES,
+  deriveDashboardConversationTitle,
   executeDashboardGitHubTool,
+  fetchDashboardCreditsBalanceMicros,
   fetchDashboardGitHubTools,
   firstNameFromLabel,
   FocusDashboardComposerCommand,
   formatDashboardToolLabel,
   formatGitHubToolSummary,
   formatTtft,
+  loadDashboardConversation,
+  mintDashboardConversationId,
+  persistDashboardTurnToCloud,
   resolveDashboardThreadScroller,
   scrollDashboardScrollerToBottom,
+  type DashboardSyncEvent,
   type DashboardToolCall,
   type DashboardTurn
 } from "./dashboardHelpers.ts"
@@ -93,6 +100,71 @@ const ScrollDashboardThreadCommand = Command.make(
     })
 )
 
+const PersistDashboardTurnCommand = Command.make(
+  "dashboard/PersistTurn",
+  {
+    args: {
+      operation: Schema.String,
+      conversationId: Schema.String,
+      turnId: Schema.String,
+      title: Schema.String,
+      model: Schema.String,
+      teamId: Schema.NullOr(Schema.String),
+      events: Schema.Array(DashboardSyncEventSchema)
+    },
+    mode: "queue"
+  },
+  (args) =>
+    persistDashboardTurnToCloud({
+      operation: args.operation,
+      conversationId: args.conversationId,
+      turnId: args.turnId,
+      title: args.title,
+      model: args.model,
+      teamId: args.teamId,
+      events: args.events
+    }).pipe(
+      Effect.map((ok) => (ok ? DashboardMessage.RefreshedSidebar() : DashboardMessage.Noop()))
+    )
+)
+
+const buildAssistantSyncEvents = (
+  turn: DashboardTurn | undefined,
+  stopped: boolean
+): Array<DashboardSyncEvent> => {
+  if (turn === undefined) return []
+  const events: Array<DashboardSyncEvent> = []
+  if (turn.reasoning.trim().length > 0) {
+    events.push({ kind: "thinking_delta", text: turn.reasoning })
+  }
+  for (const tc of turn.toolCalls) {
+    events.push({
+      kind: "tool_call",
+      toolId: tc.id,
+      toolName: tc.name,
+      toolArgs: tc.argumentsJson
+    })
+    if (tc.status === "done" || tc.status === "failed") {
+      events.push({
+        kind: "tool_result",
+        toolId: tc.id,
+        toolName: tc.name,
+        text: tc.output,
+        failed: tc.status === "failed"
+      })
+    }
+  }
+  if (turn.text.length > 0) {
+    events.push({ kind: "text_delta", text: turn.text })
+  }
+  if (turn.error !== undefined && turn.error.trim().length > 0) {
+    events.push({ kind: "failed", text: turn.error.trim() })
+  } else {
+    events.push({ kind: stopped ? "cancelled" : "completed", stopReason: stopped ? "cancelled" : "end_turn" })
+  }
+  return events
+}
+
 export const DashboardPageProps = Schema.Struct({
   signedIn: Schema.optional(Schema.Boolean),
   sidebarOpen: Schema.optional(Schema.Boolean),
@@ -102,7 +174,8 @@ export const DashboardPageProps = Schema.Struct({
   creditsLabel: Schema.optional(Schema.String),
   githubConnected: Schema.optional(Schema.Boolean),
   githubLogin: Schema.optional(Schema.NullOr(Schema.String)),
-  simpleDec14Launch: Schema.optional(Schema.Boolean)
+  simpleDec14Launch: Schema.optional(Schema.Boolean),
+  initialConversationId: Schema.optional(Schema.NullOr(Schema.String))
 })
 
 const DashboardNavSchema = Schema.Literals(["home", "projects"])
@@ -112,6 +185,10 @@ const DashboardModel = Schema.Struct({
   activeNav: DashboardNavSchema,
   localTeamId: Schema.NullOr(Schema.String),
   localTeamTouched: Schema.Boolean,
+  conversationId: Schema.NullOr(Schema.String),
+  syncedRouteConvId: Schema.NullOr(Schema.String),
+  conversationTitle: Schema.String,
+  loadedConversationId: Schema.NullOr(Schema.String),
   messages: Schema.Array(DashboardTurnSchema),
   selectedModel: Schema.String,
   readyModelIds: Schema.NullOr(Schema.Array(Schema.String)),
@@ -120,6 +197,7 @@ const DashboardModel = Schema.Struct({
   activeAssistantId: Schema.NullOr(Schema.String),
   activeBillingTeamId: Schema.NullOr(Schema.String),
   balanceRefresh: Schema.Number,
+  fetchedCreditsMicros: Schema.NullOr(Schema.Number),
   githubLoadedKey: Schema.NullOr(Schema.String),
   githubConnectedOverride: Schema.NullOr(Schema.Boolean),
   githubLoginOverride: Schema.NullOr(Schema.String),
@@ -136,6 +214,14 @@ const DashboardMessage = UiSchema.TaggedEnum({
   OpenedCommandPalette: {},
   SelectedNav: { nav: DashboardNavSchema },
   SelectedConversation: { id: Schema.String },
+  SyncedRouteConversation: { id: Schema.NullOr(Schema.String) },
+  LoadedConversation: {
+    id: Schema.String,
+    title: Schema.String,
+    model: Schema.NullOr(Schema.String),
+    turns: Schema.Array(DashboardTurnSchema)
+  },
+  LoadedCreditsBalance: { balanceUsdMicros: Schema.NullOr(Schema.Number) },
   ToggledInboxShelf: { shelf: Schema.String },
   ToggledInboxPin: { id: Schema.String, pinned: Schema.Boolean },
   ToggledInboxSnooze: { id: Schema.String, snoozed: Schema.Boolean },
@@ -294,6 +380,10 @@ export const DashboardPage = Html.component({
     activeNav: "home" as const,
     localTeamId: props.activeTeamId ?? null,
     localTeamTouched: false,
+    conversationId: props.initialConversationId ?? null,
+    syncedRouteConvId: props.initialConversationId ?? null,
+    conversationTitle: "",
+    loadedConversationId: null,
     messages: [],
     selectedModel: PSIONIC_QWEN4_TEE_MODEL,
     readyModelIds: null,
@@ -302,6 +392,7 @@ export const DashboardPage = Html.component({
     activeAssistantId: null,
     activeBillingTeamId: null,
     balanceRefresh: 0,
+    fetchedCreditsMicros: null,
     githubLoadedKey: null,
     githubConnectedOverride: null,
     githubLoginOverride: null,
@@ -318,6 +409,54 @@ export const DashboardPage = Html.component({
     const subs: Array<Subscription.Subscription<typeof DashboardMessage.Type>> = []
     if (model.messages.length > 0) {
       subs.push(dashboardThreadScrollPinSubscription)
+    }
+    const routeConvId = props.initialConversationId ?? null
+    if (
+      props.simpleDec14Launch === true &&
+      !model.streaming &&
+      routeConvId !== model.syncedRouteConvId
+    ) {
+      subs.push(
+        Subscription.make(
+          `dashboard/sync-route-conv:${routeConvId ?? "new"}`,
+          Stream.succeed(DashboardMessage.SyncedRouteConversation({ id: routeConvId }))
+        )
+      )
+    }
+    if (
+      props.signedIn === true &&
+      model.conversationId !== null &&
+      model.loadedConversationId !== model.conversationId &&
+      !model.streaming
+    ) {
+      const targetId = model.conversationId
+      subs.push(
+        Subscription.make(
+          `dashboard/load-conv:${targetId}`,
+          Stream.fromEffect(loadDashboardConversation(targetId)).pipe(
+            Stream.map((loaded) =>
+              DashboardMessage.LoadedConversation({
+                id: loaded.id,
+                title: loaded.title,
+                model: loaded.model,
+                turns: [...loaded.turns]
+              })
+            )
+          )
+        )
+      )
+    }
+    if (props.signedIn === true) {
+      subs.push(
+        Subscription.make(
+          `dashboard/credits-status:${model.balanceRefresh}`,
+          Stream.fromEffect(fetchDashboardCreditsBalanceMicros()).pipe(
+            Stream.map((balanceUsdMicros) =>
+              DashboardMessage.LoadedCreditsBalance({ balanceUsdMicros })
+            )
+          )
+        )
+      )
     }
     const ghKey = `${props.signedIn === true ? "authed" : "anon"}:${props.githubConnected === true ? "1" : "0"}:${props.githubLogin ?? ""}`
     if (props.signedIn === true && model.githubLoadedKey !== ghKey) {
@@ -471,7 +610,53 @@ export const DashboardPage = Html.component({
     ToggledSidebar: ($) =>
       $.evolve({ sidebarOpen: !$.model.sidebarOpen }).emit(DashboardEmit.ToggledSidebar()),
     OpenedCommandPalette: ($) => $.emit(DashboardEmit.OpenedCommandPalette()),
-    SelectedConversation: ($, { id }) => $.emit(DashboardEmit.SelectedConversation({ id })),
+    SelectedConversation: ($, { id }) =>
+      $.props.simpleDec14Launch === true
+        ? $.evolve({
+            activeNav: "home" as const,
+            conversationId: id,
+            conversationTitle: "",
+            loadedConversationId: null,
+            messages: [],
+            streaming: false,
+            activeAssistantId: null
+          }).run(
+            Command.map(
+              Router.push(AppRoute, AppRoute.Conversation({ params: { id } })),
+              () => Component.noop
+            )
+          )
+        : $.emit(DashboardEmit.SelectedConversation({ id })),
+    SyncedRouteConversation: ($, { id }) =>
+      id === $.model.conversationId
+        ? $.evolve({ syncedRouteConvId: id })
+        : $.evolve({
+            activeNav: "home" as const,
+            conversationId: id,
+            syncedRouteConvId: id,
+            conversationTitle: "",
+            loadedConversationId: null,
+            messages: [],
+            streaming: false,
+            activeAssistantId: null
+          }),
+    LoadedConversation: ($, { id, title, model: savedModel, turns }) => {
+      if ($.model.conversationId !== id || $.model.streaming) return $.model
+      const nextModel =
+        savedModel !== null && DASHBOARD_MODELS.some((m) => m.id === savedModel)
+          ? savedModel
+          : $.model.selectedModel
+      return $.evolve({
+        loadedConversationId: id,
+        conversationTitle: title || $.model.conversationTitle,
+        selectedModel: nextModel,
+        messages: [...turns]
+      }).run(ScrollDashboardThreadCommand.make({ force: true }))
+    },
+    LoadedCreditsBalance: ($, { balanceUsdMicros }) =>
+      balanceUsdMicros !== null
+        ? $.evolve({ fetchedCreditsMicros: balanceUsdMicros })
+        : $.model,
     ToggledInboxShelf: ($, { shelf }) => {
       const prev = $.model.collapsedInboxShelves
       const next = prev.includes(shelf) ? prev.filter((s) => s !== shelf) : [...prev, shelf]
@@ -509,10 +694,18 @@ export const DashboardPage = Html.component({
       nav === "home"
         ? $.evolve({
             activeNav: nav,
+            conversationId: null,
+            conversationTitle: "",
+            loadedConversationId: null,
             messages: [],
             streaming: false,
             activeAssistantId: null
-          }).run(FocusDashboardComposerCommand.make({}))
+          }).run(
+            FocusDashboardComposerCommand.make({}),
+            ...($.props.simpleDec14Launch === true
+              ? [Command.map(Router.push(AppRoute, AppRoute.ChatIndex()), () => Component.noop)]
+              : [])
+          )
         : $.run(Command.map(Router.push(AppRoute, AppRoute.Projects()), () => Component.noop)),
     PickedTeam: ($, { teamId }) =>
       $.evolve({ localTeamId: teamId, localTeamTouched: true }).emit(
@@ -527,6 +720,15 @@ export const DashboardPage = Html.component({
       const trimmed = prompt.trim()
       if (trimmed.length === 0) return $.model
       const nextRunId = $.model.activeRunId + 1
+      const isNewConversation = $.model.conversationId === null
+      const convId = $.model.conversationId ?? mintDashboardConversationId()
+      const title =
+        $.model.conversationTitle.trim().length > 0
+          ? $.model.conversationTitle
+          : deriveDashboardConversationTitle(trimmed)
+      const activeTeamId = $.model.localTeamTouched
+        ? $.model.localTeamId
+        : ($.props.activeTeamId ?? null)
       const userId = `dash-user-${nextRunId}`
       const assistantId = `dash-asst-${nextRunId}`
       const settledPrev = $.model.messages.map((turn) =>
@@ -552,13 +754,42 @@ export const DashboardPage = Html.component({
         }
       ]
       return $.evolve({
+        conversationId: convId,
+        conversationTitle: title,
+        loadedConversationId: convId,
         messages: nextMessages,
         streaming: true,
         activeRunId: nextRunId,
         activeAssistantId: assistantId,
         activeBillingTeamId: billingTeamId ?? null,
         disabledGitHubToolNames: disabledToolIds ? [...disabledToolIds] : []
-      }).run(ScrollDashboardThreadCommand.make({ force: true }))
+      }).run(
+        ScrollDashboardThreadCommand.make({ force: true }),
+        ...($.props.signedIn === true
+          ? [
+              PersistDashboardTurnCommand.make({
+                operation: `dash-u-${convId}-${nextRunId}`,
+                conversationId: convId,
+                turnId: `turn-${nextRunId}`,
+                title,
+                model: $.model.selectedModel,
+                teamId: activeTeamId,
+                events: [
+                  { kind: "started" as const },
+                  { kind: "user_message" as const, text: trimmed }
+                ]
+              })
+            ]
+          : []),
+        ...($.props.simpleDec14Launch === true && isNewConversation
+          ? [
+              Command.map(
+                Router.replace(AppRoute, AppRoute.Conversation({ params: { id: convId } })),
+                () => Component.noop
+              )
+            ]
+          : [])
+      )
     },
     TypedDraft: ($) =>
       $.model.messages.length > 0
@@ -602,23 +833,55 @@ export const DashboardPage = Html.component({
       }),
     StoppedStream: ($) => {
       if (!$.model.streaming) return $.model
+      const updatedMessages = updateAssistantTurn(
+        $.model.messages,
+        $.model.activeAssistantId,
+        (turn) => ({
+          ...turn,
+          streaming: false
+        })
+      )
+      const finishedTurn = updatedMessages.find((t) => t.id === $.model.activeAssistantId)
+      const syncEvents = buildAssistantSyncEvents(finishedTurn, true)
+      const activeTeamId = $.model.localTeamTouched
+        ? $.model.localTeamId
+        : ($.props.activeTeamId ?? null)
       return $.evolve({
         streaming: false,
         activeAssistantId: null,
         balanceRefresh: $.model.balanceRefresh + 1,
-        messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
-          ...turn,
-          streaming: false
-        }))
-      })
+        messages: updatedMessages
+      }).run(
+        ...($.props.signedIn === true && $.model.conversationId !== null && syncEvents.length > 0
+          ? [
+              PersistDashboardTurnCommand.make({
+                operation: `dash-a-${$.model.conversationId}-${$.model.activeRunId}`,
+                conversationId: $.model.conversationId,
+                turnId: `turn-${$.model.activeRunId}`,
+                title: $.model.conversationTitle,
+                model: $.model.selectedModel,
+                teamId: activeTeamId,
+                events: syncEvents
+              })
+            ]
+          : [])
+      )
     },
     StartedNewChat: ($) =>
       $.evolve({
         activeNav: "home" as const,
+        conversationId: null,
+        conversationTitle: "",
+        loadedConversationId: null,
         messages: [],
         streaming: false,
         activeAssistantId: null
-      }).run(FocusDashboardComposerCommand.make({})),
+      }).run(
+        FocusDashboardComposerCommand.make({}),
+        ...($.props.simpleDec14Launch === true
+          ? [Command.map(Router.push(AppRoute, AppRoute.ChatIndex()), () => Component.noop)]
+          : [])
+      ),
     ReceivedHeaders: ($, msg) => {
       if (msg.runId !== $.model.activeRunId) return $.model
       return $.evolve({
@@ -722,11 +985,10 @@ export const DashboardPage = Html.component({
     },
     CompletedStream: ($, msg) => {
       if (msg.runId !== $.model.activeRunId) return $.model
-      return $.evolve({
-        streaming: false,
-        activeAssistantId: null,
-        balanceRefresh: $.model.balanceRefresh + 1,
-        messages: updateAssistantTurn($.model.messages, $.model.activeAssistantId, (turn) => ({
+      const updatedMessages = updateAssistantTurn(
+        $.model.messages,
+        $.model.activeAssistantId,
+        (turn) => ({
           ...turn,
           streaming: false,
           reasoningActive: false,
@@ -734,8 +996,34 @@ export const DashboardPage = Html.component({
           ...(msg.planeLabel !== undefined ? { planeLabel: msg.planeLabel } : {}),
           ...(msg.ttftMs !== undefined ? { ttftMs: msg.ttftMs } : {}),
           ...(msg.tokensPerSec !== undefined ? { tokensPerSec: msg.tokensPerSec } : {})
-        }))
-      }).run(ScrollDashboardThreadCommand.make({ force: false }))
+        })
+      )
+      const finishedTurn = updatedMessages.find((t) => t.id === $.model.activeAssistantId)
+      const syncEvents = buildAssistantSyncEvents(finishedTurn, false)
+      const activeTeamId = $.model.localTeamTouched
+        ? $.model.localTeamId
+        : ($.props.activeTeamId ?? null)
+      return $.evolve({
+        streaming: false,
+        activeAssistantId: null,
+        balanceRefresh: $.model.balanceRefresh + 1,
+        messages: updatedMessages
+      }).run(
+        ScrollDashboardThreadCommand.make({ force: false }),
+        ...($.props.signedIn === true && $.model.conversationId !== null && syncEvents.length > 0
+          ? [
+              PersistDashboardTurnCommand.make({
+                operation: `dash-a-${$.model.conversationId}-${msg.runId}`,
+                conversationId: $.model.conversationId,
+                turnId: `turn-${msg.runId}`,
+                title: $.model.conversationTitle,
+                model: $.model.selectedModel,
+                teamId: activeTeamId,
+                events: syncEvents
+              })
+            ]
+          : [])
+      )
     },
     FailedStream: ($, msg) => {
       if (msg.runId !== $.model.activeRunId) return $.model
@@ -791,9 +1079,15 @@ export const DashboardPage = Html.component({
       activeTeamId !== null && teamOrActiveCreditsMicros <= 0 && personalCreditsMicros > 0
         ? personalCreditsMicros
         : teamOrActiveCreditsMicros
+    const displayCreditsMicros =
+      activeTeamId === null && model.fetchedCreditsMicros !== null
+        ? model.fetchedCreditsMicros
+        : effectiveCreditsMicros > 0
+          ? effectiveCreditsMicros
+          : (model.fetchedCreditsMicros ?? 0)
     const effectiveBillingTeamId =
       activeTeamId !== null && teamOrActiveCreditsMicros > 0 ? activeTeamId : null
-    const resolvedCreditsLabel = props.creditsLabel ?? formatUsdCredits(effectiveCreditsMicros)
+    const resolvedCreditsLabel = props.creditsLabel ?? formatUsdCredits(displayCreditsMicros)
 
     const teamSwitcher = SidebarTeamSwitcher(h, {
       key: "dashboard-team-switcher",
@@ -1033,6 +1327,14 @@ export const DashboardPage = Html.component({
       conversations: rawConversations,
       projects,
       nowMs: Date.now(),
+      ...(model.conversationId !== null ? { activeSessionId: model.conversationId } : {}),
+      activeSessionRunning: model.streaming,
+      ...(model.conversationTitle.trim().length > 0
+        ? { activeSessionTitle: model.conversationTitle }
+        : {}),
+      activeSessionHasMessages: model.messages.length > 0,
+      activeTeamId,
+      activeSessionTeamId: activeTeamId,
       onSelect: (id) => DashboardMessage.SelectedConversation({ id }),
       onTogglePin: (id, pinned) => DashboardMessage.ToggledInboxPin({ id, pinned }),
       onToggleSnooze: (id, snoozed) => DashboardMessage.ToggledInboxSnooze({ id, snoozed }),

@@ -12,6 +12,10 @@ import {
 import { Schema } from "effect"
 import { AppRoute } from "@openagentsinc/shared/routes.ts"
 import { App } from "../client/App.ts"
+import {
+  deriveDashboardConversationTitle,
+  reconstructDashboardTurnsFromEvents
+} from "../client/pages/dashboardHelpers.ts"
 import { parsePlaygroundUrlQuery } from "../client/pages/PlaygroundPage.ts"
 import playgroundContent from "../client/content/playground.json" with { type: "json" }
 import type { PlaygroundModelSpec } from "@openagentsinc/ui/showcase"
@@ -420,5 +424,66 @@ describe("SIMPLEDEC14LAUNCH — $5 starter credit anti-abuse & single-page conso
       assert.notInclude(html, 'data-testid="dashboard-nav-projects"')
       assert.notInclude(html, 'href="/settings/usage"')
       assert.notInclude(html, 'href="/settings/connectors"')
+
+      const { html: convHtml } = yield* ssr(App, Router.props(AppRoute)).pipe(
+        Effect.provide(
+          Layer.mergeAll(
+            TestHost.layer(),
+            Router.memory({
+              routes: AppRoute,
+              url: "/chat/11111111-1111-4111-8111-111111111111"
+            }),
+            SessionStream.layerSsr,
+            WorkspaceQueriesSsr,
+            SessionCommandsNoop,
+            AuthStatusQuery.toLayer(() =>
+              Effect.succeed({
+                checked: true,
+                authenticated: true,
+                signedIn: true,
+                isAdmin: false,
+                authRequired: true,
+                workosEnabled: true,
+                apiConsoleOnly: false,
+                apiConsoleLaunch: true,
+                simpleDec14Launch: true,
+                launchStarterClaimed: true,
+                thirdPartyLinked: true,
+                needsThirdPartyLink: false,
+                accountId: "wos_user_chat_1",
+                label: "Chris David",
+                email: "dev@example.com",
+                githubConnected: true,
+                githubNeedsReauth: false,
+                githubLogin: "octocat",
+                githubScopes: ["repo"]
+              })
+            )
+          )
+        )
+      )
+      assert.include(convHtml, 'data-testid="dashboard-page"')
+
+      assert.strictEqual(
+        deriveDashboardConversationTitle("  How are   you today? "),
+        "How are you today?"
+      )
+      const rebuilt = reconstructDashboardTurnsFromEvents([
+        { kind: "started" },
+        { kind: "user_message", text: "How are you today?" },
+        { kind: "thinking_delta", text: "Thinking..." },
+        { kind: "tool_call", toolId: "c1", toolName: "github_list_repos", toolArgs: "{}" },
+        { kind: "tool_result", toolId: "c1", toolName: "github_list_repos", text: "ok", failed: false },
+        { kind: "text_delta", text: "Doing well!" },
+        { kind: "completed", stopReason: "end_turn" }
+      ])
+      assert.strictEqual(rebuilt.length, 2)
+      assert.strictEqual(rebuilt[0]!.role, "user")
+      assert.strictEqual(rebuilt[0]!.text, "How are you today?")
+      assert.strictEqual(rebuilt[1]!.role, "assistant")
+      assert.strictEqual(rebuilt[1]!.reasoning, "Thinking...")
+      assert.strictEqual(rebuilt[1]!.text, "Doing well!")
+      assert.strictEqual(rebuilt[1]!.toolCalls.length, 1)
+      assert.strictEqual(rebuilt[1]!.toolCalls[0]!.output, "ok")
     }))
 })

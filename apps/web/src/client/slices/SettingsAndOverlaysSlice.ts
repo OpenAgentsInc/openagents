@@ -219,7 +219,7 @@ export const renderEarlyPublicOrAuthRoute = (
     opts.authStatus?.simpleDec14Launch === true &&
     !opts.isDesktop &&
     !opts.isMobileNative &&
-    model.route._tag === "ChatIndex"
+    (model.route._tag === "ChatIndex" || model.route._tag === "Conversation")
 
   if (isSimpleDec14Chat) {
     if (opts.authStatus === null || !opts.authStatus.checked) {
@@ -237,6 +237,8 @@ export const renderEarlyPublicOrAuthRoute = (
       )
     }
     if (opts.authStatus.signedIn || !opts.authStatus.authRequired) {
+      const initialConversationId =
+        model.route._tag === "Conversation" ? model.route.params.id : null
       return ThemeProvider(h, {
         theme: "dark",
         className: "fixed inset-0 flex h-dvh w-full flex-col overflow-hidden overscroll-none"
@@ -244,8 +246,9 @@ export const renderEarlyPublicOrAuthRoute = (
         DashboardPage(h, {
           key: `chat-dashboard-page-${model.dashboardResetNonce ?? 0}`,
           props: {
-            signedIn: opts.authStatus.signedIn,
+            signedIn: true,
             simpleDec14Launch: true,
+            initialConversationId,
             sidebarOpen: model.sidebarOpen,
             activeTeamId: opts.effectiveActiveTeamId,
             ...(opts.authStatus.label.length > 0 ? { userName: opts.authStatus.label } : {}),
