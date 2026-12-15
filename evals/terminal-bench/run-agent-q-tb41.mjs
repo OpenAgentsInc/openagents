@@ -300,37 +300,59 @@ const executeSingleLocalTrial = async ({
       // Zero agent mutations — verifies non-vacuous verifier (`reward == 0.0`)
       tAgentSec = 0
     } else if (opts.mode === "calibrate-oracle") {
-      const solvePath = path.join(task.taskDir, "solution", "solve.sh")
+      const solutionDir = path.join(task.taskDir, "solution")
+      const solvePath = path.join(solutionDir, "solve.sh")
       if (!fs.existsSync(solvePath)) {
         throw new Error(`Missing solution/solve.sh for oracle calibration on ${task.slug}`)
       }
       const agentStart = Date.now()
-      await runStreamingCommand({
-        bin: runtime.dockerBin,
-        args: ["cp", solvePath, `${session.containerName}:/tmp/.oa_oracle_solve.sh`],
-        timeoutMs: 15_000
-      })
-      const oracleRes = await runStreamingCommand({
-        bin: runtime.dockerBin,
-        args: [
-          "exec",
-          "-w",
-          session.containerWorkdir,
-          session.containerName,
-          "/bin/bash",
-          "/tmp/.oa_oracle_solve.sh"
-        ],
-        timeoutMs: opts.timeoutSec * 1000
-      })
-      await runStreamingCommand({
-        bin: runtime.dockerBin,
-        args: ["exec", session.containerName, "rm", "-f", "/tmp/.oa_oracle_solve.sh"],
-        timeoutMs: 8_000
-      })
-      tAgentSec = (Date.now() - agentStart) / 1000
-      turns = 1
-      if (oracleRes.timedOut) {
-        throw new Error(`Oracle solve.sh timed out after ${opts.timeoutSec}s`)
+      try {
+        await runStreamingCommand({
+          bin: runtime.dockerBin,
+          args: ["exec", session.containerName, "rm", "-rf", "/solution"],
+          timeoutMs: 10_000
+        })
+        await runStreamingCommand({
+          bin: runtime.dockerBin,
+          args: ["exec", session.containerName, "mkdir", "-p", "/solution"],
+          timeoutMs: 10_000
+        })
+        const cpRes = await runStreamingCommand({
+          bin: runtime.dockerBin,
+          args: ["cp", `${solutionDir}/.`, `${session.containerName}:/solution`],
+          timeoutMs: 30_000
+        })
+        if (cpRes.exitCode !== 0) {
+          throw new Error(`docker cp solution/ failed for ${task.slug}: ${cpRes.combined.trim().slice(-400)}`)
+        }
+        const oracleRes = await runStreamingCommand({
+          bin: runtime.dockerBin,
+          args: [
+            "exec",
+            "-w",
+            session.containerWorkdir,
+            session.containerName,
+            "/bin/bash",
+            "/solution/solve.sh"
+          ],
+          timeoutMs: opts.timeoutSec * 1000
+        })
+        if (oracleRes.timedOut) {
+          throw new Error(`Oracle solve.sh timed out after ${opts.timeoutSec}s`)
+        }
+        if (oracleRes.exitCode !== 0) {
+          throw new Error(
+            `Oracle solve.sh exited with code ${oracleRes.exitCode} on ${task.slug}: ${oracleRes.combined.trim().slice(-500)}`
+          )
+        }
+      } finally {
+        tAgentSec = (Date.now() - agentStart) / 1000
+        turns = 1
+        await runStreamingCommand({
+          bin: runtime.dockerBin,
+          args: ["exec", session.containerName, "rm", "-rf", "/solution"],
+          timeoutMs: 10_000
+        }).catch(() => {})
       }
     } else {
       // Live Agent Q turn routed directly inside the isolated Linux container (race-free per-trial sticky replica URL)
