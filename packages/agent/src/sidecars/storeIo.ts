@@ -870,6 +870,25 @@ function isPlainLoopbackHttpUrl(rawUrl: string): boolean {
 export async function downloadUrlToPartFileWithSwarm(
   opts: DownloadUrlToPartWithSwarmOptions,
 ): Promise<void> {
+  const targetLen =
+    opts.httpRangeEnd !== null && opts.httpRangeEnd >= 0
+      ? opts.httpRangeEnd + 1
+      : opts.expectedBytes;
+
+  // Fast resume short-circuit: if a contiguous HTTP stream already downloaded the full `.part`
+  // file (no sparse `.part.state.json` sidecar), skip re-downloading so multi-shard resumes
+  // advance immediately to the next incomplete shard before atomic SHA-256 verification.
+  if (targetLen > 0 && !fs.existsSync(`${opts.partPath}.state.json`)) {
+    try {
+      const existingStat = await fsp.stat(opts.partPath);
+      if (existingStat.isFile() && existingStat.size === targetLen) {
+        return;
+      }
+    } catch {
+      // .part does not exist yet
+    }
+  }
+
   const useSwarm =
     opts.swarmBinaryPath !== null &&
     opts.env["OPENAGENTS_SWARM_DISABLE"] !== "1" &&
@@ -878,10 +897,6 @@ export async function downloadUrlToPartFileWithSwarm(
 
   if (useSwarm && opts.swarmBinaryPath) {
     await fsp.mkdir(opts.dir, { recursive: true });
-    const targetLen =
-      opts.httpRangeEnd !== null && opts.httpRangeEnd >= 0
-        ? opts.httpRangeEnd + 1
-        : opts.expectedBytes;
     if (targetLen > 0) {
       let existingBytes = 0;
       try {
@@ -962,11 +977,24 @@ export async function downloadUrlToPartFileWithSwarm(
         Number.isFinite(rawHandoffEnv) && rawHandoffEnv > 0
           ? rawHandoffEnv
           : Math.max(4_000, (opts.swarmGraceMs ?? 1_500) + 3_500);
+      const rawMinBpsEnv = Number.parseInt(
+        opts.env["OPENAGENTS_SWARM_MIN_BPS"]?.trim() ?? "",
+        10,
+      );
+      const minSwarmBps =
+        Number.isFinite(rawMinBpsEnv) && rawMinBpsEnv >= 0
+          ? rawMinBpsEnv
+          : 8 * 1024 * 1024; // 8 MiB/s floor; slow 1-2 peer swarms hand off to ~30+ MiB/s persistent HTTP
       const enableNoPeerHandoff =
         canStreamFastHttp && opts.expectedBytes >= 4 * 1024 * 1024;
 
       let sawSwarmPeer = false;
       let handedOffToFastHttp = false;
+      let latestSwarmDownloaded = 0;
+      let latestSwarmBps = 0;
+      const swarmStartedAt = Date.now();
+      const slowSwarmCheckMs = Math.max(handoffMs * 3, 18_000);
+
       const handoffTimer: ReturnType<typeof setTimeout> | null = enableNoPeerHandoff
         ? setTimeout(() => {
             if (!sawSwarmPeer && !opts.signal.aborted) {
@@ -975,6 +1003,23 @@ export async function downloadUrlToPartFileWithSwarm(
             }
           }, handoffMs)
         : null;
+
+      // Also check after 18s whether connected P2P peers are actually fast enough (>= 8 MiB/s);
+      // if a thin swarm is crawling at 2-4 MiB/s while < 25% complete, hand off to persistent HTTP.
+      const slowSwarmTimer: ReturnType<typeof setTimeout> | null =
+        enableNoPeerHandoff && minSwarmBps > 0 && opts.expectedBytes >= 64 * 1024 * 1024
+          ? setTimeout(() => {
+              if (opts.signal.aborted || handedOffToFastHttp) return;
+              const elapsedSec = Math.max(1, (Date.now() - swarmStartedAt) / 1000);
+              const avgBps = Math.max(latestSwarmBps, latestSwarmDownloaded / elapsedSec);
+              const pctDone =
+                opts.expectedBytes > 0 ? latestSwarmDownloaded / opts.expectedBytes : 0;
+              if (pctDone < 0.25 && avgBps < minSwarmBps) {
+                handedOffToFastHttp = true;
+                swarmAbort.abort();
+              }
+            }, slowSwarmCheckMs)
+          : null;
 
       try {
         await opts.runSwarmFetchFn({
@@ -996,6 +1041,8 @@ export async function downloadUrlToPartFileWithSwarm(
           env: opts.env,
           signal: swarmAbort.signal,
           onProgress: (ev) => {
+            latestSwarmDownloaded = ev.downloadedBytes;
+            latestSwarmBps = ev.bytesPerSec;
             if (
               (ev.connectedPeers ?? 0) > 0 ||
               (ev.lanPeers ?? 0) > 0 ||
@@ -1050,6 +1097,7 @@ export async function downloadUrlToPartFileWithSwarm(
         }
       } finally {
         if (handoffTimer) clearTimeout(handoffTimer);
+        if (slowSwarmTimer) clearTimeout(slowSwarmTimer);
         opts.signal.removeEventListener("abort", onParentAbort);
       }
     }

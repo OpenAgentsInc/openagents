@@ -333,6 +333,43 @@ describe("PQ4A Swarm Locators, Model Packs, NostrFace Client & Shared Paths", ()
       expect(httpCalled).toBe(1);
       expect(fs.existsSync(`${partPath}.state.json`)).toBe(false);
       expect(fs.readFileSync(partPath).equals(payload)).toBe(true);
+
+      // Fast resume short-circuit: already-complete contiguous .part skips both swarm & HTTP
+      swarmCalled = 0;
+      httpCalled = 0;
+      await downloadUrlToPartFileWithSwarm({
+        id: "test-resume-skip",
+        name: "Test Model",
+        fileName: "model.gguf",
+        downloadURL: "https://huggingface.co/example/repo/resolve/main/model.gguf",
+        expectedBytes: payload.length,
+        diskHeadroomBytes: 0,
+        requiresHFToken: false,
+        httpRangeEnd: null,
+        dir: tmp,
+        partPath,
+        signal: new AbortController().signal,
+        hfToken: null,
+        swarmBinaryPath: "/usr/bin/fake-openagents-swarm",
+        hasCustomFetchFn: true,
+        explicitSwarmBinary: true,
+        env: {},
+        fetchFn: (async () => {
+          httpCalled += 1;
+          return new Response(payload, { status: 200 });
+        }) as unknown as typeof fetch,
+        freeDiskBytesFn: () => 100 * 1024 ** 3,
+        maxRetries: 0,
+        retryDelayMs: 10,
+        progressIntervalMs: 10,
+        runSwarmFetchFn: async () => {
+          swarmCalled += 1;
+          return { lastEvent: null };
+        },
+        onProgress: () => {},
+      });
+      expect(swarmCalled).toBe(0);
+      expect(httpCalled).toBe(0);
     } finally {
       fs.rmSync(tmp, { recursive: true, force: true });
     }
