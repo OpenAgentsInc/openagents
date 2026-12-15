@@ -63,6 +63,7 @@ export interface ParsedCliArgs {
   readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
+  readonly policyPath?: string | undefined
   readonly email?: string | undefined
   readonly oauthProvider?: string | undefined
   readonly apiKey?: string | undefined
@@ -109,6 +110,7 @@ export function formatHelp(): string {
     "  --rsi-cloud             Onboard and run --rsi against OpenAgents Cloud RSI-as-a-Service",
     "  --max-continuations N   Max automatic continuation turns for --goal / --rsi / --persistent (default: 16)",
     "  --persistent            Start session in persistent mode (Codex /persistent parity)",
+    "  --policy PATH           Load a custom System One PolicyManifest JSON file",
     "  --system TEXT           Override system prompt",
     "",
     "Output & Export Options:",
@@ -161,6 +163,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let rsiCapUsdMicros: number | undefined
   let rsiCloud: boolean | undefined
   let maxContinuations: number | undefined
+  let policyPath: string | undefined
   let persistent: boolean | undefined
   let email: string | undefined
   let oauthProvider: string | undefined
@@ -434,6 +437,22 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
         }
       }
       maxContinuations = n
+      i += 1
+      continue
+    }
+    if (arg === "--policy") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing path for --policy"
+        }
+      }
+      policyPath = next
       i += 1
       continue
     }
@@ -713,6 +732,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       rsiCloud,
       maxContinuations,
       persistent,
+      policyPath,
       noBrowser,
       json
     }
@@ -740,6 +760,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     rsiCloud,
     maxContinuations,
     persistent,
+    policyPath,
     noBrowser,
     json
   }
@@ -847,6 +868,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       rsiCloud: parsed.rsiCloud,
       maxContinuations: parsed.maxContinuations,
       persistent: parsed.persistent,
+      policyPath: parsed.policyPath,
       json: parsed.json
     })
   }

@@ -47,6 +47,12 @@ import {
   type DecisionGateSettings
 } from "./decisionGate.ts"
 import type { DecisionEndpoint } from "@openagentsinc/agent/providers/systemOneDecision.ts"
+import {
+  formatPolicyManifestSummary,
+  formatPolicyTraceTable,
+  type ComponentTraceSpan,
+  type PolicyManifest
+} from "../systemone/manifest.ts"
 import { buildTurnBriefing, type TurnBriefingResult } from "../systemone/turnBriefing.ts"
 import {
   buildActiveGoalSystemContext,
@@ -384,6 +390,7 @@ export interface ChatSessionOptions {
   readonly homeDir?: string | undefined
   readonly persistGoal?: boolean | undefined
   readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
+  readonly policyManifest?: PolicyManifest | undefined
 }
 
 export class ChatSession {
@@ -482,7 +489,7 @@ export class ChatSession {
       homeDir: sessionOptions?.homeDir,
       persist: this.depth === 0 && sessionOptions?.persistGoal !== false && transcript !== undefined
     })
-    this.decisionStore = new DecisionAuditStore()
+    this.decisionStore = new DecisionAuditStore(128, sessionOptions?.policyManifest)
     this.decisionSettings = {
       ...DEFAULT_DECISION_GATE_SETTINGS,
       ...sessionOptions?.decisionSettings
@@ -718,6 +725,18 @@ export class ChatSession {
 
   getDecisionReceipts(): ReadonlyArray<DecisionAuditReceipt> {
     return this.decisionStore.getReceipts()
+  }
+
+  getPolicyManifest(): PolicyManifest {
+    return this.decisionStore.getManifest()
+  }
+
+  setPolicyManifest(manifest: PolicyManifest): void {
+    this.decisionStore.setManifest(manifest)
+  }
+
+  getComponentSpans(): ReadonlyArray<ComponentTraceSpan> {
+    return this.decisionStore.getSpans()
   }
 
   getLastTurnBriefing(): TurnBriefingResult | undefined {
@@ -1921,6 +1940,21 @@ export class ChatSession {
             )
           return { kind: "output", text: lines.join("\n") }
         }
+        if (sub === "trace") {
+          return {
+            kind: "output",
+            text: formatPolicyTraceTable(
+              this.decisionStore.getManifest(),
+              this.decisionStore.getSpans()
+            )
+          }
+        }
+        if (sub === "manifest") {
+          return {
+            kind: "output",
+            text: formatPolicyManifestSummary(this.decisionStore.getManifest())
+          }
+        }
         return { kind: "output", text: DECISION_USAGE }
       }
 
@@ -2070,6 +2104,7 @@ export class ChatSession {
     }
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const turnNumber = this.turns + 1
+    this.decisionStore.setTurnNumber(turnNumber)
     this.transcript?.recordUserPrompt(turnNumber, userPrompt)
     const expanded = expandPromptFileMentions(userPrompt, this.cwd)
 

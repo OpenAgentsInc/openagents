@@ -28,6 +28,7 @@ import {
 } from "@openagentsinc/shared/atif-traces.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 import type { DecisionAuditReceipt } from "./decisionGate.ts"
+import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
 import type { ThreadGoal } from "./goalMode.ts"
 import type { ChatMessage, ExecutionMode, ReasoningEffortProfile } from "./provider.ts"
 import type { SubagentRecord } from "./subagent.ts"
@@ -136,6 +137,8 @@ export interface BuildAtifDocumentOptions {
   readonly goal?: ThreadGoal | undefined
   readonly persistentMode?: boolean | undefined
   readonly decisionReceipts?: ReadonlyArray<DecisionAuditReceipt> | undefined
+  readonly policyManifest?: PolicyManifest | undefined
+  readonly componentSpans?: ReadonlyArray<ComponentTraceSpan> | undefined
   readonly gitBranch?: string | undefined
   readonly redact?: boolean | undefined
 }
@@ -882,6 +885,15 @@ export function buildAtifDocument(options: BuildAtifDocumentOptions): AtifDocume
       ...(options.persistentMode ? { persistent: true } : {}),
       ...(options.decisionReceipts && options.decisionReceipts.length > 0
         ? { decision_receipts: options.decisionReceipts }
+        : {}),
+      ...(options.policyManifest
+        ? {
+            policy_manifest_digest: options.policyManifest.manifestDigest,
+            policy_manifest: options.policyManifest
+          }
+        : {}),
+      ...(options.componentSpans && options.componentSpans.length > 0
+        ? { component_spans: options.componentSpans }
         : {}),
       ...(options.goal
         ? {

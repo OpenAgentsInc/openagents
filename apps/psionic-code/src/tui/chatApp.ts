@@ -1727,6 +1727,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             goal: session.getGoalStore().getGoal(),
             persistentMode: session.isPersistentMode(),
             decisionReceipts: session.getDecisionReceipts(),
+            policyManifest: session.getPolicyManifest(),
+            componentSpans: session.getComponentSpans(),
             format: action.format,
             outputPath: action.outputPath,
             redact: action.redact,

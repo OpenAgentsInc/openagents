@@ -18,6 +18,7 @@ import {
 import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
 import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
+import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
 
 export interface HeadlessRunOptions {
   readonly prompt: string
@@ -37,6 +38,7 @@ export interface HeadlessRunOptions {
   readonly rsiCapUsdMicros?: number | undefined
   readonly rsiCloud?: boolean | undefined
   readonly persistRsi?: boolean | undefined
+  readonly policyPath?: string | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
   readonly cwd?: string | undefined
@@ -91,6 +93,16 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     ? decodedSubagentEffort.value
     : undefined
 
+  let loadedPolicyManifest: PolicyManifest | undefined
+  if (options.policyPath) {
+    const loaded = loadPolicyManifestFile(options.policyPath)
+    if (!loaded.ok) {
+      writeStderr(`${loaded.error}\n`)
+      return 2
+    }
+    loadedPolicyManifest = loaded.manifest
+  }
+
   const persistentMode =
     options.persistent === true || options.goal !== undefined || options.rsi !== undefined
   const session = new ChatSession(
@@ -110,7 +122,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       persistentMode,
       maxGoalContinuations: options.maxContinuations,
       homeDir: options.homeDir,
-      persistGoal: options.rsi !== undefined && options.persistRsi !== false
+      persistGoal: options.rsi !== undefined && options.persistRsi !== false,
+      policyManifest: loadedPolicyManifest
     }
   )
 
@@ -147,7 +160,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         rsi: activeRsi ?? null,
         baseUrl: endpoint.baseUrl,
         decoderHarness,
-        reasoningEffort
+        reasoningEffort,
+        policyManifestDigest: session.getPolicyManifest().manifestDigest
       })}\n`
     )
   }
@@ -339,6 +353,19 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       )
     }
     currentPrompt = undefined
+  }
+
+  if (options.json) {
+    const spans = session.getComponentSpans()
+    if (spans.length > 0) {
+      writeStdout(
+        `${JSON.stringify({
+          type: "policy_trace",
+          policyManifestDigest: session.getPolicyManifest().manifestDigest,
+          componentSpans: spans
+        })}\n`
+      )
+    }
   }
 
   return 0
