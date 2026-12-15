@@ -19,10 +19,10 @@ psi --local          # Local Psionic Metal / loopback chat servers only
 psi --theme light    # Theme presets: dark | light | none (respects PSIONIC_THEME / NO_COLOR)
 psi resume [id]      # Resume latest (or specific) saved session for this folder
 
-# Headless streaming chat (supports Neon & Carbon via OpenAgents Cloud for main + subagents)
+# Headless streaming chat (supports Neon & Carbon + reasoning levels for main & subagents)
 psi -p "Explain Effect Fiber interruption in 3 bullets"
-psi --cloud -m neon -p "Hello"
-psi --cloud -m carbon --subagent-model neon -p "Analyze this repo"
+psi --cloud -m neon --effort high -p "Hello"
+psi --cloud -m carbon --effort medium --subagent-model neon --subagent-effort low -p "Analyze this repo"
 psi --local -p "Hello" --json
 ```
 
@@ -61,7 +61,8 @@ psi --local -p "Hello" --json
 ### Tools, Subagents, MCP & Skills
 
 - `/tools` — List active workspace tools (`read`, `list`, `glob`, `grep`, `env_info`, `write`, `edit`, `bash`, `agent`, `skill`, `todoread`, `todowrite`, `webfetch`, plus connected MCP tools)
-- `/agents [model <neon|carbon|id|inherit>]` — List built-in parallel subagent profiles (`explore`, `plan`, `general`) or configure the persisted default subagent model (e.g. `/agents model carbon`, `/agents model neon`, or `inherit`)
+- `/effort [off|low|medium|high|xhigh|auto]` — Set reasoning level for Cloud (Neon, Carbon, PQ4A, …) and Local models
+- `/agents [model|effort <value>]` — List built-in parallel subagent profiles (`explore`, `plan`, `general`) or configure persisted default subagent model (`/agents model neon|carbon|inherit`) and reasoning effort (`/agents effort off|low|medium|high|xhigh|auto|inherit`)
 - `/todos` — Inspect the current session todo checklist
 - `/mcp [status|connect|disconnect|refresh]` — Discover and connect `stdio` and Streamable `http` MCP servers across `.mcp.json`, `~/.openagents/psionic-code/mcp.json`, Claude, Cursor, Codex, and Gemini configs
 - `/skills` & `/<skill-name> [args]` — Discover and invoke workspace/global `SKILL.md` skills and custom `.agents/commands/*.md` slash commands

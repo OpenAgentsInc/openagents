@@ -201,6 +201,7 @@ export type SlashActionResult =
       readonly text: string
       readonly switchedEndpoint?: ChatEndpoint | undefined
       readonly switchedSubagentModel?: string | undefined
+      readonly switchedSubagentEffort?: string | undefined
       readonly switchedHarness?: DecoderHarnessProfile | undefined
       readonly switchedEffort?: ReasoningEffortProfile | undefined
     }
@@ -281,6 +282,7 @@ export interface ChatSessionOptions {
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentModel?: string | undefined
+  readonly subagentEffort?: ReasoningEffortProfile | undefined
 }
 
 export class ChatSession {
@@ -291,6 +293,7 @@ export class ChatSession {
   private decoderHarness: DecoderHarnessProfile
   private reasoningEffort: ReasoningEffortProfile
   private subagentModel: string | undefined
+  private subagentEffort: ReasoningEffortProfile | undefined
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
@@ -346,6 +349,7 @@ export class ChatSession {
       normalizedSubagent.toLowerCase() !== "inherit"
         ? normalizedSubagent
         : undefined
+    this.subagentEffort = sessionOptions?.subagentEffort
     this.cloudAuth = cloudAuth
     this.baseTools = tools
     this.transcript = transcript
@@ -384,6 +388,8 @@ export class ChatSession {
         getMode: () => this.mode,
         getCloudAuth: () => this.cloudAuth,
         getDefaultSubagentModel: () => this.subagentModel,
+        getParentReasoningEffort: () => this.reasoningEffort,
+        getDefaultSubagentEffort: () => this.subagentEffort,
         getBaseTools: () => this.baseTools,
         getCwd: () => this.cwd,
         getDepth: () => this.depth,
@@ -401,7 +407,8 @@ export class ChatSession {
             {
               depth: input.depth,
               maxToolRounds: input.maxToolRounds,
-              enableSubagents: false
+              enableSubagents: false,
+              reasoningEffort: input.reasoningEffort
             }
           )
       })
@@ -453,7 +460,9 @@ export class ChatSession {
       mode: this.mode,
       baseUrl: this.endpoint.baseUrl,
       decoderHarness: this.decoderHarness,
+      reasoningEffort: this.reasoningEffort,
       subagentModel: this.subagentModel,
+      subagentEffort: this.subagentEffort,
       availableCloudSubagentModels: this.getAvailableCloudSubagentModels()
     })
     const instructionsBlock = formatWorkspaceInstructionsBlock(this.workspaceInstructions)
@@ -516,6 +525,14 @@ export class ChatSession {
     const trimmed = model?.trim()
     this.subagentModel =
       trimmed && trimmed.length > 0 && trimmed.toLowerCase() !== "inherit" ? trimmed : undefined
+  }
+
+  getSubagentEffort(): ReasoningEffortProfile | undefined {
+    return this.subagentEffort
+  }
+
+  setSubagentEffort(effort: ReasoningEffortProfile | undefined): void {
+    this.subagentEffort = effort
   }
 
   getDecoderHarness(): DecoderHarnessProfile {
@@ -971,7 +988,7 @@ export class ChatSession {
           `Provider: ${this.endpoint.provider} (${this.endpoint.protocol})`,
           `Endpoint: ${this.endpoint.baseUrl}`,
           `Model:    ${this.endpoint.model}`,
-          `Subagents:${this.subagentModel ? ` ${this.subagentModel}` : ` inherit (${this.endpoint.model})`}`,
+          `Subagents:${this.subagentModel ? ` ${this.subagentModel}` : ` inherit (${this.endpoint.model})`}${this.subagentEffort ? ` · effort: ${this.subagentEffort}` : ""}`,
           `Harness:  ${this.decoderHarness}`,
           `Effort:   ${this.reasoningEffort}`,
           `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
@@ -1079,6 +1096,39 @@ export class ChatSession {
             switchedSubagentModel: check.endpoint.model
           }
         }
+        if (sub === "effort" || sub === "reasoning") {
+          const target = parts.slice(1).join(" ").trim().toLowerCase()
+          if (target.length === 0) {
+            return {
+              kind: "output",
+              text: [
+                `Default subagent reasoning effort: ${this.subagentEffort ?? `inherit (${this.reasoningEffort})`}`,
+                "Usage: /agents effort <off | low | medium | high | xhigh | auto | inherit>"
+              ].join("\n")
+            }
+          }
+          if (target === "inherit" || target === "default") {
+            this.setSubagentEffort(undefined)
+            return {
+              kind: "output",
+              text: `Subagents now inherit the active main reasoning effort (${this.reasoningEffort}).`,
+              switchedSubagentEffort: ""
+            }
+          }
+          const decoded = Schema.decodeUnknownOption(ReasoningEffortProfile)(target)
+          if (Option.isSome(decoded)) {
+            this.setSubagentEffort(decoded.value)
+            return {
+              kind: "output",
+              text: `Default subagent reasoning effort set to ${decoded.value}.`,
+              switchedSubagentEffort: decoded.value
+            }
+          }
+          return {
+            kind: "output",
+            text: `Invalid subagent reasoning effort '${target}'. Usage: /agents effort off | low | medium | high | xhigh | auto | inherit`
+          }
+        }
         const cloudSubModels = this.getAvailableCloudSubagentModels()
         const cloudLine =
           cloudSubModels.length > 0
@@ -1092,9 +1142,10 @@ export class ChatSession {
             "  plan     Read-only architecture & implementation planner",
             "  general  Autonomous worker with full read/write/shell workspace tools",
             "",
-            `Default subagent model: ${this.subagentModel ?? `inherit (${this.endpoint.model})`}`,
+            `Default subagent model:  ${this.subagentModel ?? `inherit (${this.endpoint.model})`}`,
+            `Default subagent effort: ${this.subagentEffort ?? `inherit (${this.reasoningEffort})`}`,
             cloudLine,
-            "Configure with: /agents model <neon | carbon | model-id | inherit>"
+            "Configure with: /agents model <neon|carbon|id|inherit>  ·  /agents effort <off|low|medium|high|xhigh|auto|inherit>"
           ].join("\n")
         }
       }
@@ -1321,19 +1372,23 @@ export class ChatSession {
         Match.when("normal", () => undefined),
         Match.exhaustive
       )
-      // Round-aware IR6 in-place effort (0% KV prefix cache bust via anchor_effort="medium"):
-      // fast "low" on Round 0 discovery, post-edit verification, and synthesis; "medium" when
-      // analyzing read files or recovering from a failing test/tool; "high" after 2+ consecutive errors.
-      const effectiveEffort = resolveRoundReasoningEffort({
-        baseEffort: this.reasoningEffort,
-        round,
-        synthesisMode,
-        consecutiveToolErrors,
-        lastRoundHadReadOrSearch,
-        lastRoundMutated,
-        lastRoundBashFailed
-      })
-      const workspaceSnippets = isLocalPsionicQwen4Endpoint(this.endpoint)
+      // Round-aware IR6 in-place effort for local PQ4A/Qwen4; for cloud models (Neon, Carbon,
+      // etc.), honor explicit effort levels verbatim and leave `auto` to the cloud gateway default.
+      const isLocalQwen4 = isLocalPsionicQwen4Endpoint(this.endpoint)
+      const effectiveEffort: ReasoningEffortProfile | undefined = isLocalQwen4
+        ? resolveRoundReasoningEffort({
+            baseEffort: this.reasoningEffort,
+            round,
+            synthesisMode,
+            consecutiveToolErrors,
+            lastRoundHadReadOrSearch,
+            lastRoundMutated,
+            lastRoundBashFailed
+          })
+        : this.reasoningEffort === "auto"
+          ? undefined
+          : this.reasoningEffort
+      const workspaceSnippets = isLocalQwen4
         ? this.workspaceContext.getSnippets(this.workspaceSessionId)
         : undefined
       const modelStream = streamChatTurn(this.endpoint, turnMessages, {

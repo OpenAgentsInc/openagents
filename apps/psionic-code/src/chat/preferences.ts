@@ -37,6 +37,7 @@ export const PsionicPreferences = Schema.Struct({
   mode: Schema.optionalKey(PreferenceExecutionMode),
   model: Schema.optionalKey(Schema.NonEmptyString),
   subagentModel: Schema.optionalKey(Schema.String),
+  subagentEffort: Schema.optionalKey(Schema.String),
   provider: Schema.optionalKey(Schema.String),
   baseUrl: Schema.optionalKey(Schema.String),
   decoderHarness: Schema.optionalKey(DecoderHarnessProfile),
@@ -84,6 +85,7 @@ interface MutablePreferencesDraft {
   mode?: PreferenceExecutionMode
   model?: string
   subagentModel?: string
+  subagentEffort?: string
   provider?: string
   baseUrl?: string
   decoderHarness?: DecoderHarnessProfile
@@ -99,6 +101,8 @@ function buildMergedPreferences(
   const model = patch.model ?? existing.model
   const subagentModel =
     patch.subagentModel !== undefined ? patch.subagentModel.trim() : existing.subagentModel
+  const subagentEffort =
+    patch.subagentEffort !== undefined ? patch.subagentEffort.trim() : existing.subagentEffort
   const provider = patch.provider ?? existing.provider
   const baseUrl = patch.baseUrl ?? existing.baseUrl
   const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
@@ -110,6 +114,9 @@ function buildMergedPreferences(
   if (model !== undefined) raw.model = model
   if (subagentModel !== undefined && subagentModel.length > 0) {
     raw.subagentModel = subagentModel
+  }
+  if (subagentEffort !== undefined && subagentEffort.length > 0) {
+    raw.subagentEffort = subagentEffort
   }
   if (provider !== undefined) raw.provider = provider
   if (baseUrl !== undefined) raw.baseUrl = baseUrl

@@ -79,7 +79,9 @@ export interface RuntimeIdentityContext {
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly subagentModel?: string | undefined
+  readonly subagentEffort?: ReasoningEffortProfile | undefined
   readonly availableCloudSubagentModels?: ReadonlyArray<string> | undefined
 }
 
@@ -99,11 +101,17 @@ export function buildDefaultSystemPrompt(
     lines.push(
       `Provider: ${identity.provider}${identity.mode ? ` (mode: ${identity.mode})` : ""}${identity.baseUrl ? ` · ${identity.baseUrl}` : ""}`
     )
+    if (identity.reasoningEffort !== undefined) {
+      lines.push(`Reasoning effort: ${identity.reasoningEffort}`)
+    }
     if (isLocalPsionicQwen4Endpoint(identity) && identity.decoderHarness !== undefined) {
       lines.push(`Decoder harness: ${identity.decoderHarness}`)
     }
     if (identity.subagentModel) {
       lines.push(`Default subagent model: ${identity.subagentModel}`)
+    }
+    if (identity.subagentEffort) {
+      lines.push(`Default subagent reasoning effort: ${identity.subagentEffort}`)
     }
     if (identity.availableCloudSubagentModels && identity.availableCloudSubagentModels.length > 0) {
       lines.push(
@@ -1685,6 +1693,11 @@ async function* iterateSseEvents(
           openAiPayload.coax_symbols = coaxSymbols
         }
       }
+    } else if (reasoningEffort !== undefined && reasoningEffort !== "auto") {
+      // Forward explicit reasoning levels (`off` | `low` | `medium` | `high` | `xhigh`)
+      // to OpenAgents Cloud Gateway (Gemini 4 Neon & Carbon, PQ4A, Claude, GPT-5) and
+      // other OpenAI-compatible reasoning endpoints.
+      openAiPayload.reasoning_effort = reasoningEffort
     }
     body = JSON.stringify(openAiPayload)
   }

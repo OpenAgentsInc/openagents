@@ -4,13 +4,15 @@
  * Runs cleanly under both Node 24+ and Bun 1.4+ without importing `@opentui/core`.
  */
 import * as Effect from "effect/Effect"
+import * as Option from "effect/Option"
+import * as Schema from "effect/Schema"
 import * as Stream from "effect/Stream"
 import {
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
+  ReasoningEffortProfile,
   readStoredPreferences,
-  type DecoderHarnessProfile,
-  type ReasoningEffortProfile
+  type DecoderHarnessProfile
 } from "../chat/preferences.ts"
 import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
@@ -25,6 +27,7 @@ export interface HeadlessRunOptions {
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly homeDir?: string | undefined
   readonly json?: boolean | undefined
   readonly writeStdout?: ((chunk: string) => void) | undefined
@@ -64,6 +67,17 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   const reasoningEffort: ReasoningEffortProfile =
     options.reasoningEffort ?? storedPrefs?.reasoningEffort ?? DEFAULT_REASONING_EFFORT
   const subagentModel = options.subagentModel ?? storedPrefs?.subagentModel
+  const rawSubagentEffort =
+    options.subagentEffort === "inherit"
+      ? undefined
+      : (options.subagentEffort ?? storedPrefs?.subagentEffort)
+  const decodedSubagentEffort =
+    rawSubagentEffort !== undefined
+      ? Schema.decodeUnknownOption(ReasoningEffortProfile)(rawSubagentEffort)
+      : Option.none()
+  const subagentEffort = Option.isSome(decodedSubagentEffort)
+    ? decodedSubagentEffort.value
+    : undefined
 
   const session = new ChatSession(
     endpoint,
@@ -74,7 +88,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     undefined,
     process.cwd(),
     undefined,
-    { decoderHarness, reasoningEffort, subagentModel }
+    { decoderHarness, reasoningEffort, subagentModel, subagentEffort }
   )
 
   if (options.json) {
@@ -84,6 +98,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         provider: endpoint.provider,
         model: endpoint.model,
         subagentModel: session.getSubagentModel() ?? "inherit",
+        subagentEffort: session.getSubagentEffort() ?? "inherit",
         baseUrl: endpoint.baseUrl,
         decoderHarness,
         reasoningEffort

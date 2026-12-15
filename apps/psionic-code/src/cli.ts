@@ -31,6 +31,7 @@ export interface ParsedCliArgs {
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly resume?: string | undefined
   readonly themeName?: PreferenceThemeName | undefined
   readonly email?: string | undefined
@@ -65,7 +66,8 @@ export function formatHelp(): string {
     "  --subagent-model MODEL  Default model for subagents (e.g. neon, carbon, inherit)",
     "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
     "  --harness PROFILE       PQ4A decoder harness profile: off, fast, balanced, peak, auto",
-    "  --effort LEVEL          PQ4A reasoning effort: off, low, medium, high, xhigh, auto",
+    "  --effort LEVEL          Reasoning level (cloud & local): off, low, medium, high, xhigh, auto",
+    "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh, auto, inherit",
     "  --theme NAME            Color theme: dark (default), light, or none",
     "  --system TEXT           Override system prompt",
     "",
@@ -99,6 +101,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let systemPrompt: string | undefined
   let decoderHarness: DecoderHarnessProfile | undefined
   let reasoningEffort: ReasoningEffortProfile | undefined
+  let subagentEffort: ReasoningEffortProfile | "inherit" | undefined
   let resume: string | undefined
   let themeName: PreferenceThemeName | undefined
   let email: string | undefined
@@ -365,6 +368,31 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       i += 1
       continue
     }
+    if (arg === "--subagent-effort") {
+      const next = args[i + 1]?.toLowerCase()
+      if (
+        next !== "off" &&
+        next !== "low" &&
+        next !== "medium" &&
+        next !== "high" &&
+        next !== "xhigh" &&
+        next !== "auto" &&
+        next !== "inherit"
+      ) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error:
+            "Invalid --subagent-effort value. Expected: off, low, medium, high, xhigh, auto, or inherit."
+        }
+      }
+      subagentEffort = next
+      i += 1
+      continue
+    }
     if (arg.startsWith("-")) {
       return {
         mode: "error",
@@ -413,6 +441,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       systemPrompt,
       decoderHarness,
       reasoningEffort,
+      subagentEffort,
       noBrowser,
       json
     }
@@ -429,6 +458,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     systemPrompt,
     decoderHarness,
     reasoningEffort,
+    subagentEffort,
     resume,
     themeName,
     noBrowser,
@@ -503,6 +533,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       systemPrompt: parsed.systemPrompt,
       decoderHarness: parsed.decoderHarness,
       reasoningEffort: parsed.reasoningEffort,
+      subagentEffort: parsed.subagentEffort,
       json: parsed.json
     })
   }
@@ -525,6 +556,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     systemPrompt: parsed.systemPrompt,
     decoderHarness: parsed.decoderHarness,
     reasoningEffort: parsed.reasoningEffort,
+    subagentEffort: parsed.subagentEffort,
     resume: parsed.resume,
     themeName: parsed.themeName
   })

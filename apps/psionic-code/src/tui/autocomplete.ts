@@ -33,11 +33,16 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
   { name: "export", argsHint: "[path]", description: "Export session to Markdown" },
   { name: "theme", argsHint: "<dark|light|none>", description: "Switch TUI color theme" },
   { name: "harness", argsHint: "[profile]", description: "Switch PQ4A decoder harness profile" },
+  {
+    name: "effort",
+    argsHint: "[off|low|medium|high|xhigh|auto]",
+    description: "Set reasoning level for cloud & local models"
+  },
   { name: "tools", description: "List active workspace tools", submitImmediately: true },
   {
     name: "agents",
-    argsHint: "[model <neon|carbon|id|inherit>]",
-    description: "List subagents or set default subagent model",
+    argsHint: "[model|effort <value>]",
+    description: "List subagents or set default subagent model/effort",
     submitImmediately: true
   },
   { name: "mcp", argsHint: "[connect|disconnect]", description: "Manage MCP servers & tools" },

@@ -124,6 +124,7 @@ export interface LaunchChatTuiOptions {
   readonly systemPrompt?: string | undefined
   readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly resume?: string | undefined
   readonly themeName?: ThemePresetName | undefined
   readonly theme?: PsionicThemeTokens | undefined
@@ -190,6 +191,29 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       options.subagentModel.trim().toLowerCase() === "inherit" ? "" : options.subagentModel.trim()
     activeSubagentModel = normalized.length > 0 ? normalized : undefined
     saveStoredPreferences({ subagentModel: normalized })
+  }
+  const parseOptionalEffort = (raw: string | undefined): ReasoningEffortProfile | undefined => {
+    if (!raw || raw.trim().length === 0 || raw.trim().toLowerCase() === "inherit") return undefined
+    const v = raw.trim().toLowerCase()
+    if (
+      v === "off" ||
+      v === "low" ||
+      v === "medium" ||
+      v === "high" ||
+      v === "xhigh" ||
+      v === "auto"
+    ) {
+      return v
+    }
+    return undefined
+  }
+  let activeSubagentEffort: ReasoningEffortProfile | undefined =
+    options.subagentEffort === "inherit"
+      ? undefined
+      : (options.subagentEffort ?? parseOptionalEffort(initialSavedPrefs?.subagentEffort))
+  if (options.subagentEffort !== undefined) {
+    const persisted = options.subagentEffort === "inherit" ? "" : options.subagentEffort
+    saveStoredPreferences({ subagentEffort: persisted })
   }
 
   const renderer = await createCliRenderer({
@@ -978,7 +1002,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           {
             decoderHarness: activeHarness,
             reasoningEffort: activeEffort,
-            subagentModel: activeSubagentModel
+            subagentModel: activeSubagentModel,
+            subagentEffort: activeSubagentEffort
           }
         )
         session.prewarmPrefix()
@@ -1268,6 +1293,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         activeSubagentModel =
           action.switchedSubagentModel.length > 0 ? action.switchedSubagentModel : undefined
         saveStoredPreferences({ subagentModel: action.switchedSubagentModel })
+      }
+      if (action.switchedSubagentEffort !== undefined) {
+        activeSubagentEffort = parseOptionalEffort(action.switchedSubagentEffort)
+        saveStoredPreferences({ subagentEffort: action.switchedSubagentEffort })
       }
       if (action.switchedHarness) {
         activeHarness = action.switchedHarness

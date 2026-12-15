@@ -27,7 +27,9 @@ import type {
 } from "../tools/workspaceTools.ts"
 import {
   ChatTurnEvent,
+  DEFAULT_REASONING_EFFORT,
   PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY,
+  ReasoningEffortProfile,
   buildOpenAgentsCloudEndpoint,
   matchCatalogModel,
   optionToEndpoint,
@@ -75,6 +77,7 @@ export interface SubagentRecord {
   readonly description: string
   readonly prompt: string
   readonly model: string
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly startTime: number
   endTime?: number | undefined
   status: SubagentStatus
@@ -179,11 +182,23 @@ export class SubagentRegistry {
   }
 }
 
+const SubagentReasoningEffortArg = Schema.Literals([
+  "off",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "auto",
+  "inherit"
+])
+export type SubagentReasoningEffortArg = typeof SubagentReasoningEffortArg.Type
+
 const AgentToolArgsSchema = Schema.Struct({
   description: Schema.NonEmptyString,
   prompt: Schema.NonEmptyString,
   subagent_type: Schema.optionalKey(SubagentType),
   model: Schema.optionalKey(Schema.String),
+  reasoning_effort: Schema.optionalKey(SubagentReasoningEffortArg),
   max_turns: Schema.optionalKey(Schema.Number)
 })
 export type AgentToolArgs = typeof AgentToolArgsSchema.Type
@@ -209,6 +224,7 @@ export interface SubagentSessionFactoryInput {
   readonly systemPrompt: string
   readonly catalog: ReadonlyArray<AvailableModelOption>
   readonly mode: ExecutionMode
+  readonly reasoningEffort: ReasoningEffortProfile
   readonly tools: ReadonlyArray<WorkspaceTool>
   readonly cwd: string
   readonly maxToolRounds: number
@@ -231,6 +247,8 @@ export interface SubagentToolDeps {
   readonly getMode: () => ExecutionMode
   readonly getCloudAuth?: (() => OpenAgentsStoredAuth | undefined) | undefined
   readonly getDefaultSubagentModel?: (() => string | undefined) | undefined
+  readonly getParentReasoningEffort?: (() => ReasoningEffortProfile) | undefined
+  readonly getDefaultSubagentEffort?: (() => ReasoningEffortProfile | undefined) | undefined
   readonly getBaseTools: () => ReadonlyArray<WorkspaceTool>
   readonly getCwd: () => string
   readonly getDepth: () => number
@@ -262,6 +280,7 @@ export function buildSubagentSystemPrompt(options: {
   readonly cwd: string
   readonly endpoint: ChatEndpoint
   readonly mode: ExecutionMode
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
   readonly tools: ReadonlyArray<WorkspaceTool>
 }): string {
   const roleDirective = Match.value(options.subagentType).pipe(
@@ -292,8 +311,23 @@ export function buildSubagentSystemPrompt(options: {
     `Assigned task: ${options.description}`,
     `Workspace root: ${options.cwd}`,
     `Active model: ${options.endpoint.model}`,
-    `Provider: ${options.endpoint.provider} (mode: ${options.mode})`
+    `Provider: ${options.endpoint.provider} (mode: ${options.mode})`,
+    `Reasoning effort: ${options.reasoningEffort ?? DEFAULT_REASONING_EFFORT}`
   ].join("\n")
+}
+
+export function resolveSubagentReasoningEffort(
+  requestedEffort: SubagentReasoningEffortArg | undefined,
+  parentEffort: ReasoningEffortProfile = DEFAULT_REASONING_EFFORT,
+  defaultSubagentEffort?: ReasoningEffortProfile
+): ReasoningEffortProfile {
+  if (requestedEffort === "inherit") {
+    return parentEffort
+  }
+  if (requestedEffort !== undefined) {
+    return requestedEffort
+  }
+  return defaultSubagentEffort ?? parentEffort
 }
 
 export interface ResolveSubagentEndpointOptions {
@@ -688,6 +722,11 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
       const subagentId = `subagent-${subagentSequence}`
       const cwd = deps.getCwd()
       const mode = deps.getMode()
+      const effectiveEffort = resolveSubagentReasoningEffort(
+        args.reasoning_effort,
+        deps.getParentReasoningEffort?.() ?? DEFAULT_REASONING_EFFORT,
+        deps.getDefaultSubagentEffort?.()
+      )
       const childTools = selectSubagentTools(deps.getBaseTools(), subagentType)
       const systemPrompt = buildSubagentSystemPrompt({
         subagentType,
@@ -695,6 +734,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         cwd,
         endpoint: resolvedEndpoint.endpoint,
         mode,
+        reasoningEffort: effectiveEffort,
         tools: childTools
       })
 
@@ -703,6 +743,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         systemPrompt,
         catalog: deps.getCatalog(),
         mode,
+        reasoningEffort: effectiveEffort,
         tools: childTools,
         cwd,
         maxToolRounds: maxTurns,
@@ -717,6 +758,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             description: args.description,
             prompt: args.prompt,
             model: resolvedEndpoint.endpoint.model,
+            reasoningEffort: effectiveEffort,
             startTime: startedAt,
             status: "running",
             progressSummary: args.description,
@@ -728,6 +770,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             description: args.description,
             prompt: args.prompt,
             model: resolvedEndpoint.endpoint.model,
+            reasoningEffort: effectiveEffort,
             startTime: startedAt,
             status: "running",
             progressSummary: args.description,
@@ -764,7 +807,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         runResult.turnTokens > 0 ? ` · ${runResult.turnTokens.toLocaleString("en-US")} tok` : ""
       const preview = `${formatToolCount(runResult.turnTools)}${tokenPart}`
       const content = [
-        `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}" model="${resolvedEndpoint.endpoint.model}" tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
+        `<subagent_result id="${subagentId}" type="${subagentType}" description="${args.description.replaceAll('"', "'")}" model="${resolvedEndpoint.endpoint.model}" reasoning_effort="${effectiveEffort}" tools="${runResult.turnTools}" tokens="${runResult.turnTokens}" duration_ms="${durationMs}">`,
         boundedReport,
         "</subagent_result>"
       ].join("\n")
@@ -804,6 +847,12 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           type: "string",
           description:
             "Optional model override from the active catalog or OpenAgents Cloud (e.g. 'neon' / 'google/gemini-4-neon', 'carbon' / 'google/gemini-4-carbon', 'inherit', or any catalog model ID). Omit to use the configured default subagent model or inherit the parent model."
+        },
+        reasoning_effort: {
+          type: "string",
+          description:
+            "Optional reasoning level for this subagent: 'off', 'low', 'medium', 'high', 'xhigh', 'auto', or 'inherit'. Omit to use the configured default subagent reasoning effort or inherit the parent session effort.",
+          enum: ["off", "low", "medium", "high", "xhigh", "auto", "inherit"]
         },
         max_turns: {
           type: "number",

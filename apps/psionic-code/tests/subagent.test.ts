@@ -19,6 +19,7 @@ import {
   readStoredPreferences,
   resolveChatSelection,
   resolveSubagentEndpoint,
+  resolveSubagentReasoningEffort,
   saveStoredPreferences,
   selectSubagentTools,
   type AvailableModelOption,
@@ -623,6 +624,306 @@ describe("Psionic Code subagent delegation", () => {
       expect(readStoredPreferences(tmpHome)?.subagentModel).toBeUndefined()
     } finally {
       fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  it("forwards explicit reasoning levels for Cloud Neon/Carbon main and subagents and delegates a real workspace task", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-reasoning-delegate-"))
+    fs.writeFileSync(path.join(tmpDir, "spec.txt"), "TARGET_VALUE=98765\n", "utf8")
+
+    const cloudAuth: OpenAgentsStoredAuth = {
+      origin: "https://openagents.com",
+      accountId: "acct_r1",
+      email: "dev@openagents.com",
+      label: "Dev",
+      accessToken: "oa_live_reasoning_token",
+      authKind: "api-key"
+    }
+
+    const neonEndpoint: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: OPENAGENTS_NEON_MODEL_ID,
+      apiKey: cloudAuth.accessToken
+    }
+
+    const cloudCatalog: ReadonlyArray<AvailableModelOption> = [
+      {
+        id: OPENAGENTS_NEON_MODEL_ID,
+        label: "Gemini 4 Neon",
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        apiKey: cloudAuth.accessToken,
+        status: "cloud",
+        aliases: ["neon", "gemini-4-neon"]
+      },
+      {
+        id: OPENAGENTS_CARBON_MODEL_ID,
+        label: "Gemini 4 Carbon",
+        provider: "openagents",
+        protocol: "openai",
+        baseUrl: "https://openagents.com/api/v1",
+        apiKey: cloudAuth.accessToken,
+        status: "cloud",
+        aliases: ["carbon", "gemini-4-carbon"]
+      }
+    ]
+
+    expect(resolveSubagentReasoningEffort(undefined, "high", "low")).toBe("low")
+    expect(resolveSubagentReasoningEffort("xhigh", "high", "low")).toBe("xhigh")
+    expect(resolveSubagentReasoningEffort("inherit", "high", "low")).toBe("high")
+
+    const recordedCalls: Array<{
+      readonly role: "main" | "explore" | "general"
+      readonly model: string
+      readonly reasoningEffort: string | undefined
+    }> = []
+
+    const fetchImpl: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+        model?: string
+        reasoning_effort?: string
+        messages?: Array<{ role: string; content: string }>
+      }
+      const messages = body.messages ?? []
+      const sys = messages[0]?.content ?? ""
+
+      if (sys.includes("Explore subagent")) {
+        recordedCalls.push({
+          role: "explore",
+          model: body.model ?? "",
+          reasoningEffort: body.reasoning_effort
+        })
+        if (!messages.some((m) => m.role === "tool")) {
+          return makeSseResponse([
+            JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "sub-read-spec",
+                        function: {
+                          name: "read",
+                          arguments: JSON.stringify({ filePath: "spec.txt" })
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            })
+          ])
+        }
+        return makeSseResponse([
+          JSON.stringify({
+            choices: [{ delta: { content: "Read spec.txt: TARGET_VALUE=98765." } }],
+            usage: { prompt_tokens: 30, completion_tokens: 10 }
+          })
+        ])
+      }
+
+      if (sys.includes("General-Purpose worker subagent")) {
+        recordedCalls.push({
+          role: "general",
+          model: body.model ?? "",
+          reasoningEffort: body.reasoning_effort
+        })
+        if (!messages.some((m) => m.role === "tool")) {
+          return makeSseResponse([
+            JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "sub-write-report",
+                        function: {
+                          name: "write",
+                          arguments: JSON.stringify({
+                            filePath: "summary.txt",
+                            content: "delegated-ok:98765\n"
+                          })
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            })
+          ])
+        }
+        return makeSseResponse([
+          JSON.stringify({
+            choices: [{ delta: { content: "Wrote summary.txt cleanly." } }],
+            usage: { prompt_tokens: 35, completion_tokens: 9 }
+          })
+        ])
+      }
+
+      recordedCalls.push({
+        role: "main",
+        model: body.model ?? "",
+        reasoningEffort: body.reasoning_effort
+      })
+      const toolResults = messages.filter((m) => m.role === "tool")
+      if (toolResults.length === 0) {
+        return makeSseResponse([
+          JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "main-delegate-carbon-low",
+                      function: {
+                        name: "agent",
+                        arguments: JSON.stringify({
+                          subagent_type: "explore",
+                          description: "Inspect spec.txt with Carbon low effort",
+                          prompt: "Read spec.txt and report TARGET_VALUE.",
+                          model: "carbon",
+                          reasoning_effort: "low"
+                        })
+                      }
+                    },
+                    {
+                      index: 1,
+                      id: "main-delegate-default-xhigh",
+                      function: {
+                        name: "agent",
+                        arguments: JSON.stringify({
+                          subagent_type: "general",
+                          description: "Write summary.txt with default Neon xhigh",
+                          prompt: "Write summary.txt containing delegated-ok:98765."
+                        })
+                      }
+                    }
+                  ]
+                }
+              }
+            ]
+          })
+        ])
+      }
+
+      const joined = toolResults.map((m) => m.content).join("\n")
+      expect(joined).toContain('model="google/gemini-4-carbon" reasoning_effort="low"')
+      expect(joined).toContain('model="google/gemini-4-neon" reasoning_effort="xhigh"')
+
+      return makeSseResponse([
+        JSON.stringify({
+          choices: [{ delta: { content: "Delegated task complete: TARGET_VALUE=98765." } }],
+          usage: { prompt_tokens: 80, completion_tokens: 14 }
+        })
+      ])
+    }
+
+    try {
+      const session = new ChatSession(
+        neonEndpoint,
+        undefined,
+        cloudCatalog,
+        "cloud",
+        cloudAuth,
+        createDefaultWorkspaceTools(),
+        tmpDir,
+        undefined,
+        { reasoningEffort: "high" }
+      )
+
+      const setSubModel = session.handleInput("/agents model neon")
+      expect(setSubModel.kind).toBe("output")
+      const setSubEffort = session.handleInput("/agents effort xhigh")
+      expect(setSubEffort.kind).toBe("output")
+      if (setSubEffort.kind === "output") {
+        expect(setSubEffort.switchedSubagentEffort).toBe("xhigh")
+      }
+
+      const events: Array<ChatTurnEvent> = []
+      await Effect.runPromise(
+        session
+          .streamTurn("Inspect spec.txt and write summary.txt via subagents", { fetchImpl })
+          .pipe(
+            Stream.runForEach((e) =>
+              Effect.sync(() => {
+                events.push(e)
+              })
+            )
+          )
+      )
+
+      // Verify actual disk mutation performed by delegated subagent
+      expect(fs.readFileSync(path.join(tmpDir, "summary.txt"), "utf8")).toBe("delegated-ok:98765\n")
+
+      // Verify exact wire `model` and `reasoning_effort` values across main + both subagents
+      expect(
+        recordedCalls
+          .filter((c) => c.role === "main")
+          .every((c) => c.model === OPENAGENTS_NEON_MODEL_ID && c.reasoningEffort === "high")
+      ).toBe(true)
+      expect(
+        recordedCalls
+          .filter((c) => c.role === "explore")
+          .every((c) => c.model === OPENAGENTS_CARBON_MODEL_ID && c.reasoningEffort === "low")
+      ).toBe(true)
+      expect(
+        recordedCalls
+          .filter((c) => c.role === "general")
+          .every((c) => c.model === OPENAGENTS_NEON_MODEL_ID && c.reasoningEffort === "xhigh")
+      ).toBe(true)
+
+      // Verify `auto` effort on Cloud omits `reasoning_effort` (server default)
+      const autoCalls: Array<string | undefined> = []
+      const autoSession = new ChatSession(neonEndpoint, undefined, cloudCatalog, "cloud", cloudAuth)
+      await Effect.runPromise(
+        autoSession
+          .streamTurn("ping", {
+            fetchImpl: async (_input, init) => {
+              const b = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+                reasoning_effort?: string
+              }
+              autoCalls.push(b.reasoning_effort)
+              return makeSseResponse([
+                JSON.stringify({ choices: [{ delta: { content: "pong" } }] })
+              ])
+            }
+          })
+          .pipe(Stream.runDrain)
+      )
+      expect(autoCalls).toEqual([undefined])
+
+      // Verify CLI `--effort` & `--subagent-effort` + preferences persistence
+      const parsed = parseCliArgs([
+        "--cloud",
+        "-m",
+        "neon",
+        "--effort",
+        "high",
+        "--subagent-model",
+        "carbon",
+        "--subagent-effort",
+        "low"
+      ])
+      expect(parsed.reasoningEffort).toBe("high")
+      expect(parsed.subagentEffort).toBe("low")
+
+      const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-prefs-effort-"))
+      try {
+        saveStoredPreferences({ subagentEffort: "medium" }, tmpHome)
+        expect(readStoredPreferences(tmpHome)?.subagentEffort).toBe("medium")
+        saveStoredPreferences({ subagentEffort: "" }, tmpHome)
+        expect(readStoredPreferences(tmpHome)?.subagentEffort).toBeUndefined()
+      } finally {
+        fs.rmSync(tmpHome, { recursive: true, force: true })
+      }
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 })
