@@ -35,6 +35,7 @@ export interface ParsedCliArgs {
     | "export"
     | "setup"
     | "models"
+    | "replay-policy"
     | "error"
   readonly executionMode: ExecutionMode
   readonly explicitMode: boolean
@@ -64,6 +65,9 @@ export interface ParsedCliArgs {
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
   readonly policyPath?: string | undefined
+  readonly replayTracesPath?: string | undefined
+  readonly exportLoraPath?: string | undefined
+  readonly exportNipOptPath?: string | undefined
   readonly email?: string | undefined
   readonly oauthProvider?: string | undefined
   readonly apiKey?: string | undefined
@@ -86,6 +90,7 @@ export function formatHelp(): string {
     `  ${PSIONIC_CODE_BIN} models [list|install <pack>]   List or install local Psionic model packs (e.g. pq4a)`,
     `  ${PSIONIC_CODE_BIN} resume [id|file.atif.json]     Resume a saved session or import an ATIF trajectory`,
     `  ${PSIONIC_CODE_BIN} export [id] [options]          Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)`,
+    `  ${PSIONIC_CODE_BIN} replay-policy --traces PATH    Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)`,
     `  ${PSIONIC_CODE_BIN} login [--email ADDR]           Log in to OpenAgents Cloud (browser or email code)`,
     `  ${PSIONIC_CODE_BIN} logout                         Log out of OpenAgents Cloud`,
     `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`,
@@ -164,6 +169,9 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let rsiCloud: boolean | undefined
   let maxContinuations: number | undefined
   let policyPath: string | undefined
+  let replayTracesPath: string | undefined
+  let exportLoraPath: string | undefined
+  let exportNipOptPath: string | undefined
   let persistent: boolean | undefined
   let email: string | undefined
   let oauthProvider: string | undefined
@@ -171,7 +179,15 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let noBrowser = false
   let json = false
   let printRequested = false
-  let subcommand: "login" | "logout" | "whoami" | "export" | "setup" | "models" | undefined
+  let subcommand:
+    | "login"
+    | "logout"
+    | "whoami"
+    | "export"
+    | "setup"
+    | "models"
+    | "replay-policy"
+    | undefined
   let modelsSubcommand: string | undefined
   let modelsPackId: string | undefined
 
@@ -182,7 +198,8 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     args[0] === "whoami" ||
     args[0] === "export" ||
     args[0] === "setup" ||
-    args[0] === "models"
+    args[0] === "models" ||
+    args[0] === "replay-policy"
   ) {
     subcommand = args[0]
     startIndex = 1
@@ -456,6 +473,54 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       i += 1
       continue
     }
+    if (arg === "--traces") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing path for --traces"
+        }
+      }
+      replayTracesPath = next
+      i += 1
+      continue
+    }
+    if (arg === "--export-lora") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing path for --export-lora"
+        }
+      }
+      exportLoraPath = next
+      i += 1
+      continue
+    }
+    if (arg === "--export-nip-opt") {
+      const next = args[i + 1]
+      if (!next) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing path for --export-nip-opt"
+        }
+      }
+      exportNipOptPath = next
+      i += 1
+      continue
+    }
     if (arg === "--no-browser") {
       noBrowser = true
       continue
@@ -695,6 +760,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       exportFormat,
       exportRedact,
       exportForce,
+      policyPath,
+      replayTracesPath,
+      exportLoraPath,
+      exportNipOptPath,
       noBrowser,
       json
     }
@@ -832,6 +901,51 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       force: parsed.exportForce,
       json: parsed.json
     })
+  }
+  if (parsed.mode === "replay-policy") {
+    if (!parsed.replayTracesPath) {
+      process.stderr.write("Usage: psionic-code replay-policy --traces <file|dir> [--policy <file>] [--export-lora <file.jsonl>] [--export-nip-opt <file.json>] [--json]\n")
+      return 2
+    }
+    const fsMod = await import("node:fs")
+    const { buildDefaultPolicyManifest, loadPolicyManifestFile } = await import("./systemone/manifest.ts")
+    const {
+      buildSignedNipOptRecord,
+      exportCalibrationLoraRows,
+      loadSpansFromAtifPath,
+      replayPolicyOverAtifTraces
+    } = await import("./systemone/replayOptimizer.ts")
+    let candidate = buildDefaultPolicyManifest()
+    if (parsed.policyPath) {
+      const loaded = loadPolicyManifestFile(parsed.policyPath)
+      if (!loaded.ok) {
+        process.stderr.write(`${loaded.error}\n`)
+        return 2
+      }
+      candidate = loaded.manifest
+    }
+    const report = replayPolicyOverAtifTraces(parsed.replayTracesPath, candidate)
+    if (parsed.exportLoraPath) {
+      const loadedSpans = loadSpansFromAtifPath(parsed.replayTracesPath)
+      const rows = exportCalibrationLoraRows(loadedSpans.items)
+      fsMod.writeFileSync(
+        parsed.exportLoraPath,
+        rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length > 0 ? "\n" : ""),
+        "utf8"
+      )
+    }
+    const nipOpt = buildSignedNipOptRecord(report, process.env.OA_NIP_OPT_SECRET)
+    if (parsed.exportNipOptPath) {
+      fsMod.writeFileSync(parsed.exportNipOptPath, `${JSON.stringify(nipOpt, null, 2)}\n`, "utf8")
+    }
+    if (parsed.json) {
+      process.stdout.write(`${JSON.stringify({ report, nipOpt })}\n`)
+    } else {
+      process.stdout.write(
+        `Offline Policy Replay ($0 executor): scanned ${report.traceFilesScanned} trace(s), replayed ${report.spansReplayed} span(s), flips=${report.verdictFlips}, brier=${report.baselineBrier.toFixed(4)} -> ${report.candidateBrier.toFixed(4)} (${report.accepted ? "ACCEPTED" : "REJECTED"})\n`
+      )
+    }
+    return report.accepted ? 0 : 1
   }
   if (parsed.mode === "setup") {
     const { runFirstRunOnboarding } = await import("./modes/setupCli.ts")

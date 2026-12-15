@@ -57,6 +57,7 @@ import {
   type ComponentTraceSpan,
   type PolicyManifest
 } from "../systemone/manifest.ts"
+import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
 import { routeTaskExecution, type TaskRouteDecision } from "../systemone/router.ts"
 import {
   DEFAULT_MAX_REPAIR_PASSES,
@@ -3085,7 +3086,17 @@ export class ChatSession {
         )
       : runRound(0, "normal")
 
-    return turnStream.pipe(
+    const monitoredStream =
+      this.depth === 0
+        ? attachConcurrentTurnMonitor(turnStream, {
+            userPrompt,
+            decisionEndpoint: this.lastDecisionEndpoint,
+            settings: this.decisionSettings,
+            store: this.decisionStore
+          })
+        : turnStream
+
+    return monitoredStream.pipe(
       Stream.tapError((error) =>
         Effect.sync(() => {
           this.transcript?.recordError(turnNumber, error.message)
