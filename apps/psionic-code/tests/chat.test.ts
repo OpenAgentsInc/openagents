@@ -18,7 +18,7 @@ import {
   type ChatEndpoint,
   type ChatTurnEvent
 } from "../src/chat/provider.ts"
-import { ChatSession } from "../src/chat/session.ts"
+import { ChatSession, resolveRoundReasoningEffort } from "../src/chat/session.ts"
 import { parseCliArgs } from "../src/cli.ts"
 import { runHeadlessPrompt } from "../src/modes/headless.ts"
 import { formatHarnessBadge, formatTurnMetrics } from "../src/tui/metrics.ts"
@@ -473,7 +473,98 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
         model: "local/pq4a"
       }
       const session = new ChatSession(endpoint)
-      expect(session.getReasoningEffort()).toBe("low")
+      expect(session.getReasoningEffort()).toBe("auto")
+
+      // Round-aware IR6 auto effort schedule
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "auto",
+          round: 0,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 0,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: false,
+          lastRoundBashFailed: false
+        })
+      ).toBe("low")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "auto",
+          round: 1,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 0,
+          lastRoundHadReadOrSearch: true,
+          lastRoundMutated: false,
+          lastRoundBashFailed: false
+        })
+      ).toBe("medium")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "auto",
+          round: 2,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 0,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: true,
+          lastRoundBashFailed: false
+        })
+      ).toBe("low")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "auto",
+          round: 3,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 1,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: false,
+          lastRoundBashFailed: true
+        })
+      ).toBe("medium")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "auto",
+          round: 4,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 2,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: false,
+          lastRoundBashFailed: true
+        })
+      ).toBe("high")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "auto",
+          round: 2,
+          synthesisMode: "notice",
+          consecutiveToolErrors: 1,
+          lastRoundHadReadOrSearch: true,
+          lastRoundMutated: false,
+          lastRoundBashFailed: true
+        })
+      ).toBe("low")
+      // Explicit user effort wins (except "low" escalating after an error)
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "low",
+          round: 1,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 0,
+          lastRoundHadReadOrSearch: true,
+          lastRoundMutated: false,
+          lastRoundBashFailed: false
+        })
+      ).toBe("low")
+      expect(
+        resolveRoundReasoningEffort({
+          baseEffort: "low",
+          round: 1,
+          synthesisMode: "normal",
+          consecutiveToolErrors: 1,
+          lastRoundHadReadOrSearch: false,
+          lastRoundMutated: false,
+          lastRoundBashFailed: true
+        })
+      ).toBe("medium")
 
       const setRes = session.handleInput("/effort high")
       expect(setRes.kind).toBe("output")

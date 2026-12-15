@@ -63,6 +63,7 @@ export const DEFAULT_SYSTEM_PROMPT = [
   "You are Psionic Code, a fast, concise, systems-minded terminal coding assistant built by OpenAgents.",
   "You have workspace tools synced with OpenAgents Desktop: read-only (`read`, `list`, `glob`, `grep`, `env_info`), write/shell (`write`, `edit`, `bash`), and subagent delegation (`agent`).",
   "Use workspace tools directly to inspect files, search code, edit/create files, and run shell/git commands when asked instead of guessing or refusing.",
+  "Batch independent read-only tool calls (`read`, `glob`, `grep`, `list`) in parallel in the same turn to minimize round-trips.",
   'Use the `agent` tool to delegate focused research (`subagent_type: "explore"`, read-only), architecture planning (`subagent_type: "plan"`, read-only), or autonomous implementation (`subagent_type: "general"`, full read/write/shell) to isolated subagents; multiple `agent` calls in the same turn execute in parallel.',
   "Read files before editing them so `oldString` matches exact file content.",
   "When asked who you are or which model/backend you are running on, state the exact Active model, provider, and mode listed in the runtime context below (or call `env_info`).",
@@ -988,12 +989,72 @@ export const resolveChatSelection = (
   })
 
 /**
- * Resolve a single live chat endpoint (convenience wrapper over `resolveChatSelection`).
+ * Resolve a single live chat endpoint (fast-paths directly to local 127.0.0.1:8093 when
+ * local PQ4A/Qwen4 is requested and already warm, skipping unrelated port/cloud probes).
  */
 export const resolveChatEndpoint = (
   options: ResolveEndpointOptions = {}
 ): Effect.Effect<ChatEndpoint, ChatProviderError> =>
-  resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
+  Effect.suspend(() => {
+    const env = options.env ?? process.env
+    const explicitUrl =
+      options.baseUrl ??
+      readEnv(env, "PSIONIC_BASE_URL") ??
+      readEnv(env, "OA_PSIONIC_QWEN4_URL") ??
+      readEnv(env, "OA_PSIONIC_ERGO_LOCAL_URL") ??
+      readEnv(env, "OA_PSIONIC_ERGO_URL")
+    const requestedModel = (options.model ?? readEnv(env, "PSIONIC_MODEL"))?.trim().toLowerCase()
+    const wantsPq4a =
+      requestedModel === "local/pq4a" ||
+      requestedModel === "pq4a" ||
+      requestedModel === "pq4a-local" ||
+      requestedModel === "local/psionic-pq4a"
+    const wantsQwen4Base =
+      requestedModel === "local/psionic-qwen4-35b-a3b" ||
+      requestedModel === "local/qwen4" ||
+      requestedModel === "qwen4-local"
+    const canFastPath =
+      !explicitUrl &&
+      (options.mode === "local" || wantsPq4a || wantsQwen4Base) &&
+      (requestedModel === undefined || wantsPq4a || wantsQwen4Base)
+
+    if (!canFastPath) {
+      return resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
+    }
+
+    const fetchImpl = options.fetchImpl ?? fetch
+    return Effect.tryPromise({
+      try: async (): Promise<ChatEndpoint | undefined> => {
+        const props = await probePsionicServerProps(8093, fetchImpl, 250)
+        if (!props) return undefined
+        const isPq4aLive = isPq4aLoraPath(props.activeLoraPath)
+        if (wantsPq4a && !isPq4aLive) return undefined
+        if (wantsQwen4Base && isPq4aLive) return undefined
+        if (isPq4aLive) {
+          return {
+            provider: "psionic-pq4a",
+            protocol: "openai",
+            baseUrl: "http://127.0.0.1:8093/v1",
+            model: "local/pq4a"
+          }
+        }
+        return {
+          provider: "psionic-qwen4",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: props.modelId ?? "qwen4-35b-a3b"
+        }
+      },
+      catch: () => undefined
+    }).pipe(
+      Effect.catch(() => Effect.succeed(undefined)),
+      Effect.flatMap((fastHit) =>
+        fastHit !== undefined
+          ? Effect.succeed(fastHit)
+          : resolveChatSelection(options).pipe(Effect.map((selection) => selection.endpoint))
+      )
+    )
+  })
 
 export interface ParsedToolCallDelta {
   readonly index: number
@@ -1480,7 +1541,7 @@ async function* iterateSseEvents(
     const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
     const openAiPayload: OpenAiRequestBody = {
       model: endpoint.model,
-      max_tokens: 4096,
+      max_tokens: isLocalQwen4 ? 8192 : 4096,
       stream: true,
       stream_options: { include_usage: true },
       messages: serializeOpenAiMessages(messages, isLocalQwen4)
@@ -1510,7 +1571,8 @@ async function* iterateSseEvents(
       openAiPayload.repeat_penalty = 1.0
       openAiPayload.presence_penalty = 0
       openAiPayload.frequency_penalty = 0
-      openAiPayload.reasoning_effort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
+      const wireEffort = reasoningEffort ?? DEFAULT_REASONING_EFFORT
+      openAiPayload.reasoning_effort = wireEffort === "auto" ? "low" : wireEffort
       openAiPayload.in_place_effort = true
       openAiPayload.anchor_effort = "medium"
       if (decoderHarness !== undefined) {

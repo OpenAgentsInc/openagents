@@ -2,7 +2,10 @@
  * Layer 2 — In-memory chat session state and Cloud + Local slash-command controller.
  */
 import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
-import { createQwen4WorkspaceContextTracker } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
+import {
+  createQwen4WorkspaceContextTracker,
+  forwardPsionicQwen4WorkspaceContext
+} from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -229,6 +232,41 @@ export type SlashActionResult =
     }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
+
+export interface RoundEffortState {
+  readonly baseEffort: ReasoningEffortProfile
+  readonly round: number
+  readonly synthesisMode: "normal" | "notice" | "hard-none"
+  readonly consecutiveToolErrors: number
+  readonly lastRoundHadReadOrSearch: boolean
+  readonly lastRoundMutated: boolean
+  readonly lastRoundBashFailed: boolean
+}
+
+export function resolveRoundReasoningEffort(state: RoundEffortState): ReasoningEffortProfile {
+  if (state.baseEffort !== "auto") {
+    if (state.consecutiveToolErrors >= 1 && state.baseEffort === "low") {
+      return "medium"
+    }
+    return state.baseEffort
+  }
+  if (state.synthesisMode !== "normal") {
+    return "low"
+  }
+  if (state.consecutiveToolErrors >= 2) {
+    return "high"
+  }
+  if (state.consecutiveToolErrors >= 1 || state.lastRoundBashFailed) {
+    return "medium"
+  }
+  if (state.round === 0 || state.lastRoundMutated) {
+    return "low"
+  }
+  if (state.lastRoundHadReadOrSearch) {
+    return "medium"
+  }
+  return "low"
+}
 
 export interface ChatSessionOptions {
   readonly depth?: number | undefined
@@ -1139,6 +1177,9 @@ export class ChatSession {
     let aggregatedHarness: ChatHarnessMetrics | undefined
     let lastNonEmptyText = ""
     let consecutiveToolErrors = 0
+    let lastRoundHadReadOrSearch = false
+    let lastRoundMutated = false
+    let lastRoundBashFailed = false
     let limitNoticeSent = false
 
     const runRound = (
@@ -1165,12 +1206,18 @@ export class ChatSession {
         Match.when("normal", () => undefined),
         Match.exhaustive
       )
-      // Escalate from "low" to "medium" automatically after a tool error via IR6 in-place effort
-      // (preserves 100% of the resident GDN+QSA prefix cache).
-      const effectiveEffort: ReasoningEffortProfile =
-        consecutiveToolErrors >= 1 && this.reasoningEffort === "low"
-          ? "medium"
-          : this.reasoningEffort
+      // Round-aware IR6 in-place effort (0% KV prefix cache bust via anchor_effort="medium"):
+      // fast "low" on Round 0 discovery, post-edit verification, and synthesis; "medium" when
+      // analyzing read files or recovering from a failing test/tool; "high" after 2+ consecutive errors.
+      const effectiveEffort = resolveRoundReasoningEffort({
+        baseEffort: this.reasoningEffort,
+        round,
+        synthesisMode,
+        consecutiveToolErrors,
+        lastRoundHadReadOrSearch,
+        lastRoundMutated,
+        lastRoundBashFailed
+      })
       const workspaceSnippets = isLocalPsionicQwen4Endpoint(this.endpoint)
         ? this.workspaceContext.getSnippets(this.workspaceSessionId)
         : undefined
@@ -1571,8 +1618,26 @@ export class ChatSession {
                 if (allDeduped) {
                   nextSynthesisMode = "notice"
                 }
+                let workspaceDirty = false
+                let roundHadReadOrSearch = false
+                let roundMutated = false
+                let roundBashFailed = false
                 for (const r of results) {
                   let resultContent = r.content
+                  if (
+                    r.call.name === "read" ||
+                    r.call.name === "grep" ||
+                    r.call.name === "glob" ||
+                    r.call.name === "list"
+                  ) {
+                    roundHadReadOrSearch = true
+                  }
+                  if (r.mutated && r.ok) {
+                    roundMutated = true
+                  }
+                  if (r.call.name === "bash" && !r.ok) {
+                    roundBashFailed = true
+                  }
                   if (r.ok) {
                     consecutiveToolErrors = 0
                     if (
@@ -1592,9 +1657,7 @@ export class ChatSession {
                           result: r.content
                         })
                       ) {
-                        workspaceContext.schedulePush(activeEndpoint.baseUrl, workspaceSessionId, {
-                          fetchImpl: options.fetchImpl
-                        })
+                        workspaceDirty = true
                       }
                     }
                   } else {
@@ -1623,6 +1686,22 @@ export class ChatSession {
                   }
                   turnMessages.push(toolMsg)
                   newHistoryEntries.push(toolMsg)
+                }
+                lastRoundHadReadOrSearch = roundHadReadOrSearch
+                lastRoundMutated = roundMutated
+                lastRoundBashFailed = roundBashFailed
+                if (workspaceDirty) {
+                  const snippets = workspaceContext.getSnippets(workspaceSessionId)
+                  if (snippets.length > 0) {
+                    // Coalesced synchronous loopback sync (~1-2ms) BEFORE the next inference round
+                    // so POST /v1/workspace-context never races behind streamChatTurn on sv->mu.
+                    yield* Effect.promise(() =>
+                      forwardPsionicQwen4WorkspaceContext(activeEndpoint.baseUrl, snippets, {
+                        fetchImpl: options.fetchImpl,
+                        timeoutMs: 120
+                      }).catch(() => undefined)
+                    )
+                  }
                 }
                 if (nextSynthesisMode === "notice") {
                   limitNoticeSent = true

@@ -31,7 +31,7 @@ export const ReasoningEffortProfile = Schema.Literals([
 ])
 export type ReasoningEffortProfile = typeof ReasoningEffortProfile.Type
 
-export const DEFAULT_REASONING_EFFORT: ReasoningEffortProfile = "low"
+export const DEFAULT_REASONING_EFFORT: ReasoningEffortProfile = "auto"
 
 export const PsionicPreferences = Schema.Struct({
   mode: Schema.optionalKey(PreferenceExecutionMode),
