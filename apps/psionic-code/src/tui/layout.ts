@@ -118,6 +118,7 @@ export function formatFooterLeft(options: {
   readonly todoSummary?: string | undefined
   readonly persistentMode?: boolean | undefined
   readonly goalBadge?: string | undefined
+  readonly rsiBadge?: string | undefined
 }): string {
   if (!options.endpoint) {
     return `connecting · ${options.mode}`
@@ -128,6 +129,9 @@ export function formatFooterLeft(options: {
   }
   if (options.goalBadge) {
     parts.push(options.goalBadge)
+  }
+  if (options.rsiBadge) {
+    parts.push(options.rsiBadge)
   }
   if (options.permissionMode && options.permissionMode !== "auto") {
     parts.push(`perm:${options.permissionMode}`)

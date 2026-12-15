@@ -4,7 +4,7 @@ mdPath: /docs/psionic-code/tools-mcp-and-skills.md
 title: Tools, Permissions, Checkpoints, MCP & Skills — Psionic Code
 navLabel: Tools, MCP & Skills
 group: Psionic Code
-order: 45
+order: 46
 description: "Workspace tools synced with OpenAgents Desktop, auto/plan/ask permission modes, git workspace checkpoints (/checkpoint, /undo), stdio and Streamable HTTP MCP client, SKILL.md skills, and AGENTS.md project instructions in Psionic Code."
 schemaType: TechArticle
 keywords: psionic code tools, mcp client, stdio mcp, streamable http, skills, skill.md, checkpoints, undo, permission modes, webfetch, todowrite

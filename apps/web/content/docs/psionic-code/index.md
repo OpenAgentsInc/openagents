@@ -85,7 +85,7 @@ Psionic Code is organized as a strict 9-layer Effect v4 application in `apps/psi
 - **Contracts (`src/contracts/`)** — Typed Effect `Schema` definitions for IDs, tool pools (`assembleToolPool`), permissions, and slash commands.
 - **Auth & Preferences (`src/auth/`, `src/chat/preferences.ts`)** — WorkOS PKCE / Magic Auth / API key credential store and persisted model, mode, reasoning effort, subagent, harness, and theme preferences.
 - **Provider & Streaming Engine (`src/chat/provider.ts`, `src/chat/session.ts`)** — Unified model catalog discovery, SSE parser with `<think>` splitting and server telemetry, prompt-cache-safe tool partitioning, and bounded multi-round tool loops.
-- **Autonomous Modes (`src/chat/subagent.ts`, `src/chat/goalMode.ts`)** — Parallel depth-1 subagents (`SubagentRegistry`) and Codex-parity `/goal` + `/persistent` continuation state machine.
+- **Autonomous Modes (`src/chat/subagent.ts`, `src/chat/goalMode.ts`, `src/chat/rsiMode.ts`)** — Parallel depth-1 subagents (`SubagentRegistry`), Codex-parity `/goal` + `/persistent` continuation state machine, and OpenAgents `/rsi` scientific hillclimbing loops with local + Cloud RSI-as-a-Service support.
 - **Tools, MCP & Skills (`src/tools/`, `src/mcp/`, `src/skills/`)** — Shared workspace tools, `todowrite`/`todoread`, SSRF-safe `webfetch`, JSON-RPC 2.0 `stdio` + Streamable `http` MCP client, and unified `SKILL.md` discovery.
 - **Fullscreen TUI (`src/tui/`)** — `@opentui/core` alternate-screen renderer with streaming Markdown, inline colored diffs, `/` & `@` autocomplete, under-input subagent panel, and `dark`/`light`/`none` themes.
 
@@ -94,5 +94,6 @@ Psionic Code is organized as a strict 9-layer Effect v4 application in `apps/psi
 - **[Models, Cloud & Reasoning]({{origin}}/docs/psionic-code/models-and-reasoning)** — Cloud auth, Neon & Carbon setup, local Metal auto-boot, reasoning effort levels, and PQ4A decoder harness profiles.
 - **[Subagents & Delegation]({{origin}}/docs/psionic-code/subagents)** — Parallel `explore` / `plan` / `general` subagents, Neon/Carbon subagent routing, live TUI switcher, and headless delegation.
 - **[/goal & /persistent Modes]({{origin}}/docs/psionic-code/goal-and-persistent)** — Autonomous multi-turn goal loops, token budgets, completion audits, goal tools, and persistent proactivity.
+- **[/rsi Mode (Self-Improvement)]({{origin}}/docs/psionic-code/rsi-mode)** — Autonomous Champion/Challenger hillclimbing loops, `F1..F8` autopsies, `L-A..L-F` levers, exact McNemar + bootstrap promotion gates, and OpenAgents Cloud RSI-as-a-Service.
 - **[Tools, MCP & Skills]({{origin}}/docs/psionic-code/tools-mcp-and-skills)** — Workspace tools, `auto`/`plan`/`ask` permission modes, git checkpoints (`/undo`), MCP servers, `SKILL.md` skills, and `AGENTS.md` instructions.
 - **[CLI, Commands & Shortcuts]({{origin}}/docs/psionic-code/cli-and-tui-reference)** — Full CLI flags, every in-chat slash command, keyboard shortcuts, themes, and local storage paths.

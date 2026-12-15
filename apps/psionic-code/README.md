@@ -67,6 +67,7 @@ psi --local -p "Hello" --json
 - `/effort [off|low|medium|high|xhigh|auto]` — Set reasoning level for Cloud (Neon, Carbon, PQ4A, …) and Local models
 - `/agents [model|effort <value>]` — List built-in parallel subagent profiles (`explore`, `plan`, `general`) or configure persisted default subagent model (`/agents model neon|carbon|inherit`) and reasoning effort (`/agents effort off|low|medium|high|xhigh|auto|inherit`)
 - `/goal [<objective> | --budget <tokens> <objective> | edit <objective> | pause | resume | clear]` — Autonomous multi-turn goal pursuit (Codex `ext/goal` parity with `get_goal`, `create_goal`, `update_goal`, budget/time tracking, and strict completion audit)
+- `/rsi [<objective> | status | scorecard | run-shift | pause | resume | cap <$USD> | mine <git|atif|support> | clear]` — Autonomous OpenAgents RSI Champion/Challenger hillclimbing (local workspace + OpenAgents Cloud RSI-as-a-Service, `F1..F8` autopsies, `L-A..L-F` levers, exact McNemar + bootstrap promotion gates, USD credit caps with `$5.00` reserve floor)
 - `/persistent [on|off|status]` — Toggle Codex-parity persistent execution mode (`<persistent_mode>` proactivity, effort save/restore on toggle, and open-todo follow-ups)
 - `/todos` — Inspect the current session todo checklist
 - `/mcp [status|connect|disconnect|refresh]` — Discover and connect `stdio` and Streamable `http` MCP servers across `.mcp.json`, `~/.openagents/psionic-code/mcp.json`, Claude, Cursor, Codex, and Gemini configs

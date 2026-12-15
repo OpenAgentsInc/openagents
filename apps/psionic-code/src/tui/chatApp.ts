@@ -53,6 +53,10 @@ import {
 } from "../chat/atif.ts"
 import { compactConversationHistory } from "../chat/compaction.ts"
 import { formatGoalFooterBadge } from "../chat/goalMode.ts"
+import {
+  formatRsiFooterBadge,
+  invokeOpenAgentsRsiAction
+} from "../chat/rsiMode.ts"
 import { PromptHistoryController } from "../chat/history.ts"
 import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
 import {
@@ -138,6 +142,10 @@ export interface LaunchChatTuiOptions {
   readonly theme?: PsionicThemeTokens | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
+  readonly rsi?: string | undefined
+  readonly rsiBench?: string | undefined
+  readonly rsiCapUsdMicros?: number | undefined
+  readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
 }
@@ -725,7 +733,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       permissionMode: session?.getPermissionMode(),
       todoSummary,
       persistentMode: session?.isPersistentMode(),
-      goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal())
+      goalBadge: formatGoalFooterBadge(session?.getGoalStore().getGoal()),
+      rsiBadge: formatRsiFooterBadge(session?.getRsiStore().getLoop())
     })
     footerRightText.content = getFooterRightText()
 
@@ -1019,7 +1028,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             reasoningEffort: activeEffort,
             subagentModel: activeSubagentModel,
             subagentEffort: activeSubagentEffort,
-            persistentMode: options.persistent === true || options.goal !== undefined,
+            persistentMode:
+              options.persistent === true ||
+              options.goal !== undefined ||
+              options.rsi !== undefined,
             maxGoalContinuations: options.maxContinuations
           }
         )
@@ -1074,6 +1086,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         appliedInitialGoal = true
         const budgetPart = options.goalBudget !== undefined ? `--budget ${options.goalBudget} ` : ""
         void runPrompt(`/goal ${budgetPart}${options.goal}`)
+      } else if (options.rsi && !appliedInitialGoal && session) {
+        appliedInitialGoal = true
+        const parts: Array<string> = []
+        if (options.rsiBench) parts.push(`--bench ${JSON.stringify(options.rsiBench)}`)
+        if (options.rsiCapUsdMicros !== undefined) {
+          parts.push(`--cap $${(options.rsiCapUsdMicros / 1_000_000).toFixed(2)}`)
+        }
+        if (options.rsiCloud) parts.push("--cloud")
+        parts.push(options.rsi)
+        void runPrompt(`/rsi ${parts.join(" ")}`)
       }
     } else {
       updateChrome(undefined)
@@ -1661,11 +1683,38 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       updateChrome()
       return
     }
-    if (action.kind === "goal-run") {
+    if (action.kind === "rsi-cloud-action") {
+      setComposerBusy(true)
+      startSpinner(`Calling OpenAgents Cloud RSI (${action.verb})…`, true)
+      try {
+        const input: Record<string, unknown> = { workspaceDir: process.cwd() }
+        if (action.loopRef) input["loopId"] = action.loopRef
+        if (action.capUsdMicros !== undefined) input["monthlyCapUsdMicros"] = action.capUsdMicros
+        const res = await invokeOpenAgentsRsiAction({
+          verb: action.verb,
+          input,
+          auth: session.getCloudAuth()
+        })
+        if (!res.ok) {
+          appendNotice(`Cloud RSI (${res.action}) failed: ${res.error}`, theme.feedback.error)
+        } else {
+          const pretty = JSON.stringify(res.result, null, 2)
+          appendNotice(`Cloud RSI (${res.action}):\n${pretty}`, theme.feedback.success)
+        }
+      } finally {
+        stopSpinner()
+        setComposerBusy(false)
+        updateChrome()
+        input.focus()
+        renderer.requestRender()
+      }
+      return
+    }
+    if (action.kind === "goal-run" || action.kind === "rsi-run") {
       appendNotice(action.notice, theme.feedback.info)
       updateChrome()
     }
-    if (action.kind !== "prompt" && action.kind !== "goal-run") {
+    if (action.kind !== "prompt" && action.kind !== "goal-run" && action.kind !== "rsi-run") {
       return
     }
 
@@ -1707,7 +1756,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
 
-    if (action.kind !== "goal-run") {
+    if (action.kind !== "goal-run" && action.kind !== "rsi-run") {
       appendUserMessage(action.prompt)
     }
 
@@ -2185,10 +2234,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } else if (continuation.kind === "goal-budget-wrapup") {
         appendNotice("Goal reached token budget — wrapping up…", theme.feedback.warning)
         nextLoopPrompt = continuation.prompt
+      } else if (continuation.kind === "rsi-continuation") {
+        appendNotice(
+          `RSI Shift #${continuation.loop.shiftCount + 1} (${continuation.loop.loopId} · ${continuation.loop.tokensUsed.toLocaleString("en-US")} tok · esc to pause)`,
+          theme.text.muted
+        )
+        nextLoopPrompt = continuation.prompt
+      } else if (continuation.kind === "rsi-budget-wrapup") {
+        appendNotice("RSI loop reached token budget — wrapping up scorecard…", theme.feedback.warning)
+        nextLoopPrompt = continuation.prompt
       } else if (continuation.kind === "persistent-followup") {
         appendNotice("Persistent mode follow-up — closing remaining open todos…", theme.text.muted)
         nextLoopPrompt = continuation.prompt
-      } else if (session.getGoalStore().getGoal() && continuation.reason !== "Turn finished.") {
+      } else if (
+        (session.getGoalStore().getGoal() || session.getRsiStore().getLoop()) &&
+        continuation.reason !== "Turn finished."
+      ) {
         appendNotice(continuation.reason, theme.feedback.info)
       }
     }

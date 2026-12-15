@@ -95,3 +95,5 @@ When running with `--json`, headless mode emits machine-readable lifecycle event
 - `{"type":"goal_budget_limited", "goal":{...}}`
 - `{"type":"goal_finished", "reason":"Goal complete.", "goal":{...}}`
 - `{"type":"persistent_followup"}`
+
+> Want benchmark-gated Champion/Challenger hillclimbing with `F1..F8` autopsies, `L-A..L-F` lever escalation, exact McNemar + bootstrap statistical promotion, and OpenAgents Cloud RSI-as-a-Service? See [`/rsi` Mode — Recursive Self-Improvement]({{origin}}/docs/psionic-code/rsi-mode).

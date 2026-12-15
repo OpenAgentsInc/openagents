@@ -16,6 +16,7 @@ import {
   type DecoderHarnessProfile
 } from "../chat/preferences.ts"
 import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat/provider.ts"
+import { buildRsiStartPrompt } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
 
 export interface HeadlessRunOptions {
@@ -31,6 +32,10 @@ export interface HeadlessRunOptions {
   readonly subagentEffort?: ReasoningEffortProfile | "inherit" | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
+  readonly rsi?: string | undefined
+  readonly rsiBench?: string | undefined
+  readonly rsiCapUsdMicros?: number | undefined
+  readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
   readonly cwd?: string | undefined
@@ -85,7 +90,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     ? decodedSubagentEffort.value
     : undefined
 
-  const persistentMode = options.persistent === true || options.goal !== undefined
+  const persistentMode =
+    options.persistent === true || options.goal !== undefined || options.rsi !== undefined
   const session = new ChatSession(
     endpoint,
     options.systemPrompt,
@@ -114,10 +120,20 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       options.prompt.trim().length > 0 && options.prompt.trim() !== options.goal.trim()
         ? `${options.prompt.trim()}\n\n<goal_objective>\n${created.objective}\n</goal_objective>`
         : `Pursue and verify the following thread goal until every requirement is proven complete, then call \`update_goal({ status: "complete" })\`:\n\n<goal_objective>\n${created.objective}\n</goal_objective>`
+  } else if (options.rsi) {
+    const created = session.getRsiStore().createLoop({
+      objective: options.rsi,
+      mode: options.rsiCloud ? "cloud" : "local",
+      benchmarkCmd: options.rsiBench,
+      capUsdMicros: options.rsiCapUsdMicros,
+      tokenBudget: options.goalBudget
+    })
+    initialPrompt = buildRsiStartPrompt(created)
   }
 
   if (options.json) {
     const activeGoal = session.getGoalStore().getGoal()
+    const activeRsi = session.getRsiStore().getLoop()
     writeStdout(
       `${JSON.stringify({
         type: "session",
@@ -127,6 +143,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         subagentEffort: session.getSubagentEffort() ?? "inherit",
         persistentMode: session.isPersistentMode(),
         goal: activeGoal ?? null,
+        rsi: activeRsi ?? null,
         baseUrl: endpoint.baseUrl,
         decoderHarness,
         reasoningEffort
@@ -171,6 +188,9 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     if (!exit.ok) {
       if (session.getGoalStore().getGoal()?.status === "active") {
         session.getGoalStore().setStatus("blocked")
+      }
+      if (session.getRsiStore().getLoop()?.status === "active") {
+        session.getRsiStore().setStatus("blocked")
       }
       writeStderr(`${exit.error.message}\n`)
       return 1
@@ -220,6 +240,51 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         writeStderr(`[goal budget_limited — running wrap-up summary]\n`)
       }
       // Run one final wrap-up turn and exit cleanly.
+      await Effect.runPromise(
+        session.streamTurn(nextStep.prompt, { fetchImpl: options.fetchImpl }).pipe(
+          Stream.runForEach((event: ChatTurnEvent) =>
+            Effect.sync(() => {
+              if (options.json) {
+                writeStdout(`${JSON.stringify(event)}\n`)
+                return
+              }
+              if (ChatTurnEvent.guards.Delta(event)) {
+                writeStdout(event.text)
+              }
+            })
+          ),
+          Effect.ignore
+        )
+      )
+      if (!options.json) writeStdout("\n")
+      currentPrompt = undefined
+      continue
+    }
+
+    if (nextStep.kind === "rsi-continuation") {
+      if (options.json) {
+        writeStdout(
+          `${JSON.stringify({
+            type: "rsi_continuation",
+            shift: nextStep.loop.shiftCount + 1,
+            loop: nextStep.loop
+          })}\n`
+        )
+      } else {
+        writeStderr(
+          `[rsi shift #${nextStep.loop.shiftCount + 1} · ${nextStep.loop.tokensUsed.toLocaleString("en-US")} tok]\n`
+        )
+      }
+      currentPrompt = nextStep.prompt
+      continue
+    }
+
+    if (nextStep.kind === "rsi-budget-wrapup") {
+      if (options.json) {
+        writeStdout(`${JSON.stringify({ type: "rsi_budget_limited", loop: nextStep.loop })}\n`)
+      } else {
+        writeStderr(`[rsi budget_limited — running wrap-up scorecard]\n`)
+      }
       await Effect.runPromise(
         session.streamTurn(nextStep.prompt, { fetchImpl: options.fetchImpl }).pipe(
           Stream.runForEach((event: ChatTurnEvent) =>

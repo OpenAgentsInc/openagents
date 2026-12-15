@@ -4,7 +4,7 @@ mdPath: /docs/psionic-code/cli-and-tui-reference.md
 title: CLI Flags, Slash Commands & Shortcuts — Psionic Code
 navLabel: CLI, Commands & Shortcuts
 group: Psionic Code
-order: 46
+order: 47
 description: "Complete reference for Psionic Code CLI flags, in-chat slash commands, keyboard shortcuts, themes, session management, and local file storage paths."
 schemaType: TechArticle
 keywords: psionic code cli, slash commands, keyboard shortcuts, themes, sessions, resume, compact, diff, export
@@ -40,8 +40,12 @@ Usage:
 | `--harness PROFILE` | PQ4A local decoder harness profile: `off`, `fast`, `balanced`, `peak`, `auto` |
 | `--base-url URL` | Explicit OpenAI-compatible or local Psionic server URL |
 | `--goal OBJECTIVE` | Start an autonomous multi-turn thread goal (`/goal` mode) |
-| `--goal-budget TOKENS` | Optional token budget cap for `--goal` (e.g. `200k`, `1m`) |
-| `--max-continuations N` | Maximum automatic continuation turns for `--goal` / `--persistent` (`1..200`, default `16`) |
+| `--goal-budget TOKENS` | Optional token budget cap for `--goal` / `--rsi` (e.g. `200k`, `1m`) |
+| `--rsi OBJECTIVE` | Start an autonomous OpenAgents RSI recursive self-improvement loop (`/rsi` mode) |
+| `--rsi-bench CMD` | Reproducible benchmark command for `--rsi` |
+| `--rsi-cap USD` | Monthly Cloud USD credit cap for `--rsi` (e.g. `$25` or `40`) |
+| `--rsi-cloud` | Onboard and run `--rsi` against OpenAgents Cloud RSI-as-a-Service |
+| `--max-continuations N` | Maximum automatic continuation turns for `--goal` / `--rsi` / `--persistent` (`1..200`, default `16`) |
 | `--persistent` | Start session in persistent mode (`/persistent`) |
 | `--theme dark\|light\|none` | Terminal color theme preset (also respects `PSIONIC_THEME` and `NO_COLOR`) |
 | `--resume [id\|file.atif.json]` | Resume latest/specific saved session or import an `.atif.json` / `.atif.jsonl` trajectory |
@@ -80,6 +84,8 @@ Usage:
 |---|---|
 | `/goal [<objective> \| --budget <n> <objective>]` | Start or inspect an autonomous multi-turn thread goal |
 | `/goal edit\|pause\|resume\|clear` | Edit objective, pause, resume, or clear the thread goal |
+| `/rsi [<objective> \| --bench "<cmd>" --cap $25 ...]` | Start or inspect an autonomous OpenAgents RSI Champion/Challenger hillclimbing loop (see [`/rsi` Mode]({{origin}}/docs/psionic-code/rsi-mode)) |
+| `/rsi status\|scorecard\|run-shift\|pause\|resume\|cap\|mine\|clear` | Manage local or Cloud RSI loops, render Markdown scorecards, run bounded 5-stage shifts, update USD caps, or cold-start mine 3-split benchmarks |
 | `/persistent [on\|off\|status]` | Toggle Codex-parity persistent execution mode |
 | `/agents` | Show subagent profiles, defaults, and available cloud models |
 | `/agents model <neon\|carbon\|id\|inherit>` | Set and persist the default subagent model |
@@ -137,5 +143,6 @@ All persistent state stays under `~/.openagents/psionic-code/`:
 | `~/.openagents/psionic-code/history.json` | Cross-session composer prompt history |
 | `~/.openagents/psionic-code/sessions/*.jsonl` | Per-session JSONL transcripts for `/sessions` and `psi resume` |
 | `~/.openagents/psionic-code/goals/*.json` | Persisted `/goal` state and token/time usage per session |
+| `~/.openagents/psionic-code/rsi/*.json` | Persisted `/rsi` loop state, Baseline → Champion trajectory, and experiment receipts (`0600`) |
 | `~/.openagents/exports/*.atif.json` | Validated, secret-redacted `ATIF-v1.8` trajectories written by `/export` and `psionic-code export` (`0600`) |
 | `~/.openagents/psionic-code/mcp.json` | Optional user-level MCP server configuration |

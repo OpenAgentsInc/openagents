@@ -52,6 +52,22 @@ import {
   type ThreadGoal
 } from "./goalMode.ts"
 import {
+  buildActiveRsiSystemContext,
+  buildRsiBudgetLimitPrompt,
+  buildRsiContinuationPrompt,
+  buildRsiMinePrompt,
+  buildRsiSingleShiftPrompt,
+  buildRsiStartPrompt,
+  createRsiTools,
+  formatRsiScorecard,
+  formatRsiSummary,
+  parseRsiCommand,
+  RSI_USAGE,
+  RsiLoopStore,
+  type RsiCloudVerb,
+  type RsiSessionLoop
+} from "./rsiMode.ts"
+import {
   discoverWorkspaceInstructions,
   expandPromptFileMentions,
   formatWorkspaceInstructionsBlock,
@@ -278,6 +294,19 @@ export type SlashActionResult =
       readonly notice: string
     }
   | {
+      readonly kind: "rsi-run"
+      readonly prompt: string
+      readonly loop?: RsiSessionLoop | undefined
+      readonly notice: string
+    }
+  | {
+      readonly kind: "rsi-cloud-action"
+      readonly verb: RsiCloudVerb
+      readonly loopRef?: string | undefined
+      readonly capUsdMicros?: number | undefined
+      readonly capFormatted?: string | undefined
+    }
+  | {
       readonly kind: "persistent-changed"
       readonly enabled: boolean
       readonly text: string
@@ -289,6 +318,8 @@ export type AutonomousContinuationStep =
   | { readonly kind: "stop"; readonly reason: string }
   | { readonly kind: "goal-continuation"; readonly prompt: string; readonly goal: ThreadGoal }
   | { readonly kind: "goal-budget-wrapup"; readonly prompt: string; readonly goal: ThreadGoal }
+  | { readonly kind: "rsi-continuation"; readonly prompt: string; readonly loop: RsiSessionLoop }
+  | { readonly kind: "rsi-budget-wrapup"; readonly prompt: string; readonly loop: RsiSessionLoop }
   | { readonly kind: "persistent-followup"; readonly prompt: string }
 
 export interface RoundEffortState {
@@ -364,6 +395,7 @@ export class ChatSession {
   private readonly subagents: SubagentRegistry
   private readonly todoStore: TodoStore
   private readonly goalStore: GoalStore
+  private readonly rsiStore: RsiLoopStore
   private permissionMode: AgentPermissionMode = "auto"
   private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
@@ -426,7 +458,15 @@ export class ChatSession {
       homeDir: sessionOptions?.homeDir,
       persist: this.depth === 0 && sessionOptions?.persistGoal !== false && transcript !== undefined
     })
-    if (this.goalStore.getGoal()?.status === "active") {
+    this.rsiStore = new RsiLoopStore({
+      sessionId: this.workspaceSessionId,
+      homeDir: sessionOptions?.homeDir,
+      persist: this.depth === 0 && sessionOptions?.persistGoal !== false && transcript !== undefined
+    })
+    if (
+      this.goalStore.getGoal()?.status === "active" ||
+      this.rsiStore.getLoop()?.status === "active"
+    ) {
       this.persistentMode = true
     }
     this.workspaceInstructions =
@@ -444,6 +484,15 @@ export class ChatSession {
       }
       if (!tools.some((t) => t.name === "get_goal")) {
         extraBuiltins.push(...createGoalTools(this.goalStore, () => this.persistentMode))
+      }
+      if (!tools.some((t) => t.name === "rsi_loop_state")) {
+        extraBuiltins.push(
+          ...createRsiTools({
+            store: this.rsiStore,
+            getCloudAuth: () => this.cloudAuth,
+            getCwd: () => this.cwd
+          })
+        )
       }
       if (this.skills.length > 0 && !tools.some((t) => t.name === "skill")) {
         extraBuiltins.push(createSkillTool(this.skills))
@@ -551,6 +600,10 @@ export class ChatSession {
     if (activeGoal && activeGoal.status !== "complete") {
       sections.push(buildActiveGoalSystemContext(activeGoal))
     }
+    const activeRsi = this.rsiStore.getLoop()
+    if (activeRsi && activeRsi.status !== "complete") {
+      sections.push(buildActiveRsiSystemContext(activeRsi))
+    }
     return sections.join("\n\n")
   }
 
@@ -585,6 +638,10 @@ export class ChatSession {
 
   getGoalStore(): GoalStore {
     return this.goalStore
+  }
+
+  getRsiStore(): RsiLoopStore {
+    return this.rsiStore
   }
 
   isPersistentMode(): boolean {
@@ -668,6 +725,57 @@ export class ChatSession {
         kind: "goal-continuation",
         prompt: buildGoalContinuationPrompt(updated),
         goal: updated
+      }
+    }
+
+    const currentRsi = this.rsiStore.getLoop()
+    if (currentRsi) {
+      if (delta.wasInterrupted) {
+        if (currentRsi.status === "active") {
+          this.rsiStore.setStatus("paused")
+        }
+        return { kind: "stop", reason: "RSI loop paused by user interrupt." }
+      }
+      const accounted = this.rsiStore.accountTurn({
+        tokensUsed: delta.tokensDelta,
+        elapsedSeconds: delta.elapsedSeconds,
+        isContinuation: currentRsi.status === "active",
+        emptyResponse: delta.emptyResponse
+      })
+      const updated = accounted.loop
+      if (!updated) {
+        return { kind: "stop", reason: "RSI loop cleared." }
+      }
+      if (accounted.transitionedToBudgetLimited) {
+        return {
+          kind: "rsi-budget-wrapup",
+          prompt: buildRsiBudgetLimitPrompt(updated),
+          loop: updated
+        }
+      }
+      if (accounted.transitionedToBlockedOnEmpty) {
+        return {
+          kind: "stop",
+          reason: "RSI loop marked blocked after consecutive empty responses."
+        }
+      }
+      if (updated.status !== "active") {
+        return {
+          kind: "stop",
+          reason: `RSI loop ${updated.status}.`
+        }
+      }
+      if (updated.continuationTurns >= this.maxGoalContinuations) {
+        this.rsiStore.setStatus("paused")
+        return {
+          kind: "stop",
+          reason: `RSI loop paused after reaching max shift continuation limit (${this.maxGoalContinuations}). Resume with /rsi resume.`
+        }
+      }
+      return {
+        kind: "rsi-continuation",
+        prompt: buildRsiContinuationPrompt(updated),
+        loop: updated
       }
     }
 
@@ -1392,6 +1500,160 @@ export class ChatSession {
         }
       }
 
+      case "rsi": {
+        const cmd = parseRsiCommand(parsed.args)
+        if (cmd.kind === "help") {
+          return { kind: "output", text: RSI_USAGE }
+        }
+        if (cmd.kind === "invalid") {
+          return { kind: "output", text: cmd.message }
+        }
+        if (cmd.kind === "clear") {
+          const existed = this.rsiStore.getLoop() !== undefined
+          this.rsiStore.clear()
+          return {
+            kind: "output",
+            text: existed ? "Cleared session RSI loop." : "No active RSI loop to clear."
+          }
+        }
+        if (cmd.kind === "status-or-onboard") {
+          const existing = this.rsiStore.getLoop()
+          if (existing) {
+            return { kind: "output", text: formatRsiSummary(existing) }
+          }
+          return {
+            kind: "rsi-run",
+            prompt:
+              "Start guided OpenAgents RSI onboarding for this workspace: inspect the repository, propose a 3-split Dev/Confirm/Vault benchmark and reproducible verification command, explain the Cloud USD credit cap ($25.00 default, $5.00 reserve floor), and ask me to confirm the objective or run `/rsi <objective>`.",
+            notice: "Starting guided OpenAgents RSI onboarding…"
+          }
+        }
+        if (cmd.kind === "status") {
+          const existing = this.rsiStore.getLoop()
+          const cloudRef = cmd.loopRef ?? existing?.cloudLoopId
+          if (cmd.loopRef || existing?.mode === "cloud") {
+            return { kind: "rsi-cloud-action", verb: "status", loopRef: cloudRef }
+          }
+          return { kind: "output", text: formatRsiSummary(existing) }
+        }
+        if (cmd.kind === "scorecard") {
+          const existing = this.rsiStore.getLoop()
+          const cloudRef = cmd.loopRef ?? existing?.cloudLoopId
+          if (cmd.loopRef || existing?.mode === "cloud") {
+            return { kind: "rsi-cloud-action", verb: "scorecard", loopRef: cloudRef }
+          }
+          return { kind: "output", text: formatRsiScorecard(existing) }
+        }
+        if (cmd.kind === "pause") {
+          const existing = this.rsiStore.getLoop()
+          if (cmd.loopRef || existing?.mode === "cloud") {
+            if (existing) this.rsiStore.setStatus("paused")
+            return {
+              kind: "rsi-cloud-action",
+              verb: "pause",
+              loopRef: cmd.loopRef ?? existing?.cloudLoopId
+            }
+          }
+          if (!existing) {
+            return { kind: "output", text: "No active RSI loop to pause." }
+          }
+          this.rsiStore.setStatus("paused")
+          return { kind: "output", text: `Paused RSI loop (${existing.loopId}): ${existing.objective}` }
+        }
+        if (cmd.kind === "resume") {
+          const existing = this.rsiStore.getLoop()
+          if (cmd.loopRef || existing?.mode === "cloud") {
+            if (existing) this.rsiStore.setStatus("active")
+            return {
+              kind: "rsi-cloud-action",
+              verb: "resume",
+              loopRef: cmd.loopRef ?? existing?.cloudLoopId
+            }
+          }
+          if (!existing) {
+            return {
+              kind: "output",
+              text: "No RSI loop to resume. Start one with `/rsi <objective>`."
+            }
+          }
+          this.enablePersistentMode()
+          const resumed = this.rsiStore.setStatus("active") ?? existing
+          return {
+            kind: "rsi-run",
+            prompt: buildRsiContinuationPrompt(resumed),
+            loop: resumed,
+            notice: `Resumed RSI loop (${resumed.loopId}): ${resumed.objective}`
+          }
+        }
+        if (cmd.kind === "run-shift") {
+          const existing = this.rsiStore.getLoop()
+          if (cmd.loopRef || existing?.mode === "cloud") {
+            return {
+              kind: "rsi-cloud-action",
+              verb: "run_shift",
+              loopRef: cmd.loopRef ?? existing?.cloudLoopId
+            }
+          }
+          if (!existing) {
+            return {
+              kind: "output",
+              text: "No active RSI loop. Start one with `/rsi <objective>` or pass a Cloud loop ID (`/rsi run-shift <loop-id>`)."
+            }
+          }
+          return {
+            kind: "rsi-run",
+            prompt: buildRsiSingleShiftPrompt(existing),
+            loop: existing,
+            notice: `Running bounded 5-stage RSI shift on ${existing.loopId}…`
+          }
+        }
+        if (cmd.kind === "cap") {
+          const existing = this.rsiStore.getLoop()
+          if (existing) {
+            this.rsiStore.setCapUsdMicros(cmd.capUsdMicros)
+          }
+          if (cmd.loopRef || existing?.cloudLoopId) {
+            return {
+              kind: "rsi-cloud-action",
+              verb: "set_cap",
+              loopRef: cmd.loopRef ?? existing?.cloudLoopId,
+              capUsdMicros: cmd.capUsdMicros,
+              capFormatted: cmd.capFormatted
+            }
+          }
+          return {
+            kind: "output",
+            text: existing
+              ? `Updated RSI loop (${existing.loopId}) USD credit cap to ${cmd.capFormatted} ($5.00 reserve floor preserved).`
+              : `No active RSI loop yet. Pass a Cloud loop ref (\`/rsi cap ${cmd.capFormatted} <loop-id>\`) or start a loop with \`/rsi --cap ${cmd.capFormatted} <objective>\`.`
+          }
+        }
+        if (cmd.kind === "mine") {
+          return {
+            kind: "rsi-run",
+            prompt: buildRsiMinePrompt(cmd.source, cmd.sourcePath, cmd.cloud),
+            notice: `Mining 3-split Dev/Confirm/Vault RSI benchmark from ${cmd.source}${cmd.cloud ? " (Cloud)" : " (local)"}…`
+          }
+        }
+        // cmd.kind === "start-loop"
+        this.enablePersistentMode()
+        const created = this.rsiStore.createLoop({
+          objective: cmd.objective,
+          mode: cmd.cloud ? "cloud" : "local",
+          benchmarkCmd: cmd.benchmarkCmd,
+          direction: cmd.direction,
+          capUsdMicros: cmd.capUsdMicros,
+          tokenBudget: cmd.tokenBudget,
+          activeLever: cmd.lever
+        })
+        return {
+          kind: "rsi-run",
+          prompt: buildRsiStartPrompt(created),
+          loop: created,
+          notice: `Started RSI loop (${created.loopId} · ${created.mode} · lever ${created.activeLever}): ${created.objective}`
+        }
+      }
+
       case "goal": {
         const rawArgs = parsed.args.trim()
         if (rawArgs.length === 0 || rawArgs.toLowerCase() === "status") {
@@ -1575,6 +1837,9 @@ export class ChatSession {
             "  /find <text>       Search lines in the current session transcript",
             "  /diff [--staged]   Show colored git diff for the current workspace",
             "  /export [path]     Export the current session as ATIF-v1.8 (--atif|--jsonl|--md, --no-redact)",
+            "  /rsi [objective]   Recursive Self-Improvement loop (status|scorecard|run-shift|pause|resume|cap|mine)",
+            "  /goal [objective]  Autonomous multi-turn thread goal (--budget <n>|edit|pause|resume|clear)",
+            "  /persistent [mode] Toggle persistent multi-turn execution mode (on|off|status)",
             "  /theme <name>      Switch color theme (dark, light, or none)",
             "  /mcp [action]      Inspect, connect, or disconnect MCP servers & tools",
             "  /skills            List discovered skills and custom slash commands",

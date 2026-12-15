@@ -8,6 +8,7 @@
 import { pathToFileURL } from "node:url"
 import type { ExportFormat } from "./chat/atif.ts"
 import { parseGoalBudget } from "./chat/goalMode.ts"
+import { parseUsdCapMicros } from "./chat/rsiMode.ts"
 import type {
   DecoderHarnessProfile,
   PreferenceThemeName,
@@ -52,6 +53,10 @@ export interface ParsedCliArgs {
   readonly themeName?: PreferenceThemeName | undefined
   readonly goal?: string | undefined
   readonly goalBudget?: number | undefined
+  readonly rsi?: string | undefined
+  readonly rsiBench?: string | undefined
+  readonly rsiCapUsdMicros?: number | undefined
+  readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
   readonly email?: string | undefined
@@ -91,8 +96,12 @@ export function formatHelp(): string {
     "  --subagent-effort LEVEL Default subagent reasoning level: off, low, medium, high, xhigh, auto, inherit",
     "  --theme NAME            Color theme: dark (default), light, or none",
     "  --goal OBJECTIVE        Start an autonomous multi-turn thread goal (Codex /goal parity)",
-    "  --goal-budget TOKENS    Optional token budget for --goal (e.g. 200k, 1m)",
-    "  --max-continuations N   Max automatic continuation turns for --goal / --persistent (default: 16)",
+    "  --goal-budget TOKENS    Optional token budget for --goal / --rsi (e.g. 200k, 1m)",
+    "  --rsi OBJECTIVE         Start an autonomous OpenAgents RSI recursive self-improvement loop",
+    "  --rsi-bench CMD         Reproducible benchmark command for --rsi",
+    "  --rsi-cap USD           Monthly Cloud USD credit cap for --rsi (e.g. $25 or 40)",
+    "  --rsi-cloud             Onboard and run --rsi against OpenAgents Cloud RSI-as-a-Service",
+    "  --max-continuations N   Max automatic continuation turns for --goal / --rsi / --persistent (default: 16)",
     "  --persistent            Start session in persistent mode (Codex /persistent parity)",
     "  --system TEXT           Override system prompt",
     "",
@@ -141,6 +150,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let themeName: PreferenceThemeName | undefined
   let goal: string | undefined
   let goalBudget: number | undefined
+  let rsi: string | undefined
+  let rsiBench: string | undefined
+  let rsiCapUsdMicros: number | undefined
+  let rsiCloud: boolean | undefined
   let maxContinuations: number | undefined
   let persistent: boolean | undefined
   let email: string | undefined
@@ -330,6 +343,60 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       }
       goalBudget = parsedBudget
       i += 1
+      continue
+    }
+    if (arg === "--rsi") {
+      const next = args[i + 1]
+      if (!next || next.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing objective for --rsi"
+        }
+      }
+      rsi = next.trim()
+      persistent = true
+      i += 1
+      continue
+    }
+    if (arg === "--rsi-bench") {
+      const next = args[i + 1]
+      if (!next || next.trim().length === 0) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Missing benchmark command for --rsi-bench"
+        }
+      }
+      rsiBench = next.trim()
+      i += 1
+      continue
+    }
+    if (arg === "--rsi-cap") {
+      const next = args[i + 1]
+      const micros = parseUsdCapMicros(next)
+      if (micros === undefined) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: `Invalid --rsi-cap value '${next ?? ""}'. Expected positive USD amount like $25 or 40.`
+        }
+      }
+      rsiCapUsdMicros = micros
+      i += 1
+      continue
+    }
+    if (arg === "--rsi-cloud") {
+      rsiCloud = true
       continue
     }
     if (arg === "--max-continuations") {
@@ -591,8 +658,8 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
   }
 
-  if (printRequested || (json && goal !== undefined)) {
-    const effectivePrompt = prompt && prompt.trim().length > 0 ? prompt : goal
+  if (printRequested || (json && (goal !== undefined || rsi !== undefined))) {
+    const effectivePrompt = prompt && prompt.trim().length > 0 ? prompt : (goal ?? rsi)
     if (!effectivePrompt || effectivePrompt.trim().length === 0) {
       return {
         mode: "error",
@@ -617,6 +684,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       subagentEffort,
       goal,
       goalBudget,
+      rsi,
+      rsiBench,
+      rsiCapUsdMicros,
+      rsiCloud,
       maxContinuations,
       persistent,
       noBrowser,
@@ -640,6 +711,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     themeName,
     goal,
     goalBudget,
+    rsi,
+    rsiBench,
+    rsiCapUsdMicros,
+    rsiCloud,
     maxContinuations,
     persistent,
     noBrowser,
@@ -728,6 +803,10 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       subagentEffort: parsed.subagentEffort,
       goal: parsed.goal,
       goalBudget: parsed.goalBudget,
+      rsi: parsed.rsi,
+      rsiBench: parsed.rsiBench,
+      rsiCapUsdMicros: parsed.rsiCapUsdMicros,
+      rsiCloud: parsed.rsiCloud,
       maxContinuations: parsed.maxContinuations,
       persistent: parsed.persistent,
       json: parsed.json
@@ -757,6 +836,10 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     themeName: parsed.themeName,
     goal: parsed.goal,
     goalBudget: parsed.goalBudget,
+    rsi: parsed.rsi,
+    rsiBench: parsed.rsiBench,
+    rsiCapUsdMicros: parsed.rsiCapUsdMicros,
+    rsiCloud: parsed.rsiCloud,
     maxContinuations: parsed.maxContinuations,
     persistent: parsed.persistent
   })

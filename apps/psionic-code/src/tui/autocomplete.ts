@@ -31,6 +31,11 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "rsi",
+    argsHint: "[objective|status|scorecard|run-shift|pause|resume|cap|mine|clear]",
+    description: "Recursively self-improve a repo, agent, operator, or workflow"
+  },
+  {
     name: "export",
     argsHint: "[path] [--atif|--jsonl|--md]",
     description: "Export session as ATIF-v1.8 (or JSONL / Markdown)"
