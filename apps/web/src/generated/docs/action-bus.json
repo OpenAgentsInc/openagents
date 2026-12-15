@@ -1,5 +1,5 @@
 {
-  "actionCount": 315,
+  "actionCount": 316,
   "namespaceCount": 64,
   "namespaces": [
     {
@@ -180,7 +180,7 @@
     },
     {
       "name": "openagents.rsi",
-      "count": 15
+      "count": 16
     },
     {
       "name": "openagents.rsi_chat",
@@ -1883,6 +1883,13 @@
       "version": 1,
       "effect": "read",
       "description": "Paginated query over promoted Champions, rolled-back experiments, `first_bad_seq` autopsies, and falsified dead ends with statistical & USD-micro receipts."
+    },
+    {
+      "name": "openagents.rsi.mine_benchmark",
+      "namespace": "openagents.rsi",
+      "version": 1,
+      "effect": "create",
+      "description": "Cold-start mine a stratified 3-split RSI benchmark directly from git commit history (`source: 'git'`), ATIF-v1.8 friction sessions (`source: 'atif'`), or chronological support/Slack exports (`source: 'support'`), enforcing fail-closed secret scrubbing (`scanMemoryWriteForSecrets`), `ts < target_ts` temporal cutoffs, and sealed Confirm/Vault holdouts."
     },
     {
       "name": "openagents.rsi.pause",

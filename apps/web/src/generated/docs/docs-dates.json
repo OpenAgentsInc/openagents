@@ -1,5 +1,5 @@
 {
-  "defaultDate": "2026-12-14",
+  "defaultDate": "2026-12-15",
   "files": {
     "apps/web/content/docs/agents/agents-md.md": "2026-12-13",
     "apps/web/content/docs/agents/index.md": "2026-12-14",
@@ -17,6 +17,12 @@
     "apps/web/content/docs/mcp.md": "2026-12-13",
     "apps/web/content/docs/models/confidential-cloud.md": "2026-12-14",
     "apps/web/content/docs/models/psionic-qwen-4.md": "2026-12-14",
+    "apps/web/content/docs/psionic-code/cli-and-tui-reference.md": "2026-12-15",
+    "apps/web/content/docs/psionic-code/goal-and-persistent.md": "2026-12-15",
+    "apps/web/content/docs/psionic-code/index.md": "2026-12-15",
+    "apps/web/content/docs/psionic-code/models-and-reasoning.md": "2026-12-15",
+    "apps/web/content/docs/psionic-code/subagents.md": "2026-12-15",
+    "apps/web/content/docs/psionic-code/tools-mcp-and-skills.md": "2026-12-15",
     "apps/web/content/docs/quickstart.md": "2026-12-14",
     "apps/web/content/docs/sandboxes.md": "2026-12-13",
     "apps/web/content/docs/sdk.md": "2026-12-13"
