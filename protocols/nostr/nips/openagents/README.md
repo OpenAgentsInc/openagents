@@ -1,11 +1,13 @@
 # OpenAgents protocols
 
-> **Post-Quantum Encryption, Confidential Inference, Sovereign Spaces & Multi-Class XP (December 2026):**
+> **Post-Quantum Encryption, Confidential Inference, Sovereign Spaces, RSI & Multi-Class XP (December 2026):**
 > These Nostr protocol contracts compose directly with OpenAgents' live post-quantum
 > encryption stack ([`RFC-001 · Securing OpenAgents`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)),
 > 4-tier device-agnostic Confidential Inference ([`RFC-002 · Confidential Inference (OACI v1)`](../../../../docs/encryption/RFC-002-confidential-inference.md)),
 > post-lattice Sovereign Meeting Spaces ([`RFC-003 · Sovereign Meeting Spaces (OASM v1)`](../../../../docs/encryption/RFC-003-sovereign-meeting-spaces.md)
 > and [`NIP-OBLIVIOUS`](NIP-OBLIVIOUS.md)),
+> governed Recursive Self-Improvement & surgical LoRA weight ownership ([`docs/rsi/MASTER_SPEC.md`](../../../../docs/rsi/MASTER_SPEC.md)
+> and [`protocols/proto/openagents/surgery/v1alpha1/`](../../../proto/openagents/surgery/v1alpha1/README.md)),
 > and unified `Earn Mode` / multi-class `NIP-XP` rewards ([`docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md`](../../../../docs/xp/02-earn-mode-multi-class-xp-and-confidential-inference-roadmap.md)).
 > Earlier pre-Nuke Rust crate paths (`crates/*`) mentioned in historical v1 notes
 > below were archived at commit `0b401561a0^`; active implementations live in
@@ -45,11 +47,15 @@ wire compatibility. See [LAB's provenance note](NIP-LAB.md) and the
 [upstream sync review](../../../../docs/protocol/2026-09-26-upstream-nip-sync.md).
 
 [NIP-SOV](NIP-SOV.md) composes durable agent identity, bounded initiative,
-custody, guardians, and treasury using existing contracts; its post-quantum
-private state (`OA3E` / `PQ-MLS`), hardware/microkernel signer isolation
-(`openagents-os` TPM2 / M7 `seL4` `oa-signer`), and 4-tier confidential runtime
-alignment are synced with [`RFC-001`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md)
-and [`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md).
+custody, guardians, governed recursive self-improvement (`L-A..L-F`), portable
+sovereign LoRA closures (`behavioral-surgery-v1`), and multi-unit treasury
+(`usd_micros` & `msat` with `#authority` 4-tripwire spend cutoffs) using existing
+contracts; its post-quantum private state (`OA3E` / `PQ-MLS`), hardware/microkernel
+signer isolation (`openagents-os` TPM2 / M7 `seL4` `oa-signer`), role-separated
+holdout custody, and 4-tier confidential runtime alignment are synced with
+[`RFC-001`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md),
+[`RFC-002`](../../../../docs/encryption/RFC-002-confidential-inference.md), and
+[`docs/rsi/MASTER_SPEC.md`](../../../../docs/rsi/MASTER_SPEC.md).
 
 [NIP-KEYS](NIP-KEYS.md) specifies collaborative custody of on-chain bitcoin
 (descriptors, miniscript recovery, PSBT coordination, attested co-signers) and
@@ -287,8 +293,9 @@ declared distribution per adopted contribution, is derived by a reader from
 ## Specification reference
 
 These contracts are drafts; individual records declare their versions.
-The SOV economic statement uses v2 to preserve unknown fees as null while
-readers retain v1 support. The contracts define protocol behavior;
+The SOV economic statement and treasury policy use v2 (`usd_micros` | `msat`,
+4-tripwire cutoffs, and null-preserving unknown fees) while readers retain v1
+support. The contracts define protocol behavior;
 conformance requires validation and enforcement for each advertised role.
 The [Dhruv conformance matrix](../../../../docs/research/dhruv/conformance-matrix.md)
 lists the implemented roles with the exact Rust test behind each, checked by
@@ -329,7 +336,7 @@ a synthetic vault run with a verified Google-attested HPKE endpoint.
 | [NIP-LIVE](NIP-LIVE.md) | Native text profiles in [`live-host`](../../../crates/live-host/README.md): participant consent, scoped credentials and media epochs, input/speaking floors, signed resident clients, real text mailbox delivery, capture/transcript expiry, and source-owned Git capture with exact POL-approved conditional input. Audio/video, public activity discovery, and physical device adapters are outside these profiles. | Shared `3188`; CAP/CJ operations and admitted media transports. |
 | [NIP-REACH](NIP-REACH.md) | Owner host directory, host presence with bounded telemetry and receipt-time freshness, reachability hints without loopback fallback, authenticated direct channels bound to a grant and host generation, and placement. Implemented in [`coder-reach`](../../../crates/coder-reach/README.md) with synthetic loopback-socket tests over TCP and WebSocket; [`coder-host`](../../../crates/coder-host/README.md) publishes presence and hints and serves TCP and WebSocket direct channels, `ws` or TLS-terminated `wss`, with the real grant store. The 2026-09-29 amendment designs, but does not implement, `iroh` hints in a v2 hints record and the channel over an iroh stream. | Shared `3188`; no new kinds. |
 | [NIP-TERM](NIP-TERM.md) | Interactive terminal sessions: open, attach, detach, input, resize, signal, and close under the `terminal` right; per-terminal output sequence numbers, bounded replay with explicit gaps, idle expiry, and `lost` after a host restart. Implemented in [`coder-pty`](../../../crates/coder-pty/README.md) with real-PTY tests on macOS; [`coder-host`](../../../crates/coder-host/README.md) wires NIP-HOST rights, NIP-REACH channels, and `3188` sealing. | Shared `3188` or NIP-REACH data frames; no new kinds. |
-| [NIP-SOV](NIP-SOV.md) | Partially implemented successor to historical SA: durable agent identity, a bounded local lifecycle (`openagents sov`), NIP-46 remote custody and guardian quorum admission ([`sov-custody`](../../../crates/sov-custody/README.md)), fenced two-host transfer and recovery ([`sov-lifecycle`](../../../crates/sov-lifecycle/README.md)), and the treasury binding over existing ledger/wallet/X402 owners ([`sov-treasury`](../../../crates/sov-treasury/README.md)); real-money qualification and broader market participation remain. | Shared `3188`; existing AUTO/CAP/CJ/COORD/RUN contracts; no new kinds. |
+| [NIP-SOV](NIP-SOV.md) | Successor to historical SA (`#authority` Coax `@coax/nostr/sov/{custody,lifecycle,treasury}.coax` + `runtime/cloud/{rsi-loop-policy,workflow-cutoff-policy}.coax`): durable agent identity, bounded lifecycle & fenced two-host transfer, NIP-46 / `oa-signer` custody with role-separated RSI holdout isolation and guardian quorum admission, governed 6-lever RSI & sovereign LoRA closures (`behavioral-surgery-v1`), and multi-unit treasury (`usd_micros` Cloud Credits & `msat` Lightning) with 4-tripwire conservation. | Shared `3188`; existing AUTO/CAP/CJ/COORD/EVAL/OPT/POL/RUN contracts; no new kinds. |
 | [NIP-KEYS](NIP-KEYS.md) | Design draft, unimplemented: collaborative on-chain bitcoin custody. Wallet descriptors agreed across independently operated key agents, key enrollment with possession proofs and independence declarations, PSBT signing requests and receipts, timelocked recovery and liveness, rotation sweeps, an ATT co-signer that enforces SOV treasury limits, a hot/cold treasury split, and MKT key-agency terms. | Shared `3188`; no new kinds. |
 | [NIP-ATIF](NIP-ATIF.md) | Implemented public/private carriage of ATIF agent trajectories: exact-byte and ATIF-rule step digests, owner-encrypted private carriage, public declarations with ordered chunks, and links to Coder tasks, RUN runs, delegated sub-agents, and continued segments. Maps external AO/AM/AE onto ATIF steps. | `3198`, `3199`; private manifests and chunks on shared `3188`. |
 | [NIP-MV](NIP-MV.md) | Shared 3D worlds: ephemeral pose frames and gestures, durable entity state, world definitions, and cell-scoped subscriptions. Its optional runtime-loaded scene manifest and rules profile are Designed; the Metaverse's curated local zones are not general world discovery. Standalone: it depends on no other contract here. | `23300`, `23301`, `23302`, `33300`, `33301`. |
@@ -354,8 +361,9 @@ MKT and LAB define a new OpenAgents profile, not compatibility with the
 historical Immortal market stack. Swaps, escrow, credit, and a general royalty
 market are not implied. CTRL reuses current task contracts rather than
 treating external read-state sync or live telemetry as durable task control.
-The [implementation plan](../../../../docs/protocol/implementation-plan.md) tracks
-the role-specific validators, host work, and fixtures still required.
+[`docs/rsi/MASTER_SPEC.md`](../../../../docs/rsi/MASTER_SPEC.md) and the `#authority`
+Coax suites under `vendor/coax/coax/lib/nostr/` track the role-specific
+validators, host work, and fixtures.
 
 ## Kind registry
 

@@ -1,6 +1,6 @@
 # NIP-POL — Policy
 
-`draft` `optional` — v1, 2026-09-21. The [shared contracts](contracts.md)
+`draft` `optional` — v1, 2026-09-21 (confidential scavenging tier invariants, 4-principal RSI non-collusion & dead-end memory updated 2026-12-14). The [shared contracts](contracts.md)
 are normative. This NIP makes host decisions inspectable across clients. It
 does not turn a Nostr signature, a model judgment, or an agent-owner attestation
 into an operating-system grant. [NIP-CAP](NIP-CAP.md) remains the binding and
@@ -195,6 +195,14 @@ Record which source and generation influenced a choice so a client can explain
 it. Later outcomes may support new candidates, not silently strengthen an old
 candidate's authority or overwrite its evidence.
 
+In governed RSI loops (`docs/rsi/MASTER_SPEC.md`), failed candidate trials also
+produce structured **negative-evidence dead-end records** (`falsified_dead_ends`
+and lease-fenced `lessons.md` entries keyed by `F1–F10` failure taxonomy and
+`dead_signature`). Before admitting a new optimization claim, the host checks
+retained dead-end signatures (`vendor/coax/coax/lib/nostr/pol/approve.coax`) and
+refuses duplicate falsified hypotheses unless the underlying benchmark suite,
+model family, or task frame revision changed.
+
 Learning and preferences MUST NOT grant tools, widen resource or recipient
 scope, spend funds, publish, change acceptance criteria, weaken enforcement,
 or approve an action. A separately authorized owner may change policy through
@@ -277,9 +285,18 @@ empty for deterministic or explicit selection.
 
 Each candidate contains `id`, `recipient` (ArtifactRef), `admissible` (boolean),
 `reason` (common refusal code or null), `context` (ArtifactRef or null),
-`estimate`, and `cache`. A false admissible value requires a reason and cannot
+`estimate`, and `cache` (plus optional `priority_class` in `route.v2`:
+`P0_interactive`, `P1_foreground_agent`, `P2_async_workflow`, or
+`P3_offline_eval_rsi`). A false admissible value requires a reason and cannot
 be selected. Estimation occurs only after mechanical eligibility filtering;
 do not disclose the task to an ineligible candidate to estimate its quality.
+Background evaluation and RSI routes (`P3_offline_eval_rsi`) MAY scavenge idle
+capacity across local enrolled hosts (`Plane 0`), confidential TEEs (`Plane 1`),
+and cloud accelerators (`Plane 2`/`Plane 3`), but **MUST NEVER downgrade the
+disclosure policy's required `min_tier` attestation**
+(`vendor/coax/coax/lib/nostr/pol/approve.coax`): a workload requiring `tee-gpu`,
+`tee-cloud`, or `local-only` refuses non-TEE `Plane 2` TPU or external `Plane 3`
+candidates rather than spilling over under queue pressure.
 
 Estimate is `{currency, price, cost_microunits, latency_ms, quality, basis}`.
 Price and basis are ArtifactRefs to dated price/configuration and workload
@@ -326,10 +343,17 @@ and hard bounds MUST remain outside that search space. A candidate confidence
 score cannot grant an effect or lower its own acceptance rule.
 
 The host admits the student, proposer/reflector, and judge recipients
-separately and accounts for their total work. Changing a provider, model,
-adapter, or inference strategy requires identity validation and evaluation
-for the intended scope. A signature match does not establish calibration,
-privacy equivalence, or task quality.
+separately and accounts for their total work. In autonomous RSI loops
+([NIP-SOV](NIP-SOV.md#governed-recursive-self-improvement-and-sovereign-weights)),
+the host enforces four non-colluding principals (`explorer`, `proposer`, `judge`,
+`refinery`): `explorer` and `proposer` carry explicit `forbid` rules (`403`) on
+protected `Confirm`/`Vault` holdouts and `forbidden_path_globs` (scorers, split
+manifests, `#authority` gates, and billing ceilings), while `refinery` enforces
+Two-Hop Release Refinery separation (`reviewer != author`, cross-model-family
+diff review, and zero repository push credentials on candidate worker VMs).
+Changing a provider, model, adapter, or inference strategy requires identity
+validation and evaluation for the intended scope. A signature match does not
+establish calibration, privacy equivalence, or task quality.
 
 EVAL admission can support an operator's adoption decision for an exact
 implementation. The installed pin changes atomically under that policy;

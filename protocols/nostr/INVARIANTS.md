@@ -1,6 +1,6 @@
 # Invariants — protocols/nostr/INVARIANTS.md
 
-> Scope: Nostr relays, NIPs, events, signing, NIP-44 (4 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
+> Scope: Nostr relays, NIPs, events, signing, NIP-44, sovereign agents & governed RSI (5 invariants). Indexed from root [INVARIANTS.md](../../INVARIANTS.md).
 
 ## Native relay TLS verifies the peer before exposing plaintext
 
@@ -78,3 +78,24 @@ native ASan/UBSan; its explicit protoc oracle checks interoperability. Codecs
 borrow input/output storage, allocate no target memory, and reject unsupported
 descriptors and duplicate known singular/oneof fields. Domain migration and all
 cryptographic/relay admission remain explicit unimplemented gates.
+
+## Sovereign RSI non-collusion, holdout custody isolation, and 4-tripwire treasury bounds
+
+Under `NIP-SOV`, `NIP-OPT`, `NIP-EVAL`, `NIP-POL`, and `NIP-AUTO`, an agent's
+self-improvement loop (`openagents.sovereign-rsi-policy.v1`) separates four
+non-colluding principals (`explorer`, `proposer`, `judge`, `refinery`). Under
+`openagents.sovereign-custody-policy.v2` (`holdout_protected: true`), `explorer`
+and `proposer` callers are deterministically refused (`not_admitted`) on
+`confirm_holdout` and `vault_holdout` decryption requests, `judge` emits only
+aggregate discordant statistics, and `refinery` enforces cross-model-family
+review (`reviewer_family != proposer_family`). Background `P3_offline_eval_rsi`
+scavenging never downgrades `min_attestation_tier` (`tee-gpu` / `local-only`
+workloads never spill onto non-TEE Plane 2/3 endpoints). Treasury v2
+(`openagents.sovereign-treasury-policy.v2`) enforces exact `usd_micros` or
+`msat` pre-dispatch holds, `85%` `conserve_double` cadence scaling (`L-F` LoRA
+block), `reserve_floor` interactive protection, and `auto_resume_on_topup`
+strictly within existing unexpired plan and period bounds.
+
+Check: JSON Schema validation across `protocols/nostr/nips/openagents/schemas/*.json`,
+`runtime/cloud/rsi-loop-policy.coax` (`#authority`, 0 surviving mutants), and
+the `@coax/nostr/{sov,opt,eval,pol,auto}` `#authority` suites in `OpenAgentsInc/coax`.

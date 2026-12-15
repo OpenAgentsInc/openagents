@@ -1,17 +1,20 @@
 # NIP-SOV — Sovereign Agents
 
-`draft` `optional` — v1, 2026-09-26 (PQC & confidential-runtime alignment updated 2026-12-08).
+`draft` `optional` — v1, 2026-09-26 (PQC, confidential-runtime & governed RSI alignment updated 2026-12-14).
 **Implementation status:** Historical pre-Nuke Rust reference crates
 (`crates/sov-custody`, `crates/sov-lifecycle`, `crates/sov-treasury`, archived
 at commit `0b401561a0^`) established the v1 custody, fenced two-host transfer,
 and treasury bindings described in the profiles below. Current active
-OpenAgents cryptographic custody, hybrid post-quantum sync, and attested
-runtime foundations live in `#authority` **Coax** (`vendor/coax/coax/lib/crypto/`,
+OpenAgents `#authority` sovereign custody, lifecycle, RSI promotion, and
+multi-unit treasury rules live in **Coax** (`vendor/coax/coax/lib/nostr/sov/{custody,lifecycle,treasury}.coax`,
+`vendor/coax/coax/lib/crypto/`, `runtime/cloud/{rsi-loop-policy,workflow-cutoff-policy}.coax`,
 `runtime/crypto/{pqc_envelope_v3,pq_mls_tree,argon2id}.coax`,
 `runtime/convex-sync/sync-egress-gate.coax`), **OpenAgents OS** (TPM2-sealed
 `oa-signer` & M7 `seL4` freestanding Coax signer PD), and the TypeScript/Effect
-platform (`docs/encryption/RFC-001-openagents-encryption-and-pqc.md`,
-`docs/encryption/RFC-002-confidential-inference.md`).
+platform (`packages/shared/src/{rsi-service,behavioral-surgery,sovereign-identity}.ts`,
+[`docs/rsi/MASTER_SPEC.md`](../../../../docs/rsi/MASTER_SPEC.md),
+[`docs/encryption/RFC-001-openagents-encryption-and-pqc.md`](../../../../docs/encryption/RFC-001-openagents-encryption-and-pqc.md),
+[`docs/encryption/RFC-002-confidential-inference.md`](../../../../docs/encryption/RFC-002-confidential-inference.md)).
 The [shared contracts](contracts.md) are normative. SOV composes durable agent
 identity, bounded initiative, private state, key custody, and economic activity
 using existing contracts. It allocates no event kinds.
@@ -40,8 +43,11 @@ operator do not establish independent custody.
 
 An agent can act without asking a human for each step when its admitted policy
 permits it. Human approval is one policy choice, not a universal requirement.
-Agent-held funds, autonomous service provision, and agent-to-agent trade are
-in scope. Unlimited spending, unrestricted self-modification, automatic budget
+Agent-held funds, autonomous service provision, agent-to-agent trade, governed
+recursive self-improvement (`L-A..L-F`), portable sovereign post-trained LoRA
+weights (`behavioral-surgery-v1`), and reactive top-up resumption within an
+already-admitted period cap are in scope. Unlimited spending, unguarded
+self-modification of authority/custody/checkers, unauthorized period-cap
 renewal, and bypassing another host's admission are not implied.
 
 ## Roles and existing contracts
@@ -67,7 +73,7 @@ and its actual authority.
 | [MKT](NIP-MKT.md), [LAB](NIP-LAB.md), and [X402](NIP-X402.md) | Negotiated services, bounded agent labor paid after acceptance, and exact operations bought before execution. |
 | [SESS](NIP-SESS.md), [CTRL](NIP-CTRL.md), and [WS](NIP-WS.md) | Engine sessions, scoped observation/control, and recoverable resource views. Watching an agent does not grant custody or approval rights. |
 | [HOST](NIP-HOST.md) and [TERM](NIP-TERM.md) | Host-wide device enrollment and interactive terminals. Host access or terminal input does not appoint a guardian, transfer controller authority, or authorize spending. |
-| [OPT](NIP-OPT.md) and [EVAL](NIP-EVAL.md) | Bounded improvement, independent evaluation, and scoped adoption evidence. A better score cannot promote its own policy or widen authority. |
+| [OPT](NIP-OPT.md) and [EVAL](NIP-EVAL.md) | Governed recursive self-improvement (`L-A..L-F`), 4 non-colluding principals (`explorer`, `proposer`, `judge`, `refinery`), cross-family blind evaluation, Vault overfit freezes, and sovereign LoRA weight adoption (`behavioral-surgery-v1` Gates 1–7). A better score cannot promote its own policy or widen authority. |
 
 ## Encoding, provenance, and delivery
 
@@ -100,8 +106,9 @@ fallback. Sharing an envelope or forwarding a CJ request is not SOV support.
 
 ## Immutable agent profile
 
-`openagents.sovereign-profile.v1` describes one revision of an agent's
-governance. The admitted authority authenticates the exact profile bytes.
+`openagents.sovereign-profile.v1` (and `openagents.sovereign-profile.v2`, which
+adds governed RSI and sovereign LoRA closures) describes one revision of an
+agent's governance. The admitted authority authenticates the exact profile bytes.
 
 | Field | Type and meaning |
 | --- | --- |
@@ -111,7 +118,9 @@ governance. The admitted authority authenticates the exact profile bytes.
 | `policy` | ArtifactRef to the admitted POL governance policy, including change, activation, recovery, and revocation authority. |
 | `custody` | Exactly `{adapter, policy}`: a pinned CAP DefinitionRef and an ArtifactRef to the supported custody policy. Neither carries secret keys. |
 | `guardian_policy` | Null, or an ArtifactRef to the SOV guardian policy below. Null is allowed only when governing policy requires no guardian. |
-| `treasury` | Null, or an ArtifactRef to a supported POL wallet policy with the bindings and limits required below. Null admits no spending. |
+| `treasury` | Null, or an ArtifactRef to a supported POL wallet policy with the bindings and limits required below (`v1` or `v2`). Null admits no spending. |
+| `rsi_policy` *(v2)* | Null, or an ArtifactRef to `openagents.sovereign-rsi-policy.v1` below. Null admits no autonomous self-modification or LoRA auto-activation. |
+| `lora_closures` *(v2)* | Zero to 16 ArtifactRefs to `openagents.sovereign-lora-binding.v1`, pinning active sovereign PEFT LoRA adapters by `(base_model_sha256, adapter_sha256)`. |
 | `state_schema` | SchemaRef for the retained state projection. It cannot redefine authoritative wallet, claim, approval, or RUN records. |
 | `disclosure` | ArtifactRef to the POL policy for recipients, retention, and permitted reuse. |
 | `evidence` | At most 64 ArtifactRefs to attributable custody, enforcement, or evaluation evidence. Evidence alone grants nothing. |
@@ -225,11 +234,14 @@ its transfer and outstanding obligations reconciled under the governing
 policy. The new activation starts its own checkpoint revision zero; it cannot
 splice a foreign chain or treat recovered history as new execution authority.
 
-State may include goals, observations, memory, proposed actions, and pending
-work references. Secret keys, wallet credentials, signing shares, and reusable
-decryption material are never state artifacts, prompts, public tags, or trace
-content. A cached balance is an observation, not a spendable balance. WS views,
-SESS histories, and model summaries cannot overwrite a missing RUN outcome.
+State may include goals, observations, memory, proposed actions, pending work
+references, active sovereign LoRA closure digests, and structured negative-result
+dead-end ledgers (`lessons.md` / `falsified_dead_ends` keyed by `F1–F10` failure
+taxonomy so migrated lifecycles never re-purchase falsified RSI hypotheses).
+Secret keys, wallet credentials, signing shares, and reusable decryption material
+are never state artifacts, prompts, public tags, or trace content. A cached
+balance is an observation, not a spendable balance. WS views, SESS histories, and
+model summaries cannot overwrite a missing RUN outcome.
 
 Recovery separates custody recovery, record recovery, runtime restoration,
 controller transfer, and permission to resume. REACH may locate a replacement
@@ -333,6 +345,20 @@ upgrade three areas of a sovereign agent's security boundary:
      < `tee` < `tee-gpu` < `tee-cloud`) and seal inference traffic via `OACI v1`
      (`OA3E` + mandatory Tier 2–4 hardware-bound PSK `0x0004`) so neither relays
      nor cold RAM dumps can recover private context.
+4. **Confidential Sovereign Weight Custody & Role-Separated Holdout Isolation:**
+   - Custom `30–100 MiB` sovereign PEFT LoRAs (`PQ4A` `qwen4-35b-a3b` and `DQ4A`
+     `deepseek_v41` MLA surgical adapters) are high-value agent IP. Under
+     `openagents.sovereign-lora-binding.v1`, adapters marked `oa3e_tee` or
+     `local_only` unwrap (`lora_key_unwrap`) strictly inside verified Tier 4 TEEs
+     (`Plane 1`) or enrolled local hosts (`Plane 0`). Background `P3_offline_eval_rsi`
+     capacity scavenging MUST NEVER spill `tee-gpu` or `local-enrolled-only`
+     workloads onto non-TEE Plane 2 TPUs or external Plane 3 providers.
+   - Under `openagents.sovereign-custody-policy.v2` (`holdout_protected: true`),
+     authorized callers are bound to explicit non-colluding roles (`controller`,
+     `explorer`, `proposer`, `judge`, `refinery`). Any `nip44_decrypt` or
+     `oa3e_open` request from an `explorer` or `proposer` caller targeting
+     `confirm_holdout` or `vault_holdout` artifacts refuses deterministically
+     (`not_admitted`) before key material is used.
 
 If a required nonexportable profile cannot sign and decrypt without exposing
 key material to an untrusted runtime, admission refuses; it must not quietly
@@ -416,18 +442,44 @@ trusted clock; restarting, migrating, or replacing the profile does not reset
 consumption. Uncertain liabilities survive the period boundary and cannot be
 hidden to admit new work against the same funds.
 
-Record exact amounts and units. The common `spend_microunits` ceiling requires
-its currency; it must not be interpreted as sats or millisatoshis by convention.
-The payment adapter specifies exact conversion and rounding within that
-currency, including fees, and refuses unsupported conversions. No estimated
-exchange rate can satisfy a required hard bound. Unknown cost is not zero.
-Pending or unknown payments retain reservations until attributable wallet and
-provider evidence supports reconciliation. A successful signature, invoice,
+Record exact amounts and units (`usd_micros` or `msat`). The common
+`spend_microunits` ceiling requires its currency; it must not be interpreted as
+sats, millisatoshis, or microdollars by convention. The payment adapter
+specifies exact conversion and rounding within that currency, including fees,
+and refuses unsupported conversions. No estimated exchange rate can satisfy a
+required hard bound. Unknown cost is not zero. Pending or unknown payments
+retain reservations until attributable wallet and provider evidence supports
+reconciliation. When a Sequential Probability Ratio Test (SPRT) early futility
+bailout aborts an evaluation run partway through, only actual consumed work is
+settled and the unused pre-dispatch hold is released with explicit
+`stop_reason: "early_futility_bailout"`. A successful signature, invoice,
 model-written balance, payment-hash claim, or external AM cost estimate cannot
-substitute for that evidence.
+substitute for attributable settlement evidence.
+
+To prevent unattended autonomous or RSI loops from starving foreground agent
+responsiveness or burning funds on broken infrastructure,
+`openagents.sovereign-treasury-policy.v2` binds `#authority` **4-tripwire spend
+conservation** (`runtime/cloud/workflow-cutoff-policy.coax` &
+`vendor/coax/coax/lib/nostr/sov/treasury.coax`):
+
+1. **Soft Warning (`warn_at_bps`, e.g. `7000` / `70%`):** Emits an auditable
+   budget warning without halting admitted occurrences.
+2. **Automatic Conservation (`conserve_at_bps`, e.g. `8500` / `85%`):** Switches
+   autonomous/RSI schedulers to `conserve_double` (doubling tick intervals) and
+   blocks high-cost `L-F_sovereign_lora` escalations.
+3. **Hard Cutoffs (`paused_cutoff`):** Immediately pauses background scheduling
+   when period spend hits `allowance_microunits`, when account balance drops to
+   or below `reserve_floor_microunits` (preserving interactive reserve), when
+   credits exhaust (`<= 0`), or when `consecutive_failures >= max_consecutive_failures`.
+4. **Reactive Top-Up Resume (`auto_resume_on_topup`):** When `true`, a verified
+   balance top-up above `reserve_floor_microunits` may transition a
+   `paused_cutoff` loop back to `active` *solely* within the existing unexpired
+   plan and remaining `allowance_microunits`. Raising `allowance_microunits` or
+   renewing an expired plan still requires fresh authority or guardian admission.
 
 | Mechanism | Permitted relationship |
 | --- | --- |
+| Cloud USD Credits (`CreditLedgerService`) & `Earn Mode` (`earn-offset-credits`) | ACID integer `usd_micros` accounting (`1 USD = 1_000_000` microunits) across cloud sandboxes, `oa-fleet-router` (`P0..P3`), and surgical LoRA forging, optionally offset by idle compute/bandwidth contributed via `openagents earn` (`NIP-PYLON` / `NIP-XP`). Zero local token cost on Plane 0 enrolled hosts still records `$0` `usd_micros` usage receipts. |
 | [NIP-47](../official/47.md) | Wallet transport, subject to separately admitted payment authority, exact request identity, fee enforcement, and durable retries. A wallet connection is not an unlimited spending grant. |
 | [NIP-57](../official/57.md) | Social zap requests and receipts. Their invoice commitment differs from X402's operation binding; a zap does not settle a MKT order or authorize a tick. |
 | MKT/LAB | Current paid profile uses fixed-price Bitcoin Lightning settlement after acceptance. The provider's agent identity and the actual worker remain distinct. |
@@ -475,7 +527,7 @@ Retain ordered, attributable evidence for admitted goals, context references,
 typed decisions, tools, observations, delegated work, approvals, resource and
 payment attempts, outcomes, unknowns, costs, and timing. Use RUN's controller
 chain and gap/fork rules. Link full authorized local trajectories through
-[ATIF](../../../../docs/coder/runtime/traces.md), carried as [NIP-ATIF](NIP-ATIF.md) specifies; preserve source identities and
+`ATIF-v1.8` as [NIP-ATIF](NIP-ATIF.md) specifies; preserve source identities and
 distinguish recorded timestamps from estimates. A digest of an unordered set
 of events is not a replayable history. Hidden model reasoning is not required;
 observable decisions and supporting evidence are the contract.
@@ -494,6 +546,62 @@ reuse must retain provenance, licenses, recipient scope, and separate consent.
 A redacted derivative has its own digest and cannot be presented as the full
 original trace. Retention and deletion report actual limits, including copies
 already delivered, rather than promising global erasure.
+
+## Governed recursive self-improvement and sovereign weights
+
+A sovereign agent need not remain frozen at its initial prompt and skill closure.
+When `openagents.sovereign-profile.v2` binds a non-null `rsi_policy`
+(`openagents.sovereign-rsi-policy.v1`, aligned with
+[`docs/rsi/MASTER_SPEC.md`](../../../../docs/rsi/MASTER_SPEC.md) and `#authority`
+`runtime/cloud/rsi-loop-policy.coax`), the agent may autonomously hillclimb its
+own prompts, skills, code, policies, deterministic cores, and sovereign LoRA
+weights within hard, auditable boundaries:
+
+1. **6-Lever Escalation & Non-Widening Invariant (`allowed_levers`):**
+   - Supported causal levers escalate from `L-A_prompt_context` and
+     `L-B_skill_tool_recipe` to `L-C_repo_code_harness`, `L-D_operator_policy`,
+     `L-E_exact_authority_core` (`0` surviving Coax mutants), and
+     `L-F_sovereign_lora` (`30–100 MiB` PEFT attention LoRAs).
+   - No RSI candidate—regardless of score—can widen `POL` authority, weaken
+     `min_confidentiality_tier`, modify `forbidden_path_globs` (verifiers, split
+     manifests, `#authority` gates, or treasury ceilings), lower guardian
+     thresholds, or raise its own budget.
+2. **4 Non-Colluding Principals & Cross-Model-Family Isolation (`principals`):**
+   - `rsi_policy` pins four distinct pubkeys: `explorer` (`P1` failure autopsist),
+     `proposer` (`P2` candidate builder), `judge` (`P3` blind holdout evaluator),
+     and `refinery` (`P4` two-hop promoter).
+   - `explorer` and `proposer` are `403` forbidden from reading or decrypting
+     `Confirm` and `Vault` splits; `judge` executes in an isolated container and
+     emits only aggregate discordant statistics (`rescues_n01`, `regressions_n10`,
+     McNemar `p`, cluster-bootstrap CI — *Judge Channel-Break*).
+   - When `require_cross_family_judge` or `require_cross_family_refinery` is
+     `true`, the host refuses Rung 3 `Confirm` evaluation or Hop-2 diff review
+     unless the judge/reviewer model family is distinct from the student/proposer
+     family (for example, `Qwen4` / `PQ4A` vs. `DeepSeek-V4.1` / `DQ4A`), and
+     worker VMs hold zero repository push credentials.
+3. **Promotion Modes, Guardian Gates & Vault Overfit Freeze:**
+   - `promotion_mode` selects `guardian_gated`, `draft_pr_human_merge`,
+     `refinery_auto_merge`, or `artifact_auto_activate`. Even under automatic
+     modes, any lever listed in `guardian_required_levers` (commonly
+     `L-E_exact_authority_core` and `L-F_sovereign_lora`) still requires an
+     atomic `sovereign-guardian-policy.v1` quorum before activation.
+   - Milestone `Vault` audits track $\Delta_{\text{gen}} = \Delta_{\text{Dev}} - \Delta_{\text{Confirm/Vault}}$.
+     Exceeding `vault_max_gen_gap_bps` across `vault_freeze_streak` consecutive
+     runs freezes autonomous promotion (`frozen_overfit_audit`) until authority
+     re-anchoring.
+4. **Sovereign LoRA Closures & Counterparty Data Rights (`openagents.sovereign-lora-binding.v1`):**
+   - Promoted `L-F` adapters (`protocols/proto/openagents/surgery/v1alpha1/surgery.proto`,
+     `behavioral-surgery-v1`) bind exact `(base_model_sha256, adapter_sha256)`,
+     `ExposureLedger` clean status (`exposure_ledger_clean: true`), and a passing
+     Gates 1–7 `NIP-EVAL` scorecard (`ReasonParity`, `VoiceParity`, `SimpleQA`,
+     `AgentDojo`, `MTP >= 0.72`, `KL <= 0.10`, `WordLoopWatch == 0`, plus Gate 7
+     colleague alignment where applicable).
+   - Portable `NIP-EXT` / BEP 52 locators let the agent materialize identical
+     sovereign weights on local `Plane 0` hardware if a cloud operator vanishes.
+   - Cold-start benchmark miners (`Git`, `ATIF-v1.8`, support threads) and `L-F`
+     trainers MUST verify explicit `disclosure` / `data_use` training consent for
+     every counterparty transcript; unconsented peer interactions refuse before
+     split synthesis or weight forging.
 
 ## Provenance and migration
 
@@ -580,23 +688,27 @@ unresolved liabilities; retained plaintext after license revocation; and
 training reuse without permission. Include complete successful recovery and
 no-spend operation as well as refusals.
 
-The [implementation plan](../../../../docs/protocol/implementation-plan.md) tracks
-this work. Generic Nostr signing, private envelope support, local scheduling,
-an existing agent loop, and offline invoice validation do not establish SOV
-conformance. Publish only the roles supported by retained evidence, with
-unimplemented custody, lifecycle, and payment roles stated explicitly.
+[`docs/rsi/MASTER_SPEC.md`](../../../../docs/rsi/MASTER_SPEC.md) and the Coax
+`@coax/nostr/sov` `#authority` suites track active verification. Generic Nostr
+signing, private envelope support, local scheduling, an existing agent loop, and
+offline invoice validation do not establish SOV conformance. Publish only the
+roles supported by retained evidence, with unimplemented custody, lifecycle, RSI,
+and payment roles stated explicitly.
 
-## Rust custody profile
+## Custody profile schemas
 
-The [custody schemas](schemas/sovereign-custody.v1.json) describe the guardian
+The [custody schemas](schemas/sovereign-custody.v1.json) (enforced in `#authority`
+`vendor/coax/coax/lib/nostr/sov/custody.coax`) describe the guardian
 policy above, the POL approval request and decision bodies, and these
 supported records:
 
 | Record | Fields |
 | --- | --- |
-| `openagents.sovereign-custody-policy.v1` | `agent`, `authority`, `revision`, `previous`, `mechanism` (`nip46`; `local`, `hardware`, and `threshold` refuse here), `signer` (remote-signer key), `transport` (client transport key), `purposes` (`sign`, `nip44_encrypt`, `nip44_decrypt`), `callers`, `recovery` (pubkey or null), `exportable` (false for `nip46`), `starts_at`, `expires_at`. |
+| `openagents.sovereign-custody-policy.v1` | `agent`, `authority`, `revision`, `previous`, `mechanism` (`nip46`; `local`, `hardware`, and `threshold` refuse in the legacy NIP-46-only adapter), `signer` (remote-signer key), `transport` (client transport key), `purposes` (`sign`, `nip44_encrypt`, `nip44_decrypt`), `callers`, `recovery` (pubkey or null), `exportable` (false for `nip46`), `starts_at`, `expires_at`. |
+| `openagents.sovereign-custody-policy.v2` | Extends `v1` with `mechanism` (`nip46`, `local`, `oa_signer_tpm2`, `oa_signer_sel4`, `pq_mls_epoch`, `threshold`), `purposes` (adding `oa3e_seal`, `oa3e_open`, `lora_key_unwrap`), `role_callers` (`{principal, role}` for `controller`, `explorer`, `proposer`, `judge`, `refinery`), and `holdout_protected` (`true` refuses `explorer`/`proposer` decryption of `confirm_holdout` and `vault_holdout` artifacts). |
 | `openagents.sovereign-action-preconditions.v1` | `profile`, `guardian_policy`, `generation`, and `input`: the exact preconditions a gated POL action names. |
 | `openagents.sovereign-custody-request.v1` | `agent`, `profile`, `policy`, `guardian` (current guardian policy or null), `requester`, `generation`, `purpose`, `operation`, `input` (the complete unsigned event, or `{peer, text, recipient}` for NIP-44), `action` (the approved POL action or null), `nonce`, `deadline`. |
+| `openagents.sovereign-custody-request.v2` | Extends `v1` with `caller_role`, `target_classification` (`general`, `dev_split`, `confirm_holdout`, `vault_holdout`, `lora_adapter`), and `min_attestation_tier` (`open` .. `tee-cloud` / `local-only`). |
 | `openagents.sovereign-custody-receipt.v1` | `request`, `status` (`completed`, `refused`, or `unknown`), `result` (signed event or ciphertext; never plaintext), `quorum`, `evidence`, `reason`. |
 | `openagents.sovereign-quorum-admission.v1` | `action`, `policy`, the counted `approvals`, `generation`, and `consumed_at`. |
 
@@ -615,13 +727,18 @@ Idempotency is `(agent, requester, nonce)` with the request digest. A gated
 operation consumes its quorum atomically, together with the dispatch intent,
 before the signer is called.
 
-## Rust lifecycle profile
+## Lifecycle and RSI profile schemas
 
-The [lifecycle schemas](schemas/sovereign-lifecycle.v1.json) describe the
-activation and checkpoint records above, plus these supported records:
+The [lifecycle schemas](schemas/sovereign-lifecycle.v1.json) (enforced in
+`#authority` `vendor/coax/coax/lib/nostr/sov/lifecycle.coax`) describe the
+profile (`v1`/`v2`), activation, and checkpoint records above, plus these
+supported records:
 
 | Record | Fields |
 | --- | --- |
+| `openagents.sovereign-profile.v2` | Extends `sovereign-profile.v1` with `rsi_policy` (`sovereign-rsi-policy.v1` ArtifactRef or null) and `lora_closures` (`0..16` `sovereign-lora-binding.v1` ArtifactRefs). |
+| `openagents.sovereign-rsi-policy.v1` | `agent`, `authority`, `revision`, `previous`, `allowed_levers` (`L-A..L-F`), `promotion_mode`, `guardian_required_levers`, `principals` (`{explorer, proposer, judge, refinery}`), `require_cross_family_judge`, `require_cross_family_refinery`, `min_confidentiality_tier`, `vault_max_gen_gap_bps`, `vault_freeze_streak`, `forbidden_path_globs`, `starts_at`, `expires_at`. |
+| `openagents.sovereign-lora-binding.v1` | `agent`, `authority`, `base_model_sha256`, `adapter_sha256`, `model_family`, `manifest` (`behavioral-surgery-v1`), `scorecard` (Gates 1–7 `NIP-EVAL`), `exposure_ledger_clean` (`true`), `confidential_delivery` (`open`, `cmek`, `oa3e_tee`, `local_only`), `min_attestation_tier`, `admitted_at`. |
 | `openagents.sovereign-activation-request.v1` | `agent`, `activation`, `profile`, `plan`, `controller`, `claim`, `reservation`, `environment`, `dispatchers` (every participating effect dispatcher, including the controller), `checkpoint` (null, or a predecessor's latest checkpoint for recovery), `expires_at`. The authority signs it; the coordinator signs the resulting activation. |
 | `openagents.sovereign-transfer.v1` | `agent`, `from` (the claim-holding activation), `checkpoint` (its latest), `to` (the new activation request), `reason`. Only the authority may sign it. |
 | `openagents.sovereign-transfer-acceptance.v1` | `transfer`, `controller`, `environment`: the target controller's acceptance of that exact placement. |
@@ -648,21 +765,25 @@ The coordinator is the trusted shared fencing authority bound at admission. A
 transfer completes only when the authority has signed, the target has
 accepted, and every listed dispatcher has acknowledged fencing.
 
-## Rust treasury profile
+## Treasury profile schemas
 
-The [treasury schemas](schemas/sovereign-treasury.v1.json) pin these supported
+The [treasury schemas](schemas/sovereign-treasury.v1.json) (enforced in
+`#authority` `vendor/coax/coax/lib/nostr/sov/treasury.coax`) pin these supported
 records:
 
 | Record | Fields |
 | --- | --- |
 | `openagents.sovereign-treasury-policy.v1` | `agent`, `authority`, `revision`, `previous`, `account` (`{id, control}`: the API account and retained evidence of verified control), `beneficiary` (the earnings-ledger party), `wallet` (`{adapter, account, fee_limit, lookup}`), `authorizer`, `destinations` (`{provider, resource}` top-up resources), `profile` (`x402-http-lightning`), `network` (`mainnet` or `testnet`; `regtest` refuses), `unit` (`msat`), `per_operation_msat`, `fee_ceiling_msat`, `allowance_msat`, `period_seconds`, `income` (`{mode: none or replenish, max_msat}`), `spenders` (`{principal, cap_msat}`), `reconciliation`, `starts_at`, `expires_at`. |
+| `openagents.sovereign-treasury-policy.v2` | Multi-unit generalization of `v1` supporting `unit` (`usd_micros` or `msat`), `profile` (`cloud-usd-credits`, `earn-offset-credits`, `x402-http-lightning`, `mkt-lab-lightning`), `network` (`cloud`, `mainnet`, `testnet`), `per_operation_microunits`, `fee_ceiling_microunits`, `allowance_microunits`, `tripwires` (`{reserve_floor_microunits, warn_at_bps, conserve_at_bps, max_consecutive_failures, auto_resume_on_topup}`), `income` (`{mode, max_microunits}`), and `spenders` (`{principal, cap_microunits}`). |
 | `openagents.sovereign-income.v1` | `agent`, `policy`, `payout` (ledger payout ID), `amount_msat`, `wallet_reference`. |
 | `openagents.sovereign-purchase-request.v1` | `agent`, `policy`, `purchase`, `requester`, `destination`, `quote`, `amount_msat`, `deadline`. |
 | `openagents.sovereign-purchase-approval.v1` | `request`, `authorizer`, `expires_at`: the authorizer's approval of exact request bytes. |
 | `openagents.sovereign-purchase-receipt.v1` | `request`, `status` (`completed`, `refused`, or `unknown`), `payment`, `credit`, `fee_msat`, `reason`. Completed needs both payment and credit evidence. |
+| `openagents.sovereign-purchase-receipt.v2` | Multi-unit receipt (`usd_micros` or `msat`) adding `settled_microunits`, `released_microunits`, `fee_microunits`, and `stop_reason` (`completed`, `early_futility_bailout`, `cancelled`, `cutoff_tripped`, or null) for SPRT early bailouts and partial-run settlement. |
 | `openagents.sovereign-topup-recovery.v1` | `agent`, `policy`, `purchase`, `account`, `control`: an account-controlled request to reconcile one purchase by its payment hash. It never pays again. |
 | `openagents.sovereign-economic-statement.v2` | `policy`, `observed_at`, `coverage` (`complete` or `partial`), `links` (`{kind, id, amount, unit, state}` for obligation, receive, payout, income, purchase, credit, and usage, by original identity, in `msat` or `usd_micros`), `costs`, and `unknown` links. A private view, not a ledger. |
 | `openagents.sovereign-treasury-statement.v1` | `policy`, `period_start`, `allowance_msat`, `replenished_msat`, `settled_msat`, `held_msat`, `unknown_msat`, `income`, `purchases`. A private view, not a ledger. |
+| `openagents.sovereign-treasury-statement.v2` | Multi-unit statement (`usd_micros` or `msat`) adding `cutoff_state` (`ok`, `soft_70_warn`, `soft_85_conserve`, `paused_cutoff`), `reserve_floor_microunits`, and `consecutive_failures` alongside `allowance_microunits`, `replenished_microunits`, `settled_microunits`, `held_microunits`, and `unknown_microunits`. |
 
 Economic statements now use `openagents.sovereign-economic-statement.v2`.
 Each published fee category is a measured nonnegative integer or `null` when

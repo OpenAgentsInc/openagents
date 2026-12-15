@@ -28,6 +28,15 @@
     },
     {
       "$ref": "#/$defs/sovereign-economic-statement-v2"
+    },
+    {
+      "$ref": "#/$defs/sovereign-treasury-policy-v2"
+    },
+    {
+      "$ref": "#/$defs/sovereign-purchase-receipt-v2"
+    },
+    {
+      "$ref": "#/$defs/sovereign-treasury-statement-v2"
     }
   ],
   "$defs": {
@@ -1079,7 +1088,10 @@
               ],
               "properties": {
                 "schema": {
-                  "const": "openagents.sovereign-treasury-policy.v1"
+                  "enum": [
+                    "openagents.sovereign-treasury-policy.v1",
+                    "openagents.sovereign-treasury-policy.v2"
+                  ]
                 }
               }
             }
@@ -1145,6 +1157,526 @@
           "maxItems": 256,
           "items": {
             "$ref": "#/$defs/chain_link"
+          }
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "income-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "mode",
+        "max_microunits"
+      ],
+      "properties": {
+        "mode": {
+          "enum": [
+            "none",
+            "replenish"
+          ]
+        },
+        "max_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "spender-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "principal",
+        "cap_microunits"
+      ],
+      "properties": {
+        "principal": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "cap_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      }
+    },
+    "treasury-tripwires": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reserve_floor_microunits",
+        "warn_at_bps",
+        "conserve_at_bps",
+        "max_consecutive_failures",
+        "auto_resume_on_topup"
+      ],
+      "properties": {
+        "reserve_floor_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "warn_at_bps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "conserve_at_bps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "max_consecutive_failures": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32
+        },
+        "auto_resume_on_topup": {
+          "type": "boolean"
+        }
+      }
+    },
+    "sovereign-treasury-policy-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "agent",
+        "authority",
+        "revision",
+        "previous",
+        "account",
+        "beneficiary",
+        "wallet",
+        "authorizer",
+        "destinations",
+        "profile",
+        "network",
+        "unit",
+        "per_operation_microunits",
+        "fee_ceiling_microunits",
+        "allowance_microunits",
+        "period_seconds",
+        "tripwires",
+        "income",
+        "spenders",
+        "reconciliation",
+        "starts_at",
+        "expires_at"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-treasury-policy.v2"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "enum": [
+                        "openagents.sovereign-treasury-policy.v1",
+                        "openagents.sovereign-treasury-policy.v2"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "account": {
+          "$ref": "#/$defs/account"
+        },
+        "beneficiary": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "wallet": {
+          "$ref": "#/$defs/wallet"
+        },
+        "authorizer": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "destinations": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 16,
+          "items": {
+            "$ref": "#/$defs/destination"
+          }
+        },
+        "profile": {
+          "enum": [
+            "cloud-usd-credits",
+            "earn-offset-credits",
+            "x402-http-lightning",
+            "mkt-lab-lightning"
+          ]
+        },
+        "network": {
+          "enum": [
+            "cloud",
+            "mainnet",
+            "testnet"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "usd_micros",
+            "msat"
+          ]
+        },
+        "per_operation_microunits": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "fee_ceiling_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "allowance_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "period_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "tripwires": {
+          "$ref": "#/$defs/treasury-tripwires"
+        },
+        "income": {
+          "$ref": "#/$defs/income-v2"
+        },
+        "spenders": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/spender-v2"
+          }
+        },
+        "reconciliation": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "starts_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "sovereign-purchase-receipt-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "request",
+        "status",
+        "unit",
+        "settled_microunits",
+        "released_microunits",
+        "fee_microunits",
+        "stop_reason",
+        "payment",
+        "credit",
+        "reason"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-purchase-receipt.v2"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "request": {
+          "$ref": "#/$defs/artifact"
+        },
+        "status": {
+          "enum": [
+            "completed",
+            "refused",
+            "unknown"
+          ]
+        },
+        "unit": {
+          "enum": [
+            "usd_micros",
+            "msat"
+          ]
+        },
+        "settled_microunits": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "released_microunits": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fee_microunits": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stop_reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "completed",
+                "early_futility_bailout",
+                "cancelled",
+                "cutoff_tripped"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "payment": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "credit": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "enum": [
+                "malformed",
+                "unsupported_version",
+                "unsupported_feature",
+                "not_admitted",
+                "unavailable",
+                "content_unavailable",
+                "identity_mismatch",
+                "incompatible",
+                "revoked",
+                "stale",
+                "cannot_enforce",
+                "limit_exceeded",
+                "idempotency_conflict",
+                "conflict"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "sovereign-treasury-statement-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "policy",
+        "period_start",
+        "unit",
+        "cutoff_state",
+        "allowance_microunits",
+        "reserve_floor_microunits",
+        "replenished_microunits",
+        "settled_microunits",
+        "held_microunits",
+        "unknown_microunits",
+        "consecutive_failures",
+        "income",
+        "purchases"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-treasury-statement.v2"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "policy": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "required": [
+                "schema"
+              ],
+              "properties": {
+                "schema": {
+                  "enum": [
+                    "openagents.sovereign-treasury-policy.v1",
+                    "openagents.sovereign-treasury-policy.v2"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "period_start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unit": {
+          "enum": [
+            "usd_micros",
+            "msat"
+          ]
+        },
+        "cutoff_state": {
+          "enum": [
+            "ok",
+            "soft_70_warn",
+            "soft_85_conserve",
+            "paused_cutoff"
+          ]
+        },
+        "allowance_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "reserve_floor_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "replenished_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "settled_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "held_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "unknown_microunits": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "consecutive_failures": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        },
+        "income": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/artifact"
+          }
+        },
+        "purchases": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 256,
+          "items": {
+            "$ref": "#/$defs/artifact"
           }
         },
         "meta": {

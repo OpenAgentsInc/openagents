@@ -31,6 +31,18 @@
     },
     {
       "$ref": "#/$defs/sovereign-lifecycle-result"
+    },
+    {
+      "$ref": "#/$defs/sovereign-profile"
+    },
+    {
+      "$ref": "#/$defs/sovereign-profile-v2"
+    },
+    {
+      "$ref": "#/$defs/sovereign-rsi-policy"
+    },
+    {
+      "$ref": "#/$defs/sovereign-lora-binding"
     }
   ],
   "$defs": {
@@ -219,7 +231,10 @@
               ],
               "properties": {
                 "schema": {
-                  "const": "openagents.sovereign-profile.v1"
+                  "enum": [
+                    "openagents.sovereign-profile.v1",
+                    "openagents.sovereign-profile.v2"
+                  ]
                 }
               }
             }
@@ -454,7 +469,10 @@
               ],
               "properties": {
                 "schema": {
-                  "const": "openagents.sovereign-profile.v1"
+                  "enum": [
+                    "openagents.sovereign-profile.v1",
+                    "openagents.sovereign-profile.v2"
+                  ]
                 }
               }
             }
@@ -986,6 +1004,594 @@
               "type": "null"
             }
           ]
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "definition": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "artifact"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 0,
+          "maxLength": 1024
+        },
+        "artifact": {
+          "$ref": "#/$defs/artifact"
+        },
+        "event": {
+          "$ref": "#/$defs/event"
+        }
+      }
+    },
+    "custody-binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "adapter",
+        "policy"
+      ],
+      "properties": {
+        "adapter": {
+          "$ref": "#/$defs/definition"
+        },
+        "policy": {
+          "$ref": "#/$defs/artifact"
+        }
+      }
+    },
+    "rsi-lever": {
+      "type": "string",
+      "enum": [
+        "L-A_prompt_context",
+        "L-B_skill_tool_recipe",
+        "L-C_repo_code_harness",
+        "L-D_operator_policy",
+        "L-E_exact_authority_core",
+        "L-F_sovereign_lora"
+      ]
+    },
+    "sovereign-profile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "agent",
+        "authority",
+        "revision",
+        "previous",
+        "policy",
+        "custody",
+        "guardian_policy",
+        "treasury",
+        "state_schema",
+        "disclosure",
+        "evidence"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-profile.v1"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": "openagents.sovereign-profile.v1"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/artifact"
+        },
+        "custody": {
+          "$ref": "#/$defs/custody-binding"
+        },
+        "guardian_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "treasury": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state_schema": {
+          "$ref": "#/$defs/artifact"
+        },
+        "disclosure": {
+          "$ref": "#/$defs/artifact"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/artifact"
+          }
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "sovereign-profile-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "agent",
+        "authority",
+        "revision",
+        "previous",
+        "policy",
+        "custody",
+        "guardian_policy",
+        "treasury",
+        "rsi_policy",
+        "lora_closures",
+        "state_schema",
+        "disclosure",
+        "evidence"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-profile.v2"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "enum": [
+                        "openagents.sovereign-profile.v1",
+                        "openagents.sovereign-profile.v2"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "policy": {
+          "$ref": "#/$defs/artifact"
+        },
+        "custody": {
+          "$ref": "#/$defs/custody-binding"
+        },
+        "guardian_policy": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "treasury": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "rsi_policy": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": "openagents.sovereign-rsi-policy.v1"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lora_closures": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 16,
+          "items": {
+            "allOf": [
+              {
+                "$ref": "#/$defs/artifact"
+              },
+              {
+                "required": [
+                  "schema"
+                ],
+                "properties": {
+                  "schema": {
+                    "const": "openagents.sovereign-lora-binding.v1"
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "state_schema": {
+          "$ref": "#/$defs/artifact"
+        },
+        "disclosure": {
+          "$ref": "#/$defs/artifact"
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": {
+            "$ref": "#/$defs/artifact"
+          }
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "sovereign-rsi-policy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "agent",
+        "authority",
+        "revision",
+        "previous",
+        "allowed_levers",
+        "promotion_mode",
+        "guardian_required_levers",
+        "principals",
+        "require_cross_family_judge",
+        "require_cross_family_refinery",
+        "min_confidentiality_tier",
+        "vault_max_gen_gap_bps",
+        "vault_freeze_streak",
+        "forbidden_path_globs",
+        "starts_at",
+        "expires_at"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-rsi-policy.v1"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": "openagents.sovereign-rsi-policy.v1"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "allowed_levers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/rsi-lever"
+          }
+        },
+        "promotion_mode": {
+          "enum": [
+            "guardian_gated",
+            "draft_pr_human_merge",
+            "refinery_auto_merge",
+            "artifact_auto_activate"
+          ]
+        },
+        "guardian_required_levers": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 6,
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/rsi-lever"
+          }
+        },
+        "principals": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "explorer",
+            "proposer",
+            "judge",
+            "refinery"
+          ],
+          "properties": {
+            "explorer": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "proposer": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "judge": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            "refinery": {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            }
+          }
+        },
+        "require_cross_family_judge": {
+          "type": "boolean"
+        },
+        "require_cross_family_refinery": {
+          "type": "boolean"
+        },
+        "min_confidentiality_tier": {
+          "enum": [
+            "open",
+            "hardened-os",
+            "measured-bare-metal",
+            "tee",
+            "tee-gpu",
+            "tee-cloud",
+            "local-enrolled-only"
+          ]
+        },
+        "vault_max_gen_gap_bps": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 10000
+        },
+        "vault_freeze_streak": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16
+        },
+        "forbidden_path_globs": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 64,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "starts_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "sovereign-lora-binding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "agent",
+        "authority",
+        "base_model_sha256",
+        "adapter_sha256",
+        "model_family",
+        "manifest",
+        "scorecard",
+        "exposure_ledger_clean",
+        "confidential_delivery",
+        "min_attestation_tier",
+        "admitted_at"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-lora-binding.v1"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "base_model_sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "adapter_sha256": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "model_family": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "manifest": {
+          "$ref": "#/$defs/artifact"
+        },
+        "scorecard": {
+          "$ref": "#/$defs/artifact"
+        },
+        "exposure_ledger_clean": {
+          "const": true
+        },
+        "confidential_delivery": {
+          "enum": [
+            "open",
+            "cmek",
+            "oa3e_tee",
+            "local_only"
+          ]
+        },
+        "min_attestation_tier": {
+          "enum": [
+            "open",
+            "hardened-os",
+            "measured-bare-metal",
+            "tee",
+            "tee-gpu",
+            "tee-cloud",
+            "local-enrolled-only"
+          ]
+        },
+        "admitted_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "meta": {
           "type": "object"

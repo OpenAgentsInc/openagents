@@ -1,9 +1,9 @@
 # NIP-EVAL — Evaluations
 
-`draft` `optional` — v1, 2026-09-21. The [shared contracts](contracts.md)
+`draft` `optional` — v1, 2026-09-21 (RSI 5-rung statistical hillclimbing & surgical LoRA Gate 1–7 scorecard alignment updated 2026-12-14). The [shared contracts](contracts.md)
 are normative. This NIP lets hosts compare attributable workload evidence
 for models, context policies, programs, plugins, skills, knowledge entries,
-and complete agents.
+sovereign LoRA adapters, and complete agents.
 It does not create a global leaderboard, universal confidence threshold,
 automatic training pipeline, or remote attestation.
 
@@ -53,12 +53,14 @@ their source, rubric, annotator/procedure, and uncertainty. Environment pins
 the runner, toolchain, execution policy, and relevant hardware/configuration.
 
 The partition artifact contains `development`, `held_out`, and `excluded`
-case-ID arrays, with no overlap or duplicate IDs. Membership refers only to
-cases in the suite. Record tuning access and contamination disclosures;
-different partitions with the same display name are different artifacts.
-A spent held-out partition cannot silently remain evidence of unseen quality.
-Sources, cases, labels, and credentials stay private unless explicitly cleared
-for release. A suite cannot acquire permission to mirror production traffic.
+case-ID arrays (plus optional disjoint `vault` in `openagents.eval-partition.v2`
+for milestone generalization-gap audits), with no overlap or duplicate IDs.
+Membership refers only to cases in the suite. Record tuning access and
+contamination disclosures; different partitions with the same display name are
+different artifacts. A spent held-out or vault partition cannot silently remain
+evidence of unseen quality. Sources, cases, labels, and credentials stay private
+unless explicitly cleared for release. A suite cannot acquire permission to
+mirror production traffic.
 
 Metric definitions contain unique `id`, `unit`, `direction` (`higher`, `lower`,
 or `descriptive`), `population` (case/attempt selection rule), `aggregation`
@@ -166,6 +168,50 @@ No optimizer or model family receives a universal acceptance threshold.
 A result may be inconclusive or show no improvement without invalidating the
 study's execution. EVAL admission never resets data exposure or modifies an
 active implementation.
+
+### Recursive self-improvement (RSI) and surgical LoRA profile
+
+Multi-shift RSI loops (`docs/rsi/MASTER_SPEC.md`, `#authority`
+`runtime/cloud/rsi-loop-policy.coax`, and
+`vendor/coax/coax/lib/nostr/eval/report.coax`) specialize `OPT`/`EVAL` comparison
+and admission across five cost-gated rungs:
+
+1. **Day-Zero Suite Calibration (`openagents.rsi.calibration.v1`):** Before any
+   candidate search, the evaluator verifies 64-hex digests (`cases_sha256`,
+   `scorer_sha256`, `policy_sha256`), non-empty `Dev` and `Confirm` splits, a
+   broken/null candidate probe (`null_probe_caught_failure == true`, rejecting
+   vacuous `exit 0` scorers), `baseline_harness_errors == 0`, physical HTTP `403`
+   holdout isolation against proposer/explorer principals
+   (`confirm_protected_403_verified == true`), and repeatability coefficient of
+   variation `baseline_cv_bps <= max_cv_bps`.
+2. **Rung 0.5 Domain Fast Screens & Rung 1 SPRT Futility Bailout:**
+   - Memory/context mutations (`L-A`/`L-D`) must equal or beat the
+     `SimpleChronologicalSearchHarness` non-regression floor; `#authority` Coax
+     mutations (`L-E`) require `0` surviving mutants (`coax mutate --changed`).
+   - Rung 1 interleaves Champion and Candidate on the `canary` subset and aborts
+     early (`abort_futility_sprt`) when `completed_pairs >= 6` and
+     `regressions_n10 - rescues_n01 >= 3`, recording partial-run usage without
+     fabricating unrun trials.
+3. **Rung 2 Multi-Component Leave-One-Out Ablation:** When a candidate mutates
+   two or more files or components, each component's leave-one-out ablation on
+   `Dev` must demonstrate positive marginal lift before `Confirm` allowance is
+   spent.
+4. **Rung 3 Blind `Confirm` Paired `ABBA` & Gate 1–7 Surgical LoRAs
+   (`openagents.rsi.promotion-receipt.v1`):**
+   - Requires `golden_regressed == false`, `confirm_harness_errors == 0`, and
+     either a statistically verified capability win (`rescues_n01 - regressions_n10 >= 3`
+     with `regressions_n10 <= 1` and exact one-sided McNemar `p_mcnemar <= 0.05`,
+     or 10,000-iteration cluster-bootstrap 95% CI strictly `> 0`) or a Pareto
+     efficiency win (`>= 1500 bps` latency/cost drop with `regressions_n10 == 0`
+     and `rescues_n01 >= regressions_n10`).
+   - Sovereign `L-F` PEFT LoRA candidates (`openagents.surgery.v1alpha1` /
+     `behavioral-surgery-v1`) additionally require a passing `SurgeryGateScorecard`
+     across **Gates 1–7**: Gate 1 (`P1–P6` runtime qualify + zero leaked markup),
+     Gate 2 (`MTP >= 0.72` acceptance), Gate 3 (`KL <= 0.10` nats), Gate 4
+     (target reach + paired non-regression), Gate 5 (`ExposureLedger` clean +
+     attention-only modules), Gate 6 (`ReasonParity`, `VoiceParity`, `SimpleQA`,
+     `AgentDojo`, `WordLoopWatch == 0`), and Gate 7 (surface-equalized win rate
+     & colleague Elo when `zerosft-colleague-grpo-nullspace-v1` is targeted).
 
 ## Publication and disclosure
 

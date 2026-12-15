@@ -25,6 +25,12 @@
     },
     {
       "$ref": "#/$defs/approval-decision"
+    },
+    {
+      "$ref": "#/$defs/sovereign-custody-policy-v2"
+    },
+    {
+      "$ref": "#/$defs/sovereign-custody-request-v2"
     }
   ],
   "$defs": {
@@ -931,6 +937,353 @@
           "type": "string",
           "minLength": 0,
           "maxLength": 1024
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "role-caller": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "principal",
+        "role"
+      ],
+      "properties": {
+        "principal": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "role": {
+          "enum": [
+            "controller",
+            "explorer",
+            "proposer",
+            "judge",
+            "refinery"
+          ]
+        }
+      }
+    },
+    "sovereign-custody-policy-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "agent",
+        "authority",
+        "revision",
+        "previous",
+        "mechanism",
+        "signer",
+        "transport",
+        "purposes",
+        "role_callers",
+        "holdout_protected",
+        "recovery",
+        "exportable",
+        "starts_at",
+        "expires_at"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-custody-policy.v2"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "authority": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "revision": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "previous": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "enum": [
+                        "openagents.sovereign-custody-policy.v1",
+                        "openagents.sovereign-custody-policy.v2"
+                      ]
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mechanism": {
+          "enum": [
+            "nip46",
+            "local",
+            "oa_signer_tpm2",
+            "oa_signer_sel4",
+            "pq_mls_epoch",
+            "threshold"
+          ]
+        },
+        "signer": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "transport": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "purposes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 6,
+          "items": {
+            "enum": [
+              "sign",
+              "nip44_encrypt",
+              "nip44_decrypt",
+              "oa3e_seal",
+              "oa3e_open",
+              "lora_key_unwrap"
+            ]
+          }
+        },
+        "role_callers": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "items": {
+            "$ref": "#/$defs/role-caller"
+          }
+        },
+        "holdout_protected": {
+          "type": "boolean"
+        },
+        "recovery": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 64,
+              "maxLength": 64
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "exportable": {
+          "type": "boolean"
+        },
+        "starts_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "expires_at": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "meta": {
+          "type": "object"
+        }
+      }
+    },
+    "sovereign-custody-request-v2": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "v",
+        "requires",
+        "agent",
+        "profile",
+        "policy",
+        "guardian",
+        "requester",
+        "caller_role",
+        "generation",
+        "purpose",
+        "target_classification",
+        "min_attestation_tier",
+        "operation",
+        "input",
+        "action",
+        "nonce",
+        "deadline"
+      ],
+      "properties": {
+        "v": {
+          "const": "openagents.sovereign-custody-request.v2"
+        },
+        "requires": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "agent": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "profile": {
+          "$ref": "#/$defs/artifact"
+        },
+        "policy": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/artifact"
+            },
+            {
+              "required": [
+                "schema"
+              ],
+              "properties": {
+                "schema": {
+                  "enum": [
+                    "openagents.sovereign-custody-policy.v1",
+                    "openagents.sovereign-custody-policy.v2"
+                  ]
+                }
+              }
+            }
+          ]
+        },
+        "guardian": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": "openagents.sovereign-guardian-policy.v1"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "requester": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "caller_role": {
+          "enum": [
+            "controller",
+            "explorer",
+            "proposer",
+            "judge",
+            "refinery"
+          ]
+        },
+        "generation": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "purpose": {
+          "enum": [
+            "sign",
+            "nip44_encrypt",
+            "nip44_decrypt",
+            "oa3e_seal",
+            "oa3e_open",
+            "lora_key_unwrap"
+          ]
+        },
+        "target_classification": {
+          "enum": [
+            "general",
+            "dev_split",
+            "confirm_holdout",
+            "vault_holdout",
+            "lora_adapter"
+          ]
+        },
+        "min_attestation_tier": {
+          "enum": [
+            "open",
+            "hardened-os",
+            "measured-bare-metal",
+            "tee",
+            "tee-gpu",
+            "tee-cloud",
+            "local-only"
+          ]
+        },
+        "operation": {
+          "$ref": "#/$defs/definition"
+        },
+        "input": {
+          "$ref": "#/$defs/artifact"
+        },
+        "action": {
+          "anyOf": [
+            {
+              "allOf": [
+                {
+                  "$ref": "#/$defs/artifact"
+                },
+                {
+                  "required": [
+                    "schema"
+                  ],
+                  "properties": {
+                    "schema": {
+                      "const": "openagents.action.v1"
+                    }
+                  }
+                }
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "nonce": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64
+        },
+        "deadline": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
         },
         "meta": {
           "type": "object"

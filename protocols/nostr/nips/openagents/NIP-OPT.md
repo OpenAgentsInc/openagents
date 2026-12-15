@@ -1,6 +1,6 @@
 # NIP-OPT — Model Optimization
 
-`draft` `optional` — v1, 2026-09-21. The [shared contracts](contracts.md)
+`draft` `optional` — v1, 2026-09-21 (governed RSI, 4-way Canary/Dev/Confirm/Vault splits, cross-family roles, `L-E`/`L-F` surfaces & DSE invariants updated 2026-12-14). The [shared contracts](contracts.md)
 are normative. This specification separates an AI task's meaning from the
 implementation selected through search and measurement. It applies to general
 agents in any supported domain.
@@ -80,18 +80,26 @@ module topology, generation settings, adapters, and executable bytes that can
 affect the entry MUST be reachable through pinned dependencies. No functional
 configuration may hide in `meta`, an environment default, or a mutable URL.
 
-The target has `v: "openagents.ai-target.v1"`, `runtime` (DefinitionRef),
-`models`, and `environment` (ArtifactRef). Each model entry is
-`{role, component, requested, identity, assurance}`. Role is `student`, `judge`,
-or `reflection`; component is the exact model-consuming DefinitionRef;
+The target has `v: "openagents.ai-target.v1"` (or `openagents.ai-target.v2`),
+`runtime` (DefinitionRef), `models`, and `environment` (ArtifactRef). Each model
+entry is `{role, component, requested, identity, assurance}` (plus optional
+`family` in `v2`, such as `"qwen4"` or `"deepseek_v41"`). Role is `student`,
+`judge`, or `reflection` in `v1`, and additionally `explorer` (`P1` failure
+autopsist), `proposer` (`P2` candidate builder), or `reviewer` (`P4` two-hop
+diff reviewer) in `v2`; component is the exact model-consuming DefinitionRef;
 requested is a nonempty model/door identifier; identity is an ArtifactRef
 or null; assurance is `artifact`, `provider_revision`, or `alias_only`.
 Artifact assurance requires retained model identity evidence; provider-revision
 assurance requires a declared provider revision. Alias-only MUST use null
 identity and cannot claim immutable weights. Components are unique per role.
-Environment identifies required host/runtime and execution configuration.
-Actual identities and discrepancies belong in trial receipts, including
-provider-reported identity unavailable at compile time.
+When a study or [NIP-SOV](NIP-SOV.md) `rsi_policy` requires cross-family blind
+evaluation or review, `v2` enforces `judge.family != student.family` on
+confirmation trials and `reviewer.family != proposer.family` on release review
+(for example, `PQ4A` `qwen4` vs. `DeepSeek-V4.1-Flash-1214` `deepseek_v41`) so a
+model family never grades its own blind promotion. Environment identifies
+required host/runtime and execution configuration. Actual identities and
+discrepancies belong in trial receipts, including provider-reported identity
+unavailable at compile time.
 
 Build provenance, when present, has `v: "openagents.ai-build.v1"`, `builder`
 (DefinitionRef), `inputs` (ArtifactRefs), `configuration` (ArtifactRef),
@@ -139,14 +147,30 @@ sources of nondeterminism. A grid search MUST NOT describe itself as GEPA.
 A different optimizer, objective, or search space starts a new linked study;
 it does not silently alter an admitted plan.
 
-A search space has `v: "openagents.optimization-space.v1"`, `slots`, and
-`validator` (DefinitionRef). Each slot is `{id, component, surface, values}`:
-slug, seed component DefinitionRef, surface enum, and SchemaRef for allowed
-replacement values. Surfaces are `instructions`, `demonstrations`, `questions`,
-`inference`, `model`, `parameters`, `composition`, and `source`. Slots are
-distinct and interpreted by the pinned validator; paths or strings are not
+A search space has `v: "openagents.optimization-space.v1"` (or
+`openagents.optimization-space.v2`), `slots`, and `validator` (DefinitionRef).
+Each slot is `{id, component, surface, values}`: slug, seed component
+DefinitionRef, surface enum, and SchemaRef for allowed replacement values.
+Surfaces in `v1` are `instructions`, `demonstrations`, `questions`, `inference`,
+`model`, `parameters`, `composition`, and `source`; `v2` adds `authority_core`
+(`L-E` `#authority` Coax policy/core modules requiring `0` surviving mutants
+under `coax mutate --changed`) and `surgical_lora` (`L-F` `30–100 MiB`
+attention-only PEFT LoRA adapters under `openagents.surgery.v1alpha1` /
+`behavioral-surgery-v1` requiring Gates 1–7 and a clean `ExposureLedger`). Slots
+are distinct and interpreted by the pinned validator; paths or strings are not
 executable patch expressions. Candidate construction emits complete new
 definitions and locks, not mutable overlays applied after admission.
+
+For governed Recursive Self-Improvement (`docs/rsi/MASTER_SPEC.md`, enforced in
+`#authority` `runtime/cloud/rsi-loop-policy.coax` and
+`vendor/coax/coax/lib/nostr/opt/plan.coax`), candidate acceptance additionally
+enforces the **DSE 6 Honesty & Acceptance Invariants**:
+1. Nonempty `compiled_artifact_id` covering the complete deployed artifact (`covers_full_artifact == true`).
+2. Sealed, non-empty `confirmation` holdout physically distinct from development (`train_split_sha256 != holdout_split_sha256`, `403` verified against proposer/explorer).
+3. Zero holdout reuse in fitting, reflection, or training (`holdout_reused_in_train == false`).
+4. Truthful declared optimizer identifier matching actual execution (`reanchor_coord_cv.v1`, `bounded_reflection.v1`, `code_patch.v1`, `classe.v1`, or `lora.v1`).
+5. Pinned `dataset_rev` digest on every fitted or reflected candidate.
+6. Measured cost evidence and strictly non-regressing expected total loss $\mathcal{L}(\pi)$ against the current Champion.
 
 Search MAY change several slots jointly. Composition/source search MAY alter
 the bounded internal decomposition or propose executable code, but MUST pass
@@ -169,6 +193,19 @@ A data plan has `v: "openagents.optimization-data.v1"`, `suite` (ArtifactRef),
 IDs MUST be distinct across and within arrays, and their union MUST equal the
 suite's case IDs. Search and selection together equal EVAL's `development`;
 confirmation equals `held_out`; excluded equals `excluded`.
+
+`openagents.optimization-data.v2` extends `v1` for multi-shift RSI hillclimbing
+with two additional case-ID arrays (`vendor/coax/coax/lib/nostr/opt/plan.coax`):
+- `canary`: a distinct, non-overlapping subset of `search` ∪ `selection`
+  (`development`) used at Rung 1 for paired Sequential Probability Ratio Test
+  (SPRT) early futility bailout before spending full `Dev` compute.
+- `vault`: a distinct milestone holdout array (matching `eval-partition.v2`'s
+  `vault` split, disjoint from `search`, `selection`, `confirmation`, and
+  `excluded`) reserved solely for periodic Rung 4 generalization-gap audits
+  ($\Delta_{\text{gen}} = \Delta_{\text{Dev}} - \Delta_{\text{Confirm/Vault}}$).
+  When $\Delta_{\text{gen}} > 1000\text{ bps}$ (`+10.00 pp`) across 3 consecutive
+  evaluations, the study freezes `Dev` search (`freeze_overfit_audit`) until the
+  suite is re-anchored with fresh unexposed cases.
 
 Search data can feed proposals, demonstrations, reflection, and fitting as
 authorized. Selection data ranks candidates and informs adaptive search, so it

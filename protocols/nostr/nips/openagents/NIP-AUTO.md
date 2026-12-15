@@ -1,6 +1,6 @@
 # NIP-AUTO — Automation
 
-`draft` `optional` — v1, 2026-09-26. The [shared contracts](contracts.md)
+`draft` `optional` — v1, 2026-09-26 (budget-adaptive `conserve_double` cadence, `RRULE` shifts & zero-compute `paused_cutoff` wait updated 2026-12-14). The [shared contracts](contracts.md)
 are normative. This profile defines durable scheduled work, source-triggered
 work, and bounded continuation toward a pinned objective. It introduces no
 new event kinds. Its artifacts use private `3188` envelopes; accepted
@@ -283,6 +283,33 @@ separately, never erased by the scheduling label. Plan replacement requires a
 new owner-authorized identity and reservation, and cannot discard earlier
 unknown liabilities or secretly reset a shared ancestor allowance.
 
+### Budget-adaptive conservation (`conserve_double`) and zero-compute cutoff wait (`paused_cutoff`)
+
+For unattended autonomous workflows and 24/7 RSI shifts
+(`docs/rsi/MASTER_SPEC.md`, `#authority` `vendor/coax/coax/lib/nostr/auto/schedule.coax`),
+`openagents.automation-state.v2`, `openagents.automation-control.v2`, and
+`openagents.automation-skipped.v2` add deterministic spend-governed transitions
+without mutating the immutable `automation-plan.v1` digest:
+
+- **`conserving_85` (`conserve_double`):** When tag or treasury consumption
+  reaches the `85%` soft conservation threshold (`conserve_at_bps`), the
+  controller transitions `active -> conserving_85`, doubling the effective
+  interval (`2 × every_seconds`, checked against `9007199254740991` overflow)
+  and blocking high-cost child escalations (`L-F` weight surgery).
+- **`paused_cutoff` (`awaiting_budget_topup`):** When a hard spend tripwire
+  fires (period cap, account `reserve_floor`, `credit_exhausted`, or
+  `max_consecutive_failures`), the controller transitions to `paused_cutoff`.
+  Due slots while in `paused_cutoff` are recorded once as `reason: "cutoff"` in
+  `automation-skipped.v2` with **zero** worker or LLM dispatch, preserving
+  monotone occurrence counters and retaining all unresolved holds.
+- **Reactive `topup_resume`:** Unlike `blocked` or user `paused` states, a
+  `paused_cutoff` state whose governing treasury policy sets
+  `auto_resume_on_topup: true` MAY transition back to `active` via an
+  authenticated `topup_resume` control once verified balance rises above
+  `reserve_floor` and remaining period allowance is positive, strictly within
+  the plan's original `expires_at` and `max_occurrences`. It never replays
+  `cutoff`-skipped slots, raises `max_occurrences`, or extends `expires_at`.
+
 Revocation of required authority blocks new dispatch immediately when the host
 learns it; unsupported freshness guarantees refuse. A controller durably
 serializes interactive task changes and automation dispatch, so a pending
@@ -335,15 +362,15 @@ checker, worker adapter, or observer. Relay support for `3188` alone does not
 implement automation. Required Rust validators, durable host state, dispatch
 fencing, operation adapters, and crash fixtures remain implementation work.
 
-## Rust native controller profile
+## Native controller profile
 
-The initial `automation-host` profile admits owner-signed once, fixed UTC
-interval, native source-watch, and checked continuation plans against an admitted COORD
-container. It shares the
-standing-job calendar and allowance primitives with Coder. Original plan and
-control declarations, skipped slot ranges, typed occurrences, RUN history, and
-aggregate holds survive restart. The standalone CLI leaves released Coder
-commands unchanged.
+The `automation-host` and `#authority` `@coax/nostr/auto/schedule.coax` profile
+admits owner-signed once, fixed UTC interval (including `conserve_double` and
+`paused_cutoff` governance), `SubstrateSchedulerDaemon` single-leader `RRULE`
+shifts, native source-watch, and checked continuation plans against an admitted
+COORD container. It shares the standing-job calendar and allowance primitives
+with OpenAgents Pro. Original plan and control declarations, skipped slot
+ranges, typed occurrences, RUN history, and aggregate holds survive restart.
 
 The controller, coordinator, worker, and checker have explicit keys. Current
 COORD grants and ancestor ownership constrain child claims and control. A long
@@ -399,7 +426,6 @@ scheduling status. A different empty receiver store cannot prove absence.
 Explicit resume refreshes authority and allowance and requires reconciled prior
 work; it cannot turn an unknown checker decision into `continue`.
 
-The profile refuses session/environment/effect bindings before activation; these require
-adapters that await their actual terminal work and cleanup. A queue
-acknowledgment cannot complete work. See
-[the runtime guide](../../crates/automation-host/README.md).
+The profile refuses session/environment/effect bindings before activation unless
+supported adapters await their actual terminal work and cleanup. A queue
+acknowledgment cannot complete work.
