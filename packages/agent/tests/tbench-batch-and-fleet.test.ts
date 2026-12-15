@@ -21,6 +21,7 @@ import {
   parseCtrfCriteria,
   parseTBenchRewardOutput,
   pickStickyInferenceReplica,
+  resolveSeparateVerifierArtifactCopySpec,
   resolveSplitTaskSlugs,
   summarizeTBenchBatchRecords,
   type TBenchInferenceReplicaSpec,
@@ -338,5 +339,33 @@ describe("Terminal-Bench Ch 247 firewall, runtime hardening, 51-way batch runner
       const runnerManifest = exportRunnerFleetManifest(plan)
       expect(runnerManifest.workers).toHaveLength(plan.workers.length)
     }
+  })
+
+  it("stages separate-verifier artifacts without double-nesting trailing-slash directories", () => {
+    expect(resolveSeparateVerifierArtifactCopySpec("/app/")).toEqual({
+      isDirectoryContents: true,
+      sourceContainerPath: "/app/.",
+      targetContainerDir: "/app"
+    })
+    expect(resolveSeparateVerifierArtifactCopySpec("/app/.")).toEqual({
+      isDirectoryContents: true,
+      sourceContainerPath: "/app/.",
+      targetContainerDir: "/app"
+    })
+    expect(resolveSeparateVerifierArtifactCopySpec("/app/src/")).toEqual({
+      isDirectoryContents: true,
+      sourceContainerPath: "/app/src/.",
+      targetContainerDir: "/app/src"
+    })
+    expect(resolveSeparateVerifierArtifactCopySpec("/app/filter.py")).toEqual({
+      isDirectoryContents: false,
+      sourceContainerPath: "/app/filter.py",
+      targetContainerDir: "/app"
+    })
+    expect(resolveSeparateVerifierArtifactCopySpec("/app/fast_networkx")).toEqual({
+      isDirectoryContents: false,
+      sourceContainerPath: "/app/fast_networkx",
+      targetContainerDir: "/app"
+    })
   })
 })

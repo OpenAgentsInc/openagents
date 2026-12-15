@@ -1111,6 +1111,42 @@ export const parseCtrfCriteria = (rawJson: string): {
  * against an ephemeral committed snapshot of Agent Q's live practice container so `/tests`
  * NEVER leaks into Agent Q's active `/app` container across multi-turn practice!
  */
+/**
+ * Compute Docker `cp` source/target paths for staging a task artifact from the
+ * agent container into a `separate` verifier container without double-nesting
+ * directory paths (e.g. `artifacts = ["/app/"]` must populate `/app/*`, never `/app/app/*`).
+ */
+export const resolveSeparateVerifierArtifactCopySpec = (
+  artifactPath: string
+): {
+  readonly isDirectoryContents: boolean
+  readonly sourceContainerPath: string
+  readonly targetContainerDir: string
+} => {
+  const trimmed = artifactPath.trim()
+  if (trimmed.endsWith("/.")) {
+    const cleanDir = trimmed.slice(0, -2) || "/"
+    return {
+      isDirectoryContents: true,
+      sourceContainerPath: cleanDir === "/" ? "/." : `${cleanDir}/.`,
+      targetContainerDir: cleanDir
+    }
+  }
+  if (trimmed.endsWith("/")) {
+    const cleanDir = trimmed.replace(/\/+$/, "") || "/"
+    return {
+      isDirectoryContents: true,
+      sourceContainerPath: cleanDir === "/" ? "/." : `${cleanDir}/.`,
+      targetContainerDir: cleanDir
+    }
+  }
+  return {
+    isDirectoryContents: false,
+    sourceContainerPath: trimmed,
+    targetContainerDir: path.posix.dirname(trimmed) || "/"
+  }
+}
+
 export const verifyTBenchContainerSession = async (
   session: TBenchActiveContainerSession,
   progress?: TBenchProgressCallbacks
@@ -1208,6 +1244,7 @@ export const verifyTBenchContainerSession = async (
         task.artifacts.length > 0 ? task.artifacts : [`${session.containerWorkdir}/.`]
       for (let idx = 0; idx < artifactPaths.length; idx += 1) {
         const art = artifactPaths[idx]!
+        const copySpec = resolveSeparateVerifierArtifactCopySpec(art)
         const localSlot = path.join(stageArtifactsDir, `art-${idx}`)
         await runWithNodeFs(
           Effect.gen(function*() {
@@ -1217,38 +1254,23 @@ export const verifyTBenchContainerSession = async (
         )
         const cpOut = await runStreamingCommand({
           bin: runtime.dockerBin,
-          args: ["cp", `${session.containerName}:${art}`, localSlot],
+          args: ["cp", `${session.containerName}:${copySpec.sourceContainerPath}`, localSlot],
           env,
-          timeoutMs: 20_000
+          timeoutMs: 30_000
         })
         if (cpOut.exitCode === 0) {
-          const parentInContainer = art.endsWith("/.")
-            ? art.slice(0, -2)
-            : art.endsWith("/")
-              ? art.replace(/\/+$/, "")
-              : path.posix.dirname(art)
           await runStreamingCommand({
             bin: runtime.dockerBin,
-            args: ["exec", verifyTag, "mkdir", "-p", parentInContainer],
+            args: ["exec", verifyTag, "mkdir", "-p", copySpec.targetContainerDir],
             env,
             timeoutMs: 8_000
           })
-          const copiedEntries = await runWithNodeFs(
-            Effect.gen(function*() {
-              const fileSys = yield* FileSystem.FileSystem
-              return yield* fileSys.readDirectory(localSlot)
-            })
-          )
-          for (const entryName of copiedEntries) {
-            const srcEntry = path.join(localSlot, entryName)
-            const dstTarget = art.endsWith("/") ? `${parentInContainer}/` : parentInContainer
-            await runStreamingCommand({
-              bin: runtime.dockerBin,
-              args: ["cp", srcEntry, `${verifyTag}:${dstTarget}`],
-              env,
-              timeoutMs: 20_000
-            })
-          }
+          await runStreamingCommand({
+            bin: runtime.dockerBin,
+            args: ["cp", `${localSlot}/.`, `${verifyTag}:${copySpec.targetContainerDir}`],
+            env,
+            timeoutMs: 30_000
+          })
         }
       }
     } else {
