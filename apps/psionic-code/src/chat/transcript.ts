@@ -9,7 +9,13 @@ import { randomBytes } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
-import type { ChatEndpoint, ChatTurnMetrics, ChatUsage } from "./provider.ts"
+import type {
+  ChatEndpoint,
+  ChatHarnessMetrics,
+  ChatTurnMetrics,
+  ChatUsage,
+  DecoderHarnessProfile
+} from "./provider.ts"
 
 export interface SessionTranscriptWriter {
   readonly sessionId: string
@@ -35,6 +41,7 @@ export interface SessionTranscriptWriter {
     readonly forcedSynthesis: boolean
     readonly usage?: ChatUsage | undefined
     readonly metrics?: ChatTurnMetrics | undefined
+    readonly harness?: ChatHarnessMetrics | undefined
   }) => void
   readonly recordError: (turn: number, message: string) => void
 }
@@ -57,6 +64,7 @@ type TranscriptRecord =
       readonly provider: string
       readonly model: string
       readonly baseUrl: string
+      readonly decoderHarness?: DecoderHarnessProfile | undefined
     }
   | {
       readonly type: "user_prompt"
@@ -88,6 +96,7 @@ type TranscriptRecord =
       readonly forcedSynthesis: boolean
       readonly usage?: ChatUsage | undefined
       readonly metrics?: ChatTurnMetrics | undefined
+      readonly harness?: ChatHarnessMetrics | undefined
     }
   | {
       readonly type: "turn_error"
@@ -99,6 +108,7 @@ type TranscriptRecord =
 export function createSessionTranscript(options: {
   readonly cwd: string
   readonly endpoint: ChatEndpoint
+  readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly homeDir?: string | undefined
   readonly enabled?: boolean | undefined
 }): SessionTranscriptWriter | undefined {
@@ -119,15 +129,28 @@ export function createSessionTranscript(options: {
     }
   }
 
-  appendRecord({
-    type: "session_start",
-    ts: now.toISOString(),
-    sessionId,
-    cwd: options.cwd,
-    provider: options.endpoint.provider,
-    model: options.endpoint.model,
-    baseUrl: options.endpoint.baseUrl
-  })
+  const startRecord: TranscriptRecord =
+    options.decoderHarness !== undefined
+      ? {
+          type: "session_start",
+          ts: now.toISOString(),
+          sessionId,
+          cwd: options.cwd,
+          provider: options.endpoint.provider,
+          model: options.endpoint.model,
+          baseUrl: options.endpoint.baseUrl,
+          decoderHarness: options.decoderHarness
+        }
+      : {
+          type: "session_start",
+          ts: now.toISOString(),
+          sessionId,
+          cwd: options.cwd,
+          provider: options.endpoint.provider,
+          model: options.endpoint.model,
+          baseUrl: options.endpoint.baseUrl
+        }
+  appendRecord(startRecord)
 
   return {
     sessionId,
@@ -139,7 +162,12 @@ export function createSessionTranscript(options: {
       appendRecord({ type: "tool_call", ts: new Date().toISOString(), ...entry })
     },
     recordAssistantTurn(entry) {
-      appendRecord({ type: "assistant_turn", ts: new Date().toISOString(), ...entry })
+      const harness = entry.harness ?? entry.metrics?.harness
+      const turnRecord: TranscriptRecord =
+        harness !== undefined
+          ? { type: "assistant_turn", ts: new Date().toISOString(), ...entry, harness }
+          : { type: "assistant_turn", ts: new Date().toISOString(), ...entry }
+      appendRecord(turnRecord)
     },
     recordError(turn, message) {
       appendRecord({ type: "turn_error", ts: new Date().toISOString(), turn, message })

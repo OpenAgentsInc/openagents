@@ -13,11 +13,17 @@ import * as Schema from "effect/Schema"
 export const PreferenceExecutionMode = Schema.Literals(["auto", "cloud", "local"])
 export type PreferenceExecutionMode = typeof PreferenceExecutionMode.Type
 
+export const DecoderHarnessProfile = Schema.Literals(["off", "fast", "balanced", "peak", "auto"])
+export type DecoderHarnessProfile = typeof DecoderHarnessProfile.Type
+
+export const DEFAULT_DECODER_HARNESS_PROFILE: DecoderHarnessProfile = "auto"
+
 export const PsionicPreferences = Schema.Struct({
   mode: Schema.optionalKey(PreferenceExecutionMode),
   model: Schema.optionalKey(Schema.NonEmptyString),
   provider: Schema.optionalKey(Schema.String),
-  baseUrl: Schema.optionalKey(Schema.String)
+  baseUrl: Schema.optionalKey(Schema.String),
+  decoderHarness: Schema.optionalKey(DecoderHarnessProfile)
 })
 export type PsionicPreferences = typeof PsionicPreferences.Type
 
@@ -61,6 +67,7 @@ interface MutablePreferencesDraft {
   model?: string
   provider?: string
   baseUrl?: string
+  decoderHarness?: DecoderHarnessProfile
 }
 
 function buildMergedPreferences(
@@ -71,11 +78,13 @@ function buildMergedPreferences(
   const model = patch.model ?? existing.model
   const provider = patch.provider ?? existing.provider
   const baseUrl = patch.baseUrl ?? existing.baseUrl
+  const decoderHarness = patch.decoderHarness ?? existing.decoderHarness
 
   const raw: MutablePreferencesDraft = {}
   if (mode !== undefined) raw.mode = mode
   if (model !== undefined) raw.model = model
   if (provider !== undefined) raw.provider = provider
   if (baseUrl !== undefined) raw.baseUrl = baseUrl
+  if (decoderHarness !== undefined) raw.decoderHarness = decoderHarness
   return Schema.decodeSync(PsionicPreferences)(raw)
 }

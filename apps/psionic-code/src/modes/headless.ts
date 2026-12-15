@@ -5,6 +5,11 @@
  */
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
+import {
+  DEFAULT_DECODER_HARNESS_PROFILE,
+  readStoredPreferences,
+  type DecoderHarnessProfile
+} from "../chat/preferences.ts"
 import { ChatTurnEvent, resolveChatEndpoint, type ExecutionMode } from "../chat/provider.ts"
 import { ChatSession } from "../chat/session.ts"
 
@@ -15,6 +20,8 @@ export interface HeadlessRunOptions {
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly homeDir?: string | undefined
   readonly json?: boolean | undefined
   readonly writeStdout?: ((chunk: string) => void) | undefined
   readonly writeStderr?: ((chunk: string) => void) | undefined
@@ -31,6 +38,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       baseUrl: options.baseUrl,
       model: options.model,
       apiKey: options.apiKey,
+      homeDir: options.homeDir,
       fetchImpl: options.fetchImpl
     }).pipe(
       Effect.match({
@@ -45,7 +53,22 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     return 1
   }
 
-  const session = new ChatSession(resolved.endpoint, options.systemPrompt)
+  const decoderHarness: DecoderHarnessProfile =
+    options.decoderHarness ??
+    readStoredPreferences(options.homeDir)?.decoderHarness ??
+    DEFAULT_DECODER_HARNESS_PROFILE
+
+  const session = new ChatSession(
+    resolved.endpoint,
+    options.systemPrompt,
+    [],
+    options.mode ?? "auto",
+    undefined,
+    undefined,
+    process.cwd(),
+    undefined,
+    decoderHarness
+  )
 
   if (options.json) {
     writeStdout(
@@ -53,7 +76,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         type: "session",
         provider: resolved.endpoint.provider,
         model: resolved.endpoint.model,
-        baseUrl: resolved.endpoint.baseUrl
+        baseUrl: resolved.endpoint.baseUrl,
+        decoderHarness
       })}\n`
     )
   }

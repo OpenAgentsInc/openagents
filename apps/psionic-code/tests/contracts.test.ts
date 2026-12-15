@@ -89,6 +89,7 @@ describe("Layer 1 — Slash Commands", () => {
     expect(parseSlashCommand("hello world")).toBeUndefined()
     expect(parseSlashCommand("/")).toBeUndefined()
     expect(BUILTIN_COMMANDS.some((c) => c.name === "model")).toBe(true)
+    expect(BUILTIN_COMMANDS.some((c) => c.name === "harness")).toBe(true)
   })
 })
 

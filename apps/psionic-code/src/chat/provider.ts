@@ -30,8 +30,18 @@ import {
   type InstalledLocalPsionicModel
 } from "./localPsionic.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
-import { readStoredPreferences } from "./preferences.ts"
+import {
+  DEFAULT_DECODER_HARNESS_PROFILE,
+  DecoderHarnessProfile,
+  readStoredPreferences
+} from "./preferences.ts"
 import type { ToolWireDefinition } from "../tools/workspaceTools.ts"
+
+export { DEFAULT_DECODER_HARNESS_PROFILE, DecoderHarnessProfile }
+
+export function isLocalPsionicQwen4Endpoint(endpoint: { readonly provider: string }): boolean {
+  return endpoint.provider === "psionic-pq4a" || endpoint.provider === "psionic-qwen4"
+}
 
 export const PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY =
   "__PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY__" as const
@@ -54,6 +64,7 @@ export interface RuntimeIdentityContext {
   readonly label?: string | undefined
   readonly mode?: ExecutionMode | undefined
   readonly baseUrl?: string | undefined
+  readonly decoderHarness?: DecoderHarnessProfile | undefined
 }
 
 export function buildDefaultSystemPrompt(
@@ -72,6 +83,9 @@ export function buildDefaultSystemPrompt(
     lines.push(
       `Provider: ${identity.provider}${identity.mode ? ` (mode: ${identity.mode})` : ""}${identity.baseUrl ? ` · ${identity.baseUrl}` : ""}`
     )
+    if (isLocalPsionicQwen4Endpoint(identity) && identity.decoderHarness !== undefined) {
+      lines.push(`Decoder harness: ${identity.decoderHarness}`)
+    }
   }
   return lines.join("\n")
 }
@@ -113,12 +127,28 @@ export const ChatUsage = Schema.Struct({
 })
 export type ChatUsage = typeof ChatUsage.Type
 
+export const ChatHarnessMetrics = Schema.Struct({
+  profile: Schema.String,
+  steps: Schema.optionalKey(Schema.Number),
+  loopsCaught: Schema.Number,
+  rewinds: Schema.Number,
+  indentMasks: Schema.Number,
+  closeNudges: Schema.Number,
+  minPActive: Schema.optionalKey(Schema.Boolean),
+  closePeakProb: Schema.optionalKey(Schema.Number),
+  marginEma: Schema.optionalKey(Schema.Number),
+  gdnMinRank: Schema.optionalKey(Schema.Number),
+  gdnOscMax: Schema.optionalKey(Schema.Number)
+})
+export type ChatHarnessMetrics = typeof ChatHarnessMetrics.Type
+
 export const ChatTurnMetrics = Schema.Struct({
   tokensPerSecond: Schema.Number,
   outputTokens: Schema.Number,
   elapsedMs: Schema.Number,
   ttftMs: Schema.optionalKey(Schema.Number),
-  estimated: Schema.Boolean
+  estimated: Schema.Boolean,
+  harness: Schema.optionalKey(ChatHarnessMetrics)
 })
 export type ChatTurnMetrics = typeof ChatTurnMetrics.Type
 
@@ -296,6 +326,20 @@ const OpenAiToolCallDeltaSchema = Schema.Struct({
   )
 })
 
+const OpenAiPsionicHarnessSchema = Schema.Struct({
+  profile: Schema.optionalKey(Schema.String),
+  steps: Schema.optionalKey(Schema.Number),
+  loops_caught: Schema.optionalKey(Schema.Number),
+  rewinds: Schema.optionalKey(Schema.Number),
+  indent_masks: Schema.optionalKey(Schema.Number),
+  close_nudges: Schema.optionalKey(Schema.Number),
+  min_p_active: Schema.optionalKey(Schema.Boolean),
+  close_peak_prob: Schema.optionalKey(Schema.Number),
+  margin_ema: Schema.optionalKey(Schema.Number),
+  gdn_min_rank: Schema.optionalKey(Schema.Number),
+  gdn_osc_max: Schema.optionalKey(Schema.Number)
+})
+
 const OpenAiSsePayload = Schema.Struct({
   choices: Schema.optionalKey(
     Schema.Array(
@@ -328,6 +372,7 @@ const OpenAiSsePayload = Schema.Struct({
       })
     )
   ),
+  psionic_harness: Schema.optionalKey(Schema.NullOr(OpenAiPsionicHarnessSchema)),
   timings: Schema.optionalKey(
     Schema.NullOr(
       Schema.Struct({
@@ -939,6 +984,7 @@ export interface ParsedSseChunk {
   readonly usage?: ChatUsage | undefined
   readonly serverTokPerSec?: number | undefined
   readonly serverTtftMs?: number | undefined
+  readonly harness?: ChatHarnessMetrics | undefined
   readonly done?: boolean | undefined
 }
 
@@ -1047,13 +1093,47 @@ export function parseSseDataPayload(
   const serverTokPerSec =
     payload.psionic_metrics?.decodeTokPerSec ?? payload.timings?.predicted_per_second
   const serverTtftMs = payload.psionic_metrics?.ttftMs
+  const rawHarness = payload.psionic_harness
+  let harness: ChatHarnessMetrics | undefined
+  if (rawHarness && typeof rawHarness.profile === "string" && rawHarness.profile.length > 0) {
+    interface MutableHarnessMetrics {
+      profile: string
+      steps?: number
+      loopsCaught: number
+      rewinds: number
+      indentMasks: number
+      closeNudges: number
+      minPActive?: boolean
+      closePeakProb?: number
+      marginEma?: number
+      gdnMinRank?: number
+      gdnOscMax?: number
+    }
+    const parsedHarness: MutableHarnessMetrics = {
+      profile: rawHarness.profile,
+      loopsCaught: rawHarness.loops_caught ?? 0,
+      rewinds: rawHarness.rewinds ?? 0,
+      indentMasks: rawHarness.indent_masks ?? 0,
+      closeNudges: rawHarness.close_nudges ?? 0
+    }
+    if (rawHarness.steps !== undefined) parsedHarness.steps = rawHarness.steps
+    if (rawHarness.min_p_active !== undefined) parsedHarness.minPActive = rawHarness.min_p_active
+    if (rawHarness.close_peak_prob !== undefined) {
+      parsedHarness.closePeakProb = rawHarness.close_peak_prob
+    }
+    if (rawHarness.margin_ema !== undefined) parsedHarness.marginEma = rawHarness.margin_ema
+    if (rawHarness.gdn_min_rank !== undefined) parsedHarness.gdnMinRank = rawHarness.gdn_min_rank
+    if (rawHarness.gdn_osc_max !== undefined) parsedHarness.gdnOscMax = rawHarness.gdn_osc_max
+    harness = parsedHarness
+  }
 
   if (
     text === undefined &&
     reasoning === undefined &&
     toolCallDeltas === undefined &&
     usage === undefined &&
-    serverTokPerSec === undefined
+    serverTokPerSec === undefined &&
+    harness === undefined
   ) {
     return undefined
   }
@@ -1063,7 +1143,8 @@ export function parseSseDataPayload(
     toolCallDeltas,
     usage,
     serverTokPerSec,
-    serverTtftMs
+    serverTtftMs,
+    harness
   } satisfies ParsedSseChunk
 }
 
@@ -1215,6 +1296,7 @@ interface OpenAiRequestBody {
   readonly messages: ReadonlyArray<object>
   tools?: ReadonlyArray<OpenAiWireTool>
   tool_choice?: "auto" | "none"
+  decoder_harness?: DecoderHarnessProfile
 }
 
 function serializeAnthropicMessages(messages: ReadonlyArray<ChatMessage>): ReadonlyArray<object> {
@@ -1266,6 +1348,7 @@ async function* iterateSseEvents(
   messages: ReadonlyArray<ChatMessage>,
   tools: ReadonlyArray<ToolWireDefinition>,
   toolChoice: "auto" | "none" | undefined,
+  decoderHarness: DecoderHarnessProfile | undefined,
   signal: AbortSignal,
   fetchImpl: typeof fetch
 ): AsyncGenerator<ChatTurnEvent> {
@@ -1334,6 +1417,9 @@ async function* iterateSseEvents(
         openAiPayload.tool_choice = toolChoice
       }
     }
+    if (isLocalPsionicQwen4Endpoint(endpoint) && decoderHarness !== undefined) {
+      openAiPayload.decoder_harness = decoderHarness
+    }
     body = JSON.stringify(openAiPayload)
   }
 
@@ -1372,6 +1458,7 @@ async function* iterateSseEvents(
   let latestUsage: ChatUsage | undefined
   let serverTokPerSec: number | undefined
   let serverTtftMs: number | undefined
+  let latestHarness: ChatHarnessMetrics | undefined
 
   const markFirstToken = (): void => {
     if (firstTokenAt === undefined) {
@@ -1398,6 +1485,7 @@ async function* iterateSseEvents(
         if (chunk.usage) latestUsage = chunk.usage
         if (chunk.serverTokPerSec !== undefined) serverTokPerSec = chunk.serverTokPerSec
         if (chunk.serverTtftMs !== undefined) serverTtftMs = chunk.serverTtftMs
+        if (chunk.harness !== undefined) latestHarness = chunk.harness
         if (chunk.toolCallDeltas) {
           for (const tc of chunk.toolCallDeltas) {
             markFirstToken()
@@ -1472,14 +1560,24 @@ async function* iterateSseEvents(
   const ttftMs = serverTtftMs ?? (firstTokenAt !== undefined ? firstTokenAt - startedAt : undefined)
 
   let metrics: ChatTurnMetrics | undefined
-  if (hasOutput) {
-    const baseMetrics: ChatTurnMetrics = {
+  if (hasOutput || latestHarness !== undefined) {
+    interface MutableTurnMetrics {
+      tokensPerSecond: number
+      outputTokens: number
+      elapsedMs: number
+      ttftMs?: number
+      estimated: boolean
+      harness?: ChatHarnessMetrics
+    }
+    const baseMetrics: MutableTurnMetrics = {
       tokensPerSecond: Math.round(computedTps * 10) / 10,
       outputTokens,
       elapsedMs: Math.round(elapsedMs),
       estimated
     }
-    metrics = ttftMs !== undefined ? { ...baseMetrics, ttftMs: Math.round(ttftMs) } : baseMetrics
+    if (ttftMs !== undefined) baseMetrics.ttftMs = Math.round(ttftMs)
+    if (latestHarness !== undefined) baseMetrics.harness = latestHarness
+    metrics = baseMetrics
   }
 
   interface MutableDoneFields {
@@ -1508,6 +1606,7 @@ export function streamChatTurn(
   options: {
     readonly tools?: ReadonlyArray<ToolWireDefinition> | undefined
     readonly toolChoice?: "auto" | "none" | undefined
+    readonly decoderHarness?: DecoderHarnessProfile | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
   } = {}
@@ -1525,7 +1624,15 @@ export function streamChatTurn(
   }
 
   return Stream.fromAsyncIterable(
-    iterateSseEvents(endpoint, messages, tools, options.toolChoice, controller.signal, fetchImpl),
+    iterateSseEvents(
+      endpoint,
+      messages,
+      tools,
+      options.toolChoice,
+      options.decoderHarness,
+      controller.signal,
+      fetchImpl
+    ),
     (error) =>
       error instanceof ChatProviderError
         ? error

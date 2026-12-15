@@ -46,7 +46,8 @@ const PsionicServerPropsSchema = Schema.Struct({
   ok: Schema.optionalKey(Schema.Boolean),
   model_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
   active_lora_id: Schema.optionalKey(Schema.NullOr(Schema.String)),
-  active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String))
+  active_lora_path: Schema.optionalKey(Schema.NullOr(Schema.String)),
+  decoder_harness: Schema.optionalKey(Schema.Boolean)
 })
 
 const PsionicServerPropsJson = Schema.fromJsonString(PsionicServerPropsSchema)
@@ -55,6 +56,7 @@ export interface PsionicServerProps {
   readonly modelId: string | undefined
   readonly activeLoraId: string | undefined
   readonly activeLoraPath: string | undefined
+  readonly decoderHarness: boolean
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -200,7 +202,8 @@ export async function probePsionicServerProps(
     return {
       modelId: decoded.value.model_id ?? undefined,
       activeLoraId: decoded.value.active_lora_id ?? undefined,
-      activeLoraPath: decoded.value.active_lora_path ?? undefined
+      activeLoraPath: decoded.value.active_lora_path ?? undefined,
+      decoderHarness: decoded.value.decoder_harness === true
     }
   } catch {
     return undefined

@@ -4,13 +4,16 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import {
+  buildDefaultSystemPrompt,
   createThinkTagSplitter,
   isChatCapableModel,
   parseSseDataPayload,
   resolveChatEndpoint,
   resolveChatSelection,
+  streamChatTurn,
   type AvailableModelOption,
   type ChatEndpoint,
   type ChatTurnEvent
@@ -18,6 +21,7 @@ import {
 import { ChatSession } from "../src/chat/session.ts"
 import { parseCliArgs } from "../src/cli.ts"
 import { runHeadlessPrompt } from "../src/modes/headless.ts"
+import { formatHarnessBadge, formatTurnMetrics } from "../src/tui/metrics.ts"
 
 function createMockSseResponse(lines: ReadonlyArray<string>): Response {
   const encoder = new TextEncoder()
@@ -384,6 +388,16 @@ describe("Layer 8 — CLI Parsing & Headless Mode", () => {
     expect(parseCliArgs(["logout"]).mode).toBe("logout")
     expect(parseCliArgs(["whoami"]).mode).toBe("whoami")
     expect(parseCliArgs(["-p"]).mode).toBe("error")
+    expect(parseCliArgs(["--harness", "fast"])).toMatchObject({
+      mode: "tui",
+      decoderHarness: "fast"
+    })
+    expect(parseCliArgs(["-p", "hi", "--harness", "PEAK"])).toMatchObject({
+      mode: "print",
+      prompt: "hi",
+      decoderHarness: "peak"
+    })
+    expect(parseCliArgs(["--harness", "turbo"]).mode).toBe("error")
   })
 
   it("streams plain and NDJSON output via runHeadlessPrompt()", async () => {
@@ -404,5 +418,286 @@ describe("Layer 8 — CLI Parsing & Headless Mode", () => {
 
     expect(code).toBe(0)
     expect(plain).toBe("OK\n")
+  })
+})
+
+describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
+  it("probes /props and parses additive decoder_harness boolean", async () => {
+    const withHarness: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          model_id: "qwen4-35b-a3b",
+          active_lora_id: "pq4a-v24",
+          active_lora_path: "/models/psionic-surgical-lora/adapter_model.safetensors",
+          decoder_harness: true
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    const props = await probePsionicServerProps(8093, withHarness)
+    expect(props).toEqual({
+      modelId: "qwen4-35b-a3b",
+      activeLoraId: "pq4a-v24",
+      activeLoraPath: "/models/psionic-surgical-lora/adapter_model.safetensors",
+      decoderHarness: true
+    })
+
+    const withoutHarness: typeof fetch = async () =>
+      new Response(JSON.stringify({ ok: true, model_id: "qwen4-35b-a3b" }), {
+        status: 200,
+        headers: { "content-type": "application/json" }
+      })
+    const legacyProps = await probePsionicServerProps(8093, withoutHarness)
+    expect(legacyProps?.decoderHarness).toBe(false)
+  })
+
+  it("handles /harness slash command and persists decoderHarness preference", () => {
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-harness-prefs-"))
+    try {
+      const endpoint: ChatEndpoint = {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      }
+      const session = new ChatSession(endpoint)
+      expect(session.getDecoderHarness()).toBe("auto")
+
+      const showRes = session.handleInput("/harness")
+      expect(showRes.kind).toBe("output")
+      if (showRes.kind === "output") {
+        expect(showRes.text).toContain("Decoder harness profile: auto")
+        expect(showRes.text).toContain("Usage: /harness <off|fast|balanced|peak|auto>")
+        expect(showRes.switchedHarness).toBeUndefined()
+      }
+
+      const switchRes = session.handleInput("/harness fast")
+      expect(switchRes).toEqual({
+        kind: "output",
+        text: "Switched decoder harness profile to fast.",
+        switchedHarness: "fast"
+      })
+      expect(session.getDecoderHarness()).toBe("fast")
+
+      const invalidRes = session.handleInput("/harness turbo")
+      expect(invalidRes.kind).toBe("output")
+      if (invalidRes.kind === "output") {
+        expect(invalidRes.text).toContain("Invalid harness profile 'turbo'")
+        expect(invalidRes.switchedHarness).toBeUndefined()
+      }
+      expect(session.getDecoderHarness()).toBe("fast")
+
+      saveStoredPreferences({ decoderHarness: "balanced" }, tmpHome)
+      expect(readStoredPreferences(tmpHome)).toEqual({ decoderHarness: "balanced" })
+      saveStoredPreferences({ mode: "local" }, tmpHome)
+      expect(readStoredPreferences(tmpHome)).toEqual({ mode: "local", decoderHarness: "balanced" })
+    } finally {
+      fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  it("includes decoder_harness in request body only for local psionic-pq4a and psionic-qwen4 endpoints", async () => {
+    const captured: Array<{ readonly provider: string; readonly body: Record<string, unknown> }> =
+      []
+    const mockFetch: typeof fetch = async (_input, init) => {
+      const parsed = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>
+      captured.push({ provider: activeProvider, body: parsed })
+      return createMockSseResponse([
+        'data: {"choices":[{"delta":{"content":"ok"}}]}',
+        "data: [DONE]"
+      ])
+    }
+
+    let activeProvider = ""
+    const cases: ReadonlyArray<{
+      readonly endpoint: ChatEndpoint
+      readonly profile: "off" | "fast" | "peak" | "auto"
+      readonly expectField: boolean
+    }> = [
+      {
+        endpoint: {
+          provider: "psionic-pq4a",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "local/pq4a"
+        },
+        profile: "fast",
+        expectField: true
+      },
+      {
+        endpoint: {
+          provider: "psionic-qwen4",
+          protocol: "openai",
+          baseUrl: "http://127.0.0.1:8093/v1",
+          model: "qwen4-35b-a3b"
+        },
+        profile: "off",
+        expectField: true
+      },
+      {
+        endpoint: {
+          provider: "openagents",
+          protocol: "openai",
+          baseUrl: "https://openagents.com/api/v1",
+          model: "openagents/pq4a",
+          apiKey: "tok"
+        },
+        profile: "peak",
+        expectField: false
+      },
+      {
+        endpoint: {
+          provider: "openai",
+          protocol: "openai",
+          baseUrl: "https://api.openai.com/v1",
+          model: "gpt-4o-mini",
+          apiKey: "sk-test"
+        },
+        profile: "fast",
+        expectField: false
+      },
+      {
+        endpoint: {
+          provider: "anthropic",
+          protocol: "anthropic",
+          baseUrl: "https://api.anthropic.com/v1",
+          model: "claude-sonnet-4-5",
+          apiKey: "sk-ant"
+        },
+        profile: "auto",
+        expectField: false
+      }
+    ]
+
+    for (const c of cases) {
+      activeProvider = c.endpoint.provider
+      await Effect.runPromise(
+        Stream.runDrain(
+          streamChatTurn(c.endpoint, [{ role: "user", content: "hi" }], {
+            decoderHarness: c.profile,
+            fetchImpl: mockFetch
+          })
+        )
+      )
+      const latest = captured[captured.length - 1]
+      expect(latest?.provider).toBe(c.endpoint.provider)
+      if (c.expectField) {
+        expect(latest?.body.decoder_harness).toBe(c.profile)
+      } else {
+        expect("decoder_harness" in (latest?.body ?? {})).toBe(false)
+      }
+    }
+
+    const pq4aPrompt = buildDefaultSystemPrompt("/tmp/ws", {
+      model: "local/pq4a",
+      provider: "psionic-pq4a",
+      decoderHarness: "balanced"
+    })
+    expect(pq4aPrompt).toContain("Decoder harness: balanced")
+
+    const cloudPrompt = buildDefaultSystemPrompt("/tmp/ws", {
+      model: "openagents/pq4a",
+      provider: "openagents",
+      decoderHarness: "balanced"
+    })
+    expect(cloudPrompt).not.toContain("Decoder harness:")
+  })
+
+  it("parses psionic_harness SSE telemetry into metrics.harness and formats TUI badges", async () => {
+    const rawChunk = JSON.stringify({
+      choices: [{ delta: {}, finish_reason: "stop" }],
+      usage: { prompt_tokens: 100, completion_tokens: 64 },
+      psionic_metrics: { decodeTokPerSec: 44.2, ttftMs: 120 },
+      psionic_harness: {
+        profile: "fast",
+        steps: 412,
+        loops_caught: 1,
+        rewinds: 1,
+        indent_masks: 0,
+        close_nudges: 3,
+        min_p_active: true,
+        close_peak_prob: 0.412,
+        margin_ema: 3.84,
+        gdn_min_rank: 1.42,
+        gdn_osc_max: 0.61
+      }
+    })
+
+    const parsed = parseSseDataPayload("openai", rawChunk)
+    expect(parsed?.harness).toEqual({
+      profile: "fast",
+      steps: 412,
+      loopsCaught: 1,
+      rewinds: 1,
+      indentMasks: 0,
+      closeNudges: 3,
+      minPActive: true,
+      closePeakProb: 0.412,
+      marginEma: 3.84,
+      gdnMinRank: 1.42,
+      gdnOscMax: 0.61
+    })
+
+    const mockFetch: typeof fetch = async () =>
+      createMockSseResponse([
+        'data: {"choices":[{"delta":{"content":"Done."}}]}',
+        `data: ${rawChunk}`,
+        "data: [DONE]"
+      ])
+
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          streamChatTurn(endpoint, [{ role: "user", content: "test" }], {
+            decoderHarness: "fast",
+            fetchImpl: mockFetch
+          })
+        )
+      )
+    ) as Array<ChatTurnEvent>
+
+    const done = events.find((e) => e._tag === "Done")
+    expect(done?._tag).toBe("Done")
+    if (done?._tag === "Done") {
+      expect(done.metrics?.harness).toEqual(parsed?.harness)
+      expect(formatTurnMetrics(done.metrics!)).toBe(
+        `44.2 tok/s · harness:fast · 1 rewind · 64 tok · ${Math.max(0.1, done.metrics!.elapsedMs / 1000).toFixed(1)}s`
+      )
+    }
+
+    expect(
+      formatTurnMetrics({
+        tokensPerSecond: 44.2,
+        outputTokens: 64,
+        elapsedMs: 1500,
+        estimated: false
+      })
+    ).toBe("44.2 tok/s · 64 tok · 1.5s")
+
+    expect(
+      formatHarnessBadge({
+        profile: "balanced",
+        loopsCaught: 2,
+        rewinds: 0,
+        indentMasks: 1,
+        closeNudges: 0
+      })
+    ).toBe("harness:balanced · 2 loops")
+
+    expect(
+      formatHarnessBadge({
+        profile: "peak",
+        loopsCaught: 3,
+        rewinds: 2,
+        indentMasks: 0,
+        closeNudges: 1
+      })
+    ).toBe("harness:peak · 2 rewinds")
   })
 })

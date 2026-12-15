@@ -268,7 +268,7 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
     }
   })
 
-  it("stops repeated duplicate tool calls, forces final synthesis with tool_choice:none, and records JSONL transcript", async () => {
+  it("stops repeated duplicate tool calls with native tool-limit notice (tool_choice:auto) and records JSONL transcript with harness telemetry", async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-loop-guard-"))
     const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-transcript-home-"))
     try {
@@ -287,7 +287,12 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         )
       ).toBe('"env_info", *.ts, in apps')
 
-      const transcript = createSessionTranscript({ cwd: tmpDir, endpoint, homeDir: tmpHome })
+      const transcript = createSessionTranscript({
+        cwd: tmpDir,
+        endpoint,
+        decoderHarness: "fast",
+        homeDir: tmpHome
+      })
       expect(transcript).toBeDefined()
 
       const requestBodies: Array<string> = []
@@ -306,7 +311,7 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         }
         return createMockSseResponse([
           'data: {"choices":[{"delta":{"content":"missing_symbol was not found in this checkout."}}]}',
-          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":90,"completion_tokens":15},"psionic_harness":{"profile":"fast","steps":120,"loops_caught":1,"rewinds":1,"indent_masks":0,"close_nudges":2}}',
           "data: [DONE]"
         ])
       }
@@ -319,7 +324,8 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         undefined,
         tools,
         tmpDir,
-        transcript
+        transcript,
+        "fast"
       )
 
       const events = Array.from(
@@ -329,7 +335,10 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       ) as Array<ChatTurnEvent>
 
       expect(step).toBe(3)
-      expect(requestBodies[2]).toContain('"tool_choice":"none"')
+      // Native budget notice keeps tool_choice:"auto" instead of premature hard-masking
+      expect(requestBodies[2]).toContain('"tool_choice":"auto"')
+      expect(requestBodies[2]).toContain("Tool budget reached for this turn.")
+      expect(requestBodies[2]).toContain('"decoder_harness":"fast"')
       expect(
         events.some(
           (e) =>
@@ -341,12 +350,22 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
       expect(done?._tag === "Done" && done.text).toBe(
         "missing_symbol was not found in this checkout."
       )
+      expect(done?._tag === "Done" && done.metrics?.harness?.profile).toBe("fast")
+      expect(done?._tag === "Done" && done.metrics?.harness?.rewinds).toBe(1)
 
       const logLines = fs
         .readFileSync(transcript!.filePath, "utf8")
         .trim()
         .split("\n")
-        .map((line) => JSON.parse(line) as { readonly type: string; readonly deduped?: boolean })
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              readonly type: string
+              readonly deduped?: boolean
+              readonly decoderHarness?: string
+              readonly harness?: { readonly profile: string; readonly rewinds: number }
+            }
+        )
       expect(logLines.map((l) => l.type)).toEqual([
         "session_start",
         "user_prompt",
@@ -354,10 +373,171 @@ describe("Layer 3 — Shared @openagentsinc/agent Workspace Tools & Agentic Loop
         "tool_call",
         "assistant_turn"
       ])
+      expect(logLines[0]?.decoderHarness).toBe("fast")
       expect(logLines[3]?.deduped).toBe(true)
+      expect(logLines[4]?.harness).toMatchObject({ profile: "fast", rewinds: 1 })
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
       fs.rmSync(tmpHome, { recursive: true, force: true })
+    }
+  })
+
+  it("falls back cleanly to tool_choice:none without executing extra tools if the model violates the native tool-limit notice", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-limit-fallback-"))
+    try {
+      const endpoint: ChatEndpoint = {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      }
+      const requestBodies: Array<Record<string, unknown>> = []
+      let step = 0
+      const mockFetch: typeof fetch = async (_input, init) => {
+        step += 1
+        requestBodies.push(JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>)
+
+        if (step === 1 || step === 2) {
+          // Step 2 triggers allDeduped -> native budget notice with tool_choice: "auto" on step 3
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_dup","type":"function","function":{"name":"list","arguments":"{}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        if (step === 3) {
+          // Model violates notice and STILL emits a new tool call (e.g. write)
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"call_violate","type":"function","function":{"name":"write","arguments":"{\\"filePath\\":\\"should-not-exist.txt\\",\\"content\\":\\"bad\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        // Step 4 is the hard-none fallback
+        return createMockSseResponse([
+          'data: {"choices":[{"delta":{"content":"Final answer after fallback."}}]}',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          "data: [DONE]"
+        ])
+      }
+
+      const session = new ChatSession(
+        endpoint,
+        undefined,
+        [],
+        "local",
+        undefined,
+        createDefaultWorkspaceTools(),
+        tmpDir
+      )
+
+      const events = Array.from(
+        await Effect.runPromise(
+          Stream.runCollect(session.streamTurn("Inspect workspace", { fetchImpl: mockFetch }))
+        )
+      ) as Array<ChatTurnEvent>
+
+      expect(step).toBe(4)
+      expect(requestBodies[2]?.tool_choice).toBe("auto")
+      expect(requestBodies[3]?.tool_choice).toBe("none")
+      // Violated write tool MUST NOT have executed!
+      expect(fs.existsSync(path.join(tmpDir, "should-not-exist.txt"))).toBe(false)
+      expect(events.some((e) => e._tag === "ToolCallStart" && e.name === "write")).toBe(false)
+      const done = events.find((e) => e._tag === "Done")
+      expect(done?._tag === "Done" && done.text).toBe("Final answer after fallback.")
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("appends two-consecutive-tool-error recovery note on 2nd failure and resets counter after a success", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-err-recovery-"))
+    try {
+      fs.writeFileSync(path.join(tmpDir, "real.txt"), "hello\n", "utf8")
+      const endpoint: ChatEndpoint = {
+        provider: "psionic-pq4a",
+        protocol: "openai",
+        baseUrl: "http://127.0.0.1:8093/v1",
+        model: "local/pq4a"
+      }
+
+      const sentToolMessages: Array<Array<{ readonly role: string; readonly content: string }>> = []
+      let step = 0
+      const mockFetch: typeof fetch = async (_input, init) => {
+        step += 1
+        const body = JSON.parse(String(init?.body ?? "{}")) as {
+          readonly messages: ReadonlyArray<{ readonly role: string; readonly content: string }>
+        }
+        sentToolMessages.push(body.messages.filter((m) => m.role === "tool"))
+
+        if (step === 1) {
+          // 1st failure: missing file A
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","type":"function","function":{"name":"read","arguments":"{\\"filePath\\":\\"missing-a.txt\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        if (step === 2) {
+          // 2nd consecutive failure: missing file B -> recovery note MUST fire!
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","type":"function","function":{"name":"read","arguments":"{\\"filePath\\":\\"missing-b.txt\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        if (step === 3) {
+          // Success: read real.txt -> resets consecutive error counter!
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c3","type":"function","function":{"name":"read","arguments":"{\\"filePath\\":\\"real.txt\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        if (step === 4) {
+          // 1st failure after reset: missing file C -> recovery note must NOT fire!
+          return createMockSseResponse([
+            'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c4","type":"function","function":{"name":"read","arguments":"{\\"filePath\\":\\"missing-c.txt\\"}"}}]}}]}',
+            'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+            "data: [DONE]"
+          ])
+        }
+        return createMockSseResponse([
+          'data: {"choices":[{"delta":{"content":"Recovered cleanly."}}]}',
+          'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+          "data: [DONE]"
+        ])
+      }
+
+      const session = new ChatSession(
+        endpoint,
+        undefined,
+        [],
+        "local",
+        undefined,
+        createDefaultWorkspaceTools(),
+        tmpDir
+      )
+
+      const events = Array.from(
+        await Effect.runPromise(
+          Stream.runCollect(session.streamTurn("Read files", { fetchImpl: mockFetch }))
+        )
+      ) as Array<ChatTurnEvent>
+
+      expect(step).toBe(5)
+      const finalToolMsgs = sentToolMessages[4]!
+      expect(finalToolMsgs).toHaveLength(4)
+      const noteText = "Note: Two consecutive tool calls failed."
+      expect(finalToolMsgs[0]?.content).not.toContain(noteText)
+      expect(finalToolMsgs[1]?.content).toContain(noteText)
+      expect(finalToolMsgs[2]?.content).not.toContain(noteText)
+      expect(finalToolMsgs[3]?.content).not.toContain(noteText)
+
+      const done = events.find((e) => e._tag === "Done")
+      expect(done?._tag === "Done" && done.text).toBe("Recovered cleanly.")
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 })

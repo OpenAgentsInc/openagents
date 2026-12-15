@@ -6,6 +6,7 @@
  * modules so startup latency stays near zero.
  */
 import { pathToFileURL } from "node:url"
+import type { DecoderHarnessProfile } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
 
@@ -23,6 +24,7 @@ export interface ParsedCliArgs {
   readonly model?: string | undefined
   readonly baseUrl?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly email?: string | undefined
   readonly oauthProvider?: string | undefined
   readonly apiKey?: string | undefined
@@ -52,6 +54,7 @@ export function formatHelp(): string {
     "  --mode auto|cloud|local Select execution mode (default: auto — discovers both)",
     "  -m, --model MODEL       Select model ID or alias (e.g. openagents/pq4a, neon, local/qwen4)",
     "  --base-url URL          Explicit OpenAI-compatible / Psionic server URL",
+    "  --harness PROFILE       PQ4A decoder harness profile: off, fast, balanced, peak, auto",
     "  --system TEXT           Override system prompt",
     "",
     "Output Options:",
@@ -81,6 +84,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let model: string | undefined
   let baseUrl: string | undefined
   let systemPrompt: string | undefined
+  let decoderHarness: DecoderHarnessProfile | undefined
   let email: string | undefined
   let oauthProvider: string | undefined
   let apiKey: string | undefined
@@ -249,6 +253,28 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       i += 1
       continue
     }
+    if (arg === "--harness") {
+      const next = args[i + 1]?.toLowerCase()
+      if (
+        next !== "off" &&
+        next !== "fast" &&
+        next !== "balanced" &&
+        next !== "peak" &&
+        next !== "auto"
+      ) {
+        return {
+          mode: "error",
+          executionMode,
+          explicitMode,
+          noBrowser,
+          json,
+          error: "Invalid --harness value. Expected: off, fast, balanced, peak, or auto."
+        }
+      }
+      decoderHarness = next
+      i += 1
+      continue
+    }
     if (arg.startsWith("-")) {
       return {
         mode: "error",
@@ -294,6 +320,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       model,
       baseUrl,
       systemPrompt,
+      decoderHarness,
       noBrowser,
       json
     }
@@ -307,6 +334,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     model,
     baseUrl,
     systemPrompt,
+    decoderHarness,
     noBrowser,
     json
   }
@@ -376,6 +404,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       baseUrl: parsed.baseUrl,
       model: parsed.model,
       systemPrompt: parsed.systemPrompt,
+      decoderHarness: parsed.decoderHarness,
       json: parsed.json
     })
   }
@@ -394,7 +423,8 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     mode: parsed.explicitMode ? parsed.executionMode : undefined,
     baseUrl: parsed.baseUrl,
     model: parsed.model,
-    systemPrompt: parsed.systemPrompt
+    systemPrompt: parsed.systemPrompt,
+    decoderHarness: parsed.decoderHarness
   })
   return 0
 }

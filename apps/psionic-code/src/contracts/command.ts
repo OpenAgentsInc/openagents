@@ -41,6 +41,12 @@ export function parseSlashCommand(input: string): ParsedSlashCommand | undefined
 export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   { name: "help", kind: "local", description: "Show available slash commands and keybindings" },
   { name: "model", kind: "local-tui", description: "Select active Psionic or cloud model" },
+  {
+    name: "harness",
+    kind: "local",
+    description: "Inspect or switch PQ4A in-decoder harness profile",
+    argumentHint: "off|fast|balanced|peak|auto"
+  },
   { name: "compact", kind: "local", description: "Compact conversation history into a summary" },
   {
     name: "permissions",

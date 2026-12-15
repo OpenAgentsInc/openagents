@@ -3,7 +3,12 @@
  * Claude Code-structured fullscreen TUI.
  */
 import type { KeyBinding } from "@opentui/core"
-import type { ChatEndpoint, ChatTurnMetrics, ExecutionMode } from "../chat/provider.ts"
+import type {
+  ChatEndpoint,
+  ChatHarnessMetrics,
+  ChatTurnMetrics,
+  ExecutionMode
+} from "../chat/provider.ts"
 
 export const MIN_COMPOSER_LINES = 1
 export const MAX_COMPOSER_LINES = 8
@@ -47,11 +52,22 @@ export function formatElapsedSeconds(ms: number): string {
   return `${seconds.toFixed(1)}s`
 }
 
+export function formatHarnessBadge(harness: ChatHarnessMetrics): string {
+  const parts = [`harness:${harness.profile}`]
+  if (harness.rewinds > 0) {
+    parts.push(`${harness.rewinds} ${harness.rewinds === 1 ? "rewind" : "rewinds"}`)
+  } else if (harness.loopsCaught > 0) {
+    parts.push(`${harness.loopsCaught} ${harness.loopsCaught === 1 ? "loop" : "loops"}`)
+  }
+  return parts.join(" · ")
+}
+
 export function formatTurnMetrics(metrics: ChatTurnMetrics): string {
   const prefix = metrics.estimated ? "~" : ""
   const tps = metrics.tokensPerSecond.toFixed(1)
   const tok = `${prefix}${metrics.outputTokens} tok`
-  return `${prefix}${tps} tok/s · ${tok} · ${formatElapsedSeconds(metrics.elapsedMs)}`
+  const harnessPart = metrics.harness ? ` · ${formatHarnessBadge(metrics.harness)}` : ""
+  return `${prefix}${tps} tok/s${harnessPart} · ${tok} · ${formatElapsedSeconds(metrics.elapsedMs)}`
 }
 
 export function formatDisplayPath(cwd: string, homeDir?: string, maxLength = 56): string {

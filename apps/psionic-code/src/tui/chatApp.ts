@@ -39,7 +39,12 @@ import {
   verifyMagicEmailLogin
 } from "../auth/openagentsAuth.ts"
 import { ensureLocalPsionicServer, localPsionicProviderName } from "../chat/localPsionic.ts"
-import { readStoredPreferences, saveStoredPreferences } from "../chat/preferences.ts"
+import {
+  DEFAULT_DECODER_HARNESS_PROFILE,
+  readStoredPreferences,
+  saveStoredPreferences,
+  type DecoderHarnessProfile
+} from "../chat/preferences.ts"
 import {
   ChatTurnEvent,
   resolveChatSelection,
@@ -59,6 +64,7 @@ import {
   formatElapsedSeconds,
   formatFooterLeft,
   formatFooterRight,
+  formatHarnessBadge,
   formatTurnMetrics,
   formatWelcomeSubtitle
 } from "./layout.ts"
@@ -69,7 +75,7 @@ import {
   type PsionicThemeTokens
 } from "./theme.ts"
 
-export { formatTurnMetrics }
+export { formatHarnessBadge, formatTurnMetrics }
 
 export interface LaunchChatTuiOptions {
   readonly mode?: ExecutionMode | undefined
@@ -77,6 +83,7 @@ export interface LaunchChatTuiOptions {
   readonly model?: string | undefined
   readonly apiKey?: string | undefined
   readonly systemPrompt?: string | undefined
+  readonly decoderHarness?: DecoderHarnessProfile | undefined
   readonly theme?: PsionicThemeTokens | undefined
 }
 
@@ -109,6 +116,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const initialSavedPrefs = readStoredPreferences()
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
+  let activeHarness: DecoderHarnessProfile =
+    options.decoderHarness ?? initialSavedPrefs?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE
+  if (options.decoderHarness !== undefined) {
+    saveStoredPreferences({ decoderHarness: options.decoderHarness })
+  }
 
   const renderer = await createCliRenderer({
     screenMode: "alternate-screen",
@@ -525,7 +537,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       if (session) {
         session.updateSelection({ endpoint, catalog, mode: nextMode, cloudAuth })
       } else {
-        const transcript = createSessionTranscript({ cwd: process.cwd(), endpoint })
+        const transcript = createSessionTranscript({
+          cwd: process.cwd(),
+          endpoint,
+          decoderHarness: activeHarness
+        })
         session = new ChatSession(
           endpoint,
           systemPrompt,
@@ -534,7 +550,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           cloudAuth,
           undefined,
           process.cwd(),
-          transcript
+          transcript,
+          activeHarness
         )
       }
       updateChrome(endpoint)
@@ -731,7 +748,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         },
         systemPrompt,
         [],
-        activeMode
+        activeMode,
+        undefined,
+        undefined,
+        process.cwd(),
+        undefined,
+        activeHarness
       )
 
     const action = activeSession.handleInput(trimmed)
@@ -744,6 +766,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     if (!session) {
       if (action.kind === "output") {
+        if (action.switchedHarness) {
+          activeHarness = action.switchedHarness
+          saveStoredPreferences({ decoderHarness: action.switchedHarness })
+        }
         appendNotice(action.text, theme.text.secondary)
         return
       }
@@ -769,6 +795,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           provider: action.switchedEndpoint.provider,
           baseUrl: action.switchedEndpoint.baseUrl
         })
+      }
+      if (action.switchedHarness) {
+        activeHarness = action.switchedHarness
+        saveStoredPreferences({ decoderHarness: action.switchedHarness })
       }
       appendNotice(action.text, theme.text.secondary)
       updateChrome()

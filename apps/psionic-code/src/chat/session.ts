@@ -21,10 +21,13 @@ import {
   buildDefaultSystemPrompt,
   ChatProviderError,
   ChatTurnEvent,
+  DEFAULT_DECODER_HARNESS_PROFILE,
+  DecoderHarnessProfile,
   matchCatalogModel,
   optionToEndpoint,
   type AvailableModelOption,
   type ChatEndpoint,
+  type ChatHarnessMetrics,
   type ChatMessage,
   type ChatToolCall,
   type ChatTurnMetrics,
@@ -37,6 +40,64 @@ import type { SessionTranscriptWriter } from "./transcript.ts"
 
 const MAX_TOOL_ROUNDS = 8
 const ZERO_MATCH_WARN_THRESHOLD = 3
+const TWO_CONSECUTIVE_TOOL_ERRORS_NOTE =
+  "\nNote: Two consecutive tool calls failed. Stop retrying the same failing approach — diagnose the underlying error from the output above and try a different step."
+
+function mergeHarnessMetrics(
+  prev: ChatHarnessMetrics | undefined,
+  next: ChatHarnessMetrics
+): ChatHarnessMetrics {
+  if (!prev) return next
+  interface MutableMergedHarness {
+    profile: string
+    steps?: number
+    loopsCaught: number
+    rewinds: number
+    indentMasks: number
+    closeNudges: number
+    minPActive?: boolean
+    closePeakProb?: number
+    marginEma?: number
+    gdnMinRank?: number
+    gdnOscMax?: number
+  }
+  const merged: MutableMergedHarness = {
+    profile: next.profile,
+    loopsCaught: prev.loopsCaught + next.loopsCaught,
+    rewinds: prev.rewinds + next.rewinds,
+    indentMasks: prev.indentMasks + next.indentMasks,
+    closeNudges: prev.closeNudges + next.closeNudges
+  }
+  if (prev.steps !== undefined || next.steps !== undefined) {
+    merged.steps = (prev.steps ?? 0) + (next.steps ?? 0)
+  }
+  const minPActive = next.minPActive ?? prev.minPActive
+  if (minPActive !== undefined) merged.minPActive = minPActive
+  if (prev.closePeakProb !== undefined && next.closePeakProb !== undefined) {
+    merged.closePeakProb = Math.max(prev.closePeakProb, next.closePeakProb)
+  } else if (next.closePeakProb !== undefined) {
+    merged.closePeakProb = next.closePeakProb
+  } else if (prev.closePeakProb !== undefined) {
+    merged.closePeakProb = prev.closePeakProb
+  }
+  const marginEma = next.marginEma ?? prev.marginEma
+  if (marginEma !== undefined) merged.marginEma = marginEma
+  if (prev.gdnMinRank !== undefined && next.gdnMinRank !== undefined) {
+    merged.gdnMinRank = Math.min(prev.gdnMinRank, next.gdnMinRank)
+  } else if (next.gdnMinRank !== undefined) {
+    merged.gdnMinRank = next.gdnMinRank
+  } else if (prev.gdnMinRank !== undefined) {
+    merged.gdnMinRank = prev.gdnMinRank
+  }
+  if (prev.gdnOscMax !== undefined && next.gdnOscMax !== undefined) {
+    merged.gdnOscMax = Math.max(prev.gdnOscMax, next.gdnOscMax)
+  } else if (next.gdnOscMax !== undefined) {
+    merged.gdnOscMax = next.gdnOscMax
+  } else if (prev.gdnOscMax !== undefined) {
+    merged.gdnOscMax = prev.gdnOscMax
+  }
+  return merged
+}
 
 const GrepArgsMetaJson = Schema.fromJsonString(
   Schema.Struct({
@@ -91,6 +152,7 @@ export type SlashActionResult =
       readonly kind: "output"
       readonly text: string
       readonly switchedEndpoint?: ChatEndpoint | undefined
+      readonly switchedHarness?: DecoderHarnessProfile | undefined
     }
   | { readonly kind: "clear"; readonly text: string }
   | {
@@ -112,6 +174,7 @@ export interface ChatSessionOptions {
   readonly depth?: number | undefined
   readonly maxToolRounds?: number | undefined
   readonly enableSubagents?: boolean | undefined
+  readonly decoderHarness?: DecoderHarnessProfile | undefined
 }
 
 export class ChatSession {
@@ -119,6 +182,7 @@ export class ChatSession {
   private readonly explicitSystemPrompt: string | undefined
   private catalog: ReadonlyArray<AvailableModelOption>
   private mode: ExecutionMode
+  private decoderHarness: DecoderHarnessProfile
   private cloudAuth: OpenAgentsStoredAuth | undefined
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
@@ -140,13 +204,20 @@ export class ChatSession {
     tools: ReadonlyArray<WorkspaceTool> = createDefaultWorkspaceTools(),
     cwd: string = process.cwd(),
     transcript?: SessionTranscriptWriter,
-    sessionOptions?: ChatSessionOptions
+    sessionOptionsOrHarness?: ChatSessionOptions | DecoderHarnessProfile
   ) {
+    const sessionOptions: ChatSessionOptions | undefined =
+      typeof sessionOptionsOrHarness === "string" ? undefined : sessionOptionsOrHarness
+    const decoderHarness: DecoderHarnessProfile =
+      typeof sessionOptionsOrHarness === "string"
+        ? sessionOptionsOrHarness
+        : (sessionOptions?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE)
     this.endpoint = endpoint
     this.cwd = cwd
     this.explicitSystemPrompt = systemPrompt
     this.catalog = catalog
     this.mode = mode
+    this.decoderHarness = decoderHarness
     this.cloudAuth = cloudAuth
     this.baseTools = tools
     this.transcript = transcript
@@ -208,7 +279,8 @@ export class ChatSession {
         provider: this.endpoint.provider,
         label: this.getActiveModelLabel(),
         mode: this.mode,
-        baseUrl: this.endpoint.baseUrl
+        baseUrl: this.endpoint.baseUrl,
+        decoderHarness: this.decoderHarness
       })
     )
   }
@@ -227,6 +299,14 @@ export class ChatSession {
 
   getMode(): ExecutionMode {
     return this.mode
+  }
+
+  getDecoderHarness(): DecoderHarnessProfile {
+    return this.decoderHarness
+  }
+
+  setDecoderHarness(profile: DecoderHarnessProfile): void {
+    this.decoderHarness = profile
   }
 
   getCloudAuth(): OpenAgentsStoredAuth | undefined {
@@ -408,6 +488,38 @@ export class ChatSession {
         }
       }
 
+      case "harness": {
+        const target = parsed.args.trim().toLowerCase()
+        if (target.length === 0) {
+          return {
+            kind: "output",
+            text: [
+              `Decoder harness profile: ${this.decoderHarness}`,
+              "Applies to local Psionic Qwen4 / PQ4A endpoints.",
+              "  off       Disable in-decoder harness interventions",
+              "  fast      Loop detection, auto-rewind, and close-token nudges",
+              "  balanced  Fast + indentation/structure masks and adaptive min-p",
+              "  peak      Full GDN rank/oscillation monitors and aggressive recovery",
+              "  auto      Let psionic-qwen4-serve select the optimal profile (default)",
+              "Usage: /harness <off|fast|balanced|peak|auto>"
+            ].join("\n")
+          }
+        }
+        const decoded = Schema.decodeUnknownOption(DecoderHarnessProfile)(target)
+        if (Option.isSome(decoded)) {
+          this.setDecoderHarness(decoded.value)
+          return {
+            kind: "output",
+            text: `Switched decoder harness profile to ${decoded.value}.`,
+            switchedHarness: decoded.value
+          }
+        }
+        return {
+          kind: "output",
+          text: `Invalid harness profile '${target}'. Usage: /harness off | fast | balanced | peak | auto`
+        }
+      }
+
       case "model":
       case "models": {
         if (parsed.args.length === 0) {
@@ -472,6 +584,7 @@ export class ChatSession {
           `Provider: ${this.endpoint.provider} (${this.endpoint.protocol})`,
           `Endpoint: ${this.endpoint.baseUrl}`,
           `Model:    ${this.endpoint.model}`,
+          `Harness:  ${this.decoderHarness}`,
           `Catalog:  ${this.catalog.length} chat model(s) (/model)`,
           `Messages: ${this.history.length}`
         ]
@@ -517,6 +630,7 @@ export class ChatSession {
             "  /whoami            Show logged-in OpenAgents account and credits",
             "  /mode [mode]       Switch between auto, cloud, and local modes",
             "  /model [id|#]      List or switch across Cloud and Local Psionic models",
+            "  /harness [profile] Inspect or switch PQ4A decoder harness (off|fast|balanced|peak|auto)",
             "  /tools             List active workspace tools (read, write, edit, bash, agent)",
             "  /agents            List built-in subagent profiles (explore, plan, general)",
             "  /log               Show path to this session's JSONL transcript",
@@ -585,11 +699,14 @@ export class ChatSession {
     let totalOutput = 0
     let sawUsage = false
     let latestMetrics: ChatTurnMetrics | undefined
+    let aggregatedHarness: ChatHarnessMetrics | undefined
     let lastNonEmptyText = ""
+    let consecutiveToolErrors = 0
+    let limitNoticeSent = false
 
     const runRound = (
       round: number,
-      forceNoTools: boolean
+      synthesisMode: "normal" | "notice" | "hard-none"
     ): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
       let roundDone:
         | {
@@ -601,11 +718,20 @@ export class ChatSession {
           }
         | undefined
 
-      // Keep the identical `tools` array on forced synthesis rounds and pass `toolChoice: "none"`
-      // so local Psionic `--auto-prefix-cache` preserves 100% of the KV prefix instead of cold-prefilling!
+      // Keep the identical `tools` array on synthesis rounds so local Psionic `--auto-prefix-cache`
+      // preserves 100% of the KV prefix instead of cold-prefilling. Keep `toolChoice: "auto"` on
+      // the native budget-notice round so Qwen4 isn't prematurely hard-masked, falling back to
+      // `toolChoice: "none"` only if the model violates the notice and still emits tool calls.
+      const toolChoice: "auto" | "none" | undefined = Match.value(synthesisMode).pipe(
+        Match.when("hard-none", () => "none" as const),
+        Match.when("notice", () => "auto" as const),
+        Match.when("normal", () => undefined),
+        Match.exhaustive
+      )
       const modelStream = streamChatTurn(this.endpoint, turnMessages, {
         tools: wireTools,
-        toolChoice: forceNoTools ? "none" : undefined,
+        toolChoice,
+        decoderHarness: this.decoderHarness,
         signal: options.signal,
         fetchImpl: options.fetchImpl
       }).pipe(
@@ -614,7 +740,7 @@ export class ChatSession {
             roundDone = {
               text: event.text,
               reasoning: event.reasoning,
-              toolCalls: forceNoTools ? [] : (event.toolCalls ?? []),
+              toolCalls: synthesisMode === "hard-none" ? [] : (event.toolCalls ?? []),
               usage: event.usage,
               metrics: event.metrics
             }
@@ -638,10 +764,16 @@ export class ChatSession {
           totalOutput += done.usage.outputTokens
         }
         if (done.metrics) {
-          latestMetrics = done.metrics
+          if (done.metrics.harness) {
+            aggregatedHarness = mergeHarnessMetrics(aggregatedHarness, done.metrics.harness)
+          }
+          latestMetrics =
+            aggregatedHarness !== undefined
+              ? { ...done.metrics, harness: aggregatedHarness }
+              : done.metrics
         }
 
-        if (done.toolCalls.length === 0 || forceNoTools) {
+        if (done.toolCalls.length === 0 || synthesisMode === "hard-none") {
           const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
           const assistantEntry: ChatMessage = { role: "assistant", content: finalText }
           newHistoryEntries.push(assistantEntry)
@@ -672,11 +804,29 @@ export class ChatSession {
             text: finalText,
             reasoning: done.reasoning,
             rounds: round + 1,
-            forcedSynthesis: forceNoTools,
+            forcedSynthesis: synthesisMode !== "normal",
             usage: finalDone.usage,
-            metrics: finalDone.metrics
+            metrics: finalDone.metrics,
+            harness: finalDone.metrics?.harness
           })
           return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
+        }
+
+        // Guard: if the model still returned tool calls after the native budget notice (or at max rounds),
+        // do NOT execute more tools — run one final fallback round with `toolChoice: "none"`.
+        if (limitNoticeSent || round >= MAX_TOOL_ROUNDS) {
+          const fallbackReminder =
+            "Tool calls are disabled for this final response. Write your concise final answer now using only the evidence gathered above."
+          const lastMsg = turnMessages[turnMessages.length - 1]
+          if (lastMsg && lastMsg.role === "user") {
+            turnMessages[turnMessages.length - 1] = {
+              role: "user",
+              content: `${lastMsg.content}\n${fallbackReminder}`
+            }
+          } else {
+            turnMessages.push({ role: "user", content: fallbackReminder })
+          }
+          return Stream.suspend(() => runRound(round + 1, "hard-none"))
         }
 
         const assistantWithCalls: ChatMessage = {
@@ -702,7 +852,8 @@ export class ChatSession {
           return tool ? tool.isConcurrencySafe() : false
         })
 
-        let nextForceNoTools = round + 1 >= this.maxToolRounds
+        let nextSynthesisMode: "normal" | "notice" =
+          round + 1 >= this.maxToolRounds ? "notice" : "normal"
         const transcript = this.transcript
 
         const toolExecutionStream: Stream.Stream<ChatTurnEvent, ChatProviderError> =
@@ -877,9 +1028,18 @@ export class ChatSession {
 
                 const allDeduped = results.length > 0 && results.every((r) => r.deduped)
                 if (allDeduped) {
-                  nextForceNoTools = true
+                  nextSynthesisMode = "notice"
                 }
                 for (const r of results) {
+                  let resultContent = r.content
+                  if (r.ok) {
+                    consecutiveToolErrors = 0
+                  } else {
+                    consecutiveToolErrors += 1
+                    if (consecutiveToolErrors >= 2) {
+                      resultContent += TWO_CONSECUTIVE_TOOL_ERRORS_NOTE
+                    }
+                  }
                   transcript?.recordToolCall({
                     turn: turnNumber,
                     round: round + 1,
@@ -894,14 +1054,15 @@ export class ChatSession {
                   })
                   const toolMsg: ChatMessage = {
                     role: "tool",
-                    content: r.content,
+                    content: resultContent,
                     toolCallId: r.call.id,
                     toolName: r.call.name
                   }
                   turnMessages.push(toolMsg)
                   newHistoryEntries.push(toolMsg)
                 }
-                if (nextForceNoTools) {
+                if (nextSynthesisMode === "notice") {
+                  limitNoticeSent = true
                   turnMessages.push({
                     role: "user",
                     content:
@@ -915,14 +1076,14 @@ export class ChatSession {
 
         return Stream.concat(
           toolExecutionStream,
-          Stream.suspend(() => runRound(round + 1, nextForceNoTools))
+          Stream.suspend(() => runRound(round + 1, nextSynthesisMode))
         )
       })
 
       return Stream.concat(modelStream, afterModel)
     }
 
-    return runRound(0, false).pipe(
+    return runRound(0, "normal").pipe(
       Stream.tapError((error) =>
         Effect.sync(() => {
           this.transcript?.recordError(turnNumber, error.message)
