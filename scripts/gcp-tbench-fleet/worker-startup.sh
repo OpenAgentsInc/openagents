@@ -33,7 +33,7 @@ elif [ -b /dev/disk/by-id/google-local-nvme-ssd-0 ] && ! mountpoint -q /mnt/tben
   mount --bind /mnt/tbench-store/containerd /var/lib/containerd
 fi
 
-# 2. Install Docker + Node 22 + pnpm if missing
+# 2. Install Docker + Node 24 + pnpm 12 if missing (matches package.json engines/packageManager)
 if ! command -v docker >/dev/null 2>&1; then
   apt-get update -qq
   apt-get install -y -qq ca-certificates curl git jq docker.io
@@ -54,12 +54,13 @@ if [ -n "$AR_PREFIX" ]; then
   gcloud auth configure-docker "$(echo "$AR_PREFIX" | cut -d/ -f1)" --quiet || true
 fi
 
-if ! command -v node >/dev/null 2>&1; then
-  curl -fsSL https://deb.nodesource.com/setup_22.x | bash -
+NODE_MAJOR="$(node -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)"
+if [ "$NODE_MAJOR" -lt 24 ]; then
+  curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
   apt-get install -y -qq nodejs
 fi
-if ! command -v pnpm >/dev/null 2>&1; then
-  npm install -g pnpm@10
+if ! command -v pnpm >/dev/null 2>&1 || [ "$(pnpm --version | cut -d. -f1)" -lt 12 ]; then
+  npm install -g pnpm@12.14.0
 fi
 
 # 3. Sync OpenAgents repo + pinned Terminal-Bench v4.1.0 catalog into world-readable /opt paths
@@ -76,6 +77,9 @@ fi
 git -C /opt/openagents-tbench/terminal-bench fetch --depth 1 origin tag v4.1.0
 git -C /opt/openagents-tbench/terminal-bench checkout -f 4070d6cef56a7d20cb5dc98d5e10ada88a6b9440
 chmod -R a+rX /opt/openagents /opt/openagents-tbench
+
+# 4. Self-test runner import & TypeScript stripping before signaling readiness
+(cd /opt/openagents && TBENCH_DIR=/opt/openagents-tbench/terminal-bench node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs --tasks payments-pipeline-fix --mode plan --json >/dev/null)
 
 touch /var/run/oa-tbench-worker.ready
 echo "[oa-tbench-worker] Ready!"

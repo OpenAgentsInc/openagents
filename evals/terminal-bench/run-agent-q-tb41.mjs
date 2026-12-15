@@ -69,7 +69,8 @@ const parseArgs = (argv) => {
     hypothesis: "Parallel Agent Q Terminal-Bench 4.1 sweep",
     targetLayer: "L1-L5",
     failureClass: "GENERAL",
-    workerShardMode: false
+    workerShardMode: false,
+    workerId: ""
   }
   for (let i = 0; i < argv.length; i += 1) {
     const a = argv[i]
@@ -105,6 +106,7 @@ const parseArgs = (argv) => {
     else if (a === "--target-layer") opts.targetLayer = next()
     else if (a === "--failure-class") opts.failureClass = next()
     else if (a === "--worker-shard") opts.workerShardMode = true
+    else if (a === "--worker-id") opts.workerId = next()
     else if (a === "--help" || a === "-h") {
       console.log(
         [
@@ -173,8 +175,9 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
     const authStep = arHost
       ? `gcloud auth configure-docker ${arHost} --quiet >/dev/null 2>&1 || true; `
       : ""
+    const sq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
     const envPrefix = [
-      arPrefix ? `OA_TBENCH_AR_PREFIX=${JSON.stringify(arPrefix)}` : "",
+      arPrefix ? `OA_TBENCH_AR_PREFIX=${sq(arPrefix)}` : "",
       "TBENCH_DIR=/opt/openagents-tbench/terminal-bench"
     ]
       .filter(Boolean)
@@ -183,6 +186,7 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
       `${authStep}cd ${remoteDir} &&`,
       `${envPrefix} node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs`,
       "--worker-shard",
+      `--worker-id ${worker.id}`,
       `--tasks ${shardTasks.join(",")}`,
       `--mode ${opts.mode}`,
       `--k ${opts.k}`,
@@ -236,19 +240,23 @@ const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
           .trim()
           .split(/\r?\n/)
           .reverse()
-          .find((l) => l.trim().startsWith("{"))
+          .find((l) => l.trim().startsWith('{"ok":'))
         const parsed = lastJsonLine ? JSON.parse(lastJsonLine) : null
         resolve({
           ok: code === 0 && parsed !== null,
+          exitCode: code ?? -1,
           workerId: worker.id,
           records: parsed?.records ?? [],
+          stdout: stdout.slice(-1500),
           stderr: stderr.slice(-1500)
         })
       } catch (err) {
         resolve({
           ok: false,
+          exitCode: code ?? -1,
           workerId: worker.id,
           records: [],
+          stdout: stdout.slice(-1000),
           stderr: `${err instanceof Error ? err.message : String(err)}\n${stderr.slice(-1000)}`
         })
       }
@@ -474,7 +482,7 @@ async function main() {
   } else {
     workers = [
       {
-        id: "local-host",
+        id: opts.workerId || "local-host",
         host: "127.0.0.1",
         transport: "local",
         vcpus: Math.max(2, os.cpus().length),
@@ -535,30 +543,52 @@ async function main() {
     return
   }
 
-  // Ensure catalog & check commit pin
-  let catalog = discoverTBenchCatalog({ splitsFilePath: splitsPath })
-  if (catalog.length === 0) {
-    const synced = await ensureTBenchCatalogSynced({
-      catalogOptions: { splitsFilePath: splitsPath }
+  const hasRemoteWorkers = workers.some(
+    (w) => w.transport === "ssh" || w.transport === "gcloud-ssh"
+  )
+
+  let selectedTasks = []
+  const taskBySlug = new Map()
+  if (hasRemoteWorkers && !opts.workerShardMode) {
+    // Coordinator dispatching to remote workers plans directly from the sealed splits manifest;
+    // each remote worker shard verifies its own pinned v4.1.0 checkout & local catalog.
+    selectedTasks = targetSlugs.map((slug) => {
+      const meta = manifest.tasks[slug]
+      return {
+        slug,
+        suite: meta ? "tb4" : splitSuite,
+        category: meta?.category ?? "TB2",
+        cpus: meta?.cpus ?? 2,
+        gpus: meta?.gpus ?? 0,
+        ch247Split: meta?.split
+      }
     })
-    catalog = synced.tasks
-  }
-  const pin = verifyUpstreamPin(manifest, opts.skipCommitCheck)
-  if (!pin.ok) {
-    console.error(
-      `Error: ~/.openagents/tbench/terminal-bench is at ${pin.actualCommit}, expected pinned v4.1.0 commit ${pin.expectedCommit}. Checkout pinned commit or pass --skip-commit-check.`
-    )
-    process.exit(2)
-  }
+  } else {
+    // Ensure local catalog & check commit pin on executing worker/host
+    let catalog = discoverTBenchCatalog({ splitsFilePath: splitsPath })
+    if (catalog.length === 0) {
+      const synced = await ensureTBenchCatalogSynced({
+        catalogOptions: { splitsFilePath: splitsPath }
+      })
+      catalog = synced.tasks
+    }
+    const pin = verifyUpstreamPin(manifest, opts.skipCommitCheck)
+    if (!pin.ok) {
+      console.error(
+        `Error: ${process.env["TBENCH_DIR"] || "~/.openagents/tbench/terminal-bench"} is at ${pin.actualCommit}, expected pinned v4.1.0 commit ${pin.expectedCommit}. Checkout pinned commit or pass --skip-commit-check.`
+      )
+      process.exit(2)
+    }
 
-  const taskBySlug = new Map(catalog.map((t) => [t.slug, t]))
-  const selectedTasks = targetSlugs
-    .map((slug) => taskBySlug.get(slug))
-    .filter((t) => Boolean(t))
+    for (const t of catalog) taskBySlug.set(t.slug, t)
+    selectedTasks = targetSlugs
+      .map((slug) => taskBySlug.get(slug))
+      .filter((t) => Boolean(t))
 
-  if (selectedTasks.length === 0) {
-    console.error(`Error: none of the requested ${targetSlugs.length} task(s) were found in local catalog.`)
-    process.exit(2)
+    if (selectedTasks.length === 0) {
+      console.error(`Error: none of the requested ${targetSlugs.length} task(s) were found in local catalog.`)
+      process.exit(2)
+    }
   }
 
   const blindMode = shouldForceBlindMode(selectedTasks, opts.blind || splitMustBeBlind)
@@ -586,9 +616,6 @@ async function main() {
       : null
 
   try {
-    const hasRemoteWorkers = workers.some(
-      (w) => w.transport === "ssh" || w.transport === "gcloud-ssh"
-    )
     if (hasRemoteWorkers && !opts.workerShardMode) {
       // Fan out shards across all remote GCE/SSH workers simultaneously!
       const endpointsCsv = inferenceReplicas.map((r) => r.baseUrl).join(",")
@@ -604,7 +631,44 @@ async function main() {
           .map((w) => runRemoteWorkerShard(w, byWorker.get(w.id), opts, endpointsCsv))
       )
       for (const wr of workerResults) {
+        const returnedKeys = new Set(
+          wr.records.map((r) => `${r.taskSlug}::r${r.replicate}::${r.arm}`)
+        )
         allRecords.push(...wr.records)
+        const expectedForWorker = plan.assignments.filter((a) => a.workerId === wr.workerId)
+        const missing = expectedForWorker.filter(
+          (a) => !returnedKeys.has(`${a.taskSlug}::r${a.replicate}::${a.arm}`)
+        )
+        if (!wr.ok || missing.length > 0) {
+          const detail = [wr.stderr, wr.stdout].filter(Boolean).join("\n").trim()
+          console.error(
+            `[tbench-batch] Remote worker ${wr.workerId} failed (exit=${wr.exitCode}, missing=${missing.length}/${expectedForWorker.length}):\n${detail || "(no output)"}`
+          )
+          for (const a of missing) {
+            const meta = manifest.tasks[a.taskSlug]
+            allRecords.push({
+              trialId: a.trialId,
+              taskSlug: a.taskSlug,
+              category: meta?.category ?? "TB2",
+              replicate: a.replicate,
+              arm: a.arm,
+              status: "infra_fault",
+              reward: 0,
+              passed: false,
+              turns: 0,
+              promptTokens: 0,
+              decodeTokens: 0,
+              tAgentSec: 0,
+              tSetupSec: 0,
+              verifierDurationSec: 0,
+              costUsd: 0,
+              snapshotBInvalidations: 0,
+              workerId: wr.workerId,
+              inferenceReplicaId: a.inferenceReplicaId,
+              error: `Remote worker shard ${wr.workerId} failed (exit=${wr.exitCode}): ${detail.slice(-400) || "no output"}`
+            })
+          }
+        }
       }
     } else {
       const runtime = await ensureTBenchContainerRuntime()
