@@ -90,16 +90,28 @@ export function installBetterSqliteNodeCompat(opts?: NodeSqliteCompatOptions): v
     _load: (request: string, parent: unknown, isMain: boolean) => unknown
   }
   const origLoad = modAny._load
+  let nativeCtor: unknown = null
+  let checkedNative = false
+
   modAny._load = function patchedLoad(request: string, parent: unknown, isMain: boolean): unknown {
     if (request === "better-sqlite3") {
-      if (!forceInMemoryGlobal) {
+      if (forceInMemoryGlobal) {
+        return BetterSqlite3OnNodeSqlite
+      }
+      if (!checkedNative) {
+        checkedNative = true
         try {
-          return origLoad.call(this, request, parent, isMain)
+          const Ctor = origLoad.call(this, request, parent, isMain) as new (
+            f: string
+          ) => { close: () => void }
+          const probe = new Ctor(":memory:")
+          probe.close()
+          nativeCtor = Ctor
         } catch {
-          return BetterSqlite3OnNodeSqlite
+          nativeCtor = null
         }
       }
-      return BetterSqlite3OnNodeSqlite
+      return nativeCtor ?? BetterSqlite3OnNodeSqlite
     }
     return origLoad.call(this, request, parent, isMain)
   }
