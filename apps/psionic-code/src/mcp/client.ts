@@ -309,7 +309,13 @@ class StdioMcpConnection implements McpTransportConnection {
     this.closed = true
     this.failAll(new Error("MCP connection closed"))
     try {
+      this.child.stdin.end()
+    } catch {
+      // Ignore
+    }
+    try {
       this.child.kill("SIGTERM")
+      this.child.unref()
     } catch {
       // Already exited
     }

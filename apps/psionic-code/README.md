@@ -1,6 +1,6 @@
 # Psionic Code (`apps/psionic-code`)
 
-Clean-room **Effect v4** + **`@opentui/core`** terminal coding agent with **both OpenAgents Cloud mode and Local Psionic Metal mode**.
+Clean-room **Effect v4** + **`@opentui/core`** terminal coding agent with **both OpenAgents Cloud mode and Local Psionic Metal mode**, full Claude Code fullscreen geometry, real streaming Markdown, native parallel subagents, MCP support, skills, git checkpoints, and permission modes.
 
 ## Quick Start (Cloud + Local)
 
@@ -16,6 +16,8 @@ psi logout
 psi
 psi --cloud          # OpenAgents Cloud Gateway / BYOK providers only
 psi --local          # Local Psionic Metal / loopback chat servers only
+psi --theme light    # Theme presets: dark | light | none (respects PSIONIC_THEME / NO_COLOR)
+psi resume [id]      # Resume latest (or specific) saved session for this folder
 
 # Headless streaming chat
 psi -p "Explain Effect Fiber interruption in 3 bullets"
@@ -23,13 +25,48 @@ psi --cloud -m google/gemini-4-neon -p "Hello"
 psi --local -p "Hello" --json
 ```
 
-### In-Chat Slash Commands
+## Keyboard Shortcuts & Composer
+
+- `Enter` — Submit prompt (or accept/run `/` command and `@file` autocomplete)
+- `Shift+Enter` — Insert newline in the multiline scrollable composer (`1..8` rows)
+- `/` & `@` — Interactive slash command palette and fuzzy workspace `@file` mention popup (`↑`/`↓`/`Tab`/`Enter`/`Esc`); `@relative/path` mentions automatically attach bounded file excerpts
+- `↑` / `↓` — Persistent cross-session prompt history (`~/.openagents/psionic-code/history.json`); pressing `↓` at the bottom line enters the under-input subagent panel (`Enter` opens live subagent chat, `Esc` returns to main)
+- `Shift+Tab` — Cycle permission mode (`auto` → `plan` read-only → `ask` interactive `[y] Yes · [a] Always · [n] No` approval bar)
+- `Ctrl+O` — Toggle thinking trace visibility live
+- `Ctrl+L` — Clear screen
+- `Esc` — Cancel active stream or dismiss popup; `Ctrl+C` ×2 exits cleanly
+
+## In-Chat Slash Commands
+
+### Models, Auth & Modes
 
 - `/login` — Open browser OAuth (or `/login email <addr>`, `/login code <addr> <6-digits>`, `/login key <token>`)
 - `/logout` & `/whoami` — Manage OpenAgents Cloud session and view USD credits
 - `/mode [auto|cloud|local]` — Switch between unified, Cloud-only, and Local-only mode live
-- `/model [id|#]` — View grouped **Cloud** and **Local** models and switch (selecting `local/psionic-qwen4-35b-a3b` or `local/psionic-inkling-2-mini` auto-boots the local Psionic Metal server!)
-- `/status`, `/usage`, `/clear`, `/help`, `/exit`
+- `/model [id|#]` — View grouped **Cloud** and **Local** models and switch (local Psionic Metal models auto-boot)
+- `/harness [profile]` — Switch PQ4A decoder harness profile
+- `/perm [auto|plan|ask]` — Switch permission mode (`auto`, read-only `plan`, or interactive `ask`)
+- `/theme [dark|light|none]` — Switch terminal color theme live
+
+### Sessions, History & Inspection
+
+- `/sessions`, `/resume [id|#]`, `/fork` — Browse, visually replay, or branch saved JSONL sessions
+- `/compact [focus]` — Summarize and compress conversation context to reclaim token budget
+- `/find <text>` — Search matching lines in the current session transcript
+- `/diff [--staged]` — Display colored unified git working-tree diff (plus automatic inline diffs under `edit`/`write` calls)
+- `/export [path]` — Export current conversation to Markdown
+- `/checkpoint [label]`, `/checkpoints`, `/undo [id]` — Save, list, and restore git workspace checkpoints
+
+### Tools, Subagents, MCP & Skills
+
+- `/tools` — List active workspace tools (`read`, `list`, `glob`, `grep`, `env_info`, `write`, `edit`, `bash`, `agent`, `skill`, `todoread`, `todowrite`, `webfetch`, plus connected MCP tools)
+- `/agents` — List built-in parallel subagent profiles (`explore`, `plan`, `general`)
+- `/todos` — Inspect the current session todo checklist
+- `/mcp [status|connect|disconnect|refresh]` — Discover and connect `stdio` and Streamable `http` MCP servers across `.mcp.json`, `~/.openagents/psionic-code/mcp.json`, Claude, Cursor, Codex, and Gemini configs
+- `/skills` & `/<skill-name> [args]` — Discover and invoke workspace/global `SKILL.md` skills and custom `.agents/commands/*.md` slash commands
+- `/status`, `/usage`, `/log`, `/clear`, `/help`, `/exit`
+
+Workspace instructions (`AGENTS.md`, `CLAUDE.md`, `.openagents/instructions.md`) are discovered automatically and injected after the static prompt-cache boundary.
 
 ## Documentation & Build Plan
 
@@ -47,4 +84,5 @@ Start in [`docs/README.md`](docs/README.md):
 pnpm --dir apps/psionic-code check
 pnpm --dir apps/psionic-code test
 pnpm effect:diagnostics:psionic-code
+pnpm exec effect-tsgo --tsrs-lint=7.1.0-rc.2 vp lint apps/psionic-code/src
 ```

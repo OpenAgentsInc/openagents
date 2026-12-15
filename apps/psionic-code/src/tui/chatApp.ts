@@ -165,6 +165,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let showThinking = true
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
   let autocompleteIndex = 0
+  let pendingHistoryText: string | undefined
   let pendingApproval:
     | {
         readonly request: ToolApprovalRequest
@@ -510,7 +511,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   // --- Chrome & Spinner Helpers ---
   const renderSpinnerFrame = (): void => {
-    if (closing || spinnerStartedAt === undefined) return
+    if (closing || pendingApproval || spinnerStartedAt === undefined) return
     const frames = PSIONIC_GLYPHS.spinnerFrames
     const frame = frames[spinnerFrameIndex % frames.length] ?? "✻"
     const glyphColor = spinnerFrameIndex % 2 === 0 ? theme.text.accent : theme.text.accentShimmer
@@ -521,6 +522,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const startSpinner = (verb: string, showInterrupt = true): void => {
+    if (pendingApproval) return
     spinnerVerb = verb
     spinnerShowInterrupt = showInterrupt
     if (spinnerStartedAt === undefined) {
@@ -537,6 +539,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const updateSpinnerVerb = (verb: string): void => {
+    if (pendingApproval) return
     spinnerVerb = verb
     if (spinnerStartedAt === undefined) {
       startSpinner(verb, true)
@@ -1991,6 +1994,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   input.onContentChange = () => {
+    if (pendingHistoryText !== undefined && input.plainText === pendingHistoryText) {
+      pendingHistoryText = undefined
+      closeAutocomplete()
+      renderer.requestRender()
+      return
+    }
+    pendingHistoryText = undefined
+    promptHistory.resetCursor()
     refreshAutocomplete()
     renderer.requestRender()
   }
@@ -2001,12 +2012,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const selected = autocompleteItems[autocompleteIndex]
       if (selected) {
         const nextText = applyAutocompleteItem(input.plainText, selected)
+        const alreadyExact = nextText.trim() === input.plainText.trim()
         closeAutocomplete()
-        if (selected.submitImmediately) {
-          promptHistory.push(nextText)
+        if (selected.submitImmediately || alreadyExact) {
+          const toRun = alreadyExact ? input.plainText : nextText
+          promptHistory.push(toRun)
           input.clear()
           renderer.requestRender()
-          void runPrompt(nextText)
+          void runPrompt(toRun)
         } else {
           input.setText(nextText)
           input.gotoBufferEnd()
@@ -2235,8 +2248,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       const previous = promptHistory.previous(input.plainText)
       if (previous !== undefined) {
         key.preventDefault()
+        pendingHistoryText = previous
         input.setText(previous)
         input.gotoBufferEnd()
+        closeAutocomplete()
         renderer.requestRender()
         return
       }
@@ -2251,8 +2266,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         const nextEntry = promptHistory.next()
         if (nextEntry !== undefined) {
           key.preventDefault()
+          pendingHistoryText = nextEntry
           input.setText(nextEntry)
           input.gotoBufferEnd()
+          closeAutocomplete()
           renderer.requestRender()
           return
         }
