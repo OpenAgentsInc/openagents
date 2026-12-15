@@ -912,4 +912,44 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(seenToolNames[1]).toContain("rsi_record_experiment")
     expect(seenToolNames[1]).toContain("rsi_loop_state")
   })
+
+  it("flushes trailing prose before streaming ToolCallDraft events so text never stalls behind tool JSON", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:18095/v1",
+      model: "local/pq4a"
+    }
+    const sseLines = [
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "One surveying " } }] })}`,
+      `data: ${JSON.stringify({ choices: [{ delta: { content: "the workspace packages." } }] })}`,
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, id: "call_0", function: { name: "agent", arguments: '{"prompt":"map' } }] } }] })}`,
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: ' layout"}' } }] } }] })}`,
+      `data: ${JSON.stringify({ choices: [{ delta: { tool_calls: [{ index: 1, id: "call_1", function: { name: "agent", arguments: '{"prompt":"hooks"}' } }] } }] })}`,
+      `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }], usage: { prompt_tokens: 50, completion_tokens: 40 } })}`,
+      "data: [DONE]"
+    ]
+    const mockFetch: typeof fetch = async () => createMockSseResponse(sseLines)
+
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(streamChatTurn(endpoint, [{ role: "user", content: "delegate" }], { fetchImpl: mockFetch }))
+      )
+    ) as Array<ChatTurnEvent>
+
+    const firstDraftIdx = events.findIndex((e) => e._tag === "ToolCallDraft")
+    expect(firstDraftIdx).toBeGreaterThan(0)
+    // Every single prose character ("packages.") must have been emitted BEFORE the first ToolCallDraft!
+    const proseBeforeDraft = events
+      .slice(0, firstDraftIdx)
+      .filter((e): e is Extract<ChatTurnEvent, { readonly _tag: "Delta" }> => e._tag === "Delta")
+      .map((e) => e.text)
+      .join("")
+    expect(proseBeforeDraft).toBe("One surveying the workspace packages.")
+
+    const drafts = events.filter(
+      (e): e is Extract<ChatTurnEvent, { readonly _tag: "ToolCallDraft" }> => e._tag === "ToolCallDraft"
+    )
+    expect(drafts.map((d) => `${d.index}:${d.name}`)).toEqual(["0:agent", "1:agent"])
+  })
 })

@@ -2015,6 +2015,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       let enteredResponse = false
       let lastRenderAt = 0
       let lastMetricsAt = 0
+      let streamFlushTimer: ReturnType<typeof setTimeout> | undefined
+      let reasoningDirty = false
+      let replyDirty = false
+      const draftToolCalls = new Map<number, string>()
+      const STREAM_FLUSH_INTERVAL_MS = 32
+
+      const clearStreamFlushTimer = (): void => {
+        if (streamFlushTimer !== undefined) {
+          clearTimeout(streamFlushTimer)
+          streamFlushTimer = undefined
+        }
+      }
 
       const updateLiveMetrics = (now: number): void => {
         if (firstTokenAt === undefined) return
@@ -2027,6 +2039,43 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         metricsText.content = `~${tps.toFixed(1)} tok/s`
       }
 
+      const flushStreamBuffers = (): void => {
+        clearStreamFlushTimer()
+        if (closing) return
+        const now = Date.now()
+        let didUpdate = false
+        if (reasoningDirty && showThinking && thinkingBlock) {
+          thinkingBlock.setContent(accumulatedReasoning)
+          reasoningDirty = false
+          didUpdate = true
+        }
+        if (replyDirty && liveMarkdown) {
+          liveMarkdown.content = accumulated
+          replyDirty = false
+          didUpdate = true
+        }
+        if (didUpdate) {
+          lastRenderAt = now
+          updateLiveMetrics(now)
+          renderer.requestRender()
+        }
+      }
+
+      const scheduleStreamFlush = (immediate: boolean = false): void => {
+        const now = Date.now()
+        const elapsed = now - lastRenderAt
+        if (immediate || elapsed >= STREAM_FLUSH_INTERVAL_MS) {
+          flushStreamBuffers()
+          return
+        }
+        if (streamFlushTimer === undefined) {
+          streamFlushTimer = setTimeout(() => {
+            streamFlushTimer = undefined
+            flushStreamBuffers()
+          }, STREAM_FLUSH_INTERVAL_MS - elapsed)
+        }
+      }
+
       const finalizeThinkingHeader = (): void => {
         if (!thinkingBlock || reasoningFinalized) return
         reasoningFinalized = true
@@ -2035,6 +2084,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
 
       const resetRoundBlocksForNextStep = (): void => {
+        flushStreamBuffers()
         finalizeThinkingHeader()
         if (liveMarkdown) {
           if (accumulated.length > 0) {
@@ -2042,11 +2092,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           }
           liveMarkdown.streaming = false
         }
+        draftToolCalls.clear()
         thinkingBlock = undefined
         replyBox = undefined
         liveMarkdown = undefined
         accumulated = ""
         accumulatedReasoning = ""
+        reasoningDirty = false
+        replyDirty = false
         reasoningStartedAt = undefined
         reasoningFinalized = false
         enteredResponse = false
@@ -2089,32 +2142,54 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       }
                       accumulatedReasoning += text
                       totalStreamedChars += text.length
-                      if (firstChunk || now - lastRenderAt >= 45) {
-                        lastRenderAt = now
-                        if (showThinking && thinkingBlock) {
-                          thinkingBlock.setContent(accumulatedReasoning)
-                        }
-                        updateLiveMetrics(now)
-                        renderer.requestRender()
-                      }
+                      reasoningDirty = true
+                      scheduleStreamFlush(firstChunk)
                     },
                     Delta: ({ text }) => {
                       const now = Date.now()
                       if (firstTokenAt === undefined) firstTokenAt = now
-                      if (!enteredResponse) {
+                      const firstReplyChunk = !enteredResponse
+                      if (firstReplyChunk) {
                         enteredResponse = true
+                        flushStreamBuffers()
                         finalizeThinkingHeader()
                         updateSpinnerVerb("Streaming…")
                       }
-                      const md = ensureReplyBlock()
+                      ensureReplyBlock()
                       accumulated += text
                       totalStreamedChars += text.length
-                      if (now - lastRenderAt >= 45) {
-                        lastRenderAt = now
-                        md.content = accumulated
-                        updateLiveMetrics(now)
-                        renderer.requestRender()
+                      replyDirty = true
+                      scheduleStreamFlush(firstReplyChunk)
+                    },
+                    ToolCallDraft: ({ index, name, deltaChars }) => {
+                      const now = Date.now()
+                      if (firstTokenAt === undefined) firstTokenAt = now
+                      // Flush any remaining prose tokens immediately so the last words
+                      // never sit invisible while multi-tool JSON arguments stream in.
+                      flushStreamBuffers()
+                      finalizeThinkingHeader()
+                      if (liveMarkdown && liveMarkdown.streaming) {
+                        liveMarkdown.streaming = false
                       }
+                      const isNewCall = !draftToolCalls.has(index)
+                      draftToolCalls.set(index, name)
+                      totalStreamedChars += deltaChars
+                      if (isNewCall) {
+                        const count = draftToolCalls.size
+                        const allSameName =
+                          count > 1 && new Set(draftToolCalls.values()).size === 1
+                        const verb =
+                          count === 1
+                            ? name === "agent"
+                              ? "Preparing subagent delegation…"
+                              : `Preparing ${name}…`
+                            : allSameName && name === "agent"
+                              ? `Preparing ${count} subagent delegations…`
+                              : `Preparing ${count} tool calls…`
+                        updateSpinnerVerb(verb)
+                      }
+                      updateLiveMetrics(now)
+                      renderer.requestRender()
                     },
                     ToolCallStart: ({ id, name, summary, rawArgs }) => {
                       resetRoundBlocksForNextStep()
@@ -2177,6 +2252,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
                       renderer.requestRender()
                     },
                     Done: ({ text, reasoning, metrics }) => {
+                      clearStreamFlushTimer()
+                      draftToolCalls.clear()
                       if (
                         showThinking &&
                         reasoning.length > 0 &&
@@ -2205,6 +2282,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             )
         )
       } catch (error) {
+        clearStreamFlushTimer()
+        draftToolCalls.clear()
         if (signal.aborted) {
           wasInterrupted = true
           if (thinkingBlock && accumulatedReasoning.length > 0) {

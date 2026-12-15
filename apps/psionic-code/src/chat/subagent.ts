@@ -534,6 +534,14 @@ function streamIntoSubagentRecord(
                 activeReply.text += text
                 notify(false)
               },
+              ToolCallDraft: ({ name }) => {
+                finalizeThinking()
+                if (activeReply) {
+                  activeReply.streaming = false
+                }
+                emitProgress(`${toolPrefix()}preparing ${name}…`)
+                notify(false)
+              },
               ToolCallStart: ({ id, name, summary }) => {
                 finalizeThinking()
                 finalizeReply()

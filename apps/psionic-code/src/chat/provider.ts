@@ -190,6 +190,12 @@ export type ChatTurnMetrics = typeof ChatTurnMetrics.Type
 export const ChatTurnEvent = Schema.TaggedUnion({
   Delta: { text: Schema.String },
   ReasoningDelta: { text: Schema.String },
+  ToolCallDraft: {
+    index: Schema.Number,
+    name: Schema.String,
+    argChars: Schema.Number,
+    deltaChars: Schema.Number
+  },
   ToolCallStart: {
     id: Schema.String,
     name: Schema.String,
@@ -1732,6 +1738,8 @@ async function* iterateSseEvents(
   const decoder = new TextDecoder()
   const thinkSplitter = createThinkTagSplitter()
   const toolCallAccumulators = new Map<number, MutableToolCallAccumulator>()
+  const lastToolDraftEmitAt = new Map<number, number>()
+  const pendingToolDraftDeltaChars = new Map<number, number>()
   const startedAt = performance.now()
   let firstTokenAt: number | undefined
   let buffer = ""
@@ -1771,17 +1779,51 @@ async function* iterateSseEvents(
         if (chunk.serverAvgAccept !== undefined) serverAvgAccept = chunk.serverAvgAccept
         if (chunk.harness !== undefined) latestHarness = chunk.harness
         if (chunk.toolCallDeltas) {
+          // Immediately flush any trailing text held by the `<think>` suffix guard before
+          // tool-call JSON begins streaming, so the last few words never stall behind tool args.
+          for (const part of thinkSplitter.flush()) {
+            markFirstToken()
+            if (part.kind === "reasoning") {
+              fullReasoning += part.text
+              yield ChatTurnEvent.cases.ReasoningDelta.make({ text: part.text })
+            } else {
+              fullText += part.text
+              yield ChatTurnEvent.cases.Delta.make({ text: part.text })
+            }
+          }
+          const nowMs = performance.now()
           for (const tc of chunk.toolCallDeltas) {
             markFirstToken()
-            const existing = toolCallAccumulators.get(tc.index) ?? {
+            const prev = toolCallAccumulators.get(tc.index)
+            const existing = prev ?? {
               id: tc.id ?? `call_${tc.index}`,
               name: tc.name ?? "",
               arguments: ""
             }
+            const nameJustArrived = prev === undefined || (existing.name.length === 0 && Boolean(tc.name))
             if (tc.id) existing.id = tc.id
             if (tc.name) existing.name = tc.name
+            const argDeltaLen = tc.argumentsDelta ? tc.argumentsDelta.length : 0
             if (tc.argumentsDelta) existing.arguments += tc.argumentsDelta
             toolCallAccumulators.set(tc.index, existing)
+
+            const accumulatedDelta = (pendingToolDraftDeltaChars.get(tc.index) ?? 0) + argDeltaLen
+            const lastEmit = lastToolDraftEmitAt.get(tc.index) ?? 0
+            if (
+              existing.name.length > 0 &&
+              (nameJustArrived || (accumulatedDelta > 0 && nowMs - lastEmit >= 75))
+            ) {
+              lastToolDraftEmitAt.set(tc.index, nowMs)
+              pendingToolDraftDeltaChars.set(tc.index, 0)
+              yield ChatTurnEvent.cases.ToolCallDraft.make({
+                index: tc.index,
+                name: existing.name,
+                argChars: existing.arguments.length,
+                deltaChars: accumulatedDelta
+              })
+            } else {
+              pendingToolDraftDeltaChars.set(tc.index, accumulatedDelta)
+            }
           }
         }
         if (chunk.reasoningDelta && chunk.reasoningDelta.length > 0) {
