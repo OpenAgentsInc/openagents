@@ -36,13 +36,17 @@ if [ "${1:-}" = "--remote-gcp" ]; then
   gcloud compute ssh "$BUILDER_NAME" --project="$PROJECT" --zone="$ZONE" --quiet --command="
     sudo DEBIAN_FRONTEND=noninteractive apt-get update -qq &&
     sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq docker.io git ca-certificates &&
-    sudo systemctl stop docker &&
+    sudo systemctl stop docker containerd &&
     sudo mkfs.ext4 -F /dev/disk/by-id/google-tbench-docker &&
-    sudo mkdir -p /var/lib/docker &&
-    sudo mount -o noatime /dev/disk/by-id/google-tbench-docker /var/lib/docker &&
-    sudo systemctl start docker &&
+    sudo mkdir -p /mnt/tbench-store /var/lib/docker /var/lib/containerd &&
+    sudo mount -o noatime /dev/disk/by-id/google-tbench-docker /mnt/tbench-store &&
+    sudo mkdir -p /mnt/tbench-store/docker /mnt/tbench-store/containerd &&
+    sudo mount --bind /mnt/tbench-store/docker /var/lib/docker &&
+    sudo mount --bind /mnt/tbench-store/containerd /var/lib/containerd &&
+    sudo systemctl start containerd docker &&
     sudo MAX_DOCKER_BUILDS=8 PUSH_TO_AR=${PUSH_TO_AR} BAKE_ONLY_TASKS='${ONLY_TASKS}' GCP_PROJECT='${PROJECT}' GCP_ZONE='${ZONE}' OA_TBENCH_AR_PREFIX='${AR_PREFIX}' bash /tmp/bake-images.sh &&
-    sudo systemctl stop docker && sudo sync && sudo umount /var/lib/docker
+    sudo systemctl stop docker containerd && sudo sync &&
+    sudo umount /var/lib/docker /var/lib/containerd /mnt/tbench-store
   "
   gcloud compute instances delete "$BUILDER_NAME" --project="$PROJECT" --zone="$ZONE" --quiet
   trap - EXIT

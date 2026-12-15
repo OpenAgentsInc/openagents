@@ -146,7 +146,7 @@ const gitShortHead = (dir) => {
 
 const verifyUpstreamPin = (manifest, skipCheck) => {
   if (skipCheck) return { ok: true, actualCommit: "skipped" }
-  const repoDir = resolveManagedTBenchRepoDir()
+  const repoDir = process.env["TBENCH_DIR"]?.trim() || resolveManagedTBenchRepoDir()
   if (!fs.existsSync(path.join(repoDir, ".git"))) {
     return { ok: true, actualCommit: "unmanaged" }
   }
@@ -168,12 +168,20 @@ const verifyUpstreamPin = (manifest, skipCheck) => {
 const runRemoteWorkerShard = (worker, shardTasks, opts, endpointsCsv) =>
   new Promise((resolve) => {
     const remoteDir = worker.workdir || "/opt/openagents"
-    const arEnv = process.env["OA_TBENCH_AR_PREFIX"]
-      ? `OA_TBENCH_AR_PREFIX=${JSON.stringify(process.env["OA_TBENCH_AR_PREFIX"])} `
+    const arPrefix = process.env["OA_TBENCH_AR_PREFIX"] || ""
+    const arHost = arPrefix ? arPrefix.split("/")[0] : ""
+    const authStep = arHost
+      ? `gcloud auth configure-docker ${arHost} --quiet >/dev/null 2>&1 || true; `
       : ""
+    const envPrefix = [
+      arPrefix ? `OA_TBENCH_AR_PREFIX=${JSON.stringify(arPrefix)}` : "",
+      "TBENCH_DIR=/opt/openagents-tbench/terminal-bench"
+    ]
+      .filter(Boolean)
+      .join(" ")
     const cmdParts = [
-      `cd ${remoteDir} &&`,
-      `${arEnv}node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs`,
+      `${authStep}cd ${remoteDir} &&`,
+      `${envPrefix} node --experimental-strip-types evals/terminal-bench/run-agent-q-tb41.mjs`,
       "--worker-shard",
       `--tasks ${shardTasks.join(",")}`,
       `--mode ${opts.mode}`,

@@ -13,17 +13,23 @@ AR_PREFIX="$(curl -sf -H "$META_HDR" http://metadata.google.internal/computeMeta
 ROLE="$(curl -sf -H "$META_HDR" http://metadata.google.internal/computeMetadata/v1/instance/attributes/OA_TBENCH_ROLE || echo cpu-sandbox)"
 REPO_SHA="$(curl -sf -H "$META_HDR" http://metadata.google.internal/computeMetadata/v1/instance/attributes/OA_TBENCH_GIT_SHA || echo main)"
 
-# 1. Mount pre-baked Docker disk if attached, else format NVMe Local SSD for /var/lib/docker
-systemctl stop docker 2>/dev/null || true
-mkdir -p /var/lib/docker /opt/openagents
+# 1. Mount pre-baked Docker+containerd disk if attached (Docker 29+ stores image blobs in /var/lib/containerd)
+systemctl stop docker containerd 2>/dev/null || true
+mkdir -p /mnt/tbench-store /var/lib/docker /var/lib/containerd /opt/openagents /opt/openagents-tbench
 
 if [ -b /dev/disk/by-id/google-tbench-docker ]; then
-  echo "[oa-tbench-worker] Mounting pre-baked Hyperdisk /var/lib/docker..."
-  mount -o noatime /dev/disk/by-id/google-tbench-docker /var/lib/docker
-elif [ -b /dev/nvme0n1 ] && ! mountpoint -q /var/lib/docker; then
-  echo "[oa-tbench-worker] Formatting NVMe Local SSD for /var/lib/docker..."
+  echo "[oa-tbench-worker] Mounting pre-baked Hyperdisk for Docker + containerd..."
+  mount -o noatime /dev/disk/by-id/google-tbench-docker /mnt/tbench-store
+  mkdir -p /mnt/tbench-store/docker /mnt/tbench-store/containerd
+  mount --bind /mnt/tbench-store/docker /var/lib/docker
+  mount --bind /mnt/tbench-store/containerd /var/lib/containerd
+elif [ -b /dev/nvme0n1 ] && ! mountpoint -q /mnt/tbench-store; then
+  echo "[oa-tbench-worker] Formatting NVMe Local SSD for Docker + containerd..."
   mkfs.ext4 -F -m 0 -E lazy_itable_init=0,lazy_journal_init=0 /dev/nvme0n1
-  mount -o discard,defaults,noatime /dev/nvme0n1 /var/lib/docker
+  mount -o discard,defaults,noatime /dev/nvme0n1 /mnt/tbench-store
+  mkdir -p /mnt/tbench-store/docker /mnt/tbench-store/containerd
+  mount --bind /mnt/tbench-store/docker /var/lib/docker
+  mount --bind /mnt/tbench-store/containerd /var/lib/containerd
 fi
 
 # 2. Install Docker + Node 22 + pnpm if missing
@@ -40,7 +46,9 @@ if [ "$ROLE" = "gpu-sandbox" ] && ! dpkg -s nvidia-container-toolkit >/dev/null 
   nvidia-ctk runtime configure --runtime=docker || true
 fi
 
-systemctl enable --now docker
+systemctl enable --now containerd docker
+# Allow non-root gcloud-ssh runner users to talk to the local Docker daemon on ephemeral worker VMs
+chmod 666 /var/run/docker.sock || true
 if [ -n "$AR_PREFIX" ]; then
   gcloud auth configure-docker "$(echo "$AR_PREFIX" | cut -d/ -f1)" --quiet || true
 fi
@@ -53,7 +61,7 @@ if ! command -v pnpm >/dev/null 2>&1; then
   npm install -g pnpm@10
 fi
 
-# 3. Sync OpenAgents repo + pinned Terminal-Bench v4.1.0 catalog
+# 3. Sync OpenAgents repo + pinned Terminal-Bench v4.1.0 catalog into world-readable /opt paths
 if [ ! -d /opt/openagents/.git ]; then
   git clone --depth 1 https://github.com/OpenAgentsInc/openagents.git /opt/openagents
 fi
@@ -61,12 +69,12 @@ git -C /opt/openagents fetch --depth 1 origin "$REPO_SHA" || true
 git -C /opt/openagents checkout -f FETCH_HEAD || true
 (cd /opt/openagents && (pnpm install --prefer-offline --frozen-lockfile || pnpm install) && pnpm --dir packages/effect-acp build)
 
-mkdir -p /root/.openagents/tbench
-if [ ! -d /root/.openagents/tbench/terminal-bench/.git ]; then
-  git clone https://github.com/harbor-framework/terminal-bench.git /root/.openagents/tbench/terminal-bench
+if [ ! -d /opt/openagents-tbench/terminal-bench/.git ]; then
+  git clone https://github.com/harbor-framework/terminal-bench.git /opt/openagents-tbench/terminal-bench
 fi
-git -C /root/.openagents/tbench/terminal-bench fetch --depth 1 origin tag v4.1.0
-git -C /root/.openagents/tbench/terminal-bench checkout -f 4070d6cef56a7d20cb5dc98d5e10ada88a6b9440
+git -C /opt/openagents-tbench/terminal-bench fetch --depth 1 origin tag v4.1.0
+git -C /opt/openagents-tbench/terminal-bench checkout -f 4070d6cef56a7d20cb5dc98d5e10ada88a6b9440
+chmod -R a+rX /opt/openagents /opt/openagents-tbench
 
 touch /var/run/oa-tbench-worker.ready
 echo "[oa-tbench-worker] Ready!"
