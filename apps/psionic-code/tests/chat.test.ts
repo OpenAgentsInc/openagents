@@ -899,16 +899,19 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     expect(session.getTools().map((t) => t.name)).toContain("rsi_record_experiment")
     expect(session.getTools().map((t) => t.name)).toContain("create_goal")
 
-    // Ordinary turn omits the 7 inactive goal/RSI schemas (~1,500 tokens saved)
+    // Ordinary turn defaults to lean 6-tool surface (omitting inactive goal/RSI & extra schemas)
     await Effect.runPromise(Stream.runDrain(session.streamTurn("hi", { fetchImpl: mockFetch })))
     expect(seenToolNames[0]).toContain("read")
-    expect(seenToolNames[0]).toContain("agent")
+    expect(seenToolNames[0]).toContain("bash")
     expect(seenToolNames[0]).not.toContain("rsi_record_experiment")
     expect(seenToolNames[0]).not.toContain("create_goal")
+    expect(seenToolNames[0]?.length).toBeLessThanOrEqual(6)
 
-    // Activating /rsi immediately exposes RSI tools on the wire
+    // Activating /rsi immediately exposes RSI tools on the wire, and /tools all exposes agent
+    session.handleInput("/tools all")
     session.handleInput("/rsi Speed up parser")
     await Effect.runPromise(Stream.runDrain(session.streamTurn("go", { fetchImpl: mockFetch })))
+    expect(seenToolNames[1]).toContain("agent")
     expect(seenToolNames[1]).toContain("rsi_record_experiment")
     expect(seenToolNames[1]).toContain("rsi_loop_state")
   })

@@ -53,6 +53,16 @@ import {
   type ComponentTraceSpan,
   type PolicyManifest
 } from "../systemone/manifest.ts"
+import {
+  buildHeadlessSystemPrompt,
+  discoverSubdirectoryGotchas,
+  formatCompactionImmuneGotchasBlock,
+  partitionToolSurface,
+  selectDynamicToolsDecision,
+  selectRelevantGotchasDecision,
+  type DiscoveredGotchaFile,
+  type ToolSurfaceMode
+} from "../systemone/toolSurface.ts"
 import { buildTurnBriefing, type TurnBriefingResult } from "../systemone/turnBriefing.ts"
 import {
   buildActiveGoalSystemContext,
@@ -391,6 +401,8 @@ export interface ChatSessionOptions {
   readonly persistGoal?: boolean | undefined
   readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
   readonly policyManifest?: PolicyManifest | undefined
+  readonly toolSurfaceMode?: ToolSurfaceMode | undefined
+  readonly headless?: boolean | undefined
 }
 
 export class ChatSession {
@@ -422,6 +434,9 @@ export class ChatSession {
   private decisionSettings: DecisionGateSettings
   private lastDecisionEndpoint: DecisionEndpoint | undefined
   private lastTurnBriefing: TurnBriefingResult | undefined
+  private toolSurfaceMode: ToolSurfaceMode = "lean"
+  private readonly headlessMode: boolean
+  private pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile> = []
   private permissionMode: AgentPermissionMode = "auto"
   private readonly sessionApprovedTools = new Set<string>()
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
@@ -494,6 +509,8 @@ export class ChatSession {
       ...DEFAULT_DECISION_GATE_SETTINGS,
       ...sessionOptions?.decisionSettings
     }
+    this.toolSurfaceMode = sessionOptions?.toolSurfaceMode ?? "lean"
+    this.headlessMode = sessionOptions?.headless === true
     if (
       this.goalStore.getGoal()?.status === "active" ||
       this.rsiStore.getLoop()?.status === "active"
@@ -607,7 +624,7 @@ export class ChatSession {
     if (this.explicitSystemPrompt !== undefined) {
       return this.explicitSystemPrompt
     }
-    const base = buildDefaultSystemPrompt(this.cwd, {
+    const identity = {
       model: this.endpoint.model,
       provider: this.endpoint.provider,
       label: this.getActiveModelLabel(),
@@ -618,11 +635,18 @@ export class ChatSession {
       subagentModel: this.subagentModel,
       subagentEffort: this.subagentEffort,
       availableCloudSubagentModels: this.getAvailableCloudSubagentModels()
-    })
+    }
+    const base = this.headlessMode
+      ? buildHeadlessSystemPrompt(this.cwd, identity)
+      : buildDefaultSystemPrompt(this.cwd, identity)
     const sections: Array<string> = [base]
     const instructionsBlock = formatWorkspaceInstructionsBlock(this.workspaceInstructions)
     if (instructionsBlock.length > 0) {
       sections.push(instructionsBlock)
+    }
+    const gotchasBlock = formatCompactionImmuneGotchasBlock(this.pinnedGotchas)
+    if (gotchasBlock.length > 0) {
+      sections.push(gotchasBlock)
     }
     if (this.persistentMode) {
       sections.push(buildPersistentModeInstructions())
@@ -669,22 +693,26 @@ export class ChatSession {
    * ALL tools so every unit test and toolMap lookup keeps working.
    */
   private getVisibleTools(): ReadonlyArray<WorkspaceTool> {
-    const all = this.getTools()
-    const goalInactive = !this.persistentMode && this.goalStore.getGoal() === undefined
-    const rsiInactive = this.rsiStore.getLoop() === undefined
-    if (!goalInactive && !rsiInactive) return all
-    const GOAL_TOOLS = new Set(["get_goal", "create_goal", "update_goal"])
-    const RSI_TOOLS = new Set([
-      "rsi_loop_state",
-      "rsi_record_experiment",
-      "rsi_update_loop",
-      "rsi_cloud"
-    ])
-    return all.filter((t) => {
-      if (goalInactive && GOAL_TOOLS.has(t.name)) return false
-      if (rsiInactive && RSI_TOOLS.has(t.name)) return false
-      return true
-    })
+    return partitionToolSurface(this.getTools(), {
+      surfaceMode: this.toolSurfaceMode,
+      goalActive: this.goalStore.getGoal() !== undefined,
+      rsiActive: this.rsiStore.getLoop() !== undefined,
+      persistentActive: this.persistentMode,
+      depth: this.depth
+    }).alwaysVisible
+  }
+
+  getToolSurfaceMode(): ToolSurfaceMode {
+    return this.toolSurfaceMode
+  }
+
+  setToolSurfaceMode(mode: ToolSurfaceMode): ToolSurfaceMode {
+    this.toolSurfaceMode = mode
+    return this.toolSurfaceMode
+  }
+
+  getPinnedGotchas(): ReadonlyArray<DiscoveredGotchaFile> {
+    return this.pinnedGotchas
   }
 
   setDynamicTools(tools: ReadonlyArray<WorkspaceTool>): void {
@@ -1356,16 +1384,36 @@ export class ChatSession {
       }
 
       case "tools": {
-        if (this.tools.length === 0) {
+        const sub = parsed.args.trim().toLowerCase()
+        if (sub === "lean") {
+          this.toolSurfaceMode = "lean"
+          return {
+            kind: "output",
+            text: "Tool surface set to lean (core 6: bash, read, edit, write, glob, grep + dynamic MCP/extra selection)."
+          }
+        }
+        if (sub === "all") {
+          this.toolSurfaceMode = "all"
+          return {
+            kind: "output",
+            text: "Tool surface set to all (attaching full active tool registry on the wire)."
+          }
+        }
+        const all = this.getTools()
+        if (all.length === 0) {
           return { kind: "output", text: "No tools enabled in this session." }
         }
-        const rows = this.tools.map(
+        const visibleSet = new Set(this.getVisibleTools().map((t) => t.name))
+        const rows = all.map(
           (t) =>
-            `  • ${t.name} (${t.isReadOnly() ? "read-only" : "write/shell"}) — ${t.description}`
+            `  • ${t.name} [${visibleSet.has(t.name) ? "wire" : "dynamic"}] (${t.isReadOnly() ? "read-only" : "write/shell"}) — ${t.description}`
         )
         return {
           kind: "output",
-          text: [`Workspace tools (${this.cwd}):`, ...rows].join("\n")
+          text: [
+            `Workspace tools (${this.cwd}, surface=${this.toolSurfaceMode}; use /tools lean|all):`,
+            ...rows
+          ].join("\n")
         }
       }
 
@@ -2073,9 +2121,17 @@ export class ChatSession {
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const allActive = this.getTools()
-    const activeVisible = this.getVisibleTools()
-    const visibleTools =
-      this.permissionMode === "plan" ? activeVisible.filter((t) => t.readOnly) : activeVisible
+    const partition = partitionToolSurface(allActive, {
+      surfaceMode: this.toolSurfaceMode,
+      goalActive: this.goalStore.getGoal() !== undefined,
+      rsiActive: this.rsiStore.getLoop() !== undefined,
+      persistentActive: this.persistentMode,
+      depth: this.depth
+    })
+    const filterReadOnly = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> =>
+      this.permissionMode === "plan" ? list.filter((t) => t.readOnly) : list
+    const visibleTools = filterReadOnly(partition.alwaysVisible)
+    const dynamicToolCandidates = filterReadOnly(partition.dynamicCandidates)
     const wireTools = toWireToolDefinitions(visibleTools)
     const toolMap = new Map(allActive.map((t) => [t.name, t]))
     const toolContext: ToolExecutionContext = {
@@ -2089,12 +2145,20 @@ export class ChatSession {
       endpointBaseUrl: this.endpoint.baseUrl
     }
 
-    return this.streamMultiStepTurn(userPrompt, wireTools, toolMap, toolContext, options)
+    return this.streamMultiStepTurn(
+      userPrompt,
+      wireTools,
+      dynamicToolCandidates,
+      toolMap,
+      toolContext,
+      options
+    )
   }
 
   private streamMultiStepTurn(
     userPrompt: string,
-    wireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>,
+    baseWireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>,
+    dynamicToolCandidates: ReadonlyArray<WorkspaceTool>,
     toolMap: ReadonlyMap<string, WorkspaceTool>,
     toolContext: ToolExecutionContext,
     options: {
@@ -2103,6 +2167,7 @@ export class ChatSession {
       readonly onApprovalRequest?: ToolApprovalHandler | undefined
     }
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+    const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [...baseWireTools]
     const turnNumber = this.turns + 1
     this.decisionStore.setTurnNumber(turnNumber)
     this.transcript?.recordUserPrompt(turnNumber, userPrompt)
@@ -2774,51 +2839,114 @@ export class ChatSession {
       this.depth === 0 &&
       this.decisionSettings.enabled &&
       (turnNumber === 1 || this.history.length === 0)
+    const shouldPrepareSystemOne =
+      this.depth === 0 &&
+      (shouldBriefTurn || dynamicToolCandidates.length > 0)
     const sessionSelf = this
 
-    const turnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = shouldBriefTurn
+    const turnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = shouldPrepareSystemOne
       ? Stream.unwrap(
           Effect.gen(function* () {
-            const endpoint = yield* resolveActiveDecisionEndpoint(sessionSelf.decisionSettings, {
-              cloudOrigin: sessionSelf.cloudAuth?.origin,
-              cloudApiKey: sessionSelf.cloudAuth?.accessToken
-            })
+            const endpoint = sessionSelf.decisionSettings.enabled
+              ? yield* resolveActiveDecisionEndpoint(sessionSelf.decisionSettings, {
+                  cloudOrigin: sessionSelf.cloudAuth?.origin,
+                  cloudApiKey: sessionSelf.cloudAuth?.accessToken
+                })
+              : undefined
             if (endpoint) {
               sessionSelf.lastDecisionEndpoint = endpoint
             }
-            const briefing = yield* buildTurnBriefing(
-              endpoint,
-              {
-                cwd: sessionSelf.cwd,
-                userPrompt,
-                skills: sessionSelf.skills
-              },
-              sessionSelf.decisionSettings,
-              sessionSelf.decisionStore
-            )
-            sessionSelf.lastTurnBriefing = briefing
-            if (briefing.briefingBlock.length > 0 && turnMessages[0]) {
-              const currentSystem = turnMessages[0].content
-              const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
-                ? "\n\n"
-                : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
-              turnMessages[0] = {
-                role: "system",
-                content: `${currentSystem}${separator}${briefing.briefingBlock}`
+
+            const preEvents: Array<ChatTurnEvent> = []
+            let touchedPaths: ReadonlyArray<string> = [...expanded.attachedPaths]
+
+            if (shouldBriefTurn) {
+              const briefing = yield* buildTurnBriefing(
+                endpoint,
+                {
+                  cwd: sessionSelf.cwd,
+                  userPrompt,
+                  skills: sessionSelf.skills
+                },
+                sessionSelf.decisionSettings,
+                sessionSelf.decisionStore
+              )
+              sessionSelf.lastTurnBriefing = briefing
+              touchedPaths = [...touchedPaths, ...briefing.selectedFiles]
+              if (briefing.briefingBlock.length > 0 && turnMessages[0]) {
+                const currentSystem = turnMessages[0].content
+                const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+                  ? "\n\n"
+                  : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+                turnMessages[0] = {
+                  role: "system",
+                  content: `${currentSystem}${separator}${briefing.briefingBlock}`
+                }
               }
-            }
-            if (!briefing.fallback && briefing.notice.length > 0) {
-              return Stream.concat(
-                Stream.make(
+              if (!briefing.fallback && briefing.notice.length > 0) {
+                preEvents.push(
                   ChatTurnEvent.cases.SystemOneNotice.make({
                     component: "turn_briefing",
                     summary: briefing.notice,
                     latencyMs: briefing.latencyMs,
                     fallback: briefing.fallback
                   })
-                ),
-                runRound(0, "normal")
+                )
+              }
+            }
+
+            if (dynamicToolCandidates.length > 0) {
+              const toolSel = yield* selectDynamicToolsDecision(
+                endpoint,
+                {
+                  userPrompt,
+                  candidates: dynamicToolCandidates
+                },
+                sessionSelf.decisionSettings,
+                sessionSelf.decisionStore
               )
+              if (toolSel.selectedTools.length > 0) {
+                const existingNames = new Set(wireTools.map((w) => w.name))
+                for (const def of toWireToolDefinitions(toolSel.selectedTools)) {
+                  if (!existingNames.has(def.name)) {
+                    wireTools.push(def)
+                    existingNames.add(def.name)
+                  }
+                }
+              }
+            }
+
+            const discoveredGotchas = discoverSubdirectoryGotchas(sessionSelf.cwd, touchedPaths)
+            if (discoveredGotchas.length > 0) {
+              const gotchaSel = yield* selectRelevantGotchasDecision(
+                endpoint,
+                { userPrompt, gotchas: discoveredGotchas },
+                sessionSelf.decisionSettings
+              )
+              if (gotchaSel.selected.length > 0) {
+                const mergedByPath = new Map(sessionSelf.pinnedGotchas.map((g) => [g.filePath, g]))
+                for (const g of gotchaSel.selected) mergedByPath.set(g.filePath, g)
+                sessionSelf.pinnedGotchas = [...mergedByPath.values()]
+                const gotchasBlock = formatCompactionImmuneGotchasBlock(sessionSelf.pinnedGotchas)
+                if (
+                  gotchasBlock.length > 0 &&
+                  turnMessages[0] &&
+                  !turnMessages[0].content.includes("<compaction_immune_gotchas>")
+                ) {
+                  const currentSystem = turnMessages[0].content
+                  const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+                    ? "\n\n"
+                    : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+                  turnMessages[0] = {
+                    role: "system",
+                    content: `${currentSystem}${separator}${gotchasBlock}`
+                  }
+                }
+              }
+            }
+
+            if (preEvents.length > 0) {
+              return Stream.concat(Stream.fromIterable(preEvents), runRound(0, "normal"))
             }
             return runRound(0, "normal")
           })

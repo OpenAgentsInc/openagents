@@ -123,7 +123,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       maxGoalContinuations: options.maxContinuations,
       homeDir: options.homeDir,
       persistGoal: options.rsi !== undefined && options.persistRsi !== false,
-      policyManifest: loadedPolicyManifest
+      policyManifest: loadedPolicyManifest,
+      headless: true
     }
   )
 
