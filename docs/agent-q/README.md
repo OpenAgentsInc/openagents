@@ -38,6 +38,7 @@
 - **Psionic Qwen4 Acceleration:** [`docs/desktop/2026-12-04-qwen4-psionic-acceleration-spec.md`](../desktop/2026-12-04-qwen4-psionic-acceleration-spec.md)
 - **Executor Network & Tassadar / Percepta Master Spec:** [`vendor/psionic/psionic/docs/executor-network-master-spec.md`](../../vendor/psionic/psionic/docs/executor-network-master-spec.md)
 - **Compiled Exact Computation (`exec-vm-v1` / `module-v2`):** [`vendor/psionic/psionic/docs/exact-computation.md`](../../vendor/psionic/psionic/docs/exact-computation.md)
+- **Terminal-Bench Infrastructure Audit (2026-12-15):** [`docs/audits/2026-12-15-terminal-bench-infra-audit.md`](../audits/2026-12-15-terminal-bench-infra-audit.md) *(companion to [`2026-11-21-terminal-bench-audit.md`](../audits/2026-11-21-terminal-bench-audit.md))*
 - **Agent Core, Tooling & Loop Strategy Audit:** [`docs/audits/2026-12-02-agent-core-tools-and-loop-strategy-audit.md`](../audits/2026-12-02-agent-core-tools-and-loop-strategy-audit.md)
 - **Small-Model Control Planes & Harness Co-Design:** [`docs/research/2026-12-01-small-model-harness-control-and-coding-agent-architecture.md`](../research/2026-12-01-small-model-harness-control-and-coding-agent-architecture.md)
 - **Effect v4 + Coax Control Plane Architecture:** [`docs/effect/full-architecture.md`](../effect/full-architecture.md)
