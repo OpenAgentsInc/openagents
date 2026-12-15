@@ -639,6 +639,10 @@ export class ChatSession {
     return this.transcript?.filePath
   }
 
+  getTranscriptSessionId(): string | undefined {
+    return this.transcript?.sessionId
+  }
+
   getTools(): ReadonlyArray<WorkspaceTool> {
     if (this.dynamicTools.length === 0) return this.tools
     return [...this.tools, ...this.dynamicTools]
@@ -1392,10 +1396,7 @@ export class ChatSession {
 
       case "resume": {
         const selector = parsed.args.trim()
-        if (selector.length === 0) {
-          return { kind: "output", text: this.formatSavedSessionsList() }
-        }
-        return { kind: "resume", selector }
+        return { kind: "resume", selector: selector.length > 0 ? selector : undefined }
       }
 
       case "fork":

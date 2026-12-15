@@ -91,9 +91,11 @@ import { ChatSession } from "../chat/session.ts"
 import { runSubagentFollowUp } from "../chat/subagent.ts"
 import {
   createSessionTranscript,
+  listSavedSessions,
   loadSavedSession,
   openExistingSessionTranscript,
-  type LoadedSession
+  type LoadedSession,
+  type SavedSessionSummary
 } from "../chat/transcript.ts"
 import { McpManager } from "../mcp/client.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
@@ -130,6 +132,14 @@ import {
   PSIONIC_LOADER_INTERVAL_MS,
   renderPsionicInlineSegments
 } from "./psionicLoader.ts"
+import {
+  computeResumeVisibleCount,
+  createResumePickerState,
+  keyEventToResumeInput,
+  reduceResumePickerKey,
+  renderResumePicker,
+  type ResumePickerState
+} from "./resumePicker.ts"
 import {
   SUBAGENT_FADE_TICK_MS,
   SubagentFadeTracker,
@@ -378,6 +388,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     paddingBottom: 1
   })
 
+  const resumePickerBox = new BoxRenderable(renderer, {
+    id: "psionic-resume-picker",
+    flexGrow: 1,
+    width: "100%",
+    flexDirection: "column",
+    paddingLeft: 1,
+    paddingRight: 1
+  })
+
   viewportBox.add(scrollBox)
 
   // --- Condensed Welcome Header at Top of Transcript (LogoV2/CondensedLogo.tsx) ---
@@ -512,6 +531,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   inputBox.add(promptGlyph)
   inputBox.add(input)
   inputBox.onMouseDown = () => {
+    if (resumePickerState) {
+      input.blur()
+      return
+    }
     if (panelSelectedIndex !== undefined) {
       panelSelectedIndex = undefined
       refreshAgentPanel()
@@ -718,8 +741,124 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
+  let resumePickerState: ResumePickerState | undefined
+
+  const getResumeViewportSize = (): { readonly width: number; readonly height: number } => {
+    const width = typeof renderer.width === "number" && renderer.width > 20 ? renderer.width : 100
+    const totalRows =
+      typeof renderer.height === "number" && renderer.height > 12 ? renderer.height : 30
+    // Reserve ~7 rows for the bottom dock (spinner, input box, footer, agent panel).
+    return { width, height: Math.max(12, totalRows - 7) }
+  }
+
+  const applyLoadedSession = (loaded: LoadedSession, isAtif: boolean): void => {
+    if (!session) return
+    session.getSubagentRegistry().clearAll()
+    const writer = isAtif
+      ? createSessionTranscript({
+          cwd: process.cwd(),
+          endpoint: session.getEndpoint(),
+          decoderHarness: session.getDecoderHarness()
+        })
+      : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
+    session.restoreLoadedSession(loaded, writer)
+    replayRestoredSession(loaded)
+    refreshAgentPanel()
+  }
+
+  const closeResumePicker = (options: { readonly cancelled?: boolean } = {}): void => {
+    if (!resumePickerState) return
+    resumePickerState = undefined
+    syncActiveViewport()
+    input.focus()
+    if (options.cancelled) {
+      stopSpinner("Resume cancelled", theme.text.muted)
+    }
+    renderer.requestRender()
+  }
+
+  const selectResumeSession = (chosen: SavedSessionSummary): void => {
+    const showAll = resumePickerState?.showAllProjects ?? false
+    resumePickerState = undefined
+    viewingSubagentId = undefined
+    panelSelectedIndex = undefined
+    syncActiveViewport()
+    const loaded = loadSavedSession(chosen.sessionId, {
+      cwd: showAll ? undefined : process.cwd()
+    })
+    if (!loaded) {
+      appendNotice(
+        `Could not load session '${chosen.sessionId.slice(-8)}'.`,
+        theme.feedback.warning
+      )
+      input.focus()
+      renderer.requestRender()
+      return
+    }
+    applyLoadedSession(loaded, false)
+    input.focus()
+    renderer.requestRender()
+  }
+
+  const refreshResumePicker = (): void => {
+    if (!resumePickerState) return
+    const size = getResumeViewportSize()
+    renderResumePicker(renderer, resumePickerBox, theme, {
+      state: resumePickerState,
+      cwd: process.cwd(),
+      viewportWidth: size.width,
+      viewportHeight: size.height,
+      onFocusIndex: (index) => {
+        if (!resumePickerState) return
+        resumePickerState = { ...resumePickerState, selectedIndex: index }
+      },
+      onSelectSession: (chosen) => {
+        selectResumeSession(chosen)
+      }
+    })
+    renderer.requestRender()
+  }
+
+  const openResumePicker = (showAllProjects = false): void => {
+    closeAutocomplete()
+    panelSelectedIndex = undefined
+    const cwdSessions = listSavedSessions({
+      cwd: showAllProjects ? undefined : process.cwd(),
+      limit: 100
+    })
+    let effectiveShowAll = showAllProjects
+    let sessions = cwdSessions
+    if (!showAllProjects && sessions.length === 0) {
+      const allSessions = listSavedSessions({ limit: 100 })
+      if (allSessions.length > 0) {
+        effectiveShowAll = true
+        sessions = allSessions
+      }
+    }
+    if (sessions.length === 0) {
+      appendNotice(
+        `No saved sessions found to resume for ${process.cwd()}.`,
+        theme.feedback.warning
+      )
+      return
+    }
+    resumePickerState = createResumePickerState({
+      sessions,
+      currentSessionId: session?.getTranscriptSessionId(),
+      showAllProjects: effectiveShowAll
+    })
+    input.blur()
+    syncActiveViewport()
+    renderer.requestRender()
+  }
+
   const syncActiveViewport = (): void => {
-    const targetBox = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
+    const targetBox =
+      resumePickerState !== undefined
+        ? resumePickerBox
+        : viewingSubagentId !== undefined
+          ? subagentScrollBox
+          : scrollBox
     const children = viewportBox.getChildren()
     if (children.length !== 1 || children[0] !== targetBox) {
       for (const child of [...children]) {
@@ -727,7 +866,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       viewportBox.add(targetBox)
     }
-    if (viewingSubagentId !== undefined) {
+    if (resumePickerState !== undefined) {
+      refreshResumePicker()
+      input.placeholder = "Resume Session open — ↑/↓ navigate · Enter resume · Esc cancel"
+    } else if (viewingSubagentId !== undefined) {
       const record = session?.getSubagentRegistry().get(viewingSubagentId)
       if (record) {
         renderSubagentChat(
@@ -1501,6 +1643,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "resume") {
+      if (!action.selector) {
+        openResumePicker(false)
+        return
+      }
       const atifFile = resolveAtifFilePath(action.selector, process.cwd())
       let loaded: LoadedSession | undefined
       if (atifFile) {
@@ -1516,22 +1662,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       if (!loaded) {
         appendNotice(
-          `No saved session matched '${action.selector ?? "latest"}'. Run /sessions to list saved sessions.`,
+          `No saved session matched '${action.selector}'. Run /resume to open the interactive session picker.`,
           theme.feedback.warning
         )
         return
       }
-      session.getSubagentRegistry().clearAll()
-      const writer = atifFile
-        ? createSessionTranscript({
-            cwd: process.cwd(),
-            endpoint: session.getEndpoint(),
-            decoderHarness: session.getDecoderHarness()
-          })
-        : openExistingSessionTranscript(loaded.summary.filePath, loaded.summary.sessionId)
-      session.restoreLoadedSession(loaded, writer)
-      replayRestoredSession(loaded)
-      refreshAgentPanel()
+      applyLoadedSession(loaded, Boolean(atifFile))
       return
     }
     if (action.kind === "fork") {
@@ -2463,6 +2599,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   input.onSubmit = () => {
+    if (resumePickerState) return
     if (panelSelectedIndex !== undefined) return
     if (autocompleteItems.length > 0) {
       const selected = autocompleteItems[autocompleteIndex]
@@ -2522,6 +2659,57 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         return
       }
       key.preventDefault()
+      return
+    }
+
+    // Claude Code-style interactive `/resume` session picker (`LogSelector`)
+    if (resumePickerState) {
+      key.preventDefault()
+      const size = getResumeViewportSize()
+      const visibleCount = computeResumeVisibleCount(size.height)
+      const reduced = reduceResumePickerKey(
+        resumePickerState,
+        keyEventToResumeInput(key),
+        visibleCount
+      )
+      resumePickerState = reduced.state
+
+      if (reduced.action.type === "cancel") {
+        closeResumePicker({ cancelled: true })
+        return
+      }
+      if (reduced.action.type === "select") {
+        selectResumeSession(reduced.action.session)
+        return
+      }
+      if (reduced.action.type === "toggle-all-projects") {
+        const nextShowAll = !resumePickerState.showAllProjects
+        const reloaded = listSavedSessions({
+          cwd: nextShowAll ? undefined : process.cwd(),
+          limit: 100
+        })
+        resumePickerState = createResumePickerState({
+          sessions: reloaded,
+          currentSessionId: session?.getTranscriptSessionId(),
+          showAllProjects: nextShowAll,
+          searchQuery: resumePickerState.searchQuery
+        })
+        refreshResumePicker()
+        return
+      }
+      if (reduced.action.type === "open-preview") {
+        const previewLoaded = loadSavedSession(reduced.action.session.sessionId, {
+          cwd: resumePickerState.showAllProjects ? undefined : process.cwd()
+        })
+        resumePickerState = {
+          ...resumePickerState,
+          mode: "preview",
+          previewSession: previewLoaded
+        }
+        refreshResumePicker()
+        return
+      }
+      refreshResumePicker()
       return
     }
 

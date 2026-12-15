@@ -19,7 +19,12 @@ export const BUILTIN_SLASH_COMMANDS: ReadonlyArray<SlashCommandDescriptor> = [
   { name: "help", description: "Show all available commands", submitImmediately: true },
   { name: "model", argsHint: "[id|#]", description: "List or switch Cloud & Local models" },
   { name: "mode", argsHint: "[auto|cloud|local]", description: "Switch execution mode" },
-  { name: "resume", argsHint: "[id|#]", description: "List or resume saved sessions" },
+  {
+    name: "resume",
+    argsHint: "[id|#]",
+    description: "Open interactive session picker or resume by ID",
+    submitImmediately: true
+  },
   { name: "sessions", description: "List saved sessions for this folder", submitImmediately: true },
   { name: "fork", description: "Fork conversation into a new session", submitImmediately: true },
   { name: "compact", argsHint: "[focus]", description: "Condense conversation history" },
