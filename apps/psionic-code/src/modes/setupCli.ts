@@ -36,6 +36,15 @@ import {
   type PreferenceExecutionMode
 } from "../chat/preferences.ts"
 import type { ExecutionMode } from "../chat/provider.ts"
+import {
+  PSIONIC_BLUE_SPECTRUM,
+  PsionicTerminalLoader,
+  ansiFgHex,
+  renderPsionicConduitBar,
+  renderPsionicInlineAnsi,
+  renderPsionicPylonAnsi,
+  supportsAnsiColor
+} from "../tui/psionicLoader.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import { runLoginCli } from "./authCli.ts"
 
@@ -144,12 +153,6 @@ function formatPackSummary(planned: PlannedLocalModelPack): string {
   return `${planned.baseVariant.quantization} (${formatGiB(planned.baseVariant.expectedBytes)})${compSuffix}`
 }
 
-function formatProgressBar(pct: number, width = 28): string {
-  const clamped = Math.max(0, Math.min(100, pct))
-  const filled = Math.round((clamped / 100) * width)
-  return `${"█".repeat(filled)}${"░".repeat(width - filled)}`
-}
-
 function formatSpeed(bytesPerSec: number): string {
   if (bytesPerSec <= 0) return "-- MB/s"
   if (bytesPerSec >= 1024 * 1024) return `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s`
@@ -166,19 +169,23 @@ function formatEta(seconds: number | null | undefined): string {
   return mins > 0 ? `ETA ${mins}m ${rem}s` : `ETA ${rem}s`
 }
 
-function renderDownloadProgressLine(ev: LocalPackDownloadProgress): string {
+function renderDownloadProgressLine(
+  ev: LocalPackDownloadProgress,
+  frameIndex: number,
+  useColor: boolean
+): string {
   if (ev.stage === "reuse-check" || ev.stage === "done") {
     return `  ${ev.itemLabel}\n`
   }
   const p = ev.progress
   if (!p) {
-    return `  [${ev.itemIndex}/${ev.itemTotal}] ${ev.itemLabel}…\n`
+    return `  ${renderPsionicInlineAnsi(frameIndex, `[${ev.itemIndex}/${ev.itemTotal}] ${ev.itemLabel}…`, "", useColor)}\n`
   }
   if (p.phase === "verifying") {
-    return `\r  [${ev.itemIndex}/${ev.itemTotal}] Verifying SHA-256 ${ev.itemLabel}… ${p.verifyPct}%   `
+    return `\r  ${renderPsionicInlineAnsi(frameIndex, `[${ev.itemIndex}/${ev.itemTotal}] Verifying SHA-256 ${ev.itemLabel}`, ` ${p.verifyPct}%`, useColor)}   `
   }
   const pct = p.totalBytes > 0 ? (p.downloadedBytes / p.totalBytes) * 100 : 0
-  const bar = formatProgressBar(pct)
+  const bar = renderPsionicConduitBar(pct, frameIndex, 26, useColor)
   const srcLabel =
     p.source === "lan"
       ? "LAN"
@@ -191,7 +198,10 @@ function renderDownloadProgressLine(ev: LocalPackDownloadProgress): string {
     (p.connectedPeers ?? 0) > 0 || (p.seeders ?? 0) > 0
       ? ` · ${p.connectedPeers ?? 0} peers (${p.seeders ?? 0} seeders)`
       : ""
-  return `\r  [${ev.itemIndex}/${ev.itemTotal}] ${bar} ${pct.toFixed(1)}%  ${formatGiB(p.downloadedBytes)}/${formatGiB(p.totalBytes)}  ${formatSpeed(p.bytesPerSec)}  ${formatEta(p.etaSeconds)}  [${srcLabel}${peerInfo}]   `
+  const pctText = useColor
+    ? ansiFgHex(PSIONIC_BLUE_SPECTRUM.core, `${pct.toFixed(1)}%`, true)
+    : `${pct.toFixed(1)}%`
+  return `\r  [${ev.itemIndex}/${ev.itemTotal}] ${bar} ${pctText}  ${formatGiB(p.downloadedBytes)}/${formatGiB(p.totalBytes)}  ${formatSpeed(p.bytesPerSec)}  ${formatEta(p.etaSeconds)}  [${srcLabel}${peerInfo}]   `
 }
 
 async function runCloudSetupStep(options: {
@@ -263,28 +273,46 @@ async function installPlannedPack(
   })
 
   if (planned.pack.engineBinary === "psionic-qwen4-serve" && (!paths.binaryPath || !paths.kernelsPath)) {
-    const binRes = await options.ensureBinariesFn({
-      homeDir: options.homeDir,
-      env: options.env,
-      onProgress: (msg) => options.writeOut(`  ${msg}\n`)
+    const loader = new PsionicTerminalLoader({
+      writeOut: options.writeOut,
+      color: supportsAnsiColor(options.env),
+      statusLines: ["", "Initializing Psionic sidecar…", "Verifying SHA-256 release archive", "", ""]
     })
-    if (!binRes.installed) {
-      options.writeErr(
-        `  Note: Psionic native binary not yet present (${binRes.reason ?? "install platform package"}).\n`
-      )
+    loader.start()
+    try {
+      const binRes = await options.ensureBinariesFn({
+        homeDir: options.homeDir,
+        env: options.env,
+        onProgress: (msg) => loader.setStatusLines(["", msg, "", "", ""])
+      })
+      loader.stop()
+      if (!binRes.installed) {
+        options.writeErr(
+          `  Note: Psionic native binary not yet present (${binRes.reason ?? "install platform package"}).\n`
+        )
+      }
+    } catch (err) {
+      loader.stop()
+      throw err
     }
   }
 
-  options.writeOut(
-    [
+  const useColor = supportsAnsiColor(options.env)
+  const headerBlock = renderPsionicPylonAnsi(3, {
+    color: useColor,
+    statusLines: [
       "",
-      `  Ψ  Downloading ${planned.pack.displayName} locally`,
-      `     ${formatPackSummary(planned)}`,
-      "     Source: PirateFace + NostrFace P2P swarm with Hugging Face HTTP Range resume",
-      "     Press Ctrl+C anytime to pause cleanly (verified .part progress is preserved).",
-      ""
-    ].join("\n")
-  )
+      useColor
+        ? ansiFgHex(PSIONIC_BLUE_SPECTRUM.core, `Warping in ${planned.pack.displayName}…`, true)
+        : `Warping in ${planned.pack.displayName}…`,
+      useColor
+        ? ansiFgHex(PSIONIC_BLUE_SPECTRUM.plasma, formatPackSummary(planned))
+        : formatPackSummary(planned),
+      "PirateFace + NostrFace BEP 52 swarm · Hugging Face resume",
+      "Ctrl+C anytime to pause (verified .part progress preserved)"
+    ]
+  })
+  options.writeOut(`\n${headerBlock}\n\n`)
 
   const controller = new AbortController()
   const onSigInt = (): void => {
@@ -292,13 +320,15 @@ async function installPlannedPack(
   }
   process.once("SIGINT", onSigInt)
 
+  let progressFrame = 0
   try {
     await options.downloadPackFn(planned, {
       homeDir: options.homeDir,
       env: options.env,
       signal: controller.signal,
       onProgress: (ev) => {
-        options.writeOut(renderDownloadProgressLine(ev))
+        progressFrame += 1
+        options.writeOut(renderDownloadProgressLine(ev, progressFrame, useColor))
       }
     })
     options.writeOut("\n\n  ✓ Local model verified and ready ($0.00).\n")
@@ -356,7 +386,22 @@ export async function runFirstRunOnboarding(
     })
 
   try {
-    writeOut(`\n  Ψ  ${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}\n`)
+    const useColor = supportsAnsiColor(env)
+    const banner = renderPsionicPylonAnsi(4, {
+      color: useColor,
+      statusLines: [
+        "",
+        useColor
+          ? ansiFgHex(PSIONIC_BLUE_SPECTRUM.core, `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}`, true)
+          : `${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}`,
+        useColor
+          ? ansiFgHex(PSIONIC_BLUE_SPECTRUM.cyan, "Psionic Local + Cloud Coding Agent")
+          : "Psionic Local + Cloud Coding Agent",
+        "",
+        ""
+      ]
+    })
+    writeOut(`\n${banner}\n`)
 
     if (options.requestedMode === "cloud") {
       return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
@@ -366,7 +411,7 @@ export async function runFirstRunOnboarding(
       ? await options.probeHardwareFn()
       : await probeHardware({ homeDir, env })
 
-    writeOut(`     Detected: ${formatHardwareLine(hw)}\n\n`)
+    writeOut(`\n     Detected: ${formatHardwareLine(hw)}\n\n`)
     const rec: FirstRunLocalRecommendation = planFirstRunLocalPack(hw)
 
     if (rec.tier === "pq4a-ready") {

@@ -4,13 +4,19 @@ import {
   DARKLIT_PSIONIC_THEME,
   MAX_COMPOSER_LINES,
   MIN_COMPOSER_LINES,
+  PSIONIC_BLUE_SPECTRUM,
   PSIONIC_EMBLEM_LINES,
   PSIONIC_GLYPHS,
+  PSIONIC_INLINE_WARP_FRAMES,
+  PSIONIC_PYLON_FRAMES,
   formatDisplayPath,
   formatFooterLeft,
   formatFooterRight,
   formatTurnMetrics,
-  formatWelcomeSubtitle
+  formatWelcomeSubtitle,
+  renderPsionicConduitBar,
+  renderPsionicInlineSegments,
+  renderPsionicPylonAnsi
 } from "../src/index.ts"
 
 describe("Psionic Code TUI layout & hierarchy", () => {
@@ -141,5 +147,37 @@ describe("Psionic Code TUI layout & hierarchy", () => {
     expect(shiftEnter?.action).toBe("newline")
     expect(metaEnter?.action).toBe("newline")
     expect(linefeed?.action).toBe("newline")
+  })
+
+  it("renders Psionic Blue pylon warp-in frames, conduit bar, and inline shimmer segments cleanly", () => {
+    expect(PSIONIC_PYLON_FRAMES).toHaveLength(8)
+    expect(PSIONIC_INLINE_WARP_FRAMES).toHaveLength(8)
+    for (const frame of PSIONIC_PYLON_FRAMES) {
+      expect(frame).toHaveLength(5)
+    }
+
+    const ansiFrame = renderPsionicPylonAnsi(3, {
+      color: true,
+      statusLines: ["", "Warping in PQ4A…"]
+    })
+    expect(ansiFrame).toContain("\x1b[")
+    expect(ansiFrame).toContain("Ψ")
+    expect(ansiFrame).toContain("Warping in PQ4A…")
+
+    const plainFrame = renderPsionicPylonAnsi(3, { color: false })
+    expect(plainFrame).not.toContain("\x1b[")
+    expect(plainFrame).toContain("Ψ")
+
+    const barAnsi = renderPsionicConduitBar(50, 2, 20, true)
+    expect(barAnsi).toContain("\x1b[")
+    expect(barAnsi).toContain("⟨")
+    expect(barAnsi).toContain("⟩")
+
+    const barPlain = renderPsionicConduitBar(50, 2, 20, false)
+    expect(barPlain).toBe("⟨━━━━━━━━━━··········⟩")
+
+    const segs = renderPsionicInlineSegments(2, "Booting PQ4A…", " (1.2s)")
+    expect(segs.some((s) => s.text === "Ψ" && s.color === PSIONIC_BLUE_SPECTRUM.core)).toBe(true)
+    expect(segs.map((s) => s.text).join("")).toContain("Booting PQ4A… (1.2s)")
   })
 })

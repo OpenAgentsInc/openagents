@@ -18,6 +18,7 @@ import * as path from "node:path"
 import {
   BoxRenderable,
   ScrollBoxRenderable,
+  StyledText,
   TextAttributes,
   TextRenderable,
   TextareaRenderable,
@@ -121,6 +122,10 @@ import {
   formatTurnMetrics
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
+import {
+  PSIONIC_LOADER_INTERVAL_MS,
+  renderPsionicInlineSegments
+} from "./psionicLoader.ts"
 import { renderSubagentChat, renderSubagentPanel } from "./subagentView.ts"
 import {
   createPsionicSyntaxStyle,
@@ -162,7 +167,7 @@ interface ToolTreeRow {
 
 const CTRL_C_EXIT_WINDOW_MS = 1800
 const PAGE_SCROLL_LINES = 10
-const SPINNER_INTERVAL_MS = 120
+const SPINNER_INTERVAL_MS = PSIONIC_LOADER_INTERVAL_MS
 
 async function shutdownRenderer(renderer: CliRenderer): Promise<void> {
   if (renderer.isDestroyed) {
@@ -595,12 +600,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   // --- Chrome & Spinner Helpers ---
   const renderSpinnerFrame = (): void => {
     if (closing || pendingApproval || spinnerStartedAt === undefined) return
-    const frames = PSIONIC_GLYPHS.spinnerFrames
-    const frame = frames[spinnerFrameIndex % frames.length] ?? "✻"
-    const glyphColor = spinnerFrameIndex % 2 === 0 ? theme.text.accent : theme.text.accentShimmer
     const elapsed = formatElapsedSeconds(Date.now() - spinnerStartedAt)
     const hint = spinnerShowInterrupt ? ` (${elapsed} · esc to interrupt)` : ` (${elapsed})`
-    activityText.content = t`${fg(glyphColor)(frame)} ${fg(theme.text.accent)(spinnerVerb)}${fg(theme.text.muted)(hint)}`
+    const segments = renderPsionicInlineSegments(spinnerFrameIndex, spinnerVerb, hint, {
+      monochrome: activeThemeName === "none",
+      accentColor: theme.text.accent,
+      mutedColor: theme.text.muted
+    })
+    activityText.content = new StyledText(
+      segments.map((seg) => (seg.bold ? bold(fg(seg.color)(seg.text)) : fg(seg.color)(seg.text)))
+    )
     renderer.requestRender()
   }
 
