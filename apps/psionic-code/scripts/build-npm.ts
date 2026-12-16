@@ -8,7 +8,7 @@
  *   3. `psionic-code` — unscoped npm alias wrapper (`npx psionic-code`, `npm i -g psionic-code`)
  *
  * Usage:
- *   bun apps/psionic-code/scripts/build-npm.ts [--out-dir dist/npm] [--bin-dir ~/.openagents/bin] [--all-targets] [--pack]
+ *   bun apps/psionic-code/scripts/build-npm.ts [--out-dir dist/npm] [--bin-dir ~/.openagents/bin] [--all-targets] [--pack] [--compress zstd|gzip|none] [--emit-checksums] [--release-base-url URL]
  */
 import { execFileSync } from "node:child_process"
 import crypto from "node:crypto"
@@ -16,6 +16,7 @@ import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
+import zlib from "node:zlib"
 import { PSIONIC_SIDECAR_RELEASE } from "../../../packages/agent/src/sidecars/binaryResolver.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
@@ -120,16 +121,133 @@ export const PLATFORM_TARGETS: readonly PlatformTargetSpec[] = [
   }
 ]
 
+export type BuildReleaseCompression = "none" | "gzip" | "zstd"
+
+export interface ChecksumManifestEntry {
+  readonly slug: string
+  readonly fileName: string
+  readonly relativePath: string
+  readonly sha256: string
+  readonly sizeBytes: number
+  readonly compression: BuildReleaseCompression
+  readonly url?: string | undefined
+}
+
+export interface ReleaseChecksumsManifest {
+  readonly version: string
+  readonly generatedAt: string
+  readonly files: ReadonlyArray<ChecksumManifestEntry>
+  readonly assets: Readonly<
+    Record<
+      string,
+      {
+        readonly url: string
+        readonly sha256: string
+        readonly compression: BuildReleaseCompression
+        readonly sizeBytes: number
+      }
+    >
+  >
+}
+
+export function computeFileSha256(filePath: string): string {
+  return crypto.createHash("sha256").update(fs.readFileSync(filePath)).digest("hex")
+}
+
+export function compressBinaryArtifact(
+  inputPath: string,
+  outputPath: string,
+  compression: BuildReleaseCompression
+): {
+  readonly outputPath: string
+  readonly compression: BuildReleaseCompression
+  readonly sha256: string
+  readonly sizeBytes: number
+} {
+  fs.mkdirSync(path.dirname(outputPath), { recursive: true })
+  const raw = fs.readFileSync(inputPath)
+  let outBuf: Buffer
+  if (compression === "none") {
+    outBuf = raw
+  } else if (compression === "gzip") {
+    outBuf = zlib.gzipSync(raw, { level: 9 })
+  } else {
+    const maybeZstd = (zlib as unknown as { zstdCompressSync?: (buf: Buffer) => Buffer })
+      .zstdCompressSync
+    if (typeof maybeZstd === "function") {
+      outBuf = Buffer.from(maybeZstd(raw))
+    } else {
+      outBuf = Buffer.from(
+        execFileSync("zstd", ["-19", "-c"], {
+          input: raw,
+          stdio: ["pipe", "pipe", "pipe"],
+          maxBuffer: 256 * 1024 * 1024
+        })
+      )
+    }
+  }
+  fs.writeFileSync(outputPath, outBuf)
+  const sha256 = crypto.createHash("sha256").update(outBuf).digest("hex")
+  return {
+    outputPath,
+    compression,
+    sha256,
+    sizeBytes: outBuf.length
+  }
+}
+
+export function writeChecksumsManifest(
+  outDir: string,
+  version: string,
+  entries: ReadonlyArray<ChecksumManifestEntry>,
+  releaseBaseUrl = `https://releases.openagents.com/psionic-code/v${version}`
+): string {
+  const normalizedBase = releaseBaseUrl.replace(/\/+$/, "")
+  const assets: Record<
+    string,
+    {
+      readonly url: string
+      readonly sha256: string
+      readonly compression: BuildReleaseCompression
+      readonly sizeBytes: number
+    }
+  > = {}
+  for (const entry of entries) {
+    assets[entry.slug] = {
+      url: entry.url ?? `${normalizedBase}/${entry.fileName}`,
+      sha256: entry.sha256,
+      compression: entry.compression,
+      sizeBytes: entry.sizeBytes
+    }
+  }
+  const manifest: ReleaseChecksumsManifest = {
+    version,
+    generatedAt: new Date().toISOString(),
+    files: entries,
+    assets
+  }
+  const manifestPath = path.join(outDir, "checksums.json")
+  fs.mkdirSync(outDir, { recursive: true })
+  fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, "utf8")
+  return manifestPath
+}
+
 function parseArgs(argv: readonly string[]): {
   readonly outDir: string
   readonly binDir: string
   readonly pack: boolean
   readonly currentOnly: boolean
+  readonly compress: BuildReleaseCompression
+  readonly emitChecksums: boolean
+  readonly releaseBaseUrl?: string | undefined
 } {
   let outDir = path.join(APP_DIR, "dist", "npm")
   let binDir = path.join(os.homedir(), ".openagents", "bin")
   let pack = false
   let currentOnly = true
+  let compress: BuildReleaseCompression = "none"
+  let emitChecksums = false
+  let releaseBaseUrl: string | undefined
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]
@@ -143,9 +261,25 @@ function parseArgs(argv: readonly string[]): {
       pack = true
     } else if (arg === "--all-targets") {
       currentOnly = false
+    } else if (arg === "--emit-checksums") {
+      emitChecksums = true
+    } else if (arg === "--release-base-url" && argv[i + 1]) {
+      releaseBaseUrl = argv[i + 1]
+      i += 1
+    } else if (arg === "--compress" || arg?.startsWith("--compress=")) {
+      const hasEq = arg.includes("=")
+      const next = hasEq ? arg.slice("--compress=".length) : argv[i + 1]
+      const lower = next?.trim().toLowerCase()
+      if (lower === "zstd" || lower === "gzip" || lower === "none") {
+        compress = lower
+        if (!hasEq) i += 1
+      } else {
+        compress = "zstd"
+      }
+      emitChecksums = true
     }
   }
-  return { outDir, binDir, pack, currentOnly }
+  return { outDir, binDir, pack, currentOnly, compress, emitChecksums, releaseBaseUrl }
 }
 
 const META_SHIM_JS = `#!/usr/bin/env node
@@ -523,11 +657,41 @@ if (isDirectExecution) {
     : PLATFORM_TARGETS
 
   const builtDirs: string[] = []
+  const checksumEntries: ChecksumManifestEntry[] = []
   for (const spec of targets) {
-    builtDirs.push(buildPlatformPackage(spec, opts.outDir, opts.binDir, PKG_JSON.version))
+    const pkgDir = buildPlatformPackage(spec, opts.outDir, opts.binDir, PKG_JSON.version)
+    builtDirs.push(pkgDir)
+
+    if (opts.emitChecksums || opts.compress !== "none") {
+      const binFile = path.join(pkgDir, "bin", `psionic-code${spec.exeExt}`)
+      const ext =
+        opts.compress === "zstd" ? ".zst" : opts.compress === "gzip" ? ".gz" : ""
+      const artifactFileName = `psionic-code-${PKG_JSON.version}-${spec.slug}${spec.exeExt}${ext}`
+      const releasesDir = path.join(opts.outDir, "releases")
+      const outArtifact = path.join(releasesDir, artifactFileName)
+      const packaged = compressBinaryArtifact(binFile, outArtifact, opts.compress)
+      checksumEntries.push({
+        slug: spec.slug,
+        fileName: artifactFileName,
+        relativePath: path.relative(opts.outDir, packaged.outputPath),
+        sha256: packaged.sha256,
+        sizeBytes: packaged.sizeBytes,
+        compression: packaged.compression
+      })
+    }
   }
   builtDirs.push(buildMetaPackage(opts.outDir, PKG_JSON.version))
   builtDirs.push(buildUnscopedAliasPackage(opts.outDir, PKG_JSON.version))
+
+  if (opts.emitChecksums && checksumEntries.length > 0) {
+    const checksumsPath = writeChecksumsManifest(
+      opts.outDir,
+      PKG_JSON.version,
+      checksumEntries,
+      opts.releaseBaseUrl
+    )
+    console.log(`[build-npm] wrote release checksums manifest: ${checksumsPath}`)
+  }
 
   if (opts.pack) {
     for (const dir of builtDirs) {

@@ -70,6 +70,9 @@ import {
 import { handleMemorySlashCommand, type PsionicMemoryStore } from "./memoryStore.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import type { HookReloadResult } from "../hooks/runner.ts"
+import type { ModelGovernanceCheckResult } from "../policy/managedPolicy.ts"
+import type { PromptCacheTracker } from "../telemetry/cacheForensics.ts"
+import type { CostLedger } from "../telemetry/costLedger.ts"
 import {
   formatPermissionModeLabel,
   formatPermissionRulesSummary,
@@ -279,6 +282,11 @@ export interface CommandSessionAdapter {
     readonly totalInputTokens: number
     readonly totalOutputTokens: number
   }
+  readonly getCostLedger?: (() => CostLedger) | undefined
+  readonly getPromptCacheTracker?: (() => PromptCacheTracker) | undefined
+  readonly checkModelAllowed?:
+    | ((model: string, provider?: string) => ModelGovernanceCheckResult)
+    | undefined
   readonly getEstimatedContextTokens: () => number
   readonly isPersistentMode: () => boolean
   readonly enablePersistentMode: () => { readonly enabled: boolean; readonly changed: boolean }
@@ -521,6 +529,13 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     }
     const matched = matchCatalogModel(ctx.getCatalog(), args)
     if (matched) {
+      const policyCheck = ctx.checkModelAllowed?.(matched.id, matched.provider)
+      if (policyCheck && !policyCheck.allowed) {
+        return {
+          kind: "output",
+          text: policyCheck.reason ?? `Model '${matched.id}' is blocked by enterprise policy.`
+        }
+      }
       if (matched.localPsionic && matched.status === "local-installed") {
         return {
           kind: "boot-local-psionic",
@@ -540,6 +555,13 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     const cloudAuth = ctx.getCloudAuth()
     const mode = ctx.getMode()
     if (knownCloud) {
+      const policyCheck = ctx.checkModelAllowed?.(knownCloud.id, "openagents")
+      if (policyCheck && !policyCheck.allowed) {
+        return {
+          kind: "output",
+          text: policyCheck.reason ?? `Model '${knownCloud.id}' is blocked by enterprise policy.`
+        }
+      }
       if (cloudAuth && mode !== "local") {
         const nextEndpoint = buildOpenAgentsCloudEndpoint(cloudAuth, knownCloud.id)
         ctx.setEndpoint(nextEndpoint)
@@ -555,6 +577,14 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
           mode === "local"
             ? `Model '${knownCloud.id}' (${knownCloud.label}) is an OpenAgents Cloud model and unavailable in local mode. Switch with /mode auto or /mode cloud first.`
             : `Model '${knownCloud.id}' (${knownCloud.label}) requires OpenAgents Cloud login. Run /login (or \`psi login\`) to use Neon or Carbon via OpenAgents Cloud.`
+      }
+    }
+    const currentProvider = ctx.getEndpoint().provider
+    const policyCheck = ctx.checkModelAllowed?.(args, currentProvider)
+    if (policyCheck && !policyCheck.allowed) {
+      return {
+        kind: "output",
+        text: policyCheck.reason ?? `Model '${args}' is blocked by enterprise policy.`
       }
     }
     ctx.setModel(args)
@@ -820,14 +850,23 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
 
   usage: (_args, _raw, ctx) => {
     const stats = ctx.getStats()
+    const lines: Array<string> = [
+      `Turns:           ${stats.turns}`,
+      `Messages:        ${ctx.getHistoryLength()} (~${ctx.getEstimatedContextTokens().toLocaleString("en-US")} est. context tok)`,
+      `Input tokens:    ${stats.totalInputTokens.toLocaleString("en-US")}`,
+      `Output tokens:   ${stats.totalOutputTokens.toLocaleString("en-US")}`
+    ]
+    const ledger = ctx.getCostLedger?.()
+    if (ledger) {
+      lines.push(ledger.formatSummary())
+    }
+    const cacheTracker = ctx.getPromptCacheTracker?.()
+    if (cacheTracker) {
+      lines.push(cacheTracker.formatSummary())
+    }
     return {
       kind: "output",
-      text: [
-        `Turns:           ${stats.turns}`,
-        `Messages:        ${ctx.getHistoryLength()} (~${ctx.getEstimatedContextTokens().toLocaleString("en-US")} est. context tok)`,
-        `Input tokens:    ${stats.totalInputTokens.toLocaleString("en-US")}`,
-        `Output tokens:   ${stats.totalOutputTokens.toLocaleString("en-US")}`
-      ].join("\n")
+      text: lines.join("\n")
     }
   },
 

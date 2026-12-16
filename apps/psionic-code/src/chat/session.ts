@@ -355,6 +355,22 @@ import {
   type LoadedSession,
   type SessionTranscriptWriter
 } from "./transcript.ts"
+import {
+  EnterprisePolicyError,
+  checkModelAllowed,
+  evaluateEnterprisePolicyConstraints,
+  extractManagedHooks,
+  extractManagedMcpServerNames,
+  extractManagedPermissionRules,
+  filterPermissionRulesForPolicy,
+  type EnterpriseManagedPolicy,
+  type EnterprisePolicyEvaluation,
+  type ModelGovernanceCheckResult
+} from "../policy/managedPolicy.ts"
+import { PromptCacheTracker } from "../telemetry/cacheForensics.ts"
+import { CostLedger } from "../telemetry/costLedger.ts"
+import { LazyOtlpExporter } from "../telemetry/otel.ts"
+import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 export {
   ContentReplacementState,
@@ -634,6 +650,14 @@ export interface ChatSessionOptions {
   readonly mailboxPermissionTimeoutMs?: number | undefined
   /** Poll interval (ms) for mailbox-based permission IPC fallback (default: 20). */
   readonly mailboxPermissionPollIntervalMs?: number | undefined
+  /** Enterprise managed policy governing lockouts, model allow/deny, kill-switch, and version pinning. */
+  readonly enterprisePolicy?: EnterpriseManagedPolicy | undefined
+  /** Optional shared per-model USD cost ledger. */
+  readonly costLedger?: CostLedger | undefined
+  /** Optional shared prompt-cache prefix forensics tracker. */
+  readonly promptCacheTracker?: PromptCacheTracker | undefined
+  /** Optional post-trust lazy OTLP exporter. */
+  readonly otelExporter?: LazyOtlpExporter | undefined
 }
 
 function extractToolFilePath(rawArgs: string): string | undefined {
@@ -759,6 +783,10 @@ export class ChatSession {
   private readonly cliAgentDirs: ReadonlyArray<string> | undefined
   private readonly cliAgentProfiles: ReadonlyArray<CustomAgentProfile> | undefined
   private readonly pluginManagedPolicy: PluginManagedPolicy | undefined
+  private readonly enterprisePolicy: EnterpriseManagedPolicy | undefined
+  private readonly costLedger: CostLedger
+  private readonly promptCacheTracker: PromptCacheTracker
+  private readonly otelExporter: LazyOtlpExporter
   private readonly pluginsEnabled: boolean
   private mcpManager: McpManager | undefined
   private pluginLoadResult: PluginLoadResult
@@ -980,14 +1008,31 @@ export class ChatSession {
             trustedWorkspace: this.workspaceTrusted,
             managedSettingsPath: this.managedSettingsPath
           })
-    this.configuredPermissionRules = [...this.explicitPermissionRules, ...persistedRules]
+    this.enterprisePolicy = sessionOptions?.enterprisePolicy
+    const managedPolicyPermissionRules = extractManagedPermissionRules(this.enterprisePolicy)
+    this.configuredPermissionRules = [
+      ...filterPermissionRulesForPolicy(
+        [...managedPolicyPermissionRules, ...this.explicitPermissionRules, ...persistedRules],
+        this.enterprisePolicy
+      )
+    ]
+    this.costLedger = sessionOptions?.costLedger ?? new CostLedger()
+    this.promptCacheTracker = sessionOptions?.promptCacheTracker ?? new PromptCacheTracker()
+    this.otelExporter =
+      sessionOptions?.otelExporter ??
+      new LazyOtlpExporter({
+        trustedWorkspace: this.workspaceTrusted,
+        endpoint: this.enterprisePolicy?.telemetry?.otlpEndpoint,
+        headers: this.enterprisePolicy?.telemetry?.headers,
+        optedIn: this.enterprisePolicy?.telemetry?.enabled
+      })
     this.hookFetchImpl = sessionOptions?.hookFetchImpl
     this.hookLookupImpl = sessionOptions?.hookLookupImpl
     this.managedPluginDirs = sessionOptions?.managedPluginDirs
     this.managedAgentDirs = sessionOptions?.managedAgentDirs
     this.cliAgentDirs = sessionOptions?.cliAgentDirs
     this.cliAgentProfiles = sessionOptions?.cliAgentProfiles
-    this.pluginManagedPolicy = sessionOptions?.pluginManagedPolicy
+    this.pluginManagedPolicy = sessionOptions?.pluginManagedPolicy ?? this.enterprisePolicy?.pluginPolicy
     this.pluginsEnabled =
       sessionOptions?.enablePlugins !== undefined
         ? sessionOptions.enablePlugins
@@ -1016,14 +1061,24 @@ export class ChatSession {
           lspServers: [],
           outputStyles: []
         }
-    if (this.mcpManager && this.pluginLoadResult.mcpServers.length > 0) {
-      this.mcpManager.setPluginServers(this.pluginLoadResult.mcpServers)
+    if (this.mcpManager) {
+      if (this.pluginLoadResult.mcpServers.length > 0) {
+        this.mcpManager.setPluginServers(this.pluginLoadResult.mcpServers)
+      }
+      if (this.enterprisePolicy?.allowManagedMcpServersOnly) {
+        this.mcpManager.setManagedMcpPolicy({
+          allowManagedMcpServersOnly: true,
+          managedMcpServerNames: [...extractManagedMcpServerNames(this.enterprisePolicy)]
+        })
+      }
     }
     this.hookRunner = new HookRunner({
       cwd: this.cwd,
       homeDir: this.homeDir,
       sessionHooks: sessionOptions?.hooks,
       pluginHooks: this.pluginLoadResult.hooks,
+      managedHooks: extractManagedHooks(this.enterprisePolicy),
+      allowManagedHooksOnly: this.enterprisePolicy?.allowManagedHooksOnly === true,
       loadSettingsHooks: sessionOptions?.loadSettingsHooks,
       trustWorkspaceHooks: sessionOptions?.trustWorkspaceHooks ?? this.workspaceTrusted,
       fetchImpl: this.hookFetchImpl,
@@ -2160,7 +2215,13 @@ export class ChatSession {
         trustedWorkspace: this.workspaceTrusted,
         managedSettingsPath: this.managedSettingsPath
       })
-      this.configuredPermissionRules = [...this.explicitPermissionRules, ...persisted]
+      const managedRules = extractManagedPermissionRules(this.enterprisePolicy)
+      this.configuredPermissionRules = [
+        ...filterPermissionRulesForPolicy(
+          [...managedRules, ...this.explicitPermissionRules, ...persisted],
+          this.enterprisePolicy
+        )
+      ]
     }
     if (s.permissionMode !== undefined) {
       this.permissionMode = enforcePermissionFloor(
@@ -2880,6 +2941,12 @@ export class ChatSession {
     this.mcpManager = manager
     if (manager) {
       manager.setPluginServers(this.pluginLoadResult.mcpServers)
+      if (this.enterprisePolicy?.allowManagedMcpServersOnly) {
+        manager.setManagedMcpPolicy({
+          allowManagedMcpServersOnly: true,
+          managedMcpServerNames: [...extractManagedMcpServerNames(this.enterprisePolicy)]
+        })
+      }
     }
   }
 
@@ -3005,10 +3072,16 @@ export class ChatSession {
   }
 
   getPermissionRules(): ReadonlyArray<PermissionRule> {
-    return [...this.configuredPermissionRules, ...this.sessionAllowRules]
+    return filterPermissionRulesForPolicy(
+      [...this.configuredPermissionRules, ...this.sessionAllowRules],
+      this.enterprisePolicy
+    )
   }
 
   addPermissionRule(rule: PermissionRule): void {
+    if (this.enterprisePolicy?.allowManagedPermissionRulesOnly && rule.source !== "policy") {
+      return
+    }
     if (rule.source === "session") {
       this.sessionAllowRules.push(rule)
     } else {
@@ -3017,6 +3090,9 @@ export class ChatSession {
   }
 
   addSessionAllowRule(toolName: string, pattern?: string): void {
+    if (this.enterprisePolicy?.allowManagedPermissionRulesOnly) {
+      return
+    }
     const normalizedPattern = pattern?.trim()
     const effectivePattern =
       normalizedPattern && normalizedPattern.length > 0 ? normalizedPattern : undefined
@@ -3148,7 +3224,42 @@ export class ChatSession {
     this.learnedContextWindowTokens = undefined
   }
 
+  getEnterprisePolicy(): EnterpriseManagedPolicy | undefined {
+    return this.enterprisePolicy
+  }
+
+  evaluateEnterprisePolicy(currentVersion: string = PSIONIC_CODE_VERSION): EnterprisePolicyEvaluation {
+    return evaluateEnterprisePolicyConstraints(this.enterprisePolicy, {
+      currentVersion,
+      model: this.endpoint.model,
+      provider: this.endpoint.provider
+    })
+  }
+
+  checkModelAllowedByPolicy(model: string, provider?: string): ModelGovernanceCheckResult {
+    return checkModelAllowed(model, provider ?? this.endpoint.provider, this.enterprisePolicy)
+  }
+
+  getCostLedger(): CostLedger {
+    return this.costLedger
+  }
+
+  getPromptCacheTracker(): PromptCacheTracker {
+    return this.promptCacheTracker
+  }
+
+  getOtelExporter(): LazyOtlpExporter {
+    return this.otelExporter
+  }
+
   setEndpoint(endpoint: ChatEndpoint): void {
+    const check = checkModelAllowed(endpoint.model, endpoint.provider, this.enterprisePolicy)
+    if (!check.allowed) {
+      throw new EnterprisePolicyError(
+        check.code ?? "model_denied",
+        check.reason ?? `Model '${endpoint.model}' is blocked by enterprise managed policy.`
+      )
+    }
     const prev = this.endpoint.model
     this.endpoint = endpoint
     this.learnedContextWindowTokens = undefined
@@ -3160,6 +3271,13 @@ export class ChatSession {
   setModel(model: string): void {
     const trimmed = model.trim()
     if (trimmed.length === 0) return
+    const check = checkModelAllowed(trimmed, this.endpoint.provider, this.enterprisePolicy)
+    if (!check.allowed) {
+      throw new EnterprisePolicyError(
+        check.code ?? "model_denied",
+        check.reason ?? `Model '${trimmed}' is blocked by enterprise managed policy.`
+      )
+    }
     const prev = this.endpoint.model
     this.endpoint = { ...this.endpoint, model: trimmed }
     this.learnedContextWindowTokens = undefined
@@ -3503,6 +3621,9 @@ export class ChatSession {
       getTranscript: () => this.transcript,
       getHistoryLength: () => this.history.length,
       getStats: () => this.getStats(),
+      getCostLedger: () => this.costLedger,
+      getPromptCacheTracker: () => this.promptCacheTracker,
+      checkModelAllowed: (m, p) => this.checkModelAllowedByPolicy(m, p),
       getEstimatedContextTokens: () => this.getEstimatedContextTokens(),
       isPersistentMode: () => this.persistentMode,
       enablePersistentMode: () => this.enablePersistentMode(),
@@ -3566,6 +3687,22 @@ export class ChatSession {
       readonly turnBudgetMs?: number | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
+    if (this.enterprisePolicy) {
+      const policyEval = evaluateEnterprisePolicyConstraints(this.enterprisePolicy, {
+        currentVersion: PSIONIC_CODE_VERSION,
+        model: this.endpoint.model,
+        provider: this.endpoint.provider
+      })
+      if (!policyEval.allowed) {
+        return Stream.fail(
+          new ChatProviderError({
+            message:
+              policyEval.violations[0]?.message ?? "Turn blocked by enterprise managed policy.",
+            provider: this.endpoint.provider
+          })
+        )
+      }
+    }
     const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
       this.resolveTurnToolSurface()
     const wireTools = toWireToolDefinitions(visibleTools)
@@ -5433,6 +5570,16 @@ export class ChatSession {
         return out
       }
 
+      if (round === 0) {
+        const sysMsg = turnMessages[0]?.role === "system" ? turnMessages[0].content : ""
+        this.promptCacheTracker.recordTurn({
+          model: activeTurnEndpoint.model,
+          systemPrompt: typeof sysMsg === "string" ? sysMsg : "",
+          tools: wireTools,
+          messages: turnMessages
+        })
+      }
+
       const modelStream = streamChatTurn(activeTurnEndpoint, turnMessages, {
         tools: wireTools,
         toolChoice,
@@ -5490,6 +5637,47 @@ export class ChatSession {
           if (done.usage.cachedInputTokens !== undefined) {
             sawCachedInput = true
             totalCachedInput += done.usage.cachedInputTokens
+          }
+          const costEntry = this.costLedger.recordUsage({
+            model: activeTurnEndpoint.model,
+            provider: activeTurnEndpoint.provider,
+            inputTokens: done.usage.inputTokens,
+            cachedInputTokens: done.usage.cachedInputTokens,
+            outputTokens: done.usage.outputTokens
+          })
+          if (this.otelExporter.enabled) {
+            this.otelExporter.recordSpan({
+              name: "psionic.model.round",
+              status: "ok",
+              attributes: {
+                "psionic.model": activeTurnEndpoint.model,
+                "psionic.provider": activeTurnEndpoint.provider,
+                "psionic.turn": turnNumber,
+                "psionic.round": round + 1,
+                "gen_ai.usage.input_tokens": done.usage.inputTokens,
+                "gen_ai.usage.output_tokens": done.usage.outputTokens
+              }
+            })
+            this.otelExporter.recordMetric({
+              name: "psionic.tokens.input",
+              value: done.usage.inputTokens,
+              unit: "tokens",
+              attributes: { model: activeTurnEndpoint.model, provider: activeTurnEndpoint.provider }
+            })
+            this.otelExporter.recordMetric({
+              name: "psionic.tokens.output",
+              value: done.usage.outputTokens,
+              unit: "tokens",
+              attributes: { model: activeTurnEndpoint.model, provider: activeTurnEndpoint.provider }
+            })
+            this.otelExporter.recordMetric({
+              name: "psionic.cost.usd",
+              value: costEntry.estimatedUsd,
+              unit: "USD",
+              kind: "gauge",
+              attributes: { model: activeTurnEndpoint.model, provider: activeTurnEndpoint.provider }
+            })
+            void this.otelExporter.flush()
           }
         }
         if (done.metrics) {

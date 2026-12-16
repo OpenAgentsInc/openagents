@@ -40,6 +40,7 @@ export const HookDecision = Schema.Literals(["allow", "deny", "ask", "defer"])
 export type HookDecision = typeof HookDecision.Type
 
 export const HookConfigSource = Schema.Literals([
+  "policy",
   "session",
   "plugin",
   "localSettings",

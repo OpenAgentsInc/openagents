@@ -861,6 +861,8 @@ export interface HookRunnerOptions {
   readonly homeDir?: string | undefined
   readonly sessionHooks?: ReadonlyArray<HookDefinition> | undefined
   readonly pluginHooks?: ReadonlyArray<HookDefinition> | undefined
+  readonly managedHooks?: ReadonlyArray<HookDefinition> | undefined
+  readonly allowManagedHooksOnly?: boolean | undefined
   readonly loadSettingsHooks?: boolean | undefined
   readonly trustWorkspaceHooks?: boolean | undefined
   readonly fetchImpl?: typeof fetch | undefined
@@ -901,6 +903,8 @@ export class HookRunner {
   private readonly homeDir: string | undefined
   private readonly sessionHooks: ReadonlyArray<HookDefinition>
   private pluginHooks: ReadonlyArray<HookDefinition>
+  private managedHooks: ReadonlyArray<HookDefinition>
+  private allowManagedHooksOnly: boolean
   private readonly loadSettingsHooks: boolean
   private readonly trustWorkspaceHooks: boolean
   private readonly defaultFetchImpl: typeof fetch | undefined
@@ -922,6 +926,10 @@ export class HookRunner {
     this.pluginHooks = Object.freeze(
       (options.pluginHooks ?? []).map((h) => Object.freeze({ ...h, source: h.source ?? "plugin" }))
     )
+    this.managedHooks = Object.freeze(
+      (options.managedHooks ?? []).map((h) => Object.freeze({ ...h, source: "policy" as const }))
+    )
+    this.allowManagedHooksOnly = options.allowManagedHooksOnly === true
     this.loadSettingsHooks = options.loadSettingsHooks !== false
     this.trustWorkspaceHooks = options.trustWorkspaceHooks !== false
     this.defaultFetchImpl = options.fetchImpl
@@ -932,6 +940,20 @@ export class HookRunner {
 
   private captureSnapshot(): HookReloadResult {
     const previousCount = this.snapshot.length
+    if (this.allowManagedHooksOnly) {
+      this.snapshot = Object.freeze([...this.managedHooks])
+      this.loadedFiles = Object.freeze([])
+      this.snapshotVersion += 1
+      this.capturedAt = new Date().toISOString()
+      return {
+        version: this.snapshotVersion,
+        previousCount,
+        nextCount: this.snapshot.length,
+        loadedFiles: this.loadedFiles,
+        capturedAt: this.capturedAt
+      }
+    }
+
     const persisted = this.loadSettingsHooks
       ? loadPersistedHookDefinitions({
           cwd: this.cwd,
@@ -941,6 +963,7 @@ export class HookRunner {
       : { hooks: [], loadedFiles: [] }
 
     const combined: Array<HookDefinition> = [
+      ...this.managedHooks,
       ...this.sessionHooks,
       ...this.pluginHooks,
       ...persisted.hooks.map((h) => Object.freeze({ ...h }))

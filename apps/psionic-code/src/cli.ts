@@ -7,9 +7,7 @@
  */
 import { pathToFileURL } from "node:url"
 import type { ExportFormat } from "./chat/atif.ts"
-import { parseGoalBudget } from "./chat/goalMode.ts"
-import { parseAgentPermissionMode, type AgentPermissionMode } from "./chat/permissions.ts"
-import { parseUsdCapMicros } from "./chat/rsiMode.ts"
+import type { AgentPermissionMode } from "./chat/permissions.ts"
 import type {
   DecoderHarnessProfile,
   PreferenceThemeName,
@@ -18,7 +16,59 @@ import type {
 } from "./chat/preferences.ts"
 import type { ExecutionMode } from "./chat/provider.ts"
 import type { HeadlessOutputFormat } from "./modes/headless.ts"
+import { StartupProfiler } from "./telemetry/startupProfiler.ts"
 import { PSIONIC_CODE_BIN, PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "./version.ts"
+
+function parseGoalBudgetFast(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim().toLowerCase().replaceAll("_", "").replaceAll(",", "")
+  const match = /^(\d+(?:\.\d+)?)(k|m)?$/.exec(trimmed)
+  if (!match) return undefined
+  const num = Number.parseFloat(match[1] ?? "")
+  if (!Number.isFinite(num) || num <= 0) return undefined
+  const unit = match[2]
+  if (unit === "m") return Math.round(num * 1_000_000)
+  if (unit === "k") return Math.round(num * 1_000)
+  return Math.round(num)
+}
+
+function parseUsdCapMicrosFast(raw: string | undefined): number | undefined {
+  if (!raw) return undefined
+  const trimmed = raw.trim()
+  const match = /^\$?(\d+(?:\.\d{1,2})?)$/.exec(trimmed)
+  if (!match?.[1]) return undefined
+  const dollars = Number.parseFloat(match[1])
+  if (!Number.isFinite(dollars) || dollars <= 0) return undefined
+  return Math.round(dollars * 1_000_000)
+}
+
+function parseAgentPermissionModeFast(raw: string): AgentPermissionMode | undefined {
+  const lower = raw.trim().toLowerCase()
+  switch (lower) {
+    case "auto":
+      return "auto"
+    case "plan":
+      return "plan"
+    case "ask":
+      return "ask"
+    case "manual":
+      return "manual"
+    case "acceptedits":
+    case "accept-edits":
+    case "accept_edits":
+      return "acceptEdits"
+    case "dontask":
+    case "dont-ask":
+    case "dont_ask":
+      return "dontAsk"
+    case "bypasspermissions":
+    case "bypass-permissions":
+    case "bypass_permissions":
+      return "bypassPermissions"
+    default:
+      return undefined
+  }
+}
 
 export interface CliResult {
   readonly exitCode: number
@@ -47,9 +97,14 @@ export interface ParsedCliArgs {
     | "models"
     | "provider"
     | "replay-policy"
+    | "update"
     | "error"
   readonly executionMode: ExecutionMode
   readonly explicitMode: boolean
+  readonly bare?: boolean | undefined
+  readonly updateCheckOnly?: boolean | undefined
+  readonly updateVersion?: string | undefined
+  readonly updateReleaseUrl?: string | undefined
   readonly modelsSubcommand?: string | undefined
   readonly modelsPackId?: string | undefined
   readonly providerArgs?: ReadonlyArray<string> | undefined
@@ -119,6 +174,7 @@ export function formatHelp(): string {
     `  ${PSIONIC_CODE_BIN} whoami                         Show logged-in OpenAgents account & credits`,
     `  ${PSIONIC_CODE_BIN} acp [options]                  Run bidirectional ACP JSON-RPC 2.0 server over stdio`,
     `  ${PSIONIC_CODE_BIN} mcp serve [options]            Run MCP stdio JSON-RPC 2.0 server exposing workspace tools`,
+    `  ${PSIONIC_CODE_BIN} update [--check] [--version V] Check for or install a verified Psionic Code binary update`,
     `  ${PSIONIC_CODE_BIN} -p "your prompt" [options]     Run headless streaming chat turn (supports piped stdin)`,
     "",
     "Mode & Model Options:",
@@ -170,6 +226,7 @@ export function formatHelp(): string {
     "  --no-browser            Print the login URL without auto-opening a browser",
     "",
     "General:",
+    "  --bare                  Minimal fast-path startup (skips non-essential onboarding/discovery)",
     "  -v, --version           Print version and exit",
     "  -h, --help              Print this help message and exit",
     "",
@@ -227,6 +284,10 @@ export function parseCliArgs(
   let apiKey: string | undefined
   let noBrowser = false
   let json = false
+  let bare: boolean | undefined
+  let updateCheckOnly: boolean | undefined
+  let updateVersion: string | undefined
+  let updateReleaseUrl: string | undefined
   let printRequested = false
   let subcommand:
     | "acp"
@@ -239,6 +300,7 @@ export function parseCliArgs(
     | "models"
     | "provider"
     | "replay-policy"
+    | "update"
     | undefined
   let modelsSubcommand: string | undefined
   let modelsPackId: string | undefined
@@ -280,7 +342,8 @@ export function parseCliArgs(
     args[0] === "export" ||
     args[0] === "setup" ||
     args[0] === "models" ||
-    args[0] === "replay-policy"
+    args[0] === "replay-policy" ||
+    args[0] === "update"
   ) {
     subcommand = args[0]
     startIndex = 1
@@ -317,11 +380,56 @@ export function parseCliArgs(
     const arg = args[i]
     if (arg === undefined) continue
 
+    if (subcommand === "update") {
+      if (arg === "--check") {
+        updateCheckOnly = true
+        continue
+      }
+      if (arg === "--version" || arg.startsWith("--version=")) {
+        const hasEq = arg.includes("=")
+        const val = hasEq ? arg.slice("--version=".length) : args[i + 1]
+        if (!val || val.trim().length === 0) {
+          return {
+            mode: "error",
+            executionMode,
+            explicitMode,
+            noBrowser,
+            json,
+            error: "Missing value for --version in `update`"
+          }
+        }
+        updateVersion = val.trim()
+        if (!hasEq) i += 1
+        continue
+      }
+      if (arg === "--release-url" || arg.startsWith("--release-url=")) {
+        const hasEq = arg.includes("=")
+        const val = hasEq ? arg.slice("--release-url=".length) : args[i + 1]
+        if (!val || val.trim().length === 0) {
+          return {
+            mode: "error",
+            executionMode,
+            explicitMode,
+            noBrowser,
+            json,
+            error: "Missing value for --release-url"
+          }
+        }
+        updateReleaseUrl = val.trim()
+        if (!hasEq) i += 1
+        continue
+      }
+    }
+
     if (arg === "--version" || arg === "-v" || arg === "-V") {
       return { mode: "version", executionMode, explicitMode: false, noBrowser: false, json: false }
     }
     if (arg === "--help" || arg === "-h") {
       return { mode: "help", executionMode, explicitMode: false, noBrowser: false, json: false }
+    }
+    if (arg === "--bare") {
+      bare = true
+      continue
     }
     if (arg === "--cloud") {
       executionMode = "cloud"
@@ -529,7 +637,7 @@ export function parseCliArgs(
     ) {
       const hasEq = arg.includes("=")
       const rawVal = hasEq ? arg.slice(arg.indexOf("=") + 1) : args[i + 1]
-      const parsedPerm = rawVal ? parseAgentPermissionMode(rawVal) : undefined
+      const parsedPerm = rawVal ? parseAgentPermissionModeFast(rawVal) : undefined
       if (!parsedPerm) {
         return {
           mode: "error",
@@ -579,7 +687,7 @@ export function parseCliArgs(
     }
     if (arg === "--goal-budget") {
       const next = args[i + 1]
-      const parsedBudget = parseGoalBudget(next)
+      const parsedBudget = parseGoalBudgetFast(next)
       if (parsedBudget === undefined) {
         return {
           mode: "error",
@@ -629,7 +737,7 @@ export function parseCliArgs(
     }
     if (arg === "--rsi-cap") {
       const next = args[i + 1]
-      const micros = parseUsdCapMicros(next)
+      const micros = parseUsdCapMicrosFast(next)
       if (micros === undefined) {
         return {
           mode: "error",
@@ -991,6 +1099,10 @@ export function parseCliArgs(
       mode: subcommand,
       executionMode,
       explicitMode,
+      bare,
+      updateCheckOnly,
+      updateVersion,
+      updateReleaseUrl,
       modelsSubcommand,
       modelsPackId,
       model,
@@ -1036,6 +1148,7 @@ export function parseCliArgs(
       mode: "print",
       executionMode,
       explicitMode,
+      bare,
       prompt: effectivePrompt,
       model,
       subagentModel,
@@ -1071,6 +1184,7 @@ export function parseCliArgs(
     mode: "tui",
     executionMode,
     explicitMode,
+    bare,
     prompt,
     model,
     subagentModel,
@@ -1125,22 +1239,46 @@ function isOpenTuiRuntimeSupported(): boolean {
 }
 
 export async function main(argv: ReadonlyArray<string>): Promise<number> {
+  const profiler = new StartupProfiler()
   const stdinIsPiped = process.stdin.isTTY !== true
-  const parsed = parseCliArgs(argv, { stdinIsPiped })
+  const parsed = profiler.measureSync("parse-args", () => parseCliArgs(argv, { stdinIsPiped }))
   if (parsed.mode === "version") {
-    process.stdout.write(`${formatVersion()}\n`)
+    profiler.measureSync("version-fast-path", () => {
+      process.stdout.write(`${formatVersion()}\n`)
+    })
+    profiler.writeReport()
     return 0
   }
   if (parsed.mode === "help") {
-    process.stdout.write(`${formatHelp()}\n`)
+    profiler.measureSync("help-fast-path", () => {
+      process.stdout.write(`${formatHelp()}\n`)
+    })
+    profiler.writeReport()
     return 0
   }
   if (parsed.mode === "error") {
     process.stderr.write(`${parsed.error ?? "Invalid arguments"}\n`)
+    profiler.writeReport()
     return 2
   }
-  const { ensureLoopbackNoProxy } = await import("./runtime/network.ts")
-  ensureLoopbackNoProxy()
+  if (parsed.mode === "update") {
+    const { runUpdateCli } = await profiler.measureAsync(
+      "import-update-cli",
+      () => import("./modes/updateCli.ts")
+    )
+    const code = await runUpdateCli({
+      checkOnly: parsed.updateCheckOnly,
+      targetVersion: parsed.updateVersion,
+      releaseUrl: parsed.updateReleaseUrl,
+      json: parsed.json
+    })
+    profiler.writeReport()
+    return code
+  }
+  await profiler.measureAsync("network-init", async () => {
+    const { ensureLoopbackNoProxy } = await import("./runtime/network.ts")
+    ensureLoopbackNoProxy()
+  })
   if (parsed.mode === "login") {
     const { runLoginCli } = await import("./modes/authCli.ts")
     return runLoginCli({
@@ -1314,29 +1452,38 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     : undefined
   let effectiveModel: string | undefined = parsed.model
 
-  const { needsFirstRunOnboarding, runFirstRunOnboarding } = await import("./modes/setupCli.ts")
-  if (
-    needsFirstRunOnboarding({
-      explicitMode: parsed.explicitMode,
-      executionMode: parsed.executionMode,
-      baseUrl: parsed.baseUrl
-    })
-  ) {
-    const onboarding = await runFirstRunOnboarding({
-      requestedMode: parsed.explicitMode ? parsed.executionMode : undefined
-    })
-    if (onboarding.action === "cancelled") {
-      return 0
-    }
-    if (onboarding.mode && !effectiveMode) {
-      effectiveMode = onboarding.mode
-    }
-    if (onboarding.model && !effectiveModel) {
-      effectiveModel = onboarding.model
+  if (!parsed.bare) {
+    const { needsFirstRunOnboarding, runFirstRunOnboarding } = await profiler.measureAsync(
+      "import-setup-cli",
+      () => import("./modes/setupCli.ts")
+    )
+    if (
+      needsFirstRunOnboarding({
+        explicitMode: parsed.explicitMode,
+        executionMode: parsed.executionMode,
+        baseUrl: parsed.baseUrl
+      })
+    ) {
+      const onboarding = await runFirstRunOnboarding({
+        requestedMode: parsed.explicitMode ? parsed.executionMode : undefined
+      })
+      if (onboarding.action === "cancelled") {
+        profiler.writeReport()
+        return 0
+      }
+      if (onboarding.mode && !effectiveMode) {
+        effectiveMode = onboarding.mode
+      }
+      if (onboarding.model && !effectiveModel) {
+        effectiveModel = onboarding.model
+      }
     }
   }
 
-  const { launchChatTui } = await import("./tui/chatApp.ts")
+  const { launchChatTui } = await profiler.measureAsync("import-tui", () =>
+    import("./tui/chatApp.ts")
+  )
+  profiler.writeReport()
   await launchChatTui({
     mode: effectiveMode,
     baseUrl: parsed.baseUrl,

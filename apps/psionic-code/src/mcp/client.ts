@@ -1261,6 +1261,9 @@ export interface McpManagerOptions {
   readonly autoBackgroundThresholdMs?: number | undefined
   readonly toolCallTimeoutMs?: number | undefined
   readonly pluginServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
+  readonly allowManagedMcpServersOnly?: boolean | undefined
+  readonly managedMcpServerNames?: ReadonlyArray<string> | undefined
+  readonly managedMcpServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
 }
 
 export class McpManager {
@@ -1279,6 +1282,9 @@ export class McpManager {
   private autoBackgroundThresholdMs: number
   private readonly toolCallTimeoutMs?: number | undefined
   private pluginServers: ReadonlyArray<DiscoveredLocalMcpServer>
+  private allowManagedMcpServersOnly: boolean
+  private managedMcpServerNames: ReadonlySet<string>
+  private managedMcpServers: ReadonlyArray<DiscoveredLocalMcpServer>
   private readonly states = new Map<string, McpServerState>()
   private readonly connections = new Map<string, McpTransportConnection>()
   private readonly reconnectAttempts = new Map<string, number>()
@@ -1305,6 +1311,11 @@ export class McpManager {
     )
     this.toolCallTimeoutMs = options.toolCallTimeoutMs
     this.pluginServers = options.pluginServers ? [...options.pluginServers] : []
+    this.allowManagedMcpServersOnly = options.allowManagedMcpServersOnly === true
+    this.managedMcpServerNames = new Set(
+      (options.managedMcpServerNames ?? []).map((n) => normalizeServerKey(n))
+    )
+    this.managedMcpServers = options.managedMcpServers ? [...options.managedMcpServers] : []
     this.refreshDiscovery()
   }
 
@@ -1316,6 +1327,25 @@ export class McpManager {
     servers: ReadonlyArray<DiscoveredLocalMcpServer>
   ): ReadonlyArray<McpServerState> {
     this.pluginServers = [...servers]
+    return this.refreshDiscovery()
+  }
+
+  /**
+   * Apply enterprise managed-only MCP lockout (`allowManagedMcpServersOnly`) and
+   * managed server allowlist, disconnecting any non-managed servers immediately.
+   */
+  setManagedMcpPolicy(options: {
+    readonly allowManagedMcpServersOnly: boolean
+    readonly managedMcpServerNames?: ReadonlyArray<string> | undefined
+    readonly managedMcpServers?: ReadonlyArray<DiscoveredLocalMcpServer> | undefined
+  }): ReadonlyArray<McpServerState> {
+    this.allowManagedMcpServersOnly = options.allowManagedMcpServersOnly
+    this.managedMcpServerNames = new Set(
+      (options.managedMcpServerNames ?? []).map((n) => normalizeServerKey(n))
+    )
+    if (options.managedMcpServers !== undefined) {
+      this.managedMcpServers = [...options.managedMcpServers]
+    }
     return this.refreshDiscovery()
   }
 
@@ -1353,7 +1383,7 @@ export class McpManager {
   }
 
   refreshDiscovery(): ReadonlyArray<McpServerState> {
-    const psionicServers = readPsionicMcpConfig(this.homeDir)
+    const psionicServers = this.allowManagedMcpServersOnly ? [] : readPsionicMcpConfig(this.homeDir)
     const discovered = discoverLocalAgentMcpServers({
       ...(this.trustedWorkspace ? { workspaceDir: this.cwd } : {}),
       homeDir: this.homeDir,
@@ -1361,7 +1391,21 @@ export class McpManager {
     })
 
     const merged = new Map<string, DiscoveredLocalMcpServer>()
-    for (const s of [...psionicServers, ...discovered, ...this.pluginServers]) {
+    const candidates = this.allowManagedMcpServersOnly
+      ? [
+          ...this.managedMcpServers,
+          ...discovered.filter(
+            (s) =>
+              this.managedMcpServerNames.has(normalizeServerKey(s.name)) ||
+              s.sources.some(
+                (src) =>
+                  src.displayPath.includes("managed-settings") ||
+                  src.filePath.includes("managed-settings")
+              )
+          )
+        ]
+      : [...this.managedMcpServers, ...psionicServers, ...discovered, ...this.pluginServers]
+    for (const s of candidates) {
       const k = normalizeServerKey(s.name)
       if (!merged.has(k)) {
         merged.set(k, s)
