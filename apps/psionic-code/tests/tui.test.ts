@@ -156,6 +156,11 @@ describe("Psionic Code TUI layout & hierarchy", () => {
     expect(PSIONIC_INLINE_WARP_FRAMES).toHaveLength(8)
     for (const frame of PSIONIC_PYLON_FRAMES) {
       expect(frame).toHaveLength(5)
+      for (const row of frame) {
+        // Strictly 29 narrow columns on every row (zero East Asian Wide jitter)
+        expect(Array.from(row)).toHaveLength(29)
+        expect(row).not.toMatch(/[《》〈〉]/)
+      }
     }
 
     const ansiFrame = renderPsionicPylonAnsi(3, {

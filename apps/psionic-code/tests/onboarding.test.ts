@@ -14,7 +14,13 @@ import {
 } from "../src/chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import { parseCliArgs } from "../src/cli.ts"
-import { needsFirstRunOnboarding, runFirstRunOnboarding, runModelsCli } from "../src/modes/setupCli.ts"
+import {
+  needsFirstRunOnboarding,
+  renderDownloadProgressLine,
+  runFirstRunOnboarding,
+  runModelsCli
+} from "../src/modes/setupCli.ts"
+import { stripAnsi } from "../src/tui/psionicLoader.ts"
 
 function makeMacHw(ramGB: number, freeDiskGB = 120): PsionicHardwareSelectionReport {
   return {
@@ -71,13 +77,17 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "oa-psi-onboard-pq4a-"))
     try {
       let out = ""
+      let menuOut = ""
       const downloadedPackIds: Array<string> = []
       const downloadedCompanionIds: Array<string> = []
       const outcome = await runFirstRunOnboarding({
         homeDir: tmp,
         env: {},
         probeHardwareFn: async () => makeMacHw(64),
-        askFn: async () => "1",
+        askFn: async (prompt) => {
+          menuOut = `${out}${prompt}`
+          return "1"
+        },
         writeOut: (s) => {
           out += s
         },
@@ -103,8 +113,56 @@ describe("Psionic Code First-Run Onboarding & Setup/Models CLI", () => {
       expect(downloadedCompanionIds).toContain("qwen4-dflash2-b8")
       expect(downloadedCompanionIds).toContain("nemotron-decision-config")
       expect(downloadedCompanionIds).toContain("nemotron-decision-tokenizer")
-      expect(out).toContain("Download PQ4A + Nemotron 3.5 Decision 8B locally (Recommended")
-      expect(out).toContain("PirateFace + NostrFace")
+      expect(out).toContain("[1] PQ4A + Decision 8B")
+      expect(out).toContain("PQ4A ready")
+      // Keep onboarding menu ultra-concise (well under 35 words before install begins)
+      const menuWords = stripAnsi(menuOut)
+        .replace(/[^A-Za-z0-9$.+-]+/g, " ")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean)
+      expect(menuWords.length).toBeLessThanOrEqual(35)
+
+      // Progress bar must stay strictly <= 78 visible columns (zero line-wrap flood) and erase line
+      const swarmLine = renderDownloadProgressLine(
+        {
+          stage: "base",
+          itemLabel: "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf",
+          itemIndex: 1,
+          itemTotal: 3,
+          progress: {
+            variantId: "qwen4-35b-a3b-q4_k_m",
+            phase: "downloading",
+            downloadedBytes: 18 * 1024 ** 3,
+            totalBytes: 30.6 * 1024 ** 3,
+            bytesPerSec: 55.9 * 1024 * 1024,
+            etaSeconds: 232,
+            verifyPct: 0,
+            source: "swarm",
+            connectedPeers: 14,
+            seeders: 5
+          }
+        },
+        7,
+        true,
+        78
+      )
+      expect(swarmLine.startsWith("\r\x1b[K")).toBe(true)
+      expect(Array.from(stripAnsi(swarmLine).replace(/\r/g, "")).length).toBeLessThanOrEqual(78)
+
+      const doneLine = renderDownloadProgressLine(
+        {
+          stage: "done",
+          itemLabel: "✓ Qwen4-35B-A3B-Q4_K_M.gguf verified",
+          itemIndex: 1,
+          itemTotal: 3
+        },
+        8,
+        true,
+        78
+      )
+      expect(doneLine.startsWith("\r\x1b[K")).toBe(true)
+      expect(doneLine.endsWith("\n")).toBe(true)
 
       const prefs = readStoredPreferences(tmp)
       expect(prefs?.onboardingCompleted).toBe(true)

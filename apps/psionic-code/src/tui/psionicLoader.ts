@@ -31,66 +31,66 @@ export const PSIONIC_PALETTE_STOPS: readonly string[] = [
 export const PSIONIC_LOADER_INTERVAL_MS = 90
 
 /**
- * 8-frame, 5-line faceted Psionic Pylon warp-in animation (29 columns wide).
- * Each frame pulses concentric crystalline field rings and diagonal energy arcs
- * around the central `Ψ` core.
+ * 8-frame, 5-line faceted Psionic Pylon warp-in animation (strictly 29 narrow columns wide).
+ * Every row uses strictly 1-column glyphs (zero CJK East Asian Wide brackets) centered on
+ * column 14 so status text on the right never jitters horizontally across frames.
  */
 export const PSIONIC_PYLON_FRAMES: readonly (readonly [string, string, string, string, string])[] = [
   [
-    "            ·   ╱▲╲   ·      ",
-    "          ·   ╱ ╱◇╲ ╲   ·    ",
-    "        ·   ‹ 《─Ψ─》 ›   ·  ",
-    "          ·   ╲ ╲◇╱ ╱   ·    ",
-    "            ·   ╲▼╱   ·      "
+    "         ·   ╱▲╲   ·         ",
+    "       ·   ╱ ╱◇╲ ╲   ·       ",
+    "      ·   ‹ ⟨─Ψ─⟩ ›   ·      ",
+    "       ·   ╲ ╲◇╱ ╱   ·       ",
+    "         ·   ╲▼╱   ·         "
   ],
   [
-    "          ·   · ╱▲╲ ·   ·    ",
-    "        ·   ╱  ╱◈Ψ◈╲  ╲   ·  ",
-    "       ·  ‹« 《══╬══》 »›  · ",
-    "        ·   ╲  ╲◈Ψ◈╱  ╱   ·  ",
-    "          ·   · ╲▼╱ ·   ·    "
+    "        ·  · ╱▲╲ ·  ·        ",
+    "      ·  ╱  ╱◈Ψ◈╲  ╲  ·      ",
+    "      · ‹« ⟨══╬══⟩ »› ·      ",
+    "      ·  ╲  ╲◈Ψ◈╱  ╱  ·      ",
+    "        ·  · ╲▼╱ ·  ·        "
   ],
   [
-    "        ·   ✦  ╱╱▲╲╲  ✦   ·  ",
-    "      ·  ╱   ╱╱◈✦Ψ✦◈╲╲   ╲  ·",
-    "     ═〈  «《═══◈╬◈═══》»  〉═",
-    "      ·  ╲   ╲╲◈✦Ψ✦◈╱╱   ╱  ·",
-    "        ·   ✦  ╲╲▼╱╱  ✦   ·  "
+    "       ·  ✦ ╱╱▲╲╲ ✦  ·       ",
+    "     · ╱  ╱╱◈✦Ψ✦◈╲╲  ╲ ·     ",
+    "     ═‹ «⟨═══◈╬◈═══⟩» ›═     ",
+    "     · ╲  ╲╲◈✦Ψ✦◈╱╱  ╱ ·     ",
+    "       ·  ✦ ╲╲▼╱╱ ✦  ·       "
   ],
   [
-    "      ·  ✧ ╱  ╱╱▲✦▲╲╲  ╲ ✧  ·",
-    "    ·  ╱  ╱ ╱╱◈✧Ψ╬Ψ✧◈╲╲ ╲  ╲·",
-    "   ═《══〈═《═══✦◈╬◈✦═══》═〉══》═",
-    "    ·  ╲  ╲ ╲╲◈✧Ψ╬Ψ✧◈╱╱ ╱  ╱·",
-    "      ·  ✧ ╲  ╲╲▼✦▼╱╱  ╱ ✧  ·"
+    "     · ✧ ╱ ╱╱▲✦▲╲╲ ╲ ✧ ·     ",
+    "   · ╱ ╱ ╱╱◈✧Ψ╬Ψ✧◈╲╲ ╲ ╲ ·   ",
+    "   ═«═‹═⟨═══✦◈╬◈✦═══⟩═›═»═   ",
+    "   · ╲ ╲ ╲╲◈✧Ψ╬Ψ✧◈╱╱ ╱ ╱ ·   ",
+    "     · ✧ ╲ ╲╲▼✦▼╱╱ ╱ ✧ ·     "
   ],
   [
-    "        ✧  ·  ╱╱▲◈▲╲╲  ·  ✧  ",
-    "      ╱  ·  ╱╱✦◈ΨΨΨ◈✦╲╲  ·  ╲",
-    "    ═〈═ «《════◈Ψ╬Ψ◈════》» ═〉═",
-    "      ╲  ·  ╲╲✦◈ΨΨΨ◈✦╱╱  ·  ╱",
-    "        ✧  ·  ╲╲▼◈▼╱╱  ·  ✧  "
+    "       ✧ · ╱╱▲◈▲╲╲ · ✧       ",
+    "     ╱ · ╱╱✦◈ΨΨΨ◈✦╲╲ · ╲     ",
+    "    ═‹═«⟨════◈╬◈════⟩»═›═    ",
+    "     ╲ · ╲╲✦◈ΨΨΨ◈✦╱╱ · ╱     ",
+    "       ✧ · ╲╲▼◈▼╱╱ · ✧       "
   ],
   [
-    "          · ✦  ╱╱▲╲╲  ✦ ·    ",
-    "        ·  ╱  ╱◈✦Ψ✦◈╲  ╲  ·  ",
-    "      ═〈  ‹«《═══╬═══》»›  〉═ ",
-    "        ·  ╲  ╲◈✦Ψ✦◈╱  ╱  ·  ",
-    "          · ✦  ╲╲▼╱╱  ✦ ·    "
+    "        · ✦ ╱╱▲╲╲ ✦ ·        ",
+    "       · ╱ ╱◈✦Ψ✦◈╲ ╲ ·       ",
+    "     ═‹ ‹«⟨═══╬═══⟩»› ›═     ",
+    "       · ╲ ╲◈✦Ψ✦◈╱ ╱ ·       ",
+    "        · ✦ ╲╲▼╱╱ ✦ ·        "
   ],
   [
-    "            ·  ╱▲╲  ·        ",
-    "          ·  ╱ ╱◈Ψ◈╲ ╲  ·    ",
-    "        · ‹  《══╬══》  › ·   ",
-    "          ·  ╲ ╲◈Ψ◈╱ ╱  ·    ",
-    "            ·  ╲▼╱  ·        "
+    "          ·  ╱▲╲  ·          ",
+    "        · ╱ ╱◈Ψ◈╲ ╲ ·        ",
+    "       · ‹ ⟨══╬══⟩ › ·       ",
+    "        · ╲ ╲◈Ψ◈╱ ╱ ·        ",
+    "          ·  ╲▼╱  ·          "
   ],
   [
-    "             · ╱▲╲ ·         ",
-    "           ·  ╱ ╱◇╲ ╲  ·     ",
-    "         ·  ‹ 《═Ψ═》 ›  ·   ",
-    "           ·  ╲ ╲◇╱ ╱  ·     ",
-    "             · ╲▼╱ ·         "
+    "           · ╱▲╲ ·           ",
+    "         · ╱ ╱◇╲ ╲ ·         ",
+    "        · ‹ ⟨═Ψ═⟩ › ·        ",
+    "         · ╲ ╲◇╱ ╱ ·         ",
+    "           · ╲▼╱ ·           "
   ]
 ] as const
 
@@ -175,6 +175,48 @@ function colorForPylonCell(
   return { color: PSIONIC_BLUE_SPECTRUM.sapphire, bold: false }
 }
 
+const ANSI_CSI_RE = /\x1b\[[0-9;?]*[A-Za-z]/g
+
+export function stripAnsi(text: string): string {
+  return text.replace(ANSI_CSI_RE, "")
+}
+
+/**
+ * Truncate an ANSI-styled string to at most `maxCols` visible characters so
+ * single-row CLI progress bars and side status lines never wrap onto a second line.
+ */
+export function truncateAnsi(text: string, maxCols: number): string {
+  if (maxCols <= 0) return ""
+  if (Array.from(stripAnsi(text)).length <= maxCols) return text
+  const target = maxCols > 1 ? maxCols - 1 : maxCols
+  let out = ""
+  let visible = 0
+  let sawAnsi = false
+  let i = 0
+  while (i < text.length && visible < target) {
+    if (text[i] === "\x1b" && text[i + 1] === "[") {
+      let j = i + 2
+      while (j < text.length && !(text.charCodeAt(j) >= 0x40 && text.charCodeAt(j) <= 0x7e)) {
+        j += 1
+      }
+      if (j < text.length) {
+        out += text.slice(i, j + 1)
+        sawAnsi = true
+        i = j + 1
+        continue
+      }
+    }
+    const cp = text.codePointAt(i)!
+    const ch = String.fromCodePoint(cp)
+    out += ch
+    visible += 1
+    i += ch.length
+  }
+  if (maxCols > 1) out += "…"
+  if (sawAnsi) out += "\x1b[0m"
+  return out
+}
+
 export function renderPsionicPylonPlain(frameIndex: number): readonly string[] {
   const idx = ((frameIndex % PSIONIC_PYLON_FRAMES.length) + PSIONIC_PYLON_FRAMES.length) % PSIONIC_PYLON_FRAMES.length
   return PSIONIC_PYLON_FRAMES[idx]!
@@ -186,12 +228,15 @@ export function renderPsionicPylonAnsi(
     readonly color?: boolean | undefined
     readonly indent?: string | undefined
     readonly statusLines?: readonly string[] | undefined
+    readonly maxColumns?: number | undefined
   } = {}
 ): string {
   const useColor = options.color ?? true
   const indent = options.indent ?? "  "
   const rawLines = renderPsionicPylonPlain(frameIndex)
   const outLines: string[] = []
+  const maxStatusCols =
+    options.maxColumns !== undefined ? Math.max(0, options.maxColumns - indent.length - 29 - 2) : undefined
 
   for (let row = 0; row < rawLines.length; row += 1) {
     const line = rawLines[row]!
@@ -211,8 +256,9 @@ export function renderPsionicPylonAnsi(
       }
     }
     const sideText = options.statusLines?.[row]
-    if (sideText) {
-      rendered += `  ${sideText}`
+    if (sideText && (maxStatusCols === undefined || maxStatusCols > 0)) {
+      const clipped = maxStatusCols !== undefined ? truncateAnsi(sideText, maxStatusCols) : sideText
+      rendered += `  ${clipped}`
     }
     outLines.push(rendered)
   }
@@ -221,21 +267,26 @@ export function renderPsionicPylonAnsi(
 
 /**
  * Render an animated Psionic Blue energy conduit progress bar:
- * `⟨━━━━━━━━━━▓▒░░░░░░░░░░░░⟩` with a travelling plasma surge.
+ * `⟨━━━━━━━━━━▓▒░░░░░░░░░░░░⟩` with a smooth left-to-right plasma surge.
  */
 export function renderPsionicConduitBar(
   pct: number,
   frameIndex: number,
-  width = 28,
+  width = 24,
   useColor = true
 ): string {
   const clamped = Math.max(0, Math.min(100, pct))
   const filled = Math.round((clamped / 100) * width)
-  const pulsePos = filled > 0 ? frameIndex % Math.max(1, filled) : -1
 
   if (!useColor) {
     return `⟨${"━".repeat(filled)}${"·".repeat(width - filled)}⟩`
   }
+
+  // Fixed-period sweep so the plasma wave glides smoothly across the filled span
+  // without jumping when `filled` increments.
+  const period = width + 6
+  const norm = ((frameIndex % period) + period) % period
+  const pulsePos = filled > 0 ? norm - 2 : -10
 
   let body = ansiFgHex(PSIONIC_BLUE_SPECTRUM.cyan, "⟨", true)
   for (let i = 0; i < width; i += 1) {
@@ -245,6 +296,8 @@ export function renderPsionicConduitBar(
         body += ansiFgHex(PSIONIC_BLUE_SPECTRUM.core, "█", true)
       } else if (dist === 1) {
         body += ansiFgHex(PSIONIC_BLUE_SPECTRUM.plasma, "▓", true)
+      } else if (i === filled - 1 && clamped < 100) {
+        body += ansiFgHex(PSIONIC_BLUE_SPECTRUM.plasma, "╸", true)
       } else if (i >= filled - 2) {
         body += ansiFgHex(PSIONIC_BLUE_SPECTRUM.cyan, "━", true)
       } else {
@@ -346,31 +399,66 @@ export function renderPsionicInlineAnsi(
 
 /**
  * Live 5-row Psionic Pylon terminal animator for CLI loading phases
- * (auto-hides cursor, rewrites in place cleanly, and restores cursor on stop).
+ * (auto-hides cursor, wraps rewrites in DEC 2026 BSU/ESU, clamps to terminal width,
+ * and cleanly clears or leaves a final status line on stop).
  */
 export class PsionicTerminalLoader {
   private timer: ReturnType<typeof setInterval> | undefined
   private frameIndex = 0
   private drawnLines = 0
   private statusLines: readonly string[]
+  private statusRenderer:
+    | ((frameIndex: number, maxStatusCols: number) => readonly string[])
+    | undefined
   private readonly writeOut: (chunk: string) => void
   private readonly color: boolean
   private readonly interactive: boolean
+  private readonly useSyncOutput: boolean
+  private readonly getColumns: () => number
 
   constructor(options: {
     readonly statusLines?: readonly string[] | undefined
+    readonly statusRenderer?:
+      | ((frameIndex: number, maxStatusCols: number) => readonly string[])
+      | undefined
     readonly writeOut?: ((chunk: string) => void) | undefined
     readonly color?: boolean | undefined
     readonly interactive?: boolean | undefined
+    readonly env?: NodeJS.ProcessEnv | undefined
+    readonly columns?: number | undefined
   } = {}) {
     this.statusLines = options.statusLines ?? []
+    this.statusRenderer = options.statusRenderer
     this.writeOut = options.writeOut ?? ((chunk: string) => process.stdout.write(chunk))
     this.interactive = options.interactive ?? Boolean(process.stdout.isTTY)
-    this.color = options.color ?? supportsAnsiColor(process.env, this.interactive)
+    const env = options.env ?? process.env
+    this.color = options.color ?? supportsAnsiColor(env, this.interactive)
+    this.useSyncOutput = this.interactive && !env["TMUX"]
+    this.getColumns = () => {
+      if (options.columns !== undefined && options.columns > 0) return options.columns
+      const envCols = Number.parseInt(env["COLUMNS"] ?? "", 10)
+      return process.stdout.columns || (Number.isFinite(envCols) && envCols > 0 ? envCols : 80)
+    }
   }
 
   setStatusLines(lines: readonly string[]): void {
     this.statusLines = lines
+    this.statusRenderer = undefined
+    if (this.timer && this.interactive) {
+      this.paint()
+    }
+  }
+
+  setStatusRenderer(
+    renderer: ((frameIndex: number, maxStatusCols: number) => readonly string[]) | undefined
+  ): void {
+    this.statusRenderer = renderer
+    if (this.timer && this.interactive) {
+      this.paint()
+    }
+  }
+
+  refresh(): void {
     if (this.timer && this.interactive) {
       this.paint()
     }
@@ -378,7 +466,8 @@ export class PsionicTerminalLoader {
 
   start(): void {
     if (!this.interactive) {
-      this.writeOut(`${renderPsionicPylonAnsi(2, { color: false, statusLines: this.statusLines })}\n`)
+      const lines = this.statusRenderer ? this.statusRenderer(2, 60) : this.statusLines
+      this.writeOut(`${renderPsionicPylonAnsi(2, { color: false, statusLines: lines })}\n`)
       return
     }
     this.writeOut("\x1b[?25l")
@@ -390,25 +479,50 @@ export class PsionicTerminalLoader {
   }
 
   private paint(): void {
-    if (this.drawnLines > 0) {
-      this.writeOut(`\x1b[${this.drawnLines}A\r`)
-    }
+    const maxCols = Math.max(40, this.getColumns() - 1)
+    const maxStatusCols = Math.max(12, maxCols - 33)
+    const statusLines = this.statusRenderer
+      ? this.statusRenderer(this.frameIndex, maxStatusCols)
+      : this.statusLines
     const block = renderPsionicPylonAnsi(this.frameIndex, {
       color: this.color,
-      statusLines: this.statusLines
+      statusLines,
+      maxColumns: maxCols
     })
     const lines = block.split("\n")
+    const moveUp = this.drawnLines > 0 ? `\x1b[${this.drawnLines}A\r` : "\r"
+    const body = `${lines.map((l) => `${l}\x1b[K`).join("\n")}\n`
     this.drawnLines = lines.length
-    this.writeOut(`${lines.map((l) => `${l}\x1b[K`).join("\n")}\n`)
+    if (this.useSyncOutput) {
+      this.writeOut(`\x1b[?2026h${moveUp}${body}\x1b[?2026l`)
+    } else {
+      this.writeOut(`${moveUp}${body}`)
+    }
   }
 
-  stop(finalMessage?: string): void {
+  stop(finalMessage?: string, options?: { readonly clear?: boolean | undefined }): void {
     if (this.timer) {
       clearInterval(this.timer)
       this.timer = undefined
     }
     if (this.interactive) {
-      this.writeOut("\x1b[?25h")
+      let out = ""
+      if (options?.clear && this.drawnLines > 0) {
+        const up = `\x1b[${this.drawnLines}A\r`
+        const blanks = Array.from({ length: this.drawnLines }, () => "\x1b[2K").join("\n")
+        out += `${up}${blanks}\r\x1b[${this.drawnLines - 1}A\r`
+        this.drawnLines = 0
+      }
+      out += "\x1b[?25h"
+      if (finalMessage) {
+        out += `${finalMessage}\n`
+      }
+      if (this.useSyncOutput) {
+        this.writeOut(`\x1b[?2026h${out}\x1b[?2026l`)
+      } else {
+        this.writeOut(out)
+      }
+      return
     }
     if (finalMessage) {
       this.writeOut(`${finalMessage}\n`)
