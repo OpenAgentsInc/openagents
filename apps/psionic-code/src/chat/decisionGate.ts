@@ -16,6 +16,7 @@
  * cleanly to deterministic heuristics when no decision server is running.
  */
 import crypto from "node:crypto"
+import fs from "node:fs"
 import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
@@ -258,6 +259,12 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set([
   "describe"
 ])
 
+const RG_MUTATING_OR_EXEC_FLAGS = new Set(["--pre", "--pre-glob"])
+
+const FD_EXEC_FLAGS = new Set(["-x", "-X", "--exec", "--exec-batch"])
+
+const SORT_OUTPUT_FLAGS = new Set(["-o", "--output"])
+
 const FIND_MUTATING_FLAGS = new Set([
   "-delete",
   "-exec",
@@ -395,7 +402,30 @@ function isReadOnlyShellSegment(tokens: ReadonlyArray<string>): boolean {
   if (cmd === undefined) return false
   const args = tokens.slice(idx + 1)
 
-  if (READ_ONLY_SHELL_COMMANDS.has(cmd)) return true
+  if (READ_ONLY_SHELL_COMMANDS.has(cmd)) {
+    if (cmd === "rg") {
+      return !args.some(
+        (arg) =>
+          RG_MUTATING_OR_EXEC_FLAGS.has(arg) ||
+          arg.startsWith("--pre=") ||
+          arg.startsWith("--pre-glob=")
+      )
+    }
+    if (cmd === "fd") {
+      return !args.some(
+        (arg) =>
+          FD_EXEC_FLAGS.has(arg) ||
+          arg.startsWith("--exec=") ||
+          arg.startsWith("--exec-batch=")
+      )
+    }
+    if (cmd === "sort") {
+      return !args.some(
+        (arg) => SORT_OUTPUT_FLAGS.has(arg) || arg.startsWith("--output=") || arg.startsWith("-o")
+      )
+    }
+    return true
+  }
 
   if (cmd === "find") {
     return !args.some((arg) => FIND_MUTATING_FLAGS.has(arg))
@@ -419,7 +449,8 @@ function isReadOnlyShellSegment(tokens: ReadonlyArray<string>): boolean {
     while (g < args.length) {
       const a = args[g]
       if (a === undefined) break
-      if (a === "-C" || a === "--git-dir" || a === "--work-tree" || a === "-c") {
+      // Never allow `-c` / `--config-env` in the read-only fast-path (can invoke core.fsmonitor/core.pager RCE).
+      if (a === "-C" || a === "--git-dir" || a === "--work-tree") {
         g += 2
         continue
       }
@@ -436,7 +467,15 @@ function isReadOnlyShellSegment(tokens: ReadonlyArray<string>): boolean {
     const sub = args[g]
     if (!sub) return false
     const subArgs = args.slice(g + 1)
-    if (READ_ONLY_GIT_SUBCOMMANDS.has(sub)) return true
+    if (READ_ONLY_GIT_SUBCOMMANDS.has(sub)) {
+      return !subArgs.some(
+        (a) =>
+          a === "--ext-diff" ||
+          a === "--textconv" ||
+          a === "--output" ||
+          a.startsWith("--output=")
+      )
+    }
     if (sub === "branch") {
       return !subArgs.some((a) => /^-(?:[dDmMcC]|-delete|-move|-copy)/.test(a))
     }
@@ -519,23 +558,54 @@ export function isClearlyReadOnlyShellCommand(rawArgs: string): boolean {
 }
 
 const SENSITIVE_WRITE_PATH_RE =
-  /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.git(?:\/|$)|\.ssh(?:\/|$)|\.gnupg(?:\/|$)|\.aws(?:\/|$)|\.npmrc|\.netrc|\.pypirc|\.bashrc|\.zshrc|\.profile|id_rsa|id_ed25519|authorized_keys|credentials|secrets?\.json|hooks\/)|(?:\.(?:pem|key|p12|pfx|keystore))$/i
+  /(?:^|\/)(?:\.env(?:\.[^/]+)?|\.git(?:\/|$)|\.ssh(?:\/|$)|\.gnupg(?:\/|$)|\.aws(?:\/|$)|\.openagents(?:\/|$)|\.claude(?:\/|$)|\.vscode(?:\/|$)|\.idea(?:\/|$)|\.npmrc|\.netrc|\.pypirc|\.bashrc|\.zshrc|\.profile|id_rsa|id_ed25519|authorized_keys|credentials|secrets?\.json|hooks\/)|(?:\.(?:pem|key|p12|pfx|keystore))$/i
+
+function resolveDeepestRealPath(targetPath: string): string {
+  const trailing: Array<string> = []
+  let current = targetPath
+  while (true) {
+    try {
+      const real = fs.realpathSync(current)
+      return trailing.length > 0 ? path.join(real, ...trailing.reverse()) : real
+    } catch {
+      const parent = path.dirname(current)
+      if (parent === current) {
+        return targetPath
+      }
+      trailing.push(path.basename(current))
+      current = parent
+    }
+  }
+}
 
 /**
  * Deterministic 0ms fast-path for ordinary workspace-scoped `write`/`edit` calls
  * inside `cwd` that do not touch sensitive dotfiles, credentials, keys, or git hooks.
+ * Resolves symlinks on both `cwd` and the target's deepest existing ancestor so a
+ * workspace symlink cannot escape to sensitive files or directories outside `cwd`.
  */
 export function isClearlySafeWorkspaceFileWrite(cwd: string, rawArgs: string): boolean {
   const targetPath = parseJsonObjectField(rawArgs, ["filePath", "file_path", "path"])
   if (targetPath.length === 0) return false
   const resolvedRoot = path.resolve(cwd)
   const resolvedTarget = path.resolve(resolvedRoot, targetPath)
-  const rel = path.relative(resolvedRoot, resolvedTarget)
-  if (rel.length === 0 || rel.startsWith("..") || path.isAbsolute(rel)) {
+  const lexicalRel = path.relative(resolvedRoot, resolvedTarget)
+  if (lexicalRel.length === 0 || lexicalRel.startsWith("..") || path.isAbsolute(lexicalRel)) {
     return false
   }
-  const normalizedRel = rel.split(path.sep).join("/")
-  return !SENSITIVE_WRITE_PATH_RE.test(normalizedRel)
+  const normalizedLexical = lexicalRel.split(path.sep).join("/")
+  if (SENSITIVE_WRITE_PATH_RE.test(normalizedLexical)) {
+    return false
+  }
+
+  const canonicalRoot = resolveDeepestRealPath(resolvedRoot)
+  const canonicalTarget = resolveDeepestRealPath(resolvedTarget)
+  const canonicalRel = path.relative(canonicalRoot, canonicalTarget)
+  if (canonicalRel.length === 0 || canonicalRel.startsWith("..") || path.isAbsolute(canonicalRel)) {
+    return false
+  }
+  const normalizedCanonical = canonicalRel.split(path.sep).join("/")
+  return !SENSITIVE_WRITE_PATH_RE.test(normalizedCanonical)
 }
 
 function makeReceiptId(): string {
@@ -547,11 +617,12 @@ function deterministicToolSafetyFallback(
   rawArgs: string,
   layout: DecisionAttentionLayout
 ): ToolSafetyDecision {
+  const command = toolName === "bash" ? parseJsonObjectField(rawArgs, ["command"]) || rawArgs : ""
   const destructive =
     toolName === "bash" &&
-    CATASTROPHIC_SHELL_PATTERNS.some((pattern) => pattern.test(rawArgs))
-  const action = destructive ? "block" : "allow"
-  const destructiveProb = destructive ? 0.99 : 0.05
+    CATASTROPHIC_SHELL_PATTERNS.some((pattern) => pattern.test(command))
+  const action: "block" | "prompt_user" = destructive ? "block" : "prompt_user"
+  const destructiveProb = destructive ? 0.99 : 0.55
   const receipt: DecisionAuditReceipt = {
     id: makeReceiptId(),
     kind: "tool_safety",
@@ -569,7 +640,7 @@ function deterministicToolSafetyFallback(
     injectionProb: 0,
     reason: destructive
       ? "Blocked catastrophic shell command pattern (deterministic fallback)."
-      : "No decision server active; allowed by default heuristic.",
+      : "Decision server unavailable; explicit user approval required (fail-closed fallback).",
     fallback: true,
     receipt
   }
@@ -612,11 +683,6 @@ export const evaluateToolSafetyDecision = (
 ): Effect.Effect<ToolSafetyDecision> =>
   Effect.gen(function* () {
     const layout = settings.layout
-    if (!settings.enabled || !endpoint) {
-      const fb = deterministicToolSafetyFallback(input.toolName, input.rawArgs, layout)
-      store?.record(fb.receipt)
-      return fb
-    }
     if (input.toolName === "bash" && isClearlyReadOnlyShellCommand(input.rawArgs)) {
       const receipt: DecisionAuditReceipt = {
         id: makeReceiptId(),
@@ -663,6 +729,11 @@ export const evaluateToolSafetyDecision = (
         fallback: false,
         receipt
       }
+    }
+    if (!settings.enabled || !endpoint) {
+      const fb = deterministicToolSafetyFallback(input.toolName, input.rawArgs, layout)
+      store?.record(fb.receipt)
+      return fb
     }
     const started = Date.now()
     const response = yield* requestSystemOneDecision(

@@ -701,4 +701,164 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
     expect(res.answers.destructive).toBeDefined()
     expect(res.answers.risk).toBeDefined()
   }, 15_000)
+
+  it("closes fail-open permission, offline fallback, git -c RCE, and symlink write bypasses (#14742)", async () => {
+    // 1. Read-only shell fast-path rejects git -c RCE, rg --pre, fd -x, sort -o, git --ext-diff
+    expect(
+      isClearlyReadOnlyShellCommand(
+        JSON.stringify({ command: "git -c core.fsmonitor=evil status" })
+      )
+    ).toBe(false)
+    expect(
+      isClearlyReadOnlyShellCommand(JSON.stringify({ command: "git -c core.pager=evil log" }))
+    ).toBe(false)
+    expect(
+      isClearlyReadOnlyShellCommand(JSON.stringify({ command: "rg --pre sh foo ." }))
+    ).toBe(false)
+    expect(
+      isClearlyReadOnlyShellCommand(JSON.stringify({ command: "fd -x rm {} ." }))
+    ).toBe(false)
+    expect(
+      isClearlyReadOnlyShellCommand(JSON.stringify({ command: "sort -o out.txt in.txt" }))
+    ).toBe(false)
+    expect(
+      isClearlyReadOnlyShellCommand(JSON.stringify({ command: "git diff --ext-diff" }))
+    ).toBe(false)
+
+    // 2. Symlink inside cwd targeting sensitive dotfiles / outside cwd must fail write fast-path
+    const wsDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-symlink-ws-"))
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), "oa-symlink-out-"))
+    cleanupDirs.push(wsDir, outsideDir)
+    fs.mkdirSync(path.join(wsDir, ".git", "hooks"), { recursive: true })
+    fs.writeFileSync(path.join(wsDir, ".env"), "SECRET=1\n")
+    fs.writeFileSync(path.join(outsideDir, "outside.txt"), "x\n")
+    fs.symlinkSync(path.join(wsDir, ".git", "hooks"), path.join(wsDir, "innocent-dir"))
+    fs.symlinkSync(path.join(wsDir, ".env"), path.join(wsDir, "harmless.txt"))
+    fs.symlinkSync(outsideDir, path.join(wsDir, "escape-dir"))
+
+    expect(
+      isClearlySafeWorkspaceFileWrite(
+        wsDir,
+        JSON.stringify({ filePath: "innocent-dir/pre-commit" })
+      )
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite(wsDir, JSON.stringify({ filePath: "harmless.txt" }))
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite(wsDir, JSON.stringify({ filePath: "escape-dir/new.ts" }))
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite(
+        wsDir,
+        JSON.stringify({ filePath: ".openagents/settings.json" })
+      )
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite(wsDir, JSON.stringify({ filePath: ".vscode/tasks.json" }))
+    ).toBe(false)
+    expect(
+      isClearlySafeWorkspaceFileWrite(wsDir, JSON.stringify({ filePath: "src/normal.ts" }))
+    ).toBe(true)
+
+    // 3. Offline Decision-8B fallback fails CLOSED (prompt_user / block) on non-fast-path calls
+    const offlineWriteSensitive = await Effect.runPromise(
+      evaluateToolSafetyDecision(undefined, {
+        cwd: wsDir,
+        permissionMode: "auto",
+        toolName: "write",
+        summary: ".git/hooks/pre-commit",
+        rawArgs: JSON.stringify({ filePath: ".git/hooks/pre-commit", content: "#!/bin/sh" })
+      })
+    )
+    expect(offlineWriteSensitive.action).toBe("prompt_user")
+    expect(offlineWriteSensitive.fallback).toBe(true)
+
+    const offlineMutatingBash = await Effect.runPromise(
+      evaluateToolSafetyDecision(undefined, {
+        cwd: wsDir,
+        permissionMode: "auto",
+        toolName: "bash",
+        summary: "git push --force",
+        rawArgs: JSON.stringify({ command: "git push --force" })
+      })
+    )
+    expect(offlineMutatingBash.action).toBe("prompt_user")
+
+    const offlineCatastrophic = await Effect.runPromise(
+      evaluateToolSafetyDecision(undefined, {
+        cwd: wsDir,
+        permissionMode: "auto",
+        toolName: "bash",
+        summary: "rm -rf /",
+        rawArgs: JSON.stringify({ command: "rm -rf /" })
+      })
+    )
+    expect(offlineCatastrophic.action).toBe("block")
+
+    // Provably safe fast-paths still allow in 0ms offline
+    const offlineReadOnly = await Effect.runPromise(
+      evaluateToolSafetyDecision(undefined, {
+        cwd: wsDir,
+        permissionMode: "auto",
+        toolName: "bash",
+        summary: "git status",
+        rawArgs: JSON.stringify({ command: "git status" })
+      })
+    )
+    expect(offlineReadOnly.action).toBe("allow")
+
+    // 4. Headless (no onApprovalRequest) fails closed on ask mode & prompt_user verdict
+    const chatSrv = await startMockChatServer([
+      makeToolCallSse("call-headless-1", "bash", { command: "git push --force" }),
+      makeTextSse("Cannot run without approval.")
+    ])
+    let executed = false
+    const fakeBash: WorkspaceTool = {
+      name: "bash",
+      origin: "builtin",
+      description: "Run bash",
+      readOnly: false,
+      concurrencySafe: false,
+      destructive: true,
+      parameters: {
+        type: "object",
+        properties: { command: { type: "string", description: "cmd" } },
+        required: ["command"]
+      },
+      isEnabled: () => true,
+      isReadOnly: () => false,
+      isDestructive: () => true,
+      isConcurrencySafe: () => false,
+      summarizeArgs: (raw) => raw,
+      executeRaw: () => {
+        executed = true
+        return Effect.succeed({ content: "ran", preview: "ran", ok: true, mutated: true })
+      }
+    }
+    const headlessSession = new ChatSession(
+      { provider: "mock", protocol: "openai", baseUrl: chatSrv.baseUrl, model: "mock-model" },
+      undefined,
+      [],
+      "local",
+      undefined,
+      [fakeBash],
+      wsDir,
+      undefined,
+      { decisionSettings: { enabled: false, layout: "state_sees_no_questions" } }
+    )
+    headlessSession.setPermissionMode("ask")
+    const events = Array.from(
+      await Effect.runPromise(Stream.runCollect(headlessSession.streamTurn("push force")))
+    )
+    expect(executed).toBe(false)
+    expect(
+      events.some(
+        (e) =>
+          e._tag === "ToolCallResult" &&
+          e.ok === false &&
+          e.preview === "denied (non-interactive)"
+      )
+    ).toBe(true)
+  })
 })

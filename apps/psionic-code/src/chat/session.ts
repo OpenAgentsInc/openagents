@@ -3085,7 +3085,29 @@ export class ChatSession {
                         const needsApproval =
                           (currentPermMode === "ask" && !approvedForSession.has(tool.name)) ||
                           safetyDecision.action === "prompt_user"
-                        if (needsApproval && approvalRequest) {
+                        if (needsApproval) {
+                          if (!approvalRequest) {
+                            const durationMs = Date.now() - started
+                            const event = ChatTurnEvent.cases.ToolCallResult.make({
+                              id: call.id,
+                              name: call.name,
+                              summary,
+                              preview: "denied (non-interactive)",
+                              ok: false,
+                              durationMs
+                            })
+                            Queue.offerUnsafe(queue, event)
+                            return {
+                              call,
+                              summary,
+                              deduped: false,
+                              mutated: false,
+                              ok: false,
+                              preview: "denied (non-interactive)",
+                              durationMs,
+                              content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${safetyDecision.reason}), but this session is non-interactive.`
+                            }
+                          }
                           const decision = yield* Effect.promise(() =>
                             approvalRequest({
                               toolName: tool.name,
