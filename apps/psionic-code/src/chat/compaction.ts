@@ -534,6 +534,7 @@ function alignSplitIndexToApiRound(history: ReadonlyArray<ChatMessage>, splitIdx
 function isCompactionImmuneMessage(msg: ChatMessage): boolean {
   return (
     msg.content.includes("<compaction_immune_gotchas>") ||
+    msg.content.includes("<verified_memory>") ||
     msg.content.includes("<goal_objective>") ||
     msg.content.includes("<rsi_loop>")
   )

@@ -145,6 +145,26 @@ function lexicalToolMatchScore(tool: WorkspaceTool, promptLower: string): number
   if (nameLow === "webfetch" && /\b(https?:\/\/|fetch url|webpage|web page|docs url)\b/.test(promptLower)) {
     return 0.85
   }
+  if (
+    nameLow === "read_pdf" &&
+    /(\.pdf\b|\bpdf\b|\bpages?\s+\d|\bslides?\b|\bwhitepaper\b)/.test(promptLower)
+  ) {
+    return 0.85
+  }
+  if (
+    nameLow === "websearch" &&
+    /\b(web\s*search|search\s+(the\s+)?web|look\s*up|find\s+online|latest\s+(news|docs|release|version))\b/.test(
+      promptLower
+    )
+  ) {
+    return 0.85
+  }
+  if (
+    nameLow === "execute_batch" &&
+    /\b(execute_batch|code\s*mode|codemode|batch\s+(script|program|tools?))\b/.test(promptLower)
+  ) {
+    return 0.85
+  }
   if ((nameLow === "todowrite" || nameLow === "todoread") && /\b(todo|checklist|task list)\b/.test(promptLower)) {
     return 0.75
   }

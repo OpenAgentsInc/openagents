@@ -6,6 +6,10 @@ import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import {
+  EXECUTE_BATCH_SPILL_BUDGET,
+  EXECUTE_BATCH_TOOL_NAME
+} from "@openagentsinc/agent/tools/executeBatch.ts"
 
 export const MAX_TOOL_CONCURRENCY = 10
 
@@ -153,6 +157,9 @@ export function resolveInlineBudgetChars(toolName: string, override?: number): n
   if (override !== undefined && Number.isFinite(override)) {
     return Math.max(128, Math.floor(override))
   }
+  if (toolName === EXECUTE_BATCH_TOOL_NAME) {
+    return EXECUTE_BATCH_SPILL_BUDGET.thresholdChars
+  }
   if (toolName === "bash") {
     return DEFAULT_BASH_INLINE_OUTPUT_CHARS
   }
@@ -293,12 +300,15 @@ export function spillToolOutputIfNeeded(input: SpillToolOutputInput): SpillToolO
 
   const baseBudget = resolveInlineBudgetChars(input.toolName, input.inlineBudgetChars)
   const exceedsPerToolBudget = input.content.length > baseBudget
+  const exceedsBatchLineBudget =
+    input.toolName === EXECUTE_BATCH_TOOL_NAME &&
+    input.content.split("\n").length > EXECUTE_BATCH_SPILL_BUDGET.thresholdLines
   const exceedsRoundBudget =
     input.roundRemainingChars !== undefined &&
     input.content.length > Math.max(0, Math.floor(input.roundRemainingChars)) &&
     input.content.length > MIN_SPILLABLE_CHARS
 
-  if (!exceedsPerToolBudget && !exceedsRoundBudget) {
+  if (!exceedsPerToolBudget && !exceedsBatchLineBudget && !exceedsRoundBudget) {
     return {
       spilled: false,
       content: input.content

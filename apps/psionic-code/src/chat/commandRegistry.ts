@@ -26,6 +26,7 @@ import {
   formatPolicyTraceTable
 } from "../systemone/manifest.ts"
 import type { ToolSurfaceMode } from "../systemone/toolSurface.ts"
+import { EXECUTE_BATCH_TOOL_NAME } from "../tools/executeBatchTool.ts"
 import type { HostShellSandboxAuditReceipt, WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { TodoStore } from "../tools/extraTools.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
@@ -47,6 +48,7 @@ import {
   type GoalStore,
   type ThreadGoal
 } from "./goalMode.ts"
+import { handleMemorySlashCommand, type PsionicMemoryStore } from "./memoryStore.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
 import {
   formatPermissionModeLabel,
@@ -239,6 +241,10 @@ export interface CommandSessionAdapter {
     readonly selector?: RewindSelector | undefined
     readonly mode?: RewindMode | undefined
   }) => TurnRewindResult
+  readonly getMemoryStore: () => PsionicMemoryStore
+  readonly getWorkspaceSessionId: () => string
+  readonly isCodeModeEnabled: () => boolean
+  readonly setCodeModeEnabled: (enabled: boolean) => boolean
   readonly clear: () => void
   readonly disposeLsp: () => void
 }
@@ -1201,7 +1207,35 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
   skills: (_args, _raw, ctx) => ({
     kind: "output",
     text: formatSkillsAndCommandsList(ctx.getSkills(), ctx.getCustomCommands())
-  })
+  }),
+
+  memory: (args, _raw, ctx) => ({
+    kind: "output",
+    text: handleMemorySlashCommand(ctx.getMemoryStore(), args, ctx.getWorkspaceSessionId())
+  }),
+
+  codemode: (args, _raw, ctx) => {
+    const arg = args.trim().toLowerCase()
+    if (arg === "status") {
+      return {
+        kind: "output",
+        text: `Code Mode (\`${EXECUTE_BATCH_TOOL_NAME}\`) is ${ctx.isCodeModeEnabled() ? "ON" : "OFF"}. Toggle with /codemode [on|off].`
+      }
+    }
+    const next =
+      arg === "on" || arg === "enable"
+        ? true
+        : arg === "off" || arg === "disable"
+          ? false
+          : !ctx.isCodeModeEnabled()
+    ctx.setCodeModeEnabled(next)
+    return {
+      kind: "output",
+      text: next
+        ? `Code Mode enabled — programmatic \`${EXECUTE_BATCH_TOOL_NAME}\` is now registered (every inner tool call remains gated by session permissions).`
+        : `Code Mode disabled — \`${EXECUTE_BATCH_TOOL_NAME}\` removed from active tools.`
+    }
+  }
 }
 
 export function commandDescriptorToAutocomplete(

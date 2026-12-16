@@ -39,11 +39,28 @@ import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/conta
 import { wrapWorkspaceToolsForContainer } from "../tools/containerTools.ts"
 import { TodoStore, createTodoTools, createWebFetchTool } from "../tools/extraTools.ts"
 import {
+  EXECUTE_BATCH_TOOL_NAME,
+  createExecuteBatchWorkspaceTool,
+  isCodeModeEnvEnabled,
+  isExecuteBatchTool,
+  type ExecuteBatchWorkspaceTool
+} from "../tools/executeBatchTool.ts"
+import {
   LSP_TOOL_NAME,
   SessionLspBridge,
   createLspTool,
   extractMutatedFilePath
 } from "../tools/lspTools.ts"
+import {
+  READ_PDF_TOOL_NAME,
+  createReadPdfWorkspaceTool,
+  type CreateReadPdfToolOptions
+} from "../tools/pdfTool.ts"
+import {
+  WEBSEARCH_TOOL_NAME,
+  createWebSearchWorkspaceTool,
+  type CreateWebSearchToolOptions
+} from "../tools/webSearchTool.ts"
 import {
   FileStateCache,
   createDefaultWorkspaceTools,
@@ -153,6 +170,12 @@ import {
   formatWorkspaceInstructionsBlock,
   type DiscoveredInstructionFile
 } from "./instructions.ts"
+import { PsionicMemoryStore } from "./memoryStore.ts"
+import {
+  PsionicSpeculativeCompactionController,
+  type PsionicSpeculativeCompactionOptions,
+  type SpeculativeCompactionSnapshot
+} from "./speculativeCompaction.ts"
 import {
   AgentPermissionMode,
   enforcePermissionFloor,
@@ -416,6 +439,13 @@ export interface ChatSessionOptions {
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
   readonly fileStateCache?: FileStateCache | undefined
   readonly snapshotDir?: string | undefined
+  readonly speculativeCompaction?: PsionicSpeculativeCompactionOptions | undefined
+  readonly memoryDir?: string | undefined
+  readonly enableMemory?: boolean | undefined
+  readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
+  readonly webSearchOptions?: CreateWebSearchToolOptions | undefined
+  readonly enableCodeMode?: boolean | undefined
+  readonly codeModeMaxToolCalls?: number | undefined
 }
 
 export class ChatSession {
@@ -435,6 +465,8 @@ export class ChatSession {
   private containerBinding: SessionContainerBinding | null = null
   private readonly baseTools: ReadonlyArray<WorkspaceTool>
   private readonly tools: ReadonlyArray<WorkspaceTool>
+  private readonly executeBatchTool: ExecuteBatchWorkspaceTool | undefined
+  private codeModeEnabled: boolean
   private dynamicTools: ReadonlyArray<WorkspaceTool> = []
   private readonly cwd: string
   private transcript: SessionTranscriptWriter | undefined
@@ -443,6 +475,8 @@ export class ChatSession {
   private readonly subagents: SubagentRegistry
   private readonly todoStore: TodoStore
   private readonly lspBridge: SessionLspBridge
+  private readonly memoryStore: PsionicMemoryStore
+  private readonly speculativeCompaction: PsionicSpeculativeCompactionController
   private readonly goalStore: GoalStore
   private readonly rsiStore: RsiLoopStore
   private readonly decisionStore: DecisionAuditStore
@@ -556,6 +590,20 @@ export class ChatSession {
     this.subagents = new SubagentRegistry()
     this.todoStore = new TodoStore()
     this.lspBridge = sessionOptions?.lspBridge ?? new SessionLspBridge(this.cwd)
+    this.memoryStore = new PsionicMemoryStore({
+      cwd: this.cwd,
+      sessionId: this.workspaceSessionId,
+      memoryDir: sessionOptions?.memoryDir,
+      homeDir: sessionOptions?.homeDir,
+      enabled: this.depth === 0 && sessionOptions?.enableMemory !== false
+    })
+    this.speculativeCompaction = new PsionicSpeculativeCompactionController(
+      sessionOptions?.speculativeCompaction
+    )
+    this.codeModeEnabled =
+      sessionOptions?.enableCodeMode !== undefined
+        ? sessionOptions.enableCodeMode
+        : isCodeModeEnvEnabled()
     this.goalStore = new GoalStore({
       sessionId: this.workspaceSessionId,
       homeDir: sessionOptions?.homeDir,
@@ -628,6 +676,18 @@ export class ChatSession {
       }
       if (!tools.some((t) => t.name === "webfetch")) {
         extraBuiltins.push(createWebFetchTool())
+      }
+      if (!tools.some((t) => t.name === READ_PDF_TOOL_NAME)) {
+        extraBuiltins.push(
+          createReadPdfWorkspaceTool({
+            ...sessionOptions?.readPdfOptions,
+            getProviderId:
+              sessionOptions?.readPdfOptions?.getProviderId ?? (() => this.endpoint.provider)
+          })
+        )
+      }
+      if (!tools.some((t) => t.name === WEBSEARCH_TOOL_NAME)) {
+        extraBuiltins.push(createWebSearchWorkspaceTool(sessionOptions?.webSearchOptions))
       }
       if (!tools.some((t) => t.name === LSP_TOOL_NAME)) {
         extraBuiltins.push(createLspTool(this.lspBridge))
@@ -728,6 +788,17 @@ export class ChatSession {
       extraBuiltins.push(subagentTool)
     }
 
+    this.executeBatchTool =
+      this.depth === 0 && !tools.some((t) => t.name === EXECUTE_BATCH_TOOL_NAME)
+        ? createExecuteBatchWorkspaceTool({
+            isEnabled: () => this.codeModeEnabled,
+            getAvailableTools: () => this.getTools(),
+            maxToolCalls: sessionOptions?.codeModeMaxToolCalls,
+            defaultInvokeInnerTool: ({ tool, rawArgs, context }) =>
+              this.invokeAuditedInnerToolDirect(tool, rawArgs, context)
+          })
+        : undefined
+
     this.tools = assembleToolPool([...wrappedTools, ...extraBuiltins])
   }
 
@@ -790,6 +861,10 @@ export class ChatSession {
     const gotchasBlock = formatCompactionImmuneGotchasBlock(this.pinnedGotchas)
     if (gotchasBlock.length > 0) {
       sections.push(gotchasBlock)
+    }
+    const memoryBlock = this.memoryStore.formatPromptSection()
+    if (memoryBlock.length > 0) {
+      sections.push(memoryBlock)
     }
     const dynamicCatalogBlock = formatDynamicToolCatalogBlock(this.dynamicTools)
     if (dynamicCatalogBlock.length > 0) {
@@ -859,9 +934,158 @@ export class ChatSession {
     )
   }
 
+  getResolvedSystemPrompt(): string {
+    return this.getSystemPrompt()
+  }
+
+  getMemoryStore(): PsionicMemoryStore {
+    return this.memoryStore
+  }
+
+  isCodeModeEnabled(): boolean {
+    return this.codeModeEnabled
+  }
+
+  setCodeModeEnabled(enabled: boolean): boolean {
+    this.codeModeEnabled = enabled
+    return this.codeModeEnabled
+  }
+
+  getSpeculativeCompactionController(): PsionicSpeculativeCompactionController {
+    return this.speculativeCompaction
+  }
+
+  getSpeculativeCompactionSnapshot(): SpeculativeCompactionSnapshot | undefined {
+    return this.speculativeCompaction.getCompletedSnapshot(this.workspaceSessionId)
+  }
+
+  waitForSpeculativeCompaction(): Promise<SpeculativeCompactionSnapshot | null> {
+    return this.speculativeCompaction.waitForInFlight(this.workspaceSessionId)
+  }
+
+  private invokeAuditedInnerToolDirect(
+    tool: WorkspaceTool,
+    rawArgs: string,
+    context: ToolExecutionContext
+  ): Effect.Effect<{
+    readonly ok: boolean
+    readonly content: string
+    readonly preview: string
+    readonly mutated?: boolean | undefined
+    readonly rawOutput?: string | undefined
+  }> {
+    const self = this
+    return Effect.gen(function* () {
+      const summary = tool.summarizeArgs(rawArgs)
+      const parsed = parseJsonArgsStrict(rawArgs)
+      if (!parsed.ok) {
+        return {
+          ok: false,
+          preview: "invalid arguments",
+          content: `Invalid arguments for '${tool.name}': ${parsed.error}`
+        }
+      }
+      const parsedInput = parsed.value
+      const validation = tool.validateInput
+        ? tool.validateInput(parsedInput, context)
+        : validateToolParameters(tool.parameters, parsedInput)
+      if (!validation.ok) {
+        return {
+          ok: false,
+          preview: "invalid arguments",
+          content: validation.error
+        }
+      }
+      const sandboxBypassRequested =
+        self.containerBinding === null && extractDangerouslyDisableSandbox(tool.name, rawArgs)
+      const inputReadOnly = tool.isReadOnly(parsedInput)
+      const permDecision = self.evaluateToolPermission(tool.name, {
+        isReadOnly: inputReadOnly,
+        rawArgs,
+        parsedInput,
+        dangerouslyDisableSandbox: sandboxBypassRequested
+      })
+      if (permDecision.behavior === "deny") {
+        if (permDecision.reason._tag === "Mode" && permDecision.reason.mode === "plan") {
+          return {
+            ok: false,
+            preview: "blocked (plan mode)",
+            content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+          }
+        }
+        return {
+          ok: false,
+          preview: "blocked (deny rule)",
+          content: `Blocked '${tool.name}' by active permission policy.`
+        }
+      }
+      const isMutating = isMutatingToolName(tool.name, inputReadOnly)
+      if (isMutating) {
+        const safetyDecision =
+          self.containerBinding !== null || self.permissionMode === "bypassPermissions"
+            ? { action: "allow" as const, reason: "permission allowed" }
+            : yield* evaluateToolSafetyDecision(
+                self.lastDecisionEndpoint,
+                {
+                  cwd: self.cwd,
+                  permissionMode: self.permissionMode,
+                  toolName: tool.name,
+                  summary,
+                  rawArgs,
+                  recentUserPrompt: ""
+                },
+                self.decisionSettings,
+                self.decisionStore
+              )
+        if (safetyDecision.action === "block") {
+          return {
+            ok: false,
+            preview: "blocked (decision gate)",
+            content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
+          }
+        }
+        const worktreeCheck =
+          self.worktreeRoot !== undefined
+            ? checkWorktreeToolConfinement({
+                toolName: tool.name,
+                rawArgs,
+                worktreeRoot: self.worktreeRoot,
+                readOnlyMode: false
+              })
+            : { safe: true as const }
+        const needsApproval =
+          !worktreeCheck.safe ||
+          sandboxBypassRequested ||
+          permDecision.behavior === "ask" ||
+          safetyDecision.action === "prompt_user"
+        if (needsApproval) {
+          const reason = !worktreeCheck.safe
+            ? (worktreeCheck.reason ?? "worktree confinement violation")
+            : sandboxBypassRequested
+              ? "dangerouslyDisableSandbox requested"
+              : permDecision.behavior === "ask"
+                ? `permission mode '${self.permissionMode}' requires approval`
+                : safetyDecision.reason
+          return {
+            ok: false,
+            preview: !worktreeCheck.safe
+              ? "blocked (worktree confinement)"
+              : "denied (non-interactive)",
+            content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${reason}), but this session is non-interactive.`
+          }
+        }
+      }
+      return yield* tool.executeRaw(rawArgs, context)
+    })
+  }
+
   getTools(): ReadonlyArray<WorkspaceTool> {
+    const baseWithBatch =
+      this.codeModeEnabled && this.executeBatchTool
+        ? [...this.tools, this.executeBatchTool]
+        : this.tools
     const combined =
-      this.dynamicTools.length === 0 ? this.tools : [...this.tools, ...this.dynamicTools]
+      this.dynamicTools.length === 0 ? baseWithBatch : [...baseWithBatch, ...this.dynamicTools]
     return assembleToolPool(combined, this.getBlanketDeniedToolNames(combined))
   }
 
@@ -892,7 +1116,10 @@ export class ChatSession {
     const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
       let filtered =
         this.permissionMode === "plan"
-          ? list.filter((t) => t.readOnly || t.name === AGENT_TOOL_NAME)
+          ? list.filter(
+              (t) =>
+                t.readOnly || t.name === AGENT_TOOL_NAME || t.name === EXECUTE_BATCH_TOOL_NAME
+            )
           : list
       if (this.containerBinding !== null) {
         filtered = filtered.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
@@ -1519,6 +1746,7 @@ export class ChatSession {
   clear(): void {
     this.history = []
     this.workspaceContext.clearSession(this.workspaceSessionId)
+    this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.contentReplacementState.clear()
     this.fileStateCache.clear()
     this.turnSnapshots.clear()
@@ -1593,6 +1821,7 @@ export class ChatSession {
 
   restoreLoadedSession(loaded: LoadedSession, nextTranscript?: SessionTranscriptWriter): void {
     this.history = repairToolPairInvariants(loaded.history)
+    this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.turns = loaded.summary.turns
     this.totalInputTokens = loaded.totalInputTokens
     this.totalOutputTokens = loaded.totalOutputTokens
@@ -1668,6 +1897,7 @@ export class ChatSession {
 
   applyCompaction(result: CompactionResult): void {
     this.history = [...result.compactedMessages]
+    this.speculativeCompaction.clearSession(this.workspaceSessionId)
     this.transcript?.recordCompaction?.({
       beforeMessages: result.beforeMessages,
       afterMessages: result.afterMessages,
@@ -1841,6 +2071,10 @@ export class ChatSession {
       searchTranscript: (q) => this.searchTranscript(q),
       getTurnSnapshots: () => this.turnSnapshots,
       rewind: (opts) => this.rewind(opts),
+      getMemoryStore: () => this.memoryStore,
+      getWorkspaceSessionId: () => this.workspaceSessionId,
+      isCodeModeEnabled: () => this.codeModeEnabled,
+      setCodeModeEnabled: (enabled) => this.setCodeModeEnabled(enabled),
       clear: () => this.clear(),
       disposeLsp: () => this.disposeLsp()
     }
@@ -2161,13 +2395,68 @@ export class ChatSession {
           : configuredContextWindow
       const estimatedToolSchemaTokens = wireTools.length * 140
       const estimatedTurnTokens = estimateHistoryTokens(turnMessages) + estimatedToolSchemaTokens
-      const autoCompactThreshold = Math.floor(contextWindow * AUTO_COMPACT_THRESHOLD_RATIO)
-      const shouldProactivelyCompact =
+      const canProactivelyCompact =
         turnMessages.length > 3 &&
-        estimatedTurnTokens >= autoCompactThreshold &&
         this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
         this.rapidCompactionCount < AUTO_COMPACT_RAPID_REFILL_LIMIT &&
         autoCompactsThisTurn < 2
+      const autoCompactThreshold = Math.floor(
+        contextWindow *
+          (this.speculativeCompaction.enabled
+            ? this.speculativeCompaction.persistRatio
+            : AUTO_COMPACT_THRESHOLD_RATIO)
+      )
+      let speculativeCutoverNotice: ChatTurnEvent | undefined
+      let speculativeCutoverApplied = false
+      if (this.speculativeCompaction.enabled && turnMessages.length > 2) {
+        const nonSystem = turnMessages.slice(1)
+        const specOutcome = this.speculativeCompaction.evaluateStep({
+          sessionId: this.workspaceSessionId,
+          historyMessages: nonSystem,
+          estimatedPromptTokens: estimatedTurnTokens,
+          contextWindowTokens: contextWindow,
+          cwd: this.cwd,
+          pinnedUserGoal: this.goalStore.getGoal()?.objective
+        })
+        if (
+          specOutcome.action === "committed_cutover" &&
+          canProactivelyCompact &&
+          specOutcome.afterTokens < specOutcome.beforeTokens &&
+          turnMessages[0]
+        ) {
+          const systemMsg = turnMessages[0]
+          turnMessages.length = 0
+          turnMessages.push(systemMsg, ...specOutcome.messages)
+          this.history = [...specOutcome.messages]
+          newHistoryEntries.length = 0
+          this.consecutiveCompactionFailures = 0
+          if (this.turns - this.lastCompactedAtTurn <= 1) {
+            this.rapidCompactionCount += 1
+          } else {
+            this.rapidCompactionCount = 1
+          }
+          this.lastCompactedAtTurn = this.turns
+          autoCompactsThisTurn += 1
+          speculativeCutoverApplied = true
+          this.transcript?.recordCompaction?.({
+            beforeMessages: specOutcome.beforeMessages,
+            afterMessages: specOutcome.afterMessages,
+            beforeTokens: specOutcome.beforeTokens,
+            afterTokens: specOutcome.afterTokens,
+            summary: specOutcome.summary
+          })
+          speculativeCutoverNotice = ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "auto_compact",
+            summary: `Speculative compaction cutover: ${specOutcome.beforeMessages} → ${specOutcome.afterMessages} msgs (~${specOutcome.beforeTokens} → ~${specOutcome.afterTokens} tok, saved ~${Math.round(specOutcome.timeSavedMs)}ms)`,
+            latencyMs: specOutcome.cutoverDurationMs,
+            fallback: false
+          })
+        }
+      }
+      const shouldProactivelyCompact =
+        !speculativeCutoverApplied &&
+        canProactivelyCompact &&
+        estimatedTurnTokens >= autoCompactThreshold
 
       const executeRoundBody = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
       let roundDone:
@@ -2572,6 +2861,34 @@ export class ChatSession {
           if (this.depth === 0) {
             this.turnSnapshots.finishTurn(turnNumber)
           }
+          if (this.speculativeCompaction.enabled && this.history.length >= 2) {
+            const postTurnWindow =
+              this.contextWindowTokensOverride ??
+              resolveModelContextWindowTokens(activeTurnEndpoint)
+            const postTurnTokens = estimateHistoryTokens([
+              { role: "system", content: this.getSystemPrompt() },
+              ...this.history
+            ])
+            const postTurnRatio = postTurnWindow > 0 ? postTurnTokens / postTurnWindow : 0
+            if (
+              postTurnRatio >= this.speculativeCompaction.startRatio &&
+              postTurnRatio < this.speculativeCompaction.persistRatio
+            ) {
+              this.speculativeCompaction.evaluateStep({
+                sessionId: this.workspaceSessionId,
+                historyMessages: this.history,
+                estimatedPromptTokens: postTurnTokens,
+                contextWindowTokens: postTurnWindow,
+                cwd: this.cwd,
+                pinnedUserGoal: this.goalStore.getGoal()?.objective
+              })
+            } else {
+              this.speculativeCompaction.validatePrefixOrDiscard(
+                this.workspaceSessionId,
+                this.history
+              )
+            }
+          }
           if (sawUsage) {
             this.totalInputTokens += totalInput
             this.totalOutputTokens += totalOutput
@@ -2822,6 +3139,193 @@ export class ChatSession {
                   readonly content: string
                   readonly rawOutput?: string | undefined
                 }
+
+                const authorizeToolTarget = (target: {
+                  readonly effectiveTool: WorkspaceTool
+                  readonly effectiveName: string
+                  readonly effectiveSummary: string
+                  readonly effectiveRawArgs: string
+                  readonly parsedInput?: unknown
+                }): Effect.Effect<
+                  | { readonly allowed: true }
+                  | {
+                      readonly allowed: false
+                      readonly preview: string
+                      readonly content: string
+                    }
+                > =>
+                  Effect.gen(function* () {
+                    let parsedInput = target.parsedInput
+                    if (parsedInput === undefined) {
+                      const parsed = parseJsonArgsStrict(target.effectiveRawArgs)
+                      if (!parsed.ok) {
+                        return {
+                          allowed: false as const,
+                          preview: "invalid arguments",
+                          content: `Invalid arguments for '${target.effectiveName}': ${parsed.error}`
+                        }
+                      }
+                      parsedInput = parsed.value
+                      const validationResult = target.effectiveTool.validateInput
+                        ? target.effectiveTool.validateInput(parsedInput, effectiveToolContext)
+                        : validateToolParameters(target.effectiveTool.parameters, parsedInput)
+                      if (!validationResult.ok) {
+                        return {
+                          allowed: false as const,
+                          preview: "invalid arguments",
+                          content: validationResult.error
+                        }
+                      }
+                    }
+
+                    const sandboxBypassRequested =
+                      sessionSelf.containerBinding === null &&
+                      extractDangerouslyDisableSandbox(
+                        target.effectiveName,
+                        target.effectiveRawArgs
+                      )
+                    const inputReadOnly = target.effectiveTool.isReadOnly(parsedInput)
+                    // `agent` itself delegates into a child session enforcing strict parent
+                    // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
+                    // allow delegation while explicit `deny`/`ask` rules on `agent` still apply.
+                    const modeCheckReadOnly =
+                      inputReadOnly || target.effectiveName === AGENT_TOOL_NAME
+                    const permDecision = sessionSelf.evaluateToolPermission(target.effectiveName, {
+                      isReadOnly: modeCheckReadOnly,
+                      rawArgs: target.effectiveRawArgs,
+                      parsedInput,
+                      dangerouslyDisableSandbox: sandboxBypassRequested
+                    })
+
+                    if (permDecision.behavior === "deny") {
+                      let preview = "blocked (permission rule)"
+                      let denyContent: string
+                      if (permDecision.reason._tag === "SandboxOverride") {
+                        preview = "blocked (plan mode)"
+                        denyContent = `Blocked '${target.effectiveName}': ${permDecision.reason.detail}.`
+                      } else if (
+                        permDecision.reason._tag === "Mode" &&
+                        permDecision.reason.mode === "plan"
+                      ) {
+                        preview = "blocked (plan mode)"
+                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                      } else if (
+                        permDecision.reason._tag === "Mode" &&
+                        permDecision.reason.mode === "dontAsk"
+                      ) {
+                        preview = "blocked (dontAsk mode)"
+                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
+                      } else if (permDecision.reason._tag === "Rule") {
+                        const r = permDecision.reason.rule
+                        const patLabel = r.pattern ? ` matching '${r.pattern}'` : ""
+                        denyContent = `Blocked '${target.effectiveName}' by ${r.source} deny rule (${r.toolName}${patLabel}).`
+                      } else {
+                        denyContent = `Blocked '${target.effectiveName}' by active permission policy.`
+                      }
+                      return {
+                        allowed: false as const,
+                        preview,
+                        content: denyContent
+                      }
+                    }
+
+                    const isMutatingCall = isMutatingToolName(target.effectiveName, inputReadOnly)
+
+                    // Inside an isolated disposable Terminal-Bench container, containerTools.ts
+                    // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
+                    // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
+                    const safetyDecision =
+                      !isMutatingCall ||
+                      sessionSelf.containerBinding !== null ||
+                      currentPermMode === "bypassPermissions"
+                        ? { action: "allow" as const, reason: "permission allowed" }
+                        : yield* evaluateToolSafetyDecision(
+                            activeDecisionEndpoint,
+                            {
+                              cwd: decisionCwd,
+                              permissionMode: currentPermMode,
+                              toolName: target.effectiveName,
+                              summary: target.effectiveSummary,
+                              rawArgs: target.effectiveRawArgs,
+                              recentUserPrompt
+                            },
+                            decisionSettings,
+                            decisionStore
+                          )
+                    if (safetyDecision.action === "block") {
+                      return {
+                        allowed: false as const,
+                        preview: "blocked (decision gate)",
+                        content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
+                      }
+                    }
+
+                    const worktreeCheck =
+                      isMutatingCall && sessionSelf.worktreeRoot !== undefined
+                        ? checkWorktreeToolConfinement({
+                            toolName: target.effectiveName,
+                            rawArgs: target.effectiveRawArgs,
+                            worktreeRoot: sessionSelf.worktreeRoot,
+                            readOnlyMode: false
+                          })
+                        : { safe: true as const }
+
+                    const approvalRequest = options.onApprovalRequest
+                    const needsApproval =
+                      !worktreeCheck.safe ||
+                      sandboxBypassRequested ||
+                      permDecision.behavior === "ask" ||
+                      safetyDecision.action === "prompt_user"
+                    if (needsApproval) {
+                      const approvalReason = !worktreeCheck.safe
+                        ? (worktreeCheck.reason ?? "worktree confinement violation")
+                        : sandboxBypassRequested
+                          ? "dangerouslyDisableSandbox requested (disabling host OS shell sandbox)"
+                          : permDecision.reason._tag === "Rule"
+                            ? `${permDecision.reason.rule.source} ask rule (${permDecision.reason.rule.toolName}${permDecision.reason.rule.pattern ? `:${permDecision.reason.rule.pattern}` : ""})`
+                            : permDecision.behavior === "ask"
+                              ? `permission mode '${currentPermMode}' requires approval`
+                              : safetyDecision.reason
+                      if (!approvalRequest) {
+                        const previewLabel = !worktreeCheck.safe
+                          ? "blocked (worktree confinement)"
+                          : sandboxBypassRequested
+                            ? "blocked (sandbox bypass requires approval)"
+                            : "denied (non-interactive)"
+                        return {
+                          allowed: false as const,
+                          preview: previewLabel,
+                          content: `Blocked '${target.effectiveName}(${target.effectiveSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
+                        }
+                      }
+                      const decision = yield* Effect.promise(() =>
+                        approvalRequest({
+                          toolName: target.effectiveName,
+                          summary: target.effectiveSummary,
+                          rawArgs: target.effectiveRawArgs,
+                          reason: approvalReason
+                        })
+                      )
+                      const isExplicitAskRule =
+                        permDecision.reason._tag === "Rule" &&
+                        permDecision.reason.rule.behavior === "ask"
+                      if (
+                        decision === "allow-session" &&
+                        worktreeCheck.safe &&
+                        !sandboxBypassRequested &&
+                        !isExplicitAskRule
+                      ) {
+                        sessionSelf.addSessionAllowRule(target.effectiveName)
+                      } else if (decision === "deny") {
+                        return {
+                          allowed: false as const,
+                          preview: "denied by user",
+                          content: `User denied execution of '${target.effectiveName}(${target.effectiveSummary})'. Do not retry this call unless asked.`
+                        }
+                      }
+                    }
+                    return { allowed: true as const }
+                  })
 
                 const executeSingleCall = (
                   call: ChatToolCall
@@ -3089,64 +3593,20 @@ export class ChatSession {
                       }
                     }
 
-                    // Step 2: Enforce Layer 4 `evaluatePermission()` (`deny > ask > allow > mode`)
-                    // across all rule sources (`policy`, `cli`, `localSettings`, `projectSettings`,
-                    // `userSettings`, `session`), unwrapping `call_dynamic_tool` to the resolved
-                    // target tool so deferred MCP/dynamic tools never bypass permission policies.
-                    const sandboxBypassRequested =
-                      sessionSelf.containerBinding === null &&
-                      extractDangerouslyDisableSandbox(
-                        permTarget.effectiveName,
-                        permTarget.effectiveRawArgs
-                      )
-                    const inputReadOnly = permTarget.effectiveTool.isReadOnly(parsedInput)
-                    // `agent` itself delegates into a child session enforcing strict parent
-                    // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
-                    // allow delegation while explicit `deny`/`ask` rules on `agent` still apply.
-                    const modeCheckReadOnly =
-                      inputReadOnly || permTarget.effectiveName === AGENT_TOOL_NAME
-                    const permDecision = sessionSelf.evaluateToolPermission(
-                      permTarget.effectiveName,
-                      {
-                        isReadOnly: modeCheckReadOnly,
-                        rawArgs: permTarget.effectiveRawArgs,
-                        parsedInput,
-                        dangerouslyDisableSandbox: sandboxBypassRequested
-                      }
-                    )
-
-                    if (permDecision.behavior === "deny") {
+                    // Step 2: Unified authorization gate (evaluatePermission + sandbox override +
+                    // Nemotron safety decision gate + worktree confinement + interactive approval).
+                    const authResult = yield* authorizeToolTarget({
+                      ...permTarget,
+                      parsedInput
+                    })
+                    if (!authResult.allowed) {
                       const durationMs = Date.now() - started
-                      let preview = "blocked (permission rule)"
-                      let denyContent: string
-                      if (permDecision.reason._tag === "SandboxOverride") {
-                        preview = "blocked (plan mode)"
-                        denyContent = `Blocked '${permTarget.effectiveName}': ${permDecision.reason.detail}.`
-                      } else if (
-                        permDecision.reason._tag === "Mode" &&
-                        permDecision.reason.mode === "plan"
-                      ) {
-                        preview = "blocked (plan mode)"
-                        denyContent = `Blocked '${permTarget.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
-                      } else if (
-                        permDecision.reason._tag === "Mode" &&
-                        permDecision.reason.mode === "dontAsk"
-                      ) {
-                        preview = "blocked (dontAsk mode)"
-                        denyContent = `Blocked '${permTarget.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
-                      } else if (permDecision.reason._tag === "Rule") {
-                        const r = permDecision.reason.rule
-                        const patLabel = r.pattern ? ` matching '${r.pattern}'` : ""
-                        denyContent = `Blocked '${permTarget.effectiveName}' by ${r.source} deny rule (${r.toolName}${patLabel}).`
-                      } else {
-                        denyContent = `Blocked '${permTarget.effectiveName}' by active permission policy.`
-                      }
                       const event = ChatTurnEvent.cases.ToolCallResult.make({
                         id: callId,
                         turnId,
                         name: call.name,
                         summary,
-                        preview,
+                        preview: authResult.preview,
                         ok: false,
                         durationMs
                       })
@@ -3157,157 +3617,9 @@ export class ChatSession {
                         deduped: false,
                         mutated: false,
                         ok: false,
-                        preview,
+                        preview: authResult.preview,
                         durationMs,
-                        content: denyContent
-                      }
-                    }
-
-                    const isMutatingCall = isMutatingToolName(
-                      permTarget.effectiveName,
-                      inputReadOnly
-                    )
-
-                    // Inside an isolated disposable Terminal-Bench container, containerTools.ts
-                    // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
-                    // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
-                    const safetyDecision =
-                      !isMutatingCall ||
-                      sessionSelf.containerBinding !== null ||
-                      currentPermMode === "bypassPermissions"
-                        ? { action: "allow" as const, reason: "permission allowed" }
-                        : yield* evaluateToolSafetyDecision(
-                            activeDecisionEndpoint,
-                            {
-                              cwd: decisionCwd,
-                              permissionMode: currentPermMode,
-                              toolName: permTarget.effectiveName,
-                              summary: permTarget.effectiveSummary,
-                              rawArgs: permTarget.effectiveRawArgs,
-                              recentUserPrompt
-                            },
-                            decisionSettings,
-                            decisionStore
-                          )
-
-                    if (safetyDecision.action === "block") {
-                      const durationMs = Date.now() - started
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: callId,
-                        turnId,
-                        name: call.name,
-                        summary,
-                        preview: "blocked (decision gate)",
-                        ok: false,
-                        durationMs
-                      })
-                      Queue.offerUnsafe(queue, event)
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: false,
-                        ok: false,
-                        preview: "blocked (decision gate)",
-                        durationMs,
-                        content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
-                      }
-                    }
-
-                    const worktreeCheck =
-                      isMutatingCall && sessionSelf.worktreeRoot !== undefined
-                        ? checkWorktreeToolConfinement({
-                            toolName: permTarget.effectiveName,
-                            rawArgs: permTarget.effectiveRawArgs,
-                            worktreeRoot: sessionSelf.worktreeRoot,
-                            readOnlyMode: false
-                          })
-                        : { safe: true as const }
-
-                    const approvalRequest = options.onApprovalRequest
-                    const needsApproval =
-                      !worktreeCheck.safe ||
-                      sandboxBypassRequested ||
-                      permDecision.behavior === "ask" ||
-                      safetyDecision.action === "prompt_user"
-                    if (needsApproval) {
-                      const approvalReason = !worktreeCheck.safe
-                        ? (worktreeCheck.reason ?? "worktree confinement violation")
-                        : sandboxBypassRequested
-                          ? "dangerouslyDisableSandbox requested (disabling host OS shell sandbox)"
-                          : permDecision.reason._tag === "Rule"
-                            ? `${permDecision.reason.rule.source} ask rule (${permDecision.reason.rule.toolName}${permDecision.reason.rule.pattern ? `:${permDecision.reason.rule.pattern}` : ""})`
-                            : permDecision.behavior === "ask"
-                              ? `permission mode '${currentPermMode}' requires approval`
-                              : safetyDecision.reason
-                      if (!approvalRequest) {
-                        const durationMs = Date.now() - started
-                        const previewLabel = !worktreeCheck.safe
-                          ? "blocked (worktree confinement)"
-                          : sandboxBypassRequested
-                            ? "blocked (sandbox bypass requires approval)"
-                            : "denied (non-interactive)"
-                        const event = ChatTurnEvent.cases.ToolCallResult.make({
-                          id: callId,
-                          turnId,
-                          name: call.name,
-                          summary,
-                          preview: previewLabel,
-                          ok: false,
-                          durationMs
-                        })
-                        Queue.offerUnsafe(queue, event)
-                        return {
-                          call,
-                          summary,
-                          deduped: false,
-                          mutated: false,
-                          ok: false,
-                          preview: previewLabel,
-                          durationMs,
-                          content: `Blocked '${permTarget.effectiveName}(${permTarget.effectiveSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
-                        }
-                      }
-                      const decision = yield* Effect.promise(() =>
-                        approvalRequest({
-                          toolName: permTarget.effectiveName,
-                          summary: permTarget.effectiveSummary,
-                          rawArgs: permTarget.effectiveRawArgs,
-                          reason: approvalReason
-                        })
-                      )
-                      const isExplicitAskRule =
-                        permDecision.reason._tag === "Rule" &&
-                        permDecision.reason.rule.behavior === "ask"
-                      if (
-                        decision === "allow-session" &&
-                        worktreeCheck.safe &&
-                        !sandboxBypassRequested &&
-                        !isExplicitAskRule
-                      ) {
-                        sessionSelf.addSessionAllowRule(permTarget.effectiveName)
-                      } else if (decision === "deny") {
-                        const durationMs = Date.now() - started
-                        const event = ChatTurnEvent.cases.ToolCallResult.make({
-                          id: callId,
-                          turnId,
-                          name: call.name,
-                          summary,
-                          preview: "denied by user",
-                          ok: false,
-                          durationMs
-                        })
-                        Queue.offerUnsafe(queue, event)
-                        return {
-                          call,
-                          summary,
-                          deduped: false,
-                          mutated: false,
-                          ok: false,
-                          preview: "denied by user",
-                          durationMs,
-                          content: `User denied execution of '${permTarget.effectiveName}(${permTarget.effectiveSummary})'. Do not retry this call unless asked.`
-                        }
+                        content: authResult.content
                       }
                     }
 
@@ -3353,7 +3665,30 @@ export class ChatSession {
                             )
                           }
                         })
-                      : yield* tool.executeRaw(call.arguments, effectiveToolContext)
+                      : isExecuteBatchTool(permTarget.effectiveTool)
+                        ? yield* permTarget.effectiveTool.executeWithGate(
+                            permTarget.effectiveRawArgs,
+                            effectiveToolContext,
+                            ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
+                              Effect.gen(function* () {
+                                const innerSummary = innerTool.summarizeArgs(innerRawArgs)
+                                const innerAuth = yield* authorizeToolTarget({
+                                  effectiveTool: innerTool,
+                                  effectiveName: innerTool.name,
+                                  effectiveSummary: innerSummary,
+                                  effectiveRawArgs: innerRawArgs
+                                })
+                                if (!innerAuth.allowed) {
+                                  return {
+                                    ok: false,
+                                    preview: innerAuth.preview,
+                                    content: innerAuth.content
+                                  }
+                                }
+                                return yield* innerTool.executeRaw(innerRawArgs, innerCtx)
+                              })
+                          )
+                        : yield* tool.executeRaw(call.arguments, effectiveToolContext)
 
                     if (pendingTurnSnapshot && output.ok && output.mutated) {
                       sessionSelf.turnSnapshots.commitPreEditSnapshot(
@@ -3881,7 +4216,11 @@ export class ChatSession {
       return rawRoundStream
       }
 
+      if (speculativeCutoverNotice) {
+        return Stream.concat(Stream.make(speculativeCutoverNotice), executeRoundBody())
+      }
       if (shouldProactivelyCompact) {
+        this.speculativeCompaction.clearSession(this.workspaceSessionId)
         autoCompactsThisTurn += 1
         return Stream.unwrap(
           Effect.map(runTurnCompaction("auto_compact", false), (res) => {

@@ -125,6 +125,18 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     argumentHint: "[off|low|medium|high|xhigh|auto]"
   },
   {
+    name: "memory",
+    kind: "local",
+    description: "Inspect, remember, revise, forget, or verify hash-chained persistent memory",
+    argumentHint: "list|remember|revise|forget|verify"
+  },
+  {
+    name: "codemode",
+    kind: "local",
+    description: "Toggle opt-in programmatic execute_batch tool (Code Mode)",
+    argumentHint: "on|off|status"
+  },
+  {
     name: "tools",
     kind: "local",
     description: "List active workspace tools or switch tool surface (lean|all)",

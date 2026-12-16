@@ -150,6 +150,140 @@ const formatBatchResultText = (result: CodeMode.Result): string => {
   return `[execute_batch ${result.error.kind}${loc}] ${result.error.message}${suggestions}${completedNote}`
 }
 
+export interface BatchProgramToolSpec {
+  readonly name: string
+  readonly namespace?: string | undefined
+  readonly description: string
+  readonly inputSchema: Record<string, unknown>
+  readonly execute: (args: unknown) => Effect.Effect<Schema.Json, string>
+}
+
+export interface ExecuteBatchProgramInput {
+  readonly code: string
+  readonly background?: unknown
+  readonly timeoutMs?: number | undefined
+  readonly maxToolCalls?: number | undefined
+  readonly tools: ReadonlyArray<BatchProgramToolSpec>
+}
+
+export type ExecuteBatchProgramOutcome =
+  | {
+      readonly ok: true
+      readonly text: string
+      readonly value: unknown
+      readonly toolCallsCount: number
+      readonly toolsInvoked: ReadonlyArray<string>
+    }
+  | {
+      readonly ok: false
+      readonly text: string
+      readonly errorKind: string
+      readonly toolCallsCount: number
+      readonly toolsInvoked: ReadonlyArray<string>
+    }
+
+/**
+ * Runs a confined `@opencode/codemode` JavaScript batch program over generic tool specs
+ * (used by Psionic Code and other hosts that provide their own audited inner tool dispatch).
+ */
+export const executeBatchProgram = (
+  input: ExecuteBatchProgramInput
+): Effect.Effect<ExecuteBatchProgramOutcome> =>
+  Effect.gen(function* () {
+    const validated = validateExecuteBatchCode(input.code, input.background)
+    if (!validated.ok) {
+      return {
+        ok: false as const,
+        text: validated.error,
+        errorKind: "ValidationError",
+        toolCallsCount: 0,
+        toolsInvoked: []
+      }
+    }
+
+    const timeoutMs = clampExecuteBatchTimeoutMs(input.timeoutMs)
+    const maxToolCalls = Math.max(
+      1,
+      Math.min(
+        EXECUTE_BATCH_MAX_TOOL_CALLS,
+        Math.floor(input.maxToolCalls ?? EXECUTE_BATCH_MAX_TOOL_CALLS)
+      )
+    )
+
+    const cmRootTools: Record<string, CodeModeTool.Tool<never> | Namespace.Namespace<never>> = {}
+    const nsBuckets = new Map<string, Record<string, CodeModeTool.Tool<never>>>()
+
+    for (const spec of input.tools) {
+      if (DISALLOWED_DIRECT_BATCH_TOOLS.has(spec.name)) continue
+      const cmTool = CodeModeTool.make({
+        description: spec.description,
+        input: spec.inputSchema as CodeModeTool.JsonSchema,
+        output: Schema.Json,
+        execute: (args) =>
+          spec.execute(args ?? {}).pipe(Effect.mapError((message) => toolError(message)))
+      })
+      const ns = spec.namespace?.trim() ?? ""
+      if (ns.length > 0) {
+        let bucket = nsBuckets.get(ns)
+        if (!bucket) {
+          bucket = {}
+          nsBuckets.set(ns, bucket)
+        }
+        bucket[spec.name] = cmTool
+      } else {
+        cmRootTools[spec.name] = cmTool
+      }
+    }
+
+    for (const [nsName, tools] of nsBuckets.entries()) {
+      if (Object.keys(tools).length === 0) continue
+      cmRootTools[nsName] = Namespace.make({
+        description: `Tools in namespace '${nsName}'.`,
+        tools
+      })
+    }
+
+    const outcome = yield* CodeMode.execute({
+      code: validated.code,
+      tools: cmRootTools,
+      limits: {
+        timeoutMs,
+        maxToolCalls
+      }
+    }).pipe(Effect.timeoutOption(Duration.millis(timeoutMs + 250)))
+
+    if (outcome._tag === "None") {
+      return {
+        ok: false as const,
+        text: `[execute_batch TimeoutExceeded] Batch execution exceeded hard timeout of ${timeoutMs}ms (max ${EXECUTE_BATCH_MAX_TIMEOUT_MS}ms).`,
+        errorKind: "TimeoutExceeded",
+        toolCallsCount: 0,
+        toolsInvoked: []
+      }
+    }
+
+    const result = outcome.value
+    const formatted = formatBatchResultText(result)
+    const toolsInvoked = result.toolCalls.map((c) => c.name)
+    if (!result.ok) {
+      return {
+        ok: false as const,
+        text: formatted,
+        errorKind: result.error.kind,
+        toolCallsCount: result.toolCalls.length,
+        toolsInvoked
+      }
+    }
+
+    return {
+      ok: true as const,
+      text: formatted,
+      value: result.value,
+      toolCallsCount: result.toolCalls.length,
+      toolsInvoked
+    }
+  })
+
 export interface BuildExecuteBatchToolDeps {
   readonly listRegisteredTools: () => Effect.Effect<ReadonlyArray<Tool.Info & { readonly id: string }>>
   readonly dynamicRegistry: DynamicToolRegistry

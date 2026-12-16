@@ -51,6 +51,8 @@ export interface HeadlessRunOptions {
   readonly persistent?: boolean | undefined
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
+  readonly memoryDir?: string | undefined
+  readonly enableCodeMode?: boolean | undefined
   readonly mcpServers?: ReadonlyArray<string> | boolean | undefined
   readonly mcpManager?: McpManager | undefined
   readonly mcpFetchImpl?: typeof fetch | undefined
@@ -136,6 +138,8 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       persistentMode,
       maxGoalContinuations: options.maxContinuations,
       homeDir: options.homeDir,
+      memoryDir: options.memoryDir,
+      enableCodeMode: options.enableCodeMode,
       persistGoal: options.rsi !== undefined && options.persistRsi !== false,
       policyManifest: loadedPolicyManifest,
       decisionSettings: options.decisionSettings,
