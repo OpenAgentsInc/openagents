@@ -3994,7 +3994,7 @@ export class ChatSession {
         }
         const candidate = compactMidTurnMessages(turnMessages, {
           keepRecentRounds,
-          editCountsByFile,
+          editCountsByFile: selftestTelemetry.snapshot().editCountsByFile,
           reportedBeforeTokens
         })
         if (!candidate.compacted) {
