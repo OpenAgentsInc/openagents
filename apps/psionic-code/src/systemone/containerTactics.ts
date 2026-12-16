@@ -81,6 +81,23 @@ export function tacticEnablesHybridDelegate(profile: ContainerTacticProfile): bo
   return profile === "hybrid-delegate"
 }
 
+export const SELFTEST_THRASH_PROBABILITY_THRESHOLD = 0.72
+export const DEFAULT_ESCALATE_DIAGNOSE_THRESHOLD = 0.55
+export const PERSISTENT_FAILURE_ESCALATE_DIAGNOSE_THRESHOLD = 0.35
+
+export const CONTAINER_FINALIZE_CUE =
+  "[System One Wrap-Up] All core requirements verified and self-tests pass. Do not write additional /tmp test scripts — stop tool calls and present your concise summary now."
+
+export const CONTAINER_SUPPRESS_TMP_SELFTEST_CUE =
+  "Do not write additional /tmp test scripts until you have edited the target file(s) under /app to fix the missing requirement(s) above; then re-run ONE existing /tmp test script to verify."
+
+export type ContainerWrapUpTrigger =
+  | "none"
+  | "nemotron"
+  | "selftest_thrash"
+  | "budget_wrapup"
+  | "identical_failure_thrash"
+
 export interface ContainerPhaseState {
   readonly taskSummary: string
   readonly round: number
@@ -92,32 +109,357 @@ export interface ContainerPhaseState {
   readonly recentTools: ReadonlyArray<string>
   readonly hasRunSelfTest: boolean
   readonly lastToolOk: boolean
+  readonly selftestScriptsWritten?: number | undefined
+  readonly selftestPasses?: number | undefined
+  readonly roundsSinceLastAppEdit?: number | undefined
+  readonly elapsedFraction?: number | undefined
+  readonly consecutiveIdenticalSelftestFailures?: number | undefined
 }
+
+export type ContainerPhaseObservation = ContainerPhaseState
 
 export interface ContainerPhaseDecision {
   readonly recommendedEffort: ReasoningEffortProfile
   readonly pivotToEdit: boolean
   readonly editThrash: boolean
   readonly needsFullSelftest: boolean
+  readonly selftestThrash: boolean
+  readonly readyToFinalize: boolean
+  readonly wrapUpTrigger: ContainerWrapUpTrigger
   readonly pivotProbability: number
   readonly thrashProbability: number
   readonly selftestProbability: number
+  readonly selftestThrashProbability: number
   readonly deterministicCue?: string | undefined
   readonly fallback: boolean
   readonly latencyMs: number
   readonly receipt?: DecisionAuditReceipt | undefined
 }
 
+export function isSelftestScriptPath(filePath: string): boolean {
+  const norm = filePath.trim()
+  return /^\/tmp\/[^\s'"]*(?:test|verify|check)/i.test(norm)
+}
+
+export function isContainerSelftestCommand(command: string): boolean {
+  return /(?:(?:^|[;&|\n]\s*)(?:(?:python3?|bash|sh|node|tsx|bun|ruby|perl)\s+(?:-[^\s]+\s+)*)?\/tmp\/[^\s'"]*(?:test|verify|check)|\bpytest\b|\bpython3?\s+-m\s+(?:pytest|unittest)\b|\b(?:npm|pnpm)\s+test\b|\bvitest\b|\bcargo\s+test\b|\bgo\s+test\b)/i.test(
+    command
+  )
+}
+
+export function extractBashCommandFromArgs(rawArgs: string): string {
+  try {
+    const parsed = JSON.parse(rawArgs) as Record<string, unknown>
+    if (typeof parsed["command"] === "string") return parsed["command"]
+  } catch {
+    // Fall back to raw args string
+  }
+  return rawArgs
+}
+
+export function isBashTmpOnlySelftestWrite(command: string): boolean {
+  const trimmed = command.trim()
+  if (!trimmed.includes("/tmp/")) return false
+  if (/\b(?:sed\s+-i|perl\s+-i|git\s+(?:checkout|apply|reset))\b/i.test(trimmed)) return false
+  const writeTargetPattern =
+    /(?:>>?|\btee(?:\s+-a)?)\s+['"]?([^\s'"|;&]+)['"]?|\bopen\(\s*['"]([^'"]+)['"]\s*,\s*['"][wax+]/gi
+  let foundTarget = false
+  let match: RegExpExecArray | null
+  while ((match = writeTargetPattern.exec(trimmed)) !== null) {
+    const target = (match[1] ?? match[2] ?? "").trim()
+    if (!target || target === "/dev/null" || target.startsWith("&")) continue
+    foundTarget = true
+    if (!target.startsWith("/tmp/")) return false
+  }
+  return foundTarget
+}
+
+export function normalizeVerificationFailureFingerprint(
+  command: string,
+  output: string
+): string {
+  const normCmd = command.replace(/\s+/g, " ").trim().slice(0, 300)
+  const normOut = output
+    .replace(/^\[container\s+[^\]]+\][^\n]*\n?/gm, "")
+    .replace(/\b0x[0-9a-f]+\b/gi, "0xADDR")
+    .replace(/\b\d+(?:\.\d+)?\s*(?:ms|s|sec|seconds)\b/gi, "<TIME>")
+    .replace(/\b\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?\b/g, "<TS>")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(-1_000)
+  return crypto
+    .createHash("sha256")
+    .update(normCmd)
+    .update("\0")
+    .update(normOut)
+    .digest("hex")
+    .slice(0, 16)
+}
+
+export function computeElapsedFraction(input: {
+  readonly elapsedMs: number
+  readonly turnBudgetMs?: number | undefined
+  readonly round: number
+  readonly effectiveMaxRounds: number
+}): number {
+  if (
+    input.turnBudgetMs !== undefined &&
+    Number.isFinite(input.turnBudgetMs) &&
+    input.turnBudgetMs > 0
+  ) {
+    return Math.max(0, Math.min(1, input.elapsedMs / input.turnBudgetMs))
+  }
+  const maxRounds = Math.max(1, input.effectiveMaxRounds)
+  return Math.max(0, Math.min(1, input.round / maxRounds))
+}
+
+export function parseTurnBudgetMsFromEnv(
+  env: NodeJS.ProcessEnv = process.env
+): number | undefined {
+  const rawMs = env["PSIONIC_TBENCH_TURN_BUDGET_MS"]?.trim()
+  if (rawMs) {
+    const parsed = Number(rawMs)
+    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed)
+  }
+  const rawSec = env["PSIONIC_TBENCH_AGENT_TIMEOUT_SEC"]?.trim()
+  if (rawSec) {
+    const parsed = Number(rawSec)
+    if (Number.isFinite(parsed) && parsed > 0) return Math.round(parsed * 1_000)
+  }
+  return undefined
+}
+
+export interface ContainerToolRoundObservation {
+  readonly toolName: string
+  readonly rawArgs: string
+  readonly summary: string
+  readonly ok: boolean
+  readonly mutated: boolean
+  readonly content: string
+}
+
+export interface ContainerSelftestTelemetrySnapshot {
+  readonly filesEdited: ReadonlyArray<string>
+  readonly editCountsByFile: Readonly<Record<string, number>>
+  readonly hasRunSelfTest: boolean
+  readonly latestTestOutput: string
+  readonly selftestScriptsWritten: number
+  readonly selftestPasses: number
+  readonly roundsSinceLastAppEdit: number
+  readonly consecutiveIdenticalSelftestFailures: number
+  readonly suppressTmpSelftestUntilAppEdit: boolean
+}
+
+function extractWriteOrEditTargetPath(rawArgs: string, summary: string): string {
+  try {
+    const parsed = JSON.parse(rawArgs) as Record<string, unknown>
+    for (const key of ["filePath", "path", "file_path"]) {
+      if (typeof parsed[key] === "string" && parsed[key].trim().length > 0) {
+        return parsed[key].trim()
+      }
+    }
+  } catch {
+    // Fall back to summary
+  }
+  return summary.split(":")[0]?.trim() || summary.trim()
+}
+
+export class ContainerSelftestTelemetryTracker {
+  private readonly editedFilesSet = new Set<string>()
+  private readonly editCountsByFile: Record<string, number> = {}
+  private hasNonTmpBashMutation = false
+  private hasRunSelfTest = false
+  private latestTestOutput = ""
+  private selftestScriptsWritten = 0
+  private selftestPasses = 0
+  private roundsSinceLastAppEdit = 0
+  private consecutiveIdenticalSelftestFailures = 0
+  private lastSelftestFailureFingerprint = ""
+  private suppressTmpSelftestUntilAppEdit = false
+
+  markSuppressTmpSelftestUntilAppEdit(): void {
+    this.suppressTmpSelftestUntilAppEdit = true
+  }
+
+  recordRound(results: ReadonlyArray<ContainerToolRoundObservation>): {
+    readonly roundHadAppEdit: boolean
+    readonly roundWroteTmpSelftest: boolean
+    readonly roundRanSelftest: boolean
+  } {
+    let roundHadAppEdit = false
+    let roundWroteTmpSelftest = false
+    let roundRanSelftest = false
+
+    const resetPostAppEditCounters = (): void => {
+      roundHadAppEdit = true
+      this.selftestPasses = 0
+      this.consecutiveIdenticalSelftestFailures = 0
+      this.lastSelftestFailureFingerprint = ""
+      this.suppressTmpSelftestUntilAppEdit = false
+    }
+
+    for (const r of results) {
+      if (r.ok && (r.toolName === "write" || r.toolName === "edit")) {
+        const target = extractWriteOrEditTargetPath(r.rawArgs, r.summary)
+        if (target && !target.startsWith("/tmp/")) {
+          this.editedFilesSet.add(target)
+          this.editCountsByFile[target] = (this.editCountsByFile[target] ?? 0) + 1
+          resetPostAppEditCounters()
+        } else if (target && isSelftestScriptPath(target)) {
+          this.selftestScriptsWritten += 1
+          this.hasRunSelfTest = true
+          roundWroteTmpSelftest = true
+        }
+      }
+      if (r.toolName === "bash") {
+        const cmd = extractBashCommandFromArgs(r.rawArgs)
+        const tmpOnlyWrite = isBashTmpOnlySelftestWrite(cmd)
+        if (r.ok && tmpOnlyWrite) {
+          if (/\/tmp\/[^\s'"]*(?:test|verify|check)/i.test(cmd)) {
+            this.selftestScriptsWritten += 1
+            roundWroteTmpSelftest = true
+          }
+        } else if (r.ok && r.mutated) {
+          this.hasNonTmpBashMutation = true
+          const appTargetMatch = cmd.match(
+            /(?:>>?|\btee(?:\s+-a)?)\s+['"]?(\/(?:app|workspace)\/[^\s'"|;&]+)['"]?/i
+          )
+          const appTarget = appTargetMatch?.[1]?.trim()
+          if (appTarget) {
+            this.editedFilesSet.add(appTarget)
+            this.editCountsByFile[appTarget] = (this.editCountsByFile[appTarget] ?? 0) + 1
+          }
+          resetPostAppEditCounters()
+        }
+
+        if (isContainerSelftestCommand(cmd)) {
+          roundRanSelftest = true
+          this.hasRunSelfTest = true
+          this.latestTestOutput = r.content.slice(-1_600)
+          if (r.ok) {
+            this.selftestPasses += 1
+            this.consecutiveIdenticalSelftestFailures = 0
+            this.lastSelftestFailureFingerprint = ""
+          } else {
+            this.selftestPasses = 0
+            const fp = normalizeVerificationFailureFingerprint(cmd, r.content)
+            if (fp === this.lastSelftestFailureFingerprint) {
+              this.consecutiveIdenticalSelftestFailures += 1
+            } else {
+              this.lastSelftestFailureFingerprint = fp
+              this.consecutiveIdenticalSelftestFailures = 1
+            }
+          }
+        } else if (r.ok && r.content.length > 0) {
+          this.latestTestOutput = r.content.slice(-800)
+        }
+      }
+    }
+
+    if (roundHadAppEdit) {
+      this.roundsSinceLastAppEdit = 0
+    } else if (this.editedFilesSet.size > 0 || this.hasNonTmpBashMutation) {
+      this.roundsSinceLastAppEdit += 1
+    }
+
+    return {
+      roundHadAppEdit,
+      roundWroteTmpSelftest,
+      roundRanSelftest
+    }
+  }
+
+  snapshot(): ContainerSelftestTelemetrySnapshot {
+    return {
+      filesEdited: [...this.editedFilesSet],
+      editCountsByFile: { ...this.editCountsByFile },
+      hasRunSelfTest: this.hasRunSelfTest,
+      latestTestOutput: this.latestTestOutput,
+      selftestScriptsWritten: this.selftestScriptsWritten,
+      selftestPasses: this.selftestPasses,
+      roundsSinceLastAppEdit: this.roundsSinceLastAppEdit,
+      consecutiveIdenticalSelftestFailures: this.consecutiveIdenticalSelftestFailures,
+      suppressTmpSelftestUntilAppEdit: this.suppressTmpSelftestUntilAppEdit
+    }
+  }
+}
+
+export interface DeterministicWrapUpSignal {
+  readonly selftestThrash: boolean
+  readonly readyToFinalize: boolean
+  readonly wrapUpTrigger: Exclude<ContainerWrapUpTrigger, "nemotron">
+  readonly probability: number
+  readonly deterministicCue?: string | undefined
+}
+
+export function evaluateDeterministicWrapUpSignal(
+  state: ContainerPhaseObservation
+): DeterministicWrapUpSignal {
+  const hasEdits = state.filesEdited.length > 0
+  if (!hasEdits) {
+    return {
+      selftestThrash: false,
+      readyToFinalize: false,
+      wrapUpTrigger: "none",
+      probability: 0.1
+    }
+  }
+  const selftestPasses = state.selftestPasses ?? 0
+  const roundsSinceLastAppEdit = state.roundsSinceLastAppEdit ?? 0
+  const elapsedFraction = state.elapsedFraction ?? 0
+  const consecutiveIdenticalFailures = state.consecutiveIdenticalSelftestFailures ?? 0
+
+  if (selftestPasses >= 3 && roundsSinceLastAppEdit >= 4) {
+    return {
+      selftestThrash: true,
+      readyToFinalize: true,
+      wrapUpTrigger: "selftest_thrash",
+      probability: 0.9,
+      deterministicCue: CONTAINER_FINALIZE_CUE
+    }
+  }
+  if (elapsedFraction >= 0.75 && selftestPasses >= 1) {
+    return {
+      selftestThrash: true,
+      readyToFinalize: true,
+      wrapUpTrigger: "budget_wrapup",
+      probability: 0.88,
+      deterministicCue: CONTAINER_FINALIZE_CUE
+    }
+  }
+  if (consecutiveIdenticalFailures >= 3 && roundsSinceLastAppEdit >= 3) {
+    return {
+      selftestThrash: true,
+      readyToFinalize: true,
+      wrapUpTrigger: "identical_failure_thrash",
+      probability: 0.86,
+      deterministicCue: `[System One Wrap-Up] ${consecutiveIdenticalFailures} consecutive identical verification failures with no /app edits. ${CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
+    }
+  }
+  return {
+    selftestThrash: false,
+    readyToFinalize: false,
+    wrapUpTrigger: "none",
+    probability: 0.1
+  }
+}
+
 const DEFAULT_NEMOTRON_TACTIC_TIMEOUT_MS = 6_500
 
 export const evaluateContainerPhaseTactic = (
   endpoint: DecisionEndpoint | undefined,
-  state: ContainerPhaseState,
+  state: ContainerPhaseObservation,
   settings: DecisionGateSettings = DEFAULT_DECISION_GATE_SETTINGS,
   store?: DecisionAuditStore
 ): Effect.Effect<ContainerPhaseDecision> =>
   Effect.gen(function* () {
     const maxSingleFileEdits = Math.max(0, ...Object.values(state.editCountsByFile))
+    const selftestScriptsWritten = state.selftestScriptsWritten ?? 0
+    const selftestPasses = state.selftestPasses ?? 0
+    const roundsSinceLastAppEdit = state.roundsSinceLastAppEdit ?? 0
+    const elapsedFraction = state.elapsedFraction ?? 0
+    const consecutiveIdenticalFailures = state.consecutiveIdenticalSelftestFailures ?? 0
+    const detWrapUp = evaluateDeterministicWrapUpSignal(state)
     // Keep local PQ4A at fast `low` effort on routine rounds; reserve `medium`/`high` strictly
     // for one-shot inflection boosts so tool throughput stays at ~35-40 tools/6m.
     const fallbackEffort: ReasoningEffortProfile =
@@ -126,21 +468,47 @@ export const evaluateContainerPhaseTactic = (
     if (!settings.enabled || !endpoint) {
       const pivot = state.filesEdited.length === 0 && state.consecutiveReadOnlyRounds >= 5
       const thrash = maxSingleFileEdits >= 4 && !state.hasRunSelfTest
+      const fallbackReceipt: DecisionAuditReceipt | undefined = detWrapUp.selftestThrash
+        ? {
+            id: `dec_${crypto.randomBytes(4).toString("hex")}`,
+            kind: "monitor_signal",
+            model: settings.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+            layout: "state_sees_no_questions",
+            latencyMs: 0,
+            fallback: true,
+            verdict: `effort=${thrash ? "medium" : fallbackEffort},wrapup(${detWrapUp.wrapUpTrigger})`,
+            probabilities: {
+              pivot_to_edit: pivot ? 0.85 : 0.1,
+              edit_thrash: thrash ? 0.85 : 0.1,
+              needs_full_selftest: 0.1,
+              selftest_thrash: detWrapUp.probability
+            },
+            timestamp: new Date().toISOString()
+          }
+        : undefined
+      if (fallbackReceipt) store?.record(fallbackReceipt)
       return {
         recommendedEffort: thrash ? "medium" : fallbackEffort,
         pivotToEdit: pivot,
         editThrash: thrash,
         needsFullSelftest: false,
+        selftestThrash: detWrapUp.selftestThrash,
+        readyToFinalize: detWrapUp.readyToFinalize,
+        wrapUpTrigger: detWrapUp.wrapUpTrigger,
         pivotProbability: pivot ? 0.85 : 0.1,
         thrashProbability: thrash ? 0.85 : 0.1,
         selftestProbability: 0.1,
-        deterministicCue: thrash
-          ? "[System One Checkpoint] Repeated micro-edits on one file without a full self-test. Step back, check all remaining files/symptoms, and run one reusable `/tmp/selftest.py` covering every requirement."
-          : pivot
-            ? `[System One Checkpoint] ${state.consecutiveReadOnlyRounds} read-only rounds with 0 file edits. Stop probing and edit the target files now.`
-            : undefined,
+        selftestThrashProbability: detWrapUp.probability,
+        deterministicCue: detWrapUp.selftestThrash
+          ? detWrapUp.deterministicCue
+          : thrash
+            ? "[System One Checkpoint] Repeated micro-edits on one file without a full self-test. Step back, check all remaining files/symptoms, and run one reusable `/tmp/selftest.py` covering every requirement."
+            : pivot
+              ? `[System One Checkpoint] ${state.consecutiveReadOnlyRounds} read-only rounds with 0 file edits. Stop probing and edit the target files now.`
+              : undefined,
         fallback: true,
-        latencyMs: 0
+        latencyMs: 0,
+        ...(fallbackReceipt ? { receipt: fallbackReceipt } : {})
       }
     }
 
@@ -159,6 +527,11 @@ export const evaluateContainerPhaseTactic = (
           ro_rounds: state.consecutiveReadOnlyRounds,
           errors: state.consecutiveErrors,
           ran_selftest: state.hasRunSelfTest,
+          selftest_scripts: selftestScriptsWritten,
+          selftest_passes: selftestPasses,
+          rounds_since_app_edit: roundsSinceLastAppEdit,
+          elapsed_fraction: Number(elapsedFraction.toFixed(2)),
+          identical_selftest_failures: consecutiveIdenticalFailures,
           tools: state.recentTools.slice(-6)
         },
         questions: {
@@ -181,6 +554,11 @@ export const evaluateContainerPhaseTactic = (
             type: "noul",
             instructions:
               "Is the agent visibly stuck on a subtle logic bug that warrants a one-shot medium reasoning boost on the next round?"
+          },
+          selftest_thrash: {
+            type: "noul",
+            instructions:
+              "Has the agent already edited target files and run redundant /tmp self-tests (or looped on identical verification failures) so it should stop writing more /tmp test scripts and run pre-finish verification to finalize now?"
           }
         }
       },
@@ -188,16 +566,42 @@ export const evaluateContainerPhaseTactic = (
     ).pipe(Effect.option)
 
     if (Option.isNone(resOpt)) {
+      const elapsedLatency = Date.now() - started
+      const timeoutReceipt: DecisionAuditReceipt | undefined = detWrapUp.selftestThrash
+        ? {
+            id: `dec_${crypto.randomBytes(4).toString("hex")}`,
+            kind: "monitor_signal",
+            model: settings.model ?? endpoint.model ?? NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
+            layout: "state_sees_no_questions",
+            latencyMs: elapsedLatency,
+            fallback: true,
+            verdict: `effort=${fallbackEffort},wrapup(${detWrapUp.wrapUpTrigger})`,
+            probabilities: {
+              pivot_to_edit: 0,
+              edit_thrash: 0,
+              needs_full_selftest: 0,
+              selftest_thrash: detWrapUp.probability
+            },
+            timestamp: new Date().toISOString()
+          }
+        : undefined
+      if (timeoutReceipt) store?.record(timeoutReceipt)
       return {
         recommendedEffort: fallbackEffort,
         pivotToEdit: false,
         editThrash: false,
         needsFullSelftest: false,
+        selftestThrash: detWrapUp.selftestThrash,
+        readyToFinalize: detWrapUp.readyToFinalize,
+        wrapUpTrigger: detWrapUp.wrapUpTrigger,
         pivotProbability: 0,
         thrashProbability: 0,
         selftestProbability: 0,
+        selftestThrashProbability: detWrapUp.probability,
+        ...(detWrapUp.selftestThrash ? { deterministicCue: detWrapUp.deterministicCue } : {}),
         fallback: true,
-        latencyMs: Date.now() - started
+        latencyMs: elapsedLatency,
+        ...(timeoutReceipt ? { receipt: timeoutReceipt } : {})
       }
     }
 
@@ -215,17 +619,42 @@ export const evaluateContainerPhaseTactic = (
     const boostP = isNoulAnswer(res.answers["stuck_needs_boost"])
       ? res.answers["stuck_needs_boost"].noul
       : 0
+    const selftestThrashP = isNoulAnswer(res.answers["selftest_thrash"])
+      ? res.answers["selftest_thrash"].noul
+      : isNoulAnswer(res.answers["ready_to_verify_and_finish"])
+        ? res.answers["ready_to_verify_and_finish"].noul
+        : 0
 
     const pivotToEdit =
       state.filesEdited.length === 0 && pivotP >= 0.65 && state.consecutiveReadOnlyRounds >= 4
     const editThrash = maxSingleFileEdits >= 3 && thrashP >= 0.68
+    const nemotronWrapUp =
+      state.filesEdited.length > 0 &&
+      selftestThrashP >= SELFTEST_THRASH_PROBABILITY_THRESHOLD &&
+      (state.hasRunSelfTest ||
+        selftestPasses > 0 ||
+        selftestScriptsWritten > 0 ||
+        consecutiveIdenticalFailures >= 2 ||
+        elapsedFraction >= 0.65)
+    const selftestThrash = nemotronWrapUp || detWrapUp.selftestThrash
+    const readyToFinalize = selftestThrash
+    const wrapUpTrigger: ContainerWrapUpTrigger = detWrapUp.selftestThrash
+      ? detWrapUp.wrapUpTrigger
+      : nemotronWrapUp
+        ? "nemotron"
+        : "none"
     const needsFullSelftest =
-      state.filesEdited.length > 0 && !state.hasRunSelfTest && selftestP >= 0.68
+      !selftestThrash &&
+      state.filesEdited.length > 0 &&
+      !state.hasRunSelfTest &&
+      selftestP >= 0.68
     const recommendedEffort: ReasoningEffortProfile =
       editThrash || boostP >= 0.78 || state.consecutiveErrors >= 2 ? "medium" : "low"
 
     let deterministicCue: string | undefined
-    if (editThrash) {
+    if (selftestThrash) {
+      deterministicCue = detWrapUp.deterministicCue ?? CONTAINER_FINALIZE_CUE
+    } else if (editThrash) {
       deterministicCue =
         "[System One Checkpoint] Stop micro-editing one file in isolation. Inspect the remaining modules/symptoms and run ONE comprehensive `/tmp/selftest.py` testing every task requirement."
     } else if (pivotToEdit) {
@@ -243,12 +672,13 @@ export const evaluateContainerPhaseTactic = (
       layout: "state_sees_no_questions",
       latencyMs,
       fallback: false,
-      verdict: `effort=${recommendedEffort}${pivotToEdit ? ",pivot" : ""}${editThrash ? ",thrash" : ""}${needsFullSelftest ? ",selftest" : ""}`,
+      verdict: `effort=${recommendedEffort}${pivotToEdit ? ",pivot" : ""}${editThrash ? ",thrash" : ""}${needsFullSelftest ? ",selftest" : ""}${selftestThrash ? `,wrapup(${wrapUpTrigger})` : ""}`,
       probabilities: {
         pivot_to_edit: pivotP,
         edit_thrash: thrashP,
         needs_full_selftest: selftestP,
-        stuck_needs_boost: boostP
+        stuck_needs_boost: boostP,
+        selftest_thrash: selftestThrashP
       },
       timestamp: new Date().toISOString()
     }
@@ -259,9 +689,13 @@ export const evaluateContainerPhaseTactic = (
       pivotToEdit,
       editThrash,
       needsFullSelftest,
+      selftestThrash,
+      readyToFinalize,
+      wrapUpTrigger,
       pivotProbability: pivotP,
       thrashProbability: thrashP,
       selftestProbability: selftestP,
+      selftestThrashProbability: selftestThrashP,
       deterministicCue,
       fallback: false,
       latencyMs,
@@ -430,16 +864,47 @@ export interface ContainerVerifyJudgeResult {
   readonly receipt?: DecisionAuditReceipt | undefined
 }
 
+export interface ContainerVerifyJudgeInput {
+  readonly rawPrompt: string
+  readonly assistantFinalText: string
+  readonly evidence: ContainerVerificationEvidence
+  readonly repairPass: number
+  readonly maxRepairPasses?: number | undefined
+  readonly threshold?: number | undefined
+  readonly roundsSinceLastAppEdit?: number | undefined
+  readonly suppressSelftestProliferation?: boolean | undefined
+}
+
+export function computeContainerEvidenceDiffHash(
+  evidence: ContainerVerificationEvidence
+): string {
+  const hash = crypto.createHash("sha256")
+  hash.update(JSON.stringify([...evidence.modifiedFiles].sort()))
+  hash.update("\0")
+  hash.update(evidence.syntaxOk ? "1" : "0")
+  hash.update("\0")
+  hash.update(evidence.syntaxErrors)
+  hash.update("\0")
+  hash.update(evidence.diffOrCodeExcerpt)
+  return hash.digest("hex").slice(0, 16)
+}
+
+export interface VerifyJudgeDedupState {
+  lastDiffHash?: string | undefined
+  lastResult?: ContainerVerifyJudgeResult | undefined
+  auditPassesUsed: number
+  maxAuditPasses: number
+}
+
+export interface DeduplicatedVerifyJudgeOutput {
+  readonly skippedDuplicate: boolean
+  readonly diffHash: string
+  readonly result: ContainerVerifyJudgeResult
+}
+
 export const judgeContainerRequirementsDecision = (
   endpoint: DecisionEndpoint | undefined,
-  input: {
-    readonly rawPrompt: string
-    readonly assistantFinalText: string
-    readonly evidence: ContainerVerificationEvidence
-    readonly repairPass: number
-    readonly maxRepairPasses?: number | undefined
-    readonly threshold?: number | undefined
-  },
+  input: ContainerVerifyJudgeInput,
   settings: DecisionGateSettings = DEFAULT_DECISION_GATE_SETTINGS,
   store?: DecisionAuditStore
 ): Effect.Effect<ContainerVerifyJudgeResult> =>
@@ -454,7 +919,9 @@ export const judgeContainerRequirementsDecision = (
         "[System One Verification Gate — Syntax Error]",
         "Container syntax check failed:",
         input.evidence.syntaxErrors || "python3 -m py_compile returned non-zero exit code.",
-        "Fix the syntax error now and re-run your `/tmp` self-test."
+        input.suppressSelftestProliferation
+          ? `Fix the syntax error now. ${CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
+          : "Fix the syntax error now and re-run your `/tmp` self-test."
       ].join("\n")
       return {
         allSatisfied: false,
@@ -552,7 +1019,12 @@ export const judgeContainerRequirementsDecision = (
     const failedRequirements = verdicts.filter((v) => !v.satisfied)
     const allSatisfied = failedRequirements.length === 0
     const shouldRepair = !allSatisfied && input.repairPass < maxRepairPasses
-    const shouldEscalateDiagnose = !allSatisfied && escalateP >= 0.55
+    const persistentMultiReqFailure =
+      failedRequirements.length >= 2 && (input.roundsSinceLastAppEdit ?? 0) >= 3
+    const effectiveEscalateThreshold = persistentMultiReqFailure
+      ? PERSISTENT_FAILURE_ESCALATE_DIAGNOSE_THRESHOLD
+      : DEFAULT_ESCALATE_DIAGNOSE_THRESHOLD
+    const shouldEscalateDiagnose = !allSatisfied && escalateP >= effectiveEscalateThreshold
 
     const repairPrompt = shouldRepair
       ? [
@@ -561,7 +1033,9 @@ export const judgeContainerRequirementsDecision = (
           ...failedRequirements.map(
             (f, i) => `${i + 1}. ${f.requirement.text} (observed confidence=${f.probability.toFixed(2)})`
           ),
-          "Inspect the relevant code carefully, fix any missing edge cases or subtle invariant bugs, and run a deterministic `/tmp` self-test that explicitly asserts every item above before concluding."
+          input.suppressSelftestProliferation
+            ? `Inspect the relevant code carefully, fix the missing edge cases or subtle invariant bugs under /app. ${CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
+            : "Inspect the relevant code carefully, fix any missing edge cases or subtle invariant bugs, and run a deterministic `/tmp` self-test that explicitly asserts every item above before concluding."
         ].join("\n")
       : undefined
 
@@ -591,5 +1065,40 @@ export const judgeContainerRequirementsDecision = (
       fallback: false,
       latencyMs,
       receipt
+    }
+  })
+
+export const judgeContainerRequirementsWithDedup = (
+  endpoint: DecisionEndpoint | undefined,
+  input: ContainerVerifyJudgeInput,
+  dedupState: VerifyJudgeDedupState,
+  settings: DecisionGateSettings = DEFAULT_DECISION_GATE_SETTINGS,
+  store?: DecisionAuditStore
+): Effect.Effect<DeduplicatedVerifyJudgeOutput> =>
+  Effect.gen(function* () {
+    const diffHash = computeContainerEvidenceDiffHash(input.evidence)
+    if (
+      dedupState.lastDiffHash !== undefined &&
+      dedupState.lastDiffHash === diffHash &&
+      dedupState.lastResult !== undefined
+    ) {
+      return {
+        skippedDuplicate: true,
+        diffHash,
+        result: {
+          ...dedupState.lastResult,
+          shouldRepair: false,
+          latencyMs: 0
+        }
+      }
+    }
+    const result = yield* judgeContainerRequirementsDecision(endpoint, input, settings, store)
+    dedupState.lastDiffHash = diffHash
+    dedupState.lastResult = result
+    dedupState.auditPassesUsed += 1
+    return {
+      skippedDuplicate: false,
+      diffHash,
+      result
     }
   })
