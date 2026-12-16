@@ -182,7 +182,7 @@
     },
     {
       "slug": "deepseek-v41-flash",
-      "aliases": ["openagents/psionic-deepseek-v41-1214-confidential", "openagents/psionic-deepseek-v41-1214-maya-confidential", "psionic-deepseek-v41-1214", "psionic-deepseek-v41", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v41"],
+      "aliases": ["openagents/psionic-deepseek-v41-1214-confidential", "psionic-deepseek-v41-1214", "psionic-deepseek-v41", "deepseek-v4.1-flash-1214", "deepseek-v4.1-flash", "deepseek-v41"],
       "name": "DeepSeek V4.1 Flash 1214",
       "category": "Reasoning · Open weights",
       "primaryId": "openagents/psionic-deepseek-v41-1214",
@@ -201,7 +201,6 @@
       "specs": [
         { "label": "Primary ID", "value": "openagents/psionic-deepseek-v41-1214", "mono": true },
         { "label": "Confidential ID", "value": "openagents/psionic-deepseek-v41-1214-confidential", "mono": true },
-        { "label": "Maya-S ID", "value": "openagents/psionic-deepseek-v41-1214-maya-confidential", "mono": true },
         { "label": "Checkpoint", "value": "deepseek-ai/DeepSeek-V4.1-Flash-1214 (8108c1f4)", "mono": true },
         { "label": "Planes", "value": "Plane 1 TEE (--zdr) · Plane 2 TPU" },
         { "label": "License", "value": "MIT" }
@@ -214,7 +213,6 @@
         "columns": ["Variant", "Target", "Memory / Size", "Notes"],
         "rows": [
           ["openagents/psionic-deepseek-v41-1214-confidential", "4x Confidential GPU (Plane 1)", "Hosted · 128K", "$0.095 / $0.38 · Exact FP4/FP8 RA-TLS --zdr"],
-          ["openagents/psionic-deepseek-v41-1214-maya-confidential", "1x Confidential GPU (Plane 1)", "Hosted · 128K", "$0.092 / $0.368 · Maya-S Hot-Cache + QzCard --zdr"],
           ["openagents/psionic-deepseek-v41-1214", "Cloud TPU Fleet (Plane 2)", "Hosted · 1M", "$0.09 / $0.36 · DSpark MTP + BF16 FlashMLA"],
           ["deepseek-ai/DeepSeek-V4.1-Flash-1214", "Safetensors (48 shards)", "510.3 GB · 96,085 tensors", "Pinned revision 8108c1f477ea07125394e8be834696f6f9b13cfe"]
         ]

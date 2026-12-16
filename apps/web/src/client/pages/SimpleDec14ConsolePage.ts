@@ -303,13 +303,6 @@ const resolveSimpleDec14UrlModel = (raw: string): typeof CloudModelIdSchema.Type
     return "openagents/psionic-deepseek-v41-1214-confidential"
   }
   if (
-    clean === "openagents/psionic-deepseek-v41-1214-maya-confidential" ||
-    clean === "psionic-deepseek-v41-1214-maya-confidential" ||
-    clean === "confidential/psionic-deepseek-v41-1214-maya"
-  ) {
-    return "openagents/psionic-deepseek-v41-1214-maya-confidential"
-  }
-  if (
     clean === "openagents/psionic-deepseek-v41-1214" ||
     clean === "psionic-deepseek-v41-1214" ||
     clean === "openagents/psionic-deepseek-v41" ||

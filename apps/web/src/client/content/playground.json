@@ -69,19 +69,6 @@
       "supportsReasoning": true
     },
     {
-      "id": "openagents/psionic-deepseek-v41-1214-maya-confidential",
-      "name": "openagents/psionic-deepseek-v41-1214-maya-confidential",
-      "source": "base",
-      "mode": "chat",
-      "provider": "Confidential Cloud",
-      "subtitle": "128K · Maya-S TEE",
-      "context": "128K",
-      "price": "$0.092 / $0.368",
-      "inputs": "Text",
-      "speed": "Maya-S TEE",
-      "supportsReasoning": true
-    },
-    {
       "id": "openagents/psionic-deepseek-v41-1214",
       "name": "openagents/psionic-deepseek-v41-1214",
       "source": "base",
