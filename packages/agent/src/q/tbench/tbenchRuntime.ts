@@ -671,6 +671,37 @@ const imageExistsLocally = async (
   return res.exitCode === 0 ? res.stdout.trim() : null
 }
 
+const isDockerDiskExhaustionError = (output: string): boolean =>
+  /no space left on device|ENOSPC|invalid signature|Could not create temporary file/i.test(output)
+
+const reclaimDockerBuildDiskSpace = async (
+  dockerBin: string,
+  env: NodeJS.ProcessEnv,
+  progress?: TBenchProgressCallbacks,
+  stepId?: string,
+  label = "task"
+): Promise<void> => {
+  progress?.onStatus?.(`Reclaiming Docker disk space (${label})…`)
+  if (stepId) {
+    progress?.onStepOutput?.(
+      stepId,
+      "Disk full (ENOSPC) — pruning stopped containers, unused images, and build cache before retry…"
+    )
+  }
+  for (const args of [
+    ["container", "prune", "-f"],
+    ["image", "prune", "-a", "-f"],
+    ["builder", "prune", "-a", "-f"]
+  ]) {
+    await runStreamingCommand({
+      bin: dockerBin,
+      args,
+      env,
+      timeoutMs: 45_000
+    })
+  }
+}
+
 export const ensureTBenchTaskImage = async (options: {
   readonly task: TBenchTaskDescriptor
   readonly runtime: TBenchRuntimeInfo
@@ -825,25 +856,8 @@ export const ensureTBenchTaskImage = async (options: {
       }
     })
   let buildRes = await runTaskBuild()
-  if (
-    buildRes.exitCode !== 0 &&
-    /no space left on device|ENOSPC|invalid signature|Could not create temporary file/i.test(
-      buildRes.combined
-    )
-  ) {
-    progress?.onStatus?.("Reclaiming Docker build cache after disk exhaustion…", task.slug)
-    await runStreamingCommand({
-      bin: runtime.dockerBin,
-      args: ["builder", "prune", "-f"],
-      env: dockerEnv,
-      timeoutMs: 30_000
-    })
-    await runStreamingCommand({
-      bin: runtime.dockerBin,
-      args: ["image", "prune", "-f"],
-      env: dockerEnv,
-      timeoutMs: 30_000
-    })
+  if (buildRes.exitCode !== 0 && isDockerDiskExhaustionError(buildRes.combined)) {
+    await reclaimDockerBuildDiskSpace(runtime.dockerBin, dockerEnv, progress, stepId, task.slug)
     buildRes = await runTaskBuild()
   }
   progress?.onStepFinish?.(stepId, {
@@ -1244,25 +1258,14 @@ export const verifyTBenchContainerSession = async (
               }
             })
           let buildVer = await runVerifierBuild()
-          if (
-            buildVer.exitCode !== 0 &&
-            /no space left on device|ENOSPC|invalid signature|Could not create temporary file/i.test(
-              buildVer.combined
+          if (buildVer.exitCode !== 0 && isDockerDiskExhaustionError(buildVer.combined)) {
+            await reclaimDockerBuildDiskSpace(
+              runtime.dockerBin,
+              env,
+              progress,
+              stepId,
+              `${task.slug} verifier`
             )
-          ) {
-            progress?.onStatus?.("Reclaiming Docker build cache for verifier image…", task.slug)
-            await runStreamingCommand({
-              bin: runtime.dockerBin,
-              args: ["builder", "prune", "-f"],
-              env,
-              timeoutMs: 30_000
-            })
-            await runStreamingCommand({
-              bin: runtime.dockerBin,
-              args: ["image", "prune", "-f"],
-              env,
-              timeoutMs: 30_000
-            })
             buildVer = await runVerifierBuild()
           }
           if (buildVer.exitCode !== 0) {
