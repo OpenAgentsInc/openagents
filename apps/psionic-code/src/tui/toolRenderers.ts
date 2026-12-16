@@ -2113,11 +2113,12 @@ export function renderMcpTool(input: ToolRenderInput, ctx: ToolRenderContext): T
 
   const kvLines = unwrapMcpJsonToKvLines(rawBody, info?.parsedJson)
   const cap = ctx.verbose ? MAX_VERBOSE_OUTPUT_LINES : MAX_COLLAPSED_OUTPUT_LINES
+  const maxLineChars = ctx.verbose ? 400 : 180
   const shown = kvLines.slice(0, cap)
   shown.forEach((entry, idx) => {
     const gutter = lines.length === 0 && idx === 0 ? PSIONIC_GLYPHS.resultConnector : "     "
     lines.push(
-      makeLine(gutter, entry.text, "secondary", {
+      makeLine(gutter, truncateText(entry.text, maxLineChars), "secondary", {
         linkUrl: ctx.enableLinks !== false ? entry.linkUrl : undefined
       })
     )
@@ -2936,6 +2937,7 @@ export function createToolCallRenderable(
     id: `psionic-tool-${plan.toolId}`,
     width: "100%",
     flexDirection: "column",
+    flexShrink: 0,
     paddingLeft: 1,
     paddingRight: 1
   })
@@ -2944,6 +2946,7 @@ export function createToolCallRenderable(
   const headerRow = new BoxRenderable(renderer, {
     width: "100%",
     flexDirection: "row",
+    flexShrink: 0,
     alignItems: "flex-start"
   })
   headerRow.add(
@@ -2985,6 +2988,7 @@ export function createToolCallRenderable(
     const row = new BoxRenderable(renderer, {
       width: "100%",
       flexDirection: "row",
+      flexShrink: 0,
       alignItems: "flex-start"
     })
     row.add(

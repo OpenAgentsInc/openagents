@@ -1268,8 +1268,19 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
           args: { description: "Audit Wave 3 modal keyboard shortcuts", subagent_type: "explorer" },
           state: "running",
           elapsedMs: 9_200,
-          preview:
-            "├─ read src/tui/modalPrimitives.ts (done)\n├─ grep handleKey src/tui/modals/ (18 matches)\n└─ checking Esc & Tab consistency..."
+          durationMs: 9_200,
+          agentTree: {
+            agentType: "explorer",
+            label: "Audit Wave 3 modal keyboard shortcuts",
+            model: "psionic/qwen4-27b-pq4a",
+            toolUses: 3,
+            tokens: 4_120,
+            recentTools: [
+              { name: "read", summary: "src/tui/modalPrimitives.ts", state: "success", durationMs: 40 },
+              { name: "grep", summary: "handleKey src/tui/modals/", state: "success", durationMs: 85 },
+              { name: "read", summary: "src/tui/modals/safetyGuards.ts", state: "running" }
+            ]
+          }
         },
         ctx
       )
@@ -1328,8 +1339,23 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
           state: "success" as const,
           outcome: "ok" as const,
           elapsedMs: 310,
-          fullOutput: "x".repeat(48_000),
-          preview: "Returned 42 pull requests (48,000 chars · ~12,000 tokens)"
+          mcpInfo: {
+            serverName: "github-local",
+            toolName: "list_pull_requests",
+            estimatedTokens: 12_400,
+            parsedJson: {
+              repository: "OpenAgentsInc/openagents",
+              open_prs: 42,
+              latest: "feat(psionic-code): Wave 3 interactive modals",
+              url: "https://github.com/OpenAgentsInc/openagents/pulls"
+            }
+          },
+          fullOutput: JSON.stringify({
+            repository: "OpenAgentsInc/openagents",
+            open_prs: 42,
+            latest: "feat(psionic-code): Wave 3 interactive modals",
+            url: "https://github.com/OpenAgentsInc/openagents/pulls"
+          })
         },
         {
           id: "lsp-1",
@@ -1339,7 +1365,20 @@ export const VISUAL_REVIEW_STORIES: ReadonlyArray<VisualReviewStory> = [
           state: "success" as const,
           outcome: "ok" as const,
           elapsedMs: 95,
-          preview: "3 callers: chatApp.ts:1435, w2c-chatapp-wiring.test.ts:88, stories.ts:412"
+          lspInfo: {
+            operation: "incomingCalls",
+            symbol: "createModalStackController",
+            filePath: "src/tui/modalPrimitives.ts",
+            line: 94,
+            character: 17,
+            matchCount: 3,
+            fileCount: 3,
+            locations: [
+              "src/tui/chatApp.ts:1435",
+              "tests/w2c-chatapp-wiring.test.ts:88",
+              "scripts/visual-review/stories.ts:412"
+            ]
+          }
         }
       ]
       for (const call of calls) {

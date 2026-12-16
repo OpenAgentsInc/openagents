@@ -813,4 +813,23 @@ describe("Wave 1G — Per-Tool Renderer Registry (R2-09 / R2-29)", () => {
     ])
     expect(segments.map((s) => s.kind)).toEqual(["read-search-burst", "single", "single"])
   })
+
+  it("truncates huge single-line MCP responses instead of dumping raw blobs into the terminal", () => {
+    const plan = renderToolCall(
+      {
+        id: "mcp-huge-single-line",
+        name: "mcp__github__list_pulls",
+        args: { repo: "openagents" },
+        state: "success",
+        fullOutput: "x".repeat(48_000)
+      },
+      baseCtx({ verbose: false })
+    )
+    expect(plan.lines.some((l) => l.text.includes("Large MCP response"))).toBe(true)
+    const bodyLines = plan.lines.filter((l) => !l.text.includes("Large MCP response"))
+    expect(bodyLines.length).toBeGreaterThan(0)
+    for (const line of bodyLines) {
+      expect(line.text.length).toBeLessThanOrEqual(180)
+    }
+  })
 })
