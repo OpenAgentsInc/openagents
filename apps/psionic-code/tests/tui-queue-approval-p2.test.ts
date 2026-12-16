@@ -1,0 +1,811 @@
+import { execFileSync } from "node:child_process"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Stream from "effect/Stream"
+import { describe, expect, it } from "vitest"
+import {
+  ApprovalQueueController,
+  ChatSession,
+  DEFAULT_TYPING_GUARD_WINDOW_MS,
+  PromptQueue,
+  TYPING_GUARD_HINT_TEXT,
+  TurnLifecycleGuard,
+  createDefaultWorkspaceTools,
+  formatApprovalPreview,
+  isSafeImmediateSlashCommand,
+  suggestPatternRuleSpec,
+  type ChatEndpoint,
+  type PermissionRule,
+  type ToolApprovalDecision
+} from "../src/index.ts"
+
+const mockEndpoint: ChatEndpoint = {
+  provider: "openai",
+  protocol: "openai",
+  baseUrl: "http://127.0.0.1:8093/v1",
+  model: "test-model"
+}
+
+describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () => {
+  it("enforces generation-numbered 3-state transitions and rejects stale generations", () => {
+    const guard = new TurnLifecycleGuard()
+    expect(guard.getState()).toBe("idle")
+    expect(guard.getGeneration()).toBe(0)
+    expect(guard.isActive()).toBe(false)
+
+    // Claim generation 1
+    const g1 = guard.beginDispatch()
+    expect(g1).toBe(1)
+    expect(guard.getState()).toBe("dispatching")
+    expect(guard.isDispatching()).toBe(true)
+    expect(guard.isActive()).toBe(true)
+
+    // Double-dispatch while dispatching is rejected without bumping generation
+    expect(guard.beginDispatch()).toBeUndefined()
+    expect(guard.getGeneration()).toBe(1)
+
+    // Stale generation cannot transition to running or finish
+    expect(guard.markRunning(0)).toBe(false)
+    expect(guard.markRunning(2)).toBe(false)
+    expect(guard.finish(0)).toBe(false)
+    expect(guard.getState()).toBe("dispatching")
+
+    // Valid markRunning advances to running
+    expect(guard.markRunning(1)).toBe(true)
+    expect(guard.getState()).toBe("running")
+    expect(guard.isRunning()).toBe(true)
+    // Duplicate markRunning or beginDispatch rejected
+    expect(guard.markRunning(1)).toBe(false)
+    expect(guard.beginDispatch()).toBeUndefined()
+
+    // Valid finish returns to idle
+    expect(guard.finish(1)).toBe(true)
+    expect(guard.getState()).toBe("idle")
+    expect(guard.isActive()).toBe(false)
+    expect(guard.finish(1)).toBe(false)
+
+    // Start generation 2; stale generation 1 finish is rejected
+    const g2 = guard.beginDispatch()
+    expect(g2).toBe(2)
+    expect(guard.markRunning(2)).toBe(true)
+    expect(guard.finish(1)).toBe(false)
+    expect(guard.getState()).toBe("running")
+
+    // forceReset advances generation so g2's delayed finish cannot mutate state
+    guard.forceReset()
+    expect(guard.getState()).toBe("idle")
+    expect(guard.getGeneration()).toBe(3)
+    expect(guard.finish(2)).toBe(false)
+  })
+
+  it("orders PromptQueue by priority (now > next > later) with FIFO within tier and Up-arrow popLatestForEdit", () => {
+    let clock = 1_000
+    const queue = new PromptQueue({ now: () => (clock += 10) })
+
+    expect(queue.enqueue("   ")).toBeUndefined()
+    expect(queue.isEmpty()).toBe(true)
+    expect(queue.formatChipBar()).toBe("")
+
+    const q1 = queue.enqueue("later task 1", "later")!
+    const q2 = queue.enqueue("next task 1", "next")!
+    const q3 = queue.enqueue("now task 1", "now")!
+    const q4 = queue.enqueue("next task 2", "next")!
+    const q5 = queue.enqueue("now task 2", "now")!
+    const q6 = queue.enqueue("later task 2", "later")!
+
+    expect(queue.size).toBe(6)
+    expect(queue.list().map((item) => item.text)).toEqual([
+      "now task 1",
+      "now task 2",
+      "next task 1",
+      "next task 2",
+      "later task 1",
+      "later task 2"
+    ])
+
+    // Chip bar renders count, priority tag, preview, remainder count, and Up-arrow hint
+    const bar = queue.formatChipBar({ maxWidth: 100, maxChips: 2 })
+    expect(bar).toContain("[Queued 6]")
+    expect(bar).toContain("(now) now task 1")
+    expect(bar).toContain("+4 more")
+    expect(bar).toContain("↑ to edit")
+
+    // Up-arrow pops the most recently enqueued prompt (q6: "later task 2") for editing
+    const popped = queue.popLatestForEdit()
+    expect(popped?.id).toBe(q6.id)
+    expect(popped?.text).toBe("later task 2")
+    expect(queue.size).toBe(5)
+
+    // Remove by id
+    expect(queue.remove(q4.id)).toBe(true)
+    expect(queue.remove("missing_id")).toBe(false)
+    expect(queue.size).toBe(4)
+
+    // Dequeue drains in strict priority + FIFO order
+    expect(queue.dequeue()?.id).toBe(q3.id)
+    expect(queue.dequeue()?.id).toBe(q5.id)
+    expect(queue.dequeue()?.id).toBe(q2.id)
+    expect(queue.dequeue()?.id).toBe(q1.id)
+    expect(queue.dequeue()).toBeUndefined()
+    expect(queue.isEmpty()).toBe(true)
+
+    // Clear returns count removed
+    queue.enqueue("alpha")
+    queue.enqueue("beta")
+    expect(queue.clear()).toBe(2)
+    expect(queue.size).toBe(0)
+  })
+
+  it("classifies read-only immediate slash commands accurately without allowing mutating commands", () => {
+    const allowed = [
+      "/status",
+      "/usage",
+      "/todos",
+      "/diff",
+      "/diff --staged",
+      "/tasks",
+      "/tasks list",
+      "/tasks tail task-1",
+      "/skills",
+      "/tools",
+      "/agents",
+      "/help",
+      "/help diff",
+      "/log",
+      "/transcript",
+      "/checkpoints",
+      "/sandbox",
+      "/sandbox status",
+      "/hooks",
+      "/hooks status",
+      "/trust",
+      "/trust status",
+      "  /STATUS  "
+    ]
+    for (const cmd of allowed) {
+      expect(isSafeImmediateSlashCommand(cmd), `expected safe: ${cmd}`).toBe(true)
+    }
+
+    const blocked = [
+      "explain this codebase",
+      "/tmp/file.ts",
+      "/usr/local/bin/node",
+      "/clear",
+      "/compact",
+      "/rewind",
+      "/mode local",
+      "/model neon",
+      "/exit",
+      "/trust grant",
+      "/trust revoke",
+      "/hooks reload",
+      "/sandbox off",
+      "/sandbox on",
+      "/tasks stop task-1",
+      "/tools lean",
+      "/tools all",
+      "/agents model neon",
+      "/goal ship it"
+    ]
+    for (const cmd of blocked) {
+      expect(isSafeImmediateSlashCommand(cmd), `expected queued/blocked: ${cmd}`).toBe(false)
+    }
+  })
+})
+
+describe("Issue #14762 — Queued Permission Approval Panel & Composer Typing Guard", () => {
+  it("queues 3 concurrent approval requests in FIFO order without dropping or clobbering resolvers", async () => {
+    let clock = 5_000
+    const controller = new ApprovalQueueController({ now: () => clock })
+
+    const resolvedOrder: Array<string> = []
+    const p1 = controller
+      .enqueue({
+        toolName: "bash",
+        summary: "git status",
+        rawArgs: JSON.stringify({ command: "git status" }),
+        reason: "ask mode"
+      })
+      .then((d) => {
+        resolvedOrder.push(`r1:${d}`)
+        return d
+      })
+
+    const p2 = controller
+      .enqueue({
+        toolName: "edit",
+        summary: "src/app.ts",
+        rawArgs: JSON.stringify({
+          filePath: "src/app.ts",
+          oldString: "const x = 1",
+          newString: "const x = 2"
+        }),
+        reason: "file edit requires approval"
+      })
+      .then((d) => {
+        resolvedOrder.push(`r2:${d}`)
+        return d
+      })
+
+    const p3 = controller
+      .enqueue({
+        toolName: "write",
+        summary: "docs/note.md",
+        rawArgs: JSON.stringify({ filePath: "docs/note.md", content: "# Hello\nWorld" }),
+        reason: "file write requires approval"
+      })
+      .then((d) => {
+        resolvedOrder.push(`r3:${d}`)
+        return d
+      })
+
+    expect(controller.size).toBe(3)
+    expect(controller.getCurrentPreview()?.queueBadge).toBe("1 of 3")
+    expect(controller.getCurrent()?.request.toolName).toBe("bash")
+
+    // Decide #1 with `1` (Allow once)
+    const k1 = controller.handleKey({ name: "1", sequence: "1" })
+    expect(k1.resolved?.decision).toBe("allow")
+    expect(await p1).toBe("allow")
+    expect(controller.size).toBe(2)
+    expect(controller.getCurrentPreview()?.queueBadge).toBe("1 of 2")
+    expect(controller.getCurrent()?.request.toolName).toBe("edit")
+
+    // Decide #2 with `2` (Allow for session)
+    const k2 = controller.handleKey({ name: "2", sequence: "2" })
+    expect(k2.resolved?.decision).toBe("allow-session")
+    expect(await p2).toBe("allow-session")
+    expect(controller.size).toBe(1)
+    expect(controller.getCurrentPreview()?.queueBadge).toBe("1 of 1")
+    expect(controller.getCurrent()?.request.toolName).toBe("write")
+
+    // Decide #3 with `Esc` (Deny)
+    const k3 = controller.handleKey({ name: "escape" })
+    expect(k3.resolved?.decision).toBe("deny")
+    expect(await p3).toBe("deny")
+    expect(controller.size).toBe(0)
+    expect(controller.hasPending()).toBe(false)
+
+    expect(resolvedOrder).toEqual(["r1:allow", "r2:allow-session", "r3:deny"])
+  })
+
+  it("denies all remaining queued approvals cleanly on cancel/exit", async () => {
+    const controller = new ApprovalQueueController()
+    const p1 = controller.enqueue({ toolName: "bash", summary: "ls", rawArgs: '{"command":"ls"}' })
+    const p2 = controller.enqueue({
+      toolName: "edit",
+      summary: "a.ts",
+      rawArgs: '{"filePath":"a.ts"}'
+    })
+
+    expect(controller.denyAllPending("Session exited")).toBe(2)
+    expect(controller.hasPending()).toBe(false)
+    expect(await Promise.all([p1, p2])).toEqual(["deny", "deny"])
+  })
+
+  it("formats rich previews for bash (with sandbox override warning) and edit/write unified diffs", () => {
+    const bashPreview = formatApprovalPreview(
+      {
+        toolName: "bash",
+        summary: "docker ps",
+        rawArgs: JSON.stringify({
+          command: "docker ps --all",
+          workdir: "/workspace/app",
+          dangerouslyDisableSandbox: true
+        }),
+        reason: "Safety classifier: host sandbox override requested"
+      },
+      { position: 1, total: 2 }
+    )
+
+    expect(bashPreview.title).toBe("Permission required · bash (1 of 2)")
+    expect(bashPreview.reason).toContain("host sandbox override")
+    expect(bashPreview.sandboxBypassWarning).toContain("dangerouslyDisableSandbox=true")
+    expect(bashPreview.lines.some((l) => l.kind === "command" && l.text.includes("$ docker ps --all"))).toBe(true)
+    expect(bashPreview.lines.some((l) => l.kind === "warning")).toBe(true)
+    // Sandbox override disables session-wide and pattern allow rules
+    expect(bashPreview.choices[1]?.disabled).toBe(true)
+    expect(bashPreview.choices[2]?.disabled).toBe(true)
+
+    const editPreview = formatApprovalPreview({
+      toolName: "edit",
+      summary: "src/tui/app.ts",
+      rawArgs: JSON.stringify({
+        filePath: "src/tui/app.ts",
+        oldString: "const ready = false\nreturn 0",
+        newString: "const ready = true\nreturn 1"
+      }),
+      reason: "manual permission mode"
+    })
+    expect(editPreview.lines.some((l) => l.kind === "diff-file" && l.text === "File: src/tui/app.ts")).toBe(true)
+    expect(editPreview.lines.some((l) => l.kind === "diff-del" && l.text === "- const ready = false")).toBe(true)
+    expect(editPreview.lines.some((l) => l.kind === "diff-add" && l.text === "+ const ready = true")).toBe(true)
+    expect(editPreview.suggestedPatternSpec).toBe("edit:src/tui/*")
+  })
+
+  it("derives scoped pattern rules and wires choice 3 into ChatSession.addSessionAllowRule", async () => {
+    expect(
+      suggestPatternRuleSpec({
+        toolName: "bash",
+        summary: "git status --short",
+        rawArgs: JSON.stringify({ command: "git status --short" })
+      })
+    ).toBe("bash:git *")
+
+    expect(
+      suggestPatternRuleSpec({
+        toolName: "edit",
+        summary: "src/index.ts",
+        rawArgs: JSON.stringify({ filePath: "src/index.ts" })
+      })
+    ).toBe("edit:src/*")
+
+    const session = new ChatSession(mockEndpoint, "system", [], "local")
+    session.setPermissionMode("ask")
+    const addedRules: Array<{ readonly spec: string; readonly rule: PermissionRule }> = []
+    const controller = new ApprovalQueueController({
+      onAllowPatternRule: (rule, spec) => {
+        addedRules.push({ spec, rule })
+        session.addSessionAllowRule(rule.toolName, rule.pattern)
+      }
+    })
+
+    const decisionPromise = controller.enqueue({
+      toolName: "bash",
+      summary: "git status --short",
+      rawArgs: JSON.stringify({ command: "git status --short" }),
+      reason: "ask mode"
+    })
+
+    // Key `3` selects "Allow pattern rule (bash:git *)"
+    const result = controller.handleKey({ name: "3", sequence: "3" })
+    expect(result.resolved?.action).toBe("allow-pattern")
+    expect(result.resolved?.patternSpec).toBe("bash:git *")
+    expect(await decisionPromise).toBe("allow")
+    expect(addedRules).toHaveLength(1)
+
+    // Matching `git diff` is now allowed for this session, while unrelated `rm` still asks!
+    const gitEval = session.evaluateToolPermission("bash", {
+      isReadOnly: false,
+      rawArgs: JSON.stringify({ command: "git diff HEAD" })
+    })
+    expect(gitEval.behavior).toBe("allow")
+
+    const rmEval = session.evaluateToolPermission("bash", {
+      isReadOnly: false,
+      rawArgs: JSON.stringify({ command: "rm -rf /tmp/scratch" })
+    })
+    expect(rmEval.behavior).toBe("ask")
+  })
+
+  it("blocks accidental y/a/n keypresses during composer typing guard while allowing 1-4 / Enter / Esc and post-window y", async () => {
+    let clock = 10_000
+    const controller = new ApprovalQueueController({
+      typingGuardWindowMs: DEFAULT_TYPING_GUARD_WINDOW_MS,
+      now: () => clock
+    })
+
+    // User was actively typing in the composer at t = 10_000
+    controller.recordComposerKeystroke(clock)
+
+    // Approval arrives 100ms later (within 450ms grace window)
+    clock = 10_100
+    let resolved1: ToolApprovalDecision | undefined
+    const p1 = controller
+      .enqueue({
+        toolName: "bash",
+        summary: "npm test",
+        rawArgs: JSON.stringify({ command: "npm test" })
+      })
+      .then((d) => {
+        resolved1 = d
+        return d
+      })
+
+    // At t = 10_200 (200ms after last composer keystroke), stray y / a / n MUST be blocked
+    clock = 10_200
+    expect(controller.isTypingGuardActive(clock)).toBe(true)
+
+    for (const keyName of ["y", "a", "n"]) {
+      const res = controller.handleKey({ name: keyName, sequence: keyName }, { nowMs: clock })
+      expect(res.handled).toBe(true)
+      expect(res.blockedByTypingGuard).toBe(true)
+      expect(res.notice).toBe(TYPING_GUARD_HINT_TEXT)
+      expect(res.resolved).toBeUndefined()
+    }
+    expect(controller.hasPending()).toBe(true)
+    expect(resolved1).toBeUndefined()
+
+    // Explicit Enter STILL confirms cleanly even during typing guard!
+    const enterRes = controller.handleKey({ name: "return" }, { nowMs: clock })
+    expect(enterRes.blockedByTypingGuard).toBe(false)
+    expect(enterRes.resolved?.decision).toBe("allow")
+    expect(await p1).toBe("allow")
+
+    // Second approval: after grace window clears (t = 10_500 >= 10_000 + 450) with empty composer, `y` works!
+    clock = 10_500
+    const p2 = controller.enqueue({
+      toolName: "bash",
+      summary: "git diff",
+      rawArgs: JSON.stringify({ command: "git diff" })
+    })
+    expect(controller.isTypingGuardActive(clock, "")).toBe(false)
+    const yRes = controller.handleKey({ name: "y", sequence: "y" }, { nowMs: clock, composerText: "" })
+    expect(yRes.blockedByTypingGuard).toBe(false)
+    expect(await p2).toBe("allow")
+
+    // Third approval: non-empty unsent composer text keeps typing guard active even after grace window
+    clock = 20_000
+    controller.setComposerText("yes please also run tests")
+    const p3 = controller.enqueue({
+      toolName: "bash",
+      summary: "pnpm build",
+      rawArgs: JSON.stringify({ command: "pnpm build" })
+    })
+    expect(controller.isTypingGuardActive(clock)).toBe(true)
+    const blockedN = controller.handleKey({ name: "n", sequence: "n" }, { nowMs: clock })
+    expect(blockedN.blockedByTypingGuard).toBe(true)
+    expect(controller.hasPending()).toBe(true)
+
+    // Explicit `4` denies cleanly even with unsent composer text
+    const digit4 = controller.handleKey({ name: "4", sequence: "4" }, { nowMs: clock })
+    expect(digit4.blockedByTypingGuard).toBe(false)
+    expect(await p3).toBe("deny")
+  })
+
+  it("supports optional deny feedback via feedback mode", async () => {
+    const controller = new ApprovalQueueController({ now: () => 50_000 })
+    const p = controller.enqueue({
+      toolName: "bash",
+      summary: "npm install",
+      rawArgs: JSON.stringify({ command: "npm install" })
+    })
+
+    controller.handleKey({ name: "f", sequence: "f" })
+    expect(controller.isFeedbackMode()).toBe(true)
+    for (const ch of "use pnpm") {
+      controller.handleKey({ name: ch, sequence: ch })
+    }
+    expect(controller.getFeedbackBuffer()).toBe("use pnpm")
+
+    const res = controller.handleKey({ name: "return" })
+    expect(res.resolved?.decision).toBe("deny")
+    expect(res.resolved?.feedback).toBe("use pnpm")
+    expect(await p).toBe("deny")
+  })
+
+  it("drains queued prompts automatically on turn completion while running read-only slash commands immediately", async () => {
+    const guard = new TurnLifecycleGuard()
+    const queue = new PromptQueue()
+    const executedPrompts: Array<string> = []
+    const immediateOutputs: Array<string> = []
+    let releaseFirstTurn!: () => void
+    const firstTurnBlocker = new Promise<void>((resolve) => {
+      releaseFirstTurn = resolve
+    })
+
+    const submit = async (raw: string): Promise<void> => {
+      const trimmed = raw.trim()
+      if (guard.isActive()) {
+        if (isSafeImmediateSlashCommand(trimmed)) {
+          immediateOutputs.push(trimmed)
+          return
+        }
+        queue.enqueue(trimmed)
+        return
+      }
+      const gen = guard.beginDispatch()
+      if (gen === undefined) {
+        queue.enqueue(trimmed)
+        return
+      }
+      guard.markRunning(gen)
+      try {
+        executedPrompts.push(trimmed)
+        if (executedPrompts.length === 1) {
+          await firstTurnBlocker
+        }
+      } finally {
+        if (guard.finish(gen) && !queue.isEmpty()) {
+          const next = queue.dequeue()
+          if (next) {
+            await submit(next.text)
+          }
+        }
+      }
+    }
+
+    // Start turn 1 (blocks until released)
+    const turn1Promise = submit("inspect src/tui/chatApp.ts")
+    expect(guard.getState()).toBe("running")
+
+    // Mid-turn: safe read-only slash commands execute immediately without queueing
+    await submit("/status")
+    await submit("/diff --staged")
+    expect(immediateOutputs).toEqual(["/status", "/diff --staged"])
+    expect(queue.size).toBe(0)
+
+    // Mid-turn: regular prompts queue up instead of being dropped
+    await submit("now fix the edge case")
+    await submit("typo prompt to edit")
+    expect(queue.size).toBe(2)
+
+    // Pressing Up on an empty composer pops the latest queued prompt for editing
+    const popped = queue.popLatestForEdit()
+    expect(popped?.text).toBe("typo prompt to edit")
+    expect(queue.size).toBe(1)
+
+    // Completing turn 1 automatically drains & dispatches the remaining queued prompt
+    releaseFirstTurn()
+    await turn1Promise
+
+    expect(executedPrompts).toEqual(["inspect src/tui/chatApp.ts", "now fix the edge case"])
+    expect(guard.getState()).toBe("idle")
+    expect(queue.isEmpty()).toBe(true)
+  })
+
+  it("integrates ApprovalQueueController with live ChatSession.streamTurn tool approvals", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-approval-e2e-"))
+    const session = new ChatSession(
+      mockEndpoint,
+      undefined,
+      [],
+      "local",
+      undefined,
+      createDefaultWorkspaceTools(),
+      tmpDir,
+      undefined,
+      {
+        permissionMode: "ask",
+        decisionSettings: { enabled: false },
+        loadSettingsPermissions: false
+      }
+    )
+
+    const approvalQueue = new ApprovalQueueController({
+      onAllowPatternRule: (rule) => {
+        session.addSessionAllowRule(rule.toolName, rule.pattern)
+      }
+    })
+
+    let fetchCalls = 0
+    const fetchImpl: typeof fetch = async () => {
+      fetchCalls += 1
+      if (fetchCalls === 1) {
+        const chunk = JSON.stringify({
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call_write_1",
+                    function: {
+                      name: "write",
+                      arguments: JSON.stringify({
+                        filePath: "notes/first.txt",
+                        content: "first file"
+                      })
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        })
+        return new Response(`data: ${chunk}\n\ndata: [DONE]\n\n`, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" }
+        })
+      }
+      if (fetchCalls === 2) {
+        // Second matching `write` under `notes/*` — should auto-allow via pattern rule `write:notes/*`!
+        const chunk = JSON.stringify({
+          choices: [
+            {
+              delta: {
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: "call_write_2",
+                    function: {
+                      name: "write",
+                      arguments: JSON.stringify({
+                        filePath: "notes/second.txt",
+                        content: "second file"
+                      })
+                    }
+                  }
+                ]
+              }
+            }
+          ]
+        })
+        return new Response(`data: ${chunk}\n\ndata: [DONE]\n\n`, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" }
+        })
+      }
+      const finalChunk = JSON.stringify({
+        choices: [{ delta: { content: "All done." }, finish_reason: "stop" }]
+      })
+      return new Response(`data: ${finalChunk}\n\ndata: [DONE]\n\n`, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" }
+      })
+    }
+
+    let approvalRequestsSeen = 0
+    try {
+      const events: Array<string> = []
+      await Effect.runPromise(
+        session
+          .streamTurn("write two note files", {
+            fetchImpl,
+            onApprovalRequest: (req) => {
+              approvalRequestsSeen += 1
+              const promise = approvalQueue.enqueue(req)
+              // Approve first request with option `3` (Allow pattern rule: `write:notes/*`)
+              setTimeout(() => {
+                approvalQueue.handleKey({ name: "3", sequence: "3" })
+              }, 5)
+              return promise
+            }
+          })
+          .pipe(
+            Stream.runForEach((event) =>
+              Effect.sync(() => {
+                events.push(event._tag)
+              })
+            )
+          )
+      )
+
+      // Only the FIRST write prompted; the second matched `write:notes/*` automatically!
+      expect(approvalRequestsSeen).toBe(1)
+      expect(fs.readFileSync(path.join(tmpDir, "notes", "first.txt"), "utf8")).toBe("first file")
+      expect(fs.readFileSync(path.join(tmpDir, "notes", "second.txt"), "utf8")).toBe("second file")
+      expect(events).toContain("ToolCallResult")
+      expect(events).toContain("Done")
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("renders queued prompt chips and bordered approval panel with keypress isolation in OpenTUI createTestRenderer (Bun)", () => {
+    const pkgDir = path.resolve(import.meta.dirname, "..")
+    const smokeScript = `
+      import { BoxRenderable, TextareaRenderable } from "@opentui/core"
+      import { createTestRenderer } from "@opentui/core/testing"
+      import {
+        ApprovalQueueController,
+        COMPOSER_KEY_BINDINGS,
+        DARKLIT_PSIONIC_THEME,
+        PromptQueue,
+        TYPING_GUARD_HINT_TEXT,
+        renderApprovalPanel,
+        renderPromptQueueBar
+      } from "./src/index.ts"
+
+      const setup = await createTestRenderer({ width: 100, height: 28 })
+      try {
+        const { renderer, mockInput } = setup
+        const dock = new BoxRenderable(renderer, {
+          id: "test-dock",
+          width: "100%",
+          height: "100%",
+          flexDirection: "column",
+          justifyContent: "flex-end",
+          backgroundColor: DARKLIT_PSIONIC_THEME.surface.ground
+        })
+        const approvalBox = new BoxRenderable(renderer, { id: "test-approval", width: "100%", flexDirection: "column" })
+        const queueBox = new BoxRenderable(renderer, { id: "test-queue", width: "100%", flexDirection: "column" })
+        const composer = new TextareaRenderable(renderer, {
+          id: "test-composer",
+          width: "100%",
+          minHeight: 1,
+          maxHeight: 4,
+          keyBindings: [...COMPOSER_KEY_BINDINGS]
+        })
+        dock.add(approvalBox)
+        dock.add(queueBox)
+        dock.add(composer)
+        renderer.root.add(dock)
+        composer.focus()
+
+        let submittedCount = 0
+        composer.onSubmit = () => {
+          if (approval.hasPending()) return
+          submittedCount += 1
+        }
+
+        const queue = new PromptQueue()
+        queue.enqueue("run the full test suite", "next")
+        queue.enqueue("fix lint warnings first", "now")
+        renderPromptQueueBar(renderer, queueBox, DARKLIT_PSIONIC_THEME, queue, { maxWidth: 96 })
+
+        let clock = 1000
+        const approval = new ApprovalQueueController({
+          now: () => clock,
+          onChange: () => {
+            renderApprovalPanel(renderer, approvalBox, DARKLIT_PSIONIC_THEME, approval, {
+              nowMs: clock,
+              composerText: composer.plainText
+            })
+          }
+        })
+
+        renderer.keyInput.on("keypress", (key) => {
+          if (approval.hasPending()) {
+            const res = approval.handleKey(key, { nowMs: clock, composerText: composer.plainText })
+            if (res.handled) {
+              key.preventDefault()
+              return
+            }
+          }
+        })
+
+        approval.recordComposerKeystroke(clock)
+        clock = 1100
+        const pEdit = approval.enqueue({
+          toolName: "edit",
+          summary: "src/app.ts",
+          rawArgs: JSON.stringify({ filePath: "src/app.ts", oldString: "const a = 1", newString: "const a = 2" }),
+          reason: "ask before edits"
+        })
+        const pBash = approval.enqueue({
+          toolName: "bash",
+          summary: "rm -rf /tmp/demo",
+          rawArgs: JSON.stringify({ command: "rm -rf /tmp/demo", dangerouslyDisableSandbox: true }),
+          reason: "sandbox bypass requested"
+        })
+
+        await setup.renderOnce()
+        const frame1 = setup.captureCharFrame()
+        if (!frame1.includes("[Queued 2]") || !frame1.includes("↑ to edit")) throw new Error("Missing queue chips")
+        if (!frame1.includes("Permission required · edit (1 of 2)")) throw new Error("Missing edit modal title")
+        if (!frame1.includes("- const a = 1") || !frame1.includes("+ const a = 2")) throw new Error("Missing diff preview")
+        if (!frame1.includes(TYPING_GUARD_HINT_TEXT)) throw new Error("Missing typing guard hint")
+
+        // Stray y during typing guard must NOT approve or leak into composer
+        mockInput.pressKey("y")
+        await setup.renderOnce()
+        if (approval.size !== 2) throw new Error("Typing guard failed to block y")
+        if (composer.plainText !== "") throw new Error("Key leaked into composer")
+
+        // Enter confirms edit without submitting composer, surfacing bash sandbox warning
+        mockInput.pressEnter()
+        if ((await pEdit) !== "allow") throw new Error("Expected edit allow")
+        if (submittedCount !== 0) throw new Error("Composer submitted during approval")
+
+        await setup.renderOnce()
+        const frame2 = setup.captureCharFrame()
+        if (!frame2.includes("Permission required · bash (1 of 1)") || !frame2.includes("SANDBOX OVERRIDE")) {
+          throw new Error("Missing bash sandbox override preview")
+        }
+
+        // Esc denies bash and clearing queue collapses both boxes cleanly
+        mockInput.pressEscape()
+        if ((await pBash) !== "deny") throw new Error("Expected bash deny")
+        queue.clear()
+        renderPromptQueueBar(renderer, queueBox, DARKLIT_PSIONIC_THEME, queue, { maxWidth: 96 })
+        await setup.renderOnce()
+        const frame3 = setup.captureCharFrame()
+        if (frame3.includes("[Queued") || frame3.includes("Permission required")) {
+          throw new Error("Panels did not collapse when empty")
+        }
+        process.stdout.write("OPENTUI_TUI_VERIFIED")
+      } finally {
+        await setup.dispose()
+      }
+    `
+    const out = execFileSync("bun", ["-e", smokeScript], {
+      cwd: pkgDir,
+      encoding: "utf8",
+      timeout: 12_000
+    })
+    expect(out).toContain("OPENTUI_TUI_VERIFIED")
+  })
+})

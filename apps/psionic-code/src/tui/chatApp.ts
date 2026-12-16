@@ -115,6 +115,10 @@ import { ensureLoopbackNoProxy } from "../runtime/network.ts"
 import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
+  ApprovalQueueController,
+  renderApprovalPanel
+} from "./approvalPanel.ts"
+import {
   BUILTIN_SLASH_COMMANDS,
   WorkspaceFileIndex,
   applyAutocompleteItem,
@@ -145,6 +149,13 @@ import {
   formatUserMessageForDisplay
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
+import {
+  PromptQueue,
+  TurnLifecycleGuard,
+  isSafeImmediateSlashCommand,
+  renderPromptQueueBar,
+  type PromptQueuePriority
+} from "./promptQueue.ts"
 import {
   PSIONIC_LOADER_INTERVAL_MS,
   renderPsionicInlineSegments
@@ -349,12 +360,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
   let autocompleteIndex = 0
   let pendingHistoryText: string | undefined
-  let pendingApproval:
-    | {
-        readonly request: ToolApprovalRequest
-        readonly resolve: (decision: ToolApprovalDecision) => void
-      }
-    | undefined
   let activeHarness: DecoderHarnessProfile =
     options.decoderHarness ?? initialSavedPrefs?.decoderHarness ?? DEFAULT_DECODER_HARNESS_PROFILE
   if (options.decoderHarness !== undefined) {
@@ -451,7 +456,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   let session: ChatSession | undefined
   let activeAbort: AbortController | undefined
-  let isStreaming = false
+  const turnGuard = new TurnLifecycleGuard()
+  let activeTurnGeneration: number | undefined
+  const promptQueue = new PromptQueue()
+  let typingGuardRefreshTimer: ReturnType<typeof setTimeout> | undefined
   let lastCtrlCAt = 0
   let closing = false
   let turnCounter = 0
@@ -831,6 +839,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     paddingRight: 1
   })
 
+  const queueBarBox = new BoxRenderable(renderer, {
+    id: "psionic-prompt-queue",
+    width: "100%",
+    flexDirection: "column"
+  })
+
+  const approvalPanelBox = new BoxRenderable(renderer, {
+    id: "psionic-approval-panel",
+    width: "100%",
+    flexDirection: "column"
+  })
+
   const bottomDock = new BoxRenderable(renderer, {
     id: "psionic-dock",
     width: "100%",
@@ -838,6 +858,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     flexDirection: "column"
   })
   bottomDock.add(spinnerRow)
+  bottomDock.add(approvalPanelBox)
+  bottomDock.add(queueBarBox)
   bottomDock.add(autocompleteBox)
   bottomDock.add(inputBox)
   bottomDock.add(footerBar)
@@ -873,8 +895,42 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     tbenchAutocompleteTasks = []
   }
 
+  const refreshPromptQueueBar = (): void => {
+    const terminalCols =
+      typeof renderer.width === "number" && renderer.width > 20 ? renderer.width : 100
+    renderPromptQueueBar(renderer, queueBarBox, theme, promptQueue, {
+      maxWidth: terminalCols - 2
+    })
+    renderer.requestRender()
+  }
+
+  let approvalQueue!: ApprovalQueueController
+
+  const refreshApprovalPanel = (): void => {
+    if (typingGuardRefreshTimer) {
+      clearTimeout(typingGuardRefreshTimer)
+      typingGuardRefreshTimer = undefined
+    }
+    renderApprovalPanel(renderer, approvalPanelBox, theme, approvalQueue, {
+      composerText: input.plainText
+    })
+    if (approvalQueue.hasPending()) {
+      closeAutocomplete()
+      const remaining = approvalQueue.getTypingGuardRemainingMs()
+      if (remaining > 0 && !closing) {
+        typingGuardRefreshTimer = setTimeout(() => {
+          typingGuardRefreshTimer = undefined
+          if (!closing && approvalQueue.hasPending()) {
+            refreshApprovalPanel()
+          }
+        }, remaining + 10)
+      }
+    }
+    renderer.requestRender()
+  }
+
   const refreshAutocomplete = (): void => {
-    if (panelSelectedIndex !== undefined || isStreaming) {
+    if (panelSelectedIndex !== undefined || approvalQueue?.hasPending()) {
       closeAutocomplete()
       return
     }
@@ -913,8 +969,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     thinkingSyntaxStyle = createPsionicThinkingSyntaxStyle(renderer.nativeScene, theme)
     shell.backgroundColor = theme.surface.ground
     inputBox.backgroundColor = theme.surface.input
-    inputBox.borderColor = isStreaming ? theme.border.subtle : theme.border.prompt
-    promptGlyph.fg = isStreaming ? theme.text.subtle : theme.text.primary
+    inputBox.borderColor = turnGuard.isActive() ? theme.border.subtle : theme.border.prompt
+    promptGlyph.fg = turnGuard.isActive() ? theme.text.subtle : theme.text.primary
     input.textColor = theme.text.primary
     input.focusedTextColor = theme.text.primary
     input.placeholderColor = theme.text.muted
@@ -923,13 +979,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     footerLeftText.fg = theme.text.muted
     footerRightText.fg = theme.text.muted
     refreshAgentPanel()
+    refreshPromptQueueBar()
+    refreshApprovalPanel()
     refreshAutocomplete()
     renderer.requestRender()
   }
 
   // --- Chrome & Spinner Helpers ---
   const renderSpinnerFrame = (): void => {
-    if (closing || pendingApproval || spinnerStartedAt === undefined) return
+    if (closing || approvalQueue.hasPending() || spinnerStartedAt === undefined) return
     const elapsed = formatElapsedSeconds(Date.now() - spinnerStartedAt)
     const hint = spinnerShowInterrupt ? ` (${elapsed} · esc to interrupt)` : ` (${elapsed})`
     const segments = renderPsionicInlineSegments(spinnerFrameIndex, spinnerVerb, hint, {
@@ -944,7 +1002,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const startSpinner = (verb: string, showInterrupt = true): void => {
-    if (pendingApproval) return
+    if (approvalQueue.hasPending()) return
     spinnerVerb = verb
     spinnerShowInterrupt = showInterrupt
     if (spinnerStartedAt === undefined) {
@@ -961,7 +1019,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   }
 
   const updateSpinnerVerb = (verb: string): void => {
-    if (pendingApproval) return
+    if (approvalQueue.hasPending()) return
     spinnerVerb = verb
     if (spinnerStartedAt === undefined) {
       startSpinner(verb, true)
@@ -989,7 +1047,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const getVisibleSubagents = () => session?.getSubagentRegistry().listVisible() ?? []
 
   const getFooterRightText = (): string =>
-    formatFooterRight(isStreaming, {
+    formatFooterRight(turnGuard.isActive(), {
       hasSubagents: getVisibleSubagents().length > 0,
       panelSelected: panelSelectedIndex !== undefined,
       viewingSubagent: viewingSubagentId !== undefined
@@ -1461,12 +1519,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
-  const setComposerBusy = (busy: boolean): void => {
-    isStreaming = busy
+  const syncComposerVisualState = (): void => {
+    const busy = turnGuard.isActive()
     promptGlyph.fg = busy ? theme.text.subtle : theme.text.primary
     inputBox.borderColor = busy ? theme.border.subtle : theme.border.prompt
     footerRightText.content = getFooterRightText()
     renderer.requestRender()
+  }
+
+  const setComposerBusy = (busy: boolean): void => {
+    if (busy && activeTurnGeneration !== undefined && turnGuard.isDispatching()) {
+      turnGuard.markRunning(activeTurnGeneration)
+    }
+    syncComposerVisualState()
   }
 
   const updateChrome = (endpoint?: ChatEndpoint): void => {
@@ -1769,6 +1834,38 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     renderer.requestRender()
   }
 
+  approvalQueue = new ApprovalQueueController({
+    onChange: () => {
+      refreshApprovalPanel()
+    },
+    onAllowPatternRule: (rule, spec) => {
+      session?.addSessionAllowRule(rule.toolName, rule.pattern)
+      appendNotice(`Added session allow rule: ${spec}`, theme.feedback.info)
+    },
+    onDecision: (resolution) => {
+      if (resolution.decision === "deny" && resolution.feedback) {
+        appendNotice(
+          `Denied ${resolution.request.toolName} — feedback: ${resolution.feedback}`,
+          theme.feedback.warning
+        )
+      }
+      if (approvalQueue.hasPending()) {
+        const next = approvalQueue.getCurrent()
+        if (next) {
+          stopSpinner(
+            `Awaiting approval (${approvalQueue.size} pending) · ${next.request.toolName}`,
+            theme.feedback.warning
+          )
+        }
+      } else if (turnGuard.isActive() && !closing) {
+        startSpinner(
+          resolution.decision === "deny" ? "Working…" : `Running ${resolution.request.toolName}…`,
+          true
+        )
+      }
+    }
+  })
+
   const shutdownCoordinator = new ShutdownCoordinator({
     timeoutMs: 3_000,
     onTimeout: () => restoreTerminalSync()
@@ -1780,6 +1877,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     closing = true
     removeSignalHandlers?.()
     removeSignalHandlers = undefined
+    if (typingGuardRefreshTimer) {
+      clearTimeout(typingGuardRefreshTimer)
+      typingGuardRefreshTimer = undefined
+    }
+    approvalQueue.denyAllPending("Session exited")
+    promptQueue.clear()
+    turnGuard.forceReset()
+    activeTurnGeneration = undefined
     stopSpinner()
     activeFlushScheduler?.dispose()
     activeFlushScheduler = undefined
@@ -2318,15 +2423,138 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     return false
   }
 
+  const schedulePromptQueueDrain = (): void => {
+    if (closing || turnGuard.isActive() || promptQueue.isEmpty()) return
+    setTimeout(() => {
+      if (closing || turnGuard.isActive() || promptQueue.isEmpty()) return
+      const next = promptQueue.dequeue()
+      refreshPromptQueueBar()
+      if (next) {
+        void runPrompt(next.text)
+      }
+    }, 0)
+  }
+
+  const releaseTurnGeneration = (
+    gen: number,
+    opts?: { readonly skipDrain?: boolean | undefined }
+  ): void => {
+    if (!turnGuard.finish(gen)) return
+    if (activeTurnGeneration === gen) {
+      activeTurnGeneration = undefined
+    }
+    syncComposerVisualState()
+    if (!opts?.skipDrain && !closing) {
+      schedulePromptQueueDrain()
+    }
+  }
+
+  const executeSafeImmediateSlashCommand = async (trimmed: string): Promise<void> => {
+    const activeSession =
+      session ??
+      new ChatSession(
+        {
+          provider: "unconnected",
+          protocol: "openai",
+          baseUrl: "https://openagents.com/api/v1",
+          model: "none"
+        },
+        systemPrompt,
+        [],
+        activeMode,
+        undefined,
+        undefined,
+        process.cwd(),
+        undefined,
+        activeHarness
+      )
+    const action = activeSession.handleInput(trimmed)
+    if (action.kind === "output") {
+      appendNotice(action.text, theme.text.secondary)
+      updateChrome()
+      return
+    }
+    if (action.kind === "diff") {
+      const diffResult = await readWorkspaceGitDiff(process.cwd(), { staged: action.staged })
+      appendNotice(diffResult.summary, diffResult.ok ? theme.text.secondary : theme.feedback.error)
+      if (diffResult.lines.length > 0) {
+        scrollBox.add(createDiffBlockRenderable(renderer, theme, diffResult.lines))
+        renderer.requestRender()
+      }
+      return
+    }
+    if (action.kind === "checkpoint-list") {
+      const list = await listGitCheckpoints(process.cwd())
+      if (list.length === 0) {
+        appendNotice(
+          "No git checkpoints saved for this repository. Create one with `/checkpoint [label]`.",
+          theme.text.secondary
+        )
+      } else {
+        const lines = [
+          `Saved git checkpoints (${list.length}):`,
+          ...list
+            .slice(0, 15)
+            .map(
+              (c, idx) =>
+                `  ${String(idx + 1).padStart(2, " ")}. ${c.checkpointId} (${c.commitSha.slice(0, 8)})`
+            ),
+          "",
+          "Restore with: /undo [checkpoint-id]"
+        ]
+        appendNotice(lines.join("\n"), theme.text.secondary)
+      }
+    }
+  }
+
   const runPrompt = async (
     raw: string,
     options?: {
       readonly displayUserText?: string | false | undefined
       readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+      readonly priority?: PromptQueuePriority | undefined
     }
   ): Promise<void> => {
     const trimmed = raw.trim()
-    if (trimmed.length === 0 || isStreaming) return
+    if (trimmed.length === 0) return
+
+    if (turnGuard.isActive()) {
+      if (isSafeImmediateSlashCommand(trimmed)) {
+        await executeSafeImmediateSlashCommand(trimmed)
+        return
+      }
+      promptQueue.enqueue(trimmed, options?.priority ?? "next")
+      refreshPromptQueueBar()
+      return
+    }
+
+    const turnGen = turnGuard.beginDispatch()
+    if (turnGen === undefined) {
+      promptQueue.enqueue(trimmed, options?.priority ?? "next")
+      refreshPromptQueueBar()
+      return
+    }
+    activeTurnGeneration = turnGen
+    syncComposerVisualState()
+
+    let skipDrain = false
+    try {
+      const outcome = await executePromptBody(trimmed, turnGen, options)
+      skipDrain = outcome?.wasInterrupted === true
+    } finally {
+      releaseTurnGeneration(turnGen, { skipDrain })
+      if (!closing) {
+        input.focus()
+        renderer.requestRender()
+      }
+    }
+  }
+
+  const executePromptBody = async (
+    trimmed: string,
+    turnGen: number,
+    options?: { readonly displayUserText?: string | false | undefined }
+  ): Promise<{ readonly wasInterrupted?: boolean | undefined } | void> => {
 
     if (!session) {
       await endpointPromise
@@ -2501,14 +2729,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           appendMarkdownBlock(result.markdown)
           return
         }
-        // `run-turn`: show compact header, release composer lock so `runPrompt` streams the live
+        // `run-turn`: show compact header, release turn guard so `runPrompt` streams the live
         // agent turn without dumping the raw Step-0 snapshot prompt into the user band, then auto-verify.
         stopSpinner()
         appendMarkdownBlock(result.headerMarkdown)
-        setComposerBusy(false)
+        releaseTurnGeneration(turnGen, { skipDrain: true })
         await runPrompt(result.agentPrompt, { displayUserText: false })
         if (!closing && result.shouldAutoVerify && tbenchController.getActiveSession() !== null) {
-          setComposerBusy(true)
+          const verifyGen = turnGuard.beginDispatch()
+          if (verifyGen !== undefined) {
+            activeTurnGeneration = verifyGen
+            turnGuard.markRunning(verifyGen)
+            syncComposerVisualState()
+          }
           startSpinner(`Verifying ${result.task.slug}…`, false)
           try {
             const verified = await tbenchController.verifyActiveSession(
@@ -2519,7 +2752,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               appendMarkdownBlock(verified.markdown)
             }
           } finally {
-            setComposerBusy(false)
+            if (verifyGen !== undefined) {
+              releaseTurnGeneration(verifyGen)
+            }
             updateChrome()
             input.focus()
             renderer.requestRender()
@@ -2614,7 +2849,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
             reasoningEffort: session.getReasoningEffort(),
             totalInputTokens: stats.totalInputTokens,
             totalOutputTokens: stats.totalOutputTokens,
-            state: isStreaming ? "interrupted" : "ended",
+            state: turnGuard.isActive() ? "interrupted" : "ended",
             subagents: session.getSubagentRegistry().listAll(),
             goal: session.getGoalStore().getGoal(),
             persistentMode: session.isPersistentMode(),
@@ -3033,6 +3268,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     let nextLoopPrompt: string | undefined = action.prompt
+    let anyTurnInterrupted = false
     while (nextLoopPrompt !== undefined && !closing) {
       const promptToSend = nextLoopPrompt
       nextLoopPrompt = undefined
@@ -3359,18 +3595,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         metricsText.content = ""
       }
 
-      const requestToolApproval = (request: ToolApprovalRequest): Promise<ToolApprovalDecision> =>
-        new Promise<ToolApprovalDecision>((resolve) => {
-          pendingApproval = { request, resolve }
-          const callLabel =
-            request.summary.length > 0
-              ? `${request.toolName}(${request.summary})`
-              : `${request.toolName}()`
+      const requestToolApproval = (
+        request: ToolApprovalRequest
+      ): Promise<ToolApprovalDecision> => {
+        approvalQueue.setComposerText(input.plainText)
+        const promise = approvalQueue.enqueue(request)
+        const current = approvalQueue.getCurrent()
+        if (current) {
           stopSpinner(
-            `Allow ${callLabel}?  [y] Yes · [a] Always for ${request.toolName} · [n] No`,
+            `Awaiting approval (${approvalQueue.size} pending) · ${current.request.toolName}`,
             theme.feedback.warning
           )
-        })
+        }
+        return promise
+      }
 
       try {
         await Effect.runPromise(
@@ -3617,6 +3855,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         (statsBefore.totalInputTokens + statsBefore.totalOutputTokens)
       const elapsedSeconds = Math.max(0, Math.round((Date.now() - turnStartedAt) / 1000))
 
+      if (wasInterrupted) {
+        anyTurnInterrupted = true
+      }
       const continuation = session.evaluatePostTurnContinuation({
         tokensDelta,
         elapsedSeconds,
@@ -3654,9 +3895,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
 
-    setComposerBusy(false)
-    input.focus()
-    renderer.requestRender()
+    return { wasInterrupted: anyTurnInterrupted }
   }
 
   const setComposerText = (nextText: string, cursorOffset?: number): void => {
@@ -3696,12 +3935,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     if (editorMode === "vim") {
       vimState = syncVimBuffer(vimState, input.plainText, input.cursorOffset)
     }
+    approvalQueue.setComposerText(input.plainText)
     if (pendingHistoryText !== undefined && input.plainText === pendingHistoryText) {
       pendingHistoryText = undefined
       closeAutocomplete()
       renderer.requestRender()
       return
     }
+    approvalQueue.recordComposerKeystroke()
     pendingHistoryText = undefined
     promptHistory.resetCursor()
     refreshAutocomplete()
@@ -3711,6 +3952,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const submitCurrentComposer = (): void => {
     if (resumePickerState || activePickerState || transcriptSearch.isActive()) return
     if (panelSelectedIndex !== undefined) return
+    if (approvalQueue.hasPending()) return
     if (autocompleteItems.length > 0) {
       const selected = autocompleteItems[autocompleteIndex]
       if (selected) {
@@ -3722,16 +3964,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           promptHistory.push(toRun)
           input.clear()
           undoStack.clear()
+          approvalQueue.setComposerText("")
           renderer.requestRender()
           void runPrompt(toRun)
         } else {
           setComposerText(nextText)
+          approvalQueue.setComposerText(nextText)
           renderer.requestRender()
         }
         return
       }
     }
-    if (isStreaming) return
     const rawValue = input.plainText
     if (rawValue.trim().length === 0) return
     closeAutocomplete()
@@ -3746,6 +3989,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       vimState = createVimState({ mode: "insert" })
       updateChrome()
     }
+    approvalQueue.setComposerText("")
     renderer.requestRender()
     void runPrompt(expandedPrompt, {
       displayUserText: rawValue,
@@ -3866,27 +4110,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   keymapDispatcher.setFallbackHandler((command) => {
     const activeScroll = viewingSubagentId !== undefined ? subagentScrollBox : scrollBox
 
-    // Approval layer
-    if (command === "approval.allow" && pendingApproval) {
-      const current = pendingApproval
-      pendingApproval = undefined
-      startSpinner(`Running ${current.request.toolName}…`, true)
-      current.resolve("allow")
-      return true
-    }
-    if (command === "approval.allowSession" && pendingApproval) {
-      const current = pendingApproval
-      pendingApproval = undefined
-      startSpinner(`Running ${current.request.toolName}…`, true)
-      current.resolve("allow-session")
-      return true
-    }
-    if (command === "approval.deny" && pendingApproval) {
-      const current = pendingApproval
-      pendingApproval = undefined
-      startSpinner("Working…", true)
-      current.resolve("deny")
-      return true
+    // Approval layer is handled directly by ApprovalQueueController (with typing guard)
+    if (
+      command === "approval.allow" ||
+      command === "approval.allowSession" ||
+      command === "approval.deny"
+    ) {
+      return false
     }
 
     // Picker layer
@@ -3952,7 +4182,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     // Composer layer
     if (command === "composer.openExternalEditor") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       const res = openInExternalEditor(input.plainText)
       if (res.ok) {
         undoStack.record(input.plainText, input.cursorOffset)
@@ -3968,7 +4198,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "composer.stashToggle") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       const toggled = promptStash.toggle(input.plainText)
       if (toggled.action === "empty") {
         stopSpinner("Nothing to stash or restore (Ctrl+S).", theme.text.muted)
@@ -3988,7 +4218,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "composer.reverseHistorySearch") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       if (reverseSearch.isActive()) {
         reverseSearch.nextMatch()
       } else {
@@ -3999,7 +4229,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "composer.undo") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       const prev = undoStack.undo(input.plainText, input.cursorOffset)
       if (!prev) return false
       setComposerText(prev.text, prev.cursor)
@@ -4007,7 +4237,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "composer.redo") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       const next = undoStack.redo(input.plainText, input.cursorOffset)
       if (!next) return false
       setComposerText(next.text, next.cursor)
@@ -4015,7 +4245,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "composer.pasteImage") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       void imageRegistry.pasteFromClipboard().then((res) => {
         if (res.ok) {
           undoStack.record(input.plainText, input.cursorOffset)
@@ -4035,10 +4265,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     // Global layer
     if (command === "global.cyclePermissionMode") {
-      if (!session || isStreaming) return false
+      if (!session) return false
       const next = nextPermissionMode(session.getPermissionMode())
       session.setPermissionMode(next)
-      stopSpinner(`Permission mode: ${formatPermissionModeLabel(next)}`, theme.feedback.info)
+      if (turnGuard.isActive()) {
+        appendNotice(`Permission mode: ${formatPermissionModeLabel(next)}`, theme.feedback.info)
+      } else {
+        stopSpinner(`Permission mode: ${formatPermissionModeLabel(next)}`, theme.feedback.info)
+      }
       updateChrome()
       return true
     }
@@ -4056,7 +4290,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "global.backgroundTask") {
-      if (!session || !isStreaming) return false
+      if (!session || !turnGuard.isActive()) return false
       void session.promoteForegroundTask().then((promoted) => {
         if (promoted) {
           stopSpinner(
@@ -4071,7 +4305,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "global.clear") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       closeAutocomplete()
       void runPrompt("/clear")
       return true
@@ -4097,22 +4331,22 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return true
     }
     if (command === "global.openModelPicker") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       openModelPicker()
       return true
     }
     if (command === "global.openThemePicker") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       openThemePicker()
       return true
     }
     if (command === "global.openConfigPicker") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       openConfigPicker()
       return true
     }
     if (command === "global.openMcpPicker") {
-      if (isStreaming) return false
+      if (turnGuard.isActive()) return false
       openMcpPicker()
       return true
     }
@@ -4121,7 +4355,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         closeAutocomplete()
         return true
       }
-      if (isStreaming && activeAbort) {
+      if (turnGuard.isActive() && activeAbort) {
+        approvalQueue.denyAllPending("Interrupted by user")
         activeAbort.abort()
         return true
       }
@@ -4132,7 +4367,8 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return false
     }
     if (command === "global.interruptOrExit") {
-      if (isStreaming && activeAbort) {
+      if (turnGuard.isActive() && activeAbort) {
+        approvalQueue.denyAllPending("Interrupted by user")
         activeAbort.abort()
         stopSpinner("Interrupted. Press Ctrl+C again to exit.", theme.feedback.warning)
         lastCtrlCAt = Date.now()
@@ -4140,6 +4376,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
       if (input.plainText.length > 0) {
         input.clear()
+        approvalQueue.setComposerText("")
         stopSpinner("Cleared input. Press Ctrl+C again to exit.", theme.feedback.warning)
         lastCtrlCAt = Date.now()
         return true
@@ -4221,8 +4458,17 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
 
+    // 2.5. Queued non-blocking permission approval modal with typing guard
+    if (approvalQueue.hasPending()) {
+      const handled = approvalQueue.handleKey(key, { composerText: input.plainText })
+      if (handled.handled) {
+        key.preventDefault()
+        return
+      }
+    }
+
     // 3. Determine active keymap layer context
-    const currentContext = pendingApproval
+    const currentContext = approvalQueue.hasPending()
       ? "approval"
       : resumePickerState || activePickerState
         ? "picker"
@@ -4283,7 +4529,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     // 5. Vim editor mode in composer (when `editorMode === "vim"` and not streaming)
-    if (currentContext === "composer" && editorMode === "vim" && !isStreaming) {
+    if (currentContext === "composer" && editorMode === "vim" && !turnGuard.isActive()) {
       const shouldInterceptForVim =
         vimState.mode !== "insert" ||
         key.name === "escape" ||
@@ -4330,7 +4576,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     // 7. Fallback non-shortcut input for active overlays / approval / subagent panel / history
-    if (pendingApproval) {
+    if (approvalQueue.hasPending()) {
       key.preventDefault()
       return
     }
@@ -4368,6 +4614,20 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       !key.meta &&
       input.logicalCursor.row === 0
     ) {
+      if (input.plainText.trim().length === 0 && promptQueue.size > 0) {
+        const popped = promptQueue.popLatestForEdit()
+        if (popped) {
+          key.preventDefault()
+          pendingHistoryText = popped.text
+          input.setText(popped.text)
+          input.gotoBufferEnd()
+          approvalQueue.setComposerText(popped.text)
+          closeAutocomplete()
+          refreshPromptQueueBar()
+          renderer.requestRender()
+          return
+        }
+      }
       const previous = promptHistory.previous(input.plainText)
       if (previous !== undefined) {
         key.preventDefault()
@@ -4402,6 +4662,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         refreshAgentPanel()
         return
       }
+    }
+    // Track composer typing activity for the permission approval typing guard
+    if (
+      !resumePickerState &&
+      !activePickerState &&
+      panelSelectedIndex === undefined &&
+      !key.ctrl &&
+      !key.meta &&
+      ((key.sequence && key.sequence.length === 1 && key.sequence >= " ") ||
+        key.name === "backspace" ||
+        key.name === "delete")
+    ) {
+      approvalQueue.recordComposerKeystroke()
     }
   })
 

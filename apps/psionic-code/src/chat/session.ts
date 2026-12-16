@@ -2174,19 +2174,34 @@ export class ChatSession {
     }
   }
 
-  private addSessionAllowRule(toolName: string): void {
+  addSessionAllowRule(toolName: string, pattern?: string): void {
+    const normalizedPattern = pattern?.trim()
+    const effectivePattern =
+      normalizedPattern && normalizedPattern.length > 0 ? normalizedPattern : undefined
     if (
       this.sessionAllowRules.some(
-        (r) => r.toolName === toolName && r.behavior === "allow" && r.pattern === undefined
+        (r) =>
+          r.toolName === toolName &&
+          r.behavior === "allow" &&
+          r.pattern === effectivePattern
       )
     ) {
       return
     }
-    this.sessionAllowRules.push({
-      toolName,
-      behavior: "allow",
-      source: "session"
-    })
+    this.sessionAllowRules.push(
+      effectivePattern !== undefined
+        ? {
+            toolName,
+            behavior: "allow",
+            source: "session",
+            pattern: effectivePattern
+          }
+        : {
+            toolName,
+            behavior: "allow",
+            source: "session"
+          }
+    )
   }
 
   evaluateToolPermission(
