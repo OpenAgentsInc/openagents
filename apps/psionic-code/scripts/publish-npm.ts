@@ -1,25 +1,40 @@
 #!/usr/bin/env bun
 /**
- * Publish Psionic Code npm packages in dependency-safe order:
- *   1. Platform optionalDependencies (`@openagentsinc/psionic-code-<os>-<arch>`)
- *   2. Scoped meta-package (`@openagentsinc/psionic-code`)
- *   3. Unscoped alias wrapper (`psionic-code`)
+ * Zero-downtime atomic publish for Psionic Code npm packages:
  *
- * Prerelease versions (e.g. `0.2.0-rc.1`, `0.2.0-beta.1`) automatically default to
- * their prerelease dist-tag (`rc`, `beta`, etc.) and refuse `--tag latest` unless
- * `--allow-prerelease-latest` is explicitly supplied.
+ *   NEVER publishes directly to a live dist-tag (`latest` or `rc`), because npm
+ *   flips dist-tags immediately while large binary tarballs remain 404 in npm's
+ *   async security scan queue for 2–10+ minutes.
+ *
+ *   Instead, every release executes a 5-phase staging -> verify -> promote pipeline:
+ *     1. Stage all platform optionalDependencies (`@openagentsinc/psionic-code-<os>-<arch>`)
+ *        under `--tag staging` (live `latest`/`rc` remain 100% untouched on previous version).
+ *     2. Gate on EVERY platform tarball returning HTTP 200 AND its abbreviated install
+ *        packument (`Accept: application/vnd.npm.install-v1+json`) containing `version`.
+ *     3. Stage `@openagentsinc/psionic-code` under `--tag staging` -> verify HTTP 200 +
+ *        packument -> stage `psionic-code` under `--tag staging` -> verify HTTP 200 + packument.
+ *     4. Run a real cold-cache `npx --yes psionic-code@<version> --version` smoke check
+ *        against live npm BEFORE flipping the live dist-tag.
+ *     5. Atomically promote bottom-up (`npm dist-tag add ... <tag>`) with `psionic-code`
+ *        flipped LAST, then remove the temporary `staging` dist-tag.
+ *
+ * Prerelease versions (e.g. `0.2.0-rc.2`) auto-default to their prerelease dist-tag (`rc`)
+ * and refuse `--tag latest` unless `--allow-prerelease-latest` is explicitly supplied.
  *
  * Usage:
- *   bun apps/psionic-code/scripts/publish-npm.ts [--dist-dir dist/npm] [--dry-run] [--tag <dist-tag>] [--allow-prerelease-latest]
+ *   bun apps/psionic-code/scripts/publish-npm.ts [--dist-dir dist/npm] [--dry-run] [--tag <dist-tag>] [--allow-prerelease-latest] [--skip-smoke]
  */
 import { execFileSync } from "node:child_process"
 import fs from "node:fs"
+import os from "node:os"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
 import { PLATFORM_TARGETS } from "./build-npm.ts"
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url))
 const APP_DIR = path.resolve(SCRIPT_DIR, "..")
+
+export const STAGING_DIST_TAG = "staging"
 
 export function isPrereleaseVersion(version: string): boolean {
   return version.includes("-")
@@ -51,11 +66,65 @@ export function resolvePublishDistTag(
   return resolved
 }
 
+export function formatPackageRegistryUrl(npmName: string): string {
+  // npm registry expects scoped names URL-encoded (`@openagentsinc%2Fpsionic-code`) or unencoded;
+  // encoding `/` works universally across npm and mirrors.
+  const encoded = npmName.startsWith("@") ? npmName.replace("/", "%2F") : npmName
+  return `https://registry.npmjs.org/${encoded}`
+}
+
+export function isPackumentVersionReady(packumentJson: unknown, version: string): boolean {
+  if (!packumentJson || typeof packumentJson !== "object") return false
+  const versions = (packumentJson as { readonly versions?: unknown }).versions
+  if (!versions || typeof versions !== "object") return false
+  return Object.prototype.hasOwnProperty.call(versions, version)
+}
+
+export interface PublishTarget {
+  readonly label: string
+  readonly npmName: string
+  readonly version: string
+  readonly registryUrl: string
+  readonly tarballUrl: string
+  readonly tgz: string
+  readonly dir: string
+}
+
+export interface PublishPlan {
+  readonly targetTag: string
+  readonly uploadTag: string
+  readonly needsPromotion: boolean
+  readonly stageOrder: ReadonlyArray<string>
+  readonly promoteOrder: ReadonlyArray<string>
+}
+
+export function buildPublishPlan(
+  version: string,
+  explicitTag: string | undefined,
+  platformNames: ReadonlyArray<string>,
+  metaNames: ReadonlyArray<string>,
+  allowPrereleaseLatest = false
+): PublishPlan {
+  const targetTag = resolvePublishDistTag(version, explicitTag, allowPrereleaseLatest)
+  const needsPromotion = targetTag !== STAGING_DIST_TAG
+  const uploadTag = needsPromotion ? STAGING_DIST_TAG : targetTag
+  // Bottom-up order: platform packages first, scoped meta second, unscoped `psionic-code` LAST.
+  const orderedNames = [...platformNames, ...metaNames]
+  return {
+    targetTag,
+    uploadTag,
+    needsPromotion,
+    stageOrder: orderedNames,
+    promoteOrder: needsPromotion ? orderedNames : []
+  }
+}
+
 export interface PublishCliOptions {
   readonly distDir: string
   readonly dryRun: boolean
   readonly explicitTag: string | undefined
   readonly allowPrereleaseLatest: boolean
+  readonly skipSmoke: boolean
 }
 
 export function parsePublishArgs(argv: readonly string[]): PublishCliOptions {
@@ -63,6 +132,7 @@ export function parsePublishArgs(argv: readonly string[]): PublishCliOptions {
   let dryRun = false
   let explicitTag: string | undefined
   let allowPrereleaseLatest = false
+  let skipSmoke = false
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i]!
@@ -80,14 +150,133 @@ export function parsePublishArgs(argv: readonly string[]): PublishCliOptions {
       explicitTag = arg.slice("--tag=".length)
     } else if (arg === "--allow-prerelease-latest") {
       allowPrereleaseLatest = true
+    } else if (arg === "--skip-smoke") {
+      skipSmoke = true
     }
   }
 
-  return { distDir, dryRun, explicitTag, allowPrereleaseLatest }
+  return { distDir, dryRun, explicitTag, allowPrereleaseLatest, skipSmoke }
+}
+
+async function isTargetReadyOnNpm(target: PublishTarget): Promise<{
+  readonly tarballOk: boolean
+  readonly packumentOk: boolean
+  readonly contentLength: string | null
+}> {
+  let tarballOk = false
+  let contentLength: string | null = null
+  try {
+    const res = await fetch(target.tarballUrl, {
+      method: "HEAD",
+      headers: { "cache-control": "no-cache" }
+    })
+    if (res.status === 200) {
+      tarballOk = true
+      contentLength = res.headers.get("content-length")
+    }
+  } catch {
+    // transient network error
+  }
+
+  let packumentOk = false
+  if (tarballOk) {
+    try {
+      const res = await fetch(target.registryUrl, {
+        method: "GET",
+        headers: {
+          accept: "application/vnd.npm.install-v1+json",
+          "cache-control": "no-cache"
+        }
+      })
+      if (res.status === 200) {
+        const json = (await res.json()) as unknown
+        packumentOk = isPackumentVersionReady(json, target.version)
+      }
+    } catch {
+      // transient network error
+    }
+  }
+
+  return { tarballOk, packumentOk, contentLength }
+}
+
+async function waitForAllPackagesLive(
+  targets: ReadonlyArray<PublishTarget>,
+  targetTag: string,
+  timeoutMs = 15 * 60_000
+): Promise<void> {
+  const pending = new Map(targets.map((t) => [t.label, t]))
+  const deadline = Date.now() + timeoutMs
+  while (pending.size > 0 && Date.now() < deadline) {
+    for (const [label, target] of [...pending.entries()]) {
+      const status = await isTargetReadyOnNpm(target)
+      if (status.tarballOk && status.packumentOk) {
+        console.log(
+          `[publish-npm] verified HTTP 200 tarball + install packument for ${label} (${status.contentLength ?? "?"} bytes)`
+        )
+        pending.delete(label)
+      }
+    }
+    if (pending.size > 0) {
+      console.log(
+        `[publish-npm] waiting for ${pending.size} package(s) to clear npm async scan & packument CDN: ${[...pending.keys()].join(", ")}`
+      )
+      await new Promise((r) => setTimeout(r, 15_000))
+    }
+  }
+  if (pending.size > 0) {
+    console.error(
+      `[publish-npm] ERROR: ${pending.size} package(s) still not live after ${Math.round(timeoutMs / 1000)}s: ${[...pending.keys()].join(", ")}\n` +
+        `Aborting BEFORE promoting dist-tag '${targetTag}' so existing users stay on the previous working release.`
+    )
+    process.exit(1)
+  }
+}
+
+async function verifyExactVersionInstallable(version: string, targetTag: string): Promise<void> {
+  const maxAttempts = 5
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const tmpCache = fs.mkdtempSync(path.join(os.tmpdir(), "oa-publish-smoke-"))
+    try {
+      console.log(
+        `[publish-npm] pre-promotion cold-cache smoke check (attempt ${attempt}/${maxAttempts}): npx --yes psionic-code@${version} --version`
+      )
+      const out = execFileSync("npx", ["--yes", `psionic-code@${version}`, "--version"], {
+        encoding: "utf8",
+        timeout: 90_000,
+        env: {
+          ...process.env,
+          npm_config_cache: tmpCache,
+          npm_config_prefer_online: "true"
+        },
+        stdio: ["ignore", "pipe", "pipe"]
+      }).trim()
+      if (out.includes(version)) {
+        console.log(`[publish-npm] pre-promotion smoke PASSED: ${out}`)
+        return
+      }
+      console.warn(
+        `[publish-npm] pre-promotion smoke returned unexpected output '${out}' (expected '${version}')`
+      )
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err)
+      console.warn(`[publish-npm] pre-promotion smoke attempt ${attempt} failed: ${msg}`)
+    } finally {
+      fs.rmSync(tmpCache, { recursive: true, force: true })
+    }
+    if (attempt < maxAttempts) {
+      await new Promise((r) => setTimeout(r, 15_000))
+    }
+  }
+  console.error(
+    `[publish-npm] ERROR: Cold-cache install of 'psionic-code@${version}' failed after ${maxAttempts} attempts.\n` +
+      `Aborting BEFORE promoting dist-tag '${targetTag}' so existing users remain safely on the previous working release.`
+  )
+  process.exit(1)
 }
 
 async function runPublish(): Promise<void> {
-  const { distDir, dryRun, explicitTag, allowPrereleaseLatest } = parsePublishArgs(
+  const { distDir, dryRun, explicitTag, allowPrereleaseLatest, skipSmoke } = parsePublishArgs(
     process.argv.slice(2)
   )
 
@@ -95,14 +284,21 @@ async function runPublish(): Promise<void> {
     readonly version: string
   }
 
-  let tag: string
+  let targetTag: string
   try {
-    tag = resolvePublishDistTag(PKG_JSON.version, explicitTag, allowPrereleaseLatest)
+    targetTag = resolvePublishDistTag(PKG_JSON.version, explicitTag, allowPrereleaseLatest)
   } catch (err) {
     console.error(`[publish-npm] ERROR: ${err instanceof Error ? err.message : String(err)}`)
     process.exit(1)
   }
-  console.log(`[publish-npm] target version v${PKG_JSON.version} -> npm dist-tag '${tag}'`)
+
+  const needsPromotion = targetTag !== STAGING_DIST_TAG
+  const uploadTag = needsPromotion ? STAGING_DIST_TAG : targetTag
+  console.log(
+    `[publish-npm] zero-downtime rollout for v${PKG_JSON.version}: stage under '${uploadTag}'${
+      needsPromotion ? ` -> verify -> atomically promote '${targetTag}'` : ""
+    }`
+  )
 
   if (!dryRun) {
     try {
@@ -156,18 +352,22 @@ async function runPublish(): Promise<void> {
     process.exit(1)
   }
 
-  const platformTargets = PLATFORM_TARGETS.map((t) => ({
+  const platformTargets: ReadonlyArray<PublishTarget> = PLATFORM_TARGETS.map((t) => ({
     label: `${t.npmName}@${PKG_JSON.version}`,
     npmName: t.npmName,
+    version: PKG_JSON.version,
+    registryUrl: formatPackageRegistryUrl(t.npmName),
     tarballUrl: `https://registry.npmjs.org/${t.npmName}/-/psionic-code-${t.slug}-${PKG_JSON.version}.tgz`,
     tgz: path.join(distDir, `openagentsinc-psionic-code-${t.slug}-${PKG_JSON.version}.tgz`),
     dir: path.join(distDir, `psionic-code-${t.slug}`)
   }))
 
-  const metaTargets = [
+  const metaTargets: ReadonlyArray<PublishTarget> = [
     {
       label: `@openagentsinc/psionic-code@${PKG_JSON.version}`,
       npmName: "@openagentsinc/psionic-code",
+      version: PKG_JSON.version,
+      registryUrl: formatPackageRegistryUrl("@openagentsinc/psionic-code"),
       tarballUrl: `https://registry.npmjs.org/@openagentsinc/psionic-code/-/psionic-code-${PKG_JSON.version}.tgz`,
       tgz: path.join(distDir, `openagentsinc-psionic-code-${PKG_JSON.version}.tgz`),
       dir: path.join(distDir, "scoped-psionic-code")
@@ -175,6 +375,8 @@ async function runPublish(): Promise<void> {
     {
       label: `psionic-code@${PKG_JSON.version}`,
       npmName: "psionic-code",
+      version: PKG_JSON.version,
+      registryUrl: formatPackageRegistryUrl("psionic-code"),
       tarballUrl: `https://registry.npmjs.org/psionic-code/-/psionic-code-${PKG_JSON.version}.tgz`,
       tgz: path.join(distDir, `psionic-code-${PKG_JSON.version}.tgz`),
       dir: path.join(distDir, "psionic-code")
@@ -194,97 +396,100 @@ async function runPublish(): Promise<void> {
     process.exit(1)
   }
 
-  function publishOne(target: { label: string; tgz: string; dir: string }): void {
+  function stageOne(target: PublishTarget): void {
     const useTgz = fs.existsSync(target.tgz)
     const args = useTgz
-      ? ["publish", target.tgz, "--access", "public", "--tag", tag]
-      : ["publish", "--access", "public", "--tag", tag]
+      ? ["publish", target.tgz, "--access", "public", "--tag", uploadTag]
+      : ["publish", "--access", "public", "--tag", uploadTag]
     if (dryRun) args.push("--dry-run")
     console.log(
-      `\n[publish-npm] ${dryRun ? "(dry-run) " : ""}publishing ${target.label} (tag=${tag})…`
+      `\n[publish-npm] ${dryRun ? "(dry-run) " : ""}staging ${target.label} (tag=${uploadTag})…`
     )
     try {
       execFileSync("npm", args, { cwd: useTgz ? distDir : target.dir, stdio: "inherit" })
     } catch (err) {
-      // Re-check if npm already accepted/staged this exact version (e.g. retrying after CDN propagation)
       if (!dryRun) {
         try {
           execFileSync("npm", ["view", target.label, "version"], { stdio: "ignore" })
           console.log(`[publish-npm] ${target.label} is already published on npm; continuing.`)
           return
         } catch {
-          // Not published yet; surface original error unless already staged in async queue
+          // Not published yet; surface error unless queued asynchronously
         }
       }
       throw err
     }
   }
 
-  async function waitForAllTarballsLive(
-    targets: ReadonlyArray<{ label: string; tarballUrl: string }>,
-    timeoutMs = 12 * 60_000
-  ): Promise<void> {
-    const pending = new Map(targets.map((t) => [t.label, t.tarballUrl]))
-    const deadline = Date.now() + timeoutMs
-    while (pending.size > 0 && Date.now() < deadline) {
-      for (const [label, url] of [...pending.entries()]) {
-        try {
-          const res = await fetch(url, { method: "HEAD" })
-          if (res.status === 200) {
-            const len = res.headers.get("content-length")
-            console.log(`[publish-npm] verified HTTP 200 ${label} (${len ?? "?"} bytes)`)
-            pending.delete(label)
-          }
-        } catch {
-          // transient error, retry
-        }
-      }
-      if (pending.size > 0) {
-        console.log(
-          `[publish-npm] waiting for ${pending.size} tarball(s) to finish npm async publish: ${[...pending.keys()].join(", ")}`
-        )
-        await new Promise((r) => setTimeout(r, 15_000))
-      }
+  function promoteOne(target: PublishTarget): void {
+    if (dryRun) {
+      console.log(`[publish-npm] (dry-run) would run: npm dist-tag add ${target.label} ${targetTag}`)
+      return
     }
-    if (pending.size > 0) {
-      console.error(
-        `[publish-npm] ERROR: ${pending.size} tarball(s) still not HTTP 200 after ${Math.round(timeoutMs / 1000)}s: ${[...pending.keys()].join(", ")}\n` +
-          `Aborting BEFORE publishing dependent meta-packages so '${tag}' stays intact.`
-      )
-      process.exit(1)
+    console.log(`[publish-npm] promoting ${target.label} -> dist-tag '${targetTag}'…`)
+    execFileSync("npm", ["dist-tag", "add", target.label, targetTag], { stdio: "inherit" })
+  }
+
+  function cleanupStagingTag(target: PublishTarget): void {
+    if (dryRun || !needsPromotion) return
+    try {
+      execFileSync("npm", ["dist-tag", "rm", target.npmName, STAGING_DIST_TAG], {
+        stdio: "ignore"
+      })
+    } catch {
+      // Best-effort cleanup if staging tag was already removed
     }
   }
 
-  // Phase 1: publish all platform optionalDependencies first so npm scans them in parallel.
+  // Phase 1: Stage all platform optionalDependencies under `--tag staging` so live
+  // `latest`/`rc` remain 100% intact while npm scans large binary tarballs in parallel.
   for (const target of existingPlatform) {
     try {
-      publishOne(target)
+      stageOne(target)
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       console.warn(
-        `[publish-npm] publish returned non-zero for ${target.label} (${msg}); checking if already staged in npm queue…`
+        `[publish-npm] stage returned non-zero for ${target.label} (${msg}); checking if already queued on npm…`
       )
     }
   }
 
-  // Phase 2: gate meta-package publish on ALL platform tarballs returning HTTP 200.
+  // Phase 2: Gate meta-package staging on ALL platform tarballs + packuments being live.
   if (!dryRun && existingPlatform.length > 0) {
-    await waitForAllTarballsLive(existingPlatform)
+    await waitForAllPackagesLive(existingPlatform, targetTag)
   }
 
-  // Phase 3: publish meta-packages sequentially in dependency order so the unscoped
-  // `psionic-code` wrapper is NEVER published until `@openagentsinc/psionic-code`
-  // is already HTTP 200 live on npm (prevents ETARGET races on fresh `npx` runs).
+  // Phase 3: Stage scoped `@openagentsinc/psionic-code` then unscoped `psionic-code`
+  // sequentially under `--tag staging`, waiting for each tarball + packument to go live.
   for (const target of existingMeta) {
-    publishOne(target)
+    stageOne(target)
     if (!dryRun) {
-      await waitForAllTarballsLive([target], 12 * 60_000)
+      await waitForAllPackagesLive([target], targetTag)
     }
   }
 
-  const installHint = tag === "latest" ? "npx psionic-code" : `npx psionic-code@${tag}`
+  // Phase 4: Verify a real cold-cache `npx --yes psionic-code@<version> --version`
+  // succeeds against live npm BEFORE flipping `latest`/`rc` for users.
+  const hasUnscopedAlias = existingMeta.some((t) => t.npmName === "psionic-code")
+  if (!dryRun && !skipSmoke && hasUnscopedAlias) {
+    await verifyExactVersionInstallable(PKG_JSON.version, targetTag)
+  }
+
+  // Phase 5: Atomically promote dist-tags bottom-up (platform -> scoped -> unscoped LAST),
+  // then clean up the temporary `staging` tag.
+  const allTargets = [...existingPlatform, ...existingMeta]
+  if (needsPromotion) {
+    for (const target of allTargets) {
+      promoteOne(target)
+    }
+    for (const target of allTargets) {
+      cleanupStagingTag(target)
+    }
+  }
+
+  const installHint = targetTag === "latest" ? "npx psionic-code" : `npx psionic-code@${targetTag}`
   console.log(
-    `\n[publish-npm] ${dryRun ? "Dry-run verified" : "Published"} ${existingPlatform.length + existingMeta.length} package(s) cleanly (v${PKG_JSON.version}, tag=${tag}; install via \`${installHint}\`).`
+    `\n[publish-npm] ${dryRun ? "Dry-run verified" : "Published & atomically promoted"} ${allTargets.length} package(s) cleanly (v${PKG_JSON.version}, tag=${targetTag}; install via \`${installHint}\`).`
   )
 }
 

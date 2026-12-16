@@ -1,12 +1,16 @@
 import { describe, expect, it } from "vitest"
 import {
+  STAGING_DIST_TAG,
+  buildPublishPlan,
+  formatPackageRegistryUrl,
   inferDefaultDistTag,
+  isPackumentVersionReady,
   isPrereleaseVersion,
   parsePublishArgs,
   resolvePublishDistTag
 } from "../scripts/publish-npm.ts"
 
-describe("publish-npm prerelease & dist-tag safety", () => {
+describe("publish-npm zero-downtime staging & dist-tag safety", () => {
   it("detects prerelease versions and infers matching dist-tags", () => {
     expect(isPrereleaseVersion("0.2.0")).toBe(false)
     expect(isPrereleaseVersion("0.2.0-rc.1")).toBe(true)
@@ -34,16 +38,56 @@ describe("publish-npm prerelease & dist-tag safety", () => {
     expect(resolvePublishDistTag("0.2.0-rc.1", "latest", true)).toBe("latest")
   })
 
-  it("parses --tag, --tag=, --dry-run, and --allow-prerelease-latest", () => {
+  it("stages under 'staging' and promotes bottom-up with unscoped psionic-code LAST", () => {
+    const plan = buildPublishPlan(
+      "0.2.0-rc.3",
+      undefined,
+      ["@openagentsinc/psionic-code-darwin-arm64", "@openagentsinc/psionic-code-linux-x64"],
+      ["@openagentsinc/psionic-code", "psionic-code"]
+    )
+    expect(plan.targetTag).toBe("rc")
+    expect(plan.uploadTag).toBe(STAGING_DIST_TAG)
+    expect(plan.needsPromotion).toBe(true)
+    expect(plan.promoteOrder).toEqual([
+      "@openagentsinc/psionic-code-darwin-arm64",
+      "@openagentsinc/psionic-code-linux-x64",
+      "@openagentsinc/psionic-code",
+      "psionic-code"
+    ])
+    expect(plan.promoteOrder[plan.promoteOrder.length - 1]).toBe("psionic-code")
+
+    const directStaging = buildPublishPlan("0.2.0-rc.3", STAGING_DIST_TAG, [], ["psionic-code"])
+    expect(directStaging.uploadTag).toBe(STAGING_DIST_TAG)
+    expect(directStaging.needsPromotion).toBe(false)
+    expect(directStaging.promoteOrder).toEqual([])
+  })
+
+  it("formats npm registry URLs and verifies abbreviated install packuments", () => {
+    expect(formatPackageRegistryUrl("psionic-code")).toBe(
+      "https://registry.npmjs.org/psionic-code"
+    )
+    expect(formatPackageRegistryUrl("@openagentsinc/psionic-code")).toBe(
+      "https://registry.npmjs.org/@openagentsinc%2Fpsionic-code"
+    )
+    expect(
+      isPackumentVersionReady({ versions: { "0.2.0-rc.1": {}, "0.2.0-rc.2": {} } }, "0.2.0-rc.2")
+    ).toBe(true)
+    expect(isPackumentVersionReady({ versions: { "0.2.0-rc.1": {} } }, "0.2.0-rc.2")).toBe(false)
+    expect(isPackumentVersionReady(null, "0.2.0-rc.2")).toBe(false)
+  })
+
+  it("parses --tag, --tag=, --dry-run, --skip-smoke, and --allow-prerelease-latest", () => {
     expect(parsePublishArgs(["--tag", "rc", "--dry-run"])).toMatchObject({
       dryRun: true,
       explicitTag: "rc",
-      allowPrereleaseLatest: false
+      allowPrereleaseLatest: false,
+      skipSmoke: false
     })
-    expect(parsePublishArgs(["--tag=beta", "--allow-prerelease-latest"])).toMatchObject({
+    expect(parsePublishArgs(["--tag=beta", "--allow-prerelease-latest", "--skip-smoke"])).toMatchObject({
       dryRun: false,
       explicitTag: "beta",
-      allowPrereleaseLatest: true
+      allowPrereleaseLatest: true,
+      skipSmoke: true
     })
   })
 })
