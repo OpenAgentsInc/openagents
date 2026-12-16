@@ -4075,8 +4075,33 @@ export class ChatSession {
     }
 
     let briefingApplied = false
-    const injectBriefingIntoSystemPrompt = (briefingBlock: string): void => {
+    // PROMPT-CACHE INVARIANT: On local Psionic Qwen4/PQ4A servers, `# Tools` is
+    // serialized after the system message and Snapshot A caches `{system + tools}` as an
+    // atomic prefix. Mutating `turnMessages[0]` on Turn 1 invalidates Snapshot A, shrinks
+    // the system prompt on Turn 2 (busting Turn-1 conversation KV cache), and flushes the
+    // entire KV cache on follow-up tool rounds. Attach Turn-1 briefing to the Turn-1 user
+    // message (and its committed history entry) for local PQ4A so `turnMessages[0]` stays
+    // byte-identical across prewarm, Turn 1, Turn 2+, and all tool rounds while preserving
+    // full briefing visibility across the conversation.
+    const injectBriefingIntoTurn = (briefingBlock: string): void => {
       if (briefingApplied || briefingBlock.length === 0 || !turnMessages[0]) return
+      if (isLocalPsionicQwen4Endpoint(activeTurnEndpoint)) {
+        const userMsgIdx = turnMessages.length - 1
+        if (userMsgIdx >= 1 && turnMessages[userMsgIdx]?.role === "user") {
+          turnMessages[userMsgIdx] = {
+            ...turnMessages[userMsgIdx]!,
+            content: `${turnMessages[userMsgIdx]!.content}\n\n${briefingBlock}`
+          }
+        }
+        if (newHistoryEntries[0]?.role === "user") {
+          newHistoryEntries[0] = {
+            ...newHistoryEntries[0],
+            content: `${newHistoryEntries[0].content}\n\n${briefingBlock}`
+          }
+        }
+        briefingApplied = true
+        return
+      }
       const currentSystem = turnMessages[0].content
       const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
         ? "\n\n"
@@ -4367,8 +4392,13 @@ export class ChatSession {
       round: number,
       synthesisMode: "normal" | "notice" | "hard-none"
     ): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
-      if (round > 0 && !briefingApplied && this.lastTurnBriefing?.briefingBlock) {
-        injectBriefingIntoSystemPrompt(this.lastTurnBriefing.briefingBlock)
+      if (
+        round > 0 &&
+        !briefingApplied &&
+        !isLocalPsionicQwen4Endpoint(activeTurnEndpoint) &&
+        this.lastTurnBriefing?.briefingBlock
+      ) {
+        injectBriefingIntoTurn(this.lastTurnBriefing.briefingBlock)
       }
       const configuredContextWindow =
         this.contextWindowTokensOverride ?? resolveModelContextWindowTokens(activeTurnEndpoint)
@@ -7298,7 +7328,7 @@ export class ChatSession {
               )
               sessionSelf.lastTurnBriefing = briefing
               touchedPaths = [...touchedPaths, ...briefing.selectedFiles]
-              injectBriefingIntoSystemPrompt(briefing.briefingBlock)
+              injectBriefingIntoTurn(briefing.briefingBlock)
               if (!briefing.fallback && briefing.notice.length > 0) {
                 preEvents.push(
                   ChatTurnEvent.cases.SystemOneNotice.make({
