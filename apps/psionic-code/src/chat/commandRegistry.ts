@@ -2674,12 +2674,11 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       `Psionic Code v${PSIONIC_CODE_VERSION} — What's New`,
       "────────────────────────────────────────",
       "Highlights:",
-      "  • 100% Local Psionic Inference — zero external LLM endpoints; full internet access for bash, webfetch, websearch, MCP & HTTP hooks.",
+      "  • PQ4A + DFlash2 Only (Required) — 100% Local Psionic PQ4A inference on 127.0.0.1:8093 with DFlash2 speculative decoding; Inkling, Decision-8B, and all other non-PQ4A models removed from v0.2.",
+      "  • Reliable TUI & CLI Runtime — fixed TUI exit hangs on /exit & Ctrl+C x2, added Ctrl+D empty-composer exit, fixed live footer ctx % meter (system prompt + tools + observed tokens + effective window), and fixed ACP stdio EOF request draining.",
+      "  • Cross-Platform Terminal Polish — replaced 24 Linux missing-font tofu glyphs, fixed WelcomeCard live model updates, and added automatic post-tool malformed XML tool-call recovery.",
       "  • Interactive Modals — 3-tab /config, /model effort slider, 5-tab /permissions, /tasks, /diff, /copy, /resume, /context 10x10 grid, /doctor, ? shortcut overlay, /btw, /mcp, /plugins, /hooks, /agents, /skills, /memory, /sandbox, /team, /export, /stats, /terminal-setup.",
-      "  • Local Metal /voice — hold-spacebar push-to-talk dictation with 8-level live waveform HUD.",
-      "  • Local /ide Bridge — loopback IDE companion discovery, live selection & diagnostics attachments, and --ide auto-connect.",
-      "  • Power Tools & Workflows — Task DAG board, Jupyter notebook_read/notebook_edit, team_create/team_delete, bundled skills (verify, simplify, debug, batch, loop), SKILL.md hot-reload, shell completions, and config tool.",
-      "  • Accessibility & Polish — prefersReducedMotion support, CJK IME cursor parking, /color accent picker, /output-style (default/concise/explanatory/learning), and /feedback local issue generator."
+      "  • Local Metal /voice & /ide Bridge — hold-spacebar push-to-talk dictation, loopback IDE companion discovery, Task DAG board, Jupyter notebook tools, bundled skills, and shell completions."
     ]
     return {
       kind: "output",
