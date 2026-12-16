@@ -210,9 +210,10 @@ describe("Round 4 parity — todos, webfetch, permission modes, and git checkpoi
   })
 
   it("cycles permission modes and enforces read-only plan mode + interactive ask denial", async () => {
+    expect(nextPermissionMode("bypassPermissions")).toBe("plan")
     expect(nextPermissionMode("auto")).toBe("plan")
     expect(nextPermissionMode("plan")).toBe("ask")
-    expect(nextPermissionMode("ask")).toBe("auto")
+    expect(nextPermissionMode("ask")).toBe("bypassPermissions")
     expect(formatPermissionModeLabel("plan")).toContain("read-only")
 
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-r4-perm-"))

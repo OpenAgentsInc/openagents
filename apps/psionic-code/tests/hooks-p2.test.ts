@@ -1047,7 +1047,7 @@ describe("Issue #14760 — Pillar 3: Non-Bypassable Arbitration, Input Rewriting
 
       const configLines = fs.readFileSync(configLogFile, "utf8").trim().split("\n")
       expect(configLines).toContain("hooks:1->2")
-      expect(configLines).toContain("permissionMode:auto->plan")
+      expect(configLines).toContain("permissionMode:bypassPermissions->plan")
 
       // Verify `trustWorkspaceHooks: false` refuses to load workspace hooks
       const untrustedRunner = new HookRunner({

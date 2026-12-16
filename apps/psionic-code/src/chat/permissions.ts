@@ -98,13 +98,13 @@ export function toContractPermissionMode(mode: AgentPermissionMode): PermissionM
 
 export function nextPermissionMode(current: AgentPermissionMode): AgentPermissionMode {
   return Match.value(current).pipe(
+    Match.when("bypassPermissions", () => "plan" as const),
     Match.when("auto", () => "plan" as const),
     Match.when("plan", () => "ask" as const),
-    Match.when("ask", () => "auto" as const),
-    Match.when("manual", () => "auto" as const),
+    Match.when("ask", () => "bypassPermissions" as const),
+    Match.when("manual", () => "bypassPermissions" as const),
     Match.when("acceptEdits", () => "plan" as const),
-    Match.when("dontAsk", () => "auto" as const),
-    Match.when("bypassPermissions", () => "plan" as const),
+    Match.when("dontAsk", () => "bypassPermissions" as const),
     Match.exhaustive
   )
 }

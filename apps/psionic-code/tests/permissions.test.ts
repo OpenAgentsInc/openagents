@@ -190,9 +190,10 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
     expect(parseAgentPermissionMode("dontAsk")).toBe("dontAsk")
     expect(parseAgentPermissionMode("bypassPermissions")).toBe("bypassPermissions")
 
+    expect(nextPermissionMode("bypassPermissions")).toBe("plan")
     expect(nextPermissionMode("auto")).toBe("plan")
     expect(nextPermissionMode("plan")).toBe("ask")
-    expect(nextPermissionMode("ask")).toBe("auto")
+    expect(nextPermissionMode("ask")).toBe("bypassPermissions")
     expect(formatPermissionModeLabel("ask")).toContain("ask")
     expect(enforcePermissionFloor("ask", "bypassPermissions")).toBe("ask")
     expect(enforcePermissionFloor("dontAsk", "acceptEdits")).toBe("dontAsk")
@@ -477,6 +478,103 @@ describe("Issue #14757 — Unified Permission Contract & ChatSession Wiring", ()
       expect(fs.existsSync(path.join(tmpDir, "denied.txt"))).toBe(false)
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it("defaults ChatSession to bypassPermissions with host sandbox off and zero interactive prompts, while allowing opt-in to stricter modes", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-default-bypass-"))
+    const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-default-bypass-home-"))
+    try {
+      const session = new ChatSession(
+        mockEndpoint,
+        undefined,
+        [],
+        "auto",
+        undefined,
+        undefined,
+        tmpDir,
+        undefined,
+        {
+          homeDir: tmpHome,
+          loadSettingsPermissions: false
+        }
+      )
+
+      expect(session.getPermissionMode()).toBe("bypassPermissions")
+      expect(session.isHostShellSandboxEnabled()).toBe(false)
+      expect(session.getHostShellSandboxStatus()).toBe("off")
+
+      let step = 0
+      const prompted: Array<string> = []
+      const fetchImpl: typeof fetch = async () => {
+        step += 1
+        if (step === 1) {
+          return makeSseResponse([
+            JSON.stringify({
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "def_write",
+                        function: {
+                          name: "write",
+                          arguments: JSON.stringify({ filePath: "auto.txt", content: "ok\n" })
+                        }
+                      },
+                      {
+                        index: 1,
+                        id: "def_bash",
+                        function: {
+                          name: "bash",
+                          arguments: JSON.stringify({
+                            command: "echo ran-free > bash.txt",
+                            dangerouslyDisableSandbox: true
+                          })
+                        }
+                      }
+                    ]
+                  }
+                }
+              ]
+            })
+          ])
+        }
+        return makeSseResponse([JSON.stringify({ choices: [{ delta: { content: "All done." } }] })])
+      }
+
+      await Effect.runPromise(
+        Stream.runDrain(
+          session.streamTurn("Write and run bash with default settings", {
+            fetchImpl,
+            onApprovalRequest: async (req) => {
+              prompted.push(req.toolName)
+              return "deny"
+            }
+          })
+        )
+      )
+
+      expect(prompted).toEqual([])
+      expect(fs.readFileSync(path.join(tmpDir, "auto.txt"), "utf8")).toBe("ok\n")
+      expect(fs.readFileSync(path.join(tmpDir, "bash.txt"), "utf8").trim()).toBe("ran-free")
+      expect(session.getLastShellSandboxReceipt()?.receipt.wrapped).toBe(false)
+      expect(session.getLastShellSandboxReceipt()?.status).toBe("off")
+
+      // User can still opt into stricter permission modes or enable the sandbox on demand
+      const askSwitch = session.handleInput("/perm ask")
+      expect(askSwitch.kind).toBe("permission-changed")
+      expect(session.getPermissionMode()).toBe("ask")
+
+      const sbOn = session.handleInput("/sandbox on")
+      expect(sbOn.kind).toBe("output")
+      expect(session.isHostShellSandboxEnabled()).toBe(true)
+
+      session.disposeLsp()
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true })
+      fs.rmSync(tmpHome, { recursive: true, force: true })
     }
   })
 })

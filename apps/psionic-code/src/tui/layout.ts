@@ -211,7 +211,11 @@ export function formatFooterLeft(options: {
   if (options.tbenchBadge) {
     parts.push(options.tbenchBadge)
   }
-  if (options.permissionMode && options.permissionMode !== "auto") {
+  if (
+    options.permissionMode &&
+    options.permissionMode !== "bypassPermissions" &&
+    options.permissionMode !== "auto"
+  ) {
     parts.push(`perm:${options.permissionMode}`)
   }
   if (options.todoSummary) {

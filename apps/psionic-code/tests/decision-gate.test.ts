@@ -488,6 +488,7 @@ describe("Nemotron-3.5-Decision-8B integration in @openagentsinc/agent & Psionic
       "/tmp",
       undefined,
       {
+        permissionMode: "auto",
         decisionSettings: {
           enabled: true,
           explicitBaseUrl: decisionSrv.baseUrl,

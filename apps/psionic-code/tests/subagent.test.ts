@@ -2278,7 +2278,7 @@ describe("Psionic Code subagent delegation", () => {
       expect(meta["subagentType"]).toBe("explore")
       expect(meta["status"]).toBe("completed")
       expect(meta["toolCount"]).toBe(1)
-      expect(meta["permissionMode"]).toBe("auto")
+      expect(meta["permissionMode"]).toBe("bypassPermissions")
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
       fs.rmSync(tmpHome, { recursive: true, force: true })

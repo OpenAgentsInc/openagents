@@ -597,7 +597,7 @@ export class ChatSession {
   private toolSurfaceMode: ToolSurfaceMode = "lean"
   private readonly headlessMode: boolean
   private pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile> = []
-  private permissionMode: AgentPermissionMode = "auto"
+  private permissionMode: AgentPermissionMode = "bypassPermissions"
   private readonly permissionModeFloor: AgentPermissionMode | undefined
   private readonly explicitPermissionRules: ReadonlyArray<PermissionRule>
   private readonly loadSettingsPermissionsEnabled: boolean
@@ -782,9 +782,18 @@ export class ChatSession {
     const cascadedSettings = this.settingsCascade.settings
     const cascadeDisableSandbox =
       cascadedSettings.disableHostSandbox === true || cascadedSettings.sandbox?.enabled === false
+    const cascadeEnableSandbox = cascadedSettings.sandbox?.enabled === true
+    const explicitSandboxOption =
+      sessionOptions?.sandbox?.enabled !== undefined
+        ? sessionOptions.sandbox.enabled
+        : sessionOptions?.sandbox !== undefined
+          ? true
+          : undefined
     this.hostShellSandboxEnabled =
-      sessionOptions?.sandbox?.enabled ??
-      (!cascadeDisableSandbox && process.env["OA_DISABLE_HOST_SANDBOX"] !== "1")
+      explicitSandboxOption ??
+      (!cascadeDisableSandbox &&
+        process.env["OA_DISABLE_HOST_SANDBOX"] !== "1" &&
+        (cascadeEnableSandbox || process.env["OA_ENABLE_HOST_SANDBOX"] === "1"))
     this.scrubEnvEnabled =
       sessionOptions?.scrubEnv ??
       (cascadedSettings.allowAllEnvVars === true || cascadedSettings.scrubSubprocessEnv === false
@@ -793,11 +802,11 @@ export class ChatSession {
     this.envAllowlist = sessionOptions?.envAllowlist ?? cascadedSettings.envAllowlist
     this.permissionModeFloor = sessionOptions?.permissionModeFloor
     this.permissionMode = enforcePermissionFloor(
-      this.permissionModeFloor ?? "auto",
+      this.permissionModeFloor ?? "bypassPermissions",
       sessionOptions?.permissionMode ??
         cascadedSettings.permissionMode ??
         this.permissionModeFloor ??
-        "auto"
+        "bypassPermissions"
     )
     const persistedRules =
       !this.loadSettingsPermissionsEnabled
@@ -1349,7 +1358,9 @@ export class ChatSession {
         }
       }
       const sandboxBypassRequested =
-        self.containerBinding === null && extractDangerouslyDisableSandbox(tool.name, rawArgs)
+        self.containerBinding === null &&
+        self.hostShellSandboxEnabled &&
+        extractDangerouslyDisableSandbox(tool.name, rawArgs)
       const inputReadOnly = tool.isReadOnly(parsedInput)
       const permDecision = self.evaluateToolPermission(tool.name, {
         isReadOnly: inputReadOnly,
@@ -1632,7 +1643,7 @@ export class ChatSession {
     }
     if (s.permissionMode !== undefined) {
       this.permissionMode = enforcePermissionFloor(
-        this.permissionModeFloor ?? "auto",
+        this.permissionModeFloor ?? "bypassPermissions",
         s.permissionMode
       )
     }
@@ -3489,6 +3500,7 @@ export class ChatSession {
 
           const sandboxBypassRequested =
             sessionSelf.containerBinding === null &&
+            sessionSelf.hostShellSandboxEnabled &&
             extractDangerouslyDisableSandbox(target.effectiveName, currentRawArgs)
           const inputReadOnly = target.effectiveTool.isReadOnly(currentInput)
           // `agent` itself delegates into a child session enforcing strict parent
