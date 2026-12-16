@@ -94,6 +94,7 @@ import {
   type ChatTurnMetrics,
   type ExecutionMode
 } from "../chat/provider.ts"
+import type { SlashActionResult } from "../chat/commandRegistry.ts"
 import { ChatSession } from "../chat/session.ts"
 import { ShutdownCoordinator, restoreTerminalSync } from "../runtime/shutdown.ts"
 import type { TBenchProgressCallbacks } from "@openagentsinc/agent/q/tbench/tbenchTypes.ts"
@@ -1094,7 +1095,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     syncActiveViewport()
     input.focus()
-    if (options.cancelled) {
+    if (options.cancelled && !turnGuard.isActive()) {
       stopSpinner("Cancelled", theme.text.muted)
     }
     renderer.requestRender()
@@ -1113,6 +1114,13 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   const applyConfigSettingToggle = (payload: ConfigItemPayload): void => {
     const { key, nextValue } = payload
+    const reportSettingChange = (message: string): void => {
+      if (turnGuard.isActive()) {
+        appendNotice(message, theme.feedback.info)
+      } else {
+        stopSpinner(message, theme.feedback.info)
+      }
+    }
     if (key === "editorMode") {
       editorMode = nextValue === "vim" ? "vim" : "normal"
       vimState = createVimState({
@@ -1121,16 +1129,16 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         mode: editorMode === "vim" ? "normal" : "insert"
       })
       saveStoredPreferences({ editorMode })
-      stopSpinner(`Editor mode: ${editorMode}`, theme.feedback.info)
+      reportSettingChange(`Editor mode: ${editorMode}`)
     } else if (key === "theme") {
       const nextTheme = nextValue as ThemePreferenceName
       saveStoredPreferences({ theme: nextTheme })
       applyThemeTokensLive(nextTheme)
-      stopSpinner(`Theme: ${nextTheme}`, theme.feedback.info)
+      reportSettingChange(`Theme: ${nextTheme}`)
     } else if (key === "screenMode") {
       screenModePref = nextValue === "inline" ? "inline" : "alternate-screen"
       saveStoredPreferences({ screenMode: screenModePref })
-      stopSpinner(`Screen mode: ${screenModePref} (applies on next launch)`, theme.feedback.info)
+      reportSettingChange(`Screen mode: ${screenModePref} (applies on next launch)`)
     } else if (key === "executionMode") {
       const nextMode = nextValue as ExecutionMode
       activeMode = nextMode
@@ -1138,25 +1146,25 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       void runPrompt(`/mode ${nextMode}`)
     } else if (key === "permissionMode" && session) {
       session.setPermissionMode(nextValue as ReturnType<typeof session.getPermissionMode>)
-      stopSpinner(`Permission mode: ${nextValue}`, theme.feedback.info)
+      reportSettingChange(`Permission mode: ${nextValue}`)
     } else if (key === "reasoningEffort") {
       const eff = nextValue as ReasoningEffortProfile
       activeEffort = eff
       session?.setReasoningEffort(eff)
       saveStoredPreferences({ reasoningEffort: eff })
-      stopSpinner(`Reasoning effort: ${eff}`, theme.feedback.info)
+      reportSettingChange(`Reasoning effort: ${eff}`)
     } else if (key === "decoderHarness") {
       const harness = nextValue as DecoderHarnessProfile
       activeHarness = harness
       session?.setDecoderHarness(harness)
       saveStoredPreferences({ decoderHarness: harness })
-      stopSpinner(`Decoder harness: ${harness}`, theme.feedback.info)
+      reportSettingChange(`Decoder harness: ${harness}`)
     } else if (key === "showThinking") {
       showThinking = nextValue === "on"
       for (const block of thinkingBlocks) {
         block.setOpen(showThinking, true)
       }
-      stopSpinner(`Thinking traces: ${showThinking ? "on" : "off"}`, theme.feedback.info)
+      reportSettingChange(`Thinking traces: ${showThinking ? "on" : "off"}`)
     }
     updateChrome()
     if (activePickerState?.kind === "config") {
@@ -1264,7 +1272,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     resumePickerState = undefined
     activePickerState = undefined
     panelSelectedIndex = undefined
-    transcriptSearch.open(session?.getHistory() ?? [], initialQuery)
+    transcriptSearch.open(session?.getExportHistory() ?? [], initialQuery)
     input.blur()
     syncActiveViewport()
     renderer.requestRender()
@@ -2368,20 +2376,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
 
     if (action.kind === "whoami") {
-      const whoami = await fetchOpenAgentsWhoami()
-      if (!whoami.loggedIn) {
-        appendNotice(
-          `Not logged in to ${whoami.origin}. Run /login (or /login email <you@domain.com>).`,
-          theme.text.secondary
-        )
-      } else {
-        const credits =
-          whoami.usdCredits !== undefined ? `\nCredits: $${whoami.usdCredits.toFixed(2)}` : ""
-        appendNotice(
-          `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${whoami.origin}\nMode:    ${activeMode}${credits}`,
-          theme.feedback.success
-        )
-      }
+      await executeWhoamiAction()
       return true
     }
 
@@ -2452,6 +2447,254 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
   }
 
+  const executeWhoamiAction = async (): Promise<void> => {
+    const whoami = await fetchOpenAgentsWhoami()
+    if (!whoami.loggedIn) {
+      appendNotice(
+        `Not logged in to ${whoami.origin}. Run /login (or /login email <you@domain.com>).`,
+        theme.text.secondary
+      )
+    } else {
+      const credits =
+        whoami.usdCredits !== undefined ? `\nCredits: $${whoami.usdCredits.toFixed(2)}` : ""
+      appendNotice(
+        `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${whoami.origin}\nMode:    ${activeMode}${credits}`,
+        theme.feedback.success
+      )
+    }
+  }
+
+  const executeTuiModeAction = (
+    action: Extract<SlashActionResult, { readonly kind: "tui-mode" }>
+  ): void => {
+    if (!action.mode) {
+      const fallbackNote = resolvedScreenMode.fallbackReason
+        ? ` (auto-fallback: ${resolvedScreenMode.fallbackReason})`
+        : ""
+      appendNotice(
+        `TUI screen mode: ${resolvedScreenMode.preference} (${resolvedScreenMode.screenMode})${fallbackNote}\nUsage: /tui fullscreen | classic | split-footer`,
+        theme.text.secondary
+      )
+      return
+    }
+    const nextScreenMode = preferenceToOpenTuiScreenMode(action.mode)
+    saveStoredPreferences({ tuiScreenMode: action.mode })
+    resolvedScreenMode = {
+      preference: action.mode,
+      screenMode: nextScreenMode,
+      source: "preference"
+    }
+    let switchedLive = false
+    try {
+      if (nextScreenMode === "split-footer") {
+        renderer.footerHeight = DEFAULT_SPLIT_FOOTER_HEIGHT
+      }
+      renderer.screenMode = nextScreenMode
+      switchedLive = true
+    } catch {
+      switchedLive = false
+    }
+    appendNotice(
+      switchedLive
+        ? `Switched TUI screen mode to ${action.mode} (${nextScreenMode}) and saved preference.`
+        : `Saved TUI screen mode preference '${action.mode}' (${nextScreenMode}) for next launch.`,
+      theme.feedback.success
+    )
+    renderer.requestRender()
+  }
+
+  const executeExportAction = (
+    action: Extract<SlashActionResult, { readonly kind: "export" }>
+  ): void => {
+    if (!session) {
+      appendNotice("No active session to export yet.", theme.feedback.warning)
+      return
+    }
+    try {
+      const viewedSubagent =
+        viewingSubagentId !== undefined && !action.allSubagents && action.format !== "markdown"
+          ? session.getSubagentRegistry().get(viewingSubagentId)
+          : undefined
+      if (viewedSubagent) {
+        const exported = exportSubagentAtif({
+          record: viewedSubagent,
+          cwd: process.cwd(),
+          provider: session.getEndpoint().provider,
+          format:
+            action.format === "jsonl" ? "jsonl" : action.format === "atif" ? "atif" : undefined,
+          outputPath: action.outputPath,
+          redact: action.redact,
+          force: action.force
+        })
+        const copied =
+          copyPathToClipboard(exported.filePath) || writeOsc52Clipboard(exported.filePath)
+        appendNotice(
+          formatExportNotice(exported, {
+            copied,
+            subagentLabel: `${viewedSubagent.subagentType} (${viewedSubagent.id})`
+          }),
+          theme.feedback.success
+        )
+      } else {
+        const stats = session.getExportStats()
+        const exported = exportSession({
+          sessionId: session.getSessionId(),
+          cwd: process.cwd(),
+          model: session.getEndpoint().model,
+          provider: session.getEndpoint().provider,
+          history: session.getExportHistory(),
+          executionMode: session.getMode(),
+          reasoningEffort: session.getReasoningEffort(),
+          totalInputTokens: stats.totalInputTokens,
+          totalOutputTokens: stats.totalOutputTokens,
+          state: turnGuard.isActive() ? "interrupted" : "ended",
+          subagents: session.getSubagentRegistry().listAll(),
+          goal: session.getGoalStore().getGoal(),
+          persistentMode: session.isPersistentMode(),
+          decisionReceipts: session.getDecisionReceipts(),
+          policyManifest: session.getPolicyManifest(),
+          componentSpans: session.getComponentSpans(),
+          format: action.format,
+          outputPath: action.outputPath,
+          redact: action.redact,
+          force: action.force
+        })
+        const copied =
+          copyPathToClipboard(exported.filePath) || writeOsc52Clipboard(exported.filePath)
+        appendNotice(formatExportNotice(exported, { copied }), theme.feedback.success)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      appendNotice(`Export failed: ${message}`, theme.feedback.error)
+    }
+  }
+
+  const executeDiffAction = async (
+    action: Extract<SlashActionResult, { readonly kind: "diff" }>
+  ): Promise<void> => {
+    const diffResult = await readWorkspaceGitDiff(process.cwd(), { staged: action.staged })
+    appendNotice(diffResult.summary, diffResult.ok ? theme.text.secondary : theme.feedback.error)
+    if (diffResult.lines.length > 0) {
+      transcriptWindow.push({
+        id: nextTranscriptItemId("diff"),
+        kind: "diff",
+        estimatedLines: Math.max(2, diffResult.lines.length),
+        createNode: () => createDiffBlockRenderable(renderer, theme, diffResult.lines)
+      })
+      renderer.requestRender()
+    }
+  }
+
+  const executeCheckpointListAction = async (): Promise<void> => {
+    const list = await listGitCheckpoints(process.cwd())
+    if (list.length === 0) {
+      appendNotice(
+        "No git checkpoints saved for this repository. Create one with `/checkpoint [label]`.",
+        theme.text.secondary
+      )
+    } else {
+      const lines = [
+        `Saved git checkpoints (${list.length}):`,
+        ...list
+          .slice(0, 15)
+          .map(
+            (c, idx) =>
+              `  ${String(idx + 1).padStart(2, " ")}. ${c.checkpointId} (${c.commitSha.slice(0, 8)})`
+          ),
+        "",
+        "Restore with: /undo [checkpoint-id]"
+      ]
+      appendNotice(lines.join("\n"), theme.text.secondary)
+    }
+  }
+
+  const executeThemeAction = (
+    action: Extract<SlashActionResult, { readonly kind: "theme" }>
+  ): void => {
+    saveStoredPreferences({ theme: action.name })
+    applyThemeTokensLive(action.name)
+    appendNotice(
+      `Switched theme to '${action.name}' (${activeThemeName}).`,
+      theme.feedback.success
+    )
+  }
+
+  const executeConfigAction = (
+    action: Extract<SlashActionResult, { readonly kind: "config" }>
+  ): void => {
+    if (action.action === "open") {
+      openConfigPicker()
+      return
+    }
+    const key = (action.key ?? "").trim().toLowerCase()
+    const val = (action.value ?? "").trim().toLowerCase()
+    if (key === "editormode" || key === "editor") {
+      if (val === "vim" || val === "normal") {
+        editorMode = val
+        vimState = createVimState({
+          text: input.plainText,
+          cursor: input.cursorOffset,
+          mode: editorMode === "vim" ? "normal" : "insert"
+        })
+        saveStoredPreferences({ editorMode })
+        appendNotice(`Editor mode set to '${editorMode}'.`, theme.feedback.success)
+        updateChrome()
+        return
+      }
+    } else if (key === "theme") {
+      if (val === "dark" || val === "light" || val === "none" || val === "auto") {
+        saveStoredPreferences({ theme: val })
+        applyThemeTokensLive(val)
+        appendNotice(`Switched theme to '${val}' (${activeThemeName}).`, theme.feedback.success)
+        return
+      }
+    } else if (key === "screenmode" || key === "screen") {
+      if (val === "alternate-screen" || val === "inline") {
+        screenModePref = val
+        saveStoredPreferences({ screenMode: val })
+        appendNotice(
+          `Screen mode set to '${val}' (applies on next launch).`,
+          theme.feedback.success
+        )
+        return
+      }
+    }
+    openConfigPicker()
+  }
+
+  const executeVimAction = (
+    action: Extract<SlashActionResult, { readonly kind: "vim" }>
+  ): void => {
+    if (action.action === "status") {
+      appendNotice(
+        `Vim editor mode is ${editorMode === "vim" ? `ON (${formatVimModeBadge(vimState.mode)})` : "OFF (normal)"}. Toggle with /vim [on|off].`,
+        theme.text.secondary
+      )
+      return
+    }
+    editorMode =
+      action.action === "on"
+        ? "vim"
+        : action.action === "off"
+          ? "normal"
+          : editorMode === "vim"
+            ? "normal"
+            : "vim"
+    vimState = createVimState({
+      text: input.plainText,
+      cursor: input.cursorOffset,
+      mode: editorMode === "vim" ? "normal" : "insert"
+    })
+    saveStoredPreferences({ editorMode })
+    appendNotice(
+      editorMode === "vim"
+        ? "Vim editor mode enabled (Esc for NORMAL, i/a/o for INSERT, v for VISUAL)."
+        : "Vim editor mode disabled (standard composer mode).",
+      theme.feedback.success
+    )
+    updateChrome()
+  }
+
   const executeSafeImmediateSlashCommand = async (trimmed: string): Promise<void> => {
     const activeSession =
       session ??
@@ -2472,41 +2715,106 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
         activeHarness
       )
     const action = activeSession.handleInput(trimmed)
+    if (action.kind === "exit") {
+      await finishAndExit()
+      return
+    }
+    if (action.kind === "export") {
+      executeExportAction(action)
+      return
+    }
     if (action.kind === "output") {
+      if (action.openPicker === "model") {
+        openModelPicker()
+        return
+      }
+      if (action.openPicker === "theme") {
+        openThemePicker()
+        return
+      }
+      if (action.openPicker === "config") {
+        openConfigPicker()
+        return
+      }
+      if (action.openPicker === "mcp") {
+        openMcpPicker()
+        return
+      }
+      if (action.openPicker === "find") {
+        openTranscriptSearch(action.searchQuery ?? "")
+        return
+      }
       appendNotice(action.text, theme.text.secondary)
       updateChrome()
       return
     }
     if (action.kind === "diff") {
-      const diffResult = await readWorkspaceGitDiff(process.cwd(), { staged: action.staged })
-      appendNotice(diffResult.summary, diffResult.ok ? theme.text.secondary : theme.feedback.error)
-      if (diffResult.lines.length > 0) {
-        scrollBox.add(createDiffBlockRenderable(renderer, theme, diffResult.lines))
-        renderer.requestRender()
-      }
+      await executeDiffAction(action)
       return
     }
     if (action.kind === "checkpoint-list") {
-      const list = await listGitCheckpoints(process.cwd())
-      if (list.length === 0) {
-        appendNotice(
-          "No git checkpoints saved for this repository. Create one with `/checkpoint [label]`.",
-          theme.text.secondary
-        )
+      await executeCheckpointListAction()
+      return
+    }
+    if (action.kind === "whoami") {
+      await executeWhoamiAction()
+      return
+    }
+    if (action.kind === "tui-mode") {
+      executeTuiModeAction(action)
+      return
+    }
+    if (action.kind === "theme") {
+      executeThemeAction(action)
+      return
+    }
+    if (action.kind === "config") {
+      executeConfigAction(action)
+      return
+    }
+    if (action.kind === "vim") {
+      executeVimAction(action)
+      return
+    }
+    if (action.kind === "mcp" && action.action === "status") {
+      if (action.interactive) {
+        openMcpPicker()
       } else {
-        const lines = [
-          `Saved git checkpoints (${list.length}):`,
-          ...list
-            .slice(0, 15)
-            .map(
-              (c, idx) =>
-                `  ${String(idx + 1).padStart(2, " ")}. ${c.checkpointId} (${c.commitSha.slice(0, 8)})`
-            ),
-          "",
-          "Restore with: /undo [checkpoint-id]"
-        ]
-        appendNotice(lines.join("\n"), theme.text.secondary)
+        appendNotice(mcpManager.formatStatus(), theme.text.secondary)
       }
+      return
+    }
+    if (action.kind === "permission-changed") {
+      appendNotice(action.text, theme.feedback.info)
+      updateChrome()
+      return
+    }
+    if (action.kind === "persistent-changed") {
+      appendNotice(action.text, action.enabled ? theme.feedback.success : theme.text.secondary)
+      updateChrome()
+      return
+    }
+    if (action.kind === "rsi-cloud-action") {
+      if (!session) {
+        appendNotice("No active session for Cloud RSI action yet.", theme.feedback.warning)
+        return
+      }
+      const rsiInput: Record<string, unknown> = { workspaceDir: process.cwd() }
+      if (action.loopRef) rsiInput["loopId"] = action.loopRef
+      if (action.capUsdMicros !== undefined) rsiInput["monthlyCapUsdMicros"] = action.capUsdMicros
+      const res = await invokeOpenAgentsRsiAction({
+        verb: action.verb,
+        input: rsiInput,
+        auth: session.getCloudAuth()
+      })
+      if (!res.ok) {
+        appendNotice(`Cloud RSI (${res.action}) failed: ${res.error}`, theme.feedback.error)
+      } else {
+        const pretty = JSON.stringify(res.result, null, 2)
+        appendNotice(`Cloud RSI (${res.action}):\n${pretty}`, theme.feedback.success)
+      }
+      updateChrome()
+      return
     }
   }
 
@@ -2533,6 +2841,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
     const turnGen = turnGuard.beginDispatch()
     if (turnGen === undefined) {
+      if (isSafeImmediateSlashCommand(trimmed)) {
+        await executeSafeImmediateSlashCommand(trimmed)
+        return
+      }
       promptQueue.enqueue(trimmed, options?.priority ?? "next")
       refreshPromptQueueBar()
       return
@@ -2591,40 +2903,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "tui-mode") {
-      if (!action.mode) {
-        const fallbackNote = resolvedScreenMode.fallbackReason
-          ? ` (auto-fallback: ${resolvedScreenMode.fallbackReason})`
-          : ""
-        appendNotice(
-          `TUI screen mode: ${resolvedScreenMode.preference} (${resolvedScreenMode.screenMode})${fallbackNote}\nUsage: /tui fullscreen | classic | split-footer`,
-          theme.text.secondary
-        )
-        return
-      }
-      const nextScreenMode = preferenceToOpenTuiScreenMode(action.mode)
-      saveStoredPreferences({ tuiScreenMode: action.mode })
-      resolvedScreenMode = {
-        preference: action.mode,
-        screenMode: nextScreenMode,
-        source: "preference"
-      }
-      let switchedLive = false
-      try {
-        if (nextScreenMode === "split-footer") {
-          renderer.footerHeight = DEFAULT_SPLIT_FOOTER_HEIGHT
-        }
-        renderer.screenMode = nextScreenMode
-        switchedLive = true
-      } catch {
-        switchedLive = false
-      }
-      appendNotice(
-        switchedLive
-          ? `Switched TUI screen mode to ${action.mode} (${nextScreenMode}) and saved preference.`
-          : `Saved TUI screen mode preference '${action.mode}' (${nextScreenMode}) for next launch.`,
-        theme.feedback.success
-      )
-      renderer.requestRender()
+      executeTuiModeAction(action)
       return
     }
     if (await handleAuthAndModeAction(action)) {
@@ -2819,62 +3098,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "export") {
-      try {
-        const viewedSubagent =
-          viewingSubagentId !== undefined && !action.allSubagents && action.format !== "markdown"
-            ? session.getSubagentRegistry().get(viewingSubagentId)
-            : undefined
-        if (viewedSubagent) {
-          const exported = exportSubagentAtif({
-            record: viewedSubagent,
-            cwd: process.cwd(),
-            provider: session.getEndpoint().provider,
-            format: action.format === "jsonl" ? "jsonl" : action.format === "atif" ? "atif" : undefined,
-            outputPath: action.outputPath,
-            redact: action.redact,
-            force: action.force
-          })
-          const copied =
-            copyPathToClipboard(exported.filePath) || writeOsc52Clipboard(exported.filePath)
-          appendNotice(
-            formatExportNotice(exported, {
-              copied,
-              subagentLabel: `${viewedSubagent.subagentType} (${viewedSubagent.id})`
-            }),
-            theme.feedback.success
-          )
-        } else {
-          const stats = session.getStats()
-          const exported = exportSession({
-            sessionId: session.getSessionId(),
-            cwd: process.cwd(),
-            model: session.getEndpoint().model,
-            provider: session.getEndpoint().provider,
-            history: session.getHistory(),
-            executionMode: session.getMode(),
-            reasoningEffort: session.getReasoningEffort(),
-            totalInputTokens: stats.totalInputTokens,
-            totalOutputTokens: stats.totalOutputTokens,
-            state: turnGuard.isActive() ? "interrupted" : "ended",
-            subagents: session.getSubagentRegistry().listAll(),
-            goal: session.getGoalStore().getGoal(),
-            persistentMode: session.isPersistentMode(),
-            decisionReceipts: session.getDecisionReceipts(),
-            policyManifest: session.getPolicyManifest(),
-            componentSpans: session.getComponentSpans(),
-            format: action.format,
-            outputPath: action.outputPath,
-            redact: action.redact,
-            force: action.force
-          })
-          const copied =
-            copyPathToClipboard(exported.filePath) || writeOsc52Clipboard(exported.filePath)
-          appendNotice(formatExportNotice(exported, { copied }), theme.feedback.success)
-        }
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error)
-        appendNotice(`Export failed: ${message}`, theme.feedback.error)
-      }
+      executeExportAction(action)
       return
     }
     if (action.kind === "compact") {
@@ -2925,26 +3149,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "checkpoint-list") {
-      const list = await listGitCheckpoints(process.cwd())
-      if (list.length === 0) {
-        appendNotice(
-          "No git checkpoints saved for this repository. Create one with `/checkpoint [label]`.",
-          theme.text.secondary
-        )
-      } else {
-        const lines = [
-          `Saved git checkpoints (${list.length}):`,
-          ...list
-            .slice(0, 15)
-            .map(
-              (c, idx) =>
-                `  ${String(idx + 1).padStart(2, " ")}. ${c.checkpointId} (${c.commitSha.slice(0, 8)})`
-            ),
-          "",
-          "Restore with: /undo [checkpoint-id]"
-        ]
-        appendNotice(lines.join("\n"), theme.text.secondary)
-      }
+      await executeCheckpointListAction()
       return
     }
     if (action.kind === "rewind") {
@@ -3052,98 +3257,19 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
     if (action.kind === "theme") {
-      saveStoredPreferences({ theme: action.name })
-      applyThemeTokensLive(action.name)
-      appendNotice(
-        `Switched theme to '${action.name}' (${activeThemeName}).`,
-        theme.feedback.success
-      )
+      executeThemeAction(action)
       return
     }
     if (action.kind === "config") {
-      if (action.action === "open") {
-        openConfigPicker()
-        return
-      }
-      const key = (action.key ?? "").trim().toLowerCase()
-      const val = (action.value ?? "").trim().toLowerCase()
-      if (key === "editormode" || key === "editor") {
-        if (val === "vim" || val === "normal") {
-          editorMode = val
-          vimState = createVimState({
-            text: input.plainText,
-            cursor: input.cursorOffset,
-            mode: editorMode === "vim" ? "normal" : "insert"
-          })
-          saveStoredPreferences({ editorMode })
-          appendNotice(`Editor mode set to '${editorMode}'.`, theme.feedback.success)
-          updateChrome()
-          return
-        }
-      } else if (key === "theme") {
-        if (val === "dark" || val === "light" || val === "none" || val === "auto") {
-          saveStoredPreferences({ theme: val })
-          applyThemeTokensLive(val)
-          appendNotice(`Switched theme to '${val}' (${activeThemeName}).`, theme.feedback.success)
-          return
-        }
-      } else if (key === "screenmode" || key === "screen") {
-        if (val === "alternate-screen" || val === "inline") {
-          screenModePref = val
-          saveStoredPreferences({ screenMode: val })
-          appendNotice(
-            `Screen mode set to '${val}' (applies on next launch).`,
-            theme.feedback.success
-          )
-          return
-        }
-      }
-      openConfigPicker()
+      executeConfigAction(action)
       return
     }
     if (action.kind === "vim") {
-      if (action.action === "status") {
-        appendNotice(
-          `Vim editor mode is ${editorMode === "vim" ? `ON (${formatVimModeBadge(vimState.mode)})` : "OFF (normal)"}. Toggle with /vim [on|off].`,
-          theme.text.secondary
-        )
-        return
-      }
-      editorMode =
-        action.action === "on"
-          ? "vim"
-          : action.action === "off"
-            ? "normal"
-            : editorMode === "vim"
-              ? "normal"
-              : "vim"
-      vimState = createVimState({
-        text: input.plainText,
-        cursor: input.cursorOffset,
-        mode: editorMode === "vim" ? "normal" : "insert"
-      })
-      saveStoredPreferences({ editorMode })
-      appendNotice(
-        editorMode === "vim"
-          ? "Vim editor mode enabled (Esc for NORMAL, i/a/o for INSERT, v for VISUAL)."
-          : "Vim editor mode disabled (standard composer mode).",
-        theme.feedback.success
-      )
-      updateChrome()
+      executeVimAction(action)
       return
     }
     if (action.kind === "diff") {
-      const diffResult = await readWorkspaceGitDiff(process.cwd(), { staged: action.staged })
-      appendNotice(diffResult.summary, diffResult.ok ? theme.text.secondary : theme.feedback.error)
-      if (diffResult.lines.length > 0) {
-        transcriptWindow.push({
-          id: nextTranscriptItemId("diff"),
-          kind: "diff",
-          estimatedLines: Math.max(2, diffResult.lines.length),
-          createNode: () => createDiffBlockRenderable(renderer, theme, diffResult.lines)
-        })
-        renderer.requestRender()
-      }
+      await executeDiffAction(action)
       return
     }
     if (action.kind === "boot-local-psionic") {

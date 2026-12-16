@@ -13,12 +13,14 @@ import {
   TYPING_GUARD_HINT_TEXT,
   TurnLifecycleGuard,
   createDefaultWorkspaceTools,
+  exportSession,
   formatApprovalPreview,
   isSafeImmediateSlashCommand,
   suggestPatternRuleSpec,
   type ChatEndpoint,
   type PermissionRule,
-  type ToolApprovalDecision
+  type ToolApprovalDecision,
+  type WorkspaceTool
 } from "../src/index.ts"
 
 const mockEndpoint: ChatEndpoint = {
@@ -138,59 +140,334 @@ describe("Issue #14762 — Mid-Turn Prompt Queueing & TurnLifecycleGuard", () =>
     expect(queue.size).toBe(0)
   })
 
-  it("classifies read-only immediate slash commands accurately without allowing mutating commands", () => {
+  it("classifies immediate slash commands accurately (including /export) while queueing prompts and turn-mutating commands", () => {
     const allowed = [
+      "/export",
+      "/export ./session.json",
+      "/export --md",
+      "/export --jsonl --no-redact --all-subagents --force",
       "/status",
       "/usage",
       "/todos",
       "/diff",
       "/diff --staged",
+      "/diff staged",
       "/tasks",
       "/tasks list",
+      "/tasks ls",
       "/tasks tail task-1",
+      "/tasks stop task-1",
+      "/cron",
+      "/cron list",
+      "/cron delete cron-1",
+      "/workflows",
+      "/workflows list",
+      "/workflows inspect wf_123",
+      "/workflows wf_123",
       "/skills",
       "/tools",
       "/agents",
+      "/agents model",
+      "/agents effort",
       "/help",
       "/help diff",
       "/log",
       "/transcript",
       "/checkpoints",
+      "/sessions",
+      "/find auth token",
+      "/whoami",
+      "/theme",
+      "/theme dark",
+      "/tui",
+      "/tui classic",
+      "/vim",
+      "/vim status",
+      "/vim on",
+      "/config",
+      "/settings",
+      "/config editorMode vim",
+      "/exit",
+      "/quit",
+      "/q",
       "/sandbox",
       "/sandbox status",
       "/hooks",
       "/hooks status",
+      "/hooks list",
       "/trust",
       "/trust status",
+      "/mcp",
+      "/mcp status",
+      "/mcp list",
+      "/model",
+      "/models",
+      "/provider",
+      "/provider list",
+      "/harness",
+      "/effort",
+      "/decision",
+      "/decision status",
+      "/decision receipts",
+      "/decision trace",
+      "/decision manifest",
+      "/memory",
+      "/memory list",
+      "/memory verify",
+      "/output-style",
+      "/output-style list",
+      "/permissions",
+      "/permissions plan",
+      "/perm ask",
+      "/mode",
+      "/mode plan",
+      "/persistent",
+      "/persistent off",
+      "/persistent status",
+      "/codemode status",
+      "/coordinator status",
+      "/remote-control",
+      "/remote-control status",
+      "/goal",
+      "/goal status",
+      "/goal pause",
+      "/goal clear",
+      "/rsi help",
+      "/rsi status",
+      "/rsi scorecard",
+      "/rsi pause",
+      "/rsi clear",
+      "/rewind list",
+      "/undo help",
+      "  /EXPORT --md  ",
       "  /STATUS  "
     ]
     for (const cmd of allowed) {
-      expect(isSafeImmediateSlashCommand(cmd), `expected safe: ${cmd}`).toBe(true)
+      expect(isSafeImmediateSlashCommand(cmd), `expected immediate: ${cmd}`).toBe(true)
     }
 
     const blocked = [
       "explain this codebase",
       "/tmp/file.ts",
       "/usr/local/bin/node",
+      "/review",
+      "/my-custom-skill",
       "/clear",
       "/compact",
       "/rewind",
+      "/undo",
+      "/resume",
+      "/fork",
+      "/bench list",
       "/mode local",
+      "/mode cloud",
+      "/mode auto",
       "/model neon",
-      "/exit",
+      "/provider add custom https://example.com/v1",
+      "/mcp connect github",
+      "/reload-plugins",
       "/trust grant",
       "/trust revoke",
       "/hooks reload",
       "/sandbox off",
       "/sandbox on",
-      "/tasks stop task-1",
       "/tools lean",
       "/tools all",
       "/agents model neon",
-      "/goal ship it"
+      "/goal ship it",
+      "/goal resume",
+      "/rsi",
+      "/rsi optimize kernel",
+      "/decision on",
+      "/memory remember always test",
+      "/output-style concise",
+      "/codemode on",
+      "/coordinator on",
+      "/checkpoint before-refactor"
     ]
     for (const cmd of blocked) {
-      expect(isSafeImmediateSlashCommand(cmd), `expected queued/blocked: ${cmd}`).toBe(false)
+      expect(isSafeImmediateSlashCommand(cmd), `expected queued: ${cmd}`).toBe(false)
+    }
+  })
+
+  it("exports live in-flight turn history immediately via /export without queueing while a tool is running", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "psionic-midturn-export-"))
+    let resolveToolStarted!: () => void
+    const toolStarted = new Promise<void>((resolve) => {
+      resolveToolStarted = resolve
+    })
+    let releaseTool!: () => void
+    const toolGate = new Promise<void>((resolve) => {
+      releaseTool = resolve
+    })
+
+    const slowTool: WorkspaceTool = {
+      name: "slow_probe",
+      description: "Blocks until released to simulate a long-running bash tool",
+      origin: "builtin",
+      parameters: {
+        type: "object",
+        properties: { note: { type: "string", description: "Probe note" } },
+        required: ["note"]
+      },
+      readOnly: false,
+      concurrencySafe: false,
+      destructive: false,
+      isEnabled: () => true,
+      isReadOnly: () => false,
+      isConcurrencySafe: () => false,
+      isDestructive: () => false,
+      summarizeArgs: (rawArgs) => rawArgs,
+      executeRaw: (rawArgs) =>
+        Effect.promise(async () => {
+          resolveToolStarted()
+          await toolGate
+          return {
+            content: `finished ${rawArgs}`,
+            preview: `finished ${rawArgs}`,
+            ok: true
+          }
+        })
+    }
+
+    const session = new ChatSession(
+      mockEndpoint,
+      undefined,
+      [],
+      "local",
+      undefined,
+      [slowTool],
+      tmpDir,
+      undefined,
+      {
+        permissionMode: "bypassPermissions"
+      }
+    )
+
+    let requestNum = 0
+    const mockFetch: typeof fetch = (async () => {
+      requestNum += 1
+      if (requestNum === 1) {
+        const sse = [
+          `data: ${JSON.stringify({
+            choices: [
+              {
+                delta: {
+                  content: "Running slow probe now.",
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_slow_1",
+                      type: "function",
+                      function: {
+                        name: "slow_probe",
+                        arguments: JSON.stringify({ note: "mid-turn-check" })
+                      }
+                    }
+                  ]
+                },
+                finish_reason: "tool_calls"
+              }
+            ],
+            usage: { prompt_tokens: 120, completion_tokens: 35 }
+          })}\n\n`,
+          "data: [DONE]\n\n"
+        ].join("")
+        return new Response(sse, {
+          status: 200,
+          headers: { "content-type": "text/event-stream" }
+        })
+      }
+      const sse = [
+        `data: ${JSON.stringify({
+          choices: [
+            {
+              delta: { content: "All done after slow probe." },
+              finish_reason: "stop"
+            }
+          ],
+          usage: { prompt_tokens: 160, completion_tokens: 20 }
+        })}\n\n`,
+        "data: [DONE]\n\n"
+      ].join("")
+      return new Response(sse, {
+        status: 200,
+        headers: { "content-type": "text/event-stream" }
+      })
+    }) as typeof fetch
+
+    const guard = new TurnLifecycleGuard()
+    const queue = new PromptQueue()
+    const turnGen = guard.beginDispatch()!
+    guard.markRunning(turnGen)
+
+    const turnPromise = Effect.runPromise(
+      Stream.runCollect(
+        session.streamTurn("please run slow_probe for export verification", {
+          fetchImpl: mockFetch
+        })
+      )
+    )
+
+    try {
+      await toolStarted
+
+      // Turn 1 is actively running inside slow_probe: committed history is still empty
+      expect(guard.isActive()).toBe(true)
+      expect(session.getHistory().length).toBe(0)
+
+      // `/export <path>` must classify as immediate and NOT enqueue
+      const exportPath = path.join(tmpDir, "mid-turn-export.json")
+      const cmd = `/export ${exportPath}`
+      expect(isSafeImmediateSlashCommand(cmd)).toBe(true)
+
+      const action = session.handleInput(cmd)
+      expect(action.kind).toBe("export")
+      if (action.kind !== "export") throw new Error("Expected export action")
+
+      const stats = session.getExportStats()
+      const exported = exportSession({
+        sessionId: session.getSessionId(),
+        cwd: tmpDir,
+        model: session.getEndpoint().model,
+        provider: session.getEndpoint().provider,
+        history: session.getExportHistory(),
+        executionMode: session.getMode(),
+        reasoningEffort: session.getReasoningEffort(),
+        totalInputTokens: stats.totalInputTokens,
+        totalOutputTokens: stats.totalOutputTokens,
+        state: guard.isActive() ? "interrupted" : "ended",
+        format: action.format,
+        outputPath: action.outputPath,
+        redact: action.redact,
+        force: action.force
+      })
+
+      expect(queue.size).toBe(0)
+      expect(fs.existsSync(exported.filePath)).toBe(true)
+      const parsed = JSON.parse(fs.readFileSync(exported.filePath, "utf8")) as {
+        readonly steps: ReadonlyArray<{ readonly source: string; readonly message: string }>
+        readonly final_metrics?: { readonly total_prompt_tokens?: number }
+        readonly extra?: { readonly state?: string }
+      }
+      expect(parsed.steps.length).toBeGreaterThanOrEqual(2)
+      expect(parsed.steps[0]?.source).toBe("user")
+      expect(parsed.steps[0]?.message).toContain("please run slow_probe for export verification")
+      expect(parsed.final_metrics?.total_prompt_tokens).toBeGreaterThanOrEqual(120)
+
+      // `/find` mid-turn also sees the in-flight user message
+      expect(session.searchTranscript("export verification")).toContain("export verification")
+
+      // Release tool and finish turn cleanly with no duplicated history
+      releaseTool()
+      await turnPromise
+      guard.finish(turnGen)
+
+      expect(session.getHistory().length).toBeGreaterThanOrEqual(4)
+      expect(session.getExportHistory()).toEqual(session.getHistory())
+    } finally {
+      releaseTool()
+      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 })

@@ -862,6 +862,10 @@ export class ChatSession {
   private sessionStartHookFired = false
   private readonly pendingHookTasks = new Set<Promise<void>>()
   private history: Array<ChatMessage> = []
+  private activeTurnMessages: ReadonlyArray<ChatMessage> | undefined = undefined
+  private activeTurnUsageReader:
+    | (() => { readonly inputTokens: number; readonly outputTokens: number })
+    | undefined = undefined
   private turns = 0
   private totalInputTokens = 0
   private totalOutputTokens = 0
@@ -3449,11 +3453,36 @@ export class ChatSession {
     return this.history
   }
 
+  /**
+   * Snapshot of session messages suitable for `/export` and `/find`, including
+   * in-flight messages accumulated by an active `streamTurn` before it commits.
+   */
+  getExportHistory(): ReadonlyArray<ChatMessage> {
+    if (this.activeTurnMessages && this.activeTurnMessages.length > 0) {
+      return this.activeTurnMessages.filter((m) => m.role !== "system")
+    }
+    return [...this.history]
+  }
+
   getStats(): ChatSessionStats {
     return {
       turns: this.turns,
       totalInputTokens: this.totalInputTokens,
       totalOutputTokens: this.totalOutputTokens
+    }
+  }
+
+  /**
+   * Session token stats including in-flight LLM usage from an active turn, so
+   * mid-turn `/export` captures up-to-date token totals.
+   */
+  getExportStats(): ChatSessionStats {
+    const active = this.activeTurnUsageReader?.()
+    if (!active) return this.getStats()
+    return {
+      turns: this.turns,
+      totalInputTokens: this.totalInputTokens + active.inputTokens,
+      totalOutputTokens: this.totalOutputTokens + active.outputTokens
     }
   }
 
@@ -3463,6 +3492,8 @@ export class ChatSession {
 
   clear(): void {
     this.history = []
+    this.activeTurnMessages = undefined
+    this.activeTurnUsageReader = undefined
     this.invokedSkills.clear()
     this.activatedPathSkills.clear()
     this.workspaceContext.clearSession(this.workspaceSessionId)
@@ -3646,9 +3677,10 @@ export class ChatSession {
     if (needle.length === 0) {
       return "Usage: /find <text>"
     }
+    const searchableHistory = this.getExportHistory()
     const hits: Array<string> = []
     let turnNum = 0
-    for (const msg of this.history) {
+    for (const msg of searchableHistory) {
       if (msg.role === "user") turnNum += 1
       const label = `#${Math.max(1, turnNum)} [${msg.role}]`
       for (const rawLine of msg.content.split("\n")) {
@@ -3659,7 +3691,7 @@ export class ChatSession {
       }
     }
     if (hits.length === 0) {
-      return `No matches for "${query.trim()}" in ${this.history.length} session message(s).`
+      return `No matches for "${query.trim()}" in ${searchableHistory.length} session message(s).`
     }
     const tail = hits.slice(-20)
     const header =
@@ -4065,6 +4097,11 @@ export class ChatSession {
     let totalCachedInput = 0
     let sawCachedInput = false
     let totalOutput = 0
+    this.activeTurnMessages = turnMessages
+    this.activeTurnUsageReader = () => ({
+      inputTokens: totalInput,
+      outputTokens: totalOutput
+    })
     let sawUsage = false
     let latestMetrics: ChatTurnMetrics | undefined
     let aggregatedHarness: ChatHarnessMetrics | undefined
@@ -6187,6 +6224,10 @@ export class ChatSession {
                 }
                 newHistoryEntries.push(assistantEntry)
                 sessionSelf.history.push(...newHistoryEntries)
+                if (sessionSelf.activeTurnMessages === turnMessages) {
+                  sessionSelf.activeTurnMessages = undefined
+                  sessionSelf.activeTurnUsageReader = undefined
+                }
                 sessionSelf.turns += 1
                 if (sessionSelf.depth === 0) {
                   sessionSelf.turnSnapshots.finishTurn(turnNumber)
@@ -6251,6 +6292,10 @@ export class ChatSession {
             }
             newHistoryEntries.push(assistantEntry)
             this.history.push(...newHistoryEntries)
+            if (this.activeTurnMessages === turnMessages) {
+              this.activeTurnMessages = undefined
+              this.activeTurnUsageReader = undefined
+            }
             this.turns += 1
             if (this.depth === 0) {
               this.turnSnapshots.finishTurn(turnNumber)
@@ -7587,6 +7632,10 @@ export class ChatSession {
       ),
       Stream.ensuring(
         Effect.sync(() => {
+          if (this.activeTurnMessages === turnMessages) {
+            this.activeTurnMessages = undefined
+            this.activeTurnUsageReader = undefined
+          }
           memoryPrefetch?.dispose()
         })
       )

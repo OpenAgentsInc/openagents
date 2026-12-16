@@ -289,17 +289,70 @@ const ALWAYS_SAFE_NO_ARG_COMMANDS = new Set([
   "todos",
   "skills",
   "tools",
-  "agents",
   "log",
   "transcript",
-  "checkpoints"
+  "checkpoints",
+  "sessions",
+  "whoami",
+  "model",
+  "models",
+  "harness",
+  "effort"
 ])
 
-const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set(["sandbox", "hooks", "trust"])
+const ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS = new Set([
+  "help",
+  "export",
+  "find",
+  "theme",
+  "tui",
+  "vim",
+  "config",
+  "settings",
+  "tasks",
+  "cron",
+  "workflows",
+  "permissions",
+  "perm",
+  "permission",
+  "persistent",
+  "exit",
+  "quit",
+  "q"
+])
+
+const STATUS_OR_LIST_ONLY_COMMANDS = new Set(["hooks", "mcp", "output-style"])
+
+const STATUS_SUBCOMMAND_ONLY_COMMANDS = new Set(["sandbox", "trust", "remote-control"])
+
+const EXPLICIT_STATUS_ONLY_COMMANDS = new Set(["codemode", "coordinator"])
+
+const DECISION_READONLY_SUBCOMMANDS = new Set(["status", "receipts", "trace", "manifest"])
+
+const MEMORY_READONLY_SUBCOMMANDS = new Set(["list", "verify"])
+
+const GOAL_IMMEDIATE_SUBCOMMANDS = new Set(["status", "pause", "clear"])
+
+const RSI_IMMEDIATE_SUBCOMMANDS = new Set(["help", "status", "scorecard", "pause", "clear"])
+
+const REWIND_READONLY_SUBCOMMANDS = new Set(["list", "help", "-h", "--help"])
+
+const MODE_PERMISSION_SUBCOMMANDS = new Set([
+  "plan",
+  "ask",
+  "manual",
+  "acceptedits",
+  "dontask",
+  "bypasspermissions"
+])
 
 /**
- * Returns `true` when `raw` is a read-only slash command that is safe to execute
- * immediately during an active streaming turn without mutating turn state or history.
+ * Returns `true` when `raw` is a local slash command that should execute immediately
+ * during an active streaming turn instead of sitting in the prompt queue.
+ *
+ * Prompts, custom commands/skills, and commands that start an LLM turn or mutate
+ * active turn history/endpoints (`/clear`, `/compact`, `/rewind`, `/mode local`,
+ * `/model <id>`, `/goal <objective>`, etc.) return `false` so they queue safely.
  */
 export function isSafeImmediateSlashCommand(raw: string): boolean {
   const trimmed = raw.trim()
@@ -316,7 +369,7 @@ export function isSafeImmediateSlashCommand(raw: string): boolean {
   const name = (tokens[0] ?? "").toLowerCase()
   const restTokens = tokens.slice(1).map((tok) => tok.toLowerCase())
 
-  if (name === "help") {
+  if (ALWAYS_IMMEDIATE_ANY_ARG_COMMANDS.has(name)) {
     return true
   }
 
@@ -325,18 +378,79 @@ export function isSafeImmediateSlashCommand(raw: string): boolean {
   }
 
   if (name === "diff") {
-    return restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "--staged")
+    return (
+      restTokens.length === 0 ||
+      (restTokens.length === 1 && (restTokens[0] === "--staged" || restTokens[0] === "staged"))
+    )
   }
 
-  if (name === "tasks") {
+  if (name === "agents") {
     if (restTokens.length === 0) return true
-    if (restTokens[0] === "list" && restTokens.length === 1) return true
-    if (restTokens[0] === "tail" && restTokens.length >= 2) return true
+    if (
+      restTokens.length === 1 &&
+      (restTokens[0] === "model" ||
+        restTokens[0] === "models" ||
+        restTokens[0] === "effort" ||
+        restTokens[0] === "reasoning")
+    ) {
+      return true
+    }
     return false
+  }
+
+  if (name === "provider" || name === "providers") {
+    return restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "list")
+  }
+
+  if (STATUS_OR_LIST_ONLY_COMMANDS.has(name)) {
+    return (
+      restTokens.length === 0 ||
+      (restTokens.length === 1 && (restTokens[0] === "status" || restTokens[0] === "list"))
+    )
   }
 
   if (STATUS_SUBCOMMAND_ONLY_COMMANDS.has(name)) {
     return restTokens.length === 0 || (restTokens.length === 1 && restTokens[0] === "status")
+  }
+
+  if (EXPLICIT_STATUS_ONLY_COMMANDS.has(name)) {
+    return restTokens.length === 1 && restTokens[0] === "status"
+  }
+
+  if (name === "decision") {
+    return (
+      restTokens.length === 0 ||
+      (restTokens.length === 1 && DECISION_READONLY_SUBCOMMANDS.has(restTokens[0]!))
+    )
+  }
+
+  if (name === "memory") {
+    return (
+      restTokens.length === 0 ||
+      (restTokens.length === 1 && MEMORY_READONLY_SUBCOMMANDS.has(restTokens[0]!))
+    )
+  }
+
+  if (name === "goal") {
+    return (
+      restTokens.length === 0 ||
+      (restTokens.length === 1 && GOAL_IMMEDIATE_SUBCOMMANDS.has(restTokens[0]!))
+    )
+  }
+
+  if (name === "rsi") {
+    return restTokens.length >= 1 && RSI_IMMEDIATE_SUBCOMMANDS.has(restTokens[0]!)
+  }
+
+  if (name === "rewind" || name === "undo") {
+    return restTokens.length === 1 && REWIND_READONLY_SUBCOMMANDS.has(restTokens[0]!)
+  }
+
+  if (name === "mode") {
+    return (
+      restTokens.length === 0 ||
+      (restTokens.length === 1 && MODE_PERMISSION_SUBCOMMANDS.has(restTokens[0]!))
+    )
   }
 
   return false
