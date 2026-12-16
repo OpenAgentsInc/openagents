@@ -1,13 +1,25 @@
 /**
  * Layer 8 — First-run onboarding wizard & `psionic-code setup` / `psionic-code models` CLI.
  *
- * Prompts new users to download and verify PQ4A locally first ($0.00, PirateFace + NostrFace
- * BEP 52 swarm + Hugging Face Range resume) before starting chat, with a single-key escape
- * hatch (`s` / Cloud) to skip local download and log in to OpenAgents Cloud instead.
+ * Interactive OpenTUI arrow-key onboarding wizard (Theme live preview -> Terminal
+ * compatibility check -> Local Psionic model selection) with a concise non-TTY /
+ * readline fallback path. Downloads and verifies PQ4A & companion packs locally
+ * ($0.00, PirateFace + NostrFace BEP 52 swarm + Hugging Face Range resume + GitHub
+ * Releases sidecars). Zero Cloud login / BYOK steps in local-psionic v0.2 builds.
  */
 import os from "node:os"
 import path from "node:path"
 import readline from "node:readline/promises"
+import {
+  BoxRenderable,
+  TextRenderable,
+  bold,
+  createCliRenderer,
+  fg,
+  t,
+  type CliRenderer,
+  type KeyEvent
+} from "@opentui/core"
 import {
   ensurePsionicReleaseBinaries,
   resolveBundledPsionicBinDirs,
@@ -36,9 +48,18 @@ import {
 import {
   readStoredPreferences,
   saveStoredPreferences,
-  type PreferenceExecutionMode
+  type PreferenceExecutionMode,
+  type PreferenceThemeName
 } from "../chat/preferences.ts"
 import type { ExecutionMode } from "../chat/provider.ts"
+import { PSIONIC_GLYPHS } from "../tui/layout.ts"
+import {
+  formatModalActionHints,
+  type ModalActionHint,
+  type ModalKeyInput,
+  type ModalKeyResult,
+  type ModalOverlayDescriptor
+} from "../tui/modalPrimitives.ts"
 import {
   PSIONIC_BLUE_SPECTRUM,
   PsionicTerminalLoader,
@@ -49,6 +70,24 @@ import {
   supportsAnsiColor,
   truncateAnsi
 } from "../tui/psionicLoader.ts"
+import {
+  maybeGetTmuxMouseHint,
+  probeTerminalCapabilities,
+  resolveKeyboardProtocolConfig,
+  resolveTuiScreenMode,
+  shouldEnableMouseCapture,
+  type KeyboardProtocolConfig,
+  type ProbeTerminalCapabilitiesOptions,
+  type ResolvedTuiScreenMode,
+  type TerminalCapabilityProbeResult
+} from "../tui/terminalProtocol.ts"
+import {
+  detectTerminalColorDepth,
+  resolveThemePreset,
+  type ResolvedThemePreset,
+  type TerminalColorDepth,
+  type ThemePreferenceName
+} from "../tui/theme.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 
 export interface FirstRunCheckOptions {
@@ -120,6 +159,129 @@ export interface OnboardingOutcome {
   readonly action: "local-ready" | "cloud-ready" | "cancelled"
   readonly mode?: PreferenceExecutionMode | undefined
   readonly model?: string | undefined
+  readonly theme?: PreferenceThemeName | undefined
+}
+
+export type OnboardingWizardStep = "theme" | "terminal" | "model"
+
+export interface OnboardingThemePresetOption {
+  readonly id: ThemePreferenceName
+  readonly label: string
+  readonly description: string
+}
+
+export const ONBOARDING_THEME_OPTIONS: ReadonlyArray<OnboardingThemePresetOption> = [
+  { id: "dark", label: "Dark (Darklit v2)", description: "Pure #000000 ground with Psionic Blue accents" },
+  { id: "light", label: "Light", description: "Paper #fafafa ground for bright environments" },
+  {
+    id: "dark-daltonized",
+    label: "Dark Daltonized",
+    description: "Colorblind-safe Okabe-Ito dark palette"
+  },
+  {
+    id: "light-daltonized",
+    label: "Light Daltonized",
+    description: "Colorblind-safe Okabe-Ito light palette"
+  },
+  { id: "dark-ansi", label: "Dark ANSI-16", description: "Standard 16-color dark palette" },
+  { id: "light-ansi", label: "Light ANSI-16", description: "Standard 16-color light palette" },
+  { id: "auto", label: "Auto (Follow Terminal)", description: "Detects terminal dark/light mode automatically" },
+  { id: "none", label: "Monochrome", description: "Minimal neutral grays with zero color accents" }
+]
+
+export interface TerminalCompatibilityCheckItem {
+  readonly id: string
+  readonly label: string
+  readonly status: "pass" | "warn" | "info"
+  readonly value: string
+  readonly hint?: string | undefined
+}
+
+export interface TerminalCompatibilityReport {
+  readonly terminalLabel: string
+  readonly columns: number
+  readonly colorDepth: TerminalColorDepth
+  readonly inTmux: boolean
+  readonly screenMode: ResolvedTuiScreenMode
+  readonly keyboardProtocol: KeyboardProtocolConfig
+  readonly probe: TerminalCapabilityProbeResult
+  readonly tmuxMouseHint?: string | undefined
+  readonly checks: ReadonlyArray<TerminalCompatibilityCheckItem>
+  readonly hasWarnings: boolean
+}
+
+export interface CollectTerminalCompatibilityOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly columns?: number | undefined
+  readonly probeTimeoutMs?: number | undefined
+  readonly probeTerminalCapabilitiesFn?:
+    | ((opts?: ProbeTerminalCapabilitiesOptions) => Promise<TerminalCapabilityProbeResult>)
+    | undefined
+  readonly probeTmuxControlMode?: boolean | (() => boolean) | undefined
+  readonly probeTmuxMouseFn?: (() => boolean | undefined) | undefined
+}
+
+export type OnboardingWizardModelChoice =
+  | {
+      readonly kind: "local"
+      readonly id: string
+      readonly label: string
+      readonly detail: string
+      readonly sourcesLabel: string
+      readonly planned: PlannedLocalModelPack
+      readonly includeDecision: boolean
+      readonly decisionPack?: PlannedLocalModelPack | undefined
+    }
+  | {
+      readonly kind: "cloud"
+      readonly id: "cloud"
+      readonly label: string
+      readonly detail: string
+      readonly sourcesLabel: string
+    }
+
+export interface OnboardingWizardState {
+  readonly step: OnboardingWizardStep
+  readonly steps: ReadonlyArray<OnboardingWizardStep>
+  readonly hardware: PsionicHardwareSelectionReport
+  readonly hardwareLine: string
+  readonly recommendation: FirstRunLocalRecommendation
+  readonly terminalReport: TerminalCompatibilityReport
+  readonly themeOptions: ReadonlyArray<OnboardingThemePresetOption>
+  readonly selectedThemeIndex: number
+  readonly selectedTheme: ThemePreferenceName
+  readonly activeTheme: ResolvedThemePreset
+  readonly modelChoices: ReadonlyArray<OnboardingWizardModelChoice>
+  readonly selectedModelIndex: number
+  readonly cloudEnabled: boolean
+  readonly downloadSourcesSummary: string
+}
+
+export type OnboardingWizardResult =
+  | {
+      readonly action: "install-local"
+      readonly theme: ThemePreferenceName
+      readonly planned: PlannedLocalModelPack
+      readonly includeDecision: boolean
+      readonly decisionPack?: PlannedLocalModelPack | undefined
+    }
+  | {
+      readonly action: "cloud"
+      readonly theme: ThemePreferenceName
+    }
+  | {
+      readonly action: "cancelled"
+    }
+
+export interface CreateOnboardingWizardOptions {
+  readonly hardware: PsionicHardwareSelectionReport
+  readonly recommendation: FirstRunLocalRecommendation
+  readonly terminalReport: TerminalCompatibilityReport
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly initialTheme?: ThemePreferenceName | undefined
+  readonly cloudEnabled?: boolean | undefined
+  readonly onThemePreview?: ((resolved: ResolvedThemePreset, preference: ThemePreferenceName) => void) | undefined
+  readonly onResolve?: ((result: OnboardingWizardResult) => void) | undefined
 }
 
 export interface RunFirstRunOnboardingOptions {
@@ -127,7 +289,14 @@ export interface RunFirstRunOnboardingOptions {
   readonly requestedMode?: ExecutionMode | undefined
   readonly homeDir?: string | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
+  readonly useTuiWizard?: boolean | undefined
   readonly probeHardwareFn?: (() => Promise<PsionicHardwareSelectionReport>) | undefined
+  readonly probeTerminalCapabilitiesFn?:
+    | ((opts?: ProbeTerminalCapabilitiesOptions) => Promise<TerminalCapabilityProbeResult>)
+    | undefined
+  readonly runTuiWizardFn?:
+    | ((opts: CreateOnboardingWizardOptions) => Promise<OnboardingWizardResult>)
+    | undefined
   readonly askFn?: ((prompt: string) => Promise<string>) | undefined
   readonly writeOut?: ((chunk: string) => void) | undefined
   readonly writeErr?: ((chunk: string) => void) | undefined
@@ -488,9 +657,786 @@ async function installPlannedPack(
   }
 }
 
+const LOCAL_DOWNLOAD_SOURCES_SUMMARY =
+  "Hugging Face · PirateFace · NostrFace · Swarm (openagents-swarm) · GitHub Releases"
+
+const ONBOARDING_WIZARD_STEPS: ReadonlyArray<OnboardingWizardStep> = [
+  "theme",
+  "terminal",
+  "model"
+]
+
+export const ONBOARDING_WIZARD_HINTS: ReadonlyArray<ModalActionHint> = [
+  { key: "↑↓", label: "select" },
+  { key: "←/→", label: "step" },
+  { key: "Enter", label: "continue", emphasized: true },
+  { key: "Esc", label: "cancel" }
+]
+
+/**
+ * Probe terminal capabilities (`XTVERSION` + `DA1`, Kitty keyboard, truecolor/256/16,
+ * tmux control-mode & mouse option, OSC 8 hyperlinks, OSC 9;4 tab progress) for the
+ * onboarding Terminal Compatibility Check step.
+ */
+export async function collectTerminalCompatibilityReport(
+  options: CollectTerminalCompatibilityOptions = {}
+): Promise<TerminalCompatibilityReport> {
+  const env = options.env ?? process.env
+  const columns = options.columns ?? resolveTerminalColumns(env as NodeJS.ProcessEnv)
+  const probeFn = options.probeTerminalCapabilitiesFn ?? probeTerminalCapabilities
+  const probe = await probeFn({
+    env,
+    timeoutMs: options.probeTimeoutMs ?? 120
+  })
+
+  const colorDepth = detectTerminalColorDepth(env)
+  const inTmux = Boolean((env["TMUX"] ?? "").trim().length > 0)
+  const screenMode = resolveTuiScreenMode({
+    env,
+    columns,
+    probeTmuxControlMode: options.probeTmuxControlMode
+  })
+  const keyboardProtocol = resolveKeyboardProtocolConfig(env, probe.rawXtVersion)
+  const tmuxMouseHint = maybeGetTmuxMouseHint({
+    env,
+    probeMouse: options.probeTmuxMouseFn
+  })
+
+  const termProgram = (env["TERM_PROGRAM"] ?? "").trim()
+  const termName = (env["TERM"] ?? "").trim()
+  const terminalLabel =
+    probe.rawXtVersion ??
+    (termProgram.length > 0 ? termProgram : termName.length > 0 ? termName : "unknown")
+
+  const checks: Array<TerminalCompatibilityCheckItem> = []
+
+  // 1. Color depth
+  checks.push({
+    id: "color-depth",
+    label: "Color depth",
+    status: colorDepth === "truecolor" ? "pass" : colorDepth === "ansi256" ? "info" : "warn",
+    value:
+      colorDepth === "truecolor"
+        ? "24-bit truecolor"
+        : colorDepth === "ansi256"
+          ? inTmux
+            ? "256-color (tmux clamped)"
+            : "256-color"
+          : colorDepth === "ansi16"
+            ? "ANSI-16"
+            : "Monochrome (NO_COLOR / dumb)",
+    ...(colorDepth === "ansi256" && inTmux
+      ? { hint: "Set PSIONIC_TMUX_TRUECOLOR=1 for 24-bit colors inside tmux" }
+      : colorDepth === "ansi16"
+        ? { hint: "Select Dark ANSI-16 or Light ANSI-16 theme for best readability" }
+        : {})
+  })
+
+  // 2. Keyboard protocol (Kitty CSI-u vs modifyOtherKeys)
+  checks.push({
+    id: "keyboard-protocol",
+    label: "Keyboard protocol",
+    status: keyboardProtocol.useKittyKeyboard
+      ? "pass"
+      : keyboardProtocol.useModifyOtherKeys
+        ? "info"
+        : "warn",
+    value: keyboardProtocol.useKittyKeyboard
+      ? "Kitty CSI-u (Shift+Enter, full chords)"
+      : keyboardProtocol.useModifyOtherKeys
+        ? "modifyOtherKeys (>4;2m fallback)"
+        : "Basic terminal input",
+    ...(!keyboardProtocol.useKittyKeyboard && !keyboardProtocol.useModifyOtherKeys
+      ? { hint: "TERM=dumb disables enhanced keybindings" }
+      : {})
+  })
+
+  // 3. Screen mode & tmux compatibility
+  checks.push({
+    id: "screen-mode",
+    label: "TUI screen mode",
+    status: screenMode.source === "auto-fallback" ? "warn" : "pass",
+    value:
+      screenMode.screenMode === "alternate-screen"
+        ? `Fullscreen (${columns} cols)`
+        : `Split-footer classic (${columns} cols)`,
+    ...(screenMode.fallbackReason ? { hint: screenMode.fallbackReason } : {})
+  })
+
+  // 4. Multiplexer / tmux check
+  if (inTmux) {
+    checks.push({
+      id: "tmux",
+      label: "tmux multiplexer",
+      status: tmuxMouseHint ? "warn" : "pass",
+      value: tmuxMouseHint ? "Detected (mouse off)" : "Detected (passthrough ready)",
+      ...(tmuxMouseHint ? { hint: tmuxMouseHint } : {})
+    })
+  } else {
+    checks.push({
+      id: "tmux",
+      label: "Multiplexer",
+      status: "info",
+      value: "Direct terminal session"
+    })
+  }
+
+  // 5. Hyperlinks & Tab progress
+  checks.push({
+    id: "osc-features",
+    label: "Hyperlinks & progress",
+    status: probe.supportsOsc8 ? "pass" : "info",
+    value: `OSC 8 links: ${probe.supportsOsc8 ? "yes" : "off"} · OSC 9;4 tab progress: ${probe.supportsOsc94 ? "yes" : "off"}`
+  })
+
+  return {
+    terminalLabel,
+    columns,
+    colorDepth,
+    inTmux,
+    screenMode,
+    keyboardProtocol,
+    probe,
+    ...(tmuxMouseHint ? { tmuxMouseHint } : {}),
+    checks,
+    hasWarnings: checks.some((c) => c.status === "warn")
+  }
+}
+
+export function buildOnboardingModelChoices(
+  rec: FirstRunLocalRecommendation,
+  cloudEnabled: boolean = cloudCapabilities.cloudEnabled
+): ReadonlyArray<OnboardingWizardModelChoice> {
+  const choices: Array<OnboardingWizardModelChoice> = []
+  const downloadTag = "HF · PirateFace · NostrFace · Swarm"
+
+  if (rec.tier === "pq4a-ready") {
+    const totalBytes = rec.primary.totalBytes + (rec.decisionPack?.totalBytes ?? 0)
+    const primaryLabel = rec.decisionPack ? "PQ4A + Decision 8B" : rec.primary.pack.shortName
+    choices.push({
+      kind: "local",
+      id: rec.decisionPack ? "pq4a+decision" : rec.primary.pack.id,
+      label: primaryLabel,
+      detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(totalBytes)} · local · $0`,
+      sourcesLabel: downloadTag,
+      planned: rec.primary,
+      includeDecision: rec.decisionPack !== undefined,
+      ...(rec.decisionPack ? { decisionPack: rec.decisionPack } : {})
+    })
+
+    if (rec.decisionPack) {
+      choices.push({
+        kind: "local",
+        id: `${rec.primary.pack.id}-only`,
+        label: `${rec.primary.pack.shortName} only`,
+        detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(rec.primary.totalBytes)} · local · $0`,
+        sourcesLabel: downloadTag,
+        planned: rec.primary,
+        includeDecision: false
+      })
+    }
+
+    for (const alt of rec.alternatives) {
+      choices.push({
+        kind: "local",
+        id: `${alt.pack.id}:${alt.baseVariant.id}`,
+        label: `${alt.pack.shortName} (${alt.baseVariant.quantization})`,
+        detail: `${formatGiB(alt.totalBytes)} · local · $0`,
+        sourcesLabel: downloadTag,
+        planned: alt,
+        includeDecision: false
+      })
+    }
+  } else if (rec.tier === "compact-only") {
+    choices.push({
+      kind: "local",
+      id: rec.primary.pack.id,
+      label: rec.primary.pack.shortName,
+      detail: `${rec.primary.baseVariant.quantization} · ${formatGiB(rec.primary.totalBytes)} · local · $0`,
+      sourcesLabel: downloadTag,
+      planned: rec.primary,
+      includeDecision: false
+    })
+  }
+
+  // Strictly omit Cloud option in local-psionic v0.2 builds (!cloudEnabled).
+  if (cloudEnabled) {
+    choices.push({
+      kind: "cloud",
+      id: "cloud",
+      label: "OpenAgents Cloud",
+      detail: "Hosted models (v0.3+ cloud profile)",
+      sourcesLabel: "OpenAgents Cloud"
+    })
+  }
+
+  return choices
+}
+
+export function createOnboardingWizardState(
+  options: CreateOnboardingWizardOptions
+): OnboardingWizardState {
+  const env = options.env ?? process.env
+  const cloudEnabled = options.cloudEnabled ?? cloudCapabilities.cloudEnabled
+  const initialTheme: ThemePreferenceName = options.initialTheme ?? "dark"
+  const foundIdx = ONBOARDING_THEME_OPTIONS.findIndex((o) => o.id === initialTheme)
+  const selectedThemeIndex = foundIdx >= 0 ? foundIdx : 0
+  const selectedTheme = ONBOARDING_THEME_OPTIONS[selectedThemeIndex]!.id
+  const activeTheme = resolveThemePreset(selectedTheme, env)
+  const modelChoices = buildOnboardingModelChoices(options.recommendation, cloudEnabled)
+
+  return {
+    step: "theme",
+    steps: ONBOARDING_WIZARD_STEPS,
+    hardware: options.hardware,
+    hardwareLine: formatHardwareLine(options.hardware),
+    recommendation: options.recommendation,
+    terminalReport: options.terminalReport,
+    themeOptions: ONBOARDING_THEME_OPTIONS,
+    selectedThemeIndex,
+    selectedTheme,
+    activeTheme,
+    modelChoices,
+    selectedModelIndex: 0,
+    cloudEnabled,
+    downloadSourcesSummary: LOCAL_DOWNLOAD_SOURCES_SUMMARY
+  }
+}
+
+/**
+ * Deterministic OpenTUI arrow-key onboarding wizard controller:
+ *   Step 1: Theme live preview (`↑↓` cycles Dark/Light/Daltonized/ANSI presets live)
+ *   Step 2: Terminal compatibility check (`probeTerminalCapabilities`, Kitty, truecolor, tmux)
+ *   Step 3: Local Psionic model selection (HF / PirateFace / NostrFace / Swarm; zero Cloud step in v0.2)
+ */
+export class OnboardingWizardController {
+  private state: OnboardingWizardState
+  private readonly env: Readonly<Record<string, string | undefined>>
+  private readonly onThemePreview?:
+    | ((resolved: ResolvedThemePreset, preference: ThemePreferenceName) => void)
+    | undefined
+  private readonly onResolve?: ((result: OnboardingWizardResult) => void) | undefined
+
+  constructor(options: CreateOnboardingWizardOptions) {
+    this.env = options.env ?? process.env
+    this.onThemePreview = options.onThemePreview
+    this.onResolve = options.onResolve
+    this.state = createOnboardingWizardState(options)
+  }
+
+  getState(): OnboardingWizardState {
+    return this.state
+  }
+
+  getActiveTheme(): ResolvedThemePreset {
+    return this.state.activeTheme
+  }
+
+  private selectThemeAt(index: number): void {
+    const count = this.state.themeOptions.length
+    if (count === 0) return
+    const nextIdx = ((index % count) + count) % count
+    const preset = this.state.themeOptions[nextIdx]!.id
+    const resolved = resolveThemePreset(preset, this.env)
+    this.state = {
+      ...this.state,
+      selectedThemeIndex: nextIdx,
+      selectedTheme: preset,
+      activeTheme: resolved
+    }
+    this.onThemePreview?.(resolved, preset)
+  }
+
+  private setStep(step: OnboardingWizardStep): void {
+    this.state = { ...this.state, step }
+  }
+
+  private finalizeCurrentModelChoice(): OnboardingWizardResult {
+    const choice = this.state.modelChoices[this.state.selectedModelIndex]
+    if (!choice) {
+      return { action: "cancelled" }
+    }
+    if (choice.kind === "cloud") {
+      if (!this.state.cloudEnabled) {
+        return { action: "cancelled" }
+      }
+      return { action: "cloud", theme: this.state.selectedTheme }
+    }
+    return {
+      action: "install-local",
+      theme: this.state.selectedTheme,
+      planned: choice.planned,
+      includeDecision: choice.includeDecision,
+      ...(choice.decisionPack ? { decisionPack: choice.decisionPack } : {})
+    }
+  }
+
+  handleKey(key: ModalKeyInput): ModalKeyResult<OnboardingWizardResult> {
+    if (key.ctrl && key.name === "c") {
+      const result: OnboardingWizardResult = { action: "cancelled" }
+      this.onResolve?.(result)
+      return { handled: true, close: true, result }
+    }
+
+    const name = key.name ?? ""
+    const seq = key.sequence ?? ""
+
+    if (name === "escape" || (!key.ctrl && !key.meta && seq.toLowerCase() === "q")) {
+      const result: OnboardingWizardResult = { action: "cancelled" }
+      this.onResolve?.(result)
+      return { handled: true, close: true, result }
+    }
+
+    const stepIdx = this.state.steps.indexOf(this.state.step)
+
+    if (name === "left" || name === "backspace" || (name === "tab" && key.shift)) {
+      if (stepIdx > 0) {
+        this.setStep(this.state.steps[stepIdx - 1]!)
+        return { handled: true, redraw: true }
+      }
+      return { handled: true, redraw: false }
+    }
+
+    if (name === "right" || (name === "tab" && !key.shift)) {
+      if (stepIdx < this.state.steps.length - 1) {
+        this.setStep(this.state.steps[stepIdx + 1]!)
+        return { handled: true, redraw: true }
+      }
+      return { handled: true, redraw: false }
+    }
+
+    if (this.state.step === "theme") {
+      if (name === "up" || (!key.ctrl && !key.meta && seq === "k")) {
+        this.selectThemeAt(this.state.selectedThemeIndex - 1)
+        return { handled: true, redraw: true }
+      }
+      if (name === "down" || (!key.ctrl && !key.meta && seq === "j")) {
+        this.selectThemeAt(this.state.selectedThemeIndex + 1)
+        return { handled: true, redraw: true }
+      }
+      const digit = !key.ctrl && !key.meta ? seq || name : ""
+      if (/^[1-9]$/.test(digit)) {
+        const idx = Number.parseInt(digit, 10) - 1
+        if (idx >= 0 && idx < this.state.themeOptions.length) {
+          this.selectThemeAt(idx)
+          return { handled: true, redraw: true }
+        }
+      }
+      if (name === "return" || name === "kpenter") {
+        this.setStep("terminal")
+        return { handled: true, redraw: true }
+      }
+      return { handled: true, redraw: false }
+    }
+
+    if (this.state.step === "terminal") {
+      if (name === "return" || name === "kpenter") {
+        this.setStep("model")
+        return { handled: true, redraw: true }
+      }
+      return { handled: true, redraw: false }
+    }
+
+    // Step 3: "model"
+    const count = this.state.modelChoices.length
+    if ((name === "up" || (!key.ctrl && !key.meta && seq === "k")) && count > 0) {
+      this.state = {
+        ...this.state,
+        selectedModelIndex: (this.state.selectedModelIndex - 1 + count) % count
+      }
+      return { handled: true, redraw: true }
+    }
+    if ((name === "down" || (!key.ctrl && !key.meta && seq === "j")) && count > 0) {
+      this.state = {
+        ...this.state,
+        selectedModelIndex: (this.state.selectedModelIndex + 1) % count
+      }
+      return { handled: true, redraw: true }
+    }
+
+    const digit = !key.ctrl && !key.meta ? seq || name : ""
+    if (/^[1-9]$/.test(digit) && count > 0) {
+      const idx = Number.parseInt(digit, 10) - 1
+      if (idx >= 0 && idx < count) {
+        this.state = { ...this.state, selectedModelIndex: idx }
+        const result = this.finalizeCurrentModelChoice()
+        this.onResolve?.(result)
+        return { handled: true, close: true, result }
+      }
+    }
+
+    if (name === "return" || name === "kpenter") {
+      const result = this.finalizeCurrentModelChoice()
+      this.onResolve?.(result)
+      return { handled: true, close: true, result }
+    }
+
+    return { handled: true, redraw: false }
+  }
+
+  toModalDescriptor(
+    id = "first-run-onboarding-wizard"
+  ): ModalOverlayDescriptor<OnboardingWizardState, OnboardingWizardResult> {
+    return {
+      id,
+      kind: "onboarding-wizard",
+      title: `${PSIONIC_CODE_NAME} Setup`,
+      priority: "blocking",
+      dismissible: true,
+      getState: () => this.getState(),
+      handleKey: (key) => this.handleKey(key),
+      onClose: (result) => {
+        if (result) {
+          this.onResolve?.(result)
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Render the interactive OpenTUI first-run onboarding wizard inside `container`,
+ * dynamically repainting every surface, accent, syntax swatch, and status badge
+ * with `state.activeTheme.tokens`.
+ */
+export function renderOnboardingWizard(
+  renderer: CliRenderer,
+  container: BoxRenderable,
+  state: OnboardingWizardState
+): void {
+  const theme = state.activeTheme.tokens
+
+  for (const child of [...container.getChildren()]) {
+    container.remove(child)
+  }
+
+  container.backgroundColor = theme.surface.ground
+  container.border = true
+  container.borderStyle = "single"
+  container.borderColor = theme.text.accent
+  container.paddingLeft = 2
+  container.paddingRight = 2
+  container.paddingTop = 1
+  container.paddingBottom = 1
+  container.flexDirection = "column"
+
+  // Header
+  container.add(
+    new TextRenderable(renderer, {
+      content: t`${bold(fg(theme.text.accent)(`${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}`))}  ${fg(theme.text.secondary)(state.hardwareLine)}`,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+  )
+
+  // Step indicator
+  const stepLabels: ReadonlyArray<readonly [OnboardingWizardStep, string]> = [
+    ["theme", "1. Theme"],
+    ["terminal", "2. Terminal"],
+    ["model", "3. Local Model"]
+  ]
+  const stepText = stepLabels
+    .map(([id, label]) => (id === state.step ? `[${label}]` : ` ${label} `))
+    .join("  ·  ")
+  container.add(
+    new TextRenderable(renderer, {
+      content: t`${bold(fg(theme.text.primary)(stepText))}`,
+      width: "100%",
+      height: 1,
+      truncate: true
+    })
+  )
+
+  container.add(
+    new TextRenderable(renderer, {
+      content: "",
+      width: "100%",
+      height: 1
+    })
+  )
+
+  if (state.step === "theme") {
+    container.add(
+      new TextRenderable(renderer, {
+        content: t`${bold(fg(theme.text.primary)("Choose your terminal theme (live preview)"))}`,
+        width: "100%",
+        height: 1,
+        truncate: true
+      })
+    )
+
+    for (let i = 0; i < state.themeOptions.length; i += 1) {
+      const opt = state.themeOptions[i]!
+      const selected = i === state.selectedThemeIndex
+      const pointer = selected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
+      container.add(
+        new TextRenderable(renderer, {
+          content: selected
+            ? t`${fg(theme.text.accent)(pointer)}${bold(fg(theme.text.primary)(`[${i + 1}] ${opt.label}`))}  ${fg(theme.text.secondary)(opt.description)}`
+            : t`${fg(theme.text.muted)(pointer)}${fg(theme.text.secondary)(`[${i + 1}] ${opt.label}`)}  ${fg(theme.text.muted)(opt.description)}`,
+          width: "100%",
+          height: 1,
+          truncate: true
+        })
+      )
+    }
+
+    // Live syntax & diff preview box
+    const previewBox = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "column",
+      border: true,
+      borderStyle: "single",
+      borderColor: theme.border.subtle,
+      backgroundColor: theme.surface.code,
+      paddingLeft: 1,
+      paddingRight: 1,
+      marginTop: 1
+    })
+    previewBox.add(
+      new TextRenderable(renderer, {
+        content: t`${fg(theme.text.muted)(`Preview: ${state.activeTheme.name} (${state.activeTheme.colorDepth ?? "truecolor"})`)}`,
+        width: "100%",
+        height: 1,
+        truncate: true
+      })
+    )
+    previewBox.add(
+      new TextRenderable(renderer, {
+        content: t`${fg(theme.syntax.keyword)("export function")} ${fg(theme.syntax.fn)("greet")}${fg(theme.syntax.punctuation)("(")}${fg(theme.syntax.property)("name")}${fg(theme.syntax.punctuation)(": ")}${fg(theme.syntax.type)("string")}${fg(theme.syntax.punctuation)(") { ")}${fg(theme.syntax.keyword)("return")} ${fg(theme.syntax.string)("`Hello ${name}`")}${fg(theme.syntax.punctuation)(" }")}`,
+        width: "100%",
+        height: 1,
+        truncate: true
+      })
+    )
+    previewBox.add(
+      new TextRenderable(renderer, {
+        content: t`${fg(theme.feedback.error)("- const endpoint = remoteUrl")}   ${fg(theme.feedback.success)("+ const endpoint = 'http://127.0.0.1:8093/v1'")}`,
+        width: "100%",
+        height: 1,
+        truncate: true
+      })
+    )
+    container.add(previewBox)
+  } else if (state.step === "terminal") {
+    const report = state.terminalReport
+    container.add(
+      new TextRenderable(renderer, {
+        content: t`${bold(fg(theme.text.primary)(`Terminal compatibility check · ${report.terminalLabel}`))}`,
+        width: "100%",
+        height: 1,
+        truncate: true
+      })
+    )
+
+    const checksBox = new BoxRenderable(renderer, {
+      width: "100%",
+      flexDirection: "column",
+      border: true,
+      borderStyle: "single",
+      borderColor: theme.border.subtle,
+      paddingLeft: 1,
+      paddingRight: 1,
+      marginTop: 1
+    })
+
+    for (const chk of report.checks) {
+      const icon = chk.status === "pass" ? "✓" : chk.status === "warn" ? "⚠" : "ℹ"
+      const iconColor =
+        chk.status === "pass"
+          ? theme.feedback.success
+          : chk.status === "warn"
+            ? theme.feedback.warning
+            : theme.feedback.info
+      checksBox.add(
+        new TextRenderable(renderer, {
+          content: t`${bold(fg(iconColor)(icon))} ${bold(fg(theme.text.primary)(`${chk.label}:`))} ${fg(theme.text.secondary)(chk.value)}`,
+          width: "100%",
+          height: 1,
+          truncate: true
+        })
+      )
+      if (chk.hint) {
+        checksBox.add(
+          new TextRenderable(renderer, {
+            content: `    ${chk.hint}`,
+            fg: theme.text.muted,
+            width: "100%",
+            wrapMode: "word"
+          })
+        )
+      }
+    }
+    container.add(checksBox)
+
+    container.add(
+      new TextRenderable(renderer, {
+        content: t`${fg(theme.text.muted)("Local Psionic inference only · full workspace tools · zero cloud telemetry.")}`,
+        width: "100%",
+        height: 1,
+        truncate: true,
+        marginTop: 1
+      })
+    )
+  } else {
+    container.add(
+      new TextRenderable(renderer, {
+        content: t`${bold(fg(theme.text.primary)("Select local Psionic model pack ($0 · runs on your hardware)"))}`,
+        width: "100%",
+        height: 1,
+        truncate: true
+      })
+    )
+
+    if (state.modelChoices.length === 0) {
+      const reason =
+        state.recommendation.tier === "cloud-only"
+          ? state.recommendation.reason
+          : "No compatible local model pack found for current hardware."
+      container.add(
+        new TextRenderable(renderer, {
+          content: reason,
+          fg: theme.feedback.warning,
+          width: "100%",
+          wrapMode: "word",
+          marginTop: 1
+        })
+      )
+      container.add(
+        new TextRenderable(renderer, {
+          content:
+            "Free disk space or start a local Psionic server on http://127.0.0.1:8093/v1, then re-run `psionic-code setup`.",
+          fg: theme.text.secondary,
+          width: "100%",
+          wrapMode: "word"
+        })
+      )
+    } else {
+      for (let i = 0; i < state.modelChoices.length; i += 1) {
+        const choice = state.modelChoices[i]!
+        const selected = i === state.selectedModelIndex
+        const pointer = selected ? `${PSIONIC_GLYPHS.pointer} ` : "  "
+        container.add(
+          new TextRenderable(renderer, {
+            content: selected
+              ? t`${fg(theme.text.accent)(pointer)}${bold(fg(theme.text.primary)(`[${i + 1}] ${choice.label}`))}  ${fg(theme.text.secondary)(`(${choice.detail})`)}`
+              : t`${fg(theme.text.muted)(pointer)}${fg(theme.text.secondary)(`[${i + 1}] ${choice.label}`)}  ${fg(theme.text.muted)(`(${choice.detail})`)}`,
+            width: "100%",
+            height: 1,
+            truncate: true
+          })
+        )
+      }
+      container.add(
+        new TextRenderable(renderer, {
+          content: t`${fg(theme.text.muted)(`Downloads: ${state.downloadSourcesSummary}`)}`,
+          width: "100%",
+          height: 1,
+          truncate: true,
+          marginTop: 1
+        })
+      )
+    }
+  }
+
+  // Footer action hints
+  container.add(
+    new TextRenderable(renderer, {
+      content: formatModalActionHints(ONBOARDING_WIZARD_HINTS),
+      fg: theme.text.muted,
+      width: "100%",
+      height: 1,
+      truncate: true,
+      marginTop: 1
+    })
+  )
+}
+
+/**
+ * Launch the interactive OpenTUI arrow-key onboarding wizard in the active terminal,
+ * repainting live as the user previews themes and resolving cleanly once a local pack
+ * is chosen (or cancelled).
+ */
+export async function runOpenTuiOnboardingWizard(
+  options: CreateOnboardingWizardOptions
+): Promise<OnboardingWizardResult> {
+  const env = options.env ?? process.env
+  const controller = new OnboardingWizardController(options)
+  const initialTheme = controller.getActiveTheme().tokens
+  const resolvedScreenMode = resolveTuiScreenMode({
+    env,
+    columns: process.stdout.isTTY ? process.stdout.columns : undefined
+  })
+  const keyboardProtocol = resolveKeyboardProtocolConfig(env, options.terminalReport.probe.rawXtVersion)
+
+  const renderer = await createCliRenderer({
+    screenMode: resolvedScreenMode.screenMode,
+    backgroundColor: initialTheme.surface.ground,
+    exitOnCtrlC: false,
+    useKittyKeyboard: keyboardProtocol.useKittyKeyboard
+      ? { disambiguate: true, alternateKeys: true }
+      : null,
+    useMouse: shouldEnableMouseCapture(env)
+  })
+
+  const rootBox = new BoxRenderable(renderer, {
+    width: "100%",
+    height: "100%",
+    flexDirection: "column"
+  })
+  renderer.root.add(rootBox)
+
+  const repaint = (): void => {
+    const state = controller.getState()
+    renderer.setBackgroundColor(state.activeTheme.tokens.surface.ground)
+    renderOnboardingWizard(renderer, rootBox, state)
+  }
+
+  repaint()
+
+  return await new Promise<OnboardingWizardResult>((resolve) => {
+    let settled = false
+    const finish = (result: OnboardingWizardResult): void => {
+      if (settled) return
+      settled = true
+      renderer.keyInput.off("keypress", onKeypress)
+      try {
+        renderer.destroy()
+      } catch {
+        // Best-effort cleanup
+      }
+      resolve(result)
+    }
+
+    const onKeypress = (key: KeyEvent): void => {
+      const outcome = controller.handleKey({
+        name: key.name,
+        sequence: key.sequence,
+        ctrl: key.ctrl,
+        meta: key.meta,
+        shift: key.shift,
+        raw: key.raw
+      })
+      if (outcome.handled && outcome.close) {
+        finish(outcome.result ?? { action: "cancelled" })
+        return
+      }
+      if (outcome.handled && outcome.redraw) {
+        repaint()
+      }
+    }
+
+    renderer.keyInput.on("keypress", onKeypress)
+  })
+}
+
 /**
  * Interactive local-PQ4A-first onboarding flow executed before chat starts on a fresh install
  * (or on demand via `psionic-code setup`).
+ *
+ * Uses the OpenTUI arrow-key wizard (Theme live preview -> Terminal compatibility check ->
+ * Local model selection) on interactive TTYs, with a concise non-TTY / readline fallback path.
  */
 export async function runFirstRunOnboarding(
   options: RunFirstRunOnboardingOptions = {}
@@ -522,6 +1468,103 @@ export async function runFirstRunOnboarding(
       ? await options.probeHardwareFn()
       : await probeHardware({ homeDir, env })
 
+    if (options.requestedMode === "cloud") {
+      const banner = renderPsionicPylonAnsi(4, {
+        color: useColor,
+        maxColumns: Math.max(40, termCols - 1),
+        statusLines: [
+          "",
+          styleText(`${PSIONIC_CODE_NAME} ${PSIONIC_CODE_VERSION}`, PSIONIC_BLUE_SPECTRUM.core, useColor, true),
+          styleText(formatHardwareLine(hw), PSIONIC_BLUE_SPECTRUM.cyan, useColor),
+          "",
+          ""
+        ]
+      })
+      writeOut(`\n${banner}\n\n`)
+      return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+    }
+
+    const rec: FirstRunLocalRecommendation = planFirstRunLocalPack(hw)
+    const shouldLaunchTuiWizard =
+      options.useTuiWizard === true ||
+      (options.useTuiWizard !== false &&
+        interactive &&
+        options.askFn === undefined &&
+        env["PSIONIC_PLAIN_SETUP"] !== "1")
+
+    if (shouldLaunchTuiWizard) {
+      const savedPrefs = readStoredPreferences(homeDir)
+      const terminalReport = await collectTerminalCompatibilityReport({
+        env,
+        columns: termCols,
+        probeTerminalCapabilitiesFn: options.probeTerminalCapabilitiesFn
+      })
+      const wizardRunner = options.runTuiWizardFn ?? runOpenTuiOnboardingWizard
+      let wizardResult: OnboardingWizardResult | undefined
+      try {
+        wizardResult = await wizardRunner({
+          hardware: hw,
+          recommendation: rec,
+          terminalReport,
+          env,
+          initialTheme: savedPrefs?.theme ?? "dark",
+          cloudEnabled: cloudCapabilities.cloudEnabled
+        })
+      } catch {
+        // Fall through cleanly to the concise readline prompt path if OpenTUI init fails
+        wizardResult = undefined
+      }
+
+      if (wizardResult) {
+        if (wizardResult.action === "cancelled") {
+          return { action: "cancelled" }
+        }
+        saveStoredPreferences({ theme: wizardResult.theme }, homeDir)
+
+        if (wizardResult.action === "cloud") {
+          return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
+        }
+
+        writeOut("\n")
+        const ok = await installPlannedPack(wizardResult.planned, {
+          homeDir,
+          env,
+          writeOut,
+          writeErr,
+          interactive,
+          downloadPackFn,
+          ensureBinariesFn
+        })
+        if (!ok) return { action: "cancelled" }
+
+        if (wizardResult.includeDecision && wizardResult.decisionPack) {
+          const decisionOk = await installPlannedPack(wizardResult.decisionPack, {
+            homeDir,
+            env,
+            writeOut,
+            writeErr,
+            interactive,
+            downloadPackFn,
+            ensureBinariesFn
+          })
+          if (!decisionOk) {
+            writeOut("  PQ4A ready. Run `psionic-code models install decision-8b` later.\n")
+          }
+        }
+        writeOut("\n")
+
+        return {
+          action: "local-ready",
+          mode: cloudCapabilities.cloudEnabled ? "auto" : "local",
+          model:
+            wizardResult.planned.pack.id === "pq4a"
+              ? "local/pq4a"
+              : "local/psionic-inkling-2-mini",
+          theme: wizardResult.theme
+        }
+      }
+    }
+
     const banner = renderPsionicPylonAnsi(4, {
       color: useColor,
       maxColumns: Math.max(40, termCols - 1),
@@ -534,12 +1577,6 @@ export async function runFirstRunOnboarding(
       ]
     })
     writeOut(`\n${banner}\n\n`)
-
-    if (options.requestedMode === "cloud") {
-      return await runCloudSetupStep({ ask, writeOut, homeDir, env, runCloudLoginFn })
-    }
-
-    const rec: FirstRunLocalRecommendation = planFirstRunLocalPack(hw)
 
     if (rec.tier === "pq4a-ready") {
       const totalBytes = rec.primary.totalBytes + (rec.decisionPack?.totalBytes ?? 0)
