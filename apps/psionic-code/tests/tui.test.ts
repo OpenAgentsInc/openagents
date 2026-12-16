@@ -13,6 +13,7 @@ import {
   formatFooterLeft,
   formatFooterRight,
   formatTurnMetrics,
+  formatUserMessageForDisplay,
   formatWelcomeSubtitle,
   renderPsionicConduitBar,
   renderPsionicInlineSegments,
@@ -188,5 +189,28 @@ describe("Psionic Code TUI layout & hierarchy", () => {
     expect(segs.map((s) => s.text).join("")).toBe(
       `${PSIONIC_INLINE_WARP_FRAMES[4]} Booting PQ4A… (1.2s)`
     )
+  })
+
+  it("collapses Terminal-Bench Step-0 snapshot prompts out of visible user transcript bands", () => {
+    const rawBenchPrompt = [
+      "[Terminal-Bench Practice Environment]",
+      "- Task: `session-window-debug` (TB 4.1 · software · medium)",
+      "- Container: `oa-tb-session-window-debug-1` (`oa-tbench/session-window-debug`)",
+      "",
+      "Task Instruction:",
+      "Fix the bugs in /app/app/.",
+      "",
+      "[Step-0 Container Snapshot]",
+      "```",
+      "--- FILE: /app/app/types.py ---",
+      "class Event:",
+      "    pass",
+      "```"
+    ].join("\n")
+
+    expect(formatUserMessageForDisplay(rawBenchPrompt)).toBe(
+      "/bench session-window-debug (TB 4.1 · software · medium)"
+    )
+    expect(formatUserMessageForDisplay("explain this codebase")).toBe("explain this codebase")
   })
 })

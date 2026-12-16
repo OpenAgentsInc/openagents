@@ -345,3 +345,28 @@ export function formatSubagentPanelLine(options: {
     hint
   }
 }
+
+/**
+ * Formats a user message for the TUI transcript band.
+ * Collapses internal Terminal-Bench prompts (which embed full container setup and
+ * Step-0 inline source snapshots for the model) into a clean one-line summary so
+ * raw file dumps never flood the visible transcript (both live and on `/resume`).
+ */
+export function formatUserMessageForDisplay(text: string): string {
+  const trimmed = text.trim()
+  if (trimmed.startsWith("[Terminal-Bench Practice Environment]")) {
+    const taskMatch = trimmed.match(/^- Task:\s*`([^`]+)`(?:\s*\(([^)]+)\))?/m)
+    const guidanceMatch = trimmed.match(/\nAdditional Operator Guidance:\n([\s\S]+)$/)
+    const taskSlug = taskMatch?.[1]?.trim() ?? "task"
+    const taskMeta = taskMatch?.[2]?.trim()
+    const base = taskMeta ? `/bench ${taskSlug} (${taskMeta})` : `/bench ${taskSlug}`
+    const guidance = guidanceMatch?.[1]?.trim()
+    return guidance ? `${base} — ${guidance}` : base
+  }
+  const snapshotIdx = trimmed.indexOf("[Step-0 Container Snapshot]")
+  if (snapshotIdx >= 0) {
+    const before = trimmed.slice(0, snapshotIdx).trimEnd()
+    return before.length > 0 ? before : trimmed
+  }
+  return text
+}

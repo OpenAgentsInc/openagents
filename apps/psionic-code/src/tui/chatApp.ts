@@ -130,7 +130,8 @@ import {
   formatFooterRight,
   formatHarnessBadge,
   formatModelDisplayName,
-  formatTurnMetrics
+  formatTurnMetrics,
+  formatUserMessageForDisplay
 } from "./layout.ts"
 import { createPsionicMarkdownRenderable } from "./markdown.ts"
 import {
@@ -1193,6 +1194,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
 
   // UserPromptMessage.tsx + HighlightedThinkingText.tsx: full-width subtle band, subtle `❯` gutter, white text.
   const appendUserMessage = (text: string): void => {
+    const displayText = formatUserMessageForDisplay(text)
     const row = new BoxRenderable(renderer, {
       width: "100%",
       marginTop: 1,
@@ -1210,7 +1212,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       height: 1
     })
     const body = new TextRenderable(renderer, {
-      content: text,
+      content: displayText,
       fg: theme.text.userPrompt,
       flexGrow: 1,
       wrapMode: "word"
@@ -1688,7 +1690,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     return false
   }
 
-  const runPrompt = async (raw: string): Promise<void> => {
+  const runPrompt = async (
+    raw: string,
+    options?: { readonly displayUserText?: string | false | undefined }
+  ): Promise<void> => {
     const trimmed = raw.trim()
     if (trimmed.length === 0 || isStreaming) return
 
@@ -1788,6 +1793,7 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "tbench") {
+      appendUserMessage(action.rawCommand)
       setComposerBusy(true)
       startSpinner("Running Terminal-Bench…", false)
       const progress = createTBenchProgressCallbacks()
@@ -1807,12 +1813,12 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           appendMarkdownBlock(result.markdown)
           return
         }
-        // `run-turn`: show banner, release composer lock so `runPrompt` streams the live agent turn,
-        // and auto-run the official Terminal-Bench verifier once the agent finishes!
+        // `run-turn`: show compact header, release composer lock so `runPrompt` streams the live
+        // agent turn without dumping the raw Step-0 snapshot prompt into the user band, then auto-verify.
         stopSpinner()
         appendMarkdownBlock(result.headerMarkdown)
         setComposerBusy(false)
-        await runPrompt(result.agentPrompt)
+        await runPrompt(result.agentPrompt, { displayUserText: false })
         if (!closing && result.shouldAutoVerify && tbenchController.getActiveSession() !== null) {
           setComposerBusy(true)
           startSpinner(`Verifying ${result.task.slug}…`, false)
@@ -2224,8 +2230,14 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       }
     }
 
-    if (action.kind !== "goal-run" && action.kind !== "rsi-run") {
-      appendUserMessage(action.prompt)
+    if (
+      action.kind !== "goal-run" &&
+      action.kind !== "rsi-run" &&
+      options?.displayUserText !== false
+    ) {
+      appendUserMessage(
+        typeof options?.displayUserText === "string" ? options.displayUserText : action.prompt
+      )
     }
 
     let nextLoopPrompt: string | undefined = action.prompt
