@@ -35,6 +35,9 @@ export interface CompactionResult {
 
 export function estimateMessageTokens(message: ChatMessage): number {
   let chars = message.content.length + 16
+  if (message.reasoningContent) {
+    chars += message.reasoningContent.length
+  }
   if (message.toolCalls) {
     for (const call of message.toolCalls) {
       chars += call.name.length + call.arguments.length + 24
@@ -231,17 +234,245 @@ export function resolveModelContextWindowTokens(
   return 128_000
 }
 
+const CONTEXT_OVERFLOW_MESSAGE_RE =
+  /prompt is too long|prompt exceeds|exceeds\s+max_seq|\bmax_seq\b|max_model_len|sequence length|max(?:imum)?\s+seq(?:uence)?|context length|maximum context|too many tokens|exceeds.*(?:context|sequence|token|window|limit)|context_length_exceeded|kv\s*cache.*(?:full|overflow|exceeded)|input.*too long/i
+
 export function isContextOverflowError(err: {
   readonly status?: number | undefined
   readonly message: string
 }): boolean {
   if (err.status === 413) return true
   if (err.status === 400 || err.status === 422) {
-    return /prompt is too long|context length|maximum context|too many tokens|exceeds.*context|context_length_exceeded|input.*too long/i.test(
-      err.message
-    )
+    return CONTEXT_OVERFLOW_MESSAGE_RE.test(err.message)
+  }
+  if (err.status === undefined) {
+    return CONTEXT_OVERFLOW_MESSAGE_RE.test(err.message)
   }
   return false
+}
+
+function truncateHeadTail(text: string, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  const head = Math.max(80, Math.floor(maxChars * 0.45))
+  const tail = Math.max(80, maxChars - head - 32)
+  return `${text.slice(0, head)}\n…[trimmed ${text.length - head - tail} chars]…\n${text.slice(-tail)}`
+}
+
+function stripReasoningFromMessage(msg: ChatMessage): ChatMessage {
+  if (!msg.reasoningContent) return msg
+  const { reasoningContent: _dropped, ...rest } = msg
+  return rest
+}
+
+/**
+ * Partition non-system messages into atomic groups so an `assistant(toolCalls)`
+ * message and its immediately following `role: "tool"` results are never split.
+ */
+function groupAtomicMessages(
+  messages: ReadonlyArray<ChatMessage>
+): ReadonlyArray<ReadonlyArray<ChatMessage>> {
+  const groups: Array<Array<ChatMessage>> = []
+  let i = 0
+  while (i < messages.length) {
+    const cur = messages[i]!
+    if (cur.role === "assistant" && cur.toolCalls && cur.toolCalls.length > 0) {
+      const group: Array<ChatMessage> = [cur]
+      let j = i + 1
+      while (j < messages.length && messages[j]!.role === "tool") {
+        group.push(messages[j]!)
+        j += 1
+      }
+      groups.push(group)
+      i = j
+      continue
+    }
+    groups.push([cur])
+    i += 1
+  }
+  return groups
+}
+
+export function trimSystemPromptForOverflow(
+  systemContent: string,
+  maxChars = 4_000
+): { readonly content: string; readonly trimmed: boolean } {
+  if (systemContent.length <= maxChars) {
+    return { content: systemContent, trimmed: false }
+  }
+  // Prefer trimming large embedded `<workspace_instructions>` (e.g. AGENTS.md) first
+  // while keeping core runtime instructions intact.
+  const wsOpen = systemContent.indexOf("<workspace_instructions>")
+  const wsClose = systemContent.indexOf("</workspace_instructions>")
+  if (wsOpen >= 0 && wsClose > wsOpen) {
+    const before = systemContent.slice(0, wsOpen)
+    const after = systemContent.slice(wsClose + "</workspace_instructions>".length)
+    const candidate = `${before}<workspace_instructions>\n[Trimmed automatically during context-overflow recovery; use read/grep on AGENTS.md if needed.]\n</workspace_instructions>${after}`
+    if (candidate.length < systemContent.length) {
+      if (candidate.length <= maxChars) {
+        return { content: candidate, trimmed: true }
+      }
+      return { content: truncateHeadTail(candidate, maxChars), trimmed: true }
+    }
+  }
+  return { content: truncateHeadTail(systemContent, maxChars), trimmed: true }
+}
+
+export interface OverflowRecoveryResult {
+  readonly compactedMessages: ReadonlyArray<ChatMessage>
+  readonly systemContent: string
+  readonly trimmedSystem: boolean
+  readonly summary: string
+  readonly beforeTokens: number
+  readonly afterTokens: number
+}
+
+/**
+ * Deterministic, `<2ms`, tool-pair-safe reactive overflow recovery for `HTTP 400 max_seq`
+ * and `HTTP 413` context-overflow errors. Never makes an HTTP call back to the already-
+ * overflowing endpoint.
+ *
+ * - Attempt 1: Strips stale `reasoningContent`, digests earlier rounds into a crisp
+ *   `<compacted_context>` block, and preserves the latest atomic tool round (or latest
+ *   user message) with bounded tool outputs (`<= 1,200` chars).
+ * - Attempt >= 2: Tightens tool outputs (`<= 450` chars), shrinks the digest, and trims
+ *   oversized `<workspace_instructions>` in the system prompt so even small `max_seq`
+ *   servers (e.g. 8K TPU/local slots) can always continue the turn cleanly.
+ */
+export function compactForOverflowRecovery(
+  nonSystem: ReadonlyArray<ChatMessage>,
+  options: {
+    readonly systemContent: string
+    readonly userPrompt?: string | undefined
+    readonly attempt: number
+  }
+): OverflowRecoveryResult {
+  const attempt = Math.max(1, options.attempt)
+  const beforeTokens =
+    estimateHistoryTokens(nonSystem) + Math.ceil(options.systemContent.length / 4)
+
+  const maxToolChars = attempt === 1 ? 1_200 : attempt === 2 ? 450 : 220
+  const maxDigestChars = attempt === 1 ? 1_800 : attempt === 2 ? 800 : 400
+  const maxUserChars = attempt === 1 ? 1_200 : 450
+
+  const groups = groupAtomicMessages(nonSystem)
+  const tailGroup = groups.length > 0 ? groups[groups.length - 1]! : []
+  const headGroups = groups.length > 1 ? groups.slice(0, -1) : []
+
+  // Build concise digest of all older rounds (user asks + tool calls + outcomes)
+  const digestLines: Array<string> = []
+  const activeAsk = (options.userPrompt ?? "").trim()
+  if (activeAsk.length > 0) {
+    digestLines.push(`Active user request: ${truncateHeadTail(activeAsk, maxUserChars)}`)
+  }
+  const toolHistory: Array<string> = []
+  for (const grp of headGroups) {
+    for (const msg of grp) {
+      if (msg.role === "user") {
+        const clean = msg.content.replace(/\s+/g, " ").trim()
+        if (clean.length > 0 && clean !== activeAsk && !clean.startsWith("<compacted_context>")) {
+          digestLines.push(`- [user] ${clean.slice(0, 160)}`)
+        }
+      } else if (msg.role === "assistant") {
+        if (msg.toolCalls && msg.toolCalls.length > 0) {
+          for (const call of msg.toolCalls) {
+            toolHistory.push(`${call.name}(${call.arguments.replace(/\s+/g, " ").slice(0, 90)})`)
+          }
+        } else if (msg.content.trim().length > 0) {
+          digestLines.push(`- [assistant] ${msg.content.replace(/\s+/g, " ").trim().slice(0, 160)}`)
+        }
+      } else if (msg.role === "tool") {
+        const firstLine =
+          msg.content
+            .split(/\r?\n/)
+            .map((l) => l.trim())
+            .find((l) => l.length > 0) ?? ""
+        if (firstLine.length > 0) {
+          toolHistory.push(`-> ${msg.toolName ?? "tool"}: ${firstLine.slice(0, 100)}`)
+        }
+      }
+    }
+  }
+  if (toolHistory.length > 0) {
+    digestLines.push("Earlier tool steps:")
+    for (const item of toolHistory.slice(-14)) {
+      digestLines.push(`- ${item}`)
+    }
+  }
+  const digestBody = truncateHeadTail(digestLines.join("\n"), maxDigestChars)
+
+  // Preserve the latest atomic group cleanly (without reasoningContent, with bounded tool outputs)
+  const sanitizedTail: Array<ChatMessage> = tailGroup.map((m) => {
+    const clean = stripReasoningFromMessage(m)
+    if (clean.role === "tool") {
+      return {
+        ...clean,
+        content: truncateHeadTail(clean.content, maxToolChars)
+      }
+    }
+    if (clean.role === "user") {
+      return {
+        ...clean,
+        content: truncateHeadTail(clean.content, maxUserChars)
+      }
+    }
+    if (clean.role === "assistant" && clean.content.length > maxToolChars) {
+      return {
+        ...clean,
+        content: truncateHeadTail(clean.content, maxToolChars)
+      }
+    }
+    return clean
+  })
+
+  const candidateMessages: Array<ChatMessage> = []
+  if (digestBody.trim().length > 0) {
+    candidateMessages.push({
+      role: "user",
+      content: `<compacted_context>\nContext compacted after server max_seq/context limit (attempt ${attempt}). Continue seamlessly from the latest state below:\n${digestBody}\n</compacted_context>`
+    })
+  }
+  // Avoid duplicate user prompt if tailGroup is already the only user message
+  if (
+    sanitizedTail.length === 1 &&
+    sanitizedTail[0]!.role === "user" &&
+    candidateMessages.length > 0
+  ) {
+    candidateMessages[0] = {
+      role: "user",
+      content: `${candidateMessages[0]!.content}\n\n${sanitizedTail[0]!.content}`
+    }
+  } else {
+    candidateMessages.push(...sanitizedTail)
+  }
+
+  const repaired = repairToolPairInvariants(candidateMessages)
+
+  // On attempt >= 2 (or if non-system history barely shrank), also trim bloated system instructions
+  let nextSystemContent = options.systemContent
+  let trimmedSystem = false
+  const nonSysBefore = estimateHistoryTokens(nonSystem)
+  const nonSysAfter = estimateHistoryTokens(repaired)
+  const barelyShrank = nonSysAfter >= Math.floor(nonSysBefore * 0.8)
+  if (attempt >= 2 || barelyShrank) {
+    const sysBudgetChars = attempt >= 3 ? 2_200 : 3_800
+    const sysTrim = trimSystemPromptForOverflow(options.systemContent, sysBudgetChars)
+    nextSystemContent = sysTrim.content
+    trimmedSystem = sysTrim.trimmed
+  }
+
+  const afterTokens =
+    estimateHistoryTokens(repaired) + Math.ceil(nextSystemContent.length / 4)
+
+  return {
+    compactedMessages: repaired,
+    systemContent: nextSystemContent,
+    trimmedSystem,
+    summary: trimmedSystem
+      ? `Overflow recovery compaction (attempt ${attempt}; trimmed older rounds and workspace instructions).`
+      : `Overflow recovery compaction (attempt ${attempt}; preserved latest round and compacted older steps).`,
+    beforeTokens,
+    afterTokens
+  }
 }
 
 /**

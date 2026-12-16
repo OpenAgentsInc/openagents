@@ -4,8 +4,10 @@ import * as Stream from "effect/Stream"
 import { afterEach, describe, expect, it } from "vitest"
 import {
   compactConversationWithDecision,
+  compactForOverflowRecovery,
   isContextOverflowError,
-  repairToolPairInvariants
+  repairToolPairInvariants,
+  trimSystemPromptForOverflow
 } from "../src/chat/compaction.ts"
 import { DecisionAuditStore } from "../src/chat/decisionGate.ts"
 import {
@@ -522,5 +524,240 @@ describe("SO-05 Security-Aware Task Router, Meta-Attention Compaction & Scoped S
     expect(calledUrls).toEqual(["https://openagents.com/api/v1/chat/completions"])
     expect(calledModels).toEqual(["google/gemini-4-neon"])
     expect(events.some((e) => e._tag === "Done" && e.text === "Hi from Neon.")).toBe(true)
+  })
+
+  it("recognizes Psionic max_seq and related context-overflow errors while rejecting unrelated HTTP 400s", () => {
+    expect(
+      isContextOverflowError({
+        status: 400,
+        message: 'openagents returned HTTP 400: {"error":{"message":"Prompt exceeds max_seq"}}'
+      })
+    ).toBe(true)
+    expect(
+      isContextOverflowError({
+        status: 400,
+        message: "request exceeds max_model_len (8192)"
+      })
+    ).toBe(true)
+    expect(
+      isContextOverflowError({
+        status: 400,
+        message: "KV cache full for sequence length 16384"
+      })
+    ).toBe(true)
+    expect(
+      isContextOverflowError({
+        status: undefined,
+        message: 'openagents returned HTTP 400: {"error":{"message":"Prompt exceeds max_seq"}}'
+      })
+    ).toBe(true)
+    expect(isContextOverflowError({ status: 413, message: "Payload Too Large" })).toBe(true)
+
+    // Unrelated 400s MUST NOT trigger compaction
+    expect(
+      isContextOverflowError({
+        status: 400,
+        message: 'openagents returned HTTP 400: {"error":{"message":"invalid model id"}}'
+      })
+    ).toBe(false)
+    expect(
+      isContextOverflowError({
+        status: 500,
+        message: "Prompt exceeds max_seq"
+      })
+    ).toBe(false)
+  })
+
+  it("compactForOverflowRecovery preserves atomic tool pairs, strips stale reasoning, and trims workspace instructions on attempt 2", () => {
+    const bigSystem = [
+      "Core runtime system prompt.",
+      "<workspace_instructions>",
+      "AGENTS.md rule line. ".repeat(600),
+      "</workspace_instructions>",
+      "End of system prompt."
+    ].join("\n")
+
+    const history: ReadonlyArray<ChatMessage> = [
+      { role: "user", content: "Clean up untracked directories and verify git status." },
+      {
+        role: "assistant",
+        content: "",
+        reasoningContent: "Long earlier reasoning trace ".repeat(200),
+        toolCalls: [{ id: "call_1", name: "bash", arguments: '{"command":"git status"}' }]
+      },
+      { role: "tool", toolCallId: "call_1", toolName: "bash", content: "exit 0\n" + "M file.ts\n".repeat(150) },
+      {
+        role: "assistant",
+        content: "",
+        reasoningContent: "More earlier reasoning ".repeat(200),
+        toolCalls: [{ id: "call_2", name: "bash", arguments: '{"command":"git log -3"}' }]
+      },
+      { role: "tool", toolCallId: "call_2", toolName: "bash", content: "exit 0\n" + "commit abc\n".repeat(250) }
+    ]
+
+    const pass1 = compactForOverflowRecovery(history, {
+      systemContent: bigSystem,
+      userPrompt: "Clean up untracked directories and verify git status.",
+      attempt: 1
+    })
+    expect(pass1.afterTokens).toBeLessThan(pass1.beforeTokens)
+    // Latest atomic pair (call_2 assistant + tool) MUST remain intact and paired!
+    const lastAssistant = pass1.compactedMessages.find((m) => m.role === "assistant")
+    const lastTool = pass1.compactedMessages.find((m) => m.role === "tool")
+    expect(lastAssistant?.toolCalls?.[0]?.id).toBe("call_2")
+    expect(lastAssistant?.reasoningContent).toBeUndefined()
+    expect(lastTool?.toolCallId).toBe("call_2")
+    expect(lastTool!.content.length).toBeLessThanOrEqual(1_250)
+
+    const pass2 = compactForOverflowRecovery(history, {
+      systemContent: bigSystem,
+      userPrompt: "Clean up untracked directories and verify git status.",
+      attempt: 2
+    })
+    expect(pass2.trimmedSystem).toBe(true)
+    expect(pass2.systemContent.length).toBeLessThan(bigSystem.length)
+    expect(pass2.systemContent).toContain("Core runtime system prompt.")
+    expect(pass2.afterTokens).toBeLessThan(pass1.afterTokens)
+
+    const trimDirect = trimSystemPromptForOverflow(bigSystem, 4_000)
+    expect(trimDirect.trimmed).toBe(true)
+    expect(trimDirect.content).not.toContain("AGENTS.md rule line. AGENTS.md rule line.")
+  })
+
+  it("recovers mid-turn from Psionic DeepSeek HTTP 400 'Prompt exceeds max_seq' without losing tool pairs or crashing", async () => {
+    const deepseekEp: ChatEndpoint = {
+      provider: "openagents",
+      protocol: "openai",
+      baseUrl: "https://openagents.com/api/v1",
+      model: "openagents/psionic-deepseek-v41-1214",
+      apiKey: "tok_test"
+    }
+
+    // Create a single deterministic tool that returns ~2.4 KB per call
+    const fakeBashTool = {
+      name: "bash",
+      description: "Run shell command",
+      origin: "builtin" as const,
+      parameters: {
+        type: "object" as const,
+        properties: { command: { type: "string" as const, description: "cmd" } },
+        required: ["command"]
+      },
+      readOnly: false,
+      concurrencySafe: false,
+      destructive: false,
+      isEnabled: () => true,
+      isReadOnly: () => false,
+      isConcurrencySafe: () => false,
+      isDestructive: () => false,
+      summarizeArgs: (raw: string) => raw.slice(0, 40),
+      executeRaw: (raw: string) =>
+        Effect.succeed({
+          ok: true,
+          preview: "exit 0",
+          content: `exit 0 (${raw})\n${"line output payload from git command ".repeat(65)}`
+        })
+    }
+
+    const hugeSystem = [
+      "You are Psionic Code.",
+      "<workspace_instructions>",
+      "Repository convention details. ".repeat(500),
+      "</workspace_instructions>"
+    ].join("\n")
+
+    const session = new ChatSession(
+      deepseekEp,
+      hugeSystem,
+      [],
+      "cloud",
+      undefined,
+      [fakeBashTool],
+      process.cwd(),
+      undefined,
+      { enableSubagents: false, decisionSettings: { enabled: false } }
+    )
+
+    let requestCount = 0
+    let maxSeqRejects = 0
+    let toolStepsIssued = 0
+    const MAX_ALLOWED_BODY_CHARS = 16_500
+
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          session.streamTurn("Clean main branch and verify git status.", {
+            fetchImpl: async (_input, init) => {
+              requestCount += 1
+              const rawBody = String(init?.body ?? "{}")
+              const parsed = JSON.parse(rawBody) as {
+                readonly messages: ReadonlyArray<{
+                  readonly role: string
+                  readonly tool_calls?: ReadonlyArray<{ readonly id: string }>
+                  readonly tool_call_id?: string
+                }>
+              }
+
+              // Enforce strict tool_use / tool_result pairing on EVERY request
+              for (let i = 0; i < parsed.messages.length; i += 1) {
+                const m = parsed.messages[i]!
+                if (m.role === "tool") {
+                  const prev = parsed.messages[i - 1]
+                  const hasAssistantOwner =
+                    (prev?.role === "assistant" &&
+                      Boolean(prev.tool_calls?.some((tc) => tc.id === m.tool_call_id))) ||
+                    prev?.role === "tool"
+                  expect(hasAssistantOwner).toBe(true)
+                }
+              }
+
+              // Simulate Psionic DeepSeek TPU server rejecting prompts exceeding max_seq
+              if (rawBody.length > MAX_ALLOWED_BODY_CHARS) {
+                maxSeqRejects += 1
+                return new Response(
+                  JSON.stringify({ error: { message: "Prompt exceeds max_seq" } }),
+                  { status: 400, headers: { "content-type": "application/json" } }
+                )
+              }
+
+              // Issue 5 tool calls before finalizing so history overflows mid-turn
+              if (toolStepsIssued < 5) {
+                toolStepsIssued += 1
+                const sseTool = [
+                  `data: {"choices":[{"delta":{"reasoning_content":"Thinking through step ${toolStepsIssued} ${"detail ".repeat(40)}","tool_calls":[{"index":0,"id":"call_ds_${toolStepsIssued}","type":"function","function":{"name":"bash","arguments":"{\\"command\\":\\"git status --step=${toolStepsIssued}\\"}"}}]}}]}`,
+                  'data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}',
+                  "data: [DONE]"
+                ].join("\n\n")
+                return new Response(`${sseTool}\n`, {
+                  status: 200,
+                  headers: { "content-type": "text/event-stream" }
+                })
+              }
+
+              const sseDone = [
+                'data: {"choices":[{"delta":{"content":"Main branch is clean and verified after max_seq recovery."}}]}',
+                'data: {"choices":[{"delta":{},"finish_reason":"stop"}]}',
+                "data: [DONE]"
+              ].join("\n\n")
+              return new Response(`${sseDone}\n`, {
+                status: 200,
+                headers: { "content-type": "text/event-stream" }
+              })
+            }
+          })
+        )
+      )
+    )
+
+    expect(maxSeqRejects).toBeGreaterThanOrEqual(1)
+    expect(toolStepsIssued).toBe(5)
+    expect(requestCount).toBeGreaterThanOrEqual(7)
+    expect(
+      events.some((e) => e._tag === "SystemOneNotice" && e.component === "reactive_compact")
+    ).toBe(true)
+    const done = events.find((e) => e._tag === "Done")
+    expect(done?._tag === "Done" && done.text).toBe(
+      "Main branch is clean and verified after max_seq recovery."
+    )
   })
 })

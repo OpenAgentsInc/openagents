@@ -48,6 +48,7 @@ import {
   AUTO_COMPACT_THRESHOLD_RATIO,
   compactConversationHistory,
   compactConversationWithDecision,
+  compactForOverflowRecovery,
   estimateHistoryTokens,
   isContextOverflowError,
   repairToolPairInvariants,
@@ -533,6 +534,7 @@ export class ChatSession {
   private totalInputTokens = 0
   private totalOutputTokens = 0
   private readonly contextWindowTokensOverride: number | undefined
+  private learnedContextWindowTokens: number | undefined
   private consecutiveCompactionFailures = 0
   private rapidCompactionCount = 0
   private lastCompactedAtTurn = -10
@@ -1336,16 +1338,19 @@ export class ChatSession {
     this.catalog = input.catalog
     this.mode = input.mode
     this.cloudAuth = input.cloudAuth
+    this.learnedContextWindowTokens = undefined
   }
 
   setEndpoint(endpoint: ChatEndpoint): void {
     this.endpoint = endpoint
+    this.learnedContextWindowTokens = undefined
   }
 
   setModel(model: string): void {
     const trimmed = model.trim()
     if (trimmed.length === 0) return
     this.endpoint = { ...this.endpoint, model: trimmed }
+    this.learnedContextWindowTokens = undefined
   }
 
   getHistory(): ReadonlyArray<ChatMessage> {
@@ -2630,15 +2635,55 @@ export class ChatSession {
 
     const runTurnCompaction = (
       kind: "auto_compact" | "reactive_compact",
-      aggressive: boolean
+      aggressive: boolean,
+      overflowAttempt = 1
     ): Effect.Effect<{ readonly compacted: boolean; readonly notice?: ChatTurnEvent | undefined }> =>
       Effect.gen(function* () {
         const systemMsg = turnMessages[0]
         const nonSystem = turnMessages.slice(1)
-        if (!systemMsg || nonSystem.length <= 1) {
+        if (!systemMsg || (kind === "auto_compact" && nonSystem.length <= 1) || nonSystem.length === 0) {
           sessionSelf.consecutiveCompactionFailures += 1
           return { compacted: false }
         }
+
+        // For reactive context/max_seq overflow recovery, NEVER send the already-overflowing
+        // prompt back to the same overflowing endpoint. Run fast deterministic tool-pair-safe
+        // recovery (<2ms) that preserves the latest atomic tool round and shrinks total prompt
+        // size reliably even on small max_seq slots (e.g. 8K TPU/local servers).
+        if (kind === "reactive_compact") {
+          const recovered = compactForOverflowRecovery(nonSystem, {
+            systemContent: systemMsg.content,
+            userPrompt,
+            attempt: overflowAttempt
+          })
+          if (recovered.afterTokens >= recovered.beforeTokens && !recovered.trimmedSystem) {
+            sessionSelf.consecutiveCompactionFailures += 1
+            return { compacted: false }
+          }
+          const nextSystemMsg: ChatMessage = recovered.trimmedSystem
+            ? { role: "system", content: recovered.systemContent }
+            : systemMsg
+          turnMessages.length = 0
+          turnMessages.push(nextSystemMsg, ...recovered.compactedMessages)
+          sessionSelf.history = [...recovered.compactedMessages]
+          sessionSelf.consecutiveCompactionFailures = 0
+          sessionSelf.lastCompactedAtTurn = sessionSelf.turns
+          sessionSelf.transcript?.recordCompaction?.({
+            beforeMessages: nonSystem.length,
+            afterMessages: recovered.compactedMessages.length,
+            beforeTokens: recovered.beforeTokens,
+            afterTokens: recovered.afterTokens,
+            summary: recovered.summary
+          })
+          const notice = ChatTurnEvent.cases.SystemOneNotice.make({
+            component: "reactive_compact",
+            summary: `Recovered context overflow: ${nonSystem.length} → ${recovered.compactedMessages.length} msgs (~${recovered.beforeTokens} → ~${recovered.afterTokens} tok${recovered.trimmedSystem ? ", trimmed workspace instructions" : ""})`,
+            latencyMs: 0,
+            fallback: false
+          })
+          return { compacted: true, notice }
+        }
+
         const beforeTokens = estimateHistoryTokens(nonSystem)
         const resultOpt = yield* compactConversationWithDecision(
           activeTurnEndpoint,
@@ -2722,7 +2767,7 @@ export class ChatSession {
 
         const notice = ChatTurnEvent.cases.SystemOneNotice.make({
           component: kind,
-          summary: `${kind === "reactive_compact" ? "Recovered context overflow" : "Auto-compacted context"}: ${nonSystem.length} → ${nextMessages.length} msgs (~${beforeTokens} → ~${afterTokens} tok)`,
+          summary: `Auto-compacted context: ${nonSystem.length} → ${nextMessages.length} msgs (~${beforeTokens} → ~${afterTokens} tok)`,
           latencyMs: 0,
           fallback: false
         })
@@ -2736,12 +2781,18 @@ export class ChatSession {
       if (round > 0 && !briefingApplied && this.lastTurnBriefing?.briefingBlock) {
         injectBriefingIntoSystemPrompt(this.lastTurnBriefing.briefingBlock)
       }
-      const contextWindow =
+      const configuredContextWindow =
         this.contextWindowTokensOverride ?? resolveModelContextWindowTokens(activeTurnEndpoint)
+      const contextWindow =
+        this.learnedContextWindowTokens !== undefined
+          ? Math.min(configuredContextWindow, this.learnedContextWindowTokens)
+          : configuredContextWindow
+      const estimatedToolSchemaTokens = wireTools.length * 140
+      const estimatedTurnTokens = estimateHistoryTokens(turnMessages) + estimatedToolSchemaTokens
       const autoCompactThreshold = Math.floor(contextWindow * AUTO_COMPACT_THRESHOLD_RATIO)
       const shouldProactivelyCompact =
         turnMessages.length > 3 &&
-        estimateHistoryTokens(turnMessages) >= autoCompactThreshold &&
+        estimatedTurnTokens >= autoCompactThreshold &&
         this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
         this.rapidCompactionCount < AUTO_COMPACT_RAPID_REFILL_LIMIT &&
         autoCompactsThisTurn < 2
@@ -4130,13 +4181,21 @@ export class ChatSession {
           if (
             isContextOverflowError(err) &&
             !options.signal?.aborted &&
-            reactiveCompactionAttempts < 2 &&
+            reactiveCompactionAttempts < 3 &&
             this.consecutiveCompactionFailures < AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES &&
-            turnMessages.length > 2
+            turnMessages.length >= 2
           ) {
             reactiveCompactionAttempts += 1
+            // Learn the server's real effective max_seq ceiling so later rounds in this
+            // session proactively compact BEFORE hitting max_seq again.
+            const observedCeiling = Math.max(4_096, Math.floor(estimatedTurnTokens * 0.85))
+            this.learnedContextWindowTokens =
+              this.learnedContextWindowTokens !== undefined
+                ? Math.min(this.learnedContextWindowTokens, observedCeiling)
+                : observedCeiling
+            const attemptNum = reactiveCompactionAttempts
             return Stream.unwrap(
-              Effect.map(runTurnCompaction("reactive_compact", true), (res) => {
+              Effect.map(runTurnCompaction("reactive_compact", true, attemptNum), (res) => {
                 if (!res.compacted) {
                   return Stream.fail(err)
                 }
