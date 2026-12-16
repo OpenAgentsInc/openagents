@@ -2553,7 +2553,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const executePromptBody = async (
     trimmed: string,
     turnGen: number,
-    options?: { readonly displayUserText?: string | false | undefined }
+    options?: {
+      readonly displayUserText?: string | false | undefined
+      readonly images?: ReadonlyArray<ChatImageAttachment> | undefined
+    }
   ): Promise<{ readonly wasInterrupted?: boolean | undefined } | void> => {
 
     if (!session) {
