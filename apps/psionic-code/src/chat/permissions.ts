@@ -6,6 +6,7 @@
  * `PermissionMode` values (`auto`, `plan`, `manual`, `acceptEdits`, `dontAsk`,
  * `bypassPermissions`).
  */
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -44,7 +45,44 @@ export const AgentPermissionMode = Schema.Literals([
 ])
 export type AgentPermissionMode = typeof AgentPermissionMode.Type
 
-export type ToolApprovalDecision = "allow" | "allow-session" | "deny"
+export type ToolApprovalDecisionKind = "allow" | "allow-session" | "deny"
+
+/**
+ * Legacy string decision union kept backward-compatible for existing callers
+ * (`chatApp.ts`, `session.ts`, `mailbox.ts`, `daemon/server.ts`) until Wave 2
+ * migrates them to `StructuredToolApprovalDecision` / `ToolApprovalResult`.
+ */
+export type ToolApprovalDecision = ToolApprovalDecisionKind
+
+export const PermissionUpdateScope = Schema.Literals([
+  "session",
+  "localSettings",
+  "projectSettings",
+  "userSettings"
+])
+export type PermissionUpdateScope = typeof PermissionUpdateScope.Type
+
+export interface PermissionUpdate {
+  readonly action: "addRule" | "removeRule" | "setMode"
+  readonly rule?: PermissionRule | undefined
+  readonly scope?: PermissionUpdateScope | undefined
+  readonly mode?: AgentPermissionMode | undefined
+}
+
+/**
+ * Structured tool approval decision carrying inline model feedback (on BOTH
+ * `allow` and `deny`), editable/persisted permission updates, optional amended
+ * tool input, and optional permission-mode transitions (e.g. `Shift+Tab` -> `acceptEdits`).
+ */
+export interface StructuredToolApprovalDecision {
+  readonly kind: ToolApprovalDecisionKind
+  readonly feedback?: string | undefined
+  readonly permissionUpdates?: ReadonlyArray<PermissionUpdate> | undefined
+  readonly updatedInput?: Readonly<Record<string, unknown>> | undefined
+  readonly switchToMode?: AgentPermissionMode | undefined
+}
+
+export type ToolApprovalResult = ToolApprovalDecision | StructuredToolApprovalDecision
 
 export interface ToolApprovalRequest {
   readonly toolName: string
@@ -57,6 +95,55 @@ export interface ToolApprovalRequest {
 }
 
 export type ToolApprovalHandler = (request: ToolApprovalRequest) => Promise<ToolApprovalDecision>
+
+export type StructuredToolApprovalHandler = (
+  request: ToolApprovalRequest
+) => Promise<ToolApprovalResult>
+
+/**
+ * Normalize either a legacy string `ToolApprovalDecision` or a structured
+ * `StructuredToolApprovalDecision` into canonical structured form.
+ */
+export function normalizeToolApprovalDecision(
+  result: ToolApprovalResult
+): StructuredToolApprovalDecision {
+  if (typeof result === "string") {
+    return { kind: result }
+  }
+  const trimmedFeedback = result.feedback?.trim()
+  return {
+    kind: result.kind,
+    ...(trimmedFeedback && trimmedFeedback.length > 0 ? { feedback: trimmedFeedback } : {}),
+    ...(result.permissionUpdates && result.permissionUpdates.length > 0
+      ? { permissionUpdates: result.permissionUpdates }
+      : {}),
+    ...(result.updatedInput !== undefined ? { updatedInput: result.updatedInput } : {}),
+    ...(result.switchToMode !== undefined ? { switchToMode: result.switchToMode } : {})
+  }
+}
+
+/**
+ * Extract the legacy string `ToolApprovalDecision` from a `ToolApprovalResult`.
+ */
+export function toLegacyToolApprovalDecision(result: ToolApprovalResult): ToolApprovalDecision {
+  return typeof result === "string" ? result : result.kind
+}
+
+/**
+ * Format user approval/denial feedback into a model-visible directive string
+ * ready to be appended to the `tool_result` content on BOTH `allow` and `deny`.
+ */
+export function formatApprovalFeedbackForModel(
+  result: ToolApprovalResult,
+  toolName: string
+): string | undefined {
+  const normalized = normalizeToolApprovalDecision(result)
+  if (!normalized.feedback) return undefined
+  if (normalized.kind === "deny") {
+    return `User denied ${toolName} with feedback: ${normalized.feedback}`
+  }
+  return `User approved ${toolName} with guidance: ${normalized.feedback}`
+}
 
 /**
  * Parse a user-entered permission mode string (case-insensitive), preserving `"ask"`
@@ -316,6 +403,106 @@ export function loadPersistedPermissionRules(options: {
     }
   }
   return collected
+}
+
+export function formatPermissionRuleSpec(
+  rule: Pick<PermissionRule, "toolName" | "pattern">
+): string {
+  const pat = rule.pattern?.trim()
+  if (!pat || pat.length === 0) return rule.toolName
+  return `${rule.toolName}:${pat}`
+}
+
+export function resolvePermissionSettingsFilePath(options: {
+  readonly cwd: string
+  readonly homeDir?: string | undefined
+  readonly scope: Exclude<PermissionUpdateScope, "session">
+}): string {
+  if (options.scope === "localSettings") {
+    return path.join(options.cwd, ".psionic", "settings.local.json")
+  }
+  if (options.scope === "projectSettings") {
+    return path.join(options.cwd, ".psionic", "settings.json")
+  }
+  const home = options.homeDir ?? os.homedir()
+  return path.join(home, ".openagents", "psionic-code", "settings.json")
+}
+
+export interface PersistPermissionRuleResult {
+  readonly filePath: string
+  readonly spec: string
+  readonly scope: Exclude<PermissionUpdateScope, "session">
+  readonly added: boolean
+}
+
+/**
+ * Atomically persist a permission rule into the target settings file
+ * (`.psionic/settings.local.json`, `.psionic/settings.json`, or
+ * `~/.openagents/psionic-code/settings.json`), preserving existing JSON keys
+ * and deduplicating identical rule specs.
+ */
+export function persistPermissionRuleToSettings(options: {
+  readonly cwd: string
+  readonly homeDir?: string | undefined
+  readonly scope: Exclude<PermissionUpdateScope, "session">
+  readonly rule: PermissionRule
+}): PersistPermissionRuleResult {
+  const filePath = resolvePermissionSettingsFilePath({
+    cwd: options.cwd,
+    homeDir: options.homeDir,
+    scope: options.scope
+  })
+  const spec = formatPermissionRuleSpec(options.rule)
+  const bucket = options.rule.behavior
+
+  let rootObj: Record<string, unknown> = {}
+  if (fs.existsSync(filePath)) {
+    try {
+      const raw = fs.readFileSync(filePath, "utf8")
+      const parsed: unknown = JSON.parse(raw)
+      if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+        rootObj = { ...(parsed as Record<string, unknown>) }
+      }
+    } catch {
+      // Preserve clean object if file was empty or malformed
+      rootObj = {}
+    }
+  }
+
+  const existingPerms =
+    typeof rootObj["permissions"] === "object" &&
+    rootObj["permissions"] !== null &&
+    !Array.isArray(rootObj["permissions"])
+      ? { ...(rootObj["permissions"] as Record<string, unknown>) }
+      : {}
+
+  const existingList = Array.isArray(existingPerms[bucket])
+    ? (existingPerms[bucket] as Array<unknown>).filter(
+        (item): item is string => typeof item === "string"
+      )
+    : []
+
+  const alreadyPresent = existingList.includes(spec)
+  const nextList = alreadyPresent ? existingList : [...existingList, spec]
+  existingPerms[bucket] = nextList
+  rootObj["permissions"] = existingPerms
+
+  if (!alreadyPresent) {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true, mode: 0o700 })
+    const tmpPath = `${filePath}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`
+    fs.writeFileSync(tmpPath, `${JSON.stringify(rootObj, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600
+    })
+    fs.renameSync(tmpPath, filePath)
+  }
+
+  return {
+    filePath,
+    spec,
+    scope: options.scope,
+    added: !alreadyPresent
+  }
 }
 
 export function formatPermissionRulesSummary(rules: ReadonlyArray<PermissionRule>): string {

@@ -20,6 +20,7 @@ import {
 } from "@openagentsinc/agent/tools/fileStateCache.ts"
 import type { ChatMessage } from "./provider.ts"
 import { resolveSessionsDir } from "./transcript.ts"
+import { computeMyersDiff } from "../tui/diff.ts"
 
 export const DEFAULT_MAX_TURN_SNAPSHOTS = 100
 export const DEFAULT_MAX_SNAPSHOT_BLOB_BYTES = 16 * 1024 * 1024 // 16 MiB per file
@@ -117,6 +118,52 @@ export interface TurnRewindResult {
   readonly restoredFiles: ReadonlyArray<string>
   readonly removedFiles: ReadonlyArray<string>
   readonly warnings: ReadonlyArray<string>
+}
+
+export type FileDiffStatStatus = "modified" | "created" | "deleted" | "unchanged" | "binary"
+
+export interface FileDiffStat {
+  readonly filePath: string
+  readonly displayPath: string
+  readonly status: FileDiffStatStatus
+  readonly addedLines: number
+  readonly removedLines: number
+}
+
+export interface TurnDiffStats {
+  readonly targetTurn: number
+  readonly turnsCount: number
+  readonly filesChanged: number
+  readonly addedLines: number
+  readonly removedLines: number
+  readonly files: ReadonlyArray<FileDiffStat>
+  readonly summary: string
+}
+
+export function formatTurnDiffStatsSummary(stats: {
+  readonly filesChanged: number
+  readonly addedLines: number
+  readonly removedLines: number
+}): string {
+  if (stats.filesChanged <= 0) return "no file changes"
+  const fileWord = stats.filesChanged === 1 ? "file" : "files"
+  return `${stats.filesChanged} ${fileWord} · +${stats.addedLines} -${stats.removedLines}`
+}
+
+function isBinaryBuffer(buf: Buffer): boolean {
+  const limit = Math.min(buf.length, 8192)
+  for (let i = 0; i < limit; i += 1) {
+    if (buf[i] === 0) return true
+  }
+  return false
+}
+
+function splitDiffLines(text: string): ReadonlyArray<string> {
+  if (text.length === 0) return []
+  const normalized = text.replace(/\r\n/g, "\n")
+  const trimmedTrailing = normalized.endsWith("\n") ? normalized.slice(0, -1) : normalized
+  if (trimmedTrailing.length === 0) return []
+  return trimmedTrailing.split("\n")
 }
 
 export const REWIND_USAGE = [
@@ -744,6 +791,287 @@ export class TurnSnapshotStore {
       restoredFiles,
       removedFiles,
       warnings
+    }
+  }
+
+  /**
+   * Compute live `+N -M` line and per-file diff statistics comparing the earliest
+   * pre-edit snapshot from `turn` onwards against the current files on disk.
+   *
+   * - `inclusive: true` (default): measures all file mutations made during turns `>= turn`
+   *   (i.e. what would be reverted when rewinding to BEFORE `turn`, matching selecting
+   *   `turn` in the interactive Rewind modal).
+   * - `inclusive: false`: measures all file mutations made strictly after `turn` (`> turn`,
+   *   matching `/rewind turn <turn>`).
+   */
+  getDiffStatsSinceTurn(
+    turn: number,
+    options?: { readonly cwd?: string | undefined; readonly inclusive?: boolean | undefined }
+  ): TurnDiffStats {
+    const inclusive = options?.inclusive !== false
+    const startIndex = this.snapshots.findIndex((s) =>
+      inclusive ? s.turn >= turn : s.turn > turn
+    )
+    if (startIndex < 0) {
+      return {
+        targetTurn: turn,
+        turnsCount: 0,
+        filesChanged: 0,
+        addedLines: 0,
+        removedLines: 0,
+        files: [],
+        summary: "no file changes"
+      }
+    }
+    return this.computeDiffStatsFromIndex(startIndex, turn, options?.cwd)
+  }
+
+  /**
+   * Compute live `+N -M` diff statistics for an arbitrary `RewindSelector`.
+   */
+  getDiffStatsForSelector(
+    selector: RewindSelector,
+    options?: { readonly cwd?: string | undefined }
+  ): TurnDiffStats {
+    if (this.snapshots.length === 0) {
+      return {
+        targetTurn: 0,
+        turnsCount: 0,
+        filesChanged: 0,
+        addedLines: 0,
+        removedLines: 0,
+        files: [],
+        summary: "no file changes"
+      }
+    }
+    let startIndex = -1
+    let targetTurn = 0
+    if (selector.kind === "steps") {
+      const clampedSteps = Math.max(1, Math.min(this.snapshots.length, Math.floor(selector.steps)))
+      startIndex = this.snapshots.length - clampedSteps
+      targetTurn = this.snapshots[startIndex]?.turn ?? 0
+    } else if (selector.kind === "turn-id") {
+      startIndex = this.snapshots.findIndex(
+        (s) => s.id === selector.id || s.turn === selector.turn
+      )
+      targetTurn = selector.turn
+    } else {
+      targetTurn = selector.turn
+      startIndex =
+        selector.turn === 0
+          ? 0
+          : this.snapshots.findIndex((s) => s.turn > selector.turn)
+    }
+
+    if (startIndex < 0) {
+      return {
+        targetTurn,
+        turnsCount: 0,
+        filesChanged: 0,
+        addedLines: 0,
+        removedLines: 0,
+        files: [],
+        summary: "no file changes"
+      }
+    }
+    return this.computeDiffStatsFromIndex(startIndex, targetTurn, options?.cwd)
+  }
+
+  private computeDiffStatsFromIndex(
+    startIndex: number,
+    targetTurn: number,
+    cwd?: string
+  ): TurnDiffStats {
+    const turnsSince = this.snapshots.slice(startIndex)
+    const earliestFileSnapshots = new Map<string, FilePreEditSnapshot>()
+    for (const snap of turnsSince) {
+      for (const [filePath, fileSnap] of snap.files) {
+        if (!earliestFileSnapshots.has(filePath)) {
+          earliestFileSnapshots.set(filePath, fileSnap)
+        }
+      }
+    }
+
+    const fileStats: Array<FileDiffStat> = []
+    let totalAdded = 0
+    let totalRemoved = 0
+    let filesChanged = 0
+
+    for (const [filePath, fileSnap] of earliestFileSnapshots) {
+      const displayPath = formatDisplayPath(cwd, filePath)
+      const existsNow = fs.existsSync(filePath)
+
+      if (!fileSnap.existed) {
+        if (!existsNow) {
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "unchanged",
+            addedLines: 0,
+            removedLines: 0
+          })
+          continue
+        }
+        try {
+          const currentBuf = fs.readFileSync(filePath)
+          if (isBinaryBuffer(currentBuf)) {
+            filesChanged += 1
+            fileStats.push({
+              filePath,
+              displayPath,
+              status: "binary",
+              addedLines: 0,
+              removedLines: 0
+            })
+            continue
+          }
+          const lines = splitDiffLines(currentBuf.toString("utf8"))
+          const added = lines.length
+          totalAdded += added
+          filesChanged += 1
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "created",
+            addedLines: added,
+            removedLines: 0
+          })
+        } catch {
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "unchanged",
+            addedLines: 0,
+            removedLines: 0
+          })
+        }
+        continue
+      }
+
+      // Pre-edit file existed: read its snapshot blob
+      let oldBuf: Buffer | undefined
+      if (fileSnap.contentHash) {
+        const blobPath = this.resolveBlobPath(fileSnap.contentHash)
+        if (fs.existsSync(blobPath)) {
+          try {
+            oldBuf = fs.readFileSync(blobPath)
+          } catch {
+            oldBuf = undefined
+          }
+        }
+      }
+
+      if (!existsNow) {
+        if (oldBuf && !isBinaryBuffer(oldBuf)) {
+          const removed = splitDiffLines(oldBuf.toString("utf8")).length
+          totalRemoved += removed
+          filesChanged += 1
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "deleted",
+            addedLines: 0,
+            removedLines: removed
+          })
+        } else {
+          filesChanged += 1
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: oldBuf ? "binary" : "deleted",
+            addedLines: 0,
+            removedLines: 0
+          })
+        }
+        continue
+      }
+
+      try {
+        const currentBuf = fs.readFileSync(filePath)
+        if (!oldBuf) {
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "unchanged",
+            addedLines: 0,
+            removedLines: 0
+          })
+          continue
+        }
+        if (oldBuf.equals(currentBuf)) {
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "unchanged",
+            addedLines: 0,
+            removedLines: 0
+          })
+          continue
+        }
+        if (isBinaryBuffer(oldBuf) || isBinaryBuffer(currentBuf)) {
+          filesChanged += 1
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "binary",
+            addedLines: 0,
+            removedLines: 0
+          })
+          continue
+        }
+        const oldLines = splitDiffLines(oldBuf.toString("utf8"))
+        const newLines = splitDiffLines(currentBuf.toString("utf8"))
+        const ops = computeMyersDiff(oldLines, newLines)
+        let added = 0
+        let removed = 0
+        for (const op of ops) {
+          if (op.kind === "add") added += 1
+          else if (op.kind === "del") removed += 1
+        }
+        totalAdded += added
+        totalRemoved += removed
+        if (added > 0 || removed > 0 || !oldBuf.equals(currentBuf)) {
+          filesChanged += 1
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "modified",
+            addedLines: added,
+            removedLines: removed
+          })
+        } else {
+          fileStats.push({
+            filePath,
+            displayPath,
+            status: "unchanged",
+            addedLines: 0,
+            removedLines: 0
+          })
+        }
+      } catch {
+        fileStats.push({
+          filePath,
+          displayPath,
+          status: "unchanged",
+          addedLines: 0,
+          removedLines: 0
+        })
+      }
+    }
+
+    fileStats.sort((a, b) => a.displayPath.localeCompare(b.displayPath))
+    return {
+      targetTurn,
+      turnsCount: turnsSince.length,
+      filesChanged,
+      addedLines: totalAdded,
+      removedLines: totalRemoved,
+      files: fileStats,
+      summary: formatTurnDiffStatsSummary({
+        filesChanged,
+        addedLines: totalAdded,
+        removedLines: totalRemoved
+      })
     }
   }
 
