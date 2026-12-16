@@ -1,0 +1,52 @@
+{
+  "title": "Psionic Code Changelog",
+  "subtitle": "Releases for the Psionic Code terminal coding agent.",
+  "downloadLabel": "Download",
+  "docsLabel": "Documentation",
+  "docsHref": "/docs/psionic-code",
+  "releasesLabel": "GitHub",
+  "releasesHref": "https://github.com/OpenAgentsInc/openagents/tree/main/apps/psionic-code",
+  "viewReleaseLabel": "View commit",
+  "releases": [
+    {
+      "tag": "v0.1.18",
+      "date": "Dec 16, 2026",
+      "title": "Persistent Bash, Myers Diffs & Headless Streams",
+      "summary": "Persistent bash working directory and environment, shell AST permission lexer, multimodal image reading, Myers inline diffs, bidirectional stream-json headless mode, local failover, and bash doom-loop recovery.",
+      "targets": "macOS arm64 · Linux · Bun · Node 24+",
+      "href": "https://github.com/OpenAgentsInc/openagents/commit/b7a86a291b"
+    },
+    {
+      "tag": "v0.1.17",
+      "date": "Dec 16, 2026",
+      "title": "Max-Context Recovery & Instant Mid-Turn Commands",
+      "summary": "Automatic local PQ4A max_ctx detection and overflow recovery, immediate mid-turn /export and local slash command execution, and multimodal image serialization with compaction stripping.",
+      "targets": "macOS arm64 · Linux · Bun · Node 24+",
+      "href": "https://github.com/OpenAgentsInc/openagents/commit/7e238d41a1"
+    },
+    {
+      "tag": "v0.1.16",
+      "date": "Dec 16, 2026",
+      "title": "KV-Prefix Preservation & Verified Memory",
+      "summary": "Frozen per-session verified memory and local PQ4A tool surfaces, preserved KV-cache prefixes across Turn-1 briefings, and container read_image and VNC tools.",
+      "targets": "macOS arm64 · Linux · Bun · Node 24+",
+      "href": "https://github.com/OpenAgentsInc/openagents/commit/69c75eb64e"
+    },
+    {
+      "tag": "v0.1.15",
+      "date": "Dec 15, 2026",
+      "title": "Coordinator Mode, Workflows & Managed Daemon",
+      "summary": "Implicit multi-agent teams with file-locked mailboxes and Coordinator Mode, deterministic replayable workflows, nested instructions, cron and sleep scheduling, managed background daemon, and 4-tier enterprise policy.",
+      "targets": "macOS arm64 · Linux · Bun · Node 24+",
+      "href": "https://github.com/OpenAgentsInc/openagents/commit/8d4558bcd2"
+    },
+    {
+      "tag": "v0.1.1",
+      "date": "Dec 15, 2026",
+      "title": "Initial npm Release",
+      "summary": "Fullscreen Effect v4 and OpenTUI terminal coding agent supporting OpenAgents Cloud and local Apple Silicon Metal inference, parallel subagents, MCP, skills, git checkpoints, and /goal + /persistent modes.",
+      "targets": "macOS arm64 · Linux · Bun · Node 24+",
+      "href": "https://github.com/OpenAgentsInc/openagents/commit/920bf8c03f"
+    }
+  ]
+}

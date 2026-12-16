@@ -99,6 +99,18 @@ export const renderPublicRouteIfMatched = <Msg>(
         className: "min-h-screen bg-surface"
       }).children(ChangelogPage(h, { key: "changelog", props: {} }))
 
+    case "PsionicCodeChangelog":
+    case "ChangelogPsionicCode":
+      return ThemeProvider(h, {
+        theme: "dark",
+        className: "min-h-screen bg-surface"
+      }).children(
+        ChangelogPage(h, {
+          key: "psionic-code-changelog",
+          props: { product: "psionic-code" }
+        })
+      )
+
     case "BlogIndex":
       return ThemeProvider(h, {
         theme: "dark",

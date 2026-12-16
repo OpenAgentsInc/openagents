@@ -123,7 +123,6 @@ export const PsionicCodePage = Html.component({
                     .class("oa-psi-info-link")
                     .attrs({
                       href: "/psionic-code/changelog",
-                      "data-native-nav": "true",
                       "data-testid": "psi-changelog-link"
                     })
                     .children("Changelog"),
