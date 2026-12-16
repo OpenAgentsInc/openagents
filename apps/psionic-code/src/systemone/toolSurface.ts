@@ -58,6 +58,14 @@ const RSI_TOOL_SET = new Set<string>([
   "rsi_cloud"
 ])
 const PERSISTENT_TODO_SET = new Set<string>(["todowrite", "todoread"])
+const COORDINATOR_ORCHESTRATION_SET = new Set<string>([
+  "agent",
+  "send_message",
+  "list_agents",
+  "task_stop",
+  "todowrite",
+  "todoread"
+])
 
 const GOTCHA_FILENAMES = ["gotchas.md", path.join(".openagents", "gotchas.md")] as const
 const MAX_GOTCHA_CHARS = 3_000
@@ -95,6 +103,7 @@ export function partitionToolSurface(
     readonly goalActive: boolean
     readonly rsiActive: boolean
     readonly persistentActive: boolean
+    readonly coordinatorActive?: boolean | undefined
     readonly depth: number
   }
 ): ToolSurfacePartition {
@@ -115,6 +124,10 @@ export function partitionToolSurface(
 
   for (const tool of allTools) {
     if (LEAN_CORE_SET.has(tool.name)) {
+      alwaysVisible.push(tool)
+      continue
+    }
+    if (options.coordinatorActive === true && COORDINATOR_ORCHESTRATION_SET.has(tool.name)) {
       alwaysVisible.push(tool)
       continue
     }
@@ -139,7 +152,23 @@ export function partitionToolSurface(
 function lexicalToolMatchScore(tool: WorkspaceTool, promptLower: string): number {
   const nameLow = tool.name.toLowerCase()
   if (promptLower.includes(nameLow)) return 0.9
-  if (nameLow === "agent" && /\b(subagent|delegate|parallel|explore agent|plan agent)\b/.test(promptLower)) {
+  if (nameLow === "agent" && /\b(subagent|delegate|parallel|explore agent|plan agent|coordinator)\b/.test(promptLower)) {
+    return 0.85
+  }
+  if (
+    nameLow === "send_message" &&
+    /\b(send_message|teammate|team|broadcast|message\s+agent|resume\s+agent|follow[- ]?up\s+agent|mailbox|coordinator)\b/.test(
+      promptLower
+    )
+  ) {
+    return 0.85
+  }
+  if (
+    nameLow === "list_agents" &&
+    /\b(list_agents|active\s+agents?|teammates?|team|other\s+sessions?|cross[- ]?session|agents?)\b/.test(
+      promptLower
+    )
+  ) {
     return 0.85
   }
   if (

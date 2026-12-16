@@ -261,6 +261,7 @@ export interface LaunchChatTuiOptions {
   readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
+  readonly coordinatorMode?: boolean | undefined
   readonly trustWorkspace?: boolean | undefined
   readonly promptForWorkspaceTrust?:
     | ((request: {
@@ -2139,8 +2140,10 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               options.persistent === true ||
               options.goal !== undefined ||
               options.rsi !== undefined,
+            coordinatorMode: options.coordinatorMode === true,
             maxGoalContinuations: options.maxContinuations,
             trustedWorkspace: trustGate.trusted,
+            registerInTeamDirectory: true,
             watchSettings: true
           }
         )
@@ -3183,6 +3186,11 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       return
     }
     if (action.kind === "persistent-changed") {
+      appendNotice(action.text, action.enabled ? theme.feedback.success : theme.text.secondary)
+      updateChrome()
+      return
+    }
+    if (action.kind === "coordinator-changed") {
       appendNotice(action.text, action.enabled ? theme.feedback.success : theme.text.secondary)
       updateChrome()
       return

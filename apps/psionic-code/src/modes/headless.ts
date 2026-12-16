@@ -1025,6 +1025,7 @@ export interface HeadlessRunOptions {
   readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
+  readonly coordinatorMode?: boolean | undefined
   /** General turn cap outside `/goal` and `/rsi`. */
   readonly maxTurns?: number | undefined
   /** Optional per-turn tool round cap forwarded to `ChatSession`. */
@@ -1286,6 +1287,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
         subagentEffort,
         permissionMode: options.permissionMode,
         persistentMode,
+        coordinatorMode: options.coordinatorMode === true,
         maxGoalContinuations: options.maxContinuations,
         maxToolRounds: options.maxToolRounds,
         homeDir: options.homeDir,

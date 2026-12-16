@@ -179,6 +179,13 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "coordinator",
+    kind: "local",
+    description: "Toggle Coordinator Mode (4-phase multi-agent orchestration; no direct edit/write/bash)",
+    argumentHint: "[on|off|status]",
+    submitImmediately: true
+  },
+  {
     name: "mcp",
     kind: "local-tui",
     description: "Inspect, connect, or disconnect MCP servers and deferred tools",

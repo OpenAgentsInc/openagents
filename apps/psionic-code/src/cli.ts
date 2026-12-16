@@ -83,6 +83,7 @@ export interface ParsedCliArgs {
   readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
+  readonly coordinator?: boolean | undefined
   readonly policyPath?: string | undefined
   readonly mcpServers?: ReadonlyArray<string> | undefined
   readonly trustWorkspace?: boolean | undefined
@@ -141,6 +142,7 @@ export function formatHelp(): string {
     "  --rsi-cloud             Onboard and run --rsi against OpenAgents Cloud RSI-as-a-Service",
     "  --max-continuations N   Max automatic continuation turns for --goal / --rsi / --persistent (default: 16)",
     "  --persistent            Start session in persistent mode (Codex /persistent parity)",
+    "  --coordinator           Start session in Coordinator Mode (4-phase multi-agent orchestration)",
     "  --policy PATH           Load a custom System One PolicyManifest JSON file",
     "  --mcp [NAMES|all]       Connect discovered MCP server(s) (comma-separated names or 'all')",
     "  --trust-workspace       Explicitly trust the current workspace (enables repo settings & .mcp.json)",
@@ -219,6 +221,7 @@ export function parseCliArgs(
   let exportLoraPath: string | undefined
   let exportNipOptPath: string | undefined
   let persistent: boolean | undefined
+  let coordinator: boolean | undefined
   let email: string | undefined
   let oauthProvider: string | undefined
   let apiKey: string | undefined
@@ -547,6 +550,10 @@ export function parseCliArgs(
     }
     if (arg === "--persistent") {
       persistent = true
+      continue
+    }
+    if (arg === "--coordinator") {
+      coordinator = true
       continue
     }
     if (arg === "--trust-workspace") {
@@ -1051,6 +1058,7 @@ export function parseCliArgs(
       rsiCloud,
       maxContinuations,
       persistent,
+      coordinator,
       policyPath,
       mcpServers,
       trustWorkspace,
@@ -1082,6 +1090,7 @@ export function parseCliArgs(
     rsiCloud,
     maxContinuations,
     persistent,
+    coordinator,
     policyPath,
     mcpServers,
     trustWorkspace,
@@ -1283,6 +1292,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       jsonSchema: parsed.jsonSchema,
       outputFormat: parsed.outputFormat,
       persistent: parsed.persistent,
+      coordinatorMode: parsed.coordinator,
       policyPath: parsed.policyPath,
       mcpServers: parsed.mcpServers,
       trustWorkspace: parsed.trustWorkspace,
@@ -1347,6 +1357,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     rsiCloud: parsed.rsiCloud,
     maxContinuations: parsed.maxContinuations,
     persistent: parsed.persistent,
+    coordinatorMode: parsed.coordinator,
     trustWorkspace: parsed.trustWorkspace
   })
   return 0

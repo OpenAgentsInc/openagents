@@ -51,6 +51,9 @@ export interface ToolApprovalRequest {
   readonly summary: string
   readonly rawArgs: string
   readonly reason?: string | undefined
+  /** Optional worker attribution when a subagent/teammate bubbles a permission request to the leader. */
+  readonly workerId?: string | undefined
+  readonly workerName?: string | undefined
 }
 
 export type ToolApprovalHandler = (request: ToolApprovalRequest) => Promise<ToolApprovalDecision>

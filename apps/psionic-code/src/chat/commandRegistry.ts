@@ -231,6 +231,11 @@ export type SlashActionResult =
       readonly text: string
     }
   | {
+      readonly kind: "coordinator-changed"
+      readonly enabled: boolean
+      readonly text: string
+    }
+  | {
       readonly kind: "trust-changed"
       readonly trusted: boolean
       readonly canonicalPath: string
@@ -281,6 +286,8 @@ export interface CommandSessionAdapter {
     readonly enabled: boolean
     readonly restoredEffort?: ReasoningEffortProfile | undefined
   }
+  readonly isCoordinatorMode: () => boolean
+  readonly setCoordinatorMode: (enabled: boolean) => boolean
   readonly getPermissionMode: () => AgentPermissionMode
   readonly setPermissionMode: (mode: AgentPermissionMode) => void
   readonly getPermissionRules: () => ReadonlyArray<PermissionRule>
@@ -619,6 +626,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       `Mode:        ${ctx.getMode()}`,
       `Permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
       `Sandbox:    ${ctx.formatSandboxStatusLine()}`,
+      `Coordinator: ${ctx.isCoordinatorMode() ? "on" : "off"} (/coordinator)`,
       `Persistent:  ${ctx.isPersistentMode() ? "on" : "off"} (/persistent)`,
       `Goal:        ${goalLine}`,
       `Account:     ${accountLine}`,
@@ -925,6 +933,36 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: lines.join("\n")
+    }
+  },
+
+  coordinator: (args, _raw, ctx) => {
+    const arg = args.trim().toLowerCase()
+    if (arg === "status") {
+      return {
+        kind: "output",
+        text: `Coordinator Mode is ${ctx.isCoordinatorMode() ? "ON" : "OFF"}. Toggle with /coordinator [on|off|status].`
+      }
+    }
+    if (arg.length > 0 && arg !== "on" && arg !== "enable" && arg !== "off" && arg !== "disable") {
+      return {
+        kind: "output",
+        text: "Usage: /coordinator [on|off|status]"
+      }
+    }
+    const shouldEnable =
+      arg === "on" || arg === "enable"
+        ? true
+        : arg === "off" || arg === "disable"
+          ? false
+          : !ctx.isCoordinatorMode()
+    const effective = ctx.setCoordinatorMode(shouldEnable)
+    return {
+      kind: "coordinator-changed",
+      enabled: effective,
+      text: effective
+        ? "Coordinator Mode enabled — 4-phase orchestration active (`edit`, `write`, `bash` stripped from leader; use `agent`, `send_message`, `list_agents`, and read-only tools)."
+        : "Coordinator Mode disabled — direct workspace tools restored on leader."
     }
   },
 

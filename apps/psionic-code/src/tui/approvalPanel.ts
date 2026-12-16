@@ -279,9 +279,14 @@ export function formatApprovalPreview(
   const maxPreviewLines = Math.max(4, options?.maxPreviewLines ?? 10)
   const maxCommandChars = Math.max(80, options?.maxCommandChars ?? 480)
   const queueBadge = total >= 1 ? `${position} of ${total}` : undefined
+  const workerLabel =
+    request.workerName && request.workerId && request.workerName !== request.workerId
+      ? `${request.workerName} (${request.workerId})`
+      : (request.workerName ?? request.workerId)
+  const workerSuffix = workerLabel ? ` [worker: ${workerLabel}]` : ""
   const title = queueBadge
-    ? `Permission required · ${request.toolName} (${queueBadge})`
-    : `Permission required · ${request.toolName}`
+    ? `Permission required · ${request.toolName}${workerSuffix} (${queueBadge})`
+    : `Permission required · ${request.toolName}${workerSuffix}`
 
   const args = parseToolArgs(request.rawArgs)
   const sandboxBypass = extractDangerouslyDisableSandbox(request.toolName, request.rawArgs)
@@ -292,6 +297,9 @@ export function formatApprovalPreview(
   const suggestedPatternSpec = suggestPatternRuleSpec(request)
 
   const lines: Array<ApprovalPreviewLine> = [{ kind: "header", text: title }]
+  if (workerLabel) {
+    lines.push({ kind: "meta", text: `Worker: ${workerLabel}` })
+  }
   if (reason) {
     lines.push({ kind: "meta", text: `Reason: ${reason}` })
   }

@@ -103,6 +103,19 @@ import {
   createReadPdfWorkspaceTool,
   type CreateReadPdfToolOptions
 } from "../tools/pdfTool.ts"
+import { TeamMailboxStore } from "../agents/mailbox.ts"
+import {
+  ImplicitTeamManager,
+  buildPsionicCoordinatorSystemPrompt,
+  createWorkerApprovalHandler,
+  isToolAllowedInCoordinatorMode
+} from "../agents/team.ts"
+import {
+  LIST_AGENTS_TOOL_NAME,
+  SEND_MESSAGE_TOOL_NAME,
+  createTeamTools,
+  isSendMessageTool
+} from "../tools/teamTools.ts"
 import { TASK_STOP_TOOL_NAME, createTaskStopTool } from "../tools/taskTools.ts"
 import {
   WEBSEARCH_TOOL_NAME,
@@ -578,6 +591,24 @@ export interface ChatSessionOptions {
   readonly allowedToolsPolicy?: ReadonlyArray<string> | undefined
   readonly disallowedToolsPolicy?: ReadonlyArray<string> | undefined
   readonly enablePlugins?: boolean | undefined
+  /** Enable Coordinator Mode (4-phase orchestration, strips direct edit/write/bash from leader). */
+  readonly coordinatorMode?: boolean | undefined
+  /** Override directory for file-locked team mailboxes and cross-session `registry.json`. */
+  readonly teamsDir?: string | undefined
+  /** Optional explicit team namespace ID (defaults to this session's `sessionId`). */
+  readonly teamId?: string | undefined
+  /** Optional leader agent ID for out-of-process worker sessions (enables mailbox permission IPC fallback). */
+  readonly leaderAgentId?: string | undefined
+  /** Human-readable name registered for this session's agent in `registry.json`. */
+  readonly agentName?: string | undefined
+  /** Role label registered for this session's agent in `registry.json`. */
+  readonly agentRole?: string | undefined
+  /** Explicitly register this session in `registry.json` on startup. */
+  readonly registerInTeamDirectory?: boolean | undefined
+  /** Timeout (ms) for mailbox-based permission IPC fallback (default: 15000). */
+  readonly mailboxPermissionTimeoutMs?: number | undefined
+  /** Poll interval (ms) for mailbox-based permission IPC fallback (default: 20). */
+  readonly mailboxPermissionPollIntervalMs?: number | undefined
 }
 
 function extractToolFilePath(rawArgs: string): string | undefined {
@@ -641,6 +672,20 @@ export class ChatSession {
   private readonly depth: number
   private readonly maxToolRounds: number
   private readonly subagents: SubagentRegistry
+  private readonly teamManager: ImplicitTeamManager | undefined
+  private coordinatorMode: boolean
+  private readonly mailboxApprovalConfig:
+    | {
+        readonly teamsDir?: string | undefined
+        readonly homeDir?: string | undefined
+        readonly teamId: string
+        readonly leaderId: string
+        readonly workerId: string
+        readonly workerName: string
+        readonly timeoutMs?: number | undefined
+        readonly pollIntervalMs?: number | undefined
+      }
+    | undefined
   private readonly taskRuntime: TaskRuntime
   private readonly workflowsDir: string
   private readonly enableBackgroundReviews: boolean | undefined
@@ -788,6 +833,7 @@ export class ChatSession {
         : DEFAULT_MAX_TOOL_ROUNDS
     this.contextWindowTokensOverride = sessionOptions?.contextWindowTokens
     this.subagents = new SubagentRegistry()
+    this.coordinatorMode = this.depth === 0 && sessionOptions?.coordinatorMode === true
     this.enableBackgroundReviews = sessionOptions?.enableBackgroundReviews
     this.taskRuntime =
       sessionOptions?.taskRuntime ??
@@ -971,6 +1017,10 @@ export class ChatSession {
         ...m,
         ...(m.toolCalls ? { toolCalls: m.toolCalls.map((tc) => ({ ...tc })) } : {})
       }))
+      const priorUserTurns = this.history.filter((m) => m.role === "user").length
+      if (priorUserTurns > 0) {
+        this.turns = priorUserTurns
+      }
     }
     if (
       this.goalStore.getGoal()?.status === "active" ||
@@ -1086,6 +1136,117 @@ export class ChatSession {
         )
       }
     }
+    const createManagedChildSession = (
+      input: import("./subagent.ts").SubagentSessionFactoryInput
+    ): ChatSession =>
+      new ChatSession(
+        input.endpoint,
+        input.systemPrompt,
+        input.catalog,
+        input.mode,
+        this.cloudAuth,
+        input.tools,
+        input.cwd,
+        input.transcript,
+        {
+          depth: input.depth,
+          maxToolRounds: input.maxToolRounds,
+          enableSubagents: false,
+          enablePlugins: false,
+          reasoningEffort: input.reasoningEffort,
+          contentReplacementState: this.contentReplacementState.clone(),
+          fileStateCache:
+            input.subagentType === "fork"
+              ? this.fileStateCache.clone()
+              : new FileStateCache(),
+          spillBaseTmpDir: this.spillBaseTmpDir,
+          lspBridge: this.lspBridge,
+          permissionMode: input.permissionMode,
+          permissionModeFloor: input.permissionMode,
+          permissionRules: this.getPermissionRules(),
+          loadSettingsPermissions: false,
+          hooks: this.hookRunner.getSnapshot(),
+          loadSettingsHooks: false,
+          hookFetchImpl: this.hookFetchImpl,
+          hookLookupImpl: this.hookLookupImpl,
+          inheritedSkills: input.skills,
+          allowedToolsPolicy: input.allowedToolsPolicy,
+          disallowedToolsPolicy: input.disallowedToolsPolicy,
+          initialHistory: input.initialHistory,
+          worktreeRoot: input.worktreeRoot,
+          homeDir: this.homeDir,
+          sandbox: this.getSandboxOptionsForChild(),
+          trustedWorkspace: this.workspaceTrusted,
+          scrubEnv: this.scrubEnvEnabled,
+          envAllowlist: this.envAllowlist
+        }
+      )
+
+    if (this.depth === 0) {
+      this.teamManager = new ImplicitTeamManager({
+        sessionId: this.getSessionId(),
+        teamId: sessionOptions?.teamId,
+        leaderId: this.agentId,
+        leaderName: sessionOptions?.agentName ?? "leader",
+        leaderRole:
+          sessionOptions?.agentRole ?? (this.coordinatorMode ? "coordinator" : "leader"),
+        getCwd: () => this.cwd,
+        getEndpoint: () => this.endpoint,
+        getCatalog: () => this.catalog,
+        getMode: () => this.mode,
+        getCloudAuth: () => this.cloudAuth,
+        getDefaultSubagentModel: () => this.subagentModel,
+        getParentReasoningEffort: () => this.reasoningEffort,
+        getDefaultSubagentEffort: () => this.subagentEffort,
+        getBaseTools: () => this.baseTools,
+        getDynamicTools: () => this.dynamicTools,
+        getSkills: () => this.skills,
+        getPermissionMode: () => this.permissionMode,
+        onLeaderAllowSessionRule: (toolName, _opts) => {
+          // preserveMode: true — adds session allow rule without ever weakening leader permissionMode
+          this.addSessionAllowRule(toolName)
+        },
+        getParentTranscript: () => this.transcript,
+        getHomeDir: () => this.homeDir,
+        teamsDir: sessionOptions?.teamsDir,
+        subagentRegistry: this.subagents,
+        taskRuntime: this.taskRuntime,
+        createChildSession: createManagedChildSession,
+        autoRegisterLeader:
+          sessionOptions?.registerInTeamDirectory === true ||
+          sessionOptions?.teamsDir !== undefined ||
+          sessionOptions?.homeDir !== undefined,
+        mailboxPermissionTimeoutMs: sessionOptions?.mailboxPermissionTimeoutMs,
+        mailboxPermissionPollIntervalMs: sessionOptions?.mailboxPermissionPollIntervalMs
+      })
+    } else {
+      this.teamManager = undefined
+    }
+
+    const explicitLeaderId = sessionOptions?.leaderAgentId?.trim()
+    if (explicitLeaderId && explicitLeaderId.length > 0) {
+      this.mailboxApprovalConfig = {
+        teamsDir: sessionOptions?.teamsDir,
+        homeDir: this.homeDir,
+        teamId: sessionOptions?.teamId?.trim() || this.getSessionId(),
+        leaderId: explicitLeaderId,
+        workerId: this.agentId,
+        workerName: sessionOptions?.agentName?.trim() || this.agentId,
+        timeoutMs: sessionOptions?.mailboxPermissionTimeoutMs,
+        pollIntervalMs: sessionOptions?.mailboxPermissionPollIntervalMs
+      }
+    } else {
+      this.mailboxApprovalConfig = undefined
+    }
+
+    if (this.depth === 0 && this.teamManager) {
+      const teamTools = createTeamTools(this.teamManager)
+      for (const teamTool of teamTools) {
+        if (!tools.some((t) => t.name === teamTool.name)) {
+          extraBuiltins.push(teamTool)
+        }
+      }
+    }
     const shouldAttachAgent =
       this.depth === 0 &&
       sessionOptions?.enableSubagents !== false &&
@@ -1131,8 +1292,33 @@ export class ChatSession {
         },
         registry: this.subagents,
         taskRuntime: this.taskRuntime,
-        onSubagentStart: (info) =>
-          this.dispatchHook({
+        wrapApprovalHandler: ({ workerId, workerName, leaderHandler, signal }) =>
+          this.teamManager
+            ? createWorkerApprovalHandler({
+                workerId,
+                workerName,
+                workerSessionId: this.getSessionId(),
+                leaderId: this.agentId,
+                teamId: this.teamManager.teamId,
+                mailbox: this.teamManager.mailbox,
+                leaderOnApprovalRequest: leaderHandler,
+                onLeaderAllowSessionRule: (toolName, _opts) => {
+                  this.addSessionAllowRule(toolName)
+                },
+                enableMailboxFallback: false,
+                signal
+              })
+            : leaderHandler,
+        onSubagentStart: (info) => {
+          this.teamManager?.recordSubagentLifecycle({
+            agentId: info.subagentId,
+            name: info.description,
+            role: info.subagentType,
+            cwd: info.cwd ?? this.cwd,
+            status: "running",
+            sidechainPath: info.sidechainPath
+          })
+          return this.dispatchHook({
             ...this.buildHookBaseFields(),
             event: "SubagentStart",
             subagentId: info.subagentId,
@@ -1140,9 +1326,18 @@ export class ChatSession {
             description: info.description,
             model: info.model,
             permissionMode: info.permissionMode
-          }).pipe(Effect.asVoid),
-        onSubagentStop: (info) =>
-          this.dispatchHook({
+          }).pipe(Effect.asVoid)
+        },
+        onSubagentStop: (info) => {
+          this.teamManager?.recordSubagentLifecycle({
+            agentId: info.subagentId,
+            name: this.subagents.get(info.subagentId)?.description ?? info.subagentId,
+            role: info.subagentType,
+            cwd: info.cwd ?? this.cwd,
+            status: info.status === "stopped" ? "stopped" : info.ok ? "completed" : "failed",
+            sidechainPath: info.sidechainPath
+          })
+          return this.dispatchHook({
             ...this.buildHookBaseFields(),
             event: "SubagentStop",
             subagentId: info.subagentId,
@@ -1153,50 +1348,9 @@ export class ChatSession {
             toolCount: info.toolCount,
             tokenCount: info.tokenCount,
             ...(info.error !== undefined ? { error: info.error } : {})
-          }).pipe(Effect.asVoid),
-        createChildSession: (input) =>
-          new ChatSession(
-            input.endpoint,
-            input.systemPrompt,
-            input.catalog,
-            input.mode,
-            this.cloudAuth,
-            input.tools,
-            input.cwd,
-            input.transcript,
-            {
-              depth: input.depth,
-              maxToolRounds: input.maxToolRounds,
-              enableSubagents: false,
-              enablePlugins: false,
-              reasoningEffort: input.reasoningEffort,
-              contentReplacementState: this.contentReplacementState.clone(),
-              fileStateCache:
-                input.subagentType === "fork"
-                  ? this.fileStateCache.clone()
-                  : new FileStateCache(),
-              spillBaseTmpDir: this.spillBaseTmpDir,
-              lspBridge: this.lspBridge,
-              permissionMode: input.permissionMode,
-              permissionModeFloor: input.permissionMode,
-              permissionRules: this.configuredPermissionRules,
-              loadSettingsPermissions: false,
-              hooks: this.hookRunner.getSnapshot(),
-              loadSettingsHooks: false,
-              hookFetchImpl: this.hookFetchImpl,
-              hookLookupImpl: this.hookLookupImpl,
-              inheritedSkills: input.skills,
-              allowedToolsPolicy: input.allowedToolsPolicy,
-              disallowedToolsPolicy: input.disallowedToolsPolicy,
-              initialHistory: input.initialHistory,
-              worktreeRoot: input.worktreeRoot,
-              homeDir: this.homeDir,
-              sandbox: this.getSandboxOptionsForChild(),
-              trustedWorkspace: this.workspaceTrusted,
-              scrubEnv: this.scrubEnvEnabled,
-              envAllowlist: this.envAllowlist
-            }
-          )
+          }).pipe(Effect.asVoid)
+        },
+        createChildSession: createManagedChildSession
       })
       this.subagentTool = subagentTool
       attachedSubagentTool = subagentTool
@@ -1290,6 +1444,14 @@ export class ChatSession {
 
     if (this.explicitSystemPrompt !== undefined) {
       const dynamicExtras: Array<string> = []
+      if (this.coordinatorMode) {
+        dynamicExtras.push(
+          buildPsionicCoordinatorSystemPrompt({
+            cwd: this.cwd,
+            modelIdentity: this.getActiveModelLabel() ?? this.endpoint.model
+          })
+        )
+      }
       if (invokedSkillsBlock.length > 0) dynamicExtras.push(invokedSkillsBlock)
       if (outputStyleBlock.length > 0) dynamicExtras.push(outputStyleBlock)
       if (dynamicExtras.length === 0) {
@@ -1317,6 +1479,14 @@ export class ChatSession {
       ? buildHeadlessSystemPrompt(this.cwd, identity)
       : buildDefaultSystemPrompt(this.cwd, identity)
     const sections: Array<string> = [base]
+    if (this.coordinatorMode) {
+      sections.push(
+        buildPsionicCoordinatorSystemPrompt({
+          cwd: this.cwd,
+          modelIdentity: identity.label ?? identity.model
+        })
+      )
+    }
     const instructionsBlock = formatWorkspaceInstructionsBlock(this.workspaceInstructions)
     if (instructionsBlock.length > 0) {
       sections.push(instructionsBlock)
@@ -1592,6 +1762,18 @@ export class ChatSession {
           content: validation.error
         }
       }
+      if (self.coordinatorMode) {
+        const coordCheck = isToolAllowedInCoordinatorMode(tool)
+        if (!coordCheck.allowed) {
+          return {
+            ok: false,
+            preview: "blocked (coordinator mode)",
+            content:
+              coordCheck.reason ??
+              `Blocked '${tool.name}' because Coordinator Mode prohibits direct mutations. Delegate via \`agent\` or \`send_message\`.`
+          }
+        }
+      }
       const sandboxBypassRequested =
         self.containerBinding === null &&
         self.hostShellSandboxEnabled &&
@@ -1713,6 +1895,7 @@ export class ChatSession {
       goalActive: this.goalStore.getGoal() !== undefined,
       rsiActive: this.rsiStore.getLoop() !== undefined,
       persistentActive: this.persistentMode,
+      coordinatorActive: this.coordinatorMode,
       depth: this.depth
     })
     const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
@@ -1722,21 +1905,23 @@ export class ChatSession {
               (t) =>
                 t.readOnly ||
                 t.name === AGENT_TOOL_NAME ||
+                t.name === SEND_MESSAGE_TOOL_NAME ||
+                t.name === LIST_AGENTS_TOOL_NAME ||
                 t.name === EXECUTE_BATCH_TOOL_NAME ||
                 t.name === WORKFLOW_TOOL_NAME
             )
           : list
+      if (this.coordinatorMode) {
+        filtered = filtered.filter((t) => isToolAllowedInCoordinatorMode(t).allowed)
+      }
       if (this.containerBinding !== null) {
         filtered = filtered.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
       }
       return filtered
     }
     const visibleBase = filterForSession(partition.alwaysVisible)
-    const deferredCandidatePool =
-      this.containerBinding !== null
-        ? partition.dynamicCandidates.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
-        : partition.dynamicCandidates
-    const dynamicToolCandidates = filterForSession(partition.dynamicCandidates)
+    const deferredCandidatePool = filterForSession(partition.dynamicCandidates)
+    const dynamicToolCandidates = deferredCandidatePool
     // Include registered (even blanket-denied) tools in toolMap so hallucinated calls
     // hit `evaluatePermission()` and return an explicit permission-rule denial.
     const toolMap = new Map<string, WorkspaceTool>(allRegistered.map((t) => [t.name, t]))
@@ -1805,6 +1990,31 @@ export class ChatSession {
     return this.subagents
   }
 
+  getTeamManager(): ImplicitTeamManager | undefined {
+    return this.teamManager
+  }
+
+  isCoordinatorMode(): boolean {
+    return this.coordinatorMode
+  }
+
+  setCoordinatorMode(enabled: boolean): boolean {
+    if (this.depth > 0) {
+      return false
+    }
+    const prev = this.coordinatorMode
+    this.coordinatorMode = enabled
+    if (prev !== enabled) {
+      this.scheduleConfigChange("coordinatorMode", String(prev), String(enabled), "session")
+      if (this.teamManager) {
+        this.teamManager.mailbox.updateAgentStatusSync(this.agentId, this.getSessionId(), {
+          role: enabled ? "coordinator" : "leader"
+        })
+      }
+    }
+    return this.coordinatorMode
+  }
+
   getTaskRuntime(): TaskRuntime {
     return this.taskRuntime
   }
@@ -1841,6 +2051,7 @@ export class ChatSession {
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
     this.disposeSettingsWatcher()
+    this.teamManager?.disposeSync()
     this.taskRuntime.disposeSync()
   }
 
@@ -3228,6 +3439,8 @@ export class ChatSession {
       isPersistentMode: () => this.persistentMode,
       enablePersistentMode: () => this.enablePersistentMode(),
       disablePersistentMode: () => this.disablePersistentMode(),
+      isCoordinatorMode: () => this.coordinatorMode,
+      setCoordinatorMode: (enabled) => this.setCoordinatorMode(enabled),
       getPermissionMode: () => this.permissionMode,
       setPermissionMode: (mode) => this.setPermissionMode(mode),
       getPermissionRules: () => this.getPermissionRules(),
@@ -3910,6 +4123,7 @@ export class ChatSession {
         const modeCheckReadOnly =
           inputReadOnly ||
           permTarget.effectiveName === AGENT_TOOL_NAME ||
+          permTarget.effectiveName === SEND_MESSAGE_TOOL_NAME ||
           permTarget.effectiveName === EXECUTE_BATCH_TOOL_NAME
         const permDecision = sessionSelf.evaluateToolPermission(permTarget.effectiveName, {
           isReadOnly: modeCheckReadOnly,
@@ -4031,6 +4245,21 @@ export class ChatSession {
             }
           }
 
+          if (sessionSelf.coordinatorMode) {
+            const coordCheck = isToolAllowedInCoordinatorMode(target.effectiveTool)
+            if (!coordCheck.allowed) {
+              return {
+                allowed: false as const,
+                preview: "blocked (coordinator mode)",
+                content:
+                  coordCheck.reason ??
+                  `Blocked '${target.effectiveName}' because Coordinator Mode prohibits direct mutations. Delegate via \`agent\` or \`send_message\`.`,
+                effectiveRawArgs: currentRawArgs,
+                parsedInput: currentInput
+              }
+            }
+          }
+
           // PreToolUse lifecycle hook (runs before execution; may inspect, rewrite input,
           // add context, defer, ask, or deny — NEVER bypasses explicit deny/ask/plan/sandbox/safety).
           const preHookRes = yield* sessionSelf.dispatchHook(
@@ -4083,6 +4312,7 @@ export class ChatSession {
           const modeCheckReadOnly =
             inputReadOnly ||
             target.effectiveName === AGENT_TOOL_NAME ||
+            target.effectiveName === SEND_MESSAGE_TOOL_NAME ||
             target.effectiveName === EXECUTE_BATCH_TOOL_NAME ||
             target.effectiveName === WORKFLOW_TOOL_NAME
           const permDecision = sessionSelf.evaluateToolPermission(target.effectiveName, {
@@ -4251,7 +4481,25 @@ export class ChatSession {
               }
             }
 
-            const approvalRequest = options.onApprovalRequest
+            const approvalRequest =
+              options.onApprovalRequest ??
+              (sessionSelf.mailboxApprovalConfig
+                ? createWorkerApprovalHandler({
+                    workerId: sessionSelf.mailboxApprovalConfig.workerId,
+                    workerName: sessionSelf.mailboxApprovalConfig.workerName,
+                    workerSessionId: sessionSelf.getSessionId(),
+                    leaderId: sessionSelf.mailboxApprovalConfig.leaderId,
+                    teamId: sessionSelf.mailboxApprovalConfig.teamId,
+                    mailbox: new TeamMailboxStore({
+                      teamsDir: sessionSelf.mailboxApprovalConfig.teamsDir,
+                      homeDir: sessionSelf.mailboxApprovalConfig.homeDir
+                    }),
+                    enableMailboxFallback: true,
+                    mailboxTimeoutMs: sessionSelf.mailboxApprovalConfig.timeoutMs,
+                    mailboxPollIntervalMs: sessionSelf.mailboxApprovalConfig.pollIntervalMs,
+                    signal: options.signal
+                  })
+                : undefined)
             if (!approvalRequest) {
               const previewLabel = !worktreeCheck.safe
                 ? "blocked (worktree confinement)"
@@ -4716,20 +4964,29 @@ export class ChatSession {
                     emitProgress(detail)
                   }
                 })
-              : isWorkflowTool(permTarget.effectiveTool)
-                ? yield* permTarget.effectiveTool.executeWithHooks(
-                    executedEffectiveRawArgs,
-                    callToolContext,
-                    {
-                      signal: toolSignal,
-                      fetchImpl: options.fetchImpl,
-                      onApprovalRequest: options.onApprovalRequest,
-                      parentForkSnapshot: roundForkSnapshot,
-                      onProgress: (detail) => {
-                        emitProgress(detail)
-                      }
+              : isSendMessageTool(tool)
+                ? yield* tool.executeWithHooks(executedCallArgs, callToolContext, {
+                    signal: toolSignal,
+                    fetchImpl: options.fetchImpl,
+                    onApprovalRequest: options.onApprovalRequest,
+                    onProgress: (detail) => {
+                      emitProgress(detail)
                     }
-                  )
+                  })
+                : isWorkflowTool(permTarget.effectiveTool)
+                  ? yield* permTarget.effectiveTool.executeWithHooks(
+                      executedEffectiveRawArgs,
+                      callToolContext,
+                      {
+                        signal: toolSignal,
+                        fetchImpl: options.fetchImpl,
+                        onApprovalRequest: options.onApprovalRequest,
+                        parentForkSnapshot: roundForkSnapshot,
+                        onProgress: (detail) => {
+                          emitProgress(detail)
+                        }
+                      }
+                    )
                 : isExecuteBatchTool(permTarget.effectiveTool)
                   ? yield* permTarget.effectiveTool.executeWithGate(
                       executedEffectiveRawArgs,

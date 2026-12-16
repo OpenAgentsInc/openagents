@@ -408,6 +408,8 @@ export interface SubagentToolDeps {
         readonly description: string
         readonly model: string
         readonly permissionMode: AgentPermissionMode
+        readonly cwd?: string | undefined
+        readonly sidechainPath?: string | undefined
       }) => Effect.Effect<void>)
     | undefined
   readonly onSubagentStop?:
@@ -419,8 +421,18 @@ export interface SubagentToolDeps {
         readonly durationMs: number
         readonly toolCount: number
         readonly tokenCount: number
+        readonly cwd?: string | undefined
+        readonly sidechainPath?: string | undefined
         readonly error?: string | undefined
       }) => Effect.Effect<void>)
+    | undefined
+  readonly wrapApprovalHandler?:
+    | ((info: {
+        readonly workerId: AgentId
+        readonly workerName: string
+        readonly leaderHandler?: ToolApprovalHandler | undefined
+        readonly signal?: AbortSignal | undefined
+      }) => ToolApprovalHandler | undefined)
     | undefined
   readonly createChildSession: (input: SubagentSessionFactoryInput) => SubagentSessionLike
 }
@@ -1217,6 +1229,16 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         deps.getDefaultSubagentEffort?.()
       )
 
+      const wrappedApprovalForChild = (signal?: AbortSignal): ToolApprovalHandler | undefined =>
+        deps.wrapApprovalHandler
+          ? deps.wrapApprovalHandler({
+              workerId: subagentId,
+              workerName: args.description,
+              leaderHandler: hooks.onApprovalRequest,
+              signal
+            })
+          : hooks.onApprovalRequest
+
       // Opt-in isolated Git worktree setup (`isolation: "worktree"`).
       let worktreeHandle: IsolatedWorktreeHandle | undefined
       let worktreeGateNote: string | undefined
@@ -1235,16 +1257,19 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         worktreeHandle = created.worktree
         if (worktreeHandle.setupScriptGate.decision === "ask_approval") {
           // Never execute an unapproved `.coder/worktree.json` setup script automatically.
-          if (hooks.onApprovalRequest && worktreeHandle.setupScriptCommand) {
+          const setupApprovalHandler = wrappedApprovalForChild(hooks.signal)
+          if (setupApprovalHandler && worktreeHandle.setupScriptCommand) {
             const decision = yield* Effect.promise(() =>
-              hooks.onApprovalRequest!({
+              setupApprovalHandler({
                 toolName: "worktree_setup",
                 summary: `Approve .coder/worktree.json setup script (${worktreeHandle!.setupScriptGate.scriptSha256?.slice(0, 12) ?? "unverified"})`,
                 rawArgs: JSON.stringify({
                   repoRoot: worktreeHandle!.repoRoot,
                   scriptCommand: worktreeHandle!.setupScriptCommand,
                   scriptSha256: worktreeHandle!.setupScriptGate.scriptSha256
-                })
+                }),
+                workerId: subagentId,
+                workerName: args.description
               })
             )
             if (decision === "deny") {
@@ -1432,7 +1457,9 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
           subagentType,
           description: args.description,
           model: resolvedEndpoint.endpoint.model,
-          permissionMode: childPermissionMode
+          permissionMode: childPermissionMode,
+          cwd: effectiveCwd,
+          ...(sidechain?.jsonlPath !== undefined ? { sidechainPath: sidechain.jsonlPath } : {})
         })
       }
 
@@ -1445,6 +1472,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         readonly turnTokens: number
       }): WorkspaceToolOutput => {
         const durationMs = Date.now() - startedAt
+        sidechain?.writer.flushSync()
         if (deps.onSubagentStop) {
           Effect.runFork(
             deps.onSubagentStop({
@@ -1455,6 +1483,8 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
               durationMs,
               toolCount: runResult.turnTools,
               tokenCount: runResult.turnTokens,
+              cwd: effectiveCwd,
+              ...(sidechain?.jsonlPath !== undefined ? { sidechainPath: sidechain.jsonlPath } : {}),
               ...(runResult.error !== undefined ? { error: runResult.error } : {})
             })
           )
@@ -1565,7 +1595,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
               const bgHooks: SubagentRuntimeHooks = {
                 signal,
                 fetchImpl: hooks.fetchImpl,
-                onApprovalRequest: hooks.onApprovalRequest,
+                onApprovalRequest: wrappedApprovalForChild(signal),
                 onProgress: (detail) => {
                   appendOutput(`[progress] ${detail}\n`)
                   hooks.onProgress?.(detail)
@@ -1623,6 +1653,7 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         const fgHooks: SubagentRuntimeHooks = {
           ...hooks,
           signal: bridgedAbort.signal,
+          onApprovalRequest: wrappedApprovalForChild(bridgedAbort.signal),
           onProgress: (detail) => {
             const line = `[progress] ${detail}\n`
             if (liveAppendOutput) {
@@ -1719,7 +1750,10 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         return finalizeSubagentResult(outcome.res)
       }
 
-      const runResult = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, hooks)
+      const runResult = yield* streamIntoSubagentRecord(record, childPrompt, deps.registry, {
+        ...hooks,
+        onApprovalRequest: wrappedApprovalForChild(hooks.signal)
+      })
       return finalizeSubagentResult(runResult)
     })
 
