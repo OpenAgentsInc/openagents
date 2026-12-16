@@ -43,7 +43,20 @@ import {
 } from "../skills/discovery.ts"
 import type { SessionContainerBinding } from "@openagentsinc/agent/sandbox/containerToolRouter.ts"
 import { wrapWorkspaceToolsForContainer } from "../tools/containerTools.ts"
-import { TodoStore, createTodoTools, createWebFetchTool } from "../tools/extraTools.ts"
+import {
+  TodoStore,
+  createTodoTools,
+  createWebFetchTool,
+  type WebFetchDnsLookup
+} from "../tools/extraTools.ts"
+import {
+  HookRunner,
+  arbitratePreToolDecision,
+  type HookDefinition,
+  type HookDispatchResult,
+  type HookEventPayload,
+  type HookReloadResult
+} from "../hooks/index.ts"
 import {
   EXECUTE_BATCH_TOOL_NAME,
   createExecuteBatchWorkspaceTool,
@@ -497,6 +510,11 @@ export interface ChatSessionOptions {
   readonly tasksDir?: string | undefined
   readonly taskRuntime?: TaskRuntime | undefined
   readonly enableBackgroundReviews?: boolean | undefined
+  readonly hooks?: ReadonlyArray<HookDefinition> | undefined
+  readonly loadSettingsHooks?: boolean | undefined
+  readonly trustWorkspaceHooks?: boolean | undefined
+  readonly hookFetchImpl?: typeof fetch | undefined
+  readonly hookLookupImpl?: WebFetchDnsLookup | undefined
 }
 
 function parseJsonArgsStrict(
@@ -595,6 +613,11 @@ export class ChatSession {
   private readonly contentReplacementState: ContentReplacementState
   private readonly fileStateCache: FileStateCache
   private readonly turnSnapshots: TurnSnapshotStore
+  private readonly hookRunner: HookRunner
+  private readonly hookFetchImpl: typeof fetch | undefined
+  private readonly hookLookupImpl: WebFetchDnsLookup | undefined
+  private sessionStartHookFired = false
+  private readonly pendingHookTasks = new Set<Promise<void>>()
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -769,6 +792,17 @@ export class ChatSession {
             managedSettingsPath: this.managedSettingsPath
           })
     this.configuredPermissionRules = [...this.explicitPermissionRules, ...persistedRules]
+    this.hookFetchImpl = sessionOptions?.hookFetchImpl
+    this.hookLookupImpl = sessionOptions?.hookLookupImpl
+    this.hookRunner = new HookRunner({
+      cwd: this.cwd,
+      homeDir: this.homeDir,
+      sessionHooks: sessionOptions?.hooks,
+      loadSettingsHooks: sessionOptions?.loadSettingsHooks,
+      trustWorkspaceHooks: sessionOptions?.trustWorkspaceHooks ?? this.workspaceTrusted,
+      fetchImpl: this.hookFetchImpl,
+      lookupImpl: this.hookLookupImpl
+    })
     if (sessionOptions?.watchSettings === true) {
       this.settingsWatcher = watchSettingsCascade({
         cwd: this.cwd,
@@ -778,6 +812,7 @@ export class ChatSession {
         managedSettingsPath: this.managedSettingsPath,
         onConfigChange: (changedFiles, merged) => {
           this.applyReloadedSettingsCascade(merged)
+          this.notifyConfigChange(changedFiles[0] ?? "settings.json", changedFiles)
           sessionOptions.onSettingsChange?.(changedFiles, merged)
         }
       })
@@ -892,6 +927,29 @@ export class ChatSession {
         },
         registry: this.subagents,
         taskRuntime: this.taskRuntime,
+        onSubagentStart: (info) =>
+          this.dispatchHook({
+            ...this.buildHookBaseFields(),
+            event: "SubagentStart",
+            subagentId: info.subagentId,
+            subagentType: info.subagentType,
+            description: info.description,
+            model: info.model,
+            permissionMode: info.permissionMode
+          }).pipe(Effect.asVoid),
+        onSubagentStop: (info) =>
+          this.dispatchHook({
+            ...this.buildHookBaseFields(),
+            event: "SubagentStop",
+            subagentId: info.subagentId,
+            subagentType: info.subagentType,
+            status: info.status,
+            ok: info.ok,
+            durationMs: info.durationMs,
+            toolCount: info.toolCount,
+            tokenCount: info.tokenCount,
+            ...(info.error !== undefined ? { error: info.error } : {})
+          }).pipe(Effect.asVoid),
         createChildSession: (input) =>
           new ChatSession(
             input.endpoint,
@@ -918,6 +976,10 @@ export class ChatSession {
               permissionModeFloor: input.permissionMode,
               permissionRules: this.configuredPermissionRules,
               loadSettingsPermissions: false,
+              hooks: this.hookRunner.getSnapshot(),
+              loadSettingsHooks: false,
+              hookFetchImpl: this.hookFetchImpl,
+              hookLookupImpl: this.hookLookupImpl,
               inheritedSkills: input.skills,
               initialHistory: input.initialHistory,
               worktreeRoot: input.worktreeRoot,
@@ -1091,8 +1153,132 @@ export class ChatSession {
   }
 
   setCodeModeEnabled(enabled: boolean): boolean {
+    const prev = this.codeModeEnabled
     this.codeModeEnabled = enabled
+    if (prev !== enabled) {
+      this.scheduleConfigChange("codeMode", String(prev), String(enabled), "session")
+    }
     return this.codeModeEnabled
+  }
+
+  private buildHookBaseFields(turnId?: TurnId) {
+    const activeId = turnId ?? this.activeTurnId
+    return {
+      sessionId: this.getSessionId(),
+      cwd: this.cwd,
+      timestamp: new Date().toISOString(),
+      agentId: this.agentId,
+      ...(activeId !== undefined ? { turnId: activeId } : {})
+    } as const
+  }
+
+  private dispatchHook(
+    payload: HookEventPayload,
+    overrides: {
+      readonly endpoint?: ChatEndpoint | undefined
+      readonly fetchImpl?: typeof fetch | undefined
+      readonly signal?: AbortSignal | undefined
+    } = {}
+  ): Effect.Effect<HookDispatchResult> {
+    return this.hookRunner.dispatch(payload, {
+      endpoint: overrides.endpoint ?? this.endpoint,
+      fetchImpl: overrides.fetchImpl ?? this.hookFetchImpl,
+      lookupImpl: this.hookLookupImpl,
+      signal: overrides.signal
+    })
+  }
+
+  private scheduleBackgroundHook(payload: HookEventPayload): void {
+    if (!this.hookRunner.hasHooksForEvent(payload.event)) return
+    const task = Effect.runPromise(this.dispatchHook(payload))
+      .then(() => undefined)
+      .catch(() => undefined)
+    this.pendingHookTasks.add(task)
+    void task.finally(() => {
+      this.pendingHookTasks.delete(task)
+    })
+  }
+
+  private scheduleConfigChange(
+    setting: string,
+    previousValue: string | undefined,
+    nextValue: string | undefined,
+    source = "session"
+  ): void {
+    this.scheduleBackgroundHook({
+      ...this.buildHookBaseFields(),
+      event: "ConfigChange",
+      setting,
+      ...(previousValue !== undefined ? { previousValue } : {}),
+      ...(nextValue !== undefined ? { nextValue } : {}),
+      source
+    })
+  }
+
+  async flushPendingHooks(): Promise<void> {
+    while (this.pendingHookTasks.size > 0) {
+      await Promise.all([...this.pendingHookTasks])
+    }
+  }
+
+  getHookRunner(): HookRunner {
+    return this.hookRunner
+  }
+
+  getHookSnapshot(): ReadonlyArray<HookDefinition> {
+    return this.hookRunner.getSnapshot()
+  }
+
+  reloadHooks(): HookReloadResult {
+    const res = this.hookRunner.reload()
+    this.scheduleConfigChange(
+      "hooks",
+      String(res.previousCount),
+      String(res.nextCount),
+      "reloadHooks"
+    )
+    return res
+  }
+
+  notifyConfigChange(input: {
+    readonly setting: string
+    readonly previousValue?: string | undefined
+    readonly nextValue?: string | undefined
+    readonly source?: string | undefined
+    readonly fetchImpl?: typeof fetch | undefined
+    readonly signal?: AbortSignal | undefined
+  }): Effect.Effect<HookDispatchResult> {
+    return this.dispatchHook(
+      {
+        ...this.buildHookBaseFields(),
+        event: "ConfigChange",
+        setting: input.setting,
+        ...(input.previousValue !== undefined ? { previousValue: input.previousValue } : {}),
+        ...(input.nextValue !== undefined ? { nextValue: input.nextValue } : {}),
+        ...(input.source !== undefined ? { source: input.source } : {})
+      },
+      { fetchImpl: input.fetchImpl, signal: input.signal }
+    )
+  }
+
+  endSession(
+    reason?: string,
+    options: {
+      readonly fetchImpl?: typeof fetch | undefined
+      readonly signal?: AbortSignal | undefined
+    } = {}
+  ): Effect.Effect<HookDispatchResult> {
+    return this.dispatchHook(
+      {
+        ...this.buildHookBaseFields(),
+        event: "SessionEnd",
+        ...(reason !== undefined ? { reason } : {}),
+        turns: this.turns,
+        totalInputTokens: this.totalInputTokens,
+        totalOutputTokens: this.totalOutputTokens
+      },
+      options
+    )
   }
 
   getSpeculativeCompactionController(): PsionicSpeculativeCompactionController {
@@ -1316,7 +1502,11 @@ export class ChatSession {
   }
 
   setToolSurfaceMode(mode: ToolSurfaceMode): ToolSurfaceMode {
+    const prev = this.toolSurfaceMode
     this.toolSurfaceMode = mode
+    if (prev !== mode) {
+      this.scheduleConfigChange("toolSurfaceMode", prev, mode, "session")
+    }
     return this.toolSurfaceMode
   }
 
@@ -1365,6 +1555,14 @@ export class ChatSession {
   }
 
   disposeLsp(): void {
+    this.scheduleBackgroundHook({
+      ...this.buildHookBaseFields(),
+      event: "SessionEnd",
+      reason: "dispose",
+      turns: this.turns,
+      totalInputTokens: this.totalInputTokens,
+      totalOutputTokens: this.totalOutputTokens
+    })
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
     this.disposeSettingsWatcher()
@@ -1518,7 +1716,11 @@ export class ChatSession {
   }
 
   setHostShellSandboxEnabled(enabled: boolean): void {
+    const prev = this.hostShellSandboxEnabled
     this.hostShellSandboxEnabled = enabled
+    if (prev !== enabled) {
+      this.scheduleConfigChange("hostShellSandbox", String(prev), String(enabled), "session")
+    }
   }
 
   getLastShellSandboxReceipt(): HostShellSandboxAuditReceipt | undefined {
@@ -1697,12 +1899,45 @@ export class ChatSession {
   ): Effect.Effect<DecisionCompactionResult> {
     const self = this
     return Effect.gen(function* () {
+      const beforeMessages = self.history.length
+      const beforeTokens = estimateHistoryTokens(self.history)
+      const preCompactHook = yield* self.dispatchHook(
+        {
+          ...self.buildHookBaseFields(),
+          event: "PreCompact",
+          kind: "manual",
+          beforeMessages,
+          beforeTokens,
+          ...(focus !== undefined ? { focus } : {})
+        },
+        { fetchImpl: options.fetchImpl, signal: options.signal }
+      )
+      if (preCompactHook.composed.decision === "deny" || !preCompactHook.composed.continue) {
+        const blockReason =
+          preCompactHook.composed.reason ?? "Compaction blocked by PreCompact hook."
+        return {
+          beforeMessages,
+          afterMessages: beforeMessages,
+          beforeTokens,
+          afterTokens: beforeTokens,
+          summary: blockReason,
+          compactedMessages: [...self.history],
+          usedModel: false,
+          chunks: [],
+          fallback: true
+        }
+      }
+      const effectiveFocus = preCompactHook.composed.additionalContext
+        ? focus
+          ? `${focus}\n\n${preCompactHook.composed.additionalContext}`
+          : preCompactHook.composed.additionalContext
+        : focus
       const decisionEp = yield* resolveActiveDecisionEndpoint(self.decisionSettings, {
         cloudOrigin: self.cloudAuth?.origin,
         cloudApiKey: self.cloudAuth?.accessToken
       })
       const result = yield* compactConversationWithDecision(self.endpoint, decisionEp, self.history, {
-        focus,
+        focus: effectiveFocus,
         decisionSettings: self.decisionSettings,
         store: self.decisionStore,
         signal: options.signal,
@@ -1710,6 +1945,19 @@ export class ChatSession {
       })
       if (result.beforeMessages > 0) {
         self.applyCompaction(result)
+        yield* self.dispatchHook(
+          {
+            ...self.buildHookBaseFields(),
+            event: "PostCompact",
+            kind: "manual",
+            beforeMessages: result.beforeMessages,
+            afterMessages: result.afterMessages,
+            beforeTokens: result.beforeTokens,
+            afterTokens: result.afterTokens,
+            summary: result.summary
+          },
+          { fetchImpl: options.fetchImpl, signal: options.signal }
+        )
       }
       return result
     })
@@ -1879,12 +2127,16 @@ export class ChatSession {
   }
 
   setPermissionMode(mode: AgentPermissionMode): void {
+    const prevMode = this.permissionMode
     const nextMode = this.permissionModeFloor
       ? enforcePermissionFloor(this.permissionModeFloor, mode)
       : mode
     this.permissionMode = nextMode
     if (nextMode !== "ask" && nextMode !== "manual") {
       this.sessionAllowRules.length = 0
+    }
+    if (prevMode !== nextMode) {
+      this.scheduleConfigChange("permissionMode", prevMode, nextMode, "session")
     }
   }
 
@@ -1967,7 +2219,11 @@ export class ChatSession {
   }
 
   setDecoderHarness(profile: DecoderHarnessProfile): void {
+    const prev = this.decoderHarness
     this.decoderHarness = profile
+    if (prev !== profile) {
+      this.scheduleConfigChange("decoderHarness", prev, profile, "session")
+    }
   }
 
   getReasoningEffort(): ReasoningEffortProfile {
@@ -1975,7 +2231,11 @@ export class ChatSession {
   }
 
   setReasoningEffort(effort: ReasoningEffortProfile): void {
+    const prev = this.reasoningEffort
     this.reasoningEffort = effort
+    if (prev !== effort) {
+      this.scheduleConfigChange("reasoningEffort", prev, effort, "session")
+    }
   }
 
   prewarmPrefix(fetchImpl?: typeof fetch): void {
@@ -2010,15 +2270,23 @@ export class ChatSession {
   }
 
   setEndpoint(endpoint: ChatEndpoint): void {
+    const prev = this.endpoint.model
     this.endpoint = endpoint
     this.learnedContextWindowTokens = undefined
+    if (prev !== endpoint.model) {
+      this.scheduleConfigChange("model", prev, endpoint.model, "session")
+    }
   }
 
   setModel(model: string): void {
     const trimmed = model.trim()
     if (trimmed.length === 0) return
+    const prev = this.endpoint.model
     this.endpoint = { ...this.endpoint, model: trimmed }
     this.learnedContextWindowTokens = undefined
+    if (prev !== trimmed) {
+      this.scheduleConfigChange("model", prev, trimmed, "session")
+    }
   }
 
   getHistory(): ReadonlyArray<ChatMessage> {
@@ -2344,6 +2612,8 @@ export class ChatSession {
       getPermissionMode: () => this.permissionMode,
       setPermissionMode: (mode) => this.setPermissionMode(mode),
       getPermissionRules: () => this.getPermissionRules(),
+      formatHooksStatus: () => this.hookRunner.formatStatus(),
+      reloadHooks: () => this.reloadHooks(),
       setHostShellSandboxEnabled: (enabled) => this.setHostShellSandboxEnabled(enabled),
       formatSandboxStatusLine: () => this.formatSandboxStatusLine(),
       getLastShellSandboxReceipt: () => this.getLastShellSandboxReceipt(),
@@ -2542,6 +2812,7 @@ export class ChatSession {
     let routedEffortOverride: ReasoningEffortProfile | undefined
     let truncatedRetries = 0
     let lengthContinuations = 0
+    let stopHookActive = false
     let autoCompactsThisTurn = 0
     let reactiveCompactionAttempts = 0
     let zeroWriteContinuations = 0
@@ -2605,6 +2876,25 @@ export class ChatSession {
           return { compacted: false }
         }
 
+        const preCompactBeforeTokens = estimateHistoryTokens(nonSystem)
+        const preCompactHook = yield* sessionSelf.dispatchHook(
+          {
+            ...sessionSelf.buildHookBaseFields(turnId),
+            event: "PreCompact",
+            kind,
+            beforeMessages: nonSystem.length,
+            beforeTokens: preCompactBeforeTokens,
+            focus: userPrompt.slice(0, 400)
+          },
+          { endpoint: activeTurnEndpoint, fetchImpl: options.fetchImpl, signal: options.signal }
+        )
+        if (preCompactHook.composed.decision === "deny" || !preCompactHook.composed.continue) {
+          return { compacted: false }
+        }
+        const compactFocus = preCompactHook.composed.additionalContext
+          ? `${userPrompt.slice(0, 400)}\n\n${preCompactHook.composed.additionalContext}`
+          : userPrompt.slice(0, 400)
+
         // For reactive context/max_seq overflow recovery, NEVER send the already-overflowing
         // prompt back to the same overflowing endpoint. Run fast deterministic tool-pair-safe
         // recovery (<2ms) that preserves the latest atomic tool round and shrinks total prompt
@@ -2643,16 +2933,29 @@ export class ChatSession {
             latencyMs: 0,
             fallback: false
           })
+          yield* sessionSelf.dispatchHook(
+            {
+              ...sessionSelf.buildHookBaseFields(turnId),
+              event: "PostCompact",
+              kind,
+              beforeMessages: nonSystem.length,
+              afterMessages: recovered.compactedMessages.length,
+              beforeTokens: recovered.beforeTokens,
+              afterTokens: recovered.afterTokens,
+              summary: recovered.summary
+            },
+            { endpoint: activeTurnEndpoint, fetchImpl: options.fetchImpl, signal: options.signal }
+          )
           return { compacted: true, notice }
         }
 
-        const beforeTokens = estimateHistoryTokens(nonSystem)
+        const beforeTokens = preCompactBeforeTokens
         const resultOpt = yield* compactConversationWithDecision(
           activeTurnEndpoint,
           activeDecisionEndpointForTurn,
           nonSystem,
           {
-            focus: userPrompt.slice(0, 400),
+            focus: compactFocus,
             keepRecentCount: aggressive ? 1 : 2,
             decisionSettings: sessionSelf.decisionSettings,
             store: sessionSelf.decisionStore,
@@ -2736,6 +3039,19 @@ export class ChatSession {
           latencyMs: 0,
           fallback: false
         })
+        yield* sessionSelf.dispatchHook(
+          {
+            ...sessionSelf.buildHookBaseFields(turnId),
+            event: "PostCompact",
+            kind,
+            beforeMessages: nonSystem.length,
+            afterMessages: nextMessages.length,
+            beforeTokens,
+            afterTokens,
+            summary: summaryText
+          },
+          { endpoint: activeTurnEndpoint, fetchImpl: options.fetchImpl, signal: options.signal }
+        )
         return { compacted: true, notice }
       })
 
@@ -3206,162 +3522,209 @@ export class ChatSession {
           }
 
           const finalText = done.text.trim().length > 0 ? done.text : lastNonEmptyText
-          const assistantEntry: ChatMessage = {
-            role: "assistant",
-            content: finalText,
-            ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
-            ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
-            ...(done.thoughtSignatureModelId
-              ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
-              : {})
-          }
-          newHistoryEntries.push(assistantEntry)
-          this.history.push(...newHistoryEntries)
-          this.turns += 1
-          if (this.depth === 0) {
-            this.turnSnapshots.finishTurn(turnNumber)
-          }
-          if (this.speculativeCompaction.enabled && this.history.length >= 2) {
-            const postTurnWindow =
-              this.contextWindowTokensOverride ??
-              resolveModelContextWindowTokens(activeTurnEndpoint)
-            const postTurnTokens = estimateHistoryTokens([
-              { role: "system", content: this.getSystemPrompt() },
-              ...this.history
-            ])
-            const postTurnRatio = postTurnWindow > 0 ? postTurnTokens / postTurnWindow : 0
-            if (
-              postTurnRatio >= this.speculativeCompaction.startRatio &&
-              postTurnRatio < this.speculativeCompaction.persistRatio
-            ) {
-              this.speculativeCompaction.evaluateStep({
-                sessionId: this.workspaceSessionId,
-                historyMessages: this.history,
-                estimatedPromptTokens: postTurnTokens,
-                contextWindowTokens: postTurnWindow,
-                cwd: this.cwd,
-                pinnedUserGoal: this.goalStore.getGoal()?.objective
-              })
-            } else {
-              this.speculativeCompaction.validatePrefixOrDiscard(
-                this.workspaceSessionId,
-                this.history
-              )
+          const finalizeTurnAndEmitDone = (): Stream.Stream<ChatTurnEvent, ChatProviderError> => {
+            const assistantEntry: ChatMessage = {
+              role: "assistant",
+              content: finalText,
+              ...(done.reasoning.length > 0 ? { reasoningContent: done.reasoning } : {}),
+              ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+              ...(done.thoughtSignatureModelId
+                ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+                : {})
             }
-          }
-          if (sawUsage) {
-            this.totalInputTokens += totalInput
-            this.totalOutputTokens += totalOutput
-          }
-          interface FinalDoneFields {
-            turnId: TurnId
-            text: string
-            reasoning: string
-            usage?: ChatUsage
-            metrics?: ChatTurnMetrics
-          }
-          const finalDone: FinalDoneFields = {
-            turnId,
-            text: finalText,
-            reasoning: done.reasoning
-          }
-          if (sawUsage) {
-            finalDone.usage = sawCachedInput
-              ? {
-                  inputTokens: totalInput,
-                  outputTokens: totalOutput,
-                  cachedInputTokens: totalCachedInput
-                }
-              : { inputTokens: totalInput, outputTokens: totalOutput }
-          }
-          if (latestMetrics) {
-            finalDone.metrics = latestMetrics
-          }
-          this.transcript?.recordAssistantTurn({
-            turn: turnNumber,
-            turnId,
-            text: finalText,
-            reasoning: done.reasoning,
-            rounds: round + 1,
-            forcedSynthesis: synthesisMode !== "normal",
-            ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
-            ...(done.thoughtSignatureModelId
-              ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
-              : {}),
-            usage: finalDone.usage,
-            metrics: finalDone.metrics,
-            harness: finalDone.metrics?.harness
-          })
-          const shouldScheduleSystemOneReview =
-            this.depth === 0 &&
-            this.containerBinding === null &&
-            !this.taskRuntime.isDisposed() &&
-            (editedFilesSet.size > 0 || containerFileWrites > 0) &&
-            (this.enableBackgroundReviews === true ||
-              (this.enableBackgroundReviews !== false && this.decisionSettings.enabled))
-          if (shouldScheduleSystemOneReview) {
-            const changedFiles = [...editedFilesSet]
-            const reviewCwd = this.cwd
-            const reviewDecisionEndpoint = activeDecisionEndpointForTurn
-            const reviewDecisionSettings = this.decisionSettings
-            const reviewDecisionStore = this.decisionStore
-            const reviewBriefing = this.lastTurnBriefing
-            const turnErrorSummary = hadToolErrorThisTurn ? lastToolErrorSummary : ""
-            const turnFixSummary = finalText.slice(0, 180) || "Resolved via workspace edits"
-            this.taskRuntime.launchEffectTask({
-              kind: "systemone_review",
-              label: `Diff risk review (${changedFiles.length} file${changedFiles.length === 1 ? "" : "s"})`,
-              ownerAgentId: this.agentId,
-              run: ({ appendOutput }) =>
-                Effect.gen(function* () {
-                  let diffText = ""
-                  try {
-                    const args =
-                      changedFiles.length > 0
-                        ? ["diff", "--", ...changedFiles.slice(0, 12)]
-                        : ["diff"]
-                    diffText = execFileSync("git", args, {
-                      cwd: reviewCwd,
-                      encoding: "utf8",
-                      timeout: 2_000,
-                      stdio: ["ignore", "pipe", "ignore"]
-                    }).slice(0, 4_000)
-                  } catch {
-                    // Workspace may not be a git repository; fall back to changed file manifest
-                  }
-                  if (diffText.trim().length === 0) {
-                    diffText = `Changed files: ${changedFiles.join(", ") || "(workspace mutation)"}`
-                  }
-                  const review = yield* runBackgroundDiffRiskReview(
-                    reviewDecisionEndpoint,
-                    {
-                      diffText,
-                      changedFiles,
-                      briefing: reviewBriefing
-                    },
-                    reviewDecisionSettings,
-                    reviewDecisionStore
-                  )
-                  appendOutput(`${review.summary}\n`)
-                  const gotcha =
-                    turnErrorSummary.length > 0
-                      ? harvestGotchaCandidate({
-                          failureSummary: turnErrorSummary,
-                          fixSummary: turnFixSummary,
-                          targetFiles: changedFiles
-                        })
-                      : undefined
-                  if (gotcha) {
-                    appendOutput(`Gotcha candidate:\n${gotcha.markdownEntry}\n`)
-                  }
-                  return {
-                    ok: true,
-                    suppressNotification: !review.flagged && gotcha === undefined
-                  }
+            newHistoryEntries.push(assistantEntry)
+            this.history.push(...newHistoryEntries)
+            this.turns += 1
+            if (this.depth === 0) {
+              this.turnSnapshots.finishTurn(turnNumber)
+            }
+            if (this.speculativeCompaction.enabled && this.history.length >= 2) {
+              const postTurnWindow =
+                this.contextWindowTokensOverride ??
+                resolveModelContextWindowTokens(activeTurnEndpoint)
+              const postTurnTokens = estimateHistoryTokens([
+                { role: "system", content: this.getSystemPrompt() },
+                ...this.history
+              ])
+              const postTurnRatio = postTurnWindow > 0 ? postTurnTokens / postTurnWindow : 0
+              if (
+                postTurnRatio >= this.speculativeCompaction.startRatio &&
+                postTurnRatio < this.speculativeCompaction.persistRatio
+              ) {
+                this.speculativeCompaction.evaluateStep({
+                  sessionId: this.workspaceSessionId,
+                  historyMessages: this.history,
+                  estimatedPromptTokens: postTurnTokens,
+                  contextWindowTokens: postTurnWindow,
+                  cwd: this.cwd,
+                  pinnedUserGoal: this.goalStore.getGoal()?.objective
                 })
+              } else {
+                this.speculativeCompaction.validatePrefixOrDiscard(
+                  this.workspaceSessionId,
+                  this.history
+                )
+              }
+            }
+            if (sawUsage) {
+              this.totalInputTokens += totalInput
+              this.totalOutputTokens += totalOutput
+            }
+            interface FinalDoneFields {
+              turnId: TurnId
+              text: string
+              reasoning: string
+              usage?: ChatUsage
+              metrics?: ChatTurnMetrics
+            }
+            const finalDone: FinalDoneFields = {
+              turnId,
+              text: finalText,
+              reasoning: done.reasoning
+            }
+            if (sawUsage) {
+              finalDone.usage = sawCachedInput
+                ? {
+                    inputTokens: totalInput,
+                    outputTokens: totalOutput,
+                    cachedInputTokens: totalCachedInput
+                  }
+                : { inputTokens: totalInput, outputTokens: totalOutput }
+            }
+            if (latestMetrics) {
+              finalDone.metrics = latestMetrics
+            }
+            this.transcript?.recordAssistantTurn({
+              turn: turnNumber,
+              turnId,
+              text: finalText,
+              reasoning: done.reasoning,
+              rounds: round + 1,
+              forcedSynthesis: synthesisMode !== "normal",
+              ...(done.thoughtSignature ? { thoughtSignature: done.thoughtSignature } : {}),
+              ...(done.thoughtSignatureModelId
+                ? { thoughtSignatureModelId: done.thoughtSignatureModelId }
+                : {}),
+              usage: finalDone.usage,
+              metrics: finalDone.metrics,
+              harness: finalDone.metrics?.harness
             })
+            const shouldScheduleSystemOneReview =
+              this.depth === 0 &&
+              this.containerBinding === null &&
+              hadMutationThisTurn &&
+              (this.enableBackgroundReviews === true ||
+                (this.enableBackgroundReviews !== false && this.decisionSettings.enabled))
+            if (shouldScheduleSystemOneReview) {
+              const changedFiles = [...editedFilesSet]
+              const reviewCwd = this.cwd
+              const reviewDecisionEndpoint = activeDecisionEndpointForTurn
+              const reviewDecisionSettings = this.decisionSettings
+              const reviewDecisionStore = this.decisionStore
+              const reviewBriefing = this.lastTurnBriefing
+              const turnErrorSummary = hadToolErrorThisTurn ? lastToolErrorSummary : ""
+              const turnFixSummary = finalText.slice(0, 180) || "Resolved via workspace edits"
+              this.taskRuntime.launchEffectTask({
+                kind: "systemone_review",
+                label: `Diff risk review (${changedFiles.length} file${changedFiles.length === 1 ? "" : "s"})`,
+                ownerAgentId: this.agentId,
+                run: ({ appendOutput }) =>
+                  Effect.gen(function* () {
+                    let diffText = ""
+                    try {
+                      const args =
+                        changedFiles.length > 0
+                          ? ["diff", "--", ...changedFiles.slice(0, 12)]
+                          : ["diff"]
+                      diffText = execFileSync("git", args, {
+                        cwd: reviewCwd,
+                        encoding: "utf8",
+                        timeout: 2_000,
+                        stdio: ["ignore", "pipe", "ignore"]
+                      }).slice(0, 4_000)
+                    } catch {
+                      // Workspace may not be a git repository; fall back to changed file manifest
+                    }
+                    if (diffText.trim().length === 0) {
+                      diffText = `Changed files: ${changedFiles.join(", ") || "(workspace mutation)"}`
+                    }
+                    const review = yield* runBackgroundDiffRiskReview(
+                      reviewDecisionEndpoint,
+                      {
+                        diffText,
+                        changedFiles,
+                        briefing: reviewBriefing
+                      },
+                      reviewDecisionSettings,
+                      reviewDecisionStore
+                    )
+                    appendOutput(`${review.summary}\n`)
+                    const gotcha =
+                      turnErrorSummary.length > 0
+                        ? harvestGotchaCandidate({
+                            failureSummary: turnErrorSummary,
+                            fixSummary: turnFixSummary,
+                            targetFiles: changedFiles
+                          })
+                        : undefined
+                    if (gotcha) {
+                      appendOutput(`Gotcha candidate:\n${gotcha.markdownEntry}\n`)
+                    }
+                    return {
+                      ok: true,
+                      suppressNotification: !review.flagged && gotcha === undefined
+                    }
+                  })
+              })
+            }
+            return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
           }
-          return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
+
+          if (!options.signal?.aborted && this.hookRunner.hasHooksForEvent("Stop")) {
+            return Stream.unwrap(
+              Effect.gen(function* () {
+                const stopHookRes = yield* sessionSelf.dispatchHook(
+                  {
+                    ...sessionSelf.buildHookBaseFields(turnId),
+                    event: "Stop",
+                    turn: turnNumber,
+                    text: finalText,
+                    stopHookActive,
+                    rounds: round + 1
+                  },
+                  {
+                    endpoint: activeTurnEndpoint,
+                    fetchImpl: options.fetchImpl,
+                    signal: options.signal
+                  }
+                )
+                const stopBlocked =
+                  stopHookRes.composed.decision === "deny" || !stopHookRes.composed.continue
+                if (stopBlocked && !stopHookActive) {
+                  stopHookActive = true
+                  if (finalText.trim().length > 0) {
+                    const prevAssist: ChatMessage = { role: "assistant", content: finalText }
+                    turnMessages.push(prevAssist)
+                    newHistoryEntries.push(prevAssist)
+                  }
+                  const continuationPrompt =
+                    stopHookRes.composed.reason ??
+                    stopHookRes.composed.additionalContext ??
+                    "Stop hook requested continuation before finishing."
+                  const followUpMsg: ChatMessage = {
+                    role: "user",
+                    content: continuationPrompt
+                  }
+                  turnMessages.push(followUpMsg)
+                  newHistoryEntries.push(followUpMsg)
+                  return Stream.suspend(() => runRound(round + 1, "normal"))
+                }
+                return finalizeTurnAndEmitDone()
+              })
+            )
+          }
+
+          return finalizeTurnAndEmitDone()
         }
 
         // Clear one-shot retry effort step-down once a round successfully emits tool calls.
@@ -3550,51 +3913,124 @@ export class ChatSession {
                   readonly rawOutput?: string | undefined
                 }
 
+                const validateToolInputStrict = (
+                  tool: WorkspaceTool,
+                  input: Record<string, unknown>,
+                  ctx: WorkspaceToolContext
+                ) => {
+                  if (tool.validateInput) {
+                    const customCheck = tool.validateInput(input, ctx)
+                    if (!customCheck.ok) return customCheck
+                    if (tool.name !== "todowrite") {
+                      const paramCheck = validateToolParameters(tool.parameters, input)
+                      if (!paramCheck.ok) return paramCheck
+                    }
+                    return { ok: true as const }
+                  }
+                  return validateToolParameters(tool.parameters, input)
+                }
+
                 const authorizeToolTarget = (target: {
                   readonly effectiveTool: WorkspaceTool
                   readonly effectiveName: string
                   readonly effectiveSummary: string
                   readonly effectiveRawArgs: string
-                  readonly parsedInput?: unknown
+                  readonly toolCallId?: string | undefined
+                  readonly parsedInput?: Record<string, unknown> | undefined
                 }): Effect.Effect<
-                  | { readonly allowed: true }
+                  | {
+                      readonly allowed: true
+                      readonly effectiveRawArgs: string
+                      readonly effectiveSummary: string
+                      readonly parsedInput: Record<string, unknown>
+                      readonly additionalContext?: string | undefined
+                    }
                   | {
                       readonly allowed: false
+                      readonly deferred?: boolean | undefined
+                      readonly validationFailed?: boolean | undefined
                       readonly preview: string
                       readonly content: string
+                      readonly effectiveRawArgs: string
+                      readonly parsedInput?: Record<string, unknown> | undefined
                     }
                 > =>
                   Effect.gen(function* () {
-                    let parsedInput = target.parsedInput
-                    if (parsedInput === undefined) {
-                      const parsed = parseJsonArgsStrict(target.effectiveRawArgs)
+                    let currentRawArgs = target.effectiveRawArgs
+                    let currentSummary = target.effectiveSummary
+                    let currentInput = target.parsedInput
+                    if (currentInput === undefined) {
+                      const parsed = parseJsonArgsStrict(currentRawArgs)
                       if (!parsed.ok) {
                         return {
                           allowed: false as const,
                           preview: "invalid arguments",
-                          content: `Invalid arguments for '${target.effectiveName}': ${parsed.error}`
+                          content: `Invalid arguments for '${target.effectiveName}': ${parsed.error}`,
+                          effectiveRawArgs: currentRawArgs
                         }
                       }
-                      parsedInput = parsed.value
-                      const validationResult = target.effectiveTool.validateInput
-                        ? target.effectiveTool.validateInput(parsedInput, effectiveToolContext)
-                        : validateToolParameters(target.effectiveTool.parameters, parsedInput)
+                      currentInput = parsed.value
+                      const validationResult = validateToolInputStrict(
+                        target.effectiveTool,
+                        currentInput,
+                        effectiveToolContext
+                      )
                       if (!validationResult.ok) {
                         return {
                           allowed: false as const,
                           preview: "invalid arguments",
-                          content: validationResult.error
+                          content: validationResult.error,
+                          effectiveRawArgs: currentRawArgs,
+                          parsedInput: currentInput
                         }
                       }
                     }
 
+                    // PreToolUse lifecycle hook (runs before execution; may inspect, rewrite input,
+                    // add context, defer, ask, or deny — NEVER bypasses explicit deny/ask/plan/sandbox/safety).
+                    const preHookRes = yield* sessionSelf.dispatchHook(
+                      {
+                        ...sessionSelf.buildHookBaseFields(turnId),
+                        event: "PreToolUse",
+                        toolName: target.effectiveName,
+                        ...(target.toolCallId !== undefined ? { toolCallId: target.toolCallId } : {}),
+                        rawArgs: currentRawArgs,
+                        toolInput: currentInput
+                      },
+                      {
+                        endpoint: activeTurnEndpoint,
+                        fetchImpl: options.fetchImpl,
+                        signal: options.signal
+                      }
+                    )
+
+                    if (preHookRes.composed.updatedInput !== undefined) {
+                      const rewrittenInput = preHookRes.composed.updatedInput
+                      const rewrittenRawArgs = JSON.stringify(rewrittenInput)
+                      const reval = validateToolInputStrict(
+                        target.effectiveTool,
+                        rewrittenInput,
+                        effectiveToolContext
+                      )
+                      if (!reval.ok) {
+                        return {
+                          allowed: false as const,
+                          validationFailed: true as const,
+                          preview: "invalid arguments (hook)",
+                          content: `Invalid rewritten arguments from PreToolUse hook for '${target.effectiveName}': ${reval.error}`,
+                          effectiveRawArgs: rewrittenRawArgs,
+                          parsedInput: rewrittenInput
+                        }
+                      }
+                      currentInput = rewrittenInput
+                      currentRawArgs = rewrittenRawArgs
+                      currentSummary = target.effectiveTool.summarizeArgs(currentRawArgs)
+                    }
+
                     const sandboxBypassRequested =
                       sessionSelf.containerBinding === null &&
-                      extractDangerouslyDisableSandbox(
-                        target.effectiveName,
-                        target.effectiveRawArgs
-                      )
-                    const inputReadOnly = target.effectiveTool.isReadOnly(parsedInput)
+                      extractDangerouslyDisableSandbox(target.effectiveName, currentRawArgs)
+                    const inputReadOnly = target.effectiveTool.isReadOnly(currentInput)
                     // `agent` itself delegates into a child session enforcing strict parent
                     // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
                     // allow delegation while explicit `deny`/`ask` rules on `agent` still apply.
@@ -3604,42 +4040,10 @@ export class ChatSession {
                       target.effectiveName === EXECUTE_BATCH_TOOL_NAME
                     const permDecision = sessionSelf.evaluateToolPermission(target.effectiveName, {
                       isReadOnly: modeCheckReadOnly,
-                      rawArgs: target.effectiveRawArgs,
-                      parsedInput,
+                      rawArgs: currentRawArgs,
+                      parsedInput: currentInput,
                       dangerouslyDisableSandbox: sandboxBypassRequested
                     })
-
-                    if (permDecision.behavior === "deny") {
-                      let preview = "blocked (permission rule)"
-                      let denyContent: string
-                      if (permDecision.reason._tag === "SandboxOverride") {
-                        preview = "blocked (plan mode)"
-                        denyContent = `Blocked '${target.effectiveName}': ${permDecision.reason.detail}.`
-                      } else if (
-                        permDecision.reason._tag === "Mode" &&
-                        permDecision.reason.mode === "plan"
-                      ) {
-                        preview = "blocked (plan mode)"
-                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
-                      } else if (
-                        permDecision.reason._tag === "Mode" &&
-                        permDecision.reason.mode === "dontAsk"
-                      ) {
-                        preview = "blocked (dontAsk mode)"
-                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
-                      } else if (permDecision.reason._tag === "Rule") {
-                        const r = permDecision.reason.rule
-                        const patLabel = r.pattern ? ` matching '${r.pattern}'` : ""
-                        denyContent = `Blocked '${target.effectiveName}' by ${r.source} deny rule (${r.toolName}${patLabel}).`
-                      } else {
-                        denyContent = `Blocked '${target.effectiveName}' by active permission policy.`
-                      }
-                      return {
-                        allowed: false as const,
-                        preview,
-                        content: denyContent
-                      }
-                    }
 
                     const isMutatingCall = isMutatingToolName(target.effectiveName, inputReadOnly)
 
@@ -3647,6 +4051,7 @@ export class ChatSession {
                     // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
                     // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
                     const safetyDecision =
+                      permDecision.behavior === "deny" ||
                       !isMutatingCall ||
                       sessionSelf.containerBinding !== null ||
                       currentPermMode === "bypassPermissions"
@@ -3657,64 +4062,170 @@ export class ChatSession {
                               cwd: decisionCwd,
                               permissionMode: currentPermMode,
                               toolName: target.effectiveName,
-                              summary: target.effectiveSummary,
-                              rawArgs: target.effectiveRawArgs,
+                              summary: currentSummary,
+                              rawArgs: currentRawArgs,
                               recentUserPrompt
                             },
                             decisionSettings,
                             decisionStore
                           )
-                    if (safetyDecision.action === "block") {
-                      return {
-                        allowed: false as const,
-                        preview: "blocked (decision gate)",
-                        content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
-                      }
-                    }
 
                     const worktreeCheck =
                       isMutatingCall && sessionSelf.worktreeRoot !== undefined
                         ? checkWorktreeToolConfinement({
                             toolName: target.effectiveName,
-                            rawArgs: target.effectiveRawArgs,
+                            rawArgs: currentRawArgs,
                             worktreeRoot: sessionSelf.worktreeRoot,
                             readOnlyMode: false
                           })
                         : { safe: true as const }
 
-                    const approvalRequest = options.onApprovalRequest
-                    const needsApproval =
-                      !worktreeCheck.safe ||
-                      sandboxBypassRequested ||
-                      permDecision.behavior === "ask" ||
-                      safetyDecision.action === "prompt_user"
-                    if (needsApproval) {
-                      const approvalReason = !worktreeCheck.safe
-                        ? (worktreeCheck.reason ?? "worktree confinement violation")
-                        : sandboxBypassRequested
-                          ? "dangerouslyDisableSandbox requested (disabling host OS shell sandbox)"
-                          : permDecision.reason._tag === "Rule"
-                            ? `${permDecision.reason.rule.source} ask rule (${permDecision.reason.rule.toolName}${permDecision.reason.rule.pattern ? `:${permDecision.reason.rule.pattern}` : ""})`
-                            : permDecision.behavior === "ask"
-                              ? `permission mode '${currentPermMode}' requires approval`
-                              : safetyDecision.reason
+                    const arbitrated = arbitratePreToolDecision({
+                      permissionDecision: permDecision,
+                      safetyAction: safetyDecision.action,
+                      safetyReason: safetyDecision.reason,
+                      worktreeSafe: worktreeCheck.safe,
+                      worktreeReason: worktreeCheck.safe ? undefined : worktreeCheck.reason,
+                      sandboxBypassRequested,
+                      hookDecision: preHookRes.composed
+                    })
+
+                    const emitPermissionDenied = (reason: string) =>
+                      sessionSelf.dispatchHook(
+                        {
+                          ...sessionSelf.buildHookBaseFields(turnId),
+                          event: "PermissionDenied",
+                          toolName: target.effectiveName,
+                          rawArgs: currentRawArgs,
+                          toolInput: currentInput!,
+                          permissionMode: currentPermMode,
+                          reason
+                        },
+                        {
+                          endpoint: activeTurnEndpoint,
+                          fetchImpl: options.fetchImpl,
+                          signal: options.signal
+                        }
+                      )
+
+                    if (arbitrated.behavior === "deny") {
+                      let denyContent: string
+                      if (arbitrated.reason._tag === "SandboxOverride") {
+                        denyContent = `Blocked '${target.effectiveName}': ${arbitrated.reason.detail}.`
+                      } else if (
+                        arbitrated.reason._tag === "Mode" &&
+                        arbitrated.reason.mode === "plan"
+                      ) {
+                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                      } else if (
+                        arbitrated.reason._tag === "Mode" &&
+                        arbitrated.reason.mode === "dontAsk"
+                      ) {
+                        denyContent = `Blocked '${target.effectiveName}' because Psionic Code is in non-interactive dontAsk mode and no explicit allow rule matched.`
+                      } else if (arbitrated.reason._tag === "Rule") {
+                        const r = arbitrated.reason.rule
+                        const patLabel = r.pattern ? ` matching '${r.pattern}'` : ""
+                        denyContent = `Blocked '${target.effectiveName}' by ${r.source} deny rule (${r.toolName}${patLabel}).`
+                      } else if (arbitrated.reason._tag === "SafetyCheck") {
+                        denyContent = `${arbitrated.detail} Do not execute this command without explicit user approval.`
+                      } else if (arbitrated.reason._tag === "Hook") {
+                        denyContent = `Blocked '${target.effectiveName}' by PreToolUse hook (${arbitrated.reason.hookName}): ${arbitrated.detail}`
+                      } else {
+                        denyContent = `Blocked '${target.effectiveName}' by active permission policy.`
+                      }
+                      yield* emitPermissionDenied(denyContent)
+                      return {
+                        allowed: false as const,
+                        preview: arbitrated.preview,
+                        content: denyContent,
+                        effectiveRawArgs: currentRawArgs,
+                        parsedInput: currentInput
+                      }
+                    }
+
+                    if (arbitrated.behavior === "defer") {
+                      return {
+                        allowed: false as const,
+                        deferred: true as const,
+                        preview: "deferred by hook",
+                        content: `Deferred '${target.effectiveName}(${currentSummary})' by PreToolUse hook (${arbitrated.hookName}): ${arbitrated.detail}`,
+                        effectiveRawArgs: currentRawArgs,
+                        parsedInput: currentInput
+                      }
+                    }
+
+                    if (arbitrated.behavior === "ask") {
+                      const approvalReason = arbitrated.detail
+                      const permReqHook = yield* sessionSelf.dispatchHook(
+                        {
+                          ...sessionSelf.buildHookBaseFields(turnId),
+                          event: "PermissionRequest",
+                          toolName: target.effectiveName,
+                          rawArgs: currentRawArgs,
+                          toolInput: currentInput,
+                          permissionMode: currentPermMode,
+                          reason: approvalReason
+                        },
+                        {
+                          endpoint: activeTurnEndpoint,
+                          fetchImpl: options.fetchImpl,
+                          signal: options.signal
+                        }
+                      )
+
+                      if (permReqHook.composed.decision === "deny" || !permReqHook.composed.continue) {
+                        const denyContent =
+                          permReqHook.composed.reason ??
+                          `Blocked '${target.effectiveName}' by PermissionRequest hook.`
+                        yield* emitPermissionDenied(denyContent)
+                        return {
+                          allowed: false as const,
+                          preview: "blocked (hook)",
+                          content: denyContent,
+                          effectiveRawArgs: currentRawArgs,
+                          parsedInput: currentInput
+                        }
+                      }
+
+                      const isModeOnlyAsk =
+                        arbitrated.reason._tag === "Mode" &&
+                        worktreeCheck.safe &&
+                        !sandboxBypassRequested &&
+                        safetyDecision.action === "allow"
+                      if (permReqHook.composed.decision === "allow" && isModeOnlyAsk) {
+                        return {
+                          allowed: true as const,
+                          effectiveRawArgs: currentRawArgs,
+                          effectiveSummary: currentSummary,
+                          parsedInput: currentInput,
+                          ...(preHookRes.composed.additionalContext !== undefined
+                            ? { additionalContext: preHookRes.composed.additionalContext }
+                            : {})
+                        }
+                      }
+
+                      const approvalRequest = options.onApprovalRequest
                       if (!approvalRequest) {
                         const previewLabel = !worktreeCheck.safe
                           ? "blocked (worktree confinement)"
                           : sandboxBypassRequested
                             ? "blocked (sandbox bypass requires approval)"
                             : "denied (non-interactive)"
+                        const denyContent = `Blocked '${target.effectiveName}(${currentSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
+                        yield* emitPermissionDenied(denyContent)
                         return {
                           allowed: false as const,
                           preview: previewLabel,
-                          content: `Blocked '${target.effectiveName}(${target.effectiveSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
+                          content: denyContent,
+                          effectiveRawArgs: currentRawArgs,
+                          parsedInput: currentInput
                         }
                       }
                       const decision = yield* Effect.promise(() =>
                         approvalRequest({
                           toolName: target.effectiveName,
-                          summary: target.effectiveSummary,
-                          rawArgs: target.effectiveRawArgs,
+                          summary: currentSummary,
+                          rawArgs: currentRawArgs,
                           reason: approvalReason
                         })
                       )
@@ -3729,14 +4240,27 @@ export class ChatSession {
                       ) {
                         sessionSelf.addSessionAllowRule(target.effectiveName)
                       } else if (decision === "deny") {
+                        const denyContent = `User denied execution of '${target.effectiveName}(${currentSummary})'. Do not retry this call unless asked.`
+                        yield* emitPermissionDenied(denyContent)
                         return {
                           allowed: false as const,
                           preview: "denied by user",
-                          content: `User denied execution of '${target.effectiveName}(${target.effectiveSummary})'. Do not retry this call unless asked.`
+                          content: denyContent,
+                          effectiveRawArgs: currentRawArgs,
+                          parsedInput: currentInput
                         }
                       }
                     }
-                    return { allowed: true as const }
+
+                    return {
+                      allowed: true as const,
+                      effectiveRawArgs: currentRawArgs,
+                      effectiveSummary: currentSummary,
+                      parsedInput: currentInput,
+                      ...(preHookRes.composed.additionalContext !== undefined
+                        ? { additionalContext: preHookRes.composed.additionalContext }
+                        : {})
+                    }
                   })
 
                 const executeSingleCall = (
@@ -4005,14 +4529,38 @@ export class ChatSession {
                       }
                     }
 
-                    // Step 2: Unified authorization gate (evaluatePermission + sandbox override +
-                    // Nemotron safety decision gate + worktree confinement + interactive approval).
+                    // Step 2: Unified authorization gate (PreToolUse hook + updatedInput re-validation +
+                    // evaluatePermission + sandbox override + Nemotron safety gate + worktree confinement +
+                    // PermissionRequest/PermissionDenied hooks + interactive approval).
                     const authResult = yield* authorizeToolTarget({
                       ...permTarget,
+                      toolCallId: callId,
                       parsedInput
                     })
                     if (!authResult.allowed) {
                       const durationMs = Date.now() - started
+                      if (authResult.validationFailed) {
+                        yield* sessionSelf.dispatchHook(
+                          {
+                            ...sessionSelf.buildHookBaseFields(turnId),
+                            event: "PostToolUseFailure",
+                            toolName: permTarget.effectiveName,
+                            toolCallId: callId,
+                            rawArgs: authResult.effectiveRawArgs,
+                            ...(authResult.parsedInput !== undefined
+                              ? { toolInput: authResult.parsedInput }
+                              : {}),
+                            error: authResult.content,
+                            preview: authResult.preview,
+                            durationMs
+                          },
+                          {
+                            endpoint: activeTurnEndpoint,
+                            fetchImpl: options.fetchImpl,
+                            signal: options.signal
+                          }
+                        )
+                      }
                       const event = ChatTurnEvent.cases.ToolCallResult.make({
                         id: callId,
                         turnId,
@@ -4035,13 +4583,27 @@ export class ChatSession {
                       }
                     }
 
+                    const executedEffectiveRawArgs = authResult.effectiveRawArgs
+                    const executedEffectiveInput = authResult.parsedInput
+                    const executedSummary =
+                      permTarget.effectiveTool === tool ? authResult.effectiveSummary : summary
+                    const executedCallArgs =
+                      permTarget.effectiveTool === tool
+                        ? executedEffectiveRawArgs
+                        : executedEffectiveRawArgs === permTarget.effectiveRawArgs
+                          ? call.arguments
+                          : JSON.stringify({
+                              name: permTarget.effectiveName,
+                              arguments: executedEffectiveInput
+                            })
+
                     let pendingTurnSnapshot: PendingPreEditSnapshot | undefined
                     if (
                       sessionSelf.depth === 0 &&
                       sessionSelf.containerBinding === null &&
                       (call.name === "write" || call.name === "edit")
                     ) {
-                      const targetPath = extractMutatedFilePath(call.arguments)
+                      const targetPath = extractMutatedFilePath(executedCallArgs)
                       if (targetPath) {
                         try {
                           const resolvedTarget = resolveToolPath(
@@ -4060,7 +4622,7 @@ export class ChatSession {
                     }
 
                     const output = isSubagentTool(tool)
-                      ? yield* tool.executeWithHooks(call.arguments, effectiveToolContext, {
+                      ? yield* tool.executeWithHooks(executedCallArgs, effectiveToolContext, {
                           signal: options.signal,
                           fetchImpl: options.fetchImpl,
                           onApprovalRequest: options.onApprovalRequest,
@@ -4079,7 +4641,7 @@ export class ChatSession {
                         })
                       : isExecuteBatchTool(permTarget.effectiveTool)
                         ? yield* permTarget.effectiveTool.executeWithGate(
-                            permTarget.effectiveRawArgs,
+                            executedEffectiveRawArgs,
                             effectiveToolContext,
                             ({ tool: innerTool, rawArgs: innerRawArgs, context: innerCtx }) =>
                               Effect.gen(function* () {
@@ -4097,10 +4659,10 @@ export class ChatSession {
                                     content: innerAuth.content
                                   }
                                 }
-                                return yield* innerTool.executeRaw(innerRawArgs, innerCtx)
+                                return yield* innerTool.executeRaw(innerAuth.effectiveRawArgs, innerCtx)
                               })
                           )
-                        : yield* tool.executeRaw(call.arguments, effectiveToolContext)
+                        : yield* tool.executeRaw(executedCallArgs, effectiveToolContext)
 
                     if (pendingTurnSnapshot && output.ok && output.mutated) {
                       sessionSelf.turnSnapshots.commitPreEditSnapshot(
@@ -4111,6 +4673,7 @@ export class ChatSession {
 
                     const durationMs = Date.now() - started
                     let content = output.content
+                    let effectiveRawOutput = output.rawOutput
 
                     // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash/subagent)
                     if (output.mutated) {
@@ -4125,7 +4688,7 @@ export class ChatSession {
                       (call.name === "write" || call.name === "edit") &&
                       sessionSelf.containerBinding === null
                     ) {
-                      const mutatedPath = extractMutatedFilePath(call.arguments)
+                      const mutatedPath = extractMutatedFilePath(executedCallArgs)
                       if (
                         mutatedPath &&
                         sessionSelf.lspBridge.supportsPassiveDiagnostics(mutatedPath)
@@ -4158,11 +4721,70 @@ export class ChatSession {
                       }
                     }
 
+                    // PostToolUse / PostToolUseFailure lifecycle hooks
+                    if (output.ok) {
+                      const postHookRes = yield* sessionSelf.dispatchHook(
+                        {
+                          ...sessionSelf.buildHookBaseFields(turnId),
+                          event: "PostToolUse",
+                          toolName: permTarget.effectiveName,
+                          toolCallId: callId,
+                          rawArgs: executedEffectiveRawArgs,
+                          toolInput: executedEffectiveInput,
+                          output: content,
+                          preview: output.preview,
+                          ok: true,
+                          ...(output.mutated !== undefined ? { mutated: output.mutated } : {}),
+                          durationMs
+                        },
+                        {
+                          endpoint: activeTurnEndpoint,
+                          fetchImpl: options.fetchImpl,
+                          signal: options.signal
+                        }
+                      )
+                      if (postHookRes.composed.updatedToolOutput !== undefined) {
+                        content = postHookRes.composed.updatedToolOutput
+                        effectiveRawOutput = undefined
+                      }
+                      if (authResult.additionalContext) {
+                        content = `${content}\n\n${authResult.additionalContext}`
+                        effectiveRawOutput = undefined
+                      }
+                      if (postHookRes.composed.additionalContext) {
+                        content = `${content}\n\n${postHookRes.composed.additionalContext}`
+                        effectiveRawOutput = undefined
+                      }
+                    } else {
+                      const postFailRes = yield* sessionSelf.dispatchHook(
+                        {
+                          ...sessionSelf.buildHookBaseFields(turnId),
+                          event: "PostToolUseFailure",
+                          toolName: permTarget.effectiveName,
+                          toolCallId: callId,
+                          rawArgs: executedEffectiveRawArgs,
+                          toolInput: executedEffectiveInput,
+                          error: content,
+                          preview: output.preview,
+                          durationMs
+                        },
+                        {
+                          endpoint: activeTurnEndpoint,
+                          fetchImpl: options.fetchImpl,
+                          signal: options.signal
+                        }
+                      )
+                      if (postFailRes.composed.additionalContext) {
+                        content = `${content}\n\n${postFailRes.composed.additionalContext}`
+                        effectiveRawOutput = undefined
+                      }
+                    }
+
                     const event = ChatTurnEvent.cases.ToolCallResult.make({
                       id: callId,
                       turnId,
                       name: call.name,
-                      summary,
+                      summary: executedSummary,
                       preview: output.preview,
                       ok: output.ok,
                       durationMs,
@@ -4172,14 +4794,14 @@ export class ChatSession {
 
                     return {
                       call,
-                      summary,
+                      summary: executedSummary,
                       deduped: false,
                       mutated: output.mutated === true,
                       ok: output.ok,
                       preview: output.preview,
                       durationMs,
                       content,
-                      ...(output.rawOutput !== undefined ? { rawOutput: output.rawOutput } : {})
+                      ...(effectiveRawOutput !== undefined ? { rawOutput: effectiveRawOutput } : {})
                     }
                   })
 
@@ -4328,6 +4950,40 @@ export class ChatSession {
                   }
                   turnMessages.push(toolMsg)
                   newHistoryEntries.push(toolMsg)
+                }
+                if (results.length > 0 && sessionSelf.hookRunner.hasHooksForEvent("PostToolBatch")) {
+                  const postBatchRes = yield* sessionSelf.dispatchHook(
+                    {
+                      ...sessionSelf.buildHookBaseFields(turnId),
+                      event: "PostToolBatch",
+                      round: round + 1,
+                      results: results.map((r) => ({
+                        toolName: r.call.name,
+                        toolCallId: r.call.id,
+                        ok: r.ok,
+                        preview: r.preview,
+                        mutated: r.mutated,
+                        durationMs: r.durationMs
+                      })),
+                      totalCount: results.length,
+                      failureCount: results.filter((r) => !r.ok).length
+                    },
+                    {
+                      endpoint: activeTurnEndpoint,
+                      fetchImpl: options.fetchImpl,
+                      signal: options.signal
+                    }
+                  )
+                  if (postBatchRes.composed.additionalContext && turnMessages.length > 0) {
+                    const lastIdx = turnMessages.length - 1
+                    const prevMsg = turnMessages[lastIdx]
+                    if (prevMsg && prevMsg.role === "tool") {
+                      turnMessages[lastIdx] = {
+                        ...prevMsg,
+                        content: `${prevMsg.content}\n\n${postBatchRes.composed.additionalContext}`
+                      }
+                    }
+                  }
                 }
                 lastRoundHadReadOrSearch = roundHadReadOrSearch
                 lastRoundMutated = roundMutated
@@ -4856,15 +5512,89 @@ export class ChatSession {
         )
       : runRound(0, "normal")
 
+    const hookWrappedTurnStream: Stream.Stream<ChatTurnEvent, ChatProviderError> = Stream.unwrap(
+      Effect.gen(function* () {
+        if (!sessionSelf.sessionStartHookFired) {
+          sessionSelf.sessionStartHookFired = true
+          const sessionStartRes = yield* sessionSelf.dispatchHook(
+            {
+              ...sessionSelf.buildHookBaseFields(turnId),
+              event: "SessionStart",
+              mode: sessionSelf.mode,
+              model: sessionSelf.endpoint.model,
+              permissionMode: sessionSelf.permissionMode,
+              hookCount: sessionSelf.hookRunner.getSnapshot().length
+            },
+            {
+              endpoint: activeTurnEndpoint,
+              fetchImpl: options.fetchImpl,
+              signal: options.signal
+            }
+          )
+          if (sessionStartRes.composed.additionalContext && turnMessages[0]) {
+            const currentSystem = turnMessages[0].content
+            const separator = currentSystem.includes(PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY)
+              ? "\n\n"
+              : `\n${PSIONIC_SYSTEM_PROMPT_DYNAMIC_BOUNDARY}\n`
+            turnMessages[0] = {
+              role: "system",
+              content: `${currentSystem}${separator}<session_start_hook_context>\n${sessionStartRes.composed.additionalContext}\n</session_start_hook_context>`
+            }
+          }
+        }
+
+        const promptHookRes = yield* sessionSelf.dispatchHook(
+          {
+            ...sessionSelf.buildHookBaseFields(turnId),
+            event: "UserPromptSubmit",
+            prompt: userPrompt,
+            turn: turnNumber
+          },
+          {
+            endpoint: activeTurnEndpoint,
+            fetchImpl: options.fetchImpl,
+            signal: options.signal
+          }
+        )
+        if (promptHookRes.composed.decision === "deny" || !promptHookRes.composed.continue) {
+          return Stream.fail(
+            new ChatProviderError({
+              message:
+                promptHookRes.composed.reason ?? "Prompt blocked by UserPromptSubmit hook.",
+              provider: "hook"
+            })
+          )
+        }
+        if (promptHookRes.composed.additionalContext) {
+          const hookSuffix = `\n\n<hook_context>\n${promptHookRes.composed.additionalContext}\n</hook_context>`
+          const userMsgIdx = turnMessages.length - 1
+          if (userMsgIdx >= 0 && turnMessages[userMsgIdx]?.role === "user") {
+            turnMessages[userMsgIdx] = {
+              ...turnMessages[userMsgIdx]!,
+              content: `${turnMessages[userMsgIdx]!.content}${hookSuffix}`
+            }
+          }
+          if (newHistoryEntries[0]?.role === "user") {
+            newHistoryEntries[0] = {
+              ...newHistoryEntries[0],
+              content: `${newHistoryEntries[0].content}${hookSuffix}`
+            }
+          }
+        }
+
+        return turnStream
+      })
+    )
+
     const monitoredStream =
       this.depth === 0
-        ? attachConcurrentTurnMonitor(turnStream, {
+        ? attachConcurrentTurnMonitor(hookWrappedTurnStream, {
             userPrompt,
             decisionEndpoint: this.lastDecisionEndpoint,
             settings: this.decisionSettings,
             store: this.decisionStore
           })
-        : turnStream
+        : hookWrappedTurnStream
 
     return monitoredStream.pipe(
       Stream.tapError((error) =>

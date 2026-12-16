@@ -203,6 +203,13 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     aliases: ["perm", "permission"]
   },
   {
+    name: "hooks",
+    kind: "local",
+    description: "Inspect active lifecycle hook snapshot or reload from settings",
+    argumentHint: "[status|reload]",
+    submitImmediately: true
+  },
+  {
     name: "sandbox",
     kind: "local",
     description: "Inspect or toggle host OS shell sandbox (status|on|off)",

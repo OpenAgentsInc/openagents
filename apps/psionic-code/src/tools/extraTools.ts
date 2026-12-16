@@ -397,10 +397,27 @@ const defaultWebFetchLookup: WebFetchDnsLookup = (hostname) =>
 
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308])
 
+export type SafePublicUrlResult =
+  | { readonly ok: true; readonly url: URL }
+  | { readonly ok: false; readonly preview: string; readonly content: string }
+
+/**
+ * Validate that a target URL is a public `http://` or `https://` endpoint:
+ * rejects embedded userinfo, loopback/private/link-local/metadata hostnames & IP literals
+ * (including decimal/hex/octal/IPv4-mapped IPv6/NAT64 encodings), and DNS records resolving
+ * to any private, loopback, or cloud-metadata IP address.
+ */
+export async function assertSafePublicUrl(
+  rawUrl: string,
+  lookupImpl: WebFetchDnsLookup = defaultWebFetchLookup
+): Promise<SafePublicUrlResult> {
+  return validateWebFetchUrlTarget(rawUrl, lookupImpl)
+}
+
 async function validateWebFetchUrlTarget(
   rawUrl: string,
   lookupImpl: WebFetchDnsLookup
-): Promise<{ readonly ok: true; readonly url: URL } | { readonly ok: false; readonly preview: string; readonly content: string }> {
+): Promise<SafePublicUrlResult> {
   let parsedUrl: URL
   try {
     parsedUrl = new URL(rawUrl.trim())

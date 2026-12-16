@@ -53,6 +53,7 @@ import {
 } from "./goalMode.ts"
 import { handleMemorySlashCommand, type PsionicMemoryStore } from "./memoryStore.ts"
 import type { InstalledLocalPsionicModel } from "./localPsionic.ts"
+import type { HookReloadResult } from "../hooks/runner.ts"
 import {
   formatPermissionModeLabel,
   formatPermissionRulesSummary,
@@ -231,6 +232,8 @@ export interface CommandSessionAdapter {
   readonly getPermissionMode: () => AgentPermissionMode
   readonly setPermissionMode: (mode: AgentPermissionMode) => void
   readonly getPermissionRules: () => ReadonlyArray<PermissionRule>
+  readonly formatHooksStatus: () => string
+  readonly reloadHooks: () => HookReloadResult
   readonly setHostShellSandboxEnabled: (enabled: boolean) => void
   readonly formatSandboxStatusLine: () => string
   readonly getLastShellSandboxReceipt: () => HostShellSandboxAuditReceipt | undefined
@@ -1237,6 +1240,31 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: `Invalid permission mode '${target}'. Use: /permissions auto | plan | ask | manual | acceptEdits | dontAsk | bypassPermissions`
+    }
+  },
+
+  hooks: (args, _raw, ctx) => {
+    const sub = args.trim().toLowerCase()
+    if (sub.length === 0 || sub === "status" || sub === "list") {
+      return {
+        kind: "output",
+        text: ctx.formatHooksStatus()
+      }
+    }
+    if (sub === "reload") {
+      const reloaded = ctx.reloadHooks()
+      const fileNote =
+        reloaded.loadedFiles.length > 0
+          ? ` from ${reloaded.loadedFiles.join(", ")}`
+          : ""
+      return {
+        kind: "output",
+        text: `Reloaded hooks snapshot v${reloaded.version}: ${reloaded.previousCount} -> ${reloaded.nextCount} active hook${reloaded.nextCount === 1 ? "" : "s"}${fileNote}.`
+      }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /hooks [status|reload]"
     }
   },
 

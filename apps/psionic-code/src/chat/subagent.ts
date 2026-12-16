@@ -379,6 +379,27 @@ export interface SubagentToolDeps {
   readonly getEvidenceBriefing?: (() => string | undefined) | undefined
   readonly registry?: SubagentRegistry | undefined
   readonly taskRuntime?: TaskRuntime | undefined
+  readonly onSubagentStart?:
+    | ((info: {
+        readonly subagentId: AgentId
+        readonly subagentType: SubagentType
+        readonly description: string
+        readonly model: string
+        readonly permissionMode: AgentPermissionMode
+      }) => Effect.Effect<void>)
+    | undefined
+  readonly onSubagentStop?:
+    | ((info: {
+        readonly subagentId: AgentId
+        readonly subagentType: SubagentType
+        readonly status: string
+        readonly ok: boolean
+        readonly durationMs: number
+        readonly toolCount: number
+        readonly tokenCount: number
+        readonly error?: string | undefined
+      }) => Effect.Effect<void>)
+    | undefined
   readonly createChildSession: (input: SubagentSessionFactoryInput) => SubagentSessionLike
 }
 
@@ -1314,6 +1335,16 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
             summarySingleSlot: selectedSummary.singleSlotLocal
           }
 
+      if (deps.onSubagentStart) {
+        yield* deps.onSubagentStart({
+          subagentId,
+          subagentType,
+          description: args.description,
+          model: resolvedEndpoint.endpoint.model,
+          permissionMode: childPermissionMode
+        })
+      }
+
       const finalizeSubagentResult = (runResult: {
         readonly ok: boolean
         readonly error?: string | undefined
@@ -1323,6 +1354,20 @@ export function createSubagentTool(deps: SubagentToolDeps): SubagentWorkspaceToo
         readonly turnTokens: number
       }): WorkspaceToolOutput => {
         const durationMs = Date.now() - startedAt
+        if (deps.onSubagentStop) {
+          Effect.runFork(
+            deps.onSubagentStop({
+              subagentId,
+              subagentType,
+              status: record.status,
+              ok: runResult.ok,
+              durationMs,
+              toolCount: runResult.turnTools,
+              tokenCount: runResult.turnTokens,
+              ...(runResult.error !== undefined ? { error: runResult.error } : {})
+            })
+          )
+        }
 
         let worktreeSummary: IsolatedWorktreeFinalizeResult | undefined
         if (worktreeHandle) {
