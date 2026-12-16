@@ -36,6 +36,371 @@ import {
 const ASYNC_FLUSH_DELAY_MS = 50
 export const TRANSCRIPT_SUMMARY_CHUNK_BYTES = 32 * 1024
 
+export const PersistedDiffLineSchema = Schema.Struct({
+  kind: Schema.Literals(["context", "add", "del"]),
+  content: Schema.String,
+  oldLineNumber: Schema.optionalKey(Schema.Number),
+  newLineNumber: Schema.optionalKey(Schema.Number)
+})
+export type PersistedDiffLine = typeof PersistedDiffLineSchema.Type
+
+export const PersistedDiffHunkSchema = Schema.Struct({
+  oldStart: Schema.Number,
+  oldCount: Schema.Number,
+  newStart: Schema.Number,
+  newCount: Schema.Number,
+  header: Schema.String,
+  lines: Schema.Array(PersistedDiffLineSchema)
+})
+export type PersistedDiffHunk = typeof PersistedDiffHunkSchema.Type
+
+export const PersistedToolDiffMetadataSchema = Schema.Struct({
+  filePath: Schema.String,
+  toolName: Schema.Literals(["edit", "write"]),
+  addedLines: Schema.Number,
+  removedLines: Schema.Number,
+  summary: Schema.String,
+  startLine: Schema.optionalKey(Schema.Number),
+  truncated: Schema.optionalKey(Schema.Boolean),
+  hunks: Schema.Array(PersistedDiffHunkSchema)
+})
+export type PersistedToolDiffMetadata = typeof PersistedToolDiffMetadataSchema.Type
+
+export const CompactionTriggerSchema = Schema.Literals(["manual", "auto", "reactive"])
+export type CompactionTrigger = typeof CompactionTriggerSchema.Type
+
+export const CompactionBoundaryMarkerSchema = Schema.Struct({
+  ts: Schema.optionalKey(Schema.String),
+  uuid: Schema.optionalKey(Schema.String),
+  afterTurn: Schema.Number,
+  beforeMessages: Schema.Number,
+  afterMessages: Schema.Number,
+  beforeTokens: Schema.Number,
+  afterTokens: Schema.Number,
+  summary: Schema.String,
+  trigger: Schema.optionalKey(CompactionTriggerSchema)
+})
+export type CompactionBoundaryMarker = typeof CompactionBoundaryMarkerSchema.Type
+
+const COMPACT_DIFF_TOOL_ARGS_SCHEMA = Schema.fromJsonString(
+  Schema.Struct({
+    filePath: Schema.optionalKey(Schema.String),
+    file_path: Schema.optionalKey(Schema.String),
+    path: Schema.optionalKey(Schema.String),
+    oldString: Schema.optionalKey(Schema.String),
+    old_string: Schema.optionalKey(Schema.String),
+    newString: Schema.optionalKey(Schema.String),
+    new_string: Schema.optionalKey(Schema.String),
+    content: Schema.optionalKey(Schema.String),
+    startLine: Schema.optionalKey(Schema.Number),
+    start_line: Schema.optionalKey(Schema.Number)
+  })
+)
+
+const DEFAULT_PERSISTED_DIFF_MAX_LINES = 60
+const DEFAULT_PERSISTED_DIFF_MAX_CHARS = 16_000
+const DEFAULT_PERSISTED_DIFF_CONTEXT_LINES = 3
+const MAX_MYERS_EDITS_PERSIST = 1024
+
+function formatCompactDiffSummary(addedLines: number, removedLines: number): string {
+  const addedPart = `Added ${addedLines} ${addedLines === 1 ? "line" : "lines"}`
+  const removedPart = `removed ${removedLines} ${removedLines === 1 ? "line" : "lines"}`
+  if (addedLines > 0 && removedLines > 0) return `${addedPart}, ${removedPart}`
+  if (addedLines > 0) return addedPart
+  if (removedLines > 0) return `Removed ${removedLines} ${removedLines === 1 ? "line" : "lines"}`
+  return "No changes"
+}
+
+interface CompactMyersOp {
+  readonly kind: "equal" | "del" | "add"
+  readonly value: string
+}
+
+function computeCompactMyersLineOps(
+  oldLines: ReadonlyArray<string>,
+  newLines: ReadonlyArray<string>
+): ReadonlyArray<CompactMyersOp> {
+  let prefix = 0
+  while (
+    prefix < oldLines.length &&
+    prefix < newLines.length &&
+    oldLines[prefix] === newLines[prefix]
+  ) {
+    prefix += 1
+  }
+  let suffix = 0
+  while (
+    suffix < oldLines.length - prefix &&
+    suffix < newLines.length - prefix &&
+    oldLines[oldLines.length - 1 - suffix] === newLines[newLines.length - 1 - suffix]
+  ) {
+    suffix += 1
+  }
+
+  const ops: Array<CompactMyersOp> = []
+  for (let i = 0; i < prefix; i += 1) {
+    ops.push({ kind: "equal", value: oldLines[i]! })
+  }
+
+  const aMid = oldLines.slice(prefix, oldLines.length - suffix)
+  const bMid = newLines.slice(prefix, newLines.length - suffix)
+  const n = aMid.length
+  const m = bMid.length
+
+  if (n === 0 && m > 0) {
+    for (const line of bMid) ops.push({ kind: "add", value: line })
+  } else if (m === 0 && n > 0) {
+    for (const line of aMid) ops.push({ kind: "del", value: line })
+  } else if (n > 0 && m > 0) {
+    const maxD = Math.min(n + m, MAX_MYERS_EDITS_PERSIST)
+    const offset = maxD
+    const v = new Int32Array(2 * maxD + 1)
+    const trace: Array<Int32Array> = []
+    let foundD = -1
+
+    for (let d = 0; d <= maxD; d += 1) {
+      for (let k = -d; k <= d; k += 2) {
+        const down = k === -d || (k !== d && v[offset + k - 1]! < v[offset + k + 1]!)
+        let x = down ? v[offset + k + 1]! : v[offset + k - 1]! + 1
+        let y = x - k
+        while (x < n && y < m && aMid[x] === bMid[y]) {
+          x += 1
+          y += 1
+        }
+        v[offset + k] = x
+        if (x >= n && y >= m) {
+          foundD = d
+          break
+        }
+      }
+      if (foundD >= 0) break
+      trace.push(v.subarray(offset - d, offset + d + 1).slice())
+    }
+
+    if (foundD < 0) {
+      for (const line of aMid) ops.push({ kind: "del", value: line })
+      for (const line of bMid) ops.push({ kind: "add", value: line })
+    } else {
+      const midReversed: Array<CompactMyersOp> = []
+      let x = n
+      let y = m
+      for (let step = foundD; step > 0; step -= 1) {
+        const prevD = step - 1
+        const prevSlice = trace[prevD]!
+        const k = x - y
+        const down =
+          k === -step ||
+          (k !== step && prevSlice[k - 1 + prevD]! < prevSlice[k + 1 + prevD]!)
+        const prevK = down ? k + 1 : k - 1
+        const prevX = prevSlice[prevK + prevD]!
+        const prevY = prevX - prevK
+        while (x > prevX && y > prevY) {
+          x -= 1
+          y -= 1
+          midReversed.push({ kind: "equal", value: aMid[x]! })
+        }
+        if (down) {
+          y -= 1
+          midReversed.push({ kind: "add", value: bMid[y]! })
+        } else {
+          x -= 1
+          midReversed.push({ kind: "del", value: aMid[x]! })
+        }
+      }
+      while (x > 0 && y > 0) {
+        x -= 1
+        y -= 1
+        midReversed.push({ kind: "equal", value: aMid[x]! })
+      }
+      midReversed.reverse()
+      // Normalize contiguous del/add runs so deletes precede adds
+      let idx = 0
+      while (idx < midReversed.length) {
+        if (midReversed[idx]!.kind === "equal") {
+          ops.push(midReversed[idx]!)
+          idx += 1
+          continue
+        }
+        const dels: Array<CompactMyersOp> = []
+        const adds: Array<CompactMyersOp> = []
+        while (idx < midReversed.length && midReversed[idx]!.kind !== "equal") {
+          const item = midReversed[idx]!
+          if (item.kind === "del") dels.push(item)
+          else adds.push(item)
+          idx += 1
+        }
+        ops.push(...dels, ...adds)
+      }
+    }
+  }
+
+  for (let i = oldLines.length - suffix; i < oldLines.length; i += 1) {
+    ops.push({ kind: "equal", value: oldLines[i]! })
+  }
+  return ops
+}
+
+/**
+ * Extract compact Myers unified-hunk diff metadata from `edit` / `write` tool
+ * call arguments for JSONL persistence and `/resume` / virtualization replay.
+ */
+export function extractPersistedToolDiffMetadata(
+  toolName: string,
+  rawArgs: string,
+  options: {
+    readonly maxLines?: number | undefined
+    readonly maxChars?: number | undefined
+    readonly contextLines?: number | undefined
+  } = {}
+): PersistedToolDiffMetadata | undefined {
+  if (toolName !== "edit" && toolName !== "write") return undefined
+  const decoded = Schema.decodeOption(COMPACT_DIFF_TOOL_ARGS_SCHEMA)(rawArgs.trim() || "{}")
+  if (Option.isNone(decoded)) return undefined
+
+  const args = decoded.value
+  const filePath = (args.filePath ?? args.file_path ?? args.path ?? "").trim()
+  const maxLines = Math.max(1, options.maxLines ?? DEFAULT_PERSISTED_DIFF_MAX_LINES)
+  const maxChars = Math.max(256, options.maxChars ?? DEFAULT_PERSISTED_DIFF_MAX_CHARS)
+  const contextLines = Math.max(0, options.contextLines ?? DEFAULT_PERSISTED_DIFF_CONTEXT_LINES)
+  const rawStart = args.startLine ?? args.start_line
+  const startLine =
+    rawStart !== undefined && Number.isInteger(rawStart) && rawStart >= 1 ? rawStart : 1
+
+  const oldRaw = args.oldString ?? args.old_string
+  const newRaw =
+    toolName === "edit" ? (args.newString ?? args.new_string ?? "") : (args.content ?? "")
+
+  if (toolName === "edit" && oldRaw === undefined && args.newString === undefined && args.new_string === undefined) {
+    return undefined
+  }
+  if (toolName === "write" && args.content === undefined) {
+    return undefined
+  }
+
+  const oldLines = oldRaw !== undefined && oldRaw.length > 0 ? oldRaw.split("\n") : []
+  const newLines = newRaw.length > 0 ? newRaw.split("\n") : []
+  if (oldLines.length === 0 && newLines.length === 0) return undefined
+
+  const ops = computeCompactMyersLineOps(oldLines, newLines)
+
+  // Assign 1-based line numbers
+  interface NumberedOp {
+    readonly kind: "context" | "add" | "del"
+    readonly content: string
+    readonly oldLineNumber?: number | undefined
+    readonly newLineNumber?: number | undefined
+  }
+  const numbered: Array<NumberedOp> = []
+  let oldNum = startLine
+  let newNum = startLine
+  let addedLines = 0
+  let removedLines = 0
+  for (const op of ops) {
+    if (op.kind === "equal") {
+      numbered.push({
+        kind: "context",
+        content: op.value,
+        oldLineNumber: oldNum,
+        newLineNumber: newNum
+      })
+      oldNum += 1
+      newNum += 1
+    } else if (op.kind === "del") {
+      numbered.push({ kind: "del", content: op.value, oldLineNumber: oldNum })
+      oldNum += 1
+      removedLines += 1
+    } else {
+      numbered.push({ kind: "add", content: op.value, newLineNumber: newNum })
+      newNum += 1
+      addedLines += 1
+    }
+  }
+
+  // Group into unified hunks with `contextLines`
+  const ranges: Array<{ start: number; end: number }> = []
+  for (let i = 0; i < numbered.length; i += 1) {
+    if (numbered[i]!.kind === "context") continue
+    const start = Math.max(0, i - contextLines)
+    const end = Math.min(numbered.length - 1, i + contextLines)
+    const prev = ranges[ranges.length - 1]
+    if (prev && start <= prev.end + 1) {
+      prev.end = Math.max(prev.end, end)
+    } else {
+      ranges.push({ start, end })
+    }
+  }
+
+  const hunks: Array<PersistedDiffHunk> = []
+  let emittedLines = 0
+  let emittedChars = 0
+  let truncated = false
+
+  for (const range of ranges) {
+    if (emittedLines >= maxLines || emittedChars >= maxChars) {
+      truncated = true
+      break
+    }
+    const slice = numbered.slice(range.start, range.end + 1)
+    let oldCount = 0
+    let newCount = 0
+    let hunkOldStart: number | undefined
+    let hunkNewStart: number | undefined
+    for (const item of slice) {
+      if (item.kind !== "add") {
+        if (hunkOldStart === undefined && item.oldLineNumber !== undefined) {
+          hunkOldStart = item.oldLineNumber
+        }
+        oldCount += 1
+      }
+      if (item.kind !== "del") {
+        if (hunkNewStart === undefined && item.newLineNumber !== undefined) {
+          hunkNewStart = item.newLineNumber
+        }
+        newCount += 1
+      }
+    }
+    const resolvedOldStart = hunkOldStart ?? startLine
+    const resolvedNewStart = hunkNewStart ?? startLine
+    const hunkLines: Array<PersistedDiffLine> = []
+    for (const item of slice) {
+      const lineChars = item.content.length + 16
+      if (emittedLines >= maxLines || (emittedLines > 0 && emittedChars + lineChars > maxChars)) {
+        truncated = true
+        break
+      }
+      hunkLines.push({
+        kind: item.kind,
+        content: item.content,
+        ...(item.oldLineNumber !== undefined ? { oldLineNumber: item.oldLineNumber } : {}),
+        ...(item.newLineNumber !== undefined ? { newLineNumber: item.newLineNumber } : {})
+      })
+      emittedLines += 1
+      emittedChars += lineChars
+    }
+    if (hunkLines.length > 0) {
+      hunks.push({
+        oldStart: resolvedOldStart,
+        oldCount,
+        newStart: resolvedNewStart,
+        newCount,
+        header: `@@ -${resolvedOldStart},${oldCount} +${resolvedNewStart},${newCount} @@`,
+        lines: hunkLines
+      })
+    }
+  }
+
+  return {
+    filePath,
+    toolName,
+    addedLines,
+    removedLines,
+    summary: formatCompactDiffSummary(addedLines, removedLines),
+    ...(startLine !== 1 ? { startLine } : {}),
+    ...(truncated ? { truncated: true } : {}),
+    hunks
+  }
+}
+
 export interface ExportedMarkdownResult {
   readonly filePath: string
   readonly bytes: number
@@ -64,6 +429,7 @@ export interface SessionTranscriptWriter {
     readonly assistantThoughtSignatureModelId?: string | undefined
     readonly callThoughtSignature?: string | undefined
     readonly callThoughtSignatureModelId?: string | undefined
+    readonly diff?: PersistedToolDiffMetadata | undefined
   }) => void
   readonly recordAssistantTurn: (entry: {
     readonly turn: number
@@ -85,6 +451,8 @@ export interface SessionTranscriptWriter {
     readonly beforeTokens: number
     readonly afterTokens: number
     readonly summary: string
+    readonly trigger?: CompactionTrigger | undefined
+    readonly afterTurn?: number | undefined
   }) => void
   readonly recordRewind?: (entry: {
     readonly targetTurn: number
@@ -120,6 +488,8 @@ export interface RestoredToolCall {
   readonly ok: boolean
   readonly preview: string
   readonly durationMs: number
+  readonly arguments?: string | undefined
+  readonly diff?: PersistedToolDiffMetadata | undefined
 }
 
 export interface RestoredSessionTurn {
@@ -129,12 +499,15 @@ export interface RestoredSessionTurn {
   readonly tools: ReadonlyArray<RestoredToolCall>
   readonly reply: string
   readonly metrics?: ChatTurnMetrics | undefined
+  readonly compactionBefore?: ReadonlyArray<CompactionBoundaryMarker> | undefined
+  readonly compactionAfter?: ReadonlyArray<CompactionBoundaryMarker> | undefined
 }
 
 export interface LoadedSession {
   readonly summary: SavedSessionSummary
   readonly history: ReadonlyArray<ChatMessage>
   readonly restoredTurns: ReadonlyArray<RestoredSessionTurn>
+  readonly compactionBoundaries?: ReadonlyArray<CompactionBoundaryMarker> | undefined
   readonly totalInputTokens: number
   readonly totalOutputTokens: number
   readonly lastUuid?: string | undefined
@@ -193,6 +566,7 @@ type TranscriptRecord =
       readonly assistantThoughtSignatureModelId?: string | undefined
       readonly callThoughtSignature?: string | undefined
       readonly callThoughtSignatureModelId?: string | undefined
+      readonly diff?: PersistedToolDiffMetadata | undefined
     })
   | (DagFields & {
       readonly type: "assistant_turn"
@@ -219,6 +593,8 @@ type TranscriptRecord =
       readonly beforeTokens: number
       readonly afterTokens: number
       readonly summary: string
+      readonly trigger?: CompactionTrigger | undefined
+      readonly afterTurn?: number | undefined
     })
   | (DagFields & {
       readonly type: "rewind"
@@ -263,6 +639,7 @@ interface TranscriptWriterInit {
   readonly materialized: boolean
   readonly initialLastUuid?: string | null | undefined
   readonly initialCumulativeTokens?: number | undefined
+  readonly initialLastTurn?: number | undefined
 }
 
 function makeTranscriptWriter(
@@ -278,6 +655,7 @@ function makeTranscriptWriter(
       ? init.initialLastUuid
       : (init.pendingStartRecord?.uuid ?? null)
   let cumulativeTokens = init.initialCumulativeTokens ?? 0
+  let lastRecordedTurn = init.initialLastTurn ?? 0
   let dirCreated = init.materialized
   let flushTimer: ReturnType<typeof setTimeout> | undefined
   let activeFlushPromise: Promise<void> | undefined
@@ -388,6 +766,7 @@ function makeTranscriptWriter(
     sessionId: makeSessionId(sessionId.trim().length > 0 ? sessionId : "psionic-session"),
     filePath,
     recordUserPrompt(turn, prompt, turnId) {
+      if (turn > lastRecordedTurn) lastRecordedTurn = turn
       const dag = nextDagFields()
       enqueueRecord(
         {
@@ -402,20 +781,28 @@ function makeTranscriptWriter(
       )
     },
     recordToolCall(entry) {
+      if (entry.turn > lastRecordedTurn) lastRecordedTurn = entry.turn
       const dag = nextDagFields()
       const brandedId = makeToolCallId(entry.id.trim().length > 0 ? entry.id : `call_${entry.turn}_${entry.round}`)
+      const persistedDiff =
+        entry.diff ??
+        (entry.name === "edit" || entry.name === "write"
+          ? extractPersistedToolDiffMetadata(entry.name, entry.arguments)
+          : undefined)
       enqueueRecord(
         {
           type: "tool_call",
           ...dag,
           ts: new Date().toISOString(),
           ...entry,
-          id: brandedId
+          id: brandedId,
+          ...(persistedDiff !== undefined ? { diff: persistedDiff } : {})
         },
         { materialize: true, syncFlush: false }
       )
     },
     recordAssistantTurn(entry) {
+      if (entry.turn > lastRecordedTurn) lastRecordedTurn = entry.turn
       const dag = nextDagFields()
       if (entry.usage) {
         cumulativeTokens += entry.usage.inputTokens + entry.usage.outputTokens
@@ -433,17 +820,22 @@ function makeTranscriptWriter(
     },
     recordCompaction(entry) {
       const dag = nextDagFields()
+      const afterTurn = entry.afterTurn ?? lastRecordedTurn
       enqueueRecord(
         {
           type: "compaction",
           ...dag,
           ts: new Date().toISOString(),
-          ...entry
+          ...entry,
+          afterTurn
         },
         { materialize: true, syncFlush: true }
       )
     },
     recordRewind(entry) {
+      if (entry.mode !== "code-only") {
+        lastRecordedTurn = Math.min(lastRecordedTurn, entry.targetTurn)
+      }
       const uuid = randomUUID()
       const parentUuid = entry.targetUuid ?? lastUuid
       lastUuid = uuid
@@ -539,7 +931,8 @@ export function openExistingSessionTranscript(
   return makeTranscriptWriter(path.dirname(filePath), filePath, brandedId, {
     materialized: true,
     initialLastUuid: tailMeta.lastUuid,
-    initialCumulativeTokens: tailMeta.cumulativeTokens
+    initialCumulativeTokens: tailMeta.cumulativeTokens,
+    initialLastTurn: tailMeta.lastTurn
   })
 }
 
@@ -744,7 +1137,8 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       assistantThoughtSignature: Schema.optionalKey(Schema.String),
       assistantThoughtSignatureModelId: Schema.optionalKey(Schema.String),
       callThoughtSignature: Schema.optionalKey(Schema.String),
-      callThoughtSignatureModelId: Schema.optionalKey(Schema.String)
+      callThoughtSignatureModelId: Schema.optionalKey(Schema.String),
+      diff: Schema.optionalKey(PersistedToolDiffMetadataSchema)
     }),
     Schema.Struct({
       type: Schema.Literal("assistant_turn"),
@@ -772,7 +1166,9 @@ const ParsedTranscriptLineSchema = Schema.fromJsonString(
       afterMessages: Schema.Number,
       beforeTokens: Schema.Number,
       afterTokens: Schema.Number,
-      summary: Schema.String
+      summary: Schema.String,
+      trigger: Schema.optionalKey(CompactionTriggerSchema),
+      afterTurn: Schema.optionalKey(Schema.Number)
     }),
     Schema.Struct({
       type: Schema.Literal("rewind"),
@@ -876,11 +1272,12 @@ function sliceAfterFirstNewline(text: string): string {
 function readTailResumeMetadata(filePath: string): {
   readonly lastUuid: string | null
   readonly cumulativeTokens: number
+  readonly lastTurn: number
 } {
   let fd: number | undefined
   try {
     const stat = fs.statSync(filePath)
-    if (stat.size <= 0) return { lastUuid: null, cumulativeTokens: 0 }
+    if (stat.size <= 0) return { lastUuid: null, cumulativeTokens: 0, lastTurn: 0 }
     fd = fs.openSync(filePath, "r")
     const readLen = Math.min(stat.size, TRANSCRIPT_SUMMARY_CHUNK_BYTES)
     const offset = stat.size - readLen
@@ -888,6 +1285,7 @@ function readTailResumeMetadata(filePath: string): {
     const text = offset > 0 ? sliceAfterFirstNewline(chunk) : chunk
     let lastUuid: string | null = null
     let cumulativeTokens = 0
+    let lastTurn = 0
     for (const rawLine of text.split("\n")) {
       const line = rawLine.trim()
       if (line.length === 0) continue
@@ -895,6 +1293,17 @@ function readTailResumeMetadata(filePath: string): {
       if (Option.isNone(decoded)) continue
       const rec = decoded.value
       if (rec.uuid) lastUuid = rec.uuid
+      if (rec.type === "user_prompt" || rec.type === "assistant_turn") {
+        if (rec.turn > lastTurn) lastTurn = rec.turn
+      } else if (
+        (rec.type === "tool_call" ||
+          rec.type === "assistant_tool_calls" ||
+          rec.type === "turn_error") &&
+        rec.turn !== undefined &&
+        rec.turn > lastTurn
+      ) {
+        lastTurn = rec.turn
+      }
       if (rec.type === "assistant_turn") {
         if (rec.cumulativeTokens !== undefined) {
           cumulativeTokens = rec.cumulativeTokens
@@ -903,9 +1312,9 @@ function readTailResumeMetadata(filePath: string): {
         }
       }
     }
-    return { lastUuid, cumulativeTokens }
+    return { lastUuid, cumulativeTokens, lastTurn }
   } catch {
-    return { lastUuid: null, cumulativeTokens: 0 }
+    return { lastUuid: null, cumulativeTokens: 0, lastTurn: 0 }
   } finally {
     if (fd !== undefined) {
       try {
@@ -1157,6 +1566,8 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
 
   const history: Array<ChatMessage> = []
   const historyEndByTurn = new Map<number, number>([[0, 0]])
+  const compactionBoundaries: Array<CompactionBoundaryMarker> = []
+  let lastSeenTurn = 0
   const turnMap = new Map<
     number,
     {
@@ -1224,6 +1635,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
       if (firstPrompt.length === 0) {
         firstPrompt = normalizePromptPreview(rec.prompt)
       }
+      if (rec.turn > lastSeenTurn) lastSeenTurn = rec.turn
       history.push({ role: "user", content: rec.prompt })
       turnMap.set(rec.turn, {
         prompt: rec.prompt,
@@ -1261,15 +1673,23 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     }
 
     if (rec.type === "tool_call") {
+      if (rec.turn > lastSeenTurn) lastSeenTurn = rec.turn
       const bucket = turnMap.get(rec.turn)
       if (bucket) {
+        const restoredDiff =
+          rec.diff ??
+          (rec.arguments !== undefined && (rec.name === "edit" || rec.name === "write")
+            ? extractPersistedToolDiffMetadata(rec.name, rec.arguments)
+            : undefined)
         bucket.tools.push({
           id: makeToolCallId(rec.id.trim().length > 0 ? rec.id : `call_${rec.turn}_${bucket.tools.length + 1}`),
           name: rec.name,
           summary: rec.summary ?? "",
           ok: rec.ok ?? true,
           preview: rec.preview ?? "",
-          durationMs: rec.durationMs ?? 0
+          durationMs: rec.durationMs ?? 0,
+          ...(rec.arguments !== undefined ? { arguments: rec.arguments } : {}),
+          ...(restoredDiff !== undefined ? { diff: restoredDiff } : {})
         })
       }
       if (rec.content !== undefined) {
@@ -1402,6 +1822,12 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
             historyEndByTurn.delete(turnKey)
           }
         }
+        for (let i = compactionBoundaries.length - 1; i >= 0; i -= 1) {
+          if (compactionBoundaries[i]!.afterTurn > rec.targetTurn) {
+            compactionBoundaries.splice(i, 1)
+          }
+        }
+        lastSeenTurn = rec.targetTurn
         if (turnMap.size === 0) {
           firstPrompt = ""
         }
@@ -1412,6 +1838,18 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     if (rec.type === "compaction") {
       flushPendingToolRound()
       activeAssistantToolCallIds.clear()
+      const afterTurn = rec.afterTurn ?? lastSeenTurn
+      compactionBoundaries.push({
+        ...(rec.ts !== undefined ? { ts: rec.ts } : {}),
+        ...(rec.uuid !== undefined ? { uuid: rec.uuid } : {}),
+        afterTurn,
+        beforeMessages: rec.beforeMessages,
+        afterMessages: rec.afterMessages,
+        beforeTokens: rec.beforeTokens,
+        afterTokens: rec.afterTokens,
+        summary: rec.summary,
+        ...(rec.trigger !== undefined ? { trigger: rec.trigger } : {})
+      })
       history.length = 0
       history.push(
         { role: "user", content: `<compacted_context>\n${rec.summary}\n</compacted_context>` },
@@ -1432,16 +1870,50 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
   flushPendingToolRound()
   const repairedHistory = repairToolPairInvariants(history)
 
-  const restoredTurns: Array<RestoredSessionTurn> = [...turnMap.entries()]
-    .sort((a, b) => a[0] - b[0])
-    .map(([turn, data]) => ({
+  const sortedTurns = [...turnMap.entries()].sort((a, b) => a[0] - b[0])
+  const compactionsByAfterTurn = new Map<number, Array<CompactionBoundaryMarker>>()
+  const preFirstTurnCompactions: Array<CompactionBoundaryMarker> = []
+  const firstTurnNumber = sortedTurns[0]?.[0]
+
+  for (const marker of compactionBoundaries) {
+    if (firstTurnNumber !== undefined && marker.afterTurn < firstTurnNumber) {
+      preFirstTurnCompactions.push(marker)
+      continue
+    }
+    // Attach to the exact turn if present, otherwise to the closest preceding turn
+    let targetTurn: number | undefined
+    if (turnMap.has(marker.afterTurn)) {
+      targetTurn = marker.afterTurn
+    } else {
+      for (const [turnKey] of sortedTurns) {
+        if (turnKey <= marker.afterTurn) {
+          targetTurn = turnKey
+        } else {
+          break
+        }
+      }
+    }
+    if (targetTurn !== undefined) {
+      const list = compactionsByAfterTurn.get(targetTurn) ?? []
+      list.push(marker)
+      compactionsByAfterTurn.set(targetTurn, list)
+    }
+  }
+
+  const restoredTurns: Array<RestoredSessionTurn> = sortedTurns.map(([turn, data], index) => {
+    const before = index === 0 && preFirstTurnCompactions.length > 0 ? preFirstTurnCompactions : undefined
+    const after = compactionsByAfterTurn.get(turn)
+    return {
       turn,
       prompt: data.prompt,
       reasoning: data.reasoning,
       tools: data.tools,
       reply: data.reply,
-      metrics: data.metrics
-    }))
+      metrics: data.metrics,
+      ...(before !== undefined ? { compactionBefore: before } : {}),
+      ...(after !== undefined && after.length > 0 ? { compactionAfter: after } : {})
+    }
+  })
 
   return {
     summary: {
@@ -1458,6 +1930,7 @@ export function parseSessionFile(filePath: string): LoadedSession | undefined {
     },
     history: repairedHistory,
     restoredTurns,
+    ...(compactionBoundaries.length > 0 ? { compactionBoundaries } : {}),
     totalInputTokens,
     totalOutputTokens,
     ...(lastUuid !== undefined ? { lastUuid } : {})
