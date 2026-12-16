@@ -320,6 +320,15 @@ function resolveNativeSidecarPath(
   binDir: string,
   fileName: string
 ): string | null {
+  // Always prefer the pinned OpenAgentsInc/psionic GitHub Release tarball first so stale local
+  // ~/.openagents/bin/<slug> files never silently shadow a newly bumped PSIONIC_SIDECAR_RELEASE!
+  const releaseDir = resolvePinnedPsionicReleaseDir(spec)
+  if (releaseDir) {
+    const fromRelease = path.join(releaseDir, fileName)
+    if (fs.existsSync(fromRelease) && fs.statSync(fromRelease).size > 0) {
+      return fromRelease
+    }
+  }
   const hostSlug = `${process.platform}-${process.arch}`
   const candidates = [
     path.join(binDir, spec.slug, fileName),
@@ -329,13 +338,6 @@ function resolveNativeSidecarPath(
   for (const cand of candidates) {
     if (fs.existsSync(cand) && fs.statSync(cand).size > 0) {
       return cand
-    }
-  }
-  const releaseDir = resolvePinnedPsionicReleaseDir(spec)
-  if (releaseDir) {
-    const fromRelease = path.join(releaseDir, fileName)
-    if (fs.existsSync(fromRelease) && fs.statSync(fromRelease).size > 0) {
-      return fromRelease
     }
   }
   return null
