@@ -136,15 +136,24 @@ import {
 } from "../systemone/background.ts"
 import type { ComponentTraceSpan, PolicyManifest } from "../systemone/manifest.ts"
 import {
+  CONTAINER_FINALIZE_CUE,
+  CONTAINER_SUPPRESS_TMP_SELFTEST_CUE,
+  ContainerSelftestTelemetryTracker,
   DEFAULT_CONTAINER_TACTIC_PROFILE,
   collectContainerVerificationEvidence,
+  computeElapsedFraction,
   evaluateContainerPhaseTactic,
-  judgeContainerRequirementsDecision,
+  evaluateDeterministicWrapUpSignal,
+  judgeContainerRequirementsWithDedup,
   parseContainerTacticProfile,
+  parseTurnBudgetMsFromEnv,
   tacticEnablesHybridDelegate,
   tacticEnablesPhaseEffort,
   tacticEnablesVerifyRepair,
-  type ContainerTacticProfile
+  type ContainerPhaseDecision,
+  type ContainerPhaseObservation,
+  type ContainerTacticProfile,
+  type VerifyJudgeDedupState
 } from "../systemone/containerTactics.ts"
 import { attachConcurrentTurnMonitor } from "../systemone/monitor.ts"
 import { routeTaskExecution, type TaskRouteDecision } from "../systemone/router.ts"
@@ -476,6 +485,7 @@ export interface ChatSessionOptions {
   readonly persistGoal?: boolean | undefined
   readonly decisionSettings?: Partial<DecisionGateSettings> | undefined
   readonly containerTacticProfile?: ContainerTacticProfile | undefined
+  readonly turnBudgetMs?: number | undefined
   readonly policyManifest?: PolicyManifest | undefined
   readonly toolSurfaceMode?: ToolSurfaceMode | undefined
   readonly headless?: boolean | undefined
@@ -590,6 +600,7 @@ export class ChatSession {
   private readonly decisionStore: DecisionAuditStore
   private decisionSettings: DecisionGateSettings
   private containerTacticProfile: ContainerTacticProfile
+  private readonly turnBudgetMs: number | undefined
   private lastDecisionEndpoint: DecisionEndpoint | undefined
   private lastTurnBriefing: TurnBriefingResult | undefined
   private lastTaskRoute: TaskRouteDecision | undefined
@@ -758,6 +769,12 @@ export class ChatSession {
         process.env["PSIONIC_TBENCH_NEMOTRON_TACTIC"],
         DEFAULT_CONTAINER_TACTIC_PROFILE
       )
+    this.turnBudgetMs =
+      sessionOptions?.turnBudgetMs !== undefined &&
+      Number.isFinite(sessionOptions.turnBudgetMs) &&
+      sessionOptions.turnBudgetMs > 0
+        ? Math.round(sessionOptions.turnBudgetMs)
+        : undefined
     this.toolSurfaceMode = sessionOptions?.toolSurfaceMode ?? "lean"
     this.headlessMode = sessionOptions?.headless === true
     this.homeDir = sessionOptions?.homeDir
@@ -2708,6 +2725,7 @@ export class ChatSession {
       readonly fetchImpl?: typeof fetch | undefined
       readonly onApprovalRequest?: ToolApprovalHandler | undefined
       readonly images?: ReadonlyArray<import("./provider.ts").ChatImageAttachment> | undefined
+      readonly turnBudgetMs?: number | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
@@ -2806,6 +2824,7 @@ export class ChatSession {
       readonly fetchImpl?: typeof fetch | undefined
       readonly onApprovalRequest?: ToolApprovalHandler | undefined
       readonly images?: ReadonlyArray<import("./provider.ts").ChatImageAttachment> | undefined
+      readonly turnBudgetMs?: number | undefined
     }
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
     const wireTools: Array<ReturnType<typeof toWireToolDefinitions>[number]> = [...baseWireTools]
@@ -2883,13 +2902,21 @@ export class ChatSession {
     let midTurnAuditDone = false
     let lastPhaseTacticRound = -4
     let hybridEscalated = false
-    let hasRunSelfTest = false
-    let latestTestOutput = ""
     let hadToolErrorThisTurn = false
     let hadMutationThisTurn = false
     let lastToolErrorSummary = ""
-    const editedFilesSet = new Set<string>()
-    const editCountsByFile: Record<string, number> = {}
+    const turnStartedAtMs = Date.now()
+    const effectiveTurnBudgetMs =
+      options.turnBudgetMs !== undefined &&
+      Number.isFinite(options.turnBudgetMs) &&
+      options.turnBudgetMs > 0
+        ? Math.round(options.turnBudgetMs)
+        : (this.turnBudgetMs ?? parseTurnBudgetMsFromEnv())
+    const selftestTelemetry = new ContainerSelftestTelemetryTracker()
+    const verifyJudgeDedupState: VerifyJudgeDedupState = {
+      auditPassesUsed: 0,
+      maxAuditPasses: 2
+    }
     const recentToolLabels: Array<string> = []
     const stepZeroInlined = userPrompt.includes("=== INLINE_SOURCE ===")
     const taskSummaryForTactics = (() => {
@@ -4500,56 +4527,71 @@ export class ChatSession {
             done.toolCalls.length === 0 &&
             synthesisMode === "normal" &&
             !options.signal?.aborted &&
-            containerFileWrites > 0 &&
+            (containerFileWrites > 0 || selftestTelemetry.snapshot().filesEdited.length > 0) &&
             containerVerifyRepairPasses < 2 &&
             tacticEnablesVerifyRepair(this.containerTacticProfile) &&
             this.decisionSettings.enabled
           ) {
             const activeBinding = this.containerBinding
             const assistantSnapshot = done.text.trim().length > 0 ? done.text : lastNonEmptyText
+            const preFinishSnap = selftestTelemetry.snapshot()
             return Stream.unwrap(
               Effect.gen(function* () {
                 const evidence = yield* Effect.promise(() =>
                   collectContainerVerificationEvidence(
                     activeBinding,
-                    [...editedFilesSet],
-                    latestTestOutput
+                    [...preFinishSnap.filesEdited],
+                    preFinishSnap.latestTestOutput
                   )
                 )
-                const judge = yield* judgeContainerRequirementsDecision(
+                const dedupOut = yield* judgeContainerRequirementsWithDedup(
                   activeDecisionEndpointForTurn,
                   {
                     rawPrompt: userPrompt,
                     assistantFinalText: assistantSnapshot,
                     evidence,
                     repairPass: containerVerifyRepairPasses,
-                    maxRepairPasses: 2
+                    maxRepairPasses: 2,
+                    roundsSinceLastAppEdit: preFinishSnap.roundsSinceLastAppEdit,
+                    suppressSelftestProliferation: preFinishSnap.suppressTmpSelftestUntilAppEdit
                   },
+                  verifyJudgeDedupState,
                   sessionSelf.decisionSettings,
                   sessionSelf.decisionStore
                 )
-                const noticeEvent = !judge.fallback
-                  ? ChatTurnEvent.cases.SystemOneNotice.make({
-                      component: "verify_judge",
-                      summary: judge.allSatisfied
-                        ? `Verified ${judge.verdicts.length}/${judge.verdicts.length} container requirements.`
-                        : `Flagged ${judge.failedRequirements.length}/${judge.verdicts.length} unsatisfied requirements -> repair pass ${containerVerifyRepairPasses + 1}.`,
-                      latencyMs: judge.latencyMs,
-                      fallback: false
-                    })
-                  : undefined
+                const judge = dedupOut.result
+                const remSuffix =
+                  effectiveTurnBudgetMs !== undefined
+                    ? ` · rem=${Math.round(Math.max(0, effectiveTurnBudgetMs - (Date.now() - turnStartedAtMs)) / 1000)}s`
+                    : ""
+                const noticeEvent =
+                  !dedupOut.skippedDuplicate && !judge.fallback
+                    ? ChatTurnEvent.cases.SystemOneNotice.make({
+                        component: "verify_judge",
+                        summary: judge.allSatisfied
+                          ? `Verified ${judge.verdicts.length}/${judge.verdicts.length} container requirements (diff=${dedupOut.diffHash}${remSuffix}).`
+                          : `Flagged ${judge.failedRequirements.length}/${judge.verdicts.length} unsatisfied requirements (diff=${dedupOut.diffHash}${remSuffix}) -> repair pass ${containerVerifyRepairPasses + 1}/2.`,
+                        latencyMs: judge.latencyMs,
+                        fallback: false
+                      })
+                    : undefined
 
-                if (judge.shouldRepair && judge.repairPrompt) {
+                if (!dedupOut.skippedDuplicate && judge.shouldRepair && judge.repairPrompt) {
                   containerVerifyRepairPasses += 1
+                  selftestTelemetry.markSuppressTmpSelftestUntilAppEdit()
                   let repairContent = judge.repairPrompt
 
                   // Tactic C (`hybrid-delegate`): if local PQ4A still failed after repair pass 1
+                  // (or hit persistent failures across >= 2 requirements with >= 3 rounds since app edit)
                   // and Nemotron flags `shouldEscalateDiagnose`, dispatch ONE read-only Cloud Neon
                   // diagnosis subagent over the container files + failing requirements, then let
                   // local PQ4A execute the edits and verify.
+                  const persistentMultiReqFailure =
+                    judge.failedRequirements.length >= 2 &&
+                    preFinishSnap.roundsSinceLastAppEdit >= 3
                   if (
                     tacticEnablesHybridDelegate(sessionSelf.containerTacticProfile) &&
-                    containerVerifyRepairPasses >= 2 &&
+                    (containerVerifyRepairPasses >= 2 || persistentMultiReqFailure) &&
                     judge.shouldEscalateDiagnose &&
                     !hybridEscalated &&
                     sessionSelf.cloudAuth?.accessToken &&
@@ -4793,7 +4835,7 @@ export class ChatSession {
               (this.enableBackgroundReviews === true ||
                 (this.enableBackgroundReviews !== false && this.decisionSettings.enabled))
             if (shouldScheduleSystemOneReview) {
-              const changedFiles = [...editedFilesSet]
+              const changedFiles = [...selftestTelemetry.snapshot().filesEdited]
               const reviewCwd = this.cwd
               const reviewDecisionEndpoint = activeDecisionEndpointForTurn
               const reviewDecisionSettings = this.decisionSettings
@@ -5210,90 +5252,99 @@ export class ChatSession {
                 lastRoundHadReadOrSearch = roundHadReadOrSearch
                 lastRoundMutated = roundMutated
                 lastRoundBashFailed = roundBashFailed
-                // Track per-file edits, reusable self-tests, and recent tool labels for Nemotron tactics
+                // Track per-file edits, reusable self-tests, elapsed budget, and recent tool labels for Nemotron tactics
                 for (const r of results) {
                   totalToolsExecuted += 1
                   recentToolLabels.push(`${r.call.name}(${r.summary.slice(0, 48)})${r.ok ? "" : ":ERR"}`)
                   if (recentToolLabels.length > 16) recentToolLabels.shift()
-                  if (r.ok && (r.call.name === "write" || r.call.name === "edit")) {
-                    const target = r.summary.split(":")[0]?.trim() || r.summary
-                    if (target && !target.startsWith("/tmp/")) {
-                      editedFilesSet.add(target)
-                      editCountsByFile[target] = (editCountsByFile[target] ?? 0) + 1
-                    }
-                    if (target.startsWith("/tmp/") && /test|verify/i.test(target)) {
-                      hasRunSelfTest = true
-                    }
-                  }
-                  if (r.call.name === "bash") {
-                    if (/\/tmp\/[^\s'"]*(?:test|verify)|pytest\b/i.test(r.call.arguments)) {
-                      hasRunSelfTest = true
-                      latestTestOutput = r.content.slice(-1_600)
-                    } else if (r.ok && r.content.length > 0) {
-                      latestTestOutput = r.content.slice(-800)
-                    }
-                  }
                 }
+                const roundTelemetry = selftestTelemetry.recordRound(
+                  results.map((r) => ({
+                    toolName: r.call.name,
+                    rawArgs: r.call.arguments,
+                    summary: r.summary,
+                    ok: r.ok,
+                    mutated: r.mutated,
+                    content: r.content
+                  }))
+                )
+                const telemetrySnap = selftestTelemetry.snapshot()
                 if (roundMutated) {
                   containerFileWrites += 1
                   consecutiveReadOnlyRounds = 0
                 } else {
                   consecutiveReadOnlyRounds += 1
                 }
+                const elapsedFraction = computeElapsedFraction({
+                  elapsedMs: Date.now() - turnStartedAtMs,
+                  turnBudgetMs: effectiveTurnBudgetMs,
+                  round: round + 1,
+                  effectiveMaxRounds
+                })
+                const phaseObservation: ContainerPhaseObservation = {
+                  taskSummary: taskSummaryForTactics,
+                  round: round + 1,
+                  stepZeroInlined,
+                  filesEdited: telemetrySnap.filesEdited,
+                  editCountsByFile: telemetrySnap.editCountsByFile,
+                  consecutiveReadOnlyRounds,
+                  consecutiveErrors: consecutiveToolErrors,
+                  recentTools: recentToolLabels,
+                  hasRunSelfTest: telemetrySnap.hasRunSelfTest,
+                  lastToolOk: results.every((r) => r.ok),
+                  selftestScriptsWritten: telemetrySnap.selftestScriptsWritten,
+                  selftestPasses: telemetrySnap.selftestPasses,
+                  roundsSinceLastAppEdit: telemetrySnap.roundsSinceLastAppEdit,
+                  elapsedFraction,
+                  consecutiveIdenticalSelftestFailures:
+                    telemetrySnap.consecutiveIdenticalSelftestFailures
+                }
+                const detWrapUp = evaluateDeterministicWrapUpSignal(phaseObservation)
                 // Tactic A (`phase-effort`): Nemotron-3.5-Decision-8B inflection monitor with strict
                 // 4-round cooldown so total overhead stays < 5s and local PQ4A keeps fast `low` throughput.
-                const maxSingleFileEdits = Math.max(0, ...Object.values(editCountsByFile))
+                const maxSingleFileEdits = Math.max(0, ...Object.values(telemetrySnap.editCountsByFile))
                 const cooldownReady = round - lastPhaseTacticRound >= 4
+                const wrapUpCooldownReady = detWrapUp.selftestThrash && round - lastPhaseTacticRound >= 2
+                const selftestThrashCandidate =
+                  telemetrySnap.filesEdited.length > 0 &&
+                  (detWrapUp.selftestThrash ||
+                    (telemetrySnap.selftestScriptsWritten >= 2 &&
+                      telemetrySnap.roundsSinceLastAppEdit >= 3) ||
+                    (telemetrySnap.selftestPasses >= 2 &&
+                      telemetrySnap.roundsSinceLastAppEdit >= 3) ||
+                    (elapsedFraction >= 0.65 && telemetrySnap.hasRunSelfTest))
                 const shouldRunPhaseTactic =
                   sessionSelf.containerBinding !== null &&
                   tacticEnablesPhaseEffort(sessionSelf.containerTacticProfile) &&
-                  cooldownReady &&
-                  ((containerFileWrites === 0 && consecutiveReadOnlyRounds >= 4) ||
-                    (maxSingleFileEdits >= 3 && !hasRunSelfTest) ||
-                    roundBashFailed ||
-                    (round + 1) % 6 === 0)
+                  (wrapUpCooldownReady ||
+                    (cooldownReady &&
+                      ((containerFileWrites === 0 && consecutiveReadOnlyRounds >= 4) ||
+                        (maxSingleFileEdits >= 3 && !telemetrySnap.hasRunSelfTest) ||
+                        selftestThrashCandidate ||
+                        roundBashFailed ||
+                        (round + 1) % 6 === 0)))
+                let tacticDecision: ContainerPhaseDecision | undefined
                 if (shouldRunPhaseTactic) {
                   lastPhaseTacticRound = round
-                  const tacticDecision = yield* evaluateContainerPhaseTactic(
+                  tacticDecision = yield* evaluateContainerPhaseTactic(
                     activeDecisionEndpointForTurn,
-                    {
-                      taskSummary: taskSummaryForTactics,
-                      round: round + 1,
-                      stepZeroInlined,
-                      filesEdited: [...editedFilesSet],
-                      editCountsByFile,
-                      consecutiveReadOnlyRounds,
-                      consecutiveErrors: consecutiveToolErrors,
-                      recentTools: recentToolLabels,
-                      hasRunSelfTest,
-                      lastToolOk: results.every((r) => r.ok)
-                    },
+                    phaseObservation,
                     sessionSelf.decisionSettings,
                     sessionSelf.decisionStore
                   )
                   if (tacticDecision.recommendedEffort !== "low") {
                     nemotronEffortOverride = tacticDecision.recommendedEffort
                   }
-                  if (!tacticDecision.fallback) {
+                  if (!tacticDecision.fallback || tacticDecision.selftestThrash) {
                     Queue.offerUnsafe(
                       queue,
                       ChatTurnEvent.cases.SystemOneNotice.make({
                         component: "monitor_signal",
-                        summary: `Nemotron tactic: effort=${tacticDecision.recommendedEffort}${tacticDecision.pivotToEdit ? " · pivot_to_edit" : ""}${tacticDecision.editThrash ? " · break_edit_thrash" : ""}${tacticDecision.needsFullSelftest ? " · write_selftest" : ""}`,
+                        summary: `Nemotron tactic: effort=${tacticDecision.recommendedEffort}${tacticDecision.pivotToEdit ? " · pivot_to_edit" : ""}${tacticDecision.editThrash ? " · break_edit_thrash" : ""}${tacticDecision.needsFullSelftest ? " · write_selftest" : ""}${tacticDecision.selftestThrash ? ` · wrapup(${tacticDecision.wrapUpTrigger}, passes=${telemetrySnap.selftestPasses}, sinceEdit=${telemetrySnap.roundsSinceLastAppEdit}, elapsed=${Math.round(elapsedFraction * 100)}%)` : ""}`,
                         latencyMs: tacticDecision.latencyMs,
-                        fallback: false
+                        fallback: tacticDecision.fallback
                       })
                     )
-                  }
-                  if (tacticDecision.deterministicCue && turnMessages.length > 0) {
-                    const lastIdx = turnMessages.length - 1
-                    const prevMsg = turnMessages[lastIdx]
-                    if (prevMsg && prevMsg.role === "tool") {
-                      turnMessages[lastIdx] = {
-                        ...prevMsg,
-                        content: `${prevMsg.content}\n\n${tacticDecision.deterministicCue}`
-                      }
-                    }
                   }
                 } else if (
                   sessionSelf.containerBinding !== null &&
@@ -5312,132 +5363,209 @@ export class ChatSession {
                     }
                   }
                 }
-                // Mid-turn Tactic B + C audit at round 14 once target files have been edited:
-                // catches incomplete fixes before wall-clock runs out (and gates Tactic C Neon
-                // read-only diagnosis in `hybrid-delegate` mode!).
-                if (
+
+                const phaseWrapUpTriggered =
+                  tacticDecision?.selftestThrash === true || detWrapUp.selftestThrash
+                // In-loop Tactic B + C audit: triggers immediately on selftest thrash / wrap-up
+                // signal, at elapsedFraction >= 0.65, or at tool 12 once target files have been edited,
+                // opening the pre-finish repair window with clock left and skipping duplicate diffs.
+                const inLoopAuditDue =
                   sessionSelf.containerBinding !== null &&
-                  !midTurnAuditDone &&
-                  totalToolsExecuted >= 12 &&
-                  editedFilesSet.size > 0 &&
+                  telemetrySnap.filesEdited.length > 0 &&
                   tacticEnablesVerifyRepair(sessionSelf.containerTacticProfile) &&
                   sessionSelf.decisionSettings.enabled &&
+                  verifyJudgeDedupState.auditPassesUsed < verifyJudgeDedupState.maxAuditPasses &&
+                  containerVerifyRepairPasses < 2 &&
+                  turnMessages.length > 0 &&
+                  (phaseWrapUpTriggered ||
+                    (!midTurnAuditDone && elapsedFraction >= 0.65) ||
+                    (!midTurnAuditDone && totalToolsExecuted >= 12))
+
+                if (
+                  tacticDecision?.deterministicCue &&
+                  !(tacticDecision.selftestThrash && inLoopAuditDue) &&
                   turnMessages.length > 0
                 ) {
+                  const lastIdx = turnMessages.length - 1
+                  const prevMsg = turnMessages[lastIdx]
+                  if (prevMsg && prevMsg.role === "tool") {
+                    turnMessages[lastIdx] = {
+                      ...prevMsg,
+                      content: `${prevMsg.content}\n\n${tacticDecision.deterministicCue}`
+                    }
+                  }
+                }
+
+                if (inLoopAuditDue) {
                   midTurnAuditDone = true
                   const activeBinding = sessionSelf.containerBinding
-                  const evidence = yield* Effect.promise(() =>
-                    collectContainerVerificationEvidence(
-                      activeBinding,
-                      [...editedFilesSet],
-                      latestTestOutput
-                    )
-                  )
-                  const judge = yield* judgeContainerRequirementsDecision(
-                    activeDecisionEndpointForTurn,
-                    {
-                      rawPrompt: userPrompt,
-                      assistantFinalText: lastNonEmptyText,
-                      evidence,
-                      repairPass: containerVerifyRepairPasses,
-                      maxRepairPasses: 2
-                    },
-                    sessionSelf.decisionSettings,
-                    sessionSelf.decisionStore
-                  )
-                  if (!judge.fallback) {
-                    Queue.offerUnsafe(
-                      queue,
-                      ChatTurnEvent.cases.SystemOneNotice.make({
-                        component: "verify_judge",
-                        summary: judge.allSatisfied
-                          ? `Mid-turn audit: ${judge.verdicts.length}/${judge.verdicts.length} requirements look verified.`
-                          : `Mid-turn audit: ${judge.failedRequirements.length}/${judge.verdicts.length} requirements still unverified (escalateP=${judge.escalateProbability.toFixed(2)}).`,
-                        latencyMs: judge.latencyMs,
-                        fallback: false
-                      })
-                    )
-                  }
-                  if (!judge.allSatisfied && judge.repairPrompt) {
-                    let auditNote = judge.repairPrompt
-                    if (
-                      tacticEnablesHybridDelegate(sessionSelf.containerTacticProfile) &&
-                      judge.shouldEscalateDiagnose &&
-                      !hybridEscalated &&
-                      sessionSelf.cloudAuth?.accessToken &&
-                      isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
-                    ) {
-                      hybridEscalated = true
-                      const diagEndpoint: ChatEndpoint = {
-                        provider: "openagents",
-                        protocol: "openai",
-                        baseUrl: `${sessionSelf.cloudAuth.origin.replace(/\/+$/, "")}/api/v1`,
-                        model: "google/gemini-4-neon",
-                        apiKey: sessionSelf.cloudAuth.accessToken
-                      }
-                      const readOnlyContainerTools = sessionSelf.baseTools.filter((t) => t.readOnly)
-                      const diagSession = new ChatSession(
-                        diagEndpoint,
-                        "You are a concise read-only senior debugging specialist. Inspect the container files and failing requirements, and output a crisp, exact, line-level root-cause checklist of the remaining bugs and exact fixes needed. Do not modify files.",
-                        [],
-                        "cloud",
-                        sessionSelf.cloudAuth,
-                        readOnlyContainerTools,
-                        sessionSelf.cwd,
-                        undefined,
-                        {
-                          depth: 1,
-                          enableSubagents: false,
-                          reasoningEffort: "low",
-                          decisionSettings: { enabled: false },
-                          containerTacticProfile: "off"
-                        }
+                  if (activeBinding) {
+                    const evidence = yield* Effect.promise(() =>
+                      collectContainerVerificationEvidence(
+                        activeBinding,
+                        [...telemetrySnap.filesEdited],
+                        telemetrySnap.latestTestOutput
                       )
-                      diagSession.bindContainer(activeBinding)
-                      const diagPrompt = [
-                        "Diagnose the remaining bugs in `/app` for this task:",
-                        taskSummaryForTactics,
-                        "",
-                        "Unverified requirements:",
-                        ...judge.failedRequirements.map((f, i) => `${i + 1}. ${f.requirement.text}`),
-                        "",
-                        "Current container diff/code:",
-                        evidence.diffOrCodeExcerpt.slice(0, 3_000),
-                        "",
-                        "Read any needed files under `/app` and return exact, concise line-level fixes (keep total response under 3,000 characters: one crisp bullet per bug with file, function, and exact change)."
-                      ].join("\n")
-                      let diagText = ""
-                      const diagStart = Date.now()
-                      yield* diagSession
-                        .streamTurn(diagPrompt, { signal: options.signal })
-                        .pipe(
-                          Stream.runForEach((ev) =>
-                            Effect.sync(() => {
-                              if (ev._tag === "Delta") diagText += ev.text
-                            })
-                          ),
-                          Effect.catch(() => Effect.void)
-                        )
-                      if (diagText.trim().length > 0) {
+                    )
+                    const dedupOut = yield* judgeContainerRequirementsWithDedup(
+                      activeDecisionEndpointForTurn,
+                      {
+                        rawPrompt: userPrompt,
+                        assistantFinalText: lastNonEmptyText,
+                        evidence,
+                        repairPass: containerVerifyRepairPasses,
+                        maxRepairPasses: 2,
+                        roundsSinceLastAppEdit: telemetrySnap.roundsSinceLastAppEdit,
+                        suppressSelftestProliferation:
+                          phaseWrapUpTriggered || telemetrySnap.suppressTmpSelftestUntilAppEdit
+                      },
+                      verifyJudgeDedupState,
+                      sessionSelf.decisionSettings,
+                      sessionSelf.decisionStore
+                    )
+                    const judge = dedupOut.result
+                    const remSuffix =
+                      effectiveTurnBudgetMs !== undefined
+                        ? ` · rem=${Math.round(Math.max(0, effectiveTurnBudgetMs - (Date.now() - turnStartedAtMs)) / 1000)}s`
+                        : ""
+                    const appendToLastToolMsg = (note: string): void => {
+                      const lastIdx = turnMessages.length - 1
+                      const prevMsg = turnMessages[lastIdx]
+                      if (prevMsg && prevMsg.role === "tool") {
+                        turnMessages[lastIdx] = {
+                          ...prevMsg,
+                          content: `${prevMsg.content}\n\n${note}`
+                        }
+                      }
+                    }
+
+                    if (dedupOut.skippedDuplicate) {
+                      if (phaseWrapUpTriggered) {
+                        if (judge.allSatisfied) {
+                          appendToLastToolMsg(CONTAINER_FINALIZE_CUE)
+                        } else if (telemetrySnap.suppressTmpSelftestUntilAppEdit) {
+                          appendToLastToolMsg(
+                            `[System One Wrap-Up] ${CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
+                          )
+                        }
+                      }
+                    } else {
+                      if (!judge.fallback) {
                         Queue.offerUnsafe(
                           queue,
                           ChatTurnEvent.cases.SystemOneNotice.make({
-                            component: "escalation",
-                            summary: `Nemotron-gated read-only Neon diagnosis delivered (${diagText.length} chars) -> local PQ4A executing fixes.`,
-                            latencyMs: Date.now() - diagStart,
+                            component: "verify_judge",
+                            summary: judge.allSatisfied
+                              ? `${phaseWrapUpTriggered ? "Wrap-up" : "Mid-turn"} audit (diff=${dedupOut.diffHash}${remSuffix}): ${judge.verdicts.length}/${judge.verdicts.length} requirements verified${phaseWrapUpTriggered ? " -> finalize cue injected." : "."}`
+                              : `${phaseWrapUpTriggered ? "Wrap-up" : "Mid-turn"} audit (diff=${dedupOut.diffHash}${remSuffix}): ${judge.failedRequirements.length}/${judge.verdicts.length} requirements unverified (escalateP=${judge.escalateProbability.toFixed(2)}) -> repair pass ${containerVerifyRepairPasses + 1}/2.`,
+                            latencyMs: judge.latencyMs,
                             fallback: false
                           })
                         )
-                        auditNote = `${auditNote}\n\n[Specialist Root-Cause Diagnosis]\n${diagText.trim().slice(0, 7_000)}`
+                      }
+                      if (!judge.allSatisfied && judge.repairPrompt) {
+                        containerVerifyRepairPasses += 1
+                        selftestTelemetry.markSuppressTmpSelftestUntilAppEdit()
+                        nemotronEffortOverride = "medium"
+                        let auditNote = judge.repairPrompt
+                        if (
+                          tacticEnablesHybridDelegate(sessionSelf.containerTacticProfile) &&
+                          judge.shouldEscalateDiagnose &&
+                          !hybridEscalated &&
+                          sessionSelf.cloudAuth?.accessToken &&
+                          isLocalPsionicQwen4Endpoint(activeTurnEndpoint)
+                        ) {
+                          hybridEscalated = true
+                          const diagEndpoint: ChatEndpoint = {
+                            provider: "openagents",
+                            protocol: "openai",
+                            baseUrl: `${sessionSelf.cloudAuth.origin.replace(/\/+$/, "")}/api/v1`,
+                            model: "google/gemini-4-neon",
+                            apiKey: sessionSelf.cloudAuth.accessToken
+                          }
+                          const readOnlyContainerTools = sessionSelf.baseTools.filter((t) => t.readOnly)
+                          const diagSession = new ChatSession(
+                            diagEndpoint,
+                            "You are a concise read-only senior debugging specialist. Inspect the container files and failing requirements, and output a crisp, exact, line-level root-cause checklist of the remaining bugs and exact fixes needed. Do not modify files.",
+                            [],
+                            "cloud",
+                            sessionSelf.cloudAuth,
+                            readOnlyContainerTools,
+                            sessionSelf.cwd,
+                            undefined,
+                            {
+                              depth: 1,
+                              enableSubagents: false,
+                              reasoningEffort: "low",
+                              decisionSettings: { enabled: false },
+                              containerTacticProfile: "off"
+                            }
+                          )
+                          diagSession.bindContainer(activeBinding)
+                          const diagPrompt = [
+                            "Diagnose the remaining bugs in `/app` for this task:",
+                            taskSummaryForTactics,
+                            "",
+                            "Unverified requirements:",
+                            ...judge.failedRequirements.map((f, i) => `${i + 1}. ${f.requirement.text}`),
+                            "",
+                            "Current container diff/code:",
+                            evidence.diffOrCodeExcerpt.slice(0, 3_000),
+                            "",
+                            "Read any needed files under `/app` and return exact, concise line-level fixes (keep total response under 3,000 characters: one crisp bullet per bug with file, function, and exact change)."
+                          ].join("\n")
+                          let diagText = ""
+                          const diagStart = Date.now()
+                          yield* diagSession
+                            .streamTurn(diagPrompt, { signal: options.signal })
+                            .pipe(
+                              Stream.runForEach((ev) =>
+                                Effect.sync(() => {
+                                  if (ev._tag === "Delta") diagText += ev.text
+                                })
+                              ),
+                              Effect.catch(() => Effect.void)
+                            )
+                          if (diagText.trim().length > 0) {
+                            Queue.offerUnsafe(
+                              queue,
+                              ChatTurnEvent.cases.SystemOneNotice.make({
+                                component: "escalation",
+                                summary: `Nemotron-gated read-only Neon diagnosis delivered (${diagText.length} chars) -> local PQ4A executing fixes.`,
+                                latencyMs: Date.now() - diagStart,
+                                fallback: false
+                              })
+                            )
+                            auditNote = `${auditNote}\n\n[Specialist Root-Cause Diagnosis]\n${diagText.trim().slice(0, 7_000)}`
+                          }
+                        }
+                        appendToLastToolMsg(auditNote)
+                      } else if (
+                        judge.allSatisfied &&
+                        (phaseWrapUpTriggered ||
+                          (elapsedFraction >= 0.65 && telemetrySnap.selftestPasses >= 1))
+                      ) {
+                        appendToLastToolMsg(
+                          judge.fallback && detWrapUp.wrapUpTrigger === "identical_failure_thrash"
+                            ? (detWrapUp.deterministicCue ?? CONTAINER_FINALIZE_CUE)
+                            : CONTAINER_FINALIZE_CUE
+                        )
                       }
                     }
-                    const lastIdx = turnMessages.length - 1
-                    const prevMsg = turnMessages[lastIdx]
-                    if (prevMsg && prevMsg.role === "tool") {
-                      turnMessages[lastIdx] = {
-                        ...prevMsg,
-                        content: `${prevMsg.content}\n\n${auditNote}`
-                      }
+                  }
+                } else if (
+                  sessionSelf.containerBinding !== null &&
+                  roundTelemetry.roundWroteTmpSelftest &&
+                  !roundTelemetry.roundHadAppEdit &&
+                  telemetrySnap.suppressTmpSelftestUntilAppEdit &&
+                  turnMessages.length > 0
+                ) {
+                  const lastIdx = turnMessages.length - 1
+                  const prevMsg = turnMessages[lastIdx]
+                  if (prevMsg && prevMsg.role === "tool") {
+                    turnMessages[lastIdx] = {
+                      ...prevMsg,
+                      content: `${prevMsg.content}\n\n[System One Wrap-Up] ${CONTAINER_SUPPRESS_TMP_SELFTEST_CUE}`
                     }
                   }
                 }
