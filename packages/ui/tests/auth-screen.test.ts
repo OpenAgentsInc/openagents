@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 import { AuthProviderDivider, AuthScreen, AuthShowcasePanel } from "../src/AuthScreen.ts"
+import { GitHubMark } from "../src/icons/index.ts"
 import { resolveStory, storyFiles } from "../src/library/registry.ts"
 import { renderView } from "./darklit-helpers.ts"
 
@@ -39,5 +40,22 @@ describe("AuthScreen, AuthProviderDivider & AuthShowcasePanel", () => {
     expect(html).toContain("Psionic Qwen 4")
     expect(html).toContain("One workspace across every device.")
     expect(html).not.toMatch(/\bSign in\b/)
+  })
+
+  it("renders simple glyph brand variant and GitHubMark cleanly", async () => {
+    const html = await renderView((h) =>
+      AuthScreen(h, {
+        variant: "simple",
+        brandVariant: "glyph",
+        brandHref: "/",
+        heading: "Log in to OpenAgents",
+        body: h.div.children(GitHubMark(h), AuthProviderDivider(h))
+      })
+    )
+
+    expect(html).toContain('data-variant="simple"')
+    expect(html).toContain('data-brand-variant="glyph"')
+    expect(html).toContain("oa-auth-glyph-svg")
+    expect(html).toContain("si-mark")
   })
 })

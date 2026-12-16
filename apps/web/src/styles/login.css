@@ -15,23 +15,42 @@
   overscroll-behavior: none;
 }
 
-.lw-auth-root .oa-auth-brand-tile {
-  background: var(--oa-surface-1);
-  border-color: rgba(255, 255, 255, 0.24);
+.lw-auth-root .oa-auth-panel {
+  gap: 20px;
+}
+
+.lw-auth-root .oa-auth-head {
+  gap: 10px;
+}
+
+.lw-auth-root .oa-auth-heading {
+  font-size: var(--text-heading, 0.9375rem);
+  line-height: 22px;
+  letter-spacing: -0.015em;
+}
+
+.lw-auth-root .oa-auth-providers {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.lw-auth-root .oa-auth-field {
+  gap: 8px;
 }
 
 .lw-auth-root .oa-input-container.lw-input,
 .lw-page .oa-input-container.lw-input {
-  background-color: var(--oa-surface-1);
-  --input-outline-border-color: rgba(255, 255, 255, 0.22);
-  --input-outline-border-color-hover: rgba(255, 255, 255, 0.34);
-  --input-outline-border-color-focus: rgba(255, 255, 255, 0.56);
-  --input-placeholder-color: var(--oa-ink-body);
+  background-color: var(--oa-surface-2);
+  --input-outline-border-color: var(--oa-hairline);
+  --input-outline-border-color-hover: var(--oa-hairline-strong);
+  --input-outline-border-color-focus: rgba(255, 255, 255, 0.32);
+  --input-placeholder-color: var(--oa-ink-muted);
 }
 
 .lw-auth-root .oa-input-container.lw-input input::placeholder,
 .lw-page .oa-input-container.lw-input input::placeholder {
-  color: var(--oa-ink-body);
+  color: var(--oa-ink-muted);
   opacity: 1;
 }
 
@@ -39,30 +58,49 @@
 .lw-auth-root .oa-btn.lw-secondary-btn,
 .lw-page .oa-btn.lw-oauth-btn,
 .lw-page .oa-btn.lw-secondary-btn {
-  --button-background-color: var(--oa-surface-1);
-  --button-background-color-hover: var(--oa-surface-2);
+  --button-background-color: var(--oa-surface-2);
+  --button-background-color-hover: var(--oa-surface-3);
   --button-background-color-active: var(--oa-surface-3);
-  --button-border-color: rgba(255, 255, 255, 0.22);
-  --button-border-color-hover: rgba(255, 255, 255, 0.36);
+  --button-border-color: var(--oa-hairline);
+  --button-border-color-hover: var(--oa-hairline-strong);
   --button-text-color: var(--oa-ink-primary);
   --button-text-color-hover: var(--oa-ink-primary);
+  font-weight: 450;
+}
+
+.lw-auth-root .oa-btn.lw-primary {
+  margin-top: 4px;
+}
+
+.lw-auth-root .oa-auth-divider {
+  margin: 6px 0;
 }
 
 .lw-auth-root .oa-auth-divider-line {
-  background: var(--oa-hairline-strong);
+  background: var(--oa-hairline);
 }
 
 .lw-auth-root .oa-auth-divider-label {
-  color: var(--oa-ink-body);
+  color: var(--oa-ink-muted);
 }
 
 .lw-auth-root .oa-auth-footer {
-  color: var(--oa-ink-body);
+  padding-top: 4px;
+  color: var(--oa-ink-muted);
+}
+
+.lw-auth-root .lw-legal {
+  margin: 0;
 }
 
 .lw-auth-root .oa-auth-footer a {
   color: var(--oa-ink-body);
-  text-decoration-color: rgba(255, 255, 255, 0.28);
+  text-decoration-color: var(--oa-hairline-strong);
+}
+
+.lw-auth-root .oa-auth-footer a:hover,
+.lw-auth-root .oa-auth-footer a:focus-visible {
+  color: var(--oa-ink-primary);
 }
 
 .lw-auth-root .oa-btn-inner {

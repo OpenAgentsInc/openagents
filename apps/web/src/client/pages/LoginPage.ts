@@ -3,7 +3,7 @@ import { Html } from "effect/ui/html"
 import { Effect, Queue, Schema, Stream } from "effect"
 import { AsyncResult } from "effect/reactivity"
 import { AuthProviderDivider, AuthScreen, RingGlyph } from "@openagentsinc/ui"
-import { AppleMark, GoogleMark } from "@openagentsinc/ui/icons"
+import { AppleMark, GitHubMark, GoogleMark } from "@openagentsinc/ui/icons"
 import {
   Alert,
   Button,
@@ -111,15 +111,21 @@ const isValidEmail = (raw: string): boolean => {
   return !/[\s"\\]/.test(em)
 }
 
+const INVALID_EMAIL_ERROR = "Enter a valid email address."
+const LOGIN_INCOMPLETE_ERROR = "Login incomplete — try again."
+const CODE_SENT_INFO = "Enter the 6-digit code we emailed you."
+const FALLBACK_ACCOUNT_LABEL = "Your account"
+const OPEN_WORKSPACE_LABEL = "Open workspace"
+
 const mapQueryError = (code: string): string | null => {
   if (code === "github_cancelled") {
-    return "GitHub sign-in cancelled — connect GitHub to continue."
+    return "GitHub login cancelled."
   }
   if (code === "github_link_failed") {
     return "GitHub connection failed — try again."
   }
   if (code === "oauth_failed" || code === "oauth_exchange_failed") {
-    return "Login incomplete — try again."
+    return LOGIN_INCOMPLETE_ERROR
   }
   return null
 }
@@ -263,7 +269,7 @@ export const LoginPage = Html.component({
             screen: "code" as const,
             code: "",
             error: null,
-            info: "Enter the 6-digit code we emailed you."
+            info: CODE_SENT_INFO
           }).run(
             Command.map(
               FocusLoginInputCommand.make({ testId: "login-code-input" }),
@@ -279,7 +285,7 @@ export const LoginPage = Html.component({
         case "Failed":
           return $.evolve({
             busy: false,
-            error: result.message || "Login incomplete — try again.",
+            error: result.message || LOGIN_INCOMPLETE_ERROR,
             info: null
           })
       }
@@ -290,7 +296,7 @@ export const LoginPage = Html.component({
       const email = $.model.email.trim().toLowerCase()
       if (!isValidEmail(email)) {
         return $.evolve({
-          error: "Enter a valid email address.",
+          error: INVALID_EMAIL_ERROR,
           info: null
         })
       }
@@ -313,7 +319,7 @@ export const LoginPage = Html.component({
       if (!isValidEmail(email)) {
         return $.evolve({
           screen: "email" as const,
-          error: "Enter a valid email address.",
+          error: INVALID_EMAIL_ERROR,
           info: null
         })
       }
@@ -336,7 +342,7 @@ export const LoginPage = Html.component({
           screen: "code" as const,
           code: "",
           error: null,
-          info: "Enter the 6-digit code we emailed you."
+          info: CODE_SENT_INFO
         }).run(
           Command.map(
             FocusLoginInputCommand.make({ testId: "login-code-input" }),
@@ -346,7 +352,7 @@ export const LoginPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        error: result.message || "Could not send login code — try again.",
+        error: result.message || "Could not send code — try again.",
         info: null
       })
     },
@@ -356,7 +362,7 @@ export const LoginPage = Html.component({
       const digits = $.model.code.replace(/\D/g, "")
       if (digits.length < 4) {
         return $.evolve({
-          error: "Enter the 6-digit verification code from your email.",
+          error: "Enter your 6-digit code.",
           info: null
         })
       }
@@ -421,7 +427,7 @@ export const LoginPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        error: result.message || "Invalid verification code — check and try again.",
+        error: result.message || "Invalid code — try again.",
         info: null
       })
     },
@@ -516,7 +522,7 @@ export const LoginPage = Html.component({
       }
       return $.evolve({
         busy: false,
-        error: result.message || "Nostr sign-in incomplete — try again.",
+        error: result.message || LOGIN_INCOMPLETE_ERROR,
         info: null
       })
     }
@@ -542,8 +548,9 @@ export const LoginPage = Html.component({
           ? "Check your inbox"
           : "Log in to OpenAgents"
 
+    const accountLabel = authStatus?.email || authStatus?.label || FALLBACK_ACCOUNT_LABEL
     const subtitle = isSignedIn
-      ? authStatus?.email || authStatus?.label || "Your account"
+      ? accountLabel
       : model.screen === "org"
         ? "Select a workspace to continue."
         : model.screen === "code"
@@ -551,6 +558,35 @@ export const LoginPage = Html.component({
             ? `Enter the code sent to ${model.sentEmail}`
             : "Enter your 6-digit code"
           : undefined
+
+    const renderOAuthProvider = (
+      provider: typeof DesktopOAuthProvider.Type,
+      label: string,
+      testId: string,
+      mark: ReturnType<typeof GoogleMark<typeof LoginPageMessage.Type>>
+    ) =>
+      isDesktop
+        ? Button(h, {
+            color: "secondary",
+            variant: "outline",
+            size: "lg",
+            block: true,
+            disabled: model.busy,
+            className: "lw-oauth-btn",
+            attrs: { "data-testid": testId, "aria-label": label },
+            onClick: LoginPageMessage.ClickedDesktopOAuth({ provider }),
+            children: [mark, h.span(label)]
+          })
+        : ButtonLink(h, {
+            href: `/api/auth/workos/oauth/start?provider=${provider}&next=${encodedDest}`,
+            color: "secondary",
+            variant: "outline",
+            size: "lg",
+            block: true,
+            className: "lw-oauth-btn",
+            attrs: { "data-testid": testId, "aria-label": label },
+            children: [mark, h.span(label)]
+          })
 
     const alertView =
       model.error !== null
@@ -574,9 +610,7 @@ export const LoginPage = Html.component({
         ? h.div.class("lw-stack").children(
             h.div.class("lw-in-card").children(
               RingGlyph(h, { state: "semantic", tone: "ok", size: 10, label: "Logged in" }),
-              h.span.class("lw-in-em").children(
-                authStatus?.email || authStatus?.label || "Your account"
-              )
+              h.span.class("lw-in-em").children(accountLabel)
             ),
             isDesktop
               ? Button(h, {
@@ -587,7 +621,7 @@ export const LoginPage = Html.component({
                   className: "lw-primary",
                   attrs: { "data-testid": "login-open-workspace" },
                   onClick: LoginPageMessage.ClickedBackToWorkspace(),
-                  children: "Open workspace"
+                  children: OPEN_WORKSPACE_LABEL
                 })
               : ButtonLink(h, {
                   href: dest,
@@ -598,7 +632,7 @@ export const LoginPage = Html.component({
                   block: true,
                   className: "lw-primary",
                   attrs: { "data-testid": "login-open-workspace" },
-                  children: "Open workspace"
+                  children: OPEN_WORKSPACE_LABEL
                 }),
             !isDesktop && !authStatus?.githubConnected
               ? ButtonLink(h, {
@@ -721,29 +755,56 @@ export const LoginPage = Html.component({
                 )
               )
             : h.div.class("oa-auth-form").children(
-                Input(h, {
-                  value: model.email,
-                  placeholder: "Email",
-                  type: "email",
-                  name: "email",
-                  variant: "outline",
-                  size: "lg",
-                  invalid: model.error !== null,
-                  disabled: model.busy,
-                  className: "lw-input",
-                  ariaLabel: "Email address",
-                  testId: "login-email-input",
-                  attrs: {
-                    id: "login-email-field",
-                    autocomplete: "email",
-                    inputmode: "email"
-                  },
-                  onInput: (value) => LoginPageMessage.ChangedEmail({ value }),
-                  onKeyDown: (evt) =>
-                    evt.key === "Enter" && !evt.composing
-                      ? LoginPageMessage.SubmittedEmail()
-                      : undefined
-                }),
+                h.div.class("oa-auth-providers").children(
+                  renderOAuthProvider(
+                    "GoogleOAuth",
+                    "Continue with Google",
+                    "login-oauth-google",
+                    GoogleMark(h)
+                  ),
+                  renderOAuthProvider(
+                    "GitHubOAuth",
+                    "Continue with GitHub",
+                    "login-oauth-github",
+                    GitHubMark(h)
+                  ),
+                  renderOAuthProvider(
+                    "AppleOAuth",
+                    "Continue with Apple",
+                    "login-oauth-apple",
+                    AppleMark(h)
+                  )
+                ),
+                AuthProviderDivider(h, "Or continue with"),
+                h.div.class("oa-auth-field").children(
+                  h.label
+                    .class("oa-auth-label")
+                    .attrs({ for: "login-email-field" })
+                    .children("Email address"),
+                  Input(h, {
+                    value: model.email,
+                    placeholder: "you@company.com",
+                    type: "email",
+                    name: "email",
+                    variant: "outline",
+                    size: "lg",
+                    invalid: model.error !== null,
+                    disabled: model.busy,
+                    className: "lw-input",
+                    ariaLabel: "Email address",
+                    testId: "login-email-input",
+                    attrs: {
+                      id: "login-email-field",
+                      autocomplete: "email",
+                      inputmode: "email"
+                    },
+                    onInput: (value) => LoginPageMessage.ChangedEmail({ value }),
+                    onKeyDown: (evt) =>
+                      evt.key === "Enter" && !evt.composing
+                        ? LoginPageMessage.SubmittedEmail()
+                        : undefined
+                  })
+                ),
                 Button(h, {
                   color: "primary",
                   variant: "solid",
@@ -757,57 +818,6 @@ export const LoginPage = Html.component({
                     ? [LoadingIndicator(h, { size: 14 }), h.span("Sending code…")]
                     : h.span("Log in")
                 }),
-                AuthProviderDivider(h, "or"),
-                h.div.class("oa-auth-providers").children(
-                  isDesktop
-                    ? Button(h, {
-                        color: "secondary",
-                        variant: "outline",
-                        size: "lg",
-                        block: true,
-                        disabled: model.busy,
-                        className: "lw-oauth-btn",
-                        attrs: { "data-testid": "login-oauth-google", "aria-label": "Continue with Google" },
-                        onClick: LoginPageMessage.ClickedDesktopOAuth({
-                          provider: "GoogleOAuth"
-                        }),
-                        children: [GoogleMark(h), h.span("Google")]
-                      })
-                    : ButtonLink(h, {
-                        href: `/api/auth/workos/oauth/start?provider=GoogleOAuth&next=${encodedDest}`,
-                        color: "secondary",
-                        variant: "outline",
-                        size: "lg",
-                        block: true,
-                        className: "lw-oauth-btn",
-                        attrs: { "data-testid": "login-oauth-google", "aria-label": "Continue with Google" },
-                        children: [GoogleMark(h), h.span("Google")]
-                      }),
-                  isDesktop
-                    ? Button(h, {
-                        color: "secondary",
-                        variant: "outline",
-                        size: "lg",
-                        block: true,
-                        disabled: model.busy,
-                        className: "lw-oauth-btn",
-                        attrs: { "data-testid": "login-oauth-apple", "aria-label": "Continue with Apple" },
-                        onClick: LoginPageMessage.ClickedDesktopOAuth({
-                          provider: "AppleOAuth"
-                        }),
-                        children: [AppleMark(h), h.span("Apple")]
-                      })
-                    : ButtonLink(h, {
-                        href: `/api/auth/workos/oauth/start?provider=AppleOAuth&next=${encodedDest}`,
-                        color: "secondary",
-                        variant: "outline",
-                        size: "lg",
-                        block: true,
-                        className: "lw-oauth-btn",
-                        attrs: { "data-testid": "login-oauth-apple", "aria-label": "Continue with Apple" },
-                        children: [AppleMark(h), h.span("Apple")]
-                      })
-                ),
                 isDesktop
                   ? h.p
                       .class("lw-line")
@@ -831,7 +841,8 @@ export const LoginPage = Html.component({
         : null
     )
 
-    const footerView = h.span.children(
+    const footerView = h.p.class("lw-legal").children(
+      "By logging in, you agree to our ",
       h.a
         .attrs({
           href: isDesktop ? "https://openagents.com/terms" : "/terms",
@@ -841,7 +852,7 @@ export const LoginPage = Html.component({
           "data-testid": "login-terms-link"
         })
         .children("Terms"),
-      h.span(" · "),
+      " and ",
       h.a
         .attrs({
           href: isDesktop ? "https://openagents.com/privacy" : "/privacy",
@@ -850,11 +861,13 @@ export const LoginPage = Html.component({
           "data-native-nav": isDesktop ? undefined : "true",
           "data-testid": "login-privacy-link"
         })
-        .children("Privacy")
+        .children("Privacy"),
+      "."
     )
 
     return AuthScreen(h, {
       variant: "simple",
+      brandVariant: "glyph",
       className: "lw-auth-root",
       testId: "login-page",
       brandTestId: "login-brand",

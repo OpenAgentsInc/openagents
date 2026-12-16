@@ -846,6 +846,7 @@ describe("Quiet Web-First UI: Settings General & LoginPage NIP-98 Link", () => {
           yield* play.expect(Locator.testId("login-email-input")).toExist()
           yield* play.expect(Locator.testId("login-submit-email")).toExist()
           yield* play.expect(Locator.testId("login-oauth-google")).toExist()
+          yield* play.expect(Locator.testId("login-oauth-github")).toExist()
           yield* play.expect(Locator.testId("login-oauth-apple")).toExist()
           yield* play.expect(Locator.testId("login-nostr-nip98-link")).toBeAbsent()
         }).pipe(Effect.provide(playLayer))

@@ -43,6 +43,8 @@ export interface AuthScreenOptions<Msg, R = never> {
   readonly subtitle?: string | undefined
   /** Optional `data-testid` on the brand mark container. */
   readonly brandTestId?: string | undefined
+  /** Brand mark presentation: `"tile"` (rounded square tile) or `"glyph"` (bare power symbol on void). */
+  readonly brandVariant?: "tile" | "glyph" | undefined
   /** Optional link URL on the brand mark (e.g. `"/"` when no top header is rendered). */
   readonly brandHref?: string | undefined
   /** Optional `data-testid` on the subtitle element. */
@@ -128,9 +130,13 @@ export const AuthScreen = <Msg, R = never>(
   options: AuthScreenOptions<Msg, R>
 ) => {
   const variant = options.variant ?? "split"
+  const brandVariant = options.brandVariant ?? "tile"
   const rootClass = options.className ? `oa-auth-screen ${options.className}` : "oa-auth-screen"
 
-  const brandMark = OpenAgentsMark(h, { variant: "tile", size: 44, className: "oa-auth-tile-svg" })
+  const brandMark =
+    brandVariant === "glyph"
+      ? OpenAgentsMark(h, { variant: "glyph", size: 44, className: "oa-auth-glyph-svg" })
+      : OpenAgentsMark(h, { variant: "tile", size: 44, className: "oa-auth-tile-svg" })
   const brandNode =
     options.brandHref !== undefined
       ? h.a
@@ -138,12 +144,16 @@ export const AuthScreen = <Msg, R = never>(
           .attrs({
             href: options.brandHref,
             "aria-label": "OpenAgents home",
+            "data-brand-variant": brandVariant,
             "data-testid": options.brandTestId ?? "auth-brand"
           })
           .children(brandMark)
       : h.div
           .class("oa-auth-brand-tile")
-          .attrs({ "data-testid": options.brandTestId ?? "auth-brand" })
+          .attrs({
+            "data-brand-variant": brandVariant,
+            "data-testid": options.brandTestId ?? "auth-brand"
+          })
           .children(brandMark)
 
   const head = h.div.class("oa-auth-head").children(
