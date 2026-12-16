@@ -9,6 +9,10 @@ import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import {
+  CALL_DYNAMIC_TOOL_NAME,
+  GET_DYNAMIC_TOOLS_NAME
+} from "@openagentsinc/agent/dynamicTools.ts"
+import {
   NEMOTRON_3_5_DECISION_8B_BF16_MODEL_ID,
   isNoulAnswer,
   requestSystemOneDecision,
@@ -27,6 +31,11 @@ import {
 } from "../chat/provider.ts"
 import type { WorkspaceTool } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
+
+export { CALL_DYNAMIC_TOOL_NAME, GET_DYNAMIC_TOOLS_NAME }
+
+export const DEFERRED_TOOL_DIRECT_ATTACH_LIMIT = 4
+const NEMOTRON_TOOL_SELECT_MAX_QUESTIONS = 16
 
 export const ToolSurfaceMode = Schema.Literals(["lean", "all"])
 export type ToolSurfaceMode = typeof ToolSurfaceMode.Type
@@ -166,6 +175,8 @@ function lexicalToolMatchScore(tool: WorkspaceTool, promptLower: string): number
 /**
  * Dynamically select relevant non-core & MCP tools for a turn via a single packed
  * `state_sees_no_questions` Nemotron read, falling back to lexical matching offline.
+ * Never silently drops candidates past index 16: offline fallback scores all candidates,
+ * and Nemotron pre-ranks large candidate pools lexically before packing its question batch.
  */
 export const selectDynamicToolsDecision = (
   endpoint: DecisionEndpoint | undefined,
@@ -181,14 +192,14 @@ export const selectDynamicToolsDecision = (
   Effect.gen(function* () {
     const threshold = input.threshold ?? 0.55
     const maxSelected = input.maxSelected ?? 4
-    const candidates = input.candidates.slice(0, 16)
-    if (candidates.length === 0) {
+    const allCandidates = input.candidates
+    if (allCandidates.length === 0) {
       return { selectedTools: [], selectedNames: [], fallback: false, latencyMs: 0 }
     }
 
     const runFallback = (): DynamicToolSelectionResult => {
       const promptLower = input.userPrompt.toLowerCase()
-      const scored = candidates
+      const scored = allCandidates
         .map((tool) => ({ tool, prob: lexicalToolMatchScore(tool, promptLower) }))
         .filter((x) => x.prob >= threshold)
         .sort((a, b) => b.prob - a.prob)
@@ -201,6 +212,20 @@ export const selectDynamicToolsDecision = (
     if (!settings.enabled || !endpoint) {
       return runFallback()
     }
+
+    const promptLower = input.userPrompt.toLowerCase()
+    const candidates =
+      allCandidates.length <= NEMOTRON_TOOL_SELECT_MAX_QUESTIONS
+        ? allCandidates
+        : [...allCandidates]
+            .map((tool, idx) => ({
+              tool,
+              idx,
+              score: lexicalToolMatchScore(tool, promptLower)
+            }))
+            .sort((a, b) => (b.score !== a.score ? b.score - a.score : a.idx - b.idx))
+            .slice(0, NEMOTRON_TOOL_SELECT_MAX_QUESTIONS)
+            .map((x) => x.tool)
 
     const questions: Record<string, SystemOneQuestion> = {}
     for (let i = 0; i < candidates.length; i++) {
@@ -454,5 +479,444 @@ export function buildHeadlessSystemPrompt(
     lines.push(`Active model: ${identity.model}`)
     lines.push(`Provider: ${identity.provider}${identity.mode ? ` (mode: ${identity.mode})` : ""}`)
   }
+  return lines.join("\n")
+}
+
+// --- Cache-Safe Deferred Dynamic Tool Discovery & Invocation ---
+
+const GetDynamicToolsInputFromString = Schema.fromJsonString(
+  Schema.Struct({
+    query: Schema.optionalKey(Schema.String),
+    pattern: Schema.optionalKey(Schema.String),
+    namespace: Schema.optionalKey(Schema.String),
+    name: Schema.optionalKey(Schema.String),
+    toolName: Schema.optionalKey(Schema.String),
+    limit: Schema.optionalKey(Schema.Number)
+  })
+)
+
+const CallDynamicToolInputFromString = Schema.fromJsonString(
+  Schema.Struct({
+    name: Schema.optionalKey(Schema.String),
+    namespace: Schema.optionalKey(Schema.String),
+    toolName: Schema.optionalKey(Schema.String),
+    tool_name: Schema.optionalKey(Schema.String),
+    arguments: Schema.optionalKey(Schema.Json),
+    args: Schema.optionalKey(Schema.Json)
+  })
+)
+
+function extractToolNamespaceAndShortName(tool: WorkspaceTool): {
+  readonly namespace: string
+  readonly shortName: string
+} {
+  if (tool.name.startsWith("mcp__")) {
+    const rest = tool.name.slice(5)
+    const sep = rest.indexOf("__")
+    if (sep > 0) {
+      return {
+        namespace: rest.slice(0, sep),
+        shortName: rest.slice(sep + 2)
+      }
+    }
+  }
+  return {
+    namespace: tool.origin === "mcp" ? "mcp" : "builtin",
+    shortName: tool.name
+  }
+}
+
+function buildSearchMatcher(rawQuery: string): (candidate: string) => boolean {
+  const trimmed = rawQuery.trim()
+  if (trimmed.length === 0) return () => true
+  let regex: RegExp | undefined
+  try {
+    regex = new RegExp(trimmed, "i")
+  } catch {
+    regex = undefined
+  }
+  const needle = trimmed.toLowerCase()
+  const tokens = needle.split(/\s+/).filter((t) => t.length > 0)
+  return (candidate: string) => {
+    if (regex?.test(candidate)) return true
+    const low = candidate.toLowerCase()
+    if (low.includes(needle)) return true
+    if (tokens.length > 1 && tokens.every((tok) => low.includes(tok))) return true
+    return false
+  }
+}
+
+export type ResolvedDeferredToolInvocation =
+  | {
+      readonly ok: true
+      readonly tool: WorkspaceTool
+      readonly targetRawArgs: string
+      readonly summary: string
+    }
+  | {
+      readonly ok: false
+      readonly error: string
+    }
+
+/**
+ * Resolves a `call_dynamic_tool` raw JSON payload against the active candidate tool pool.
+ * Shared between `call_dynamic_tool.executeRaw` and `ChatSession` permission enforcement so
+ * every deferred invocation routes through `plan` mode, decision gate, and `ask` approval
+ * using the actual resolved target tool's safety metadata.
+ */
+export function parseDeferredToolInvocation(
+  rawArgs: string,
+  candidates: ReadonlyArray<WorkspaceTool>
+): ResolvedDeferredToolInvocation {
+  const decoded = Schema.decodeOption(CallDynamicToolInputFromString)(rawArgs.trim() || "{}")
+  if (Option.isNone(decoded)) {
+    return {
+      ok: false,
+      error: `Invalid arguments for ${CALL_DYNAMIC_TOOL_NAME}: expected JSON object with 'name' and optional 'arguments'.`
+    }
+  }
+
+  const input = decoded.value
+  const requestedName = (input.name ?? input.toolName ?? input.tool_name ?? "").trim()
+  const requestedNs = (input.namespace ?? "").trim()
+
+  if (requestedName.length === 0) {
+    return {
+      ok: false,
+      error: `Missing required 'name' parameter in ${CALL_DYNAMIC_TOOL_NAME}. Call ${GET_DYNAMIC_TOOLS_NAME} to list available deferred tools.`
+    }
+  }
+
+  let target: WorkspaceTool | undefined
+  // 1. Exact wire name match (e.g. `mcp__server__tool_22`)
+  target = candidates.find((t) => t.name === requestedName)
+
+  // 2. Case-insensitive wire name match
+  if (!target) {
+    const low = requestedName.toLowerCase()
+    target = candidates.find((t) => t.name.toLowerCase() === low)
+  }
+
+  // 3. Namespace + short toolName match (e.g. `{ namespace: "srv", toolName: "tool_22" }`)
+  if (!target && requestedNs.length > 0) {
+    const nsLow = requestedNs.toLowerCase()
+    const toolLow = requestedName.toLowerCase()
+    target = candidates.find((t) => {
+      const meta = extractToolNamespaceAndShortName(t)
+      return meta.namespace.toLowerCase() === nsLow && meta.shortName.toLowerCase() === toolLow
+    })
+  }
+
+  // 4. Unique short toolName fallback across MCP namespaces
+  if (!target) {
+    const toolLow = requestedName.toLowerCase()
+    const shortMatches = candidates.filter(
+      (t) => extractToolNamespaceAndShortName(t).shortName.toLowerCase() === toolLow
+    )
+    if (shortMatches.length === 1) {
+      target = shortMatches[0]
+    } else if (shortMatches.length > 1) {
+      return {
+        ok: false,
+        error: `Ambiguous dynamic tool '${requestedName}' matches multiple tools (${shortMatches.map((t) => t.name).join(", ")}). Pass the full 'name' from ${GET_DYNAMIC_TOOLS_NAME}.`
+      }
+    }
+  }
+
+  if (!target) {
+    return {
+      ok: false,
+      error: `Unknown dynamic tool '${requestedName}'. Call ${GET_DYNAMIC_TOOLS_NAME} to search available deferred tools.`
+    }
+  }
+
+  const rawInner = input.arguments ?? input.args
+  let targetRawArgs = "{}"
+  if (typeof rawInner === "string") {
+    targetRawArgs = rawInner.trim().length > 0 ? rawInner.trim() : "{}"
+  } else if (typeof rawInner === "object" && rawInner !== null && !Array.isArray(rawInner)) {
+    targetRawArgs = JSON.stringify(rawInner)
+  }
+
+  return {
+    ok: true,
+    tool: target,
+    targetRawArgs,
+    summary: `${target.name}(${target.summarizeArgs(targetRawArgs)})`
+  }
+}
+
+/**
+ * Builds the two cache-stable deferred discovery & invocation tools (`call_dynamic_tool` and
+ * `get_dynamic_tools`) so top-level `wireTools` stays byte-identical across turns even when
+ * dozens of MCP servers/tools are connected.
+ */
+export function createDeferredDynamicTools(
+  getCandidates: () => ReadonlyArray<WorkspaceTool>
+): ReadonlyArray<WorkspaceTool> {
+  const getDynamicTools: WorkspaceTool = {
+    name: GET_DYNAMIC_TOOLS_NAME,
+    description:
+      "Search and inspect full JSON Schemas for connected MCP and deferred tools without bloating the static tool prefix. Pass 'query' or 'pattern' (keyword/regex), 'namespace' (MCP server name), or 'name' (exact tool name), or '{}' for a catalog overview.",
+    origin: "builtin",
+    parameters: {
+      type: "object",
+      properties: {
+        query: {
+          type: "string",
+          description: "Keyword or regex search query across deferred tool names and descriptions"
+        },
+        pattern: {
+          type: "string",
+          description: "Optional regex pattern to match tool names, namespaces, or descriptions"
+        },
+        namespace: {
+          type: "string",
+          description: "Optional MCP server namespace filter (e.g. 'stripe', 'github')"
+        },
+        name: {
+          type: "string",
+          description: "Optional exact tool name to retrieve its full JSON Schema"
+        },
+        toolName: {
+          type: "string",
+          description: "Optional short tool name within an MCP namespace"
+        },
+        limit: {
+          type: "number",
+          description: "Maximum number of matching tool schemas to return (default: 20, max: 50)"
+        }
+      },
+      required: []
+    },
+    readOnly: true,
+    concurrencySafe: true,
+    destructive: false,
+    isEnabled: () => true,
+    isReadOnly: () => true,
+    isConcurrencySafe: () => true,
+    isDestructive: () => false,
+    summarizeArgs: (raw) => {
+      const decoded = Schema.decodeOption(GetDynamicToolsInputFromString)(raw.trim() || "{}")
+      if (Option.isNone(decoded)) return ""
+      const v = decoded.value
+      return v.name ?? v.query ?? v.pattern ?? v.namespace ?? v.toolName ?? "catalog"
+    },
+    executeRaw: (rawArgs) =>
+      Effect.sync(() => {
+        const decoded = Schema.decodeOption(GetDynamicToolsInputFromString)(rawArgs.trim() || "{}")
+        if (Option.isNone(decoded)) {
+          return {
+            ok: false,
+            preview: "invalid arguments",
+            content: `Invalid arguments for ${GET_DYNAMIC_TOOLS_NAME}: ${rawArgs || "{}"}`
+          }
+        }
+        const input = decoded.value
+        const candidates = getCandidates()
+        const limit = Math.max(1, Math.min(50, Math.floor(input.limit ?? 20)))
+        const exactName = (input.name ?? input.toolName ?? "").trim()
+        const nsFilter = (input.namespace ?? "").trim().toLowerCase()
+        const searchExpr = (input.query ?? input.pattern ?? "").trim()
+
+        let pool = candidates
+        if (nsFilter.length > 0) {
+          pool = pool.filter(
+            (t) => extractToolNamespaceAndShortName(t).namespace.toLowerCase() === nsFilter
+          )
+        }
+
+        if (exactName.length > 0) {
+          const low = exactName.toLowerCase()
+          const hits = pool.filter((t) => {
+            const meta = extractToolNamespaceAndShortName(t)
+            return t.name.toLowerCase() === low || meta.shortName.toLowerCase() === low
+          })
+          const serialized = JSON.stringify(
+            {
+              mode: "exact",
+              totalAvailable: candidates.length,
+              count: hits.length,
+              tools: hits.slice(0, limit).map((t) => {
+                const meta = extractToolNamespaceAndShortName(t)
+                return {
+                  name: t.name,
+                  namespace: meta.namespace,
+                  shortName: meta.shortName,
+                  origin: t.origin,
+                  description: t.description,
+                  readOnly: t.readOnly,
+                  destructive: t.destructive,
+                  parameters: t.parameters
+                }
+              })
+            },
+            null,
+            2
+          )
+          return {
+            ok: true,
+            preview: `${hits.length} tool${hits.length === 1 ? "" : "s"}`,
+            content: serialized
+          }
+        }
+
+        if (searchExpr.length > 0 || nsFilter.length > 0) {
+          const matcher = buildSearchMatcher(searchExpr)
+          const hits = pool.filter((t) => {
+            if (searchExpr.length === 0) return true
+            const meta = extractToolNamespaceAndShortName(t)
+            const haystack = `${t.name} ${meta.namespace} ${meta.shortName} ${t.description}`
+            return matcher(haystack)
+          })
+          const shown = hits.slice(0, limit)
+          const serialized = JSON.stringify(
+            {
+              mode: "search",
+              ...(searchExpr.length > 0 ? { query: searchExpr } : {}),
+              ...(nsFilter.length > 0 ? { namespace: nsFilter } : {}),
+              totalAvailable: candidates.length,
+              totalMatches: hits.length,
+              count: shown.length,
+              tools: shown.map((t) => {
+                const meta = extractToolNamespaceAndShortName(t)
+                return {
+                  name: t.name,
+                  namespace: meta.namespace,
+                  shortName: meta.shortName,
+                  origin: t.origin,
+                  description: t.description,
+                  readOnly: t.readOnly,
+                  destructive: t.destructive,
+                  parameters: t.parameters
+                }
+              })
+            },
+            null,
+            2
+          )
+          return {
+            ok: true,
+            preview: `${shown.length}/${hits.length} matches`,
+            content: serialized
+          }
+        }
+
+        // Empty query `{}` -> catalog overview grouped by namespace
+        const byNamespace = new Map<string, Array<string>>()
+        for (const t of candidates) {
+          const meta = extractToolNamespaceAndShortName(t)
+          const list = byNamespace.get(meta.namespace) ?? []
+          list.push(t.name)
+          byNamespace.set(meta.namespace, list)
+        }
+        const namespaces = [...byNamespace.entries()]
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([namespace, toolNames]) => ({
+            namespace,
+            count: toolNames.length,
+            tools: toolNames.slice(0, limit)
+          }))
+        return {
+          ok: true,
+          preview: `${candidates.length} deferred tools`,
+          content: JSON.stringify(
+            {
+              mode: "catalog",
+              totalAvailable: candidates.length,
+              namespaces,
+              hint: `Pass { query: "<keyword>" } or { name: "<tool_name>" } to ${GET_DYNAMIC_TOOLS_NAME} for full JSON Schemas, then invoke via ${CALL_DYNAMIC_TOOL_NAME}({ name, arguments }).`
+            },
+            null,
+            2
+          )
+        }
+      })
+  }
+
+  const callDynamicTool: WorkspaceTool = {
+    name: CALL_DYNAMIC_TOOL_NAME,
+    description:
+      "Invoke a connected MCP or deferred tool discovered via `get_dynamic_tools`. Pass `{ name, arguments }` (routed through normal session permission checks).",
+    origin: "builtin",
+    parameters: {
+      type: "object",
+      properties: {
+        name: {
+          type: "string",
+          description:
+            "Exact deferred/MCP tool name returned by get_dynamic_tools (e.g. mcp__server__tool)"
+        },
+        namespace: {
+          type: "string",
+          description: "Optional MCP server namespace when specifying a short toolName"
+        },
+        toolName: {
+          type: "string",
+          description: "Optional short tool name within namespace"
+        },
+        arguments: {
+          type: "object",
+          description: "JSON arguments object matching the target tool's parameters schema",
+          additionalProperties: true
+        }
+      },
+      required: ["name"]
+    },
+    readOnly: false,
+    concurrencySafe: false,
+    destructive: false,
+    isEnabled: () => true,
+    isReadOnly: () => false,
+    isConcurrencySafe: () => false,
+    isDestructive: () => false,
+    summarizeArgs: (raw) => {
+      const resolved = parseDeferredToolInvocation(raw, getCandidates())
+      return resolved.ok ? resolved.summary : raw.trim().slice(0, 60)
+    },
+    executeRaw: (rawArgs, context) => {
+      const resolved = parseDeferredToolInvocation(rawArgs, getCandidates())
+      if (!resolved.ok) {
+        return Effect.succeed({
+          ok: false,
+          preview: "unknown dynamic tool",
+          content: resolved.error
+        })
+      }
+      return resolved.tool.executeRaw(resolved.targetRawArgs, context)
+    }
+  }
+
+  // Deterministic sorted order: `call_dynamic_tool`, `get_dynamic_tools`
+  return [callDynamicTool, getDynamicTools]
+}
+
+/**
+ * Compact post-boundary summary of attached dynamic/MCP tools so the model knows
+ * deferred tools are available without altering the static prompt prefix or `wireTools`.
+ */
+export function formatDynamicToolCatalogBlock(
+  dynamicTools: ReadonlyArray<WorkspaceTool>
+): string {
+  if (dynamicTools.length === 0) return ""
+  const grouped = new Map<string, Array<string>>()
+  for (const tool of dynamicTools) {
+    const meta = extractToolNamespaceAndShortName(tool)
+    const list = grouped.get(meta.namespace) ?? []
+    list.push(tool.name)
+    grouped.set(meta.namespace, list)
+  }
+  const lines: Array<string> = [
+    "<dynamic_tool_catalog>",
+    `Deferred MCP/dynamic tools (${dynamicTools.length} total) are available via \`${GET_DYNAMIC_TOOLS_NAME}\` (search/inspect full JSON Schemas) and \`${CALL_DYNAMIC_TOOL_NAME}\` (\`{ name, arguments }\`):`
+  ]
+  for (const [ns, names] of [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b))) {
+    const preview =
+      names.length <= 8
+        ? names.join(", ")
+        : `${names.slice(0, 6).join(", ")}, … (+${names.length - 6} more — search via ${GET_DYNAMIC_TOOLS_NAME})`
+    lines.push(`- namespace \`${ns}\` (${names.length}): ${preview}`)
+  }
+  lines.push("</dynamic_tool_catalog>")
   return lines.join("\n")
 }

@@ -92,9 +92,14 @@ import {
   type VerificationJudgeResult
 } from "../systemone/verification.ts"
 import {
+  CALL_DYNAMIC_TOOL_NAME,
+  DEFERRED_TOOL_DIRECT_ATTACH_LIMIT,
   buildHeadlessSystemPrompt,
+  createDeferredDynamicTools,
   discoverSubdirectoryGotchas,
   formatCompactionImmuneGotchasBlock,
+  formatDynamicToolCatalogBlock,
+  parseDeferredToolInvocation,
   partitionToolSurface,
   selectDynamicToolsDecision,
   selectRelevantGotchasDecision,
@@ -801,6 +806,10 @@ export class ChatSession {
     if (gotchasBlock.length > 0) {
       sections.push(gotchasBlock)
     }
+    const dynamicCatalogBlock = formatDynamicToolCatalogBlock(this.dynamicTools)
+    if (dynamicCatalogBlock.length > 0) {
+      sections.push(dynamicCatalogBlock)
+    }
     if (this.persistentMode) {
       sections.push(buildPersistentModeInstructions())
     }
@@ -868,14 +877,63 @@ export class ChatSession {
    * sessions without an active goal/RSI loop, while `getTools()` still returns
    * ALL tools so every unit test and toolMap lookup keeps working.
    */
-  private getVisibleTools(): ReadonlyArray<WorkspaceTool> {
-    return partitionToolSurface(this.getTools(), {
+  private resolveTurnToolSurface(): {
+    readonly visibleTools: ReadonlyArray<WorkspaceTool>
+    readonly dynamicToolCandidates: ReadonlyArray<WorkspaceTool>
+    readonly deferredCandidatePool: ReadonlyArray<WorkspaceTool>
+    readonly toolMap: ReadonlyMap<string, WorkspaceTool>
+  } {
+    const allActive = this.getTools()
+    const partition = partitionToolSurface(allActive, {
       surfaceMode: this.toolSurfaceMode,
       goalActive: this.goalStore.getGoal() !== undefined,
       rsiActive: this.rsiStore.getLoop() !== undefined,
       persistentActive: this.persistentMode,
       depth: this.depth
-    }).alwaysVisible
+    })
+    const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
+      let filtered =
+        this.permissionMode === "plan"
+          ? list.filter((t) => t.readOnly || t.name === AGENT_TOOL_NAME)
+          : list
+      if (this.containerBinding !== null) {
+        filtered = filtered.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
+      }
+      return filtered
+    }
+    const visibleBase = filterForSession(partition.alwaysVisible)
+    const deferredCandidatePool =
+      this.containerBinding !== null
+        ? partition.dynamicCandidates.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
+        : partition.dynamicCandidates
+    const dynamicToolCandidates = filterForSession(partition.dynamicCandidates)
+    const toolMap = new Map<string, WorkspaceTool>(allActive.map((t) => [t.name, t]))
+
+    let visibleTools: ReadonlyArray<WorkspaceTool> = visibleBase
+    if (this.depth === 0 && this.dynamicTools.length > 0 && deferredCandidatePool.length > 0) {
+      const deferredProxies = createDeferredDynamicTools(() => deferredCandidatePool)
+      const existingNames = new Set(visibleBase.map((t) => t.name))
+      const appended: Array<WorkspaceTool> = [...visibleBase]
+      for (const proxy of deferredProxies) {
+        toolMap.set(proxy.name, proxy)
+        if (!existingNames.has(proxy.name)) {
+          appended.push(proxy)
+          existingNames.add(proxy.name)
+        }
+      }
+      visibleTools = appended
+    }
+
+    return {
+      visibleTools,
+      dynamicToolCandidates,
+      deferredCandidatePool,
+      toolMap
+    }
+  }
+
+  private getVisibleTools(): ReadonlyArray<WorkspaceTool> {
+    return this.resolveTurnToolSurface().visibleTools
   }
 
   getToolSurfaceMode(): ToolSurfaceMode {
@@ -2448,28 +2506,9 @@ export class ChatSession {
       readonly onApprovalRequest?: ToolApprovalHandler | undefined
     } = {}
   ): Stream.Stream<ChatTurnEvent, ChatProviderError> {
-    const allActive = this.getTools()
-    const partition = partitionToolSurface(allActive, {
-      surfaceMode: this.toolSurfaceMode,
-      goalActive: this.goalStore.getGoal() !== undefined,
-      rsiActive: this.rsiStore.getLoop() !== undefined,
-      persistentActive: this.persistentMode,
-      depth: this.depth
-    })
-    const filterForSession = (list: ReadonlyArray<WorkspaceTool>): ReadonlyArray<WorkspaceTool> => {
-      let filtered =
-        this.permissionMode === "plan"
-          ? list.filter((t) => t.readOnly || t.name === AGENT_TOOL_NAME)
-          : list
-      if (this.containerBinding !== null) {
-        filtered = filtered.filter((t) => t.name !== "web_fetch" && t.name !== LSP_TOOL_NAME)
-      }
-      return filtered
-    }
-    const visibleTools = filterForSession(partition.alwaysVisible)
-    const dynamicToolCandidates = filterForSession(partition.dynamicCandidates)
+    const { visibleTools, dynamicToolCandidates, deferredCandidatePool, toolMap } =
+      this.resolveTurnToolSurface()
     const wireTools = toWireToolDefinitions(visibleTools)
-    const toolMap = new Map(allActive.map((t) => [t.name, t]))
     const toolContext: ToolExecutionContext = {
       cwd: this.cwd,
       sessionId: this.transcript?.sessionId ?? "psionic-session",
@@ -2486,6 +2525,7 @@ export class ChatSession {
       userPrompt,
       wireTools,
       dynamicToolCandidates,
+      deferredCandidatePool,
       toolMap,
       toolContext,
       options
@@ -2496,6 +2536,7 @@ export class ChatSession {
     userPrompt: string,
     baseWireTools: ReadonlyArray<ReturnType<typeof toWireToolDefinitions>[number]>,
     dynamicToolCandidates: ReadonlyArray<WorkspaceTool>,
+    deferredCandidatePool: ReadonlyArray<WorkspaceTool>,
     toolMap: ReadonlyMap<string, WorkspaceTool>,
     toolContext: ToolExecutionContext,
     options: {
@@ -3192,12 +3233,45 @@ export class ChatSession {
             ? { ...toolContext, signal: options.signal }
             : toolContext
 
+        const resolvePermissionTarget = (
+          call: ChatToolCall,
+          tool: WorkspaceTool
+        ): {
+          readonly effectiveTool: WorkspaceTool
+          readonly effectiveName: string
+          readonly effectiveSummary: string
+          readonly effectiveRawArgs: string
+        } => {
+          if (tool.name === CALL_DYNAMIC_TOOL_NAME) {
+            const resolved = parseDeferredToolInvocation(call.arguments, deferredCandidatePool)
+            if (resolved.ok) {
+              return {
+                effectiveTool: resolved.tool,
+                effectiveName: resolved.tool.name,
+                effectiveSummary: resolved.tool.summarizeArgs(resolved.targetRawArgs),
+                effectiveRawArgs: resolved.targetRawArgs
+              }
+            }
+          }
+          return {
+            effectiveTool: tool,
+            effectiveName: tool.name,
+            effectiveSummary: tool.summarizeArgs(call.arguments),
+            effectiveRawArgs: call.arguments
+          }
+        }
+
         const batches = partitionToolCalls(
           done.toolCalls,
           (call) => {
             const tool = toolMap.get(call.name)
-            if (!tool || !tool.isConcurrencySafe()) return false
-            if (this.permissionMode === "ask" && isMutatingToolName(tool.name, tool.readOnly)) {
+            if (!tool) return false
+            const resolved = resolvePermissionTarget(call, tool).effectiveTool
+            if (!resolved.isConcurrencySafe()) return false
+            if (
+              this.permissionMode === "ask" &&
+              isMutatingToolName(resolved.name, resolved.readOnly)
+            ) {
               return false
             }
             return true
@@ -3254,7 +3328,9 @@ export class ChatSession {
 
                 const hasMutatingCall = done.toolCalls.some((call) => {
                   const t = toolMap.get(call.name)
-                  return t ? isMutatingToolName(t.name, t.readOnly) : false
+                  if (!t) return false
+                  const permTarget = resolvePermissionTarget(call, t)
+                  return isMutatingToolName(permTarget.effectiveName, permTarget.effectiveTool.readOnly)
                 })
                 const activeDecisionEndpoint =
                   decisionSettings.enabled && (hasMutatingCall || consecutiveToolErrors >= 1)
@@ -3393,8 +3469,16 @@ export class ChatSession {
                       }
                     }
 
-                    // Enforce permission modes (`plan` read-only / `ask` interactive approval)
-                    if (isMutatingToolName(tool.name, tool.readOnly)) {
+                    // Enforce permission modes (`plan` read-only / `ask` interactive approval),
+                    // unwrapping `call_dynamic_tool` to the resolved target tool so deferred
+                    // MCP/dynamic tools never bypass permission, worktree, or decision-gate policies.
+                    const permTarget = resolvePermissionTarget(call, tool)
+                    if (
+                      isMutatingToolName(
+                        permTarget.effectiveName,
+                        permTarget.effectiveTool.readOnly
+                      )
+                    ) {
                       if (currentPermMode === "plan") {
                         const durationMs = Date.now() - started
                         const event = ChatTurnEvent.cases.ToolCallResult.make({
@@ -3414,7 +3498,7 @@ export class ChatSession {
                           ok: false,
                           preview: "blocked (plan mode)",
                           durationMs,
-                          content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                          content: `Blocked '${permTarget.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
                         }
                       }
                       // Inside an isolated disposable Terminal-Bench container, containerTools.ts
@@ -3428,9 +3512,9 @@ export class ChatSession {
                               {
                                 cwd: decisionCwd,
                                 permissionMode: currentPermMode,
-                                toolName: tool.name,
-                                summary,
-                                rawArgs: call.arguments,
+                                toolName: permTarget.effectiveName,
+                                summary: permTarget.effectiveSummary,
+                                rawArgs: permTarget.effectiveRawArgs,
                                 recentUserPrompt
                               },
                               decisionSettings,
@@ -3462,8 +3546,8 @@ export class ChatSession {
                       const worktreeCheck =
                         sessionSelf.worktreeRoot !== undefined
                           ? checkWorktreeToolConfinement({
-                              toolName: tool.name,
-                              rawArgs: call.arguments,
+                              toolName: permTarget.effectiveName,
+                              rawArgs: permTarget.effectiveRawArgs,
                               worktreeRoot: sessionSelf.worktreeRoot,
                               readOnlyMode: false
                             })
@@ -3472,7 +3556,8 @@ export class ChatSession {
                       const approvalRequest = options.onApprovalRequest
                       const needsApproval =
                         !worktreeCheck.safe ||
-                        (currentPermMode === "ask" && !approvedForSession.has(tool.name)) ||
+                        (currentPermMode === "ask" &&
+                          !approvedForSession.has(permTarget.effectiveName)) ||
                         safetyDecision.action === "prompt_user"
                       if (needsApproval) {
                         const approvalReason = !worktreeCheck.safe
@@ -3501,18 +3586,18 @@ export class ChatSession {
                               ? "blocked (worktree confinement)"
                               : "denied (non-interactive)",
                             durationMs,
-                            content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
+                            content: `Blocked '${permTarget.effectiveName}(${permTarget.effectiveSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
                           }
                         }
                         const decision = yield* Effect.promise(() =>
                           approvalRequest({
-                            toolName: tool.name,
-                            summary,
-                            rawArgs: call.arguments
+                            toolName: permTarget.effectiveName,
+                            summary: permTarget.effectiveSummary,
+                            rawArgs: permTarget.effectiveRawArgs
                           })
                         )
                         if (decision === "allow-session" && worktreeCheck.safe) {
-                          approvedForSession.add(tool.name)
+                          approvedForSession.add(permTarget.effectiveName)
                         } else if (decision === "deny") {
                           const durationMs = Date.now() - started
                           const event = ChatTurnEvent.cases.ToolCallResult.make({
@@ -3532,7 +3617,7 @@ export class ChatSession {
                             ok: false,
                             preview: "denied by user",
                             durationMs,
-                            content: `User denied execution of '${tool.name}(${summary})'. Do not retry this call unless asked.`
+                            content: `User denied execution of '${permTarget.effectiveName}(${permTarget.effectiveSummary})'. Do not retry this call unless asked.`
                           }
                         }
                       }
@@ -4186,7 +4271,10 @@ export class ChatSession {
               }
             }
 
-            if (dynamicToolCandidates.length > 0) {
+            if (
+              dynamicToolCandidates.length > 0 &&
+              sessionSelf.dynamicTools.length <= DEFERRED_TOOL_DIRECT_ATTACH_LIMIT
+            ) {
               const toolSel = yield* selectDynamicToolsDecision(
                 turnOneEndpoint,
                 {
@@ -4196,7 +4284,13 @@ export class ChatSession {
                 turnOneDecisionSettings,
                 sessionSelf.decisionStore
               )
-              if (toolSel.selectedTools.length > 0) {
+              // When deferred discovery tools (`get_dynamic_tools` + `call_dynamic_tool`) are
+              // attached, never mutate top-level `wireTools` on offline lexical fallback so the
+              // prompt/tool prefix stays byte-identical across turns.
+              const allowDirectAttach =
+                toolSel.selectedTools.length > 0 &&
+                (!toolSel.fallback || sessionSelf.dynamicTools.length === 0)
+              if (allowDirectAttach) {
                 const existingNames = new Set(wireTools.map((w) => w.name))
                 for (const def of toWireToolDefinitions(toolSel.selectedTools)) {
                   if (!existingNames.has(def.name)) {

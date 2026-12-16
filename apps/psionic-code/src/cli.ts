@@ -65,6 +65,7 @@ export interface ParsedCliArgs {
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
   readonly policyPath?: string | undefined
+  readonly mcpServers?: ReadonlyArray<string> | undefined
   readonly replayTracesPath?: string | undefined
   readonly exportLoraPath?: string | undefined
   readonly exportNipOptPath?: string | undefined
@@ -116,6 +117,7 @@ export function formatHelp(): string {
     "  --max-continuations N   Max automatic continuation turns for --goal / --rsi / --persistent (default: 16)",
     "  --persistent            Start session in persistent mode (Codex /persistent parity)",
     "  --policy PATH           Load a custom System One PolicyManifest JSON file",
+    "  --mcp [NAMES|all]       Connect discovered MCP server(s) (comma-separated names or 'all')",
     "  --system TEXT           Override system prompt",
     "",
     "Output & Export Options:",
@@ -169,6 +171,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let rsiCloud: boolean | undefined
   let maxContinuations: number | undefined
   let policyPath: string | undefined
+  let mcpServers: Array<string> | undefined
   let replayTracesPath: string | undefined
   let exportLoraPath: string | undefined
   let exportNipOptPath: string | undefined
@@ -471,6 +474,39 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       }
       policyPath = next
       i += 1
+      continue
+    }
+    if (arg === "--mcp" || arg.startsWith("--mcp=")) {
+      const list = mcpServers ?? []
+      if (arg.startsWith("--mcp=")) {
+        const rawVal = arg.slice("--mcp=".length).trim()
+        if (rawVal.length === 0) {
+          return {
+            mode: "error",
+            executionMode,
+            explicitMode,
+            noBrowser,
+            json,
+            error: "Missing server name(s) for --mcp="
+          }
+        }
+        for (const entry of rawVal.split(",")) {
+          const trimmed = entry.trim()
+          if (trimmed.length > 0) list.push(trimmed)
+        }
+      } else {
+        const next = args[i + 1]
+        if (next !== undefined && !next.startsWith("-")) {
+          for (const entry of next.split(",")) {
+            const trimmed = entry.trim()
+            if (trimmed.length > 0) list.push(trimmed)
+          }
+          i += 1
+        } else {
+          list.push("all")
+        }
+      }
+      mcpServers = list
       continue
     }
     if (arg === "--traces") {
@@ -802,6 +838,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       maxContinuations,
       persistent,
       policyPath,
+      mcpServers,
       noBrowser,
       json
     }
@@ -830,6 +867,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     maxContinuations,
     persistent,
     policyPath,
+    mcpServers,
     noBrowser,
     json
   }
@@ -983,6 +1021,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       maxContinuations: parsed.maxContinuations,
       persistent: parsed.persistent,
       policyPath: parsed.policyPath,
+      mcpServers: parsed.mcpServers,
       json: parsed.json
     })
   }

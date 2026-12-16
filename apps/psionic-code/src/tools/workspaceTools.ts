@@ -14,6 +14,8 @@ import {
   type WorkspaceTool,
   type WorkspaceToolContext,
   type WorkspaceToolJsonProperty,
+  type WorkspaceToolJsonSchemaType,
+  type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters
 } from "@openagentsinc/agent/tools/workspaceTools.ts"
@@ -27,6 +29,8 @@ export {
   type WorkspaceTool,
   type WorkspaceToolContext,
   type WorkspaceToolJsonProperty,
+  type WorkspaceToolJsonSchemaType,
+  type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters
 }

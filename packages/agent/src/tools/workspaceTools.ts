@@ -45,16 +45,32 @@ const SKIP_DIRS = new Set([
   ".cache"
 ])
 
+export type WorkspaceToolOrigin = "builtin" | "mcp" | "plugin"
+
+export type WorkspaceToolJsonSchemaType =
+  | "string"
+  | "number"
+  | "integer"
+  | "boolean"
+  | "array"
+  | "object"
+  | "null"
+
 export interface WorkspaceToolJsonProperty {
-  readonly type: "string" | "number" | "boolean"
-  readonly description: string
-  readonly enum?: ReadonlyArray<string> | undefined
+  readonly type: WorkspaceToolJsonSchemaType | ReadonlyArray<WorkspaceToolJsonSchemaType>
+  readonly description?: string | undefined
+  readonly enum?: ReadonlyArray<string | number | boolean | null> | undefined
+  readonly items?: WorkspaceToolJsonProperty | undefined
+  readonly properties?: Readonly<Record<string, WorkspaceToolJsonProperty>> | undefined
+  readonly required?: ReadonlyArray<string> | undefined
+  readonly additionalProperties?: boolean | WorkspaceToolJsonProperty | undefined
 }
 
 export interface WorkspaceToolParameters {
   readonly type: "object"
   readonly properties: Readonly<Record<string, WorkspaceToolJsonProperty>>
   readonly required: ReadonlyArray<string>
+  readonly additionalProperties?: boolean | WorkspaceToolJsonProperty | undefined
 }
 
 export interface ToolWireDefinition {
@@ -96,7 +112,7 @@ export interface WorkspaceToolOutput {
 export interface WorkspaceTool {
   readonly name: string
   readonly description: string
-  readonly origin: "builtin"
+  readonly origin: WorkspaceToolOrigin
   readonly parameters: WorkspaceToolParameters
   readonly readOnly: boolean
   readonly concurrencySafe: boolean

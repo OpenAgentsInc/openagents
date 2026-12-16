@@ -1377,6 +1377,8 @@ export {
   type WorkspaceTool,
   type WorkspaceToolContext,
   type WorkspaceToolJsonProperty,
+  type WorkspaceToolJsonSchemaType,
+  type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters
 } from "./tools/workspaceTools.ts"

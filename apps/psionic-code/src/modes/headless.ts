@@ -19,6 +19,7 @@ import { ChatTurnEvent, resolveChatSelection, type ExecutionMode } from "../chat
 import type { DecisionGateSettings } from "../chat/decisionGate.ts"
 import { buildRsiStartPrompt, formatRsiScorecard } from "../chat/rsiMode.ts"
 import { ChatSession } from "../chat/session.ts"
+import { McpManager } from "../mcp/client.ts"
 import {
   SIGNAL_EXIT_CODES,
   ShutdownCoordinator,
@@ -50,6 +51,9 @@ export interface HeadlessRunOptions {
   readonly persistent?: boolean | undefined
   readonly cwd?: string | undefined
   readonly homeDir?: string | undefined
+  readonly mcpServers?: ReadonlyArray<string> | boolean | undefined
+  readonly mcpManager?: McpManager | undefined
+  readonly mcpFetchImpl?: typeof fetch | undefined
   readonly json?: boolean | undefined
   readonly signal?: AbortSignal | undefined
   readonly installSignalHandlers?: boolean | undefined
@@ -112,6 +116,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     loadedPolicyManifest = loaded.manifest
   }
 
+  const effectiveCwd = options.cwd ?? process.cwd()
   const persistentMode =
     options.persistent === true || options.goal !== undefined || options.rsi !== undefined
   const session = new ChatSession(
@@ -121,7 +126,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     mode,
     cloudAuth,
     undefined,
-    options.cwd ?? process.cwd(),
+    effectiveCwd,
     undefined,
     {
       decoderHarness,
@@ -137,6 +142,22 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       headless: true
     }
   )
+
+  const requestedMcpServers: ReadonlyArray<string> =
+    options.mcpServers === true
+      ? ["all"]
+      : Array.isArray(options.mcpServers)
+        ? options.mcpServers.map((s) => s.trim()).filter((s) => s.length > 0)
+        : []
+  const mcpManager =
+    options.mcpManager ??
+    (requestedMcpServers.length > 0
+      ? new McpManager({
+          cwd: effectiveCwd,
+          homeDir: options.homeDir,
+          fetchImpl: options.mcpFetchImpl
+        })
+      : undefined)
 
   let initialPrompt = options.prompt
   if (options.goal) {
@@ -156,27 +177,6 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
     initialPrompt = buildRsiStartPrompt(created)
   }
 
-  if (options.json) {
-    const activeGoal = session.getGoalStore().getGoal()
-    const activeRsi = session.getRsiStore().getLoop()
-    writeStdout(
-      `${JSON.stringify({
-        type: "session",
-        provider: endpoint.provider,
-        model: endpoint.model,
-        subagentModel: session.getSubagentModel() ?? "inherit",
-        subagentEffort: session.getSubagentEffort() ?? "inherit",
-        persistentMode: session.isPersistentMode(),
-        goal: activeGoal ?? null,
-        rsi: activeRsi ?? null,
-        baseUrl: endpoint.baseUrl,
-        decoderHarness,
-        reasoningEffort,
-        policyManifestDigest: session.getPolicyManifest().manifestDigest
-      })}\n`
-    )
-  }
-
   const turnAbort = new AbortController()
   let receivedSignal: ShutdownSignal | undefined
   const onExternalAbort = (): void => {
@@ -193,6 +193,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   shutdownCoordinator.register("headless-abort", () => {
     turnAbort.abort()
   })
+  if (mcpManager) {
+    shutdownCoordinator.register("headless-mcp-disconnect", () => {
+      mcpManager.disconnectAll()
+    })
+  }
   const removeSignalHandlers =
     options.installSignalHandlers !== false
       ? shutdownCoordinator.installSignalHandlers(["SIGINT", "SIGTERM", "SIGHUP"], (_code, sig) => {
@@ -205,6 +210,68 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   let wroteText = false
 
   try {
+    const connectedMcpServers: Array<string> = []
+    if (mcpManager) {
+      const connectAll = requestedMcpServers.some(
+        (s) => s.toLowerCase() === "all" || s === "*"
+      )
+      const targetNames = connectAll
+        ? mcpManager
+            .listServers()
+            .filter((s) => !s.spec.disabled)
+            .map((s) => s.spec.name)
+        : requestedMcpServers
+
+      for (const serverName of targetNames) {
+        const res = await mcpManager.connectServer(serverName)
+        if (res.ok) {
+          connectedMcpServers.push(serverName)
+        } else if (options.json) {
+          writeStdout(
+            `${JSON.stringify({
+              type: "mcp_connect",
+              server: serverName,
+              ok: false,
+              message: res.message
+            })}\n`
+          )
+        } else {
+          writeStderr(`[mcp] ${res.message}\n`)
+        }
+      }
+
+      const mcpTools = mcpManager.getWorkspaceTools()
+      if (mcpTools.length > 0) {
+        session.setDynamicTools(mcpTools)
+      }
+    }
+
+    if (options.json) {
+      const activeGoal = session.getGoalStore().getGoal()
+      const activeRsi = session.getRsiStore().getLoop()
+      writeStdout(
+        `${JSON.stringify({
+          type: "session",
+          provider: endpoint.provider,
+          model: endpoint.model,
+          subagentModel: session.getSubagentModel() ?? "inherit",
+          subagentEffort: session.getSubagentEffort() ?? "inherit",
+          persistentMode: session.isPersistentMode(),
+          goal: activeGoal ?? null,
+          rsi: activeRsi ?? null,
+          baseUrl: endpoint.baseUrl,
+          decoderHarness,
+          reasoningEffort,
+          policyManifestDigest: session.getPolicyManifest().manifestDigest,
+          ...(mcpManager
+            ? {
+                mcpServers: connectedMcpServers,
+                mcpToolCount: mcpManager.getWorkspaceTools().length
+              }
+            : {})
+        })}\n`
+      )
+    }
   while (currentPrompt !== undefined) {
     if (turnAbort.signal.aborted) {
       break
@@ -480,6 +547,11 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   return 0
   } finally {
     session.disposeLsp()
+    try {
+      mcpManager?.disconnectAll()
+    } catch {
+      // Best-effort MCP cleanup on exit
+    }
     removeSignalHandlers?.()
     options.signal?.removeEventListener("abort", onExternalAbort)
   }

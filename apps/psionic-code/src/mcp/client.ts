@@ -1,14 +1,16 @@
 /**
  * Layer 3 — Real MCP (Model Context Protocol) JSON-RPC 2.0 client & manager
- * supporting both `stdio` child-process and Streamable `http` transports.
+ * supporting both `stdio` child-process and Streamable `http` transports,
+ * nested JSON Schema preservation, MCP tool annotations, bounded reconnect
+ * backoff, safe stderr capture, and OAuth 2.0 PKCE + RFC 9728/8414/7591 DCR.
  *
  * Reuses `@openagentsinc/agent/mcp/localMcpDiscovery.ts` for secret-safe discovery
  * across `.mcp.json`, Claude, Cursor, Codex, Gemini, and Antigravity configs, and
- * attaches live server tools in a separate sorted partition after built-ins so
- * connecting/disconnecting MCP servers never shifts the built-in tool cache prefix.
+ * `@openagentsinc/agent/mcp/mcpGatewayHelpers.ts` for OAuth 2.1 PKCE/discovery.
  */
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process"
 import fs from "node:fs"
+import http from "node:http"
 import os from "node:os"
 import path from "node:path"
 import {
@@ -17,6 +19,15 @@ import {
   parseGenericMcpServersJson,
   type DiscoveredLocalMcpServer
 } from "@openagentsinc/agent/mcp/localMcpDiscovery.ts"
+import {
+  MAX_OAUTH_TOKEN_RESPONSE_BYTES,
+  buildMcpOAuthAuthorizeUrl,
+  createMcpOAuthPkceBinding,
+  discoverAndRegisterMcpOAuth,
+  exchangeMcpOAuthAuthorizationCode,
+  parseSafeMcpUpstreamUrl,
+  type DiscoveredMcpOAuthConfig
+} from "@openagentsinc/agent/mcp/mcpGatewayHelpers.ts"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -24,6 +35,7 @@ import * as Schema from "effect/Schema"
 import type {
   WorkspaceTool,
   WorkspaceToolJsonProperty,
+  WorkspaceToolJsonSchemaType,
   WorkspaceToolParameters
 } from "../tools/workspaceTools.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
@@ -31,6 +43,26 @@ import { PSIONIC_CODE_VERSION } from "../version.ts"
 const MCP_PROTOCOL_VERSION = "2024-11-05"
 const DEFAULT_MCP_TIMEOUT_MS = 15_000
 const MAX_MCP_OUTPUT_CHARS = 8_000
+const MAX_SCHEMA_DEPTH = 12
+const MAX_STDERR_CHARS = 4_096
+const DEFAULT_HTTP_MAX_RETRIES = 2
+const DEFAULT_RETRY_BASE_DELAY_MS = 200
+const MAX_RETRY_BACKOFF_MS = 4_000
+const DEFAULT_MAX_RECONNECT_ATTEMPTS = 2
+const DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS = 120_000
+const OAUTH_EXPIRY_SKEW_MS = 60_000
+
+const TRANSIENT_HTTP_STATUSES = new Set([429, 502, 503, 504])
+
+const VALID_JSON_SCHEMA_TYPES = new Set<WorkspaceToolJsonSchemaType>([
+  "string",
+  "number",
+  "integer",
+  "boolean",
+  "array",
+  "object",
+  "null"
+])
 
 export type McpServerStatus = "disconnected" | "connected" | "error" | "disabled"
 
@@ -58,10 +90,54 @@ const JsonRpcResponseFromString = Schema.fromJsonString(
 )
 type JsonRpcResponse = typeof JsonRpcResponseFromString.Type
 
+const StoredMcpOAuthGrantSchema = Schema.Struct({
+  serverKey: Schema.String,
+  resourceUrl: Schema.String,
+  issuer: Schema.String,
+  authorizationEndpoint: Schema.String,
+  tokenEndpoint: Schema.String,
+  clientId: Schema.String,
+  clientSecret: Schema.optionalKey(Schema.String),
+  redirectUri: Schema.String,
+  scopes: Schema.Array(Schema.String),
+  resourceUri: Schema.String,
+  accessToken: Schema.String,
+  refreshToken: Schema.optionalKey(Schema.String),
+  tokenType: Schema.String,
+  expiresAtMs: Schema.optionalKey(Schema.Number),
+  updatedAtMs: Schema.Number
+})
+export type StoredMcpOAuthGrant = typeof StoredMcpOAuthGrantSchema.Type
+
+const StoredMcpOAuthStoreFromString = Schema.fromJsonString(
+  Schema.Record(Schema.String, StoredMcpOAuthGrantSchema)
+)
+
+const OAuthTokenRefreshPayloadFromString = Schema.fromJsonString(
+  Schema.Struct({
+    access_token: Schema.optionalKey(Schema.String),
+    refresh_token: Schema.optionalKey(Schema.String),
+    token_type: Schema.optionalKey(Schema.String),
+    expires_in: Schema.optionalKey(Schema.Number),
+    scope: Schema.optionalKey(Schema.String),
+    error: Schema.optionalKey(Schema.String),
+    error_description: Schema.optionalKey(Schema.String)
+  })
+)
+
+export interface McpToolAnnotations {
+  readonly title?: string | undefined
+  readonly readOnlyHint?: boolean | undefined
+  readonly destructiveHint?: boolean | undefined
+  readonly idempotentHint?: boolean | undefined
+  readonly openWorldHint?: boolean | undefined
+}
+
 export interface McpToolSchema {
   readonly name: string
   readonly description?: string | undefined
   readonly inputSchema?: JsonObject | undefined
+  readonly annotations?: McpToolAnnotations | undefined
 }
 
 export interface McpServerState {
@@ -76,6 +152,54 @@ interface McpExtractedText {
   readonly text: string
 }
 
+export class McpHttpUnauthorizedError extends Error {
+  readonly status = 401
+  readonly wwwAuthenticate: string | null
+  readonly body: string
+
+  constructor(wwwAuthenticate: string | null, body: string) {
+    const hint = wwwAuthenticate ? ` (${wwwAuthenticate.slice(0, 160)})` : ""
+    super(`MCP HTTP 401 Unauthorized${hint}: ${body.slice(0, 200)}`)
+    this.name = "McpHttpUnauthorizedError"
+    this.wwwAuthenticate = wwwAuthenticate
+    this.body = body
+  }
+}
+
+export interface McpOAuthAuthorizeInput {
+  readonly authorizeUrl: string
+  readonly redirectUri: string
+  readonly state: string
+  readonly codeChallenge: string
+  readonly config: DiscoveredMcpOAuthConfig
+}
+
+export type McpOAuthAuthorizeHandler = (
+  input: McpOAuthAuthorizeInput
+) => Promise<{ readonly code: string; readonly state: string }>
+
+export interface AuthenticateMcpOAuthOptions {
+  readonly serverName: string
+  readonly resourceUrl: string
+  readonly homeDir?: string | undefined
+  readonly clientId?: string | undefined
+  readonly scopes?: ReadonlyArray<string> | undefined
+  readonly clientName?: string | undefined
+  readonly redirectUri?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly nowMs?: number | undefined
+  readonly authorize?: McpOAuthAuthorizeHandler | undefined
+  readonly callbackTimeoutMs?: number | undefined
+  readonly onAuthorizeUrl?: ((url: string) => void) | undefined
+}
+
+export interface RefreshMcpOAuthOptions {
+  readonly homeDir?: string | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly nowMs?: number | undefined
+  readonly persist?: boolean | undefined
+}
+
 function sanitizeToolIdentifier(raw: string): string {
   return (
     raw
@@ -83,6 +207,10 @@ function sanitizeToolIdentifier(raw: string): string {
       .replace(/_+/g, "_")
       .replace(/^_|_$/g, "") || "tool"
   )
+}
+
+function normalizeServerKey(name: string): string {
+  return name.trim().toLowerCase()
 }
 
 function isJsonObject(value: Schema.Json | undefined): value is JsonObject {
@@ -93,7 +221,118 @@ function isJsonArray(value: Schema.Json | undefined): value is ReadonlyArray<Sch
   return Array.isArray(value)
 }
 
-function convertMcpInputSchema(raw: JsonObject | undefined): WorkspaceToolParameters {
+function isValidSchemaType(value: unknown): value is WorkspaceToolJsonSchemaType {
+  return typeof value === "string" && VALID_JSON_SCHEMA_TYPES.has(value as WorkspaceToolJsonSchemaType)
+}
+
+function sleepMs(ms: number): Promise<void> {
+  if (ms <= 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms)
+    timer.unref?.()
+  })
+}
+
+function computeBackoffDelayMs(attempt: number, baseDelayMs: number): number {
+  const safeBase = Math.max(0, baseDelayMs)
+  if (safeBase === 0) return 0
+  return Math.min(MAX_RETRY_BACKOFF_MS, safeBase * 2 ** attempt)
+}
+
+function isPrimitiveEnumValue(
+  value: Schema.Json
+): value is string | number | boolean | null {
+  return (
+    value === null ||
+    typeof value === "string" ||
+    typeof value === "number" ||
+    typeof value === "boolean"
+  )
+}
+
+function convertMcpJsonProperty(
+  propVal: JsonObject,
+  fallbackKey?: string,
+  depth: number = 0
+): WorkspaceToolJsonProperty {
+  let mappedType: WorkspaceToolJsonSchemaType | ReadonlyArray<WorkspaceToolJsonSchemaType>
+  if (isValidSchemaType(propVal.type)) {
+    mappedType = propVal.type
+  } else if (Array.isArray(propVal.type)) {
+    const validTypes = propVal.type.filter(isValidSchemaType)
+    mappedType =
+      validTypes.length === 1
+        ? validTypes[0]!
+        : validTypes.length > 1
+          ? validTypes
+          : "string"
+  } else if (isJsonObject(propVal.items)) {
+    mappedType = "array"
+  } else if (isJsonObject(propVal.properties) || propVal.additionalProperties !== undefined) {
+    mappedType = "object"
+  } else {
+    mappedType = "string"
+  }
+
+  const description =
+    typeof propVal.description === "string" && propVal.description.length > 0
+      ? propVal.description
+      : fallbackKey !== undefined
+        ? `Parameter '${fallbackKey}'`
+        : undefined
+
+  const enumVals = propVal.enum
+  const primitiveEnum =
+    Array.isArray(enumVals) && enumVals.length > 0 && enumVals.every(isPrimitiveEnumValue)
+      ? enumVals
+      : undefined
+
+  const items =
+    depth < MAX_SCHEMA_DEPTH && isJsonObject(propVal.items)
+      ? convertMcpJsonProperty(propVal.items, undefined, depth + 1)
+      : undefined
+
+  let properties: Record<string, WorkspaceToolJsonProperty> | undefined
+  if (depth < MAX_SCHEMA_DEPTH && isJsonObject(propVal.properties)) {
+    properties = {}
+    for (const [childKey, childVal] of Object.entries(propVal.properties)) {
+      if (!isJsonObject(childVal)) continue
+      properties[childKey] = convertMcpJsonProperty(childVal, childKey, depth + 1)
+    }
+  }
+
+  let required: Array<string> | undefined
+  if (Array.isArray(propVal.required)) {
+    const filtered: Array<string> = []
+    for (const item of propVal.required) {
+      if (typeof item === "string" && (!properties || item in properties)) {
+        filtered.push(item)
+      }
+    }
+    if (filtered.length > 0) {
+      required = filtered
+    }
+  }
+
+  let additionalProperties: boolean | WorkspaceToolJsonProperty | undefined
+  if (typeof propVal.additionalProperties === "boolean") {
+    additionalProperties = propVal.additionalProperties
+  } else if (depth < MAX_SCHEMA_DEPTH && isJsonObject(propVal.additionalProperties)) {
+    additionalProperties = convertMcpJsonProperty(propVal.additionalProperties, undefined, depth + 1)
+  }
+
+  return {
+    type: mappedType,
+    ...(description !== undefined ? { description } : {}),
+    ...(primitiveEnum !== undefined ? { enum: primitiveEnum } : {}),
+    ...(items !== undefined ? { items } : {}),
+    ...(properties !== undefined ? { properties } : {}),
+    ...(required !== undefined ? { required } : {}),
+    ...(additionalProperties !== undefined ? { additionalProperties } : {})
+  }
+}
+
+export function convertMcpInputSchema(raw: JsonObject | undefined): WorkspaceToolParameters {
   const properties: Record<string, WorkspaceToolJsonProperty> = {}
   const required: Array<string> = []
 
@@ -101,22 +340,7 @@ function convertMcpInputSchema(raw: JsonObject | undefined): WorkspaceToolParame
   if (isJsonObject(rawProps)) {
     for (const [key, propVal] of Object.entries(rawProps)) {
       if (!isJsonObject(propVal)) continue
-      const rawType = typeof propVal.type === "string" ? propVal.type : "string"
-      let mappedType: "string" | "number" | "boolean" = "string"
-      if (rawType === "number" || rawType === "integer") mappedType = "number"
-      else if (rawType === "boolean") mappedType = "boolean"
-      const desc =
-        typeof propVal.description === "string" && propVal.description.length > 0
-          ? propVal.description
-          : `Parameter '${key}'`
-      const enumVals = propVal.enum
-      const stringEnum =
-        Array.isArray(enumVals) && enumVals.every((v): v is string => typeof v === "string")
-          ? enumVals
-          : undefined
-      properties[key] = stringEnum
-        ? { type: mappedType, description: desc, enum: stringEnum }
-        : { type: mappedType, description: desc }
+      properties[key] = convertMcpJsonProperty(propVal, key, 0)
     }
   }
 
@@ -129,7 +353,45 @@ function convertMcpInputSchema(raw: JsonObject | undefined): WorkspaceToolParame
     }
   }
 
-  return { type: "object", properties, required }
+  let additionalProperties: boolean | WorkspaceToolJsonProperty | undefined
+  if (typeof raw?.additionalProperties === "boolean") {
+    additionalProperties = raw.additionalProperties
+  } else if (isJsonObject(raw?.additionalProperties)) {
+    additionalProperties = convertMcpJsonProperty(raw.additionalProperties, undefined, 0)
+  }
+
+  return {
+    type: "object",
+    properties,
+    required,
+    ...(additionalProperties !== undefined ? { additionalProperties } : {})
+  }
+}
+
+function parseMcpToolAnnotations(raw: Schema.Json | undefined): McpToolAnnotations | undefined {
+  if (!isJsonObject(raw)) return undefined
+  const title = typeof raw.title === "string" ? raw.title : undefined
+  const readOnlyHint = typeof raw.readOnlyHint === "boolean" ? raw.readOnlyHint : undefined
+  const destructiveHint =
+    typeof raw.destructiveHint === "boolean" ? raw.destructiveHint : undefined
+  const idempotentHint = typeof raw.idempotentHint === "boolean" ? raw.idempotentHint : undefined
+  const openWorldHint = typeof raw.openWorldHint === "boolean" ? raw.openWorldHint : undefined
+  if (
+    title === undefined &&
+    readOnlyHint === undefined &&
+    destructiveHint === undefined &&
+    idempotentHint === undefined &&
+    openWorldHint === undefined
+  ) {
+    return undefined
+  }
+  return {
+    ...(title !== undefined ? { title } : {}),
+    ...(readOnlyHint !== undefined ? { readOnlyHint } : {}),
+    ...(destructiveHint !== undefined ? { destructiveHint } : {}),
+    ...(idempotentHint !== undefined ? { idempotentHint } : {}),
+    ...(openWorldHint !== undefined ? { openWorldHint } : {})
+  }
 }
 
 function extractMcpToolCallText(result: Schema.Json | undefined): McpExtractedText {
@@ -177,9 +439,388 @@ function resolveEnvPairs(
   return pairs
 }
 
+// --- OAuth 2.0 PKCE + RFC 9728/8414/7591 Token Cache & Refresh ---
+
+export function mcpOAuthStorePath(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "psionic-code", "mcp-oauth.json")
+}
+
+export function readStoredMcpOAuthStore(
+  homeDir: string = os.homedir()
+): Record<string, StoredMcpOAuthGrant> {
+  const filePath = mcpOAuthStorePath(homeDir)
+  if (!fs.existsSync(filePath)) return {}
+  try {
+    const raw = fs.readFileSync(filePath, "utf8")
+    const decoded = Schema.decodeOption(StoredMcpOAuthStoreFromString)(raw)
+    if (Option.isNone(decoded)) return {}
+    return { ...decoded.value }
+  } catch {
+    return {}
+  }
+}
+
+function persistMcpOAuthStore(
+  homeDir: string,
+  store: Readonly<Record<string, StoredMcpOAuthGrant>>
+): void {
+  const filePath = mcpOAuthStorePath(homeDir)
+  const dir = path.dirname(filePath)
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+  const tmpPath = `${filePath}.${process.pid}.${Date.now()}.tmp`
+  fs.writeFileSync(tmpPath, `${JSON.stringify(store, null, 2)}\n`, {
+    encoding: "utf8",
+    mode: 0o600
+  })
+  fs.renameSync(tmpPath, filePath)
+  try {
+    fs.chmodSync(filePath, 0o600)
+  } catch {
+    // Best-effort on platforms without POSIX chmod semantics
+  }
+}
+
+export function getStoredMcpOAuthGrant(
+  homeDir: string = os.homedir(),
+  serverNameOrKey: string,
+  resourceUrl?: string
+): StoredMcpOAuthGrant | undefined {
+  const store = readStoredMcpOAuthStore(homeDir)
+  const key = normalizeServerKey(serverNameOrKey)
+  const direct = store[key]
+  if (direct) return direct
+  if (resourceUrl) {
+    const normalizedUrl = resourceUrl.trim().replace(/\/+$/, "").toLowerCase()
+    for (const grant of Object.values(store)) {
+      if (grant.resourceUrl.trim().replace(/\/+$/, "").toLowerCase() === normalizedUrl) {
+        return grant
+      }
+    }
+  }
+  return undefined
+}
+
+export function writeStoredMcpOAuthGrant(
+  homeDir: string = os.homedir(),
+  serverNameOrKey: string,
+  grant: StoredMcpOAuthGrant
+): void {
+  const store = readStoredMcpOAuthStore(homeDir)
+  store[normalizeServerKey(serverNameOrKey)] = grant
+  persistMcpOAuthStore(homeDir, store)
+}
+
+export function deleteStoredMcpOAuthGrant(
+  homeDir: string = os.homedir(),
+  serverNameOrKey: string
+): boolean {
+  const store = readStoredMcpOAuthStore(homeDir)
+  const key = normalizeServerKey(serverNameOrKey)
+  if (!(key in store)) return false
+  delete store[key]
+  persistMcpOAuthStore(homeDir, store)
+  return true
+}
+
+export function isMcpOAuthGrantExpired(
+  grant: StoredMcpOAuthGrant,
+  nowMs: number = Date.now(),
+  skewMs: number = OAUTH_EXPIRY_SKEW_MS
+): boolean {
+  if (grant.expiresAtMs === undefined) return false
+  return nowMs + skewMs >= grant.expiresAtMs
+}
+
+export async function refreshMcpOAuthGrant(
+  grant: StoredMcpOAuthGrant,
+  options: RefreshMcpOAuthOptions = {}
+): Promise<StoredMcpOAuthGrant> {
+  if (!grant.refreshToken) {
+    throw new Error(`MCP OAuth grant for '${grant.serverKey}' has no refresh_token.`)
+  }
+  const tokenUrl = parseSafeMcpUpstreamUrl(grant.tokenEndpoint)
+  if (!tokenUrl) {
+    throw new Error("MCP OAuth tokenEndpoint must use HTTPS (or loopback HTTP).")
+  }
+
+  const nowMs = options.nowMs ?? Date.now()
+  const doFetch = options.fetchImpl ?? fetch
+  const form = new URLSearchParams()
+  form.set("grant_type", "refresh_token")
+  form.set("refresh_token", grant.refreshToken)
+  form.set("client_id", grant.clientId)
+  if (grant.clientSecret) {
+    form.set("client_secret", grant.clientSecret)
+  }
+  if (grant.scopes.length > 0) {
+    form.set("scope", grant.scopes.join(" "))
+  }
+  if (grant.resourceUri) {
+    form.set("resource", grant.resourceUri)
+  }
+
+  const resp = await doFetch(tokenUrl.toString(), {
+    method: "POST",
+    headers: {
+      accept: "application/json",
+      "content-type": "application/x-www-form-urlencoded"
+    },
+    body: form.toString(),
+    redirect: "manual",
+    signal: AbortSignal.timeout(DEFAULT_MCP_TIMEOUT_MS)
+  })
+
+  if (resp.status >= 300 && resp.status < 400) {
+    throw new Error("MCP OAuth refresh endpoint redirected unexpectedly.")
+  }
+
+  const rawBytes = new Uint8Array(await resp.arrayBuffer())
+  if (rawBytes.byteLength > MAX_OAUTH_TOKEN_RESPONSE_BYTES) {
+    throw new Error("MCP OAuth refresh response exceeded maximum allowed size.")
+  }
+
+  const decoded = Schema.decodeOption(OAuthTokenRefreshPayloadFromString)(
+    Buffer.from(rawBytes).toString("utf8")
+  )
+  if (!resp.ok || Option.isNone(decoded)) {
+    const errCode = Option.isSome(decoded) && decoded.value.error ? decoded.value.error : `http_${resp.status}`
+    throw new Error(`MCP OAuth token refresh failed (${errCode}).`)
+  }
+
+  const body = decoded.value
+  const accessToken = body.access_token?.trim() ?? ""
+  if (!accessToken) {
+    throw new Error("MCP OAuth refresh response did not include an access_token.")
+  }
+  const nextRefresh = body.refresh_token?.trim() || grant.refreshToken
+  const nextTokenType = body.token_type?.trim() || grant.tokenType || "Bearer"
+  const nextScopes =
+    body.scope && body.scope.trim().length > 0
+      ? body.scope
+          .trim()
+          .split(/\s+/)
+          .filter((s) => s.length > 0)
+      : grant.scopes
+  const nextExpiresAtMs =
+    body.expires_in !== undefined && Number.isFinite(body.expires_in) && body.expires_in > 0
+      ? nowMs + Math.round(body.expires_in * 1000)
+      : undefined
+
+  const updated: StoredMcpOAuthGrant = {
+    ...grant,
+    accessToken,
+    ...(nextRefresh !== undefined ? { refreshToken: nextRefresh } : {}),
+    tokenType: nextTokenType,
+    scopes: nextScopes,
+    ...(nextExpiresAtMs !== undefined ? { expiresAtMs: nextExpiresAtMs } : {}),
+    updatedAtMs: nowMs
+  }
+
+  if (options.persist !== false) {
+    writeStoredMcpOAuthGrant(options.homeDir ?? os.homedir(), grant.serverKey, updated)
+  }
+  return updated
+}
+
+async function startLoopbackOAuthCallbackServer(timeoutMs: number): Promise<{
+  readonly redirectUri: string
+  readonly waitForCallback: () => Promise<{ readonly code: string; readonly state: string }>
+  readonly close: () => void
+}> {
+  let resolveCb: ((value: { readonly code: string; readonly state: string }) => void) | undefined
+  let rejectCb: ((err: Error) => void) | undefined
+  let settled = false
+
+  const cbPromise = new Promise<{ readonly code: string; readonly state: string }>(
+    (resolve, reject) => {
+      resolveCb = resolve
+      rejectCb = reject
+    }
+  )
+
+  const server = http.createServer((req, res) => {
+    const reqUrl = new URL(req.url ?? "/", "http://127.0.0.1")
+    if (reqUrl.pathname !== "/oauth/callback") {
+      res.writeHead(404, { "content-type": "text/plain" })
+      res.end("Not found")
+      return
+    }
+    const err = reqUrl.searchParams.get("error")
+    const code = reqUrl.searchParams.get("code")?.trim() ?? ""
+    const state = reqUrl.searchParams.get("state")?.trim() ?? ""
+    if (err) {
+      res.writeHead(400, { "content-type": "text/html; charset=utf-8" })
+      res.end("<html><body><h3>MCP OAuth login failed.</h3><p>You may close this tab.</p></body></html>")
+      if (!settled) {
+        settled = true
+        rejectCb?.(new Error(`MCP OAuth authorization denied (${err}).`))
+      }
+      return
+    }
+    if (!code || !state) {
+      res.writeHead(400, { "content-type": "text/plain" })
+      res.end("Missing code or state parameter")
+      return
+    }
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8" })
+    res.end("<html><body><h3>MCP OAuth login complete.</h3><p>You may close this tab and return to Psionic Code.</p></body></html>")
+    if (!settled) {
+      settled = true
+      resolveCb?.({ code, state })
+    }
+  })
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject)
+    server.listen(0, "127.0.0.1", () => resolve())
+  })
+  const addr = server.address()
+  const port = typeof addr === "object" && addr ? addr.port : 0
+  const redirectUri = `http://127.0.0.1:${port}/oauth/callback`
+
+  const timer = setTimeout(() => {
+    if (!settled) {
+      settled = true
+      rejectCb?.(new Error(`MCP OAuth callback timed out after ${timeoutMs}ms.`))
+    }
+  }, timeoutMs)
+  timer.unref?.()
+
+  const close = (): void => {
+    clearTimeout(timer)
+    if (!settled) {
+      settled = true
+      rejectCb?.(new Error("MCP OAuth callback server closed."))
+    }
+    try {
+      server.close()
+    } catch {
+      // Already closed
+    }
+  }
+
+  return {
+    redirectUri,
+    waitForCallback: () => cbPromise,
+    close
+  }
+}
+
+/**
+ * Runs MCP OAuth 2.0 PKCE + RFC 9728 Protected Resource Metadata + RFC 8414 Authorization
+ * Server Metadata + RFC 7591 Dynamic Client Registration, exchanges the authorization code,
+ * and persists the token grant under `~/.openagents/psionic-code/mcp-oauth.json` (`0o600`).
+ */
+export async function authenticateMcpServerOAuth(
+  options: AuthenticateMcpOAuthOptions
+): Promise<StoredMcpOAuthGrant> {
+  const homeDir = options.homeDir ?? os.homedir()
+  const serverKey = normalizeServerKey(options.serverName)
+  const nowMs = options.nowMs ?? Date.now()
+  const doFetch = options.fetchImpl ?? fetch
+  const existing = getStoredMcpOAuthGrant(homeDir, serverKey, options.resourceUrl)
+
+  const loopback = options.authorize
+    ? undefined
+    : await startLoopbackOAuthCallbackServer(
+        options.callbackTimeoutMs ?? DEFAULT_OAUTH_CALLBACK_TIMEOUT_MS
+      )
+
+  try {
+    const redirectUri =
+      loopback?.redirectUri ?? options.redirectUri ?? "http://127.0.0.1:4302/oauth/callback"
+
+    const discovered = await discoverAndRegisterMcpOAuth({
+      resourceUrl: options.resourceUrl,
+      redirectUri,
+      existingOAuth: existing
+        ? {
+            issuer: existing.issuer,
+            authorizationEndpoint: existing.authorizationEndpoint,
+            tokenEndpoint: existing.tokenEndpoint,
+            clientId: existing.clientId,
+            redirectUri: existing.redirectUri,
+            scopes: existing.scopes,
+            resourceUri: existing.resourceUri
+          }
+        : undefined,
+      clientId: options.clientId,
+      scopes: options.scopes,
+      clientName: options.clientName ?? "Psionic Code",
+      fetchImpl: doFetch
+    })
+
+    const binding = createMcpOAuthPkceBinding({
+      serverId: serverKey,
+      redirectUri,
+      resource: discovered.resourceUri,
+      nowMs
+    })
+
+    const authorizeUrl = buildMcpOAuthAuthorizeUrl({
+      authorizationEndpoint: discovered.authorizationEndpoint,
+      clientId: discovered.clientId,
+      scopes: discovered.scopes,
+      resource: discovered.resourceUri,
+      binding
+    })
+
+    const callback = options.authorize
+      ? await options.authorize({
+          authorizeUrl,
+          redirectUri,
+          state: binding.state,
+          codeChallenge: binding.codeChallenge,
+          config: discovered
+        })
+      : await (async () => {
+          options.onAuthorizeUrl?.(authorizeUrl)
+          return loopback!.waitForCallback()
+        })()
+
+    const exchanged = await exchangeMcpOAuthAuthorizationCode({
+      binding,
+      code: callback.code,
+      returnedState: callback.state,
+      tokenEndpoint: discovered.tokenEndpoint,
+      clientId: discovered.clientId,
+      clientSecret: discovered.clientSecret,
+      scopes: discovered.scopes,
+      fetchImpl: doFetch,
+      nowMs
+    })
+
+    const grant: StoredMcpOAuthGrant = {
+      serverKey,
+      resourceUrl: options.resourceUrl,
+      issuer: discovered.issuer,
+      authorizationEndpoint: discovered.authorizationEndpoint,
+      tokenEndpoint: discovered.tokenEndpoint,
+      clientId: exchanged.clientId,
+      ...(discovered.clientSecret !== undefined ? { clientSecret: discovered.clientSecret } : {}),
+      redirectUri,
+      scopes: exchanged.scopes,
+      resourceUri: discovered.resourceUri,
+      accessToken: exchanged.accessToken,
+      ...(exchanged.refreshToken !== undefined ? { refreshToken: exchanged.refreshToken } : {}),
+      tokenType: exchanged.tokenType,
+      ...(exchanged.expiresAtMs !== undefined ? { expiresAtMs: exchanged.expiresAtMs } : {}),
+      updatedAtMs: nowMs
+    }
+
+    writeStoredMcpOAuthGrant(homeDir, serverKey, grant)
+    return grant
+  } finally {
+    loopback?.close()
+  }
+}
+
+// --- Transports ---
+
 interface McpTransportConnection {
   request(method: string, params?: JsonObject, timeoutMs?: number): Promise<Schema.Json | undefined>
   notify(method: string, params?: JsonObject): Promise<void>
+  isClosed(): boolean
   close(): void
 }
 
@@ -195,6 +836,7 @@ class StdioMcpConnection implements McpTransportConnection {
   >()
   private nextId = 1
   private buffer = ""
+  private stderrTail = ""
   private closed = false
 
   constructor(
@@ -220,12 +862,32 @@ class StdioMcpConnection implements McpTransportConnection {
       this.drainBuffer()
     })
 
+    // Drain stderr into a bounded buffer so noisy MCP servers never deadlock pipes or leak to stdout.
+    this.child.stderr.setEncoding("utf8")
+    this.child.stderr.on("data", (chunk: string) => {
+      const combined = this.stderrTail + chunk
+      this.stderrTail =
+        combined.length > MAX_STDERR_CHARS
+          ? combined.slice(combined.length - MAX_STDERR_CHARS)
+          : combined
+    })
+
     this.child.on("error", (err) => {
       this.failAll(new Error(`MCP stdio spawn failed: ${err.message}`))
     })
     this.child.on("exit", (code) => {
-      this.failAll(new Error(`MCP stdio server exited (code ${code ?? "null"})`))
+      const tail = this.stderrTail.trim()
+      const suffix = tail.length > 0 ? ` — stderr: ${tail.slice(-240)}` : ""
+      this.failAll(new Error(`MCP stdio server exited (code ${code ?? "null"})${suffix}`))
     })
+  }
+
+  getStderrTail(): string {
+    return this.stderrTail
+  }
+
+  isClosed(): boolean {
+    return this.closed
   }
 
   private drainBuffer(): void {
@@ -322,29 +984,68 @@ class StdioMcpConnection implements McpTransportConnection {
   }
 }
 
-class HttpMcpConnection implements McpTransportConnection {
+export interface HttpMcpConnectionOptions {
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly getBearerToken?: (() => Promise<string | undefined>) | undefined
+  readonly onUnauthorized?: ((wwwAuthenticate: string | null) => Promise<string | undefined>) | undefined
+  readonly maxRetries?: number | undefined
+  readonly retryBaseDelayMs?: number | undefined
+}
+
+export class HttpMcpConnection implements McpTransportConnection {
   private readonly url: string
   private readonly headerPairs: ReadonlyArray<readonly [string, string]>
   private readonly fetchImpl: typeof fetch
+  private readonly getBearerToken?: (() => Promise<string | undefined>) | undefined
+  private readonly onUnauthorized?:
+    | ((wwwAuthenticate: string | null) => Promise<string | undefined>)
+    | undefined
+  private readonly maxRetries: number
+  private readonly retryBaseDelayMs: number
   private sessionId: string | undefined
   private nextId = 1
+  private closed = false
 
   constructor(
     url: string,
     headerPairs: ReadonlyArray<readonly [string, string]>,
-    fetchImpl: typeof fetch = fetch
+    fetchImplOrOptions: typeof fetch | HttpMcpConnectionOptions = fetch
   ) {
     this.url = url
     this.headerPairs = headerPairs
-    this.fetchImpl = fetchImpl
+    if (typeof fetchImplOrOptions === "function") {
+      this.fetchImpl = fetchImplOrOptions
+      this.maxRetries = DEFAULT_HTTP_MAX_RETRIES
+      this.retryBaseDelayMs = DEFAULT_RETRY_BASE_DELAY_MS
+    } else {
+      this.fetchImpl = fetchImplOrOptions.fetchImpl ?? fetch
+      this.getBearerToken = fetchImplOrOptions.getBearerToken
+      this.onUnauthorized = fetchImplOrOptions.onUnauthorized
+      this.maxRetries = Math.max(0, fetchImplOrOptions.maxRetries ?? DEFAULT_HTTP_MAX_RETRIES)
+      this.retryBaseDelayMs = Math.max(
+        0,
+        fetchImplOrOptions.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS
+      )
+    }
   }
 
-  private buildHeaders(): Headers {
+  isClosed(): boolean {
+    return this.closed
+  }
+
+  private buildHeaders(bearerToken?: string): Headers {
     const headers = new Headers()
     headers.set("content-type", "application/json")
     headers.set("accept", "application/json, text/event-stream")
+    let hasExplicitAuth = false
     for (const [k, v] of this.headerPairs) {
       headers.set(k, v)
+      if (k.toLowerCase() === "authorization") {
+        hasExplicitAuth = true
+      }
+    }
+    if (!hasExplicitAuth && bearerToken && bearerToken.trim().length > 0) {
+      headers.set("authorization", `Bearer ${bearerToken.trim()}`)
     }
     if (this.sessionId) {
       headers.set("mcp-session-id", this.sessionId)
@@ -357,63 +1058,105 @@ class HttpMcpConnection implements McpTransportConnection {
     params?: JsonObject,
     timeoutMs: number = DEFAULT_MCP_TIMEOUT_MS
   ): Promise<Schema.Json | undefined> {
+    if (this.closed) {
+      throw new Error("MCP HTTP connection is closed")
+    }
     const id = this.nextId
     this.nextId += 1
     const payload =
       params !== undefined ? { jsonrpc: "2.0", id, method, params } : { jsonrpc: "2.0", id, method }
 
-    const res = await this.fetchImpl(this.url, {
-      method: "POST",
-      headers: this.buildHeaders(),
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(timeoutMs)
-    })
+    let bearerToken = await this.getBearerToken?.()
+    let retriedAuth = false
 
-    const nextSession = res.headers.get("mcp-session-id")
-    if (nextSession) this.sessionId = nextSession
+    for (let attempt = 0; attempt <= this.maxRetries; attempt += 1) {
+      let res: Response
+      try {
+        res = await this.fetchImpl(this.url, {
+          method: "POST",
+          headers: this.buildHeaders(bearerToken),
+          body: JSON.stringify(payload),
+          signal: AbortSignal.timeout(timeoutMs)
+        })
+      } catch (err) {
+        if (attempt < this.maxRetries && !this.closed) {
+          await sleepMs(computeBackoffDelayMs(attempt, this.retryBaseDelayMs))
+          continue
+        }
+        throw err instanceof Error ? err : new Error(String(err))
+      }
 
-    if (!res.ok) {
-      throw new Error(`MCP HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`)
-    }
+      const nextSession = res.headers.get("mcp-session-id")
+      if (nextSession) this.sessionId = nextSession
 
-    const ct = res.headers.get("content-type") ?? ""
-    const rawBody = await res.text()
-    let parsed: JsonRpcResponse | undefined
+      if (res.status === 401) {
+        const wwwAuth = res.headers.get("www-authenticate")
+        const errBody = await res.text()
+        if (!retriedAuth && this.onUnauthorized) {
+          retriedAuth = true
+          const refreshed = await this.onUnauthorized(wwwAuth)
+          if (refreshed && refreshed.trim().length > 0) {
+            bearerToken = refreshed.trim()
+            attempt -= 1
+            continue
+          }
+        }
+        throw new McpHttpUnauthorizedError(wwwAuth, errBody)
+      }
 
-    if (ct.includes("text/event-stream")) {
-      for (const line of rawBody.split("\n")) {
-        const trimmed = line.trim()
-        if (!trimmed.startsWith("data:")) continue
-        const data = trimmed.slice(5).trim()
-        if (!data || data === "[DONE]") continue
-        const decoded = Schema.decodeOption(JsonRpcResponseFromString)(data)
+      if (TRANSIENT_HTTP_STATUSES.has(res.status) && attempt < this.maxRetries && !this.closed) {
+        await res.text().catch(() => "")
+        await sleepMs(computeBackoffDelayMs(attempt, this.retryBaseDelayMs))
+        continue
+      }
+
+      if (!res.ok) {
+        throw new Error(`MCP HTTP ${res.status}: ${(await res.text()).slice(0, 200)}`)
+      }
+
+      const ct = res.headers.get("content-type") ?? ""
+      const rawBody = await res.text()
+      let parsed: JsonRpcResponse | undefined
+
+      if (ct.includes("text/event-stream")) {
+        for (const line of rawBody.split("\n")) {
+          const trimmed = line.trim()
+          if (!trimmed.startsWith("data:")) continue
+          const data = trimmed.slice(5).trim()
+          if (!data || data === "[DONE]") continue
+          const decoded = Schema.decodeOption(JsonRpcResponseFromString)(data)
+          if (Option.isSome(decoded)) {
+            parsed = decoded.value
+          }
+        }
+      } else if (rawBody.trim().length > 0) {
+        const decoded = Schema.decodeOption(JsonRpcResponseFromString)(rawBody)
         if (Option.isSome(decoded)) {
           parsed = decoded.value
         }
       }
-    } else if (rawBody.trim().length > 0) {
-      const decoded = Schema.decodeOption(JsonRpcResponseFromString)(rawBody)
-      if (Option.isSome(decoded)) {
-        parsed = decoded.value
+
+      if (!parsed) {
+        throw new Error(`MCP HTTP returned empty response for '${method}'`)
       }
+      if (parsed.error) {
+        throw new Error(parsed.error.message ?? `MCP error ${parsed.error.code ?? -1}`)
+      }
+      return parsed.result
     }
 
-    if (!parsed) {
-      throw new Error(`MCP HTTP returned empty response for '${method}'`)
-    }
-    if (parsed.error) {
-      throw new Error(parsed.error.message ?? `MCP error ${parsed.error.code ?? -1}`)
-    }
-    return parsed.result
+    throw new Error(`MCP HTTP request '${method}' exhausted retries`)
   }
 
   async notify(method: string, params?: JsonObject): Promise<void> {
+    if (this.closed) return
     const payload =
       params !== undefined ? { jsonrpc: "2.0", method, params } : { jsonrpc: "2.0", method }
     try {
+      const bearerToken = await this.getBearerToken?.()
       await this.fetchImpl(this.url, {
         method: "POST",
-        headers: this.buildHeaders(),
+        headers: this.buildHeaders(bearerToken),
         body: JSON.stringify(payload),
         signal: AbortSignal.timeout(5_000)
       })
@@ -423,6 +1166,7 @@ class HttpMcpConnection implements McpTransportConnection {
   }
 
   close(): void {
+    this.closed = true
     this.sessionId = undefined
   }
 }
@@ -466,26 +1210,58 @@ function readPsionicMcpConfig(homeDir: string): ReadonlyArray<DiscoveredLocalMcp
   }
 }
 
+function isTransientTransportError(error: unknown): boolean {
+  if (error instanceof McpHttpUnauthorizedError) return false
+  const msg = error instanceof Error ? error.message.toLowerCase() : String(error).toLowerCase()
+  return (
+    msg.includes("connection is closed") ||
+    msg.includes("stdio server exited") ||
+    msg.includes("econnreset") ||
+    msg.includes("epipe") ||
+    msg.includes("fetch failed") ||
+    msg.includes("mcp http 502") ||
+    msg.includes("mcp http 503") ||
+    msg.includes("mcp http 504") ||
+    msg.includes("mcp http 429")
+  )
+}
+
+export interface McpManagerOptions {
+  readonly cwd?: string | undefined
+  readonly homeDir?: string | undefined
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined
+  readonly fetchImpl?: typeof fetch | undefined
+  readonly retryBaseDelayMs?: number | undefined
+  readonly maxReconnectAttempts?: number | undefined
+  readonly oauthAuthorize?: McpOAuthAuthorizeHandler | undefined
+  readonly onOAuthAuthorizeUrl?: ((url: string) => void) | undefined
+}
+
 export class McpManager {
   private readonly cwd: string
   private readonly homeDir: string
   private readonly env: Readonly<Record<string, string | undefined>>
   private readonly fetchImpl: typeof fetch
+  private readonly retryBaseDelayMs: number
+  private readonly maxReconnectAttempts: number
+  private readonly oauthAuthorize?: McpOAuthAuthorizeHandler | undefined
+  private readonly onOAuthAuthorizeUrl?: ((url: string) => void) | undefined
   private readonly states = new Map<string, McpServerState>()
   private readonly connections = new Map<string, McpTransportConnection>()
+  private readonly reconnectAttempts = new Map<string, number>()
 
-  constructor(
-    options: {
-      readonly cwd?: string | undefined
-      readonly homeDir?: string | undefined
-      readonly env?: Readonly<Record<string, string | undefined>> | undefined
-      readonly fetchImpl?: typeof fetch | undefined
-    } = {}
-  ) {
+  constructor(options: McpManagerOptions = {}) {
     this.cwd = options.cwd ?? process.cwd()
     this.homeDir = options.homeDir ?? os.homedir()
     this.env = options.env ?? process.env
     this.fetchImpl = options.fetchImpl ?? fetch
+    this.retryBaseDelayMs = Math.max(0, options.retryBaseDelayMs ?? DEFAULT_RETRY_BASE_DELAY_MS)
+    this.maxReconnectAttempts = Math.max(
+      0,
+      options.maxReconnectAttempts ?? DEFAULT_MAX_RECONNECT_ATTEMPTS
+    )
+    this.oauthAuthorize = options.oauthAuthorize
+    this.onOAuthAuthorizeUrl = options.onOAuthAuthorizeUrl
     this.refreshDiscovery()
   }
 
@@ -499,7 +1275,7 @@ export class McpManager {
 
     const merged = new Map<string, DiscoveredLocalMcpServer>()
     for (const s of [...psionicServers, ...discovered]) {
-      const k = s.name.toLowerCase()
+      const k = normalizeServerKey(s.name)
       if (!merged.has(k)) {
         merged.set(k, s)
       }
@@ -524,8 +1300,86 @@ export class McpManager {
     return [...this.states.values()].sort((a, b) => a.spec.name.localeCompare(b.spec.name))
   }
 
+  async authenticateServerOAuth(
+    name: string,
+    overrides: Partial<Omit<AuthenticateMcpOAuthOptions, "serverName" | "resourceUrl">> = {}
+  ): Promise<StoredMcpOAuthGrant> {
+    const key = normalizeServerKey(name)
+    const state = this.states.get(key)
+    if (!state) {
+      throw new Error(`Unknown MCP server '${name}'. Run /mcp to list discovered servers.`)
+    }
+    if (state.spec.transport !== "http" || !state.spec.url) {
+      throw new Error(`MCP server '${state.spec.name}' does not use Streamable HTTP transport.`)
+    }
+    return authenticateMcpServerOAuth({
+      serverName: state.spec.name,
+      resourceUrl: state.spec.url,
+      homeDir: overrides.homeDir ?? this.homeDir,
+      fetchImpl: overrides.fetchImpl ?? this.fetchImpl,
+      authorize: overrides.authorize ?? this.oauthAuthorize,
+      onAuthorizeUrl: overrides.onAuthorizeUrl ?? this.onOAuthAuthorizeUrl,
+      clientId: overrides.clientId,
+      scopes: overrides.scopes,
+      clientName: overrides.clientName,
+      redirectUri: overrides.redirectUri,
+      nowMs: overrides.nowMs,
+      callbackTimeoutMs: overrides.callbackTimeoutMs
+    })
+  }
+
+  private createHttpConnection(key: string, state: McpServerState, url: string): HttpMcpConnection {
+    const headerPairs = resolveEnvPairs(state.spec.headers, this.env)
+    return new HttpMcpConnection(url, headerPairs, {
+      fetchImpl: this.fetchImpl,
+      retryBaseDelayMs: this.retryBaseDelayMs,
+      getBearerToken: async () => {
+        const stored = getStoredMcpOAuthGrant(this.homeDir, key, url)
+        if (!stored) return undefined
+        if (isMcpOAuthGrantExpired(stored) && stored.refreshToken) {
+          try {
+            const refreshed = await refreshMcpOAuthGrant(stored, {
+              homeDir: this.homeDir,
+              fetchImpl: this.fetchImpl
+            })
+            return refreshed.accessToken
+          } catch {
+            return stored.accessToken
+          }
+        }
+        return stored.accessToken
+      },
+      onUnauthorized: async () => {
+        const stored = getStoredMcpOAuthGrant(this.homeDir, key, url)
+        if (stored?.refreshToken) {
+          try {
+            const refreshed = await refreshMcpOAuthGrant(stored, {
+              homeDir: this.homeDir,
+              fetchImpl: this.fetchImpl
+            })
+            return refreshed.accessToken
+          } catch {
+            // Fall through to full PKCE auth if authorize hook is available
+          }
+        }
+        if (this.oauthAuthorize) {
+          const grant = await authenticateMcpServerOAuth({
+            serverName: state.spec.name,
+            resourceUrl: url,
+            homeDir: this.homeDir,
+            fetchImpl: this.fetchImpl,
+            authorize: this.oauthAuthorize,
+            onAuthorizeUrl: this.onOAuthAuthorizeUrl
+          })
+          return grant.accessToken
+        }
+        return undefined
+      }
+    })
+  }
+
   async connectServer(name: string): Promise<McpConnectResult> {
-    const key = name.trim().toLowerCase()
+    const key = normalizeServerKey(name)
     const state = this.states.get(key)
     if (!state) {
       return {
@@ -547,8 +1401,7 @@ export class McpManager {
       const envPairs = resolveEnvPairs(state.spec.env, this.env)
       conn = new StdioMcpConnection(state.spec.command, state.spec.args ?? [], envPairs, this.cwd)
     } else if (state.spec.transport === "http" && state.spec.url) {
-      const headerPairs = resolveEnvPairs(state.spec.headers, this.env)
-      conn = new HttpMcpConnection(state.spec.url, headerPairs, this.fetchImpl)
+      conn = this.createHttpConnection(key, state, state.spec.url)
     } else {
       state.status = "error"
       state.error = "Unsupported or incomplete MCP transport configuration"
@@ -570,10 +1423,12 @@ export class McpManager {
         tools.push({
           name: item.name,
           description: typeof item.description === "string" ? item.description : undefined,
-          inputSchema: isJsonObject(item.inputSchema) ? item.inputSchema : undefined
+          inputSchema: isJsonObject(item.inputSchema) ? item.inputSchema : undefined,
+          annotations: parseMcpToolAnnotations(item.annotations)
         })
       }
       this.connections.set(key, conn)
+      this.reconnectAttempts.set(key, 0)
       state.status = "connected"
       state.tools = tools
       state.error = undefined
@@ -591,13 +1446,31 @@ export class McpManager {
     }
   }
 
+  private async tryBoundedReconnect(key: string): Promise<McpTransportConnection | undefined> {
+    const state = this.states.get(key)
+    if (!state || state.spec.disabled) return undefined
+    const prior = this.reconnectAttempts.get(key) ?? 0
+    if (prior >= this.maxReconnectAttempts) return undefined
+    const nextAttempt = prior + 1
+    this.reconnectAttempts.set(key, nextAttempt)
+    await sleepMs(computeBackoffDelayMs(prior, this.retryBaseDelayMs))
+    const reconnected = await this.connectServer(state.spec.name)
+    if (!reconnected.ok) {
+      this.reconnectAttempts.set(key, nextAttempt)
+      return undefined
+    }
+    this.reconnectAttempts.set(key, 0)
+    return this.connections.get(key)
+  }
+
   disconnectServer(name: string): boolean {
-    const key = name.trim().toLowerCase()
+    const key = normalizeServerKey(name)
     const conn = this.connections.get(key)
     if (conn) {
       conn.close()
       this.connections.delete(key)
     }
+    this.reconnectAttempts.delete(key)
     const state = this.states.get(key)
     if (state) {
       state.status = state.spec.disabled ? "disabled" : "disconnected"
@@ -612,6 +1485,7 @@ export class McpManager {
     for (const [key, conn] of this.connections) {
       conn.close()
       this.connections.delete(key)
+      this.reconnectAttempts.delete(key)
       const state = this.states.get(key)
       if (state) {
         state.status = state.spec.disabled ? "disabled" : "disconnected"
@@ -624,38 +1498,70 @@ export class McpManager {
     const out: Array<WorkspaceTool> = []
     for (const [key, state] of this.states) {
       if (state.status !== "connected") continue
-      const conn = this.connections.get(key)
-      if (!conn) continue
+      if (!this.connections.has(key)) continue
       const safeServer = sanitizeToolIdentifier(state.spec.name)
 
       for (const toolSchema of state.tools) {
         const safeTool = sanitizeToolIdentifier(toolSchema.name)
         const wireName = `mcp__${safeServer}__${safeTool}`
         const parameters = convertMcpInputSchema(toolSchema.inputSchema)
+        // Fail-closed defaults when annotations are absent: readOnly=false, concurrencySafe=false
+        const isReadOnly = toolSchema.annotations?.readOnlyHint === true
+        const isConcurrencySafe = isReadOnly
+        const isDestructive = !isReadOnly && toolSchema.annotations?.destructiveHint === true
+
         const mcpTool: WorkspaceTool = {
           name: wireName,
           description:
             toolSchema.description ??
             `MCP tool '${toolSchema.name}' on server '${state.spec.name}'.`,
-          origin: "builtin",
+          origin: "mcp",
           parameters,
-          readOnly: false,
-          concurrencySafe: false,
-          destructive: false,
+          readOnly: isReadOnly,
+          concurrencySafe: isConcurrencySafe,
+          destructive: isDestructive,
           isEnabled: () => this.connections.has(key),
-          isConcurrencySafe: () => false,
-          isReadOnly: () => false,
-          isDestructive: () => false,
+          isConcurrencySafe: () => isConcurrencySafe,
+          isReadOnly: () => isReadOnly,
+          isDestructive: () => isDestructive,
           summarizeArgs: (raw) => raw.trim().slice(0, 60),
           executeRaw: (rawArgs) =>
             Effect.tryPromise({
               try: async () => {
                 const decoded = Schema.decodeOption(JsonObjectFromString)(rawArgs.trim() || "{}")
                 const args: JsonObject = Option.isSome(decoded) ? decoded.value : {}
-                const result = await conn.request("tools/call", {
-                  name: toolSchema.name,
-                  arguments: args
-                })
+                const invokeOn = async (
+                  activeConn: McpTransportConnection
+                ): Promise<Schema.Json | undefined> =>
+                  activeConn.request("tools/call", {
+                    name: toolSchema.name,
+                    arguments: args
+                  })
+
+                let activeConn = this.connections.get(key)
+                if (!activeConn || activeConn.isClosed()) {
+                  activeConn = await this.tryBoundedReconnect(key)
+                }
+                if (!activeConn) {
+                  throw new Error(`MCP server '${state.spec.name}' is not connected`)
+                }
+
+                let result: Schema.Json | undefined
+                try {
+                  result = await invokeOn(activeConn)
+                } catch (err) {
+                  if (isTransientTransportError(err)) {
+                    const reconnected = await this.tryBoundedReconnect(key)
+                    if (reconnected) {
+                      result = await invokeOn(reconnected)
+                    } else {
+                      throw err
+                    }
+                  } else {
+                    throw err
+                  }
+                }
+
                 const extracted = extractMcpToolCallText(result)
                 const clipped =
                   extracted.text.length > MAX_MCP_OUTPUT_CHARS
