@@ -4,6 +4,7 @@ import { Schema } from "effect"
 export const AppRoute = Route.union({
   Home: Route.make("/"),
   Lander: Route.make("/lander"),
+  PsionicCode: Route.make("/psionic-code"),
   Dashboard: Route.make("/dashboard"),
   Console: Route.make("/console"),
   Models: Route.make("/models"),

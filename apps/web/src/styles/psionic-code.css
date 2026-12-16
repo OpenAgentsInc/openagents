@@ -1,0 +1,245 @@
+@layer oa.overrides {
+/* ============================================================================
+ * Psionic Code landing page (`/psionic-code`).
+ * Single viewport above the fold on `#000000` Darklit ground with live Matrix
+ * ASCII code field and Psionic Code electric blue accents.
+ * ========================================================================== */
+
+.oa-psi-page {
+  position: fixed;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100dvh;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--oa-void);
+  color: var(--oa-ink-primary);
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.oa-psi-matrix-host {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.oa-psi-matrix-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.oa-psi-topbar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  padding: 24px 32px 0;
+}
+
+.oa-psi-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--oa-ink-body);
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
+  font-weight: 450;
+  letter-spacing: -0.004em;
+  text-decoration: none;
+  transition: color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.oa-psi-brand:hover,
+.oa-psi-brand:focus-visible {
+  color: var(--oa-ink-primary);
+  outline: none;
+}
+
+.oa-psi-stage {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  padding: 0 24px 40px;
+}
+
+.oa-psi-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  max-width: 560px;
+  gap: 18px;
+  padding: 36px 44px;
+  border-radius: var(--oa-radius-card, 12px);
+  background: color-mix(in oklab, var(--oa-void) 92%, transparent);
+  border: 1px solid color-mix(in oklab, var(--oa-psionic-electric) 38%, var(--oa-hairline));
+}
+
+.oa-psi-emblem {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--oa-radius-full, 9999px);
+  border: 1px solid color-mix(in oklab, var(--oa-psionic-electric) 55%, transparent);
+  background: var(--oa-void);
+}
+
+.oa-psi-emblem-svg {
+  display: block;
+  width: 24px;
+  height: 24px;
+}
+
+.oa-psi-emblem-outer {
+  stroke: var(--oa-psionic-electric);
+}
+
+.oa-psi-emblem-inner {
+  stroke: var(--oa-psionic-core);
+}
+
+.oa-psi-title {
+  margin: 0;
+  color: var(--oa-ink-primary);
+  font-size: 40px;
+  line-height: 44px;
+  font-weight: 500;
+  letter-spacing: -0.03em;
+}
+
+.oa-psi-teaser {
+  margin: 0;
+  max-width: 480px;
+  color: var(--oa-ink-body);
+  font-size: 15px;
+  line-height: 23px;
+  font-weight: 400;
+  letter-spacing: -0.008em;
+}
+
+.oa-psi-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 6px;
+}
+
+.oa-psi-btn-primary,
+.oa-psi-btn-secondary {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 38px;
+  padding: 0 20px;
+  border-radius: var(--oa-radius-control, 8px);
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
+  font-weight: 500;
+  letter-spacing: -0.006em;
+  text-decoration: none;
+  transition:
+    background-color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    border-color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1)),
+    color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.oa-psi-btn-primary {
+  background: var(--oa-ink-primary);
+  color: var(--oa-ink-inverse);
+  border: 1px solid var(--oa-ink-primary);
+}
+
+.oa-psi-btn-primary:hover,
+.oa-psi-btn-primary:focus-visible {
+  background: var(--oa-psionic-core);
+  border-color: var(--oa-psionic-core);
+  outline: none;
+}
+
+.oa-psi-btn-secondary {
+  background: var(--oa-void);
+  color: var(--oa-ink-primary);
+  border: 1px solid color-mix(in oklab, var(--oa-psionic-electric) 62%, var(--oa-hairline-strong));
+}
+
+.oa-psi-btn-secondary:hover,
+.oa-psi-btn-secondary:focus-visible {
+  background: var(--oa-surface-1);
+  border-color: var(--oa-psionic-cyan);
+  color: var(--oa-psionic-core);
+  outline: none;
+}
+
+.oa-psi-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 20px;
+  margin-top: 2px;
+}
+
+.oa-psi-info-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  color: var(--oa-ink-muted);
+  font-size: var(--text-ui, 13px);
+  line-height: 18px;
+  font-weight: 400;
+  text-decoration: none;
+  transition: color var(--oa-dur-fast, 140ms) var(--oa-ease, cubic-bezier(0.22, 1, 0.36, 1));
+}
+
+.oa-psi-info-link:hover,
+.oa-psi-info-link:focus-visible {
+  color: var(--oa-psionic-accent);
+  outline: none;
+}
+
+@media (max-width: 640px) {
+  .oa-psi-topbar {
+    padding: 20px 24px 0;
+  }
+
+  .oa-psi-hero {
+    padding: 24px 20px;
+    gap: 14px;
+  }
+
+  .oa-psi-title {
+    font-size: 32px;
+    line-height: 38px;
+  }
+
+  .oa-psi-teaser {
+    font-size: 14px;
+    line-height: 22px;
+  }
+
+  .oa-psi-btn-primary,
+  .oa-psi-btn-secondary,
+  .oa-psi-info-link,
+  .oa-psi-brand {
+    min-height: 44px;
+  }
+}
+}

@@ -12,6 +12,7 @@
 @import "./styles/qwen4-viz.css";
 @import "./styles/surgery-studio.css";
 @import "./styles/swarm-client.css";
+@import "./styles/psionic-code.css";
 
 /* Latin Inter comes from one fixed address, the same file index.html
    preloads, so text draws in Inter on the first paint. This rule follows the

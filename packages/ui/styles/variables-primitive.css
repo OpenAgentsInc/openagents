@@ -203,6 +203,18 @@
     --blue-a300: color-mix(in oklab, var(--blue-400) 80%, transparent);
 
     /* =============================================
+      Psionic Code Electric Blue Spectrum
+    ============================================= */
+    --oa-psionic-void: #1d4ed8;
+    --oa-psionic-sapphire: #2563eb;
+    --oa-psionic-electric: #3b82f6;
+    --oa-psionic-accent: #60a5fa;
+    --oa-psionic-shimmer: #93c5fd;
+    --oa-psionic-cyan: #38bdf8;
+    --oa-psionic-plasma: #7dd3fc;
+    --oa-psionic-core: #e0f2fe;
+
+    /* =============================================
       Sizes
     ============================================= */
     --hairline: 1px;
