@@ -4,6 +4,15 @@ import path from "node:path"
 import * as Effect from "effect/Effect"
 import * as Stream from "effect/Stream"
 import { describe, expect, it } from "vitest"
+import {
+  MID_TURN_COMPACT_COOLDOWN_ROUNDS,
+  MID_TURN_COMPACT_HIGH_WATER_RATIO,
+  MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
+  compactMidTurnMessages,
+  estimateTurnPromptTokensConservative,
+  formatMidTurnCompactionNoticeSummary,
+  resolveMidTurnContextBudgetTokens
+} from "../src/chat/compaction.ts"
 import { probePsionicServerProps } from "../src/chat/localPsionic.ts"
 import { readStoredPreferences, saveStoredPreferences } from "../src/chat/preferences.ts"
 import {
@@ -1270,5 +1279,496 @@ describe("Phase 3 — PQ4A In-Decoder Harness Contract", () => {
     )
     expect(aborted._tag).toBe("Failure")
     expect(Date.now() - started).toBeLessThan(1500)
+  })
+})
+
+describe("Issue #14739 — Episodic Mid-Turn Auto-Compaction & Context Budget Tracking", () => {
+  it("resolves local /props context windows and cloud soft budgets cleanly", async () => {
+    const withCtx: typeof fetch = async () =>
+      new Response(
+        JSON.stringify({
+          ok: true,
+          model_id: "qwen4-35b-a3b",
+          active_lora_id: "pq4a-v24",
+          n_ctx: 98_304
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    const props = await probePsionicServerProps(8093, withCtx)
+    expect(props?.contextWindowTokens).toBe(98_304)
+
+    expect(
+      resolveMidTurnContextBudgetTokens({
+        provider: "psionic-pq4a",
+        model: "local/pq4a",
+        contextLimit: props?.contextWindowTokens
+      })
+    ).toBe(98_304)
+    expect(
+      resolveMidTurnContextBudgetTokens({
+        provider: "psionic-pq4a",
+        model: "local/pq4a"
+      })
+    ).toBe(65_536)
+    expect(
+      resolveMidTurnContextBudgetTokens({
+        provider: "openagents",
+        model: "google/gemini-4-neon"
+      })
+    ).toBe(128_000)
+    expect(
+      resolveMidTurnContextBudgetTokens(
+        {
+          provider: "openagents",
+          model: "google/gemini-4-neon"
+        },
+        { contextWindowOverride: 16_000 }
+      )
+    ).toBe(16_000)
+  })
+
+  it("compactMidTurnMessages pins system + Turn-1 + last 6 rounds verbatim, preserves edited-file & spill-log ledgers, and cuts tokens >= 50%", () => {
+    const systemMsg = {
+      role: "system" as const,
+      content: "STATIC_KV_SYSTEM_PREFIX: You are Psionic Code solving a large-repo task."
+    }
+    const turnOneUser = {
+      role: "user" as const,
+      content: "TURN_ONE_TASK_INSTRUCTION: Optimize /app/src/vf2.rs and fix all DiGraph tests."
+    }
+
+    const turnMessages: Array<import("../src/chat/provider.ts").ChatMessage> = [
+      systemMsg,
+      turnOneUser
+    ]
+
+    // Add 14 earlier rounds (rounds 1..14) with bulky read/bash outputs + real edits + spill log ref
+    for (let r = 1; r <= 14; r += 1) {
+      if (r === 3 || r === 6) {
+        turnMessages.push(
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: `call_edit_${r}`,
+                name: "edit",
+                arguments: JSON.stringify({
+                  path: "/app/src/vf2.rs",
+                  oldString: `old_${r}`,
+                  newString: `new_${r}`
+                })
+              }
+            ]
+          },
+          {
+            role: "tool",
+            toolCallId: `call_edit_${r}`,
+            toolName: "edit",
+            content: `Updated /app/src/vf2.rs in container (1 replacement). ${"diff_context ".repeat(140)}`
+          }
+        )
+      } else if (r === 5) {
+        turnMessages.push(
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: "call_bash_5",
+                name: "bash",
+                arguments: JSON.stringify({ command: "pytest tests/test_vf2.py -q" })
+              }
+            ]
+          },
+          {
+            role: "tool",
+            toolCallId: "call_bash_5",
+            toolName: "bash",
+            content: [
+              "[container oa-tbench @ /app] exit 1",
+              "FAILED tests/test_vf2.py::test_digraph_iso",
+              "verbose trace ".repeat(220),
+              "[output truncated: 94.2 KB / 1,840 lines saved to /tmp/oa-out-3.log — inspect with read or grep]"
+            ].join("\n")
+          }
+        )
+      } else {
+        turnMessages.push(
+          {
+            role: "assistant",
+            content: "",
+            toolCalls: [
+              {
+                id: `call_read_${r}`,
+                name: "read",
+                arguments: JSON.stringify({
+                  path: `/app/src/mod_${r}.py`,
+                  offset: 1,
+                  limit: 250
+                })
+              }
+            ]
+          },
+          {
+            role: "tool",
+            toolCallId: `call_read_${r}`,
+            toolName: "read",
+            content: `/app/src/mod_${r}.py (lines 1-250 of 1420)\n${`    def step_${r}_body(): return ${r}\n`.repeat(90)}`
+          }
+        )
+      }
+    }
+
+    // Add last 6 recent rounds (rounds 15..20) that MUST stay 100% verbatim
+    const expectedRecentToolIds: Array<string> = []
+    for (let r = 15; r <= 20; r += 1) {
+      const id = `call_recent_${r}`
+      expectedRecentToolIds.push(id)
+      turnMessages.push(
+        {
+          role: "assistant",
+          content: `Recent reasoning round ${r}`,
+          toolCalls: [
+            {
+              id,
+              name: "bash",
+              arguments: JSON.stringify({ command: `pytest -k test_case_${r}` })
+            }
+          ]
+        },
+        {
+          role: "tool",
+          toolCallId: id,
+          toolName: "bash",
+          content: `[container oa-tbench @ /app] exit 0\nRECENT_VERBATIM_ROUND_${r}_PASS`
+        }
+      )
+    }
+
+    // Compaction with <= 6 rounds is a clean no-op
+    const shortTurn = [systemMsg, turnOneUser, ...turnMessages.slice(-12)]
+    const shortRes = compactMidTurnMessages(shortTurn)
+    expect(shortRes.compacted).toBe(false)
+    expect(shortRes.reason).toBe("insufficient_rounds")
+
+    // Full 20-round turn compacts cleanly
+    const res = compactMidTurnMessages(turnMessages, {
+      keepRecentRounds: MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
+      editCountsByFile: { "/app/src/vf2.rs": 2 }
+    })
+    expect(res.compacted).toBe(true)
+    expect(res.archivedRounds).toBe(14)
+    expect(res.archivedToolOutputs).toBe(14)
+    expect(res.keptRecentRounds).toBe(6)
+    expect(res.afterTokens).toBeLessThanOrEqual(Math.floor(res.beforeTokens * 0.5))
+
+    // Turn-1 prompt pinned verbatim at index 0 of compactedMessages
+    expect(res.compactedMessages[0]).toEqual(turnOneUser)
+
+    // Compact ledger preserves edited-file counts (without double-counting), read files, commands, and /tmp/oa-out-3.log
+    expect(res.ledger).toContain("<mid_turn_compacted_ledger>")
+    expect(res.ledger).toContain("/app/src/vf2.rs (2 edits)")
+    expect(res.ledger).toContain("/app/src/mod_1.py (lines 1-250/1420)")
+    expect(res.ledger).toContain("pytest tests/test_vf2.py -q")
+    expect(res.ledger).toContain("exit 1")
+    expect(res.ledger).toContain("/tmp/oa-out-3.log")
+
+    // Last 6 rounds preserved 100% verbatim in order
+    const retainedToolMsgs = res.compactedMessages.filter((m) => m.role === "tool")
+    expect(retainedToolMsgs.map((m) => m.toolCallId)).toEqual(expectedRecentToolIds)
+    for (let r = 15; r <= 20; r += 1) {
+      expect(
+        retainedToolMsgs.some((m) => m.content.includes(`RECENT_VERBATIM_ROUND_${r}_PASS`))
+      ).toBe(true)
+    }
+
+    // Notice formatting matches exact spec format
+    expect(
+      formatMidTurnCompactionNoticeSummary({
+        beforeTokens: 54_200,
+        afterTokens: 18_600,
+        archivedToolOutputs: 14
+      })
+    ).toBe("Compacted mid-turn context: 54.2K → 18.6K tok (14 stale tool outputs archived)")
+
+    // Subsequent compaction carries forward prior edited-file ledger & /tmp/oa-out-3.log refs
+    const secondTurnMsgs: Array<import("../src/chat/provider.ts").ChatMessage> = [
+      systemMsg,
+      ...res.compactedMessages
+    ]
+    for (let r = 21; r <= 24; r += 1) {
+      secondTurnMsgs.push(
+        {
+          role: "assistant",
+          content: "",
+          toolCalls: [{ id: `call_more_${r}`, name: "read", arguments: `{"path":"/app/more_${r}.py"}` }]
+        },
+        {
+          role: "tool",
+          toolCallId: `call_more_${r}`,
+          toolName: "read",
+          content: `/app/more_${r}.py (lines 1-250 of 500)\n${"more_payload_line\n".repeat(120)}`
+        }
+      )
+    }
+    const res2 = compactMidTurnMessages(secondTurnMsgs)
+    expect(res2.compacted).toBe(true)
+    expect(res2.ledger).toContain("/app/src/vf2.rs (2 edits)")
+    expect(res2.ledger).toContain("/tmp/oa-out-3.log")
+  })
+
+  it("triggers mid-turn auto-compaction in ChatSession at >= 65% budget, preserves prefix + Turn-1 + last 6 rounds, cuts tokens >= 50%, and enforces 6-round cooldown", async () => {
+    const endpoint: ChatEndpoint = {
+      provider: "psionic-pq4a",
+      protocol: "openai",
+      baseUrl: "http://127.0.0.1:8093/v1",
+      model: "local/pq4a"
+    }
+
+    const fakeReadTool = {
+      name: "read",
+      description: "Read file",
+      origin: "builtin" as const,
+      parameters: {
+        type: "object" as const,
+        properties: { path: { type: "string" as const, description: "path" } },
+        required: ["path"]
+      },
+      readOnly: true,
+      concurrencySafe: true,
+      destructive: false,
+      isEnabled: () => true,
+      isReadOnly: () => true,
+      isConcurrencySafe: () => true,
+      isDestructive: () => false,
+      summarizeArgs: (raw: string) => raw.slice(0, 48),
+      executeRaw: (raw: string) => {
+        const parsed = JSON.parse(raw) as { path: string }
+        const isRecent = parsed.path.includes("recent_")
+        return Effect.succeed({
+          ok: true,
+          preview: "250 lines",
+          content: isRecent
+            ? `${parsed.path} (lines 1-5 of 5)\nRECENT_PAYLOAD_${parsed.path}`
+            : `${parsed.path} (lines 1-250 of 1420)\n${`payload_for_${parsed.path}_`.repeat(160)}`
+        })
+      }
+    }
+
+    const fakeEditTool = {
+      name: "edit",
+      description: "Edit file",
+      origin: "builtin" as const,
+      parameters: {
+        type: "object" as const,
+        properties: {
+          path: { type: "string" as const, description: "path" },
+          oldString: { type: "string" as const, description: "old" },
+          newString: { type: "string" as const, description: "new" }
+        },
+        required: ["path", "oldString", "newString"]
+      },
+      readOnly: false,
+      concurrencySafe: false,
+      destructive: false,
+      isEnabled: () => true,
+      isReadOnly: () => false,
+      isConcurrencySafe: () => false,
+      isDestructive: () => false,
+      summarizeArgs: (raw: string) => {
+        const parsed = JSON.parse(raw) as { path?: string }
+        return parsed.path ?? raw.slice(0, 48)
+      },
+      executeRaw: (raw: string) => {
+        const parsed = JSON.parse(raw) as { path: string }
+        return Effect.succeed({
+          ok: true,
+          mutated: true,
+          preview: "replaced 1",
+          content: `Updated ${parsed.path} (1 replacement). Saved full log to /tmp/oa-out-1.log`
+        })
+      }
+    }
+
+    const STATIC_SYSTEM = "IMMUTABLE_SYSTEM_PREFIX_LAW_TB_002"
+    const TURN_ONE_PROMPT = "TURN_1_SOLVE_LARGE_REPO_TASK"
+    const CONTEXT_BUDGET = 12_000
+    const HIGH_WATER_TOKENS = Math.floor(CONTEXT_BUDGET * MID_TURN_COMPACT_HIGH_WATER_RATIO)
+
+    const session = new ChatSession(
+      endpoint,
+      STATIC_SYSTEM,
+      [],
+      "local",
+      undefined,
+      [fakeReadTool, fakeEditTool],
+      "/tmp",
+      undefined,
+      {
+        enableSubagents: false,
+        enableMemory: false,
+        contextWindowTokens: CONTEXT_BUDGET,
+        decisionSettings: { enabled: false },
+        speculativeCompaction: { enabled: false },
+        midTurnCompaction: {
+          enabled: true,
+          highWaterRatio: MID_TURN_COMPACT_HIGH_WATER_RATIO,
+          keepRecentRounds: MID_TURN_COMPACT_KEEP_RECENT_ROUNDS,
+          cooldownRounds: MID_TURN_COMPACT_COOLDOWN_ROUNDS
+        }
+      }
+    )
+
+    interface CapturedReq {
+      readonly reqNum: number
+      readonly messages: ReadonlyArray<{
+        readonly role: string
+        readonly content?: string | null
+        readonly tool_call_id?: string
+      }>
+      readonly approxTokens: number
+    }
+    const captured: Array<CapturedReq> = []
+    let step = 0
+    // Plan:
+    // Steps 1..9: 1 edit (/app/target.py) + 8 bulky reads -> crosses 65% budget by round 10!
+    // Steps 10..15: 6 light recent reads (recent_1..recent_6) -> during cooldown after 1st compaction!
+    //   Simulate server reporting prompt_tokens >= 65% on steps 11..16 to verify cooldown strictly blocks
+    //   re-compaction until round (firstCompactRound + 6)!
+    // Steps 16..18: bulky reads after cooldown expires -> triggers 2nd compaction cleanly!
+    const totalToolSteps = 18
+
+    const events = Array.from(
+      await Effect.runPromise(
+        Stream.runCollect(
+          session.streamTurn(TURN_ONE_PROMPT, {
+            fetchImpl: async (_input, init) => {
+              const body = JSON.parse(String(init?.body ?? "{}")) as {
+                readonly messages: ReadonlyArray<{
+                  readonly role: string
+                  readonly content?: string | null
+                  readonly tool_call_id?: string
+                }>
+              }
+              const reqNum = captured.length + 1
+              const approxTokens = estimateTurnPromptTokensConservative(
+                body.messages.map((m) => ({
+                  role: m.role as "system" | "user" | "assistant" | "tool",
+                  content: typeof m.content === "string" ? m.content : ""
+                }))
+              )
+              captured.push({ reqNum, messages: body.messages, approxTokens })
+
+              // LAW-TB-002 invariant: messages[0] MUST remain byte-identical on every single round
+              expect(body.messages[0]?.role).toBe("system")
+              expect(body.messages[0]?.content).toBe(STATIC_SYSTEM)
+              // Turn-1 prompt MUST remain pinned verbatim at messages[1]
+              expect(body.messages[1]?.role).toBe("user")
+              expect(body.messages[1]?.content).toBe(TURN_ONE_PROMPT)
+
+              if (step < totalToolSteps) {
+                step += 1
+                const call =
+                  step === 2
+                    ? {
+                        id: `call_s_${step}`,
+                        name: "edit",
+                        arguments: JSON.stringify({
+                          path: "/app/target.py",
+                          oldString: "a",
+                          newString: "b"
+                        })
+                      }
+                    : {
+                        id: `call_s_${step}`,
+                        name: "read",
+                        arguments: JSON.stringify({
+                          path:
+                            step >= 5 && step <= 10
+                              ? `/app/recent_${step}.py`
+                              : `/app/bulky_${step}.py`
+                        })
+                      }
+                // After the first compaction, explicitly report prompt_tokens above 65% to prove
+                // the 6-round cooldown blocks premature re-compaction even when usage is high.
+                const reportedPromptTokens = step >= 11 ? HIGH_WATER_TOKENS + 400 : undefined
+                const sseLines = [
+                  `data: ${JSON.stringify({
+                    choices: [
+                      {
+                        delta: {
+                          tool_calls: [
+                            {
+                              index: 0,
+                              id: call.id,
+                              type: "function",
+                              function: { name: call.name, arguments: call.arguments }
+                            }
+                          ]
+                        }
+                      }
+                    ]
+                  })}`,
+                  `data: ${JSON.stringify({
+                    choices: [{ delta: {}, finish_reason: "tool_calls" }],
+                    ...(reportedPromptTokens !== undefined
+                      ? { usage: { prompt_tokens: reportedPromptTokens, completion_tokens: 40 } }
+                      : {})
+                  })}`,
+                  "data: [DONE]"
+                ]
+                return createMockSseResponse(sseLines)
+              }
+
+              return createMockSseResponse([
+                `data: ${JSON.stringify({
+                  choices: [{ delta: { content: "All 18 rounds completed cleanly." }, finish_reason: "stop" }]
+                })}`,
+                "data: [DONE]"
+              ])
+            }
+          })
+        )
+      )
+    )
+
+    const midTurnNotices = events.filter(
+      (e): e is Extract<ChatTurnEvent, { readonly _tag: "SystemOneNotice" }> =>
+        e._tag === "SystemOneNotice" && e.component === "mid_turn_compact"
+    )
+    expect(midTurnNotices.length).toBeGreaterThanOrEqual(2)
+    expect(midTurnNotices[0]!.summary).toMatch(/^Compacted mid-turn context: .+ → .+ tok \(\d+ stale tool outputs? archived\)$/)
+
+    // Find the exact request indices where compaction happened (message count drops sharply)
+    const compactReqNums: Array<number> = []
+    for (let i = 1; i < captured.length; i += 1) {
+      if (captured[i]!.messages.length < captured[i - 1]!.messages.length) {
+        compactReqNums.push(captured[i]!.reqNum)
+        // Token reduction >= 50% on first compaction
+        if (compactReqNums.length === 1) {
+          expect(captured[i]!.approxTokens).toBeLessThanOrEqual(
+            Math.floor(captured[i - 1]!.approxTokens * 0.5)
+          )
+          // Verify ledger carries edited file & spill log ref, AND last 6 tool rounds are kept verbatim
+          const ledgerMsg = captured[i]!.messages[2]
+          expect(ledgerMsg?.role).toBe("assistant")
+          expect(ledgerMsg?.content).toContain("<mid_turn_compacted_ledger>")
+          expect(ledgerMsg?.content).toContain("/app/target.py (1 edit)")
+          expect(ledgerMsg?.content).toContain("/tmp/oa-out-1.log")
+          const toolMsgsAfter = captured[i]!.messages.filter((m) => m.role === "tool")
+          expect(toolMsgsAfter).toHaveLength(6)
+        }
+      }
+    }
+
+    // Cooldown invariant: at least 6 rounds elapsed between compaction #1 and compaction #2!
+    expect(compactReqNums.length).toBeGreaterThanOrEqual(2)
+    expect(compactReqNums[1]! - compactReqNums[0]!).toBeGreaterThanOrEqual(
+      MID_TURN_COMPACT_COOLDOWN_ROUNDS
+    )
+
+    const done = events.find((e) => e._tag === "Done")
+    expect(done?._tag === "Done" && done.text).toBe("All 18 rounds completed cleanly.")
   })
 })

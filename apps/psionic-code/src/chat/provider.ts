@@ -769,6 +769,9 @@ export async function discoverAvailableModelsDetailed(
             protocol: "openai",
             baseUrl: probe.baseUrl,
             status: "live",
+            ...(props?.contextWindowTokens !== undefined
+              ? { contextLimit: props.contextWindowTokens }
+              : {}),
             aliases: ["pq4a-local", "local/psionic-pq4a", "local/psionic-qwen4-abliterated", "pq4a"]
           })
           continue
@@ -784,6 +787,9 @@ export async function discoverAvailableModelsDetailed(
           protocol: "openai",
           baseUrl: probe.baseUrl,
           status: "live",
+          ...(props?.contextWindowTokens !== undefined
+            ? { contextLimit: props.contextWindowTokens }
+            : {}),
           aliases: mergedAliases.length > 0 ? mergedAliases : undefined
         })
       }

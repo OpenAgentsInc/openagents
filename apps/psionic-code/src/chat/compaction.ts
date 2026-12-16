@@ -225,9 +225,11 @@ export const AUTO_COMPACT_THRESHOLD_RATIO = 0.85
 export const AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES = 3
 export const AUTO_COMPACT_RAPID_REFILL_LIMIT = 3
 
-export function resolveModelContextWindowTokens(
-  endpoint: Pick<ChatEndpoint, "model" | "provider" | "contextLimit">
-): number {
+export function resolveModelContextWindowTokens(endpoint: {
+  readonly model: string
+  readonly provider: string
+  readonly contextLimit?: number | undefined
+}): number {
   if (
     endpoint.contextLimit !== undefined &&
     Number.isFinite(endpoint.contextLimit) &&
@@ -831,4 +833,637 @@ export function compactConversationWithDecision(
       receipt
     }
   })
+}
+
+export const MID_TURN_COMPACT_HIGH_WATER_RATIO = 0.65
+export const MID_TURN_COMPACT_KEEP_RECENT_ROUNDS = 6
+export const MID_TURN_COMPACT_COOLDOWN_ROUNDS = 6
+export const DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS = 128_000
+export const CONSERVATIVE_CHARS_PER_TOKEN = 3.5
+const MID_TURN_LEDGER_MAX_CHARS = 4_500
+const MID_TURN_LEDGER_OPEN_TAG = "<mid_turn_compacted_ledger>"
+const MID_TURN_LEDGER_CLOSE_TAG = "</mid_turn_compacted_ledger>"
+
+export interface MidTurnCompactionOptions {
+  readonly enabled?: boolean | undefined
+  readonly highWaterRatio?: number | undefined
+  readonly keepRecentRounds?: number | undefined
+  readonly cooldownRounds?: number | undefined
+  readonly softBudgetTokens?: number | undefined
+}
+
+export interface MidTurnCompactionResult {
+  readonly compacted: boolean
+  readonly reason?: "insufficient_rounds" | "no_reduction" | "missing_system" | undefined
+  readonly compactedMessages: ReadonlyArray<ChatMessage>
+  readonly ledger: string
+  readonly beforeMessages: number
+  readonly afterMessages: number
+  readonly beforeTokens: number
+  readonly afterTokens: number
+  readonly archivedRounds: number
+  readonly archivedToolOutputs: number
+  readonly keptRecentRounds: number
+  readonly filesRead: ReadonlyArray<string>
+  readonly filesEdited: ReadonlyArray<string>
+  readonly spillLogRefs: ReadonlyArray<string>
+}
+
+export function estimateMessageChars(message: ChatMessage): number {
+  let chars = message.content.length + 16
+  if (message.reasoningContent) {
+    chars += message.reasoningContent.length
+  }
+  if (message.toolCalls) {
+    for (const call of message.toolCalls) {
+      chars += call.name.length + call.arguments.length + 24
+    }
+  }
+  return chars
+}
+
+export function estimateHistoryChars(messages: ReadonlyArray<ChatMessage>): number {
+  let total = 0
+  for (const msg of messages) {
+    total += estimateMessageChars(msg)
+  }
+  return total
+}
+
+export function estimateConservativeTokensFromChars(chars: number): number {
+  if (chars <= 0) return 0
+  return Math.ceil(chars / CONSERVATIVE_CHARS_PER_TOKEN)
+}
+
+/**
+ * Conservative `chars / 3.5` prompt token estimator used whenever a provider omits
+ * `usage.prompt_tokens` or to project token growth after appending tool outputs.
+ */
+export function estimateTurnPromptTokensConservative(
+  messages: ReadonlyArray<ChatMessage>
+): number {
+  if (messages.length === 0) return 0
+  return Math.max(4, estimateConservativeTokensFromChars(estimateHistoryChars(messages)))
+}
+
+export function resolveMidTurnContextBudgetTokens(
+  endpoint: {
+    readonly model: string
+    readonly provider: string
+    readonly contextLimit?: number | undefined
+  },
+  options: {
+    readonly contextWindowOverride?: number | undefined
+    readonly learnedContextWindow?: number | undefined
+    readonly softBudgetOverride?: number | undefined
+  } = {}
+): number {
+  const baseWindow =
+    options.contextWindowOverride !== undefined &&
+    Number.isFinite(options.contextWindowOverride) &&
+    options.contextWindowOverride >= 400
+      ? Math.floor(options.contextWindowOverride)
+      : resolveModelContextWindowTokens(endpoint)
+
+  const learnedCapped =
+    options.learnedContextWindow !== undefined &&
+    Number.isFinite(options.learnedContextWindow) &&
+    options.learnedContextWindow >= 400
+      ? Math.min(baseWindow, Math.floor(options.learnedContextWindow))
+      : baseWindow
+
+  if (
+    options.softBudgetOverride !== undefined &&
+    Number.isFinite(options.softBudgetOverride) &&
+    options.softBudgetOverride >= 400
+  ) {
+    return Math.min(learnedCapped, Math.floor(options.softBudgetOverride))
+  }
+
+  if (options.contextWindowOverride !== undefined) {
+    return learnedCapped
+  }
+
+  const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
+  const isLocal =
+    low.includes("pq4a") ||
+    low.includes("psionic-pq4a") ||
+    low.includes("psionic-qwen") ||
+    low.includes("psionic-inkling") ||
+    endpoint.provider === "local"
+  if (!isLocal && learnedCapped > DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS) {
+    return DEFAULT_CLOUD_MID_TURN_SOFT_BUDGET_TOKENS
+  }
+
+  return learnedCapped
+}
+
+function formatCompactTokenCount(tokens: number): string {
+  if (tokens >= 1_000) {
+    return `${(tokens / 1_000).toFixed(1)}K`
+  }
+  return `${tokens}`
+}
+
+export function formatMidTurnCompactionNoticeSummary(input: {
+  readonly beforeTokens: number
+  readonly afterTokens: number
+  readonly archivedToolOutputs: number
+}): string {
+  const count = input.archivedToolOutputs
+  return `Compacted mid-turn context: ${formatCompactTokenCount(input.beforeTokens)} → ${formatCompactTokenCount(input.afterTokens)} tok (${count} stale tool output${count === 1 ? "" : "s"} archived)`
+}
+
+function safeParseJsonObject(raw: string): Record<string, unknown> {
+  try {
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    // Ignore malformed tool JSON when summarizing
+  }
+  return {}
+}
+
+function pickStringArg(rec: Record<string, unknown>, ...keys: ReadonlyArray<string>): string {
+  for (const key of keys) {
+    const val = rec[key]
+    if (typeof val === "string" && val.trim().length > 0) return val.trim()
+  }
+  return ""
+}
+
+function pickNumberArg(rec: Record<string, unknown>, key: string): number | undefined {
+  const val = rec[key]
+  return typeof val === "number" && Number.isFinite(val) ? Math.floor(val) : undefined
+}
+
+function extractSpillLogReferences(text: string): ReadonlyArray<string> {
+  const found = new Set<string>()
+  const containerMatches = text.match(/\/tmp\/oa-out-\d+\.log/g)
+  if (containerMatches) {
+    for (const m of containerMatches) found.add(m)
+  }
+  const persistedRe = /<persisted-output\s+path="([^"]+)"/g
+  let match: RegExpExecArray | null
+  while ((match = persistedRe.exec(text)) !== null) {
+    if (match[1]) found.add(match[1])
+  }
+  return [...found]
+}
+
+function extractReadLineRange(args: Record<string, unknown>, toolOutput: string): string {
+  const headerMatch = toolOutput.match(/\(lines\s+(\d+)[–-](\d+)\s+of\s+([\d,]+)\)/i)
+  if (headerMatch) {
+    return `${headerMatch[1]}-${headerMatch[2]}/${headerMatch[3]}`
+  }
+  const footerMatch = toolOutput.match(/showing lines\s+(\d+)[–-](\d+)\s+of\s+([\d,]+)/i)
+  if (footerMatch) {
+    return `${footerMatch[1]}-${footerMatch[2]}/${footerMatch[3]}`
+  }
+  const offset = pickNumberArg(args, "offset")
+  const limit = pickNumberArg(args, "limit")
+  if (offset !== undefined && limit !== undefined) {
+    return `${offset}-${offset + Math.max(0, limit - 1)}`
+  }
+  if (offset !== undefined) {
+    return `${offset}+`
+  }
+  if (limit !== undefined) {
+    return `1-${limit}`
+  }
+  return "full"
+}
+
+function summarizeBashResultOneLine(toolOutput: string): {
+  readonly exitTag: string
+  readonly oneLine: string
+} {
+  const lines = toolOutput
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+  const firstLine = lines[0] ?? ""
+  const exitMatch = firstLine.match(/\bexit\s+(-?\d+)\b/i)
+  const timedOutMatch = /timed out/i.test(firstLine)
+  const exitTag = timedOutMatch
+    ? "timed out"
+    : exitMatch
+      ? `exit ${exitMatch[1]}`
+      : "done"
+
+  const bodyLines = lines
+    .slice(exitMatch || timedOutMatch ? 1 : 0)
+    .filter(
+      (l) =>
+        !l.startsWith("... [") &&
+        !l.startsWith("[output truncated:") &&
+        !l.startsWith("<persisted-output") &&
+        !l.startsWith("</persisted-output>")
+    )
+
+  const highSignal = [...bodyLines]
+    .reverse()
+    .find((l) =>
+      /\b(?:error|failed|failure|passed|ok|assert|traceback|exception|panic|warning|summary)\b/i.test(
+        l
+      )
+    )
+  const chosen = highSignal ?? bodyLines[bodyLines.length - 1] ?? bodyLines[0] ?? ""
+  return {
+    exitTag,
+    oneLine: chosen.replace(/\s+/g, " ").slice(0, 96)
+  }
+}
+
+function looksLikeToolFailure(toolOutput: string): boolean {
+  const trimmed = toolOutput.trim()
+  return (
+    trimmed.startsWith("Refused:") ||
+    trimmed.startsWith("Error:") ||
+    trimmed.startsWith("Invalid arguments") ||
+    trimmed.startsWith("File not found") ||
+    trimmed.startsWith("oldString was not found") ||
+    trimmed.startsWith("oldString matched ") ||
+    /\bfailed(?::|\s+writing|\s+reading|\s+exit)/i.test(trimmed.slice(0, 120))
+  )
+}
+
+function mergePriorMidTurnLedger(
+  content: string,
+  filesRead: Map<string, Set<string>>,
+  filesEdited: Map<string, number>,
+  spillRefs: Set<string>,
+  commandsRun: Array<string>
+): void {
+  const start = content.indexOf(MID_TURN_LEDGER_OPEN_TAG)
+  const end = content.indexOf(MID_TURN_LEDGER_CLOSE_TAG)
+  if (start < 0 || end <= start) return
+  const body = content.slice(start + MID_TURN_LEDGER_OPEN_TAG.length, end)
+  for (const ref of extractSpillLogReferences(body)) {
+    spillRefs.add(ref)
+  }
+  let section: "none" | "read" | "edited" | "commands" | "spills" = "none"
+  for (const rawLine of body.split(/\r?\n/)) {
+    const line = rawLine.trim()
+    if (line.startsWith("Files read:")) {
+      section = "read"
+      continue
+    }
+    if (line.startsWith("Files edited/written:")) {
+      section = "edited"
+      continue
+    }
+    if (line.startsWith("Commands run:")) {
+      section = "commands"
+      continue
+    }
+    if (line.startsWith("Spilled output logs:")) {
+      section = "spills"
+      continue
+    }
+    if (line.startsWith("Searches:") || line.startsWith("Key notes:")) {
+      section = "none"
+      continue
+    }
+    if (!line.startsWith("- ")) continue
+    const item = line.slice(2).trim()
+    if (section === "read") {
+      const m = item.match(/^(.+?)\s+\(lines?\s+([^)]+)\)$/)
+      if (m && m[1] && m[2]) {
+        const set = filesRead.get(m[1]) ?? new Set<string>()
+        for (const r of m[2].split(",").map((s) => s.trim()).filter(Boolean)) {
+          set.add(r)
+        }
+        filesRead.set(m[1], set)
+      } else if (item.length > 0) {
+        const set = filesRead.get(item) ?? new Set<string>()
+        filesRead.set(item, set)
+      }
+    } else if (section === "edited") {
+      const m = item.match(/^(.+?)\s+\((\d+)\s+(?:edits?|writes?|changes?)\)$/)
+      if (m && m[1] && m[2]) {
+        const count = Number.parseInt(m[2], 10)
+        filesEdited.set(m[1], Math.max(filesEdited.get(m[1]) ?? 0, Number.isFinite(count) ? count : 1))
+      } else if (item.length > 0) {
+        filesEdited.set(item, Math.max(filesEdited.get(item) ?? 0, 1))
+      }
+    } else if (section === "commands") {
+      commandsRun.push(item)
+    } else if (section === "spills") {
+      spillRefs.add(item)
+    }
+  }
+}
+
+/**
+ * Episodic mid-turn auto-compaction (`#14739`, `LAW-TB-002`, `LAW-TB-004`):
+ * - Pins `turnMessages[0]` (immutable system prompt) verbatim to preserve KV prefix cache.
+ * - Pins Turn-1 user prompt verbatim (task instruction + Step-0 summary).
+ * - Pins the most recent `keepRecentRounds` (default `6`) assistant/tool rounds verbatim.
+ * - Collapses older middle rounds (`rounds 1 .. N - keepRecentRounds`) into a deterministic
+ *   compact ledger preserving files read (with line ranges), files edited/written (with counts),
+ *   commands run (with exit codes & one-line summaries), and `/tmp/oa-out-N.log` references.
+ */
+export function compactMidTurnMessages(
+  turnMessages: ReadonlyArray<ChatMessage>,
+  options: {
+    readonly keepRecentRounds?: number | undefined
+    readonly editCountsByFile?: Readonly<Record<string, number>> | undefined
+    readonly reportedBeforeTokens?: number | undefined
+  } = {}
+): MidTurnCompactionResult {
+  const systemMsg = turnMessages[0]
+  if (!systemMsg || systemMsg.role !== "system") {
+    const tokens = estimateTurnPromptTokensConservative(turnMessages)
+    return {
+      compacted: false,
+      reason: "missing_system",
+      compactedMessages: turnMessages.slice(1),
+      ledger: "",
+      beforeMessages: turnMessages.length,
+      afterMessages: turnMessages.length,
+      beforeTokens: tokens,
+      afterTokens: tokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      keptRecentRounds: 0,
+      filesRead: [],
+      filesEdited: [],
+      spillLogRefs: []
+    }
+  }
+
+  const nonSystem = turnMessages.slice(1)
+  const beforeTokens =
+    options.reportedBeforeTokens !== undefined &&
+    Number.isFinite(options.reportedBeforeTokens) &&
+    options.reportedBeforeTokens > 0
+      ? Math.max(
+          Math.floor(options.reportedBeforeTokens),
+          estimateTurnPromptTokensConservative(turnMessages)
+        )
+      : estimateTurnPromptTokensConservative(turnMessages)
+
+  const pinUserIdx = nonSystem.findIndex((m) => m.role === "user")
+  const keepRecentRounds = Math.max(1, Math.floor(options.keepRecentRounds ?? MID_TURN_COMPACT_KEEP_RECENT_ROUNDS))
+  if (pinUserIdx < 0) {
+    return {
+      compacted: false,
+      reason: "insufficient_rounds",
+      compactedMessages: nonSystem,
+      ledger: "",
+      beforeMessages: turnMessages.length,
+      afterMessages: turnMessages.length,
+      beforeTokens,
+      afterTokens: beforeTokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      keptRecentRounds: 0,
+      filesRead: [],
+      filesEdited: [],
+      spillLogRefs: []
+    }
+  }
+
+  const pinnedTurnOneUser = nonSystem[pinUserIdx]!
+  const afterTurnOne = nonSystem.slice(pinUserIdx + 1)
+  const groups = groupAtomicMessages(afterTurnOne)
+  const toolRoundIndices: Array<number> = []
+  for (let i = 0; i < groups.length; i += 1) {
+    const first = groups[i]![0]
+    if (first && first.role === "assistant" && first.toolCalls && first.toolCalls.length > 0) {
+      toolRoundIndices.push(i)
+    }
+  }
+
+  if (toolRoundIndices.length <= keepRecentRounds) {
+    return {
+      compacted: false,
+      reason: "insufficient_rounds",
+      compactedMessages: nonSystem,
+      ledger: "",
+      beforeMessages: turnMessages.length,
+      afterMessages: turnMessages.length,
+      beforeTokens,
+      afterTokens: beforeTokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      keptRecentRounds: toolRoundIndices.length,
+      filesRead: [],
+      filesEdited: [],
+      spillLogRefs: []
+    }
+  }
+
+  const cutGroupIdx = toolRoundIndices[toolRoundIndices.length - keepRecentRounds]!
+  const middleGroups = groups.slice(0, cutGroupIdx)
+  const recentGroups = groups.slice(cutGroupIdx)
+  const middleMessages: Array<ChatMessage> = [
+    ...nonSystem.slice(0, pinUserIdx),
+    ...middleGroups.flat()
+  ]
+  const recentMessages: Array<ChatMessage> = recentGroups.flat()
+
+  const filesRead = new Map<string, Set<string>>()
+  const filesEdited = new Map<string, number>()
+  const spillRefs = new Set<string>()
+  const commandsRun: Array<string> = []
+  const searches: Array<string> = []
+  const proseNotes: Array<string> = []
+  let archivedToolOutputs = 0
+  let archivedRounds = 0
+
+  for (const msg of middleMessages) {
+    if (msg.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
+      mergePriorMidTurnLedger(msg.content, filesRead, filesEdited, spillRefs, commandsRun)
+    }
+    for (const ref of extractSpillLogReferences(msg.content)) {
+      spillRefs.add(ref)
+    }
+  }
+
+  const middleAtomic = groupAtomicMessages(middleMessages)
+  for (const group of middleAtomic) {
+    const head = group[0]
+    if (!head) continue
+    if (head.role === "assistant" && head.toolCalls && head.toolCalls.length > 0) {
+      archivedRounds += 1
+      const toolResultsById = new Map<string, ChatMessage>()
+      for (const m of group.slice(1)) {
+        if (m.role === "tool") {
+          archivedToolOutputs += 1
+          if (m.toolCallId) toolResultsById.set(m.toolCallId, m)
+        }
+      }
+      for (const call of head.toolCalls) {
+        const parsedArgs = safeParseJsonObject(call.arguments)
+        const toolOut = toolResultsById.get(call.id)?.content ?? ""
+        if (call.name === "read") {
+          const target = pickStringArg(parsedArgs, "filePath", "path", "file_path") || "(unknown)"
+          const range = extractReadLineRange(parsedArgs, toolOut)
+          const ranges = filesRead.get(target) ?? new Set<string>()
+          ranges.add(range)
+          filesRead.set(target, ranges)
+        } else if (call.name === "write" || call.name === "edit") {
+          const target = pickStringArg(parsedArgs, "filePath", "path", "file_path")
+          if (target && !looksLikeToolFailure(toolOut)) {
+            filesEdited.set(target, (filesEdited.get(target) ?? 0) + 1)
+          }
+        } else if (call.name === "bash") {
+          const cmd = pickStringArg(parsedArgs, "command").replace(/\s+/g, " ").slice(0, 72)
+          const { exitTag, oneLine } = summarizeBashResultOneLine(toolOut)
+          const entry = oneLine.length > 0 ? `\`${cmd}\` -> ${exitTag}: ${oneLine}` : `\`${cmd}\` -> ${exitTag}`
+          commandsRun.push(entry)
+        } else if (call.name === "grep" || call.name === "glob" || call.name === "list") {
+          const query = pickStringArg(parsedArgs, "pattern", "query", "path") || "."
+          const firstOutLine =
+            toolOut
+              .split(/\r?\n/)
+              .map((l) => l.trim())
+              .find((l) => l.length > 0) ?? ""
+          const matchCount = toolOut.length > 0 ? toolOut.split(/\r?\n/).filter(Boolean).length : 0
+          const summary =
+            firstOutLine.startsWith("No ") || firstOutLine.startsWith("(empty")
+              ? `${call.name}(${query.slice(0, 48)}) -> 0`
+              : `${call.name}(${query.slice(0, 48)}) -> ${matchCount} lines`
+          searches.push(summary)
+        }
+      }
+      if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
+        proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 140))
+      }
+    } else if (head.role === "assistant") {
+      if (head.content.trim().length >= 40 && !head.content.includes(MID_TURN_LEDGER_OPEN_TAG)) {
+        proseNotes.push(head.content.replace(/\s+/g, " ").trim().slice(0, 160))
+      }
+    } else if (head.role === "tool") {
+      archivedToolOutputs += 1
+    }
+  }
+
+  if (options.editCountsByFile) {
+    for (const [filePath, count] of Object.entries(options.editCountsByFile)) {
+      if (filePath.trim().length > 0 && count > 0) {
+        filesEdited.set(filePath, Math.max(filesEdited.get(filePath) ?? 0, count))
+      }
+    }
+  }
+
+  const filesReadList: Array<string> = []
+  for (const [filePath, ranges] of filesRead.entries()) {
+    const rangeList = [...ranges].slice(0, 6).join(", ")
+    filesReadList.push(rangeList.length > 0 ? `${filePath} (lines ${rangeList})` : filePath)
+  }
+  const filesEditedList: Array<string> = []
+  for (const [filePath, count] of filesEdited.entries()) {
+    filesEditedList.push(`${filePath} (${count} ${count === 1 ? "edit" : "edits"})`)
+  }
+  const spillLogRefsList = [...spillRefs]
+
+  const ledgerLines: Array<string> = [
+    MID_TURN_LEDGER_OPEN_TAG,
+    `Archived ${archivedRounds} earlier tool round${archivedRounds === 1 ? "" : "s"} (${archivedToolOutputs} tool output${archivedToolOutputs === 1 ? "" : "s"}); pinned system prompt, Turn-1 instruction, and last ${keepRecentRounds} rounds verbatim.`
+  ]
+  if (filesEditedList.length > 0) {
+    ledgerLines.push("Files edited/written:")
+    for (const item of filesEditedList.slice(0, 24)) {
+      ledgerLines.push(`- ${item}`)
+    }
+  }
+  if (filesReadList.length > 0) {
+    ledgerLines.push("Files read:")
+    for (const item of filesReadList.slice(0, 24)) {
+      ledgerLines.push(`- ${item}`)
+    }
+  }
+  if (commandsRun.length > 0) {
+    ledgerLines.push("Commands run:")
+    for (const item of commandsRun.slice(-16)) {
+      ledgerLines.push(`- ${item}`)
+    }
+  }
+  if (spillLogRefsList.length > 0) {
+    ledgerLines.push("Spilled output logs:")
+    for (const ref of spillLogRefsList.slice(-12)) {
+      ledgerLines.push(`- ${ref}`)
+    }
+  }
+  if (searches.length > 0) {
+    ledgerLines.push(`Searches: ${searches.slice(-8).join("; ")}`)
+  }
+  if (proseNotes.length > 0) {
+    ledgerLines.push("Key notes:")
+    for (const note of proseNotes.slice(-4)) {
+      ledgerLines.push(`- ${note}`)
+    }
+  }
+  ledgerLines.push(MID_TURN_LEDGER_CLOSE_TAG)
+
+  let ledgerText = ledgerLines.join("\n")
+  if (ledgerText.length > MID_TURN_LEDGER_MAX_CHARS) {
+    const inner = ledgerText.slice(
+      MID_TURN_LEDGER_OPEN_TAG.length,
+      ledgerText.length - MID_TURN_LEDGER_CLOSE_TAG.length
+    )
+    const clippedInner = truncateHeadTail(
+      inner,
+      MID_TURN_LEDGER_MAX_CHARS - MID_TURN_LEDGER_OPEN_TAG.length - MID_TURN_LEDGER_CLOSE_TAG.length - 4
+    )
+    ledgerText = `${MID_TURN_LEDGER_OPEN_TAG}\n${clippedInner.trim()}\n${MID_TURN_LEDGER_CLOSE_TAG}`
+  }
+
+  const ledgerAssistantMsg: ChatMessage = {
+    role: "assistant",
+    content: ledgerText
+  }
+  const continuationUserMsg: ChatMessage = {
+    role: "user",
+    content: "Earlier rounds compacted into the ledger above. Continue directly from the preserved state and recent rounds."
+  }
+
+  const rawNonSystem: Array<ChatMessage> = [
+    pinnedTurnOneUser,
+    ledgerAssistantMsg,
+    continuationUserMsg,
+    ...recentMessages
+  ]
+  const repairedNonSystem = repairToolPairInvariants(rawNonSystem)
+  const afterTokens = estimateTurnPromptTokensConservative([systemMsg, ...repairedNonSystem])
+
+  if (afterTokens >= beforeTokens) {
+    return {
+      compacted: false,
+      reason: "no_reduction",
+      compactedMessages: nonSystem,
+      ledger: ledgerText,
+      beforeMessages: turnMessages.length,
+      afterMessages: turnMessages.length,
+      beforeTokens,
+      afterTokens: beforeTokens,
+      archivedRounds: 0,
+      archivedToolOutputs: 0,
+      keptRecentRounds: keepRecentRounds,
+      filesRead: filesReadList,
+      filesEdited: filesEditedList,
+      spillLogRefs: spillLogRefsList
+    }
+  }
+
+  return {
+    compacted: true,
+    compactedMessages: repairedNonSystem,
+    ledger: ledgerText,
+    beforeMessages: turnMessages.length,
+    afterMessages: repairedNonSystem.length + 1,
+    beforeTokens,
+    afterTokens,
+    archivedRounds,
+    archivedToolOutputs,
+    keptRecentRounds: keepRecentRounds,
+    filesRead: filesReadList,
+    filesEdited: filesEditedList,
+    spillLogRefs: spillLogRefsList
+  }
 }

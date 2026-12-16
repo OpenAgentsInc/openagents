@@ -29,6 +29,306 @@ const MAX_OUTPUT_CHARS = 18_000
 const DEFAULT_BASH_TIMEOUT_MS = 90_000
 const MAX_BASH_TIMEOUT_MS = 300_000
 
+export const DEFAULT_CONTAINER_READ_MAX_LINES = 250
+export const DEFAULT_CONTAINER_READ_MAX_BYTES = 16 * 1024
+export const EXPLICIT_CONTAINER_READ_MAX_LINES = 500
+export const EXPLICIT_CONTAINER_READ_MAX_BYTES = 32 * 1024
+
+export const CONTAINER_BASH_SPILL_MAX_BYTES = 12 * 1024
+export const CONTAINER_BASH_SPILL_MAX_LINES = 200
+export const CONTAINER_BASH_PREVIEW_HEAD_BYTES = 4 * 1024
+export const CONTAINER_BASH_PREVIEW_TAIL_BYTES = 6 * 1024
+export const CONTAINER_BASH_SPILL_DIR = "/tmp"
+const CONTAINER_BASH_PREVIEW_FALLBACK_HEAD_LINES = 80
+const CONTAINER_BASH_PREVIEW_FALLBACK_TAIL_LINES = 100
+const CONTAINER_BASH_SPILL_WRITE_TIMEOUT_MS = 10_000
+
+export type ContainerExecFn = typeof execDockerPipe
+
+const containerBashSpillSeq = new Map<string, number>()
+
+export function resetContainerBashSpillCounter(containerName?: string): void {
+  if (containerName !== undefined) {
+    containerBashSpillSeq.delete(containerName)
+  } else {
+    containerBashSpillSeq.clear()
+  }
+}
+
+function allocateContainerBashSpillPath(containerName: string): string {
+  const nextSeq = (containerBashSpillSeq.get(containerName) ?? 0) + 1
+  containerBashSpillSeq.set(containerName, nextSeq)
+  return `${CONTAINER_BASH_SPILL_DIR}/oa-out-${nextSeq}.log`
+}
+
+export async function cleanupContainerBashSpillFiles(
+  binding: SessionContainerBinding,
+  execFn: ContainerExecFn = execInContainer
+): Promise<{ readonly ok: boolean; readonly exitCode: number }> {
+  resetContainerBashSpillCounter(binding.containerName)
+  const res = await execFn({
+    binding,
+    args: [
+      "exec",
+      binding.containerName,
+      "/bin/sh",
+      "-c",
+      `rm -f ${CONTAINER_BASH_SPILL_DIR}/oa-out-*.log`
+    ],
+    timeoutMs: 5_000
+  })
+  return { ok: !res.timedOut && res.exitCode === 0, exitCode: res.exitCode }
+}
+
+function sliceUtf8ToMaxBytes(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return ""
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
+  let lo = 0
+  let hi = Math.min(text.length, maxBytes)
+  while (lo < hi) {
+    const mid = Math.ceil((lo + hi) / 2)
+    if (Buffer.byteLength(text.slice(0, mid), "utf8") <= maxBytes) {
+      lo = mid
+    } else {
+      hi = mid - 1
+    }
+  }
+  if (lo > 0) {
+    const code = text.charCodeAt(lo - 1)
+    if (code >= 0xd800 && code <= 0xdbff) {
+      lo -= 1
+    }
+  }
+  return text.slice(0, lo)
+}
+
+function sliceUtf8TailToMaxBytes(text: string, maxBytes: number): string {
+  if (maxBytes <= 0) return ""
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text
+  let lo = Math.max(0, text.length - maxBytes)
+  let hi = text.length
+  while (lo < hi) {
+    const mid = Math.floor((lo + hi) / 2)
+    if (Buffer.byteLength(text.slice(mid), "utf8") <= maxBytes) {
+      hi = mid
+    } else {
+      lo = mid + 1
+    }
+  }
+  if (lo < text.length) {
+    const code = text.charCodeAt(lo)
+    if (code >= 0xdc00 && code <= 0xdfff) {
+      lo += 1
+    }
+  }
+  return text.slice(lo)
+}
+
+function snapHeadToNewline(head: string): string {
+  const lastNl = head.lastIndexOf("\n")
+  if (lastNl >= Math.floor(head.length * 0.5)) {
+    return head.slice(0, lastNl)
+  }
+  return head
+}
+
+function snapTailToNewline(tail: string): string {
+  const firstNl = tail.indexOf("\n")
+  if (firstNl >= 0 && firstNl < tail.length - 1 && tail.length - firstNl >= Math.floor(tail.length * 0.5)) {
+    return tail.slice(firstNl + 1)
+  }
+  return tail
+}
+
+export interface ContainerReadPaginationResult {
+  readonly content: string
+  readonly preview: string
+  readonly startLine: number
+  readonly endLine: number
+  readonly totalLines: number
+  readonly clipped: boolean
+  readonly clippedByBytes: boolean
+  readonly nextOffset?: number | undefined
+  readonly suggestedLimit?: number | undefined
+}
+
+export function paginateContainerReadContent(
+  target: string,
+  rawText: string,
+  options: {
+    readonly offset?: number | undefined
+    readonly limit?: number | undefined
+  } = {}
+): ContainerReadPaginationResult {
+  const hasExplicitLimit = options.limit !== undefined
+  const maxLines = hasExplicitLimit
+    ? Math.max(1, Math.min(EXPLICIT_CONTAINER_READ_MAX_LINES, Math.floor(options.limit!)))
+    : DEFAULT_CONTAINER_READ_MAX_LINES
+  const maxBytes = hasExplicitLimit
+    ? EXPLICIT_CONTAINER_READ_MAX_BYTES
+    : DEFAULT_CONTAINER_READ_MAX_BYTES
+  const offset = Math.max(1, Math.floor(options.offset ?? 1))
+
+  if (rawText.length === 0) {
+    return {
+      content: `${target} (empty file, 0 lines)`,
+      preview: "0 lines",
+      startLine: 1,
+      endLine: 0,
+      totalLines: 0,
+      clipped: false,
+      clippedByBytes: false
+    }
+  }
+
+  const rawLines = rawText.split(/\r?\n/)
+  if (rawText.endsWith("\n") && rawLines.length > 1 && rawLines[rawLines.length - 1] === "") {
+    rawLines.pop()
+  }
+  const totalLines = rawLines.length
+
+  if (offset > totalLines) {
+    return {
+      content: `${target} (offset ${offset} exceeds total ${totalLines.toLocaleString("en-US")} lines)`,
+      preview: "0 lines",
+      startLine: offset,
+      endLine: offset - 1,
+      totalLines,
+      clipped: false,
+      clippedByBytes: false
+    }
+  }
+
+  const startIdx = offset - 1
+  const endCandidateIdx = Math.min(totalLines, startIdx + maxLines)
+  const formattedLines: Array<string> = []
+  let usedBytes = 0
+  let clippedByBytes = false
+  let singleLineTruncated = false
+
+  for (let idx = startIdx; idx < endCandidateIdx; idx += 1) {
+    const lineNum = idx + 1
+    const prefix = `${String(lineNum).padStart(5, " ")}| `
+    const formatted = `${prefix}${rawLines[idx] ?? ""}`
+    const lineBytes = Buffer.byteLength(formatted, "utf8") + (formattedLines.length > 0 ? 1 : 0)
+    if (usedBytes + lineBytes > maxBytes) {
+      clippedByBytes = true
+      if (formattedLines.length === 0) {
+        const prefixBytes = Buffer.byteLength(prefix, "utf8")
+        const allowedLineBytes = Math.max(64, maxBytes - prefixBytes - 32)
+        const truncatedLine = sliceUtf8ToMaxBytes(rawLines[idx] ?? "", allowedLineBytes)
+        formattedLines.push(`${prefix}${truncatedLine} ... [line truncated]`)
+        singleLineTruncated = true
+      }
+      break
+    }
+    formattedLines.push(formatted)
+    usedBytes += lineBytes
+  }
+
+  const shownCount = formattedLines.length
+  const endLine = offset - 1 + shownCount
+  const hasMoreLines = endLine < totalLines
+  const clipped = hasMoreLines || singleLineTruncated
+  const header = `${target} (lines ${offset}-${endLine} of ${totalLines})`
+  const parts: Array<string> = [header, formattedLines.join("\n")]
+
+  let nextOffset: number | undefined
+  let suggestedLimit: number | undefined
+  if (hasMoreLines) {
+    nextOffset = endLine + 1
+    suggestedLimit = DEFAULT_CONTAINER_READ_MAX_LINES
+    parts.push(
+      `[showing lines ${offset}–${endLine} of ${totalLines.toLocaleString("en-US")} — use read(${JSON.stringify(target)}, offset=${nextOffset}, limit=${suggestedLimit}) or grep() to inspect specific sections]`
+    )
+  } else if (singleLineTruncated) {
+    parts.push(
+      `[showing line ${offset} of ${totalLines.toLocaleString("en-US")} (truncated at ${Math.round(maxBytes / 1024)} KB) — use grep() or bash to inspect specific slices]`
+    )
+  }
+
+  return {
+    content: parts.join("\n"),
+    preview: clipped
+      ? `${shownCount} lines (of ${totalLines.toLocaleString("en-US")})`
+      : `${shownCount} lines`,
+    startLine: offset,
+    endLine,
+    totalLines,
+    clipped,
+    clippedByBytes,
+    ...(nextOffset !== undefined ? { nextOffset } : {}),
+    ...(suggestedLimit !== undefined ? { suggestedLimit } : {})
+  }
+}
+
+export interface ContainerBashSpillPreviewResult {
+  readonly previewBody: string
+  readonly notice: string
+  readonly omittedLines: number
+  readonly omittedBytes: number
+}
+
+export function buildContainerBashSpillPreview(
+  combined: string,
+  spillPath: string,
+  rawBytes: number,
+  lineCount: number,
+  options: {
+    readonly headBytes?: number | undefined
+    readonly tailBytes?: number | undefined
+    readonly spillSaved?: boolean | undefined
+  } = {}
+): ContainerBashSpillPreviewResult {
+  const headBudget = options.headBytes ?? CONTAINER_BASH_PREVIEW_HEAD_BYTES
+  const tailBudget = options.tailBytes ?? CONTAINER_BASH_PREVIEW_TAIL_BYTES
+  const spillSaved = options.spillSaved !== false
+
+  const rawHead = sliceUtf8ToMaxBytes(combined, headBudget)
+  const rawTail = sliceUtf8TailToMaxBytes(combined, tailBudget)
+  let head = snapHeadToNewline(rawHead).trimEnd()
+  let tail = snapTailToNewline(rawTail).trimStart()
+
+  // Handle outputs that exceed the line cap (> 200 lines) while staying under head+tail byte budgets
+  if (head.length + tail.length >= combined.length && lineCount > CONTAINER_BASH_SPILL_MAX_LINES) {
+    const allLines = combined.split(/\r?\n/)
+    head = sliceUtf8ToMaxBytes(
+      allLines.slice(0, CONTAINER_BASH_PREVIEW_FALLBACK_HEAD_LINES).join("\n"),
+      headBudget
+    ).trimEnd()
+    tail = sliceUtf8TailToMaxBytes(
+      allLines.slice(-CONTAINER_BASH_PREVIEW_FALLBACK_TAIL_LINES).join("\n"),
+      tailBudget
+    ).trimStart()
+  }
+
+  const headBytesUsed = Buffer.byteLength(head, "utf8")
+  const tailBytesUsed = Buffer.byteLength(tail, "utf8")
+  const headLines = head.length > 0 ? head.split(/\r?\n/).length : 0
+  const tailLines = tail.length > 0 ? tail.split(/\r?\n/).length : 0
+  const omittedBytes = Math.max(0, rawBytes - headBytesUsed - tailBytesUsed)
+  const omittedLines = Math.max(0, lineCount - headLines - tailLines)
+
+  const sizeKb = (rawBytes / 1024).toFixed(1)
+  const formattedLines = lineCount.toLocaleString("en-US")
+  const notice = spillSaved
+    ? `[output truncated: ${sizeKb} KB / ${formattedLines} lines saved to ${spillPath} — inspect with read or grep]`
+    : `[output truncated: ${sizeKb} KB / ${formattedLines} lines (failed to persist ${spillPath}) — re-run with grep/head/tail]`
+
+  const separator =
+    omittedLines > 0
+      ? `... [${omittedLines.toLocaleString("en-US")} lines / ${omittedBytes.toLocaleString("en-US")} bytes omitted] ...`
+      : `... [${omittedBytes.toLocaleString("en-US")} bytes omitted] ...`
+
+  const previewBody = [head, separator, tail, notice].filter((part) => part.length > 0).join("\n")
+  return {
+    previewBody,
+    notice,
+    omittedLines,
+    omittedBytes
+  }
+}
+
 const JsonObjectSchema = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown))
 
 function parseArgsRecord(rawArgs: string): Record<string, unknown> {
@@ -96,9 +396,10 @@ export const execInContainer = execDockerPipe
 const syncHostMirror = syncContainerMirrorIfUnderWorkdir
 const globToRegExp = globPatternToRegExp
 
-async function runContainerRead(
+export async function runContainerRead(
   rawArgs: string,
-  binding: SessionContainerBinding
+  binding: SessionContainerBinding,
+  execFn: ContainerExecFn = execInContainer
 ): Promise<WorkspaceToolOutput> {
   const args = parseArgsRecord(rawArgs)
   const rawPath = pickStr(args, "filePath", "path", "file_path")
@@ -110,10 +411,10 @@ async function runContainerRead(
       content: `Refused: ${target} is hidden during Terminal-Bench evaluation.`
     }
   }
-  const offset = Math.max(1, Math.floor(pickNum(args, "offset") ?? 1))
-  const limit = Math.max(1, Math.min(2000, Math.floor(pickNum(args, "limit") ?? 200)))
+  const offset = pickNum(args, "offset")
+  const limit = pickNum(args, "limit")
 
-  const res = await execInContainer({
+  const res = await execFn({
     binding,
     args: [
       "exec",
@@ -148,15 +449,14 @@ async function runContainerRead(
     }
   }
 
-  const allLines = res.stdout.toString("utf8").split(/\r?\n/)
-  const slice = allLines.slice(offset - 1, offset - 1 + limit)
-  const numbered = slice.map((line, i) => `${String(offset + i).padStart(5, " ")}| ${line}`).join("\n")
-  const endLine = offset - 1 + slice.length
-  const header = `${target} (lines ${offset}-${endLine} of ${allLines.length})`
+  const paginated = paginateContainerReadContent(target, res.stdout.toString("utf8"), {
+    offset,
+    limit
+  })
   return {
     ok: true,
-    preview: `${slice.length} lines`,
-    content: truncateOutput(`${header}\n${numbered}`)
+    preview: paginated.preview,
+    content: paginated.content
   }
 }
 
@@ -470,9 +770,10 @@ async function runContainerEdit(
   }
 }
 
-async function runContainerBash(
+export async function runContainerBash(
   rawArgs: string,
-  binding: SessionContainerBinding
+  binding: SessionContainerBinding,
+  execFn: ContainerExecFn = execInContainer
 ): Promise<WorkspaceToolOutput> {
   const args = parseArgsRecord(rawArgs)
   const command = pickStr(args, "command")
@@ -493,7 +794,7 @@ async function runContainerBash(
     Math.min(MAX_BASH_TIMEOUT_MS, Math.floor(pickNum(args, "timeoutMs") ?? DEFAULT_BASH_TIMEOUT_MS))
   )
 
-  const res = await execInContainer({
+  const res = await execFn({
     binding,
     args: [
       "exec",
@@ -519,19 +820,56 @@ async function runContainerBash(
 
   const stdoutText = res.stdout.toString("utf8")
   const stderrText = res.stderr
-  const combined = [stdoutText, stderrText].filter((s) => s.length > 0).join(stdoutText.endsWith("\n") ? "" : "\n").trimEnd()
+  const combined = [stdoutText, stderrText]
+    .filter((s) => s.length > 0)
+    .join(stdoutText.endsWith("\n") ? "" : "\n")
+    .trimEnd()
   const lines = combined.length > 0 ? combined.split(/\r?\n/).length : 0
+  const rawBytes = Buffer.byteLength(combined, "utf8")
   const preview = res.timedOut
     ? `timed out after ${Math.round(timeoutMs / 1000)}s`
     : `exit ${res.exitCode} · ${lines} ${lines === 1 ? "line" : "lines"}`
   const header = res.timedOut
     ? `[container ${binding.containerName} @ ${containerCwd}] command timed out after ${timeoutMs}ms`
     : `[container ${binding.containerName} @ ${containerCwd}] exit ${res.exitCode}`
+
+  const shouldSpill =
+    rawBytes > CONTAINER_BASH_SPILL_MAX_BYTES || lines > CONTAINER_BASH_SPILL_MAX_LINES
+  let bodyContent = combined
+  if (shouldSpill) {
+    const spillPath = allocateContainerBashSpillPath(binding.containerName)
+    let spillSaved = false
+    try {
+      const spillRes = await execFn({
+        binding,
+        args: [
+          "exec",
+          "-i",
+          binding.containerName,
+          "/bin/sh",
+          "-c",
+          'cat > "$1"',
+          "sh",
+          spillPath
+        ],
+        stdinBuffer: Buffer.from(combined, "utf8"),
+        timeoutMs: CONTAINER_BASH_SPILL_WRITE_TIMEOUT_MS
+      })
+      spillSaved = !spillRes.timedOut && spillRes.exitCode === 0
+    } catch {
+      spillSaved = false
+    }
+    const spillPreview = buildContainerBashSpillPreview(combined, spillPath, rawBytes, lines, {
+      spillSaved
+    })
+    bodyContent = spillPreview.previewBody
+  }
+
   return {
     ok: !res.timedOut && res.exitCode === 0,
     mutated: !isLikelyReadOnlyContainerBash(command),
     preview,
-    content: truncateOutput(combined.length > 0 ? `${header}\n${combined}` : header)
+    content: bodyContent.length > 0 ? `${header}\n${bodyContent}` : header
   }
 }
 
@@ -783,6 +1121,23 @@ function runContainerEnvInfo(
   }
 }
 
+function formatContainerToolDescription(tool: WorkspaceTool): string {
+  switch (tool.name) {
+    case "read":
+      return `${tool.description} Container pagination: defaults to ${DEFAULT_CONTAINER_READ_MAX_LINES} lines / ${Math.round(DEFAULT_CONTAINER_READ_MAX_BYTES / 1024)} KB (explicit limit capped at ${EXPLICIT_CONTAINER_READ_MAX_LINES} lines / ${Math.round(EXPLICIT_CONTAINER_READ_MAX_BYTES / 1024)} KB). Prefer grep() first to locate symbols, then line-ranged read(path, offset, limit) for large files.`
+    case "grep":
+      return `${tool.description} Preferred for large container codebases before calling line-ranged read(path, offset, limit); also works on spilled /tmp/oa-out-N.log files.`
+    case "bash":
+      return `${tool.description} Container output over ${Math.round(CONTAINER_BASH_SPILL_MAX_BYTES / 1024)} KB or ${CONTAINER_BASH_SPILL_MAX_LINES} lines is automatically spilled to /tmp/oa-out-N.log inside the container (never /app) with a head+tail preview inspectable via read or grep.`
+    default:
+      return tool.description
+  }
+}
+
+export interface WrapContainerToolsOptions {
+  readonly execInContainer?: ContainerExecFn | undefined
+}
+
 /**
  * Wraps Psionic Code's workspace tools so that whenever a Terminal-Bench container
  * binding is active on the session, `read`, `list`, `glob`, `grep`, `write`, `edit`,
@@ -790,8 +1145,10 @@ function runContainerEnvInfo(
  */
 export function wrapWorkspaceToolsForContainer(
   tools: ReadonlyArray<WorkspaceTool>,
-  getBinding: () => SessionContainerBinding | null
+  getBinding: () => SessionContainerBinding | null,
+  options: WrapContainerToolsOptions = {}
 ): ReadonlyArray<WorkspaceTool> {
+  const execFn = options.execInContainer ?? execInContainer
   return tools.map((tool): WorkspaceTool => {
     if (
       tool.name !== "read" &&
@@ -805,8 +1162,12 @@ export function wrapWorkspaceToolsForContainer(
     ) {
       return tool
     }
+    const containerDescription = formatContainerToolDescription(tool)
     return {
       ...tool,
+      get description(): string {
+        return getBinding() !== null ? containerDescription : tool.description
+      },
       executeRaw: (rawArgs, ctx) => {
         const binding = getBinding()
         if (!binding) {
@@ -818,7 +1179,7 @@ export function wrapWorkspaceToolsForContainer(
         return Effect.promise(() => {
           switch (tool.name) {
             case "read":
-              return runContainerRead(rawArgs, binding)
+              return runContainerRead(rawArgs, binding, execFn)
             case "list":
               return runContainerList(rawArgs, binding)
             case "glob":
@@ -830,7 +1191,7 @@ export function wrapWorkspaceToolsForContainer(
             case "edit":
               return runContainerEdit(rawArgs, binding)
             case "bash":
-              return runContainerBash(rawArgs, binding)
+              return runContainerBash(rawArgs, binding, execFn)
             default:
               return Effect.runPromise(tool.executeRaw(rawArgs, ctx))
           }
