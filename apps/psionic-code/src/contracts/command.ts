@@ -33,9 +33,16 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
   {
     name: "model",
     kind: "local-tui",
-    description: "List or switch across Cloud and Local Psionic models",
+    description: "List or switch across Cloud, Custom, and Local Psionic models",
     argumentHint: "[id|#]",
     aliases: ["models"]
+  },
+  {
+    name: "provider",
+    kind: "local-tui",
+    description: "Register or list custom providers (~/.openagents/psionic-code/providers.json)",
+    argumentHint: "[list|add|remove]",
+    aliases: ["providers"]
   },
   {
     name: "mode",

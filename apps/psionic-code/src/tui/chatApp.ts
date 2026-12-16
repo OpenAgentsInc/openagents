@@ -82,6 +82,7 @@ import {
 } from "../chat/preferences.ts"
 import {
   ChatTurnEvent,
+  discoverAvailableModelsDetailed,
   resolveChatSelection,
   type ChatEndpoint,
   type ExecutionMode
@@ -645,10 +646,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     }
     const text = input.plainText
     const commands = session ? session.getSlashCommandDescriptors() : BUILTIN_SLASH_COMMANDS
+    const currentEndpoint = session?.getEndpoint()
     const next = computeAutocompleteItems(text, {
       commands,
       workspaceFiles: text.includes("@") ? workspaceFileIndex.getFiles() : undefined,
-      tbenchTasks: tbenchAutocompleteTasks
+      tbenchTasks: tbenchAutocompleteTasks,
+      models: session?.getCatalog(),
+      activeModel: currentEndpoint
+        ? { id: currentEndpoint.model, baseUrl: currentEndpoint.baseUrl }
+        : undefined
     })
     autocompleteItems = next
     autocompleteIndex = next.length > 0 ? Math.min(autocompleteIndex, next.length - 1) : 0
@@ -1732,6 +1738,30 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
           `Account: ${whoami.email || whoami.label || whoami.accountId}\nOrigin:  ${whoami.origin}\nMode:    ${activeMode}${credits}`,
           theme.feedback.success
         )
+      }
+      return true
+    }
+
+    if (action.kind === "provider-updated") {
+      setComposerBusy(true)
+      startSpinner("Refreshing model catalog…", false)
+      try {
+        const discovered = await discoverAvailableModelsDetailed({ mode: activeMode })
+        if (session) {
+          session.updateSelection({
+            endpoint: session.getEndpoint(),
+            catalog: discovered.models,
+            mode: activeMode,
+            cloudAuth: discovered.cloudAuth
+          })
+        }
+        stopSpinner()
+        appendNotice(action.text, theme.feedback.success)
+        updateChrome()
+      } finally {
+        setComposerBusy(false)
+        input.focus()
+        renderer.requestRender()
       }
       return true
     }

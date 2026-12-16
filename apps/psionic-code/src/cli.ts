@@ -35,12 +35,14 @@ export interface ParsedCliArgs {
     | "export"
     | "setup"
     | "models"
+    | "provider"
     | "replay-policy"
     | "error"
   readonly executionMode: ExecutionMode
   readonly explicitMode: boolean
   readonly modelsSubcommand?: string | undefined
   readonly modelsPackId?: string | undefined
+  readonly providerArgs?: ReadonlyArray<string> | undefined
   readonly prompt?: string | undefined
   readonly model?: string | undefined
   readonly subagentModel?: string | undefined
@@ -89,6 +91,7 @@ export function formatHelp(): string {
     `  ${PSIONIC_CODE_BIN} [options]                      Start interactive @opentui/core chat`,
     `  ${PSIONIC_CODE_BIN} setup                          Run local PQ4A / Cloud first-run setup wizard`,
     `  ${PSIONIC_CODE_BIN} models [list|install <pack>]   List or install local Psionic model packs (e.g. pq4a)`,
+    `  ${PSIONIC_CODE_BIN} provider [list|add|remove]     Manage custom providers (~/.openagents/psionic-code/providers.json)`,
     `  ${PSIONIC_CODE_BIN} resume [id|file.atif.json]     Resume a saved session or import an ATIF trajectory`,
     `  ${PSIONIC_CODE_BIN} export [id] [options]          Export a saved session as ATIF-v1.8 (--atif|--jsonl|--md)`,
     `  ${PSIONIC_CODE_BIN} replay-policy --traces PATH    Replay ATIF-v1.8 traces under a PolicyManifest ($0 executor)`,
@@ -189,10 +192,22 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     | "export"
     | "setup"
     | "models"
+    | "provider"
     | "replay-policy"
     | undefined
   let modelsSubcommand: string | undefined
   let modelsPackId: string | undefined
+
+  if (args[0] === "provider" || args[0] === "providers") {
+    return {
+      mode: "provider",
+      executionMode,
+      explicitMode: false,
+      providerArgs: args.slice(1),
+      noBrowser: false,
+      json: false
+    }
+  }
 
   let startIndex = 0
   if (
@@ -999,6 +1014,13 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       subcommand: parsed.modelsSubcommand,
       packId: parsed.modelsPackId
     })
+  }
+  if (parsed.mode === "provider") {
+    const { executeCustomProviderCommand } = await import("./chat/customProviders.ts")
+    const result = executeCustomProviderCommand(parsed.providerArgs ?? [])
+    const stream = result.ok ? process.stdout : process.stderr
+    stream.write(`${result.output}\n`)
+    return result.ok ? 0 : 2
   }
   if (parsed.mode === "print") {
     const { runHeadlessPrompt } = await import("./modes/headless.ts")

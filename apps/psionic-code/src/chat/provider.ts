@@ -40,6 +40,13 @@ import {
   type Qwen4WorkspaceContextSnippet
 } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
 import {
+  isLoopbackBaseUrl,
+  OPENCODE_CURATED_MODELS,
+  OPENCODE_INFERENCE_BASE_URL,
+  readCustomProviders,
+  resolveCustomProviderApiKey
+} from "./customProviders.ts"
+import {
   DEFAULT_DECODER_HARNESS_PROFILE,
   DEFAULT_REASONING_EFFORT,
   DecoderHarnessProfile,
@@ -162,7 +169,10 @@ export const ChatEndpoint = Schema.Struct({
   protocol: ChatWireProtocol,
   baseUrl: Schema.NonEmptyString,
   model: Schema.NonEmptyString,
-  apiKey: Schema.optionalKey(Schema.String)
+  apiKey: Schema.optionalKey(Schema.String),
+  headers: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)),
+  sessionHeader: Schema.optionalKey(Schema.String),
+  contextLimit: Schema.optionalKey(Schema.Number)
 })
 export type ChatEndpoint = typeof ChatEndpoint.Type
 
@@ -273,6 +283,9 @@ export interface AvailableModelOption {
   readonly protocol: ChatWireProtocol
   readonly baseUrl: string
   readonly apiKey?: string | undefined
+  readonly headers?: Readonly<Record<string, string>> | undefined
+  readonly sessionHeader?: string | undefined
+  readonly contextLimit?: number | undefined
   readonly status: "live" | "cloud" | "local-installed"
   readonly aliases?: ReadonlyArray<string> | undefined
   readonly localPsionic?: InstalledLocalPsionicModel | undefined
@@ -423,6 +436,8 @@ const readEnv = (
 
 const OpenAiModelItemSchema = Schema.Struct({
   id: Schema.optionalKey(Schema.String),
+  name: Schema.optionalKey(Schema.String),
+  type: Schema.optionalKey(Schema.String),
   label: Schema.optionalKey(Schema.String),
   provider_name: Schema.optionalKey(Schema.String),
   endpoint: Schema.optionalKey(Schema.String),
@@ -603,14 +618,21 @@ async function probeOpenAiModels(
   baseUrl: string,
   apiKey: string | undefined,
   fetchImpl: typeof fetch,
-  timeoutMs = 1500
+  timeoutMs = 1500,
+  extraHeaders?: Readonly<Record<string, string>> | undefined
 ): Promise<ReadonlyArray<ProbedModelRecord>> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), timeoutMs)
   try {
     const headers = new Headers({ accept: "application/json" })
+    if (extraHeaders) {
+      for (const [key, value] of Object.entries(extraHeaders)) {
+        headers.set(key, value)
+      }
+    }
     if (apiKey) headers.set("authorization", `Bearer ${apiKey}`)
-    const response = await fetchImpl(`${normalizeBaseUrl(baseUrl)}/models`, {
+    const normalizedUrl = normalizeBaseUrl(baseUrl)
+    const response = await fetchImpl(`${normalizedUrl}/models`, {
       method: "GET",
       headers,
       signal: controller.signal
@@ -619,17 +641,20 @@ async function probeOpenAiModels(
     const decoded = Schema.decodeUnknownOption(OpenAiModelsPayload)(await response.json())
     if (Option.isNone(decoded) || !decoded.value.data) return []
 
+    const isOpenCodeGateway = normalizedUrl.toLowerCase().includes("opencode.ai/inference")
     const models: Array<ProbedModelRecord> = []
     for (const item of decoded.value.data) {
       const id = item.id?.trim()
       if (!id) continue
+      if (item.type && item.type.toLowerCase() !== "chat") continue
+      if (isOpenCodeGateway && id.toLowerCase().endsWith("-free")) continue
       const supportedEndpoints = item.supported_endpoints ?? item.psionic_supported_endpoints
       if (!isChatCapableModel({ id, endpoint: item.endpoint, supportedEndpoints })) {
         continue
       }
       models.push({
         id,
-        label: item.label?.trim() || id,
+        label: item.label?.trim() || item.name?.trim() || id,
         aliases: item.aliases ?? []
       })
     }
@@ -675,20 +700,16 @@ export function optionToEndpoint(
   overrideBaseUrl?: string
 ): ChatEndpoint {
   const baseUrl = overrideBaseUrl ?? option.baseUrl
-  return option.apiKey
-    ? {
-        provider: option.provider,
-        protocol: option.protocol,
-        baseUrl,
-        model: option.id,
-        apiKey: option.apiKey
-      }
-    : {
-        provider: option.provider,
-        protocol: option.protocol,
-        baseUrl,
-        model: option.id
-      }
+  return {
+    provider: option.provider,
+    protocol: option.protocol,
+    baseUrl,
+    model: option.id,
+    ...(option.apiKey ? { apiKey: option.apiKey } : {}),
+    ...(option.headers ? { headers: option.headers } : {}),
+    ...(option.sessionHeader ? { sessionHeader: option.sessionHeader } : {}),
+    ...(option.contextLimit !== undefined ? { contextLimit: option.contextLimit } : {})
+  }
 }
 
 /**
@@ -853,6 +874,117 @@ export async function discoverAvailableModelsDetailed(
         apiKey: fireworksKey,
         status: "cloud"
       })
+    }
+  }
+
+  // 2b. Persisted custom providers (`~/.openagents/psionic-code/providers.json`) + OPENCODE_API_KEY env fallback
+  const customProviders = readCustomProviders(homeDir).filter((p) => p.enabled !== false)
+  const registeredProviderIds = new Set<string>()
+  const discoveryQueue: Array<{
+    readonly provider: (typeof customProviders)[number]
+    readonly baseUrl: string
+    readonly apiKey: string | undefined
+    readonly isLocal: boolean
+    readonly pinnedIds: ReadonlySet<string>
+  }> = []
+
+  for (const cp of customProviders) {
+    const baseUrl = normalizeBaseUrl(cp.baseUrl)
+    const isLocal = isLoopbackBaseUrl(baseUrl)
+    if (isLocal && !includeLocal) continue
+    if (!isLocal && !includeCloud) continue
+    const apiKey = resolveCustomProviderApiKey(cp, env)
+    if (!isLocal && !apiKey) continue
+
+    registeredProviderIds.add(cp.id.toLowerCase())
+    const protocol = cp.protocol ?? "openai"
+    const status = isLocal ? ("live" as const) : ("cloud" as const)
+    const pinnedIds = new Set<string>()
+
+    if (cp.models && cp.models.length > 0) {
+      for (const model of cp.models) {
+        const modelId = model.id.trim()
+        if (modelId.length === 0) continue
+        pinnedIds.add(modelId.toLowerCase())
+        const qualifiedAlias = `${cp.id}/${modelId}`
+        const aliases = [...new Set([qualifiedAlias, ...(model.aliases ?? [])])]
+        catalog.push({
+          id: modelId,
+          label: model.label?.trim() || modelId,
+          provider: cp.id,
+          protocol,
+          baseUrl,
+          apiKey,
+          headers: cp.headers,
+          sessionHeader: cp.sessionHeader,
+          contextLimit: model.contextLimit,
+          status,
+          aliases
+        })
+      }
+    }
+
+    const shouldDiscover =
+      protocol === "openai" &&
+      (cp.discoverModels === true ||
+        (cp.discoverModels !== false && (!cp.models || cp.models.length === 0)))
+    if (shouldDiscover) {
+      discoveryQueue.push({ provider: cp, baseUrl, apiKey, isLocal, pinnedIds })
+    }
+  }
+
+  if (discoveryQueue.length > 0) {
+    const discoveredCustom = await Promise.all(
+      discoveryQueue.map(async (entry) => ({
+        entry,
+        models: await probeOpenAiModels(
+          entry.baseUrl,
+          entry.apiKey,
+          fetchImpl,
+          entry.isLocal ? 1200 : 3000,
+          entry.provider.headers
+        )
+      }))
+    )
+    for (const { entry, models } of discoveredCustom) {
+      const cp = entry.provider
+      const status = entry.isLocal ? ("live" as const) : ("cloud" as const)
+      for (const m of models) {
+        if (entry.pinnedIds.has(m.id.toLowerCase())) continue
+        const aliases = [...new Set([`${cp.id}/${m.id}`, ...m.aliases])]
+        catalog.push({
+          id: m.id,
+          label: m.label,
+          provider: cp.id,
+          protocol: cp.protocol ?? "openai",
+          baseUrl: entry.baseUrl,
+          apiKey: entry.apiKey,
+          headers: cp.headers,
+          sessionHeader: cp.sessionHeader,
+          status,
+          aliases
+        })
+      }
+    }
+  }
+
+  if (includeCloud && !registeredProviderIds.has("opencode")) {
+    const opencodeKey = readEnv(env, "OPENCODE_API_KEY")
+    if (opencodeKey) {
+      for (const model of OPENCODE_CURATED_MODELS) {
+        catalog.push({
+          id: model.id,
+          label: model.label ?? model.id,
+          provider: "opencode",
+          protocol: "openai",
+          baseUrl: OPENCODE_INFERENCE_BASE_URL,
+          apiKey: opencodeKey,
+          sessionHeader: "x-opencode-session",
+          contextLimit: model.contextLimit,
+          status: "cloud",
+          aliases: [...new Set([`opencode/${model.id}`, ...(model.aliases ?? [])])]
+        })
+      }
     }
   }
 
@@ -1832,7 +1964,7 @@ interface OpenAiRequestBody {
   frequency_penalty?: number
   cache_prompt?: boolean
   preserve_thinking?: boolean
-  reasoning_effort?: ReasoningEffortProfile
+  reasoning_effort?: ReasoningEffortProfile | "max"
   in_place_effort?: boolean
   anchor_effort?: ReasoningEffortProfile
   coax_symbols?: PsionicCoaxSymbolsPayload
@@ -2102,6 +2234,8 @@ function sleepAbortable(ms: number, signal: AbortSignal): Promise<void> {
   })
 }
 
+const DEFAULT_OPENCODE_SESSION_ID = `ses_psi_${process.pid}`
+
 function buildProviderRequestSpec(
   endpoint: ChatEndpoint,
   messages: ReadonlyArray<ChatMessage>,
@@ -2110,7 +2244,8 @@ function buildProviderRequestSpec(
   decoderHarness: DecoderHarnessProfile | undefined,
   reasoningEffort: ReasoningEffortProfile | undefined,
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
-  stream: boolean = true
+  stream: boolean = true,
+  sessionId?: string | undefined
 ): {
   readonly isAnthropic: boolean
   readonly url: string
@@ -2119,14 +2254,28 @@ function buildProviderRequestSpec(
   readonly systemMessages: string
 } {
   const isAnthropic = endpoint.protocol === "anthropic"
+  const normalizedBaseUrl = normalizeBaseUrl(endpoint.baseUrl)
   const url = isAnthropic
-    ? `${normalizeBaseUrl(endpoint.baseUrl)}/messages`
-    : `${normalizeBaseUrl(endpoint.baseUrl)}/chat/completions`
+    ? `${normalizedBaseUrl}/messages`
+    : `${normalizedBaseUrl}/chat/completions`
 
   const headers = new Headers({
     "content-type": "application/json",
     accept: stream ? "text/event-stream" : "application/json"
   })
+  if (endpoint.headers) {
+    for (const [key, value] of Object.entries(endpoint.headers)) {
+      headers.set(key, value)
+    }
+  }
+  const sessionHeaderName =
+    endpoint.sessionHeader ??
+    (normalizedBaseUrl.toLowerCase().includes("opencode.ai/inference")
+      ? "x-opencode-session"
+      : undefined)
+  if (sessionHeaderName) {
+    headers.set(sessionHeaderName, sessionId?.trim() || DEFAULT_OPENCODE_SESSION_ID)
+  }
   if (isAnthropic) {
     if (endpoint.apiKey) headers.set("x-api-key", endpoint.apiKey)
     headers.set("anthropic-version", "2023-06-01")
@@ -2180,12 +2329,13 @@ function buildProviderRequestSpec(
     body = JSON.stringify(payload)
   } else {
     const isLocalQwen4 = isLocalPsionicQwen4Endpoint(endpoint)
+    const isDeepSeek = endpoint.model.toLowerCase().includes("deepseek")
     const openAiPayload: OpenAiRequestBody = {
       model: endpoint.model,
       max_tokens: isLocalQwen4 ? 8192 : 16384,
       stream,
       ...(stream ? { stream_options: { include_usage: true } } : {}),
-      messages: serializeOpenAiMessages(messages, isLocalQwen4, endpoint)
+      messages: serializeOpenAiMessages(messages, isLocalQwen4 || isDeepSeek, endpoint)
     }
     if (tools.length > 0) {
       openAiPayload.tools = tools.map((t) => ({
@@ -2223,7 +2373,19 @@ function buildProviderRequestSpec(
         }
       }
     } else if (reasoningEffort !== undefined && reasoningEffort !== "auto") {
-      openAiPayload.reasoning_effort = reasoningEffort
+      const isOpenCodeDeepSeek =
+        isDeepSeek && normalizedBaseUrl.toLowerCase().includes("opencode.ai/inference")
+      if (isOpenCodeDeepSeek) {
+        if (reasoningEffort === "xhigh") {
+          openAiPayload.reasoning_effort = "max"
+        } else if (reasoningEffort === "low" || reasoningEffort === "high") {
+          openAiPayload.reasoning_effort = reasoningEffort
+        } else if (reasoningEffort === "medium") {
+          openAiPayload.reasoning_effort = "high"
+        }
+      } else {
+        openAiPayload.reasoning_effort = reasoningEffort
+      }
     }
     body = JSON.stringify(openAiPayload)
   }
@@ -2241,7 +2403,8 @@ async function* iterateSseEvents(
   workspaceSnippets: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined,
   signal: AbortSignal,
   fetchImpl: typeof fetch,
-  retryOptions?: ProviderRetryOptions | undefined
+  retryOptions?: ProviderRetryOptions | undefined,
+  sessionId?: string | undefined
 ): AsyncGenerator<ChatTurnEvent> {
   const maxRetries = Math.max(
     0,
@@ -2270,7 +2433,8 @@ async function* iterateSseEvents(
     decoderHarness,
     reasoningEffort,
     workspaceSnippets,
-    true
+    true,
+    sessionId
   )
   let isAnthropic = spec.isAnthropic
   let systemMessages = spec.systemMessages
@@ -2375,7 +2539,8 @@ async function* iterateSseEvents(
           decoderHarness,
           reasoningEffort,
           workspaceSnippets,
-          true
+          true,
+          sessionId
         )
         isAnthropic = spec.isAnthropic
         systemMessages = spec.systemMessages
@@ -2409,7 +2574,8 @@ async function* iterateSseEvents(
         decoderHarness,
         reasoningEffort,
         workspaceSnippets,
-        true
+        true,
+        sessionId
       )
       isAnthropic = spec.isAnthropic
       systemMessages = spec.systemMessages
@@ -2783,6 +2949,7 @@ export function streamChatTurn(
     readonly decoderHarness?: DecoderHarnessProfile | undefined
     readonly reasoningEffort?: ReasoningEffortProfile | undefined
     readonly workspaceSnippets?: ReadonlyArray<Qwen4WorkspaceContextSnippet> | undefined
+    readonly sessionId?: string | undefined
     readonly signal?: AbortSignal | undefined
     readonly fetchImpl?: typeof fetch | undefined
     readonly retry?: ProviderRetryOptions | undefined
@@ -2811,7 +2978,8 @@ export function streamChatTurn(
       options.workspaceSnippets,
       controller.signal,
       fetchImpl,
-      options.retry
+      options.retry,
+      options.sessionId
     ),
     (error) =>
       error instanceof ChatProviderError

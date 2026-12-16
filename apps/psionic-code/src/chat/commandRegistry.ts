@@ -9,6 +9,7 @@
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
 import type { OpenAgentsStoredAuth } from "../auth/openagentsAuth.ts"
+import { executeCustomProviderCommand } from "./customProviders.ts"
 import {
   BUILTIN_COMMANDS,
   parseSlashCommand,
@@ -114,6 +115,7 @@ export type SlashActionResult =
   | { readonly kind: "login-api-key"; readonly apiKey: string }
   | { readonly kind: "logout" }
   | { readonly kind: "whoami" }
+  | { readonly kind: "provider-updated"; readonly text: string }
   | { readonly kind: "switch-mode"; readonly mode: ExecutionMode }
   | { readonly kind: "resume"; readonly selector?: string | undefined }
   | { readonly kind: "tbench"; readonly rawCommand: string }
@@ -404,6 +406,15 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       kind: "output",
       text: `Invalid reasoning effort '${target}'. Usage: /effort off | low | medium | high | xhigh | auto`
     }
+  },
+
+  provider: (args) => {
+    const parts = args.split(/\s+/).filter((p) => p.length > 0)
+    const result = executeCustomProviderCommand(parts)
+    if (result.changed) {
+      return { kind: "provider-updated", text: result.output }
+    }
+    return { kind: "output", text: result.output }
   },
 
   model: (args, _raw, ctx) => {

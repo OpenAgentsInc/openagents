@@ -109,8 +109,20 @@ export function formatModelDisplayName(
   if (lower === "google/gemini-4-carbon" || lower === "carbon") {
     return "Gemini 4 Carbon"
   }
+  if (
+    lower.includes("deepseek-v4.1-flash-ultra-fast") ||
+    lower.includes("deepseek-v4p1-flash-1017-ultrafast")
+  ) {
+    return "DeepSeek V4.1 Flash Ultra Fast"
+  }
+  if (lower.includes("deepseek-v4.1-flash-fast")) {
+    return "DeepSeek V4.1 Flash Fast"
+  }
   if (lower.includes("deepseek-v4.1-flash")) {
     return "DeepSeek V4.1 Flash"
+  }
+  if (lower.includes("deepseek-v4-pro")) {
+    return "DeepSeek V4 Pro"
   }
   if (lower.includes("deepseek-v4.1")) {
     return "DeepSeek V4.1"
@@ -140,6 +152,8 @@ export function formatEndpointBackend(
   if (provider === "openagents") {
     return "OpenAgents Cloud"
   }
+  if (provider === "opencode") return "OpenCode"
+  if (provider === "opencode-go") return "OpenCode Go"
   if (provider === "anthropic") return "Anthropic"
   if (provider === "openai") return "OpenAI"
   if (provider === "openrouter") return "OpenRouter"

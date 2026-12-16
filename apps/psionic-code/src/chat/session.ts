@@ -2549,6 +2549,7 @@ export class ChatSession {
         decoderHarness: this.decoderHarness,
         reasoningEffort: effectiveEffort,
         workspaceSnippets,
+        sessionId: this.transcript?.sessionId ?? this.workspaceSessionId,
         signal: options.signal,
         fetchImpl: options.fetchImpl
       }).pipe(

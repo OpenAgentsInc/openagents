@@ -224,9 +224,17 @@ export const AUTO_COMPACT_MAX_CONSECUTIVE_FAILURES = 3
 export const AUTO_COMPACT_RAPID_REFILL_LIMIT = 3
 
 export function resolveModelContextWindowTokens(
-  endpoint: Pick<ChatEndpoint, "model" | "provider">
+  endpoint: Pick<ChatEndpoint, "model" | "provider" | "contextLimit">
 ): number {
+  if (
+    endpoint.contextLimit !== undefined &&
+    Number.isFinite(endpoint.contextLimit) &&
+    endpoint.contextLimit >= 4_096
+  ) {
+    return endpoint.contextLimit
+  }
   const low = `${endpoint.provider} ${endpoint.model}`.toLowerCase()
+  if (low.includes("deepseek-v4")) return 1_000_000
   if (low.includes("gemini")) return 200_000
   if (low.includes("claude") || low.includes("anthropic")) return 200_000
   if (low.includes("gpt-5") || low.includes("gpt-4")) return 128_000
