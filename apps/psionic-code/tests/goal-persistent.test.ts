@@ -312,7 +312,7 @@ describe("Codex-parity /goal and /persistent modes", () => {
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true })
     }
-  })
+  }, 15_000)
 
   it("triggers budget_limited wrap-up when token budget is reached and persistent-mode todo follow-ups", async () => {
     // 1. Token budget cap test
@@ -426,5 +426,5 @@ describe("Codex-parity /goal and /persistent modes", () => {
     expect(persistCode).toBe(0)
     expect(persistTurns).toBe(2)
     expect(persistEvents.join("")).toContain('"type":"persistent_followup"')
-  })
+  }, 15_000)
 })

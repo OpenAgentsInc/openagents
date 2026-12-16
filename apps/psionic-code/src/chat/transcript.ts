@@ -612,7 +612,10 @@ export function createSubagentSidechainTranscript(options: {
   flushMeta()
 
   return {
-    writer: makeTranscriptWriter(dir, jsonlPath, options.subagentId),
+    writer: makeTranscriptWriter(dir, jsonlPath, options.subagentId, {
+      materialized: true,
+      initialLastUuid: startRecord.uuid ?? null
+    }),
     jsonlPath,
     metaPath,
     writeMeta(patch) {
