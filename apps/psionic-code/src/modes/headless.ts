@@ -25,6 +25,7 @@ import {
   ShutdownCoordinator,
   type ShutdownSignal
 } from "../runtime/shutdown.ts"
+import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { loadPolicyManifestFile, type PolicyManifest } from "../systemone/manifest.ts"
 
 export interface HeadlessRunOptions {
@@ -56,6 +57,13 @@ export interface HeadlessRunOptions {
   readonly mcpServers?: ReadonlyArray<string> | boolean | undefined
   readonly mcpManager?: McpManager | undefined
   readonly mcpFetchImpl?: typeof fetch | undefined
+  /** Explicit `--trust-workspace` flag unlocking repo-local settings and `.mcp.json` in headless mode. */
+  readonly trustWorkspace?: boolean | undefined
+  /** Enforce workspace trust gate in headless mode (default: `true`). */
+  readonly enforceWorkspaceTrust?: boolean | undefined
+  readonly managedSettingsPath?: string | undefined
+  readonly scrubEnv?: boolean | undefined
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
   readonly json?: boolean | undefined
   readonly signal?: AbortSignal | undefined
   readonly installSignalHandlers?: boolean | undefined
@@ -119,6 +127,14 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
   }
 
   const effectiveCwd = options.cwd ?? process.cwd()
+  const trustGate = await resolveWorkspaceTrustGate(effectiveCwd, {
+    homeDir: options.homeDir,
+    trustWorkspaceFlag: options.trustWorkspace,
+    headless: true
+  })
+  const effectiveTrustedWorkspace =
+    options.enforceWorkspaceTrust === false ? true : trustGate.trusted
+
   const persistentMode =
     options.persistent === true || options.goal !== undefined || options.rsi !== undefined
   const session = new ChatSession(
@@ -143,6 +159,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       persistGoal: options.rsi !== undefined && options.persistRsi !== false,
       policyManifest: loadedPolicyManifest,
       decisionSettings: options.decisionSettings,
+      trustedWorkspace: effectiveTrustedWorkspace,
+      managedSettingsPath: options.managedSettingsPath,
+      scrubEnv: options.scrubEnv,
+      envAllowlist: options.envAllowlist,
       headless: true
     }
   )
@@ -159,7 +179,10 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
       ? new McpManager({
           cwd: effectiveCwd,
           homeDir: options.homeDir,
-          fetchImpl: options.mcpFetchImpl
+          fetchImpl: options.mcpFetchImpl,
+          trustedWorkspace: effectiveTrustedWorkspace,
+          scrubEnv: session.isSubprocessEnvScrubbed(),
+          envAllowlist: session.getSubprocessEnvAllowlist()
         })
       : undefined)
 
@@ -267,6 +290,7 @@ export async function runHeadlessPrompt(options: HeadlessRunOptions): Promise<nu
           decoderHarness,
           reasoningEffort,
           policyManifestDigest: session.getPolicyManifest().manifestDigest,
+          workspaceTrusted: effectiveTrustedWorkspace,
           ...(mcpManager
             ? {
                 mcpServers: connectedMcpServers,

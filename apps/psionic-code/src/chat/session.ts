@@ -231,6 +231,21 @@ import {
   type ToolCallBatch
 } from "./toolOutputSpill.ts"
 import {
+  loadSettingsCascade,
+  watchSettingsCascade,
+  type PsionicSettings,
+  type SettingsCascadeResult,
+  type SettingsCascadeWatcherHandle,
+  type SettingsWarning
+} from "../runtime/settingsCascade.ts"
+import {
+  canonicalizeWorkspacePath,
+  inspectWorkspaceUntrustedArtifacts,
+  isWorkspaceTrusted,
+  revokeWorkspaceTrust as revokeWorkspaceTrustStore,
+  trustWorkspace as trustWorkspaceStore
+} from "../runtime/trust.ts"
+import {
   listSavedSessions,
   type LoadedSession,
   type SessionTranscriptWriter
@@ -446,6 +461,28 @@ export interface ChatSessionOptions {
   readonly webSearchOptions?: CreateWebSearchToolOptions | undefined
   readonly enableCodeMode?: boolean | undefined
   readonly codeModeMaxToolCalls?: number | undefined
+  /**
+   * Explicit workspace trust override. When omitted:
+   * - if `enforceWorkspaceTrust` is `true`, resolves via `isWorkspaceTrusted(cwd, { homeDir })`
+   * - otherwise defaults to `true` for backwards-compatible direct programmatic callers.
+   */
+  readonly trustedWorkspace?: boolean | undefined
+  /** Enforce workspace trust gate from persisted user trust state when `trustedWorkspace` is omitted. */
+  readonly enforceWorkspaceTrust?: boolean | undefined
+  /** Optional CLI-flag settings layer applied above `local` and below `managed`. */
+  readonly cliSettingsFlags?: Partial<PsionicSettings> | undefined
+  /** Optional override for managed enterprise settings path (primarily for tests). */
+  readonly managedSettingsPath?: string | undefined
+  /** Enable live settings reload watcher with self-write echo suppression (default: `false`). */
+  readonly watchSettings?: boolean | undefined
+  /** Optional callback invoked when watched settings files change externally. */
+  readonly onSettingsChange?:
+    | ((changedFiles: ReadonlyArray<string>, merged: SettingsCascadeResult) => void)
+    | undefined
+  /** Strip sensitive parent credentials from child subprocesses (default: `true`). */
+  readonly scrubEnv?: boolean | undefined
+  /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
 }
 
 function parseJsonArgsStrict(
@@ -512,7 +549,16 @@ export class ChatSession {
   private pinnedGotchas: ReadonlyArray<DiscoveredGotchaFile> = []
   private permissionMode: AgentPermissionMode = "auto"
   private readonly permissionModeFloor: AgentPermissionMode | undefined
-  private readonly configuredPermissionRules: Array<PermissionRule>
+  private readonly explicitPermissionRules: ReadonlyArray<PermissionRule>
+  private readonly loadSettingsPermissionsEnabled: boolean
+  private readonly cliSettingsFlags: Partial<PsionicSettings> | undefined
+  private readonly managedSettingsPath: string | undefined
+  private workspaceTrusted: boolean
+  private settingsCascade: SettingsCascadeResult
+  private settingsWatcher: SettingsCascadeWatcherHandle | undefined
+  private scrubEnvEnabled: boolean
+  private envAllowlist: ReadonlyArray<string> | undefined
+  private configuredPermissionRules: Array<PermissionRule>
   private readonly sessionAllowRules: Array<PermissionRule> = []
   private readonly worktreeRoot: string | undefined
   private readonly homeDir: string | undefined
@@ -651,21 +697,65 @@ export class ChatSession {
     this.homeDir = sessionOptions?.homeDir
     this.worktreeRoot = sessionOptions?.worktreeRoot
     this.sandboxConfig = sessionOptions?.sandbox
+    this.cliSettingsFlags = sessionOptions?.cliSettingsFlags
+    this.managedSettingsPath = sessionOptions?.managedSettingsPath
+    this.loadSettingsPermissionsEnabled = sessionOptions?.loadSettingsPermissions !== false
+    this.explicitPermissionRules = sessionOptions?.permissionRules ?? []
+    this.workspaceTrusted =
+      sessionOptions?.trustedWorkspace ??
+      (sessionOptions?.enforceWorkspaceTrust === true
+        ? isWorkspaceTrusted(this.cwd, { homeDir: this.homeDir })
+        : true)
+    this.settingsCascade = loadSettingsCascade({
+      cwd: this.cwd,
+      homeDir: this.homeDir,
+      trustedWorkspace: this.workspaceTrusted,
+      cliFlags: this.cliSettingsFlags,
+      managedSettingsPath: this.managedSettingsPath
+    })
+    const cascadedSettings = this.settingsCascade.settings
+    const cascadeDisableSandbox =
+      cascadedSettings.disableHostSandbox === true || cascadedSettings.sandbox?.enabled === false
     this.hostShellSandboxEnabled =
-      sessionOptions?.sandbox?.enabled ?? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+      sessionOptions?.sandbox?.enabled ??
+      (!cascadeDisableSandbox && process.env["OA_DISABLE_HOST_SANDBOX"] !== "1")
+    this.scrubEnvEnabled =
+      sessionOptions?.scrubEnv ??
+      (cascadedSettings.allowAllEnvVars === true || cascadedSettings.scrubSubprocessEnv === false
+        ? false
+        : true)
+    this.envAllowlist = sessionOptions?.envAllowlist ?? cascadedSettings.envAllowlist
     this.permissionModeFloor = sessionOptions?.permissionModeFloor
     this.permissionMode = enforcePermissionFloor(
       this.permissionModeFloor ?? "auto",
-      sessionOptions?.permissionMode ?? this.permissionModeFloor ?? "auto"
+      sessionOptions?.permissionMode ??
+        cascadedSettings.permissionMode ??
+        this.permissionModeFloor ??
+        "auto"
     )
     const persistedRules =
-      sessionOptions?.loadSettingsPermissions === false
+      !this.loadSettingsPermissionsEnabled
         ? []
-        : loadPersistedPermissionRules({ cwd: this.cwd, homeDir: this.homeDir })
-    this.configuredPermissionRules = [
-      ...(sessionOptions?.permissionRules ?? []),
-      ...persistedRules
-    ]
+        : loadPersistedPermissionRules({
+            cwd: this.cwd,
+            homeDir: this.homeDir,
+            trustedWorkspace: this.workspaceTrusted,
+            managedSettingsPath: this.managedSettingsPath
+          })
+    this.configuredPermissionRules = [...this.explicitPermissionRules, ...persistedRules]
+    if (sessionOptions?.watchSettings === true) {
+      this.settingsWatcher = watchSettingsCascade({
+        cwd: this.cwd,
+        homeDir: this.homeDir,
+        trustedWorkspace: this.workspaceTrusted,
+        cliFlags: this.cliSettingsFlags,
+        managedSettingsPath: this.managedSettingsPath,
+        onConfigChange: (changedFiles, merged) => {
+          this.applyReloadedSettingsCascade(merged)
+          sessionOptions.onSettingsChange?.(changedFiles, merged)
+        }
+      })
+    }
     if (sessionOptions?.initialHistory && sessionOptions.initialHistory.length > 0) {
       this.history = sessionOptions.initialHistory.map((m) => ({
         ...m,
@@ -802,7 +892,10 @@ export class ChatSession {
               initialHistory: input.initialHistory,
               worktreeRoot: input.worktreeRoot,
               homeDir: this.homeDir,
-              sandbox: this.getSandboxOptionsForChild()
+              sandbox: this.getSandboxOptionsForChild(),
+              trustedWorkspace: this.workspaceTrusted,
+              scrubEnv: this.scrubEnvEnabled,
+              envAllowlist: this.envAllowlist
             }
           )
       })
@@ -1232,6 +1325,135 @@ export class ChatSession {
   disposeLsp(): void {
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
+    this.disposeSettingsWatcher()
+  }
+
+  disposeSettingsWatcher(): void {
+    if (this.settingsWatcher) {
+      this.settingsWatcher.dispose()
+      this.settingsWatcher = undefined
+    }
+  }
+
+  isWorkspaceTrusted(): boolean {
+    return this.workspaceTrusted
+  }
+
+  getSettingsCascade(): SettingsCascadeResult {
+    return this.settingsCascade
+  }
+
+  getSettingsWarnings(): ReadonlyArray<SettingsWarning> {
+    return this.settingsCascade.warnings
+  }
+
+  isSubprocessEnvScrubbed(): boolean {
+    return this.scrubEnvEnabled
+  }
+
+  getSubprocessEnvAllowlist(): ReadonlyArray<string> | undefined {
+    return this.envAllowlist
+  }
+
+  private applyReloadedSettingsCascade(next: SettingsCascadeResult): void {
+    this.settingsCascade = next
+    const s = next.settings
+    if (this.loadSettingsPermissionsEnabled) {
+      const persisted = loadPersistedPermissionRules({
+        cwd: this.cwd,
+        homeDir: this.homeDir,
+        trustedWorkspace: this.workspaceTrusted,
+        managedSettingsPath: this.managedSettingsPath
+      })
+      this.configuredPermissionRules = [...this.explicitPermissionRules, ...persisted]
+    }
+    if (s.permissionMode !== undefined) {
+      this.permissionMode = enforcePermissionFloor(
+        this.permissionModeFloor ?? "auto",
+        s.permissionMode
+      )
+    }
+    if (s.envAllowlist !== undefined) {
+      this.envAllowlist = s.envAllowlist
+    }
+    if (s.allowAllEnvVars === true || s.scrubSubprocessEnv === false) {
+      this.scrubEnvEnabled = false
+    } else if (s.scrubSubprocessEnv === true) {
+      this.scrubEnvEnabled = true
+    }
+  }
+
+  reloadSettingsCascade(): SettingsCascadeResult {
+    const next = loadSettingsCascade({
+      cwd: this.cwd,
+      homeDir: this.homeDir,
+      trustedWorkspace: this.workspaceTrusted,
+      cliFlags: this.cliSettingsFlags,
+      managedSettingsPath: this.managedSettingsPath
+    })
+    this.applyReloadedSettingsCascade(next)
+    return next
+  }
+
+  grantWorkspaceTrust(): {
+    readonly trusted: boolean
+    readonly canonicalPath: string
+    readonly text: string
+  } {
+    const entry = trustWorkspaceStore(this.cwd, {
+      homeDir: this.homeDir,
+      source: "command"
+    })
+    this.workspaceTrusted = true
+    this.reloadSettingsCascade()
+    return {
+      trusted: true,
+      canonicalPath: entry.path,
+      text: `Workspace trusted: ${entry.path}\nRepo project settings and .mcp.json discovery are now enabled.`
+    }
+  }
+
+  revokeWorkspaceTrust(): {
+    readonly trusted: boolean
+    readonly canonicalPath: string
+    readonly text: string
+  } {
+    const canonicalPath = canonicalizeWorkspacePath(this.cwd)
+    const removed = revokeWorkspaceTrustStore(this.cwd, { homeDir: this.homeDir })
+    this.workspaceTrusted = false
+    this.reloadSettingsCascade()
+    return {
+      trusted: false,
+      canonicalPath,
+      text: removed
+        ? `Revoked workspace trust for ${canonicalPath}. Repo project settings and .mcp.json are now disabled.`
+        : `Workspace ${canonicalPath} marked untrusted (no persisted trust entry existed).`
+    }
+  }
+
+  formatWorkspaceTrustStatus(): string {
+    const canonicalPath = canonicalizeWorkspacePath(this.cwd)
+    const artifacts = inspectWorkspaceUntrustedArtifacts(canonicalPath)
+    const lines = [
+      `Workspace trust: ${this.workspaceTrusted ? "TRUSTED (Phase 2)" : "UNTRUSTED (Phase 1 safe env only)"}`,
+      `Workspace root:  ${canonicalPath}`
+    ]
+    if (artifacts.detectedPaths.length > 0) {
+      lines.push(`Repo config(s):  ${artifacts.detectedPaths.length} detected`)
+      for (const p of artifacts.detectedPaths) {
+        lines.push(`  • ${p}`)
+      }
+    } else {
+      lines.push("Repo config(s):  (none detected)")
+    }
+    if (this.settingsCascade.warnings.length > 0) {
+      lines.push(`Settings warnings (${this.settingsCascade.warnings.length}):`)
+      for (const w of this.settingsCascade.warnings) {
+        lines.push(`  • [${w.code}] ${w.message}`)
+      }
+    }
+    lines.push("Usage: /trust status | /trust grant | /trust revoke")
+    return lines.join("\n")
   }
 
   disposeSandboxWatchdog(): void {
@@ -2100,6 +2322,10 @@ export class ChatSession {
       getWorkspaceSessionId: () => this.workspaceSessionId,
       isCodeModeEnabled: () => this.codeModeEnabled,
       setCodeModeEnabled: (enabled) => this.setCodeModeEnabled(enabled),
+      isWorkspaceTrusted: () => this.isWorkspaceTrusted(),
+      grantWorkspaceTrust: () => this.grantWorkspaceTrust(),
+      revokeWorkspaceTrust: () => this.revokeWorkspaceTrust(),
+      formatWorkspaceTrustStatus: () => this.formatWorkspaceTrustStatus(),
       clear: () => this.clear(),
       disposeLsp: () => this.disposeLsp()
     }
@@ -2131,7 +2357,9 @@ export class ChatSession {
       endpointBaseUrl: this.endpoint.baseUrl,
       signal: options.signal,
       sandbox: this.buildActiveSandboxOptions(),
-      fileStateCache: this.fileStateCache
+      fileStateCache: this.fileStateCache,
+      scrubEnv: this.scrubEnvEnabled,
+      envAllowlist: this.envAllowlist
     }
 
     return this.streamMultiStepTurn(

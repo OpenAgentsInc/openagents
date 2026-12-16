@@ -1,0 +1,718 @@
+/**
+ * Layer 2 — Network, Proxy, Custom CA, and Client mTLS Hardening for Psionic Code.
+ *
+ * Guarantees loopback hosts (`127.0.0.1`, `localhost`, `::1`) always bypass proxies so
+ * local Psionic Metal (`http://127.0.0.1:8093`) and Decision-8B loopback calls never fail
+ * behind corporate `HTTP_PROXY`/`HTTPS_PROXY` environments, while cleanly loading custom
+ * CA bundles (`NODE_EXTRA_CA_CERTS` / `PSIONIC_CA_CERT`) and client mTLS certificates
+ * (`PSIONIC_CLIENT_CERT` + `PSIONIC_CLIENT_KEY`).
+ */
+import fs from "node:fs"
+import http from "node:http"
+import https from "node:https"
+import path from "node:path"
+import tls from "node:tls"
+
+export const LOOPBACK_NO_PROXY_HOSTS: ReadonlyArray<string> = [
+  "127.0.0.1",
+  "localhost",
+  "::1"
+]
+
+export class NetworkConfigError extends Error {
+  readonly code: string
+  readonly envVar?: string | undefined
+  readonly filePath?: string | undefined
+
+  constructor(
+    message: string,
+    options: {
+      readonly code: string
+      readonly envVar?: string | undefined
+      readonly filePath?: string | undefined
+    }
+  ) {
+    super(message)
+    this.name = "NetworkConfigError"
+    this.code = options.code
+    this.envVar = options.envVar
+    this.filePath = options.filePath
+  }
+}
+
+export interface NetworkConfigOverrides {
+  readonly httpProxy?: string | undefined
+  readonly httpsProxy?: string | undefined
+  readonly noProxy?: string | undefined
+  readonly caCertPaths?: ReadonlyArray<string> | undefined
+  readonly clientCertPath?: string | undefined
+  readonly clientKeyPath?: string | undefined
+  readonly strict?: boolean | undefined
+}
+
+export interface ResolvedNetworkConfig {
+  readonly httpProxy?: string | undefined
+  readonly httpsProxy?: string | undefined
+  readonly noProxy: string
+  readonly caCertPaths: ReadonlyArray<string>
+  readonly caCerts: ReadonlyArray<string>
+  readonly clientCertPath?: string | undefined
+  readonly clientKeyPath?: string | undefined
+  readonly clientCert?: string | undefined
+  readonly clientKey?: string | undefined
+  readonly tlsOptions: tls.ConnectionOptions
+  readonly hasProxy: boolean
+  readonly hasCustomTls: boolean
+  readonly errors: ReadonlyArray<string>
+}
+
+function normalizeHostEntry(raw: string): string {
+  return raw.trim().toLowerCase().replace(/^\[(.*)\]$/, "$1")
+}
+
+function splitNoProxyList(raw: string | undefined): Array<string> {
+  if (!raw) return []
+  return raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0)
+}
+
+/**
+ * Guarantee `127.0.0.1`, `localhost`, and `::1` are always present in both `NO_PROXY`
+ * and `no_proxy` so local loopback inference servers never route through an HTTP proxy.
+ */
+export function ensureLoopbackNoProxy(
+  env: Record<string, string | undefined> = process.env
+): string {
+  const existing = [
+    ...splitNoProxyList(env["NO_PROXY"]),
+    ...splitNoProxyList(env["no_proxy"])
+  ]
+  const seen = new Set<string>()
+  const merged: Array<string> = []
+
+  for (const item of existing) {
+    const key = normalizeHostEntry(item)
+    if (!seen.has(key)) {
+      seen.add(key)
+      merged.push(item)
+    }
+  }
+
+  for (const host of LOOPBACK_NO_PROXY_HOSTS) {
+    const key = normalizeHostEntry(host)
+    if (!seen.has(key)) {
+      seen.add(key)
+      merged.push(host)
+    }
+  }
+
+  const combined = merged.join(",")
+  env["NO_PROXY"] = combined
+  env["no_proxy"] = combined
+  return combined
+}
+
+function isLoopbackHostname(hostname: string): boolean {
+  const clean = normalizeHostEntry(hostname)
+  if (
+    clean === "localhost" ||
+    clean === "127.0.0.1" ||
+    clean === "::1" ||
+    clean === "0:0:0:0:0:0:0:1"
+  ) {
+    return true
+  }
+  if (clean.endsWith(".localhost")) return true
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(clean)) return true
+  return false
+}
+
+function defaultPortForProtocol(protocol: string): string {
+  if (protocol === "https:") return "443"
+  if (protocol === "http:") return "80"
+  return ""
+}
+
+function matchesNoProxyPattern(hostname: string, port: string, rawPattern: string): boolean {
+  const trimmed = rawPattern.trim()
+  if (trimmed.length === 0) return false
+  if (trimmed === "*") return true
+
+  let patternHost = trimmed
+  let patternPort: string | undefined
+
+  if (patternHost.startsWith("[")) {
+    const closeIdx = patternHost.indexOf("]")
+    if (closeIdx > 0) {
+      const rest = patternHost.slice(closeIdx + 1)
+      patternHost = patternHost.slice(1, closeIdx)
+      if (rest.startsWith(":")) {
+        patternPort = rest.slice(1)
+      }
+    }
+  } else {
+    const firstColon = patternHost.indexOf(":")
+    const lastColon = patternHost.lastIndexOf(":")
+    if (firstColon !== -1 && firstColon === lastColon) {
+      patternPort = patternHost.slice(firstColon + 1)
+      patternHost = patternHost.slice(0, firstColon)
+    }
+  }
+
+  if (patternPort && patternPort !== port) {
+    return false
+  }
+
+  const hostLower = normalizeHostEntry(hostname)
+  const patLower = normalizeHostEntry(patternHost)
+  if (patLower.length === 0) return false
+  if (hostLower === patLower) return true
+  if (patLower.startsWith(".")) {
+    return hostLower.endsWith(patLower) || hostLower === patLower.slice(1)
+  }
+  return hostLower.endsWith(`.${patLower}`)
+}
+
+/**
+ * Returns `true` when requests to `targetUrl` MUST bypass any configured HTTP/HTTPS proxy.
+ * Loopback hosts (`127.0.0.1`, `localhost`, `::1`, `127.*`) ALWAYS bypass proxies.
+ */
+export function shouldBypassProxy(
+  targetUrl: string | URL,
+  noProxy?: string | undefined
+): boolean {
+  let parsed: URL
+  try {
+    parsed = targetUrl instanceof URL ? targetUrl : new URL(targetUrl)
+  } catch {
+    return false
+  }
+
+  if (isLoopbackHostname(parsed.hostname)) {
+    return true
+  }
+
+  const effectiveNoProxy =
+    noProxy ?? process.env["NO_PROXY"] ?? process.env["no_proxy"] ?? ""
+  const entries = splitNoProxyList(effectiveNoProxy)
+  const port = parsed.port || defaultPortForProtocol(parsed.protocol)
+
+  for (const entry of entries) {
+    if (matchesNoProxyPattern(parsed.hostname, port, entry)) {
+      return true
+    }
+  }
+  return false
+}
+
+function splitEnvPathList(raw: string | undefined): Array<string> {
+  if (!raw || raw.trim().length === 0) return []
+  return raw
+    .split(path.delimiter)
+    .map((p) => p.trim())
+    .filter((p) => p.length > 0)
+}
+
+function loadPemFile(
+  filePath: string,
+  envVar: string,
+  kind: "ca" | "cert" | "key"
+): { readonly ok: true; readonly pem: string } | { readonly ok: false; readonly error: NetworkConfigError } {
+  const resolved = path.resolve(filePath)
+  let pem: string
+  try {
+    pem = fs.readFileSync(resolved, "utf8")
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      error: new NetworkConfigError(
+        `Failed to read ${envVar} PEM file at '${resolved}': ${detail}`,
+        { code: "PEM_READ_FAILED", envVar, filePath: resolved }
+      )
+    }
+  }
+
+  const trimmed = pem.trim()
+  if (trimmed.length === 0) {
+    return {
+      ok: false,
+      error: new NetworkConfigError(
+        `${envVar} PEM file at '${resolved}' is empty.`,
+        { code: "PEM_EMPTY", envVar, filePath: resolved }
+      )
+    }
+  }
+
+  if (kind === "ca" || kind === "cert") {
+    if (!trimmed.includes("-----BEGIN ") || !trimmed.includes("CERTIFICATE-----")) {
+      return {
+        ok: false,
+        error: new NetworkConfigError(
+          `${envVar} file at '${resolved}' does not contain a valid PEM certificate.`,
+          { code: "PEM_INVALID_CERT", envVar, filePath: resolved }
+        )
+      }
+    }
+  } else if (!trimmed.includes("-----BEGIN ") || !trimmed.includes("KEY-----")) {
+    return {
+      ok: false,
+      error: new NetworkConfigError(
+        `${envVar} file at '${resolved}' does not contain a valid PEM private key.`,
+        { code: "PEM_INVALID_KEY", envVar, filePath: resolved }
+      )
+    }
+  }
+
+  return { ok: true, pem }
+}
+
+/**
+ * Resolve proxy, loopback `NO_PROXY`, custom CA bundles (`NODE_EXTRA_CA_CERTS` /
+ * `PSIONIC_CA_CERT`), and client mTLS certificates (`PSIONIC_CLIENT_CERT` + `PSIONIC_CLIENT_KEY`).
+ */
+export function resolveNetworkConfig(
+  env: Readonly<Record<string, string | undefined>> = process.env,
+  overrides: NetworkConfigOverrides = {}
+): ResolvedNetworkConfig {
+  const httpProxy = (overrides.httpProxy ?? env["HTTP_PROXY"] ?? env["http_proxy"])?.trim() || undefined
+  const httpsProxy = (overrides.httpsProxy ?? env["HTTPS_PROXY"] ?? env["https_proxy"])?.trim() || undefined
+
+  const noProxyScratch: Record<string, string | undefined> = {
+    NO_PROXY: overrides.noProxy ?? env["NO_PROXY"],
+    no_proxy: overrides.noProxy ?? env["no_proxy"]
+  }
+  const noProxy = ensureLoopbackNoProxy(noProxyScratch)
+
+  const errors: Array<string> = []
+  const throwOrRecord = (err: NetworkConfigError): void => {
+    if (overrides.strict) {
+      throw err
+    }
+    errors.push(err.message)
+  }
+
+  const caEntries: Array<{ readonly filePath: string; readonly envVar: string }> = []
+  if (overrides.caCertPaths) {
+    for (const p of overrides.caCertPaths) {
+      if (p.trim().length > 0) caEntries.push({ filePath: p.trim(), envVar: "caCertPaths" })
+    }
+  } else {
+    for (const p of splitEnvPathList(env["NODE_EXTRA_CA_CERTS"])) {
+      caEntries.push({ filePath: p, envVar: "NODE_EXTRA_CA_CERTS" })
+    }
+    for (const p of splitEnvPathList(env["PSIONIC_CA_CERT"])) {
+      caEntries.push({ filePath: p, envVar: "PSIONIC_CA_CERT" })
+    }
+  }
+
+  const caCertPaths: Array<string> = []
+  const caCerts: Array<string> = []
+  const seenCa = new Set<string>()
+  for (const entry of caEntries) {
+    const resolved = path.resolve(entry.filePath)
+    if (seenCa.has(resolved)) continue
+    seenCa.add(resolved)
+    const loaded = loadPemFile(resolved, entry.envVar, "ca")
+    if (loaded.ok) {
+      caCertPaths.push(resolved)
+      caCerts.push(loaded.pem)
+    } else {
+      throwOrRecord(loaded.error)
+    }
+  }
+
+  const clientCertRaw = (overrides.clientCertPath ?? env["PSIONIC_CLIENT_CERT"])?.trim() || undefined
+  const clientKeyRaw = (overrides.clientKeyPath ?? env["PSIONIC_CLIENT_KEY"])?.trim() || undefined
+  let clientCertPath: string | undefined
+  let clientKeyPath: string | undefined
+  let clientCert: string | undefined
+  let clientKey: string | undefined
+
+  if (clientCertRaw && !clientKeyRaw) {
+    throwOrRecord(
+      new NetworkConfigError(
+        "PSIONIC_CLIENT_CERT is set without PSIONIC_CLIENT_KEY; both are required for mTLS.",
+        { code: "MTLS_INCOMPLETE_PAIR", envVar: "PSIONIC_CLIENT_KEY", filePath: clientCertRaw }
+      )
+    )
+  } else if (!clientCertRaw && clientKeyRaw) {
+    throwOrRecord(
+      new NetworkConfigError(
+        "PSIONIC_CLIENT_KEY is set without PSIONIC_CLIENT_CERT; both are required for mTLS.",
+        { code: "MTLS_INCOMPLETE_PAIR", envVar: "PSIONIC_CLIENT_CERT", filePath: clientKeyRaw }
+      )
+    )
+  } else if (clientCertRaw && clientKeyRaw) {
+    const loadedCert = loadPemFile(clientCertRaw, "PSIONIC_CLIENT_CERT", "cert")
+    const loadedKey = loadPemFile(clientKeyRaw, "PSIONIC_CLIENT_KEY", "key")
+    if (!loadedCert.ok) throwOrRecord(loadedCert.error)
+    if (!loadedKey.ok) throwOrRecord(loadedKey.error)
+    if (loadedCert.ok && loadedKey.ok) {
+      clientCertPath = path.resolve(clientCertRaw)
+      clientKeyPath = path.resolve(clientKeyRaw)
+      clientCert = loadedCert.pem
+      clientKey = loadedKey.pem
+    }
+  }
+
+  const hasCustomTls = caCerts.length > 0 || (clientCert !== undefined && clientKey !== undefined)
+  const tlsOptions: tls.ConnectionOptions = {
+    rejectUnauthorized: true,
+    ...(caCerts.length > 0 ? { ca: [...tls.rootCertificates, ...caCerts] } : {}),
+    ...(clientCert !== undefined && clientKey !== undefined
+      ? { cert: clientCert, key: clientKey }
+      : {})
+  }
+
+  return {
+    ...(httpProxy !== undefined ? { httpProxy } : {}),
+    ...(httpsProxy !== undefined ? { httpsProxy } : {}),
+    noProxy,
+    caCertPaths,
+    caCerts,
+    ...(clientCertPath !== undefined ? { clientCertPath } : {}),
+    ...(clientKeyPath !== undefined ? { clientKeyPath } : {}),
+    ...(clientCert !== undefined ? { clientCert } : {}),
+    ...(clientKey !== undefined ? { clientKey } : {}),
+    tlsOptions,
+    hasProxy: httpProxy !== undefined || httpsProxy !== undefined,
+    hasCustomTls,
+    errors
+  }
+}
+
+export function selectProxyUrl(
+  targetUrl: string | URL,
+  config: Pick<ResolvedNetworkConfig, "httpProxy" | "httpsProxy" | "noProxy">
+): string | undefined {
+  if (shouldBypassProxy(targetUrl, config.noProxy)) {
+    return undefined
+  }
+  let parsed: URL
+  try {
+    parsed = targetUrl instanceof URL ? targetUrl : new URL(targetUrl)
+  } catch {
+    return undefined
+  }
+  if (parsed.protocol === "https:") {
+    return config.httpsProxy ?? config.httpProxy
+  }
+  if (parsed.protocol === "http:") {
+    return config.httpProxy
+  }
+  return undefined
+}
+
+async function normalizeRequestBody(body: BodyInit | null | undefined): Promise<Buffer | undefined> {
+  if (body === undefined || body === null) return undefined
+  if (typeof body === "string") return Buffer.from(body, "utf8")
+  if (body instanceof Uint8Array) return Buffer.from(body)
+  if (body instanceof ArrayBuffer) return Buffer.from(body)
+  if (body instanceof URLSearchParams) return Buffer.from(body.toString(), "utf8")
+  if (body instanceof Blob) return Buffer.from(await body.arrayBuffer())
+  if (ArrayBuffer.isView(body)) {
+    return Buffer.from(body.buffer, body.byteOffset, body.byteLength)
+  }
+  // ReadableStream fallback
+  const reader = (body as ReadableStream<Uint8Array>).getReader()
+  const chunks: Array<Uint8Array> = []
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) break
+    if (value) chunks.push(value)
+  }
+  return Buffer.concat(chunks)
+}
+
+function incomingMessageToResponse(res: http.IncomingMessage): Response {
+  const headers = new Headers()
+  for (const [k, v] of Object.entries(res.headers)) {
+    if (v === undefined) continue
+    if (Array.isArray(v)) {
+      for (const item of v) headers.append(k, item)
+    } else {
+      headers.set(k, v)
+    }
+  }
+
+  const status = res.statusCode ?? 200
+  const statusText = res.statusMessage ?? ""
+  const nullBodyStatus = status === 101 || status === 204 || status === 205 || status === 304
+  if (nullBodyStatus) {
+    res.resume()
+    return new Response(null, { status, statusText, headers })
+  }
+
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      res.on("data", (chunk: Buffer | string) => {
+        controller.enqueue(typeof chunk === "string" ? Buffer.from(chunk) : new Uint8Array(chunk))
+      })
+      res.on("end", () => {
+        controller.close()
+      })
+      res.on("error", (err) => {
+        controller.error(err)
+      })
+    },
+    cancel() {
+      res.destroy()
+    }
+  })
+
+  return new Response(stream, { status, statusText, headers })
+}
+
+function proxyAuthHeader(proxyUrl: URL): string | undefined {
+  if (!proxyUrl.username && !proxyUrl.password) return undefined
+  const creds = `${decodeURIComponent(proxyUrl.username)}:${decodeURIComponent(proxyUrl.password)}`
+  return `Basic ${Buffer.from(creds, "utf8").toString("base64")}`
+}
+
+async function performNodeHttpRequest(
+  targetUrl: URL,
+  init: RequestInit,
+  config: ResolvedNetworkConfig,
+  proxyUrlStr: string | undefined
+): Promise<Response> {
+  const method = (init.method ?? "GET").toUpperCase()
+  const headers = new Headers(init.headers)
+  const rawHeaders: Record<string, string> = {}
+  headers.forEach((value, key) => {
+    rawHeaders[key] = value
+  })
+  const bodyBuf = await normalizeRequestBody(init.body)
+  if (bodyBuf && !headers.has("content-length")) {
+    rawHeaders["content-length"] = String(bodyBuf.byteLength)
+  }
+
+  const signal = init.signal ?? undefined
+  if (signal?.aborted) {
+    throw signal.reason instanceof Error ? signal.reason : new Error("Request aborted")
+  }
+
+  // Case 1: Direct HTTPS with custom CA / client mTLS
+  if (!proxyUrlStr) {
+    return new Promise<Response>((resolve, reject) => {
+      const mod = targetUrl.protocol === "https:" ? https : http
+      const req = mod.request(
+        targetUrl,
+        {
+          method,
+          headers: rawHeaders,
+          ...(targetUrl.protocol === "https:"
+            ? {
+                ca: config.tlsOptions.ca,
+                cert: config.tlsOptions.cert,
+                key: config.tlsOptions.key,
+                rejectUnauthorized: config.tlsOptions.rejectUnauthorized
+              }
+            : {})
+        },
+        (res) => resolve(incomingMessageToResponse(res))
+      )
+      const onAbort = (): void => {
+        req.destroy(signal?.reason instanceof Error ? signal.reason : new Error("Request aborted"))
+      }
+      signal?.addEventListener("abort", onAbort, { once: true })
+      req.on("error", (err) => {
+        signal?.removeEventListener("abort", onAbort)
+        reject(err)
+      })
+      req.on("response", () => {
+        signal?.removeEventListener("abort", onAbort)
+      })
+      if (bodyBuf) req.write(bodyBuf)
+      req.end()
+    })
+  }
+
+  const proxyUrl = new URL(proxyUrlStr)
+  const proxyAuth = proxyAuthHeader(proxyUrl)
+  const proxyPort =
+    proxyUrl.port ? Number.parseInt(proxyUrl.port, 10) : proxyUrl.protocol === "https:" ? 443 : 80
+
+  // Case 2: Plain HTTP request via HTTP proxy
+  if (targetUrl.protocol === "http:") {
+    return new Promise<Response>((resolve, reject) => {
+      const reqHeaders: Record<string, string> = {
+        host: targetUrl.host,
+        ...rawHeaders,
+        ...(proxyAuth ? { "proxy-authorization": proxyAuth } : {})
+      }
+      const mod = proxyUrl.protocol === "https:" ? https : http
+      const req = mod.request(
+        {
+          hostname: proxyUrl.hostname,
+          port: proxyPort,
+          method,
+          path: targetUrl.toString(),
+          headers: reqHeaders,
+          ...(proxyUrl.protocol === "https:"
+            ? {
+                ca: config.tlsOptions.ca,
+                cert: config.tlsOptions.cert,
+                key: config.tlsOptions.key,
+                rejectUnauthorized: config.tlsOptions.rejectUnauthorized
+              }
+            : {})
+        },
+        (res) => resolve(incomingMessageToResponse(res))
+      )
+      const onAbort = (): void => {
+        req.destroy(signal?.reason instanceof Error ? signal.reason : new Error("Request aborted"))
+      }
+      signal?.addEventListener("abort", onAbort, { once: true })
+      req.on("error", (err) => {
+        signal?.removeEventListener("abort", onAbort)
+        reject(err)
+      })
+      req.on("response", () => {
+        signal?.removeEventListener("abort", onAbort)
+      })
+      if (bodyBuf) req.write(bodyBuf)
+      req.end()
+    })
+  }
+
+  // Case 3: HTTPS request via HTTP CONNECT proxy tunnel
+  const targetPort = targetUrl.port ? Number.parseInt(targetUrl.port, 10) : 443
+  const connectAuthority = `${targetUrl.hostname}:${targetPort}`
+
+  return new Promise<Response>((resolve, reject) => {
+    const connectMod = proxyUrl.protocol === "https:" ? https : http
+    const connectReq = connectMod.request({
+      hostname: proxyUrl.hostname,
+      port: proxyPort,
+      method: "CONNECT",
+      path: connectAuthority,
+      headers: {
+        host: connectAuthority,
+        ...(proxyAuth ? { "proxy-authorization": proxyAuth } : {})
+      },
+      ...(proxyUrl.protocol === "https:"
+        ? {
+            ca: config.tlsOptions.ca,
+            cert: config.tlsOptions.cert,
+            key: config.tlsOptions.key,
+            rejectUnauthorized: config.tlsOptions.rejectUnauthorized
+          }
+        : {})
+    })
+
+    const onAbort = (): void => {
+      connectReq.destroy(
+        signal?.reason instanceof Error ? signal.reason : new Error("Request aborted")
+      )
+    }
+    signal?.addEventListener("abort", onAbort, { once: true })
+
+    connectReq.on("error", (err) => {
+      signal?.removeEventListener("abort", onAbort)
+      reject(err)
+    })
+
+    connectReq.on("connect", (proxyRes, socket) => {
+      if (proxyRes.statusCode !== 200) {
+        socket.destroy()
+        signal?.removeEventListener("abort", onAbort)
+        reject(
+          new Error(
+            `HTTP proxy CONNECT to ${connectAuthority} failed with status ${proxyRes.statusCode ?? "unknown"}`
+          )
+        )
+        return
+      }
+
+      const tlsSocket = tls.connect({
+        socket,
+        servername: targetUrl.hostname,
+        ca: config.tlsOptions.ca,
+        cert: config.tlsOptions.cert,
+        key: config.tlsOptions.key,
+        rejectUnauthorized: config.tlsOptions.rejectUnauthorized
+      })
+
+      const innerReq = https.request(
+        {
+          hostname: targetUrl.hostname,
+          port: targetPort,
+          method,
+          path: `${targetUrl.pathname}${targetUrl.search}`,
+          headers: {
+            host: targetUrl.host,
+            ...rawHeaders
+          },
+          createConnection: () => tlsSocket
+        },
+        (res) => {
+          signal?.removeEventListener("abort", onAbort)
+          resolve(incomingMessageToResponse(res))
+        }
+      )
+
+      innerReq.on("error", (err) => {
+        signal?.removeEventListener("abort", onAbort)
+        reject(err)
+      })
+      if (bodyBuf) innerReq.write(bodyBuf)
+      innerReq.end()
+    })
+
+    connectReq.end()
+  })
+}
+
+/**
+ * Create a `fetch`-compatible function enforcing loopback proxy bypass, HTTP/HTTPS
+ * proxy routing, custom CA bundles (`NODE_EXTRA_CA_CERTS` / `PSIONIC_CA_CERT`), and
+ * client mTLS certificates (`PSIONIC_CLIENT_CERT` + `PSIONIC_CLIENT_KEY`).
+ */
+export function createHardenedFetch(
+  config?: ResolvedNetworkConfig,
+  baseFetch: typeof fetch = fetch
+): typeof fetch {
+  const resolved = config ?? resolveNetworkConfig()
+  if (resolved.errors.length > 0) {
+    throw new NetworkConfigError(
+      `Invalid network/TLS configuration: ${resolved.errors.join("; ")}`,
+      { code: "INVALID_NETWORK_CONFIG" }
+    )
+  }
+
+  return async (input: string | URL | Request, init?: RequestInit): Promise<Response> => {
+    let urlStr: string
+    let mergedInit: RequestInit = init ?? {}
+    if (input instanceof Request) {
+      urlStr = input.url
+      const reqHeaders = new Headers(input.headers)
+      if (init?.headers) {
+        new Headers(init.headers).forEach((v, k) => reqHeaders.set(k, v))
+      }
+      const resolvedBody = init?.body ?? (input.body ? await input.clone().arrayBuffer() : null)
+      const resolvedSignal = init?.signal ?? input.signal
+      mergedInit = {
+        method: init?.method ?? input.method,
+        headers: reqHeaders,
+        ...(resolvedBody !== null ? { body: resolvedBody } : {}),
+        ...(resolvedSignal !== null ? { signal: resolvedSignal } : {})
+      }
+    } else {
+      urlStr = input instanceof URL ? input.toString() : input
+    }
+
+    const parsed = new URL(urlStr)
+    const proxyUrl = selectProxyUrl(parsed, resolved)
+    const needsCustomTransport =
+      proxyUrl !== undefined || (parsed.protocol === "https:" && resolved.hasCustomTls)
+
+    if (!needsCustomTransport) {
+      return baseFetch(input, init)
+    }
+
+    return performNodeHttpRequest(parsed, mergedInit, resolved, proxyUrl)
+  }
+}

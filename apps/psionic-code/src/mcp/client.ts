@@ -38,6 +38,7 @@ import type {
   WorkspaceToolJsonSchemaType,
   WorkspaceToolParameters
 } from "../tools/workspaceTools.ts"
+import { scrubSubprocessEnv } from "../runtime/secretScrub.ts"
 import { PSIONIC_CODE_VERSION } from "../version.ts"
 
 const MCP_PROTOCOL_VERSION = "2024-11-05"
@@ -843,12 +844,22 @@ class StdioMcpConnection implements McpTransportConnection {
     command: string,
     args: ReadonlyArray<string>,
     extraEnvPairs: ReadonlyArray<readonly [string, string]>,
-    cwd: string
-  ) {
-    const childEnv: NodeJS.ProcessEnv = { ...process.env }
-    for (const [k, v] of extraEnvPairs) {
-      childEnv[k] = v
+    cwd: string,
+    envOptions?: {
+      readonly baseEnv?: Readonly<Record<string, string | undefined>> | undefined
+      readonly scrubEnv?: boolean | undefined
+      readonly envAllowlist?: ReadonlyArray<string> | undefined
     }
+  ) {
+    const explicitEnv: Record<string, string> = {}
+    for (const [k, v] of extraEnvPairs) {
+      explicitEnv[k] = v
+    }
+    const childEnv: NodeJS.ProcessEnv = scrubSubprocessEnv(envOptions?.baseEnv ?? process.env, {
+      scrubEnv: envOptions?.scrubEnv !== false,
+      envAllowlist: envOptions?.envAllowlist,
+      extraEnv: explicitEnv
+    })
 
     this.child = spawn(command, [...args], {
       cwd,
@@ -1235,6 +1246,15 @@ export interface McpManagerOptions {
   readonly maxReconnectAttempts?: number | undefined
   readonly oauthAuthorize?: McpOAuthAuthorizeHandler | undefined
   readonly onOAuthAuthorizeUrl?: ((url: string) => void) | undefined
+  /**
+   * When `false`, repo-local `.mcp.json` / `.cursor/mcp.json` servers are skipped and
+   * cannot be activated until workspace trust is granted (default: `true` for direct callers).
+   */
+  readonly trustedWorkspace?: boolean | undefined
+  /** Strip sensitive parent env vars from stdio MCP child processes (default: `true`). */
+  readonly scrubEnv?: boolean | undefined
+  /** Explicit parent env variable names allowed through stdio MCP secret scrubbing. */
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
 }
 
 export class McpManager {
@@ -1246,6 +1266,9 @@ export class McpManager {
   private readonly maxReconnectAttempts: number
   private readonly oauthAuthorize?: McpOAuthAuthorizeHandler | undefined
   private readonly onOAuthAuthorizeUrl?: ((url: string) => void) | undefined
+  private trustedWorkspace: boolean
+  private readonly scrubEnv: boolean
+  private readonly envAllowlist: ReadonlyArray<string> | undefined
   private readonly states = new Map<string, McpServerState>()
   private readonly connections = new Map<string, McpTransportConnection>()
   private readonly reconnectAttempts = new Map<string, number>()
@@ -1262,13 +1285,36 @@ export class McpManager {
     )
     this.oauthAuthorize = options.oauthAuthorize
     this.onOAuthAuthorizeUrl = options.onOAuthAuthorizeUrl
+    this.trustedWorkspace = options.trustedWorkspace ?? true
+    this.scrubEnv = options.scrubEnv ?? true
+    this.envAllowlist = options.envAllowlist
     this.refreshDiscovery()
+  }
+
+  isWorkspaceTrusted(): boolean {
+    return this.trustedWorkspace
+  }
+
+  setWorkspaceTrusted(trusted: boolean): ReadonlyArray<McpServerState> {
+    this.trustedWorkspace = trusted
+    if (!trusted) {
+      const resolvedCwd = path.resolve(this.cwd)
+      for (const [, state] of this.states) {
+        const isRepoLocal = state.spec.sources.some((src) =>
+          path.resolve(src.filePath).startsWith(resolvedCwd + path.sep)
+        )
+        if (isRepoLocal) {
+          this.disconnectServer(state.spec.name)
+        }
+      }
+    }
+    return this.refreshDiscovery()
   }
 
   refreshDiscovery(): ReadonlyArray<McpServerState> {
     const psionicServers = readPsionicMcpConfig(this.homeDir)
     const discovered = discoverLocalAgentMcpServers({
-      workspaceDir: this.cwd,
+      ...(this.trustedWorkspace ? { workspaceDir: this.cwd } : {}),
       homeDir: this.homeDir,
       env: this.env
     })
@@ -1278,6 +1324,18 @@ export class McpManager {
       const k = normalizeServerKey(s.name)
       if (!merged.has(k)) {
         merged.set(k, s)
+      }
+    }
+
+    for (const key of [...this.states.keys()]) {
+      if (!merged.has(key)) {
+        const conn = this.connections.get(key)
+        if (conn) {
+          conn.close()
+          this.connections.delete(key)
+        }
+        this.reconnectAttempts.delete(key)
+        this.states.delete(key)
       }
     }
 
@@ -1399,7 +1457,11 @@ export class McpManager {
     let conn: McpTransportConnection
     if (state.spec.transport === "stdio" && state.spec.command) {
       const envPairs = resolveEnvPairs(state.spec.env, this.env)
-      conn = new StdioMcpConnection(state.spec.command, state.spec.args ?? [], envPairs, this.cwd)
+      conn = new StdioMcpConnection(state.spec.command, state.spec.args ?? [], envPairs, this.cwd, {
+        baseEnv: this.env,
+        scrubEnv: this.scrubEnv,
+        envAllowlist: this.envAllowlist
+      })
     } else if (state.spec.transport === "http" && state.spec.url) {
       conn = this.createHttpConnection(key, state, state.spec.url)
     } else {

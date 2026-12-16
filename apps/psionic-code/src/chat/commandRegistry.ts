@@ -182,6 +182,12 @@ export type SlashActionResult =
       readonly enabled: boolean
       readonly text: string
     }
+  | {
+      readonly kind: "trust-changed"
+      readonly trusted: boolean
+      readonly canonicalPath: string
+      readonly text: string
+    }
   | { readonly kind: "exit" }
   | { readonly kind: "prompt"; readonly prompt: string }
 
@@ -247,6 +253,18 @@ export interface CommandSessionAdapter {
   readonly getWorkspaceSessionId: () => string
   readonly isCodeModeEnabled: () => boolean
   readonly setCodeModeEnabled: (enabled: boolean) => boolean
+  readonly isWorkspaceTrusted: () => boolean
+  readonly grantWorkspaceTrust: () => {
+    readonly trusted: boolean
+    readonly canonicalPath: string
+    readonly text: string
+  }
+  readonly revokeWorkspaceTrust: () => {
+    readonly trusted: boolean
+    readonly canonicalPath: string
+    readonly text: string
+  }
+  readonly formatWorkspaceTrustStatus: () => string
   readonly clear: () => void
   readonly disposeLsp: () => void
 }
@@ -1245,6 +1263,38 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
       text: next
         ? `Code Mode enabled — programmatic \`${EXECUTE_BATCH_TOOL_NAME}\` is now registered (every inner tool call remains gated by session permissions).`
         : `Code Mode disabled — \`${EXECUTE_BATCH_TOOL_NAME}\` removed from active tools.`
+    }
+  },
+
+  trust: (args, _raw, ctx) => {
+    const sub = (args.trim().split(/\s+/)[0] ?? "status").toLowerCase()
+    if (sub === "" || sub === "status") {
+      return {
+        kind: "output",
+        text: ctx.formatWorkspaceTrustStatus()
+      }
+    }
+    if (sub === "grant" || sub === "allow" || sub === "on") {
+      const res = ctx.grantWorkspaceTrust()
+      return {
+        kind: "trust-changed",
+        trusted: res.trusted,
+        canonicalPath: res.canonicalPath,
+        text: res.text
+      }
+    }
+    if (sub === "revoke" || sub === "deny" || sub === "off") {
+      const res = ctx.revokeWorkspaceTrust()
+      return {
+        kind: "trust-changed",
+        trusted: res.trusted,
+        canonicalPath: res.canonicalPath,
+        text: res.text
+      }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /trust [status|grant|revoke]"
     }
   }
 }

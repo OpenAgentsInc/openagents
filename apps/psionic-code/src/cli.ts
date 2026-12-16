@@ -68,6 +68,7 @@ export interface ParsedCliArgs {
   readonly persistent?: boolean | undefined
   readonly policyPath?: string | undefined
   readonly mcpServers?: ReadonlyArray<string> | undefined
+  readonly trustWorkspace?: boolean | undefined
   readonly replayTracesPath?: string | undefined
   readonly exportLoraPath?: string | undefined
   readonly exportNipOptPath?: string | undefined
@@ -121,6 +122,7 @@ export function formatHelp(): string {
     "  --persistent            Start session in persistent mode (Codex /persistent parity)",
     "  --policy PATH           Load a custom System One PolicyManifest JSON file",
     "  --mcp [NAMES|all]       Connect discovered MCP server(s) (comma-separated names or 'all')",
+    "  --trust-workspace       Explicitly trust the current workspace (enables repo settings & .mcp.json)",
     "  --system TEXT           Override system prompt",
     "",
     "Output & Export Options:",
@@ -175,6 +177,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
   let maxContinuations: number | undefined
   let policyPath: string | undefined
   let mcpServers: Array<string> | undefined
+  let trustWorkspace: boolean | undefined
   let replayTracesPath: string | undefined
   let exportLoraPath: string | undefined
   let exportNipOptPath: string | undefined
@@ -368,6 +371,10 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     }
     if (arg === "--persistent") {
       persistent = true
+      continue
+    }
+    if (arg === "--trust-workspace") {
+      trustWorkspace = true
       continue
     }
     if (arg === "--goal") {
@@ -854,6 +861,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
       persistent,
       policyPath,
       mcpServers,
+      trustWorkspace,
       noBrowser,
       json
     }
@@ -883,6 +891,7 @@ export function parseCliArgs(argv: ReadonlyArray<string>): ParsedCliArgs {
     persistent,
     policyPath,
     mcpServers,
+    trustWorkspace,
     noBrowser,
     json
   }
@@ -927,6 +936,8 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     process.stderr.write(`${parsed.error ?? "Invalid arguments"}\n`)
     return 2
   }
+  const { ensureLoopbackNoProxy } = await import("./runtime/network.ts")
+  ensureLoopbackNoProxy()
   if (parsed.mode === "login") {
     const { runLoginCli } = await import("./modes/authCli.ts")
     return runLoginCli({
@@ -1044,6 +1055,7 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
       persistent: parsed.persistent,
       policyPath: parsed.policyPath,
       mcpServers: parsed.mcpServers,
+      trustWorkspace: parsed.trustWorkspace,
       json: parsed.json
     })
   }
@@ -1103,7 +1115,8 @@ export async function main(argv: ReadonlyArray<string>): Promise<number> {
     rsiCapUsdMicros: parsed.rsiCapUsdMicros,
     rsiCloud: parsed.rsiCloud,
     maxContinuations: parsed.maxContinuations,
-    persistent: parsed.persistent
+    persistent: parsed.persistent,
+    trustWorkspace: parsed.trustWorkspace
   })
   return 0
 }

@@ -203,6 +203,12 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "trust",
+    kind: "local",
+    description: "Inspect, grant, or revoke workspace trust for repo settings and MCP servers",
+    argumentHint: "[status|grant|revoke]"
+  },
+  {
     name: "checkpoint",
     kind: "local",
     description: "Save a git workspace checkpoint",

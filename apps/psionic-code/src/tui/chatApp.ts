@@ -104,6 +104,8 @@ import {
   type SavedSessionSummary
 } from "../chat/transcript.ts"
 import { McpManager } from "../mcp/client.ts"
+import { ensureLoopbackNoProxy } from "../runtime/network.ts"
+import { resolveWorkspaceTrustGate } from "../runtime/trust.ts"
 import { PSIONIC_CODE_NAME, PSIONIC_CODE_VERSION } from "../version.ts"
 import {
   BUILTIN_SLASH_COMMANDS,
@@ -186,6 +188,13 @@ export interface LaunchChatTuiOptions {
   readonly rsiCloud?: boolean | undefined
   readonly maxContinuations?: number | undefined
   readonly persistent?: boolean | undefined
+  readonly trustWorkspace?: boolean | undefined
+  readonly promptForWorkspaceTrust?:
+    | ((request: {
+        readonly cwd: string
+        readonly canonicalPath: string
+      }) => Promise<boolean>)
+    | undefined
 }
 
 interface ToolTreeRow {
@@ -240,6 +249,7 @@ function configureBundledOpenTuiRenderLib(): void {
 }
 
 export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise<void> {
+  ensureLoopbackNoProxy()
   configureBundledOpenTuiRenderLib()
   const systemPrompt = options.systemPrompt
   const initialSavedPrefs = readStoredPreferences()
@@ -248,8 +258,18 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   let activeThemeName: ThemePresetName = resolvedTheme.name
   let activeMode: ExecutionMode = options.mode ?? initialSavedPrefs?.mode ?? "auto"
   const displayCwd = formatDisplayPath(process.cwd(), os.homedir())
+  const trustGate = await resolveWorkspaceTrustGate(process.cwd(), {
+    trustWorkspaceFlag: options.trustWorkspace,
+    headless: false,
+    promptForTrust: options.promptForWorkspaceTrust
+      ? (req) => options.promptForWorkspaceTrust!({ cwd: req.cwd, canonicalPath: req.canonicalPath })
+      : undefined
+  })
   const workspaceFileIndex = new WorkspaceFileIndex(process.cwd())
-  const mcpManager = new McpManager({ cwd: process.cwd() })
+  const mcpManager = new McpManager({
+    cwd: process.cwd(),
+    trustedWorkspace: trustGate.trusted
+  })
   let showThinking = true
   let autocompleteItems: ReadonlyArray<AutocompleteItem> = []
   let autocompleteIndex = 0
@@ -1503,7 +1523,9 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
               options.persistent === true ||
               options.goal !== undefined ||
               options.rsi !== undefined,
-            maxGoalContinuations: options.maxContinuations
+            maxGoalContinuations: options.maxContinuations,
+            trustedWorkspace: trustGate.trusted,
+            watchSettings: true
           }
         )
         session.prewarmPrefix()
@@ -2136,6 +2158,15 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
       } else {
         appendNotice(`Rewind failed: ${restored.error ?? "unknown error"}`, theme.feedback.error)
       }
+      return
+    }
+    if (action.kind === "trust-changed") {
+      mcpManager.setWorkspaceTrusted(action.trusted)
+      session.setDynamicTools(mcpManager.getWorkspaceTools())
+      appendNotice(
+        action.text,
+        action.trusted ? theme.feedback.success : theme.feedback.warning
+      )
       return
     }
     if (action.kind === "mcp") {

@@ -1,0 +1,869 @@
+/**
+ * Layer 2 — 4-layer (+CLI flags) deep-merged settings cascade, security-invariant
+ * enforcement, `O_EXCL` lockfile writes, `.bak` rotation, corrupt-JSON warnings,
+ * idempotent `schemaVersion`-gated migrations, and live reload watcher with self-write
+ * echo suppression.
+ *
+ * Precedence order (lowest to highest):
+ *   user < project (trusted workspaces only) < local < cliFlags < managed
+ */
+import crypto from "node:crypto"
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+import type { AgentPermissionMode } from "../chat/permissions.ts"
+import { parsePermissionRulesFromSettingsJson, type PermissionRule } from "../chat/permissions.ts"
+import type {
+  DecoderHarnessProfile,
+  PreferenceExecutionMode,
+  PreferenceThemeName,
+  ReasoningEffortProfile
+} from "../chat/preferences.ts"
+import type { PermissionRuleSource } from "../contracts/permission.ts"
+import {
+  atomicWriteFileWithBackup,
+  isWorkspaceTrusted,
+  withFileLock,
+  withFileLockSync,
+  type FileLockOptions
+} from "./trust.ts"
+
+export const CURRENT_SETTINGS_SCHEMA_VERSION = 2
+
+export type SettingsLayerName = "user" | "project" | "local" | "cliFlags" | "managed"
+
+export interface SettingsPermissionsBlock {
+  readonly allow?: ReadonlyArray<string> | undefined
+  readonly ask?: ReadonlyArray<string> | undefined
+  readonly deny?: ReadonlyArray<string> | undefined
+  readonly rules?:
+    | ReadonlyArray<{
+        readonly toolName: string
+        readonly behavior: "allow" | "ask" | "deny"
+        readonly pattern?: string | undefined
+      }>
+    | undefined
+}
+
+export interface SettingsSandboxBlock {
+  readonly enabled?: boolean | undefined
+  readonly extraAllowedWriteDirs?: ReadonlyArray<string> | undefined
+  readonly extraDeniedWriteDirs?: ReadonlyArray<string> | undefined
+  readonly maxOutputBytes?: number | undefined
+}
+
+export interface SettingsNetworkBlock {
+  readonly httpProxy?: string | undefined
+  readonly httpsProxy?: string | undefined
+  readonly noProxy?: string | undefined
+  readonly caCertPath?: string | undefined
+  readonly clientCertPath?: string | undefined
+  readonly clientKeyPath?: string | undefined
+}
+
+export interface PsionicSettings {
+  readonly schemaVersion?: number | undefined
+  readonly mode?: PreferenceExecutionMode | undefined
+  readonly model?: string | undefined
+  readonly subagentModel?: string | undefined
+  readonly subagentEffort?: string | undefined
+  readonly provider?: string | undefined
+  readonly baseUrl?: string | undefined
+  readonly decoderHarness?: DecoderHarnessProfile | undefined
+  readonly theme?: PreferenceThemeName | undefined
+  readonly reasoningEffort?: ReasoningEffortProfile | undefined
+  readonly permissionMode?: AgentPermissionMode | undefined
+  readonly permissions?: SettingsPermissionsBlock | undefined
+  readonly disableHostSandbox?: boolean | undefined
+  readonly sandbox?: SettingsSandboxBlock | undefined
+  readonly allowAllEnvVars?: boolean | undefined
+  readonly scrubSubprocessEnv?: boolean | undefined
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
+  readonly memoryDir?: string | undefined
+  readonly managedPolicy?: Readonly<Record<string, unknown>> | undefined
+  readonly hooks?: Readonly<Record<string, unknown>> | undefined
+  readonly network?: SettingsNetworkBlock | undefined
+  readonly [key: string]: unknown
+}
+
+export type SettingsWarningCode =
+  | "malformed_json"
+  | "security_override_rejected"
+  | "untrusted_project_skipped"
+  | "read_error"
+
+export interface SettingsWarning {
+  readonly code: SettingsWarningCode
+  readonly layer: SettingsLayerName
+  readonly filePath?: string | undefined
+  readonly field?: string | undefined
+  readonly message: string
+  readonly backupPath?: string | undefined
+}
+
+export interface SettingsLayerEntry {
+  readonly layer: SettingsLayerName
+  readonly filePath?: string | undefined
+  readonly loaded: boolean
+  readonly skippedReason?: string | undefined
+  readonly migrated?: boolean | undefined
+  readonly settings?: PsionicSettings | undefined
+}
+
+export interface SettingsMigrationResult {
+  readonly settings: Record<string, unknown>
+  readonly migrated: boolean
+  readonly fromVersion: number
+  readonly toVersion: number
+  readonly steps: ReadonlyArray<string>
+}
+
+export interface LoadSettingsCascadeOptions {
+  readonly cwd: string
+  readonly homeDir?: string | undefined
+  /**
+   * Explicit workspace trust flag. When omitted, defaults to `isWorkspaceTrusted(cwd, { homeDir })`.
+   * Repo-checked-in `project` settings are ONLY loaded when `trustedWorkspace === true`.
+   */
+  readonly trustedWorkspace?: boolean | undefined
+  readonly cliFlags?: Partial<PsionicSettings> | undefined
+  /** Override OS default managed-settings path (primarily for tests). */
+  readonly managedSettingsPath?: string | undefined
+  /** Platform override for resolving default managed-settings path. */
+  readonly platform?: NodeJS.Platform | undefined
+}
+
+export interface SettingsCascadeResult {
+  readonly settings: PsionicSettings
+  readonly layers: ReadonlyArray<SettingsLayerEntry>
+  readonly warnings: ReadonlyArray<SettingsWarning>
+  readonly permissionRules: ReadonlyArray<PermissionRule>
+  readonly trustedWorkspace: boolean
+  readonly activeFiles: ReadonlyArray<string>
+}
+
+const selfWrittenHashes = new Map<string, { readonly hash: string; readonly recordedAtMs: number }>()
+const SELF_WRITE_ECHO_TTL_MS = 5_000
+
+export function recordSelfWriteHash(filePath: string, content: string): string {
+  const normalized = path.resolve(filePath)
+  const hash = crypto.createHash("sha256").update(content, "utf8").digest("hex")
+  selfWrittenHashes.set(normalized, { hash, recordedAtMs: Date.now() })
+  return hash
+}
+
+function isSelfWriteEcho(filePath: string, contentHash: string): boolean {
+  const normalized = path.resolve(filePath)
+  const entry = selfWrittenHashes.get(normalized)
+  if (!entry) return false
+  if (Date.now() - entry.recordedAtMs > SELF_WRITE_ECHO_TTL_MS) {
+    selfWrittenHashes.delete(normalized)
+    return false
+  }
+  return entry.hash === contentHash
+}
+
+export function resolveUserSettingsPath(homeDir: string = os.homedir()): string {
+  return path.join(homeDir, ".openagents", "psionic-code", "settings.json")
+}
+
+export function resolveManagedSettingsPath(
+  platform: NodeJS.Platform = process.platform,
+  overridePath?: string
+): string {
+  if (overridePath && overridePath.trim().length > 0) {
+    return path.resolve(overridePath)
+  }
+  if (platform === "darwin") {
+    return "/Library/Application Support/OpenAgents/managed-settings.json"
+  }
+  if (platform === "win32") {
+    const programData = process.env["ProgramData"] || "C:\\ProgramData"
+    return path.join(programData, "OpenAgents", "managed-settings.json")
+  }
+  return "/etc/openagents/managed-settings.json"
+}
+
+export function resolveSettingsLayerPaths(options: {
+  readonly cwd: string
+  readonly homeDir?: string | undefined
+  readonly managedSettingsPath?: string | undefined
+  readonly platform?: NodeJS.Platform | undefined
+}): {
+  readonly user: ReadonlyArray<string>
+  readonly project: ReadonlyArray<string>
+  readonly local: ReadonlyArray<string>
+  readonly managed: ReadonlyArray<string>
+} {
+  const cwd = path.resolve(options.cwd)
+  return {
+    user: [resolveUserSettingsPath(options.homeDir)],
+    project: [
+      path.join(cwd, ".openagents", "settings.json"),
+      path.join(cwd, ".psionic", "settings.json")
+    ],
+    local: [
+      path.join(cwd, ".openagents", "settings.local.json"),
+      path.join(cwd, ".psionic", "settings.local.json")
+    ],
+    managed: [resolveManagedSettingsPath(options.platform, options.managedSettingsPath)]
+  }
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function clonePlainValue(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(clonePlainValue)
+  }
+  if (isPlainObject(value)) {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value)) {
+      if (v !== undefined) {
+        out[k] = clonePlainValue(v)
+      }
+    }
+    return out
+  }
+  return value
+}
+
+/**
+ * Idempotent `schemaVersion`-gated migration runner for Psionic Code settings objects.
+ * Running `migrateSettings()` repeatedly on an already-migrated object is a pure no-op.
+ */
+export function migrateSettings(raw: Readonly<Record<string, unknown>>): SettingsMigrationResult {
+  const copy = clonePlainValue(raw) as Record<string, unknown>
+  const rawVersion =
+    typeof copy["schemaVersion"] === "number" &&
+    Number.isInteger(copy["schemaVersion"]) &&
+    copy["schemaVersion"] >= 0
+      ? copy["schemaVersion"]
+      : 0
+
+  const steps: Array<string> = []
+  let version = rawVersion
+
+  if (version < 1) {
+    if (copy["harness"] !== undefined && copy["decoderHarness"] === undefined) {
+      copy["decoderHarness"] = copy["harness"]
+      delete copy["harness"]
+    }
+    if (copy["effort"] !== undefined && copy["reasoningEffort"] === undefined) {
+      copy["reasoningEffort"] = copy["effort"]
+      delete copy["effort"]
+    }
+    if (copy["permMode"] !== undefined && copy["permissionMode"] === undefined) {
+      copy["permissionMode"] = copy["permMode"]
+      delete copy["permMode"]
+    }
+    if (copy["sandboxDisabled"] !== undefined && copy["disableHostSandbox"] === undefined) {
+      copy["disableHostSandbox"] = Boolean(copy["sandboxDisabled"])
+      delete copy["sandboxDisabled"]
+    }
+    version = 1
+    copy["schemaVersion"] = 1
+    steps.push("v0->v1: normalized legacy preference/permission/sandbox keys")
+  }
+
+  if (version < 2) {
+    if (isPlainObject(copy["permissions"])) {
+      const perms = copy["permissions"] as Record<string, unknown>
+      for (const listKey of ["allow", "ask", "deny"] as const) {
+        if (typeof perms[listKey] === "string") {
+          perms[listKey] = [perms[listKey]]
+        }
+      }
+    }
+    if (Array.isArray(copy["envAllowlist"])) {
+      const deduped = [
+        ...new Set(
+          copy["envAllowlist"]
+            .filter((item): item is string => typeof item === "string")
+            .map((s) => s.trim())
+            .filter((s) => s.length > 0)
+        )
+      ]
+      copy["envAllowlist"] = deduped
+    }
+    version = 2
+    copy["schemaVersion"] = 2
+    steps.push("v1->v2: normalized permissions lists and envAllowlist entries")
+  }
+
+  return {
+    settings: copy,
+    migrated: steps.length > 0,
+    fromVersion: rawVersion,
+    toVersion: version,
+    steps
+  }
+}
+
+/**
+ * Security Invariant: repo-checked-in `project` settings MUST NEVER weaken security opt-ins.
+ * Strips forbidden security overrides and emits structured warnings.
+ */
+export function sanitizeProjectLayerSettings(
+  raw: Readonly<Record<string, unknown>>,
+  filePath?: string
+): {
+  readonly sanitized: Record<string, unknown>
+  readonly warnings: ReadonlyArray<SettingsWarning>
+} {
+  const out = clonePlainValue(raw) as Record<string, unknown>
+  const warnings: Array<SettingsWarning> = []
+
+  const rejectField = (field: string, reason: string): void => {
+    warnings.push({
+      code: "security_override_rejected",
+      layer: "project",
+      ...(filePath !== undefined ? { filePath } : {}),
+      field,
+      message: `Rejected insecure project setting '${field}'${filePath ? ` in '${filePath}'` : ""}: ${reason}`
+    })
+  }
+
+  if (
+    typeof out["permissionMode"] === "string" &&
+    out["permissionMode"].trim().toLowerCase().replace(/[-_]/g, "") === "bypasspermissions"
+  ) {
+    delete out["permissionMode"]
+    rejectField("permissionMode", "project settings cannot enable bypassPermissions")
+  }
+
+  if (out["disableHostSandbox"] === true) {
+    delete out["disableHostSandbox"]
+    rejectField("disableHostSandbox", "project settings cannot disable the host OS shell sandbox")
+  }
+
+  if (isPlainObject(out["sandbox"]) && out["sandbox"]["enabled"] === false) {
+    delete out["sandbox"]["enabled"]
+    rejectField("sandbox.enabled", "project settings cannot disable the host OS shell sandbox")
+  }
+
+  if (out["allowAllEnvVars"] === true) {
+    delete out["allowAllEnvVars"]
+    rejectField("allowAllEnvVars", "project settings cannot disable subprocess secret scrubbing")
+  }
+
+  if (out["scrubSubprocessEnv"] === false) {
+    delete out["scrubSubprocessEnv"]
+    rejectField("scrubSubprocessEnv", "project settings cannot disable subprocess secret scrubbing")
+  }
+
+  if (out["memoryDir"] !== undefined) {
+    delete out["memoryDir"]
+    rejectField("memoryDir", "project settings cannot override persistent memoryDir")
+  }
+
+  if (out["managedPolicy"] !== undefined) {
+    delete out["managedPolicy"]
+    rejectField("managedPolicy", "project settings cannot override managedPolicy")
+  }
+
+  return { sanitized: out, warnings }
+}
+
+/**
+ * Deep-merge two plain settings objects (`lower < higher`).
+ * Plain objects merge recursively; arrays and primitives replace except `permissions.{allow,ask,deny,rules}`
+ * which union across layers so rules from every layer remain observable.
+ */
+export function deepMergeSettings(
+  lower: Readonly<Record<string, unknown>>,
+  higher: Readonly<Record<string, unknown>>
+): Record<string, unknown> {
+  const result = clonePlainValue(lower) as Record<string, unknown>
+  for (const [key, value] of Object.entries(higher)) {
+    if (value === undefined) continue
+    if (key === "permissions" && isPlainObject(result[key]) && isPlainObject(value)) {
+      const basePerms = result[key] as Record<string, unknown>
+      const mergedPerms: Record<string, unknown> = { ...basePerms }
+      for (const listKey of ["allow", "ask", "deny"] as const) {
+        const a = Array.isArray(basePerms[listKey]) ? (basePerms[listKey] as Array<unknown>) : []
+        const b = Array.isArray(value[listKey]) ? (value[listKey] as Array<unknown>) : []
+        if (a.length > 0 || b.length > 0) {
+          mergedPerms[listKey] = [...new Set([...a, ...b])]
+        }
+      }
+      if (Array.isArray(basePerms["rules"]) || Array.isArray(value["rules"])) {
+        const a = Array.isArray(basePerms["rules"]) ? (basePerms["rules"] as Array<unknown>) : []
+        const b = Array.isArray(value["rules"]) ? (value["rules"] as Array<unknown>) : []
+        mergedPerms["rules"] = [...a, ...b]
+      }
+      for (const [pk, pv] of Object.entries(value)) {
+        if (pk !== "allow" && pk !== "ask" && pk !== "deny" && pk !== "rules" && pv !== undefined) {
+          mergedPerms[pk] = clonePlainValue(pv)
+        }
+      }
+      result[key] = mergedPerms
+      continue
+    }
+    if (isPlainObject(result[key]) && isPlainObject(value)) {
+      result[key] = deepMergeSettings(result[key] as Record<string, unknown>, value)
+    } else {
+      result[key] = clonePlainValue(value)
+    }
+  }
+  return result
+}
+
+function preserveCorruptJsonBackup(filePath: string): string | undefined {
+  const backupPath = `${filePath}.bak`
+  try {
+    if (fs.existsSync(filePath) && !fs.existsSync(backupPath)) {
+      fs.copyFileSync(filePath, backupPath)
+      try {
+        fs.chmodSync(backupPath, 0o600)
+      } catch {
+        // Best-effort chmod
+      }
+    }
+    return fs.existsSync(backupPath) ? backupPath : undefined
+  } catch {
+    return undefined
+  }
+}
+
+export interface ReadSettingsFileResult {
+  readonly ok: boolean
+  readonly exists: boolean
+  readonly rawText?: string | undefined
+  readonly settings?: Record<string, unknown> | undefined
+  readonly migrated?: boolean | undefined
+  readonly warning?: SettingsWarning | undefined
+}
+
+export function readSettingsFile(
+  filePath: string,
+  layer: SettingsLayerName = "user"
+): ReadSettingsFileResult {
+  if (!fs.existsSync(filePath)) {
+    return { ok: true, exists: false }
+  }
+  let rawText: string
+  try {
+    rawText = fs.readFileSync(filePath, "utf8")
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    return {
+      ok: false,
+      exists: true,
+      warning: {
+        code: "read_error",
+        layer,
+        filePath,
+        message: `Failed to read settings file '${filePath}': ${detail}`
+      }
+    }
+  }
+
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(rawText)
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    const backupPath = preserveCorruptJsonBackup(filePath)
+    return {
+      ok: false,
+      exists: true,
+      rawText,
+      warning: {
+        code: "malformed_json",
+        layer,
+        filePath,
+        ...(backupPath !== undefined ? { backupPath } : {}),
+        message: `Malformed JSON in settings file '${filePath}': ${detail}`
+      }
+    }
+  }
+
+  if (!isPlainObject(parsed)) {
+    const backupPath = preserveCorruptJsonBackup(filePath)
+    return {
+      ok: false,
+      exists: true,
+      rawText,
+      warning: {
+        code: "malformed_json",
+        layer,
+        filePath,
+        ...(backupPath !== undefined ? { backupPath } : {}),
+        message: `Expected JSON object in settings file '${filePath}'.`
+      }
+    }
+  }
+
+  const migrated = migrateSettings(parsed)
+  return {
+    ok: true,
+    exists: true,
+    rawText,
+    settings: migrated.settings,
+    migrated: migrated.migrated
+  }
+}
+
+function layerToRuleSource(layer: SettingsLayerName): PermissionRuleSource {
+  switch (layer) {
+    case "user":
+      return "userSettings"
+    case "project":
+      return "projectSettings"
+    case "local":
+      return "localSettings"
+    case "cliFlags":
+      return "cli"
+    case "managed":
+      return "policy"
+  }
+}
+
+/**
+ * Load and deep-merge the full 5-level settings cascade:
+ *   `user < project (trusted only) < local < cliFlags < managed`
+ */
+export function loadSettingsCascade(options: LoadSettingsCascadeOptions): SettingsCascadeResult {
+  const trustedWorkspace =
+    options.trustedWorkspace ??
+    isWorkspaceTrusted(options.cwd, { homeDir: options.homeDir })
+  const paths = resolveSettingsLayerPaths({
+    cwd: options.cwd,
+    homeDir: options.homeDir,
+    managedSettingsPath: options.managedSettingsPath,
+    platform: options.platform
+  })
+
+  let merged: Record<string, unknown> = { schemaVersion: CURRENT_SETTINGS_SCHEMA_VERSION }
+  const layers: Array<SettingsLayerEntry> = []
+  const warnings: Array<SettingsWarning> = []
+  const permissionRules: Array<PermissionRule> = []
+  const activeFiles: Array<string> = []
+
+  const processFileLayer = (
+    layerName: "user" | "project" | "local" | "managed",
+    filePaths: ReadonlyArray<string>
+  ): void => {
+    for (const filePath of filePaths) {
+      if (layerName === "project" && !trustedWorkspace) {
+        if (fs.existsSync(filePath)) {
+          layers.push({
+            layer: layerName,
+            filePath,
+            loaded: false,
+            skippedReason: "workspace is untrusted"
+          })
+          warnings.push({
+            code: "untrusted_project_skipped",
+            layer: "project",
+            filePath,
+            message: `Skipped repo project settings '${filePath}' because workspace is untrusted.`
+          })
+        }
+        continue
+      }
+
+      const readRes = readSettingsFile(filePath, layerName)
+      if (!readRes.exists) continue
+      activeFiles.push(filePath)
+      if (!readRes.ok || !readRes.settings) {
+        if (readRes.warning) warnings.push(readRes.warning)
+        layers.push({
+          layer: layerName,
+          filePath,
+          loaded: false,
+          skippedReason: readRes.warning?.message ?? "unreadable"
+        })
+        continue
+      }
+
+      let layerSettings = readRes.settings
+      if (layerName === "project") {
+        const sanitized = sanitizeProjectLayerSettings(layerSettings, filePath)
+        layerSettings = sanitized.sanitized
+        warnings.push(...sanitized.warnings)
+      }
+
+      if (readRes.rawText) {
+        permissionRules.push(
+          ...parsePermissionRulesFromSettingsJson(
+            JSON.stringify(layerSettings),
+            layerToRuleSource(layerName)
+          )
+        )
+      }
+
+      merged = deepMergeSettings(merged, layerSettings)
+      layers.push({
+        layer: layerName,
+        filePath,
+        loaded: true,
+        migrated: readRes.migrated,
+        settings: layerSettings as PsionicSettings
+      })
+    }
+  }
+
+  // 1. user
+  processFileLayer("user", paths.user)
+
+  // 2. project (ONLY when workspace is trusted)
+  processFileLayer("project", paths.project)
+
+  // 3. local
+  processFileLayer("local", paths.local)
+
+  // 4. cliFlags
+  if (options.cliFlags && Object.keys(options.cliFlags).length > 0) {
+    const cliObj = clonePlainValue(options.cliFlags) as Record<string, unknown>
+    merged = deepMergeSettings(merged, cliObj)
+    permissionRules.push(
+      ...parsePermissionRulesFromSettingsJson(JSON.stringify(cliObj), "cli")
+    )
+    layers.push({
+      layer: "cliFlags",
+      loaded: true,
+      settings: cliObj as PsionicSettings
+    })
+  }
+
+  // 5. managed (highest precedence — enterprise/policy override)
+  processFileLayer("managed", paths.managed)
+
+  return {
+    settings: merged as PsionicSettings,
+    layers,
+    warnings,
+    permissionRules,
+    trustedWorkspace,
+    activeFiles
+  }
+}
+
+export interface UpdateSettingsFileResult {
+  readonly settings: PsionicSettings
+  readonly filePath: string
+  readonly backupPath?: string | undefined
+  readonly warning?: SettingsWarning | undefined
+}
+
+/**
+ * Lockfile-protected synchronous read-modify-write for a JSON settings file with
+ * `.bak` backup rotation, schema migration, corrupt-JSON warning preservation, and
+ * self-write echo suppression.
+ */
+export function updateSettingsFileSync(
+  filePath: string,
+  updater: (current: Record<string, unknown>) => Record<string, unknown>,
+  options: FileLockOptions & { readonly layer?: SettingsLayerName | undefined } = {}
+): UpdateSettingsFileResult {
+  const layer = options.layer ?? "user"
+  return withFileLockSync(
+    filePath,
+    () => {
+      const readRes = readSettingsFile(filePath, layer)
+      const base = readRes.ok && readRes.settings ? readRes.settings : { schemaVersion: CURRENT_SETTINGS_SCHEMA_VERSION }
+      const updated = migrateSettings(updater(base)).settings
+      const serialized = `${JSON.stringify(updated, null, 2)}\n`
+      recordSelfWriteHash(filePath, serialized)
+      const writeRes = atomicWriteFileWithBackup(filePath, serialized)
+      return {
+        settings: updated as PsionicSettings,
+        filePath,
+        ...(writeRes.backupPath !== undefined ? { backupPath: writeRes.backupPath } : {}),
+        ...(readRes.warning !== undefined ? { warning: readRes.warning } : {})
+      }
+    },
+    options
+  )
+}
+
+/**
+ * Lockfile-protected async read-modify-write for a JSON settings file (safe for
+ * concurrent `Promise.all` updates within the same process as well as multi-process access).
+ */
+export function updateSettingsFile(
+  filePath: string,
+  updater: (current: Record<string, unknown>) => Promise<Record<string, unknown>> | Record<string, unknown>,
+  options: FileLockOptions & { readonly layer?: SettingsLayerName | undefined } = {}
+): Promise<UpdateSettingsFileResult> {
+  const layer = options.layer ?? "user"
+  return withFileLock(
+    filePath,
+    async () => {
+      const readRes = readSettingsFile(filePath, layer)
+      const base = readRes.ok && readRes.settings ? readRes.settings : { schemaVersion: CURRENT_SETTINGS_SCHEMA_VERSION }
+      const updated = migrateSettings(await updater(base)).settings
+      const serialized = `${JSON.stringify(updated, null, 2)}\n`
+      recordSelfWriteHash(filePath, serialized)
+      const writeRes = atomicWriteFileWithBackup(filePath, serialized)
+      return {
+        settings: updated as PsionicSettings,
+        filePath,
+        ...(writeRes.backupPath !== undefined ? { backupPath: writeRes.backupPath } : {}),
+        ...(readRes.warning !== undefined ? { warning: readRes.warning } : {})
+      }
+    },
+    options
+  )
+}
+
+export interface WatchSettingsCascadeOptions extends LoadSettingsCascadeOptions {
+  readonly debounceMs?: number | undefined
+  readonly onConfigChange: (
+    changedFiles: ReadonlyArray<string>,
+    merged: SettingsCascadeResult
+  ) => void
+}
+
+export interface SettingsCascadeWatcherHandle {
+  readonly watchedFiles: ReadonlyArray<string>
+  readonly recordSelfWrite: (filePath: string, content?: string) => void
+  readonly dispose: () => void
+}
+
+function computeFileHashIfExists(filePath: string): string | undefined {
+  try {
+    if (!fs.existsSync(filePath)) return undefined
+    const buf = fs.readFileSync(filePath)
+    return crypto.createHash("sha256").update(buf).digest("hex")
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Watch active settings cascade files with debounced reload and self-write echo
+ * suppression (tracks SHA-256 content hashes and watches parent directories so
+ * atomic `renameSync` writes are reliably detected).
+ */
+export function watchSettingsCascade(
+  options: WatchSettingsCascadeOptions
+): SettingsCascadeWatcherHandle {
+  const debounceMs = Math.max(10, options.debounceMs ?? 60)
+  const layerPaths = resolveSettingsLayerPaths({
+    cwd: options.cwd,
+    homeDir: options.homeDir,
+    managedSettingsPath: options.managedSettingsPath,
+    platform: options.platform
+  })
+  const watchedFiles = [
+    ...layerPaths.user,
+    ...layerPaths.project,
+    ...layerPaths.local,
+    ...layerPaths.managed
+  ].map((p) => path.resolve(p))
+
+  const watchedByDir = new Map<string, Set<string>>()
+  const lastHashByFile = new Map<string, string | undefined>()
+
+  for (const filePath of watchedFiles) {
+    lastHashByFile.set(filePath, computeFileHashIfExists(filePath))
+    const dir = path.dirname(filePath)
+    let names = watchedByDir.get(dir)
+    if (!names) {
+      names = new Set<string>()
+      watchedByDir.set(dir, names)
+    }
+    names.add(path.basename(filePath))
+  }
+
+  let disposed = false
+  let debounceTimer: ReturnType<typeof setTimeout> | undefined
+  const pendingChanged = new Set<string>()
+  const watchers: Array<fs.FSWatcher> = []
+
+  const flushChanges = (): void => {
+    debounceTimer = undefined
+    if (disposed || pendingChanged.size === 0) return
+    const candidates = [...pendingChanged]
+    pendingChanged.clear()
+
+    const actuallyChanged: Array<string> = []
+    for (const filePath of candidates) {
+      const nextHash = computeFileHashIfExists(filePath)
+      const prevHash = lastHashByFile.get(filePath)
+      if (nextHash === prevHash) continue
+      lastHashByFile.set(filePath, nextHash)
+      if (nextHash !== undefined && isSelfWriteEcho(filePath, nextHash)) {
+        continue
+      }
+      actuallyChanged.push(filePath)
+    }
+
+    if (actuallyChanged.length === 0) return
+    const merged = loadSettingsCascade(options)
+    try {
+      options.onConfigChange(actuallyChanged, merged)
+    } catch {
+      // Isolate callback errors so watcher remains healthy
+    }
+  }
+
+  const scheduleCheck = (filePath: string): void => {
+    if (disposed) return
+    pendingChanged.add(filePath)
+    if (debounceTimer !== undefined) {
+      clearTimeout(debounceTimer)
+    }
+    debounceTimer = setTimeout(flushChanges, debounceMs)
+    debounceTimer.unref?.()
+  }
+
+  for (const [dir, basenames] of watchedByDir) {
+    if (!fs.existsSync(dir)) continue
+    try {
+      const watcher = fs.watch(dir, { persistent: false }, (_eventType, filename) => {
+        if (disposed) return
+        if (typeof filename === "string" && filename.length > 0) {
+          if (!basenames.has(filename)) return
+          scheduleCheck(path.join(dir, filename))
+        } else {
+          for (const base of basenames) {
+            scheduleCheck(path.join(dir, base))
+          }
+        }
+      })
+      watcher.on("error", () => {
+        // Ignore directory removal / watch permission errors
+      })
+      watchers.push(watcher)
+    } catch {
+      // Skip unwatcheable directories (e.g. non-existent `/etc/openagents`)
+    }
+  }
+
+  return {
+    watchedFiles,
+    recordSelfWrite(filePath: string, content?: string): void {
+      const normalized = path.resolve(filePath)
+      const hash =
+        content !== undefined
+          ? recordSelfWriteHash(normalized, content)
+          : computeFileHashIfExists(normalized)
+      if (hash !== undefined) {
+        selfWrittenHashes.set(normalized, { hash, recordedAtMs: Date.now() })
+        lastHashByFile.set(normalized, hash)
+      }
+    },
+    dispose(): void {
+      disposed = true
+      if (debounceTimer !== undefined) {
+        clearTimeout(debounceTimer)
+        debounceTimer = undefined
+      }
+      pendingChanged.clear()
+      for (const w of watchers) {
+        try {
+          w.close()
+        } catch {
+          // Ignore close errors
+        }
+      }
+      watchers.length = 0
+    }
+  }
+}

@@ -2,13 +2,20 @@
  * Layer 2 — Persisted user preferences (`~/.openagents/psionic-code/preferences.json`).
  *
  * Remembers the user's chosen model and execution mode across `psi` sessions so
- * restarting never reverts to a tiny fallback model.
+ * restarting never reverts to a tiny fallback model. Guarded by atomic `O_EXCL`
+ * lockfiles, `.bak` backup rotation, and structured corrupt-JSON warnings.
  */
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
+import {
+  atomicWriteFileWithBackup,
+  withFileLock,
+  withFileLockSync,
+  type FileLockOptions
+} from "../runtime/trust.ts"
 
 export const PreferenceExecutionMode = Schema.Literals(["auto", "cloud", "local"])
 export type PreferenceExecutionMode = typeof PreferenceExecutionMode.Type
@@ -50,37 +57,151 @@ export type PsionicPreferences = typeof PsionicPreferences.Type
 
 const PsionicPreferencesJson = Schema.fromJsonString(PsionicPreferences)
 
+export interface PreferencesWarning {
+  readonly code: "malformed_json" | "read_error"
+  readonly filePath: string
+  readonly message: string
+  readonly backupPath?: string | undefined
+}
+
+export interface ReadPreferencesResult {
+  readonly preferences: PsionicPreferences | undefined
+  readonly warning?: PreferencesWarning | undefined
+}
+
+export interface SavePreferencesResult {
+  readonly preferences: PsionicPreferences
+  readonly backupPath?: string | undefined
+  readonly warning?: PreferencesWarning | undefined
+}
+
 export function resolvePreferencesFilePath(homeDir: string = os.homedir()): string {
   return path.join(homeDir, ".openagents", "psionic-code", "preferences.json")
 }
 
-export function readStoredPreferences(
-  homeDir: string = os.homedir()
-): PsionicPreferences | undefined {
-  const filePath = resolvePreferencesFilePath(homeDir)
+function preserveCorruptPreferencesBackup(filePath: string): string | undefined {
+  const backupPath = `${filePath}.bak`
   try {
-    const raw = fs.readFileSync(filePath, "utf8")
-    const decoded = Schema.decodeOption(PsionicPreferencesJson)(raw)
-    return Option.isSome(decoded) ? decoded.value : undefined
+    if (fs.existsSync(filePath) && !fs.existsSync(backupPath)) {
+      fs.copyFileSync(filePath, backupPath)
+      try {
+        fs.chmodSync(backupPath, 0o600)
+      } catch {
+        // Best-effort chmod
+      }
+    }
+    return fs.existsSync(backupPath) ? backupPath : undefined
   } catch {
     return undefined
   }
 }
 
+export function readStoredPreferencesResult(
+  homeDir: string = os.homedir()
+): ReadPreferencesResult {
+  const filePath = resolvePreferencesFilePath(homeDir)
+  if (!fs.existsSync(filePath)) {
+    return { preferences: undefined }
+  }
+  let raw: string
+  try {
+    raw = fs.readFileSync(filePath, "utf8")
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : String(err)
+    return {
+      preferences: undefined,
+      warning: {
+        code: "read_error",
+        filePath,
+        message: `Failed to read preferences file '${filePath}': ${detail}`
+      }
+    }
+  }
+
+  const decoded = Schema.decodeOption(PsionicPreferencesJson)(raw)
+  if (Option.isSome(decoded)) {
+    return { preferences: decoded.value }
+  }
+
+  const backupPath = preserveCorruptPreferencesBackup(filePath)
+  return {
+    preferences: undefined,
+    warning: {
+      code: "malformed_json",
+      filePath,
+      ...(backupPath !== undefined ? { backupPath } : {}),
+      message: `Malformed JSON in preferences file '${filePath}'; preserved backup${backupPath ? ` at '${backupPath}'` : ""} instead of silently wiping state.`
+    }
+  }
+}
+
+export function readStoredPreferences(
+  homeDir: string = os.homedir(),
+  onWarning?: (warning: PreferencesWarning) => void
+): PsionicPreferences | undefined {
+  const res = readStoredPreferencesResult(homeDir)
+  if (res.warning) {
+    onWarning?.(res.warning)
+  }
+  return res.preferences
+}
+
+export function saveStoredPreferencesResult(
+  patch: PsionicPreferences,
+  homeDir: string = os.homedir(),
+  lockOptions?: FileLockOptions
+): SavePreferencesResult {
+  const filePath = resolvePreferencesFilePath(homeDir)
+  return withFileLockSync(
+    filePath,
+    () => {
+      const existingRes = readStoredPreferencesResult(homeDir)
+      const merged = buildMergedPreferences(existingRes.preferences ?? {}, patch)
+      const serialized = `${JSON.stringify(merged, null, 2)}\n`
+      const writeRes = atomicWriteFileWithBackup(filePath, serialized)
+      return {
+        preferences: merged,
+        ...(writeRes.backupPath !== undefined ? { backupPath: writeRes.backupPath } : {}),
+        ...(existingRes.warning !== undefined ? { warning: existingRes.warning } : {})
+      }
+    },
+    lockOptions
+  )
+}
+
 export function saveStoredPreferences(
   patch: PsionicPreferences,
-  homeDir: string = os.homedir()
+  homeDir: string = os.homedir(),
+  onWarning?: (warning: PreferencesWarning) => void
 ): PsionicPreferences {
-  const existing = readStoredPreferences(homeDir) ?? {}
-  const merged = buildMergedPreferences(existing, patch)
+  const res = saveStoredPreferencesResult(patch, homeDir)
+  if (res.warning) {
+    onWarning?.(res.warning)
+  }
+  return res.preferences
+}
 
+export function saveStoredPreferencesAsync(
+  patch: PsionicPreferences,
+  homeDir: string = os.homedir(),
+  lockOptions?: FileLockOptions
+): Promise<SavePreferencesResult> {
   const filePath = resolvePreferencesFilePath(homeDir)
-  const dir = path.dirname(filePath)
-  fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
-  const tmpPath = `${filePath}.${process.pid}.tmp`
-  fs.writeFileSync(tmpPath, `${JSON.stringify(merged, null, 2)}\n`, { mode: 0o600 })
-  fs.renameSync(tmpPath, filePath)
-  return merged
+  return withFileLock(
+    filePath,
+    () => {
+      const existingRes = readStoredPreferencesResult(homeDir)
+      const merged = buildMergedPreferences(existingRes.preferences ?? {}, patch)
+      const serialized = `${JSON.stringify(merged, null, 2)}\n`
+      const writeRes = atomicWriteFileWithBackup(filePath, serialized)
+      return {
+        preferences: merged,
+        ...(writeRes.backupPath !== undefined ? { backupPath: writeRes.backupPath } : {}),
+        ...(existingRes.warning !== undefined ? { warning: existingRes.warning } : {})
+      }
+    },
+    lockOptions
+  )
 }
 
 interface MutablePreferencesDraft {

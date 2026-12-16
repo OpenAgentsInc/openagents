@@ -251,32 +251,56 @@ export function parsePermissionRulesFromSettingsJson(
 
 /**
  * Load persisted permission rules from:
- * 1. `<cwd>/.psionic/settings.local.json` (`source: "localSettings"`)
- * 2. `<cwd>/.psionic/settings.json` (`source: "projectSettings"`)
- * 3. `<homeDir>/.openagents/psionic-code/settings.json` (`source: "userSettings"`)
+ * 1. Managed settings (`source: "policy"`) when present
+ * 2. `<cwd>/.openagents/settings.local.json` & `<cwd>/.psionic/settings.local.json` (`source: "localSettings"`)
+ * 3. `<cwd>/.openagents/settings.json` & `<cwd>/.psionic/settings.json` (`source: "projectSettings"`) — ONLY when `trustedWorkspace !== false`
+ * 4. `<homeDir>/.openagents/psionic-code/settings.json` (`source: "userSettings"`)
  *
- * Missing or malformed files are silently ignored so startup never fails.
+ * Missing or malformed files are ignored so startup never fails.
  */
 export function loadPersistedPermissionRules(options: {
   readonly cwd: string
   readonly homeDir?: string | undefined
+  readonly trustedWorkspace?: boolean | undefined
+  readonly managedSettingsPath?: string | undefined
 }): ReadonlyArray<PermissionRule> {
   const home = options.homeDir ?? os.homedir()
-  const sources: ReadonlyArray<{ readonly filePath: string; readonly source: PermissionRuleSource }> =
-    [
+  const trustedWorkspace = options.trustedWorkspace !== false
+  const managedPath =
+    options.managedSettingsPath ??
+    (process.platform === "darwin"
+      ? "/Library/Application Support/OpenAgents/managed-settings.json"
+      : "/etc/openagents/managed-settings.json")
+
+  const sources: Array<{ readonly filePath: string; readonly source: PermissionRuleSource }> = [
+    { filePath: managedPath, source: "policy" },
+    {
+      filePath: path.join(options.cwd, ".openagents", "settings.local.json"),
+      source: "localSettings"
+    },
+    {
+      filePath: path.join(options.cwd, ".psionic", "settings.local.json"),
+      source: "localSettings"
+    }
+  ]
+
+  if (trustedWorkspace) {
+    sources.push(
       {
-        filePath: path.join(options.cwd, ".psionic", "settings.local.json"),
-        source: "localSettings"
+        filePath: path.join(options.cwd, ".openagents", "settings.json"),
+        source: "projectSettings"
       },
       {
         filePath: path.join(options.cwd, ".psionic", "settings.json"),
         source: "projectSettings"
-      },
-      {
-        filePath: path.join(home, ".openagents", "psionic-code", "settings.json"),
-        source: "userSettings"
       }
-    ]
+    )
+  }
+
+  sources.push({
+    filePath: path.join(home, ".openagents", "psionic-code", "settings.json"),
+    source: "userSettings"
+  })
 
   const collected: Array<PermissionRule> = []
   for (const entry of sources) {

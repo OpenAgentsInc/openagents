@@ -33,6 +33,8 @@ export interface ToolExecutionContext {
   readonly signal?: AbortSignal | undefined
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
   readonly fileStateCache?: FileStateCache | undefined
+  readonly scrubEnv?: boolean | undefined
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
 }
 
 export interface ToolContract<

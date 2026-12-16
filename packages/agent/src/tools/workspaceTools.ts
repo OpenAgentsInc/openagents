@@ -29,6 +29,7 @@ import {
   type HostShellSandboxBackend,
   type WrappedShellInvocationReceipt
 } from "../sandbox/hostShellSandbox.ts"
+import { scrubSubprocessEnv } from "../sandbox/secretScrub.ts"
 import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
 import { resolveOpenAgentsSessionsRoot } from "../sessionArtifacts.ts"
 import { computeFileContentHash, type FileStateCache } from "./fileStateCache.ts"
@@ -184,6 +185,10 @@ export interface WorkspaceToolContext {
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
   /** Optional session FileStateCache for read-before-edit, staleness checks, and unchanged-read dedup. */
   readonly fileStateCache?: FileStateCache | undefined
+  /** Strip sensitive parent credentials from child subprocesses (default: `true`). */
+  readonly scrubEnv?: boolean | undefined
+  /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
 }
 
 export interface WorkspaceToolOutput {
@@ -432,6 +437,10 @@ export interface CreateWorkspaceToolsOptions {
   readonly confineWorkspace?: boolean | undefined
   /** Optional default host shell sandbox & output watchdog options applied to created tools. */
   readonly sandbox?: WorkspaceToolSandboxOptions | undefined
+  /** Strip sensitive parent credentials from child subprocesses (default: `true`). */
+  readonly scrubEnv?: boolean | undefined
+  /** Explicit parent env variable names permitted through subprocess secret scrubbing. */
+  readonly envAllowlist?: ReadonlyArray<string> | undefined
 }
 
 function truncateOutput(text: string, maxChars = MAX_TOOL_OUTPUT_CHARS): string {
@@ -1637,6 +1646,12 @@ const bashTool = makeWorkspaceTool({
 
     const bareGitSnapshot = captureBareGitPreSnapshot(workdir)
 
+    const childEnv = scrubSubprocessEnv(process.env, {
+      scrubEnv: ctx.scrubEnv !== false,
+      envAllowlist: ctx.envAllowlist,
+      extraEnv: { PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }
+    })
+
     const invocation: {
       command: string
       cwd: string
@@ -1648,7 +1663,7 @@ const bashTool = makeWorkspaceTool({
       cwd: workdir,
       timeout,
       shell: shellBin,
-      env: { ...process.env, PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }
+      env: childEnv
     }
 
     const receipt = wrapShellCreateBeforeInvocation(invocation, {
@@ -1886,11 +1901,18 @@ export function createWorkspaceTools(
     ? [...READ_ONLY_TOOLS]
     : [...READ_ONLY_TOOLS, ...WRITE_AND_SHELL_TOOLS]
   const sorted = baseList.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  if (typeof options.confineWorkspace !== "boolean" && options.sandbox === undefined) {
+  if (
+    typeof options.confineWorkspace !== "boolean" &&
+    options.sandbox === undefined &&
+    typeof options.scrubEnv !== "boolean" &&
+    options.envAllowlist === undefined
+  ) {
     return sorted
   }
   const defaultConfine = options.confineWorkspace
   const defaultSandbox = options.sandbox
+  const defaultScrubEnv = options.scrubEnv
+  const defaultEnvAllowlist = options.envAllowlist
   return sorted.map((tool) => ({
     ...tool,
     executeRaw(rawArgs: string, ctx: WorkspaceToolContext) {
@@ -1903,7 +1925,13 @@ export function createWorkspaceTools(
         ...(defaultConfine !== undefined
           ? { confineWorkspace: ctx.confineWorkspace ?? defaultConfine }
           : {}),
-        ...(mergedSandbox !== undefined ? { sandbox: mergedSandbox } : {})
+        ...(mergedSandbox !== undefined ? { sandbox: mergedSandbox } : {}),
+        ...(defaultScrubEnv !== undefined
+          ? { scrubEnv: ctx.scrubEnv ?? defaultScrubEnv }
+          : {}),
+        ...(defaultEnvAllowlist !== undefined
+          ? { envAllowlist: ctx.envAllowlist ?? defaultEnvAllowlist }
+          : {})
       })
     }
   }))
