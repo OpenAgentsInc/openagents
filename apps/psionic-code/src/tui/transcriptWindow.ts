@@ -50,9 +50,23 @@ export interface TranscriptSpacerAdapter<TNode> {
   readonly updateSpacer: (node: TNode, hiddenCount: number, direction: "top" | "bottom") => void
 }
 
+export interface TranscriptScrollViewportAdapter<TNode> {
+  readonly getScrollTop: () => number
+  readonly setScrollTop: (scrollTop: number) => void
+  readonly getScrollHeight?: (() => number) | undefined
+  /** Measure a mounted node's rendered row height (falls back to cached/estimated lines). */
+  readonly measureNodeHeight?: ((node: TNode) => number | undefined) | undefined
+  /** Optional exact vertical offset of a mounted node within scroll content (for anchor pinning). */
+  readonly getAnchorOffsetY?: ((node: TNode) => number | undefined) | undefined
+}
+
 export interface VirtualizedTranscriptWindowOptions<TNode> {
   readonly container: TranscriptContainerAdapter<TNode>
   readonly spacer?: TranscriptSpacerAdapter<TNode> | undefined
+  /** Optional viewport adapter for automatic `scrollTop` preservation on `loadEarlier()` & `remountVisible()`. */
+  readonly scrollViewport?: TranscriptScrollViewportAdapter<TNode> | undefined
+  /** Rendered line height of the top/bottom spacer bar (default: 1). */
+  readonly spacerHeight?: number | undefined
   /** Maximum number of transcript item nodes mounted concurrently (default: 80). */
   readonly maxMountedItems?: number | undefined
   /** Extra items mounted per upward/downward window shift (default: 16). */
@@ -86,6 +100,43 @@ export interface TranscriptScrollPosition {
 export interface TranscriptScrollResult {
   readonly loadedEarlier: number
   readonly loadedLater: number
+  readonly scrollTopDelta?: number | undefined
+  readonly adjustedScrollTop?: number | undefined
+}
+
+export interface LoadEarlierResult {
+  readonly loaded: number
+  readonly prependedLines: number
+  readonly scrollTopDelta: number
+  readonly adjustedScrollTop: number
+}
+
+export interface RemountVisibleOptions {
+  /** Optional predicate restricting which mounted entries are remounted. */
+  readonly filter?:
+    | ((entry: {
+        readonly id: string
+        readonly kind: TranscriptItemKind
+        readonly pinned: boolean
+      }) => boolean)
+    | undefined
+  /** Whether pinned items (e.g. an actively streaming turn) should also be remounted (default: false). */
+  readonly includePinned?: boolean | undefined
+  /** Preserve `scrollTop` via the configured `scrollViewport` across remount (default: true). */
+  readonly preserveScroll?: boolean | undefined
+}
+
+export interface RemountVisibleResult {
+  readonly remounted: number
+  readonly skippedPinned: number
+  readonly preservedScrollTop?: number | undefined
+}
+
+export interface TranscriptScrollAdjustment {
+  readonly direction: "earlier" | "later" | "remount"
+  readonly scrollTopDelta: number
+  readonly previousScrollTop?: number | undefined
+  readonly adjustedScrollTop?: number | undefined
 }
 
 export const DEFAULT_MAX_MOUNTED_TRANSCRIPT_ITEMS = 80
@@ -106,11 +157,43 @@ interface InternalTranscriptEntry<TNode> {
   readonly id: string
   readonly kind: TranscriptItemKind
   estimatedLines: number
+  measuredLines?: number | undefined
   createNode: () => TNode
   onUnmount?: ((node: TNode) => void) | undefined
   pinned: boolean
   node: TNode | undefined
   hasMountedOnce: boolean
+}
+
+function readIntrinsicNodeHeight<TNode>(node: TNode): number | undefined {
+  if (typeof node !== "object" || node === null) return undefined
+  const candidate = node as {
+    readonly height?: unknown
+    readonly measuredHeight?: unknown
+    readonly estimatedLines?: unknown
+  }
+  if (
+    typeof candidate.measuredHeight === "number" &&
+    Number.isFinite(candidate.measuredHeight) &&
+    candidate.measuredHeight > 0
+  ) {
+    return Math.ceil(candidate.measuredHeight)
+  }
+  if (
+    typeof candidate.height === "number" &&
+    Number.isFinite(candidate.height) &&
+    candidate.height > 0
+  ) {
+    return Math.ceil(candidate.height)
+  }
+  if (
+    typeof candidate.estimatedLines === "number" &&
+    Number.isFinite(candidate.estimatedLines) &&
+    candidate.estimatedLines > 0
+  ) {
+    return Math.ceil(candidate.estimatedLines)
+  }
+  return undefined
 }
 
 function defaultDestroyNode<TNode>(node: TNode): void {
@@ -134,6 +217,8 @@ function defaultDestroyNode<TNode>(node: TNode): void {
 export class VirtualizedTranscriptWindow<TNode> {
   private readonly container: TranscriptContainerAdapter<TNode>
   private readonly spacer: TranscriptSpacerAdapter<TNode> | undefined
+  private readonly scrollViewport: TranscriptScrollViewportAdapter<TNode> | undefined
+  private readonly spacerHeight: number
   private readonly maxMountedItems: number
   private readonly pageLoadStep: number
   private readonly overscan: number
@@ -147,10 +232,13 @@ export class VirtualizedTranscriptWindow<TNode> {
   private evictedCount = 0
   private remountedCount = 0
   private peakMountedCount = 0
+  private lastScrollAdjustment: TranscriptScrollAdjustment | undefined
 
   constructor(options: VirtualizedTranscriptWindowOptions<TNode>) {
     this.container = options.container
     this.spacer = options.spacer
+    this.scrollViewport = options.scrollViewport
+    this.spacerHeight = Math.max(0, Math.floor(options.spacerHeight ?? 1))
     this.maxMountedItems = Math.max(
       1,
       Math.floor(options.maxMountedItems ?? DEFAULT_MAX_MOUNTED_TRANSCRIPT_ITEMS)
@@ -225,6 +313,48 @@ export class VirtualizedTranscriptWindow<TNode> {
     }
   }
 
+  private measureEntryLines(entry: InternalTranscriptEntry<TNode>, node?: TNode): number {
+    const targetNode = node ?? entry.node
+    if (targetNode !== undefined) {
+      const adapterMeasured = this.scrollViewport?.measureNodeHeight?.(targetNode)
+      if (
+        typeof adapterMeasured === "number" &&
+        Number.isFinite(adapterMeasured) &&
+        adapterMeasured > 0
+      ) {
+        const rounded = Math.ceil(adapterMeasured)
+        entry.measuredLines = rounded
+        return rounded
+      }
+      const intrinsic = readIntrinsicNodeHeight(targetNode)
+      if (intrinsic !== undefined) {
+        entry.measuredLines = intrinsic
+        return intrinsic
+      }
+    }
+    return entry.measuredLines ?? entry.estimatedLines
+  }
+
+  /** Record a measured rendered row height for an entry (e.g. from Yoga layout). */
+  recordMeasuredHeight(id: string, lines: number): boolean {
+    if (!Number.isFinite(lines) || lines <= 0) return false
+    const entry = this.items.find((item) => item.id === id)
+    if (!entry) return false
+    entry.measuredLines = Math.ceil(lines)
+    return true
+  }
+
+  /** Invalidate cached measured heights (e.g. after a terminal column resize). */
+  invalidateMeasuredHeights(): void {
+    for (const entry of this.items) {
+      entry.measuredLines = undefined
+    }
+  }
+
+  getLastScrollAdjustment(): TranscriptScrollAdjustment | undefined {
+    return this.lastScrollAdjustment
+  }
+
   private destroyNode(node: TNode): void {
     if (this.container.destroyNode) {
       this.container.destroyNode(node)
@@ -233,9 +363,14 @@ export class VirtualizedTranscriptWindow<TNode> {
     }
   }
 
+  /**
+   * Capture height before evicting a mounted entry so future upward remounts
+   * know the exact rendered height of previously seen items.
+   */
   private unmountEntry(entry: InternalTranscriptEntry<TNode>, countEviction: boolean): void {
     const node = entry.node
     if (node === undefined) return
+    this.measureEntryLines(entry, node)
     entry.node = undefined
     try {
       entry.onUnmount?.(node)
@@ -339,6 +474,7 @@ export class VirtualizedTranscriptWindow<TNode> {
     const node = spec.initialNode ?? entry.createNode()
     entry.node = node
     entry.hasMountedOnce = true
+    this.measureEntryLines(entry, node)
     if (this.bottomSpacer !== undefined && this.container.insertBefore) {
       this.container.insertBefore(node, this.bottomSpacer)
     } else {
@@ -398,14 +534,45 @@ export class VirtualizedTranscriptWindow<TNode> {
 
   /**
    * Remount up to `step` earlier items above the current viewport window,
-   * evicting from the bottom of the mounted window to preserve `maxMountedItems`.
+   * evicting from the bottom of the mounted window to preserve `maxMountedItems`,
+   * and preserving `scrollTop` so prepending earlier content never jumps the viewport.
    */
   loadEarlier(step: number = this.pageLoadStep): number {
-    if (this.windowStart <= 0) return 0
+    return this.loadEarlierWithScrollAdjustment(step).loaded
+  }
+
+  /**
+   * Like `loadEarlier()`, returning detailed prepended line count and the
+   * exact `scrollTop` adjustment needed to keep the previously visible anchor
+   * pinned at the same viewport offset. Automatically updates `scrollViewport`
+   * when configured.
+   */
+  loadEarlierWithScrollAdjustment(
+    step: number = this.pageLoadStep,
+    currentScrollTop?: number
+  ): LoadEarlierResult {
+    const baseScrollTop = Math.max(
+      0,
+      currentScrollTop ?? this.scrollViewport?.getScrollTop() ?? 0
+    )
+    if (this.windowStart <= 0) {
+      return {
+        loaded: 0,
+        prependedLines: 0,
+        scrollTopDelta: 0,
+        adjustedScrollTop: baseScrollTop
+      }
+    }
     const requested = Math.max(1, Math.min(Math.floor(step), this.windowStart, this.maxMountedItems))
     let nextStart = this.windowStart - requested
 
+    const anchorNode = this.items[this.windowStart]?.node
+    const beforeAnchorY =
+      anchorNode !== undefined ? this.scrollViewport?.getAnchorOffsetY?.(anchorNode) : undefined
+    const hadTopSpacer = this.topSpacer !== undefined
+
     // Evict from bottom first so mounted count never exceeds maxMountedItems.
+    // Note: bottom evictions occur below the viewport and do NOT shift the anchor's scrollTop.
     while (this.windowEnd - nextStart > this.maxMountedItems && this.windowEnd > this.windowStart) {
       const bottomEntry = this.items[this.windowEnd - 1]
       if (!bottomEntry || bottomEntry.pinned) break
@@ -419,10 +586,17 @@ export class VirtualizedTranscriptWindow<TNode> {
       nextStart = minAllowedStart
     }
     const loadCount = this.windowStart - nextStart
-    if (loadCount <= 0) return 0
+    if (loadCount <= 0) {
+      return {
+        loaded: 0,
+        prependedLines: 0,
+        scrollTopDelta: 0,
+        adjustedScrollTop: baseScrollTop
+      }
+    }
 
-    const anchorNode = this.items[this.windowStart]?.node
     const baseInsertIndex = this.topSpacer !== undefined ? 1 : 0
+    let prependedLines = 0
 
     for (let i = nextStart; i < this.windowStart; i += 1) {
       const entry = this.items[i]!
@@ -437,12 +611,118 @@ export class VirtualizedTranscriptWindow<TNode> {
       } else {
         this.container.add(node, baseInsertIndex + (i - nextStart))
       }
+      prependedLines += this.measureEntryLines(entry, node)
     }
 
     this.windowStart = nextStart
     this.recordMountedPeak()
     this.syncSpacers()
-    return loadCount
+
+    const hasTopSpacerAfter = this.topSpacer !== undefined
+    const spacerRemovedLines =
+      hadTopSpacer && !hasTopSpacerAfter ? this.spacerHeight : 0
+
+    const afterAnchorY =
+      anchorNode !== undefined ? this.scrollViewport?.getAnchorOffsetY?.(anchorNode) : undefined
+    const scrollTopDelta =
+      beforeAnchorY !== undefined &&
+      afterAnchorY !== undefined &&
+      Number.isFinite(afterAnchorY - beforeAnchorY)
+        ? Math.round(afterAnchorY - beforeAnchorY)
+        : Math.max(0, prependedLines - spacerRemovedLines)
+
+    const adjustedScrollTop = Math.max(0, baseScrollTop + scrollTopDelta)
+    if (this.scrollViewport && scrollTopDelta !== 0) {
+      this.scrollViewport.setScrollTop(adjustedScrollTop)
+    }
+    this.lastScrollAdjustment = {
+      direction: "earlier",
+      scrollTopDelta,
+      previousScrollTop: baseScrollTop,
+      adjustedScrollTop
+    }
+
+    return {
+      loaded: loadCount,
+      prependedLines,
+      scrollTopDelta,
+      adjustedScrollTop
+    }
+  }
+
+  /**
+   * Remount currently visible mounted items in place (e.g. for true `Ctrl+O`
+   * verbose transcript toggles or live theme repaints) without breaking node
+   * ordering, exceeding `maxMountedItems`, or losing the user's scroll position.
+   */
+  remountVisible(options: RemountVisibleOptions = {}): RemountVisibleResult {
+    const preserveScroll = options.preserveScroll !== false
+    const includePinned = options.includePinned === true
+    const savedScrollTop =
+      preserveScroll && this.scrollViewport ? this.scrollViewport.getScrollTop() : undefined
+
+    let remounted = 0
+    let skippedPinned = 0
+
+    for (let i = this.windowStart; i < this.windowEnd; i += 1) {
+      const entry = this.items[i]
+      if (!entry || entry.node === undefined) continue
+      if (entry.pinned && !includePinned) {
+        skippedPinned += 1
+        continue
+      }
+      if (
+        options.filter &&
+        !options.filter({ id: entry.id, kind: entry.kind, pinned: entry.pinned })
+      ) {
+        continue
+      }
+
+      const oldNode = entry.node
+      // Capture next mounted sibling (or bottom spacer) BEFORE removing oldNode
+      // so removal happens before insertion and `mountedCount <= maxMountedItems`
+      // strictly holds even transiently.
+      const nextSibling =
+        i + 1 < this.windowEnd ? this.items[i + 1]?.node : this.bottomSpacer
+      const containerIndex = (this.topSpacer !== undefined ? 1 : 0) + (i - this.windowStart)
+
+      entry.node = undefined
+      try {
+        entry.onUnmount?.(oldNode)
+      } catch {
+        // Never abort remount on cleanup hook error
+      }
+      this.container.remove(oldNode)
+      this.destroyNode(oldNode)
+
+      const newNode = entry.createNode()
+      entry.node = newNode
+      entry.hasMountedOnce = true
+      if (nextSibling !== undefined && this.container.insertBefore) {
+        this.container.insertBefore(newNode, nextSibling)
+      } else {
+        this.container.add(newNode, containerIndex)
+      }
+      this.measureEntryLines(entry, newNode)
+      this.remountedCount += 1
+      remounted += 1
+    }
+
+    if (preserveScroll && this.scrollViewport && savedScrollTop !== undefined) {
+      this.scrollViewport.setScrollTop(savedScrollTop)
+      this.lastScrollAdjustment = {
+        direction: "remount",
+        scrollTopDelta: 0,
+        previousScrollTop: savedScrollTop,
+        adjustedScrollTop: savedScrollTop
+      }
+    }
+
+    return {
+      remounted,
+      skippedPinned,
+      ...(savedScrollTop !== undefined ? { preservedScrollTop: savedScrollTop } : {})
+    }
   }
 
   /**
@@ -455,10 +735,13 @@ export class VirtualizedTranscriptWindow<TNode> {
     const requested = Math.max(1, Math.min(Math.floor(step), hiddenBelow, this.maxMountedItems))
     const nextEnd = this.windowEnd + requested
 
+    const hadTopSpacer = this.topSpacer !== undefined
+    let evictedTopLines = 0
     while (nextEnd - this.windowStart > this.maxMountedItems && this.windowStart < this.windowEnd) {
       const topEntry = this.items[this.windowStart]
       if (!topEntry) break
       if (topEntry.pinned) topEntry.pinned = false
+      evictedTopLines += this.measureEntryLines(topEntry)
       this.unmountEntry(topEntry, true)
       this.windowStart += 1
     }
@@ -477,11 +760,26 @@ export class VirtualizedTranscriptWindow<TNode> {
       } else {
         this.container.add(node)
       }
+      this.measureEntryLines(entry, node)
     }
 
     this.windowEnd = nextEnd
     this.recordMountedPeak()
     this.syncSpacers()
+
+    if (evictedTopLines > 0 && this.scrollViewport) {
+      const spacerAddedLines = !hadTopSpacer && this.topSpacer !== undefined ? this.spacerHeight : 0
+      const prevTop = this.scrollViewport.getScrollTop()
+      const delta = -(evictedTopLines - spacerAddedLines)
+      const adjusted = Math.max(0, prevTop + delta)
+      this.scrollViewport.setScrollTop(adjusted)
+      this.lastScrollAdjustment = {
+        direction: "later",
+        scrollTopDelta: delta,
+        previousScrollTop: prevTop,
+        adjustedScrollTop: adjusted
+      }
+    }
     return nextEnd - oldEnd
   }
 
@@ -554,11 +852,29 @@ export class VirtualizedTranscriptWindow<TNode> {
   onScrollPosition(pos: TranscriptScrollPosition): TranscriptScrollResult {
     const threshold = Math.max(1, pos.thresholdLines ?? Math.max(2, this.overscan))
     if (pos.scrollTop <= threshold && this.windowStart > 0) {
-      return { loadedEarlier: this.loadEarlier(), loadedLater: 0 }
+      const result = this.loadEarlierWithScrollAdjustment(this.pageLoadStep, pos.scrollTop)
+      return {
+        loadedEarlier: result.loaded,
+        loadedLater: 0,
+        scrollTopDelta: result.scrollTopDelta,
+        adjustedScrollTop: result.adjustedScrollTop
+      }
     }
     const distanceFromBottom = pos.scrollHeight - (pos.scrollTop + pos.viewportHeight)
     if (distanceFromBottom <= threshold && this.windowEnd < this.items.length) {
-      return { loadedEarlier: 0, loadedLater: this.loadLater() }
+      const loadedLater = this.loadLater()
+      const adj =
+        this.lastScrollAdjustment?.direction === "later" ? this.lastScrollAdjustment : undefined
+      return {
+        loadedEarlier: 0,
+        loadedLater,
+        ...(adj !== undefined
+          ? {
+              scrollTopDelta: adj.scrollTopDelta,
+              adjustedScrollTop: adj.adjustedScrollTop
+            }
+          : {})
+      }
     }
     return { loadedEarlier: 0, loadedLater: 0 }
   }
