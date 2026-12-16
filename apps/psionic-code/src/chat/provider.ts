@@ -87,6 +87,7 @@ export interface RuntimeIdentityContext {
   readonly subagentModel?: string | undefined
   readonly subagentEffort?: ReasoningEffortProfile | undefined
   readonly availableCloudSubagentModels?: ReadonlyArray<string> | undefined
+  readonly hostShellSandbox?: string | undefined
 }
 
 export function buildDefaultSystemPrompt(
@@ -116,6 +117,9 @@ export function buildDefaultSystemPrompt(
     }
     if (identity.subagentEffort) {
       lines.push(`Default subagent reasoning effort: ${identity.subagentEffort}`)
+    }
+    if (identity.hostShellSandbox !== undefined) {
+      lines.push(`Host shell sandbox: ${identity.hostShellSandbox}`)
     }
     if (identity.availableCloudSubagentModels && identity.availableCloudSubagentModels.length > 0) {
       lines.push(

@@ -8,10 +8,13 @@
 import {
   createWorkspaceTools,
   isReadOnlyShellCommand,
+  resolveHostShellSandboxStatus,
   resolveWorkspacePath,
   toWireToolDefinitions,
   validateToolParameters,
   type CreateWorkspaceToolsOptions,
+  type HostShellSandboxAuditReceipt,
+  type HostShellSandboxStatus,
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
@@ -20,16 +23,20 @@ import {
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters,
+  type WorkspaceToolSandboxOptions,
   type WorkspaceToolValidationResult
 } from "@openagentsinc/agent/tools/workspaceTools.ts"
 import { assembleToolPool } from "../contracts/tool.ts"
 
 export {
   isReadOnlyShellCommand,
+  resolveHostShellSandboxStatus,
   resolveWorkspacePath,
   toWireToolDefinitions,
   validateToolParameters,
   type CreateWorkspaceToolsOptions,
+  type HostShellSandboxAuditReceipt,
+  type HostShellSandboxStatus,
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
@@ -38,6 +45,7 @@ export {
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
   type WorkspaceToolParameters,
+  type WorkspaceToolSandboxOptions,
   type WorkspaceToolValidationResult
 }
 

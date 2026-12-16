@@ -544,6 +544,7 @@ function runContainerEnvInfo(
     `Container: ${binding.containerName}`,
     `Task: ${binding.taskSlug ?? "(attached)"}`,
     `Container workdir: ${binding.containerWorkdir}`,
+    `Sandbox: container (${binding.containerName}; host sandbox skipped)`,
     ...(ctx.model ? [`Active model: ${ctx.model}`] : []),
     ...(ctx.provider ? [`Provider: ${ctx.provider} (mode: ${ctx.mode ?? "auto"})`] : [])
   ]

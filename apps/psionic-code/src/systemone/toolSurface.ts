@@ -478,6 +478,9 @@ export function buildHeadlessSystemPrompt(
   if (identity) {
     lines.push(`Active model: ${identity.model}`)
     lines.push(`Provider: ${identity.provider}${identity.mode ? ` (mode: ${identity.mode})` : ""}`)
+    if (identity.hostShellSandbox !== undefined) {
+      lines.push(`Host shell sandbox: ${identity.hostShellSandbox}`)
+    }
   }
   return lines.join("\n")
 }

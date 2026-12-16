@@ -50,6 +50,7 @@ export interface ToolApprovalRequest {
   readonly toolName: string
   readonly summary: string
   readonly rawArgs: string
+  readonly reason?: string | undefined
 }
 
 export type ToolApprovalHandler = (request: ToolApprovalRequest) => Promise<ToolApprovalDecision>
@@ -301,4 +302,20 @@ export function formatPermissionRulesSummary(rules: ReadonlyArray<PermissionRule
     lines.push(`  … (+${rules.length - 20} more)`)
   }
   return lines.join("\n")
+}
+
+const SandboxBypassArgsSchema = Schema.fromJsonString(
+  Schema.Struct({
+    dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean)
+  })
+)
+
+/**
+ * Returns `true` when a `bash` invocation explicitly requests bypassing the host OS shell
+ * sandbox (`dangerouslyDisableSandbox: true`). Always requires explicit audited approval.
+ */
+export function extractDangerouslyDisableSandbox(toolName: string, rawArgs: string): boolean {
+  if (toolName !== "bash") return false
+  const decoded = Schema.decodeOption(SandboxBypassArgsSchema)(rawArgs.trim() || "{}")
+  return Option.isSome(decoded) && decoded.value.dangerouslyDisableSandbox === true
 }

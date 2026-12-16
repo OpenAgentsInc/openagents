@@ -9,6 +9,7 @@
  * - `isPotentiallyMutatingShellCommand` (`harness/workingSetRecall.ts`) for shell classification
  */
 import { execFile, spawn } from "node:child_process"
+import crypto from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -19,6 +20,17 @@ import * as Schema from "effect/Schema"
 import { checkEditIntegrity } from "../harness/editGrounding.ts"
 import { checkBroadOrTccScan } from "../harness/tccAndOutput.ts"
 import { isPotentiallyMutatingShellCommand } from "../harness/workingSetRecall.ts"
+import {
+  captureBareGitPreSnapshot,
+  DEFAULT_MAX_SHELL_OUTPUT_BYTES,
+  detectHostShellSandboxBackend,
+  scrubPlantedBareGitEscape,
+  wrapShellCreateBeforeInvocation,
+  type HostShellSandboxBackend,
+  type WrappedShellInvocationReceipt
+} from "../sandbox/hostShellSandbox.ts"
+import { ShellOutputWatchdog } from "../sandbox/shellOutputWatchdog.ts"
+import { resolveOpenAgentsSessionsRoot } from "../sessionArtifacts.ts"
 
 const execFileAsync = promisify(execFile)
 
@@ -79,6 +91,79 @@ export interface ToolWireDefinition {
   readonly parameters: WorkspaceToolParameters
 }
 
+export type HostShellSandboxStatus = HostShellSandboxBackend | "off"
+
+export interface HostShellSandboxAuditReceipt {
+  readonly receipt: WrappedShellInvocationReceipt
+  readonly status: HostShellSandboxStatus
+  readonly dangerouslyDisableSandbox: boolean
+  readonly auditNote?: string | undefined
+  readonly watchdogTriggered: boolean
+  readonly watchdogBytesObserved?: number | undefined
+  readonly bareGitScrubbed: boolean
+  readonly bareGitScrubDetails?: ReadonlyArray<string> | undefined
+}
+
+export interface WorkspaceToolSandboxOptions {
+  /**
+   * Enable OS kernel-enforced host shell sandbox (`sandbox-exec` on macOS, `bwrap` on Linux).
+   * Defaults to `process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"` (enabled by default).
+   */
+  readonly enabled?: boolean | undefined
+  /** Override directory for session sandbox profiles, PIDs, watchdog outputs, and temp dirs. */
+  readonly sessionsRoot?: string | undefined
+  /** Override home directory used to compute sensitive read-deny paths (`~/.ssh`, `~/.aws`, etc.). */
+  readonly homeDir?: string | undefined
+  /** Additional directories allowed for writes inside the sandbox. */
+  readonly extraAllowedWriteDirs?: ReadonlyArray<string> | undefined
+  /** Additional directories denied for writes inside the sandbox. */
+  readonly extraDeniedWriteDirs?: ReadonlyArray<string> | undefined
+  /** Optional platform override (primarily for tests). */
+  readonly platform?: NodeJS.Platform | undefined
+  /** Optional `/usr/bin/sandbox-exec` binary override (primarily for tests). */
+  readonly sandboxExecPath?: string | undefined
+  /** Optional `bwrap` binary override (primarily for tests). */
+  readonly bwrapPath?: string | undefined
+  /** Hard byte ceiling enforced by `ShellOutputWatchdog` (default: `DEFAULT_MAX_SHELL_OUTPUT_BYTES`). */
+  readonly maxOutputBytes?: number | undefined
+  /** Optional watchdog poll interval in ms (default: 50ms for invocation-local watchdogs). */
+  readonly watchdogPollIntervalMs?: number | undefined
+  /** Optional shared `ShellOutputWatchdog` instance (caller retains lifecycle ownership). */
+  readonly watchdog?: ShellOutputWatchdog | undefined
+  /** Optional callback invoked with the `HostShellSandboxAuditReceipt` after each host `bash` call. */
+  readonly onReceipt?: ((audit: HostShellSandboxAuditReceipt) => void) | undefined
+}
+
+export function resolveHostShellSandboxStatus(
+  options?: WorkspaceToolSandboxOptions
+): HostShellSandboxStatus {
+  const enabled = options?.enabled ?? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+  if (!enabled) return "off"
+  return detectHostShellSandboxBackend({
+    platform: options?.platform,
+    sandboxExecPath: options?.sandboxExecPath,
+    bwrapPath: options?.bwrapPath
+  })
+}
+
+function resolveMaxShellOutputBytes(options?: WorkspaceToolSandboxOptions): number {
+  if (
+    typeof options?.maxOutputBytes === "number" &&
+    Number.isFinite(options.maxOutputBytes) &&
+    options.maxOutputBytes > 0
+  ) {
+    return Math.max(4096, Math.floor(options.maxOutputBytes))
+  }
+  const envRaw = process.env["OA_MAX_SHELL_OUTPUT_BYTES"]?.trim()
+  if (envRaw) {
+    const parsed = Number.parseInt(envRaw, 10)
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return Math.max(4096, parsed)
+    }
+  }
+  return DEFAULT_MAX_SHELL_OUTPUT_BYTES
+}
+
 export interface WorkspaceToolContext {
   readonly cwd: string
   readonly sessionId: string
@@ -94,6 +179,8 @@ export interface WorkspaceToolContext {
    */
   readonly confineWorkspace?: boolean | undefined
   readonly signal?: AbortSignal | undefined
+  /** Optional host shell sandbox & output watchdog settings. */
+  readonly sandbox?: WorkspaceToolSandboxOptions | undefined
 }
 
 export interface WorkspaceToolOutput {
@@ -107,6 +194,8 @@ export interface WorkspaceToolOutput {
    * the full output to disk as `<persisted-output>`.
    */
   readonly rawOutput?: string | undefined
+  /** Optional host OS shell sandbox & watchdog audit receipt for `bash` invocations. */
+  readonly sandboxAudit?: HostShellSandboxAuditReceipt | undefined
 }
 
 export type WorkspaceToolValidationResult =
@@ -338,6 +427,8 @@ export interface CreateWorkspaceToolsOptions {
    * absolute or `~/` paths outside the workspace work directly).
    */
   readonly confineWorkspace?: boolean | undefined
+  /** Optional default host shell sandbox & output watchdog options applied to created tools. */
+  readonly sandbox?: WorkspaceToolSandboxOptions | undefined
 }
 
 function truncateOutput(text: string, maxChars = MAX_TOOL_OUTPUT_CHARS): string {
@@ -358,8 +449,11 @@ interface SpawnProcessGroupOptions {
   readonly cwd: string
   readonly timeoutMs: number
   readonly maxBufferBytes: number
+  readonly killOnMaxBuffer?: boolean | undefined
   readonly env?: NodeJS.ProcessEnv | undefined
   readonly signal?: AbortSignal | undefined
+  readonly onSpawn?: ((pid: number) => void) | undefined
+  readonly onOutputChunk?: ((chunk: Buffer) => void) | undefined
 }
 
 interface SpawnProcessGroupResult {
@@ -396,6 +490,9 @@ function spawnWithProcessGroup(
       detached: useProcessGroup,
       stdio: ["ignore", "pipe", "pipe"]
     })
+    if (child.pid !== undefined) {
+      options.onSpawn?.(child.pid)
+    }
 
     const stdoutChunks: Array<Buffer> = []
     const stderrChunks: Array<Buffer> = []
@@ -477,18 +574,23 @@ function spawnWithProcessGroup(
     }
 
     const appendChunk = (target: Array<Buffer>, chunk: Buffer): void => {
+      options.onOutputChunk?.(chunk)
       if (maxBufferExceeded) return
       const remaining = options.maxBufferBytes - collectedBytes
       if (remaining <= 0) {
         maxBufferExceeded = true
-        terminateProcessGroup()
+        if (options.killOnMaxBuffer !== false) {
+          terminateProcessGroup()
+        }
         return
       }
       if (chunk.byteLength > remaining) {
         target.push(chunk.subarray(0, remaining))
         collectedBytes += remaining
         maxBufferExceeded = true
-        terminateProcessGroup()
+        if (options.killOnMaxBuffer !== false) {
+          terminateProcessGroup()
+        }
         return
       }
       target.push(chunk)
@@ -834,7 +936,8 @@ const EditInput = Schema.Struct({
 const BashInput = Schema.Struct({
   command: Schema.NonEmptyString,
   workdir: Schema.optionalKey(Schema.String),
-  timeoutMs: Schema.optionalKey(Schema.Number)
+  timeoutMs: Schema.optionalKey(Schema.Number),
+  dangerouslyDisableSandbox: Schema.optionalKey(Schema.Boolean)
 })
 
 // --- Read-Only Tools ---
@@ -1200,11 +1303,13 @@ const envInfoTool = makeWorkspaceTool({
       lines.push(`provider:  ${ctx.provider}${ctx.mode ? ` (mode: ${ctx.mode})` : ""}`)
     }
     if (ctx.endpointBaseUrl) lines.push(`endpoint:  ${ctx.endpointBaseUrl}`)
+    const sandboxStatus = resolveHostShellSandboxStatus(ctx.sandbox)
     lines.push(
       `cwd:       ${ctx.cwd}`,
       `platform:  ${process.platform} (${os.release()}) · ${process.arch}`,
       `cpus:      ${os.cpus().length}`,
       `runtime:   ${runtime.trim()}`,
+      `sandbox:   ${sandboxStatus}`,
       `git:       ${gitBranch}${gitHead ? ` @ ${gitHead}` : ""}`
     )
 
@@ -1353,7 +1458,7 @@ const editTool = makeWorkspaceTool({
 const bashTool = makeWorkspaceTool({
   name: "bash",
   description:
-    "Run a shell command inside the workspace (e.g. git status/pull/stash, pnpm test, build scripts). Bounded timeout (default 30s, max 120s) and bounded output.",
+    "Run a shell command inside the workspace (confined by the host OS sandbox on macOS/Linux by default; e.g. git status/pull/stash, pnpm test, build scripts). Bounded timeout (default 30s, max 120s) and output watchdog enforced.",
   parameters: {
     type: "object",
     properties: {
@@ -1365,6 +1470,11 @@ const bashTool = makeWorkspaceTool({
       timeoutMs: {
         type: "number",
         description: "Optional timeout in milliseconds (default: 30000, max: 120000)"
+      },
+      dangerouslyDisableSandbox: {
+        type: "boolean",
+        description:
+          "Explicitly disable the host OS shell sandbox for this invocation (audited; requires explicit approval and never bypasses permissions)"
       }
     },
     required: ["command"]
@@ -1382,7 +1492,8 @@ const bashTool = makeWorkspaceTool({
       : { ok: false, error: "Invalid arguments for bash: 'command' must be a non-empty string." },
   summarize: (i) => {
     const compact = i.command.replace(/\s+/g, " ").trim()
-    return compact.length > 64 ? `${compact.slice(0, 61)}…` : compact
+    const base = compact.length > 64 ? `${compact.slice(0, 61)}…` : compact
+    return i.dangerouslyDisableSandbox === true ? `${base} [unsandboxed]` : base
   },
   run: async (input, ctx) => {
     const workdir = resolveToolPath(ctx.cwd, input.workdir, isWorkspaceConfined(ctx))
@@ -1398,66 +1509,244 @@ const bashTool = makeWorkspaceTool({
         input.command
       )
 
-    const res = await spawnWithProcessGroup({
-      command: shellBin,
-      args: [shellFlag, input.command],
+    const sandboxOpts = ctx.sandbox
+    const requestedBypass = input.dangerouslyDisableSandbox === true
+    const defaultEnabled = sandboxOpts?.enabled ?? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
+    const sandboxEnabled = !requestedBypass && defaultEnabled
+    const maxOutputBytes = resolveMaxShellOutputBytes(sandboxOpts)
+    const sessionsRoot =
+      sandboxOpts?.sessionsRoot ??
+      (sandboxOpts?.homeDir
+        ? path.join(sandboxOpts.homeDir, ".openagents", "sessions")
+        : resolveOpenAgentsSessionsRoot())
+
+    const bareGitSnapshot = captureBareGitPreSnapshot(workdir)
+
+    const invocation: {
+      command: string
+      cwd: string
+      timeout: number
+      shell: string
+      env: Record<string, string | undefined>
+    } = {
+      command: input.command,
       cwd: workdir,
-      timeoutMs: timeout,
-      maxBufferBytes: 1024 * 1024,
-      env: { ...process.env, PAGER: "cat", GIT_TERMINAL_PROMPT: "0" },
-      signal: ctx.signal
+      timeout,
+      shell: shellBin,
+      env: { ...process.env, PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }
+    }
+
+    const receipt = wrapShellCreateBeforeInvocation(invocation, {
+      enabled: sandboxEnabled,
+      sessionsRoot,
+      sessionId: ctx.sessionId,
+      workspaceRoot: ctx.cwd,
+      extraAllowedWriteDirs: sandboxOpts?.extraAllowedWriteDirs,
+      extraDeniedWriteDirs: sandboxOpts?.extraDeniedWriteDirs,
+      maxShellOutputBytes: maxOutputBytes,
+      homeDir: sandboxOpts?.homeDir,
+      platform: sandboxOpts?.platform,
+      sandboxExecPath: sandboxOpts?.sandboxExecPath,
+      bwrapPath: sandboxOpts?.bwrapPath
     })
-    const combined = [res.stdout.trimEnd(), res.stderr.trimEnd()]
-      .filter((s) => s.length > 0)
-      .join("\n")
 
-    if (res.aborted) {
-      const abortedText = combined.length > 0 ? `aborted\n${combined}` : "Command aborted."
-      const rawOutput = captureRawOutput(abortedText, MAX_BASH_OUTPUT_CHARS)
-      return {
-        content: truncateOutput(abortedText, MAX_BASH_OUTPUT_CHARS),
-        ...(rawOutput !== undefined ? { rawOutput } : {}),
-        preview: "aborted",
-        ok: false,
-        mutated
+    const effectiveStatus: HostShellSandboxStatus = sandboxEnabled ? receipt.backend : "off"
+    const auditNote = requestedBypass
+      ? "Host OS shell sandbox bypassed via dangerouslyDisableSandbox=true (audited opt-out)."
+      : !sandboxEnabled
+        ? "Host OS shell sandbox disabled by configuration."
+        : receipt.backend === "unsupported"
+          ? "Host OS shell sandbox unavailable on this platform (backend=unsupported)."
+          : undefined
+
+    const ownsWatchdog = sandboxOpts?.watchdog === undefined
+    const watchdog =
+      sandboxOpts?.watchdog ??
+      new ShellOutputWatchdog({
+        maxOutputBytes,
+        pollIntervalMs: sandboxOpts?.watchdogPollIntervalMs ?? 50,
+        shellOutputDirs: []
+      })
+    const effectiveWatchdogMaxBytes = watchdog.getMaxOutputBytes()
+
+    const outDir = path.join(path.dirname(receipt.sessionScopedTmpDir), "out")
+    fs.mkdirSync(outDir, { recursive: true })
+    const outFilePath = path.join(
+      outDir,
+      `bash-${Date.now()}-${crypto.randomBytes(4).toString("hex")}.out`
+    )
+    let outFd: number | null = null
+    let writtenOutBytes = 0
+    let watchdogTriggered = false
+    let watchdogBytesObserved = 0
+
+    try {
+      outFd = fs.openSync(outFilePath, "w", 0o600)
+      if (receipt.wrapped && receipt.pidFilePath) {
+        watchdog.registerPidFile(receipt.pidFilePath)
       }
-    }
 
-    if (res.error) {
-      return {
-        content: `exit error: ${res.error.message}`,
-        preview: "exit error",
-        ok: false,
-        mutated
+      const res = await spawnWithProcessGroup({
+        command: invocation.shell,
+        args: [shellFlag, invocation.command],
+        cwd: invocation.cwd,
+        timeoutMs: timeout,
+        maxBufferBytes: 1024 * 1024,
+        killOnMaxBuffer: false,
+        env: invocation.env,
+        signal: ctx.signal,
+        onSpawn: (pid) => {
+          watchdog.registerOutputFile(outFilePath, pid, (ev) => {
+            watchdogTriggered = true
+            watchdogBytesObserved = ev.bytesObserved
+          })
+        },
+        onOutputChunk: (chunk) => {
+          if (watchdogTriggered || outFd === null) return
+          try {
+            fs.writeSync(outFd, chunk)
+            writtenOutBytes += chunk.byteLength
+          } catch {
+            // Ignore write errors if the fd was closed during teardown
+          }
+          if (writtenOutBytes > effectiveWatchdogMaxBytes && !watchdogTriggered) {
+            watchdog.scanOnce()
+          }
+        }
+      })
+
+      const scrubRes = scrubPlantedBareGitEscape(bareGitSnapshot)
+      const sandboxAudit: HostShellSandboxAuditReceipt = {
+        receipt,
+        status: effectiveStatus,
+        dangerouslyDisableSandbox: requestedBypass,
+        ...(auditNote !== undefined ? { auditNote } : {}),
+        watchdogTriggered,
+        ...(watchdogTriggered ? { watchdogBytesObserved } : {}),
+        bareGitScrubbed: scrubRes.scrubbed,
+        ...(scrubRes.details.length > 0 ? { bareGitScrubDetails: scrubRes.details } : {})
       }
-    }
+      sandboxOpts?.onReceipt?.(sandboxAudit)
 
-    if (res.exitCode === 0 && !res.timedOut && !res.maxBufferExceeded) {
-      const lineCount = combined.length > 0 ? combined.split(/\r?\n/).length : 0
-      const fullText = combined.length > 0 ? `exit 0\n${combined}` : "exit 0 (no output)"
+      const combined = [res.stdout.trimEnd(), res.stderr.trimEnd()]
+        .filter((s) => s.length > 0)
+        .join("\n")
+
+      const trailingNotes: Array<string> = []
+      if (requestedBypass && auditNote) {
+        trailingNotes.push(`[sandbox audit] ${auditNote}`)
+      }
+      if (scrubRes.scrubbed) {
+        trailingNotes.push(`[sandbox bare-git scrub] ${scrubRes.details.join("; ")}`)
+      }
+      const appendNotes = (text: string): string =>
+        trailingNotes.length > 0 ? `${text}\n${trailingNotes.join("\n")}` : text
+
+      if (res.aborted) {
+        const abortedText = appendNotes(
+          combined.length > 0 ? `aborted\n${combined}` : "Command aborted."
+        )
+        const rawOutput = captureRawOutput(abortedText, MAX_BASH_OUTPUT_CHARS)
+        return {
+          content: truncateOutput(abortedText, MAX_BASH_OUTPUT_CHARS),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          preview: "aborted",
+          ok: false,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      if (watchdogTriggered) {
+        const watchdogHeader = `ShellOutputWatchdog terminated runaway process group: output exceeded limit (${effectiveWatchdogMaxBytes} bytes; observed ${watchdogBytesObserved} bytes).`
+        const fullText = appendNotes(
+          combined.length > 0 ? `${watchdogHeader}\n${combined}` : watchdogHeader
+        )
+        const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+        return {
+          content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          preview: "output watchdog terminated",
+          ok: false,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      if (res.error) {
+        return {
+          content: appendNotes(`exit error: ${res.error.message}`),
+          preview: "exit error",
+          ok: false,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      if (res.exitCode === 0 && !res.timedOut) {
+        const lineCount = combined.length > 0 ? combined.split(/\r?\n/).length : 0
+        const fullText = appendNotes(
+          combined.length > 0 ? `exit 0\n${combined}` : "exit 0 (no output)"
+        )
+        const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+        return {
+          content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
+          ...(rawOutput !== undefined ? { rawOutput } : {}),
+          preview: lineCount > 0 ? `exit 0 · ${lineCount} lines` : "exit 0",
+          ok: true,
+          mutated,
+          sandboxAudit
+        }
+      }
+
+      const statusLabel = res.timedOut
+        ? `timed out after ${timeout}ms`
+        : `exit ${res.exitCode !== null ? String(res.exitCode) : (res.signal ?? "error")}`
+      if (
+        receipt.wrapped &&
+        !res.timedOut &&
+        /Operation not permitted|Read-only file system|Permission denied/i.test(combined)
+      ) {
+        trailingNotes.unshift(
+          `[host sandbox (${receipt.backend})] Blocked by OS sandbox policy (writes confined to ${receipt.canonicalCwd} and ${receipt.sessionScopedTmpDir}; sensitive home paths denied).`
+        )
+      }
+      const fullText = appendNotes(
+        combined.length > 0 ? `${statusLabel}\n${combined}` : statusLabel
+      )
       const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
       return {
         content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
         ...(rawOutput !== undefined ? { rawOutput } : {}),
-        preview: lineCount > 0 ? `exit 0 · ${lineCount} lines` : "exit 0",
-        ok: true,
-        mutated
+        preview: statusLabel,
+        ok: false,
+        mutated,
+        sandboxAudit
       }
-    }
-
-    const statusLabel = res.timedOut
-      ? `timed out after ${timeout}ms`
-      : res.maxBufferExceeded
-        ? "output exceeded maxBuffer"
-        : `exit ${res.exitCode !== null ? String(res.exitCode) : (res.signal ?? "error")}`
-    const fullText = combined.length > 0 ? `${statusLabel}\n${combined}` : statusLabel
-    const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
-    return {
-      content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
-      ...(rawOutput !== undefined ? { rawOutput } : {}),
-      preview: statusLabel,
-      ok: false,
-      mutated
+    } finally {
+      if (outFd !== null) {
+        try {
+          fs.closeSync(outFd)
+        } catch {
+          // Ignore close errors
+        }
+      }
+      watchdog.unregisterOutputFile(outFilePath)
+      if (receipt.pidFilePath) {
+        watchdog.unregisterPidFile(receipt.pidFilePath)
+      }
+      if (ownsWatchdog) {
+        watchdog.dispose()
+      }
+      for (const tempArtifact of [outFilePath, receipt.pidFilePath, receipt.profilePath]) {
+        if (tempArtifact) {
+          try {
+            fs.rmSync(tempArtifact, { force: true })
+          } catch {
+            // Best-effort cleanup of per-invocation sandbox artifacts
+          }
+        }
+      }
     }
   }
 })
@@ -1482,16 +1771,24 @@ export function createWorkspaceTools(
     ? [...READ_ONLY_TOOLS]
     : [...READ_ONLY_TOOLS, ...WRITE_AND_SHELL_TOOLS]
   const sorted = baseList.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-  if (typeof options.confineWorkspace !== "boolean") {
+  if (typeof options.confineWorkspace !== "boolean" && options.sandbox === undefined) {
     return sorted
   }
   const defaultConfine = options.confineWorkspace
+  const defaultSandbox = options.sandbox
   return sorted.map((tool) => ({
     ...tool,
     executeRaw(rawArgs: string, ctx: WorkspaceToolContext) {
+      const mergedSandbox =
+        defaultSandbox !== undefined || ctx.sandbox !== undefined
+          ? { ...defaultSandbox, ...ctx.sandbox }
+          : undefined
       return tool.executeRaw(rawArgs, {
         ...ctx,
-        confineWorkspace: ctx.confineWorkspace ?? defaultConfine
+        ...(defaultConfine !== undefined
+          ? { confineWorkspace: ctx.confineWorkspace ?? defaultConfine }
+          : {}),
+        ...(mergedSandbox !== undefined ? { sandbox: mergedSandbox } : {})
       })
     }
   }))

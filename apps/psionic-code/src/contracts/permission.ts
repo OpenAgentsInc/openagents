@@ -77,6 +77,8 @@ export interface PermissionRequest {
   readonly rawArgs?: string | undefined
   /** Optional parsed tool input object for extracting primary arguments (`command`, `path`, `filePath`, `url`, `pattern`). */
   readonly input?: unknown
+  /** Explicit host shell sandbox bypass request (`dangerouslyDisableSandbox: true`). */
+  readonly dangerouslyDisableSandbox?: boolean | undefined
 }
 
 const URL_SCHEME_PREFIXES = new Set([
@@ -336,6 +338,23 @@ export function evaluatePermission(request: PermissionRequest): PermissionDecisi
     return {
       behavior: "deny",
       reason: PermissionDecisionReason.cases.Rule.make({ rule: denyRule })
+    }
+  }
+
+  if (request.dangerouslyDisableSandbox === true) {
+    if (request.mode === "plan" || request.mode === "dontAsk") {
+      return {
+        behavior: "deny",
+        reason: PermissionDecisionReason.cases.SandboxOverride.make({
+          detail: "dangerouslyDisableSandbox denied in read-only or non-interactive mode"
+        })
+      }
+    }
+    return {
+      behavior: "ask",
+      reason: PermissionDecisionReason.cases.SandboxOverride.make({
+        detail: "dangerouslyDisableSandbox requires explicit user approval"
+      })
     }
   }
 

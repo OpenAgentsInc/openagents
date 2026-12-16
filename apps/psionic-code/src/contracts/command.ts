@@ -177,6 +177,13 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     aliases: ["perm", "permission"]
   },
   {
+    name: "sandbox",
+    kind: "local",
+    description: "Inspect or toggle host OS shell sandbox (status|on|off)",
+    argumentHint: "[status|on|off]",
+    submitImmediately: true
+  },
+  {
     name: "checkpoint",
     kind: "local",
     description: "Save a git workspace checkpoint",

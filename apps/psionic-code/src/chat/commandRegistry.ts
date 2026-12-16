@@ -26,7 +26,7 @@ import {
   formatPolicyTraceTable
 } from "../systemone/manifest.ts"
 import type { ToolSurfaceMode } from "../systemone/toolSurface.ts"
-import type { WorkspaceTool } from "../tools/workspaceTools.ts"
+import type { HostShellSandboxAuditReceipt, WorkspaceTool } from "../tools/workspaceTools.ts"
 import type { TodoStore } from "../tools/extraTools.ts"
 import type { SlashCommandDescriptor } from "../tui/autocomplete.ts"
 import { parseExportArgs, type ExportFormat } from "./atif.ts"
@@ -197,6 +197,9 @@ export interface CommandSessionAdapter {
   readonly getPermissionMode: () => AgentPermissionMode
   readonly setPermissionMode: (mode: AgentPermissionMode) => void
   readonly getPermissionRules: () => ReadonlyArray<PermissionRule>
+  readonly setHostShellSandboxEnabled: (enabled: boolean) => void
+  readonly formatSandboxStatusLine: () => string
+  readonly getLastShellSandboxReceipt: () => HostShellSandboxAuditReceipt | undefined
   readonly getGoalStore: () => GoalStore
   readonly getRsiStore: () => RsiLoopStore
   readonly getTodoStore: () => TodoStore
@@ -480,6 +483,7 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     const lines = [
       `Mode:        ${ctx.getMode()}`,
       `Permissions: ${formatPermissionModeLabel(ctx.getPermissionMode())}`,
+      `Sandbox:     ${ctx.formatSandboxStatusLine()}`,
       `Persistent:  ${ctx.isPersistentMode() ? "on" : "off"} (/persistent)`,
       `Goal:        ${goalLine}`,
       `Account:     ${accountLine}`,
@@ -499,6 +503,36 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: lines.join("\n")
+    }
+  },
+
+  sandbox: (args, _raw, ctx) => {
+    const sub = args.trim().toLowerCase()
+    if (sub === "on" || sub === "enable") {
+      ctx.setHostShellSandboxEnabled(true)
+      return {
+        kind: "output",
+        text: `Host shell sandbox enabled (${ctx.formatSandboxStatusLine()}).`
+      }
+    }
+    if (sub === "off" || sub === "disable") {
+      ctx.setHostShellSandboxEnabled(false)
+      return {
+        kind: "output",
+        text: "Host shell sandbox disabled (off). Shell commands will run unsandboxed until re-enabled with /sandbox on."
+      }
+    }
+    const last = ctx.getLastShellSandboxReceipt()
+    const receiptLine = last
+      ? `Last bash:  ${last.receipt.wrapped ? `wrapped (${last.receipt.backend})` : `unwrapped (${last.status})`}${last.dangerouslyDisableSandbox ? " · dangerouslyDisableSandbox=true" : ""}${last.watchdogTriggered ? ` · watchdog killed (${last.watchdogBytesObserved ?? 0}B)` : ""}`
+      : "Last bash:  none"
+    return {
+      kind: "output",
+      text: [
+        `Sandbox:    ${ctx.formatSandboxStatusLine()}`,
+        receiptLine,
+        "Usage: /sandbox [status|on|off]"
+      ].join("\n")
     }
   },
 

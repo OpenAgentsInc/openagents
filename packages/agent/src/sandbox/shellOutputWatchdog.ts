@@ -15,11 +15,17 @@ import { Context, Duration, Effect, Fiber, Layer, ManagedRuntime, Schedule } fro
 import { recordNonFatalError } from "@openagentsinc/shared/error-format.ts"
 import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "./hostShellSandbox.ts"
 
+export interface ShellOutputWatchdogCapEvent {
+  readonly filePath: string
+  readonly bytesObserved: number
+  readonly killedPids: ReadonlyArray<number>
+}
+
 export interface ShellOutputWatchdogOptions {
   readonly maxOutputBytes?: number | undefined
   readonly pollIntervalMs?: number | undefined
   readonly shellOutputDirs?: ReadonlyArray<string> | undefined
-  readonly onCapExceeded?: ((event: { readonly filePath: string; readonly bytesObserved: number; readonly killedPids: ReadonlyArray<number> }) => void) | undefined
+  readonly onCapExceeded?: ((event: ShellOutputWatchdogCapEvent) => void) | undefined
 }
 
 const resolveDefaultOpenCodeShellDirs = (): ReadonlyArray<string> => {
@@ -64,6 +70,10 @@ export class ShellOutputWatchdog {
   private readonly hasExplicitShellDirs: boolean
   private readonly watchedShellRoots = new Set<string>()
   private readonly trackedOutputs = new Map<string, number | null>()
+  private readonly perFileCallbacks = new Map<
+    string,
+    (event: ShellOutputWatchdogCapEvent) => void
+  >()
   private readonly pidFiles = new Set<string>()
   private readonly handledFiles = new Set<string>()
   private readonly onCapExceeded: ShellOutputWatchdogOptions["onCapExceeded"]
@@ -84,6 +94,10 @@ export class ShellOutputWatchdog {
     }
   }
 
+  getMaxOutputBytes(): number {
+    return this.maxOutputBytes
+  }
+
   addShellOutputRoot(dirPath: string): void {
     if (dirPath.trim().length > 0) {
       this.watchedShellRoots.add(path.resolve(dirPath))
@@ -98,11 +112,54 @@ export class ShellOutputWatchdog {
     }
   }
 
-  registerOutputFile(filePath: string, pid: number | null): void {
+  unregisterPidFile(pidFilePath: string): void {
+    if (pidFilePath.trim().length > 0) {
+      this.pidFiles.delete(pidFilePath)
+      this.stopPollingIfIdle()
+    }
+  }
+
+  registerOutputFile(
+    filePath: string,
+    pid: number | null,
+    onCapExceeded?: (event: ShellOutputWatchdogCapEvent) => void
+  ): void {
     const clean = filePath.trim()
     if (!clean) return
-    this.trackedOutputs.set(path.resolve(clean), pid)
+    const resolved = path.resolve(clean)
+    this.trackedOutputs.set(resolved, pid)
+    this.handledFiles.delete(resolved)
+    if (onCapExceeded) {
+      this.perFileCallbacks.set(resolved, onCapExceeded)
+    } else {
+      this.perFileCallbacks.delete(resolved)
+    }
     this.ensureStarted()
+  }
+
+  unregisterOutputFile(filePath: string): void {
+    const clean = filePath.trim()
+    if (!clean) return
+    const resolved = path.resolve(clean)
+    this.trackedOutputs.delete(resolved)
+    this.handledFiles.delete(resolved)
+    this.perFileCallbacks.delete(resolved)
+    this.stopPollingIfIdle()
+  }
+
+  private stopPollingIfIdle(): void {
+    if (
+      this.disposed ||
+      this.pollFiber === null ||
+      this.trackedOutputs.size > 0 ||
+      this.pidFiles.size > 0 ||
+      this.watchedShellRoots.size > 0
+    ) {
+      return
+    }
+    const fiber = this.pollFiber
+    this.pollFiber = null
+    this.runtime.runFork(Fiber.interrupt(fiber))
   }
 
   private ensureStarted(): void {
@@ -182,12 +239,15 @@ export class ShellOutputWatchdog {
 
       this.handledFiles.add(filePath)
       const killedPids: Array<number> = []
-      if (knownPid !== null && killProcessGroupAndPid(knownPid)) {
-        killedPids.push(knownPid)
-      }
-      for (const activePid of this.collectActiveSandboxPids()) {
-        if (!killedPids.includes(activePid) && killProcessGroupAndPid(activePid)) {
-          killedPids.push(activePid)
+      if (knownPid !== null) {
+        if (killProcessGroupAndPid(knownPid)) {
+          killedPids.push(knownPid)
+        }
+      } else {
+        for (const activePid of this.collectActiveSandboxPids()) {
+          if (!killedPids.includes(activePid) && killProcessGroupAndPid(activePid)) {
+            killedPids.push(activePid)
+          }
         }
       }
 
@@ -198,13 +258,20 @@ export class ShellOutputWatchdog {
         fs.appendFileSync(filePath, notice, "utf8")
       } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "truncate-output-file") }
 
+      const event: ShellOutputWatchdogCapEvent = {
+        filePath,
+        bytesObserved: size,
+        killedPids
+      }
       try {
-        this.onCapExceeded?.({
-          filePath,
-          bytesObserved: size,
-          killedPids
-        })
+        this.onCapExceeded?.(event)
       } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "on-cap-exceeded-callback") }
+      const perFileCb = this.perFileCallbacks.get(filePath)
+      if (perFileCb) {
+        try {
+          perFileCb(event)
+        } catch (err) { recordNonFatalError("agent/shell-watchdog", err, "per-file-cap-exceeded-callback") }
+      }
     }
   }
 
@@ -220,6 +287,7 @@ export class ShellOutputWatchdog {
       recordNonFatalError("agent/shell-watchdog", err, "runtime-dispose")
     })
     this.trackedOutputs.clear()
+    this.perFileCallbacks.clear()
     this.pidFiles.clear()
   }
 }

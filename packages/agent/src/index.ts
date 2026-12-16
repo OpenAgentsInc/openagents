@@ -621,6 +621,7 @@ export {
 } from "./sandbox/hostShellSandbox.ts"
 export {
   ShellOutputWatchdog,
+  type ShellOutputWatchdogCapEvent,
   type ShellOutputWatchdogOptions
 } from "./sandbox/shellOutputWatchdog.ts"
 export {
@@ -1370,9 +1371,12 @@ export {
 
 export {
   createWorkspaceTools,
+  resolveHostShellSandboxStatus,
   resolveWorkspacePath,
   toWireToolDefinitions,
   type CreateWorkspaceToolsOptions,
+  type HostShellSandboxAuditReceipt,
+  type HostShellSandboxStatus,
   type ToolWireDefinition,
   type WorkspaceTool,
   type WorkspaceToolContext,
@@ -1380,7 +1384,8 @@ export {
   type WorkspaceToolJsonSchemaType,
   type WorkspaceToolOrigin,
   type WorkspaceToolOutput,
-  type WorkspaceToolParameters
+  type WorkspaceToolParameters,
+  type WorkspaceToolSandboxOptions
 } from "./tools/workspaceTools.ts"
 
 export * from "./sovereign/index.ts"

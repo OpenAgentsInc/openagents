@@ -7,6 +7,7 @@
  */
 import type * as Effect from "effect/Effect"
 import * as Schema from "effect/Schema"
+import type { WorkspaceToolSandboxOptions } from "@openagentsinc/agent/tools/workspaceTools.ts"
 import type { AgentId, SessionId } from "./ids.ts"
 
 export const ToolOrigin = Schema.Literals(["builtin", "mcp", "plugin"])
@@ -29,6 +30,7 @@ export interface ToolExecutionContext {
   readonly mode?: string | undefined
   readonly endpointBaseUrl?: string | undefined
   readonly signal?: AbortSignal | undefined
+  readonly sandbox?: WorkspaceToolSandboxOptions | undefined
 }
 
 export interface ToolContract<

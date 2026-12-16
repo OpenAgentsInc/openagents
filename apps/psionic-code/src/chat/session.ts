@@ -2,11 +2,14 @@
  * Layer 2 — In-memory chat session state and Cloud + Local slash-command controller.
  */
 import crypto from "node:crypto"
+import path from "node:path"
 import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
 import {
   createQwen4WorkspaceContextTracker,
   forwardPsionicQwen4WorkspaceContext
 } from "@openagentsinc/agent/providers/qwen4WorkspaceContext.ts"
+import { DEFAULT_MAX_SHELL_OUTPUT_BYTES } from "@openagentsinc/agent/sandbox/hostShellSandbox.ts"
+import { ShellOutputWatchdog } from "@openagentsinc/agent/sandbox/shellOutputWatchdog.ts"
 import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import * as Option from "effect/Option"
@@ -43,9 +46,13 @@ import {
 } from "../tools/lspTools.ts"
 import {
   createDefaultWorkspaceTools,
+  resolveHostShellSandboxStatus,
   toWireToolDefinitions,
   validateToolParameters,
-  type WorkspaceTool
+  type HostShellSandboxAuditReceipt,
+  type HostShellSandboxStatus,
+  type WorkspaceTool,
+  type WorkspaceToolSandboxOptions
 } from "../tools/workspaceTools.ts"
 import {
   CommandRegistry,
@@ -142,6 +149,8 @@ import {
   enforcePermissionFloor,
   evaluatePermission,
   extractBlanketDeniedToolNames,
+  extractDangerouslyDisableSandbox,
+  formatPermissionModeLabel,
   isFileEditToolName,
   isMutatingToolName,
   loadPersistedPermissionRules,
@@ -395,6 +404,7 @@ export interface ChatSessionOptions {
   readonly agentId?: AgentId | string | undefined
   readonly initialHistory?: ReadonlyArray<ChatMessage> | undefined
   readonly worktreeRoot?: string | undefined
+  readonly sandbox?: WorkspaceToolSandboxOptions | undefined
 }
 
 export class ChatSession {
@@ -440,6 +450,10 @@ export class ChatSession {
   private readonly sessionAllowRules: Array<PermissionRule> = []
   private readonly worktreeRoot: string | undefined
   private readonly homeDir: string | undefined
+  private readonly sandboxConfig: WorkspaceToolSandboxOptions | undefined
+  private hostShellSandboxEnabled: boolean
+  private shellOutputWatchdog: ShellOutputWatchdog | undefined
+  private readonly shellSandboxReceipts: Array<HostShellSandboxAuditReceipt> = []
   private readonly workspaceInstructions: ReadonlyArray<DiscoveredInstructionFile>
   private readonly skills: ReadonlyArray<DiscoveredSkillEntry>
   private readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
@@ -548,6 +562,9 @@ export class ChatSession {
     this.headlessMode = sessionOptions?.headless === true
     this.homeDir = sessionOptions?.homeDir
     this.worktreeRoot = sessionOptions?.worktreeRoot
+    this.sandboxConfig = sessionOptions?.sandbox
+    this.hostShellSandboxEnabled =
+      sessionOptions?.sandbox?.enabled ?? process.env["OA_DISABLE_HOST_SANDBOX"] !== "1"
     this.permissionModeFloor = sessionOptions?.permissionModeFloor
     this.permissionMode = enforcePermissionFloor(
       this.permissionModeFloor ?? "auto",
@@ -680,7 +697,8 @@ export class ChatSession {
               inheritedSkills: input.skills,
               initialHistory: input.initialHistory,
               worktreeRoot: input.worktreeRoot,
-              homeDir: this.homeDir
+              homeDir: this.homeDir,
+              sandbox: this.getSandboxOptionsForChild()
             }
           )
       })
@@ -735,7 +753,8 @@ export class ChatSession {
       reasoningEffort: this.reasoningEffort,
       subagentModel: this.subagentModel,
       subagentEffort: this.subagentEffort,
-      availableCloudSubagentModels: this.getAvailableCloudSubagentModels()
+      availableCloudSubagentModels: this.getAvailableCloudSubagentModels(),
+      hostShellSandbox: this.formatSandboxStatusLine()
     }
     const base = this.headlessMode
       ? buildHeadlessSystemPrompt(this.cwd, identity)
@@ -937,6 +956,103 @@ export class ChatSession {
 
   disposeLsp(): void {
     this.lspBridge.dispose()
+    this.disposeSandboxWatchdog()
+  }
+
+  disposeSandboxWatchdog(): void {
+    if (this.shellOutputWatchdog) {
+      this.shellOutputWatchdog.dispose()
+      this.shellOutputWatchdog = undefined
+    }
+  }
+
+  getHostShellSandboxStatus(): HostShellSandboxStatus {
+    return resolveHostShellSandboxStatus({
+      ...this.sandboxConfig,
+      enabled: this.hostShellSandboxEnabled
+    })
+  }
+
+  isHostShellSandboxEnabled(): boolean {
+    return this.hostShellSandboxEnabled
+  }
+
+  setHostShellSandboxEnabled(enabled: boolean): void {
+    this.hostShellSandboxEnabled = enabled
+  }
+
+  getLastShellSandboxReceipt(): HostShellSandboxAuditReceipt | undefined {
+    return this.shellSandboxReceipts[this.shellSandboxReceipts.length - 1]
+  }
+
+  getShellSandboxReceipts(): ReadonlyArray<HostShellSandboxAuditReceipt> {
+    return [...this.shellSandboxReceipts]
+  }
+
+  private recordShellSandboxReceipt(audit: HostShellSandboxAuditReceipt): void {
+    this.shellSandboxReceipts.push(audit)
+    if (this.shellSandboxReceipts.length > 64) {
+      this.shellSandboxReceipts.splice(0, this.shellSandboxReceipts.length - 64)
+    }
+  }
+
+  private formatSandboxStatusLine(): string {
+    if (this.containerBinding !== null) {
+      return `container (${this.containerBinding.containerName}; host sandbox skipped)`
+    }
+    return this.getHostShellSandboxStatus()
+  }
+
+  private getOrCreateShellOutputWatchdog(): ShellOutputWatchdog {
+    if (this.sandboxConfig?.watchdog) {
+      return this.sandboxConfig.watchdog
+    }
+    if (!this.shellOutputWatchdog) {
+      const configuredMax = this.sandboxConfig?.maxOutputBytes
+      const envMaxRaw = process.env["OA_MAX_SHELL_OUTPUT_BYTES"]?.trim()
+      const envMax = envMaxRaw ? Number.parseInt(envMaxRaw, 10) : Number.NaN
+      const maxOutputBytes =
+        typeof configuredMax === "number" && Number.isFinite(configuredMax) && configuredMax > 0
+          ? configuredMax
+          : Number.isFinite(envMax) && envMax > 0
+            ? envMax
+            : DEFAULT_MAX_SHELL_OUTPUT_BYTES
+      this.shellOutputWatchdog = new ShellOutputWatchdog({
+        maxOutputBytes,
+        pollIntervalMs: this.sandboxConfig?.watchdogPollIntervalMs ?? 50,
+        shellOutputDirs: []
+      })
+    }
+    return this.shellOutputWatchdog
+  }
+
+  private buildActiveSandboxOptions(): WorkspaceToolSandboxOptions {
+    const sessionsRoot =
+      this.sandboxConfig?.sessionsRoot ??
+      (this.homeDir ? path.join(this.homeDir, ".openagents", "sessions") : undefined)
+    return {
+      ...this.sandboxConfig,
+      enabled: this.containerBinding === null ? this.hostShellSandboxEnabled : false,
+      ...(sessionsRoot !== undefined ? { sessionsRoot } : {}),
+      ...(this.sandboxConfig?.homeDir !== undefined || this.homeDir !== undefined
+        ? { homeDir: this.sandboxConfig?.homeDir ?? this.homeDir }
+        : {}),
+      watchdog: this.getOrCreateShellOutputWatchdog(),
+      onReceipt: (audit) => {
+        this.recordShellSandboxReceipt(audit)
+        this.sandboxConfig?.onReceipt?.(audit)
+      }
+    }
+  }
+
+  private getSandboxOptionsForChild(): WorkspaceToolSandboxOptions {
+    return {
+      ...this.sandboxConfig,
+      enabled: this.hostShellSandboxEnabled,
+      ...(this.sandboxConfig?.homeDir !== undefined || this.homeDir !== undefined
+        ? { homeDir: this.sandboxConfig?.homeDir ?? this.homeDir }
+        : {})
+    }
   }
 
   getGoalStore(): GoalStore {
@@ -1265,6 +1381,7 @@ export class ChatSession {
       readonly isReadOnly: boolean
       readonly rawArgs?: string | undefined
       readonly parsedInput?: unknown
+      readonly dangerouslyDisableSandbox?: boolean | undefined
     }
   ): PermissionDecision {
     return evaluatePermission({
@@ -1274,7 +1391,8 @@ export class ChatSession {
       mode: toContractPermissionMode(this.permissionMode),
       rules: this.getPermissionRules(),
       rawArgs: opts.rawArgs,
-      input: opts.parsedInput
+      input: opts.parsedInput,
+      dangerouslyDisableSandbox: opts.dangerouslyDisableSandbox
     })
   }
 
@@ -1623,6 +1741,9 @@ export class ChatSession {
       getPermissionMode: () => this.permissionMode,
       setPermissionMode: (mode) => this.setPermissionMode(mode),
       getPermissionRules: () => this.getPermissionRules(),
+      setHostShellSandboxEnabled: (enabled) => this.setHostShellSandboxEnabled(enabled),
+      formatSandboxStatusLine: () => this.formatSandboxStatusLine(),
+      getLastShellSandboxReceipt: () => this.getLastShellSandboxReceipt(),
       getGoalStore: () => this.goalStore,
       getRsiStore: () => this.rsiStore,
       getTodoStore: () => this.todoStore,
@@ -1664,7 +1785,8 @@ export class ChatSession {
       provider: this.endpoint.provider,
       mode: this.mode,
       endpointBaseUrl: this.endpoint.baseUrl,
-      signal: options.signal
+      signal: options.signal,
+      sandbox: this.buildActiveSandboxOptions()
     }
 
     return this.streamMultiStepTurn(
@@ -2840,6 +2962,12 @@ export class ChatSession {
                     // across all rule sources (`policy`, `cli`, `localSettings`, `projectSettings`,
                     // `userSettings`, `session`), unwrapping `call_dynamic_tool` to the resolved
                     // target tool so deferred MCP/dynamic tools never bypass permission policies.
+                    const sandboxBypassRequested =
+                      sessionSelf.containerBinding === null &&
+                      extractDangerouslyDisableSandbox(
+                        permTarget.effectiveName,
+                        permTarget.effectiveRawArgs
+                      )
                     const inputReadOnly = permTarget.effectiveTool.isReadOnly(parsedInput)
                     // `agent` itself delegates into a child session enforcing strict parent
                     // `permissionModeFloor` + `permissionRules`, so mode-level read-only checks
@@ -2851,7 +2979,8 @@ export class ChatSession {
                       {
                         isReadOnly: modeCheckReadOnly,
                         rawArgs: permTarget.effectiveRawArgs,
-                        parsedInput
+                        parsedInput,
+                        dangerouslyDisableSandbox: sandboxBypassRequested
                       }
                     )
 
@@ -2859,7 +2988,13 @@ export class ChatSession {
                       const durationMs = Date.now() - started
                       let preview = "blocked (permission rule)"
                       let denyContent: string
-                      if (permDecision.reason._tag === "Mode" && permDecision.reason.mode === "plan") {
+                      if (permDecision.reason._tag === "SandboxOverride") {
+                        preview = "blocked (plan mode)"
+                        denyContent = `Blocked '${permTarget.effectiveName}': ${permDecision.reason.detail}.`
+                      } else if (
+                        permDecision.reason._tag === "Mode" &&
+                        permDecision.reason.mode === "plan"
+                      ) {
                         preview = "blocked (plan mode)"
                         denyContent = `Blocked '${permTarget.effectiveName}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
                       } else if (
@@ -2961,26 +3096,32 @@ export class ChatSession {
                     const approvalRequest = options.onApprovalRequest
                     const needsApproval =
                       !worktreeCheck.safe ||
+                      sandboxBypassRequested ||
                       permDecision.behavior === "ask" ||
                       safetyDecision.action === "prompt_user"
                     if (needsApproval) {
                       const approvalReason = !worktreeCheck.safe
                         ? (worktreeCheck.reason ?? "worktree confinement violation")
-                        : permDecision.reason._tag === "Rule"
-                          ? `${permDecision.reason.rule.source} ask rule (${permDecision.reason.rule.toolName}${permDecision.reason.rule.pattern ? `:${permDecision.reason.rule.pattern}` : ""})`
-                          : permDecision.behavior === "ask"
-                            ? `permission mode '${currentPermMode}' requires approval`
-                            : safetyDecision.reason
+                        : sandboxBypassRequested
+                          ? "dangerouslyDisableSandbox requested (disabling host OS shell sandbox)"
+                          : permDecision.reason._tag === "Rule"
+                            ? `${permDecision.reason.rule.source} ask rule (${permDecision.reason.rule.toolName}${permDecision.reason.rule.pattern ? `:${permDecision.reason.rule.pattern}` : ""})`
+                            : permDecision.behavior === "ask"
+                              ? `permission mode '${currentPermMode}' requires approval`
+                              : safetyDecision.reason
                       if (!approvalRequest) {
                         const durationMs = Date.now() - started
+                        const previewLabel = !worktreeCheck.safe
+                          ? "blocked (worktree confinement)"
+                          : sandboxBypassRequested
+                            ? "blocked (sandbox bypass requires approval)"
+                            : "denied (non-interactive)"
                         const event = ChatTurnEvent.cases.ToolCallResult.make({
                           id: callId,
                           turnId,
                           name: call.name,
                           summary,
-                          preview: !worktreeCheck.safe
-                            ? "blocked (worktree confinement)"
-                            : "denied (non-interactive)",
+                          preview: previewLabel,
                           ok: false,
                           durationMs
                         })
@@ -2991,9 +3132,7 @@ export class ChatSession {
                           deduped: false,
                           mutated: false,
                           ok: false,
-                          preview: !worktreeCheck.safe
-                            ? "blocked (worktree confinement)"
-                            : "denied (non-interactive)",
+                          preview: previewLabel,
                           durationMs,
                           content: `Blocked '${permTarget.effectiveName}(${permTarget.effectiveSummary})': explicit user approval is required (${approvalReason}), but this session is non-interactive.`
                         }
@@ -3002,13 +3141,19 @@ export class ChatSession {
                         approvalRequest({
                           toolName: permTarget.effectiveName,
                           summary: permTarget.effectiveSummary,
-                          rawArgs: permTarget.effectiveRawArgs
+                          rawArgs: permTarget.effectiveRawArgs,
+                          reason: approvalReason
                         })
                       )
                       const isExplicitAskRule =
                         permDecision.reason._tag === "Rule" &&
                         permDecision.reason.rule.behavior === "ask"
-                      if (decision === "allow-session" && worktreeCheck.safe && !isExplicitAskRule) {
+                      if (
+                        decision === "allow-session" &&
+                        worktreeCheck.safe &&
+                        !sandboxBypassRequested &&
+                        !isExplicitAskRule
+                      ) {
                         sessionSelf.addSessionAllowRule(permTarget.effectiveName)
                       } else if (decision === "deny") {
                         const durationMs = Date.now() - started
