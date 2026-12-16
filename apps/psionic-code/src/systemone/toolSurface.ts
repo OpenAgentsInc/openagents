@@ -216,6 +216,20 @@ function lexicalToolMatchScore(tool: WorkspaceTool, promptLower: string): number
   ) {
     return 0.85
   }
+  if (
+    (nameLow === "cron_create" || nameLow === "cron_list" || nameLow === "cron_delete") &&
+    /\b(cron|schedule|scheduled\s+task|recurring|every\s+\d+\s*(min|hour|day)|periodic|reminder)\b/.test(
+      promptLower
+    )
+  ) {
+    return 0.85
+  }
+  if (
+    nameLow === "sleep" &&
+    /\b(sleep|wait\s+\d+|pause\s+for|poll\s+later|wake\s*up)\b/.test(promptLower)
+  ) {
+    return 0.85
+  }
   if (nameLow === "env_info" && /\b(which model|what model|provider|environment|runtime)\b/.test(promptLower)) {
     return 0.75
   }

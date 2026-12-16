@@ -237,6 +237,13 @@ export const BUILTIN_COMMANDS: ReadonlyArray<CommandDescriptor> = [
     submitImmediately: true
   },
   {
+    name: "cron",
+    kind: "local",
+    description: "List or delete scheduled session and durable workspace cron tasks",
+    argumentHint: "[list|delete <id>]",
+    submitImmediately: true
+  },
+  {
     name: "workflows",
     kind: "local",
     description: "List or inspect deterministic replayable workflow runs",

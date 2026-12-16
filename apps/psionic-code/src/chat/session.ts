@@ -50,6 +50,15 @@ import {
 } from "../contracts/ids.ts"
 import { assembleToolPool, type ToolExecutionContext } from "../contracts/tool.ts"
 import {
+  MemoryConsolidator,
+  prefetchRelevantMemories,
+  scheduleBackgroundConsolidation,
+  scheduleTurnMemoryExtraction,
+  type MemoryConsolidatorOptions,
+  type MemoryPrefetchHandle
+} from "../memory/index.ts"
+import { CronScheduler } from "../runtime/scheduler.ts"
+import {
   TaskRuntime,
   formatTaskNotificationsBlock,
   type PromotedForegroundTaskResult
@@ -125,6 +134,12 @@ import {
   createTeamTools,
   isSendMessageTool
 } from "../tools/teamTools.ts"
+import {
+  CRON_CREATE_TOOL_NAME,
+  SLEEP_TOOL_NAME,
+  SleepWakeupBus,
+  createSchedulerTools
+} from "../tools/schedulerTools.ts"
 import { TASK_STOP_TOOL_NAME, createTaskStopTool } from "../tools/taskTools.ts"
 import {
   WEBSEARCH_TOOL_NAME,
@@ -266,6 +281,7 @@ import {
   type RsiSessionLoop
 } from "./rsiMode.ts"
 import {
+  NestedInstructionTracker,
   discoverWorkspaceInstructions,
   expandPromptFileMentions,
   formatWorkspaceInstructionsBlock,
@@ -592,6 +608,15 @@ export interface ChatSessionOptions {
   readonly midTurnCompaction?: MidTurnCompactionOptions | undefined
   readonly memoryDir?: string | undefined
   readonly enableMemory?: boolean | undefined
+  readonly enableMemoryExtraction?: boolean | undefined
+  readonly enableMemoryConsolidation?: boolean | undefined
+  readonly memoryConsolidationOptions?:
+    | Partial<Omit<MemoryConsolidatorOptions, "memoryStore">>
+    | undefined
+  readonly managedInstructionsPath?: string | undefined
+  readonly durableCronStorePath?: string | undefined
+  readonly cronLeaseDir?: string | undefined
+  readonly sleepWakeupBus?: SleepWakeupBus | undefined
   readonly readPdfOptions?: CreateReadPdfToolOptions | undefined
   readonly webSearchOptions?: CreateWebSearchToolOptions | undefined
   readonly enableCodeMode?: boolean | undefined
@@ -742,11 +767,18 @@ export class ChatSession {
       }
     | undefined
   private readonly taskRuntime: TaskRuntime
+  private readonly cronScheduler: CronScheduler
+  private readonly sleepWakeupBus: SleepWakeupBus
   private readonly workflowsDir: string
   private readonly enableBackgroundReviews: boolean | undefined
   private readonly todoStore: TodoStore
   private readonly lspBridge: SessionLspBridge
   private readonly memoryStore: PsionicMemoryStore
+  private readonly memoryConsolidator: MemoryConsolidator
+  private readonly enableMemoryExtraction: boolean
+  private readonly enableMemoryConsolidation: boolean
+  private recordedMemorySessionActivity = false
+  private readonly nestedInstructionTracker: NestedInstructionTracker
   private readonly speculativeCompaction: PsionicSpeculativeCompactionController
   private readonly midTurnCompactionOptions: MidTurnCompactionOptions
   private readonly goalStore: GoalStore
@@ -920,6 +952,25 @@ export class ChatSession {
       homeDir: sessionOptions?.homeDir,
       enabled: this.depth === 0 && sessionOptions?.enableMemory !== false
     })
+    this.enableMemoryExtraction =
+      this.depth === 0 &&
+      this.memoryStore.enabled &&
+      sessionOptions?.enableMemoryExtraction !== false
+    this.enableMemoryConsolidation =
+      this.depth === 0 &&
+      this.memoryStore.enabled &&
+      sessionOptions?.enableMemoryConsolidation !== false
+    this.memoryConsolidator = new MemoryConsolidator({
+      memoryStore: this.memoryStore,
+      ...sessionOptions?.memoryConsolidationOptions
+    })
+    this.cronScheduler = new CronScheduler({
+      cwd: this.cwd,
+      sessionId: this.workspaceSessionId,
+      durableStorePath: sessionOptions?.durableCronStorePath,
+      leaseDir: sessionOptions?.cronLeaseDir
+    })
+    this.sleepWakeupBus = sessionOptions?.sleepWakeupBus ?? new SleepWakeupBus()
     this.speculativeCompaction = new PsionicSpeculativeCompactionController(
       sessionOptions?.speculativeCompaction
     )
@@ -1126,7 +1177,17 @@ export class ChatSession {
       this.persistentMode = true
     }
     this.workspaceInstructions =
-      this.depth === 0 && systemPrompt === undefined ? discoverWorkspaceInstructions(this.cwd) : []
+      this.depth === 0 && systemPrompt === undefined
+        ? discoverWorkspaceInstructions(this.cwd, {
+            includeGlobalScopes: true,
+            homeDir: this.homeDir,
+            managedInstructionsPath: sessionOptions?.managedInstructionsPath
+          })
+        : []
+    this.nestedInstructionTracker = new NestedInstructionTracker({
+      cwd: this.cwd,
+      initialInstructionPaths: this.workspaceInstructions.map((f) => f.filePath)
+    })
     this.skills =
       sessionOptions?.inheritedSkills !== undefined
         ? sessionOptions.inheritedSkills
@@ -1219,6 +1280,18 @@ export class ChatSession {
       }
       if (!tools.some((t) => t.name === TASK_STOP_TOOL_NAME)) {
         extraBuiltins.push(createTaskStopTool(this.taskRuntime))
+      }
+      if (
+        !tools.some((t) => t.name === CRON_CREATE_TOOL_NAME) &&
+        !tools.some((t) => t.name === SLEEP_TOOL_NAME)
+      ) {
+        extraBuiltins.push(
+          ...createSchedulerTools({
+            scheduler: this.cronScheduler,
+            wakeupBus: this.sleepWakeupBus,
+            taskRuntime: this.taskRuntime
+          })
+        )
       }
       if (!tools.some((t) => t.name === "get_goal")) {
         extraBuiltins.push(...createGoalTools(this.goalStore, () => this.persistentMode))
@@ -1644,6 +1717,19 @@ export class ChatSession {
     return this.workspaceInstructions
   }
 
+  getWorkspaceInstructionWarnings(): ReadonlyArray<string> {
+    const warnings: Array<string> = []
+    for (const file of this.workspaceInstructions) {
+      if (file.advisoryWarning) warnings.push(file.advisoryWarning)
+    }
+    warnings.push(...this.nestedInstructionTracker.getWarnings())
+    return warnings
+  }
+
+  getNestedInstructionTracker(): NestedInstructionTracker {
+    return this.nestedInstructionTracker
+  }
+
   getTranscriptPath(): string | undefined {
     return this.transcript?.filePath
   }
@@ -1688,6 +1774,22 @@ export class ChatSession {
 
   getMemoryStore(): PsionicMemoryStore {
     return this.memoryStore
+  }
+
+  getMemoryConsolidator(): MemoryConsolidator {
+    return this.memoryConsolidator
+  }
+
+  getCronScheduler(): CronScheduler {
+    return this.cronScheduler
+  }
+
+  getSleepWakeupBus(): SleepWakeupBus {
+    return this.sleepWakeupBus
+  }
+
+  notifyUserInputWakeup(preview?: string): void {
+    this.sleepWakeupBus.notifyUserInput(preview)
   }
 
   isCodeModeEnabled(): boolean {
@@ -2180,6 +2282,7 @@ export class ChatSession {
     this.lspBridge.dispose()
     this.disposeSandboxWatchdog()
     this.disposeSettingsWatcher()
+    this.cronScheduler.dispose()
     this.teamManager?.disposeSync()
     this.taskRuntime.disposeSync()
   }
@@ -3648,6 +3751,7 @@ export class ChatSession {
       getRsiStore: () => this.rsiStore,
       getTodoStore: () => this.todoStore,
       getTaskRuntime: () => this.taskRuntime,
+      getCronScheduler: () => this.cronScheduler,
       getWorkflowsDir: () => this.workflowsDir,
       getDecisionStore: () => this.decisionStore,
       getDecisionSettings: () => this.decisionSettings,
@@ -3873,6 +3977,14 @@ export class ChatSession {
       this.turnSnapshots.setUserPromptUuid(turnNumber, this.transcript?.getLastUuid?.())
     }
     const expanded = expandPromptFileMentions(userPrompt, this.cwd)
+    const memoryPrefetch: MemoryPrefetchHandle | undefined =
+      this.depth === 0 && this.memoryStore.enabled
+        ? prefetchRelevantMemories({
+            query: userPrompt,
+            memoryStore: this.memoryStore,
+            signal: options.signal
+          })
+        : undefined
     const preTurnNotifications = this.taskRuntime.drainPendingNotifications(this.agentId)
     const preTurnNotificationBlock = formatTaskNotificationsBlock(preTurnNotifications)
     const initialUserPromptForModel =
@@ -5422,7 +5534,8 @@ export class ChatSession {
             roundExhaustiveUnfilteredGreps.clear()
           }
 
-          // Conditional `paths:` skill auto-activation (once per session when touching matching files)
+          // Conditional `paths:` skill auto-activation & lazy nested instruction / `gotchas.md` injection
+          // (once per session per file, appended to tool output so the static prompt prefix stays cache-exact)
           if (
             output.ok &&
             (call.name === "read" || call.name === "edit" || call.name === "write")
@@ -5436,6 +5549,14 @@ export class ChatSession {
               if (newlyActivated.length > 0) {
                 const skillBlocks = newlyActivated.map((a) => a.block).join("\n\n")
                 content = `${content}\n\n${skillBlocks}`
+                effectiveRawOutput = undefined
+              }
+              const nestedContext = sessionSelf.nestedInstructionTracker.recordTouchedPath(
+                touchedFilePath,
+                callToolContext.cwd
+              )
+              if (nestedContext.formattedBlock.length > 0) {
+                content = `${content}\n\n${nestedContext.formattedBlock}`
                 effectiveRawOutput = undefined
               }
             }
@@ -6187,6 +6308,41 @@ export class ChatSession {
                     }
                   })
               })
+            }
+            if (this.enableMemoryExtraction && !this.taskRuntime.isDisposed()) {
+              scheduleTurnMemoryExtraction(
+                this.taskRuntime,
+                {
+                  userPrompt,
+                  assistantResponse: finalText,
+                  sessionId: this.workspaceSessionId,
+                  turnNumber,
+                  editedFiles: [...selftestTelemetry.snapshot().filesEdited],
+                  hadToolError: hadToolErrorThisTurn
+                },
+                {
+                  memoryStore: this.memoryStore,
+                  ownerAgentId: this.agentId
+                }
+              )
+            }
+            if (this.enableMemoryConsolidation && !this.taskRuntime.isDisposed()) {
+              try {
+                if (
+                  !this.recordedMemorySessionActivity &&
+                  this.memoryStore.listActiveFacts().length > 0
+                ) {
+                  this.recordedMemorySessionActivity = true
+                  this.memoryConsolidator.recordSessionActivity(this.workspaceSessionId)
+                }
+                if (this.memoryConsolidator.isEligibleForConsolidation()) {
+                  scheduleBackgroundConsolidation(this.taskRuntime, this.memoryConsolidator, {
+                    ownerAgentId: this.agentId
+                  })
+                }
+              } catch {
+                // Best-effort non-blocking consolidation scheduling
+              }
             }
             return Stream.make(ChatTurnEvent.cases.Done.make(finalDone))
           }
@@ -7196,6 +7352,9 @@ export class ChatSession {
                 const mergedByPath = new Map(sessionSelf.pinnedGotchas.map((g) => [g.filePath, g]))
                 for (const g of gotchaSel.selected) mergedByPath.set(g.filePath, g)
                 sessionSelf.pinnedGotchas = [...mergedByPath.values()]
+                sessionSelf.nestedInstructionTracker.markGotchasInjected(
+                  sessionSelf.pinnedGotchas.map((g) => g.filePath)
+                )
                 const gotchasBlock = formatCompactionImmuneGotchasBlock(sessionSelf.pinnedGotchas)
                 if (
                   gotchasBlock.length > 0 &&
@@ -7313,6 +7472,11 @@ export class ChatSession {
             this.turnSnapshots.discardIfEmptyAndUncommitted(turnNumber)
           }
           this.transcript?.recordError(turnNumber, error.message, turnId)
+        })
+      ),
+      Stream.ensuring(
+        Effect.sync(() => {
+          memoryPrefetch?.dispose()
         })
       )
     )

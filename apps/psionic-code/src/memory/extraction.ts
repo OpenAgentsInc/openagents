@@ -1,0 +1,716 @@
+/**
+ * Layer 2 — Turn-End Memory Extraction & Fail-Closed Secret Scanner (#14769).
+ *
+ * Extracts typed memory facts (`user`, `feedback`, `project`, `reference`) with
+ * freshness metadata (`extractedAt`, `sourceSessionId`, `turnNumber`, `confidence`),
+ * rejects credential/secret patterns before any write, enforces strict write
+ * confinement to `memoryDir`, and schedules non-blockingly via `TaskRuntime`.
+ */
+import crypto from "node:crypto"
+import fs from "node:fs"
+import path from "node:path"
+import * as Effect from "effect/Effect"
+import * as Schema from "effect/Schema"
+import {
+  detectSecretInMemoryText,
+  sanitizeMemoryKey,
+  type MemoryScope
+} from "@openagentsinc/agent/verifiedMemory.ts"
+import type { PsionicMemoryStore } from "../chat/memoryStore.ts"
+import type { AgentId } from "../contracts/ids.ts"
+import type { TaskRuntime, TaskState } from "../runtime/taskRuntime.ts"
+import { safeRealpathSync } from "../skills/discovery.ts"
+
+export const MemoryFactType = Schema.Literals(["user", "feedback", "project", "reference"])
+export type MemoryFactType = typeof MemoryFactType.Type
+
+export const MEMORY_METADATA_FILENAME = "extraction-meta.json"
+
+export interface SecretScanMatch {
+  readonly category: string
+  readonly matchedPreview: string
+}
+
+export interface SecretScanResult {
+  readonly ok: boolean
+  readonly hasSecret: boolean
+  readonly matches: ReadonlyArray<SecretScanMatch>
+  readonly reason?: string | undefined
+}
+
+export interface MemoryFactMetadataRecord {
+  readonly type: MemoryFactType
+  readonly scope: MemoryScope
+  readonly key: string
+  readonly extractedAt: string
+  readonly sourceSessionId: string
+  readonly turnNumber: number
+  readonly confidence: number
+  readonly expiresAt?: string | undefined
+}
+
+export interface ExtractedMemoryFact extends MemoryFactMetadataRecord {
+  readonly value: string
+}
+
+export interface ExplicitMemoryFactInput {
+  readonly type: MemoryFactType
+  readonly scope?: MemoryScope | undefined
+  readonly key?: string | undefined
+  readonly value: string
+  readonly confidence?: number | undefined
+  readonly expiresAt?: string | undefined
+}
+
+export interface TurnSummaryForExtraction {
+  readonly userPrompt: string
+  readonly assistantResponse: string
+  readonly sessionId: string
+  readonly turnNumber: number
+  readonly editedFiles?: ReadonlyArray<string> | undefined
+  readonly toolNames?: ReadonlyArray<string> | undefined
+  readonly hadToolError?: boolean | undefined
+  readonly explicitFacts?: ReadonlyArray<ExplicitMemoryFactInput> | undefined
+  readonly nowMs?: number | undefined
+}
+
+export interface ExtractTurnMemoriesOptions {
+  readonly memoryStore: PsionicMemoryStore
+  readonly memoryDir?: string | undefined
+  readonly minConfidence?: number | undefined
+  readonly maxFactsPerTurn?: number | undefined
+  readonly persist?: boolean | undefined
+  readonly writeMetadataFile?: boolean | undefined
+}
+
+export interface RejectedSecretFact {
+  readonly key: string
+  readonly type: MemoryFactType
+  readonly reason: string
+}
+
+export interface TurnMemoryExtractionResult {
+  readonly persisted: ReadonlyArray<ExtractedMemoryFact>
+  readonly rejectedSecrets: ReadonlyArray<RejectedSecretFact>
+  readonly skippedCount: number
+}
+
+const BENIGN_SECRET_PLACEHOLDERS = new Set([
+  "redacted",
+  "<redacted>",
+  "[redacted]",
+  "placeholder",
+  "changeme",
+  "example",
+  "undefined",
+  "null",
+  "none",
+  "true",
+  "false",
+  "empty",
+  "required",
+  "optional"
+])
+
+interface SecretPatternRule {
+  readonly category: string
+  readonly regex: RegExp
+  readonly valueGroup?: number | undefined
+}
+
+const SECRET_SCAN_RULES: ReadonlyArray<SecretPatternRule> = [
+  {
+    category: "OpenAI/API key (sk-...)",
+    regex: /\bsk-(?:live-|test-|proj-|ant-)?[A-Za-z0-9_-]{16,}\b/
+  },
+  {
+    category: "Secret key (sk_live_/sk_test_)",
+    regex: /\bsk_(?:live|test)_[A-Za-z0-9]{16,}\b/
+  },
+  {
+    category: "OpenAgents API token (oa_...)",
+    regex: /\boa_(?:live|test|at|agent|rt|sk)_[A-Za-z0-9._-]{10,}\b/
+  },
+  {
+    category: "GitHub token",
+    regex: /\b(?:ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{20,}\b/
+  },
+  {
+    category: "GitHub fine-grained token",
+    regex: /\bgithub_pat_[A-Za-z0-9_]{20,}\b/
+  },
+  {
+    category: "AWS access key ID",
+    regex: /\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/
+  },
+  {
+    category: "AWS secret access key",
+    regex:
+      /(?:aws_secret_access_key|awsSecretAccessKey|aws\s+secret(?:\s+access)?\s+key)\s*(?:=|:|\bis\b)\s*["']?([A-Za-z0-9/+=]{20,})["']?/i,
+    valueGroup: 1
+  },
+  {
+    category: "PEM private key",
+    regex: /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/
+  },
+  {
+    category: "Bearer token",
+    regex: /\bBearer\s+[A-Za-z0-9._~+/-]{16,}=*/i
+  },
+  {
+    category: "JWT token",
+    regex: /\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b/
+  },
+  {
+    category: "Slack token",
+    regex: /\bxox[bpaors]-[A-Za-z0-9-]{12,}\b/
+  },
+  {
+    category: "Nostr private key",
+    regex: /\bnsec1[02-9ac-hj-np-z]{20,}\b/
+  },
+  {
+    category: "Credential/password assignment",
+    regex:
+      /(?:^|[\s,;{("'])(?:password|passwd|pwd|db_password|admin_password|root_password|api_key|apikey|secret_key|client_secret|access_token|auth_token|private_key)\s*(?:=|:|\bis\b)\s*["']?([^\s"',;}{)]{6,})["']?/i,
+    valueGroup: 1
+  }
+]
+
+function redactPreview(raw: string): string {
+  const clean = raw.trim()
+  if (clean.length <= 6) return "***"
+  return `${clean.slice(0, 4)}…[${clean.length} chars]`
+}
+
+function isBenignPlaceholder(rawValue: string): boolean {
+  const trimmed = rawValue.trim().replace(/^["']|["']$/g, "")
+  const lower = trimmed.toLowerCase()
+  if (BENIGN_SECRET_PLACEHOLDERS.has(lower)) return true
+  if (/^\*+$/.test(trimmed) || /^x+$/i.test(trimmed)) return true
+  if (lower.startsWith("process.env.") || lower.startsWith("$") || lower.startsWith("${")) {
+    return true
+  }
+  if (trimmed.startsWith("<") && trimmed.endsWith(">")) return true
+  return false
+}
+
+/**
+ * Fail-closed secret scanner rejecting API keys, OpenAgents/GitHub/AWS/Slack/Nostr tokens,
+ * PEM private keys, Bearer headers, JWTs, and password/secret assignments before any write.
+ */
+export function scanForSecretPatterns(text: string): SecretScanResult {
+  if (!text || text.trim().length === 0) {
+    return { ok: true, hasSecret: false, matches: [] }
+  }
+
+  const matches: Array<SecretScanMatch> = []
+  const seenCategories = new Set<string>()
+
+  for (const rule of SECRET_SCAN_RULES) {
+    const m = rule.regex.exec(text)
+    if (!m) continue
+    if (rule.valueGroup !== undefined) {
+      const captured = m[rule.valueGroup] ?? ""
+      if (isBenignPlaceholder(captured)) continue
+    }
+    if (!seenCategories.has(rule.category)) {
+      seenCategories.add(rule.category)
+      matches.push({
+        category: rule.category,
+        matchedPreview: redactPreview(m[0])
+      })
+    }
+  }
+
+  const upstreamLabel = detectSecretInMemoryText(text)
+  if (upstreamLabel && !seenCategories.has(upstreamLabel)) {
+    seenCategories.add(upstreamLabel)
+    matches.push({
+      category: upstreamLabel,
+      matchedPreview: "***"
+    })
+  }
+
+  if (matches.length === 0) {
+    return { ok: true, hasSecret: false, matches: [] }
+  }
+
+  return {
+    ok: false,
+    hasSecret: true,
+    matches,
+    reason: `Blocked secret pattern (${matches.map((m) => m.category).join(", ")})`
+  }
+}
+
+/**
+ * Resolves a filename strictly confined inside `memoryDir`, rejecting path traversal,
+ * absolute escapes, NUL bytes, and symlinks pointing outside `memoryDir`.
+ */
+export function resolveConfinedMemoryFilePath(memoryDir: string, relativeName: string): string {
+  const cleanName = relativeName.trim()
+  if (
+    cleanName.length === 0 ||
+    cleanName.includes("\0") ||
+    path.isAbsolute(cleanName) ||
+    cleanName.includes("/") ||
+    cleanName.includes("\\") ||
+    cleanName === "." ||
+    cleanName === ".." ||
+    cleanName.includes("..")
+  ) {
+    throw new Error(`Refusing memory write outside memoryDir: invalid filename '${relativeName}'`)
+  }
+  const absDir = path.resolve(memoryDir)
+  fs.mkdirSync(absDir, { recursive: true, mode: 0o700 })
+  const realDir = safeRealpathSync(absDir)
+  const candidate = path.resolve(realDir, cleanName)
+  if (!candidate.startsWith(`${realDir}${path.sep}`)) {
+    throw new Error(`Refusing memory write outside memoryDir: '${candidate}' escapes '${realDir}'`)
+  }
+  if (fs.existsSync(candidate)) {
+    const lstat = fs.lstatSync(candidate)
+    if (lstat.isSymbolicLink()) {
+      const realTarget = safeRealpathSync(candidate)
+      if (!realTarget.startsWith(`${realDir}${path.sep}`)) {
+        throw new Error(`Refusing memory write through symlink escaping memoryDir: '${candidate}'`)
+      }
+    }
+  }
+  return candidate
+}
+
+export function makeMetadataRecordKey(scope: MemoryScope, key: string): string {
+  return `${scope}:${key}`
+}
+
+export function readMemoryMetadataMap(
+  memoryDir: string
+): Record<string, MemoryFactMetadataRecord> {
+  const absDir = path.resolve(memoryDir)
+  const filePath = path.join(absDir, MEMORY_METADATA_FILENAME)
+  if (!fs.existsSync(filePath)) return {}
+  try {
+    const realDir = safeRealpathSync(absDir)
+    const realFile = safeRealpathSync(filePath)
+    if (!realFile.startsWith(`${realDir}${path.sep}`)) return {}
+    const raw = fs.readFileSync(realFile, "utf8")
+    const parsed: unknown = JSON.parse(raw)
+    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {}
+    const out: Record<string, MemoryFactMetadataRecord> = {}
+    for (const [k, val] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof val !== "object" || val === null || Array.isArray(val)) continue
+      const rec = val as Record<string, unknown>
+      const type = rec["type"]
+      const scope = rec["scope"]
+      if (
+        (type === "user" || type === "feedback" || type === "project" || type === "reference") &&
+        (scope === "user" || scope === "project" || scope === "session") &&
+        typeof rec["key"] === "string" &&
+        typeof rec["extractedAt"] === "string" &&
+        typeof rec["sourceSessionId"] === "string" &&
+        typeof rec["turnNumber"] === "number" &&
+        typeof rec["confidence"] === "number"
+      ) {
+        out[k] = {
+          type,
+          scope,
+          key: rec["key"],
+          extractedAt: rec["extractedAt"],
+          sourceSessionId: rec["sourceSessionId"],
+          turnNumber: rec["turnNumber"],
+          confidence: rec["confidence"],
+          ...(typeof rec["expiresAt"] === "string" ? { expiresAt: rec["expiresAt"] } : {})
+        }
+      }
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+export function writeMemoryMetadataMap(
+  memoryDir: string,
+  records: Readonly<Record<string, MemoryFactMetadataRecord>>
+): string {
+  const targetPath = resolveConfinedMemoryFilePath(memoryDir, MEMORY_METADATA_FILENAME)
+  const tmpName = `.${MEMORY_METADATA_FILENAME}.tmp.${process.pid}.${crypto.randomBytes(4).toString("hex")}`
+  const tmpPath = resolveConfinedMemoryFilePath(memoryDir, tmpName)
+  const payload = `${JSON.stringify(records, null, 2)}\n`
+  fs.writeFileSync(tmpPath, payload, { encoding: "utf8", mode: 0o600 })
+  fs.renameSync(tmpPath, targetPath)
+  return targetPath
+}
+
+function defaultScopeForType(type: MemoryFactType): MemoryScope {
+  return type === "user" || type === "feedback" ? "user" : "project"
+}
+
+function buildFactKey(type: MemoryFactType, value: string, explicitKey?: string): string {
+  if (explicitKey && explicitKey.trim().length > 0) {
+    const sanitized = sanitizeMemoryKey(explicitKey)
+    if (sanitized.length > 0) return sanitized
+  }
+  const tokens = value
+    .toLowerCase()
+    .replace(/https?:\/\/\S+/g, (url) => {
+      try {
+        const parsed = new URL(url)
+        return `${parsed.hostname} ${parsed.pathname}`
+      } catch {
+        return url
+      }
+    })
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim()
+    .split(/\s+/)
+    .filter((tok) => tok.length >= 2)
+    .slice(0, 6)
+  const slug =
+    tokens.length > 0
+      ? tokens.join("_")
+      : crypto.createHash("sha256").update(value).digest("hex").slice(0, 10)
+  return sanitizeMemoryKey(`${type}_${slug}`) || `${type}_fact`
+}
+
+interface CandidateExtraction {
+  readonly type: MemoryFactType
+  readonly scope: MemoryScope
+  readonly key: string
+  readonly value: string
+  readonly confidence: number
+  readonly sourceClause: string
+  readonly expiresAt?: string | undefined
+}
+
+function splitPromptClauses(text: string): ReadonlyArray<string> {
+  // Split on newlines or sentence boundaries while preserving URLs like https://example.com/a.b
+  const lines = text
+    .split(/\r?\n+/)
+    .map((l) => l.trim())
+    .filter((l) => l.length > 0)
+  const clauses: Array<string> = []
+  for (const line of lines) {
+    const parts = line
+      .split(/(?<=[.!?])\s+(?=[A-Z0-9])/)
+      .map((p) => p.trim())
+      .filter((p) => p.length > 0)
+    clauses.push(...parts)
+  }
+  return clauses
+}
+
+function cleanFactValue(raw: string): string {
+  return raw.replace(/\s+/g, " ").trim().slice(0, 280)
+}
+
+function extractHeuristicCandidates(summary: TurnSummaryForExtraction): Array<CandidateExtraction> {
+  const candidates: Array<CandidateExtraction> = []
+  const userText = summary.userPrompt.trim()
+  if (userText.length === 0 || userText.startsWith("/")) {
+    return candidates
+  }
+
+  const clauses = splitPromptClauses(userText)
+  for (const clause of clauses) {
+    if (clause.length < 10) continue
+
+    // 1. Reference facts (URLs, external trackers, dashboards, docs channels)
+    const hasUrl = /https?:\/\/[^\s)>\]]+/i.test(clause)
+    const hasReferenceCue =
+      /\b(docs?|documentation|dashboard|grafana|sentry|linear|jira|runbook|wiki|channel\s+#[a-z0-9_-]+|tracked\s+in|reference|portal)\b/i.test(
+        clause
+      )
+    if (hasUrl || (hasReferenceCue && /(?:#[a-z0-9_-]+|\b(?:ENG|LIN|JIRA|OPS)-\d+\b)/i.test(clause))) {
+      const value = cleanFactValue(clause)
+      candidates.push({
+        type: "reference",
+        scope: "project",
+        key: buildFactKey("reference", value),
+        value,
+        confidence: hasUrl ? 0.88 : 0.78,
+        sourceClause: clause
+      })
+      continue
+    }
+
+    // 2. Feedback facts (standing rules, corrections, workflow preferences)
+    if (
+      /\b(?:always|never|don't|do not|please don't|stop\s+\w+ing|from now on|remember to|make sure to|avoid\s+\w+ing)\b/i.test(
+        clause
+      )
+    ) {
+      const value = cleanFactValue(clause)
+      candidates.push({
+        type: "feedback",
+        scope: "user",
+        key: buildFactKey("feedback", value),
+        value,
+        confidence: 0.85,
+        sourceClause: clause
+      })
+      continue
+    }
+
+    // 3. User profile / preference facts
+    if (
+      /\b(?:i am a|i'm a|my role is|i prefer|my preferred|call me|i work on|i usually use)\b/i.test(
+        clause
+      )
+    ) {
+      const value = cleanFactValue(clause)
+      candidates.push({
+        type: "user",
+        scope: "user",
+        key: buildFactKey("user", value),
+        value,
+        confidence: 0.82,
+        sourceClause: clause
+      })
+      continue
+    }
+
+    // 4. Project facts (conventions, decisions, architecture, schedules/freezes)
+    if (
+      /\b(?:this project uses|this repo uses|in this repo|in this project|remember that|architecture decision|convention:|project uses|we switched to|merge freeze|release freeze|test command is|build command is|api key|password|token|secret)\b/i.test(
+        clause
+      )
+    ) {
+      const value = cleanFactValue(clause)
+      candidates.push({
+        type: "project",
+        scope: "project",
+        key: buildFactKey("project", value),
+        value,
+        confidence: 0.8,
+        sourceClause: clause
+      })
+    }
+  }
+
+  return candidates
+}
+
+/**
+ * Determines whether a completed turn qualifies for background turn-end memory extraction.
+ */
+export function shouldExtractMemoriesForTurn(summary: TurnSummaryForExtraction): boolean {
+  const prompt = summary.userPrompt.trim()
+  if (prompt.length < 10 || prompt.startsWith("/")) return false
+  if (summary.explicitFacts && summary.explicitFacts.length > 0) return true
+  return extractHeuristicCandidates(summary).length > 0
+}
+
+/**
+ * Extracts typed memory facts (`user`, `feedback`, `project`, `reference`) with freshness
+ * metadata from a completed turn, rejecting any secret/credential patterns prior to writing
+ * and confining all disk writes strictly inside `memoryDir`.
+ */
+export function extractTurnMemories(
+  turnSummary: TurnSummaryForExtraction,
+  opts: ExtractTurnMemoriesOptions
+): TurnMemoryExtractionResult {
+  const memoryDir = path.resolve(opts.memoryDir ?? opts.memoryStore.memoryDir)
+  const minConfidence = Math.max(0, Math.min(1, opts.minConfidence ?? 0.6))
+  const maxFactsPerTurn = Math.max(1, Math.floor(opts.maxFactsPerTurn ?? 4))
+  const persist = opts.persist !== false
+  const writeMetadata = opts.writeMetadataFile !== false && persist
+  const nowMs = turnSummary.nowMs ?? Date.now()
+  const extractedAt = new Date(nowMs).toISOString()
+
+  const rawCandidates: Array<CandidateExtraction> = []
+  if (turnSummary.explicitFacts && turnSummary.explicitFacts.length > 0) {
+    for (const f of turnSummary.explicitFacts) {
+      const cleanedVal = cleanFactValue(f.value)
+      if (cleanedVal.length === 0) continue
+      const scope = f.scope ?? defaultScopeForType(f.type)
+      rawCandidates.push({
+        type: f.type,
+        scope,
+        key: buildFactKey(f.type, cleanedVal, f.key),
+        value: cleanedVal,
+        confidence: f.confidence ?? 0.9,
+        sourceClause: `${f.key ?? ""} ${f.value}`,
+        ...(f.expiresAt !== undefined ? { expiresAt: f.expiresAt } : {})
+      })
+    }
+  } else {
+    rawCandidates.push(...extractHeuristicCandidates(turnSummary))
+  }
+
+  const persisted: Array<ExtractedMemoryFact> = []
+  const rejectedSecrets: Array<RejectedSecretFact> = []
+  let skippedCount = 0
+
+  const existingByScopeKey = new Map(
+    opts.memoryStore.listActiveFacts().map((f) => [makeMetadataRecordKey(f.scope, f.key), f])
+  )
+  const metadataMap = writeMetadata ? readMemoryMetadataMap(memoryDir) : {}
+  let metadataDirty = false
+  const seenKeysThisTurn = new Set<string>()
+
+  for (const cand of rawCandidates) {
+    if (cand.confidence < minConfidence) {
+      skippedCount += 1
+      continue
+    }
+
+    // Fail-closed secret scan across source clause, key, and value BEFORE any persistence
+    const scanClause = scanForSecretPatterns(cand.sourceClause)
+    const scanValue = scanForSecretPatterns(cand.value)
+    const scanKey = scanForSecretPatterns(cand.key)
+    const failedScan = !scanClause.ok
+      ? scanClause
+      : !scanValue.ok
+        ? scanValue
+        : !scanKey.ok
+          ? scanKey
+          : undefined
+    if (failedScan) {
+      rejectedSecrets.push({
+        key: cand.key,
+        type: cand.type,
+        reason: failedScan.reason ?? "Blocked secret pattern"
+      })
+      continue
+    }
+
+    if (persisted.length >= maxFactsPerTurn) {
+      skippedCount += 1
+      continue
+    }
+
+    const scopeKey = makeMetadataRecordKey(cand.scope, cand.key)
+    if (seenKeysThisTurn.has(scopeKey)) {
+      skippedCount += 1
+      continue
+    }
+    seenKeysThisTurn.add(scopeKey)
+
+    const existing = existingByScopeKey.get(scopeKey)
+    if (existing && existing.value.trim().toLowerCase() === cand.value.trim().toLowerCase()) {
+      skippedCount += 1
+      continue
+    }
+
+    const factRecord: ExtractedMemoryFact = {
+      type: cand.type,
+      scope: cand.scope,
+      key: cand.key,
+      value: cand.value,
+      extractedAt,
+      sourceSessionId: turnSummary.sessionId,
+      turnNumber: turnSummary.turnNumber,
+      confidence: cand.confidence,
+      ...(cand.expiresAt !== undefined ? { expiresAt: cand.expiresAt } : {})
+    }
+
+    if (persist) {
+      if (!opts.memoryStore.enabled) {
+        skippedCount += 1
+        continue
+      }
+      // Verify store target ledger is confined inside memoryDir
+      const targetLog =
+        cand.scope === "user" ? opts.memoryStore.userLogPath : opts.memoryStore.projectLogPath
+      resolveConfinedMemoryFilePath(memoryDir, path.basename(targetLog))
+
+      const receipt = existing
+        ? opts.memoryStore.revise({
+            scope: cand.scope,
+            key: cand.key,
+            value: cand.value,
+            reason: "update",
+            sessionId: turnSummary.sessionId
+          })
+        : opts.memoryStore.remember({
+            scope: cand.scope,
+            key: cand.key,
+            value: cand.value,
+            sessionId: turnSummary.sessionId
+          })
+
+      if (!receipt.ok) {
+        if (receipt.error && /secret|credential|key/i.test(receipt.error)) {
+          rejectedSecrets.push({
+            key: cand.key,
+            type: cand.type,
+            reason: receipt.error
+          })
+        } else {
+          skippedCount += 1
+        }
+        continue
+      }
+
+      if (writeMetadata) {
+        metadataMap[scopeKey] = {
+          type: factRecord.type,
+          scope: factRecord.scope,
+          key: factRecord.key,
+          extractedAt: factRecord.extractedAt,
+          sourceSessionId: factRecord.sourceSessionId,
+          turnNumber: factRecord.turnNumber,
+          confidence: factRecord.confidence,
+          ...(factRecord.expiresAt !== undefined ? { expiresAt: factRecord.expiresAt } : {})
+        }
+        metadataDirty = true
+      }
+    }
+
+    persisted.push(factRecord)
+  }
+
+  if (writeMetadata && metadataDirty) {
+    writeMemoryMetadataMap(memoryDir, metadataMap)
+  }
+
+  return {
+    persisted,
+    rejectedSecrets,
+    skippedCount
+  }
+}
+
+/**
+ * Schedules turn-end memory extraction non-blockingly on `TaskRuntime` so user turn
+ * latency is unaffected while keeping all writes strictly confined to `memoryDir`.
+ */
+export function scheduleTurnMemoryExtraction(
+  taskRuntime: TaskRuntime,
+  turnSummary: TurnSummaryForExtraction,
+  opts: ExtractTurnMemoriesOptions & {
+    readonly ownerAgentId?: AgentId | string | undefined
+    readonly onComplete?: ((result: TurnMemoryExtractionResult) => void) | undefined
+  }
+): TaskState | undefined {
+  if (!opts.memoryStore.enabled || taskRuntime.isDisposed()) return undefined
+  if (!shouldExtractMemoriesForTurn(turnSummary)) return undefined
+
+  return taskRuntime.launchEffectTask({
+    kind: "local_workflow",
+    label: `Memory extraction (turn ${turnSummary.turnNumber})`,
+    ownerAgentId: opts.ownerAgentId,
+    run: ({ appendOutput, signal }) =>
+      Effect.sync(() => {
+        if (signal.aborted) {
+          return { ok: true, suppressNotification: true }
+        }
+        const result = extractTurnMemories(turnSummary, opts)
+        appendOutput(
+          `Extracted ${result.persisted.length} fact(s), rejected ${result.rejectedSecrets.length} secret(s), skipped ${result.skippedCount}.\n`
+        )
+        try {
+          opts.onComplete?.(result)
+        } catch {
+          // Never fail background task on observer error
+        }
+        return {
+          ok: true,
+          suppressNotification: true
+        }
+      })
+  })
+}

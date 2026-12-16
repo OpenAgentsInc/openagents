@@ -25,6 +25,7 @@ import {
   parseSlashCommand,
   type CommandDescriptor
 } from "../contracts/command.ts"
+import type { CronScheduler } from "../runtime/scheduler.ts"
 import type { TaskRuntime } from "../runtime/taskRuntime.ts"
 import {
   expandCustomCommandPrompt,
@@ -308,6 +309,7 @@ export interface CommandSessionAdapter {
   readonly getRsiStore: () => RsiLoopStore
   readonly getTodoStore: () => TodoStore
   readonly getTaskRuntime: () => TaskRuntime
+  readonly getCronScheduler?: (() => CronScheduler) | undefined
   readonly getWorkflowsDir: () => string
   readonly getDecisionStore: () => DecisionAuditStore
   readonly getDecisionSettings: () => DecisionGateSettings
@@ -1371,6 +1373,39 @@ export const BUILTIN_COMMAND_HANDLERS: Readonly<Record<string, CommandHandler>> 
     return {
       kind: "output",
       text: "Usage: /tasks [list | tail <taskId> | stop <taskId>]"
+    }
+  },
+
+  cron: (args, _raw, ctx) => {
+    const scheduler = ctx.getCronScheduler?.()
+    if (!scheduler) {
+      return { kind: "output", text: "Cron scheduler is not available in this session." }
+    }
+    const parts = args
+      .trim()
+      .split(/\s+/)
+      .filter((p) => p.length > 0)
+    const sub = parts[0]?.toLowerCase()
+    if (!sub || sub === "list" || sub === "ls" || sub === "status") {
+      return { kind: "output", text: scheduler.formatList() }
+    }
+    if (sub === "delete" || sub === "del" || sub === "rm" || sub === "remove") {
+      const targetId = parts[1]?.trim()
+      if (!targetId) {
+        return { kind: "output", text: "Usage: /cron delete <id>" }
+      }
+      const res = scheduler.deleteTask(targetId)
+      if (!res.ok || !res.deleted) {
+        return { kind: "output", text: res.error ?? `Scheduled task '${targetId}' not found.` }
+      }
+      return {
+        kind: "output",
+        text: `Deleted scheduled ${res.deleted.scope} task ${res.deleted.id} (${res.deleted.expression}).`
+      }
+    }
+    return {
+      kind: "output",
+      text: "Usage: /cron [list | delete <id>]"
     }
   },
 
