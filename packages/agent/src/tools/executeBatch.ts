@@ -13,7 +13,7 @@
  *   `MemTrace`, and `FaithCheck` receipts all hold without bypass;
  * - Aggregate output bounded by the `12,000`-char disk output spiller (`execute.after`).
  */
-import { CodeMode, Namespace, Tool as CodeModeTool, toolError } from "@opencode/codemode"
+import type { CodeMode, Namespace, Tool as CodeModeTool } from "@opencode/codemode"
 import { Tool } from "@opencode/schema/tool"
 import { Duration, Effect, Schema } from "effect"
 import {
@@ -210,17 +210,23 @@ export const executeBatchProgram = (
       )
     )
 
+    const {
+      CodeMode: CodeModeRuntime,
+      Namespace: NamespaceRuntime,
+      Tool: CodeModeToolRuntime,
+      toolError: makeToolError
+    } = yield* Effect.promise(() => import("@opencode/codemode"))
     const cmRootTools: Record<string, CodeModeTool.Tool<never> | Namespace.Namespace<never>> = {}
     const nsBuckets = new Map<string, Record<string, CodeModeTool.Tool<never>>>()
 
     for (const spec of input.tools) {
       if (DISALLOWED_DIRECT_BATCH_TOOLS.has(spec.name)) continue
-      const cmTool = CodeModeTool.make({
+      const cmTool = CodeModeToolRuntime.make({
         description: spec.description,
         input: spec.inputSchema as CodeModeTool.JsonSchema,
         output: Schema.Json,
         execute: (args) =>
-          spec.execute(args ?? {}).pipe(Effect.mapError((message) => toolError(message)))
+          spec.execute(args ?? {}).pipe(Effect.mapError((message) => makeToolError(message)))
       })
       const ns = spec.namespace?.trim() ?? ""
       if (ns.length > 0) {
@@ -237,13 +243,13 @@ export const executeBatchProgram = (
 
     for (const [nsName, tools] of nsBuckets.entries()) {
       if (Object.keys(tools).length === 0) continue
-      cmRootTools[nsName] = Namespace.make({
+      cmRootTools[nsName] = NamespaceRuntime.make({
         description: `Tools in namespace '${nsName}'.`,
         tools
       })
     }
 
-    const outcome = yield* CodeMode.execute({
+    const outcome = yield* CodeModeRuntime.execute({
       code: validated.code,
       tools: cmRootTools,
       limits: {
@@ -349,6 +355,12 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
         suppressOpenCodeSessionSearch: deps.suppressOpenCodeSessionSearch
       })
 
+      const {
+        CodeMode: CodeModeRuntime,
+        Namespace: NamespaceRuntime,
+        Tool: CodeModeToolRuntime,
+        toolError: makeToolError
+      } = yield* Effect.promise(() => import("@opencode/codemode"))
       const cmRootTools: Record<string, CodeModeTool.Tool<never> | Namespace.Namespace<never>> = {}
       const nsBuckets = new Map<string, { note: string; tools: Record<string, CodeModeTool.Tool<never>> }>()
 
@@ -358,7 +370,7 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
         if (explicitNs.length > 0) continue
         if (DISALLOWED_DIRECT_BATCH_TOOLS.has(reg.name)) continue
         const inputSchema = extractToolInputJsonSchema(reg.input) as CodeModeTool.JsonSchema
-        cmRootTools[reg.name] = CodeModeTool.make({
+        cmRootTools[reg.name] = CodeModeToolRuntime.make({
           description: reg.description ?? "",
           input: inputSchema,
           output: Schema.Json,
@@ -374,7 +386,7 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
               })
               .pipe(
                 Effect.map(parseInnerToolOutputForCodeMode),
-                Effect.mapError((err) => toolError(err.message, err))
+                Effect.mapError((err) => makeToolError(err.message, err))
               )
         })
       }
@@ -394,7 +406,7 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
             properties: {},
             additionalProperties: true
           }) as CodeModeTool.JsonSchema
-          bucket.tools[entry.toolName] = CodeModeTool.make({
+          bucket.tools[entry.toolName] = CodeModeToolRuntime.make({
             description: entry.description,
             input: inputSchema,
             output: Schema.Json,
@@ -411,7 +423,7 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
                 })
                 .pipe(
                   Effect.map(parseInnerToolOutputForCodeMode),
-                  Effect.mapError((err) => toolError(err.message, err))
+                  Effect.mapError((err) => makeToolError(err.message, err))
                 )
           })
         }
@@ -419,7 +431,7 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
 
       for (const [nsName, bucket] of nsBuckets.entries()) {
         if (Object.keys(bucket.tools).length === 0) continue
-        cmRootTools[nsName] = Namespace.make({
+        cmRootTools[nsName] = NamespaceRuntime.make({
           description: bucket.note,
           tools: bucket.tools
         })
@@ -427,7 +439,7 @@ export const buildExecuteBatchTool = (deps: BuildExecuteBatchToolDeps): Tool.Inf
 
       deps.diagnostics.programmaticBatchCalls += 1
 
-      const outcome = yield* CodeMode.execute({
+      const outcome = yield* CodeModeRuntime.execute({
         code: validated.code,
         tools: cmRootTools,
         limits: {
