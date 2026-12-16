@@ -23,6 +23,7 @@ export interface ToolExecutionContext {
   readonly provider?: string | undefined
   readonly mode?: string | undefined
   readonly endpointBaseUrl?: string | undefined
+  readonly signal?: AbortSignal | undefined
 }
 
 export interface ToolContract<

@@ -8,7 +8,7 @@
  * - `checkEditIntegrity` (`harness/editGrounding.ts`) for `<50ms` post-write/edit syntax checks
  * - `isPotentiallyMutatingShellCommand` (`harness/workingSetRecall.ts`) for shell classification
  */
-import { execFile } from "node:child_process"
+import { execFile, spawn } from "node:child_process"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -29,8 +29,10 @@ const MAX_GLOB_RESULTS = 80
 const MAX_GREP_RESULTS = 20
 const MAX_TOOL_OUTPUT_CHARS = 4_500
 const MAX_BASH_OUTPUT_CHARS = 6_000
+const MAX_RAW_OUTPUT_CHARS = 256_000
 const DEFAULT_BASH_TIMEOUT_MS = 30_000
 const MAX_BASH_TIMEOUT_MS = 120_000
+const PROCESS_GROUP_SIGKILL_DELAY_MS = 250
 
 const SKIP_DIRS = new Set([
   ".git",
@@ -75,6 +77,7 @@ export interface WorkspaceToolContext {
    * workspace guard. Defaults to `process.env["OA_AGENT_CONFINE_CWD"] === "1"` (false / unconfined).
    */
   readonly confineWorkspace?: boolean | undefined
+  readonly signal?: AbortSignal | undefined
 }
 
 export interface WorkspaceToolOutput {
@@ -82,6 +85,12 @@ export interface WorkspaceToolOutput {
   readonly preview: string
   readonly ok: boolean
   readonly mutated?: boolean | undefined
+  /**
+   * Optional untruncated tool output (capped at `MAX_RAW_OUTPUT_CHARS`) preserved
+   * when `content` was truncated for direct callers, so `ChatSession` can spill
+   * the full output to disk as `<persisted-output>`.
+   */
+  readonly rawOutput?: string | undefined
 }
 
 export interface WorkspaceTool {
@@ -114,17 +123,192 @@ export interface CreateWorkspaceToolsOptions {
   readonly confineWorkspace?: boolean | undefined
 }
 
-const ErrorWithCodeSchema = Schema.Struct({
-  code: Schema.optionalKey(Schema.Union([Schema.Number, Schema.String])),
-  stdout: Schema.optionalKey(Schema.String),
-  stderr: Schema.optionalKey(Schema.String),
-  killed: Schema.optionalKey(Schema.Boolean),
-  signal: Schema.optionalKey(Schema.NullOr(Schema.String))
-})
-
 function truncateOutput(text: string, maxChars = MAX_TOOL_OUTPUT_CHARS): string {
   if (text.length <= maxChars) return text
   return `${text.slice(0, maxChars)}\n… [truncated ${text.length - maxChars} chars]`
+}
+
+function captureRawOutput(fullText: string, inlineMaxChars: number): string | undefined {
+  if (fullText.length <= inlineMaxChars) return undefined
+  return fullText.length <= MAX_RAW_OUTPUT_CHARS
+    ? fullText
+    : fullText.slice(0, MAX_RAW_OUTPUT_CHARS)
+}
+
+interface SpawnProcessGroupOptions {
+  readonly command: string
+  readonly args: ReadonlyArray<string>
+  readonly cwd: string
+  readonly timeoutMs: number
+  readonly maxBufferBytes: number
+  readonly env?: NodeJS.ProcessEnv | undefined
+  readonly signal?: AbortSignal | undefined
+}
+
+interface SpawnProcessGroupResult {
+  readonly stdout: string
+  readonly stderr: string
+  readonly exitCode: number | null
+  readonly signal: NodeJS.Signals | null
+  readonly timedOut: boolean
+  readonly aborted: boolean
+  readonly maxBufferExceeded: boolean
+  readonly error?: Error | undefined
+}
+
+function spawnWithProcessGroup(
+  options: SpawnProcessGroupOptions
+): Promise<SpawnProcessGroupResult> {
+  if (options.signal?.aborted) {
+    return Promise.resolve({
+      stdout: "",
+      stderr: "",
+      exitCode: null,
+      signal: null,
+      timedOut: false,
+      aborted: true,
+      maxBufferExceeded: false
+    })
+  }
+
+  return new Promise<SpawnProcessGroupResult>((resolve) => {
+    const useProcessGroup = process.platform !== "win32"
+    const child = spawn(options.command, [...options.args], {
+      cwd: options.cwd,
+      env: options.env,
+      detached: useProcessGroup,
+      stdio: ["ignore", "pipe", "pipe"]
+    })
+
+    const stdoutChunks: Array<Buffer> = []
+    const stderrChunks: Array<Buffer> = []
+    let collectedBytes = 0
+    let settled = false
+    let timedOut = false
+    let aborted = false
+    let maxBufferExceeded = false
+    let killEscalationTimer: ReturnType<typeof setTimeout> | undefined
+    let timeoutTimer: ReturnType<typeof setTimeout> | undefined
+
+    const sendGroupSignal = (sig: NodeJS.Signals): void => {
+      const pid = child.pid
+      if (pid === undefined) return
+      if (useProcessGroup) {
+        try {
+          process.kill(-pid, sig)
+          return
+        } catch {
+          // Process group already exited or not a leader; fall back to direct child kill
+        }
+      }
+      try {
+        child.kill(sig)
+      } catch {
+        // Already exited
+      }
+    }
+
+    const terminateProcessGroup = (): void => {
+      sendGroupSignal("SIGTERM")
+      if (!killEscalationTimer) {
+        killEscalationTimer = setTimeout(() => {
+          killEscalationTimer = undefined
+          sendGroupSignal("SIGKILL")
+        }, PROCESS_GROUP_SIGKILL_DELAY_MS)
+        killEscalationTimer.unref?.()
+      }
+    }
+
+    const cleanup = (): void => {
+      if (timeoutTimer) {
+        clearTimeout(timeoutTimer)
+        timeoutTimer = undefined
+      }
+      if (killEscalationTimer) {
+        clearTimeout(killEscalationTimer)
+        killEscalationTimer = undefined
+      }
+      if (options.signal) {
+        options.signal.removeEventListener("abort", onAbort)
+      }
+    }
+
+    const finish = (
+      exitCode: number | null,
+      exitSignal: NodeJS.Signals | null,
+      error?: Error
+    ): void => {
+      if (settled) return
+      settled = true
+      cleanup()
+      resolve({
+        stdout: Buffer.concat(stdoutChunks).toString("utf8"),
+        stderr: Buffer.concat(stderrChunks).toString("utf8"),
+        exitCode,
+        signal: exitSignal,
+        timedOut,
+        aborted,
+        maxBufferExceeded,
+        ...(error ? { error } : {})
+      })
+    }
+
+    const onAbort = (): void => {
+      if (settled || aborted) return
+      aborted = true
+      terminateProcessGroup()
+    }
+
+    const appendChunk = (target: Array<Buffer>, chunk: Buffer): void => {
+      if (maxBufferExceeded) return
+      const remaining = options.maxBufferBytes - collectedBytes
+      if (remaining <= 0) {
+        maxBufferExceeded = true
+        terminateProcessGroup()
+        return
+      }
+      if (chunk.byteLength > remaining) {
+        target.push(chunk.subarray(0, remaining))
+        collectedBytes += remaining
+        maxBufferExceeded = true
+        terminateProcessGroup()
+        return
+      }
+      target.push(chunk)
+      collectedBytes += chunk.byteLength
+    }
+
+    if (options.signal) {
+      if (options.signal.aborted) {
+        onAbort()
+      } else {
+        options.signal.addEventListener("abort", onAbort, { once: true })
+      }
+    }
+
+    timeoutTimer = setTimeout(() => {
+      if (settled) return
+      timedOut = true
+      terminateProcessGroup()
+    }, options.timeoutMs)
+    timeoutTimer.unref?.()
+
+    child.stdout?.on("data", (chunk: Buffer | string) => {
+      appendChunk(stdoutChunks, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    })
+
+    child.stderr?.on("data", (chunk: Buffer | string) => {
+      appendChunk(stderrChunks, Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    })
+
+    child.on("error", (err) => {
+      finish(null, null, err)
+    })
+
+    child.on("close", (code, sig) => {
+      finish(code, sig)
+    })
+  })
 }
 
 function formatByteSize(bytes: number): string {
@@ -311,6 +495,14 @@ function makeWorkspaceTool<S extends PureInputSchema>(config: {
             ok: false
           })
         }
+      }
+
+      if (ctx.signal?.aborted) {
+        return Effect.succeed({
+          content: `Aborted ${config.name}.`,
+          preview: "aborted",
+          ok: false
+        })
       }
 
       return Effect.tryPromise({
@@ -567,8 +759,10 @@ const globTool = makeWorkspaceTool({
       matches.length > 0
         ? `Matches for '${input.pattern}' (${matches.length}):\n${matches.join("\n")}`
         : `No files matched '${input.pattern}'.`
+    const rawOutput = captureRawOutput(content, MAX_TOOL_OUTPUT_CHARS)
     return {
       content: truncateOutput(content),
+      ...(rawOutput !== undefined ? { rawOutput } : {}),
       preview: `${matches.length} files`,
       ok: true
     }
@@ -639,33 +833,49 @@ const grepTool = makeWorkspaceTool({
     }
     args.push("--", query, searchTarget)
 
-    try {
-      const { stdout } = await execFileAsync("rg", args, {
-        cwd: rootReal,
-        timeout: 10_000,
-        maxBuffer: 512 * 1024
-      })
-      const lines = stdout
-        .split(/\r?\n/)
-        .filter((l) => l.length > 0)
-        .slice(0, maxResults)
-        .map((line) => (line.startsWith(`${rootReal}/`) ? line.slice(rootReal.length + 1) : line))
+    const res = await spawnWithProcessGroup({
+      command: "rg",
+      args,
+      cwd: rootReal,
+      timeoutMs: 10_000,
+      maxBufferBytes: 512 * 1024,
+      signal: ctx.signal
+    })
+    if (res.aborted) {
+      return { content: "Search aborted.", preview: "aborted", ok: false }
+    }
+    if (res.error) {
+      return { content: `grep failed: ${res.error.message}`, preview: "search error", ok: false }
+    }
+    if (res.timedOut) {
       return {
-        content: truncateOutput(
-          lines.length > 0
-            ? `Matches for '${query}' (${lines.length}):\n${lines.join("\n")}`
-            : `No matches for '${query}'.`
-        ),
-        preview: `${lines.length} matches`,
-        ok: true
+        content: "grep failed: timed out after 10000ms",
+        preview: "search error",
+        ok: false
       }
-    } catch (error) {
-      const errCode = Schema.decodeUnknownOption(ErrorWithCodeSchema)(error)
-      if (Option.isSome(errCode) && errCode.value.code === 1) {
-        return { content: `No matches for '${query}'.`, preview: "0 matches", ok: true }
-      }
-      const message = error instanceof Error ? error.message : String(error)
-      return { content: `grep failed: ${message}`, preview: "search error", ok: false }
+    }
+    if (res.exitCode === 1) {
+      return { content: `No matches for '${query}'.`, preview: "0 matches", ok: true }
+    }
+    if (res.exitCode !== 0 && !res.maxBufferExceeded) {
+      const detail = res.stderr.trim() || `exit ${res.exitCode ?? res.signal ?? "error"}`
+      return { content: `grep failed: ${detail}`, preview: "search error", ok: false }
+    }
+    const lines = res.stdout
+      .split(/\r?\n/)
+      .filter((l) => l.length > 0)
+      .slice(0, maxResults)
+      .map((line) => (line.startsWith(`${rootReal}/`) ? line.slice(rootReal.length + 1) : line))
+    const fullText =
+      lines.length > 0
+        ? `Matches for '${query}' (${lines.length}):\n${lines.join("\n")}`
+        : `No matches for '${query}'.`
+    const rawOutput = captureRawOutput(fullText, MAX_TOOL_OUTPUT_CHARS)
+    return {
+      content: truncateOutput(fullText),
+      ...(rawOutput !== undefined ? { rawOutput } : {}),
+      preview: `${lines.length} matches`,
+      ok: true
     }
   }
 })
@@ -896,45 +1106,66 @@ const bashTool = makeWorkspaceTool({
         input.command
       )
 
-    try {
-      const { stdout, stderr } = await execFileAsync(shellBin, [shellFlag, input.command], {
-        cwd: workdir,
-        timeout,
-        maxBuffer: 1024 * 1024,
-        env: { ...process.env, PAGER: "cat", GIT_TERMINAL_PROMPT: "0" }
-      })
-      const combined = [stdout.trimEnd(), stderr.trimEnd()].filter((s) => s.length > 0).join("\n")
-      const lineCount = combined.length > 0 ? combined.split(/\r?\n/).length : 0
+    const res = await spawnWithProcessGroup({
+      command: shellBin,
+      args: [shellFlag, input.command],
+      cwd: workdir,
+      timeoutMs: timeout,
+      maxBufferBytes: 1024 * 1024,
+      env: { ...process.env, PAGER: "cat", GIT_TERMINAL_PROMPT: "0" },
+      signal: ctx.signal
+    })
+    const combined = [res.stdout.trimEnd(), res.stderr.trimEnd()]
+      .filter((s) => s.length > 0)
+      .join("\n")
+
+    if (res.aborted) {
+      const abortedText = combined.length > 0 ? `aborted\n${combined}` : "Command aborted."
+      const rawOutput = captureRawOutput(abortedText, MAX_BASH_OUTPUT_CHARS)
       return {
-        content: truncateOutput(
-          combined.length > 0 ? `exit 0\n${combined}` : "exit 0 (no output)",
-          MAX_BASH_OUTPUT_CHARS
-        ),
+        content: truncateOutput(abortedText, MAX_BASH_OUTPUT_CHARS),
+        ...(rawOutput !== undefined ? { rawOutput } : {}),
+        preview: "aborted",
+        ok: false,
+        mutated
+      }
+    }
+
+    if (res.error) {
+      return {
+        content: `exit error: ${res.error.message}`,
+        preview: "exit error",
+        ok: false,
+        mutated
+      }
+    }
+
+    if (res.exitCode === 0 && !res.timedOut && !res.maxBufferExceeded) {
+      const lineCount = combined.length > 0 ? combined.split(/\r?\n/).length : 0
+      const fullText = combined.length > 0 ? `exit 0\n${combined}` : "exit 0 (no output)"
+      const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+      return {
+        content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
+        ...(rawOutput !== undefined ? { rawOutput } : {}),
         preview: lineCount > 0 ? `exit 0 · ${lineCount} lines` : "exit 0",
         ok: true,
         mutated
       }
-    } catch (error) {
-      const decoded = Schema.decodeUnknownOption(ErrorWithCodeSchema)(error)
-      const stdout = Option.isSome(decoded) ? (decoded.value.stdout ?? "").trimEnd() : ""
-      const stderr = Option.isSome(decoded) ? (decoded.value.stderr ?? "").trimEnd() : ""
-      const exitCode = Option.isSome(decoded) ? decoded.value.code : undefined
-      const timedOut = Option.isSome(decoded) && decoded.value.killed === true
-      const combined = [stdout, stderr].filter((s) => s.length > 0).join("\n")
-      const statusLabel = timedOut
-        ? `timed out after ${timeout}ms`
-        : `exit ${exitCode !== undefined ? String(exitCode) : "error"}`
-      return {
-        content: truncateOutput(
-          combined.length > 0
-            ? `${statusLabel}\n${combined}`
-            : `${statusLabel}${error instanceof Error ? `: ${error.message}` : ""}`,
-          MAX_BASH_OUTPUT_CHARS
-        ),
-        preview: statusLabel,
-        ok: false,
-        mutated
-      }
+    }
+
+    const statusLabel = res.timedOut
+      ? `timed out after ${timeout}ms`
+      : res.maxBufferExceeded
+        ? "output exceeded maxBuffer"
+        : `exit ${res.exitCode !== null ? String(res.exitCode) : (res.signal ?? "error")}`
+    const fullText = combined.length > 0 ? `${statusLabel}\n${combined}` : statusLabel
+    const rawOutput = captureRawOutput(fullText, MAX_BASH_OUTPUT_CHARS)
+    return {
+      content: truncateOutput(fullText, MAX_BASH_OUTPUT_CHARS),
+      ...(rawOutput !== undefined ? { rawOutput } : {}),
+      preview: statusLabel,
+      ok: false,
+      mutated
     }
   }
 })

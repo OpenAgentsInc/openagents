@@ -1,6 +1,7 @@
 /**
  * Layer 2 — In-memory chat session state and Cloud + Local slash-command controller.
  */
+import crypto from "node:crypto"
 import { canonicalizeToolCallInput } from "@openagentsinc/agent/harness/loopBreaker.ts"
 import {
   createQwen4WorkspaceContextTracker,
@@ -175,10 +176,26 @@ import {
   resolveSubagentEndpoint
 } from "./subagent.ts"
 import {
+  ContentReplacementState,
+  DEFAULT_ROUND_AGGREGATE_OUTPUT_CHARS,
+  MAX_TOOL_CONCURRENCY,
+  partitionToolCalls,
+  spillToolOutputIfNeeded,
+  type ToolCallBatch
+} from "./toolOutputSpill.ts"
+import {
   listSavedSessions,
   type LoadedSession,
   type SessionTranscriptWriter
 } from "./transcript.ts"
+
+export {
+  ContentReplacementState,
+  MAX_TOOL_CONCURRENCY,
+  partitionToolCalls,
+  spillToolOutputIfNeeded,
+  type ToolCallBatch
+}
 
 const DEFAULT_MAX_TOOL_ROUNDS = Number.POSITIVE_INFINITY
 const ZERO_MATCH_WARN_THRESHOLD = 3
@@ -437,6 +454,8 @@ export interface ChatSessionOptions {
   readonly toolSurfaceMode?: ToolSurfaceMode | undefined
   readonly headless?: boolean | undefined
   readonly contextWindowTokens?: number | undefined
+  readonly contentReplacementState?: ContentReplacementState | undefined
+  readonly spillBaseTmpDir?: string | undefined
 }
 
 export class ChatSession {
@@ -482,6 +501,9 @@ export class ChatSession {
   private readonly customCommands: ReadonlyArray<DiscoveredCustomCommand>
   private readonly workspaceContext = createQwen4WorkspaceContextTracker()
   private readonly workspaceSessionId: string
+  private readonly spillSessionId: string
+  private readonly spillBaseTmpDir: string | undefined
+  private readonly contentReplacementState: ContentReplacementState
   private history: Array<ChatMessage> = []
   private turns = 0
   private totalInputTokens = 0
@@ -533,6 +555,10 @@ export class ChatSession {
     this.baseTools = wrappedTools
     this.transcript = transcript
     this.workspaceSessionId = transcript?.sessionId ?? "psionic-session"
+    this.spillSessionId = transcript?.sessionId ?? `psionic-${crypto.randomBytes(6).toString("hex")}`
+    this.spillBaseTmpDir = sessionOptions?.spillBaseTmpDir
+    this.contentReplacementState =
+      sessionOptions?.contentReplacementState ?? new ContentReplacementState()
     this.depth = sessionOptions?.depth ?? 0
     this.maxToolRounds =
       sessionOptions?.maxToolRounds !== undefined &&
@@ -643,7 +669,9 @@ export class ChatSession {
               depth: input.depth,
               maxToolRounds: input.maxToolRounds,
               enableSubagents: false,
-              reasoningEffort: input.reasoningEffort
+              reasoningEffort: input.reasoningEffort,
+              contentReplacementState: this.contentReplacementState.clone(),
+              spillBaseTmpDir: this.spillBaseTmpDir
             }
           )
       })
@@ -1197,6 +1225,11 @@ export class ChatSession {
   clear(): void {
     this.history = []
     this.workspaceContext.clearSession(this.workspaceSessionId)
+    this.contentReplacementState.clear()
+  }
+
+  getContentReplacementState(): ContentReplacementState {
+    return this.contentReplacementState
   }
 
   getEstimatedContextTokens(): number {
@@ -2321,7 +2354,8 @@ export class ChatSession {
       modelLabel: this.getActiveModelLabel(),
       provider: this.endpoint.provider,
       mode: this.mode,
-      endpointBaseUrl: this.endpoint.baseUrl
+      endpointBaseUrl: this.endpoint.baseUrl,
+      signal: options.signal
     }
 
     return this.streamMultiStepTurn(
@@ -3021,12 +3055,23 @@ export class ChatSession {
           })
         })
 
-        const allConcurrencySafe =
-          this.permissionMode !== "ask" &&
-          done.toolCalls.every((call) => {
+        const effectiveToolContext: ToolExecutionContext =
+          options.signal && toolContext.signal !== options.signal
+            ? { ...toolContext, signal: options.signal }
+            : toolContext
+
+        const batches = partitionToolCalls(
+          done.toolCalls,
+          (call) => {
             const tool = toolMap.get(call.name)
-            return tool ? tool.isConcurrencySafe() : false
-          })
+            if (!tool || !tool.isConcurrencySafe()) return false
+            if (this.permissionMode === "ask" && isMutatingToolName(tool.name, tool.readOnly)) {
+              return false
+            }
+            return true
+          },
+          MAX_TOOL_CONCURRENCY
+        )
 
         let nextSynthesisMode: "normal" | "notice" =
           round + 1 >= effectiveMaxRounds ? "notice" : "normal"
@@ -3035,6 +3080,9 @@ export class ChatSession {
         const approvedForSession = this.sessionApprovedTools
         const workspaceContext = this.workspaceContext
         const workspaceSessionId = this.workspaceSessionId
+        const spillSessionId = this.transcript?.sessionId ?? this.spillSessionId
+        const spillBaseTmpDir = this.spillBaseTmpDir
+        const contentReplacementState = this.contentReplacementState
         const activeEndpoint = this.endpoint
         const decisionSettings = this.decisionSettings
         const decisionStore = this.decisionStore
@@ -3073,24 +3121,88 @@ export class ChatSession {
                   setLastDecisionEndpoint(activeDecisionEndpoint)
                 }
 
-                const results = yield* Effect.forEach(
-                  done.toolCalls,
-                  (call) =>
-                    Effect.gen(function* () {
-                      const started = Date.now()
-                      const tool = toolMap.get(call.name)
-                      const summary = tool ? tool.summarizeArgs(call.arguments) : ""
-                      const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
-                      const grepMeta =
-                        call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
+                interface ExecutedToolCallRecord {
+                  readonly call: ChatToolCall
+                  readonly summary: string
+                  readonly deduped: boolean
+                  readonly mutated: boolean
+                  readonly ok: boolean
+                  readonly preview: string
+                  readonly durationMs: number
+                  readonly content: string
+                  readonly rawOutput?: string | undefined
+                }
 
-                      if (executedCalls.has(dedupeKey)) {
+                const executeSingleCall = (
+                  call: ChatToolCall
+                ): Effect.Effect<ExecutedToolCallRecord> =>
+                  Effect.gen(function* () {
+                    const started = Date.now()
+                    const tool = toolMap.get(call.name)
+                    const summary = tool ? tool.summarizeArgs(call.arguments) : ""
+                    const dedupeKey = `${call.name}:${canonicalizeToolArgs(call.name, call.arguments)}`
+                    const grepMeta =
+                      call.name === "grep" ? parseGrepMeta(call.arguments) : undefined
+
+                    if (options.signal?.aborted) {
+                      const durationMs = Date.now() - started
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: call.id,
+                        name: call.name,
+                        summary,
+                        preview: "aborted",
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: false,
+                        ok: false,
+                        preview: "aborted",
+                        durationMs,
+                        content: `Aborted ${call.name}.`
+                      }
+                    }
+
+                    if (executedCalls.has(dedupeKey)) {
+                      const durationMs = Date.now() - started
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: call.id,
+                        name: call.name,
+                        summary,
+                        preview: "duplicate skipped",
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: true,
+                        mutated: false,
+                        ok: false,
+                        preview: "duplicate skipped",
+                        durationMs,
+                        content:
+                          `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
+                          "Do not repeat identical calls — use the previous result or give your final answer now."
+                      }
+                    }
+
+                    // If an unfiltered grep(pattern) already exhaustively returned all matches (< max limit),
+                    // any narrower extension/path-filtered grep for the same query is strictly redundant.
+                    if (grepMeta && !grepMeta.isUnfiltered) {
+                      const priorSummary = exhaustiveUnfilteredGreps.get(grepMeta.query)
+                      if (priorSummary !== undefined) {
                         const durationMs = Date.now() - started
                         const event = ChatTurnEvent.cases.ToolCallResult.make({
                           id: call.id,
                           name: call.name,
                           summary,
-                          preview: "duplicate skipped",
+                          preview: "already searched all files",
                           ok: false,
                           durationMs
                         })
@@ -3101,54 +3213,50 @@ export class ChatSession {
                           deduped: true,
                           mutated: false,
                           ok: false,
-                          preview: "duplicate skipped",
+                          preview: "already searched all files",
                           durationMs,
                           content:
-                            `Duplicate tool call skipped: ${call.name}(${summary}) already ran earlier in this turn with unchanged workspace state. ` +
-                            "Do not repeat identical calls — use the previous result or give your final answer now."
+                            `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${effectiveToolContext.cwd} (${priorSummary}). ` +
+                            "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout)."
                         }
                       }
+                    }
 
-                      // If an unfiltered grep(pattern) already exhaustively returned all matches (< max limit),
-                      // any narrower extension/path-filtered grep for the same query is strictly redundant.
-                      if (grepMeta && !grepMeta.isUnfiltered) {
-                        const priorSummary = exhaustiveUnfilteredGreps.get(grepMeta.query)
-                        if (priorSummary !== undefined) {
-                          const durationMs = Date.now() - started
-                          const event = ChatTurnEvent.cases.ToolCallResult.make({
-                            id: call.id,
-                            name: call.name,
-                            summary,
-                            preview: "already searched all files",
-                            ok: false,
-                            durationMs
-                          })
-                          Queue.offerUnsafe(queue, event)
-                          return {
-                            call,
-                            summary,
-                            deduped: true,
-                            mutated: false,
-                            ok: false,
-                            preview: "already searched all files",
-                            durationMs,
-                            content:
-                              `Skipped redundant filtered search: an unfiltered grep("${grepMeta.query}") already searched ALL files in ${toolContext.cwd} (${priorSummary}). ` +
-                              "Do not sweep individual file extensions — synthesize your answer from the unfiltered results (or report that it is absent from this checkout)."
-                          }
-                        }
+                    executedCalls.add(dedupeKey)
+
+                    if (!tool) {
+                      const msg = `Unknown tool '${call.name}'.`
+                      const durationMs = Date.now() - started
+                      const event = ChatTurnEvent.cases.ToolCallResult.make({
+                        id: call.id,
+                        name: call.name,
+                        summary,
+                        preview: "unknown tool",
+                        ok: false,
+                        durationMs
+                      })
+                      Queue.offerUnsafe(queue, event)
+                      return {
+                        call,
+                        summary,
+                        deduped: false,
+                        mutated: false,
+                        ok: false,
+                        preview: "unknown tool",
+                        durationMs,
+                        content: msg
                       }
+                    }
 
-                      executedCalls.add(dedupeKey)
-
-                      if (!tool) {
-                        const msg = `Unknown tool '${call.name}'.`
+                    // Enforce permission modes (`plan` read-only / `ask` interactive approval)
+                    if (isMutatingToolName(tool.name, tool.readOnly)) {
+                      if (currentPermMode === "plan") {
                         const durationMs = Date.now() - started
                         const event = ChatTurnEvent.cases.ToolCallResult.make({
                           id: call.id,
                           name: call.name,
                           summary,
-                          preview: "unknown tool",
+                          preview: "blocked (plan mode)",
                           ok: false,
                           durationMs
                         })
@@ -3159,21 +3267,65 @@ export class ChatSession {
                           deduped: false,
                           mutated: false,
                           ok: false,
-                          preview: "unknown tool",
+                          preview: "blocked (plan mode)",
                           durationMs,
-                          content: msg
+                          content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                        }
+                      }
+                      // Inside an isolated disposable Terminal-Bench container, containerTools.ts
+                      // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
+                      // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
+                      const safetyDecision =
+                        sessionSelf.containerBinding !== null
+                          ? { action: "allow" as const, reason: "isolated container sandbox" }
+                          : yield* evaluateToolSafetyDecision(
+                              activeDecisionEndpoint,
+                              {
+                                cwd: decisionCwd,
+                                permissionMode: currentPermMode,
+                                toolName: tool.name,
+                                summary,
+                                rawArgs: call.arguments,
+                                recentUserPrompt
+                              },
+                              decisionSettings,
+                              decisionStore
+                            )
+                      if (safetyDecision.action === "block") {
+                        const durationMs = Date.now() - started
+                        const event = ChatTurnEvent.cases.ToolCallResult.make({
+                          id: call.id,
+                          name: call.name,
+                          summary,
+                          preview: "blocked (decision gate)",
+                          ok: false,
+                          durationMs
+                        })
+                        Queue.offerUnsafe(queue, event)
+                        return {
+                          call,
+                          summary,
+                          deduped: false,
+                          mutated: false,
+                          ok: false,
+                          preview: "blocked (decision gate)",
+                          durationMs,
+                          content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
                         }
                       }
 
-                      // Enforce permission modes (`plan` read-only / `ask` interactive approval)
-                      if (isMutatingToolName(tool.name, tool.readOnly)) {
-                        if (currentPermMode === "plan") {
+                      const approvalRequest = options.onApprovalRequest
+                      const needsApproval =
+                        (currentPermMode === "ask" && !approvedForSession.has(tool.name)) ||
+                        safetyDecision.action === "prompt_user"
+                      if (needsApproval) {
+                        if (!approvalRequest) {
                           const durationMs = Date.now() - started
                           const event = ChatTurnEvent.cases.ToolCallResult.make({
                             id: call.id,
                             name: call.name,
                             summary,
-                            preview: "blocked (plan mode)",
+                            preview: "denied (non-interactive)",
                             ok: false,
                             durationMs
                           })
@@ -3184,37 +3336,27 @@ export class ChatSession {
                             deduped: false,
                             mutated: false,
                             ok: false,
-                            preview: "blocked (plan mode)",
+                            preview: "denied (non-interactive)",
                             durationMs,
-                            content: `Blocked '${tool.name}' because Psionic Code is in read-only plan mode. Ask the user to press Shift+Tab (or run /perm auto) to enable edits.`
+                            content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${safetyDecision.reason}), but this session is non-interactive.`
                           }
                         }
-                        // Inside an isolated disposable Terminal-Bench container, containerTools.ts
-                        // already deterministically enforces `/tests` and `/solution` boundaries in 0ms;
-                        // skip the ~3-6s per-call Nemotron host safety gate so the agent keeps full speed.
-                        const safetyDecision =
-                          sessionSelf.containerBinding !== null
-                            ? { action: "allow" as const, reason: "isolated container sandbox" }
-                            : yield* evaluateToolSafetyDecision(
-                                activeDecisionEndpoint,
-                                {
-                                  cwd: decisionCwd,
-                                  permissionMode: currentPermMode,
-                                  toolName: tool.name,
-                                  summary,
-                                  rawArgs: call.arguments,
-                                  recentUserPrompt
-                                },
-                                decisionSettings,
-                                decisionStore
-                              )
-                        if (safetyDecision.action === "block") {
+                        const decision = yield* Effect.promise(() =>
+                          approvalRequest({
+                            toolName: tool.name,
+                            summary,
+                            rawArgs: call.arguments
+                          })
+                        )
+                        if (decision === "allow-session") {
+                          approvedForSession.add(tool.name)
+                        } else if (decision === "deny") {
                           const durationMs = Date.now() - started
                           const event = ChatTurnEvent.cases.ToolCallResult.make({
                             id: call.id,
                             name: call.name,
                             summary,
-                            preview: "blocked (decision gate)",
+                            preview: "denied by user",
                             ok: false,
                             durationMs
                           })
@@ -3225,142 +3367,90 @@ export class ChatSession {
                             deduped: false,
                             mutated: false,
                             ok: false,
-                            preview: "blocked (decision gate)",
+                            preview: "denied by user",
                             durationMs,
-                            content: `${safetyDecision.reason} Do not execute this command without explicit user approval.`
-                          }
-                        }
-
-                        const approvalRequest = options.onApprovalRequest
-                        const needsApproval =
-                          (currentPermMode === "ask" && !approvedForSession.has(tool.name)) ||
-                          safetyDecision.action === "prompt_user"
-                        if (needsApproval) {
-                          if (!approvalRequest) {
-                            const durationMs = Date.now() - started
-                            const event = ChatTurnEvent.cases.ToolCallResult.make({
-                              id: call.id,
-                              name: call.name,
-                              summary,
-                              preview: "denied (non-interactive)",
-                              ok: false,
-                              durationMs
-                            })
-                            Queue.offerUnsafe(queue, event)
-                            return {
-                              call,
-                              summary,
-                              deduped: false,
-                              mutated: false,
-                              ok: false,
-                              preview: "denied (non-interactive)",
-                              durationMs,
-                              content: `Blocked '${tool.name}(${summary})': explicit user approval is required (${safetyDecision.reason}), but this session is non-interactive.`
-                            }
-                          }
-                          const decision = yield* Effect.promise(() =>
-                            approvalRequest({
-                              toolName: tool.name,
-                              summary,
-                              rawArgs: call.arguments
-                            })
-                          )
-                          if (decision === "allow-session") {
-                            approvedForSession.add(tool.name)
-                          } else if (decision === "deny") {
-                            const durationMs = Date.now() - started
-                            const event = ChatTurnEvent.cases.ToolCallResult.make({
-                              id: call.id,
-                              name: call.name,
-                              summary,
-                              preview: "denied by user",
-                              ok: false,
-                              durationMs
-                            })
-                            Queue.offerUnsafe(queue, event)
-                            return {
-                              call,
-                              summary,
-                              deduped: false,
-                              mutated: false,
-                              ok: false,
-                              preview: "denied by user",
-                              durationMs,
-                              content: `User denied execution of '${tool.name}(${summary})'. Do not retry this call unless asked.`
-                            }
+                            content: `User denied execution of '${tool.name}(${summary})'. Do not retry this call unless asked.`
                           }
                         }
                       }
+                    }
 
-                      const output = isSubagentTool(tool)
-                        ? yield* tool.executeWithHooks(call.arguments, toolContext, {
-                            signal: options.signal,
-                            fetchImpl: options.fetchImpl,
-                            onProgress: (detail) => {
-                              Queue.offerUnsafe(
-                                queue,
-                                ChatTurnEvent.cases.ToolCallProgress.make({
-                                  id: call.id,
-                                  name: call.name,
-                                  detail
-                                })
-                              )
-                            }
-                          })
-                        : yield* tool.executeRaw(call.arguments, toolContext)
-
-                      const durationMs = Date.now() - started
-                      let content = output.content
-
-                      // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash/subagent)
-                      if (output.mutated) {
-                        executedCalls.clear()
-                        zeroMatchQueries.clear()
-                        exhaustiveUnfilteredGreps.clear()
-                      }
-
-                      if (grepMeta) {
-                        if (grepMeta.isUnfiltered && output.ok) {
-                          const matchCount = Number.parseInt(output.preview, 10)
-                          if (Number.isFinite(matchCount) && matchCount < 20) {
-                            exhaustiveUnfilteredGreps.set(grepMeta.query, output.preview)
+                    const output = isSubagentTool(tool)
+                      ? yield* tool.executeWithHooks(call.arguments, effectiveToolContext, {
+                          signal: options.signal,
+                          fetchImpl: options.fetchImpl,
+                          onProgress: (detail) => {
+                            Queue.offerUnsafe(
+                              queue,
+                              ChatTurnEvent.cases.ToolCallProgress.make({
+                                id: call.id,
+                                name: call.name,
+                                detail
+                              })
+                            )
                           }
-                        }
-                        if (output.preview === "0 matches") {
-                          const count = (zeroMatchQueries.get(grepMeta.query) ?? 0) + 1
-                          zeroMatchQueries.set(grepMeta.query, count)
-                          if (count >= ZERO_MATCH_WARN_THRESHOLD) {
-                            content +=
-                              `\nNote: '${grepMeta.query}' returned 0 matches across ${count} searches in ${toolContext.cwd}. ` +
-                              "Stop repeating this search and report what you found (or that it is absent from this checkout)."
-                          }
+                        })
+                      : yield* tool.executeRaw(call.arguments, effectiveToolContext)
+
+                    const durationMs = Date.now() - started
+                    let content = output.content
+
+                    // Reset read/search deduplication caches after any workspace mutation (write/edit/mutating bash/subagent)
+                    if (output.mutated) {
+                      executedCalls.clear()
+                      zeroMatchQueries.clear()
+                      exhaustiveUnfilteredGreps.clear()
+                    }
+
+                    if (grepMeta) {
+                      if (grepMeta.isUnfiltered && output.ok) {
+                        const matchCount = Number.parseInt(output.preview, 10)
+                        if (Number.isFinite(matchCount) && matchCount < 20) {
+                          exhaustiveUnfilteredGreps.set(grepMeta.query, output.preview)
                         }
                       }
-
-                      const event = ChatTurnEvent.cases.ToolCallResult.make({
-                        id: call.id,
-                        name: call.name,
-                        summary,
-                        preview: output.preview,
-                        ok: output.ok,
-                        durationMs,
-                        mutated: output.mutated === true
-                      })
-                      Queue.offerUnsafe(queue, event)
-
-                      return {
-                        call,
-                        summary,
-                        deduped: false,
-                        mutated: output.mutated === true,
-                        ok: output.ok,
-                        preview: output.preview,
-                        durationMs,
-                        content
+                      if (output.preview === "0 matches") {
+                        const count = (zeroMatchQueries.get(grepMeta.query) ?? 0) + 1
+                        zeroMatchQueries.set(grepMeta.query, count)
+                        if (count >= ZERO_MATCH_WARN_THRESHOLD) {
+                          content +=
+                            `\nNote: '${grepMeta.query}' returned 0 matches across ${count} searches in ${effectiveToolContext.cwd}. ` +
+                            "Stop repeating this search and report what you found (or that it is absent from this checkout)."
+                        }
                       }
-                    }),
-                  { concurrency: allConcurrencySafe ? "unbounded" : 1 }
-                )
+                    }
+
+                    const event = ChatTurnEvent.cases.ToolCallResult.make({
+                      id: call.id,
+                      name: call.name,
+                      summary,
+                      preview: output.preview,
+                      ok: output.ok,
+                      durationMs,
+                      mutated: output.mutated === true
+                    })
+                    Queue.offerUnsafe(queue, event)
+
+                    return {
+                      call,
+                      summary,
+                      deduped: false,
+                      mutated: output.mutated === true,
+                      ok: output.ok,
+                      preview: output.preview,
+                      durationMs,
+                      content,
+                      ...(output.rawOutput !== undefined ? { rawOutput: output.rawOutput } : {})
+                    }
+                  })
+
+                const results: Array<ExecutedToolCallRecord> = []
+                for (const batch of batches) {
+                  const batchResults = yield* Effect.forEach(batch.calls, executeSingleCall, {
+                    concurrency: batch.concurrency
+                  })
+                  results.push(...batchResults)
+                }
 
                 const allDeduped = results.length > 0 && results.every((r) => r.deduped)
                 if (allDeduped) {
@@ -3370,8 +3460,27 @@ export class ChatSession {
                 let roundHadReadOrSearch = false
                 let roundMutated = false
                 let roundBashFailed = false
+                let roundRemainingChars = DEFAULT_ROUND_AGGREGATE_OUTPUT_CHARS
                 for (const r of results) {
                   let resultContent = r.content
+                  if (!r.deduped) {
+                    const spillSource = r.rawOutput ?? r.content
+                    try {
+                      const spillRes = spillToolOutputIfNeeded({
+                        toolCallId: r.call.id,
+                        toolName: r.call.name,
+                        content: spillSource,
+                        sessionId: spillSessionId,
+                        state: contentReplacementState,
+                        roundRemainingChars,
+                        baseTmpDir: spillBaseTmpDir
+                      })
+                      resultContent = spillRes.content
+                    } catch {
+                      resultContent = r.content
+                    }
+                    roundRemainingChars = Math.max(0, roundRemainingChars - resultContent.length)
+                  }
                   if (
                     r.call.name === "read" ||
                     r.call.name === "grep" ||
