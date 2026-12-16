@@ -1,7 +1,10 @@
 # Psionic Sans & Psionic Mono — Typeface Research & Design Specification
 
 **Date:** 2026-12-16
-**Status:** Research & Engineering Specification
+**Status:** `v0.1` Initial Variable Font Build Shipped (`PsionicSans-Variable` & `PsionicMono-Variable`)
+**Generator:** [`scripts/fonts/build-psionic-fonts.py`](../../scripts/fonts/build-psionic-fonts.py)
+**Compiled Fonts (`TTF` + `WOFF2` + `OFL.txt`):** [`psionic-typeface/fonts/`](psionic-typeface/fonts/)
+**Interactive Banner & Specimen Studio:** [`psionic-typeface/index.html`](psionic-typeface/index.html) (`python3 -m http.server 4178 --directory docs/design/psionic-typeface`)
 **Scope:** `Psionic Mono` (code, terminal, TUI, `/psionic-code`) and `Psionic Sans` (Psionic Code brand, display, and app surfaces)
 **Related:** [`MARK.md`](MARK.md), [`DESIGN-BIBLE.md`](DESIGN-BIBLE.md), [`packages/ui/src/icons/psionic-code-mark.ts`](../../packages/ui/src/icons/psionic-code-mark.ts), [`apps/psionic-code/`](../../apps/psionic-code/README.md)
 

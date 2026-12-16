@@ -12,7 +12,7 @@ Start with the bible. It states every rule once and links to the rest.
 - **[COPY-AND-ICON-PLAYBOOK.md](COPY-AND-ICON-PLAYBOOK.md)**: field guide: the 5-second deletion test, text-to-icon substitutions, slot and screen budgets (`pnpm audit:wordiness`), and PR review rules.
 - **[COMPONENT-LIBRARY.md](COMPONENT-LIBRARY.md)**: the decision to build our own library instead of Storybook, its architecture, the full component catalogue, and the specification of every component.
 - **[MARK.md](MARK.md)**: the power symbol: exact geometry, the generator (`scripts/generate-mark.mjs`), the generated set in `mark/`, and usage rules.
-- **[PSIONIC-TYPEFACE.md](PSIONIC-TYPEFACE.md)**: research and design specification for `Psionic Sans` and `Psionic Mono` (open-source `Geist` + `Geist Mono` fork base, 45° chamfer & superellipse cuts, `Ψ` and zero-tofu `@opentui/core` glyph coverage, and headless build pipeline).
+- **[PSIONIC-TYPEFACE.md](PSIONIC-TYPEFACE.md)**: research, design specification, and initial `v0.1` variable font build (`psionic-typeface/fonts/`) for `Psionic Sans` and `Psionic Mono`. Run `python3 -m http.server 4178 --directory docs/design/psionic-typeface` and open `http://localhost:4178` to view the interactive banner and specimen studio.
 - **[tokens.limit.css](tokens.limit.css)**: reference CSS tokens and primitives for `packages/ui/styles/`.
 
 ## Where we are and how we get there
