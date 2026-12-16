@@ -168,7 +168,6 @@ export function formatWelcomeSubtitle(options: {
 export function formatFooterLeft(options: {
   readonly endpoint?: ChatEndpoint | undefined
   readonly mode: ExecutionMode
-  readonly totalTokens?: number | undefined
   readonly cloudSignedIn?: boolean | undefined
   readonly permissionMode?: string | undefined
   readonly todoSummary?: string | undefined
@@ -201,9 +200,6 @@ export function formatFooterLeft(options: {
   }
   if (options.todoSummary) {
     parts.push(options.todoSummary)
-  }
-  if (options.totalTokens !== undefined && options.totalTokens > 0) {
-    parts.push(`${options.totalTokens.toLocaleString("en-US")} tok`)
   }
   return parts.join(" · ")
 }

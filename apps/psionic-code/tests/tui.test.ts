@@ -114,10 +114,9 @@ describe("Psionic Code TUI layout & hierarchy", () => {
           model: "local/pq4a"
         },
         mode: "auto",
-        totalTokens: 2514,
         cloudSignedIn: true
       })
-    ).toBe("PQ4A · 2,514 tok")
+    ).toBe("PQ4A")
 
     expect(formatFooterRight(false)).toContain("shift+enter")
     expect(formatFooterRight(false)).toContain("/help")

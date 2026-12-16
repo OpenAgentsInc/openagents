@@ -1020,8 +1020,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
   const updateChrome = (endpoint?: ChatEndpoint): void => {
     const active = endpoint ?? session?.getEndpoint()
     const modeLabel = session?.getMode() ?? activeMode
-    const stats = session?.getStats()
-    const totalTokens = stats ? stats.totalInputTokens + stats.totalOutputTokens : 0
     const cloudSignedIn = Boolean(session?.getCloudAuth())
     const todoCounts = session?.getTodoStore().getSummaryCounts()
     const todoSummary =
@@ -1032,7 +1030,6 @@ export async function launchChatTui(options: LaunchChatTuiOptions = {}): Promise
     footerLeftText.content = formatFooterLeft({
       endpoint: active,
       mode: modeLabel,
-      totalTokens,
       cloudSignedIn,
       permissionMode: session?.getPermissionMode(),
       todoSummary,
